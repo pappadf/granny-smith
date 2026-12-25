@@ -28,7 +28,7 @@ questions · Appendix A. Granny Smith implementation notes · References
 | Rates | 300, 1200, 2400, 9600 baud | 300, 1200, 2400, 9600 baud, 8N1 |
 | Colour | no | four-band ribbon (yellow, magenta, cyan, black) |
 | Qualities | one | draft, correspondence, near letter quality (NLQ) |
-| Buffer | 2 KB | 2 KB; 32 KB with the memory option |
+| Buffer | 1 KB input buffer ([5] App. F p. 103; ch. 5 speaks of about 3000 characters of text) | 2 KB; 32 KB with the memory option |
 
 Vertical motion is in 1/144 in units; horizontal positions are dot columns at
 the current pitch's dot spacing [1] ch. 4–5.

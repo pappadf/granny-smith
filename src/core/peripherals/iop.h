@@ -56,7 +56,7 @@ typedef enum iop_kind {
 // state address.
 #define IOPMsgState(slot) (slot)
 
-// Per-slot payload offset.  Computed as `(base | slot) << 5`.
+// Per-slot payload offset: `base + slot * 32`.
 // Slot 1 message buffer = $0220, slot 2 = $0240, ..., slot 7 = $02E0.
 #define IOPMsgPayload(base, slot) ((base) + (slot) * MaxIopMsgLen)
 
@@ -123,8 +123,6 @@ void iop_swim_adb_data_in(void *rx, uint32_t word);
 // (the IIfx and the Quadra 900 wire the pins to A1-A5).
 extern const reg_port8_t iop_host_port;
 
-// Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
-// or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
 struct object;
 // The IOP's `hint` line to the host (OSS source 6/7 on the IIfx): a computed
 // line whose receiver hears each change and the drop at a reset or a power
@@ -146,6 +144,8 @@ struct class_desc;
 extern const struct class_desc iop_scc_class;
 extern const struct class_desc iop_swim_class;
 
+// Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
+// or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
 struct object *iop_attach_object(iop_t *iop, struct object *parent);
 
 #endif // IOP_H

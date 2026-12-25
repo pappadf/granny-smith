@@ -11,7 +11,7 @@
 #include "mace.h"
 
 #include "checkpoint.h"
-#include "codec.h"
+#include "ether_common.h"
 #include "log.h"
 
 #include <stddef.h>
@@ -47,9 +47,8 @@ LOG_CLASS(mace, .role = "ethernet");
 #define UTR_RCVFCSE 0x08u
 // RFS1
 #define RFS1_OFLO 0x80u
-
-#define ETH_MIN 60 // shortest frame before the FCS
-#define ETH_FCS 4
+// PHYCC
+#define PHYCC_LNKFL 0x80u
 
 struct mace {
     // === Plain data (checkpointed, see MACE_CP_FIELDS) ===
@@ -155,7 +154,7 @@ static bool internal_loopback(const mace_t *m) {
 // top six bits of the complemented reflected CRC-32 the FCS uses, as
 // bmac.c computes the same hash.
 static int ladrf_hash(const uint8_t *da) {
-    return (int)((~codec_crc32(0, da, 6)) >> 26);
+    return eth_hash6(da);
 }
 
 // Address matching (p. 55): promiscuous takes everything; otherwise the
@@ -164,8 +163,7 @@ static int ladrf_hash(const uint8_t *da) {
 static bool address_match(const mace_t *m, const uint8_t *da) {
     if (m->maccc & MACE_MACCC_PROM)
         return true;
-    static const uint8_t bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-    if (memcmp(da, bcast, 6) == 0)
+    if (eth_is_broadcast(da))
         return !(m->maccc & MACCC_DRCVBC);
     if (da[0] & 1u) {
         int h = ladrf_hash(da);
@@ -182,8 +180,9 @@ static void rx_flush(mace_t *m) {
     m->rfs_idx = 4;
 }
 
-// Queue a frame for the DMA engine.  `fcs` appends the 4-byte FCS (the
-// receiver keeps it unless ASTRPRCV strips it with the pad).
+// Queue a frame for the DMA engine.  `fcs` appends the 4-byte FCS, which
+// the receiver keeps unless automatic pad stripping (ASTRPRCV) removes the
+// pad and the FCS of a frame whose 802.3 length field is below 46.
 static bool rx_queue(mace_t *m, const uint8_t *frame, int len, bool fcs) {
     if (!(m->maccc & MACE_MACCC_ENRCV))
         return false;
@@ -205,17 +204,15 @@ static bool rx_queue(mace_t *m, const uint8_t *frame, int len, bool fcs) {
     uint8_t *q = m->rxq[slot];
     int n = len;
     memcpy(q, frame, (size_t)len);
-    if (m->rcvfc & RCVFC_ASTRPRCV) {
-        // Pad stripping: an 802.3 length field shorter than the frame says
-        // where the data ends; the FCS goes too.
-        unsigned field = ((unsigned)q[12] << 8) | q[13];
-        if (field <= 1500 && 14 + (int)field < n)
-            n = 14 + (int)field;
-    } else if (fcs) {
-        uint32_t crc = codec_crc32(0, q, (size_t)n);
-        for (int i = 0; i < ETH_FCS; i++)
-            q[n++] = (uint8_t)(crc >> (8 * i));
-    }
+    // Automatic pad stripping (data manual p. 55): only a frame whose length
+    // field is below the 46-byte minimum data size loses its pad and FCS;
+    // every other frame -- Ethernet II type fields included -- is passed
+    // unmodified, FCS and all.
+    unsigned field = ((unsigned)q[12] << 8) | q[13];
+    if ((m->rcvfc & RCVFC_ASTRPRCV) && field < 46 && ETH_HDR + (int)field < n)
+        n = ETH_HDR + (int)field;
+    else if (fcs)
+        n = eth_append_fcs(q, n);
     m->rxq_len[slot] = (uint16_t)n;
     m->rx_count++;
     LOG(3, "receive: %d-byte frame queued (%u waiting)", n, m->rx_count);
@@ -247,10 +244,8 @@ static void tx_send(mace_t *m) {
     memcpy(frame, m->tx_buf, (size_t)n);
     m->tx_len = 0;
     m->tx_held = false;
-    if ((m->xmtfc & XMTFC_APADXMT) && n < ETH_MIN) {
-        memset(frame + n, 0, (size_t)(ETH_MIN - n));
-        n = ETH_MIN;
-    }
+    if (m->xmtfc & XMTFC_APADXMT)
+        n = eth_pad_min(frame, n);
     m->tx_frames++;
     // The status first: whatever the frame causes below (a frame received
     // back, the cable's answer) sees the transmission complete.
@@ -435,7 +430,9 @@ void mace_write(mace_t *m, unsigned reg, uint8_t value) {
         m->plscc = value;
         break;
     case MACE_PHYCC:
-        m->phycc = value;
+        // LNKFL (bit 7) reports the link state: a status bit, not written
+        // (data manual p. 68)
+        m->phycc = (uint8_t)((m->phycc & PHYCC_LNKFL) | (value & (uint8_t)~PHYCC_LNKFL));
         break;
     case MACE_IAC:
         // ADDRCHG stops reception (ENRCV clears) and completes at once --
@@ -521,12 +518,11 @@ bool mace_wire_rx(mace_t *m, const uint8_t *frame, int len) {
     if (internal_loopback(m))
         return false; // network reception is prohibited in internal loopback
     uint8_t padded[ETH_MIN];
-    if (len >= 14 && len < ETH_MIN) {
+    if (len >= ETH_HDR && len < ETH_MIN) {
         // Short frames arrive padded to the minimum, as on the wire.
         memcpy(padded, frame, (size_t)len);
-        memset(padded + len, 0, (size_t)(ETH_MIN - len));
+        len = eth_pad_min(padded, len);
         frame = padded;
-        len = ETH_MIN;
     }
     return rx_queue(m, frame, len, true);
 }
@@ -559,7 +555,7 @@ void mace_reset(mace_t *m) {
     m->fifocc = 0x20; // RCVFW = 64 bytes
     m->maccc = 0;
     m->plscc = 0;
-    m->phycc = 0x80; // LNKFL
+    m->phycc = PHYCC_LNKFL;
     m->iac = 0;
     m->utr = 0;
     m->padr_idx = 0;

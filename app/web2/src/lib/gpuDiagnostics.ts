@@ -40,7 +40,8 @@ export type GraphicsFailure =
   | 'renderer-no-context'
   | 'renderer-context-dead'
   | 'renderer-context-lost'
-  | 'renderer-shader-failed';
+  | 'renderer-shader-failed'
+  | 'renderer-no-memory';
 
 // The diagnosis: ok, or the failure with the browser's own words for it.
 export type GraphicsDiagnosis =
@@ -175,7 +176,9 @@ export function rendererFailure(status: string, detail: string): GraphicsDiagnos
           ? 'renderer-context-lost'
           : status === 'shader_failed'
             ? 'renderer-shader-failed'
-            : null;
+            : status === 'no_memory'
+              ? 'renderer-no-memory'
+              : null;
   return failure ? { ok: false, failure, detail } : null;
 }
 

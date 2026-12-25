@@ -30,7 +30,7 @@ value_t files_method_ls(struct object *self, const member_t *m, int argc, const 
     const vfs_backend_t *be = NULL;
     int rc = vfs_opendir(path, &dir, &be);
     if (rc < 0)
-        return val_err("ls: cannot open directory '%s': %s", path, strerror(-rc));
+        return val_err("files.ls: cannot open directory '%s': %s", path, strerror(-rc));
     vfs_dirent_t entry;
     int r;
     while ((r = be->readdir(dir, &entry)) > 0)
@@ -38,7 +38,7 @@ value_t files_method_ls(struct object *self, const member_t *m, int argc, const 
     be->closedir(dir);
     // Surface readdir errors instead of silently truncating the listing.
     if (r < 0)
-        return val_err("ls: readdir error in '%s': %s", path, strerror(-r));
+        return val_err("files.ls: readdir error in '%s': %s", path, strerror(-r));
     // The listing is the answer: nothing to print after it
     return val_none();
 }
@@ -68,6 +68,11 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
     value_t *items = NULL;
     size_t len = 0, cap = 0;
 
+    // The directory resolved once for the entries' expandability probes
+    // (the open directory holds its mount meanwhile).
+    vfs_listing_t listing;
+    bool have_listing = vfs_listing_init(&listing, path) == 0;
+
     vfs_dirent_t entry;
     int r;
     while ((r = be->readdir(dir, &entry)) > 0) {
@@ -77,19 +82,18 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         uint32_t mode = 0;
         uint64_t size = 0;
         int64_t mtime = 0;
+        char child[VFS_PATH_MAX]; // the entry's path, built once
+        bool have_child = snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child);
         if (entry.has_stat) {
             mode = entry.st.mode;
             size = entry.st.size;
             mtime = entry.st.mtime;
-        } else {
-            char child[VFS_PATH_MAX];
-            if (snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child)) {
-                vfs_stat_t st;
-                if (vfs_stat(child, &st) == 0) {
-                    mode = st.mode;
-                    size = st.size;
-                    mtime = st.mtime;
-                }
+        } else if (have_child) {
+            vfs_stat_t st;
+            if (vfs_stat(child, &st) == 0) {
+                mode = st.mode;
+                size = st.size;
+                mtime = st.mtime;
             }
         }
         // Expandable: a non-empty file the registry recognises (read from a
@@ -97,8 +101,9 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         // decoded to find out only up to vfs_is_expandable's cap).
         bool expandable = false;
         if (!(mode & VFS_MODE_DIR) && size > 0) {
-            char child[VFS_PATH_MAX];
-            if (snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child))
+            if (have_listing)
+                expandable = vfs_listing_expandable(&listing, entry.name);
+            else if (have_child)
                 expandable = vfs_is_expandable(child);
         }
         value_map_builder_t *b = val_map_new();
@@ -155,14 +160,14 @@ value_t files_method_cat(struct object *self, const member_t *m, int argc, const
     const vfs_backend_t *be = NULL;
     int rc = vfs_open(path, &f, &be);
     if (rc < 0)
-        return val_err("cat: cannot open '%s': %s", path, strerror(-rc));
+        return val_err("files.cat: cannot open '%s': %s", path, strerror(-rc));
     // A heap chunk: this runs at the bottom of a deep shell call chain, and
     // a WASM stack is small.
     enum { CAT_CHUNK = 4096 };
     uint8_t *buf = malloc(CAT_CHUNK);
     if (!buf) {
         be->close(f);
-        return val_err("cat: out of memory");
+        return val_err("files.cat: out of memory");
     }
     uint64_t off = 0;
     int rr = 0;
@@ -180,7 +185,7 @@ value_t files_method_cat(struct object *self, const member_t *m, int argc, const
     free(buf);
     be->close(f);
     if (rr < 0)
-        return val_err("cat: read error on '%s': %s", path, strerror(-rr));
+        return val_err("files.cat: read error on '%s': %s", path, strerror(-rr));
     // The contents are the answer: nothing to print after them
     return val_none();
 }
@@ -194,11 +199,11 @@ value_t files_method_cd(struct object *self, const member_t *m, int argc, const 
     (void)argc;
     int rc = vfs_set_cwd(argv[0].s);
     if (rc == -ENAMETOOLONG)
-        return val_err("cd: path too long");
+        return val_err("files.cd: path too long");
     if (rc == -ENOTDIR)
-        return val_err("cd: not a directory '%s'", argv[0].s);
+        return val_err("files.cd: not a directory '%s'", argv[0].s);
     if (rc < 0)
-        return val_err("cd: no such directory '%s'", argv[0].s);
+        return val_err("files.cd: no such directory '%s'", argv[0].s);
     return val_none();
 }
 

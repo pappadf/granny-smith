@@ -1,7 +1,10 @@
-# Apple SCSI Loopback Test Card — Internal Function
+# Apple SCSI Loopback Test Card — the MacTest loopback model
 
-This document describes the internal function of the Apple SCSI Loopback Test
-Card (077-8219).
+This document describes Granny Smith's model of the Apple SCSI Loopback Test
+Card (077-8219). The card's wiring (§2) and the CDR delay (§3) are *inferred —
+unverified*: they were chosen to reproduce the expected values MacTest checks
+(the table at `$26244`, §6.2), not read from the card or a schematic. §6, the
+observed MacTest sequence, is the evidence.
 
 ---
 
@@ -25,7 +28,7 @@ purely passive, using traces on the PCB.
 
 ## 2. Loopback Card Wiring
 
-The card connects control-signal output pins to data-bus input pins.  The SCSI
+*Inferred — unverified* (fitted to §6). The card connects control-signal output pins to data-bus input pins.  The SCSI
 bus is active-low with terminators pulling all lines high; when the NCR 5380
 asserts a control line (drives it low), the corresponding data-bus pin is also
 pulled low through the card wiring, appearing as a `1` bit in the Current Data
@@ -77,14 +80,17 @@ in target mode.
 
 ---
 
-## 3. CDR Pipeline Delay
+## 3. CDR Pipeline Delay (model)
 
-The NCR 5380's bus drivers do not update instantaneously.  There is a
-propagation delay of approximately two register-write cycles between when a
-register is written and when its effect appears on the data bus (and thus in the
-CDR).
+*Inferred — unverified.* The real 5380 cannot do this: its Current SCSI Data
+register reads the active SCSI data bus (design manual §6.1.1) and the chip has
+no clock with which to count register writes. Subtests 1, 2 and 3 all end with
+the same write (`ICR = $0C`) yet expect `$40`, `$20` and `$04` (§6.4); with the
+wiring of §2 and a combinational bus the same final state would give the same
+CDR, so either that wiring or the write sequences read from the disassembly
+are incomplete. The model makes them fit with a two-write delay.
 
-### 3.1 Observed Behavior
+### 3.1 Behaviour of the model
 
 When the CPU writes to an NCR 5380 register, the CDR does not immediately
 reflect the new bus state.  Instead, the CDR continues to return the bus state
@@ -415,15 +421,10 @@ on the Z53C80, or that the disassembled mask value needs re-verification.
 
 ### 7.1 Loopback Mode Activation
 
-Loopback mode is enabled via the shell command `hd loopback on` and disabled
-with `hd loopback off`.  The command `hd loopback` (with no argument) queries
-the current state.
-
-Loopback must be enabled *after* the SCSI Manager completes its device scan
-during boot.  Enabling it at boot time causes the SCSI Manager's arbitration
-sequence to fail because loopback mode bypasses the bus state machine.  In
-integration tests, this is done via a breakpoint at the MacTest SCSI test entry
-point.
+Loopback mode is the attribute `machine.scsi.bus.loopback` (set it to `true`
+or `false`; read it to query). The integration tests set it at the top of the
+script, before the machine runs (`tests/integration/se30-mactest/test.lua`,
+`tests/integration/iicx-mactest/test.lua`).
 
 ### 7.2 Write Path
 
@@ -509,10 +510,8 @@ just a wiring table.
 ### 8.4 CDR timing confusion
 
 Earlier analysis was confused by CDR values that didn't match the *current*
-register state.  This was caused by the 2-write CDR pipeline delay (§3), which
-means CDR returns bus state from 2 register writes ago, not the current state.
-Once the pipeline delay is accounted for, all CDR values match predictions
-exactly.
+register state.  The model resolves it with the 2-write CDR delay (§3) — an inferred fit, not
+an established property of the chip or the card.
 
 ### 8.5 "ICR retains BSY+SEL after RST deassertion"
 

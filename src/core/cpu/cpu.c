@@ -1295,7 +1295,7 @@ static DEF_GETTER(attr_mmu_mmusr) {
     mmu_state_t *mmu = mmu_from(self);
     if (!mmu)
         return val_err("mmu not present");
-    return val_uint(4, mmu->mmusr);
+    return val_uint(2, mmu->mmusr); // a 16-bit register (MMUSR, the 851's PSR)
 }
 
 static DEF_GETTER(attr_mmu_drp_hi) {
@@ -1384,8 +1384,14 @@ static DEF_METHOD(mmu68k_method_walk) {
 }
 
 // map([start], [end], [supervisor], [fetch], [limit]) -> the mapped runs.
+// The scan steps one page: TC.PS on the 030 PMMU and the 851 (256 bytes to
+// 32 KB; below 4 KB a coarser step would call a run linear when the pages
+// between two samples map elsewhere), 4 KB otherwise (the 040's 4 or 8 KB).
 static DEF_METHOD(mmu68k_method_map) {
-    return debug_mmu_map(mmu68k_xlate, NULL, debug_cpu_is_supervisor(), 1ull << 32, 12, argc, argv);
+    unsigned shift = 12;
+    if (g_mmu && !g_mmu->m040 && TC_PS(g_mmu->tc) >= 8 && TC_PS(g_mmu->tc) < 12)
+        shift = TC_PS(g_mmu->tc);
+    return debug_mmu_map(mmu68k_xlate, NULL, debug_cpu_is_supervisor(), 1ull << 32, shift, argc, argv);
 }
 
 // descriptor formats: the 030's two descriptor sizes; the 040's three table
@@ -1406,9 +1412,12 @@ static int desc_format(int argc, const value_t *argv, const char *const *table, 
     return dflt;
 }
 
-// descriptor(addr, [count], [format]) on the 68030: decode short (4-byte) or
-// long (8-byte) descriptors at a physical address.  A descriptor's own type
-// field says page or table; at the last level a table type means indirect.
+// descriptor(addr, [count], [format]) on the 68030 and the MC68851: decode
+// short (4-byte) or long (8-byte) descriptors at a physical address.  A
+// descriptor's own type field says page or table; at the last level a table
+// type means indirect, whose address is bits 31:2 (`indirect`), where a
+// table's is bits 31:4 (`next`).  On the 851 a page descriptor also carries
+// G and L, and a long one RAL, WAL and SG (MC68851UM 5.1.5.3).
 static DEF_METHOD(mmu030_method_descriptor) {
     if (!g_mmu)
         return val_err("mmu not present");
@@ -1416,6 +1425,7 @@ static DEF_METHOD(mmu030_method_descriptor) {
     uint32_t count = debug_mmu_desc_count(argc, argv);
     bool is_long = desc_format(argc, argv, mmu030_desc_formats, 0) == 1;
     uint32_t ps_mask = (1u << TC_PS(g_mmu->tc)) - 1; // page-address bits below the page size are unused
+    bool m851 = mmu_is_68851(g_mmu);
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (uint32_t i = 0; i < count; i++, addr += is_long ? 8 : 4) {
@@ -1432,20 +1442,31 @@ static DEF_METHOD(mmu030_method_descriptor) {
         if (dt != DESC_DT_INVALID) {
             debug_mmu_put_bool(b, "wp", (hi >> 2) & 1);
             debug_mmu_put_bool(b, "u", (hi >> 3) & 1);
-            if (is_long)
+            if (is_long) {
                 debug_mmu_put_bool(b, "s", (hi >> 8) & 1);
+                // LIMIT and L/U: a long table descriptor and a long
+                // (early-termination) page descriptor both carry them
+                val_map_put(b, "limit", val_uint(4, (hi >> 16) & 0x7FFF));
+                debug_mmu_put_bool(b, "lower_limit", (hi >> 31) & 1);
+                if (m851) {
+                    val_map_put(b, "ral", val_uint(1, (hi >> 13) & 7));
+                    val_map_put(b, "wal", val_uint(1, (hi >> 10) & 7));
+                    debug_mmu_put_bool(b, "sg", (hi >> 9) & 1);
+                }
+            }
         }
         if (dt == DESC_DT_PAGE) {
             debug_mmu_put_bool(b, "m", (hi >> 4) & 1);
             debug_mmu_put_bool(b, "ci", (hi >> 6) & 1);
+            if (m851) {
+                debug_mmu_put_bool(b, "g", (hi >> 7) & 1);
+                debug_mmu_put_bool(b, "l", (hi >> 5) & 1);
+            }
             debug_mmu_put_hex(b, "phys", lo & ~ps_mask & 0xFFFFFFFCu);
         } else if (dt != DESC_DT_INVALID) {
             debug_mmu_put_hex(b, "next", lo & 0xFFFFFFF0u);
+            debug_mmu_put_hex(b, "indirect", lo & 0xFFFFFFFCu);
             val_map_put(b, "next_format", val_str(dt == DESC_DT_TABLE8 ? "long" : "short"));
-            if (is_long) {
-                val_map_put(b, "limit", val_uint(4, (hi >> 16) & 0x7FFF));
-                debug_mmu_put_bool(b, "lower_limit", (hi >> 31) & 1);
-            }
         }
         val_list_push(&items, &len, &cap, val_map_finish(b));
     }

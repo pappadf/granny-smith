@@ -140,13 +140,15 @@ static bool tt_matches(uint32_t tt, uint32_t addr, bool write, bool supervisor) 
     if ((addr_upper & ~tt_mask) != (tt_base & ~tt_mask))
         return false;
 
-    // R/W field (MC68030UM 9.7.3): with RWM = 1 it is ignored and both
-    // directions match; with RWM = 0 only reads (R/W = 1) or only writes
-    // (R/W = 0) are transparent.  (The RWM = 0 rule that neither half of a
-    // read-modify-write cycle matches is not modelled: the access carries no
-    // RMW flag here.)
-    if (!TT_RWM(tt) && TT_RW(tt) != (uint32_t)!write)
-        return false;
+    // R/W field matching (if enabled; see TT_RW in mmu.h)
+    if (TT_RW(tt)) {
+        // RWM: 0=match writes only, 1=match reads only
+        bool match_reads = TT_RWM(tt);
+        if (match_reads && write)
+            return false;
+        if (!match_reads && !write)
+            return false;
+    }
 
     return true;
 }

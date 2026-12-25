@@ -41,7 +41,7 @@ static const pdm_board_desc_t pm7100_board = {
     .bank_layout = PDM_BANKS_FIXED,
     .bank_count = 4,
     .wait_state_penalty = 2, // pinned by the pdm-rom-ladder L7 bus-ratio row
-    .first_nubus_slot = 0xB, // $B decoded, never a connector; $C-$E behind BART
+    .first_nubus_slot = 0xB, // connectors $B-$D behind BART; $E is the PDS pseudo-slot
 };
 
 const hw_profile_t machine_pm7100 = {
@@ -66,7 +66,7 @@ const hw_profile_t machine_pm7100 = {
     .cdrom_drive = &scsi_cd_drive_applecd_300i_plus,
 
     .builtin_video = &pdm_builtin_video,
-    .nubus_slots = pdm_nubus_slots_cde,
+    .nubus_slots = pdm_nubus_slots_bcd,
 
     .pram = &pram_defaults_pdm,
     .family = &pdm_family,

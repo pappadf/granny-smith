@@ -42,8 +42,9 @@ Computed slots, where a plain latch would be wrong:
 A static monitor is attached: the code strapped on the sense lines is the
 description's `builtin_sense`, the built-in port's monitor (the Hi-Res
 640×480, indexed code 6). A sense line
-reads low when the monitor ties it low or the host drives it (`SenseN` = 1),
-which reproduces the documented drive patterns — `CivicResetSenseLines`,
+reads low when the monitor ties it low or the host drives it: `Sense2` = 1
+pulls A, `Sense1` = 1 pulls B, `Sense0` = 0 pulls C (the idle pattern has
+`Sense0` = 1, set at power-on), which reproduces the documented drive patterns — `CivicResetSenseLines`,
 `CivicDriveA/B/C` — and yields the indexed code directly from an idle read.
 The same static answer serves the ROM's extended tie-matrix probe.
 
@@ -51,10 +52,14 @@ The same static answer serves the ROM's extended tie-matrix probe.
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §3.2.)
 
-A 60.15 Hz scheduler event. When the timing generator (Enable) and VBLEnb are
-on and the interrupt is armed, it latches VBLInt **and** asserts PSC-VIA2 SInt
-bit 6 (active low). The second half is not optional: without it the level-2
-handler never runs, so no VBL tasks fire and the cursor never blinks. The ack
+A scheduler event at the strapped monitor's refresh: 66.67 Hz (15.000 ms) for
+the Hi-Res, the machine's 60.15 Hz when nothing is connected. When the timing
+generator (Enable) is on and the interrupt is armed, it latches VBLInt; with
+VBLEnb set that also asserts PSC-VIA2 SInt bit 6 (active low). VBLEnb gates
+only the line: the video driver disables its interrupt by clearing VBLEnb and
+then still spins on VBLInt around CLUT and depth changes. The line is not
+optional either: without it the level-2 handler never runs, so no VBL tasks
+fire and the cursor never blinks. The ack
 is the driver's `VBLClr` 0-then-1 dance — 0 clears and disarms, 1 re-arms.
 
 ## Sebastian
@@ -93,7 +98,7 @@ doc §2.10 for the VRAM.)
 2 MB at `$50100000`, a host claim of direct writable pages
 (`av_civic_install_memory`), which the page table caches for the CPU and
 which the 040 table walker and any DMA reach by physical address too. The `'Nano'` probe at
-`base + 2 MB − 8` sizes it. The civic class's display operation (`display_role_ops_t`) exposes the scanout;
+`base + 2 MB − 8` sizes it. On the 660AV the 2 MB is a modelling choice: that machine ships with 1 MB of VRAM, fixed ([reference av.md](../../../reference/machines/av/av.md) §1.2), and how 1 MB is split between the frame buffer and video-in is undocumented. The civic class's display operation (`display_role_ops_t`) exposes the scanout;
 geometry is the strapped monitor's raster (`display_timing_for_sense`; the
 Hi-Res 640×480) with the depth from PCBR.
 

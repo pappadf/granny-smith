@@ -134,8 +134,8 @@ needs `DriverServicesLib`, so the card is a PCI Power Macintosh device only [22]
 Observation places the card in two of the TNT-family machines ([tnt.md](../../../machines/tnt/tnt.md) §1.2):
 the **Power Macintosh 7500** ([pm7500.md](../../../machines/tnt/pm7500.md) §1.1), where two cards were run
 together, and the **Power Macintosh 9500** ([pm9500.md](../../../machines/tnt/pm9500.md) §1.1) with its six
-PCI slots — three on the processor bus and three behind the PCI-PCI bridge
-([bandit.md](../../../machines/tnt/bandit.md) §1.4) [15]. The framebuffers it accelerates in those machines
+PCI slots — three on each of its two host bridges, Bandit 1 and Bandit 2 (it has no PCI-to-PCI
+bridge; [pci.md](../pci.md) §1.2, §1.4) [15]. The framebuffers it accelerates in those machines
 are ordinary display hardware: the TNT platform's built-in video ([tnt.md](../../../machines/tnt/tnt.md)
 §2.4), the 9500's bundled Apple mach64 GX display card ([mach64.md](mach64.md) §1.2), or a third-party PCI
 board such as the TwinTurbo-based 9600 Graphics Accelerator ([twinturbo.md](twinturbo.md) §1.3) — the card

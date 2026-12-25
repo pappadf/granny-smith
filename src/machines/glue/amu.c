@@ -34,7 +34,7 @@ LOG_CLASS(glue_amu);
 // ROM programs into a 68030's MMU for the same map.  Table 3-8 prints the
 // bases of those windows ($4000 0000, $5000 0000), which the ROM's and the
 // I/O island's mirroring make the same bytes.
-uint32_t amu_translate24(uint32_t addr) {
+static uint32_t amu_translate24(uint32_t addr) {
     uint32_t a24 = addr & 0x00FFFFFFu; // LA31-LA24 are ignored
     uint32_t nib = a24 >> 20; // LA23-LA20
     if (nib < 0x8)

@@ -50,21 +50,6 @@ static int zfail(codec_zmbv_dec_t *d, int rc, const char *msg) {
     return rc;
 }
 
-// Bytes per pixel of a format, or 0 for one not decoded here.
-static int format_bpp(int format) {
-    switch (format) {
-    case CODEC_ZMBV_FMT_8BPP:
-        return 1;
-    case CODEC_ZMBV_FMT_15BPP:
-    case CODEC_ZMBV_FMT_16BPP:
-        return 2;
-    case CODEC_ZMBV_FMT_32BPP:
-        return 4;
-    default:
-        return 0;
-    }
-}
-
 // The frame's data, decompressed into d->body: the bytes, or a code.
 static int64_t frame_data(codec_zmbv_dec_t *d, const uint8_t *src, size_t len) {
     if (d->comp == ZMBV_COMPRESS_NONE) {
@@ -193,7 +178,7 @@ int codec_zmbv_dec_frame(codec_zmbv_dec_t *d, const uint8_t *pkt, size_t len) {
         int hi = src[0], lo = src[1], comp = src[2], format = src[3], bw = src[4], bh = src[5];
         src += CODEC_ZMBV_HEADER_KEY - 1;
         left -= CODEC_ZMBV_HEADER_KEY - 1;
-        int bpp = format_bpp(format);
+        int bpp = codec_zmbv_format_bpp(format);
         if (hi != 0 || lo != 1)
             return zfail(d, CODEC_ERR_UNSUPPORTED, "version not 0.1");
         if (comp != ZMBV_COMPRESS_NONE && comp != ZMBV_COMPRESS_ZLIB)

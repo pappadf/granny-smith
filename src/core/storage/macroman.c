@@ -301,6 +301,22 @@ static uint8_t mac_name_fold(uint8_t prev, uint8_t c) {
     return c == '/' ? ':' : c;
 }
 
+bool mac_name_eqn(const char *a, size_t al, const char *b, size_t bl) {
+    if (al != bl)
+        return false; // folding keeps every byte's length
+    const uint8_t *pa = (const uint8_t *)a, *pb = (const uint8_t *)b;
+    for (size_t i = 0; i < al; i++)
+        if (mac_name_fold(i ? pa[i - 1] : 0, pa[i]) != mac_name_fold(i ? pb[i - 1] : 0, pb[i]))
+            return false;
+    return true;
+}
+
+void mac_name_fold_into(const char *name, size_t len, char *out) {
+    const uint8_t *p = (const uint8_t *)name;
+    for (size_t i = 0; i < len; i++)
+        out[i] = (char)mac_name_fold(i ? p[i - 1] : 0, p[i]);
+}
+
 bool mac_name_eq(const char *a, const char *b) {
     const uint8_t *pa = (const uint8_t *)a, *pb = (const uint8_t *)b;
     for (size_t i = 0;; i++) {

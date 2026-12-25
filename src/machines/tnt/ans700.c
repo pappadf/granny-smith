@@ -54,48 +54,17 @@ static const storage_bus_decl_t ans700_storage[] = {
 };
 
 static const tnt_board_desc_t ans700_board = {
-    .boxid = 0x0800u | 0x0100u, // BoxId0 = 1, BoxId1 = 0; bit 8 high (see ans500.c)
-    .hh_id = 0x39000000u,
-    .hh_r20 = 0x40000000u,
+    ANS_BOARD_COMMON, // (ans500.c)
     .bus_hz = 50000000u, // ATTESTED: the machine prints "50 MHz Bus" itself
-    .bandit_count = 2,
-    .kind = TNT_BOARD_SHINER,
-    .has_mesh = false,
-    .has_chaos = true, // the display-bus bridge
-    .has_gbus = true,
-    .has_parity = true,
     .l2_kb = 1024u, // 1 MB cache DIMM
 };
 
 const hw_profile_t machine_ans700 = {
     .name = "Apple Network Server 700",
     .id = "ans700",
-
-    .cpu_model = CPU_MODEL_PPC604,
     .freq = 150000000, // 150 MHz 604 processor card
-    .mmu_kind = MMU_PPC_604,
-
-    .address_bits = 32,
-    .ram_default = 0x4000000, // 64 MB (a typical well-equipped machine)
-    .ram_max = 0x20000000, // 512 MB — the ROM's decode ceiling
-    .rom_size = 0x400000, // 4 MB ($962F6C13 production / $49B2BE8F prototype)
-
-    // Eight DIMM slots in four interleaved bank pairs; 512 MB is the ROM's
-    // decode ceiling (tnt.c, ans_ram_options_kb).  48 MB is this model's
-    // shipping default.
-    .ram_options = ans_ram_options_kb,
-    .floppy_slots = mac_floppy_slots_1hd,
-    .floppy_path = "machine.board.pci_bridge[0].gc.floppy",
+    ANS_PROFILE_COMMON,
     .storage = ans700_storage,
-    .default_storage = ans_default_storage,
-    .appletalk = true,
     .options = ans700_options,
-    .builtin_video = &ans_builtin_video,
-    .cdrom_drive = &scsi_cd_drive_applecd_600i,
-
-    .pci_slots = ans_pci_slots,
-    .pci_bus_places = tnt_pci_bus_places,
-
-    .family = &tnt_family,
     .board = &ans700_board,
 };

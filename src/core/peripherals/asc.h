@@ -2,7 +2,9 @@
 // Copyright (c) pappadf
 
 // asc.h
-// Public interface for Apple Sound Chip (ASC) emulation (SE/30).
+// Public interface for Apple Sound Chip (ASC) emulation: the discrete ASC and
+// the integrated chipsets' FIFO-only block.  The Quadras' EASC is not
+// modelled; they run this discrete ASC.
 
 #ifndef ASC_H
 #define ASC_H
@@ -11,10 +13,9 @@
 
 #include "checkpoint.h"
 #include "common.h"
-#include "memory.h"
+#include "line.h"
 #include "reg_port.h"
 #include "scheduler.h"
-#include "via.h"
 
 #include <stdint.h>
 
@@ -38,7 +39,7 @@ typedef enum asc_mix {
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// Creates and initialises an ASC instance, registering it in the memory map
+// Creates and initialises an ASC instance (the board maps its register port)
 asc_t *asc_init(scheduler_t *scheduler);
 // Load a saved asc over one as built.
 void asc_load(asc_t *asc, checkpoint_t *checkpoint);

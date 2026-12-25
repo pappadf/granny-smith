@@ -364,7 +364,7 @@ end
 -- over and over and the desktop stayed empty -- menu bar and pattern, no
 -- icons, no menus (S1018-19).
 local function row_iici_824_substitute()
-    machine.boot{model = "iici", ram = 8192, rom = vars.ROM, config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\",\"options\":{\"rom\":\"substitute\"}}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"13in_rgb\"}}}"}
+    machine.boot{model = "iici", ram = 8192, rom = vars.ROM, config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24_generic\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"13in_rgb\"}}}"}
     machine.rtc.time = 3000000000
     machine.scsi.bus.attach_hd(hd_71, 0)
     assert(machine.nubus.slot[12].card.substitute, "iici-824-substitute: the card is not on its substitute ROM")

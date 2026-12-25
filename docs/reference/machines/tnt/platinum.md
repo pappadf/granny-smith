@@ -73,8 +73,8 @@ behind Bandit. Only the first longword of each centre is a register.
 | 24 | +$180 | display off | R/W | 0 = raster on; the drivers write 6/7/3/2 around a mode set |
 | 27 | +$1B0 | — | W | POST writes $1F4 |
 | 32–57 | +$200–+$390 | timing set | R/W | 26 raster registers (§3.3) |
-| 34 | +$220 | status | R | bit 2 = in vertical blank (§3.4) |
-| 35 | +$230 | retrace acknowledge | R | reading it drops the retrace interrupt (§3.4) |
+| 34 | +$220 | status | R | bit 2 = in vertical blank (§3.4); inside the timing set, but read-only — reads return status, not the timing value written |
+| 35 | +$230 | retrace acknowledge | R | reading it drops the retrace interrupt (§3.4); inside the timing set like 34 |
 | 58 | +$3A0 | offset | R/W | per-depth value written with the mode |
 | 74 | +$4A0 | — | W | written during the mode set |
 | 75 | +$4B0 | — | W | 1/0 around the System's speed change (§4.1) |

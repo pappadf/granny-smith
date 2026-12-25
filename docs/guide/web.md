@@ -4,10 +4,6 @@ The Granny Smith web frontend lives in `app/web2/` (Svelte 5 + Vite +
 TypeScript) — that's what `make run` serves. It talks to the emulator
 through the Emscripten / bridge / OPFS contract documented below.
 
-> A legacy vanilla-DOM frontend (`app/web-legacy/`) preceded web2 and was
-> removed once web2 reached parity; some comments below reference it as the
-> historical origin of a given pattern.
-
 ## Architecture: Pthreads + WasmFS + OPFS
 
 The emulator uses Emscripten's `PROXY_TO_PTHREAD` mode. The C `main()`
@@ -65,8 +61,8 @@ for reads. (This is why `BrowserOpfs.delete` / `.move` in
 
 **Core / frontend separation.** The emulator core is path-agnostic: it
 accepts paths as command arguments. The web app owns the directory
-layout under `/opfs/`. The C side creates `/opfs/images/{rom,vrom,fd,
-fdhd,hd,cd}`, `/opfs/{checkpoints,upload}` and `/opfs/upload/.scratch` at boot via
+layout under `/opfs/`. The C side creates `/opfs/images/{rom,vrom,prom,
+fd,fdhd,hd,cd}`, `/opfs/{checkpoints,upload}` and `/opfs/upload/.scratch` at boot via
 `mkdir`-on-worker; the web app reads them via the browser's OPFS API.
 
 **Cross-thread communication.** JS on the main thread cannot directly
@@ -208,13 +204,14 @@ transports, installed at module construction:
   / `printer/platenProtocol.ts`; the whole path is
   [`docs/reference/protocols/laserwriter-session.md`](../reference/protocols/laserwriter-session.md) §5.5.
 
-One input rides the module config the other way: **`gsAudioWorkletUrl`**,
+Two inputs ride the module config the other way: **`gsAudioWorkletUrl`**,
 the bundled audio-out worklet, which `em_audio.c` loads when sound
-starts.
+starts, and **`gsAudioTargetLatency`**, the output latency the page chose
+(the `audio_latency` URL parameter, [url-parameters.md](../user/url-parameters.md)),
+which `em_audio.c` reads when it sizes the output.
 
 These callbacks are for one thing only: a platform transport handing the
-page a handle or a buffer (screen geometry, a ring's control block, a
-worklet URL). Anything the core has to *say* — run state, a media change,
+page a handle or a buffer (a ring's control block, a worklet URL). Anything the core has to *say* — run state, a media change,
 a log line, progress, a download's chunk — is an event on the mailbox's
 event ring (`event_emit`, "Events from the core" below), not a new
 `Module.on*` callback: an event never blocks the emulator thread, is
@@ -235,7 +232,7 @@ can never be mistaken for another call's.
 
 ```
 control block, 32 × uint32, 64-byte aligned (`_get_mailbox()`)
-  [0]  MAGIC 'GSMB'   [1] VERSION 9
+  [0]  MAGIC 'GSMB'   [1] VERSION (GS_MAILBOX_VERSION)
   [2]  REQ_OFF  [3] REQ_SIZE  256 KB   request ring, page → core
   [4]  EVT_OFF  [5] EVT_SIZE  1 MB     event ring,   core → page
   [6]  REQ_HEAD (page)  [7] REQ_TAIL (core)   free-running byte counts
@@ -251,7 +248,11 @@ records: {u32 kind, u32 len} + payload; len a multiple of 8; PAD to the end
   EVT_RESULT    {id, ok, json_len, out_len} + json + output
   EVT_PROGRESS  {json_len} + {"id":request,"done":n,"total":n}
   EVT_STATE / EVT_NOTIFY / EVT_LOG {json_len} + json      (events from the core)
+  EVT_LREC      {len} + bytes      a binary log record message (log_wire.h)
 ```
+
+`EVT_LREC` carries the Logs panel's records; the message format is in
+[log.md](../internals/core/debug/log.md), "The binary messages".
 
 Limits: a path of up to 1023 bytes and an arguments document of up to
 128 KB (the page refuses larger ones before writing); a result of up to
@@ -309,11 +310,15 @@ breakpoint, `machine.scheduler.stop`, an assertion — so a `machine.debug.step`
 before its own result. The page's run/paused state follows these events.
 
 The rest of what the tick used to diff and push through `Module.on*`
-callbacks is emitted at its source too; the page routes each in
-`routeCoreEvent` (`bus/emulator.ts`):
+callbacks is emitted at its source too; the page's subscribers handle each
+(`routeCoreEvent` in `bus/emulator.ts` for most; `state:breakpoint_hit` in
+`bus/memberStore.ts`; the assert events only reach tests, through
+`__gsCoreEvents`):
 
 | Event | Emitted by | Payload |
 |---|---|---|
+| `state:power` | the Lisa's soft power switch: off when the machine powers itself down, on when it is switched back on | `{state}`, `on` or `off` |
+| `state:perf_every` | `log.perf_every` when it is set; the page's own monitor follows it | `{seconds}` |
 | `state:speed` | the scheduler, whenever the effective speed changes (governor step, pin, mode switch) | `{x256}` |
 | `state:breakpoint_hit` | the debugger, at the hit | `{pc, addr}` |
 | `state:assert_failed`, `state:assert_expr` | the failure hook | `{where}`, `{expr}` |
@@ -332,8 +337,7 @@ callbacks is emitted at its source too; the page routes each in
 | `notify:printer_status` | the PAP layer, when the LaserWriter's status string changes; an ImageWriter, when its status changes (`printer_sink_status`) | `{status}`; an ImageWriter's adds `printer` |
 | `notify:download_chunk` | the download job, per 4 MB chunk | `{id, handle, ptr, len, last, name}`; a printed document adds `kind: "document", printer, job, pages, title` |
 | `notify:afp_remote_request` | a remote AFP volume, when a command needs a folder's listing or a file's data (docs/internals/core/network/afp_remote.md §3); `bus/remoteAfp.ts` answers with `appletalk.remote.complete` | `{id, op, uri, dest}`, `op` `list` or `fetch` |
-| `log:log` | the log sink, every line | `{line}` |
-| `log:print` | the log's stdout sink, every line of a category with `stdout` on (in place of stdout, whose one-`postMessage`-per-line road could bury the page) | `{line}` |
+| `log:print` | the log's stdout sink, every line of a class with `stdout` on (in place of stdout, whose one-`postMessage`-per-line road could bury the page) | `{line}` |
 | `log:output` | the job layer, a job's printed text | `{id, client, text}` |
 
 What still crosses as a `Module.on*` callback is a platform transport
@@ -497,7 +501,6 @@ Module = await createModule({
   print: routePrintLine,
   printErr: routeErrLine, // also recognises a worker crash
   onAbort: (what) => markBridgeDead(`Aborted(${String(what ?? '')})`),
-  onScreenResize: handleScreenResize,
   // ...the other transport callbacks listed above...
   gsAudioWorkletUrl,
 });
@@ -521,7 +524,7 @@ The Svelte app is organised under
 
 - **Display** ([`display/`](../../app/web2/src/components/display/)) —
   ScreenView (the canvas), DisplayToolbar (zoom, pause/run, save, the
-  record button, theme), DropOverlay (drag state machine §8.5), WelcomeView with
+  record button, theme), DropOverlay (drag state machine, "Upload Pipeline" below), WelcomeView with
   Home / Configuration slides for new-machine setup (Home also lists
   the Recent machines, below).  Shut down (the toolbar's power button,
   the Debug tab's Stop) and Restart ask first while a machine is
@@ -765,7 +768,7 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    `acceptFiles(files)`. Auto-detects type by probing each
    `MediaTypeDescriptor` in order; a file the core identifies as an archive
    (`files.identify`'s `archive`: StuffIt, Compact Pro, Zip, BinHex, MacBinary,
-   gzip — by content, not name) is not extracted: its members are probed in
+   gzip, tar — by content, not name) is not extracted: its members are probed in
    place through the archive's VFS path, and only the first medium that
    validates is copied out into its store. A floppy goes into the first empty drive the
    model has, a CD into the model's CD bay (`bus/media.ts`; an occupied
@@ -870,7 +873,7 @@ typed-dispatch and introspection surface.
   a drop of no stated kind is filed as (a CD-ROM only when it holds ISO
   9660, `validateUnstated`); `refusal` is why a container (UDIF, NDIF, QCOW2,
   MOOF) cannot be read; `archive` the archive format (`sit`, `cpt`, `zip`,
-  `hqx`, `bin`, `gz`) or `""`; `floppy` the layout a floppy's size implies
+  `hqx`, `bin`, `gz`, `tar`) or `""`; `floppy` the layout a floppy's size implies
   (`gcr400` … `mfm1440`); `volumes` the Mac OS volumes, numbered as the
   attached disk's partitions.
   **`files.archive.extract(path, out_dir)`** → bool; powers the
@@ -969,11 +972,14 @@ typed-dispatch and introspection surface.
 ├── opfs/                       Single OPFS mount — persistent
 │   ├── images/
 │   │   ├── rom/                ROM images, named by content id
-│   │   ├── vrom/               Video ROM images
+│   │   ├── vrom/               NuBus declaration ROM images
+│   │   ├── prom/               PCI expansion ROM images
 │   │   ├── fd/                 Floppy images (400K / 800K / 1.44 MB)
+│   │   ├── fdhd/               1.44 MB floppy images
 │   │   ├── hd/                 SCSI hard-disk images (imported as UDIF .dmg)
 │   │   └── cd/                 CD-ROM images (imported as UDIF .dmg)
 │   ├── recordings/             Screen recordings (recorder.start with no path)
+│   ├── exports/                Files the SYSTEM tab exports
 │   ├── checkpoints/
 │   │   └── <machine-id>-<ts>/  Per-machine checkpoint dirs
 │   │       ├── state.checkpoint
@@ -981,6 +987,8 @@ typed-dispatch and introspection surface.
 │   └── upload/                 The user's; the page writes only in .scratch/
 │       └── .scratch/<tab>/     Files on their way into a store; one directory per tab
 └── tmp/                        Memory mount (volatile)
+    ├── upload/
+    └── extract/
 ```
 
 `/opfs` is created in C `main()` via `wasmfs_create_opfs_backend()`.
@@ -1031,265 +1039,54 @@ toast give the validator's reason — and the machine boots without it.
 Nothing is attached from the scratch copy.  Per-file "fetched" toasts are left to pages not showing the
 view; errors still toast.
 
-- `rom=<url>` — downloaded into `/opfs/images/rom/`, auto-identified,
-  auto-boots.  **Given twice** (`rom=<chip>&rom=<chip>`) it names the two
-  byte-wide chips of a ROM dumped as halves — the Lisa's `341-0175`/`341-0176`,
-  the Macintosh XL's `341-0346`/`341-0347`: the page interleaves them, trying
-  both orders and keeping the one whose own checksum verifies
-  (`machine.rom.identify`), so the order in the URL does not matter.
-- `fdN=<url>` (`fd0`, `fd1`) — downloaded into `/opfs/images/fd/`,
-  inserted into floppy drive N, when the model has that drive.
-- `hdN=<url>` — streamed into `/opfs/images/hd/` as a compact UDIF
-  (`<name>.dmg`; a zip member or a gzip body is unpacked on the way, so
-  neither the download nor the expanded disk is ever stored whole), attached to the
-  model's N-th hard-disk bay (`machine.attach_hd(path, N)`; `hd0` is the
-  boot bay, on whatever bus it is — SCSI, a Network Server's second
-  channel, the Lisa's ProFile).  With a `config=`, the N-th hard disk is
-  that configuration's instead (its hard-disk bays, its startup device
-  first, each attached with the bay's `insert`), so a link that moves the
-  disk to another bus — a G3's ATA, not its default SCSI ID 0 — gets it
-  there.  The startup device is the configuration's
-  (`startup`; the model's default names its boot bay), which the core writes
-  into the non-volatile store as it builds the machine
-  (`src/machines/runtime/config_seed.c`, the Lisa's in `lisa.c`): on SCSI, PRAM's default device; on
-  a Lisa's ProFile, `BootVol = 2` with the parameter-memory checksum left
-  invalid, so the boot ROM goes to the ProFile instead of its startup-device
-  screen and the OS restores its device table from the disk's own snapshot.
-  The page records no startup device of its own.  A bare HFS volume
-  (no partition map — the shape of most of the archive.org Macintosh
-  library), or a partitioned
-  disk with no driver (the Disk Copy 4.2 image shape), is attached
-  through the volume wrapper and boots
-  ([bare-volume-wrapper.md](../internals/core/storage/bare-volume-wrapper.md)).
-- `hdN=blank:<spec>` / `fdN=blank:<spec>` — a new blank disk in that slot
-  instead of a download ([`lib/blankMedia.ts`](../../app/web2/src/lib/blankMedia.ts),
-  created in `bus/urlMedia.ts::provideBlank` the way the New Machine
-  dialog's **Create blank image** does, `CreateImageDialog.svelte`).  On a
-  SCSI or ATA bus the spec goes unchanged to `files.create(path, "hd", spec)`,
-  so the URL, the shell and the dialog share one parser
-  (`drive_catalog_parse_size`, `src/core/storage/drive_catalog.c`): a catalog
-  model (`HD230SC`), a decimal size that snaps to the nearest model at or
-  above it (`80mb` → HD80SC, `1gb`), or an exact binary size (`100m`,
-  `512k`), at most 2 GiB and never a floppy's size.  On the Lisa's ProFile
-  the bus's own blank disks apply (`catalog.profile(id).storage[].blank_disks`:
-  `5mb`, `10mb` → kind `profile` and the entry's size); a floppy is `400k`,
-  `800k`, `720k` or `1440k` (kind `floppy`).  A floppy is created with the downloads; a hard disk once the ROM
-  has chosen the model, since the bus of the model's N-th default hard disk
-  decides what it is.  Decisions:
-  - **Reloads reuse.** The file is
-    `/opfs/images/<hd|fd>/blank_<spec>_<slot>_<hash><ext>` (`.dmg` for
-    a hard disk, `.image` for a ProFile, `.dsk` for a floppy), `<hash>` an
-    8-hex FNV-1a of the URL's media parameters (`rom`, `vrom`, `fdN`, `hdN`,
-    `cd`, in a fixed order; `blank!:` hashes as `blank:`).  If it exists it
-    is attached again (the row says "Blank disk · already stored");
-    `blank!:` removes it and creates a fresh one.  A stored image is never
-    written to — a machine's writes go to its delta under
-    `/opfs/checkpoints/<machine>/` — so what is reused is the blank image,
-    not a previous machine's install: a reload of the link boots a fresh
-    machine on the blank disk again, and the earlier machine's state is
-    reached through its checkpoint.
-  - **Plain blank.** The disk is created unpartitioned, for the guest to
-    format, as a real new drive.  Pre-partitioning it as HFS
-    (`blank:HD80SC,hfs`) is not implemented; a spec with a comma is refused.
-  - **Errors are a failed download.** An unknown model, an out-of-range
-    size, or a size the bus does not take marks the row failed with the
-    reason (and a toast), and the machine boots without that disk.
-- `cd=<url>` — streamed into `/opfs/images/cd/` as a UDIF, inserted into the
-  model's CD bay (`machine.attach_cdrom`), on a model that has one.
-- `vrom=<url>` — downloaded into `/opfs/images/vrom/` and passed in the
-  boot document (`machine.boot … vrom=`), so it is this boot's pick for its
-  card's declaration ROM, ahead of any other revision of it already stored
-  (SE/30 / IIcx / IIfx).  One that is not a vROM is rejected like any other
-  medium (above) and the machine boots without it, saying so.  Storing it
-  also offers it to the core's ROM catalog, for later boots.
-- `config=<document>` — the whole configuration document, as the dialog
-  holds it, base64url-encoded JSON; absent, the model's default
-  configuration.  A node it leaves out means that node's default.  The
-  page passes the document through as it is: its `nvram` member (Open
-  Firmware variables) is the core's, which seeds them when it builds the
-  machine -- the page never writes PRAM or NVRAM itself
-  (`tests/lint/no-model-name-matching.test.ts`).  This is how a link
-  carries the NVRAM script a Mac OS X boot on an Old World machine needs
-  ([g3.md](../reference/machines/g3/g3.md) §2.8).
-- **Configuration edits by name** — every other parameter (not media, not
-  one the page reads for something else) edits the configuration document
-  the boot uses (`config=` if given, else the model's default), through the
-  dialog's own editors
-  ([`lib/urlConfig.ts`](../../app/web2/src/lib/urlConfig.ts)); the core
-  validates the result as it does any document:
-  - `<option id>=<value>` — any scalar option of the model's tree
-    (`catalog.profile(model).options`): `addressing=32`, `memory=32768`
-    (`ram=` is the same), `appletalk=inactive`, `imagewriter=imagewriter2`,
-    `power_supplies=two`.  The
-    value is a value id or its label, ignoring case and spaces (`32-bit`,
-    `32MB`).
-  - `display=<device>` — the display device the monitor is plugged into
-    (`builtin`, `nubus_9`, `pci_1`), on a configuration with several.
-  - `monitor=<id>` — the monitor on it (`13in_rgb`, `21in_rgb`; the tree's
-    `monitors`).
-  - `mode=<W>x<H>x<D>` — its startup video mode (`1152x870x8`); `<W>x<H>`
-    alone is the deepest mode at that size.  Without `monitor=`, the
-    device's monitors are searched for it, the plugged-in one first.
+The parameters themselves — names, values, examples, and how to write a
+link that works (encoding, where files can live, archive.org) — are
+documented for users in [URL parameters](../user/url-parameters.md), and only
+there. What follows is how the page implements them.
 
-  A value the tree does not offer is shown in a toast and left out (the
-  machine boots without that edit); an option the model does not have
-  (`addressing=` on a Plus) is skipped with a console warning.  The edits are
-  construction choices: the seeding step writes the PRAM records they decide
-  (MMFlags for the addressing mode, the slot record for the mode) before the
-  first instruction.  Mac OS 7.6 and later need `addressing=32` on the 68k
-  Macs whose default is 24-bit; without it they set it themselves and
-  restart (two startup chimes).
-- `speed=paced|accelerated|turbo` — the toolbar's pacing mode from the
-  start, set once on the page's run loop (`pacing.mode`); pacing is host
-  state, so every machine the page boots or restores runs under it.  Any
-  other value (the retired aliases `max`/`realtime`/`hardware` included) is
-  ignored with a warning toast.  The wasm module takes no command line.
-- `model=<id>` — preferred machine id (must be in the ROM's compatible
-  list).
-- `skin=<id>` — show this load in another skin (an id from
-  [`skins/registry.ts`](../../app/web2/src/skins/registry.ts)); not saved,
-  and an unknown id is ignored.  Read by `state/appearance.svelte.ts` and
-  `index.html`'s pre-paint script, not by `urlMedia`, and matched exactly.
+| Parameter | Where it goes |
+|---|---|
+| `rom=` | `/opfs/images/rom/`, named by content id; boots the first compatible model, or `model=`. Given twice, the two chip halves are interleaved in the order whose own checksum verifies (`machine.rom.identify`). |
+| `fdN=` | `/opfs/images/fd/`; inserted into drive N when the model has it. |
+| `hdN=` | Streamed into `/opfs/images/hd/` as a compact UDIF (a zip member or gzip body unpacked on the way); attached to the model's N-th hard-disk bay with `machine.attach_hd(path, N)`, or, with a `config=`/`storage=`, to that configuration's N-th hard disk through the bay's `insert`. The startup device is the configuration's; the core writes it as it builds the machine (`src/machines/runtime/config_seed.c`, the Lisa's in `lisa.c`). A bare HFS volume or a driverless partitioned disk is attached through the volume wrapper ([bare-volume-wrapper.md](../internals/core/storage/bare-volume-wrapper.md)). |
+| `hdN=blank:` / `fdN=blank:` | Created by `bus/urlMedia.ts::provideBlank` the way the New Machine dialog does ([`lib/blankMedia.ts`](../../app/web2/src/lib/blankMedia.ts)); a SCSI/ATA spec goes unchanged to `files.create(path, "hd", spec)` (`drive_catalog_parse_size`). The file is `/opfs/images/<hd\|fd>/blank_<spec>_<slot>_<hash><ext>`, `<hash>` an 8-hex FNV-1a of the media parameters in a fixed order (`blank!:` hashes as `blank:`), so a reload reuses it; `blank!:` recreates it. A hard disk is created once the ROM has chosen the model, since its bus decides what it is. |
+| `cd=` | Streamed into `/opfs/images/cd/` as a UDIF; `machine.attach_cdrom`. |
+| `vrom=` | `/opfs/images/vrom/`; passed in the boot document (`machine.boot … vrom=`) and offered to the core's catalog. |
+| `config=` | Base64url JSON configuration document, passed through as it is (its `nvram` member is seeded by the core). |
+| everything else | A configuration edit by name ([`lib/urlConfig.ts`](../../app/web2/src/lib/urlConfig.ts)): option ids and labels through the dialog's own editors, `display`/`monitor`/`mode`, `storage`/`startup`, `nvram.<variable>`. Names the page reads for something else are listed in `PAGE_PARAM` there and are never treated as options; a unit test (`app/web2/tests/unit/urlConfig.test.ts`) keeps the option trees clear of them. |
+| `speed=` | `pacing.mode` on the page's run loop, once. |
+| `skin=` | Read by `state/appearance.svelte.ts` and `index.html`'s pre-paint script, not by `urlMedia`. |
 
-**Names are case-insensitive** (configuration edits too): `ROM=`, `Rom=` and `rom=` are one
-parameter, `HD0=` is `hd0=`, and a bare `HD=` / `FD=` means `hd0` / `fd0`.
-The first occurrence of a name wins; a second spelling of it is ignored
-with a console warning.
+**Names** are case-insensitive; the first occurrence of a name wins and a
+later spelling is ignored with a console warning; a bare `HD=`/`FD=` is
+`hd0`/`fd0`.
 
-**A value may continue through a container.**  The first path segment
-with a container extension (`.zip`, `.sit`, `.sea`, `.cpt`, `.hqx`,
-`.bin`) that has more path after it ends the container's URL; the rest,
-percent-decoded, is the member to take out of it:
+**Containers.** The first path segment with a container extension (`.zip`,
+`.sit`, `.sea`, `.cpt`, `.hqx`, `.bin`) that has more path after it ends the
+container's URL; the rest, percent-decoded, names the member. The container
+is fetched whole and unpacked by the core's archive reader
+(`files.archive.extract`); the member is matched by exact path, then
+ignoring case, then by a unique base name.
 
-```
-ROM=https://host/path/roms.zip/Mac%20IIci/iici.rom
-FD1=https://host/disks/Games.sit/Dark%20Castle.img
-```
+**URLs are fetched as given** — the page has no per-host routing. An
+`http://` value on an `https://` page is refused before fetching.
 
-The container is fetched whole and unpacked by the core's archive reader
-(`files.archive.extract`, peeler: zip with Zip64 and data descriptors,
-StuffIt, Compact Pro, BinHex, MacBinary, tar); the member is found among
-what it holds by exact path, then ignoring case, then by a unique base
-name.  A container named with no member keeps the old behaviour (a zip's
-first file, `._` sidecars aside; a Mac archive's `files.find_media` pick).  A missing member is reported with the first
-few names the container does hold.
+**Stored names.** A downloaded disk is stored under its slot and the local
+fetch time (`hd0_2026-10-04_17-42-05.dmg`); a ROM, video ROM or PCI ROM under
+its content id.
 
-**Encoding.**  Write a value `encodeURIComponent`-encoded.  Browsers let
-`:` and `/` through unencoded, so a hand-typed URL works — *unless* it
-contains `&` (splits the query), `#` (ends it), `+` (becomes a space) or
-`%` (starts an escape).  A value that has a query string of its own
-(`…/view_archive.php?archive=…&file=…`) must be encoded as a whole.
-Spaces may be typed or written `%20`.
+**Downloaded before.** A hard disk or CD a URL brings is stored as a UDIF
+that records the value it was fetched from (`gs-origin`; `files.udif_open`,
+`files.convert` and `files.archive.import` take it as `origin`), on every way
+in (streamed import, a staged small disk, a `.dmg` rewritten to carry it, a
+Mac-archive member, a QCOW2 converted by `files.convert`). Before
+downloading an `hd*=` or `cd=` value the page reads `files.udif_info` of
+each stored `.dmg` and attaches one whose `origin` equals the value
+exactly. Floppies and ROMs carry no origin. The lookup is the page's; the
+core only records and reports the string.
 
-**URLs are fetched as given.**  The page has no routing for any host: it
-requests exactly the URL in the value (or, for a container member path,
-that container).  A link that needs a particular endpoint — one that sends
-CORS headers, a server-side extraction — names it itself.
-
-For archive.org, whose `/download/<item>/<file>` URLs send no CORS headers
-(a page on another origin cannot read them), write links this way
-(verified 2026-10-04 with `Origin: https://pappadf.github.io`):
-
-| What | Link to | Notes |
-|---|---|---|
-| a whole file | `https://archive.org/cors/<item>/<file>` | the file path that carries CORS headers; ignores `Range` |
-| a file inside a zip | `https://<server>/view_archive.php?archive=<dir>/<zip>&file=<member>` | the item's file server extracts the member, with CORS; `<server>` and `<dir>` are the `server` and `dir` fields of `https://archive.org/metadata/<item>`; escape `file=` (a member named with `&` is `%26`), then encode the whole URL inside the value |
-| a file inside a StuffIt/Mac archive | `https://archive.org/cors/<item>/<x.sit>/<member>` | the page fetches the archive and unpacks the member itself |
-
-archive.org's own `/download/<item>/<x.zip>/<member>` redirects a browser
-to `view_archive.php` with the member name unescaped, so a member whose
-name contains `&` fails there (503); linking `view_archive.php` directly
-avoids that.  If archive.org moves an item to another file server, its
-`view_archive.php` links need the new `server`.  Neither endpoint serves
-partial content, so remote media is always downloaded whole (then kept in
-OPFS like any upload).
-
-**Names.**  A downloaded file is stored, listed in the Images tab and shown
-in the progress view under its slot and the local date and time it was
-fetched (`hd0_2026-10-04_17-42-05`, stored as `hd0_2026-10-04_17-42-05.dmg`
-when compressed) — nothing in a URL says reliably what it serves, so none
-of it goes into the name.  A ROM, video ROM or PCI ROM is stored under its
-own content id as always.
-
-**Downloaded before.**  A hard disk or CD a URL brings is always stored as
-a compact UDIF, whatever its size, and records the value it was fetched
-from in the image (`gs-origin`; `files.udif_open`, `files.convert` and
-`files.archive.import` take it as `origin`).  That holds on every way in:
-the streamed import; a small disk (staged, then converted); a `.dmg` stored
-as downloaded (rewritten to carry it); and a Mac-archive member the
-streamed import refuses (a Disk Copy 6 / NDIF image), unpacked, then
-converted; and a QCOW2 image, which cannot be written as it arrives (its
-clusters need not be in disk order), staged as it is, then converted by the
-core (`files.convert`) and the staged copy removed.  Before downloading an `hd*=` or `cd=` value, the page reads `files.udif_info` of each `.dmg` in
-that category's store and, when one's `origin` is the value exactly, attaches
-it instead: nothing is downloaded, and the progress view shows "Already
-stored".  A stored image is never written to (a machine's writes go to a
-delta of its own), so it is still what was downloaded.  The match is on the
-value as given — two spellings of one file download twice — and a URL whose
-content has since changed keeps the old copy until it is deleted in the
-Images tab.  Floppies and ROMs carry no origin and are fetched every time.  The lookup is the page's: the core only records and reports the
-string.
-
-**Mixed content.**  An `http://` value on an `https://` page is refused
-before fetching (the browser would block it), with a message saying so;
-network, CORS, 404 and member-not-found failures are each reported as
-such.
-
-**Worked example** — a Macintosh IIci booting System 7.5.3 off a bare
-archive.org volume, with the ROM taken out of archive.org's ROM archive
-(shown with the `ROM=` value decoded for reading; encode it as a whole):
-
-```
-https://pappadf.github.io/gs-pages/staging/
-  ?ROM=https://ia800908.us.archive.org/view_archive.php?archive=/12/items/mac_rom_archive_-_as_of_8-19-2011/mac_rom_archive_-_as_of_8-19-2011.zip&file=368CADFE%20-%20Mac%20IIci.ROM
-  &HD0=https://archive.org/cors/AppleMacintoshSystem753/System7_5_3.img
-```
-
-which, as a link, is (one line, no spaces):
-
-```
-https://pappadf.github.io/gs-pages/staging/?ROM=https%3A%2F%2Fia800908.us.archive.org%2Fview_archive.php%3Farchive%3D%2F12%2Fitems%2Fmac_rom_archive_-_as_of_8-19-2011%2Fmac_rom_archive_-_as_of_8-19-2011.zip%26file%3D368CADFE%2520-%2520Mac%2520IIci.ROM&HD0=https://archive.org/cors/AppleMacintoshSystem753/System7_5_3.img
-```
-
-A **Macintosh IIfx** with an 8•24 card booting Mac OS 8.1, in 32-bit mode
-from the first instruction (so it boots once), on a 21″ display at 1152 × 870
-in 256 colors — the configuration edits after the media (values decoded):
-
-```
-https://pappadf.github.io/gs-pages/staging/
-  ?ROM=https://ia800908.us.archive.org/view_archive.php?archive=/12/items/mac_rom_archive_-_as_of_8-19-2011/mac_rom_archive_-_as_of_8-19-2011.zip&file=4147DD77%20-%20Mac%20IIfx.ROM
-  &VROM=https://ia800603.us.archive.org/view_archive.php?archive=/3/items/Macintosh_ROMs_Collection_1990s/Mac_ROMs.zip&file=Mac_ROMs%2FMisc%2FVideo%20cards%2FApple%20Macintosh%20Display%20Card%208-24%2FTrident%208-24%2F341-0868.BIN
-  &HD0=https://archive.org/cors/Macintosh_Garden_OS_Collection/IIfx_Mac_OS_8.1_volume.sit/IIfx%20Mac%20OS%208.1%20volume.iso
-  &addressing=32&monitor=21in_rgb&mode=1152x870x8
-```
-
-A **Lisa 2** booting the Office System 3.1, all from archive.org — the Rev H
-boot ROM as its two chip dumps from the `lisa-software` item, and an IDLE
-ProFile image out of a zip (values decoded for reading):
-
-```
-https://pappadf.github.io/gs-pages/staging/
-  ?ROM=https://ia600103.us.archive.org/view_archive.php?archive=/21/items/lisa-software/Lisa%20Software.zip&file=Lisa%20Software%2Ffirmware%2F341-0175-H.BIN
-  &ROM=https://ia600103.us.archive.org/view_archive.php?archive=/21/items/lisa-software/Lisa%20Software.zip&file=Lisa%20Software%2Ffirmware%2F341-0176-H.BIN
-  &HD0=https://ia600806.us.archive.org/view_archive.php?archive=/22/items/apple-lisa-profile-hd-disk-images-for-lisaem-and-idle-lisa-office-system-3.1-lis/IDLE_LOS3.1-after1stBoot.zip&file=profile.raw
-```
-
-The IDLE images in that item are raw 532-byte-block ProFile disks; the
-Office System 3.1, Workshop 3.0 and Xenix ones boot (verified 2026-09-28);
-`IDLE_MacWorksXL30` stops with boot-ROM error 23.  The `LisaEM_*` ones <!-- lint-allow: LisaEm -->
-are DiskCopy 4.2 ProFile images (20 tag bytes per block, logical block
-order) and attach as they are: link the `.dc42` member as `HD0=`
-(`LisaEM_LOS3.1with7LisaApps.zip`, member `lisaem-profile.dc42`, boots the Office <!-- lint-allow: LisaEm -->
-System with LisaWrite, LisaDraw and the rest installed; verified headless
-2026-10-03).  The
-`apple-lisa-h-1983` item's chip dumps do not verify (scattered single-bit
-differences from the known Rev H ROM) and are refused.
-
-`AppleMacintoshSystem701/System7_0_1.img` is a
-Plus-only minimal install: pair it with
-`4D1F8172%20-%20MacPlus%20v3.ROM`.  The e2e spec
-`tests/e2e/web2-specs/url-archive-boot.spec.ts` replays the IIci and Lisa
-links with archive.org's endpoints routed to the gs-test-data copies.
+The e2e spec `tests/e2e/web2-specs/url-archive-boot.spec.ts` replays
+archive.org links with the endpoints routed to the test-data copies.
 
 Downloads run one at a time and stream to the scratch area through the
 same chunked writer as uploads (`bus/upload.ts::streamToOpfs`), so an
@@ -1550,9 +1347,10 @@ consumes, so a replaced node cannot race its successor.
 
 ## Shared-heap transports
 
-Four paths move data through the wasm heap instead of the bridge: the
-camera, the microphone, audio out and the Voodoo2/printer command
-rings. Each starts with a control block whose first two words are a
+Several transports move data through the wasm heap instead of the
+mailbox: the camera, the microphone, audio out, the Voodoo2 and printer
+command rings, the Rage 128 takeover, and the download transfer buffers.
+The camera, microphone and audio-out transports each start with a control block whose first two words are a
 magic and a version, followed by the `(offset, size)` pairs of what it
 carries; the C side fills the block before it announces the pointer,
 and JS derives every offset from it and refuses, with a toast, a block
@@ -1575,8 +1373,9 @@ through `Module.HEAPU8`, flips the active index and bumps `seq`; the
 itself rule out a tear — a reader still copying slot A can see the
 writer finish B, flip, and start on A — so the reader checks `seq`
 after its copy and retries. Staleness is at most one frame and no locks
-cross the thread boundary. The bridge is deliberately not involved: it
-caps at ~4 KB per call, and a frame is 1.2 MB.
+cross the thread boundary. The mailbox is deliberately not involved: an
+event never blocks the emulator thread, and bulk data travels in shared
+buffers, not in records.
 
 The camera button in the display toolbar is the master toggle (its click
 is also the user gesture `getUserMedia` needs) and is shown only on

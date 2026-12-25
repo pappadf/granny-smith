@@ -25,18 +25,20 @@ ns_t *ns_new(const ns_ops_t *ops, void *ctx, source_t *src) {
     ns->ops = ops;
     ns->ctx = ctx;
     ns->src = source_retain(src);
-    ns->refs = 1;
+    atomic_init(&ns->refs, 1);
     return ns;
 }
 
 ns_t *ns_retain(ns_t *ns) {
     if (ns)
-        ns->refs++;
+        atomic_fetch_add_explicit(&ns->refs, 1, memory_order_relaxed);
     return ns;
 }
 
 void ns_release(ns_t *ns) {
-    if (!ns || --ns->refs > 0)
+    // The 1 -> 0 transition frees: acq_rel so every use before another
+    // thread's release happens before the free.
+    if (!ns || atomic_fetch_sub_explicit(&ns->refs, 1, memory_order_acq_rel) > 1)
         return;
     if (ns->ops && ns->ops->close)
         ns->ops->close(ns);

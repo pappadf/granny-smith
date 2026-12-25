@@ -68,7 +68,7 @@ static const char *const REG_WR_NAMES[16] = {"Data",   "Timer",     "Error", "Pa
                                              "Zeroes", "Ones",      "Intr",  "Step",   "CurTrack", "CurSect",
                                              "Gap",    "FirstSect", "NSect", "IntMask"};
 
-// Handshake bits (§3.3) — the three this model drives
+// Handshake bits (reference page §2.5) — the three this model drives
 #define H_INT_PENDING 0x02u // an enabled interrupt is pending
 #define H_RDDATA      0x04u // bit 2 RDData: "direct read of drive data"
 #define H_SENSE       0x08u // bit 3 Sense: "direct read of rddata input"
@@ -84,12 +84,13 @@ static bool drive1_selected(swim3_t *sw) {
 }
 
 // The {SEL,CA2,CA1,CA0} drive-register address currently addressed: SEL is
-// mode bit 5 (HeadSelect), CA0-2 are Phase bits 0-2 (§5).
+// mode bit 5 (HeadSelect), CA0-2 are Phase bits 0-2 (reference page §3.10).
 static uint32_t drive_addr(swim3_t *sw) {
     return ((sw->mode & SWIM3_M_HEADSEL) ? 8u : 0u) | (sw->phase & SWIM3_PH_CA_MASK);
 }
 
-// The drive's sense response for the currently addressed register (§5.2).
+// The drive's sense response for the currently addressed register (reference
+// page §3.10, the sense registers).
 // Reading a sense address also ROUTES a head: addresses 4 / 12 select head
 // 0 / 1 for data transfer, and during a GCR format the driver uses 1 / 15
 // instead, because those read back as 1 while it writes from the index.
@@ -166,7 +167,7 @@ static void route_head(swim3_t *sw) {
 }
 
 // A control strobe: LSTRB (phase bit 3) rose with address {SEL,CA2,CA1,CA0}
-// (§5.1).  CA2 carries the on/off data bit, so each function has an "on"
+// (reference page §3.10, the control registers).  CA2 carries the on/off data bit, so each function has an "on"
 // and an "off" address four apart.
 static void drive_strobe(swim3_t *sw) {
     uint32_t addr = drive_addr(sw);
@@ -182,7 +183,7 @@ static void drive_strobe(swim3_t *sw) {
         sw->motor_on = 1;
         floppy_mech_set_motor(fd, FD, true);
         break;
-    case 6: // wMotorOff — the drive forgets its GCR/MFM mode (§11.12)
+    case 6: // wMotorOff — the drive forgets its GCR/MFM mode (reference page §3.10)
         sw->motor_on = 0;
         sw->mfm_mode = 0;
         floppy_mech_set_motor(fd, FD, false);
@@ -210,7 +211,7 @@ const event_decl_t swim3_events[] = {
     {NULL,     false}
 };
 
-// === Interrupts (§7.9) ======================================================
+// === Interrupts (reference page §2.7) ======================================================
 
 void swim3_update_irq(swim3_t *sw) {
     bool level = (sw->mode & SWIM3_M_ENABLE_INTS) && (sw->intr & sw->intmask);
@@ -225,7 +226,7 @@ void swim3_raise(swim3_t *sw, uint8_t bits) {
 
 // === Timer (reg 1) ==========================================================
 //
-// A 1 us countdown (SWIM3-ERS:76): a loaded value decrements at 1 MHz,
+// A 1 us countdown (reference page §2.8): a loaded value decrements at 1 MHz,
 // independent of ClockDiv2, and TIMER_DONE (interrupt bit 0) is generated
 // when the count reaches zero.  The ERS leaves the read-back of a running
 // count and write-0-to-stop unstated; both are modelled, because Copland's
@@ -355,7 +356,7 @@ uint8_t swim3_peek(swim3_t *sw, unsigned reg) {
     return swim3_read_reg(sw, reg, true);
 }
 
-// Return the chip to its power-on state (ERS v1.2 §3.10).
+// Return the chip to its power-on state (reference page §2.14).
 //
 // Two things drive this: the guest's self-clearing SoftReset bit in the
 // Setup register, and the board's /RESET net -- the SWIM3 has a hardware

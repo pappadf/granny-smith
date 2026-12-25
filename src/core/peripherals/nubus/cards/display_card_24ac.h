@@ -70,7 +70,8 @@
 // into, which works at any base.
 
 // Engine registers, high in slot space (from the vrom RE).  All
-// display registers are byte-wide, lane-3 only (spaced by 4).
+// display registers are byte-wide; STATUS/CONFIG sit on lane 2 and
+// VIDCTL/CONTROL on lane 3 (adjacent bytes of one longword).
 //   STATUS  read  : byte at 0xD00402 — [2:0] depth/mode (cdev), [3] card
 //                   class, [4] VBL/sync busy poll (vrom video driver)
 //   VIDCTL  rw    : byte at 0xD00403 — vrom video control latch (see below)

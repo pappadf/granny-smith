@@ -197,10 +197,7 @@ struct object *sound_object_new(const sound_surface_t *s) {
 }
 
 struct object *sound_object_new_as(const sound_surface_t *s, const char *class_name) {
-    const class_desc_t *cls = &sound_surface_class;
-    for (size_t i = 0; class_name && i < sizeof sound_classes / sizeof sound_classes[0]; i++)
-        if (strcmp(class_name, sound_classes[i]->name) == 0)
-            cls = sound_classes[i];
+    const class_desc_t *cls = sound_class_named(class_name);
     if (!s)
         return NULL;
     sound_surface_t *copy = (sound_surface_t *)malloc(sizeof(*copy));

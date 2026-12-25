@@ -24,7 +24,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-struct nubus_monitor; // nubus/card.h: one monitor row of a card kind
+#include "card_monitor.h" // card_monitor_t: one monitor row of a card kind
 
 // === Type Definitions ===
 
@@ -61,26 +61,23 @@ int card_slot_table_check(slot_opts_t *table, int n_slots, card_entry_check_fn c
 bool card_slot_entry_valid(slot_opts_t *e, int slot, card_entry_check_fn check, const void *slots, const char *model,
                            char *why, size_t why_len);
 
-// The monitor rows a slot entry may name: a card kind's `monitors` (a
-// sentinel-terminated nubus_monitor_t array, NULL for a card without video).
-
 // Does `monitor` (slot_opts_t.monitor) name a row of `rows`?  "" (the card's
 // default) and "none" (nothing plugged in) always do.  The one check of an
 // entry's monitor, for both buses.
-bool card_monitor_check(const struct nubus_monitor *rows, const char *monitor);
+bool card_monitor_check(const card_monitor_t *rows, const char *monitor);
 
 // The row an entry's `monitor` names: its row, the first row for "" (the
 // card's default), NULL for "none" or a card without rows.
-const struct nubus_monitor *card_monitor_row(const struct nubus_monitor *rows, const char *monitor);
+const card_monitor_t *card_monitor_row(const card_monitor_t *rows, const char *monitor);
 
 // Plug `row` into the entry: its monitor and sense become the row's, or
 // "none" and MACHINE_SENSE_NONE for NULL.
-void card_entry_set_monitor(slot_opts_t *e, const struct nubus_monitor *row);
+void card_entry_set_monitor(slot_opts_t *e, const card_monitor_t *row);
 
 // The 6-bit extended sense code `row` answers the extended probe with: its
 // ext_sense, else what its strap alone reads (an undriven line reads its own
 // strapped level).  NULL -- no cable -- reads $3F, every line high.
-uint8_t card_monitor_ext_sense(const struct nubus_monitor *row);
+uint8_t card_monitor_ext_sense(const card_monitor_t *row);
 
 // What Apple's three sense lines read (bit 2 = line 2 .. bit 0 = line 0;
 // 1 = high) when the card drives the lines in `driven` low: nothing driven

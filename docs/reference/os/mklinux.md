@@ -328,7 +328,7 @@ with the pages that document them:
 | Serial | the SCC channels behind AMIC | [amic.md](../machines/pdm/amic.md) §3.5 |
 | Video | on-board RAM-framebuffer video through Ariel II and AMIC | [ariel.md](../machines/pdm/ariel.md) §1.4, §3.2 |
 | Input | ADB keyboard and mouse through the Cuda transport | [pdm.md](../machines/pdm/pdm.md) §4.7 |
-| Floppy | SWIM III | [swim3.md](../machines/pdm/swim3.md) — no DR3 evidence ([§6](#6-open-questions), item 6) |
+| Floppy | SWIM III | [swim3.md](../hardware/swim3.md) — no DR3 evidence ([§6](#6-open-questions), item 6) |
 
 The corpus establishes the interfaces below and little else at driver level. The released
 kernel's PDM drivers — their AMIC DMA register idioms, their SCC interrupt
@@ -411,8 +411,10 @@ The Linux server's console keymap, from the released platform headers
 | — | — | Right Control | `$7D` |
 
 The right-hand modifiers `$7B`/`$7C`/`$7D` are intercepted as modifiers **before** the
-keymap table is consulted, and the keymap's `$3B`–`$3E` entries carry the vi-style
-letters `h l j k` [6] — dead code for the same reason. The consequence is §5.2.
+keymap table is consulted [6]. These are the raw ADB codes a keyboard sends: the arrows
+arrive at `$3B`–`$3E`, as Apple keyboards send them (`$7B`–`$7E` are Mac OS's *virtual*
+key codes for the arrows, produced from the raw codes by the system's key map, not codes
+on the wire).
 
 ### 3.5 Serial
 
@@ -596,16 +598,10 @@ initialises the command before the chain [6]. The consequence for any bring-up: 
 target disk must arrive at the installer already carrying an Apple partition map, laid
 out from Mac OS (§4.2).
 
-### 5.2 The Extended-Keyboard arrow keys do not work
+### 5.2 Arrow keys arrive as raw ADB codes
 
-The console keymap of §3.4 puts the arrows at `$3B`–`$3E`; Mac OS (and the Macintosh
-Extended Keyboard) puts the down-arrow at `$7D`. In the MkLinux console the keycode
-`$7D` is intercepted as right-Control before the keymap is consulted [6], so an input
-path that types a down-arrow by the Mac OS convention silently taps right-Control and
-moves nothing [8] (*observed*). The workaround the recorded bring-up used is to send
-`$3D`/`$3E` directly for down/up while the console is on screen; Return, Tab and Space
-carry the same keycode in both worlds [8]. The same trap presumably awaits any
-software ported to the console without re-reading the platform headers.
+The MkLinux console reads raw ADB key codes (§3.4), so an input path must send the
+arrows as `$3B`–`$3E`, as a real keyboard does.
 
 ### 5.3 The `MkLinux.prefs` splash and the hands-free boot
 

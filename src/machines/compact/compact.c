@@ -87,6 +87,16 @@ typedef struct compact_board {
     // its own, so the board's disk-speed PWM (the sound buffer's low bytes)
     // sets its spindle (compact_pwm_rpm).
     bool pwm_disk_speed;
+    // The Plus: its 128 KB ROM is disabled wherever A17 = 1 (Guide 2e,
+    // Figure 3-2 note), so each 256 KB stride of the ROM window holds the
+    // ROM once and nothing above it -- the hole the Plus ROM's SCSI probe
+    // tests.  The other boards repeat their ROM without holes (Figures 3-1
+    // and 3-3; the 64 KB ROM of the 128K/512K is drawn the same way).
+    bool rom_a17_hole;
+    // The IWM/SWIM select's window: the Plus decodes $C00000-$DFFFFF, the
+    // 128K/512K $D00000-$DFFFFF (Guide 2e, Figures 3-2 and 3-1); 0 is the
+    // BBU boards' $D80000-$DFFFFF.
+    uint32_t floppy_base;
 } compact_board_t;
 
 // The model's board descriptor (hw_profile_t.board).
@@ -202,10 +212,6 @@ static void compact_via_irq(void *context, bool active);
 static void compact_scc_irq(void *context, bool active);
 static void compact_update_ipl(config_t *cfg, int source, bool active);
 
-// ============================================================
-// Video buffer helper (family address constants)
-// ============================================================
-
 // Interrupt source bits in the router's irq, matching the M68K_BOARD_IRQ_* /
 // AV_IRQ_* convention.  These are a source MASK, not an IPL level: the PALs
 // (or the BBU) derive the level from the set of asserted sources
@@ -244,8 +250,10 @@ static const board_io_range_t compact_scsi_rows[] = {
 
 // ROM start in the 24-bit address space (== the RAM ceiling of 4 MB)
 #define COMPACT_ROM_START 0x400000UL
-// ROM region end: the ROM decode stops where the SCSI window starts
-#define COMPACT_ROM_END 0x580000UL
+// ROM region end: every compact selects the ROM through $4FFFFF (Guide 2e,
+// Figures 3-1 to 3-3; the SE text: "$40 0000 through $4F FFFF ... selects
+// the ROM"); $500000-$57FFFF decodes nothing.
+#define COMPACT_ROM_END 0x500000UL
 
 // The 2.5 MB SIMM configuration, and the 2 MB row it starts with
 #define COMPACT_RAM_2_5MB   0x280000UL
@@ -255,15 +263,17 @@ static const board_io_range_t compact_scsi_rows[] = {
 #define COMPACT_OVLY_RAM_START 0x600000UL
 #define COMPACT_OVLY_RAM_END   0x800000UL
 
-// The IWM/SWIM window ($DFE1FF is the chip's base; A9-A12 select the register)
+// The IWM/SWIM window ($DFE1FF is the chip's base; A9-A12 select the
+// register): the BBU boards' default, and the end of every board's window
+// (compact_board_t.floppy_base).
 #define COMPACT_FLOPPY_BASE 0xD80000UL
-#define COMPACT_FLOPPY_SIZE 0x080000UL
+#define COMPACT_FLOPPY_END  0xE00000UL
 // The IWM's (or the SWIM's) window: A12..A9 on the chip's four select pins,
 // a $200 stride.  The chip rides the low byte lane, but the model has always
 // let either lane reach it; a wide cycle reads open bus.
 static const board_io_range_t compact_floppy_rows[] = {
     {.base = 0,
-     .end = COMPACT_FLOPPY_SIZE,
+     .end = 0x200000,
      .device = BOARD_DEV_FLOPPY,
      .xform = BOARD_IO_REG,
      .debug_name = "floppy",
@@ -287,6 +297,8 @@ static const board_io_range_t compact_floppy_rows[] = {
 // the descriptor's `bits` field and marks the framebuffer dirty so the
 // renderer re-uploads on the next frame.
 static void compact_video_select(compact_video_t *v, bool main) {
+    if (v->display.bits && v->main == main)
+        return; // the buffer did not change: nothing to redraw
     v->main = main;
     uint32_t addr = v->ram_size - COMPACT_SCREEN_FROM_TOP - (main ? 0 : COMPACT_ALT_SCREEN_BELOW);
     v->display.bits = v->ram + addr;
@@ -314,12 +326,6 @@ static void video_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t compact_video_life = {.save = video_life_save, .load = video_life_load};
 
-// Built by the engine (machine_build.h): the descriptor over the main buffer,
-// which is what an undriven PA6 selects; a restore's block replaces it.  A
-// cold boot blanks both buffers, so it scans out black rather than the white
-// that zeroed DRAM gives at 1 bpp.  The framebuffer IS main RAM, so this only
-// touches the two visible windows, and only before the guest runs -- the
-// ROM's RAM test writes and reads back its own patterns over them regardless.
 // The framebuffer view's descriptor (NULL before a buffer is selected).
 static display_t *compact_fb_resolve(void *owner) {
     compact_video_t *v = owner;
@@ -333,6 +339,12 @@ static uint64_t compact_fb_base(void *owner) {
     return v->display.bits ? (uint64_t)(v->display.bits - v->ram) : 0;
 }
 
+// Built by the engine (machine_build.h): the descriptor over the main buffer,
+// which is what an undriven PA6 selects; a restore's block replaces it.  A
+// cold boot blanks both buffers, so it scans out black rather than the white
+// that zeroed DRAM gives at 1 bpp.  The framebuffer IS main RAM, so this only
+// touches the two visible windows, and only before the guest runs -- the
+// ROM's RAM test writes and reads back its own patterns over them regardless.
 static void *compact_video_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     compact_video_t *v = calloc(1, sizeof *v);
@@ -449,16 +461,17 @@ static void compact_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, d
     *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = ram_native_pointer(cfg->memory_map, 0) + off};
 }
 
-// The ROM's window, $400000-$57FFFF: the image mirrored, read-only.  Address
-// line A17 relative to the ROM base tells the ROM from the I/O space: of
-// every 2 x ROM-size stride the first half is the ROM, the second nothing
-// (256 KB mirrors for the 128 KB Plus ROM).
+// The ROM's window, $400000-$4FFFFF: the image mirrored, read-only.  On the
+// Plus (compact_board_t.rom_a17_hole) A17 relative to the ROM base disables
+// the 128 KB ROM: of every 256 KB stride the first half is the ROM, the
+// second nothing.  Every other board repeats its image without holes.
 static void compact_resolve_rom(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
     config_t *cfg = ((compact_state_t *)owner)->cfg;
     uint32_t rom_pages = cfg->machine->rom_size >> MEM_PAGE_SHIFT;
-    uint32_t in_cycle = (page - (COMPACT_ROM_START >> MEM_PAGE_SHIFT)) % (rom_pages * 2);
+    uint32_t stride = compact_board(cfg)->rom_a17_hole ? rom_pages * 2 : rom_pages;
+    uint32_t in_cycle = (page - (COMPACT_ROM_START >> MEM_PAGE_SHIFT)) % stride;
     if (in_cycle >= rom_pages)
-        return; // the I/O half: nothing decodes here
+        return; // A17 = 1 on the Plus: nothing decodes here
     *rd = (decode_side_t){.kind = DECODE_HOST,
                           .host = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map)) +
                                   (in_cycle << MEM_PAGE_SHIFT)};
@@ -658,7 +671,8 @@ static void *compact_board_construct(struct object *self, const void *params, co
                                              .port = &floppy_reg_port,
                                              .unmapped_read = 0xFF,
                                              .wide_open_bus = true};
-    memory_map_add(cfg->memory_map, COMPACT_FLOPPY_BASE, COMPACT_FLOPPY_SIZE, "floppy", &board_io_row_iface,
+    uint32_t floppy_base = board->floppy_base ? board->floppy_base : COMPACT_FLOPPY_BASE;
+    memory_map_add(cfg->memory_map, floppy_base, COMPACT_FLOPPY_END - floppy_base, "floppy", &board_io_row_iface,
                    &st->floppy_decode);
     return st;
 }
@@ -692,11 +706,12 @@ static const class_desc_t compact_board_class = {
 // SCSI interrupt (BBU boards)
 // ============================================================
 
-// True when VIA PB6 (vH4) drives low: the SCSI IRQ reaches /IPL0.  "When this
+// True when VIA PB6 (vH4) reads low: the SCSI IRQ reaches /IPL0.  "When this
 // bit is set high, interrupts on the SCSI controller's IRQ line are disabled"
-// (Guide 2e, Table 4-12); an undriven pin counts as high.
+// (Guide 2e, Table 4-12); the pin is pulled up, so undriven it is high.
 static bool compact_scsi_irq_enabled(compact_state_t *st) {
-    return (via_port_direction(st->via1, 1) & 0x40) && !(via_port_output(st->via1, 1) & 0x40);
+    const port8_t *pb = via_port(st->via1, 1);
+    return !((pb->known ? pb->seen : pb->pull) & 0x40);
 }
 
 // Re-derive the SCSI source from the chip's line and the PB6 mask.
@@ -748,8 +763,10 @@ static void compact_children(const void *params, struct object_emit *e) {
     rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
-    // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
-    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
+    // The SCC's PCLK and RTxC: both the 3.672 MHz clock the PALs and the
+    // BBU generate (Guide 2e, ch. 3)
+    object_emit_child(e, "serial", &scc_class,
+                      &(scc_params_t){.pclk_hz = MAC_SCC_CLOCK_HZ, .rtxc_hz = MAC_SCC_CLOCK_HZ});
     // 7.8336 MHz / 783.36 kHz = exactly 10.  VIA PA3's input is held LOW.
     // (PA3 is an output here: vSndPg2 on the PAL boards, vSync on the BBU;
     // the SCC's W/REQ is PA7, vSCCWrReq -- Guide 2e, Table 4-2.)
@@ -772,7 +789,7 @@ static void compact_children(const void *params, struct object_emit *e) {
     int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(board->floppy_chip),
                       &(floppy_params_t){.type = board->floppy_chip, .n_drives = drives});
-    machine_serial_children(e, false);
+    machine_serial_children(e);
 }
 
 // The board's wiring among its devices: the board's peers and the chip each
@@ -805,8 +822,9 @@ static void compact_connect(struct object *self, config_t *cfg) {
     if (board->bbu && board->drive_select)
         *floppy_drive_sel_in(st->floppy) = &st->drive_sel;
 
-    port8_connect(via_port(st->via1, 0), compact_via_pa, st, via_port(st->via1, 0)->pull);
-    port8_connect(via_port(st->via1, 1), compact_via_pb, st, via_port(st->via1, 1)->pull);
+    // Every VIA pin is pulled up: an undriven pin reads high
+    port8_connect(via_port(st->via1, 0), compact_via_pa, st, 0xFF);
+    port8_connect(via_port(st->via1, 1), compact_via_pb, st, 0xFF);
     line_connect(via_irq(st->via1), compact_via_irq, cfg, NULL);
     line_connect(scc_irq(st->scc), compact_scc_irq, cfg, NULL);
     // The RTC's data line rides VIA PB0, its 1 Hz output CA2
@@ -885,15 +903,15 @@ static void compact_via_pa(void *context, uint8_t output, uint8_t changed) {
     compact_video_select(st->video, (output >> 6) & 1);
     // PA5 vHeadSel: the drives' SEL line
     floppy_set_sel_signal(st->floppy, (output & 0x20) != 0);
-    // `output` is `ORA & DDRA`, so an undriven pin reads 0 here
-    bool pa4_driven = (via_port_direction(st->via1, 0) & 0x10) != 0;
+    // `output` is the pins' level: every pin is pulled up, so an undriven
+    // one reads 1
     if (!bbu)
-        // PAL: PA4 is vOverlay, pulled up, so undriven means overlay ON
-        m68k_board_overlay_set_line(&st->overlay, !pa4_driven || (output & 0x10) != 0);
+        // PAL: PA4 is vOverlay, so undriven means overlay ON
+        m68k_board_overlay_set_line(&st->overlay, (output & 0x10) != 0);
     else if (board->drive_select)
         // BBU: PA4 vDriveSel picks the lower (1) or the upper (0) internal
-        // drive for /ENBL1; undriven counts as lower.
-        line_set(&st->drive_sel, pa4_driven && !(output & 0x10));
+        // drive for /ENBL1; undriven reads as lower.
+        line_set(&st->drive_sel, !(output & 0x10));
     // PA3: vSndPg2 on the PAL boards (0 = the alternate sound buffer); vSync
     // on the BBU (not modelled), which has no alternate sound buffer, so the
     // main one always plays.
@@ -1041,12 +1059,15 @@ static const builtin_video_desc_t compact_builtin_video = {
 
 // 128K, 512K: PALs, IWM, no SCSI, the 400K drive on the disk-speed PWM
 static const compact_board_t compact_board_pal = {
-    .bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM, .pwm_disk_speed = true};
+    .bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM, .pwm_disk_speed = true, .floppy_base = 0xD00000};
 // 512K enhanced: the same board with the Plus's 800K drive, which regulates
-// its own speed
-static const compact_board_t compact_board_512ke = {.bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM};
+// its own speed.  It carries the Plus ROM, but the 512K board repeats the
+// ROM without the Plus's A17 hole, which is how that ROM finds no SCSI.
+static const compact_board_t compact_board_512ke = {
+    .bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM, .floppy_base = 0xD00000};
 // Plus: PALs, IWM, the 5380
-static const compact_board_t compact_board_plus = {.bbu = false, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_IWM};
+static const compact_board_t compact_board_plus = {
+    .bbu = false, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_IWM, .rom_a17_hole = true, .floppy_base = 0xC00000};
 // SE: BBU, IWM, the 5380, two internal drives
 static const compact_board_t compact_board_se = {
     .bbu = true, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_IWM, .drive_select = true};

@@ -1,5 +1,9 @@
 # How Lisa Office System (LOS 3.1) handles floppy disk insertion, detection, the mouse, and modal-alert clicks
 
+> **Historical note.** This is a dated investigation log, frozen when it was
+> written. File paths, line references and statements about the code describe
+> the tree at that time and are not kept current.
+
 Reverse-engineered from the LisaOS source. This is the
 "how it is *supposed* to work" reference for the disk-swap-during-install
 investigation (the installer's "insert Office System N diskette" prompt). The
@@ -323,3 +327,7 @@ It needs (1) the correct upper-drive disk-in `DRVSTAT` encoding (`0x90`) on inse
 `disk_present`. The sequence the test must perform is therefore: **insert disk →
 (FDIR serviced → `disk_present:=gooddisk`) → click Continue → `Mount` reads disk N →
 `ValidDiskette` → copy.**
+
+**Outcome.** The fix above was carried out: on insertion the Lisa floppy
+controller now sets the upper drive's disk-in event (`$90`) and raises the
+interrupt (`src/machines/lisa/lisa_fdc.c`).

@@ -7,14 +7,21 @@ a single emulator must model both flows correctly.  Chip-internal
 register-level details live in [ncr-5380.md](../../../reference/hardware/scsi/ncr-5380.md); SCSI
 protocol / command-set details are at the end of this file.
 
-Status of our emulator:
+Status of our emulator — the NCR 5380 is modelled on every 68K machine that
+carries it:
 
 * **Macintosh Plus** — polled SCSI, `/DTACK`-stalled pseudo-DMA.
+* **SE, SE FDHD, Classic** — the same decode as the Plus; the IRQ is wired.
 * **Macintosh SE/30** — fully interrupt-driven SCSI via VIA2.
   Both Mac OS ROM driver and A/UX 3.0.1 kernel boot from SCSI in the
   emulator.
-* **Macintosh IIcx** — same wiring as SE/30 (VIA2 CB2/CA2), identical
-  SCSI driver on both machines.
+* **II family, IIcx, IIci, IIsi** — same wiring as SE/30 (VIA2 or the
+  RBV/MDU), identical SCSI driver.
+* **IIfx** — the 5380 behind Apple's SCSI DMA wrapper.
+
+Three other controllers drive the same bus model (`scsi_bus.c`): the
+NCR 53C96 ([scsi_53c96.md](scsi_53c96.md)), MESH and the 53C8xx SCRIPTS
+engine.
 
 ---
 
@@ -57,11 +64,11 @@ Apple Macintosh.  Peripherals default to ID 0 (internal HD) and 3
 
 ### 1.3 Arbitration vs. non-arbitrated selection
 
-The real bus spec requires every initiator to arbitrate.  Because
-Apple machines are single-initiator, every Mac SCSI driver we've seen
-skips the arbitrate step and performs **non-arbitrated selection**:
-write the target ID to ODR, assert `ICR.SEL`, `ICR.DATA`, then drop
-BSY.  The 5380 is perfectly willing to do this — see
+The real bus spec requires every initiator to arbitrate.  Apple's ROM
+SCSI Managers do (Plus `$4172C0`, SE/30 `$408268EC`: ODR = ID 7, MR =
+ARBITRATE, wait for ICR.AIP).  A/UX's driver skips the arbitrate step and
+performs **non-arbitrated selection**: write the target ID to ODR,
+assert `ICR.SEL`, `ICR.DATA`, then drop BSY.  The model supports both.  The 5380 is perfectly willing to do this — see
 [ncr-5380.md §5.2](../../../reference/hardware/scsi/ncr-5380.md).
 
 ---
@@ -137,9 +144,9 @@ answers is the machine's decode: the chip is a register port
 directions -- a read takes the input-data latch, a write the pseudo-DMA
 handshake), and every 5380 machine decodes it itself; the Plus mapping used to be
 compiled into `scsi_5380_attach()` in `src/core`, which meant one
-machine's address lived inside the chip.  The 1 MB span covers both the
-`$500000` reserved block and the `$580000` SCSI window, because
-*Guide to the Macintosh Family Hardware*, 2nd ed., ch. 3 notes that "A18
+machine's address lived inside the chip.  The one 512 KB entry covers every
+alias, because *Guide to the Macintosh Family Hardware*, 2nd ed., ch. 3
+notes that "A18
 through A10, A8, A7, and A3 through A1 have no significance for the SCSI
 in the Macintosh Plus computer, so there are thousands of possible
 addresses that will access the same register".
@@ -155,7 +162,8 @@ Bit semantics of the address LSBs:
 ### 3.2 No IRQ, no DRQ
 
 On the Plus, **neither IRQ nor DRQ is wired into the 68000's IPL
-lines** or into the VIA.  The chip's IRQ latch is observable only by
+lines** or into the VIA.  (The SE and Classic, which share the Plus's
+decode, do wire the IRQ.)  The chip's IRQ latch is observable only by
 explicit polling of `BSR.INT`.  Mac OS copes by running the entire
 transfer synchronously — the CPU stays inside the SCSI Manager from
 command issue until message-in.
@@ -181,8 +189,8 @@ Drawbacks:
 
 ### 3.4 What the emulator implements
 
-* Full register model at `$500000–$5FFFFF`.
-* `phase_data_in` / `phase_data_out` that stuff the buffer with
+* Full register model at `$580000–$5FFFFF` (512 KB, every alias).
+* `scsi_phase_data_in` / `scsi_phase_data_out` that stuff the buffer with
   exactly the expected number of bytes, so blind reads always
   succeed.
 * No `/DTACK` modelling — pseudo-DMA aliases return bytes
@@ -205,7 +213,9 @@ Within the SE/30 I/O decode, the SCSI chip occupies four sub-ranges
 | `$10000–$11FFF`          | Direct register access (register-select in A4–A6)|
 | `$12000–$13FFF`          | Pseudo-DMA **blind** (no DRQ check)             |
 
-All four map through the chip's `read_uint8` / `write_uint8`.  The
+All four map through the chip's register port, `ncr5380_reg_port`
+(`ncr5380_reg_read` / `ncr5380_reg_write`, and the /DACK entries for the
+pseudo-DMA windows).  The
 emulator does *not* need to distinguish blind-vs-DRQ: our chip model
 asserts `BSR.DR` only when the bus phase matches TCR (see
 [ncr-5380.md §3.3](../../../reference/hardware/scsi/ncr-5380.md)), which is the real signal behind the
@@ -217,8 +227,14 @@ The absolute SCSI base on the SE/30 I/O page is `$50010000`.
 
 The SE/30 routes both 5380 interrupt outputs into VIA2:
 
-* **IRQ** → VIA2 **CB2** (active-low).  Fires on phase mismatch
-  during DMA, end of DMA, bus reset, parity error.  VIA2 raises the
+* **IRQ** → VIA2 **CB2** (active-low).  Fires on a phase mismatch
+  during DMA, the end of DMA, and a bus reset (parity is not modelled).
+  The chip's /IRQ is a latch set on edges — a mismatch when REQ goes true
+  with MR.DMA set (design manual §8.5), END OF DMA becoming true (§8.2),
+  RST — and cleared only by reading the Reset Parity/Interrupt register
+  (§6.9) or a chip reset; clearing MR.DMA clears the BSR's END OF DMA bit
+  (§6.7), not the latch.  MR.DMA itself cannot be set while BSY is false
+  (§6.3).  VIA2 raises the
   SCSI bit of its IFR; the SE/30's IPL glue promotes that to IPL 2
   (plus IPL 1 from the VIA itself → level 2 effective).
 * **DRQ** → VIA2 **CA2** (active-low).  Fires whenever the chip
@@ -253,7 +269,7 @@ drive later chips with roughly the same state machine.  Key properties:
 
 * **Synchronous.**  The caller (File Manager, a device driver, a
   utility like Apple HD SC Setup) blocks until the command completes.
-* **Arbitration is skipped.**  See §1.3.
+* **Arbitrates before selecting.**  See §1.3.
 * **Pseudo-DMA for data phases only.**  Command, status, and message-in
   are all driven by programmed I/O through ICR (`ACK` toggling).
 * **Byte-exact transfers.**  The Manager knows the expected byte count
@@ -265,7 +281,7 @@ drive later chips with roughly the same state machine.  Key properties:
 1. **Selection.**  Write target ID to ODR; `ICR = DATA|BSY|SEL`; clear
    BSY; chip enters SELECTION, target drives BSY; chip enters COMMAND.
 2. **Command bytes.**  For each of 6 bytes: `TCR=COMMAND(0x02)`; write
-   ODR; toggle `ICR.ACK` (assert, then clear).  `run_cmd` fires after
+   ODR; toggle `ICR.ACK` (assert, then clear).  `scsi_run_cmd` fires after
    the 6th ACK-clear.
 3. **Data in.**  `TCR=DATA_IN(0x01)`; set `MR.DMA=1`; read 36 bytes
    from `$06000` — each read transfers one byte via pseudo-DMA.  After
@@ -288,8 +304,10 @@ hardware the bus goes COMMAND → STATUS directly.
 
 Mac OS's Manager, however, has already programmed `TCR=DATA_IN` in
 anticipation of data and enabled DMA for some of these flows.  The
-result on real hardware: `MR.DMA=1` with bus in STATUS but TCR in
-DATA_IN ⇒ **phase mismatch IRQ** fires; DRQ never asserts.  The
+result on real hardware: REQ goes true in STATUS with `MR.DMA=1` and TCR
+in DATA_IN ⇒ **phase mismatch IRQ** fires; DRQ never asserts.  (A host
+that sets MR.DMA only once REQ is already up in STATUS gets no interrupt:
+the interrupt is the REQ edge, not the level.)  The
 Manager services the IRQ, reads BSR, sees PM=0, and recovers by
 re-programming TCR to STATUS and reading the byte.
 
@@ -304,7 +322,9 @@ and with TCR still saying DATA IN the 5380 raises the phase-mismatch IRQ.
 100 µs at 16 MHz) instead of raising it during the read of the last byte,
 and the deferred `scsi_status_irq()` acts only on a real mismatch (MR.DMA
 set, TCR not STATUS), raising it with BSR's end-of-DMA latch and DRQ clear
-— DRQ needs a matching phase.  Two hosts bound it:
+— DRQ needs a matching phase.  The deferral stands for the target's
+turnaround between the last ACK and the STATUS REQ, which the edge-latched
+interrupt needs as much as a level model would.  Two hosts bound it:
 
 * **A/UX 3's `scsiin`** runs its pseudo-DMA at IPL 0 and must not take the
   IRQ mid-loop (it would nest a `scsidintr` that stamps `SST_MORE`); it
@@ -449,7 +469,7 @@ and nothing moves.
 The target reaches that point in two steps, not one.  §5.1.5: the C/D,
 I/O and MSG lines "are valid for a **bus settle delay** before the
 assertion of REQ of the first handshake" — 400 ns per §4.7.6.  So
-`phase_data_out()` makes the phase visible immediately (an initiator
+`scsi_phase_data_out()` makes the phase visible immediately (an initiator
 arming a transfer must see DATA OUT) and leaves REQ false for
 `SCSI_DATA_OUT_SETTLE_CYCLES`.  The primer arrives inside that window
 and is never handshaked.
@@ -522,7 +542,7 @@ dialog shows `(SCSI device 0 on bus 1) Untitled` instead of `☐Untitled`
 | Data phase                  | pseudo-DMA                  | pseudo-DMA (DRQ path)               | pseudo-DMA (blind)                        |
 | Status phase                | ICR/ACK (no DMA)            | ICR/ACK (no DMA)                    | `MR.DMA=1`, pseudo-DMA blind read         |
 | Message-in phase            | ICR/ACK                     | ICR/ACK                             | `MR.DMA=1`, pseudo-DMA blind read         |
-| Arbitration                 | skipped (non-arbitrated)    | skipped                             | skipped                                   |
+| Arbitration                 | arbitrates (MR.ARBITRATE)   | arbitrates                          | skipped (non-arbitrated)                  |
 | Assumed host ID             | 7                           | 7                                   | 7 (but kernel says `host_id=7` in table)  |
 | Surprise CHECK_CONDITION    | phase-mismatch IRQ recovery | same                                | watchdog (`unjam`) path                   |
 
@@ -555,7 +575,7 @@ Modern emulation abstracts away CHS addressing in favour of LBA.
 The top three bits of the opcode are its *group code*, and the group code fixes
 the CDB's length. ANSI X3.131-1986 (SCSI-1) §6.2.1 defines groups 0, 1 and 5 and
 leaves 2, 3 and 4 reserved; the Am53C94 datasheet (STATREG bit 3, "Group Code
-Valid") records how a target of this era sizes the rest. `cmd_size()` in
+Valid") records how a target of this era sizes the rest. `scsi_cmd_size()` in
 `scsi_bus.c` implements the combined table:
 
 | Group | Opcodes     | Length | Source                                                     |
@@ -566,7 +586,7 @@ Valid") records how a target of this era sizes the rest. `cmd_size()` in
 | 3     | `0x60–0x7F` | 6      | Reserved; the 53C94 treats reserved groups as 6-byte.      |
 | 4     | `0x80–0x9F` | 6      | Reserved, likewise. 16-byte group 4 is a SCSI-3 addition.  |
 | 5     | `0xA0–0xBF` | 12     | SCSI-1. READ(12), WRITE(12), some optical.                 |
-| 6     | `0xC0–0xDF` | 10     | Vendor unique. Ours is a Sony CDU-541 (see §Sony below).   |
+| 6     | `0xC0–0xDF` | 10     | Vendor unique: the SONY CD-ROM vendor set (§8.6).          |
 | 7     | `0xE0–0xFF` | 10     | Vendor unique; the 53C94 always treats these as 10-byte.   |
 
 Group 2 is conditional on real hardware — the 53C94 sizes it at 10 bytes only
@@ -578,7 +598,7 @@ six bytes for group 6, but a vendor group's length is defined by the device, and
 the device we model is a Sony CDU-541 whose vendor commands are 10-byte CDBs
 (CDU-541 SCSI manual §5.2.23: READ TOC `0xC1` runs byte 0 through byte 9).
 
-Length matters beyond bookkeeping: `run_cmd()` dispatches the moment the
+Length matters beyond bookkeeping: `scsi_run_cmd()` dispatches the moment the
 accumulated byte count matches, so an undersized entry dispatches the command
 early and spills the remainder of the CDB into the following bus phase. An
 opcode we do not implement must still be counted correctly, so that it can be
@@ -628,16 +648,20 @@ comes next.
 
 **Single-byte messages (Message In unless noted):**
 
+(ANSI X3.131-1986 table 5-2; X3.131-1994 keeps the codes.)
+
 * `0x00` COMMAND COMPLETE
 * `0x02` SAVE DATA POINTER
 * `0x03` RESTORE POINTERS
 * `0x04` DISCONNECT
-* `0x06` MESSAGE REJECT
-* `0x07` NO OPERATION
-* `0x08` MESSAGE PARITY ERROR
-* `0x0C` BUS DEVICE RESET
-* `0x0D` ABORT
-* `0x5A` INITIATOR DETECTED ERROR (Message Out)
+* `0x05` INITIATOR DETECTED ERROR (Message Out)
+* `0x06` ABORT (Message Out)
+* `0x07` MESSAGE REJECT
+* `0x08` NO OPERATION (Message Out)
+* `0x09` MESSAGE PARITY ERROR (Message Out)
+* `0x0C` BUS DEVICE RESET (Message Out)
+* `0x0D` ABORT TAG (SCSI-2, Message Out)
+* `0x20`–`0x2F` two-byte messages: the queue tags (§8.9)
 
 **IDENTIFY (Message Out):** `0x80 | lun | (disconnect<<6)`.
 
@@ -654,9 +678,16 @@ In the emulator the 5380's MESSAGE OUT runs through the same message
 session MESH and the 53C8xx use (`scsi_msgsession.c`): the target keeps
 MESSAGE OUT while the initiator holds ATN, parses the whole message once
 ATN drops, and answers an SDTR with offset 0 (asynchronous) and a WDTR with
-8-bit, rejects an extended message it does not implement, releases the bus
-on ABORT (`0x06`) or BUS DEVICE RESET (`0x0C`), and otherwise completes the
-command with GOOD status.
+8-bit, rejects an extended message it does not implement, and releases the
+bus on ABORT (`0x06`) or BUS DEVICE RESET (`0x0C`) — BUS DEVICE RESET also
+resets the target (modes to their defaults, UNIT ATTENTION 29h), as RST does
+every target.  A two-byte message's parameter (a queue tag) is skipped, not
+read as a message.  After a message that needs no answer (or once its
+answer is sent) the target returns to the phase the message interrupted —
+the rest of a data phase, or the status or message byte again — as a
+target does.  A command to a logical unit other than 0 is refused before it
+runs (CHECK CONDITION, ILLEGAL REQUEST, `25h` LOGICAL UNIT NOT SUPPORTED);
+INQUIRY answers for the absent unit ($7F) and REQUEST SENSE is exempt.
 
 ### 8.5 Mandatory commands (direct-access disks)
 
@@ -675,7 +706,8 @@ themselves do (see §8.7):
 
 | Device   | ASC    | Meaning                        |
 |----------|--------|--------------------------------|
-| CD-ROM   | `0xB0` | Caddy not inserted in drive    |
+| CD-ROM, SONY SCSI-1 caddy family | `0xB0` | Caddy not inserted in drive |
+| CD-ROM, SCSI-2 tray family | `0x3A` | MEDIUM NOT PRESENT |
 | anything else | `0x3A` | MEDIUM NOT PRESENT        |
 
 The command is deliberately *not* on the "needs medium" list that
@@ -717,7 +749,7 @@ ABORTED COMMAND (`0xB`).
 | ----: | -------------------------------------------------- |
 |     0 | Peripheral Qualifier (3) / Device Type (5)         |
 |     1 | RMB (bit 7) removable                              |
-|     2 | Version (`0x02` = SCSI-2)                          |
+|     2 | ANSI version (`0x01` SCSI-1/CCS; a CD-ROM drive's family may report `0x02`) |
 |     3 | Response Data Format                               |
 |     4 | Additional Length (n)                              |
 |   5–7 | Flags (CmdQue etc.)                                |
@@ -733,17 +765,21 @@ device-specific parameter, block-descriptor length.  Block
 descriptors are 8 bytes each for direct-access devices: density,
 number-of-blocks(3), reserved, block-length(3).
 
-Pages of interest:
+One builder answers both device types (`scsi_mode_sense` in
+[scsi_bus.c](../../../../src/core/peripherals/scsi_bus.c)), each from its own
+page table:
 
-* `0x01` Read-Write Error Recovery
-* `0x02` Disconnect/Reconnect
-* `0x03` Format Device
-* `0x04` Rigid Disk Geometry
-* `0x08` Caching
-* `0x30` Apple vendor-specific (Apple HD SC Setup's "APPLE COMPUTER, INC."
-  drive identification — the emulator returns this to pass Setup's
-  identity check; see `CMD_MODE_SENSE` in
-  [scsi_bus.c](../../../../src/core/peripherals/scsi_bus.c)).
+| Device | Pages |
+|---|---|
+| hard disk | `0x01` Read-Write Error Recovery, `0x03` Format Device, `0x04` Rigid Disk Geometry, `0x30` Apple vendor-specific |
+| CD-ROM | `0x01`, `0x02` Disconnect/Reconnect, `0x07` Verify Error Recovery, `0x08` Caching, `0x09` Audio Control, `0x30`; `0x2A` capabilities in MODE SENSE(10) only |
+
+Page `0x00` returns the header and block descriptor only, `0x3F` every page
+in table order, and a page the device does not have is refused with CHECK
+CONDITION, ILLEGAL REQUEST, INVALID FIELD IN CDB (SCSI-2 §8.2.10).  DBD
+suppresses the block descriptor, whose 24-bit block count saturates at
+`FFFFFFh`.  Page `0x30` is Apple HD SC Setup's "APPLE COMPUTER, INC." drive
+identification — the emulator returns it to pass Setup's identity check.
 
 ##### What MODE SELECT actually honours
 
@@ -824,9 +860,10 @@ zero and that address is not — but that rule is SCSI-2's.  X3.131-1986
 penalty, and these drives report ANSI version `0x01`.  Enforcing it
 would describe a drive we are not emulating.
 
-#### §8.7 note — "no medium" is not one code
+#### Note — "no medium" is not one code
 
-Whether a device has a medium is tracked per device (`medium_present`),
+Whether a device has a medium is whether its slot holds an image
+(`device_images[n]`, `scsi_device_medium_present`),
 and every command that needs one is failed before it can reach for the
 absent image.  This applies to **all** device types.  Before
 2026-09-14 the check tested for a CD-ROM specifically, and any other
@@ -925,7 +962,8 @@ top of the direct-access set:
 * `CMD_READ_HEADER` (`0x44`)
 * Audio commands (`0x45`, `0x47`, `0x4B`) — rejected with ILLEGAL
   REQUEST for data-only discs
-* Sony vendor commands (`0xC1`..`0xC9`) — CDU-8002 proprietary; `0xC1`
+* Sony vendor commands (`0xC1`..`0xC9`) — the CDU-541 family's set, which
+  the AppleCD SC Plus's CDU-8002 speaks; `0xC1`
   maps to `READ TOC`, rest are rejected
 
 CD-ROM INQUIRY returns type `0x05` with the RMB bit set.  The MODE
@@ -943,7 +981,6 @@ Common conditions modelled:
   * Power on/Reset: ASC/ASCQ `0x29/0x00`
   * Media change: `0x28/0x00` (ready change) or `0x3A/0x00` (not
     present)
-  * Parameters changed: `0x2A/0x01` or `0x2A/0x09`
 * **ILLEGAL REQUEST** `0x20/0x00` (invalid opcode), `0x24/0x00` (bad
   field), `0x25/0x00` (LUN not supported).
 * **DATA PROTECT** `0x27/0x00` on write to read-only media.
@@ -968,8 +1005,9 @@ Message Out queue tags:
 * `0x21, tag` — ORDERED QUEUE TAG
 * `0x22, tag` — HEAD OF QUEUE TAG
 
-A Mac-authentic emulator **disables** tagged queuing and responds
-with MESSAGE REJECT to these — classic Mac drivers don't emit them.
+No modelled device advertises CmdQue, so a well-behaved host sends none
+(classic Mac drivers never do).  The emulator's message session skips a
+tag's parameter byte and answers nothing; the command runs untagged.
 
 ### 8.10 Minimal compliance matrix
 
@@ -982,8 +1020,8 @@ with MESSAGE REJECT to these — classic Mac drivers don't emit them.
 * CD-ROM: add **READ TOC**, **READ SUB-CHANNEL**, **READ HEADER**,
   and reject audio commands with ILLEGAL REQUEST + INCOMPATIBLE
   MEDIUM (`0x30/0x00`).
-* Optional: **REASSIGN BLOCKS**, **FORMAT UNIT**, **VERIFY(10)**,
-  **Tagged Queuing**.
+* Optional: **FORMAT UNIT**, **VERIFY(10)** (both implemented);
+  **REASSIGN BLOCKS** and **Tagged Queuing** are not.
 
 ### 8.11 Worked transaction examples
 

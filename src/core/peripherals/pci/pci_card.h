@@ -308,6 +308,9 @@ typedef struct pci_card_kind {
     const struct check_invariant *invariants;
 } pci_card_kind_t;
 
+// card_registry.c reads a kind's id as its first member
+_Static_assert(offsetof(pci_card_kind_t, id) == 0, "a registry kind starts with its id");
+
 // The card whose expansion ROM a kind uses: a variant runs the ROM of the
 // card it is a variant of (catalog entries name that card).
 static inline const char *pci_card_rom_id(const pci_card_kind_t *k) {

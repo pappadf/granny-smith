@@ -96,6 +96,12 @@ struct via {
     bool sr_shift_pending; // true if shift-out in progress
     uint8_t sr_shift_data; // data being shifted out
 
+    // Timer 1's PB7 output level (ACR modes 2/3).  A latch of its own: ORB
+    // bit 7 is a separate register that drives the pin again when ACR bit 7
+    // is cleared (R6522: "If one is 1 and other is 0, then PB7 functions as a
+    // normal output pin, controlled by ORB bit 7").
+    bool t1_pb7;
+
     struct {
         uint64_t start_timestamp;
         uint16_t start_value;
@@ -113,6 +119,10 @@ struct via {
         // the padding after it are part of the checkpoint format -- add
         // fields at the end, and expect a format change if you do.
         bool started;
+        // What the counter reads before start_timestamp: the loaded value
+        // during the half cycle after a T1C-H/T2C-H write, and $FFFF during
+        // the cycle a free-running T1 spends between 0 and its reload.
+        uint16_t pre_value;
     } timers[2];
 
     struct {
@@ -139,9 +149,6 @@ struct via {
     port8_t out[2];
     // The IRQ output: a computed line (IFR bit 7), its receiver the board.
     line_t irq;
-    // Whether the shift register shifts out under an external clock (ACR
-    // mode 7): a computed line a shift-register peer pulls (via_sr_ext_out).
-    line_t sr_ext_out;
 
     // The shift register's output: each byte shifted out, to the device on
     // the far end of CB2 (the keyboard, Egret, Cuda).
@@ -167,6 +174,11 @@ struct via {
     // Config-derived, not part of the checkpointed plain-data prefix;
     // re-derived on every init.
     uint32_t ff_num, ff_den;
+
+    // Modes the model only stubs, each logged once (log_stub_mode): bit n
+    // for SR mode n, then CA2 output, CB2 output and T2 pulse counting.
+    // Host-side diagnostics, not checkpointed.
+    uint16_t stub_logged;
 
     // Object-tree binding — lifetime tied to via_init / via_delete.
     struct object *object;
@@ -196,13 +208,29 @@ static uint64_t via_cycles_to_cpu(via_t *via, uint64_t phi2_ticks) {
 // A port's register write: its pins' new level reaches the board if it
 // changed (port8_publish), and a written pulse fires if the board asked
 // for one.
-static void publish(via_t *restrict via, int port) {
-    port8_publish(&via->out[port], via->ports[port].output, via->ports[port].direction);
+// The output register as the pins see it: on port B with ACR bit 7 and DDRB
+// bit 7 both set, PB7 is Timer 1's output instead of ORB bit 7.
+static uint8_t port_output(const via_t *restrict via, int port) {
+    uint8_t out = via->ports[port].output;
+    if (port == PORT_B && (via->acr & 0x80) && (via->ports[PORT_B].direction & 0x80))
+        out = (uint8_t)((out & 0x7F) | (via->t1_pb7 ? 0x80 : 0));
+    return out;
 }
 
-// The external-clock shift-out line's level: ACR mode 7.
-static bool sr_ext_out_level(void *drv) {
-    return ((((via_t *)drv)->acr >> 2) & 7) == 7;
+static void publish(via_t *restrict via, int port) {
+    port8_publish(&via->out[port], port_output(via, port), via->ports[port].direction);
+}
+
+// A mode the model does not implement (SR modes 1, 2, 4, 5, 6; CA2/CB2
+// output modes; T2 pulse counting): one line at level 2 the first time this
+// VIA selects it, so a guest that depends on one shows up in the log.
+enum { STUB_CA2_OUT = 8, STUB_CB2_OUT = 9, STUB_T2_PULSE = 10 };
+
+static void log_stub_mode(via_t *restrict via, int which, const char *what) {
+    if (via->stub_logged & (1u << which))
+        return;
+    via->stub_logged |= (uint16_t)(1u << which);
+    LOG_OBJ(via->object, 2, "%s is not modelled", what);
 }
 
 // The IRQ line's level: IFR bit 7.
@@ -236,7 +264,8 @@ static uint16_t read_timer(const via_t *restrict via, int timer) {
     // 0x0000 to 0xFFFF. Per R6522 spec: "the counter will continue to decrement"
     // after timeout.
     uint64_t now = scheduler_cpu_cycles(via->scheduler);
-    GS_ASSERT(now >= via->timers[timer].start_timestamp);
+    if (now < via->timers[timer].start_timestamp)
+        return via->timers[timer].pre_value;
     uint64_t delta = cpu_to_via_cycles(via, now - via->timers[timer].start_timestamp);
 
     // Both operands are unsigned, so the subtraction wraps mod 2^N and the
@@ -245,42 +274,52 @@ static uint16_t read_timer(const via_t *restrict via, int timer) {
     return (uint16_t)(via->timers[timer].start_value - delta);
 }
 
-// Timer 1 drives PB7 (ACR modes 2/3) to `level`: publish the new port B pin
-// levels to the board, as an ORB/DDRB write does, so the timer output is
-// visible.  Only a real change is published -- the pin is a level with no
-// write strobe, so re-asserting the level it already has (a one-shot
+// Timer 1 drives its PB7 output (ACR modes 2/3) to `level`: publish the new
+// port B pin levels to the board, as an ORB/DDRB write does, so the timer
+// output is visible.  Only a real change is published -- the pin is a level
+// with no write strobe, so re-asserting the level it already has (a one-shot
 // restarted while PB7 is still low) is not an event the board can see.
-// Callers have checked DDRB bit 7.
+// publish() applies the DDRB bit 7 gate.
 static void t1_set_pb7(via_t *restrict via, bool level) {
-    uint8_t old = via->ports[PORT_B].output;
-    uint8_t now = level ? (uint8_t)(old | 0x80) : (uint8_t)(old & 0x7F);
-    if (now == old)
+    if (via->t1_pb7 == level)
         return;
-    via->ports[PORT_B].output = now;
+    via->t1_pb7 = level;
     publish(via, PORT_B);
 }
 
-// Arm a VIA timer with the specified counter value and callback.
-// `dequeued` is true when called from the timer's own callback: the
-// scheduler unlinks a one-shot event before running it, so there is nothing
-// to cancel and the O(n) remove_event() queue scan can be skipped on the
-// free-run re-arm path.  Every other caller must pass false.
-static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_event_t ev, bool dequeued) {
+// Timer arithmetic (W65C22 data sheet, Figures 2-3 and 2-4, the CMOS second
+// source of the R6522): after a T1C-H/T2C-H write the counter reads N from
+// half a cycle later, counts down to 0 and sets the interrupt flag as it
+// passes to $FFFF, N + 1.5 cycles after the write.  A free-running T1 reads
+// $FFFF for one cycle and then the reloaded N, so every following period is
+// N + 2 cycles.
+enum { ARM_LOAD, ARM_RELOAD };
+
+// Arm a VIA timer with the specified counter value and callback.  `how` is
+// ARM_LOAD for a counter write (start half a cycle from now) and ARM_RELOAD
+// for a free-run reload at the time-out (start one cycle from now, $FFFF
+// until then).  `dequeued` is true when called from the timer's own
+// callback: the scheduler unlinks a one-shot event before running it, so
+// there is nothing to cancel and the O(n) remove_event() queue scan can be
+// skipped on the free-run re-arm path.  Every other caller must pass false.
+static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_event_t ev, bool dequeued, int how) {
     // Cancel any existing event
     if (!dequeued)
         remove_event(via->scheduler, ev);
 
     LOG_OBJ(via->object, 5, "arm_timer: timer=%d counter=0x%04x", timer, counter);
 
+    uint64_t lead = how == ARM_RELOAD ? via_cycles_to_cpu(via, 1) : via_cycles_to_cpu(via, 1) / 2;
     via->timers[timer].start_value = counter;
     via->timers[timer].counter = counter;
-    via->timers[timer].start_timestamp = scheduler_cpu_cycles(via->scheduler);
+    via->timers[timer].pre_value = how == ARM_RELOAD ? 0xFFFF : counter;
+    via->timers[timer].start_timestamp = scheduler_cpu_cycles(via->scheduler) + lead;
     via->timers[timer].started = true;
 
-    // Timer interrupt fires when the counter wraps around, i.e. delay is counter + 1.
-    // Promote to uint64_t before the multiply so an exotic int-width host can't
-    // sign-overflow the intermediate.
-    scheduler_new_cpu_event(via->scheduler, ev, 0, via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
+    // The flag is set when the counter passes from 0 to $FFFF: counter + 1
+    // cycles after the start.  Promote to uint64_t before the multiply so an
+    // exotic int-width host can't sign-overflow the intermediate.
+    scheduler_new_cpu_event(via->scheduler, ev, 0, lead + via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
 }
 
 // Shift register completion callback - fires after 8 clock cycles
@@ -336,20 +375,14 @@ static void t1_callback(void *source, uint64_t data) {
         // the datasheet names for the running counter.
         break;
     case 1: // Free‑run
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD);
         break;
     case 2: // One-shot w/ PB7 output
-        // DDRB bit 7 must be set for PB7 to function as a timer output
-        if (via->ports[PORT_B].direction & 0x80) {
-            t1_set_pb7(via, true); // PB7 is set high when the timer expires
-        }
+        t1_set_pb7(via, true); // PB7 is set high when the timer expires
         break;
     case 3: // Free‑run w/ PB7 output
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true);
-        // DDRB bit 7 must be set for PB7 to function as a timer output
-        if (via->ports[PORT_B].direction & 0x80) {
-            t1_set_pb7(via, !(via->ports[PORT_B].output & 0x80)); // PB7 toggles on each timeout
-        }
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD);
+        t1_set_pb7(via, !via->t1_pb7); // PB7 toggles on each timeout
         break;
     default:
         GS_ASSERT(0);
@@ -381,27 +414,15 @@ static void t2_callback(void *source, uint64_t data) {
 }
 
 // Write to Timer 1 counter high byte - starts the timer
+// (the T1 interrupt flag is cleared by the caller, the T1C-H write case)
 static void set_t1c_high(via_t *restrict via, uint8_t value) {
-    update_ifr(via, via->ifr & ~IFR_T1);
-
     // Update the latch value for T1C-H
     via->timers[TIMER_1].latch = (via->timers[TIMER_1].latch & 0x00FF) | (value << 8);
 
-    switch (via->acr >> 6) {
-    case 2: // One-shot w/ PB7 output
-        // DDRB bit 7 must be set for PB7 to function as a timer output
-        if (via->ports[PORT_B].direction & 0x80) {
-            t1_set_pb7(via, false); // PB7 is set low when the timer starts
-        }
-        __attribute__((fallthrough));
-    case 0: // One-shot mode - PB7 disabled
-    case 1: // Free-running mode - PB7 disabled
-    case 3: // Free‑run w/ PB7 output
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, false);
-        break;
-    default:
-        GS_ASSERT(0);
-    }
+    // In both PB7 modes the output goes low when the counter is loaded
+    if (via->acr & 0x80)
+        t1_set_pb7(via, false);
+    arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, false, ARM_LOAD);
 }
 
 // Write to Timer 2 counter high byte - starts the timer
@@ -413,8 +434,9 @@ static void set_t2c_high(via_t *restrict via, uint8_t value) {
     update_ifr(via, via->ifr & ~IFR_T2);
 
     if ((via->acr & 0x20) == 0) { // one-shot interval timer
-        arm_timer(via, TIMER_2, counter_value, via->ev_t2, false);
+        arm_timer(via, TIMER_2, counter_value, via->ev_t2, false, ARM_LOAD);
     } else { // pulse counting timer
+        log_stub_mode(via, STUB_T2_PULSE, "T2 pulse counting");
         // Pulse counting is not modelled: hold the loaded count.  Drop any arm
         // left over from interval mode, or read_timer keeps decrementing from
         // that stale start point (and t2_callback would still fire).
@@ -458,7 +480,7 @@ static uint8_t read_port(via_t *restrict via, int port, bool peek) {
         update_ifr(via, via->ifr & (uint8_t)~port_access_ifr_clear_mask(via, port));
 
     uint8_t inputs = port_latch_enabled(via, port) ? via->ports[port].latched : via->ports[port].input;
-    return (via->ports[port].output & via->ports[port].direction) | (inputs & ~via->ports[port].direction);
+    return (port_output(via, port) & via->ports[port].direction) | (inputs & ~via->ports[port].direction);
 }
 
 // ============================================================================
@@ -572,8 +594,9 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
         // ProFile state byte) without advancing.
         if (!peek)
             via->ports[PORT_A].input = via->strobed.ops->read(via->strobed.peer, false, via->ports[PORT_A].input);
-        ret = (via->ports[PORT_A].output & via->ports[PORT_A].direction) |
-              (via->ports[PORT_A].input & ~via->ports[PORT_A].direction);
+        // Like register 1, minus the handshake: input latching (ACR bit 0)
+        // applies to both
+        ret = read_port(via, PORT_A, true);
         break;
     default:
         GS_ASSERT(0);
@@ -632,6 +655,10 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
 
     case T1L_H:
         via->timers[TIMER_1].latch = (via->timers[TIMER_1].latch & 0xFF) | (value << 8);
+        // R6522 "Timer 1 Free-Run Mode": "The interrupt flag can be cleared by
+        // writing T1C-H or T1L-H, by reading T1C-L, or by writing directly
+        // into the flag" -- the acknowledge of the free-run reload idiom
+        update_ifr(via, via->ifr & ~IFR_T1);
         break;
 
     case T2C_L: {
@@ -691,8 +718,19 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     case ACR: {
         uint8_t old_sr_mode = (via->acr >> 2) & 7;
         uint8_t new_sr_mode = (value >> 2) & 7;
+        bool pb7_mode_changed = ((via->acr ^ value) & 0x80) != 0;
 
         via->acr = value;
+        static const char *const sr_stub[8] = {[1] = "SR mode 1 (shift in under T2)",
+                                               [2] = "SR mode 2 (shift in under phi2)",
+                                               [4] = "SR mode 4 (shift out free-running at T2 rate)",
+                                               [5] = "SR mode 5 (shift out under T2)",
+                                               [6] = "SR mode 6 (shift out under phi2)"};
+        if (sr_stub[new_sr_mode])
+            log_stub_mode(via, new_sr_mode, sr_stub[new_sr_mode]);
+        // ACR bit 7 hands PB7 between ORB bit 7 and Timer 1's output
+        if (pb7_mode_changed)
+            publish(via, PORT_B);
 
         // If shift register mode changed and we had a pending shift, cancel it
         if (old_sr_mode != new_sr_mode && via->sr_shift_pending) {
@@ -705,8 +743,11 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     }
 
     case PCR:
-
         via->pcr = value;
+        if ((value >> 1 & 7) >= 4)
+            log_stub_mode(via, STUB_CA2_OUT, "CA2 output mode");
+        if ((value >> 5 & 7) >= 4)
+            log_stub_mode(via, STUB_CB2_OUT, "CB2 output mode");
         break;
 
     case IFR:
@@ -818,6 +859,7 @@ void via_reset(via_t *restrict via) {
     via->ports[PORT_B].direction = 0; // PB likewise
     via->ports[PORT_A].output = 0;
     via->ports[PORT_B].output = 0;
+    via->t1_pb7 = false;
     via->ports[PORT_A].latched = 0;
     via->ports[PORT_B].latched = 0;
     via->acr = 0;
@@ -878,7 +920,6 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
 
     // Every connection starts unconnected (a no-op); the board connects them
     via->irq = (line_t){.compute = irq_level, .drv = via};
-    via->sr_ext_out = (line_t){.compute = sr_ext_out_level, .drv = via};
     via->strobed = (via_strobed_port_t){.ops = &strobed_none};
     for (int p = 0; p < 2; p++) {
         for (int b = 0; b < 8; b++)
@@ -1065,10 +1106,6 @@ port8_t *via_port(via_t *via, unsigned port) {
 
 line_t *via_irq(via_t *via) {
     return &via->irq;
-}
-
-const line_t *via_sr_ext_out(via_t *via) {
-    return &via->sr_ext_out;
 }
 
 pulse_t *via_sr_out(via_t *via) {

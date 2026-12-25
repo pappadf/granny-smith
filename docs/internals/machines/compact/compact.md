@@ -130,7 +130,7 @@ five GCR zones; data timing still follows the track zone.
 **PRAM.** The SE, SE FDHD and Classic ROMs validate XPRAM with 'Bugs', as
 the Plus does, and take `pram_defaults_plus`. The 128K and 512K have the
 20-byte RTC on hardware; the model uses the 256-byte chip
-(`rtc_init(..., extended = true, ...)`), which their software never
+(`rtc_params_t{.extended = true, …}`), which their software never
 addresses beyond the original 20 bytes (see §7).
 
 ## 4. Object-model / shell surface

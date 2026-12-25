@@ -881,6 +881,36 @@ TEST(cpt_rle_escapes) {
     ASSERT_TRUE(codec_dec_new(CODEC_CPT_RLE, &o, &err) == NULL && err == CODEC_ERR_ARG);
 }
 
+// Compact Pro's LZH stage on its own, with no size: the format ends
+// mid-token (the last block's pad bits are read as a token, cpt.md § 6.7),
+// so input that runs out inside a match is the end of the stream, not an
+// error.  Tables: literals 'A' and 'B' (codes 0, 1), match lengths 3 and 4,
+// offset symbols 0 and 1, each one bit long.  Tokens: 1 0 'A', 1 1 'B', then
+// a match flag, length 3, offset symbol 0, and only 3 of the 6 raw offset
+// bits.
+TEST(cpt_lzh_ends_mid_token) {
+    uint8_t s[1 + 34 + 1 + 3 + 1 + 1 + 1] = {0};
+    size_t k = 0;
+    s[k++] = 34; // literal table: 34 bytes, symbols 0..67
+    k += 32;
+    s[k++] = 0x01; // symbols 64, 65: 'A' length 1
+    s[k++] = 0x10; // symbols 66, 67: 'B' length 1
+    s[k++] = 3; // length table: symbols 0..5
+    s[k++] = 0x00;
+    s[k++] = 0x01; // symbol 3 length 1
+    s[k++] = 0x10; // symbol 4 length 1
+    s[k++] = 1; // offset table: symbols 0, 1
+    s[k++] = 0x11;
+    s[k++] = 0xB0; // 1 0, 1 1, 0, 0, then pad: offset symbol 0, 3 bits left
+    size_t n = 0;
+    int err = 0;
+    uint8_t *out = codec_decode_alloc(CODEC_CPT_LZH, s, k, 64, &n, &err);
+    ASSERT_TRUE(out != NULL && err == 0);
+    ASSERT_EQ_INT(2, (int)n);
+    ASSERT_TRUE(memcmp(out, "AB", 2) == 0);
+    free(out);
+}
+
 // StuffIt's LZW: literals, a string, the KwKwK case, a clear code and the
 // padding after it -- codes LSB-first, 9 bits until the dictionary fills
 // 512 entries.
@@ -1033,6 +1063,77 @@ TEST(checksums_match_check_values) {
 
 // ---- dispatch ------------------------------------------------------------
 
+// dcmp 3's distance tables, for the stream builder below.
+#include "../../../../src/codec/lib/dcmp3_tables.h"
+
+// An MSB-first bit writer for a dcmp 3 stream.
+typedef struct {
+    uint8_t *buf;
+    size_t cap, nbits;
+} dc3w_t;
+
+static void dc3w_bits(dc3w_t *w, uint32_t v, int n) {
+    for (int i = n - 1; i >= 0; i--, w->nbits++) {
+        ASSERT_TRUE(w->nbits / 8 < w->cap);
+        if ((v >> i) & 1)
+            w->buf[w->nbits / 8] |= (uint8_t)(0x80 >> (w->nbits % 8));
+    }
+}
+
+// The t0 width of the band dcmp 3 uses with `mag` bytes produced.
+static int dc3_t0_bits(uint32_t mag) {
+    uint32_t band = DC3_DISPATCH_LAST;
+    for (size_t i = 0; i < sizeof(DC3_DISPATCH) / sizeof(DC3_DISPATCH[0]); i++)
+        if (mag <= DC3_DISPATCH[i].max) {
+            band = DC3_DISPATCH[i].band;
+            break;
+        }
+    for (size_t i = 0; i < sizeof(DC3_BANDS) / sizeof(DC3_BANDS[0]); i++)
+        if (DC3_BANDS[i].band == band)
+            return DC3_BANDS[i].t0_bits;
+    return -1;
+}
+
+// dcmp 3's far-distance ladder ends in a rung with no compare: once more than
+// 344,064 bytes are out, a distance through it still decodes (it once matched
+// no rung, and a valid resource failed as corrupt).  The stream: one literal
+// 'A', matches at distance 1 of the longest length until past that size, then
+// one match through the ladder's last rung with value 0 (distance 81921).
+TEST(dcmp3_last_distance_rung_is_unconditional) {
+    dc3w_t w = {calloc(1, 1 << 16), 1 << 16, 18 * 8};
+    ASSERT_TRUE(w.buf != NULL);
+    dc3w_bits(&w, 0, 2); // length code 0, not after a literal: a literal run
+    dc3w_bits(&w, 0, 1); // of 1
+    dc3w_bits(&w, 'A', 8);
+    size_t produced = 1;
+    dc3w_bits(&w, 0, 2); // length code 0 after a literal: a match of 3
+    dc3w_bits(&w, 0, 1 + dc3_t0_bits(1)); // distance 1
+    produced += 3;
+    while (produced <= 344064) {
+        dc3w_bits(&w, 0x7FE, 11); // length code 1019 + 1023: a match of 2044
+        dc3w_bits(&w, 1023, 10);
+        dc3w_bits(&w, 0, 1 + dc3_t0_bits((uint32_t)produced));
+        produced += 2044;
+    }
+    dc3w_bits(&w, 1, 2); // length code 1: a match of 3
+    dc3w_bits(&w, 3, 2); // prefix 11: the ladder
+    dc3w_bits(&w, 0, 18); // the last rung: 18 bits, value 0
+    produced += 3;
+    uint8_t *h = w.buf;
+    memcpy(h, "\xA8\x9F\x65\x72\x00\x12\x09\x00", 8);
+    h[8] = (uint8_t)(produced >> 24), h[9] = (uint8_t)(produced >> 16), h[10] = (uint8_t)(produced >> 8);
+    h[11] = (uint8_t)produced;
+    h[13] = 3; // dcmp 3
+    uint8_t *out = malloc(produced);
+    ASSERT_TRUE(out != NULL);
+    int64_t n = codec_decode(CODEC_DCMP, w.buf, (w.nbits + 7) / 8 + 4, out, produced);
+    ASSERT_EQ_INT((int)produced, (int)n);
+    for (size_t i = 0; i < produced; i++)
+        ASSERT_EQ_INT('A', out[i]);
+    free(out);
+    free(w.buf);
+}
+
 TEST(dispatch_names_and_errors) {
     ASSERT_TRUE(strcmp(codec_name(CODEC_BZIP2), "bzip2") == 0);
     ASSERT_TRUE(strcmp(codec_name(CODEC_LZFSE), "lzfse") == 0);
@@ -1077,12 +1178,14 @@ int main(void) {
     RUN(gzip_members);
     RUN(rle90_both_dialects);
     RUN(cpt_rle_escapes);
+    RUN(cpt_lzh_ends_mid_token);
     RUN(sit_lzw_strings_and_clear);
     RUN(gsrle_chunks);
     RUN(binhex_text);
     RUN(skip_and_stored_checksum);
     RUN(checksums_match_check_values);
     RUN(dispatch_names_and_errors);
+    RUN(dcmp3_last_distance_rung_is_unconditional);
     stuffit_tests();
     fprintf(stderr, "All codec tests passed (%zu vectors)\n", N_VECTORS);
     return 0;

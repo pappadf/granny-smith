@@ -10,7 +10,6 @@
 #include "byte_store.h"
 #include "checkpoint.h"
 #include "log.h"
-#include "machine.h"
 #include "object.h"
 #include "object_order.h"
 

@@ -25,7 +25,7 @@
 // Constants and types
 // ============================================================================
 
-#define FLAC_SYNC_CODE 0xFFF8u // 14-bit sync and the reserved bit (the blocking bit masked off)
+#define FLAC_SYNC_CODE 0xFFF8u // the 15-bit sync code (the blocking bit masked off)
 #define FLAC_MAX_BLOCK 65536 // a frame's largest block size
 #define FLAC_MAX_CH    2
 
@@ -255,9 +255,12 @@ int codec_flac_parse_streaminfo(const uint8_t *p, size_t len, codec_flac_streami
     return 0;
 }
 
+const uint32_t codec_flac_rate_codes[12] = {0,     88200, 176400, 192000, 8000,  16000,
+                                            22050, 24000, 32000,  44100,  48000, 96000};
+
 int64_t codec_flac_dec_frame(codec_flac_dec_t *d, const uint8_t *frame, size_t len, int16_t *out, size_t cap,
                              size_t *used) {
-    static const uint32_t rates[12] = {0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000};
+    const uint32_t *rates = codec_flac_rate_codes;
     if (!d || (!frame && len) || (!out && cap))
         return CODEC_ERR_ARG;
     d->msg[0] = '\0';

@@ -29,7 +29,7 @@
 typedef enum floppy_type {
     FLOPPY_TYPE_IWM = 0, // IWM-only (Mac Plus)
     FLOPPY_TYPE_SWIM = 1, // SWIM dual-mode IWM+ISM (SE/30)
-    FLOPPY_TYPE_SWIM3 = 2, // SWIM III, controller-driven (PDM 6100/7100/8100)
+    FLOPPY_TYPE_SWIM3 = 2, // SWIM III, controller-driven (PDM, TNT, Network Servers, beige G3)
     FLOPPY_TYPE_NEW_AGE = 3, // New Age (µPD72070), controller-driven (Quadra 840AV / Centris 660AV)
 } floppy_type_t;
 
@@ -49,11 +49,12 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 
 // How many drives the controller was built with (or restored with).
 int floppy_drive_count(const floppy_t *floppy);
-// Frees all resources associated with the floppy controller
-// Bus /RESET: controller registers, mode latches and motor enable back to
-// power-on.  Media, decoded tracks and head position are NOT disturbed.
+// Bus /RESET: the IWM's state bits and mode register and a SWIM's ISM
+// registers back to power-on.  Media, decoded tracks, head position, the
+// drives' latches and SEL are NOT disturbed.
 void floppy_reset(floppy_t *floppy);
 
+// Frees all resources associated with the floppy controller
 void floppy_delete(floppy_t *floppy);
 // The controller's checkpoint block is its node's, and each drive's is its
 // drive object's (<floppy>.drive[N]): the object model's lifecycle saves

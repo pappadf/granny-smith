@@ -90,6 +90,13 @@ int mkv_read_packet(mkv_reader_t *r, mkv_packet_t *p);
 // After the end: whether the file stopped inside a cluster (or an element
 // after the clusters), whether the Segment's size was stated, the Cues,
 // and the offsets (from the segment's data) of the clusters read.
+// Count the blocks of tracks `track_a` and `track_b` from here to the end,
+// reading only element headers and each block's track number -- not the
+// payloads mkv_read_packet loads -- and move to the end (mkv_read_truncated
+// then answers as after reading every packet).  0, or a negative errno
+// (-ENOTSUP for an element of unknown size: read the packets instead).
+int mkv_read_count(mkv_reader_t *r, uint64_t track_a, uint64_t *n_a, uint64_t track_b, uint64_t *n_b);
+
 bool mkv_read_truncated(const mkv_reader_t *r);
 bool mkv_read_sized(const mkv_reader_t *r);
 size_t mkv_read_cues(const mkv_reader_t *r, const mkv_read_cue_t **cues);

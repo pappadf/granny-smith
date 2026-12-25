@@ -86,6 +86,10 @@ static int16_t gain(int32_t s, int64_t num, int64_t den) {
     return (int16_t)(q > INT16_MAX ? INT16_MAX : q < INT16_MIN ? INT16_MIN : q);
 }
 
+int16_t rec_volume_apply(int16_t s, int vol) {
+    return gain(s, vol, 7);
+}
+
 // One source frame converted to the timeline's channel count.
 static void convert_channels(const int16_t *src, int src_channels, int channels, int16_t *out) {
     if (src_channels == channels) {
@@ -165,8 +169,11 @@ int64_t rec_tl_lead(const rec_timeline_t *t, uint64_t target) {
 int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels, uint32_t src_rate, int vol) {
     if (!n || !s || src_channels < 1)
         return 0;
+    // A frame is src_channels samples apart, however many are read: only
+    // the first two of a wider frame are (nothing pushes more today)
+    size_t stride = (size_t)src_channels;
     if (src_channels > 2)
-        src_channels = 2; // nothing pushes more; read the first two
+        src_channels = 2;
     if (vol < 0)
         vol = 0;
     if (vol > 7)
@@ -189,7 +196,7 @@ int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels,
         return -1;
     for (size_t i = 0; i < n; i++) {
         int16_t f[2];
-        convert_channels(s + i * (size_t)src_channels, src_channels, t->channels, f);
+        convert_channels(s + i * stride, src_channels, t->channels, f);
         if (v0 != 7 || v1 != 7) {
             // gain = v / 7, interpolated across the push: v0 before it, v1 at its end
             int64_t num = (int64_t)v0 * (int64_t)(n - 1 - i) + (int64_t)v1 * (int64_t)(i + 1);

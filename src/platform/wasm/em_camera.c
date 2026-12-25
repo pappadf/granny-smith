@@ -93,7 +93,8 @@ bool platform_video_in_connected(void) {
 // ~33 ms against a ~0.2 ms copy, so a retry all but always succeeds; after
 // three the copy stands -- the caller would otherwise show black, which is
 // worse than the tear it avoids, and only a writer finishing frames faster
-// than a memcpy could get there.
+// than a memcpy could get there.  It is reported as 1, not 0, so a caller
+// can tell a frame that may be torn from a clean one.
 int platform_video_in_frame(uint8_t *rgba) {
     if (!platform_video_in_connected())
         return -1;
@@ -105,9 +106,9 @@ int platform_video_in_frame(uint8_t *rgba) {
         memcpy(rgba, g_camera.slot[active], GS_CAM_BYTES);
         atomic_thread_fence(memory_order_acquire);
         if (atomic_load_explicit(&g_camera.seq, memory_order_relaxed) == seq)
-            break;
+            return 0;
     }
-    return 0;
+    return 1; // three copies raced the writer: the last stands, maybe torn
 }
 
 // The guest gated the capture clock: let JS attach/stop the camera track

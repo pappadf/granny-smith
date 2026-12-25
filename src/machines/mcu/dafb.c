@@ -22,6 +22,7 @@
 // Unknown registers stay accept-and-log with readback.
 
 #include "dafb.h"
+#include "sense_ext.h"
 
 #include "checkpoint.h"
 #include "display_class.h"
@@ -101,8 +102,8 @@ struct dafb {
     ramdac_seq_t dac;
     uint8_t pcbr0;
 
-    // AC842a (Q950): PCBR1 lives behind AddrReg==1 at the config register
-    // (DAFBDriver.a/PrimaryInit.a).  Bits 7:4 latch; the low nibble is
+    // AC842a (Q950): PCBR1 lives behind AddrReg==1 at the config register.
+    // Bits 7:4 latch; the low nibble is
     // the read-only mfg/rev field (0 = non-Antelope → the driver uses the
     // sparse Trans5to8 CLUT load).  x555 16-bit direct mode is active when
     // the $C0 bits are set and PCBR0 selects direct color.
@@ -154,8 +155,8 @@ static void update_irq(dafb_t *dafb) {
 // ============================================================
 
 // PCBR0's VidClk field (bits 6:5) selects the RAMDAC's PixClk/1, /2 or /4 tap
-// (DAFBDriver.a's DAFBWombatTimingAdjTbl is indexed by exactly this field,
-// shifted right by 5).  That tap is what the SWATCH CRTC is clocked from, so
+// (the DAFB driver's Wombat timing-adjust table is indexed by exactly this
+// field, shifted right by 5).  That tap is what the SWATCH CRTC is clocked from, so
 // every horizontal SWATCH count is in units of THIS MANY DOTS: the DAFB
 // serialises `mult` pixels out of VRAM per CRTC tick, which is how a 100 MHz
 // two-page dot rate is driven by a 25 MHz character clock.
@@ -174,7 +175,7 @@ static uint32_t pixel_multiplier(const dafb_t *dafb) {
 
 // Map the PCBR0 depth field to a display format.  Direct color
 // is 24-in-32 XRGB, except on an AC842a with PCBR1's x555 bits set —
-// then pixels are big-endian x555 16-bit words (DAFBDriver.a writes
+// then pixels are big-endian x555 16-bit words (the driver writes
 // PCBR1 = $C0 when entering the "Thousands" mode).
 static bool depth_format(const dafb_t *dafb, pixel_format_t *fmt, uint32_t *bpp) {
     uint8_t pcbr0 = dafb->pcbr0;
@@ -212,6 +213,10 @@ static bool depth_format(const dafb_t *dafb, pixel_format_t *fmt, uint32_t *bpp)
 // Recompute the scanout shape + frame period from the programmed state.
 // Runs on Swatch mode/PCBR0/DP8531-commit/base/stride writes; incomplete
 // programming (zeros mid-mode-set) leaves the previous shape.
+// The black raster's geometry (dafb_present_blanked; the blank buffer).
+#define DAFB_BLANK_STRIDE 1024u
+#define DAFB_BLANK_HEIGHT 480u
+
 static void reconfigure(dafb_t *dafb) {
     uint32_t hal = dafb->regs[SWATCH_HAL >> 2] & 0xFFFu;
     uint32_t hfp = dafb->regs[SWATCH_HFP >> 2] & 0xFFFu;
@@ -255,24 +260,29 @@ static void reconfigure(dafb_t *dafb) {
     fb_base &= 0x001FFFE0u;
     uint32_t stride = (dafb->regs[DAFB_STRIDE >> 2] & 0xFFFu) << 2;
 
-    // Host safety: cap to the aperture and installed VRAM.
+    // Host safety: a raster the registers cannot describe is not a mode.
     if (width == 0 || width > 2048 || height == 0 || height > 2048 || stride == 0)
         return;
-    if (fb_base + (uint64_t)stride * height > dafb->vram_size) {
-        LOG(1, "DAFB scanout exceeds installed VRAM (base $%X stride %u height %u) — clamped", fb_base, stride, height);
-        if (fb_base >= dafb->vram_size)
-            return;
-        height = (dafb->vram_size - fb_base) / (stride ? stride : 1);
-        if (height == 0)
-            return;
-    }
 
     dafb->blanked = false; // a complete mode is programmed: scan VRAM again
-    dafb->display.width = width;
-    dafb->display.height = height;
-    dafb->display.stride = stride;
     dafb->display.format = fmt;
-    dafb->display.bits = dafb->vram + fb_base;
+    // The raster scans VRAM unless Swatch's mode bit 0 disables the visible
+    // display, or the mode does not fit: a row longer than the stride, or
+    // rows past the installed VRAM.  Those are refused, not clamped
+    // (display_set_scanout), and the black blank is presented instead.
+    bool disabled = (dafb->regs[SWATCH_MODE >> 2] & 1u) != 0;
+    bool row_fits = (uint64_t)width * bpp <= (uint64_t)stride * 8u;
+    if (!row_fits)
+        LOG(1, "DAFB row of %u x %u bpp is longer than the stride %u: refused", width, bpp, stride);
+    if (disabled || !row_fits ||
+        !display_set_scanout(&dafb->display, dafb->vram, dafb->vram_size, fb_base, stride, width, height, dafb->blank,
+                             dafb->blank ? DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT : 0)) {
+        if (!disabled && row_fits)
+            LOG(1, "DAFB scanout exceeds installed VRAM (base $%X stride %u height %u): refused", fb_base, stride,
+                height);
+        display_set_scanout(&dafb->display, NULL, 0, 0, stride, width, height, dafb->blank,
+                            dafb->blank ? DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT : 0);
+    }
     dafb->display.clut = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? NULL : dafb->clut;
     dafb->display.clut_len = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? 0 : 256;
     dafb->display.shape_dirty = true;
@@ -339,36 +349,14 @@ void dafb_start_frames(dafb_t *dafb) {
 // drives it low or the passive monitor ties it low; high otherwise.  The
 // standard codes have the monitor grounding the zero bits of its code.
 
-// Extended sense: the tie-matrix probe.  PrimaryInit.a's DoDAFBExtendedSense
-// drives one line low and reads the other two, three times, assembling a
-// 6-bit code "bc/ac/ab" (its own comment).  Line numbering is
-// dafbSenseLineA/B/C = bit 2/1/0, and the drive masks are the code's
-// complement: $3 drives A, $5 drives B, $6 drives C.  After each read the ROM
-// masks with the same drive mask, so only the two RELEASED lines survive:
+// Extended sense: the tie-matrix probe (sense_ext.h).  After each read the
+// ROM masks with the drive mask, so only the two RELEASED lines survive:
 //
 //   drive A ($3) -> keeps bits 1,0 -> ext[5:4]
 //   drive B ($5) -> keeps bits 2,0 -> ext[3:2]  (bit 2 is then shifted to 1)
 //   drive C ($6) -> keeps bits 2,1 -> ext[1:0]  (then shifted right one)
-//
-// Answer each probe straight from the stored code rather than modelling the
-// diode matrix: the real codes are not symmetric (extendedHR $2B has
-// ext[4] != ext[1], which no pairwise tie can produce), so a physical model
-// would be a fiction that happens to be lossy.
 static bool sense_read_extended(const dafb_t *dafb, uint8_t drive, uint8_t *lines) {
-    uint8_t e = dafb->sense_ext;
-    switch (drive) {
-    case 0x3u:
-        *lines = (uint8_t)((((e >> 5) & 1u) << 1) | ((e >> 4) & 1u));
-        return true;
-    case 0x5u:
-        *lines = (uint8_t)((((e >> 3) & 1u) << 2) | ((e >> 2) & 1u));
-        return true;
-    case 0x6u:
-        *lines = (uint8_t)((((e >> 1) & 1u) << 2) | (((e >> 0) & 1u) << 1));
-        return true;
-    default:
-        return false;
-    }
+    return mac_sense_extended(dafb->sense_ext, drive, lines);
 }
 
 static uint8_t sense_read(dafb_t *dafb) {
@@ -384,8 +372,8 @@ static uint8_t sense_read(dafb_t *dafb) {
         bool monitor_low = !(dafb->sense_code & (1u << i));
         lines |= (uint8_t)((host_low || monitor_low ? 0u : 1u) << i);
     }
-    // The register interface presents the line states INVERTED — the
-    // DAFBReadSenseLines macro (DepVideoEqu.a) NOTs the byte after reading.
+    // The register interface presents the line states INVERTED: the ROM's
+    // sense-line read NOTs the byte after reading.
     // Non-inverted readback made the ROM decode the 13" display's cross-
     // drive tuple as an NTSC television (observed in bring-up).
     uint8_t v = (uint8_t)(~lines & 0x7u);
@@ -611,7 +599,8 @@ static uint16_t dafb_peek16(void *ctx, uint32_t offset) {
 static void dafb_write32(void *ctx, uint32_t offset, uint32_t value) {
     dafb_t *dafb = (dafb_t *)ctx;
     uint32_t off = reg_off(offset);
-    dafb->regs[off >> 2] = value;
+    if (off != SWATCH_INTR_STATUS) // read-only: the pending bits are the chip's
+        dafb->regs[off >> 2] = value;
     log_touch(dafb, offset, true, value);
     reg_write_effects(dafb, off, value);
 }
@@ -646,7 +635,8 @@ static void dafb_write_lanes(dafb_t *dafb, uint32_t offset, const uint8_t *bytes
             be_lane8_set(&v, offset + (uint32_t)i, bytes[i]);
             i++;
         }
-        dafb->regs[off >> 2] = v;
+        if (off != SWATCH_INTR_STATUS) // read-only: the pending bits are the chip's
+            dafb->regs[off >> 2] = v;
         log_touch(dafb, first, true, v);
         reg_write_effects(dafb, off, v);
     }
@@ -707,8 +697,6 @@ static void dafb_poweron_display(dafb_t *dafb, bool cold) {
 // The power-on raster with the Swatch held off: the descriptor refuses VRAM
 // and scans the black blank instead (display_set_scanout), so a warm /RESET
 // does not keep showing the last picture until the ROM's first mode set.
-#define DAFB_BLANK_STRIDE 1024u
-#define DAFB_BLANK_HEIGHT 480u
 static void dafb_present_blanked(dafb_t *dafb) {
     display_set_scanout(&dafb->display, NULL, dafb->vram_size, 0x1000, DAFB_BLANK_STRIDE, 640, DAFB_BLANK_HEIGHT,
                         dafb->blank, dafb->blank ? DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT : 0);
@@ -820,10 +808,9 @@ line_t *dafb_irq(dafb_t *dafb) {
 }
 
 // Apple maps the extended-sense monitors into the bottom of the normal sense
-// table starting at 8 (DepVideoEqu.a: "we map the extended sense codes from
-// 8").  `video_sense=` takes that same indexed numbering, so 0..7 is the
-// passive code and 8..14 name a monitor that answers the tie matrix.  Raw
-// codes are DepVideoEqu.a's extendedSense* equates.
+// table starting at 8.  `video_sense=` takes that same indexed numbering, so
+// 0..7 is the passive code and 8..14 name a monitor that answers the tie
+// matrix.  The raw codes are Apple's extended-sense codes.
 //
 // Which of these the Q700 ROM actually has timings for was measured by
 // sweeping every documented raw code through a ROM boot: only GoldFish
@@ -831,9 +818,9 @@ line_t *dafb_irq(dafb_t *dafb) {
 // including the ones with their own DAFB entry (VGA, PAL, 19") — this ROM
 // predates their tables.
 static const uint8_t k_indexed_ext[] = {
-    [DAFB_SENSE_INDEXED_VGA] = 0x17u, // extendedSenseVGA
+    [DAFB_SENSE_INDEXED_VGA] = MAC_SENSE_EXT_VGA,
     [DAFB_SENSE_INDEXED_PAL] = 0x30u, // extendedSensePAL
-    [DAFB_SENSE_INDEXED_GF] = 0x2Du, // extendedSenseGF — Apple 16", 832x624
+    [DAFB_SENSE_INDEXED_GF] = MAC_SENSE_EXT_GF, // Apple 16", 832x624
     [DAFB_SENSE_INDEXED_19] = 0x3Au, // extendedSense19
     [DAFB_SENSE_INDEXED_MSB1] = 0x03u, // extendedMSB1
     [DAFB_SENSE_INDEXED_MSB2] = 0x0Bu, // extendedMSB2

@@ -11,8 +11,8 @@
 // The attested registers (all sources agree on $10 centres, big-endian on
 // the processor bus — this is the one non-little-endian block on the
 // machine):
-//   +$00  part identifier, 32-bit — the ROM's POST reads it and requires
-//         the upper halfword to be $3001.
+//   +$00  part identifier, 32-bit — its first byte is the model family the
+//         ROM dispatches on ($39 = TNT; $3001xxxx = the 7200).
 //   +$90  ArbConfig, byte — bus arbitration; bit $02 "TwoCPU" reads clear
 //         on a uniprocessor (OSF/Apple MkLinux DR3, MPPlugIn.h).
 //   +$B0  WhoAmI, byte — $10 = primary CPU, $08 = secondary (same source).

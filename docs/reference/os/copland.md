@@ -197,7 +197,7 @@ The code at the new entry is the stock System 7.5 boot-block code with a prologu
 movea.l ROMBase,a0
 cmpi.w  #$077D,8(a0)      ; ROM version floor — the 7100/66 ROM is exactly $077D
 blt.s   ordinary_boot
-cmpi.b  #$20,$12(a0)      ; and a ROM byte that must lie in [$20,$21)
+cmpi.b  #$20,$12(a0)      ; and a ROM byte that must be >= $20 and not $21
 blt.s   ordinary_boot
 cmpi.b  #$21,$12(a0)
 beq.s   ordinary_boot
@@ -499,12 +499,12 @@ from a panic [7].
 
 `Hardware Support/BSFloppyPDM` — the PDM floppy plug-in — has a fully recorded register
 contract [8] (*observed*; annotated disassembly, 5,953 instructions, 86 recovered function
-names; the SWIM3 register file itself is [swim3.md](../machines/pdm/swim3.md) §2):
+names; the SWIM3 register file itself is [swim3.md](../hardware/swim3.md) §2):
 
 - **Device base.** The fragment's TOC holds the SWIM3 base twice (a pointer chain at
   TOC −16 and a direct copy at TOC +1152); in the recorded boot it is virtual `$53E8D000`,
   translating to physical `$50F16000` — the PDM SWIM3 island, registers at stride `$200`
-  exactly as the classic Mac OS drives them ([swim3.md](../machines/pdm/swim3.md) §2.2):
+  exactly as the classic Mac OS drives them ([swim3.md](../hardware/swim3.md) §2.2):
   `+$200` Timer, `+$400` Error, `+$C00` Zeroes, `+$1000` Intr, `+$1E00` IntMask.
 - **The settle primitive.** `SwimIIISmallWait(n)` loads the **1 µs countdown timer**
   (register 1) with `n+1` and polls it until it reads zero — no interrupt, no Time
@@ -512,7 +512,7 @@ names; the SWIM3 register file itself is [swim3.md](../machines/pdm/swim3.md) §
   through this primitive (`SwimIIISetSignal` → `SmallWait`) [8] (*observed*). The poll is
   only meaningful if the **running count reads back** as it counts — a live-read-back
   requirement the SWIM3's published register description leaves unstated
-  ([swim3.md](../machines/pdm/swim3.md) §2.8), and which a second, independent guest now
+  ([swim3.md](../hardware/swim3.md) §2.8), and which a second, independent guest now
   confirms.
 - **The interrupt-side contract.** `HALISRHandler` reads `Intr` (read-to-clear) into a
   shadow, returns −1 if a first-level handler saw nothing, else masks everything
@@ -749,7 +749,7 @@ The recorded end-to-end bring-up [7] (*observed*):
 | Item | Value |
 |---|---|
 | Machine | Power Macintosh 7100/66, PowerPC 601 ([pm7100.md](../machines/pdm/pm7100.md) §1) |
-| RAM | 24,576 KB (24 MB — inside the 16–32 MB window of the installer's rule 202 and the community-reported ceiling) |
+| RAM | 24,576 KB (24 MB — above the installer's 16 MB minimum, rule 202, and below the community-reported 32 MB ceiling) |
 | ROM | PDM boot ROM version `$077D`, checksum `$9FEB69B3` |
 | Video | built-in Ariel II, 640×480, 8 bpp, sense code 6 ([ariel.md](../machines/pdm/ariel.md)) |
 | SCSI target 0 | the 230 MB target volume (Apple HD230SC), Drive-Setup-formatted |
@@ -866,10 +866,11 @@ From Apple's own documents, observed to be warned about rather than observed to 
 5. **The CPU restriction.** The 601/604-only, no-603/603e/604e claim is community-attested
    [14]; Apple's lists name only 601 and 604 machines [1], and no Apple document in the
    corpus states the restriction or its mechanism.
-6. **The Gestalt IDs of the installer rules.** Rules 200/213 test `('mach')` values 75,
-   100, 112, 47, 65, 55, 40 and 108, 68, 69, 67 [12]; the mapping from those values to the
-   models of §1.3 is inferred from list membership, not established from Gestalt
-   documentation.
+6. *(Closed.)* **The Gestalt IDs of the installer rules.** Rules 200/213 test `('mach')`
+   values 75, 100, 112, 47, 65, 55, 40 and 108, 68, 69, 67 [12]. They are Apple's
+   published Gestalt machine-type constants: 75 and 100 the 6100/60 and /66; 47 and 112 the
+   7100/66 and /80; 65, 55 and 40 the 8100/80, /100 and /110; 108, 68, 69 and 67 the 7200,
+   7500, 8500 and 9500.
 7. **The `'nkld'` and `'ofpt'` resources.** The 1,840-byte `'nkld'` loader's relocation
    and start protocol, and the role of every `ofpt` patch resource (IDs 1–4, 128–131,
    4177, −14, −15), are not decoded; neither is the 8,192-byte `'nvrm'` NVRAM image.

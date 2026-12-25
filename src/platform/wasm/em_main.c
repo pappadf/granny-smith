@@ -272,14 +272,14 @@ static void setup_pointer_lock(void) {
 // Main Loop Timing and Execution
 // ============================================================================
 
-#define PERF_UPDATE_INTERVAL 60 // Calculate performance every X ticks
-#define CHECKPOINT_INTERVAL  900 // Background checkpoint every 900 ticks (~15 seconds at 60 ticks/sec)
+#define PERF_UPDATE_INTERVAL   60 // Calculate performance every X ticks
+#define CHECKPOINT_INTERVAL_MS 15000.0 // background checkpoint every 15 s of host time while running
 
 // Forward declaration
 
 // Global state variables
 static int tick_counter = 0;
-static int checkpoint_tick_counter = 0;
+static double checkpoint_last_ms = -1.0; // host time of the last background checkpoint (-1: not yet counted)
 // checkpoint.auto.  Plain, not atomic: its only writer (platform_checkpoint_auto_set,
 // an object_eval served by the drain) and its readers (the tick, the visibility
 // callback) all run on this, the emulator thread.
@@ -471,7 +471,7 @@ static int mailbox_idle_wait(void) {
 }
 
 // Main tick function called by the Emscripten main loop
-void em_main_tick(void) {
+static void em_main_tick(void) {
     tick_counter++;
     crumb_enter(CRUMB_TICK);
     // The worker's event loop between two ticks (asynchronous compiles land
@@ -544,11 +544,14 @@ void em_main_tick(void) {
     if (sched && scheduler_is_running(sched)) {
         double now = emscripten_get_now(); // milliseconds
 
-        // Trigger background checkpoint every CHECKPOINT_INTERVAL ticks while running (if enabled)
+        // A background checkpoint every CHECKPOINT_INTERVAL_MS of host time
+        // while running (if enabled): counted in milliseconds, not ticks, so
+        // the interval does not shrink on a 120 or 144 Hz display
         if (checkpoint_auto_enabled) {
-            checkpoint_tick_counter++;
-            if (checkpoint_tick_counter >= CHECKPOINT_INTERVAL) {
-                checkpoint_tick_counter = 0;
+            if (checkpoint_last_ms < 0)
+                checkpoint_last_ms = now;
+            if (now - checkpoint_last_ms >= CHECKPOINT_INTERVAL_MS) {
+                checkpoint_last_ms = now;
                 crumb_enter(CRUMB_CHECKPOINT);
                 double cp_t0 = emscripten_get_now();
                 system_quick_checkpoint("tick-auto", false, true);
@@ -842,6 +845,8 @@ static int download_work(void *ud, char *err, size_t err_cap) {
 }
 
 // The emulator thread, per chunk: publish the buffer once, tell the page.
+static void json_field(char *out, size_t cap, const char *s);
+
 static void download_note(const char *json, void *ud) {
     download_job_t *d = (download_job_t *)ud;
     unsigned n = 0;
@@ -854,10 +859,14 @@ static void download_note(const char *json, void *ud) {
         printf("download: no transfer buffer for '%s'\n", d->name);
         return;
     }
+    // The name is the user's file's: a quote or backslash in it must not
+    // break (or add to) the event's JSON
+    char name[sizeof d->name * JSON_ESCAPE_MAX];
+    json_field(name, sizeof name, d->name);
     event_emitf(GS_EVENT_NOTIFY,
                 "{\"event\":\"download_chunk\",\"id\":%u,\"handle\":%u,\"ptr\":%u,\"len\":%u,\"last\":%d,"
                 "\"name\":\"%s\"%s}",
-                (unsigned)d->req_id, (unsigned)d->handle, (unsigned)(uintptr_t)d->buf, n, last, d->name, d->meta);
+                (unsigned)d->req_id, (unsigned)d->handle, (unsigned)(uintptr_t)d->buf, n, last, name, d->meta);
 }
 
 static void download_progress(uint64_t done, uint64_t total, void *ud) {
@@ -1257,10 +1266,10 @@ bool platform_checkpoint_auto_get(void) {
 }
 
 // Either way the interval restarts: turning saving on waits a full
-// CHECKPOINT_INTERVAL for its first save, whatever was counted before.
+// CHECKPOINT_INTERVAL_MS for its first save, whatever was counted before.
 int platform_checkpoint_auto_set(bool enabled) {
     checkpoint_auto_enabled = enabled;
-    checkpoint_tick_counter = 0;
+    checkpoint_last_ms = -1.0; // counted from the next running tick
     return 0;
 }
 
@@ -1269,7 +1278,7 @@ int platform_checkpoint_auto_set(bool enabled) {
 // ============================================================================
 
 // Print the host (Emscripten/WASM or native) callstack for debugging
-void em_print_host_callstack(void) {
+static void em_print_host_callstack(void) {
     printf("\n=== Host callstack ===\n");
     // Print both C and JS stacks
     char stackbuf[8192];

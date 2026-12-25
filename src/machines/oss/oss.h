@@ -50,7 +50,6 @@ void oss_power_on(oss_t *oss);
 // Saves OSS state to a checkpoint.
 void oss_checkpoint(oss_t *oss, checkpoint_t *checkpoint);
 
-// Returns the memory-mapped I/O interface for machine-level address decode.
 // The chip's registers by their offsets in its own space, as a register port
 // (the IIfx's island decodes the window).
 extern const reg_port8_t oss_reg_port;

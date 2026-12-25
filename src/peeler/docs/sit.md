@@ -1,5 +1,7 @@
 # StuffIt (.sit) — Archive Format Specification
 
+> **What peeler implements.** Classic and SIT5 archives; methods 0, 1, 2, 3, 13 and 15 (§6.1). Methods 5, 8 and 14 are refused (§12), and so are encrypted SIT5 entries (§13.2). The magic is searched for only within a bounded head of the input (§14.2).
+
 ## 1  Introduction
 
 ### 1.1  What is StuffIt?
@@ -76,7 +78,7 @@ The two StuffIt layouts can be summarized as follows:
 | Folder model | Start/end marker pairs (stack-based) | Flag bit + parent offset + child count |
 | Navigation | Sequential (header after header) | Offset-based linked list |
 | Entry count | Explicit `file_count` field | `declared_entry_count`, augmented by folder children |
-| Supported methods | 0, 1, 2, 3, 5, 8, 13, 15 | 0, 5, 8, 13, 15 |
+| Methods the format defines | 0, 1, 2, 3, 5, 8, 13, 15 | 0, 5, 8, 13, 15 |
 
 Both formats can appear embedded inside other containers (e.g., SEA
 self-extractors).  An implementation should scan the input for the respective
@@ -146,7 +148,7 @@ generating polynomial 0xA001.  The complete table is provided in Appendix A.
 | Classic fork data | Decompressed (post-decompression) bytes of each fork | Stored in the file header as `rsrc_crc` and `data_crc`. |
 | SIT5 entry header 1 | The full header 1 (bytes 32–33 of the header zeroed before calculation) | Stored at bytes 32–33 of header 1. |
 | SIT5 fork data | Decompressed bytes of each fork | Stored as `data_crc` and `rsrc_crc` in headers 1 and 2. |
-| Method 15 exception | CRC fields may be zero and are **not validated** | Method 15 handles integrity internally. |
+| Method 15 exception | CRC fields may be zero and are **not validated** | The Arsenic stream carries its own CRC-32 of the decoded fork, which is verified instead (`sit15.md` §5.2.3). |
 
 ---
 
@@ -188,7 +190,7 @@ The archive begins with a 22-byte header:
 | 4 | 2 | `file_count` | Number of top-level entries in the archive. A folder (including all its nested contents) counts as one entry. Used to control the sequential iteration loop. See §4.6 and §4.7. |
 | 6 | 4 | `total_size` | Total archive size in bytes (may be used for validation). |
 | 10 | 4 | `magic2` | Always `rLau` (`0x724C6175`). |
-| 14 | 1 | `version` | Version byte.  Semantics are unknown; preserved verbatim. |
+| 14 | 1 | `version` | Version byte: `0x01` for StuffIt 1.5.x and earlier, `0x02` for StuffIt 1.6 through 4.5 (`sit3.md` §2.1).  Preserved verbatim. |
 | 15 | 7 | `unknown` | Seven bytes of unknown purpose.  Treated as opaque data. |
 
 The first file/folder header begins immediately at offset 22.
@@ -560,8 +562,8 @@ When extracting a file entry, forks are processed in a defined order:
 
 Each fork is decompressed independently using its own method.  A running CRC
 is computed over the decompressed output and verified against the stored CRC
-at the end of the fork — except for method 15, which handles integrity
-checking internally and whose CRC fields may be zero.
+at the end of the fork — except for method 15, whose container CRC fields
+may be zero and whose stream carries its own CRC-32, verified instead.
 
 ### 6.3  CRC Verification Rule
 
@@ -570,8 +572,9 @@ bytes must match the CRC stored in the entry header.  A mismatch indicates
 data corruption and is treated as a fatal error.
 
 **Exception:** For method 15 (Arsenic), the CRC field in the container header
-may be zero and is **not verified** by the container layer.  Method 15 has its
-own internal integrity mechanisms.
+may be zero and is **not verified** by the container layer.  The Arsenic
+stream's footer carries a CRC-32 of the decoded fork, which the method 15
+decoder verifies instead.
 
 ---
 
@@ -871,9 +874,8 @@ are:
 - **Output:** The decompressor produces the original uncompressed fork bytes.
 - **CRC skip:** The CRC fields in the container header (both `data_crc` and
   `rsrc_crc`) **may be zero** for method 15 forks.  The container layer skips
-  CRC verification for method 15 because Arsenic has its own internal
-  integrity checking (a 32-bit CRC in the stream footer, though it is
-  typically not verified by decompressors either).
+  CRC verification for method 15 because Arsenic has its own: a CRC-32 of
+  the decoded fork in the stream footer, which the decoder verifies.
 - **Streaming:** Decompression is streaming, with a pull-based demand-driven
   interface.
 
@@ -886,7 +888,6 @@ not publicly documented to a sufficient level for implementation:
 
 | ID | Name | Notes |
 |----|------|-------|
-| 3 | Static Huffman | Historical classic method.  Rarely encountered. |
 | 5 | LZAH | Used by SIT5. |
 | 8 | LZMW (Miller–Wegman) | Used by SIT5. |
 | 14 | Unknown | Reserved; purpose unclear. |
@@ -917,7 +918,7 @@ A conforming implementation must treat the following as fatal errors:
 ### 13.2  Decompression Errors
 
 - **Unsupported method:** The compression method ID is not one of the
-  implemented methods (0, 1, 2, 13, 15).
+  implemented methods (0, 1, 2, 3, 13, 15).
 - **Encrypted entry:** The encryption flag is set with non-zero password
   lengths.
 - **Fork CRC mismatch:** The computed CRC-16 of the decompressed fork data
@@ -936,6 +937,13 @@ A conforming implementation must treat the following as fatal errors:
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures important patterns and lessons.
+
+In this tree the implementation is the container parser `src/peeler/lib/formats/sit.c` and the codec library's method decoders (`src/codec/lib/rle90.c`, `sit2.c`, `sit3.c`, `sit13.c`, `sit15.c`). Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
 
 ### 14.1  Archive Ingestion
 
@@ -958,9 +966,10 @@ buffer.
 ### 14.2  Embedded Archive Detection
 
 StuffIt archives may be embedded within larger files (e.g., SEA self-
-extractors).  An implementation should scan the entire input buffer for the
-magic sequences rather than assuming the archive starts at byte 0.  Prefer
-the earliest match.
+extractors).  An implementation should scan the input for the magic
+sequences rather than assuming the archive starts at byte 0, and prefer the
+earliest match.  (Peeler scans only a bounded head of the input — its
+detection budget — so an archive embedded further in is not found.)
 
 ### 14.3  Extraction Pipeline
 

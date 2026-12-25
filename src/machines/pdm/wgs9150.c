@@ -28,9 +28,9 @@
 // The 8100's three NuBus connectors plus the 9150's fourth at slot $A.
 static const struct nubus_slot_decl wgs9150_nubus_slots[] = {
     {.slot = 0xA, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot A", .fill_order = 4},
-    {.slot = 0xC, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot B", .fill_order = 1},
-    {.slot = 0xD, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot C", .fill_order = 2},
-    {.slot = 0xE, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot D", .fill_order = 3},
+    {.slot = 0xB, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot B", .fill_order = 1},
+    {.slot = 0xC, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot C", .fill_order = 2},
+    {.slot = 0xD, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot D", .fill_order = 3},
     {0},
 };
 

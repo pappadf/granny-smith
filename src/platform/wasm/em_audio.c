@@ -71,7 +71,7 @@ typedef struct audio_ring {
     _Atomic uint32_t write_idx;
     _Atomic uint32_t read_idx;
     _Atomic int32_t vol;
-    _Atomic int32_t silent_pushes;
+    _Atomic int32_t silent_frames; // consecutive all-equal frames pushed
     _Atomic int32_t fill_pm;
     _Atomic uint32_t push_seq;
     _Atomic uint32_t reset_gen;
@@ -203,7 +203,7 @@ EM_JS(void, audio_init_js, (int fresh), {
             // that has not yet seen its {stop} cannot touch read_idx.
             var heap = HEAPU8;
             var owner = ++ga.nextOwner;
-            Atomics.store(new Int32Array(heap.buffer, p.ringPtr, 16), 11, owner); // GS_ARING_W_OWNER
+            Atomics.store(new Int32Array(heap.buffer, p.ringPtr, 16), p.ownerWord, owner);
             ga.node = new AudioWorkletNode(ga.ctx, 'gs-audio-worklet', {
                 numberOfInputs: 0,
                 numberOfOutputs: 1,
@@ -245,20 +245,11 @@ EM_JS(void, audio_init_js, (int fresh), {
         .catch(function(e) { console.error('[audio] addModule failed', e); });
 });
 
-// Resume audio context if suspended
-EM_JS(void, audio_resume_js, (), {
-    try {
-        const ga = Module.gsAudio;
-        if (ga && ga.ctx && ga.ctx.state === 'suspended')
-            ga.ctx.resume();
-    } catch (e) {
-    }
-});
-
 // Open (or re-parameterize) the stream: same channel count = in-place rate
 // change (worklet restart), different channel count = node re-creation.
-// ring_ptr / ring_frames locate the shared ring inside the wasm heap.
-EM_JS(void, audio_open_js, (int rate, int channels, uint32_t ring_ptr), {
+// ring_ptr locates the shared ring inside the wasm heap; owner_word is the
+// index of its owner word (GS_ARING_W_OWNER), passed rather than restated.
+EM_JS(void, audio_open_js, (int rate, int channels, uint32_t ring_ptr, int owner_word), {
     audio_init_js(0);
     var ga = Module.gsAudio;
     if (ga.node && ga.channels === channels) {
@@ -268,7 +259,7 @@ EM_JS(void, audio_open_js, (int rate, int channels, uint32_t ring_ptr), {
         }
         return;
     }
-    ga.pend = {rate: rate, ch: channels, ringPtr: ring_ptr};
+    ga.pend = {rate: rate, ch: channels, ringPtr: ring_ptr, ownerWord: owner_word};
     if (ga.modReady)
         ga.makeNode();
 });
@@ -304,18 +295,15 @@ static void audio_init_on_main(void) {
     emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, audio_init_js, 1);
 }
 
-static void audio_resume_on_main(void) {
-    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, audio_resume_js);
-}
-
-// The ring's address travels as the third int of an EM_FUNC_SIG_VIII call:
+// The ring's address travels as the third int of an EM_FUNC_SIG_VIIII call:
 // a uint32_t reinterpreted as a wasm32 i32, and read back by JS as a heap
 // offset.  That holds for wasm32 only -- under wasm64 (MEMORY64) the pointer
 // would need a pointer-sized slot (EM_FUNC_SIG_PARAM_P, an i64 there) and a
 // BigInt on the JS side.
 static void audio_open_on_main(int rate, int channels) {
     uint32_t ring_ptr = (uint32_t)(uintptr_t)&g_aring;
-    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VIII, audio_open_js, rate, channels, ring_ptr);
+    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VIIII, audio_open_js, rate, channels, ring_ptr,
+                                               GS_ARING_W_OWNER);
 }
 
 static void audio_set_rate_on_main(int rate) {
@@ -329,11 +317,6 @@ static void audio_set_rate_on_main(int rate) {
 // Initialize audio subsystem (context + worklet module; node comes with open)
 void em_audio_init(void) {
     audio_init_on_main();
-}
-
-// Resume audio context
-void em_audio_resume(void) {
-    audio_resume_on_main();
 }
 
 // ============================================================================
@@ -351,7 +334,7 @@ void platform_audio_open(uint32_t src_rate_hz, int channels) {
     // from a previous machine or stream shape can't play into the new one.
     // (Asked, not done: read_idx is the worklet's alone.)
     atomic_fetch_add_explicit(&g_aring.reset_gen, 1, memory_order_release);
-    atomic_store_explicit(&g_aring.silent_pushes, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_aring.silent_frames, 0, memory_order_relaxed);
     atomic_store_explicit(&g_aring.fill_pm, -1, memory_order_relaxed);
     audio_open_on_main((int)src_rate_hz, channels);
 }
@@ -398,10 +381,17 @@ void platform_audio_push(const int16_t *frames, int nframes, int vol_0_7) {
     // acquires — the worklet never reads frames it can't see completely.
     atomic_store_explicit(&ring->write_idx, w_idx + n, memory_order_release);
     atomic_store_explicit(&ring->vol, vol_0_7 & 7, memory_order_relaxed);
-    if (silent)
-        atomic_fetch_add_explicit(&ring->silent_pushes, 1, memory_order_relaxed);
-    else
-        atomic_store_explicit(&ring->silent_pushes, 0, memory_order_relaxed);
+    // Count consecutive silent FRAMES, not pushes: the worklet trims only
+    // when they cover the whole ring depth, so the skipped span is all
+    // silence whatever the push size (saturating, so a long silence cannot
+    // wrap the word negative)
+    if (silent) {
+        int32_t sf = atomic_load_explicit(&ring->silent_frames, memory_order_relaxed);
+        int32_t add = (int32_t)n;
+        atomic_store_explicit(&ring->silent_frames, sf > INT32_MAX - add ? INT32_MAX : sf + add, memory_order_relaxed);
+    } else {
+        atomic_store_explicit(&ring->silent_frames, 0, memory_order_relaxed);
+    }
     atomic_fetch_add_explicit(&ring->push_seq, 1, memory_order_relaxed);
     g_last_push_time = host_time_ms();
 }

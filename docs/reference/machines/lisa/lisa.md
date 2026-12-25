@@ -20,7 +20,7 @@ microcontroller (the COPS), an intelligent floppy coprocessor, and a parallel
 
 Where a value is described as authoritative it comes from the *Apple Lisa
 Hardware Manual* (1983), the *Lisa Device Driver Manual* (1984), the Lisa Boot
-ROM source (rev 2.48 / "H"), and Apple's released Lisa OS driver source.
+ROM (rev 2.48 / "H"), and Apple's released Lisa OS driver source.
 
 ---
 
@@ -41,7 +41,7 @@ ROM source (rev 2.48 / "H"), and Apple's released Lisa OS driver source.
 +------v-----+  +-------v--------+              +--------v-------+  +---------v--------+
 | Main RAM   |  | I/O space      |              | Special I/O    |  | Video (in RAM) |
 | <= 2 MB    |  | $00C000-$00FFFF|              | 16 KB boot ROM |  | 720x364 1bpp   |
-| phys 0     |  |  FD/IO/CPU regs|              | + MMU registers|  | base = latch   |
+| high base  |  |  FD/IO/CPU regs|              | + MMU registers|  | base = latch   |
 +------------+  +--+----+----+---+              +----------------+  +----------------+
                    |    |    |
        +-----------+    |    +-----------------+
@@ -91,7 +91,7 @@ from January 1985 with three changes:
    76-byte stride and fills all 431 rows; rendering it at 90 bytes shears the
    desktop pattern diagonally.)
 3. **MacWorks XL software** (loaded from disk) turns the machine into a
-   Macintosh-compatible environment (see §16).
+   Macintosh-compatible environment (see §17).
 
 For an emulator, the Macintosh XL is the Lisa 2 model with a different ROM
 image, a **608×431 display** (vs the Lisa 2's 720×364), and (by convention) a
@@ -126,7 +126,7 @@ different machine name. The chip models are identical.
 - **Reset:** the 68000 fetches the initial SSP from logical `$000000` and the
   initial PC from `$000004`. At power-on, however, the MMU is in *setup/START*
   mode (§4.7) and the CPU actually executes the boot ROM out of special-I/O
-  space; the RAM reset vectors are not used until the OS installs them. See §15
+  space; the RAM reset vectors are not used until the OS installs them. See §16
   for the ROM's own reset vectors.
 - **Bus error / timeout:** a device that does not respond within 30–300 µs of
   being addressed generates a 68000 Bus Error (the timeout is latched as the
@@ -142,7 +142,7 @@ The MMU's output drives a 3-way space decode. The three spaces are **disjoint**
 
 | Space | Selected when (SLR access bits) | Contents |
 | --- | --- | --- |
-| **Main memory** | memory codes (`01xx`) | RAM, up to **2 MB** at physical `$000000`. The video framebuffer lives here. |
+| **Main memory** | memory codes (`01xx`) | RAM, up to **2 MB**, at a high physical base (§3.1). The video framebuffer lives here. |
 | **I/O** | `1001` | memory-mapped devices, physical `$00C000–$00FFFF` |
 | **Special I/O** | `1111` | the 16 KB boot ROM **and** the MMU descriptor registers |
 
@@ -156,30 +156,21 @@ The MMU's output drives a 3-way space decode. The three spaces are **disjoint**
 
 Physical addresses are 21 bits (2 MB). **Below 2 MB, RAM is based HIGH at
 `$080000`, NOT at physical 0** (a long-standing error to watch for): physical
-`[0, $80000)` is unpopulated. Evidence: the boot ROM's `MEMSIZ` (RM248.K) scans **up from physical
+`[0, $80000)` is unpopulated. Evidence: the boot ROM's `MEMSIZ` scans **up from physical
 0** for the first RAM (so RAM cannot be at 0), and the OS's "minimum physical
 address" `MINMEM` (`[$2A4]`) / `realmemmmu`/`logrealmem` reflect the high base;
 matching the real Lisa RAM-board layout (RAM ends at `$100000` plus the slot-1
 board and starts at `$100000` less the slot-2 board, so the base is `$80000`
-with a 512 KB board in slot 2 and 0 with two 1 MB boards; the emulator reads
-the boards from the configured size). The boot ROM then programs the MMU so logical RAM is contiguous *from this
-high physical base*. With RAM modelled at 0 the OS placed the kernel stack on a
-non-existent page → wild `RTS`/reset and screen-junk wild writes. The emulator
-implements the high base in `lisa_mmu.c` (`ram_min`/`ram_max`); `lisa_mmu_init`
-takes a `ram_high` flag set per machine — **`model=lisa` uses the board-based
-layout above**, while `model=macxl` keeps RAM low (based at 0), since
-MacWorks XL's framebuffer and boot path live in low memory. (`GSRAMMIN=1`
-remains as a debug override that forces the high base on any model.)
+with a 512 KB board in slot 2 and 0 with two 1 MB boards). The boot ROM then programs the MMU so logical RAM is contiguous *from this
+high physical base*. Software depends on it: an OS that finds RAM at 0 places its kernel stack on a non-existent page.
 
 ### 3.2 I/O space map (physical `$00C000–$00FFFF`)
 
-The full I/O space is below. No expansion cards are modelled, so an access to
-any slot decode takes a **bus error**, as it does on a real Lisa with the slot
-empty: the CPU waits 30-300 us for a device to answer and times out (Lisa
+The full I/O space is below. An access to an empty slot's decode takes a **bus
+error**: the CPU waits 30-300 us for a device to answer and times out (Lisa
 Hardware Manual 1983, bus handshaking). Both the boot ROM's `RDSLOTS` and the
-Lisa OS's `EXISTS_CARD` detect an empty slot by that bus error; the model used
-to read a floating `$FF` there, which the OS took for a card with ID `$FFF` in
-every slot.
+Lisa OS's `EXISTS_CARD` detect an empty slot by that bus error; a decode that
+answers `$FF` there reads as a card with ID `$FFF` in every slot.
 
 | Physical range | Function |
 | --- | --- |
@@ -283,8 +274,8 @@ is addressed directly in the same space. See [mmu.md](mmu.md) §2.4.
 
 ### 4.7 START / setup mode (MMU bypass at reset)
 
-While START is set (the SETUP strobes `$00E010`/`$00E012`, §6.1 — note the
-documented polarity errata), logical address bit 14 switches each access
+While START is set (set by the SETUP strobe `$00E010`, cleared by `$00E012`, §6.1 — the reverse of
+the other latches' polarity), logical address bit 14 switches each access
 between the boot ROM in special-I/O space (MMU bypassed) and normal
 translation. See [mmu.md](mmu.md) §3.5 and §4.1.
 
@@ -331,7 +322,7 @@ the byte/word addresses in the SYSC/ block.
 | `$00E004` | `$00E006` | DIAG2 | Memory diagnostic 2 (force hard error for test) |
 | `$00E008` | `$00E00A` | SEG1 | MMU context bit 1 (§4.5) |
 | `$00E00C` | `$00E00E` | SEG2 | MMU context bit 2 (§4.5) |
-| `$00E010` | `$00E012` | SETUP/START | MMU setup mode (§4.7) |
+| `$00E012` | `$00E010` | SETUP/START | MMU setup mode (§4.7); for this latch `$00E010` (`SETUPON`) *sets* START and `$00E012` clears it, the reverse of the table's convention ([mmu.md](mmu.md) §5) |
 | `$00E014` | `$00E016` | SFMSK | enable soft memory-error detect |
 | `$00E018` | `$00E01A` | VTMSK | enable Vertical-Retrace interrupt (§8) |
 | `$00E01C` | `$00E01E` | HDMSK | enable hard memory-error detect |
@@ -377,18 +368,7 @@ priority encoder drives IPL0–IPL2):
 floppy status byte (`$00C05F`, §13), the parallel VIA's IFR (§12), and the
 Status Register's vertical-retrace bit (§7.4) to identify the source.
 
-> **Emulator note (the floppy IPL-1 source).** `machine_lisa` aggregates level 1
-> from three tracked sub-sources — the VIA2 IRQ, the video VBL, and **`l1_floppy`
-> (FDC completion / disk insert / eject)** — recomputed on each change so none
-> clobbers the others. The FDC's FDIR is therefore *both* the pollable VIA1 PB4
-> level (for the ROM) and an IPL-1 interrupt (for the OS's blocking Sony driver);
-> see docs/internals/machines/lisa/fdc.md. **This requires a faithful `STOP` instruction:** the OS
-> scheduler idles in `Pause` = `STOP #$2000`, so the CPU must genuinely halt there
-> until the floppy (or timer/COPS) interrupt arrives. The 68000 core implements
-> `STOP` as a real halt (sets a `stopped` flag and drains the current sprint; the
-> scheduler fast-forwards emulated time to the next event and resumes on any
-> interrupt). A no-op `STOP` makes the Lisa scheduler spin its idle loop forever —
-> burning billions of instructions and masking real boot blockers.
+
 
 ### 7.2 Exception / interrupt vector table (logical addresses)
 
@@ -413,7 +393,7 @@ The SCC uses **autovectoring** (it does not supply a vector).
 Four sources: power failure, hard memory error, soft memory error, and keyboard
 reset. The keyboard-reset NMI is generated by the COPS when a programmable
 "NMI key" is struck (§11). The NMI button on the back of the machine also
-triggers it (used by the MacWorks ROM debugger, §16).
+triggers it (used by the MacWorks ROM debugger, §17).
 
 ### 7.4 Status Register (`$00F800`, read-only, 16-bit)
 
@@ -430,27 +410,13 @@ Read by the bus-error handler to classify a fault:
 | 6 | Video Mode | reserved |
 | 7–15 | — | unused |
 
-> **Bit 2 (vertical retrace) — model + polarity.** The bit is **active-low** (it
-> reads 0 *while* the video state machine is in vertical retrace, 1 during active
-> scan). `lisa_mmu.c` models it as a pure function of
-> the cycle counter: a `vertical` latch is set on the rising edge into each frame's
-> ~90 µs retrace window (84896-cycle frame at 5.09375 MHz ≈ 60 Hz, 458-cycle
-> window), cleared during active scan **and by the VTIRDIS strobe (`$00E018`)**.
-> The VTIRDIS-clear is essential: the ROM's video self-test (VIDTST, RM248.S) waits
-> for bit 2 = 0 (retrace), then strobes VTIRDIS and expects bit 2 = 1 — which works
-> precisely because VTIRDIS clears the latch (NOT because of any per-read toggle).
-> An earlier active-high + per-read-toggle hack passed VIDTST by luck but broke the
-> OS's retrace-paced software clock (it ran ~150× fast); the cycle-accurate model
-> fixes both. `lisa_mmu_set_clock()` supplies the cycle source.
->
-> **Interaction with the latched VBL interrupt (§8):** the bit is *no longer
-> purely* cycle-derived. While a latched VBL IRQ is pending (`vbl_active`), the bit
-> is *forced* to read 0 (in-retrace) so the level-1 handler — which reads this bit
-> to identify the source — confirms the VBL even when it is serviced past the
-> cycle-accurate retrace window (the kernel having been masked). The first read of
-> the Status Register clears `vbl_active` and drops the IRQ (the OS's VBL ack);
-> outside that window the bit reverts to the cycle-derived value above. VIDTST is
-> unaffected because it runs with VTMSK off (no `vbl_active` is ever set).
+> **Bit 2 (vertical retrace) is active-low**: it reads 0 *while* the video state
+> machine is in vertical retrace (about 90 µs of each ~60 Hz frame) and 1 during
+> active scan, and the VTIRDIS strobe (`$00E018`) clears the retrace latch — the
+> ROM's video self-test (`VIDTST`) waits for bit 2 = 0, strobes VTIRDIS and expects
+> bit 2 = 1. While a latched VBL interrupt is pending the bit reads 0, so the level-1
+> handler, which reads it to identify the source, confirms the VBL even when it is
+> serviced late; the first read of the Status Register clears the latch (§8).
 
 ---
 
@@ -546,8 +512,8 @@ from it. VIA1 also carries:
 - three sound volume-control lines and one speaker tone line (Lisa sound is a
   simple VIA-driven square-wave speaker + volume DAC, not a Mac-style PWM buffer);
 - the floppy-disk interrupt input;
-- the parallel hard disk's `DIAGPAR`, controller-reset `CRES/` (PB7), and the
-  `CHK` line (§14) — i.e. a few parallel-port control signals live on the
+- the parallel hard disk's presence line `PRES/` (PB5; `DIAGPAR` is VIA2 PB5),
+  controller-reset `CRES/` (PB7), and the `CHK` line (§14) — i.e. a few parallel-port control signals live on the
   keyboard VIA rather than VIA2.
 
 VIA1 aggregates to **IPL 2**.
@@ -696,7 +662,8 @@ block-to-(track, sector) conversion — plus the Sony five-zone GCR zoning. See
 
 Latched interrupt-event bits per drive (insertion, eject, completion, with
 the OR bits), cleared by the `$85` command — one-shot events, not a live
-drive snapshot, with the single Sony as drive 1 (bits 0–3). See
+drive snapshot, with the single Sony as drive $80 — the lower drive, bits 4–7
+(insertion bit 4, completion bit 6, OR bit 7). See
 [fdc.md](fdc.md) §2.4 and §3.4.
 
 ### 13.4 Controller ROM id and parameter memory
@@ -782,25 +749,14 @@ generator are described in [scc.md](../../hardware/scc.md); the Lisa specifics a
 
 Because the address pins follow the same A1/A2 convention as the Macintosh, a
 generic SCC model that decodes `channel = ~(A1)` and `data = A2` works unchanged
-when mapped across `$00D000–$00D3FF`. (It was mapped at `$00D240` only, eight
-bytes, which served the boot ROM and silently dropped every access the OS's
-serial driver made.)
+when mapped across `$00D000–$00D3FF`.
 
-- **Serial A's handshake and output.** The OS's RS-232 driver transmits on
-  port A only while DSR is asserted, which the Lisa wires to the SCC's
-  `/SYNC` input and reads as RR0 bit 4 (`source-rs232`: `xmtrr0 := $10` for
-  channel 0). The machine declares that wiring
-  (`scc_set_port_ready_line`), and a host file attached to the port stands
-  for a ready device on the cable: `machine.serial.a.output = "/path/file"`
-  raises DSR and streams everything the guest transmits into the file;
-  `machine.serial.a.output = none` lowers it again. With the Office System's
-  device configuration set to "Imagewriter / II DMP" on Serial A (the
-  LOS 3.1 install default), File/Print then writes the document's
-  ImageWriter command stream into the file; with no output set, the driver
-  reports "difficulty printing" and sends nothing. Port B (AppleBus) has no
-  wired handshake. See [scc.md](../../hardware/scc.md), "The far end
-  of a port", and the `lisa-imagewriter` integration test (its first
-  print).
+- **Serial A's handshake.** The OS's RS-232 driver transmits on port A only
+  while DSR is asserted, which the Lisa wires to the SCC's `/SYNC` input and
+  reads as RR0 bit 4 (`source-rs232`: `xmtrr0 := $10` for channel 0). With no
+  device asserting DSR the driver reports "difficulty printing" and sends
+  nothing. Port B (AppleBus) has no wired handshake. See
+  [scc.md](../../hardware/scc.md).
 
 ---
 
@@ -861,9 +817,7 @@ Lisa OS reads `$FCC031` as a **signed** byte to pick its I/O-board model
 | `$80`–`$9F` / `$E0`–`$FF`, with `$FCC015` ≠ 0 | `iob_pepsi` | **Lisa 2/10 and Macintosh XL** (Pepsi board + Sony + internal Widget on the parallel interface; fast timers) | Sony |
 
 (The OS `Mach_Info` syscall exposes this as `io_board`: `IOlisa`/`IOpepsi`/
-`IOlisaLite`/`IOpepsiLite`. Our `machine_lisa` presents `$A0` = `iob_sony`, a
-Lisa 2/5, with its VIAs at the slow-timer rate ÷ 10 (§10);
-`machine_macxl` is left at `0` for MacWorks-XL compatibility.)
+`IOlisaLite`/`IOpepsiLite`.)
 
 ---
 
@@ -887,8 +841,8 @@ Hardware-relevant facts for an emulator:
   hardware-dependent kernel and low-memory globals to Lisa addresses; an emulator
   must reproduce the Lisa hardware faithfully at these addresses so MacWorks's
   own remapping behaves.
-- The displayed screen MacWorks presents to Macintosh software is the Lisa's
-  720×364 (square-pixel on the XL).
+- The displayed screen MacWorks presents to Macintosh software is the XL's
+  608 × 431 square-pixel raster (§17).
 
 ---
 
@@ -898,7 +852,7 @@ Hardware-relevant facts for an emulator:
 | --- | --- |
 | Segment MMU (§4–5) | **new** — 512-byte pages, 4 contexts, 3 space tags, START mode |
 | COPS (§11) | **new** — command/response byte protocol on VIA1 port A |
-| Parallel hard disk (§14) | **new** — VIA2 handshake + 6-byte command + 532/536-byte blocks |
+| Parallel hard disk (§14) | **new** — VIA2 handshake + 6-byte command + 532-byte blocks |
 | Floppy 6504A (§13) | **new** front-end, but block-level (no GCR cells); reuses image block I/O |
 | Video (§8) | direct 1-bpp framebuffer in RAM, base from the `$E800` latch |
 | Processor-board control / status (§6, §7) | strobe latches + status/error registers |

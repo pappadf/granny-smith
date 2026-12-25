@@ -438,7 +438,7 @@ service priority, enables VBLEnb, and thereafter every frame the flag latches, t
 and the handler runs [2]:
 
 1. read VBLInt (bit 0; **active high** — bit 0 = 1 means pending);
-2. if pending: write 0 to VBLClr, then write 1 — "clear this interrupt / re-enable VBLs" — then run
+2. if pending: write 0 to VBLClr (clearing the interrupt), then write 1 (re-enabling VBLs) — then run
    the queued VBL task list and return *serviced*;
 3. if not pending: return *not serviced* — the step matters, because the video-in handler shares
    the same line (§3.3) and the Slot Manager walks on to it.
@@ -845,7 +845,7 @@ progressive: `VInVAL = VAL + 2·top`, `VInVFP = VAL + 2·bottom`; interlaced: th
 down to even — and the horizontal arithmetic depends on both depths: at 16 bpp video-in (or 8 bpp
 under 16 bpp graphics), `VInHAL = HAL + left − 1`, `VInHFP = HAL + right − 1`; at 8 bpp video-in
 under sub-16-bpp graphics the offsets are halved — `VInHAL = HAL + (left>>1) − 1` — with the −1
-the driver's own "fudge factor" [2]. The stride bit follows: `VidInSize = 1` when the window's byte
+an empirical correction the driver applies [2]. The stride bit follows: `VidInSize = 1` when the window's byte
 width exceeds 992 (§3.6). The end positions are clipped against the graphics porches, and an
 illegal rect is rejected with a corrected rect returned to the caller — negative coordinates yield
 a −1 rect, inverted rects a zero rect, and 8-bpp video-in rectangles have their left edge forced
@@ -907,9 +907,8 @@ capture API [2].
   and the VDC acknowledge is a pair of direct writes (§2.4); the digitizer's BusSize read-back
   exercises the direct style on every single call.
 - **The two video interrupts have opposite polarities.** VBLInt is active high (bit 0 = 1 =
-  pending); VDCInt is active low (bit 0 = 0 = pending) (§3.2, §3.3). The shipped polarity test was
-  itself a late correction — the digitizer's service routine documents the low-active reading as
-  "per new information" [2].
+  pending); VDCInt is active low (bit 0 = 0 = pending) (§3.2, §3.3). The shipped digitizer service routine
+  tests VDCInt low-active [2].
 - **Three registers invert.** SyncClr reads inverted (open treats bit 0 = 0 as "driving
   composite"); VDCClk is 1 = clock off; VInDoubleLine is 1 = disabled (§2.3, §3.6). One chip
   away, PCBR's bit-4 story adds a fourth inverted convention (§2.7).
@@ -995,7 +994,7 @@ capture API [2].
     established (§2.1); which address bits the decode ignores, and whether the same rule covers
     Sebastian's window or VRAM, is not.
 15. **The extended-sense paths for the two-page and RGB full-page codes** — the shipped boot
-    initializer explicitly stubs them ("support these later"); actual hardware behavior for those
+    initializer does not implement them; actual hardware behavior for those
     monitors through the extended probe is unverified (§3.4).
 
 ## References

@@ -6,7 +6,7 @@ handshake is done (`src/machines/lisa/lisa_profile.{c,h}`), wired on VIA2 in
 (see "Implemented & verified" below). COPS input, the Lisa-2 machine-type
 detection and the whole LOS 3.1 Office-System install onto the ProFile are
 done too (see "Remaining" below — kept as the session log). This doc
-captures the protocol (from the rev-H boot ROM `RM248.B.TEXT` and the OS driver
+captures the protocol (from the rev-H boot ROM and the OS driver
 `SOURCE-PROFILEASM`) and the implementation. The hardware reference is the
 dedicated device page
 [docs/reference/machines/lisa/profile.md](../../../reference/machines/lisa/profile.md)
@@ -34,12 +34,12 @@ for the device-info block), with
   **base+delta image subsystem** opened with a **532-byte block** (the whole
   on-wire block — data + inline tag — is one opaque storage block): the source
   file is an immutable read-only base, all writes land in a per-instance delta,
-  and each block read/written is one aligned `disk_read_data`/`disk_write_data`
+  and each block read/written is one aligned `disk_read_units`/`disk_write_units`
   call. The base is never mutated, so booting a ProFile no longer dirties the
   user's image (the boot-time `mountinfo`/MDDF write goes to the delta) — every
   cold boot starts from the pristine base, fixing the spurious "startup disk was
   in use" scavenge prompt. A blank attach (no path) is an all-zero ephemeral
-  image (`image_create_blank`); `machine.disk.image.export` consolidates base+delta into a new
+  image (`image_create_blank_kind`); `machine.disk.image.export` consolidates base+delta into a new
   single-file image via `image_export_to`. See `docs/internals/core/storage/image.md`.
 - **`via.c` strobed port** — `via_strobed_port()` is port A as a strobed
   parallel port (`via_strobed_port_t`): a read/write interface on the ORA/IRA
@@ -86,7 +86,7 @@ for the device-info block), with
   the disk-controller ROM id (`$FCC031`) was zero → read as a Lisa 1 → the OS
   installed the **Twiggy** floppy driver on our **Sony** drive and startup
   stranded (the "scheduler hang"). `machine_lisa` now sets `$FCC031 = $A0`
-  (`iob_sony`, Lisa 2/5) so the OS uses the Sony driver. See `docs/reference/machines/lisa/lisa.md` §16.2.
+  (`iob_sony`, Lisa 2/5) so the OS uses the Sony driver. See [reference lisa.md](../../../reference/machines/lisa/lisa.md) §16.2.
 - **Three boot fixes landed (sessions 8–9) — boot now runs the full OS.** The old
   "scheduler hang" was **not** the machine type alone; it was masked by two CPU/IO
   bugs. (1) **FDC completion is now interrupt-driven (IPL 1) + deferred** — the OS
@@ -97,7 +97,7 @@ for the device-info block), with
   cycle-accurate + active-low** (VTIRDIS-cleared) — VIDTST passes and the OS clock
   runs real-time. With these, LOS 3.1 **loads the entire OS, passes the ROM video
   self-test, runs the OS scheduler healthily, and reads to the volume catalog
-  (lba 28).** See `docs/reference/machines/lisa/lisa.md` §7.1/§7.4/§13 and `docs/internals/machines/lisa/fdc.md`.
+  (lba 28).** See [reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.1/§7.4/§13 and `docs/internals/machines/lisa/fdc.md`.
 - **FS-mount FIXED + boot now mounts the volume (sessions 11–12).** The FS-reader
   was never woken because `$00C05F` (DISKSTAT) must encode *which drive* completed:
   `INT_STAT |= (drive_id & $88)>>1` + summary bit 7, so the lower Sony drive yields
@@ -106,12 +106,12 @@ for the device-info block), with
   **WRONG** — `$C0` is the fix; the legacy `$0C` left `bot_done` clear → no wake.
   See `docs/internals/machines/lisa/fdc.md`.) Three further fixes then took the boot through mounting:
   **RAM is based high at `[$80000,$200000)`** (not at 0 — kernel stack was landing
-  on a non-existent page; `docs/reference/machines/lisa/lisa.md §3.1`, now the `model=lisa` default); the **68000
+  on a non-existent page; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §3.1`, now the `model=lisa` default); the **68000
   bus-error exception frame** (must be the 14-byte group-0 frame, not the 68030
   92-byte Format-$B — the wrong frame mis-classified a user demand-segment fault as
-  `e_hardsyscode` and stormed; `docs/reference/machines/lisa/lisa.md §6.1`); and the **VBL interrupt must be
+  `e_hardsyscode` and stormed; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §6.1`); and the **VBL interrupt must be
   edge-latched** (not a 458-cycle pulse — else it's lost while the kernel is masked;
-  `docs/reference/machines/lisa/lisa.md §8`). With these the boot reads/loads the whole OS, **mounts the
+  [reference lisa.md](../../../reference/machines/lisa/lisa.md) §8`). With these the boot reads/loads the whole OS, **mounts the
   boot volume** (writes back the MDDF/catalog), and launches the install shell.
 - **BOOTS TO THE INSTALL MENU (sessions 13–14).** `SYSTEM.SHELL` (the
   Install/Repair/Restore **menu**) now demand-loads its code and runs to the menu —
@@ -122,7 +122,7 @@ for the device-info block), with
   errors** (not just fetch faults — a dropped data fault left the bus-error-pending
   flag stuck and corrupted the supervisor stack) and **saving the RTS instruction's
   PC** on an RTS-into-absent-segment fault (the OS recovers RTS by re-executing it).
-  See `docs/reference/machines/lisa/lisa.md` §2 / §4.5 / §4.8 for the contract. Covered by the
+  See [reference lisa.md](../../../reference/machines/lisa/lisa.md) §2 / §4.5 / §4.8 for the contract. Covered by the
   `tests/integration/lisa-los-profile` integration test (boots LOS 3.1 and
   pixel-matches
   the menu on the way to the full install).
@@ -137,7 +137,7 @@ for the device-info block), with
   (the 720×364 pixel aspect), **Y ×1**. The COPS "warp" is a closed loop: each mouse
   report it reads `$CC00F0/$CC00F2` and injects a scale-corrected delta (`dx = errX×2/3`,
   `dy = errY`) toward the target, converging to the exact pixel in a few reports. See
-  `docs/reference/machines/lisa/lisa.md` §11.4 and `src/machines/lisa/cops.c` (`cops_set_warp` /
+  [reference lisa.md](../../../reference/machines/lisa/lisa.md) §11.4 and `src/machines/lisa/cops.c` (`cops_set_warp` /
   `cops_mouse_tick`). NB: the OS does **not** draw the cursor sprite on the idle menu,
   so a menu screenshot looks cursor-less; the click still hit-tests against the tracked
   position, and the cursor becomes visible once a dialog appears.
@@ -163,7 +163,7 @@ for the device-info block), with
   `$D800-$D9FF` window for `model=lisa` (macxl keeps the narrow `$D901` — MacWorks XL
   uses its own Mac-side driver and depends on `$D8xx` staying unmapped). The `&15`
   decode makes the two halves aliases, so existing `$D9xx` accesses are unchanged;
-  see `docs/reference/machines/lisa/lisa.md` §10.2. (How it was found: the install-scan floppy I/O showed an
+  see [reference lisa.md](../../../reference/machines/lisa/lisa.md) §10.2. (How it was found: the install-scan floppy I/O showed an
   11-block re-read of `SYSTEM.CD_PROFILE` (blocks 218-228; PROF_INIT's `0011 00A0` is
   at block 224) — proving the OS loaded the driver, so the failure had to be in the
   driver's hardware init silently missing the VIA2.)
@@ -182,13 +182,12 @@ for the device-info block), with
   reads to track 58, runs loaded OS code at `$2Exxxx`). **This is the install OS to
   target** — the real Office System.
 - **Pascal Workshop 3.0** (`688-00xx*.dc42`, tagged DC42) also boots — a fallback install OS.
-- Tagless trap: the *other* "Lisa Off Sys 30-31" images (inside
-  `Apple Lisa Software - Disk Images_vol_3.zip`) are **raw 409600 = 800×512, no tag
-  section** → they hit the boot-failure recovery menu. The Lisa OS *requires* tags
+- Tagless trap: some distributed "Lisa Off Sys 30-31" images are **raw
+  409600 = 800×512, no tag section** → they hit the boot-failure recovery menu. The Lisa OS *requires* tags
   (real FS data, not synthesisable). Always use a 419284-byte DC42 image, not a
   409600-byte raw one.
-- Build the rev-H ROM by interleaving `firmware/341-0175-H.BIN` (even) +
-  `341-0176-H.BIN` (odd) → version `$0248` at offset `$3FFC`.
+- The rev-H ROM is two byte-wide parts, 341-0175-H (even bytes) and
+  341-0176-H (odd bytes); interleaved, they give version `$0248` at offset `$3FFC`.
 
 ## Image files
 
@@ -228,7 +227,21 @@ detection edges.
 ProFile as a boot device and try to boot block 0 from it. So *detection* is a
 two-line stub; the real work is the read/write **handshake + block I/O**.
 
-## VIA2 pin map (docs/reference/machines/lisa/lisa.md §14)
+## Deferred read completion
+
+After a read command's handshake (the host's `$55` reply to the
+read-accepted state `$02`) the controller does not raise BSY at once: it
+holds BSY low while it "fetches" the block and raises it on a scheduler event
+`PRO_READ_CYCLES` (24 000 CPU cycles, a few ms) later (`lisa_profile_portb`).
+A host that polls the BSY level — the boot ROM — just waits a little longer.
+A host that waits for the CA1 edge and clears CA1 right after the handshake —
+the SCO Xenix on-disk loader — then sees a fresh data-ready transition; with
+BSY raised synchronously the edge fires during the handshake, is cleared,
+and the loader spins forever.  Every other handshake (the state-`$01` ready,
+write command and write done) raises BSY synchronously, which the unit
+suite, run without a scheduler, relies on.
+
+## VIA2 pin map ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §14)
 
 | Line | Signal | Dir | Polarity / notes |
 | --- | --- | --- | --- |
@@ -240,9 +253,9 @@ two-line stub; the real work is the read/write **handshake + block I/O**.
 | VIA2 PB4 | CMD/ | out | **0 = command asserted**, 1 = deasserted |
 | VIA2 CB2 | PARITY/ | in | latched |
 | VIA1 PB7 | CRES/ | out | controller reset (active low) |
-| VIA1 PB5 | DIAGPAR | out | diagnostic parity |
+| VIA1 PB5 | PRES/ | out | parity reset (`DIAGPAR` is VIA2 PB5) |
 
-## Protocol (from RM248.B)
+## Protocol (from the rev-H boot ROM)
 
 **Handshake / command-completion (`FINDD2`)** — assumes A0 = VIA2:
 1. `ANDI #$EF,ORB2` → CMD/ = 0 (assert); `DDRA2 = 0` (port A input).
@@ -294,7 +307,7 @@ work through the port-B output and the port-A writes.
 
 ## References
 
-- Protocol routines in the AppleLisa Boot ROM source (`Lisa Boot ROM RM248.B.TEXT`):
+- Protocol routines in the rev-H boot ROM:
   `PROINIT`, `FINDD2`, `WFBSY`/`WFNBSY`, `SENDRSP`, `READIT`, `STRTRD`/`STAT01`, `DOCRES`.
 - docs/reference/machines/lisa/profile.md (the ProFile/Widget device page: §2 wiring, §3 protocol, §4 programming).
-- docs/reference/machines/lisa/lisa.md §14 (parallel HD), §10 (VIA2).
+- [reference lisa.md](../../../reference/machines/lisa/lisa.md) §14 (parallel HD), §10 (VIA2).

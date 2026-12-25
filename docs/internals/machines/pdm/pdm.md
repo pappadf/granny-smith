@@ -6,8 +6,11 @@ platform ("PDM"): the first machines whose main CPU is the PowerPC 601
 these machines — the classic 68k world (Toolbox, drivers, the 68LC040
 emulator) exists only as bytes in the 4 MB ROM that the 601 executes.
 
-Models: `pm6100` (6100/60, 60 MHz), `pm7100` (7100/66, 66 MHz), `pm8100`
-(8100/80, 80 MHz); all 2:1 bus, all sharing the 1994-03 ROM (stored
+Models (five profiles): `pm6100` (6100/60, 60 MHz), `pm7100` (7100/66,
+66 MHz), `pm8100` (8100/80, 80 MHz), all 2:1 bus; and the Workgroup Server
+9150 pair `wgs9150` (80 MHz, 2:1) and `wgs9150_120` (120 MHz, 3:1), each on
+its own ROM (wgs9150.md).  The three Power Macintosh models share the
+1994-03 ROM (stored
 checksum `9FEB69B3`, covering the image's 3 MB 68k half — the trailing
 megabyte holds the PPC exception tables, HWInit, the nanokernel, and the
 68k-emulator code/dispatch tables).
@@ -38,7 +41,7 @@ Two Apple ASICs around Tier-1 silicon:
   interrupt control register driving the 601's single level-sensitive INT
   line, the DMA-engine register file, and the VBL raster.  See `amic.md`.
 
-Behind AMIC's decode, two datapaths have their own modules:
+Behind AMIC's decode, these datapaths have their own modules:
 
 - **AWACS + sound engine** (`awacs.c`) — the codec command port and the
   double-buffered output DMA engine, rendering into the shared host audio
@@ -77,7 +80,7 @@ physical map, §3.2 for the DRAM bank windows, §3.5 for the slot windows.)
 | `$40000000-$4FFFFFFF` | the 4 MB ROM repeating every 4 MB (HWInit self-rebases to the `$40300000` alias; the OS view is `$40800000`) |
 | `$50F00000-$50F4FFFF` | AMIC-decoded I/O island (+ the HMC serial port at `$50F40000`) |
 | `$5FFFF000` page | machine-ID register (`$5FFFFFFC`) |
-| `$90000000-$EFFFFFFF` | NuBus super slot space, 256 MB per slot (BART; 7100/8100) |
+| `$B0000000-$DFFFFFFF` | NuBus super slot space `$B`–`$D`, 256 MB per slot (BART; 7100/8100; `$A` too on the 9150) |
 | `$F0000000` page | BART register file (7100/8100); a read faults on a 6100, which is how the ROM learns it has no bridge |
 | `$FB000000-$FEFFFFFF` | NuBus standard slot space `$B`..`$E`, 16 MB each (BART); the three connectors are `$C`/`$D`/`$E`, `$B` is decoded but unpopulated |
 | everything else in `$60000000-$FEFFFFFF` | decoded by nobody — reads `$FF` (AMIC's error here is the unrecoverable 40 µs kind, which no ROM path exercises) |

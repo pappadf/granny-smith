@@ -186,8 +186,9 @@ The board model is the chipset skeleton plus the DMA architecture:
   shipping-silicon programming model Linux and OSF/NetBSD agree on
   (command nibble 31:28 with NOP=6/STOP=7; branches, waits and
   interrupts are the b/w/i modifier fields; status RUN/PAUSE/FLUSH/WAKE/
-  DEAD/ACTIVE/BT at `$8000..$0100`) — Apple's pre-release 1993 `DBDMA.h`
-  describes an earlier revision Grand Central does not implement.
+  DEAD/ACTIVE/BT at `$8000..$0100`); an earlier revision of the
+  architecture, with different opcodes and status bits, is not what Grand
+  Central implements.
   Design invariants, all unit-pinned (`tests/unit/suites/dbdma`): status
   transitions are synchronous with the control write (the canonical
   stop/reset poll loops terminate on the next read), descriptors are
@@ -315,7 +316,7 @@ The board model is the chipset skeleton plus the DMA architecture:
 
 Four little-endian registers at `+$20` Events (edge-latched) / `+$24`
 Mask / `+$28` Clear / `+$2C` Levels (live), with **two clear modes**
-selected by Clear-write bit 31 (`ifMode1Clear`):
+selected by Clear-write bit 31:
 
 - **Mode 0** (power-on; the MkLinux scheme): the CPU line follows the
   edge-latched Events, `events & mask`; Events clear by explicit W1C,
@@ -749,7 +750,9 @@ Three properties, all of them silent when wrong:
 * **There are two keyswitches.** The rear one gates power and the sliding
   logic-board drawer and is a power-on precondition; the front
   three-position one is what software reads, in Board Register 1 bits 13/14.
-  Both default to LOCKED (`machine.board.pci_bridge[0].gc.gbus.keyswitch`, `.rear_key_locked`).
+  The rear key is locked (a power-on precondition); the front one
+  defaults to unlocked, the normal running position
+  (`machine.board.pci_bridge[0].gc.gbus.keyswitch`, `.rear_key_locked`).
 
 ### The front-panel LCD, and why it is built first
 

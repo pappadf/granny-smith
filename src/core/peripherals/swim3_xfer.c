@@ -536,7 +536,7 @@ static void swim3_fail_transfer(swim3_t *sw) {
 
 // One read-mode service slot: the next address header passes under the
 // head.  While GO is set the position registers update and idIntNum fires
-// on every header (ERS §36); a header that matches FirstSector with
+// on every header (reference page §3.2); a header that matches FirstSector with
 // SectorsToXfer non-zero additionally streams its data field.
 static void swim3_read_slot(swim3_t *sw, const swim3_media_t *m) {
     int track = floppy_drive_track(sw->fd, FD);

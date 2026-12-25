@@ -451,6 +451,89 @@ TEST(test_loopback_packet_larger_than_the_rba_raises_rbae) {
     ASSERT_EQ_INT(sonic_reg_read(s, S_CRBA0), (int)(LB_RBA2 & 0xFFFF)); // next RBA
 }
 
+// One single-fragment TDA at `tda`: `len` bytes from `tba`, linked to `link`
+static void put_tda(uint32_t tda, uint32_t tba, int len, uint16_t link) {
+    poke_field(tda + 0x00, 0);
+    poke_field(tda + 0x04, 0x0000);
+    poke_field(tda + 0x08, (uint16_t)len);
+    poke_field(tda + 0x0C, 1);
+    poke_field(tda + 0x10, (uint16_t)(tba & 0xFFFF));
+    poke_field(tda + 0x14, (uint16_t)(tba >> 16));
+    poke_field(tda + 0x18, (uint16_t)len);
+    poke_field(tda + 0x1C, link);
+}
+
+// Datasheet 3.5.4: a TXP re-issued after the list ended resumes from the
+// last descriptor's link field -- the driver appended a descriptor and
+// cleared EOL -- and does not send the last packet again.  The receiver
+// sees exactly two frames, the second the new one.
+TEST(test_reissued_txp_follows_the_link) {
+    sonic_t *s = fresh();
+    lb_setup(s);
+    for (int i = 0; i < 100; i++) {
+        mem[(LB_TBA - MOCK_BASE) + i] = 0x44;
+        mem[(LB_TBA - MOCK_BASE) + 0x1000 + i] = 0x77;
+    }
+    uint32_t tda2 = LB_TDA + 0x100;
+    put_tda(LB_TDA, LB_TBA, 100, (uint16_t)((LB_TDA & 0xFFFF) | 1));
+    sonic_reg_write(s, S_UTDA, (uint16_t)(LB_TDA >> 16));
+    sonic_reg_write(s, S_CTDA, (uint16_t)(LB_TDA & 0xFFFF));
+    sonic_reg_write(s, S_RCR, 0xFA00);
+    sonic_reg_write(s, S_CR, 0x0008);
+    sonic_reg_write(s, S_CR, 0x000A);
+    ASSERT_EQ_INT(mem[(LB_RBA1 - MOCK_BASE)], 0x44);
+    ASSERT_EQ_INT(sonic_reg_read(s, S_CRDA), (int)(LB_RDA2 & 0xFFFE));
+
+    // Append a second packet and clear EOL on the first's link; TXP again
+    put_tda(tda2, LB_TBA + 0x1000, 100, (uint16_t)((tda2 & 0xFFFF) | 1));
+    poke_field(LB_TDA + 0x1C, (uint16_t)(tda2 & 0xFFFE));
+    sonic_reg_write(s, S_ISR, 0x7FFF);
+    sonic_reg_write(s, S_CR, 0x000A);
+    ASSERT_TRUE(peek_field(LB_RDA2 + 0x00) & 0x0001); // RDA2 received one frame
+    uint16_t lo = peek_field(LB_RDA2 + 0x08), hi = peek_field(LB_RDA2 + 0x0C);
+    uint32_t at = ((uint32_t)hi << 16) | lo;
+    ASSERT_EQ_INT(mem[at - MOCK_BASE], 0x77); // the new packet, not the old again
+    ASSERT_EQ_INT(sonic_reg_read(s, S_CTDA), (int)(tda2 & 0xFFFE));
+}
+
+// Datasheet 3.4.6.1: the SONIC never reads in_use -- a next descriptor with
+// in_use 0 does not raise RDE -- and it keeps the descriptor whose link has
+// EOL set (in_use not written), raising RDE from EOL alone.  The looped
+// frame's FCS is the real CRC-32.
+TEST(test_rx_descriptor_ownership_follows_eol) {
+    sonic_t *s = fresh();
+    lb_setup(s);
+    poke_field(LB_RDA2 + 0x18, 0x0000); // the driver has not re-armed RDA2
+    for (int i = 0; i < 100; i++)
+        mem[(LB_TBA - MOCK_BASE) + i] = (uint8_t)i;
+    put_tda(LB_TDA, LB_TBA, 100, (uint16_t)((LB_TDA & 0xFFFF) | 1));
+    sonic_reg_write(s, S_UTDA, (uint16_t)(LB_TDA >> 16));
+    sonic_reg_write(s, S_CTDA, (uint16_t)(LB_TDA & 0xFFFF));
+    sonic_reg_write(s, S_RCR, 0xFA00);
+    sonic_reg_write(s, S_CR, 0x0008);
+    sonic_reg_write(s, S_CR, 0x000A);
+    ASSERT_TRUE(!(sonic_reg_read(s, S_ISR) & I_RDE));
+    ASSERT_EQ_INT(peek_field(LB_RDA1 + 0x18), 0); // released
+    // The FCS after the data, least significant byte first
+    uint32_t crc = 0xFFFFFFFFu;
+    for (int i = 0; i < 100; i++) {
+        crc ^= (uint8_t)i;
+        for (int b = 0; b < 8; b++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    crc = ~crc;
+    for (int i = 0; i < 4; i++)
+        ASSERT_EQ_INT(mem[(LB_RBA1 - MOCK_BASE) + 100 + i], (uint8_t)(crc >> (8 * i)));
+
+    // The next frame lands in RDA2, whose link is EOL: kept, RDE
+    sonic_reg_write(s, S_CTDA, (uint16_t)(LB_TDA & 0xFFFF));
+    sonic_reg_write(s, S_CR, 0x000A);
+    ASSERT_TRUE(peek_field(LB_RDA2 + 0x00) & 0x0001);
+    ASSERT_TRUE(sonic_reg_read(s, S_ISR) & I_RDE);
+    ASSERT_EQ_INT(peek_field(LB_RDA2 + 0x18), 0x0000); // not written by the chip
+    ASSERT_EQ_INT(sonic_reg_read(s, S_CRDA), (int)(LB_RDA2 & 0xFFFE)); // kept
+}
+
 // ============================================================
 // Checkpoint and power-on defaults
 // ============================================================
@@ -551,6 +634,8 @@ int main(void) {
     RUN(test_mac_loopback_single_fragment);
     RUN(test_mac_loopback_two_fragments_and_rde);
     RUN(test_loopback_packet_larger_than_the_rba_raises_rbae);
+    RUN(test_reissued_txp_follows_the_link);
+    RUN(test_rx_descriptor_ownership_follows_eol);
     printf("All sonic tests passed\n");
     return 0;
 }

@@ -25,8 +25,8 @@ by content and matches among the offers.
 
 What they do not share is everything else. A vROM is identified by a NuBus
 Format-Block CRC in its **trailing** bytes and comes in two fixed sizes. A
-PROM is identified from a PCI Data Structure near its **head**, spans five
-size classes, and has to tell an Open Firmware image apart from an x86 VGA
+PROM is identified from a PCI Data Structure near its **head**, comes in the
+eight power-of-two sizes from 2 KB to 256 KB, and has to tell an Open Firmware image apart from an x86 VGA
 BIOS. The validation gates, the size classes and the identity spans
 genuinely differ, so they are written out twice rather than parameterised
 into one thing that serves neither well.

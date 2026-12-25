@@ -1,5 +1,7 @@
 # Compact Pro (.cpt) — Format Specification
 
+> **What peeler implements.** Both stages, LZH and RLE, with an offset field of 0 meaning 8192 and input that ends mid-token taken as the end of the stream (§6.7). Encrypted entries are refused. The per-file data CRC-32 is stored but not checked.
+
 ## 1  Introduction
 
 ### 1.1  What is Compact Pro?
@@ -226,7 +228,7 @@ length and occupies no space in the archive.
 ## 4  Checksums (CRC-32)
 
 Compact Pro uses the standard IEEE CRC-32 (reflected polynomial) in two
-places, with **different finalization**.
+places, both stored **without the final XOR**.
 
 ### 4.1  Common CRC-32 Parameters
 
@@ -237,8 +239,8 @@ places, with **different finalization**.
 | Input reflection | Yes (table-driven reflected arithmetic) |
 | Storage | Big-endian 32-bit |
 
-This is the same CRC-32 used by Ethernet, zlib, and countless other formats —
-the only variation is whether a final XOR is applied.
+This is the same CRC-32 used by Ethernet, zlib, and countless other formats,
+except that the final XOR is not applied.
 
 ### 4.2  Directory CRC-32
 
@@ -260,16 +262,15 @@ value.
 
 ### 4.3  Per-File Data CRC-32
 
-**Finalization:** XOR the final accumulator with `0xFFFFFFFF`.  Equivalently,
-the stored value equals the bitwise NOT of the raw accumulator.
+**Finalization:** None, as for the directory CRC.  The raw accumulator
+(initialized to `0xFFFFFFFF`) is compared directly with the stored value,
+which is therefore the bitwise NOT of the usual (zlib) CRC-32.  Both Compact
+Pro archives of the test corpus (versions 1.33 and 1.52) store every file's
+CRC this way.
 
 **Coverage:** The uncompressed resource fork bytes followed immediately by the
 uncompressed data fork bytes.  If a fork has zero length, it is simply omitted
 (contributes zero bytes to the CRC input).
-
-**Important:** The two CRC checks use different finalization.  The directory
-CRC has no final XOR; the per-file CRC does.  Mixing these up is a common
-implementation bug.
 
 ---
 
@@ -529,7 +530,7 @@ An accumulator-based bit reader is recommended:
 | Window size | 8192 bytes (8 KiB) |
 | Window mask | `0x1FFF` |
 | Initial contents | All zeros |
-| Offset interpretation | 1-based (offset 1 = the byte immediately before the current write position) |
+| Offset interpretation | 1-based (offset 1 = the byte immediately before the current write position); an offset field of 0 means 8192, a whole window back |
 
 The window is circular: all positions are computed modulo 8192.
 
@@ -618,7 +619,9 @@ a 1-bit flag:
      bitstream.
   4. Combine into a 13-bit offset: `offset = (upper7 << 6) | lower6`.
      This offset is **1-based** (offset 1 points to the byte immediately
-     before the current write position).
+     before the current write position).  An offset field of 0 means 8192
+     (a whole window back): the field is 13 bits wide, so 8192 cannot be
+     written any other way, and Compact Pro 1.33 and 1.52 use it.
   5. Copy `length` bytes from the sliding window starting at position
      `write_pos − offset`, wrapping around the circular buffer as needed.
      Write each copied byte to the window at the current write position and
@@ -673,7 +676,9 @@ out while traversing a Huffman tree, after reading a match length symbol but
 before the offset, or before the lower 6 raw offset bits.  All of these are
 normal final-block termination, not errors.  A correct decoder must treat
 bitstream exhaustion as a clean end-of-stream at every bit-reading call site
-within the block loop.
+within the block loop.  Real archives do this: in both corpus archives
+(Compact Pro 1.33 and 1.52), 6 of the 8 LZH forks end with the last block's
+trailing pad bits read as the start of a match.
 
 ### 6.8  End-of-Block Input Flush
 
@@ -789,6 +794,13 @@ This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures lessons learned from existing
 implementations.
 
+In this tree the implementation is the container parser `src/peeler/lib/formats/cpt.c` and the codec library's `src/codec/lib/cpt.c` (`CODEC_CPT_LZH`, `CODEC_CPT_RLE`). Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
+
 ### 9.1  Memory Model
 
 Because Compact Pro archives use absolute offsets for fork data, the simplest
@@ -850,9 +862,11 @@ within each file entry.
 
 ### 9.6  CRC Validation
 
-Directory and per-file CRC-32 validation, while recommended, is optional in
-a minimal implementation.  If skipped, be aware that corrupt archives may
-produce wrong output silently.
+peeler verifies both CRCs: the directory CRC when the archive is opened (a
+mismatch is an error, and detection uses it when the directory is within the
+detection budget), and the per-file CRC once the fork that ends its coverage
+(the data fork, or the resource fork when the data fork is empty) has been
+decoded.
 
 ---
 
@@ -943,6 +957,7 @@ function lzh_decode(source):
                 upper7 = decode_symbol(off_tree) // → end_of_source? return
                 lower6 = read_bits(6)            // → end_of_source? return
                 offset = (upper7 << 6) | lower6    // 1-based
+                if offset == 0: offset = 8192      // a whole window back
 
                 for i in 0 .. mlen-1:
                     b = window[(write_pos - offset) & 0x1FFF]
@@ -975,7 +990,7 @@ A quick-reference for implementers:
 - [ ] Fork order in archive: resource fork first, then data fork.
 - [ ] Data fork offset = file data offset + resource fork compressed length.
 - [ ] Directory CRC: init `0xFFFFFFFF`, **no** final XOR.
-- [ ] Per-file CRC: init `0xFFFFFFFF`, **final XOR** `0xFFFFFFFF`, over
+- [ ] Per-file CRC: init `0xFFFFFFFF`, **no** final XOR, over
       uncompressed resource ‖ data.
 - [ ] LZH pipeline: LZH output is RLE-encoded; must RLE-decode after LZH.
 - [ ] LZH bit order: MSB-first.

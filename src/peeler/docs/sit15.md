@@ -1,5 +1,7 @@
 # SIT Method 15 ("Arsenic") — Format Specification
 
+> **What peeler implements.** All of this specification, as the codec library's `src/codec/lib/sit15.c`.
+
 ## 1  Introduction
 
 ### 1.1  What is Arsenic?
@@ -134,7 +136,7 @@ models.
 | Entropy coder | Static Huffman with multiple tables | Adaptive arithmetic coding |
 | Randomization | Yes, identical table | Yes, identical table (§9.1) |
 | Block sizes | 100k–900k (increments of 100k) | 512 to 16 MiB (powers of 2) |
-| Block CRC | CRC-32, verified | CRC-32, present but not verified |
+| Block CRC | CRC-32 per block, verified | One CRC-32 of the whole decoded fork, in the last block's footer, verified |
 | Stream magic | `"BZ"` + version byte | `"As"` (arithmetic-coded) |
 
 The zero-run coding deserves special note: bzip2 uses a bijective base-2
@@ -401,7 +403,7 @@ Then, from the **primary model**:
 | Field | Width | Description |
 |-------|-------|-------------|
 | End-of-stream flag | 1 symbol | If 1, this was the final block. |
-| CRC (conditional) | 32-bit field (§4.4) | Present **only** when end-of-stream = 1.  The CRC value is read and **discarded** (decompressors do not verify it). |
+| CRC (conditional) | 32-bit field (§4.4) | Present **only** when end-of-stream = 1.  The CRC-32 of the whole decoded fork: the zlib CRC-32 (polynomial `04C11DB7` reflected, initial value and final XOR `FFFFFFFF`).  peeler verifies it once the fork's last byte has been produced. |
 
 If the end-of-stream flag is 0, the decoder proceeds to the next block
 (back to §5.2.1).
@@ -748,21 +750,19 @@ This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures lessons learned from existing
 implementations.
 
-### 11.1  Error Recovery with setjmp/longjmp
+In this tree the implementation is the codec library's `src/codec/lib/sit15.c` (the `codec_sit15_dec` ops table). Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
 
-Because errors can be detected deep inside nested function calls (arithmetic
-decoder → bitstream refill → underflow), propagating error codes up through
-every return path is tedious and error-prone.  A practical approach in C is to
-use `setjmp`/`longjmp`:
+### 11.1  Error Recovery
 
-- Place a `setjmp` at each public API entry point.
-- Define an `abort` helper that calls `longjmp` to unwind to the nearest
-  entry point.
-- Every internal function that detects an error calls `abort` instead of
-  returning an error code.
-
-This keeps the hot path (the normal decode loop) free of error-checking
-boilerplate.
+An error can be detected deep inside nested calls (arithmetic decoder →
+bitstream refill → underflow).  Propagate it as an ordinary return value up
+to the decoder's entry point; the codec library does this through
+`codec_fail`.
 
 ### 11.2  Memory Allocation
 
@@ -820,8 +820,7 @@ on any error.
   before the stream is considered fully drained.
 * `sit15_free(ctx)` — release block buffers and state.
 
-Both APIs should set up a `setjmp` trap at their entry point so that any
-internal error (§10, §11.1) safely unwinds to the caller.
+Both APIs return any internal error (§10, §11.1) to the caller.
 
 ### 11.5  Additional Notes
 
@@ -830,11 +829,6 @@ internal error (§10, §11.1) safely unwinds to the caller.
   extension byte is consumed and discarded; the decoder loops back to fetch
   a fresh upstream byte.  The byte value 0 is *not* re-interpreted as a
   regular data byte.
-
-* **Streaming context `live` field:** Some implementations carry a boolean
-  `live` flag in the opaque context struct, set to `true` at init time.  This
-  field is currently unused (dead code) and exists only as a future extension
-  point for invalidating the context after a fatal error.
 
 ---
 
@@ -868,6 +862,7 @@ all the stages described above.
    c. Pass through the final RLE expander (§8).
 
 7. **Parse block footer** (§5.2.3): Reset per-block models.  Decode the
-   end-of-stream flag.  If set, decode and discard the 32-bit CRC.
+   end-of-stream flag.  If set, decode the 32-bit CRC, and check it against
+   the CRC-32 of the decoded fork once the fork is complete.
 
 8. If not end-of-stream, go to step 2 for the next block.

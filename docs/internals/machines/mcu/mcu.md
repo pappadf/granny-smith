@@ -46,8 +46,9 @@ Evidence labels below follow the DAFB-family implementation reference:
   with the bank starts latched when the matching latch address is poked).
   (Reference: [mcu.md](../../../reference/machines/mcu/mcu.md) §2.4–§2.7.)
   The YANCC bridge file at `$50028000` is **accept-and-log with readback**
-  (`yancc.c`): 64 longword slots latch writes and read back verbatim, and
-  every first touch is logged (`log.set board`). Bits 7 (write-buffer
+  (`yancc.c`): 64 longword slots latch writes and read back verbatim; the first read
+  of a slot and every write are logged at level 4 under class `yancc`
+  (`log.set class=yancc level=4`). Bits 7 (write-buffer
   error) and 10 (its enable) together request level 7; `/RESET` clears the
   file and drops the request.
 - **256 KiB I/O island at `$50000000`**, mirror mask `$3FFFF`, run on the

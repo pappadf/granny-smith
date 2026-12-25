@@ -83,9 +83,13 @@ uint8_t gos_bmac_read8(bmac_t *b, uint32_t off) {
     return (uint8_t)((off & 1u) ? v >> 8 : v);
 }
 
+// A byte write replaces its own lane of the 16-bit register (the lanes as
+// gos_bmac_read8 presents them: odd offset = high byte) and keeps the other.
 void gos_bmac_write8(bmac_t *b, uint32_t off, uint8_t value) {
     LOG(4, "byte write to BMAC +$%03X = $%02X", off & 0xFFFu, value);
-    bmac_write(b, off & ~1u, value);
+    uint16_t v = bmac_peek(b, off & ~1u);
+    v = (off & 1u) ? (uint16_t)((v & 0x00FFu) | ((uint16_t)value << 8)) : (uint16_t)((v & 0xFF00u) | value);
+    bmac_write(b, off & ~1u, v);
 }
 
 // The same cycles as inspections: bmac_peek leaves a read-to-clear STATUS set.

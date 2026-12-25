@@ -69,18 +69,18 @@ Grand Central to provide non-critical I/O" with "the internal Grand Central inte
 Grand Central hangs off the first PCI bus, behind the Bandit host bridge (see [bandit.md](bandit.md)). Bandit owns a 16 MB
 window at `$F2000000` (its PCI I/O space and configuration ports) and the next 16 MB is a one-to-one PCI *memory*
 pass-through window ([bandit.md](bandit.md) §3.4); Grand Central's memory response is positioned by firmware at
-`$F3000000`, the base of that window [5], [7]. Two things about this address are worth stating precisely:
+`$F3000000`, the base of that window [5], [6]. Two things about this address are worth stating precisely:
 
 1. **It is a convention, not a decode constant of the chip.** "Grand Central is fully PCI compliant and therefore can
    re-position its memory space response to anywhere in PCI memory space. The addresses defined... are defined for
    convention only (defined by the current OpenFirmware and Expansion Manager code for the TNT ROM releases)" [3]
    §4.2.1 p. 12. Every shipping piece of Apple software treats `$F3000000` as a constant anyway — the 68k ROM's decoder
    table hard-codes it [5], the kernel's configuration names it as the interrupt-controller address [5], and MkLinux
-   hard-codes it as `GRAND_CENTRAL_BASE` [7] — but the chip itself only requires that firmware program its base before
+   hard-codes it as `GRAND_CENTRAL_BASE` [6] — but the chip itself only requires that firmware program its base before
    anything touches it.
 2. **The window is 128 KB.** "To support backwards compatibility for VIA register offsets, 128KBytes of address space is
    consumed" [3] §4.2.1 p. 12. The size is not an accident of decode: the VIA's compatibility register file is strided
-   across 8 KB of it (§2.5), and MkLinux carries `GRAND_CENTRAL_SIZE` as `$20000` [7].
+   across 8 KB of it (§2.5), and MkLinux carries `GRAND_CENTRAL_SIZE` as `$20000` [6].
 
 Within the PCI arbitration of the machine, Grand Central sits at the top: a separate gate array "provides the priorities
 for bus arbitration as follows: 1. Grand Central IC (I/O device controller; highest priority) 2. PCI slots and Bandit
@@ -121,12 +121,12 @@ Software never sees the 33 MHz clock directly, but it does see the derived and u
 |---|---|---|
 | PCI bus | 33 MHz | Grand Central itself [1] p. 18 |
 | 53C94 (external SCSI) | 25 MHz, published by the device tree as `clock-frequency = 25000000` | the external SCSI bus timing [5] |
-| MESH (internal SCSI) | 50 MHz assumed by OS drivers | the internal SCSI bus timing [8] |
-| SWIM3 timer | a 1 MHz countdown | floppy step-rate timing [8] |
+| MESH (internal SCSI) | 50 MHz assumed by OS drivers | the internal SCSI bus timing [7] |
+| SWIM3 timer | a 1 MHz countdown | floppy step-rate timing [7] |
 | VIA1 timer 1 | 60.15 Hz tick observed behaviorally (`Ticks`-driving) | the Mac OS time base (§3.7) |
 
 That the two SCSI cells run at different clocks is explicit in the tree: the `53c94` node carries the 25 MHz literal, the
-MESH driver assumes 50 MHz [5], [8].
+MESH driver assumes 50 MHz [5], [7].
 
 ## 2. Register file
 
@@ -155,28 +155,28 @@ the whole window:
 - Everything in the window is **little-endian** (§3.1).
 
 The complete observed map, cross-attested by the firmware's device tree, the 68k decoder table and MkLinux's constants [5],
-[7]:
+[6]:
 
 | Offset | Size | Contents | Evidence |
 |---|---|---|---|
-| `+$0020`–`+$002C` | 4 × long | **Interrupt block**: Events, Mask, Clear, Levels (§2.2) | [5], [6], [7] |
+| `+$0020`–`+$002C` | 4 × long | **Interrupt block**: Events, Mask, Clear, Levels (§2.2) | [5], [6] |
 | `+$002D`–`+$7FFF` | — | unmapped in the controller space | nothing touches it |
-| `+$8000`–`+$8AFF` | 11 × $100 | **DBDMA channels 0–10** (§2.4) | [5], [7] |
-| `+$10000` | $100 | device 0 — **53C94** external SCSI (Curio) | [5], [7] |
-| `+$11000` | — | device 1 — **MACE** Ethernet (Curio) | [5], [7] |
+| `+$8000`–`+$8AFF` | 11 × $100 | **DBDMA channels 0–10** (§2.4) | [5], [6] |
+| `+$10000` | $100 | device 0 — **53C94** external SCSI (Curio) | [5], [6] |
+| `+$11000` | — | device 1 — **MACE** Ethernet (Curio) | [5], [6] |
 | `+$12000` | — | device 2 — **SCC "compatibility" port** (68k serial) | [3] p. 14, [5] |
 | `+$13000` / `+$13020` | — | device 3 — **SCC "MacRISC" port** (ESCC), channel B at `+0`, channel A at `+$20` | [3] p. 14, [5] |
-| `+$14000` | — | device 4 — **AWACS** audio | [5], [7] |
-| `+$15000` | — | device 5 — **SWIM3** floppy | [5], [7] |
+| `+$14000` | — | device 4 — **AWACS** audio | [5], [6] |
+| `+$15000` | — | device 5 — **SWIM3** floppy | [5], [6] |
 | `+$16000`–`+$17FFF` | $2000 | devices 6–7 — **VIA1 / Cuda** (§2.5) | [5] |
-| `+$18000` | — | device 8 — **MESH** internal SCSI (TNT only; absent on the 7200) | [5], [7] |
+| `+$18000` | — | device 8 — **MESH** internal SCSI (TNT only; absent on the 7200) | [5], [6] |
 | `+$19000` | — | device 9 / GBus — **Ethernet address PROM** (§2.5) | [3] pp. 14–15, [5] |
 | `+$1A000` | — | GBus device 1 — **Board Register 1 / BoxID** (§2.5) | [3] p. 15, [5] |
-| `+$1B000` | — | GBus device 2 — **RaDACal colormap bank** on TNT (listed "Reserved" for the Network Server, which has no Control video) | [7], [3] p. 14 |
+| `+$1B000` | — | GBus device 2 — **RaDACal colormap bank** on TNT (listed "Reserved" for the Network Server, which has no Control video) | [6], [3] p. 14 |
 | `+$1C000` | — | GBus device 3 — **Sixty6** video-out on the AV machines; the LCD interface on the Network Server | [5], [3] pp. 14–15 |
-| `+$1D000` | — | GBus device 4 — **NVRAM bank-select port** (§2.5) | [3] p. 14, [5], [9] |
+| `+$1D000` | — | GBus device 4 — **NVRAM bank-select port** (§2.5) | [3] p. 14, [5], [8] |
 | `+$1E000` | — | GBus device 5 — **Board Register 2** ("the same locations as in the 9500") | [3] pp. 14–15 |
-| `+$1F000` | — | GBus device 6 — **NVRAM data window** (§2.5) | [3] p. 14, [5], [9] |
+| `+$1F000` | — | GBus device 6 — **NVRAM data window** (§2.5) | [3] p. 14, [5], [8] |
 
 The device-number and channel-number assignments above are Apple's own: the Network Server notes publish both tables
 explicitly — channels `$00`–`$09` as SCSI, Floppy, Ethernet Transmit, Ethernet Receive, SCC A TX, SCC A RX, SCC B TX,
@@ -187,10 +187,9 @@ the TNT firmware's device tree is the authority for both additions [5] (see §5 
 ### 2.2 The interrupt block
 
 Grand Central's own control of the machine lives in four contiguous 32-bit registers at the head of the controller
-register space. The offsets are attested three times over — in Apple's prototype equates (`+$20/24/28/2C`, which survive
-unchanged from the 1994 bring-up tree [6]), in the shipped kernel's interrupt handler, which reads and writes them
+register space. The offsets are attested twice over — in the shipped kernel's interrupt handler, which reads and writes them
 byte-reversed at exactly these offsets [5], and in MkLinux, whose `GRAND_CENTRAL_BASE`-relative `GC_INTERRUPT_EVENTS`,
-`..._MASK`, `..._CLEAR` and `..._LEVELS` constants are `$20/$24/$28/$2C` [7]:
+`..._MASK`, `..._CLEAR` and `..._LEVELS` constants are `$20/$24/$28/$2C` [6]:
 
 | Offset | Register | Access | Function |
 |---|---|---|---|
@@ -205,7 +204,7 @@ least significant bit of the little-endian longword. This is the number the firm
 PowerPC software reaches all four registers with byte-reversed accesses (`lwbrx`/`stwbrx`), and a bit test in kernel code
 performed on the byte-reversed word sees source *N* at PowerPC bit `31−N` (§3.4) [5].
 
-Bit 31 of the Mask register is not a source: Apple's prototype equates name it `ifMode1Clear` [6], and the shipped kernel
+Bit 31 is not a source: the shipped kernel
 writes `$80000000` to InterruptClear on every single interrupt [5] — it is the mode/acknowledge bit whose semantics are
 §3.3's subject.
 
@@ -230,13 +229,12 @@ there: no 64-bit addressing (no CommandPtrHi/DataPtrHi), no memory-to-memory tra
 transfer mode ("memory addresses always increment, block transfer size is always system defined, transfers are always
 coherent"), and no special event/management channels [3] §2.2.1 p. 5. Whether the three condition-select registers are
 implemented at all, or hardwired so that conditions always read true, is not attested on either side (§6) — no driver in
-the shipped-software corpus programs them [7], [8].
+the shipped-software corpus programs them [6], [7].
 
 **ChannelControl (`+$00`)** is written as one 32-bit word whose upper half is a mask and lower half a value: "Bits in the
 lower half of the ChannelControl register are written only if the corresponding bits in ChannelControl.mask are set" [4]
 §15.4.2 p. 174. This is why every driver writes paired constants such as `$80008000` (set Run) and `$80000000` (clear
-Run). The same convention appears verbatim in Apple's prototype interface header [6] and in the shipped ROM's own driver
-literal pools [5].
+Run). The same constants appear in the shipped ROM's own driver literal pools [5].
 
 **ChannelStatus (`+$04`)** reports the channel's state [4] §15.4.3 p. 174, Table 326:
 
@@ -253,9 +251,8 @@ literal pools [5].
 | 7–0 | s7–s0 | up to eight general-purpose status bits, "channel-specific", written through ChannelControl and by the attached device |
 
 The low byte is the *device* status byte: each attached cell drives its own meaning onto s7–s0, and the command word's
-`i`/`b`/`w` modifiers test it (§3.6). Apple's 1993 pre-release interface header assigned a different set of names to the
-`$0400`–`$2000` range (one bit position off); the CHRP names above match the shipped silicon, whose firmware poll loops
-only terminate under them (§5) [4], [6], [5].
+`i`/`b`/`w` modifiers test it (§3.6). The CHRP names above match the shipped silicon, whose firmware poll loops
+only terminate under them [4], [5].
 
 **CommandPtrLo (`+$0C`)** "specifies the address of the next command entry to be fetched", must be 16-byte aligned ("the
 four least-significant bits... must always be written with zeros"), and "writes to the CommandPtrLo register are ignored
@@ -285,9 +282,9 @@ in cmdDep ("branching... can be... encoded as a NOP command that specified a bra
 Server primer calls this same idiom a "Jump command... an abbreviated version of the 'full-up' one in the DBDMA document"
 [3] §2.2.1.3 pp. 5–6), and waiting is the `w` modifier carried on any command. On completion the channel writes word 0
 back: resCount is the residual, and xferStatus "is an image of the low 16 bits of ChannelStatus at completion" — the
-OS drivers test active/dead/bt and the device bits in it [7], [8]. Apple's own descriptor-building macros write the
-result, cmdDep and address words first and the operation word last, with a barrier between: the operation word is the
-commit point of a descriptor [6].
+OS drivers test active/dead/bt and the device bits in it [6], [7]. A descriptor is built by writing the result, cmdDep
+and address words first and the operation word last, with a barrier between: the operation word is the commit point of
+a descriptor, because the channel refetches it (see [dbdma.md](dbdma.md) §3.1).
 
 ### 2.5 The device apertures
 
@@ -296,15 +293,15 @@ Central's map; the cells themselves are the Curio, MESH, AWACS, SWIM3 and VIA pa
 
 **Device 0 — 53C94 external SCSI (`+$10000`).** Sixteen byte-wide registers on `$10` centres (count, FIFO, command,
 status/interrupt/sequence step/flags, configuration, clock factor, test), with the standard 53C9x read/write aliasing in
-the `+$40`–`+$70` range [8]. The device tree gives it `reg = $10000` (size $100), DBDMA channel 0 at `+$8000` (size $200),
+the `+$40`–`+$70` range [7]. The device tree gives it `reg = $10000` (size $100), DBDMA channel 0 at `+$8000` (size $200),
 interrupt **12**, and `clock-frequency = 25000000` [5]. The 68k decoder table places it at `$F3010000` [5].
 
 **Device 1 — MACE Ethernet (`+$11000`).** Byte-wide Am79C940 registers on `$10` centres; DBDMA channels 2 (transmit,
-`+$8200`) and 3 (receive, `+$8300`); interrupt **14** [5], [7]. The decoder table places it at `$F3011000` [5].
+`+$8200`) and 3 (receive, `+$8300`); interrupt **14** [5], [6]. The decoder table places it at `$F3011000` [5].
 
 **Device 2 — SCC "compatibility" port (`+$12000`).** The legacy Macintosh SCC aperture that the 68k Serial Driver uses:
 the 68k decoder table points both its SCC-read and SCC-write entries at `$F3012000` [5], and MkLinux names the same
-block `PCI_SCC_BASE` [7]. It exists so that 68k-era serial code — which expects the classic SCC access idiom — runs
+block `PCI_SCC_BASE` [6]. It exists so that 68k-era serial code — which expects the classic SCC access idiom — runs
 unmodified; it is the one aperture exempted from Grand Central's "accessed as 32-bit words" rule [3] §4.6.1 p. 13.
 
 **Device 3 — SCC "MacRISC" port (`+$13000`).** The ESCC aperture used by Open Firmware and the native drivers, published
@@ -313,7 +310,7 @@ classic Macintosh Z8530 layout [5]. Four DBDMA channels serve it: 4/5 for channe
 interrupts **15** (ch A) and **16** (ch B) [5].
 
 **Device 4 — AWACS (`+$14000`).** The sound control registers: sound control, codec control, codec status, clipping
-count, and a byte-swap register that selects the sample endianness [8]. The byte-swap bit is the one Grand Central-level
+count, and a byte-swap register that selects the sample endianness [7]. The byte-swap bit is the one Grand Central-level
 concession to endianness: "for 16 bit audio samples transferred through Grand Central; a register bit can be written which
 will do a byte lane swap so that the data will appear correctly in a big endian main memory system" [3] §2.2 p. 5. DBDMA
 channels 8 (output) and 9 (input); interrupt **17** [5].
@@ -341,7 +338,7 @@ one VIA [3] p. 14; [5]:
 | 15 | port A, no handshake | `+$17E00` |
 
 The stride and the individual absolute addresses are literals in the firmware's own Cuda driver [5], and the decoder
-table's VIA1 entry is `$F3016000` [5], [9]. Interrupt **18** (§3.5).
+table's VIA1 entry is `$F3016000` [5], [8]. Interrupt **18** (§3.5).
 
 **Device 8 — MESH (`+$18000`).** The internal SCSI cell, TNT only: interrupt **13** plus DBDMA channel **10** at
 `+$8A00` [5]. The Catalyst decoder table has no entry here at all [5]. One bus-phase behaviour Apple's MESH driver
@@ -350,7 +347,7 @@ the target cannot raise REQ for MESSAGE IN and bus-status-0 reads REQ clear (ACK
 `while (bus_status0 & REQ)` at that point, and again after the message byte, before it issues the next phase. The
 spins are *observed* in the beige G3 ROM's and Mac OS 9.2.1's copies of the driver (the same MESH cell, in Heathrow);
 the held ACK is *inferred* as the behaviour they are written against — a REQ that only drops for a fixed interval
-stalls them whenever their wait runs past it [10].
+stalls them whenever their wait runs past it [9].
 
 **Device 9 — Ethernet address PROM (`+$19000`).** A 16-byte GBus-attached PROM on `$10` centres. Apple publishes its
 layout [3] §4.6.1 pp. 14–15: bytes `+$00`–`+$20` carry the three "Group ID" bytes, `+$30`–`+$50` the three
@@ -368,7 +365,7 @@ Serial Test Manager [5] (*observed*).
 
 **GBus device 2 (`+$1B000`).** Listed "Reserved" in the Network Server table [3] p. 14; on the TNT machines the space
 carries the RaDACal colormap bank of the built-in video — MkLinux's Control driver constant `CONTROL_CLUT_BASE_PHYS` is
-`$F301B000` [7]. The aperture is not published in the device tree.
+`$F301B000` [6]. The aperture is not published in the device tree.
 
 **GBus device 3 (`+$1C000`).** On the AV machines this is the Sixty6 RGB-to-YUV convolver for the second video output
 (OF node `sixty6`, interrupt **27**) [5]; on the Network Server the same chip select hosts a write-only front-panel LCD
@@ -382,16 +379,16 @@ fills its top byte with server-monitoring status bits (fan fail, thermal trips, 
 9500's own bits are is not published (§6).
 
 **GBus device 6 — NVRAM data window (`+$1F000`).** The 32 data bytes of the selected bank, each on a `$10` centre — byte
-*j* of the bank at `+$1F000 + j×$10` [9].
+*j* of the bank at `+$1F000 + j×$10` [8].
 
 ### 2.6 The nonvolatile store
 
 Grand Central's NVRAM is reached through the banked two-aperture form: the firmware's device tree gives the `nvram` node
 *two* `reg` entries, `+$1D000` and `+$1F000` [5], and NetBSD's driver, which dispatches on the reg count, selects the bank
-with an 8-bit write of (byte offset ÷ 32) to the port and then reads byte *j* of the bank at `data + j×$10` [9]. The store
-is 8 KB (256 banks of 32 bytes) as far as the drivers see it [9]. Open Firmware keeps its environment here
+with an 8-bit write of (byte offset ÷ 32) to the port and then reads byte *j* of the bank at `data + j×$10` [8]. The store
+is 8 KB (256 banks of 32 bytes) as far as the drivers see it [8]. Open Firmware keeps its environment here
 (`boot-command`, `boot-device`, `input-device`, `output-device`, `real-mode?`, `little-endian?` and the rest of the
-`options` node) [5], [9]; the power-on diagnostics log their results into the same store, through the same two apertures
+`options` node) [5], [8]; the power-on diagnostics log their results into the same store, through the same two apertures
 [5]; and Mac OS keeps its extended parameter RAM here as well, at store offset `$1300` and up — which is why resetting
 the parameter RAM from the keyboard and resetting the firmware's environment are different operations on this machine
 [5]. This NVRAM is distinct from the 256-byte classic PRAM, which lives inside the Cuda microcontroller and is reachable
@@ -407,7 +404,7 @@ shipping ROM's boot path).
 No Apple document describes the power-on values of the interrupt block, the channel registers, the board registers or
 the NVRAM port. What the software contract pins is narrower: the firmware's bring-up explicitly zeroes the interrupt mask
 and flushes the clear register before enabling anything (§4.2), MkLinux's equivalent sequence disables-all, clears-all,
-disables-all again [7], and each DBDMA channel is reset with the full clear-mask write before use (§4.2) — so no shipping
+disables-all again [6], and each DBDMA channel is reset with the full clear-mask write before use (§4.2) — so no shipping
 software relies on any reset value beyond "a freshly cleared channel stops". The one observed reset-adjacent fact is that
 the NVRAM store is nonvolatile across resets, and a blank (all-zero) store is reformatted by the firmware on first boot
 [5] (*observed*).
@@ -420,7 +417,7 @@ The processor bus is big-endian; the PCI bus is little-endian; "the Bandit IC pe
 address transformations to translate between the two addressing conventions" [1] p. 18, [2] p. 11. Grand Central sits on
 the PCI side of that line, so **all of Grand Central's 32-bit registers are little-endian** — reached by big-endian
 software with byte-reversed accesses. The shipped kernel uses `lwbrx`/`stwbrx` for every interrupt-block access [5];
-MkLinux uses its `in_le32`/`out_le32` accessors [7]; the CHRP DBDMA convention is explicit that "only little endian
+MkLinux uses its `in_le32`/`out_le32` accessors [6]; the CHRP DBDMA convention is explicit that "only little endian
 addressing for DBDMA is supported... the data byte with the smallest address is the least significant byte" [4] §15.3
 p. 172; and Apple's Network Server notes state the whole rule in one sentence: "All register accesses will be default
 swapped by Bandit. Multi-byte data structures (such as DBDMA commands) will need to be byte reversed by software for
@@ -439,7 +436,7 @@ byte-swap register, which swaps the *sample data* lane order so 16-bit samples l
 
 Thirty-two sources feed the four registers of §2.2. Each has a number, and the numbers come from three agreeing bodies of
 evidence: the firmware's `AAPL,interrupts` properties (one number per device node), the shipped kernel's own dispatch
-(which classifies exactly these bits), and MkLinux's commented interrupt table [5], [7]. The identity that makes the map
+(which classifies exactly these bits), and MkLinux's commented interrupt table [5], [6]. The identity that makes the map
 legible is that **a DBDMA channel's interrupt number is its channel number**: channel 0 interrupts on source 0, channel
 10 on source 10, and the firmware's MESH node declares both `reg` offset `$8A00` and interrupt `10` in the same breath
 [5].
@@ -447,15 +444,15 @@ legible is that **a DBDMA channel's interrupt number is its channel number**: ch
 | N | Source | Notes |
 |---|---|---|
 | 0–10 | DBDMA channels 0–10 | 0 = 53C94 SCSI DMA, 1 = SWIM3, 2/3 = Ethernet TX/RX, 4/5 = SCC ch-a TX/RX, 6/7 = SCC ch-b TX/RX, 8 = audio out, 9 = audio in, 10 = MESH DMA [5] |
-| 11 | — | unassigned; MkLinux parks its NMI constant here, but its own comment on the entry reads "Reserved" [7] (§5) |
-| 12 | 53C94 chip | [5], [7] |
-| 13 | MESH chip | [5], [7] |
-| 14 | MACE chip | the only source at 68k level 3 [5], [7] |
-| 15 | SCC channel A | [5], [7] |
-| 16 | SCC channel B | [5], [7] |
-| 17 | AWACS | [5], [7] |
-| 18 | VIA1 / Cuda | a cascade — seven VIA-level sources behind one bit (§3.5) [7] |
-| 19 | SWIM3 chip | [5], [7] |
+| 11 | — | unassigned; MkLinux parks its NMI constant here, but its own comment on the entry reads "Reserved" [6] (§5) |
+| 12 | 53C94 chip | [5], [6] |
+| 13 | MESH chip | [5], [6] |
+| 14 | MACE chip | the only source at 68k level 3 [5], [6] |
+| 15 | SCC channel A | [5], [6] |
+| 16 | SCC channel B | [5], [6] |
+| 17 | AWACS | [5], [6] |
+| 18 | VIA1 / Cuda | a cascade — seven VIA-level sources behind one bit (§3.5) [6] |
+| 19 | SWIM3 chip | [5], [6] |
 | 20 | **External Interrupt 0 — the Cuda NMI** | "EXT0 = Cuda_NMI" for the 9500 [3] §4.2 p. 16; the kernel's only level-7 source [5] |
 | 21 | External Interrupt 1 | "Reserved" on the 9500 [3] p. 16 |
 | 22 | External Interrupt 2 | Bandit 1's timeout interrupt on the 9500 ("Bandit only interrupts on bus timeouts") [3] p. 16 |
@@ -464,7 +461,7 @@ legible is that **a DBDMA channel's interrupt number is its channel number**: ch
 | 27 | External Interrupt 7 | PCI slot D on the 9500 [3] p. 16; **Sixty6** video-out on the 8500, per its device-tree node [5] |
 | 28–29 | External Interrupts 8–9 | PCI slots E, F on the 9500 [3] p. 16 |
 | 30 | External Interrupt 10 | the second processor's interprocessor interrupt on the 9500 [3] p. 16; **Platinum video VBL on the Catalyst 7200**, whose tree publishes `AAPL,interrupts` 30 for the display node [5] |
-| 31 | reserved | MkLinux returns −1 [7] |
+| 31 | reserved | MkLinux returns −1 [6] |
 
 Two facts fall out of the external rows. First, "the internal Grand Central interrupt mapping is unchanged" between the
 9500 and the Network Server, while the *external* wiring differs machine by machine [3] §4.2 p. 16 — the external
@@ -477,11 +474,12 @@ of NMI on 11 contradicts both Apple documents and its own "Reserved" comment, an
 
 The register offsets and the kernel's use of them are pinned by disassembly. The *semantics* of the line are not
 described in any Apple document, and what follows was established from what the shipped software requires of the hardware
-(*observed*; the mode bit's name, `ifMode1Clear`, survives from Apple's prototype equates [6]):
+(*observed*):
 
 - **Mode 0** — the power-on behavior, and the model MkLinux's driver was written against: the interrupt line to the CPU
-  is combinational, the OR of live levels and latched events, gated by the mask — `(events | levels) & mask` — and
-  events are cleared by explicit write-1-to-clear writes to InterruptClear [7].
+  follows the latched events, gated by the mask — `events & mask` — and events are cleared by explicit write-1-to-clear
+  writes to InterruptClear [6]. Live levels are not a term: unmasking a source whose level is already up neither sets
+  its event nor requests an interrupt, which is why the guests' drivers re-trigger such a source in software.
 - **Mode 1** — selected by a Clear write with bit 31 set, which is what the shipped kernel issues on every interrupt
   [5]: the line becomes an **output latch** asserted on any *change* of an enabled level source — assertion **or
   deassertion** — on an enabled event edge, or on unmasking an already-pending source; the bit-31 acknowledge clears the
@@ -502,7 +500,7 @@ for instance, is a *level* on its source, held until acknowledged: the Mac OS 8.
 `InterruptClear = $00000100` (bit 8, no mode bit) both before starting channel 8's ring and again from its completion
 handler — an acknowledge of a standing request [5] (*observed*; the level-until-acknowledged reading is *inferred* from
 that driver idiom, no Apple document states it). MkLinux's handler instead reads InterruptEvents and writes those same
-bits back to InterruptClear [7] — an events-driven acknowledge that drops the levels with them; it works under either
+bits back to InterruptClear [6] — an events-driven acknowledge that drops the levels with them; it works under either
 mode.
 
 ### 3.4 Delivery to the CPU: the kernel dispatch
@@ -538,7 +536,7 @@ collisions [5]. The same level set — 1, 2, 3, 4 and 7, and no others — is wh
 ### 3.5 The VIA1 cascade
 
 Source 18 is not one interrupt but seven. The 6522's own interrupt flag register distinguishes them, and MkLinux
-demultiplexes with a second, VIA-indexed table [7]:
+demultiplexes with a second, VIA-indexed table [6]:
 
 | VIA IFR bit | Source |
 |---|---|
@@ -551,7 +549,7 @@ demultiplexes with a second, VIA-indexed table [7]:
 | 6 | timer 1 |
 
 So the Mac OS time base, every ADB transaction, and both VIA timers all arrive at 68k level 1 behind source 18, and the
-VIA's flag register is the only way to tell them apart [7]. The 60 Hz tick itself comes from VIA timer 1 in free-run
+VIA's flag register is the only way to tell them apart [6]. The 60 Hz tick itself comes from VIA timer 1 in free-run
 mode; at the classic 783.36 kHz VIA timer input rate this yields the familiar 60.15 Hz Macintosh tick, and the shipping
 ROM's own timer calibration and tick chain run at exactly that rate [5] (*observed*; the actual input clock Grand Central
 feeds the VIA is not documented — §6).
@@ -573,7 +571,7 @@ DB DMA architecture" [3] §2.2.1 p. 5) applied on top:
 - **Status write-back.** On completion the channel writes xferStatus and resCount into the descriptor: resCount the
   residual byte count, xferStatus the low half of ChannelStatus. A partial input flushed by software is marked by flush
   still set in xferStatus; the final write-back has it clear [4] §15.4.3 p. 174. Drivers read resCount to detect short
-  transfers [7], [8].
+  transfers [6], [7].
 - **Errors.** An unrecoverable system-bus error during a transfer sets dead, terminates the current command, writes
   status back, and interrupts unconditionally; recovery requires software to clear run and set it again [4] §15.6.2
   p. 181.
@@ -601,9 +599,9 @@ Grand Central's own clock domain is the 33 MHz PCI bus [1] p. 18, [2] p. 11. The
 
 - the **60.15 Hz tick** (§3.5), which drives every Mac OS time-out;
 - the **53C94's 25 MHz** and **MESH's 50 MHz** clocks, which set the two SCSI buses' transfer arithmetic (§1.5);
-- the **SWIM3 timer's 1 MHz** countdown for floppy head-step timing [8];
+- the **SWIM3 timer's 1 MHz** countdown for floppy head-step timing [7];
 - the **AWACS sample clocks**, selected by a rate field among the 44.1 kHz family (44100, 29400, 22050, 17640, 14700,
-  11025, 8820, 7350 Hz) [8] — with the audio DMA channels consuming samples at the selected rate or drifting.
+  11025, 8820, 7350 Hz) [7] — with the audio DMA channels consuming samples at the selected rate or drifting.
 
 Interrupt latency through the chip is not documented anywhere in the evidence set (§6).
 
@@ -613,7 +611,7 @@ Interrupt latency through the chip is not documented anywhere in the evidence se
 
 No operating system probes for Grand Central in PCI configuration space. All of them — Mac OS, MkLinux, Linux, NetBSD —
 attach it and its children from the Open Firmware device tree, reading every base address, size and interrupt number from
-node properties [5], [7], [8], [9]. The tree the TNT ROM builds is [5]:
+node properties [5], [6], [7], [8]. The tree the TNT ROM builds is [5]:
 
 ```
 device-tree  (model "Power Macintosh", compatible "AAPL,7500" | "AAPL,8500" | "AAPL,9500" | "AAPL,7300" | "AAPL,????", then "MacRISC")
@@ -662,12 +660,12 @@ firmware's boot path):
    DMA, since descriptor write-backs depend on it.
 2. Grand Central's base is programmed through configuration cycles so its 128 KB response lands at `$F3000000` [3]
    §4.2.1 p. 12.
-3. InterruptMask is cleared, then InterruptClear is written to flush stale events [5], [7].
+3. InterruptMask is cleared, then InterruptClear is written to flush stale events [5], [6].
 4. Each DBDMA channel is reset — the full clear-mask write
    `(active|dead|wake|flush|pause|run) << 16` to ChannelControl, then polled until run drops — and, for the boot beep,
-   loaded and started (§4.6) [7], [5].
+   loaded and started (§4.6) [6], [5].
 5. Devices are probed in device-tree order and published with their `reg` and `AAPL,interrupts` properties [5].
-6. InterruptMask is set per enabled device as drivers install [5], [7].
+6. InterruptMask is set per enabled device as drivers install [5], [6].
 
 The power-on self-test, for its part, logs its results into the Grand Central NVRAM through the two apertures — a
 byte-reversed longword store to the bank-select port followed by byte stores into the data window — before the operating
@@ -689,8 +687,8 @@ MkLinux (Apple/OSF's port of Linux to this platform) treats Grand Central as its
 same sources, as the DMA engine for everything. Its published constants match the window of §2 entry for entry —
 `GRAND_CENTRAL_BASE $F3000000`, `GRAND_CENTRAL_SIZE $20000`, DMA at `+$8000`, the 53C94 at `+$10000`, Ethernet at
 `+$11000`, the Ethernet address PROM at `+$19000`, audio at `+$14000`, floppy at `+$15000`, the VIA at `+$16000`, MESH at
-`+$18000` — and its interrupt controller is the four contiguous longwords at `+$20` [7]. Its initialization sequence is
-worth quoting as the canonical mode-0 style [7]:
+`+$18000` — and its interrupt controller is the four contiguous longwords at `+$20` [6]. Its initialization sequence is
+worth quoting as the canonical mode-0 style [6]:
 
 ```c
 gc_ints->mask  = 0;            /* disable all sources   */
@@ -698,9 +696,9 @@ gc_ints->clear = 0xffffffff;    /* clear everything       */
 gc_ints->mask  = 0;            /* disable all again      */
 ```
 
-and its handler reads Events, then writes those same bits back to Clear — the events-driven acknowledge of §3.3 [7]. Its
+and its handler reads Events, then writes those same bits back to Clear — the events-driven acknowledge of §3.3 [6]. Its
 interrupt tables (`powermac_pci_interrupts[]`, 32 entries commented by bit number, and the seven-entry VIA cascade table)
-are the independent confirmation of the source map of §3.2 [7].
+are the independent confirmation of the source map of §3.2 [6].
 
 ### 4.5 Mac OS: the interrupt tree
 
@@ -775,17 +773,11 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
 - **The VBL is not one interrupt.** Source 26 on the TNT machines (Control video), source 30 on the Catalyst 7200
   (Platinum), source 27 for Sixty6 on the 8500 — an "external interrupt" line in the slot range is on-board video on the
   machines that have it [5]. MkLinux's generic table calls sources 21–30 `CARD1`–`CARD10` and is wrong for the TNT VBL
-  [7].
+  [6].
 - **The NMI is source 20, not 11.** Apple's own 9500 wiring table puts `Cuda_NMI` on EXT0 [3] p. 16, and the kernel's
-  only level-7 source is 20 [5]; MkLinux parks `PMAC_DEV_NMI` on 11 against its own "Reserved" comment [7].
-- **The 1994 prototype bit numbering does not match shipping silicon.** Apple's bring-up equates carry a full `gcif*`
-  constant set (`gcifDevMACE`, `gcifDmaSCSI0`, …) whose bit positions are prototype-board values and map to nothing
-  consistent on the shipping chip; only the register offsets and the level assignments from that tree survived [6]. Do
-  not use the `gcif*` numbers.
-- **Apple's 1993 pre-release DBDMA interface names the status bits one position off.** `Halted`/`Dead`/`Active`/
-  `Paused` in the early interface header [6] against `flush`/`wake`/`dead`/`active` in the published architecture [4] —
-  and the shipped silicon follows the published one: the firmware's own poll loops terminate only under the CHRP
-  meanings [5].
+  only level-7 source is 20 [5]; MkLinux parks `PMAC_DEV_NMI` on 11 against its own "Reserved" comment [6].
+- **The status bits are the CHRP ones.** `flush`/`wake`/`dead`/`active` at `$2000`/`$1000`/`$0800`/`$0400`, as the
+  published architecture gives them [4]: the firmware's own poll loops terminate only under these meanings [5].
 - **STOP and the run bit disagree across documents.** The Network Server primer says Stop "will clear... the Run bit in
   the Status register" [3] §2.2.1.3 p. 6; the firmware's boot channel parks on STOP with run still set [5] (*observed*).
   The observed behavior matches the published architecture's wake semantics (an idle channel with run set is re-armed by
@@ -793,7 +785,7 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
 - **Ten channels or eleven.** The Network Server tables list channels `$00`–`$09` [3] p. 14; the TNT machines carry
   eleven, adding channel `$0A` for MESH [5]. Same chip, one more device — count per machine.
 - **`$F3000000` is a convention.** The window is a re-positionable PCI memory response; the address is fixed only by the
-  TNT ROM releases' firmware and the OS constants that copied them [3] §4.2.1 p. 12, [5], [7].
+  TNT ROM releases' firmware and the OS constants that copied them [3] §4.2.1 p. 12, [5], [6].
 - **Unmapped space answers.** Writes to unmapped offsets in the 128 KB window are discarded and reads return zero [3]
   §4.6.1 p. 13 — a probe will not fault, it will just read nothing.
 - **Board Register 1's bit 8 is a factory strap that idles high.** Clear, on any boot whose NVRAM store already
@@ -810,16 +802,16 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
    CHRP/developer-note prose; the ERS is the one document that would settle the rest of this list.
 2. **Grand Central's own PCI header beyond the vendor ID.** The chip answers type-0 configuration cycles at IDSEL 16 on
    Bandit 1 with vendor `$106B`: Apple's Network Server Diagnostic Utility reads it there and fails the board without it
-   [11]. Its device ID (`$0002` in secondary literature), revision and class are unverified: the shipped ROM's own
+   [10]. Its device ID (`$0002` in secondary literature), revision and class are unverified: the shipped ROM's own
    bridge-enumeration literal pool carries only the Bandit (`$0001106B`), Chaos (`$0003106B`) and an unidentified
    `$0004106B` — no Grand Central pair [5]. The ROM's Open Firmware reaches the chip through its programmed base
-   address, not through a header match, and both Mac OS and MkLinux enumerate it from the device tree [5], [7].
+   address, not through a header match, and both Mac OS and MkLinux enumerate it from the device tree [5], [6].
 3. **Interrupt 11.** Unassigned in every Apple source; MkLinux's `PMAC_DEV_NMI` placement there is contradicted by its
    own comment and by both Apple documents (§5). Whether any machine wires a source to bit 11 is unknown.
 4. **The condition-select registers.** Whether Grand Central implements InterruptSelect/BranchSelect/WaitSelect or
    hardwires the conditions true; no driver in the corpus programs them, and Apple's notes list neither among the
-   explicitly unimplemented optionals [3] §2.2.1 p. 5, [7], [8]. The same question covers Apple's earlier optional
-   register set (`+0x10`–`+0x2C` in the prototype header) [6].
+   explicitly unimplemented optionals [3] §2.2.1 p. 5, [6], [7]. The same question covers the optional extended
+   registers at `+$10`–`+$2C` ([dbdma.md](dbdma.md) §6 item 2).
 5. **External-interrupt wiring on the 7500/8500.** The 9500's slot-to-EXT assignment is published [3] p. 16; the 7500's
    and 8500's are not (EXT6 is Bandit 2 on the 9500 but the built-in video VBL on the one-Bandit 7500/8500). PCI slot interrupt numbers are assigned at firmware probe time and
    were not recoverable statically; the device tree is the contract, per machine.
@@ -828,11 +820,11 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
    whether any TNT software reads it.
 7. **The controller register space below `+$8000`.** Whether anything lives between `+$30` and `+$7FFF` — in particular
    whether Grand Central has device power/enable gating registers — is open; no OS driver source programs any, and the
-   ROM appears to do power management through Cuda instead [5], [7], [8].
+   ROM appears to do power management through Cuda instead [5], [6], [7].
 8. **Events vs levels.** The Events register is never read by any shipped Apple software on this platform [5]; the
-   edge-latching half of the block is exercised only by MkLinux's events-driven style [7]. Which sources are
+   edge-latching half of the block is exercised only by MkLinux's events-driven style [6]. Which sources are
    edge-latched into Events at all, and how Events behaves in mode 1, is unpinned.
-9. **The NVRAM store's extent and type.** 8 KB is the attested size through the banked window [9]; whether the part is
+9. **The NVRAM store's extent and type.** 8 KB is the attested size through the banked window [8]; whether the part is
    larger, whether the bank-select port carries bits beyond the bank number, and whether the store is battery-backed
    SRAM or an EEPROM with a write-enable sequence are all unknown.
 10. **Board Register 1's remaining bits.** Bits 8, 11–13 are decoded (§2.5); the rest of the register's per-machine
@@ -890,25 +882,19 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
    literals; the System 7.6-era Control video driver's Grand Central mask writes (source 26) alongside its video
    interrupt-enable dance; the boot-beep DBDMA program and its ROM-resident descriptors at `$FFE00060`–`$FFE0009F` with the
    `$F0008000` channel-start write; the XPRam trap path's 16-bit byte-swapped bank-select write.
-6. Apple Computer, Inc., SuperMario Macintosh ROM project source snapshot, internal, dated 1994-02-09 — <!-- lint-allow: SuperMario -->
-   `Internal/Asm/GrandCentralPriv.a` (the prototype Grand Central equates: interrupt-register offsets `+$20/24/28/2C`,
-   the `ifMode1Clear` bit name, and the prototype `gcif*` interrupt constants that do *not* match shipping silicon);
-   `Interfaces/CIncludes/DBDMA.h` (the 1993 pre-release DBDMA interface: channel register layout, mask/value control
-   constants, the earlier status-bit names, and the `MakeCCDescriptor` commit-order macros);
-   `OS/UniversalTables.a` (the decoder-table field order).
-7. The MkLinux Project (Apple Computer, Inc. / OSF Research Institute), MkLinux DR3 source release —
+6. The MkLinux Project (Apple Computer, Inc. / OSF Research Institute), MkLinux DR3 source release —
    `POWERMAC/powermac_pci.h` (`GRAND_CENTRAL_BASE`, `GRAND_CENTRAL_SIZE`, the window-offset constants, the
    `GC_INTERRUPT_EVENTS/MASK/CLEAR/LEVELS` offsets); `POWERMAC/interrupt_pci.c` (`powermac_pci_interrupts[]` with its
    commented 32-bit table, the VIA cascade table `pci_via1_interrupts[]`, the controller init sequence and the
    events-driven handler); the Control video driver constant `CONTROL_CLUT_BASE_PHYS`.
-8. Linux kernel source, PowerPC "powermac" platform — `arch/powerpc/platforms/powermac/pic.c` (Grand Central-class
+7. Linux kernel source, PowerPC "powermac" platform — `arch/powerpc/platforms/powermac/pic.c` (Grand Central-class
    interrupt controller); `drivers/scsi/mac53c94.{c,h}` (53C94 register map on `$10` centres); `drivers/scsi/mesh.h`
    (50 MHz MESH clock assumption); `drivers/block/swim3.c` (1 MHz timer countdown); `drivers/macintosh/via-cuda.c` (the
    `$200`-stride VIA indices and the Cuda handshake bits); `sound/ppc/awacs.h` (AWACS register layout and rate codes).
-9. NetBSD source, `sys/arch/macppc` — `dev/nvram.c` (the two-aperture banked NVRAM law: bank select at `+$1D000`, byte *j*
+8. NetBSD source, `sys/arch/macppc` — `dev/nvram.c` (the two-aperture banked NVRAM law: bank select at `+$1D000`, byte *j*
    at `+$1F000 + j×$10`, 8 KB total); `dev/cuda.c` (Cuda transport over the VIA); `dev/esp.c` (53C94 driver for this
    platform's aperture layout).
-10. Power Macintosh G3 (beige) ROM, Rev C (`$78F57389`), and Mac OS 9.2.1 — the MESH driver's REQ waits after the status
+9. Power Macintosh G3 (beige) ROM, Rev C (`$78F57389`), and Mac OS 9.2.1 — the MESH driver's REQ waits after the status
     byte (ROM `$FFECE4F0`) and after the message-in byte (`$FFECE574`), observed while booting and installing from a SCSI
     CD-ROM and disk.
-11. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and reports "Grand Central not found" unless the vendor field is Apple's `$106B`.
+10. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and reports "Grand Central not found" unless the vendor field is Apple's `$106B`.

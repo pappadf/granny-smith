@@ -92,14 +92,14 @@ one write-only 8-bit low-order latch [1] Figures 12, 13, 17.
 | 4 T1C-L | low-order latch (same as register 6) | low-order counter; clears IFR6 |
 | 5 T1C-H | high-order latch; both latches then copy into the counter, the count starts, and IFR6 clears | high-order counter |
 | 6 T1L-L | low-order latch | low-order latch; IFR6 unchanged |
-| 7 T1L-H | high-order latch; no latch-to-counter transfer | high-order latch |
+| 7 T1L-H | high-order latch; no latch-to-counter transfer; IFR6 clears | high-order latch |
 | 8 T2C-L | low-order latch | low-order counter; clears IFR5 |
 | 9 T2C-H | high-order counter; the low-order latch copies into the low-order counter, the count starts, and IFR5 clears | high-order counter |
 
 The processor never writes T1C-L directly: the low-order counter is loaded
 from the low-order latch when T1C-H is written [1] "Timer 1 Operation".
-In free-run mode a T1L-H write also clears IFR6 [1] "Timer 1 Free-Run
-Mode".
+A T1L-H write also clears IFR6; the data sheet states it in its free-run
+section [1] "Timer 1 Free-Run Mode".
 
 ### 2.4 Shift register (SR)
 
@@ -243,7 +243,8 @@ is needed before it can be set again [1] "Timer 2 Pulse Counting Mode".
 **When the flag sets.** The data sheet says T1 sets its flag "upon reaching
 zero" and T2 "when T2 counts down past zero" [1] "Timer 1 Operation",
 "Timer 2 Pulse Counting Mode". It does not give the clock-exact relation
-between the loaded value N and the flag; see §5.1 and §6, item 1.
+between the loaded value N and the flag; the timing diagrams of the CMOS
+second source do (§5.1).
 
 ### 3.5 Shift register modes
 
@@ -414,11 +415,15 @@ command protocol is in [keyboard.md](keyboard.md).
 
 ### 5.1 Time-out relative to the loaded count
 
-The data sheet's wording ("upon reaching zero", "counts down past zero")
-does not settle whether a timer loaded with N sets its flag N or N + 1
-clocks after the start (§3.4). The usual reading, that the flag sets on the
-clock after the counter shows zero (as it passes to $FFFF), gives N + 1.
-No primary source in the evidence set states it (§6, item 1).
+The R6522 data sheet's wording ("upon reaching zero", "counts down past
+zero") does not settle when a timer loaded with N sets its flag (§3.4). The
+timing diagrams of the W65C22, the CMOS second source, do [5] Figures 2-3,
+2-4: the counter loads half a cycle after the T1C-H/T2C-H write, reads
+N … 0, and sets the flag as it passes to $FFFF — N + 1.5 clocks after the
+write. A free-running T1 then reads $FFFF for one clock before the reloaded
+N, so every period after the first is N + 2 clocks. In T2's pulse-counting
+mode the flag sets on the (N + 1)th pulse on PB6. Whether the NMOS parts
+match the W65C22 diagrams is §6, item 1.
 
 ### 5.2 Port A reads pin levels
 
@@ -428,10 +433,10 @@ was written [1] "Port A and Port B Operation".
 
 ## 6. Open questions
 
-1. **N versus N + 1.** The exact number of Φ2 clocks from a T1C-H/T2C-H
-   write to the flag, including any delay between the write and the first
-   decrement, is not stated in the data sheet held. A timing diagram from a
-   6522 data sheet or a measurement on hardware would close it.
+1. **NMOS timer timing.** §5.1's N + 1.5 / N + 2 comes from the W65C22's
+   timing diagrams; the R6522 data sheet held has no such diagram. A
+   timing diagram from an NMOS 6522 data sheet or a measurement on
+   hardware would confirm that the Rockwell, Synertek and VTI parts match.
 2. **Variant differences.** Whether the Rockwell, Synertek and VTI parts
    (and the later 65C22) differ in shift-register or timer behaviour is not
    established from primary sources.
@@ -463,3 +468,6 @@ was written [1] "Port A and Port B Operation".
    VIA addresses, offsets and initial values pp. III-43 – III-44.
 4. Apple Computer, Inc., *Inside Macintosh*, Volume II, Addison-Wesley,
    1985. Device Manager, "Level-1 (VIA) Interrupts" and Figure 5, p. II-197.
+5. Western Design Center, *W65C22 Versatile Interface Adapter (VIA)* data
+   sheet. Figure 2-3 (timer 1 and 2 one-shot timing), Figure 2-4 (timer 1
+   free-run timing).

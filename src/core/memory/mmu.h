@@ -37,11 +37,17 @@ struct mmu040_state;
 #define DESC_DT_TABLE8  3 // valid 8-byte (long) table descriptor
 
 // === TT Register field extraction ===
-#define TT_ENABLE(tt)  (((tt) >> 15) & 1)
-#define TT_BASE(tt)    (((tt) >> 24) & 0xFF)
-#define TT_MASK(tt)    (((tt) >> 16) & 0xFF)
-#define TT_RW(tt)      (((tt) >> 9) & 1) // R/W: 0=writes transparent, 1=reads transparent
-#define TT_RWM(tt)     (((tt) >> 8) & 1) // RWM: 0=R/W field used, 1=R/W field ignored (both)
+#define TT_ENABLE(tt) (((tt) >> 15) & 1)
+#define TT_BASE(tt)   (((tt) >> 24) & 0xFF)
+#define TT_MASK(tt)   (((tt) >> 16) & 0xFF)
+// The R/W qualifier as the model has always read it (bits 13/12, which the
+// Mac ROMs leave zero, so every TT register matches both directions).  The
+// MC68030UM puts R/W at bit 9 and RWM at bit 8; read that way, the ROMs'
+// TT1 = $F00F8043 (RWM = 0, R/W = 0) is transparent for writes only, and the
+// emulated II-family boots then lose their NuBus card reads -- see the
+// review's CORE-003 notes before changing this.
+#define TT_RW(tt)      (((tt) >> 13) & 1)
+#define TT_RWM(tt)     (((tt) >> 12) & 1)
 #define TT_CI(tt)      (((tt) >> 10) & 1) // cache inhibit
 #define TT_FC_BASE(tt) (((tt) >> 4) & 7) // function code base
 #define TT_FC_MASK(tt) ((tt) & 7) // function code mask

@@ -69,7 +69,7 @@ is why 640 × 480 at 24-bit needs 2 MB rather than fitting into 1 MB:
 Read the table with that in mind: a "24-bit" cell is a statement about VRAM
 consumption as much as about colour.
 
-## What we actually implement
+## Appendix A. Granny Smith implementation notes
 
 These ceilings are the hardware's, and the emulator does not assert every row
 of them. The monitor-sense range is implemented, however — both the passive
@@ -85,15 +85,16 @@ So this file is best read alongside the hardware tables: the rows a guest
 configuration can actually reach are the ones the sense code and the VRAM
 sizing pick, and the tables above say what the ceiling of each combination is.
 
-## Sources
+## References
 
-- Macintosh Quadra 700 developer note —
-  <https://www.macdat.net/files/pdf/apple/developer_notes/macintosh_quadra_700.pdf>
-- Macintosh Quadra 950 developer note —
-  <https://www.macdat.net/files/pdf/apple/developer_notes/macintosh_quadra_950.pdf>
-- TIL 09091, "Macintosh Quadra: VRAM and Pixel Depth" —
-  <https://www.savagetaylor.com/TIL/TIL09091.pdf>
-- TIL 10211, "Macintosh Quadra 950: Video Support" —
-  <https://www.savagetaylor.com/TIL/TIL10211.pdf>
-- TIL 10992, "Macintosh Quadra 700, 900: Built-In Video (3/93)" —
-  <https://www.savagetaylor.com/TIL/TIL10992.pdf>
+1. Apple Computer, Inc., *Developer Note: Macintosh Quadra 700*, Developer Technical
+   Publications, 1991 — Table 1-1 p. 16 (video modes and pixel depths by VRAM banks; the
+   two-page row's 4/8/8 bpp is typeset one column to the right in the scan).
+2. Apple Computer, Inc., *Developer Note: Macintosh Quadra 950*, Developer Technical
+   Publications, 1992.
+3. Apple Computer, Inc., Technical Information Library article 09091, "Macintosh Quadra: VRAM
+   and Pixel Depth".
+4. Apple Computer, Inc., Technical Information Library article 10211, "Macintosh Quadra 950:
+   Video Support".
+5. Apple Computer, Inc., Technical Information Library article 10992, "Macintosh Quadra 700,
+   900: Built-In Video" (March 1993).

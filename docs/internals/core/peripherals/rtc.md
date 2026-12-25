@@ -94,8 +94,9 @@ on/off state in `$03` -- and the default startup device. A load replaces
 them; a reset or power cycle never sees them. The Open Firmware machines
 (TNT, the beige G3) are the exception: Mac OS keeps its PRAM in their 8 KB
 NVRAM, not in Cuda, so the same defaults are applied to the NVRAM's PRAM
-partition instead (`of_nvram.c`) and the RTC's own PRAM starts zero. `rtc_pram_reset` returns
-the store to exactly that state, ignoring write-protect, for a hardware
+partition instead (`of_nvram.c`) and the RTC's own PRAM starts zero. `rtc_pram_reset` clears
+the store and applies the family's defaults only (not the configuration
+seed), ignoring write-protect, for a hardware
 reset of the store: the Network Server's fail-safe red button
 (`machine.board.pci_bridge[0].gc.gbus.reset_button()` on the Network Server), which resets parameter RAM but not
 NVRAM.

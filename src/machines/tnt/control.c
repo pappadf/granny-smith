@@ -340,6 +340,7 @@ static void control_vbl_event(void *source, uint64_t data) {
     if (!(c->reg[CR_INTR_ENA] & CONTROL_INT_VBL))
         return; // disabled while the event was in flight: go quiet
     c->vbl_pending = 1;
+    c->vbl_origin = scheduler_cpu_cycles(c->fb.sched);
     control_vbl_sync(c);
     c->vbl_armed = 1;
     scheduler_new_cpu_event(c->fb.sched, c->ev_vbl, 0, 0, control_frame_ns(c));
@@ -349,6 +350,7 @@ static void control_vbl_arm(tnt_control_t *c) {
     if (c->vbl_armed || !(c->reg[CR_INTR_ENA] & CONTROL_INT_VBL))
         return;
     c->vbl_armed = 1;
+    c->vbl_origin = scheduler_cpu_cycles(c->fb.sched); // the coming VBL lands one frame on
     scheduler_new_cpu_event(c->fb.sched, c->ev_vbl, 0, 0, control_frame_ns(c));
 }
 
@@ -374,15 +376,16 @@ bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int le
 // The register block (BAR $14): 32 x 32-bit LE on $10 centres
 // ============================================================
 
-// Live vertical counter: the frame phase off the CPU clock against the
-// derived retrace period, scaled to the programmed vertical period.  Guests
-// poll it for vertical-blank waits; only monotonic-within-frame matters.
+// Live vertical counter: the time since the last vertical blank (the VBL
+// event's own stamp) against the derived retrace period, scaled to the
+// programmed vertical period, so it reads 0 as the VBL interrupt fires.
+// Guests poll it for vertical-blank waits.
 static uint32_t control_vcount(tnt_control_t *c) {
     uint32_t vtotal = c->reg[CR_VPERIOD] / 2u;
     if (vtotal == 0 || vtotal > 4096u)
         vtotal = 525u;
     uint32_t line;
-    return tnt_fb_scan_line(&c->fb, control_frame_ns(c), vtotal, &line) ? line : 0;
+    return tnt_fb_scan_line(&c->fb, control_frame_ns(c), vtotal, c->vbl_origin, &line) ? line : 0;
 }
 
 // Monitor sense readback: bits 5:3 tristate line A/B/C (1 = driver off),
@@ -827,10 +830,15 @@ void tnt_control_reset(tnt_control_t *c) {
     c->rad_ctrl = 0;
     c->rad_bank = 0;
     memset(c->rad_misc, 0, sizeof(c->rad_misc));
+    memset(c->rad_reg, 0, sizeof(c->rad_reg));
     memset(c->pal.clut, 0, sizeof(c->pal.clut));
     memset(c->pal.crsr, 0, sizeof(c->pal.crsr));
     memset(c->clk, 0, sizeof(c->clk)); // synthesiser unprogrammed: nominal retrace
-    tnt_gc_set_source(c->gc, TNT_INT_VBL, false);
+    // Only a seated Control drives the VBL source: the board's
+    // synthesiser-only instance has no raster, and on a Network Server
+    // source 26 is the second SCSI controller's.
+    if (c->dev)
+        tnt_gc_set_source(c->gc, TNT_INT_VBL, false);
     tnt_control_update(c);
 }
 

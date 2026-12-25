@@ -131,9 +131,9 @@ typedef struct dbdma_port {
 
 // === Lifecycle ==============================================================
 
-// Build an engine of `nchan` channels (1..DBDMA_MAX_CHANNELS) and, with
-// `cp`, restore its channel state.  The stream holds exactly `nchan`
-// channel records, so an 11-channel engine checkpoints as before.
+// Build an engine of `nchan` channels (1..DBDMA_MAX_CHANNELS).  Its
+// checkpoint (dbdma_checkpoint / dbdma_load) holds exactly `nchan` channel
+// records, so an 11-channel engine checkpoints as before.
 dbdma_t *dbdma_init(int nchan);
 // Load a saved engine over one as built (dbdma_checkpoint's block).
 void dbdma_load(dbdma_t *d, checkpoint_t *cp);

@@ -9,8 +9,6 @@
 #include "drive_catalog.h"
 #include "machine_config.h"
 
-#include "adb.h"
-#include "checkpoint.h"
 #include "cpu.h"
 #include "image.h"
 #include "image_class.h"
@@ -41,7 +39,6 @@ LOG_CLASS(machine);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 // The built-in machine profiles, each defined in its family's machine file
 // (compact/compact.c, glue/{se30,iicx,iix}.c (iix.c: the Macintosh IIs too), mdu/{iici,iisi}.c, oss/iifx.c,
@@ -186,16 +183,6 @@ int machine_floppy_count(const struct config *cfg) {
     return (int)desc_int(desc_root(cfg->desc), "floppies", 0);
 }
 
-// The unit of `bay` when it is a device of the bus at `bus_path`
-// ("<bus_path>.device[<unit>]"), else -1.
-static int bay_unit_on(const char *bay, const char *bus_path) {
-    size_t n = strlen(bus_path);
-    int unit = -1, len = 0;
-    if (strncmp(bay, bus_path, n) != 0 || sscanf(bay + n, ".device[%d]%n", &unit, &len) != 1 || bay[n + len])
-        return -1;
-    return unit;
-}
-
 struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node) {
     scsi_t *bus = own_node ? scsi_init_bus(cfg->scheduler) : scsi_init_named(cfg->scheduler, name);
     if (!bus || !scsi_bus_object(bus))
@@ -213,7 +200,7 @@ struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool ow
     int n = machine_desc_bays(cfg->desc, bays, MACHINE_STORAGE_MAX);
     for (int i = 0; i < n; i++) {
         const machine_storage_dev_t *d = &bays[i];
-        int unit = bay_unit_on(d->bay, path);
+        int unit = machine_bay_unit(d->bay, path);
         if (unit < 0)
             continue;
         const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
@@ -301,7 +288,6 @@ static DEF_GETTER(attr_catalog_models) {
     return val_list(items, n);
 }
 
-// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
 // `machine.config` -- the machine's description as it is now: every
 // object's construction parameters, nested as the objects are
 // (description.h).  It follows the machine: a run-time attach or eject is in
@@ -314,6 +300,7 @@ static DEF_GETTER(attr_machine_config) {
     return desc_value(cfg->desc);
 }
 
+// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
 static DEF_GETTER(attr_machine_ejected) {
     value_t err;
     config_t *cfg = active_cfg_or_error("ejected", &err);
@@ -362,9 +349,10 @@ static DEF_GETTER(attr_machine_ram) {
 // `machine.ipl` — the level the CPU is actually seeing.  The sources it is
 // resolved from are the interrupt router's `pending` (machine_checkpoint.c).
 static DEF_GETTER(attr_machine_ipl) {
-    config_t *cfg = system_config();
-    if (!cfg || !cfg->machine)
-        return val_err("machine.ipl: no machine");
+    value_t err;
+    config_t *cfg = active_cfg_or_error("ipl", &err);
+    if (!cfg)
+        return err;
     if (!cfg->cpu)
         return val_uint(1, 0); // a PowerPC machine has an external-interrupt pin, not an IPL
     return val_uint(1, cpu_get_ipl(cfg->cpu));
@@ -534,15 +522,11 @@ static value_t boot_read_config(boot_config_t *doc, value_t *out) {
     }
     static const char *const keys[] = {"model",   "rom",   "options",  "floppies", "storage",
                                        "startup", "cards", "displays", "nvram",    NULL};
-    for (size_t i = 0; i < v.map.len; i++) {
-        bool ok = false;
-        for (const char *const *k = keys; *k; k++)
-            ok |= strcmp(*k, v.map.entries[i].key) == 0;
-        if (!ok) {
-            value_t err = val_err("machine.boot: config: unknown member '%s'", v.map.entries[i].key);
-            value_free(&v);
-            return err;
-        }
+    const char *unknown = machine_unknown_key(&v, keys);
+    if (unknown) {
+        value_t err = val_err("machine.boot: config: unknown member '%s'", unknown);
+        value_free(&v);
+        return err;
     }
     // model and rom may come from either place, but must agree.
     static const char *const ids[] = {"model", "rom"};
@@ -680,7 +664,13 @@ static uint64_t boot_uint(const value_t *v, uint64_t unset) {
 // defaults.  An explicitly empty value is rejected by the named-argument
 // grammar.  Use machine.restart to power-cycle the running machine.
 static DEF_METHOD(machine_method_boot) {
-    uint64_t sense = boot_uint(&argv[5], 0xFF);
+    // video_sense= given or not, by its kind: no value is a sentinel, so 255
+    // and a value past 32 bits reach the range check below as themselves.
+    bool sense_given = argv[5].kind == VK_UINT;
+    uint64_t sense = boot_uint(&argv[5], 0);
+    if (sense_given && sense > 14)
+        return val_err("machine.boot: video_sense must be 0..14, or -1 for unset (got %llu)",
+                       (unsigned long long)sense);
     // ram= is a VK_UINT; a value past 32 bits would truncate to some other
     // size (2^32 + 4096 KB reading as 4 MB), so refuse it rather than cast.
     uint64_t ram_kb = boot_uint(&argv[1], 0);
@@ -692,7 +682,7 @@ static DEF_METHOD(machine_method_boot) {
         .rom = boot_str(&argv[2]),
         .vrom = boot_str(&argv[3]),
         .video_card = boot_str(&argv[4]),
-        .video_sense = (sense == 0xFF) ? -1 : (int)sense,
+        .video_sense = sense_given ? (int)sense : -1,
         .video_mode = boot_str(&argv[6]),
         .rom2 = boot_str(&argv[7]),
         .custom_mode = boot_str(&argv[8]),
@@ -715,8 +705,9 @@ static DEF_METHOD(machine_method_boot) {
 // down and nothing is rebuilt, so RAM, the PRAM/NVRAM, mounted media and the
 // object tree all survive; this is the reset button.
 static DEF_METHOD(machine_method_reset) {
-    if (!system_config())
-        return val_err("machine.reset: no machine is running; boot one first");
+    value_t err;
+    if (!active_cfg_or_error("reset", &err))
+        return err;
     system_machine_reset();
     return val_none();
 }
@@ -727,8 +718,9 @@ static DEF_METHOD(machine_method_reset) {
 // RTC (still ticking), mounted media, the Caps Lock latch and the LaserWriter
 // all survive because nothing destroyed them.
 static DEF_METHOD(machine_method_restart) {
-    if (!system_config())
-        return val_err("machine.restart: no machine is running; boot one first");
+    value_t err;
+    if (!active_cfg_or_error("restart", &err))
+        return err;
     system_machine_power_cycle();
     return val_none();
 }
@@ -744,8 +736,6 @@ static DEF_METHOD(machine_method_shutdown) {
     return val_bool(true);
 }
 
-// machine.register(id, created) — record the active machine identity for
-// checkpointing. Routes to the platform's system_register_machine.
 // export_ejected(source, dest, [codec]): write the newest ejected medium of
 // `source` as it was ejected, the way image.export writes an inserted one.
 static DEF_METHOD(machine_method_export_ejected) {
@@ -773,6 +763,8 @@ static DEF_METHOD(machine_method_export_ejected) {
     return val_err("machine.export_ejected: no ejected medium '%s' (machine.ejected lists them)", argv[0].s);
 }
 
+// machine.register(id, created) — record the active machine identity for
+// checkpointing. Routes to the platform's system_register_machine.
 static DEF_METHOD(machine_method_register) {
     return val_bool(system_register_machine(argv[0].s, argv[1].s) == 0);
 }
@@ -895,9 +887,10 @@ static const arg_decl_t catalog_profile_args[] = {
 // insert and eject.
 
 static DEF_METHOD(machine_method_attach_hd) {
-    config_t *cfg = system_config();
-    if (!cfg || !cfg->machine)
-        return val_err("machine.attach_hd: no machine is running");
+    value_t no;
+    config_t *cfg = active_cfg_or_error("attach_hd", &no);
+    if (!cfg)
+        return no;
     media_bay_t bays[MEDIA_HD_BAYS_MAX];
     int n = profile_hd_bays(cfg->machine, bays, MEDIA_HD_BAYS_MAX);
     int64_t which = (argc >= 2 && argv[1].kind == VK_INT) ? argv[1].i : 0;
@@ -913,9 +906,10 @@ static DEF_METHOD(machine_method_attach_hd) {
 }
 
 static DEF_METHOD(machine_method_attach_cdrom) {
-    config_t *cfg = system_config();
-    if (!cfg || !cfg->machine)
-        return val_err("machine.attach_cdrom: no machine is running");
+    value_t no;
+    config_t *cfg = active_cfg_or_error("attach_cdrom", &no);
+    if (!cfg)
+        return no;
     media_bay_t bay;
     if (!profile_cdrom_bay(cfg->machine, &bay))
         return val_err("machine.attach_cdrom: %s has no CD-ROM drive in its default configuration", cfg->machine->name);

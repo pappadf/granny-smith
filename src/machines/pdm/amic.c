@@ -19,6 +19,7 @@
 #include "regfile.h"
 
 #include "consistency.h"
+#include "display_timing.h"
 #include "floppy.h"
 #include "irq_controller.h"
 #include "log.h"
@@ -59,9 +60,11 @@ LOG_CLASS(amic, .role = "interrupt_router");
 // DMA channel control bits (common vocabulary)
 #define DMA_RST    0x01u
 #define DMA_RUN    0x02u
+#define DMA_CONT   0x04u // keep moving while IF is set (SCC receive)
 #define DMA_IE     0x08u
 #define DMA_PAUSE  0x10u
 #define DMA_FROZEN 0x20u
+#define DMA_RELOAD 0x40u // reload the count at terminal count (SCC receive)
 #define DMA_IF     0x80u
 
 static void pdm_scsi_pump_arm(pdm_amic_t *a); // SCSI DMA service loop (below)
@@ -84,7 +87,7 @@ static uint8_t via2_dev_ifr(pdm_amic_t *a, bool peek) {
     // Slot flags: register reads active-low; internal any-slot aggregate
     // works on the asserted (low) bits -- the board's slot lines (the 9150's
     // FAT AMIC adds slot $A's at bit 1, "SLT4") and the bit-6 VBL -- gated
-    // by the slot IER, whose writable mask ($78) is the only enable.
+    // by the slot IER, which has an enable for each of those bits.
     uint8_t slot_asserted = (uint8_t)(~v2->slot_ifr & (a->slot_irq_bits | 0x40u));
     uint8_t levels = v2->dev_levels;
     if (slot_asserted & v2->slot_ier)
@@ -197,6 +200,12 @@ static uint8_t dma_irq_summary(pdm_amic_t *a) {
 //     redelivers the stale level forever (the 68k dispatcher's "no
 //     source" jump-table entry exists precisely for these change
 //     interrupts).
+// The CPU external-interrupt line the AMIC drives: in INTMODE 1 the change
+// latch (which a deassertion sets too), in INTMODE 0 any ICR source.
+static bool amic_line(const pdm_amic_t *a) {
+    return a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0;
+}
+
 void pdm_amic_recompute(pdm_amic_t *a) {
     // Fold the pseudo-VIA2 aggregate into the source picture first
     uint8_t dev = via2_dev_ifr(a, false);
@@ -218,14 +227,14 @@ void pdm_amic_recompute(pdm_amic_t *a) {
     a->icr_seen = a->icr_sources;
     if (changed)
         a->icr_latch = 1;
-    ppc_set_ext_irq(a->cpu, a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0);
+    ppc_set_ext_irq(a->cpu, amic_line(a));
 }
 
 // The consistency pass's invariant: the CPU's latched external-interrupt
 // level is the one the AMIC's saved sources and latch drive.
 static bool pdm_amic_irq_consistent(void *ctx, char *why, size_t n) {
     const pdm_amic_t *a = ctx;
-    bool want = a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0;
+    bool want = amic_line(a);
     if (ppc_ext_irq(a->cpu) == want)
         return true;
     snprintf(why, n, "the AMIC drives %d, the CPU's input is %d", want, !want);
@@ -278,8 +287,9 @@ static void via2_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         // are levels, so writes are no-ops for them (the HAL's $88/$82
         // clears are satisfied by the level model).
         break;
-    case 0x12: // set/clear convention, writable mask $78
-        v2->slot_ier = via_setclr(v2->slot_ier, value, 0x78u);
+    case 0x12: // set/clear convention; one enable per slot line plus VBL
+        // ($7C on the 6100/7100/8100, $7E with the 9150's slot-$A bit)
+        v2->slot_ier = via_setclr(v2->slot_ier, value, (uint8_t)(a->slot_irq_bits | 0x40u));
         break;
     case 0x13: // writable mask $7B (bit 6 = SCSI-B enable, the HAL's $C8)
         v2->dev_ier = via_setclr(v2->dev_ier, value, 0x7Bu);
@@ -310,11 +320,27 @@ static void dma_ctrl_write(pdm_amic_t *a, pdm_dma_ch_t *ch, uint8_t value, uint8
     pdm_amic_recompute(a);
 }
 
-// The DMA window's physical base ($50F31000-01; the low two bytes are
-// ignored — the window is 256 KB aligned, so they are always zero).  Every
-// channel's buffer lives inside this one contiguous window.
-static uint32_t dma_window_base(pdm_amic_t *a) {
-    return ((uint32_t)a->dma_base[0] << 24) | ((uint32_t)a->dma_base[1] << 16);
+// A SCSI DMA channel's control byte ($1008 chip 0, $1009 chip 1).  The bus
+// speed bits 3:2 share the register and must stick (the ROM's AMIC-2
+// probe); DIR survives RST; FLUSH self-clears.  Only chip 0 has a bus, so
+// only its RUN arms the pump.
+static void scsi_ctrl_write(pdm_amic_t *a, int chip, uint8_t value) {
+    pdm_dma_ch_t *ch = &a->scsi[chip];
+    if (value & DMA_RST) {
+        ch->ctrl &= 0x4Cu; // keep DIR + speed bits
+        return;
+    }
+    LOG(4, "scsi dma %c ctrl=$%02X addr=$%08X", chip ? 'B' : 'A', value, ch->addr);
+    ch->ctrl = value & (uint8_t) ~(DMA_RST | 0x10u);
+    if (chip == 0 && (value & DMA_RUN))
+        pdm_scsi_pump_arm(a);
+}
+
+// The DMA window's physical base: bytes [31:24]/[23:16] at $50F31000/1,
+// the low 18 bits ignored (the window is 256 KB aligned).  Every channel's
+// buffer -- sound's included (awacs.c) -- lives inside this one window.
+uint32_t pdm_dma_window_base(const pdm_amic_t *a) {
+    return (((uint32_t)a->dma_base[0] << 24) | ((uint32_t)a->dma_base[1] << 16)) & 0xFFFC0000u;
 }
 
 // Byte lane helpers for the 32-bit address registers (MSB at +0)
@@ -347,7 +373,7 @@ static uint8_t dma_read(pdm_amic_t *a, uint32_t off) {
     case 0x1011:
     case 0x1012:
     case 0x1013:
-        return be_lane8(a->scsi[0].addr, off & 3); // current = base (no engine yet)
+        return be_lane8(a->scsi[0].addr, off & 3); // the live address: the pump advances it
     case 0x1014:
     case 0x1015:
     case 0x1016:
@@ -431,25 +457,8 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         be_lane8_set(&a->scsi[1].addr, off & 3, value);
         return;
     case 0x1008:
-        // Bus-speed bits 3:2 share the register and must stick (the ROM's
-        // AMIC-2 probe); DIR survives RST.
-        if (value & DMA_RST) {
-            a->scsi[0].ctrl &= 0x4Cu; // keep DIR + speed bits
-        } else {
-            LOG(4, "scsi dma A ctrl=$%02X addr=$%08X", value, a->scsi[0].addr);
-            a->scsi[0].ctrl = value & (uint8_t) ~(DMA_RST | 0x10u); // FLUSH self-clears
-            if (value & DMA_RUN)
-                pdm_scsi_pump_arm(a);
-        }
-        return;
     case 0x1009:
-        if (value & DMA_RST) {
-            a->scsi[1].ctrl &= 0x4Cu;
-        } else {
-            a->scsi[1].ctrl = value & (uint8_t) ~(DMA_RST | 0x10u);
-            if (value & DMA_RUN)
-                pdm_scsi_pump_arm(a);
-        }
+        scsi_ctrl_write(a, (int)(off - 0x1008u), value);
         return;
     case 0x1028:
         dma_ctrl_write(a, &a->enet_rx, value, 0);
@@ -492,7 +501,7 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         // register must hold the full PHYSICAL address, not the offset —
         // the ROM programs a non-zero window base ($05780000 at HWInit).
         if (value & DMA_RST)
-            a->floppy.addr = dma_window_base(a) + 0x15000u;
+            a->floppy.addr = pdm_dma_window_base(a) + 0x15000u;
         dma_ctrl_write(a, &a->floppy, value, 0);
         LOG(4, "floppy dma ctrl=$%02X addr=$%08X count=%u", a->floppy.ctrl, a->floppy.addr, a->floppy.count);
         return;
@@ -514,11 +523,13 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
             if (r < 4) {
                 be_lane8_set(&ch->addr, r, value);
                 ch->xfer_off = 0; // an address write clears the internal offset
-            } else if (r == 4)
+            } else if (r == 4) {
                 ch->count = (uint16_t)((ch->count & 0x00FFu) | ((value & 0x1Fu) << 8));
-            else if (r == 5)
+                ch->count_reload = ch->count;
+            } else if (r == 5) {
                 ch->count = (uint16_t)((ch->count & 0xFF00u) | value);
-            else if (r == 8) {
+                ch->count_reload = ch->count;
+            } else if (r == 8) {
                 if (value & DMA_RST)
                     ch->xfer_off = 0; // RST rewinds the channel to its ring start
                 dma_ctrl_write(a, ch, value, 0x70u); // keep RELOAD/FROZEN/PAUSE
@@ -560,7 +571,7 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
 // not host-identity).  Shared by the SCSI pump and the floppy movers.
 // `write`: the side the transfer takes -- NULL for a page that cannot be
 // written (ROM), which the DMA then drops.
-static uint8_t *dma_host_ptr(uint32_t phys, bool write) {
+uint8_t *pdm_dma_host_ptr(uint32_t phys, bool write) {
     const page_entry_t *pe = memory_phys_page(phys >> MEM_PAGE_SHIFT);
     uint8_t *host = pe ? (write ? pe->host_wr : pe->host_rd) : NULL;
     return host ? host + (phys & ((1u << MEM_PAGE_SHIFT) - 1u)) : NULL;
@@ -612,15 +623,16 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
     for (int chip = 0; chip < 2; chip++) {
         pdm_dma_ch_t *ch = &a->scsi[chip];
         scsi_53c96_t *c96 = a->scsi96[chip];
-        if (!c96 || !(ch->ctrl & DMA_RUN))
+        // Chip 1 (the 8100/9150 fast 53CF96) has no bus behind it, so its
+        // DREQ never asserts: a RUN on it is never work, and must not keep
+        // the event alive (sprint length is capped by the next event).
+        if (chip == 1 || !c96 || !(ch->ctrl & DMA_RUN))
             continue;
         any_running = true;
-        if (chip == 1)
-            continue; // no bus behind the 8100 fast chip: DREQ never asserts
         bool mem_to_scsi = (ch->ctrl & 0x40u) != 0; // DIR
         int moved = 0;
         while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(a) && scsi_53c96_dreq(c96)) {
-            uint8_t *host = dma_host_ptr(ch->addr, !mem_to_scsi);
+            uint8_t *host = pdm_dma_host_ptr(ch->addr, !mem_to_scsi);
             if (!host)
                 break; // window points outside RAM (or at ROM): drop the request
             if (mem_to_scsi) {
@@ -649,9 +661,12 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
 }
 
 // Arm the pump when a SCSI channel starts running (ctrl-write hook; the
-// event keeps itself alive while any channel has RUN set).
+// event keeps itself alive while channel 0 has RUN set).  Idempotent: an
+// already-scheduled pump keeps its cadence, as on the AV board (av.c) --
+// re-adding it would restart its phase on every RUN write.
 static void pdm_scsi_pump_arm(pdm_amic_t *a) {
-    remove_event(a->sched, a->ev_scsi_pump);
+    if (has_event(a->sched, a->ev_scsi_pump))
+        return;
     scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
 }
 
@@ -669,9 +684,8 @@ static void pdm_scsi_pump_arm(pdm_amic_t *a) {
 // service and desynchronizing the Cuda/ADB byte stream.
 //
 // The whole frame is delivered in one slot after the wire time of `count`
-// SDLC bytes at LocalTalk's 230.4 kbps.  The Rx channels stay unmodeled:
-// inbound frames still arrive only through the chip's Rx register path,
-// so an Rx DMA model is needed before a DMA-era guest can hear replies.
+// SDLC bytes at LocalTalk's 230.4 kbps.  The receive channels are the
+// engine below (pdm_scc_rx_complete).
 #define PDM_SCC_TX_BYTE_NS 35000.0 // one SDLC byte at 230.4 kbps
 
 // Fixed 8 KB ring bases inside the DMA window, per register block
@@ -687,10 +701,10 @@ static void pdm_scc_tx_complete(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
         return; // stopped (or already complete) since the event was armed
-    uint32_t ring = dma_window_base(a) + pdm_scc_ring[idx];
+    uint32_t ring = pdm_dma_window_base(a) + pdm_scc_ring[idx];
     uint16_t n = ch->count;
     for (uint16_t i = 0; i < n; i++) {
-        uint8_t *host = dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu), false);
+        uint8_t *host = pdm_dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu), false);
         scc_reg_write(a->core.scc, idx == 0 ? 0u : 1u, true, host ? *host : 0xFFu); // aData / bData
     }
     scc_dma_tx_complete(a->core.scc, idx == 0 ? 0u : 1u);
@@ -736,11 +750,17 @@ static void pdm_scc_tx_arm(pdm_amic_t *a, int idx) {
 // wire time.
 #define PDM_SCC_RX_READY_NS 10000.0
 
+// Mac OS's serial driver arms receive with count $400 and RELOAD | CONT |
+// RUN and never rewrites the count: at each terminal count the engine sets
+// IF, reloads the count and keeps filling the ring (CONT: moving on while
+// IF is set).  Without RELOAD a channel is one-shot (the LocalTalk
+// "ReadRest" above, MkLinux).
 static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
-    if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
+    if (!(ch->ctrl & DMA_RUN) || ((ch->ctrl & DMA_IF) && !(ch->ctrl & DMA_CONT)))
         return; // stopped (or already complete) since the event was armed
-    uint32_t ring = dma_window_base(a) + pdm_scc_ring[idx];
+    bool reloaded = false;
+    uint32_t ring = pdm_dma_window_base(a) + pdm_scc_ring[idx];
     unsigned scc_ch = (idx == 1) ? 0u : 1u; // ESCC A / B
     unsigned moved = 0;
     while (ch->count) {
@@ -748,7 +768,7 @@ static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
         if (scc_dma_rx(a->core.scc, scc_ch, &byte, 1) == 0)
             break; // FIFO empty: the rest has not arrived yet
         uint32_t phys = ring + ((ch->addr + ch->xfer_off) & 0x1FFFu);
-        uint8_t *host = dma_host_ptr(phys, true);
+        uint8_t *host = pdm_dma_host_ptr(phys, true);
         if (host) {
             memory_host_written(host, 1); // DMA byte over cached code
             *host = byte;
@@ -756,12 +776,23 @@ static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
         ch->xfer_off = (uint16_t)((ch->xfer_off + 1) & 0x1FFFu);
         ch->count--;
         moved++;
+        if (ch->count == 0 && (ch->ctrl & DMA_RELOAD) && ch->count_reload) {
+            ch->ctrl |= DMA_IF; // terminal count
+            ch->count = ch->count_reload;
+            reloaded = true;
+            if (!(ch->ctrl & DMA_CONT))
+                break;
+        }
+    }
+    if (reloaded) {
+        LOG(3, "scc rx dma ch%d reloaded after %u bytes", idx, moved);
+        pdm_amic_recompute(a);
     }
     if (ch->count == 0) {
         ch->ctrl |= DMA_IF; // terminal count
         LOG(3, "scc rx dma ch%d delivered %u bytes", idx, moved);
         pdm_amic_recompute(a);
-    } else {
+    } else if (!(ch->ctrl & DMA_IF) || (ch->ctrl & DMA_CONT)) {
         // Short of the count: look again once more bytes can have arrived.
         sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
         scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)PDM_SCC_RX_POLL_NS);
@@ -793,7 +824,8 @@ static void pdm_scc_rx_arm(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
     remove_event(a->sched, ev);
-    if ((ch->ctrl & DMA_RUN) && !(ch->ctrl & (DMA_IF | DMA_PAUSE)) && ch->count > 0) {
+    bool if_blocks = (ch->ctrl & DMA_IF) && !(ch->ctrl & DMA_CONT);
+    if ((ch->ctrl & DMA_RUN) && !if_blocks && !(ch->ctrl & DMA_PAUSE) && ch->count > 0) {
         unsigned have = scc_channel_rx_pending(a->core.scc, (idx == 1) ? 0u : 1u);
         uint32_t missing = (ch->count > have) ? (uint32_t)(ch->count - have) : 0u;
         double ns = missing ? missing * PDM_SCC_TX_BYTE_NS : PDM_SCC_RX_READY_NS;
@@ -839,7 +871,7 @@ bool pdm_amic_fd_dma_get(pdm_amic_t *a, uint8_t *out) {
     pdm_dma_ch_t *ch = &a->floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
-    uint8_t *host = dma_host_ptr(ch->addr, false);
+    uint8_t *host = pdm_dma_host_ptr(ch->addr, false);
     if (!host)
         return false;
     *out = *host;
@@ -852,7 +884,7 @@ bool pdm_amic_fd_dma_put(pdm_amic_t *a, uint8_t value) {
     pdm_dma_ch_t *ch = &a->floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
-    uint8_t *host = dma_host_ptr(ch->addr, true);
+    uint8_t *host = pdm_dma_host_ptr(ch->addr, true);
     if (!host)
         return false;
     memory_host_written(host, 1); // DMA byte over cached code
@@ -865,11 +897,15 @@ bool pdm_amic_fd_dma_put(pdm_amic_t *a, uint8_t value) {
 // VBL — AMIC's video timing core
 // ============================================================
 
-// The emulated monitor is the Hi-Res 640×480 at 66⅔ Hz (sense code 6, the
-// mode the ROM selects for PDM_MONITOR_SENSE).  The frame period 3/200 s
-// is an exact cycle count on every PDM clock (60/66/80 MHz).
+// The frame period of the monitor strapped to the built-in port, from the
+// shared sense-code table: 66⅔ Hz for the Hi-Res (the default; 3/200 s is an
+// exact cycle count on every PDM clock), 75 Hz for the 15" Portrait, 60.15 Hz
+// for the 12" RGB.  With nothing connected the raster keeps the Hi-Res rate.
 static uint64_t vbl_period_cycles(const pdm_amic_t *a) {
-    return (uint64_t)a->cpu_hz * 3u / 200u;
+    const display_timing_t *t = display_timing_for_sense(a->video ? a->video->sense : 0x6u);
+    if (!t || t->refresh_mhz == 66670u)
+        return (uint64_t)a->cpu_hz * 3u / 200u;
+    return ((uint64_t)a->cpu_hz * 1000u + t->refresh_mhz / 2u) / t->refresh_mhz;
 }
 
 // Start of vertical blanking: assert the slot IFR VBL flag (bit 6,
@@ -959,7 +995,7 @@ static uint32_t amic_obj_active(void *ctx) {
     return a->icr_sources & 0x3Fu;
 }
 static int amic_obj_ipl(void *ctx) {
-    return amic_obj_active(ctx) ? 1 : 0; // one PowerPC external-interrupt pin
+    return amic_line(ctx) ? 1 : 0; // one PowerPC external-interrupt pin, as driven
 }
 
 static const irq_controller_ops_t amic_irq_ops = {
@@ -1004,7 +1040,7 @@ static const member_t amic_members[] = {
          {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = amic_attr_slot_ifr, .set = NULL}                          },
     {.kind = MK_ATTR,
                                           .name = "slot_ier",
-                                          .doc = "Pseudo-VIA2 slot enables (mask $78)",
+                                          .doc = "Pseudo-VIA2 slot enables (one per slot line, plus VBL)",
                                           .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_slot_ier, .set = NULL}  },
     {.kind = MK_ATTR,
                                           .name = "dev_levels",
@@ -1291,6 +1327,14 @@ void pdm_amic_take_core(pdm_amic_t *a, const ppc_core_t *core, const char *model
 }
 
 void pdm_amic_reset(pdm_amic_t *a) {
+    // The register file goes back to power-on, so no DMA engine is running:
+    // drop their pending events (the VBL raster keeps its cadence).
+    remove_event(a->sched, a->ev_scsi_pump);
+    remove_event(a->sched, a->ev_scc_tx_a);
+    remove_event(a->sched, a->ev_scc_tx_b);
+    remove_event(a->sched, a->ev_scc_rx_a);
+    remove_event(a->sched, a->ev_scc_rx_b);
+    remove_event(a->sched, a->ev_sndout);
     memset(a, 0, PDM_AMIC_SAVED);
     a->via2.slot_ifr = 0x7Fu; // active-low: nothing asserted, unused bits high
     a->vid_mode = 0x9Fu; // blanked + invalid mode code

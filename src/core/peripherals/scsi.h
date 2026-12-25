@@ -22,10 +22,8 @@ typedef struct scsi scsi_t;
 // SCSI bus phase — observable state of the chip's bus phase logic.
 // External bus masters (e.g. the IIfx SCSI DMA wrapper) inspect this
 // to decide whether to transfer bytes into or out of the chip's data
-// register.  Values match the SCSI-1 wire encoding for the data-phase
-// transitions (data_out=0..status=3 use the chip's IO/CD/MSG bits
-// directly); the remaining values are emulator-internal sequencing
-// states.
+// register.  The values are the model's own numbering, not the wire's:
+// scsi_phase_wire_bits() gives a phase's MSG/C-D/I-O encoding.
 typedef enum scsi_phase {
     scsi_bus_free = 0,
     scsi_arbitration,
@@ -39,7 +37,7 @@ typedef enum scsi_phase {
     scsi_message_out
 } scsi_phase_t;
 
-// === Lifecycle (Constructor / Destructor / Checkpoint) ===
+// === CD-ROM drive models ===
 
 // What one firmware lineage of CD-ROM drive answers where drives differ.
 //
@@ -134,15 +132,12 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint);
 
 void scsi_delete(scsi_t *scsi);
 
-// Chip /RESET (68k RESET instruction → bus /RESET line): reset the controller
-// to its power-on state, IRQ latch cleared.  See system_reset_devices.
 // Attach an NCR 5380 to this bus.  Only the machines that have one call this:
 // the Plus, the 68030 glue machines (SE/30, IIcx, IIx), the MDU machines (IIci,
 // IIsi) and the IIfx.  Everything else -- Quadras, AVs, PowerMacs, Network
 // Servers -- drives the bus with a 53C96, a 53C825 or MESH and needs no 5380.
 typedef struct scsi_5380 scsi_5380_t;
 scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scsi_load)
-// The bus's own node, <controller>.bus.
 // The chip that drives the bus when it is not the 5380 (a 53C96, MESH): the
 // bus's parent, which the bus calls through its class operations (`ops`,
 // static wiring set when the two are built together; NULL for a chip whose
@@ -155,10 +150,13 @@ typedef struct scsi_controller_ops {
 void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops);
 void *scsi_controller(const scsi_t *bus);
 
+// The bus's own node, <controller>.bus.
 struct object *scsi_bus_object(scsi_t *bus);
 // Device `unit`'s node (a bay: <bus>.device[unit]), or NULL.
 struct object *scsi_device_object(scsi_t *bus, unsigned unit);
 
+// Chip /RESET (68k RESET instruction → bus /RESET line): reset the controller
+// to its power-on state, IRQ latch cleared.  See system_reset_devices.
 void scsi_reset_pin(scsi_t *scsi);
 
 // The device side of a SCSI bus reset: what every target on the wire sees when
@@ -185,7 +183,7 @@ void scsi_bus_device_reset(scsi_t *bus, int target);
 // The controller driving `bus` (the bus node's parent), the source of its log records
 struct object *scsi_bus_controller_object(scsi_t *bus);
 // The controller operation running on `bus`, the parent span of the commands it starts (0: none)
-void scsi_bus_set_op_span(scsi_t *bus, uint32_t span); // cause: who asserted RST, for the log
+void scsi_bus_set_op_span(scsi_t *bus, uint32_t span);
 
 // Arm a selection time-out: nobody answered, so tell me again in `ns`.
 //
@@ -215,7 +213,13 @@ void scsi_bus_cancel_select_timeout(scsi_t *bus);
 void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint);
 
 // === Device Types ===
-enum scsi_device_type;
+// SCSI device type (HD vs CD-ROM); complete here, since scsi_add_device takes
+// one by value
+enum scsi_device_type {
+    scsi_dev_none = 0,
+    scsi_dev_hd,
+    scsi_dev_cdrom,
+};
 
 // === Operations ===
 
@@ -284,8 +288,8 @@ bool scsi_peek_data_in_byte(const scsi_t *scsi, size_t index, uint8_t *out);
 // Push one byte into the chip's data-out / command buffer.  Mirrors the chip's
 // auto-handshake ODR alias semantics: the byte is taken only if the target is
 // asking for one, so a byte offered before the target has entered DATA OUT
-// goes nowhere.  When the buffer fills, the chip dispatches: run_cmd() if
-// currently in COMMAND phase, command_complete() if currently in DATA_OUT.
+// goes nowhere.  When the buffer fills, the chip dispatches: scsi_run_cmd() if
+// currently in COMMAND phase, scsi_command_complete() if currently in DATA_OUT.
 void scsi_push_data_out_byte(scsi_t *scsi, uint8_t byte);
 
 // Signal "end of DMA" from an external bus master.  Equivalent to the
@@ -302,7 +306,7 @@ void scsi_signal_eop(scsi_t *scsi);
 // front of the same bus/target/CD-ROM model.  It drives the bus through
 // these calls instead of the 5380 register file: select puts the bus in
 // COMMAND phase (CDB bytes then arrive via scsi_push_data_out_byte, and
-// run_cmd dispatches on the full CDB exactly as for the 5380 paths); data
+// scsi_run_cmd dispatches on the full CDB exactly as for the 5380 paths); data
 // phases use the pop/push helpers above; the status/message tail is
 // stepped explicitly.
 
@@ -455,8 +459,6 @@ int scsi_get_bus_initiator(const scsi_t *scsi);
 //   vendor/product: NULL when slot is empty
 int scsi_device_type(const scsi_t *scsi, unsigned which);
 
-// The id of the bus's CD bay -- the machine's built-in CD-ROM drive -- or -1
-// when it has none.  Only a CD-ROM attaches there.
 // True when target `which` is a CD-ROM drive (with or without a disc).
 bool scsi_device_is_cd_drive(const scsi_t *scsi, unsigned which);
 bool scsi_device_present(const scsi_t *scsi, unsigned which);

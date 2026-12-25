@@ -68,28 +68,18 @@ static inline void uint128_sub(uint64_t *hi, uint64_t *lo, uint64_t a_hi, uint64
     *hi = a_hi - b_hi - borrow;
 }
 
+// The multiply, the divide and fpu_op_sqrt use native `__uint128_t`, which
+// gcc, clang and emcc all provide; there is no portable fallback, so pin the
+// assumption at compile time.
+#ifndef __SIZEOF_INT128__
+#error "fpu.c requires a compiler with __uint128_t (gcc/clang/emcc)"
+#endif
+
 // 64x64 -> 128 unsigned multiply
 static inline void uint64_mul128(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo) {
-#ifdef __SIZEOF_INT128__
-    // Native 128-bit support (GCC/Clang on 64-bit hosts)
     __uint128_t r = (__uint128_t)a * b;
     *hi = (uint64_t)(r >> 64);
     *lo = (uint64_t)r;
-#else
-    // Portable four-32x32 fallback for Emscripten/WASM
-    uint64_t a_hi32 = a >> 32, a_lo32 = a & 0xFFFFFFFF;
-    uint64_t b_hi32 = b >> 32, b_lo32 = b & 0xFFFFFFFF;
-
-    uint64_t p0 = a_lo32 * b_lo32;
-    uint64_t p1 = a_lo32 * b_hi32;
-    uint64_t p2 = a_hi32 * b_lo32;
-    uint64_t p3 = a_hi32 * b_hi32;
-
-    // Combine partial products
-    uint64_t mid = (p0 >> 32) + (p1 & 0xFFFFFFFF) + (p2 & 0xFFFFFFFF);
-    *lo = (p0 & 0xFFFFFFFF) | (mid << 32);
-    *hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
-#endif
 }
 
 // 128-bit right shift with sticky bit: shifted-out nonzero bits OR into lsb
@@ -520,7 +510,6 @@ bool fpu_test_condition(fpu_state_t *fpu, unsigned predicate) {
 #define FSAVE_VERSION     0x1F
 #define FSAVE_VERSION_ALT 0x20
 // FSAVE_IDLE_SIZE defined in fpu.h ($38 = 56 bytes)
-#define FSAVE_BUSY_SIZE 0xD4 // MC68882 busy frame: 212 bytes payload (not generated)
 
 // BIU flags bit definitions
 #define BIU_EXC_PEND (1u << 0) // exception pending
@@ -1286,11 +1275,16 @@ fpu_unpacked_t fpu_op_mul(fpu_state_t *fpu, fpu_unpacked_t a, fpu_unpacked_t b) 
     // limbs w3:w2:w1:w0 (w3 most significant):
     //   HH*2^128 + (HL + LH)*2^64 + LL
     // The top 128 bits become the result; the bottom 128 fold into sticky.
-    uint64_t hh_hi, hh_lo, hl_hi, hl_lo, lh_hi, lh_lo, ll_hi, ll_lo;
+    // A partial product with a zero low half is zero: skip it (every operand
+    // unpacked from a register has mantissa_lo == 0).
+    uint64_t hh_hi, hh_lo, hl_hi = 0, hl_lo = 0, lh_hi = 0, lh_lo = 0, ll_hi = 0, ll_lo = 0;
     uint64_mul128(a.mantissa_hi, b.mantissa_hi, &hh_hi, &hh_lo);
-    uint64_mul128(a.mantissa_hi, b.mantissa_lo, &hl_hi, &hl_lo);
-    uint64_mul128(a.mantissa_lo, b.mantissa_hi, &lh_hi, &lh_lo);
-    uint64_mul128(a.mantissa_lo, b.mantissa_lo, &ll_hi, &ll_lo);
+    if (b.mantissa_lo)
+        uint64_mul128(a.mantissa_hi, b.mantissa_lo, &hl_hi, &hl_lo);
+    if (a.mantissa_lo)
+        uint64_mul128(a.mantissa_lo, b.mantissa_hi, &lh_hi, &lh_lo);
+    if (a.mantissa_lo && b.mantissa_lo)
+        uint64_mul128(a.mantissa_lo, b.mantissa_lo, &ll_hi, &ll_lo);
 
     uint64_t w0 = ll_lo;
     uint64_t w1 = ll_hi;
@@ -1321,14 +1315,8 @@ fpu_unpacked_t fpu_op_mul(fpu_state_t *fpu, fpu_unpacked_t a, fpu_unpacked_t b) 
     return r;
 }
 
-// Divide: a / b, correctly rounded from the full 128-bit mantissas.
-//
-// The wide-divisor path and fpu_op_sqrt use native `__uint128_t`; the
-// 128-bit divide is the load-bearing step we have no portable fallback for,
-// so pin the assumption at compile time.
-#ifndef __SIZEOF_INT128__
-#error "fpu_op_div and fpu_op_sqrt require a compiler with __uint128_t (gcc/clang/emcc)"
-#endif
+// Divide: a / b, correctly rounded from the full 128-bit mantissas, with
+// native `__uint128_t` divisions (see the guard at uint64_mul128).
 fpu_unpacked_t fpu_op_div(fpu_state_t *fpu, fpu_unpacked_t a, fpu_unpacked_t b) {
     bool a_nan = (a.exponent == FPU_EXP_INF && a.mantissa_hi != 0);
     bool b_nan = (b.exponent == FPU_EXP_INF && b.mantissa_hi != 0);
@@ -1374,7 +1362,7 @@ fpu_unpacked_t fpu_op_div(fpu_state_t *fpu, fpu_unpacked_t a, fpu_unpacked_t b) 
         return r;
     }
 
-    // Shift-and-subtract division for 64+64 quotient bits
+    // Long division for 64+64 quotient bits
     fpu_unpacked_t r;
     r.sign = result_sign;
     r.exponent = a.exponent - b.exponent;
@@ -1382,38 +1370,22 @@ fpu_unpacked_t fpu_op_div(fpu_state_t *fpu, fpu_unpacked_t a, fpu_unpacked_t b) 
     uint64_t q_hi = 0;
     uint64_t q_lo = 0;
     if (b.mantissa_lo == 0) {
-        // 64-bit divisor (every register operand): the partial remainder
-        // fits 64 bits plus a carry, with the dividend's low half shifted in
-        uint64_t dividend_hi = a.mantissa_hi;
-        uint64_t dividend_lo = a.mantissa_lo;
-        uint64_t divisor = b.mantissa_hi;
-
-        // Long division: produce 64 bits of quotient in q_hi
-        bool carry = false;
-        for (int i = 63; i >= 0; i--) {
-            if (carry || dividend_hi >= divisor) {
-                q_hi |= (1ULL << i);
-                dividend_hi -= divisor;
-            }
-            carry = (dividend_hi >> 63) != 0;
-            dividend_hi = (dividend_hi << 1) | (dividend_lo >> 63);
-            dividend_lo <<= 1;
-        }
-
-        // Continue for 64 more bits (guard/round/sticky)
-        for (int i = 63; i >= 0; i--) {
-            if (carry || dividend_hi >= divisor) {
-                q_lo |= (1ULL << i);
-                dividend_hi -= divisor;
-            }
-            carry = (dividend_hi >> 63) != 0;
-            dividend_hi = (dividend_hi << 1) | (dividend_lo >> 63);
-            dividend_lo <<= 1;
-        }
-
-        // Sticky bit for remainder
-        if (carry || dividend_hi != 0 || dividend_lo != 0)
-            q_lo |= 1;
+        // 64-bit divisor (every register operand).  Both mantissas have the
+        // J bit set, so the 128-bit quotient is floor(A * 2^63 / d) for the
+        // 128-bit dividend A = hi:lo: two 128/64 divisions in base 2^64 of
+        // the 192-bit numerator A << 63 = n2:n1:n0, with n2 < d so neither
+        // quotient digit overflows.  The final remainder is the sticky bit.
+        uint64_t d = b.mantissa_hi;
+        uint64_t n2 = a.mantissa_hi >> 1;
+        uint64_t n1 = (a.mantissa_hi << 63) | (a.mantissa_lo >> 1);
+        uint64_t n0 = a.mantissa_lo << 63;
+        __uint128_t num = ((__uint128_t)n2 << 64) | n1;
+        q_hi = (uint64_t)(num / d);
+        uint64_t rem = (uint64_t)(num % d);
+        num = ((__uint128_t)rem << 64) | n0;
+        q_lo = (uint64_t)(num / d);
+        if ((uint64_t)(num % d) != 0)
+            q_lo |= 1; // sticky bit for the remainder
     } else {
         // 128-bit divisor (internal callers' wide operands): the same
         // restoring division on a 128-bit partial remainder plus a carry, so
@@ -1715,6 +1687,17 @@ static float80_reg_t fsgl_truncate(float80_reg_t v) {
 }
 
 // Execute an FPU operation with source and destination register
+// The monadic transcendentals (fpu_transc.c), by opmode: each unpacks the
+// source, computes, packs into FPd under FPCR and sets the condition codes
+// the same way.  FSINCOS ($30-$37) writes two registers and stays a case.
+typedef fpu_unpacked_t (*fpu_transc_fn)(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t raw);
+static const fpu_transc_fn FPU_TRANSC[0x20] = {
+    [0x02] = fpu_op_sinh,   [0x06] = fpu_op_lognp1, [0x08] = fpu_op_etoxm1, [0x09] = fpu_op_tanh,  [0x0A] = fpu_op_atan,
+    [0x0C] = fpu_op_asin,   [0x0D] = fpu_op_atanh,  [0x0E] = fpu_op_sin,    [0x0F] = fpu_op_tan,   [0x10] = fpu_op_etox,
+    [0x11] = fpu_op_twotox, [0x12] = fpu_op_tentox, [0x14] = fpu_op_logn,   [0x15] = fpu_op_log10, [0x16] = fpu_op_log2,
+    [0x19] = fpu_op_cosh,   [0x1C] = fpu_op_acos,   [0x1D] = fpu_op_cos,
+};
+
 static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, unsigned dst) {
     fpu_unpacked_t a, b, result;
 
@@ -1746,6 +1729,13 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
     // bits (FTST, FGETMAN, the transcendentals' compact form).  Destination
     // register operands are normalized by fpu_unpack().
     src = fp80_normalize_unnormal(src);
+
+    if (op < 0x20 && FPU_TRANSC[op]) {
+        result = FPU_TRANSC[op](fpu, fpu_unpack(src), src);
+        fpu->fp[dst] = fpu_pack(fpu, result);
+        fpu_update_cc(fpu, fpu->fp[dst]);
+        return;
+    }
 
     switch (op) {
     case 0x00: // FMOVE
@@ -1900,25 +1890,6 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         return;
 
     case 0x18: // FABS
-    {
-        // NaN: propagate with sign preserved per 68882
-        if (fp80_is_nan(src)) {
-            if (fp80_is_snan(src)) {
-                src.mantissa |= 0x4000000000000000ULL;
-                fpu->fpsr |= FPEXC_SNAN;
-            }
-            fpu->fp[dst] = src;
-            fpu_update_cc(fpu, fpu->fp[dst]);
-            return;
-        }
-        // Non-NaN: clear sign and round to FPCR-specified precision
-        fpu_unpacked_t uv = fpu_unpack(src);
-        uv.sign = false;
-        fpu->fp[dst] = fpu_pack(fpu, uv);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-    }
-
     case 0x1A: // FNEG
     {
         // NaN: propagate with sign preserved per 68882
@@ -1931,40 +1902,16 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
             fpu_update_cc(fpu, fpu->fp[dst]);
             return;
         }
-        // Non-NaN: flip sign and round to FPCR-specified precision
+        // Non-NaN: clear (FABS) or flip (FNEG) the sign and round to the
+        // FPCR-specified precision
         fpu_unpacked_t uv = fpu_unpack(src);
-        uv.sign = !uv.sign;
+        uv.sign = op == 0x18 ? false : !uv.sign;
         fpu->fp[dst] = fpu_pack(fpu, uv);
         fpu_update_cc(fpu, fpu->fp[dst]);
         return;
     }
 
     case 0x1E: // FGETEXP: extract unbiased exponent as FP value
-    {
-        fpu_unpacked_t uv = fpu_unpack(src);
-        if (uv.exponent == FPU_EXP_INF && uv.mantissa_hi != 0) {
-            // NaN: propagate
-            if (!(uv.mantissa_hi & 0x4000000000000000ULL))
-                fpu->fpsr |= FPEXC_SNAN;
-            uv.mantissa_hi |= 0x4000000000000000ULL;
-            fpu->fp[dst] = fpu_pack(fpu, uv);
-        } else if (uv.exponent == FPU_EXP_INF) {
-            // Infinity: OPERR, return NaN
-            fpu->fpsr |= FPEXC_OPERR;
-            fpu->fp[dst] = FP80_QNAN;
-        } else if (uv.exponent == FPU_EXP_ZERO) {
-            // Zero: result is zero (preserve sign)
-            fpu->fp[dst] = fp80_sign(src) ? FP80_NEG_ZERO : FP80_ZERO;
-        } else {
-            // Normal: the unbiased exponent as an FP integer.  |exponent| is
-            // below 2^15, so the conversion is exact in every FPCR precision
-            // and needs no rounding pass through fpu_pack.
-            fpu->fp[dst] = fpu_from_int32(uv.exponent);
-        }
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-    }
-
     case 0x1F: // FGETMAN: extract mantissa with exponent = 0
     {
         fpu_unpacked_t uv = fpu_unpack(src);
@@ -1981,8 +1928,13 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         } else if (uv.exponent == FPU_EXP_ZERO) {
             // Zero: result is zero (preserve sign)
             fpu->fp[dst] = fp80_sign(src) ? FP80_NEG_ZERO : FP80_ZERO;
+        } else if (op == 0x1E) {
+            // FGETEXP: the unbiased exponent as an FP integer.  |exponent| is
+            // below 2^15, so the conversion is exact in every FPCR precision
+            // and needs no rounding pass through fpu_pack.
+            fpu->fp[dst] = fpu_from_int32(uv.exponent);
         } else {
-            // Finite: the normalized mantissa with biased exponent 3FFF, so
+            // FGETMAN: the normalized mantissa with biased exponent 3FFF, so
             // the result lies in [1, 2); a denormal source is normalized
             // first, as the FPSP's sgetmand does.
             fpu->fp[dst] = fp80_make(fp80_sign(src), 0x3FFF, uv.mantissa_hi);
@@ -2368,91 +2320,7 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         fpu_update_cc(fpu, src);
         return;
 
-        // === Transcendental functions (fpu_transc.c) ===
-
-    case 0x14: // FLOGN: natural logarithm
-        a = fpu_unpack(src);
-        result = fpu_op_logn(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x15: // FLOG10: base-10 logarithm
-        a = fpu_unpack(src);
-        result = fpu_op_log10(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x16: // FLOG2: base-2 logarithm
-        a = fpu_unpack(src);
-        result = fpu_op_log2(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x06: // FLOGNP1: log(1+X)
-        a = fpu_unpack(src);
-        result = fpu_op_lognp1(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x10: // FETOX: e^X
-        a = fpu_unpack(src);
-        result = fpu_op_etox(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x08: // FETOXM1: e^X - 1
-        a = fpu_unpack(src);
-        result = fpu_op_etoxm1(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x11: // FTWOTOX: 2^X
-        a = fpu_unpack(src);
-        result = fpu_op_twotox(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x12: // FTENTOX: 10^X
-        a = fpu_unpack(src);
-        result = fpu_op_tentox(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x0A: // FATAN: arctangent
-        a = fpu_unpack(src);
-        result = fpu_op_atan(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x0E: // FSIN: sine
-        a = fpu_unpack(src);
-        result = fpu_op_sin(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x0F: // FTAN: tangent
-        a = fpu_unpack(src);
-        result = fpu_op_tan(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x1D: // FCOS: cosine
-        a = fpu_unpack(src);
-        result = fpu_op_cos(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
+        // === FSINCOS (the other transcendentals dispatch through FPU_TRANSC) ===
 
     case 0x30:
     case 0x31:
@@ -2469,48 +2337,6 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         fpu_update_cc(fpu, fpu->fp[dst]);
         return;
     }
-
-    case 0x02: // FSINH: hyperbolic sine
-        a = fpu_unpack(src);
-        result = fpu_op_sinh(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x19: // FCOSH: hyperbolic cosine
-        a = fpu_unpack(src);
-        result = fpu_op_cosh(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x09: // FTANH: hyperbolic tangent
-        a = fpu_unpack(src);
-        result = fpu_op_tanh(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x0C: // FASIN: arcsine
-        a = fpu_unpack(src);
-        result = fpu_op_asin(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x1C: // FACOS: arccosine
-        a = fpu_unpack(src);
-        result = fpu_op_acos(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
-
-    case 0x0D: // FATANH: inverse hyperbolic tangent
-        a = fpu_unpack(src);
-        result = fpu_op_atanh(fpu, a, src);
-        fpu->fp[dst] = fpu_pack(fpu, result);
-        fpu_update_cc(fpu, fpu->fp[dst]);
-        return;
 
     default:
         // Unreachable: fpu_general_op takes the F-line exception for every

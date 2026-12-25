@@ -4,8 +4,9 @@
 // mace.h
 // The MACE Ethernet core: AMD's Am79C940 as Apple's Curio ASIC embeds it,
 // shared by every machine that carries one -- the AV Quadras (PSC channels
-// 1 and 2 at $50F1C000), the TNT Power Macs (Grand Central DBDMA channels 2
-// and 3) and, by the same silicon, the PDM boards.  Machine-independent like
+// 1 and 2 at $50F1C000) and the TNT Power Macs (Grand Central DBDMA
+// channels 2 and 3).  The PDM boards carry the same silicon, but their MACE
+// window is not wired to this core (see the internals page).  Machine-independent like
 // bmac.c: what differs between them is the DMA engine in front of the core
 // and what (if anything) is on the cable, and the machine supplies both
 // through mace_ops_t.
@@ -24,7 +25,7 @@
 // when the DMA engine ends it, and is received when the cable offers it.
 //
 // Contract: docs/internals/core/peripherals/mace.md; the hardware is
-// docs/reference/machines/av/mace.md.
+// docs/reference/hardware/mace.md.
 
 #ifndef GS_CORE_PERIPHERALS_MACE_H
 #define GS_CORE_PERIPHERALS_MACE_H

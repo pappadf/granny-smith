@@ -336,22 +336,32 @@ typedef struct {
     fse_value_entry_t l_t[LZFSE_L_STATES], m_t[LZFSE_M_STATES], d_t[LZFSE_D_STATES];
 } lzfse_t;
 
+// The most a block buffer grows ahead of the bytes actually read into it.
+#define LZFSE_READ_STEP ((size_t)1 << 20)
+
 // Read `n` more bytes of the block into blk at `at`.  0, TRUNCATED or NOMEM.
+// The buffer grows as the bytes arrive, a step at a time, so a header that
+// states a large block in a short stream costs no large allocation.
 static int read_block(codec_dec_t *d, lzfse_t *z, size_t at, size_t n) {
     if (at + n > LZFSE_BLOCK_MAX)
         return codec_fail(d, CODEC_ERR_UNSUPPORTED, "lzfse: block too large");
-    if (at + n > z->blk_cap) {
-        size_t cap = z->blk_cap ? z->blk_cap : 65536;
-        while (cap < at + n)
-            cap *= 2;
-        uint8_t *b = realloc(z->blk, cap);
-        if (!b)
-            return codec_fail(d, CODEC_ERR_NOMEM, "lzfse: out of memory");
-        z->blk = b;
-        z->blk_cap = cap;
+    for (size_t done = 0; done < n;) {
+        size_t step = n - done < LZFSE_READ_STEP ? n - done : LZFSE_READ_STEP;
+        size_t need = at + done + step;
+        if (need > z->blk_cap) {
+            size_t cap = z->blk_cap ? z->blk_cap : 65536;
+            while (cap < need)
+                cap *= 2;
+            uint8_t *b = realloc(z->blk, cap);
+            if (!b)
+                return codec_fail(d, CODEC_ERR_NOMEM, "lzfse: out of memory");
+            z->blk = b;
+            z->blk_cap = cap;
+        }
+        if (codec_in_read(&d->in, z->blk + at + done, step) != step)
+            return codec_fail(d, CODEC_ERR_TRUNCATED, "lzfse: truncated block");
+        done += step;
     }
-    if (codec_in_read(&d->in, z->blk + at, n) != n)
-        return codec_fail(d, CODEC_ERR_TRUNCATED, "lzfse: truncated block");
     return 0;
 }
 

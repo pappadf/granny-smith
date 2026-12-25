@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // rtc.c
-// Real-Time Clock (RTC) and Parameter RAM emulation for Mac Plus.
+// Real-Time Clock (RTC) and Parameter RAM emulation (the 68k Macs' serial clock chip).
 
 #include "rtc.h"
 #include "description.h"
@@ -42,6 +42,7 @@ struct rtc {
     int tx_bits;
     int rx_bits;
     bool clock;
+    bool disable; // the /CE (rTCEnb) level last seen: high = deselected
     uint8_t command;
     uint16_t shift;
     unsigned char read_only;
@@ -90,8 +91,6 @@ static const class_desc_t rtc_pram_class;
 // initialise with its own defaults.
 #define RTC_PRAM_VALIDITY_XPRAM_OFFSET 0x0C // 4 bytes BE
 #define RTC_PRAM_TOKEN_NUMC            0x4E754D63u // 'NuMc'
-
-void rtc_input(rtc_t *rtc, bool disable, bool clock, bool data);
 
 // The one raw store into the PRAM array; see the definition below for why it
 // is unconditional and where the write-protect check lives instead.
@@ -281,7 +280,24 @@ static void write_ext(rtc_t *rtc, uint8_t cmd1, uint8_t cmd2, uint8_t value) {
     pram_store(rtc, address, value);
 }
 
+// The chip abandons any transfer when it is deselected (/CE high): back to
+// waiting for a command byte, the data line released
+static void serial_reset(rtc_t *restrict rtc) {
+    rtc->command = 0;
+    rtc->tx_bits = 0;
+    rtc->rx_bits = 8; // waiting for a command byte, as rtc_init leaves it
+    rtc->shift = 0;
+    line_drive(&rtc->data, true); // the data line released: PB0 reads its pull-up
+}
+
 void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data) {
+    // Raising /CE abandons a half-clocked byte at once, whether or not a
+    // clock edge follows while it is high
+    bool deselected = disable && !rtc->disable;
+    rtc->disable = disable;
+    if (deselected)
+        serial_reset(rtc);
+
     // Only process clock signal changes
     if (clock == rtc->clock)
         return;
@@ -294,10 +310,7 @@ void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data) {
         return;
 
     if (disable) {
-        rtc->command = 0;
-        rtc->tx_bits = 0;
-        rtc->rx_bits = 8;
-        rtc->shift = 0; // Clear shift register for complete state reset
+        serial_reset(rtc);
         return;
     }
 
@@ -433,17 +446,13 @@ pulse_t *rtc_one_hz(rtc_t *rtc) {
 void rtc_deselect(rtc_t *rtc) {
     if (!rtc)
         return;
-    rtc->command = 0;
-    rtc->tx_bits = 0;
-    rtc->rx_bits = 8; // waiting for a command byte, as rtc_init leaves it
-    rtc->shift = 0;
+    serial_reset(rtc);
     // The clock level the chip last saw, back to rtc_init's.  rtc_input acts
     // only on a rising edge, so a chip still remembering the guest's last
     // HIGH swallows the ROM's first clock pulse after the reset and frames
     // every later bit one place off -- which is how a restarted IIci failed
     // its own RTC test ($8A) and took the diagnostic path into a crash.
     rtc->clock = false;
-    line_drive(&rtc->data, true); // the data line released: PB0 reads its pull-up
 }
 
 void rtc_via1_pb_output(rtc_t *restrict rtc, uint8_t port_b) {

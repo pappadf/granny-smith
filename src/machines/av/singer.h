@@ -57,6 +57,9 @@ void av_singer_set_dsp(av_singer_t *s, struct av_dsp *dsp);
 // re-arms itself, so a power cycle keeps its phase; a load brings it back
 // with the event queue).
 void av_singer_start_frames(av_singer_t *s);
+// The guest changed the cadence (rate or sndSize): the pending frame event
+// was on the old grid, so re-arm it for the next boundary of the new one.
+void av_singer_cadence_changed(av_singer_t *s);
 // Load a saved Singer over one as built (av_singer_checkpoint's block).
 void av_singer_load(av_singer_t *s, checkpoint_t *cp);
 void av_singer_delete(av_singer_t *s);

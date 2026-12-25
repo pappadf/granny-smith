@@ -56,7 +56,7 @@ YMCA in §2.3–§2.7, the MUNI in §5.4.
 | Machine | Board | CPU / BClk | DSP CKI | Enclosure | NuBus slots | RAM max | VRAM |
 |---|---|---|---|---|---|---|---|
 | Macintosh Quadra 840AV | Cyclone (40 MHz build) | 68040 / 40 MHz | 66.6667 MHz | minitower, Quadra 800 form [1] p. 3 | three ($C/$D/$E) [1] p. 39 | 128 MB [1] p. 3 | 1 MB, expandable to 2 MB [1] p. 6 |
-| Macintosh Centris 660AV (later Quadra 660AV) | Tempest (25 MHz build) | 68040 / 25 MHz | 55.5000 MHz | low-profile desktop, Centris 610 form [1] p. 3 | one short card ($C), via the adapter card that carries the MUNI [1] pp. 3, 39–40 | 68 MB [1] p. 3 | 1 MB, fixed [1] p. 6 |
+| Macintosh Centris 660AV (later Quadra 660AV) | Tempest (25 MHz build) | 68040 / 25 MHz | 55.5000 MHz | low-profile desktop, Centris 610 form [1] p. 3 | one short card ($C per the note; the ROM's slot records say $E — [q660av.md](q660av.md) §6 item 1), via the adapter card that carries the MUNI [1] pp. 3, 39–40 | 68 MB [1] p. 3 | 1 MB, fixed [1] p. 6 |
 
 The boot ROM carries a third and fourth variant as well: the shipped software set includes product records for
 a 33 MHz Cyclone and a 33 MHz Tempest, alongside the two shipping grades [3] (*observed* in the ROM's machine
@@ -84,11 +84,11 @@ The common platform, from the developer note's chip inventory [1] pp. 13–17:
   second-generation sibling, distinguished at run time) on the 660AV [1] p. 17 ([CIVIC](civic.md) §1.4)
 - **Digital Multistandard Decoder (Philips SAA7191B)** — the video-in decoder [1] p. 17 ([VDC](vdc.md) §2.3)
 - **Curio** — SCSI (53C96-class), SCC (Z85C30-class) and MACE Ethernet macrocells in one ASIC [1] p. 16
-  ([53C96](../../hardware/scsi/ncr-53c96.md), [SCC](../../hardware/scc.md), [MACE](mace.md))
+  ([53C96](../../hardware/scsi/ncr-53c96.md), [SCC](../../hardware/scc.md), [MACE](../../hardware/mace.md))
 - **New Age** — SuperDrive floppy controller, "based upon Industry Standard 765", GCR and MFM [1] p. 5 ([New Age](new-age.md))
 - **Singer** — 16-bit stereo sound codec, serially attached to the PSC's sound DMA engine [1] p. 16 ([Singer](singer.md))
 - **ATECS** — the telecom clock synchronizer for the GeoPort path [1] p. 16 (§5.5)
-- **Cuda** — the system-management microcontroller: power, reset, PRAM, real-time clock, ADB [1] p. 16 ([Cuda](cuda.md))
+- **Cuda** — the system-management microcontroller: power, reset, PRAM, real-time clock, ADB [1] p. 16 ([Cuda](../../hardware/cuda.md))
 - a 2 MB boot ROM shared byte-for-byte by both machines [1] p. 5 (§2.9)
 
 ### 1.4 What no board carries
@@ -246,7 +246,7 @@ other controller skips the writes entirely [3].
 The YMCA drives eight DRAM banks. Its per-bank register block (§2.3) holds, per bank, **seven boundary bits**
 (address bits A20–A26 — a 16 MB bank granularity) and **three size bits**, each bit in its own longword; the
 blocks are 40 ($28) bytes apart, bank 0 at +$50. The shipped sizing algorithm, reconstructed instruction by
-instruction from the ROM [3] (the sizing path at $4080ADAF and the width-write sequence near it, *observed*):
+instruction from the ROM [3] (the sizing path at $408ADAFC and the width-write sequence near it, *observed*):
 
 1. **Zero all four DRAMwidth registers**, forcing every bank pair into standard (equal rows and columns) mode —
    deliberately, because diagnostics may ask for a second sizing pass.
@@ -403,12 +403,12 @@ each device page carries its own):
 
 | Base | Device | Page |
 |---|---|---|
-| $50F00000 | the VIA1 window (Cuda transport, timers, 60 Hz) | [PSC](psc.md) §2.8, [Cuda](cuda.md) §2.1 |
+| $50F00000 | the VIA1 window (Cuda transport, timers, 60 Hz) | [PSC](psc.md) §2.8, [Cuda](../../hardware/cuda.md) §2.1 |
 | $50F02000 | the VIA2 window (slot, SCSI, floppy, sound-frame interrupts) | [PSC](psc.md) §2.8 |
 | $50F04000 | the SCC (Curio's serial macrocell, both channels) | [SCC](../../hardware/scc.md) |
-| $50F08000 | the Ethernet station-address PROM | [MACE](mace.md) §4.3 |
+| $50F08000 | the Ethernet station-address PROM | [MACE](../../hardware/mace.md) §4.3 |
 | $50F18000 | the 53C96-class SCSI controller (Curio) | [53C96](../../hardware/scsi/ncr-53c96.md) |
-| $50F1C000 | the MACE Ethernet controller (Curio) | [MACE](mace.md) §1.4 |
+| $50F1C000 | the MACE Ethernet controller (Curio) | [MACE](../../hardware/mace.md) §1.4 |
 | $50F2A000 | the New Age floppy controller | [New Age](new-age.md) |
 | $50F2E000 | the pixel-clock synthesizer (Endeavor / Clifton Plus) | [CIVIC](civic.md) §1.4 |
 | $50F30000 | the MUNI | §5.4 |
@@ -493,7 +493,7 @@ are its own page's subject; this roster states only what the part is and where i
 | PSC | 343S1100, 208-pin CMOS [1] p. 13 | nine DMA channels, I/O decode, all interrupts, VIA1/VIA2 functions, sound DMA | $50F31000 (+ the two VIA windows) — [PSC](psc.md) |
 | MUNI | 343S1039, 208-pin CMOS [1] p. 14 | the NuBus '90 bridge | $50F30000 — §5.4 |
 | DSP3210 | AT&T 32-bit floating-point DSP, 8 KB internal RAM [1] p. 13 | real-time processing, a CPU-bus master | CPU bus; host registers inside the PSC window — [DSP board](dsp3210-board.md) |
-| Cuda | microcontroller, 32.768 kHz clock [1] pp. 16–17 | power, reset, PRAM, real-time clock, ADB, GeoPort power signaling | via the VIA1 window, $50F00000 — [Cuda](cuda.md) |
+| Cuda | microcontroller, 32.768 kHz clock [1] pp. 16–17 | power, reset, PRAM, real-time clock, ADB, GeoPort power signaling | via the VIA1 window, $50F00000 — [Cuda](../../hardware/cuda.md) |
 
 ### 4.2 The I/O side
 
@@ -501,7 +501,7 @@ are its own page's subject; this roster states only what the part is and where i
 |---|---|---|
 | Curio — 53C96-class SCSI core | the internal/external SCSI bus, NCR 53C94/96 register model, DMA'd by PSC channel 0 | $50F18000 — [53C96](../../hardware/scsi/ncr-53c96.md) |
 | Curio — SCC core | both serial ports (Zilog Z85C30 register model, 8-byte FIFOs each way [1] p. 16), LocalTalk on the printer port, GeoPort on the modem port | $50F04000 — [SCC](../../hardware/scc.md) |
-| Curio — MACE core | Ethernet (Am79C940), DMA'd by PSC channels 1/2, station address from a PROM at $50F08000 | $50F1C000 — [MACE](mace.md) |
+| Curio — MACE core | Ethernet (Am79C940), DMA'd by PSC channels 1/2, station address from a PROM at $50F08000 | $50F1C000 — [MACE](../../hardware/mace.md) |
 | New Age | the SuperDrive floppy controller, "based upon Industry Standard 765", GCR and DOS-format MFM, disk-insertion interrupt, DMA'd by PSC channel 3 | $50F2A000 — [New Age](new-age.md) |
 
 The serial, SCSI and Ethernet functions are three macrocells of the one Curio ASIC, but no shipped software
@@ -539,7 +539,7 @@ each provably absent from the ROM's decoder record for every AV variant [3] (*ob
 SWIM, a discrete VIA2 (6522), SONIC, the IOPs, the Orwell/MEMC-class memory controllers, and parity support.
 The SCSI core answers the 53C96 register model rather than the 5380 of the compact machines
 ([53C96](../../hardware/scsi/ncr-53c96.md)), and there is no real-time-clock chip separate from the Cuda
-([Cuda](cuda.md) §2.5).
+([Cuda](../../hardware/cuda.md) §2.5).
 
 ---
 
@@ -625,7 +625,7 @@ connector [1] p. 40. The MUNI's documented capabilities [1] p. 14:
 
 The interface follows the NuBus '90 specification (ANSI/IEEE Std 1196-1990); slot geography is fixed: "Each of
 the three Macintosh Quadra 840AV slots has a 4-bit geographic address. The addresses are $C, $D, and $E … The
-Macintosh Centris 660AV slot is address $C" [1] p. 39. Slot space itself — standard ($Fs000000, 16 MB) and
+Macintosh Centris 660AV slot is address $C" [1] p. 39 — though the ROM's slot records for the 660AV name $E, a conflict [q660av.md](q660av.md) §6 item 1 records. Slot space itself — standard ($Fs000000, 16 MB) and
 super ($s0000000, 256 MB) windows, declaration ROMs, arbitration — is [NuBus](../../hardware/nubus/nubus.md)'s
 and [Designing Cards and Drivers][5]'s subject; the MUNI-specific behaviors are:
 
@@ -857,7 +857,7 @@ two box flags and nothing else [4].
    relocation, VIA and Cuda initialization, the YMCA speed dispatch $4080F3B2–$4080F49F with the three
    MUNI_Control writes at $4080F41A/$4080F45C/$4080F496); GetCPUIDReg $4080FDA0 (the $5FFFFFFC read, the
    $A55A signature test, the not-writable test); the strap reads $4080F6EC–$4080F70E and the identity-failure
-   loop at $4080F762; the RAM-sizing path at $4080ADAF and the width-register writes; the MMU page templates
+   loop at $4080F762; the RAM-sizing path at $408ADAFC and the width-register writes; the MMU page templates
    and per-family physical/decoder tables (the I/O island and its $50F40000 alias, the $70000000 E-Disk
    aperture, the 24-bit template with the $900000 ROM alias, the per-variant product records with their
    Gestalt and box-flag values, the deliberately feature-less 660AV expansion record); the MUNI probe under

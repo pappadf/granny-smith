@@ -54,8 +54,7 @@ typedef struct {
     // its scalar head is checkpointed separately as a display_head_t.
     display_t display;
     rbv_t *rbv; // RBV chip — set post-init by the machine (slot-0 IRQ)
-    uint8_t *fb; // framebuffer: private until the machine hands over Bank A
-    bool fb_external; // true if fb points at machine-owned memory (don't free)
+    uint8_t *fb; // framebuffer: main RAM from physical 0 (Bank A), the machine's
     // RvMonP's RvVIDOff bit, and the black raster presented while it is set.
     // A separate buffer because the framebuffer is LIVE GUEST MEMORY on the
     // IIsi (the V8 DMAs main DRAM): blanking the screen must not write it.
@@ -75,7 +74,7 @@ typedef struct {
 _Static_assert(offsetof(rbv_video_priv_t, display) < offsetof(rbv_video_priv_t, rbv),
                "RBV-video checkpoint range must end before the pointer block");
 
-// VDAC register offsets (RBV's Bt450) — see HardwarePrivateEqu.a:927-931.
+// VDAC register offsets (RBV's Bt450).
 #define VDAC_WADDR 0x0 // vDACwAddReg — set CLUT index
 #define VDAC_WDATA 0x4 // vDACwDataReg — R/G/B sequential
 #define VDAC_PIXRD 0x8 // vDACPixRdMask
@@ -153,9 +152,6 @@ static void rbv_video_apply_clut_window(rbv_video_priv_t *p) {
 
 // === Card vtable ============================================================
 
-// Point the card's framebuffer at a window into main RAM (defined below).
-static void rbv_video_take_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset);
-
 static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     rbv_video_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
@@ -176,11 +172,19 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     else
         LOG_OBJ(card->object, 2, "RBV video: sense %u -> %s, %ux%u", sense, t->name, p->width, p->height);
 
-    p->fb = calloc(1, BUILTIN_RBV_VRAM_SIZE);
+    // The IIci and IIsi read their framebuffer directly out of main DRAM (the
+    // RBV / V8 DMA Bank A starting at physical 0): a board fact, which the
+    // slot declaration states.  The renderer and the guest's screen writes
+    // share that storage, and a restore's RAM block holds the live screen.
+    const nubus_slot_decl_t *decl = card->decl;
+    if (!decl || !decl->fb_in_ram) {
+        LOG_OBJ(card->object, 0, "RBV video: the slot does not put the frame buffer in main RAM");
+        free(p);
+        return -1;
+    }
+    p->fb = ram_native_pointer(cfg->memory_map, 0);
     p->blank = calloc(1, p->blank_size);
-    if (!p->fb || !p->blank) {
-        free(p->fb);
-        free(p->blank);
+    if (!p->blank) {
         free(p);
         return -1;
     }
@@ -188,9 +192,12 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     // Power-up state: 1 bpp, matching the RBV's RvMonP depth default.  The
     // boot ROM grays the screen at this depth before the OS picks 8 bpp.
     p->display.format = PIXEL_1BPP_MSB;
-    p->screen_offset = BUILTIN_RBV_SCREEN_OFFSET;
+    p->screen_offset = 0;
     rbv_video_apply_scanout(p); // the sense's geometry, or the halted stub
-    // Cold boot scans out black, not the white an all-zero 1 bpp buffer gives.
+    // Cold boot scans out black, not the white zeroed DRAM gives at 1 bpp.
+    // Only the screen the renderer scans out is touched, and only before the
+    // guest has run; the ROM's RAM test writes and reads back its own
+    // patterns over this either way.
     display_blank_raster(&p->display);
     p->display.clut = p->clut; // narrowed to the active window below
     p->display.clut_len = 256;
@@ -204,14 +211,6 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     rbv_video_apply_clut_window(p);
 
     card->priv = p;
-
-    // The IIci and IIsi scan out of main RAM: a board fact, so it is taken
-    // here, before the card's block is read -- a card that does not own its
-    // buffer has no VRAM in its block.  The screen starts blank; a restore's
-    // RAM block then holds the live one.
-    const nubus_slot_decl_t *decl = card->decl;
-    if (decl && decl->fb_in_ram)
-        rbv_video_take_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0);
     return 0;
 }
 
@@ -220,9 +219,7 @@ static void card_teardown(nubus_card_t *card, config_t *cfg) {
     rbv_video_priv_t *p = card->priv;
     if (!p)
         return;
-    if (!p->fb_external)
-        free(p->fb); // machine-owned (IIsi main-RAM) framebuffers are not ours to free
-    free(p->blank);
+    free(p->blank); // the framebuffer is main RAM: the machine's
     free(p);
     card->priv = NULL;
 }
@@ -251,14 +248,11 @@ static display_t *card_display(nubus_card_t *card) {
     return p ? &p->display : NULL;
 }
 
-// The guest physical address of the first displayed byte.  Once the machine
-// has handed over Bank A (rbv_video_take_framebuffer) the raster is
-// main RAM from physical 0, so Mac OS's screen at the bottom of RAM reads 0
-// here -- the same as before the hand-over, when the private buffer is in no
-// guest memory at all.
+// The guest physical address of the first displayed byte: the raster is
+// main RAM from physical 0, so Mac OS's screen at the bottom of RAM reads 0.
 static uint64_t card_fb_base(nubus_card_t *card) {
     rbv_video_priv_t *p = card->priv;
-    return (p && p->fb_external) ? display_guest_addr(&p->display, p->fb, BUILTIN_RBV_VRAM_SIZE, 0) : 0;
+    return p ? display_guest_addr(&p->display, p->fb, BUILTIN_RBV_VRAM_SIZE, 0) : 0;
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -278,10 +272,7 @@ static void card_checkpoint_save(nubus_card_t *card, checkpoint_t *cp) {
     rbv_video_priv_t *p = card ? card->priv : NULL;
     if (!p)
         return;
-    // A machine-owned framebuffer (the IIsi's, which lives in main RAM) is
-    // already covered by the RAM image; only a card-owned buffer needs saving.
-    if (!p->fb_external)
-        system_write_checkpoint_data(cp, p->fb, BUILTIN_RBV_VRAM_SIZE);
+    // The framebuffer is main RAM, which the RAM image covers.
     checkpoint_save_prefix(cp, p, rbv_video_priv_t);
     display_head_save(cp, &p->display);
 }
@@ -290,8 +281,6 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     rbv_video_priv_t *p = card ? card->priv : NULL;
     if (!p)
         return;
-    if (!p->fb_external)
-        system_read_checkpoint_data(cp, p->fb, BUILTIN_RBV_VRAM_SIZE);
     checkpoint_load_prefix(cp, p, rbv_video_priv_t);
     display_head_restore(cp, &p->display);
 
@@ -306,13 +295,11 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
-// The block: the card's own VRAM where it has one (a buffer in main RAM is
-// the RAM's), the registers and the display head, each its size in this build.
+// The block: the registers and the display head, each its size in this
+// build (the frame buffer is main RAM, the RAM's).
 static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
-    const uint64_t sizes[] = {BUILTIN_RBV_VRAM_SIZE, rbv_video_priv_t_cp_prefix, sizeof(display_head_t)};
-    uint64_t first = 0;
-    bool vram = checkpoint_peek_record_size(cp, &first) && first == BUILTIN_RBV_VRAM_SIZE;
-    return checkpoint_check_record_sizes(cp, path, vram ? sizes : sizes + 1, vram ? 3 : 2);
+    const uint64_t sizes[] = {rbv_video_priv_t_cp_prefix, sizeof(display_head_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }
 
 static const nubus_card_ops_t builtin_rbv_video_ops = {
@@ -325,34 +312,6 @@ static const nubus_card_ops_t builtin_rbv_video_ops = {
     .checkpoint_restore = card_checkpoint_restore,
     .checkpoint_check = card_checkpoint_check,
 };
-
-// === The frame buffer in main RAM ==========================================
-
-static void rbv_video_take_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset) {
-    rbv_video_priv_t *p = card ? card->priv : NULL;
-    if (!p || !aperture)
-        return;
-    // The IIci and IIsi read their framebuffer directly out of main DRAM (the
-    // RBV / V8 DMA Bank A starting at physical 0).  Point the card's framebuffer at the
-    // machine-supplied aperture (a window into main RAM) instead of the private
-    // buffer, so the renderer and the guest's screen writes share the same
-    // storage.  `screen_offset` locates the active screen within the aperture.
-    if (!p->fb_external)
-        free(p->fb);
-    p->fb = aperture;
-    p->fb_external = true;
-    p->screen_offset = screen_offset;
-    rbv_video_apply_scanout(p);
-    // The private buffer card_init blanked has just been thrown away, so blank
-    // the visible window of the aperture too — otherwise the IIsi cold-boots to
-    // a white screen (zeroed DRAM is white at 1 bpp) while every other machine
-    // comes up black.  Only the screen the renderer scans out is touched, and
-    // only before the guest has run; the ROM's RAM test writes and reads back
-    // its own patterns over this either way.  A restore's RAM block, loaded
-    // after the build, holds the live screen.
-    display_blank_raster(&p->display);
-    p->display.fb_dirty = true;
-}
 
 // === Machine-facing hooks ===================================================
 

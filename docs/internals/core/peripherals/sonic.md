@@ -4,9 +4,9 @@ The **National Semiconductor DP83932 SONIC** is the Quadra generation's
 NIC, implemented machine-independently in
 [src/core/peripherals/sonic.c](../../../../src/core/peripherals/sonic.c) /
 [sonic.h](../../../../src/core/peripherals/sonic.h). Ground truth is the
-DP83932B datasheet (§3/§4) plus **Apple's own ROM self-tests**
-(`OS/StartMgr/UnivTestEnv/SONIC_*.c`) — the unit suite in
-`tests/unit/suites/sonic/` mirrors those tests over mock guest memory.
+DP83932B datasheet (§3/§4) plus what **Apple's own ROM self-tests** (bit
+march, CAM DMA, interrupt, loopback) expect of the chip — the unit suite in
+`tests/unit/suites/sonic/` exercises the same behaviour over mock guest memory.
 The chip's hardware reference page is
 [sonic.md](../../../reference/hardware/sonic.md) (section 2 for the
 register file, section 3 for behaviour); this document covers the
@@ -19,7 +19,14 @@ emulator's model.
   bit-march behaviour, IMR/ISR interrupt gating.
 - **CAM load/readback through real descriptor DMA.**
 - **MAC / ENDEC / transceiver loopback** through the real RRA/RDA/TDA
-  linked-list buffer management.
+  linked-list buffer management, as datasheet §3.4–3.5 has it: a
+  re-issued TXP resumes from the last descriptor's link field; the
+  receiver keeps the descriptor whose link is EOL (raising RDE, re-reading
+  the link at the next reception) and never reads `in_use`; RBE is the
+  early warning raised on reading the last RRA descriptor; a looped frame
+  carries its real CRC-32 FCS. Loopback frames are not filtered through
+  the CAM, and a transmit list longer than 64 descriptors in one pass
+  raises TXER.
 - **No wire:** non-loopback transmissions complete successfully into the
   void and nothing is ever received. Bridging SONIC to a network is
   separate, future work.
@@ -44,7 +51,7 @@ port over a flat buffer.
   modeled.
 - The **Apple MAC PROM** at island `$8000` carries the Apple
   presentation: each byte is the bit-reversed MAC address byte, and the
-  XOR of all 8 bytes is `$FF` (`SonicEnet.a` `@GetAddr`/`NormAddr`).
+  XOR of all 8 bytes is `$FF` (what the driver checks before it uses the address).
 
 ## Power-on values
 

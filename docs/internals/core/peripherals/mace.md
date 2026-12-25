@@ -2,8 +2,7 @@
 
 The **MACE** is AMD's Am79C940 Ethernet controller as Apple's Curio ASIC
 embeds it. One core serves every machine that carries one — the AV Quadras
-(840AV/660AV), the TNT Power Macs (7500/8500/9500 and their kin) and, by the
-same silicon, the PDM boards — in
+(840AV/660AV) and the TNT Power Macs (7500/8500/9500 and their kin) — in
 [src/core/peripherals/mace.c](../../../../src/core/peripherals/mace.c) /
 [mace.h](../../../../src/core/peripherals/mace.h). What differs between the
 machines is around the core: the base address, the DMA engine that feeds it,
@@ -19,7 +18,7 @@ through a small glue file:
 The PDM's MACE window is deliberately an empty, zero-reading block in
 `amic.c` (MkLinux's Ethernet probe depends on it); wiring the core there
 needs the AMIC's Ethernet DMA first. The hardware page is
-[mace.md](../../../reference/machines/av/mace.md).
+[mace.md](../../../reference/hardware/mace.md).
 
 ## Scope
 
@@ -50,8 +49,10 @@ needs the AMIC's Ethernet DMA first. The hardware page is
 - **Receive.** A frame from the cable (`mace_wire_rx`) or the loopback
   passes ENRCV, the loopback state and the address filter — PADR, broadcast
   (unless DRCVBC), multicast by the LADRF hash, everything in promiscuous
-  mode — and is queued with its FCS appended (CRC-32, as on the wire) or,
-  with ASTRPRCV, pad and FCS stripped. Eight frames fit; more are missed
+  mode — and is queued with its FCS appended (CRC-32, as on the wire).
+  With ASTRPRCV, a frame whose 802.3 length field is below 46 has its pad
+  and FCS stripped; every other frame, Ethernet II included, is delivered
+  unmodified. Eight frames fit; more are missed
   (MPC). `mace_rx_take` hands the head frame and its four RFS bytes to a
   DMA engine and raises RCVINT; RCVFIFO/RCVFS reads do the same for
   programmed I/O.

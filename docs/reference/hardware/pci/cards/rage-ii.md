@@ -134,8 +134,13 @@ The **onboard fits** are where the Rage II generation matters most on the Macint
   machines with "the ATI RAGE II graphics accelerator", bringing "QuickTime and QuickTime MPEG
   acceleration for full-screen animation playback ... QuickDraw and QuickDraw 3D acceleration ...
   and accelerated video capture for video editing" [5]. The Power Macintosh 5500/6500 developer
-  note documents the subsystem in detail but is present in the evidence corpus only as a page-image
-  PDF (§6.13) [6]. The onboard part's Open Firmware node is `/bandit/ATY,264GT-B` — the on-board
+  note documents the logic board's ATI264GT graphics controller (the "ATI 3D RAGE II 64-bit graphics and
+  multimedia accelerator") with a 2 MB frame buffer of 12 ns SGRAM on a 64-bit display-memory bus,
+  not expandable, clocked by a 67 MHz MEM_CLK [6] pp. 21–22; display modes on the built-in monitor
+  port of 640 × 480, 800 × 600 and 832 × 624 at 32 bpp, 1024 × 768 and 1152 × 870 at 16 bpp and
+  1280 × 1024 at 8 bpp [6] p. 2, p. 22; the graphics driver as an Open Firmware driver plus a
+  native runtime driver, both in the logic-board ROM, with the acceleration extensions of
+  Chapter 5 [6] p. 71. The onboard part's Open Firmware node is `/bandit/ATY,264GT-B` — the on-board
   video `output-device` of the Performa 5500/6500 [8].
 - **Gossamer (Power Macintosh G3, "beige", 1997-98).** The original G3's logic boards (ROM subversion
   V4.0 F2) carry the "ATI 3D RAGE II+DVD 64-bit graphics and multimedia accelerator" as one of five
@@ -166,12 +171,11 @@ annotated with the generation deltas the programmer's guide records. The **Macin
 FCode program structure, and embedded PowerPC driver with its loader tables and function-name
 table) [3]; the board photographs of the same card [3]; the ATI driver-archive readmes and installer
 sets [7]; Apple's Power Macintosh G3 developer note [4]; the 6500 press release [5]; the 5500/6500
-developer note as a page-image PDF [6]; and the NetBSD/macppc model-support list for the onboard
+developer note [6]; and the NetBSD/macppc model-support list for the onboard
 node path [8]. What is *not* in the evidence set: any configuration-space dump of a live card, any
 recorded run-time observation of a Mac boot (the mach64 GX card has such a log —
 [mach64.md](mach64.md) §4.8 — the Rage II cards do not), any Xclaim VR ROM, any decode of the
-Apple-branded card, and the VT/GT-era CONFIG_CHIP_ID and CONFIG_STAT0 bit charts, which did not
-survive text extraction of [1] (§6.2). The honest consequence is a page whose register file is dense
+Apple-branded card, and a reading of the VT/GT-era CONFIG_CHIP_ID and CONFIG_STAT0 bit charts of [1] (§6.2). The honest consequence is a page whose register file is dense
 at the documented GT-A2 level, whose Macintosh programming model rests on one retail card's
 firmware, and whose Open questions section is correspondingly long.
 
@@ -304,8 +308,7 @@ p. 4-16 — the GT's offset registers address 8 MB, not the GX's 4 MB ([mach64.m
 
 **CONFIG_CHIP_ID** (I/O 1Bh, MM 0_38h, read-only) returns "the chip type, class, and revision"
 [2] §3.3.4 — the letter-coded identification the GX chart shows ([mach64.md](mach64.md) §2.4).
-The VT/GT-era bit chart (RRG p. 4-17) did not survive text extraction of the register reference,
-so the exact field layout for this generation is unverified (§6.2); the two documented
+The exact field layout of the VT/GT-era bit chart (RRG p. 4-17) is unverified (§6.2); the two documented
 identification routes are the ASIC ID byte at PCI configuration offset 08h (§4.1) and the BIOS
 query structure's ASIC-type code, which distinguishes GT (0x4700), GT-A2/NEC (0x4701), GT-B/SGS
 (0x473A) and GT-B/UMC (0x475C) [2] Table A-6.
@@ -319,16 +322,18 @@ GX card's firmware writes it anyway, relying on the write being discarded ([mach
 ### 2.5 CRTC registers
 
 The accelerator CRTC file, with the fields a mode set touches ([1] pp. 4-20-4-30; the horizontal
-parameters are in characters, pixels-times-8, the vertical in lines):
+parameters are in characters, pixels-times-8, the vertical in lines). Bit positions marked
+*unverified* were read from the OCR of the manual's bit charts, which does not preserve the
+columns; the others are confirmed by ATI's sample code or by guest traffic:
 
 | Register | Fields |
 |---|---|
-| CRTC_H_TOTAL_DISP (MM 0_00) | CRTC_H_TOTAL bits 11:0, CRTC_H_DISP bits 23:16 — stored as count-1 |
-| CRTC_H_SYNC_STRT_WID (MM 0_01) | CRTC_H_SYNC_STRT (11:0), CRTC_H_SYNC_DLY (13:12), CRTC_H_SYNC_STRT_HI (14), CRTC_H_SYNC_WID (23:16), CRTC_H_SYNC_POL (29; 1 = active low) |
-| CRTC_V_TOTAL_DISP (MM 0_02) | CRTC_V_TOTAL bits 11:0, CRTC_V_DISP bits 26:16 — count-1 |
-| CRTC_V_SYNC_STRT_WID (MM 0_03) | CRTC_V_SYNC_STRT (11:0), CRTC_V_SYNC_WID (23:16), CRTC_V_SYNC_POL (29; 1 = active low) |
-| CRTC_VLINE_CRNT_VLINE (MM 0_04) | CRTC_VLINE (the vertical-line interrupt line, 11:0), read-only CRTC_CRNT_VLINE (26:16) |
-| CRTC_OFF_PITCH (MM 0_05) | CRTC_OFFSET bits 19:0 in 64-bit words, CRTC_PITCH bits 38:20 in pixels-times-8; the pitch "must correspond exactly to the destination draw engine pitch for visible screen memory" [1] p. 4-25 |
+| CRTC_H_TOTAL_DISP (MM 0_00) | CRTC_H_TOTAL bits 11:0 (*unverified*), CRTC_H_DISP bits 23:16 — stored as count-1 |
+| CRTC_H_SYNC_STRT_WID (MM 0_01) | CRTC_H_SYNC_STRT (11:0), CRTC_H_SYNC_DLY (13:12), CRTC_H_SYNC_STRT_HI (14), CRTC_H_SYNC_WID (23:16), CRTC_H_SYNC_POL (29; 1 = active low) — positions *unverified* |
+| CRTC_V_TOTAL_DISP (MM 0_02) | CRTC_V_TOTAL bits 11:0 (*unverified*), CRTC_V_DISP bits 26:16 — count-1 |
+| CRTC_V_SYNC_STRT_WID (MM 0_03) | CRTC_V_SYNC_STRT (11:0), CRTC_V_SYNC_WID (23:16), CRTC_V_SYNC_POL (29; 1 = active low) — positions *unverified* |
+| CRTC_VLINE_CRNT_VLINE (MM 0_04) | CRTC_VLINE (the vertical-line interrupt line, 11:0, *unverified*), read-only CRTC_CRNT_VLINE (26:16) |
+| CRTC_OFF_PITCH (MM 0_05) | CRTC_OFFSET bits 19:0 in 64-bit words, CRTC_PITCH bits 31:22 in pixels ÷ 8 (ATI's sample code writes `pitch << 22`); the pitch "must correspond exactly to the destination draw engine pitch for visible screen memory" [1] p. 4-25 |
 | CRTC_INT_CNTL (MM 0_06) | interrupt control and status — §3.9 |
 | CRTC_GEN_CNTL (MM 0_07) | master control, below |
 | EXT_CRTC_GEN_CNTL (MM 1_17) | VT-A4 only — additional CRTC control, out of the GT's evidence path [1] p. 4-29 |
@@ -342,15 +347,15 @@ parameters are in characters, pixels-times-8, the vertical in lines):
 | CRTC_CSYNC_EN | composite sync on the horizontal sync output |
 | CRTC_DISPLAY_DIS | forces blanking active |
 | CRTC_VGA_XOVERSCAN | overscan enable in VGA mode |
-| CRTC_PIX_WIDTH (bits 11:8) | 1 = 4 bpp, 2 = 8 bpp, 3 = 15 bpp (5,5,5), 4 = 16 bpp (5,6,5), 5 = 24 bpp, 6 = 32 bpp |
+| CRTC_PIX_WIDTH (bits 10:8) | 1 = 4 bpp, 2 = 8 bpp, 3 = 15 bpp (5,5,5), 4 = 16 bpp (5,6,5), 5 = 24 bpp, 6 = 32 bpp |
 | CRTC_BYTE_PIX_ORDER | 4-bpp pixel order within each byte |
 | CRTC_FIFO_OVERFILL (bits 15:14) | double quadwords to overfill the display FIFO (0-3) |
-| CRTC_FIFO_LWM (bits 20:16) | display FIFO low water mark; "the display FIFO is 16 entries deep" |
+| CRTC_FIFO_LWM (bits 20:16, *unverified*) | display FIFO low water mark; "the display FIFO is 16 entries deep" |
 | VGA_128KAP_PAGING | paging through the 128K VGA aperture |
 | CRTC_DISPREQ_ONLY | 1 = only display requests are serviced |
 | CRTC_LOCK_REGS | locks the extended CRTC registers read-only |
 | CRTC_SYNC_TRISTATE | tri-states HSYNC and VSYNC |
-| CRTC_DISP_REQ_ENB (bit 22) | 1 = **disable** display requests — **default 1** (§5) |
+| CRTC_DISP_REQ_ENB (bit 22, *unverified*) | 1 = **disable** display requests — **default 1** (§5) |
 | VGA_ATI_LINEAR | linear addressing through the VGA aperture |
 | CRTC_VSYNC_FALL_EDGE | frame sequence starts on the falling VSYNC edge |
 | VGA_TEXT_132 / VGA_XCRT_CNT_EN / VGA_CUR_B_TEST | extended text mode; extended display address counter; cursor blink test |
@@ -447,7 +452,8 @@ SRC_CNTL — all as [mach64.md](mach64.md) §2.8-§2.10 documents them. Three GT
   3D pipeline tests against [1] pp. 4-60-4-61 — the register pair behind Apple's "includes 16-bit
   Z buffer for hidden texture surface removal" [4].
 
-`DP_PIX_WIDTH` gains the **DP_SCALE_PIX_WIDTH** field (bits 18:16) — the scaler/3D data path's own
+`DP_PIX_WIDTH` gains the **DP_SCALE_PIX_WIDTH** field (a 4-bit field — it holds values up to 15;
+its position is *unverified*: 18:16, read from the OCR, is DP_HOST_PIX_WIDTH's) — the scaler/3D data path's own
 width select: 2 = 8 bpp pseudocolor, 3 = 15 bpp aRGB 1555, 4 = 16 bpp RGB 565, 6 = 32 bpp aRGB 8888,
 7 = 8 bpp RGB 332, 8 = Y8 greyscale, 11 = YUV 422 packed, 14 = aYUV 444, 15 = 16 bpp aRGB 4444 [1]
 p. 4-92. `DP_SRC`'s colour source select gains value 5 — "Scaler/3D data (3D RAGE); (reserved in
@@ -603,7 +609,7 @@ access goes through them (*observed* in the driver's function-name table [3]). T
 endianness control is the mach64 core's `HOST_BIG_ENDIAN_EN` ([mach64.md](mach64.md) §3.1): it
 governs only the HOST_DATA path's byte order within pixels, not the register file. The family's
 big-endian "extended linear aperture" of the programmer's guide's product table [2] Table 1-1 is
-a host-order framebuffer option whose GT-column marking did not survive the table's extraction
+a host-order framebuffer option; whether the GT column carries it is not established
 (§6.12); no Macintosh evidence exercises it.
 
 ### 3.2 The command FIFO and engine status
@@ -941,7 +947,7 @@ installer drops the ATI MPEG Accelerator extension into the Extensions folder; t
 installer disk image; and the universal installers and OS-bundled ATI extension sets that
 carry the same driver family to the mach64-era cards. One system-interaction note is on record:
 Xclaim 3D users on an Apple 7200 with sound corruption must additionally install the ATI Sound
-Catal extension [7] — a driver-level workaround, not silicon behaviour, and the one observed
+Catalyst extension [7] — a driver-level workaround, not silicon behaviour, and the one observed
 trace of the Xclaim 3D population inside the Catalyst-generation machines.
 
 ### 4.7 The 3D and video paths under Mac OS
@@ -977,7 +983,7 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
   per entry; GUI_STAT's FIFO_CNT reports the empty count, at most 32 of the 48-entry parameter
   FIFO (§3.2) [1] pp. 4-101, 4-106. Equating them miscomputes the free space.
 - **CRTC_DISP_REQ_ENB defaults to 1 — display fetch disabled.** A mode set that enables the CRTC
-  without clearing bit 22 of CRTC_GEN_CNTL gets a blank display with a running CRTC [1] p. 4-27.
+  without clearing CRTC_DISP_REQ_ENB (bit position *unverified*) gets a blank display with a running CRTC [1] p. 4-27.
 - **CONFIG_STAT0 became writable.** The cross-reference lists it R/W on the VT/GT [1] Ch. 3,
   where the GX's is read-only and the Apple GX firmware's discard-write is a documented oddity
   ([mach64.md](mach64.md) §5). Code carrying the GX assumption can corrupt this generation's
@@ -1013,8 +1019,8 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
    3D RAGE [1] and the programmer's guide carries only feature-level deltas [2]. Whether GT-B
    adds or changes registers beyond those deltas (the source-FIFO depth 16x32 and 83 MHz memory
    are stated as characteristics, not as register contents) is unestablished.
-2. **CONFIG_CHIP_ID and CONFIG_STAT0 for the VT/GT.** The bit charts at [1] pp. 4-17-4-18 did
-   not survive text extraction; the identification fields of this generation are known only
+2. **CONFIG_CHIP_ID and CONFIG_STAT0 for the VT/GT.** The field layouts of the bit charts at [1]
+   pp. 4-17-4-18 are not established; the identification fields of this generation are known only
    through the PCI ASIC ID byte [1] §7-2 and the query-structure ASIC-type list [2] Table A-6.
 3. **Which silicon generation the Macintosh parts carry.** The Xclaim 3D's ROM reports device
    $4754 with model `ATY,GT-B` (*observed* [3]); Apple calls the onboard part "3D RAGE II+DVD"
@@ -1052,13 +1058,12 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
     AppleSense lines, is not documented for this generation (the Rage 128 answers explicitly —
     [rage-128.md](rage-128.md) §3.6).
 12. **The big-endian extended linear aperture.** The programmer's guide's product table lists
-    an "Extended Linear Aperture (big endian)" for the CT/VT generations [2] Table 1-1, but the
-    GT column's marking did not survive the table's extraction; whether the GT has the mode, and
+    an "Extended Linear Aperture (big endian)" for the CT/VT generations [2] Table 1-1; whether
+    the GT has the mode, and
     whether any Apple board uses it, is untested.
-13. **The Gazelle onboard wiring.** The 5500/6500 developer note is present only as a page-image
-    PDF [6]; the onboard Rage II's memory size, connector, sense wiring and node properties are
-    known only from the node path [8], the press-release feature list [5] and the connector
-    pin-assignment continuity stated by the G3 note [4].
+13. **The Gazelle onboard wiring.** The developer note gives the controller, the 2 MB SGRAM, its
+    clock and the display modes (§1.4) [6]; the sense wiring and the node's properties beyond its
+    path [8] are not established.
 14. **Draw-engine, scaler and 3D power-on values.** Undocumented for the GT as for the GX
     ([mach64.md](mach64.md) §2.11); reachable by any driver that draws before full setup.
 15. **"II+DVD" as a name.** No ATI document defines a II+DVD silicon variant (§1.2); whether the
@@ -1109,8 +1114,10 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
    onboard "accelerateur graphique RAGE II d'ATI" with QuickTime and QuickTime MPEG, QuickDraw
    and QuickDraw 3D acceleration, and accelerated video capture.
 6. Apple Computer, Inc., *Developer Note: Power Macintosh 5500/6500*, 1997 — the onboard ATI
-   3D Rage II video subsystem of the Gazelle platform (present in the evidence corpus as a
-   page-image PDF; cited for the subsystem's presence, not page-level detail).
+   3D Rage II video subsystem of the Gazelle platform: the features summary p. 2; §"ATI264GT
+   Graphics Controller" p. 21 and §"Display RAM" p. 22 (2 MB SGRAM, 64-bit bus, 67 MHz MEM_CLK,
+   pixel depths per display size); Chapter 5, "Software Components for the 2D and 3D Hardware
+   Graphics Accelerator" p. 71.
 7. The ATI Macintosh driver-archive record — the Xclaim 3D software updates 2.01, 2.1 (readme
    dated December 9, 1997) and 3.1 (readme dated March 19, 1998); the Xclaim VR software updates
    2.01, 2.1, 3.0 (readme dated December 11, 1997) and 3.1; the ATI MPEG Accelerator 2.0 readme

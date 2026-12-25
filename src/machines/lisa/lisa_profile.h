@@ -71,9 +71,6 @@ bool lisa_profile_attach_image(lisa_profile_t *pf, image_t *img);
 // The attached image (NULL when none), for an export off the emulator thread.
 image_t *lisa_profile_image(const lisa_profile_t *pf);
 
-// True when a disk is attached (the machine drives OCD/ low → "connected").
-bool lisa_profile_connected(const lisa_profile_t *pf);
-
 // === VIA2 wiring ============================================================
 
 // VIA2 port-B output changed (CMD/ on PB4, DRW on PB3).  Edge-driven: the device

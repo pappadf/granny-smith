@@ -22,9 +22,9 @@
 // modelled.
 //
 // Contract references: NEC, µPD72070 Advanced Floppy Disk Controller
-// specification (the "New Age FDC" document); Apple, Macintosh Quadra
-// 840AV and Centris 660AV Developer Note, Ch. 12; and the shipped driver
-// (NewAgeDrvr.a, cited by routine name).  See
+// specification (the "New Age FDC" document), cited by section or page;
+// Apple, Macintosh Quadra 840AV and Centris 660AV Developer Note, Ch. 12;
+// and the behaviour of the shipped driver, named by its routines.  See
 // docs/reference/machines/av/new-age.md and
 // docs/internals/core/peripherals/new_age.md.
 
@@ -76,9 +76,7 @@ typedef struct new_age {
     uint8_t int_pcn;
     // --- configuration latches (reset by DRR bit 7) ---
     uint8_t drr; // data-rate register: PCS2:0 in 4:2, DRATE in 1:0
-    uint8_t drive_type; // Select Drive Type (3 = Apple FDD)
     uint8_t perp; // Perpendicular Mode D1:D0
-    uint8_t non_dma; // Specify ND
     // --- per-drive state the chip drives through ENBL/LSTRB ---
     uint8_t enabled; // ENBL0_b/ENBL1_b asserted (bit per drive)
     uint8_t drive_mfm[2]; // the drive's GCR/MFM mode latch (Set Drive Mode)
@@ -94,8 +92,11 @@ typedef struct new_age {
     uint8_t x_sc; // format: sectors per track
     uint8_t x_st0, x_st1, x_st2; // result status being assembled
     uint8_t x_tc; // terminal count seen
-    uint8_t x_count; // sectors completed
     uint8_t eject_pending[2]; // Eject strobed; the medium leaves at the event
+    // Drive events (bit per event kind) armed before the last chip reset:
+    // when they complete they update the drive latches but raise no
+    // interrupt, INT staying low after a reset
+    uint8_t quiet[2];
 
     // --- pointers / callbacks (not checkpointed; new_age_bind) ---
     struct floppy *fd;
@@ -106,9 +107,9 @@ typedef struct new_age {
 
 // === Lifecycle ===============================================================
 
-// Attach the drive module, the scheduler and the board's backend.  Call at
-// board init and again after a checkpoint restore has overwritten the
-// plain-data part.  Does not touch the register state.
+// Attach the drive module, the scheduler and the board's backend: wiring,
+// made once when the machine is built.  A restore loads the plain-data part
+// only and binds nothing.  Does not touch the register state.
 void new_age_bind(new_age_t *na, struct floppy *fd, struct scheduler *sched, const new_age_backend_t *be);
 
 // Register the chip's scheduler event types.  Once, at construction.
@@ -140,7 +141,6 @@ void new_age_write(new_age_t *na, unsigned reg, uint8_t value);
 // ("If drive is not installed, set DxI").
 #define NEW_AGE_MSR_RQM 0x80u
 #define NEW_AGE_MSR_DIO 0x40u
-#define NEW_AGE_MSR_EXM 0x20u
 #define NEW_AGE_MSR_CB  0x10u
 #define NEW_AGE_MSR_D1I 0x08u
 #define NEW_AGE_MSR_D0I 0x04u
@@ -166,6 +166,5 @@ void new_age_write(new_age_t *na, unsigned reg, uint8_t value);
 // ST2
 #define NEW_AGE_ST2_DD 0x20u
 #define NEW_AGE_ST2_NC 0x10u
-#define NEW_AGE_ST2_MD 0x01u
 
 #endif // GS_CORE_PERIPHERALS_NEW_AGE_H

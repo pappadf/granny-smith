@@ -47,8 +47,9 @@ observations and the `hdinit`/`mkfs` analysis [2] — and the retail distributio
 Claims are marked *observed* (with the evidence class) or *inferred — unverified*; what the corpus
 does not establish is collected in [§6](#6-open-questions). The evidence base is honest about its
 own shape: the corpus contains the installation guide and recorded boot behaviour, but no XENIX
-manual set, no kernel source, no kernel disassembly and no completed installation; every statement
-below is bounded by that.
+manual set, no kernel source and no kernel disassembly; a complete installation (steps 1–4 of
+§4.3, through the copy of all seven distribution floppies) is recorded [5]. Every statement below
+is bounded by that.
 
 ### 1.2 Version, media and dating
 
@@ -98,7 +99,7 @@ corpus ([§6](#6-open-questions), item 8). For the hardware behind the matrix �
 wiring of the first ProFile, the slot-1 expansion card that carries the second, and the internal
 disk of the 2/10 — see [profile](../machines/lisa/profile.md) §2.6 (the expansion card's port
 images), [profile](../machines/lisa/profile.md) §4.7 (the second drive's documented
-configuration) and [lisa.md §14](../machines/lisa/lisa.md) (the parallel hard-disk subsystem
+configuration) and [lisa.md](../machines/lisa/lisa.md) §14 (the parallel hard-disk subsystem
 summary).
 
 ### 1.4 Machine identification and keyboard conventions
@@ -151,7 +152,7 @@ Power-on (the soft-power relay click [1] §1.5.1; COPS and soft power,
 ```
 
 The Lisa-side half of this chain is documented at machine level elsewhere in this tree and is
-cited, not restated: the ROM's POST milestones are [lisa.md §16.1](../machines/lisa/lisa.md), the
+cited, not restated: the ROM's POST milestones are [lisa.md](../machines/lisa/lisa.md) §16.1, the
 floppy controller's boot sequence is [fdc](../machines/lisa/fdc.md) §4.4, the ProFile bootstrap
 read is [profile](../machines/lisa/profile.md) §4.2, and the MMU map the ROM installs before
 any of it runs is [mmu](../machines/lisa/mmu.md) §4.1. The sections below cover what is
@@ -181,7 +182,7 @@ logical-address anatomy:
 | Self-relocation | `$400`–`$452` | relocates code into segment 122; `JSR (A2)` at `$452` jumps to `$F5FEA4` — segment 122, page `$FF` |
 
 The VIA1 register addresses are the standard Lisa COPS channel — port A at `$FCDD83`, the IFR at
-`$FCDD9B`, register stride 2 — documented in [lisa.md §10.1](../machines/lisa/lisa.md), with the
+`$FCDD9B`, register stride 2 — documented in [lisa.md](../machines/lisa/lisa.md) §10.1, with the
 CA1/CA2 strobe and acknowledge semantics in [cops](../machines/lisa/cops.md) §3.2. The COPS
 byte classes the decoder separates are the standard response stream — reset/status pairs, mouse
 triplets, key events ([cops](../machines/lisa/cops.md) §2.3–§2.6) — with the key code set of
@@ -192,7 +193,7 @@ installs a fault-recovery PC in a low-memory slot and walks the address space un
 faults, which requires that a bus error during the probe can be caught and vectored in the
 already-mapped environment (§3.4). The MMU trampoline wraps every descriptor write in the START
 strobe pair — the setup-mode bypass the MMU provides for exactly this purpose
-([mmu](../machines/lisa/mmu.md) §3.5; [lisa.md §4.7](../machines/lisa/lisa.md), §6.1) — so
+([mmu](../machines/lisa/mmu.md) §3.5; [lisa.md](../machines/lisa/lisa.md) §4.7, §6.1) — so
 the boot program reprograms segments from translated code.
 
 Two boot programs exist: the floppy's (loaded by the ROM's floppy boot sequence,
@@ -305,7 +306,7 @@ segments, per-segment SOR/SLR descriptors and four contexts ([mmu](../machines/l
 ### 2.6 The kernel's trap machinery
 
 The kernel installs its own exception handling over the Lisa's exception vector table
-([lisa.md §7.2](../machines/lisa/lisa.md) — vectors at logical `$0`–`1FF). The recorded
+([lisa.md](../machines/lisa/lisa.md) §7.2 — vectors at logical `$0`–`1FF). The recorded
 disassembly path of a user-mode bus error [2] (*observed*):
 
 | Step | Address (logical) | Role |
@@ -427,7 +428,7 @@ strongest evidence the contract is the hardware's.
 The console is the built-in video display, and the system's terminal type is the machine's own
 name: the maintenance-mode exchange is `TERM = (lisa)` / "Terminal type is lisa" [1] §1.5.5, and
 `/etc/getty` style console bring-up is implied by the respawn of a login over it [1] §1.5.5–§1.5.6.
-The video hardware is [lisa.md §8](../machines/lisa/lisa.md); how the kernel drives the display
+The video hardware is [lisa.md](../machines/lisa/lisa.md) §8; how the kernel drives the display
 (byte order, scroll, cursor) is not traced by the corpus ([§6](#6-open-questions), item 11).
 
 ## 4. Installation & bring-up
@@ -488,7 +489,12 @@ The recorded bring-up exercises steps 1 and 2 end-to-end [2] (*observed*): the `
 accept `y` and `5` from the keyboard, the 249 ProFile transactions of §3.3 run, the file system
 is made and checked — "/dev/root ** Phase 1–5 ... 54 files 609 blocks 6890 free" — the
 hard-disk boot program is installed, and the run ends at "Disk initialization complete." with
-the shutdown [2]. Steps 3–6 are documented but not recorded ([§6](#6-open-questions), item 12).
+the shutdown [2]. Steps 3 and 4 are recorded too [5] (*observed*): the reboot, the hard-disk
+boot program taking `pf(0,0)xenix` and loading the kernel from the ProFile, `firsttime`'s
+questions ("/usr on second profile?" answered `n`, "install OS?" `y`), the seven
+tar-from-floppy distribution reads with their disk swaps, and the end at "Xenix Installation
+complete." and "** Normal System Shutdown **". Steps 5 and 6 are documented but not recorded
+([§6](#6-open-questions), item 12).
 
 ### 4.4 The upgrade path: XENIX 2.3 to 3.0
 
@@ -594,7 +600,7 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
 - The keyboard input layer repeats held keys in software (§3.2) [2] (*observed*).
 - The guide's power-on "click" — "listen closely — the click occurs soon after you turn on the
   power" [1] §1.5.1 — is the soft-power relay engaging; the identification is *inferred from
-  the Lisa's soft-power architecture* ([lisa.md §11.6](../machines/lisa/lisa.md)), not from the
+  the Lisa's soft-power architecture* ([lisa.md](../machines/lisa/lisa.md) §11.6), not from the
   guide.
 - `hdinit`'s abort path is a clean halt: `n` at the continue prompt reaches "Normal System
   Shutdown" without touching the disk [1] §1.5.2.
@@ -631,9 +637,9 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
     `$1536`'s function is not decoded.
 11. **The console driver.** The terminal type is `lisa` [1] §1.5.5; how the kernel drives the
     video hardware — byte order, scrolling, cursor, attributes — is not traced.
-12. **The multi-disk install.** The recorded bring-up ends at `hdinit` completion; the
-    `firsttime` floppy-copy flow, the `/usr` split across two ProFiles, and the completed
-    system's boot and login are documented [1] §1.5.3–§1.5.6 but not recorded.
+12. **The rest of the install.** Steps 1–4 are recorded [5]; the `/usr` split across two
+    ProFiles, the root password and first user account (steps 5–6) and the completed
+    system's login are documented [1] §1.5.3–§1.5.6 but not recorded.
 13. **The COPS command `$7C`.** Its decode in the COPS command set, its issuer (boot program or
     kernel), and the consumer of the mouse deltas it enables (§3.2) are not established.
 14. **XENIX 2.3.** Evidenced only as the upgrade's source version [1] §1.7 — media, behaviour
@@ -674,3 +680,7 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
    resident OS: the OS boot loader's device read-in (source-LDPROF.TEXT with source-LDEQU.TEXT),
    and the `BUS_ERR` demand-load handler's group-0 frame parsing, per-opcode saved-PC
    adjustments and TST stack-overflow path (SOURCE-EXCEPASM.TEXT).
+5. A complete SCO XENIX 3.0 installation on an emulated Lisa 2/5 with one 5 MB ProFile, driven
+   from the installation guide [1] §1.5.1–§1.5.4 (the `lisa-xenix-install` integration row,
+   2026): `hdinit`, the hard-disk boot with `pf(0,0)xenix`, `firsttime` and the seven
+   distribution floppies, to "Xenix Installation complete." (*observed*).

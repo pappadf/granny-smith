@@ -64,35 +64,15 @@
 // 6100's asterisk is the optional PDS adapter that carries the bridge itself
 // -- see pm6100.c, which declares no slots AND no BART.
 //
-// The three NuBus connectors behind BART: $C/$D/$E.
-//
-// This is what the SOFTWARE uses, and it is the thing that matters — the
-// slot number selects the address window a card answers in, the sResource
-// the Slot Manager enumerates, and the pseudo-VIA2 interrupt bit the OS
-// enables.  Measured on the shipping ROM: a booted 8100 enables slot-
-// interrupt bits $38, i.e. bits 3/4/5, which under the Mac II bit = slot-9
-// numbering are exactly $C/$D/$E — always those three, whichever connector
-// holds a card — with bit 6 the built-in video VBL (it appears in the mask
-// only when built-in video exists).  The ROM's own PDM slot-interrupt path
-// masks the slot bits with $78, bits 3-6, agreeing.
-//
-// An earlier revision of this file declared $B/$C/$D from the schematic
-// silkscreen (051-0333 rev A sheet 22, where the 96-pin connectors
-// J11/J12/J13 are labelled NuBus Slot B, C and D).  That numbering is a
-// board-level label, not the slot ID the software uses: a card seated in
-// $B lands on interrupt bit 2, which nothing enables and nothing services,
-// so its /NMRQ latched and stayed latched forever.  The Slot Manager then
-// never ran that slot's VBL task queue — which, when the card is the main
-// screen, is where the cursor task lives, so the mouse stopped moving.
-// Each ships empty; the boot document names a card per slot.
-//
-// Apple's names for them are the silkscreen's -- NuBus slot B, C and D -- and
-// those are what the configuration shows, with the slot ID the software uses
-// as the detail.
-const struct nubus_slot_decl pdm_nubus_slots_cde[] = {
-    {.slot = 0xC, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot B", .fill_order = 1},
-    {.slot = 0xD, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot C", .fill_order = 2},
-    {.slot = 0xE, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot D", .fill_order = 3},
+// The three NuBus connectors behind BART: slots $B/$C/$D, labelled NuBus
+// slot B, C and D on the board.  The pseudo-VIA2 slot-bank bit of a slot is
+// slot - 9 (bits 2/3/4), each with its own enable; $E (bit 5) is the PDS
+// video pseudo-slot, decoded by BART but not a connector.  Each ships
+// empty; the boot document names a card per slot.
+const struct nubus_slot_decl pdm_nubus_slots_bcd[] = {
+    {.slot = 0xB, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot B", .fill_order = 1},
+    {.slot = 0xC, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot C", .fill_order = 2},
+    {.slot = 0xD, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot D", .fill_order = 3},
     {0},
 };
 
@@ -251,6 +231,9 @@ static void pdm_board_reset(void *self) {
     swim3_reset(a->swim3);
     pdm_hmc_reset(b->hmc);
     pdm_video_update(a->video); // blanked power-on raster follows the reset regs
+    // Drive the CPU line from the reset state, as the TNT and Gossamer resets
+    // do: a source pending before the reset must not leave it asserted.
+    pdm_amic_recompute(a);
 }
 
 static const object_life_t pdm_board_life = {.reset = pdm_board_reset};

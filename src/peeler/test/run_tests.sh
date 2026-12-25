@@ -22,7 +22,7 @@
 # Options:
 #   --peeler <path>      Path to peeler executable
 #   --test-dir <dir>     Directory containing test cases (may be repeated)
-#   --output-dir <dir>   Temp directory for outputs (default: /tmp/peeler_test)
+#   --output-dir <dir>   Temp directory for outputs (default: a fresh mktemp -d)
 #   --verbose            Print peeler output on failure
 #   --keep-files         Keep extracted files after testing
 #   <name>               Run a single named test case
@@ -41,7 +41,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PEELER=""
 declare -a TEST_DIRS=()
-OUTPUT_DIR="/tmp/peeler_test"
+OUTPUT_DIR=""
 VERBOSE=false
 KEEP_FILES=false
 SINGLE_TEST=""
@@ -70,7 +70,7 @@ When invoked with no --peeler / --test-dir, the script auto-detects:
 Options:
     --peeler <path>      Path to peeler executable
     --test-dir <dir>     Directory containing test cases (may be repeated)
-    --output-dir <dir>   Temp directory for outputs (default: /tmp/peeler_test)
+    --output-dir <dir>   Temp directory for outputs (default: a fresh mktemp -d)
     --verbose            Print peeler output on failure
     --keep-files         Keep extracted files after testing
     <test-name>          Run only the named test case
@@ -143,6 +143,13 @@ for td in "${TEST_DIRS[@]}"; do
     fi
 done
 
+# A private directory unless one is given: concurrent runs must not share it
+if [[ -z "$OUTPUT_DIR" ]]; then
+    OUTPUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/peeler_test.XXXXXX")
+    REMOVE_OUTPUT_DIR=true
+else
+    REMOVE_OUTPUT_DIR=false
+fi
 mkdir -p "$OUTPUT_DIR"
 
 # ============================================================================
@@ -195,7 +202,10 @@ if [[ -n "$SINGLE_TEST" ]]; then
 fi
 
 if [[ ${#test_cases[@]} -eq 0 ]]; then
-    echo -e "${YELLOW}No test cases found in $TEST_DIR${NC}"
+    # A suite without cases (its fixtures missing) is a failure, not a pass
+    echo -e "${RED}No test cases found in $TEST_DIR${NC}"
+    global_failed=$((global_failed + 1))
+    global_failed_tests+=("$suite_label: no test cases")
     continue
 fi
 
@@ -248,9 +258,57 @@ for name in "${test_cases[@]}"; do
         continue
     fi
 
-    # Validate checksums
+    # Validate checksums, and that exactly the expected files were written:
+    # md5sum -c alone does not see an extra file, or one that should be
+    # there but is not listed.
+    # (AppleDouble "._" sidecars are compared too when the case lists any;
+    # the older cases list only the files themselves.)
+    expected=$(grep -v '^#' "$test_src/md5sums.txt" | sed -E 's/^[0-9a-f]+ [ *]?//; s|^\./||' | sort)
+    actual=$(cd "$test_out" && find . -type f | sed 's|^\./||' | sort)
+    if ! grep -q '\(^\|/\)\._' <<< "$expected"; then
+        actual=$(grep -v '\(^\|/\)\._' <<< "$actual" || true)
+    fi
+    if [[ "$expected" != "$actual" ]]; then
+        echo -e "${RED}  FAIL: $name — the files written are not the expected list${NC}"
+        if $VERBOSE; then
+            diff <(echo "$expected") <(echo "$actual") | sed 's/^/    /'
+        fi
+        ((failed++))
+        failed_tests+=("$name: file list mismatch")
+        continue
+    fi
+    # The structure API (what the emulator uses): list, then extract each
+    # listed file and compare it with the buffer API's checksum.
+    if ! listing=$("$PEELER" list "$input_file" 2>&1); then
+        echo -e "${RED}  FAIL: $name — peeler list failed${NC}"
+        ((failed++))
+        failed_tests+=("$name: list error")
+        continue
+    fi
+    struct_ok=true
+    extracted=0
+    while IFS= read -r member; do
+        [[ -z "$member" ]] && continue
+        want=$(grep -v '^#' "$test_src/md5sums.txt" | awk -v m="$member" '{h=$1; sub(/^[0-9a-f]+ [ *]?/, ""); sub(/^\.\//, ""); if ($0 == m) print h}')
+        [[ -z "$want" ]] && continue # a file the buffer API names otherwise
+        extracted=$((extracted + 1))
+        xdir="$test_out/.extract"
+        rm -rf "$xdir"
+        if ! "$PEELER" extract "$input_file" "$member" "$xdir" >/dev/null 2>&1 ||
+           [[ "$(md5sum < "$xdir/${member##*/}" | awk '{print $1}')" != "$want" ]]; then
+            struct_ok=false
+            $VERBOSE && echo "    extract mismatch: $member"
+        fi
+    done < <(echo "$listing" | grep -v '^#' | grep -v '^dir ' | sed -E 's/^([^ ]+ +){4}//')
+    rm -rf "$test_out/.extract"
+    if ! $struct_ok; then
+        echo -e "${RED}  FAIL: $name — the structure API extracts other bytes${NC}"
+        ((failed++))
+        failed_tests+=("$name: structure API mismatch")
+        continue
+    fi
     if (cd "$test_out" && md5sum -c "$test_src/md5sums.txt" >/dev/null 2>&1); then
-        echo -e "${GREEN}  PASS: $name${NC}"
+        echo -e "${GREEN}  PASS: $name${NC} ($extracted extracted through the structure API)"
         ((passed++))
     else
         echo -e "${RED}  FAIL: $name — checksum mismatch${NC}"
@@ -311,6 +369,16 @@ if [[ ${#TEST_DIRS[@]} -gt 1 ]]; then
             echo "  $f"
         done
     fi
+fi
+
+if $REMOVE_OUTPUT_DIR; then
+    rm -rf "$OUTPUT_DIR"
+fi
+
+# A run that tested nothing (a test name no suite has) is no pass
+if [[ $((global_passed + global_failed)) -eq 0 ]]; then
+    echo -e "${RED}No test case ran${NC}${SINGLE_TEST:+ (no case named '$SINGLE_TEST')}" >&2
+    exit 1
 fi
 
 if [[ $global_failed -gt 0 ]]; then
