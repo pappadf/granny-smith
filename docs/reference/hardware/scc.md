@@ -219,14 +219,14 @@ Shared register controlling overall interrupt operation and reset.
 **Bit D4:** Status high/low - controls vector modification bit positions  
 **Bits D7-D6: Reset commands**
 - `00` - No reset
-- `01` - Reserved
-- `10` - Channel reset
-- `11` - Hardware reset
+- `01` - Channel reset B
+- `10` - Channel reset A
+- `11` - Force hardware reset
 
 #### WR10 - Miscellaneous Tx/Rx Control
 
 **Bit D0:** 6-bit/8-bit sync (0=8-bit, 1=6-bit)  
-**Bit D1:** Loop mode (internal loopback)  
+**Bit D1:** Loop mode (SDLC loop mode; internal loopback is WR14 D4)  
 **Bit D2:** Abort/Flag on underrun (SDLC)  
 **Bit D3:** Mark/Flag idle (0=mark idle, 1=flag idle)  
 **Bit D4:** Go active on poll (SDLC loop mode)  
@@ -341,10 +341,11 @@ Returns the oldest character from the 3-byte receive FIFO.
 
 #### RR10 - Miscellaneous Status
 
-**Bit D0:** On loop (SDLC loop mode)  
-**Bit D1:** Loop sending  
-**Bit D2:** Two clocks missing (DPLL)  
-**Bit D3:** One clock missing (DPLL)
+**Bit D1:** On loop (SDLC loop mode)  
+**Bit D4:** Loop sending  
+**Bit D6:** Two clocks missing (DPLL)  
+**Bit D7:** One clock missing (DPLL)  
+**Bits D0, D2, D3, D5:** read 0
 
 #### RR12 - Lower Byte of BRG Time Constant
 
@@ -868,7 +869,7 @@ a garbled boot look like clean output.
 late and an assertion against the text is missing bytes rather than merely
 failing. Assert it is zero alongside whatever you assert about the text.
 
-Before this pair, serial output could only be read by turning on the `scc` log
-category (`log.set scc 5`) and reassembling `wr8 ch=0 value=0x..` lines by
+Before this pair, serial output could only be read by raising the SCC's log
+class (`log.set class=z8530 level=5`) and reassembling `wr8 ch=0 value=0x..` lines by
 eye.  That still works and remains useful for watching a boot live; `sent()` is
 what turns the same text into a script assertion.
