@@ -3,7 +3,7 @@
 [![CI](https://github.com/pappadf/granny-smith/actions/workflows/tests.yml/badge.svg)](https://github.com/pappadf/granny-smith/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Granny Smith** is a browser-first Macintosh and Apple Lisa emulator spanning 56 computer models, from the Lisa 2 to the beige Power Macintosh G3 and the Apple Network Server.
+**Granny Smith** is a browser-first Macintosh and Apple Lisa emulator spanning 56 computer models (57 machine profiles), from the Lisa 2 to the beige Power Macintosh G3 and the Apple Network Server.
 
 > **See it:** [Demos of PlainTalk speech recognition, A/UX, Marathon, and more](GALLERY.md)
 
@@ -83,7 +83,7 @@ The emulated computer models have been tested with various combinations of the f
 
 Two principles guide the project: **stay true to the hardware**, and **keep it simple**. That may sound like a contradiction, as faithful hardware emulation rarely is simple, but we try to find a sweet spot between the two:
 
-True to the hardware means that compatibility is achieved by behaving like the real underlying hardware, not by patching around differences. Machines boot their original, unpatched ROMs, and every needed on-board device the software touches is modeled. Chip behaviour is pinned against Apple documentation, chip datasheets, Apple's own system software sources.
+True to the hardware means that compatibility is achieved by behaving like the real underlying hardware, not by patching around differences. Machines boot their original, unpatched ROMs, and every needed on-board device the software touches is modeled. Chip behaviour is pinned against published Apple documentation and chip datasheets.
 
 Keeping it simple means for users that the emulator runs in the browser with no installation. For developers, it means a highly portable C11 core with no special runtime requirements.
 
