@@ -624,7 +624,7 @@ mouse.move X Y [mode]
 |--------|-----------|
 | `"global"` | Writes MTemp, RawMouse, Mouse to (X, Y).  Sets CrsrNew = CrsrCouple.  Recommended for test scripts. |
 | `"hw"` / `"relative"` | Injects relative deltas (X, Y) through the hardware path — ADB on ADB machines, the quadrature encoder on a Plus. |
-| `"aux"` | A/UX MAE routing. |
+| `"aux"` | A/UX MAE routing: the position is stored in the Toolbox globals of the address space that ran in user mode last, and only if every one of them is user-writable there. A Unix program has write-protected text at those addresses; a move that would land in one is reported as skipped and writes nothing. |
 | `"default"` (or omitted) | Computes the delta from the current MTemp to (X, Y), less any motion still queued at the ADB mouse, and injects it.  Closed-loop: the guest moves the cursor, so the result lands once the guest has consumed the reports. |
 
 **Coordinate convention:** `mouse.move X Y` where X = horizontal (column),

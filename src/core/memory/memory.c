@@ -1130,6 +1130,14 @@ static bool phys_write_n(uint32_t phys, uint32_t value, unsigned size) {
         if (!host[i] || !writable)
             return false; // unmapped, a device, or ROM: nothing written
     }
+    // A bus master or the debugger writing over cached code: one report for
+    // bytes that are contiguous on the host, one per byte across a page seam
+    if (host[size - 1] == host[0] + (size - 1)) {
+        memory_host_written(host[0], size);
+    } else {
+        for (unsigned i = 0; i < size; i++)
+            memory_host_written(host[i], 1);
+    }
     for (unsigned i = 0; i < size; i++)
         *host[i] = (uint8_t)(value >> (8 * (size - 1 - i))); // most significant byte first
     return true;

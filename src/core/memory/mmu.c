@@ -1072,11 +1072,14 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
     out->span_bits = r.page_size_bits;
 }
 
-// Translate against an explicit CRP root (e.g. a snapshot of MAE's CRP).
+// Translate against an explicit CRP root (e.g. a snapshot of MAE's CRP), as
+// a user-mode read or write of that address space would be translated.
 // Side-effect-free: a user-mode walk from the supplied root, which leaves the
 // MMU's own CRP untouched (it used to be swapped in and back out).  TT checks are skipped for the page offset only
 // after the walk to keep the result page-faithful to the supplied CRP.
-bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t crp_root, uint32_t *pa_out) {
+// A page the process itself could not access that way (supervisor-only, or
+// write-protected for a write: a Unix program's text) does not translate.
+bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t crp_root, bool write, uint32_t *pa_out) {
     if (!mmu || !pa_out)
         return false;
     // Without a known CRP we cannot reach the target address space.
@@ -1089,7 +1092,7 @@ bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t cr
     }
     // TT registers do not depend on the CRP, so an early TT match is
     // valid for the supplied address space too.
-    if (mmu_check_tt(mmu, logical_addr, false, /*supervisor=*/false)) {
+    if (mmu_check_tt(mmu, logical_addr, write, /*supervisor=*/false)) {
         *pa_out = logical_addr;
         return true;
     }
@@ -1098,6 +1101,9 @@ bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t cr
     mmu_walk_result_t result = mmu_table_walk_from(mmu, crp_root, "crp", logical_addr, false, /*supervisor=*/false,
                                                    /*update_um=*/false, NULL, 0);
     if (!result.valid)
+        return false;
+    // The protection the process's own access would meet
+    if (result.supervisor_only || (write && result.write_protected))
         return false;
     *pa_out = result.physical_addr;
     return true;

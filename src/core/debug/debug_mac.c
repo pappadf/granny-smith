@@ -266,47 +266,22 @@ static int set_mouse_hw(long dx, long dy) {
     return 0;
 }
 
-// Translate `va` against the cached MAE user CRP and write `value` to the
-// resolved physical address as a 16-bit big-endian word, bypassing the
-// SoA fast path entirely.  Returns true on success; false if the CRP
-// snapshot is empty or the page isn't mapped in MAE's address space.
-static bool aux_write_uint16(uint32_t va, uint16_t value) {
-    uint32_t pa = 0;
-    if (!mmu_translate_with_crp(g_mmu, va, g_mmu->last_user_crp, &pa))
-        return false;
-    return memory_phys_write16(pa, value);
+// Translate `va` against the cached user CRP, as that process's own
+// user-mode read or write of it.  False if the CRP snapshot is empty, the
+// page isn't mapped there, or the process could not make the access itself
+// (a Unix program's write-protected text sits at the Toolbox globals'
+// addresses).
+static bool aux_translate(uint32_t va, bool write, uint32_t *pa) {
+    return mmu_translate_with_crp(g_mmu, va, g_mmu->last_user_crp, write, pa);
 }
 
-// Same as aux_write_uint16 but for a single byte (used for CrsrNew).
-static bool aux_write_uint8(uint32_t va, uint8_t value) {
-    uint32_t pa = 0;
-    if (!mmu_translate_with_crp(g_mmu, va, g_mmu->last_user_crp, &pa))
-        return false;
-    return memory_phys_write8(pa, value);
-}
-
-// Same as aux_write_uint16 but for an 8-bit read (used to sample CrsrCouple).
-// Returns false (and leaves *out untouched) if the page isn't mapped.
-static bool aux_read_uint8(uint32_t va, uint8_t *out) {
-    uint32_t pa = 0;
-    if (!mmu_translate_with_crp(g_mmu, va, g_mmu->last_user_crp, &pa))
-        return false;
-    *out = memory_phys_read8(pa);
-    return true;
-}
-
-// Count of the aux writes attempted and of those that landed
+// One Toolbox global the aux route writes: its address, width and value
 typedef struct {
-    int ok;
-    int total;
-} aux_tally_t;
-
-// Record one aux write's outcome in the tally
-static void aux_tally(aux_tally_t *t, bool ok) {
-    t->total++;
-    if (ok)
-        t->ok++;
-}
+    uint32_t va; // user virtual address of the global
+    uint32_t pa; // physical address it translates to for a write
+    uint16_t value; // value to store
+    bool byte; // an 8-bit global (CrsrNew), else a 16-bit word
+} aux_store_t;
 
 // Set mouse position under A/UX 3.0 Mac OS compatibility (MAE).
 //
@@ -322,7 +297,7 @@ static void aux_tally(aux_tally_t *t, bool ok) {
 // under A/UX a write made while supervisor is active lands on the kernel's
 // $0828 region instead.  Forbidden under A/UX.
 //
-// `--aux` translates each VA against the *cached MAE CRP*
+// `--aux` translates each VA against the *cached user CRP*
 // (`mmu_state_t.last_user_crp`, snapshotted by cpu_internal.h on every
 // supervisor→user transition) and writes directly to the resolved
 // physical address via `memory_phys_write16`.  Three consequences:
@@ -336,10 +311,17 @@ static void aux_tally(aux_tally_t *t, bool ok) {
 //      call, so there is no recurring race against MAE's own cursor
 //      updates.
 //
+// The cached CRP is that of whichever process ran in user mode last, and
+// that is not always a Toolbox one: a Unix program (an X client, a shell)
+// has its write-protected text at the same low addresses, and the kernel
+// shares those text pages between processes and keeps them cached after
+// exit.  A store there would patch the program's code for every later run
+// of it.  So each target is translated as the process's own user-mode
+// write: unless every one of them is user-writable in that address space
+// nothing is written at all, and the move is reported as skipped.
+//
 // If no user-mode entry has been observed yet (`last_user_crp == 0`),
-// or the snapshot CRP doesn't map a page for one of the target VAs, the
-// write is reported as failed and silently skipped — better than landing
-// on the wrong page.
+// the move is likewise reported and skipped.
 static int set_mouse_aux(long x, long y) {
     uint32_t addr_MTemp = debug_mac_lookup_global_address("MTemp");
     uint32_t addr_RawMouse = debug_mac_lookup_global_address("RawMouse");
@@ -365,29 +347,53 @@ static int set_mouse_aux(long x, long y) {
     uint16_t v = (uint16_t)(y & 0xFFFF); // vertical word
     uint16_t h = (uint16_t)(x & 0xFFFF); // horizontal word
 
-    // Write Toolbox position globals into MAE's address space.  Each
-    // write is independent so a partial mapping reports cleanly.
-    aux_tally_t tally = {0, 0};
-    aux_tally(&tally, aux_write_uint16(addr_MTemp, v));
-    aux_tally(&tally, aux_write_uint16(addr_MTemp + 2, h));
-    aux_tally(&tally, aux_write_uint16(addr_RawMouse, v));
-    aux_tally(&tally, aux_write_uint16(addr_RawMouse + 2, h));
+    // Read CrsrCouple, which CrsrNew is set from to signal MAE's cursor VBL
+    // task (the standard technique, used by --global too).
+    uint8_t couple = 0xFF;
+    uint32_t couple_pa = 0;
+    if (addr_CrsrCouple && aux_translate(addr_CrsrCouple, false, &couple_pa))
+        couple = memory_phys_read8(couple_pa);
+
+    // The Toolbox position globals, and the cursor-moved flag
+    aux_store_t stores[7];
+    int n = 0;
+    stores[n++] = (aux_store_t){addr_MTemp, 0, v, false};
+    stores[n++] = (aux_store_t){addr_MTemp + 2, 0, h, false};
+    stores[n++] = (aux_store_t){addr_RawMouse, 0, v, false};
+    stores[n++] = (aux_store_t){addr_RawMouse + 2, 0, h, false};
     if (addr_Mouse) {
-        aux_tally(&tally, aux_write_uint16(addr_Mouse, v));
-        aux_tally(&tally, aux_write_uint16(addr_Mouse + 2, h));
+        stores[n++] = (aux_store_t){addr_Mouse, 0, v, false};
+        stores[n++] = (aux_store_t){addr_Mouse + 2, 0, h, false};
+    }
+    stores[n++] = (aux_store_t){addr_CrsrNew, 0, couple, true};
+
+    // Every one must be user-writable in the cached address space, or it is
+    // not a Toolbox one and nothing is written.
+    int writable = 0;
+    for (int i = 0; i < n; i++)
+        if (aux_translate(stores[i].va, true, &stores[i].pa))
+            writable++;
+    uint32_t crp = (uint32_t)(g_mmu->last_user_crp & 0xFFFFFFFF);
+    if (writable != n) {
+        // Best-effort: a process without MAE's globals (a Unix program, e.g.
+        // under X11) is a state of the guest, reported rather than failed.
+        out_printf("set-mouse --aux: skipped, the address space of user CRP $%08X is not a Toolbox one "
+                   "(%d/%d mouse globals user-writable); nothing written\n",
+                   crp, writable, n);
+        return 0;
     }
 
-    // Signal MAE's cursor VBL task: copy CrsrCouple → CrsrNew (standard
-    // technique used by --global too).
-    uint8_t couple = 0xFF;
-    if (addr_CrsrCouple)
-        (void)aux_read_uint8(addr_CrsrCouple, &couple);
-    aux_tally(&tally, aux_write_uint8(addr_CrsrNew, couple));
+    // Write them into MAE's address space
+    int ok = 0;
+    for (int i = 0; i < n; i++) {
+        bool done = stores[i].byte ? memory_phys_write8(stores[i].pa, (uint8_t)stores[i].value)
+                                   : memory_phys_write16(stores[i].pa, stores[i].value);
+        if (done)
+            ok++;
+    }
 
     out_printf("set-mouse --aux: wrote MTemp/RawMouse/Mouse = (h=%d, v=%d) via MAE CRP $%08X (%d/%d writes ok)\n",
-               (int)x, (int)y, (uint32_t)(g_mmu->last_user_crp & 0xFFFFFFFF), tally.ok, tally.total);
-    // Best-effort: a partial mapping (a process without MAE's globals mapped,
-    // e.g. under X11) is reported above, not failed.
+               (int)x, (int)y, crp, ok, n);
     return 0;
 }
 
