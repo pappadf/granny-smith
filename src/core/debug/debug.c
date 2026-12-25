@@ -1230,6 +1230,26 @@ static void trace_add_pc_entry(debug_t *debug, uint32_t pc);
 // splitting the core's "mnemonic\toperands" text.  Returns bytes consumed
 // (so callers advance the address arch-neutrally); 2 as a safe fallback
 // when no machine/core is up.
+// Split one disassembled instruction (the cpu_debug_if_t `disasm` text) into
+// a row's mnemonic and operands: at the tab, or -- for an algebraic
+// syntax with no mnemonic column, like the DSP3210's -- all of it as the
+// mnemonic.  An empty text is an illegal encoding.
+static void split_disasm(const char *buf, char *mnem, size_t mnem_len, char *ops, size_t ops_len) {
+    if (!buf[0]) {
+        snprintf(mnem, mnem_len, "ILLEGAL");
+        ops[0] = '\0';
+        return;
+    }
+    const char *tab = strchr(buf, '\t');
+    if (!tab) {
+        snprintf(mnem, mnem_len, "%s", buf);
+        ops[0] = '\0';
+        return;
+    }
+    snprintf(mnem, mnem_len, "%.*s", (int)(tab - buf), buf);
+    snprintf(ops, ops_len, "%s", tab + 1);
+}
+
 // The split text's buffers: the longest mnemonic the 68K decoder produces is
 // a 32-character trap name (_CaseAndMarkSensitiveEqualString, measured over
 // every opcode), which a 31-character cap used to truncate.
@@ -1237,32 +1257,12 @@ static void trace_add_pc_entry(debug_t *debug, uint32_t pc);
 #define DISASM_OPERANDS_MAX 80
 
 static int disasm_at(uint32_t pc, char mnemonic[DISASM_MNEMONIC_MAX], char operands[DISASM_OPERANDS_MAX]) {
-    char buf[100];
-    int i, n;
-
+    char buf[100] = "";
+    int n = 2;
     const cpu_debug_if_t *dif = system_cpu_debug_if();
-    if (!dif) {
-        buf[0] = '\0';
-        n = 2;
-    } else {
+    if (dif)
         n = dif->disasm(dif->ctx, pc, buf, sizeof(buf));
-    }
-
-    if (strlen(buf) == 0) {
-        snprintf(mnemonic, DISASM_MNEMONIC_MAX, "ILLEGAL");
-        operands[0] = '\0';
-    } else {
-        // Bounded so there is always room for the NUL even if the core's
-        // disasm ever returns an opcode without a tab separator.
-        for (i = 0; i < DISASM_MNEMONIC_MAX - 1 && buf[i] != '\0' && buf[i] != '\t'; i++)
-            mnemonic[i] = buf[i];
-        mnemonic[i] = '\0';
-        if (buf[i] == '\t')
-            snprintf(operands, DISASM_OPERANDS_MAX, "%s", buf + i + 1);
-        else
-            operands[0] = '\0';
-    }
-
+    split_disasm(buf, mnemonic, DISASM_MNEMONIC_MAX, operands, DISASM_OPERANDS_MAX);
     return n;
 }
 
@@ -3647,26 +3647,6 @@ void debug_view_end(int prev) {
         lisa_mmu_debug_view_set(prev);
 }
 
-// Split one disassembled instruction (the cpu_debug_if_t `disasm` text) into
-// the row's mnemonic and operands: at the tab, or -- for an algebraic
-// syntax with no mnemonic column, like the DSP3210's -- all of it as the
-// mnemonic.  An empty text is an illegal encoding.
-static void frame_split_disasm(const char *buf, char *mnem, size_t mnem_len, char *ops, size_t ops_len) {
-    if (!buf[0]) {
-        snprintf(mnem, mnem_len, "ILLEGAL");
-        ops[0] = '\0';
-        return;
-    }
-    const char *tab = strchr(buf, '\t');
-    if (!tab) {
-        snprintf(mnem, mnem_len, "%s", buf);
-        ops[0] = '\0';
-        return;
-    }
-    snprintf(mnem, mnem_len, "%.*s", (int)(tab - buf), buf);
-    snprintf(ops, ops_len, "%s", tab + 1);
-}
-
 // The frame of one CPU-like core -- `debug.frame`, `machine.cpu.frame` and
 // an auxiliary core's `frame` (machine.dsp) all answer this, so the Debug
 // view renders any of them with one component.  Bundles the register file,
@@ -3736,7 +3716,7 @@ value_t debug_frame_build(const cpu_debug_if_t *dif, const char *who, int argc, 
         val_map_put(row, "valid", val_bool(valid));
         buf[0] = '\0';
         int n = dif->disasm(dif->ctx, addr, buf, sizeof(buf)); // bytes consumed
-        frame_split_disasm(buf, mnem, sizeof(mnem), ops, sizeof(ops));
+        split_disasm(buf, mnem, sizeof(mnem), ops, sizeof(ops));
         val_map_put(row, "mnem", val_str(mnem));
         val_map_put(row, "ops", val_str(ops));
         val_list_push(&rows, &n_rows, &cap_rows, val_map_finish(row));
