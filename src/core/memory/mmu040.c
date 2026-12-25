@@ -398,9 +398,9 @@ bool mmu040_handle_fault(struct mmu_state *bus, uint32_t logical_addr, bool writ
     // Three-level walk with architectural U/M updates.
     m040_walk_result_t r = m040_walk(mmu, bus, logical_addr, write, supervisor, true, NULL, NULL);
 
-    // Publish the walk's MMUSR, mirroring the PMMU path: kernels read the
-    // status from their bus-error handlers without issuing PTEST.
-    mmu->mmusr = r.valid ? r.mmusr : 0;
+    // MMUSR is not touched: on the 68040 only PTEST writes it (MC68040UM
+    // 3.1.3), and a handler that issues PTEST and then reads MMUSR must not
+    // lose the result to a TLB miss in between.
 
     if (!r.valid) {
         g_bus_error_is_pmmu = true; // nonresident: handler pages in, retries
@@ -513,8 +513,8 @@ void mmu040_ptest(mmu040_state_t *mmu, uint32_t addr, bool write, uint32_t fc) {
         return;
     }
     if (ttr_lookup(mmu, addr, supervisor)) {
-        // TTR hit: transparent + resident (MC68040UM Table 3-?; PA = LA).
-        mmu->mmusr = (addr & MMUSR040_PA_MASK) | MMUSR040_T | MMUSR040_R;
+        // TTR hit: T and R set, all other bits zero (MC68040UM 3.1.4).
+        mmu->mmusr = MMUSR040_T | MMUSR040_R;
         return;
     }
     if (!mmu->bus) {

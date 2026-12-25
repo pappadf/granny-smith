@@ -449,6 +449,13 @@ TEST(ptest_builds_mmusr) {
     mmu040_ptest(c.mmu, TEST_LA + 0x345, false, 5 /* supervisor data */);
     ASSERT_EQ_INT((int)(TEST_PA | MMUSR040_G | MMUSR040_R), (int)c.mmu->mmusr);
 
+    // Only PTEST writes MMUSR (MC68040UM 3.1.3): a demand walk for an
+    // ordinary access between PTEST and MOVEC leaves the result alone.
+    uint32_t tested = c.mmu->mmusr;
+    mmu040_invalidate_tlb(c.mmu);
+    (void)memory_read_uint8(TEST_LA + 0x10);
+    ASSERT_EQ_INT((int)tested, (int)c.mmu->mmusr);
+
     // PTEST for write sets M (the update protocol runs on PTEST too)
     mmu040_ptest(c.mmu, TEST_LA, true, 5);
     ASSERT_TRUE(c.mmu->mmusr & MMUSR040_M);
@@ -459,11 +466,10 @@ TEST(ptest_builds_mmusr) {
     mmu040_ptest(c.mmu, TEST_LA, false, 5);
     ASSERT_TRUE(!(c.mmu->mmusr & MMUSR040_R));
 
-    // TTR hit: T + R
+    // TTR hit: T and R, every other bit zero (MC68040UM 3.1.4) -- no PA
     mmu040_set_ttr(c.mmu, &c.mmu->dtt0, (1u << 15) | (2u << 13));
-    mmu040_ptest(c.mmu, 0x1234, false, 5);
-    ASSERT_TRUE(c.mmu->mmusr & MMUSR040_T);
-    ASSERT_TRUE(c.mmu->mmusr & MMUSR040_R);
+    mmu040_ptest(c.mmu, 0x5234, false, 5);
+    ASSERT_EQ_INT((int)(MMUSR040_T | MMUSR040_R), (int)c.mmu->mmusr);
     ctx_close(&c);
 }
 
