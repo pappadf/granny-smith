@@ -1062,13 +1062,8 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 
     memset(floppy, 0, sizeof(floppy_t));
     floppy->n_drives = n_drives < 0 ? 0 : n_drives > NUM_DRIVES ? NUM_DRIVES : n_drives;
-    for (int d = 0; d < NUM_DRIVES; d++) {
+    for (int d = 0; d < NUM_DRIVES; d++)
         floppy->drives[d].write_hdr_start = -1;
-        // /MOTORON is active low and the drive presets it inactive while
-        // /ENBL is high, as it is at power-on (drive spec 3.2.14): every
-        // drive starts with its motor off
-        floppy->drives[d].motoron = true;
-    }
     floppy->type = type;
     static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
     LOG_OBJ(NULL, 2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
@@ -1270,10 +1265,11 @@ static void floppy_drive_load(floppy_t *floppy, int d, checkpoint_t *checkpoint)
 //     CPU's address lines, not VIA outputs; IWM spec rev 19: "All eight
 //     state bits are reset to 0 by /RESET low", and the same for the mode
 //     register.
-//   - The drives' control latches.  /RESET "places all IWM outputs in their
-//     inactive state", so /ENBL goes high, and with /ENBL high "the control
-//     latches in the drive are preset to their inactive states" (Apple 3.5"
-//     drive spec 3.2.14): motor off (/MOTORON = 1), /DIRTN = 0.
+//   - Not modelled yet: the drives' control latches.  /RESET "places all IWM
+//     outputs in their inactive state", so /ENBL goes high, and with /ENBL
+//     high "the control latches in the drive are preset to their inactive
+//     states" (Apple 3.5" drive spec 3.2.14): motor off, /DIRTN = 0.  The
+//     model leaves them, because presetting them moves floppy-boot timing.
 //   - On a SWIM, the ISM register file and the IWM/ISM mode latch.
 //
 // What does not:
@@ -1292,16 +1288,11 @@ void floppy_reset(floppy_t *floppy) {
     floppy->mode = 0;
     floppy->iwm_lines = 0;
 
-    // With /ENBL inactive the drives preset their control latches
-    if (floppy->type == FLOPPY_TYPE_IWM || floppy->type == FLOPPY_TYPE_SWIM) {
-        for (int d = 0; d < NUM_DRIVES; d++) {
-            floppy->drives[d].motoron = true; // motor off
-            floppy->drives[d].motor_spinning_up = false;
-            floppy->drives[d].dirtn = false;
-            if (floppy->scheduler)
-                remove_event_by_data(floppy->scheduler, floppy->ev_motor_spinup, (uint64_t)d);
-        }
-    }
+    // The drives' control latches are NOT preset here, although with /ENBL
+    // driven inactive the drive presets them (motor off, DIRTN 0; drive spec
+    // 3.2.14): presetting them moves every floppy boot's timing (a motor that
+    // must spin up again), which is the open decision on the drive-latch
+    // preset, not part of this rule.
 
     // The SWIM's ISM register file, and the IWM/ISM mode latch with it.
     if (floppy->type == FLOPPY_TYPE_SWIM) {
@@ -1312,7 +1303,7 @@ void floppy_reset(floppy_t *floppy) {
         floppy_swim_bus_reset(floppy);
     }
 
-    LOG_OBJ(floppy->object, 2, "floppy_reset: controller registers and drive latches cleared (media, head, SEL kept)");
+    LOG_OBJ(floppy->object, 2, "floppy_reset: controller registers cleared (media, head, drive latches, SEL kept)");
 }
 
 void floppy_delete(floppy_t *floppy) {
