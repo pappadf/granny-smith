@@ -70,8 +70,7 @@ static DEF_GETTER(sched_attr_events) {
         val_map_put(b, "delta", val_int(delta));
         val_map_put(b, "data", val_uint(8, e->data));
         value_t entry = val_map_finish(b);
-        if (!val_list_push(&items, &len, &cap, entry)) {
-            value_free(&entry);
+        if (!val_list_push(&items, &len, &cap, entry)) { // freed entry already
             for (size_t i = 0; i < len; i++)
                 value_free(&items[i]);
             free(items);

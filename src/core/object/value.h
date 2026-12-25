@@ -158,9 +158,10 @@ value_t val_map_finish(value_map_builder_t *b);
 const value_t *value_map_get(const value_t *v, const char *key);
 
 // Append v to a growable value_t array (doubling capacity), the common
-// idiom for assembling a VK_LIST of unknown length before val_list. On
-// OOM frees v and returns false; the array so far stays valid so the
-// caller can free the partial list.
+// idiom for assembling a VK_LIST of unknown length before val_list.  Takes
+// ownership of v either way: on OOM it frees v and returns false, so the
+// caller must NOT free v again.  The array so far stays valid so the caller
+// can free the partial list.
 bool val_list_push(value_t **items, size_t *len, size_t *cap, value_t v);
 
 // === Lifetime ================================================================
