@@ -183,8 +183,8 @@ Provenance, row by row:
 
 The "boot-ROM level" column is the assignment the boot ROM programs early in startup, as
 established by ROM disassembly and POST traces [5]; sources 6, 7 and 9 are independently
-confirmed by the ROM's own driver code (`OSSMskPSwm = 1`, `OSSMskPScc = 4`, source 9 = 2)
-(`iop.md` §6, §13). Sources 12 and 13 are programmed by the ROM but their wiring is unknown
+confirmed by the ROM's own driver code (SWIM IOP level 1, SCC IOP level 4, source 9 level 2)
+([scsi-dma.md](scsi-dma.md) §1.2; [iop.md](iop.md) §13). Sources 12 and 13 are programmed by the ROM but their wiring is unknown
 (§6). The whole mapping is software-configurable — A/UX was expected to use different
 priorities [2] p. 14–15 — so these are conventions of Apple's System Software, not fixed
 hardware properties.
@@ -342,7 +342,7 @@ iteration starts clean; on exit the test restores the saved `level[10]` value [5
    [1] p. 119 — i.e. the autovectors `$19`–`$1F` are each pointed at a dispatcher that polls
    the pending word for sources at that level.
 4. The SCSI Manager arms the SCSI DMA wrapper's interrupt enable once, leaving it set for the
-   lifetime of the boot (`iop.md` §6).
+   lifetime of the boot ([scsi-dma.md](scsi-dma.md) §1.2).
 
 The resulting assignment observed in the ROM's own boot-time state [5]:
 
@@ -369,7 +369,7 @@ The autovector handler for level N, as reconstructed from ROM handler code [5]:
    `$207` for the 60.15 Hz tick).
 4. Write 1s to the serviced bits at `$202`/`$203` to clear them.
 
-Concrete ROM example (SCSI bulk read, `iop.md` §6): the wrapper raises source 9 on transfer
+Concrete ROM example (SCSI bulk read): the wrapper raises source 9 on transfer
 completion; the driver's wait loop spins on bit 9 of the pending byte at `$202`:
 
 ```
