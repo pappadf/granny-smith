@@ -39,13 +39,11 @@ The card identifies itself, in its own declaration ROM [4], as follows:
 | Functional sRsrcType | category $0003 catDisplay, cType $0001 typVideo, DrSW $0001 Apple, **DrHW $0019** | chip[$4A34] |
 | Format block | byteLanes $78 (byte lane 3), length $4000, CRC $D1629664 | chip[$7FEC] |
 
-**A note on names.** The frame-buffer controller ASIC is designated **JMFB** in Apple's internal
-designations of the era, and the card project appears under the name **Elmer**; the companion
-timing/interrupt controller, colour DAC and pixel-clock synthesizer are designated **Stopwatch**,
-**ACDC** and **Endeavor** respectively. None of these names appears in any Apple-published
-document in the evidence corpus — they are recovered designations from the reverse-engineering
-corpus around the card family, and this page uses them as the working names for the four register
-blocks. The expansion of the acronym "JMFB" is not established by any source in the corpus (§6.1).
+**A note on names.** The frame-buffer controller ASIC is **JMFB** in Apple's internal naming,
+and the card project is **Elmer**; the companion timing/interrupt controller, colour DAC and
+pixel-clock synthesizer are **Stopwatch**, **ACDC** and **Endeavor**. These are Apple's internal
+names — none appears in an Apple-published document — and this page uses them, and Apple's names
+for the registers and bits, as the names of the four register blocks and their contents. The expansion of the acronym "JMFB" is not established by any source in the corpus (§6.1).
 Everything asserted about the blocks below rests on the card's own ROM code and recorded guest
 behaviour, not on the names.
 
@@ -89,7 +87,7 @@ power and connector environment is the standard NuBus card envelope ([nubus.md](
 ### 1.4 Family and variants
 
 - The **Macintosh Display Card 4•8** is the monochrome sibling of the same design generation;
-  the reverse-engineering corpus places it on the same frame-buffer controller and register
+  it is believed to use the same frame-buffer controller and register
   model as this card (*inferred — unverified*; its declaration ROM, part 341-0801, is not in the
   corpus, §6.14).
 - The **Macintosh Display Card 8•24 GC** (1990) keeps a display path that "closely matches the
@@ -146,9 +144,9 @@ The known bit assignments, with the sense field read at the top:
 | 6 | video enable | $0040 | video-transfer-cycle enable; the final step of every mode sequence |
 | 3 | refresh | $0008 | VRAM refresh enable; set in the mode sequence and present in the post-PrimaryInit read-back |
 
-The mode writes in the card's own code always take the form `ANDI.W #$F1FF` (clear bits 14–9,
-preserving bit 15 and bits 8–0) followed by `ORI.W #<bit>`, so bits 13, 6 and 3 are placed one
-at a time as sequenced steps, and bit 15 is sticky once set [4] (*observed*; the per-bit names
+The mode writes in the card's own code always take the form `ANDI.W #$F1FF` (clear bits 11–9,
+preserving bits 15–12 and 8–0) followed by `ORI.W #<bit>`, so bits 13, 6 and 3 are placed one
+at a time as sequenced steps, and bits 15 and 13 are sticky once set [4] (*observed*; the per-bit names
 are the register-model reading of the family, *inferred* for bits 6/13/3 beyond their observed
 step roles). The driver's observed mode sequence is: set bit 13, wait for the clock to settle,
 set bit 15, set bit 3, program the CLUT defaults, fill the frame buffer, set bit 6 (§4.2).
@@ -354,7 +352,7 @@ video-base register in 32-byte units (§2.2.2). Two aperture facts follow.
 
 **First, the OS's screen pointer sits deep in slot space.** In a recorded boot of a Macintosh
 IIcx in 24-bit Memory Manager mode with the Two-Page monitor family active, the boot ROM
-resolves the screen base to **$F9900080** — slot base + $900000 + vpBaseOffset $80 — and
+resolves the screen base to **$F9900080** — slot base + $s00000 (here $900000, slot $9) + vpBaseOffset $80 — and
 QuickDraw's inner loops store through that pointer directly, with no address stripping
 (*observed*, [4] run-time session: ScrnBase at low-memory $0824 = $F9900080, ScreenRow $90,
 screen bounds 1152×870, screen size $100000). Writes there must reach the frame buffer.
@@ -362,7 +360,9 @@ screen bounds 1152×870, screen size $100000). Writes there must reach the frame
 **Second, the same byte is reachable at two offsets.** In 24-bit mode the MMU translates an
 address of the form $Fssx xxxx to $Fs0x xxxx ([nubus.md](../nubus.md) §2.3), so the pointer
 $F9900080 dereferences to slot offset $000080 in 24-bit mode — while a 32-bit-mode program
-holding the same pointer would reach slot offset $900080. Both land on the same frame-buffer
+holding the same pointer would reach slot offset $900080, and so do 24-bit-mode supervisor
+*writes* on the IIcx, whose ROM makes them transparent with TT1 = `$F00F8043`
+([display-card-24ac.md](display-card-24ac.md) §3.9). Both land on the same frame-buffer
 byte only if the card ignores the slot-space select bits above the first megabyte — i.e. if
 VRAM is decoded on /AD19–/AD0 alone, which is exactly the card-design book's recommendation
 for dual-mode addressing: "if you need less than 1 MB of address space... design your card to
@@ -403,11 +403,12 @@ The card's only interrupt is the vertical-blank interrupt on the slot's /NMRQ li
    ([declaration-rom.md](../declaration-rom.md) §10.3; [2] pp. 197–198).
 2. At vertical blanking the card asserts /NMRQ; the OS level-2 slot dispatcher calls the
    handler with A1 = `sqData`.
-3. The handler calls the OS vertical-retrace vector at low-memory $0DBC (`jVBLTask`), spins
+3. The handler calls `JSwapMMU` (low-memory $0DBC) with D0 = 1 to enter 32-bit mode, spins
    until the pending bit (bit 3 of the word at slot offset $2001CC) clears, acknowledges by
-   writing $00000001 to $200148, calls `jVBLTask` again, then routes the VBL to the screen's
-   gDevice chain through the vector at low-memory $0D28, passing the slot number recovered
-   from the register address; it returns "serviced" [4].
+   writing $00000001 to $200148, calls `JSwapMMU` again with the saved mode to switch back,
+   then runs the slot's VBL tasks through `JVBLTask` (low-memory $0D28, the jump vector for
+   DoVBLTask [7] p. V-609), passing the slot number computed from the register address; it
+   returns "serviced" [4].
 4. `Close` (and the interrupt-disable control arm) removes the element with `_SIntRemove`
    and writes $00000007 to $20013C [4].
 
@@ -492,8 +493,9 @@ The chip layout [4]:
 | $42A8 | the 41 functional sResource sub-lists (sRsrcType with DrHW $0019, sRsrcName `Display_Video_Apple_MDC`, sRsrcDrvrDir, sRsrcFlags $0006, sRsrcHWDevId 1, sMinorBaseOS/sMinorLength, five spDepth entries) |
 | $4A90 | six gamma-table blocks (§3.6) |
 | $5D00 | the sParms records: per-(monitor, depth) parameter and VPBlock data |
-| $6BE0 | the PrimaryInit sExec block (§4.2) |
-| $72CE | the driver block (§4.4): sBlock prologue $00000D16 + $4C000000, DRVR header, code |
+| $6BE0 | 22 bytes whose role is not established (§6.7) |
+| $6BF6 | the PrimaryInit sExec block (§4.2): size $510, revision $02, CPU $02 (68020), reserved word, code offset 4 → code at $6C04 |
+| $72CE | the driver block (§4.4): sBlock size $00000D16, then the DRVR header at $72D2, code |
 | $7FEC | format block |
 
 ### 4.2 Boot: PrimaryInit
@@ -504,8 +506,8 @@ Slot Manager calls only, small code, quick exit, `seStatus` result — are the s
 [2] p. 176). The card's block, annotated from its own code [4], performs, in order:
 
 1. Builds the card's 32-bit slot base from the slot number in the seBlock, allocates a
-   56-byte parameter block, and calls `_SlotManager` selector $08 (`sFindStruct`) on its own
-   board sResource to detect whether the new Slot Manager is present — a failure latches a
+   56-byte parameter block, and calls `_SlotManager` selector $08 (`sVersion`) to detect whether
+   the new Slot Manager is present ([2] p. 178) — a failure latches a
    flag that later selects old-Slot-Manager behaviour.
 2. Switches the MMU to 32-bit mode and reads the 3-bit sense field from the CSR (§3.1);
    raw code 7 triggers the extended sense-line probe.
@@ -554,14 +556,13 @@ The card carries a second sExec block executed after the system patches are inst
 
 ### 4.4 The resident video driver
 
-The driver lives in an sBlock at chip[$72CE], size $0D16 (3350 bytes) with a $4C000000 flag
-longword ahead of the DRVR header [4]; the Slot Manager loads it through the sRsrcDrvrDir
-([declaration-rom.md](../declaration-rom.md) §7). The header is unusual: eight words —
-flags $0000, delay $0000, event mask $0048, menu $0000, then the Open/Prime/Control/Status
-offsets ($022A, $068C, $0658, $182E) — with the Pascal name `.Display_Video_Apple_MDC`
-immediately after and **no separate drvrClose offset**: the Close routine is reached from
-the dispatch code, not through the standard ninth header word [4] (*observed*; a strict
-nine-word header reader mis-parses this driver, §5).
+The driver lives in an sBlock at chip[$72CE], size $0D16 (3350 bytes); the Slot Manager loads
+it through the sRsrcDrvrDir ([declaration-rom.md](../declaration-rom.md) §7). The DRVR header
+at chip[$72D2] is the standard nine words: flags $4C00 (needs lock, status and control
+enabled), delay 0, event mask 0, menu 0, then the Open/Prime/Control/Status/Close offsets
+$0048, $0000, $022A, $068C, $0658 — Open at chip[$731A], Status at chip[$795E], Close at
+chip[$792A] — and the Pascal name `.Display_Video_Apple_MDC` (length byte $18) at chip[$72E4]
+[4].
 
 **`Open`** [4] allocates a 36-byte private storage record (installed in the DCE's
 `dCtlStorage`), and:
@@ -644,9 +645,6 @@ built-in monitor, not slot priority, decides ([bart.md](../../../machines/pdm/ba
 - **The frame buffer is mirrored at every megabyte boundary.** The same byte is reachable at
   slot offsets $000080 and $900080; 24-bit and 32-bit mode dereference the same OS pointer
   to the same pixel (§3.3). The exact decode width is inferred, not documented.
-- **The DRVR header has eight words, not nine.** No `drvrClose` offset follows the Status
-  offset; Close is reached through the dispatch code. A parser that assumes the standard
-  nine-word header reads the driver name as the Close offset (§4.4).
 - **The six-byte default palette is written in interleaved order.** PrimaryInit's boot
   palette load writes the six default bytes to the CLUT data register in the order 1, 3, 5,
   0, 2, 4 — not 0–5 (§4.2). The reason is not established.
@@ -670,10 +668,6 @@ built-in monitor, not slot priority, decides ([bart.md](../../../machines/pdm/ba
 - **The driver's mode validation rejects depths by capability, not by catalog.** `csMode`
   $84 is accepted only when the DCE capability byte advertises direct mode and the 32-bit
   flags are set — the catalog alone does not decide (§4.4).
-- **The card runs its init code relocated.** PrimaryInit and the driver execute from
-  RAM copies made by the Slot Manager; the sExec block's header layout is not fully
-  decoded, and the executed entry lands partway into the block rather than at its first
-  code byte (§4.2, §6.7).
 - **Lane 3, not lane 0.** The declaration ROM is byteLanes $78 — the 8-bit chip rides the
   *top* byte lane, so its bus footprint is the top 128 KB of slot space with chip byte 0 at
   slot offset $FE0003. The later 8•24 GC ROM is the opposite ($E1, lane 0) (§4.1, §1.4).
@@ -699,10 +693,9 @@ built-in monitor, not slot priority, decides ([bart.md](../../../machines/pdm/ba
 6. **The no-monitor dormant state.** That the card goes dormant with no monitor is inferred
    from the GC article's explicit contrast; which sResources are withdrawn, what PrimaryInit
    writes, and what the Slot Manager records for a dormant card are unobserved (§3.1).
-7. **The sExec block header.** The 36-byte header ahead of the PrimaryInit code is only
-   partly interpreted (size/revision/processor/entry-offset fields are guessed from the
-   bytes), and the observed entry point lands inside the block; the exact field layout is
-   unresolved (§4.2).
+7. **The 22 bytes at chip[$6BE0–$6BF5].** The PrimaryInit sExec block is the standard
+   SExecBlock at $6BF6 ([2] p. 152, Appendix B p. 554; code at $6C04, whose first instruction
+   sets `seStatus` to success); what the bytes just ahead of it are for is not established.
 8. **The direct mode's VRAM demand.** The catalog's 2560-byte rows at 640×480 exceed the 1 MB
    configuration the sister grouping implies — either the direct-capable configurations carry
    more VRAM, or the direct mode uses a layout the catalog's rowBytes does not describe
@@ -766,7 +759,7 @@ built-in monitor, not slot priority, decides ([bart.md](../../../machines/pdm/ba
    of the whole chip and the recorded boot sessions behind it: the sResource directory and
    mode catalog (§3.2), the board sResource (chip[$40A8]), the VendorInfo sub-list
    (chip[$4280]), the gamma blocks (chip[$4A90..$502B]), the PrimaryInit sExec block
-   (chip[$6BE0], code at chip[$6C08..$70F0], extended-sense probe at chip[$6FF0], default
+   (chip[$6BF6], code at chip[$6C04..$70F0], extended-sense probe at chip[$6FF0], default
    palette table at chip[$70C6]), the SecondaryInit block (chip[$7118..$72CC]), the driver
    block (chip[$72CE..$7FE3]: Open at chip[$731A], interrupt install at chip[$789C], the
    control arms, `ValidateMode` at chip[$7B08], `WaitForVSync` at chip[$7BBA], the timing
@@ -783,3 +776,5 @@ built-in monitor, not slot priority, decides ([bart.md](../../../machines/pdm/ba
    4•8, 8•24, and 8•24 GC*, APDA publication M0857L/A — the canonical register-level and
    timing reference for this card, named by [2] p. 245; not present in the evidence corpus
    and therefore not used as a source for any claim on this page (§6.3, §6.15).
+7. Apple Computer, Inc., *Inside Macintosh, Volume V*, Addison-Wesley, 1988 — Appendix D
+   p. V-609 (low-memory `JVBLTask` $0D28, the jump vector for DoVBLTask).

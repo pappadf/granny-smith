@@ -634,10 +634,16 @@ is an SExecBlock — a length-prefixed code block with a small header:
 +----+----+----+----+
 |        size       |   physical block size, includes self
 +----+----+----+----+
-| 02 | 00 | CPU | 0 |   revision=$02, reserved=$00, CPUID, code-offset-hi
+| 02 | CPU| reserved|   revision=$02, CPU ID, reserved word ($0000)
 +----+----+----+----+
-|         ...       |   code follows
+|    code offset    |   long, relative to this field
++----+----+----+----+
+|        code       |   starts at (this field's address + offset)
 ```
+
+This is the layout of *Designing Cards and Drivers for the Macintosh Family*, 3rd ed., Figure 8-13
+p. 175 and the Appendix B listing p. 554 (`DC.B sExec_2 / DC.B sCPU_68020 / DC.W 0 / DC.L
+Begin1stInit-*`).
 
 `CPUID` is `01`/`02`/`03`/`04` for 68000/68020/68030/68040 respectively.
 The Slot Manager picks an SExecBlock compatible with the host CPU when

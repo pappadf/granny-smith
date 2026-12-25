@@ -538,8 +538,10 @@ transactions "fail without a bus error being generated" ([bart.md](../../machine
 ### 3.6 Block transfers
 
 A block transfer conveys multiple consecutive words in one transaction, master-paced at
-start. Two forms exist, both defined by NuBus '90 and both implemented only on the
-Quadra 700 and Quadra 900 [1] p. 66, [1] p. 71:
+start. Two forms exist: 1X block transfers, encoded in the original NuBus signal set
+([1] Table 3-1 p. 57) though implemented in Macintosh computers only recently, and 2X block
+transfers, part of NuBus '90's double-rate additions ([1] pp. 41–42); both are implemented
+only on the Quadra 700 and Quadra 900 [1] p. 66, [1] p. 71:
 
 - **1X block transfers** — words move at the 10 MHz /CLK rate. Allowed lengths are 2, 4,
   8 and 16 words, encoded on /AD5–/AD2 together with the block's starting address, which
@@ -552,8 +554,8 @@ Quadra 700 and Quadra 900 [1] p. 66, [1] p. 71:
   capable of transferring data at the speed of the fastest slave in the system. ...
   If the master is incapable of transfers at the speed the slave specifies, an
   undetectable overrun (or underrun) occurs" [1] §"1X Block Transfer Errors" p. 70.
-- **2X block transfers** — words move at the 20 MHz /CLK2X rate, two words per /CLK2X
-  assertion. Lengths are 4 to 256 words (no 2-word size), encoded on /AD9–/AD2 with the
+- **2X block transfers** — two NuBus words are transferred in a single NuBus cycle, one
+  every 50 ns — one word per /CLK2X period [1] p. 71. Lengths are 4 to 256 words (no 2-word size), encoded on /AD9–/AD2 with the
   same alignment rule [1] Table 3-5 p. 72. Both sides pace the transfer — the master
   with /TM2, the slave with /TM0 — "which makes larger burst transfers possible without
   the need for large buffers or frequent arbitration" [1] §"2X Block-Transfer Flow
@@ -758,7 +760,8 @@ sequence — search, validate, `PrimaryInit`, driver install, `SecondaryInit` �
 
 ### 4.3 Slot PRAM
 
-Each slot owns a 20-byte record in parameter RAM, initialized by the Slot Manager from
+Each slot owns an 8-byte record in parameter RAM (the first 2 bytes hold the card's BoardID,
+the other 6 are the card's) [1] p. 200, p. 176, initialized by the Slot Manager from
 the board sResource's `PRAMInitData` sBlock on a cold boot (or when PRAM is invalid) and
 used thereafter to restore the card's last-used configuration across reboots. The
 record's layout and the Slot Manager's handling of it are covered with the board
