@@ -47,9 +47,16 @@ uint64_t image_wrap_volume_blocks(const uint8_t *vol, size_t len) {
 bool image_wrap_find_driverless_hfs(const uint8_t *head, size_t len, uint64_t *start, uint64_t *blocks) {
     if (!head || len < 2 * BLK || !image_apm_probe_magic(head + BLK))
         return false;
+    // A CD's DDM counts in 2048-byte blocks: the drivers it names (and the
+    // driver partitions it carries: Apple_Driver43, _CD, _ATAPI) are for a
+    // CD-ROM drive.  Attached as a 512-byte hard disk the ROM looks for them
+    // at a quarter of their place, and loads garbage or nothing: the disc
+    // has no driver as a hard disk, so it is wrapped too (decision 30).
+    bool ddm = RD_BE16(head + DDM_OFF_SIG) == DDM_SIG_ER;
+    bool disc = ddm && RD_BE16(head + DDM_OFF_BLK_SIZE) == 2048;
     // A DDM that names a driver means the disk has one (or claims to): leave
     // it to the ROM.
-    if (RD_BE16(head + DDM_OFF_SIG) == DDM_SIG_ER && RD_BE16(head + DDM_OFF_DRVR_COUNT) != 0)
+    if (ddm && !disc && RD_BE16(head + DDM_OFF_DRVR_COUNT) != 0)
         return false;
     apm_table_t *t = image_apm_parse_buffer(head, len, NULL);
     if (!t)
@@ -61,7 +68,7 @@ bool image_wrap_find_driverless_hfs(const uint8_t *head, size_t len, uint64_t *s
         const apm_partition_t *p = &t->partitions[i];
         // A driver means the ROM can boot it already; an A/UX partition is
         // reached by A/UX through the map, which the wrapper would hide.
-        if (p->fs_kind == APM_FS_DRIVER || p->fs_kind == APM_FS_UFS)
+        if ((p->fs_kind == APM_FS_DRIVER && !disc) || p->fs_kind == APM_FS_UFS)
             ok = false;
         else if (p->fs_kind == APM_FS_HFS) {
             if (hfs)

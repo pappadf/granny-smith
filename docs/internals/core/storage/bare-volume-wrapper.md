@@ -51,6 +51,16 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
   and would lose its partitions); and exactly one entry is `Apple_HFS`. That
   partition must itself pass the bare-volume sniff. It is clipped to the file
   if the map claims more.
+- **A CD's partitioned disc attached as a hard disk** (the same function): a
+  DDM whose `sbBlkSize` is 2048 counts in a CD-ROM drive's blocks, and the
+  drivers it names and the `Apple_Driver43` / `_CD` / `_ATAPI` partitions it
+  carries are a CD-ROM drive's. On a 512-byte hard disk the ROM looks for
+  them at a quarter of their offset and loads garbage (the MacTest Pro 68k
+  disc gave a sad Mac `0000000F 00000003`), so such a disc counts as
+  driverless whatever its DDM and driver partitions say, and its one
+  `Apple_HFS` partition is wrapped. A bare HFS disc is a bare volume
+  already. Row `iici-cd-as-hd` boots a IIci from the MacTest Pro 68k disc
+  attached as its SCSI hard disk (decision 30 of the 2026-12-24 review).
 
 It is called on the SCSI hard-disk attach path (`system_media_open` in
 `system.c`), and by `files.identify` on its own private copy of the image (to
