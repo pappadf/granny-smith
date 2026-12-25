@@ -438,10 +438,12 @@ for 4 to 64 MB [2] p. 11, with the 950 note listing 4 or 16 MB per bank [3] p. 5
 the populated banks sit at their 64 MB boundaries; the ROM then sizes them and programs
 contiguous logical starts into the MCU, which re-decodes so that *"the separate physical banks of
 RAM occupy contiguous addresses in logical memory space"* [1] p. 45 (the full observed sequence,
-§2.7). The behaviour of an access above the installed size but inside a bank's window —
-aliasing from unconnected address lines, or an open-bus read — is not established (§7), and
-neither is the later-system support for 256 MB-class SIMM arrangements beyond the towers'
-documented 64 MB (§7).
+§2.7). **The tower ceiling.** Apple's notes document 64 MB [2] p. 11, [3] p. 5, but the towers' board
+holds four banks of four SIMMs, and with sixteen 16 MB SIMMs both towers' ROMs size the full
+**256 MB** (*observed*). This page treats 256 MB as the board's ceiling and 64 MB as the documented
+configuration of the notes' era; the machine pages cite this paragraph. The behaviour of an access
+above the installed size but inside a bank's window — aliasing from unconnected address lines, or
+an open-bus read — is not established (§7).
 
 ### 3.4 Slot 9: built-in video
 
