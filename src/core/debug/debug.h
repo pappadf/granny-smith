@@ -170,8 +170,7 @@ void screen_frame_done(void);
 
 // === Operations ===
 
-// Framebuffer utilities — used by typed `screen.*` wrappers and the
-// legacy `screenshot` command.  Each takes a const display_t * so the
+// Framebuffer utilities — used by the typed `screen.*` methods.  Each takes a const display_t * so the
 // helper can read `bits`, `width`, `height`, `stride`, `format`, and, for
 // the indexed formats, `clut`.
 struct display;

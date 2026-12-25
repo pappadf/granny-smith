@@ -396,11 +396,13 @@ function (`mmu_debug_translate`, `mmu040_debug_translate`,
 (`mmu_trace.h`) from inside the real walker — see
 [debug_mmu.md](../debug/debug_mmu.md).
 
-## Memory Logpoints (Fast-Path-Preserving Watchpoints)
+## Memory Logpoints (Fast-Path-Preserving)
 
 The shell command `machine.debug.logpoints.add addr=<addr> mode=read|write` installs a memory logpoint
-that streams a log line on every access without halting execution. The
-implementation must not slow down unrelated accesses, so the design is:
+that records every access to a range without halting execution;
+`machine.debug.watchpoints.add` installs the same hook with a stop after
+the accessing instruction (a watchpoint). The implementation must not slow
+down unrelated accesses, so the design is:
 
 - A per-page reference-count array `g_mem_logpoint_page_count[]` (one 16-bit
   counter per 4 KB page) tracks how many memory logpoints currently cover each page.
@@ -414,8 +416,9 @@ implementation must not slow down unrelated accesses, so the design is:
 - The slow-path functions detect this case (the page has host memory and the
   refcount is non-zero), perform the access directly through the side the access takes, then
   invoke the registered logpoint hook. The hook lives in `debug.c` and walks
-  the logpoint list to emit matching events through the standard `LOG_WITH`
-  pipeline.
+  the memory-logpoint list: a logpoint emits its own declared log event (a
+  logpoint is a log source, `log.md`), a watchpoint prints the hit and ends
+  the sprint after the accessing instruction so the machine stops there.
 - When a logpoint is removed, `memory_logpoint_uninstall()` decrements the
   refcount; if it reaches zero, the SoA entry is rebuilt from the cold-path
   page entry (or left zero so the next access re-fills via MMU).
@@ -430,7 +433,13 @@ implementation must not slow down unrelated accesses, so the design is:
 
 The fast-path inline accessors in `memory.h` are unchanged — there are no extra
 branches or memory loads on the hot path. Only pages with active logpoints
-incur the slow-path cost.
+incur the slow-path cost. Nor does the scheduler single-step for them on a
+68K machine: the hook needs no per-instruction probe there, because both 68K
+executors store the PC before every instruction that can reach memory
+(`debug_active`, `debug.c`). A PowerPC machine still single-steps while a
+memory logpoint or watchpoint is enabled, as it does for an enabled
+breakpoint or a PC logpoint on every machine; a disabled entry costs
+nothing.
 
 Hooks and helpers:
 - `g_mem_logpoint_page_count` — per-page refcount (in `memory.h`)
