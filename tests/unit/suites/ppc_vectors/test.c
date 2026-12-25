@@ -342,6 +342,10 @@ static const char *const skip_604[] = {
     "stfsux", "stfsx", "lmw", "stmw", "lwarx", "stwcx_dot", "eciwx", "ecowx",
     // dcbz gates on HID0[DCE] (cleared in the vectors' fixed HID0)
     "dcbz",
+    // sc: the 601 loads SRR1[0-15] from the instruction (601UM Table 5-22);
+    // the 604 and 750 clear them (PEM Table 6-19), so the vectors' 601 SRR1
+    // does not apply
+    "sc",
     // FPSCR bits 21 (VXSOFT) and 22 (VXSQRT).  601UM Table 2-1 marks both
     // "Not implemented in the 601"; the architecture (MPCFPE32B Table 2-1)
     // defines them as ordinary sticky bits, so the 604 has them and the 601
