@@ -160,6 +160,12 @@ unsigned scc_channel_rx_pending(const struct scc *scc, unsigned int ch) {
     (void)ch;
     return 0;
 }
+// The receive-arrival pulse the ports connect to: never fired here.
+pulse_t *scc_rx_arrived(scc_t *scc) {
+    (void)scc;
+    static pulse_t none;
+    return &none;
+}
 
 uint8_t tnt_swim3_read(tnt_fdc_t *fdc, uint32_t off) {
     (void)fdc;
