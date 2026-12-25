@@ -314,3 +314,21 @@ bool mac_name_eq(const char *a, const char *b) {
             return true;
     }
 }
+
+int macroman_name_key(const char *name, uint8_t *dst, size_t cap) {
+    int n = macroman_name_from_host(name, dst, cap);
+    if (n < 0)
+        return -1;
+    for (int i = 0; i < n; i++)
+        dst[i] = macroman_fold(dst[i]);
+    return n;
+}
+
+bool macroman_name_eq(const char *a, const char *b) {
+    uint8_t ka[255], kb[255];
+    int na = macroman_name_key(a, ka, sizeof(ka));
+    int nb = macroman_name_key(b, kb, sizeof(kb));
+    if (na < 0 || nb < 0)
+        return strcmp(a, b) == 0;
+    return na == nb && memcmp(ka, kb, (size_t)na) == 0;
+}
