@@ -295,6 +295,10 @@ struct floppy {
 
     image_t *disk[NUM_DRIVES]; // disk image pointers
     struct scheduler *scheduler; // scheduler for timed events
+    // The drive whose /ENBL the controller holds low (-1: none), as last seen
+    // by floppy_enbl_update.  Derived from the registers above, so it is not
+    // in the checkpoint: floppy_load recomputes it.
+    int enbl_drive;
     sched_event_t ev_motor_spinup, ev_ism_service, ev_step_settle,
         ev_speed_settle; // its event types (scheduler handles)
 
@@ -429,6 +433,10 @@ bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte);
 
 // Updates IWM state lines from register offset (even=clear, odd=set)
 void floppy_update_iwm_lines(floppy_t *floppy, int offset);
+// Re-derives which drive the controller enables (/ENBL low) after a change
+// to the IWM state bits, the ISM mode register or the IWM/ISM switch, and
+// presets the control latches of a drive that lost its enable.
+void floppy_enbl_update(floppy_t *floppy);
 
 // Reads from the IWM register at the specified offset
 uint8_t floppy_iwm_read(floppy_t *floppy, uint32_t offset);
