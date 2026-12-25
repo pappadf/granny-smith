@@ -13,8 +13,9 @@
 // that misses the fast path, the sprint's last block -- leaves it, with the
 // state committed, for the predecoded loop.
 //
-// Only the wasm build generates code.  The translator itself is portable
-// (it produces bytes); native builds report jit.available = 0.
+// Only the wasm build generates code: the translator bakes linear-memory
+// addresses into what it emits, so it exists only there (ppc_jit.c, parts 2
+// and 3); native builds keep the tunables and report jit.available = 0.
 
 #ifndef PPC_JIT_H
 #define PPC_JIT_H

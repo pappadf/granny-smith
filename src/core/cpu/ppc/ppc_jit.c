@@ -2,22 +2,24 @@
 // Copyright (c) pappadf
 
 // ppc_jit.c
-// The PowerPC translation tier (ppc_jit.h).  Three parts:
+// The PowerPC translation tier (ppc_jit.h).  Four parts:
 //   1. a WebAssembly byte writer;
-//   2. the translator: a region's member pages -> one wasm module whose one
-//      function runs the region's blocks;
-//   3. the tier manager: regions, entry, invalidation, instantiation.
+//   2. the translator: a chunk of a region's member pages -> one wasm
+//      module whose function runs the chunk's blocks;
+//   3. the tier manager: regions, entry, invalidation, instantiation;
+//   4. the `jit` node (its tunables and counters).
 // Parts 2 and 3 exist only in the wasm build (they bake linear-memory
-// addresses into the code); native builds keep the stubs at the end.
+// addresses into the code); native builds keep the stubs before part 4.
 //
 // The translated function:
 //   (param p budget entry folds) (result budget)
 //   - the registers the region names live in wasm locals, loaded at entry
 //     and stored at every exit;
-//   - the blocks of all member pages, in address order, nested inside one
-//     loop and entered through a br_table: a branch to a block of the
-//     region is `idx = b; br $loop`, an indirect one (blr, bctr) looks its
-//     target up in the region's maps;
+//   - the blocks of the chunk's pages, in address order, nested inside one
+//     loop and entered through a br_table: a forward branch to a block of
+//     the chunk is a br to its label (jit.direct), a backward one
+//     `idx = b; br $loop`, an indirect one (blr, bctr) looks its target up
+//     in the chunk's maps;
 //   - each block first checks that it is still valid (a store into a word
 //     it translated clears its flag) and that the budget and fold
 //     allowance fit it with a slot to spare (the predecoded tier's fold
@@ -67,7 +69,8 @@ bool g_ppc_jit_on;
 
 // Tunables (the `jit` node; settable in every build so scripts run anywhere)
 static uint32_t g_threshold = 300000; // instructions run in a page (predecoded) before it joins its region
-static uint32_t g_cooldown = 64; // entries between two compiles of a region (0: none)
+static uint32_t g_cooldown =
+    64; // entries between two compiles of a region (0: no initial wait; the backoff still doubles)
 static uint32_t g_quiet = 64; // entries after which a region with invalidated blocks is retranslated
 static uint32_t g_supervisor = 1; // jit.supervisor: translate supervisor code that runs with data translation on
 static uint32_t g_chunk_cap = 1024; // instructions per translated function (a region may have several)
@@ -895,8 +898,8 @@ static void emit_access_test(uint32_t size, bool store) {
     }
 }
 
-// The store helpers every module defines after its function (index 3,
-// after the three imported helpers): the fast path of a store, called from
+// The store helpers every 604/750 module defines after its function
+// (index 5 on: after the four imported helpers and the translation): the fast path of a store, called from
 // each store instead of repeated at it, with the slow path a store from
 // user code needs -- ppc_jit_code_store, a store into a code page -- out of
 // line.  Inline, that path was most of a store's code, and the engine
@@ -4753,7 +4756,7 @@ static bool region_entry(jit_region_t *R, jit_slot_t *s, uint32_t k, uint32_t id
 // prints it and clears it), to see why translated runs end
 #define JIT_XH_SIZE 4096
 static ppc_t *g_last_p;
-static ppc_t *g_wa_p; // the CPU, for jit.trace = 11's writer pcs
+static ppc_t *g_wa_p; // the CPU every helper the generated code calls works on (and jit.trace = 11's writer pcs)
 static uint64_t g_xh_tail, g_xh_budget_sum, g_xh_calls;
 static uint64_t g_xh_kind[5]; // exits: deopt, same chunk, other chunk, other region, other // exits with < 32 slots
                               // left; entry budgets
@@ -5847,7 +5850,9 @@ static const member_t jit_members[] = {
     JIT_ATTR("available", JA_AVAILABLE, "1 when this build can generate code", NULL),
     JIT_ATTR("threshold", JA_THRESHOLD,
              "instructions the predecoded tier runs in a page before it joins its region's translation", jit_attr_set),
-    JIT_ATTR("cooldown", JA_COOLDOWN, "entries between two translations of one region (0: none)", jit_attr_set),
+    JIT_ATTR("cooldown", JA_COOLDOWN,
+             "entries between two translations of one region, doubling per translation (0: no initial wait)",
+             jit_attr_set),
     JIT_ATTR("quiet", JA_QUIET, "entries after a code write before its region is retranslated", jit_attr_set),
     JIT_ATTR("supervisor", JA_SUPERVISOR,
              "1 = also translate supervisor code running with data translation on (Mac OS X's kernel)", jit_attr_set),
