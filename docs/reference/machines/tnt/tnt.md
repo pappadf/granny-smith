@@ -374,9 +374,9 @@ offsets inside the Grand Central window are enumerated in §4 and
 | $F0000000 – $F0FFFFFF | 16 MB | Chaos VCI bridge slice (config port at its base) |
 | $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space: Control registers, RaDACal, the VRAM aperture |
 | $F2000000 – $F2FFFFFF | 16 MB | Bandit 1 bridge slice, including its configuration ports |
-| $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's PCI I/O-side window — **Grand Central at its base** |
+| $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's pass-through PCI memory (its PCI I/O window is the 8 MB at $F2000000) — **Grand Central at its base** |
 | $F4000000 – $F4FFFFFF | 16 MB | Bandit 2 bridge slice (8500/9500 only) |
-| $F5000000 – $F5FFFFFF | 16 MB | Bandit 2's PCI I/O-side window |
+| $F5000000 – $F5FFFFFF | 16 MB | Bandit 2's pass-through PCI memory (its PCI I/O window is the 8 MB at $F4000000) |
 | $F8000000 | ~2 KB | Hammerhead register window (Platinum on the 7200 — §6.4) |
 | $FF800000 – $FFBFFFFF | 4 MB | Open Firmware, logically mapped (`LA_OpenFirmware`) |
 | $FFC00000 – $FFFFFFFF | 4 MB | the boot ROM, including the reset vector at $FFF00100 |
