@@ -433,8 +433,8 @@ bool afp_catalog_path(afp_catalog_t *cat, uint32_t cnid, char *out, size_t cap) 
     uint32_t cur = cnid;
     while (cur != AFP_CNID_ROOT && n < sizeof(parts) / sizeof(parts[0])) {
         long si = slot_of(cat, cur);
-        if (si < 0)
-            return false;
+        if (si < 0 || cat->slots[si].dead)
+            return false; // a tombstoned entry, or one under a deleted folder, has no path
         parts[n++] = cat->slots[si].name;
         cur = cat->slots[si].parent;
     }

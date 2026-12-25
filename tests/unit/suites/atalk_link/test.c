@@ -1021,6 +1021,31 @@ TEST(two_sessions_write_at_once) {
     link_delete();
 }
 
+// A WriteContinueReply with no data is a zero-length write (FPWrite with
+// ReqCount 0): it reaches the command and is answered with its result, not
+// with MiscErr.
+TEST(a_zero_length_write_reaches_the_command) {
+    link_boot();
+    uint8_t s1 = asp_open_session(GUEST_NODE, 100, 0x1001);
+    ASSERT_TRUE(s1 != 0);
+    wire_clear();
+    asp_write(GUEST_NODE, s1, 0x2001, 1);
+    size_t len = 0;
+    const uint8_t *wc = wire_last_ddp(GUEST_NODE, 3, &len);
+    ASSERT_TRUE(wc != NULL);
+    uint16_t wc_tid = (uint16_t)((wc[10] << 8) | wc[11]);
+    int calls = g_afp_calls;
+    wire_clear();
+    uint8_t reply[8] = {ATP_TRESP | 0x10 /* EOM */, 0, (uint8_t)(wc_tid >> 8), (uint8_t)wc_tid, 0, 0, 0, 0};
+    guest_ddp(GUEST_NODE, AFP_SOCKET, 100, 3, reply, sizeof reply);
+    guest_advance_to(link_now_ns() + 5e6);
+    ASSERT_EQ_INT(calls + 1, g_afp_calls);
+    const uint8_t *r = last_tresp(GUEST_NODE, NULL);
+    ASSERT_TRUE(r != NULL);
+    ASSERT_EQ_INT(0, (int)tresp_result(r));
+    link_delete();
+}
+
 // A restore is a server restart.  The guest held a session when the checkpoint
 // was taken; the restored connection has none, so a command on it is answered
 // SessClosed -- the AppleShare client then sees the connection closed and
@@ -1335,6 +1360,7 @@ int main(void) {
     RUN(the_server_tickles_each_session);
     RUN(a_session_waiting_on_a_deferred_command_stays_open);
     RUN(two_sessions_write_at_once);
+    RUN(a_zero_length_write_reaches_the_command);
     RUN(a_restored_connection_is_a_restarted_server);
     RUN(aarp_defends_and_resolves_the_host_address);
     RUN(an_nbp_lookup_over_ethertalk_is_answered_with_extended_ddp);

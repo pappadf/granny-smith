@@ -803,6 +803,10 @@ TEST(catalog_module_reconstructs_paths_and_sweeps_stale_entries) {
     // Deleting the directory tombstones the subtree.
     ASSERT_TRUE(afp_catalog_remove(cat, dir_id));
     ASSERT_TRUE(afp_catalog_find(cat, leaf_id) == NULL);
+    // ...and a stale CNID no longer names a path (an APPL mapping keyed by
+    // it would otherwise answer with whatever is re-created there).
+    ASSERT_TRUE(!afp_catalog_path(cat, leaf_id, path, sizeof(path)));
+    ASSERT_TRUE(!afp_catalog_path(cat, dir_id, path, sizeof(path)));
 
     // A sweep drops entries whose host path is gone and bumps the generation.
     const afp_cat_entry_t *ghost = afp_catalog_add(cat, AFP_CNID_ROOT, "Ghost", false);
@@ -1284,6 +1288,12 @@ TEST(cat_search_rejects_criteria_it_cannot_serve) {
     put8(0);
     put8(0);
     put8(0);
+    ASSERT_EQ_INT((int)ERR_BITMAP, (int)call(OP_CAT_SEARCH));
+    // Bit 9 (data-fork length / offspring count) has a different width for
+    // files and folders: a search of both kinds cannot use it.
+    put_catsearch_header(10, NULL, 0x0040, 0x0040, 0x00000200u);
+    for (int i = 0; i < 12; i++)
+        put8(0);
     ASSERT_EQ_INT((int)ERR_BITMAP, (int)call(OP_CAT_SEARCH));
     fixture_down();
 }
@@ -2228,8 +2238,12 @@ TEST(volume_add_reports_the_real_reason_it_failed) {
     ASSERT_TRUE(atalk_afp_volume_add("Other", "/definitely/not/here", err, sizeof(err)) < 0);
     ASSERT_TRUE(strstr(err, "does not exist") != NULL);
 
-    ASSERT_TRUE(atalk_afp_volume_add("aaaaaaaaaabbbbbbbbbbccccccccccddddd", g_root, err, sizeof(err)) < 0);
-    ASSERT_TRUE(strstr(err, "max 32 chars") != NULL);
+    // 28 characters: one over the HFS volume-name limit (32 were accepted,
+    // listed cut to 31, and then could not be opened by that name).
+    ASSERT_TRUE(atalk_afp_volume_add("aaaaaaaaaabbbbbbbbbbcccccccc", g_root, err, sizeof(err)) < 0);
+    ASSERT_TRUE(strstr(err, "max 27 chars") != NULL);
+    ASSERT_TRUE(atalk_afp_volume_add("aaaaaaaaaabbbbbbbbbbccccccc", g_root, err, sizeof(err)) >= 0);
+    ASSERT_EQ_INT(0, atalk_afp_volume_remove("aaaaaaaaaabbbbbbbbbbccccccc", err, sizeof(err)));
 
     char file[512];
     host_path("PlainFile", file, sizeof(file));

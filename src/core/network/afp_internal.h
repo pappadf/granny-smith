@@ -38,7 +38,11 @@
 //    and so what a parsed client name or a host name's MacRoman form is
 //    sized for (host buffers allow 3 UTF-8 bytes per character);
 //  - AFP_MAX_REL_PATH: a share-relative host path, the catalog's ceiling.
+// A volume name is shorter still: AFP_VOL_NAME_MAX (27), the HFS volume-name
+// limit, enforced once when the volume is added so it is listed and opened
+// under the same name.
 #define AFP_MAC_NAME_MAX 31
+#define AFP_VOL_NAME_MAX 27
 #define AFP_MAX_NAME     255
 #define AFP_MAX_REL_PATH AFP_CAT_MAX_PATH
 #define AFP_LOG_HEX_MAX  64

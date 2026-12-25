@@ -2597,7 +2597,7 @@ Two conventions worth stating, because tests depend on them:
 - **Constructive methods return the object they made**, so
   `appletalk.afp.volumes.add("Shared", "/opfs/shared").vol_id` is one
   statement rather than an add followed by a search of the collection.
-- **Failures carry their reason.** `volumes.add` reports "volume name max 32
+- **Failures carry their reason.** `volumes.add` reports "volume name max 27
   chars", "path '…' is not a directory", "volume table full" and so on as the
   error value itself; nothing is hidden behind "failed (see log)".
 

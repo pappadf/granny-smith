@@ -332,23 +332,26 @@ static uint32_t afp_cmd_get_srvr_parms(afp_req_t *r) {
 
     WR_BE32(r->out, afp_unix_time_to_afp(time(NULL)));
     int pos = 4;
-    r->out[pos++] = (uint8_t)count;
+    int count_at = pos++;
+    int listed = 0;
     for (int i = 0; i < AFP_MAX_VOLUMES; i++) {
         if (!g_afp->vols[i].in_use)
             continue;
+        // The name is listed whole: atalk_afp_volume_add holds it to
+        // AFP_VOL_NAME_MAX, so FPOpenVol finds it under the same name.
         uint8_t name[255];
         size_t n = (size_t)afp_mac_name(g_afp->vols[i].name, name, sizeof(name));
-        if (n > AFP_MAC_NAME_MAX)
-            n = AFP_MAC_NAME_MAX; // HFS name limit
         if (pos + 2 + (int)n > r->out_max)
             break;
         r->out[pos++] = 0x00; // flags: no volume password, not configured
         r->out[pos++] = (uint8_t)n;
         memcpy(&r->out[pos], name, n);
         pos += (int)n;
+        listed++;
     }
+    r->out[count_at] = (uint8_t)listed; // the entries that follow, not the volumes held
     r->out_len = pos;
-    LOG(10, "AFP FPGetSrvrParms: numvols=%d reply=%d", count, pos);
+    LOG(10, "AFP FPGetSrvrParms: numvols=%d listed=%d reply=%d", count, listed, pos);
     return AFPERR_NoErr;
 }
 
@@ -2423,6 +2426,13 @@ static uint32_t afp_cmd_cat_search(afp_req_t *r) {
     // Attribute searches are only defined when one of files/directories is
     // being searched, not both (AFP_21_22 p. 42).
     if ((criteria & (1u << 0)) && file_bm && dir_bm)
+        return AFPERR_BitmapErr;
+    // Nor are the fields the two kinds do not share: bit 9 is a directory's
+    // two-byte offspring count but a file's four-byte data-fork length, and
+    // bit 10 is a file's resource-fork length.  A search of both kinds is
+    // limited to the common fields; parsing them with one width mis-reads
+    // every field after.
+    if ((criteria & ((1u << 9) | (1u << 10))) && file_bm && dir_bm)
         return AFPERR_BitmapErr;
 
     // CatPosition: a zero first word restarts the walk; otherwise it carries
