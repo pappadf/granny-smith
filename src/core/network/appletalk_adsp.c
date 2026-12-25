@@ -1154,11 +1154,6 @@ uint64_t adsp_conn_retransmits(const adsp_conn_t *c) {
     return c ? c->retransmits : 0;
 }
 
-int adsp_conn_slot_max(const adsp_stack_t *s) {
-    (void)s;
-    return ADSP_MAX_CONNECTIONS;
-}
-
 adsp_conn_t *adsp_conn_at(adsp_stack_t *s, int slot) {
     if (!s || slot < 0 || slot >= ADSP_MAX_CONNECTIONS)
         return NULL;

@@ -4,7 +4,7 @@
 // laserwriter_ring_protocol.h
 // The wire protocol between the emulated LaserWriter's bridge (the
 // emulation pthread, C — laserwriter_transport_ring.c) and the browser's
-// interpreter worker (JS — app/web2, part 2B), which runs EfterScript's
+// interpreter worker (JS — app/web2), which runs EfterScript's
 // platen library in its own non-threaded module.  Both sides read shared
 // wasm memory; nothing crosses as a message except the initial attach
 // (the control block's address) and the finished PDF, which the worker
