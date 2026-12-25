@@ -129,12 +129,6 @@ struct object;
 // cycle; its board connects it.
 line_t *iop_irq(iop_t *iop);
 
-// The front-side chip's interrupt output (the SCC's /INT on the SCC IOP).  The
-// PIC routes it: in bypass mode the host sees it as status D6 (PINT) and on
-// the IOP's `hint` line; otherwise it goes to the 65C02 and the host does not
-// see it.  The board wires the chip's interrupt here, not to the host.
-void iop_set_peripheral_irq(iop_t *iop, bool active);
-
 // The ADB bus the SWIM IOP services (NULL: none).
 struct adb *iop_adb(iop_t *iop);
 
