@@ -127,6 +127,39 @@ TEST(cacr_stores_only_e_and_f) {
     ASSERT_EQ_INT((int)cpu->d[1], 3); // C and CE read back zero, bits 31:4 reserved
 }
 
+// The stack pointers by name read and write the live A7 for the active one
+// (selected by S and M), the register for the others.
+TEST(stack_pointer_accessors_follow_s_and_m) {
+    cpu_t *cpu = make_68020();
+    cpu->ssp = 0x1111; // stale copy of the active ISP
+    cpu->msp = 0x3000;
+    ASSERT_EQ_INT((int)STACK_TOP, (int)cpu_get_ssp(cpu));
+    ASSERT_EQ_INT((int)(STACK_TOP - 0x400), (int)cpu_get_usp(cpu));
+    ASSERT_EQ_INT(0x3000, (int)cpu_get_msp(cpu));
+    cpu_set_ssp(cpu, 0x5000);
+    ASSERT_EQ_INT(0x5000, (int)cpu->a[7]);
+    cpu_set_usp(cpu, 0x4000);
+    ASSERT_EQ_INT(0x4000, (int)cpu->usp);
+    ASSERT_EQ_INT(0x5000, (int)cpu->a[7]);
+    cpu_set_sr(cpu, 0x3700); // M = 1: the MSP becomes A7, the ISP is stored
+    ASSERT_EQ_INT(0x3000, (int)cpu->a[7]);
+    ASSERT_EQ_INT(0x5000, (int)cpu_get_ssp(cpu));
+    cpu_set_msp(cpu, 0x3100);
+    ASSERT_EQ_INT(0x3100, (int)cpu->a[7]);
+    // MOVEC MSP,D0 / MOVEC ISP,D1 agree with the accessors
+    uint16_t code[] = {0x4E7A, 0x0803, 0x4E7A, 0x1804};
+    write_words(CODE_ADDR, code, 4);
+    run_n(cpu, 2);
+    ASSERT_EQ_INT(0x3100, (int)cpu->d[0]);
+    ASSERT_EQ_INT(0x5000, (int)cpu->d[1]);
+    cpu_set_sr(cpu, 0x0000); // user mode: A7 is the USP
+    ASSERT_EQ_INT(0x4000, (int)cpu_get_usp(cpu));
+    ASSERT_EQ_INT(0x3100, (int)cpu_get_msp(cpu));
+    cpu_set_usp(cpu, 0x4100);
+    ASSERT_EQ_INT(0x4100, (int)cpu->a[7]);
+    cpu_set_sr(cpu, 0x2700);
+}
+
 TEST(movec_has_caar_but_no_mmu_registers) {
     cpu_t *cpu = make_68020();
     cpu->d[0] = 0x000000FCu;
@@ -518,6 +551,7 @@ int main(void) {
     }
 
     RUN(cacr_stores_only_e_and_f);
+    RUN(stack_pointer_accessors_follow_s_and_m);
     RUN(movec_has_caar_but_no_mmu_registers);
     RUN(callm_rtm_type0_roundtrip);
     RUN(callm_type1_and_bad_rtm_frame_take_format_error);

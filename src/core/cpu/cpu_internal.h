@@ -1279,6 +1279,37 @@ static inline void m68k_bus_error_latch_settle(cpu_t *restrict cpu, uint32_t *in
     }
 }
 
+// The three stack pointers. The active one lives in A7 and its register
+// holds a stale copy until the next mode change (write_sr, exception entry);
+// the other two live in their registers. USP is active in user mode, ISP
+// (cpu->ssp) in supervisor mode with M = 0, MSP with M = 1. Every reader
+// and writer of a stack pointer by name (MOVEC, the debugger) goes through
+// these two, so none of them sees or writes the stale copy.
+typedef enum { CPU_SP_USP, CPU_SP_ISP, CPU_SP_MSP } cpu_sp_t;
+
+static inline bool cpu_sp_is_active(const cpu_t *cpu, cpu_sp_t which) {
+    if (which == CPU_SP_USP)
+        return !cpu->supervisor;
+    return cpu->supervisor && (which == CPU_SP_MSP) == (cpu->m != 0);
+}
+
+static inline uint32_t cpu_sp_read(const cpu_t *cpu, cpu_sp_t which) {
+    if (cpu_sp_is_active(cpu, which))
+        return cpu->a[7];
+    return which == CPU_SP_USP ? cpu->usp : which == CPU_SP_MSP ? cpu->msp : cpu->ssp;
+}
+
+static inline void cpu_sp_write(cpu_t *cpu, cpu_sp_t which, uint32_t val) {
+    if (cpu_sp_is_active(cpu, which))
+        cpu->a[7] = val;
+    else if (which == CPU_SP_USP)
+        cpu->usp = val;
+    else if (which == CPU_SP_MSP)
+        cpu->msp = val;
+    else
+        cpu->ssp = val;
+}
+
 static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
     bool new_s = (sr >> 13) & 1;
 

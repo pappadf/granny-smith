@@ -238,34 +238,37 @@ void cpu_set_pc(cpu_t *restrict cpu, uint32_t value) {
     cpu->pc = value;
 }
 
-// Get the supervisor stack pointer value
+// The stack pointers by name: the active one is A7 (cpu_sp_read/write
+// select it from S and M), so these always see and set the live value.
+
+// Get the supervisor (interrupt) stack pointer value
 uint32_t cpu_get_ssp(cpu_t *restrict cpu) {
-    return cpu->ssp;
+    return cpu_sp_read(cpu, CPU_SP_ISP);
 }
 
-// Set the supervisor stack pointer value
+// Set the supervisor (interrupt) stack pointer value
 void cpu_set_ssp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->ssp = value;
+    cpu_sp_write(cpu, CPU_SP_ISP, value);
 }
 
-// Get the master stack pointer value (68030)
+// Get the master stack pointer value (68020+)
 uint32_t cpu_get_msp(cpu_t *restrict cpu) {
-    return cpu->msp;
+    return cpu_sp_read(cpu, CPU_SP_MSP);
 }
 
-// Set the master stack pointer value (68030)
+// Set the master stack pointer value (68020+)
 void cpu_set_msp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->msp = value;
+    cpu_sp_write(cpu, CPU_SP_MSP, value);
 }
 
 // Get the user stack pointer value
 uint32_t cpu_get_usp(cpu_t *restrict cpu) {
-    return cpu->usp;
+    return cpu_sp_read(cpu, CPU_SP_USP);
 }
 
 // Set the user stack pointer value
 void cpu_set_usp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->usp = value;
+    cpu_sp_write(cpu, CPU_SP_USP, value);
 }
 
 // Get the interrupt priority level
