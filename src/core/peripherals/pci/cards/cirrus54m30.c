@@ -39,11 +39,12 @@
 // Apple states plainly that the part has no interrupt line — allocating it
 // a Grand Central external would corrupt the interrupt map.
 //
-// NO ACCELERATION.  Apple was candid about why the part was chosen: "Pure
-// bit-mapped mode will undoubtedly be visibly slow… Screen savers should be
-// discouraged for maximum system performance."  Period software drove it as
-// a dumb framebuffer, so a plain linear model is faithful to how the
-// machine was actually used.
+// LITTLE ACCELERATION IN USE.  Apple was candid about why the part was
+// chosen: "Pure bit-mapped mode will undoubtedly be visibly slow… Screen
+// savers should be discouraged for maximum system performance."  Period
+// Mac software drove it as a dumb framebuffer; the part's BitBLT engine
+// (GR30-GR32 and the memory-mapped block, modelled below) serves the OSes
+// that bring their own driver.
 //
 // Register truth: Cirrus Logic, "Alpine VGA Family CL-GD543X/4X Technical
 // Reference Manual", 4th ed. (Feb 1995), §4.14-§4.20.
@@ -93,6 +94,8 @@ LOG_CLASS(cirrus54m30, .role = "display");
 _Static_assert(C54M30_WIN_BASE >= C54M30_VRAM, "the mirror must sit above the fitted DRAM");
 _Static_assert(C54M30_WIN_BASE + C54M30_WIN_SPAN <= C54M30_FB_SPAN, "the mirror must fit inside BAR0");
 
+#define C54M30_CMD_DAC_SNOOP 0x0020u // PCI04[5]: enable DAC shadowing (palette snoop)
+
 static const pci_config_decl_t c54m30_decl = {
     .vendor_id = C54M30_VENDOR_ID,
     .device_id = C54M30_DEVICE_ID,
@@ -102,7 +105,9 @@ static const pci_config_decl_t c54m30_decl = {
     // NO INTERRUPT LINE (Apple, HDN §4.2).  interrupt_pin stays 0, so the
     // device tree carries no routed `interrupts` property for this node.
     .interrupt_pin = 0u,
-    .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER,
+    // PCI04 has only bits 0, 1 and 5 (DAC shadowing); 4:2 are reserved and
+    // "the CL-GD543X/4X is never a bus master" (TRM §4.15, Appendix D8).
+    .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | C54M30_CMD_DAC_SNOOP,
     .bar =
         {
               [C54M30_BAR_FB] = {.size = C54M30_FB_SPAN, .kind = PCI_BAR_MEM_PREFETCH},
@@ -520,7 +525,11 @@ static void c54m30_gr_write(c54m30_t *c, uint8_t index, uint8_t value) {
         LOG(2, "BLT engine reset");
         return;
     }
-    c->gr[0x31] = value;
+    // Bits 3 and 0 are read-only status (TRM §9.40): a write keeps what
+    // the engine reports, busy while a system-to-screen BLT still takes
+    // the CPU's data.
+    uint8_t status = c->blt.active ? (uint8_t)(C54M30_BLT_BUSY | C54M30_BLT_PROGRESS) : 0u;
+    c->gr[0x31] = (uint8_t)((value & ~(C54M30_BLT_BUSY | C54M30_BLT_PROGRESS)) | status);
     if (!(value & C54M30_BLT_START))
         return;
     c->gr[0x31] |= (uint8_t)(C54M30_BLT_BUSY | C54M30_BLT_PROGRESS);

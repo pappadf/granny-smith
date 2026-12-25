@@ -173,6 +173,7 @@ LOG_SHARED(mach64, .role = "display", .classes = {"mach64_gx", "ati_rage_pro"});
 #define CUR_SIZE              64u
 #define CUR_LINE_BYTES        16u
 #define GEN_CUR_EN            0x80u // GEN_TEST_CNTL bit 7 (RRG p. 3-57)
+#define GEN_GUI_EN            0x100u // GEN_TEST_CNTL bit 8: 0 resets the draw engine (RRG p. 3-57)
 #define DW_CUR_CLR0           0x18
 #define DW_CUR_CLR1           0x19
 #define DW_CUR_OFFSET         0x1A
@@ -455,6 +456,7 @@ static const char *mach64_traj_name(mach64_traj_t t) {
 #define CRTC_VLINE_INT_EN  0x08u
 #define CRTC_VLINE_INT     0x10u
 #define CRTC_INT_ACK_BITS  (CRTC_VBLANK_INT | CRTC_VLINE_INT)
+#define CRTC_INT_RO_BITS   0x60u // bits 5 CRTC_VLINE_SYNC and 6 CRTC_FRAME: read-only (not modelled, read 0)
 
 // Is either interrupt both enabled and pending?  The slot line follows this.
 #define CRTC_INT_ENABLE_FOR(v)                                                                                         \
@@ -843,11 +845,24 @@ static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
         // asserted and the handler would loop at interrupt speed.
         uint32_t prev = m->reg[DW_CRTC_INT_CNTL];
         uint32_t kept = prev & CRTC_INT_ACK_BITS & ~value; // 1 = acknowledge
-        // Bit 0 is read-only (the live blank state), so never store it.
-        m->reg[DW_CRTC_INT_CNTL] = (value & ~(CRTC_INT_ACK_BITS | CRTC_VBLANK)) | kept;
+        // Bit 0 is read-only (the live blank state), so never store it;
+        // neither are bits 5 and 6.
+        m->reg[DW_CRTC_INT_CNTL] = (value & ~(CRTC_INT_ACK_BITS | CRTC_VBLANK | CRTC_INT_RO_BITS)) | kept;
         mach64_irq_sync(m);
         return;
     }
+
+    case DW_GEN_TEST_CNTL:
+        m->reg[dw] = value;
+        // GEN_GUI_EN = 0 resets the draw engine (the programmer's guide's
+        // reset_engine() toggles it before every mode set): a host-data
+        // operation still waiting for its HOST_DATA words is abandoned,
+        // so they cannot be swallowed by the next one.
+        if (!(value & GEN_GUI_EN) && m->host_op.active) {
+            m->host_op.active = false;
+            LOG_OBJ(m->dev->object, 2, "Mach64: GEN_GUI_EN cleared — draw engine reset, host-data operation abandoned");
+        }
+        return;
 
     case DW_MEM_CNTL:
         // MEM_SIZE (bits 2:0) must agree with the buffer we allocated, or
