@@ -82,7 +82,11 @@ volatile uint32_t *mailbox_init(mailbox_t *m, void *region, uint32_t req_bytes, 
     return m->ctrl;
 }
 
+static void defer_row_drop(mailbox_t *m, int i);
+
 void mailbox_free(mailbox_t *m) {
+    while (m->n_defers > 0)
+        defer_row_drop(m, m->n_defers - 1);
     free(m->out);
     free(m->args);
     free(m->outbuf);
@@ -310,11 +314,28 @@ static bool serve_eval(mailbox_t *m, const uint8_t *p, uint32_t payload_len) {
     m->held_out_len = m->outbuf_len;
     stat_add(m, GS_MBX_C_STAT_REQUESTS, 1);
     // A deferred leaf has no answer yet: the request is consumed, the
-    // answer comes with mailbox_result_complete (what it printed before
-    // deferring goes with the answer then).
-    if (m->deferred)
+    // answer comes with mailbox_result_complete, and what it printed before
+    // deferring goes with the answer then (kept in its defers row).
+    if (m->deferred) {
+        if (m->held_out_len && m->n_defers > 0) {
+            int last = m->n_defers - 1;
+            char *copy = malloc(m->held_out_len);
+            if (copy) {
+                memcpy(copy, m->outbuf, m->held_out_len);
+                m->defers[last].printed = copy;
+                m->defers[last].printed_len = m->held_out_len;
+            }
+        }
         m->held_out_len = 0;
+    }
     return !m->deferred;
+}
+
+// Remove defers row `i` (the last row takes its place), freeing what it held.
+static void defer_row_drop(mailbox_t *m, int i) {
+    free(m->defers[i].printed);
+    free(m->defers[i].done_json);
+    m->defers[i] = m->defers[--m->n_defers];
 }
 
 // The mailbox serving a leaf right now (mailbox_result_defer looks here).
@@ -327,9 +348,9 @@ uint32_t mailbox_result_defer(void) {
         uint32_t token = ++m->defer_seq & 0x7fffffffu;
         if (!token)
             token = ++m->defer_seq & 0x7fffffffu;
+        memset(&m->defers[m->n_defers], 0, sizeof m->defers[0]);
         m->defers[m->n_defers].token = token;
         m->defers[m->n_defers].req_id = m->out_id;
-        m->defers[m->n_defers].io_job = 0;
         m->n_defers++;
         m->deferred = true;
         return token;
@@ -347,10 +368,9 @@ void mailbox_result_complete(uint32_t token, bool ok, const char *json) {
     if (!m)
         return;
     for (int i = 0; i < m->n_defers; i++) {
-        if (m->defers[i].token != token)
+        if (m->defers[i].token != token || m->defers[i].done)
             continue;
         uint32_t req_id = m->defers[i].req_id;
-        m->defers[i] = m->defers[--m->n_defers];
         // A result is at most GS_MBX_RESULT_MAX - 1 bytes, like a drain's (the
         // held buffer is GS_MBX_RESULT_MAX with its NUL): a larger one is an
         // error naming its size, never cut short.
@@ -364,21 +384,44 @@ void mailbox_result_complete(uint32_t token, bool ok, const char *json) {
             len = strlen(json);
         }
         // No room on the event ring is the one thing that can go wrong
-        // here; the answer is then held like a drain's result.
-        if (!mailbox_write_result(m, req_id, ok, json, (uint32_t)len, NULL, 0)) {
-            m->out_id = req_id;
-            m->out_ok = ok ? 1 : 0;
-            memcpy(m->out, json, len + 1);
-            m->out_len = (uint32_t)len;
-            m->held = true;
-            m->held_out_len = 0;
+        // here; the answer then waits in its own row for the next drain
+        // (defers_deliver), never in the drain's held slot.
+        if (!mailbox_write_result(m, req_id, ok, json, (uint32_t)len, m->defers[i].printed, m->defers[i].printed_len)) {
+            char *copy = malloc(len + 1);
+            if (!copy) {
+                LOG(0, "mailbox: out of memory holding the answer to request %u", (unsigned)req_id);
+                defer_row_drop(m, i);
+                return;
+            }
+            memcpy(copy, json, len + 1);
+            m->defers[i].done = true;
+            m->defers[i].done_ok = ok;
+            m->defers[i].done_json = copy;
             stat_add(m, GS_MBX_C_STAT_STALLS, 1);
             return;
         }
+        defer_row_drop(m, i);
         mbx_publish(&m->evt);
         platform_wake(&m->ctrl[GS_MBX_C_EVT_HEAD]);
         return;
     }
+}
+
+// Deferred answers that found the ring full, in completion order of their
+// rows: false when one still finds no room (it and the rest wait).
+static bool defers_deliver(mailbox_t *m) {
+    for (int i = 0; i < m->n_defers;) {
+        if (!m->defers[i].done) {
+            i++;
+            continue;
+        }
+        if (!mailbox_write_result(m, m->defers[i].req_id, m->defers[i].done_ok, m->defers[i].done_json,
+                                  (uint32_t)strlen(m->defers[i].done_json), m->defers[i].printed,
+                                  m->defers[i].printed_len))
+            return false;
+        defer_row_drop(m, i); // the last row moves to i: look at i again
+    }
+    return true;
 }
 
 void mailbox_result_complete_ok(uint32_t token) {
@@ -533,12 +576,15 @@ int mailbox_drain(mailbox_t *m, double budget_us, double (*now_us)(void)) {
         return 0;
     double t0 = now_us ? now_us() : 0.0;
     int written = 0;
-    // First the answer a previous drain could not deliver.
+    // First the answers a previous drain, or a deferred completion, could
+    // not deliver.
     if (m->held) {
         if (!write_result(m))
             return 0;
         written++;
     }
+    if (!defers_deliver(m))
+        return written;
     for (;;) {
         uint32_t head = mbx_load(m->ctrl, GS_MBX_C_REQ_HEAD);
         mbx_rec_t rec;
@@ -600,9 +646,12 @@ int mailbox_drain(mailbox_t *m, double budget_us, double (*now_us)(void)) {
             break;
     }
     // The jobs: a step of the active one, the results of finished ones; and
-    // the I/O worker's completions.
-    written += job_layer_service(m);
-    io_worker_service();
+    // the I/O worker's completions -- not while an answer is held: the ring
+    // has no room for theirs either, and the next drain retries first.
+    if (!m->held) {
+        written += job_layer_service(m);
+        io_worker_service();
+    }
     if (written || mbx_unpublished(&m->evt)) {
         mbx_publish(&m->evt);
         platform_wake(&m->ctrl[GS_MBX_C_EVT_HEAD]);

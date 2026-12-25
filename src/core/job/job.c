@@ -31,11 +31,13 @@ struct job {
     int rc;
     uint32_t mode_id; // the mode a call of this job started (0: none)
     // Output the job printed and the drain has not yet delivered: a growable
-    // buffer, cut at JOB_OUTPUT_MAX.
+    // buffer, cut at JOB_OUTPUT_MAX, holding out_len bytes from out[out_rd]
+    // (the flush advances the read offset; the buffer is compacted when an
+    // append needs the room, not on every record).
     char *out;
-    size_t out_len, out_cap;
+    size_t out_rd, out_len, out_cap;
     bool out_cut;
-    // Bytes of output already written to the ring: out[0] is byte
+    // Bytes of output already written to the ring: out[out_rd] is byte
     // out_base of everything the job has printed.
     uint64_t out_base;
     // Pending annotations (job_annotate), in order: each is written once
@@ -119,6 +121,10 @@ static void job_append(job_t *j, const char *text, size_t len) {
         len = JOB_OUTPUT_MAX - j->out_len;
         j->out_cut = true;
     }
+    if (j->out_rd && j->out_rd + j->out_len + len + 4 > j->out_cap) {
+        memmove(j->out, j->out + j->out_rd, j->out_len); // compact once, before growing
+        j->out_rd = 0;
+    }
     if (j->out_len + len + 4 > j->out_cap) {
         size_t cap = j->out_cap ? j->out_cap : 4096;
         while (cap < j->out_len + len + 4)
@@ -129,10 +135,10 @@ static void job_append(job_t *j, const char *text, size_t len) {
         j->out = n;
         j->out_cap = cap;
     }
-    memcpy(j->out + j->out_len, text, len);
+    memcpy(j->out + j->out_rd + j->out_len, text, len);
     j->out_len += len;
     if (j->out_cut) {
-        memcpy(j->out + j->out_len, "...", 3);
+        memcpy(j->out + j->out_rd + j->out_len, "...", 3);
         j->out_len += 3;
     }
 }
@@ -171,26 +177,33 @@ static bool job_flush_output(struct mailbox *m, job_t *j) {
             return true;
         // Text up to the next annotation's position, at most `budget`
         // escaped bytes.
+        const char *p = j->out + j->out_rd;
         size_t limit = j->out_len;
         if (a && a->at - j->out_base < limit)
             limit = (size_t)(a->at - j->out_base);
+        // The chunk and its escaped length, measured once
         size_t n = 0, esc = 0;
-        while (n < limit && esc + json_escaped_len((unsigned char)j->out[n]) <= budget)
-            esc += json_escaped_len((unsigned char)j->out[n++]);
+        while (n < limit) {
+            size_t e = json_escaped_len((unsigned char)p[n]);
+            if (esc + e > budget)
+                break;
+            esc += e;
+            n++;
+        }
         // Do not split a UTF-8 sequence: back up to a boundary unless this
         // chunk ends where it must (the tail, or an annotation).
         if (n < limit)
-            while (n > 1 && ((unsigned char)j->out[n] & 0xC0u) == 0x80u)
-                n--;
-        if (n == 0)
+            while (n > 1 && ((unsigned char)p[n] & 0xC0u) == 0x80u)
+                esc -= json_escaped_len((unsigned char)p[--n]);
+        if (n == 0) {
             n = 1;
+            esc = json_escaped_len((unsigned char)p[0]);
+        }
         vbuf_t json = {0};
         vbuf_appendf(&json, "{\"event\":\"output\",\"id\":%u,\"client\":%u,\"text\":\"", (unsigned)j->req_id,
                      (unsigned)j->client);
-        size_t head = json.len, body = 0;
-        for (size_t i = 0; i < n; i++)
-            body += json_escaped_len((unsigned char)j->out[i]);
-        vbuf_append_json_escaped(&json, j->out, n);
+        size_t head = json.len, body = esc;
+        vbuf_append_json_escaped(&json, p, n);
         vbuf_append(&json, "\"}", 2);
         // A buffer an allocation left short is not a record
         if (!head || json.len != head + body + 2) {
@@ -201,8 +214,10 @@ static bool job_flush_output(struct mailbox *m, job_t *j) {
         vbuf_free(&json);
         if (!ok)
             return false;
-        memmove(j->out, j->out + n, j->out_len - n);
+        j->out_rd += n;
         j->out_len -= n;
+        if (!j->out_len)
+            j->out_rd = 0;
         j->out_base += n;
     }
 }
@@ -550,8 +565,17 @@ static void step_active(struct mailbox *m) {
     }
 }
 
+// The job layer's own answer buffer: the mailbox's `out` is the drain's,
+// and may hold an answer still waiting for room on the ring.
+static char *g_job_out;
+
 int job_layer_service(struct mailbox *m) {
     int written = 0;
+    if (!g_job_out && g_done_head) {
+        g_job_out = malloc(GS_MBX_RESULT_OUT);
+        if (!g_job_out)
+            return 0; // the finished jobs wait for memory, answered later
+    }
     // 0. Output the jobs printed since the last drain, before anything
     // that might answer them.
     jobs_flush_output(m);
@@ -574,16 +598,16 @@ int job_layer_service(struct mailbox *m) {
         job_t *j = g_done_head;
         bool ok;
         if (j->rc == 0) {
-            int rc = m->eval("shell.prompt", NULL, m->out, GS_MBX_RESULT_OUT);
+            int rc = m->eval("shell.prompt", NULL, g_job_out, GS_MBX_RESULT_OUT);
             ok = rc == 0;
         } else {
-            snprintf(m->out, GS_MBX_RESULT_MAX, "{\"error\":\"%s\"}", j->cancel ? "cancelled" : "command failed");
+            snprintf(g_job_out, GS_MBX_RESULT_MAX, "{\"error\":\"%s\"}", j->cancel ? "cancelled" : "command failed");
             ok = false;
         }
         // Its output first, then the result (a client sees them in order).
         if (!job_flush_output(m, j))
             break;
-        if (!mailbox_write_result(m, j->req_id, ok, m->out, (uint32_t)strlen(m->out), NULL, 0))
+        if (!mailbox_write_result(m, j->req_id, ok, g_job_out, (uint32_t)strlen(g_job_out), NULL, 0))
             break; // no room: keep it for the next drain
         written++;
         g_done_head = j->next;
