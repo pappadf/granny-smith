@@ -34,12 +34,12 @@ for the device-info block), with
   **base+delta image subsystem** opened with a **532-byte block** (the whole
   on-wire block — data + inline tag — is one opaque storage block): the source
   file is an immutable read-only base, all writes land in a per-instance delta,
-  and each block read/written is one aligned `disk_read_data`/`disk_write_data`
+  and each block read/written is one aligned `disk_read_units`/`disk_write_units`
   call. The base is never mutated, so booting a ProFile no longer dirties the
   user's image (the boot-time `mountinfo`/MDDF write goes to the delta) — every
   cold boot starts from the pristine base, fixing the spurious "startup disk was
   in use" scavenge prompt. A blank attach (no path) is an all-zero ephemeral
-  image (`image_create_blank`); `machine.disk.image.export` consolidates base+delta into a new
+  image (`image_create_blank_kind`); `machine.disk.image.export` consolidates base+delta into a new
   single-file image via `image_export_to`. See `docs/internals/core/storage/image.md`.
 - **`via.c` strobed port** — `via_strobed_port()` is port A as a strobed
   parallel port (`via_strobed_port_t`): a read/write interface on the ORA/IRA
@@ -182,13 +182,12 @@ for the device-info block), with
   reads to track 58, runs loaded OS code at `$2Exxxx`). **This is the install OS to
   target** — the real Office System.
 - **Pascal Workshop 3.0** (`688-00xx*.dc42`, tagged DC42) also boots — a fallback install OS.
-- Tagless trap: the *other* "Lisa Off Sys 30-31" images (inside
-  `Apple Lisa Software - Disk Images_vol_3.zip`) are **raw 409600 = 800×512, no tag
-  section** → they hit the boot-failure recovery menu. The Lisa OS *requires* tags
+- Tagless trap: some distributed "Lisa Off Sys 30-31" images are **raw
+  409600 = 800×512, no tag section** → they hit the boot-failure recovery menu. The Lisa OS *requires* tags
   (real FS data, not synthesisable). Always use a 419284-byte DC42 image, not a
   409600-byte raw one.
-- Build the rev-H ROM by interleaving `firmware/341-0175-H.BIN` (even) +
-  `341-0176-H.BIN` (odd) → version `$0248` at offset `$3FFC`.
+- The rev-H ROM is two byte-wide parts, 341-0175-H (even bytes) and
+  341-0176-H (odd bytes); interleaved, they give version `$0248` at offset `$3FFC`.
 
 ## Image files
 
@@ -228,6 +227,20 @@ detection edges.
 ProFile as a boot device and try to boot block 0 from it. So *detection* is a
 two-line stub; the real work is the read/write **handshake + block I/O**.
 
+## Deferred read completion
+
+After a read command's handshake (the host's `$55` reply to the
+read-accepted state `$02`) the controller does not raise BSY at once: it
+holds BSY low while it "fetches" the block and raises it on a scheduler event
+`PRO_READ_CYCLES` (24 000 CPU cycles, a few ms) later (`lisa_profile_portb`).
+A host that polls the BSY level — the boot ROM — just waits a little longer.
+A host that waits for the CA1 edge and clears CA1 right after the handshake —
+the SCO Xenix on-disk loader — then sees a fresh data-ready transition; with
+BSY raised synchronously the edge fires during the handshake, is cleared,
+and the loader spins forever.  Every other handshake (the state-`$01` ready,
+write command and write done) raises BSY synchronously, which the unit
+suite, run without a scheduler, relies on.
+
 ## VIA2 pin map ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §14)
 
 | Line | Signal | Dir | Polarity / notes |
@@ -240,7 +253,7 @@ two-line stub; the real work is the read/write **handshake + block I/O**.
 | VIA2 PB4 | CMD/ | out | **0 = command asserted**, 1 = deasserted |
 | VIA2 CB2 | PARITY/ | in | latched |
 | VIA1 PB7 | CRES/ | out | controller reset (active low) |
-| VIA1 PB5 | DIAGPAR | out | diagnostic parity |
+| VIA1 PB5 | PRES/ | out | parity reset (`DIAGPAR` is VIA2 PB5) |
 
 ## Protocol (from the rev-H boot ROM)
 
