@@ -718,7 +718,14 @@ Enter commits and Esc cancels. A commit takes one of two paths:
   `machine.cpu.d0 = 0x1234`). An error shows under the field and the value
   reverts.
 - **Anything else**, and integers above 2^53: runs as the console statement
-  `<path> = <text>`.
+  `<path> = <text>` (`consoleRun`, which answers the error the job
+  printed); a refused one shows its error under the field as well and the
+  value reverts.
+
+The console says what a line did to the run (state/console.svelte.ts): a
+line that leaves a machine that was running paused, other than a `stop`,
+prints `machine paused — run to continue`, and a Ctrl-C that stops the
+run the terminal started prints `^C  break (paused)`.
 
 **Context menu.**
 - Runs the node's methods. A destructive one asks for confirmation first.
