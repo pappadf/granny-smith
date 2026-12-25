@@ -1041,7 +1041,7 @@ static void gc_write32(void *ctx, uint32_t offset, uint32_t value) {
 // bus's slow path byte by byte.  The CPU MMU is deliberately not in the
 // path (the sonic/psc memory-hook precedent).
 
-// The DBDMA port: RAM by memcpy, everything else through the bus.  NOT
+// The DBDMA port: host memory by memcpy, everything else through the bus.  NOT
 // dma_mem_port_physical, which resolves host memory only and reads device
 // space as zero (dma_mem.h).
 //
@@ -1051,41 +1051,59 @@ static void gc_write32(void *ctx, uint32_t offset, uint32_t value) {
 // stays a memcpy in the straight case; the reversed case walks bytes (the
 // XOR never leaves the aligned 8-byte group, so a block inside RAM stays
 // inside RAM).
-static void tnt_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
-    tnt_gc_t *gc = ctx;
+// One page run at a time, resolved through the page table the memory
+// controller programs (Hammerhead's bank decode), never by assuming RAM is
+// host-identity: host memory by memcpy, anything else through the bus.
+static void tnt_dbdma_mem_move(tnt_gc_t *gc, uint32_t phys, uint8_t *buf, uint32_t len, bool write) {
     bool rev = gc_lanes_reversed(gc);
-    if (phys < gc->ram_size && len <= gc->ram_size - phys) {
-        const uint8_t *ram = ram_native_pointer(gc->map, 0);
-        if (!rev)
-            memcpy(buf, ram + phys, len);
-        else
-            for (uint32_t i = 0; i < len; i++)
-                buf[i] = ram[(phys + i) ^ 7u];
-        return;
+    const uint32_t pmask = MEM_PAGE_SIZE - 1u;
+    for (uint32_t i = 0; i < len;) {
+        uint32_t p = phys + i;
+        uint32_t off = p & pmask;
+        uint32_t run = MEM_PAGE_SIZE - off;
+        if (run > len - i)
+            run = len - i;
+        const page_entry_t *pe = memory_phys_page(p >> MEM_PAGE_SHIFT);
+        uint8_t *host = pe ? (write ? pe->host_wr : pe->host_rd) : NULL;
+        if (host && !rev) {
+            if (write) {
+                memory_host_written(host + off, run); // bus-master DMA over cached code
+                memcpy(host + off, buf + i, run);
+            } else {
+                memcpy(buf + i, host + off, run);
+            }
+        } else if (host) {
+            // Reversed lanes keep each byte within its aligned doubleword,
+            // so the run's bytes stay inside this page.
+            if (write) {
+                uint32_t lo = off & ~7u;
+                uint32_t hi = (off + run + 7u) & ~7u;
+                memory_host_written(host + lo, (hi > MEM_PAGE_SIZE ? MEM_PAGE_SIZE : hi) - lo);
+                for (uint32_t j = 0; j < run; j++)
+                    host[(off + j) ^ 7u] = buf[i + j];
+            } else {
+                for (uint32_t j = 0; j < run; j++)
+                    buf[i + j] = host[(off + j) ^ 7u];
+            }
+        } else {
+            for (uint32_t j = 0; j < run; j++) {
+                uint32_t a = rev ? ((p + j) ^ 7u) : (p + j);
+                if (write)
+                    memory_write_uint8_slow(a, buf[i + j]);
+                else
+                    buf[i + j] = memory_read_uint8_slow(a);
+            }
+        }
+        i += run;
     }
-    for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
+}
+
+static void tnt_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    tnt_dbdma_mem_move(ctx, phys, buf, len, false);
 }
 
 static void tnt_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
-    tnt_gc_t *gc = ctx;
-    bool rev = gc_lanes_reversed(gc);
-    if (phys < gc->ram_size && len <= gc->ram_size - phys) {
-        uint8_t *ram = ram_native_pointer(gc->map, 0);
-        if (!rev) {
-            memory_host_written(ram + phys, len); // bus-master DMA over cached code
-            memcpy(ram + phys, buf, len);
-        } else {
-            // Reversed lanes keep each byte within its aligned doubleword.
-            uint32_t lo = phys & ~7u;
-            memory_host_written(ram + lo, ((phys + len + 7u) & ~7u) - lo);
-            for (uint32_t i = 0; i < len; i++)
-                ram[(phys + i) ^ 7u] = buf[i];
-        }
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
+    tnt_dbdma_mem_move(ctx, phys, (uint8_t *)buf, len, true);
 }
 
 // Scalar access (STORE_QUAD/LOAD_QUAD): RAM as the block path; a device
@@ -1094,7 +1112,7 @@ static void tnt_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, ui
 // unit to the mirrored slot of its doubleword with its bytes reversed.
 static void tnt_dbdma_mem_write1(void *ctx, uint32_t phys, uint32_t value, unsigned width) {
     tnt_gc_t *gc = ctx;
-    if (phys < gc->ram_size || width == 1 || (phys & (width - 1u))) {
+    if (memory_phys_host(phys, NULL) || width == 1 || (phys & (width - 1u))) {
         uint8_t buf[4];
         for (unsigned i = 0; i < width; i++)
             buf[i] = (uint8_t)(value >> ((width - 1 - i) * 8));
@@ -1110,7 +1128,7 @@ static void tnt_dbdma_mem_write1(void *ctx, uint32_t phys, uint32_t value, unsig
 
 static uint32_t tnt_dbdma_mem_read1(void *ctx, uint32_t phys, unsigned width) {
     tnt_gc_t *gc = ctx;
-    if (phys < gc->ram_size || width == 1 || (phys & (width - 1u))) {
+    if (memory_phys_host(phys, NULL) || width == 1 || (phys & (width - 1u))) {
         uint8_t buf[4] = {0, 0, 0, 0};
         tnt_dbdma_mem_read(ctx, phys, buf, width);
         uint32_t v = 0;
@@ -1341,7 +1359,6 @@ static void *gc_build_construct(struct object *self, const void *params, config_
     gc->machine = cfg;
     gc->cpu = cfg->ppc;
     gc->map = cfg->memory_map;
-    gc->ram_size = memory_ram_size(cfg->memory_map);
     gc->nvram_object = machine_built_node(cfg, self, "nvram");
     gc->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
     // The configuration's records in the store it holds (non-volatile: a

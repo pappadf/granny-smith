@@ -415,7 +415,6 @@ typedef struct tnt_gc {
     struct config *machine; // the machine whose slots BoxID reports (pci_slot_device)
     struct ppc *cpu; // whose external interrupt it drives
     memory_map_t *map; // the RAM its DMA masters reach
-    uint32_t ram_size;
     struct pci_bus *bus; // Bandit 1's: the island's mapping follows its lane mode
     // Its cells (typed pointers to its children): the PowerPC core's
     // low-speed chips the root moves under it, the DBDMA engine, the

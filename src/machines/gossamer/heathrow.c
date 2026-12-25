@@ -859,26 +859,44 @@ static const member_t hr_members[] = {
 
 // The DBDMA engine's view of memory: the RAM a bus master reaches, DMA
 // writes over cached code marked.
-static void gos_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
-    gos_heathrow_t *hr = ctx;
-    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
-        memcpy(buf, ram_native_pointer(hr->map, 0) + phys, len);
-        return;
+// One page run at a time, resolved through the page table Grackle's bank
+// decode programs (RAM is not assumed host-identity): host memory by
+// memcpy, anything else through the bus.
+static void gos_dbdma_mem_move(uint32_t phys, uint8_t *buf, uint32_t len, bool write) {
+    const uint32_t pmask = MEM_PAGE_SIZE - 1u;
+    for (uint32_t i = 0; i < len;) {
+        uint32_t p = phys + i;
+        uint32_t off = p & pmask;
+        uint32_t run = MEM_PAGE_SIZE - off;
+        if (run > len - i)
+            run = len - i;
+        const page_entry_t *pe = memory_phys_page(p >> MEM_PAGE_SHIFT);
+        uint8_t *host = pe ? (write ? pe->host_wr : pe->host_rd) : NULL;
+        if (host && write) {
+            memory_host_written(host + off, run); // bus-master DMA over cached code
+            memcpy(host + off, buf + i, run);
+        } else if (host) {
+            memcpy(buf + i, host + off, run);
+        } else {
+            for (uint32_t j = 0; j < run; j++) {
+                if (write)
+                    memory_write_uint8_slow(p + j, buf[i + j]);
+                else
+                    buf[i + j] = memory_read_uint8_slow(p + j);
+            }
+        }
+        i += run;
     }
-    for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(phys + i);
+}
+
+static void gos_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    gos_dbdma_mem_move(phys, buf, len, false);
 }
 
 static void gos_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
-    gos_heathrow_t *hr = ctx;
-    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
-        uint8_t *dst = ram_native_pointer(hr->map, 0) + phys;
-        memory_host_written(dst, len); // bus-master DMA over cached code
-        memcpy(dst, buf, len);
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(phys + i, buf[i]);
+    (void)ctx;
+    gos_dbdma_mem_move(phys, (uint8_t *)buf, len, true);
 }
 
 // A channel's completion: its interrupt source (the table, gos_dbdma_source).
@@ -1045,7 +1063,6 @@ static void *hr_build_construct(struct object *self, const void *params, config_
     gos_heathrow_reset(hr);
     hr->cpu = cfg->ppc;
     hr->map = cfg->memory_map;
-    hr->ram_size = memory_ram_size(cfg->memory_map);
     hr->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
     // The configuration's records in the store it holds (non-volatile: a
     // load replaces them)

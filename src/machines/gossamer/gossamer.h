@@ -234,7 +234,6 @@ typedef struct gos_heathrow {
     // --- As built: outside the block ---------------------------------------
     struct ppc *cpu; // whose external interrupt it drives
     memory_map_t *map; // the RAM its DMA masters reach
-    uint32_t ram_size;
     // Its cells (typed pointers to its children): the PowerPC core's
     // low-speed chips the root moves under it, the DBDMA engine, the
     // SuperDrive and its SWIM3 with its channel-1 port, the MESH bus, the
