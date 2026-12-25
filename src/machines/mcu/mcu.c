@@ -182,13 +182,13 @@ static void mcu_reg_write(void *board, unsigned reg, uint8_t value) {
     uint32_t off = reg & 0xFFFu;
 
     if (off >= ORWELL_LATCH_BASE && off < ORWELL_STATUS_BASE) {
-        // A write to a latch address commits the staged config bits it owns,
-        // once: the engine splits a long write into four bytes, and the
-        // commit acts when the last lane (3) lands, as memc_reg_write does.
-        if ((off & ~3u) == ORWELL_LATCH_BANKS) {
-            if ((off & 3u) == 3u)
-                mcu_orwell_latch_banks(st);
-        } else
+        // A write to a latch address commits the staged config bits it owns.
+        // (Every byte lane commits: the ROM's latch strobe does not reach
+        // lane 3, so acting on lane 3 only, as memc_reg_write does, leaves
+        // the banks unlatched.)
+        if ((off & ~3u) == ORWELL_LATCH_BANKS)
+            mcu_orwell_latch_banks(st);
+        else
             LOG(2, "Orwell latch $%03X (pc=%08X)", off, cpu_get_pc(st->q.cfg->cpu));
         return;
     }
