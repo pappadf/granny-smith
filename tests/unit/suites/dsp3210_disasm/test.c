@@ -212,6 +212,27 @@ int main(void) {
     expect(sf(14, 3, 0x4F, 0x07), "a3 = seed(*r9++)");
     expect_at(sf(10, 0, 0x00, 0x07), 0, NULL, DSP3210_RESERVED);
 
+    /* ---- reserved encodings and the readers' agreement ---- */
+    /* a store to spc is decided by its size, as the interpreter does; a
+     * non-canonical spelling shows its store and is reserved */
+    expect_at(0x9D25040Au, 0, "sftrst ; spc = (char) r5", DSP3210_RESERVED);
+    /* reserved W (101) prints (?size): reserved */
+    expect_at(0x9CA1040Au | 0u, 0, NULL, DSP3210_RESERVED);
+    /* register-direct Z with i != 111 */
+    expect_at(da(3, 0, 0, 0, 0, 0x00, 0x00, 0x03), 0, NULL, DSP3210_RESERVED);
+    /* format 5 with a nonzero X field */
+    expect_at(sf(1, 1, 0x01, 0x07) | (1u << 14), 0, NULL, DSP3210_RESERVED);
+    {
+        /* a write to pc is a control transfer */
+        dsp3210_insn ins;
+        checks++;
+        dsp3210_disassemble(alu_i(1, 0, 15, 0x10), 0, &ins);
+        if (!ins.is_branch) {
+            printf("FAIL pc destination not flagged as a branch (\"%s\")\n", ins.text);
+            failures++;
+        }
+    }
+
     /* ---- illegal opcodes (IM 7.5.3.2) ---- */
     expect_at(0x00000000u, 0, NULL, DSP3210_ILLEGAL); /* 000000 */
     expect_at(0x04000000u, 0, NULL, DSP3210_ILLEGAL); /* 000001 */

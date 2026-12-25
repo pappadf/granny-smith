@@ -1070,7 +1070,12 @@ static int cond_eval(dsp3210_t *s, unsigned c) {
 /* IO registers (format 7b/7d)                                         */
 
 /* spc write side effects, distinguished only by the W size */
-enum { SPC_NONE = 0, SPC_SFTRST, SPC_BKPT, SPC_WAITI };
+enum {
+    SPC_NONE = DSP3210_SPC_NONE,
+    SPC_SFTRST = DSP3210_SPC_SFTRST,
+    SPC_BKPT = DSP3210_SPC_BKPT,
+    SPC_WAITI = DSP3210_SPC_WAITI
+};
 
 static uint32_t ior_read(dsp3210_t *s, unsigned n) {
     switch (n & 31) {
@@ -1105,7 +1110,7 @@ static int ior_write(dsp3210_t *s, unsigned n, uint32_t v, int size) {
             s->pending &= (uint16_t) ~(1u << DSP3210_VEC_EXT1);
         break;
     case 10: /* spc pseudo-register */
-        return size == 1 ? SPC_SFTRST : size == 2 ? SPC_BKPT : SPC_WAITI;
+        return dsp3210_spc_op(size);
     case 12: /* pcw; bit 13 locks it */
         if (!s->pcw_locked) {
             s->pcw = (uint16_t)v;
@@ -1125,20 +1130,6 @@ static int ior_write(dsp3210_t *s, unsigned n, uint32_t v, int size) {
 
 /* ------------------------------------------------------------------ */
 /* CA moves: sizes and extensions (LOAD/STORE pages)                   */
-
-static int w_size(unsigned wsz) {
-    switch (wsz & 7) {
-    case 0:
-    case 1:
-    case 4:
-        return 1; /* byte / char / hbyte */
-    case 2:
-    case 3:
-        return 2; /* ushort / short */
-    default:
-        return 4; /* long (and reserved 101/110) */
-    }
-}
 
 static uint32_t w_extend(unsigned wsz, uint32_t raw) {
     switch (wsz & 7) {
@@ -1301,15 +1292,6 @@ static int da_store_z_through_y(dsp3210_t *s, unsigned z, int size, uint32_t val
     return 0;
 }
 
-/* "No write" Z spellings: manual uses p=0000,i=111; Apple's assembler
- * uses p=1111,i=111 — both accepted (README of dsp3210dis). */
-static int da_z_is_write(unsigned z) {
-    unsigned p = (z >> 3) & 15, i = z & 7;
-    if (i == 7 && (p == 0 || p == 15))
-        return 0;
-    return p != 0;
-}
-
 static int da_write(dsp3210_t *s, unsigned f, int size, uint32_t val) {
     unsigned p = (f >> 3) & 15, i = f & 7;
     if (p == 0 || p == 15)
@@ -1422,19 +1404,9 @@ static unsigned companded_encode_acc(dsp3210_acc v, int alaw) {
 /* DA special functions (format 5) [IM Table 4-4]                      */
 
 enum {
-    G_IC = 0,
-    G_OC = 1,
-    G_FLOAT16 = 2,
-    G_INT16 = 3,
-    G_ROUND = 4,
-    G_IFALT = 5,
-    G_IFAEQ = 6,
-    G_IFAGT = 7,
-    G_FLOAT32 = 8,
-    G_INT32 = 9,
-    G_IEEE = 12,
-    G_DSP = 13,
-    G_SEED = 14
+#define X(n_, id_, name_) G_##id_ = n_,
+    DSP3210_GFUNCS(X)
+#undef X
 };
 
 static int exec_da_special(dsp3210_t *s, uint32_t w) {
@@ -1442,7 +1414,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
     unsigned n = bits(w, 22, 21);
     unsigned y = bits(w, 13, 7);
     unsigned z = bits(w, 6, 0);
-    int zw = da_z_is_write(z);
+    int zw = dsp3210_da_z_is_write(z);
     int ysz = (g == G_IC) ? 1 : (g == G_FLOAT16) ? 2 : 4;
     int zsz = (g == G_OC) ? 1 : (g == G_INT16) ? 2 : 4;
     da_opnd Y;
@@ -1618,7 +1590,7 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
     unsigned zf = bits(w, 6, 0);
     unsigned fs = bits(w, 24, 24); /* sign before the adder operand */
     unsigned ss = bits(w, 23, 23); /* sign of the product term */
-    int zw = da_z_is_write(zf);
+    int zw = dsp3210_da_z_is_write(zf);
     da_opnd X, Y;
     dsp3210_acc adder = {0}, res = {0};
     int64_t pm;
@@ -1857,7 +1829,7 @@ static int exec_move(dsp3210_t *s, uint32_t w) {
     unsigned t = bits(w, 24, 24); /* 0 = load register, 1 = store */
     unsigned wsz = bits(w, 23, 21);
     unsigned rh = bits(w, 20, 16);
-    int size = w_size(wsz);
+    int size = dsp3210_w_size(wsz);
     uint32_t raw;
 
     /* NOTE: CA register loads SET the CAU flags from the loaded value.
@@ -1944,26 +1916,11 @@ static int exec_move(dsp3210_t *s, uint32_t w) {
 /* ------------------------------------------------------------------ */
 /* main execute                                                        */
 
-static int opcode_is_illegal(unsigned op6) {
-    switch (op6) { /* IM §7.5.3.2, the seven patterns */
-    case 0x00:
-    case 0x01:
-    case 0x02:
-    case 0x0F:
-    case 0x16:
-    case 0x17:
-    case 0x22:
-        return 1;
-    default:
-        return 0;
-    }
-}
-
 static int exec_insn(dsp3210_t *s, uint32_t w) {
     unsigned op6 = w >> 26;
     uint32_t addr = s->cur_insn;
 
-    if (opcode_is_illegal(op6)) {
+    if (dsp3210_opcode_is_illegal(op6)) {
         take_error(s, DSP3210_VEC_ILLOP);
         return DSP3210_STEP_OK;
     }

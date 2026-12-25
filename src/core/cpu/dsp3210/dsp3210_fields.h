@@ -69,4 +69,75 @@ static const dsp_rc_t k_dsp_rc[32] = {
     {RK_RES,   0,  "?r31"},
 };
 
+// The seven illegal opcode patterns (IM §7.5.3.2): the reserved formats
+// 0a/1a/2a, DA format 1 with M = 111, DA format 2 with M = 11x, and the
+// reserved format 2b.  op6 is the word's top six bits.
+static inline int dsp3210_opcode_is_illegal(unsigned op6) {
+    switch (op6) {
+    case 0x00:
+    case 0x01:
+    case 0x02:
+    case 0x0F:
+    case 0x16:
+    case 0x17:
+    case 0x22:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+// Whether a DA instruction's 7-bit Z field (p = bits 6-3, i = bits 2-0)
+// writes memory: p = 0000 is register-direct, which for Z means no write
+// (the IM documents i = 111 there; other i values are reserved).  p = 1111
+// is the undocumented "through Y" spelling: the store goes through the Y
+// operand's address and Z's i post-modifies Y's pointer register.  Both
+// readers resolve that spelling before asking.
+static inline int dsp3210_da_z_is_write(unsigned z) {
+    return ((z >> 3) & 15u) != 0;
+}
+
+// The DA special functions of format 5 (IM Table 4-4): the G code, the
+// interpreter's name for it, the disassembler's mnemonic.  Codes 10, 11 and
+// 15 are reserved.
+#define DSP3210_GFUNCS(X)                                                                                              \
+    X(0, IC, "ic")                                                                                                     \
+    X(1, OC, "oc")                                                                                                     \
+    X(2, FLOAT16, "float16")                                                                                           \
+    X(3, INT16, "int16")                                                                                               \
+    X(4, ROUND, "round")                                                                                               \
+    X(5, IFALT, "ifalt")                                                                                               \
+    X(6, IFAEQ, "ifaeq")                                                                                               \
+    X(7, IFAGT, "ifagt")                                                                                               \
+    X(8, FLOAT32, "float32")                                                                                           \
+    X(9, INT32, "int32")                                                                                               \
+    X(12, IEEE, "ieee")                                                                                                \
+    X(13, DSP, "dsp")                                                                                                  \
+    X(14, SEED, "seed")
+
+// Bytes a CA move's W field transfers (the reserved 101/110 move a word).
+static inline int dsp3210_w_size(unsigned wsz) {
+    switch (wsz & 7) {
+    case 0:
+    case 1:
+    case 4:
+        return 1; // byte / char / hbyte
+    case 2:
+    case 3:
+        return 2; // ushort / short
+    default:
+        return 4; // long (and reserved 101/110)
+    }
+}
+
+// The spc pseudo-register (I/O register 10): a store to it performs one of
+// three pseudo-instructions, chosen by the store's size alone -- a byte is
+// sftrst, a halfword bkpt, a word waiti.  The canonical words store r0 with
+// W = 000 / 011 / 111; the IM does not say what other words do, and the
+// interpreter decides by size, so the disassembler reads them the same way.
+enum { DSP3210_SPC_NONE = 0, DSP3210_SPC_SFTRST, DSP3210_SPC_BKPT, DSP3210_SPC_WAITI };
+static inline int dsp3210_spc_op(int size) {
+    return size == 1 ? DSP3210_SPC_SFTRST : size == 2 ? DSP3210_SPC_BKPT : DSP3210_SPC_WAITI;
+}
+
 #endif // DSP3210_FIELDS_H
