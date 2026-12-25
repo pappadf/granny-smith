@@ -2,11 +2,12 @@
 # spelling of its path.
 #
 # A floppy image held as a file inside an HFS volume is attached writable
-# to fd0.  The VFS must refuse to serve it (EBUSY: the drive's writes are
-# not in the file) under every spelling that names it -- the one fd0 used,
-# the same path in another case, and a second spelling of the partition --
-# because the source key is built from the names the disk itself uses, not
-# from what was typed.
+# to fd0.  Every spelling that names it -- the one fd0 used and the same path
+# in another case -- reaches the one source key, so the VFS serves it through
+# the attached image's live view (the drive's writes included), through one
+# mount, never the image file underneath; a zero-padded partition name
+# ("partition01") names nothing.  The key is built from the names the disk
+# itself uses, not from what was typed.
 
 TEST_NAME := storage.nested_key
 TEST_DESC := A nested image's source key is the same for every spelling of its path

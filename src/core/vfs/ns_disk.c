@@ -622,9 +622,10 @@ static source_t *disk_open(ns_t *ns, const char *path, source_fork_t fork, int *
         return NULL;
     }
     // The key: the disk's, and the path inside it as the disk spells it,
-    // whatever spelling the caller used ("PARTITION1/INNER.IMG", or
-    // "partition01"), so one file has one key: the busy guard and the
-    // mount table see one file, and its caches one population.
+    // whatever spelling the caller used ("PARTITION1/INNER.IMG"), so one
+    // file has one key: the writable-attach check (which serves an attached
+    // image through its live view) and the mount table see one file, and
+    // its caches one population.
     char canon[VFS_PATH_MAX];
     rc = disk_canonical_path(d, pf, &dp, canon, sizeof(canon));
     if (rc < 0) {
