@@ -201,7 +201,7 @@ static const char *FS_8BPP = FS_HEAD("mediump", FS_CLUT FS_RESPONSE)
 // big-endian, so the bytes in memory are [00, RR, GG, BB].  Uploaded as
 // RGBA8 that lands in the texel as (r=00, g=RR, b=GG, a=BB) — so the real
 // colour is (texel.g, texel.b, texel.a).  u_stride is the texel width
-// (stride/4, set by refresh_from_display), one texel per pixel.  Route
+// (stride/4, set by apply_shape), one texel per pixel.  Route
 // each channel through the CRT response LUT exactly like the 8bpp path.
 static const char *FS_32BPP = FS_HEAD("mediump", FS_RESPONSE)
     "    vec2 tc      = vec2((x + 0.5) / u_stride,\n"
@@ -364,8 +364,9 @@ static const prog_uniforms_t *uniforms_for(pixel_format_t format) {
 // Each format picks the texture width / internal format that matches how
 // the framebuffer bytes pack into pixels:
 //   * 1bpp / 2bpp / 4bpp / 8bpp:  width = stride bytes, R8 internal
-//   * 16bpp:                      width = stride/2,     R16UI (mediump)
-//   * 24bpp packed:               width = stride/3,     RGB8
+//   * 16bpp (555 and 565):        width = stride bytes, R8 (the shader
+//                                 assembles each big-endian pixel)
+//   * 32bpp XRGB:                 width = stride/4,     RGBA8
 // The shader's u_stride uniform feeds the byte-to-pixel index math.
 static void allocate_fb_texture(pixel_format_t format, uint32_t stride, uint32_t height) {
     GLenum internal = GL_R8;

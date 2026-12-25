@@ -498,8 +498,8 @@ Each machine owns a directory under `/opfs/checkpoints/`:
   image attached from a volatile path (`/tmp/...`) keeps its delta in the
   image layer's scratch root and does not survive a reload.
 
-**Quick save** (`system_quick_checkpoint`): the autosave every ~15 s
-(900 ticks) and when the tab is hidden (`em_main.c`, rate-limited to one per
+**Quick save** (`system_quick_checkpoint`): the autosave every 15 s
+of host time while running and when the tab is hidden (`em_main.c`, rate-limited to one per
 750 ms, skipped while the machine is stopped before its first
 instruction), and
 `checkpoint.snapshot`. The state is serialised on the emulator thread into
