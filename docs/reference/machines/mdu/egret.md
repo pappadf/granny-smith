@@ -138,7 +138,7 @@ the far end.
 
 The IIsi's VIA1 occupies the family's I/O island at **$5000 0000–$5000 1FFF**, address lines A9–A12 wired
 as the register select ([mdu.md](mdu.md) §3.3), so internal register *n* sits at $5000 0000 + *n* × $200 on
-the upper data byte — the layout tabulated at [via.md](../../hardware/via.md) §"Register Map". The
+the upper data byte — the layout tabulated at [via.md](../../hardware/via.md) §2.1. The
 transport touches four of those registers, and the classic 6522 semantics of each are specified on the VIA
 page and are not restated here:
 
@@ -217,8 +217,8 @@ management command reaches beyond it into the microcontroller's RAM and register
 
 No document states Egret's power-on state — the port latches, the enabled interrupts, the autopoll and
 tick defaults — and the VIA1 side is governed by the standard 6522 reset behaviour (all peripheral lines to
-input, timers/shift register/interrupt logic disabled; [via.md](../../hardware/via.md) §"Reset
-Behavior"). The host's boot code writes the VIA registers it needs before relying on them ([iisi.md](iisi.md)
+input, timers/shift register/interrupt logic disabled; [via.md](../../hardware/via.md)
+§3.1). The host's boot code writes the VIA registers it needs before relying on them ([iisi.md](iisi.md)
 §9); nothing in the evidence set shows Egret's own reset values (§6, item 8).
 
 ## 3. Behaviour
