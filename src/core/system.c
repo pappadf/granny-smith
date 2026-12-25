@@ -51,6 +51,7 @@
 #include "sound.h"
 #include "status.h"
 #include "storage_util.h"
+#include "vfs.h"
 #include "via.h"
 #include "vrom.h"
 #include "event/event.h"
@@ -538,6 +539,31 @@ static int sys_fd_pick(config_t *cfg, int preferred, const char *who) {
     return -1;
 }
 
+// Why floppy drive `drive` of `cfg` cannot read `disk`, or NULL when it can.
+// A drive reads its own kind's disks and the smaller ones of its family
+// (machine_profile.h: a 400K drive 400K disks, an 800K drive 400K and 800K
+// GCR ones, a SuperDrive all four): a 1.4 MB disk in a Plus's 800K drive was
+// taken, and the Mac ejected it (E1-11).  Drive N is the profile's position
+// N: positions fill in order (machine_config.c, "needs a drive first").
+static const char *fd_fit_refusal(config_t *cfg, int drive, image_layout_t layout) {
+    const floppy_slot_t *slots = cfg && cfg->machine ? cfg->machine->floppy_slots : NULL;
+    for (int i = 0; slots && slots[i].label; i++) {
+        if (i != drive)
+            continue;
+        switch (slots[i].kind) {
+        case FLOPPY_400K:
+            return layout == IMAGE_LAYOUT_GCR400 ? NULL : "this drive reads 400K disks only";
+        case FLOPPY_800K:
+            return layout == IMAGE_LAYOUT_GCR400 || layout == IMAGE_LAYOUT_GCR800
+                       ? NULL
+                       : "this drive reads 400K and 800K disks only";
+        default:
+            return NULL;
+        }
+    }
+    return NULL; // a drive the profile does not describe: the drive decides
+}
+
 static int do_insert_fd(const char *path, int preferred, int writable_flag) {
     // Writable unless explicitly 0; by default a medium's own write
     // protection (a MOOF capture's INFO flag) still holds.
@@ -562,6 +588,13 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         sizeof err);
     if (!disk) {
         out_printf("fd insert: %s\n", err);
+        return -1;
+    }
+    // A disk the drive cannot read is refused, not inserted to be ejected.
+    const char *unfit = fd_fit_refusal(config, target, image_layout(disk));
+    if (unfit) {
+        out_printf("fd insert: %s: %s.\n", path, unfit);
+        image_close(disk);
         return -1;
     }
 
@@ -1036,6 +1069,34 @@ void system_describe_rom(machine_desc_t *d, const rom_image_t *rom) {
     val_map_put(b, "path", val_str(rom->path ? rom->path : ""));
     val_map_put(b, "path2", val_str(rom->path2 ? rom->path2 : ""));
     desc_set(desc_root(d), "rom", val_map_finish(b));
+}
+
+const char *system_hd_eject_refusal(void) {
+    config_t *cfg = global_emulator;
+    if (!cfg || !scheduler_instr_count(cfg->scheduler))
+        return NULL;
+    return "the machine has started, and the guest may be using this disk: shut the machine down first";
+}
+
+bool system_path_holds_rom(const char *path) {
+    config_t *cfg = global_emulator;
+    if (!cfg || !cfg->desc || !path || !*path)
+        return false;
+    const value_t *rom = desc_get(desc_root(cfg->desc), "rom");
+    static const char *const keys[] = {"path", "path2"};
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/')
+        n--; // "/opfs/images/rom/" holds what "/opfs/images/rom" does
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        const value_t *v = value_map_get(rom, keys[i]);
+        char abs[VFS_PATH_MAX];
+        if (!v || v->kind != VK_STRING || !v->s || !v->s[0] || vfs_normalise_path(v->s, abs, sizeof abs) < 0)
+            continue;
+        // The file itself, or a folder above it.
+        if (strncmp(abs, path, n) == 0 && (abs[n] == '\0' || abs[n] == '/' || (n == 1 && path[0] == '/')))
+            return true;
+    }
+    return false;
 }
 
 // The bracket around every machine teardown: stop the scheduler so no device

@@ -1900,6 +1900,11 @@ static DEF_METHOD(scsi_dev_method_eject) {
     scsi_t *scsi = scsi_dev_scsi(self, &slot);
     if (!scsi)
         return val_err("device[N].eject: scsi controller not available");
+    const char *busy = scsi_device_medium_present(scsi, slot) && scsi_device_type(scsi, slot) == scsi_dev_hd
+                           ? system_hd_eject_refusal()
+                           : NULL;
+    if (busy)
+        return val_err("device[%u].eject: %s", slot, busy);
     int rc = scsi_eject_device(scsi, (int)slot);
     if (rc == -1)
         return val_err("device[N].eject: invalid SCSI ID %u", slot);
