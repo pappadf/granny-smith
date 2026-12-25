@@ -178,8 +178,13 @@ void mac_pram_seed(const hw_profile_t *profile, const machine_desc_t *d, const m
                 seed_byte(seed, SLOT_PRAM_BASE + (unsigned)(slot - 0x9) * 8u + (unsigned)i, rec[i]);
         }
     }
-    // A ROM with no Start Manager table (the Plus's) has no record to seed.
-    if (pd && !pd->startmgr)
+    // The record names a device on the profile's first bus.  A profile
+    // whose bus cannot hold the startup device (the Plus) has no record to
+    // seed; one that can has it, whether or not its ROM also writes a Start
+    // Manager default table (the SE, SE FDHD and Classic keep the record but
+    // share the Plus's defaults).
+    bool startup_bus = profile->storage && profile->storage[0].path && profile->storage[0].startup_ok;
+    if (pd && !pd->startmgr && !startup_bus)
         return;
     int id = mac_seed_startup_scsi_id(profile, d);
     if (id == SEED_STARTUP_UNSET)
