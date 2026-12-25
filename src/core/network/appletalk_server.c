@@ -2340,7 +2340,7 @@ static bool catsearch_matches(vol_t *vol, const char *rel, const char *name, boo
             return false;
     }
     if ((request_bm & (1u << 10)) && !is_dir) {
-        uint32_t v = afp_meta_rsrc_len(full);
+        uint32_t v = meta.rsrc_len; // read with the metadata, from the one sidecar open
         if (v < s1->rlen_lo || v > s2->rlen_hi)
             return false;
     }
@@ -2351,18 +2351,29 @@ static bool catsearch_matches(vol_t *vol, const char *rel, const char *name, boo
 // symlink cycle, which stat() follows like any directory.
 #define AFP_CATSEARCH_MAX_DEPTH 32
 
+// A child found by the adoption walk: its host name, its Mac name for the
+// sort (converted once, not per comparison), and what readdir said it is.
+typedef struct {
+    char *name;
+    uint8_t mac[AFP_MAX_NAME];
+    uint8_t mac_len;
+    unsigned char d_type;
+} catsearch_child_t;
+
 // Order host names as FPEnumerate lists them (Mac fold first, then bytes).
 static int catsearch_name_cmp(const void *a, const void *b) {
-    const char *na = *(const char *const *)a;
-    const char *nb = *(const char *const *)b;
-    int rc = afp_name_fold_cmp(na, nb);
-    return rc ? rc : strcmp(na, nb);
+    const catsearch_child_t *ca = (const catsearch_child_t *)a;
+    const catsearch_child_t *cb = (const catsearch_child_t *)b;
+    int rc = afp_fold_cmp(ca->mac, ca->mac_len, cb->mac, cb->mac_len);
+    return rc ? rc : strcmp(ca->name, cb->name);
 }
 
 // Adopt every visible entry under `dir_rel` into the catalog, so a search
 // walks the share and not only what the client happened to list before.
 // Children are adopted in FPEnumerate's name order, as enumeration does, so
-// the CNIDs a search hands out are the ones a listing would have.
+// the CNIDs a search hands out are the ones a listing would have.  Each
+// entry the walk finds is confirmed present (afp_catalog_confirm), so the
+// sweep after it need not stat it again.
 static void catsearch_adopt_tree(vol_t *vol, const char *dir_rel, int depth) {
     char full_dir[PATH_MAX];
     if (depth > AFP_CATSEARCH_MAX_DEPTH || !afp_host_path(vol, dir_rel, full_dir, sizeof(full_dir)))
@@ -2371,36 +2382,60 @@ static void catsearch_adopt_tree(vol_t *vol, const char *dir_rel, int depth) {
     if (!dir)
         return;
     size_t count = 0, cap = 0;
-    char **names = NULL;
+    catsearch_child_t *kids = NULL;
     struct dirent *dent;
     while ((dent = readdir(dir)) != NULL) {
         if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0 || !afp_name_visible(dent->d_name))
             continue;
-        char **tmp = gs_grow(names, &cap, count + 1, sizeof(char *), 32);
+        catsearch_child_t *tmp = gs_grow(kids, &cap, count + 1, sizeof(*kids), 32);
         if (!tmp)
             break;
-        names = tmp;
-        names[count] = strdup(dent->d_name);
-        if (names[count])
-            count++;
+        kids = tmp;
+        catsearch_child_t *k = &kids[count];
+        k->name = strdup(dent->d_name);
+        if (!k->name)
+            continue;
+        int ml = afp_mac_name(k->name, k->mac, sizeof(k->mac));
+        k->mac_len = (uint8_t)(ml > 0 ? ml : 0);
+#ifdef DT_DIR
+        k->d_type = dent->d_type;
+#else
+        k->d_type = 0;
+#endif
+        count++;
     }
     closedir(dir);
     if (count)
-        qsort(names, count, sizeof(char *), catsearch_name_cmp);
+        qsort(kids, count, sizeof(*kids), catsearch_name_cmp);
     for (size_t i = 0; i < count; i++) {
         char child_rel[AFP_MAX_REL_PATH];
-        struct stat st;
-        // A name too long for a catalog path, or gone since the listing, is skipped.
-        if (afp_build_child_path(dir_rel, names[i], child_rel, sizeof(child_rel)) &&
-            afp_stat_path(vol, child_rel, &st)) {
-            bool is_dir = S_ISDIR(st.st_mode);
-            afp_catalog_resolve_path(vol->catalog, child_rel, true, is_dir);
-            if (is_dir)
-                catsearch_adopt_tree(vol, child_rel, depth + 1);
+        // A name too long for a catalog path, or gone since the listing, is
+        // skipped.  readdir's type saves a stat where the host fills it in; a
+        // symlink is stat'ed, since a search follows it like the listing does.
+        if (afp_build_child_path(dir_rel, kids[i].name, child_rel, sizeof(child_rel))) {
+            bool known = false, is_dir = false;
+#ifdef DT_DIR
+            if (kids[i].d_type == DT_DIR || kids[i].d_type == DT_REG) {
+                known = true;
+                is_dir = kids[i].d_type == DT_DIR;
+            }
+#endif
+            struct stat st;
+            if (!known && afp_stat_path(vol, child_rel, &st)) {
+                known = true;
+                is_dir = S_ISDIR(st.st_mode);
+            }
+            if (known) {
+                const afp_cat_entry_t *e = afp_catalog_resolve_path(vol->catalog, child_rel, true, is_dir);
+                if (e)
+                    afp_catalog_confirm(vol->catalog, e->cnid);
+                if (is_dir)
+                    catsearch_adopt_tree(vol, child_rel, depth + 1);
+            }
         }
-        free(names[i]);
+        free(kids[i].name);
     }
-    free(names);
+    free(kids);
 }
 
 static uint32_t afp_cmd_cat_search(afp_req_t *r) {
@@ -2451,8 +2486,11 @@ static uint32_t afp_cmd_cat_search(afp_req_t *r) {
         // the whole share: the walk below follows the catalog, which holds
         // only what the client listed, so a folder never opened was never
         // searched and System 7.5's Find File found nothing.
-        afp_catalog_sweep(vol->catalog);
+        // The walk confirms what it finds; the sweep then stats only the
+        // entries it did not (one stat per entry fewer on a large share).
+        afp_catalog_confirm_begin(vol->catalog);
         catsearch_adopt_tree(vol, "", 0);
+        afp_catalog_sweep_unconfirmed(vol->catalog);
     }
 
     bool search_dirs = dir_bm != 0;

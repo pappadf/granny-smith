@@ -96,6 +96,7 @@ bool afp_meta_is_hidden(const char *name) {
 // --- whole-file read -------------------------------------------------------
 
 static uint32_t read_entry_table(const char *sidecar, uint8_t *hdr, size_t hdr_cap, size_t *out_got);
+static uint32_t read_entry_table_from(FILE *f, uint8_t *hdr, size_t hdr_cap, size_t *out_got);
 static bool find_entry_extent(const uint8_t *hdr, uint32_t n_entries, uint32_t id, uint32_t *out_off,
                               uint32_t *out_len);
 
@@ -103,6 +104,8 @@ static bool find_entry_extent(const uint8_t *hdr, uint32_t n_entries, uint32_t i
 // metadata entries are small and written ahead of the fork, so each is read
 // by seeking to its own extent — an enumeration of a directory full of
 // multi-megabyte forks costs a few hundred bytes per file, not megabytes.
+// The sidecar is opened once, and the fork's length comes from the same
+// entry table.
 bool afp_meta_load(const char *host_path, afp_meta_t *out) {
     if (!out)
         return false;
@@ -110,15 +113,19 @@ bool afp_meta_load(const char *host_path, afp_meta_t *out) {
     char sc[PATH_MAX];
     if (!host_path || !afp_meta_sidecar_path(host_path, sc, sizeof(sc)))
         return false;
-    uint8_t hdr[26 + AD_MAX_ENTRIES * 12];
-    uint32_t n = read_entry_table(sc, hdr, sizeof(hdr), NULL);
-    if (!n)
-        return false;
     FILE *f = fopen(sc, "rb");
     if (!f)
         return false;
+    uint8_t hdr[26 + AD_MAX_ENTRIES * 12];
+    uint32_t n = read_entry_table_from(f, hdr, sizeof(hdr), NULL);
+    if (!n) {
+        fclose(f);
+        return false;
+    }
 
     uint32_t off = 0, len = 0;
+    if (find_entry_extent(hdr, n, AD_ENTRY_RSRC, NULL, &len))
+        out->rsrc_len = len;
     uint8_t buf[AFP_META_COMMENT_MAX + 1];
 
     if (find_entry_extent(hdr, n, AD_ENTRY_DATES, &off, &len) && len >= 16 && fseeko(f, (off_t)off, SEEK_SET) == 0 &&
@@ -161,8 +168,14 @@ static uint32_t read_entry_table(const char *sidecar, uint8_t *hdr, size_t hdr_c
     FILE *f = fopen(sidecar, "rb");
     if (!f)
         return 0;
-    size_t got = fread(hdr, 1, hdr_cap, f);
+    uint32_t n = read_entry_table_from(f, hdr, hdr_cap, out_got);
     fclose(f);
+    return n;
+}
+
+// The same, from an open sidecar positioned at its start.
+static uint32_t read_entry_table_from(FILE *f, uint8_t *hdr, size_t hdr_cap, size_t *out_got) {
+    size_t got = fread(hdr, 1, hdr_cap, f);
     if (out_got)
         *out_got = got;
     if (got < 26)

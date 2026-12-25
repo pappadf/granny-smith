@@ -82,6 +82,10 @@ typedef struct {
     bool has_comment;
     uint8_t comment_len;
     char comment[AFP_META_COMMENT_MAX + 1];
+
+    // Set by afp_meta_load: the resource fork's length in the sidecar (0 when
+    // it has none).  Not stored: the fork is written by the fork paths.
+    uint32_t rsrc_len;
 } afp_meta_t;
 
 // Write the "._<name>" sidecar path for `host_path` into `out`.  False if it

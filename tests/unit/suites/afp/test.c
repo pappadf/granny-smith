@@ -4194,6 +4194,23 @@ TEST(a_listing_numbers_its_entries_in_name_order) {
     fixture_down();
 }
 
+// The listing is sorted by Mac name folded as AFP compares names, not by
+// host bytes: "apple", "Banana", "Zebra" (bytes would give B, Z, a).  Long
+// names, so the sort keys are the converted names the snapshot keeps and the
+// listed names are the shortened ones.
+TEST(a_listing_sorts_long_names_by_folded_mac_name) {
+    fixture_up("enumsort");
+    write_file("Zebra with a name past thirty-one characters", "x");
+    write_file("apple with a name past thirty-one characters", "x");
+    write_file("Banana with a name past thirty-one characters", "x");
+    char names[8][96];
+    ASSERT_EQ_INT(3, enum_root_names(names, 8));
+    ASSERT_EQ_INT(0, strncmp(names[0], "apple", 5));
+    ASSERT_EQ_INT(0, strncmp(names[1], "Banana", 6));
+    ASSERT_EQ_INT(0, strncmp(names[2], "Zebra", 5));
+    fixture_down();
+}
+
 // FPCatSearch exactly as System 7.5's Find File sends it (AppleShare 3.5,
 // captured from appletalk-afp-sys7): partial name "forty", visible files and
 // directories.  Each specification's StructLength counts the parameters after
@@ -4652,6 +4669,7 @@ int main(void) {
     RUN(listings_are_ordered_by_folded_mac_name);
     RUN(a_path_from_the_roots_parent_starts_with_the_volume_name);
     RUN(a_listing_numbers_its_entries_in_name_order);
+    RUN(a_listing_sorts_long_names_by_folded_mac_name);
 
     RUN(icons_survive_a_share_reopen);
     RUN(appl_mapping_is_cnid_keyed_and_survives_a_rename);
