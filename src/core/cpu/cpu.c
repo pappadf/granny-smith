@@ -586,9 +586,28 @@ void cpu_checkpoint(cpu_t *restrict cpu, checkpoint_t *checkpoint) {
     // restore silently resumed against a zeroed FPU, so guest arithmetic came
     // back wrong rather than merely non-deterministic.  fpu_state_t is pure
     // POD (eight 80-bit registers plus four words and a flag), so it rides as
-    // one blob like the 040 MMU above.
-    if (cpu->fpu)
-        system_write_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
+    // one blob like the 040 MMU above.  The struct has padding (six bytes
+    // after every register's exponent, and after the flag) that register
+    // assignments from by-value temporaries leave indeterminate, so the blob
+    // is a field-by-field copy into a zeroed struct: same layout, but every
+    // byte determined by the guest state.
+    if (cpu->fpu) {
+        const fpu_state_t *fpu = (const fpu_state_t *)cpu->fpu;
+        fpu_state_t blob;
+        memset(&blob, 0, sizeof(blob));
+        for (int i = 0; i < 8; i++) {
+            blob.fp[i].exponent = fpu->fp[i].exponent;
+            blob.fp[i].mantissa = fpu->fp[i].mantissa;
+        }
+        blob.fpcr = fpu->fpcr;
+        blob.fpsr = fpu->fpsr;
+        blob.fpiar = fpu->fpiar;
+        blob.pre_exc_mask = fpu->pre_exc_mask;
+        blob.initialized = fpu->initialized;
+        blob.exceptional_operand.exponent = fpu->exceptional_operand.exponent;
+        blob.exceptional_operand.mantissa = fpu->exceptional_operand.mantissa;
+        system_write_checkpoint_data(checkpoint, &blob, sizeof(blob));
+    }
 }
 
 // === Runtime Dispatch ===
