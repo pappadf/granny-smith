@@ -218,7 +218,7 @@ const rom_info_t *rom_identify_data(const uint8_t *data, size_t size, struct rom
 // The harness has no machine: the suite that made the image closes it.
 struct config;
 struct image;
-__attribute__((weak)) struct config *system_running(void) {
+__attribute__((weak)) struct config *system_config(void) {
     return NULL;
 }
 __attribute__((weak)) void ejected_release(struct config *cfg, struct image *image) {

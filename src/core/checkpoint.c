@@ -27,7 +27,7 @@
 #include "out.h"
 
 #include "build_id.h"
-#include "system.h"
+#include "platform.h" // host_time_ms
 #include "debug/log.h"
 #include "io/io_worker.h"
 
@@ -109,12 +109,11 @@ static size_t g_quick_write_cap = 0;
 // frees it too.
 #define CHECKPOINT_STDIO_BUFFER_BYTES (1u * 1024 * 1024)
 
-// The publish the next quick save will end with (checkpoint_publish_next),
-// and the one in flight on the worker: while it is, the buffer is the
-// worker's and a save that comes due is skipped.
-static char g_publish_final[1024];
-static char g_publish_tmp[1024];
+// The quick save in flight on the worker: while it is, the buffer is the
+// worker's and a save that comes due is skipped.  Its completion goes to
+// the callback its handle named (checkpoint_set_publish).
 static bool g_quick_in_flight = false;
+static checkpoint_published_fn g_quick_published;
 
 // One index entry, in memory.
 typedef struct {
@@ -174,6 +173,10 @@ struct checkpoint {
     // save never leaves a truncated file where a good one was.
     char *final_path;
     char *tmp_path;
+    // Quick: the file is written as tmp_path (the name it was opened on) and,
+    // when checkpoint_set_publish named one, renamed over final_path; the
+    // callback hears how the write ended.
+    checkpoint_published_fn published;
     // stdio buffer for `file` (CHECKPOINT_STDIO_BUFFER_BYTES; present only
     // when the handle was allocated with a FILE to stream)
     char stdio_buf[];
@@ -1344,13 +1347,18 @@ checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind
             return NULL;
         }
     } else {
-        snprintf(g_publish_tmp, sizeof g_publish_tmp, "%s", filename);
+        cp->tmp_path = strdup(filename);
+        if (!cp->tmp_path) {
+            free(cp);
+            return NULL;
+        }
         // Accumulate into the persistent buffer, behind a header-sized gap
         // filled in at close
         if (!g_quick_write_buf) {
             g_quick_write_buf = (uint8_t *)malloc(QUICK_BUF_CAPACITY);
             if (!g_quick_write_buf) {
                 LOG(0, "Error: Failed to allocate quick checkpoint buffer (%d bytes)", QUICK_BUF_CAPACITY);
+                free(cp->tmp_path);
                 free(cp);
                 return NULL;
             }
@@ -1382,22 +1390,23 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
 
 // The system layer's report of a finished publish (system.c); a build
 // without it (a unit suite) hears nothing.
-__attribute__((weak)) void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
-    (void)ok;
-    (void)ms;
-    (void)error;
-}
-
 // The quick save's publish ended (emulator thread): the buffer is ours
-// again; the system layer hears about it.
+// again; the caller that named the publish hears about it.
 static void quick_written(bool ok, double ms, const char *error, void *ud) {
     (void)ud;
     g_quick_in_flight = false;
-    system_quick_checkpoint_written(ok, ms, error);
+    checkpoint_published_fn done = g_quick_published;
+    g_quick_published = NULL;
+    if (done)
+        done(ok, ms, error);
 }
 
-void checkpoint_publish_next(const char *final_path) {
-    snprintf(g_publish_final, sizeof g_publish_final, "%s", final_path ? final_path : "");
+void checkpoint_set_publish(checkpoint_t *cp, const char *final_path, checkpoint_published_fn done) {
+    if (!cp || !cp->is_writing || cp->kind != CHECKPOINT_KIND_QUICK)
+        return;
+    free(cp->final_path);
+    cp->final_path = final_path && *final_path ? strdup(final_path) : NULL;
+    cp->published = done;
 }
 
 bool checkpoint_quick_in_flight(void) {
@@ -1448,18 +1457,18 @@ static void finish_write(checkpoint_t *cp) {
 // renamed over the final one -- on the I/O worker when there is one (the
 // buffer is its until the completion lands), else here.
 static void publish_quick(checkpoint_t *cp) {
-    const char *final = g_publish_final[0] ? g_publish_final : g_publish_tmp;
-    if (g_publish_final[0] && io_submit_publish(cp->buf, cp->buf_used, g_publish_tmp, final, quick_written, NULL)) {
+    const char *final = cp->final_path ? cp->final_path : cp->tmp_path;
+    g_quick_published = cp->published;
+    if (cp->final_path && io_submit_publish(cp->buf, cp->buf_used, cp->tmp_path, final, quick_written, NULL)) {
         g_quick_in_flight = true;
     } else {
         char err[160];
         double t0 = host_time_ms();
-        int rc = io_write_publish(cp->buf, cp->buf_used, g_publish_tmp, final, err, sizeof err);
+        int rc = io_write_publish(cp->buf, cp->buf_used, cp->tmp_path, final, err, sizeof err);
         if (rc != 0)
-            cp->error = true; // quick_written reports it, once
+            cp->error = true; // the published callback reports it, once
         quick_written(rc == 0, host_time_ms() - t0, rc == 0 ? NULL : err, NULL);
     }
-    g_publish_final[0] = '\0';
 }
 
 // Close a checkpoint and free its resources

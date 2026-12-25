@@ -1245,6 +1245,11 @@ bool platform_storage_persistent(void) {
     return g_storage_persistent;
 }
 
+// Only OPFS outlives the page: a quick checkpoint names a ROM kept there.
+bool platform_path_persists(const char *path) {
+    return g_storage_persistent && path && strncmp(path, "/opfs/", 6) == 0;
+}
+
 // Background auto-checkpoint accessors — override the weak defaults in
 // system.c so the `auto_checkpoint` attribute reads/writes the live flag.
 bool platform_checkpoint_auto_get(void) {

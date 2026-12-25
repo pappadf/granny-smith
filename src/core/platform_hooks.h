@@ -42,6 +42,12 @@ bool platform_path_is_volatile(const char *path);
 // default (headless: the host's own filesystem) answers true.
 bool platform_storage_persistent(void);
 
+// True when a file at `path` outlives the session, so a quick checkpoint may
+// name it rather than carry its bytes (the main ROM it was booted from).  The
+// weak default (headless): any path that is not volatile, on a persistent
+// store.  The browser: a path in OPFS, when OPFS opened.
+bool platform_path_persists(const char *path);
+
 // Background auto-checkpoint state.  The wasm platform overrides the weak
 // defaults to read/write its live flag; a platform with no auto-checkpoint
 // loop (headless) reads false and refuses the set (PLATFORM_E_UNSUPPORTED).

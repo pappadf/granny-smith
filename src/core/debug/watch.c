@@ -496,7 +496,7 @@ static void detect(config_t *m, double now_ms) {
 
 void watch_poll(double now_ms) {
     log_files_poll(); // a log file's buffer reaches the file, running or not
-    config_t *m = system_running();
+    config_t *m = system_config();
     if (!g_watch.primed || m != g_watch.machine) {
         prime(m, now_ms);
         return;
@@ -533,7 +533,7 @@ void watch_poll(double now_ms) {
 
 void watch_report_now(void) {
     double now_ms = host_time_ms();
-    if (!g_watch.primed || system_running() != g_watch.machine)
-        prime(system_running(), now_ms - 1.0); // fresh baselines: the rates cover the last millisecond
+    if (!g_watch.primed || system_config() != g_watch.machine)
+        prime(system_config(), now_ms - 1.0); // fresh baselines: the rates cover the last millisecond
     report(g_watch.machine, now_ms);
 }

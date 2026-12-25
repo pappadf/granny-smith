@@ -114,7 +114,7 @@ static void image_destroy(void *state, config_t *cfg) {
 const object_build_ops_t image_build_ops = {.construct = image_construct, .destroy = image_destroy};
 
 bool image_build_mount(struct object *bay, struct image *img) {
-    config_t *cfg = system_running();
+    config_t *cfg = system_config();
     if (!cfg || !cfg->desc || !bay || !img)
         return true; // no machine is being run: the bay's medium is its own
     image_params_t p;
@@ -148,7 +148,7 @@ bool image_build_mount(struct object *bay, struct image *img) {
 }
 
 void image_build_unmount(struct object *node) {
-    config_t *cfg = system_running();
+    config_t *cfg = system_config();
     if (!cfg || !node)
         return;
     char path[DESC_PATH_MAX];

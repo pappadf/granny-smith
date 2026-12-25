@@ -164,7 +164,7 @@ static DEF_GETTER(pacing_attr_mode_get) {
 }
 
 static DEF_SETTER(pacing_attr_mode_set) {
-    return pacing_write_mode(system_running_scheduler(), "pacing.mode", in);
+    return pacing_write_mode(system_scheduler(), "pacing.mode", in);
 }
 
 // The setting, not the governor's live pick: 0 is auto.
@@ -174,7 +174,7 @@ static DEF_GETTER(pacing_attr_speed_get) {
 }
 
 static DEF_SETTER(pacing_attr_speed_set) {
-    return pacing_write_speed(system_running_scheduler(), "pacing.speed", in.f);
+    return pacing_write_speed(system_scheduler(), "pacing.speed", in.f);
 }
 
 static DEF_GETTER(pacing_attr_min_speed_get) {
@@ -182,7 +182,7 @@ static DEF_GETTER(pacing_attr_min_speed_get) {
 }
 
 static DEF_SETTER(pacing_attr_min_speed_set) {
-    return pacing_write_min_speed(system_running_scheduler(), "pacing.min_speed", in.f);
+    return pacing_write_min_speed(system_scheduler(), "pacing.min_speed", in.f);
 }
 
 static DEF_GETTER(pacing_attr_max_speed_get) {
@@ -190,7 +190,7 @@ static DEF_GETTER(pacing_attr_max_speed_get) {
 }
 
 static DEF_SETTER(pacing_attr_max_speed_set) {
-    return pacing_write_max_speed(system_running_scheduler(), "pacing.max_speed", in.f);
+    return pacing_write_max_speed(system_scheduler(), "pacing.max_speed", in.f);
 }
 
 static const member_t pacing_members[] = {

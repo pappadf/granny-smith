@@ -67,7 +67,7 @@ static bool s_running; // a build is in progress (checked by the asserts)
 
 config_t *machine_build_config(void) {
     GS_ASSERTF(s_running, "machine_build_config() outside a build");
-    return system_running(); // the machine being built is the running one
+    return system_config(); // the machine being built is the running one
 }
 
 void machine_build_fail(const char *why) {

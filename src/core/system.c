@@ -73,7 +73,7 @@ LOG_DECLARE_GATE(checkpoint);
 static void machine_nodes_destroy(config_t *cfg);
 
 // The active machine (NULL before the first boot), private to this file:
-// everyone else reads it through system_config() / system_running().
+// everyone else reads it through system_config().
 // Ownership contract: system.c is the only writer -- system_install publishes
 // a fully built config and system_destroy clears the pointer when it destroys
 // the config it names -- and every reader is expected to run on the emulator
@@ -284,14 +284,6 @@ config_t *system_config(void) {
     return global_emulator;
 }
 
-config_t *system_running(void) {
-    return global_emulator;
-}
-
-struct scheduler *system_running_scheduler(void) {
-    return global_emulator ? global_emulator->scheduler : NULL;
-}
-
 // One held image's counters into its kind's sums.
 typedef struct {
     uint64_t *reads, *writes;
@@ -363,11 +355,11 @@ int system_input_mouse_move(int x, int y, const char *mode) {
     const host_input_ops_t *ops = input_controller(&self);
     // x, y are a delta in the relative modes; an input controller (the
     // Lisa's COPS) takes a position only in "global" (mouse.h)
-    bool relative = ops ? !(mode && strcmp(mode, "global") == 0) : input_mouse_mode_parse(mode) == MOUSE_ROUTE_HW;
+    mouse_route_t route = ops ? MOUSE_ROUTE_INVALID : input_mouse_mode_parse(mode);
+    bool relative = ops ? !(mode && strcmp(mode, "global") == 0) : route == MOUSE_ROUTE_HW;
     host_input_log_mouse(global_emulator->host_input, HOST_MOUSE_MOVE, x, y, mode, relative);
     if (ops)
         return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
-    mouse_route_t route = input_mouse_mode_parse(mode);
     if (route == MOUSE_ROUTE_INVALID)
         return -1; // unknown mode
     return debug_mac_set_mouse_mode((long)x, (long)y, route) < 0 ? -1 : 0;
@@ -488,13 +480,6 @@ static int sys_fd_insert(config_t *cfg, int drive, image_t *disk) {
 // Static helpers for inlined command logic (shared by unified handlers)
 // ============================================================================
 
-// Insert a floppy disk image into the first free (or preferred) drive.
-// writable: 1=writable, 0=read-only, -1=default (writable).
-// preferred: drive number (0 or 1), or -1 for auto-select.
-// The machine's floppy drives: the drives its controller was built with (a
-// position the configuration left empty has none), never more than the
-// controller's two.  Drive selection is bounded by this, not by
-// FLOPPY_NUM_DRIVES -- a one-drive Mac has no drive 1 to pick.
 // The running machine's floppy module (see the header).
 floppy_t *system_floppy(void) {
     struct object *o;
@@ -584,8 +569,8 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
 // Attach a SCSI hard disk image. Delegates to system_attach_scsi_hd().
 // Returns 0 on success, -1 on error.
 static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
-    if (scsi_id < 0 || scsi_id > 7) {
-        out_printf("hd attach: invalid SCSI ID %d (expected 0..7)\n", scsi_id);
+    if (scsi_id < 0 || scsi_id > 6) { // 7 is the initiator on every Mac bus
+        out_printf("hd attach: invalid SCSI ID %d (expected 0..6)\n", scsi_id);
         return -1;
     }
     config_t *config = global_emulator;
@@ -612,7 +597,8 @@ static const value_t *described_params(struct object *o) {
     return n ? desc_params(n) : NULL;
 }
 
-// system, the AppleTalk network.
+// Process start-up: the banner, the AppleTalk network and the description's
+// parameter provider.
 void system_init(void) {
     out_printf("Granny Smith build %s\n", build_id_get());
 
@@ -648,8 +634,6 @@ void system_set_default_share(const char *path) {
         LOG(1, "warning: default share: %s", err);
 }
 
-// The quick-checkpoint heartbeat: the web status bar flashes on it.
-
 // === Checkpoints of the running machine, and finding media ==================
 //
 // These are file work in the machine's checkpoint directory, the same on
@@ -661,6 +645,8 @@ void system_set_default_share(const char *path) {
 
 #define QUICK_CHECKPOINT_PATH_MAX        512
 #define QUICK_CHECKPOINT_MIN_INTERVAL_MS 750.0
+
+static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, const char *publish_to);
 
 static double g_last_quick_checkpoint_ms = 0.0;
 static bool g_quick_verbose = false;
@@ -770,19 +756,16 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
     g_quick_verbose = verbose;
     g_quick_write_reported = false;
     snprintf(g_quick_final_path, sizeof g_quick_final_path, "%s", final_path);
-    checkpoint_publish_next(final_path);
-    rc = system_checkpoint(tmp_path, CHECKPOINT_KIND_QUICK);
+    rc = checkpoint_save(tmp_path, CHECKPOINT_KIND_QUICK, final_path);
     if (rc != STATUS_OK && g_quick_write_reported) {
         // The inline publish failed and its callback has already said so
         // (system_quick_checkpoint_written): report it once.
-        checkpoint_publish_next(NULL);
         unlink(tmp_path);
         return rc;
     }
     if (rc != STATUS_OK) {
         LOG_ALERT("checkpoint (%s) failed: %s (status %d, %s)", reason ? reason : "background",
                   quick_checkpoint_status_text(rc), rc, tmp_path);
-        checkpoint_publish_next(NULL);
         unlink(tmp_path);
         if (verbose)
             out_printf("[checkpoint] quick checkpoint failed (%s)\n", reason ? reason : "background");
@@ -795,7 +778,9 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
     return STATUS_OK;
 }
 
-void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
+// The quick save's publish ended (emulator thread; checkpoint_set_publish's
+// callback): the checkpoint_saved event goes out here.
+static void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
     if (ok) {
         event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"checkpoint_saved\",\"elapsed_ms\":%.2f}", ms);
         if (g_quick_verbose)
@@ -818,7 +803,6 @@ int system_background_checkpoint(const char *reason) {
     return rc == STATUS_OK ? 0 : -1;
 }
 
-// Clear checkpoint files inside the current machine directory: drops
 // True when `path` is the delta or journal of an image the machine holds
 // open: clearing must not pull a live file from under it.
 typedef struct {
@@ -841,6 +825,7 @@ static bool image_file_in_use(const char *path) {
     return u.hit;
 }
 
+// Clear checkpoint files inside the current machine directory: drops
 // state.checkpoint, any leftover *.tmp, and (defensive) any legacy
 // sequence-numbered *.checkpoint / *.pending / *.complete files, plus the
 // image deltas and journals of the discarded state: a delta the checkpoint
@@ -968,6 +953,34 @@ int system_find_media(const char *dir_path, const char *dest) {
     return 0;
 }
 
+// The object at `path` (an entry of a collection included), or NULL.
+static struct object *path_object(const char *path) {
+    node_t n = object_resolve(object_root(), path);
+    if (!node_valid(n))
+        return NULL;
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind != MK_CHILD)
+        return NULL;
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
+}
+
+// The build parameters a description gives (a boot's build and a restore's
+// dry run alike).
+static machine_build_params_t build_params(const hw_profile_t *profile, machine_desc_t *desc,
+                                           const machine_resources_t *res, machine_slots_t *slots) {
+    const desc_node_t *root = desc_root(desc);
+    return (machine_build_params_t){.profile = profile,
+                                    .desc = desc,
+                                    .ram_kb = (uint32_t)desc_int(root, "ram_kb", 0),
+                                    .floppies = (int)desc_int(root, "floppies", 0),
+                                    .rom = res->rom,
+                                    .slots = slots};
+}
+
 // The description follows the machine once it is built: each object the
 // build made is its entry, by its path, with its class and parameters, and
 // each bay's entry names the class of the object it is.
@@ -978,13 +991,7 @@ static bool describe_built(config_t *cfg) {
     machine_storage_dev_t bays[MACHINE_STORAGE_MAX];
     int nb = machine_desc_bays(cfg->desc, bays, MACHINE_STORAGE_MAX);
     for (int i = 0; i < nb; i++) {
-        node_t at = object_resolve(object_root(), bays[i].bay);
-        struct object *o = !node_valid(at) ? NULL : !at.member ? at.obj : NULL;
-        if (node_valid(at) && at.member && at.member->kind == MK_CHILD) {
-            value_t v = node_get(at);
-            o = v.kind == VK_OBJECT ? v.obj : NULL;
-            value_free(&v);
-        }
+        struct object *o = path_object(bays[i].bay);
         const class_desc_t *cls = o ? object_class(o) : NULL;
         if (cls && cls->name)
             desc_set_class(desc_find(cfg->desc, bays[i].bay), cls->name);
@@ -1053,13 +1060,7 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     // What the machine is -- the model, the RAM, the storage, the slots --
     // is its description, on a restore as on a boot
     cfg->desc = desc;
-    const desc_node_t *root = desc_root(desc);
-    machine_build_params_t params = {.profile = profile,
-                                     .desc = desc,
-                                     .ram_kb = (uint32_t)desc_int(root, "ram_kb", 0),
-                                     .floppies = (int)desc_int(root, "floppies", 0),
-                                     .rom = res->rom,
-                                     .slots = slots};
+    machine_build_params_t params = build_params(profile, desc, res, slots);
     assert(params.ram_kb != 0);
     if (!machine_desc_slots(desc, res, slots)) {
         LOG(0, "Error: the description's slot table is malformed");
@@ -1434,13 +1435,14 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
 //
 // A NULL bus is refused: the Lisa has no SCSI at all, and `hd=` on a Lisa
 // used to hand NULL to scsi_add_device and crash the harness.
-bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id) {
+static bool attach_scsi_image(struct config *config, struct scsi *bus, image_kind_t kind, const char *what,
+                              const char *filename, int scsi_id) {
     if (!bus) {
-        out_printf("Cannot attach %s: this machine has no SCSI bus\n", filename);
+        out_printf("Cannot attach %s%s: this machine has no SCSI bus\n", what, filename);
         return false;
     }
     media_slot_t slot;
-    if (!system_media_open(IMAGE_KIND_HD, filename, &slot))
+    if (!system_media_open(kind, filename, &slot))
         return false;
     slot.unit = scsi_id;
     if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
@@ -1450,23 +1452,15 @@ bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, con
     return true;
 }
 
+bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id) {
+    return attach_scsi_image(config, bus, IMAGE_KIND_HD, "", filename, scsi_id);
+}
+
 // Attach a SCSI CD-ROM on a named bus, in the drive the machine has there
 // (the profile's model unless the configuration chose another); see
 // system_attach_scsi_hd.
 bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id) {
-    if (!bus) {
-        out_printf("Cannot attach CD-ROM %s: this machine has no SCSI bus\n", filename);
-        return false;
-    }
-    media_slot_t slot;
-    if (!system_media_open(IMAGE_KIND_CD, filename, &slot))
-        return false;
-    slot.unit = scsi_id;
-    if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
-        image_close(slot.img);
-        return false;
-    }
-    return true;
+    return attach_scsi_image(config, bus, IMAGE_KIND_CD, "CD-ROM ", filename, scsi_id);
 }
 
 // === Media attach ===========================================================
@@ -1519,21 +1513,6 @@ int system_media_eject_scsi_bus(struct scsi *bus, int unit) {
         return -1;
     int rc = scsi_eject_device(bus, unit);
     return rc == 1 ? 0 : rc == -2 ? -2 : -1;
-}
-
-// The object at `path` (an entry of a collection included), or NULL.
-static struct object *path_object(const char *path) {
-    node_t n = object_resolve(object_root(), path);
-    if (!node_valid(n))
-        return NULL;
-    if (!n.member)
-        return n.obj;
-    if (n.member->kind != MK_CHILD)
-        return NULL;
-    value_t v = node_get(n);
-    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
-    value_free(&v);
-    return o;
 }
 
 // Call method `name` of the object at `path` with `argc` arguments; the
@@ -1629,12 +1608,6 @@ struct object *system_bay_insert(config_t *cfg, const media_bay_t *bay, bool cdr
     return bay_call_ok(r, err, errlen, why) ? o : NULL;
 }
 
-// Whether a file at `path` outlives the session (the browser's OPFS): a
-// quick checkpoint may then name it rather than carry it.
-static bool path_persists(const char *path) {
-    return path && strncmp(path, "/opfs/", 6) == 0;
-}
-
 // Write the running machine's description, then the files the checkpoint
 // carries: each card's ROM, the main ROM -- its bytes as they are in the
 // machine's memory, never re-read from the file -- when this kind carries it
@@ -1683,7 +1656,9 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
     const char *path2 = p2 && p2->kind == VK_STRING ? p2->s : "";
     const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
     uint32_t rom_size = memory_rom_size(cfg->memory_map);
-    bool hint_persists = path_persists(path) && (!path2[0] || path_persists(path2));
+    // A file that outlives the session (platform_path_persists) may be named
+    // by a quick checkpoint rather than carried
+    bool hint_persists = platform_path_persists(path) && (!path2[0] || platform_path_persists(path2));
     if (rom && rom_id && rom_id->kind == VK_STRING &&
         (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists))
         checkpoint_write_embedded(cp, rom_id->s, rom, rom_size);
@@ -1696,6 +1671,13 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
 // STATUS_OK on success; STATUS_E_NOENT with no machine, STATUS_E_IO when the
 // file cannot be opened, written or finished.
 status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
+    return checkpoint_save(filename, kind, NULL);
+}
+
+// Save the running machine to `filename`; a quick save with `publish_to` is
+// renamed over that file once written (system_quick_checkpoint_written hears
+// how it ended).
+static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, const char *publish_to) {
     if (!global_emulator) {
         LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: no emulator instance to checkpoint");
         return STATUS_E_NOENT;
@@ -1707,6 +1689,8 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
         LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to open checkpoint file for writing: %s", filename);
         return STATUS_E_IO;
     }
+    if (publish_to)
+        checkpoint_set_publish(checkpoint, publish_to, system_quick_checkpoint_written);
 
     // What the machine is, then the block of every object of it that has
     // one, each under its path (checkpoint_blocks.h).
@@ -1908,13 +1892,7 @@ int system_checkpoint_load(const char *filename) {
     bool valid = slots && machine_desc_slots(desc, &res, slots) && checkpoint_validate_records(checkpoint) &&
                  media_probe(checkpoint, desc);
     if (valid) {
-        const desc_node_t *root = desc_root(desc);
-        machine_build_params_t params = {.profile = profile,
-                                         .desc = desc,
-                                         .ram_kb = (uint32_t)desc_int(root, "ram_kb", 0),
-                                         .floppies = (int)desc_int(root, "floppies", 0),
-                                         .rom = res.rom,
-                                         .slots = slots};
+        machine_build_params_t params = build_params(profile, desc, &res, slots);
         valid = machine_validate(checkpoint, profile->family, &params, desc);
     }
     free(slots);
@@ -2016,19 +1994,9 @@ bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) 
     if (!machine_desc_add_bay(cfg->desc, &d, label))
         return false;
     // The bay is an object: its entry names its class
-    node_t at = object_resolve(object_root(), bay);
-    const class_desc_t *cls = NULL;
-    if (node_valid(at) && at.member && at.member->kind == MK_CHILD) {
-        value_t v = node_get(at);
-        cls = v.kind == VK_OBJECT ? object_class(v.obj) : NULL;
-        value_free(&v);
-    } else if (node_valid(at)) {
-        cls = object_class(at.obj);
-    }
+    struct object *o = path_object(bay);
+    const class_desc_t *cls = o ? object_class(o) : NULL;
     if (cls && cls->name)
         desc_set_class(desc_find(cfg->desc, bay), cls->name);
     return true;
 }
-
-// Create a blank SCSI hard-disk image sized per `size_str` (a drive
-// model, human size, or byte count). Returns 0 / negative.

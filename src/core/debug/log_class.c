@@ -16,6 +16,7 @@
 // for every class with a gate under P.  A process singleton, created at
 // shell init.
 
+#include "core_singletons.h" // log_class_init
 #include "log.h"
 #include "object.h"
 #include "object_order.h"
