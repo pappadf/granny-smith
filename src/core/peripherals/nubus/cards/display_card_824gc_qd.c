@@ -31,13 +31,13 @@ LOG_USE_SHARED(mdc);
 static struct gc_cache_ent *gc_cache_find(struct gc_cache_ent *tab, int n, uint32_t key);
 static void gc_draw_text(display_card_824gc_priv_t *p, uint32_t off);
 
-// === DrawMultiObject interpreter + 1-bpp rasterizers ========================
+// === DrawMultiObject interpreter + rasterizers ==============================
 // The GCQD marshaller stages drawing as a queue of opcode records and submits
 // it via func $26/$38.  When func $2D (SetPort) is accepted the card
 // interprets the stream over the port's device; primitives rasterize into the
-// 1-bpp framebuffer the display surfaces.  The per-primitive algorithms
-// (line, rect, rrect, region) follow ROM QuickDraw's.  Depth: 1 bpp only for
-// now (the boot mode); other depths still decline.
+// framebuffer the display surfaces, at every depth func $2D accepts (1, 8, 16
+// and 32 bpp).  The per-primitive algorithms (line, rect, rrect, region)
+// follow ROM QuickDraw's.
 
 static uint32_t gc_resolve_rgb(display_card_824gc_priv_t *p, uint16_t r, uint16_t g, uint16_t b);
 
@@ -134,15 +134,11 @@ static void gc_px_arith(display_card_824gc_priv_t *p, uint8_t *b, uint32_t srcpi
 }
 
 // Apply one source/pattern INK bit `s` (0/1, pre-invert) at (x,y) under the
-// current mode + clip, at the screen depth (1 or 8 bpp — func $2D only accepts
-// those).  The classic boolean cores, colorized: the invert bit (modes 4-7 /
-// 12-15) flips the source first, then Copy paints fg on ink and bg elsewhere,
-// Or paints fg where the source has ink, Bic paints bg where the source has
-// ink, and Xor flips the ink pixels' index bits (never colorized — at 8 bpp
-// that is dst ^= $FF, the B/W-mask expansion).  fg/bg are the pixel values from
-// opFg/BkColor's pixValue.  Arithmetic modes ($20+) need the
-// CLUT→component→ITab model — not implemented; they draw nothing (also the
-// ROM's illegal-mode behavior) and log so a scene that needs them is visible.
+// current mode + clip, at the screen depth (1, 8, 16 or 32 bpp).  The classic boolean cores, colorized: the invert bit
+// (modes 4-7 / 12-15) flips the source first, then Copy paints fg on ink and bg elsewhere, Or paints fg where the
+// source has ink, Bic paints bg where the source has ink, and Xor flips the ink pixels' index bits (never colorized —
+// at 8 bpp that is dst ^= $FF, the B/W-mask expansion).  fg/bg are the pixel values from opFg/BkColor's pixValue.  The
+// arithmetic modes ($20+, hilite included) go through gc_px_arith and the hilite swap below.
 static inline void gc_px(display_card_824gc_priv_t *p, int x, int y, int s) {
     // Bounded by the clip mask as well as the descriptor: the mask is one bit
     // per pixel of a fixed GC824_CLIP_STRIDE*8 x GC824_CLIP_ROWS screen, and x
@@ -421,6 +417,55 @@ static void gc_px_val(display_card_824gc_priv_t *p, int x, int y, uint32_t v) {
         break;
     }
 }
+static inline bool gc_clip_row_full(const uint8_t *mrow, int x0, int x1);
+// The span fast path: a copy-mode classic pattern (srcCopy/patCopy and their
+// not- forms) over a run the clip mask fully covers, at a byte-or-wider
+// depth -- the rectangle and pattern fills that dominate the opcode stream.
+// Every pixel is fg where the pattern row has ink and bg elsewhere, so the
+// row is eight pixel values repeated: the same bytes gc_px writes one pixel
+// at a time, decided once per span.  Returns false when the span does not
+// qualify (gc_span then takes the general path).
+static bool gc_span_fast(display_card_824gc_priv_t *p, int y, int l, int r) {
+    pixel_format_t fmt = p->display.format;
+    if ((p->gc_mode & 0x23) != 0 || !p->display.bits || y >= (int)p->display.height)
+        return false;
+    if (fmt != PIXEL_8BPP && fmt != PIXEL_16BPP_555 && fmt != PIXEL_32BPP_XRGB)
+        return false;
+    if (r > (int)p->display.width)
+        r = (int)p->display.width;
+    if (l >= r)
+        return true; // nothing to draw (gc_px would refuse every pixel)
+    if (!gc_clip_row_full(&p->gc_clipmask[y * GC824_CLIP_STRIDE], l, r))
+        return false;
+    const uint8_t *pat = p->gc_pat[p->gc_pat_slot & 3];
+    uint8_t row = pat[(unsigned)(y - p->gc_org_y - p->gc_align_y) & 7];
+    if (p->gc_mode & 0x04)
+        row = (uint8_t)~row; // notSrc/notPat
+    // The value of a pixel whose x has (x & 7) == k.
+    uint32_t v[8];
+    for (int k = 0; k < 8; k++) {
+        unsigned lx = (unsigned)(k - p->gc_org_x - p->gc_align_x) & 7;
+        v[k] = ((row >> (7 - lx)) & 1) ? p->gc_fg : p->gc_bg;
+    }
+    uint8_t *d = (uint8_t *)p->display.bits + (size_t)y * p->display.stride;
+    if (fmt == PIXEL_8BPP) {
+        if (row == 0x00 || row == 0xFF) {
+            memset(d + l, (uint8_t)v[0], (size_t)(r - l));
+        } else {
+            for (int x = l; x < r; x++)
+                d[x] = (uint8_t)v[x & 7];
+        }
+    } else if (fmt == PIXEL_16BPP_555) {
+        for (int x = l; x < r; x++)
+            STORE_BE16(d + (size_t)x * 2, (uint16_t)(v[x & 7] & 0x7FFFu));
+    } else {
+        for (int x = l; x < r; x++)
+            STORE_BE32(d + (size_t)x * 4, v[x & 7] & 0x00FFFFFFu);
+    }
+    p->display.fb_dirty = true;
+    return true;
+}
+
 static void gc_span(display_card_824gc_priv_t *p, int y, int l, int r) {
     // Clamp to the clip mask, which bounds every pixel write anyway: the
     // pattern phase is computed from absolute x, so this changes no pixel, but
@@ -452,6 +497,8 @@ static void gc_span(display_card_824gc_priv_t *p, int y, int l, int r) {
         }
         return;
     }
+    if (gc_span_fast(p, y, l, r))
+        return;
     for (int x = l; x < r; x++)
         gc_px(p, x, y, gc_src(p, x, y));
 }
@@ -1429,18 +1476,6 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             break;
         case 0x6A:
         case 0x6C: { // opClipRgn / opVisRgn: intersect the region into the mask
-            int t = (int16_t)(dram_be32(p, off + 4) >> 16);
-            int l = (int16_t)(dram_be32(p, off + 4) & 0xFFFF);
-            int b = (int16_t)(dram_be32(p, off + 8) >> 16);
-            int r = (int16_t)(dram_be32(p, off + 8) & 0xFFFF);
-            if (t > p->gc_clip_t)
-                p->gc_clip_t = (int16_t)t;
-            if (l > p->gc_clip_l)
-                p->gc_clip_l = (int16_t)l;
-            if (b < p->gc_clip_b)
-                p->gc_clip_b = (int16_t)b;
-            if (r < p->gc_clip_r)
-                p->gc_clip_r = (int16_t)r;
             gc_clip_set_region(p, op == 0x6C, off + 2, ox, oy); // region follows the opcode word
             break;
         }
@@ -1560,7 +1595,6 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             p->gc_op_rgb[0] = dram_be16(p, off + 4);
             p->gc_op_rgb[1] = dram_be16(p, off + 6);
             p->gc_op_rgb[2] = dram_be16(p, off + 8);
-            p->gc_op_color = gc_resolve_rgb(p, p->gc_op_rgb[0], p->gc_op_rgb[1], p->gc_op_rgb[2]);
             p->gc_hilite = gc_resolve_rgb(p, dram_be16(p, off + 0xA), dram_be16(p, off + 0xC), dram_be16(p, off + 0xE));
             break;
         case 0x75: // opQDGlobal — SetPatAlign.  The card handler ($BA28) reads
@@ -1583,6 +1617,14 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
         off += adv;
     }
     p->display.fb_dirty = true;
+}
+
+// A pointer a request carries, as the address to read it at: a pointer into
+// this card's super slot ($s0000000, whichever slot the card is in) is a
+// full 32-bit address; anything else is a host master pointer whose top byte
+// carries Memory Manager flags, so only its low 24 bits address host RAM.
+static uint32_t gc_host_addr(const display_card_824gc_priv_t *p, uint32_t ptr) {
+    return ((ptr ^ p->super_base) & 0xF0000000u) == 0 ? ptr : (ptr & 0x00FFFFFFu);
 }
 
 // Read one byte of blit source at `base + off`.  `base` is a QuickDraw
@@ -1614,8 +1656,7 @@ static uint32_t gc_fetch_guest_rgn(uint32_t addr, uint16_t size, uint8_t *buf) {
     addr &= 0x00FFFFFFu; // strip master-pointer flag bits (24-bit mode)
     if (!addr || size < 10 || size > GC824_RGN_MAX)
         return 0;
-    for (uint32_t i = 0; i < size; i++)
-        buf[i] = memory_debug_read_uint8(addr + i);
+    memory_debug_read_block(addr, buf, size);
     return size;
 }
 
@@ -1638,7 +1679,7 @@ static uint32_t gc_offscreen_base(display_card_824gc_priv_t *p, uint32_t pm, uin
     case 1: // screen / locked offscreen: baseAddr is a real pointer
         return base;
     case 2: { // unlocked offscreen: baseAddr is the pixel-image HANDLE
-        uint32_t h = ((base & 0xF0000000u) == 0x90000000u) ? base : (base & 0x00FFFFFFu);
+        uint32_t h = gc_host_addr(p, base);
         uint32_t master = memory_debug_read_uint32(h);
         return master ? master : 0; // purged/empty handle → decline
     }
@@ -2064,8 +2105,8 @@ static struct gc_cache_ent *gc_cache_find(struct gc_cache_ent *tab, int n, uint3
 }
 // Copy `size` guest bytes at host pointer `ptr` (24-bit master-pointer rules,
 // as gc_bmp_pixel) into a fresh cache entry for `key`, replacing round-robin.
-static struct gc_cache_ent *gc_cache_put(struct gc_cache_ent *tab, int n, int *rr, uint32_t key, uint32_t ptr,
-                                         uint32_t size) {
+static struct gc_cache_ent *gc_cache_put(const display_card_824gc_priv_t *p, struct gc_cache_ent *tab, int n, int *rr,
+                                         uint32_t key, uint32_t ptr, uint32_t size) {
     if (!key || !size || size > GC824_STRIKE_MAX)
         return NULL;
     struct gc_cache_ent *e = gc_cache_find(tab, n, key);
@@ -2076,9 +2117,7 @@ static struct gc_cache_ent *gc_cache_put(struct gc_cache_ent *tab, int n, int *r
     uint8_t *buf = malloc(size);
     if (!buf)
         return NULL;
-    uint32_t a = ((ptr & 0xF0000000u) == 0x90000000u) ? ptr : (ptr & 0x00FFFFFFu);
-    for (uint32_t i = 0; i < size; i++)
-        buf[i] = memory_debug_read_uint8(a + i);
+    memory_debug_read_block(gc_host_addr(p, ptr), buf, size);
     free(e->data);
     e->key = key;
     e->data = buf;
@@ -2106,16 +2145,13 @@ void gc824_font_caches_flush(display_card_824gc_priv_t *p) {
 // through the passed host pointers.  Result 0 = decline: the host then
 // declines the WHOLE draw to the ROM original (sub_1530 -> -1), so any
 // unsupported shape falls back safely.
-static uint32_t gc_host_addr(uint32_t ptr) {
-    return ((ptr & 0xF0000000u) == 0x90000000u) ? ptr : (ptr & 0x00FFFFFFu);
-}
 int gc824_cache_pixpat(display_card_824gc_priv_t *p) {
     uint32_t a = GC824_DRAM_CB + GC824_CB_ARGSAREA;
     uint32_t key = dram_be32(p, a);
     uint32_t ptype = dram_be32(p, a + 4);
-    uint32_t pmap = gc_host_addr(dram_be32(p, a + 8));
-    uint32_t pdata = gc_host_addr(dram_be32(p, a + 12));
-    uint32_t ctab = dram_be32(p, a + 16) ? gc_host_addr(dram_be32(p, a + 16)) : 0;
+    uint32_t pmap = gc_host_addr(p, dram_be32(p, a + 8));
+    uint32_t pdata = gc_host_addr(p, dram_be32(p, a + 12));
+    uint32_t ctab = dram_be32(p, a + 16) ? gc_host_addr(p, dram_be32(p, a + 16)) : 0;
     int ctsize = (int)dram_be32(p, a + 20);
     if (!key || ptype != 1 || !pmap || !pdata) {
         LOG_OBJ(p->card->object, 1, "8*24 GC QD: func $0C: bad args (key $%08x type %u) — declined", key, ptype);
@@ -2139,6 +2175,14 @@ int gc824_cache_pixpat(display_card_824gc_priv_t *p) {
     uint32_t *pix = malloc((size_t)w * h * sizeof(uint32_t));
     if (!pix)
         return 0;
+    // The ColorTable's entries (at most 256 of them), fetched once rather
+    // than searched through guest memory for every pixel.
+    static uint8_t ctbuf[256 * 8];
+    int ctn = 0;
+    if (ctab && ctsize >= 0) {
+        ctn = ctsize < 256 ? ctsize + 1 : 256;
+        memory_debug_read_block(ctab + 8, ctbuf, (uint32_t)ctn * 8u);
+    }
     for (int yy = 0; yy < h; yy++) {
         uint32_t rowa = pdata + (uint32_t)yy * rowbytes;
         for (int xx = 0; xx < w; xx++) {
@@ -2161,17 +2205,22 @@ int gc824_cache_pixpat(display_card_824gc_priv_t *p) {
                 // Match on the value field (pixpat CTabs are usually the
                 // identity but QD does not require it); fall back to the
                 // index position clamped to ctSize.
-                uint32_t ent = 0xFFFFFFFFu;
-                for (int i = 0; i <= ctsize && i < 256; i++)
-                    if ((memory_debug_read_uint16(ctab + 8 + (uint32_t)i * 8) & ((1u << depth) - 1u)) == idx) {
-                        ent = ctab + 8 + (uint32_t)i * 8;
+                int found = -1;
+                for (int i = 0; i < ctn; i++)
+                    if ((LOAD_BE16(ctbuf + (size_t)i * 8) & ((1u << depth) - 1u)) == idx) {
+                        found = i;
                         break;
                     }
-                if (ent == 0xFFFFFFFFu)
-                    ent = ctab + 8 + (uint32_t)(idx > (uint32_t)ctsize ? (uint32_t)ctsize : idx) * 8;
-                cr = memory_debug_read_uint16(ent + 2);
-                cg = memory_debug_read_uint16(ent + 4);
-                cb = memory_debug_read_uint16(ent + 6);
+                if (found >= 0) {
+                    cr = LOAD_BE16(ctbuf + (size_t)found * 8 + 2);
+                    cg = LOAD_BE16(ctbuf + (size_t)found * 8 + 4);
+                    cb = LOAD_BE16(ctbuf + (size_t)found * 8 + 6);
+                } else {
+                    uint32_t ent = ctab + 8 + (uint32_t)(idx > (uint32_t)ctsize ? (uint32_t)ctsize : idx) * 8;
+                    cr = memory_debug_read_uint16(ent + 2);
+                    cg = memory_debug_read_uint16(ent + 4);
+                    cb = memory_debug_read_uint16(ent + 6);
+                }
             }
             pix[yy * w + xx] = gc_resolve_rgb(p, cr, cg, cb);
         }
@@ -2203,8 +2252,8 @@ void gc824_pixpats_flush(display_card_824gc_priv_t *p, uint32_t key) {
 
 // The dense FontRec size for a ROM-resident (size-less) strike: header $1A,
 // owTable at $10 + owTLoc*2, plus lastChar-firstChar+3 trailing word entries.
-static uint32_t gc_fontrec_size(uint32_t ptr) {
-    uint32_t a = ((ptr & 0xF0000000u) == 0x90000000u) ? ptr : (ptr & 0x00FFFFFFu);
+static uint32_t gc_fontrec_size(const display_card_824gc_priv_t *p, uint32_t ptr) {
+    uint32_t a = gc_host_addr(p, ptr);
     int first = (int16_t)memory_debug_read_uint16(a + 2);
     int last = (int16_t)memory_debug_read_uint16(a + 4);
     uint32_t owtloc = memory_debug_read_uint16(a + 16);
@@ -2220,7 +2269,7 @@ int gc824_font_download(display_card_824gc_priv_t *p) {
     if (mask & 1) { // width table (type 10)
         uint32_t h = dram_be32(p, a), ptr = dram_be32(p, a + 4);
         a += 8;
-        if (!gc_cache_put(p->gc_wtabs, 4, &p->gc_wtab_rr, h, ptr, GC824_WTAB_SIZE))
+        if (!gc_cache_put(p, p->gc_wtabs, 4, &p->gc_wtab_rr, h, ptr, GC824_WTAB_SIZE))
             return 0;
     }
     for (int g = 0; g < 2; g++) { // strike group, then font group (type 8)
@@ -2228,12 +2277,12 @@ int gc824_font_download(display_card_824gc_priv_t *p) {
         if (mask & ram_bit) {
             uint32_t h = dram_be32(p, a), ptr = dram_be32(p, a + 4), size = dram_be32(p, a + 8);
             a += 12;
-            if (!gc_cache_put(p->gc_fonts, 8, &p->gc_font_rr, h, ptr, size))
+            if (!gc_cache_put(p, p->gc_fonts, 8, &p->gc_font_rr, h, ptr, size))
                 return 0;
         } else if (mask & rom_bit) {
             uint32_t h = dram_be32(p, a), ptr = dram_be32(p, a + 4);
             a += 8;
-            if (!gc_cache_put(p->gc_fonts, 8, &p->gc_font_rr, h, ptr, gc_fontrec_size(ptr)))
+            if (!gc_cache_put(p, p->gc_fonts, 8, &p->gc_font_rr, h, ptr, gc_fontrec_size(p, ptr)))
                 return 0;
         }
     }
@@ -2332,10 +2381,6 @@ static void gc_draw_text(display_card_824gc_priv_t *p, uint32_t off) {
 void gc824_reset_draw_state(display_card_824gc_priv_t *p) {
     p->gc_align_x = 0;
     p->gc_align_y = 0;
-    p->gc_clip_t = 0;
-    p->gc_clip_l = 0;
-    p->gc_clip_b = (int16_t)p->display.height;
-    p->gc_clip_r = (int16_t)p->display.width;
     gc_clip_reset(p); // all-drawable; opClipRgn/opVisRgn replace into it
     p->gc_cliprgn_len = 0;
     p->gc_visrgn_len = 0;
@@ -2353,7 +2398,6 @@ void gc824_reset_draw_state(display_card_824gc_priv_t *p) {
     // what an old-style port uses when no op $70 arrives.
     p->gc_hilite = gc_resolve_rgb(p, memory_debug_read_uint16(0x0DA0), memory_debug_read_uint16(0x0DA2),
                                   memory_debug_read_uint16(0x0DA4));
-    p->gc_op_color = 0;
     // Old-port arithmetic defaults: blend weight = 50% gray $7FFF (addPin pins
     // to white, subPin to black — mode-specific fallbacks in gc_px_arith when
     // the weight is the default).

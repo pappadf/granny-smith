@@ -27,9 +27,9 @@ bool declrom_install_builtin(struct nubus_card *card, const char *card_id, const
     (void)card, (void)card_id, (void)chip, (void)chip_size, (void)bus_buf, (void)bus_size;
     return false;
 }
-bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const char *rom, const rom_image_t *restored,
-                            uint8_t *bus_buf, size_t bus_size, char **out_path) {
-    (void)card, (void)card_id, (void)rom, (void)restored, (void)bus_buf, (void)bus_size, (void)out_path;
+bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const rom_image_t *restored, uint8_t *bus_buf,
+                            size_t bus_size) {
+    (void)card, (void)card_id, (void)restored, (void)bus_buf, (void)bus_size;
     return false;
 }
 struct declrom_builder *gsvrom_generate(gsvrom_personality_t p, const struct nubus_monitor *monitors) {
@@ -39,16 +39,12 @@ struct declrom_builder *gsvrom_generate(gsvrom_personality_t p, const struct nub
 void jmfb_apply_scanout(jmfb_regs_t *r, const jmfb_bind_t *b) {
     (void)r, (void)b;
 }
-uint16_t jmfb_read16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off) {
-    (void)r, (void)b, (void)blk, (void)off;
+uint32_t jmfb_bus_read(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, unsigned width, bool peek) {
+    (void)r, (void)b, (void)rel, (void)width, (void)peek;
     return 0;
 }
-uint16_t jmfb_peek16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off) {
-    (void)r, (void)b, (void)blk, (void)off;
-    return 0;
-}
-void jmfb_write16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off, uint16_t val) {
-    (void)r, (void)b, (void)blk, (void)off, (void)val;
+void jmfb_bus_write(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, uint32_t val, unsigned width) {
+    (void)r, (void)b, (void)rel, (void)val, (void)width;
 }
 void nubus_assert_irq(nubus_card_t *card) {
     (void)card;
@@ -110,6 +106,9 @@ void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uin
                        bool writable) {
     (void)rs, (void)name, (void)host, (void)addr, (void)size, (void)writable;
 }
+void nubus_region_alias_sized(nubus_regions_t *rs, uint32_t addr, uint32_t original, uint32_t size) {
+    (void)rs, (void)addr, (void)original, (void)size;
+}
 void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original) {
     (void)rs, (void)addr, (void)original;
 }
@@ -148,7 +147,7 @@ static void vidcomm(display_card_824gc_priv_t *p, uint32_t rowbytes, uint32_t bp
     dram_set_be32(p, vc + GC824_VC_BPP, bpp);
     dram_set_be32(p, vc + GC824_VC_SCANLINES, 545);
     dram_set_be32(p, vc + GC824_VC_GO, 0x80000000u);
-    gc_vidcomm(p);
+    gc_vidcomm(p, true);
 }
 
 // Whatever the request, the advertised raster lies inside the buffer behind it.
