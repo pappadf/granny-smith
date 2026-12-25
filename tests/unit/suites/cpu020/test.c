@@ -259,6 +259,24 @@ TEST(the_68030_traps_mc68851_only_encodings) {
 
 // The TC consistency check adds the TIx fields up to the first zero one:
 // TIB = 0 makes a stale TIC irrelevant (MC68030UM 9.7.2).
+// The Mac II-family ROMs probe the PMMU with PMOVE TC,(A7)+: on a 68030 it
+// runs (the manual lists control alterable modes only); a trap would mean
+// "no PMMU" to the ROM.
+TEST(the_68030_runs_pmove_tc_to_postincrement) {
+    cpu_t *cpu = make_68020();
+    cpu->cpu_model = CPU_MODEL_68030;
+    mmu_state_t *mmu = attach_mmu(cpu, MMU_PMMU_68030);
+    mmu->tc = 0x00C8C050u; // E clear
+    uint16_t code[] = {0x598F, 0xF01F, 0x4200}; // SUBQ.L #4,A7; PMOVE TC,(A7)+
+    write_words(CODE_ADDR, code, 3);
+    run_n(cpu, 2);
+    ASSERT_EQ_INT((int)(CODE_ADDR + 6), (int)cpu->pc);
+    ASSERT_EQ_INT((int)STACK_TOP, (int)cpu->a[7]);
+    ASSERT_EQ_INT((int)0x00C8C050u, (int)memory_read_uint32(STACK_TOP - 4));
+    detach_mmu(cpu, mmu);
+    cpu->cpu_model = CPU_MODEL_68020;
+}
+
 TEST(the_68030_tc_check_stops_at_the_first_zero_tix) {
     cpu_t *cpu = make_68020();
     cpu->cpu_model = CPU_MODEL_68030;
@@ -698,6 +716,7 @@ int main(void) {
     RUN(the_68000_traces_too);
     RUN(stack_pointer_accessors_follow_s_and_m);
     RUN(the_68030_traps_mc68851_only_encodings);
+    RUN(the_68030_runs_pmove_tc_to_postincrement);
     RUN(the_68030_tc_check_stops_at_the_first_zero_tix);
     RUN(odd_pc_takes_the_address_error);
     RUN(movec_has_caar_but_no_mmu_registers);
