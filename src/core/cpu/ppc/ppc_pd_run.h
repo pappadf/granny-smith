@@ -118,16 +118,30 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
              ppc_set_cr_bit(p, e.a, (EXPR) & 1u))
 
 // T0 loads and stores: the access, then the cursor advance (or the
-// relookup a fault or a flushed window needs).
+// relookup a fault or a flushed window needs).  The fused fast path
+// (ppc_fast_host) serves a RAM access with one table lookup and touches
+// nothing but the registers: no exception or slow path can read the PC
+// there, and a RAM store cannot flush the fetch window (code pages have no
+// RAM write entry).  Only the slow side materializes instruction_pc/pc for
+// the exceptions and slow paths, and re-checks the window after the access.
 #define PPD_LS_BEGIN(ID)                                                                                               \
     case ID: {                                                                                                         \
         PD_AUDIT_PPC(blk, (uint32_t)(cur - blk->e));                                                                   \
         PPD_SET_IPC();                                                                                                 \
-        uint32_t ea = PPD_R(e.b) + e.c;                                                                                \
-        uint32_t xa = ea;                                                                                              \
-        uint32_t iw = blk->raw32[cur - blk->e];                                                                        \
-        p->instruction_pc = ipc;                                                                                       \
-        p->pc = ipc + 4;
+        uint32_t ea = PPD_R(e.b) + e.c;
+#define PPD_LS_FAST(SZ, STORE, INT_SPLIT, BODY)                                                                        \
+    {                                                                                                                  \
+        uint8_t *fh_ = ppc_fast_host(p, ea, SZ, STORE, INT_SPLIT);                                                     \
+        if (__builtin_expect(fh_ != NULL, 1)) {                                                                        \
+            BODY;                                                                                                      \
+            cur++;                                                                                                     \
+            goto retire_access;                                                                                        \
+        }                                                                                                              \
+    }                                                                                                                  \
+    uint32_t xa = ea;                                                                                                  \
+    uint32_t iw = blk->raw32[cur - blk->e];                                                                            \
+    p->instruction_pc = ipc;                                                                                           \
+    p->pc = ipc + 4;
 #define PPD_LS_END()                                                                                                   \
     if (__builtin_expect(g_ppc_fetch.blk != blk || g_ppc_fetch.span != MEM_PAGE_SIZE, 0))                              \
         goto retire_relookup;                                                                                          \
@@ -136,6 +150,8 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     }
 #define PPD_LOAD(ID, SZ, BITS, EXT, UPD)                                                                               \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(SZ, false, true, uint32_t fv_ = EXT((uint##BITS##_t)ppc_host_load(fh_, SZ)); if (UPD) PPD_R(e.b) = ea; \
+                PPD_R(e.a) = fv_)                                                                                      \
     uint64_t lv_ = 0;                                                                                                  \
     int lg_ = ppc_scalar_gate_int_inl(p, iw, &xa, SZ, false, &lv_);                                                    \
     if (lg_ < 0)                                                                                                       \
@@ -147,6 +163,7 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     PPD_LS_END()
 #define PPD_LOAD_BYTE(ID, UPD)                                                                                         \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(1, false, false, uint32_t fv_ = LOAD_BE8(fh_); if (UPD) PPD_R(e.b) = ea; PPD_R(e.a) = fv_)             \
     xa = ppc_le_ea(p, ea, 1);                                                                                          \
     if (ppc_dxlate(p, iw, &xa, false))                                                                                 \
         goto retire_relookup;                                                                                          \
@@ -157,6 +174,7 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     PPD_LS_END()
 #define PPD_STORE(ID, SZ, BITS, UPD)                                                                                   \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(SZ, true, true, ppc_host_store(fh_, SZ, PPD_R(e.a)); if (UPD) PPD_R(e.b) = ea)                         \
     uint64_t sv_ = PPD_R(e.a);                                                                                         \
     int sg_ = ppc_scalar_gate_int_inl(p, iw, &xa, SZ, true, &sv_);                                                     \
     if (sg_ < 0)                                                                                                       \
@@ -168,6 +186,7 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     PPD_LS_END()
 #define PPD_STORE_BYTE(ID, UPD)                                                                                        \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(1, true, false, STORE_BE8(fh_, PPD_R(e.a)); if (UPD) PPD_R(e.b) = ea)                                  \
     xa = ppc_le_ea(p, ea, 1);                                                                                          \
     if (ppc_dxlate(p, iw, &xa, true))                                                                                  \
         goto retire_relookup;                                                                                          \
