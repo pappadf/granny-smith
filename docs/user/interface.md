@@ -37,7 +37,21 @@ into the **More** (**…**) menu at its end; Run and Shut down always stay.
 |---|---|
 | **Real** | Runs at the original Mac's speed. If your computer cannot keep up, the processor is slowed down (as far as 0.25×) so that the clock, sound and animations stay at the correct speed; the status bar shows the factor, and it goes back to 1× once the computer keeps up again. |
 | **Faster** | Runs the processor faster while keeping games, sound and animations at the correct speed — like adding a CPU accelerator card. The status bar shows the factor (1.5× … 8×). Slows down the same way as Real when your computer cannot keep up. |
-| **Max** | Runs everything as fast as possible to skip ahead; games and sound run fast too. The status bar shows how much faster than the original the machine is going (for example **12×**). Useful for long installs and boots. |
+| **Max** | Runs everything as fast as possible to skip ahead: not only the processor but the Mac's interrupts and clocks run fast too. The status bar shows how much faster than the original the machine is going (for example **12×**). Useful for long installs and boots. See below for what to expect. |
+
+In **Max** the Mac lives in fast motion, so expect:
+
+- An ordinary key press lasts long enough, in the Mac's time, for the key
+  to repeat (`aaaa…`), and a double-click is too slow to count as one.
+  Switch to **Faster** to type a name or click through a dialog.
+- The Mac's clock gains time, and stays ahead when you leave Max: set it
+  again in the Mac if it matters. Screen savers and screen blanking (an
+  idle Linux console goes black) start much sooner.
+- The sound does not run fast: at more than a few times the original's
+  speed it is silent.
+
+None of this is a fault, and apart from the clock it is back to normal
+once you leave Max.
 
 Every machine starts in **Faster**, except the Lisa and the Macintosh XL,
 which start in **Real** (see [Machines](machines.md)).  Once you pick a mode
@@ -92,7 +106,10 @@ is remembered.
    emulator, or **Full Screen, Hide Toolbar and Status Bar** to show only
    the Mac.
 2. Press **Esc** (or choose **Normal**) to leave. If the Mac has the mouse,
-   the first Esc releases the mouse and the second leaves full screen.
+   the one Esc releases the mouse and leaves full screen together: the
+   browser handles Esc that way. To get the mouse back and stay in full
+   screen, use your browser's own full screen instead (**F11** in most
+   browsers on Windows and Linux): there Esc only releases the mouse.
 
 ![Screen Mode menu](images/screen-mode-menu.png)
 

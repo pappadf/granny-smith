@@ -10,6 +10,11 @@ be silent until then).
 There is no volume control in the emulator: use the Mac's own **Sound**
 control panel (levels 0–7) and your computer's volume.
 
+In **Real** and **Faster** the sound plays at its proper speed and pitch.
+In **Max** it does not run fast: once the machine runs at more than a few
+times the original's speed you hear nothing (see
+[The interface](interface.md) §2).
+
 ## 2. Microphone and camera (Quadra 840AV, Centris/Quadra 660AV)
 
 The AV Macs have a sound input and a video input. Granny Smith can connect

@@ -47,6 +47,12 @@ automatic checkpoint of its own, which a reload of that tab resumes. The
 Checkpoints panel (§4) lists the other tab's autosave too, but will not
 load or delete it while that tab runs it.
 
+**Shared folder.** A resumed machine is not connected to the shared
+folder any more, even though the **Shared** icon is still on its desktop:
+the Mac removes the volume the first time it is used. Connect it again
+from the Chooser ([Sharing files](sharing-files.md) §1.4). The same goes
+for a checkpoint you load (§4) or a saved-state file you open (§5).
+
 **Camera and microphone.** When a machine saved with the camera or the
 microphone connected (an AV Macintosh) is resumed, the emulator connects
 them again if the browser already lets the page use them; otherwise a

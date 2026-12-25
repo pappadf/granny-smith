@@ -12,7 +12,15 @@ dialogs, the debugger — the rest of the time.
    captures; a right-click opens the browser's menu as elsewhere on the page.
 2. Use the mouse and keyboard as on a real Mac.
 3. **Press Esc** to release them. The browser uses Esc for this, so to
-   send Esc to the Mac use the terminal (§4).
+   send Esc to the Mac use the terminal (§4). In the **Screen Mode** full
+   screen the same Esc also leaves full screen ([The interface](interface.md) §6).
+
+While the Mac has the keyboard, every key goes to the Mac, and a key the
+Mac does not have does nothing: the browser does not act on it either.
+So **F5** does not reload the page, and **Ctrl-D** does not bookmark it.
+A few shortcuts the browser takes before the page sees them, such as
+Ctrl-W (close the tab) and Ctrl-Tab (next tab), still work; before the
+page closes it asks, so a running machine is not lost by accident.
 
 The mouse is also released when you pause or shut down the machine, when a
 dialog opens, and when a printed document is shown. If the window loses
@@ -44,8 +52,8 @@ Keys are mapped by their position, the same on every model.
 
 On a PC, **Command is the Windows key**, not Ctrl. Some browser and system
 shortcuts (for example Windows-key combinations handled by the operating
-system) never reach the page; keys the Mac does not have are left to the
-browser.
+system) never reach the page; keys the Mac does not have are swallowed,
+not passed to the browser (§1).
 
 ### 2.1 Macintosh Plus
 
@@ -62,9 +70,9 @@ input in Xenix.
 
 Alt is the Lisa's Option key, and backquote (`` ` ``) its `` ` ``/`~` key.
 Backslash (`\`, and `|` with Shift) types on the Lisa's `\`/`|` key.
-The Lisa has no function keys, or keypad `*`, `+`, `/` and `=`. These keys are left to the browser, so
-browser shortcuts on them still work: **F5 reloads the page** and ends the
-session. Save State first if you might press it.
+The Lisa has no function keys, or keypad `*`, `+`, `/` and `=`. These keys
+do nothing while the Lisa has the keyboard; the browser does not act on them
+either (**F5** does not reload the page).
 
 ## 3. Caps Lock
 
