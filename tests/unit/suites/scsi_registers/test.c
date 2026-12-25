@@ -601,6 +601,38 @@ TEST(mismatch_on_req_edge_latches_until_register_7_read) {
     scsi_delete(scsi);
 }
 
+// END OF DMA interrupts only with ENABLE EOP INTERRUPT (MR bit 3) set (S8.2:
+// the EOP "will set the END OF DMA status bit ... and will optionally generate
+// an interrupt if ENABLE EOP INTERRUPT bit (port 2, bit 3) is true").  The
+// status bit is set either way.  Every non-IIfx Mac driver arms pseudo-DMA
+// with MR=$02 and so never takes this interrupt; the IIfx's drivers use $0A.
+TEST(end_of_dma_interrupts_only_when_enabled) {
+    scsi_t *scsi = attach_disk();
+    park(scsi, scsi_data_in, 1); // DATA IN, TCR matching, MR=DMA only
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    scsi->chip5380->end_of_dma = true;
+    scsi_update_irq(scsi);
+    ASSERT_TRUE(!scsi->chip5380->irq_active); // no interrupt...
+    ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_EDMA) != 0); // ...but the bit is set
+    scsi_signal_eop(scsi); // an external EOP pulse: likewise
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+
+    wr(scsi, NCR5380_MR, MR_DMA | MR_EOP_INT); // enable, then a fresh EOP
+    scsi_signal_eop(scsi);
+    ASSERT_TRUE(scsi->chip5380->irq_active);
+    ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_INT) != 0);
+    (void)rd(scsi, NCR5380_RESET);
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+
+    wr(scsi, NCR5380_MR, 0); // leaving DMA mode clears END OF DMA (S6.7)
+    park(scsi, scsi_data_in, 1);
+    wr(scsi, NCR5380_MR, MR_DMA | MR_EOP_INT);
+    scsi->chip5380->end_of_dma = true; // END OF DMA rising, enabled
+    scsi_update_irq(scsi);
+    ASSERT_TRUE(scsi->chip5380->irq_active);
+    scsi_delete(scsi);
+}
+
 // AIP and LA are read-only status (S6.2): AIP holds from ARBITRATE until it is
 // reset, whatever the ICR writes in between; written bits 5 and 6 (DIFF ENBL,
 // TEST MODE) never read back.
@@ -754,6 +786,7 @@ int main(void) {
     RUN(bus_free_under_dma_raises_no_interrupt);
     RUN(tcr_mismatch_with_req_already_high_raises_no_interrupt);
     RUN(mismatch_on_req_edge_latches_until_register_7_read);
+    RUN(end_of_dma_interrupts_only_when_enabled);
     RUN(icr_aip_is_derived_not_stored);
     RUN(bsr_and_csr_reflect_icr_driven_lines);
     RUN(message_out_during_data_out_resumes_the_transfer);
