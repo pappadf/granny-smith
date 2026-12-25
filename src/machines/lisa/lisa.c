@@ -495,7 +495,7 @@ static const via_strobed_port_ops_t lisa_profile_port = {.read = lisa_profile_po
 // and the idle BSY level.  Called after any attach/detach (with no disk, the
 // lines are VIA2's idle-high power-on levels).
 static void lisa_profile_update_lines(lisa_state_t *ls) {
-    bool connected = lisa_profile_connected(ls->profile);
+    bool connected = lisa_profile_attached(ls->profile);
     via_input(ls->via2, 1, 0, !connected); // PB0 = OCD/ (0 = connected)
     lisa_profile_bsy_in(ls, false); // idle: not busy
 }
