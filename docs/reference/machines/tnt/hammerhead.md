@@ -53,7 +53,7 @@ little-endian (see [grand-central.md](grand-central.md) §4).
 | Machine | Platform | Processor | Hammerhead | L2 cache | RAM slots |
 |---|---|---|---|---|---|
 | Power Macintosh 7500/100 | TNT | PowerPC 601 at 100 MHz | 343S1142 | optional SIMM, 256 KB–4 MB [1] p. 17 | 8 DIMM |
-| Power Macintosh 8500/100 | TNT | PowerPC 604 at 100 MHz | 343S1142 | 256 KB SIMM installed [1] p. 17 | 8 DIMM |
+| Power Macintosh 8500/120 | TNT | PowerPC 604 at 120 MHz (100 MHz in the developer note) | 343S1142 | 256 KB SIMM installed [1] p. 17 | 8 DIMM |
 | Power Macintosh 9500/120, /132 | TNT | PowerPC 604 at 120/132 MHz | 343S1142 | built-in 512 KB [2] p. 10 | 12 DIMM |
 | Power Macintosh 9500/MP | TNT | two PowerPC 604 | 343S1142 | as 9500 | 12 DIMM |
 | Power Macintosh 7300 | TNT | PowerPC 604e class | — | — | — |

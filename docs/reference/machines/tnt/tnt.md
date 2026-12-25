@@ -71,7 +71,7 @@ per-machine index (§6) carries the detail.
 |---|---|---|---|---|---|
 | Power Macintosh 7200 | Catalyst | PowerPC 601, soldered | 108 | one | §6.4 |
 | Power Macintosh 7500 | TNT | PowerPC 601 at 100 MHz, on a card | 68 | one | [pm7500.md](pm7500.md) / §6.1 |
-| Power Macintosh 8500 | TNT | PowerPC 604 at 100 MHz, on a card | 69 | one | [pm8500.md](pm8500.md) / §6.2 |
+| Power Macintosh 8500 | TNT | PowerPC 604 on a card — 100 MHz in the developer note, 120 MHz as shipped ([pm8500.md](pm8500.md) §1) | 69 | one | [pm8500.md](pm8500.md) / §6.2 |
 | Power Macintosh 9500 | TNT | PowerPC 604 at 120 or 132 MHz, on a card | 67 | two | [pm9500.md](pm9500.md) / §6.3 |
 | Power Macintosh 9500/MP | TNT | two PowerPC 604, on a card | 67 | two | §6.3 |
 | Power Macintosh 7300 | TNT | 604-family, on a card | 109 | one | §6.5 |
@@ -82,8 +82,8 @@ Membership has two edges worth stating precisely. First, the **7200 is not a Ham
 machine**: it shares this ROM, this Grand Central, a Bandit and the whole I/O stack, but its
 memory-and-video controller is **Platinum** (Apple part 343S1184), sitting at the same physical
 base as Hammerhead with a completely different register file — see [hammerhead.md](hammerhead.md)
-§1.2, and §6.4 below. The 1995 ROM's Open Firmware image does not even emit a `compatible` string
-for it (§2.6). Second, the 1997 machines reuse the 1995 identities outright — the 8600 reports
+§1.2, and §6.4 below. The 1995 ROM's Open Firmware image has no `AAPL,7200` string: the 7200
+takes the Catalyst arm and publishes `AAPL,7300` (§2.6), while a real 7300 publishes `AAPL,7500`. Second, the 1997 machines reuse the 1995 identities outright — the 8600 reports
 itself to software as an 8500 and the 9600 as a 9500, because their ROMs carry a byte-identical
 Open Firmware image with the same identity decode [5] — so the platform as the ROM defines it
 already covered them (§6.5).
@@ -300,7 +300,9 @@ recognized identity yields `compatible = "AAPL,7500"` (or 8500, 9500) followed b
 unrecognized one yields `"AAPL,????"` and **no display nodes** [4]. The full `compatible` list
 the ROM can emit is `AAPL,7500`, `AAPL,8500`, `AAPL,9500`, `AAPL,7300`, `AAPL,????` — no
 `AAPL,7200` exists anywhere in the 1995 or 1997 firmware, even though the 7200 boots this same
-ROM and the Catalyst branch of the 68k decode identifies it by its product record
+ROM: the 7200 takes the Catalyst arm and publishes `AAPL,7300`, a 7300 takes the 7500 arm and
+publishes `AAPL,7500`, and the Catalyst branch of the 68k decode identifies the 7200 by its product
+record
 (*observed*; the absence is byte-established across all four ROM images [5], and where other
 systems' `AAPL,7200` machine entries come from is §7.1).
 
@@ -733,7 +735,7 @@ hangs off its own Chaos bridge, §2.1.)
 
 The tower machine, and the family's full-AV configuration: video input *and* the second video
 output stream (the Sixty6 convolver plus the 7187 DENC, mirror or independent image, dual-stream
-with 4 MB of VRAM) [1] pp. 9, 22. As shipped: a PowerPC 604 at 100 MHz on the card, eight DIMM
+with 4 MB of VRAM) [1] pp. 9, 22. As documented: a PowerPC 604 at 100 MHz on the card (the developer note's pre-announcement figure; the machine shipped as the 8500/120, [pm8500.md](pm8500.md) §1), eight DIMM
 slots (1 GB), a 256 KB L2 SIMM installed, one Bandit serving the machine's three PCI slots [1] pp. 18, 49, and
 3.5-inch drive space for three devices [1] pp. 9–10.
 ROM identity: Hammerhead `+$20` bit 31, BoxID bit 11 set, `compatible = "AAPL,8500"`,
