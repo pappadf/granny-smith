@@ -974,7 +974,7 @@ static inline void pd_movem_from_regs(cpu_t *restrict cpu, uint16_t mask, uint32
 
 void PD_RUN_NAME(cpu_t *restrict cpu, uint32_t *instructions) {
     // --- sprint entry: the switch core's prologue minus the loop (cpu_sprint.h) ---
-    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);
+    m68k_sprint_enter(cpu, instructions);
     pd_block_t *blk = NULL; // the block of the page being executed (NULL: generic tier)
     bool pd_held = false; // the current uncached page was declined by the pool (stay generic until it changes)
     pd_entry_t *cur = NULL; // the entry to dispatch next
@@ -1567,7 +1567,7 @@ done:
     cpu->instruction_pc = ipc;
     predecode_enter(NULL, *instructions);
     // --- sprint exit: the switch core's epilogue (cpu_sprint.h) ---
-    m68k_sprint_exit(cpu, saved_trace);
+    m68k_sprint_exit(cpu);
 }
 
 // ============================================================================

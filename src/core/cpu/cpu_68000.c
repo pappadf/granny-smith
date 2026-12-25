@@ -37,7 +37,7 @@
 // docs/internals/core/cpu/cores.md, "The 68K decoder prologue".
 #define CPU_DECODER_PROLOGUE                                                                                           \
     /* Sprint entry (cpu_sprint.h): with T set the sprint is one instruction */                                        \
-    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
+    m68k_sprint_enter(cpu, instructions);                                                                              \
     while (*instructions > 0) {                                                                                        \
         /* The MC68000 has a 24-bit address bus (A0-A23); bits 24-31 of the PC are                                     \
          * not driven.  Control transfers through a pointer whose high byte is a                                       \
@@ -76,7 +76,7 @@
 #define CPU_DECODER_EPILOGUE                                                                                           \
     }                                                                                                                  \
     /* Sprint exit (cpu_sprint.h): the deferred data bus / address error */                                            \
-    m68k_sprint_exit(cpu, saved_trace)
+    m68k_sprint_exit(cpu)
 
 // MOVES does not exist on the 68000: both direction arms are OP_UNDEFINED, so
 // don't let cpu_decode.h's live extension-word read issue a bus cycle the

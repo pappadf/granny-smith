@@ -286,7 +286,7 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
 #define CPU_DECODER_RETURN_TYPE void
 #define CPU_DECODER_PROLOGUE                                                                                           \
     /* Sprint entry (cpu_sprint.h): reset after a double bus fault, T1 sampling */                                     \
-    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
+    m68k_sprint_enter(cpu, instructions);                                                                              \
     /* Saturating burn-down decrement: see cores.md, "The 68K decoder prologue" */                                     \
     while (*instructions > 0) {                                                                                        \
         if (__builtin_expect(cpu->pc & 1u, 0)) { /* odd PC: address error before the instruction */                    \
@@ -303,7 +303,7 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
 #define CPU_DECODER_EPILOGUE                                                                                           \
     }                                                                                                                  \
     /* Sprint exit (cpu_sprint.h): deferred bus error (Format $B/$A), trace */                                         \
-    m68k_sprint_exit(cpu, saved_trace)
+    m68k_sprint_exit(cpu)
 
 #include "cpu_decode.h"
 #undef CPU_DECODER_NAME
