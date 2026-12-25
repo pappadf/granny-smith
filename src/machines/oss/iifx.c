@@ -1169,9 +1169,10 @@ static void iifx_asc_irq(void *context, bool active) {
     oss_set_source(((iifx_state_t *)context)->oss, IIFX_OSS_SOUND, active);
 }
 
-// Routes a direct SCC interrupt to the SCC IOP OSS source.
+// The SCC's interrupt goes to its IOP, which routes it: to the host as PINT
+// on the IOP's /HINT (OSS source PSCC) in bypass mode, to the 65C02 otherwise.
 static void iifx_scc_irq(void *context, bool active) {
-    oss_set_source(((iifx_state_t *)context)->oss, IIFX_OSS_PSCC, active);
+    iop_set_peripheral_irq(((iifx_state_t *)context)->scc_iop, active);
 }
 
 // VIA1 port A: the floppy head select

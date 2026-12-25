@@ -524,10 +524,12 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
                     msg[2] = 0;
                 } else {
                     s->bypass_client = client;
+                    iop_set_bypass(iop, true); // $F030 bit 0
                     msg[1] = 0;
                 }
             } else if (client == s->bypass_client) { // off, by its owner
                 s->bypass_client = 0;
+                iop_set_bypass(iop, false);
                 msg[1] = msg[2] = 0;
             } else {
                 result = KERN_BAD_ID;
@@ -554,12 +556,12 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
 // On RUN-bit 0→1: firmware's $040E reset entry (annotated source).
 //
 // We replicate the firmware-visible end state:
-//   - iopInBypassMode set in iopStatCtl  (host can drive SCC directly)
+//   - BYPASS on ($F030 := $01: host can drive SCC directly)
 //   - All mailbox slots idle  (iop.c's iop_init_mailbox already did this)
 //   - $031F = $FF                       (alive flag, already set)
 //   - The Kernel's driver table empty, bypass on
 static void iop_scc_on_run_start(iop_t *iop) {
-    iop->stat_ctl |= iopInBypassModeBit;
+    iop_set_bypass(iop, true);
     lt_close(iop);
     memset(&iop->scc, 0, sizeof(iop->scc));
     iop->scc.bypass_client = KERN_RESET_OWNER;

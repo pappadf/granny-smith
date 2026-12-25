@@ -459,6 +459,10 @@ static void iop_swim_on_run_start(iop_t *iop) {
     iop->ram[SWIM_MODEL_DEVMAP + 0] = 0;
     iop->ram[SWIM_MODEL_DEVMAP + 1] = 0;
     swim_ram_write_be32(iop, SWIM_MODEL_HFS_TAG_ADDR, 0);
+    // The firmware's init writes $F030 := $03: BYPASS on.  This model drives
+    // the floppy through bypass_device directly, so the flag only governs
+    // the host's window.
+    iop_set_bypass(iop, true);
 
     // $50BA InitMsgChannelList
     swim_init_msg_channels(iop);

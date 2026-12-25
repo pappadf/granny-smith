@@ -84,16 +84,15 @@ static void q900_scsi96_ext_irq(void *board, bool active) {
     q900_scsi_irq_update(board, 1, active);
 }
 
-// Level-4 source: the SCC chip INT (bypass-mode servicing) ORs with the SCC
-// IOP host INT (mailbox traffic) — same combination the IIfx routes into its
-// OSS source.
+// Level-4 source: the SCC IOP host INT.  The SCC chip's INT reaches the host
+// only through its IOP (PINT on /HINT in bypass mode), as on the IIfx.
 static void q900_scc_irq_update(mcu_board_state_t *st, int bit, bool active) {
     st->scc_irq_or = active ? (st->scc_irq_or | (uint8_t)(1u << bit)) : (st->scc_irq_or & (uint8_t) ~(1u << bit));
     m68k_board_update_ipl(st->q.cfg, M68K_BOARD_IRQ_SCC, st->scc_irq_or != 0);
 }
 
 void q900_scc_irq(void *board, bool active) {
-    q900_scc_irq_update(board, 0, active);
+    iop_set_peripheral_irq(((mcu_board_state_t *)board)->scc_iop, active);
 }
 
 static void q900_scc_iop_irq(void *board, bool active) {
