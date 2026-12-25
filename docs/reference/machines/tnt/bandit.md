@@ -726,11 +726,12 @@ class-code        00030000
 interrupts        00000001
 AAPL,interrupts   00000017
 AAPL,slot-name    A1
-reg               ... BAR 0x10, memory space, 1 MB ...
+reg               ... BAR 0x10, memory space, 16 MB ...
 assigned-addresses  82006810 00000000 81000000 00000000 01000000
 ```
 
-— one megabyte of prefetchable memory at $81000000, inside Bandit 1's 256 MB window [4] p. 8. The
+— 16 MB ($01000000) of non-prefetchable 32-bit memory (`phys.hi` $82006810: n = 1, p = 0,
+ss = 10) at $81000000, inside Bandit 1's 256 MB window [4] p. 8. The
 card's expansion ROM then runs under the Open Firmware model and contributes the `driver,AAPL,
 MacOS,PowerPC` driver-is-a-property blob that Mac OS later matches [4] p. 8. On the VCI bus the
 same machinery assigns the display controller's two BARs (§3.10) [5].

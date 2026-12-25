@@ -76,7 +76,7 @@ out of this page's scope.
 
 | Machine | Platform | Host bridges | PCI slots | Evidence |
 |---|---|---|---|---|
-| Power Macintosh 7200 | Catalyst | Bandit 1 (+ Chaos on the 7300 form) | none | [tnt.md](../../machines/tnt/tnt.md) §6.4 |
+| Power Macintosh 7200 | Catalyst | Bandit 1 | 3 | [10] p. 5, p. 7, p. 42 |
 | Power Macintosh 7500 | TNT | Chaos + Bandit 1 | 3 | [3] p. 49 |
 | Power Macintosh 8500 | TNT | Chaos + Bandit 1 + Bandit 2 | 3 | [3] p. 49; [bandit.md](../../machines/tnt/bandit.md) §1.2 |
 | Power Macintosh 9500 | TNT | Bandit 1 + Bandit 2 | 6 | [4] p. 33 |
@@ -86,10 +86,8 @@ out of this page's scope.
 Two columns deserve a note. The bridge count is a device-tree fact — the one ROM that drives the
 whole family constructs one or two `bandit` nodes from the machine-identity register, and the
 8500's second bridge is assigned no slots in any document [bandit.md](../../machines/tnt/bandit.md)
-§1.2. And the Catalyst 7200 carries the Bandit silicon without a slot in sight: its display path
-is Platinum, not the Chaos/Control chain, and the bus hosts only on-board devices
-[tnt.md](../../machines/tnt/tnt.md) §6.4 — the clearest evidence that on this platform the *bus*
-and the *slot* are independent concepts.
+§1.2. And the Catalyst 7200 has three PCI V2.0 slots on its one Bandit [10] p. 5; its display path is
+Platinum, not the Chaos/Control chain ([tnt.md](../../machines/tnt/tnt.md) §6.4).
 
 ### 1.3 Division of labor
 
@@ -296,8 +294,9 @@ process [1] §"Register Actions" pp. 96–102:
 | $0E | Header Type | bits 6–0 select the $10–$3F layout (standard vs. PCI-to-PCI bridge); bit 7 set means the firmware probes for multiple functions [1] pp. 98–99 |
 | $0F | BIST | "No action is taken" [1] p. 99 |
 | $10–$24 | Base address registers | sized by the all-ones write probe (§4.3); cleared to zero after sizing; programmed from `assigned-addresses` [1] p. 99 |
-| $28 | Subsystem Vendor ID | if nonzero, stored as `subsystem-vendor-id`; can supply the generated name's `xxxx` [1] p. 100 |
-| $2C | Subsystem ID | if nonzero (and the vendor property exists), stored as `subsystem-id`; the generated name's `yyyy` [1] p. 100 |
+| $28 | CardBus CIS pointer | no action |
+| $2C | Subsystem Vendor ID | if nonzero, stored as `subsystem-vendor-id`; can supply the generated name's `xxxx` [1] p. 100 |
+| $2E | Subsystem ID | if nonzero (and the vendor property exists), stored as `subsystem-id`; the generated name's `yyyy` [1] p. 100 |
 | $30 | Expansion ROM Base | probe-time temporary mapping, FCode discovery, then disabled and cleared — §4.2 [1] pp. 100–101 |
 | $3C | Interrupt Line | "No action is taken... It has no meaning for Power Macintosh computers because interrupts are OR-combined per slot in hardware... This register contains no useful information for drivers" [1] p. 101 |
 | $3D | Interrupt Pin | read; if nonzero, the value appears in the `interrupts` property [1] p. 101 |
@@ -390,8 +389,9 @@ instances on real machines are [bandit.md](../../machines/tnt/bandit.md) §4.1�
 
 The binding's probe algorithm (§4.1) also requires the firmware to create a `power-consumption`
 property "from the state of the PRSNT1# and PRSNT2# pins of the connector, if possible" [2] §2.5
-p. 10; whether the Old World firmware ever creates it is not established in the evidence set
-(§6.5).
+p. 10; the Old World firmware does: TN1062's 9500 tree gives the ATI card's node
+`power-consumption 007270E0 007270E0` (7 500 000 µW twice) [5]. Whether the value comes from the
+presence pins is open (§6.5).
 
 ## 3. Behaviour
 
@@ -711,7 +711,7 @@ platform's display-card generation):
   node interface: `config-l@`/`config-l!`, `config-w@`/`config-w!`, `config-b@`/`config-b!`, plus
   `intr-ack` and `special-!` for the address-less cycles [2] §3.2.3 pp. 12–13.
 - The IMS/ixMicro TwinTurbo 128 M8A and M2 ROMs carry the same $55AA + `PCIR` header with vendor
-  $10E0 / device $9128 and an FCode program publishing `name "IMS,tt128mb"` [9] — the header
+  $10E0 / device $9128 and an FCode program publishing `name "IMS,tt128mb8A"` (M8A) or `"IMS,tt128mb"` (M2) [9] — the header
   contract holds across vendors.
 
 ### 4.3 BAR sizing and address assignment
@@ -735,7 +735,8 @@ Address Registers (0x10 through 0x24) in Configuration Space... These registers 
 powers of two to define your memory needs. Bits returning a zero effectively define the memory
 requirements" [6] §"The reg Property" p. 3. The allocation itself is platform policy — where in
 the bridge's `ranges` windows the assignments land — and the worked examples are elsewhere: the
-ATI card's 1 MB prefetchable frame buffer at $81000000 inside Bandit 1's 256 MB window
+ATI card's 16 MB, non-prefetchable, 32-bit memory BAR at $81000000 (`assigned-addresses`
+`82006810 00000000 81000000 00000000 01000000` [5]) inside Bandit 1's 256 MB window
 ([bandit.md](../../machines/tnt/bandit.md) §4.2), and the Network Server's Symbios 53C875 with
 memory BARs in Bandit 2's pass-through window, I/O space at $400, and the expansion ROM down at
 $90000000 ([ans.md](../../machines/ans/ans.md) §3.2).
@@ -915,8 +916,9 @@ little-endian operation flips the platform with it: the firmware restarts Open F
    PCI bus chips require them" [1] p. 43 — no Old World card, driver or machine in the evidence
    set is recorded as using one.
 5. **The `power-consumption` property.** The binding asks firmware to create it from the PRSNT1#
-   and PRSNT2# pins "if possible" [2] §2.5 p. 10; no published device tree of an Old World
-   machine shows it, and whether the firmware reads the presence pins at all is unknown.
+   and PRSNT2# pins "if possible" [2] §2.5 p. 10; the 9500's tree in TN1062 has it (7.5 W for
+   the ATI card) [5], but whether the firmware reads the presence pins to get the value is
+   unknown.
 6. **`min-grant` and `max-latency` on bridge headers.** The binding warns that the fields "have a
    different meaning in the bridge header format" and leaves the firmware's choice open [2]
    §2.5 note p. 9; the book's policy copies the values without discussing the difference [1]
@@ -989,7 +991,7 @@ little-endian operation flips the platform with it: the firmware restarts Open F
 5. Apple Computer, Inc., *Fundamentals of Open Firmware, Part II: The Device Tree*, Apple
    Technical Note TN1062, September 1996 — the device tree of a Power Macintosh 9500, cited here
    via [bandit.md](../../machines/tnt/bandit.md) §4.1–§4.2 and [ans.md](../../machines/ans/ans.md)
-   §3.2–§3.3.
+   §3.2–§3.3, and directly for the ATI card node's `assigned-addresses` and `power-consumption`.
 6. Apple Computer, Inc., *Fundamentals of Open Firmware, Part III: PCI Expansion ROM Contents for
    Mac OS 8*, Apple Technical Note TN1044, Revision 1.1, May 1996 — the three Open Firmware
    support levels (pp. 1–3), the common properties (pp. 3–4), the BAR probing description
@@ -1008,4 +1010,8 @@ little-endian operation flips the platform with it: the firmware restarts Open F
    register I/O-enable set and clear, and a `map-in` of 64 KB of PCI I/O space.
 9. IMS/ixMicro TwinTurbo 128 M8A (revision 3.8Ab2) and TwinTurbo 128 M2 expansion ROM dumps —
    *observed*: the $55AA signature and `PCIR` structure with vendor $10E0 / device $9128 and an
-   FCode program publishing `name "IMS,tt128mb"`.
+   FCode program publishing `name "IMS,tt128mb8A"` (M8A) or `"IMS,tt128mb"` (M2).
+10. Apple Computer, Inc., *Developer Note: Power Macintosh 7200 Computer*, Developer Press, 1995 —
+    "I/O expansion. The computer has three expansion slots that conform to PCI V2.0
+    specifications" p. 5; the comparison table ("3 PCI slots") p. 7; §"PCI Expansion Slots"
+    p. 42.
