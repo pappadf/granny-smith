@@ -166,6 +166,9 @@ struct scc {
     // The interrupt output (scc_irq): a computed line, its level the
     // enabled RR3 sources with WR9 MIE
     line_t irq;
+    // A received byte or frame landed (scc_rx_arrived): the word is the
+    // channel index, 0 = A
+    pulse_t rx_arrived;
 
     // Where the guest's LocalTalk frames go (scc_set_frame_sink)
     scc_frame_fn frame_sink;
@@ -545,6 +548,7 @@ static void check_rx(scc_channel_t *ch) {
 
     ch->rr[0] &= ~RR0_SYNC_HUNT;
     ch->rr[0] |= RR0_RX_CHAR_AVAILABLE;
+    pulse_fire(&ch->scc->rx_arrived, (uint32_t)ch->index);
     ch->rr[1] &= (uint8_t) ~(RR1_END_OF_FRAME | RR1_RESIDUE_8BIT);
     ch->rx_special = false; // a new frame supersedes the last one's EOF latch
 
@@ -1067,6 +1071,7 @@ static void wr8(scc_channel_t *c, uint8_t value) {
 
             // Set RX character available flag
             c->rr[0] |= RR0_RX_CHAR_AVAILABLE;
+            pulse_fire(&c->scc->rx_arrived, (uint32_t)c->index);
 
             // Set "All Sent" bit in RR1 (bit 0) - transmission complete in loopback
             c->rr[1] |= 0x01;
@@ -1095,6 +1100,7 @@ static void wr8(scc_channel_t *c, uint8_t value) {
 
         if (rx_push(other, value)) {
             other->rr[0] |= RR0_RX_CHAR_AVAILABLE;
+            pulse_fire(&c->scc->rx_arrived, (uint32_t)other->index);
 
             // raise RX interrupt on the receiving channel if enabled
             uint8_t rx_int_mode = (other->wr[1] >> 3) & 0x03;
@@ -1502,6 +1508,7 @@ bool scc_port_rx_byte(scc_t *scc, unsigned int ch, uint8_t byte) {
         return false;
     }
     c->rr[0] |= RR0_RX_CHAR_AVAILABLE;
+    pulse_fire(&scc->rx_arrived, (uint32_t)c->index);
     uint8_t rx_int_mode = (c->wr[1] >> 3) & 0x03;
     if (rx_int_mode != 0) {
         scc->ch[0].rr[3] |= (c->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX);
@@ -2445,4 +2452,8 @@ struct object *scc_object(scc_t *self) {
 
 line_t *scc_irq(scc_t *scc) {
     return &scc->irq;
+}
+
+pulse_t *scc_rx_arrived(scc_t *scc) {
+    return &scc->rx_arrived;
 }
