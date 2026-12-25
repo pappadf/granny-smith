@@ -219,30 +219,43 @@ writes $FF, issues the call, and polls the byte back to 0 ([lisa.md](lisa.md)
 
 ### 2.2.1 ERRSTAT — result codes
 
-| Code | Meaning | Code | Meaning |
-|---|---|---|---|
-| $01 | invalid GoByte command | $11 | program error: ROM self-test failed |
-| $02 | invalid drive number | $12 | program error: unexpected IRQ/NMI/BRK |
-| $03 | invalid side number | $13 | drive error: timeout looking for track zero |
-| $04 | invalid sector number | $14 | fatal: the IWM does not respond |
-| $05 | invalid track number | $15 | step handshake did not occur |
-| $06 | invalid mask | $16 | unable to leave the track-zero position |
-| $07 | no clamped disk in drive | $20 | write-protect error |
-| $08 | drive not enabled | $21 | can't verify disk |
-| $09 | pending interrupts not cleared | $22 | unable to clamp disk |
-| $0A | invalid format parameter | $23 | read error |
-| | | $24 | write error |
-| | | $25 | unable to unclamp diskette |
-| | | $26 | cannot find A9 bytes during speed check |
-| | | $27 | unable to adjust speed within timeout |
-| | | $28 | cannot write speed track |
+| Hex | Decimal | Meaning |
+|---|---|---|
+| $01 | 1 | invalid GoByte command |
+| $02 | 2 | invalid drive number |
+| $03 | 3 | invalid side number |
+| $04 | 4 | invalid sector number |
+| $05 | 5 | invalid track number |
+| $06 | 6 | invalid mask |
+| $07 | 7 | no clamped disk in drive |
+| $08 | 8 | drive not enabled |
+| $09 | 9 | pending interrupts not cleared |
+| $0A | 10 | invalid format parameter |
+| $0B | 11 | program error: ROM self-test failed |
+| $0C | 12 | program error: unexpected IRQ/NMI/BRK |
+| $0D | 13 | drive error: timeout looking for track zero |
+| $0E | 14 | fatal: the IWM does not respond |
+| $0F | 15 | step handshake did not occur |
+| $10 | 16 | unable to leave the track-zero position |
+| $14 | 20 | write-protect error |
+| $15 | 21 | can't verify disk |
+| $16 | 22 | unable to clamp disk |
+| $17 | 23 | read error |
+| $18 | 24 | write error |
+| $19 | 25 | unable to unclamp diskette |
+| $1A | 26 | cannot find A9 bytes during speed check |
+| $1B | 27 | unable to adjust speed within timeout |
+| $1C | 28 | cannot write speed track |
+| $1E | 30 | under-run while writing the address header |
+| $1F | 31 | under-run while writing data fields |
 
-The $01–$0A codes are command-validation failures reported without an
-interrupting operation completing; $11–$16 are hardware/firmware faults; $20–$28
-are medium-level errors from the operation itself [4] (`VAR`, error-number
-constants); the manual's Figure 2-8 p. 2-14 and Figure 6-9 p. 6-37 print the
-same list with one ordering difference — the manual swaps the side/sector codes
-($03 invalid sector, $04 invalid side) [1] §2.5.1, §6.3.2. The OS driver reports
+The controller's error numbers are decimal constants; the register holds them in
+binary, so the manual's Figure 2-8 p. 2-14 and Figure 6-9 p. 6-37 print them in hex
+($0B ROM self-test, $14 write protect, $17 read error, …) [1] §2.5.1, §6.3.2. Decimal
+1–10 are command-validation failures reported without an interrupting operation
+completing; 11–16 are hardware/firmware faults; 20–31 are medium-level errors from the
+operation itself [4]. The manual swaps the side/sector codes ($03 invalid sector, $04
+invalid side) against the firmware. The OS driver reports
 these to its clients with 1800 added (read error → 1823, write error → 1824) [6]
 (`SOURCE-SONYASM`).
 
@@ -567,7 +580,7 @@ drive's carriage:
   turnaround, then steps inward until the track-0 line
   drops, then outward until it asserts, counting steps, then waits ~150 ms and
   runs a speed check at track 0. Failure modes are a timeout leaving track
-  zero (error $16) or a recal timeout (error $13) [4] (`Recalbrt`); [1] §6.3.5.
+  zero (error 16, $10) or a recal timeout (error 13, $0D) [4] (`Recalbrt`); [1] §6.3.5.
 - A full seek selects the spindle speed for the destination's track class,
   waits the speed-change delay, steps, waits motor-on (if the motor was off)
   and head-settle times, and finishes with a speed check [4] (`Seek`).
@@ -618,7 +631,7 @@ against per-class windows from two "empirically determined speed tables" —
 (`TABLES`, `TimIt`). Correction is two-stage: adjust ±2% (steps of 5 in the
 speed byte) until within the wide window, then ±0.5% (steps of 1) until within
 the narrow window, up to 100 attempts, re-measuring after each change with the
-speed-change delay in between; exhaustion reports error $27 "unable to adjust
+speed-change delay in between; exhaustion reports error 27 ($1B) "unable to adjust
 speed within timeout" [4] (`SpdChk`). A speed check runs after every seek and
 after recalibration [4] (`Seek`, `Recalbrt`); the manual states the drive's
 integral control holds speed "within 3% of that desired" during normal
@@ -696,7 +709,7 @@ Writing is the mirror image, paced so that no more than 49 6504 cycles (24.5
 µs) elapse between the separator's handshake and the next byte load — the
 firmware annotates the worst-case path cycle by cycle, and a failure of that
 deadline is detected by the separator's own underrun bit and reported as
-error $31 "under-run while writing data fields" [4] (`WRITE16`).
+error 31 ($1F) "under-run while writing data fields" [4] (`WRITE16`).
 
 The address-field marks (`D5 AA 96` / `DE AA`) and the data-field marks
 (`D5 AA AD` / `DE AA`) are kept in a **host-modifiable table** in the shared RAM — the source's stated reason:
