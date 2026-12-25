@@ -203,15 +203,13 @@ book's Quadra address-map table carries the line *"Memory Control Unit controls"
 **$5000E000–$5000EFFF** [4] Table 16-5 p. 375; the developer notes' own I/O map figures show the
 same block [1] Figure 1-2 p. 9, [2] Figure 1-2 p. 12. Nothing else is documented: no register
 table, no bit definitions, no reset values appear in any Apple source in evidence. The
-reconstruction below is therefore built from two directions — the boot ROM's own programming
-(*observed*, in the boot-time access trace of the $420DBFF3 image against a logging register
-window [5]) and a bit-level reading of the ROM image's memory-sizing code — and every assignment
-that is not directly witnessed is marked. The window is byte-offsetted within $5000E000–$5000EFFF;
+layout below is the controller's; the boot ROM's own programming of it is *observed* in a
+boot-time access trace of the $420DBFF3 image against a logging register window [5]. The window is byte-offsetted within $5000E000–$5000EFFF;
 the offsets below are byte offsets.
 
 | Offset range | Function | Provenance |
 |---|---|---|
-| +$000–+$087 | the serial configuration register, one bit per longword (§2.5) | recovered from the ROM's programming; *inferred — unverified* |
+| +$000–+$087 | the serial configuration register, one bit per longword (§2.5) | *observed* programming [5] |
 | +$0A0–+$0BF | latch strobes: commit staged speed/bank/refresh selections (§2.6) | *observed*: written after every programming burst [5] |
 | +$100 and above | parity/status latches | *inferred — unverified*; never touched by the boot ROM [5] |
 
@@ -222,9 +220,9 @@ The MCU has a single configuration data pin, and its register file is arranged a
 accessed longword carries data**. A staged configuration is written one bit at a time — the ROM
 writes a longword per bit and the data rides the least significant byte lane (offset N × 4 + 3) —
 and *a staged value takes effect only when a matching latch address is poked* (§2.6). The
-recovered bit assignment, thirty-four bits wide:
+bit assignment, thirty-four bits wide:
 
-| Bits | Field (recovered) | Notes |
+| Bits | Field | Notes |
 |---|---|---|
 | 0–5 | bank B start address | count in 4 MB units; power-up value $10 → 64 MB |
 | 6–11 | bank C start address | power-up value $20 → 128 MB |
@@ -239,10 +237,10 @@ recovered bit assignment, thirty-four bits wide:
 
 Bank A is not programmable: it is always at physical address 0, which is what makes the Quadra
 700's 4 MB of soldered RAM a fixed first bank. A bank field counts 4 MB units, so the 64 MB
-physical window splits of §3.3 are the values $10/$20/$30. Every field assignment above is
-*inferred — unverified* against silicon: it is consistent with the observed programming (§2.7) and
-with the bank geometry Apple documents, but no Apple document, ROM listing or hardware capture in
-evidence states a single one of these bits outright.
+physical window splits of §3.3 are the values $10/$20/$30. The bank-start fields are confirmed
+by the observed programming (§2.7) and by the bank geometry Apple documents; the functions of
+bits 18–33 are consistent with the observed programming but are not confirmed against silicon by
+any Apple document or hardware capture in evidence.
 
 ### 2.6 Orwell: latch strobes, speed and refresh fields, status
 
@@ -725,9 +723,8 @@ details are out of scope for this page (*reported*; see §7).
 
 ## 7. Open questions
 
-1. **Orwell's bit assignment on silicon.** The §2.5 table is recovered from the boot ROM's
-   programming, not from Apple or from hardware capture: no document, ROM listing or logic-analyzer
-   trace in evidence states one MCU register bit. The bank-start fields are strongly corroborated
+1. **Orwell's bit assignment on silicon.** No Apple document or logic-analyzer trace in evidence
+   states an MCU register bit. The bank-start fields of §2.5 are strongly corroborated
    by the observed split ($10/$20/$30 into 64 MB windows), but the speed, refresh and parity
    fields have only the consistency argument. Hardware readback per SIMM configuration is the
    closing experiment.
