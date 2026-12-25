@@ -311,11 +311,27 @@ static void dma_ctrl_write(pdm_amic_t *a, pdm_dma_ch_t *ch, uint8_t value, uint8
     pdm_amic_recompute(a);
 }
 
-// The DMA window's physical base ($50F31000-01; the low two bytes are
-// ignored — the window is 256 KB aligned, so they are always zero).  Every
-// channel's buffer lives inside this one contiguous window.
-static uint32_t dma_window_base(pdm_amic_t *a) {
-    return ((uint32_t)a->dma_base[0] << 24) | ((uint32_t)a->dma_base[1] << 16);
+// A SCSI DMA channel's control byte ($1008 chip 0, $1009 chip 1).  The bus
+// speed bits 3:2 share the register and must stick (the ROM's AMIC-2
+// probe); DIR survives RST; FLUSH self-clears.  Only chip 0 has a bus, so
+// only its RUN arms the pump.
+static void scsi_ctrl_write(pdm_amic_t *a, int chip, uint8_t value) {
+    pdm_dma_ch_t *ch = &a->scsi[chip];
+    if (value & DMA_RST) {
+        ch->ctrl &= 0x4Cu; // keep DIR + speed bits
+        return;
+    }
+    LOG(4, "scsi dma %c ctrl=$%02X addr=$%08X", chip ? 'B' : 'A', value, ch->addr);
+    ch->ctrl = value & (uint8_t) ~(DMA_RST | 0x10u);
+    if (chip == 0 && (value & DMA_RUN))
+        pdm_scsi_pump_arm(a);
+}
+
+// The DMA window's physical base: bytes [31:24]/[23:16] at $50F31000/1,
+// the low 18 bits ignored (the window is 256 KB aligned).  Every channel's
+// buffer -- sound's included (awacs.c) -- lives inside this one window.
+uint32_t pdm_dma_window_base(const pdm_amic_t *a) {
+    return (((uint32_t)a->dma_base[0] << 24) | ((uint32_t)a->dma_base[1] << 16)) & 0xFFFC0000u;
 }
 
 // Byte lane helpers for the 32-bit address registers (MSB at +0)
@@ -432,25 +448,8 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         be_lane8_set(&a->scsi[1].addr, off & 3, value);
         return;
     case 0x1008:
-        // Bus-speed bits 3:2 share the register and must stick (the ROM's
-        // AMIC-2 probe); DIR survives RST.
-        if (value & DMA_RST) {
-            a->scsi[0].ctrl &= 0x4Cu; // keep DIR + speed bits
-        } else {
-            LOG(4, "scsi dma A ctrl=$%02X addr=$%08X", value, a->scsi[0].addr);
-            a->scsi[0].ctrl = value & (uint8_t) ~(DMA_RST | 0x10u); // FLUSH self-clears
-            if (value & DMA_RUN)
-                pdm_scsi_pump_arm(a);
-        }
-        return;
     case 0x1009:
-        if (value & DMA_RST) {
-            a->scsi[1].ctrl &= 0x4Cu;
-        } else {
-            a->scsi[1].ctrl = value & (uint8_t) ~(DMA_RST | 0x10u);
-            if (value & DMA_RUN)
-                pdm_scsi_pump_arm(a);
-        }
+        scsi_ctrl_write(a, (int)(off - 0x1008u), value);
         return;
     case 0x1028:
         dma_ctrl_write(a, &a->enet_rx, value, 0);
@@ -613,11 +612,12 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
     for (int chip = 0; chip < 2; chip++) {
         pdm_dma_ch_t *ch = &a->scsi[chip];
         scsi_53c96_t *c96 = a->scsi96[chip];
-        if (!c96 || !(ch->ctrl & DMA_RUN))
+        // Chip 1 (the 8100/9150 fast 53CF96) has no bus behind it, so its
+        // DREQ never asserts: a RUN on it is never work, and must not keep
+        // the event alive (sprint length is capped by the next event).
+        if (chip == 1 || !c96 || !(ch->ctrl & DMA_RUN))
             continue;
         any_running = true;
-        if (chip == 1)
-            continue; // no bus behind the 8100 fast chip: DREQ never asserts
         bool mem_to_scsi = (ch->ctrl & 0x40u) != 0; // DIR
         int moved = 0;
         while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(a) && scsi_53c96_dreq(c96)) {
@@ -650,9 +650,12 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
 }
 
 // Arm the pump when a SCSI channel starts running (ctrl-write hook; the
-// event keeps itself alive while any channel has RUN set).
+// event keeps itself alive while channel 0 has RUN set).  Idempotent: an
+// already-scheduled pump keeps its cadence, as on the AV board (av.c) --
+// re-adding it would restart its phase on every RUN write.
 static void pdm_scsi_pump_arm(pdm_amic_t *a) {
-    remove_event(a->sched, a->ev_scsi_pump);
+    if (has_event(a->sched, a->ev_scsi_pump))
+        return;
     scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
 }
 
