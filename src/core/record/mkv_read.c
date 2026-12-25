@@ -122,6 +122,20 @@ static int vint(const uint8_t *p, size_t end, size_t *at, bool keep_marker, int 
     return 0;
 }
 
+// Whether the variable-length integer starting at p[at] (of at most
+// `max_len` bytes) is valid as far as p[..n) shows: its first byte, when
+// present, has a marker bit within max_len.  True when nothing is there yet.
+static bool vint_could_continue(const uint8_t *p, size_t n, size_t at, int max_len) {
+    if (at >= n)
+        return true;
+    if (p[at] == 0)
+        return false;
+    int len = 1;
+    while (!(p[at] & (0x80 >> (len - 1))))
+        len++;
+    return len <= max_len;
+}
+
 // The next element header in p[*at..end): its ID and body size, *at moved
 // to the body.  0 or -EINVAL (malformed, unknown size, or a body past end).
 static int child(const uint8_t *p, size_t end, size_t *at, uint32_t *id, uint64_t *size) {
@@ -182,8 +196,18 @@ static int top_header(mkv_reader_t *r, uint32_t *id, uint64_t *size, bool *unkno
         return -EIO;
     size_t at = 0;
     uint64_t i;
-    if (vint(h, n, &at, true, 4, &i, NULL) || vint(h, n, &at, false, 8, size, unknown))
-        return n < sizeof(h) ? -ENODATA : -EINVAL;
+    if (vint(h, n, &at, true, 4, &i, NULL) || vint(h, n, &at, false, 8, size, unknown)) {
+        // Cut off only when the bytes there are a valid start that the end
+        // of the file interrupts: a zero or over-long marker byte is
+        // malformed however many bytes follow (trailing garbage, padding).
+        if (n < sizeof(h) && vint_could_continue(h, n, 0, 4)) {
+            size_t a = 0;
+            if (vint(h, n, &a, true, 4, &i, NULL))
+                return -ENODATA; // the ID itself is cut off
+            return vint_could_continue(h, n, a, 8) ? -ENODATA : -EINVAL;
+        }
+        return -EINVAL;
+    }
     *id = (uint32_t)i;
     *body = r->pos + at;
     return 1;
@@ -485,7 +509,17 @@ mkv_reader_t *mkv_read_open_file(FILE *f, int *err) {
             r->pos = r->seg_end;
             break;
         }
-        if (id == ID_INFO || id == ID_TRACKS) {
+        if (id == ID_CUES) {
+            // Cues ahead of the first cluster (mkvmerge, ffmpeg's reserved
+            // index): read them now.  Ones that do not load are no cues.
+            if (size <= MKV_CLUSTER_MAX) {
+                int lrc = 0;
+                uint8_t *cb = load(r, body, size, &lrc);
+                if (cb && parse_cues(r, cb, (size_t)size) != 0)
+                    r->ncues = 0;
+                free(cb);
+            }
+        } else if (id == ID_INFO || id == ID_TRACKS) {
             if (size > MKV_HEADER_MAX)
                 goto fail;
             b = load(r, body, size, &rc);
@@ -558,7 +592,8 @@ int mkv_read_packet(mkv_reader_t *r, mkv_packet_t *p) {
             if (id == ID_CLUSTER_TIMESTAMP) {
                 r->cl_ts = (int64_t)be_uint(b, sz);
             } else if (id == ID_SIMPLE_BLOCK) {
-                return parse_block(r, b, (size_t)sz, true, p) ?: 1;
+                int brc = parse_block(r, b, (size_t)sz, true, p);
+                return brc ? brc : 1;
             } else if (id == ID_BLOCK_GROUP) {
                 // A Block, a keyframe unless it references another.
                 const uint8_t *blk = NULL;
@@ -625,14 +660,13 @@ int mkv_read_packet(mkv_reader_t *r, mkv_packet_t *p) {
             if (push((void **)&r->clusters, &r->nclusters, &r->clusters_cap, sizeof(pos), &pos))
                 return -ENOMEM;
         } else if (id == ID_CUES) {
+            // An index too large or broken to read costs the index, not the
+            // packets: it is then no cues.
             int rc = 0;
             uint8_t *b = size <= MKV_CLUSTER_MAX ? load(r, body, size, &rc) : NULL;
-            if (!b)
-                return rc ? rc : -ENOTSUP;
-            rc = parse_cues(r, b, (size_t)size);
+            if (b && parse_cues(r, b, (size_t)size) != 0)
+                r->ncues = 0;
             free(b);
-            if (rc)
-                return rc;
         }
     }
 }
