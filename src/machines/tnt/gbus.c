@@ -537,12 +537,12 @@ const class_desc_t tnt_gbus_class = {
 // ============================================================
 
 void tnt_gbus_reset(tnt_gbus_t *g) {
-    // Power-on: timebases running, no injected faults, PROM re-derived.
-    // The KEYSWITCHES survive — they are physical switch positions, not
-    // register state, and a reset does not turn a key.
+    // Power-on: timebases running, PROM re-derived.  The KEYSWITCHES and
+    // the injected environmental faults survive -- they are physical
+    // switch positions and input pins (a failed fan stays failed), not
+    // register state, and POST after the reset is what reports a fault.
     g->tb_enable = 0x8000u;
     g->misc = 0;
-    g->env_faults = 0;
     g->doorbell = 0;
     eprom_fill(g);
 }
