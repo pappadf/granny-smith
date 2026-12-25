@@ -123,7 +123,7 @@ Lua's own `string`, `table`, `math`, `utf8`, `coroutine`, `luadebug` and
 what remains of `os`: `os.clock`, `os.time`, `os.date`, `os.difftime` and
 `os.getenv` (`exit`, `execute`, `remove`, `rename`, `tmpname` and
 `setlocale` are removed).  `os.time` and `os.date` read the host clock, so a
-test that must be deterministic reads the guest's (`rtc.time`) instead.  No
+test that must be deterministic reads the guest's (`machine.rtc.time`) instead.  No
 `io` beyond `io.write` (host files are `files`); `require` finds no C
 modules (`package.cpath` is empty and `package.loadlib` removed).
 

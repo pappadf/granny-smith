@@ -265,6 +265,16 @@ TEST(test_cyclic_table_is_refused) {
     ASSERT_EQ_INT(0, run("local t = {1}; for i = 1, 20 do t = {t} end; assert(probe.echo_list(t) == 1)"));
 }
 
+// A brace inside a string literal in ${...} does not close it (DBG-033);
+// distinct templates built in a loop stay bounded by the cache cap
+TEST(test_template_braces_and_cache) {
+    ASSERT_EQ_INT(0, run("assert(F'a${ \"}\" }b' == 'a}b')"));
+    ASSERT_EQ_INT(0, run("assert(F'x${ (\"{\"):len() }y' == 'x1y')"));
+    ASSERT_EQ_INT(0, run("assert(F'${ \"a:d\" }' == 'a:d')"));
+    ASSERT_EQ_INT(0, run("assert(gs.shell_template('v=${ \"}\" }')(_ENV) == 'v=}')"));
+    ASSERT_EQ_INT(0, run("for i = 1, 2000 do assert(F('row ' .. i .. ': ${i}') == 'row ' .. i .. ': ' .. i) end"));
+}
+
 TEST(test_interrupt_unwinds) {
     gs_lua_interrupt();
     ASSERT_EQ_INT(-1, run("while true do end"));
@@ -284,6 +294,7 @@ int main(void) {
     RUN(test_vars_and_library);
     RUN(test_quit_and_interactive);
     RUN(test_cyclic_table_is_refused);
+    RUN(test_template_braces_and_cache);
     RUN(test_interrupt_unwinds);
     gs_lua_shutdown();
     return 0;

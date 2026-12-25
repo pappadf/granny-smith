@@ -2600,9 +2600,12 @@ value_t node_bind_args(node_t n, int pos_argc, const value_t *pos_argv, int name
 
 // === The lifecycle over a tree =================================================
 
+// One life-cycle pass over a tree: which hook (power_on or reset), and how
+// an object's life is found
 struct life_walk {
     object_life_resolve_fn resolve;
     void *ctx;
+    bool power_on; // the power_on hook, else reset
 };
 
 // The life of `o` the walk calls, and its argument.
@@ -2613,58 +2616,45 @@ static const object_life_t *walk_life(const struct life_walk *w, struct object *
     return o->cls ? o->cls->life : NULL;
 }
 
-static void power_on_walk(struct object *root, const struct life_walk *w);
+static void life_walk_tree(struct object *root, const struct life_walk *w);
 
-// Power one object on, then its attached children in attach order.
-static void power_on_visit(struct object *parent, struct object *child, void *ud) {
+// Walk one attached child (object_each_attached_ordered's callback)
+static void life_walk_visit(struct object *parent, struct object *child, void *ud) {
     (void)parent;
-    power_on_walk(child, ud);
+    life_walk_tree(child, ud);
 }
 
-static void power_on_walk(struct object *root, const struct life_walk *w) {
-    if (!root)
-        return;
-    void *self = NULL;
-    const object_life_t *life = walk_life(w, root, &self);
-    if (life && life->power_on && self)
-        life->power_on(self);
-    object_each_attached_ordered(root, power_on_visit, (void *)w);
-}
-
-void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
-    struct life_walk w = {.resolve = resolve, .ctx = ctx};
-    power_on_walk(root, &w);
-}
-
-static void reset_walk(struct object *root, const struct life_walk *w);
-
-// Reset one object, then its attached children in attach order.
-static void reset_visit(struct object *parent, struct object *child, void *ud) {
-    (void)parent;
-    reset_walk(child, ud);
-}
-
-static void reset_walk(struct object *root, const struct life_walk *w) {
+// Call the walk's hook on `root`, then on the entries of its indexed
+// collections (machine.scsi[1], a PCI bridge's slots: they are on the net as
+// its attached children are, and what hangs beneath them too -- the Grand
+// Central under the TNT's pci_bridge[0], its Cuda and RTC), then on its
+// attached children in display order (object_each_attached_ordered).  One
+// walker for both hooks, so power_on reaches everything reset does.
+static void life_walk_tree(struct object *root, const struct life_walk *w) {
     if (!root)
         return;
     const class_desc_t *cls = root->cls;
     void *self = NULL;
     const object_life_t *life = walk_life(w, root, &self);
-    if (life && life->reset && self)
-        life->reset(self);
-    // The entries of its indexed collections (machine.scsi[1]) are on the
-    // net as its attached children are
+    void (*hook)(void *) = !life ? NULL : w->power_on ? life->power_on : life->reset;
+    if (hook && self)
+        hook(self);
     for (size_t i = 0; cls && i < cls->n_members; i++) {
         const member_t *m = &cls->members[i];
         if (m->kind != MK_CHILD || !m->child.collection)
             continue;
         for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
-            reset_walk(object_entry_at(root, m, k), w);
+            life_walk_tree(object_entry_at(root, m, k), w);
     }
-    object_each_attached_ordered(root, reset_visit, (void *)w);
+    object_each_attached_ordered(root, life_walk_visit, (void *)w);
+}
+
+void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
+    struct life_walk w = {.resolve = resolve, .ctx = ctx, .power_on = true};
+    life_walk_tree(root, &w);
 }
 
 void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
-    struct life_walk w = {.resolve = resolve, .ctx = ctx};
-    reset_walk(root, &w);
+    struct life_walk w = {.resolve = resolve, .ctx = ctx, .power_on = false};
+    life_walk_tree(root, &w);
 }

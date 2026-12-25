@@ -1008,8 +1008,8 @@ static inline bool exc_68k_on(void) {
            log_event_on(&exc_ev_68040);
 }
 
-// Write one ring entry; the fields are in the 68K roles (see debug.h for
-// how PPC reuses them).
+// Write one ring entry; the fields are in the 68K roles (debug.h,
+// exc_trace_arch, says which a PowerPC entry reuses).
 static void exc_trace_push(uint8_t arch, uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, uint32_t fault_addr,
                            uint32_t rw, uint32_t vbr, uint16_t sr, uint16_t format_frame, int double_fault_kind) {
     // The ring of the machine the exception happened on (none while no
@@ -1125,9 +1125,8 @@ void debug_exc_trace_dump(int filter) {
                 e->vector == 0x024 || (e->vector >= 0x060 && e->vector <= 0x07C))
                 continue;
         }
-        // Per-arch line format: the 68K entry prints as always; a PPC
-        // entry carries MSR in the vbr slot, the vector offset in
-        // format_frame, and DAR in fault_addr.
+        // Per-arch line format (the PowerPC field roles: debug.h,
+        // exc_trace_arch)
         if (e->arch == EXC_ARCH_PPC) {
             out_printf("[%llu] vec=$%05X rw=%s dar=$%08X pc=$%08X srr0=$%08X msr=$%08X%s\n", (unsigned long long)e->ts,
                        e->format_frame, e->rw ? "R" : "W", e->fault_addr, e->faulting_pc, e->saved_pc, e->vbr,
@@ -3904,9 +3903,9 @@ static const class_desc_t debug_class = {
 
 // === debug.mac.globals — Mac low-memory globals access ======================
 //
-// `mac_global_vars[]` (defined in mac_globals_data.c) names ~471 fixed
+// `mac_global_vars[]` (defined in mac_globals_data.c) names several hundred fixed
 // addresses in the Mac low-memory area, each with a size (1/2/4/N) and
-// a description. Rather than auto-expand into 471 attributes, we
+// a description. Rather than auto-expand into one attribute each, we
 // expose them through a small method surface:
 //
 //   debug.mac.globals.read(name)        — read by name; returns uint
@@ -4145,8 +4144,8 @@ static const member_t debug_mac_globals_members[] = {
      .name = "read",
      .examples = EXAMPLES("machine.debug.mac.globals.read \"Ticks\"", "machine.debug.mac.globals.read \"KeyMap\""),
      .doc = "Read a Mac low-memory global by name",
-     // VK_ANY, not VK_UINT: the result kind follows the entry's width — 49
-     // of the 471 globals are wider than 4 bytes and read as VK_BYTES.
+     // VK_ANY, not VK_UINT: the result kind follows the entry's width — the
+     // globals wider than 4 bytes read as VK_BYTES.
      .method = {.result_doc = "a hex uint for a 1-, 2- or 4-byte global; bytes for a wider one",
                 METHOD_ARGS(mac_globals_name_arg),
                 .result = VK_ANY,
