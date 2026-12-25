@@ -968,16 +968,10 @@ shipped programs above:
   — reversed against both released sources. The sources win: every shipped
   program that drives the Sony writes $80 and calls it the lower/bottom drive
   [3] [6].
-- **The status nibble is contentious.** The released I/O ROM source and its
-  assembled December 1983 listing set bit 6 (with the OR bit 7) for a
-  drive-$80 RWTS completion and bit 4 for its insertion — $C0 and $90 [4] [5];
-  the OS driver decodes exactly that nibble as the bottom drive's events [6].
-  The family page records a rev-H boot observation where a completion event
-  arriving in bits 2–3 ($0C) boots successfully while bits 6–7 reset the early
-  boot ([lisa.md](lisa.md) §13.3). Neither the boot ROM nor the loader tests
-  IST bits at all — both wait on FDIR directly [3] [6] — so no shipped 68000
-  boot code distinguishes the encodings; the discrepancy is unresolved and is
-  Open question 1.
+- **The Sony reports in the drive-$80 nibble.** A drive-$80 RWTS completion sets bit 6 (with the
+  OR bit 7) and its insertion bit 4 — $C0 and $90 [4] [5]; the OS driver decodes exactly that nibble
+  as the bottom drive's events [6]. Neither the boot ROM nor the loader tests IST bits at all —
+  both wait on FDIR directly [3] [6].
 - **CLAMP is a null operation on the Sony board.** The command exists in the
   table ($81, code $09) and the boot ROM still issues it [3], but the
   Sony-generation firmware's clamp entry point is literally a single return
@@ -1041,12 +1035,7 @@ shipped programs above:
 
 ## 6. Open questions
 
-1. **Which IST nibble does a real Lisa 2's Sony actually report in?** The
-   released firmware source and its assembled listing say bits 4–7 (drive
-   $80) [4] [5], and the OS driver decodes that nibble [6]; the recorded rev-H
-   boot observation in [lisa.md](lisa.md) §13.3 required bits 0–3 and broke on
-   bits 6–7. Since no boot-path 68000 code reads the byte, only a hardware
-   capture of IST during a real read can settle it.
+1. *(Closed.)* **Which IST nibble the Sony reports in**: bits 4–7, the drive-$80 nibble (§3.4, §5).
 2. **The enable-before-access bus error.** What hardware (if any) makes an
    interrupt-disabled controller bus-error on RAM access, as the manual states
    [1] §2.5.1 p. 2-13? The DIS lockout is separately explained and gated

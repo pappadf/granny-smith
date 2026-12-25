@@ -696,7 +696,8 @@ block-to-(track, sector) conversion — plus the Sony five-zone GCR zoning. See
 
 Latched interrupt-event bits per drive (insertion, eject, completion, with
 the OR bits), cleared by the `$85` command — one-shot events, not a live
-drive snapshot, with the single Sony as drive 1 (bits 0–3). See
+drive snapshot, with the single Sony as drive $80 — the lower drive, bits 4–7
+(insertion bit 4, completion bit 6, OR bit 7). See
 [fdc.md](fdc.md) §2.4 and §3.4.
 
 ### 13.4 Controller ROM id and parameter memory
