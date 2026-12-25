@@ -2596,6 +2596,15 @@ static uint32_t afp_read_only_gate(const afp_ctx_t *ctx, uint8_t opcode, const u
     case AFP_SetVolParms:
     case AFP_DeleteID:
     case AFP_ExchangeFiles:
+    case AFP_CreateID:
+    // The desktop calls address the volume by DTRefNum, which is its volume
+    // ID (afp_dt_ref), at the same offset; they write the sidecar's comment,
+    // the desktop stores or the catalog log.
+    case AFP_AddComment:
+    case AFP_RmvComment:
+    case AFP_AddAPPL:
+    case AFP_RmvAPPL:
+    case AFP_AddIcon:
         vol_at = 1;
         break;
     case AFP_CopyFile:

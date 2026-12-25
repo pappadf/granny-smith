@@ -4326,6 +4326,15 @@ TEST(a_remote_volume_is_listed_and_fetched_on_demand_and_refuses_changes) {
     req_vol_dir_path(g_rvol, CNID_ROOT, "hello.txt");
     ASSERT_EQ_INT((int)0xFFFFEC59u, (int)rcall(OP_DELETE));
     ASSERT_EQ_INT((int)ERR_ACCESS_DENIED, (int)ropen("hello.txt", 0x0003, NULL));
+    // ... the desktop and ID calls too (the DTRefNum is the volume ID)
+    static const uint8_t desktop_ops[] = {OP_ADD_COMMENT, OP_RMV_COMMENT, OP_ADD_APPL,
+                                          OP_RMV_APPL,    OP_ADD_ICON,    OP_CREATE_ID};
+    for (size_t i = 0; i < sizeof desktop_ops; i++) {
+        req_vol_dir_path(g_rvol, CNID_ROOT, "hello.txt");
+        for (int pad = 0; pad < 16; pad++)
+            put8(0);
+        ASSERT_EQ_INT((int)0xFFFFEC59u, (int)rcall(desktop_ops[i]));
+    }
 
     // Opening the data fork fetches the file.
     uint16_t ref = 0;
