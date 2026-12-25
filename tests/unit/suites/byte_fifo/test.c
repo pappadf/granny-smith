@@ -22,7 +22,7 @@ typedef BYTE_FIFO(16) fifo16_t; // the depth both real users have
 // ---- the basics ------------------------------------------------------------
 
 TEST(push_pop_preserves_order) {
-    fifo16_t f;
+    fifo16_t f = {0};
     byte_fifo_clear(&f);
     ASSERT_TRUE(byte_fifo_empty(&f));
 
@@ -42,7 +42,7 @@ TEST(all_slots_are_usable) {
     // Not 15-of-16: this ring tracks a count rather than sacrificing a slot to
     // distinguish full from empty, which is exactly how it differs from the
     // Lisa COPS queue that deliberately did not adopt it.
-    fifo16_t f;
+    fifo16_t f = {0};
     byte_fifo_clear(&f);
     for (int i = 0; i < 16; i++)
         ASSERT_TRUE(byte_fifo_push(&f, (uint8_t)i));
@@ -53,7 +53,7 @@ TEST(all_slots_are_usable) {
 // ---- the wrap, which is the whole reason this is shared ---------------------
 
 TEST(wraps_without_losing_or_reordering_bytes) {
-    fifo16_t f;
+    fifo16_t f = {0};
     byte_fifo_clear(&f);
 
     // Offset the bottom so every subsequent operation straddles the wrap.
@@ -87,7 +87,7 @@ TEST(wraps_without_losing_or_reordering_bytes) {
 // ---- the ends: reported, never silently applied -----------------------------
 
 TEST(push_on_full_reports_and_stores_nothing) {
-    fifo16_t f;
+    fifo16_t f = {0};
     byte_fifo_clear(&f);
     for (int i = 0; i < 16; i++)
         ASSERT_TRUE(byte_fifo_push(&f, (uint8_t)i));
@@ -106,7 +106,7 @@ TEST(push_on_full_reports_and_stores_nothing) {
 }
 
 TEST(pop_on_empty_reports_and_leaves_out_alone) {
-    fifo16_t f;
+    fifo16_t f = {0};
     byte_fifo_clear(&f);
 
     // *out untouched is what lets the 53C96 substitute its bottom register and
@@ -121,7 +121,7 @@ TEST(pop_on_empty_reports_and_leaves_out_alone) {
 // ---- peek ------------------------------------------------------------------
 
 TEST(peek_reads_across_the_wrap_without_consuming) {
-    fifo16_t f;
+    fifo16_t f = {0};
     byte_fifo_clear(&f);
 
     // Push the bottom to 14, then fill past the end of the array.
@@ -150,7 +150,7 @@ TEST(clear_resets_cursors_but_keeps_bytes) {
     // The 53C96 relies on this split: its manual (ch. 4, FIFO Register) says
     // reset zeroes the bottom element and the flags while "the contents of the
     // rest of the FIFO are not changed", so the chip zeroes buf[0] itself.
-    fifo16_t f;
+    fifo16_t f = {0};
     byte_fifo_clear(&f);
     for (uint8_t i = 0; i < 8; i++)
         ASSERT_TRUE(byte_fifo_push(&f, (uint8_t)(0xC0 + i)));
