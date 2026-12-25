@@ -4217,8 +4217,8 @@ static const member_t debug_mac_members[] = {
     {.kind = MK_ATTR,
      .name = "os",
      .doc = "True while the guest runs the Macintosh Operating System (ROMBase points at the machine's ROM and, on a "
-            "68K, the A-trap vector at Mac OS's dispatcher; on a Lisa, MacWorks): the machine watch's Mac OS detectors "
-            "apply only then", .attr = {.type = VK_BOOL, .get = mac_attr_os_get, .set = NULL}},
+            "68K, the A-trap vector at Mac OS's dispatcher; on a Lisa, MacWorks): the Mac OS part of the "
+            "machine watch's status line applies only then", .attr = {.type = VK_BOOL, .get = mac_attr_os_get, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "atrap",
      .examples = EXAMPLES("machine.debug.mac.atrap 0xa9a0"),

@@ -417,7 +417,10 @@ static void mcu_children(const void *params, struct object_emit *e) {
     // beside the keyswitch, bus-lock and soft-power senses, which idle high.
     const quadra040_spec_t spec = {
         .sonic = true,
-        .video = {.vram_size = desc->dafb_vram_size, .version = desc->dafb_version, .ac842a = desc->has_ac842a},
+        .video = {.vram_size = desc->dafb_vram_size,
+                  .version = desc->dafb_version,
+                  .ac842a = desc->has_ac842a,
+                  .page_white = desc->dafb_page_white},
         .bridge = "YANCC",
         .scsi_indexed = true,
         .via1_strap_low = {(uint8_t) ~(desc->via1_pa_model | 1u), 0},

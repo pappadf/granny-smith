@@ -58,8 +58,8 @@ function row_lisa_los31_profile()
     mac.check("goldens/lisa-los3.1-720x364x1-office.png")
     -- Not Mac OS: no MMU32Bit global to report (report_row_foreign); the
     -- Mac globals refuse on a Lisa running its own system (machine.debug.mac.mode).
-    -- Not Mac OS either for the machine watch: its Mac OS detectors (system
-    -- error, Ticks frozen) would read arbitrary memory here.
+    -- Not Mac OS either for machine.debug.mac.os: the Mac globals (DSErrCode,
+    -- Ticks) would be arbitrary memory here.
     assert(not machine.debug.mac.os, "machine.debug.mac.os under the Lisa Office System")
     mac.report_row_foreign("LOS 3.1", "builtin", "profile-boot own-pram")
     mac.report_perf("suite-lisa/lisa-los31-profile", machine.scheduler.instr_count)

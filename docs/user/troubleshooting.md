@@ -58,7 +58,7 @@ problem.
 
 | Symptom | Fix |
 |---|---|
-| The screen stays black, or the Mac stops responding | Open the **Terminal** and look for a banner starting with `!!! ALERT:`: it names the cause (a disk image that cannot be read, a failed renderer, a system error, a hung guest). Type `log.status` for a summary of what the machine is doing ([Logs](logs.md) §14). |
+| The screen stays black, or the Mac stops responding | Open the **Terminal** and look for a banner starting with `!!! ALERT:`: it names the cause (a disk image that cannot be read, a failed renderer). Type `log.status` for a summary of what the machine is doing ([Logs](logs.md) §14). |
 | I want to see whether the Mac is still doing anything | Type `log.status_every = 10` to print the status line every 10 seconds (`0` turns it off). Its MIPS, disk and `Ticks` figures show whether the machine runs. |
 | An `!!! ALERT:` banner appears | Read its first line: it says what failed and where. A disk image that cannot be read may be damaged or missing from storage: insert another copy. `log.alerts` counts the alerts so far. |
 | The Logs panel shows nothing, the Terminal is flooded with log lines, or the emulator slows down while logging | See [Logs](logs.md) §17. |

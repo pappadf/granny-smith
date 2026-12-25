@@ -216,6 +216,35 @@ TEST(test_debug_write_reports) {
     memory_map_delete(mem);
 }
 
+// The physical write path (a bus master, the A/UX mouse route) reports too,
+// at every width: the 16- and 32-bit forms used to store without a report,
+// so code patched through them kept running from its stale decoded form.
+TEST(test_phys_write_reports) {
+    memory_map_t *mem = make_plus();
+    reset_hook();
+    uint8_t *host = ram_page(mem, 2);
+    memory_code_page_mark(host);
+    ASSERT_TRUE(memory_phys_write8(0x2004, 0x12));
+    ASSERT_EQ_INT(1, hook_calls);
+    ASSERT_TRUE(hook_host == host + 4);
+    ASSERT_EQ_INT(1, (int)hook_len);
+    // A wider store reports each byte it lands on.
+    ASSERT_TRUE(memory_phys_write16(0x2828, 0x4E71));
+    ASSERT_EQ_INT(3, hook_calls);
+    ASSERT_TRUE(hook_host == host + 0x829);
+    ASSERT_EQ_INT(1, (int)hook_len);
+    ASSERT_EQ_INT(0x4E, host[0x828]); // the store landed, big-endian
+    ASSERT_EQ_INT(0x71, host[0x829]);
+    ASSERT_TRUE(memory_phys_write32(0x2100, 0x12345678));
+    ASSERT_EQ_INT(7, hook_calls);
+    ASSERT_TRUE(hook_host == host + 0x103);
+    ASSERT_EQ_INT(1, (int)hook_len);
+    // An unmarked page stays silent.
+    ASSERT_TRUE(memory_phys_write32(0x6100, 1));
+    ASSERT_EQ_INT(7, hook_calls);
+    memory_map_delete(mem);
+}
+
 // Aliases: the Plus mirrors RAM under the ROM; a mark through one alias
 // suppresses the write entry of the other, and a store through the alias
 // invalidates the same host bytes.
@@ -399,6 +428,7 @@ int main(void) {
     RUN(test_unmark_refills);
     RUN(test_host_written);
     RUN(test_debug_write_reports);
+    RUN(test_phys_write_reports);
     RUN(test_alias_mirror);
     RUN(test_refill_sites_honour_mark);
     RUN(test_mmu_slow_write_lands);

@@ -139,6 +139,7 @@ static void *dafb_build_construct(struct object *self, const void *params, confi
     dafb_set_version(dafb, p->video.version); // 3 on the Q950 (DAFB 3)
     dafb_set_ac842a(dafb, p->video.ac842a); // AC842a x555 (Q950; the MEMC's Antelope answers it too)
     dafb_set_antelope(dafb, p->video.antelope); // the Antelope's non-zero mfg/rev
+    dafb_set_page_white(dafb, p->video.page_white); // the 16" and 21" RGB's response
     return dafb;
 }
 static void dafb_build_destroy(void *state, config_t *cfg) {
@@ -151,6 +152,7 @@ static const param_field_t dafb_fields[] = {
     PARAM_FIELD(dafb_params_t, video.version, PARAM_UINT, "version"),
     PARAM_FIELD(dafb_params_t, video.ac842a, PARAM_BOOL, "ac842a"),
     PARAM_FIELD(dafb_params_t, video.antelope, PARAM_BOOL, "antelope"),
+    PARAM_FIELD(dafb_params_t, video.page_white, PARAM_BOOL, "page_white"),
     PARAM_FIELD(dafb_params_t, sense, PARAM_UINT, "sense"),
 };
 static const object_build_ops_t dafb_build = {.fields = dafb_fields,

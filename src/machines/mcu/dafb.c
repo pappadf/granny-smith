@@ -25,6 +25,7 @@
 #include "sense_ext.h"
 
 #include "checkpoint.h"
+#include "crt_response.h"
 #include "display_class.h"
 #include "display_ramdac.h"
 #include "log.h"
@@ -130,6 +131,7 @@ struct dafb {
     uint8_t sense_ext; // raw 6-bit extended-sense code (valid when sense_ext_on)
     bool sense_ext_on; // monitor answers the tie-matrix probe
     uint8_t monitor; // the strap these three came from: an indexed sense code (dafb.h)
+    const uint8_t (*response)[256]; // the monitor's response in the CLUT modes; NULL = identity
 
     // TurboSCSI DRQ observation (per channel; bit 9): pulled lines
     const line_t *drq_in[2];
@@ -228,6 +230,17 @@ static const rgba8_t *clut_view(dafb_t *dafb) {
     return dafb->mono_view;
 }
 
+// Put the monitor's response on the display for the format it now scans.  In
+// the direct modes this model sends the frame buffer's bytes past the CLUT, so
+// they do not carry the driver's correction and there is nothing to invert.
+static void dafb_apply_response(dafb_t *dafb) {
+    const uint8_t(*r)[256] = dafb->display.clut ? dafb->response : NULL;
+    if (dafb->display.crt_response == r)
+        return;
+    dafb->display.crt_response = r;
+    dafb->display.response_dirty = true;
+}
+
 // Recompute the scanout shape + frame period from the programmed state.
 // Runs on Swatch mode/PCBR0/DP8531-commit/base/stride writes; incomplete
 // programming (zeros mid-mode-set) leaves the previous shape.
@@ -303,6 +316,7 @@ static void reconfigure(dafb_t *dafb) {
     }
     dafb->display.clut = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? NULL : clut_view(dafb);
     dafb->display.clut_len = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? 0 : 256;
+    dafb_apply_response(dafb);
     dafb->display.shape_dirty = true;
     dafb->display.fb_dirty = true;
 
@@ -710,6 +724,7 @@ static void dafb_poweron_display(dafb_t *dafb, bool cold) {
     }
     dafb->display.clut = clut_view(dafb);
     dafb->display.clut_len = 256;
+    dafb_apply_response(dafb);
     display_mark_all_dirty(&dafb->display);
 }
 
@@ -886,6 +901,14 @@ void dafb_set_ac842a(dafb_t *dafb, bool ac842a) {
 void dafb_set_antelope(dafb_t *dafb, bool antelope) {
     if (dafb)
         dafb->pcbr1_rev = antelope ? DAFB_ANTELOPE_REV : 0;
+}
+
+void dafb_set_page_white(dafb_t *dafb, bool page_white) {
+    if (!dafb)
+        return;
+    bool corrected = dafb->monitor == DAFB_SENSE_INDEXED_GF || dafb->monitor == 0u; // 16" and 21" RGB
+    dafb->response = page_white && corrected ? crt_response_page_white : NULL;
+    dafb_apply_response(dafb);
 }
 
 const line_t **dafb_scsi_drq(dafb_t *dafb, int chan) {

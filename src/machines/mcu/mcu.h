@@ -90,6 +90,9 @@ typedef struct mcu_board_desc {
     uint8_t via1_pa_model;
     uint8_t dafb_version; // DAFB_Test bits 11:9 (0 = Q700/Q900, 3 = Q950 "DAFB 3")
     bool has_ac842a; // AC842a RAMDAC (PCBR1 + x555 16-bit mode; Q950 only)
+    // The ROM's video driver defaults to "Page-White Gamma" on the 16" and 21"
+    // RGB (crt_response.h): the Quadra 700/900 ROM; the Q950's uses Mac Std.
+    bool dafb_page_white;
     // VRAM fitted, into the fixed 2 MiB CPU aperture every board decodes.
     // The BASE configurations genuinely differ -- the Q700 has one soldered
     // 512 KiB bank plus three optional 256 KiB-SIMM-pair banks, the towers

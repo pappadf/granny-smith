@@ -446,15 +446,74 @@ TEST(test_translate_with_crp_leaves_crp_untouched) {
     mmu_invalidate_tlb(mmu);
 
     uint32_t pa = 0;
-    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00001042, crp2, &pa));
+    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00001042, crp2, false, &pa));
     ASSERT_EQ_INT(0x00005042, (int)pa); // answered from the supplied root
     ASSERT_TRUE(mmu->crp == crp1); // the MMU's own root is untouched
-    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00001042, crp1, &pa));
+    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00001042, crp1, false, &pa));
     ASSERT_EQ_INT(0x00002042, (int)pa);
     ASSERT_TRUE(mmu->crp == crp1);
     // No root: no answer, and still no change.
-    ASSERT_TRUE(!mmu_translate_with_crp(mmu, 0x00001042, 0, &pa));
+    ASSERT_TRUE(!mmu_translate_with_crp(mmu, 0x00001042, 0, false, &pa));
     ASSERT_TRUE(mmu->crp == crp1);
+
+    cleanup(mem, mmu);
+}
+
+// ============================================================================
+// Test: mmu_translate_with_crp answers as the process's own access would
+// ============================================================================
+// A write through another process's root must meet that process's write
+// protection.  It used to translate regardless, so the A/UX mouse route
+// stored the pointer position into the write-protected text page a Unix
+// program has at the Toolbox globals' addresses (MTemp $0828), and the
+// program then died of an illegal instruction or a memory fault.
+
+TEST(test_translate_with_crp_honours_write_protection) {
+    memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
+    memory_populate_pages(mem, 0x40000000, 0x40080000);
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    mmu_state_t *mmu = test_pmmu(0x8000000, 0x40000000);
+
+    // TC as in test_two_level_translation: 4 KB pages, TIA=8, TIB=12
+    mmu->tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
+    // Space 1 (a Toolbox process): logical $0000 -> $2000, writable data
+    store_be32(ram + 0x10000, 0x11000 | DESC_DT_TABLE4);
+    store_be32(ram + 0x11000, 0x00002000 | DESC_DT_PAGE);
+    // Space 2 (a Unix program): logical $0000 -> $5000, write-protected text
+    store_be32(ram + 0x20000, 0x21000 | DESC_DT_TABLE4);
+    store_be32(ram + 0x21000, 0x00005000 | DESC_DT_PAGE | (1u << 2));
+    // Space 3: the same page, write-protected by its table descriptor instead
+    store_be32(ram + 0x30000, 0x31000 | DESC_DT_TABLE4 | (1u << 2));
+    store_be32(ram + 0x31000, 0x00006000 | DESC_DT_PAGE);
+    uint64_t crp1 = ((uint64_t)DESC_DT_TABLE4 << 32) | 0x10000;
+    uint64_t crp2 = ((uint64_t)DESC_DT_TABLE4 << 32) | 0x20000;
+    uint64_t crp3 = ((uint64_t)DESC_DT_TABLE4 << 32) | 0x30000;
+    mmu->crp = crp1;
+    mmu->enabled = true;
+    mmu_invalidate_tlb(mmu);
+
+    // Writable data: reads and writes both translate
+    uint32_t pa = 0;
+    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00000828, crp1, false, &pa));
+    ASSERT_EQ_INT(0x00002828, (int)pa);
+    pa = 0;
+    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00000828, crp1, true, &pa));
+    ASSERT_EQ_INT(0x00002828, (int)pa);
+
+    // Write-protected text: a read translates, a write does not (and leaves
+    // the caller's address alone)
+    pa = 0;
+    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00000828, crp2, false, &pa));
+    ASSERT_EQ_INT(0x00005828, (int)pa);
+    pa = 0xDEAD;
+    ASSERT_TRUE(!mmu_translate_with_crp(mmu, 0x00000828, crp2, true, &pa));
+    ASSERT_EQ_INT(0xDEAD, (int)pa);
+
+    // The protection accumulates down the tree
+    ASSERT_TRUE(mmu_translate_with_crp(mmu, 0x00000828, crp3, false, &pa));
+    ASSERT_EQ_INT(0x00006828, (int)pa);
+    ASSERT_TRUE(!mmu_translate_with_crp(mmu, 0x00000828, crp3, true, &pa));
 
     cleanup(mem, mmu);
 }
@@ -1210,6 +1269,7 @@ int main(void) {
     RUN(test_host_claim_alias_fill);
     RUN(test_physical_read_bounds);
     RUN(test_translate_with_crp_leaves_crp_untouched);
+    RUN(test_translate_with_crp_honours_write_protection);
     RUN(test_write_physical_is_all_or_nothing);
     RUN(test_device_page_planted_by_the_walk);
     RUN(test_68851_psr_layout);

@@ -93,6 +93,7 @@ static const mcu_board_desc_t q700_board_desc = {
     // Modelled maxed.  Base is 512 KiB soldered plus three optional
     // 256 KiB-SIMM-pair banks.
     .dafb_vram_size = 0x00200000u,
+    .dafb_page_white = true,
 };
 
 static const mcu_board_t q700_board = {

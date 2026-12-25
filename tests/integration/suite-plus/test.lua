@@ -38,8 +38,8 @@ local hd_71 = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
 -- the machine facts every floppy row shares. Returns the spend.
 local function plus_fd_row(label, ram, media, golden, ceiling)
     machine.boot{model = "plus", ram = ram, rom = vars.ROM}
-    -- At reset the ROM is not Mac OS yet: the machine watch's Mac OS
-    -- detectors wait for ROMBase to point at the ROM (machine.debug.mac.os)
+    -- At reset the ROM is not Mac OS yet: machine.debug.mac.os waits for
+    -- ROMBase to point at the ROM
     assert(not machine.debug.mac.os, F"${label}: machine.debug.mac.os at reset")
     machine.floppy.drive[0].insert(media)
     local spent = mac.wait_match(golden, ceiling, 5000000)
