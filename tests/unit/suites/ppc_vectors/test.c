@@ -342,9 +342,13 @@ static const char *const skip_604[] = {
     "stfsux", "stfsx", "lmw", "stmw", "lwarx", "stwcx_dot", "eciwx", "ecowx",
     // dcbz gates on HID0[DCE] (cleared in the vectors' fixed HID0)
     "dcbz",
-    // sc: the 601 loads SRR1[0-15] from the instruction (601UM Table 5-22);
-    // the 604 and 750 clear them (PEM Table 6-19), so the vectors' 601 SRR1
-    // does not apply
+    // sc: the vector file is generated from the p601 model, whose SRR1[0-15]
+    // comes from the instruction (601UM Table 5-22: $0002 for `sc`).  The
+    // 604 and 750 implement sc "as it is defined in the PowerPC
+    // architecture" (604UM §4.5.10, 750UM §4.5.10), whose register settings
+    // clear SRR1 bits 1-4 and 10-15 (PEM Table 6-19), so the recorded
+    // srr1 = $00023000 is the 601's answer, not theirs.  The ppc unit suite
+    // pins both models' SRR1 (test_sc_srr1).
     "sc",
     // FPSCR bits 21 (VXSOFT) and 22 (VXSQRT).  601UM Table 2-1 marks both
     // "Not implemented in the 601"; the architecture (MPCFPE32B Table 2-1)
