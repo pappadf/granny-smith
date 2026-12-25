@@ -105,7 +105,7 @@ top of its first megabyte.
 boards have none, so a script reads the box flag with
 `machine.memory.peek.b(0xCB3)`.  The capability probe reports `mmu.kind`
 `"none"` for the AMU boards and `"68851"` for `macii_pmmu`.  The AMU logs
-each mode switch at level 2 of the `board` category.
+each mode switch at level 2 of the `glue_amu` log class.
 
 ## 5. Checkpointing
 
