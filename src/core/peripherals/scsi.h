@@ -333,6 +333,10 @@ int scsi_external_message_byte(scsi_t *scsi);
 
 // Message accepted / target disconnect: bus returns to FREE.
 void scsi_external_release(scsi_t *scsi);
+// A front-end that plays the target's own firmware (ATAPI) refuses the command
+// in flight: the staged data is dropped, the bus goes FREE, and `target` holds
+// the sense its next REQUEST SENSE reports.
+void scsi_external_refuse(scsi_t *scsi, int target, uint8_t key, uint8_t asc, uint8_t ascq);
 // The sense key `target` is holding (what REQUEST SENSE would report next).
 // An ATAPI front-end copies it into the ATA error register after a CHECK
 // CONDITION, where the host's driver reads it before asking for the rest.

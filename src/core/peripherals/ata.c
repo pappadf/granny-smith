@@ -480,6 +480,18 @@ static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
         return;
     }
 
+    // A response larger than this front-end stages is refused before any of
+    // it moves, as the drive's ILLEGAL REQUEST / INVALID FIELD IN CDB (the
+    // transfer length), rather than cut off and reported as an abort with no
+    // sense.
+    uint8_t probe;
+    if (phase == scsi_data_in && scsi_peek_data_in_byte(bus, ATAPI_RESP_MAX, &probe)) {
+        LOG(1, "ch%d: PACKET $%02X: response over %u bytes refused", ch->index, ch->buf[0], ATAPI_RESP_MAX);
+        scsi_external_refuse(bus, d->scsi_id, 0x05, 0x24, 0x00);
+        atapi_complete(ch, d, 2);
+        return;
+    }
+
     uint32_t cap = 0, len = 0;
     uint8_t *resp = NULL;
     if (phase == scsi_data_in) {

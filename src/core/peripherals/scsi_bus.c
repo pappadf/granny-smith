@@ -2255,6 +2255,14 @@ void scsi_external_release(scsi_t *scsi) {
     phase_free(scsi);
 }
 
+void scsi_external_refuse(scsi_t *scsi, int target, uint8_t key, uint8_t asc, uint8_t ascq) {
+    if (!scsi)
+        return;
+    scsi->buf.size = scsi->buf.max = scsi->buf.pos = 0;
+    phase_free(scsi);
+    scsi_set_sense(scsi, target, key, asc, ascq);
+}
+
 // Eject the medium currently in the SCSI device at `id` (0..6).  Mirrors
 // the START/STOP UNIT eject path: clear the medium pointer, set the
 // medium-not-present unit attention so the host sees a fresh transition.
