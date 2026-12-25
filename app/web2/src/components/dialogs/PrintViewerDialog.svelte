@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The emulated printers' output: each finished document opens here, in
+  // The emulated printers' output: a finished document opens here when
+  // asked (its "Printed:" notice, the status bar's button), in
   // the browser's own PDF viewer (a frame onto the PDF's object URL), with a
   // download under the document's name and a way to open it in a tab.  Both
   // are links the user clicks, so no popup blocker stands in the way -- the

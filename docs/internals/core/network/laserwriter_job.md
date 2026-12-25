@@ -40,7 +40,7 @@ One implementation is linked per build:
   ring; results are records the bridge drains from the inbound ring in
   `laserwriter_transport_poll()`. The worker keeps one `platen_printer` per
   id. The PDF never enters the ring: the worker posts it to the page, which
-  shows it in the viewer dialog. The platform provides the attach hook
+  announces it with a notice that opens it in the viewer dialog. The platform provides the attach hook
   (`laserwriter_ring_attach_requested`, a weak no-op in the transport,
   overridden in `em_main.c` to fire `Module.onPrinterAttach`); the worker is
   woken through the core's one wake primitive, `platform_wake`
@@ -216,8 +216,8 @@ and a capture (`appletalk.printer.capture`) to `printer_sink_capture` as
   logs pages and any error.
 - **wasm**: `em_main.c` overrides the sink (the ImageWriter uses it), but
   the LaserWriter never reaches it with bytes: the ring result carries no
-  PDF — the interpreter worker posts the PDF to the page, which shows it in
-  the viewer dialog
+  PDF — the interpreter worker posts the PDF to the page, which offers it in
+  the viewer dialog (a "Printed:" notice)
   ([`laserwriter-session.md`](../../../reference/protocols/laserwriter-session.md) §5.5). The document count still moves.
 - the default (no platform override) logs and drops the document.
 

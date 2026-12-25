@@ -15,7 +15,7 @@ dialogs, the debugger — the rest of the time.
    send Esc to the Mac use the terminal (§4).
 
 The mouse is also released when you pause or shut down the machine, when a
-dialog opens, and when a printed document is shown. If the window loses
+dialog opens, and when you open a printed document. If the window loses
 focus, any keys you were holding are let go, so no key stays stuck down.
 
 While the mouse is *not* captured, typing goes to the emulator's panels,

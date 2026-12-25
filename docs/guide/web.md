@@ -417,8 +417,9 @@ out after 30 s, not the machine. The LaserWriter's PostScript capture
 (`appletalk.printer.capture`) takes the same road, and so does every
 document the ImageWriter prints (`printer_sink_document` in `em_main.c`):
 its chunks carry `kind: "document"` and the printer's name, job, pages and
-title, and the page opens the finished bytes in the print viewer instead of
-saving them (or saves them where the browser shows no PDF inline). The
+title, and the page keeps the finished bytes for the print viewer instead of
+saving them, announcing them with a "Printed:" notice (Open, Save) rather
+than opening the viewer over the running machine (or saves them where the browser shows no PDF inline). The
 ImageWriter's status changes are `notify:printer_status` events like the
 LaserWriter's, with a `printer` field naming it.
 
