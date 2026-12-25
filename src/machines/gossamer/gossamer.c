@@ -76,8 +76,21 @@ LOG_CLASS(gossamer_board);
 // (the boot program reads it with lhz, Darwin as the high half of a word
 // at +4, the nvramrc with `4+ w@`); the rest of the 8 MB is an absent ROM
 // and reads all-ones.
+// The board ID as read: the profile's straps, with bits 13-8 -- the three
+// PCI slots' PRSNT2#/PRSNT1# pairs (A1 at 9-8, B1 at 11-10, C1 at 13-12; 1 =
+// not pulled) -- taken from the live slot population.  An occupied slot
+// pulls its PRSNT1# low (the 25 W pattern; no per-card power class is
+// modelled), an empty one leaves both high.
+static uint16_t board_id(const gos_board_t *b) {
+    uint16_t id = (uint16_t)(b->desc->board_id | 0x3F00u);
+    for (int slot = 1; slot <= 3; slot++)
+        if (pci_slot_device(b->cfg, slot))
+            id &= (uint16_t) ~(1u << (8 + 2 * (slot - 1)));
+    return id;
+}
+
 static uint8_t board_read8(void *ctx, uint32_t o) {
-    uint16_t id = ((const gos_board_t *)ctx)->desc->board_id;
+    uint16_t id = board_id(ctx);
     if (o == 4)
         return (uint8_t)(id >> 8);
     if (o == 5)
