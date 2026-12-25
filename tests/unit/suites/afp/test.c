@@ -803,6 +803,10 @@ TEST(catalog_module_reconstructs_paths_and_sweeps_stale_entries) {
     // Deleting the directory tombstones the subtree.
     ASSERT_TRUE(afp_catalog_remove(cat, dir_id));
     ASSERT_TRUE(afp_catalog_find(cat, leaf_id) == NULL);
+    // ...and a stale CNID no longer names a path (an APPL mapping keyed by
+    // it would otherwise answer with whatever is re-created there).
+    ASSERT_TRUE(!afp_catalog_path(cat, leaf_id, path, sizeof(path)));
+    ASSERT_TRUE(!afp_catalog_path(cat, dir_id, path, sizeof(path)));
 
     // A sweep drops entries whose host path is gone and bumps the generation.
     const afp_cat_entry_t *ghost = afp_catalog_add(cat, AFP_CNID_ROOT, "Ghost", false);

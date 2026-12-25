@@ -102,7 +102,8 @@ const afp_cat_entry_t *afp_catalog_find_child(afp_catalog_t *cat, uint32_t paren
 const afp_cat_entry_t *afp_catalog_resolve_path(afp_catalog_t *cat, const char *rel_path, bool adopt, bool is_dir);
 
 // Reconstruct an entry's volume-relative path by walking the parent chain.
-// False on overflow or a broken chain.
+// False on overflow, a broken chain, or a deleted (tombstoned) entry or
+// ancestor: a stale CNID never names whatever now lives at its old path.
 bool afp_catalog_path(afp_catalog_t *cat, uint32_t cnid, char *out, size_t cap);
 
 // Create an entry under `parent`.  Returns the new entry, or the existing one
