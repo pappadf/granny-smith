@@ -124,7 +124,7 @@ LOG_USE_SHARED(iop);
 #define SWIM_REQ_SHUTDOWN        0x02 // stop driver activity
 #define SWIM_REQ_START_POLLING   0x03 // begin autonomous drive poll
 #define SWIM_REQ_STOP_POLLING    0x04 // pause autonomous drive poll
-#define SWIM_REQ_SET_HFS_TAG     0x05 // stash host RAM addr for MFS tags
+#define SWIM_REQ_SET_HFS_TAG     0x05 // host RAM addr of HD-20 extended tag bytes
 #define SWIM_REQ_DRIVE_STATUS    0x06 // returns DriveStatus block in reply
 #define SWIM_REQ_EJECT           0x07 // eject media from drive
 #define SWIM_REQ_FORMAT          0x08 // format media (destructive)
@@ -180,7 +180,8 @@ LOG_USE_SHARED(iop);
 #define SIM_BUFFER_ADDR  4 // long: host RAM target/source address
 #define SIM_BLOCK_NUMBER 8 // long: starting block number (512-byte blocks)
 #define SIM_BLOCK_COUNT  12 // long: number of blocks to transfer
-#define SIM_MFS_TAG_DATA 16 // 12 bytes: MFS tag bytes (read/write)
+#define SIM_MFS_TAG_DATA 16 // 12 bytes: the sector tag bytes (read/write)
+#define SWIM_TAG_BYTES   12 // the tag field beside each 512-byte block
 // Format-request layout (xmtReqFormat only), overlapping the same union:
 #define SIM_FMT_KIND       4 // word: BIT NUMBER of the format kind to use
 #define SIM_FMT_HDR_BYTE   6 // byte: sector-header format byte (0 = default)
@@ -662,7 +663,10 @@ static void swim_handle_set_hfs_tag(iop_t *iop) {
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
     uint32_t addr = swim_ram_read_be32(iop, pl + SIM_BUFFER_ADDR);
     swim_ram_write_be32(iop, SWIM_MODEL_HFS_TAG_ADDR, addr);
-    LOG_OBJ(iop->object, 2, "SWIM IOP: SetHFSTagAddr — host MFS-tag buffer at $%08x", addr);
+    // Only the HD-20's 8 extended tag bytes would come from here (the first
+    // 12 travel in each Read/Write message); the IIfx's IOP drives no HD-20,
+    // so the address is only kept.
+    LOG_OBJ(iop->object, 2, "SWIM IOP: SetHFSTagAddr — HD-20 extended tag bytes at $%08x", addr);
     swim_slot2_complete(iop, MAC_ERR_NO_ERR);
 }
 
@@ -898,6 +902,44 @@ static int16_t swim_write_blocks(iop_t *iop, int floppy_idx, uint32_t block_numb
     return MAC_ERR_NO_ERR;
 }
 
+// The message's 12 tag bytes (+$10) after a read or verify: the tags of the
+// last block transferred (IOP SWIM Driver ERS, Read and ReadVerify: "updated
+// to reflect the tags read from the last block transferred").  An image with
+// no tags leaves zeros, as a disk without a tag area reads.
+static void swim_tags_after_read(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count) {
+    uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
+    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
+    uint8_t tags[SWIM_TAG_BYTES];
+    memset(tags, 0, sizeof tags);
+    if (img && count)
+        disk_read_tag(img, (size_t)block_number + count - 1, tags, sizeof tags);
+    memcpy(&iop->ram[pl + SIM_MFS_TAG_DATA], tags, sizeof tags);
+}
+
+// The tags a Write lays down: the message's 12 bytes for the first block, and
+// for each block after it the same with the word at tag bytes 6-7 (the file
+// block number) one higher; the message is left holding the last block's
+// tags (ERS, Write: "using Tag Data for the first block written, and updating
+// it for each successive disk block").  An image with no tag area takes none.
+static void swim_tags_for_write(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count) {
+    uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
+    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
+    uint8_t tags[SWIM_TAG_BYTES];
+    memcpy(tags, &iop->ram[pl + SIM_MFS_TAG_DATA], sizeof tags);
+    uint16_t file_block = RD_BE16(&tags[6]);
+    for (uint32_t i = 0; i < count; i++) {
+        uint16_t fb = (uint16_t)(file_block + i); // mod 2^16
+        tags[6] = (uint8_t)(fb >> 8);
+        tags[7] = (uint8_t)fb;
+        if (img)
+            disk_write_tag(img, (size_t)block_number + i, tags, sizeof tags);
+    }
+    if (count)
+        memcpy(&iop->ram[pl + SIM_MFS_TAG_DATA], tags, sizeof tags);
+}
+
 static void swim_handle_read(iop_t *iop, bool verify_only) {
     int idx;
     uint8_t drvnum;
@@ -925,6 +967,8 @@ static void swim_handle_read(iop_t *iop, bool verify_only) {
     } else {
         rc = swim_read_blocks(iop, idx, blk, cnt, buf);
     }
+    if (rc == MAC_ERR_NO_ERR)
+        swim_tags_after_read(iop, idx, blk, cnt);
     LOG_OBJ(iop->object, 3, "SWIM IOP: %s drive=%d blk=%u cnt=%u buf=$%08x → %d", verify_only ? "ReadVerify" : "Read",
             drvnum, blk, cnt, buf, rc);
     swim_slot2_complete(iop, rc);
@@ -943,6 +987,8 @@ static void swim_handle_write(iop_t *iop) {
     uint32_t blk = swim_ram_read_be32(iop, pl + SIM_BLOCK_NUMBER);
     uint32_t cnt = swim_ram_read_be32(iop, pl + SIM_BLOCK_COUNT);
     int16_t rc = swim_write_blocks(iop, idx, blk, cnt, buf);
+    if (rc == MAC_ERR_NO_ERR)
+        swim_tags_for_write(iop, idx, blk, cnt);
     LOG_OBJ(iop->object, 3, "SWIM IOP: Write drive=%d blk=%u cnt=%u buf=$%08x → %d", drvnum, blk, cnt, buf, rc);
     swim_slot2_complete(iop, rc);
 }
