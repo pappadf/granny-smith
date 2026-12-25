@@ -338,12 +338,17 @@ describe('a PCI card that brings its own SCSI bus', () => {
 // E1-20: a drive menu offers only images of its bus's kind.
 describe('diskSuitsBus', () => {
   it('keeps ProFile images at the ProFile port and Mac disks off it', () => {
-    expect(mc.diskSuitsBus(['hd', 'profile'], 'profile')).toBe(true);
-    expect(mc.diskSuitsBus(['hd'], 'profile')).toBe(false);
-    expect(mc.diskSuitsBus(['hd', 'profile'], 'scsi')).toBe(false);
-    expect(mc.diskSuitsBus(['hd', 'cd'], 'scsi')).toBe(true);
-    expect(mc.diskSuitsBus(['hd'], 'ata')).toBe(true);
+    // The ProFile port's blanks are 'profile'; a SCSI or ATA bus's are 'hd'.
+    const proFile = ['profile', 'profile'];
+    const scsi = ['hd', 'hd'];
+    expect(mc.diskSuitsBus(['hd', 'profile'], proFile)).toBe(true);
+    expect(mc.diskSuitsBus(['hd'], proFile)).toBe(false);
+    expect(mc.diskSuitsBus(['hd', 'profile'], scsi)).toBe(false);
+    expect(mc.diskSuitsBus(['hd', 'cd'], scsi)).toBe(true);
+    expect(mc.diskSuitsBus(['hd'], ['hd'])).toBe(true);
+    // A bus that takes no blank disk (none listed) takes plain disks
+    expect(mc.diskSuitsBus(['hd'], [])).toBe(true);
     // Not identified yet: offered.
-    expect(mc.diskSuitsBus(undefined, 'profile')).toBe(true);
+    expect(mc.diskSuitsBus(undefined, proFile)).toBe(true);
   });
 });

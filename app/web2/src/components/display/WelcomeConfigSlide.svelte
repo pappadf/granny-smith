@@ -217,7 +217,12 @@
   // files.identify): no Mac SCSI disk at the ProFile port, no ProFile at a
   // SCSI ID (E1-20).
   function diskChoices(bus: StorageBus): string[] {
-    const suits = hdNames.filter((n) => mc.diskSuitsBus(hdFits[hdPaths[n]], bus.kind));
+    const suits = hdNames.filter((n) =>
+      mc.diskSuitsBus(
+        hdFits[hdPaths[n]],
+        bus.blank_disks.map((b) => b.kind),
+      ),
+    );
     const blanks = bus.blank_disks;
     const small = blanks.length > 0 && blanks.every((b) => b.kind !== 'hd');
     if (!small) return suits;
