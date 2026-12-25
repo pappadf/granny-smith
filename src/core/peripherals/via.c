@@ -178,6 +178,11 @@ struct via {
     // re-derived on every init.
     uint32_t ff_num, ff_den;
 
+    // Modes the model only stubs, each logged once (log_stub_mode): bit n
+    // for SR mode n, then CA2 output, CB2 output and T2 pulse counting.
+    // Host-side diagnostics, not checkpointed.
+    uint16_t stub_logged;
+
     // Object-tree binding — lifetime tied to via_init / via_delete.
     struct object *object;
     struct object *port_a_object;
@@ -222,6 +227,18 @@ static void publish(via_t *restrict via, int port) {
 // The external-clock shift-out line's level: ACR mode 7.
 static bool sr_ext_out_level(void *drv) {
     return ((((via_t *)drv)->acr >> 2) & 7) == 7;
+}
+
+// A mode the model does not implement (SR modes 1, 2, 4, 5, 6; CA2/CB2
+// output modes; T2 pulse counting): one line at level 2 the first time this
+// VIA selects it, so a guest that depends on one shows up in the log.
+enum { STUB_CA2_OUT = 8, STUB_CB2_OUT = 9, STUB_T2_PULSE = 10 };
+
+static void log_stub_mode(via_t *restrict via, int which, const char *what) {
+    if (via->stub_logged & (1u << which))
+        return;
+    via->stub_logged |= (uint16_t)(1u << which);
+    LOG_OBJ(via->object, 2, "%s is not modelled", what);
 }
 
 // The IRQ line's level: IFR bit 7.
@@ -427,6 +444,7 @@ static void set_t2c_high(via_t *restrict via, uint8_t value) {
     if ((via->acr & 0x20) == 0) { // one-shot interval timer
         arm_timer(via, TIMER_2, counter_value, via->ev_t2, false, ARM_LOAD);
     } else { // pulse counting timer
+        log_stub_mode(via, STUB_T2_PULSE, "T2 pulse counting");
         // Pulse counting is not modelled: hold the loaded count.  Drop any arm
         // left over from interval mode, or read_timer keeps decrementing from
         // that stale start point (and t2_callback would still fire).
@@ -584,8 +602,9 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
         // ProFile state byte) without advancing.
         if (!peek)
             via->ports[PORT_A].input = via->strobed.ops->read(via->strobed.peer, false, via->ports[PORT_A].input);
-        ret = (via->ports[PORT_A].output & via->ports[PORT_A].direction) |
-              (via->ports[PORT_A].input & ~via->ports[PORT_A].direction);
+        // Like register 1, minus the handshake: input latching (ACR bit 0)
+        // applies to both
+        ret = read_port(via, PORT_A, true);
         break;
     default:
         GS_ASSERT(0);
@@ -710,6 +729,13 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         bool pb7_mode_changed = ((via->acr ^ value) & 0x80) != 0;
 
         via->acr = value;
+        static const char *const sr_stub[8] = {[1] = "SR mode 1 (shift in under T2)",
+                                               [2] = "SR mode 2 (shift in under phi2)",
+                                               [4] = "SR mode 4 (shift out free-running at T2 rate)",
+                                               [5] = "SR mode 5 (shift out under T2)",
+                                               [6] = "SR mode 6 (shift out under phi2)"};
+        if (sr_stub[new_sr_mode])
+            log_stub_mode(via, new_sr_mode, sr_stub[new_sr_mode]);
         // ACR bit 7 hands PB7 between ORB bit 7 and Timer 1's output
         if (pb7_mode_changed)
             publish(via, PORT_B);
@@ -725,8 +751,11 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     }
 
     case PCR:
-
         via->pcr = value;
+        if ((value >> 1 & 7) >= 4)
+            log_stub_mode(via, STUB_CA2_OUT, "CA2 output mode");
+        if ((value >> 5 & 7) >= 4)
+            log_stub_mode(via, STUB_CB2_OUT, "CB2 output mode");
         break;
 
     case IFR:
