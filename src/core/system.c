@@ -56,7 +56,6 @@
 #include "event/event.h"
 #include "record/record.h"
 
-#include <assert.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdint.h>
@@ -1038,11 +1037,15 @@ static void machine_teardown_bracket(config_t *cfg) {
 // config_t, wire the machine descriptor, and build it (machine_build).
 config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const machine_resources_t *res,
                         checkpoint_t *checkpoint) {
-
-    assert(profile != NULL);
-    assert(profile->family != NULL);
-    assert(desc != NULL && res != NULL);
-    assert(res->rom.data != NULL && res->rom.size != 0); // a machine has its ROM
+    // Refused in every build (a plain assert is compiled out of the shipped
+    // one): a machine has a profile, a description and its ROM.
+    if (!profile || !profile->family || !res || !res->rom.data || !res->rom.size) {
+        LOG(0, "Error: system_create: no profile or no ROM to build from");
+        desc_free(desc);
+        return NULL;
+    }
+    if (!desc)
+        return NULL;
     // One machine at a time: the running one was destroyed first
     // (system_replace_begin), and this one is built as the running machine.
     GS_ASSERTF(global_emulator == NULL, "system_create: a machine is running");
@@ -1061,9 +1064,8 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     // is its description, on a restore as on a boot
     cfg->desc = desc;
     machine_build_params_t params = build_params(profile, desc, res, slots);
-    assert(params.ram_kb != 0);
-    if (!machine_desc_slots(desc, res, slots)) {
-        LOG(0, "Error: the description's slot table is malformed");
+    if (params.ram_kb == 0 || !machine_desc_slots(desc, res, slots)) {
+        LOG(0, "Error: the description's %s is malformed", params.ram_kb == 0 ? "RAM size" : "slot table");
         free(slots);
         desc_free(desc);
         free(cfg);
