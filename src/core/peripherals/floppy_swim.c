@@ -114,12 +114,16 @@ static int ism_mfm_spt(floppy_t *floppy, int drv) {
 // to it needs se30-mactest, se30-format-hd, se30-cdrom, iicx-mactest and
 // iici-aux3-8bpp -- the EXTENDED tier: none of them is a matrix row, which is
 // how the matrix once stayed green while this gate was wrong.
+//
+// GCR framing never matches: the ISM's GCR stream is not modelled, so a GCR
+// medium framed GCR has no fields under the head rather than MFM-shaped
+// sectors read from the MFM block formula.
 static bool ism_encoding_matches(floppy_t *floppy, int drv) {
     floppy_media_t m;
     if (!floppy_media_current(floppy, (unsigned)drv, &m))
         return false;
     bool gcr_framing = (floppy->ism_setup & ISM_SETUP_GCR) != 0;
-    return gcr_framing != m.mfm;
+    return !gcr_framing && m.mfm;
 }
 
 // Sink for floppy_mfm_emit_sector: fills the ISM's byte buffer and its
