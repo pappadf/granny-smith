@@ -413,6 +413,7 @@ typedef enum {
     XL_NOTFOUND, // no BAT match and no PTE
     XL_PROT, // key/PP violation
     XL_IOSEG, // T=1 segment, BUID != $07F
+    XL_NOEXEC, // 604/750 instruction fetch through a no-execute (SR[N]) segment
 } xl_result_t;
 
 // Attributes of a successful translation.
@@ -751,6 +752,10 @@ static xl_result_t xlate(ppc_t *p, uint32_t ea, bool user, bool store, bool ifet
             seg_trace(dbg, ea, sr, user, true);
         if (sr & 0x80000000u)
             return tseg_memory_forced(sr, ea, out) ? XL_OK : XL_IOSEG;
+        // SR[N] (bit 3): an instruction fetch from a no-execute segment
+        // takes the ISI (604UM §4.5.4).  The 601's segment format has no N.
+        if (ifetch && (sr & 0x10000000u))
+            return XL_NOEXEC;
         return htab_search(p, ea, sr, user, store, nosideffect, out, dbg);
     }
 
@@ -1229,10 +1234,11 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
         }
         xl_out_t out;
         xl_result_t res = xlate(p, pc, user, false, true, true, false, &out, NULL);
-        if (res == XL_IOSEG) {
+        if (res == XL_IOSEG || res == XL_NOEXEC) {
             // T=1 fetch: the 601 raises ISI with NO SRR1 status bits
             // (quirk, Table 6-3 footnote); the 604 sets the architected
-            // direct-store-fetch bit SRR1[3] (PEM Table 7-14).
+            // direct-store-fetch bit SRR1[3] (PEM Table 7-14), which is
+            // also its bit for a fetch from a no-execute segment.
             ppc_exception(p, PPC_VEC_ISI, ppc_is_604(p) ? 0x10000000u : 0, pc);
             return false;
         }

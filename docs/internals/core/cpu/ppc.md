@@ -225,6 +225,8 @@ high-bit quieting, VE/ZE suppression (frD and FPRF untouched, FR/FI
 cleared), FX only on 0→1 transitions, FEX/VX always derived and never
 writable, and the FEX & MSR[FE0|FE1] program exception delivered
 precisely (SRR0 = the causing instruction, SRR1[11]; the 601 ORs FE0/FE1).
+An `mtmsr` or `rfi` that turns FE0/FE1 on from 00 while FEX is already set
+takes the same exception with SRR0 at the next instruction (PEM Table 6-14).
 `fctiw[z]` stores the 601's `$FFF80000` high word and leaves FPRF
 untouched (architecturally undefined — deterministic choice).  Corner
 cases whose full RTL lived in the manual's absent Appendix F are marked

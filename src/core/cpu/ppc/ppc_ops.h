@@ -309,10 +309,12 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
 #define OP_B          OP(ppc_do_b(p, iw))
 #define OP_BCLR       OP(ppc_do_bclr(p, iw))
 #define OP_BCCTR      OP(ppc_do_bcctr(p, iw))
-// sc: SRR1[0-15] is loaded from bits 16-31 of the instruction (601UM Table
-// 5-22 — the POWER svc field, which §5.4.11's prose calls "undefined"; the
-// table is the specific rule and costs nothing to honour).
-#define OP_SC         OP(ppc_exception(p, PPC_VEC_SYSCALL, (iw & 0xFFFFu) << 16, p->pc))
+// sc: on the 601 SRR1[0-15] is loaded from bits 16-31 of the instruction
+// (601UM Table 5-22 — the POWER svc field, which §5.4.11's prose calls
+// "undefined"; the table is the specific rule and costs nothing to
+// honour).  The 604 and 750 clear those bits (PEM Table 6-19, adopted by
+// 604UM §4.5.10).
+#define OP_SC         OP(ppc_exception(p, PPC_VEC_SYSCALL, ppc_is_604(p) ? 0u : (iw & 0xFFFFu) << 16, p->pc))
 // sc in a POWER svc encoding: the 601 ignores bit 30 and, with LK set, also
 // loads LR with the address of the next instruction; the 604 rejects it.
 #define OP_SC_POWER                                                                                                    \
@@ -321,8 +323,9 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
 // are untouched — identical to the old whole-word form on the 601, whose
 // implemented bits all live in the low half.
 #define OP_RFI                                                                                                         \
-    OP(PRIV(); p->msr = ((p->msr & 0xFFFF0000u) | (p->srr1 & 0x0000FFFFu)) & ppc_msr_mask(p); ppc_update_active_maps(p); \
-       ppc_context_sync(p); p->pc = p->srr0 & ~3u; g_ppc_rfi_pc = p->pc)
+    OP(PRIV(); uint32_t old_msr_ = p->msr;                                                                             \
+       p->msr = ((p->msr & 0xFFFF0000u) | (p->srr1 & 0x0000FFFFu)) & ppc_msr_mask(p); ppc_update_active_maps(p);      \
+       ppc_context_sync(p); p->pc = p->srr0 & ~3u; g_ppc_rfi_pc = p->pc; ppc_fe_enable_check(p, old_msr_))
 // Context synchronize: no pipeline to flush, but it is the point at which
 // BAT writes become visible to instruction fetch (ppc_context_sync).
 #define OP_ISYNC      OP(ppc_context_sync(p))
@@ -435,7 +438,7 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
     OP(uint32_t n_ = PPC_SPR_NUMBER(iw); if (n_ == 8) p->lr = GPR(RT); else if (n_ == 9) p->ctr = GPR(RT);          \
        else ppc_mtspr(p, iw))
 #define OP_MFMSR      OP(PRIV(); GPR(RT) = p->msr)
-#define OP_MTMSR      OP(PRIV(); p->msr = GPR(RT) & ppc_msr_mask(p); ppc_update_active_maps(p); ppc_context_sync(p); ppc_check_power_mode(p))
+#define OP_MTMSR      OP(PRIV(); uint32_t old_msr_ = p->msr; p->msr = GPR(RT) & ppc_msr_mask(p); ppc_update_active_maps(p); ppc_context_sync(p); ppc_fe_enable_check(p, old_msr_); ppc_check_power_mode(p))
 #define OP_MFSR       OP(PRIV(); GPR(RT) = p->sr[(iw >> 16) & 0xFu])
 #define OP_MTSR       OP(PRIV(); ppc_set_sr(p, (iw >> 16) & 0xFu, GPR(RT)))
 #define OP_MFSRIN     OP(PRIV(); GPR(RT) = p->sr[GPR(RB) >> 28])

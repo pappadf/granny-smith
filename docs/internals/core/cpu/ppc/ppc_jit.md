@@ -449,8 +449,9 @@ supervisor SPRs (DSISR, DAR, SRR0/1, SPRG0-3, the `PPC_SPR_JIT` rows of
 and a plain field both ways: fields of `ppc_t` with no side effect; in a user-mode region they raise a program interrupt, so
 they stay in C there).  For a kernel that runs translated (Mac OS X):
 `mfmsr`; `mtmsr` when only bits nothing translated depends on change
-(EE, RI, FP, ME, FE0/FE1, PM) and no BAT write is pending -- any other
-change, or POW, leaves for C, and setting EE with an interrupt pending
+(EE, RI, FP, ME, PM) and no BAT write is pending -- any other
+change (FE0/FE1 included: enabling them with FPSCR[FEX] set raises a
+program exception), or POW, leaves for C, and setting EE with an interrupt pending
 leaves after it so the predecoded loop takes the interrupt (the first
 build tested that bit with a 0/1 flag, so the exit never fired and the
 interrupt came late: the Mac OS X checkpoint compare caught it, and
