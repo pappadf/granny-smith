@@ -123,6 +123,7 @@ const EVENT_DROPS: Record<string, string | null> = {
   'notify:floppy': 'machine',
   'notify:media': 'machine',
   'notify:checkpoint_saved': 'checkpoint',
+  'notify:checkpoint_auto': null,
   'state:mode_started': null,
   'state:mode_ended': null,
   'state:breakpoint_hit': null,

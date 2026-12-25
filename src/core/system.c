@@ -1772,7 +1772,11 @@ static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, co
     }
     double start_time = host_time_ms();
 
-    checkpoint_t *checkpoint = checkpoint_open_write(filename, kind);
+    // A large machine's quick save streams to its file: built in memory it
+    // needs a second RAM-sized allocation, which the wasm heap may not have
+    bool large = memory_ram_size(global_emulator->memory_map) > CHECKPOINT_LARGE_RAM_BYTES;
+    checkpoint_t *checkpoint = kind == CHECKPOINT_KIND_QUICK && large ? checkpoint_open_write_streamed(filename)
+                                                                      : checkpoint_open_write(filename, kind);
     if (!checkpoint) {
         LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to open checkpoint file for writing: %s", filename);
         return STATUS_E_IO;

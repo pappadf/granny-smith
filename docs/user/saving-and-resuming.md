@@ -7,9 +7,19 @@ automatically, and you can also save a machine to a file.
 ## 1. Automatic checkpoints
 
 While a machine runs, the emulator saves its complete state in the
-background about every 15 seconds, and again when you switch to another
-browser tab. The **CP** light in the status bar flashes each time; hover
-over it to see when the last one was taken.
+background about every 15 seconds of real time — however fast or slow the
+machine runs — and again when you switch to another browser tab. Nothing is
+saved while the machine is paused. The **CP** light in the status bar
+flashes each time; hover over it to see when the last one was taken.
+
+**Machines with more than 128 MB of memory** start with automatic
+checkpoints off: each one would copy and write all of the machine's memory
+every 15 seconds. A message says so when the machine starts, and the **CP**
+light's tooltip repeats it. Keep such a machine with **Create Checkpoint**
+(§4) or **Save State** (§5), which work for any memory size; a reload
+without one starts fresh. To turn automatic checkpoints on for it anyway,
+type `checkpoint.auto = true` in the Terminal (again after each start or
+Resume).
 
 If an automatic checkpoint cannot be saved (the browser's storage is full,
 or the machine's memory is too large to copy), a message says so once, and

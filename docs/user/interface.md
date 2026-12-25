@@ -71,7 +71,7 @@ it with `speed=` ([URL parameters](url-parameters.md) §4).
 | MIPS | How fast your computer emulates this machine: emulated instructions, in millions, per second while the processor is awake. Time the processor spends asleep waiting for an interrupt (an idle Mac OS X, a STOP) is not counted, as the original would sleep too. It is your computer's rate, not the machine's: in Real mode the processor is held to the original's speed, so this says how fast it *could* go. An idle machine reads low because its short wake-ups cost more per instruction than steady work; the figure to compare computers or CPU engines by is a busy machine's. |
 | Recording | While recording: a red dot, the time recorded (the Mac's own time: it stands still, marked **paused**, while the machine is paused), the file's size, and how many frames were dropped because your computer could not keep up, when any were. |
 | **HD**, **FD**, **CD** | Hard disk, floppy and CD-ROM activity lights; shown only for drives the machine has. |
-| **CP** | Flashes on each automatic checkpoint (every ~15 seconds); hover to see when the last one was taken. |
+| **CP** | Flashes on each automatic checkpoint (every ~15 seconds of real time; off for a machine with more than 128 MB of memory); hover to see when the last one was taken. |
 | **Caps Lock** (⇪) | The Mac's Caps Lock key. It follows your keyboard's Caps Lock; click it to latch Caps Lock on a keyboard without one. |
 | Printer | While printing, the job and page; afterwards a button that reopens the last printed document. |
 | Activity | Long operations (downloads, imports) with their progress, and a **×** to cancel when possible. |
