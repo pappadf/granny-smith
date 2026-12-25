@@ -40,8 +40,8 @@ struct mmu040_state;
 #define TT_ENABLE(tt)  (((tt) >> 15) & 1)
 #define TT_BASE(tt)    (((tt) >> 24) & 0xFF)
 #define TT_MASK(tt)    (((tt) >> 16) & 0xFF)
-#define TT_RW(tt)      (((tt) >> 13) & 1) // 0=match both, 1=match R/W field
-#define TT_RWM(tt)     (((tt) >> 12) & 1) // 0=match writes, 1=match reads
+#define TT_RW(tt)      (((tt) >> 9) & 1) // R/W: 0=writes transparent, 1=reads transparent
+#define TT_RWM(tt)     (((tt) >> 8) & 1) // RWM: 0=R/W field used, 1=R/W field ignored (both)
 #define TT_CI(tt)      (((tt) >> 10) & 1) // cache inhibit
 #define TT_FC_BASE(tt) (((tt) >> 4) & 7) // function code base
 #define TT_FC_MASK(tt) ((tt) & 7) // function code mask
@@ -60,7 +60,7 @@ struct mmu040_state;
 #define MMUSR_W       (1u << 11) // write-protected
 #define MMUSR_I       (1u << 10) // invalid descriptor
 #define MMUSR_T       (1u << 6) // transparent translation
-#define MMUSR_M       (1u << 4) // modified
+#define MMUSR_M       (1u << 9) // modified (the MC68851's PSR M position too)
 #define MMUSR_N_SHIFT 0 // number of levels traversed (bits 2:0)
 
 // Which paged MMU a mmu_state_t models (MC68030UM section 9; MC68851UM).

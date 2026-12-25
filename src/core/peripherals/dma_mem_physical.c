@@ -10,7 +10,10 @@
 
 #include "dma_mem.h"
 
+#include "memory.h"
 #include "mmu.h"
+
+#include <string.h>
 
 // === The host-physical port =================================================
 
@@ -33,7 +36,44 @@ static void phys_write(void *ctx, uint32_t phys, uint32_t value, unsigned width)
         memory_phys_write32(phys, value);
 }
 
+// Block moves resolve one host pointer per 4 KB page rather than one per
+// byte: a run inside a page is a memcpy.  What is not host memory reads as
+// zero (as memory_phys_read8 does); a write to it, or to ROM, is dropped.
+// Each written span is reported to the code-page tracker once.
+static void phys_read_block(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    while (len) {
+        uint32_t n = MEM_PAGE_SIZE - (phys & MEM_PAGE_MASK);
+        if (n > len)
+            n = len;
+        const uint8_t *host = memory_phys_host(phys, NULL);
+        if (host)
+            memcpy(buf, host, n);
+        else
+            memset(buf, 0, n);
+        phys += n, buf += n, len -= n;
+    }
+}
+
+static void phys_write_block(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    while (len) {
+        uint32_t n = MEM_PAGE_SIZE - (phys & MEM_PAGE_MASK);
+        if (n > len)
+            n = len;
+        bool writable;
+        uint8_t *host = memory_phys_host(phys, &writable);
+        if (host && writable) {
+            memory_host_written(host, n); // a bus master writing over cached code
+            memcpy(host, buf, n);
+        }
+        phys += n, buf += n, len -= n;
+    }
+}
+
 const dma_mem_port_t dma_mem_port_physical = {
     .read = phys_read,
     .write = phys_write,
+    .read_block = phys_read_block,
+    .write_block = phys_write_block,
 };

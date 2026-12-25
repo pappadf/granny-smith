@@ -624,13 +624,13 @@ TEST(test_transparent_translation) {
     //   bits 31:24 = logical address base (0x00)
     //   bits 23:16 = logical address mask (0x00 = exact match on upper byte)
     //   bit 15 = enable (1)
-    //   bit 13 = R/W (0=match both)
+    //   bit 9 = R/W, bit 8 = RWM (1 = R/W ignored: match both)
     //   bits 6:4 = FC base
     //   bits 2:0 = FC mask (7=match all)
     mmu->tt0 = (0x00u << 24) // base = 0x00
                | (0x00u << 16) // mask = 0x00 (exact match)
                | (1u << 15) // enable
-               | (0u << 13) // R/W = match both
+               | (1u << 8) // RWM = 1: both directions
                | (1u << 4) // FC base = 1
                | (7u << 0); // FC mask = 7 (match all FCs)
 
@@ -651,6 +651,44 @@ TEST(test_transparent_translation) {
     // PTEST should report transparent translation
     uint16_t mmusr = mmu_test_address(mmu, 0x00002000, false, true, NULL);
     ASSERT_TRUE((mmusr & MMUSR_T) != 0);
+
+    cleanup(mem, mmu);
+}
+
+// The TT register's R/W qualifier sits at bits 9 (R/W) and 8 (RWM) --
+// MC68030UM 9.7.3; bits 14-11 are reserved zero.  With RWM = 0 only the
+// direction R/W names is transparent (1 = reads, 0 = writes), and the fill a
+// match plants serves that direction only: the other goes to the tables.
+TEST(test_transparent_translation_rw_qualifier) {
+    memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem);
+    memory_populate_pages(mem, 0x40000000, 0x40080000);
+    mmu_state_t *mmu = test_pmmu(0x8000000, 0);
+    mmu->tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
+    mmu->enabled = true;
+    g_mmu = mmu;
+
+    // Reads only: RWM = 0, R/W = 1
+    mmu->tt0 = (1u << 15) | (1u << 9) | 0x7;
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, false, true));
+    ASSERT_TRUE(!mmu_check_tt(mmu, 0x00001000, true, true));
+    // Writes only: RWM = 0, R/W = 0
+    mmu->tt0 = (1u << 15) | 0x7;
+    ASSERT_TRUE(!mmu_check_tt(mmu, 0x00001000, false, true));
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, true, true));
+    // Both: RWM = 1, whatever R/W says
+    mmu->tt0 = (1u << 15) | (1u << 8) | 0x7;
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, false, true) && mmu_check_tt(mmu, 0x00001000, true, true));
+    // Bits 13/12 are reserved: they qualify nothing
+    mmu->tt0 = (1u << 15) | (1u << 13) | (1u << 12) | (1u << 8) | 0x7;
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, false, true) && mmu_check_tt(mmu, 0x00001000, true, true));
+
+    // A read-only window fills the read array only
+    mmu->tt0 = (1u << 15) | (1u << 9) | 0x7;
+    mmu_invalidate_tlb(mmu);
+    ASSERT_TRUE(mmu_handle_fault(mmu, 0x00001000, false, true));
+    ASSERT_TRUE(g_supervisor_read[1] != 0);
+    ASSERT_TRUE(g_supervisor_write[1] == 0);
 
     cleanup(mem, mmu);
 }
@@ -877,7 +915,7 @@ TEST(test_debug_walk_trace) {
     ASSERT_TRUE(x.valid && strcmp(x.access, "rw") == 0);
 
     // A TT match bypasses the tables and says which register matched.
-    mmu->tt0 = (0x00u << 24) | (0x00u << 16) | (1u << 15) | 0x7; // $00xxxxxx, any FC
+    mmu->tt0 = (0x00u << 24) | (0x00u << 16) | (1u << 15) | (1u << 8) | 0x7; // $00xxxxxx, both directions, any FC
     t.n_steps = 0;
     mmu_debug_translate(mmu, 0x00002010, true, false, &x, &t);
     ASSERT_TRUE(x.valid && strcmp(x.via, "tt") == 0);
@@ -1134,6 +1172,7 @@ int main(void) {
     RUN(test_physical_read_bounds);
     RUN(test_translate_with_crp_leaves_crp_untouched);
     RUN(test_write_physical_is_all_or_nothing);
+    RUN(test_transparent_translation_rw_qualifier);
     RUN(test_68851_psr_layout);
     RUN(test_68851_conditions_frames_and_model);
     printf("[PASS] All MMU tests passed\n");

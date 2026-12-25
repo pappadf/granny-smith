@@ -1924,8 +1924,12 @@ int system_checkpoint_load(const char *filename) {
     // probe and the open) leaves no machine.
     system_replace_begin();
     media_restore_ejected(desc, checkpoint);
-    config_t *new_config = checkpoint_has_error(checkpoint) ? NULL : system_create(profile, desc, &res, checkpoint);
-    if (checkpoint_has_error(checkpoint) && !new_config)
+    // Ownership of desc is decided before the call: system_create frees it
+    // on every failure exit, so it is freed here only when the build never
+    // ran.
+    bool pre_error = checkpoint_has_error(checkpoint);
+    config_t *new_config = pre_error ? NULL : system_create(profile, desc, &res, checkpoint);
+    if (pre_error)
         desc_free(desc);
     free((void *)res.rom.data); // copied into the ROM region
     machine_resources_free_cards(&res); // the cards copied theirs

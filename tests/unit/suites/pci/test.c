@@ -188,9 +188,12 @@ void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
     g_slow_last_addr = addr;
     g_slow_last_value = value;
 }
-void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) {
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(addr + i, bytes[i]);
+// The code-page tracker: a bus-master write into RAM must report to it.
+static uint32_t g_host_written_bytes;
+static const uint8_t *g_host_written_at;
+void memory_host_written(const uint8_t *host, uint32_t len) {
+    g_host_written_bytes += len;
+    g_host_written_at = host;
 }
 
 // The machine's slots are exercised by the integration suites, not here.
@@ -1157,9 +1160,13 @@ TEST(test_bus_master_dma) {
     ASSERT_EQ_INT((int)pci_dma_read(&g_dev, 0x123u, buf, 5), 5);
     ASSERT_TRUE(buf[0] == 0x23u && buf[4] == 0x27u);
     const uint8_t pattern[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    g_host_written_bytes = 0;
     ASSERT_EQ_INT((int)pci_dma_write(&g_dev, 0x200u, pattern, 4), 4);
     ASSERT_TRUE(g_dma_ram[0x200] == 0xDEu && g_dma_ram[0x203] == 0xEFu);
     ASSERT_EQ_INT(g_slow_reads + g_slow_writes, 0);
+    // ... and reports to the code-page tracker (a bus master over cached code).
+    ASSERT_EQ_INT((int)g_host_written_bytes, 4);
+    ASSERT_TRUE(g_host_written_at == g_dma_ram + 0x200);
 
     // Outside RAM (a device, unmapped space): the slow path, byte by byte.
     ASSERT_EQ_INT((int)pci_dma_read(&g_dev, 0xF3000010u, buf, 4), 4);

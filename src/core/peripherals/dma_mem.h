@@ -24,10 +24,11 @@
 //
 // Note what `dma_mem_port_physical` resolves: host memory (RAM/VRAM/ROM)
 // only.  memory_phys_read* returns 0 for device space rather than
-// dispatching, which is why tnt.c's DBDMA port is a DIFFERENT
-// implementation -- RAM by memcpy, everything else through
-// memory_read_uint8_slow, i.e. the whole bus.  The two are not
-// interchangeable and this file does not pretend they are.
+// dispatching, which is why the DBDMA engines and the PCI bus master use a
+// DIFFERENT mover -- `dma_mem_bus_read_block`/`_write_block` below: RAM by
+// memcpy, everything else through memory_read_uint8_slow, i.e. the whole
+// bus.  The two are not interchangeable and this file does not pretend
+// they are.
 
 #ifndef GS_DMA_MEM_H
 #define GS_DMA_MEM_H
@@ -62,6 +63,19 @@ void dma_mem_write_block(const dma_mem_port_t *p, uint32_t phys, const uint8_t *
 
 // True if the port can move anything at all.
 bool dma_mem_port_bound(const dma_mem_port_t *p);
+
+// === The whole-bus block pair ================================================
+//
+// RAM by memcpy, everything else a byte at a time through the bus's slow
+// path; with `lanes_reversed` (a PCI bridge in little-endian mode) bus byte
+// n is host byte n^7.  The write reports to the code-page tracker
+// (memory_host_written), so a bus master writing over cached code
+// invalidates it.  The CPU MMU is not in the path: `phys` is a bus address.
+// Grand Central's and Heathrow's DBDMA, the 53C8xx SCRIPTS engine and
+// pci_dma_read/_write all move through these two (dma_mem_bus.c).
+struct memory;
+void dma_mem_bus_read_block(struct memory *map, bool lanes_reversed, uint32_t phys, uint8_t *buf, uint32_t len);
+void dma_mem_bus_write_block(struct memory *map, bool lanes_reversed, uint32_t phys, const uint8_t *buf, uint32_t len);
 
 // The host-physical port: straight through the MMU's physical accessors,
 // which is what q700.c, q900.c and av.c each wrote out by hand.  Host memory
