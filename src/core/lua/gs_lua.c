@@ -1651,46 +1651,19 @@ int gs_lua_run_file(const char *path) {
     return r;
 }
 
-int gs_lua_run_source(const char *src, bool interactive) {
+int gs_lua_run_source(const char *src) {
     lua_State *L = state();
     if (!L)
         return -1;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
-    int status = LUA_ERRSYNTAX;
-    if (interactive) {
-        // An expression first, so its results print.
-        size_t n = strlen(src);
-        char *ret = (char *)malloc(n + 8);
-        if (ret) {
-            memcpy(ret, "return ", 7);
-            memcpy(ret + 7, src, n + 1);
-            status = luaL_loadbufferx(L, ret, n + 7, "=stdin", "t");
-            free(ret);
-            if (status != LUA_OK)
-                lua_pop(L, 1);
-        }
-    }
-    if (status != LUA_OK && luaL_loadbufferx(L, src, strlen(src), "=stdin", "t") != LUA_OK) {
+    if (luaL_loadbufferx(L, src, strlen(src), "=stdin", "t") != LUA_OK) {
         report_error(L);
         lua_settop(L, base);
         return -1;
     }
     int rc = lua_pcall(L, 0, LUA_MULTRET, base + 1);
     int r = finish_call(L, rc);
-    if (r == 0 && interactive) {
-        int nres = lua_gettop(L) - base - 1;
-        for (int i = 0; i < nres; i++) {
-            size_t len;
-            const char *s = luaL_tolstring(L, base + 2 + i, &len);
-            if (i > 0)
-                out_putc('\t');
-            out_write(s, len);
-            lua_pop(L, 1);
-        }
-        if (nres > 0)
-            out_putc('\n');
-    }
     lua_settop(L, base);
     return r;
 }
@@ -1929,20 +1902,29 @@ bool gs_lua_needs_continuation(const char *text) {
     return lib_bool("needs_continuation", text ? text : "");
 }
 
-int gs_lua_run_line(const char *text) {
+// Call gs.<fn>(text) on the calling stack; finish_call's result
+static int call_lib_line(const char *fn, const char *text) {
     lua_State *L = state();
     if (!L)
         return -1;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     lua_getglobal(L, "gs");
-    lua_getfield(L, -1, "shell_line");
+    lua_getfield(L, -1, fn);
     lua_remove(L, -2);
     lua_pushstring(L, text ? text : "");
     int rc = lua_pcall(L, 1, 0, base + 1);
     int r = finish_call(L, rc);
     lua_settop(L, base);
-    return r < 0 ? -1 : 0;
+    return r;
+}
+
+int gs_lua_run_line(const char *text) {
+    return call_lib_line("shell_line", text) < 0 ? -1 : 0;
+}
+
+int gs_lua_run_lua(const char *text) {
+    return call_lib_line("shell_lua", text);
 }
 
 value_t gs_lua_vars(void) {

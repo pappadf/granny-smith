@@ -830,6 +830,15 @@ function gs.shell_line(text)
   return run_lua(line)
 end
 
+-- gs.shell_lua(text): run text as the terminal runs a line it classifies as
+-- Lua -- an expression's results print as the terminal prints them -- for
+-- shell.lua, which skips the classification.
+function gs.shell_lua(text)
+  local line = trim(text)
+  if line == "" then return end
+  return run_lua(line)
+end
+
 -- gs.needs_continuation(text): true while `text` is an incomplete Lua chunk
 -- (its error is at the end of the input); a command line is always whole.
 function gs.needs_continuation(text)

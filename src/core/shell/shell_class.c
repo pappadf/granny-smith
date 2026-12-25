@@ -206,18 +206,19 @@ static DEF_METHOD(shell_method_script_run) {
 static DEF_METHOD(shell_method_eval) {
     if (argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.eval: expected (text)");
-    if (gs_lua_run_source(argv[0].s, false) < 0)
+    if (gs_lua_run_source(argv[0].s) < 0)
         return val_err("shell.eval: script failed");
     return val_none();
 }
 
-// `shell.lua(text)` — run Lua source on the script state (gs_lua.h) with
-// the REPL's printing: an expression's results are printed.  VK_NONE on
-// success, VK_ERROR when the chunk failed (the failure has been reported).
+// `shell.lua(text)` — run Lua source exactly as the terminal runs a line it
+// classifies as Lua (gs.shell_lua): an expression's results print as the
+// terminal prints them.  VK_NONE on success, VK_ERROR when the chunk failed
+// (the failure has been reported).
 static DEF_METHOD(shell_method_lua) {
     if (argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.lua: expected (text)");
-    if (gs_lua_run_source(argv[0].s, true) < 0)
+    if (gs_lua_run_lua(argv[0].s) < 0)
         return val_err("shell.lua: chunk failed");
     return val_none();
 }

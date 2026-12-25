@@ -167,7 +167,7 @@ static void install_probe(void) {
 // Run a chunk; 0 ended, 1 quit, -1 failed.
 static int run(const char *src) {
     install_probe();
-    return gs_lua_run_source(src, false);
+    return gs_lua_run_source(src);
 }
 
 // --- Tests -------------------------------------------------------------------------
@@ -251,9 +251,9 @@ TEST(test_quit_and_interactive) {
     // A quit passes through gs.try.
     ASSERT_EQ_INT(1, run("gs.try(function() quit() end, 0)"));
     install_probe();
-    ASSERT_EQ_INT(0, gs_lua_run_source("1 + 1", true));
-    ASSERT_EQ_INT(0, gs_lua_run_source("local x = 2", true));
-    ASSERT_EQ_INT(-1, gs_lua_run_source("this is not lua", true));
+    ASSERT_EQ_INT(0, gs_lua_run_lua("1 + 1"));
+    ASSERT_EQ_INT(0, gs_lua_run_lua("local x = 2"));
+    ASSERT_EQ_INT(-1, gs_lua_run_lua("this is not lua"));
 }
 
 // A table that contains itself is refused, not recursed into until the C

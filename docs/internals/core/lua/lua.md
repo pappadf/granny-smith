@@ -37,7 +37,10 @@ stdin statement, the headless `script=` file (posted as
 `gs.shell_line(text)` (see "Jobs").  `shell.run(line)`, `shell.eval(text)`,
 `shell.lua(text)` and `shell.script_run(path)` run on the calling stack
 instead, without suspending; the debugger runs conditions and templates
-the same way.
+the same way.  `shell.lua(text)` is the terminal's Lua path without the
+classification (`gs.shell_lua`): an expression's results print exactly as
+they do at the terminal, and `$name` aliases read.  `shell.eval(text)`
+runs a chunk and prints nothing.
 
 ## The tree from Lua
 
