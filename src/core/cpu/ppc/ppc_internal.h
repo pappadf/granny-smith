@@ -444,8 +444,9 @@ void ppc_mmu_caches_unknown(void); // the memory map was selected: the fill trac
 void ppc_set_sr(ppc_t *p, uint32_t n, uint32_t v);
 
 // Publish pending BAT writes to the fetch side.  Called from every
-// context-synchronizing event (isync, rfi, mtmsr, exception entry, reset,
-// checkpoint restore) — see the ibatu_cs comment in ppc_t.
+// context-synchronizing event (isync, rfi, mtmsr, exception entry, reset)
+// — see the ibatu_cs comment in ppc_t.  A checkpoint restore keeps the
+// saved fetch-side view instead (ppc_load).
 void ppc_context_sync(ppc_t *p);
 
 // Side-effect-free translation for the debug surfaces (no R/C update, no

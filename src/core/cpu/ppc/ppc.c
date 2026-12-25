@@ -101,7 +101,7 @@ void ppc_exception(ppc_t *p, uint32_t vector, uint32_t srr1_hi, uint32_t resume_
     ppc_update_active_maps(p);
     p->pc = ((p->msr & PPC_MSR_EP) ? 0xFFF00000u : 0u) + vector;
     // Record in the shared exception trace ring (as a PPC entry)
-    exc_trace_record_ppc(vector, resume_pc, p->srr0, p->dar, p->msr);
+    exc_trace_record_ppc(vector, resume_pc, p->dar, p->msr);
 }
 
 // Take a pending external/decrementer interrupt when MSR[EE] allows.
@@ -323,15 +323,13 @@ static void ppc_write_tbu(ppc_t *p, uint32_t v) {
 
 // === SPR file (mfspr/mtspr Tables 10-4/10-5) ================================
 
-// Common privilege gate: a supervisor-level SPR touched from user mode takes
-// the privileged-instruction program exception.
-static bool spr_priv_fault(ppc_t *p, uint32_t iw) {
-    if (p->msr & PPC_MSR_PR) {
-        ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_PRIV, p->instruction_pc);
-        return true;
-    }
-    (void)iw;
-    return false;
+// The BAT register a BAT SPR number names (U/L interleaved): 528-535 are
+// the 601's unified BATs / the 604's IBATs, 536-543 the 604's DBATs.
+static uint32_t *ppc_bat_slot(ppc_t *p, uint32_t n) {
+    uint32_t pair = ((n - 528) >> 1) & 3u;
+    if (n >= 536)
+        return (n & 1) ? &p->dbatl[pair] : &p->dbatu[pair];
+    return (n & 1) ? &p->batl[pair] : &p->batu[pair];
 }
 
 // Whether the active model has an SPR of the table's `models` (ppc_spr.h);
@@ -434,7 +432,7 @@ bool ppc_mfspr(ppc_t *p, uint32_t iw) {
     case n_:                                                                                                           \
         if (!ppc_spr_on(p, models_))                                                                                   \
             goto undefined;                                                                                            \
-        if (((flags_) & PPC_SPR_PRIV) && spr_priv_fault(p, iw))                                                        \
+        if (((flags_) & PPC_SPR_PRIV) && ppc_priv_check(p))                                                            \
             return false;                                                                                              \
         v = p->field_;                                                                                                 \
         break;
@@ -463,7 +461,7 @@ bool ppc_mfspr(ppc_t *p, uint32_t iw) {
         v = ppc_dec_now(p);
         break;
     case 22:
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         v = ppc_dec_now(p);
         break;
@@ -485,13 +483,7 @@ bool ppc_mfspr(ppc_t *p, uint32_t iw) {
     case 532:
     case 533:
     case 534:
-    case 535: { // 601 unified BATs / 604 IBATs — same storage
-        if (spr_priv_fault(p, iw))
-            return false;
-        uint32_t pair = (n - 528) >> 1;
-        v = (n & 1) ? p->batl[pair] : p->batu[pair];
-        break;
-    }
+    case 535: // 601 unified BATs / 604 IBATs — same storage
     case 536:
     case 537:
     case 538:
@@ -499,15 +491,13 @@ bool ppc_mfspr(ppc_t *p, uint32_t iw) {
     case 540:
     case 541:
     case 542:
-    case 543: { // DBATs: 604 only (PEM Table 2-8)
-        if (!ppc_is_604(p))
+    case 543: // DBATs: 604 only (PEM Table 2-8)
+        if (n >= 536 && !ppc_is_604(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
-        uint32_t pair = (n - 536) >> 1;
-        v = (n & 1) ? p->dbatl[pair] : p->dbatu[pair];
+        v = *ppc_bat_slot(p, n);
         break;
-    }
     case 952: // MMCR0 — 604: read-zero stubs; 750: store-and-readback
     case 953: // PMC1     (the $00F00 interrupt never fires)
     case 954: // PMC2
@@ -515,7 +505,7 @@ bool ppc_mfspr(ppc_t *p, uint32_t iw) {
     case 959: // SDA (604 only)
         if (!ppc_is_604(p) || (n == 959 && ppc_is_750(p)))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         if (ppc_is_750(p))
             v = (n == 952) ? p->mmcr[0] : (n == 955) ? p->sia : p->pmc[n - 953];
@@ -525,7 +515,7 @@ bool ppc_mfspr(ppc_t *p, uint32_t iw) {
     case 1017: // L2CR (750)
         if (!ppc_is_750(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         v = ppc_l2cr_read(p);
         break;
@@ -534,7 +524,7 @@ bool ppc_mfspr(ppc_t *p, uint32_t iw) {
     case 1022:
         if (!ppc_is_750(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         v = ppc_thrm_read(p, (int)(n - 1020));
         break;
@@ -571,7 +561,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case n_:                                                                                                           \
         if (!ppc_spr_on(p, models_))                                                                                   \
             goto undefined;                                                                                            \
-        if (((flags_) & PPC_SPR_PRIV) && spr_priv_fault(p, iw))                                                        \
+        if (((flags_) & PPC_SPR_PRIV) && ppc_priv_check(p))                                                            \
             return false;                                                                                              \
         p->field_ = v;                                                                                                 \
         break;
@@ -593,24 +583,24 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 20: // RTC writes use SPR 20/21 (supervisor); reads use 4/5; 601-only
         if (ppc_is_604(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         ppc_write_rtcu(p, v);
         break;
     case 21:
         if (ppc_is_604(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         ppc_write_rtcl(p, v);
         break;
     case 22:
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         ppc_write_dec(p, v);
         break;
     case 25:
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         if (p->sdr1 != v) {
             p->sdr1 = v;
@@ -620,14 +610,14 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 284: // TBL write (604; reads go through mftb — PEM §2.3.1)
         if (!ppc_is_604(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         ppc_write_tbl(p, v);
         break;
     case 285: // TBU write (604)
         if (!ppc_is_604(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         ppc_write_tbu(p, v);
         break;
@@ -638,19 +628,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 532:
     case 533:
     case 534:
-    case 535: { // 601 unified BATs / 604 IBATs — same storage
-        if (spr_priv_fault(p, iw))
-            return false;
-        uint32_t pair = (n - 528) >> 1;
-        uint32_t *slot = (n & 1) ? &p->batl[pair] : &p->batu[pair];
-        if (*slot != v) {
-            *slot = v;
-            // Change-triggered only: the nanokernel rewrites identical
-            // BAT values on every 601 space reload (SetSpace).
-            ppc_mmu_invalidate_all(p);
-        }
-        break;
-    }
+    case 535: // 601 unified BATs / 604 IBATs — same storage
     case 536:
     case 537:
     case 538:
@@ -659,14 +637,15 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 541:
     case 542:
     case 543: { // DBATs: 604 only
-        if (!ppc_is_604(p))
+        if (n >= 536 && !ppc_is_604(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
-        uint32_t pair = (n - 536) >> 1;
-        uint32_t *slot = (n & 1) ? &p->dbatl[pair] : &p->dbatu[pair];
+        uint32_t *slot = ppc_bat_slot(p, n);
         if (*slot != v) {
             *slot = v;
+            // Change-triggered only: the nanokernel rewrites identical
+            // BAT values on every 601 space reload (SetSpace).
             ppc_mmu_invalidate_all(p);
         }
         break;
@@ -678,7 +657,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 959: // SDA (604 only)
         if (!ppc_is_604(p) || (n == 959 && ppc_is_750(p)))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         if (ppc_is_750(p)) {
             if (n == 952)
@@ -690,7 +669,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
         }
         break;
     case 1008:
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         // 750: ICFI/DCFI (bits 20/21) flash-invalidate and self-clear
         // (750UM Table 2-4) — they never read back set.
@@ -699,7 +678,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 1009: // HID1: 601 store-and-readback; 750 read-only ("executes as a no-op", 750UM §2.3.2.4.3)
         if (ppc_is_604(p) && !ppc_is_750(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         if (!ppc_is_750(p))
             p->hid1 = v;
@@ -707,7 +686,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 1017: // L2CR (750)
         if (!ppc_is_750(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         ppc_l2cr_write(p, v);
         break;
@@ -716,7 +695,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
     case 1022:
         if (!ppc_is_750(p))
             goto undefined;
-        if (spr_priv_fault(p, iw))
+        if (ppc_priv_check(p))
             return false;
         p->thrm[n - 1020] = v & 0x3FFFFFFFu;
         break;
@@ -960,9 +939,11 @@ void ppc_load(ppc_t *p, checkpoint_t *checkpoint) {
     // The MMU caches are derived state and refill lazily; the T-bit
     // mask is derived from the restored SRs.
     ppc_recompute_sr_t_mask(p);
-    ppc_mmu_invalidate_all(p);
+    ppc_mmu_invalidate_all(p); // also drops the fetch window and fetch TLB
     ppc_update_active_maps(p);
-    ppc_context_sync(p); // restoring a checkpoint is context-synchronizing
+    // No context synchronization: the restored ibatu_cs/ibatl_cs are the
+    // fetch side's view at the save, and a save taken between a BAT write
+    // and its isync must resume on that view, as the uninterrupted run does.
 }
 
 void ppc_delete(ppc_t *p) {

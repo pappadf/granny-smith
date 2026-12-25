@@ -68,10 +68,9 @@ void debug_irq_level_ppc(struct object *cpu, uint32_t level) {
 }
 
 // PPC flavour of the exception trace ring stub (ppc.c's exception entry).
-void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr) {
+void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t dar, uint32_t msr) {
     (void)vector;
     (void)resume_pc;
-    (void)srr0;
     (void)dar;
     (void)msr;
 }
