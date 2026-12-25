@@ -62,6 +62,8 @@ static const tnt_board_desc_t ans700_board = {
 const hw_profile_t machine_ans700 = {
     .name = "Apple Network Server 700",
     .id = "ans700",
+    .menu_family = "Servers",
+    .menu_order = 4,
     .freq = 150000000, // 150 MHz 604 processor card
     ANS_PROFILE_COMMON,
     .storage = ans700_storage,

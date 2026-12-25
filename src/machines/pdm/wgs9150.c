@@ -59,6 +59,8 @@ static const pdm_board_desc_t wgs9150_120_board = {
 const hw_profile_t machine_wgs9150 = {
     .name = "Workgroup Server 9150/80",
     .id = "wgs9150",
+    .menu_family = "Servers",
+    .menu_order = 1,
     WGS9150_PROFILE_COMMON, // the ROM: $9C7C98F7
     .freq = 80000000, // 80 MHz
     .board = &wgs9150_80_board,
@@ -67,6 +69,8 @@ const hw_profile_t machine_wgs9150 = {
 const hw_profile_t machine_wgs9150_120 = {
     .name = "Workgroup Server 9150/120",
     .id = "wgs9150_120",
+    .menu_family = "Servers",
+    .menu_order = 2,
     WGS9150_PROFILE_COMMON, // the ROM: $9B037F6F
     .freq = 120000000, // 120 MHz
     .board = &wgs9150_120_board,

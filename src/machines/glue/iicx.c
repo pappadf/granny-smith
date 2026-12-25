@@ -189,6 +189,8 @@ const uint32_t iicx_iix_ram_options_kb[] = {1024, 2048, 4096, 5120, 8192, 16384,
 const hw_profile_t machine_iicx = {
     .name = "Macintosh IIcx",
     .id = "iicx",
+    .menu_family = "Macintosh II",
+    .menu_order = 5,
 
     .cpu_model = 68030,
     .freq = 15667200,

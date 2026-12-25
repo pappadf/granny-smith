@@ -105,6 +105,8 @@ static const mcu_board_t q700_board = {
 const hw_profile_t machine_q700 = {
     .name = "Macintosh Quadra 700",
     .id = "q700",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 1,
 
     .cpu_model = 68040,
     .freq = 25000000, // 25 MHz

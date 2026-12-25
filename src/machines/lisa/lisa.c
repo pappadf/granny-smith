@@ -1801,6 +1801,8 @@ static const builtin_video_desc_t lisa_builtin_video = {
 const hw_profile_t machine_lisa = {
     .name = "Lisa 2",
     .id = "lisa",
+    .menu_family = "Lisa",
+    .menu_order = 1,
 
     // 68000 at 5.09375 MHz (20.375 MHz crystal / 4).
     .cpu_model = 68000,
@@ -1832,6 +1834,8 @@ const hw_profile_t machine_lisa = {
 const hw_profile_t machine_macxl = {
     .name = "Macintosh XL",
     .id = "macxl",
+    .menu_family = "Lisa",
+    .menu_order = 2,
 
     .cpu_model = 68000,
     .freq = 5093750,

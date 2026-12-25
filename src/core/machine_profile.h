@@ -299,6 +299,11 @@ typedef struct hw_profile {
     // Identity
     const char *name; // Human-readable, e.g. "Macintosh Plus"
     const char *id; // Short token, e.g. "plus"
+    // The New Machine Model menu's group for this model (catalog.families):
+    // one of machine.c's family labels, e.g. "Compact Macs"; and its place
+    // in that group, oldest first.
+    const char *menu_family;
+    int menu_order;
 
     // Processor
     int cpu_model; // 68000, 68020, 68030, 68040, or a PowerPC id below

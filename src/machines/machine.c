@@ -122,40 +122,22 @@ static const hw_profile_t *const builtin_machines[] = {
 // clang-format on
 static const size_t builtin_machine_count = sizeof(builtin_machines) / sizeof(builtin_machines[0]);
 
-// The families a model menu groups the models by, each list in order of
-// introduction (catalog.families; the New Machine dialog's Model menu).  A
-// registered model missing here is listed under "Other" -- the
-// catalog-families integration row fails on that, so a new machine is filed.
-typedef struct {
-    const char *label; // the group's heading
-    const char *const *models; // model ids, oldest first, NULL-terminated
-} model_family_t;
-
-static const char *const fam_compact[] = {"mac128k",   "mac512k",      "plus",           "mac512ke",
-                                          "se",        "se30",         "sefdhd",         "classic",
-                                          "classicii", "colorclassic", "colorclassicii", NULL};
-static const char *const fam_macii[] = {"macii", "macii_pmmu", "iix",  "maciifdhd", "iicx",
-                                        "iici",  "iifx",       "iisi", NULL};
-static const char *const fam_lc[] = {"lc", "lcii", "lciii", "lc520", "lciiip", "lc475", "lc550", "lc575", NULL};
-static const char *const fam_quadra[] = {"q700",   "q900",   "q950", "c610", "c650", "q800",
-                                         "q840av", "q660av", "q605", "q610", "q650", NULL};
-static const char *const fam_pm_nubus[] = {"pm6100", "pm7100", "pm8100", NULL};
-static const char *const fam_pm_pci[] = {"pm9500", "pm7500", "pm8500", "pm7200", "pm7600",
-                                         "pm8600", "pm9600", "pm7300", NULL};
-static const char *const fam_g3[] = {"pmg3dt", "pmg3mt", NULL};
-static const char *const fam_servers[] = {"wgs9150", "wgs9150_120", "ans500", "ans700", NULL};
-static const char *const fam_lisa[] = {"lisa", "macxl", NULL};
-
-static const model_family_t model_families[] = {
-    {"Compact Macs",            fam_compact },
-    {"Macintosh II",            fam_macii   },
-    {"Macintosh LC",            fam_lc      },
-    {"Quadra and Centris",      fam_quadra  },
-    {"Power Macintosh (NuBus)", fam_pm_nubus},
-    {"Power Macintosh (PCI)",   fam_pm_pci  },
-    {"Power Macintosh G3",      fam_g3      },
-    {"Servers",                 fam_servers },
-    {"Lisa",                    fam_lisa    },
+// The families the Model menu groups the models by, in menu order
+// (catalog.families; the New Machine dialog's Model menu).  Each model's own
+// profile says which one it is in and where (hw_profile_t.menu_family,
+// menu_order): no model is named here.  A registered model whose family is
+// not one of these is listed under "Other" -- the catalog-families
+// integration row fails on that, so a new machine is filed.
+static const char *const family_labels[] = {
+    "Compact Macs",
+    "Macintosh II",
+    "Macintosh LC",
+    "Quadra and Centris",
+    "Power Macintosh (NuBus)",
+    "Power Macintosh (PCI)",
+    "Power Macintosh G3",
+    "Servers",
+    "Lisa",
 };
 
 // Convert a floppy_kind_t to its wire string ("400k" / "800k" / "hd").
@@ -324,12 +306,13 @@ static DEF_GETTER(attr_catalog_models) {
     return val_list(items, n);
 }
 
-// Whether `id` is listed in one of model_families.
-static bool model_in_families(const char *id) {
-    for (size_t f = 0; f < sizeof(model_families) / sizeof(model_families[0]); f++)
-        for (const char *const *m = model_families[f].models; *m; m++)
-            if (strcmp(*m, id) == 0)
-                return true;
+// Whether profile `p` is filed under one of family_labels.
+static bool model_in_families(const hw_profile_t *p) {
+    if (!p->menu_family)
+        return false;
+    for (size_t f = 0; f < sizeof(family_labels) / sizeof(family_labels[0]); f++)
+        if (strcmp(family_labels[f], p->menu_family) == 0)
+            return true;
     return false;
 }
 
@@ -342,48 +325,50 @@ static value_t family_value(const char *label, value_t *models, size_t n) {
 }
 
 // `catalog.families` -- every registered model once, grouped by family in
-// menu order, each family oldest first: [{label, models}].  Models no
-// family lists end in a last "Other" group.
+// menu order, each family in its profiles' menu_order (oldest first):
+// [{label, models}].  Models in no known family end in a last "Other" group.
 static DEF_GETTER(attr_catalog_families) {
-    const size_t nf = sizeof(model_families) / sizeof(model_families[0]);
+    const size_t nf = sizeof(family_labels) / sizeof(family_labels[0]);
     value_t *groups = (value_t *)calloc(nf + 1, sizeof(value_t));
-    if (!groups)
+    const hw_profile_t **members = (const hw_profile_t **)calloc(builtin_machine_count, sizeof(*members));
+    if (!groups || !members) {
+        free(groups);
+        free(members);
         return val_err("catalog.families: out of memory");
+    }
     size_t ng = 0;
-    for (size_t f = 0; f < nf; f++) {
+    for (size_t f = 0; f <= nf; f++) {
+        // The family's profiles in menu_order (insertion sort: a few dozen);
+        // the pass after the last label gathers the unfiled ones.
         size_t n = 0;
-        for (const char *const *m = model_families[f].models; *m; m++)
-            n++;
+        for (size_t i = 0; i < builtin_machine_count; i++) {
+            const hw_profile_t *p = builtin_machines[i];
+            bool in =
+                f < nf ? (p->menu_family && strcmp(p->menu_family, family_labels[f]) == 0) : !model_in_families(p);
+            if (!in)
+                continue;
+            size_t j = n++;
+            while (j > 0 && members[j - 1]->menu_order > p->menu_order) {
+                members[j] = members[j - 1];
+                j--;
+            }
+            members[j] = p;
+        }
+        if (f == nf && n == 0)
+            break;
         value_t *items = (value_t *)calloc(n ? n : 1, sizeof(value_t));
         if (!items) {
             for (size_t g = 0; g < ng; g++)
                 value_free(&groups[g]);
             free(groups);
+            free(members);
             return val_err("catalog.families: out of memory");
         }
-        size_t k = 0;
-        // Only registered models: a family may name one not built here.
-        for (const char *const *m = model_families[f].models; *m; m++)
-            if (machine_find(*m))
-                items[k++] = val_str(*m);
-        groups[ng++] = family_value(model_families[f].label, items, k);
+        for (size_t k = 0; k < n; k++)
+            items[k] = val_str(members[k]->id);
+        groups[ng++] = family_value(f < nf ? family_labels[f] : "Other", items, n);
     }
-    // The registered models no family names.
-    value_t *rest = (value_t *)calloc(builtin_machine_count, sizeof(value_t));
-    if (!rest) {
-        for (size_t g = 0; g < ng; g++)
-            value_free(&groups[g]);
-        free(groups);
-        return val_err("catalog.families: out of memory");
-    }
-    size_t nr = 0;
-    for (size_t i = 0; i < builtin_machine_count; i++)
-        if (!model_in_families(builtin_machines[i]->id))
-            rest[nr++] = val_str(builtin_machines[i]->id);
-    if (nr)
-        groups[ng++] = family_value("Other", rest, nr);
-    else
-        free(rest);
+    free(members);
     return val_list(groups, ng);
 }
 

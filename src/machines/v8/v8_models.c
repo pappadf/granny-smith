@@ -264,6 +264,8 @@ static const uint32_t colorclassic_ram_options_kb[] = {4096, 6144, 8192, 10240, 
 const hw_profile_t machine_lc = {
     .name = "Macintosh LC",
     .id = "lc",
+    .menu_family = "Macintosh LC",
+    .menu_order = 1,
     .freq = 15667200, // 15.6672 MHz
     .rom_size = 0x80000, // 512 KB
     V8_RAM,
@@ -279,6 +281,8 @@ const hw_profile_t machine_lc = {
 const hw_profile_t machine_lcii = {
     .name = "Macintosh LC II",
     .id = "lcii",
+    .menu_family = "Macintosh LC",
+    .menu_order = 2,
     .freq = 15667200, // 15.6672 MHz
     .rom_size = 0x80000, // 512 KB
     V8_RAM,
@@ -292,6 +296,8 @@ const hw_profile_t machine_lcii = {
 const hw_profile_t machine_classicii = {
     .name = "Macintosh Classic II",
     .id = "classicii",
+    .menu_family = "Compact Macs",
+    .menu_order = 9,
     .freq = 15667200,
     .rom_size = 0x80000,
     V8_RAM,
@@ -305,6 +311,8 @@ const hw_profile_t machine_classicii = {
 const hw_profile_t machine_colorclassic = {
     .name = "Macintosh Color Classic",
     .id = "colorclassic",
+    .menu_family = "Compact Macs",
+    .menu_order = 10,
     .freq = 15667200,
     .rom_size = 0x100000, // 1 MB
     V8_RAM,
@@ -331,6 +339,8 @@ static const config_option_decl_t lciii_options[] = {
 const hw_profile_t machine_lciii = {
     .name = "Macintosh LC III",
     .id = "lciii",
+    .menu_family = "Macintosh LC",
+    .menu_order = 3,
     .freq = 25000000,
     SONORA_RAM,
     .builtin_video = &lciii_builtin_video,
@@ -342,6 +352,8 @@ const hw_profile_t machine_lciii = {
 const hw_profile_t machine_lciiip = {
     .name = "Macintosh LC III+",
     .id = "lciiip",
+    .menu_family = "Macintosh LC",
+    .menu_order = 5,
     .freq = 33000000,
     SONORA_RAM,
     .builtin_video = &lciii_builtin_video,
@@ -353,6 +365,8 @@ const hw_profile_t machine_lciiip = {
 const hw_profile_t machine_lc520 = {
     .name = "Macintosh LC 520",
     .id = "lc520",
+    .menu_family = "Macintosh LC",
+    .menu_order = 4,
     .freq = 25000000,
     SONORA_RAM,
     .builtin_video = &lc520_builtin_video,
@@ -363,6 +377,8 @@ const hw_profile_t machine_lc520 = {
 const hw_profile_t machine_lc550 = {
     .name = "Macintosh LC 550",
     .id = "lc550",
+    .menu_family = "Macintosh LC",
+    .menu_order = 7,
     .freq = 33000000,
     SONORA_RAM,
     .builtin_video = &lc520_builtin_video,
@@ -373,6 +389,8 @@ const hw_profile_t machine_lc550 = {
 const hw_profile_t machine_colorclassicii = {
     .name = "Macintosh Color Classic II",
     .id = "colorclassicii",
+    .menu_family = "Compact Macs",
+    .menu_order = 11,
     .freq = 33000000,
     SONORA_RAM,
     .builtin_video = &colorclassicii_builtin_video,

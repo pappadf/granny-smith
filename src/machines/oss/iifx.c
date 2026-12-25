@@ -1531,6 +1531,8 @@ static const uint32_t iifx_ram_options_kb[] = {4096, 8192, 16384, 32768, 65536, 
 const hw_profile_t machine_iifx = {
     .name = "Macintosh IIfx",
     .id = "iifx",
+    .menu_family = "Macintosh II",
+    .menu_order = 7,
 
     .cpu_model = 68030,
     .freq = 40000000,
