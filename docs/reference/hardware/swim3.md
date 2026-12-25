@@ -16,9 +16,8 @@
 > (a disassembly of the shipping Power Macintosh 6100/7100/8100 ROMs), from the
 > officially published drive interface specification [3], or from the developer
 > notes [4]–[7]. Facts marked *inferred — unverified* are deductions, not
-> observations. The available scan of [1] is an OCR of a confidential Apple
-> document; a few of its fields are illegible and are flagged below rather than
-> guessed.
+> observations. A few fields of [1] carry no definition; they are flagged
+> below rather than guessed.
 
 ## 1. Overview
 
@@ -199,7 +198,7 @@ Read-only status [1].
 | Bit | Meaning |
 |---|---|
 | 0 | Mark — the next byte in the FIFO is a mark byte [1] |
-| 1 | *illegible in the available scan of [1]* ("bit 1 =0", definition lost); SWIM2 carried "CRC zero" here [2]; the ROM driver treats the bit as *interrupt pending* (*observed* [8]; see §6) |
+| 1 | *not defined in [1]* (only "bit 1 =0"); SWIM2 carried "CRC zero" here [2]; the ROM driver treats the bit as *interrupt pending* (*observed* [8]; see §6) |
 | 2 | RDDATA — live state of the drive's RD data line [1] |
 | 3 | Sense — live state of the Sense input [1] |
 | 4 | reads 0; "was motor still on" (the ISM motor-timeout status, dropped since SWIM2) [1]; the shipped driver never reads it (*observed* [8]) |
@@ -807,8 +806,8 @@ valid-looking GCR header [8].
    soft reset equivalent to Reset/ (*observed* [8]); whether that is its only
    function, and whether reading Setup after writing bit 7 returns the bit
    clear, is unverified.
-2. **Handshake bit 1**: the field is illegible in the available scan of the ERS
-   ("bit 1 =0"). SWIM2 documented "CRC zero" there [2]; the SWIM3 driver uses
+2. **Handshake bit 1**: the ERS gives no definition for the field
+   (only "bit 1 =0"). SWIM2 documented "CRC zero" there [2]; the SWIM3 driver uses
    the bit as interrupt-pending [8]. What real silicon returns, and whether the
    CRC-zero status survives anywhere on SWIM3, is unknown.
 3. **Handshake bit 4**: ERS says it reads 0; it may instead report a drive

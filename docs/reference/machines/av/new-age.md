@@ -955,11 +955,10 @@ state that would separate a bit-slip failure from a wrong-track address field.
 
 ## 6. Open questions
 
-1. **Most of the chip's Chapter 5 waveforms and the remaining Chapter 6 flowcharts are page images
-   without extracted text.** Only the Apple-mode command-wait and POLLING charts have been read directly
-   (transcribed in §3.3); the rest of the firmware algorithms — CONFIGURE, the format and data
-   commands, the five RAW DUMP charts — and all the electrical timing diagrams remain unread. The two
-   charts that were read also confirm that the remaining ones exist and are labeled per command [1]
+1. **Most of the chip's Chapter 5 waveforms and Chapter 6 flowcharts are not yet transcribed.** Only
+   the Apple-mode command-wait and POLLING charts are (§3.3); the rest of the firmware algorithms —
+   CONFIGURE, the format and data commands, the five RAW DUMP charts — and all the electrical timing
+   diagrams are not described on this page. The two transcribed charts also confirm that the remaining ones exist and are labeled per command [1]
    Chapter 6 pp. 136–200.
 2. **The /CSTIN poll cadence beyond the flowchart.** Detection is a level comparison against remembered
    state with a 100 ms post-interrupt pause, but the interval between drive scans, and any filtering
@@ -1011,7 +1010,7 @@ state that would separate a bit-slip failure from a wrong-track address field.
 ## References
 
 1. NEC Corporation, *µPD72070 Advanced Floppy Disk Controller ("New Age FDC") specification*,
-   Apple-confidential edition (200-page OCR text with per-page images) — §1.1–1.2 pp. 1–3 (features,
+   Apple edition — §1.1–1.2 pp. 1–3 (features,
    the "New Age FDC" name, the disclose-to-Apple-only command set); §1.3.1 pp. 4–13 (GCR format: speed
    zones, sync groups, sector layout, nibblize/denibblize tables, checksums, error taxonomy);
    §1.3.2 pp. 14–15 (MFM format, gaps, CRC, spindle speeds, precompensation advice); §1.3.3 (the

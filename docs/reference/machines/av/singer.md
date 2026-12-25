@@ -752,8 +752,8 @@ Singer-side behavior is here):
     directly observed anywhere in the evidence set.
 11. **singerStat's unread fields.** pValidData, pRevNum, pSingerStatus and the overflow bits have no
     shipped reader (§2.4); their timing — especially the valid-data latency after mute and rate
-    changes — is unverified against silicon, and the data sheet's timing diagrams are image-only in
-    the available scan (§5 of [2], pp. 24–26).
+    changes — is unverified against silicon, and the data sheet's timing diagrams (§5 of [2], pp. 24–26) are not
+    transcribed on this page.
 12. **The chime's dropped tail.** The loop arithmetic leaves the startup chime's final 1 363 frames
     unplayed (§4.3, *inferred*); whether the shipped sample was authored to end inside the dropped
     region — or the chime genuinely ends 57 ms early on real hardware — is untested.
@@ -812,8 +812,7 @@ Singer-side behavior is here):
    offsets: zero hits. The sound components found instead: the `'sdev'`/`'dsp '` component pair
    ("Built-in", whose code is entirely `_DSPDispatch` calls) and the `'dspf'` "AppleSRC" rate-converter
    module.
-5. Apple Computer, Inc., Apple Sound Chip data sheet, 1986 — scanned copy, no text layer; the sound
+5. Apple Computer, Inc., Apple Sound Chip data sheet, 1986 — the sound
    hardware of the pre-AV Macintosh line that Singer replaces. The ASC/EASC lineage is
    [ASC](../../hardware/asc.md) §2.3's subject and is not restated here.
-6. Apple Computer, Inc., Enhanced Apple Sound Chip (EASC, 343S1036) data sheet — scanned copy, no text
-   layer; same role as [5] for the 68040-Quadra generation's sound chip.
+6. Apple Computer, Inc., Enhanced Apple Sound Chip (EASC, 343S1036) data sheet — same role as [5] for the 68040-Quadra generation's sound chip.
