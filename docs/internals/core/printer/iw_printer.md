@@ -260,7 +260,8 @@ from the defaults.
 
 The printer is an object the build engine makes (`machine.printer`, emitted by
 `machine_serial_children`), and its checkpoint block is: its settings and job state, the interpreter state as one block,
-the sheet in progress (planes deflated), the document so far (the PDF
+the sheet in progress (its planes run-length coded with GSRLE, which is
+much faster than deflate at every checkpoint taken mid-job), the document so far (the PDF
 writer's buffer), the input queue and the capture. Its scheduler events
 (`process`, `idle`, `reply`, whose source is the printer's path) are
 registered at construction, so the scheduler's saved queue binds to them on
