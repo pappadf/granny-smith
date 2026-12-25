@@ -40,14 +40,14 @@ typedef struct {
     uint32_t sector; // starting logical sector (512-byte units)
     uint32_t count; // number of logical sectors this chunk covers
     uint8_t type; // NDIF_CHUNK_*
-    uint32_t offset; // byte offset of stored data in the data fork (incl. data_offset)
+    uint64_t offset; // byte offset of stored data in the data fork (incl. data_offset; 64-bit so the sum cannot wrap)
     uint32_t length; // stored byte length in the data fork (0 for zero-fill)
 } ndif_chunk_t;
 
 // Parsed block map.  Free with ndif_map_free().
 typedef struct {
     uint32_t sectors; // total logical sectors of the decoded image
-    uint32_t crc; // "CRC28" (== CRC-32) of the decoded image, informational
+    uint32_t crc; // the header's checksum field (an undocumented algorithm; no standard CRC-32 reproduces it), unused
     char volume_name[64]; // image name from the 'bcem' header (MacRoman bytes)
     size_t n_chunks; // usable chunks (END terminator dropped)
     ndif_chunk_t *chunks; // n_chunks entries
