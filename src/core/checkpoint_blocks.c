@@ -17,9 +17,9 @@
 
 LOG_USE_CLASS(checkpoint);
 
-// A block's part name is its object's path, and the description names the
-// same objects by the same paths: one limit governs both.
-_Static_assert(CHECKPOINT_PART_NAME_MAX == DESC_PATH_MAX, "a part name is a description path");
+// A block's part name is its object's path, which must fit the index's
+// name field (CHECKPOINT_PART_NAME_MAX, part of the file format).
+_Static_assert(CHECKPOINT_PART_NAME_MAX <= DESC_PATH_MAX, "a part name is a description path");
 
 // One object of the walk: its node and its canonical path, whole (a path
 // that does not fit a part name fails the save or load by name rather than
