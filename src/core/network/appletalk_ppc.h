@@ -64,8 +64,8 @@ extern const char *const PPC_SESSION_STATE_NAMES[];
 
 // One port discovered on the network (§4.6).
 typedef struct {
-    char name[33];
-    char type[33];
+    char name[ATALK_NBP_TEXT_CAP]; // UTF-8 (MacRoman on the wire)
+    char type[ATALK_NBP_TEXT_CAP];
     char machine[ATALK_NBP_TEXT_CAP]; // the NBP object name of the machine holding it, UTF-8
     uint8_t node;
     uint8_t socket;

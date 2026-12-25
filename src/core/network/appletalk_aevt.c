@@ -79,7 +79,7 @@ typedef struct {
     int slot;
     uint32_t return_id; // correlates the reply (§5.1)
     aevt_state_t state;
-    char target[33];
+    char target[ATALK_NBP_TEXT_CAP];
     char tag[33];
     char class4[5];
     char id4[5];
@@ -101,7 +101,7 @@ typedef struct {
 typedef struct {
     bool in_use;
     int slot;
-    char sender[33];
+    char sender[ATALK_NBP_TEXT_CAP];
     char class4[5];
     char id4[5];
     uint32_t return_id;
@@ -962,13 +962,25 @@ static DEF_SETTER(aevt_attr_set_auto_reply) {
     const char *text = in.s ? in.s : "";
     if (text[0]) {
         // Reject a template that does not parse now rather than at delivery.
+        // ... or does not encode (hex(xxxx, "zz") parses): it would fail
+        // at every delivery instead.
         char err[192] = "";
         value_t probe = aevt_parse_text(text, err, sizeof(err));
         bool bad = val_is_error(&probe);
+        bool encodes = false;
+        if (!bad) {
+            uint8_t *stream = (uint8_t *)malloc(AEVT_MAX_STREAM);
+            encodes = stream && aevt_encode(&probe, stream, AEVT_MAX_STREAM, err, sizeof(err)) >= 0;
+            free(stream);
+        }
         value_free(&probe);
         if (bad) {
             value_free(&in);
             return val_err("that reply template does not parse: %s", err);
+        }
+        if (!encodes) {
+            value_free(&in);
+            return val_err("that reply template does not encode: %s", err[0] ? err : "out of memory");
         }
     }
     snprintf(g_host->auto_reply, sizeof(g_host->auto_reply), "%s", text);
