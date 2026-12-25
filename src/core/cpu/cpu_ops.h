@@ -1069,15 +1069,18 @@ static inline uint32_t bf_insert_reg(uint32_t dst, int32_t offset, uint32_t w, u
             WRITE8(bfi_ea_ + bfi_byte_off_ + bfi_i_, (uint8_t)(bfi_data_ >> ((bfi_n_ - 1u - bfi_i_) * 8u)));           \
     } while (0)
 
-// Decode bit-field extension word: returns offset and width; sets CC_N from MSB.
+// Decode the bit-field extension word: offset (bits 10:6, or Dn with bit 11),
+// width (bits 4:0, or Dn with bit 5; 0 means 32) and the register field
+// (bits 14:12: the destination of BFEXTU/BFEXTS/BFFFO, the source of BFINS).
 // Uses FETCH16() which advances PC.
-#define BF_DECODE_EXT(bf_off, bf_w)                                                                                    \
+#define BF_DECODE_EXT(off_, w_, dn_)                                                                                   \
     do {                                                                                                               \
-        uint16_t ext_ = FETCH16();                                                                                     \
-        (bf_off) = (ext_ & 0x0800) ? (int32_t)D((ext_ >> 6) & 7) : (int32_t)((ext_ >> 6) & 31u);                       \
-        (bf_w) = (ext_ & 0x0020) ? (D(ext_ & 7) & 31u) : (uint32_t)(ext_ & 31u);                                       \
-        if ((bf_w) == 0u)                                                                                              \
-            (bf_w) = 32u;                                                                                              \
+        uint16_t bfd_ext_ = FETCH16();                                                                                 \
+        (off_) = (bfd_ext_ & 0x0800) ? (int32_t)D((bfd_ext_ >> 6) & 7) : (int32_t)((bfd_ext_ >> 6) & 31u);             \
+        (w_) = (bfd_ext_ & 0x0020) ? (D(bfd_ext_ & 7) & 31u) : (uint32_t)(bfd_ext_ & 31u);                             \
+        if ((w_) == 0u)                                                                                                \
+            (w_) = 32u;                                                                                                \
+        (dn_) = (uint32_t)((bfd_ext_ >> 12) & 7u);                                                                     \
     } while (0)
 
 // Bit field CC update: N = MSB of field, Z = (field == 0), V=C=0
@@ -1088,37 +1091,30 @@ static inline uint32_t bf_insert_reg(uint32_t dst, int32_t offset, uint32_t w, u
         CC_V = CC_C = 0;                                                                                               \
     } while (0)
 
-// Decode bit-field extension word including Dn destination (for BFEXTU/BFEXTS/BFFFO/BFINS).
-#define BF_DECODE_EXT_WITH_DN(off_, w_, dn_)                                                                           \
-    do {                                                                                                               \
-        uint16_t bfd_ext_ = FETCH16();                                                                                 \
-        (off_) = (bfd_ext_ & 0x0800) ? (int32_t)D((bfd_ext_ >> 6) & 7) : (int32_t)((bfd_ext_ >> 6) & 31u);             \
-        (w_) = (bfd_ext_ & 0x0020) ? (D(bfd_ext_ & 7) & 31u) : (uint32_t)(bfd_ext_ & 31u);                             \
-        if ((w_) == 0u)                                                                                                \
-            (w_) = 32u;                                                                                                \
-        (dn_) = (uint32_t)((bfd_ext_ >> 12) & 7u);                                                                     \
-    } while (0)
-
-// Template for register bit-field ops: extract field, update CC, then apply optional writeback.
-// __VA_ARGS__ is the (optional) write-back statement, e.g. DY = bf_insert_reg(DY, off_, w_, val);
+// Template for register bit-field ops: extract field f_, update CC, then the
+// op's own statement (__VA_ARGS__: a write-back to DY or to D(dn_), or none).
 #define BF_DN_OP(...)                                                                                                  \
     OP({                                                                                                               \
         int32_t off_;                                                                                                  \
         uint32_t w_;                                                                                                   \
-        BF_DECODE_EXT(off_, w_);                                                                                       \
+        uint32_t dn_;                                                                                                  \
+        BF_DECODE_EXT(off_, w_, dn_);                                                                                  \
+        (void)dn_;                                                                                                     \
         uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
         BF_UPDATE_CC(f_, w_);                                                                                          \
         __VA_ARGS__                                                                                                    \
     })
 
-// Template for memory bit-field ops: validate EA, extract field, update CC, then apply optional writeback.
-// __VA_ARGS__ is the (optional) write-back statement, e.g. BF_INSERT_MEM(ea_, off_, w_, val);
+// Template for memory bit-field ops: validate EA, extract field f_, update
+// CC, then the op's own statement (BF_INSERT_MEM(ea_, ...), D(dn_) = ...).
 #define BF_EA_OP(modes, ...)                                                                                           \
     OP({                                                                                                               \
         VALID_EA(modes);                                                                                               \
         int32_t off_;                                                                                                  \
         uint32_t w_;                                                                                                   \
-        BF_DECODE_EXT(off_, w_);                                                                                       \
+        uint32_t dn_;                                                                                                  \
+        BF_DECODE_EXT(off_, w_, dn_);                                                                                  \
+        (void)dn_;                                                                                                     \
         uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
         uint32_t f_;                                                                                                   \
         BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
@@ -1126,63 +1122,10 @@ static inline uint32_t bf_insert_reg(uint32_t dst, int32_t offset, uint32_t w, u
         __VA_ARGS__                                                                                                    \
     })
 
-// --- BFTST/BFCHG/BFCLR/BFSET/BFEXTU/BFEXTS/BFFFO/BFINS ---
-#define OP_BFTST_DN BF_DN_OP()
-#define OP_BFTST_EA BF_EA_OP(ea_control, )
-#define OP_BFCHG_DN BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, ~f_);)
-#define OP_BFCHG_EA BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, ~f_);)
-#define OP_BFCLR_DN BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0u);)
-#define OP_BFCLR_EA BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0u);)
-#define OP_BFSET_DN BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0xFFFFFFFFu);)
-#define OP_BFSET_EA BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0xFFFFFFFFu);)
-
-#define OP_BFEXTU_DN                                                                                                   \
-    OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = f_;                                                                                                   \
-    })
-#define OP_BFEXTU_EA                                                                                                   \
-    OP({                                                                                                               \
-        VALID_EA(ea_control);                                                                                          \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
-        uint32_t f_;                                                                                                   \
-        BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = f_;                                                                                                   \
-    })
-
-#define OP_BFEXTS_DN                                                                                                   \
-    OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = (w_ < 32u) ? (uint32_t)((int32_t)(f_ << (32u - w_)) >> (32u - w_)) : f_;                              \
-    })
-#define OP_BFEXTS_EA                                                                                                   \
-    OP({                                                                                                               \
-        VALID_EA(ea_control);                                                                                          \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
-        uint32_t f_;                                                                                                   \
-        BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = (w_ < 32u) ? (uint32_t)((int32_t)(f_ << (32u - w_)) >> (32u - w_)) : f_;                              \
-    })
+// A right-justified w-bit field sign-extended to 32 bits (BFEXTS)
+static inline uint32_t bf_sign_extend(uint32_t f, uint32_t w) {
+    return (w < 32u) ? (uint32_t)((int32_t)(f << (32u - w)) >> (32u - w)) : f;
+}
 
 // BFFFO result: the position of the field's first set bit counted from its
 // MSB, or the width if the field is zero.  f_ is right-justified in 32 bits,
@@ -1193,54 +1136,43 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
     return f ? (uint32_t)__builtin_clz(f) - (32u - w) : w;
 }
 
-#define OP_BFFFO_DN                                                                                                    \
-    OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        /* A register field's offset counts modulo 32, and so does the       */                                        \
-        /* offset this instruction reports: `bfffo d7{d2:32},d4` with d2 =   */                                        \
-        /* 32 answers from bit 0, not bit 32.  The model and MAME agree.     */                                        \
-        D(dn_) = (uint32_t)(((off_ % 32) + 32) % 32) + bf_first_set(f_, w_);                                           \
-    })
-#define OP_BFFFO_EA                                                                                                    \
-    OP({                                                                                                               \
-        VALID_EA(ea_control);                                                                                          \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
-        uint32_t f_;                                                                                                   \
-        BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = (uint32_t)off_ + bf_first_set(f_, w_);                                                                \
-    })
+// --- BFTST/BFCHG/BFCLR/BFSET/BFEXTU/BFEXTS/BFFFO/BFINS ---
+#define OP_BFTST_DN  BF_DN_OP()
+#define OP_BFTST_EA  BF_EA_OP(ea_control, )
+#define OP_BFCHG_DN  BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, ~f_);)
+#define OP_BFCHG_EA  BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, ~f_);)
+#define OP_BFCLR_DN  BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0u);)
+#define OP_BFCLR_EA  BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0u);)
+#define OP_BFSET_DN  BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0xFFFFFFFFu);)
+#define OP_BFSET_EA  BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0xFFFFFFFFu);)
+#define OP_BFEXTU_DN BF_DN_OP(D(dn_) = f_;)
+#define OP_BFEXTU_EA BF_EA_OP(ea_control, D(dn_) = f_;)
+#define OP_BFEXTS_DN BF_DN_OP(D(dn_) = bf_sign_extend(f_, w_);)
+#define OP_BFEXTS_EA BF_EA_OP(ea_control, D(dn_) = bf_sign_extend(f_, w_);)
+// A register field's offset counts modulo 32, and so does the offset BFFFO
+// reports: `bfffo d7{d2:32},d4` with d2 = 32 answers from bit 0, not bit 32.
+// The model and MAME agree.
+#define OP_BFFFO_DN BF_DN_OP(D(dn_) = (uint32_t)(((off_ % 32) + 32) % 32) + bf_first_set(f_, w_);)
+#define OP_BFFFO_EA BF_EA_OP(ea_control, D(dn_) = (uint32_t)off_ + bf_first_set(f_, w_);)
 
+// BFINS: the field comes from D(dn_), not from the destination, so it does not
+// extract first; CC reflects the inserted value.
+#define BF_INS_FIELD(off_, w_, dn_, f_)                                                                                \
+    int32_t off_;                                                                                                      \
+    uint32_t w_;                                                                                                       \
+    uint32_t dn_;                                                                                                      \
+    BF_DECODE_EXT(off_, w_, dn_);                                                                                      \
+    uint32_t f_ = D(dn_) & ((w_ == 32u) ? 0xFFFFFFFFu : ((1u << w_) - 1u));                                            \
+    BF_UPDATE_CC(f_, w_)
 #define OP_BFINS_DN                                                                                                    \
     OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t mask_ = (w_ == 32u) ? 0xFFFFFFFFu : ((1u << w_) - 1u);                                                \
-        uint32_t f_ = D(dn_) & mask_;                                                                                  \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
+        BF_INS_FIELD(off_, w_, dn_, f_);                                                                               \
         DY = bf_insert_reg(DY, off_, w_, f_);                                                                          \
     })
 #define OP_BFINS_EA                                                                                                    \
     OP({                                                                                                               \
         VALID_EA((ea_control & ea_alterable));                                                                         \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t mask_ = (w_ == 32u) ? 0xFFFFFFFFu : ((1u << w_) - 1u);                                                \
-        uint32_t f_ = D(dn_) & mask_;                                                                                  \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
+        BF_INS_FIELD(off_, w_, dn_, f_);                                                                               \
         uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
         BF_INSERT_MEM(ea_, off_, w_, f_);                                                                              \
     })
