@@ -925,10 +925,9 @@ mismatch), with normal status and interrupts in both control registers [1] §1.7
 
 ## 6. Open questions
 
-- **The SONIC register window's base address on the Quadra.** The Developer Notes state that the
-  SONIC's registers are among the I/O devices reached through the JDB/Relayer adapter and show a
-  simplified I/O address map (Figure 1-2) [2] pp. 8–9, but the map is reproduced only as artwork
-  and its Ethernet address range is not stated in text. The mapping from CPU address bits to the
+- *(Closed: the base address.)* The SONIC's registers are at $5000A000–$5000BFFF and the
+  Ethernet PROM at $50008000–$50009FFF on the Quadra 700 and 900 [5] Table 16-5 p. 375 (see
+  [mcu.md](../machines/mcu/mcu.md) §3.2). **Still open:** the mapping from CPU address bits to the
   SONIC's RA<5:0> register-select pins (and thus the register stride as seen by the 68040) is
   likewise a logic-board detail absent from both the Developer Notes and the data manual.
 - **DP83932 vs DP83932B silicon on the Quadra boards.** The Developer Notes name "DP83932"
@@ -947,11 +946,8 @@ mismatch), with normal status and interrupts in both control registers [1] §1.7
   BGACK handshake and active-low INT [1] §5.2, §1.3) make it near-certain, but the strap itself
   is not documented — *inferred — unverified*. Likewise EXBUS/STERM usage and the
   extended-bus pins.
-- **Where the hardware (MAC) address of the built-in Ethernet port is stored.** The SONIC has no
-  non-volatile storage of its own, so the node's burned-in address must come from an off-chip
-  source; neither the Developer Notes nor the data manual describes such a PROM or its location
-  on the Quadra logic board. The AAUI/FriendlyNet documentation [2] p. 18, [3] p. 21 does not
-  cover it.
+- *(Closed.)* **Where the hardware (MAC) address of the built-in Ethernet port is stored:** in
+  the Ethernet PROM at $50008000 [5] Table 16-5 p. 375; its byte layout is not documented here.
 - **The exact interrupt electrical level at the SONIC's INT pin in the Quadra's OR-gate
   network.** The aggregate signal is named /SLOTIRQ and VIA2 CA1 receives it [2] p. 34, [3]
   p. 37; the manual defines INT as active-low only for BMODE=1 [1] §5.2. The combination is
@@ -1003,3 +999,6 @@ mismatch), with normal status and interrupts in both control registers [1] §1.7
    §"Summary of major features" (Ethernet by way of an Apple AUI connector); §"Faster I/O bus"
    p. 5 (I/O bus clock 24.28416 MHz "provides better throughput on Ethernet"; "a 25 MHz version
    of the Sonic, the DP83932 Ethernet controller IC made by National Semiconductor").
+5. Apple Computer, Inc., *Designing Cards and Drivers for the Macintosh Family*, third edition,
+   Addison-Wesley, 1992 — Table 16-5 p. 375 (Macintosh Quadra 700 and 900 I/O address map:
+   Ethernet PROM $50008000–$50009FFF, Ethernet $5000A000–$5000BFFF).

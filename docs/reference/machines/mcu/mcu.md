@@ -397,8 +397,8 @@ Table 16-5 p. 375. The per-device allocation, with the two boards' differences:
 | $50000000 | $2000 | VIA1 | VIA1 | [via.md](../../hardware/via.md) |
 | $50002000 | $2000 | VIA2 | VIA2 | [via.md](../../hardware/via.md) |
 | $50004000 | $4000 | reserved for Apple | reserved for Apple | |
-| $50008000 | $2000 | Ethernet station-address PROM | Ethernet PROM | [sonic.md](../../hardware/sonic.md) §1.3 |
-| $5000A000 | $2000 | SONIC registers | SONIC registers | [sonic.md](../../hardware/sonic.md) §2.1 |
+| $50008000 | $2000 | Ethernet station-address PROM | Ethernet PROM | [4] Table 16-5 p. 375; [sonic.md](../../hardware/sonic.md) |
+| $5000A000 | $2000 | SONIC registers | SONIC registers | [4] Table 16-5 p. 375; [sonic.md](../../hardware/sonic.md) |
 | $5000C000 | $2000 | SCC (direct) | SCC IOP host aperture | [scc.md](../../hardware/scc.md), [iop.md](../iifx/iop.md) |
 | $5000E000 | $1000 | MCU/Orwell controls | MCU/Orwell controls | §2.4 |
 | $5000F000 | $400 | SCSI 0 (internal), 53C96 | SCSI 0 (internal) | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §2.1 |

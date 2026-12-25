@@ -23,7 +23,7 @@ page exists or is planned.
 | CPU | Motorola MC68000 at 11.16 MHz (22.3210 MHz crystal ÷ 2) — *inferred — unverified*; see §2.1 |
 | ROM | 1 MiB, 8 × Toshiba TC531000CP mask ROM, 16-bit wide (four high/low pairs) [3] |
 | DRAM | 2 MiB, 16 × 511000 [3] |
-| SRAM | 2 KiB, 2 × AMD Am9128-10 [3] |
+| SRAM | 4 KiB: 2 × AMD Am9128-10 (2K × 8), one per byte lane [3] |
 | EEPROM | 512-byte Xicor X2804 (Apple part 335-0022) [3] |
 | Serial | Zilog Z8530B1C SCC, two channels, RS-422 line drivers/receivers (26LS30/26LS32) [3] |
 | Timer / GPIO | Rockwell R65NC22 VIA (Apple part 338-6523) [3] |
@@ -85,7 +85,7 @@ How far each region mirrors above its listed extent is not established: the deco
 
 ### 3.1 The banked low window and the ROM overlay
 
-Out of reset an **overlay** maps the ROM over `$000000`–`$1FFFFF`, so the 68000 fetches its reset vectors from the ROM's first bytes (`$200000` as the ROM appears at its native base, §5.1). Once the overlay is released, the window holds the 2 KiB SRAM, mirrored within the window; the POST's SRAM test marches `$000000`–`$000FFF`, twice the chip's physical size [1], which confirms the mirroring. The mirror period (`$800`) and the behaviour of reads beyond the tested range are *inferred — unverified* (§6).
+Out of reset an **overlay** maps the ROM over `$000000`–`$1FFFFF`, so the 68000 fetches its reset vectors from the ROM's first bytes (`$200000` as the ROM appears at its native base, §5.1). Once the overlay is released, the window holds the 4 KiB SRAM (two 2K × 8 parts, one per byte lane); the POST's SRAM test marches `$000000`–`$000FFF`, exactly that size [1]. Whether the SRAM repeats above `$001000` in the window is not established (§6).
 
 The overlay is released as a **side effect, not by an explicit instruction**. VIA ORB holds `$00` out of reset; the moment the POST programs DDRB with `$A9` (`MOVE.B #$A9,$5(A1)` at `$2E2D9C`, making PB3 among the outputs), PB3 drives low and the decode swaps SRAM in for the ROM alias. There is no "disable overlay" write anywhere in the image [1]. Which physical signal actually gates the overlay — PB3 itself, or decode logic keyed to PB3's output state — is not settled (§6).
 
@@ -156,7 +156,7 @@ VIA register *n* is at `$E00001 + 2n`, byte-wide on odd addresses — confirmed 
 | `$E00013` | 9 | T2C-H | `$00` |
 | `$E00017` | 11 | ACR | `$68` = T1 continuous interrupts with **PB7 output disabled**, T2 counts pulses on PB6 |
 | `$E00019` | 12 | PCR | `$60` = CA1 interrupt on the **falling** edge (SCC `/INT` is active low); CB2 an independent interrupt input |
-| `$E0001B` | 13 | IFR | bit 1 (CA1 = SCC) tested on every interrupt; bit 5 (T1) on the video path |
+| `$E0001B` | 13 | IFR | bit 1 (CA1 = SCC) tested on every interrupt; bit 5 (T2) on the video path |
 | `$E0001D` | 14 | IER | `$20` (bit 7 clear = *disable* T2), then `$C2` (bit 7 set = *enable* T1 + CA1); `$02` while a blit is in progress; `$C2` on IRQ exit |
 | `$E0001F` | 15 | ORA no-handshake | all port-A reads go through here |
 
@@ -248,7 +248,7 @@ The **checksum table** is eight big-endian longwords: the plain 8-bit sum of eac
 
 The 2 MiB of DRAM is 16 × 511000 [3], addressed at `$400000` with the OR-write alias at `$600000` (§3.2). The ROM's memory-size support is a single-record table at `$2E38BE` — top of RAM `$600000`, alias base `$400000`, wrap target `$600000`, end marker `$08070605` — because the II NT shipped in exactly one configuration; the sizing routine at `$2E37F4` writes `$A5B4C3D2` at the top and checks the record's claimed alias address follows [1]. The supervisor stack is based at `$600000`; the heap is `$400000`–`$41D560`, zeroed at boot, its limit published to `$416F08` and the stack base to `$416F30` [1].
 
-The 2 KiB SRAM (2 × Am9128-10 [3]) appears at `$000000` once the overlay is off, mirrored in the low window (§3.1); the exception vector table and the POST's scratch live there.
+The 4 KiB SRAM (2 × Am9128-10, one per byte lane [3]) appears at `$000000` once the overlay is off (§3.1); the exception vector table and the POST's scratch live there.
 
 ### 4.4 EEPROM: layout and write protocol
 
@@ -298,7 +298,7 @@ WR11=$50  Rx clock = BRG, Tx = BRG   WR14=$01  BRG enable
                                       WR5=$6A  Tx 8 bits, Tx enable, RTS
 ```
 
-i.e. 9600 baud, 8-N-2, polled. A time constant of 10 at ×16 gives 9600 baud from a 3.6864 MHz PCLK — the arithmetic that pins the SCC clock rate (*inferred — unverified*, §2.1). The POST's SCC presence check is a channel-A RTS → channel-B CTS loopback through the cable-side wiring: assert RTS in WR5, read RR0 ch B bit 5, drop RTS, confirm it clears [1]. Every register access in the ROM's SCC code is followed by a `NOP` for the SCC's inter-access recovery time [1].
+i.e. 9600 baud, 8-N-2, polled. WR14 = `$01` selects the /RTxC pin as the baud-rate generator's source, and a time constant of 10 at ×16 gives 9600 baud from a 3.6864 MHz clock on that pin — the arithmetic that pins the SCC clock rate (*inferred — unverified*, §2.1). The POST's SCC presence check is a channel-A RTS → channel-B CTS loopback through the cable-side wiring: assert RTS in WR5, read RR0 ch B bit 5, drop RTS, confirm it clears [1]. Every register access in the ROM's SCC code is followed by a `NOP` for the SCC's inter-access recovery time [1].
 
 ### 4.6 Print-engine interface
 
@@ -357,7 +357,7 @@ The POST (`$2E2D4E`–`$2E38E3`) runs register-convention discipline throughout 
 - **D6** is the error accumulator; any failing test ORs a non-zero value into it, and the caller branches to the diagnostic monitor on non-zero.
 - Calls use the `LEA <ret>,A6` / `JMP <test>` / `JMP (A6)` idiom rather than `JSR`/`RTS`, **because the stack pointer is itself under test**.
 
-The very first act (after clearing D6/D7, still with the overlay on and SP at `$2000`) is the `$F80000` debug-pod probe of §3.7 — ahead of the VIA, the LEDs and every self-test [1]. Then:
+The very first act (after clearing D6/D7, still with the overlay on and SP at `$1000`, the reset SSP) is the `$F80000` debug-pod probe of §3.7 — ahead of the VIA, the LEDs and every self-test [1]. Then:
 
 | LED | stage | routine | what it does [1] |
 |---|---|---|---|
@@ -370,7 +370,7 @@ The very first act (after clearing D6/D7, still with the overlay on and SP at `$
 | `$B` | DRAM march, 2nd MiB | `$2E35EA` | same, upper half, clamped to top of RAM |
 | `$A` | alias check | `$2E35EA` | verifies `$600000` mirrors `$400000` (§3.2) |
 | `$9` | DRAM sizing | `$2E37F4` | matches top-of-RAM against the config table at `$2E38BE`, probing the alias with `$A5B4C3D2` (§4.3) |
-| `$8` | SRAM | `$2E35EA` | march over `$000000`–`$000FFF` — the 2 KiB chip twice through the mirror |
+| `$8` | SRAM | `$2E35EA` | march over `$000000`–`$000FFF` — the whole 4 KiB |
 | `$0` | success | — | installs the default vector image and jumps to `$2E0002` |
 
 The march test fills with the 12-byte triple `6DB6DB6D B6DB6DB6 DB6DB6DB` — a repeating 3-bit `011` pattern, the classic choice for catching coupling faults between adjacent DRAM cells — then runs two EOR-propagation passes (upward at `$2E3642`, mirrored in a descending variant at `$2E3696`) and compares the tail against the pattern, offset by the region's 0/4/8/12-byte remainder [1].
@@ -422,7 +422,7 @@ On POST success, the 256-byte default vector image at `$2E2B60` is copied to `$0
 - **VIA PB3: overlay, EEPROM write-enable, or both?** The overlay provably drops when DDRB is first written (PB3 becomes an output driving low, `$2E2D9C`), and PB3 is provably pulsed around every EEPROM byte store and nowhere else (`$2D8F30`/`$2D8F3C`). The steady-state write-enable reading fits the X2804's requirements; a schematic or board trace is needed to settle whether the pin is shared or the overlay is gated elsewhere.
 - The SCC clock crystal: 3.6864 MHz is implied by the monitor's baud arithmetic (§4.5) but not confirmed from the board.
 - The engine byte-rate clock on VIA PB6 (T2's pulse source): frequency not established; one derivation puts it near 116 kHz from the print engine's ~1.86 MHz video clock, unverified against a primary source.
-- Mirror extents: how far each region of §3 mirrors upward (the decode logic is not traced); the mapping of `$300000`–`$3FFFFF`, which the ROM never touches; the SRAM mirror period (an `$800` period is inferred; reads above `$040000` in the low window are unverified).
+- Mirror extents: how far each region of §3 mirrors upward (the decode logic is not traced); the mapping of `$300000`–`$3FFFFF`, which the ROM never touches; whether the SRAM repeats above `$001000` in the low window (reading the window above the tested range on a real board would settle it).
 - The VIA's clock rate, hence the real-time period of the T1 latch `$08B8`, the tick calibration behind the "millisecond" counter at `$41D54C`, and the engine timing the scanline interrupt pacing implies.
 - EEPROM offset `$1AD` (a boolean read inverted at `$2D909E`): purpose unidentified.
 - Which physical connector (serial vs AppleTalk port) is SCC channel A and which is channel B; the firmware builds both channels symmetrically and only the monitor's use of channel B is a hint.
