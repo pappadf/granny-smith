@@ -105,9 +105,27 @@ static const member_t tool_members[] = {
 };
 static const class_desc_t tool_class = {.name = "tool", .members = tool_members, .n_members = 3};
 
+// A collection container with two entries: `dev[0]`, `dev[1]`
+static const class_desc_t unit_class = {.name = "unit", .members = NULL, .n_members = 0};
+static struct object *g_units[2];
+static struct object *unit_get(struct object *self, int i) {
+    (void)self;
+    return (i >= 0 && i < 2) ? g_units[i] : NULL;
+}
+static int unit_next(struct object *self, int prev) {
+    (void)self;
+    return prev + 1 < 2 ? prev + 1 : -1;
+}
+static const collection_desc_t unit_entries = {
+    .entry = &unit_class, .by_index = {.get = unit_get, .next = unit_next}
+};
+
 static void build_tree(void) {
     object_root_reset();
     object_attach(object_root(), object_new(&tool_class, NULL, "tool"));
+    for (int i = 0; i < 2; i++)
+        g_units[i] = object_new(&unit_class, NULL, NULL);
+    object_attach(object_root(), object_collection_new(&unit_entries, NULL, "dev"));
 }
 
 static struct completion g_out;
@@ -259,6 +277,31 @@ TEST(test_dedup_and_bound_on_large_sets) {
     completion_free(&g_out);
 }
 
+// A collection offers its entries as `dev[N]`, the canonical spelling, after
+// `dev.` and inside an open `dev[` (DBGG-006)
+TEST(test_collection_entries_complete_as_brackets) {
+    build_tree();
+    complete("dev.");
+    ASSERT_TRUE(has("dev[0]") && has("dev[1]"));
+    complete("dev[");
+    ASSERT_TRUE(has("dev[0]") && has("dev[1]"));
+    complete("dev[1");
+    ASSERT_TRUE(has("dev[1]") && !has("dev[0]"));
+    object_root_reset();
+}
+
+// A VFLAG_PATH argument given by name completes like a positional one
+// (DBGG-007)
+TEST(test_named_path_argument_completes) {
+    build_tree();
+    complete("tool.load image=");
+    ASSERT_TRUE(has("disk.img"));
+    // Case-sensitive file names: `D` does not offer `disk.img`
+    complete("tool.load D");
+    ASSERT_TRUE(!has("disk.img"));
+    object_root_reset();
+}
+
 int main(void) {
     RUN(test_command_line_positions);
     RUN(test_val_path_argument_gets_files);
@@ -267,5 +310,7 @@ int main(void) {
     RUN(test_command_word_completes_and_takes_its_methods_arguments);
     RUN(test_binding_completion_is_case_sensitive);
     RUN(test_dedup_and_bound_on_large_sets);
+    RUN(test_collection_entries_complete_as_brackets);
+    RUN(test_named_path_argument_completes);
     return 0;
 }
