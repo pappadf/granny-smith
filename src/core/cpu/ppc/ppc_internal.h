@@ -102,9 +102,9 @@
 
 // === Instruction state ===
 
-// The 601 core state.  Plain data first; pointer fields last — the whole
-// struct is written to the checkpoint stream and the pointers are nulled and
-// re-planted on restore (the cpu.c double-free precedent).
+// The core state of every model (601, 604, 750).  Plain data first; pointer
+// fields last — the checkpoint stream carries the prefix up to the first
+// pointer (CHECKPOINT_PREFIX in ppc.c), and the pointers stay the build's.
 struct ppc {
     // --- user register file ---
     uint32_t gpr[32];
@@ -121,10 +121,10 @@ struct ppc {
     uint32_t srr0, srr1;
     uint32_t sprg[4];
     uint32_t dsisr, dar;
-    uint32_t dec; // decrementer value (time derivation lands with the PDM family)
+    uint32_t dec; // decrementer value at its rebase instant (ppc_dec_now derives the live count)
     uint32_t sdr1;
     uint32_t ear;
-    uint32_t pvr; // $00010001, read-only
+    uint32_t pvr; // processor version, read-only (the model default, or the profile's part)
     uint32_t hid0, hid1, iabr, dabr, pir; // HID group: store-and-readback (hid1: 601 R/W, 750 read-only PLL_CFG)
     // 750-only implementation registers (750UM Tables 2-48/2-49).  L2CR is
     // stored as written except L2IP (bit 31), which is derived from

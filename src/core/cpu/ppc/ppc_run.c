@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_run.c
-// The PPC (MPC601/MPC604) interpreter: instantiates the shared decode tree
+// The PPC (MPC601/MPC604/MPC750) interpreter: instantiates the shared decode tree
 // (ppc_decode.h) with the execution OP_ table (ppc_ops.h) to generate
 // ppc_execute(), and wraps it in the main-CPU sprint loop.  Fixed-width
 // 32-bit fetch through the global fast-path memory accessors — this core

@@ -2,9 +2,9 @@
 // Copyright (c) pappadf
 
 // ppc_mmu.c
-// The 601/604 MMU front end: T=1 I/O-controller segments, BAT match, and the
-// hashed page table search, with three software caches in front of the full
-// walk:
+// The 601/604/750 MMU front end: T=1 I/O-controller segments, BAT match, and
+// the hashed page table search, with four software caches in front of the
+// full walk:
 //
 //   1. the user SoA fast path — with MSR[PR]=1 and MSR[DT]=1 the active
 //      maps are g_user_read/write, which hold LOGICAL page fills made

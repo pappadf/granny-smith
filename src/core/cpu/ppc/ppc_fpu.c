@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_fpu.c
-// PPC (MPC601) floating-point bodies: the FPR file's load/store format
+// PPC (MPC601/MPC604/MPC750) floating-point bodies: the FPR file's load/store format
 // conversions, compares, the FPSCR-instruction semantics, and the arithmetic
 // surface — thin wrappers over the integer-only kernel in ppc_softfp.c (values,
 // rounding, and every status bit computed in integer code; see ppc_softfp.h for

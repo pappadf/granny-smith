@@ -12,8 +12,8 @@
 // pool is simply reset when the model changes.
 //
 // Template contract: defines
-//     static uint16_t PPC_PD_CLASSIFY_NAME(ppc_t *p, uint32_t iw, uint32_t ipc,
-//                                          uint32_t page_lo, pd_entry_t *e);
+//     static uint16_t PPC_PD_CLASSIFY_NAME(uint32_t iw, uint32_t ipc, uint32_t page_lo,
+//                                          pd_entry_t *e);
 
 #include "ppc_pd_ids.h"
 

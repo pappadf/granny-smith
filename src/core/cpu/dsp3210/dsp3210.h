@@ -124,8 +124,9 @@ enum {
 typedef uint32_t (*dsp3210_read_fn)(void *ctx, uint32_t addr, int size, int *fault);
 typedef void (*dsp3210_write_fn)(void *ctx, uint32_t addr, uint32_t val, int size, int *fault);
 
-// BIO output transition: `old_pins`/`new_pins` are the driven pin levels
-// (output register ANDed with the bioc direction mask).  The AV glue latches
+// BIO output transition: `old_pins`/`new_pins` are the output register's
+// levels, reported regardless of the bioc direction mask (bio_pins: the
+// kernel toggles BIO0 per message without programming bioc).  The AV glue latches
 // PSC L5 bit 0 on any BIO0 transition — the RTM's per-message doorbell.
 typedef void (*dsp3210_bio_fn)(void *ctx, uint8_t old_pins, uint8_t new_pins);
 

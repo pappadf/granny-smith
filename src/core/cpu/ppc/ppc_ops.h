@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_ops.h
-// The PPC (MPC601/MPC604) emulator's instruction bodies: factored helpers
+// The PPC (MPC601/MPC604/MPC750) emulator's instruction bodies: factored helpers
 // first, then the one-liner OP_ table that overloads the shared decode tree
 // (ppc_decode.h) with execution content — the cpu_ops.h pattern.  Included by
 // ppc_run.c only; the disassembler overloads the same OP_ names with printing.
