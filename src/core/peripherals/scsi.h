@@ -294,15 +294,6 @@ void scsi_push_data_out_byte(scsi_t *scsi, uint8_t byte);
 // already set just re-evaluates the IRQ.
 void scsi_signal_eop(scsi_t *scsi);
 
-// SCSI opcodes exposed for external wrappers that need to distinguish
-// READ vs other commands.  The full opcode table lives in
-// scsi_internal.h (chip-internal); only the few opcodes that wrappers
-// actually need to test against are exported here.
-#define SCSI_OPCODE_READ_6   0x08 // 6-byte READ CDB (CMD_READ)
-#define SCSI_OPCODE_READ_10  0x28 // 10-byte READ CDB (CMD_READ_10)
-#define SCSI_OPCODE_WRITE_6  0x0A // 6-byte WRITE CDB (CMD_WRITE)
-#define SCSI_OPCODE_WRITE_10 0x2A // 10-byte WRITE CDB (CMD_WRITE_10)
-
 // ============================================================================
 // External-initiator API (53C96-class front-ends)
 // ============================================================================

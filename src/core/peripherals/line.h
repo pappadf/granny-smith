@@ -87,12 +87,6 @@ static inline void line_connect(line_t *l, void (*on_change)(void *, bool), void
     l->rx_copy = rx_copy;
 }
 
-// Whether a receiver is connected (a driver whose behaviour depends on there
-// being anything on the far end asks this, never a NULL pointer).
-static inline bool line_connected(const line_t *l) {
-    return l->on_change != NULL;
-}
-
 // A pull-only input: a receiver that reads a driver's line when it needs the
 // level (a DMA engine sampling a controller's DREQ) holds a pointer to it.
 // Unconnected, it reads this idle-low line.
