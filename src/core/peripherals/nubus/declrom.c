@@ -27,7 +27,7 @@ LOG_CLASS(nubus_declrom);
 
 // sResource / list-entry ids used by the serialiser (the byte contract
 // in docs/reference/hardware/nubus/declaration-rom.md; clean-room values, mirroring
-// tools/vrom/gsvrom_equ.i).
+// vrom68k/gsvrom_equ.i, the substitute ROM's 68K fragments' equates).
 enum {
     ID_SRSRC_TYPE = 1,
     ID_SRSRC_NAME = 2,
@@ -196,8 +196,7 @@ static void put_end_of_list(declrom_builder_t *b) {
 }
 
 // The rotate-left-1-add checksum over the whole image with the 4 CRC
-// bytes (at image end - 12) read as zero (declaration-rom.md §2.6) — the
-// same computation crc.py performed at build time.
+// bytes (at image end - 12) read as zero (declaration-rom.md §2.6).
 static uint32_t declrom_crc(const uint8_t *img, size_t size) {
     size_t crc_at = size - 12;
     uint32_t acc = 0;
@@ -541,8 +540,7 @@ static bool img_be32(const uint8_t *img, size_t size, size_t at, uint32_t *out) 
 
 // Decode a list entry's signed self-relative target; false when the
 // offset is zero or lands outside the image.
-static bool entry_target(const uint8_t *img, size_t size, size_t entry_at, uint32_t entry, size_t *out) {
-    (void)img;
+static bool entry_target(size_t size, size_t entry_at, uint32_t entry, size_t *out) {
     int32_t rel = (int32_t)(entry & 0x00FFFFFFu);
     if (rel & 0x800000)
         rel -= 0x1000000;
@@ -582,7 +580,7 @@ static int walk_list(const uint8_t *img, size_t size, size_t at, bool (*is_offse
         last_id = id;
         if (is_offset && is_offset(id)) {
             size_t tgt;
-            if (!entry_target(img, size, at, e, &tgt)) {
+            if (!entry_target(size, at, e, &tgt)) {
                 LOG(0, "declrom validate: %s entry id %u at +$%zX has a zero/out-of-range offset ($%08X)", what, id, at,
                     e);
                 return -1;
@@ -639,18 +637,18 @@ static bool validate_srsrc(const uint8_t *img, size_t size, size_t at, bool boar
         size_t tgt = 0;
         if (board) {
             if ((id == ID_PRIMARY_INIT || id == ID_SECONDARY_INIT)) {
-                if (!entry_target(img, size, e, entry, &tgt) || !check_exec(img, size, tgt, "board"))
+                if (!entry_target(size, e, entry, &tgt) || !check_exec(img, size, tgt, "board"))
                     return false;
             }
         } else {
             if (id >= ID_FIRST_VIDMODE) {
-                if (!entry_target(img, size, e, entry, &tgt) || walk_list(img, size, tgt, mode_is_offset, "mode") < 0)
+                if (!entry_target(size, e, entry, &tgt) || walk_list(img, size, tgt, mode_is_offset, "mode") < 0)
                     return false;
             }
             if (id == ID_SRSRC_DRVR_DIR) {
                 // sDriver directory: each entry points at a size-prefixed
                 // sBlock that must fit inside the image.
-                if (!entry_target(img, size, e, entry, &tgt) || walk_list(img, size, tgt, dir_is_offset, "drvrdir") < 0)
+                if (!entry_target(size, e, entry, &tgt) || walk_list(img, size, tgt, dir_is_offset, "drvrdir") < 0)
                     return false;
                 for (size_t d = tgt;; d += 4) {
                     uint32_t de;
@@ -660,7 +658,7 @@ static bool validate_srsrc(const uint8_t *img, size_t size, size_t at, bool boar
                         break;
                     size_t blk;
                     uint32_t blksize;
-                    if (!entry_target(img, size, d, de, &blk) || !img_be32(img, size, blk, &blksize) || blksize < 8 ||
+                    if (!entry_target(size, d, de, &blk) || !img_be32(img, size, blk, &blksize) || blksize < 8 ||
                         blk + blksize > size) {
                         LOG(0, "declrom validate: driver sBlock out of range");
                         return false;
@@ -707,7 +705,7 @@ bool declrom_image_validate(const uint8_t *img, size_t size) {
     if (!img_be32(img, size, fb, &dirent))
         return false;
     size_t dir_at;
-    if (!entry_target(img, size, fb, dirent, &dir_at)) {
+    if (!entry_target(size, fb, dirent, &dir_at)) {
         LOG(0, "declrom validate: DirectoryOffset $%08X is zero or out of range", dirent);
         return false;
     }
@@ -722,7 +720,7 @@ bool declrom_image_validate(const uint8_t *img, size_t size) {
         if (id == ID_END_OF_LIST)
             break;
         size_t tgt;
-        if (!entry_target(img, size, e, entry, &tgt))
+        if (!entry_target(size, e, entry, &tgt))
             return false;
         if (!validate_srsrc(img, size, tgt, id == 1))
             return false;
@@ -738,7 +736,7 @@ bool declrom_identify_vendor(const uint8_t *img, size_t size, const char *vendor
     if (!img_be32(img, size, fb + 14, &testpat) || testpat != DECLROM_TESTPATTERN)
         return false;
     size_t dir_at;
-    if (!img_be32(img, size, fb, &dirent) || !entry_target(img, size, fb, dirent, &dir_at))
+    if (!img_be32(img, size, fb, &dirent) || !entry_target(size, fb, dirent, &dir_at))
         return false;
     // Find the board sResource (directory id 1), then its BoardId and
     // VendorInfo entries.
@@ -752,7 +750,7 @@ bool declrom_identify_vendor(const uint8_t *img, size_t size, const char *vendor
         if (id != 1)
             continue;
         size_t board;
-        if (!entry_target(img, size, e, entry, &board))
+        if (!entry_target(size, e, entry, &board))
             return false;
         bool vendor_ok = false;
         uint16_t board_id = 0;
@@ -769,7 +767,7 @@ bool declrom_identify_vendor(const uint8_t *img, size_t size, const char *vendor
                 board_id_seen = true;
             } else if (bid == ID_VENDOR_INFO) {
                 size_t vlist;
-                if (!entry_target(img, size, be, bentry, &vlist))
+                if (!entry_target(size, be, bentry, &vlist))
                     return false;
                 for (size_t ve = vlist;; ve += 4) {
                     uint32_t ventry;
@@ -779,7 +777,7 @@ bool declrom_identify_vendor(const uint8_t *img, size_t size, const char *vendor
                     if (vid == ID_END_OF_LIST)
                         break;
                     size_t str_at;
-                    if (vid == ID_VENDOR_ID && entry_target(img, size, ve, ventry, &str_at)) {
+                    if (vid == ID_VENDOR_ID && entry_target(size, ve, ventry, &str_at)) {
                         size_t maxlen = size - str_at;
                         if (strnlen((const char *)img + str_at, maxlen) < maxlen &&
                             strcmp((const char *)img + str_at, vendor) == 0)
@@ -792,48 +790,6 @@ bool declrom_identify_vendor(const uint8_t *img, size_t size, const char *vendor
             *out_board_id = board_id;
         return vendor_ok && board_id_seen;
     }
-}
-
-void declrom_install(nubus_card_t *card, const declrom_builder_t *b) {
-    if (!card || !b || !b->buf || b->used == 0)
-        return;
-    free(card->declrom);
-    card->declrom = malloc(b->used);
-    if (!card->declrom) {
-        card->declrom_size = 0;
-        return;
-    }
-    memcpy(card->declrom, b->buf, b->used);
-    card->declrom_size = b->used;
-}
-
-uint8_t *declrom_load(const char *path, size_t expected_size) {
-    if (!path || expected_size == 0)
-        return NULL;
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        LOG(0, "declrom_load: cannot open '%s'", path);
-        return NULL;
-    }
-    uint8_t *buf = malloc(expected_size);
-    if (!buf) {
-        fclose(f);
-        LOG(0, "declrom_load: out of memory allocating %zu bytes for '%s'", expected_size, path);
-        return NULL;
-    }
-    size_t n = fread(buf, 1, expected_size, f);
-    // Detect whether the file has more bytes beyond the expected size so we
-    // can warn about silent truncation.
-    int extra_present = (fgetc(f) != EOF);
-    fclose(f);
-    if (n != expected_size) {
-        LOG(1, "declrom_load: '%s' is %zu bytes, expected %zu — refusing", path, n, expected_size);
-        free(buf);
-        return NULL;
-    }
-    if (extra_present)
-        LOG(1, "declrom_load: '%s' is larger than expected %zu bytes — trailing data ignored", path, expected_size);
-    return buf;
 }
 
 // === Shared display-card VROM loader ========================================
@@ -883,6 +839,17 @@ bool declrom_layout_chip(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf
     return false;
 }
 
+bool declrom_place_chip(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf, size_t bus_size, uint8_t *out_lanes) {
+    uint8_t byte_lanes = chip_size ? chip[chip_size - 1] : 0;
+    if (out_lanes)
+        *out_lanes = byte_lanes;
+    if (!chip_size)
+        return false;
+    size_t footprint = (byte_lanes == 0x0Fu) ? chip_size : chip_size * 4;
+    return bus_size >= footprint &&
+           declrom_layout_chip(chip, chip_size, bus_buf + (bus_size - footprint), footprint, byte_lanes);
+}
+
 // Read exactly chip_size bytes from `path` into `buf`.  Returns true only
 // on an exact-size read (a short file is rejected).
 static bool read_chip_exact(const char *path, uint8_t *buf, size_t chip_size) {
@@ -913,16 +880,11 @@ static bool load_chip_into_bus(const char *path, size_t chip_size, uint8_t *bus_
     }
     // The chip's last byte is the byteLanes value (for the single-lane and
     // 4-lane layouts both the spec and these files place it at the highest
-    // active-lane address — the chip's final byte).
-    uint8_t byte_lanes = chip[chip_size - 1];
-    // A single-lane chip sparse-expands to 4× its size in bus space; a 4-lane
-    // ($0F) chip is flat-copied and occupies exactly chip_size bytes (the
-    // SE/30 onboard-video ROM, whose window equals the chip size).
-    size_t footprint = (byte_lanes == 0x0Fu) ? chip_size : chip_size * 4;
-    bool ok = bus_size >= footprint &&
-              declrom_layout_chip(chip, chip_size, bus_buf + (bus_size - footprint), footprint, byte_lanes);
-    if (!ok) {
-        LOG(0, "declrom_load_vrom_card: '%s' has unsupported byteLanes $%02x (or exceeds the bus window)", path,
+    // active-lane address — the chip's final byte).  A 4-lane ($0F) chip --
+    // the SE/30 onboard-video ROM -- occupies exactly its own size.
+    uint8_t byte_lanes = 0;
+    if (!declrom_place_chip(chip, chip_size, bus_buf, bus_size, &byte_lanes)) {
+        LOG(0, "declrom_resolve_chip: '%s' has unsupported byteLanes $%02x (or exceeds the bus window)", path,
             byte_lanes);
         free(chip);
         return false;
@@ -954,10 +916,8 @@ bool declrom_install_builtin(nubus_card_t *card, const char *card_id, const uint
         return false;
     // Lay the blob out exactly like a file-backed chip: byteLanes from the
     // chip's last byte, tail-placed so the Format Block ends at the slot top.
-    uint8_t byte_lanes = chip[chip_size - 1];
-    size_t footprint = (byte_lanes == 0x0Fu) ? chip_size : chip_size * 4;
-    if (bus_size < footprint ||
-        !declrom_layout_chip(chip, chip_size, bus_buf + (bus_size - footprint), footprint, byte_lanes)) {
+    uint8_t byte_lanes = 0;
+    if (!declrom_place_chip(chip, chip_size, bus_buf, bus_size, &byte_lanes)) {
         LOG(0, "declrom_install_builtin: '%s' blob has unsupported byteLanes $%02x (or exceeds the bus window)",
             card_id, byte_lanes);
         return false;
@@ -1015,44 +975,31 @@ bool declrom_resolve_chip(const char *card_id, const char *rom, size_t bus_size,
     return false;
 }
 
-bool declrom_load_vrom_card(nubus_card_t *card, const char *card_id, const char *rom, const rom_image_t *restored,
-                            uint8_t *bus_buf, size_t bus_size, char **out_path) {
-    if (out_path)
-        *out_path = NULL;
-    if (!card_id || !bus_buf || bus_size == 0)
+bool declrom_load_vrom_card(nubus_card_t *card, const char *card_id, const rom_image_t *restored, uint8_t *bus_buf,
+                            size_t bus_size) {
+    if (!card_id || !bus_buf || bus_size == 0 || !restored || !restored->data)
         return false;
-
-    // A restore: the ROM the card ran, from its checkpoint.  It must still be
-    // this card's -- the checkpoint is a file the user supplied.
-    if (restored && restored->data) {
-        const rom_image_t *r = restored;
-        vrom_id_t id;
-        if (!vrom_identify_bytes(r->data, r->size, &id) || strcmp(id.card_id, card_id) != 0) {
-            LOG(0, "declrom_load_vrom_card: the checkpoint's declaration ROM is not card '%s''s", card_id);
-            return false;
-        }
-        uint8_t byte_lanes = r->data[r->size - 1];
-        size_t footprint = (byte_lanes == 0x0Fu) ? r->size : r->size * 4;
-        if (bus_size < footprint ||
-            !declrom_layout_chip(r->data, r->size, bus_buf + (bus_size - footprint), footprint, byte_lanes)) {
-            LOG(0, "declrom_load_vrom_card: the checkpoint's ROM for '%s' has unsupported byteLanes $%02x", card_id,
-                byte_lanes);
-            return false;
-        }
-        const char *path = r->path && *r->path ? r->path : "checkpoint";
-        uint8_t *chip = malloc(r->size);
-        if (chip)
-            memcpy(chip, r->data, r->size);
-        note_card_rom(card, path, id.crc, chip, r->size);
-        if (out_path)
-            *out_path = strdup(path);
-        return true;
+    // The ROM the card runs: the resolver read it (declrom_resolve_chip) and
+    // the description names it by content, or a restore carries it.  It must
+    // still be this card's -- a checkpoint is a file the user supplied.
+    const rom_image_t *r = restored;
+    vrom_id_t id;
+    if (!vrom_identify_bytes(r->data, r->size, &id) || strcmp(id.card_id, card_id) != 0) {
+        LOG(0, "declrom_load_vrom_card: the checkpoint's declaration ROM is not card '%s''s", card_id);
+        return false;
     }
-
-    // Nothing else: the resolver read the ROM the card runs (declrom_resolve_chip)
-    // and the description names it by content; the build reads no file
-    (void)rom;
-    return false;
+    uint8_t byte_lanes = 0;
+    if (!declrom_place_chip(r->data, r->size, bus_buf, bus_size, &byte_lanes)) {
+        LOG(0, "declrom_load_vrom_card: the checkpoint's ROM for '%s' has unsupported byteLanes $%02x", card_id,
+            byte_lanes);
+        return false;
+    }
+    const char *path = r->path && *r->path ? r->path : "checkpoint";
+    uint8_t *chip = malloc(r->size);
+    if (chip)
+        memcpy(chip, r->data, r->size);
+    note_card_rom(card, path, id.crc, chip, r->size);
+    return true;
 }
 
 // The substitute declaration ROM generated into `card`'s bus window: records
@@ -1093,8 +1040,7 @@ bool declrom_seat(nubus_card_t *card, const nubus_card_kind_t *kind, const slot_
     // substitute), so a miss is a file that went away or a checkpoint whose
     // ROM is not this card's.  Logged at level 0, the always-on level: a card
     // that comes up without its ROM is something the user must see.
-    if (declrom_load_vrom_card(card, kind->id, opts->rom[0] ? opts->rom : NULL, restored, card->declrom,
-                               kind->declrom_bus_size, NULL)) {
+    if (declrom_load_vrom_card(card, kind->id, restored, card->declrom, kind->declrom_bus_size)) {
         card->declrom_size = kind->declrom_bus_size;
         return true;
     }
