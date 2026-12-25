@@ -59,15 +59,28 @@ int macroman_name_from_host(const char *host, uint8_t *dst, size_t dst_cap);
 // never overflowed.
 void mac_name_to_vfs(const uint8_t *mac, size_t len, char *out, size_t cap);
 
-// Whether two UTF-8 names name the same Mac file: case-blind over ASCII and
-// over the Latin-1 letters MacRoman shares (U+00E0..U+00FE but U+00F7, so
-// "café" finds "CAFÉ", as the Finder would), with '/' and ':' alike so a
-// name holding a slash on disk is addressable through a '/'-separated path.
-// Diacriticals stay significant, and the MacRoman letters outside Latin-1
-// (œ, ÿ) and the rest of Unicode compare exactly.  Upper and lower case of
-// the folded letters are the same length in UTF-8, so names still compare
-// byte for byte.
+// Whether two UTF-8 names name the same file under a Unicode-style rule:
+// case-blind over ASCII and over the Latin-1 small letters U+00E0..U+00FE
+// (but U+00F7), with '/' and ':' alike so a name holding a slash on disk is
+// addressable through a '/'-separated path.  Used where names are Unicode
+// (HFS+, Joliet, archive members).  This is wider than the classic File
+// Manager's rule -- it folds è, ê, í, ... which the File Manager keeps
+// distinct -- and it does not fold œ/Œ; classic HFS and MFS names use
+// macroman_name_eq instead.  Upper and lower case of the folded letters are
+// the same length in UTF-8, so names still compare byte for byte.
 bool mac_name_eq(const char *a, const char *b);
+
+// The comparison key of the VFS name `name` (UTF-8, ':' for a Mac '/') on
+// a classic HFS or MFS volume: its MacRoman bytes, each upper-cased by
+// macroman_fold -- the File Manager's rule (RelString / UprString: a-z and
+// the 13 accented letters with a capital).  Writes at most `cap` bytes and
+// returns the length, or -1 when MacRoman cannot hold the name.
+int macroman_name_key(const char *name, uint8_t *dst, size_t cap);
+
+// Whether two UTF-8 VFS names name the same file on a classic HFS or MFS
+// volume: equal comparison keys (macroman_name_key).  A name MacRoman
+// cannot hold equals only itself, byte for byte.
+bool macroman_name_eq(const char *a, const char *b);
 
 // === Case =====================================================================
 

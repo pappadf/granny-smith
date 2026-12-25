@@ -49,8 +49,8 @@ const char *mfs_volume_name(const mfs_volume_t *vol);
 int mfs_count(const mfs_volume_t *vol);
 const mfs_dirent_t *mfs_entry(const mfs_volume_t *vol, int i);
 
-// The file named `name` (UTF-8; case-insensitive over ASCII, ':' matching a
-// Mac '/').  0, or -ENOENT.
+// The file named `name` (UTF-8, ':' matching a Mac '/'; compared as the File
+// Manager compares names, macroman_name_eq).  0, or -ENOENT.
 int mfs_lookup(const mfs_volume_t *vol, const char *name, mfs_dirent_t *out);
 
 // Read up to `n` bytes of a fork (`rsrc` false: data) of `file` at `off`.

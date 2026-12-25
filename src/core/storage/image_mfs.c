@@ -172,7 +172,7 @@ const mfs_dirent_t *mfs_entry(const mfs_volume_t *vol, int i) {
 
 int mfs_lookup(const mfs_volume_t *vol, const char *name, mfs_dirent_t *out) {
     for (int i = 0; i < vol->n_files; i++) {
-        if (mac_name_eq(vol->files[i].name, name)) {
+        if (macroman_name_eq(vol->files[i].name, name)) {
             *out = vol->files[i];
             return 0;
         }

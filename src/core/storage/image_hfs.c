@@ -5,11 +5,10 @@
 // Read-only HFS / HFS+ catalog walker.  Loads the catalog file into memory
 // on open, scans every leaf node to collect catalog records in a flat
 // array, and answers directory enumeration / path lookup / fork reads
-// against that snapshot.  This trades a one-time O(n) scan for O(log n)
-// lookups against a full walk — realistic volumes (System 6/7 floppies,
-// 800 KB–400 MB A/UX-era HFS partitions, HFS+ CD-ROMs) have at most a few
-// thousand catalog entries, so the snapshot fits comfortably in RAM and
-// lookups are instant.
+// against that snapshot.  After the walk the records are ordered by parent
+// folder (the catalog's own key order) and indexed by parent CNID, so a
+// lookup or a directory listing finds its folder's records by binary
+// search and then scans only that folder's entries.
 //
 // HFS and HFS+ share the snapshot machinery (the flat cat_rec_t / xt_rec
 // arrays, lookup, readdir, and the extent-walking fork reader); only the
@@ -163,6 +162,11 @@ typedef struct cat_rec {
     hfs_fork_t rsrc_fork; // file only
     uint8_t finder_info[32];
     uint32_t mod_date; // Mac seconds since 1904
+    uint32_t seq; // position in the leaf walk (keeps the parent sort stable)
+    // Classic HFS only: the on-disk MacRoman name folded to upper case the
+    // way the File Manager compares names (macroman_fold).
+    uint8_t mac_key_len;
+    uint8_t mac_key[31];
 } cat_rec_t;
 
 // One leaf record from the Extents Overflow file.  Each one supplies an
@@ -189,14 +193,22 @@ struct hfs_volume {
     uint32_t alloc_block_size;
     uint64_t alloc_block0_byte_off; // partition_off + drAlBlSt * 512
     char volume_name[256]; // UTF-8; sized to hold a full HFS+ name
-    cat_rec_t *records;
+    bool classic; // classic HFS (MacRoman names) rather than HFS+
+    cat_rec_t *records; // ordered by parent CNID, catalog order within one
     size_t n_records;
-    // Extents Overflow snapshot.  Loaded eagerly at open time using
-    // the EO file's own inline extents (drXTExtRec in the MDB); the EO
-    // file is small enough in practice (usually < 8 KB) that walking it
-    // linearly per lookup is fine.  When the EO file *itself* is
-    // fragmented beyond 3 extents we fall back to whatever we managed to
-    // load — same compromise as the catalog file.
+    // One entry per folder that has children: its records are
+    // records[first .. first + count).  Sorted by parent CNID.
+    struct hfs_dir_slice {
+        uint32_t parent_cnid;
+        uint32_t first;
+        uint32_t count;
+    } *dirs;
+    size_t n_dirs;
+    // Extents Overflow snapshot.  Loaded eagerly at open time from the EO
+    // file's own inline extents (drXTExtRec in the MDB, or the Volume
+    // Header's extentsFile fork): the EO file never has overflow extents
+    // of its own.  It is small in practice (usually < 8 KB), so walking it
+    // linearly per lookup is fine.
     hfs_xt_rec_t *xt_records;
     size_t n_xt_records;
     size_t malformed_records; // B-tree leaf records dropped as malformed, all trees
@@ -204,8 +216,8 @@ struct hfs_volume {
 
 struct hfs_dir_iter {
     const hfs_volume_t *vol;
-    uint32_t parent_cnid;
-    size_t cursor;
+    size_t cursor; // next record of the folder's slice
+    size_t end; // one past the slice's last record
 };
 
 // ---- Helpers --------------------------------------------------------------
@@ -216,6 +228,7 @@ struct hfs_dir_iter {
 // inline extents.
 static void parse_fork(const uint8_t *rec_data, size_t logical_off, size_t ext_off, uint32_t file_id, uint8_t fork_type,
                        hfs_fork_t *out) {
+    memset(out, 0, sizeof(*out));
     out->logical_size = RD_BE32(rec_data + logical_off);
     out->file_id = file_id;
     out->fork_type = fork_type;
@@ -228,66 +241,6 @@ static void parse_fork(const uint8_t *rec_data, size_t logical_off, size_t ext_o
 // Read raw bytes from the image relative to the partition start.
 static int read_partition(hfs_volume_t *vol, uint64_t off, void *buf, size_t n) {
     return source_read_partition(vol->src, vol->partition_off, vol->partition_size, off, buf, n);
-}
-
-// ---- Catalog file assembly ------------------------------------------------
-
-// Read up to 3 extents of the catalog file into a freshly-allocated buffer.
-// Returns 0 on success, negated errno on failure; caller frees *out_buf.
-static int load_catalog_file(hfs_volume_t *vol, const uint8_t *mdb, uint8_t **out_buf, size_t *out_size) {
-    uint32_t cat_size = RD_BE32(mdb + MDB_OFF_CT_FL_SIZE);
-    if (cat_size == 0 || cat_size > 64 * 1024 * 1024) {
-        // 64 MiB cap guards against corruption; realistic catalogs are < 8 MiB.
-        return -EINVAL;
-    }
-    // Zeroed: a catalog cut short below (an extent past the partition, or
-    // one only the overflow file holds) leaves its tail unread, and the
-    // B-tree walk reads the whole declared size -- as empty nodes, never
-    // as uninitialised heap.
-    uint8_t *buf = calloc(1, cat_size);
-    if (!buf)
-        return -ENOMEM;
-
-    uint64_t filled = 0;
-    for (int i = 0; i < HFS_INLINE_EXTENTS && filled < cat_size; i++) {
-        uint32_t start = RD_BE16(mdb + MDB_OFF_CT_EXT_REC + i * 4);
-        uint32_t count = RD_BE16(mdb + MDB_OFF_CT_EXT_REC + i * 4 + 2);
-        if (count == 0)
-            continue;
-        uint64_t ext_bytes = (uint64_t)count * vol->alloc_block_size;
-        uint64_t byte_off = vol->alloc_block0_byte_off + (uint64_t)start * vol->alloc_block_size;
-        uint64_t take = cat_size - filled;
-        if (take > ext_bytes)
-            take = ext_bytes;
-        if (!image_range_fits(byte_off, take, vol->partition_size)) {
-            // Don't read past the end of the partition; catalog is malformed
-            // or the extent overflow file is needed.  Bail out; remaining
-            // bytes stay zeroed.
-            break;
-        }
-        int rc = read_partition(vol, byte_off, buf + filled, (size_t)take);
-        if (rc < 0) {
-            free(buf);
-            return rc;
-        }
-        filled += take;
-    }
-    if (filled == 0) {
-        free(buf);
-        return -EIO;
-    }
-    // The catalog's further extents are in the extents overflow file, which
-    // serves file forks only: what the inline ones do not cover stays zeros,
-    // and the files recorded there will not be found.  Say so, once.
-    if (filled < cat_size)
-        LOG(1,
-            "HFS catalog is %u bytes, its %d inline extents hold %llu; the rest (in the extents overflow file) is not "
-            "read",
-            (unsigned)cat_size, HFS_INLINE_EXTENTS, (unsigned long long)filled);
-
-    *out_buf = buf;
-    *out_size = cat_size;
-    return 0;
 }
 
 // ---- B-tree scan ----------------------------------------------------------
@@ -367,32 +320,38 @@ typedef struct {
     size_t n, cap;
 } xt_vec_t;
 
-// Append a zeroed record; NULL when out of memory.
-static cat_rec_t *cat_push(cat_vec_t *a) {
-    cat_rec_t *nv = gs_grow(a->v, &a->cap, a->n + 1, sizeof(*a->v), 64);
+// Append one zeroed element of `size` bytes to the array *v (n used, cap
+// allocated); NULL when out of memory.
+static void *vec_push(void **v, size_t *n, size_t *cap, size_t size, size_t min_cap) {
+    uint8_t *nv = gs_grow(*v, cap, *n + 1, size, min_cap);
     if (!nv)
         return NULL;
-    a->v = nv;
-    cat_rec_t *r = &a->v[a->n++];
-    memset(r, 0, sizeof(*r));
+    *v = nv;
+    void *r = nv + (*n)++ * size;
+    memset(r, 0, size);
     return r;
 }
 
-// Append a zeroed record; NULL when out of memory.
-static hfs_xt_rec_t *xt_push(xt_vec_t *a) {
-    hfs_xt_rec_t *nv = gs_grow(a->v, &a->cap, a->n + 1, sizeof(*a->v), 32);
-    if (!nv)
-        return NULL;
-    a->v = nv;
-    hfs_xt_rec_t *r = &a->v[a->n++];
-    memset(r, 0, sizeof(*r));
-    return r;
+static cat_rec_t *cat_push(cat_vec_t *a) {
+    return vec_push((void **)&a->v, &a->n, &a->cap, sizeof(*a->v), 64);
 }
+
+static hfs_xt_rec_t *xt_push(xt_vec_t *a) {
+    return vec_push((void **)&a->v, &a->n, &a->cap, sizeof(*a->v), 32);
+}
+
+// The catalog walk's state: the records, and (HFS+) the volume name the
+// root folder's thread (or, failing that, its folder record) supplies.
+typedef struct {
+    cat_vec_t recs;
+    char *vol_name;
+    size_t vol_name_cap;
+} hfs_cat_ctx_t;
 
 // Parse one HFS catalog leaf record into the cat_vec_t `ctx`.  Folder and
 // file records are kept; thread records are passed over.
 static int hfs_cat_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
-    cat_vec_t *recs = ctx;
+    cat_vec_t *recs = &((hfs_cat_ctx_t *)ctx)->recs;
     // Key: keyLen(1) + reserved(1) + parID(4) + nameLen(1) + name[]
     if (rec_size < 7) {
         return HFS_REC_MALFORMED;
@@ -430,8 +389,12 @@ static int hfs_cat_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
     if (!r)
         return -ENOMEM;
     r->parent_cnid = parent_cnid;
-    // Transcode the MacRoman on-disk name to UTF-8 once, at parse time.
+    // Transcode the MacRoman on-disk name to UTF-8 once, at parse time, and
+    // keep its folded form for lookups.
     macroman_to_utf8(rec + 7, name_len, r->name, sizeof(r->name));
+    r->mac_key_len = name_len;
+    for (uint8_t k = 0; k < name_len; k++)
+        r->mac_key[k] = macroman_fold(rec[7 + k]);
     r->record_type = type;
 
     if (type == CAT_REC_FOLDER && data_size >= 10) {
@@ -459,58 +422,11 @@ static int hfs_cat_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
 
 // ---- Extents Overflow file --------------------------------------------------
 //
-// Loads the EO file's three inline extents into memory at open time
-// (the same compromise as the catalog file — the EO file's own
-// fragmentation past 3 extents falls through unreached, but in practice
-// the EO file is tiny).  Walks its leaf chain and builds a flat sorted
-// list of (forkType, fileID, startBlock, extents[3]) records that
-// hfs_read_fork can binary-search when a request spills past a fork's
-// inline extents.
-
-// Read up to 3 extents of the extents-overflow file into a freshly
-// allocated buffer.  Behaves like load_catalog_file but reads
-// drXTFlSize / drXTExtRec instead.  Returns 0 on success, negated
-// errno on failure; caller frees *out_buf.  If the file is empty
-// (drXTFlSize == 0) this returns 0 with *out_size == 0.
-static int load_xt_file(hfs_volume_t *vol, const uint8_t *mdb, uint8_t **out_buf, size_t *out_size) {
-    uint32_t xt_size = RD_BE32(mdb + MDB_OFF_XT_FL_SIZE);
-    *out_buf = NULL;
-    *out_size = 0;
-    if (xt_size == 0)
-        return 0;
-    if (xt_size > 8 * 1024 * 1024)
-        return -EINVAL; // sanity cap
-    uint8_t *buf = malloc(xt_size);
-    if (!buf)
-        return -ENOMEM;
-    uint64_t filled = 0;
-    for (int i = 0; i < HFS_INLINE_EXTENTS && filled < xt_size; i++) {
-        uint32_t start = RD_BE16(mdb + MDB_OFF_XT_EXT_REC + i * 4);
-        uint32_t count = RD_BE16(mdb + MDB_OFF_XT_EXT_REC + i * 4 + 2);
-        if (count == 0)
-            continue;
-        uint64_t ext_bytes = (uint64_t)count * vol->alloc_block_size;
-        uint64_t byte_off = vol->alloc_block0_byte_off + (uint64_t)start * vol->alloc_block_size;
-        uint64_t take = xt_size - filled;
-        if (take > ext_bytes)
-            take = ext_bytes;
-        if (!image_range_fits(byte_off, take, vol->partition_size))
-            break;
-        int rc = read_partition(vol, byte_off, buf + filled, (size_t)take);
-        if (rc < 0) {
-            free(buf);
-            return rc;
-        }
-        filled += take;
-    }
-    if (filled == 0) {
-        free(buf);
-        return 0; // empty after all (corrupt header)
-    }
-    *out_buf = buf;
-    *out_size = (size_t)filled;
-    return 0;
-}
+// The EO file is loaded into memory at open time from its own inline
+// extents (it never has overflow extents of its own).  Its leaf chain
+// becomes a flat list of (forkType, fileID, startBlock, extents) records
+// that hfs_read_fork consults when a request runs past a fork's inline
+// extents -- the classic HFS catalog's own further extents among them.
 
 // Parse one EO leaf record into the xt_vec_t `ctx`.  Each record
 // in the EO B-tree has:
@@ -541,12 +457,13 @@ static int hfs_xt_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
     return HFS_REC_OK;
 }
 
-// Walk the EO B-tree's leaf chain and populate vol->xt_records.
-static int collect_xt_records(hfs_volume_t *vol, const uint8_t *xt_buf, size_t xt_size, size_t node_size,
-                              uint32_t first_leaf) {
+// Walk an extents-overflow leaf chain (HFS or HFS+, as `fn` parses it)
+// into vol->xt_records.
+static int collect_xt(hfs_volume_t *vol, const uint8_t *xt_buf, size_t xt_size, size_t node_size, uint32_t first_leaf,
+                      hfs_leaf_rec_fn fn, const char *tree) {
     xt_vec_t recs = {0};
-    int rc = hfs_btree_walk_leaves(vol, xt_buf, xt_size, node_size, first_leaf, hfs_xt_leaf_rec, &recs,
-                                   "HFS extents overflow", "the fork extents they hold will not be read");
+    int rc = hfs_btree_walk_leaves(vol, xt_buf, xt_size, node_size, first_leaf, fn, &recs, tree,
+                                   "the fork extents they hold will not be read");
     if (rc < 0) {
         free(recs.v);
         return rc;
@@ -576,6 +493,94 @@ static const hfs_xt_rec_t *find_xt_record(const hfs_volume_t *vol, uint8_t fork_
     return best;
 }
 
+// Read a whole special-file fork (catalog / extents) into a freshly
+// allocated buffer via the shared extent reader, following overflow
+// extents already loaded.  What no extent covers reads as zeros.  `cap`
+// bounds the allocation against a corrupt logicalSize.  Returns 0 on
+// success; caller frees *out_buf.
+static int read_fork_to_buffer(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t cap, uint8_t **out_buf,
+                               size_t *out_size) {
+    uint64_t sz = fork->logical_size;
+    if (sz == 0 || sz > cap)
+        return -EINVAL;
+    uint8_t *buf = malloc((size_t)sz);
+    if (!buf)
+        return -ENOMEM;
+    size_t got = 0;
+    int rc = hfs_read_fork(vol, fork, 0, buf, (size_t)sz, &got);
+    if (rc < 0) {
+        free(buf);
+        return rc;
+    }
+    *out_buf = buf;
+    *out_size = (size_t)sz;
+    return 0;
+}
+
+// Order by parent CNID, then by position in the leaf walk.
+static int cmp_parent_seq(const void *a, const void *b) {
+    const cat_rec_t *x = a, *y = b;
+    if (x->parent_cnid != y->parent_cnid)
+        return x->parent_cnid < y->parent_cnid ? -1 : 1;
+    return x->seq < y->seq ? -1 : (x->seq > y->seq);
+}
+
+// Order the records by parent CNID and build the per-folder index.  A
+// well-formed catalog is keyed by (parentID, name), so its leaf walk is
+// already in parent order and the sort is skipped; a damaged one is sorted,
+// keeping catalog order within each folder.
+static int index_by_parent(hfs_volume_t *vol) {
+    cat_rec_t *r = vol->records;
+    size_t n = vol->n_records;
+    bool sorted = true;
+    size_t n_dirs = n ? 1 : 0;
+    for (size_t i = 1; i < n; i++) {
+        if (r[i].parent_cnid < r[i - 1].parent_cnid)
+            sorted = false;
+        if (r[i].parent_cnid != r[i - 1].parent_cnid)
+            n_dirs++;
+    }
+    if (!sorted) {
+        for (size_t i = 0; i < n; i++)
+            r[i].seq = (uint32_t)i;
+        qsort(r, n, sizeof(*r), cmp_parent_seq);
+        n_dirs = n ? 1 : 0;
+        for (size_t i = 1; i < n; i++)
+            if (r[i].parent_cnid != r[i - 1].parent_cnid)
+                n_dirs++;
+    }
+    if (n_dirs == 0)
+        return 0;
+    vol->dirs = calloc(n_dirs, sizeof(*vol->dirs));
+    if (!vol->dirs)
+        return -ENOMEM;
+    size_t d = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (i == 0 || r[i].parent_cnid != r[i - 1].parent_cnid)
+            vol->dirs[d++] = (struct hfs_dir_slice){.parent_cnid = r[i].parent_cnid, .first = (uint32_t)i};
+        vol->dirs[d - 1].count++;
+    }
+    vol->n_dirs = n_dirs;
+    return 0;
+}
+
+// The folder `parent_cnid`'s records (binary search of the index); NULL
+// when it has none.
+static const struct hfs_dir_slice *find_slice(const hfs_volume_t *vol, uint32_t parent_cnid) {
+    size_t lo = 0, hi = vol->n_dirs;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        uint32_t p = vol->dirs[mid].parent_cnid;
+        if (p == parent_cnid)
+            return &vol->dirs[mid];
+        if (p < parent_cnid)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return NULL;
+}
+
 // The record array cut down to what it holds: it grew by doubling, and it
 // lives as long as the volume.
 static cat_rec_t *shrink_records(cat_rec_t *recs, size_t n, size_t cap) {
@@ -585,19 +590,20 @@ static cat_rec_t *shrink_records(cat_rec_t *recs, size_t n, size_t cap) {
     return fit ? fit : recs;
 }
 
-// Walk the catalog B-tree's leaf chain starting from firstLeaf.
-static int collect_catalog_records(hfs_volume_t *vol, const uint8_t *cat_buf, size_t cat_size, size_t node_size,
-                                   uint32_t first_leaf) {
-    cat_vec_t recs = {0};
-    int rc = hfs_btree_walk_leaves(vol, cat_buf, cat_size, node_size, first_leaf, hfs_cat_leaf_rec, &recs,
-                                   "HFS catalog", "the files they describe will not be found");
+// Walk a catalog leaf chain (HFS or HFS+, as `fn` parses it) into
+// vol->records (and, HFS+, vol->volume_name), then index it by parent.
+static int collect_catalog(hfs_volume_t *vol, const uint8_t *cat_buf, size_t cat_size, size_t node_size,
+                           uint32_t first_leaf, hfs_leaf_rec_fn fn, const char *tree) {
+    hfs_cat_ctx_t c = {.vol_name = vol->volume_name, .vol_name_cap = sizeof(vol->volume_name)};
+    int rc = hfs_btree_walk_leaves(vol, cat_buf, cat_size, node_size, first_leaf, fn, &c, tree,
+                                   "the files they describe will not be found");
     if (rc < 0) {
-        free(recs.v);
+        free(c.recs.v);
         return rc;
     }
-    vol->records = shrink_records(recs.v, recs.n, recs.cap);
-    vol->n_records = recs.n;
-    return 0;
+    vol->records = shrink_records(c.recs.v, c.recs.n, c.recs.cap);
+    vol->n_records = c.recs.n;
+    return index_by_parent(vol);
 }
 
 // ---- Comparison / lookup --------------------------------------------------
@@ -645,6 +651,7 @@ static hfs_volume_t *open_classic(source_t *src, uint64_t partition_byte_offset,
     hfs_volume_t *vol = calloc(1, sizeof(*vol));
     if (!vol)
         return NULL;
+    vol->classic = true;
     vol->src = source_retain(src);
     vol->partition_off = partition_byte_offset;
     vol->partition_size = partition_byte_size;
@@ -662,11 +669,37 @@ static hfs_volume_t *open_classic(source_t *src, uint64_t partition_byte_offset,
         vn_len = 27;
     macroman_to_utf8(mdb + MDB_OFF_VN + 1, vn_len, vol->volume_name, sizeof(vol->volume_name));
 
-    // Load catalog file.
+    // 1) Extents Overflow file first (drXTFlSize / drXTExtRec): it holds
+    // the further extents of any fork past its 3 inline ones -- the
+    // catalog's own included -- so the catalog read below can follow them.
+    // An empty or unreadable EO file is not an error; many small volumes
+    // have nothing in it.
+    hfs_fork_t xt_fork;
+    parse_fork(mdb, MDB_OFF_XT_FL_SIZE, MDB_OFF_XT_EXT_REC, HFSP_EXTENTS_FILE_ID, 0x00, &xt_fork);
+    uint8_t *xt = NULL;
+    size_t xt_size = 0;
+    if (xt_fork.logical_size > 0 && read_fork_to_buffer(vol, &xt_fork, 8u * 1024 * 1024, &xt, &xt_size) == 0 &&
+        xt_size >= 14 + HDR_OFF_NODE_SIZE + 2) {
+        size_t xt_node_size = RD_BE16(xt + 14 + HDR_OFF_NODE_SIZE);
+        if (node_size_ok(xt_node_size, HFS_NODE_MAX, xt_size))
+            (void)collect_xt(vol, xt, xt_size, xt_node_size, RD_BE32(xt + 14 + HDR_OFF_FIRST_LEAF), hfs_xt_leaf_rec,
+                             "HFS extents overflow"); // non-fatal
+    }
+    free(xt);
+
+    // 2) Catalog file (drCTFlSize / drCTExtRec, then file 4's overflow
+    // extents).  Its first extent must lie inside the partition: a catalog
+    // with nothing readable is not a volume.  64 MiB caps a corrupt size;
+    // realistic catalogs are < 8 MiB.
+    hfs_fork_t cat_fork;
+    parse_fork(mdb, MDB_OFF_CT_FL_SIZE, MDB_OFF_CT_EXT_REC, HFSP_CATALOG_FILE_ID, 0x00, &cat_fork);
+    uint64_t first_ext =
+        vol->alloc_block0_byte_off + (uint64_t)cat_fork.extents[0].start_ablock * vol->alloc_block_size;
+    uint64_t first_len = cat_fork.logical_size < vol->alloc_block_size ? cat_fork.logical_size : vol->alloc_block_size;
     uint8_t *cat = NULL;
     size_t cat_size = 0;
-    int rc = load_catalog_file(vol, mdb, &cat, &cat_size);
-    if (rc < 0) {
+    if (cat_fork.extents[0].num_ablocks == 0 || !image_range_fits(first_ext, first_len, vol->partition_size) ||
+        read_fork_to_buffer(vol, &cat_fork, 64u * 1024 * 1024, &cat, &cat_size) < 0) {
         hfs_close(vol);
         return NULL;
     }
@@ -689,32 +722,12 @@ static hfs_volume_t *open_classic(source_t *src, uint64_t partition_byte_offset,
     }
     uint32_t first_leaf = RD_BE32(cat + 14 + HDR_OFF_FIRST_LEAF);
 
-    rc = collect_catalog_records(vol, cat, cat_size, node_size, first_leaf);
+    int rc = collect_catalog(vol, cat, cat_size, node_size, first_leaf, hfs_cat_leaf_rec, "HFS catalog");
     free(cat);
     if (rc < 0) {
         hfs_close(vol);
         return NULL;
     }
-
-    // Extents Overflow file — populates vol->xt_records for any fork
-    // that spills past its 3 inline extents.  Empty / missing EO file is
-    // not an error; many small volumes have nothing in it.  We tolerate
-    // partial reads of the EO file itself for the same reason we
-    // tolerate partial reads of the catalog: realistic volumes keep
-    // these special files small enough to fit in their inline extents.
-    uint8_t *xt = NULL;
-    size_t xt_size = 0;
-    if (load_xt_file(vol, mdb, &xt, &xt_size) == 0 && xt != NULL && xt_size >= 14 + HDR_OFF_NODE_SIZE + 2) {
-        size_t xt_node_size = RD_BE16(xt + 14 + HDR_OFF_NODE_SIZE);
-        if (node_size_ok(xt_node_size, HFS_NODE_MAX, xt_size)) {
-            uint32_t xt_first_leaf = RD_BE32(xt + 14 + HDR_OFF_FIRST_LEAF);
-            if (collect_xt_records(vol, xt, xt_size, xt_node_size, xt_first_leaf) < 0) {
-                // Non-fatal — fall through with whatever (if anything)
-                // we did manage to collect.
-            }
-        }
-    }
-    free(xt);
     return vol;
 }
 
@@ -786,29 +799,6 @@ static void parse_hfsplus_fork(const uint8_t *fd, uint32_t file_id, uint8_t fork
     }
 }
 
-// Read a whole special-file fork (catalog / extents) into a freshly
-// allocated buffer via the shared extent reader.  `cap` bounds the
-// allocation against a corrupt logicalSize.  Returns 0 on success; caller
-// frees *out_buf.
-static int read_fork_to_buffer(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t cap, uint8_t **out_buf,
-                               size_t *out_size) {
-    uint64_t sz = fork->logical_size;
-    if (sz == 0 || sz > cap)
-        return -EINVAL;
-    uint8_t *buf = malloc((size_t)sz);
-    if (!buf)
-        return -ENOMEM;
-    size_t got = 0;
-    int rc = hfs_read_fork(vol, fork, 0, buf, (size_t)sz, &got);
-    if (rc < 0) {
-        free(buf);
-        return rc;
-    }
-    *out_buf = buf;
-    *out_size = (size_t)sz;
-    return 0;
-}
-
 // Parse one HFS+ extents-overflow leaf record.  Key is a fixed 10-byte
 // HFSPlusExtentKey; data is 8 extent descriptors (64 bytes).
 static int hfsp_xt_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
@@ -835,34 +825,11 @@ static int hfsp_xt_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
     return HFS_REC_OK;
 }
 
-// Walk the HFS+ extents-overflow leaf chain into vol->xt_records.
-static int collect_hfsplus_xt(hfs_volume_t *vol, const uint8_t *xt_buf, size_t xt_size, size_t node_size,
-                              uint32_t first_leaf) {
-    xt_vec_t recs = {0};
-    int rc = hfs_btree_walk_leaves(vol, xt_buf, xt_size, node_size, first_leaf, hfsp_xt_leaf_rec, &recs,
-                                   "HFS+ extents overflow", "the fork extents they hold will not be read");
-    if (rc < 0) {
-        free(recs.v);
-        return rc;
-    }
-    vol->xt_records = recs.v;
-    vol->n_xt_records = recs.n;
-    return 0;
-}
-
-// The HFS+ catalog walk's state: the records, and the volume name the root
-// folder's thread (or, failing that, its folder record) supplies.
-typedef struct {
-    cat_vec_t recs;
-    char *vol_name;
-    size_t vol_name_cap;
-} hfsp_cat_ctx_t;
-
 // Parse one HFS+ catalog leaf record, appending folder/file records.
 // Thread records are passed over, except the root folder's thread (and the
 // root folder record itself), from which we recover the volume name.
 static int hfsp_cat_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
-    hfsp_cat_ctx_t *c = ctx;
+    hfs_cat_ctx_t *c = ctx;
     if (rec_size < 2)
         return HFS_REC_MALFORMED;
     // HFSPlusCatalogKey: keyLength(2) parentID(4) nodeName{len:2, UTF16}.
@@ -923,21 +890,6 @@ static int hfsp_cat_leaf_rec(void *ctx, const uint8_t *rec, size_t rec_size) {
     return HFS_REC_OK;
 }
 
-// Walk the HFS+ catalog leaf chain into vol->records (and vol->volume_name).
-static int collect_hfsplus_catalog(hfs_volume_t *vol, const uint8_t *cat_buf, size_t cat_size, size_t node_size,
-                                   uint32_t first_leaf) {
-    hfsp_cat_ctx_t c = {.vol_name = vol->volume_name, .vol_name_cap = sizeof(vol->volume_name)};
-    int rc = hfs_btree_walk_leaves(vol, cat_buf, cat_size, node_size, first_leaf, hfsp_cat_leaf_rec, &c, "HFS+ catalog",
-                                   "the files they describe will not be found");
-    if (rc < 0) {
-        free(c.recs.v);
-        return rc;
-    }
-    vol->records = shrink_records(c.recs.v, c.recs.n, c.recs.cap);
-    vol->n_records = c.recs.n;
-    return 0;
-}
-
 // Open an HFS+ / HFSX volume whose Volume Header sits at offset 1024 from
 // `partition_byte_offset`.  Returns NULL on any error.
 static hfs_volume_t *open_plus(source_t *src, uint64_t partition_byte_offset, uint64_t partition_byte_size) {
@@ -978,7 +930,8 @@ static hfs_volume_t *open_plus(source_t *src, uint64_t partition_byte_offset, ui
                 uint32_t xt_first = RD_BE32(xt + 14 + HDR_OFF_FIRST_LEAF);
                 // An empty extents tree (firstLeafNode == 0) is normal.
                 if (xt_first != 0 && node_size_ok(xt_node, HFSP_NODE_MAX, xt_size))
-                    (void)collect_hfsplus_xt(vol, xt, xt_size, xt_node, xt_first); // non-fatal
+                    (void)collect_xt(vol, xt, xt_size, xt_node, xt_first, hfsp_xt_leaf_rec,
+                                     "HFS+ extents overflow"); // non-fatal
             }
             free(xt);
         }
@@ -1005,7 +958,7 @@ static hfs_volume_t *open_plus(source_t *src, uint64_t partition_byte_offset, ui
         hfs_close(vol);
         return NULL;
     }
-    int rc = collect_hfsplus_catalog(vol, cat, cat_size, node_size, first_leaf);
+    int rc = collect_catalog(vol, cat, cat_size, node_size, first_leaf, hfsp_cat_leaf_rec, "HFS+ catalog");
     free(cat);
     if (rc < 0) {
         hfs_close(vol);
@@ -1062,6 +1015,7 @@ void hfs_close(hfs_volume_t *vol) {
     if (!vol)
         return;
     free(vol->records);
+    free(vol->dirs);
     free(vol->xt_records);
     source_release(vol->src);
     free(vol);
@@ -1075,16 +1029,30 @@ size_t hfs_malformed_records(const hfs_volume_t *vol) {
     return vol ? vol->malformed_records : 0;
 }
 
-// Find a record with the given parent CNID and UTF-8 name.  O(n) scan; fine
-// for realistic catalog sizes.
+// Find a record with the given parent CNID and UTF-8 name, scanning only
+// that folder's records.  Classic HFS compares as the File Manager does:
+// both names in MacRoman, upper-cased by macroman_fold, so "crème" and
+// "CRÈME" stay distinct while "café" finds "CAFÉ"; a name MacRoman cannot
+// hold matches nothing.  HFS+ keeps the VFS-wide mac_name_eq.
 static const cat_rec_t *find_child(const hfs_volume_t *vol, uint32_t parent_cnid, const char *name) {
-    for (size_t i = 0; i < vol->n_records; i++) {
-        const cat_rec_t *r = &vol->records[i];
-        if (r->parent_cnid != parent_cnid)
-            continue;
+    const struct hfs_dir_slice *d = find_slice(vol, parent_cnid);
+    if (!d)
+        return NULL;
+    const cat_rec_t *r = vol->records + d->first;
+    const cat_rec_t *end = r + d->count;
+    if (vol->classic) {
+        uint8_t key[255];
+        int len = macroman_name_key(name, key, sizeof(key));
+        if (len < 0 || len > 31)
+            return NULL;
+        for (; r < end; r++)
+            if (r->mac_key_len == len && memcmp(r->mac_key, key, (size_t)len) == 0)
+                return r;
+        return NULL;
+    }
+    for (; r < end; r++)
         if (mac_name_eq(r->name, name))
             return r;
-    }
     return NULL;
 }
 
@@ -1098,10 +1066,8 @@ int hfs_lookup(hfs_volume_t *vol, const char *const *components, size_t nc, hfs_
         snprintf(out->name, sizeof(out->name), "%s", vol->volume_name);
         out->is_dir = true;
         out->cnid = HFS_ROOT_ID;
-        // Count root-level children to populate valence.
-        for (size_t i = 0; i < vol->n_records; i++)
-            if (vol->records[i].parent_cnid == HFS_ROOT_ID)
-                out->valence++;
+        const struct hfs_dir_slice *root = find_slice(vol, HFS_ROOT_ID);
+        out->valence = root ? root->count : 0;
         return 0;
     }
     uint32_t parent = HFS_ROOT_ID;
@@ -1128,27 +1094,69 @@ hfs_dir_iter_t *hfs_opendir_cnid(hfs_volume_t *vol, uint32_t parent_cnid) {
     if (!iter)
         return NULL;
     iter->vol = vol;
-    iter->parent_cnid = parent_cnid;
-    iter->cursor = 0;
+    const struct hfs_dir_slice *d = find_slice(vol, parent_cnid);
+    if (d) {
+        iter->cursor = d->first;
+        iter->end = (size_t)d->first + d->count;
+    }
     return iter;
 }
 
 int hfs_readdir_next(hfs_dir_iter_t *iter, hfs_dirent_t *out) {
     if (!iter || !out)
         return -EINVAL;
-    const hfs_volume_t *vol = iter->vol;
-    while (iter->cursor < vol->n_records) {
-        const cat_rec_t *r = &vol->records[iter->cursor++];
-        if (r->parent_cnid != iter->parent_cnid)
-            continue;
-        fill_dirent(r, out);
-        return 1;
-    }
-    return 0;
+    if (iter->cursor >= iter->end)
+        return 0;
+    fill_dirent(&iter->vol->records[iter->cursor++], out);
+    return 1;
 }
 
 void hfs_closedir_iter(hfs_dir_iter_t *iter) {
     free(iter);
+}
+
+// One fork read in progress: the request, how much of it is filled, and
+// how far along the fork the extent walk is.
+typedef struct {
+    hfs_volume_t *vol;
+    uint64_t off; // fork offset the request starts at
+    size_t n; // bytes requested (clamped to the fork)
+    uint8_t *dst;
+    size_t done; // bytes filled so far
+    uint64_t cursor; // fork byte offset where the next extent starts
+    uint64_t blocks; // fork allocation blocks walked so far
+} fork_read_t;
+
+// Walk one extent of `count` allocation blocks starting at volume block
+// `start`: copy the part of it the request still needs, then advance past
+// it.  An extent outside the partition is a hole, zero-filled like any
+// range no extent covers -- not a reason to fail the whole fork.  Returns
+// 0, or a negated errno when the read fails.
+static int fork_read_extent(fork_read_t *fr, uint32_t start, uint32_t count) {
+    hfs_volume_t *vol = fr->vol;
+    uint64_t ext_bytes = (uint64_t)count * vol->alloc_block_size;
+    if (ext_bytes == 0)
+        return 0;
+    uint64_t ext_end = fr->cursor + ext_bytes;
+    uint64_t want = fr->off + fr->done;
+    if (fr->done < fr->n && want < ext_end) {
+        uint64_t rel = (want > fr->cursor) ? (want - fr->cursor) : 0;
+        uint64_t take = ext_bytes - rel;
+        if (take > fr->n - fr->done)
+            take = fr->n - fr->done;
+        uint64_t at = vol->alloc_block0_byte_off + (uint64_t)start * vol->alloc_block_size + rel;
+        if (image_range_fits(at, take, vol->partition_size)) {
+            int rc = read_partition(vol, at, fr->dst + fr->done, (size_t)take);
+            if (rc < 0)
+                return rc;
+        } else {
+            memset(fr->dst + fr->done, 0, (size_t)take);
+        }
+        fr->done += (size_t)take;
+    }
+    fr->cursor = ext_end;
+    fr->blocks += count;
+    return 0;
 }
 
 int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t off, void *buf, size_t n, size_t *nread) {
@@ -1165,97 +1173,60 @@ int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t off, void 
     if (n > remaining)
         n = (size_t)remaining;
 
-    uint8_t *dst = buf;
-    size_t done = 0;
-    uint64_t cursor = 0; // logical byte offset at start of extent
-    uint32_t blocks_consumed = 0; // logical allocation blocks consumed so far
-
-    // Helper closure: read from one extent if it overlaps the request,
-    // updating `done` and `cursor`/`blocks_consumed`.  Returns 0 on
-    // success, negated errno on read failure.
-#define APPLY_EXTENT(START, COUNT)                                                                                     \
-    do {                                                                                                               \
-        uint64_t ext_bytes = (uint64_t)(COUNT) * vol->alloc_block_size;                                                \
-        if (ext_bytes != 0) {                                                                                          \
-            uint64_t ext_end = cursor + ext_bytes;                                                                     \
-            if (off + done < ext_end) {                                                                                \
-                uint64_t rel = (off + done > cursor) ? (off + done - cursor) : 0;                                      \
-                uint64_t take = ext_bytes - rel;                                                                       \
-                if (take > n - done)                                                                                   \
-                    take = n - done;                                                                                   \
-                uint64_t ext_start_byte = vol->alloc_block0_byte_off + (uint64_t)(START) * vol->alloc_block_size;      \
-                if (image_range_fits(ext_start_byte + rel, take, vol->partition_size)) {                               \
-                    int rc_ = read_partition(vol, ext_start_byte + rel, dst + done, (size_t)take);                     \
-                    if (rc_ < 0)                                                                                       \
-                        return rc_;                                                                                    \
-                } else {                                                                                               \
-                    /* An extent outside the partition is a hole, zero-filled like any range no extent */              \
-                    /* covers -- not a reason to fail the whole fork. */                                               \
-                    memset(dst + done, 0, (size_t)take);                                                               \
-                }                                                                                                      \
-                done += (size_t)take;                                                                                  \
-            }                                                                                                          \
-            cursor = ext_end;                                                                                          \
-            blocks_consumed += (uint32_t)(COUNT);                                                                      \
-        }                                                                                                              \
-    } while (0)
+    fork_read_t fr = {.vol = vol, .off = off, .n = n, .dst = buf};
 
     // 1) Inline extents from the catalog record (3 for HFS, up to 8 for
     // HFS+; unused trailing slots have num_ablocks==0 and are skipped).
-    for (int i = 0; i < HFS_FORK_EXTENTS && done < n; i++) {
-        APPLY_EXTENT(fork->extents[i].start_ablock, fork->extents[i].num_ablocks);
+    for (int i = 0; i < HFS_FORK_EXTENTS && fr.done < n; i++) {
+        int rc = fork_read_extent(&fr, fork->extents[i].start_ablock, fork->extents[i].num_ablocks);
+        if (rc < 0)
+            return rc;
     }
 
-    // 2) Extents Overflow file — repeatedly look up the next EO record
-    // for (fork_type, file_id) whose start_block matches our current
-    // logical position.  Each EO record supplies 3 more extents; chain
-    // them together until either the request is satisfied or no more
-    // records cover us (in which case the tail zero-fills, same as the
-    // pre-EO behaviour).
-    while (done < n && fork->file_id != 0) {
-        const hfs_xt_rec_t *xt = find_xt_record(vol, fork->fork_type, fork->file_id, blocks_consumed);
+    // 2) Extents Overflow file — repeatedly look up the EO record for
+    // (fork_type, file_id) that covers the fork block the walk has reached,
+    // and walk its extents.  A record that lies wholly before the
+    // requested offset still advances the walk (by blocks, with nothing
+    // copied), so progress is measured in blocks.  Stop when no record
+    // covers the walk's position or one advances nothing (a malformed
+    // chain); each record is walked at most once on a well-formed volume,
+    // which bounds the loop.
+    for (size_t guard = 0; fr.done < n && fork->file_id != 0 && guard <= vol->n_xt_records; guard++) {
+        if (fr.blocks > UINT32_MAX)
+            break;
+        const hfs_xt_rec_t *xt = find_xt_record(vol, fork->fork_type, fork->file_id, (uint32_t)fr.blocks);
         if (!xt)
             break;
-        // Skip past any blocks within this EO record that lie before
-        // our logical cursor (defensive — find_xt_record returns the
-        // record whose start_block <= blocks_consumed, so the first
-        // extent in the record covers blocks [start_block, start_block
-        // + extents[0].num_ablocks), and we may need to skip some of
-        // those if the previous record's extents stopped mid-coverage).
-        uint32_t rec_block = xt->start_block;
-        if (rec_block > blocks_consumed)
-            break; // gap — should not happen on a well-formed volume
-        size_t inflight_done = done;
-        for (int i = 0; i < HFS_FORK_EXTENTS && done < n; i++) {
+        uint64_t blocks_before = fr.blocks;
+        // The record covers fork blocks [start_block, start_block + sum of
+        // its extents).  Skip the part of it the walk has already passed.
+        uint64_t rec_block = xt->start_block;
+        for (int i = 0; i < HFS_FORK_EXTENTS && fr.done < n; i++) {
             uint32_t ext_count = xt->extents[i].num_ablocks;
             if (ext_count == 0)
                 continue;
-            uint32_t ext_start_block = xt->extents[i].start_ablock;
-            if (rec_block + ext_count <= blocks_consumed) {
-                // Already past this extent (shouldn't really happen
-                // since find_xt_record picks the latest applicable
-                // record, but be defensive).
+            if (rec_block + ext_count <= fr.blocks) {
                 rec_block += ext_count;
                 continue;
             }
-            uint32_t skip_blocks = (blocks_consumed > rec_block) ? (blocks_consumed - rec_block) : 0;
-            APPLY_EXTENT(ext_start_block + skip_blocks, ext_count - skip_blocks);
+            uint32_t skip = (fr.blocks > rec_block) ? (uint32_t)(fr.blocks - rec_block) : 0;
+            int rc = fork_read_extent(&fr, xt->extents[i].start_ablock + skip, ext_count - skip);
+            if (rc < 0)
+                return rc;
             rec_block += ext_count;
         }
-        if (done == inflight_done) {
-            // Didn't make any forward progress; bail to avoid infinite loop
-            // on a malformed EO record.
+        if (fr.blocks == blocks_before)
             break;
-        }
     }
 
-#undef APPLY_EXTENT
-
-    // Whatever isn't covered by inline + overflow extents (typically:
-    // the EO file itself is fragmented past 3 extents, or the volume
-    // is corrupt) zero-pads to satisfy the logical_size contract.
-    if (done < n)
-        memset(dst + done, 0, n - done);
+    // Whatever isn't covered by inline + overflow extents (a fork whose
+    // extents are missing, or a corrupt volume) zero-pads to satisfy the
+    // logical_size contract.
+    if (fr.done < n) {
+        LOG(2, "fork %u/%02x: bytes %llu..%llu are in no extent; read as zeros", (unsigned)fork->file_id,
+            (unsigned)fork->fork_type, (unsigned long long)(off + fr.done), (unsigned long long)(off + n));
+        memset(fr.dst + fr.done, 0, n - fr.done);
+    }
     if (nread)
         *nread = n;
     return 0;
