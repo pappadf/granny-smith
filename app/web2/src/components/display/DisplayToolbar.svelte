@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { machine, setZoom, ZOOM_MIN, ZOOM_MAX } from '@/state/machine.svelte';
+  import { machine, setZoom, setZoomFit, ZOOM_MIN, ZOOM_MAX } from '@/state/machine.svelte';
   import {
     layout,
     setPanelPos,
@@ -35,6 +35,7 @@
     setRecorderAudio,
   } from '@/bus';
   import { recorder, type RecorderRate } from '@/state/recorder.svelte';
+  import Button from '../ui/Button.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import SegmentedControl from '../ui/SegmentedControl.svelte';
   import Separator from '../ui/Separator.svelte';
@@ -400,6 +401,12 @@
           disabled: !isLive || machine.zoom >= ZOOM_MAX,
           action: () => setZoom(machine.zoom + 10),
         },
+        {
+          label: 'Fit',
+          checked: machine.zoomFit,
+          disabled: !isLive,
+          action: setZoomFit,
+        },
       ]);
     if (off('actions')) {
       const g: ContextMenuItem[] = [
@@ -540,6 +547,17 @@
         disabled={!isLive || machine.zoom >= ZOOM_MAX}
         onclick={() => setZoom(machine.zoom + 10)}
       />
+      <!-- Back to the automatic fit after a zoom was chosen (E2-06). -->
+      <Button
+        variant="ghost"
+        class="zoom-fit"
+        title="Fit the screen to the window, at a whole-number zoom"
+        aria-pressed={machine.zoomFit}
+        disabled={!isLive}
+        onclick={setZoomFit}
+      >
+        Fit
+      </Button>
     </div>
   {/if}
   {#if !off('actions')}
@@ -650,6 +668,10 @@
   /* Recording: the stop button is red. */
   .tg.actions :global(.record-btn[data-recording]) {
     color: var(--gs-danger-solid);
+  }
+  /* Fit is a toggle: pressed while the zoom follows the display area. */
+  .tg :global(.zoom-fit[aria-pressed='true']) {
+    background: var(--gs-icon-button-bg-pressed);
   }
   .layout-controls {
     display: flex;

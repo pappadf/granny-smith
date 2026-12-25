@@ -1,25 +1,37 @@
-import { describe, it, expect } from 'vitest';
-import { machine, fitZoom, setZoom } from '@/state/machine.svelte';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { machine, fitZoom, fitZoomFor, setZoom, setZoomFit } from '@/state/machine.svelte';
 
-// Until the user picks a zoom, the screen is fitted to the display area:
-// the largest 10 % step up to the 200 % default.  (One module, one
-// sequence: the user's choice is sticky.)
+beforeEach(() => setZoomFit());
+
+// Until the user picks a zoom, the screen is fitted to the display area at
+// the largest whole-number zoom, 100 %, 200 % or 300 %, or 50 % when even
+// 100 % does not fit: a fractional zoom turns a 1-bit dither into moiré
+// (E2-12).
 describe('fitZoom', () => {
-  it('fits a 640x480 screen into a 1380x560 area at 110 %', () => {
+  it('fits a 640x480 screen into a 1380x560 area at 100 %, not 110 %', () => {
     fitZoom(640, 480, 1, 1380, 560);
-    expect(machine.zoom).toBe(110);
+    expect(machine.zoom).toBe(100);
   });
 
-  it('keeps a compact Mac at the 200 % default', () => {
+  it('a compact Mac in the default window: 200 %, not 140 %', () => {
     fitZoom(512, 342, 1, 1380, 900);
     expect(machine.zoom).toBe(200);
+    fitZoom(512, 342, 1, 1380, 500);
+    expect(machine.zoom).toBe(100);
   });
 
-  it('shrinks a large screen below 100 % to fit (a 21-inch 1152x870)', () => {
+  it('goes up to 300 % in a large window, and no further', () => {
+    expect(fitZoomFor(512, 342, 1, 1600, 1100)).toBe(300);
+    expect(fitZoomFor(512, 342, 1, 4000, 3000)).toBe(300);
+  });
+
+  it('takes 50 % when even 100 % does not fit (a 21-inch 1152x870)', () => {
     fitZoom(1152, 870, 1, 1360, 504);
     expect(machine.zoom).toBe(50);
     fitZoom(1152, 870, 1, 1360, 796);
-    expect(machine.zoom).toBe(90);
+    expect(machine.zoom).toBe(50);
+    fitZoom(1152, 870, 1, 1360, 870);
+    expect(machine.zoom).toBe(100);
   });
 
   it('never goes below 50 % (a larger screen scrolls)', () => {
@@ -28,14 +40,18 @@ describe('fitZoom', () => {
   });
 
   it('counts tall pixels (the Lisa: 1.5)', () => {
-    fitZoom(720, 364, 1.5, 1500, 700);
-    expect(machine.zoom).toBe(120);
+    expect(fitZoomFor(720, 364, 1.5, 1500, 700)).toBe(100);
+    expect(fitZoomFor(720, 364, 1.5, 1500, 1100)).toBe(200);
   });
 
-  it('leaves a zoom the user chose alone', () => {
+  it('leaves a zoom the user chose alone until Fit', () => {
     setZoom(170);
+    expect(machine.zoomFit).toBe(false);
     fitZoom(640, 480, 1, 1380, 560);
     expect(machine.zoom).toBe(170);
+    setZoomFit();
+    fitZoom(640, 480, 1, 1380, 560);
+    expect(machine.zoom).toBe(100);
   });
 
   it('lets the user zoom down to 50 % and no further', () => {

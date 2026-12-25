@@ -120,6 +120,9 @@ interface MachineState {
   jitKb: number;
   ppc: boolean;
   zoom: number;
+  // The zoom follows the display area (fitZoom) until the user picks one;
+  // the toolbar's Fit turns it back on.
+  zoomFit: boolean;
 }
 
 export type CpuEngine = '' | 'interpreter' | 'predecoded' | 'jit';
@@ -155,26 +158,43 @@ export const machine: MachineState = $state({
   jitKb: 0,
   ppc: false,
   zoom: 200,
+  zoomFit: true,
 });
 
 // The zoom's limits: the zoom buttons are disabled at them.
 export const ZOOM_MIN = 50;
 export const ZOOM_MAX = 300;
 
-// Whether the user has chosen a zoom.  Until they do, the display fits the
-// screen (fitZoom): the default 200 % cut off anything larger than a
-// compact Mac's screen in an ordinary window.
-let zoomChosen = false;
-
+// A zoom the user chose: the automatic fit stops until they choose Fit.
 export function setZoom(value: number): void {
-  zoomChosen = true;
+  machine.zoomFit = false;
   machine.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(value)));
 }
 
-// The largest zoom, in 10 % steps from 50 % up to the 200 % default, at
-// which a `width` × `height` screen (pixel aspect parH/parW) fits a
-// `boxW` × `boxH` display area.  Applied only while the user has not set a
-// zoom; at 50 % a screen still too big for the area scrolls.
+// Back to the automatic fit (the toolbar's Fit): the screen view refits
+// at once, since it follows `zoomFit`.
+export function setZoomFit(): void {
+  machine.zoomFit = true;
+}
+
+// The zoom at which a `width` x `height` screen (pixel aspect parH/parW)
+// fits a `boxW` x `boxH` display area: the largest whole multiple, 100 %,
+// 200 % or 300 %, so that every Mac pixel is the same number of screen
+// pixels and a 1-bit dither stays sharp (E2-12) -- or 50 % when even 100 %
+// is too big (a screen still too big for the area at 50 % scrolls).
+export function fitZoomFor(
+  width: number,
+  height: number,
+  aspect: number,
+  boxW: number,
+  boxH: number,
+): number {
+  const fits = Math.min(boxW / width, boxH / (height * aspect));
+  return fits >= 1 ? Math.min(ZOOM_MAX, Math.floor(fits) * 100) : ZOOM_MIN;
+}
+
+// Fits the zoom to the display area (fitZoomFor), while the user has not
+// chosen a zoom.
 export function fitZoom(
   width: number,
   height: number,
@@ -182,9 +202,8 @@ export function fitZoom(
   boxW: number,
   boxH: number,
 ): void {
-  if (zoomChosen || width <= 0 || height <= 0 || boxW <= 0 || boxH <= 0) return;
-  const fits = Math.min(boxW / width, boxH / (height * aspect)) * 100;
-  machine.zoom = Math.max(ZOOM_MIN, Math.min(200, Math.floor(fits / 10) * 10));
+  if (!machine.zoomFit || width <= 0 || height <= 0 || boxW <= 0 || boxH <= 0) return;
+  machine.zoom = fitZoomFor(width, height, aspect, boxW, boxH);
 }
 
 // Whether the user has chosen a pacing mode in this page (the toolbar, or

@@ -81,10 +81,12 @@
     const w = machine.screen.width;
     const h = machine.screen.height;
     const aspect = machine.screen.parH / machine.screen.parW;
+    // Read here so that choosing Fit refits at once.
+    const auto = machine.zoomFit;
     // Only a machine's screen is fitted: with none, the display is the
     // Welcome view's and the zoom stays as it is.
     const live = machine.status === 'running' || machine.status === 'paused';
-    if (!view || !wrap || !live) return;
+    if (!view || !wrap || !live || !auto) return;
     const cs = getComputedStyle(wrap);
     const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
     const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
