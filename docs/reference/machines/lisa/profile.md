@@ -32,8 +32,8 @@ this purpose: "This interface is normally used to connect a hard disk, such as t
 Lisa" [1] §3.5.2, and the hardware manual's parallel-port chapter describes the ProFile as "a typical
 application" of it [1] §6.5 p. 6-46. The Widget is the same protocol on an internal cable: the 10 MB
 integral Winchester of the Lisa 2/10 and the rebadged Macintosh XL (§1.2). Apple's Boot ROM and OS driver
-source call the drive-side controller **"Pippin"** ("did pippin return state requested?" [3] `FINDDD2`;
-[4] `PROFASM/RESPOND`) — an Apple-internal name, used here only as the source comments use it.
+call the drive-side controller **"Pippin"** ([3] `FINDDD2`; [4] `PROFASM/RESPOND`) — an Apple-internal
+name, used here only as a name.
 
 The interface is **not SCSI** — the Lisa predates it and carries no SCSI hardware — and it is equally not
 the Z8530: the Z8530 SCC serves the two *serial* ports only ([1] §6.4; [lisa.md](lisa.md) §15). The hard-disk
@@ -54,8 +54,7 @@ interface — seek, data separation, media-level CRC, defect sparing — belongs
 The type byte comes from the ROM's power-on machine detection ([lisa.md](lisa.md) §16.2). On a machine with
 the internal drive the ROM *skips* the external-ProFile probe — the boot-menu builder's comment is
 "skip check if internal disk", and it offers only the integral-drive icon — because the built-in parallel
-interface is occupied by the Widget [3] `ICONCHK` (*observed* in the released
-ROM source). The Widget is therefore not a second port — it is the *same* port, internally cabled
+interface is occupied by the Widget [3] `ICONCHK`. The Widget is therefore not a second port — it is the *same* port, internally cabled
 (*inferred — unverified*: no schematic in the evidence set shows the internal cable, but the ROM drives both
 drive types through the identical VIA2 protocol and buffer addresses).
 
@@ -162,7 +161,7 @@ and the VIA1 map — is [lisa.md](lisa.md) §10.2 and is not repeated here. What
 - Register selection is on address lines **A3–A6** (16 locations), device select on `DSKPT/` + VMA, clocked
   by the 6800-style `E` signal [1] §6.5.1 p. 6-47 — which is why the whole `$00D800`–`$00D9FF` window
   aliases the 16 registers and the two documented base images both work.
-- The Boot ROM addresses VIA2 at `$00FCD901` [3] `RM248.E` (`VIA2BASE`), i.e. the manual's `$D901` alias;
+- The Boot ROM addresses VIA2 at `$00FCD901` [3] `` (`VIA2BASE`), i.e. the manual's `$D901` alias;
   the released OS driver uses the `$D801` alias (`hwbase := iospacemmu*$20000 + $0D801`, with
   `iospacemmu = 126`, so logical `$FCD801`) [4] `PROFDRVR`.
 - The OS driver computes its parity/reset handle as `hwbase + $400` — logical `$FCDC01`, i.e. I/O-space
@@ -355,7 +354,7 @@ returned by the driver's `dcontrol 15` call [4] `PROFDRVR`.
 ### 3.6 Block and page-label format
 
 Each block is **532 bytes on the interface: a 20-byte tag ("page label") header plus 512 data bytes**
-(*observed*: Boot ROM equates `HDRSIZE = 20`, `BLKSIZE = 512` [3] `RM248.E`; loader equate
+(*observed*: Boot ROM equates `HDRSIZE = 20`, `BLKSIZE = 512` [3] ``; loader equate
 `disk_header = 20` "20 byte soft header with profile/widget" [4] `LDEQU`). The OS expands the wire label
 into a 24-byte in-memory record — the "pagelabel" / distributed-directory record the file system chains
 [4] `DRIVERDEFS`:
@@ -466,7 +465,7 @@ request — up to 16 resets before giving up with the bad-response error.
 - The drive runs a **power-on self-test of about 80 seconds**; the ROM's ready-wait "is presently set for
   about 100 seconds to allow enough time for normal Profile startup time of about 80 seconds" [3] `CHKBSY`
   comment. Equates: startup timeout **3 minutes** after power-up, **100 s** after reset, per-command read
-  timeout **~16 s**, response timeout `$FFFF` loop iterations [3] `RM248.E` (`STRTIME`, `RSTRTIME`,
+  timeout **~16 s**, response timeout `$FFFF` loop iterations [3] `` (`STRTIME`, `RSTRTIME`,
   `RDTIME`, `RSPTIME`).
 - The OS driver's own timeout budget is 100 timer ticks — "5 secs before timeout on 2-port … 12 secs on
   parallel" [4] `PROFDRVR` — and its per-handshake poll is `$50` iterations, about 1 ms [4] `S1`, before
@@ -506,12 +505,12 @@ the OS loader later reads the saved byte (`prom_bootdev = $1B3` [4] `LDEQU`).
 2. Handshake against `$01`, send the command, handshake against `$02` (`STAT01`→`FINDD2`), read 4 status
    bytes; on failure the retry ladder is re-handshake → `CRES/` reset → one more try [3] `TRYRD`.
 3. Read 20 label bytes then 512 data bytes [3] `RDDATA`/`READIT` into buffers at `$1FFEC`/`$20000`
-   (equates [3] `RM248.E`).
+   (equates [3] ``).
 4. Validate the label: the **`fileid` at label offset 4 must be `$AAAA`**, the boot-block pattern
    [3] `BOOTPAT`, `FILEID`; else "bad header".
 5. Jump to the loaded image at `$20000` [3] `PBOOT`, `STRTBOOT`. The ROM also publishes the read primitive
    for later use at jump-table entry **`$FE0090`** ("read profile utility" [4] `LDEQU` `prof_entry`).
-6. Errors map to ROM codes: timeout `$10`, no disk `$11`, disk-not-ready `$12` [3] `RM248.E`; failure
+6. Errors map to ROM codes: timeout `$10`, no disk `$11`, disk-not-ready `$12` [3] ``; failure
    sounds three high tones and drops into the monitor [3] `BOOTFAIL`.
 
 The ROM runs this with interrupts disabled, polling the BSY level only [3] `PROREAD`.
@@ -706,12 +705,8 @@ the protocol facts behind them are [3]/[4] above):
 2. Apple Computer (M. Baumwell), *Apple Lisa Computer: Hardware Manual 1983 — Errata / "Macintosh XL
    Hardware Information"*, 16 May 1985 — Parallel Interface Card ROM version address and VIA offsets
    (slot low decode + `$2000` / `$2800`, ROM at +`$FF8`); internal VIA locations.
-3. Apple Computer, *Apple Lisa Boot ROM source code, revision 2.48 ("H", RM248)* — officially released
-   Lisa source archive; modules `RM248.B` (device probe `CHKPROFILE`, bootstrap `PROBOOT`/`PROREAD`,
-   `PROINIT`, `STRTRD`, `STAT01`, `FINDD2`, `WFBSY`/`WFNBSY`, `SENDRSP`, `DOCRES`, boot-menu `ICONCHK`,
-   `HDSKERR`), `RM248.E` (Profile equates: `CMDBUFR`, `STATMSK`, `HDRSIZE`, `BLKSIZE`, `BOOTPAT`,
-   `RCNT`, `TCNT`, `STRTIME`, `RSTRTIME`, `RDTIME`, `RSPTIME`), `RM248.K` (`VIA2TST`).
-4. Apple Computer, *Apple Lisa Office System source code* — officially released Lisa source archive;
+3. Apple Lisa boot ROM, revision H (2.48) — the 68000 boot ROM, cited by routine name and, where given, by ROM address; routine and equate names are used as names.
+4. Apple Computer, *Apple Lisa Office System source code* — Lisa source release via the Computer History Museum;
    OS units `PROFASM` (SOURCE-PROFILEASM.TEXT, D. Offen / W. Henry 1983–84 — state machine `S0`–`S64`,
    `RESPOND`, `SEND_CMD`, `RD_STATUS`, `C_SUM`, `RDHDR`/`WRHDR`, `RD_WHDR`/`WR_WHDR`, `INT1TAB`/`INT2TAB`,
    driver interrupt entry), `PROFDRVR` (source-PROFILE.TEXT, W. Henry — `hdinit`, `NONIO_REQ`, `dcontrol`,
@@ -723,6 +718,6 @@ the protocol facts behind them are [3]/[4] above):
 5. The Santa Cruz Operation, *SCO XENIX System V for the Lisa 2: Installation Guide*, 1984 — Lisa 2/5
    and 2/10 configurations, second ProFile on the slot-1 card's upper parallel port, `pf0`/`pf2` drive
    names, "ready" light, 5/10 MB size prompt, boot-from-hard-disk sequence.
-6. Apple Computer, *Apple Lisa hardware interface library (LIBHW) source code* — officially released
-   Lisa source archive; `LIBHW-DRIVERS.TEXT` (`Level1`, the level-1 interrupt handler that demultiplexes
+6. Apple Computer, *Apple Lisa hardware interface library (LIBHW) source code* — Lisa source release via the Computer
+   History Museum; `LIBHW-DRIVERS.TEXT` (`Level1`, the level-1 interrupt handler that demultiplexes
    VIA2, the floppy and the vertical retrace; the parallel-port VIA register offsets).

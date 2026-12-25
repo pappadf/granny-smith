@@ -285,9 +285,8 @@ sector format (§3.7).
 
 Sixteen bytes of host-tunable operating constants. They are initialized by the
 6504 from its ROM at every cold start [1] §6.3.1 p. 6-32b; [4] (`LOOP`,
-`Restart`), and the 68000 may change them at any time — with the source's own
-warning: "THERE IS NO CHECKING OF THE RANGE OF THESE VALUES SO THE NEW ONE
-BETTER MAKE SENSE OR THE 6504 MIGHT GO OFF TO NEVER, NEVER LAND" [4] (`VAR`).
+`Restart`), and the 68000 may change them at any time. The firmware does not
+range-check them: an out-of-range value sends the 6504 astray [4] (`VAR`).
 
 | 68K addr | Default | Name | Meaning |
 |---|---|---|---|
@@ -576,7 +575,7 @@ drive's carriage:
   time for changing directions") [4] (`VAR`, `RECAL`).
 - **Recalibration** uses the drive's optical track-zero sensor: the firmware
   first steps a few carriage increments (about half a track) away from track
-  zero — the source comment's reason: "for bad power supply" — waits the
+  zero (a margin for a weak power supply) — waits the
   turnaround, then steps inward until the track-0 line
   drops, then outward until it asserts, counting steps, then waits ~150 ms and
   runs a speed check at track 0. Failure modes are a timeout leaving track
@@ -712,8 +711,7 @@ deadline is detected by the separator's own underrun bit and reported as
 error 31 ($1F) "under-run while writing data fields" [4] (`WRITE16`).
 
 The address-field marks (`D5 AA 96` / `DE AA`) and the data-field marks
-(`D5 AA AD` / `DE AA`) are kept in a **host-modifiable table** in the shared RAM — the source's stated reason:
-"allows modification by high level software for copy protection" [4] (`TABLES`,
+(`D5 AA AD` / `DE AA`) are kept in a **host-modifiable table** in the shared RAM — so that high-level software can modify them for copy protection [4] (`TABLES`,
 `SavAdr`/`SavDat`, copied to RAM at cold start).
 
 ### 3.8 Retries, off-track recovery and verify
@@ -1005,8 +1003,7 @@ shipped programs above:
   obeys it, but no released firmware or schematic text shows the gate; the
   mechanism is unknown (Open question 2).
 - **The shared constants are unvalidated.** The 6504 copies its defaults on
-  cold start and then trusts whatever the host writes — with the source's own
-  never-never-land warning [4]. A bad MAXDDLY, STPDLY or speed table does not
+  cold start and then trusts whatever the host writes [4]. A bad MAXDDLY, STPDLY or speed table does not
   fail a validation; it misbehaves.
 - **Error-counter addresses moved between ROM generations.** The Twiggy-era
   manual places the eight counters at 6504 $5B–$62 [1] Figure 6-9; ROM 88
@@ -1082,7 +1079,7 @@ shipped programs above:
 
 1. Apple Computer, *Apple Lisa Computer: Hardware Manual*, April 1983 — §2.5.1 "Floppy Disk Control" (pp. 2-11 – 2-15, Figures 2-6 – 2-9), §6.2 "Floppy-Disk Controller" (pp. 6-2a – 6-24, Figures 6-1 – 6-5), §6.3 "Floppy-Disk Controller Operation" (pp. 6-31b – 6-45b, Figures 6-6a – 6-12), Chapter 9 "Floppy-Disk Drives" (pp. 9-1 – 9-4b, Figures 9-1 – 9-3).
 2. Apple Computer (M. Baumwell), *Apple Lisa Computer: Hardware Manual 1983 — Errata*, May 1985 ("Macintosh XL Hardware Information", 16 May 1985) — I/O-space address correction; boot-ROM version display "H/88".
-3. Apple Computer, *Apple Lisa Boot ROM source code, revision 2.48 ("H", RM248)* — officially released Lisa source archive; 68000 assembly modules RM248.B (boot-from-floppy path: `TWGBOOT`, `TWGRD`, `CMDCHK`, `CHKFIN`, `CLRFDIR`, `EJCTDSK`, burn-in), RM248.E (equates), and companion modules (self-test, machine-type detection).
-4. Apple Computer, *Apple Lisa I/O ROM source code, version 88 — "Sony Driver for Lisa"* (6504 coprocessor firmware, December 1983) — officially released Lisa source archive; 6504 assembly modules `VAR`, `TABLES`, `CMD`, `LOOP`, `Interface`, `SEEK`, `RECAL`, `NPWM`, `NEWRWADDR`, `NREAD16`, `WRITE16`, `READ`, `WRITE`, `FORMAT`, `CLRTRK`, `CRECKSUM`, `VFYCKSUM`, `DENIBBLE`, `PRENIB`, `FR3TO1`, `WAITROM`, `HIMEM`, `SY`.
+3. Apple Lisa boot ROM, revision H (2.48) — the 68000 boot ROM, cited by routine name and, where given, by ROM address; routine and equate names are used as names.
+4. Apple Lisa I/O ROM, version 88 — the 6504 floppy-controller firmware (December 1983), cited by routine name; routine and equate names are used as names.
 5. Apple Computer, *Apple Lisa I/O ROM 88 assembled listing*, December 1983 — contemporary assembly listing of the shipped coprocessor ROM; cited for byte-level verification of [4] (e.g. the `RWTS5` interrupt-status write, `LDA #$40 / ORA IST`).
-6. Apple Computer, *Apple Lisa Office System source code* — officially released Lisa source archive; OS unit `SONY` (SOURCE-SONY.TEXT, R. Castro 1983, and SOURCE-SONYASM.TEXT, D. Offen / R. Castro) and the Sony boot loader-loader LDRLDR (source-ldmicro.TEXT).
+6. Apple Computer, *Apple Lisa Office System source code* — Lisa source release via the Computer History Museum; OS unit `SONY` (SOURCE-SONY.TEXT, R. Castro 1983, and SOURCE-SONYASM.TEXT, D. Offen / R. Castro) and the Sony boot loader-loader LDRLDR (source-ldmicro.TEXT).

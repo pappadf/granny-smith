@@ -20,7 +20,7 @@ microcontroller (the COPS), an intelligent floppy coprocessor, and a parallel
 
 Where a value is described as authoritative it comes from the *Apple Lisa
 Hardware Manual* (1983), the *Lisa Device Driver Manual* (1984), the Lisa Boot
-ROM source (rev 2.48 / "H"), and Apple's released Lisa OS driver source.
+ROM (rev 2.48 / "H"), and Apple's released Lisa OS driver source.
 
 ---
 
@@ -156,7 +156,7 @@ The MMU's output drives a 3-way space decode. The three spaces are **disjoint**
 
 Physical addresses are 21 bits (2 MB). **Below 2 MB, RAM is based HIGH at
 `$080000`, NOT at physical 0** (a long-standing error to watch for): physical
-`[0, $80000)` is unpopulated. Evidence: the boot ROM's `MEMSIZ` (RM248.K) scans **up from physical
+`[0, $80000)` is unpopulated. Evidence: the boot ROM's `MEMSIZ` scans **up from physical
 0** for the first RAM (so RAM cannot be at 0), and the OS's "minimum physical
 address" `MINMEM` (`[$2A4]`) / `realmemmmu`/`logrealmem` reflect the high base;
 matching the real Lisa RAM-board layout (RAM ends at `$100000` plus the slot-1
@@ -436,12 +436,12 @@ Read by the bus-error handler to classify a fault:
 > the cycle counter: a `vertical` latch is set on the rising edge into each frame's
 > ~90 µs retrace window (84896-cycle frame at 5.09375 MHz ≈ 60 Hz, 458-cycle
 > window), cleared during active scan **and by the VTIRDIS strobe (`$00E018`)**.
-> The VTIRDIS-clear is essential: the ROM's video self-test (VIDTST, RM248.S) waits
+> The VTIRDIS-clear is essential: the ROM's video self-test (VIDTST,) waits
 > for bit 2 = 0 (retrace), then strobes VTIRDIS and expects bit 2 = 1 — which works
 > precisely because VTIRDIS clears the latch (NOT because of any per-read toggle).
 > An earlier active-high + per-read-toggle hack passed VIDTST by luck but broke the
 > OS's retrace-paced software clock (it ran ~150× fast); the cycle-accurate model
-> fixes both. `lisa_mmu_set_clock()` supplies the cycle source.
+> fixes both. `lisa_mmu_set_clock` supplies the cycle source.
 >
 > **Interaction with the latched VBL interrupt (§8):** the bit is *no longer
 > purely* cycle-derived. While a latched VBL IRQ is pending (`vbl_active`), the bit

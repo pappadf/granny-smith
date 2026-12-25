@@ -78,7 +78,7 @@ The display's hardware is split across three boards, and most of it is invisible
 | Framebuffer storage | a 32 KB page in ordinary main RAM, located by the Video Address Latch (§2.2) |
 | Contrast D-to-A and latch | I/O board, through VIA2 port A [1] §6.7.3 |
 | Video amplifier, cathode drive, spot-killer, vertical and horizontal deflection, CRT supplies | video board [1] Ch. 7 |
-| Drawing, gray patterns, cursor, windows | software — the Boot ROM's mini-graphics package [3] RM248.G and the OS's screen manager [4] libhw-MACHINE.TEXT |
+| Drawing, gray patterns, cursor, windows | software — the Boot ROM's mini-graphics package [3] and the OS's screen manager [4] libhw-MACHINE.TEXT |
 
 The bus glue the scan depends on — the memory interleave and the CMUX address selector — is part
 of the processor board's memory architecture, described at the platform level in [Lisa](lisa.md)
@@ -147,8 +147,8 @@ clears the latch, an access to the set address sets it, and the data written is 
 §2.5.5 Fig. 2-17. Each 68000 bus cycle performs its own address decode, so a *longword* access to
 a strobe address is two bus cycles and fires **two** strobes — the base address and the base + 2.
 Both the OS and MacWorks XL deliberately rely on this: a single `MOVE.L D0,$00FCE018` performs
-"reset VTIR, then enable VTIR" in one instruction (§4.6, §4.7) — the ROM source spells the sequence
-out as two `TST (addr)` operations [3] RM248.S `VIDTST`, and the OS's level-1 initialization is the
+"reset VTIR, then enable VTIR" in one instruction (§4.6, §4.7) — the boot ROM performs the sequence
+as two `TST (addr)` operations [3] `VIDTST`, and the OS's level-1 initialization is the
 longword form [4] LIBHW-DRIVERS.TEXT (`MOVE.L D0,VertReset` annotated "enable vertical retrace").
 
 ### 2.2 Video Address Latch (`$00E800`, write-only)
@@ -168,12 +168,12 @@ The byte layout, as fixed by every released writer's arithmetic (base = value `>
 
 | Bit | Meaning | Provenance |
 |---|---|---|
-| 0–5 | **A15–A20** — the 32 KB page number of the framebuffer | [1] §4.5.4; [3] RM248.K `SETVLTCH`; [4] `SetScreenKeybd` |
+| 0–5 | **A15–A20** — the 32 KB page number of the framebuffer | [1] §4.5.4; [3] `SETVLTCH`; [4] `SetScreenKeybd` |
 | 6 | undocumented; no released software writes it | — |
-| 7 | lights a front-panel LED, per the Boot ROM's "set LED on and default video latch setting" comment (`DEFVID2 = $AF`) | [3] RM248.E equates, RM248.K CHG004 (*inferred* — see §6.2) |
+| 7 | lights a front-panel LED, per the Boot ROM's "set LED on and default video latch setting" comment (`DEFVID2 = $AF`) | [3], CHG004 (*inferred* — see §6.2) |
 
 The latch is write-only; reads are not documented and no released software reads it. The Boot
-ROM's equate names the logical address `$00FCE800` (`VIDLTCH`) [3] RM248.E, and the OS's
+ROM's equate names the logical address `$00FCE800` (`VIDLTCH`) [3], and the OS's
 `VideoLatch` equate is identical [4] LIBHW-DRIVERS.TEXT.
 
 ### 2.3 Vertical-retrace interrupt strobes (`$00E018` / `$00E01A`)
@@ -187,17 +187,17 @@ Fig. 2-17:
 | `$00E018` | VTIR disable | inhibits the interrupt, and **clears the retrace indication in the Status Register** (§2.4) |
 | `$00E01A` | VTIR enable | arms the interrupt for the next retrace edge |
 
-The Boot ROM equates them `VTIRDIS`/`VTIRENB` at `$00FCE018`/`$00FCE01A` [3] RM248.E. That the
+The Boot ROM equates them `VTIRDIS`/`VTIRENB` at `$00FCE018`/`$00FCE01A` [3]. That the
 disable strobe clears the Status Register bit is not stated in the manual — it is pinned by the
 Boot ROM's video self-test, which strobes disable then enable and *expects* the status bit to have
-gone inactive even though the ~90 µs retrace window cannot have elapsed (§4.3) [3] RM248.S
+gone inactive even though the ~90 µs retrace window cannot have elapsed (§4.3) [3]
 `VIDTST`; [Lisa](lisa.md) §7.4.
 
 ### 2.4 Status Register, video bits (`$00F800`, read-only)
 
 The Status Register is a read-only 16-bit register at `$00F800`, read by the bus-error handler to
 classify faults [1] §2.8 p. 2-30. Software reads it a byte at a time at `$00F801` — the low byte,
-bits 0–7 of the word [3] RM248.E `STATREG = $00FCF801`; [4] LIBHW-DRIVERS.TEXT
+bits 0–7 of the word [3] `STATREG = $00FCF801`; [4] LIBHW-DRIVERS.TEXT
 (`BTST #2,StatusRegister+1`). Its four video bits:
 
 | Bit | Manual name | Meaning |
@@ -209,7 +209,7 @@ bits 0–7 of the word [3] RM248.E `STATREG = $00FCF801`; [4] LIBHW-DRIVERS.TEXT
 
 Bit 2's polarity deserves its own warning. The manual's wording says the bit is "set" during
 retrace, but every released reader treats **0 as in-retrace**: the Boot ROM's `VIDTST` waits for
-the bit to go low, then high [3] RM248.S, and the OS branches on zero as "vertical retrace
+the bit to go low, then high [3], and the OS branches on zero as "vertical retrace
 interrupt" [4] LIBHW-DRIVERS.TEXT. The bit is therefore **active-low**: 0 during the ~90 µs
 retrace window and while a retrace is pending acknowledgement, 1 during active scan. [Lisa](lisa.md)
 §7.4 documents the same conclusion; the manual's "set" refers to the underlying condition, not the
@@ -318,7 +318,7 @@ behind the inverse-video option the Boot ROM tests for (§4.4).
 Bit ordering within the word is MSB-first — the leftmost pixel of each 16-pixel group is bit 15.
 The manual does not state it directly; it is pinned by every released painter: the Boot ROM's
 `PAINT_BOX`/`PAINT_V` write whole words and set single bits by `BSET` with bit numbers counting
-from the top of the word [3] RM248.G, and the OS agrees [4]. [Lisa](lisa.md) §8 records the same
+from the top of the word [3], and the OS agrees [4]. [Lisa](lisa.md) §8 records the same
 convention at byte granularity (leftmost pixel = bit 7 of the byte).
 
 ### 3.4 The video state machine
@@ -402,7 +402,7 @@ page base: one bit per pixel, MSB-first, 16 pixels per fetched word, 45 words (9
 | Property | Value |
 |---|---|
 | Pixel depth | 1 bit; a stored 1 is black, 0 is white — "The last pixel of each page must be a 1 (one) in order that the retrace is black" [1] §4.2.4 p. 4-19 |
-| Bit order | MSB first — leftmost pixel is bit 15 of its word (bit 7 of its byte) [3] RM248.G; [Lisa](lisa.md) §8 |
+| Bit order | MSB first — leftmost pixel is bit 15 of its word (bit 7 of its byte) [3]; [Lisa](lisa.md) §8 |
 | Row stride | 90 bytes (45 words) per line, tightly packed, no per-line padding |
 | Page size | 32,768 bytes; base is 32 KB-aligned, from the latch (§2.2) |
 | Displayed bytes | 32,760 (364 × 90) |
@@ -419,25 +419,25 @@ the data is inverted before the video amplifier, whose TTL input takes 1 = white
 
 Drawing is entirely software's business: the Boot ROM carries a mini-graphics package that
 clears the page, fills rectangles word-at-a-time with 16-bit patterns, and gray-fills the desktop
-with alternating `$AAAA`/`$5555` rows [3] RM248.G — the pixel-interleaving the video board's
+with alternating `$AAAA`/`$5555` rows [3] — the pixel-interleaving the video board's
 "no gray levels" note licenses [1] §7.3.1.
 
 ### 4.2 Boot ROM: choosing the screen page
 
-The Boot ROM (revision H, RM248) owns the screen from the first instant of power-on, and treats
+The Boot ROM (revision H) owns the screen from the first instant of power-on, and treats
 the page base as *derived from the memory test* rather than fixed:
 
 1. **Sizing.** The memory-sizing routine walks physical RAM, then, having remapped the MMU,
    "reset[s] video page to last page of memory" — it computes the latch value from the top of
-   physical memory and writes it to the latch [3] RM248.K (`LSR.L #6,D6` / `SUBQ #1,D6` /
+   physical memory and writes it to the latch [3] (`LSR.L #6,D6` / `SUBQ #1,D6` /
    `MOVE.B D6,VIDLTCH`).
 2. **Screen-page test.** `SCRNTST` tests "the last 32K of memory" with the RAM test pattern,
    and "if this is invalid, do[es] a backwards scan through memory until a valid area is found",
-   saving the new base and re-pointing the latch on each step [3] RM248.K.
+   saving the new base and re-pointing the latch on each step [3].
 3. **Translation.** `SETVLTCH` converts the logical screen base to the physical page number the
    latch needs — logical base, subtracted from the logical memory size to get the offset from the
    top, subtracted in turn from the physical maximum, then shifted right by 15 — and writes the
-   byte [3] RM248.K:
+   byte [3]:
 
    ```
    SETVLTCH    MOVE.L  SCRNBASE,D2     ; logical screen base
@@ -453,23 +453,23 @@ the page base as *derived from the memory test* rather than fixed:
 4. **Defaults.** When no memory at all is found, the ROM falls back to `DEFVID = $2F` —
    annotated "default setting for video latch (end of 512K board in slot 1)" — page `$2F` =
    physical `$178000`, the last 32 KB of a 512 KB board in memory slot 1; the blink variant
-   `DEFVID2 = $AF` is the same page with bit 7 set, "LED on" [3] RM248.E, RM248.K. (RAM boards
+   `DEFVID2 = $AF` is the same page with bit 7 set, "LED on" [3],. (RAM boards
    sit high in the Lisa's physical map — a 512 KB board's last page is indeed `$2F`; [Lisa](lisa.md)
    §3.1.)
 5. **Error display.** If the *low* 2 KB of memory fails, the ROM points the latch at the failing
    page — `MOVE.B D0,VIDLTCH` with the failing page value — beeps twice, and enters a read/write
    loop on the failing location "with random display on screen": the classic error-screen
-   garbage is the video scan pointed at memory the test is actively scribbling [3] RM248.K
+   garbage is the video scan pointed at memory the test is actively scribbling [3]
    (`MEMTST1`).
 
 The ROM keeps the chosen logical base in low-memory cell `$110` (`SCRNBASE`, "ptr to base address
-for video page") [3] RM248.E, and its graphics package adds that base to every pixel offset it
-draws [3] RM248.G. While the self-test runs (user-interface builds), the ROM displays its test
-icons on this page — the CPU-board icon is highlighted while `VIDTST` runs [3] RM248.K, RM248.S.
+for video page") [3], and its graphics package adds that base to every pixel offset it
+draws [3]. While the self-test runs (user-interface builds), the ROM displays its test
+icons on this page — the CPU-board icon is highlighted while `VIDTST` runs [3],.
 
 ### 4.3 Boot ROM: the video self-test (VIDTST)
 
-`VIDTST` [3] RM248.S verifies the retrace machinery without using interrupts — by polling the
+`VIDTST` [3] verifies the retrace machinery without using interrupts — by polling the
 Status Register under strobe control, with a ~20 ms timeout (`$0DF4` loop passes at ~5.6 ms each):
 
 ```
@@ -494,19 +494,19 @@ VIDCHK      MOVEA.L #VTIRDIS,A3     ; $00FCE018
 The load-bearing step is `@2`: after the disable/enable strobe pair the ROM *requires* bit 2 to
 read high immediately, even though the ~90 µs window cannot have elapsed. That pins the hardware
 contract of §2.3 — the disable strobe clears the retrace status latch; it is not a per-read
-toggle and not a pure raster-position wire [3] RM248.S; [Lisa](lisa.md) §7.4. On failure the ROM
-sets the video error indicator and proceeds to the error-message routine [3] RM248.S.
+toggle and not a pure raster-position wire [3]; [Lisa](lisa.md) §7.4. On failure the ROM
+sets the video error indicator and proceeds to the error-message routine [3].
 
 ### 4.4 Boot ROM: inverse video (INVTST)
 
 Some Lisas carry an inverse-video option, and the ROM adapts the page to it: "Now check state of
 INVID bit to see if inverse video is installed. If yes, rewrite last 4 words of screen page to
-avoid retrace line... Inverse video requires zeroing of last bit in video page (32K)" [3] RM248.K
+avoid retrace line... Inverse video requires zeroing of last bit in video page (32K)" [3]
 (`INVTST`, gated by the `INVERTCK` build flag). The strap is read from **Status Register bit 6**
-(`INVIDBIT = 6`) [3] RM248.E — the same bit the Hardware Manual labels "Video Mode — Reserved for
+(`INVIDBIT = 6`) [3] — the same bit the Hardware Manual labels "Video Mode — Reserved for
 future use" (§2.4). On an inverse-video unit the polarity of the display is inverted (§3.3's
 INVID/ path), so the retrace-black level the last word must carry is the *opposite* bit value,
-and the ROM rewrites the last four words of the page to zeros accordingly [3] RM248.K.
+and the ROM rewrites the last four words of the page to zeros accordingly [3].
 
 ### 4.5 OS: screens, contrast and the frame counter
 
@@ -658,7 +658,7 @@ the modified clock value itself is §6.6).
    only nominally consistent with 379 lines at 60 Hz (22,740 Hz). Which figures are exact, and
    what the crystal's true frequency is, is not pinned by the text.
 2. **What latch bit 7 actually drives.** The Boot ROM comment calls `DEFVID2 = $AF` "LED on"
-   [3] RM248.K CHG004, implying bit 7 of the Video Address Latch value lights a front-panel LED —
+   [3] CHG004, implying bit 7 of the Video Address Latch value lights a front-panel LED —
    but no manual describes any LED function on the latch, and no other released software sets the
    bit (*inferred — unverified*).
 3. **The power-on values** of the Video Address Latch and the VTIR enable latch are undocumented
@@ -706,12 +706,7 @@ the modified clock value itself is §6.6).
    1985) — "I/O Space Addresses" (the `FCxxxx` logical alias of the manual's `00xxxx` I/O
    addresses); "Reading the Boot ROM version number" (version displayed on the Macintosh XL
    screen during the self test).
-3. Apple Computer Inc., *Lisa Boot ROM source, revision 2H (RM248)*, released source. Cited by
-   file and routine: RM248.E.TEXT (`VIDLTCH`, `DEFVID`, `DEFVID2`, `SCRNBASE`, `STATREG`, `VRBIT`,
-   `VTIRDIS`, `VTIRENB`, `INVIDBIT` equates); RM248.G.TEXT (mini-graphics package: `PAINT_BOX`,
-   `PAINT_V`, `PAINTBIT`, 90-byte `ROWBYTES`, gray desktop, `SCRNBASE`); RM248.K.TEXT (`SCRNTST`,
-   `SETVLTCH`, `MEMTST1` error path, `INVTST`, `DEFVID`/`DEFVID2` usage, test-icon display);
-   RM248.S.TEXT (`VIDTST`/`VIDCHK`/`VIDERR`).
+3. Apple Lisa boot ROM, revision H (2.48) — the 68000 boot ROM, cited by routine name and, where given, by ROM address; routine and equate names are used as names.
 4. Apple Computer Inc., *Lisa Operating System and applications source code*, released source.
    Cited by file and routine: LIBHW/LIBHW-DRIVERS.TEXT (`VertReset`, `StatusRegister`, `VideoLatch`
    and screen-cell equates; `Level1` handler; `VertRetrace`; `Poll`; level-1 initialization);
