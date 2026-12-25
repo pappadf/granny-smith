@@ -151,6 +151,7 @@ bool image_key_is_open_writable(const char *key) {
 void image_close_clean(image_t *image) {
     if (!image)
         return;
+    image->scratch_instance = false; // closed to be reopened: its files stay
     if (image->storage) {
         storage_close_clean(image->storage);
         image->storage = NULL;
@@ -172,9 +173,12 @@ void image_close(image_t *image) {
     free(image->wrap_prefix);
     source_release(image->capture_src);
     image_capture_release(image->capture);
-    // Ghost (read-only) instances were placed in a scratch dir; remove their
-    // delta+journal so we don't leave clutter behind.
-    if (image->ghost_instance) {
+    // Ghost (read-only) instances, and writable ones created in the scratch
+    // root (no machine directory named one: nothing records the random id,
+    // so no later process could reopen them), go with the image rather
+    // than pile up as orphans.  A clean close (image_close_clean, which
+    // keeps an instance to reopen) leaves them.
+    if (image->ghost_instance || image->scratch_instance) {
         if (image->delta_path)
             unlink(image->delta_path);
         if (image->journal_path)
@@ -676,6 +680,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
         char id[17];
         mint_random_hex_id(id);
         image->instance_path = str_printf("%s/%s", dir, id);
+        image->scratch_instance = strcmp(dir, image_scratch_dir()) == 0;
     } else {
         // A read-only mount's delta+journal are ghosts in the scratch root,
         // so they never land beside the media (a NULL path is caught below),
@@ -860,6 +865,7 @@ image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const c
         char id[17];
         mint_random_hex_id(id);
         image->instance_path = str_printf("%s/%s", delta_dir, id);
+        image->scratch_instance = strcmp(delta_dir, image_scratch_dir()) == 0;
     }
     image->delta_path = image->instance_path ? str_printf("%s.delta", image->instance_path) : NULL;
     image->journal_path = image->instance_path ? str_printf("%s.journal", image->instance_path) : NULL;
