@@ -571,8 +571,18 @@ int vfs_set_cwd(const char *path) {
     int rc = vfs_normalise_path(path, abs, sizeof(abs));
     if (rc < 0)
         return rc;
+    // The same rule as vfs_opendir: a bare image or archive path descends
+    // into it (its root stats as a directory), so `cd foo.img` works where
+    // `ls foo.img` does.
+    char resolved[VFS_PATH_MAX];
+    const vfs_backend_t *be = NULL;
+    void *ctx = NULL;
+    const char *tail = NULL;
+    rc = vfs_resolve_descend(abs, resolved, sizeof(resolved), &be, &ctx, &tail);
+    if (rc < 0)
+        return rc;
     vfs_stat_t st;
-    rc = vfs_stat(abs, &st);
+    rc = be->stat(ctx, tail, &st);
     if (rc < 0)
         return rc;
     if (!(st.mode & VFS_MODE_DIR))
