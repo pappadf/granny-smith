@@ -14,7 +14,8 @@
 //   * `sndPhase` ($20C) is a free-running frame counter derived from
 //     emulated time — CycloneBeep spin-waits on it at IPL 7 with a constant
 //     value hanging the ROM forever
-//   * `dspOverRun` ($21C) is a sense-bit latch with no DSP behind it
+//   * `dspOverRun` ($21C) is a sense-bit latch whose bit 0 holds the DSP in
+//     reset (the DSP glue in dsp.c observes it)
 //   * the UTSC ($300/$304) is a monotonic 48-bit counter (~1 MHz here; the
 //     real tick source is undocumented)
 

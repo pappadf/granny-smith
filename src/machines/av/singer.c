@@ -216,8 +216,8 @@ static void singer_stage_output(av_singer_t *s, uint32_t base, uint32_t nframes)
     }
 }
 
-// True when the selected source reports a signal (the singerStat mic
-// presentation and the Speech Setup detection read this indirectly).
+// True when the selected source reports a signal: the `connected`
+// attribute (singerStat's microphone straps are a constant, AV_SINGER_STAT).
 static bool singer_ain_connected(av_singer_t *s) {
     switch (s->ain_src) {
     case AIN_SRC_TONE:
@@ -733,8 +733,10 @@ static int singer_ain_set_source(av_singer_t *s, const char *name) {
     return 0;
 }
 
-// Minimal PCM16 WAV reader: fmt + data chunks, mono or stereo, any rate
-// (assets are prepared offline at the codec rate — TEST_DATA.md).
+// Minimal PCM16 WAV reader: fmt + data chunks, mono or stereo.  The samples
+// are played at the codec rate, so a file at another rate plays at the wrong
+// speed and pitch: say so (assets are prepared at the codec rate —
+// TEST_DATA.md).
 static int singer_load_wav(av_singer_t *s, const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp)
@@ -745,6 +747,7 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
         return -1;
     }
     uint16_t channels = 0, bits = 0;
+    uint32_t rate = 0;
     uint8_t chunk[8];
     long data_off = 0;
     uint32_t data_len = 0;
@@ -755,13 +758,14 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
             if (fread(fmt, 1, 16, fp) != 16)
                 break;
             channels = RD_LE16(fmt + 2);
+            rate = RD_LE32(fmt + 4);
             bits = RD_LE16(fmt + 14);
             if (len > 16)
                 fseek(fp, (long)((len + 1) & ~1u) - 16, SEEK_CUR); // RIFF pads odd chunks to even
         } else if (memcmp(chunk, "data", 4) == 0) {
             data_off = ftell(fp);
             data_len = len;
-            fseek(fp, (long)len, SEEK_CUR);
+            fseek(fp, (long)((len + 1) & ~1u), SEEK_CUR); // padded like every chunk
         } else {
             fseek(fp, (long)((len + 1) & ~1u), SEEK_CUR);
         }
@@ -792,6 +796,9 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
         return -1;
     }
     fclose(fp);
+    if (rate != singer_rate(s))
+        LOG_OBJ(s->ain_object, 1, "audioin: '%s' is %u Hz but the codec runs at %u Hz: it will play at %.0f%% speed",
+                path, rate, singer_rate(s), 100.0 * (double)singer_rate(s) / (double)(rate ? rate : 1));
     for (uint32_t i = 0; i < nframes; i++) {
         int16_t l = (int16_t)(raw[i * channels * 2] | (raw[i * channels * 2 + 1] << 8));
         int16_t r = channels == 2 ? (int16_t)(raw[i * channels * 2 + 2] | (raw[i * channels * 2 + 3] << 8)) : l;
@@ -927,6 +934,7 @@ static DEF_SETTER(ain_attr_monitor_set) {
     if (!s)
         return val_err("audioin not available");
     s->ain_monitor = in.b ? 1 : 0;
+    value_free(&in);
     return val_none();
 }
 
@@ -962,11 +970,11 @@ static const member_t av_audioin_members[] = {
      .attr = {.type = VK_UINT, .get = ain_attr_gain_get, .set = ain_attr_gain_set}},
     {.kind = MK_ATTR,
      .name = "advise",
-     .doc = "Judge the incoming audio ~1/s (level, clipping, spectrum); needs log.set class=av_audio_in level=1",
+     .doc = "Judge the incoming audio ~1/s (level, clipping, spectrum); needs log.set class=av_audio_in level=3",
      .attr = {.type = VK_BOOL, .get = ain_attr_advise_get, .set = ain_attr_advise_set}},
     {.kind = MK_ATTR,
      .name = "monitor",
-     .doc = "Log the input level ~1/s; needs log.set class=av_audio_in level=1",
+     .doc = "Log the input level ~4/s; needs log.set class=av_audio_in level=3",
      .attr = {.type = VK_BOOL, .get = ain_attr_monitor_get, .set = ain_attr_monitor_set}},
     {.kind = MK_ATTR,
      .name = "listening",
@@ -975,11 +983,11 @@ static const member_t av_audioin_members[] = {
      .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = ain_attr_listening, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "level",
-     .doc = "RMS of the last second of input, in int16 counts (the codec's dither floor is ~1)",
+     .doc = "RMS of the last quarter second of input, in int16 counts (the codec's dither floor is ~1)",
      .attr = {.type = VK_INT, .get = ain_attr_level, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "peak",
-     .doc = "Peak |sample| of the last second of input, in int16 counts",
+     .doc = "Peak |sample| of the last quarter second of input, in int16 counts",
      .attr = {.type = VK_INT, .get = ain_attr_peak, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "samples",
@@ -1211,9 +1219,9 @@ av_singer_t *av_singer_init(config_t *cfg) {
     return s;
 }
 
-// Load a saved Singer over one as built, then say again what the host
-// side derives from it: the record gate (see av_vdc_load) and the rate the
-// output stream runs at.
+// Load a saved Singer over one as built, then re-open the host output stream
+// at the saved rate (the record gate is pulled by the platform once the
+// machine runs, as for the video digitizer).
 void av_singer_load(av_singer_t *s, checkpoint_t *cp) {
     free(s->wav);
     checkpoint_load_prefix(cp, s, av_singer_t);
