@@ -28,6 +28,11 @@ void macroman_to_utf8(const uint8_t *src, size_t src_len, char *dst, size_t dst_
 // a character MacRoman cannot represent, or needs more than `dst_cap` bytes.
 int macroman_from_utf8(const char *utf8, uint8_t *dst, size_t dst_cap);
 
+// Decode `units` UTF-16 big-endian code units to UTF-8 in `dst` (always
+// NUL-terminated when dst_cap > 0): HFS+ and Joliet names.  Surrogate pairs
+// combine; a lone surrogate becomes U+FFFD.  Truncated, never overflowed.
+void utf16be_to_utf8(const uint8_t *src, size_t units, char *dst, size_t dst_cap);
+
 // === Mac file names on a host filesystem ===================================
 //
 // One convention for every place a Mac name becomes a host file name and
