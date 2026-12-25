@@ -131,6 +131,8 @@ static void av_enet_rx_event(void *source, uint64_t data) {
     int len = mace_rx_pending(e->mace);
     if (len == 0 || av_psc_dma_remaining(psc, AV_PSC_DMA_MACE_RX) == 0)
         return; // nothing waits, or no buffer: rx_ready / the next touch re-arms us
+    if (!av_psc_dma_addr_ok(psc, AV_PSC_DMA_MACE_RX))
+        return; // a bus error stopped the channel: the frame stays in the FIFO
     uint8_t frame[MACE_FRAME_MAX];
     uint8_t rfs[4];
     len = mace_rx_take(e->mace, frame, (int)sizeof(frame), rfs);
@@ -140,9 +142,11 @@ static void av_enet_rx_event(void *source, uint64_t data) {
         head[2 * i] = rfs[i];
         head[2 * i + 1] = rfs[i];
     }
-    av_psc_dma_chain_in(psc, AV_PSC_DMA_MACE_RX, head, (int)sizeof(head), frame, len, AV_ENET_RX_STRIDE,
-                        AV_ENET_RX_DATA);
-    LOG(3, "ENetRd: %d-byte frame delivered", len);
+    if (av_psc_dma_chain_in(psc, AV_PSC_DMA_MACE_RX, head, (int)sizeof(head), frame, len, AV_ENET_RX_STRIDE,
+                            AV_ENET_RX_DATA))
+        LOG(3, "ENetRd: %d-byte frame delivered", len);
+    else
+        LOG(1, "ENetRd: %d-byte frame dropped: the channel refused it", len);
     int next = mace_rx_pending(e->mace);
     if (next)
         enet_arm(e, e->ev_rx, wire_ns(next));

@@ -289,15 +289,15 @@ static uint32_t psc_snd_phase(av_psc_t *psc) {
 // DMA engine
 // ============================================================
 
-// Big-endian byte lane of a 32-bit value.
 // PSC_ISR: bit (31−n) = channel n interrupting — a set's IF && IE, gated
 // by the channel's CIE (BFFFO-compatible bit order).
 static uint32_t psc_isr_value(av_psc_t *psc) {
     uint32_t isr = 0;
     for (int n = 0; n < AV_PSC_DMA_CHANNELS; n++) {
         av_psc_chan_t *ch = &psc->chan[n];
+        // A latched bus error interrupts too, while PSC_BERRIE enables it.
         bool pending = ((ch->cs[0] & PSC_CS_IF) && (ch->cs[0] & PSC_CS_IE)) ||
-                       ((ch->cs[1] & PSC_CS_IF) && (ch->cs[1] & PSC_CS_IE));
+                       ((ch->cs[1] & PSC_CS_IF) && (ch->cs[1] & PSC_CS_IE)) || (ch->berr && (psc->berrie & 1));
         if (pending && ch->cie)
             isr |= 1u << (31 - n);
     }
@@ -307,6 +307,17 @@ static uint32_t psc_isr_value(av_psc_t *psc) {
 // Re-derive the L4 DMA source (bit 3) from PSC_ISR.
 static void psc_update_dma_ipl(av_psc_t *psc) {
     av_psc_level_source(psc, AV_PSC_L4, 3, psc_isr_value(psc) != 0);
+}
+
+// A transfer the PSC cannot make (an address in ROM/NuBus space): latch
+// the channel's bus error, stop the active set (so no pump keeps asking)
+// and raise it as an interrupt condition when PSC_BERRIE allows.
+static void psc_dma_bus_error(av_psc_t *psc, int n, uint32_t addr) {
+    av_psc_chan_t *ch = &psc->chan[n];
+    ch->berr = true;
+    ch->cs[ch->active_set] &= (uint8_t)~PSC_CS_ENABLED;
+    LOG_OBJ(psc->object, 1, "DMA ch%d bus error: addr $%08X >= $40000000; channel stopped", n, addr);
+    psc_update_dma_ipl(psc);
 }
 
 // Terminal count on the active set: hardware clears ENABLED, sets TERMCNT
@@ -359,6 +370,15 @@ uint32_t av_psc_dma_remaining(av_psc_t *psc, int chan) {
     return psc->chan[chan].cnt[psc->chan[chan].active_set];
 }
 
+bool av_psc_dma_addr_ok(av_psc_t *psc, int chan) {
+    av_psc_chan_t *ch = &psc->chan[chan];
+    uint32_t addr = ch->addr[ch->active_set];
+    if (!av_psc_dma_ready(psc, chan) || addr < 0x40000000u)
+        return true;
+    psc_dma_bus_error(psc, chan, addr);
+    return false;
+}
+
 int av_psc_dma_dir(av_psc_t *psc, int chan) {
     av_psc_chan_t *ch = &psc->chan[chan];
     if (!av_psc_dma_ready(psc, chan))
@@ -378,10 +398,9 @@ static int psc_dma_transfer(av_psc_t *psc, int n, const uint8_t *in, uint8_t *ou
     if (remain == 0)
         return 0;
     if (ch->addr[s] >= 0x40000000u) {
-        // The PSC cannot DMA into ROM/NuBus space (Radar #1059322): latch a
-        // bus error instead of transferring.
-        ch->berr = true;
-        LOG_OBJ(psc->object, 1, "DMA ch%d bus error: addr $%08X >= $40000000", n, ch->addr[s]);
+        // The PSC cannot DMA into ROM/NuBus space: a bus error instead of
+        // a transfer.
+        psc_dma_bus_error(psc, n, ch->addr[s]);
         return 0;
     }
     uint32_t count = (uint32_t)len < remain ? (uint32_t)len : remain;
@@ -406,8 +425,7 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
         return false;
     uint32_t base = ch->addr[s];
     if (base >= 0x40000000u) {
-        ch->berr = true; // no DMA into ROM/NuBus space, as for the byte channels
-        LOG_OBJ(psc->object, 1, "DMA ch%d bus error: chain buffer $%08X >= $40000000", chan, base);
+        psc_dma_bus_error(psc, chan, base); // no DMA into ROM/NuBus space, as for the byte channels
         return false;
     }
     // A frame longer than the buffer's data area is cut at its end.
@@ -724,8 +742,10 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
         psc->psctest[off & 3] = value;
         return;
     case 0x800:
-        if ((off & 3) == 0)
+        if ((off & 3) == 0) {
             psc->berrie = (uint8_t)(value & 1);
+            psc_update_dma_ipl(psc); // a latched bus error interrupts once enabled
+        }
         return;
     default:
         LOG_OBJ(psc->object, 1, "PSC write $%04X = $%02X ignored (pc=%08X)", off, value, cpu_get_pc(cfg->cpu));

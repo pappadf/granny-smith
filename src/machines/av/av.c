@@ -340,6 +340,10 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     int moved = 0;
     while (dir >= 0 && moved < AV_SCSI_PUMP_MAX && av_scsi_data_phase(st) && scsi_53c96_dreq(st->scsi96)) {
         uint8_t byte;
+        // Ask before taking a byte out of the chip: a bus error stops the
+        // channel and the byte stays in the FIFO.
+        if (!av_psc_dma_addr_ok(st->psc, AV_PSC_DMA_SCSI))
+            break;
         if (dir == 1) { // device → memory
             byte = scsi_53c96_pdma_read8(st->scsi96);
             if (av_psc_dma_device_in(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)

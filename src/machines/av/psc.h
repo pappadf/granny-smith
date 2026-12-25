@@ -179,6 +179,12 @@ bool av_psc_dma_ready(av_psc_t *psc, int chan);
 // is the one the PSC terminates the count on.
 uint32_t av_psc_dma_remaining(av_psc_t *psc, int chan);
 
+// Whether the channel's active set may be transferred to/from: false (and
+// the channel's bus error raised, the channel stopped) when its address is
+// in ROM/NuBus space.  A device asks before it takes a byte or a frame out
+// of its own FIFO, so a refused transfer loses nothing.
+bool av_psc_dma_addr_ok(av_psc_t *psc, int chan);
+
 // Chain mode, the receive model of the Ethernet read channel (ENetRd, 1):
 // the active set's Addr is the physical base of a chain of `stride`-byte
 // buffers and its Cnt the number of buffers left, not bytes.  One received
