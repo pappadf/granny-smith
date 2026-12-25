@@ -3,8 +3,8 @@
 
 // rbv.c
 // RBV ("RAM-Based Video") chip for the Macintosh IIci.  See rbv.h for the
-// public contract and HardwarePrivateEqu.a (lines 816-916) for the
-// authoritative register/bit layout.
+// public contract and docs/reference/machines/mdu/rbv.md for the register
+// and bit layout.
 //
 // The RBV register file is eight 8-bit registers reachable at small byte
 // offsets from the chip base ($50F26000):

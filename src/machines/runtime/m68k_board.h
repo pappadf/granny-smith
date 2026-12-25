@@ -243,6 +243,11 @@ void m68k_board_update_ipl(config_t *cfg, int source, bool active);
 // a translated access reach card memory.
 #define M68K_BOARD_TT1_NUBUS_SUPER 0xF00F8043u
 
+// The receiver of a board's power-off request (a pulse whose context is the
+// config_t): the supply goes, so the machine stops.  The RBV's RvPowerOff,
+// the Egret/Caboose PwrDown, and the GLUE boards' VIA2 PB2 all end here.
+void m68k_board_power_off(void *cfg, uint32_t word);
+
 // The VIA1 lines every ADB-era 68k board wires the same way, for its port
 // callbacks: PA5 (vHeadSel) is the floppy drives' SEL line; PB4/PB5 (ST0/ST1)
 // are the ADB state lines and PB0-PB2 the RTC's enable, clock and data.

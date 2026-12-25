@@ -56,7 +56,7 @@ typedef struct glue_state {
     uint8_t slot_pa_mask;
     slot_irq_check_t slot_check; // the consistency pass's view of it (slot_irq.h)
 
-    bool soft_power_armed; // IIcx soft-power detect (unused on se30/iix)
+    bool soft_power_armed; // VIA2 PB2 soft-power detect (II, IIx, IIcx; unused on the SE/30)
 
     // SE/30 built-in video (slot $E); NULL on IIcx/IIx (they use NuBus cards).
     uint8_t *vram;
@@ -85,6 +85,11 @@ typedef struct glue_state {
 // The I/O window sits directly above the ROM window and is 256 MB on every
 // GLUE machine ($50000000-$5FFFFFFF), so its base is desc->rom_end.
 #define GLUE_IO_SIZE 0x10000000UL
+
+// VIA2 PB2 (v2PowerOff) on the II, IIx and IIcx: the soft-power detector,
+// and a VIA2 port-B receiver that is only that.
+void glue_via2_soft_power(glue_state_t *st, uint8_t level);
+void glue_via2_pb_power(void *context, uint8_t level, uint8_t changed);
 
 // The GLUE family's shared memory layout: RAM (with the SIMM address wrap the
 // ROM's ram_address_test needs), the ROM window from desc->rom_base/rom_end,

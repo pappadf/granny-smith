@@ -116,8 +116,8 @@ static void mcu_bank_layout(mcu_board_state_t *st) {
     }
 
     // Power-up split: bank A at 0, the rest on their 64 MB boundaries. The ROM
-    // reprograms these to the same values before sizing (SizeMem.a
-    // @OrwellSplit) and then merges them contiguous once the sizes are known.
+    // reprograms these to the same values before sizing and then merges
+    // them contiguous once the sizes are known.
     for (int i = 0; i < ORWELL_MAX_BANKS; i++)
         st->bank_start[i] = (uint32_t)i * ORWELL_BANK_WINDOW;
     st->orwell_cfg =
@@ -223,8 +223,8 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 // in wire order (big-endian high byte first).
 //
 // Second NCR 53C96 (towers; regs at $5000F402 on 16-byte spacing and
-// pseudo-DMA at $5000F502 — UniversalTables.a OrwellDecoderTable "2nd
-// (external) SCSI96"; the pdma alias matches current MAME): rows on
+// pseudo-DMA at $5000F502, the Orwell decoder's second, external SCSI96):
+// rows on
 // BOARD_DEV_SCSI96_EXT.  The same 16-byte register stride serves the +2
 // byte lane.
 
@@ -242,7 +242,7 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 #define MCU_VIA_IO_PENALTY  16
 #define MCU_SCC_IO_PENALTY  2
 #define MCU_ASC_IO_PENALTY  2
-#define MCU_SWIM_IO_PENALTY 5 // current MAME charges 5 CPU cycles
+#define MCU_SWIM_IO_PENALTY 5
 // The handler-row chips (MAC PROM, SONIC, the MCU's own registers, the 53C96
 // and its pseudo-DMA aperture, YANCC) sit on the same island as the SCC and
 // EASC and pay the same turnaround.
@@ -270,13 +270,13 @@ const board_io_range_t mcu_q700_io_ranges[] = {
 };
 
 // ============================================================
-// Q900/Q950 tower I/O island decode (UniversalTables.a
-// OrwellDecoderTable — Eclipse memory map)
+// Q900/Q950 tower I/O island decode (the Orwell decoder's Eclipse memory
+// map)
 // ============================================================
 // Deltas vs the Q700: the SCC and SWIM windows route to the two Apple
 // PIC/IOP host apertures (register layout identical to the IIfx PIC —
-// iopRamAddrH $00 / L $02 / iopStatCtl $04 / iopRamData $08 / bypass $20,
-// HardwarePrivateEqu.a), and a second 53C96 serves the external SCSI bus.
+// iopRamAddrH $00 / L $02 / iopStatCtl $04 / iopRamData $08 / bypass $20),
+// and a second 53C96 serves the external SCSI bus.
 
 #define MCU_IOP_IO_PENALTY 2 // same class as the IIfx PIC apertures
 
@@ -433,8 +433,8 @@ static void mcu_children(const void *params, struct object_emit *e) {
     // the tower's ADB is the SWIM IOP's
     object_emit_with(e, "egret", &egret_object_class, &machine_egret_build_ops, sizeof(machine_companion_params_t),
                      &(machine_companion_params_t){0});
-    // The two Apple PIC/IOPs: the host aperture layout matches the IIfx PIC
-    // (shared HardwarePrivateEqu.a equates), so the IIfx models serve
+    // The two Apple PIC/IOPs: the host aperture layout matches the IIfx
+    // PIC's, so the IIfx models serve
     object_emit_with(e, "scc_iop", &iop_scc_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
                      &(machine_iop_params_t){.kind = SccIopNum});
     object_emit_with(e, "swim_iop", &iop_swim_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),

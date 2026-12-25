@@ -5,7 +5,7 @@
 // Macintosh Quadra 900 ("Eclipse", 25 MHz 68040, October 1991) — the tower
 // member of the MCU/DAFB family.  Shares the 420DBFF3 ROM with the Quadra 700;
 // the ROM picks the tower paths from the VIA1 PA model sense (PA & $56 == $50)
-// and the box's ProductInfo flags (UniversalTables.a InfoQuadra900):
+// and the box's ProductInfo flags:
 //   * ClockEgret + Caboose — RTC/PRAM/power/keyswitch behind an
 //     Egret-protocol system manager on VIA1's SR + PB3/PB4/PB5 handshake
 //     (the "Caboose" firmware is Egret-compatible)
@@ -116,17 +116,19 @@ static void q900_swim_iop_irq(void *board, bool active) {
 // normal boot (same as the Q700).  Every control line idles high: VIA1 CA1
 // the 60 Hz tick reference and CA2 the keyswitch "secure" sense (high = not
 // secure), VIA2 CA1 /SLOTIRQ, CA2 the SWIM IOP host INT, CB1 sound and CB2
-// the SCSI INT.  VIA2 PB keyswitch/power/speed senses
-// (HardwarePrivateEqu.a): PB0 keyswitch shadow (0 = SECURE) idles ON, PB1
+// the SCSI INT.  VIA2 PB keyswitch/power/speed senses: PB0 keyswitch shadow
+// (0 = SECURE) idles ON, PB1
 // bus unlocked, PB2 soft power (0 = off) idles ON, PB5 CPU speed sense
 // (0 = 25 MHz).  The pins tied low are the VIAs' parameters (mcu_children).
 
 // The tower's own connections: the external 53C96's INT onto the VIA2 CB2
-// wire-OR; Caboose on VIA1's SR and PB handshake, keeping the RTC/PRAM; the
-// IOPs' host INTs and the chips behind their bypass windows.
+// wire-OR; Caboose on VIA1's SR and PB handshake, keeping the RTC/PRAM, and
+// its power-off request (the towers' soft power); the IOPs' host INTs and
+// the chips behind their bypass windows.
 void q900_wire(mcu_board_state_t *st) {
     line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, st, NULL);
     machine_connect_egret_via1(st->caboose, st->q.core.via1, st->q.core.rtc);
+    pulse_connect(egret_power_off(st->caboose), m68k_board_power_off, st->q.cfg);
     line_connect(iop_irq(st->scc_iop), q900_scc_iop_irq, st, NULL);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->q.core.scc);
     line_connect(iop_irq(st->swim_iop), q900_swim_iop_irq, st, NULL);

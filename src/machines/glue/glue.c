@@ -91,6 +91,30 @@ void glue_memory_layout(glue_state_t *st, const m68k_board_desc_t *desc) {
     memory_map_add(cfg->memory_map, desc->rom_end, GLUE_IO_SIZE, "I/O", &st->io_interface, &st->glue_io);
 }
 
+// VIA2 port B on the II, IIx and IIcx: PB2 is v2PowerOff.  "When the
+// v2PowerOff bit is set to 0, the power supply is shut off in the Macintosh
+// II-family computers" (Guide 2e, Table 4-15).  Two independent
+// transitions: PB2 driven high arms the detector (the OS has taken the
+// line), and PB2 low while armed is the power-off request.  One write can
+// only do one of them -- the output is a level.  Firing disarms it: the
+// request is the high-to-low edge, so a later callback with PB2 still low
+// (another port-B bit, such as the timer's PB7, changing) must not stop a
+// resumed machine again.  The SE/30 has no such pin.
+void glue_via2_soft_power(glue_state_t *st, uint8_t level) {
+    bool pb2 = (level & 0x04) != 0;
+    if (pb2)
+        st->soft_power_armed = true;
+    if (st->soft_power_armed && !pb2) {
+        st->soft_power_armed = false;
+        m68k_board_power_off(st->cfg, 0);
+    }
+}
+
+void glue_via2_pb_power(void *context, uint8_t level, uint8_t changed) {
+    (void)changed;
+    glue_via2_soft_power(context, level);
+}
+
 // === The board: machine.board ==================================================
 
 // The board's block: the overlay, the /SLOTIRQ aggregate it drives onto
@@ -120,9 +144,13 @@ static void glue_board_load(void *self, checkpoint_t *cp) {
 
 // The board's share of its /RESET net: VIA1 goes back to power-on and pulls
 // Overlay high, so the GLUE uses the ROM overlay map again (Guide p.256);
-// the other devices on the net are reset by their own classes.
+// VIA2's PB2 is an input again, so the soft-power detector waits for the OS
+// to take the line before it can fire.  The other devices on the net are
+// reset by their own classes.
 static void glue_board_reset(void *self) {
-    m68k_board_overlay_arm(&((glue_state_t *)self)->overlay); // unconditionally: the pages may have changed
+    glue_state_t *st = self;
+    st->soft_power_armed = false;
+    m68k_board_overlay_arm(&st->overlay); // unconditionally: the pages may have changed
 }
 
 static const object_life_t glue_board_life = {

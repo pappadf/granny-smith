@@ -476,7 +476,7 @@ void quadra040_scsi96_irq(void *board, bool active) {
 // ============================================================
 
 // --- Ethernet MAC-address PROM ($08000) ---
-// The Apple presentation the SONIC driver consumes (SonicEnet.a @GetAddr):
+// The presentation Apple's SONIC driver consumes:
 // bytes 0-5 hold the station address with each byte BIT-REVERSED (the
 // driver's NormAddr undoes it), and the XOR of all eight bytes must equal
 // $FF (checksum probed before the address is trusted).  The eight bytes
@@ -497,10 +497,10 @@ static void quadra040_prom_write(void *board, unsigned reg, uint8_t value) {
 static const reg_port8_t quadra040_prom_port = {.read = quadra040_prom_read, .write = quadra040_prom_write};
 
 // --- SONIC ($0A000; 16-bit registers on 4-byte spacing) ---
-// The register value rides the LOW half of the 32-bit slot (current MAME
-// maps it the same way); the engine byte-decomposes wider accesses, so reads
-// serve bytes 2-3 of each slot and a write COMMITS when byte 3 lands (the
-// Quadra driver/tests use 32-bit accesses throughout -- SonicEqu.a SONIC32).
+// The register value rides the LOW half of the 32-bit slot; the engine
+// byte-decomposes wider accesses, so reads serve bytes 2-3 of each slot and a
+// write COMMITS when byte 3 lands (the Quadra driver and tests use 32-bit
+// accesses throughout).
 // Bytes 0-1 read as zero and their writes are ignored.
 
 static uint8_t quadra040_sonic_read(void *board, unsigned reg, bool peek) {

@@ -70,8 +70,4 @@ void rbv_board_construct(config_t *cfg, struct object *machine, rbv_board_devs_t
 // soft power-off.
 void rbv_board_connect(config_t *cfg, const rbv_board_devs_t *d, via_t *via1, rtc_t *rtc);
 
-// Soft power-off (the RBV's RvPowerOff edge, Egret's PwrDown): stop the
-// scheduler so the run ends cleanly.  Context: cfg.
-void rbv_board_power_off(void *context, uint32_t word);
-
 #endif // GS_MACHINES_MDU_RBV_BOARD_H

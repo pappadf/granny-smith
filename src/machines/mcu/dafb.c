@@ -101,8 +101,8 @@ struct dafb {
     ramdac_seq_t dac;
     uint8_t pcbr0;
 
-    // AC842a (Q950): PCBR1 lives behind AddrReg==1 at the config register
-    // (DAFBDriver.a/PrimaryInit.a).  Bits 7:4 latch; the low nibble is
+    // AC842a (Q950): PCBR1 lives behind AddrReg==1 at the config register.
+    // Bits 7:4 latch; the low nibble is
     // the read-only mfg/rev field (0 = non-Antelope → the driver uses the
     // sparse Trans5to8 CLUT load).  x555 16-bit direct mode is active when
     // the $C0 bits are set and PCBR0 selects direct color.
@@ -154,8 +154,8 @@ static void update_irq(dafb_t *dafb) {
 // ============================================================
 
 // PCBR0's VidClk field (bits 6:5) selects the RAMDAC's PixClk/1, /2 or /4 tap
-// (DAFBDriver.a's DAFBWombatTimingAdjTbl is indexed by exactly this field,
-// shifted right by 5).  That tap is what the SWATCH CRTC is clocked from, so
+// (the DAFB driver's Wombat timing-adjust table is indexed by exactly this
+// field, shifted right by 5).  That tap is what the SWATCH CRTC is clocked from, so
 // every horizontal SWATCH count is in units of THIS MANY DOTS: the DAFB
 // serialises `mult` pixels out of VRAM per CRTC tick, which is how a 100 MHz
 // two-page dot rate is driven by a 25 MHz character clock.
@@ -174,7 +174,7 @@ static uint32_t pixel_multiplier(const dafb_t *dafb) {
 
 // Map the PCBR0 depth field to a display format.  Direct color
 // is 24-in-32 XRGB, except on an AC842a with PCBR1's x555 bits set —
-// then pixels are big-endian x555 16-bit words (DAFBDriver.a writes
+// then pixels are big-endian x555 16-bit words (the driver writes
 // PCBR1 = $C0 when entering the "Thousands" mode).
 static bool depth_format(const dafb_t *dafb, pixel_format_t *fmt, uint32_t *bpp) {
     uint8_t pcbr0 = dafb->pcbr0;
@@ -339,9 +339,9 @@ void dafb_start_frames(dafb_t *dafb) {
 // drives it low or the passive monitor ties it low; high otherwise.  The
 // standard codes have the monitor grounding the zero bits of its code.
 
-// Extended sense: the tie-matrix probe.  PrimaryInit.a's DoDAFBExtendedSense
+// Extended sense: the tie-matrix probe.  The ROM's extended-sense routine
 // drives one line low and reads the other two, three times, assembling a
-// 6-bit code "bc/ac/ab" (its own comment).  Line numbering is
+// 6-bit code bc/ac/ab.  Line numbering is
 // dafbSenseLineA/B/C = bit 2/1/0, and the drive masks are the code's
 // complement: $3 drives A, $5 drives B, $6 drives C.  After each read the ROM
 // masks with the same drive mask, so only the two RELEASED lines survive:
@@ -384,8 +384,8 @@ static uint8_t sense_read(dafb_t *dafb) {
         bool monitor_low = !(dafb->sense_code & (1u << i));
         lines |= (uint8_t)((host_low || monitor_low ? 0u : 1u) << i);
     }
-    // The register interface presents the line states INVERTED — the
-    // DAFBReadSenseLines macro (DepVideoEqu.a) NOTs the byte after reading.
+    // The register interface presents the line states INVERTED: the ROM's
+    // sense-line read NOTs the byte after reading.
     // Non-inverted readback made the ROM decode the 13" display's cross-
     // drive tuple as an NTSC television (observed in bring-up).
     uint8_t v = (uint8_t)(~lines & 0x7u);
@@ -820,10 +820,9 @@ line_t *dafb_irq(dafb_t *dafb) {
 }
 
 // Apple maps the extended-sense monitors into the bottom of the normal sense
-// table starting at 8 (DepVideoEqu.a: "we map the extended sense codes from
-// 8").  `video_sense=` takes that same indexed numbering, so 0..7 is the
-// passive code and 8..14 name a monitor that answers the tie matrix.  Raw
-// codes are DepVideoEqu.a's extendedSense* equates.
+// table starting at 8.  `video_sense=` takes that same indexed numbering, so
+// 0..7 is the passive code and 8..14 name a monitor that answers the tie
+// matrix.  The raw codes are Apple's extended-sense codes.
 //
 // Which of these the Q700 ROM actually has timings for was measured by
 // sweeping every documented raw code through a ROM boot: only GoldFish

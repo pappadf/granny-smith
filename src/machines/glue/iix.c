@@ -14,7 +14,7 @@
 //   * Slot table: six NuBus slots ($9..$E) — slot $9 is VIDEO with
 //     mdc_8_24 default, the rest are EMPTY in v1.
 //   * Machine-ID bits: PA6 = 0, PB3 = 0 (vs IIcx PA6 = 1, PB3 = 1).
-//   * No soft-power-off (PB2 is a free pin); no sound-jack-detect.
+//   * No sound-jack-detect.  Soft power-off on VIA2 PB2, as on the IIcx.
 //   * Otherwise identical: same VIA1 callbacks, same I/O dispatcher,
 //     same memory layout, same VBL trigger.
 //
@@ -83,7 +83,7 @@ static const nubus_slot_decl_t macii_slots[] = GLUE_SIX_SLOTS("mac_ii_video_card
 // Init / Teardown
 // ============================================================
 
-// IIx board: GLUE family, six NuBus slots, no soft-power / sound-jack.  Its
+// IIx board: GLUE family, six NuBus slots, VIA2 PB2 soft power.  Its
 // machine-ID straps, VIA1 PA6 = 0 and VIA2 PB3 = 0, are both tied low
 // because both differ from the VIA's idle-high power-on state; the slot-IRQ
 // PA lines and the CA1/CA2/CB2 control lines are that state already.
@@ -91,6 +91,7 @@ static const glue_board_t iix_board = {
     .desc = &iicx_iix_board_desc, // shared with the IIcx (iicx.c)
     .via1_pa = iicx_via1_pa,
     .via1_pb = iicx_via1_pb,
+    .via2_pb = glue_via2_pb_power,
     .straps = {.via1_strap_low = {0x40, 0}, .via2_strap_low = {0, 0x08}},
     .memory_layout_tail = iicx_memory_layout_tail,
 };
@@ -104,12 +105,13 @@ static const glue_board_t iix_board = {
 // (Guide to the Macintosh Family Hardware, 2nd ed., Table 4-15).  While the
 // pin is an input (power-on, and always with an MC68851 fitted, which drives
 // it during its table searches) the line is pulled high: 32-bit mode.
+// PB2 is v2PowerOff, as on the IIx.
 static void macii_via2_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     glue_state_t *st = context;
-    if (!st->amu)
-        return; // no AMU (an 851 fitted)
-    amu_set_line(st->amu, (output & 0x08) != 0); // the pin's level: undriven reads high
+    glue_via2_soft_power(st, output);
+    if (st->amu) // no AMU with an 851 fitted
+        amu_set_line(st->amu, (output & 0x08) != 0); // the pin's level: undriven reads high
 }
 
 // The Macintosh II's share of the memory layout is the IIx's, the cards'

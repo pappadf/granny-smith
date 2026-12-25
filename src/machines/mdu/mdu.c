@@ -166,7 +166,7 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     // The RBV's soft power-off, and its depth and blank outputs to the
     // built-in video card
     rbv_t *rbv = st->devs.rbv;
-    pulse_connect(rbv_power_off(rbv), rbv_board_power_off, cfg);
+    pulse_connect(rbv_power_off(rbv), m68k_board_power_off, cfg);
     pulse_connect(rbv_mode(rbv), mdu_rbv_mode, st);
     line_connect(rbv_blank(rbv), mdu_rbv_blank, st, NULL);
     card_slots_connect_irq(cfg, mdu_nubus_slot_irq, st); // straight to the RBV's slot-interrupt register
