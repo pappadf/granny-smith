@@ -135,6 +135,12 @@ uint32_t tnt_gc_boxid(tnt_gc_t *gc) {
 // Interrupt fabric
 // ============================================================
 
+// The sources driving the CPU line in the selected clear mode (see
+// tnt_gc_recompute); the object node's `active` reports the same set.
+static uint32_t gc_active_bits(const tnt_gc_t *gc) {
+    return gc->int_mode1 ? (gc->int_latch & gc->int_mask) : (gc->int_events & gc->int_mask);
+}
+
 void tnt_gc_recompute(tnt_gc_t *gc) {
     // Clear-mode 1 (the NanoKernel's scheme, selected by the $80000000
     // acknowledge): the CPU line is an OUTPUT LATCH, held PER SOURCE — a
@@ -153,24 +159,22 @@ void tnt_gc_recompute(tnt_gc_t *gc) {
     // Mode 0 (power-on; the MkLinux and Rhapsody scheme): the line follows
     // the edge-latched Events, gated by the mask, and drops when the guest
     // clears them by explicit W1C -- even while a source's level is still
-    // up.  Rhapsody DR2's dispatcher reads Events, writes them back to Clear
+    // up.  Live levels are not a term: on this controller family, unmasking
+    // a source whose level is already up neither sets its event nor
+    // requests an interrupt (the guests' drivers re-trigger such a source
+    // in software for exactly that reason).  Rhapsody DR2's dispatcher reads Events, writes them back to Clear
     // and only queues each source to its driver thread (the 53C94 handler
     // neither masks the source nor touches the chip); a line that also
     // followed live levels livelocked it on the 53C94's still-asserted
     // select-timeout interrupt before the driver thread could ever run.
-    bool line;
-    if (gc->int_mode1)
-        line = (gc->int_latch & gc->int_mask) != 0;
-    else
-        line = (gc->int_events & gc->int_mask) != 0;
-    ppc_set_ext_irq(gc->cpu, line);
+    ppc_set_ext_irq(gc->cpu, gc_active_bits(gc) != 0);
 }
 
 // The consistency pass's invariant (consistency.h): the CPU's latched
 // external-interrupt level is the one the saved interrupt block drives.
 static bool tnt_gc_irq_consistent(void *ctx, char *why, size_t n) {
     const tnt_gc_t *gc = ctx;
-    bool want = gc->int_mode1 ? (gc->int_latch & gc->int_mask) != 0 : (gc->int_events & gc->int_mask) != 0;
+    bool want = gc_active_bits(gc) != 0;
     if (ppc_ext_irq(gc->cpu) == want)
         return true;
     snprintf(why, n, "Grand Central drives %d, the CPU's input is %d", want, !want);
@@ -338,7 +342,7 @@ static void nvram_write(tnt_gc_t *gc, uint32_t offset, uint8_t value) {
 // Grand Central is the whole interrupt controller of a 7500/8500/9500 and an
 // ANS, and it is the chip whose two clear modes make an IRQ storm here
 // specifically hard to read: in mode 0 the line follows
-// ((events | levels) & mask), in mode 1 it follows (latch & mask) alone, and
+// (events & mask), in mode 1 it follows (latch & mask) alone, and
 // which mode you are in is invisible from the register values.  So the four
 // raw registers and the mode are all first-class here, and `active`
 // overrides the generic `pending & enabled` to answer for the mode actually
@@ -357,7 +361,7 @@ static uint32_t gc_obj_enabled(void *ctx) {
 }
 static uint32_t gc_obj_active(void *ctx) {
     const tnt_gc_t *gc = gc_obj(ctx);
-    return gc->int_mode1 ? (gc->int_latch & gc->int_mask) : ((gc->int_events | gc->int_levels) & gc->int_mask);
+    return gc_active_bits(gc); // the sources driving the line, as recompute drives it
 }
 // A PowerPC has one external-interrupt pin, not an IPL: 1 = asserted.
 static int gc_obj_ipl(void *ctx) {
@@ -416,7 +420,7 @@ static const member_t gc_members[] = {
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = gc_attr_latch, .set = NULL} },
     {.kind = MK_ATTR,
      .name = "clear_mode",
-     .doc = "0 = power-on ((events|levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
+     .doc = "0 = power-on (events & mask); 1 = NanoKernel acknowledge (latch & mask)",
      .attr = {.type = VK_UINT, .get = gc_attr_clear_mode, .set = NULL}                                              },
 };
 

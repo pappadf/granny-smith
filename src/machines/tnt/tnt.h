@@ -916,7 +916,7 @@ value_t tnt_gc_attr_control_depth(struct object *self, const struct member *m);
 value_t tnt_gc_attr_control_depth_set(struct object *self, const struct member *m, value_t in);
 // Momentary event on line n (edge-latch only; Levels untouched).
 void tnt_gc_pulse_event(tnt_gc_t *gc, int n);
-// Recompute ((events | levels) & mask) and drive the CPU external line.
+// Recompute the CPU external line for the selected clear mode (grand_central.c).
 void tnt_gc_recompute(tnt_gc_t *gc);
 // Pull the battery: the store goes back to what a new board carries
 // (blank on the Network Server).
