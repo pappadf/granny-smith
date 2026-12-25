@@ -494,6 +494,10 @@ typedef struct tnt_control {
     // The pixel-clock synthesiser (Cuda I2C device $50, subaddresses 1..3):
     // divisor p0, multiplier p1, post-scale exponent p2.  Zero = unprogrammed.
     uint8_t clk[3];
+    // CPU-cycle stamp of the raster's last vertical blank (the VBL event, or
+    // the arm that schedules it): VCOUNT counts from it, so the counter and
+    // the VBL interrupt share one phase.
+    uint64_t vbl_origin;
     // The monitor on the sense lines, as the lines it straps to ground
     // (bits {A,B,C} = {2,1,0}): the built-in port's `monitor=` pick.
     uint8_t mon_grounded;
@@ -844,7 +848,7 @@ void tnt_fb_compose(tnt_fb_t *fb, const tnt_dac_pal_t *pal, uint8_t ctrl, uint32
 uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz);
 // The scan line (0..vtotal-1) the CPU clock puts a `frame_ns` raster at;
 // false while the machine has no clock.
-bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint32_t *line);
+bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint64_t origin, uint32_t *line);
 // VRAM, the blank stub and the composite buffer (TNT_VRAM_SIZE each), and the
 // clock the scan line counts against; -1, logged and with nothing held, when
 // out of memory (its record from `owner`, the chip's node, or NULL).

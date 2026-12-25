@@ -303,7 +303,7 @@ static bool plat_in_vblank(tnt_platinum_t *p) {
         voff = 525u;
     }
     uint32_t line;
-    if (!tnt_fb_scan_line(&p->fb, plat_frame_ns(p), vtotal, &line))
+    if (!tnt_fb_scan_line(&p->fb, plat_frame_ns(p), vtotal, 0, &line))
         return false;
     return line < von || line >= voff;
 }

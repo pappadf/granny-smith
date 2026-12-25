@@ -19,6 +19,7 @@
 #include "regfile.h"
 
 #include "consistency.h"
+#include "display_timing.h"
 #include "floppy.h"
 #include "irq_controller.h"
 #include "log.h"
@@ -897,11 +898,15 @@ bool pdm_amic_fd_dma_put(pdm_amic_t *a, uint8_t value) {
 // VBL — AMIC's video timing core
 // ============================================================
 
-// The emulated monitor is the Hi-Res 640×480 at 66⅔ Hz (sense code 6, the
-// mode the ROM selects for PDM_MONITOR_SENSE).  The frame period 3/200 s
-// is an exact cycle count on every PDM clock (60/66/80 MHz).
+// The frame period of the monitor strapped to the built-in port, from the
+// shared sense-code table: 66⅔ Hz for the Hi-Res (the default; 3/200 s is an
+// exact cycle count on every PDM clock), 75 Hz for the 15" Portrait, 60.15 Hz
+// for the 12" RGB.  With nothing connected the raster keeps the Hi-Res rate.
 static uint64_t vbl_period_cycles(const pdm_amic_t *a) {
-    return (uint64_t)a->cpu_hz * 3u / 200u;
+    const display_timing_t *t = display_timing_for_sense(a->video ? a->video->sense : 0x6u);
+    if (!t || t->refresh_mhz == 66670u)
+        return (uint64_t)a->cpu_hz * 3u / 200u;
+    return ((uint64_t)a->cpu_hz * 1000u + t->refresh_mhz / 2u) / t->refresh_mhz;
 }
 
 // Start of vertical blanking: assert the slot IFR VBL flag (bit 6,
