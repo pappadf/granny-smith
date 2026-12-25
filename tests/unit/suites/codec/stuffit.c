@@ -624,7 +624,29 @@ TEST(test_sit13_resumes_byte_by_byte) {
     free(want);
 }
 
+// Every predefined method-13 code-length set is a complete prefix code:
+// the Kraft sum of its present symbols (length > 0) is exactly 1.  Guards
+// the tables against a dropped or doubled entry, the corruption the format
+// spec's copy once had.
+static void check_kraft(const int8_t *lens, int n) {
+    uint64_t sum = 0; // sum of 2^(32 - len)
+    for (int i = 0; i < n; i++)
+        if (lens[i] > 0) {
+            ASSERT_TRUE(lens[i] <= 31);
+            sum += (uint64_t)1 << (32 - lens[i]);
+        }
+    ASSERT_TRUE(sum == (uint64_t)1 << 32);
+}
+
+TEST(test_sit13_predefined_sets_are_complete_codes) {
+    for (int set = 0; set < 5; set++) {
+        check_kraft(predefined_first[set], M13_SYM_COUNT);
+        check_kraft(predefined_second[set], M13_SYM_COUNT);
+    }
+}
+
 void stuffit_tests(void) {
+    RUN(test_sit13_predefined_sets_are_complete_codes);
     RUN(test_sit15_encoder_round_trip);
     RUN(test_sit15_zero_run_cannot_overflow);
     RUN(test_sit15_zero_run_bound_is_exact);

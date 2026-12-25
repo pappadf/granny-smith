@@ -1,5 +1,9 @@
 # Windows NT 4.0 Setup on the emulated Apple Network Server: through the veneer to the HAL question
 
+> **Historical note.** This is a dated investigation log, frozen when it was
+> written. File paths, line references and statements about the code describe
+> the tree at that time and are not kept current.
+
 *Investigation log, 2026-09-05. Branch `ppc-le-mode-and-bandit-lane-reversal` (PR #135).*
 
 The TinkerDifferent thread [Apple Network Server MacOS-based ROMs found](https://tinkerdifferent.com/threads/apple-network-server-macos-based-roms-found.4756/)

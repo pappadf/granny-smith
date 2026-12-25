@@ -187,7 +187,7 @@ uint16_t adb_device_mask(const adb_t *adb);
 // carry four copies of this loop that disagreed four ways.  (The VIA
 // transceiver in this file is deliberately NOT one of them -- it repeats the
 // last active device and leaves the SRQ scan to the 68k ADB Manager, which is
-// what Guide 2e :7798-7808 describes and what the hardware does.)
+// what Guide 2e pp. 325-326 describes and what the hardware does.)
 //
 // `enable_mask` is the host's polling-enable bitmap in adb_device_mask's
 // layout; 0 means the host has installed none, so every address is eligible.

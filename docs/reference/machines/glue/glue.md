@@ -881,9 +881,8 @@ outside this family.
    machine table lists "4M" among the IIx/IIcx SIMM options, and [1] Table 4-10 p. 167 defines the VIA
    encoding for them. The exclusion is taken as fact here; the table's column meaning (SIMM size vs IC
    density) is the likely reconciliation but is unverified.
-9. **The IIx's dates and Gestalt value.** The corpus gives no IIx introduction date and no Gestalt machine
-   type; the IIcx's (6) and SE/30's (9) are recorded in [iicx.md](iicx.md) and [se30.md](se30.md) (their introductions).
-   Fill the IIx column from a printed Apple source when one is in the library.
+9. **The IIx's introduction date.** The corpus gives no IIx introduction date. (The Gestalt machine types
+   are printed: II 6, IIx 7, IIcx 8, SE/30 9 — *Inside Macintosh*, Volume VI, p. 3-42.)
 10. **The IIcx's NuBus controller.** [1] p. 29 says NuChip30; [3] Table 1.2 says "NUCHIP" for the IIcx.
     Either the Overview abbreviates or the boards varied; a IIcx board photograph would settle it.
 11. **The watchdog on the IIx and IIcx.** The 44 µs figure is printed for the SE/30 and IIsi boards [2]

@@ -15,7 +15,6 @@ This document describes the hardware interface and software handling of the non-
 9. [Mouse Button Handling](#mouse-button-handling)
 10. [Timing Considerations](#timing-considerations)
 11. [Register Access Patterns](#register-access-patterns)
-12. [Source Code References](#source-code-references)
 
 ---
 
@@ -114,7 +113,7 @@ vDIRA  = $0600        ; Data Direction Register A
 **Absolute Addresses:**
 ```
 AVBufB = $EFE1FE      ; VIA Buffer B (mouse state)
-AVBufA = $F001FE      ; VIA Buffer A (VBase + $1E00)
+AVBufA = $EFFFFE      ; VIA Buffer A (VBase + $1E00)
 ```
 
 **Data Direction for Buffer B (vBOut):**
@@ -540,45 +539,6 @@ After reading the status, the interrupt must be cleared:
     MOVE.B  #N,(A1)             ; Select register N
     MOVE.B  (A0),D0             ; Read register N
 ```
-
----
-
-## Source Code References
-
-Relevant Mac OS mouse-handling components (described by routine name only —
-this code is in the System ROM and the System Software, neither of which
-ships in this repo):
-
-### Mouse Cursor Task
-- `PlusMouseInit` — initialization for Mac Plus
-- `MapCode` — cursor task (jCrsrTask handler)
-- `MickeyBytesHelper` — acceleration table loading
-
-### Mac Plus ROM Patches
-- `SccDecode` — SCC interrupt dispatcher
-- Serial driver patches that configure DCD interrupts
-
-### Interrupt Handlers
-- `Level4SccInt` — SCC interrupt entry
-  - `SccDecode` - SCC interrupt dispatcher
-  - `ExtAInt`, `ExtBInt` - External/status handlers
-
-### Hardware Definitions
-- **Hardware equates**
-  - VIA register definitions
-  - SCC base addresses
-  - Bit definitions for vSW, vX2, vY2
-
-- **System equates**
-  - Low-memory global definitions
-  - Interrupt table definitions
-
-### ADB Mouse (for comparison)
-- **ADB manager**
-  - `MouseDrvr` - ADB mouse driver (SE and later)
-  - Shows how MTemp/CrsrNew are used in ADB context
-
-The ADB mouse protocol itself is covered in [adb.md](adb.md) §"Mouse".
 
 ---
 

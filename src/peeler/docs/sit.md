@@ -1,5 +1,7 @@
 # StuffIt (.sit) — Archive Format Specification
 
+> **What peeler implements.** Classic and SIT5 archives; methods 0, 1, 2, 3, 13 and 15 (§6.1). Methods 5, 8 and 14 are refused (§12), and so are encrypted SIT5 entries (§13.2). The magic is searched for only within a bounded head of the input (§14.2).
+
 ## 1  Introduction
 
 ### 1.1  What is StuffIt?
@@ -76,7 +78,7 @@ The two StuffIt layouts can be summarized as follows:
 | Folder model | Start/end marker pairs (stack-based) | Flag bit + parent offset + child count |
 | Navigation | Sequential (header after header) | Offset-based linked list |
 | Entry count | Explicit `file_count` field | `declared_entry_count`, augmented by folder children |
-| Supported methods | 0, 1, 2, 3, 5, 8, 13, 15 | 0, 5, 8, 13, 15 |
+| Methods the format defines | 0, 1, 2, 3, 5, 8, 13, 15 | 0, 5, 8, 13, 15 |
 
 Both formats can appear embedded inside other containers (e.g., SEA
 self-extractors).  An implementation should scan the input for the respective
@@ -188,7 +190,7 @@ The archive begins with a 22-byte header:
 | 4 | 2 | `file_count` | Number of top-level entries in the archive. A folder (including all its nested contents) counts as one entry. Used to control the sequential iteration loop. See §4.6 and §4.7. |
 | 6 | 4 | `total_size` | Total archive size in bytes (may be used for validation). |
 | 10 | 4 | `magic2` | Always `rLau` (`0x724C6175`). |
-| 14 | 1 | `version` | Version byte.  Semantics are unknown; preserved verbatim. |
+| 14 | 1 | `version` | Version byte: `0x01` for StuffIt 1.5.x and earlier, `0x02` for StuffIt 1.6 through 4.5 (`sit3.md` §2.1).  Preserved verbatim. |
 | 15 | 7 | `unknown` | Seven bytes of unknown purpose.  Treated as opaque data. |
 
 The first file/folder header begins immediately at offset 22.
@@ -886,7 +888,6 @@ not publicly documented to a sufficient level for implementation:
 
 | ID | Name | Notes |
 |----|------|-------|
-| 3 | Static Huffman | Historical classic method.  Rarely encountered. |
 | 5 | LZAH | Used by SIT5. |
 | 8 | LZMW (Miller–Wegman) | Used by SIT5. |
 | 14 | Unknown | Reserved; purpose unclear. |
@@ -917,7 +918,7 @@ A conforming implementation must treat the following as fatal errors:
 ### 13.2  Decompression Errors
 
 - **Unsupported method:** The compression method ID is not one of the
-  implemented methods (0, 1, 2, 13, 15).
+  implemented methods (0, 1, 2, 3, 13, 15).
 - **Encrypted entry:** The encryption flag is set with non-zero password
   lengths.
 - **Fork CRC mismatch:** The computed CRC-16 of the decompressed fork data
@@ -936,6 +937,13 @@ A conforming implementation must treat the following as fatal errors:
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures important patterns and lessons.
+
+In this tree the implementation is the container parser `src/peeler/lib/formats/sit.c` and the codec library's method decoders (`src/codec/lib/rle90.c`, `sit2.c`, `sit3.c`, `sit13.c`, `sit15.c`). Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
 
 ### 14.1  Archive Ingestion
 
@@ -958,9 +966,10 @@ buffer.
 ### 14.2  Embedded Archive Detection
 
 StuffIt archives may be embedded within larger files (e.g., SEA self-
-extractors).  An implementation should scan the entire input buffer for the
-magic sequences rather than assuming the archive starts at byte 0.  Prefer
-the earliest match.
+extractors).  An implementation should scan the input for the magic
+sequences rather than assuming the archive starts at byte 0, and prefer the
+earliest match.  (Peeler scans only a bounded head of the input — its
+detection budget — so an archive embedded further in is not found.)
 
 ### 14.3  Extraction Pipeline
 

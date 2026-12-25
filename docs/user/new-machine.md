@@ -53,8 +53,7 @@ whether the monitor is plugged into it (**connected** / **no monitor**).
 1. Click **Add card**, choose the card and the slot, and click **Add**.
 2. Remove a card with its **×**.
 
-NuBus cards: Macintosh Display Card 8•24, 24AC and 8•24 GC. PCI cards:
-the Apple Accelerated PCI Graphics Card and the 3dfx Voodoo2. In the card
+The cards are listed in [Supported machines](machines.md) §8. In the card
 list, a card marked **ROM
 needed** cannot be added until its ROM is loaded: choose it, and the form
 says which ROM it needs and offers **Load ROM...**.

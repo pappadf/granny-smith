@@ -1749,7 +1749,7 @@ In IWM/GCR mode, the register outputs the **frequency generator (FG) winding**
 signal from the SuperDrive's brushless DC spindle motor: **60 pulses per
 revolution**, ~50% duty cycle ±10%, pulse period accuracy ±0.2%.
 
-This high-frequency signal is used by the ROM's `P_Sony_MakeSpdTbl` routines to
+This high-frequency signal is used by the ROM's Sony-driver speed-table routines to
 measure motor speed and generate speed correction values for each GCR speed zone.
 
 | Zone | Tracks | RPM | TACH half-period | ROM speed bounds (decimal) |
@@ -1760,9 +1760,10 @@ measure motor speed and generate speed correction values for each GCR speed zone
 | 3 | 48–63 | 525 | ~0.95 ms | 5,874 – 6,114 |
 | 4 | 64–79 | 590 | ~0.85 ms | 6,608 – 6,878 |
 
-(Speed bounds from the Floppy Emu firmware, credited to Apple/Sony docs.)
+(Speed bounds: the ROM's speed table, Plus ROM `$4189D0`, SE ROM `$4353C4`; each
+entry is a (maximum, minimum) word pair.)
 
-**Flutter note:** The 128K/512K ROM's `P_Sony_MakeSpdTbl` has a divide-by-zero
+**Flutter note:** The 128K/512K ROM's speed-table routine has a divide-by-zero
 bug that crashes (Sad Mac 0F0004) if two successive speed measurements return
 identical values. A ~0.25% amplitude flutter at ~640 ms period is standard
 defensive practice in emulators. Later ROMs (SE/30 etc.) may not have this bug
@@ -1771,10 +1772,9 @@ but flutter remains realistic behavior.
 #### ISM Mode: INDEX Signal (2 Pulses per Revolution)
 
 When the SWIM is in ISM mode with `ISM_MODE_MOTOR_ON` set, the same register
-switches to a **low-frequency INDEX signal**. This was discovered by Steve
-Chamberlin (Floppy Emu / Big Mess o' Wires) through logic analyzer traces of a
-Macintosh LC formatting a 1440K floppy disk, and independently corroborated by
-the System 7.1 Sony floppy driver's `mDoFormat` routine.
+switches to a **low-frequency INDEX signal** (*observed* on a logic analyser
+while a Macintosh LC formats a 1.44 MB disk; corroborated by the System 7.1
+floppy driver's format routine).
 
 The SuperDrive produces **2 INDEX pulses per revolution** at a fixed 300 RPM,
 giving a **100 ms period** per complete pulse cycle.

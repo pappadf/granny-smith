@@ -1,5 +1,7 @@
 # Compact Pro (.cpt) — Format Specification
 
+> **What peeler implements.** Both stages, LZH and RLE, with an offset field of 0 meaning 8192 and input that ends mid-token taken as the end of the stream (§6.7). Encrypted entries are refused. The per-file data CRC-32 is stored but not checked.
+
 ## 1  Introduction
 
 ### 1.1  What is Compact Pro?
@@ -529,7 +531,7 @@ An accumulator-based bit reader is recommended:
 | Window size | 8192 bytes (8 KiB) |
 | Window mask | `0x1FFF` |
 | Initial contents | All zeros |
-| Offset interpretation | 1-based (offset 1 = the byte immediately before the current write position) |
+| Offset interpretation | 1-based (offset 1 = the byte immediately before the current write position); an offset field of 0 means 8192, a whole window back |
 
 The window is circular: all positions are computed modulo 8192.
 
@@ -618,7 +620,9 @@ a 1-bit flag:
      bitstream.
   4. Combine into a 13-bit offset: `offset = (upper7 << 6) | lower6`.
      This offset is **1-based** (offset 1 points to the byte immediately
-     before the current write position).
+     before the current write position).  An offset field of 0 means 8192
+     (a whole window back): the field is 13 bits wide, so 8192 cannot be
+     written any other way, and Compact Pro 1.33 and 1.52 use it.
   5. Copy `length` bytes from the sliding window starting at position
      `write_pos − offset`, wrapping around the circular buffer as needed.
      Write each copied byte to the window at the current write position and
@@ -673,7 +677,9 @@ out while traversing a Huffman tree, after reading a match length symbol but
 before the offset, or before the lower 6 raw offset bits.  All of these are
 normal final-block termination, not errors.  A correct decoder must treat
 bitstream exhaustion as a clean end-of-stream at every bit-reading call site
-within the block loop.
+within the block loop.  Real archives do this: in both corpus archives
+(Compact Pro 1.33 and 1.52), 6 of the 8 LZH forks end with the last block's
+trailing pad bits read as the start of a match.
 
 ### 6.8  End-of-Block Input Flush
 
@@ -788,6 +794,13 @@ A conforming decompressor should treat the following as errors:
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures lessons learned from existing
 implementations.
+
+In this tree the implementation is the container parser `src/peeler/lib/formats/cpt.c` and the codec library's `src/codec/lib/cpt.c` (`CODEC_CPT_LZH`, `CODEC_CPT_RLE`). Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
 
 ### 9.1  Memory Model
 
@@ -943,6 +956,7 @@ function lzh_decode(source):
                 upper7 = decode_symbol(off_tree) // → end_of_source? return
                 lower6 = read_bits(6)            // → end_of_source? return
                 offset = (upper7 << 6) | lower6    // 1-based
+                if offset == 0: offset = 8192      // a whole window back
 
                 for i in 0 .. mlen-1:
                     b = window[(write_pos - offset) & 0x1FFF]

@@ -112,12 +112,7 @@ constant sized for ADB, which was harmless only while `type` could not reach
 a Lisa. Type a line at a time and let the guest run; a line of *n* characters
 has landed after roughly 8·*n* ms of guest time.
 
-A guest may not agree with the ADB keycode a name resolves to. MkLinux DR3
-and AIX 4.1.5 on the Network Server are the cases in this tree: their ADB
-drivers read the arrow cluster at `$3B`–`$3E` and claim `$7B`–`$7E` as the
-right-hand modifier keys (AIX's `kbddd` table maps `$7D` to key position 64,
-right Control), so `press("down")` (which is `$7D`, correct for Mac OS) taps
-right-Control there and `press(0x3D)` is the down arrow. When a guest
+A guest may not agree with the ADB keycode a name resolves to; when it
 disagrees, press the keycode.
 
 ---
@@ -446,8 +441,8 @@ codes for the Macintosh Plus keyboard.
 | \`       | `$32`       | `$65`    | `$E5`  | \` / ~              |
 | Delete   | `$33`       | `$67`    | `$E7`  | `$08` (Backspace)   |
 | (undef)  | `$34`       | `$69`    | `$E9`  | —                   |
-| Escape   | `$35`       | `$6B`    | `$EB`  | `$1B`               |
-| Control  | `$36`       | `$6D`    | `$ED`  | Modifier            |
+| Escape   | `$35`       | `$6B`    | `$EB`  | `$1B` (no such key on the Plus keyboard; formula value) |
+| Control  | `$36`       | `$6D`    | `$ED`  | Modifier (no such key on the Plus keyboard; formula value) |
 | Command  | `$37`       | `$6F`    | `$EF`  | Modifier            |
 | Shift    | `$38`       | `$71`    | `$F1`  | Modifier            |
 | CapsLock | `$39`       | `$73`    | `$F3`  | Modifier            |

@@ -35,17 +35,21 @@ other compilers.
   |------|--------|
   | `gs_strdup` | POSIX `strdup` |
   | `gs_assert_fail`, `gs_assert_failf` (and the file `gs_assert.h`) | `<assert.h>`'s `assert` / `__assert_fail` |
+  | `gs_grow` (`vbuf.h`) | nothing — by this rule it should be `vbuf_grow`; rename on touch |
+
+  `gs_lua_*` (`src/core/lua/gs_lua.h`) is not such a name: `gs_lua` is the
+  module's prefix, as `vbuf_` or `mailbox_` are.
 
 - The enumerators of a kind/discriminator enum carry a short prefix derived
   from the type's name: `VK_*` (`value_kind_t`), `MK_*` (`member_kind_t`),
-  `AK_*` (`alias_kind_t`), `NK_*` (`num_kind_t`).  Flag bits get their own,
+  `AK_*` (`alias_kind_t`).  Flag bits get their own,
   distinct prefix (`VFLAG_*` for the value display flags), so a kind and a
   flag on the same struct never read alike.
 - Global variables: `g_` for an object shared across translation units
   (declared `extern` in a header), `s_` for a file-scope `static`.
 - No identifier starts with an underscore.  A macro-local temporary that
   must not capture a caller's name takes a trailing underscore instead
-  (`ea_`, `lg_cat_`).
+  (`ea_` in `cpu_ops.h`).
 
 ### Comments
 
@@ -235,7 +239,12 @@ save and its restore must land in the same commit.** Mark the boundary in the
 struct with a comment; several modules already do.  Name it once with
 `CHECKPOINT_PREFIX(dev_t, first_pointer)` (`src/core/checkpoint.h`) and save
 and restore it with `checkpoint_save_prefix` / `checkpoint_load_prefix`,
-which also tag the block with the type's name.
+which also tag the block with the type's name.  A save and restore that walk
+the same individual fields are written once, as a `*_CP_FIELDS(OP, …)` list
+(`src/core/checkpoint.h`, "Field lists"), not as two hand-mirrored
+sequences; existing hand-mirrored pairs are converted when the device is
+next touched.  Extra reads on the restore side are fine when they are a
+validation or skip pass, not part of the mirror.
 
 **2. `scheduler_forget_source` in destructors, and nowhere else.**
 Every `*_delete` that owns a scheduler-visible object calls it before `free`.
@@ -254,11 +263,9 @@ bit): a saved event names its source by the object's path, a restore
 refuses a pending event its source's class does not declare saved, and a
 debug build asserts that every type registered is in the table.
 
-Deliberately not converted, and not a defect: modules whose events are
-sourced on `cfg` rather than on the device (`pdm/awacs.c`, `tnt/awacs.c`,
-`tnt/control.c`, `av.c`, `se30.c`, `lisa.c`). `cfg` outlives the scheduler, so
-there is nothing to forget. This has now been re-flagged by four separate
-reviews; it is recorded here so it stops being.
+Teardown runs after `scheduler_stop`, and the scheduler is destroyed last,
+so no stale source pointer is reachable today; the call is still made in
+every destructor so that no event type outlives its source.
 
 **3. Three kinds of "this should not happen", and they are not the same.**
 See `src/core/gs_assert.h` for the first two.

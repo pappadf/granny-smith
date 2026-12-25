@@ -26,8 +26,9 @@ for `src/codec/`.
    source directories.
 
 `src/platform/` and `src/peeler/` are future candidates for the same
-treatment (`platform/`, `peeler/` here) — their docs currently live in
-`guide/web.md` and `guide/peeler.md`.
+treatment (`platform/`, `peeler/` here). Their docs currently live in
+`guide/web.md` and `guide/peeler.md`; peeler also carries its format
+specifications beside the code, in `src/peeler/docs/`.
 
 ## Exceptions
 
@@ -40,7 +41,7 @@ treatment (`platform/`, `peeler/` here) — their docs currently live in
 | `core/peripherals/mouse_control.md` | cross-cutting input automation: `src/core/peripherals/adb.c`, `mouse.c`, `mouse_class.c` and `src/core/host_input.c` |
 | `core/peripherals/nubus_generic_vrom.md` | the generic vROM generator `src/core/peripherals/nubus/gsvrom_data.c` (`gsvrom.h`) |
 | `core/peripherals/nubus/cards/display_card_8_24.md` | `src/core/peripherals/nubus/cards/jmfb.c` — the source keeps Apple's ASIC codename `jmfb` |
-| `core/scheduler/timing.md` | the timing model inside `src/core/scheduler/scheduler.c` |
+| `core/scheduler/timing.md` | the I/O bus cycle penalties and clock frequencies of `src/core/scheduler/scheduler.c` |
 | `core/storage/target-filesystems.md` | the APM/HFS/UFS readers `src/core/storage/image_apm.c`, `image_hfs.c`, `image_ufs.c` |
 | `core/storage/bare-volume-wrapper.md` | the bare-volume wrapper `src/core/storage/image_wrap.c` plus its `gsdisk/` driver (added by #204, placed here by the mirror rule) |
 | `machines/lisa/fdc.md` | `src/machines/lisa/lisa_fdc.c` — the doc drops the `lisa_` prefix |

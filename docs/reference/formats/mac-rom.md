@@ -79,20 +79,20 @@ initialisation, the nanokernel, the 68k emulator). The header sum covers
 only `[4, $300000)`, the 68k half.
 
 The PowerPC section carries a second record. The longword at `$300080` is
-the offset from `$300000` of a 40-byte record Apple's source calls
-`NKConfigurationInfo`; the emulator requires the offset to be a multiple of
+the offset from `$300000` of a 40-byte checksum record (the start of the
+nanokernel's configuration record); the emulator requires the offset to be a multiple of
 8 and the record to lie inside the PowerPC megabyte. Its first 40 bytes are
 
 | Offset in the record | Size | Field |
 |---|---|---|
-| `$00` | 8 × 4 | `ROMCheckSumByte0..7`: for each byte lane 0–7 (the byte's offset within its doubleword, i.e. its ROM chip), the 32-bit sum of every byte in that lane |
-| `$20` | 8 | `ROMCheckSum64`: the 64-bit sum of the image's big-endian doublewords |
+| `$00` | 8 × 4 | byte-lane sums: for each byte lane 0–7 (the byte's offset within its doubleword, i.e. its ROM chip), the 32-bit sum of every byte in that lane |
+| `$20` | 8 | 64-bit sum: the 64-bit sum of the image's big-endian doublewords |
 
 Both cover the **entire** image except these 40 bytes, so they see what the
-header sum cannot. Apple defined the record in internal source and never
-published it; the values below were recomputed from the dumps and verify.
+header sum cannot. No published Apple document describes the record; the
+values below were recomputed from the dumps and verify.
 
-| ROM | Header sum | Record at | `ROMCheckSum64` |
+| ROM | Header sum | Record at | 64-bit sum |
 |---|---|---|---|
 | Power Macintosh 6100/7100/8100 | `$9FEB69B3` | `$30C000` | `$DEDC602CFC3B9221` |
 | Power Macintosh 7500/8500/9500 v1 | `$96CD923D` | `$30D000` | `$C241CD82BF90797A` |
@@ -210,15 +210,14 @@ ROM, NuBus declaration ROMs (vROMs), and PCI expansion ROMs (PROMs). One
 rule covers all three. **A path is a handle, not a fact.** Core opens a
 path it was given and identifies the bytes; it never builds a path of its
 own and never reads meaning into a filename. The platform owns the
-filesystem and decides which files core sees. Line numbers are as of this
-writing; the function names are the stable reference.
+filesystem and decides which files core sees.
 
 ### 10.1 Identity is content
 
 | Kind | Identity | Gates before the identity is trusted | Catalog |
 |---|---|---|---|
 | CPU ROM | The ROM's own **stored checksum field(s)**, read verbatim (§10.1.1) | None beyond reading the file. The self-check (`intact`) is reported, and gates naming: a damaged dump keeps its id but is never stored by it (`rom_identify_data`, `src/core/memory/rom.c`) | `rom_table` (`src/core/memory/rom_table.c`): id → family name, compatible models, size, per-row exceptions |
-| vROM (NuBus declaration ROM) | The Format Block **CRC**, read from the last 12 bytes of the chip image ([declaration-rom.md §2](../hardware/nubus/declaration-rom.md)) | Size 32 KB or 64 KB, and the `$5A932BC7` TestPattern (`vrom_identify_core`, `src/core/memory/vrom.c:113`) | `VROM_CATALOG` (`vrom.c:82`): CRC → card-kind id, plus a `preferred` bit |
+| vROM (NuBus declaration ROM) | The Format Block **CRC**, read from the last 12 bytes of the chip image ([declaration-rom.md §2](../hardware/nubus/declaration-rom.md)) | Size 32 KB or 64 KB, and the `$5A932BC7` TestPattern (`vrom_identify_core`, `src/core/memory/vrom.c`) | `VROM_CATALOG` (`vrom.c`): CRC → card-kind id, plus a `preferred` bit |
 | PROM (PCI expansion ROM) | The **PCIR vendor and device ids plus the FCode header's own checksum**, `vvvv-dddd-cccc` | Power-of-two size between 2 KB and 256 KB, `$55AA`, a `PCIR` structure, Open Firmware code type, an FCode start token and in-image program length; recognised only when the FCode checksum verifies ([expansion-rom.md](../hardware/pci/expansion-rom.md#the-gates)) | `PROM_CATALOG` (`src/core/memory/prom.c`): identity → card-kind id, plus `preferred` |
 
 A CPU ROM does not choose the machine. The Universal ROM, for example,
@@ -239,10 +238,8 @@ an unknown ROM gets an id and a verdict too:
 | `mac68k` | anything else with an even size of at least 8 bytes | the header sum at `$00`: `4d1f8172` | the header sum over `[4, size)` (§3) |
 
 The Old World PowerPC ROMs keep, at `$300000 + BE32[$300080]`, a 40-byte
-record Apple's source calls `NKConfigurationInfo`: eight 32-bit byte-lane
-sums (`ROMCheckSumByte0..7`) followed by the 64-bit sum (`ROMCheckSum64`),
-both over the entire image. Apple defined the record in internal source and
-never published it. The header sum covers only the 68k half, so it cannot
+record: eight 32-bit byte-lane sums followed by a 64-bit sum, both over the
+entire image. No published Apple document describes it. The header sum covers only the 68k half, so it cannot
 tell apart two ROMs whose first 3 MiB agree — three Apple Network Server
 ROMs share `962F6C13`, and the ANS 2.26B6 ROM shares `9630C68B` with the
 Power Macintosh 9500 v2 ROM — nor see damage in the last megabyte. The
@@ -271,24 +268,45 @@ An empty model list marks a real ROM for a machine that is not emulated:
 `rom.identify` reports it `recognised` but not `supported`, `machine.boot`
 and headless refuse it by name, and the browser refuses the upload by
 name. Adding a machine model means adding its id to the compatible lists
-of the ROMs it runs. The supported ROMs:
+of the ROMs it runs. The supported ROMs (the rows of `rom_table.c` with a
+model list; the first model is the default the browser offers):
 
-| Id | Compatible models |
-|---|---|
-| `4d1eeee1`, `4d1eeae1`, `4d1f8172` | `plus` |
-| `97221136` | `se30`, `iicx`, `iix` |
-| `4147dd77` | `iifx` |
-| `368cadfe` | `iici` |
-| `36b7fb6c` | `iisi` |
-| `420dbff3` | `q700`, `q900` |
-| `3dc27823` | `q950` |
-| `5bf10fd1` | `q840av`, `q660av` |
-| `9feb69b3-dedc602cfc3b9221` | `pm6100`, `pm7100`, `pm8100` |
-| `9b7a3aad-ed510ac937721e25` (newer "Boot PDM 601 1.1" ROM) | `pm7100` |
-| `96cd923d-c241cd82bf90797a` (v1), `9630c68b-4db4a42fea3b53b3` (v2) | `pm7500`, `pm8500`, `pm9500` |
-| `962f6c13-c60da96de537f08a` (OF 1.1.20.1), `962f6c13-d540b3dd5bcf9caa` (OF 1.1.22), `962f6c13-50348b3d0126096b` (OF 2.26NT), `9630c68b-a71fb907dd180b8a` (OF 2.26B6), `49b2be8f-5f2aeeb25507b2cb` (2.0 prototype, Mac OS) | `ans500`, `ans700` |
-| `3f7b` | `lisa` |
-| `d905` | `macxl` |
+| Id | ROM | Compatible models |
+|---|---|---|
+| `28ba4e50` | Macintosh-512k ROM | `mac512k`, `mac128k` |
+| `28ba61ce` | Macintosh-128k ROM | `mac128k`, `mac512k` |
+| `4d1eeae1`, `4d1eeee1`, `4d1f8172` | Macintosh Plus (Rev 2, Lonely Heifers); Macintosh Plus (Rev 1, Lonely Hearts); Macintosh Plus (Rev 3, Loud Harmonicas) | `plus`, `mac512ke` |
+| `97221136` | Universal IIx/IIcx/SE/30 ROM | `se30`, `iicx`, `iix`, `maciifdhd` |
+| `9779d2c4`, `97851db6` | MacII (800k v2) ROM; MacII (800k v1) ROM | `macii`, `macii_pmmu` |
+| `b2e362a8` | Mac SE ROM | `se` |
+| `b306e171` | Mac SE FDHD ROM | `sefdhd` |
+| `3193670e` | Classic II ROM | `classicii` |
+| `350eacf0` | Mac LC ROM | `lc` |
+| `35c28f5f` | Mac LCII ROM | `lcii` |
+| `368cadfe` | Macintosh IIci ROM | `iici` |
+| `36b7fb6c` | Macintosh IIsi ROM | `iisi` |
+| `4147dd77` | Macintosh IIfx ROM | `iifx` |
+| `a49f9914` | Macintosh Classic ROM | `classic` |
+| `3dc27823` | Quadra 950 ROM | `q950` |
+| `420dbff3` | Quadra 700/900 ROM | `q700`, `q900` |
+| `ec904829`, `ecbbc41c` | LCIII (older) ROM; Mac LCIII ROM | `lciii`, `lciiip` |
+| `ecd99dc0` | Color Classic ROM | `colorclassic` |
+| `ede66cbd` | Color Classic II & LC 550 & Performa 275,550,560 & Macintosh TV ROM | `lc550`, `colorclassicii`, `lc520` |
+| `f1a6f343` | Centris 610,650 ROM | `c650`, `c610`, `q800`, `q610`, `q650` |
+| `f1acad13` | Quadra 610,650,800 ROM | `q800`, `q650`, `q610`, `c650`, `c610` |
+| `ff7439ee` | Quadra 605 ROM | `q605`, `lc475`, `lc575` |
+| `5bf10fd1` | Quadra 840AV/660AV ROM | `q840av`, `q660av` |
+| `49b2be8f-5f2aeeb25507b2cb`, `962f6c13-50348b3d0126096b`, `962f6c13-c60da96de537f08a`, `962f6c13-d540b3dd5bcf9caa`, `9630c68b-a71fb907dd180b8a` | Apple Network Server 500/700 ROM (2.0 prototype, Mac OS); Apple Network Server 500/700 ROM (Open Firmware 2.26NT, Windows NT); Apple Network Server 500/700 ROM (Open Firmware 1.1.20.1); Apple Network Server 500/700 ROM (Open Firmware 1.1.22); Apple Network Server 500/700 ROM (Open Firmware 2.26B6) | `ans500`, `ans700` |
+| `78f57389-7b8375af2e19914d`, `79d68d63-32d284c61fd4f342` | Power Macintosh G3 ROM (Rev C, 077D.45F2, Open Firmware 2.4); Power Macintosh G3 ROM (Rev A, 077D.40F2, Open Firmware 2.0f1) | `pmg3dt`, `pmg3mt` |
+| `960e4be9-949c2c56d07516b7` | Power Mac 7300 & 7600 & 8600 & 9600 (v1) ROM | `pm7300`, `pm7600`, `pm8600`, `pm9600` |
+| `960fc647-013bb98cd4ad16c4` | Power Mac 8600 & 9600 (v2) ROM | `pm8600`, `pm9600` |
+| `9630c68b-4db4a42fea3b53b3`, `96cd923d-c241cd82bf90797a` | Power Macintosh 7500/8500/9500 ROM (v2); Power Macintosh 7500/8500/9500 ROM (v1) | `pm7500`, `pm8500`, `pm9500`, `pm7600`, `pm7200` |
+| `9b037f6f-d20052bd25d88bd6` | Workgroup Server 9150-120 ROM | `wgs9150_120` |
+| `9b7a3aad-ed510ac937721e25` | Power Macintosh 7100 ROM (newer, Boot PDM 601 1.1) | `pm7100` |
+| `9c7c98f7-e9220fe5992ffdf2` | Workgroup Server 9150-80 ROM | `wgs9150` |
+| `9feb69b3-dedc602cfc3b9221` | Power Macintosh 6100/7100/8100 ROM | `pm6100`, `pm7100`, `pm8100` |
+| `3f7b` | Apple Lisa 2 Boot ROM (rev H) | `lisa` |
+| `d905` | Macintosh XL Boot ROM ("3A") | `macxl` |
 
 The production Network Server ROM carries the same version fields as the
 9500 v2 ROM, so a ROM is never identified by its version: only the full
@@ -296,7 +314,7 @@ id tells these apart.
 
 A vROM that is not an Apple dump can still be recognised structurally: an
 image produced by one of the emulator's own generic cards is identified by
-its `granny-smith` VendorId and BoardId (`vrom.c:158-191`). The generic
+its `granny-smith` VendorId and BoardId (`vrom_identify_image`, `vrom.c`). The generic
 kinds generate their declaration ROM when the card is built, and they never
 consult the registry ([nubus_generic_vrom.md](../../internals/core/peripherals/nubus_generic_vrom.md)).
 
@@ -307,7 +325,7 @@ identify:
 | Method | Answer |
 |---|---|
 | `machine.rom.identify(path)` | `{recognised, supported, compatible, name, variant, size, kind, id, intact, reason}` (`rom_method_identify`, `rom.c`). `variant` is the table's short label that tells this ROM apart from other known ROMs booting the same model ("Win NT"), empty when no other known ROM shares a model with it. An unrecognised file still reports `kind`, `id`, `intact` and `reason`; `reason` is empty when intact and otherwise names what does not verify ("PowerPC section does not verify (byte lanes 2)") |
-| `catalog.vroms.identify(path)` | `{recognised, card_id?, compatible?, size, crc}`, with `crc` as `0x` plus 8 lowercase hex digits (`vrom.c:320`) |
+| `catalog.vroms.identify(path)` | `{recognised, card_id?, compatible?, size, crc}`, with `crc` as `0x` plus 8 lowercase hex digits (`vrom_method_identify`, `vrom.c`) |
 | `catalog.proms.identify(path)` | `{recognised, card_id?, compatible?, vendor_id?, device_id?, id?, intact?, size, reason?}` (`prom.c`, `prom_method_identify`); `id` is `vvvv-dddd-cccc`: the PCIR vendor and device ids and the FCode header's own checksum, which `intact` says verifies |
 
 ### 10.2 What `rom=` resolves
@@ -351,7 +369,7 @@ has two instances, `vrom.c` and `prom.c`, with the same behaviour:
   identifier. A file that is not recognised is dropped with a log, since
   strays are expected when a whole directory is offered. The registry
   keeps one entry per content id, and offering the same bytes again
-  refreshes the stored path (`offer_registry.c:19-70`).
+  refreshes the stored path (`offer_registry_add`, `offer_registry.c`).
 - **Pick order.** Catalog rows marked `preferred`, then the remaining
   catalog rows in order. No filename ever enters the comparison
   (`offer_registry_find`). A card loader tries the candidates in that order
@@ -385,9 +403,9 @@ has two instances, `vrom.c` and `prom.c`, with the same behaviour:
 
 | | Headless (`src/platform/headless/headless_main.c`) | Browser (`app/web2`, `src/platform/wasm/em_main.c`) |
 |---|---|---|
-| CPU ROM | The `rom=` argument on the command line, which must identify. `model=` picks among the compatible models and otherwise defaults to the first (`headless_main.c:1297-1326`). A script names further ROMs by path in its own `machine.boot rom=`. The integration runner exports the startup path as `$ROM` (`scripts/run-integration-test.sh:154-164`). | Stored in OPFS as `/opfs/images/rom/<id>`, named by the content id `rom.identify` reports, and only when the ROM is `intact` and `supported`: a damaged dump or a ROM of an unemulated machine is refused with a message saying which (`app/web2/src/lib/media.ts`, the `rom` descriptor). The configuration dialog lists that directory and identifies each file, offering one Machine Model entry per model/ROM pair, labelled "<model> (<variant>)" whenever the ROM has a `variant` (that is, whenever other known ROMs boot the same model, stored or not). A dropped ROM boots its first compatible model if no machine is running (`maybeBootFromRom`, `app/web2/src/bus/upload.ts:440`). A URL `?rom=` is fetched, stored, and booted, using the URL's `model=` when it is compatible (`app/web2/src/bus/urlMedia.ts:119-134`). |
-| vROM | Before the startup boot, every `*.vrom` in the directory of the command-line ROM is offered (`offer_sibling_card_roms`, `headless_main.c`), and `machine_boot_apply` repeats the walk for the directory of every ROM a script boots, through `platform_offer_sibling_card_roms` (platform.h; the browser's implementation is a no-op) — a `machine.boot rom=<elsewhere>` used to find none of the card ROMs beside it (#187). | Every file in `/opfs/images/vrom/` is offered at startup, whatever its name (`em_main.c:724`). An upload is stored as `<crc>`, 8 lowercase hex digits (`media.ts:180`), and offered at once through `catalog.vroms.offer` (`upload.ts:397`). |
-| PROM | The same offer pass for `*.prom` (`headless_main.c:946`). | The same, from `/opfs/images/prom/` (`em_main.c:729`; `upload.ts:401`). |
+| CPU ROM | The `rom=` argument on the command line, which must identify. `model=` picks among the compatible models and otherwise defaults to the first (`headless_main.c`). A script names further ROMs by path in its own `machine.boot rom=`. The integration runner exports the startup path as `$ROM` (`scripts/run-integration-test.sh`). | Stored in OPFS as `/opfs/images/rom/<id>`, named by the content id `rom.identify` reports, and only when the ROM is `intact` and `supported`: a damaged dump or a ROM of an unemulated machine is refused with a message saying which (`app/web2/src/lib/media.ts`, the `rom` descriptor). The configuration dialog lists that directory and identifies each file, offering one Machine Model entry per model/ROM pair, labelled "<model> (<variant>)" whenever the ROM has a `variant` (that is, whenever other known ROMs boot the same model, stored or not). A dropped ROM boots its first compatible model if no machine is running (`maybeBootFromRom`, `app/web2/src/bus/upload.ts`). A URL `?rom=` is fetched, stored, and booted, using the URL's `model=` when it is compatible (`app/web2/src/bus/urlMedia.ts`). |
+| vROM | Before the startup boot, every `*.vrom` in the directory of the command-line ROM is offered (`offer_sibling_card_roms`, `headless_main.c`), and `machine_boot_apply` repeats the walk for the directory of every ROM a script boots, through `platform_offer_sibling_card_roms` (platform.h; the browser's implementation is a no-op). | Every file in `/opfs/images/vrom/` is offered at startup, whatever its name (`vrom_offer_dir`, `em_main.c`). An upload is stored as `<crc>`, 8 lowercase hex digits (`media.ts`), and offered at once through `catalog.vroms.offer` (`upload.ts`). |
+| PROM | The same offer pass for `*.prom` (`headless_main.c`). | The same, from `/opfs/images/prom/` (`prom_offer_dir`, `em_main.c`; `upload.ts`). |
 
 In the browser, a dropped file is classified by trying the
 identifiers in the order `rom`, `vrom`, `prom`, `fd`, `cdrom`, `hd` (`upload.ts`, `probeStaged`).
@@ -395,13 +413,6 @@ A descriptor that recognises the file but refuses it (`reject`) ends the
 probe with that message, so a refused ROM is never stored as a disk image.
 vROM and PROM cannot claim each other's files, because they identify from
 opposite ends of the image.
-
-Headless offers card ROMs once, from the directory of the **command-line**
-ROM. `machine_boot_apply` never offers anything, so a script that calls
-`machine.boot rom=` with a ROM in another directory does not make that
-directory's `*.vrom`/`*.prom` visible. It has to offer them
-(`catalog.vroms.offer`/`catalog.proms.offer`) or name one with
-`vrom=`/`prom=`.
 
 ### 10.5 Test-data filenames
 

@@ -8,6 +8,7 @@ them, and fails for every file the document does not mention by name:
 
     tests/unit/support/stub_*.c       tests/unit/README.md (the stub table)
     tests/e2e/web2-specs/*.spec.ts    tests/e2e/README.md (the spec tree)
+    docs/reference/hardware/*.md      docs/reference/hardware/README.md (the index)
 
 A name counts when it appears as a whole token (so `stub_cpu.c` is not
 satisfied by `stub_cpu_x.c`), in backticks or not.
@@ -26,6 +27,8 @@ import repo  # the tracked-file listing
 INVENTORIES = [
     ("tests/unit/support/stub_*.c", "tests/unit/README.md"),
     ("tests/e2e/web2-specs/*.spec.ts", "tests/e2e/README.md"),
+    # git's pathspec `*` crosses directories: every page under hardware/
+    ("docs/reference/hardware/*.md", "docs/reference/hardware/README.md"),
 ]
 
 
@@ -42,6 +45,8 @@ def main():
         if not files:
             missing.append(f"{pattern}: matches no tracked file (stale inventory entry?)")
         for path in files:
+            if path == doc:
+                continue  # the index does not list itself
             name = os.path.basename(path)
             if not re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", text):
                 missing.append(f"{doc}: does not name `{name}` ({path})")

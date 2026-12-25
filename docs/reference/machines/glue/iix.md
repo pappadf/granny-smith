@@ -32,7 +32,7 @@ The identity machinery — which bits exist, where they live, and how the ROM re
 | VIA2 port B bit 3 (the vFC3 position) | 0 — the II's AMU control line is "not used in the Macintosh IIx and the Macintosh IIcx" | [1] p. 175; glue.md §4.3 |
 | Combined identity | `$00` — the only machine of the four the ROM boots with both bits low | glue.md §6.4 |
 | ROM machine-type byte (stored at low-memory `$012F`, CPUFlag, and `$0CB3` on boot) | `$01` — the both-bits-low index into the ROM's type table | *inferred* from the disassembled flow ([4]; §5.3) — the SE/30's `$02` is *observed*, the IIx's `$01` is computed, not observed |
-| Gestalt machine type | not printed in this evidence set; the IIcx's (6) and SE/30's (9) are recorded in their pages | glue.md §7 item 9; §6.2 |
+| Gestalt machine type | 7 (`gestaltMacIIx`; the II is 6, the IIcx 8, the SE/30 9) | [6] p. 3-42 |
 | Box flag / low-memory identity globals beyond CPUFlag | not established from print | §6.2 |
 | VIA1 PA0–PA2 burn-in straps | present on this generation, with soft pull-ups; the IIx's strapped levels are not printed | glue.md §4.2; [3] p. 60; §6.13 |
 
@@ -255,7 +255,7 @@ The boot contract is the family's, established instruction-by-instruction from t
 
 ## 6. Open questions
 
-1. **The Gestalt machine type and the introduction date.** No document in this evidence set prints the IIx's Gestalt machine-type value or its introduction date; the family doc carries the same gap (glue.md §7 item 9) and this page follows its 1988 dating (glue.md §1.1). Both belong in the record when a printed Apple source enters the library.
+1. **The introduction date.** No document in this evidence set prints the IIx's introduction date; this page follows the family doc's 1988 dating (glue.md §1.1). (The Gestalt machine type is 7, [6] p. 3-42.)
 2. **BoxFlag and the low-memory identity globals.** Beyond CPUFlag ($012F), the IIx's box-flag byte and any other identity globals the ROM or system software reads are not established from print.
 3. **The machine-type table's per-machine mapping.** The six bytes at $4083F79E ($FF, $04, $01, $00, $03, $02) are *observed*; which machine each serves is only partly pinned down. The IIx's $01 follows from the index arithmetic plus the printed strap levels (both bits low), but the annotation's own machine guesses are unreliable, and the SE/30's *observed* run reads both bits set despite the printed tie-low of PB3 — a tension the family doc also carries (glue.md §6.4). A trace of a real IIx boot, or of each byte's consumer in the ROM, would settle the mapping for all four machines.
 4. **VIA2 PB3's idle level on this board.** The printed text says vFC3 is "not used in the Macintosh IIx and the Macintosh IIcx" [1] p. 175; that it *reads* 0 is the family doc's record (glue.md §6.4), not a printed strap statement. A floating versus pulled-down pin is indistinguishable in print.
@@ -331,3 +331,5 @@ The boot contract is the family's, established instruction-by-instruction from t
    $40800000 ($97221136 SSP, $4080002A PC), the byte-identity of the IIcx and SE/30 ROM images,
    and the ROM-side POST engine ($40802A14) shared by every machine the image boots — the evidence
    that the IIx executes the same boot code this page's §5 walks through.
+6. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — Gestalt Manager,
+   machine-type constants, p. 3-42.

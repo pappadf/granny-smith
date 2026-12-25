@@ -110,8 +110,8 @@ scripts halve the wire spacing.
 ## 5. Front ends
 
 **Serial.** `connection = "serial-a"` / `"serial-b"` plugs the printer into
-an SCC channel as a port device (`scc_attach_port_device`, scc.md "The far
-end of a port"). The SCC hands each asynchronous byte over inside the
+an SCC channel as the port's peer: the printer offers an `scc_port_peer_t`
+(`iw_printer_port_peer()`; the interface is in `src/core/peripherals/scc.h`). The SCC hands each asynchronous byte over inside the
 guest's write to WR8; the printer only queues it and interprets the queue
 from a scheduler event 1 ms of guest time later. The printer's DTR drives the
 port's ready line: on the Lisa the machine wires Serial A's /SYNC itself; on

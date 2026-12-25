@@ -1,5 +1,7 @@
 # MacBinary (Macintosh Binary Transfer Format) — Format Specification
 
+> **What peeler implements.** MacBinary I and II, and MacBinary III files, which pass as II because their header CRC verifies (nothing III-specific is read). Byte 0 must be 0, so a MacBinary II+ directory stream (§11) is refused. The secondary header (§9) is skipped and the Finder comment (§7) is not read.
+
 ## 1  Introduction
 
 ### 1.1  What is MacBinary?
@@ -140,7 +142,7 @@ Offset 0
 └───────────────────────────────────┘
 ```
 
-The secondary header (§5) and Finder comment (§7) are both optional and
+The secondary header (§9) and Finder comment (§7) are both optional and
 rarely present.  In the overwhelmingly common case, the file contains just
 the 128-byte header, the data fork (padded), and the resource fork (padded).
 
@@ -694,6 +696,13 @@ A conforming decoder should treat the following as errors:
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures useful insights.
+
+In this tree the implementation is the container parser `src/peeler/lib/formats/bin.c`. Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
 
 ### 16.1  Identifying MacBinary Files
 

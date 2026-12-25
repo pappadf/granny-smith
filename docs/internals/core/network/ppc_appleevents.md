@@ -4,9 +4,9 @@
 `src/core/network/appletalk_aevt.c`. This document is the **sole coding
 reference** for the two layers, the role
 [appletalk_server.md](appletalk_server.md) plays for AFP: implementation code
-cites section numbers here, not outside sources. Where a fact came from is
-recorded once, in [Appendix A](#appendix-a--provenance), per the provenance
-rule described in §2 of this document.*
+cites section numbers here, not outside sources. What the published
+documentation covers, and what it does not, is summarised in
+[Appendix A](#appendix-a--provenance).*
 
 *The transport below this document is ADSP, specified in
 [appletalk.md §3](../../../reference/protocols/appletalk.md#3-adsp--appletalk-data-stream-protocol).*
@@ -662,36 +662,15 @@ none of them -- to the guest, the peer has restarted.
 
 ## Appendix A — Provenance
 
-By policy, the System 7 sources are read to *understand* protocols and are never copied. Facts learned there are
-recorded here, in our own words, and the implementation cites this document.
-
-| Section | Fact | Learned from |
-| ------- | ---- | ------------ |
-| §1, §4.1 | Layering; one session message per ADSP client message, EOM-terminated; 32767-byte write chunking | behaviour of `OS/PPC/PPCNetwork.c` (sys71src) |
-| §2.1–2.3 | `PPCPortRec` 72 B, `LocationNameRec` 104 B, `PortInfoRec` 74 B and their field order | public interface declarations, `Interfaces/CIncludes/PPCToolBox.h`; sizes derived from 68K MPW alignment rules |
-| §2.2 note | The 102-vs-104 discrepancy | `Interfaces/AIncludes/PPCToolbox.a` equate contradicting the C and Pascal interfaces |
-| §2.1 | Application port type `<signature>ep01`, incrementing on collision | `ProcessMgr/Eppc.c` (mac-rom) |
-| §3 | NBP object = machine name, type `PPCToolBox`, one entity and one socket per machine | `OS/PPC/PPCInit.c`, `OS/PPC/PPCEntry.c`; the type string itself is a resource field in `OS/PPC/PPCBrowser.r`. Corroborated by *IM: Interapplication Communication* ch. 11, which gives the same NBP form |
-| §4.2 | The eight message type codes and the seven rejection reasons | constant definitions, `OS/PPC/PPCCommon.h` |
-| §4.3 | the session-request layout and the guest = zero-length-user-name rule; the uninitialised `SAPT` longword | struct declaration in `OS/PPC/PPCCommon.h`; behaviour in `OS/PPC/PPCNetwork.c` |
-| §4.4 | Both state machines, including the rejection branches | behaviour of `OS/PPC/PPCNetwork.c` |
-| §4.5 | DES challenge/response, clock-derived challenge, XOR-obfuscated stored password | behaviour of `OS/PPC/PPCAuth.c` |
-| §4.6 | Seven entries per write, start-index resumption, trailer block | `OS/PPC/PPCCommon.h` constants; behaviour of `OS/PPC/PPCNetwork.c` |
-| §4.7 | Message-block header; creator/type carry the event class and ID | struct declaration in `OS/PPC/PPCCommon.h`; usage in `ProcessMgr/Eppc.c` (mac-rom) |
-| §5.1 | `HighLevelEventMsg` and `EventRecord` layouts; version 3; `jaym` is the return-receipt class | public interface declarations, `Interfaces/CIncludes/EPPC.h` and `Events.h`; values written by `ProcessMgr/Eppc.c` (mac-rom) |
-| §5.2 | The AETF grammar, header, `';;;;'` marker, 12-byte parameter header | prose description and struct declarations in `Internal/C/AppleEventsInternal.h` (sys71src), corroborated by the parser in `ProcessMgr/AppleEventExtensions.c` |
-| §5.2 | Even-byte padding, exact-end validation, the 0-length empty event | behaviour of `Toolbox/AppleEventMgr/AEDFWrapper.inc1.p` and `AEDF.inc1.p` (mac-rom) |
-| §5.3 | Which attributes travel out of band | behaviour of `Toolbox/AppleEventMgr/AEDFWrapper.inc1.p` (mac-rom) |
-| §5.4 | Count / prefix-size / factoring rules | record declaration in `Toolbox/AppleEventMgr/AEUtil.p`; behaviour of `AEDFWrapper.inc1.p` (mac-rom); corroborated by `ProcessMgr/AppleEventExtensions.c` (sys71src) |
-| §5.5 | Reply shape, `errn`/`errs` keywords, reply bit in `modifiers` | `AppleEventReply` declaration and keyword constants in `Internal/C/AppleEventsInternal.h` |
-| §5.6 | Descriptor type codes | public constants, `Interfaces/CIncludes/AppleEvents.h` |
-| §6, §7, §8 | Everything here is our own design | — |
-
-*IM: Interapplication Communication* (1993), the published specification, is
-the semantic reference for chapters 3, 5, 6 and 11 (event anatomy, sending,
-object specifiers, the PPC Toolbox API). It contains **no** byte-level
-description of either the session protocol or the flattened event; the
-tabulated layouts above therefore come from the sources listed.
+*Inside Macintosh: Interapplication Communication* (1993), the published
+specification, is the semantic reference for chapters 3, 5, 6 and 11 (event
+anatomy, sending, object specifiers, the PPC Toolbox API), and its chapter 11
+gives the same NBP form as §3. It contains **no** byte-level description of
+either the session protocol or the flattened event. The layouts and state
+machines of §1–§5 are stated here as facts about System 7's implementation;
+the record sizes of
+§2.1–§2.3 follow from the public interface declarations under 68K MPW
+alignment rules. §6, §7 and §8 are our own design.
 
 ## Appendix B — Constants
 

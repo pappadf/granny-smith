@@ -47,8 +47,9 @@ observations and the `hdinit`/`mkfs` analysis [2] — and the retail distributio
 Claims are marked *observed* (with the evidence class) or *inferred — unverified*; what the corpus
 does not establish is collected in [§6](#6-open-questions). The evidence base is honest about its
 own shape: the corpus contains the installation guide and recorded boot behaviour, but no XENIX
-manual set, no kernel source, no kernel disassembly and no completed installation; every statement
-below is bounded by that.
+manual set, no kernel source and no kernel disassembly; a complete installation (steps 1–4 of
+§4.3, through the copy of all seven distribution floppies) is recorded [5]. Every statement below
+is bounded by that.
 
 ### 1.2 Version, media and dating
 
@@ -488,7 +489,12 @@ The recorded bring-up exercises steps 1 and 2 end-to-end [2] (*observed*): the `
 accept `y` and `5` from the keyboard, the 249 ProFile transactions of §3.3 run, the file system
 is made and checked — "/dev/root ** Phase 1–5 ... 54 files 609 blocks 6890 free" — the
 hard-disk boot program is installed, and the run ends at "Disk initialization complete." with
-the shutdown [2]. Steps 3–6 are documented but not recorded ([§6](#6-open-questions), item 12).
+the shutdown [2]. Steps 3 and 4 are recorded too [5] (*observed*): the reboot, the hard-disk
+boot program taking `pf(0,0)xenix` and loading the kernel from the ProFile, `firsttime`'s
+questions ("/usr on second profile?" answered `n`, "install OS?" `y`), the seven
+tar-from-floppy distribution reads with their disk swaps, and the end at "Xenix Installation
+complete." and "** Normal System Shutdown **". Steps 5 and 6 are documented but not recorded
+([§6](#6-open-questions), item 12).
 
 ### 4.4 The upgrade path: XENIX 2.3 to 3.0
 
@@ -631,9 +637,9 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
     `$1536`'s function is not decoded.
 11. **The console driver.** The terminal type is `lisa` [1] §1.5.5; how the kernel drives the
     video hardware — byte order, scrolling, cursor, attributes — is not traced.
-12. **The multi-disk install.** The recorded bring-up ends at `hdinit` completion; the
-    `firsttime` floppy-copy flow, the `/usr` split across two ProFiles, and the completed
-    system's boot and login are documented [1] §1.5.3–§1.5.6 but not recorded.
+12. **The rest of the install.** Steps 1–4 are recorded [5]; the `/usr` split across two
+    ProFiles, the root password and first user account (steps 5–6) and the completed
+    system's login are documented [1] §1.5.3–§1.5.6 but not recorded.
 13. **The COPS command `$7C`.** Its decode in the COPS command set, its issuer (boot program or
     kernel), and the consumer of the mouse deltas it enables (§3.2) are not established.
 14. **XENIX 2.3.** Evidenced only as the upgrade's source version [1] §1.7 — media, behaviour
@@ -674,3 +680,7 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
    resident OS: the OS boot loader's device read-in (source-LDPROF.TEXT with source-LDEQU.TEXT),
    and the `BUS_ERR` demand-load handler's group-0 frame parsing, per-opcode saved-PC
    adjustments and TST stack-overflow path (SOURCE-EXCEPASM.TEXT).
+5. A complete SCO XENIX 3.0 installation on an emulated Lisa 2/5 with one 5 MB ProFile, driven
+   from the installation guide [1] §1.5.1–§1.5.4 (the `lisa-xenix-install` integration row,
+   2026): `hdinit`, the hard-disk boot with `pf(0,0)xenix`, `firsttime` and the seven
+   distribution floppies, to "Xenix Installation complete." (*observed*).

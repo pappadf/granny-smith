@@ -234,7 +234,7 @@ same 21,888 bytes every frame, so the CPU sees a perfectly ordinary block of RAM
 very regular DMA engine.
 
 The screen buffer lives at the top of physical RAM: the Plus boot code sets BufPtr to MemTop minus
-$5900, which is $3FA700 on a 1 MB machine [2] (*observed* in the Reset handler). The placement rule
+$5900, which is $3FA700 on a 4 MB machine [2] (*observed* in the Reset handler). The placement rule
 for the alternate screen buffer is not stated in the evidence set (§7.6).
 
 ### 2.7 Sound and disk-speed: the PWM channels
@@ -248,7 +248,7 @@ described in four facts [1] pp. 71–72, 429–431:
    the Plus and earlier machines there are two, each "370 words of data. Sound information is
    stored in the high (even address) byte of each word, and disk-speed information is stored in the
    low (odd address) byte" [1] p. 430. The boot code sets SoundBase to MemTop minus $300 — $3FFD00
-   on a 1 MB machine — and the boot beep is written there [2] (*observed*). The alternate buffer
+   on a 4 MB machine — and the boot beep is written there [2] (*observed*). The alternate buffer
    sits at SoundBase − $5C00 [1] p. 429, selected by vSndPg2, bit 3 of VIA Data register A [1]
    pp. 160, 429.
 2. **The fetch rate is the horizontal scan rate.** "The sound circuitry reads one word (16 bits) in

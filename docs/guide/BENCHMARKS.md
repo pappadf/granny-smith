@@ -31,8 +31,10 @@ guard that it is still the workload it claims to be. They live in
 | `iicx-marathon` | 68030 + 8•24 GC | Marathon at its main menu, into the self-running demo |
 | `q840av-finder` | 68040 | Quadra 840AV at the System 7.1 Finder |
 | `pm6100-68kemu` | 601 | 6100 ROM boot, the 68K emulator running the Start Manager |
-| `pm7500-of` | 604 | 7500 ROM boot past Open Firmware and POST, into the 68K emulator |
+| `pm7500-of` | 601 | 7500 ROM boot past Open Firmware and POST, into the 68K emulator |
 | `iici-aux` | 68030, PMMU busy | IIci, A/UX 3.0.1 kernel start-up with translation on |
+| `pm8500-finder` | 604 | Power Macintosh 8500 at the System 7.6 desktop, mostly 68K code under the DR emulator |
+| `g3dt-boot` | 750 | Power Macintosh G3 booting Mac OS 9.2.1, where it loads its native extensions |
 
 Every row runs once per executor the build has: the switch cores, and the
 predecoded executors (`predecode.enabled`) where the build carries them.
@@ -166,7 +168,7 @@ runner's CPU model (`/proc/cpuinfo`) and the calibration version: one trend
 line per model. Within a model the score absorbs instance and neighbour
 differences; across models it is a best effort.
 
-## Validation
+## Validation (November 2026, the first seven rows)
 
 The thresholds (`tests/bench/rows.json`, `"thresholds"`) and the pairing mode
 come from eleven runs of the bench on GitHub-hosted runners on a change that

@@ -46,7 +46,7 @@ extern "C" {
 
 #define CODEC_FLAC_BLOCK      4096 // samples per channel in every frame but the last
 #define CODEC_FLAC_STREAMINFO 34 // bytes of a STREAMINFO block's body
-#define CODEC_FLAC_MAX_RATE   655350 // the largest sample rate STREAMINFO's 20 bits hold
+#define CODEC_FLAC_MAX_RATE   655350 // the largest rate a frame header states (16-bit tens of Hz)
 
 // === Encoder ===
 

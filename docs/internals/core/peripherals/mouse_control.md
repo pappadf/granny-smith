@@ -24,7 +24,7 @@ details (SCC quadrature encoding, VIA signals, connector pinout), see
 11. [The mouse object surface](#11-the-mouse-object-surface)
 12. [Click Mechanism: PostEvent and Applications](#12-click-mechanism-postevent-and-applications)
 13. [Mac Plus: MBTicks Hack and Quadrature Mouse](#13-mac-plus-mbticks-hack-and-quadrature-mouse)
-14. [How Other Emulators Inject Mouse Input](#14-how-other-emulators-inject-mouse-input)
+14. [Granny Smith emulator internals](#14-granny-smith-emulator-internals)
 15. [Dead Ends and Debunked Claims](#15-dead-ends-and-debunked-claims)
 16. [End-to-End Timing](#16-end-to-end-timing)
 17. [Quick Reference for Test Authors](#17-quick-reference-for-test-authors)
@@ -36,9 +36,8 @@ details (SCC quadrature encoding, VIA signals, connector pinout), see
 Classic Mac OS provides **no official API for programmatic mouse control** --
 there is no `SetMouse` trap.  Instead, the universal technique is direct
 manipulation of three low-memory globals: **MTemp** (`$0828`), **RawMouse**
-(`$082C`), and **CrsrNew** (`$08CE`).  This approach was pioneered by
-ChromiVNC, refined by MiniVNC, and adopted by every major emulator (Basilisk
-II, Mini vMac, SheepShaver, MAME).
+(`$082C`), and **CrsrNew** (`$08CE`).  Remote-control tools such as VNC
+servers for the Macintosh use the same technique.
 
 On the SE/30, the ROM mouse handler at `$408074CE` is remarkably simple:
 
@@ -56,7 +55,7 @@ the user did not cause (§9, §10).
 
 ### The Universal Positioning Technique
 
-The technique used by all major emulators and VNC servers:
+The technique:
 
 ```c
 /* Move cursor to (x, y) in global screen coordinates */
@@ -471,8 +470,8 @@ CrsrVBLTask.  This is the value that applications see via GetMouse and that
 PostEvent reads for event.where.
 
 The JCrsrTask vector can also be called directly by software for immediate
-cursor updates (Elliot Nunn's QEMU USB tablet driver does this), but no
-standard Apple ROM code does so.
+cursor updates (third-party tablet drivers do this), but no standard Apple
+ROM code does so.
 
 ---
 
@@ -836,69 +835,16 @@ would toggle DCD again before the handler had read the last one.
 
 ---
 
-## 14. How Other Emulators Inject Mouse Input
+## 14. Granny Smith emulator internals
 
-### Basilisk II / SheepShaver (cebix/macemu)
-
-**Strategy: Patch ADBOp() trap, call ROM handler via Execute68k().**
-
-Basilisk II disables auto-poll entirely by patching the `ADBOp()` trap.  For
-mouse events, `ADBInterrupt()`:
-
-1. Writes position to MTemp and RawMouse via `WriteMacInt16()`
-2. Writes MBState via `WriteMacInt8()`
-3. Sets CrsrNew = CrsrCouple
-4. Constructs a Talk R0 packet at `ADBBase+$163` (button + zero deltas)
-5. Calls the ROM handler via `Execute68k(handler_address)`
-
-**Key insight:** The ROM handler overwrites MTemp from its zero-delta packet
-immediately after Basilisk writes it.  But auto-poll is disabled and Basilisk
-rewrites MTemp every cycle (~60Hz), so the momentary overwrite is corrected
-within 16ms.  Granny Smith does not call the handler itself: the ROM runs it
-only for a real mouse report, so a one-shot `"global"` write is not
+**A ROM-behaviour fact the injection relies on.** When the ROM's ADB mouse
+handler runs on a Talk R0 packet, it recomputes MTemp from the packet's
+deltas, overwriting anything written to MTemp just before.  An injector that
+writes MTemp and then runs the handler on a zero-delta packet loses its write
+until the next one.  Granny Smith does not call the handler itself: the ROM
+runs it only for a real mouse report, so a one-shot `"global"` write is not
 overwritten.
 
-### Mini vMac
-
-**Strategy: ADB hardware emulation (post-3.1.3).**
-
-Early releases directly poked MTemp and MBState.  For pre-ADB Macs (Plus),
-`MOUSEMDV.c` makes button state available via emulated VIA port A bit 3.
-Every 1/60th second, `SixtiethSecondNotify()` fires and calls
-`Mouse_Update()`, which writes coordinates to MTemp and RawMouse via
-`put_vm_word()`, sets CrsrNew to `$FF`, and triggers VBL via
-`VIA1_iCA1_PulseNtfy()`.
-
-Starting with version 3.1.3, Mini vMac switched to full ADB protocol
-emulation for SE and later.  `ADBEMDEV.c` encodes deltas into the device data
-buffer, generates SRQ, and lets the ROM issue Talk R0 commands.  This
-transition uncovered a timing bug: emulated ADB devices responded to commands
-too quickly, requiring an added delay to match real hardware behavior.
-
-### PCE/macplus
-
-**Strategy: Full hardware quadrature emulation.**
-
-For Mac 128K/512K/Plus: `mac_set_mouse()` accumulates deltas, toggles SCC DCD
-lines to generate level-2 interrupts, and sets VIA port B bits 4-5 for
-direction encoding.  The ROM's mouse ISR naturally computes position.
-
-### MAME
-
-**Strategy: HLE (High-Level Emulation) of ADB bus.**
-
-`macadb_device` constructs Talk R0 responses with `seven_bit_diff()` for
-deltas.  SRQ simulated via flag.  Had a notable X/Y swap bug (fixed PR
-#10786, January 2023) and mouse-during-keypress stutter (issue #5778).
-
-### Plus Too (FPGA)
-
-Steve Chamberlin's FPGA Mac clone uses a hybrid approach: the FPGA address
-decoder creates a "hole" in RAM at `$000828`, so when the ROM reads MTemp, it
-gets PS/2 mouse position data from the FPGA hardware.  The mouse interrupt
-never fires, yet the OS tracks cursor position correctly.
-
-### Granny Smith Emulator Internals
 
 **ADB transceiver** (`src/core/peripherals/adb.c`):
 

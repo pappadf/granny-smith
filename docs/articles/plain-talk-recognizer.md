@@ -48,13 +48,15 @@ Apple's Speech and Language Technologies group; the recognizer his
 team built was codenamed **Casper**, demonstrated by John Sculley on
 *Good Morning America* in March 1992, and shipped in 1993 as
 **PlainTalk** with the first AV Macintoshes (Quadra 840AV / Centris
-660AV) — the first Macs with an on-board DSP [1].
+660AV) — the first Macs with an on-board DSP [1]. (The hiring and the
+demonstration are as commonly reported; [1] does not cover them, and no
+primary source for them is cited here.)
 
 Casper is:
 
 * **Speaker-independent** — no per-user training. The acoustic models
   were trained on voice samples from over 500 adult North American
-  English speakers [5].
+  English speakers [5] (*unverified*: that source is not in hand).
 * **Continuous** — you speak naturally, without pausing between words.
 * **Command-and-control, not dictation** — at any moment it listens
   for a bounded set of phrases (a few dozen), defined dynamically by
@@ -126,9 +128,10 @@ mathematics in integer arithmetic on bytes and 16-bit scores.
 
 * **The PlainTalk microphone** is a powered electret designed for the
   AV Macs; the input stage expects roughly **100–200 mVpp** at the
-  sound-input jack, and Apple's documentation is blunt that the
-  speech-recognition microphone is required for best results
-  ([1] p. 318; [dsp3210-board.md](../reference/machines/av/dsp3210-board.md) §3.8). This contract matters enormously in
+  sound-input jack (*unverified*: no Apple document gives the level), and
+  Apple's documentation is blunt that the speech-recognition microphone
+  is required for best results
+  ([1] "Using the Microphone", p. 321; [dsp3210-board.md](../reference/machines/av/dsp3210-board.md) §3.8). This contract matters enormously in
   practice: the whole acoustic-model stack was trained through this
   microphone and this analog path, so both the *level* and the
   *spectral coloration* of the input channel are baked into the
@@ -242,7 +245,7 @@ designed to deliver roughly **100–200 mVpp at the sound-input jack**
 for normal speech at normal distance. This number is a *system
 contract*, not a suggestion, for three compounding reasons:
 
-1. **The A/D gain ladder has limited range** (±22.5 dB in 1.5 dB
+1. **The A/D gain ladder has limited range** (0 to +22.5 dB in 1.5 dB
    steps, §2.2). A source far outside the window either clips at the
    converter or drowns in the noise floor before the automatic gain
    control can compensate.
@@ -658,9 +661,10 @@ cepstrum* as a fixed linear map — no FFT, no filter bank.
 matrix of the bilinear cepstral warp with **α = 0.6**: column n holds
 the first 13 power-series coefficients of `Â(z)ⁿ`,
 `Â(z) = (z⁻¹+α)/(1+α·z⁻¹)`, with a final ×**0.64** (= 1−α²) row
-normalization. α = +0.6 at 16 kHz is the mel-approximating direction:
-the warped axis spends 4× more resolution at DC than at Nyquist
-(slope 0.25 at DC, 4 at Nyquist).
+normalization. α = +0.6 at 16 kHz: the warp's slope is 0.25 at one
+end of the axis and 4 at the other, a 16× ratio; which end gains
+resolution depends on the direction in which the module applies α,
+which is *unverified* here.
 
 The energy element passes through to output slot 0 only — column 0 of
 M is the unit vector, so the (huge) pseudo-log energy never
@@ -752,8 +756,9 @@ to the trained models:
    drag the background estimate up); output energy `out[0] = c₀ − bg`.
 2. **Energy index**: `idx = clamp(round(4.3429·out[0]), 0, 52)` — a
    53-level ladder of "how far above background". (4.3429 = 10/ln 10;
-   with the pseudo-log's 11.3-per-octave scale one level ≈ 0.06 octave,
-   so the ladder spans about one octave above background.)
+   one level is 1/4.3429 ≈ 0.23 units, and with the pseudo-log's
+   11.3-per-octave scale that is ≈ 0.02 octave, so the 53 levels span
+   about one octave above background.)
 3. **Correction**: `out[0..12] += correction[idx][0..12]` — row `idx`
    of the host-supplied 53×13 IEEE-float table, converted with `dsp()`
    on each access.
@@ -1369,7 +1374,7 @@ small probabilities underflow and multiplies are expensive; in log
 domain, path probability = running *sum*, and "A is 10× likelier than
 B" = a constant difference. Casper picks integer units:
 
-> **1 score unit = 1/156.26 nat** (≈ 0.0064 nat ≈ 0.0028 bits)
+> **1 score unit = 1/156.26 nat** (≈ 0.0064 nat ≈ 0.0092 bits)
 
 derived from its own threshold builder: probabilities are converted as
 `threshold(p) = trunc(ln(p)·10000.5 + 0.5) >> 9 << 3` (SANE extended at

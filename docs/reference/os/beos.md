@@ -8,7 +8,7 @@
 2. [Boot architecture](#2-boot-architecture) — Mac OS beneath, the BeOS Launcher over; the kernel
    payload and the driver inventory its strings reveal; the untraced handoff
 3. [Hardware interface](#3-hardware-interface) — the PCI platform as the release's drivers name it;
-   MESH SCSI and the storage device path; the multi-track CD contract; video and the
+   MESH SCSI and the storage device path; the multi-track release CD; video and the
    monitor-type question
 4. [Installation & bring-up](#4-installation--bring-up) — the release media; prerequisites; the
    recovered dialog sequence; the installer's post-copy script; the target volume
@@ -262,17 +262,17 @@ directly off the media [2] (*observed*):
 
 The multi-track shape is not incidental: the installer's own post-copy script, extracted
 from track 3, mounts **track 1 by volume name while the system runs from track 3** [5]
-(*observed*, [§4.4](#44-the-post-copy-script-installerinitscript)). A CD device serving
-this release must therefore present the full track table through the SCSI READ TOC command
-and serve both tracks' data through the one device at once. The contract stated for a
-re-implementer: a single-track view of this disc — a 2048-byte-per-sector image of track 1
-alone, which is what a plain ISO conversion of the media produces [2] — is not the release
-disc; it discards the PowerPC volume silently.
+(*observed*, [§4.4](#44-the-post-copy-script-installerinitscript)). A single-track view
+of this disc — a 2048-byte-per-sector image of track 1 alone, which is what a plain ISO
+conversion of the media produces [2] — discards the PowerPC volume silently. Whether an
+installation needs both tracks through one device, or can proceed with each track
+presented separately (that `mountvolume` then failing), is not established here
+([§5.2](#52-the-installer-script-mounts-track-1-by-name)).
 
 ### 3.4 Video and the monitor-type question
 
-The first dialog of the recovered install procedure asks a question before any graphical
-mode is picked: the **monitor type**, `Fixed-Frequency` or `Multi-Frequency`, defaulting to
+The recovered install procedure's figures show a dialog asking, before any graphical
+mode is picked, the **monitor type**, `Fixed-Frequency` or `Multi-Frequency`, defaulting to
 Multi-Frequency [4] (*observed*, the disc's own figure). The procedure's own annotation —
 that this is "how BeOS decides what it may program the display to" — makes it a
 Macintosh-specific branch: the release asks the operator to classify the monitor before it
@@ -280,7 +280,7 @@ programs the video hardware [4]. Which display hardware the release then drives 
 Chaos/Control/RaDACal built-in path ([pm8500.md](../machines/tnt/pm8500.md) §3.3), or a
 PCI card of the kind the 9500 requires ([pm9500.md](../machines/tnt/pm9500.md) §3.8) — is
 not established by the corpus ([§6](#6-open-questions), item 7). The practical consequence
-of the dialog's position is [§5.3](#53-the-monitor-type-question-precedes-any-display-setup).
+of the dialog's position is [§5.3](#53-the-monitor-type-question-in-the-figures).
 
 ## 4. Installation & bring-up
 
@@ -418,22 +418,21 @@ The release's ReadMe defers to "the installation section of the users guide" —
 reconstructed from the shipped artifacts themselves (the figures and the script), and is
 the best available record.
 
-### 5.2 Multi-track access is a prerequisite, not a convenience
+### 5.2 The installer script mounts track 1 by name
 
 The `mountvolume -ro BeOS_Tools` line of §4.4 runs while the installer's payload comes off
-track 3: the system has both tracks of one disc in view at the same moment [5]. Any CD
-subsystem serving this release must therefore carry the track table of §3.3 and serve
-data from more than one track through the one device — the release simply does not install
-against a single-track disc image [2] (*observed*; the ISO-conversion finding of §4.1).
+track 3 [5]. A single-track image of track 1 alone does not install [2] (*observed*; the
+ISO-conversion finding of §4.1), because it has no PowerPC volume. Whether the script's
+mount of track 1 is needed for the installation to complete — that is, whether a CD
+subsystem must serve both tracks through one device — is not established
+([§6](#6-open-questions)).
 
-### 5.3 The monitor-type question precedes any display setup
+### 5.3 The monitor-type question in the figures
 
-The first dialog of the recovered sequence (§4.3, step 1) asks the monitor type before the
-graphical installer picks a mode [4]. The practical reading, from the procedure's own
-annotation: an answer is required before any framebuffer is set up, so a driven bring-up
-that reaches a dark screen should suspect this dialog rather than the video subsystem
-(*inferred from the dialog's position in the sequence; the handoff's display state is not
-traced*, [§6](#6-open-questions), item 1).
+The recovered sequence's figures (§4.3, step 1) show the monitor-type dialog ahead of the
+graphical installer's mode choice [4]. That the dialog appears on every install path is
+not established: it is documented by the disc's figures, not observed in a recorded
+installation ([§6](#6-open-questions), item 1).
 
 ### 5.4 An HFS target is offered, and it means erasure
 

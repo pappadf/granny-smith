@@ -83,13 +83,16 @@ evidence bound it:
    five machines [6] (*observed*; [§2.2](#22-the-macintosh-side-bootstrap-boot-blocks--boot-resource--enabler-gate)
    for the mechanism):
 
-   | Machine list ID | Machine (as identified in the recorded investigation) |
+   | Machine list ID (BoxFlag) | Machine |
    |---|---|
-   | `$2E` | Quadra 900 / 950 |
-   | `$2F` | Quadra 700 |
-   | `$18` | Macintosh IIci |
-   | `$1E` | Centris 610 / Quadra 610 |
-   | `$1D` | Centris 650 / Quadra 650 |
+   | `$2E` (46) | Centris 610 |
+   | `$2F` (47) | Quadra 610 |
+   | `$18` (24) | Centris 650 |
+   | `$1E` (30) | Quadra 650 |
+   | `$1D` (29) | Quadra 800 |
+
+   These are the BoxFlag values the Centris/Quadra 610/650/800 ROM derives from
+   its VIA1 model straps (*observed*).
 
 2. **Recorded boots.** A/UX 3.0.1 is recorded booting end-to-end on four additional or
    overlapping machines [6] [7] [8] [9] (*observed*):
@@ -101,8 +104,8 @@ evidence bound it:
 | Macintosh IIci | 68030 | installed HD image | graphical login, 8-bit video [6] |
 | Macintosh IIfx | 68030 | installed HD image | graphical login; X11 session; chunked SCSI DMA path [6] [8] |
 
-The IIci appears in both lists; the SE/30, IIx and IIfx boots in the recorded corpus
-all start from an already-installed disk image (or from the SE floppy variant), not
+None of the four booted machines is in the enabler's list; the IIx, IIci and IIfx
+boots in the recorded corpus all start from an already-installed disk image (or from the SE floppy variant), not
 from the "Installation Boot Disk", so the enabler's five-machine list bounds the
 *installer floppy*, not necessarily the OS ([§6](#6-open-questions), item 1). That the
 3.x series targets 68030/68040 machines only is consistent with both lists — every

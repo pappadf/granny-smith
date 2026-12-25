@@ -488,7 +488,7 @@ without a check on the fast path.
   entries come back on the next refill.
 - **One planter.** Every site that plants a write entry —
   `rebuild_soa_page` (the lazy identity install),
-  `mmu_fill_soa_entry` (68030), `user_soa_fill` (PowerPC) — goes through `memory_write_fill(page, host, adjusted)`, which
+  `mmu_fill_soa_entry` (68030), `soa_fill` (PowerPC, `ppc_mmu.c`) — goes through `memory_write_fill(page, host, adjusted)`, which
   sets the chunk flag and **declines on a marked page** (the store then
   takes the slow path).  Do not write `g_*_write[]` directly.
 - **Refused writes stay cache hits.**  On the switch core a page that
@@ -519,15 +519,15 @@ without a check on the fast path.
 | Checkpoint restore of the image | a restore builds a new map (`memory_map_init`), selected when the machine is installed | generation bump (`g_mem_map_generation`) resets the pool |
 | PowerPC HTAB R/C write-back | `ppc_mmu.c` | `memory_host_written` |
 | AMIC DMA (SCSI, SCC, sound, floppy) | `amic.c` byte writers | `memory_host_written` |
-| DBDMA channels | `tnt.c`, `gossamer.c` memcpy paths | `memory_host_written` |
+| DBDMA channels | `grand_central.c` (TNT), `heathrow.c` (G3) memcpy paths | `memory_host_written` |
 | 53C8xx SCRIPTS engine | `scripts53c8xx.c` | `memory_host_written` |
-| IIfx / IOP DMA | `iifx.c`, `iop_swim.c` | `memory_host_written` |
+| IOP DMA (IIfx floppy) | `iop_swim.c` | `memory_host_written` |
 | Mac II / 030 glue mirrors | `glue.c`, `m68k_board.c` | `memory_write_fill` for the aliases; stores notify |
 
 - **PowerPC user mode.** The user SoA tables are filled *logically*
-  (`user_soa_fill`), and a store whose write fill the marks refuse falls
-  back to a physical address that the inline accessor then uses to index
-  those logically-filled tables.  `user_phys_fallback` (ppc_mmu.c) keeps
+  (`soa_fill` with the user set), and a store whose write fill the marks
+  refuse falls back to a physical address that the inline accessor then uses
+  to index those logically-filled tables.  `soa_phys_fallback` (ppc_mmu.c) keeps
   the slot at that physical index empty — on the walk and on the
   translation-TLB hit — so the access takes the physical slow path instead
   of landing in whatever logical page sits at that index.  The evicted

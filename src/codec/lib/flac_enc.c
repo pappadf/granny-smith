@@ -35,7 +35,7 @@
 // Constants and types
 // ============================================================================
 
-#define FLAC_SYNC_FIXED 0xFFF8u // 14-bit sync, reserved 0, fixed block size
+#define FLAC_SYNC_FIXED 0xFFF8u // 15-bit sync code, blocking bit 0 (fixed block size)
 #define FLAC_BPS        16 // bits per sample of the stream
 #define FLAC_MAX_ORDER  4 // the highest fixed predictor
 #define FLAC_MAX_PORDER 8 // the finest partitioning tried (16 residuals a partition)
