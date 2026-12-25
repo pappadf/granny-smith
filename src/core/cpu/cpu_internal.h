@@ -3,9 +3,10 @@
 
 // cpu_internal.h
 // CPU struct definition and shared helper functions for decoder instantiation.
-// Included by cpu.c (lifecycle), cpu_68000.c (68000 decoder), and future
-// cpu_68030.c (68030 decoder). All helpers are static inline to ensure
-// inlining within each translation unit.
+// Included by cpu.c (lifecycle), the four decoders (cpu_68000.c,
+// cpu_68020.c, cpu_68030.c, cpu_68040.c), the FPU and the sprint/predecode
+// headers. All helpers are static inline to ensure inlining within each
+// translation unit.
 
 #ifndef CPU_INTERNAL_H
 #define CPU_INTERNAL_H

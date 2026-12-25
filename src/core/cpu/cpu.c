@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // cpu.c
-// CPU lifecycle, public API, and runtime dispatch for Motorola 68000.
+// CPU lifecycle, public API, and runtime dispatch for the 68000/020/030/040.
 
 #include "cpu_internal.h"
 #include "description.h"
@@ -186,9 +186,9 @@ void cpu_pd_prop_init(void) {
 
 // === Public Accessors ===
 
-// FPU presence per 68K model (see cpu.h).  An explicit switch so a non-68K
-// cpu_model can never read as "has a 68881/68882" — only the models this
-// module implements answer true.
+// FPU presence per CPU model (see cpu.h): the machine capability, true for
+// the 68K models with a paired or on-chip FPU and for the PowerPC models.
+// An explicit switch, so an unknown model never reads as having one.
 bool cpu_has_fpu(int cpu_model) {
     switch (cpu_model) {
     case CPU_MODEL_68020: // paired 68881/68882
@@ -453,9 +453,13 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
     // The predecoded executors' id property table (once per process).
     cpu_pd_prop_init();
 
-    // Allocate FPU state for models that carry one (68030 paired 68882,
-    // 68040 on-chip FPU — the same datapath serves both, see fpu.c).
-    if (fpu && cpu_has_fpu(cpu->cpu_model)) {
+    // Allocate FPU state for the 68K models that carry one (68020/68030
+    // paired 68881/68882, 68040 on-chip FPU — the same datapath serves all
+    // three, see fpu.c).  cpu_has_fpu is also true for the PowerPC models,
+    // whose FPU is not this 68881-format state.
+    bool m68k_fpu_model =
+        cpu->cpu_model == CPU_MODEL_68020 || cpu->cpu_model == CPU_MODEL_68030 || cpu->cpu_model == CPU_MODEL_68040;
+    if (fpu && m68k_fpu_model) {
         cpu->fpu = fpu_init();
     }
 
@@ -650,7 +654,7 @@ static void cpu_dbgif_set_pc(void *ctx, uint32_t pc) {
 // through the debug memory view (side-effect-free).  Returns bytes consumed.
 static int cpu_dbgif_disasm(void *ctx, uint32_t pc, char *buf, size_t buflen) {
     (void)ctx;
-    uint16_t words[16]; // longest 68K instruction is 10 words; decoder may peek further
+    uint16_t words[16]; // longest 68K instruction is 11 words (68020+); decoder may peek further
     for (int i = 0; i < 16; i++)
         words[i] = memory_debug_read_uint16(pc + (uint32_t)(i * 2));
     return cpu_disasm_n(words, buf, buflen) * 2;

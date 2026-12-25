@@ -2,7 +2,8 @@
 // Copyright (c) pappadf
 
 // cpu_disasm.c
-// Motorola 68000 instruction disassembler for debugging output.
+// Motorola 68000/68020/68030/68040 (with FPU and PMMU) instruction disassembler
+// for debugging output.
 
 #include "cpu.h"
 #include "cpu_ea.h"
