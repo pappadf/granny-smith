@@ -69,6 +69,14 @@ void mac_name_to_vfs(const uint8_t *mac, size_t len, char *out, size_t cap);
 // byte for byte.
 bool mac_name_eq(const char *a, const char *b);
 
+// mac_name_eq over the `al` bytes at `a` and the `bl` at `b` (no NULs needed).
+bool mac_name_eqn(const char *a, size_t al, const char *b, size_t bl);
+
+// The folded form of the `len` bytes at `name` into `out` (`len` bytes, not
+// terminated): two names are mac_name_eq exactly when their folded forms
+// are the same bytes, so the folded form can key a hash table.
+void mac_name_fold_into(const char *name, size_t len, char *out);
+
 // === Case =====================================================================
 
 // The uppercase equivalent of MacRoman byte `c` by Inside AppleTalk Appendix

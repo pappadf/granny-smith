@@ -842,6 +842,58 @@ TEST(test_mac_archive_names_are_utf8) {
     source_release(src);
 }
 
+// A Compact Pro archive of two folders, "Foo" holding the empty file "a"
+// and "foo" holding the empty file "b" (cpt.md: the 8-byte header, then the
+// directory, its CRC-32 without the final XOR).
+static size_t cpt_two_folders(uint8_t *a, size_t cap) {
+    size_t total = 8 + 7 + 2 * (6 + 2 + 45);
+    ASSERT_TRUE(total <= cap);
+    memset(a, 0, total);
+    a[0] = a[1] = 1;
+    be32(a + 4, 8);
+    be16(a + 8 + 4, 4); // four entries
+    uint8_t *e = a + 8 + 7;
+    const char *dirs[2] = {"Foo", "foo"}, *files[2] = {"a", "b"};
+    for (int i = 0; i < 2; i++) {
+        e[0] = 0x80 | 3; // a folder, 3-byte name
+        memcpy(e + 1, dirs[i], 3);
+        be16(e + 4, 1); // holding one entry
+        e += 6;
+        e[0] = 1; // a file, 1-byte name
+        e[1] = (uint8_t)files[i][0];
+        e += 2 + 45;
+    }
+    be32(a + 8, ~codec_crc32(0, a + 8 + 4, total - (8 + 4)));
+    return total;
+}
+
+// Mac archive folders are matched as names are: "Foo" and "foo" are one
+// folder, listed once and holding both files.
+TEST(test_mac_archive_folders_fold_like_names) {
+    static uint8_t a[512];
+    size_t len = cpt_two_folders(a, sizeof(a));
+    source_t *src = source_memory(a, len, false, "folders.cpt");
+    ns_t *ns = ns_open_archive(src, "cpt");
+    ASSERT_TRUE(ns != NULL);
+    ns_dirent_t *d = NULL;
+    int n = 0;
+    ASSERT_EQ_INT(0, ns_list(ns, "", &d, &n));
+    ASSERT_EQ_INT(1, n);
+    ASSERT_TRUE(strcmp(d[0].name, "Foo") == 0 && d[0].is_dir);
+    free(d);
+    ASSERT_EQ_INT(0, ns_list(ns, "FOO", &d, &n));
+    ASSERT_EQ_INT(2, n);
+    ASSERT_TRUE(strcmp(d[0].name, "a") == 0 && strcmp(d[1].name, "b") == 0);
+    free(d);
+    ns_dirent_t st;
+    ASSERT_EQ_INT(0, ns_stat(ns, "foo/B", &st));
+    ASSERT_TRUE(strcmp(st.name, "b") == 0 && !st.is_dir);
+    ASSERT_EQ_INT(-ENOTDIR, ns_list(ns, "foo/a", &d, &n));
+    ASSERT_EQ_INT(-ENOENT, ns_stat(ns, "bar", &st));
+    ns_close(ns);
+    source_release(src);
+}
+
 // Zip names are not MacRoman: a UTF-8 one lists as stored, a byte of
 // another encoding stays that byte, and both match exactly.
 TEST(test_zip_names_are_not_converted) {
@@ -872,6 +924,7 @@ TEST(test_zip_names_are_not_converted) {
 int main(void) {
     RUN(test_mac_archive_names_are_utf8);
     RUN(test_zip_names_are_not_converted);
+    RUN(test_mac_archive_folders_fold_like_names);
     RUN(test_volume_sniff_names_each_kind);
     RUN(test_disk_detection_agrees_with_open);
     RUN(test_reads_a_data_fork_and_a_resource);
