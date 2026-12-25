@@ -73,7 +73,7 @@ covers the chip.
 ### 1.3 Lineage: what generation 3 changed
 
 The two earlier generations are covered on the SWIM page
-([swim.md](../../hardware/swim.md)); the table below states only the deltas.
+([swim.md](swim.md)); the table below states only the deltas.
 
 | Area | SWIM (1988) | SWIM2 | SWIM3 |
 |---|---|---|---|

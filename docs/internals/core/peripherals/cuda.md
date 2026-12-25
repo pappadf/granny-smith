@@ -5,7 +5,7 @@ ADB, PRAM, the real-time clock, the one-second tick, power control and the
 I²C bus to the video-in chips. The AV Quadras are the first Macs to carry it.
 Implementation: [src/core/peripherals/cuda.c](../../../../src/core/peripherals/cuda.c) /
 [cuda.h](../../../../src/core/peripherals/cuda.h). Hardware reference:
-[cuda.md](../../../reference/machines/av/cuda.md), cited by section below.
+[cuda.md](../../../reference/hardware/cuda.md), cited by section below.
 
 ## Behavioral, not a core — and why that is a stronger position here
 
@@ -30,7 +30,7 @@ stay per chip — they are firmware differences.
 
 ## Transport
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §2.3 for the
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §2.3 for the
 port-B bit map, §3.2 for the line states.)
 
 VIA1's shift register (Cuda is the external shift clock) plus three port-B
@@ -48,7 +48,7 @@ pulse, TIP is active-low where `sysSes` was active-high, and Cuda runs a
 
 ## The three flows
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.3–§3.5 for
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.3–§3.5 for
 the three flows, §3.6 for the packet formats.)
 
 **Host → Cuda (command packet).** The host puts the SR in output mode, writes
@@ -71,7 +71,7 @@ model disables them here.
 
 ### The delay is load-bearing
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.5 and §5 —
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.5 and §5 —
 the idle acknowledge is a real byte that must arrive late.)
 
 Cuda's idle acknowledge arrives ~25 µs after TREQ negates, and the host
@@ -97,7 +97,7 @@ starting a fresh response — therefore cancels whatever push is pending.
 
 ## Command surface
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.6 for the
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.6 for the
 packet formats, §3.7 for the pseudo-command set, §2.5 for the PRAM.)
 
 Response packets are `[attn][pktType][flags][cmd]` then data; error packets
@@ -128,7 +128,7 @@ and range-checks the page.
 
 ## Interrupt masking
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §4.6.)
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §4.6.)
 
 Cuda transactions mask only to **IPL 3**, not 7 (`CudaMgr.a <LW5>`, Radar
 #1059613). A model that assumes atomicity at IPL 7 starves the DMA, DSP and
@@ -138,7 +138,7 @@ kind of thing a future "optimization" would break.
 
 ## The I²C bus — pseudo-command `$22`
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.10.)
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.10.)
 
 `$22` (`RdWrIIC`) is the only route to the video-in chips. The wire format is
 `OS/CudaMgr.a`'s: the first parameter byte is the I²C slave address and its

@@ -95,7 +95,7 @@ Guide's component descriptions [3] pp. 115–117:
 | CLUT + video DAC | the **VDAC** (a Brooktree Bt478-class part, "VDAC 478 D/A & Color Lookup" in the IIci diagram) | [1] Figure 1-2 p. 7, [3] p. 417, [rbv.md](rbv.md) §1.4 |
 | VIA1 — ADB transceiver interface, RTC interface (IIci), 60.15 Hz VBL, one-second tick, machine-ID straps | a real 6523-class VIA | [2] ch. 5, [4] pp. 63–64, [via.md](../../hardware/via.md) |
 | DRAM parity generation and checking (IIci option only) | the **PGC**, Parity Generator Chip | [1] pp. 27–28, [3] p. 222 |
-| ADB, RTC, PRAM, soft power, power-on reset, keyboard reset and NMI (IIsi only) | the **Egret** microcontroller | [2] ch. 5, [egret.md](egret.md) |
+| ADB, RTC, PRAM, soft power, power-on reset, keyboard reset and NMI (IIsi only) | the **Egret** microcontroller | [2] ch. 5, [egret.md](../../hardware/egret.md) |
 | Serial (SCC) and SCSI | IIci: discrete 8530 SCC + 53C80 SCSI; IIsi: the **Combo** chip integrating both | [1] Figure 1-2 p. 7, [2] ch. 5, §4 |
 | Sound output | the ASC plus two Sony sound chips | [asc.md](../../hardware/asc.md) §6, [2] ch. 5 |
 | Floppy | SWIM | [iwm-floppy.md](../../hardware/iwm-floppy.md), [2] ch. 5 |
@@ -283,7 +283,7 @@ shutdown asserts a power-off control bit — on the IIci the RBV's, on the IIsi 
 drops the supply 2 ms later [3] pp. 244–245, [1] p. 4, [2] ch. 5. The keyboard power-on path runs
 through the ADB connector into the power-control circuits without involving the ADB transceiver
 [3] p. 77. The control-bit details are device behaviour (power-off: [rbv.md](rbv.md) §3.9; Egret's
-PFW: [egret.md](egret.md), [iisi.md](iisi.md) §13.4).
+PFW: [egret.md](../../hardware/egret.md), [iisi.md](iisi.md) §13.4).
 
 Reset distribution differs between the machines in one load-bearing way. On the IIci it is the
 II-family flow: a Sony sound IC monitors the board voltages and holds /RESET asserted until 0.25 s
@@ -505,7 +505,7 @@ SCSI cases are documented explicitly (§7).
 | PGC (Parity Generator Chip) | IIci, special order | parity over 9-bit SIMMs; enabled at startup only if the PGC and 9-bit SIMMs are present; error raises /NMI and /PARERR [1] pp. 21, 27–28, [3] p. 222 | §6.1 |
 | Cache card + connector | IIci | 120-pin processor-direct cache slot; the card is physical, direct-mapped, controlled by RBV strobes and ROM traps [1] pp. 31–33, [rbv.md](rbv.md) §3.8, §4.6 | §6.1 |
 | Combo chip | IIsi | integrates the SCC (85C30-compatible) and SCSI (53C80-compatible) functions in one part, "completely software compatible" with both [2] ch. 5 | [iisi.md](iisi.md) §10 |
-| Egret microcontroller | IIsi | 68HC05-class part owning ADB, RTC, PRAM, soft power, power-on reset, keyboard reset and NMI; RTC/PRAM access is by modified ADB-style commands, so software that drove the old RTC chip directly does not work [2] ch. 5, [4] p. 58 | [egret.md](egret.md) |
+| Egret microcontroller | IIsi | 68HC05-class part owning ADB, RTC, PRAM, soft power, power-on reset, keyboard reset and NMI; RTC/PRAM access is by modified ADB-style commands, so software that drove the old RTC chip directly does not work [2] ch. 5, [4] p. 58 | [egret.md](../../hardware/egret.md) |
 | Sound-input circuit | IIsi | input jack, filter/preamplifier, FIFO and control logic; 8-bit monaural digitizing, interrupt-driven [2] ch. 5 | [iisi.md](iisi.md) §12.2 |
 | Discrete RTC | IIci | the custom real-time clock behind VIA1 ([1] Figure 1-2 p. 7; [3] p. 77) — the II-family scheme the IIsi's Egret replaces | [rtc.md](../../hardware/rtc.md) |
 | ADB transceiver chip | IIci | the ADB interface VIA1 drives ([1] Figure 1-2 p. 7; [4] Table 1.4) | [adb.md](../../hardware/adb.md) |
@@ -723,7 +723,7 @@ outlives the chip into the Power Macintosh AMIC ([rbv.md](rbv.md) §5).
 15. **Egret and Combo part documentation.** The Egret's behaviour is summarized in the Hardware
     Overview [4] pp. 58–59 but its full specification (the packet protocol, the pseudo-device
     commands) is in Apple ERS documents not in this evidence set; the same is true of the Combo
-    chip's part number. Their landing pages are stubs today ([egret.md](egret.md)); their open
+    chip's part number. Their landing pages are stubs today ([egret.md](../../hardware/egret.md)); their open
     questions live there once written.
 
 ## References

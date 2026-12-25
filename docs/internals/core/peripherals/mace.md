@@ -19,7 +19,7 @@ through a small glue file:
 The PDM's MACE window is deliberately an empty, zero-reading block in
 `amic.c` (MkLinux's Ethernet probe depends on it); wiring the core there
 needs the AMIC's Ethernet DMA first. The hardware page is
-[mace.md](../../../reference/machines/av/mace.md).
+[mace.md](../../../reference/hardware/mace.md).
 
 ## Scope
 

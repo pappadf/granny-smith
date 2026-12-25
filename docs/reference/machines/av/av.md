@@ -84,11 +84,11 @@ The common platform, from the developer note's chip inventory [1] pp. 13–17:
   second-generation sibling, distinguished at run time) on the 660AV [1] p. 17 ([CIVIC](civic.md) §1.4)
 - **Digital Multistandard Decoder (Philips SAA7191B)** — the video-in decoder [1] p. 17 ([VDC](vdc.md) §2.3)
 - **Curio** — SCSI (53C96-class), SCC (Z85C30-class) and MACE Ethernet macrocells in one ASIC [1] p. 16
-  ([53C96](../../hardware/scsi/ncr-53c96.md), [SCC](../../hardware/scc.md), [MACE](mace.md))
+  ([53C96](../../hardware/scsi/ncr-53c96.md), [SCC](../../hardware/scc.md), [MACE](../../hardware/mace.md))
 - **New Age** — SuperDrive floppy controller, "based upon Industry Standard 765", GCR and MFM [1] p. 5 ([New Age](new-age.md))
 - **Singer** — 16-bit stereo sound codec, serially attached to the PSC's sound DMA engine [1] p. 16 ([Singer](singer.md))
 - **ATECS** — the telecom clock synchronizer for the GeoPort path [1] p. 16 (§5.5)
-- **Cuda** — the system-management microcontroller: power, reset, PRAM, real-time clock, ADB [1] p. 16 ([Cuda](cuda.md))
+- **Cuda** — the system-management microcontroller: power, reset, PRAM, real-time clock, ADB [1] p. 16 ([Cuda](../../hardware/cuda.md))
 - a 2 MB boot ROM shared byte-for-byte by both machines [1] p. 5 (§2.9)
 
 ### 1.4 What no board carries
@@ -403,12 +403,12 @@ each device page carries its own):
 
 | Base | Device | Page |
 |---|---|---|
-| $50F00000 | the VIA1 window (Cuda transport, timers, 60 Hz) | [PSC](psc.md) §2.8, [Cuda](cuda.md) §2.1 |
+| $50F00000 | the VIA1 window (Cuda transport, timers, 60 Hz) | [PSC](psc.md) §2.8, [Cuda](../../hardware/cuda.md) §2.1 |
 | $50F02000 | the VIA2 window (slot, SCSI, floppy, sound-frame interrupts) | [PSC](psc.md) §2.8 |
 | $50F04000 | the SCC (Curio's serial macrocell, both channels) | [SCC](../../hardware/scc.md) |
-| $50F08000 | the Ethernet station-address PROM | [MACE](mace.md) §4.3 |
+| $50F08000 | the Ethernet station-address PROM | [MACE](../../hardware/mace.md) §4.3 |
 | $50F18000 | the 53C96-class SCSI controller (Curio) | [53C96](../../hardware/scsi/ncr-53c96.md) |
-| $50F1C000 | the MACE Ethernet controller (Curio) | [MACE](mace.md) §1.4 |
+| $50F1C000 | the MACE Ethernet controller (Curio) | [MACE](../../hardware/mace.md) §1.4 |
 | $50F2A000 | the New Age floppy controller | [New Age](new-age.md) |
 | $50F2E000 | the pixel-clock synthesizer (Endeavor / Clifton Plus) | [CIVIC](civic.md) §1.4 |
 | $50F30000 | the MUNI | §5.4 |
@@ -493,7 +493,7 @@ are its own page's subject; this roster states only what the part is and where i
 | PSC | 343S1100, 208-pin CMOS [1] p. 13 | nine DMA channels, I/O decode, all interrupts, VIA1/VIA2 functions, sound DMA | $50F31000 (+ the two VIA windows) — [PSC](psc.md) |
 | MUNI | 343S1039, 208-pin CMOS [1] p. 14 | the NuBus '90 bridge | $50F30000 — §5.4 |
 | DSP3210 | AT&T 32-bit floating-point DSP, 8 KB internal RAM [1] p. 13 | real-time processing, a CPU-bus master | CPU bus; host registers inside the PSC window — [DSP board](dsp3210-board.md) |
-| Cuda | microcontroller, 32.768 kHz clock [1] pp. 16–17 | power, reset, PRAM, real-time clock, ADB, GeoPort power signaling | via the VIA1 window, $50F00000 — [Cuda](cuda.md) |
+| Cuda | microcontroller, 32.768 kHz clock [1] pp. 16–17 | power, reset, PRAM, real-time clock, ADB, GeoPort power signaling | via the VIA1 window, $50F00000 — [Cuda](../../hardware/cuda.md) |
 
 ### 4.2 The I/O side
 
@@ -501,7 +501,7 @@ are its own page's subject; this roster states only what the part is and where i
 |---|---|---|
 | Curio — 53C96-class SCSI core | the internal/external SCSI bus, NCR 53C94/96 register model, DMA'd by PSC channel 0 | $50F18000 — [53C96](../../hardware/scsi/ncr-53c96.md) |
 | Curio — SCC core | both serial ports (Zilog Z85C30 register model, 8-byte FIFOs each way [1] p. 16), LocalTalk on the printer port, GeoPort on the modem port | $50F04000 — [SCC](../../hardware/scc.md) |
-| Curio — MACE core | Ethernet (Am79C940), DMA'd by PSC channels 1/2, station address from a PROM at $50F08000 | $50F1C000 — [MACE](mace.md) |
+| Curio — MACE core | Ethernet (Am79C940), DMA'd by PSC channels 1/2, station address from a PROM at $50F08000 | $50F1C000 — [MACE](../../hardware/mace.md) |
 | New Age | the SuperDrive floppy controller, "based upon Industry Standard 765", GCR and DOS-format MFM, disk-insertion interrupt, DMA'd by PSC channel 3 | $50F2A000 — [New Age](new-age.md) |
 
 The serial, SCSI and Ethernet functions are three macrocells of the one Curio ASIC, but no shipped software
@@ -539,7 +539,7 @@ each provably absent from the ROM's decoder record for every AV variant [3] (*ob
 SWIM, a discrete VIA2 (6522), SONIC, the IOPs, the Orwell/MEMC-class memory controllers, and parity support.
 The SCSI core answers the 53C96 register model rather than the 5380 of the compact machines
 ([53C96](../../hardware/scsi/ncr-53c96.md)), and there is no real-time-clock chip separate from the Cuda
-([Cuda](cuda.md) §2.5).
+([Cuda](../../hardware/cuda.md) §2.5).
 
 ---
 

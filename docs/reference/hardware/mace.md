@@ -1,4 +1,4 @@
-# MACE — the AV Ethernet controller
+# MACE — the Media Access Controller for Ethernet
 
 **Contents:**
 
@@ -33,13 +33,13 @@ Apple's combined I/O ASIC — "a multipurpose I/O chip that contains a Media Acc
 Ethernet (MACE), a SCSI controller, and a Serial Communications Controller (SCC)" [2] p. 16. The ROM
 never addresses Curio as a unit: each core has its own base address and its own driver, and the
 Ethernet driver treats the MACE as a discrete chip. The SCSI core (53C96-class) is covered at
-[53C96](../../hardware/scsi/ncr-53c96.md) and the SCC core at [SCC](../../hardware/scc.md); this page
+[53C96](scsi/ncr-53c96.md) and the SCC core at [SCC](scc.md); this page
 covers the Ethernet core and the Apple board-level parts that belong to it.
 
 The network attachment is Apple's **AAUI** connector — AUI on a compact 14-pin connector with the
 transceiver powered from the host — whose pin assignments the Developer Note publishes as the
 "Ethernet port" (§1.5). The AV machines are the first Quadras whose built-in Ethernet is *not* the
-National DP83932 SONIC used elsewhere in the Quadra line; for that part see [SONIC](../../hardware/sonic.md).
+National DP83932 SONIC used elsewhere in the Quadra line; for that part see [SONIC](sonic.md).
 Both models "contain built-in circuitry for Ethernet I/O" [2] p. 6.
 
 Two further identifications avoid confusion. First, the ROM also contains the strings "MACE 3-to-1"
@@ -70,7 +70,7 @@ re-implementation must build is *not* in the Am79C940 data manual.
 |---|---|
 | MAC and PLS sub-layers, MENDEC, FIFOs, address matching, LADRF hash, counters, transmit/receive state machines | the MACE core (§2, §3) |
 | Host-bus slave decode, byte-lane arrangement, FIFO-direct wiring, routing of RDTREQ/TDTREQ into the PSC's DMA channels | the Curio glue around the core (§3.8) |
-| DMA engines, channel registers, interrupt routing to the 68040 | the PSC — channels ENetRd/ENetWr [2] p. 29, [PSC](psc.md) |
+| DMA engines, channel registers, interrupt routing to the 68040 | the PSC — channels ENetRd/ENetWr [2] p. 29, [PSC](../machines/av/psc.md) |
 | Station-address PROM, AAUI connector, crystals | the Apple board (§4.3); the PROM is *not* a MACE feature and the data manual says nothing about it |
 | Buffer chains, statistics, protocol multiplexing | the ROM driver (§4) |
 
@@ -686,7 +686,7 @@ never been set, so the IAC window is open without an ADDRCHG handshake [1] pp. 4
 The station address does not live in the MACE — there is no provision for a serial ROM in the
 Am79C940 at all. It lives in a small Apple PROM at **$50F08000**, a board part shared in concept
 with the SONIC Quadras (the address PROM at the same offset on those machines, see
-[SONIC](../../hardware/sonic.md)). The layout the driver expects [3]:
+[SONIC](sonic.md)). The layout the driver expects [3]:
 
 - Eight **checksummed** bytes, read at offsets **$01, $11, $21, $31, $41, $51, $61, $71** — byte 1
   of each 16-byte group, the same stride-16 decode as the register file.
@@ -879,7 +879,7 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
 - **The AV machines do not use SONIC.** The Ethernet of the 840AV and 660AV is the AMD MACE core
   inside Curio, not the National DP83932 of the other Quadras — a different register file, a
   different DMA model (PSC chains vs. SONIC descriptors), and a different address-PROM checksum
-  convention from the SONIC's. See [SONIC](../../hardware/sonic.md) for that part.
+  convention from the SONIC's. See [SONIC](sonic.md) for that part.
 - **"MACE" means two things in this ROM.** "MACE 3-to-1" and "MACE 6-to-1" are Sound Manager audio
   compression ratios; the Ethernet controller is the unrelated AMD MACE (§1.1) [3].
 - **The mask register is inverted, and the driver's mask is not "all".** IMR one = masked (§2.6);

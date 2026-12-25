@@ -45,7 +45,7 @@ Standard modes**, the host interface selected by two pins (§1.4).
 
 New Age is also a break in the Macintosh floppy lineage. Every controller from the
 [IWM](../../hardware/iwm-floppy.md) onward — [SWIM](../../hardware/swim.md), and the PDM family's
-[SWIM3](../pdm/swim3.md) — descends from the Apple-designed IWM state machine: register-addressed
+[SWIM3](../../hardware/swim3.md) — descends from the Apple-designed IWM state machine: register-addressed
 softswitches, phase lines, and data streaming under host control. New Age is a vendor part built around
 the 765 architecture: a programmed command/result protocol with a command processor of its own (§2, §3.1).
 To the driver it presents no phases to wiggle and no softswitches — only a status register, a data

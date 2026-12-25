@@ -52,7 +52,7 @@ window and the drive connector — is given in
 port in [plus.md](../machines/compact/plus.md) §3.4. Later systems using
 **SWIM** and **MFM (1.44 MB “SuperDrive”)** technology are explicitly out of
 scope; the successors are covered in [swim.md](swim.md) (SWIM/SWIM II) and
-[swim3.md](../machines/pdm/swim3.md) (SWIM III on the PDM machines).
+[swim3.md](swim3.md) (SWIM III on the PDM machines).
 
 ---
 

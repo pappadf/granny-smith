@@ -439,12 +439,12 @@ detail. The bases, shared by every machine in the family:
 |---|---|---|
 | `$50F00000` | pseudo-VIA1 (classic VIA register layout, stride `$200`) | [amic.md](amic.md) §2.2 |
 | `$50F04000` | SCC (the ESCC cell of Curio): control B/A, data B/A at +0/+2/+4/+6 | [scc.md](../../hardware/scc.md) |
-| `$50F08000` | Ethernet ID PROM (32 bytes; MAC address, odd-byte-lane reads) | [mace.md](../av/mace.md) §4.3 |
-| `$50F0A000` | MACE Ethernet registers (16-byte stride) | [mace.md](../av/mace.md) §2 |
+| `$50F08000` | Ethernet ID PROM (32 bytes; MAC address, odd-byte-lane reads) | [mace.md](../../hardware/mace.md) §4.3 |
+| `$50F0A000` | MACE Ethernet registers (16-byte stride) | [mace.md](../../hardware/mace.md) §2 |
 | `$50F10000` | SCSI channel A — the 53C94-class cell of Curio (16-byte stride) | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §2 |
 | `$50F11000` | SCSI channel B — 53CF96 fast SCSI, **8100 only** | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §1 |
 | `$50F14000` | sound block: AWACS codec command port + sound DMA control (`$20` bytes) | [awacs.md](awacs.md) §2.1 |
-| `$50F16000` | SWIM III floppy controller (512-byte register stride) | [swim3.md](swim3.md) §2.1 |
+| `$50F16000` | SWIM III floppy controller (512-byte register stride) | [swim3.md](../../hardware/swim3.md) §2.1 |
 | `$50F24000` | Ariel II RAMDAC (four byte registers) | [ariel.md](ariel.md) §2.1 |
 | `$50F26000` | pseudo-VIA2 interrupt bank (slot flags, device flags, enables) | [amic.md](amic.md) §2.3 |
 | `$50F28000` | AMIC video control (mode, depth, monitor sense, beam counters) | [ariel.md](ariel.md) §2.4 |
@@ -529,10 +529,10 @@ the startup chime out of it before the Start Manager's allocation exists [4]; [a
 | BART / BART 21 | the NuBus '90 bridge and its register window | [bart.md](bart.md) |
 | AWACS | the sound codec on the AMIC frame bus | [awacs.md](awacs.md) |
 | Ariel II | the video RAMDAC (CLUT + DAC) | [ariel.md](ariel.md) |
-| SWIM III | the floppy controller | [swim3.md](swim3.md) |
-| Curio | combo chip: SCC serial + 53C94-class SCSI + MACE Ethernet | [scc.md](../../hardware/scc.md), [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md), [mace.md](../av/mace.md) |
+| SWIM III | the floppy controller | [swim3.md](../../hardware/swim3.md) |
+| Curio | combo chip: SCC serial + 53C94-class SCSI + MACE Ethernet | [scc.md](../../hardware/scc.md), [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md), [mace.md](../../hardware/mace.md) |
 | 53CF96 | fast SCSI controller, 8100 only | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §1 |
-| Cuda | power/reset/PRAM/ADB/RTC microcontroller | [cuda.md](../av/cuda.md) |
+| Cuda | power/reset/PRAM/ADB/RTC microcontroller | [cuda.md](../../hardware/cuda.md) |
 | Data path chips (×2) | 64↔16-bit bus bridging, video FIFOs | [amic.md](amic.md) §1 |
 | Squidlet / ICS9178 | clock generation | §5.4 of this page |
 | NuBus slots, declaration ROMs | the expansion fabric | [nubus.md](../../hardware/nubus/nubus.md), [declaration-rom.md](../../hardware/nubus/declaration-rom.md) |
@@ -585,7 +585,7 @@ FIFOs per direction [1] §"Curio I/O Chip" p. 16, a 53C94-class SCSI controller 
 7100's only SCSI engine; the 8100's standard-speed channel), and the MACE Ethernet controller.
 Each cell has its own page — [scc.md](../../hardware/scc.md) for the ESCC,
 [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) for the SCSI cell and the discrete 53CF96,
-[mace.md](../av/mace.md) for the Ethernet — and AMIC supplies each with a DMA channel and,
+[mace.md](../../hardware/mace.md) for the Ethernet — and AMIC supplies each with a DMA channel and,
 for the SCC and MACE, an interrupt position (§5.1).
 
 ### 4.6 The floppy controller: SWIM III
@@ -593,13 +593,13 @@ for the SCC and MACE, an interrupt position (§5.1).
 The third generation of Apple's floppy controller, an extension of the SWIM II with DMA
 support, no need to disable interrupts during transfers, GCR and MFM on 1.44 MB media, and
 manual-inject drive support [1] §"SWIM III Floppy Disk Drive Controller" p. 16; register and
-behaviour detail in [swim3.md](swim3.md) §2–§3. Its chip interrupt lands in the pseudo-VIA2
+behaviour detail in [swim3.md](../../hardware/swim3.md) §2–§3. Its chip interrupt lands in the pseudo-VIA2
 device bank at level 2, its DMA completion in the DMA flag registers at level 4 (§5.1).
 
 ### 4.7 The system microcontroller: Cuda
 
 The always-on MCU that owns power, reset, parameter RAM, the ADB and the real-time clock
-(§2.8). Transport, packet protocol and PRAM/ADB behaviour are [cuda.md](../av/cuda.md) §2–§4;
+(§2.8). Transport, packet protocol and PRAM/ADB behaviour are [cuda.md](../../hardware/cuda.md) §2–§4;
 on PDM the five-wire transport is register-emulated by AMIC's pseudo-VIA1 rather than a
 physical 6522 [amic.md](amic.md) §2.2.
 

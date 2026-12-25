@@ -499,12 +499,12 @@ from a panic [7].
 
 `Hardware Support/BSFloppyPDM` — the PDM floppy plug-in — has a fully recorded register
 contract [8] (*observed*; annotated disassembly, 5,953 instructions, 86 recovered function
-names; the SWIM3 register file itself is [swim3.md](../machines/pdm/swim3.md) §2):
+names; the SWIM3 register file itself is [swim3.md](../hardware/swim3.md) §2):
 
 - **Device base.** The fragment's TOC holds the SWIM3 base twice (a pointer chain at
   TOC −16 and a direct copy at TOC +1152); in the recorded boot it is virtual `$53E8D000`,
   translating to physical `$50F16000` — the PDM SWIM3 island, registers at stride `$200`
-  exactly as the classic Mac OS drives them ([swim3.md](../machines/pdm/swim3.md) §2.2):
+  exactly as the classic Mac OS drives them ([swim3.md](../hardware/swim3.md) §2.2):
   `+$200` Timer, `+$400` Error, `+$C00` Zeroes, `+$1000` Intr, `+$1E00` IntMask.
 - **The settle primitive.** `SwimIIISmallWait(n)` loads the **1 µs countdown timer**
   (register 1) with `n+1` and polls it until it reads zero — no interrupt, no Time
@@ -512,7 +512,7 @@ names; the SWIM3 register file itself is [swim3.md](../machines/pdm/swim3.md) §
   through this primitive (`SwimIIISetSignal` → `SmallWait`) [8] (*observed*). The poll is
   only meaningful if the **running count reads back** as it counts — a live-read-back
   requirement the SWIM3's published register description leaves unstated
-  ([swim3.md](../machines/pdm/swim3.md) §2.8), and which a second, independent guest now
+  ([swim3.md](../hardware/swim3.md) §2.8), and which a second, independent guest now
   confirms.
 - **The interrupt-side contract.** `HALISRHandler` reads `Intr` (read-to-clear) into a
   shadow, returns −1 if a first-level handler saw nothing, else masks everything

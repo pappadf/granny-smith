@@ -75,7 +75,7 @@ per monitor, VRAM size and depth are §4.5.
 | Windowing, horizontal/vertical decimation, YUV→RGB matrix, anti-gamma, chroma keyer, format packing, output FIFO | VDC (SAA7186), I²C slaves $B8/$B9 (§2.4) |
 | The VRAM port: burst handshake timing, row stride, the VDC clock gate, the field interrupt, video/graphics VRAM partitioning | [CIVIC](civic.md) (§2.5, §3.7, §3.9) |
 | Overlay mixing, the video CLUT bank, the α/key-colour gate | Sebastian, through its PCBR control byte at $50F30820 (§3.10) |
-| The I²C bus itself — the **only** route from the CPU to either Philips part | the [Cuda](cuda.md) microcontroller, pseudo-command $22; the bus pins are on the input connector [1] Table 2-12 p. 33; see [Cuda](cuda.md) §3.10 |
+| The I²C bus itself — the **only** route from the CPU to either Philips part | the [Cuda](../../hardware/cuda.md) microcontroller, pseudo-command $22; the bus pins are on the input connector [1] Table 2-12 p. 33; see [Cuda](../../hardware/cuda.md) §3.10 |
 | Interrupt delivery to the 68040 | CIVIC raises the slot-0 line; the [PSC](psc.md) collects it in its VIA2 window at level 2 (§3.9) |
 | Address decode, machine identity, the I/O region | the platform glue (see [AV](av.md)) |
 
@@ -133,8 +133,8 @@ mapped.** The two Philips parts sit on the I²C bus that hangs off the Cuda micr
 developer note's connector table shows the bus pins brought out to the input socket itself
 ("I²C clock (Phillips serial bus)" pin 5, "I²C data (Phillips serial bus)" pin 7) [1] Table 2-12
 p. 33 — and every register access is a Cuda transaction. The 68040 reaches Cuda over the VIA1
-window inside the PSC ([Cuda](cuda.md) §2–3); the relevant Cuda facility is pseudo-command **$22**
-(`RdWrIIC`), the I²C master, whose wire format is [Cuda](cuda.md)'s subject (§3.10).
+window inside the PSC ([Cuda](../../hardware/cuda.md) §2–3); the relevant Cuda facility is pseudo-command **$22**
+(`RdWrIIC`), the I²C master, whose wire format is [Cuda](../../hardware/cuda.md)'s subject (§3.10).
 
 The two slaves, both with their IICSA address-strap pin tied low:
 

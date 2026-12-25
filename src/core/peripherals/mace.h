@@ -24,7 +24,7 @@
 // when the DMA engine ends it, and is received when the cable offers it.
 //
 // Contract: docs/internals/core/peripherals/mace.md; the hardware is
-// docs/reference/machines/av/mace.md.
+// docs/reference/hardware/mace.md.
 
 #ifndef GS_CORE_PERIPHERALS_MACE_H
 #define GS_CORE_PERIPHERALS_MACE_H

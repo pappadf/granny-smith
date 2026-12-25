@@ -2020,7 +2020,7 @@ functions of V8 and SWIM for the Macintosh LC II.
   SWIM model in this file: SWIM3 has no IWM mode, no ISM entry sequence and
   a different register map, so it is a separate device rather than a mode
   of this one. Its hardware reference page is
-  [swim3.md](../machines/pdm/swim3.md) §2.
+  [swim3.md](swim3.md) §2.
 
 ### Compatibility Implications
 

@@ -15,7 +15,7 @@ Other important custom or semi-custom devices:
 - **SWIM floppy controller**: controls the internal SuperDrive and external floppy port.
 - **ASC - Apple Sound Chip**: Macintosh II-family compatible sound output and four-voice synthesis.
 - **Sound input hardware**: mono 8-bit digitizing path with FIFO and interrupt-driven control logic.
-- **Custom 68HC05 ADB microcontroller**: ADB controller, real-time clock, parameter RAM, soft power, reset, NMI, wakeup, and network boot flag support ([egret.md](egret.md) §1).
+- **Custom 68HC05 ADB microcontroller**: ADB controller, real-time clock, parameter RAM, soft power, reset, NMI, wakeup, and network boot flag support ([egret.md](../../hardware/egret.md) §1).
 - **Optional 68882 FPU**: not on the base logic board. Present only when the user installs either the PDS adaptor or NuBus adaptor; both adaptor kits include a 20 MHz MC68882.
 
 The system was introduced with System 6.0.6 support and was intended to be supported by System 7.0. The ROM is described as a universal Macintosh II-family ROM with IIsi-specific startup hardware probing and support code.

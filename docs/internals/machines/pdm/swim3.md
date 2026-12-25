@@ -8,7 +8,7 @@ decodes it, how the AMIC floppy DMA channel feeds it, and where its
 interrupt lands.  `src/machines/pdm/swim3.c` is the board's face of the
 shared model — the three DMA movers and the interrupt sink it is bound
 to — and `amic.c` owns the channel.  Hardware reference:
-[swim3.md](../../../reference/machines/pdm/swim3.md) for the part on this
+[swim3.md](../../../reference/hardware/swim3.md) for the part on this
 board (the chip-level reference lives in the shared page above), cited by
 section below.
 
@@ -32,7 +32,7 @@ the Network Servers, which is why the shared model exists.)
 
 ## Decoding
 
-(Reference: [swim3.md](../../../reference/machines/pdm/swim3.md) §2.1 —
+(Reference: [swim3.md](../../../reference/hardware/swim3.md) §2.1 —
 the chip decodes only A0–A3, so the stride is board decode.)
 
 Sixteen byte-wide registers at `$50F16000`, **stride `$200`** (index =
@@ -95,7 +95,7 @@ completion interrupt.
 
 ## What the driver does that the shared page describes generically
 
-(Reference: [swim3.md](../../../reference/machines/pdm/swim3.md) §4.1 for
+(Reference: [swim3.md](../../../reference/hardware/swim3.md) §4.1 for
 the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
 
 - The GCR format routine **self-tunes its intersector sync count** by

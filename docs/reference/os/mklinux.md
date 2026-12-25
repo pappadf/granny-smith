@@ -328,7 +328,7 @@ with the pages that document them:
 | Serial | the SCC channels behind AMIC | [amic.md](../machines/pdm/amic.md) §3.5 |
 | Video | on-board RAM-framebuffer video through Ariel II and AMIC | [ariel.md](../machines/pdm/ariel.md) §1.4, §3.2 |
 | Input | ADB keyboard and mouse through the Cuda transport | [pdm.md](../machines/pdm/pdm.md) §4.7 |
-| Floppy | SWIM III | [swim3.md](../machines/pdm/swim3.md) — no DR3 evidence ([§6](#6-open-questions), item 6) |
+| Floppy | SWIM III | [swim3.md](../hardware/swim3.md) — no DR3 evidence ([§6](#6-open-questions), item 6) |
 
 The corpus establishes the interfaces below and little else at driver level. The released
 kernel's PDM drivers — their AMIC DMA register idioms, their SCC interrupt

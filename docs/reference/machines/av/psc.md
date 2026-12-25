@@ -91,11 +91,11 @@ functions it contains. The split, from the developer note's chip inventory [1] p
 | I/O-region address decode; the 16-bit, 5-address-line I/O bus (§3.3) | the PSC |
 | CPU-bus arbitration between processor, PSC, [MUNI](av.md) and DSP; DRAM/ROM control; bus timeout (16 µs / 32 µs) | the MCA [1] pp. 13, 18–19 |
 | NuBus | the MUNI [1] p. 14 |
-| Ethernet MAC, the external SCSI controller (53C96) and the SCC serial controller | the **Curio** IC — "a multipurpose I/O chip that contains a Media Access Controller for Ethernet (MACE), a SCSI controller, and a Serial Communications Controller (SCC)", with 8-byte FIFOs on both SCC data streams [1] p. 16 — all reached across the PSC's I/O bus and all DMA'd by PSC channels; see [MACE](mace.md) |
+| Ethernet MAC, the external SCSI controller (53C96) and the SCC serial controller | the **Curio** IC — "a multipurpose I/O chip that contains a Media Access Controller for Ethernet (MACE), a SCSI controller, and a Serial Communications Controller (SCC)", with 8-byte FIFOs on both SCC data streams [1] p. 16 — all reached across the PSC's I/O bus and all DMA'd by PSC channels; see [MACE](../../hardware/mace.md) |
 | Floppy (SuperDrive, GCR and DOS-format MFM) | the **New Age** controller, "based upon Industry Standard 765" [1] p. 5, at $50F2A000; see [New Age](new-age.md) |
 | Sound codec | the **Singer** codec, serially attached to the PSC's dedicated sound-DMA engine (§3.5); see [Singer](singer.md) |
 | DSP host control (reset, frame-overrun) | the PSC's `$21C` register (§2.7); the DSP3210 itself and its program interface — [DSP3210](../../hardware/dsp3210.md), [DSP board](dsp3210-board.md) |
-| ADB, PRAM, real-time clock, power-on, soft power | the **Cuda** microcontroller, transported through the PSC's VIA1 window — [Cuda](cuda.md) |
+| ADB, PRAM, real-time clock, power-on, soft power | the **Cuda** microcontroller, transported through the PSC's VIA1 window — [Cuda](../../hardware/cuda.md) |
 | Graphics and video-in framebuffers, video timing | CIVIC, Sebastian and the video-in chain [1] pp. 14, 16 — their *interrupts* still arrive through the PSC's VIA2 window (§2.8) |
 | Memory-map strapping, machine identity | the YMCA decoder [av.md](av.md) |
 
@@ -405,7 +405,7 @@ drivers that read them [3] [4]:
 - **Port A bits 0/1** — read at power-on self-test as a burn-in jumper.
 - **Port B bits 3–5** — the Cuda handshake: bit 3 the transaction request (input), bits 4 and 5
   byte-acknowledge and transaction-in-progress (outputs, both idle-high) [3]; the transport is
-  [Cuda](cuda.md)'s.
+  [Cuda](../../hardware/cuda.md)'s.
 - **PCR/ACR** — CA1 on a negative edge (the 60 Hz-class retrace line), CB1 and CB2 on negative
   edges (the Cuda clock and data), the shift register enabled for Cuda [3].
 

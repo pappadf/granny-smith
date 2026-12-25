@@ -21,6 +21,10 @@ family-specific hardware lives under
 | [dsp3210.md](dsp3210.md) | AT&T DSP3210 DSP | content |
 | [laserwriter-iint.md](laserwriter-iint.md) | LaserWriter II NT board | content |
 | [imagewriter.md](imagewriter.md) | ImageWriter and ImageWriter II printers, LocalTalk Option card | content |
+| [egret.md](egret.md) | Egret system-management microcontroller (LC, IIsi and later 68k machines) | content |
+| [cuda.md](cuda.md) | Cuda system-management microcontroller (AV, PDM, TNT) | content |
+| [mace.md](mace.md) | MACE Ethernet controller (AV, PDM, TNT) | content |
+| [swim3.md](swim3.md) | SWIM III floppy controller (PDM, TNT, G3) | content |
 
 ## scsi/
 

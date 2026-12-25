@@ -100,7 +100,7 @@ lists one more 68030 project ("Buccaneer", then unreleased) as RBV-based with VI
 1.4 — which product that became is not established from the printed record (§6.13). And the RBV
 register layout outlived the chip: the Power Macintosh PDM platform's AMIC implements its pseudo-VIA2
 slot bank "as an RBV-layout register bank at base $50F26000" [9] Figure 2-2 pp. 22–23 — see
-[amic.md](../../machines/pdm/amic.md) §2.3.
+[amic.md](../pdm/amic.md) §2.3.
 
 ### 1.4 Division of labor
 
@@ -778,7 +778,7 @@ write is required is an open question (§6.11).
   68HC05 microcontroller raises NMI instead [4] Figure 2-1 p. 15.
 - **The register layout outlived the chip.** The same base address and layout reappear as the AMIC's
   pseudo-VIA2 slot bank on the Power Macintosh PDM platform [9] Figure 2-2 pp. 22–23; see
-  [amic.md](../../machines/pdm/amic.md) §2.3. Compatibility code written against the RBV survived
+  [amic.md](../pdm/amic.md) §2.3. Compatibility code written against the RBV survived
   into the PowerPC era.
 - **Marginal interrupt latency.** The RBV's interrupt path is known to be slow enough to have
   required a driver workaround on the 16 MHz IIsi — see

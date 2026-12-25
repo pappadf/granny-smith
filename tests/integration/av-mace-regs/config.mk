@@ -5,7 +5,7 @@
 # registers off the data sheet: CHIPID at 24/25 (the missed-packet counter
 # and a reserved slot), BIUCC/FIFOCC/PLSCC one or two slots high.  A driver
 # reading the chip ID at registers 16/17 ($50F1C100/$50F1C110) got latched
-# zero.  docs/reference/machines/av/mace.md §2.1 is the map; the TNT model
+# zero.  docs/reference/hardware/mace.md §2.1 is the map; the TNT model
 # (tnt_mace.c) already used it; both are the one core now.
 
 TEST_NAME := AV MACE register map
