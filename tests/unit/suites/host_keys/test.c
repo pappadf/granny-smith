@@ -215,8 +215,9 @@ TEST(every_key_a_lisa_has_survives) {
 }
 
 // Option is the Final US keyboard's $7C and Backquote its `~ key, $68 -- what
-// MacWorks XL reads them as (lisa_keymap.c, S1018-60).
-TEST(option_comes_from_alt_and_the_lisa_has_no_backslash) {
+// MacWorks XL reads them as (lisa_keymap.c, S1018-60) -- and Backslash its
+// `\ |` key, $42 (E6-08).
+TEST(option_comes_from_alt_and_backslash_is_the_final_us_key) {
     host_keys_t keys = {0};
     reset(true);
     ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("AltLeft"), sink));
@@ -224,7 +225,9 @@ TEST(option_comes_from_alt_and_the_lisa_has_no_backslash) {
     reset(true);
     ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("Backquote"), sink));
     ASSERT_EQ_INT(lisa_keycode_for_adb(delivered[0].adb), 0x68); // `~
-    ASSERT_TRUE(!host_keys_down(&keys, host_keymap_dom_to_adb("Backslash"), sink));
+    reset(true);
+    ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("Backslash"), sink));
+    ASSERT_EQ_INT(lisa_keycode_for_adb(delivered[0].adb), 0x42); // \ |
 }
 
 // --- The held-key state machine -----------------------------------------------
@@ -287,7 +290,7 @@ int main(void) {
     RUN(dom_codes_map_to_adb_raw_codes);
     RUN(the_extended_keyboard_block_is_mapped);
     RUN(every_key_a_lisa_has_survives);
-    RUN(option_comes_from_alt_and_the_lisa_has_no_backslash);
+    RUN(option_comes_from_alt_and_backslash_is_the_final_us_key);
     RUN(control_is_retried_as_command_where_refused);
     RUN(a_repeat_is_not_a_transition_and_every_down_gets_its_up);
     RUN(a_refused_key_is_not_held);

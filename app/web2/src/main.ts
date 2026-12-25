@@ -35,7 +35,11 @@ import { emulatorHealth } from '@/state/emulatorHealth.svelte';
 import { claimScratch } from '@/bus/scratch';
 import { installRemoteAfp } from '@/bus/remoteAfp';
 import { checkStoragePersistence } from '@/bus/storageHealth';
-import { markSchedulerChosen, setSchedulerMode } from '@/state/machine.svelte';
+import {
+  defaultSchedulerMode,
+  markSchedulerChosen,
+  setSchedulerMode,
+} from '@/state/machine.svelte';
 import { beginUrlBoot } from '@/state/urlBoot.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { installEvalHookForAutomation, installUiHookForAutomation } from '@/bus/testHook';
@@ -258,7 +262,13 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
     // The Internet Archive file server, beside Shared Folders;
     // not awaited: a slow network must not hold up the page.
     void installRemoteAfp();
+    // Without one, the toolbar shows -- and the core runs -- the pacing the
+    // next machine gets unless its model asks otherwise: Faster
+    // (reconcileUiWithMachine moves a Real-default model, the Lisa, on boot).
+    // The state's initial 'live' mirrors the core's paced default, which
+    // showed Real on Home although every machine then started in Faster.
     if (urlMode) await applySchedulerMode(urlMode);
+    else await applySchedulerMode(defaultSchedulerMode(false));
 
     // The machine the URL names wins over the one this browser saved: the
     // saved checkpoint is left as it is, unoffered.

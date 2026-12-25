@@ -61,8 +61,8 @@ The Lisa keyboard has no Control key. Ctrl is sent as the Apple
 input in Xenix.
 
 Alt is the Lisa's Option key, and backquote (`` ` ``) its `` ` ``/`~` key.
-The Lisa has no function keys, backslash (`\`), or keypad `*`, `+`, `/`
-and `=`. These keys are left to the browser, so
+Backslash (`\`, and `|` with Shift) types on the Lisa's `\`/`|` key.
+The Lisa has no function keys, or keypad `*`, `+`, `/` and `=`. These keys are left to the browser, so
 browser shortcuts on them still work: **F5 reloads the page** and ends the
 session. Save State first if you might press it.
 
@@ -71,7 +71,8 @@ session. Save State first if you might press it.
 The Mac's Caps Lock follows your keyboard's Caps Lock light, and it stays
 set across restarts, as the locking key on a real Mac keyboard does. The
 **⇪ Caps Lock** chip in the status bar shows its state; click it to latch
-Caps Lock on a keyboard that has none. (Holding Caps Lock down at startup
+Caps Lock on a keyboard that has none. The latch stays while you type, until
+you click the chip again or switch your keyboard's own Caps Lock. (Holding Caps Lock down at startup
 matters on some systems — for example to start Mac OS 8 (Copland) from a
 volume that has it installed.)
 

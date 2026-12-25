@@ -457,6 +457,13 @@ void scheduler_set_esync_divider(struct scheduler *restrict s, uint32_t cpu_cycl
 // in every pacing mode — one guest timeline.
 void scheduler_set_cpi(struct scheduler *restrict s, uint32_t cpi);
 
+// Keep the speed governor at or above 1x for the next `instructions`
+// instructions: a guest that measures its CPU clock against a timer while
+// they run (the PDM ROM's HWInit) must see the authentic speed, or it takes a
+// sub-1x rung for a slower CPU.  Only the floor moves: a pinned speed, turbo
+// and the cap are untouched.  NULL is a no-op.
+void scheduler_hold_authentic_speed(struct scheduler *s, uint64_t instructions);
+
 // Get the total number of CPU instructions executed so far
 uint64_t cpu_instr_count(void);
 // The same count for one scheduler (0 for NULL).

@@ -102,6 +102,15 @@ class.  The 60.15 Hz tick drives VIA1 CA1; VIA timers run on the
 exact-rational 783.36 kHz scaling (`via_set_exact_clock`), so
 guest-measured timer rates are exactly φ2-equivalent.
 
+That only holds at the authentic speed: below 1× the pacing governor
+raises the effective CPI and the loop measures a slower CPU (an 8100/80
+at 0.25× read 20 MHz, box flag 55, an unknown model). The measurement runs
+about 11.0 M instructions after reset, inside the governor's start at the
+floor, so the board holds the governor at 1× or faster for the first 16 M
+instructions after power-on and after every reset
+(`scheduler_hold_authentic_speed`, `PDM_CLOCK_CALIBRATION_INSTR` in
+`pdm.c`; the scheduler doc's governor section).
+
 ## Boot ladder
 
 The family is developed ladder-first against the shipping ROM.
