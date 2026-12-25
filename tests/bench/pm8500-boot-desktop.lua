@@ -57,8 +57,8 @@ if vars.MODE == "boot" then
     -- guards were placed with, so a change of the default does not move
     -- them (the checkpoint carries it into MODE=run)
     machine.scheduler.cpi = 2
-    machine.rtc.time = "2026-04-26T21:30:36"
-    machine.scsi.attach_hd(F"${vars.TEST_DATA}/systems/system_7_6_170mb_24ac.img", 0)
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
+    machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(F"${vars.TEST_DATA}/systems/system_7_6_170mb_24ac.img", 0)
     checkpoint.save(vars.CKPT)
     echo(F"@@SCEN {\"phase\":\"boot\",\"instr\":${machine.cpu.instr_count}}")
 else
