@@ -402,8 +402,8 @@ TEST(every_discard_is_counted_by_reason) {
     // Well-formed, but nothing here serves it.
     uint8_t ack[3] = {HOST_NODE, GUEST_NODE, LLAP_TYPE_ACK};
     expect_drop(ack, sizeof ack, 1);
-    uint8_t ext[16] = {HOST_NODE, GUEST_NODE, 0x02};
-    expect_drop(ext, sizeof ext, 1); // extended DDP
+    uint8_t ext[16] = {HOST_NODE, GUEST_NODE, 0x02, 0, 13, 0, 0, 0, 5, 0, 0, HOST_NODE, GUEST_NODE, 2, 253, 2};
+    expect_drop(ext, sizeof ext, 1); // extended DDP for another network
     uint8_t other[8] = {HOST_NODE + 1, GUEST_NODE, LLAP_TYPE_DDP_SHORT, 0, 5, 2, 253, 2};
     expect_drop(other, sizeof other, 1); // data for another node
     b = counts();
@@ -470,6 +470,103 @@ TEST(a_lookup_matching_eight_names_answers_with_eight_tuples) {
     ASSERT_EQ_INT(8, nbp_count_tuples(reply + 8, len - 8)); // ...and it carries them
     for (int i = 0; i < 8; i++)
         atalk_nbp_withdraw(&entries[i]);
+    link_delete();
+}
+
+// Eight names of 32 + 32 + 20 characters are 89 bytes a tuple, 714 for
+// eight: more than one datagram holds.  The reply goes out in as many
+// batches as fit (it was refused whole, and the Chooser saw nothing).
+TEST(long_names_are_answered_in_batches_that_fit) {
+    link_boot();
+    atalk_nbp_entry_t *entries[8] = {0};
+    char names[8][40];
+    const char *type = "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"; // 32
+    for (int i = 0; i < 8; i++) {
+        snprintf(names[i], sizeof names[i], "Object name number %d padded out", i); // 32
+        atalk_nbp_service_desc_t desc = {
+            .object = names[i], .type = type, .zone = "ZZZZZZZZZZZZZZZZZZZZ", .socket = (unsigned)(200 + i)};
+        ASSERT_EQ_INT(0, atalk_nbp_publish(&entries[i], &desc));
+    }
+    uint8_t lkup[64] = {0x21, 0x44, 0, 0, GUEST_NODE, 253, 0, 1, '=', 32};
+    size_t n = 10;
+    memcpy(lkup + n, type, 32);
+    n += 32;
+    lkup[n++] = 1;
+    lkup[n++] = '*';
+    wire_clear();
+    guest_ddp(GUEST_NODE, 2, 253, 2, lkup, n);
+    guest_advance_to(link_now_ns() + 100e6);
+    int tuples = 0, replies = 0;
+    for (int i = 0; i < wire_count(); i++) {
+        size_t len = 0;
+        const uint8_t *f = wire_frame(i, &len);
+        if (len > 9 && f[0] == GUEST_NODE && f[2] == LLAP_TYPE_DDP_SHORT && f[7] == 2 && (f[8] >> 4) == 3) {
+            replies++;
+            ASSERT_TRUE(len - 8 <= 586);
+            tuples += nbp_count_tuples(f + 8, len - 8);
+        }
+    }
+    ASSERT_EQ_INT(8, tuples);
+    ASSERT_EQ_INT(2, replies);
+    for (int i = 0; i < 8; i++)
+        atalk_nbp_withdraw(&entries[i]);
+    link_delete();
+}
+
+// DDP's checksum over an extended datagram (Inside AppleTalk ch. 4)
+static uint16_t test_ddp_checksum(const uint8_t *d, size_t len) {
+    uint16_t sum = 0;
+    for (size_t i = 4; i < len; i++) {
+        sum = (uint16_t)(sum + d[i]);
+        sum = (uint16_t)((sum << 1) | (sum >> 15));
+    }
+    return sum ? sum : 0xFFFF;
+}
+
+// A LocalTalk node may send an extended header to a node on its own network
+// (Inside AppleTalk p. 4-14): the lookup is answered, with a short header.
+// A bad checksum is discarded; a correct one, or none, is taken.
+TEST(an_extended_header_on_localtalk_is_taken) {
+    link_boot();
+    atalk_nbp_entry_t *entry = NULL;
+    atalk_nbp_service_desc_t desc = {.object = "Ext", .type = "Ext", .socket = 200};
+    ASSERT_EQ_INT(0, atalk_nbp_publish(&entry, &desc));
+    uint8_t lkup[] = {0x21, 0x45, 0, 0, GUEST_NODE, 253, 0, 1, '=', 1, '=', 1, '*'};
+    uint8_t f[3 + 13 + sizeof lkup] = {HOST_NODE, GUEST_NODE, 0x02};
+    size_t dlen = 13 + sizeof lkup;
+    uint8_t *d = f + 3;
+    d[0] = 0;
+    d[1] = (uint8_t)dlen;
+    d[8] = HOST_NODE; // dst net 0, src net 0
+    d[9] = GUEST_NODE;
+    d[10] = 2;
+    d[11] = 253;
+    d[12] = 2;
+    memcpy(d + 13, lkup, sizeof lkup);
+    for (int pass = 0; pass < 3; pass++) {
+        uint16_t ck = pass == 0 ? 0 : test_ddp_checksum(d, dlen);
+        if (pass == 2)
+            ck ^= 1; // corrupt
+        d[2] = (uint8_t)(ck >> 8);
+        d[3] = (uint8_t)ck;
+        wire_clear();
+        uint8_t rts[3] = {HOST_NODE, GUEST_NODE, LLAP_TYPE_RTS};
+        guest_frame(rts, sizeof rts);
+        counts_t before = counts();
+        guest_frame(f, 3 + dlen);
+        guest_advance_to(link_now_ns() + 10e6);
+        size_t len = 0;
+        const uint8_t *reply = wire_last_ddp(GUEST_NODE, 2, &len);
+        if (pass < 2) {
+            ASSERT_TRUE(reply != NULL);
+            ASSERT_EQ_INT(0x3, reply[8] >> 4); // LkUp-Reply
+            ASSERT_EQ_INT(253, reply[5]);
+        } else {
+            ASSERT_TRUE(reply == NULL);
+            ASSERT_EQ_INT(1, (int)(counts().malformed - before.malformed));
+        }
+    }
+    atalk_nbp_withdraw(&entry);
     link_delete();
 }
 
@@ -1344,6 +1441,8 @@ int main(void) {
     RUN(a_malformed_ddp_frame_is_dropped_and_counted);
     RUN(every_discard_is_counted_by_reason);
     RUN(a_lookup_matching_eight_names_answers_with_eight_tuples);
+    RUN(long_names_are_answered_in_batches_that_fit);
+    RUN(an_extended_header_on_localtalk_is_taken);
     RUN(a_lookup_reply_with_eight_tuples_delivers_all_eight);
     RUN(a_published_name_goes_out_in_macroman_and_folds_by_table_d2);
     RUN(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8);
