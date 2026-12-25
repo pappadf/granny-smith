@@ -585,6 +585,8 @@ static const char hqx_alpha[] = "!\"#$%&'()*+,-012345689@ABCDEFGHIJKLMNPQRSTUVXY
 // CRC-16/XMODEM) -- 6-bit encoded between colons after the preamble line.  No
 // byte of the fixtures is 0x90, so no RLE escaping is needed.  `bad_rsrc_crc`
 // corrupts only the resource fork's CRC.
+static uint16_t g_hqx_flags; // the Finder flags make_hqx_core writes
+
 static char *make_hqx_core(const char *name, const char *data, const char *rsrc, bool bad_rsrc_crc,
                            uint32_t declared_dlen) {
     uint8_t bin[512];
@@ -596,8 +598,8 @@ static char *make_hqx_core(const char *name, const char *data, const char *rsrc,
     bin[n++] = 0;
     memcpy(bin + n, "TEXTttxt", 8);
     n += 8;
-    bin[n++] = 0;
-    bin[n++] = 0; // Finder flags
+    bin[n++] = (uint8_t)(g_hqx_flags >> 8);
+    bin[n++] = (uint8_t)g_hqx_flags; // Finder flags
     put32(bin + n, declared_dlen ? declared_dlen : (uint32_t)dl);
     n += 4;
     put32(bin + n, (uint32_t)rl);
@@ -647,6 +649,21 @@ TEST(test_hqx_round_trip) {
     ASSERT_TRUE(memcmp(f.data_fork.data, "data!", 5) == 0);
     ASSERT_EQ_INT(4, (int)f.resource_fork.size);
     ASSERT_TRUE(memcmp(f.resource_fork.data, "RSRC", 4) == 0);
+    peel_free(&f.data_fork);
+    peel_free(&f.resource_fork);
+    free(txt);
+}
+
+// Decoding clears kIsOnDesk, kHasBeenInited and kIsInvisible (TN1150's
+// 0x0001, 0x0100, 0x4000) and keeps every other flag.
+TEST(test_hqx_clears_only_placement_finder_flags) {
+    g_hqx_flags = 0xFFFF;
+    char *txt = make_hqx("Hi", "data!", "RSRC", false);
+    g_hqx_flags = 0;
+    peel_err_t *err = NULL;
+    peel_file_t f = peel_hqx_file((const uint8_t *)txt, strlen(txt), &err);
+    ASSERT_TRUE(err == NULL);
+    ASSERT_EQ_INT(0xBEFE, f.meta.finder_flags);
     peel_free(&f.data_fork);
     peel_free(&f.resource_fork);
     free(txt);
@@ -1271,6 +1288,7 @@ int main(void) {
     RUN(test_sit5_short_header_is_rejected);
     RUN(test_sit5_zero_length_skip_marker_cannot_loop);
     RUN(test_hqx_round_trip);
+    RUN(test_hqx_clears_only_placement_finder_flags);
     RUN(test_hqx_resource_fork_failure_frees_the_data_fork);
     RUN(test_sit5_fork_over_the_cap_is_refused);
     RUN(test_cpt_fork_over_the_cap_is_refused);

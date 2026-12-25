@@ -38,9 +38,9 @@
 // hqx.md § 6.3 — maximum filename length in the header.
 #define HQX_NAME_MAX 63
 
-// hqx.md § 8.2 / Appendix B — Finder flag bits to clear on decode.
-// isInvisible (bit 14), hasBeenInited (bit 7), OnDesk (bit 2).
-#define FINDER_CLEAR_MASK 0x4084u
+// hqx.md § 8.2 / Appendix B — Finder flag bits to clear on decode:
+// kIsOnDesk and kHasBeenInited (internal.h), and kIsInvisible.
+#define FINDER_CLEAR_MASK (PEEL_FINDER_CLEAR_ON_DECODE | PEEL_FINDER_IS_INVISIBLE)
 
 // ============================================================================
 // Type Definitions (Private)

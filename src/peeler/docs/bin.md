@@ -194,21 +194,8 @@ reconstruct the full flags word:
 finder_flags = (header[73] << 8) | header[101]
 ```
 
-The individual bits (as defined by the classic Mac OS Finder) include:
-
-| Bit | Name | Meaning |
-|----:|------|---------|
-| 0 | kIsOnDesktop | File was on the Desktop (internal, do not set) |
-| 1 | bFOwnAppl | Internal use by the Finder |
-| 4 | kHasBundle | File has a BNDL resource |
-| 5 | kIsInvisible | File is invisible in the Finder |
-| 6 | kIsStationery | File is a stationery pad |
-| 7 | kNameLocked | File name is locked |
-| 8 | kHasBeenInited | Finder has recorded the file's position |
-| 9 | kHasCustomIcon | File has a custom icon |
-| 10 | kIsShared | File can be launched multiple times |
-| 11 | kHasNoINITs | No INIT resources in this file |
-| 13 | kIsAlias | File is an alias (System 7+) |
+The individual bits are those of the Finder's `fdFlags` word; the table is
+in `hqx.md`, Appendix B (BinHex carries the same word).
 
 Not all bits are relevant to every application.  The important ones for
 MacBinary post-decode sanitization are listed in §8.
@@ -364,18 +351,16 @@ confusing) when the file appears in a new location.
 
 ### 8.1  Bits to Clear
 
-| Bit | Name | Why Clear It |
-|----:|------|-------------|
-| 0 | kIsOnDesktop | Desktop placement state; stale in a new context. |
-| 1 | bFOwnAppl | Internal Finder bookkeeping; not user-meaningful. |
-| 8 | kHasBeenInited | Tells the Finder the file's position has been recorded; must be re-initialized in the new location. |
-| 9 | kHasCustomIcon | Should be re-evaluated after placement (sometimes listed; clearing is conservative). |
-| 10 | kIsShared | Shared-launch state; stale in a new context. |
+| Bit | Hex | Name | Why Clear It |
+|----:|-----|------|-------------|
+| 0 | 0x0001 | kIsOnDesk | Desktop placement state; stale in a new context. |
+| 8 | 0x0100 | kHasBeenInited | Tells the Finder the file has been placed and its bundle recorded; must be re-initialized in the new location. |
 
+Every other flag, the colour label and kHasCustomIcon among them, is kept.
 A bitmask to clear these bits from the 16-bit flags word:
 
 ```
-sanitized = finder_flags & ~((1 << 0) | (1 << 1) | (1 << 8) | (1 << 9) | (1 << 10))
+sanitized = finder_flags & ~0x0101
 ```
 
 ### 8.2  Positional Fields to Zero

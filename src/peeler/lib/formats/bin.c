@@ -27,10 +27,10 @@
 // bin.md § 4.1 — maximum filename length in a MacBinary header.
 #define MB_NAME_MAX 63
 
-// bin.md § 8.1 — Finder flag bits to clear on decode:
-// kIsOnDesktop (0), bFOwnAppl (1), kHasBeenInited (8),
-// kHasCustomIcon (9), kIsShared (10).
-#define FINDER_CLEAR_MASK ((1u << 0) | (1u << 1) | (1u << 8) | (1u << 9) | (1u << 10))
+// bin.md § 8.1 — Finder flag bits to clear on decode: kIsOnDesk and
+// kHasBeenInited (internal.h).  Every other flag, the colour label and
+// kHasCustomIcon among them, is kept.
+#define FINDER_CLEAR_MASK PEEL_FINDER_CLEAR_ON_DECODE
 
 // ============================================================================
 // Type Definitions (Private)
