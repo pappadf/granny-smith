@@ -77,6 +77,11 @@ static void ctx_observe_line(const char *line) {
         debug_trace_capture_log(line);
 }
 
+// The instance filter's test: marked in the filter's current generation
+static bool ctx_source_marked(const struct object *o) {
+    return object_log_mark(o) == log_filter_generation();
+}
+
 // The hook table (static storage: the logger keeps the pointer)
 static const log_context_hooks_t k_hooks = {
     .instr_count = ctx_instr_count,
@@ -89,7 +94,7 @@ static const log_context_hooks_t k_hooks = {
     .source_path = ctx_source_path,
     .source_class = ctx_source_class,
     .source_slot = object_log_slot,
-    .source_marked = object_log_marked,
+    .source_marked = ctx_source_marked,
 };
 
 void log_context_install(void) {

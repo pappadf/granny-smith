@@ -309,17 +309,10 @@ static const arg_decl_t log_set_args[] = {
 // Marks every object under a subtree, and the gates of their classes
 static bool mark_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
     (void)via, (void)path, (void)basic, (void)first, (void)ud;
-    object_set_log_mark(o, true);
+    object_set_log_mark(o, log_filter_generation());
     const class_desc_t *c = object_class(o);
     if (c && c->name)
         log_filter_add_gate(log_gate_for_class(c->name));
-    return true;
-}
-
-// Clears every mark in the live tree
-static bool unmark_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
-    (void)via, (void)path, (void)basic, (void)first, (void)ud;
-    object_set_log_mark(o, false);
     return true;
 }
 
@@ -329,9 +322,7 @@ static bool unmark_visit(struct object *o, const member_t *via, const char *path
 static DEF_METHOD(log_method_filter) {
     const char *path = argc > 0 ? arg_str(&argv[0]) : NULL;
     if (!path) {
-        const object_visitor_t v = {.object = unmark_visit};
-        object_walk(object_root(), &v, NULL);
-        log_filter_clear();
+        log_filter_clear(); // a new generation: every mark is void
         out_printf("log filters cleared\n");
         return val_none();
     }

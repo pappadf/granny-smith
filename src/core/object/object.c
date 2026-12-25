@@ -67,9 +67,10 @@ struct object {
     void *params;
     char *owned_name;
     // The logger's per-object state (log.h): its source id and the epoch the
-    // id was given in, and the instance filter's mark (log.filter)
+    // id was given in, and the instance filter's mark (log.filter): the
+    // filter generation it was marked in, 0 never
     uint32_t log_slot[2];
-    bool log_mark;
+    uint32_t log_mark;
 };
 
 // Monotonic counter handed out at each object_attach, giving attached
@@ -81,13 +82,13 @@ uint32_t *object_log_slot(struct object *o) {
     return o ? o->log_slot : NULL;
 }
 
-bool object_log_marked(const struct object *o) {
-    return o && o->log_mark;
+uint32_t object_log_mark(const struct object *o) {
+    return o ? o->log_mark : 0;
 }
 
-void object_set_log_mark(struct object *o, bool on) {
+void object_set_log_mark(struct object *o, uint32_t generation) {
     if (o)
-        o->log_mark = on;
+        o->log_mark = generation;
 }
 
 struct object *object_get_meta(struct object *o) {

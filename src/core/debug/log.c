@@ -430,6 +430,14 @@ void log_reset_settings(void) {
 #define LOG_FILTER_MAX 16
 static char *s_filter_paths[LOG_FILTER_MAX];
 static int s_filter_n = 0;
+// The filter's generation: an object is marked when its mark equals it.
+// Clearing bumps it, which unmarks every object -- live or detached, before
+// or across a machine epoch -- without a walk of the tree.
+static uint32_t s_filter_gen = 1;
+
+uint32_t log_filter_generation(void) {
+    return s_filter_gen;
+}
 
 void log_filter_add_gate(log_gate_t *gate) {
     if (gate)
@@ -447,6 +455,9 @@ void log_filter_clear(void) {
     for (int i = 0; i < s_filter_n; i++)
         free(s_filter_paths[i]);
     s_filter_n = 0;
+    // Every earlier mark stops counting (0 is never a generation)
+    if (++s_filter_gen == 0)
+        s_filter_gen = 1;
 }
 
 int log_filter_count(void) {

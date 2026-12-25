@@ -423,6 +423,9 @@ void log_foreach_setting(void (*fn)(const log_setting_view_t *s, void *ud), void
 void log_filter_add_gate(log_gate_t *gate);
 void log_filter_add_path(const char *path);
 void log_filter_clear(void);
+// The current filter generation: an object marked in it is under a filter
+// path; log_filter_clear starts a new one, unmarking everything
+uint32_t log_filter_generation(void);
 int log_filter_count(void);
 const char *log_filter_path(int i);
 

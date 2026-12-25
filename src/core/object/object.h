@@ -598,10 +598,11 @@ const char *object_logical_key(struct object *o); // entry key, or NULL
 
 // The logger's per-object state (log.h, log_context.c): two words, the
 // object's source id and the epoch it was given in; and the instance
-// filter's mark (log.filter).
+// filter's mark (log.filter): the filter generation the object was marked
+// in, so clearing the filter (a new generation) unmarks every object at once.
 uint32_t *object_log_slot(struct object *o);
-bool object_log_marked(const struct object *o);
-void object_set_log_mark(struct object *o, bool on);
+uint32_t object_log_mark(const struct object *o);
+void object_set_log_mark(struct object *o, uint32_t generation);
 
 // Room for any canonical path (object_compute_path truncates past it).
 #define OBJ_PATH_MAX 512
