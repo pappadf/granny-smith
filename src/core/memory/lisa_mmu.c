@@ -71,6 +71,8 @@ typedef struct {
     int seg; // MMU register segment (0-127)
     int ctx; // MMU register context (0-3)
     bool reg_is_sor; // MMU register: SOR (true) vs SLR (false)
+    bool serial; // L_ROM: special-I/O physical bit 15 set -- the serial-number PROM
+    bool timeout; // L_FAULT: an empty expansion slot timed out (Status Register BUST/)
 } lisa_resolved_t;
 
 // One registered physical-I/O device range.
@@ -100,10 +102,7 @@ struct lisa_mmu {
 
     uint8_t vidlatch; // Video Address Latch ($00E800): A15-A20 of framebuffer
     bool vtir_enabled; // vertical-retrace interrupt enable (VTMSK)
-    bool sfmsk; // soft memory-error detect enable
-    bool hdmsk; // hard memory-error detect enable
-    bool vbl_active; // legacy: forced retrace bit (still set by the frame tick; unused by status read)
-    uint8_t status_toggle; // unused (retrace bit is cycle-derived); kept for checkpoint layout
+    bool vbl_active; // a latched VBL interrupt: forces the status read's retrace bit until read
     struct scheduler *sched; // clock source for the cycle-accurate retrace bit
     bool vertical; // vertical-retrace latch: 1 while in retrace (Status Register bit 2 reads 0)
     uint64_t last_retrace_frame; // frame index of the last retrace-window rising edge
@@ -112,8 +111,10 @@ struct lisa_mmu {
     // Parity-circuitry test (PARTST) support.
     bool wwp_on; // write-wrong-parity mode (DG2ON/DG2OFF strobes)
     bool parity_detect; // parity-error detection enabled (PARON/PAROFF)
-    uint32_t bad_par_gran; // 32-byte granule written with bad parity (~0 = none)
-    uint32_t mealtch; // Memory Error Address latch (physical addr >> 5)
+    uint32_t bad_par_gran; // 64-byte granule (phys >> 6) written with bad parity (~0 = none)
+    uint32_t mealtch; // Memory Error Address latch: A6-A20 in bits 1-15, bit 0 = video access
+    bool hard_error; // HDER/ latched by a parity error, cleared by PAROFF (Status bit 1 reads 0)
+    bool bus_timeout; // BUST/ latched by an empty-slot timeout, cleared by reading the latch (Status bit 3 reads 0)
     line_t nmi; // the level-7 parity NMI (lisa_mmu_nmi), driven on every assertion
     pulse_t vbl_ack; // OS read of the Status Register acks the latched VBL IRQ (lisa_mmu_vbl_ack)
 
@@ -169,15 +170,16 @@ void lisa_mmu_power_on(lisa_mmu_t *m) {
     m->start = true; // "satisfied automatically at power-on time"
     m->seg1 = m->seg2 = 0;
     m->vidlatch = 0;
-    m->vtir_enabled = m->sfmsk = m->hdmsk = false;
+    m->vtir_enabled = false;
     m->vbl_active = false;
-    m->status_toggle = 0;
     m->vertical = false;
     m->last_retrace_frame = 0;
     m->serial_ctr = 0;
     m->wwp_on = m->parity_detect = false;
     m->bad_par_gran = 0xFFFFFFFFu; // no bad-parity location
     m->mealtch = 0;
+    m->hard_error = m->bus_timeout = false;
+    line_restore(&m->nmi, false); // the driver's level; the receiver powers on itself
 }
 
 void lisa_mmu_delete(lisa_mmu_t *m) {
@@ -201,82 +203,118 @@ void lisa_mmu_delete(lisa_mmu_t *m) {
 // ROM/descriptor RAM and every mapped segment reads slr = 0, which is below
 // ACC_MEM_RO_STK, so it faults.
 //
-// Field-by-field rather than a POD blob because the struct interleaves host
-// pointers (rom, sched, the NMI and VBL-ack callbacks, the io[] table) with
-// guest state, so there is no single prefix to take.  Both directions walk the
-// same list; the stream is build-ID gated, so widening it later is free as long
-// as both halves move together.
-#define LISA_MMU_CP_FIELDS(OP, m, cp)                                                                                  \
-    OP(cp, &(m)->sor, sizeof((m)->sor)); /* descriptor RAM: origin per context */                                      \
-    OP(cp, &(m)->slr, sizeof((m)->slr)); /* descriptor RAM: limit/access */                                            \
-    OP(cp, &(m)->start, sizeof((m)->start)); /* START/SETUP latch */                                                   \
-    OP(cp, &(m)->seg1, sizeof((m)->seg1)); /* context selector bits */                                                 \
-    OP(cp, &(m)->seg2, sizeof((m)->seg2));                                                                             \
-    OP(cp, &(m)->vidlatch, sizeof((m)->vidlatch)); /* framebuffer base A15-A20 */                                      \
-    OP(cp, &(m)->vtir_enabled, sizeof((m)->vtir_enabled));                                                             \
-    OP(cp, &(m)->sfmsk, sizeof((m)->sfmsk));                                                                           \
-    OP(cp, &(m)->hdmsk, sizeof((m)->hdmsk));                                                                           \
-    OP(cp, &(m)->vbl_active, sizeof((m)->vbl_active));                                                                 \
-    OP(cp, &(m)->status_toggle, sizeof((m)->status_toggle));                                                           \
-    OP(cp, &(m)->vertical, sizeof((m)->vertical)); /* retrace latch */                                                 \
-    OP(cp, &(m)->last_retrace_frame, sizeof((m)->last_retrace_frame));                                                 \
-    OP(cp, &(m)->serial_ctr, sizeof((m)->serial_ctr)); /* RDSERN bit-stream cursor */                                  \
-    OP(cp, &(m)->wwp_on, sizeof((m)->wwp_on)); /* parity-test state */                                                 \
-    OP(cp, &(m)->parity_detect, sizeof((m)->parity_detect));                                                           \
-    OP(cp, &(m)->bad_par_gran, sizeof((m)->bad_par_gran));                                                             \
-    OP(cp, &(m)->mealtch, sizeof((m)->mealtch))
+// The guest state goes through a fixed-width snapshot (lisa_mmu_cp_t): the
+// struct interleaves host pointers (rom, sched, the NMI and VBL-ack lines,
+// the io[] table) with guest state, so there is no single prefix to take,
+// and every `bool` is staged as a byte, so whatever the file holds reads
+// back as 0 or 1.  The same list serves save, restore and the block's
+// check.  The stream is build-ID gated, so widening it later is free as
+// long as both halves move together.
+typedef struct {
+    uint16_t sor[4][128]; // descriptor RAM: origin per context
+    uint16_t slr[4][128]; // descriptor RAM: limit/access
+    uint8_t start; // START/SETUP latch
+    uint8_t seg1, seg2; // context selector bits
+    uint8_t vidlatch; // framebuffer base A15-A20
+    uint8_t vtir_enabled;
+    uint8_t vbl_active;
+    uint8_t vertical; // retrace latch
+    uint8_t wwp_on, parity_detect; // parity-test state
+    uint8_t hard_error, bus_timeout; // Status Register latches
+    uint8_t nmi; // the parity NMI line's level (the driver's state)
+    uint64_t last_retrace_frame;
+    uint32_t serial_ctr; // RDSERN bit-stream cursor
+    uint32_t bad_par_gran;
+    uint32_t mealtch;
+} lisa_mmu_cp_t;
+
+#define LISA_MMU_CP_FIELDS(OP, cp, c)                                                                                  \
+    CP_ARRAY(OP, cp, (c)->sor);                                                                                        \
+    CP_ARRAY(OP, cp, (c)->slr);                                                                                        \
+    CP_FIELD(OP, cp, (c)->start);                                                                                      \
+    CP_FIELD(OP, cp, (c)->seg1);                                                                                       \
+    CP_FIELD(OP, cp, (c)->seg2);                                                                                       \
+    CP_FIELD(OP, cp, (c)->vidlatch);                                                                                   \
+    CP_FIELD(OP, cp, (c)->vtir_enabled);                                                                               \
+    CP_FIELD(OP, cp, (c)->vbl_active);                                                                                 \
+    CP_FIELD(OP, cp, (c)->vertical);                                                                                   \
+    CP_FIELD(OP, cp, (c)->last_retrace_frame);                                                                         \
+    CP_FIELD(OP, cp, (c)->serial_ctr);                                                                                 \
+    CP_FIELD(OP, cp, (c)->wwp_on);                                                                                     \
+    CP_FIELD(OP, cp, (c)->parity_detect);                                                                              \
+    CP_FIELD(OP, cp, (c)->bad_par_gran);                                                                               \
+    CP_FIELD(OP, cp, (c)->mealtch);                                                                                    \
+    CP_FIELD(OP, cp, (c)->hard_error);                                                                                 \
+    CP_FIELD(OP, cp, (c)->bus_timeout);                                                                                \
+    CP_FIELD(OP, cp, (c)->nmi)
+
+// Between the snapshot and the live MMU, in the direction OP names.
+#define LISA_MMU_STAGE_FIELDS(OP, c, m)                                                                                \
+    OP((c)->sor, (m)->sor);                                                                                            \
+    OP((c)->slr, (m)->slr);                                                                                            \
+    OP##_BOOL((c)->start, (m)->start);                                                                                 \
+    OP((c)->seg1, (m)->seg1);                                                                                          \
+    OP((c)->seg2, (m)->seg2);                                                                                          \
+    OP((c)->vidlatch, (m)->vidlatch);                                                                                  \
+    OP##_BOOL((c)->vtir_enabled, (m)->vtir_enabled);                                                                   \
+    OP##_BOOL((c)->vbl_active, (m)->vbl_active);                                                                       \
+    OP##_BOOL((c)->vertical, (m)->vertical);                                                                           \
+    OP((c)->last_retrace_frame, (m)->last_retrace_frame);                                                              \
+    OP((c)->serial_ctr, (m)->serial_ctr);                                                                              \
+    OP##_BOOL((c)->wwp_on, (m)->wwp_on);                                                                               \
+    OP##_BOOL((c)->parity_detect, (m)->parity_detect);                                                                 \
+    OP((c)->bad_par_gran, (m)->bad_par_gran);                                                                          \
+    OP((c)->mealtch, (m)->mealtch);                                                                                    \
+    OP##_BOOL((c)->hard_error, (m)->hard_error);                                                                       \
+    OP##_BOOL((c)->bus_timeout, (m)->bus_timeout)
+
+// Whether a snapshot holds values the MMU can take: the context selector
+// bits index the descriptor RAM, and a descriptor is 12 bits.
+static bool lisa_mmu_cp_valid(const lisa_mmu_cp_t *c) {
+    if (c->seg1 > 1 || c->seg2 > 1)
+        return false;
+    for (int ctx = 0; ctx < 4; ctx++)
+        for (int seg = 0; seg < 128; seg++)
+            if ((c->sor[ctx][seg] | c->slr[ctx][seg]) & ~0x0FFFu)
+                return false;
+    return true;
+}
 
 void lisa_mmu_checkpoint(lisa_mmu_t *m, checkpoint_t *cp) {
     if (!m || !cp)
         return;
-    LISA_MMU_CP_FIELDS(system_write_checkpoint_data, m, cp);
+    lisa_mmu_cp_t c;
+    memset(&c, 0, sizeof c);
+    LISA_MMU_STAGE_FIELDS(CP_STAGE_OUT, &c, m);
+    c.nmi = line_get(&m->nmi) ? 1u : 0u;
+    LISA_MMU_CP_FIELDS(system_write_checkpoint_data, cp, &c);
 }
 
 void lisa_mmu_checkpoint_restore(lisa_mmu_t *m, checkpoint_t *cp) {
     if (!m || !cp)
         return;
-    LISA_MMU_CP_FIELDS(system_read_checkpoint_data, m, cp);
+    lisa_mmu_cp_t c;
+    memset(&c, 0, sizeof c);
+    LISA_MMU_CP_FIELDS(system_read_checkpoint_data, cp, &c);
+    // The check refused a block out of range; mask anyway, so nothing a
+    // file holds can index past the descriptor RAM.
+    c.seg1 &= 1u;
+    c.seg2 &= 1u;
+    for (int ctx = 0; ctx < 4; ctx++)
+        for (int seg = 0; seg < 128; seg++) {
+            c.sor[ctx][seg] &= 0x0FFFu;
+            c.slr[ctx][seg] &= 0x0FFFu;
+        }
+    LISA_MMU_STAGE_FIELDS(CP_STAGE_IN, &c, m);
+    line_restore(&m->nmi, c.nmi != 0);
 }
 
-void lisa_mmu_map_io(lisa_mmu_t *m, uint32_t phys_base, uint32_t size, const memory_interface_t *iface, void *dev) {
-    if (!m || m->io_count >= LISA_MAX_IO_DEVS)
-        return;
-    m->io[m->io_count].base = phys_base;
-    m->io[m->io_count].size = size;
-    m->io[m->io_count].iface = iface;
-    m->io[m->io_count].dev = dev;
-    m->io_count++;
-}
-
-uint32_t lisa_mmu_video_base(const lisa_mmu_t *m) {
-    if (!m)
-        return 0;
-    // Latch holds A15-A20; framebuffer physical base = latch << 15.  Return the
-    // offset into the installed-RAM buffer (RAM is based at ram_min, not 0).
-    uint32_t base = (uint32_t)m->vidlatch << 15;
-    if (base >= m->ram_min && base < m->ram_max)
-        return base - m->ram_min;
-    if (m->ram_size) // fallback: keep within the buffer
-        return base & (m->ram_size - 1);
-    return base;
-}
-
-bool lisa_mmu_vbl_enabled(const lisa_mmu_t *m) {
-    return m && m->vtir_enabled;
-}
-
-void lisa_mmu_set_vbl_active(lisa_mmu_t *m, bool active) {
-    if (m)
-        m->vbl_active = active;
-}
-
-pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m) {
-    return &m->vbl_ack;
-}
-
-void lisa_mmu_set_clock(lisa_mmu_t *m, struct scheduler *sched) {
-    if (m)
-        m->sched = sched;
+// The block's check: refused before the running machine is destroyed.
+static bool lisa_mmu_checkpoint_check(checkpoint_t *cp) {
+    lisa_mmu_cp_t c;
+    memset(&c, 0, sizeof c);
+    LISA_MMU_CP_FIELDS(system_read_checkpoint_data, cp, &c);
+    return !checkpoint_has_error(cp) && lisa_mmu_cp_valid(&c);
 }
 
 // === Control-block strobes & registers ($00E000-$00FFFF physical) ==========
@@ -310,12 +348,9 @@ static void lisa_strobe(lisa_mmu_t *m, uint32_t phys) {
     case 0x1A:
         m->vtir_enabled = true;
         break; // VTIRENB $E01A
-    case 0x14:
-        m->sfmsk = false;
-        break; // SFMSK off $E014
-    case 0x16:
-        m->sfmsk = true;
-        break; // SFMSK on  $E016
+    case 0x14: // SFMSK off $E014
+    case 0x16: // SFMSK on  $E016
+        break; // soft (ECC-corrected) errors are not modelled
     case 0x04:
         m->wwp_on = false;
         break; // DG2OFF $E004 (write-wrong-parity off)
@@ -324,6 +359,7 @@ static void lisa_strobe(lisa_mmu_t *m, uint32_t phys) {
         break; // DG2ON  $E006 (write-wrong-parity on)
     case 0x1C: // PAROFF $E01C: disable parity detect + clear any latched error
         m->parity_detect = false;
+        m->hard_error = false;
         line_drive(&m->nmi, false);
         break;
     case 0x1E:
@@ -339,15 +375,12 @@ line_t *lisa_mmu_nmi(lisa_mmu_t *m) {
     return &m->nmi;
 }
 
-// Read the Status Register byte.  Bit 2 is the vertical-retrace signal.  We
-// model only the *frame-accurate* VBL (cycle-exact video dot timing is a
-// non-goal), so rather than reproduce the
-// exact dot-clock phase the ROM's video-logic self-test (VIDTST) samples, we
-// present a retrace bit that simply *changes* over time — alternating on each
-// Status Register read.  VIDTST waits for the bit low then expects it high, so
-// an alternating bit satisfies it; `vbl_active` additionally forces the bit set
-// across a real retrace window for VBL-aware readers.  The rest read 0 (no
-// memory errors, diagnostics inactive).
+// Read the Status Register byte (Lisa Hardware Manual, Figure 2-19): bit 0
+// soft error, bit 1 hard error, bit 2 vertical retrace, bit 3 bus timeout.
+// All four are ACTIVE-LOW: 0 means asserted.  Soft errors are not modelled
+// (bit 0 reads 1); a parity error latches the hard error until PAROFF; an
+// empty expansion slot's timeout latches the bus timeout until the Memory
+// Error Address latch is read.  Bits 4-7 read 0.
 static uint8_t lisa_status_byte(lisa_mmu_t *m) {
     // Status Register bit 2 = vertical retrace, modelled as the real hardware
     // (docs/reference/machines/lisa/lisa.md §7.4).  The bit is ACTIVE-LOW:
@@ -382,7 +415,19 @@ static uint8_t lisa_status_byte(lisa_mmu_t *m) {
         m->vbl_active = false;
         pulse_fire(&m->vbl_ack, 0);
     }
-    return in_retrace ? 0u : (uint8_t)(1u << 2); // active-low: 0 in retrace, bit-2 set otherwise
+    uint8_t v = (uint8_t)((1u << 0) | (m->hard_error ? 0u : 1u << 1) | (m->bus_timeout ? 0u : 1u << 3));
+    return in_retrace ? v : (uint8_t)(v | (1u << 2)); // active-low: 0 in retrace, bit-2 set otherwise
+}
+
+// Read the Memory Error Address latch (a 16-bit register at $F000).  The
+// read resets a latched bus timeout (Lisa Hardware Manual 4.7).  A byte read
+// takes its half of the word; a long is two word reads of the register.
+static uint32_t lisa_mealtch_read(lisa_mmu_t *m, uint32_t phys, unsigned size) {
+    uint32_t v = m->mealtch & 0xFFFFu;
+    m->bus_timeout = false;
+    if (size == 1)
+        return (phys & 1) ? (v & 0xFFu) : (v >> 8);
+    return size == 4 ? (v << 16) | v : v;
 }
 
 // Read `size` bytes from a registered device; a width the interface leaves
@@ -428,8 +473,8 @@ static uint32_t lisa_io_read(lisa_mmu_t *m, uint32_t phys, unsigned size) {
         }
         if (phys >= 0xF800) // Status Register ($F800/$F801)
             return lisa_status_byte(m);
-        if (phys >= 0xF000) // Memory Error Address latch (physical addr >> 5)
-            return m->mealtch;
+        if (phys >= 0xF000) // Memory Error Address latch
+            return lisa_mealtch_read(m, phys, size);
         // $E800-$EFFF Video Address Latch is write-only; reads float.
         return 0xFFFFFFFFu >> ((4 - size) * 8);
     }
@@ -509,10 +554,13 @@ static uint32_t lisa_serial_read(lisa_mmu_t *m, unsigned size) {
     return (uint32_t)b << 15; // word: bit 15
 }
 
-// True for reads the serial PROM should service: $00FE8000-$00FE800F in
-// map-land (in START mode this window is the MMU-127 descriptor register).
-static bool lisa_is_serial(const lisa_mmu_t *m, uint32_t addr) {
-    return !m->start && (addr & 0x00FFFFF0u) == 0x00FE8000u;
+// True for reads the serial PROM services: a special-I/O segment's access
+// with physical bit 15 set, out of START mode (where that window is the
+// descriptor RAM).  The boot ROM's RDSERN reads it at $FE8000 in context 0,
+// where segment 127 is special I/O; a context that maps the same logical
+// address as memory reads its memory.
+static bool lisa_is_serial(const lisa_mmu_t *m, const lisa_resolved_t *r) {
+    return !m->start && r->route == L_ROM && r->serial;
 }
 
 // === Translation ===========================================================
@@ -663,12 +711,15 @@ static inline __attribute__((always_inline)) lisa_resolved_t lisa_resolve_traced
         // both detect an empty slot by that bus error; a floating read of
         // $FF instead made the OS see a card with ID $FFF in every slot.
         r.route = (phys < LISA_SLOT_IO_END && !lisa_io_claimed(m, phys)) ? L_FAULT : L_IO;
+        r.timeout = r.route == L_FAULT;
         r.phys = phys;
     } else if (is_special) {
         // Segment 127 (SOR=0) → boot ROM; offset is the low translated address.
         // The descriptor RAM is reached only via the START bit14=0 path above,
-        // so map-land special-I/O resolves to ROM.
+        // so map-land special-I/O resolves to ROM -- but for physical bit 15,
+        // which selects the serial-number PROM (Lisa Hardware Manual 2.4).
         r.route = L_ROM;
+        r.serial = (phys & 0x8000u) != 0;
         r.phys = phys & 0x3FFF;
     } else {
         r.route = L_FAULT;
@@ -724,8 +775,12 @@ bool lisa_mmu_translate(lisa_mmu_t *m, uint32_t addr, bool supervisor, uint32_t 
 }
 
 // Latch a 68000 bus error for the faulting access (group-0 exception; not a
-// PMMU descriptor retry, so the decoder skips the faulting instruction).
-static void lisa_raise_bus_error(uint32_t addr, bool is_read, bool supervisor) {
+// PMMU descriptor retry, so the decoder skips the faulting instruction).  An
+// empty slot's timeout also latches the Status Register's bus-timeout bit.
+static void lisa_raise_bus_error(lisa_mmu_t *m, const lisa_resolved_t *r, uint32_t addr, bool is_read,
+                                 bool supervisor) {
+    if (r->timeout)
+        m->bus_timeout = true;
     if (g_bus_error_pending)
         return;
     g_bus_error_pending = true;
@@ -736,9 +791,17 @@ static void lisa_raise_bus_error(uint32_t addr, bool is_read, bool supervisor) {
     memory_end_sprint(g_bus_error_instr_ptr); // force decoder loop exit
 }
 
+// A big-endian value of `size` (1, 2 or 4) bytes at `p`.
+static inline uint32_t lisa_load_be(const uint8_t *p, unsigned size) {
+    return size == 1 ? *p : size == 2 ? LOAD_BE16(p) : LOAD_BE32(p);
+}
+
 // Read a big-endian value of `size` bytes from the boot ROM at byte offset.
 static uint32_t lisa_rom_read(const lisa_mmu_t *m, uint32_t off, unsigned size) {
-    uint32_t v = 0;
+    off &= 0x3FFF;
+    if (off + size <= m->rom_size)
+        return lisa_load_be(m->rom + off, size);
+    uint32_t v = 0; // wraps the 16 KB window, or runs past the image
     for (unsigned i = 0; i < size; i++) {
         uint32_t idx = (off + i) & 0x3FFF;
         v = (v << 8) | (idx < m->rom_size ? m->rom[idx] : 0xFF);
@@ -751,32 +814,40 @@ static uint32_t lisa_rom_read(const lisa_mmu_t *m, uint32_t off, unsigned size) 
 // A read of a location carrying deliberately-bad parity (PARTST) latches the
 // failing address and raises the level-7 parity NMI.
 static uint32_t lisa_ram_read(lisa_mmu_t *m, uint32_t phys, unsigned size) {
-    if (m->parity_detect && (phys >> 5) == m->bad_par_gran) {
-        m->mealtch = phys >> 5; // Memory Error Address latch (64-byte resolution)
+    if (m->parity_detect && (phys >> 6) == m->bad_par_gran) {
+        // Memory Error Address latch: A6-A20 of the failing address in bits
+        // 1-15; bit 0 = 0, a CPU access (1 would be a video access).
+        m->mealtch = (phys >> 5) & ~1u;
+        m->hard_error = true;
         line_drive(&m->nmi, true); // parity NMI (level 7)
     }
     if (phys < m->ram_min || phys + size > m->ram_max) {
         return 0xFFFFFFFFu >> ((4 - size) * 8);
     }
-    uint32_t off = phys - m->ram_min, v = 0;
-    for (unsigned i = 0; i < size; i++)
-        v = (v << 8) | m->ram[off + i];
-    return v;
+    return lisa_load_be(m->ram + (phys - m->ram_min), size);
+}
+
+// A plain store of `size` bytes into installed RAM (dropped outside it).
+static void lisa_ram_store(lisa_mmu_t *m, uint32_t phys, unsigned size, uint32_t value) {
+    if (phys < m->ram_min || phys + size > m->ram_max)
+        return; // outside installed RAM: dropped
+    uint8_t *p = m->ram + (phys - m->ram_min);
+    if (size == 1)
+        *p = (uint8_t)value;
+    else if (size == 2)
+        STORE_BE16(p, (uint16_t)value);
+    else
+        STORE_BE32(p, value);
 }
 
 static void lisa_ram_write(lisa_mmu_t *m, uint32_t phys, unsigned size, uint32_t value) {
-    // Write-wrong-parity mode marks this 32-byte granule bad; a normal write
-    // restores good parity.
+    // Write-wrong-parity mode marks this 64-byte granule (the latch's
+    // resolution) bad; a normal write restores good parity.
     if (m->wwp_on)
-        m->bad_par_gran = phys >> 5;
-    else if ((phys >> 5) == m->bad_par_gran)
+        m->bad_par_gran = phys >> 6;
+    else if ((phys >> 6) == m->bad_par_gran)
         m->bad_par_gran = 0xFFFFFFFFu;
-    if (phys < m->ram_min || phys + size > m->ram_min + m->ram_size) {
-        return; // outside installed RAM: dropped
-    }
-    uint32_t off = phys - m->ram_min;
-    for (unsigned i = 0; i < size; i++)
-        m->ram[off + i] = (uint8_t)(value >> ((size - 1 - i) * 8));
+    lisa_ram_store(m, phys, size, value);
 }
 
 // === Absolute cursor positioning (mouse.move ... "global") =================
@@ -881,8 +952,15 @@ static inline void lisa_logpoint_notify(uint32_t addr, unsigned size, uint32_t v
 
 static uint32_t lisa_read(uint32_t addr, unsigned size, bool supervisor) {
     lisa_mmu_t *m = g_lisa_mmu;
-    if (__builtin_expect(lisa_is_serial(m, addr & 0x00FFFFFFu), 0))
-        return lisa_serial_read(m, size); // serial-number PROM bit-stream
+    // A 68000 long is two word bus cycles, each through the MMU: one whose
+    // second word lies in the next 512-byte page is translated (and
+    // limit-checked) twice.  A fault on the first word ends the access.
+    if (size == 4 && (addr & 0x1FFu) > 0x1FCu) {
+        uint32_t hi = lisa_read(addr, 2, supervisor);
+        if (g_bus_error_pending)
+            return 0xFFFFFFFFu;
+        return (hi << 16) | lisa_read(addr + 2, 2, supervisor);
+    }
     lisa_resolved_t r = lisa_resolve(m, addr, supervisor, false);
     uint32_t v;
     switch (r.route) {
@@ -890,6 +968,8 @@ static uint32_t lisa_read(uint32_t addr, unsigned size, bool supervisor) {
         v = lisa_ram_read(m, r.phys, size);
         break;
     case L_ROM:
+        if (__builtin_expect(lisa_is_serial(m, &r), 0))
+            return lisa_serial_read(m, size); // serial-number PROM bit-stream
         v = lisa_rom_read(m, r.phys, size);
         break;
     case L_IO:
@@ -900,7 +980,7 @@ static uint32_t lisa_read(uint32_t addr, unsigned size, bool supervisor) {
         break;
     case L_FAULT:
     default:
-        lisa_raise_bus_error(addr, true, supervisor);
+        lisa_raise_bus_error(m, &r, addr, true, supervisor);
         return 0xFFFFFFFFu >> ((4 - size) * 8);
     }
     lisa_logpoint_notify(addr, size, v, false, &r);
@@ -909,6 +989,12 @@ static uint32_t lisa_read(uint32_t addr, unsigned size, bool supervisor) {
 
 static void lisa_write(uint32_t addr, unsigned size, bool supervisor, uint32_t value) {
     lisa_mmu_t *m = g_lisa_mmu;
+    if (size == 4 && (addr & 0x1FFu) > 0x1FCu) { // two word cycles across a page (lisa_read)
+        lisa_write(addr, 2, supervisor, value >> 16);
+        if (!g_bus_error_pending)
+            lisa_write(addr + 2, 2, supervisor, value & 0xFFFFu);
+        return;
+    }
     lisa_resolved_t r = lisa_resolve(m, addr, supervisor, true);
     switch (r.route) {
     case L_RAM:
@@ -924,7 +1010,7 @@ static void lisa_write(uint32_t addr, unsigned size, bool supervisor, uint32_t v
         return; // writes to ROM space are ignored
     case L_FAULT:
     default:
-        lisa_raise_bus_error(addr, false, supervisor);
+        lisa_raise_bus_error(m, &r, addr, false, supervisor);
         return;
     }
     lisa_logpoint_notify(addr, size, value, true, &r);
@@ -966,10 +1052,7 @@ uint32_t lisa_mmu_debug_read_phys(uint32_t phys, unsigned size, bool *ok) {
         *ok = in_ram;
     if (!in_ram)
         return 0xFFFFFFFFu >> ((4 - size) * 8);
-    uint32_t off = phys - m->ram_min, v = 0;
-    for (unsigned i = 0; i < size; i++) // no parity side effects: a debugger read is not a bus cycle
-        v = (v << 8) | m->ram[off + i];
-    return v;
+    return lisa_load_be(m->ram + (phys - m->ram_min), size); // no parity side effects: not a bus cycle
 }
 
 // An inspection of the I/O space: a registered device that can be inspected
@@ -1020,7 +1103,7 @@ bool lisa_mmu_debug_write(uint32_t addr, unsigned size, bool supervisor, uint32_
     lisa_resolved_t r = lisa_resolve(m, addr, supervisor, true);
     if (r.route != L_RAM)
         return false; // only RAM is poke-able without side effects
-    lisa_ram_write(m, r.phys, size, value);
+    lisa_ram_store(m, r.phys, size, value); // a plain store: no parity bookkeeping
     return true;
 }
 
@@ -1298,6 +1381,10 @@ static void lisa_mmu_life_save(void *self, checkpoint_t *cp) {
 static void lisa_mmu_life_load(void *self, checkpoint_t *cp) {
     lisa_mmu_checkpoint_restore((lisa_mmu_t *)self, cp);
 }
+static bool lisa_mmu_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)path, (void)facts;
+    return lisa_mmu_checkpoint_check(cp);
+}
 // Power-on: the START latch comes back set, which is how the 68000's vector
 // fetch reaches the boot ROM, and the descriptor RAM loses its contents --
 // without that the ROM's warm-start check (segment 126 still reading $x901)
@@ -1306,8 +1393,10 @@ static void lisa_mmu_life_load(void *self, checkpoint_t *cp) {
 static void lisa_mmu_life_power_on(void *self) {
     lisa_mmu_power_on((lisa_mmu_t *)self);
 }
-static const object_life_t lisa_mmu_life = {
-    .save = lisa_mmu_life_save, .load = lisa_mmu_life_load, .power_on = lisa_mmu_life_power_on};
+static const object_life_t lisa_mmu_life = {.save = lisa_mmu_life_save,
+                                            .load = lisa_mmu_life_load,
+                                            .power_on = lisa_mmu_life_power_on,
+                                            .check = lisa_mmu_life_check};
 
 // Built by the engine (machine_build.h): the MMU over the flat RAM and ROM
 // the memory map allocated (ROM already in place), installed as the memory

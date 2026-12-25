@@ -112,6 +112,10 @@ void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
     if (addr < MEM_SIZE)
         s_mem[addr] = value;
 }
+void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) {
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow(addr + i, bytes[i]);
+}
 
 // The machine's RAM: no memory map here (nothing reads RAM in this suite)
 uint32_t memory_ram_size(memory_map_t *mem) {

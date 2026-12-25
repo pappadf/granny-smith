@@ -168,8 +168,14 @@ Decoded by `phys & 0x1E`:
   matches the real hardware the ROM's VIDTST expects (wait bit 2 = 0 → strobe
   VTIRDIS → bit 2 = 1) and gives the OS a real-time retrace cadence. (Earlier this
   was an active-high per-read toggle — a hack that passed VIDTST but ran the OS
-  clock ~150× fast; see docs/reference/machines/lisa/lisa.md §7.4.) Other status bits read 0 for now.
-- `$F000` Memory Error Address latch (read): 0 (no error model yet).
+  clock ~150× fast; see docs/reference/machines/lisa/lisa.md §7.4.) The other
+  latched bits are active-low too: bit 0 (soft error, not modelled) reads 1;
+  bit 1 (hard error) reads 0 from a parity error until the PAROFF strobe; bit 3
+  (bus timeout) reads 0 from an empty-slot timeout until the Memory Error
+  Address latch is read. Bits 4-7 read 0.
+- `$F000` Memory Error Address latch (read): A6-A20 of the last parity
+  error's address in bits 1-15, bit 0 = 0 (a CPU access; 1 would be video).
+  Reading it resets a latched bus timeout.
 - Peripheral devices (VIA/SCC/floppy/Widget) register physical I/O ranges via
   `lisa_mmu_map_io()`; unmapped I/O currently reads all-ones (a faithful
   bus-error-on-absent-I/O refinement waits until the devices land).
@@ -194,6 +200,10 @@ RS-232 loopback → COPS clock read.
 
 ### Serial-number PROM ($FE8000)
 
+The PROM answers a read in special-I/O space (a segment whose SLR type is
+`1111`) with physical bit 15 set, outside START mode; the boot ROM reaches it
+in context 0, where segment 127 is special I/O. A context that maps the same
+logical address as memory reads its memory.
 `RDSERN` reads the machine serial bit-serially from `$FE8000` (sampling bit 15
 of each word over two 56-word blocks), finds a sync byte, extracts nibbles, and
 validates a decimal checksum. lisa_mmu emits a synthetic stream — an 8-bit sync
@@ -206,8 +216,9 @@ displayed/stored number, not the boot outcome.
 
 `PARTST` forces a wrong-parity write (DG2ON) then reads it back expecting a
 **level-7 NMI** + the Memory Error Address latch. lisa_mmu marks the
-written 32-byte granule "bad" and, on a parity-detect read of it, latches the
-address and asserts the level-7 NMI (a scheduled one-shot, since the level-IPL
+written 64-byte granule (the latch's resolution) "bad" and, on a
+parity-detect read of it, latches the address, sets the hard-error status
+bit and asserts the level-7 NMI (a scheduled one-shot, since the level-IPL
 model would otherwise re-fire). This surfaced a genuine CPU bug:
 `cpu_check_interrupt` used `ipl > mask`, which blocks level 7 at mask 7 — but
 **level 7 is non-maskable** on the 68000. Fixed to `ipl > mask || ipl == 7`

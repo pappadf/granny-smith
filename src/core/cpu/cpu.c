@@ -1618,7 +1618,11 @@ static const member_t mmu_members[] = {
 // The PMMU's registers as its block, in canonical order, for both
 // directions.  tlb_was_enabled drives mmu_invalidate_tlb's disabled ->
 // disabled early-out, so a restored machine starts from the saved transition
-// state.
+// state.  The ATC block cache and the instruction-cache hold are guest
+// state too: guests rely on ATC residency across a table change (A/UX 3.0.1
+// boot) and on the hold across PMOVE TC (the V8-family ROMs), so a
+// checkpoint taken inside either window must carry them.  The per-page SoA
+// fill is not carried: it refills from the tables.
 #define MMU030_CP_FIELDS(OP, cp, mmu)                                                                                  \
     CP_FIELD(OP, cp, (mmu)->tc);                                                                                       \
     CP_FIELD(OP, cp, (mmu)->crp);                                                                                      \
@@ -1627,7 +1631,14 @@ static const member_t mmu_members[] = {
     CP_FIELD(OP, cp, (mmu)->tt1);                                                                                      \
     CP_FIELD(OP, cp, (mmu)->mmusr);                                                                                    \
     CP_FIELD(OP, cp, (mmu)->enabled);                                                                                  \
-    CP_FIELD(OP, cp, (mmu)->tlb_was_enabled)
+    CP_FIELD(OP, cp, (mmu)->tlb_was_enabled);                                                                          \
+    CP_ARRAY(OP, cp, (mmu)->atc);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->atc_next);                                                                                 \
+    CP_FIELD(OP, cp, (mmu)->icache_hold);                                                                              \
+    CP_FIELD(OP, cp, (mmu)->icache_hold_pc);                                                                           \
+    CP_FIELD(OP, cp, (mmu)->icache_hold_log);                                                                          \
+    CP_FIELD(OP, cp, (mmu)->icache_hold_phys);                                                                         \
+    CP_FIELD(OP, cp, (mmu)->last_user_crp)
 
 // The MC68851's own registers (mmu.h), after the shared block: only an 851
 // carries them (the model is a construction fact, the same on both sides of
@@ -1658,6 +1669,11 @@ static void pmmu_life_load(void *self, checkpoint_t *cp) {
     if (mmu_is_68851(mmu)) {
         MMU851_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
     }
+    // A checkpoint is a user-supplied file: the cursor indexes the ATC.
+    if (mmu->atc_next < 0 || mmu->atc_next >= ATC_BLOCKS)
+        mmu->atc_next = 0;
+    if (mmu->icache_hold > 2)
+        mmu->icache_hold = 0;
 }
 static const object_life_t pmmu_life = {.save = pmmu_life_save, .load = pmmu_life_load};
 

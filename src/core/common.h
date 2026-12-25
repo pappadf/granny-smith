@@ -36,6 +36,10 @@
 // This is also the seam where a host could diverge: if a platform grows a
 // cheaper unaligned byte-swapped load, it is redefined here and no call
 // site changes.
+// The RD_*/WR_* forms below assume a little-endian host: BE is a byte-swap
+// of a native load, LE the native load itself.
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "RD_*/WR_* assume a little-endian host");
+
 #define RD_BE16(p) __builtin_bswap16(*(const uint16_t *)__builtin_memcpy(&(uint16_t){0}, (p), 2))
 #define RD_BE32(p) __builtin_bswap32(*(const uint32_t *)__builtin_memcpy(&(uint32_t){0}, (p), 4))
 #define RD_BE64(p) __builtin_bswap64(*(const uint64_t *)__builtin_memcpy(&(uint64_t){0}, (p), 8))
