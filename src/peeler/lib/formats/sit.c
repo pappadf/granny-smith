@@ -557,7 +557,6 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         uint16_t child_count = codec_be16(h1 + 46);
         uint8_t d_algo = h1[46];
         uint8_t d_passlen = h1[47];
-        uint8_t h1_version = h1[4];
 
         // Read entry name (starts at byte 48 of header 1)
         char namebuf[256];
@@ -591,8 +590,9 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         uint32_t fcreator = codec_be32(h2 + 8);
         uint16_t fflags = codec_be16(h2 + 12);
 
-        // sit.md § 5.4 — version-dependent skip past header 2 prefix
-        uint32_t skip_extra = (h1_version == 1) ? 22 : 18;
+        // sit.md § 5.4 — the skip past header 2's prefix: 22 bytes in a
+        // version 1 header, the only version accepted above
+        uint32_t skip_extra = 22;
         bool rsrc_present = (flags2 & 0x01) != 0;
         // Offsets into the source: everything past header 2 is located by
         // lengths the archive supplies (see sit_forks_fit).

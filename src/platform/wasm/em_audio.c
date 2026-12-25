@@ -203,7 +203,7 @@ EM_JS(void, audio_init_js, (int fresh), {
             // that has not yet seen its {stop} cannot touch read_idx.
             var heap = HEAPU8;
             var owner = ++ga.nextOwner;
-            Atomics.store(new Int32Array(heap.buffer, p.ringPtr, 16), 11, owner); // GS_ARING_W_OWNER
+            Atomics.store(new Int32Array(heap.buffer, p.ringPtr, 16), p.ownerWord, owner);
             ga.node = new AudioWorkletNode(ga.ctx, 'gs-audio-worklet', {
                 numberOfInputs: 0,
                 numberOfOutputs: 1,
@@ -245,20 +245,11 @@ EM_JS(void, audio_init_js, (int fresh), {
         .catch(function(e) { console.error('[audio] addModule failed', e); });
 });
 
-// Resume audio context if suspended
-EM_JS(void, audio_resume_js, (), {
-    try {
-        const ga = Module.gsAudio;
-        if (ga && ga.ctx && ga.ctx.state === 'suspended')
-            ga.ctx.resume();
-    } catch (e) {
-    }
-});
-
 // Open (or re-parameterize) the stream: same channel count = in-place rate
 // change (worklet restart), different channel count = node re-creation.
-// ring_ptr / ring_frames locate the shared ring inside the wasm heap.
-EM_JS(void, audio_open_js, (int rate, int channels, uint32_t ring_ptr), {
+// ring_ptr locates the shared ring inside the wasm heap; owner_word is the
+// index of its owner word (GS_ARING_W_OWNER), passed rather than restated.
+EM_JS(void, audio_open_js, (int rate, int channels, uint32_t ring_ptr, int owner_word), {
     audio_init_js(0);
     var ga = Module.gsAudio;
     if (ga.node && ga.channels === channels) {
@@ -268,7 +259,7 @@ EM_JS(void, audio_open_js, (int rate, int channels, uint32_t ring_ptr), {
         }
         return;
     }
-    ga.pend = {rate: rate, ch: channels, ringPtr: ring_ptr};
+    ga.pend = {rate: rate, ch: channels, ringPtr: ring_ptr, ownerWord: owner_word};
     if (ga.modReady)
         ga.makeNode();
 });
@@ -304,18 +295,15 @@ static void audio_init_on_main(void) {
     emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, audio_init_js, 1);
 }
 
-static void audio_resume_on_main(void) {
-    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, audio_resume_js);
-}
-
-// The ring's address travels as the third int of an EM_FUNC_SIG_VIII call:
+// The ring's address travels as the third int of an EM_FUNC_SIG_VIIII call:
 // a uint32_t reinterpreted as a wasm32 i32, and read back by JS as a heap
 // offset.  That holds for wasm32 only -- under wasm64 (MEMORY64) the pointer
 // would need a pointer-sized slot (EM_FUNC_SIG_PARAM_P, an i64 there) and a
 // BigInt on the JS side.
 static void audio_open_on_main(int rate, int channels) {
     uint32_t ring_ptr = (uint32_t)(uintptr_t)&g_aring;
-    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VIII, audio_open_js, rate, channels, ring_ptr);
+    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VIIII, audio_open_js, rate, channels, ring_ptr,
+                                               GS_ARING_W_OWNER);
 }
 
 static void audio_set_rate_on_main(int rate) {
@@ -329,11 +317,6 @@ static void audio_set_rate_on_main(int rate) {
 // Initialize audio subsystem (context + worklet module; node comes with open)
 void em_audio_init(void) {
     audio_init_on_main();
-}
-
-// Resume audio context
-void em_audio_resume(void) {
-    audio_resume_on_main();
 }
 
 // ============================================================================

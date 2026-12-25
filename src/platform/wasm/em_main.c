@@ -471,7 +471,7 @@ static int mailbox_idle_wait(void) {
 }
 
 // Main tick function called by the Emscripten main loop
-void em_main_tick(void) {
+static void em_main_tick(void) {
     tick_counter++;
     crumb_enter(CRUMB_TICK);
     // The worker's event loop between two ticks (asynchronous compiles land
@@ -1270,7 +1270,7 @@ int platform_checkpoint_auto_set(bool enabled) {
 // ============================================================================
 
 // Print the host (Emscripten/WASM or native) callstack for debugging
-void em_print_host_callstack(void) {
+static void em_print_host_callstack(void) {
     printf("\n=== Host callstack ===\n");
     // Print both C and JS stacks
     char stackbuf[8192];

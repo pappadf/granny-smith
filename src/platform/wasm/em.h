@@ -13,10 +13,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// === Forward Declarations ===
-
-struct config;
-
 // === Video Subsystem ===
 
 // Initialize video subsystem
@@ -40,18 +36,7 @@ void em_camera_init(void);
 // Announce the microphone sample ring to the main thread (em_audio_in.c).
 void em_audio_in_init(void);
 
-// Resume audio context (if suspended)
-void em_audio_resume(void);
-
 // === Main Loop and Control ===
-
-// Execute one tick of the emulator main loop
-void em_main_tick(void);
-
-// === Diagnostics ===
-
-// Print host callstack for debugging
-void em_print_host_callstack(void);
 
 // === The mailbox ===
 //
