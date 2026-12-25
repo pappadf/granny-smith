@@ -13,6 +13,7 @@
 
 #include "checkpoint.h"
 #include "format_registry.h"
+#include "gcr.h"
 #include "gs_assert.h"
 #include "image_capture.h"
 #include "image_internal.h"
@@ -1398,7 +1399,7 @@ static void export_moof_keep(const image_export_t *e, const uint8_t *data, const
         return; // every track re-encoded: still a faithful sector image
     uint32_t block = 0;
     for (int t = 0; t < 80; t++) {
-        int nsec = 12 - t / 16;
+        int nsec = gcr_zone_sectors(t);
         for (int s = 0; s < sides && block + (uint32_t)nsec <= sectors; s++, block += (uint32_t)nsec) {
             uint8_t *nib = NULL;
             image_capture_track(e->capture, t, s, &nib, sec);

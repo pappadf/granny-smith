@@ -9,6 +9,7 @@
 
 #include "codec.h"
 #include "common.h"
+#include "gcr.h"
 #include "image_internal.h"
 #include "log.h"
 #include "source.h"
@@ -37,11 +38,6 @@ struct image_capture {
     uint32_t crc;
     size_t max_track_bytes;
 };
-
-// Sectors on a GCR track (12 outermost, one fewer per 16-track zone).
-static int zone_sectors(int track) {
-    return 12 - track / 16;
-}
 
 bool image_has_capture(const image_t *img) {
     return img && img->capture_src && !img->capture_failed;
@@ -87,17 +83,10 @@ bool image_capture_weak_runs(const image_capture_t *cap, int track, int side, co
     return *n != 0;
 }
 
-// The splitmix64 finaliser: every input bit moves every output bit.
-static uint64_t mix64(uint64_t z) {
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-    return z ^ (z >> 31);
-}
-
 // The noise seed of one draw of (track, side).
 static uint64_t weak_seed(const image_capture_t *cap, int track, int side, uint32_t draw) {
-    uint64_t where = mix64(((uint64_t)cap->crc << 32) | (uint32_t)(track * 2 + side));
-    return mix64(where ^ (0x5745414Bull << 32) ^ draw); // "WEAK"
+    uint64_t where = gcr_mix64(((uint64_t)cap->crc << 32) | (uint32_t)(track * 2 + side));
+    return gcr_mix64(where ^ (0x5745414Bull << 32) ^ draw); // "WEAK"
 }
 
 size_t image_capture_weak_track(const image_capture_t *cap, int track, int side, uint32_t draw, uint8_t **nib) {
@@ -171,7 +160,7 @@ static image_capture_t *capture_build(source_t *src) {
     uint32_t crc = RD_LE32(cap->file + 8);
     cap->crc = crc ? crc : codec_crc32(0, cap->file + MOOF_HEADER_SIZE, cap->len - MOOF_HEADER_SIZE);
     for (int t = 0; t < NUM_TRACKS; t++)
-        cap->sectors += (uint32_t)(zone_sectors(t) * cap->ix.sides);
+        cap->sectors += (uint32_t)(gcr_zone_sectors(t) * cap->ix.sides);
     cap->status = malloc(cap->sectors);
     moof_sector_t *sec = malloc(sizeof(moof_sector_t) * MOOF_MAX_SECTORS);
     if (!cap->status || !sec) {
@@ -182,7 +171,7 @@ static image_capture_t *capture_build(source_t *src) {
     size_t longest = 0;
     uint32_t block = 0;
     for (int t = 0; t < NUM_TRACKS; t++) {
-        int nsec = zone_sectors(t);
+        int nsec = gcr_zone_sectors(t);
         for (int s = 0; s < cap->ix.sides; s++, block += (uint32_t)nsec) {
             int slot = t * 2 + s;
             const uint8_t *bits = NULL;

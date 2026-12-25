@@ -278,10 +278,7 @@ size_t gcr_zero_runs(const uint8_t *bits, uint32_t nbits, uint32_t min_len, gcr_
 
 // splitmix64: a small, fast generator whose whole state is one word.
 static uint64_t weak_rand(uint64_t *state) {
-    uint64_t z = (*state += 0x9E3779B97F4A7C15ull);
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-    return z ^ (z >> 31);
+    return gcr_mix64(*state += 0x9E3779B97F4A7C15ull);
 }
 
 void gcr_weak_fill(const uint8_t *bits, uint32_t nbits, const gcr_weak_run_t *runs, size_t nruns, uint64_t seed,

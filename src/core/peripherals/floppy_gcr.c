@@ -8,6 +8,7 @@
 #include "floppy_internal.h"
 
 #include "codec.h"
+#include "gcr.h"
 #include "gs_assert.h"
 #include "image_capture.h"
 #include "log.h"
@@ -49,7 +50,7 @@ int iwm_track_rpm(int track) {
 
 // Returns the number of sectors for a given track (varies by zone)
 int iwm_sectors_per_track(int track) {
-    return 12 - (track >> 4);
+    return gcr_zone_sectors(track);
 }
 
 // Calculates the byte offset into a disk image for a given track and side

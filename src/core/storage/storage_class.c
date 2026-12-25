@@ -980,6 +980,16 @@ static int work_udif_abort(io_leaf_t *j) {
     return 0;
 }
 
+// Why `path` did not open as a disk image, into `err`: the image layer's
+// reason ("'x' is a UDIF image that ..."), or a plain "cannot open".
+static void open_error_into(char *err, size_t cap, const char *path) {
+    const char *why = image_open_error();
+    if (*why)
+        snprintf(err, cap, "'%s' is %s", path, why);
+    else
+        snprintf(err, cap, "cannot open '%s' as a disk image", path);
+}
+
 // The decoded bytes of an image the core can open, for a conversion.  A
 // UDIF -- bare or inside any wrapper (gzip, MacBinary, ...) -- is opened
 // with chunks bounded only by NDIF_MAX_CHUNK_BYTES, not by the in-place
@@ -1015,11 +1025,7 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
     format_unwrapped_free(&u);
     *img = image_open_readonly(path);
     if (!*img) {
-        const char *why = image_open_error();
-        if (*why)
-            snprintf(err, cap, "'%s' is %s", path, why);
-        else
-            snprintf(err, cap, "cannot open '%s' as a disk image", path);
+        open_error_into(err, cap, path);
         return NULL;
     }
     return image_source(*img);
@@ -1034,11 +1040,7 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
 static int work_convert_moof(io_leaf_t *j, udif_job_t *u) {
     image_t *img = image_open_readonly_with_geometry(j->a, (image_geometry_t){.gcr_tags = true});
     if (!img) {
-        const char *why = image_open_error();
-        if (*why)
-            snprintf(j->err, sizeof j->err, "'%s' is %s", j->a, why);
-        else
-            snprintf(j->err, sizeof j->err, "cannot open '%s' as a disk image", j->a);
+        open_error_into(j->err, sizeof j->err, j->a);
         return -EINVAL;
     }
     mkdir_parents(j->b);
