@@ -79,6 +79,19 @@ BASELINE = {
     # bandit.md's phrase cites officially released source (the Lisa sources,
     # Darwin), which R2 allows, and stays.  The code-comment entries are the
     # source-file names the comment sweep removes.
+    # These four reference pages are cleaned in another branch of the same
+    # review (DTNT-025, DPDM-005); their rows go when that lands.
+    ("docs/reference/machines/av/mace.md", "Apple source file"): 5,
+    ("docs/reference/machines/av/mace.md", "Apple source phrase"): 1,
+    ("docs/reference/machines/av/mace.md", "R2 lint-allow in References"): 1,
+    ("docs/reference/machines/av/psc.md", "Apple source file"): 5,
+    ("docs/reference/machines/av/psc.md", "Apple source phrase"): 1,
+    ("docs/reference/machines/av/psc.md", "R2 lint-allow in References"): 1,
+    ("docs/reference/machines/tnt/dbdma.md", "Apple source phrase"): 1,
+    ("docs/reference/machines/tnt/dbdma.md", "R2 lint-allow in References"): 1,
+    ("docs/reference/machines/tnt/grand-central.md", "Apple source file"): 2,
+    ("docs/reference/machines/tnt/grand-central.md", "Apple source phrase"): 1,
+    ("docs/reference/machines/tnt/grand-central.md", "R2 lint-allow in References"): 1,
     ("docs/internals/core/network/appletalk_server.md", "Apple source file"): 1,
     ("docs/internals/core/peripherals/cuda.md", "Apple source file"): 1,
     ("docs/internals/core/peripherals/sonic.md", "Apple source file"): 1,
