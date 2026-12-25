@@ -42,8 +42,9 @@ Computed slots, where a plain latch would be wrong:
 A static monitor is attached: the code strapped on the sense lines is the
 description's `builtin_sense`, the built-in port's monitor (the Hi-Res
 640×480, indexed code 6). A sense line
-reads low when the monitor ties it low or the host drives it (`SenseN` = 1),
-which reproduces the documented drive patterns — `CivicResetSenseLines`,
+reads low when the monitor ties it low or the host drives it: `Sense2` = 1
+pulls A, `Sense1` = 1 pulls B, `Sense0` = 0 pulls C (the idle pattern has
+`Sense0` = 1, set at power-on), which reproduces the documented drive patterns — `CivicResetSenseLines`,
 `CivicDriveA/B/C` — and yields the indexed code directly from an idle read.
 The same static answer serves the ROM's extended tie-matrix probe.
 
@@ -51,10 +52,14 @@ The same static answer serves the ROM's extended tie-matrix probe.
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §3.2.)
 
-A 60.15 Hz scheduler event. When the timing generator (Enable) and VBLEnb are
-on and the interrupt is armed, it latches VBLInt **and** asserts PSC-VIA2 SInt
-bit 6 (active low). The second half is not optional: without it the level-2
-handler never runs, so no VBL tasks fire and the cursor never blinks. The ack
+A scheduler event at the strapped monitor's refresh: 66.67 Hz (15.000 ms) for
+the Hi-Res, the machine's 60.15 Hz when nothing is connected. When the timing
+generator (Enable) is on and the interrupt is armed, it latches VBLInt; with
+VBLEnb set that also asserts PSC-VIA2 SInt bit 6 (active low). VBLEnb gates
+only the line: the video driver disables its interrupt by clearing VBLEnb and
+then still spins on VBLInt around CLUT and depth changes. The line is not
+optional either: without it the level-2 handler never runs, so no VBL tasks
+fire and the cursor never blinks. The ack
 is the driver's `VBLClr` 0-then-1 dance — 0 clears and disarms, 1 re-arms.
 
 ## Sebastian
