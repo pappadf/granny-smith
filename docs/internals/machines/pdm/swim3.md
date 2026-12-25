@@ -107,7 +107,7 @@ the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
   time, 1 s minimum per track request; the wrong-mode attempts in the
   format search (MFM1440K, MFM720K, GCR800K, GCR400K, GCRonHD) fail on
   the 300 ms one, because the engine presents no address fields in the
-  wrong framing.  This also covers the `<SM16>` pitfall — reading an MFM
+  wrong framing.  This also covers the classic pitfall — reading an MFM
   header in GCR mode must not error, but must not look valid either.
 - Its sync group `3F BF 1E 34 3C 3F` is the spec-sanctioned spelling of
   the canonical `FF 3F CF F3 FC FF` (high-bit bytes are literal patterns
