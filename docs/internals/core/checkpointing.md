@@ -31,11 +31,16 @@ Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 | Made by | The browser's autosave, `checkpoint.snapshot(label)` | `checkpoint.save(path)` |
 | Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint` | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
 | Blocks | Raw | RLE-encoded when 64 bytes or more (a per-record flag) |
-| Main ROM | Named by its path when that path is under `/opfs/` (it persists); carried otherwise | Always carried |
+| Main ROM | Named by its path when that path persists (under `/opfs/` in the browser) and still holds the ROM; carried otherwise | Always carried |
 | A writable disk | The commit generation the save made; the blocks stay in the delta files, which must still exist, at that commit, at restore | Every block of the disk, its image object's block |
 | A read-only disk | Nothing: its base is named | Every block of the disk, once, as a file of the checkpoint (`medium.<id>`) |
 
-Card ROMs are always carried. A quick save commits every writable disk's
+Card ROMs are always carried. Whether the main ROM's path holds it is read
+and compared once per path and ROM, then only checked to be the same file
+(size and modification time) at each save (`rom_hint_holds`, `system.c`): a
+machine restored from a file that carries its ROM keeps the saved machine's
+path as its hint, which in another browser holds nothing, so its autosave
+carries the ROM (E4-12). A quick save commits every writable disk's
 delta (`storage_clear_rollback`) and records the delta's new **commit
 generation** (`storage_generation`, kept in the delta's header) in the
 disk's description entry: the checkpoint's disk is the delta at that
@@ -564,7 +569,13 @@ snapshot, then a consolidated `checkpoint.save` into
 `/opfs/checkpoints/saved/<machine_id>-<now>/state.checkpoint` with a copy of
 the machine's manifest carrying a `label`. Save State (the toolbar
 download) is a consolidated `checkpoint.save` into the OPFS scratch area,
-then `files.download`. The panel also lists a checkpoint file saved
+then `files.download`. After a checkpoint is loaded from a file (Open
+Checkpoint, a drop, the panel's Load), the page stores the ROM it carried
+when the ROM store has no file of its content id (`storeCarriedRom`,
+`bus/upload.ts`: `machine.rom.save` to the scratch area, then stored like an
+upload); card ROMs are not stored, as every checkpoint carries them. The
+machine directory's `manifest.json` is written at every install, a restore
+included, so the panel names the model of a machine opened from a file. The panel also lists a checkpoint file saved
 straight into `/opfs/checkpoints/` (a file that starts with the
 signature), as a self-contained row named after the file; an autosave
 row's name and date are its `state.checkpoint`'s last write.

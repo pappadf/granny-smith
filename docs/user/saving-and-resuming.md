@@ -102,8 +102,10 @@ computer, or to share it:
 
 1. Click **Save State** in the toolbar (the download arrow).
 2. The browser downloads `saved-state-<date>-<time>.bin`. It is
-   self-contained: it includes the machine's disks in full, so it can be
-   large (a Power Mac with a 500 MB disk makes a file of a few hundred MB).
+   self-contained: it includes the machine's ROM, the ROMs of its expansion
+   cards and its disks in full, so it can be large (a Power Mac with a
+   500 MB disk makes a file of a few hundred MB), and it opens in a browser
+   that holds none of them.
 
 To restore it:
 
@@ -116,6 +118,10 @@ To restore it:
    emulator (§6), is refused with a message saying so; a machine already
    running (a checkpoint loaded from the Checkpoints panel) is left as it
    was.
+4. If this browser did not have the machine's ROM, it is now stored too
+   (the message says so): it appears in the **Images** tab, and New Machine
+   can use it. The machine's automatic checkpoints keep working, so a
+   reload resumes it as usual.
 
 ## 6. What is kept, and for how long
 

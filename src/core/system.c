@@ -1246,10 +1246,12 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     // Mac vanish; the network itself is untouched.
     atalk_conn_plug(machine_find_role("appletalk", 0));
 
-    // Cold boot: stamp out a manifest documenting what was set up.  Skipped
-    // on checkpoint restore — the manifest is fixed at original creation
-    // time and is purely informational.  Failure is non-fatal.
-    if (!restored && checkpoint_machine_dir())
+    // Stamp out a manifest documenting what was set up -- on a restore too:
+    // a checkpoint opened from a file becomes this directory's machine, and
+    // the Checkpoints panel reads its model from here (it read "unknown" for
+    // a Save State opened in a fresh browser).  Purely informational;
+    // failure is non-fatal.
+    if (checkpoint_machine_dir())
         checkpoint_machine_write_manifest(cfg);
 
     // A new machine is running: machine.boot and checkpoint.load both end here
@@ -1633,11 +1635,71 @@ struct object *system_bay_insert(config_t *cfg, const media_bay_t *bay, bool cdr
     return bay_call_ok(r, err, errlen, why) ? o : NULL;
 }
 
+// The ROM file(s) last found to hold the running ROM (rom_hint_holds): the
+// paths, the ROM's CRC-64 and size, and each file's size and modification
+// time when it was read.
+static struct {
+    char *path, *path2;
+    uint64_t crc;
+    size_t size;
+    struct stat st, st2;
+} s_rom_hint;
+
+// True when `path` is still the file `was` describes (same size and time).
+static bool rom_hint_unchanged(const char *path, const struct stat *was) {
+    struct stat st;
+    return stat(path, &st) == 0 && st.st_size == was->st_size && st.st_mtime == was->st_mtime;
+}
+
+// Whether the files the description names the ROM by (`path`, and `path2`
+// for a two-chip ROM) hold `rom` now.  A quick checkpoint names the ROM by
+// them instead of carrying it, and a restore that finds them gone or changed
+// has no ROM: a machine restored from a file that carries its ROM keeps the
+// saved machine's paths, which in another browser hold nothing (E4-12).  The
+// files are read and compared once per path and ROM, then only checked to be
+// unchanged, so an autosave every few seconds does not re-read them.
+static bool rom_hint_holds(const char *path, const char *path2, const uint8_t *rom, size_t size) {
+    uint64_t crc = codec_crc64(0, rom, size);
+    if (s_rom_hint.path && strcmp(s_rom_hint.path, path) == 0 &&
+        strcmp(s_rom_hint.path2 ? s_rom_hint.path2 : "", path2) == 0 && s_rom_hint.crc == crc &&
+        s_rom_hint.size == size && rom_hint_unchanged(path, &s_rom_hint.st) &&
+        (!path2[0] || rom_hint_unchanged(path2, &s_rom_hint.st2)))
+        return true;
+    // Forget the last answer, then read the files afresh
+    free(s_rom_hint.path);
+    free(s_rom_hint.path2);
+    memset(&s_rom_hint, 0, sizeof s_rom_hint);
+    struct stat st = {0}, st2 = {0};
+    if (stat(path, &st) != 0 || (path2[0] && stat(path2, &st2) != 0))
+        return false;
+    size_t n = 0;
+    uint8_t *f = path2[0] ? rom_load_lisa_pair(path, path2, &n) : rom_read_file(path, &n, true);
+    bool same = f && n == size && memcmp(f, rom, size) == 0;
+    free(f);
+    if (!same)
+        return false;
+    // Remember the files that hold it
+    s_rom_hint.path = strdup(path);
+    s_rom_hint.path2 = path2[0] ? strdup(path2) : NULL;
+    if (!s_rom_hint.path || (path2[0] && !s_rom_hint.path2)) {
+        free(s_rom_hint.path);
+        free(s_rom_hint.path2);
+        memset(&s_rom_hint, 0, sizeof s_rom_hint);
+        return true; // held, just not remembered
+    }
+    s_rom_hint.crc = crc;
+    s_rom_hint.size = size;
+    s_rom_hint.st = st;
+    s_rom_hint.st2 = st2;
+    return true;
+}
+
 // Write the running machine's description, then the files the checkpoint
 // carries: each card's ROM, the main ROM -- its bytes as they are in the
 // machine's memory, never re-read from the file -- when this kind carries it
 // (always in a consolidated checkpoint, in a quick one unless the file it was
-// booted from persists), and the disks a consolidated checkpoint carries.
+// booted from persists and still holds it), and the disks a consolidated
+// checkpoint carries.
 static void write_description(config_t *cfg, checkpoint_t *cp) {
     // The media up to the moment: a quick save commits each writable disk
     // here, so the description records the commit the checkpoint's disk is at
@@ -1681,11 +1743,12 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
     const char *path2 = p2 && p2->kind == VK_STRING ? p2->s : "";
     const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
     uint32_t rom_size = memory_rom_size(cfg->memory_map);
-    // A file that outlives the session (platform_path_persists) may be named
-    // by a quick checkpoint rather than carried
+    // A file that outlives the session (platform_path_persists) and holds
+    // the running ROM may be named by a quick checkpoint rather than carried
+    bool quick = checkpoint_get_kind(cp) == CHECKPOINT_KIND_QUICK;
     bool hint_persists = platform_path_persists(path) && (!path2[0] || platform_path_persists(path2));
-    if (rom && rom_id && rom_id->kind == VK_STRING &&
-        (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists))
+    bool named = quick && rom && hint_persists && rom_hint_holds(path, path2, rom, rom_size);
+    if (rom && rom_id && rom_id->kind == VK_STRING && !named)
         checkpoint_write_embedded(cp, rom_id->s, rom, rom_size);
     // The disks a consolidated checkpoint carries as files of its own: each
     // read-only one once, and each ejected one

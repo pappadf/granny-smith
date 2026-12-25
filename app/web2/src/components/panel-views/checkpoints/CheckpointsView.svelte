@@ -25,6 +25,7 @@
   import { checkpointFile, type CheckpointEntry } from '@/bus/types';
   import { saveBlob } from '@/bus/download';
   import { saveCheckpoint, loadCheckpointFile, debugPointCounts } from '@/bus/checkpoint';
+  import { storeCarriedRom, carriedRomText } from '@/bus/upload';
   import { getOrCreateMachine, heldByAnotherTab } from '@/lib/machineId';
   import { sanitizeName } from '@/lib/fileName';
   import { machine } from '@/state/machine.svelte';
@@ -133,9 +134,12 @@
       return;
     }
     await reconcileUiWithMachine('restore');
+    // A checkpoint file copied in from elsewhere may carry a ROM this
+    // browser does not hold
+    const rom = await storeCarriedRom();
     const gone = droppedPointsText(dropped);
     showNotification(
-      `Loaded checkpoint '${row.label}'${gone ? `. Removed with the machine it replaced: ${gone}` : ''}`,
+      `Loaded checkpoint '${row.label}'${carriedRomText(rom)}${gone ? `. Removed with the machine it replaced: ${gone}` : ''}`,
       'info',
     );
   }
