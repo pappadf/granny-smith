@@ -263,14 +263,20 @@ The memory-sizing bring-up, recorded instruction-level against the $420DBFF3 ima
    executing from the ROM overlay at $0000315E — then, after the overlay-dropping access, reads
    the same offsets again from the ROM's normal aperture at $4080315E: the same early sequence
    runs first from the overlaid image and again from the ROM repeat at $40800000 (*observed*).
-2. **The power-up split.** One burst writes thirty-two longwords at +$000 through +$07C, then one
-   at +$084. The written values form a halving chain — $138B0810, $09C58408, $04E2C204, … down to
-   $00000000, each longword the previous one shifted right by one — and because the data bit is
-   each longword's least significant byte lane, the chain serializes exactly the configuration
-   bits 4, 11, 16, 17, 19, 23, 24, 25 and 33 (*observed*, [5]). Under the §2.5 assignment those
-   decode as bank B/C/D starts of $10/$20/$30 — the 64 MB-boundary split — plus the 80 ns DRAM
-   class, a ROM-speed field of 4, a refresh field of 3, and one page-mode/wait-state bit: the
-   machine's timing configuration stated one bit per longword.
+2. **The power-up split.** The ROM first picks its configuration word by a board sense: it loads
+   $124F0810, tests VIA port B bit 5, and if the bit is set uses $138B0810 instead ($40804852–
+   $4080486A; the Quadra 700 takes the $138B0810 branch). One burst then writes thirty-two
+   longwords at +$000 through +$07C — a halving chain, $138B0810, $09C58408, $04E2C204, … down to
+   $00000000, each longword the previous one shifted right by one — and, because the data bit is
+   each longword's least significant byte lane, the chain serializes the configuration bits 4,
+   11, 16, 17, 19, 23, 24, 25 and 28; +$080 (bit 32) is written 0 in the same burst (*observed*,
+   [5]). Under the §2.5 assignment the 700's word decodes as bank B/C/D starts of $10/$20/$30 —
+   the 64 MB-boundary split — clock select (bit 18) 0, DRAM class 1, ROM speed 4, refresh 3,
+   parity enable 0 and parity select 1 (meaningless while parity is disabled). The other branch,
+   $124F0810 ({4, 11, 16, 17, 18, 19, 22, 25, 28}), sets the clock-select bit and moves ROM speed
+   and refresh to 2/2. After the strobes of step 3 the ROM reads bit 18 back (+$048) and writes
+   +$084 (bit 33) = its complement — 1 on the 700 — committed by its own strobe $B8
+   ($40804896–$408048A8) (*observed*).
 3. **The latch strobes.** Longword writes to +$0A0–$0BC follow the burst (*observed*).
 4. **Reprogramming during sizing.** Later bursts re-write the same bank-split values, then
    progressively smaller chains (the values walk down as the sizing code walks the bank geometry),
