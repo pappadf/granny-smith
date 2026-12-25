@@ -234,7 +234,7 @@ struct scc {
         uint64_t dropped; // bytes lost because nobody drained in time
     } sent[2];
 
-    // Bytes wr8 dropped because the SDLC transmit buffer (tx.buf) was full;
+    // Bytes wr8 dropped because the synchronous framing buffer (tx.buf) was full;
     // the first drop per channel is logged at level 1.  Not checkpointed.
     uint64_t tx_dropped[2];
 
@@ -1120,9 +1120,8 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     // if tx interrupts are enabled (wr1 bit 1) and buffer is empty, raise the interrupt
     if (!paced && (c->wr[1] & 0x02))
         ip_set(c, IP_TX);
-    // Tap the byte for the host-side capture before the SDLC framing buffer
-    // sees it: in async mode nothing ever drains tx.buf, so the capture is the
-    // only place an emulated serial console's text survives.  A byte sent in
+    // Tap the byte for the host-side capture: in async mode the capture is
+    // the only place an emulated serial console's text survives.  A byte sent in
     // local loopback stays on the chip: the IIci ROM's start-up self-test
     // sends 255 bytes that way, and a printer on the port printed them as two
     // pages of garbage at every boot (S1018-11).
@@ -1132,10 +1131,14 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     else if (on_line)
         sent_capture(c->scc, c->index, value);
 
+    // Only the synchronous modes assemble a frame in tx.buf (drained at the
+    // underrun that ends it); an asynchronous byte has already gone.
+    if (ASYNC_MODE(c))
+        return;
+
     int prev_len = c->tx.len;
-    // Drop on overflow rather than asserting — a guest that streams output
-    // faster than anyone consumes it (e.g. A/UX panic printf in tight loop)
-    // would otherwise crash the emulator.
+    // Drop on overflow rather than asserting -- a frame longer than the
+    // buffer would otherwise crash the emulator.
     if (c->tx.len >= TX_BUF_SIZE) {
         if (c->scc->tx_dropped[c->index]++ == 0)
             LOG_OBJ(c->scc->object, 1,
@@ -1917,7 +1920,9 @@ bool scc_channel_dcd(const scc_t *scc, unsigned int ch) {
 bool scc_channel_tx_empty(const scc_t *scc, unsigned int ch) {
     if (!scc || ch > 1)
         return true;
-    return scc->ch[ch].tx.len == 0;
+    // Transmit Buffer Empty (RR0 bit 2), and no synchronous frame waiting
+    // in the framing buffer
+    return (scc->ch[ch].rr[0] & RR0_TX_BUFFER_EMPTY) && scc->ch[ch].tx.len == 0;
 }
 
 unsigned scc_channel_rx_pending(const scc_t *scc, unsigned int ch) {
