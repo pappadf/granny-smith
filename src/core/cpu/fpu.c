@@ -993,10 +993,54 @@ static bool fpu_movem_data(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16
 #define FPCR_MASK 0x0000FFF0 // bits 15:4 are defined
 #define FPSR_MASK 0x0FFFFFF8 // bits 27:3 are defined
 
+// Control register by its list bit (4 = FPCR, 2 = FPSR, 1 = FPIAR).
+static uint32_t fpu_ctl_get(const fpu_state_t *fpu, unsigned bit) {
+    return bit == 4 ? fpu->fpcr : bit == 2 ? fpu->fpsr : fpu->fpiar;
+}
+static void fpu_ctl_set(fpu_state_t *fpu, unsigned bit, uint32_t val) {
+    if (bit == 4)
+        fpu->fpcr = val & FPCR_MASK;
+    else if (bit == 2)
+        fpu->fpsr = val & FPSR_MASK;
+    else
+        fpu->fpiar = val;
+}
+
+// Move the selected registers to or from memory at addr, in the order
+// FPCR, FPSR, FPIAR (lowest address first, for every addressing mode).
+static void fpu_ctl_transfer_mem(fpu_state_t *fpu, unsigned regsel, uint32_t addr, bool to_mem) {
+    for (unsigned bit = 4; bit; bit >>= 1) {
+        if (!(regsel & bit))
+            continue;
+        if (to_mem)
+            memory_write_uint32(addr, fpu_ctl_get(fpu, bit));
+        else
+            fpu_ctl_set(fpu, bit, memory_read_uint32(addr));
+        addr += 4;
+    }
+}
+
+// Legal effective addresses for FMOVEM of control registers: Dn for a single
+// register, An for FPIAR alone, every memory mode (memory alterable when
+// storing; any, including #imm and PC-relative, when loading).
+static bool fpu_movem_control_ea_valid(unsigned ea_mode, unsigned ea_reg, unsigned regsel, int count, bool to_mem) {
+    switch (ea_mode) {
+    case 0:
+        return count == 1;
+    case 1:
+        return regsel == 1;
+    case 7:
+        return to_mem ? ea_reg <= 1 : ea_reg <= 4;
+    default:
+        return true;
+    }
+}
+
 static bool fpu_movem_control(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16_t ext) {
     unsigned ea_mode = (opcode >> 3) & 7;
     unsigned ea_reg = opcode & 7;
     unsigned regsel = (ext >> 10) & 7; // bits 12:10: which control regs
+    bool to_mem = (ext >> 13) & 1; // control registers -> EA (save)
 
     // 68882: regsel=0 defaults to FPIAR transfer
     if (regsel == 0)
@@ -1004,98 +1048,33 @@ static bool fpu_movem_control(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uin
 
     // Count how many control registers are in the list
     int count = ((regsel >> 2) & 1) + ((regsel >> 1) & 1) + (regsel & 1);
-    int total_size = count * 4;
+    uint32_t total_size = (uint32_t)count * 4;
 
-    // Dn mode: only single register allowed (count <= 1)
-    if (ea_mode == 0 && count > 1)
+    if (!fpu_movem_control_ea_valid(ea_mode, ea_reg, regsel, count, to_mem))
         return false;
 
-    if ((ext >> 13) & 1) {
-        // Control registers -> EA (save)
-        if (ea_mode == 0) {
-            // Dn - single register only
-            if (regsel & 4)
-                cpu->d[ea_reg] = fpu->fpcr;
-            if (regsel & 2)
-                cpu->d[ea_reg] = fpu->fpsr;
-            if (regsel & 1)
-                cpu->d[ea_reg] = fpu->fpiar;
-        } else if (ea_mode == 4) {
-            // -(An) predecrement
-            uint32_t addr = cpu->a[ea_reg];
-            // Write in reverse order: FPIAR, FPSR, FPCR
-            if (regsel & 1) {
-                addr -= 4;
-                memory_write_uint32(addr, fpu->fpiar);
-            }
-            if (regsel & 2) {
-                addr -= 4;
-                memory_write_uint32(addr, fpu->fpsr);
-            }
-            if (regsel & 4) {
-                addr -= 4;
-                memory_write_uint32(addr, fpu->fpcr);
-            }
-            if (!g_bus_error_pending) // a fault restarts the instruction: An unmoved
-                cpu->a[ea_reg] = addr;
-        } else {
-            uint32_t addr = calculate_ea(cpu, (uint32_t)total_size, ea_mode, ea_reg, true);
-            if (regsel & 4) {
-                memory_write_uint32(addr, fpu->fpcr);
-                addr += 4;
-            }
-            if (regsel & 2) {
-                memory_write_uint32(addr, fpu->fpsr);
-                addr += 4;
-            }
-            if (regsel & 1) {
-                memory_write_uint32(addr, fpu->fpiar);
-                addr += 4;
-            }
-        }
+    if (ea_mode <= 1) {
+        // Dn or An (FPIAR alone): a single register
+        uint32_t *r = ea_mode == 0 ? &cpu->d[ea_reg] : &cpu->a[ea_reg];
+        if (to_mem)
+            *r = fpu_ctl_get(fpu, regsel);
+        else
+            fpu_ctl_set(fpu, regsel, *r);
+    } else if (to_mem && ea_mode == 4) {
+        // -(An): the block ends at An; a fault restarts the instruction with An unmoved
+        uint32_t addr = cpu->a[ea_reg] - total_size;
+        fpu_ctl_transfer_mem(fpu, regsel, addr, true);
+        if (!g_bus_error_pending)
+            cpu->a[ea_reg] = addr;
+    } else if (!to_mem && ea_mode == 3) {
+        // (An)+: a fault restarts the instruction with An unmoved
+        uint32_t addr = cpu->a[ea_reg];
+        fpu_ctl_transfer_mem(fpu, regsel, addr, false);
+        if (!g_bus_error_pending)
+            cpu->a[ea_reg] = addr + total_size;
     } else {
-        // EA -> control registers (restore)
-        if (ea_mode == 3) {
-            // (An)+ postincrement
-            uint32_t addr = cpu->a[ea_reg];
-            if (regsel & 4) {
-                fpu->fpcr = memory_read_uint32(addr) & FPCR_MASK;
-                addr += 4;
-            }
-            if (regsel & 2) {
-                fpu->fpsr = memory_read_uint32(addr) & FPSR_MASK;
-                addr += 4;
-            }
-            if (regsel & 1) {
-                fpu->fpiar = memory_read_uint32(addr);
-                addr += 4;
-            }
-            if (!g_bus_error_pending) // a fault restarts the instruction: An unmoved
-                cpu->a[ea_reg] = addr;
-        } else if (ea_mode == 0) {
-            // Dn - single register only
-            uint32_t val = cpu->d[ea_reg];
-            if (regsel & 4)
-                fpu->fpcr = val & FPCR_MASK;
-            if (regsel & 2)
-                fpu->fpsr = val & FPSR_MASK;
-            if (regsel & 1)
-                fpu->fpiar = val;
-        } else {
-            uint32_t addr = calculate_ea(cpu, (uint32_t)total_size, ea_mode, ea_reg, true);
-            if (regsel & 4) {
-                fpu->fpcr = memory_read_uint32(addr) & FPCR_MASK;
-                addr += 4;
-            }
-            if (regsel & 2) {
-                fpu->fpsr = memory_read_uint32(addr) & FPSR_MASK;
-                addr += 4;
-            }
-            if (regsel & 1) {
-                fpu->fpiar = memory_read_uint32(addr);
-                addr += 4;
-            }
-        }
+        uint32_t addr = calculate_ea(cpu, total_size, ea_mode, ea_reg, true);
+        fpu_ctl_transfer_mem(fpu, regsel, addr, to_mem);
     }
     return true;
 }

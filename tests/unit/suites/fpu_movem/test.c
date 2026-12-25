@@ -315,6 +315,35 @@ TEST(fmove_l_int32_min_is_exact) {
     ASSERT_TRUE((fpu->fpsr & FPEXC_OPERR) != 0);
 }
 
+// --- FMOVE of a single control register to/from an address register -------
+
+// Point vector 11 (F-line) at a recognisable handler address.
+static void setup_fline_vector(cpu_t *cpu) {
+    memory_write_uint32(11 * 4, 0x00004000);
+    cpu->vbr = 0;
+    cpu->a[7] = 0x00008000;
+}
+
+TEST(fmove_fpiar_to_and_from_an) {
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    make_68030(cpu);
+    fpu_state_t *fpu = get_fpu(cpu);
+    setup_fline_vector(cpu);
+    fpu->fpiar = 0x00123456;
+    cpu->a[0] = 0x12345678;
+    exec_fmovem(cpu, 0xF208, 0xA400, NULL, 0); // FMOVE.L FPIAR,A0
+    ASSERT_EQ_INT(0x00123456, (int)cpu->a[0]);
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)cpu->pc);
+    cpu->a[1] = 0x00ABCDEF;
+    exec_fmovem(cpu, 0xF209, 0x8400, NULL, 0); // FMOVE.L A1,FPIAR
+    ASSERT_EQ_INT(0x00ABCDEF, (int)fpu->fpiar);
+    // FPCR to An is not an encoding: F-line, A0 untouched
+    cpu->a[0] = 0x11111111;
+    exec_fmovem(cpu, 0xF208, 0xB000, NULL, 0); // FMOVE.L FPCR,A0
+    ASSERT_EQ_INT(0x11111111, (int)cpu->a[0]);
+    ASSERT_EQ_INT(0x4000, (int)cpu->pc);
+}
+
 int main(void) {
     test_context_t *ctx = test_harness_init();
     if (!ctx) {
@@ -332,6 +361,7 @@ int main(void) {
     RUN(fmove_p_load_yy_nonzero_is_in_range);
     RUN(fmove_p_store_infinity_pattern);
     RUN(fmove_l_int32_min_is_exact);
+    RUN(fmove_fpiar_to_and_from_an);
 
     test_harness_destroy(ctx);
     return 0;
