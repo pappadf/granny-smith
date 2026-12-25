@@ -69,7 +69,7 @@ the tower board but moves to 80 ns VRAM (against the 900's 100 ns) and runs a fa
 [3] p. 6; its depth ceilings differ because its RAMDAC does (§2.4.4, and the full depth/VRAM
 tables in [dafb-modes.md](dafb-modes.md)).
 
-The Quadra 950 is, in Apple's framing, *"basically a higher-performance Macintosh Quadra 900"*:
+The Quadra 950 is, in Apple's framing, *"basically a higher-performance Macintosh Quadra 900"* ([3] p. 4):
 the video controller *"has been reprogrammed to take advantage of the faster VRAM, speeding up
 video performance by as much as 20%*, on top of the 33 MHz processor's contribution — *"the
 cumulative increase in video performance can be as much as 50% overall"* [3] p. 6. Note what that
@@ -104,7 +104,7 @@ file drives everything from 512×384 to 1152×870, portrait, and interlaced comp
 locations that were assigned to NuBus slot $9 in earlier Macintosh models"* [1] p. 16; the 900
 note repeats the assignment [2] p. 14. Built-in video is therefore a **pseudo-slot device**: the
 Slot Manager treats it as a resident of slot 9, polling it with the expansion slots at interrupt
-time (§3.4). The conventional standard-slot decode is `$F9000000 | (9 << 24)`:
+time (§3.4). The conventional standard-slot decode is `$F0000000 | (9 << 24)`:
 
 | Range | Size | Function |
 |---|---:|---|
@@ -178,7 +178,7 @@ asserted as fact.
 
 **Configuration ($010).** This page assigns bit 2 = interlace and bit 3 = Apple
 convolution. Both assignments are corroborated by the trace: the ROM's second mode set writes $7C
-then $87C — bits 2 and 3 set together with bits 4–7 and 11 — and that same set programs an
+then $87C — bits 2–6 set, then the same with bit 11 — and that same set programs an
 **odd** vertical half-line total and a PCBR0 divide of 2, the signature of an interlaced,
 convoluted composite timing (§3.3, §4.2) (*observed*, [6]; the bit mapping itself is
 *inferred — unverified*). Bit 11 ($800) is set in both observed mode sets and is the register's
@@ -291,7 +291,7 @@ This page also carries a monochrome convention: on monochrome display profiles t
 component is used as the intensity and replicated to all three DAC outputs, matching Macintosh
 monochrome DAC wiring (*inferred — unverified*).
 
-#### 2.4.2 Pixel depth (PCBR0 bits 3:2 of the low byte — mask $1C)
+#### 2.4.2 Pixel depth (PCBR0 bits 4:2 — mask $1C)
 
 | PCBR0 & $1C | Storage/display mode |
 |---:|---|

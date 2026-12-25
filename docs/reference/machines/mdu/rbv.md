@@ -97,7 +97,7 @@ p. 117. Section 3.4 gives the full fetch protocol.
 
 Two further data points bound the roster. The Macintosh Hardware Overview's high-end machine table
 lists one more 68030 project ("Buccaneer", then unreleased) as RBV-based with VIA2 = RBV [4] Table
-1.4 — which product that became is not established from the printed record (§6.13). And the RBV
+1.5 — which product that became is not established from the printed record (§6.13). And the RBV
 register layout outlived the chip: the Power Macintosh PDM platform's AMIC implements its pseudo-VIA2
 slot bank "as an RBV-layout register bank at base $50F26000" [9] Figure 2-2 pp. 22–23 — see
 [amic.md](../pdm/amic.md) §2.3.
@@ -114,7 +114,7 @@ Figure 1-2 pp. 6–7 and the Guide's component descriptions [3] pp. 116–117, 4
 | Disconnecting bank A's data bus from the CPU during a video fetch | F245 bus buffers between the banks [1] pp. 23–24, Figure 3-2 |
 | Color lookup table and video DACs | the Brooktree Bt478 CLUT DAC ("two parts of a single integrated circuit" [3] p. 417), mapped at $5002 4000–$5002 5FFF on the IIsi [5] Table 15-10 p. 344 |
 | Sync and blanking waveforms, dot clock, pixel serialization | the RBV [3] pp. 116–117, 414–415 |
-| VIA1 (ADB, RTC, one-second, 60.15 Hz VBL, machine ID bits) | a real 6523 VIA, unchanged [2] ch. 5, [4] Table 1.4 |
+| VIA1 (ADB, RTC, one-second, 60.15 Hz VBL, machine ID bits) | a real 6522 VIA, unchanged [2] ch. 5, [4] Table 1.4 |
 | Sound generation | the ASC; its interrupt reaches the RBV's flag register (bit 4) — [asc.md](../../hardware/asc.md) §6 |
 | NuBus arbitration and slot space | NuChip30 [1] Figure 1-2 pp. 6–7 |
 | DRAM parity generation/checking | the optional PGC chip [1] p. 3 |
@@ -277,7 +277,7 @@ the Hardware Overview [4] pp. 63–64:
 |---|---|
 | 0 | SCSI DRQ — the SCSI controller's DMA request interrupt |
 | 1 | ANY.SLOT — the OR of the (enabled) slot interrupt lines |
-| 2 | /EXP.IRQ — expansion interrupt, "Macintosh IIci only" [3] Table 4-27; what it is wired to is not printed (§6.10) |
+| 2 | /EXP.IRQ — expansion interrupt, "Macintosh IIci only" [3] Table 4-27; what it is wired to is not printed (§6.9) |
 | 3 | SCSI IRQ — the SCSI controller's interrupt request |
 | 4 | SND.IRQ — the ASC's interrupt (CB1 position in VIA terms; see [asc.md](../../hardware/asc.md) §6) |
 | 5 | Timer T2 — "not used on the Macintosh IIci" [3] Table 4-27; the timers are not implemented in the ASIC generation at all ("The timers in the VIA2 chip are not used, and are not even implemented in the newer ASIC implementations" [4] pp. 59–60) |
@@ -324,7 +324,7 @@ No Apple document explains the asymmetry (§6.3).
 A per-slot enable register exists at +$012 (`rSIER` [7]) — VIA2 on real-6522 machines has no
 equivalent, since their slot interrupt is a single OR gate. Its bit layout is not printed by Apple;
 by the file's internal symmetry (bits 0–5 for the six slot lines, bit 7 as a set/clear select on
-write) it should mirror the slot-status register (*inferred — unverified*, §6.8). The VIA2-level
+write) it should mirror the slot-status register (*inferred — unverified*, §6.7). The VIA2-level
 enable for the slot aggregate as a whole lives in the IER, bit 1 [3] Table 4-27 pp. 186–187 — the
 Guide's general statement that the slot interrupt "can be enabled or disabled by setting a bit in
 the Interrupt Enable register" [3] ch. 3, p. 102 refers to that bit.
@@ -367,7 +367,7 @@ Only one register bit has a documented reset value: the cache-enable strobe, whi
 equations return high (cache disabled) on RESET [5] pp. 360–361 — matching the cache-card guideline
 that "the cache should also flush on a RESET~, but the system doesn't rely on this" [1] p. 32. The
 power-on values of every other latch in the file — IFR/IER flags and enables, the slot enables, the
-monitor register — are not printed anywhere (§6.9). A soft restart does not reinitialize the file:
+monitor register — are not printed anywhere (§6.8). A soft restart does not reinitialize the file:
 nothing in the documented boot path writes it wholesale.
 
 ## 3. Behaviour
@@ -601,7 +601,7 @@ The control byte's PWR.OFF~ bit is the soft-power path on the IIci — "It conta
 turn off the computer" [3] p. 117, with the bit assignment PWR.OFF~ active low [4] pp. 63–64. On
 the IIsi the ADB microcontroller owns the supply instead ("Shutdown is software controlled: the OS
 sends a command that lets the microcontroller pull PFW low" [2] ch. 5, "Power control"), so what the
-IIsi RBV's power bit actually gates is not printed (§6.11).
+IIsi RBV's power bit actually gates is not printed (§6.10).
 
 ## 4. Programming model
 
@@ -616,7 +616,7 @@ all the functions listed above for the VIA2 in other machines; in addition, VIA2
 RBV also performs the following functions: It provides two signals used to enable and to flush the
 optional RAM cache. It provides a signal used for testing the parity circuits" [3] p. 157.
 
-VIA1 stays a real 6523 VIA in both machines [4] Table 1.4, and carries the machine-identification
+VIA1 stays a real 6522 VIA in both machines [4] Table 1.4, and carries the machine-identification
 bits the ROM uses to tell machines apart: "Several bits in VIA1 have been redefined to allow the
 ROM to distinguish between different computers" [2] ch. 5 — that is how a single universal II-family
 ROM finds the RBV machines and selects their drivers. A driver that follows the VIA2 register
@@ -634,7 +634,7 @@ Code reaches the RBV two ways, and both must work:
 
 The aliases exist because the RBV only decodes three address lines of its own; a real 6522 decodes
 RS3–RS0 on A9–A12 and *ignores* A0/A1 entirely, which is why 512-byte-strided offsets like $1A00
-work at all on the 6522 machines. On the RBV the same offsets must carry A0 = A1 = A4 = 1 to land on
+work at all on the 6522 machines. On the RBV the same offsets must carry A0 = A1 = 1 (and A4 = 1 for the IER alias) to land on
 a register, and — the asymmetry — the IER additionally requires the VIA register-select bits to name
 it: $1C13 works, $1C03 does not, and even $1813 "doesn't work" either [8]. The m68k register header
 sums up the decode as "only bits 0, 1, and 4 seem to be decoded. BUT … the top 8 bits do seem to
@@ -734,7 +734,7 @@ Turning the IIci off in software is the control byte's bit 2: drive it low and t
 [4] pp. 63–64, [3] p. 117. Nothing else in the register file is involved; the IIsi's path runs
 through its 68HC05 instead (§3.9). No printed source documents any arm or debounce step around the
 IIci's bit, so the ROM's shutdown code is the only contract; whether anything beyond the single bit
-write is required is an open question (§6.11).
+write is required is an open question (§6.10).
 
 ## 5. Quirks & errata
 
@@ -785,7 +785,7 @@ write is required is an open question (§6.11).
   [amic.md](../pdm/amic.md) §2.3. Compatibility code written against the RBV survived
   into the PowerPC era.
 - **Marginal interrupt latency.** The RBV's interrupt path is known to be slow enough to have
-  required a driver workaround on the 16 MHz IIsi — see
+  required a driver workaround on the 20 MHz IIsi — see
   [video-overview.md](../../hardware/video-overview.md) §3.1 for the lineage note.
 
 ## 6. Open questions
@@ -823,7 +823,7 @@ write is required is an open question (§6.11).
     (343S0116 [4] pp. 72–73); likewise the bit positions of the LC's Apple-II 560 × 384 mode and
     VRAM/DRAM refresh select.
 13. **The "Buccaneer" project.** The Hardware Overview lists an unreleased 40 MHz 68030 machine as
-    RBV-based [4] Table 1.4; which shipped product (if any) that became is not established from the
+    RBV-based [4] Table 1.5; which shipped product (if any) that became is not established from the
     printed record.
 14. **The 3.672 MHz and 15.6672 MHz clock outputs' board distribution** — the two clocks are the
     RBV's to generate [3] p. 116, but no printed schematic-level source shows their loads.

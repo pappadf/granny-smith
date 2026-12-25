@@ -321,7 +321,7 @@ programming model are the RBV page's and are not restated here ([rbv.md](rbv.md)
 
 #### 3.4.1 VIA1 wiring
 
-VIA1 is a real 6523-class VIA ([via.md](../../hardware/via.md)) carrying the II-family timer and
+VIA1 is a real 6522-class VIA ([via.md](../../hardware/via.md)) carrying the II-family timer and
 serial-port roles (mdu.md §5.1) plus the IIci's own machine straps and parity bits. The complete
 port wiring, from the Hardware Overview's IIci column [3] pp. 63–64 with the Guide's register
 tables [2] Tables 4-6 and 4-14 pp. 164–171:

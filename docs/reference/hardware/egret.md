@@ -77,7 +77,7 @@ Egret owns functions, not buses. The split that keeps this page honest:
 | PRAM *layout* — which offset holds the startup device, the alarm, the volume | the ROM/OS convention | [PRAM format](../formats/mac-pram.md) |
 | Real-time clock — the 32-bit seconds counter | Egret (§3.5) | [1] ch. 5 |
 | Soft power on/off, wake, reset pulse, PFW | Egret, plus the PSU's trickle rail (§3.6) | [1] ch. 5 |
-| The transport's host end — the VIA1 register bank, timers, port bits | VIA1, a real 6523-class part on the IIsi board | [via.md](via.md), [mdu.md](../machines/mdu/mdu.md) §3.3 |
+| The transport's host end — the VIA1 register bank, timers, port bits | VIA1, a real 6522-class part on the IIsi board | [via.md](via.md), [mdu.md](../machines/mdu/mdu.md) §3.3 |
 | Interrupt levels and concentration (everything except Egret's own lines) | the RBV, VIA2's replacement | [rbv.md](../machines/mdu/rbv.md) §3.1, [mdu.md](../machines/mdu/mdu.md) §5.1 |
 | Reset and NMI switches | none exist — the keyboard, through Egret, replaces them (§3.7) | [1] ch. 5 |
 

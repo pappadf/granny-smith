@@ -34,7 +34,7 @@ I/O like the Macintosh IIsi [1] §"Summary of major features" pp. 1–2. The Qua
 tower packaging, five NuBus slots, four DRAM banks, dual SCSI controllers and the IIfx-style
 intelligent I/O processors [2] §"Summary of hardware features" pp. 2–3; the Quadra 950 is, in
 Apple's words, *"basically a higher-performance Macintosh Quadra 900"* — the same tower board at
-33.333 MHz with faster VRAM and a 16-bit video mode [3] §"Summary of features" p. 5, §Chapter 1 p. 1.
+33.333 MHz with faster VRAM and a 16-bit video mode [3] §"Summary of features" p. 5, Chapter 1 p. 4.
 
 The family is named after its **MCU** — Apple's *Memory Control Unit*, "a custom IC that connects
 to the system bus and controls regular and burst-mode data transfers to and from the main RAM and
@@ -353,9 +353,9 @@ p. 29. The IOPs are the IIfx parts — Apple PIC/IOP host apertures with the IIf
 direct SCC and SWIM blocks in the I/O island (§3.2).
 
 The towers also carry **Caboose**, *"a custom processor that manages the keyswitch, system power,
-the real-time clock, and parameter RAM"* [2] §"Custom ICs" p. 9 — the card-design book adds the
-sound control duty and notes it is *"used only in the Macintosh Quadra 900"* [4] Part II
-§"Macintosh Quadra-family computers" p. 20. The surviving Quadra 900 production schematic carries
+the real-time clock, and parameter RAM"* [2] §"Custom ICs" p. 9 — the card-design book notes it is *"used only in the Macintosh Quadra
+900"* [4] Part II §"Macintosh Quadra-family computers" p. 20, and the Quadra 900 note adds the sound
+control duty [2] p. 50. The surviving Quadra 900 production schematic carries
 `EGRET_*` signal names on those nets [8], so the part is Egret-protocol-compatible in its host
 interface; which exact microcontroller and firmware Apple shipped is not established (§7). The
 Q700/Q900 identity question — one ROM, two low-speed organizations — is settled by model-sense

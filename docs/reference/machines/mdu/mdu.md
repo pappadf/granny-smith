@@ -93,7 +93,7 @@ Guide's component descriptions [3] pp. 115–117:
 | VIA2 emulation, interrupt concentration, slot-interrupt flags, NuBus status bits, bus lock, cache enable/flush strobes, power-off, video fetch engine, monitor sense, sync generation | the **RBV** | [rbv.md](rbv.md) §1.2, §2, §3 |
 | NuBus arbitration and the NuBus side of the slots | **NuChip30** (on the IIci board; on the IIsi it lives on the NuBus adaptor card) | [1] p. 8, p. 59, [2] ch. 6, [nubus.md](../../hardware/nubus/nubus.md) |
 | CLUT + video DAC | the **VDAC** (a Brooktree Bt478-class part, "VDAC 478 D/A & Color Lookup" in the IIci diagram) | [1] Figure 1-2 p. 7, [3] p. 417, [rbv.md](rbv.md) §1.4 |
-| VIA1 — ADB transceiver interface, RTC interface (IIci), 60.15 Hz VBL, one-second tick, machine-ID straps | a real 6523-class VIA | [2] ch. 5, [4] pp. 63–64, [via.md](../../hardware/via.md) |
+| VIA1 — ADB transceiver interface, RTC interface (IIci), 60.15 Hz VBL, one-second tick, machine-ID straps | a real 6522-class VIA | [2] ch. 5, [4] pp. 63–64, [via.md](../../hardware/via.md) |
 | DRAM parity generation and checking (IIci option only) | the **PGC**, Parity Generator Chip | [1] pp. 27–28, [3] p. 222 |
 | ADB, RTC, PRAM, soft power, power-on reset, keyboard reset and NMI (IIsi only) | the **Egret** microcontroller | [2] ch. 5, [egret.md](../../hardware/egret.md) |
 | Serial (SCC) and SCSI | IIci: discrete 8530 SCC + 53C80 SCSI; IIsi: the **Combo** chip integrating both | [1] Figure 1-2 p. 7, [2] ch. 5, §4 |
@@ -490,7 +490,7 @@ SCSI cases are documented explicitly (§7).
 | MDU | address decode, memory control, refresh, clocks, bus error (§2.2) | this page §2 |
 | RBV | VIA2 emulation, interrupt concentration, video control ([rbv.md](rbv.md) §1.2) | [rbv.md](rbv.md) |
 | NuChip30 | NuBus controller, adapted "to work efficiently with the 68030 bus" [1] p. 8; on the IIci on the board, on the IIsi on the NuBus adaptor card [2] ch. 6 | [nubus.md](../../hardware/nubus/nubus.md) |
-| VIA1 (6523-class) | ADB transceiver interface and RTC interface on the IIci; 60.15 Hz VBL on CA1, 1-second tick on CA2, machine-ID straps on port A [4] pp. 63–64 | [via.md](../../hardware/via.md) |
+| VIA1 (6522-class) | ADB transceiver interface and RTC interface on the IIci; 60.15 Hz VBL on CA1, 1-second tick on CA2, machine-ID straps on port A [4] pp. 63–64 | [via.md](../../hardware/via.md) |
 | VDAC | CLUT + triple video DAC for the built-in video ([rbv.md](rbv.md) §1.4) | [rbv.md](rbv.md) §1.4, [3] p. 417 |
 | SWIM | floppy controller: one internal 1.4 MB SuperDrive, one external 800 KB or 1.4 MB drive; the external port does not support the 400 KB drive, though it supports 400 KB disks in an 800 KB drive [1] pp. 4, 8, [2] ch. 1, 5 | [iwm-floppy.md](../../hardware/iwm-floppy.md) |
 | ASC | four-voice sound synthesis; fed by two Sony sound chips that filter the pulse-width-modulated output and drive the speaker or external jack [2] ch. 5 | [asc.md](../../hardware/asc.md) |
@@ -723,8 +723,7 @@ outlives the chip into the Power Macintosh AMIC ([rbv.md](rbv.md) §5).
 15. **Egret and Combo part documentation.** The Egret's behaviour is summarized in the Hardware
     Overview [4] pp. 58–59 but its full specification (the packet protocol, the pseudo-device
     commands) is in Apple ERS documents not in this evidence set; the same is true of the Combo
-    chip's part number. Their landing pages are stubs today ([egret.md](../../hardware/egret.md)); their open
-    questions live there once written.
+    chip's part number. Egret's page is [egret.md](../../hardware/egret.md), which carries its open questions.
 
 ## References
 
