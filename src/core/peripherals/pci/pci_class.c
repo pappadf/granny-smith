@@ -295,14 +295,15 @@ static const member_t card_members[] = {
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = card_attr_class}                               },
 };
 
-// The card's block: its header, then its own state, then its slot's
-// interrupt request (card_slot_save_irq).
+// The card's block: its header, its slot's interrupt request
+// (card_slot_save_irq), then its own state -- which a device's check reads to
+// the end of the block.
 static void card_save(void *self, checkpoint_t *cp) {
     pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
     system_write_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
+    card_slot_save_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
     if (dev->ops && dev->ops->checkpoint_save)
         dev->ops->checkpoint_save(dev, cp);
-    card_slot_save_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
 }
 
 // Loaded over the card as built.  Its decode is a function of the header,
@@ -311,9 +312,9 @@ static void card_load(void *self, checkpoint_t *cp) {
     pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
     system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
     pci_device_regions_changed(dev);
+    card_slot_load_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
     if (dev->ops && dev->ops->checkpoint_restore)
         dev->ops->checkpoint_restore(dev, cp);
-    card_slot_load_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
 }
 
 // PCI RST#: the header returns to power-on (command clear: nothing decodes),
@@ -338,6 +339,8 @@ static bool kind_check(const pci_card_kind_t *kind, checkpoint_t *cp, const char
         return false;
     pci_cfg_state_t hdr;
     system_read_checkpoint_data(cp, &hdr, sizeof hdr, "pci.cfg");
+    if (!card_slot_check_irq(cp, path))
+        return false;
     const pci_card_kind_t *base = kind ? pci_card_base(kind) : NULL;
     const pci_device_ops_t *ops = base ? base->ops : NULL;
     if (ops && ops->checkpoint_check)
