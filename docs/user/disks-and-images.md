@@ -9,7 +9,7 @@ them, and how to manage the ones you have stored.
 | Kind | Typical files | Notes |
 |---|---|---|
 | ROM | the ROM chip's contents, any name | Recognised by its checksum; see [Supported machines](machines.md) §1 |
-| Video ROM (VROM) | a NuBus display card's declaration ROM | Optional: cards work with a substitute without it |
+| Video ROM (VROM) | a NuBus display card's declaration ROM | Optional for the Display Cards 8•24, 24AC and 8•24 GC, which run a generic video ROM without it; needed by the Macintosh II Video Card ([Supported machines](machines.md) §8) |
 | PCI ROM | a PCI card's option ROM | Needed by the Apple Accelerated PCI Graphics Card and the ATI Rage 128 ([Supported machines](machines.md) §8). A PCI ROM for a card Granny Smith does not emulate is refused with a message |
 | Floppy disk | 400K, 800K, 720K (MFM, a SuperDrive reads it) and 1.4 MB images: raw `.dsk`/`.img`/`.image`, Disk Copy 4.2; Applesauce `.moof` captures of 400K and 800K disks | Recognised by size; a `.moof` by its contents. A `.moof` keeps the disk's own tracks: the Mac reads the captured bits, gaps and all, so copy protection that checks what is on the track works on the Plus, SE and II-family machines, including "weak bit" areas that read differently every time (not copy protection that measures timing). A `.moof` whose original was write-protected inserts locked unless you ask for it writable |
 | Hard disk | raw `.img`/`.hda`/`.dsk`, Disk Copy 6 (NDIF), `.dmg` (UDIF), QCOW2 (`.qcow2`) | Partitioned disks, and single-volume (HFS) images without a partition map, both boot. QCOW2 is converted when it loads (§2.1) |
@@ -120,9 +120,12 @@ The **Filesystem** tab shows the browser storage the emulator uses:
 | Folder | Holds |
 |---|---|
 | `/opfs/images/rom`, `vrom`, `prom`, `fd`, `hd`, `cd` | Your stored images, by kind |
+| `/opfs/images/fdhd` | 1.4 MB floppies stored by an earlier version; the Images panel lists them with the other floppies |
 | `/opfs/checkpoints` | Saved machines ([Saving and resuming](saving-and-resuming.md)) |
 | `/opfs/shared` | The folder shared with the Mac over AppleTalk ([Sharing files](sharing-files.md)) |
-| `/opfs/upload` | Yours to use for anything |
+| `/opfs/afp-remote` | What the Mac has opened from the Internet Archive server ([Sharing files](sharing-files.md) §4) |
+| `/opfs/recordings` | Screen recordings and their MP4 exports ([Sound, camera and 3D](sound-and-video.md) §5) |
+| `/opfs/upload` | Yours to use for anything. Its `.scratch` folder holds files on their way somewhere else (an upload being checked, a download); the emulator empties it itself |
 
 What you can do:
 

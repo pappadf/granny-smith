@@ -393,7 +393,7 @@
     <Hint class="hint" inset="view">Loading system tree…</Hint>
   {:else if root.length === 0}
     <Hint class="hint" inset="view">
-      No machine is running yet. Start one from the Welcome view.
+      No machine is running yet. Start one from the Home screen.
     </Hint>
   {:else}
     <ul class="sys-tree" role="tree" tabindex="0" bind:this={listEl} onkeydown={onKey}>

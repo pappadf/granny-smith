@@ -10,9 +10,9 @@ terminal.
 A machine starts only with its original ROM. Load ROM files with
 **Load ROM...** on the Home screen, by dropping them on the window, or from
 a link. Each ROM is recognised by its checksum (the 8-digit number below),
-never by its file name. The Images panel lists a ROM by an id that starts
-with this checksum in lower case and continues with a second, longer one
-(`9feb69b3-dedc602cfc3b9221` for `9FEB69B3`).
+never by its file name. The Images panel lists a ROM by this checksum in
+lower case (`ff7439ee` for `FF7439EE`); a PowerPC ROM's id continues with a
+second, longer checksum (`9feb69b3-dedc602cfc3b9221` for `9FEB69B3`).
 
 | ROM checksum | ROM | Boots |
 |---|---|---|
@@ -54,9 +54,11 @@ Where one ROM file serves several models, the New Machine dialog lists each
 model separately, and a ROM revision appears in the model's name
 ("Power Macintosh 7500 (v2)", "Apple Network Server 500 (Win NT)").
 
-Display cards on NuBus Macs have their own small *declaration ROM*. If you
-have not loaded the card's Apple ROM, Granny Smith uses a substitute ROM of
-its own and the card still works (the dialog marks it "substitute"). The
+Display cards on NuBus Macs have their own small *declaration ROM*. The
+Display Cards 8•24, 24AC and 8•24 GC also run a generic declaration ROM of
+Granny Smith's own, so they work without the card's Apple ROM: the dialog
+lists each as "… (generic video ROM)", and as "… (real video ROM)" once
+you have loaded Apple's. The Macintosh II Video Card needs its own ROM. The
 PCI graphics card of the Power Mac 7500/8500/9500 needs its real option
 ROM; without it the card is unavailable and the machine falls back to its
 built-in video where it has one.
@@ -270,10 +272,10 @@ until that ROM is loaded ([Disks and images](disks-and-images.md)).
 
 | Card | Bus | ROM | Notes |
 |---|---|---|---|
-| Macintosh Display Card 8•24 | NuBus | Video ROM | |
-| Macintosh Display Card 24AC | NuBus | Video ROM | |
-| Macintosh Display Card 8•24 GC | NuBus | Video ROM | accelerated |
-| Macintosh II Video Card | NuBus | Video ROM | |
+| Macintosh Display Card 8•24 | NuBus | Video ROM optional | generic video ROM without it |
+| Macintosh Display Card 24AC | NuBus | Video ROM optional | generic video ROM without it |
+| Macintosh Display Card 8•24 GC | NuBus | Video ROM optional | accelerated; generic video ROM without it |
+| Macintosh II Video Card | NuBus | Video ROM needed | |
 | Apple Accelerated PCI Graphics Card (ATI Mach64 GX) | PCI | PCI ROM needed | |
 | ATI Rage 128 GL (Rage Orion / Xclaim VR 128 / Nexus 128) | PCI | PCI ROM needed | can render with WebGPU |
 | 3dfx Voodoo2 | PCI | none | 3D card; can render with WebGPU |

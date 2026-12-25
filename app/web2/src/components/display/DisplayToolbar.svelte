@@ -497,7 +497,7 @@
       class="tbtn"
       icon="power"
       label="Shut down"
-      title="Shut down — return to Welcome view"
+      title="Shut down — return to the Home screen"
       disabled={!isLive}
       onclick={onShutdown}
     />

@@ -546,7 +546,9 @@ The Svelte app is organised under
   FPU + Memory + MMU + Breakpoints + Watchpoints + Call Stack).
 - **Status bar** ([`status-bar/`](../../app/web2/src/components/status-bar/))
   — machine state, the recording indicator, drive activity, in-flight
-  upload progress. The HD /
+  upload progress, and the CPU-engine button (the engine the core names in
+  each perf push; its menu sets `predecode.enabled`, `jit.enabled` and
+  `jit.supervisor` through `setCpuEngine` in `bus/emulator.ts`). The HD /
   FD / CD lights are real: the core counts every drive read and write on
   the image (`<bay>.image.reads` / `.writes`), the worker tick sums
   them per kind and emits a `drive_activity` event only when
