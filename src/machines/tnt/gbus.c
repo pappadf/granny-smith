@@ -287,12 +287,13 @@ uint16_t tnt_gbus_misc_read(tnt_gbus_t *g) {
 // injected fault therefore has a documented expected output.
 
 // The three positions, in the order the firmware values imply
-// ((reg >> 13) & 3): Locked = 1, Service = 2, Normal = 3.
-static const char *const keyswitch_names[] = {"locked", "service", "normal", NULL};
+// ((reg >> 13) & 3): Locked = 1, Service = 2, Unlocked (normal) = 3 -- the
+// configuration option's names (gbus.h).
+static const char *const keyswitch_names[] = {ANS_KEY_ID_LOCKED, ANS_KEY_ID_SERVICE, ANS_KEY_ID_UNLOCKED, NULL};
 
 static DEF_GETTER(board_attr_keyswitch) {
     tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
-    int k = g ? g->keyswitch : ANS_KEY_LOCKED;
+    int k = g->keyswitch;
     return val_enum(k, keyswitch_names, 3);
 }
 
@@ -316,12 +317,16 @@ static value_t board_attr_keyswitch_set(struct object *self, const member_t *m, 
             return val_none();
         }
     }
-    return val_err("keyswitch: want one of locked, service, normal");
+    if (v.kind == VK_STRING && v.s && strcmp(v.s, "normal") == 0) { // the old spelling
+        g->keyswitch = ANS_KEY_NORMAL;
+        return val_none();
+    }
+    return val_err("keyswitch: want one of locked, service, unlocked");
 }
 
 static DEF_GETTER(board_attr_rear_key) {
     tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
-    return val_bool(g ? g->rear_locked != 0 : true);
+    return val_bool(g->rear_locked != 0);
 }
 
 static value_t board_attr_rear_key_set(struct object *self, const member_t *m, value_t v) {
@@ -506,9 +511,9 @@ static void *gbus_build_construct(struct object *self, const void *params, confi
         return NULL;
     g->desc = tnt_board(cfg);
     const char *key = machine_desc_option(cfg->desc, "keyswitch");
-    g->keyswitch = (key && strcmp(key, "locked") == 0)    ? ANS_KEY_LOCKED
-                   : (key && strcmp(key, "service") == 0) ? ANS_KEY_SERVICE
-                                                          : ANS_KEY_NORMAL;
+    g->keyswitch = (key && strcmp(key, ANS_KEY_ID_LOCKED) == 0)    ? ANS_KEY_LOCKED
+                   : (key && strcmp(key, ANS_KEY_ID_SERVICE) == 0) ? ANS_KEY_SERVICE
+                                                                   : ANS_KEY_NORMAL; // unlocked (or "normal")
     const char *psu = machine_desc_option(cfg->desc, "power_supplies");
     g->two_supplies = psu && strcmp(psu, "two") == 0;
     g->rear_locked = 1;

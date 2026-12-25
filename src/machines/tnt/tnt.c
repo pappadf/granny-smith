@@ -574,9 +574,9 @@ const storage_device_decl_t ans_default_storage[] = {
 // The front keyswitch, a construction input (gbus.c): Apple's position
 // names, Unlocked by default -- the machine's normal running position.
 static const config_value_decl_t ans_keyswitch_values[] = {
-    {.id = "unlocked", .label = "Unlocked"},
-    {.id = "service", .label = "Service"},
-    {.id = "locked", .label = "Locked"},
+    {.id = ANS_KEY_ID_UNLOCKED, .label = "Unlocked"},
+    {.id = ANS_KEY_ID_SERVICE, .label = "Service"},
+    {.id = ANS_KEY_ID_LOCKED, .label = "Locked"},
     {.id = NULL},
 };
 

@@ -140,7 +140,7 @@ ladder("ans700", 49152, "0048 MB Parity RAM", "075MHz 604, 50MHzBus", "1024KB Le
 -- The defaults: the front key Unlocked (Apple's normal running position,
 -- ServiceL and LockedL both high) and one supply, as the 700 shipped.
 machine.boot{model = "ans700", rom = vars.ROM}
-assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "normal", "the front keyswitch defaults to Unlocked")
+assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "unlocked", "the front keyswitch defaults to Unlocked")
 assert((machine.board.pci_bridge[0].gc.gbus.register1 & 0x6000) == 0x6000, "Unlocked reads ServiceL and LockedL high")
 assert(not machine.board.pci_bridge[0].gc.gbus.two_supplies, "the 700 defaults to one supply")
 
