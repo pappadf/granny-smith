@@ -52,7 +52,7 @@
 
 import { gsEval, gsEvalWithProgress, gsErrorText, isGsObject, isModuleReady } from './emulator';
 import { xferReadAll } from './xfer';
-import { reconcileUiWithMachine, prepareFreshMachine } from './boot';
+import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
 import { showNotification } from '@/state/toasts.svelte';
 import { routePrintLine } from './logSink';
 import { startActivity, endActivity } from '@/state/activity.svelte';
@@ -65,7 +65,8 @@ import {
   setUrlBootStage,
   skipQueuedUrlFiles,
 } from '@/state/urlBoot.svelte';
-import { setMounted, clearMounts } from '@/state/images.svelte';
+import { images, setMounted, clearMounts } from '@/state/images.svelte';
+import { configFromMounts } from '@/lib/recentMachines';
 import {
   canonicalParamName,
   planMediaFetch,
@@ -409,6 +410,16 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   }
 
   await reconcileUiWithMachine('boot');
+  // On the Home screen's Recent list like a machine from the dialog: its
+  // boot document and the stored media that went in (E1-22, E8-06).  The
+  // URL's vrom= is not part of it: the core finds that ROM among the stored
+  // ones, as for any boot.
+  await recordRecentBoot(
+    configFromMounts(
+      { model: chosen, rom: romPath, config: (config ?? undefined) as ConfigDocument | undefined },
+      images.mounted,
+    ),
+  );
   await prepareFreshMachine();
   // A medium that could not be had was said once, in a toast that is gone
   // long before anyone wonders why the Mac shows a question-mark disk:

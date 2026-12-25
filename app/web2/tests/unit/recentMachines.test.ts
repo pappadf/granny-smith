@@ -8,6 +8,8 @@ import {
   pushRecent,
   recentKey,
   recentLabel,
+  recentDetail,
+  configFromMounts,
   referencedFiles,
   type RecentMachine,
 } from '@/lib/recentMachines';
@@ -130,6 +132,87 @@ describe('recent machines', () => {
     expect(recentLabel({ name: 'Macintosh Plus', ram: null, config: { model: 'plus' } })).toBe(
       'Macintosh Plus',
     );
+  });
+
+  // E1-22: two Plus machines, one with two more disks, read the same.
+  it('counts the disks past the first: "+2 more disks"', () => {
+    const plus: MachineConfig = {
+      model: 'plus',
+      rom: ROM,
+      floppies: {
+        'machine.floppy.drive[0]': '/opfs/images/fd/Tools.dsk',
+        'machine.floppy.drive[1]': '/opfs/images/fd/Apps.dsk',
+      },
+      media: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/Sys.img' }],
+    };
+    expect(recentLabel({ name: 'Macintosh Plus', ram: '4 MB', config: plus })).toBe(
+      'Macintosh Plus · 4 MB · Sys.img · +2 more disks',
+    );
+    const one = { ...plus, floppies: { 'machine.floppy.drive[0]': '/opfs/images/fd/Tools.dsk' } };
+    expect(recentLabel({ name: 'Macintosh Plus', ram: '4 MB', config: one })).toBe(
+      'Macintosh Plus · 4 MB · Sys.img · +1 more disk',
+    );
+  });
+
+  it('details the whole configuration, one line each, for the tooltip', () => {
+    const c: MachineConfig = {
+      ...iicx(),
+      floppies: { 'machine.floppy.drive[0]': '/opfs/images/fd/Tools.dsk' },
+      media: [
+        { bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/A.img' },
+        { bay: 'machine.scsi.bus.device[1]', type: 'hd', path: '/opfs/images/hd/B.img' },
+        { bay: 'machine.scsi.bus.device[3]', type: 'cd', path: '/opfs/images/cd/C.iso' },
+      ],
+    };
+    expect(
+      recentDetail({
+        name: 'Macintosh IIcx',
+        ram: '8 MB',
+        options: ['AppleTalk: Active'],
+        cards: ['8•24 GC'],
+        config: c,
+      }).split('\n'),
+    ).toEqual([
+      'Macintosh IIcx · 8 MB',
+      'AppleTalk: Active',
+      'Card: 8•24 GC',
+      'Floppy disk 1: Tools.dsk',
+      'Hard disk 1: A.img',
+      'Hard disk 2: B.img',
+      'CD-ROM: C.iso',
+    ]);
+  });
+
+  it('keeps the tooltip through a reload, and reads an entry without one', () => {
+    const e = { ...entry(iicx()), detail: 'Macintosh IIcx · 8 MB' };
+    expect(parseRecent([e])[0].detail).toBe('Macintosh IIcx · 8 MB');
+    expect(parseRecent([entry(iicx())])[0]).not.toHaveProperty('detail');
+  });
+
+  // E1-22, E8-06: a machine started from a link is listed too, with the
+  // stored media the page attached.
+  it("a link's machine: its document and the media that went in", () => {
+    const c = configFromMounts(
+      { model: 'plus', rom: ROM },
+      {
+        '/opfs/images/fd/System_6_0_8.dsk': { kind: 'fd', bay: 'machine.floppy.drive[0]' },
+        '/opfs/images/hd/Sys.img': { kind: 'hd', bay: 'machine.scsi.bus.device[0]' },
+        '/opfs/images/cd/C.iso': { kind: 'cd', bay: 'machine.scsi.bus.device[3]' },
+      },
+    );
+    expect(c).toEqual({
+      model: 'plus',
+      rom: ROM,
+      floppies: { 'machine.floppy.drive[0]': '/opfs/images/fd/System_6_0_8.dsk' },
+      media: [
+        { bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/Sys.img' },
+        { bay: 'machine.scsi.bus.device[3]', type: 'cd', path: '/opfs/images/cd/C.iso' },
+      ],
+    });
+    // Nothing attached: the model's default, from the ROM.
+    expect(configFromMounts({ model: 'plus', rom: ROM }, {})).toEqual({ model: 'plus', rom: ROM });
+    // A stored entry of it passes the format check.
+    expect(parseRecent([entry(c)])).toHaveLength(1);
   });
 
   it('formats relative times', () => {

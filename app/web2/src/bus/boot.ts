@@ -26,7 +26,7 @@ import { debug, resetDebugSections } from '@/state/debug.svelte';
 import { logViews } from '@/state/logViews.svelte';
 import { refreshLogSettings } from '@/state/logSettings.svelte';
 import { formatRamKb } from '@/lib/machine';
-import { recentLabel } from '@/lib/recentMachines';
+import { recentDetail, recentLabel } from '@/lib/recentMachines';
 import { addRecentMachine } from '@/state/recent.svelte';
 
 // Read a model's capability probe from `catalog.profile().capabilities` and
@@ -188,19 +188,34 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
 
 // Put a machine that just booted on the Welcome page's Recent list, labelled
 // from the running machine (its name and RAM, after reconciliation) and the
-// profile's card names.  Recorded: New Machine (and a Recent relaunch, which
-// moves it to the top), both through initEmulator, and a dropped ROM's
-// default boot (bus/upload.ts).  Not recorded: URL-media boots -- the URL
-// is the way back to those, and their media may be scratch downloads -- and
-// checkpoint loads, which restore a saved state rather than boot a
-// configuration (the Checkpoints panel keeps those).
+// profile's card names, with the whole configuration as its tooltip.
+// Recorded: New Machine (and a Recent relaunch, which moves it to the top),
+// both through initEmulator, a dropped ROM's default boot (bus/upload.ts)
+// and a machine started from a link (bus/urlMedia.ts: the link's media are
+// stored in Images, never attached from the scratch area, so the entry
+// starts the machine again from them).  Not recorded: checkpoint loads,
+// which restore a saved state rather than boot a configuration (the
+// Checkpoints panel keeps those).
 export async function recordRecentBoot(config: MachineConfig): Promise<void> {
   const profile = await getProfile(config.model).catch(() => null);
   const cards = (config.config?.cards ?? []).map(
     (c) => profile?.cards.find((p) => p.id === c.card)?.label ?? c.card,
   );
+  // Every option the document sets but memory (the RAM is on the first
+  // line), by the labels the dialog shows.
+  const options = Object.entries(config.config?.options ?? {})
+    .filter(([id]) => id !== 'memory')
+    .map(([id, v]) => {
+      const o = profile?.options.find((p) => p.id === id);
+      const value = o?.values.find((c) => c.id === v)?.label ?? v;
+      return `${o?.label ?? id}: ${value}`;
+    });
   const name = machine.model ?? profile?.name ?? config.model;
-  addRecentMachine(config, recentLabel({ name, ram: machine.ram, cards, config }));
+  addRecentMachine(
+    config,
+    recentLabel({ name, ram: machine.ram, cards, config }),
+    recentDetail({ name, ram: machine.ram, options, cards, config }),
+  );
 }
 
 // --- After a machine appears: one reconciliation, every path --------------

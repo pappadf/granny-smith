@@ -174,6 +174,8 @@ size (a 2 GB disk is several minutes on a fast connection).
   with the running machine. Reopening the link therefore starts from the
   original disk again. To continue a machine you started from a link, use
   **Resume** or the Home screen (see [Saving and resuming](saving-and-resuming.md)).
+  The machine is also listed under **RECENT** on the Home screen, which
+  starts a new one from the stored disks without downloading them again.
 
 ### 5.4 When something fails
 

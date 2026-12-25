@@ -20,6 +20,7 @@ vi.mock('@/bus/emulator', async () => ({
 vi.mock('@/bus/boot', () => ({
   reconcileUiWithMachine: vi.fn(async () => {}),
   prepareFreshMachine: vi.fn(async () => {}),
+  recordRecentBoot: vi.fn(async () => {}),
 }));
 // Two floppy drives, both present in the default configuration, and one
 // hard disk (SCSI ID 0).
@@ -56,7 +57,7 @@ vi.mock('@/bus/media', () => ({
   detectFdDriveCount: vi.fn(async () => 2),
   insertFloppy: vi.fn(async (_p: string, _w: boolean | null, n = 0) => ({
     ok: true,
-    mount: { drive: n },
+    mount: { kind: 'fd', bay: `machine.floppy.drive[${n}]`, drive: n },
   })),
   attachHardDisk: vi.fn(async (_p: string, n: number) => ({ ok: true, mount: { bay: n } })),
   attachCdrom: vi.fn(async () => ({ ok: true, mount: {} })),
@@ -195,6 +196,13 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     expect(files.get(stored!)?.length).toBe(819200);
     expect(media.insertFloppy).toHaveBeenCalledWith(stored, null, 0);
     expect(scratchLeft()).toEqual([]);
+    // Listed under Recent, to start again from the stored floppy (E1-22).
+    const { recordRecentBoot } = await import('@/bus/boot');
+    expect(recordRecentBoot).toHaveBeenLastCalledWith({
+      model: 'plus',
+      rom: expect.stringMatching(/^\/opfs\/images\/rom\//),
+      floppies: { 'machine.floppy.drive[0]': stored },
+    });
   });
 
   // S1018-44: a file that is not a zip, named as one with a member path.

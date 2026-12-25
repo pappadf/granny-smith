@@ -11,9 +11,14 @@ interface RecentState {
 export const recent: RecentState = $state({ entries: [] });
 
 // Put a just-started machine on top of the list.
-export function addRecentMachine(config: MachineConfig, label: string): void {
+export function addRecentMachine(config: MachineConfig, label: string, detail?: string): void {
   // A snapshot: the list must not alias a caller's (possibly reactive) config.
-  const entry = { config: $state.snapshot(config) as MachineConfig, label, lastUsed: Date.now() };
+  const entry: RecentMachine = {
+    config: $state.snapshot(config) as MachineConfig,
+    label,
+    lastUsed: Date.now(),
+  };
+  if (detail) entry.detail = detail;
   recent.entries = pushRecent(recent.entries, entry);
 }
 

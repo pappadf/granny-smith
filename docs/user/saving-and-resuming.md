@@ -56,10 +56,13 @@ the toolbar.
 ## 3. Recent machines
 
 The Home screen lists up to eight machines you have started, under
-**RECENT**, with their model, memory and disks. Click one to start a *new*
+**RECENT** — from New Machine, a dropped ROM or a link — with their model,
+memory, first disk and how many more it has (`+2 more disks`); hold the
+pointer over one to see its whole configuration. Click one to start a *new*
 machine with the same configuration and disks (from the disks as stored,
-not with the old machine's changes). A disk that has since been deleted is
-marked *missing*. The **×** removes an entry.
+not with the old machine's changes; a link's machine uses the disks the
+link downloaded, from Images). A disk that has since been deleted is marked
+*missing*. The **×** removes an entry.
 
 ## 4. The Checkpoints panel
 
