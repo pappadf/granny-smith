@@ -145,9 +145,10 @@ kind of thing a future "optimization" would break.
 **bit 0 is the direction** (even = write, odd = read); the remaining header
 bytes are what goes on the I²C wire, which for these parts means the
 subaddress first. Writes get the ordinary 4-byte acknowledgement; reads append
-the data bytes to it. Only the two Philips slaves (`$8A`/`$8B` DMSD,
-`$B8`/`$B9` VDC) are on the bus — anything else gets an error packet and a
-warning, since the firmware's behavior for other addresses was never analysed.
+the data bytes to it. The board populates the bus: on the AV it holds the two
+Philips slaves (`$8A`/`$8B` DMSD, `$B8`/`$B9` VDC), on other machines their own
+parts (Control's synthesiser, the Gossamer's SPD EEPROMs); an address no slave
+answers gets an error packet and a warning.
 The chips themselves are [vdc.md](../../machines/av/vdc.md); the AV family puts
 them on the bus through `cuda_connect_i2c` (`av_vdc_connect`), so
 the model includes no family header.  The bus is one typed interface

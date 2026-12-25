@@ -188,7 +188,7 @@ Selection and identification:
   `rowBytes < $4000`) and against the card's framebuffer window
   (`custom_mode_fits`). Modes larger than the 1 MB minor window need the QD32
   re-open path (see gaps) and are rejected.
-- `vrom.identify` recognises a dumped copy of one of these generated images
+- `catalog.vroms.identify` recognises a dumped copy of one of these generated images
   **structurally** — a right-sized image whose board sResource carries the
   `granny-smith` VendorId, keyed to its card by its BoardId. A generated
   image has no fixed CRC to match.
@@ -220,6 +220,11 @@ splicing), identity (BoardId, vendor string, sResource names), and
 regeneration determinism.
 
 ## Known gaps
+
+- **SE30 personality** has no card registers to model: one fixed 1-bpp mode,
+  two pages switched by VIA1 PA6, and the slot-$E vSync interrupt gated by
+  VIA1 PB6 (see the `se30-701-gsvrom` row above).  Its sense, depth and CLUT
+  ops are no-ops by design.
 
 - **8•24 GC visible Finder.** The 8•24 GC accelerator extension attaches and
   the accelerator turns on against the substitute ROM (its BoardId `$2C`,

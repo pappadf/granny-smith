@@ -707,7 +707,7 @@ methods take the mode as a typed argument instead.
 
 ### WaitNextEvent-based Code (Standard Event Loop)
 
-1. `mouse-button down` → ADB event → ROM handler → `_PostEvent(mouseDown, 0)`
+1. `machine.input.mouse.click(true)` → ADB event → ROM handler → `_PostEvent(mouseDown, 0)`
 2. `_PostEvent` reads Mouse (`$0830`) → `event.where` = current position
 3. Application calls `WaitNextEvent` → gets the event record
 4. Application calls `FindWindow(event.where)` → identifies target window
@@ -727,9 +727,10 @@ ModalDialog runs its own event loop using GetNextEvent internally.  It needs:
 
 Same mechanism as above.
 
-### Why --global Button Alone Is Insufficient
+### Why a "global" Button Alone Is Insufficient
 
-`mouse-button --global` writes MBState but does **not** post a mouseDown
+A button set in `"global"` mode (`machine.input.mouse.click(true, "global")`)
+writes MBState but does **not** post a mouseDown
 event.  WaitNextEvent-based code never sees a click.  MBState alone only
 works for ModalDialog (which polls MBState directly in tight loops).
 
@@ -1048,10 +1049,10 @@ The globals read back one at a time: `Mouse`, `MTemp`, `MBState`, `CrsrNew`,
 
 ### Post a synthetic Mac OS event
 
-```
-post-event <what> <message>
-```
-
-Event codes: 1=mouseDown, 2=mouseUp, 3=keyDown, 7=diskEvt.  Useful when the
+There is no command for it: `post-event` was retired (§11) and is not
+registered.  Drive the input devices instead (`machine.input.mouse`,
+`machine.input.keyboard`), which reach the ROM's own event posting.  (The
+event codes, for reading a trace: 1=mouseDown, 2=mouseUp, 3=keyDown,
+7=diskEvt.)  This mattered when the
 ROM's normal event-posting path is broken (e.g., .Sony VBL task stopped
 polling).

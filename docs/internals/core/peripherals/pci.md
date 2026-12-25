@@ -11,7 +11,7 @@ module — see "Why not one expansion-bus abstraction" below.
 | `pci_card.h` | `pci_device_t` / `pci_device_ops_t` / `pci_card_kind_t` — the only header a card driver under `cards/` needs |
 | `config_space.h` / `config_space.c` | the generic type-0 header: IDs, class, command/status, BAR latch + sizing, expansion-ROM BAR, interrupt line |
 | `pci_class.c` | the slot and card objects the build engine makes (`machine.board.pci_bridge[b].slot[N]` and its `card` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
-| `cards/` | pluggable card drivers (`mach64gx.c`, `voodoo2.c`, `scripts53c8xx.c` / `sym53c825.c`, `cirrus54m30.c`) |
+| `cards/` | pluggable card drivers (`mach64gx.c`, `voodoo2*.c`, `rage128*.c`, `qd3d*.c`, `scripts53c8xx.c` / `sym53c825.c`, `cirrus54m30.c`) |
 
 Host **bridges** are chipset, so they live with their family
 (`machines/tnt/bandit.c`). The core never includes a machine header; the
