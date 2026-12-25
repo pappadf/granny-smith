@@ -264,8 +264,10 @@ static uint8_t fifo_pop(scsi_53c96_t *c) {
 }
 
 // Chip reset: same effect as hardware reset (ch. 2 "Chip Reset", ch. 4).
-// Config 1, 2 and 3 clear to $00, the clock conversion factor returns to 2,
-// the synchronous period to 5; time-out, transfer count and destination ID
+// Config 1's mode bits, Config 2 and Config 3 clear; Config 1's My Bus ID
+// (bits 2-0) "is not changed by any reset" (Config 1 register description,
+// data manual p. 33); the clock conversion factor returns to 2, the
+// synchronous period to 5; time-out, transfer count and destination ID
 // survive.  The chip then stays locked until a NOP is written.
 static void chip_reset(scsi_53c96_t *c) {
     fifo_flush(c);
@@ -274,7 +276,7 @@ static void chip_reset(scsi_53c96_t *c) {
     c->seq_step = 0;
     c->sync_period = 5; // defaults to 5 after reset (write addr 06)
     c->sync_offset = 0; // cleared by reset (write addr 07)
-    c->config1 = 0;
+    c->config1 &= 0x07; // My Bus ID survives every reset; the mode bits clear
     c->config2 = 0;
     c->config3 = 0;
     c->clock_conv = 2; // reset value of the clock conversion factor
@@ -388,7 +390,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
             post_interrupt(c, IR_FUNC_COMPLETE | IR_BUS_SERVICE);
             break;
         }
-        // CDB from the FIFO; run_cmd dispatches on the full CDB and moves
+        // CDB from the FIFO; scsi_run_cmd dispatches on the full CDB and moves
         // the bus out of COMMAND phase.
         while (byte_fifo_count(&c->fifo) > 0 && scsi_get_bus_phase(c->bus) == scsi_command)
             scsi_push_data_out_byte(c->bus, fifo_pop(c));

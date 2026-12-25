@@ -51,13 +51,7 @@ void scc_checkpoint(scc_t *restrict scc, checkpoint_t *checkpoint);
 
 // === Operations ===
 
-void scc_clock(scc_t *restrict scc, int n);
-
 void scc_reset(scc_t *restrict scc);
-
-void scc_set_dcd_a(scc_t *restrict scc, unsigned char val);
-
-void scc_set_dcd_b(scc_t *restrict scc, unsigned char val);
 
 void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd);
 
@@ -220,8 +214,8 @@ size_t scc_channel_take_sent(scc_t *scc, unsigned int ch, uint8_t *out, size_t m
 // the node's path, checkpoint_blocks.h).
 struct object *scc_object(scc_t *self);
 
-// The SCC as the build engine makes it (machine_build.h), with no parameters;
-// the board connects its interrupt.
+// The SCC as the build engine makes it (machine_build.h), from its
+// parameters (scc_params_t); the board connects its interrupt.
 struct class_desc;
 extern const struct class_desc scc_class;
 

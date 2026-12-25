@@ -61,9 +61,6 @@ int card_slot_table_check(slot_opts_t *table, int n_slots, card_entry_check_fn c
 bool card_slot_entry_valid(slot_opts_t *e, int slot, card_entry_check_fn check, const void *slots, const char *model,
                            char *why, size_t why_len);
 
-// The monitor rows a slot entry may name: a card kind's `monitors` (a
-// sentinel-terminated card_monitor_t array, NULL for a card without video).
-
 // Does `monitor` (slot_opts_t.monitor) name a row of `rows`?  "" (the card's
 // default) and "none" (nothing plugged in) always do.  The one check of an
 // entry's monitor, for both buses.

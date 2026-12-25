@@ -721,13 +721,12 @@ TEST(short_transfer_ignores_a_pump_that_stopped_on_its_own) {
 }
 
 // After a hard reset or Reset Chip the chip executes nothing until a NOP is
-// written; the reset also returns Config 1 to $00 and the clock conversion
-// factor to 2.
+// written; the reset clears Config 1's mode bits but keeps its bus ID.
 TEST(reset_chip_locks_until_nop) {
     setup();
     wr(0x8, 0x47); // Config 1: bus ID 7, parity
     wr(R_COMMAND, 0x02); // Reset Chip
-    ASSERT_EQ_INT(0, rd(0x8));
+    ASSERT_EQ_INT(0x07, rd(0x8)); // My Bus ID kept, parity bit cleared
     wr(R_STATUS, 0);
     wr(R_COMMAND, 0x42); // a select, while locked
     ASSERT_EQ_INT(MB_free, mb.phase); // ...not executed

@@ -64,19 +64,22 @@ LOG_USE_SHARED(floppy);
 // several times its nominal milliseconds; the values below sit well inside
 // the nominal figure as well.
 
-// Motor on to /Ready: 600 ms typical, 1 s max [µPD72070 §4.4.3, §5.2]; the
+// Motor on to /Ready: 600 ms typical, 1 s max [µPD72070 spec p. 112, Set
+// Motor Control; §5.2, p. 172]; the
 // shared module's spin-up time is used so every controller agrees.
 #define NA_MOTOR_ON_NS (400.0e6)
-// Drive mode change (GCR <-> MFM): 800 ms max [µPD72070 §4.4.1].
+// Drive mode change (GCR <-> MFM): 800 ms max [µPD72070 spec p. 111, Set
+// Drive Mode].
 #define NA_MODE_NS (50.0e6)
 // One head step plus its share of settling: 12 ms track-to-track max and
 // 30 ms settle on the Apple drive [Apple 3.5-inch drive spec §2.3.4], with
 // the /Ready window 18 ms per track [µPD72070 Table 4.4.1].
 #define NA_STEP_NS   (3.0e6)
 #define NA_SETTLE_NS (15.0e6)
-// Eject to the /CSTIN change: up to 1.5 s [µPD72070 §5.2].
+// Eject to the /CSTIN change: up to 1.5 s [µPD72070 spec §5.2, p. 175].
 #define NA_EJECT_NS (500.0e6)
-// GCR address/data mark search: 400 ms [µPD72070 §4.9.4].  MFM searches
+// GCR address/data mark search: 400 ms [µPD72070 spec p. 87, Read Data;
+// p. 94, Read ID].  MFM searches
 // for two index pulses, i.e. two revolutions (na_search_ns).
 #define NA_GCR_SEARCH_NS (400.0e6)
 // A command that fails before touching the medium still takes the chip a
@@ -181,7 +184,18 @@ static void na_set_int(new_age_t *na, bool level) {
 }
 
 // Record the cause Sense Interrupt Status will return, and raise INT.
+static image_t *na_image(const new_age_t *na, int d);
+
+// ST0 as Apple mode reports it [µPD72070 spec §3.1.9]: bit 0 the drive, bit
+// 1 not the drive number's high bit but /CSTIN -- set when the drive holds
+// no medium.
+static uint8_t na_st0(const new_age_t *na, uint8_t st0) {
+    int d = st0 & 1;
+    return (uint8_t)((st0 & ~0x03u) | (unsigned)d | (na_image(na, d) ? 0 : NEW_AGE_ST0_FIN));
+}
+
 static void na_interrupt(new_age_t *na, uint8_t st0, bool seek_end, uint8_t pcn) {
+    st0 = na_st0(na, st0);
     na->int_pending = 1;
     na->int_seek_end = seek_end ? 1 : 0;
     na->int_st0 = st0;
@@ -214,9 +228,17 @@ static image_t *na_image(const new_age_t *na, int d) {
     return na_drive_exists(na, d) ? floppy_drive_image(na->fd, (unsigned)d) : NULL;
 }
 
-// /Ready: a medium in place and the spindle at speed.
+// Is drive `d` there and its ENBL_B pin asserted?  "ENBL_B enables all
+// communication" with an Apple drive: a disabled drive takes no command and
+// drives no status line [µPD72070 spec p. 110, Set Enable Control].
+static bool na_drive_enabled(const new_age_t *na, int d) {
+    return na_drive_exists(na, d) && (na->enabled & (1u << d));
+}
+
+// /Ready: an enabled drive with a medium in place and the spindle at speed.
 static bool na_ready(const new_age_t *na, int d) {
-    return na_image(na, d) && floppy_drive_motor_on(na->fd, (unsigned)d) && na->motor_ready[d];
+    return na_drive_enabled(na, d) && na_image(na, d) && floppy_drive_motor_on(na->fd, (unsigned)d) &&
+           na->motor_ready[d];
 }
 
 // The medium's geometry and the format it carries now.
@@ -264,7 +286,8 @@ static double na_until_slot_end(const new_age_t *na, const floppy_media_t *m, in
     return (n + (double)ahead + 1.0) * slot - now;
 }
 
-// Sector numbering: MFM headers count from 1, GCR from 0 [µPD72070 §4.8.1].
+// Sector numbering: MFM headers count from 1 (the IBM format), GCR from 0
+// (the Macintosh format).
 static int na_first_sector(bool mfm) {
     return mfm ? 1 : 0;
 }
@@ -282,13 +305,14 @@ static bool na_can_read(const new_age_t *na, int d, const floppy_media_t *m, boo
 }
 
 // ST3: every bit is an active-low drive line, read through the multiplexed
-// status protocol [µPD72070 §3.1.12, §4.4.6].  A missing drive floats every
+// status protocol [µPD72070 spec §3.1.12; p. 105, Sense Drive Status].  A missing drive floats every
 // line high ($FF), which is the driver's drive-absent test (Open).  The
 // SuperDrive is a 2 MB-class drive (bit 3) that is not a 4 MB Typhoon
 // (bit 2 high); an empty drive reads write-protected and not ready.
 static uint8_t na_st3(const new_age_t *na, int d) {
-    if (!na_drive_exists(na, d))
-        return 0xFF;
+    if (!na_drive_enabled(na, d))
+        return 0xFF; // absent, or not enabled: every line floats
+
     image_t *img = na_image(na, d);
     floppy_media_t m;
     bool hd = na_media(na, d, &m) && m.hd;
@@ -323,6 +347,7 @@ static void na_arm(new_age_t *na, int kind, int drive, double delay_ns) {
 
 // The seven-byte result of the data commands: ST0-ST2 and the ID.
 static void na_finish(new_age_t *na) {
+    na->x_st0 = na_st0(na, na->x_st0);
     na->result[0] = na->x_st0;
     na->result[1] = na->x_st1;
     na->result[2] = na->x_st2;
@@ -384,7 +409,6 @@ static void na_start_data(new_age_t *na) {
     na->x_st0 = (uint8_t)((na->x_head ? NEW_AGE_ST0_HD : 0) | d);
     na->x_st1 = na->x_st2 = 0;
     na->x_tc = 0;
-    na->x_count = 0;
     na->phase = NA_EXEC;
 
     floppy_media_t m;
@@ -446,7 +470,8 @@ static void na_start_data(new_age_t *na) {
         // Formatting lays the track down from scratch: what was on it does
         // not matter, only that the drive is in the mode the opcode frames.
         // The write starts at the index in MFM and anywhere in GCR
-        // [µPD72070 §4.7]; either way one revolution passes.
+        // [µPD72070 spec p. 54, Format A Track]; either way one revolution
+        // passes.
         if ((na->drive_mfm[d] != 0) != mfm || !have) {
             na->x_st0 |= NEW_AGE_ST0_EC;
             na_arm(na, NA_EV_XFER, d, NA_SHORT_NS);
@@ -461,9 +486,11 @@ static void na_start_data(new_age_t *na) {
         return;
     }
     if (base == 0x02) {
-        // Read A Track reads sectors in the order they pass and so cannot
-        // read interleaved media; every Mac format is interleaved, so it
-        // ends with ND [µPD72070 §5.1.7].
+        // Read A Track is not modelled.  The chip reads the sectors as they
+        // pass, setting ND when that order is not sequential (interleaved
+        // GCR) but transferring the data anyway [µPD72070 spec p. 186]; on
+        // the 1:1 MFM formats it would succeed.  The shipped driver never
+        // issues it, so the model ends it with ND and no data.
         na->x_st1 = NEW_AGE_ST1_ND;
         na_arm(na, NA_EV_XFER, d, na_rev_ns(&m, track));
         return;
@@ -514,11 +541,21 @@ static void na_step_read(new_age_t *na, const floppy_media_t *m, int track, bool
         }
     }
     LOG_OBJ(floppy_object(na->fd), 4, "read C%d H%d R%d", track, na->x_head, na->x_r);
-    na->x_count++;
+}
+
+// A GCR sector's 12 tag bytes after a write with TB = 0: "Data in the 12 Tag
+// bytes are automatically filled with zeroes" [µPD72070 spec p. 117, Write
+// Data].  Apple's driver never sets TB.  MFM sectors have no tags; an image
+// without a tag area takes none.
+static void na_zero_tags(const floppy_media_t *m, int track, int side, int idx, bool mfm) {
+    static const uint8_t zeros[12];
+    if (mfm)
+        return;
+    disk_write_tag(m->img, floppy_media_sector_offset(m, track, side, idx) / FLOPPY_SECTOR_BYTES, zeros, sizeof zeros);
 }
 
 // One sector of Write Data.  Terminal count mid-field zero-fills the rest
-// [µPD72070 §4.8.6].
+// [µPD72070 spec p. 116, Write Data].
 static void na_step_write(new_age_t *na, const floppy_media_t *m, int track, bool mfm) {
     int idx = (int)na->x_r - na_first_sector(mfm);
     uint8_t buf[FLOPPY_SECTOR_BYTES];
@@ -538,8 +575,8 @@ static void na_step_write(new_age_t *na, const floppy_media_t *m, int track, boo
         na_fail(na, NEW_AGE_ST1_ND, 0);
         return;
     }
+    na_zero_tags(m, track, na->x_head, idx, mfm);
     LOG_OBJ(floppy_object(na->fd), 4, "write C%d H%d R%d", track, na->x_head, na->x_r);
-    na->x_count++;
 }
 
 // The format the track's command lays down: the GCR format byte names the
@@ -575,8 +612,8 @@ static uint64_t na_format_bytes(floppy_format_t fmt) {
 }
 
 // Format A Track / Format/Write: one revolution has passed.  Each sector
-// costs four DMA bytes (C, H, R, N) [µPD72070 §4.7], Format/Write a further
-// 512 of data [µPD72070 §4.7.2]; Format A Track fills the data field with
+// costs four DMA bytes (C, H, R, N) [µPD72070 spec p. 54, Format A Track],
+// Format/Write a further 512 of data [p. 56, Format/Write]; Format A Track fills the data field with
 // the filler byte.  Sector numbers outside the track — Apple's <LW7> erase
 // pass sends $3F for every one — lay down nothing readable.
 static void na_step_format(new_age_t *na, int track, bool mfm) {
@@ -627,9 +664,12 @@ static void na_step_format(new_age_t *na, int track, bool mfm) {
         // Out-of-track numbers lay down nothing readable, quietly; a sector
         // the track holds that cannot be written fails the command
         bool in_track = id[0] == track && idx >= 0 && idx < floppy_media_spt(&m, track) && na->x_head < m.sides;
-        if (known && in_track && !floppy_media_write_sector(&m, track, na->x_head, idx, data)) {
-            na_fail(na, NEW_AGE_ST1_ND, 0);
-            return;
+        if (known && in_track) {
+            if (!floppy_media_write_sector(&m, track, na->x_head, idx, data)) {
+                na_fail(na, NEW_AGE_ST1_ND, 0);
+                return;
+            }
+            na_zero_tags(&m, track, na->x_head, idx, mfm);
         }
     }
     LOG_OBJ(floppy_object(na->fd), 3, "format C%d H%d: %u sectors, format byte $%02X", track, na->x_head, na->x_sc,
@@ -686,8 +726,10 @@ static void na_xfer_step(new_age_t *na) {
     }
     if (last >= na->x_eot) {
         // The range ran out with the channel still asking for bytes: "If TC
-        // is not used ... Abnormal Termination will be set (ST0 = 40) and End
-        // of Cylinder will be set (ST1 = 80)" [µPD72070 §2.3].
+        // signal is not used ... the Abnoraml Termination will be set (ST0 =
+        // 40) and End of Cylinder will be set (ST0 = 80)" [µPD72070 spec §2.1,
+        // p. 24, the TC pin].  The second "ST0" is the datasheet's slip: End
+        // of Cylinder is ST1 bit 7 (§3.1.10).
         na_update_id(na, last, mfm);
         na_fail(na, NEW_AGE_ST1_EN, 0);
         return;
@@ -746,12 +788,12 @@ static void na_event(void *source, uint64_t data) {
             na->motor_ready[d] = 1;
             na_interrupt(na, (uint8_t)d, false, 0);
         } else {
-            // /Ready never came: abort with EC [µPD72070 §4.4.3].
+            // /Ready never came: abort with EC [µPD72070 spec p. 112].
             na_interrupt(na, (uint8_t)(NEW_AGE_ST0_ABNORMAL | NEW_AGE_ST0_EC | NEW_AGE_ST0_NR | d), false, 0);
         }
         return;
     case NA_EV_MODE:
-        if (na_drive_exists(na, d))
+        if (na_drive_enabled(na, d))
             na_interrupt(na, (uint8_t)d, false, 0);
         else
             na_interrupt(na, (uint8_t)(NEW_AGE_ST0_ABNORMAL | NEW_AGE_ST0_EC | d), false, 0);
@@ -770,7 +812,7 @@ static void na_event(void *source, uint64_t data) {
 // last reported, and on a change raise INT with IC = %11 [µPD72070 §3.1.9]
 // and hold off for 100 ms.  Suspended while any drive is enabled — "the
 // FDC can not poll the status for the two FDDs while one ENBL_B pin is
-// active" [µPD72070 §4.4.2] — and while an interrupt waits to be collected.
+// active" [µPD72070 spec p. 110, Set Enable Control] — and while an interrupt waits to be collected.
 static void na_poll_event(void *source, uint64_t data) {
     (void)data;
     new_age_t *na = (new_age_t *)source;
@@ -818,7 +860,7 @@ static void na_execute(new_age_t *na) {
             na_enter_result(na, 1, false);
         }
         return;
-    case 0x04: // Sense Drive Status → ST3; does NOT interrupt [§5.1.1]
+    case 0x04: // Sense Drive Status → ST3; does NOT interrupt [p. 105]
         na->result[0] = na_st3(na, d);
         LOG_OBJ(floppy_object(na->fd), 3, "drive %d ST3=$%02X", d, na->result[0]);
         na_enter_result(na, 1, false);
@@ -831,12 +873,13 @@ static void na_execute(new_age_t *na) {
     case 0x13: // Configure (FIFO and implied-seek setup; nothing to model)
         na->phase = NA_IDLE;
         return;
-    case 0x03: // Specify: only ND matters in Apple mode [§4.4.10]
-        na->non_dma = na->cmd[2] & 1;
+    case 0x03: // Specify: only ND matters in Apple mode [p. 113]
+        // Non-DMA transfer is not modelled: the data would still move by DMA
+        if (na->cmd[2] & 1)
+            LOG_OBJ(floppy_object(na->fd), 1, "Specify ND=1: non-DMA mode is not modelled; transfers stay DMA");
         na->phase = NA_IDLE;
         return;
-    case 0x32: // Select Drive Type (latches: the driver issues it once per reset)
-        na->drive_type = na->cmd[1] & 3;
+    case 0x32: // Select Drive Type (the driver issues it once per reset; nothing depends on it)
         na->phase = NA_IDLE;
         return;
     case 0x12: // Perpendicular Mode
@@ -845,7 +888,7 @@ static void na_execute(new_age_t *na) {
         return;
 
     case 0x07: // Recalibrate
-    case 0x0F: { // Seek — fully handshaked, no step rate [§5.1.7]
+    case 0x0F: { // Seek — fully handshaked, no step rate [p. 187]
         na->phase = NA_IDLE;
         int target = op == 0x07 ? 0 : na->cmd[2];
         if (target >= FLOPPY_NUM_TRACKS)
@@ -869,39 +912,45 @@ static void na_execute(new_age_t *na) {
     }
 
     case 0x9B: // Set Enable Control on
-    case 0x1B: // ... off — always a normal termination [§4.4.2]
-        if (op & 0x80)
-            na->enabled |= (uint8_t)(1u << dd);
-        else
+    case 0x1B: // ... off — always a normal termination [p. 110]
+        if (op & 0x80) {
+            // Only one ENBL_B pin can be active [p. 110]: enabling one
+            // drive disables the other (a host error the driver never makes)
+            if (na->enabled & ~(1u << dd))
+                LOG_OBJ(floppy_object(na->fd), 1, "Set Enable Control on drive %d with drive %d enabled", dd, dd ^ 1);
+            na->enabled = (uint8_t)(1u << dd);
+        } else {
             na->enabled &= (uint8_t) ~(1u << dd);
+        }
         na->phase = NA_IDLE;
         na_interrupt(na, (uint8_t)d, false, 0);
         return;
-    case 0x9A: // Set Motor Control on: the /Ready handshake [§4.4.3]
+    case 0x9A: // Set Motor Control on: the /Ready handshake [p. 112]
         na->phase = NA_IDLE;
-        if (na_drive_exists(na, dd))
+        if (na_drive_enabled(na, dd))
             floppy_mech_set_motor(na->fd, (unsigned)dd, true);
         remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_MOTOR << 8) | dd));
         na_arm(na, NA_EV_MOTOR, dd, na->motor_ready[dd] ? NA_SHORT_NS : NA_MOTOR_ON_NS);
         return;
     case 0x1A: // ... off
         na->phase = NA_IDLE;
-        if (na_drive_exists(na, dd))
+        if (na_drive_enabled(na, dd))
             floppy_mech_set_motor(na->fd, (unsigned)dd, false);
         na->motor_ready[dd] = 0;
         remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_MOTOR << 8) | dd));
         na_interrupt(na, (uint8_t)d, false, 0);
         return;
     case 0x1C: // Set Drive Mode GCR
-    case 0x5C: // ... MFM — reconfigures the DRIVE [§4.4.1]
+    case 0x5C: // ... MFM — reconfigures the DRIVE [p. 111]
         na->phase = NA_IDLE;
-        na->drive_mfm[dd] = op == 0x5C;
+        if (na_drive_enabled(na, dd))
+            na->drive_mfm[dd] = op == 0x5C;
         remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_MODE << 8) | dd));
         na_arm(na, NA_EV_MODE, dd, NA_MODE_NS);
         return;
     case 0x52: // Eject: an immediate normal termination, the medium later
         na->phase = NA_IDLE;
-        if (na_image(na, dd) && !na->eject_pending[dd]) {
+        if (na_drive_enabled(na, dd) && na_image(na, dd) && !na->eject_pending[dd]) {
             na->eject_pending[dd] = 1;
             floppy_mech_set_motor(na->fd, (unsigned)dd, false);
             na->motor_ready[dd] = 0;
@@ -944,7 +993,7 @@ static uint8_t na_msr(const new_age_t *na) {
         msr |= NEW_AGE_MSR_D0I;
     if (n < 2)
         msr |= NEW_AGE_MSR_D1I;
-    // D*B: a seek in flight, or its end not yet collected [§3.1.2].
+    // D*B: a seek in flight, or its end not yet collected [§3.1.1, pp. 32-33].
     for (int d = 0; d < 2; d++) {
         bool pending_end = na->int_pending && na->int_seek_end && (na->int_st0 & 1) == d;
         if (na->seeking[d] || pending_end)
@@ -984,8 +1033,10 @@ uint8_t new_age_peek(new_age_t *na, unsigned reg) {
 void new_age_write(new_age_t *na, unsigned reg, uint8_t value) {
     if (reg == NEW_AGE_REG_STATUS) { // DRR
         if (value & 0x80) {
-            // S/W RST, self-clearing [§3.1.3]: the chip reinitialises and
-            // the rest of the byte is what the register then holds.
+            // S/W RST, self-clearing [§3.1.3]: the chip reinitialises.  The
+            // rest of the byte is taken as what the register then holds -- an
+            // assumption the datasheet leaves open; the shipped driver
+            // rewrites DRR before every rate-dependent command anyway.
             LOG_OBJ(floppy_object(na->fd), 2, "DRR software reset ($%02X)", value);
             new_age_reset(na);
         }
@@ -1004,7 +1055,7 @@ void new_age_write(new_age_t *na, unsigned reg, uint8_t value) {
         na->cmd_expect = (uint8_t)na_cmd_len(value);
         if (na->cmd_expect == 0) {
             // An undefined or Apple-mode-illegal opcode: straight to a
-            // one-byte result, ST0 = $80 [§3.3.2].
+            // one-byte result, ST0 = $80 [p. 57, Invalid].
             LOG_OBJ(floppy_object(na->fd), 1, "invalid command $%02X", value);
             na->cmd[0] = value;
             na->result[0] = NEW_AGE_ST0_INVALID;
@@ -1054,9 +1105,7 @@ void new_age_reset(new_age_t *na) {
     na->int_pending = 0;
     na->int_seek_end = 0;
     na->drr = 0x02; // 250 kbps, the reset default [§3.1.3]
-    na->drive_type = 0; // conventional FDD
     na->perp = 0;
-    na->non_dma = 0;
     na->enabled = 0; // the ENBL pins float inactive
     // The firmware starts over at "Initialize FDC": the poller's memory of
     // each drive's /CSTIN is gone, so a medium already in place is reported

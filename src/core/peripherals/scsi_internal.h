@@ -20,20 +20,20 @@
 // Constants and Macros
 // ============================================================================
 
-// Register offsets (NCR 5380, active-low accent notation from [5])
-#define CDR   0 // current scsi data register
-#define ODR   0 // output data register
-#define ICR   1 // initiator command register
-#define MR    2 // mode register
-#define TCR   3 // target command register
-#define CSR   4 // current scsi bus status register
-#define SER   4 // select enable register
-#define BSR   5 // bus and status register
-#define DMA   5 // start dma send
-#define TDMA  6 // start dma target receive
-#define IDR   6 // input data register
-#define IDMA  7 // start dma initiator receive
-#define RESET 7 // reset parity/interrupt
+// Register offsets (NCR 5380 design manual, section 6)
+#define NCR5380_CDR   0 // current scsi data register
+#define NCR5380_ODR   0 // output data register
+#define NCR5380_ICR   1 // initiator command register
+#define NCR5380_MR    2 // mode register
+#define NCR5380_TCR   3 // target command register
+#define NCR5380_CSR   4 // current scsi bus status register
+#define NCR5380_SER   4 // select enable register
+#define NCR5380_BSR   5 // bus and status register
+#define NCR5380_DMA   5 // start dma send
+#define NCR5380_TDMA  6 // start dma target receive
+#define NCR5380_IDR   6 // input data register
+#define NCR5380_IDMA  7 // start dma initiator receive
+#define NCR5380_RESET 7 // reset parity/interrupt
 
 // Initiator command register bits
 #define ICR_DB  0x01 // assert data bus
@@ -193,9 +193,9 @@
 #define SCSI_FORMAT_DEFECT_HEADER 4
 
 // Block size and buffer limits
-#define BLOCK_SIZE 512
-#define BUF_LIMIT  (BLOCK_SIZE * 256)
-// Largest CDB cmd_size() can ask for: a group 5 (twelve-byte) command.  This
+#define SCSI_BLOCK_SIZE 512
+#define BUF_LIMIT       (SCSI_BLOCK_SIZE * 256)
+// Largest CDB scsi_cmd_size() can ask for: a group 5 (twelve-byte) command.  This
 // only sizes the expected-byte count for the COMMAND phase; buf.data itself is
 // a BUF_LIMIT allocation, so the slot costs nothing.
 #define MAX_CMD_SIZE 12
@@ -207,12 +207,7 @@
 // SCSI bus phases are declared in the public scsi.h (external bus
 // masters need them for the bus-master helpers).
 
-// SCSI device type (HD vs CD-ROM)
-enum scsi_device_type {
-    scsi_dev_none = 0,
-    scsi_dev_hd,
-    scsi_dev_cdrom,
-};
+// The SCSI device type (enum scsi_device_type) is declared in scsi.h.
 
 // Forward typedef (matches scsi.h)
 typedef struct scsi scsi_t;
@@ -232,7 +227,7 @@ struct scsi {
     /* Plain POD fields first (no pointers) */
     struct {
         scsi_phase_t phase;
-        scsi_phase_t saved_phase; // phase before MESSAGE OUT (phase_resume returns to it)
+        scsi_phase_t saved_phase; // phase before MESSAGE OUT (scsi_phase_resume returns to it)
         int initiator;
         int target;
         // REQ and BSY are bus signals, not chip state.  They used to be
@@ -326,15 +321,6 @@ struct scsi {
         size_t pos; // data-in read cursor: index of the next byte to deliver
     } buf;
 
-    // The NCR 5380 driving this bus, or NULL on the machines that have none.
-    // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
-    // carry a full 5380 register file inside this struct and never touch it,
-    // because the chip and the wire were one allocation.
-    //
-    // This is the bus knowing what is attached to it, which is the direction
-    // the dependency should run.  The other three controllers need no such
-    // pointer: they are pure clients, driving the bus through scsi.h and
-    // reading it through scsi_get_bus_phase().
     // ---- NOT saved -------------------------------------------------------
 
     // The medium in each slot.  Held out here rather than inside devices[] so
@@ -373,6 +359,15 @@ struct scsi {
     struct scheduler *sched;
     sched_event_t ev_drq_service, ev_status_irq, ev_select_timeout; // its event types (scheduler handles)
 
+    // The NCR 5380 driving this bus, or NULL on the machines that have none.
+    // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
+    // carry a full 5380 register file inside this struct and never touch it,
+    // because the chip and the wire were one allocation.
+    //
+    // This is the bus knowing what is attached to it, which is the direction
+    // the dependency should run.  The other three controllers need no such
+    // pointer: they are pure clients, driving the bus through scsi.h and
+    // reading it through scsi_get_bus_phase().
     scsi_5380_t *chip5380;
 
     struct object *object; // top-level scsi node
@@ -396,11 +391,6 @@ struct scsi {
         uint8_t signals; // the BSY/REQ levels last logged (0xFF: none yet)
     } log;
 };
-
-// The controller operation running on `bus` (a 53C96 sequence command, a
-// MESH sequence, a SCRIPTS run, a DMA transfer), as the parent span of the
-// bus commands it starts; 0 when it ends
-void scsi_bus_set_op_span(scsi_t *bus, uint32_t span);
 
 // Logs a selection nobody answered (the 5380, whose driver times out itself)
 void scsi_bus_log_select_timeout(scsi_t *bus, int target);
@@ -490,23 +480,23 @@ struct scsi_5380 {
 // Narrowing the first list is the measure of progress on that.
 
 // Bus internals the 5380 still reaches for.
-size_t cmd_size(uint8_t opcode);
-void command_complete(scsi_t *scsi);
-uint8_t next_byte(scsi_t *scsi);
-void phase_arbitration(scsi_t *scsi);
-void phase_command(scsi_t *scsi);
-void phase_free(scsi_t *scsi);
-void phase_message_out(scsi_t *scsi);
-void phase_resume(scsi_t *scsi);
-const char *phase_name(int p);
-void phase_selection(scsi_t *scsi);
-void run_cmd(scsi_t *scsi);
+size_t scsi_cmd_size(uint8_t opcode);
+void scsi_command_complete(scsi_t *scsi);
+uint8_t scsi_next_byte(scsi_t *scsi);
+void scsi_phase_arbitration(scsi_t *scsi);
+void scsi_phase_command(scsi_t *scsi);
+void scsi_phase_free(scsi_t *scsi);
+void scsi_phase_message_out(scsi_t *scsi);
+void scsi_phase_resume(scsi_t *scsi);
+const char *scsi_phase_name(int p);
+void scsi_phase_selection(scsi_t *scsi);
+void scsi_run_cmd(scsi_t *scsi);
 bool scsi_buf_ensure(scsi_t *scsi, size_t bytes);
 
-// 5380 services the bus calls back into.  Three of these are the chip's
-// interrupt and DRQ wiring, which the bus pokes when a phase changes; the
-// fourth is the pseudo-DMA byte path.  A bus that did not know which chip was
-// attached would not need any of them -- see the notes in scsi_bus.c.
+// 5380 services the bus calls back into: the chip's interrupt and DRQ wiring,
+// which the bus pokes when a phase changes, its reactions to bus events, and
+// the pseudo-DMA byte path.  A bus that did not know which chip was attached
+// would not need any of them -- see the notes in scsi_bus.c.
 void scsi_cancel_drq_service(scsi_t *scsi);
 void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value);
 void scsi_update_drq(scsi_t *scsi);
@@ -523,25 +513,26 @@ void scsi_bus_register_events(scsi_t *bus);
 // Phase Transition Helpers (defined in scsi_bus.c, used by scsi_cdrom.c)
 // ============================================================================
 
-// Transition SCSI bus to data-in phase (target to initiator)
-// Phase names, indexed by scsi_phase_t.  Defined in scsi_bus.c; the object
-// model in scsi.c renders the enum from the same table.
+// Phase names, indexed by scsi_phase_t and NULL-terminated.  Defined in
+// scsi_bus.c; the log and the object model in scsi.c render from it.
 extern const char *const SCSI_PHASE_NAMES[];
 
-void phase_data_in(scsi_t *scsi, int bytes);
+// Transition SCSI bus to data-in phase (target to initiator)
+
+void scsi_phase_data_in(scsi_t *scsi, int bytes);
 
 // Transition SCSI bus to data-out phase (initiator to target)
-void phase_data_out(scsi_t *scsi, int bytes);
+void scsi_phase_data_out(scsi_t *scsi, int bytes);
 
 // Let a pending DATA OUT settle become visible if its time has come.  Called
 // from every point that can observe the phase or offer a byte.
 void scsi_bus_settle_poll(scsi_t *scsi);
 
 // Transition SCSI bus to status phase
-void phase_status(scsi_t *scsi, uint8_t status);
+void scsi_phase_status(scsi_t *scsi, uint8_t status);
 
 // Transition SCSI bus to message-in phase
-void phase_message_in(scsi_t *scsi, uint8_t message);
+void scsi_phase_message_in(scsi_t *scsi, uint8_t message);
 
 // Arm a DATA IN phase for a response of `have` bytes against the allocation
 // length `alloc` the CDB carried.  Returns the number of bytes armed; 0 means

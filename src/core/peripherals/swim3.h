@@ -18,7 +18,11 @@
 // Contract references: Apple, SWIM3 Engineering Requirements
 // Specification v1.2 (3/24/93); Apple, "Guide to the Macintosh Family
 // Hardware", 2nd ed.; Apple, "Power Macintosh Computers" Developer Note
-// (1994), Table 3-7.  See docs/internals/core/peripherals/swim3.md.
+// (1994), Table 3-7.  The ERS has no section numbers, so the comments in
+// swim3.[ch] and swim3_xfer.c cite the facts by the section of the
+// reference page, docs/reference/machines/pdm/swim3.md ("reference page
+// §n"), which collects them with their sources.  See also
+// docs/internals/core/peripherals/swim3.md.
 
 #ifndef GS_CORE_PERIPHERALS_SWIM3_H
 #define GS_CORE_PERIPHERALS_SWIM3_H
@@ -40,10 +44,6 @@ struct scheduler;
 // closed or cannot move the byte — the engine treats that as an over/under-
 // run, exactly as the chip's FIFO would.  `set_irq` drives the chip's IRQ
 // pin level into the board's interrupt fabric.
-// The cell's event types, for the class of each board's cell: the timer and
-// the transfer engine (each saved).
-extern const event_decl_t swim3_events[];
-
 typedef struct swim3_backend {
     bool (*dma_running)(void *ctx);
     bool (*dma_get)(void *ctx, uint8_t *out);
@@ -52,13 +52,17 @@ typedef struct swim3_backend {
     void *ctx;
 } swim3_backend_t;
 
+// The cell's event types, for the class of each board's cell: the timer and
+// the transfer engine (each saved).
+extern const event_decl_t swim3_events[];
+
 // === Chip state ==============================================================
 
 // Plain data first — a board checkpoints the prefix as part of its own
 // state; the pointer tail is outside the block and bound once, when the
 // machine is built (swim3_bind in the board's connect).
 typedef struct swim3 {
-    // reg 1 Timer: a 1 us countdown (SWIM3-ERS:76).  `timer` is the loaded
+    // reg 1 Timer: a 1 us countdown (reference page §2.8).  `timer` is the loaded
     // value, `timer_start_ns` the scheduler time of the load; the running
     // count reads back live and TIMER_DONE fires at zero (swim3.c).  The
     // 7.5 .Sony driver never touches it; Copland's floppy plugin is built
@@ -75,7 +79,7 @@ typedef struct swim3 {
     uint8_t intmask; // reg 15, R/W
     uint8_t error; // reg 2, read-to-clear
     uint8_t motor_on; // drive-1 spindle latch (strobe-controlled)
-    uint8_t mfm_mode; // drive mode latch; forgotten at motor-off (§11.12)
+    uint8_t mfm_mode; // drive mode latch; forgotten at motor-off (reference page §3.10)
     uint8_t step_dir; // step-direction latch (sense addr 0); 1 = outward
     uint8_t fmt_byte; // reg 12 read side: 4th address-field byte
     // --- transfer engine (swim3_xfer.c) ---
@@ -99,7 +103,7 @@ typedef struct swim3 {
 // the register state.
 void swim3_bind(swim3_t *sw, struct floppy *fd, struct scheduler *sched, const swim3_backend_t *be);
 
-// Power-on state (ERS v1.2 §3.10).  Driven by the guest's self-clearing
+// Power-on state (reference page §2.14).  Driven by the guest's self-clearing
 // Setup SoftReset bit and by the board's /RESET net; the bound fd/sched/
 // backend pointers survive, being wiring rather than state.  See swim3.c.
 void swim3_reset(swim3_t *sw);
@@ -146,14 +150,14 @@ void swim3_write(swim3_t *sw, unsigned reg, uint8_t value);
 void swim3_update_irq(swim3_t *sw);
 void swim3_raise(swim3_t *sw, uint8_t bits);
 
-// Interrupt register bits (§7.9)
+// Interrupt register bits (reference page §2.7)
 #define SWIM3_INT_TIMER 0x01u
 #define SWIM3_INT_STEP  0x02u
 #define SWIM3_INT_ID    0x04u
 #define SWIM3_INT_DONE  0x08u
 #define SWIM3_INT_SENSE 0x10u
 
-// Mode register bits (§7.7)
+// Mode register bits (reference page §2.4)
 #define SWIM3_M_ENABLE_INTS 0x01u
 #define SWIM3_M_DRIVE1      0x02u
 #define SWIM3_M_DRIVE2      0x04u
@@ -163,7 +167,7 @@ void swim3_raise(swim3_t *sw, uint8_t bits);
 #define SWIM3_M_FORMAT      0x40u
 #define SWIM3_M_GOSTEP      0x80u
 
-// Setup register bits (§7.6)
+// Setup register bits (reference page §2.3)
 #define SWIM3_S_COPYPROT   0x02u
 #define SWIM3_S_GCR        0x04u
 #define SWIM3_S_DISGCRCONV 0x10u
@@ -175,7 +179,7 @@ void swim3_raise(swim3_t *sw, uint8_t bits);
 #define SWIM3_PH_CA_MASK 0x07u
 #define SWIM3_PH_LSTRB   0x08u
 
-// Error register bits (§7.3)
+// Error register bits (reference page §2.6)
 #define SWIM3_E_UNDERRUN 0x01u
 #define SWIM3_E_OVERRUN  0x04u
 #define SWIM3_E_CRC_ADDR 0x40u

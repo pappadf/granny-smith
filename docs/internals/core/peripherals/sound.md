@@ -94,7 +94,7 @@ pwm_scan event chain (sound_scan_batch)          (C)
     -> platform_audio_push()                    (C, platform boundary, emulation thread)
         - Detects silence (all samples equal)
         - memcpy of the int16 frames into the shared ring (g_aring)
-        - Release-store of write_idx; stores vol; counts silent_pushes;
+        - Release-store of write_idx; stores vol; counts silent_frames;
           bumps push_seq
 
 AudioWorkletProcessor ('gs-audio-worklet', AudioRingConsumer) process()
@@ -111,8 +111,8 @@ executes per render quantum (~128 frames @ output rate):
     + volume ramp
   - Advance fractional source position & consume ring frames traversed
   - Ring ran dry: re-arm the start gate
-  - Silence-aware depth trim: after >= 8 consecutive silent pushes,
-    trim ring depth back to the target (crossfaded)
+  - Silence-aware depth trim: once the consecutive silent frames cover the
+    whole ring depth, trim it back to the target (crossfaded)
   - Every 32 quanta: publish the fill level (fill_pm) for the governor
 ```
 
@@ -123,9 +123,9 @@ Ring buffer semantics:
 * Indices are free-running frame counts; depth (source domain):
   `(write_idx - read_idx)`, the slot an index names is `idx & mask`.
 * Underrun counter — incremented for any starvation (`have < 2`), worklet-side.
-* Consecutive silent push count (`silent_pushes`) — incremented by the push
-  side on each silent chunk, reset to 0 on non-silent. Identifies sustained
-  silence.
+* Consecutive silent frame count (`silent_frames`) — the push side adds each
+  silent chunk's frames and resets it to 0 on a non-silent chunk. Identifies
+  how much of the newest audio is silence.
 
 **Single-writer discipline**: each index has one writer — the producer owns
 `write_idx`, the worklet owns `read_idx`. A full ring is the consumer's to
@@ -280,9 +280,9 @@ Parameters: `Kp = 0.005`, `Ki = 0.001`, clamp ±0.002 (±2000 ppm). The wider ±
 
 **Solution**: Two coordinated mechanisms prevent this:
 
-1. **Push side** (`platform_audio_push`): Classifies each chunk as silent/non-silent and keeps the consecutive-silent count in the ring (`silent_pushes`, reset on any non-silent push). All buffers (including silence) are always written to the ring to maintain stream continuity for the worklet's resampler and LPF.
+1. **Push side** (`platform_audio_push`): Classifies each chunk as silent/non-silent and keeps the count of consecutive silent frames in the ring (`silent_frames`, reset on any non-silent push). All buffers (including silence) are always written to the ring to maintain stream continuity for the worklet's resampler and LPF.
 
-2. **Worklet** (`process()`): After the normal output loop, if ≥ 8 consecutive silent pushes (~133ms of sustained silence), trims ring depth back to targetFrames by advancing `read_idx`, crossfading over 32 output frames from the last sample played (the skipped span is the oldest audio and can still be a sound's tail). This is safe because the entire ring content is guaranteed to be silence after that many consecutive silent VBLs (target depth ≈ 5 VBLs worth, and 8 > 5).
+2. **Worklet** (`process()`): After the normal output loop, if the ring is deeper than targetFrames and the consecutive silent frames are at least the ring's depth, trims the depth back to targetFrames by advancing `read_idx`, crossfading over 32 output frames from the last sample played.  The comparison is against the depth itself, in frames, so the whole skipped span is silence whatever size the producer's pushes are (they are 64-frame batches today, so a count of pushes would cover only a few milliseconds); the crossfade stays as a guard.
 
 **Why trim in the worklet, not the push side**: The worklet owns `read_idx`. Manipulating it from another thread races with the worklet's read-modify-write of the index during `process()`, causing the worklet to overwrite the other side's changes — which manifested as audible glitches in earlier SharedArrayBuffer-based designs.
 
@@ -316,11 +316,11 @@ Additional protection:
 
 * Detection: All samples in a chunk are identical (any DC level) → classified as silent.
 * All chunks (silent or not) are always written to the ring buffer. This maintains continuous sample flow for the worklet's resampler and LPF.
-* The consecutive silent push counter (`silent_pushes` in the ring, kept by the push side) is the signaling mechanism. It is:
-  - Incremented on each silent push.
+* The consecutive silent frame counter (`silent_frames` in the ring, kept by the push side) is the signaling mechanism. It is:
+  - Increased by each silent push's frame count (saturating).
   - Reset to 0 on any non-silent push.
   - Read by the worklet to decide whether depth trimming is safe.
-* The threshold of 8 consecutive silent pushes (~133ms at 60.15 Hz) ensures the entire ring content (target depth ~83ms) is silence before trimming.
+* The worklet trims only when that count is at least the ring's current depth, so the entire ring content is silence before trimming, whatever the push size.
 
 ---
 
@@ -377,7 +377,7 @@ Worklet path currently has minimal logging (can be expanded):
 | No sound at boot | AudioContext suspended (no user gesture) | Click/press key before or during boot |
 | Frequent early underruns then stabilize | Startup before buffer primed | Normal; start gate handles this |
 | Repeating underruns during active sound | Ring draining; host too slow | Rate trim should compensate up to ±0.2% |
-| Sound increasingly delayed over time | Silence accumulating in ring | Verify silence depth trim is active (`silent_pushes` counting up during silence) |
+| Sound increasingly delayed over time | Silence accumulating in ring | Verify silence depth trim is active (`silent_frames` counting up during silence) |
 | Click/hiccup at silence-to-sound transitions | Stream discontinuity | Ensure all buffers are written (never skipped) |
 
 ---
@@ -413,7 +413,7 @@ Testing: headless golden-WAV capture tests (§4a) exercise the producer path det
   detect silence (all samples equal)
   memcpy nframes × channels int16 samples into the ring at write_idx & mask
   release-store write_idx += nframes      // overwrites the oldest if full
-  store vol; silent_pushes = sil ? silent_pushes+1 : 0; push_seq++
+  store vol; silent_frames = sil ? silent_frames+n : 0; push_seq++
 
 === Worklet onmessage (audio thread) ===
 
@@ -446,10 +446,9 @@ Testing: headless golden-WAV capture tests (§4a) exercise the producer path det
   if the ring ran dry: started = false; r = w2
 
   // Silence depth trim
-  if silent_pushes >= 8:
-    depth = w2 - r
-    if depth > targetFrames:
-      advance r by (depth - targetFrames); crossfade 32 frames
+  depth = w2 - r
+  if depth > targetFrames and silent_frames >= depth:
+    advance r by (depth - targetFrames); crossfade 32 frames
   store read_idx = r
 ```
 

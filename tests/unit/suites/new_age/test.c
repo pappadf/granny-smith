@@ -532,15 +532,36 @@ TEST(test_read_unreadable_sector_is_a_data_error) {
 // The wrong recording: a GCR Read ID on an MFM medium finds no mark.
 TEST(test_wrong_encoding) {
     fresh();
-    cmd((const uint8_t[]){0x9A, 0x00}, 2);
-    advance(1e9);
     int len;
     uint8_t pcn;
+    cmd((const uint8_t[]){0x9B, 0x00}, 2); // enable, as the driver always does first
+    sense_interrupt(&len, &pcn);
+    cmd((const uint8_t[]){0x9A, 0x00}, 2);
+    advance(1e9);
     sense_interrupt(&len, &pcn);
     cmd((const uint8_t[]){0x0A, 0x00}, 2); // drive still in GCR mode
     advance(1e9);
     ASSERT_EQ_INT(result(), 0x40);
     ASSERT_EQ_INT(result(), 0x01); // MA
+}
+
+// A drive whose ENBL_B is not asserted takes no command and drives no status
+// line: ST3 reads $FF, Set Motor Control on never brings /Ready (EC), and a
+// seek ends not ready.  An empty drive reports /CSTIN in ST0 bit 1.
+TEST(test_disabled_drive_is_absent) {
+    fresh();
+    cmd((const uint8_t[]){0x04, 0x00}, 2);
+    ASSERT_EQ_INT(result(), 0xFF);
+    cmd((const uint8_t[]){0x9A, 0x00}, 2);
+    advance(2e9);
+    ASSERT_TRUE(s_int);
+    int len;
+    uint8_t pcn;
+    ASSERT_EQ_INT(sense_interrupt(&len, &pcn) & 0xD0, 0x40 | 0x10); // abnormal, EC
+    ASSERT_TRUE(!s_motor);
+    s_inserted = false;
+    cmd((const uint8_t[]){0x9B, 0x00}, 2);
+    ASSERT_EQ_INT(sense_interrupt(&len, &pcn), 0x02); // normal, no medium (/CSTIN)
 }
 
 int main(void) {
@@ -553,6 +574,7 @@ int main(void) {
     RUN(test_read_no_tc);
     RUN(test_read_unreadable_sector_is_a_data_error);
     RUN(test_wrong_encoding);
+    RUN(test_disabled_drive_is_absent);
     fprintf(stderr, "new_age: all tests passed\n");
     return 0;
 }

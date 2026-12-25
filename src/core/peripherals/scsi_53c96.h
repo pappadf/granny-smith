@@ -51,7 +51,7 @@ void scsi_53c96_write(scsi_53c96_t *c, uint32_t reg, uint8_t value);
 // Hardware reset (power-on / RESET line).
 void scsi_53c96_reset(scsi_53c96_t *c);
 
-// Attach the bus/target model (scsi.c): select sequences reach real
+// Attach the bus/target model (scsi_bus.c): select sequences reach real
 // targets, transfer commands move data through the shared buffer, and
 // the pseudo-DMA aperture below carries the payload.
 void scsi_53c96_attach_bus(scsi_53c96_t *c, struct scsi *bus);

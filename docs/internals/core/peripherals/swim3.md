@@ -60,7 +60,7 @@ read and write different things.
 | 0 | Data (FIFO) | Data — the Mac OS driver never uses PIO; the model has none |
 | 1 | Timer | Timer — the running count, live |
 | 2 | — | Error, **read-to-clear** |
-| 3 | ParamData (write precompensation; `$95` = nominal) | — |
+| 3 | ParamData (write precompensation, a nibble per transition pair: `$7` is nominal, no precompensation; the ROM driver writes `$95`) | — |
 | 4 | Phase — CA0/CA1/CA2/LSTRB | Phase, **reads back what was written** |
 | 5 | Setup | Setup |
 | 6 | Zeroes — clears the 1-bits of Mode | Mode |
@@ -81,8 +81,10 @@ Readback properties a driver will not get past without:
 2. **Setup reads back**, and `LoadSWIMparams` compares after writing.
 3. **IntMask is read-modify-write.**
 4. **Interrupt and Error clear on read**, often read with `tst.b` purely
-   for the side effect.  Handshake bit 1 mirrors "an enabled interrupt is
-   pending" and bit 5 mirrors "Error is non-zero".
+   for the side effect.  Handshake bit 5 mirrors "Error is non-zero".  The
+   ERS lists Handshake bit 1 as 0; the model sets it while an enabled
+   interrupt is pending, as drivers that poll it expect (observed driver
+   behaviour, not an ERS statement).
 5. **The Timer counts.**  A loaded value decrements at 1 MHz, the running
    count reads back live, and TIMER_DONE fires at zero.  The Mac OS
    driver never touches it; Copland's floppy plugin and **Open Firmware's
