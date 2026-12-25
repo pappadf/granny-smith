@@ -24,7 +24,8 @@ document covers the emulator's model.
   enable/disable selection, select sequences (with/without ATN, DMA
   variants), Transfer Information, ICCS, message-accepted.
 - Reset Chip (and the hardware reset) follows the manual's reset table:
-  Config 1, 2 and 3 clear to `$00`, the clock conversion factor returns to
+  Config 1's mode bits and Config 2 and 3 clear (Config 1's bus ID, bits
+  2–0, survives every reset), the clock conversion factor returns to
   2, the synchronous period to 5, and the chip stays **locked until a NOP**
   is written — any other command is ignored (and logged) until then.
 - Terminal Count (Status bit 4) is set when the transfer counter reaches
