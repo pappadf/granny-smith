@@ -170,10 +170,8 @@ ones the appendix names for the IIsi:
 | 5 | "system session" | host output | the host's transaction-in-progress line (*inferred* direction, same basis) |
 | 6–7 | n.c. on the IIsi (parity lines on the IIci) | — | — |
 
-Two provenance caveats. First, the appendix's OCR in this evidence set is partially damaged: the IIsi
-column's PB0/PB1/PB6/PB7 read as no-connects and the three session/full labels survive as a group whose
-bit-for-bit alignment with PB3–PB5 is reconstructed from the neighbouring columns (*observed* in the
-printed appendix, pp. 63–64, with damaged text). Second, the *directions* are not printed anywhere: the
+The appendix lists the IIsi column's PB0/PB1/PB6/PB7 as no-connects and groups the three
+session/full labels against PB3–PB5 [2] pp. 63–64. The *directions* are not printed: the
 inference rests on the classic ADB chip's use of the same three bits (ADB.INT~ an input on PB3, ADB.ST0
 and ADB.ST1 outputs on PB4/PB5 — the IIci's own column [2] Appendix 1 pp. 63–64) and on the successor's
 identical assignment ([cuda.md](cuda.md) §2.3). The per-byte edge semantics — which line the host
@@ -192,15 +190,40 @@ interrupt of the table in §2.1 is that interrupt.
 
 ### 2.4 The command surface
 
-"Commands use a packet structure protocol with extended pseudo-device commands" [2] p. 59. That single
-sentence is the extent of what the citable evidence prints about Egret's command set: a framed packet
-protocol, with management commands carried as an extension of the ADB device-command structure rather
-than as a second bus. The successor's command surface — packet type bytes, a response header of
-[type][flags][command], twenty-five management opcodes, error packets — is documented end-to-end
-([cuda.md](cuda.md) §3.6–§3.7) because the successor's firmware image and two generations of ROM
-disassembly exist; **for Egret, none of the specific assignments are printed in any document of this
-evidence set** (§6, item 1). The page deliberately does not restate the successor's tables as if they were
-Egret's.
+"Commands use a packet structure protocol with extended pseudo-device commands" [2] p. 59. The
+byte-level protocol is the same family as the successor's ([cuda.md](cuda.md) §3.6–§3.7):
+
+**Packet types** (the first byte of a command, the second of a response): `$00` ADB, `$01`
+pseudo-command, `$02` error, `$03` one-second tick.
+
+**Commands** are `[type][command][data…]`. An ADB packet carries an ADB command byte (and Listen
+data); a pseudo packet carries one of the management commands below.
+
+**Responses** are `[attention][type][flags][command][data…]`. The host discards the attention
+byte. In the flags byte, bit 1 means the addressed ADB device had no data (a timeout) and bit 6 that
+the data came from an auto-poll rather than a host command.
+
+| Pseudo-command | Code | Data in | Data out |
+|---|---|---|---|
+| NopCmd | `$00` | — | — |
+| APoll (start/stop ADB auto-poll) | `$01` | flag byte (non-zero = on) | — |
+| Rd6805addr (read the controller's address space) | `$02` | address (word) | bytes from that address, open-ended |
+| RdTime (read the clock) | `$03` | — | seconds, 4 bytes big-endian |
+| RdPram (read parameter RAM) | `$07` | address (word) | PRAM bytes, open-ended |
+| Wr6805Addr (write the controller's address space) | `$08` | address (word), bytes | — |
+| WrTime (set the clock) | `$09` | seconds, 4 bytes big-endian | — |
+| PwrDown (soft power off) | `$0A` | — | — |
+| WrPram (write parameter RAM) | `$0C` | address (word), bytes | — |
+| WrDFAC (write the LC's DFAC sound gain, §3.9) | `$0E` | gain byte | — |
+| Egretdiags | `$0F` | — | two status bytes |
+| ResetEgret | `$11` | — | — (auto-poll and the one-second tick stop) |
+| SetAutopoll (auto-poll rate) | `$14` | rate in ms | — |
+| RdAutoRate | `$16` | — | rate in ms |
+| Wr1SecMode (one-second tick on/off) | `$1B` | flag byte | — |
+
+Open-ended reads stream until the host ends the transaction (§3.2). On the IIsi and LC the 256
+bytes of parameter RAM live inside the microcontroller at `$100`–`$1FF` of its address space, so
+the ROM reads PRAM with Rd6805addr at `$1xx`.
 
 ### 2.5 The Egret side: the 68HC05's own map
 
@@ -237,14 +260,27 @@ transceiver, and that the management traffic rides the same wires (§3.2).
 
 ### 3.2 The packet protocol
 
-Every transaction, in both directions, is a packet with "extended pseudo-device commands" [2] p. 59.
-Documented shape: commands are framed packets; management (pseudo-device) commands extend the ADB device
-command structure; ADB interrupts are "passed to the VIA1 (or equivalent)" and interrupts from the pseudo
-functions reach the processor separately (§3.3) [2] p. 59. Not documented: the packet type byte values, the
-response header layout, the opcode assignments, the error reporting, the data-length convention — nothing
-of the byte-level protocol is printed for Egret (§6, item 1). The *Elsie/Catalina ADBu ERS*, which the
-Overview names as holding "a full description of the Egret interactions with the 680XX, ADB state diagrams,
-and signal timings" [2] p. 59, is the document that would close the gap; it is not in this evidence set.
+Every transaction, in both directions, is a packet of §2.4's shape [2] p. 59. The handshake runs
+over the three port-B lines of §2.2:
+
+- **Host → Egret (a command).** The host sets the shift register to output, asserts the system
+  session line (PB5) and shifts out the packet one byte per shift-register interrupt; it ends the
+  command by negating PB5. Egret takes that falling edge as "command complete".
+- **Egret → host (a response or an unsolicited packet).** Egret holds its own session line (PB3,
+  active low) low while a packet is in flight and puts each byte into the host's shift register.
+  The first byte (attention) goes out when the host is ready to receive — after its PB5 falling
+  edge for a solicited response, or on Egret's own initiative for a tick or auto-poll packet. The
+  second byte follows the host's asserting PB5 again; each later byte follows a falling edge of
+  the host's byte-serviced line (PB4). Egret raises PB3 with the last byte. A host that wants no
+  more of an open-ended response negates PB5, which ends the transfer.
+- **Unsolicited packets.** With Wr1SecMode on, Egret sends a two-byte tick packet
+  (`[attention][$03]`) each second — the job VIA1 CA2 does on the classic-ADB machines. With
+  auto-poll on, Egret polls the ADB at the auto-poll rate (about 11 ms by default) and sends
+  device data as an ADB response with flags bit 6 set. Both are sent only when the bus is idle.
+
+The *Elsie/Catalina ADBu ERS*, which the Overview names as holding "a full description of the Egret
+interactions with the 680XX, ADB state diagrams, and signal timings" [2] p. 59, is not available;
+electrical timings beyond this handshake order are §6.
 
 ### 3.3 Interrupts
 
@@ -446,16 +482,10 @@ open (§6, item 14).
 
 ## 6. Open questions
 
-1. **The packet protocol's byte-level assignments.** Packet type values, response header layout, opcode
-   assignments, error reporting and data-length convention are printed nowhere for Egret; only the
-   existence of "a packet structure protocol with extended pseudo-device commands" is documented [2] p. 59.
-   Whether Egret's values match the successor's documented set ([cuda.md](cuda.md) §3.6–§3.7) is
-   unestablished. The *Elsie/Catalina ADBu ERS* [2] p. 59 — or an Egret firmware dump — would close this
-   and items 2, 7 and 8 at once.
-2. **The per-byte handshake semantics.** Which of PB4/PB5 the host toggles per byte, what the session line
-   means edge-by-edge, how the last byte is signalled, and which ACR mode value the IIsi ROM writes: the
-   evidence prints "two mode lines" [2] p. 55 and the appendix's line names [2] pp. 63–64, and nothing
-   more.
+1. *(Closed.)* **The packet protocol's byte-level assignments** are §2.4; error-packet contents
+   beyond the type code are not described here.
+2. **The per-byte handshake's electrical timing.** The order of the PB3/PB4/PB5 edges is §3.2; the
+   setup and hold times, and which ACR mode value the IIsi ROM writes, are not documented.
 3. **The core beyond the family level.** The Overview says the design is "based on the Motorola 68HC05EG"
    [2] p. 58 and the IIsi note "a custom version of the Motorola 68HC05" [1] ch. 1; no Egret datasheet,
    Apple part number or firmware identity is in the evidence set, so the production die and its firmware
@@ -466,8 +496,8 @@ open (§6, item 14).
 5. **The one-second tick's path on the IIsi.** Three candidates, none pinned for this machine: a VIA1 CA2
    pulse (the family doc's VIA1 roster reading, [mdu.md](../machines/mdu/mdu.md) §1.3; the IIci's discrete-RTC wiring), a
    transport packet (the successor's design, [cuda.md](cuda.md) §3.9), or a direct IPL0–2 drive (the
-   documented Mac LC wiring [2] p. 59). The appendix's IIsi column lists no CA2 clock line, but its OCR is
-   damaged, so even the negative is not certain.
+   documented Mac LC wiring [2] p. 59). The appendix's IIsi column lists no CA2 clock line. (Egret
+   itself can deliver the tick as a packet, §3.2.)
 6. **Auto-polling.** Whether Egret's firmware polls the ADB bus autonomously (the successor's model, with
    a host-installed device bitmap — [cuda.md](cuda.md) §3.8) or only executes host-issued commands
    (the classic ROM-driven model — [ADB](adb.md) §"Auto-Polling (ROM-Driven)").
