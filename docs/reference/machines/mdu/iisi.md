@@ -20,6 +20,14 @@ Other important custom or semi-custom devices:
 
 The system was introduced with System 6.0.6 support and was intended to be supported by System 7.0. The ROM is described as a universal Macintosh II-family ROM with IIsi-specific startup hardware probing and support code.
 
+## 1. Identity
+
+| Identity value | Value | Source |
+|---|---|---|
+| Gestalt `gestaltMachineType` | 18 (`gestaltMacIIsi`) | [2] |
+| Processor | MC68030 at 20 MHz; FPU only on the PDS or NuBus adaptor (MC68882) | [1] |
+| Custom ICs | MDU (memory decode), RBV (video and VIA2 functions), Combo (SCC + SCSI), SWIM, ASC, Egret | [1]; [mdu.md](mdu.md) |
+
 ## 2. CPU and execution model
 
 - CPU: **Motorola MC68030**, 20 MHz.
@@ -28,11 +36,6 @@ The system was introduced with System 6.0.6 support and was intended to be suppo
 - The MDU supports MC68030 **burst reads** from RAM into the cache.
 - Base system does **not** include an FPU; software must probe for it instead of assuming one because a 68030 is present.
 
-### Emulator implications
-
-- Emulate a 68030-class MMU environment, not a 68020 + external PMMU/HMMU machine.
-- The IIsi ROM expects to discover RAM size at startup, then program the MMU to construct logical memory from physical Bank A and Bank B.
-- FPU should be configurable: absent in a base model, present when an expansion adaptor with 68882 is installed.
 
 ## 3. Physical address map
 
@@ -49,7 +52,7 @@ At reset, ROM is selected for addresses `$0000_0000` through `$3FFF_FFFF`. This 
 | `$5000_0000` - `$52FF_FFFF` | I/O devices |
 | `$5300_0000` - `$5FFF_FFFF` | Expansion I/O space |
 | `$6000_0000` - `$EFFF_FFFF` | NuBus super-slot space |
-| `$F000_0000` - `$F0FF_FFFF` | Reserved; no device assigned, slots 4-6 |
+| `$F000_0000` - `$F0FF_FFFF` | Reserved; no device assigned |
 | `$F100_0000` - `$FFFF_FFFF` | NuBus slot space |
 
 Trigger for normal map: **the first access to `$4000_0000` - `$4FFF_FFFF` causes the MDU to impose the normal map**. The only documented change is that `$0000_0000` - `$3FFF_FFFF` stops selecting ROM and selects RAM/reserved RAM instead.
@@ -64,15 +67,15 @@ Trigger for normal map: **the first access to `$4000_0000` - `$4FFF_FFFF` causes
 | `$0800_0000` - `$3FFF_FFFF` | reserved | Reserved RAM space |
 | `$4000_0000` - `$4FFF_FFFF` | 256 MB region | ROM region plus reserved ROM space; actual 512 KB ROM is at start and mirrored through configured ROM-size aliases |
 | `$4000_0000` - `$4007_FFFF` | 512 KB | Actual base ROM image size documented for production machines |
-| `$4008_0000` | 1 MB boundary | ROM-size alias boundary shown in physical map |
-| `$4010_0000` | 2 MB boundary | ROM-size alias boundary shown in physical map |
-| `$4020_0000` | 8 MB boundary | ROM-size alias boundary shown in physical map |
-| `$4080_0000` | 32 MB boundary | ROM-size alias boundary shown in physical map |
+| `$4008_0000` | +512 KB | ROM-size alias boundary shown in physical map |
+| `$4010_0000` | +1 MB | ROM-size alias boundary shown in physical map |
+| `$4020_0000` | +2 MB | ROM-size alias boundary shown in physical map |
+| `$4080_0000` | +8 MB | ROM-size alias boundary shown in physical map |
 | `$4200_0000` - `$4FFF_FFFF` | reserved | Reserved ROM space above ROM image/aliases |
 | `$5000_0000` - `$52FF_FFFF` | 48 MB | I/O devices, with repeated/decoded subranges described below |
 | `$5300_0000` - `$5FFF_FFFF` | 208 MB | Expansion I/O space |
 | `$6000_0000` - `$EFFF_FFFF` | 2.25 GB | NuBus super-slot space |
-| `$F000_0000` - `$F0FF_FFFF` | 16 MB | Reserved; no device assigned; slots 4-6 |
+| `$F000_0000` - `$F0FF_FFFF` | 16 MB | Reserved; no device assigned |
 | `$F100_0000` - `$FFFF_FFFF` | 240 MB | NuBus slot space |
 
 ### 3.3 RAM bank layout and mirroring
@@ -119,11 +122,6 @@ The developer note explicitly lists this translation table:
 | On-board video, NuBus address `$E` | `$xxE0_0000` - `$xxEF_FFFF` | `$FE00_0000` - `$FE0F_FFFF` |
 | I/O space | `$xxF0_0000` - `$xxFF_FFFF` | `$5000_0000` - `$500F_FFFF` |
 
-### Emulator implications
-
-- The on-board video frame buffer is physically in Bank A, but the OS maps it into **NuBus super-slot logical address `$E`**, i.e. `$FE00_0000` range in 32-bit addressing and `$xxE0_0000` in 24-bit compatibility mapping.
-- A PDS expansion card should be modeled as occupying pseudo-NuBus address spaces `$F900_0000` - `$FBFF_FFFF`, corresponding to geographic pseudo-slots `$9`, `$A`, and `$B`.
-- A NuBus card via the IIsi NuBus adaptor is mapped as slot/geographic address `$9`.
 
 ## 5. I/O address map
 
@@ -201,9 +199,6 @@ The text also states that Bank B can contain four 256 KB, four 1 MB, four 4 MB, 
 - Refresh is initiated at the same time in both banks but continues independently per bank.
 - Refresh does not affect the processor unless the processor is accessing RAM.
 
-### Emulator implications
-
-A functional emulator can usually ignore DRAM refresh as long as RAM contents persist. A cycle-accurate emulator should account for refresh-induced stalls only for RAM accesses, and independently for Bank A vs Bank B if modeling contention.
 
 ## 7. ROM subsystem
 
@@ -214,11 +209,6 @@ A functional emulator can usually ignore DRAM refresh as long as RAM contents pe
 - The MDU does **not** support burst reads in ROM space.
 - On power-up, ROM is temporarily selected at low memory until the first true ROM-space access.
 
-### Emulator implications
-
-- Map the ROM image both at reset-vector address zero during the initial power-up map and at true ROM address `$4000_0000`.
-- Switch to the normal map after the first access in `$4000_0000` - `$4FFF_FFFF`.
-- Model ROM aliases/mirrors as needed; the map shows ROM-size alias boundaries at 512 KB, 1 MB, 2 MB, 8 MB, and 32 MB within the ROM region.
 
 ## 8. On-board video
 
@@ -342,10 +332,6 @@ The IIsi uses a custom **Combo** chip that combines SCC and SCSI.
 - Provides internal 50-pin SCSI connector for an internal hard drive and external DB-25 SCSI connector.
 - The I/O map includes normal SCSI mode and two pseudo-DMA regions: with DRQ and with no DRQ.
 
-### Emulator implications
-
-- Treat the Combo chip as SCC 85C30-compatible plus NCR 53C80-compatible at the documented I/O addresses.
-- Software that uses standard drivers should work; direct hardware access expects the IIsi address map.
 
 ## 11. Floppy subsystem
 
@@ -355,9 +341,6 @@ The IIsi uses a custom **Combo** chip that combines SCC and SCSI.
 - The external floppy port does **not** support the 400 KB floppy disk drive, but it does support 400 KB disks used in an 800 KB drive.
 - Signal interface is identical to other Macintosh II-family SWIM-based implementations.
 
-### Emulator implications
-
-Emulate a SWIM-compatible floppy controller. The IIsi-specific note mainly affects supported external drive types, not disk-image formats.
 
 ## 12. Sound output and sound input
 
@@ -378,11 +361,6 @@ The IIsi adds built-in mono sound input:
 - Low-level ROM routines support sound input.
 - Sound Input Manager API presents high-level and low-level software interfaces. The developer note refers to Inside Macintosh Volume VI for details.
 
-### Emulator implications
-
-- For basic emulation, ASC output compatibility is more important than analog details.
-- If supporting IIsi-specific sound input, emulate a mono 8-bit capture device with FIFO and interrupt behavior at the sound I/O address range.
-- The developer note does not provide full sound input register definitions.
 
 ## 13. ADB microcontroller, RTC, PRAM, power, and reset
 
@@ -437,12 +415,6 @@ The IIsi uses a custom 68HC05-family ADB microcontroller that integrates functio
 - A control panel can set a microcontroller flag to boot from a communications network such as Ethernet or LocalTalk.
 - A programmable wakeup time can cause automatic power-up at a specified time.
 
-### Emulator implications
-
-- Model RTC/PRAM access through the IIsi ADB microcontroller mechanism if emulating ROM-level behavior.
-- Support PRAM persistence and a 32-bit RTC-like counter.
-- Implement keyboard reset/NMI sequences if emulating user input at that level.
-- Power-control behavior can be simplified unless boot/shutdown accuracy is important.
 
 ## 14. Expansion architecture
 
@@ -470,3 +442,11 @@ Both adaptors include a 20 MHz 68882 FPU.
 - The NuBus slot maps to geographic address `$9`.
 - The address mapping difference is transparent to NuBus cards.
 - The NuBus adaptor contains interface logic including NuChip 30 and transceivers in addition to the FPU.
+
+## References
+
+1. Apple Computer, Inc., *Macintosh IIsi Developer Note*, Developer Technical Publications, 1990 —
+   the source of the address maps, RAM, video, sound-input, Combo, Egret and adaptor-kit material
+   on this page.
+2. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — Gestalt Manager,
+   `gestaltMachineType` response values (`gestaltMacIIsi` = 18).

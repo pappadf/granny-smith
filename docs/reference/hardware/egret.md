@@ -218,8 +218,7 @@ management command reaches beyond it into the microcontroller's RAM and register
 No document states Egret's power-on state — the port latches, the enabled interrupts, the autopoll and
 tick defaults — and the VIA1 side is governed by the standard 6522 reset behaviour (all peripheral lines to
 input, timers/shift register/interrupt logic disabled; [via.md](via.md) §"Reset
-Behavior"). The host's boot code writes the VIA registers it needs before relying on them ([iisi.md](../machines/mdu/iisi.md)
-§9); nothing in the evidence set shows Egret's own reset values (§6, item 8).
+Behavior"). The host's boot code writes the VIA registers it needs before relying on them; nothing in the evidence set shows Egret's own reset values (§6, item 8).
 
 ## 3. Behaviour
 
