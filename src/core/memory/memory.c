@@ -273,6 +273,7 @@ typedef struct memory {
     // when the ROM came from bytes with no file behind them.  The ROM's
     // identity is computed from the bytes on demand (rom.c), not stored.
     char *rom_filename;
+    uint64_t serial; // this map's number, unique in the process (memory_map_serial)
 
     // Device pages in the fast tables: one descriptor per physical page
     // (allocated on first resolve), the generation a flush bumps, and every
@@ -2544,6 +2545,10 @@ const char *memory_rom_filename(memory_map_t *mem) {
     return mem ? mem->rom_filename : NULL;
 }
 
+uint64_t memory_map_serial(memory_map_t *mem) {
+    return mem ? mem->serial : 0;
+}
+
 // Direct read access to the ROM region (read-only). Returns NULL if the
 // memory map has no ROM bytes loaded yet.
 const uint8_t *memory_rom_bytes(memory_map_t *mem) {
@@ -2691,6 +2696,8 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     // way, unused.
     mem->track_overflow = true;
     mem->dev_gen = 1; // a descriptor's gen 0 is never current
+    static uint64_t serials;
+    mem->serial = ++serials;
 
     // Allocate the flat RAM+ROM image (ram_size + rom_size bytes).  RAM is
     // left uncleared: a new machine's power_on clears it and a restore reads

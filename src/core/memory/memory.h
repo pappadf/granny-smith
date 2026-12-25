@@ -345,6 +345,10 @@ uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr);
 uint32_t memory_ram_size(memory_map_t *mem);
 
 // Return the filename of the currently loaded ROM, or NULL if none.
+// A number for the map, unique in the process (never 0): what a cache of
+// something derived from one map's contents keys on, where the map's
+// address could be reused by the next one.
+uint64_t memory_map_serial(memory_map_t *mem);
 const char *memory_rom_filename(memory_map_t *mem);
 
 // Direct accessors for the ROM region. The returned pointer is owned by the
