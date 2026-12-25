@@ -108,8 +108,9 @@ though it resembles both. Three signal lines carry all communication: chip
 enable (CE, active low), a bidirectional data line (D), and a host-driven clock
 (SK). All transfers are initiated by the host. Data is clocked **MSB first**.
 The RTC samples incoming data on the **rising edge** of SK. During reads, the
-RTC drives data onto the line on the **falling edge** of SK, allowing the host
-to sample it on the subsequent rising edge.
+RTC drives data onto the line on the **falling edge** of SK, and the host
+samples it while the clock is low, before the next rising edge (the ROM's
+read loop below).
 
 **Regular command (works on both 20-byte and 256-byte chips):**
 
