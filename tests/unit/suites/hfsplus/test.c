@@ -628,6 +628,10 @@ TEST(test_hfsplus_names_keep_the_unicode_fold) {
     ASSERT_TRUE(macroman_name_eq("CR\xc3\x89ME", "cr\xc3\xa9me"));
     ASSERT_TRUE(!macroman_name_eq("CR\xc3\x88ME", "cr\xc3\xa8me"));
     ASSERT_TRUE(macroman_name_eq("a:b", "A:B"));
+    // The strict decoder: an overlong NUL is not a character.
+    uint8_t mr[8];
+    ASSERT_EQ_INT(-EINVAL, macroman_from_utf8("a\xc0\x80", mr, sizeof mr));
+    ASSERT_EQ_INT(2, macroman_from_utf8("\xc3\xa9z", mr, sizeof mr));
     hfs_close(vol);
 }
 

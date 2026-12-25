@@ -100,20 +100,13 @@ void ejected_release(config_t *cfg, image_t *image) {
     // The bay's `image` object and its description entry go; the image is
     // this function's to close
     image_unmounted(image);
-    // A writable disk whose delta holds nothing leaves no entry, and its
-    // instance files go with it: nothing of the disk is in them.  A quick
-    // checkpoint saved while it was attached names that instance; its probe
-    // then finds the delta gone and refuses the checkpoint before the running
-    // machine is touched, as it refuses one whose delta has moved on since
-    // (the commit generation).
+    // A writable disk whose delta holds nothing leaves no entry, but its
+    // instance files stay where they are: a quick checkpoint saved while it
+    // was attached names that instance, and its restore needs both files.
+    // They are its metadata only (7 KB for an 800K floppy), and they go
+    // with the machine directory (clear_checkpoint_files).
     if (image_is_writable(image) && !image_has_blocks(image)) {
-        const char *instance = image_path(image);
-        char *stem = instance && *instance ? strdup(instance) : NULL;
         image_close(image);
-        if (stem) {
-            remove_instance(stem);
-            free(stem);
-        }
         return;
     }
     image_medium_t m;
@@ -165,9 +158,12 @@ image_t *media_insert_open(config_t *cfg, const char *path, const image_open_opt
             e.name = (char *)path;
             char why[256];
             image_t *img = image_medium_open(&e, IMAGE_MEDIUM_RESUME, NULL, NULL, why, sizeof why);
-            if (!img)
+            if (!img) {
                 LOG(0, "'%s': the delta it was ejected with (%s) will not reopen (%s); opening it afresh", path,
                     e.instance ? e.instance : "?", why);
+                if (e.instance && *e.instance)
+                    remove_instance(e.instance); // unusable: no restore could reopen it either
+            }
             e.name = name;
             image_medium_clear(&e);
             ejected_remove(d, i);

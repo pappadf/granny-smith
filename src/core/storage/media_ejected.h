@@ -25,8 +25,9 @@ struct config;
 
 // Hand an image its drive gave up to the list: a writable image with a base
 // and at least one block in its delta is closed cleanly and listed; a
-// writable one whose delta holds no block is closed and its instance files
-// (delta and journal) deleted; any other is closed.  The image is gone
+// writable one whose delta holds no block is closed and not listed, its
+// instance files kept (a quick checkpoint may name them); any other is
+// closed.  The image is gone
 // either way, and so is the bay's `image` object (its description entry
 // with it).
 void ejected_release(struct config *cfg, image_t *image);

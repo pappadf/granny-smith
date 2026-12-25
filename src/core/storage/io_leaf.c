@@ -24,7 +24,9 @@ io_leaf_t *io_leaf_new(const char *a, const char *b) {
     return j;
 }
 
-static void io_leaf_free(io_leaf_t *j) {
+void io_leaf_free(io_leaf_t *j) {
+    if (!j)
+        return;
     if (j->cleanup)
         j->cleanup(j);
     free(j->a);

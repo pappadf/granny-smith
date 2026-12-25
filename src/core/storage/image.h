@@ -37,6 +37,10 @@ image_layout_t image_layout(const image_t *image);
 bool image_is_writable(const image_t *image);
 // Logical size in bytes (a synthesised wrapper prefix included)
 uint64_t image_get_raw_size(const image_t *image);
+// Bytes of the synthesised wrapper prefix at the start of a wrapped bare
+// volume (partition map and driver; rebuilt on every open, so writes into
+// it are refused), 0 for any other image
+uint64_t image_wrap_prefix_bytes(const image_t *image);
 // Wrapper layers peeled to reach the disk: "raw", "dc42", "bin+ndif", ...
 const char *image_get_format(const image_t *image);
 // Key of the source the image's path opened (source.h), or NULL
@@ -121,6 +125,11 @@ bool image_has_blocks(const image_t *image);
 // base.  The key is the path the caller named, canonicalised with realpath()
 // (or taken as given when that fails), not a decoded scratch copy.
 bool image_path_is_open_writable(const char *path);
+
+// True when `path` (a file or a directory) is, or holds, a file an image
+// opened writable is using: its base, its delta or its journal.  What
+// files.rm and files.mv refuse to remove or move away under a device.
+bool image_path_holds_open_files(const char *path);
 
 // True while a writable image's source key is `key` or contains it (a key
 // naming something inside that image: "<key>/partition1/...", "<key>#dc42").

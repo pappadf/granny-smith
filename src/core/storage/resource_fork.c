@@ -153,6 +153,11 @@ rfork_t *rfork_parse(const uint8_t *fork_bytes, size_t fork_len, const char **er
     if (!rf->types)
         FAIL("out of memory");
 
+    // Every type's references together can number at most what the map
+    // holds at 12 bytes each.  Bounding each type's list alone lets many
+    // types alias one long list, and a fork of a megabyte or so then asks
+    // for hundreds of gigabytes of reference entries.
+    size_t total_res = 0;
     for (size_t t = 0; t < rf->num_types; t++) {
         const uint8_t *te = map + type_list_off + 2 + 8 * t;
         memcpy(rf->types[t].cc, te + 0, 4);
@@ -168,6 +173,9 @@ rfork_t *rfork_parse(const uint8_t *fork_bytes, size_t fork_len, const char **er
         size_t ref_end = ref_start + 12 * num_res;
         if (ref_end > map_len)
             FAIL("ref list out of range");
+        total_res += num_res;
+        if (total_res > map_len / 12)
+            FAIL("more references than the map can hold");
 
         rf->types[t].resources = calloc(num_res, sizeof(*rf->types[t].resources));
         if (!rf->types[t].resources)

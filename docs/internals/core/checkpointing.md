@@ -549,6 +549,6 @@ machine directory (`checkpoint_machine_set_dir`): writable deltas and
 `checkpoint.clear` and a path-less `checkpoint.load` work as in the browser.
 Without it no machine directory is set: a quick checkpoint (and so
 `checkpoint.snapshot`) writes nothing, and deltas go to the image layer's
-scratch root (`GS_STORAGE_CACHE`, else `/tmp/gs-image-ro/`).
+scratch root (`GS_STORAGE_CACHE`, else `/tmp/gs-image-scratch/`).
 `checkpoint.save(path)` and `checkpoint.load(path)` work either way. There
 is no autosave: `checkpoint.auto` reads false and refuses a set.

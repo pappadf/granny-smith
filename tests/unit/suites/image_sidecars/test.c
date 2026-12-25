@@ -62,13 +62,26 @@ static void mount_and_check(const char *want_dir) {
     ASSERT_EQ_INT(entries_in(g_media), 1); // the base alone
 
     image_close(img);
+    // An instance in the scratch root is recorded nowhere, so no later open
+    // could find it: it goes with the image instead of piling up.
     char p[540];
     snprintf(p, sizeof(p), "%s.delta", stem);
-    ASSERT_TRUE(access(p, F_OK) == 0); // a writable instance outlives the close
+    ASSERT_TRUE(access(p, F_OK) != 0);
+    snprintf(p, sizeof(p), "%s.journal", stem);
+    ASSERT_TRUE(access(p, F_OK) != 0);
+    ASSERT_EQ_INT(entries_in(g_media), 1);
+
+    // A clean close keeps it, to be reopened (an ejected disk's).
+    img = image_create(g_base, NULL);
+    ASSERT_TRUE(img != NULL);
+    ASSERT_EQ_INT((int)disk_write_data(img, 0, buf, sizeof(buf)), (int)sizeof(buf));
+    snprintf(stem, sizeof(stem), "%s", image_path(img));
+    image_close_clean(img);
+    snprintf(p, sizeof(p), "%s.delta", stem);
+    ASSERT_TRUE(access(p, F_OK) == 0);
     unlink(p);
     snprintf(p, sizeof(p), "%s.journal", stem);
     unlink(p);
-    ASSERT_EQ_INT(entries_in(g_media), 1);
 }
 
 TEST(test_cache_dir_takes_the_sidecars) {

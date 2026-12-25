@@ -35,11 +35,6 @@ extern const class_desc_t scsi_class;
 static const class_desc_t ncr5380_class;
 static const class_desc_t scsi_devices_collection_class;
 
-// The image node's view of a slot (image_class.h).
-static struct image *scsi_node_image(void *dev, unsigned slot) {
-    return scsi_device_image((scsi_t *)dev, slot);
-}
-
 // A restore's medium for a slot (image_node_ops_t.hold): the bus's block
 // holds the rest.
 static void scsi_node_hold(void *dev, unsigned slot, struct image *img) {
@@ -48,15 +43,7 @@ static void scsi_node_hold(void *dev, unsigned slot, struct image *img) {
         scsi->device_images[slot] = img;
 }
 
-// The image the slot holds, whatever its device record says yet (a restore
-// loads the record after the image, children first).
-static struct image *scsi_node_held(void *dev, unsigned slot) {
-    scsi_t *scsi = dev;
-    return slot < 8 ? scsi->device_images[slot] : NULL;
-}
-
-static const image_node_ops_t scsi_image_ops = {
-    .image = scsi_node_image, .held = scsi_node_held, .hold = scsi_node_hold};
+static const image_node_ops_t scsi_image_ops = {.hold = scsi_node_hold};
 const class_desc_t scsi_device_class;
 
 #include <assert.h>

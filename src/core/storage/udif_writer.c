@@ -720,8 +720,9 @@ int udif_verify(source_t *data, udif_writer_stats_t *stats, char *err, size_t er
             if (bytes > (256u << 20) || c->length > (256u << 20))
                 FAIL(-EFBIG, "chunk at sector %llu is too large to verify",
                      (unsigned long long)(tbl->base_sector + c->sector));
-            if (c->offset > tr.data_fork_length || c->length > tr.data_fork_length - c->offset)
-                FAIL(-EINVAL, "chunk at sector %llu lies outside the data fork",
+            uint64_t out_sector, in_off;
+            if (udif_chunk_place(&tr, tbl, c, &out_sector, &in_off) != 0)
+                FAIL(-EINVAL, "chunk at sector %llu lies outside the image or the data fork",
                      (unsigned long long)(tbl->base_sector + c->sector));
             if (c->length > in_cap) {
                 free(in);
@@ -735,7 +736,7 @@ int udif_verify(source_t *data, udif_writer_stats_t *stats, char *err, size_t er
             }
             if (!in || !outb)
                 FAIL(-ENOMEM, "out of memory");
-            if (window_read(&win, tr.data_fork_offset + c->offset, in, (size_t)c->length) != 0)
+            if (window_read(&win, in_off, in, (size_t)c->length) != 0)
                 FAIL(-EIO, "cannot read the chunk at sector %llu", (unsigned long long)(tbl->base_sector + c->sector));
             int drc = udif_decode_chunk(c, in, (size_t)c->length, outb, (size_t)bytes);
             if (drc != 0)

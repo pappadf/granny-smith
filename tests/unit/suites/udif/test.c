@@ -899,7 +899,27 @@ TEST(udif_image_cache_decodes_a_large_chunk_once) {
     free(mish);
 }
 
+// A chunk's stored bytes are measured from the trailer's DataForkOffset and
+// must lie in the data fork; its sectors must lie in the image.
+TEST(udif_chunk_place_applies_the_data_fork_offset) {
+    udif_trailer_t tr = {.data_fork_offset = 4096, .data_fork_length = 1000, .sectors = 100};
+    udif_table_t tb = {.base_sector = 10};
+    udif_chunk_t c = {.type = UDIF_CHUNK_RAW, .sector = 5, .count = 2, .offset = 24, .length = 1024};
+    uint64_t sec = 0, in = 0;
+    ASSERT_EQ_INT(-EINVAL, udif_chunk_place(&tr, &tb, &c, &sec, &in)); // 24 + 1024 > 1000
+    c.length = 976;
+    ASSERT_EQ_INT(0, udif_chunk_place(&tr, &tb, &c, &sec, &in));
+    ASSERT_TRUE(sec == 15 && in == 4096 + 24);
+    c.sector = 89; // 10 + 89 + 2 > 100
+    ASSERT_EQ_INT(-EINVAL, udif_chunk_place(&tr, &tb, &c, &sec, &in));
+    c.sector = 5;
+    c.type = UDIF_CHUNK_ZERO; // no stored bytes: its offset is not checked
+    c.offset = 5000;
+    ASSERT_EQ_INT(0, udif_chunk_place(&tr, &tb, &c, &sec, &in));
+}
+
 int main(void) {
+    RUN(udif_chunk_place_applies_the_data_fork_offset);
     RUN(inflate_stored_block);
     RUN(inflate_fixed_huffman);
     RUN(inflate_dynamic_huffman);

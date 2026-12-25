@@ -16,6 +16,7 @@
 #include "memory.h"
 #include "storage_util.h"
 #include "system_internal.h"
+#include "vbuf.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -125,119 +126,79 @@ const char *checkpoint_machine_dir(void) {
 int checkpoint_machine_set_dir(const char *dir) {
     if (!dir || !*dir)
         return -1;
-    free(g_machine_dir);
-    g_machine_dir = gs_strdup(dir);
-    if (!g_machine_dir)
+    // Installed only once it exists: on failure the previous directory stays
+    // in force, rather than a name that does not exist.
+    char *nd = gs_strdup(dir);
+    if (!nd || mkdir_p(nd) != 0) {
+        free(nd);
         return -1;
-    return mkdir_p(g_machine_dir);
+    }
+    free(g_machine_dir);
+    g_machine_dir = nd;
+    return 0;
+}
+
+// `s` as a quoted JSON string (NULL as ""); an allocation failure marks `b`.
+static void put_json_string(vbuf_t *b, const char *s) {
+    char *esc = json_escape_dup(s ? s : "");
+    if (!esc) {
+        b->oom = true;
+        return;
+    }
+    vbuf_appendf(b, "\"%s\"", esc);
+    free(esc);
 }
 
 // The manifest's image list, one image a bay holds at a time.
 typedef struct {
-    char *buf; // NULL once an append failed
-    bool first;
+    vbuf_t *b;
     int index;
 } manifest_images_t;
 
 static void manifest_image(struct object *node, image_t *img, void *ud) {
     (void)node;
     manifest_images_t *m = ud;
-    if (!m->buf)
-        return;
-    char *base_esc = json_escape_dup(img->filename ? img->filename : "");
-    char *inst_esc = json_escape_dup((img->writable && img->instance_path) ? img->instance_path : "");
-    char *grown = NULL;
-    if (base_esc && inst_esc)
-        grown =
-            str_printf("%s%s\n    { \"index\": %d, \"base_path\": \"%s\", \"size\": %llu, \"instance_path\": \"%s\" }",
-                       m->buf, m->first ? "" : ",", m->index, base_esc, (unsigned long long)img->raw_size, inst_esc);
-    free(base_esc);
-    free(inst_esc);
-    free(m->buf);
-    m->buf = grown;
-    m->first = false;
+    vbuf_appendf(m->b, "%s\n    { \"index\": %d, \"base_path\": ", m->index ? "," : "", m->index);
+    put_json_string(m->b, img->filename ? img->filename : "");
+    vbuf_appendf(m->b, ", \"size\": %llu, \"instance_path\": ", (unsigned long long)img->raw_size);
+    put_json_string(m->b, (img->writable && img->instance_path) ? img->instance_path : "");
+    vbuf_append_str(m->b, " }");
     m->index++;
 }
 
 int checkpoint_machine_write_manifest(const config_t *cfg) {
     if (!g_machine_dir)
         return -1;
-    // Defer to a JSON build inline.  Keep the schema shallow and stable.
-    char *path = str_printf("%s/manifest.json", g_machine_dir);
-    if (!path)
-        return -1;
-
-    // Compose a manifest reflecting the build + currently-attached images.
-    // We avoid pulling JSON dependencies; the schema is small enough to write
-    // by hand.
-    char *body = NULL;
-    char *id_esc = json_escape_dup(g_machine_id);
-    char *created_esc = json_escape_dup(g_machine_created);
-    char *build_esc = json_escape_dup(build_id_get());
-    if (!id_esc || !created_esc || !build_esc) {
-        free(id_esc);
-        free(created_esc);
-        free(build_esc);
-        free(path);
-        return -1;
-    }
-    char *prefix = str_printf(
-        "{\n  \"schema\": 1,\n  \"machine_id\": \"%s\",\n  \"created\": \"%s\",\n  \"build\": { \"id\": \"%s\" },\n",
-        id_esc, created_esc, build_esc);
-    free(id_esc);
-    free(created_esc);
-    free(build_esc);
-    if (!prefix) {
-        free(path);
-        return -1;
-    }
-
+    // A shallow, stable schema, built in one buffer: the machine's identity
+    // and build, its model, and the images its bays hold.  An allocation
+    // that fails anywhere marks the buffer (vbuf_t.oom), and then no
+    // manifest is written rather than a truncated one.
     const char *model_id = "";
     uint32_t ram_bytes = 0;
     if (cfg && cfg->machine && cfg->machine->id) {
         model_id = cfg->machine->id;
         ram_bytes = memory_ram_size(cfg->memory_map);
     }
-    char *model_esc = json_escape_dup(model_id);
-    if (!model_esc) {
-        free(prefix);
-        free(path);
-        return -1;
-    }
-    char *machine = str_printf("  \"machine\": { \"model\": \"%s\", \"ram_bytes\": %u },\n", model_esc, ram_bytes);
-    free(model_esc);
-    if (!machine) {
-        free(prefix);
-        free(path);
-        return -1;
-    }
-
-    // Image list, built by appending: the images the machine's bays hold, so
-    // the copying costs nothing, and there is no capacity arithmetic to get
-    // wrong -- the hand-grown buffer this replaces overran on a failed
-    // realloc.  A failure writes no manifest rather than a truncated one.
-    manifest_images_t m = {.buf = gs_strdup("  \"images\": ["), .first = true};
+    vbuf_t b = {0};
+    vbuf_append_str(&b, "{\n  \"schema\": 1,\n  \"machine_id\": ");
+    put_json_string(&b, g_machine_id);
+    vbuf_append_str(&b, ",\n  \"created\": ");
+    put_json_string(&b, g_machine_created);
+    vbuf_append_str(&b, ",\n  \"build\": { \"id\": ");
+    put_json_string(&b, build_id_get());
+    vbuf_append_str(&b, " },\n  \"machine\": { \"model\": ");
+    put_json_string(&b, model_id);
+    vbuf_appendf(&b, ", \"ram_bytes\": %u },\n  \"images\": [", ram_bytes);
+    manifest_images_t m = {.b = &b};
     if (cfg)
         image_nodes_each(machine_object(), manifest_image, &m);
-    char *img_buf = m.buf;
-    if (img_buf) {
-        char *closed = str_printf("%s%s]\n", img_buf, m.first ? "" : "\n  ");
-        free(img_buf);
-        img_buf = closed;
-    }
-    if (!img_buf) {
-        free(prefix);
-        free(machine);
+    vbuf_appendf(&b, "%s]\n}\n", m.index ? "\n  " : "");
+    char *path = str_printf("%s/manifest.json", g_machine_dir);
+    char *body = b.oom ? NULL : vbuf_take(&b);
+    vbuf_free(&b);
+    if (!path || !body) {
         free(path);
-        return -1;
-    }
-
-    body = str_printf("%s%s%s}\n", prefix, machine, img_buf);
-    free(prefix);
-    free(machine);
-    free(img_buf);
-    if (!body) {
-        free(path);
+        free(body);
         return -1;
     }
 

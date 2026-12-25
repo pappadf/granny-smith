@@ -26,6 +26,9 @@ bool image_is_writable(const image_t *image) {
 uint64_t image_get_raw_size(const image_t *image) {
     return image ? image->raw_size : 0;
 }
+uint64_t image_wrap_prefix_bytes(const image_t *image) {
+    return image ? (uint64_t)image->wrap_blocks * image->block_size : 0;
+}
 const char *image_get_format(const image_t *image) {
     return image ? image->format : NULL;
 }

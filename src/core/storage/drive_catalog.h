@@ -20,7 +20,7 @@ struct drive_model {
     const char *vendor; // SCSI vendor string, e.g. " SEAGATE"
     const char *product; // SCSI product string, e.g. "ST225N"
     const char *revision; // SCSI revision string (4 chars), e.g. "590A"
-    size_t size; // exact image size in bytes
+    uint64_t size; // exact image size in bytes
 };
 
 // return the number of known drive models
@@ -40,6 +40,6 @@ const struct drive_model *drive_catalog_find_closest(uint64_t size);
 //   "20M" / "512K"      -> exact binary power (1M = 1048576)
 //   "21411840"          -> raw byte count (pass-through)
 // returns the resolved size in bytes, or 0 on parse error.
-size_t drive_catalog_parse_size(const char *str);
+uint64_t drive_catalog_parse_size(const char *str);
 
 #endif // DRIVE_CATALOG_H

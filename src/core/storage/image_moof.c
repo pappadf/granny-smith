@@ -473,7 +473,7 @@ int moof_encode_with(const uint8_t *data, uint32_t sectors, const uint8_t *tags,
     if (!src)
         keep = NULL; // nothing to keep tracks from
     if (!format_byte)
-        format_byte = sides == 2 ? 0x22 : 0x02;
+        format_byte = dc42_default_format_byte(sides == 2 ? 1 : 0, true);
     // Every encoded track fits in 20 blocks (the outer zone's ~76,000 bits +
     // slack); a kept one takes what its bits take.
     const uint32_t track_blocks_max = 20;
@@ -618,7 +618,8 @@ source_t *moof_source_open(source_t *file, int *err) {
     uint32_t tag_sum =
         dc42_checksum(0, d.tags + MOOF_TAG_BYTES, tag_len - MOOF_TAG_BYTES); // the first tag is not summed
     uint8_t disk_format = d.disk_type == MOOF_DISK_DSDD_GCR ? 1 : 0;
-    uint8_t format_byte = d.format_byte ? d.format_byte : (disk_format ? 0x22 : 0x02);
+    // The media's own byte, else the header default.
+    uint8_t format_byte = d.format_byte ? d.format_byte : dc42_default_format_byte(disk_format, false);
     dc42_build_header(img, name, (uint32_t)data_len, (uint32_t)tag_len, data_sum, tag_sum, disk_format, format_byte);
     moof_disk_free(&d);
     char *key = str_printf("%s#moof", source_key(file));

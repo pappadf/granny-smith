@@ -50,6 +50,15 @@ TEST(decimal_sizes_snap_to_a_model) {
     // largest (blank:3gb made a 1 GB disk).
     ASSERT_EQ_INT(drive_catalog_parse_size("3gb"), 0);
     ASSERT_EQ_INT(drive_catalog_parse_size("1100mb"), 0);
+    // Past 4 GB the target is formed in 64 bits: "5gb" does not wrap to a
+    // size some model fits (it made a 1 GB disk on wasm32), and "5000M" is
+    // its exact byte count, not that count modulo 2^32.
+    ASSERT_TRUE(drive_catalog_parse_size("5gb") == 0);
+    ASSERT_TRUE(drive_catalog_parse_size("9gb") == 0);
+    ASSERT_TRUE(drive_catalog_parse_size("5000M") == 5000ULL * 1024 * 1024);
+    ASSERT_TRUE(drive_catalog_parse_size("99999999999999999999gb") == 0); // no wrap of the multiply
+    ASSERT_TRUE(drive_catalog_parse_size("20xmb") == 0); // the suffix follows the digits
+    ASSERT_TRUE(drive_catalog_parse_size("2 gb") == 0);
 }
 
 // A label names one model; the two HD20SC mechanisms share theirs, and the

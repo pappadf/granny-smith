@@ -706,7 +706,7 @@ static void lisa_fd_node_hold(void *dev, unsigned slot, image_t *img) {
         lisa_fdc_hold(fd->fdc, img);
 }
 
-static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image, .hold = lisa_fd_node_hold};
+static const image_node_ops_t lisa_fd_image_ops = {.hold = lisa_fd_node_hold};
 
 // `image` child of the drive: present only when loaded.
 static struct object *lisa_fd_image_lookup(struct object *self, const char *name) {
@@ -1004,7 +1004,7 @@ static void lisa_hd_node_hold(void *dev, unsigned slot, image_t *img) {
         lisa_profile_hold(hd->profile, img);
 }
 
-static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image, .hold = lisa_hd_node_hold};
+static const image_node_ops_t lisa_hd_image_ops = {.hold = lisa_hd_node_hold};
 
 // `image` child of machine.disk: present only when loaded.
 static struct object *lisa_hd_image_lookup(struct object *self, const char *name) {
