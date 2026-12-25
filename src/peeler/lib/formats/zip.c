@@ -286,6 +286,7 @@ static void zip_fold_appledouble(peel_archive_t *a, zip_priv_t *z) {
     }
     a->count = w;
     z->n_slots = w;
+    peel_archive_reindex(a);
 }
 
 static int zip_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {

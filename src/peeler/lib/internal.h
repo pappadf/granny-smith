@@ -175,6 +175,14 @@ struct peel_archive {
     void *sink_ctx;
     peel_entry_t *entries;
     int count, cap;
+    // peel_lookup's index: open addressing over the entries' paths, each
+    // slot an entry index + 1 (0: empty); entries [0, hashed) are in it.
+    // Built lazily, as entries are added; peel_archive_reindex drops it.
+    int *hash;
+    int hash_cap, hashed;
+    // peel_archive_ensure_parents' shortcut: the folder path whose
+    // ancestors are known to be listed ("" when none).
+    char parents_done[512];
     void *priv; // format-private state
     int refs; // the caller's handle plus every open decode-through fork
 };
@@ -216,6 +224,10 @@ peel_entry_t *peel_archive_add(peel_archive_t *a);
 // `on_add` (optional) runs after each folder is added (zip keeps a slot per
 // entry).  0, or -1 when an addition or `on_add` fails.
 int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_add)(void *ctx), void *ctx);
+
+// Entries were removed or moved (a format compacting its list): drop
+// peel_lookup's index so it is rebuilt from the list as it now is.
+void peel_archive_reindex(peel_archive_t *a);
 
 // Give `e` the Finder info of its AppleDouble companion `ad`: type, creator
 // and Finder flags, when the companion carries them.  The resource fork is

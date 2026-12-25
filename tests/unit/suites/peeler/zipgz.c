@@ -1374,6 +1374,34 @@ TEST(test_zip_and_tar_holding_a_sit_first_are_themselves) {
     free(b.buf);
 }
 
+// peel_lookup through its index: every one of thousands of members in many
+// folders is found, folders are synthesised once, and a name listed twice
+// finds its first entry, as the linear scan it replaced did.
+TEST(test_tar_lookup_many_members) {
+    zt_buf_t b = {0};
+    char name[64];
+    for (int i = 0; i < 3000; i++) {
+        snprintf(name, sizeof(name), "d%02d/s%d/f%05d.txt", i / 100, (i / 10) % 10, i);
+        tt_member(&b, name, '0', (const uint8_t *)"x", 1, NULL);
+    }
+    tt_member(&b, "d00/s0/f00000.txt", '0', (const uint8_t *)"yy", 2, NULL); // a later copy wins in place
+    tt_end(&b);
+    peel_source_t *src;
+    peel_archive_t *a = tt_open(b.buf, b.n, &src);
+    for (int i = 0; i < 3000; i++) {
+        snprintf(name, sizeof(name), "d%02d/s%d/f%05d.txt", i / 100, (i / 10) % 10, i);
+        int k = peel_lookup(a, name);
+        ASSERT_TRUE(k >= 0 && strcmp(peel_entry(a, k)->path, name) == 0);
+    }
+    ASSERT_EQ_INT(3000 + 30 + 300, peel_count(a)); // files, top folders, subfolders
+    ASSERT_EQ_INT(2, (int)peel_entry(a, peel_lookup(a, "/d00/s0/f00000.txt/"))->data_len);
+    ASSERT_TRUE(peel_entry(a, peel_lookup(a, "d29/s9"))->is_dir);
+    ASSERT_EQ_INT(-1, peel_lookup(a, "d30"));
+    peel_close(a);
+    peel_source_release(src);
+    free(b.buf);
+}
+
 // macOS's "._<name>" companion folds into its file: the resource fork a
 // view of the companion's bytes, the Finder info on the entry, and the
 // companion itself not listed.
@@ -1446,5 +1474,6 @@ void zipgz_tests(void) {
     RUN(test_tar_refuses_what_it_cannot_trust);
     RUN(test_tar_pax_short_record_is_ignored);
     RUN(test_tar_folds_macos_companions);
+    RUN(test_tar_lookup_many_members);
     RUN(test_zip_and_tar_holding_a_sit_first_are_themselves);
 }

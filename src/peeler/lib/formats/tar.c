@@ -236,6 +236,7 @@ static void tar_fold_appledouble(peel_archive_t *a) {
         if (a->entries[i].path[0])
             a->entries[w++] = a->entries[i];
     a->count = w;
+    peel_archive_reindex(a);
 }
 
 static int tar_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
