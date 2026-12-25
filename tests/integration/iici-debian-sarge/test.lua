@@ -35,8 +35,13 @@ local function row_iici_sarge()
     mac.type_settle("debian\n", 10000000, 1500000000)
     machine.input.keyboard.type("startx\n")
     mac.wait_keys_taken(300000000)
-    mac.run_until_match("sarge-x11.png", 4000000000, 50000000)
-    mac.check("sarge-x11.png")
+    -- xclock's face is left out: its hands are wherever the guest's clock
+    -- stands when the poll lands, which any change in boot timing moves
+    -- (two pixels of the minute hand, when the Start Manager's startup-drive
+    -- wait came to run with the disk in the startup bay).  The window and
+    -- its frame are still compared.
+    mac.run_until_match_ex("sarge-x11.png", 40, 512, 154, 626, 4000000000, 50000000)
+    mac.check_ex("sarge-x11.png", 40, 512, 154, 626)
     mac.report_row_foreign("Debian 3.1", "mdc_8_24", "xfree86 fbdev twm")
     mac.report_perf("iici-debian-sarge/x11", machine.scheduler.instr_count)
 end
