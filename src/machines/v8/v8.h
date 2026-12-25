@@ -27,6 +27,7 @@
 #define GS_MACHINES_V8_V8_H
 
 #include "m68k_board.h" // m68k_board_desc_t
+#include "mac_io_rows.h" // MAC_IO_MIRROR
 #include "machine_profile.h" // builtin_video_desc_t
 #include "system_internal.h"
 
@@ -58,7 +59,10 @@ typedef struct v8_board {
 
     // Built-in video.
     v8_fb_source_t fb_source;
-    uint32_t vram_size; // VRAM fitted (V8_FB_VRAM), in bytes
+    uint32_t vram_size; // VRAM fitted (V8_FB_VRAM), in bytes: the standard amount
+    // The LC III's VRAM SIMM socket: the "vram" option fits 256 KB more
+    // (v8_video_vram_size).
+    bool vram_simm;
     uint32_t dram_fb; // physical address of the DRAM frame buffer (V8_FB_DRAM)
     // A built-in CRT is strapped to one raster: its width/height and the
     // sense code its cable presents (0 width = an external monitor port,
@@ -93,19 +97,26 @@ extern const struct object_build_ops v8_family;
 extern const board_io_range_t sonora_io_ranges_tbl[];
 
 // Fixed addresses shared by every chip of the lineage.
-#define V8_ROM_START     0x40000000UL // ROM space (ROMBase $40A00000 is one mirror)
-#define V8_ROM_END       0x50000000UL
-#define V8_IO_MIRROR     0x0003FFFFUL // 256 KB island
-#define V8_ISLAND_BASE   0x50F00000UL // the I/O island proper
-#define V8_ISLAND_SIZE   0x00040000UL
-#define V8_VRAM_BASE     0x50F40000UL // VRAM window ($50F40000-$50FBFFFF)
-#define V8_VRAM_WINDOW   0x00080000UL // 512 KB decoded
-#define V8_LOW_ROM_START 0x00A00000UL // the 24-bit ROM window, decoded in both modes
-#define V8_LOW_ROM_END   0x00E00000UL
-#define V8_LOW_IO_BASE   0x00F00000UL // the 24-bit I/O window
-#define V8_LOW_IO_SIZE   0x00100000UL
-#define V8_RAM_SPACE     0x00A00000UL // 10 MB of RAM address space
-#define V8_RAM_IMAGE     0x00800000UL // $800000-$9FFFFF: the top 2 MB of soldered RAM, always
+#define V8_ROM_START 0x40000000UL // ROM space (ROMBase $40A00000 is one mirror)
+#define V8_ROM_END   0x50000000UL
+#define V8_IO_MIRROR MAC_IO_MIRROR // 256 KB island
+
+// The monitors on an external port in the indexed sense numbering: 0..7 the
+// passive code, these a monitor that answers the extended probe (the DAFB
+// uses the same numbers).
+#define V8_SENSE_INDEXED_VGA  8u
+#define V8_SENSE_INDEXED_16IN 10u
+#define V8_VRAM_SIMM_SIZE     (256u * 1024) // the LC III's VRAM SIMM
+#define V8_ISLAND_BASE        0x50F00000UL // the I/O island proper
+#define V8_ISLAND_SIZE        0x00040000UL
+#define V8_VRAM_BASE          0x50F40000UL // VRAM window ($50F40000-$50FBFFFF)
+#define V8_VRAM_WINDOW        0x00080000UL // 512 KB decoded
+#define V8_LOW_ROM_START      0x00A00000UL // the 24-bit ROM window, decoded in both modes
+#define V8_LOW_ROM_END        0x00E00000UL
+#define V8_LOW_IO_BASE        0x00F00000UL // the 24-bit I/O window
+#define V8_LOW_IO_SIZE        0x00100000UL
+#define V8_RAM_SPACE          0x00A00000UL // 10 MB of RAM address space
+#define V8_RAM_IMAGE          0x00800000UL // $800000-$9FFFFF: the top 2 MB of soldered RAM, always
 
 // The Sonora decoder's fixed addresses (sonora.c).
 #define SONORA_VRAM_BASE   0x60B00000UL // the frame buffer (two 512 KB VRAM banks)

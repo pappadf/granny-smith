@@ -64,32 +64,32 @@ LOG_CLASS(cops, .role = "input_controller");
 // future editor would have reinstated the Xenix bug from inside this file.
 #define COPS_MOUSE_4MS_CYCLES 20375
 
-// Response pacing: re-check host consumption this many CPU cycles apart (the
-// pump never overruns an unread byte: it waits while IFR CA1 is still set).
+// The first byte of a response follows this many CPU cycles after it is
+// queued, when the host holds no unread byte.  The pump never overruns an
+// unread byte: while IFR CA1 is still set it waits for the host to take it
+// (cops_host_taken).
 #define COPS_PUMP_CYCLES 48
 
-// Once the host has read a byte, the next one follows ~100 us later (509
-// cycles at 5.09375 MHz), not at the next check.  A host may read ORA and
+// Once the host has taken a byte, the next one follows ~100 us later (509
+// cycles at 5.09375 MHz), not at once.  A host may read ORA and
 // clear IFR in a separate write a few instructions later -- the Xenix 3.0
 // loader and kernel both do (MOVE.B ORA,D0 ... MOVE.B #3,IFR) -- and a byte
 // presented in between has its flag cleared unseen and is lost.  Presenting
-// at the first check that saw the flag clear raced that window once the Lisa
+// as soon as the flag cleared raced that window once the Lisa
 // ran at its real 10 cycles per instruction.  No document gives the COPS's
 // byte rate (docs/reference/machines/lisa/cops.md §6); the hosts only need a
 // byte drained within ~10 ms, far above 100 us.
 #define COPS_BYTE_GAP_CYCLES 509
-
-// The pump event's data: checking for consumption, or the gap has run out.
-#define PUMP_CHECK 0
-#define PUMP_SEND  1
 
 // CRDY (PB6) is the COPS's free-running ready/busy line: the COP421 loops
 // through its scan, periodically becoming "ready" (CRDY low) to accept a host
 // command and "busy" (CRDY high) otherwise.  Both the boot ROM's COPSCMD and
 // MacWorks' send routine synchronise to its edges (wait for a ready state, jam
 // the byte while driving port A, wait for the next edge).  We model it as a
-// steady toggle; the half-period must be well under the senders' ~10 ms
-// per-edge timeout so each wait catches an edge promptly.
+// steady square wave of CPU time, computed when the host reads it
+// (cops_crdy_level): the senders poll the level, and nothing counts its
+// edges.  The half-period must be well under the senders' ~10 ms per-edge
+// timeout so each wait catches an edge promptly.
 #define COPS_CRDY_HALF_CYCLES 1024
 
 #define COPS_FIFO 32 // response queue depth
@@ -153,14 +153,13 @@ struct cops {
     // conventions").  This struct used to lead with its pointers, which is
     // the mechanical reason cops_checkpoint stayed a no-op: the obvious
     // offsetof bound would have written zero bytes.
-    bool crdy; // current CRDY (PB6) level we drive: false = ready
     bool reset_asserted; // last observed PB0 reset state (true = held in reset)
 
     uint8_t fifo[COPS_FIFO]; // pending response bytes
     int head, tail; // ring indices
     bool pump_scheduled;
 
-    // Minimal command state (effects deferred; POST only needs acceptance).
+    // Command state.
     bool port_on;
     bool mouse_enabled;
     uint64_t mouse_interval; // CPU cycles between reports (0 = disabled)
@@ -171,6 +170,9 @@ struct cops {
     int mouse_carry_y;
     bool mouse_button; // last host-injected button state (for edge detection)
     bool supply_off; // the ON line is dropped: the host asked for power off (cops_powered_off)
+    // The programmed NMI key: the key-down byte ($5n high nibble, $6n low)
+    // that raises the keyboard-reset NMI instead of a key event; 0 = none.
+    uint8_t nmi_key;
 
     // Absolute-positioning "warp" (mouse.move x y "global").  The Lisa mouse is
     // relative and the OS scales deltas to pixels, so we can't place the cursor
@@ -194,17 +196,19 @@ struct cops {
     uint8_t clock_set[CLK_SET_DIGITS];
     int clock_set_count;
     bool clock_setting;
+    bool clock_set_timer_only; // the set was entered with the clock running (mm = 01): timer digits only
+    bool clock_stopped; // a mode byte with mm = 00 stopped the clock
     // Emulated time (ns) at which clock[] was exact; the clock is brought up
     // to date from it whenever it is read (cops_clock_advance).
     double clock_epoch_ns;
 
-    // Connections and pointers last (not checkpointed; cops.h): CRDY (VIA1
-    // PB6), the host side of port A, and the power-off request
-    line_t crdy_line;
+    // Connections and pointers last (not checkpointed; cops.h): the host
+    // side of port A, the power-off request and the NMI
     cops_host_t host;
     pulse_t power_off;
+    pulse_t nmi;
     struct scheduler *sched;
-    sched_event_t ev_pump, ev_mouse, ev_crdy; // its event types (scheduler handles)
+    sched_event_t ev_pump, ev_mouse; // its event types (scheduler handles)
     // The host's keys held down, by ADB raw keycode: host input, not COPS
     // state (cops_host_key)
     bool key_held[128];
@@ -234,6 +238,10 @@ static int cops_clock_days_in_year(int year_nibble) {
 
 static void cops_clock_advance(cops_t *c) {
     double now = scheduler_time_ns(c->sched);
+    if (c->clock_stopped) {
+        c->clock_epoch_ns = now; // a stopped clock counts nothing
+        return;
+    }
     if (now <= c->clock_epoch_ns)
         return;
     uint64_t tenths = (uint64_t)((now - c->clock_epoch_ns) / 1e8);
@@ -279,6 +287,7 @@ static void cops_clock_reset(cops_t *c) {
         c->clock[i] = 0; // hh:mm:ss.t = 00:00:00.0
     c->clock_setting = false;
     c->clock_set_count = 0;
+    c->clock_stopped = false;
     c->clock_epoch_ns = scheduler_time_ns(c->sched);
 }
 
@@ -300,6 +309,11 @@ static void cops_clock_commit(cops_t *c) {
     if (!c->clock_setting)
         return;
     c->clock_setting = false;
+    if (c->clock_set_timer_only) {
+        // An alarm write ($2D): the five timer digits, which are not modelled.
+        c->clock_set_count = 0;
+        return;
+    }
     if (c->clock_set_count < CLK_SET_DIGITS) {
         LOG(1, "cops clock set abandoned after %d of %d digits", c->clock_set_count, CLK_SET_DIGITS);
         c->clock_set_count = 0;
@@ -360,20 +374,10 @@ static void fifo_push(cops_t *c, uint8_t byte) {
     fifo_push_msg(c, &byte, 1);
 }
 
-// Drive CRDY (PB6) — an input pin to the VIA, sourced by the COPS.
-static void cops_set_crdy(cops_t *c, bool high) {
-    c->crdy = high;
-    line_drive(&c->crdy_line, high);
-}
-
-// Free-running CRDY toggle: models the COPS scan loop cycling between ready
-// (low) and busy (high).  Senders poll for these edges before handing over a
-// command byte, so the line must keep toggling for the handshake to complete.
-static void cops_crdy_tick(void *source, uint64_t data) {
-    (void)data;
-    cops_t *c = (cops_t *)source;
-    cops_set_crdy(c, !c->crdy);
-    scheduler_new_cpu_event(c->sched, c->ev_crdy, 0, COPS_CRDY_HALF_CYCLES, 0);
+// CRDY (PB6) now: the COPS scan loop cycling between ready (low) and busy
+// (high), a square wave of CPU time that starts ready at cycle 0.
+bool cops_crdy_level(const cops_t *c) {
+    return c && ((scheduler_cpu_cycles(c->sched) / COPS_CRDY_HALF_CYCLES) & 1) != 0;
 }
 
 // Present `byte` on port A (input pins) and pulse CA1 to flag data-available.
@@ -381,46 +385,44 @@ static void cops_present_byte(cops_t *c, uint8_t byte) {
     c->host.ops->present(c->host.peer, byte);
 }
 
-// Response pump: deliver the next queued byte once the host has consumed the
-// previous one (IFR CA1 clear).  Reschedules itself while bytes remain.
+// Response pump: present the next queued byte.  It runs only when the host
+// holds no unread byte (IFR CA1 clear); after presenting one it waits for
+// the host to take it (cops_host_taken) rather than polling.
 static void cops_pump(void *source, uint64_t data) {
+    (void)data;
     cops_t *c = (cops_t *)source;
     c->pump_scheduled = false;
-    if (fifo_empty(c))
-        return;
-    if (c->host.ops->unread(c->host.peer)) {
-        // Previous byte still unread — try again shortly.
-        scheduler_new_cpu_event(c->sched, c->ev_pump, PUMP_CHECK, COPS_PUMP_CYCLES, 0);
-        c->pump_scheduled = true;
-        return;
-    }
-    if (data != PUMP_SEND) {
-        // Read: leave the host its read-then-clear window before the next byte.
-        scheduler_new_cpu_event(c->sched, c->ev_pump, PUMP_SEND, COPS_BYTE_GAP_CYCLES, 0);
-        c->pump_scheduled = true;
-        return;
-    }
+    if (fifo_empty(c) || c->host.ops->unread(c->host.peer))
+        return; // nothing to send, or the host's take restarts the pump
     uint8_t byte = c->fifo[c->head];
     c->head = (c->head + 1) % COPS_FIFO;
     cops_present_byte(c, byte);
     LOG(4, "cops delivered 0x%02x", byte);
-    if (!fifo_empty(c)) {
-        scheduler_new_cpu_event(c->sched, c->ev_pump, 0, COPS_PUMP_CYCLES, 0);
-        c->pump_scheduled = true;
-    }
 }
 
-static void cops_kick_pump(cops_t *c) {
-    if (c->pump_scheduled || fifo_empty(c))
+static void cops_schedule_pump(cops_t *c, uint64_t cycles) {
+    if (c->pump_scheduled || fifo_empty(c) || c->host.ops->unread(c->host.peer))
         return;
-    scheduler_new_cpu_event(c->sched, c->ev_pump, 0, COPS_PUMP_CYCLES, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_pump, 0, cycles, 0);
     c->pump_scheduled = true;
+}
+
+// A response was queued: send it soon, unless a byte is still unread.
+static void cops_kick_pump(cops_t *c) {
+    cops_schedule_pump(c, COPS_PUMP_CYCLES);
+}
+
+// The host took the byte on port A (IFR CA1 cleared): the next one follows
+// after the host's read-then-clear window.
+void cops_host_taken(cops_t *c) {
+    if (c)
+        cops_schedule_pump(c, COPS_BYTE_GAP_CYCLES);
 }
 
 // === Mouse periodic report =================================================
 
 // Emit one mouse report (marker + accumulated dx/dy) and reschedule.  Runs
-// only while the mouse is enabled; the boot ROM's COPS wait depends on it.
+// only while the mouse is enabled.
 static void cops_mouse_tick(void *source, uint64_t data) {
     (void)data;
     cops_t *c = (cops_t *)source;
@@ -510,13 +512,16 @@ static void cops_set_mouse(cops_t *c, bool enable, int nnn) {
 void cops_inject_key(cops_t *c, uint8_t code) {
     if (!c)
         return;
+    if (c->nmi_key && code == c->nmi_key) {
+        // The programmed NMI key raises the keyboard-reset NMI instead of a
+        // key event.
+        LOG(2, "cops NMI key 0x%02x", code);
+        pulse_fire(&c->nmi, 0);
+        return;
+    }
     fifo_push(c, code);
     cops_kick_pump(c);
     LOG(3, "cops inject key 0x%02x", code);
-}
-
-line_t *cops_crdy(cops_t *c) {
-    return &c->crdy_line;
 }
 
 cops_host_t *cops_host(cops_t *c) {
@@ -525,6 +530,10 @@ cops_host_t *cops_host(cops_t *c) {
 
 pulse_t *cops_power_off(cops_t *c) {
     return &c->power_off;
+}
+
+pulse_t *cops_nmi(cops_t *c) {
+    return &c->nmi;
 }
 
 // The host side's unconnected default: nothing hears a byte, and none is
@@ -602,8 +611,39 @@ void cops_inject_mouse(cops_t *c, int dx, int dy, int button) {
 
 // === Command handling =======================================================
 
-// Process a command byte jammed by the host (docs/reference/machines/lisa/lisa.md §11.1).  POST only
-// requires that we accept these; the effects matter once input is injected.
+// A `0010 spmm` mode byte, decoded by field (reference cops.md §2.2, §3.6):
+// s enters (1) or leaves (0) clock-set mode, p keeps the power on (1) or
+// turns it off (0), and mm sets the clock/timer mode -- 00 stops the clock
+// and the timer, 01 stops the timer only, 10/11 arm the timer.  The timer
+// (alarm, timed power-on) is not modelled.
+static void cops_mode(cops_t *c, uint8_t cmd) {
+    bool s = (cmd & 0x08) != 0, p = (cmd & 0x04) != 0;
+    unsigned mm = cmd & 0x03;
+    cops_clock_advance(c); // bring the clock up to date before its mode changes
+    c->clock_stopped = mm == 0;
+    if (!p) {
+        // Power off ($21 from the boot ROM's PowerOff and the OS's
+        // PowerDown, $20 when the clock was never set, $23 with the wake-up
+        // alarm armed -- not modelled: the machine stays off).  The COPS
+        // drops the ON line and the supply goes; it keeps running on the
+        // standby rail (reference cops.md §3.6).
+        LOG(2, "cops power off ($%02x)", cmd);
+        c->supply_off = true;
+        pulse_fire(&c->power_off, 0);
+        return;
+    }
+    if (s) {
+        // Enter clock-set mode: the digits follow as $1n commands.  With the
+        // clock left running (mm = 01, $2D) only the timer is being written.
+        c->clock_setting = true;
+        c->clock_set_timer_only = mm != 0;
+        c->clock_set_count = 0;
+    } else {
+        cops_clock_commit(c); // leaving set mode ends a set sequence
+    }
+}
+
+// Process a command byte jammed by the host (docs/reference/machines/lisa/lisa.md §11.1).
 static void cops_command(cops_t *c, uint8_t cmd) {
     if (cmd == 0x00) {
         c->port_on = true; // turn I/O port on
@@ -629,22 +669,14 @@ static void cops_command(cops_t *c, uint8_t cmd) {
         cops_clock_pack(c, &reply[1]);
         fifo_push_msg(c, reply, 7);
         cops_kick_pump(c);
-    } else if (cmd == 0x2C) {
-        // Begin a clock set: the digits follow as $1n commands.
-        c->clock_setting = true;
-        c->clock_set_count = 0;
-    } else if (cmd == 0x25) {
-        // Clock enable, which is also the end of a set sequence.
-        cops_clock_commit(c);
-    } else if ((cmd & 0xF0) == 0x20 && !(cmd & 0x04)) {
-        // `0010 spmm` with p = 0: power off ($21 from the boot ROM's PowerOff
-        // and the OS's PowerDown, $20 when the clock was never set, $23 with
-        // the wake-up alarm armed -- not modelled: the machine stays off).
-        // The COPS drops the ON line and the supply goes; it keeps running
-        // on the standby rail (reference cops.md §3.6).
-        LOG(2, "cops power off ($%02x)", cmd);
-        c->supply_off = true;
-        pulse_fire(&c->power_off, 0);
+    } else if ((cmd & 0xF0) == 0x20) {
+        cops_mode(c, cmd);
+    } else if ((cmd & 0xF0) == 0x50) {
+        // NMI key, high nibble (SetNMIKey sends 0101 1rrr: the key-down bit
+        // and the keycode's top three bits).  $50/$60 disable it.
+        c->nmi_key = (uint8_t)((c->nmi_key & 0x0F) | ((cmd & 0x0F) << 4));
+    } else if ((cmd & 0xF0) == 0x60) {
+        c->nmi_key = (uint8_t)((c->nmi_key & 0xF0) | (cmd & 0x0F)); // NMI key, low nibble
     } else if ((cmd & 0xF0) == 0x10) {
         // One clock digit, MSB-first (TODSET).  Outside a set sequence these
         // still arrive -- the ROM writes nibbles in other contexts -- so they
@@ -652,14 +684,13 @@ static void cops_command(cops_t *c, uint8_t cmd) {
         if (c->clock_setting && c->clock_set_count < CLK_SET_DIGITS)
             c->clock_set[c->clock_set_count++] = cmd & 0x0F;
     }
-    // 0x2x set-modes, 0x5n/0x6n NMI-key: accepted.
     LOG(3, "cops command 0x%02x", cmd);
 }
 
 void cops_via_written(void *ctx, uint8_t out, uint8_t ddr) {
     cops_t *c = (cops_t *)ctx;
     // Port A: the host jams a command only while driving the whole byte
-    // (DDRA = $FF).  CRDY toggles independently (cops_crdy_tick); we just
+    // (DDRA = $FF).  CRDY runs independently (cops_crdy_level); we just
     // latch the command on the jam.  A write, not a level change: the same
     // command may be sent twice, so every write of ORA or DDRA is seen
     // here, and the command byte (already in ORA) is read at the moment it
@@ -701,28 +732,13 @@ cops_t *cops_init(struct scheduler *scheduler) {
     cops_clock_reset(c); // a load overwrites it
     c->ev_pump = scheduler_new_event_type(scheduler, c, "pump", &cops_pump);
     c->ev_mouse = scheduler_new_event_type(scheduler, c, "mouse", &cops_mouse_tick);
-    c->ev_crdy = scheduler_new_event_type(scheduler, c, "crdy", &cops_crdy_tick);
     return c;
 }
 
-// Power-on: start the free-running CRDY (PB6) toggle from ready (low),
-// driving no line -- VIA1's pin comes up low as its parameter.  The COPS runs
-// on the Lisa's standby supply (it watches the power switch and keeps the
-// clock), so a power cycle of the machine finds its toggler running and
-// leaves it, phase and all; only a machine just built has none to keep.  A
-// restore does not run this: the scheduler's checkpointed queue brings back
-// this source's crdy, pump and mouse events, matching the pump_scheduled /
+// The block only: CRDY is computed from CPU time, and VIA1 holds its own
+// copy of the pin in its block.  The scheduler's checkpointed queue brings
+// back this source's pump and mouse events, matching the pump_scheduled /
 // mouse_scheduled flags the load reads.
-void cops_power_on(cops_t *c) {
-    if (scheduler_count_events(c->sched, c->ev_crdy) != 0)
-        return;
-    c->crdy = false;
-    line_restore(&c->crdy_line, false);
-    scheduler_new_cpu_event(c->sched, c->ev_crdy, 0, COPS_CRDY_HALF_CYCLES, 0);
-}
-
-// The block only: CRDY's level is the COPS's (`crdy`), and VIA1 holds its
-// own copy of the pin in its block.
 void cops_load(cops_t *c, checkpoint_t *cp) {
     cops_restore(c, cp);
 }
@@ -736,10 +752,10 @@ void cops_delete(cops_t *c) {
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(cops_t, crdy_line);
+CHECKPOINT_PREFIX(cops_t, host);
 
 // Save the COPS's plain-data region: the response FIFO and its indices, the
-// CRDY phase, the command/mouse state and the warp target.  None of it is
+// command/mouse state, the clock and the warp target.  None of it is
 // re-derived by the reset handshake -- a restored Lisa without this comes up
 // with an empty FIFO, the mouse disabled and any in-flight warp forgotten.
 //
@@ -751,15 +767,25 @@ void cops_checkpoint(cops_t *c, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, c, cops_t);
 }
 
-// The mirror, called from cops_init while constructing.
+// The mirror.  The FIFO indices and the set-digit count are array indices,
+// so a value out of range is refused rather than trusted.
 static void cops_restore(cops_t *c, checkpoint_t *cp) {
     if (!c || !cp)
         return;
     checkpoint_load_prefix(cp, c, cops_t);
+    if (c->head < 0 || c->head >= COPS_FIFO || c->tail < 0 || c->tail >= COPS_FIFO) {
+        LOG(0, "cops restore: FIFO indices %d/%d out of range, FIFO emptied", c->head, c->tail);
+        c->head = c->tail = 0;
+    }
+    if (c->clock_set_count < 0 || c->clock_set_count > CLK_SET_DIGITS) {
+        LOG(0, "cops restore: clock set count %d out of range, set abandoned", c->clock_set_count);
+        c->clock_set_count = 0;
+        c->clock_setting = false;
+    }
 }
 
 int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down) {
-    if (adb_code < 0 || adb_code >= 128)
+    if (!c || adb_code < 0 || adb_code >= 128)
         return -1;
     if (c->key_held[adb_code] == down)
         return 0; // no transition: a repeat, or an up without its down

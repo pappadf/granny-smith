@@ -20,7 +20,7 @@
 #include "via.h"
 
 // The MDU $50Fxxxxx island uses an 18-bit ($40000) mirror.
-#define MDU_IO_MIRROR 0x0003FFFFUL
+#define MDU_IO_MIRROR MAC_IO_MIRROR
 
 // The Bt450 VDAC ($24000) is fronted by direct accessors on the built-in RBV
 // video card, not a memory_interface_t — wrap them so the generic engine can
@@ -47,15 +47,15 @@ static const memory_interface_t mdu_vdac_iface = {
 // are mdu_io.h's, which the V8 family's Sonora island extends.
 // clang-format off
 const board_io_range_t mdu_io_ranges_tbl[] = {
-    MDU_IO_ROW_VIA1,
-    MDU_IO_ROW_SCC,
-    MDU_IO_ROW_SCSI_DRQ,
-    MDU_IO_ROW_SCSI_REG,
-    MDU_IO_ROW_SCSI_BLIND,
-    MDU_IO_ROW_ASC,
-    MDU_IO_ROW_SWIM("swim"),
-    MDU_IO_ROW_VDAC("vdac"),
-    MDU_IO_ROW_RBV("rbv"),
+    MAC_IO_ROW_VIA1,
+    MAC_IO_ROW_SCC,
+    MAC_IO_ROW_SCSI_DRQ,
+    MAC_IO_ROW_SCSI_REG,
+    MAC_IO_ROW_SCSI_BLIND,
+    MAC_IO_ROW_ASC,
+    MAC_IO_ROW_SWIM("swim"),
+    MAC_IO_ROW_VDAC("vdac"),
+    MAC_IO_ROW_RBV("rbv"),
     {0}, // sentinel: end == 0
 };
 // clang-format on

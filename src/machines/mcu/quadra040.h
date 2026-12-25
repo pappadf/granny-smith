@@ -84,13 +84,9 @@ typedef struct quadra040 {
     yancc_t *yancc; // the YANCC / Kiwi NuBus bridge (machine.board.nubus_bridge); NULL: no NuBus
     // The board's own state
     uint8_t sonic_byte2; // high byte latched from an in-flight SONIC register write
-    // /SLOTIRQ aggregate: bit n set = the VIA2 PA n source is asserting
-    // (Ethernet 0, NuBus $A-$E 1-5, built-in video 6).  CA1 follows the OR.
-    uint8_t slot_pa_mask;
-    // The lines the aggregate drives (active low, idle high): VIA2 PA0-PA6,
-    // and /SLOTIRQ on VIA2 CA1.  Their levels follow the mask.
-    line_t slot_pin[7];
-    line_t slot_irq;
+    // /SLOTIRQ aggregate (slot_irq.h): the PA n sources are Ethernet 0,
+    // NuBus $A-$E 1-5, built-in video 6.  CA1 follows the OR.
+    slot_irq_t slot;
     slot_irq_check_t slot_check; // the consistency pass's view of it (slot_irq.h)
     m68k_board_overlay_t overlay; // ROM-at-zero until the aperture is touched
     board_io_t io; // device handles for the shared I/O engine

@@ -62,8 +62,6 @@ LOG_USE_CLASS(glue_board);
 // Forward declarations
 // ============================================================
 
-static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed);
-
 // ============================================================
 // I/O dispatcher
 // ============================================================
@@ -107,7 +105,7 @@ void iicx_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     iicx_state_t *st = context;
     // Bit 5: floppy head select → SWIM
-    floppy_set_sel_signal(st->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(st->floppy, output);
     // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM) -- the
     // same vOverlay pin as the SE/30's
     m68k_board_overlay_set_line(&st->overlay, (output & 0x10) != 0);
@@ -116,34 +114,7 @@ void iicx_via1_pa(void *context, uint8_t output, uint8_t changed) {
 void iicx_via1_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     iicx_state_t *st = context;
-    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-    // ST-transition filter and its port-B shadow live in adb.c now.
-    adb_port_b_output(st->adb, output);
-    rtc_via1_pb_output(st->core.rtc, output);
-}
-
-// VIA2 outputs.  Adds the IIcx-specific soft-power-off on PB2.  When the
-// OS pulls v2PowerOff low the PSU shuts down — v1 emulator equivalent:
-// stop the scheduler so the headless run exits cleanly.
-static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed) {
-    (void)changed;
-    iicx_state_t *st = context;
-    config_t *cfg = st->cfg;
-
-    // Two independent transitions: PB2 driven high arms the detector (the
-    // OS has taken the line), and PB2 low while armed is the power-off
-    // request.  One write can only do one of them -- the output is a level.
-    // Firing disarms it: the request is the high-to-low edge, so a later
-    // callback with PB2 still low (another port-B bit, such as the timer's
-    // PB7, changing) must not stop a resumed machine again.
-    bool new_pb2 = (output & 0x04) != 0;
-    if (new_pb2)
-        st->soft_power_armed = true;
-    if (st->soft_power_armed && !new_pb2) {
-        st->soft_power_armed = false;
-        LOG(2, "IIcx soft power-off (VIA2 PB2 = 0)");
-        scheduler_stop(cfg->scheduler);
-    }
+    m68k_board_via1_adb_rtc(st->adb, st->core.rtc, output);
 }
 
 // (VBL is the default GLUE NuBus VBL of the GLUE family (glue_vbl) — CA1 heartbeat +
@@ -198,7 +169,7 @@ static const glue_board_t iicx_board = {
     .desc = &iicx_iix_board_desc,
     .via1_pa = iicx_via1_pa,
     .via1_pb = iicx_via1_pb,
-    .via2_pb = iicx_via2_pb,
+    .via2_pb = glue_via2_pb_power,
     .memory_layout_tail = iicx_memory_layout_tail,
 };
 

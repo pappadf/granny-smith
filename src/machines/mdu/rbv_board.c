@@ -40,13 +40,6 @@ static void rbv_board_asc_irq(void *context, bool active) {
     rbv_set_snd_irq((rbv_t *)context, active);
 }
 
-void rbv_board_power_off(void *context, uint32_t word) {
-    (void)word;
-    config_t *cfg = (config_t *)context;
-    LOG(2, "%s soft power-off", cfg->machine->name);
-    scheduler_stop(cfg->scheduler);
-}
-
 void rbv_board_children(struct object_emit *e, const rbv_board_spec_t *spec, rbv_variant_t variant, uint8_t sense,
                         int n_drives) {
     // With no companion the ADB transceiver is VIA1's shift register; Egret
@@ -98,7 +91,7 @@ void rbv_board_connect(config_t *cfg, const rbv_board_devs_t *d, via_t *via1, rt
     // and the board bit-bangs the RTC there (the IIci)
     if (d->egret) {
         machine_connect_egret_via1(d->egret, via1, rtc);
-        pulse_connect(egret_power_off(d->egret), rbv_board_power_off, cfg);
+        pulse_connect(egret_power_off(d->egret), m68k_board_power_off, cfg);
     } else if (d->cuda)
         machine_connect_cuda_via1(d->cuda, via1, rtc);
     else {

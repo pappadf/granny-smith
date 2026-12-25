@@ -229,5 +229,8 @@ extern const struct class_desc scc_class;
 // receiver hears every recompute (line_notify), as the boards' IPL
 // bookkeeping expects.
 line_t *scc_irq(scc_t *scc);
+// A received byte or frame landed in a channel's receive buffer (a pulse:
+// the word is the channel index, 0 = A) -- what a receive DMA serves on.
+pulse_t *scc_rx_arrived(scc_t *scc);
 
 #endif // SCC_H

@@ -79,9 +79,6 @@ static void v8_ariel_dev_write(void *dev, uint32_t off, uint8_t value) {
     v8_ariel_write((v8_state_t *)dev, off, value);
 }
 
-v8_state_t *v8_board_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
-}
 static const memory_interface_t v8_ariel_iface = {
     .read_uint8 = v8_ariel_dev_read,
     .write_uint8 = v8_ariel_dev_write,
@@ -98,6 +95,7 @@ static void v8_io_bind(v8_state_t *st) {
     config_t *cfg = st->cfg;
     board_io_t *io = &st->io;
     m68k_board_io_install(io, cfg, &v8_ops(cfg)->desc);
+    board_io_set_owner(io, st); // Sonora's handler rows' context
     io->window_base = V8_ISLAND_BASE; // the island is mapped here, not at the ROM space's end
     board_io_bind_port(io, BOARD_DEV_VIA1, st->core.via1, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC, st->core.scc, &scc_reg_port);
@@ -251,7 +249,8 @@ static void v8_memory_layout_init(v8_state_t *st) {
     // VRAM pages direct over the island's window, repeating through the
     // 512 KB decode (the ROM sizes the VRAM by that wrap).
     if (b->fb_source == V8_FB_VRAM && st->video.vram) {
-        memory_claim_host(cfg->memory_map, V8_VRAM_BASE, V8_VRAM_WINDOW, st->video.vram, b->vram_size, true, 1, "VRAM");
+        memory_claim_host(cfg->memory_map, V8_VRAM_BASE, V8_VRAM_WINDOW, st->video.vram, st->video.vram_size, true, 1,
+                          "VRAM");
     }
 
     // The low 16 MB repeats the 24-bit map in either addressing mode (Classic
@@ -260,7 +259,7 @@ static void v8_memory_layout_init(v8_state_t *st) {
     memory_map_add(cfg->memory_map, V8_LOW_IO_BASE, V8_ISLAND_SIZE, "I/O (24-bit)", &st->io_interface, &st->io);
     if (b->fb_source == V8_FB_VRAM && st->video.vram)
         memory_claim_host(cfg->memory_map, V8_LOW_IO_BASE + (V8_VRAM_BASE & 0xFFFFFu), V8_VRAM_WINDOW, st->video.vram,
-                          b->vram_size, true, 1, "VRAM (24-bit)");
+                          st->video.vram_size, true, 1, "VRAM (24-bit)");
 
     // The overlay: ROM at zero until the first access to the ROM space, in
     // either map.  Its trigger aperture is the 24-bit ROM window; the 32-bit
@@ -308,7 +307,7 @@ const v8_chip_ops_t v8_chip_ops = {
 static void v8_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     v8_state_t *st = context;
-    floppy_set_sel_signal(st->devs.floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(st->devs.floppy, output);
 }
 
 // MonP depth field -> the built-in video.

@@ -60,8 +60,8 @@ static void mdu_board_load(void *self, checkpoint_t *cp) {
     m68k_board_overlay_loaded(&st->overlay, armed);
 }
 
-// The board's share of its /RESET net: VIA1 pulls Overlay high, so the MDU
-// uses the ROM overlay map again, and the RBV, which stands where VIA2 does,
+// The board's share of its /RESET net: the MDU uses the ROM overlay map
+// again until the next access to the ROM window, and the RBV, which stands where VIA2 does,
 // goes back to power-on; the other devices on the net are reset by their own
 // classes.
 static void mdu_board_reset(void *self) {
@@ -166,7 +166,7 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     // The RBV's soft power-off, and its depth and blank outputs to the
     // built-in video card
     rbv_t *rbv = st->devs.rbv;
-    pulse_connect(rbv_power_off(rbv), rbv_board_power_off, cfg);
+    pulse_connect(rbv_power_off(rbv), m68k_board_power_off, cfg);
     pulse_connect(rbv_mode(rbv), mdu_rbv_mode, st);
     line_connect(rbv_blank(rbv), mdu_rbv_blank, st, NULL);
     card_slots_connect_irq(cfg, mdu_nubus_slot_irq, st); // straight to the RBV's slot-interrupt register

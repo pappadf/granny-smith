@@ -47,9 +47,7 @@ struct sonic;
 
 // Orwell memory-controller configuration register ($5000E000).
 //
-// Semantics recovered from the ROM sources (SuperMarioProj
-// Internal/Asm/HardwarePrivateEqu.a "Orwell Memory Controller Equates", and
-// its user OS/StartMgr/SizeMem.a).  Orwell has only ONE config data bit, so
+// Orwell has only ONE config data bit, so
 // the register is written and read one bit at a time through a run of
 // longword addresses: bit N lives at byte offset N*4, and only bit 0 of the
 // accessed longword carries data.  A written value becomes active only when
@@ -61,8 +59,8 @@ struct sonic;
 //   bit  18      CLK_SPEED               bit  27      PAR_ENB / 28 PAR_ODD
 //   bits 29..33  page mode, wait states, RAS precharge
 //
-// A bank field holds the bank's start address in 4 MB units (SizeMem.a
-// computes it as `offset >> 22`), so the power-up split the ROM programs —
+// A bank field holds the bank's start address in 4 MB units (the ROM's
+// sizing computes it as `offset >> 22`), so the power-up split the ROM programs —
 // $10/$20/$30 — puts banks B/C/D at 64/128/192 MB.  Bank A is not
 // programmable; it is always at physical 0.
 #define ORWELL_CFG_BITS    34

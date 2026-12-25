@@ -82,8 +82,7 @@ static const char *map_str(const value_t *m, const char *key) {
     return (v && v->kind == VK_STRING) ? v->s : NULL;
 }
 
-// Copy into a fixed buffer; false when it does not fit.
-static bool copy_str(char *dst, size_t size, const char *src) {
+bool machine_copy_str(char *dst, size_t size, const char *src) {
     return snprintf(dst, size, "%s", src ? src : "") < (int)size;
 }
 
@@ -314,10 +313,6 @@ static value_t option_value(const config_option_decl_t *o) {
 // Floppy positions
 // ============================================================================
 
-static const char *floppy_type_id(floppy_kind_t k) {
-    return floppy_kind_to_string(k);
-}
-
 static const char *floppy_type_label(floppy_kind_t k) {
     switch (k) {
     case FLOPPY_400K:
@@ -330,15 +325,11 @@ static const char *floppy_type_label(floppy_kind_t k) {
     return "";
 }
 
-static int floppy_positions(const hw_profile_t *p) {
-    int n = 0;
-    for (const floppy_slot_t *s = p->floppy_slots; s && s->label; s++)
-        n++;
-    return n;
-}
+// The most positions a document records: the two a controller drives.
+#define DOC_FLOPPIES_MAX 2
 
 static const char *floppy_default_type(const floppy_slot_t *s) {
-    return (s->optional && s->default_none) ? "none" : floppy_type_id(s->kind);
+    return (s->optional && s->default_none) ? "none" : floppy_kind_to_string(s->kind);
 }
 
 // Position `i`'s drive, by its canonical path: drive[i] of the model's
@@ -414,6 +405,21 @@ void machine_storage_bay_path(const storage_bus_decl_t *b, int unit, char *buf, 
         snprintf(buf, len, "%s.device[%d]", b->path, unit);
 }
 
+int machine_bay_unit(const char *bay, const char *bus_path) {
+    if (!bay || !bus_path)
+        return -1;
+    size_t n = strlen(bus_path);
+    if (strncmp(bay, bus_path, n) != 0 || strncmp(bay + n, ".device[", 8) != 0)
+        return -1;
+    const char *s = bay + n + 8;
+    if (!isdigit((unsigned char)*s))
+        return -1; // no sign, no blanks
+    int u = 0, len = 0;
+    if (sscanf(s, "%d%n", &u, &len) != 1 || strcmp(s + len, "]") != 0 || (len > 1 && s[0] == '0'))
+        return -1; // and no leading zeros
+    return u;
+}
+
 // Whether `bay` is unit `*unit` of bus `b` ("<path>.device[<unit>]").
 static bool bay_on_bus(const storage_bus_decl_t *b, const char *bay, int *unit) {
     if (!b->path)
@@ -422,14 +428,8 @@ static bool bay_on_bus(const storage_bus_decl_t *b, const char *bay, int *unit) 
         *unit = 0;
         return strcmp(bay, b->path) == 0;
     }
-    size_t n = strlen(b->path);
-    if (strncmp(bay, b->path, n) != 0 || strncmp(bay + n, ".device[", 8) != 0)
-        return false;
-    const char *s = bay + n + 8;
-    if (!isdigit((unsigned char)*s))
-        return false;
-    int u = 0, len = 0;
-    if (sscanf(s, "%d%n", &u, &len) != 1 || strcmp(s + len, "]") != 0 || (len > 1 && s[0] == '0'))
+    int u = machine_bay_unit(bay, b->path);
+    if (u < 0)
         return false;
     *unit = u;
     return true;
@@ -465,13 +465,12 @@ static value_t check_card_buses(const hw_profile_t *p, const machine_slots_t *o,
         for (int k = 0; k < o->n_slots; k++)
             if (o->slots[k].slot == slot && !o->slots[k].empty && o->slots[k].card[0])
                 card = o->slots[k].card;
-        for (const pci_slot_decl_t *d = p->pci_slots; !card && d && d->slot; d++) {
-            bool emptied = false;
-            for (int k = 0; k < o->n_slots; k++)
-                emptied |= o->slots[k].slot == slot && o->slots[k].empty;
-            if (d->slot == slot && !emptied)
+        bool emptied = false;
+        for (int k = 0; k < o->n_slots; k++)
+            emptied |= o->slots[k].slot == slot && o->slots[k].empty;
+        for (const pci_slot_decl_t *d = p->pci_slots; !card && !emptied && d && d->slot; d++)
+            if (d->slot == slot)
                 card = d->default_card; // the socket's factory card
-        }
         const pci_card_kind_t *k = card ? pci_card_find(card) : NULL;
         if (!k || !k->brings_scsi_bus)
             return bad(
@@ -572,13 +571,14 @@ static void storage_position(const storage_bus_decl_t *b, int unit, char *buf, s
     }
 }
 
-void machine_bay_label(const char *bay, char *label, size_t label_len, char *position, size_t position_len) {
+// A bay's labels on model `p` (machine_bay_label's, for a model that need
+// not be the running one: the description of a machine being resolved).
+static void bay_label_on(const hw_profile_t *p, const char *bay, char *label, size_t label_len, char *position,
+                         size_t position_len) {
     if (label_len)
         label[0] = '\0';
     if (position_len)
         position[0] = '\0';
-    config_t *cfg = system_running();
-    const hw_profile_t *p = cfg ? cfg->machine : NULL;
     if (!p || !bay)
         return;
     // A floppy drive is named by its position alone: it is its own bay
@@ -602,6 +602,11 @@ void machine_bay_label(const char *bay, char *label, size_t label_len, char *pos
         snprintf(position, position_len, "%s \xc2\xb7 %s", bus, label);
     else
         snprintf(position, position_len, "%s", bus);
+}
+
+void machine_bay_label(const char *bay, char *label, size_t label_len, char *position, size_t position_len) {
+    config_t *cfg = system_running();
+    bay_label_on(cfg ? cfg->machine : NULL, bay, label, label_len, position, position_len);
 }
 
 unsigned machine_bay_type(const char *bay) {
@@ -1297,7 +1302,7 @@ typedef struct {
     int n_options;
     machine_option_value_t options[MACHINE_OPTIONS_MAX];
     int n_floppies;
-    char floppy[2][8];
+    char floppy[DOC_FLOPPIES_MAX][8];
     int n_storage;
     machine_storage_dev_t storage[MACHINE_STORAGE_MAX];
     machine_startup_t startup;
@@ -1324,7 +1329,7 @@ static void default_startup(const hw_profile_t *p, doc_t *d) {
     const storage_bus_decl_t *b = i >= 0 ? machine_storage_bay_find(p, d->storage[i].bay, &unit) : NULL;
     if (b && b->startup_ok) {
         d->startup = (machine_startup_t){.none = false, .type = STORAGE_DEV_HD};
-        copy_str(d->startup.bay, sizeof d->startup.bay, d->storage[i].bay);
+        machine_copy_str(d->startup.bay, sizeof d->startup.bay, d->storage[i].bay);
     } else {
         d->startup = (machine_startup_t){.none = true};
     }
@@ -1361,13 +1366,13 @@ static void doc_defaults(const hw_profile_t *p, doc_t *d) {
     const config_option_decl_t *opts[MACHINE_OPTIONS_MAX];
     int no = scalar_options(p, opts, MACHINE_OPTIONS_MAX);
     for (int i = 0; i < no; i++) {
-        copy_str(d->options[i].id, sizeof d->options[i].id, opts[i]->id);
-        copy_str(d->options[i].value, sizeof d->options[i].value, opts[i]->default_value);
+        machine_copy_str(d->options[i].id, sizeof d->options[i].id, opts[i]->id);
+        machine_copy_str(d->options[i].value, sizeof d->options[i].value, opts[i]->default_value);
     }
     d->n_options = no;
-    d->n_floppies = floppy_positions(p);
-    for (int i = 0; i < d->n_floppies && i < 2; i++)
-        copy_str(d->floppy[i], sizeof d->floppy[i], floppy_default_type(&p->floppy_slots[i]));
+    d->n_floppies = profile_floppy_count(p);
+    for (int i = 0; i < d->n_floppies && i < DOC_FLOPPIES_MAX; i++)
+        machine_copy_str(d->floppy[i], sizeof d->floppy[i], floppy_default_type(&p->floppy_slots[i]));
     for (const storage_device_decl_t *s = p->default_storage; s && s->type && d->n_storage < MACHINE_STORAGE_MAX; s++) {
         const storage_bus_decl_t *b = bus_at(p, s->bus);
         if (!b)
@@ -1390,7 +1395,7 @@ static void doc_defaults(const hw_profile_t *p, doc_t *d) {
             continue;
         doc_card_t *c = &d->cards[d->n_cards++];
         *c = (doc_card_t){.pci = socks[i].pci, .slot = socks[i].slot};
-        copy_str(c->card, sizeof c->card, socks[i].default_card);
+        machine_copy_str(c->card, sizeof c->card, socks[i].default_card);
         // A display card whose real ROM is not offered: its generic entry
         const nubus_card_kind_t *nk = socks[i].pci ? NULL : nubus_card_find(socks[i].default_card);
         c->generic = nubus_has_generic(nk) && nubus_status(nk) != CARD_OK;
@@ -1413,7 +1418,7 @@ static value_t doc_value(const hw_profile_t *p, const doc_t *d) {
         val_map_put(o, d->options[i].id, val_str(d->options[i].value));
     val_map_put(b, "options", val_map_finish(o));
     value_map_builder_t *f = val_map_new();
-    for (int i = 0; i < d->n_floppies && i < 2; i++) {
+    for (int i = 0; i < d->n_floppies && i < DOC_FLOPPIES_MAX; i++) {
         char path[MACHINE_STORAGE_BAY_MAX];
         floppy_drive_path(p, i, path, sizeof path);
         val_map_put(f, path, val_str(d->floppy[i]));
@@ -1496,7 +1501,7 @@ void machine_config_put_tree(const hw_profile_t *p, value_map_builder_t *b) {
         vlist_t types = {0};
         if (s->optional)
             vl_push(&types, id_label("none", "None", NULL));
-        vl_push(&types, id_label(floppy_type_id(s->kind), floppy_type_label(s->kind), NULL));
+        vl_push(&types, id_label(floppy_kind_to_string(s->kind), floppy_type_label(s->kind), NULL));
         val_map_put(fb, "types", vl_finish(&types));
         val_map_put(fb, "default", val_str(floppy_default_type(s)));
         vl_push(&flops, val_map_finish(fb));
@@ -1549,16 +1554,21 @@ static bool map_int(const value_t *m, const char *key, int64_t *out) {
 }
 
 // Reject members of `m` outside `allowed` (NULL-terminated).
-static value_t check_keys(const value_t *m, const char *node, const char *const *allowed) {
+const char *machine_unknown_key(const value_t *m, const char *const *allowed) {
     for (size_t i = 0; i < m->map.len; i++) {
         const char *k = m->map.entries[i].key;
         bool ok = false;
         for (const char *const *a = allowed; *a; a++)
             ok |= strcmp(*a, k) == 0;
         if (!ok)
-            return bad("%s: unknown member '%s'", node, k);
+            return k;
     }
-    return val_none();
+    return NULL;
+}
+
+static value_t check_keys(const value_t *m, const char *node, const char *const *allowed) {
+    const char *k = machine_unknown_key(m, allowed);
+    return k ? bad("%s: unknown member '%s'", node, k) : val_none();
 }
 
 // options: memory and every scalar option (V1).
@@ -1579,9 +1589,11 @@ static value_t read_options(const hw_profile_t *p, const value_t *m, doc_t *d) {
         if (!s)
             return bad("options.%s: expected a value id", k);
         if (strcmp(k, "memory") == 0) {
+            // Digits only (strtoul would take blanks and a sign), and no
+            // value past 32 bits, which would truncate to some other size.
             char *end = NULL;
-            unsigned long kb = strtoul(s, &end, 10);
-            if (!end || *end || !hw_profile_ram_option_allowed(p, (uint32_t)kb))
+            unsigned long long kb = (*s >= '0' && *s <= '9') ? strtoull(s, &end, 10) : 0;
+            if (!end || *end || kb > UINT32_MAX || !hw_profile_ram_option_allowed(p, (uint32_t)kb))
                 return bad("options.memory: \"%s\" is not one of the model's memory sizes", s);
             d->ram_kb = (uint32_t)kb;
             continue;
@@ -1598,7 +1610,7 @@ static value_t read_options(const hw_profile_t *p, const value_t *m, doc_t *d) {
             s = "generic";
         if (!option_has_value(decl[at], s))
             return bad("options.%s: \"%s\" is not one of its values", k, s);
-        copy_str(d->options[at].value, sizeof d->options[at].value, s);
+        machine_copy_str(d->options[at].value, sizeof d->options[at].value, s);
     }
     return val_none();
 }
@@ -1624,13 +1636,13 @@ static value_t check_requires(const hw_profile_t *p, const doc_t *d) {
 static value_t read_floppies(const hw_profile_t *p, const value_t *m, doc_t *d) {
     if (m->kind != VK_MAP)
         return bad("floppies: expected an object");
-    int n = floppy_positions(p);
+    int n = profile_floppy_count(p);
     for (size_t i = 0; i < m->map.len; i++) {
         const char *k = m->map.entries[i].key;
         const value_t *v = &m->map.entries[i].val;
         // A position is named by its drive's canonical path
         int at = -1;
-        for (int j = 0; j < n && j < 2 && at < 0; j++) {
+        for (int j = 0; j < n && j < DOC_FLOPPIES_MAX && at < 0; j++) {
             char path[MACHINE_STORAGE_BAY_MAX];
             floppy_drive_path(p, j, path, sizeof path);
             if (strcmp(path, k) == 0)
@@ -1641,18 +1653,18 @@ static value_t read_floppies(const hw_profile_t *p, const value_t *m, doc_t *d) 
         if (v->kind != VK_STRING)
             return bad("floppies[\"%s\"]: expected a drive type", k);
         const floppy_slot_t *s = &p->floppy_slots[at];
-        bool ok = strcmp(v->s, floppy_type_id(s->kind)) == 0 || (s->optional && strcmp(v->s, "none") == 0);
+        bool ok = strcmp(v->s, floppy_kind_to_string(s->kind)) == 0 || (s->optional && strcmp(v->s, "none") == 0);
         if (!ok)
             return bad("floppies[\"%s\"]: \"%s\" is not a drive type this position takes", k, v->s);
-        copy_str(d->floppy[at], sizeof d->floppy[at], v->s);
+        machine_copy_str(d->floppy[at], sizeof d->floppy[at], v->s);
     }
     return val_none();
 }
 
 // How many drives the machine is built with: positions hold drives in order.
 static value_t floppy_count(const hw_profile_t *p, const doc_t *d, int *out) {
-    int n = floppy_positions(p), count = 0;
-    for (int i = 0; i < n && i < 2; i++) {
+    int n = profile_floppy_count(p), count = 0;
+    for (int i = 0; i < n && i < DOC_FLOPPIES_MAX; i++) {
         if (strcmp(d->floppy[i], "none") == 0)
             continue;
         if (count != i) {
@@ -1726,15 +1738,15 @@ static value_t read_storage(const hw_profile_t *p, const value_t *l, doc_t *d) {
         machine_storage_dev_t *o = &d->storage[d->n_storage++];
         machine_storage_bay_path(b, unit, o->bay, sizeof o->bay); // canonical spelling
         o->type = type;
-        copy_str(o->model, sizeof o->model, model ? model : "");
+        machine_copy_str(o->model, sizeof o->model, model ? model : "");
     }
     return val_none();
 }
 
 // The positions a model has, capped at the two a controller drives.
 static int n_floppies_max(const hw_profile_t *p) {
-    int n = floppy_positions(p);
-    return n > 2 ? 2 : n;
+    int n = profile_floppy_count(p);
+    return n > DOC_FLOPPIES_MAX ? DOC_FLOPPIES_MAX : n;
 }
 
 // The headless drive= shorthand, "bay:type[;...]" (the bay by its path), appended to
@@ -1753,7 +1765,7 @@ static value_t add_drives(const hw_profile_t *p, const char *spec, doc_t *d) {
         val_list_push(&items, &n, &cap, val_map_finish(b));
     }
     char buf[1024];
-    if (!copy_str(buf, sizeof buf, spec)) {
+    if (!machine_copy_str(buf, sizeof buf, spec)) {
         value_t l = val_list(items, n);
         value_free(&l);
         return bad("drive=: too long");
@@ -1832,7 +1844,7 @@ static value_t read_startup(const hw_profile_t *p, const value_t *v, doc_t *d) {
                        b->label);
         }
         d->startup = (machine_startup_t){.none = false, .type = d->storage[i].type, .partition = (int)partition};
-        copy_str(d->startup.bay, sizeof d->startup.bay, canon);
+        machine_copy_str(d->startup.bay, sizeof d->startup.bay, canon);
         return val_none();
     }
     return bad("startup: no device in bay %s in storage", bay);
@@ -1910,7 +1922,7 @@ static value_t read_cards(const hw_profile_t *p, const value_t *l, doc_t *d) {
             return bad("cards[%zu]: \"%s\" does not fit \"%s\"", i, card_label, socks[at].label);
         doc_card_t *c = &d->cards[d->n_cards++];
         *c = (doc_card_t){.pci = socks[at].pci, .slot = socks[at].slot, .generic = generic};
-        if (!copy_str(c->card, sizeof c->card, kind_id))
+        if (!machine_copy_str(c->card, sizeof c->card, kind_id))
             return bad("cards[%zu]: card id '%s' is too long", i, card);
         const value_t *opts = value_map_get(e, "options");
         if (opts && opts->kind != VK_NONE) {
@@ -1922,6 +1934,15 @@ static value_t read_cards(const hw_profile_t *p, const value_t *l, doc_t *d) {
                     return bad("cards[%zu].options.%s: expected a value id", i, opts->map.entries[k].key);
                 if (c->n_options >= SLOT_OPTIONS_MAX)
                     return bad("cards[%zu].options: too many", i);
+                // The slots= grammar the cards are checked through reserves
+                // three keys and three separators: a card option may use none
+                // of them (the generic ROM is the `_generic` card id, the
+                // mode is displays.*.mode).
+                const char *key = opts->map.entries[k].key;
+                if (strcmp(key, "mode") == 0 || strcmp(key, "custom") == 0 || strcmp(key, "rom") == 0)
+                    return bad("cards[%zu].options: \"%s\" is not a card option", i, key);
+                if (strpbrk(key, ",;=") || strpbrk(ov->s, ",;="))
+                    return bad("cards[%zu].options.%s: a key or value cannot contain ',', ';' or '='", i, key);
                 // A declared option takes one of its declared values (V5);
                 // an undeclared one is the card's own to accept or refuse.
                 const pci_card_option_t *decl = NULL;
@@ -1937,8 +1958,8 @@ static value_t read_cards(const hw_profile_t *p, const value_t *l, doc_t *d) {
                                    ov->s);
                 }
                 slot_option_t *so = &c->options[c->n_options++];
-                if (!copy_str(so->key, sizeof so->key, opts->map.entries[k].key) ||
-                    !copy_str(so->value, sizeof so->value, ov->s))
+                if (!machine_copy_str(so->key, sizeof so->key, opts->map.entries[k].key) ||
+                    !machine_copy_str(so->value, sizeof so->value, ov->s))
                     return bad("cards[%zu].options: %s is too long", i, opts->map.entries[k].key);
             }
         }
@@ -1993,7 +2014,7 @@ static value_t read_displays(const hw_profile_t *p, const value_t *m, doc_t *d) 
         const value_t *given = value_map_get(m, x->device);
         if (!given) {
             if (any_connected)
-                copy_str(x->monitor, sizeof x->monitor, MONITOR_NONE);
+                machine_copy_str(x->monitor, sizeof x->monitor, MONITOR_NONE);
             continue;
         }
         static const char *const keys[] = {"monitor", "mode", NULL};
@@ -2021,9 +2042,9 @@ static value_t read_displays(const hw_profile_t *p, const value_t *m, doc_t *d) 
                 ok |= strcmp(mons[k], mon) == 0;
             if (!ok)
                 return bad("displays.%s: monitor \"%s\" is not one this device takes", x->device, mon);
-            copy_str(x->monitor, sizeof x->monitor, mon);
+            machine_copy_str(x->monitor, sizeof x->monitor, mon);
         }
-        if (mode && !copy_str(x->mode, sizeof x->mode, mode))
+        if (mode && !machine_copy_str(x->mode, sizeof x->mode, mode))
             return bad("displays.%s: mode \"%s\" is too long", x->device, mode);
     }
     return val_none();
@@ -2037,8 +2058,8 @@ static void displays_from_cards(const hw_profile_t *p, doc_t *d) {
     if (p->builtin_video && builtin_default_monitor(p)) {
         doc_display_t *x = &d->displays[d->n_displays++];
         *x = (doc_display_t){0};
-        copy_str(x->device, sizeof x->device, "builtin");
-        copy_str(x->monitor, sizeof x->monitor, builtin_default_monitor(p));
+        machine_copy_str(x->device, sizeof x->device, "builtin");
+        machine_copy_str(x->monitor, sizeof x->monitor, builtin_default_monitor(p));
         connected = true;
     }
     for (int i = 0; i < d->n_cards; i++) {
@@ -2049,7 +2070,7 @@ static void displays_from_cards(const hw_profile_t *p, doc_t *d) {
         machine_slot_id(d->cards[i].pci, d->cards[i].slot, x->device, sizeof x->device);
         const char *mons[MONITORS_MAX];
         int nm = card_monitors(&d->cards[i], mons, MONITORS_MAX);
-        copy_str(x->monitor, sizeof x->monitor, (!connected && nm) ? mons[0] : MONITOR_NONE);
+        machine_copy_str(x->monitor, sizeof x->monitor, (!connected && nm) ? mons[0] : MONITOR_NONE);
         connected |= nm > 0;
     }
 }
@@ -2088,13 +2109,22 @@ static const nubus_monitor_t *nubus_row(const nubus_monitor_t *t, const char *mo
 // card fit, options, mode and ROM once for every way a card is named).
 static value_t card_slot_spec(const doc_card_t *c, const doc_display_t *disp, char *buf, size_t len) {
     // (A card whose declaration ROM is not offered boots its substitute ROM;
-    // the bus decides that as it seats the card.)
+    // the resolver decides that as it settles the seats, machine_slots.c.)
     const char *card = c->card;
-    int n = snprintf(buf, len, "%d=%s", c->slot, card);
+    // Each append checks the room left, so the next never gets a wrapped size
+    size_t n = 0;
+#define SPEC_APPEND(...)                                                                                               \
+    do {                                                                                                               \
+        int w_ = snprintf(buf + n, len - n, __VA_ARGS__);                                                              \
+        if (w_ < 0 || (size_t)w_ >= len - n)                                                                           \
+            return bad("cards: the configuration is too long");                                                        \
+        n += (size_t)w_;                                                                                               \
+    } while (0)
+    SPEC_APPEND("%d=%s", c->slot, card);
     if (c->generic)
-        n += snprintf(buf + n, len - (size_t)n, ",rom=substitute"); // the generic variant
+        SPEC_APPEND(",rom=substitute"); // the generic variant
     for (int i = 0; i < c->n_options; i++)
-        n += snprintf(buf + n, len - (size_t)n, ",%s=%s", c->options[i].key, c->options[i].value);
+        SPEC_APPEND(",%s=%s", c->options[i].key, c->options[i].value);
     if (disp && disp->mode[0]) {
         if (c->pci)
             return bad("displays: a PCI display card takes no startup mode yet");
@@ -2104,10 +2134,9 @@ static value_t card_slot_spec(const doc_card_t *c, const doc_display_t *disp, ch
         if (!row)
             return bad("displays.%s: mode \"%s\" is not one of %s's modes on that monitor", disp->device, disp->mode,
                        k ? k->display_name : card);
-        n += snprintf(buf + n, len - (size_t)n, ",mode=%s_%dbpp", row->id, depth);
+        SPEC_APPEND(",mode=%s_%dbpp", row->id, depth);
     }
-    if ((size_t)n >= len)
-        return bad("cards: the configuration is too long");
+#undef SPEC_APPEND
     return val_none();
 }
 
@@ -2146,12 +2175,9 @@ static uint8_t builtin_sense(const hw_profile_t *p, const char *mon) {
 static void builtin_set_monitor(const hw_profile_t *p, const nubus_monitor_t *row, machine_slots_t *out) {
     out->builtin_monitor[0] = '\0';
     if (builtin_rows(p))
-        copy_str(out->builtin_monitor, sizeof out->builtin_monitor, row ? row->id : MONITOR_NONE);
+        machine_copy_str(out->builtin_monitor, sizeof out->builtin_monitor, row ? row->id : MONITOR_NONE);
 }
 
-// Apply the displays to the resolved slot entries: each card's monitor row and
-// sense, the built-in port's, and which device is connected.  Every display
-// device gets a definite monitor -- "none" where the document plugs none in.
 // The built-in port's startup mode: the slot whose PRAM record keeps it
 // (0: none chosen) and the record.
 typedef struct {
@@ -2159,6 +2185,9 @@ typedef struct {
     uint8_t record[8];
 } builtin_startup_rec_t;
 
+// Apply the displays to the resolved slot entries: each card's monitor row and
+// sense, the built-in port's, and which device is connected.  Every display
+// device gets a definite monitor -- "none" where the document plugs none in.
 static value_t apply_displays(const hw_profile_t *p, const doc_t *d, machine_slots_t *out,
                               builtin_startup_rec_t *startup) {
     int connected = 0;
@@ -2195,17 +2224,27 @@ static value_t apply_displays(const hw_profile_t *p, const doc_t *d, machine_slo
         int slot = 0;
         if (!slot_id_parse(p, x->device, &pci, &slot))
             continue;
-        slot_opts_t *e = NULL;
-        for (int k = 0; k < out->n_slots; k++)
-            if (out->slots[k].slot == slot)
-                e = &out->slots[k];
+        // The slot's entry: the one the cards made, or a new one for a socket
+        // that seats its default card (a document with no `cards`).
+        slot_opts_t *e = machine_slots_get_or_add(out, slot);
         if (!e)
             continue;
         e->connected = on;
+        const char *card = e->card;
+        if (!card[0] && pci) {
+            for (const pci_slot_decl_t *dc = p->pci_slots; dc && dc->slot; dc++)
+                if (dc->slot == slot)
+                    card = dc->default_card ? dc->default_card : "";
+        } else if (!card[0]) {
+            for (const nubus_slot_decl_t *dc = p->nubus_slots; dc && dc->slot; dc++)
+                if (dc->slot == slot)
+                    card = dc->kind == NUBUS_SLOT_SOCKET ? (dc->default_card ? dc->default_card : "")
+                                                         : (dc->builtin_card_id ? dc->builtin_card_id : "");
+        }
         // The card's row for the monitor (and the mode, on a NuBus card), the
         // one channel a monitor reaches a card through on either bus.
-        const nubus_monitor_t *t = pci ? pci_card_monitors(pci_card_find(e->card))
-                                       : nubus_kind_monitors(nubus_card_find(e->card), e->substitute);
+        const nubus_monitor_t *t =
+            pci ? pci_card_monitors(pci_card_find(card)) : nubus_kind_monitors(nubus_card_find(card), e->substitute);
         int depth = 0;
         const nubus_monitor_t *row = on ? nubus_row(t, x->monitor, x->mode[0] ? x->mode : NULL, &depth) : NULL;
         card_entry_set_monitor(e, row);
@@ -2364,7 +2403,7 @@ static value_t write_description(const hw_profile_t *p, const doc_t *d, int n_fl
     // Each bay, at its canonical path
     for (int i = 0; i < d->n_storage; i++) {
         char label[64], position[112];
-        machine_bay_label(d->storage[i].bay, label, sizeof label, position, sizeof position);
+        bay_label_on(p, d->storage[i].bay, label, sizeof label, position, sizeof position);
         if (!machine_desc_add_bay(out, &d->storage[i], label))
             return bad("storage: \"%s\" cannot be described", d->storage[i].bay);
     }
@@ -2407,8 +2446,9 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
                   "cannot be mixed");
         goto done;
     }
-    if (v_disp && (legacy_monitor || (legacy->video_mode && *legacy->video_mode))) {
-        err = bad("config's displays and monitor= / video_mode= cannot be mixed");
+    if (v_disp && (legacy_monitor || legacy_cards)) {
+        err = bad("config's displays and the legacy card or display arguments (monitor= / video_card= / pci_card= / "
+                  "slots= / video_mode= …) cannot be mixed");
         goto done;
     }
 
@@ -2432,7 +2472,7 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
     // The headless shorthand for "a drive in that position too".
     for (int i = 0; i < legacy->floppies_wanted && i < n_floppies_max(p); i++) {
         if (strcmp(d->floppy[i], "none") == 0)
-            copy_str(d->floppy[i], sizeof d->floppy[i], floppy_type_id(p->floppy_slots[i].kind));
+            machine_copy_str(d->floppy[i], sizeof d->floppy[i], floppy_kind_to_string(p->floppy_slots[i].kind));
     }
     if ((err = floppy_count(p, d, &n_floppies), val_is_error(&err)))
         goto done;
@@ -2482,7 +2522,12 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
             } else {
                 snprintf(one, sizeof one, "%d=none", socks[s].slot);
             }
-            at += (size_t)snprintf(spec + at, cap - at, "%s%s", at ? ";" : "", one);
+            int w = snprintf(spec + at, cap - at, "%s%s", at ? ";" : "", one);
+            if (w < 0 || (size_t)w >= cap - at) {
+                err = bad("cards: the configuration is too long");
+                break;
+            }
+            at += (size_t)w;
         }
         if (val_is_error(&err)) {
             free(spec);
@@ -2555,11 +2600,11 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
     if ((err = check_card_buses(p, out, d->n_storage, d->storage), val_is_error(&err)))
         goto done;
 
-    // The description: the root's parameters and each bay; then the Open
-    // Firmware variables (V10)
     // Every slot's seat, as the bus will build it, and each card's ROM
     if ((err = machine_slots_settle(p, out, res), val_is_error(&err)))
         goto done;
+    // The description: the root's parameters and each bay; then the Open
+    // Firmware variables (V10)
     if ((err = write_description(p, d, n_floppies, out, &startup, desc), val_is_error(&err)))
         goto done;
     if (v_nvram && (err = read_nvram(p, v_nvram, desc_root(desc)), val_is_error(&err)))

@@ -60,17 +60,13 @@
 // ≈ 1 ms at 15.6672 MHz, the vertical blanking time (se30_trigger_vbl).
 #define SE30_VBL_SLOT_IRQ_CYCLES 15700
 
-// Framebuffer offsets within the 64 KB VRAM
-#define SE30_FB_PRIMARY_OFFSET   0x8040 // main screen buffer
-#define SE30_FB_ALTERNATE_OFFSET 0x0040 // alternate screen buffer
-
 // ============================================================
 // SE/30-specific state
 // ============================================================
 
 // SE/30 state is the unified GLUE board state (glue.h).  The SE/30 uses the
-// vram/vrom/video_card members for its slot-$E built-in video and leaves the
-// IIcx soft-power members unused.
+// video_card member for its slot-$E built-in video and leaves the soft-power
+// member unused.
 typedef glue_state_t se30_state_t;
 
 // ============================================================
@@ -79,13 +75,6 @@ typedef glue_state_t se30_state_t;
 
 static void se30_via1_pa(void *context, uint8_t output, uint8_t changed);
 static void se30_via1_pb(void *context, uint8_t output, uint8_t changed);
-
-// ============================================================
-// SoA page helper
-// ============================================================
-
-// Populate both the AoS page_entry_t and the SoA fast-path arrays for one page.
-// For read-only pages (writable=false), write SoA entries stay zero (slow-path).
 
 // ============================================================
 // ROM overlay
@@ -99,27 +88,9 @@ static void se30_set_rom_overlay(se30_state_t *se30, bool overlay) {
 }
 
 // ============================================================
-// Hardware reset (RESET line asserted)
-// ============================================================
-
-// Called when the RESET line is asserted (e.g., double bus error → HALT → GLU
-// ============================================================
-// I/O dispatcher
-// ============================================================
-// Shared with IIcx/IIx — see glue_io.c.  se30_init fills a
-// board_io_t and registers it as the I/O region's context.
-
-// ============================================================
 // Memory layout
 // ============================================================
 
-// Populate the SE/30 memory layout in the page table.
-// RAM: $00000000-$3FFFFFFF (actual size from profile, mirrored)
-// ROM: $40000000-$4FFFFFFF (256 KB mirrored across 256 MB)
-// I/O: $50000000-$5FFFFFFF (dispatcher with $20000 mirroring)
-// VRAM: $FEE00000-$FEE0FFFF (64 KB, writable; mirrored across $FEE00000-$FEEFFFFF)
-// VROM: $FEFF8000-$FEFFFFFF (32 KB, read-only, declaration ROM)
-// ROM overlay at $00000000 is active on reset.
 // The SE/30's share of the memory layout: the ROM overlay.  RAM, the ROM
 // window and the I/O dispatcher are the family's (glue_memory_layout); the
 // built-in video's VRAM ($FEE00000, $FE000000) and VROM ($FEFF8000) are the
@@ -154,7 +125,7 @@ static void se30_via1_pa(void *context, uint8_t output, uint8_t changed) {
     bool main_buf = (output & 0x40) != 0;
     builtin_se30_video_select_buffer(se30->video_card, main_buf);
     // Bit 5: floppy head select → SWIM
-    floppy_set_sel_signal(se30->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(se30->floppy, output);
     // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM)
     se30_set_rom_overlay(se30, (output & 0x10) != 0);
     // Bit 3: alternate sound buffer (legacy, ignored for ASC)
@@ -165,12 +136,9 @@ static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     se30_state_t *se30 = context;
     // Port B outputs:
-    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-    // ST-transition filter and its port-B shadow live in adb.c now.
-    adb_port_b_output(se30->adb, output);
-    // Bit 3: vADBInt (input — read-only, driven by ADB module)
-    // Bits 0-2: RTC chip select/clock/data
-    rtc_via1_pb_output(se30->core.rtc, output);
+    // Bits 4-5: ADB state lines; bits 0-2: RTC chip select/clock/data.
+    // (Bit 3, vADBInt, is an input driven by the ADB module.)
+    m68k_board_via1_adb_rtc(se30->adb, se30->core.rtc, output);
     // Bit 6: vSyncEnA (active low).  Raising it withdraws the slot-$E
     // vSync request: the video driver's interrupt handler acks each
     // VBL by pulsing it high, and a driver that closes leaves it high.
@@ -178,21 +146,16 @@ static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
         glue_slot_irq_source(se30, /*PA5 = slot $E*/ 5, false);
 }
 
-// True when VIA1 PB6 (vSyncEnA) drives low: the slot-$E vSync request is
-// enabled.  An undriven pin (DDR bit clear) counts as disabled.
+// True when VIA1 PB6 (vSyncEnA) reads low: the slot-$E vSync request is
+// enabled.  The pin is pulled up, so undriven it reads high: disabled.
 static bool se30_vsync_irq_enabled(se30_state_t *se30) {
-    return (via_port_direction(se30->core.via1, 1) & 0x40) && !(via_port_output(se30->core.via1, 1) & 0x40);
+    const port8_t *pb = via_port(se30->core.via1, 1);
+    return !((pb->known ? pb->seen : pb->pull) & 0x40);
 }
-
-// VIA1 IRQ callback: VIA1 drives IPL level 1
 
 // VIA2 outputs: none is observed here today (sound-enable bit 7, VSync-IRQ-
 // enable bit 6, ID bit 3 -- none gated), and port A is slot-IRQ inputs
 // only, so the board takes the family's ignored-output callbacks.
-
-// VIA2 IRQ callback: VIA2 drives IPL level 2
-
-// SCC IRQ callback: SCC drives IPL level 4
 
 // ============================================================
 // VBL trigger
@@ -299,29 +262,14 @@ static const nubus_slot_decl_t se30_slots[] = {
 // The built-in video, once the slots exist: the slot-$E card (the slot's
 // child, built with the machine), whose VRAM/VROM the slots' claims decode --
 // for the PMMU too, whose table walks and fills read the page table -- and
-// whose buffer VIA1 PA6 selects.  TT1 is strapped by glue_setup (the
+// whose buffer VIA1 PA6 selects.  The card's init allocates both buffers or
+// fails, so a card that exists has them.  TT1 is strapped by glue_setup (the
 // SE/30 ROM never writes TT registers; the GLUE chip routes $F0-$FF to NuBus,
 // and TT1 identity-maps that for supervisor FCs).
 static void se30_connect_video(se30_state_t *se30) {
     se30->video_card = nubus_slot_card(se30->cfg, 0xE);
-    assert(se30->video_card != NULL);
-    se30->vram = builtin_se30_video_vram(se30->video_card);
-    se30->vrom = builtin_se30_video_vrom(se30->video_card);
-    // Unreachable by construction: card_init callocs both buffers and
-    // returns -1 if either fails, so a card that exists has them, and the
-    // assert above already covers a missing card.  An assert rather than the
-    // process kill this used to be -- machine_boot_apply's whole contract is
-    // that a rejected boot leaves the running machine untouched (it validates
-    // before system_destroy and closes transferred media if system_create
-    // fails), and exit(1) from inside the family's init defeated all of it:
-    // in the browser it killed the emulator, and a machine.restart's in-transit
-    // media handles went with it.  (The card always comes up: without Apple's
-    // onboard-video ROM it runs its substitute.)
-    GS_ASSERTF(se30->vram && se30->vrom, "SE/30 slot-$E card has no %s", se30->vram ? "vROM" : "VRAM");
+    GS_ASSERTF(se30->video_card != NULL, "SE/30 has no slot-$E video card");
 }
-
-// Restore the card-owned VRAM/VROM bytes from a checkpoint (before the shared
-// MMU-register restore that glue_setup performs).
 
 // SE/30 board: GLUE family with built-in slot-$E video; bus-error window covers
 // only slots $9..$D (slot $E is the mapped built-in video).

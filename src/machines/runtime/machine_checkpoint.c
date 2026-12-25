@@ -14,28 +14,21 @@
 #include "asc.h"
 #include "checkpoint.h"
 #include "chip_classes.h"
-#include "consistency.h"
+#include "consistency.h" // line_connect_watched
 #include "cpu.h"
 #include "cuda.h"
 #include "debug.h"
 #include "egret.h"
-#include "floppy.h"
 #include "iop.h"
 #include "iw_printer.h"
-#include "keyboard.h"
 #include "macroman.h"
 #include "memory.h"
-#include "mmu.h"
-#include "mouse.h"
-#include "nubus.h"
-#include "ppc.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
 #include "scsi.h"
 #include "scsi_53c96.h"
 #include "scsi_mesh.h"
-#include "sonic.h"
 #include "sound.h"
 #include "system.h"
 #include "system_internal.h"
@@ -62,8 +55,7 @@ static bool mac_print_title(char *out, size_t cap) {
     return true;
 }
 
-void machine_serial_children(struct object_emit *e, bool lisa) {
-    (void)lisa;
+void machine_serial_children(struct object_emit *e) {
     object_emit_child(e, "appletalk", &atalk_link_class, NULL);
     object_emit_child(e, "printer", &iw_printer_class, &(iw_printer_params_t){.network = false});
 }
@@ -387,7 +379,7 @@ void machine_connect_adb_via1(adb_t *adb, via_t *via1) {
 }
 
 void machine_connect_cuda_via1(cuda_t *cuda, via_t *via1, rtc_t *rtc) {
-    port8_connect(via_port(via1, 1), cuda_pb_in, cuda, via_port(via1, 1)->pull);
+    port8_connect(via_port(via1, 1), cuda_pb_in, cuda, 0xFF); // every VIA pin is pulled up
     pulse_connect(via_sr_out(via1), cuda_sr_in, cuda);
     via_connect_pin(cuda_treq(cuda), via1, 1, 3);
     pulse_connect(cuda_sr_out(cuda), via_sr_in, via1);
@@ -396,7 +388,7 @@ void machine_connect_cuda_via1(cuda_t *cuda, via_t *via1, rtc_t *rtc) {
 }
 
 void machine_connect_egret_via1(egret_t *eg, via_t *via1, rtc_t *rtc) {
-    port8_connect(via_port(via1, 1), egret_pb_in, eg, via_port(via1, 1)->pull);
+    port8_connect(via_port(via1, 1), egret_pb_in, eg, 0xFF); // every VIA pin is pulled up
     pulse_connect(via_sr_out(via1), egret_sr_in, eg);
     via_connect_pin(egret_xcvr(eg), via1, 1, 3);
     pulse_connect(egret_sr_out(eg), via_sr_in, via1);
@@ -442,7 +434,12 @@ struct object *machine_indexed_node(config_t *cfg, struct object *parent, const 
         if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
             return o;
     }
-    GS_ASSERTF(cfg->n_indexed < (int)(sizeof cfg->indexed / sizeof cfg->indexed[0]), "too many indexed nodes");
+    if (cfg->n_indexed >= (int)(sizeof cfg->indexed / sizeof cfg->indexed[0])) {
+        // A fixed table (system_internal.h): one more indexed node fails the
+        // build rather than writing past it
+        machine_build_fail("too many indexed nodes");
+        return NULL;
+    }
     struct machine_indexed *x = &cfg->indexed[cfg->n_indexed++];
     x->node = object_new(&machine_indexed_class, x, name);
     if (x->node) {
@@ -456,8 +453,12 @@ struct object *machine_indexed_node(config_t *cfg, struct object *parent, const 
 void machine_indexed_put(config_t *cfg, struct object *parent, const char *name, int index, struct object *node) {
     struct object *coll = machine_indexed_node(cfg, parent, name);
     struct machine_indexed *x = coll ? object_data(coll) : NULL;
-    if (!x || !node || index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0]))
+    if (!x || !node)
         return;
+    if (index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0])) {
+        machine_build_fail("an indexed entry's index is out of range");
+        return;
+    }
     if (object_parent(node))
         object_detach(node);
     object_set_owned_elsewhere(node); // its maker still deletes it
@@ -488,6 +489,12 @@ void machine_node_move(struct object *node, struct object *parent, const char *n
 // the bus and the chip).
 static void *scsi_bus_build_construct(struct object *self, const void *params, struct config *cfg) {
     const machine_scsi_params_t *p = params;
+    // One controller drives the bus: a profile naming two is refused, not
+    // read as whichever the chain below tests first
+    if ((p->ncr5380 ? 1 : 0) + (p->ncr53c96_hz ? 1 : 0) + (p->mesh ? 1 : 0) > 1) {
+        machine_build_fail("a SCSI bus names more than one controller");
+        return NULL;
+    }
     scsi_t *bus = machine_scsi_bus_init(cfg, object_name(self), p->own_node);
     if (!bus)
         return NULL;
@@ -522,12 +529,13 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
 }
 static void scsi_bus_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
-    // The chip goes before the bus it drives
+    // The chip goes before the bus it drives: the controller node's class
+    // says which chip the construct made (a 5380 bus has neither)
     void *chip = scsi_controller(state);
     const class_desc_t *ctl = object_class(scsi_object(state));
-    if (chip && ctl && strcmp(ctl->name, "mesh") == 0)
+    if (chip && ctl == &mesh_class)
         mesh_delete(chip);
-    else
+    else if (chip && ctl == &ncr53c96_class)
         scsi_53c96_delete(chip);
     scsi_delete(state);
 }

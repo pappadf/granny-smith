@@ -8,7 +8,7 @@
 //  1. RvIFR/RvIER semantics for the sound source — the set/clr-via-bit-7
 //     convention the shared OS code uses (VIAEnableSoundInts writes $90,
 //     VIADisableSoundInts writes $10), bit 7 of IFR reading as
-//     "any enabled interrupt pending", IER bit 7 reading 0, and the
+//     "any enabled interrupt pending", IER bit 7 reading 1, and the
 //     VIA-spaced register aliases (Rv2IFR $1A03 / Rv2IER $1C13).
 //  2. The full ASC→RBV interrupt chain as wired on the IIci/IIsi:
 //     FIFO half-empty crossing → the asc_irq line's receiver →
@@ -189,15 +189,19 @@ static void rwr(uint32_t addr, uint8_t v) {
     rbv_reg_port.write(g_rbv, addr, v);
 }
 
-static void fresh_rbv(void) {
+static void fresh_rbv_variant(rbv_variant_t variant) {
     if (g_rbv)
         rbv_delete(g_rbv);
     g_irq_rises = 0;
     g_irq_falls = 0;
     g_irq_state = false;
-    g_rbv = rbv_init(RBV_VARIANT_IICI, 6);
+    g_rbv = rbv_init(variant, 6);
     ASSERT_TRUE(g_rbv != NULL);
     line_connect(rbv_irq(g_rbv), machine_irq, NULL, NULL);
+}
+
+static void fresh_rbv(void) {
+    fresh_rbv_variant(RBV_VARIANT_IICI);
 }
 
 // ============================================================================
@@ -209,20 +213,20 @@ TEST(test_ier_set_clr_and_aliases) {
 
     // VIAEnableSoundInts: write $90 (bit 7 = set, bit 4 = RvSndIRQEn)
     rwr(RV_IER, 0x90);
-    ASSERT_EQ_INT(rrd(RV_IER), 0x10); // bit 7 reads 0; bit 4 enabled
+    ASSERT_EQ_INT(rrd(RV_IER), 0x90); // bit 7 reads 1, as a 6522's; bit 4 enabled
 
     // Set/clr is bitwise: enabling another source must not disturb bit 4
     rwr(RV_IER, 0x81); // enable RvSCSIDRQ too
-    ASSERT_EQ_INT(rrd(RV_IER), 0x11);
+    ASSERT_EQ_INT(rrd(RV_IER), 0x91);
 
     // VIADisableSoundInts: write $10 (bit 7 = clear, bit 4)
     rwr(RV_IER, 0x10);
-    ASSERT_EQ_INT(rrd(RV_IER), 0x01); // sound gone, SCSIDRQ kept
+    ASSERT_EQ_INT(rrd(RV_IER), 0x81); // sound gone, SCSIDRQ kept
 
     // The VIA-spaced aliases decode to the same registers
     rwr(RV_IER_ALIAS, 0x90);
-    ASSERT_EQ_INT(rrd(RV_IER), 0x11);
-    ASSERT_EQ_INT(rrd(RV_IER_ALIAS), 0x11);
+    ASSERT_EQ_INT(rrd(RV_IER), 0x91);
+    ASSERT_EQ_INT(rrd(RV_IER_ALIAS), 0x91);
     ASSERT_EQ_INT(rrd(RV_IFR_ALIAS), rrd(RV_IFR));
 }
 
@@ -299,13 +303,11 @@ TEST(test_asc_to_rbv_chain) {
 // ============================================================================
 
 // slot_pending bit 6 (RvIRQ0, the built-in video frame interrupt) is a LATCH:
-// asserted by the vblank, and otherwise cleared only by reading RvSInt.  It
-// feeds RvAnySlot.  The RvIFR write path used to discard the written value
-// entirely, so a driver acknowledging the frame interrupt through RvIFR --
-// or through the Rv2IFR alias, which is the path the shared VIA2/RBV OS code
-// takes -- never cleared it, and the machine took a level-2 interrupt
-// continuously.
-TEST(test_rvifr_write_clears_rvirq0_latch) {
+// asserted by the vblank, and cleared by reading RvSInt.  It feeds
+// RvAnySlot.  The IIci/IIsi RBV acknowledges RvAnySlot with bit 7 set ($82)
+// BEFORE its ROM reads RvSInt, so that ack must leave the latch alone; the
+// V8 lineage clears it with a bit-7-clear write instead.
+TEST(test_rvirq0_latch_acks) {
     fresh_rbv();
 
     // Enable RvIRQ0 as a slot source, and RvAnySlot as an interrupt.
@@ -316,40 +318,41 @@ TEST(test_rvifr_write_clears_rvirq0_latch) {
     ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0);
     ASSERT_TRUE(g_irq_state);
 
-    // Acknowledge through RvIFR: bit 7 = 0 selects clear, RvAnySlot names it.
-    rwr(RV_IFR, 0x02);
+    // The ROM's ack, through RvIFR and its Rv2IFR alias: the latch stays.
+    rwr(RV_IFR, 0x82);
+    rwr(RV_IFR_ALIAS, 0x02);
+    ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0);
+
+    // Reading RvSInt clears it.
+    (void)rrd(RV_SINT);
     ASSERT_TRUE((rrd(RV_IFR) & 0x02) == 0);
     ASSERT_TRUE(!g_irq_state);
 
-    // The Rv2IFR alias must behave identically -- it is the one the shared
-    // OS path actually uses.
+    // A NuBus slot source is level, not latched: no write clears it.
+    rwr(RV_SENB, 0x80 | 0x01); // enable RvIRQ1
+    rbv_assert_slot_irq(g_rbv, 1);
+    ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0);
+    rwr(RV_IFR, 0x82);
+    ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0); // still asserted by the card
+    rbv_clear_slot_irq(g_rbv, 1);
+    ASSERT_TRUE((rrd(RV_IFR) & 0x02) == 0);
+
+    // The V8 lineage: a bit-7-clear write naming RvAnySlot clears the latch.
+    fresh_rbv_variant(RBV_VARIANT_V8);
+    rwr(RV_SENB, 0x80 | (1u << 6));
+    rwr(RV_IER, 0x80 | 0x02);
     rbv_assert_slot_irq(g_rbv, 0);
     ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0);
     rwr(RV_IFR_ALIAS, 0x02);
     ASSERT_TRUE((rrd(RV_IFR) & 0x02) == 0);
-
-    // Reading RvSInt remains a valid way to clear it.
-    rbv_assert_slot_irq(g_rbv, 0);
-    ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0);
-    (void)rrd(RV_SINT);
-    ASSERT_TRUE((rrd(RV_IFR) & 0x02) == 0);
-
-    // A NuBus slot source is level, not latched: an RvIFR write must NOT
-    // clear it, or a real pending card interrupt would be lost.
-    rwr(RV_SENB, 0x80 | 0x01); // enable RvIRQ1
-    rbv_assert_slot_irq(g_rbv, 1);
-    ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0);
-    rwr(RV_IFR, 0x02);
-    ASSERT_TRUE((rrd(RV_IFR) & 0x02) != 0); // still asserted by the card
-    rbv_clear_slot_irq(g_rbv, 1);
-    ASSERT_TRUE((rrd(RV_IFR) & 0x02) == 0);
+    ASSERT_TRUE(!g_irq_state);
 }
 
 int main(void) {
     RUN(test_ier_set_clr_and_aliases);
     RUN(test_snd_flag_and_combined_irq);
     RUN(test_asc_to_rbv_chain);
-    RUN(test_rvifr_write_clears_rvirq0_latch);
+    RUN(test_rvirq0_latch_acks);
     fprintf(stderr, "rbv: all tests passed\n");
     return 0;
 }
