@@ -21,6 +21,7 @@
 #include "image_ufs.h"
 #include "image_volume.h"
 #include "storage_util.h"
+#include "vfs.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -343,7 +344,7 @@ typedef struct {
     bool hybrid; // also ISO 9660: slot n_parts + 1, listed as "iso9660"
     apm_partition_t iso_side; // that slot: the whole disc
     part_fs_t *parts; // n_slots() of them
-    const char *kind; // "APM", "HFS", "UFS"
+    const char *kind; // "APM", "HFS", "UFS", "MFS", "ISO"
 } disk_ns_t;
 
 #define DISK_ISO_SIDE "iso9660"
@@ -400,7 +401,7 @@ typedef struct {
     const char *all[GS_NS_MAX_COMPONENTS + 1]; // every component, the partition's first
     const char *const *comps; // the components inside the partition
     int n; // how many
-    char path_storage[1024]; // owns the component strings
+    char path_storage[VFS_PATH_MAX]; // owns the component strings
 } disk_path_t;
 
 // Parse `path`.  0, or -ENOENT for a first component that is no partitionN
@@ -757,7 +758,7 @@ static ns_t *open_disk(source_t *src) {
     return ns;
 }
 
-// The disk's display format ("APM", "HFS", "UFS"), or NULL when `ns` is no
+// The disk's display format ("APM", "HFS", "UFS", "MFS", "ISO"), or NULL when `ns` is no
 // disk.
 const char *ns_disk_kind(ns_t *ns) {
     return (ns && ns->ops == &disk_ops) ? ((disk_ns_t *)ns->ctx)->kind : NULL;

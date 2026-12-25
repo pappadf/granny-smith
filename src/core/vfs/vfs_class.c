@@ -30,7 +30,7 @@ value_t files_method_ls(struct object *self, const member_t *m, int argc, const 
     const vfs_backend_t *be = NULL;
     int rc = vfs_opendir(path, &dir, &be);
     if (rc < 0)
-        return val_err("ls: cannot open directory '%s': %s", path, strerror(-rc));
+        return val_err("files.ls: cannot open directory '%s': %s", path, strerror(-rc));
     vfs_dirent_t entry;
     int r;
     while ((r = be->readdir(dir, &entry)) > 0)
@@ -38,7 +38,7 @@ value_t files_method_ls(struct object *self, const member_t *m, int argc, const 
     be->closedir(dir);
     // Surface readdir errors instead of silently truncating the listing.
     if (r < 0)
-        return val_err("ls: readdir error in '%s': %s", path, strerror(-r));
+        return val_err("files.ls: readdir error in '%s': %s", path, strerror(-r));
     // The listing is the answer: nothing to print after it
     return val_none();
 }
@@ -155,14 +155,14 @@ value_t files_method_cat(struct object *self, const member_t *m, int argc, const
     const vfs_backend_t *be = NULL;
     int rc = vfs_open(path, &f, &be);
     if (rc < 0)
-        return val_err("cat: cannot open '%s': %s", path, strerror(-rc));
+        return val_err("files.cat: cannot open '%s': %s", path, strerror(-rc));
     // A heap chunk: this runs at the bottom of a deep shell call chain, and
     // a WASM stack is small.
     enum { CAT_CHUNK = 4096 };
     uint8_t *buf = malloc(CAT_CHUNK);
     if (!buf) {
         be->close(f);
-        return val_err("cat: out of memory");
+        return val_err("files.cat: out of memory");
     }
     uint64_t off = 0;
     int rr = 0;
@@ -180,7 +180,7 @@ value_t files_method_cat(struct object *self, const member_t *m, int argc, const
     free(buf);
     be->close(f);
     if (rr < 0)
-        return val_err("cat: read error on '%s': %s", path, strerror(-rr));
+        return val_err("files.cat: read error on '%s': %s", path, strerror(-rr));
     // The contents are the answer: nothing to print after them
     return val_none();
 }
@@ -194,11 +194,11 @@ value_t files_method_cd(struct object *self, const member_t *m, int argc, const 
     (void)argc;
     int rc = vfs_set_cwd(argv[0].s);
     if (rc == -ENAMETOOLONG)
-        return val_err("cd: path too long");
+        return val_err("files.cd: path too long");
     if (rc == -ENOTDIR)
-        return val_err("cd: not a directory '%s'", argv[0].s);
+        return val_err("files.cd: not a directory '%s'", argv[0].s);
     if (rc < 0)
-        return val_err("cd: no such directory '%s'", argv[0].s);
+        return val_err("files.cd: no such directory '%s'", argv[0].s);
     return val_none();
 }
 
