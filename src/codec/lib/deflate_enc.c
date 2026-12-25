@@ -648,7 +648,7 @@ const codec_enc_ops_t codec_zlib_enc = {zenc_init, zenc_run, zenc_free, zenc_bou
 // One zlib stream written across calls: the LZ77 state for chunks of up to
 // max_len bytes, the level, and whether the header is out yet.
 struct codec_zstream_enc {
-    zenc_t *st; // NULL at level 0 until a coded level is set
+    zenc_t *st; // the coder's state, allocated with the stream (used from level 1 up)
     size_t max_len;
     int level; // CODEC_LEVEL_STORED (0) or 1..9
     bool started; // the zlib header has been written

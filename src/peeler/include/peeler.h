@@ -106,7 +106,7 @@ peel_buf_t peel_buf_wrap(const void *src, size_t len);
 // === Format Detection ===
 
 // Identify the outermost format without peeling.
-// Returns a short name ("hqx", "bin", "sit", "cpt") or NULL if unknown.
+// Returns a short name ("hqx", "bin", "gz", "sit", "cpt", "zip", "tar") or NULL if unknown.
 const char *peel_detect(const uint8_t *src, size_t len);
 
 // === Writing extracted files ===
