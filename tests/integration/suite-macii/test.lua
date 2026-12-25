@@ -95,7 +95,7 @@ row{label = "maciifdhd-608-hd", model = "maciifdhd", rom_rev = "universal", hd =
 -- down to the pixel, and still running.
 mac.row("macii-checkpoint", function()
     mac.boot_finder(fill{label = "macii-checkpoint", model = "macii", rom_rev = "v2", fd = ssw_608})
-    assert(machine.debug.mac.globals.read("MMU32bit") == 0, "macii-checkpoint: not in 24-bit mode")
+    assert(machine.debug.mac.globals.read("MMU32Bit") == 0, "macii-checkpoint: not in 24-bit mode")
     mac.check("goldens/macii-608-fd-finder.png")
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-macii.gsc"), "macii-checkpoint: save failed")
     machine.boot{model = "iix", ram = 8192, rom = ROMS.universal.path}

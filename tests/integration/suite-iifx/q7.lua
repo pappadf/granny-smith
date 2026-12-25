@@ -7,7 +7,7 @@ local function probe(label, v)
     machine.floppy.drive[0].insert(sys_701)
     machine.scheduler.run(200000000)
     mac.wait_stable(900000000)
-    echo(F"RESULT $8A=${label}: MMU32bit=${machine.debug.mac.globals.read(\"MMU32bit\")}")
+    echo(F"RESULT $8A=${label}: MMU32Bit=${machine.debug.mac.globals.read(\"MMU32Bit\")}")
 end
 probe("01", gs.bytes(0x01, 1))
 probe("04", gs.bytes(0x04, 1))

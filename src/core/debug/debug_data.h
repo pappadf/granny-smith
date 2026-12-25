@@ -29,8 +29,9 @@ typedef struct mac_global_info {
 extern const mac_global_info_t mac_global_vars[];
 extern const size_t mac_global_vars_count;
 
-// Find a global by name.  A name the table lists twice resolves to its first
-// entry in table order.  O(log n).  NULL when unknown.
+// Find a global by name, ignoring case (MMU32bit finds MMU32Bit).  A name the
+// table lists twice resolves to its first entry in table order.  O(log n).
+// NULL when unknown.
 const mac_global_info_t *mac_global_find(const char *name);
 
 // The globals the emulator's own code reads (the machine watch, Mac OS

@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 // Overlapping entries are deliberate: the table mirrors Inside Macintosh, which
 // names both a field complex and its parts (SysParam and the SP* bytes inside
@@ -517,10 +518,11 @@ static uint16_t g_name_index[MAC_GLOBAL_MAX];
 _Static_assert(sizeof(mac_global_vars) / sizeof(mac_global_vars[0]) <= MAC_GLOBAL_MAX,
                "grow MAC_GLOBAL_MAX with the globals table");
 
-// qsort order for g_name_index: by name, ties by table position
+// qsort order for g_name_index: by name ignoring case (the lookup's rule),
+// ties by table position
 static int name_index_cmp(const void *a, const void *b) {
     uint16_t ia = *(const uint16_t *)a, ib = *(const uint16_t *)b;
-    int c = strcmp(mac_global_vars[ia].name, mac_global_vars[ib].name);
+    int c = strcasecmp(mac_global_vars[ia].name, mac_global_vars[ib].name);
     return c ? c : (ia > ib) - (ia < ib);
 }
 
@@ -557,15 +559,17 @@ const mac_global_info_t *mac_global_find(const char *name) {
     if (!name)
         return NULL;
     // Lower-bound search, so a duplicated name lands on its first entry.
+    // Case-insensitive: the books spell some names two ways (MMU32Bit and
+    // MMU32bit, LastFOND and LastFond), and no two globals differ by case.
     size_t lo = 0, hi = mac_global_vars_count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        if (strcmp(mac_global_vars[g_name_index[mid]].name, name) < 0)
+        if (strcasecmp(mac_global_vars[g_name_index[mid]].name, name) < 0)
             lo = mid + 1;
         else
             hi = mid;
     }
-    if (lo < mac_global_vars_count && strcmp(mac_global_vars[g_name_index[lo]].name, name) == 0)
+    if (lo < mac_global_vars_count && strcasecmp(mac_global_vars[g_name_index[lo]].name, name) == 0)
         return &mac_global_vars[g_name_index[lo]];
     return NULL;
 }

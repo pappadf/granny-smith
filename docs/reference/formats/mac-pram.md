@@ -309,7 +309,7 @@ booted (7.5: `$65`), which is why the PDM construction default carries it
 **Bit 0 selects 24- vs 32-bit addressing** (measured 2026-07-28 on the IIfx and
 the IIci). Seed it *before* the boot and the System comes up in that mode:
 
-| `$8A` seeded | `MMU32bit` after boot |
+| `$8A` seeded | `MMU32Bit` after boot |
 | ------------ | --------------------- |
 | `$01`        | `1` — 32-bit          |
 | `$04`        | `0` — 24-bit          |
@@ -337,7 +337,7 @@ floppy.  The construction defaults carry the Start Manager table with the
 token, so that trap is gone.)
 
 Selecting the mode is not the same as the System tolerating it: forcing 32-bit
-under System 7.0.1 (the Disk Tools media) sets `MMU32bit = 1` and then Sad Macs
+under System 7.0.1 (the Disk Tools media) sets `MMU32Bit = 1` and then Sad Macs
 with `$0000000F / $00000001`, identically on the IIfx and the IIci, while 7.6
 boots 32-bit normally on the same IIci.
 
