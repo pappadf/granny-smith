@@ -1297,6 +1297,30 @@ TEST(test_tar_refuses_what_it_cannot_trust) {
     free(b.buf);
 }
 
+// A pax record whose stated length is shorter than its own "<len> " prefix
+// (or does not end in a newline) is malformed and ends the pax header; it
+// must not scan before or past the record (ASan catches the old over-read).
+TEST(test_tar_pax_short_record_is_ignored) {
+    const uint8_t data[] = "pax\n";
+    static const char *const bodies[] = {
+        "1 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // length 1: shorter than "1 "
+        "2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // length 2: no room for a newline
+        "9 path=xy", // right size, no newline at its end
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        zt_buf_t b = {0};
+        tt_member(&b, "PaxHeader", 'x', (const uint8_t *)bodies[i], strlen(bodies[i]), NULL);
+        tt_member(&b, "plain.txt", '0', data, sizeof(data) - 1, NULL);
+        tt_end(&b);
+        peel_source_t *src;
+        peel_archive_t *a = tt_open(b.buf, b.n, &src);
+        tt_check(a, "plain.txt", data, sizeof(data) - 1);
+        peel_close(a);
+        peel_source_release(src);
+        free(b.buf);
+    }
+}
+
 // macOS's "._<name>" companion folds into its file: the resource fork a
 // view of the companion's bytes, the Finder info on the entry, and the
 // companion itself not listed.
@@ -1366,5 +1390,6 @@ void zipgz_tests(void) {
     RUN(test_tar_open_reads_headers_only);
     RUN(test_tar_names_links_and_extensions);
     RUN(test_tar_refuses_what_it_cannot_trust);
+    RUN(test_tar_pax_short_record_is_ignored);
     RUN(test_tar_folds_macos_companions);
 }
