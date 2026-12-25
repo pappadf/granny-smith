@@ -229,9 +229,9 @@ aperture and multi-card identity [1] p. 3-9; [3] p. 4-16:
 |---|---|---|
 | CFG_MEM_AP_SIZE | 1:0 | GX: 0 = aperture disabled, 1 = 4 MB, 2 = 8 MB [1] p. 3-9. VT/GT: read-only, fixed 2 ("2x8 MByte apertures") [3] p. 4-16 |
 | CFG_MEM_VGA_AP_EN | 2 | VGA aperture enable [1] p. 3-9 |
-| CFG_MEM_AP_LOC | 11:4 | aperture base in 4 MB increments (8 MB apertures ignore bit 4) — the mask `(config & 0x3ff0) >> 4 << 22` recovers the base [1] p. 3-9; [2] §"Sample Code LINAPP.DOC" |
-| CFG_CARD_ID | 19:16 | card select control for multi-card systems; defaults to the `CFG_INIT_CARD_ID` strap [1] p. 3-9 |
-| CFG_VGA_DIS | upper bits | VGA disable: 0 = VGA enabled, 1 = disabled [1] p. 3-9 |
+| CFG_MEM_AP_LOC | 13:4 | aperture base in 4 MB increments (8 MB apertures ignore bit 4) — the mask `(config & 0x3ff0) >> 4 << 22` recovers the base [1] p. 3-9; [2] §"Sample Code LINAPP.DOC" |
+| CFG_CARD_ID | 18:16 | card select control for multi-card systems; defaults to the `CFG_INIT_CARD_ID` strap [1] p. 3-9 |
+| CFG_VGA_DIS | 19 | VGA disable: 0 = VGA enabled, 1 = disabled [1] p. 3-9 |
 
 On the VT in a PCI system the aperture size and location are read-only — the PCI configuration
 space fixes them [3] p. 4-16. The Apple GX card's firmware writes this register three times at
@@ -276,12 +276,12 @@ parameters are in characters (pixels × 8), vertical parameters in lines [1] pp.
 
 | Register | Fields |
 |---|---|
-| CRTC_H_TOTAL_DISP (MM 0) | CRTC_H_TOTAL bits 11:0, CRTC_H_DISP bits 23:16 — both stored as count − 1, in characters [1] p. 3-20 |
+| CRTC_H_TOTAL_DISP (MM 0) | CRTC_H_TOTAL bits 11:0 (*unverified*, from OCR), CRTC_H_DISP bits 23:16 — both stored as count − 1, in characters [1] p. 3-20 |
 | CRTC_H_SYNC_STRT_WID (MM 1) | horizontal sync start, width, polarity [1] p. 3-19 |
-| CRTC_V_TOTAL_DISP (MM 2) | CRTC_V_TOTAL bits 11:0, CRTC_V_DISP bits 26:16, count − 1, in lines [1] p. 3-24 |
-| CRTC_V_SYNC_STRT_WID (MM 3) | vertical sync start (11:0), width (23:16), polarity (bit 29) [1] p. 3-23 |
-| CRTC_VLINE_CRNT_VLINE (MM 4) | CRTC_VLINE — the line that triggers the vertical-line interrupt — bits 11:0, read-only CRTC_CRNT_VLINE bits 26:16 [1] p. 3-25 |
-| CRTC_OFF_PITCH (MM 5) | CRTC_OFFSET bits 19:0 (display start, in 64-bit words), CRTC_PITCH bits 38:20 (display pitch, in pixels × 8) [1] p. 3-22 |
+| CRTC_V_TOTAL_DISP (MM 2) | CRTC_V_TOTAL bits 11:0 (*unverified*, from OCR), CRTC_V_DISP bits 26:16, count − 1, in lines [1] p. 3-24 |
+| CRTC_V_SYNC_STRT_WID (MM 3) | vertical sync start (11:0), width (23:16), polarity (bit 29) — positions *unverified*, from OCR [1] p. 3-23 |
+| CRTC_VLINE_CRNT_VLINE (MM 4) | CRTC_VLINE — the line that triggers the vertical-line interrupt — bits 11:0 (*unverified*, from OCR), read-only CRTC_CRNT_VLINE bits 26:16 [1] p. 3-25 |
+| CRTC_OFF_PITCH (MM 5) | CRTC_OFFSET bits 19:0 (display start, in 64-bit words), CRTC_PITCH bits 31:22 (display pitch, in pixels ÷ 8; ATI's sample code writes `pitch << 22`) [1] p. 3-22; [2] |
 | CRTC_INT_CNTL (MM 6) | interrupt control and status, §3.8 [1] p. 3-21 |
 | CRTC_GEN_CNTL (MM 7) | master control, below [1] pp. 3-17–3-18 |
 
@@ -293,9 +293,9 @@ CRTC_GEN_CNTL, the fields the Apple card's firmware touches [1] pp. 3-17–3-18:
 | CRTC_HSYNC_DIS / CRTC_VSYNC_DIS | sync output disables (DPMS) |
 | CRTC_CSYNC_EN | composite sync on the horizontal sync output |
 | CRTC_DISPLAY_DIS | forces blanking active |
-| CRTC_PIX_WIDTH (bits 11:8) | 1 = 4 bpp, 2 = 8 bpp, 3 = 15 bpp, 4 = 16 bpp, 5 = 24 bpp, 6 = 32 bpp |
+| CRTC_PIX_WIDTH (bits 10:8) | 1 = 4 bpp, 2 = 8 bpp, 3 = 15 bpp, 4 = 16 bpp, 5 = 24 bpp, 6 = 32 bpp |
 | CRTC_BYTE_PIX_ORDER | pixel order within a byte (4 bpp) |
-| CRTC_FIFO_LWM | display-FIFO low water mark (DRAM configurations; FIFO is 16 entries) |
+| CRTC_FIFO_LWM | (position *unverified*) display-FIFO low water mark (DRAM configurations; FIFO is 16 entries) |
 | CRTC_EXT_DISP_EN (bit 24) | 0 = VGA display, 1 = extended (accelerator) display |
 | CRTC_EN (bit 25) | 0 = CRTC reset, 1 = CRTC enable |
 
@@ -388,7 +388,7 @@ The destination group defines where pixels land and *initiates* every draw [1] p
 
 | Register | MM | Function |
 |---|---|---|
-| DST_OFF_PITCH | 40h | destination offset (bits 19:0, in 64-bit words) and pitch (bits 38:20, pixels × 8) |
+| DST_OFF_PITCH | 40h | destination offset (bits 19:0, in 64-bit words) and pitch (bits 31:22, pixels ÷ 8; `(pitch_value / 8) << 22` in ATI's sample code [2]) |
 | DST_X / DST_Y / DST_Y_X / DST_WIDTH / DST_HEIGHT / DST_HEIGHT_WIDTH / DST_X_WIDTH | 41h–47h | destination coordinates; the three write-only composites initiate rectangular draws: DST_HEIGHT_WIDTH = (width << 16) \| height, DST_Y_X = (x << 16) \| y — the first-named field is always the LOW halfword (§5) |
 | DST_BRES_LNTH | 48h | line length — initiates the Bresenham line |
 | DST_BRES_ERR / DST_BRES_INC / DST_BRES_DEC | 49h–4Bh | line error and terms (§3.4) |

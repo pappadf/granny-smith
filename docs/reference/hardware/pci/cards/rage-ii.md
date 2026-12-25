@@ -319,16 +319,18 @@ GX card's firmware writes it anyway, relying on the write being discarded ([mach
 ### 2.5 CRTC registers
 
 The accelerator CRTC file, with the fields a mode set touches ([1] pp. 4-20-4-30; the horizontal
-parameters are in characters, pixels-times-8, the vertical in lines):
+parameters are in characters, pixels-times-8, the vertical in lines). Bit positions marked
+*unverified* were read from the OCR of the manual's bit charts, which does not preserve the
+columns; the others are confirmed by ATI's sample code or by guest traffic:
 
 | Register | Fields |
 |---|---|
-| CRTC_H_TOTAL_DISP (MM 0_00) | CRTC_H_TOTAL bits 11:0, CRTC_H_DISP bits 23:16 — stored as count-1 |
-| CRTC_H_SYNC_STRT_WID (MM 0_01) | CRTC_H_SYNC_STRT (11:0), CRTC_H_SYNC_DLY (13:12), CRTC_H_SYNC_STRT_HI (14), CRTC_H_SYNC_WID (23:16), CRTC_H_SYNC_POL (29; 1 = active low) |
-| CRTC_V_TOTAL_DISP (MM 0_02) | CRTC_V_TOTAL bits 11:0, CRTC_V_DISP bits 26:16 — count-1 |
-| CRTC_V_SYNC_STRT_WID (MM 0_03) | CRTC_V_SYNC_STRT (11:0), CRTC_V_SYNC_WID (23:16), CRTC_V_SYNC_POL (29; 1 = active low) |
-| CRTC_VLINE_CRNT_VLINE (MM 0_04) | CRTC_VLINE (the vertical-line interrupt line, 11:0), read-only CRTC_CRNT_VLINE (26:16) |
-| CRTC_OFF_PITCH (MM 0_05) | CRTC_OFFSET bits 19:0 in 64-bit words, CRTC_PITCH bits 38:20 in pixels-times-8; the pitch "must correspond exactly to the destination draw engine pitch for visible screen memory" [1] p. 4-25 |
+| CRTC_H_TOTAL_DISP (MM 0_00) | CRTC_H_TOTAL bits 11:0 (*unverified*), CRTC_H_DISP bits 23:16 — stored as count-1 |
+| CRTC_H_SYNC_STRT_WID (MM 0_01) | CRTC_H_SYNC_STRT (11:0), CRTC_H_SYNC_DLY (13:12), CRTC_H_SYNC_STRT_HI (14), CRTC_H_SYNC_WID (23:16), CRTC_H_SYNC_POL (29; 1 = active low) — positions *unverified* |
+| CRTC_V_TOTAL_DISP (MM 0_02) | CRTC_V_TOTAL bits 11:0 (*unverified*), CRTC_V_DISP bits 26:16 — count-1 |
+| CRTC_V_SYNC_STRT_WID (MM 0_03) | CRTC_V_SYNC_STRT (11:0), CRTC_V_SYNC_WID (23:16), CRTC_V_SYNC_POL (29; 1 = active low) — positions *unverified* |
+| CRTC_VLINE_CRNT_VLINE (MM 0_04) | CRTC_VLINE (the vertical-line interrupt line, 11:0, *unverified*), read-only CRTC_CRNT_VLINE (26:16) |
+| CRTC_OFF_PITCH (MM 0_05) | CRTC_OFFSET bits 19:0 in 64-bit words, CRTC_PITCH bits 31:22 in pixels ÷ 8 (ATI's sample code writes `pitch << 22`); the pitch "must correspond exactly to the destination draw engine pitch for visible screen memory" [1] p. 4-25 |
 | CRTC_INT_CNTL (MM 0_06) | interrupt control and status — §3.9 |
 | CRTC_GEN_CNTL (MM 0_07) | master control, below |
 | EXT_CRTC_GEN_CNTL (MM 1_17) | VT-A4 only — additional CRTC control, out of the GT's evidence path [1] p. 4-29 |
@@ -342,15 +344,15 @@ parameters are in characters, pixels-times-8, the vertical in lines):
 | CRTC_CSYNC_EN | composite sync on the horizontal sync output |
 | CRTC_DISPLAY_DIS | forces blanking active |
 | CRTC_VGA_XOVERSCAN | overscan enable in VGA mode |
-| CRTC_PIX_WIDTH (bits 11:8) | 1 = 4 bpp, 2 = 8 bpp, 3 = 15 bpp (5,5,5), 4 = 16 bpp (5,6,5), 5 = 24 bpp, 6 = 32 bpp |
+| CRTC_PIX_WIDTH (bits 10:8) | 1 = 4 bpp, 2 = 8 bpp, 3 = 15 bpp (5,5,5), 4 = 16 bpp (5,6,5), 5 = 24 bpp, 6 = 32 bpp |
 | CRTC_BYTE_PIX_ORDER | 4-bpp pixel order within each byte |
 | CRTC_FIFO_OVERFILL (bits 15:14) | double quadwords to overfill the display FIFO (0-3) |
-| CRTC_FIFO_LWM (bits 20:16) | display FIFO low water mark; "the display FIFO is 16 entries deep" |
+| CRTC_FIFO_LWM (bits 20:16, *unverified*) | display FIFO low water mark; "the display FIFO is 16 entries deep" |
 | VGA_128KAP_PAGING | paging through the 128K VGA aperture |
 | CRTC_DISPREQ_ONLY | 1 = only display requests are serviced |
 | CRTC_LOCK_REGS | locks the extended CRTC registers read-only |
 | CRTC_SYNC_TRISTATE | tri-states HSYNC and VSYNC |
-| CRTC_DISP_REQ_ENB (bit 22) | 1 = **disable** display requests — **default 1** (§5) |
+| CRTC_DISP_REQ_ENB (bit 22, *unverified*) | 1 = **disable** display requests — **default 1** (§5) |
 | VGA_ATI_LINEAR | linear addressing through the VGA aperture |
 | CRTC_VSYNC_FALL_EDGE | frame sequence starts on the falling VSYNC edge |
 | VGA_TEXT_132 / VGA_XCRT_CNT_EN / VGA_CUR_B_TEST | extended text mode; extended display address counter; cursor blink test |
@@ -447,7 +449,8 @@ SRC_CNTL — all as [mach64.md](mach64.md) §2.8-§2.10 documents them. Three GT
   3D pipeline tests against [1] pp. 4-60-4-61 — the register pair behind Apple's "includes 16-bit
   Z buffer for hidden texture surface removal" [4].
 
-`DP_PIX_WIDTH` gains the **DP_SCALE_PIX_WIDTH** field (bits 18:16) — the scaler/3D data path's own
+`DP_PIX_WIDTH` gains the **DP_SCALE_PIX_WIDTH** field (a 4-bit field — it holds values up to 15;
+its position is *unverified*: 18:16, read from the OCR, is DP_HOST_PIX_WIDTH's) — the scaler/3D data path's own
 width select: 2 = 8 bpp pseudocolor, 3 = 15 bpp aRGB 1555, 4 = 16 bpp RGB 565, 6 = 32 bpp aRGB 8888,
 7 = 8 bpp RGB 332, 8 = Y8 greyscale, 11 = YUV 422 packed, 14 = aYUV 444, 15 = 16 bpp aRGB 4444 [1]
 p. 4-92. `DP_SRC`'s colour source select gains value 5 — "Scaler/3D data (3D RAGE); (reserved in
@@ -977,7 +980,7 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
   per entry; GUI_STAT's FIFO_CNT reports the empty count, at most 32 of the 48-entry parameter
   FIFO (§3.2) [1] pp. 4-101, 4-106. Equating them miscomputes the free space.
 - **CRTC_DISP_REQ_ENB defaults to 1 — display fetch disabled.** A mode set that enables the CRTC
-  without clearing bit 22 of CRTC_GEN_CNTL gets a blank display with a running CRTC [1] p. 4-27.
+  without clearing CRTC_DISP_REQ_ENB (bit position *unverified*) gets a blank display with a running CRTC [1] p. 4-27.
 - **CONFIG_STAT0 became writable.** The cross-reference lists it R/W on the VT/GT [1] Ch. 3,
   where the GX's is read-only and the Apple GX firmware's discard-write is a documented oddity
   ([mach64.md](mach64.md) §5). Code carrying the GX assumption can corrupt this generation's
