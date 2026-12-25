@@ -11,6 +11,8 @@
 //   value    the text a job printed between `value_begin` and `value`
 //   error    an `error` annotation of this console's job
 //   echo     a statement another surface ran on the user's behalf
+//   trimmed  the first entry once the cap is passed: how many earlier
+//            entries are no longer shown
 //
 // Values: after `value_begin` for a job, its text is held until the
 // `value` annotation; the held text becomes one `value` entry.  If the job
@@ -23,12 +25,14 @@
 // so the annotation itself is not shown.
 //
 // New entries are buffered and handed to `onFlush` once per frame; at most
-// `cap` entries are kept (the oldest dropped).  After dispose() the model
+// `cap` entries are kept, the oldest dropped -- and said: the first entry is
+// then a `trimmed` one counting them, so output that scrolled away is never
+// taken for all there was (#416).  After dispose() the model
 // takes nothing more and its scheduled frame is cancelled.
 
 import type { HlSpan } from '@/lib/highlight';
 
-export type EntryKind = 'command' | 'text' | 'stderr' | 'value' | 'error' | 'echo';
+export type EntryKind = 'command' | 'text' | 'stderr' | 'value' | 'error' | 'echo' | 'trimmed';
 
 export interface ConsoleEntry {
   readonly id: number;
@@ -80,6 +84,8 @@ export class ConsoleModel {
   private disposed = false;
   private nextId = 1;
   private readonly cap: number;
+  // Entries dropped past the cap since the last clear
+  private trimmed = 0;
   private jobs = new Map<number, JobState>();
   private loose: JobState = { tail: '', holding: false, held: '' };
   // This console's running job.
@@ -106,6 +112,7 @@ export class ConsoleModel {
     if (this.disposed) return;
     this.entries = [];
     this.pending = [];
+    this.trimmed = 0;
     this.opts.onFlush(this.entries);
   }
 
@@ -227,7 +234,9 @@ export class ConsoleModel {
     this.frame ??= this.opts.schedule(() => this.flush());
   }
 
-  // Once per frame: append the batch, drop the oldest beyond the cap.
+  // Once per frame: append the batch, drop the oldest beyond the cap.  The
+  // count of what was dropped takes the place of the oldest entry kept, so
+  // the list stays `cap` long and in id order.
   flush(): void {
     // A job not run by this console (no job_end will come) ends its lines
     // with the batch.
@@ -240,7 +249,19 @@ export class ConsoleModel {
     if (!this.pending.length) return;
     let next = this.entries.concat(this.pending);
     this.pending = [];
-    if (next.length > this.cap) next = next.slice(next.length - this.cap);
+    if (next.length > this.cap) {
+      const cut = next.length - this.cap + 1;
+      // The previous count is among the dropped; it is not an entry itself
+      this.trimmed += next.slice(0, cut).filter((e) => e.kind !== 'trimmed').length;
+      const n = this.trimmed;
+      next = next.slice(cut);
+      next.unshift({
+        id: next[0].id - 1,
+        kind: 'trimmed',
+        text: `[${n} earlier line${n === 1 ? '' : 's'} no longer shown: the Terminal keeps the last ${this.cap}]`,
+        job: null,
+      });
+    }
     this.entries = next;
     this.opts.onFlush(this.entries);
   }

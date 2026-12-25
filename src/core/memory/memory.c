@@ -372,7 +372,12 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
 
     if (g_mmu && g_mmu->enabled) {
         // Route through the real physical address so writes land in the page
-        // the guest actually sees, not the g_page_table identity alias.
+        // the guest actually sees, not the g_page_table identity alias.  The
+        // host side is the physical page's own entry, which a device page
+        // (a register window over a card's frame-buffer mirror included)
+        // has none of, so a device access falls through to its handler and
+        // the logpoint only observes it (#469: a host lookup that still
+        // saw the mirror stored the 8*24 GC's doorbell into VRAM).
         uint8_t *base = memory_phys_host(phys_addr & ~(uint32_t)MEM_PAGE_MASK, NULL);
         *host_out = base ? base + (phys_addr & MEM_PAGE_MASK) : NULL;
         *writable_out = base ? memory_phys_writable(phys_addr) : false;
@@ -1124,6 +1129,14 @@ static bool phys_write_n(uint32_t phys, uint32_t value, unsigned size) {
         host[i] = memory_phys_host(phys + i, &writable);
         if (!host[i] || !writable)
             return false; // unmapped, a device, or ROM: nothing written
+    }
+    // A bus master or the debugger writing over cached code: one report for
+    // bytes that are contiguous on the host, one per byte across a page seam
+    if (host[size - 1] == host[0] + (size - 1)) {
+        memory_host_written(host[0], size);
+    } else {
+        for (unsigned i = 0; i < size; i++)
+            memory_host_written(host[i], 1);
     }
     for (unsigned i = 0; i < size; i++)
         *host[i] = (uint8_t)(value >> (8 * (size - 1 - i))); // most significant byte first

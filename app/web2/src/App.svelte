@@ -1,7 +1,6 @@
 <script lang="ts">
   import Workbench from './components/workbench/Workbench.svelte';
   import StatusBar from './components/status-bar/StatusBar.svelte';
-  import ToastStack from './components/common/ToastStack.svelte';
   import CheckpointResumePrompt from './components/dialogs/CheckpointResumePrompt.svelte';
   import PreviewNoticeDialog from './components/dialogs/PreviewNoticeDialog.svelte';
   import PrintViewerDialog from './components/dialogs/PrintViewerDialog.svelte';
@@ -47,7 +46,6 @@
 {#if !chromeHidden()}
   <StatusBar />
 {/if}
-<ToastStack />
 <CheckpointResumePrompt />
 <PreviewNoticeDialog />
 <PrintViewerDialog />

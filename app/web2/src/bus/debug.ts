@@ -15,9 +15,11 @@ import {
   pauseEmulator,
   resumeEmulator,
   isModuleReady,
+  onCoreEvent,
 } from './emulator';
+import { showNotification } from '@/state/toasts.svelte';
 import { restartEmulator, shutdownEmulator } from './boot';
-import { bumpDebugRefresh } from '@/state/debug.svelte';
+import { bumpBreakpoints, bumpDebugRefresh } from '@/state/debug.svelte';
 import { isTaggedEnum } from '@/lib/taggedValue';
 
 export interface Registers {
@@ -254,6 +256,14 @@ export async function peekBytes(
   return out;
 }
 
+// The main CPU's program counter, or null when it cannot be read.  Read
+// while the machine runs too (the Debug view's live PC).
+export async function readPc(): Promise<number | null> {
+  if (!isModuleReady()) return null;
+  const r = await gsEval('machine.cpu.pc');
+  return typeof r === 'number' || typeof r === 'string' ? coerceNum(r) : null;
+}
+
 export async function listBreakpoints(): Promise<Breakpoint[]> {
   if (!isModuleReady()) return [];
   // Enumerate by id, not by count: ids are stable and never reused, so after
@@ -376,6 +386,70 @@ export async function stepInto(n = 1): Promise<void> {
   // re-fetch the frame; bumping refreshGen covers a step whose events have
   // not arrived yet.  The register diff tolerates the repeated frame.
   bumpDebugRefresh();
+}
+
+// An instruction Step Over runs over rather than into: a subroutine call
+// (JSR, BSR), an A-line trap (a Toolbox or OS call: "_GetResource", or
+// LINEA where the traps are not Macintosh ones) or a TRAP #n.
+const STEP_OVER_CALL = /^(jsr|bsr(\.[bswl])?|trap|linea|_)/i;
+export function isStepOverCall(mnem: string): boolean {
+  return STEP_OVER_CALL.test(mnem.trim());
+}
+
+// The condition of Step Over's temporary breakpoint: the call has returned
+// when the stack is back at (or, with its arguments popped, above) where
+// it was -- not on a recursive call reaching the same address deeper down.
+export function stepOverCondition(sp: number): string {
+  return `machine.cpu.a7 >= 0x${(sp >>> 0).toString(16)}`;
+}
+
+// Removes breakpoint `id` when the run that is about to start ends,
+// however it ends (this breakpoint, another one, Pause).
+function removeWhenRunEnds(id: number): void {
+  let started = false;
+  const off = onCoreEvent((ev) => {
+    if (ev.kind !== 'state') return;
+    if (ev.event === 'mode_started') started = true;
+    else if (ev.event === 'mode_ended' && started) {
+      off();
+      // The Breakpoints list and the Disassembly markers drop it too
+      void removeBreakpoint(id).then(() => bumpBreakpoints());
+    }
+  });
+}
+
+// Step Over (68K): on a call, run until the instruction after it, through
+// a temporary breakpoint there that goes when the run stops; anything
+// else, and a core that is not a 68K, is one Step Into.  The run stops
+// earlier at any other breakpoint the call reaches.
+export async function stepOver(): Promise<void> {
+  if (!isModuleReady()) return;
+  const frame = await loadDebugFrame(undefined, 2);
+  const [here, next] = frame?.rows ?? [];
+  if (
+    !frame?.regs ||
+    frame.arch !== 'm68k' ||
+    !here ||
+    !next ||
+    here.addr !== frame.pc ||
+    !isStepOverCall(here.mnem)
+  ) {
+    await stepInto(1);
+    return;
+  }
+  // A breakpoint already there stops the run by itself, and stays.
+  const present = (await listBreakpoints()).some((b) => b.addr === next.addr);
+  if (!present) {
+    const added = await addBreakpoint(next.addr, stepOverCondition(frame.regs.a[7]));
+    if (added !== true) {
+      showNotification(`Step Over failed: ${added}`, 'error');
+      return;
+    }
+    const temp = (await listBreakpoints()).find((b) => b.addr === next.addr);
+    if (temp) removeWhenRunEnds(temp.id);
+    bumpBreakpoints();
+  }
+  await continueExec();
 }
 
 export async function stopMachine(): Promise<void> {

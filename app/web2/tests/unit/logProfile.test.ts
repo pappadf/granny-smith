@@ -95,6 +95,33 @@ describe('validateProfile', () => {
   });
 });
 
+describe('hex end and value', () => {
+  it('refuses end or value that is neither a number nor hex text', () => {
+    const r = validateProfile({ v: 1, name: 'x', logpoints: [{ addr: 1, end: 'zz', value: [] }] });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.errors).toContain('logpoints[0]: end must be a number or a hex string');
+      expect(r.errors).toContain('logpoints[0]: value must be a number or a hex string');
+    }
+  });
+
+  it('hands the core end and value as numbers', async () => {
+    const { host, calls } = fakeHost('plus', {});
+    const p: Profile = {
+      v: 1,
+      name: 'hex-end',
+      logpoints: [{ addr: '0x16A', end: '0x16D', value: '0xff', mode: 'write', name: 'ticks' }],
+    };
+    expect(validateProfile(p).ok).toBe(true);
+    await loadProfile(host, p);
+    const a = calls.find((c) => c.path === 'machine.debug.logpoints.add')?.args as Record<
+      string,
+      unknown
+    >;
+    expect(a).toMatchObject({ addr: 0x16a, end: 0x16d, value: 0xff });
+  });
+});
+
 describe('matches and display names', () => {
   const site = { cls: 'scsi_bus', event: 'cmd' } as SiteInfo;
   it('matches class, event and a source glob', () => {

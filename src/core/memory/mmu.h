@@ -309,13 +309,16 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
                          mmu_trace_t *trace);
 
 // Translate `logical_addr` against an arbitrary CRP root rather than the
-// current `mmu->crp`.  Used by the test harness to reach a known
+// current `mmu->crp`, as a user-mode read (`write` false) or write of that
+// address space.  Used by the test harness to reach a known
 // user-process address space (e.g. MAE under A/UX) regardless of which
 // process is currently scheduled.  Returns true on success and writes the
-// physical address to `*pa_out`; false on translation failure or if
-// `crp_root == 0`.  Side-effect-free: temporarily swaps and restores
-// `mmu->crp` around the walk; SoA tables are not touched.
-bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t crp_root, uint32_t *pa_out);
+// physical address to `*pa_out`; false on translation failure, if
+// `crp_root == 0`, or if the process itself could not make that access (a
+// supervisor-only page; a write-protected page, for a write).
+// Side-effect-free: walks from the supplied root; `mmu->crp` and the SoA
+// tables are not touched.
+bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t crp_root, bool write, uint32_t *pa_out);
 
 // Attach a 68040 register file (the CPU's) to this MMU state: translation
 // dispatches to the mmu040.c walker from here on.

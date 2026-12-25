@@ -207,6 +207,10 @@ int debug_trace_is_active(void);
 // for the breakpoint resume skip (see debug.c).
 void debug_note_pc(void);
 
+// The operator wrote the PC (object setter, debugger redirect): drops a
+// breakpoint resume skip armed for another address (see debug.c).
+void debug_pc_written(uint32_t pc);
+
 bool debug_active(debug_t *debug);
 
 // Check if prompt/status line is enabled (IMP-308)

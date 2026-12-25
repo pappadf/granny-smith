@@ -65,9 +65,11 @@ test('descend image, ctrl-multi-select, copy out, delete, copy again', async ({ 
   await expect(row(page, 'System Folder')).toBeVisible();
 
   // The Size and Date modified columns: the image's own size from OPFS, and
-  // a file inside it with its data-fork size and HFS (1904-epoch) date.
+  // a file inside it with both forks' size (data 4.4 KB + resource 352 B,
+  // each in the hover text) and HFS (1904-epoch) date.
   await expect(row(page, IMAGE).locator('.tree-col-0')).toHaveText('800 KB');
-  await expect(row(page, FILE_B).locator('.tree-col-0')).toHaveText('4.4 KB');
+  await expect(row(page, FILE_B).locator('.tree-col-0')).toHaveText('4.8 KB');
+  await expect(row(page, FILE_B).locator('.tree-col-0')).toHaveAttribute('title', 'data fork 4.4 KB, resource fork 352 B');
   await expect(row(page, FILE_B).locator('.tree-col-1')).toHaveText(/^19\d\d-\d\d-\d\d \d\d:\d\d$/);
   await expect(row(page, 'System Folder').locator('.tree-col-0')).toHaveText('');
 

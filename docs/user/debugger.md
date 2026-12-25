@@ -15,13 +15,15 @@ The panel's header has the debug controls:
 |---|---|
 | **Pause** / **Continue** | Stop the processor, or let it run on |
 | **Step Into** | Execute one instruction, entering subroutines and traps |
+| **Step Over** | On a subroutine call (`JSR`, `BSR`), a Toolbox or OS trap (`_GetResource`) or a `TRAP`, run until the instruction after it; on any other instruction, the same as **Step Into**. It stops sooner at any breakpoint the call reaches. 68K processors only; on a Power Mac it steps one instruction |
 | **Stop** | Stop the machine |
 | **Restart** | Restart the machine |
 
 The right side lists the **disassembly** around the current instruction,
 which is highlighted; the header line shows the model and the program
 counter (logical and physical address). The disassembly appears only while
-the machine is paused.
+the machine is paused; while it runs, the header line shows the program
+counter, updated four times a second.
 
 ## 2. Sections
 

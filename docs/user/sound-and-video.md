@@ -60,6 +60,14 @@ The card has a **Rendering** option:
 A machine saved with WebGPU rendering and restored in a browser without
 WebGPU falls back to software rendering.
 
+If the browser loses its graphics card while the Voodoo2 draws with
+WebGPU (a crash or reset of the browser's graphics process), the card
+switches to software rendering and says so. The page then keeps WebGPU
+off in that browser tab, even after a **Reload** and **Resume**: the
+restored machine draws in software, with a note saying so, instead of
+failing the same way again. To try WebGPU again, open the emulator in a
+new tab or restart the browser.
+
 ## 4. Display requirements
 
 The emulator draws the Mac's screen with WebGL 2. If the browser cannot

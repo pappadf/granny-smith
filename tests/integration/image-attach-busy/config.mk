@@ -1,16 +1,17 @@
-# Integration test: the image VFS refuses a file the emulator holds writable.
+# Integration test: the image VFS and a file the emulator holds writable.
 #
-# A writable attach puts the guest's writes in a delta the VFS's read-only
-# mount cannot see, so the VFS must answer EBUSY rather than serve the stale
-# base.  The unit suite image_vfs covers the mount side against a stubbed
-# query; this covers the real one end to end: the attach paths register the
-# image, and the key is the path the user named even when the image actually
-# opened is a decoded scratch copy (the .dmg).
+# A writable attach puts the guest's writes in a delta a mount of the file
+# cannot see, so the VFS mounts the disk's live view instead (base + delta,
+# read-only), and a copy over the file is refused (E_BUSY).  The unit suite
+# image_vfs covers the mount side against a stubbed query; this covers the
+# real one end to end: the attach paths register the image, and the key is
+# the path the user named even when the image actually opened is a decoded
+# one (the .dmg).  image-attach-browse covers what the guest writes.
 #
 # The .dmg is built at setup time by image-udif's fixture writer.
 
 TEST_NAME := storage.attach-busy
-TEST_DESC := The image VFS refuses hard disks and floppies attached writable, and only those
+TEST_DESC := Hard disks and floppies attached writable are browsed read-only, and not written over
 
 TEST_ROM := roms/iix-iicx-se30-97221136.rom
 

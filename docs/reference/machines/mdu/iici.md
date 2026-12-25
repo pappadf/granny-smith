@@ -393,8 +393,8 @@ only:
   p. 4. Its interrupt output goes "directly to the general-logic IC — … RBV in the Macintosh IIci"
   [2] ch. 3 p. 100, at level 4 (mdu.md §5.1); its Wait/Request output is readable at VIA1 PA7
   (§3.4.1). The Hardware Overview rates the part "8 MHz 8530 SCC" against the 4 MHz parts of the
-  II/IIx/IIcx [3] Table 1.4 — the only such claim in the corpus, and unexplained by the RBV's
-  3.672 MHz SCC rate clock ([rbv.md](rbv.md) §1.6, §6.7 below).
+  II/IIx/IIcx [3] Table 1.4: its PCLK is C8M (7.8336 MHz), while the RBV's 3.672 MHz clock drives
+  the RTxC pins, the baud-rate generators' source [3] p. 53 ([rbv.md](rbv.md) §1.6, §6.7 below).
 - **Floppy** is a SWIM ([iwm-floppy.md](../../hardware/iwm-floppy.md)) driving one internal 1.4 MB
   SuperDrive and one external 800 KB or 1.4 MB drive; the external port "does not support the
   400K floppy drive. It does support 400K disks used in the 800K drive" [1] p. 8. The floppy
@@ -618,10 +618,9 @@ with the machine's own branch points:
    used for testing the parity circuits" [2] p. 157, and the RBV's `rChpT` register is named by
    the kernel headers [6] — but no printed source describes the test sequence, and the *PGC User
    Manual* [3] p. 72 that would is not in this evidence set.
-7. **The "8 MHz 8530 SCC" claim.** Only the Hardware Overview's comparison table rates the IIci's
-   serial ports at 8 MHz [3] Table 1.4; no source states the SCC's PCLK on this machine, and the
-   RBV's 3.672 MHz rate-setting clock [rbv.md](rbv.md) §1.6 does not by itself explain the figure
-   (mdu.md §7 item 10).
+7. **The "8 MHz 8530 SCC" claim.** *Resolved* (mdu.md §7 item 10): the 8 MHz is the SCC's PCLK,
+   C8M on this machine, while the RBV's 3.672 MHz clock [rbv.md](rbv.md) §1.6 drives the RTxC pins,
+   the baud-rate generators' source [3] p. 53.
 8. **The MDU's own reset.** The IIsi's Egret resets the MDU first via Test (mdu.md §2.5); whether
    the IIci's single /RESET net gives the MDU any earlier or separate release is not printed
    (mdu.md §7 item 14).
