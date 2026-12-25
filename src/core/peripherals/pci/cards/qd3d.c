@@ -195,6 +195,7 @@ typedef struct qd3d {
     q3_raster_t *raster; // where the renderer runs: sw, null or thread
     uint64_t frame_pixels, frame_objects; // work of the last frame (pacing)
     uint32_t frame_lines, frame_records;
+    bool dma_failed; // a bus-master read was refused since the walk began
 } qd3d_t;
 
 // ============================================================
@@ -207,10 +208,13 @@ static float f32_bits(uint32_t bits) {
     return f;
 }
 
-// One host word over the bus (big-endian in host memory).
+// One host word over the bus (big-endian in host memory).  A refused
+// read (bus mastering off, or nothing at the address) returns all-ones and
+// sets q->dma_failed, which ends the control-program walk.
 static uint32_t dma_word(qd3d_t *q, uint32_t phys) {
     uint8_t b[4];
-    pci_dma_read(q->dev, phys, b, 4);
+    if (pci_dma_read(q->dev, phys, b, 4) != 4)
+        q->dma_failed = true;
     return RD_BE32(b);
 }
 
@@ -535,6 +539,7 @@ static void frame_walk(qd3d_t *q) {
     q3_cmd_t c;
     c.kind = Q3_CMD_FRAME;
     q3_raster_submit(q->raster, &c);
+    q->dma_failed = false;
     for (uint32_t rec = q->reg[REG_GO >> 2]; rec; records++) {
         if (records >= QD3D_MAX_RECORDS) {
             LOG_OBJ(q->dev->object, 1, "control program runs past %u records: frame abandoned", QD3D_MAX_RECORDS);
@@ -543,6 +548,12 @@ static void frame_walk(qd3d_t *q) {
         uint32_t next = dma_word(q, rec + 4u * me);
         uint32_t w = rec + 4u * n;
         uint32_t header = dma_word(q, w);
+        if (q->dma_failed) {
+            // All-ones is no record: stop at the first refused read
+            // instead of walking millions of phantom ones.
+            LOG_OBJ(q->dev->object, 1, "control program read at $%08X refused: frame abandoned", rec);
+            break;
+        }
         if ((header >> HDR_OPCODE_SHIFT) == 3u) {
             if (obj_decode(q, w, header, &c.u.obj)) {
                 c.kind = Q3_CMD_OBJECT;
@@ -667,8 +678,10 @@ static void port_write(qd3d_t *q, uint32_t w) {
         internal_write(q, q->port_addr, w);
         return;
     case PORT_COUNT:
+        // The count word holds the block length minus one; $FFFFFFFF
+        // wraps to zero words — no block, not a 2^32-word one.
         q->port_count = w + 1u;
-        q->port_state = PORT_BLOCK;
+        q->port_state = q->port_count ? PORT_BLOCK : PORT_HEADER;
         return;
     case PORT_BLOCK:
         internal_write(q, q->port_addr, w);

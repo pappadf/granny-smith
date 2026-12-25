@@ -444,13 +444,14 @@ TEST(no_interrupt_pin) {
 }
 
 // The command register keeps only what the part implements: I/O space,
-// memory space and bus master (c54m30_decl.command_writable).
+// memory space and DAC shadowing (bit 5) — never bus master, which the
+// part never is (c54m30_decl.command_writable).
 TEST(command_register_writable_bits) {
     pci_device_t *dev = seat();
     ASSERT_EQ_INT((int)(cfg_read(dev, PCI_CFG_COMMAND) & 0xFFFFu), 0);
     cfg_write32(dev, PCI_CFG_COMMAND, 0x0000FFFFu);
     ASSERT_EQ_INT((int)(cfg_read(dev, PCI_CFG_COMMAND) & 0xFFFFu),
-                  (int)(PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER));
+                  (int)(PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | 0x0020u));
     unseat(dev);
 }
 

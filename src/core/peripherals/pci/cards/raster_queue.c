@@ -26,6 +26,14 @@
 // case; the sleep path is for the genuinely idle stretches.
 #define RQ_WORKER_SPIN 4096
 
+// On wasm the pause hint is an empty statement, so the count above spins
+// about 12 times shorter than on x86 (measured: 4.6 us in Node against
+// 53-63 us natively) and the worker falls into the futex path the spin
+// exists to avoid.  There the spin is bounded by time instead: the native
+// duration, the clock read once every RQ_WORKER_SPIN_CHECK iterations.
+#define RQ_WORKER_SPIN_NS    50000u
+#define RQ_WORKER_SPIN_CHECK 64
+
 // ============================================================================
 // Static Helpers
 // ============================================================================
@@ -48,10 +56,21 @@ static void *rq_worker_main(void *arg) {
     for (;;) {
         uint64_t t = atomic_load_explicit(&q->tail, memory_order_relaxed);
         uint64_t h = atomic_load_explicit(&q->head, memory_order_acquire);
+#if defined(__wasm__)
+        if (h == t) {
+            uint64_t spin_end = host_time_ns() + RQ_WORKER_SPIN_NS;
+            for (int spin = 1; h == t; spin++) {
+                h = atomic_load_explicit(&q->head, memory_order_acquire);
+                if (spin % RQ_WORKER_SPIN_CHECK == 0 && host_time_ns() >= spin_end)
+                    break;
+            }
+        }
+#else
         for (int spin = 0; h == t && spin < RQ_WORKER_SPIN; spin++) {
             rq_cpu_relax();
             h = atomic_load_explicit(&q->head, memory_order_acquire);
         }
+#endif
         if (h == t) {
             q->stats.n_worker_sleep++;
             if (q->idle)

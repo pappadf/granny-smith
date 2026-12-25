@@ -56,10 +56,10 @@
 // dingusppc and MAME's voodoo model sit quarantined in the project's
 // do-not-read directory precisely so this boundary is unambiguous.
 //
-// The fill convention of the (milestone 3c) rasteriser is CHOSEN, not
-// known — V2 §7.2 defers the TRIANGLE walk to an SST-1 Programming
-// Guide nobody has.  See voodoo2.md for the convention and the
-// divergence list.
+// The rasteriser's fill convention is 3dfx's documented one — pixel
+// centres at (x + 0.5, y + 0.5), top-left ties (Glide 2.4 Programming
+// Guide pp.22, 38); V2 §7.2 itself defers the TRIANGLE walk to the SST-1
+// guide.  See voodoo2.md for the convention and the divergence list.
 
 #include "card_view.h"
 #include "checkpoint.h"
@@ -70,6 +70,7 @@
 #include "object.h"
 #include "pci.h"
 #include "platform_hooks.h"
+#include "raster_float.h"
 #include "regfile.h"
 #include "scheduler.h"
 #include "system.h"
@@ -78,6 +79,7 @@
 #include "voodoo2_raster.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -422,12 +424,12 @@ typedef struct voodoo2 {
     // through clutData (index in bits 29:24); the hardware linearly
     // interpolates between every-8th entry to produce 256 corrected
     // levels per channel [Glide-src init/gamma.c sst1InitGammaRGB].
-    // Until the guest first programs it the scanout bypasses the CLUT
-    // (the power-on table contents are not in our material; identity
-    // is the chosen stand-in).  gamma_lut is the derived 256-entry
-    // expansion, rebuilt when clut_dirty.
+    // While fbiInit5[22] is clear the scanout bypasses the CLUT (the
+    // chip's gamma gate, v2_gamma_on); reset loads an identity ramp.
+    // gamma_lut is the derived 256-entry expansion, rebuilt when
+    // clut_dirty.
     uint32_t clut[33];
-    bool clut_written;
+    bool clut_written; // the guest has loaded an entry (diagnostic; checkpointed)
     bool clut_dirty;
     uint8_t gamma_lut[3][256]; // [0]=R, [1]=G, [2]=B
 
@@ -437,6 +439,12 @@ typedef struct voodoo2 {
     // the configuration in which they are not, so a silent race becomes a
     // loud diagnostic and a fence.
     bool fifo_overlaps_buffers;
+    // A packet-5 LFB run being gathered into span commands (v2_lfb_pixel):
+    // `on` while the parser feeds one, `cmd` the span not yet submitted.
+    struct {
+        bool on;
+        v2_cmd_t cmd;
+    } lfb_span;
 
     // One-shot log guards.
     bool warned_narrow_reg;
@@ -502,6 +510,7 @@ static inline uint64_t v2_tsc(void) {
 #define V2_DEFAULT_RASTER GS_V2_RASTER_DEFAULT
 
 static uint32_t v2_screen_height(const voodoo2_t *v);
+static uint32_t v2_y_sub(const voodoo2_t *v);
 static void v2_clip_rect(const voodoo2_t *v, int32_t *x0, int32_t *x1, int32_t *y0, int32_t *y1);
 static float v2_f32(uint32_t bits);
 static void v2_fifo_execute(struct voodoo2 *v);
@@ -534,6 +543,20 @@ static uint32_t v2_scanline(const voodoo2_t *v, uint32_t *out_vtotal) {
         return 0;
     uint64_t pos = scheduler_cpu_cycles(v->cfg->scheduler) % frame;
     return (uint32_t)(pos * vtotal / frame);
+}
+
+// The beam's position within the current line, scaled to `htotal`
+// counts (a nominal 800 when unprogrammed): the fractional part of the
+// scanline phase v2_scanline computes.
+static uint32_t v2_line_phase(const voodoo2_t *v, uint32_t htotal) {
+    if (htotal < 2u)
+        htotal = 800u;
+    uint64_t frame = v->cfg->machine->freq / 60u;
+    if (!frame)
+        return 0;
+    uint64_t pos = scheduler_cpu_cycles(v->cfg->scheduler) % frame;
+    uint64_t in_line = (pos * v2_vtotal(v)) % frame; // remainder of the line division
+    return (uint32_t)(in_line * htotal / frame);
 }
 
 // Vertical retrace is ACTIVE while the beam is inside vSyncOn lines at
@@ -726,12 +749,10 @@ static void v2_lfb_locate(const voodoo2_t *v, uint32_t off, bool write, uint32_t
     // lfbMode[13]'s bottom origin governs all reads and BYPASS writes;
     // a pipeline-processed write flips per fbzMode[17] inside
     // v2_lfb_pixel instead (V2 p.53).
-    if (LFB_Y_ORIGIN(mode) && !(write && LFB_PIPELINE(mode))) {
-        uint32_t h = v2_screen_height(v);
-        *y = (h - 1u - *y) & 0x3FFu;
-    }
-    if (write)
-        *buffer = (LFB_FMT(mode) == LFB_FMT_ZZ) ? 3u : LFB_WRITE_BUF(mode);
+    if (LFB_Y_ORIGIN(mode) && !(write && LFB_PIPELINE(mode)))
+        *y = (v2_y_sub(v) - *y) & 0x3FFu;
+    if (write) // bypassed depth+depth writes go straight to the aux buffer
+        *buffer = (LFB_FMT(mode) == LFB_FMT_ZZ && !LFB_PIPELINE(mode)) ? 3u : LFB_WRITE_BUF(mode);
     else
         *buffer = (LFB_READ_BUF(mode) == 2u) ? 3u : LFB_READ_BUF(mode);
 }
@@ -741,7 +762,7 @@ static void v2_lfb_locate(const voodoo2_t *v, uint32_t off, bool write, uint32_t
 // format carried an alpha.
 static bool v2_lfb_expand16(uint32_t fmt, uint32_t lanes, uint16_t d, uint32_t *r, uint32_t *g, uint32_t *b,
                             uint32_t *a) {
-    bool bgr = lanes & 1u; // formats 1/3 exchange red and blue
+    bool bgr = lanes & 1u; // lanes 1 and 3 exchange red and blue
     uint32_t c1, c2, c3;
     bool has_a = false;
     if (fmt == 0u || fmt == 12u) { // 5-6-5
@@ -753,14 +774,19 @@ static bool v2_lfb_expand16(uint32_t fmt, uint32_t lanes, uint16_t d, uint32_t *
         c3 = display_expand5(c3);
         *a = 255;
     } else { // x-5-5-5 or 1-5-5-5
-        c1 = (d >> 10) & 0x1Fu;
-        c2 = (d >> 5) & 0x1Fu;
-        c3 = d & 0x1Fu;
+        // Lanes 0/1 put the alpha bit at 15 and the colour in 14:0;
+        // lanes 2/3 the colour in 15:1 and the alpha in bit 0 (V2 p.54).
+        bool alpha_low = lanes >= 2u;
+        uint32_t c = alpha_low ? (uint32_t)d >> 1 : d;
+        uint32_t abit = alpha_low ? d & 1u : (uint32_t)d >> 15;
+        c1 = (c >> 10) & 0x1Fu;
+        c2 = (c >> 5) & 0x1Fu;
+        c3 = c & 0x1Fu;
         c1 = display_expand5(c1);
         c2 = display_expand5(c2);
         c3 = display_expand5(c3);
         if (fmt == 2u || fmt == 14u) {
-            *a = (d >> 15) ? 255u : 0u;
+            *a = abit ? 255u : 0u;
             has_a = true;
         } else {
             *a = 255;
@@ -783,7 +809,9 @@ static uint32_t v2_lfb_write_transform(const voodoo2_t *v, uint32_t le_value) {
     uint32_t mode = v->reg[R_LFBMODE];
     if (LFB_WR_SWIZZLE(mode))
         le_value = __builtin_bswap32(le_value);
-    if (LFB_WR_WORDSWAP(mode))
+    // "16-bit word swapping is never performed on LFB data when data
+    // formats 4 and 5 are used" (V2 p.53).
+    if (LFB_WR_WORDSWAP(mode) && LFB_FMT(mode) != 4u && LFB_FMT(mode) != 5u)
         le_value = (le_value >> 16) | (le_value << 16);
     // Lane selection (ARGB orderings) applies to the colour formats when
     // pixels are composed; the 16-bit stores modelled here carry their
@@ -801,7 +829,9 @@ static uint32_t v2_lfb_read_transform(const voodoo2_t *v, uint32_t le_value) {
     return le_value;
 }
 
+static void v2_lfb_span_flush(voodoo2_t *v);
 static void v2_lfb_store16(voodoo2_t *v, uint32_t buffer, uint32_t x, uint32_t y, uint16_t le_pixel) {
+    v2_lfb_span_flush(v); // in submission order behind any gathered pixels
     v2_cmd_t cmd;
     cmd.kind = V2_CMD_FB_STORE16;
     cmd.u.store.buffer = buffer;
@@ -907,8 +937,8 @@ static void v2_lod_dims(const voodoo2_t *v, int tmu, int lod, uint32_t *w, uint3
 }
 
 // Base DRAM address of LOD `lod`: texBaseAddr (or the supplemental
-// registers under tmultibaseaddr) in 8-byte units, plus the packed-chain
-// offset.  texbaseaddr legitimately wraps below zero (V2 p.116); the
+// register for its range under tmultibaseaddr) in 8-byte units, plus the
+// packed-chain offset.  texbaseaddr legitimately wraps below zero (V2 p.116); the
 // modulo of the addressable size makes that work.
 static uint32_t v2_tex_lod_base(const voodoo2_t *v, int tmu, int lod) {
     uint32_t tlod = v2_tmu_r(v, tmu, R_TLOD);
@@ -921,12 +951,11 @@ static uint32_t v2_tex_lod_base(const voodoo2_t *v, int tmu, int lod) {
         else if (lod >= 3)
             base_reg = R_TEXBASE_38;
     }
-    uint32_t base = (v2_tmu_r(v, tmu, base_reg) & 0x7FFFFu) * 8u;
-    if (base_reg == R_TEXBASE)
-        base += v2_lod_offset(v, tmu, lod);
-    else if (base_reg == R_TEXBASE_38 && lod > 3)
-        base += v2_lod_offset(v, tmu, lod) - v2_lod_offset(v, tmu, 3);
-    return base;
+    // All four registers hold the VIRTUAL LOD-0 base of the chain
+    // (V2 §5.89 p.85, defined through §10 p.116; Glide's multibase code
+    // writes each one as its range's start minus the sizes of the levels
+    // above it), so every level adds its packed-chain offset.
+    return (v2_tmu_r(v, tmu, base_reg) & 0x7FFFFu) * 8u + v2_lod_offset(v, tmu, lod);
 }
 
 // The scanout raster's allocation: the widest logical line the part
@@ -937,7 +966,15 @@ static uint32_t v2_tex_lod_base(const voodoo2_t *v, int tmu, int lod) {
 #define V2_SCANOUT_MAX_W 1024u
 #define V2_SCANOUT_MAX_H 1024u
 
-// Screen height for the Y-origin flip, from videoDimensions.
+// The Y-origin flip's subtraction value: a bottom-origin row y lands on
+// row y_sub - y.  The chip takes it from fbiInit3[31:22], "Y Origin Swap
+// subtraction value" [V2 §5.55 p.70]; Glide's init programs the screen
+// height minus one there.
+static uint32_t v2_y_sub(const voodoo2_t *v) {
+    return (v->reg[R_FBIINIT3] >> 22) & 0x3FFu;
+}
+
+// Screen height, from videoDimensions.
 static uint32_t v2_screen_height(const voodoo2_t *v) {
     uint32_t h = (v->reg[R_VIDEODIM] >> 16) & 0x7FFu;
     return (h && h <= V2_SCANOUT_MAX_H) ? h : 480u;
@@ -999,6 +1036,11 @@ static bool v2_is_state_reg(int idx) {
     case R_FBIINIT6:
         return true;
     default:
+        // The NCC tables and the palette they alias are not in the
+        // snapshot (they live in the target and travel as commands), so
+        // a table load does not rebuild it word by word.
+        if (idx >= R_NCC0_FIRST && idx <= R_NCC1_FIRST + 11)
+            return false;
         return (idx >= R_FOGTABLE && idx < R_CMDFIFO_BASE) || idx >= V2_TMU_REG_FIRST;
     }
 }
@@ -1028,6 +1070,7 @@ static void v2_build_state(void *ctx, v2_draw_state_t *st) {
     st->fill_y0 = (int32_t)((v->reg[R_CLIPTB] >> 16) & 0xFFFu);
     st->fill_y1 = (int32_t)(v->reg[R_CLIPTB] & 0xFFFu);
     st->screen_h = v2_screen_height(v);
+    st->y_sub = v2_y_sub(v);
     // The buffer bases resolve front/back against the displayed buffer
     // NOW — a swap issued later re-snapshots (R_SWAPBUFCMD is a state
     // register), so commands queued before it keep their buffers.
@@ -1107,8 +1150,41 @@ static void v2_observe(voodoo2_t *v) {
 // dithering applies) or pushed through the full pixel pipeline with its
 // depth/alpha from the data or zaColor (lfbMode[8]; V2 p.51-52).  The
 // executor decides which; the command carries the pixel.
+static void v2_lfb_span_flush(voodoo2_t *v) {
+    if (v->lfb_span.cmd.u.span.n) {
+        v2_raster_submit(v->raster, &v->lfb_span.cmd);
+        v->lfb_span.cmd.u.span.n = 0;
+    }
+}
+
 static void v2_lfb_pixel(voodoo2_t *v, uint32_t buffer, uint32_t x, uint32_t y, uint32_t r, uint32_t g, uint32_t b,
                          uint32_t a, bool has_z, uint16_t z, bool write_color, bool write_z) {
+    if (v->lfb_span.on) {
+        // Inside a packet-5 LFB run: pixels consecutive in x on one row,
+        // with the same flags, travel as one span command instead of a
+        // command each (one triangle-sized copy per pixel otherwise).
+        v2_cmd_t *sp = &v->lfb_span.cmd;
+        uint32_t n = sp->u.span.n;
+        if (n &&
+            (n == V2_LFB_SPAN_MAX || sp->u.span.buffer != buffer || sp->u.span.y != y || sp->u.span.x + n != x ||
+             sp->u.span.has_z != has_z || sp->u.span.write_color != write_color || sp->u.span.write_z != write_z)) {
+            v2_lfb_span_flush(v);
+            n = 0;
+        }
+        if (!n) {
+            sp->kind = V2_CMD_LFB_SPAN;
+            sp->u.span.buffer = buffer;
+            sp->u.span.x = x;
+            sp->u.span.y = y;
+            sp->u.span.has_z = has_z;
+            sp->u.span.write_color = write_color;
+            sp->u.span.write_z = write_z;
+        }
+        sp->u.span.argb[n] = ((a & 0xFFu) << 24) | ((r & 0xFFu) << 16) | ((g & 0xFFu) << 8) | (b & 0xFFu);
+        sp->u.span.z[n] = z;
+        sp->u.span.n = n + 1u;
+        return;
+    }
     v2_cmd_t cmd;
     cmd.kind = V2_CMD_LFB_PIXEL;
     cmd.u.lfb.buffer = buffer;
@@ -1128,18 +1204,25 @@ static void v2_lfb_pixel(voodoo2_t *v, uint32_t buffer, uint32_t x, uint32_t y, 
 // A texture-aperture download: `n` consecutive words starting at the
 // field-encoded aperture offset `off` (V2 p.119), decoded by the
 // executor against the TMU state in force now.
-static void v2_tex_write_words(voodoo2_t *v, uint32_t off, const uint32_t *words, uint32_t n) {
+// `dis_first`/`dis_last` are byte-lane DISABLES (bit n = lane n, 1 = not
+// written) for the first and the last word of the run — packet 5's
+// partial words [V2 §11.3.8 p.127]; 0 everywhere else.
+static void v2_tex_write_words(voodoo2_t *v, uint32_t off, const uint32_t *words, uint32_t n, uint8_t dis_first,
+                               uint8_t dis_last) {
     uint64_t t0 = v->stats.on ? v2_tsc() : 0;
     while (n > 0) {
         v2_cmd_t cmd;
         cmd.kind = V2_CMD_TEX_WRITE;
         cmd.u.tex.off = off;
         cmd.u.tex.n = n > V2_TEX_WRITE_MAX_WORDS ? V2_TEX_WRITE_MAX_WORDS : n;
+        cmd.u.tex.dis_first = dis_first;
+        cmd.u.tex.dis_last = cmd.u.tex.n == n ? dis_last : 0u;
         memcpy(cmd.u.tex.words, words, cmd.u.tex.n * sizeof(uint32_t));
         v2_raster_submit(v->raster, &cmd);
         off += 4u * cmd.u.tex.n;
         words += cmd.u.tex.n;
         n -= cmd.u.tex.n;
+        dis_first = 0;
     }
     if (v->stats.on)
         v->stats.tex += v2_tsc() - t0;
@@ -1175,6 +1258,79 @@ static int32_t v2_sx24(uint32_t x) {
     return ((int32_t)(x << 8)) >> 8;
 }
 
+// Read a triangle's vertices and parameters from the Chuck and per-TMU
+// latches (the host-setup route's whole input; the setup engine's starting
+// point for the parameter groups sSetupMode leaves out).
+static void v2_tri_from_latches(const voodoo2_t *v, voodoo2_tri_t *T) {
+    T->ax = v2_sx16(v->reg[0x02]);
+    T->ay = v2_sx16(v->reg[0x03]);
+    T->bx = v2_sx16(v->reg[0x04]);
+    T->by = v2_sx16(v->reg[0x05]);
+    T->cx = v2_sx16(v->reg[0x06]);
+    T->cy = v2_sx16(v->reg[0x07]);
+    T->r = v2_sx24(v->reg[0x08]);
+    T->g = v2_sx24(v->reg[0x09]);
+    T->b = v2_sx24(v->reg[0x0A]);
+    T->z = (int32_t)v->reg[0x0B];
+    T->a = v2_sx24(v->reg[0x0C]);
+    T->drdx = v2_sx24(v->reg[0x10]);
+    T->dgdx = v2_sx24(v->reg[0x11]);
+    T->dbdx = v2_sx24(v->reg[0x12]);
+    T->dzdx = (int32_t)v->reg[0x13];
+    T->dadx = v2_sx24(v->reg[0x14]);
+    T->drdy = v2_sx24(v->reg[0x18]);
+    T->dgdy = v2_sx24(v->reg[0x19]);
+    T->dbdy = v2_sx24(v->reg[0x1A]);
+    T->dzdy = (int32_t)v->reg[0x1B];
+    T->dady = v2_sx24(v->reg[0x1C]);
+    T->w = (int32_t)v->reg[0x0F];
+    T->dwdx = (int32_t)v->reg[0x17];
+    T->dwdy = (int32_t)v->reg[0x1F];
+    for (int t = 0; t < V2_NUM_TMUS; t++) {
+        T->s[t] = (int32_t)v->tmu_param[t][0x0D];
+        T->t[t] = (int32_t)v->tmu_param[t][0x0E];
+        T->tw[t] = (int32_t)v->tmu_param[t][0x0F];
+        T->dsdx[t] = (int32_t)v->tmu_param[t][0x15];
+        T->dtdx[t] = (int32_t)v->tmu_param[t][0x16];
+        T->dtwdx[t] = (int32_t)v->tmu_param[t][0x17];
+        T->dsdy[t] = (int32_t)v->tmu_param[t][0x1D];
+        T->dtdy[t] = (int32_t)v->tmu_param[t][0x1E];
+        T->dtwdy[t] = (int32_t)v->tmu_param[t][0x1F];
+    }
+}
+
+// Write a triangle's parameter groups back to the latches the host-setup
+// route reads, selected by sSetupMode-style bits: 1 RGB, 2 alpha, 4 Z,
+// 8 FBI W, and per TMU t the W (bit 4+2t) and S/T (bit 5+2t) groups.  The
+// setup engine writes what it computed there, so a later triangle that
+// leaves a group out uses the previous value (V2 §5.69).
+static void v2_tri_to_latches(voodoo2_t *v, const voodoo2_tri_t *T, uint32_t groups, const uint32_t tmu_groups[2]) {
+    if (groups & 1u) {
+        v->reg[0x08] = (uint32_t)T->r, v->reg[0x09] = (uint32_t)T->g, v->reg[0x0A] = (uint32_t)T->b;
+        v->reg[0x10] = (uint32_t)T->drdx, v->reg[0x11] = (uint32_t)T->dgdx, v->reg[0x12] = (uint32_t)T->dbdx;
+        v->reg[0x18] = (uint32_t)T->drdy, v->reg[0x19] = (uint32_t)T->dgdy, v->reg[0x1A] = (uint32_t)T->dbdy;
+    }
+    if (groups & 2u) {
+        v->reg[0x0C] = (uint32_t)T->a, v->reg[0x14] = (uint32_t)T->dadx, v->reg[0x1C] = (uint32_t)T->dady;
+    }
+    if (groups & 4u) {
+        v->reg[0x0B] = (uint32_t)T->z, v->reg[0x13] = (uint32_t)T->dzdx, v->reg[0x1B] = (uint32_t)T->dzdy;
+    }
+    if (groups & 8u) {
+        v->reg[0x0F] = (uint32_t)T->w, v->reg[0x17] = (uint32_t)T->dwdx, v->reg[0x1F] = (uint32_t)T->dwdy;
+    }
+    for (int t = 0; t < V2_NUM_TMUS; t++) {
+        uint32_t *p = v->tmu_param[t];
+        if (tmu_groups[t] & 1u) { // W
+            p[0x0F] = (uint32_t)T->tw[t], p[0x17] = (uint32_t)T->dtwdx[t], p[0x1F] = (uint32_t)T->dtwdy[t];
+        }
+        if (tmu_groups[t] & 2u) { // S and T
+            p[0x0D] = (uint32_t)T->s[t], p[0x15] = (uint32_t)T->dsdx[t], p[0x1D] = (uint32_t)T->dsdy[t];
+            p[0x0E] = (uint32_t)T->t[t], p[0x16] = (uint32_t)T->dtdx[t], p[0x1E] = (uint32_t)T->dtdy[t];
+        }
+    }
+}
+
 // The host-setup route: build the triangle from the Chuck and per-TMU
 // latches and hand it to the backend.  With sub-pixel correction
 // enabled (fbzColorPath[26]) the correction is applied TO THE LATCHES —
@@ -1184,61 +1340,32 @@ static int32_t v2_sx24(uint32_t x) {
 // hardware and disagree with it).
 static void v2_triangle_cmd(voodoo2_t *v, bool sign_bit) {
     if ((v->reg[R_FBZCOLORPATH] >> 26) & 1u) {
-        int32_t fx = v2_sx16(v->reg[0x02]) & 0xF;
-        int32_t fy = v2_sx16(v->reg[0x03]) & 0xF;
-        if (fx || fy) {
-            for (int i = 0; i < 8; i++) { // the 8 start parameters
-                int64_t s = (i < 5) ? v2_sx24(v->reg[0x08 + i]) : (int32_t)v->reg[0x08 + i];
-                int64_t ddx = (i < 5) ? v2_sx24(v->reg[0x10 + i]) : (int32_t)v->reg[0x10 + i];
-                int64_t ddy = (i < 5) ? v2_sx24(v->reg[0x18 + i]) : (int32_t)v->reg[0x18 + i];
-                v->reg[0x08 + i] = (uint32_t)(s - ((ddx * fx + ddy * fy) >> 4));
-            }
-            for (int t = 0; t < V2_NUM_TMUS; t++) {
-                for (int i = 5; i < 8; i++) { // S, T, W per TMU
-                    int64_t s = (int32_t)v->tmu_param[t][0x08 + i];
-                    int64_t ddx = (int32_t)v->tmu_param[t][0x10 + i];
-                    int64_t ddy = (int32_t)v->tmu_param[t][0x18 + i];
-                    v->tmu_param[t][0x08 + i] = (uint32_t)(s - ((ddx * fx + ddy * fy) >> 4));
-                }
+        // Correct each start value from vertex A to the centre of A's
+        // pixel, where the walker samples it: (8 - frac) sixteenths of a
+        // pixel each way (V2 §12.4 p.128; Glide guide glossary,
+        // "subpixel correction").
+        int32_t fx = 8 - (v2_sx16(v->reg[0x02]) & 0xF);
+        int32_t fy = 8 - (v2_sx16(v->reg[0x03]) & 0xF);
+        for (int i = 0; i < 8; i++) { // the 8 start parameters
+            // R, G, B and A are 12.12 in 24 bits; Z (i == 3) is 20.12
+            // in all 32 and the W words are 2.30 (V2 §5.5).
+            bool is24 = i < 3 || i == 4;
+            int64_t s = is24 ? v2_sx24(v->reg[0x08 + i]) : (int32_t)v->reg[0x08 + i];
+            int64_t ddx = is24 ? v2_sx24(v->reg[0x10 + i]) : (int32_t)v->reg[0x10 + i];
+            int64_t ddy = is24 ? v2_sx24(v->reg[0x18 + i]) : (int32_t)v->reg[0x18 + i];
+            v->reg[0x08 + i] = (uint32_t)(s + ((ddx * fx + ddy * fy) >> 4));
+        }
+        for (int t = 0; t < V2_NUM_TMUS; t++) {
+            for (int i = 5; i < 8; i++) { // S, T, W per TMU
+                int64_t s = (int32_t)v->tmu_param[t][0x08 + i];
+                int64_t ddx = (int32_t)v->tmu_param[t][0x10 + i];
+                int64_t ddy = (int32_t)v->tmu_param[t][0x18 + i];
+                v->tmu_param[t][0x08 + i] = (uint32_t)(s + ((ddx * fx + ddy * fy) >> 4));
             }
         }
     }
     voodoo2_tri_t T;
-    T.ax = v2_sx16(v->reg[0x02]);
-    T.ay = v2_sx16(v->reg[0x03]);
-    T.bx = v2_sx16(v->reg[0x04]);
-    T.by = v2_sx16(v->reg[0x05]);
-    T.cx = v2_sx16(v->reg[0x06]);
-    T.cy = v2_sx16(v->reg[0x07]);
-    T.r = v2_sx24(v->reg[0x08]);
-    T.g = v2_sx24(v->reg[0x09]);
-    T.b = v2_sx24(v->reg[0x0A]);
-    T.z = (int32_t)v->reg[0x0B];
-    T.a = v2_sx24(v->reg[0x0C]);
-    T.drdx = v2_sx24(v->reg[0x10]);
-    T.dgdx = v2_sx24(v->reg[0x11]);
-    T.dbdx = v2_sx24(v->reg[0x12]);
-    T.dzdx = (int32_t)v->reg[0x13];
-    T.dadx = v2_sx24(v->reg[0x14]);
-    T.drdy = v2_sx24(v->reg[0x18]);
-    T.dgdy = v2_sx24(v->reg[0x19]);
-    T.dbdy = v2_sx24(v->reg[0x1A]);
-    T.dzdy = (int32_t)v->reg[0x1B];
-    T.dady = v2_sx24(v->reg[0x1C]);
-    T.w = (int32_t)v->reg[0x0F];
-    T.dwdx = (int32_t)v->reg[0x17];
-    T.dwdy = (int32_t)v->reg[0x1F];
-    for (int t = 0; t < V2_NUM_TMUS; t++) {
-        T.s[t] = (int32_t)v->tmu_param[t][0x0D];
-        T.t[t] = (int32_t)v->tmu_param[t][0x0E];
-        T.tw[t] = (int32_t)v->tmu_param[t][0x0F];
-        T.dsdx[t] = (int32_t)v->tmu_param[t][0x15];
-        T.dtdx[t] = (int32_t)v->tmu_param[t][0x16];
-        T.dtwdx[t] = (int32_t)v->tmu_param[t][0x17];
-        T.dsdy[t] = (int32_t)v->tmu_param[t][0x1D];
-        T.dtdy[t] = (int32_t)v->tmu_param[t][0x1E];
-        T.dtwdy[t] = (int32_t)v->tmu_param[t][0x1F];
-    }
+    v2_tri_from_latches(v, &T);
     T.area_sign = sign_bit;
     v2_submit_triangle(v, &T);
 }
@@ -1271,10 +1398,10 @@ static void v2_setup_draw_body(voodoo2_t *v) {
     float x2 = v->sv[2].x, y2 = v->sv[2].y;
     float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
     bool sign = area < 0.0f;
-    if ((sm >> 16) & 1u) {
-        // fan mode keeps vertex 0; strips flip winding every other
-        // triangle unless the ping-pong correction is disabled.
-    }
+    // Strips flip winding every other triangle; the ping-pong inversion
+    // (unless disabled by bit 19, and never in fan mode) keeps CULLING
+    // consistent along the strip.  It is not the triangle's orientation:
+    // the rasteriser gets the geometric sign.
     bool strip_flip = v->sv_flip && !((sm >> 19) & 1u) && !((sm >> 16) & 1u);
     bool eff_sign = sign ^ strip_flip;
     if ((sm >> 17) & 1u) { // culling enabled: reject the matching sign
@@ -1285,15 +1412,11 @@ static void v2_setup_draw_body(voodoo2_t *v) {
     if (area == 0.0f)
         return;
     float ooa = 1.0f / area;
-#define V2_GRAD(field, dxout, dyout)                                                                                   \
-    do {                                                                                                               \
-        float p0 = v->sv[0].field, p1 = v->sv[1].field, p2 = v->sv[2].field;                                           \
-        dxout = ((p1 - p0) * (y2 - y0) - (p2 - p0) * (y1 - y0)) * ooa;                                                 \
-        dyout = ((p2 - p0) * (x1 - x0) - (p1 - p0) * (x2 - x0)) * ooa;                                                 \
-    } while (0)
+    // Parameters whose sSetupMode bit is clear are not passed down: the
+    // triangle uses the previous value (V2 §5.69), i.e. the latches.
     voodoo2_tri_t T;
-    memset(&T, 0, sizeof(T));
-    // The float→12.4 conversion keeps only the low 16 bits of the
+    v2_tri_from_latches(v, &T);
+    // The float->12.4 conversion keeps only the low 16 bits of the
     // fixed result, exactly as the classic vertex latches do (v2_sx16
     // over the float mirrors): clients hand the TSU coordinates still
     // carrying the +786432.0 (3<<18) snap bias — 3dfx's own splash
@@ -1303,79 +1426,96 @@ static void v2_setup_draw_body(voodoo2_t *v) {
     // glide/src/gsplash.c SNAP_CONSTANT; guclip.c vertex_snap_constant].
     // (The area and gradients above use float differences, where the
     // bias cancels arithmetically.)
-    T.ax = (int16_t)(int64_t)(x0 * 16.0f);
-    T.ay = (int16_t)(int64_t)(y0 * 16.0f);
-    T.bx = (int16_t)(int64_t)(x1 * 16.0f);
-    T.by = (int16_t)(int64_t)(y1 * 16.0f);
-    T.cx = (int16_t)(int64_t)(x2 * 16.0f);
-    T.cy = (int16_t)(int64_t)(y2 * 16.0f);
-    float ddx, ddy;
-    if (sm & 1u) { // RGB
-        V2_GRAD(r, ddx, ddy);
-        T.r = (int32_t)(v->sv[0].r * 4096.0f);
-        T.drdx = (int32_t)(ddx * 4096.0f);
-        T.drdy = (int32_t)(ddy * 4096.0f);
-        V2_GRAD(g, ddx, ddy);
-        T.g = (int32_t)(v->sv[0].g * 4096.0f);
-        T.dgdx = (int32_t)(ddx * 4096.0f);
-        T.dgdy = (int32_t)(ddy * 4096.0f);
-        V2_GRAD(b, ddx, ddy);
-        T.b = (int32_t)(v->sv[0].b * 4096.0f);
-        T.dbdx = (int32_t)(ddx * 4096.0f);
-        T.dbdy = (int32_t)(ddy * 4096.0f);
-    }
-    if (sm & 2u) { // alpha
-        V2_GRAD(a, ddx, ddy);
-        T.a = (int32_t)(v->sv[0].a * 4096.0f);
-        T.dadx = (int32_t)(ddx * 4096.0f);
-        T.dady = (int32_t)(ddy * 4096.0f);
-    }
-    if (sm & 4u) { // Z
-        V2_GRAD(z, ddx, ddy);
-        T.z = (int32_t)(v->sv[0].z * 4096.0f);
-        T.dzdx = (int32_t)(ddx * 4096.0f);
-        T.dzdy = (int32_t)(ddy * 4096.0f);
-    }
-    if (sm & 8u) { // global W
-        V2_GRAD(wb, ddx, ddy);
-        T.w = (int64_t)(v->sv[0].wb * 1073741824.0);
-        T.dwdx = (int64_t)(ddx * 1073741824.0);
-        T.dwdy = (int64_t)(ddy * 1073741824.0);
-    }
+    T.ax = (int16_t)raster_f2i64(x0 * 16.0f);
+    T.ay = (int16_t)raster_f2i64(y0 * 16.0f);
+    T.bx = (int16_t)raster_f2i64(x1 * 16.0f);
+    T.by = (int16_t)raster_f2i64(y1 * 16.0f);
+    T.cx = (int16_t)raster_f2i64(x2 * 16.0f);
+    T.cy = (int16_t)raster_f2i64(y2 * 16.0f);
+    // The parameter table: each sSetupMode group, the vertex field it
+    // reads (per vertex), and where the fixed-point start and gradients go.
+    struct {
+        uint32_t bit;
+        size_t field;
+        double scale;
+        int32_t *s32, *dx32, *dy32; // 32-bit destinations (colour, Z)
+        int64_t *s64, *dx64, *dy64; // 64-bit destinations (W, S, T)
+    } par[16];
+    int n = 0;
+#define V2_PAR32(b, f, sc, d, ddx, ddy)                                                                                \
+    par[n++] = (typeof(par[0])){(b), offsetof(typeof(v->sv[0]), f), (sc), &(d), &(ddx), &(ddy), NULL, NULL, NULL}
+#define V2_PAR64(b, f, sc, d, ddx, ddy)                                                                                \
+    par[n++] = (typeof(par[0])){(b), offsetof(typeof(v->sv[0]), f), (sc), NULL, NULL, NULL, &(d), &(ddx), &(ddy)}
+    uint32_t groups = sm & 0xFu, tmu_groups[V2_NUM_TMUS] = {0, 0};
+    V2_PAR32(1u, r, 4096.0, T.r, T.drdx, T.drdy);
+    V2_PAR32(1u, g, 4096.0, T.g, T.dgdx, T.dgdy);
+    V2_PAR32(1u, b, 4096.0, T.b, T.dbdx, T.dbdy);
+    V2_PAR32(2u, a, 4096.0, T.a, T.dadx, T.dady);
+    V2_PAR32(4u, z, 4096.0, T.z, T.dzdx, T.dzdy);
+    V2_PAR64(8u, wb, 1073741824.0, T.w, T.dwdx, T.dwdy);
+    // sWtmu0, sS/W0 and sT/W0 go to ALL TMUs; the tmu1 registers then
+    // override TMU1 only (V2 §5.73-5.76; the packet-3 parameter list,
+    // V2 §11.3.6).  Per TMU: its own W if set, else W0 (all TMUs), else
+    // the FBI's W; its own S/T if set, else S0/T0.
     for (int t = 0; t < V2_NUM_TMUS; t++) {
-        int wbit = t == 0 ? 4 : 6, stbit = t == 0 ? 5 : 7;
-        if (sm & (1u << wbit)) {
-            if (t == 0)
-                V2_GRAD(w0, ddx, ddy);
-            else
-                V2_GRAD(w1, ddx, ddy);
-            T.tw[t] = (int64_t)((t == 0 ? v->sv[0].w0 : v->sv[0].w1) * 1073741824.0);
-            T.dtwdx[t] = (int64_t)(ddx * 1073741824.0);
-            T.dtwdy[t] = (int64_t)(ddy * 1073741824.0);
-        } else if (sm & 8u) {
-            T.tw[t] = T.w;
-            T.dtwdx[t] = T.dwdx;
-            T.dtwdy[t] = T.dwdy;
+        bool own_w = t == 1 && (sm & 0x40u), own_st = t == 1 && (sm & 0x80u);
+        if (own_w) {
+            V2_PAR64(0x40u, w1, 1073741824.0, T.tw[t], T.dtwdx[t], T.dtwdy[t]);
+        } else if (sm & 0x10u) {
+            V2_PAR64(0x10u, w0, 1073741824.0, T.tw[t], T.dtwdx[t], T.dtwdy[t]);
+        } else if (sm & 0x8u) {
+            V2_PAR64(0x8u, wb, 1073741824.0, T.tw[t], T.dtwdx[t], T.dtwdy[t]);
         }
-        if (sm & (1u << stbit)) {
-            if (t == 0)
-                V2_GRAD(s0, ddx, ddy);
-            else
-                V2_GRAD(s1, ddx, ddy);
-            T.s[t] = (int64_t)((t == 0 ? v->sv[0].s0 : v->sv[0].s1) * 262144.0);
-            T.dsdx[t] = (int64_t)(ddx * 262144.0);
-            T.dsdy[t] = (int64_t)(ddy * 262144.0);
-            if (t == 0)
-                V2_GRAD(t0, ddx, ddy);
-            else
-                V2_GRAD(t1, ddx, ddy);
-            T.t[t] = (int64_t)((t == 0 ? v->sv[0].t0 : v->sv[0].t1) * 262144.0);
-            T.dtdx[t] = (int64_t)(ddx * 262144.0);
-            T.dtdy[t] = (int64_t)(ddy * 262144.0);
+        if (own_w || (sm & 0x18u))
+            tmu_groups[t] |= 1u;
+        if (own_st) {
+            V2_PAR64(0x80u, s1, 262144.0, T.s[t], T.dsdx[t], T.dsdy[t]);
+            V2_PAR64(0x80u, t1, 262144.0, T.t[t], T.dtdx[t], T.dtdy[t]);
+        } else if (sm & 0x20u) {
+            V2_PAR64(0x20u, s0, 262144.0, T.s[t], T.dsdx[t], T.dsdy[t]);
+            V2_PAR64(0x20u, t0, 262144.0, T.t[t], T.dtdx[t], T.dtdy[t]);
+        }
+        if (own_st || (sm & 0x20u))
+            tmu_groups[t] |= 2u;
+    }
+#undef V2_PAR32
+#undef V2_PAR64
+    // Sub-pixel correction (fbzColorPath[26]) happens in the setup unit
+    // [V2 §12.4 p.128]: each start value moves from vertex A to the
+    // centre of A's pixel, where the walker samples it — (8 - frac)
+    // sixteenths of a pixel each way, from the same truncated 12.4 vertex
+    // the walker iterates from.  Without the bit the value at A is used
+    // as given at the integer pixel.
+    double corr_x = 0.0, corr_y = 0.0;
+    if ((v->reg[R_FBZCOLORPATH] >> 26) & 1u) {
+        corr_x = (8 - (T.ax & 15)) / 16.0;
+        corr_y = (8 - (T.ay & 15)) / 16.0;
+    }
+    for (int i = 0; i < n; i++) {
+        if (!(sm & par[i].bit))
+            continue;
+        const char *vb = (const char *)v->sv;
+        size_t stride = sizeof(v->sv[0]);
+        float p0, p1, p2;
+        memcpy(&p0, vb + par[i].field, sizeof(float));
+        memcpy(&p1, vb + stride + par[i].field, sizeof(float));
+        memcpy(&p2, vb + 2 * stride + par[i].field, sizeof(float));
+        float ddx = ((p1 - p0) * (y2 - y0) - (p2 - p0) * (y1 - y0)) * ooa;
+        float ddy = ((p2 - p0) * (x1 - x0) - (p1 - p0) * (x2 - x0)) * ooa;
+        double start = (double)p0 + (double)ddx * corr_x + (double)ddy * corr_y;
+        double sc = par[i].scale;
+        if (par[i].s32) {
+            *par[i].s32 = raster_f2i32(start * sc);
+            *par[i].dx32 = raster_f2i32(ddx * sc);
+            *par[i].dy32 = raster_f2i32(ddy * sc);
+        } else {
+            *par[i].s64 = raster_f2i64(start * sc);
+            *par[i].dx64 = raster_f2i64(ddx * sc);
+            *par[i].dy64 = raster_f2i64(ddy * sc);
         }
     }
-#undef V2_GRAD
-    T.area_sign = eff_sign;
+    v2_tri_to_latches(v, &T, groups, tmu_groups);
+    T.area_sign = sign;
     v2_submit_triangle(v, &T);
 }
 
@@ -1450,12 +1590,15 @@ static uint32_t v2_reg_read(voodoo2_t *v, int idx) {
         return v2_scanline(v, NULL) & 0x1FFFu;
     }
     case R_HVRETRACE: {
-        // Horizontal and vertical beam counters [V2 p.65].  The
-        // horizontal count only has to advance; it is derived from the
-        // scanline phase so both halves move together.
-        uint32_t line = v2_scanline(v, NULL);
-        uint32_t hpos = (uint32_t)(scheduler_cpu_cycles(v->cfg->scheduler) & 0x1FFu);
-        return (line << 16) | hpos;
+        // Beam counters [V2 §5.43 p.65]: 12:0 the vSyncOff counter (0
+        // while vsync is active, as vRetrace reads), 26:16 the hRetrace
+        // counter — the position within the current line, from the same
+        // frame phase as the scanline so both halves move together.
+        uint32_t vline = 0;
+        if (!v2_in_vretrace(v))
+            vline = v2_scanline(v, NULL) & 0x1FFFu;
+        uint32_t hpos = v2_line_phase(v, (v->reg[R_HSYNC] >> 16) & 0x7FFu) & 0x7FFu;
+        return (hpos << 16) | vline;
     }
     case R_SWAPHISTORY:
         return v->reg[R_SWAPHISTORY];
@@ -1484,15 +1627,15 @@ static uint32_t v2_reg_read(voodoo2_t *v, int idx) {
 static uint32_t v2_float_to_latch(int fixed_idx, uint32_t bits) {
     double f = (double)v2_f32(bits);
     if (fixed_idx >= 0x02 && fixed_idx <= 0x07)
-        return (uint32_t)(int32_t)(f * 16.0); // 12.4 vertices
+        return (uint32_t)raster_f2i32(f * 16.0); // 12.4 vertices
     switch (fixed_idx & 7) {
     case 5:
     case 6:
-        return (uint32_t)(int32_t)(f * 262144.0); // 14.18 S/W, T/W
+        return (uint32_t)raster_f2i32(f * 262144.0); // 14.18 S/W, T/W
     case 7:
-        return (uint32_t)(int64_t)(f * 1073741824.0); // 2.30 1/W
+        return (uint32_t)raster_f2i64(f * 1073741824.0); // 2.30 1/W
     default:
-        return (uint32_t)(int32_t)(f * 4096.0); // 12.12 colour, 20.12 Z
+        return (uint32_t)raster_f2i32(f * 4096.0); // 12.12 colour, 20.12 Z
     }
 }
 
@@ -1501,24 +1644,27 @@ static uint32_t v2_float_to_latch(int fixed_idx, uint32_t bits) {
 // clears the page-aligned span of the screen with it, using fastfillCMD
 // solely for the sub-page remainder rows — often none — so without this
 // fill the screen simply never clears [Glide-src glide/src/gglide.c,
-// GLIDE_BLIT_CLEAR].  FRECTFILL works in page space, not pixel space:
-// each "row" is one 4 KB page, x counts 8-byte units, y counts pages,
-// and the 16-bit bltColor is replicated across the span [Glide-src
-// incsrc/cvgdefs.h SSTG_*; the V2 spec's 2D chapter is not in our
-// material].  The general blit commands stay unimplemented — nothing
-// we hold issues them; a level-1 warning records the gap if a client ever
-// does.  A memory fill, not the pixel pipeline: no stats counters.
+// GLIDE_BLIT_CLEAR].  FRECTFILL works in page space, not pixel space
+// [V2 §5.101-5.102, §8.4]: the starting page (row) in bltDstXY[24:16],
+// the starting column (8-byte unit) in bltDstXY[8:0], the page count in
+// bltSize[24:16] and the column count in bltSize[8:0]; the 16-bit
+// bltColor is replicated across the span.  SGRAM fills do not use
+// bltDstBaseAddr, the clip, the chroma tests or the ROPs [V2 §5.95].
+// The general blit commands (screen-to-screen, CPU-to-screen, rectangle
+// fill — V2 §5.93-5.105, §8) stay unimplemented — nothing we hold issues
+// them; a level-1 warning records the gap if a client ever does.  A
+// memory fill, not the pixel pipeline: no stats counters.
 static void v2_blt_go(voodoo2_t *v) {
     uint32_t op = v->reg[R_BLT_COMMAND] & 7u;
     if (op != 3u) { // SSTG_FRECTFILL
         LOG_OBJ(v->dev->object, 1, "unimplemented 2D blit command %u ignored", op);
         return;
     }
-    uint32_t rows = ((v->reg[R_BLT_SIZE] >> 16) & 0xFFFu) + 1u;
-    uint32_t units = (v->reg[R_BLT_SIZE] & 0xFFFu) + 1u; // 8-byte units
-    uint32_t y0 = (v->reg[R_BLT_DSTXY] >> 16) & 0x1FFFu;
-    uint32_t x0 = v->reg[R_BLT_DSTXY] & 0x1FFFu;
-    uint32_t base = v->reg[R_BLT_DSTBASE] & (V2_FB_SIZE - 1u);
+    uint32_t rows = ((v->reg[R_BLT_SIZE] >> 16) & 0x1FFu) + 1u;
+    uint32_t units = (v->reg[R_BLT_SIZE] & 0x1FFu) + 1u; // 8-byte units
+    uint32_t y0 = (v->reg[R_BLT_DSTXY] >> 16) & 0x1FFu;
+    uint32_t x0 = v->reg[R_BLT_DSTXY] & 0x1FFu;
+    uint32_t base = 0; // SGRAM fills address pages from the start of memory
     uint16_t color = (uint16_t)v->reg[R_BLT_COLOR];
     LOG_OBJ(v->dev->object, 5, "sgram fill: %u page-rows at page %u, %u units from x %u, color %04X", rows, y0, units,
             x0, color);
@@ -1651,9 +1797,9 @@ static void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t val
             return;
         v->reg[R_CLUTDATA] = value;
         {
-            uint32_t idx = (value >> 24) & 0x3Fu;
-            if (idx <= 32u) {
-                v->clut[idx] = value & 0xFFFFFFu;
+            uint32_t ent = (value >> 24) & 0x3Fu;
+            if (ent <= 32u) {
+                v->clut[ent] = value & 0xFFFFFFu;
                 v->clut_written = true;
                 v->clut_dirty = true;
                 if (v->driving)
@@ -1781,6 +1927,10 @@ static void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t val
         v->sv_cur.t1 = v2_f32(value);
         return;
     case R_BLT_COMMAND:
+    case R_BLT_DSTXY:
+    case R_BLT_SIZE:
+        // Bit 31 of any of the three launches the operation bltCommand
+        // names (V2 §5.101-5.102).
         v->reg[idx] = value;
         if (value & 0x80000000u) // SSTG_GO
             v2_blt_go(v);
@@ -1794,6 +1944,17 @@ static void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t val
     default:
         break;
     }
+    // Read-only strap bits keep their value through a write [V2 pp.68-73]:
+    // fbiInit1[0] and [2], fbiInit3[12:8], fbiInit5[2:1] and [8:5],
+    // fbiInit7[7:0] (the clock strap Glide reads back).
+    uint32_t ro = idx == R_FBIINIT1   ? 0x00000005u
+                  : idx == R_FBIINIT3 ? 0x00001F00u
+                  : idx == R_FBIINIT5 ? 0x000001E6u
+                  : idx == R_FBIINIT7 ? 0x000000FFu
+                                      : 0u;
+    value = (value & ~ro) | (v->reg[idx] & ro);
+    if (idx == R_FBIINIT5 && ((v->reg[idx] ^ value) >> 22) & 1u)
+        v->clut_dirty = true; // the gamma gate moved: re-push the ramp
     v->reg[idx] = value;
     switch (idx) { // the fifo range or the buffer geometry moved
     case R_CMDFIFO_BASE:
@@ -1922,6 +2083,8 @@ static uint32_t v2_packet_words(uint32_t w0) {
 }
 
 static void v2_bar_write32(void *ctx, uint32_t off, uint32_t data);
+static void v2_bar_write16(void *ctx, uint32_t off, uint16_t data);
+static void v2_bar_write8(void *ctx, uint32_t off, uint8_t data);
 
 // Execute complete packets from the fifo until depth runs dry.
 static void v2_fifo_execute_body(voodoo2_t *v);
@@ -2060,6 +2223,9 @@ static void v2_fifo_execute_body(voodoo2_t *v) {
         case 5: {
             uint32_t nwords = (w0 >> 3) & 0x7FFFFu;
             uint32_t space = w0 >> 30;
+            // Byte-lane disables of the first and the last data word
+            // (1 = the byte is not written) [V2 §11.3.8 p.127].
+            uint8_t dis_first = (uint8_t)((w0 >> 26) & 0xFu), dis_last = (uint8_t)((w0 >> 22) & 0xFu);
             // The base word carries a BYTE offset within the target
             // space, not a word address [Glide-src fxglide.h
             // FIFO_LINEAR_WRITE_BEGIN: hdr2 = __addr &
@@ -2077,18 +2243,40 @@ static void v2_fifo_execute_body(voodoo2_t *v) {
                 for (uint32_t i = 0; i < nwords; i++, p += 4) {
                     words[n++] = v2_fifo_read32(v, p);
                     if (n == V2_TEX_WRITE_MAX_WORDS || i + 1u == nwords) {
-                        v2_tex_write_words(v, off, words, n);
+                        bool first = i + 1u == n, last = i + 1u == nwords;
+                        v2_tex_write_words(v, off, words, n, first ? dis_first : 0u, last ? dis_last : 0u);
                         off = (off + 4u * n) & (V2_OFF_TEX - 1u);
                         n = 0;
                     }
                 }
             } else {
+                v->lfb_span.on = space == 2u; // gather the run's pixels into spans
                 for (uint32_t i = 0; i < nwords; i++, p += 4) {
                     uint32_t d = v2_fifo_read32(v, p);
-                    if (space == 2u)
-                        v2_bar_write32(v, V2_OFF_LFB + ((base + 4u * i) & (V2_OFF_TEX - V2_OFF_LFB - 1u)),
-                                       VOODOO2_LE32(d));
+                    if (space != 2u)
+                        continue;
+                    uint32_t at = V2_OFF_LFB + ((base + 4u * i) & (V2_OFF_TEX - V2_OFF_LFB - 1u));
+                    uint32_t dis = (i == 0 ? dis_first : 0u) | (i + 1u == nwords ? dis_last : 0u);
+                    if (!dis) {
+                        v2_bar_write32(v, at, VOODOO2_LE32(d));
+                        continue;
+                    }
+                    // A partial word: each 16-bit half whose lanes are
+                    // both enabled is one halfword write, a lone enabled
+                    // byte a byte write.
+                    for (uint32_t h = 0; h < 2u; h++) {
+                        uint32_t hd = (dis >> (2u * h)) & 3u;
+                        uint16_t half = (uint16_t)(d >> (16u * h));
+                        if (hd == 0u)
+                            v2_bar_write16(v, at + 2u * h, VOODOO2_LE16(half));
+                        else if (hd == 2u)
+                            v2_bar_write8(v, at + 2u * h, (uint8_t)half);
+                        else if (hd == 1u)
+                            v2_bar_write8(v, at + 2u * h + 1u, (uint8_t)(half >> 8));
+                    }
                 }
+                v2_lfb_span_flush(v);
+                v->lfb_span.on = false;
             }
             break;
         }
@@ -2121,11 +2309,17 @@ static void v2_cmdfifo_write(voodoo2_t *v, uint32_t off, uint32_t le_value) {
     if (v->reg[R_FBIINIT7] & (1u << 10))
         return; // software-managed: depth moves on cmdFifoBump only
     uint32_t amin = v->reg[R_CMDFIFO_AMIN], amax = v->reg[R_CMDFIFO_AMAX];
-    if (fb_addr == amax + 4u || fb_addr == v2_fifo_base_bytes(v)) {
+    bool hole_open = v->reg[R_CMDFIFO_HOLES] != 0;
+    if (!hole_open && (fb_addr == amax + 4u || fb_addr == v2_fifo_base_bytes(v))) {
         // In-order (or the explicit wrap back to the base after the
         // guest's JMP packet): the common path.
         v->reg[R_CMDFIFO_AMAX] = v->reg[R_CMDFIFO_AMIN] = fb_addr;
         v->reg[R_CMDFIFO_DEPTH] += 1u;
+    } else if (fb_addr == amax + 4u) {
+        // In order behind an open hole: aMin stops, aMax keeps
+        // incrementing [V2 §11.3.1.2 p.123]; the words count in when the
+        // hole closes.
+        v->reg[R_CMDFIFO_AMAX] = fb_addr;
     } else if (fb_addr > amax + 4u) {
         // A hole opened: count the skipped words, hold aMin back.
         v->reg[R_CMDFIFO_HOLES] += (fb_addr - amax - 4u) >> 2;
@@ -2167,6 +2361,30 @@ static uint32_t v2_reg_face_read(voodoo2_t *v, uint32_t off, bool peek) {
     return value;
 }
 
+// The registers a direct write may still reach while the CMDFIFO address
+// map is selected [V2 §11.2 p.121]: every fbiInit, intrCtrl, backPorch,
+// videoDimensions, dacData, hSync, vSync, maxRgbDelta, hBorder, vBorder,
+// borderColor and the cmdFifo control registers.
+static bool v2_cmdfifo_direct_ok(int idx) {
+    if (v2_is_fbiinit(idx) || (idx >= R_CMDFIFO_BASE && idx <= R_CMDFIFO_HOLES))
+        return true;
+    switch (idx) {
+    case R_INTRCTRL:
+    case R_BACKPORCH:
+    case R_VIDEODIM:
+    case R_DACDATA:
+    case R_HSYNC:
+    case R_VSYNC:
+    case R_MAXRGBDELTA:
+    case R_HBORDER:
+    case R_VBORDER:
+    case R_BORDERCOLOR:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void v2_reg_face_write(voodoo2_t *v, uint32_t off, uint32_t le_value) {
     int idx = (off >> 2) & 0xFFu;
     if ((off & (1u << 20)) && (v->reg[R_FBIINIT0] & FBIINIT0_SWIZZLE_EN))
@@ -2184,8 +2402,8 @@ static void v2_reg_face_write(voodoo2_t *v, uint32_t off, uint32_t le_value) {
             idx * 4, le_value, chip_mask);
     // With the CMDFIFO map enabled, direct writes outside the permitted
     // init/video/CMDFIFO set are accepted by the PCI slave and silently
-    // dropped [V2 p.121].
-    if ((v->reg[R_FBIINIT7] & FBIINIT7_CMDFIFO_EN) && idx < R_CMDFIFO_BASE && idx != R_INTRCTRL) {
+    // dropped [V2 §11.2 p.121].
+    if ((v->reg[R_FBIINIT7] & FBIINIT7_CMDFIFO_EN) && !v2_cmdfifo_direct_ok(idx)) {
         if (!v->warned_cmdfifo) {
             v->warned_cmdfifo = true;
             LOG_OBJ(v->dev->object, 1, "direct register write $%03X dropped while CMDFIFO mode is enabled", idx * 4);
@@ -2286,8 +2504,8 @@ static void v2_lfb_write32(voodoo2_t *v, uint32_t off, uint32_t le) {
     case 4:
     case 5: { // one 24/32-bit pixel; lanes reorder the byte channels
         uint32_t lanes = LFB_LANES(mode);
-        if (lanes == 0u || fmt == 4u) { // ARGB (format 4 carries no A)
-            a = fmt == 5u ? t >> 24 : (v->reg[R_ZACOLOR] >> 24);
+        if (lanes == 0u) { // ARGB
+            a = t >> 24;
             r = (t >> 16) & 0xFFu;
             g = (t >> 8) & 0xFFu;
             b = t & 0xFFu;
@@ -2307,6 +2525,8 @@ static void v2_lfb_write32(voodoo2_t *v, uint32_t off, uint32_t le) {
             r = (t >> 8) & 0xFFu;
             a = t & 0xFFu;
         }
+        if (fmt == 4u) // x-8-8-8: the lanes still order the channels; no alpha
+            a = v->reg[R_ZACOLOR] >> 24;
         v2_lfb_pixel(v, buffer, x, y, r, g, b, a, false, 0, true, false);
         goto done;
     }
@@ -2318,7 +2538,16 @@ static void v2_lfb_write32(voodoo2_t *v, uint32_t off, uint32_t le) {
                      true);
         goto done;
     }
-    case LFB_FMT_ZZ: // two depth values into the aux buffer
+    case LFB_FMT_ZZ: // two depth values
+        if (LFB_PIPELINE(mode)) {
+            // Through the pipeline: two pixels whose RGB comes from
+            // color1 and alpha from zaColor (V2 p.56).
+            uint32_t c1 = v->reg[R_COLOR1], za = v->reg[R_ZACOLOR] >> 24;
+            r = (c1 >> 16) & 0xFFu, g = (c1 >> 8) & 0xFFu, b = c1 & 0xFFu;
+            v2_lfb_pixel(v, buffer, x, y, r, g, b, za, true, (uint16_t)t, true, true);
+            v2_lfb_pixel(v, buffer, x + 1u, y, r, g, b, za, true, (uint16_t)(t >> 16), true, true);
+            goto done;
+        }
         v2_lfb_store16(v, 3u, x, y, (uint16_t)t);
         v2_lfb_store16(v, 3u, x + 1u, y, (uint16_t)(t >> 16));
         goto done;
@@ -2360,7 +2589,7 @@ static void v2_bar_write32_body(void *ctx, uint32_t off, uint32_t data) {
         return;
     }
     uint32_t tex_off = off - V2_OFF_TEX;
-    v2_tex_write_words(v, tex_off, &le, 1u);
+    v2_tex_write_words(v, tex_off, &le, 1u, 0u, 0u);
 }
 
 static uint16_t v2_bar_rd16(voodoo2_t *v, uint32_t off, bool peek) {
@@ -2456,7 +2685,9 @@ static void v2_bar_write8(void *ctx, uint32_t off, uint8_t data) {
         v2_note_narrow_reg(v, off, false);
         return;
     }
-    // Byte stores into executor-owned memory: fence first (rare paths).
+    // Byte stores into executor-owned memory: fence first (rare paths),
+    // behind any packet-5 pixels still being gathered.
+    v2_lfb_span_flush(v);
     v2_raster_sync(v->raster);
     if (off < V2_OFF_TEX) {
         uint32_t buffer, x, y;
@@ -2593,8 +2824,8 @@ static void v2_reset(pci_device_t *dev, config_t *cfg) {
     v->bus_snoop[0] = v->bus_snoop[1] = 0;
     v->cfg_scratch = 0;
     v->si_process = 0;
-    // Identity gamma ramp until the guest programs one (bypassed by
-    // clut_written anyway; kept sane for debug reads).
+    // Identity gamma ramp until the guest programs one (bypassed while
+    // fbiInit5[22] is clear anyway; kept sane for debug reads).
     for (uint32_t k = 0; k < 32u; k++)
         v->clut[k] = (k << 3) * 0x010101u;
     v->clut[32] = 0xFFFFFFu;
@@ -2609,6 +2840,7 @@ static void v2_reset(pci_device_t *dev, config_t *cfg) {
     v->driving = false;
     v->display.shape_dirty = true;
     v2_dac_reset(v);
+    v2_check_fifo_overlap(v); // derived from the registers just reset
 }
 
 static void v2_teardown(pci_device_t *dev, config_t *cfg) {
@@ -2718,20 +2950,32 @@ static void v2_gamma_rebuild(voodoo2_t *v) {
     v->clut_dirty = false;
 }
 
+// Is the CLUT applied to the 16-bit video output?  The chip's gate is
+// fbiInit5[22], "Enable gamma correction for 16-bit video output" [V2
+// §5.57 p.71]; Glide's default fbiInit5 sets it.
+static bool v2_gamma_on(const voodoo2_t *v) {
+    return (v->reg[R_FBIINIT5] >> 22) & 1u;
+}
+
 // Hand the gamma ramp to the WebGPU takeover (a no-op elsewhere): the
-// interpolated CLUT once the guest has programmed it, identity before
+// interpolated CLUT while the gate is on, identity otherwise
 // — the same bypass rule the scanout conversion applies.
 static void v2_push_gamma(voodoo2_t *v) {
     if (v->clut_dirty)
         v2_gamma_rebuild(v);
-    if (v->clut_written) {
+    if (v2_gamma_on(v)) {
         v2_raster_gamma(v->raster, (const uint8_t(*)[256])v->gamma_lut);
         return;
     }
-    uint8_t identity[3][256];
-    for (int ch = 0; ch < 3; ch++)
-        for (int i = 0; i < 256; i++)
-            identity[ch][i] = (uint8_t)i;
+    // The identity ramp, built once.
+    static uint8_t identity[3][256];
+    static bool identity_ready;
+    if (!identity_ready) {
+        for (int ch = 0; ch < 3; ch++)
+            for (int i = 0; i < 256; i++)
+                identity[ch][i] = (uint8_t)i;
+        identity_ready = true;
+    }
     v2_raster_gamma(v->raster, (const uint8_t(*)[256])identity);
 }
 
@@ -2741,7 +2985,7 @@ static void v2_display_convert(voodoo2_t *v) {
     uint32_t w = v2_screen_width(v), h = v2_screen_height(v);
     if (v->clut_dirty)
         v2_gamma_rebuild(v);
-    bool gamma = v->clut_written;
+    bool gamma = v2_gamma_on(v);
     // Scanout reads the framebuffer: the once-per-frame fence that
     // bounds how far a threaded backend may lag; under the takeover,
     // the readback of the displayed buffer.
@@ -2791,10 +3035,9 @@ static void v2_display_update(voodoo2_t *v) {
     // The DAC's output is 8 bits per channel AFTER the gamma CLUT, so
     // the display face is 32 bpp: 5-6-5 from the framebuffer, expanded
     // with the same replication rule the debug layer uses, then pushed
-    // through the interpolated ramp.  Until the guest programs the
-    // CLUT the ramp is bypassed (power-on contents not in our
-    // material), which keeps a non-gamma client's output bit-identical
-    // to the old 5-6-5 face.
+    // through the interpolated ramp.  While fbiInit5[22] is clear the
+    // ramp is bypassed (v2_gamma_on), which keeps a non-gamma client's
+    // output bit-identical to the plain 5-6-5 face.
     v->display.format = PIXEL_32BPP_XRGB;
     v->display.bits = v->scanout;
     v->display.clut = NULL;
@@ -2964,6 +3207,7 @@ static void v2_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
         return;
     }
     v->clut_dirty = true; // gamma_lut is derived state
+    v2_check_fifo_overlap(v); // so is the fifo/buffer overlap flag
     system_read_checkpoint_data(cp, v->fb_ram, V2_FB_SIZE);
     for (int t = 0; t < V2_NUM_TMUS; t++)
         system_read_checkpoint_data(cp, v->tex_ram[t], v->tex_size);
@@ -3148,14 +3392,14 @@ static const arg_decl_t regs_gamma_args[] = {
     {.name = "input",   .kind = VK_INT, .doc = "8-bit scanout value (0-255)"},
 };
 // The gamma ramp as the scanout (and the takeover's present) applies it:
-// the interpolated CLUT once the guest has programmed one, identity
-// before — the gate for the top segment's flat hold (divergence 10).
+// the interpolated CLUT while fbiInit5[22] enables it, identity
+// otherwise — the gate for the top segment's flat hold (divergence 10).
 static DEF_METHOD(regs_method_gamma) {
     voodoo2_t *v = node_card(self);
     int64_t ch = argv[0].i, in = argv[1].i;
     if (!v || ch < 0 || ch > 2 || in < 0 || in > 255)
         return val_err("regs.gamma: channel 0..2, input 0..255");
-    if (!v->clut_written)
+    if (!v2_gamma_on(v))
         return val_uint(4, (uint32_t)in);
     if (v->clut_dirty)
         v2_gamma_rebuild(v);

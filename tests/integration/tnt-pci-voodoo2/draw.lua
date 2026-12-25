@@ -1,12 +1,15 @@
 -- The card DRAWS, driven entirely through the register file.  Included
 -- by test.lua after the bring-up replay.
 --
--- THE FILL CONVENTION IS OURS: V2 §7.2 defers the triangle walk to an
--- SST-1 Programming Guide nobody holds, so the pinned pixel values and
--- counts below record what THIS rasteriser draws — they are regression
--- anchors, not hardware conformance, chosen as: sample points at pixel
--- integer coordinates, half-open top-left inclusion, iteration from
--- vertex A's truncated position.
+-- THE FILL CONVENTION is 3dfx's documented one (Glide 2.4 Programming
+-- Guide p.22: "(0.5, 0.5) represents the exact center of the first
+-- visible pixel"; p.38: a pixel is drawn "if and only if [its] center
+-- lies within the triangle", left/top edges in, right/bottom out): sample
+-- points at pixel centres, half-open top-left inclusion, iteration from
+-- vertex A's truncated position.  The pinned values and counts below
+-- record what this rasteriser draws under that rule — including the
+-- shipped Glide library's own point primitive, which lights exactly one
+-- pixel only under it.
 --
 -- Wherever an EQUALITY exists it is preferred over a picture:
 -- the statistics counters against analytically-counted pixels, the LFB
@@ -22,7 +25,9 @@ function stat(off)
 end
 -- The right triangle used throughout: A=(50,50) B=(50,66) C=(66,50) in
 -- 12.4 — legs of 16 pixels, area negative (clockwise per the spec's
--- p.36 formula), exactly sum(1..16)=136 pixels under our convention.
+-- p.36 formula).  Pixel (50+i, 50+j) has its centre inside when
+-- i + j <= 14; the centres ON the hypotenuse (i + j = 15) tie, and the
+-- hypotenuse is a right/bottom edge: sum(1..15) = 120 pixels.
 function tri1_vertices()
     vreg_wr(0x008, 0x00000320)
     vreg_wr(0x00C, 0x00000320)
@@ -85,18 +90,19 @@ vreg_wr(0x064, 0x00008000)
 vreg_wr(0x068, 0x00000000)
 vreg_wr(0x080, 0x80000000)
 idle3()
-assert(stat(0x15C) == 136, "fbiPixelsOut equals the analytic pixel count of the triangle")
-assert(stat(0x14C) == 136, "fbiPixelsIn agrees — nothing was rejected")
+assert(stat(0x15C) == 120, "fbiPixelsOut equals the analytic pixel count of the triangle")
+assert(stat(0x14C) == 120, "fbiPixelsIn agrees — nothing was rejected")
 assert(px(50, 50) == 0xF800, "gouraud: full red at vertex A")
 assert(px(55, 52) == 0xD080, "gouraud: interpolated interior pixel (r 215, g 16)")
-assert(px(65, 50) == 0x8000, "gouraud: last included column of the top row")
-assert(px(66, 50) == 0x0000, "gouraud: the hypotenuse edge is EXCLUSIVE")
+assert(px(64, 50) == 0x8800, "gouraud: last included column of the top row (r 143)")
+assert(px(65, 50) == 0x0000, "gouraud: a centre ON the hypotenuse is EXCLUDED (right/bottom edge)")
 assert(px(49, 50) == 0x0000, "gouraud: left of vertex A untouched")
 
 -- --- The complement triangle shares the hypotenuse: no seam, no overlap. ----
 -- (50,66) (66,50) (66,66) — positive area, sign bit 0.  The two
--- triangles must tile the 16x16 square EXACTLY: 136 + 120 = 256 pixels,
--- each drawn once.
+-- triangles must tile the 16x16 square EXACTLY: 120 + 136 = 256 pixels,
+-- each drawn once (the tied hypotenuse centres are this one's: its
+-- left/top edge).
 vreg_wr(0x008, 0x00000320)
 vreg_wr(0x00C, 0x00000420)
 vreg_wr(0x010, 0x00000420)
@@ -116,14 +122,14 @@ assert(px(65, 65) ~= 0x0000, "the far corner of the square was covered")
 
 -- --- A depth-rejected triangle draws NOTHING and says so. -------------------
 -- func = never: every pixel of the (still latched) complement triangle
--- fails, fbiZfuncFail counts all 120, and the framebuffer is untouched —
+-- fails, fbiZfuncFail counts all 136, and the framebuffer is untouched —
 -- "a blit that draws nothing looks exactly like a blit never issued"
 -- made assertable.
 BEFORE = px(55, 52)
 vreg_wr(0x110, 0x00000610)
 vreg_wr(0x080, 0x00000000)
 idle3()
-assert(stat(0x154) == 120, "fbiZfuncFail counts every pixel the depth test rejected")
+assert(stat(0x154) == 136, "fbiZfuncFail counts every pixel the depth test rejected")
 assert(stat(0x15C) == 256, "...and fbiPixelsOut did not move")
 assert(px(55, 52) == BEFORE, "a depth-rejected triangle leaves the framebuffer byte-identical")
 vreg_wr(0x110, 0x00000600)
@@ -147,7 +153,7 @@ vreg_wr(0x104, 0x08000005)
 vreg_wr(0x120, 0x00000001)
 vreg_wr(0x080, 0x80000000)
 idle3()
-assert(stat(0x15C) == 136, "textured: the same 136 pixels")
+assert(stat(0x15C) == 120, "textured: the same 120 pixels")
 assert(px(55, 52) == 0x07E0, "textured 5-6-5: the texel colour lands exactly")
 assert(px(50, 50) == 0x07E0, "textured 5-6-5: vertex pixel too")
 
@@ -242,18 +248,21 @@ assert(machine.board.pci_bridge[0].slot[1].card.regs.tex_offset(0, 4) == 0x2200,
 -- With correction enabled the hardware corrects the start registers as
 -- they leave the FIFO, so a second triangle issued WITHOUT resending
 -- them is corrected twice (V2 p.40, pp.128-129 §12.4).  Two identical
--- consecutive triangleCMDs must therefore NOT render identically.
+-- consecutive triangleCMDs must therefore NOT render identically.  The
+-- correction moves the starts to the centre of A's pixel: with A on a
+-- pixel corner that is half a pixel each way, -16 of red per triangle
+-- at dR/dX = -32.
 vreg_wr(0x104, 0x14000000)
-vreg_wr(0x008, 0x00000328)
-vreg_wr(0x00C, 0x00000328)
-vreg_wr(0x010, 0x00000328)
-vreg_wr(0x014, 0x00000430)
-vreg_wr(0x018, 0x00000430)
-vreg_wr(0x01C, 0x00000328)
+vreg_wr(0x008, 0x00000320)
+vreg_wr(0x00C, 0x00000320)
+vreg_wr(0x010, 0x00000320)
+vreg_wr(0x014, 0x00000420)
+vreg_wr(0x018, 0x00000420)
+vreg_wr(0x01C, 0x00000320)
 vreg_wr(0x020, 0x000F0000)
 vreg_wr(0x024, 0x00000000)
 vreg_wr(0x028, 0x00000000)
-vreg_wr(0x040, 0xFFFF8000)
+vreg_wr(0x040, 0xFFFE0000)
 vreg_wr(0x044, 0x00000000)
 vreg_wr(0x048, 0x00000000)
 vreg_wr(0x060, 0x00000000)
@@ -270,10 +279,10 @@ vreg_wr(0x104, 0x00000000)
 
 -- --- Rotate-mode stipple: a per-pixel register mutation, pinned. ------------
 -- fbzMode[2] with [12] clear: every pixel tests bit 31 of the stipple
--- register and then ROTATES it, masked or not (V2 p.47).  Over the 136
+-- register and then ROTATES it, masked or not (V2 p.47).  Over the 120
 -- pixels of tri1 the pattern $80000001 passes only where a set bit sits
--- at 31 before its rotation — k = 0, 31 (mod 32) — nine pixels — and
--- ends up rotated 136 = 4x32+8 places: $00000180.  Both numbers are
+-- at 31 before its rotation — k = 0, 31 (mod 32) — seven pixels — and
+-- ends up rotated 120 = 3x32+24 places: $01800000.  Both numbers are
 -- observations of executor-owned state read back through the register
 -- file, which is exactly what a backend that runs elsewhere must fence
 -- for (voodoo2_raster.h, invariant 2).
@@ -288,9 +297,9 @@ PO0 = stat(0x15C)
 PI0 = stat(0x14C)
 vreg_wr(0x080, 0x80000000)
 idle3()
-assert(stat(0x14C) == PI0 + 136, "stipple: every pixel of the triangle entered the pipeline")
-assert(stat(0x15C) == PO0 + 9, "stipple: nine pixels saw a set bit 31 before their rotation")
-assert(stat(0x140) == 0x00000180, "stipple: the register rotated once per pixel, masked or not")
+assert(stat(0x14C) == PI0 + 120, "stipple: every pixel of the triangle entered the pipeline")
+assert(stat(0x15C) == PO0 + 7, "stipple: seven pixels saw a set bit 31 before their rotation")
+assert(stat(0x140) == 0x01800000, "stipple: the register rotated once per pixel, masked or not")
 vreg_wr(0x110, 0x00000600)
 vreg_wr(0x140, 0x00000000)
 
@@ -304,6 +313,14 @@ idle3()
 assert(machine.scheduler.cycles == C0, "a triangle draw must not consume scheduled time")
 
 -- --- The video gamma CLUT (divergence 10): 33 entries, interpolated ---------
+-- The chip applies it while fbiInit5[22] ("enable gamma correction for
+-- 16-bit video output", V2 §5.57) is set; with the bit clear the ramp
+-- is identity whatever the table holds.
+FBI5 = vreg_rd(0x244)
+vreg_wr(0x244, FBI5 & 0xFFBFFFFF)
+vreg_wr(0x228, (16 << 24) | 0x969696)
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(0, 128) == 128, "gamma: fbiInit5[22] clear bypasses the CLUT")
+vreg_wr(0x244, FBI5 | 0x00400000)
 -- A non-identity table so a dropped write cannot pass as identity: the
 -- `gamma 0.4` shape's entry 16 = 150, entry 17 = 156, a linear ramp
 -- elsewhere, entry 31 = 250 — and entry 32 = 0, the shape Quake's table
@@ -327,5 +344,9 @@ assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(2, 64) == 64, "gamma:
 assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(0, 248) == 250, "gamma: entry 31 anchors input 248")
 assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(0, 252) == 250, "gamma: a descending top segment is held flat...")
 assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(1, 255) == 250, "gamma: ...through 255 — white stays white, not 31 (blue explosions)")
+
+vreg_wr(0x244, FBI5)
+
+dofile("draw-hw.lua")
 
 echo("draw: 3c drawing section complete")

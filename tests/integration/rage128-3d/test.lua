@@ -180,6 +180,26 @@ clear32(0)
 tri(F10, F10, 0xFFFF0000, F30, F10, 0xFF00FF00, F10, F30, 0xFF0000FF, F0)
 assert(px(10, 10) == 0xFF0000FF, "flat: the last vertex's colour")
 assert(px(25, 12) == 0xFF0000FF, "flat: everywhere")
+-- A flat strip: triangle i's first vertex is v[i] and its third v[i+2]
+-- (SDK appendix F, the strip table), whatever order the engine needs
+-- for the winding.  v0..v3 = (10,10) (10,30) (30,10) (30,30).
+local function strip4(c0, c1, c2, c3)
+    fifo(pkt3(0x25, 18))
+    fifo(0x008)
+    fifo(6 | 0x30 | (4 << 16))
+    for _, v in ipairs({{F10, F10, c0}, {F10, F30, c1}, {F30, F10, c2}, {F30, F30, c3}}) do
+        fifo(v[1]); fifo(v[2]); fifo(F0); fifo(v[3])
+    end
+end
+clear32(0)
+strip4(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF)
+assert(px(12, 12) == 0xFF0000FF, "flat strip, last vertex: triangle 0 takes v2")
+assert(px(28, 28) == 0xFFFFFFFF, "flat strip, last vertex: triangle 1 takes v3")
+wr(0x071C, 0x000003BF) -- FLAT_SHADE_VERTEX 0: the first vertex (D3D)
+clear32(0)
+strip4(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF)
+assert(px(12, 12) == 0xFFFF0000, "flat strip, first vertex: triangle 0 takes v0")
+assert(px(28, 28) == 0xFF00FF00, "flat strip, first vertex: triangle 1 takes v1, not v2")
 wr(0x071C, 0x000043DF)
 
 -- --- 3. Culling ------------------------------------------------------------------

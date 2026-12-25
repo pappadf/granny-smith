@@ -146,6 +146,11 @@
 #define TOLD_OFF     0x08u
 #define TOLD_AGP_DST 0x10u
 #define TOLD_PRIM7   0x20u
+#define TOLD_AGP_Z   0x40u
+
+// Bit 25 of a 3D buffer or texture offset: the upper 32 MB of the space
+// maps to AGP (AGP_BASE + offset[24:0]) rather than the frame buffer.
+#define R128_AGP_SPACE 0x2000000u
 
 // ============================================================
 // The state snapshot
@@ -160,7 +165,22 @@ typedef struct tex_unit {
     bool persp; // divide by the interpolated W per pixel
     bool premult; // the vertex S and T are already S·W (TEXTURE_ST_FORMAT)
     bool sec_st, sec_w; // the secondary unit's coordinate set
+    // Decoded once per gather (r128_tex_levels): what every sample reads.
+    uint32_t bits; // bits per texel of fmt (0: not a texture format)
+    uint32_t minf, magf, wrap_s, wrap_t; // TX_MIN_FN, TX_MAG_FN, TX_CLAMP_S/T
+    bool mip; // minification walks the mip chain
+    bool min_linear; // the minification filter blends within a map
+    // Map `lev` (0 = the largest): its byte base (AGP bit kept) and log2
+    // width and height — the one addressing the walker and the GPU
+    // upload share.
+    uint32_t lev_base[11];
+    uint8_t lev_lw[11], lev_lh[11];
 } tex_unit_t;
+
+// The colour channels of a packed ARGB8888 value, R, G, B, A.
+typedef struct col {
+    int32_t c[4]; // R, G, B, A, 0..255
+} col_t;
 
 typedef struct st {
     rage128_t *r;
@@ -177,6 +197,8 @@ typedef struct st {
     uint32_t z_base, z_stride, z_bytes;
     uint64_t z_max;
     uint32_t fog_color, constant, key, key_mask;
+    col_t constant_c, fog_c; // constant and fog_color unpacked
+    bool aux_scissor; // an auxiliary scissor is enabled (AUX_SC_CNTL)
     uint8_t fog_table[256];
     float win_x, win_y, snap;
     bool round_xy;
@@ -211,5 +233,50 @@ typedef struct svtx {
     double x, y; // snapped screen position
     double a[A_COUNT];
 } svtx_t;
+
+// ============================================================
+// Texture addressing shared by the walker and the GPU upload
+// ============================================================
+
+// Fill the unit's per-map table and decoded fields from cntl, fmt, the
+// sizes and the offsets.
+void r128_tex_levels(tex_unit_t *u);
+
+// `bytes` (1, 2 or 4) little-endian bytes of texture memory at `addr`: VRAM
+// (fenced against the GPU when `fenced`), or AGP space through the GART a
+// dword at a time.  Out-of-range VRAM reads 0.
+static inline __attribute__((always_inline)) uint32_t r128_tex_mem(rage128_t *r, uint32_t addr, uint32_t bytes,
+                                                                   bool fenced) {
+    if (!(addr & R128_AGP_SPACE)) {
+        if (addr + bytes > r->vram_size)
+            return 0;
+        if (fenced)
+            r128_vram_access(r, addr, bytes, false);
+        const uint8_t *p = r->vram + addr;
+        if (bytes == 2)
+            return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+        if (bytes == 1)
+            return p[0];
+        uint32_t v = 0;
+        for (uint32_t i = 0; i < bytes; i++)
+            v |= (uint32_t)p[i] << (8u * i);
+        return v;
+    }
+    uint32_t w;
+    if (!r128_card_read(r, addr & ~3u, &w, 1))
+        return 0;
+    return (w >> (8u * (addr & 3u))) & (bytes >= 4 ? 0xFFFFFFFFu : ((1u << (8u * bytes)) - 1u));
+}
+
+// The raw texel at (tx, ty) of map `lev` of unit `u`.
+static inline __attribute__((always_inline)) uint32_t r128_tex_raw(rage128_t *r, const tex_unit_t *u, uint32_t lev,
+                                                                   uint32_t tx, uint32_t ty, bool fenced) {
+    uint32_t bits = u->bits;
+    uint32_t bit = (ty * (1u << u->lev_lw[lev]) + tx) * bits;
+    uint32_t v = bits ? r128_tex_mem(r, u->lev_base[lev] + bit / 8u, bits >= 8 ? bits / 8u : 1u, fenced) : 0;
+    if (bits == 4)
+        v = (v >> ((bit & 4u) ? 4 : 0)) & 0xFu;
+    return v;
+}
 
 #endif // PCI_RAGE128_RASTER_PRIV_H

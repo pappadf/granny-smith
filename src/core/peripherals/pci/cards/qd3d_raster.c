@@ -14,6 +14,7 @@
 // descriptor list when the frame completes.
 
 #include "qd3d_raster.h"
+#include "raster_float.h"
 
 #include "display.h"
 #include "log.h"
@@ -105,7 +106,7 @@ static void texview_init(q3_texview_t *tv, const q3_draw_state_t *st, const q3_t
         uint32_t s = (uint32_t)(o->tex_size >> level);
         if (s < 1)
             s = 1;
-        tv->off[level] = global < Q3_MAP_LEVELS ? st->mapbase[global] - Q3_TEX_BASE : 0xFFFFFFFFu;
+        tv->off[level] = st->mapbase[global] - Q3_TEX_BASE; // global <= 8: a 128^2 map has 8 levels
         tv->slotbase[level] = (uint32_t)o->tex_slot * s * s;
     }
 }
@@ -137,7 +138,7 @@ static inline void tex_bilinear(const q3_texview_t *tv, int level, float u, floa
     float fu = u * (float)s - 0.5f, fv = v * (float)s - 0.5f;
     float iu = floor_fast(fu), iv = floor_fast(fv);
     float wu = fu - iu, wv = fv - iv;
-    int x = (int)iu, y = (int)iv;
+    int x = raster_f2i32(iu), y = raster_f2i32(iv); // u, v are guest floats: Inf/NaN reach here
     uint32_t t00 = tex_fetch(tv, level, s, x, y), t10 = tex_fetch(tv, level, s, x + 1, y);
     uint32_t t01 = tex_fetch(tv, level, s, x, y + 1), t11 = tex_fetch(tv, level, s, x + 1, y + 1);
     for (int c = 0; c < 3; c++) {
@@ -156,7 +157,7 @@ static inline void tex_sample(const q3_texview_t *tv, float u, float v, float fo
     float texels = footprint * (float)tv->size;
     float lambda = footprint > 0.0f && texels > 1.0f ? log2f(texels) : 0.0f;
     float maxl = (float)(tv->levels - 1);
-    if (lambda <= 0.0f || tv->levels <= 1) {
+    if (!(lambda > 0.0f) || tv->levels <= 1) { // (a NaN footprint samples level 0)
         tex_bilinear(tv, 0, u, v, rgb);
         return;
     }
@@ -217,7 +218,10 @@ static void frag_add(q3_target_t *tgt, bool persp, uint32_t x, const q3_frag_t *
 // operand, so CSG surfaces never hide what is behind them.
 static uint8_t frag_flags(uint32_t header) {
     uint8_t f = (header & HDR_OPAQUE) ? FRAG_OPAQUE : 0u;
-    if (header & HDR_CSG)
+    // CSG operands are numbered 0-4 (the truth table has five inputs);
+    // a header naming 5-7 is guest garbage and gets no CSG role, which
+    // also keeps the table lookup's shift below 32.
+    if ((header & HDR_CSG) && (header & 7u) <= 4u)
         f |= (uint8_t)(FRAG_CSG | (header & 7u) | ((header & HDR_BACKFACING) ? FRAG_BACKFACE : 0u));
     return f;
 }
@@ -340,7 +344,7 @@ static void draw_bitmap(const q3_draw_state_t *st, q3_target_t *tgt, const q3_ob
 
 // Saturate a 0..1 float to a byte.
 static inline uint8_t to_byte(float v) {
-    if (v <= 0.0f)
+    if (!(v > 0.0f)) // NaN too
         return 0;
     if (v >= 1.0f)
         return 255;
@@ -454,7 +458,7 @@ static void add_object(q3_target_t *tgt, const q3_obj_t *o) {
             tgt->live = l;
         if (!p || !l)
             return; // dropped: out of memory
-        tgt->cap_objs = tgt->cap_live = cap;
+        tgt->cap_objs = cap;
     }
     tgt->objs[tgt->n_objs] = *o;
     tgt->live[tgt->n_live++] = tgt->n_objs++;

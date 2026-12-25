@@ -34,7 +34,7 @@ typedef struct r128_gpu r128_gpu_t;
 #define R128GPU_ENGAGE_AUTO   0 // a 3D draw into a screen-shaped surface engages
 #define R128GPU_ENGAGE_ALWAYS 1 // any 3D draw engages (tests)
 
-// Attach the browser's GPU worker (blocks up to a few seconds).  NULL
+// Attach the browser's GPU worker (blocks up to R128GPU_ATTACH_MS, 10 s).  NULL
 // when no transport exists (native builds, no WebGPU adapter, the attach
 // timed out): the card keeps the software rasteriser.
 r128_gpu_t *r128_gpu_create(rage128_t *r, int engage_policy);
@@ -48,8 +48,8 @@ bool r128_gpu_engaged(const r128_gpu_t *g);
 // r128_gpu_tri and closes with r128_gpu_batch_end); false when the walker
 // draws it itself, its VRAM accesses fenced as anyone's.
 bool r128_gpu_batch_begin(r128_gpu_t *g, st_t *s, uint32_t prim, const r128_vertex_t *v, uint32_t n);
-void r128_gpu_tri(r128_gpu_t *g, const st_t *s, const svtx_t *a, const svtx_t *b, const svtx_t *c);
-void r128_gpu_batch_end(r128_gpu_t *g, const st_t *s);
+void r128_gpu_tri(r128_gpu_t *g, const svtx_t *a, const svtx_t *b, const svtx_t *c);
+void r128_gpu_batch_end(r128_gpu_t *g);
 
 // The 2D engine: a solid fill of [x0,x1) x [y0,y1) (pixels of a surface
 // at `base`/`stride`/`bpp`, already clipped) with the packed `value`.

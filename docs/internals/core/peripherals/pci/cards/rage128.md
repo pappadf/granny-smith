@@ -142,7 +142,10 @@ enabled.
 `$8000` and publishes BAR0 + `$8000` as its frame buffer). The raster is on
 when `CRTC_EN`, `CRTC_EXT_DISP_EN`, display requests enabled and
 `CRTC_EXT_CNTL.CRTC_DISPLAY_DIS` clear. 8 bpp scans VRAM in place through the
-palette (`DAC_MASK` applied); 15, 16 and 32 bpp are byte-swapped into a
+palette (`DAC_MASK` is not applied: the RRG gives it effect only in VGA
+emulation modes, `CRTC_EXT_DISP_EN` = 0, and the model scans out only
+extended modes; palette reads in 6-bit mode return the entry shifted down
+two bits, as writes shift it up); 15, 16 and 32 bpp are byte-swapped into a
 compose buffer each frame, since the display layer takes big-endian pixels.
 
 **The palette at 15, 16 and 32 bpp.** Each channel still goes through the
@@ -271,12 +274,14 @@ colour buffer's format (565, 1555, 4444, 8888, 332, 8-bit). A
 `SCALE_3D_CNTL` and `MISC_3D_STATE_CNTL_REG` share their blend, alpha-test
 and fog-table fields, and a write to either updates both.
 
-Per pixel, in the order the SDK gives: texel fetch (both units: wrap,
+Per pixel (an order equivalent for the result to the SDK's): texel fetch (both units: wrap,
 mirror, clamp or border per axis; nearest, bilinear, mip-nearest,
 mip-linear, trilinear; `PRIM_TEX_0` is the *smallest* map, as the CCE
 supplement and Mesa's uploads say and the SDK's chapter 6 does not), the
-two combine stages, texture lighting, specular, fog (vertex fog from the
-specular alpha, or the 256-entry table indexed by Z), colour key, alpha
+two combine stages, texture lighting, colour key (`CLR_CMP_FCN_3D`, the
+SDK's sense: 0 always draws, 1 never, 2 draws texels equal to the key, 3
+texels that differ), alpha mask, specular, fog (vertex fog from the
+specular alpha, or the 256-entry table indexed by Z), alpha
 test, stencil (24-bit Z only; `ZFAIL` is "stencil passes, Z fails", the
 SDK and Mesa over the supplement), Z, blend (`ALPHA_COMB_FCN` with the
 thirteen factors), dither or round, the ROP3 and brush (Mesa's polygon
@@ -290,8 +295,15 @@ truncated; the mip level from the pixel's neighbours less
 `LOD_BIAS`/128; texel centres at (i + ½)/size; 8-bit products rounded;
 a 4 × 4 ordered dither; DDA lines with the end pixel left off. Tiled
 surfaces are addressed linearly — consistent between the engines, not
-with a tiled view through an aperture (logged once). Colour buffers in
-AGP space and the palettised and YUV texture formats are not drawn.
+with a tiled view through an aperture (logged once). A colour or Z buffer
+in AGP space (offset bit 25, tested before the VRAM wrap) drops the
+primitive with a one-time console line; the palettised and YUV texture
+formats read as grey. Flat shading takes the first vertex of each
+triangle in the primitive's own order (strip triangle *i*: v[i]; fan:
+v[0]; the SDK appendix F strip and fan tables), or the third with `FLAT_SHADE_VERTEX` set,
+whatever order the winding needs. A line is walked only across the
+scissor box, so a guest line of any length costs at most the pixels it
+can show.
 
 **Page flips.** A `CRTC_OFFSET` write while the CRTC runs is a flip: the
 display keeps scanning the old base until the next vertical blank, and
@@ -410,8 +422,8 @@ worker attaches, the card keeps the software rasteriser and
   ($8000 and $F5A000, 640 × 480 ARGB1555, swapped by immediate
   `CRTC_OFFSET` writes) and a 16-bit Z buffer at $EC0000 cleared by one 2D
   fill a frame, textures in VRAM through host-data blits, no CPU access to
-  VRAM in a frame. Neither the present nor Quake III on this path has been
-  seen in a browser yet (§6).
+  VRAM in a frame. The path runs Quake III's `demo four` in Chrome on
+  WebGPU (at 39–40 fps when measured).
 - **Threading.** Unlike the Voodoo2's, this translator runs on the
   emulator thread, synchronously (the card has no command queue to put a
   thread behind): a fence blocks it on the GPU worker. Waits keep the
@@ -536,8 +548,8 @@ loudly.
 - The 3D engine's undocumented conventions (fill rule, interpolator
   precision, LOD, dither matrix, fog-table indexing) are chosen, not
   measured; a real-card capture would pin them. The texture palette, YUV
-  textures, edge anti-aliasing, tiled layouts and AGP colour buffers are
-  not modelled. The software rasteriser is a single synchronous walker (no
+  textures, edge anti-aliasing, tiled layouts and AGP colour and Z buffers
+  are not modelled. The software rasteriser is a single synchronous walker (no
   worker-thread backend); the WebGPU takeover covers triangles, not
   points, lines, stencil or 24/32-bit Z.
 - The revision byte is `$00` until a real card is read.
