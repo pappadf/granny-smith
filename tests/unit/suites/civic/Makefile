@@ -8,6 +8,6 @@
 TEST_NAME    := civic
 TEST_SRCS    := test.c
 TEST_HARNESS := none
-STUBS        := memory checkpoint display_class
+STUBS        := memory checkpoint display_class assert
 EXTRA_SRCS   := ../../../../src/machines/av/civic.c
 include ../../common.mk
