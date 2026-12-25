@@ -154,17 +154,16 @@ test('drop several files: each is stored or rejected, with one summary', async (
   await expect(
     toast(
       page,
-      "3 stored (1 ROM, 2 floppies), 1 rejected: 'notes.txt' doesn't look like a ROM, floppy, HD, CD, or archive",
+      "2 stored (1 ROM, 1 floppy), 1 already stored, 1 rejected: 'notes.txt' doesn't look like a ROM, floppy, HD, CD, or archive",
     ),
   ).toBeVisible({ timeout: 60_000 });
   await expect(toast(page, 'Started the Macintosh Plus from the loaded ROM')).toBeVisible({ timeout: 60_000 });
   await expect(toast(page, 'Inserted into floppy drive 1')).toBeVisible({ timeout: 60_000 });
 
   const fd = (await gsEvalInPage(page, 'files.list', ['/opfs/images/fd'])) as { name: string }[];
-  expect(fd.map((e) => e.name).filter((n) => n.endsWith('.dsk')).sort()).toEqual([
-    'System_6_0_5.dsk',
-    'System_6_0_8.dsk',
-  ]);
+  // The two floppy images of the fixture are byte-identical: the second is
+  // the first's content, so it is not stored again (decision 7).
+  expect(fd.map((e) => e.name).filter((n) => n.endsWith('.dsk'))).toEqual(['System_6_0_8.dsk']);
   expect(await scratchFiles(page)).toEqual([]);
 });
 
