@@ -1,4 +1,4 @@
-# Integration test: tools/dump --disasm-code mode.  Drives the System 6.0.8
+# Integration test: tools/dump --disasm-code mode.  Drives the System 6.0.5
 # Finder, takes a deterministic snapshot of CODE 0 (jump table) + CODE 1's
 # first 20 lines of output, and compares to checked-in goldens.  The
 # snapshot is line-stable as long as cpu_disasm and the annotator don't

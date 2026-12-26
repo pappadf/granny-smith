@@ -10,7 +10,7 @@ TEST_DESC := A StuffIt archive's MacRoman names list and resolve as UTF-8; a zip
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 
-TEST_SETUP := rm -rf "$(WORK_DIR)/out" "$(WORK_DIR)/system.dmg" "$(WORK_DIR)/wrong.dmg" && python3 archive-mac-names/make_fixtures.py "$(TEST_DATA)/systems/System_6_0_8.dsk" "$(WORK_DIR)"
+TEST_SETUP := rm -rf "$(WORK_DIR)/out" "$(WORK_DIR)/system.dmg" "$(WORK_DIR)/wrong.dmg" && python3 archive-mac-names/make_fixtures.py "$(TEST_DATA)/systems/System_6_0_5.dsk" "$(WORK_DIR)"
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

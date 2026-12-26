@@ -140,7 +140,7 @@ export function recentLabel(parts: {
 
 // The row's tooltip: the whole configuration, one line each -- the machine
 // and its RAM, each option set (by its label), each card, and every disk
-// by its drive ("Floppy disk 1: System_6_0_8.dsk", "Hard disk 2: …").
+// by its drive ("Floppy disk 1: System_6_0_5.dsk", "Hard disk 2: …").
 export function recentDetail(parts: {
   name: string;
   ram?: string | null;

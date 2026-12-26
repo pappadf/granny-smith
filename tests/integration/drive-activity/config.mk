@@ -7,7 +7,7 @@ TEST_NAME := Drive-activity counters
 TEST_DESC := <bay>.image.reads/writes count the drives' I/O
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
-TEST_ARGS := fd0=$(TEST_DATA)/systems/System_6_0_8.dsk
+TEST_ARGS := fd0=$(TEST_DATA)/systems/System_6_0_5.dsk
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

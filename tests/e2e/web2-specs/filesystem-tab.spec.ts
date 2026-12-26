@@ -28,17 +28,17 @@ import {
 import { terminalRun } from '../helpers/terminal';
 import { gsEvalInPage } from '../helpers/web2-eval';
 
-const IMAGE_HOST = path.resolve(__dirname, '../../data/systems/System_6_0_8.dsk');
+const IMAGE_HOST = path.resolve(__dirname, '../../data/systems/System_6_0_5.dsk');
 const ARCHIVE_HOST = path.resolve(__dirname, '../../data/apps/MacTest_Disk.image_.sit_.hqx');
 const PLUS_ROM_HOST = path.resolve(__dirname, '../../data/roms/plus-v3-4d1f8172.rom');
 // The 400K Disk Copy 4.2 image inside ARCHIVE_HOST (a StuffIt archive in
 // BinHex), tag data included.
 const ARCHIVE_MEMBER = 'MacTest Disk.image';
-const IMAGE = 'System_6_0_8.dsk';
+const IMAGE = 'System_6_0_5.dsk';
 const FD = `/opfs/images/fd/${IMAGE}`;
 const UPLOAD = '/opfs/upload';
 
-// Real files at the HFS root of System_6_0_8.dsk. "System Folder" is the lone
+// Real files at the HFS root of System_6_0_5.dsk. "System Folder" is the lone
 // directory; the rest are files with data forks. The view sorts directories
 // first then files alpha, so the file run is: Apple HD SC Setup, Desktop,
 // Installer, Installer Script, Read Me, TeachText.

@@ -1,5 +1,5 @@
 -- M7e integration: `floppy` object class.
--- fd0 is loaded with a System 6.0.8 disk, fd1 is empty. The script
+-- fd0 is loaded with a System 6.0.5 disk, fd1 is empty. The script
 -- walks both drives, verifies present/disk reflect the load state,
 -- exercises eject() and confirms present flips to false afterwards.
 
@@ -38,7 +38,7 @@ assert(machine.floppy.drive[0].image.sectors == 1600)
 assert(machine.floppy.drive[0].image.size == 819200)
 assert(machine.floppy.drive[0].image.tag_bytes == 12, "a GCR floppy carries 12 tag bytes beside each sector")
 assert(machine.floppy.drive[0].image.writable, "inserted writable by default")
-assert(gs.contains(machine.floppy.drive[0].image.source, "System_6_0_8.dsk"))
+assert(gs.contains(machine.floppy.drive[0].image.source, "System_6_0_5.dsk"))
 
 -- Drive 1: empty — the image node is absent (no medium loaded).
 assert(machine.floppy.drive[1].unit == 1)

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Integration test: Checkpoint save/load across processes (see config.mk).
 #
-#   Step 1  boot the 6.0.8 floppy to the desktop, save a checkpoint, quit.
+#   Step 1  boot the 6.0.5 floppy to the desktop, save a checkpoint, quit.
 #   Step 2  boot the SCSI HD (a different device set), load step 1's
 #           checkpoint, re-match the floppy desktop, then drive the Apple
 #           menu to prove the restored machine is interactive.
@@ -17,7 +17,7 @@
 set -e
 
 CHECKPOINT_FILE="$TEST_RESULTS_DIR/checkpoint.gs"
-FD_IMAGE="$TEST_RESULTS_DIR/System_6_0_8.dsk"
+FD_IMAGE="$TEST_RESULTS_DIR/System_6_0_5.dsk"
 HD_IMAGE="$TEST_RESULTS_DIR/hd.img"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

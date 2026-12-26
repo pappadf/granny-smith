@@ -19,7 +19,7 @@ mac.check(F"${vars.TEST_DIR}/desktop.png")
 -- ...and the restored machine is live, not a frozen image: drive the
 -- Apple menu to "About the Finder" through the quadrature-mouse path and
 -- match the dialog. The About box also states what this media really is
--- (Finder 6.1.5 / System 6.0.5 — the file is named System_6_0_8.dsk but
+-- (Finder 6.1.5 / System 6.0.5 — the file is named System_6_0_5.dsk but
 -- reports 6.0.5, so the golden is the honest record of the version).
 mac.about_box_quad()
 mac.check(F"${vars.TEST_DIR}/about-after-restore.png")
