@@ -92,6 +92,7 @@
 #define PPC_SRR1_PROG_ILLEGAL   0x00080000u // bit 12
 #define PPC_SRR1_PROG_PRIV      0x00040000u // bit 13
 #define PPC_SRR1_PROG_TRAP      0x00020000u // bit 14
+#define PPC_SRR1_PROG_NEXT      0x00010000u // bit 15: SRR0 holds a subsequent instruction
 
 // DSISR bits for the data access exception (Table 5-10; 604UM Table 4-2 DSI row)
 #define PPC_DSISR_DIRECT   0x80000000u // bit 0: direct-store error (604 — no XIO device answers)
@@ -609,6 +610,30 @@ static inline bool ppc_fp_check(ppc_t *p) {
         return true;
     }
     return false;
+}
+
+// An mtmsr or rfi that enables FP exceptions (MSR[FE0|FE1] from 00) while
+// FPSCR[FEX] is already set takes the FP-enabled program exception at once,
+// SRR0 at the instruction that would have run next, not the one that wrote
+// the MSR (PEM §6.4.7, Program Exception register settings, SRR0 row; the
+// exception ranks with rfi/mtmsr's own, after privileged instruction, in
+// the PEM's priority table).  All four cores take it:
+//  - 601: Figure 5-1 lists "Precise Mode FP Enabled" (footnote 2) under
+//    "rfi or mtmsr", and §5.4.7 states the condition as the level
+//    (MSR[FE0] | MSR[FE1]) & FPSCR[FEX].  §5.4.7 also says every FP-enabled
+//    program exception on the 601 clears SRR1[15].
+//  - 603e, 604, 750: the program exception is the OEA's (604UM/750UM
+//    §4.5.7), whose SRR1[15] is set when SRR0 holds a subsequent
+//    instruction, as it does here.  Their imprecise modes are either
+//    treated as precise (603e, 750, the 604's recoverable mode) or allow
+//    the exception to be taken late, never not at all, so taking it now is
+//    exact for every setting.
+// Called by mtmsr and rfi after the MSR update, with p->pc at the next
+// instruction.
+static inline void ppc_fe_enable_check(ppc_t *p, uint32_t old_msr) {
+    const uint32_t fe = PPC_MSR_FE0 | PPC_MSR_FE1;
+    if ((p->fpscr & PPC_FPSCR_FEX) && (p->msr & fe) && !(old_msr & fe))
+        ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_FPENABLED | (ppc_is_604(p) ? PPC_SRR1_PROG_NEXT : 0u), p->pc);
 }
 
 // Scalar access gate shared by the CHKA_LD/CHKA_ST macros (ppc_run.c):
