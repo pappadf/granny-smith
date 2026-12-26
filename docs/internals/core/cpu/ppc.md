@@ -238,9 +238,8 @@ precisely (SRR0 = the causing instruction, SRR1[11]; the 601 ORs FE0/FE1).
 An `mtmsr` or `rfi` that turns FE0/FE1 on from 00 while FEX is already set
 takes the same exception with SRR0 at the next instruction (PEM §6.4.7;
 601UM Figure 5-1, footnote 2), SRR1[15] set on the 604/750 and clear on
-the 601 (601UM §5.4.7).  The powerpc-test smoke tier's `mtmsr` vectors
-come from a model that omits this check (they do not list FPSCR as read),
-so they disagree whenever the randomized FPSCR has FEX set.
+the 601 (601UM §5.4.7).  The powerpc-test reference model applies the
+same rule, so its `mtmsr` and `rfi` vectors list the FPSCR as read.
 `fctiw[z]` stores the 601's `$FFF80000` high word and leaves FPRF
 untouched (architecturally undefined — deterministic choice).  Corner
 cases whose full RTL lived in the manual's absent Appendix F are marked
