@@ -16,7 +16,7 @@
 #include "io/io_worker.h"
 
 #include "host_file.h"
-#include "image_chunkmap.h"
+#include "image_ndif.h"
 #include "log.h"
 #include "macroman.h"
 #include "namespace.h"

@@ -12,6 +12,7 @@
 #include "common.h"
 #include "format_registry.h"
 #include "gcr.h"
+#include "image_dc42.h"
 #include "image_moof.h" // IMAGE_WEAK_MIN_RUN
 #include "image_moof.h"
 #include "test_assert.h"

@@ -15,7 +15,6 @@
 // File Format".
 
 #include "codec.h"
-#include "image_chunkmap.h"
 #include "image_udif.h"
 #include "source.h"
 #include "test_assert.h"

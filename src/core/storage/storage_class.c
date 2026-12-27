@@ -26,7 +26,6 @@
 #include "host_file.h"
 #include "image.h"
 #include "image_apm.h"
-#include "image_chunkmap.h"
 #include "image_internal.h"
 #include "image_kind.h"
 #include "image_ndif.h"
@@ -1104,15 +1103,13 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
     format_unwrapped_t u;
     format_unwrap_opts(data, NULL, &(format_unwrap_opts_t){.udif_max_chunk = NDIF_MAX_CHUNK_BYTES}, &u);
     source_release(data);
-    const char *last = strrchr(u.chain, '+');
-    last = last ? last + 1 : u.chain;
-    if (u.failed_format && strcmp(u.failed_format, "udif") == 0) {
+    if (u.failed == &udif_format) {
         snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
                  u.failed_rc == -ENOTSUP ? "unsupported compression" : strerror(-u.failed_rc));
         format_unwrapped_free(&u);
         return NULL;
     }
-    if (strcmp(last, "udif") == 0) {
+    if (u.last == &udif_format) {
         // Through the image cache, so a chunk larger than the writer's read
         // is decoded once, not once per read
         source_t *s = source_cached(u.data);

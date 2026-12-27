@@ -16,6 +16,7 @@
 #include "gcr.h"
 #include "gs_assert.h"
 #include "host_file.h"
+#include "image_dc42.h"
 #include "image_internal.h"
 #include "image_moof.h"
 #include "image_udif.h"
@@ -381,24 +382,9 @@ static int export_fail(int rc, bool unreadable, const char *dest, char *err, siz
 // Keep a DiskCopy 4.2 header's disk name and format byte for a DiskCopy
 // export, so an unchanged disk exports back to the same bytes; and say where
 // its tag section is and how many bytes per sector it holds (0: none).
-// `dc42` is the DiskCopy file itself.  Best-effort: a header that does not
-// parse leaves the image unlabelled and tagless.
+// `dc42` is the DiskCopy file itself (dc42_identity).
 static uint32_t image_load_diskcopy_identity(image_t *image, source_t *dc42, uint64_t *tags_at) {
-    uint8_t header[DISKCOPY_HEADER_SIZE];
-    if (source_read_exact(dc42, 0, header, sizeof(header)) != 0)
-        return 0;
-    // Every value is re-derived from this header and checked against this
-    // file.  DiskCopy 4.2 sectors are 512 data bytes.
-    uint32_t data_size = 0, tag_size = 0;
-    if (!dc42_parse_header(header, sizeof(header), source_size(dc42), &data_size, &tag_size))
-        return 0;
-    memcpy(image->dc42_name, header, DC42_NAME_FIELD);
-    image->dc42_format_byte = header[DC42_OFF_FORMAT_BYTE];
-    uint32_t count = data_size / STORAGE_BLOCK_SIZE;
-    if (tag_size == 0 || count == 0 || (tag_size % count) != 0)
-        return 0; // no tags (or an unexpected layout)
-    *tags_at = (uint64_t)DISKCOPY_HEADER_SIZE + data_size;
-    return tag_size / count;
+    return dc42_identity(dc42, image->dc42_name, &image->dc42_format_byte, tags_at);
 }
 
 // A base of 512-byte sectors seen as whole blocks, tag first: each block is
@@ -725,29 +711,20 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     // does not decode -- its magic is unambiguous.  (DiskCopy 4.2 and
     // peeler's wrappers detect from content that a raw disk can also carry,
     // so their failure leaves the bytes as they are.)
-    if (u.failed_format && (u.failed_flags & GS_FMT_IS_CAPTURE)) {
-        snprintf(t_open_error, sizeof t_open_error, "a MOOF image that cannot be decoded (%s)",
-                 u.failed_rc == -ENOTSUP ? "only 400K and 800K GCR disks are read; this is a 1.44 MB MFM or Twiggy disk"
-                 : u.failed_rc == -EINVAL ? "it holds no readable Macintosh GCR sector"
-                                          : strerror(-u.failed_rc));
+    const char *why = u.failed && u.failed->why ? u.failed->why(u.failed_rc) : NULL;
+    if (!why && u.failed)
+        why = strerror(-u.failed_rc);
+    if (u.failed && (u.failed->flags & GS_FMT_IS_CAPTURE)) {
+        snprintf(t_open_error, sizeof t_open_error, "a %s image that cannot be decoded (%s)", u.failed->label, why);
         out_printf("image: '%s' is %s\n", name, t_open_error);
         int frc = u.failed_rc;
         format_unwrapped_free(&u);
         errno = frc == -ENOTSUP ? ENOTSUP : EINVAL;
         return NULL;
     }
-    if (u.failed_format && (u.failed_flags & GS_FMT_FAILURE_IS_FATAL)) {
-        bool qcow2 = strcmp(u.failed_format, "qcow2") == 0;
-        snprintf(t_open_error, sizeof t_open_error, "a %s image that cannot be read in place (%s)",
-                 strcmp(u.failed_format, "udif") == 0   ? "UDIF"
-                 : strcmp(u.failed_format, "ndif") == 0 ? "NDIF"
-                                                        : "QCOW2",
-                 qcow2 && u.failed_rc == -ENOTSUP
-                     ? "it uses a backing file, encryption, an external data file or zstd compression"
-                 : qcow2 && u.failed_rc == -EFBIG ? "its cluster map is too fragmented"
-                 : u.failed_rc == -EFBIG          ? "a chunk is too large to decode on demand; import it to re-chunk it"
-                 : u.failed_rc == -ENOTSUP        ? "it uses a compression this emulator does not decode"
-                                                  : strerror(-u.failed_rc));
+    if (u.failed && (u.failed->flags & GS_FMT_FAILURE_IS_FATAL)) {
+        snprintf(t_open_error, sizeof t_open_error, "a %s image that cannot be read in place (%s)", u.failed->label,
+                 why);
         out_printf("image: '%s' is %s\n", name, t_open_error);
         int frc = u.failed_rc;
         format_unwrapped_free(&u);
@@ -1396,27 +1373,11 @@ static int export_view_write(image_export_t *e, void *ctx, storage_write_callbac
     return rc;
 }
 
-// DiskCopy 4.2's disk-format code for a floppy layout, or -1 for anything else.
-static int dc42_disk_format(image_layout_t t) {
-    switch (t) {
-    case IMAGE_LAYOUT_GCR400:
-        return 0; // 400K GCR
-    case IMAGE_LAYOUT_GCR800:
-        return 1; // 800K GCR
-    case IMAGE_LAYOUT_MFM720:
-        return 2; // 720K MFM
-    case IMAGE_LAYOUT_MFM1440:
-        return 3; // 1440K MFM
-    default:
-        return -1;
-    }
-}
-
 // Fill in the DiskCopy half of an export: room for the tags the stream
 // splits off and the header's label.  False on a medium DiskCopy 4.2 cannot
 // hold, or out of memory.
 static bool export_prepare_dc42(image_export_t *e, const image_t *image, char *err, size_t err_cap) {
-    int fmt = dc42_disk_format(image_layout_of_size(image->raw_size));
+    int fmt = dc42_disk_format(image->raw_size);
     if (fmt < 0 || image->units_in_file || image->wrap_prefix) {
         if (err)
             snprintf(err, err_cap, "DiskCopy 4.2 holds 400K, 800K, 720K and 1440K floppies only");
@@ -1565,55 +1526,17 @@ static int image_export_run_udif(image_export_t *e, char *err, size_t err_cap) {
     return rc;
 }
 
-// The data section streams through here on its way to the file, so the
-// DiskCopy data checksum is taken in the same pass.
-typedef struct {
-    FILE *f;
-    uint32_t sum; // running data checksum
-    uint64_t bytes; // data bytes written
-} dc42_stream_t;
-
-static int dc42_write_cb(void *ctx, const void *data, size_t size) {
-    dc42_stream_t *d = (dc42_stream_t *)ctx;
-    // Blocks are 512 bytes, so every piece is whole words.
-    d->sum = dc42_checksum(d->sum, (const uint8_t *)data, size);
-    d->bytes += size;
-    return fwrite(data, 1, size, d->f) == size ? 0 : -1;
+// A DiskCopy 4.2 file (dc42_write): the data section streamed from the
+// view, then the tags the stream split off.  The view's status passes
+// through as it is, so an unreadable base block (STATUS_E_IO) fails the
+// export as the raw one does.
+static int export_dc42_data(void *ctx, void *sink, int (*write_cb)(void *sink, const void *data, size_t size)) {
+    return export_view_write((image_export_t *)ctx, sink, write_cb);
 }
 
-// A DiskCopy 4.2 file: a header, the data section, then one tag per sector.
-// The header goes last, once the data checksum is known; a space is held for
-// it first.  The view's status passes through as it is, so an unreadable
-// base block (STATUS_E_IO) fails the export as the raw one does.
 static int image_export_run_dc42(image_export_t *e, FILE *f) {
-    uint8_t hdr[DISKCOPY_HEADER_SIZE] = {0};
-    if (fwrite(hdr, sizeof hdr, 1, f) != 1)
-        return -EIO;
-    dc42_stream_t d = {.f = f};
-    int rc = export_view_write(e, &d, dc42_write_cb);
-    if (rc != STATUS_OK)
-        return rc; // STATUS_E_IO (the disk could not be read), -ECANCELED, or a write failure
-    if (d.bytes > UINT32_MAX)
-        return -EFBIG;
-    uint32_t sectors = (uint32_t)(d.bytes / STORAGE_BLOCK_SIZE);
-    uint32_t tag_bytes = e->tags ? e->tag_bytes : 0;
-    // One tag per sector; a sector the tag area does not reach gets zeros.
-    uint32_t tag_sum = 0;
-    uint8_t zero[64] = {0};
-    if (tag_bytes > sizeof zero)
-        return -EINVAL; // (tags are 12 or 20 bytes)
-    for (uint32_t i = 0; tag_bytes && i < sectors; i++) {
-        const uint8_t *t = i < e->tag_count ? e->tags + (size_t)i * tag_bytes : zero;
-        if (i > 0) // the first sector's tag is not summed (as DiskCopy does)
-            tag_sum = dc42_checksum(tag_sum, t, tag_bytes);
-        if (fwrite(t, 1, tag_bytes, f) != tag_bytes)
-            return -EIO;
-    }
-    dc42_build_header(hdr, e->dc42_name, (uint32_t)d.bytes, sectors * tag_bytes, d.sum, tag_sum, e->disk_format,
-                      e->format_byte);
-    if (fseek(f, 0, SEEK_SET) != 0 || fwrite(hdr, sizeof hdr, 1, f) != 1)
-        return -EIO;
-    return 0;
+    return dc42_write(f, e->dc42_name, e->disk_format, e->format_byte, e->tags, e->tags ? e->tag_bytes : 0,
+                      e->tag_count, export_dc42_data, e);
 }
 
 // The data section collects here, for a MOOF export to encode whole.
@@ -1631,39 +1554,7 @@ static int mem_write_cb(void *ctx, const void *data, size_t size) {
     return 0;
 }
 
-// Which tracks of a captured disk a .moof export copies through: those
-// whose sectors the snapshot still holds as the capture does -- the same
-// rule the drive serves a captured track by (image_capture_track_diff).
-static void export_moof_keep(const image_export_t *e, const uint8_t *data, const uint8_t *tags, uint32_t sectors,
-                             uint8_t keep[MOOF_TRACK_SLOTS / 8]) {
-    memset(keep, 0, MOOF_TRACK_SLOTS / 8);
-    int sides = image_capture_sides(e->capture);
-    static const uint8_t no_tags[MOOF_MAX_SECTORS * MOOF_TAG_BYTES];
-    moof_sector_t *sec = malloc(sizeof(moof_sector_t) * MOOF_MAX_SECTORS);
-    if (!sec)
-        return; // every track re-encoded: still a faithful sector image
-    uint32_t block = 0;
-    for (int t = 0; t < 80; t++) {
-        int nsec = gcr_zone_sectors(t);
-        for (int s = 0; s < sides && block + (uint32_t)nsec <= sectors; s++, block += (uint32_t)nsec) {
-            uint8_t *nib = NULL;
-            image_capture_track(e->capture, t, s, &nib, sec);
-            free(nib);
-            uint32_t in_delta = 0;
-            for (int k = 0; k < nsec; k++)
-                if ((e->in_delta[(block + (uint32_t)k) >> 3] >> ((block + (uint32_t)k) & 7)) & 1)
-                    in_delta |= 1u << k;
-            const uint8_t *tg = tags ? tags + (size_t)block * MOOF_TAG_BYTES : no_tags;
-            if (image_capture_track_diff(sec, nsec, data + (size_t)block * STORAGE_BLOCK_SIZE, tg, in_delta) == 0) {
-                int slot = t * 2 + s;
-                keep[slot >> 3] |= (uint8_t)(1u << (slot & 7));
-            }
-        }
-    }
-    free(sec);
-}
-
-// A MOOF file (image_moof.h): the disk's sectors and tags laid down as GCR
+// A MOOF file (moof_write): the disk's sectors and tags laid down as GCR
 // bitstreams -- except, for an image with a capture, every track whose
 // sectors are unchanged, which keeps its captured bits.  The view's status
 // passes through as in the DiskCopy export.
@@ -1676,18 +1567,9 @@ static int image_export_run_moof(image_export_t *e, FILE *f) {
     uint32_t sectors = (uint32_t)(m.len / STORAGE_BLOCK_SIZE);
     // The tags, when the image has one per sector (else zeros).
     const uint8_t *tags = e->tags && e->tag_bytes == MOOF_TAG_BYTES && e->tag_count >= sectors ? e->tags : NULL;
-    uint8_t *file = NULL;
-    size_t len = 0;
-    if (rc == STATUS_OK && e->capture && image_capture_sides(e->capture) == (sectors == 1600 ? 2 : 1)) {
-        uint8_t keep[MOOF_TRACK_SLOTS / 8];
-        export_moof_keep(e, m.buf, tags, sectors, keep);
-        rc = moof_encode_with(m.buf, sectors, tags, e->format_byte, image_capture_index(e->capture), keep, &file, &len);
-    } else if (rc == STATUS_OK)
-        rc = moof_encode(m.buf, sectors, tags, e->format_byte, &file, &len);
+    if (rc == STATUS_OK)
+        rc = moof_write(f, m.buf, sectors, tags, e->format_byte, e->capture, e->in_delta);
     free(m.buf);
-    if (rc == 0 && fwrite(file, 1, len, f) != len)
-        rc = -EIO;
-    free(file);
     return rc;
 }
 

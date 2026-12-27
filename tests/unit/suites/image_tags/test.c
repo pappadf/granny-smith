@@ -15,6 +15,7 @@
 #include "format_registry.h"
 #include "image.h"
 #include "image_class.h"
+#include "image_dc42.h"
 #include "image_internal.h" // the block geometry under test
 #include "image_kind.h"
 #include "image_wrap.h"

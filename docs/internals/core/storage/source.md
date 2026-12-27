@@ -2,7 +2,9 @@
 
 Owning files: `src/core/storage/source.{h,c}`, `src/core/storage/source_cache.c`
 (the chunk cache, the image cache and the scratch root), `src/core/storage/format_registry.{h,c}`,
-`src/core/storage/image_chunkmap.{h,c}`, and the type's definition in
+`src/core/storage/image_chunkmap.{h,c}` (the chunk-map engine), the container
+formats that register in the table (`image_udif`, `image_ndif`, `image_qcow2`,
+`image_moof`, `image_dc42`), and the type's definition in
 `src/peeler/include/peeler.h`.
 
 ## 1. Responsibilities & design
@@ -50,8 +52,11 @@ therefore a source the storage engine can mount with no adapter.
 | `source_scratch_sink` | `source_cache.c` | where peeler's compressed forks decode to |
 | `chunk_cache_t` | `source_cache.c` | LRU of decoded chunks with coalescing, memory only |
 | `image_scratch_dir` | `source_cache.c` | the scratch root (`GS_STORAGE_CACHE`) |
-| `format_t`, `format_unwrap` | `format_registry.c` | the one table of formats |
-| `ndif_source_open`, `udif_source_open`, `qcow2_source_open` | `image_chunkmap.c` | NDIF / UDIF / QCOW2 as chunk-mapped sources |
+| `format_t`, `format_unwrap` | `format_registry.c` | the one table of formats; each container's row is its own module's (`udif_format`, `ndif_format`, `qcow2_format`, `moof_format`, `dc42_format`, `lisaem_format`) | <!-- lint-allow: LisaEm -->
+| `cm_new`, `cm_add`, `cm_publish` | `image_chunkmap.c` | the chunk-map engine the three chunked formats share |
+| `ndif_source_open`, `udif_source_open`, `qcow2_source_open` | `image_ndif.c`, `image_udif.c`, `image_qcow2.c` | NDIF / UDIF / QCOW2 as chunk-mapped sources |
+| `udif_iter_t` | `image_udif.c` | the one walk of a UDIF block map, each chunk placed and bounds-checked (opener, verify, info) |
+| `dc42_parse_header`, `dc42_write` | `image_dc42.c` | DiskCopy 4.2 (and the LisaEm ProFile variant): header, row, identity, export writer | <!-- lint-allow: LisaEm -->
 | `moof_source_open` | `image_moof.c` | a MOOF's GCR tracks decoded to a DiskCopy 4.2 image in memory |
 
 ## 3. Behaviour/algorithms
@@ -117,7 +122,11 @@ the next round peels: `moof+dc42`), DiskCopy 4.2 (by its header; a LisaEm ProFil
 re-orders the blocks and folds the tags back in), and peeler's
 BinHex, MacBinary and gzip. Namespace formats (a disk, an archive) register
 at start-up from the VFS. Detection reads a bounded probe: 64 KiB of head,
-64 KiB of tail and, for NDIF, the resource fork.
+64 KiB of tail and, for NDIF, the resource fork. A row carries what the
+layers above need to know of its format as flags and fields, never as a
+name to compare: whether its container keeps a DiskCopy identity, whether
+its input is a capture, whether a detected file that will not open is no
+disk at all, its label and the reason a failure gives (`format_t.why`).
 
 `format_open_namespace` unwraps, detects a namespace format and opens it;
 when the payload of a peeler wrapper is no tree (an application in a `.bin`),
@@ -133,7 +142,9 @@ read run by run: zeros, a direct read, or a decode of the whole run. It
 holds nothing itself; it reports its runs as its units (the `chunk` op), and
 the image cache over it (§3.7) holds a compressed run whole and a zero run
 not at all, so a run is decoded once. Nothing is written to a scratch file
-and the decoded disk never exists whole. The UDIF per-table CRC-32 is not checked (it covers a whole
+and the decoded disk never exists whole. The engine (`image_chunkmap.c`)
+is format-blind: each format builds its map in its own module and decodes
+its own compressed runs (`cm_decode_fn`). The UDIF per-table CRC-32 is not checked (it covers a whole
 table, and tables are decoded piecemeal); zlib chunks carry their own
 integrity through the deflate stream's structure. A QCOW2 map is built from
 its cluster tables: one run per allocated or compressed cluster, adjacent raw

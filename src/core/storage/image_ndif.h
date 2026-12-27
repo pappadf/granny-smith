@@ -20,6 +20,8 @@
 #ifndef GS_IMAGE_NDIF_H
 #define GS_IMAGE_NDIF_H
 
+#include "source.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -75,5 +77,19 @@ int ndif_decode_chunk(const ndif_chunk_t *chunk, const uint8_t *src, size_t src_
 // Uncompressed chunks are read straight through and have no such limit.
 // The decoded image is served as a chunk-mapped source (image_chunkmap.h).
 #define NDIF_MAX_CHUNK_BYTES (64u * 1024u * 1024u)
+
+// === The decoded image as a source (image_chunkmap.h) ======================
+
+// The decoded image of an NDIF file: `data` is its data fork, `rsrc` its
+// resource fork (holding the 'bcem' map).  NULL with *err set when `rsrc` is
+// not an NDIF map or the map is unusable.
+source_t *ndif_source_open(source_t *data, source_t *rsrc, int *err);
+
+// True when `rsrc` carries an NDIF 'bcem' map (reads at most the fork).
+bool ndif_source_detect(source_t *rsrc);
+
+// The format registry's row (format_registry.h).
+struct format;
+extern const struct format ndif_format;
 
 #endif // GS_IMAGE_NDIF_H

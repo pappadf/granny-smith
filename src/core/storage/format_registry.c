@@ -8,8 +8,11 @@
 #include "format_registry.h"
 
 #include "common.h"
-#include "image_chunkmap.h"
+#include "image_dc42.h"
 #include "image_moof.h"
+#include "image_ndif.h"
+#include "image_qcow2.h"
+#include "image_udif.h"
 #include "log.h"
 #include "vbuf.h"
 
@@ -24,271 +27,6 @@ LOG_USE_CLASS(image);
 // How many wrapper layers are peeled before giving up (a file that detects
 // as a wrapper of itself, forever): peeler's one cap.
 #define MAX_UNWRAP PEEL_MAX_WRAP_DEPTH
-
-// ============================================================================
-// DiskCopy 4.2
-// ============================================================================
-
-bool dc42_parse_header(const uint8_t *hdr, size_t len, uint64_t file_size, uint32_t *data_size, uint32_t *tag_size) {
-    if (len < DISKCOPY_HEADER_SIZE || file_size < DISKCOPY_HEADER_SIZE)
-        return false;
-    uint16_t magic = RD_BE16(hdr + 0x52);
-    if (magic != 0x0100)
-        return false;
-    if (hdr[0] > DC42_NAME_MAX)
-        return false; // the name's length byte
-    uint32_t ds = RD_BE32(hdr + 0x40), ts = RD_BE32(hdr + 0x44);
-    if (ds == 0 || (ds % 512) != 0)
-        return false;
-    // The data is one of the floppy sizes, or a ProFile image's (whole
-    // 16-block units with 20-byte tags); the tags are none or one per block
-    // -- 12 bytes on a floppy, 20 on a ProFile.  (diskFormat is not checked:
-    // the ProFile variant carries arbitrary values there.)
-    uint32_t blocks = ds / 512;
-    bool floppy = ds == 409600 || ds == 819200 || ds == 737280 || ds == 1474560;
-    bool profile = (ds % 8192) == 0 && ts == blocks * 20;
-    if (!floppy && !profile)
-        return false;
-    if (ts != 0 && ts != blocks * 12 && !(profile && ts == blocks * 20))
-        return false;
-    if ((uint64_t)DISKCOPY_HEADER_SIZE + ds + ts > file_size)
-        return false;
-    if ((uint64_t)DISKCOPY_HEADER_SIZE + ds + ts != file_size)
-        LOG(1, "DiskCopy 4.2: %llu bytes follow the image's data and tags; ignored",
-            (unsigned long long)(file_size - DISKCOPY_HEADER_SIZE - ds - ts));
-    if (data_size)
-        *data_size = ds;
-    if (tag_size)
-        *tag_size = ts;
-    return true;
-}
-
-uint8_t dc42_default_format_byte(uint8_t disk_format, bool media) {
-    if (disk_format == 0)
-        return media ? 0x02 : 0x12;
-    return 0x22;
-}
-
-uint32_t dc42_checksum(uint32_t sum, const uint8_t *p, size_t n) {
-    for (size_t i = 0; i + 1 < n; i += 2) {
-        sum += RD_BE16(p + i); // add the big-endian word
-        sum = (sum >> 1) | (sum << 31); // rotate right by one
-    }
-    return sum;
-}
-
-void dc42_name_field(uint8_t field[DC42_NAME_FIELD], const char *name) {
-    memset(field, 0, DC42_NAME_FIELD);
-    size_t n = name ? strlen(name) : 0;
-    if (n > DC42_NAME_MAX)
-        n = DC42_NAME_MAX;
-    field[0] = (uint8_t)n; // Pascal length byte
-    if (n)
-        memcpy(field + 1, name, n);
-}
-
-void dc42_build_header(uint8_t hdr[DISKCOPY_HEADER_SIZE], const uint8_t name_field[DC42_NAME_FIELD], uint32_t data_size,
-                       uint32_t tag_size, uint32_t data_sum, uint32_t tag_sum, uint8_t disk_format,
-                       uint8_t format_byte) {
-    memcpy(hdr, name_field, DC42_NAME_FIELD);
-    WR_BE32(hdr + 0x40, data_size);
-    WR_BE32(hdr + 0x44, tag_size);
-    WR_BE32(hdr + DC42_OFF_DATA_SUM, data_sum);
-    WR_BE32(hdr + DC42_OFF_TAG_SUM, tag_sum);
-    hdr[DC42_OFF_DISK_FORMAT] = disk_format;
-    hdr[DC42_OFF_FORMAT_BYTE] = format_byte;
-    WR_BE16(hdr + 0x52, 0x0100); // the "private" word every DiskCopy 4.2 file carries
-}
-
-static bool dc42_detect(const format_probe_t *p) {
-    return dc42_parse_header(p->p.head, p->p.head_len, p->p.size, NULL, NULL);
-}
-
-// The payload is the data section: a view past the header.
-static int dc42_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
-    uint32_t ds = 0;
-    if (!dc42_parse_header(p->p.head, p->p.head_len, p->p.size, &ds, NULL))
-        return -EINVAL;
-    char *key = str_printf("%s#dc42", source_key(p->data));
-    *data = source_view(p->data, DISKCOPY_HEADER_SIZE, ds, key);
-    free(key);
-    *rsrc = NULL;
-    return *data ? 0 : -ENOMEM;
-}
-
-// ============================================================================
-// LisaEm ProFile images (compatibility: DiskCopy 4.2, 20-byte tags,
-// logical block order; see format_registry.h)
-// ============================================================================
-
-uint32_t lisaem_profile_blocks(const uint8_t *hdr, size_t len, uint64_t file_size) {
-    uint32_t ds = 0, ts = 0;
-    if (!dc42_parse_header(hdr, len, file_size, &ds, &ts))
-        return 0;
-    uint32_t blocks = ds / 512;
-    if (blocks == 0 || (blocks % LISAEM_INTERLEAVE) != 0)
-        return 0;
-    if ((uint64_t)ts != (uint64_t)blocks * LISAEM_TAG_BYTES)
-        return 0;
-    return blocks;
-}
-
-static bool lisaem_detect(const format_probe_t *p) {
-    return lisaem_profile_blocks(p->p.head, p->p.head_len, p->p.size) != 0;
-}
-
-#define LISAEM_BLOCK (512u + LISAEM_TAG_BYTES) // one ProFile block, tag first
-
-typedef struct {
-    source_t *file; // the DiskCopy file (borrowed: the source's parent)
-    uint32_t blocks;
-    char *key;
-} lisaem_src_t;
-
-// Read `len` bytes at `off` of the ProFile-order view: each 532-byte block is
-// its 20 tag bytes, then its 512 data bytes, both taken from the logical
-// block the interleave puts there.  The interleave only reorders blocks
-// within a group of LISAEM_INTERLEAVE, so a group is read whole -- its data
-// and its tags, two reads -- and assembled here: a host file is read in a
-// few large pieces rather than twice per block.
-static int64_t lisaem_read(source_t *s, uint64_t off, void *buf, size_t len) {
-    lisaem_src_t *m = s->ctx;
-    uint64_t size = (uint64_t)m->blocks * LISAEM_BLOCK;
-    if (off >= size)
-        return 0;
-    if (len > size - off)
-        len = (size_t)(size - off);
-    uint64_t tags_at = DISKCOPY_HEADER_SIZE + (uint64_t)m->blocks * 512;
-    uint8_t data[LISAEM_INTERLEAVE * 512];
-    uint8_t tags[LISAEM_INTERLEAVE * LISAEM_TAG_BYTES];
-    size_t done = 0;
-    while (done < len) {
-        uint64_t pos = off + done;
-        uint32_t group = (uint32_t)(pos / (LISAEM_BLOCK * LISAEM_INTERLEAVE)) * LISAEM_INTERLEAVE;
-        int rc = source_read_exact(m->file, DISKCOPY_HEADER_SIZE + (uint64_t)group * 512, data, sizeof data);
-        if (!rc)
-            rc = source_read_exact(m->file, tags_at + (uint64_t)group * LISAEM_TAG_BYTES, tags, sizeof tags);
-        if (rc)
-            return done ? (int64_t)done : rc;
-        // Copy what the request wants of this group, block by block.
-        uint64_t group_end = (uint64_t)(group + LISAEM_INTERLEAVE) * LISAEM_BLOCK;
-        while (done < len && off + done < group_end) {
-            pos = off + done;
-            uint32_t block = (uint32_t)(pos / LISAEM_BLOCK);
-            uint32_t within = (uint32_t)(pos % LISAEM_BLOCK);
-            uint32_t slot = lisaem_logical_block(block) - group;
-            const uint8_t *from;
-            size_t n;
-            if (within < LISAEM_TAG_BYTES) {
-                from = tags + slot * LISAEM_TAG_BYTES + within;
-                n = LISAEM_TAG_BYTES - within;
-            } else {
-                from = data + slot * 512 + (within - LISAEM_TAG_BYTES);
-                n = LISAEM_BLOCK - within;
-            }
-            if (n > len - done)
-                n = len - done;
-            memcpy((uint8_t *)buf + done, from, n);
-            done += n;
-        }
-    }
-    return (int64_t)done;
-}
-
-static uint64_t lisaem_size(source_t *s) {
-    return (uint64_t)((lisaem_src_t *)s->ctx)->blocks * LISAEM_BLOCK;
-}
-
-static const char *lisaem_key(source_t *s) {
-    return ((lisaem_src_t *)s->ctx)->key;
-}
-
-static source_tier_t lisaem_tier(source_t *s) {
-    return source_tier(((lisaem_src_t *)s->ctx)->file); // pure arithmetic over the file
-}
-
-static void lisaem_close(source_t *s) {
-    lisaem_src_t *m = s->ctx;
-    if (m) {
-        free(m->key);
-        free(m);
-    }
-}
-
-static const source_ops_t lisaem_ops = {lisaem_read, lisaem_size, lisaem_key, lisaem_tier, lisaem_close, NULL};
-
-static int lisaem_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
-    *data = *rsrc = NULL;
-    uint32_t blocks = lisaem_profile_blocks(p->p.head, p->p.head_len, p->p.size);
-    if (!blocks)
-        return -EINVAL;
-    lisaem_src_t *m = calloc(1, sizeof(*m));
-    if (!m)
-        return -ENOMEM;
-    m->file = p->data;
-    m->blocks = blocks;
-    m->key = str_printf("%s#lisaem", source_key(p->data));
-    if (!m->key) {
-        free(m);
-        return -ENOMEM;
-    }
-    // The file is the parent: retained for the view's life, and its poll
-    // serves a remote file's "not yet".
-    *data = source_new(&lisaem_ops, m, p->data);
-    return *data ? 0 : -ENOMEM;
-}
-
-// ============================================================================
-// UDIF, NDIF and QCOW2
-// ============================================================================
-
-static bool udif_detect_probe(const format_probe_t *p) {
-    return udif_source_detect(p->p.tail, p->p.tail_len);
-}
-
-static int udif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
-    int err = 0;
-    *data = udif_source_open_bounded(p->data, p->udif_max_chunk, &err);
-    *rsrc = NULL;
-    return *data ? 0 : (err ? err : -EINVAL);
-}
-
-static bool ndif_detect_probe(const format_probe_t *p) {
-    return p->rsrc && ndif_source_detect(p->rsrc);
-}
-
-static int ndif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
-    int err = 0;
-    *data = ndif_source_open(p->data, p->rsrc, &err);
-    *rsrc = NULL; // the decoded disk has no forks of its own
-    return *data ? 0 : (err ? err : -EINVAL);
-}
-
-static bool qcow2_detect_probe(const format_probe_t *p) {
-    return qcow2_source_detect(p->p.head, p->p.head_len);
-}
-
-static int qcow2_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
-    int err = 0;
-    *data = qcow2_source_open(p->data, &err);
-    *rsrc = NULL;
-    return *data ? 0 : (err ? err : -EINVAL);
-}
-
-// ============================================================================
-// Applesauce MOOF (decoded to a DiskCopy 4.2 image: image_moof.h)
-// ============================================================================
-
-static bool moof_detect_probe(const format_probe_t *p) {
-    return moof_detect(p->p.head, p->p.head_len);
-}
-
-static int moof_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
-    int err = 0;
-    *data = moof_source_open(p->data, &err);
-    *rsrc = NULL;
-    return *data ? 0 : (err ? err : -EINVAL);
-}
 
 // ============================================================================
 // Peeler's wrappers (BinHex, MacBinary, gzip)
@@ -362,19 +100,18 @@ static int gz_unwrap(const format_probe_t *p, source_t **d, source_t **r) {
 // -- QCOW2 and MOOF by their magic, and the LisaEm ProFile image before the
 // plain DiskCopy 4.2 it refines.  A MOOF unwraps to a DiskCopy 4.2 image,
 // which the next round peels as dc42 ("moof+dc42").
-static const format_t g_wrappers[] = {
-    {"udif",   GS_FMT_WRAPPER, "UDIF (.dmg) disk image",        udif_detect_probe,  udif_unwrap,   NULL, GS_FMT_FAILURE_IS_FATAL   },
-    {"ndif",   GS_FMT_WRAPPER, "Disk Copy 6 (NDIF) disk image", ndif_detect_probe,  ndif_unwrap,   NULL,
-     GS_FMT_FAILURE_IS_FATAL                                                                                                       },
-    {"qcow2",  GS_FMT_WRAPPER, "QEMU QCOW2 disk image",         qcow2_detect_probe, qcow2_unwrap,  NULL, GS_FMT_FAILURE_IS_FATAL   },
-    {"moof",   GS_FMT_WRAPPER, "Applesauce MOOF floppy image",  moof_detect_probe,  moof_unwrap,   NULL,
-     GS_FMT_IS_CAPTURE | GS_FMT_FAILURE_IS_FATAL                                                                                   },
-    {"lisaem", GS_FMT_WRAPPER, "LisaEm ProFile disk image",     lisaem_detect,      lisaem_unwrap, NULL, 0                         },
-    {"dc42",   GS_FMT_WRAPPER, "Disk Copy 4.2 disk image",      dc42_detect,        dc42_unwrap,   NULL, GS_FMT_KEEPS_DC42_IDENTITY},
-    {"hqx",    GS_FMT_WRAPPER, "BinHex 4.0",                    hqx_detect_probe,   hqx_unwrap,    NULL, GS_FMT_PEELER             },
-    {"bin",    GS_FMT_WRAPPER, "MacBinary",                     bin_detect_probe,   bin_unwrap,    NULL, GS_FMT_PEELER             },
-    {"gz",     GS_FMT_WRAPPER, "gzip",                          gz_detect_probe,    gz_unwrap,     NULL, GS_FMT_PEELER             },
-};
+static const format_t hqx_format = {"hqx",      GS_FMT_WRAPPER, "BinHex 4.0",  hqx_detect_probe,
+                                    hqx_unwrap, NULL,           GS_FMT_PEELER, "BinHex"};
+static const format_t bin_format = {"bin",      GS_FMT_WRAPPER, "MacBinary",   bin_detect_probe,
+                                    bin_unwrap, NULL,           GS_FMT_PEELER, "MacBinary"};
+static const format_t gz_format = {"gz",      GS_FMT_WRAPPER, "gzip",        gz_detect_probe,
+                                   gz_unwrap, NULL,           GS_FMT_PEELER, "gzip"};
+
+// Each container format's row is its own module's (image_udif.c, image_ndif.c,
+// image_qcow2.c, image_moof.c, image_dc42.c); peeler's one-file wrappers
+// are the registry's.
+static const format_t *const g_wrappers[] = {&udif_format, &ndif_format, &qcow2_format, &moof_format, &lisaem_format,
+                                             &dc42_format, &hqx_format,  &bin_format,   &gz_format};
 #define N_WRAPPERS (sizeof(g_wrappers) / sizeof(g_wrappers[0]))
 
 #define MAX_FORMATS 32
@@ -383,7 +120,7 @@ static int g_n_all;
 
 static void table_fill(void) {
     for (size_t i = 0; i < N_WRAPPERS; i++)
-        g_all[g_n_all++] = &g_wrappers[i];
+        g_all[g_n_all++] = g_wrappers[i];
 }
 
 // The wrappers, once: the emulator thread and an I/O worker may both be the
@@ -464,13 +201,13 @@ int format_unwrap_opts(source_t *data, source_t *rsrc, const format_unwrap_opts_
         format_probe_free(&p);
         if (rc != 0) {
             if (f) {
-                out->failed_format = f->name;
-                out->failed_flags = f->flags;
+                out->failed = f;
                 out->failed_rc = rc;
             }
             break;
         }
         chain_add(out->chain, sizeof(out->chain), f->name);
+        out->last = f;
         if (f->flags & GS_FMT_KEEPS_DC42_IDENTITY) {
             source_release(out->dc42);
             out->dc42 = source_retain(out->data);

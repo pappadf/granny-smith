@@ -47,6 +47,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define MOOF_HEADER_SIZE 12 // "MOOF" FF 0A 0D 0A + CRC32
 #define MOOF_TAG_BYTES   12 // tag bytes per GCR sector
@@ -292,5 +293,19 @@ uint32_t image_capture_track_diff(const moof_sector_t sec[MOOF_MAX_SECTORS], int
 // thread), and its release.  The image holds the first.
 image_capture_t *image_capture_retain(image_capture_t *cap);
 void image_capture_release(image_capture_t *cap);
+
+// Write a MOOF export of a disk's `sectors` sectors (`data`, and `tags`
+// 12 per sector or NULL for zeros) to `f`, laid down as GCR bitstreams --
+// except, with a capture `cap` of the same sides and `in_delta` (a bit per
+// sector in the image's delta), every track whose sectors the disk still
+// holds as the capture does (image_capture_track_diff), which keeps its
+// captured bits (moof_encode_with).  0 or a negative errno.
+int moof_write(FILE *f, const uint8_t *data, uint32_t sectors, const uint8_t *tags, uint8_t format_byte,
+               const image_capture_t *cap, const uint8_t *in_delta);
+
+// The format registry's row (format_registry.h): a MOOF decoded to a
+// DiskCopy 4.2 image, its input kept as the image's capture.
+struct format;
+extern const struct format moof_format;
 
 #endif // GS_IMAGE_MOOF_H

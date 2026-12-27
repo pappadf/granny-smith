@@ -24,6 +24,7 @@
 // single clean streams.
 
 #include "appledouble.h"
+#include "common.h"
 #include "host_file.h"
 #include "out.h"
 #include "shell.h"
@@ -114,13 +115,6 @@ static int read_vfs_file_all(const char *path, uint8_t **out, size_t *out_len) {
     return 0;
 }
 
-static bool all_zero(const uint8_t *p, size_t n) {
-    for (size_t i = 0; i < n; i++)
-        if (p[i])
-            return false;
-    return true;
-}
-
 // After a file's data fork has been copied to `dst`, preserve its resource fork
 // and Finder Info (if any) as a sibling AppleDouble "._<name>" header file.
 // Sources with neither leave `dst` a clean single stream.  Returns 0 on success
@@ -145,7 +139,7 @@ static int maybe_write_fork_sidecar(const char *src, const char *dst, struct cp_
     (void)read_vfs_file_all(finf_path, &finf, &finf_len); // 32 bytes at most; absent => none
 
     // Only Finder Info of exactly 32 bytes and not all-zero is worth carrying.
-    const uint8_t *finder = (finf_len == AD_FINDER_INFO_SIZE && !all_zero(finf, finf_len)) ? finf : NULL;
+    const uint8_t *finder = (finf_len == AD_FINDER_INFO_SIZE && !mem_is_zero(finf, finf_len)) ? finf : NULL;
     if (rsrc_len == 0 && !finder) {
         free(rsrc);
         free(finf);

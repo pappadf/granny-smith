@@ -7,6 +7,10 @@
 
 #include "image_udif.h"
 #include "common.h"
+#include "format_registry.h"
+#include "image_chunkmap.h"
+#include "image_ndif.h"
+#include "log.h"
 
 #include "codec.h"
 
@@ -14,6 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CLASS(image);
 
 // A 16 MB plist is already absurd for a block map; refuse anything larger
 // rather than let a corrupt trailer drive a huge allocation.
@@ -373,3 +379,214 @@ int udif_chunk_place(const udif_trailer_t *tr, const udif_table_t *tb, const udi
     *in_off = tr->data_fork_offset + c->offset;
     return 0;
 }
+
+void udif_iter_init(udif_iter_t *it, const udif_trailer_t *tr, const udif_map_t *map, size_t table) {
+    memset(it, 0, sizeof *it);
+    it->tr = tr;
+    it->map = map;
+    it->t = table == UDIF_ALL_TABLES ? 0 : table;
+    it->t_end = table == UDIF_ALL_TABLES ? map->n_tables : (table < map->n_tables ? table + 1 : table);
+}
+
+int udif_iter_next(udif_iter_t *it) {
+    // Past the tables that have no chunks left
+    while (it->t < it->t_end && it->i >= it->map->tables[it->t].n_chunks) {
+        it->t++;
+        it->i = 0;
+    }
+    if (it->t >= it->t_end)
+        return 0;
+    it->table = &it->map->tables[it->t];
+    it->chunk = &it->table->chunks[it->i++];
+    return udif_chunk_place(it->tr, it->table, it->chunk, &it->out_sector, &it->in_off) == 0 ? 1 : -EINVAL;
+}
+
+// ============================================================================
+// The decoded image as a chunk-mapped source
+// ============================================================================
+
+// A UDIF run: a chunk must decode to exactly its sectors (udif_decode_chunk).
+static int udif_decode_run(const cm_run_t *r, const uint8_t *in, uint8_t *buf, size_t cap) {
+    udif_chunk_t c = {.type = r->type, .count = r->out_len / CM_SECTOR};
+    return udif_decode_chunk(&c, in, (size_t)r->in_len, buf, cap);
+}
+
+bool udif_source_detect(const uint8_t *tail, size_t len) {
+    return len >= UDIF_TRAILER_SIZE && udif_detect(tail + len - UDIF_TRAILER_SIZE, UDIF_TRAILER_SIZE);
+}
+
+// Largest decoded chunk a foreign UDIF is read in place with (each miss
+// decodes a whole chunk into the image cache).
+static size_t g_inplace_max = UDIF_INPLACE_MAX_CHUNK_DEFAULT;
+
+size_t udif_inplace_max_chunk(void) {
+    return g_inplace_max;
+}
+
+void udif_set_inplace_max_chunk(size_t bytes) {
+    g_inplace_max = bytes < UDIF_SECTOR_SIZE       ? UDIF_SECTOR_SIZE
+                    : bytes > NDIF_MAX_CHUNK_BYTES ? NDIF_MAX_CHUNK_BYTES
+                                                   : bytes;
+}
+
+bool udif_xml_is_gs_profile(const char *xml, size_t len) {
+    char v[16];
+    return udif_plist_value(xml, len, "gs-profile", v, sizeof(v));
+}
+
+int udif_load(source_t *data, udif_trailer_t *tr, char **xml, size_t *xml_len, udif_map_t **map, const char **why) {
+    const char *dummy;
+    if (!why)
+        why = &dummy;
+    *why = NULL;
+    *map = NULL;
+    if (xml)
+        *xml = NULL;
+    if (!data)
+        return -EINVAL;
+    uint64_t dsize = source_size(data);
+    uint8_t trailer[UDIF_TRAILER_SIZE];
+    // No trailer at all: not UDIF, nothing to explain.
+    if (dsize < UDIF_TRAILER_SIZE || source_read_exact(data, dsize - UDIF_TRAILER_SIZE, trailer, sizeof(trailer)) ||
+        !udif_detect(trailer, sizeof(trailer)))
+        return -EINVAL;
+    int rc = udif_parse_trailer(trailer, sizeof(trailer), tr);
+    if (rc != 0) {
+        *why = UDIF_NO_TRAILER;
+        return rc;
+    }
+    if (tr->xml_offset > dsize || tr->xml_length > dsize - tr->xml_offset) {
+        *why = "the block map lies outside the file";
+        return -EINVAL;
+    }
+    // udif_parse_trailer bounds xml_length (non-zero, at most 16 MB).
+    size_t xl = (size_t)tr->xml_length;
+    char *buf = malloc(xl + 1);
+    if (!buf) {
+        *why = "out of memory";
+        return -ENOMEM;
+    }
+    rc = source_read_exact(data, tr->xml_offset, buf, xl);
+    if (rc != 0) {
+        *why = "cannot read the block map";
+        free(buf);
+        return -EIO;
+    }
+    buf[xl] = '\0';
+    rc = udif_parse_blkx((const uint8_t *)buf, xl, map);
+    if (rc != 0) {
+        *why = "the block map does not parse";
+        free(buf);
+        return rc;
+    }
+    if (xml) {
+        *xml = buf;
+        if (xml_len)
+            *xml_len = xl;
+    } else {
+        free(buf);
+    }
+    return 0;
+}
+
+source_t *udif_source_open(source_t *data, int *err) {
+    return udif_source_open_bounded(data, 0, err);
+}
+
+source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err) {
+    int e = 0;
+    if (!err)
+        err = &e;
+    *err = -EINVAL;
+    uint64_t dsize = source_size(data);
+    udif_trailer_t tr;
+    udif_map_t *map = NULL;
+    char *xml = NULL;
+    size_t xml_len = 0;
+    const char *why = NULL;
+    int rc = udif_load(data, &tr, &xml, &xml_len, &map, &why);
+    if (rc != 0) {
+        if (why)
+            LOG(1, "UDIF '%s': %s (%d)", source_key(data), why, rc);
+        *err = rc;
+        return NULL;
+    }
+    // An image this emulator wrote has chunks of its own bounded size; any
+    // other is held to the in-place bound.
+    if (!max_chunk)
+        max_chunk = udif_xml_is_gs_profile(xml, xml_len) ? NDIF_MAX_CHUNK_BYTES : g_inplace_max;
+    free(xml);
+    cm_src_t *m = cm_new(data, "udif", "UDIF", udif_decode_run);
+    if (!m) {
+        udif_map_free(map);
+        *err = -ENOMEM;
+        return NULL;
+    }
+    m->size = tr.sectors * CM_SECTOR;
+    // Chunk offsets are measured from the data fork, which has to lie in
+    // the file.
+    rc = (tr.data_fork_offset > dsize || tr.data_fork_length > dsize - tr.data_fork_offset) ? -EINVAL : 0;
+    udif_iter_t it;
+    udif_iter_init(&it, &tr, map, UDIF_ALL_TABLES);
+    for (int step; rc == 0 && (step = udif_iter_next(&it)) != 0;) {
+        const udif_chunk_t *c = it.chunk;
+        if (c->type == UDIF_CHUNK_COMMENT || c->count == 0)
+            continue; // nothing to place
+        if (step < 0) {
+            rc = step;
+            break;
+        }
+        cm_run_t r = {.out_off = it.out_sector * CM_SECTOR,
+                      .out_len = c->count * CM_SECTOR,
+                      .in_off = it.in_off,
+                      .in_len = c->length,
+                      .type = c->type};
+        if (c->type == UDIF_CHUNK_ZERO || c->type == UDIF_CHUNK_IGNORE) {
+            r.kind = CM_RUN_ZERO;
+        } else if (c->type == UDIF_CHUNK_RAW) {
+            r.kind = CM_RUN_RAW;
+            if (c->length < r.out_len)
+                rc = -EINVAL;
+        } else if (udif_chunk_codec(c->type) >= 0) {
+            r.kind = CM_RUN_CODED;
+            if (r.out_len > max_chunk || c->length > NDIF_MAX_CHUNK_BYTES) {
+                LOG(1, "UDIF '%s': a chunk decodes to %llu KB, more than the %zu KB read in place", source_key(data),
+                    (unsigned long long)(r.out_len >> 10), max_chunk >> 10);
+                rc = -EFBIG;
+            }
+        } else {
+            LOG(1, "UDIF '%s': chunk codec %#x not supported", source_key(data), c->type);
+            rc = -ENOTSUP; // a type no UDIF writer is known to use
+        }
+        if (rc == 0)
+            rc = cm_check_bounds(&r, dsize);
+        if (rc == 0)
+            rc = cm_add(m, r);
+    }
+    udif_map_free(map);
+    return cm_publish(m, rc, "block map", data, err);
+}
+
+// ---- The format registry's row ----
+
+static bool udif_detect_probe(const format_probe_t *p) {
+    return udif_source_detect(p->p.tail, p->p.tail_len);
+}
+
+static int udif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
+    int err = 0;
+    *data = udif_source_open_bounded(p->data, p->udif_max_chunk, &err);
+    *rsrc = NULL;
+    return *data ? 0 : (err ? err : -EINVAL);
+}
+
+// Why a UDIF would not open in place.
+static const char *udif_why(int rc) {
+    return rc == -EFBIG     ? "a chunk is too large to decode on demand; import it to re-chunk it"
+           : rc == -ENOTSUP ? "it uses a compression this emulator does not decode"
+                            : NULL;
+}
+
+const format_t udif_format = {"udif",      GS_FMT_WRAPPER, "UDIF (.dmg) disk image", udif_detect_probe,
+                              udif_unwrap, NULL,           GS_FMT_FAILURE_IS_FATAL,  "UDIF",
+                              udif_why};

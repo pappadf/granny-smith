@@ -29,6 +29,8 @@
 #ifndef GS_IMAGE_UDIF_H
 #define GS_IMAGE_UDIF_H
 
+#include "source.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -124,6 +126,29 @@ bool udif_plist_value(const char *xml, size_t len, const char *key, char *dst, s
 int udif_chunk_place(const udif_trailer_t *tr, const udif_table_t *tb, const udif_chunk_t *c, uint64_t *out_sector,
                      uint64_t *in_off);
 
+// A walk of a UDIF map's chunks, each placed by udif_chunk_place: the one
+// table x chunk loop under the in-place opener, udif_verify and udif_info,
+// so every reader checks a chunk's bounds the same way.
+typedef struct {
+    const udif_trailer_t *tr;
+    const udif_map_t *map;
+    size_t t, t_end, i; // the table walked and where the walk stops; the next chunk in it
+    // The current chunk (after udif_iter_next answered 1 or -EINVAL)
+    const udif_table_t *table;
+    const udif_chunk_t *chunk;
+    uint64_t out_sector, in_off; // its placement (valid when it is placed)
+} udif_iter_t;
+
+// Start a walk of every table's chunks (`table` UDIF_ALL_TABLES), or of one
+// table's.
+#define UDIF_ALL_TABLES SIZE_MAX
+void udif_iter_init(udif_iter_t *it, const udif_trailer_t *tr, const udif_map_t *map, size_t table);
+
+// The next chunk: 1 with it->chunk placed, 0 at the end, or -EINVAL for a
+// chunk that lies outside the image or the data fork (it->chunk is that
+// chunk; the walk can go on past it).
+int udif_iter_next(udif_iter_t *it);
+
 // The codec (codec.h) a compressed chunk type is coded with -- ADC, zlib,
 // bzip2, LZFSE or xz -- or -1 for a type that is not a compressed chunk.
 int udif_chunk_codec(uint32_t type);
@@ -206,5 +231,46 @@ _Static_assert(KOLY_OFF_SECTORS + 8 <= UDIF_TRAILER_SIZE, "koly offset outside t
 
 #define KOLY_SIGNATURE_STR "koly"
 #define MISH_SIGNATURE     0x6D697368u // 'mish'
+
+// === The decoded image as a source (image_chunkmap.h) ======================
+
+// The decoded image of a UDIF file (trailer, XML block map and payload all in
+// `data`).  NULL with *err when it is not UDIF or cannot be read.
+source_t *udif_source_open(source_t *data, int *err);
+
+// Like udif_source_open, with an explicit bound on a decoded chunk (0: the
+// in-place bound below for a foreign image, none for one this emulator
+// wrote).  A converter that streams every chunk once passes a large bound.
+source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err);
+
+// The bound on a decoded chunk a foreign UDIF is opened in place with:
+// every read of a chunk the cache does not hold decodes it whole, so a 64 MB
+// chunk would cost 64 MB per miss.  Larger-chunked images are refused (-EFBIG); importing one
+// re-chunks it.  Default UDIF_INPLACE_MAX_CHUNK_DEFAULT; files.udif_max_chunk_kb.
+#define UDIF_INPLACE_MAX_CHUNK_DEFAULT (4u * 1024u * 1024u)
+size_t udif_inplace_max_chunk(void);
+void udif_set_inplace_max_chunk(size_t bytes);
+
+// Read a UDIF file's trailer, property list and block map: the one load
+// sequence under udif_source_open, udif_verify and udif_info.  Returns 0 with
+// *tr and *map set (free with udif_map_free) and, when `xml` is not NULL, the
+// property list in *xml (NUL-terminated, *xml_len bytes before the NUL; the
+// caller frees it).  On failure a negative errno, nothing to free, and *why
+// (if not NULL) a sentence naming the step that failed -- left NULL when
+// `data` simply has no UDIF trailer (UDIF_NO_TRAILER says that).  A read
+// failure is -EIO, an allocation failure -ENOMEM.
+#define UDIF_NO_TRAILER "not a UDIF image (no usable 'koly' trailer)"
+int udif_load(source_t *data, udif_trailer_t *tr, char **xml, size_t *xml_len, udif_map_t **map, const char **why);
+
+// True when a UDIF property list carries the gs-profile key: an image this
+// emulator wrote (udif_writer.h).
+bool udif_xml_is_gs_profile(const char *xml, size_t len);
+
+// True when the last 512 bytes (`tail`, `len` of them) are a UDIF trailer.
+bool udif_source_detect(const uint8_t *tail, size_t len);
+
+// The format registry's row (format_registry.h).
+struct format;
+extern const struct format udif_format;
 
 #endif // GS_IMAGE_UDIF_H

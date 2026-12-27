@@ -12,6 +12,7 @@
 #include "common.h"
 #include "format_registry.h"
 #include "gcr.h"
+#include "image_dc42.h"
 #include "log.h"
 #include "source.h"
 #include "vbuf.h"
@@ -860,3 +861,89 @@ void image_capture_release(image_capture_t *cap) {
     if (cap && atomic_fetch_sub(&cap->refs, 1) == 1)
         capture_free(cap);
 }
+
+// ============================================================================
+// The export writer
+// ============================================================================
+
+// Which tracks of a captured disk a .moof export copies through: those
+// whose sectors the snapshot still holds as the capture does -- the same
+// rule the drive serves a captured track by (image_capture_track_diff).
+static void moof_keep_tracks(const image_capture_t *cap, const uint8_t *delta_bits, const uint8_t *data,
+                             const uint8_t *tags, uint32_t sectors, uint8_t keep[MOOF_TRACK_SLOTS / 8]) {
+    memset(keep, 0, MOOF_TRACK_SLOTS / 8);
+    int sides = image_capture_sides(cap);
+    static const uint8_t no_tags[MOOF_MAX_SECTORS * MOOF_TAG_BYTES];
+    moof_sector_t *sec = malloc(sizeof(moof_sector_t) * MOOF_MAX_SECTORS);
+    if (!sec)
+        return; // every track re-encoded: still a faithful sector image
+    uint32_t block = 0;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        int nsec = gcr_zone_sectors(t);
+        for (int s = 0; s < sides && block + (uint32_t)nsec <= sectors; s++, block += (uint32_t)nsec) {
+            uint8_t *nib = NULL;
+            image_capture_track(cap, t, s, &nib, sec);
+            free(nib);
+            uint32_t in_delta = 0;
+            for (int k = 0; k < nsec; k++)
+                if ((delta_bits[(block + (uint32_t)k) >> 3] >> ((block + (uint32_t)k) & 7)) & 1)
+                    in_delta |= 1u << k;
+            const uint8_t *tg = tags ? tags + (size_t)block * MOOF_TAG_BYTES : no_tags;
+            if (image_capture_track_diff(sec, nsec, data + (size_t)block * SECTOR_BYTES, tg, in_delta) == 0) {
+                int slot = t * 2 + s;
+                keep[slot >> 3] |= (uint8_t)(1u << (slot & 7));
+            }
+        }
+    }
+    free(sec);
+}
+
+int moof_write(FILE *f, const uint8_t *data, uint32_t sectors, const uint8_t *tags, uint8_t format_byte,
+               const image_capture_t *cap, const uint8_t *in_delta) {
+    uint8_t *file = NULL;
+    size_t len = 0;
+    int rc;
+    if (cap && in_delta && image_capture_sides(cap) == (sectors == 1600 ? 2 : 1)) {
+        uint8_t keep[MOOF_TRACK_SLOTS / 8];
+        moof_keep_tracks(cap, in_delta, data, tags, sectors, keep);
+        rc = moof_encode_with(data, sectors, tags, format_byte, image_capture_index(cap), keep, &file, &len);
+    } else {
+        rc = moof_encode(data, sectors, tags, format_byte, &file, &len);
+    }
+    if (rc == 0 && fwrite(file, 1, len, f) != len)
+        rc = -EIO;
+    free(file);
+    return rc;
+}
+
+// ============================================================================
+// The format registry's row (decoded to a DiskCopy 4.2 image)
+// ============================================================================
+
+static bool moof_detect_probe(const format_probe_t *p) {
+    return moof_detect(p->p.head, p->p.head_len);
+}
+
+static int moof_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
+    int err = 0;
+    *data = moof_source_open(p->data, &err);
+    *rsrc = NULL;
+    return *data ? 0 : (err ? err : -EINVAL);
+}
+
+// Why a MOOF would not decode.
+static const char *moof_why(int rc) {
+    return rc == -ENOTSUP  ? "only 400K and 800K GCR disks are read; this is a 1.44 MB MFM or Twiggy disk"
+           : rc == -EINVAL ? "it holds no readable Macintosh GCR sector"
+                           : NULL;
+}
+
+const format_t moof_format = {"moof",
+                              GS_FMT_WRAPPER,
+                              "Applesauce MOOF floppy image",
+                              moof_detect_probe,
+                              moof_unwrap,
+                              NULL,
+                              GS_FMT_IS_CAPTURE | GS_FMT_FAILURE_IS_FATAL,
+                              "MOOF",
+                              moof_why};

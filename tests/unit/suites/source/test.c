@@ -6,6 +6,7 @@
 
 #include "common.h"
 #include "format_registry.h"
+#include "image_dc42.h"
 #include "source.h"
 #include "test_assert.h"
 
