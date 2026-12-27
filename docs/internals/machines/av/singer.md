@@ -54,6 +54,10 @@ its window (`(frame+1) & 1`):
 `pValidData` — [singer.md](../../../reference/machines/av/singer.md) §2.4).  `singerCtl` is a PSC latch; the engine reads the
 attenuation/mute fields live.
 
+The codec and the frame engine log under the class `singer` (its
+initialisation, `sndComCtl` changes, frame overruns); the microphone source
+below logs under `av_audio_in`.
+
 ## `machine.board.psc.sound`
 
 `sample_rate`, `out_enabled`, `in_enabled`, `frames`, `overruns`,

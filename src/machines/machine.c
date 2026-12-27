@@ -803,6 +803,21 @@ static DEF_METHOD(machine_method_reset) {
     return val_none();
 }
 
+// machine.interrupt_switch — the programmer's interrupt switch, held down
+// while `down` (the guest's debugger sees a level-7 interrupt).  Only where
+// the model drives one (hw_profile_t.interrupt_switch).
+static DEF_METHOD(machine_method_interrupt_switch) {
+    value_t err;
+    config_t *cfg = active_cfg_or_error("interrupt_switch", &err);
+    if (!cfg)
+        return err;
+    if (!cfg->machine->interrupt_switch)
+        return val_err("interrupt_switch: %s drives no interrupt switch", cfg->machine->id);
+    bool down = !(argc >= 1 && argv[0].kind == VK_BOOL && !argv[0].b);
+    cfg->machine->interrupt_switch(cfg, down);
+    return val_none();
+}
+
 // machine.restart — level 3, a power cycle: the same complete reset as
 // machine.reset, with the RAM cold.  The machine is NOT torn down: switching a
 // real machine off and on does not replace its chips, so the PRAM/NVRAM, the
@@ -1025,6 +1040,15 @@ static const arg_decl_t machine_attach_hd_args[] = {
      .doc = "Which of the default configuration's hard disks (0 is the startup disk)"},
 };
 
+static const value_t k_down = {.kind = VK_BOOL, .b = true};
+static const arg_decl_t machine_interrupt_switch_args[] = {
+    {.name = "down",
+     .kind = VK_BOOL,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .default_value = &k_down,
+     .doc = "Hold the switch down (true) or let it go (false)"},
+};
+
 static const arg_decl_t machine_attach_cdrom_args[] = {
     {.name = "path",
      .kind = VK_STRING,
@@ -1090,6 +1114,12 @@ static const member_t machine_members[] = {
      .examples = EXAMPLES("machine.restart"),
      .doc = "Power-cycle the running machine: a reset with the RAM cold; nothing is rebuilt, so PRAM/NVRAM, "
             "the clock and media survive", .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = machine_method_restart}},
+    {.kind = MK_METHOD,
+     .name = "interrupt_switch",
+     .examples = EXAMPLES("machine.interrupt_switch", "machine.interrupt_switch false"),
+     .doc = "Hold the programmer's interrupt switch down, or let it go (where the model drives one)",
+     .method =
+         {.args = machine_interrupt_switch_args, .nargs = 1, .result = VK_NONE, .fn = machine_method_interrupt_switch}},
     {.kind = MK_METHOD,
      .name = "shutdown",
      .examples = EXAMPLES("machine.shutdown"),

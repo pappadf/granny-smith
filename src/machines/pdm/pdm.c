@@ -256,12 +256,6 @@ static const class_desc_t pdm_board_class = {
     .doc = "The PDM board: the I/O island dispatch, the ROM windows and the CPU-ID page",
 };
 
-// The board, for what is handed the machine (the island's rows): the machine's
-// `board` child.
-static pdm_board_t *pdm_board_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
-}
-
 // ============================================================
 // The family
 // ============================================================
@@ -284,52 +278,38 @@ static const ppc_lowspeed_opts_t pdm_lowspeed = {
     .via1_irq = pdm_amic_via1_irq,
 };
 
-// The machine's objects, in the order they are built (machine_build.h): the
-// PowerPC core (its low-speed cells and Cuda end up under the AMIC), then
-// the board with its chips.
-static void pdm_children(const void *params, struct object_emit *e) {
-    const machine_build_params_t *p = params;
-    ppc_core_children(e, p, &pdm_core, &pdm_lowspeed, "board.amic");
+static void pdm_core_opts(const machine_build_params_t *p, ppc_core_opts_t *o) {
+    (void)p;
+    *o = pdm_core;
+}
+// The board with its chips.
+static void pdm_emit_board(struct object_emit *e, const machine_build_params_t *p) {
     object_emit_with(e, "board", &pdm_board_class, &pdm_board_build, sizeof(machine_build_params_t), p);
 }
-
-// The core's straps, and its low-speed cells moved under the AMIC whose
-// cells they are (Curio's ESCC, the pseudo-VIA1, Cuda and the RTC).
-static void pdm_setup(struct object *self, config_t *cfg) {
-    ppc_core_t core;
-    ppc_core_cells(cfg, self, &core);
-    struct object *amic = machine_built_node(cfg, machine_built_node(cfg, self, "board"), "amic");
-    machine_node_move(via_object(core.via1), amic, NULL);
-    machine_node_move(scc_object(core.scc), amic, NULL);
-    machine_node_move(cuda_object(core.cuda), amic, NULL);
-    machine_node_move(rtc_object(core.rtc), amic, NULL);
-    cfg->debugger = debug_init();
-}
-
-// The frame tick (scheduler_frame): the AMIC-internal 60.15 Hz tick, a VIA1
-// CA1 pulse, and the NuBus cards' VBLs.
-static void pdm_vbl(void *rx, uint32_t word) {
-    (void)word;
-    pdm_board_t *b = rx;
-    via_pulse_c(b->amic->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(b->cfg);
-}
-
-// The core's cells into the AMIC: its island rows for the VIA and the SCC,
-// their interrupts as ICR sources, the Cuda on the pseudo-VIA1, and the
-// serial side (AppleTalk, the printers).
-static void pdm_connect(struct object *self, config_t *cfg) {
-    pdm_setup(self, cfg); // the family root keeps no state of its own
-    pdm_amic_t *a = pdm_board_of(cfg)->amic;
-    ppc_core_t core;
-    ppc_core_cells(cfg, self, &core);
-    pdm_amic_take_core(a, &core, cfg->machine->id);
-    ppc_core_connect(cfg, &core, &pdm_lowspeed, a);
-    pulse_connect(scheduler_frame(cfg->scheduler), pdm_vbl, pdm_board_of(cfg)); // the frame tick
-    // The power-on run of HWInit's clock measurement at the authentic speed
+// The power-on run of HWInit's clock measurement at the authentic speed.
+static void pdm_connect(config_t *cfg, const ppc_core_t *core, void *io) {
+    (void)core, (void)io;
     scheduler_hold_authentic_speed(cfg->scheduler, PDM_CLOCK_CALIBRATION_INSTR);
+}
+static void pdm_take_core(void *amic, const ppc_core_t *core, const char *model) {
+    pdm_amic_take_core(amic, core, model);
+}
+// The frame tick's PDM share: the NuBus cards' VBLs.
+static void pdm_tick(config_t *cfg) {
+    nubus_tick_vbl(cfg);
 }
 
 // The family: the Power Macintosh 6100, 7100, 8100 and the WGS 9150 build
-// with it.
-const object_build_ops_t pdm_family = {.children = pdm_children, .connect = pdm_connect};
+// with it (ppc_build.h).  The core's low-speed cells (Curio's ESCC, the
+// pseudo-VIA1, Cuda and the RTC) end up under the AMIC, and both interrupts
+// are AMIC ICR sources.
+const ppc_family_t pdm_family = {
+    .ops = PPC_FAMILY_OPS,
+    .io_chip = "board.amic",
+    .lowspeed = &pdm_lowspeed,
+    .core_opts = pdm_core_opts,
+    .emit_board = pdm_emit_board,
+    .connect = pdm_connect,
+    .take_core = pdm_take_core,
+    .tick = pdm_tick,
+};

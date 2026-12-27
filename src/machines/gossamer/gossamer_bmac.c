@@ -50,7 +50,7 @@ static void gos_bmac_wire_tx(void *ctx, const uint8_t *frame, int len) {
 
 void gos_bmac_connect(gos_heathrow_t *hr) {
     line_connect(bmac_irq(hr->bmac), gos_bmac_irq, hr, NULL);
-    bmac_attach_dbdma(hr->bmac, hr->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
+    bmac_attach_dbdma(hr->bmac, hr->mio.dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
     // The Ethernet port's cable, to the AppleTalk network (EtherTalk): the
     // cell transmits into it, and the network delivers into the cell's
     // receiver (ether_common.h).  The transceiver's link still reads as the

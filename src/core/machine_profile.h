@@ -451,6 +451,10 @@ typedef struct hw_profile {
     // the Network Servers, whose store starts blank.
     const char *(*of_nvram_check)(int n, const char *packed, const char **bad);
 
+    // The programmer's interrupt switch (machine.interrupt_switch): held down
+    // while `down`.  NULL: the model drives no interrupt switch.
+    void (*interrupt_switch)(struct config *cfg, bool down);
+
     // How the machine is built (machine_build.h): the family's children and
     // connect, run on the machine node with the machine's description as
     // parameters (machine_build_params_t).  Machines of the same chipset

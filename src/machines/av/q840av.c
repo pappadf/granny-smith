@@ -5,8 +5,7 @@
 // Macintosh Quadra 840AV ("Cyclone", 40 MHz 68040, July 1993) — the desktop
 // flagship of the AV family and its first leaf.
 // YMCA strap nibble $F, BoxFlag 72, Gestalt 78; MUNI present with three
-// NuBus '90 slots C/D/E (declared but unpopulated — no AV declaration-ROM
-// work in scope).  Shares the 2 MB $5BF10FD1 ROM with the Centris 660AV;
+// NuBus '90 slots C/D/E.  Shares the 2 MB $5BF10FD1 ROM with the Centris 660AV;
 // the strap nibble is the only identity input the ROM reads.
 
 #include "av.h"
@@ -17,6 +16,16 @@
 #include "slot_tables.h"
 
 #include <stdint.h>
+
+// NuBus topology: MUNI's three NuBus '90 sockets, C, D and E (the PSC's
+// SInt bits 3-5).  The built-in CIVIC video is pseudo-slot 9, decoded by the
+// board, not a card on this bus.
+static const nubus_slot_decl_t q840av_nubus_slots[] = {
+    {.slot = 0xC, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot C", .fill_order = 1},
+    {.slot = 0xD, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot D", .fill_order = 2},
+    {.slot = 0xE, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot E", .fill_order = 3},
+    {0},
+};
 
 // Four 72-pin SIMM slots of 4, 8, 16 or 32 MB, no RAM on the logic board:
 // the shipping 8/16 MB configurations plus larger populations up to
@@ -31,6 +40,7 @@ static const av_board_desc_t q840av_board_desc = {
     .simm_slots = 4, // slot k = banks 2k/2k+1
     .simm_first_bank = 0,
     .uncached_read_cycles = 6, // single read, 60 ns DRAM at 40 MHz
+    .vram_size = 0x200000, // 2 MB
 };
 
 static const av_board_t q840av_board = {
@@ -69,7 +79,7 @@ const hw_profile_t machine_q840av = {
     .has_audio_in = true, // Singer codec microphone input (singer.md)
     .aux_cpus = q840av_aux_cpus, // the DSP3210 (machine.dsp)
 
-    .nubus_slots = NULL,
+    .nubus_slots = q840av_nubus_slots,
 
     .pram = &pram_defaults_av,
     .family = &av_family,

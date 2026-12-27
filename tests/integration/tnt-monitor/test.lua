@@ -12,12 +12,13 @@ local function until_screen(w, h)
     return spent
 end
 
--- The port and its monitors are published through the profile: four
--- monitors ("no monitor" is not one -- an unplugged port is the connected
--- display being another device).
+-- The port and its monitors are published through the profile: the four
+-- passive-sense monitors and the three multiple-scan displays ("no monitor"
+-- is not one -- an unplugged port is the connected display being another
+-- device).
 local bv = catalog.profile("pm7500").displays.builtin
-assert(#bv.monitors == 4, "the Control port lists four monitors")
-assert(#catalog.profile("pm8500").displays.builtin.monitors == 4, "so does the 8500's")
+assert(#bv.monitors == 7, "the Control port lists seven monitors")
+assert(#catalog.profile("pm8500").displays.builtin.monitors == 7, "so does the 8500's")
 
 -- Open Firmware reads the sense lines and mode-sets Control for the monitor
 -- it finds; the ROM ladder puts the native driver's mode set inside 720 M
@@ -39,6 +40,16 @@ machine.boot{model = "pm7500", ram = 32768, monitor = "portrait", rom = vars.ROM
 until_screen(640, 870)
 assert(machine.screen.source.width == 640, F"portrait: 640 pixels across (got ${machine.screen.source.width})")
 assert(machine.screen.source.height == 870, F"portrait: 870 lines (got ${machine.screen.source.height})")
+
+-- A multiple-scan display answers the extended walk with its scan band, and
+-- the ROM starts the band in its own raster: the 17" at 832 x 624, the 20"
+-- at 1152 x 870.
+for _, m in ipairs({{"multiscan_17", 832, 624}, {"multiscan_20", 1152, 870}}) do
+    machine.boot{model = "pm7500", ram = 32768, monitor = m[1], rom = vars.ROM}
+    until_screen(m[2], m[3])
+    assert(machine.screen.source.width == m[2], F"${m[1]}: ${m[2]} pixels across (got ${machine.screen.source.width})")
+    assert(machine.screen.source.height == m[3], F"${m[1]}: ${m[3]} lines (got ${machine.screen.source.height})")
+end
 
 -- The default is still the 13"/14" strap.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}

@@ -56,14 +56,15 @@ on the built-in display and the card's screen is the second desktop.
 
 ### 1.1 The interrupt controller
 
-Two banks of Events / Mask / Clear / Levels.  Before the NanoKernel's first
-mode acknowledge (a Clear write with bit 31) a bank requests the CPU
-interrupt for an enabled source whose event is latched, or an enabled
-level-type source that is high (bank 1's sources 20–28; bank 2 has none):
-`(events | (levels & level_sources)) & mask` (`hr_request`).  An edge-type
-source held high — an unserviced ATA `INTRQ` — requests nothing once its
-event is cleared; Mac OS X's Heathrow driver depends on it, and stalls in
-an interrupt storm after `Starting Up` without it
+Two banks of Events / Mask / Clear / Levels, the controller Grand Central
+has once (the shared mac-io core, `ppc/macio.c`).  Before the NanoKernel's
+first mode acknowledge (a Clear write with bit 31) a bank requests the CPU
+interrupt for an enabled source whose event is latched: `events & mask`
+(`macio_pic_request`).  A live level is not a term: unmasking a source
+whose line is already high neither sets its event nor requests an
+interrupt, and a source held high — an unserviced ATA `INTRQ` — requests
+nothing once its event is cleared; Mac OS X's Heathrow driver depends on
+it, and stalls in an interrupt storm after `Starting Up` without it
 ([g3.md](../../../reference/machines/g3/g3.md) §5.1).  After the
 acknowledge, the bank drives a latch set by any change of an enabled source
 and dropped by the acknowledge — the TNT law.  DBDMA completions are held levels until their
@@ -115,14 +116,14 @@ BMAC's on bank-2 sources 32/33 (`gos_dbdma_source`).
 - **LocalTalk under Open Transport** (Mac OS 9's native driver on ESCC
   channel B, frames by DBDMA 6/7) needs four things of the ESCC:
   - each channel interrupts on its own source, ch-a `$0F` and ch-b `$10`
-    (`gos_heathrow_scc_irq`, `scc_irq_channels`).  The driver's handler is bound to
+    (`macio_scc_irq`, `scc_irq_channels`).  The driver's handler is bound to
     ch-b alone; with both sources raised, the 68k SCC dispatcher took the
     channel B event first and reset the External/Status latch;
   - only `+$00`–`+$3F` of the `+$13000` aperture reach the cell.  The
     driver writes `$00`, `$01` to `+$A0` before a frame; decoded as A
     control, that left channel A's register pointer at 1, and the driver's
     next "select RR3" landed in WR1 (the decode is shared with Grand
-    Central: `runtime/escc_dbdma.c`);
+    Central: `ppc/escc_dbdma.c`);
   - the Tx Underrun/EOM External/Status interrupt (WR15 bit 6), raised
     when the frame has drained from the Tx FIFO, not inside the WR0
     "reset Tx underrun/EOM" write that ends it — the driver sets the flag

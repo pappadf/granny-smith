@@ -505,14 +505,19 @@ The repository is organized as follows:
       (`machine_build`, with the indexed nodes), the shared chips' classes,
       build operations and connection recipes (`chip_classes`), the
       interrupt router (`machine_irq`), the table-driven I/O dispatch engine every
-      family shares (`board_io`), and the 68k II/Quadra board runtime
+      family shares (`board_io`), the banked-RAM decode every memory
+      controller shares, 68k and PowerPC (`ram_banks`), and the 68k
+      II/Quadra board runtime
       (`m68k_board*`: the board object, descriptor face of the I/O engine,
       ROM overlay, IRQ routing), and the chips several families carry (the
       RBV with `rbv_board` and `mdu_io`, MDU and V8; DAFB, YANCC and the
       `quadra040` board base, MCU and MEMC; Ariel, V8 and PDM)
-    - _ppc/_ — What the PowerPC families share: their build operations
-      (`ppc_build`), Open Firmware NVRAM (`of_nvram`, `nvram8k`) and the
-      mac-io DBDMA glue for the ESCC and SWIM3 (`escc_dbdma`, `swim3_dbdma`)
+    - _ppc/_ — What the PowerPC families share: the family descriptor and
+      its build and connect path (`ppc_build`), Open Firmware NVRAM
+      (`of_nvram`, `nvram8k`), the mac-io core of Grand Central and
+      Heathrow (`macio`: the interrupt controller, the DBDMA engine's view
+      of memory, the SWIM3, sound and MESH cells) and its DBDMA glue for
+      the ESCC and SWIM3 (`escc_dbdma`, `swim3_dbdma`)
     - _glue/_ — GLUE chipset family (macii, iix, iicx, se30: `glue.c`,
       `glue_io.c`) + amu, built-in SE/30 video
     - _mdu/_ — MDU+RBV chipset family (iici, iisi), built-in RBV video

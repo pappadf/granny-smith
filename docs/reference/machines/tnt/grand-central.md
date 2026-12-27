@@ -193,7 +193,7 @@ byte-reversed at exactly these offsets [5], and in MkLinux, whose `GRAND_CENTRAL
 
 | Offset | Register | Access | Function |
 |---|---|---|---|
-| `+$20` | InterruptEvents | read / write-1-to-clear | edge-latched event flags (§3.3) |
+| `+$20` | InterruptEvents | read | edge-latched event flags (§3.3); no driver writes it — all clear through InterruptClear |
 | `+$24` | InterruptMask | read / write | 1 = source enabled |
 | `+$28` | InterruptClear | write | write-1-to-clear pending sources; bit 31 is the mode bit (§3.3) |
 | `+$2C` | InterruptLevels | read | live, ungated level state of every source |

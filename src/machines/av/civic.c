@@ -33,9 +33,11 @@
 #include "psc.h"
 #include "vdc.h"
 
+#include "check_facts.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "log.h"
+#include "machine_build.h"
 #include "memory.h"
 #include "mmu.h"
 #include "scheduler.h"
@@ -99,6 +101,7 @@ struct av_civic {
 
     // --- pointers and construction parameters (not checkpointed) ---
     config_t *cfg;
+    uint32_t vram_fitted; // the graphics VRAM the board carries (1 or 2 MB; civic.h)
     sched_event_t ev_frame; // its event types (scheduler handles)
     // Peers (av_civic_connect): the PSC its slot line (VBL, VDC field) is a
     // source of, and the digitizer its VDCClk gate clocks.
@@ -249,12 +252,12 @@ static void civic_compose(av_civic_t *cv) {
     if (gr_stride < width * bpp / 8u)
         gr_stride = width * bpp / 8u;
     // Nine bits, not eight.  See civic_update_display for why the mask went.
-    uint32_t gr_off = ((civic_get(cv, SLOT_BASEADDR, 9)) << 5) % AV_CIVIC_VRAM_SIZE;
+    uint32_t gr_off = ((civic_get(cv, SLOT_BASEADDR, 9)) << 5) % cv->vram_fitted;
     // The same discipline as the non-overlay scanout: a guest-programmed
     // stride the VRAM cannot back for every row draws no underlay (black)
     // rather than reading past the store.
     const uint8_t *gr = NULL;
-    if ((uint64_t)gr_off + (uint64_t)gr_stride * height <= AV_CIVIC_VRAM_SIZE)
+    if ((uint64_t)gr_off + (uint64_t)gr_stride * height <= cv->vram_fitted)
         gr = cv->vram + gr_off;
 
     // The window rect, inverted from the driver's programming:
@@ -396,11 +399,11 @@ static void civic_update_display(av_civic_t *cv) {
         // cannot back scans nothing rather than reading past the end.
         // Held blanked after /RESET, VRAM is refused and the idle overlay
         // buffer (640x480x4, room for the 1 bpp raster) scans as black.
-        uint32_t off = base % AV_CIVIC_VRAM_SIZE;
+        uint32_t off = base % cv->vram_fitted;
         if (cv->blanked)
-            display_set_scanout(d, NULL, AV_CIVIC_VRAM_SIZE, off, stride, width, height, cv->compose, 640u * 480u * 4u);
+            display_set_scanout(d, NULL, cv->vram_fitted, off, stride, width, height, cv->compose, 640u * 480u * 4u);
         else
-            display_set_scanout(d, cv->vram, AV_CIVIC_VRAM_SIZE, off, stride, width, height, NULL, 0);
+            display_set_scanout(d, cv->vram, cv->vram_fitted, off, stride, width, height, NULL, 0);
     }
     d->clut = clut;
     d->clut_len = clut_len;
@@ -687,8 +690,17 @@ const reg_port8_t av_civic_clk_port = {.read = clk_port_read, .write = clk_port_
 void av_civic_install_memory(config_t *cfg, av_civic_t *cv) {
     // VRAM: a claim of direct writable pages, which the 040 walker and DMA
     // reach by physical address too (they read the page table).
-    memory_claim_host(cfg->memory_map, AV_CIVIC_VRAM_BASE, AV_CIVIC_VRAM_SIZE, cv->vram, AV_CIVIC_VRAM_SIZE, true, 1,
-                      "CIVIC VRAM");
+    // VRAM as fitted (civic.h): all 2 MB, or the first megabyte and the
+    // video-in buffer's budget with the rest of the second megabyte unbacked.
+    if (cv->vram_fitted >= AV_CIVIC_VRAM_SIZE) {
+        memory_claim_host(cfg->memory_map, AV_CIVIC_VRAM_BASE, AV_CIVIC_VRAM_SIZE, cv->vram, AV_CIVIC_VRAM_SIZE, true,
+                          1, "CIVIC VRAM");
+    } else {
+        memory_claim_host(cfg->memory_map, AV_CIVIC_VRAM_BASE, cv->vram_fitted, cv->vram, cv->vram_fitted, true, 1,
+                          "CIVIC VRAM");
+        memory_claim_host(cfg->memory_map, AV_CIVIC_VRAM_BASE + 0x100000u, AV_CIVIC_VIDIN_END - 0x100000u,
+                          cv->vram + 0x100000u, AV_CIVIC_VIDIN_END - 0x100000u, true, 1, "CIVIC video-in VRAM");
+    }
 
     // The low CIVIC register alias at $50036000 (the island row at $36000
     // serves the $50F36000 face).
@@ -717,11 +729,12 @@ static uint64_t civic_fb_base(void *owner) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_civic_t, cfg);
 
-av_civic_t *av_civic_init(config_t *cfg, uint8_t sense) {
+av_civic_t *av_civic_init(config_t *cfg, uint8_t sense, uint32_t vram_fitted) {
     av_civic_t *cv = calloc(1, sizeof(*cv));
     if (!cv)
         return NULL;
     cv->cfg = cfg;
+    cv->vram_fitted = (vram_fitted && vram_fitted < AV_CIVIC_VRAM_SIZE) ? vram_fitted : AV_CIVIC_VRAM_SIZE;
     ramdac_seq_init(&cv->seb, RAMDAC_RGBA); // Sebastian: four bytes per entry, one index
     cv->vram = calloc(1, AV_CIVIC_VRAM_SIZE);
     if (!cv->vram) {
@@ -831,3 +844,70 @@ void av_civic_checkpoint(av_civic_t *cv, checkpoint_t *cp) {
 display_t *av_civic_display(av_civic_t *cv) {
     return cv ? &cv->display : NULL;
 }
+
+// ============================================================
+// The object (machine_build.h): machine.board.display
+// ============================================================
+
+static void av_civic_life_save(void *self, checkpoint_t *cp) {
+    av_civic_checkpoint((av_civic_t *)self, cp);
+}
+static void av_civic_life_load(void *self, checkpoint_t *cp) {
+    av_civic_load((av_civic_t *)self, cp);
+}
+static bool av_civic_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {av_civic_registers_size(), AV_CIVIC_VRAM_SIZE};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
+}
+
+// Power-on: VRAM lost and the first picture black (a restore loads real
+// pixels), the frame clock running.
+static void part_power_on_av_civic(void *obj) {
+    av_civic_power_on((av_civic_t *)obj);
+}
+
+// CIVIC + Sebastian video (Hi-Res 640x480 monitor, the board's VRAM).  On /RESET
+// its sync goes off until the ROM re-enables video.
+static void av_civic_life_reset(void *self) {
+    av_civic_reset(self);
+}
+static const object_life_t av_civic_life = {.save = av_civic_life_save,
+                                            .load = av_civic_life_load,
+                                            .check = av_civic_life_check,
+                                            .power_on = part_power_on_av_civic,
+                                            .reset = av_civic_life_reset};
+// Its scanout as the machine's display (display_role_ops_t).
+static display_t *av_civic_role_display(void *self) {
+    return av_civic_display(self);
+}
+static const display_role_ops_t av_civic_display_role = {.display = av_civic_role_display};
+static void *av_civic_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    // The built-in port's sense lines, the strap the description gives, and
+    // the VRAM the board carries
+    const av_board_desc_t *desc = ((const av_board_t *)cfg->machine->board)->desc;
+    return av_civic_init(cfg, (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE),
+                         desc->vram_size);
+}
+static void av_civic_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_civic_delete(state);
+}
+static const object_build_ops_t av_civic_build = {.construct = av_civic_construct, .destroy = av_civic_destroy};
+// The frame clock (saved)
+static const event_decl_t av_civic_events[] = {
+    {"frame", true },
+    {NULL,    false}
+};
+
+const class_desc_t av_civic_class = {
+    .events = av_civic_events,
+    .build = &av_civic_build,
+    .life = &av_civic_life,
+    .name = "civic",
+    .role = "display",
+    .role_ops = &av_civic_display_role,
+    .doc = "CIVIC and Sebastian: the AV Quadras' built-in video",
+};

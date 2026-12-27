@@ -67,19 +67,6 @@ void ppc_set_ext_irq(ppc_t *p, bool level) {
     s_line = level ? 1 : 0;
 }
 
-// --- the AWACS block is not exercised here (it has its own datapath in
-// machines/tnt/awacs.c); the island dispatch references it, so stub it ---
-uint32_t tnt_awacs_read32(tnt_sound_t *snd, uint32_t offset) {
-    (void)snd;
-    (void)offset;
-    return 0;
-}
-void tnt_awacs_write32(tnt_sound_t *snd, uint32_t offset, uint32_t value) {
-    (void)snd;
-    (void)offset;
-    (void)value;
-}
-
 // --- the SCSI apertures belong to mesh.c / the shared 53C96 model;
 // the island dispatch references them, so stub them the same way ---
 // --- The PCI core (core/peripherals/pci/), which this suite does not link:
@@ -167,18 +154,80 @@ pulse_t *scc_rx_arrived(scc_t *scc) {
     return &none;
 }
 
-uint8_t tnt_swim3_read(tnt_fdc_t *fdc, uint32_t off) {
-    (void)fdc;
-    (void)off;
+// --- The shared mac-io cells (ppc/macio.c) this suite does not exercise:
+// the AWACS cell, the SWIM3 and its DBDMA port, the cells' scheduler.  The
+// island dispatch and the cells' build operations reference them. ---
+void davbus_register_events(davbus_host_t *h) {
+    (void)h;
+}
+void davbus_init(davbus_host_t *h) {
+    (void)h;
+}
+void davbus_connect(davbus_host_t *h) {
+    (void)h;
+}
+void davbus_reset(davbus_host_t *h) {
+    (void)h;
+}
+void davbus_teardown(davbus_host_t *h) {
+    (void)h;
+}
+uint32_t davbus_read32(davbus_host_t *h, uint32_t offset) {
+    (void)h, (void)offset;
     return 0;
 }
-uint8_t tnt_swim3_peek(tnt_fdc_t *fdc, uint32_t off) {
-    return tnt_swim3_read(fdc, off); // the stubs have no side effects to avoid
+void davbus_write32(davbus_host_t *h, uint32_t offset, uint32_t value) {
+    (void)h, (void)offset, (void)value;
 }
-void tnt_swim3_write(tnt_fdc_t *fdc, uint32_t off, uint8_t value) {
-    (void)fdc;
-    (void)off;
-    (void)value;
+const event_decl_t swim3_events[] = {{0}};
+void swim3_register_events(swim3_t *sw) {
+    (void)sw;
+}
+void swim3_xfer_register_events(swim3_t *sw) {
+    (void)sw;
+}
+void swim3_checkpoint(const swim3_t *sw, struct checkpoint *cp) {
+    (void)sw, (void)cp;
+}
+void swim3_restore(swim3_t *sw, struct checkpoint *cp) {
+    (void)sw, (void)cp;
+}
+uint8_t swim3_read(swim3_t *sw, unsigned reg) {
+    (void)sw, (void)reg;
+    return 0;
+}
+uint8_t swim3_peek(swim3_t *sw, unsigned reg) {
+    return swim3_read(sw, reg); // the stubs have no side effects to avoid
+}
+void swim3_write(swim3_t *sw, unsigned reg, uint8_t value) {
+    (void)sw, (void)reg, (void)value;
+}
+void swim3_dbdma_init(swim3_dbdma_t *p, struct dbdma *dbdma, int chan, void (*set_irq)(void *ctx, bool level),
+                      void *irq_ctx) {
+    (void)p, (void)dbdma, (void)chan, (void)set_irq, (void)irq_ctx;
+}
+void swim3_dbdma_bind(swim3_dbdma_t *p, swim3_t *chip, struct floppy *fd, struct scheduler *sched) {
+    (void)p, (void)chip, (void)fd, (void)sched;
+}
+// Control's saved depth (control.c), an attribute of the Grand Central node
+// this suite does not read.
+value_t tnt_gc_attr_control_depth(struct object *self, const struct member *m) {
+    (void)self, (void)m;
+    return val_uint(1, 0);
+}
+value_t tnt_gc_attr_control_depth_set(struct object *self, const struct member *m, value_t in) {
+    (void)self, (void)m;
+    value_free(&in);
+    return val_none();
+}
+// The family's I/O chip lookup (machine.interrupt_switch's path): this suite
+// drives the controller directly.
+void *ppc_family_io(struct config *cfg) {
+    (void)cfg;
+    return NULL;
+}
+void scheduler_forget_source(struct scheduler *restrict s, void *source) {
+    (void)s, (void)source;
 }
 
 // --- MACE (machines/tnt/tnt_mace.c); the island dispatch references it ---
@@ -196,13 +245,13 @@ void tnt_mace_write(tnt_gc_t *gc, uint32_t off, uint8_t value) {
     (void)value;
 }
 
-uint8_t tnt_lcd_read8(tnt_lcd_t *l, uint32_t offset) {
-    (void)l;
+uint8_t tnt_gbus_dev3_read8(tnt_gbus_t *g, uint32_t offset) {
+    (void)g;
     (void)offset;
     return 0x1C; // a mark: the board-guard test tells a decoded LCD from open bus
 }
-void tnt_lcd_write8(tnt_lcd_t *l, uint32_t offset, uint8_t value) {
-    (void)l;
+void tnt_gbus_dev3_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value) {
+    (void)g;
     (void)offset;
     (void)value;
 }
@@ -472,9 +521,13 @@ static void gc_dbdma_irq(void *ctx, uint32_t chan) {
 }
 
 static void fixture(void) {
-    struct dbdma *dbdma = s_gc.dbdma;
+    struct dbdma *dbdma = s_gc.mio.dbdma;
     memset(&s_gc, 0, sizeof(s_gc));
     memset(s_nvram, 0, sizeof(s_nvram));
+    // The shared mac-io core as the construct wires it: one bank, DBDMA
+    // channels 0-10 its sources 0-10, the ESCC's ports on 4-7.
+    macio_init(&s_gc.mio, "Grand Central", 1, NULL, DBDMA_CHANNELS_GRAND_CENTRAL, NULL);
+    s_gc.mio.chan = (macio_channels_t){.swim3 = 1, .mesh = 10, .scca_tx = 4, .scca_rx = 5};
     s_gc.nvram = s_nvram;
     s_gc.desc = &s_board;
     memset(&s_cfg, 0, sizeof(s_cfg));
@@ -484,10 +537,10 @@ static void fixture(void) {
     s_gc.machine = &s_cfg;
     if (dbdma)
         dbdma_delete(dbdma);
-    s_gc.dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
+    s_gc.mio.dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t port = {.read_block = mem_read, .write_block = mem_write};
-    *dbdma_mem(s_gc.dbdma) = port;
-    pulse_connect(dbdma_irq(s_gc.dbdma), gc_dbdma_irq, &s_gc);
+    *dbdma_mem(s_gc.mio.dbdma) = port;
+    pulse_connect(dbdma_irq(s_gc.mio.dbdma), gc_dbdma_irq, &s_gc);
     memset(s_mem, 0, sizeof(s_mem));
     tnt_gc_reset(&s_gc);
     // The island byte decode and its VIA/SCC rows (the machine does this

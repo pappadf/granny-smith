@@ -64,4 +64,9 @@ uint8_t yancc_read(yancc_t *y, uint32_t off, bool peek, uint32_t pc);
 // A byte write at `off`; re-drives the error request when it changes.
 void yancc_write(yancc_t *y, uint32_t off, uint8_t value, uint32_t pc);
 
+// The bridge object (machine.board.nubus_bridge) the 040 boards build: its
+// params point to the chip's name.
+struct class_desc;
+extern const struct class_desc yancc_class;
+
 #endif // GS_MACHINES_MCU_YANCC_H

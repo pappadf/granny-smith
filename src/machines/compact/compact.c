@@ -51,6 +51,7 @@
 #include "memory_class.h"
 #include "mouse.h"
 #include "pram_defaults.h"
+#include "ram_banks.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
@@ -172,6 +173,7 @@ typedef struct compact_state {
     adb_xcvr_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
     scsi_t *scsi; // NULL on the 128K and 512K
     floppy_t *floppy;
+    ram_banks_t ram; // the RAM decode (ram_banks.h)
 } compact_state_t;
 
 // The VIA's aperture: the 6522's register select on A12..A9 (16 registers
@@ -457,16 +459,21 @@ static uint32_t compact_phase_read_uint32(void *dev, uint32_t addr) {
 // picks the row) -- not a wrap of the 2.5 MB total, which would alias
 // $280000 onto $000000.  The SE ROM's memory sizing depends on it (Guide 2e,
 // ch. 5, Figures 5-2 to 5-4).
-static void compact_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = ((compact_state_t *)owner)->cfg;
-    uint32_t a = page << MEM_PAGE_SHIFT, off;
-    if (a < memory_ram_size(cfg->memory_map))
-        off = a;
-    else if (memory_ram_size(cfg->memory_map) == COMPACT_RAM_2_5MB)
-        off = COMPACT_RAM_ROW_2MB + ((a - COMPACT_RAM_ROW_2MB) % (COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB));
-    else
-        off = a % memory_ram_size(cfg->memory_map);
-    *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = ram_native_pointer(cfg->memory_map, 0) + off};
+static void compact_map_ram(compact_state_t *st) {
+    config_t *cfg = st->cfg;
+    uint32_t ram_size = memory_ram_size(cfg->memory_map);
+    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, COMPACT_ROM_START, "RAM");
+    if (ram_size == COMPACT_RAM_2_5MB) {
+        const ram_window_t rows[2] = {
+            {0,                   COMPACT_RAM_ROW_2MB,                     ram,                       COMPACT_RAM_ROW_2MB},
+            {COMPACT_RAM_ROW_2MB, COMPACT_ROM_START - COMPACT_RAM_ROW_2MB, ram + COMPACT_RAM_ROW_2MB,
+             COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB                                                                     },
+        };
+        ram_banks_decode(&st->ram, rows, 2);
+    } else {
+        ram_banks_decode(&st->ram, &(ram_window_t){0, COMPACT_ROM_START, ram, ram_size}, 1);
+    }
 }
 
 // The ROM's window, $400000-$4FFFFF: the image mirrored, read-only.  On the
@@ -495,12 +502,7 @@ static void compact_resolve_rom(void *owner, uint32_t page, decode_side_t *rd, d
 static void compact_memory_layout_init(compact_state_t *st) {
     config_t *cfg = st->cfg;
     const compact_board_t *board = compact_board(cfg);
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
-                                                    .base = 0,
-                                                    .size = COMPACT_ROM_START,
-                                                    .level = 1,
-                                                    .resolve = compact_resolve_ram,
-                                                    .name = "RAM"});
+    compact_map_ram(st); // the strapped decode, once
     memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
                                                     .base = COMPACT_ROM_START,
                                                     .size = COMPACT_ROM_END - COMPACT_ROM_START,

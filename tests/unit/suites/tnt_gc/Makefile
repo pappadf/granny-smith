@@ -18,6 +18,7 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/machines/tnt/grand_central.c \
                 ../../../../src/machines/runtime/board_io.c \
                 ../../../../src/machines/ppc/escc_dbdma.c \
+                ../../../../src/machines/ppc/macio.c \
                 ../../../../src/machines/ppc/of_nvram.c \
                 ../../../../src/machines/runtime/pram_defaults.c \
                 ../../../../src/core/peripherals/pram_image.c \

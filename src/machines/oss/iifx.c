@@ -33,6 +33,7 @@
 #include "nubus.h"
 #include "oss.h"
 #include "pram_defaults.h"
+#include "ram_banks.h"
 #include "regfile.h"
 #include "rom.h"
 #include "rtc.h"
@@ -175,6 +176,7 @@ typedef struct iifx_state {
     iifx_scsi_dma_t *dma; // the SCSI DMA wrapper (machine.scsi_dma), its own object
 
     memory_interface_t io_interface;
+    ram_banks_t ram; // the RAM decode (ram_banks.h)
     board_io_t iifx_io; // device context for the shared board_io engine
     cpuid_page_t cpuid; // the machine-ID register page at $5FFFF000
 
@@ -579,8 +581,9 @@ static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots
     // which the ROM sizes correctly as a single contiguous 32 MB region.
     // RAM larger than the decode window still maps in full (the ROM's
     // descending probe walks above the window), so the span is the larger.
-    memory_claim_host(cfg->memory_map, 0, ram_size > IIFX_RAM_WINDOW ? ram_size : IIFX_RAM_WINDOW, ram_base, ram_size,
-                      true, 1, "RAM");
+    uint32_t span = ram_size > IIFX_RAM_WINDOW ? ram_size : IIFX_RAM_WINDOW;
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, span, "RAM");
+    ram_banks_decode(&st->ram, &(ram_window_t){0, span, ram_base, ram_size}, 1); // the strapped decode, once
 
     // The overlay and its trip-wire over the ROM window ("ROM switch"):
     // while armed the window is the trigger device, once dropped the ROM

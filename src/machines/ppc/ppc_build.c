@@ -10,20 +10,28 @@
 
 #include "adb.h"
 #include "appletalk.h"
+#include "card_slots.h"
 #include "chip_classes.h"
 #include "config_seed.h"
+#include "debug.h"
 #include "iw_printer.h"
 #include "log.h"
 #include "machine_build.h"
 #include "machine_irq.h"
 #include "memory.h"
 #include "memory_class.h"
+#include "pci.h"
 #include "ppc.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
 #include "system_internal.h"
 #include "via.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+LOG_CLASS(ppc_family);
 
 // ============================================================================
 // Constants and Macros
@@ -89,4 +97,96 @@ void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_
     machine_connect_cuda_via1(core->cuda, core->via1, core->rtc);
     // Every PowerPC model here has soft power: Cuda's PwrDown switches it off
     pulse_connect(cuda_power_off(core->cuda), system_power_off_pulse, NULL);
+}
+
+// ============================================================================
+// The family path
+// ============================================================================
+
+// The descriptor behind a profile's family operations (their container).
+static const ppc_family_t *family_of_profile(const hw_profile_t *m) {
+    return (const ppc_family_t *)m->family;
+}
+
+const ppc_family_t *ppc_family_of(const config_t *cfg) {
+    return family_of_profile(cfg->machine);
+}
+
+// The node at the dotted `path` under `node`, one built child per component.
+static struct object *built_path(config_t *cfg, struct object *node, const char *path) {
+    char part[64];
+    while (node && *path) {
+        size_t n = strcspn(path, ".");
+        if (n >= sizeof part)
+            return NULL;
+        memcpy(part, path, n);
+        part[n] = 0;
+        char *br = strchr(part, '['); // an indexed entry, name[i]
+        if (br) {
+            *br = 0;
+            node = machine_indexed_entry(cfg, node, part, atoi(br + 1));
+        } else {
+            node = machine_built_node(cfg, node, part);
+        }
+        path += n + (path[n] == '.');
+    }
+    return node;
+}
+
+void *ppc_family_io(config_t *cfg) {
+    return machine_built_state(cfg, built_path(cfg, machine_object(), ppc_family_of(cfg)->io_chip));
+}
+
+void ppc_family_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const ppc_family_t *f = family_of_profile(p->profile);
+    ppc_core_opts_t o = {0};
+    f->core_opts(p, &o);
+    ppc_core_children(e, p, &o, f->lowspeed, f->io_chip);
+    f->emit_board(e, p);
+}
+
+// A PCI slot's strapped INT line: the I/O chip's source its slot entry names.
+// The receiver of the slots' lines (card_slots_connect_irq), the machine as `rx`.
+static void family_slot_irq(void *rx, int slot, bool active) {
+    config_t *cfg = rx;
+    const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
+    if (!d || d->int_line <= 0) {
+        LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
+        return;
+    }
+    ppc_family_of(cfg)->set_source(ppc_family_io(cfg), d->int_line, active);
+}
+
+// The frame tick (scheduler_frame): the 60.15 Hz reference into VIA1 CA1,
+// then the family's share.  Also media insertion polling and the display's
+// re-upload mark, through the cards' VBLs.
+static void family_vbl(void *rx, uint32_t word) {
+    (void)word;
+    config_t *cfg = rx;
+    via_pulse_c(machine_built_child(cfg, machine_object(), "via1"), 0, 0); // VBL: CA1 low then high
+    ppc_family_of(cfg)->tick(cfg);
+}
+
+void ppc_family_connect(struct object *self, config_t *cfg) {
+    const ppc_family_t *f = ppc_family_of(cfg);
+    ppc_core_t core;
+    ppc_core_cells(cfg, self, &core);
+    // The core's low-speed cells under the I/O chip whose cells they are
+    struct object *io = built_path(cfg, self, f->io_chip);
+    machine_node_move(via_object(core.via1), io, NULL);
+    machine_node_move(cuda_object(core.cuda), io, NULL);
+    machine_node_move(rtc_object(core.rtc), io, NULL);
+    machine_node_move(scc_object(core.scc), io, NULL);
+    if (f->place)
+        f->place(cfg, self, io);
+    cfg->debugger = debug_init();
+    void *chip = machine_built_state(cfg, io);
+    if (f->connect)
+        f->connect(cfg, &core, chip);
+    f->take_core(chip, &core, cfg->machine->id);
+    ppc_core_connect(cfg, &core, f->lowspeed, chip);
+    if (f->set_source)
+        card_slots_connect_irq(cfg, family_slot_irq, cfg); // the slots' INT lines into the I/O chip
+    pulse_connect(scheduler_frame(cfg->scheduler), family_vbl, cfg); // the frame tick
 }
