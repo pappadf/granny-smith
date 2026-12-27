@@ -41,7 +41,6 @@
 #include "api.h"
 #include "appletalk.h"
 #include "checkpoint.h"
-#include "checkpoint_machine.h"
 #include "core_init.h"
 #include "cpu.h"
 #include "host_keys.h"

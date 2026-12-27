@@ -34,7 +34,6 @@
 #include "adb.h"
 #include "appletalk.h"
 #include "checkpoint.h"
-#include "checkpoint_machine.h"
 #include "consistency.h"
 #include "cpu.h"
 #include "debug.h"

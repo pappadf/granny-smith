@@ -37,7 +37,6 @@
 #include "io/io_worker.h"
 
 #include "log.h"
-#include "system.h"
 
 LOG_USE_CLASS(image);
 

@@ -20,12 +20,10 @@
 
 #include "image_hfs.h"
 #include "common.h"
-#include "image.h"
 #include "image_part.h"
 #include "log.h"
 #include "mac_disk_layout.h"
 #include "macroman.h"
-#include "storage.h"
 #include "vbuf.h"
 
 #include <errno.h>

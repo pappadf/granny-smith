@@ -31,7 +31,6 @@
 #include "host_input.h" // host_input_ops_t
 #include "image.h"
 #include "image_kind.h"
-#include "io_leaf.h"
 #include "iw_printer.h"
 #include "lisa_fdc.h"
 #include "lisa_keymap.h"

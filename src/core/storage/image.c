@@ -25,7 +25,6 @@
 #include "source.h"
 #include "status.h"
 #include "storage_util.h"
-#include "system.h"
 #include "udif_writer.h"
 
 #include <errno.h>
