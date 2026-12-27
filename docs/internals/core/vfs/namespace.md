@@ -130,4 +130,4 @@ Mounts are not checkpointed; they are rebuilt on demand.
 
 [../storage/source.md](../storage/source.md),
 [../storage/image.md](../storage/image.md),
-[../storage/target-filesystems.md](../storage/target-filesystems.md).
+[target-filesystems.md](target-filesystems.md).

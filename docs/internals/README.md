@@ -42,8 +42,8 @@ specifications beside the code, in `src/peeler/docs/`.
 | `core/peripherals/nubus_generic_vrom.md` | the generic vROM generator `src/core/peripherals/nubus/gsvrom_data.c` (`gsvrom.h`) |
 | `core/peripherals/nubus/cards/display_card_8_24.md` | `src/core/peripherals/nubus/cards/jmfb.c` — the source keeps Apple's ASIC codename `jmfb` |
 | `core/scheduler/timing.md` | the I/O bus cycle penalties and clock frequencies of `src/core/scheduler/scheduler.c` |
-| `core/storage/target-filesystems.md` | the APM/HFS/UFS readers `src/core/storage/image_apm.c`, `image_hfs.c`, `image_ufs.c` |
 | `core/storage/bare-volume-wrapper.md` | the bare-volume wrapper `src/core/storage/image_wrap.c` plus its `gsdisk/` driver (added by #204, placed here by the mirror rule) |
+| `core/vfs/target-filesystems.md` | the filesystem readers `src/core/vfs/fs_hfs.c`, `fs_mfs.c`, `fs_ufs.c`, `fs_iso9660.c` and the APM parser `src/core/storage/image_apm.c` they sit on |
 | `machines/lisa/fdc.md` | `src/machines/lisa/lisa_fdc.c` — the doc drops the `lisa_` prefix |
 | `machines/lisa/mmu.md` | `src/core/memory/lisa_mmu.c` — the doc drops the `lisa_` prefix and stays with the Lisa family |
 | `machines/lisa/profile.md` | `src/machines/lisa/lisa_profile.c` — the doc drops the `lisa_` prefix |

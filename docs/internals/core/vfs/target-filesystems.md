@@ -22,7 +22,7 @@ shell / web terminal     files.partmap | files.identify | files.ls | files.list 
                     │
         ┌───────────┼───────────────┐
    APM parser    HFS walker      UFS walker
- (image_apm.c)  (image_hfs.c)   (image_ufs.c)
+ (image_apm.c)   (fs_hfs.c)      (fs_ufs.c)
         └───────────┬───────────────┘
               byte sources (source.h) ── an image (image_source), a file
                                          inside another volume, an archive member
@@ -310,7 +310,7 @@ int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork,
   (8 inline extents, UTF-16 names).
 - The walker reads through a byte source, so a volume
   may be a partition of a host image, a file inside another volume, or an
-  archive member ([../vfs/namespace.md](../vfs/namespace.md)).
+  archive member ([../vfs/namespace.md](namespace.md)).
 - The catalog follows its overflow extents like any fork. The EO file is
   loaded from its own inline extents only: it never has overflow extents of
   its own.
@@ -426,7 +426,10 @@ Two resolver variants:
 ### In-image path grammar
 
 `parse_image_path` (in `image_vfs.c`) splits the tail; `ns_disk.c` interprets
-it for a disk image:
+it for a disk image, driving each partition's filesystem through the
+`fs_ops_t` its reader exports (`hfs_fs_ops`, `ufs_fs_ops`, `mfs_fs_ops`,
+`iso_fs_ops`; declared in `namespace.h`), so the namespace never branches on
+the filesystem:
 
 ```
 /                              → mount root (lists partitionN)
@@ -628,11 +631,11 @@ The web frontend runs these through the **Terminal console**
 | `src/core/vfs/vfs_class.c` | Object-model `files.ls` / `files.cat` / `files.mkdir` bindings |
 | `src/core/storage/image_apm.{c,h}` | Pure APM parser |
 | `src/core/storage/image_volume.{c,h}` | `volume_sniff`: the one APM / HFS / HFS+ / HFSX / MFS / UFS / ISO 9660 classifier (registry detector, VFS open, `files.identify`, wrapper sniff, UDIF table name) |
-| `src/core/storage/mac_disk_layout.h` | DDM, APM entry and volume-header field offsets and signatures, shared by the parser, the wrapper and the classifier |
-| `src/core/storage/image_hfs.{c,h}` | HFS catalog + Extents Overflow walker, fork reader |
-| `src/core/storage/image_ufs.{c,h}` | UFS-1 superblock + inode walker, file reader |
-| `src/core/storage/image_mfs.{c,h}` | MFS directory + allocation-map reader, fork reader |
-| `src/core/storage/image_iso9660.{c,h}` | ISO 9660 descriptor + directory reader (Joliet, Rock Ridge), file reader |
+| `src/core/storage/mac_disk_layout.h` | DDM, APM entry and volume-header field offsets and every volume signature, shared by the parser, the wrapper, the classifier and the readers |
+| `src/core/vfs/fs_hfs.{c,h}` | HFS catalog + Extents Overflow walker, fork reader; its `fs_ops_t` |
+| `src/core/vfs/fs_ufs.{c,h}` | UFS-1 superblock + inode walker, file reader; its `fs_ops_t` |
+| `src/core/vfs/fs_mfs.{c,h}` | MFS directory + allocation-map reader, fork reader; its `fs_ops_t` |
+| `src/core/vfs/fs_iso9660.{c,h}` | ISO 9660 descriptor + directory reader (Joliet, Rock Ridge), file reader; its `fs_ops_t` |
 | `src/core/macroman.{c,h}` | MacRoman → UTF-8 transcoder (shared) |
 | `src/core/storage/storage_class.c` | `files.partmap/identify/mounts/unmount` |
 | `src/core/shell/cmd_cp.c` | `cp` (VFS-backed, supports image→host) |

@@ -943,7 +943,7 @@ typed-dispatch and introspection surface.
   has no real OPFS dates, so the Filesystem tab reads those from OPFS itself).
   The tree shows both as its Size and Date modified columns. `expandable`
   marks a file the core can open as a tree; the Filesystem tree expands
-  exactly those; see [`target-filesystems.md`](../internals/core/storage/target-filesystems.md).
+  exactly those; see [`target-filesystems.md`](../internals/core/vfs/target-filesystems.md).
 - **`files.cp(src, dst, [recursive])`** — copy, including *out of* an image into
   OPFS (backs copy-out and Save to computer…). **`files.rm(path)`** /
   **`files.mv(src, dst)`** — recursive remove / move, run worker-side so
