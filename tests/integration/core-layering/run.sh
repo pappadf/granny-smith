@@ -102,6 +102,7 @@ gos_grackle_class
 gos_heathrow_class
 host_input_class
 i2c_bus_class
+iifx_scsi_dma_class
 image_class
 iop_scc_class
 iop_swim_class
