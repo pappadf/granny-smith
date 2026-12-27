@@ -11,6 +11,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "image_kind.h"
+#include "image_moof.h"
 #include "storage.h"
 #include "value.h"
 
@@ -60,6 +61,21 @@ uint32_t image_get_tag_bytes(const image_t *image);
 // True when sector `block` is in the image's delta (written since its base,
 // as far as the storage's modification bitmap knows; storage.h)
 bool image_block_in_delta(image_t *image, uint64_t block);
+
+// === The bit-level capture (image_moof.h) ===
+
+// True when the image was opened from a bit-level capture (and the capture
+// has not failed to parse).  Builds nothing.
+bool image_has_capture(const image_t *img);
+
+// The image's capture store, built on the first call; NULL for an image
+// with none (or out of memory, logged once, after which the image is served
+// as a plain sector image).  Emulator thread only.
+image_capture_t *image_capture(image_t *img);
+
+// What the capture held for a block (a sector, in image order).
+// IMAGE_SECTOR_OK for any image with no capture.
+image_sector_status_t image_sector_status(image_t *img, uint64_t block);
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 //

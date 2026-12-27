@@ -7,7 +7,6 @@
 
 #include "image_udif.h"
 #include "common.h"
-#include "udif_layout.h"
 
 #include "codec.h"
 

@@ -178,7 +178,7 @@ restore; only bytes the guest wrote that never formed a sector
    of a 400K disk): the track is laid down from the image's sectors and tags
    as a Mac formats it — 2:1 interleave, self-sync before each field — and
    padded with sync to the zone's length (9,320 down to 6,224 bytes).
-2. **A bit-level capture** (a MOOF; `src/core/storage/image_capture.h`)
+2. **A bit-level capture** (a MOOF; `src/core/storage/image_moof.h`)
    **whose sectors the image still holds**: the captured revolution itself,
    framed as the IWM frames it in steady state (`gcr_frame_revolution`), so
    gaps, marks and fields that are not sectors reach the guest as they were

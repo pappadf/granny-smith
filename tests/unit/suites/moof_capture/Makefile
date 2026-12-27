@@ -1,5 +1,5 @@
 # A MOOF's bit-level capture served to the IWM / SWIM GCR read path
-# (src/core/storage/image_capture.c and floppy_media_track in
+# (src/core/storage/image_moof.c and floppy_media_track in
 # src/core/peripherals/floppy_gcr.c): the content rule that decides between
 # the captured track, a splice of changed sectors into it and a track laid
 # down from the sectors; unreadable sectors; the write-protect flag; a

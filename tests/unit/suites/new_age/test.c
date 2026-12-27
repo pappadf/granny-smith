@@ -87,9 +87,9 @@ uint64_t disk_size(image_t *disk) {
 // touching it comes back short, as image.c returns it.
 static long s_bad_sector = -1;
 
-// The capture store (image_capture.c) is the storage layer's: these suites'
+// The capture store (image_moof.c) is the storage layer's: these suites'
 // media have none.
-#include "image_capture.h"
+#include "image_moof.h"
 #include "stub_event_type.h"
 
 bool image_has_capture(const image_t *img) {

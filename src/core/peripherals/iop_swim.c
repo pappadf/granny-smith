@@ -98,7 +98,7 @@
 #include "floppy.h"
 #include "floppy_geometry.h"
 #include "image.h"
-#include "image_capture.h"
+#include "image_moof.h"
 #include "log.h"
 #include "memory.h"
 #include "mmu.h"

@@ -16,7 +16,6 @@
 #include "gcr.h"
 #include "gs_assert.h"
 #include "host_file.h"
-#include "image_capture.h"
 #include "image_internal.h"
 #include "image_moof.h"
 #include "image_udif.h"
@@ -1260,6 +1259,32 @@ static const source_ops_t img_src_ops = {img_src_read, img_src_size, img_src_key
 // An open image as a byte source that does not own the image
 source_t *image_source(image_t *img) {
     return img ? source_new(&img_src_ops, img, NULL) : NULL;
+}
+
+// ============================================================================
+// The bit-level capture behind an image (image_moof.h)
+// ============================================================================
+
+// True when the image was opened from a capture that has not failed to parse
+bool image_has_capture(const image_t *img) {
+    return img && img->capture_src && !img->capture_failed;
+}
+
+// The image's capture store, built on first use
+image_capture_t *image_capture(image_t *img) {
+    if (!image_has_capture(img))
+        return NULL;
+    if (!img->capture) {
+        img->capture = image_capture_build(img->capture_src);
+        if (!img->capture)
+            img->capture_failed = true; // tried once; a plain sector image from here on
+    }
+    return img->capture;
+}
+
+// What the capture held for a block of the image
+image_sector_status_t image_sector_status(image_t *img, uint64_t block) {
+    return image_capture_sector_status(image_capture(img), block);
 }
 
 // ============================================================================

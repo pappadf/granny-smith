@@ -8,7 +8,6 @@
 #include "codec.h"
 #include "common.h"
 #include "gcr.h"
-#include "image_capture.h"
 #include "image_internal.h"
 #include "image_moof.h"
 #include "test_assert.h"

@@ -381,7 +381,7 @@ images: an image exists only as the child of a bay.
 | `sectors` | uint | 512-byte sectors |
 | `tag_bytes` | uint | T: 0, 12 or 20 |
 | `writable` | bool | the guest may write it (false = write-protected) |
-| `capture` | bool | a bit-level capture (a MOOF) is kept beside the sectors; a GCR drive reads its tracks (`image_capture.h`) |
+| `capture` | bool | a bit-level capture (a MOOF) is kept beside the sectors; a GCR drive reads its tracks (`image_moof.h`) |
 | `delta` | string | instance stem; `""` when read-only |
 | `reads` / `writes` / `read_errors` | uint, volatile | I/O counters |
 | `export(path, [codec])` | → `true` or error | I/O job; §2.8 |

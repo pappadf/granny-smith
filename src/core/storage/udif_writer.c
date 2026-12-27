@@ -14,7 +14,6 @@
 #include "image_udif.h"
 #include "image_volume.h"
 #include "mac_disk_layout.h"
-#include "udif_layout.h"
 #include "vbuf.h"
 
 #include <errno.h>

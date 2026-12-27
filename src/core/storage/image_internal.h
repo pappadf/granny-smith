@@ -93,7 +93,7 @@ struct image {
     // medium, so a restore wraps it again without sniffing the disk.
     image_wrap_params_t wrap_params;
 
-    // A bit-level capture behind the sector view (image_capture.h): the
+    // A bit-level capture behind the sector view (image_moof.h): the
     // MOOF source the format registry peeled (a reference), and the store
     // parsed from it on first use.  NULL for every other image.
     source_t *capture_src;

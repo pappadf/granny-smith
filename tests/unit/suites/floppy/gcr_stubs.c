@@ -135,9 +135,9 @@ void floppy_enbl_update(struct floppy *floppy) {
         stub_enbl_hook(floppy);
 }
 
-// The capture store (image_capture.c) is the storage layer's: these suites'
+// The capture store (image_moof.c) is the storage layer's: these suites'
 // media have none.
-#include "image_capture.h"
+#include "image_moof.h"
 
 bool image_has_capture(const image_t *img) {
     (void)img;

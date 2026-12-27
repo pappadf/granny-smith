@@ -40,7 +40,7 @@ static const class_desc_t floppy_controller_class;
 #include <string.h>
 
 #include "image.h"
-#include "image_capture.h"
+#include "image_moof.h"
 #include "media_ejected.h"
 
 LOG_SHARED(floppy, .role = "floppy_controller", .classes = {"iwm", "swim", "swim3", "new_age"});

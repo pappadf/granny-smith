@@ -42,7 +42,7 @@ typedef enum { GS_FMT_WRAPPER, GS_FMT_NAMESPACE } format_kind_t;
 // What a format means to the layers above it (format_t.flags).
 enum {
     GS_FMT_KEEPS_DC42_IDENTITY = 1u << 0, // its container carries a DiskCopy 4.2 header and tag section
-    GS_FMT_IS_CAPTURE = 1u << 1, // its input is a bit-level floppy capture (image_capture.h)
+    GS_FMT_IS_CAPTURE = 1u << 1, // its input is a bit-level floppy capture (image_moof.h)
     GS_FMT_PEELER = 1u << 2, // one of peeler's one-file wrappers (BinHex, MacBinary, gzip)
     GS_FMT_FAILURE_IS_FATAL = 1u << 3, // detected but not opened: the file is no disk (never read raw)
 };
@@ -79,7 +79,7 @@ typedef struct {
     // or NULL when there was none.
     source_t *dc42;
     // A MOOF layer's input -- the bit-level capture itself (a reference) --
-    // for the image to keep beside its sector view (image_capture.h), or
+    // for the image to keep beside its sector view (image_moof.h), or
     // NULL when there was none.
     source_t *capture;
     // The last peeler wrapper's container and format (a reference), so a

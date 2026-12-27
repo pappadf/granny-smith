@@ -8,8 +8,8 @@
 
 #include "checkpoint.h"
 #include "image.h"
-#include "image_capture.h"
 #include "image_kind.h"
+#include "image_moof.h"
 #include "out.h"
 #include "status.h"
 #include "storage.h"
