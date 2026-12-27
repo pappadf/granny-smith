@@ -74,7 +74,7 @@ static bool s_building;
 // own diagnostics (the backtrace, the scheduler it pauses) read the machine
 // through these accessors and would otherwise fail again inside the report.
 #ifdef GS_FAST
-#define ASSERT_NOT_BUILDING(name) ((void)0)
+#define ASSERT_NOT_BUILDING(name) ((void)s_building) // read, so a fast build keeps the flag "used"
 #else
 #define ASSERT_NOT_BUILDING(name)                                                                                      \
     do {                                                                                                               \
