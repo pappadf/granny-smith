@@ -8,11 +8,12 @@
 TEST_NAME     := voodoo2_scanout
 TEST_SRCS     := test.c
 TEST_HARNESS  := none
-STUBS         := checkpoint assert
+STUBS         := checkpoint assert breadcrumb
 EXTRA_SRCS    := ../../../../src/core/peripherals/pci/cards/voodoo2.c \
                  ../../../../src/core/peripherals/pci/cards/voodoo2_raster.c \
                  ../../../../src/core/peripherals/pci/cards/raster_queue.c \
                  ../../../../src/core/peripherals/pci/cards/voodoo2_gpu.c \
+                 ../../../../src/core/peripherals/pci/cards/gpu_link.c \
                  ../../../../src/core/mailbox/mailbox_ring.c \
                  ../../../../src/core/object/value.c
 SANITIZE      := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
