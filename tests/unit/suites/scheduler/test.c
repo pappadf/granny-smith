@@ -247,10 +247,6 @@ void cpu_poll_interrupt(cpu_t *restrict cpu) {
         g_host.cpu_stopped = false; // an event fired since the STOP: it is the wake-up
 }
 
-// The sprint state (memory.h): normally stored in memory.c, which this
-// isolated scheduler suite does not link.
-sprint_io_t g_sprint_io;
-
 // A recording checkpoint stream: save writes into g_cp[g_cp_slot], restore
 // always reads back slot 0.  Used only by
 // test_checkpoint_carries_no_host_timing; every other test leaves the

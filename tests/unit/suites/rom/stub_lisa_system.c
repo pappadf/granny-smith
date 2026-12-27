@@ -138,3 +138,8 @@ void rom_content_id(char *out, size_t n, uint64_t size, uint64_t crc64) {
     if (n)
         out[0] = '\0';
 }
+
+// The sprint channel's storage is scheduler.c's (scheduler.h), which this
+// suite does not link; memory.c's slow paths reach it.
+#include "scheduler.h"
+sprint_io_t g_sprint_io;
