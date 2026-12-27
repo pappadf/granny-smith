@@ -2,9 +2,12 @@
 // Copyright (c) pappadf
 
 // floppy.c
-// Unified floppy disk controller: lifecycle, shared IWM core logic (disk status,
-// disk control, IWM read/write), and public API. Supports both IWM (Mac Plus)
-// and SWIM (SE/30) controller types.
+// The drive set: the Sony drives a floppy controller cables, their media,
+// the drive mechanics (motor, head, settles), the Sony drive protocol every
+// controller speaks (sony_drive_sense, sony_drive_strobe), insert and eject,
+// checkpoints and the object model (machine.floppy, drive[N]).  The IWM and
+// the SWIM are iwm.c; the SWIM III, the New Age and the SWIM IOP their own
+// models.
 
 #include "floppy.h"
 #include "description.h"
@@ -43,6 +46,12 @@ static const class_desc_t floppy_controller_class;
 #include "image_moof.h"
 #include "media.h"
 
+// One shared gate for the whole subsystem -- drive mechanics AND every
+// controller -- so `log.set role=floppy_controller level=4` turns on the
+// register trace, stepping, motor, /TKO, /TACH, GCR encode/flush, eject and
+// the SWIM3's DBDMA ring alike.  Each record is of its controller's class
+// (LOG_OBJ).  Levels: 2 state changes, 3 per operation, 4+ per register or
+// byte.
 LOG_SHARED(floppy, .role = "floppy_controller", .classes = {"iwm", "swim", "swim3", "new_age"});
 
 // ============================================================================
@@ -74,11 +83,6 @@ static void floppy_speed_settle_callback(void *source, uint64_t data) {
 
     floppy->drives[drive_index].speed_settling = false;
     LOG_OBJ(floppy->object, 5, "Drive %d: Speed settle complete", drive_index);
-}
-
-// The drive the IWM SELECT line selects, or NULL when it reaches no drive
-static floppy_drive_t *selected_drive(floppy_t *floppy) {
-    return floppy_cabled_drive(floppy, DRIVE_INDEX(floppy));
 }
 
 // One read-head bit, for either side.
@@ -218,7 +222,7 @@ static void floppy_drive_latch_side(floppy_t *floppy, unsigned drv, int side) {
 // (motor off; the spin-up a later MotorOn starts is the drive's 400 ms
 // again), /DIRTN = 0, /STEP = 1, EJECT = 0.  /STEP and EJECT are not
 // latches in this model (a step and an eject run when commanded).
-static void floppy_drive_preset_latches(floppy_t *floppy, int drv) {
+void floppy_drive_preset_latches(floppy_t *floppy, int drv) {
     if (drv < 0 || drv >= NUM_DRIVES)
         return;
     floppy_drive_t *drive = &floppy->drives[drv];
@@ -231,276 +235,133 @@ static void floppy_drive_preset_latches(floppy_t *floppy, int drv) {
         remove_event_by_data(floppy->scheduler, floppy->ev_motor_spinup, (uint64_t)drv);
 }
 
-// The drive whose /ENBL the IWM or the ISM holds low, or -1.  IWM: the
-// Motor-On state bit enables the drive Drive-Sel picks.  ISM: the mode
-// register's MotorOn with its Drive1/Drive2 bits.  A board that steers
-// ENBL1 between two internal drives (the SE's drive-select line) is sampled
-// here, so a select change there reaches the latches at the controller's
-// next access.
-static int floppy_enabled_drive(const floppy_t *floppy) {
-    if (floppy->type == FLOPPY_TYPE_SWIM && floppy->in_ism_mode) {
-        if (!(floppy->ism_mode & ISM_MODE_MOTOR_ON) || !(floppy->ism_mode & (ISM_MODE_DRIVE1 | ISM_MODE_DRIVE2)))
-            return -1;
-        return ISM_DRIVE_INDEX(floppy);
-    }
-    return IWM_ENABLE(floppy) ? DRIVE_INDEX(floppy) : -1;
-}
+// === The Sony drive protocol ================================================
+//
+// One table for every controller: the IWM and the SWIM reach it through
+// their state lines (iwm.c), the SWIM III through its phase register
+// (swim3.c).  The addresses a family answers its own way are the
+// controller's, before it asks (floppy_internal.h).
 
-void floppy_enbl_update(floppy_t *floppy) {
-    if (floppy->type != FLOPPY_TYPE_IWM && floppy->type != FLOPPY_TYPE_SWIM)
-        return;
-    int was = floppy->enbl_drive, now = floppy_enabled_drive(floppy);
-    floppy->enbl_drive = now;
-    if (was < 0 || was == now)
-        return;
-    // Motor-On cleared with the motor-off timer enabled: the chip holds the
-    // enable low for about a second more (IWM: mode bit 2 = 0, 2^23 FCLKs;
-    // ISM: Setup bit 7, about 1/2 s).  The timer is not modelled, so the
-    // drive keeps its latches -- what it sees if the guest re-enables it in
-    // time.  Every ROM measured disables the IWM timer ($1F, $57).  A select
-    // change moves the held enable to the newly selected drive, so it lets
-    // the old one go at once.
-    if (now < 0) {
-        bool timer = (floppy->type == FLOPPY_TYPE_SWIM && floppy->in_ism_mode)
-                         ? (floppy->ism_setup & ISM_SETUP_MOTOR_TMO) != 0
-                         : !(floppy->mode & IWM_MODE_NOTIMER);
-        if (timer) {
-            LOG_OBJ(floppy->object, 3, "Drive %d: enable held by the motor-off timer (unmodelled), latches kept", was);
-            return;
-        }
-    }
-    floppy_drive_preset_latches(floppy, was);
-}
-
-// Does the ISM, not the IWM, select and enable the drives?  Only a SWIM in
-// ISM mode (its mode register's ISM/IWM bit set).
-static bool floppy_ism_selects(const floppy_t *floppy) {
-    return floppy->type == FLOPPY_TYPE_SWIM && (floppy->ism_mode & ISM_MODE_ISM_IWM);
-}
-
-// Returns the current disk status based on IWM CA lines and SEL signal.
-// The VIA-based SEL signal is part of the sense-line address, not drive
-// selection.  The caller may pass a SEL-derived drive index, but the status
-// should reflect the active drive (the one with a disk and motor on).
-int floppy_disk_status(floppy_t *floppy, int drv) {
-    return floppy_disk_status_at(floppy, drv, floppy->iwm_lines, false);
-}
-
-// The sense line as the CA lines in `lines` address it.  An inspection
-// (`peek`) builds no GCR track cache to answer RDDATA.
-int floppy_disk_status_at(floppy_t *floppy, int drv, uint8_t lines, bool peek) {
-    // A drive select the machine does not cable reaches no drive: every
-    // sense line floats high, /DRVIN included ("no drive").  Answering for
-    // it made a one-drive Quadra 700 or IIci report a second drive, and
-    // MacTest Pro listed and tested "Floppy Drive 2".
+int sony_drive_sense(floppy_t *floppy, int drv, unsigned addr, bool peek) {
     floppy_drive_t *drive = floppy_cabled_drive(floppy, drv);
     if (!drive)
-        return 1;
-    // In IWM mode a drive whose /ENBL is high leaves RD in its high-impedance
-    // state, which reads 1 (drive spec 3.2.14).  The ISM handshake path keeps
-    // its own drive-enable rule.
-    if (!floppy_ism_selects(floppy) && !(lines & IWM_LINE_ENABLE))
-        return 1;
-    bool ca0 = (lines & IWM_LINE_CA0) != 0, ca1 = (lines & IWM_LINE_CA1) != 0, ca2 = (lines & IWM_LINE_CA2) != 0;
-
-    // Build status key from CA lines and VIA SEL signal
-    int key = (ca0 ? 0x01 : 0) | (ca1 ? 0x02 : 0) | (ca2 ? 0x04 : 0) | (floppy->sel ? 0x08 : 0);
-
+        return 1; // no drive: every sense line floats high, /DRVIN included
+    image_t *disk = floppy->disk[drv];
     int ret = 0;
     const char *desc = "unknown";
-
-    switch (key) {
-    case 0x00: // /DIRTN: active-low — returns 0 when stepping inward
+    switch (addr & 0xFu) {
+    case SONY_DIRTN: // active low: 0 when stepping inward
         desc = "/DIRTN";
-        ret = drive->dirtn; // dirtn: false=inward → 0, true=outward → 1
+        ret = drive->dirtn;
         break;
-    case 0x01: // /STEP: zero during step settle period
+    case SONY_STEP: // 0 while a step settles (the scheduler clears it)
         desc = "/STEP";
-        // Event-based: step_settle_count is cleared by scheduler callback
         ret = (drive->step_settle_count > 0) ? 0 : 1;
         break;
-    case 0x02: // /MOTORON: active-low — returns 0 when motor is ON
+    case SONY_MOTORON: // active low: 0 when the motor is on
         desc = "/MOTORON";
-        ret = drive->motoron; // motoron: false=on → 0, true=off → 1
+        ret = drive->motoron;
         break;
-    case 0x03: // EJECT
+    case SONY_EJECT: // the emulated drive has no eject button held
         desc = "EJECT";
         ret = 0;
         break;
-    case 0x04: // RDDATA: data from side 0
-        ret = floppy_rddata_bit(floppy, drive, drv, 0, peek);
-        desc = "RDDATA side0";
+    case SONY_RDDATA0:
+    case SONY_RDDATA1:
+        desc = (addr & 0x8u) ? "RDDATA side1" : "RDDATA side0";
+        ret = floppy_rddata_bit(floppy, drive, drv, (addr & 0x8u) ? 1 : 0, peek);
         break;
-    case 0x05: // IWM: reserved; SWIM: mfmDrv (SuperDrive present)
-        if (floppy->type == FLOPPY_TYPE_SWIM) {
-            desc = "mfmDrv";
-            ret = 1; // SWIM always has a SuperDrive (FDHD capable)
-        } else {
-            desc = "reserved (CA2+CA0)";
-            ret = 0;
-        }
+    case SONY_SUPERDRIVE: // reserved on the 800K drive
+        desc = "SuperDrive";
+        ret = floppy->superdrive ? 1 : 0;
         break;
-    case 0x06: // /SIDES (IWM) or SIDES (SWIM)
-        if (floppy->type == FLOPPY_TYPE_SWIM) {
-            desc = "SIDES";
-            ret = 1; // SuperDrive is always double-sided
-        } else {
-            desc = "/SIDES";
-            ret = 1; // drive supports double-sided
-        }
+    case SONY_SIDES: // every drive modelled is double-sided
+        desc = "SIDES";
+        ret = 1;
         break;
-    case 0x07: // /DRVIN
+    case SONY_DRVIN: // active low: the drive is connected
         desc = "/DRVIN";
-        ret = 0; // drive connected
-        break;
-    case 0x08: // /CSTIN: zero when disk in drive
-        desc = "/CSTIN";
-        // No insertion delay is modelled.  There used to be a cstin_delay
-        // countdown here, but the only writer set it to 0, so the branch was
-        // unreachable and the feature did not exist -- while the field was
-        // still checkpointed and the decrement meant a DEBUGGER read of this
-        // sense line would have mutated it.  If the delay is ever wanted, it
-        // needs a writer and a scheduler event, not a read-side counter.
-        ret = (floppy->disk[drv] == NULL);
-        break;
-    case 0x09: // /WRTPRT: zero when write protected
-        desc = "/WRTPRT";
-        ret = (floppy->disk[drv] != NULL) ? image_is_writable(floppy->disk[drv]) : 0;
-        break;
-    case 0x0A: // /TKO: zero when head on track 0
-        desc = "/TKO";
-        ret = (drive->track != 0);
-        break;
-    case 0x0B: // /TACH (GCR: 60 pulses/rev) or INDEX (ISM mode)
-    {
-        // In ISM mode, register 0111 switches from the high-frequency FG
-        // tach signal (60 pulses/rev) to a low-frequency INDEX signal.
-        //
-        // INDEX pulse count depends on disk type:
-        //   800K (GCR):  2 pulses/rev → 100ms cycle → MEASURE_SPEED ≈ 78,300 ticks
-        //   1.4MB (HD):  1 pulse/rev  → 200ms cycle → HD_MEASURE_SPEED ≈ 157,000 ticks
-        //
-        // The INDEX pulse is a short HIGH spike (~2ms) from the inductive
-        // sensor detecting the hub mark, followed by a long LOW phase.
-        // The asymmetric duty cycle is critical: MacTest's MEASURE_SPEED
-        // function uses VIA T2 overflow counting during the LOW phase.
-        bool ism_index =
-            (floppy->type == FLOPPY_TYPE_SWIM && floppy->in_ism_mode && (floppy->ism_mode & ISM_MODE_MOTOR_ON));
-        if (ism_index) {
-            double now_ns = scheduler_time_ns(floppy->scheduler);
-            double ns_per_rev = (60.0 / 300) * 1e9; // 200ms at 300 RPM
-            // HD disks: 1 INDEX pulse per revolution (200ms cycle)
-            // 800K disks: 2 INDEX pulses per revolution (100ms cycle)
-            image_t *img = floppy->disk[drv];
-            // 1440K only: the deviation from swim.md's "2 pulses per
-            // revolution unconditionally" is justified by MacTest for HD
-            // media specifically, so 720K MFM stays on the 2/rev path.
-            bool is_hd = (img && image_layout(img) == IMAGE_LAYOUT_MFM1440);
-            ret = floppy_index_signal(FLOPPY_INDEX_ISM, now_ns, ns_per_rev, is_hd ? 1 : 2);
-            desc = is_hd ? "INDEX(HD)" : "INDEX(800K)";
-        } else {
-            const char *tach_reason = NULL;
-            ret = iwm_tach_signal(floppy->scheduler, drive, floppy->pwm_rpm, &tach_reason);
-            desc = "/TACH";
-        }
-        LOG_OBJ(floppy->object, 6, "Drive %d: Reading %s = %d (ism=%d ism_mode=0x%02X in_ism=%d track=%d)", drv, desc,
-                ret, ism_index, floppy->ism_mode, floppy->in_ism_mode, drive->track);
-        return ret;
-    }
-    case 0x0C: // RDDATA: data from side 1
-        ret = floppy_rddata_bit(floppy, drive, drv, 1, peek);
-        desc = "RDDATA side1";
-        break;
-    case 0x0D: // /DRVEXIST: 1 when physical drive present (ISM mode only)
-        desc = "/DRVEXIST";
-        // MacTest's CHECK_DRIVE_STATUS reads this twice: once with the SWIM
-        // in ISM mode (expects 1 = drive exists) and once in IWM compat mode
-        // (expects 0).  Return 1 only in ISM mode.
-        ret = (floppy->type == FLOPPY_TYPE_SWIM && floppy->in_ism_mode) ? 1 : 0;
-        break;
-    case 0x0E: // /READY: zero when ready
-        desc = "/READY";
-        ret = (drive->motor_spinning_up || drive->speed_settling) ? 1 : 0;
-        break;
-    case 0x0F: // NEWINTF
-        desc = "NEWINTF";
-        if (floppy->type == FLOPPY_TYPE_SWIM) {
-            // Report new interface (0) only for HD disks
-            ret = (floppy->disk[drv] && image_layout(floppy->disk[drv]) == IMAGE_LAYOUT_MFM1440) ? 0 : 1;
-        } else {
-            ret = 1; // 800K drive
-        }
-        break;
-    default:
         ret = 0;
         break;
+    case SONY_CSTIN:
+        // Active low: a disk in place.  No insertion delay is modelled; if
+        // one is ever wanted it needs a writer and a scheduler event, not a
+        // read-side counter a debugger's read would move.
+        desc = "/CSTIN";
+        ret = disk == NULL;
+        break;
+    case SONY_WRTPRT: // active low: 0 when write-protected (or no disk)
+        desc = "/WRTPRT";
+        ret = disk ? image_is_writable(disk) : 0;
+        break;
+    case SONY_TK0: // active low: 0 with the head on track 0
+        desc = "/TK0";
+        ret = drive->track != 0;
+        break;
+    case SONY_TACH: {
+        const char *tach_reason = NULL;
+        desc = "/TACH";
+        ret = iwm_tach_signal(floppy->scheduler, drive, floppy->pwm_rpm, &tach_reason);
+        break;
     }
-
+    case SONY_MFMMODE: // a SuperDrive's mode latch; nothing on the 800K drive
+        desc = "MFM mode";
+        ret = floppy->superdrive && drive->mfm_mode;
+        break;
+    case SONY_READY:
+        // Active low: 0 once the drive can read -- a disk in place, the motor
+        // on and up to speed, the head settled in its zone's speed.
+        desc = "/READY";
+        ret = (disk && !drive->motoron && !drive->motor_spinning_up && !drive->speed_settling) ? 0 : 1;
+        break;
+    case SONY_NEWINTF: // a SuperDrive reports 0 for HD media
+    default:
+        desc = "NEWINTF";
+        ret = (floppy->superdrive && disk && image_layout(disk) == IMAGE_LAYOUT_MFM1440) ? 0 : 1;
+        break;
+    }
     LOG_OBJ(floppy->object, 6, "Drive %d: Reading %s = %d", drv, desc, ret);
-    LOG_OBJ(floppy->object, 8, "  detail: key=0x%02X ca0=%d ca1=%d ca2=%d sel=%d dirtn=%d motoron=%d track=%d", key,
-            ca0, ca1, ca2, floppy->sel, drive->dirtn ? 1 : 0, drive->motoron ? 1 : 0, drive->track);
-
+    LOG_OBJ(floppy->object, 8, "  detail: addr=0x%X dirtn=%d motoron=%d track=%d", addr, drive->dirtn ? 1 : 0,
+            drive->motoron ? 1 : 0, drive->track);
     return ret;
 }
 
-// Processes disk control commands when LSTRB is high
-void floppy_disk_control(floppy_t *floppy) {
-    // Drive selection.  In ISM (SWIM MFM) mode the active drive comes from the
-    // ISM mode register's DRIVE1/DRIVE2 enable bits — the same selector the ISM
-    // read/sense path uses (floppy_swim.c).  Only in IWM mode does the IWM
-    // SELECT line choose the drive.  Using IWM_SELECT unconditionally steps/
-    // seeks the WRONG drive whenever the OS drives one floppy via ISM (e.g. FD0
-    // = DRIVE1) while the stale IWM SELECT line still points at the other (FD1):
-    // the step commands went to FD1 while /TKO was polled on FD0, so FD0's
-    // recalibrate-to-track-0 never completed → endless seek → ioErr → the
-    // external-floppy Finder bomb.
-    int drv = floppy_ism_selects(floppy) ? ISM_DRIVE_INDEX(floppy) : DRIVE_INDEX(floppy);
-    // A select that reaches no drive commands nothing
+void sony_drive_strobe(floppy_t *floppy, int drv, unsigned addr) {
     floppy_drive_t *drive = floppy_cabled_drive(floppy, drv);
     if (!drive)
-        return;
-
-    // Determine the correct motor callback based on controller type
-    // Commands only when SEL is low
-    if (floppy->sel)
-        return;
-
-    // In IWM mode the drive takes commands only while its /ENBL is low: "For
-    // any communication with the drive, the /ENBL line must be low" (drive
-    // spec 3.2.14 and the interface description).  The ISM drives its enables
-    // from its own mode register.
-    if (!floppy_ism_selects(floppy) && !IWM_ENABLE(floppy)) {
-        LOG_OBJ(floppy->object, 4, "Drive %d: command ignored, /ENBL inactive", drv);
-        return;
-    }
-
-    if (IWM_CA0(floppy)) {
-        if (IWM_CA1(floppy)) {
-            // EJECT (CA0=1, CA1=1, CA2=1)
-            if (IWM_CA2(floppy)) {
-                LOG_OBJ(floppy->object, 2, "Drive %d: Eject requested", drv);
-                floppy_drive_eject(floppy, (unsigned)drv);
-                LOG_OBJ(floppy->object, 2, "Drive %d: Ejected", drv);
-            }
-        } else {
-            // STEP (CA0=1, CA1=0, CA2=0)
-            if (!IWM_CA2(floppy)) {
-                floppy_drive_seek(floppy, (unsigned)drv, drive->dirtn, 1, true);
-            }
-        }
-    } else {
-        if (IWM_CA1(floppy)) {
-            // MOTORON (CA0=0, CA1=1): CA2 sets motor state
-            floppy_drive_motor(floppy, (unsigned)drv, !IWM_CA2(floppy), true);
-        } else {
-            // DIRTN (CA0=0, CA1=0): CA2 sets direction
-            drive->dirtn = IWM_CA2(floppy);
-            LOG_OBJ(floppy->object, 4, "Drive %d: Direction = %s", drv, drive->dirtn ? "outward" : "inward");
-        }
+        return; // a select that reaches no drive commands nothing
+    switch (addr & 0xFu) {
+    case SONY_DIRTN: // step direction inward
+    case SONY_RDDATA0: // ... outward
+        drive->dirtn = (addr & 0x4u) != 0;
+        LOG_OBJ(floppy->object, 4, "Drive %d: Direction = %s", drv, drive->dirtn ? "outward" : "inward");
+        break;
+    case SONY_STEP:
+        floppy_drive_seek(floppy, (unsigned)drv, drive->dirtn, 1, floppy->timed);
+        break;
+    case SONY_MOTORON: // motor on
+        floppy_drive_motor(floppy, (unsigned)drv, true, floppy->timed);
+        break;
+    case SONY_SIDES: // motor off: a SuperDrive forgets its GCR/MFM mode
+        floppy_drive_motor(floppy, (unsigned)drv, false, floppy->timed);
+        drive->mfm_mode = false;
+        break;
+    case SONY_DRVIN: // eject
+        LOG_OBJ(floppy->object, 2, "Drive %d: Eject requested", drv);
+        if (floppy_drive_eject(floppy, (unsigned)drv))
+            LOG_OBJ(floppy->object, 2, "Drive %d: Ejected", drv);
+        break;
+    case SONY_WRTPRT: // MFM mode (SuperDrive)
+    case SONY_MFMMODE: // GCR mode
+        if (floppy->superdrive)
+            drive->mfm_mode = (addr & 0xFu) == SONY_WRTPRT;
+        break;
+    default: // eject off, disk-in-place resets: latch resets, inert here
+        break;
     }
 }
 
-// Callback invoked when motor spin-up delay completes (IWM)
+// The motor spin-up is done: /READY may go low (the IWM and the SWIM time it)
 void floppy_motor_spinup_callback(void *source, uint64_t data) {
     floppy_t *floppy = (floppy_t *)source;
     int drive_index = (int)data;
@@ -512,270 +373,6 @@ void floppy_motor_spinup_callback(void *source, uint64_t data) {
 
     floppy->drives[drive_index].motor_spinning_up = false;
     LOG_OBJ(floppy->object, 2, "Drive %d: Motor spin-up complete, now ready", drive_index);
-}
-
-// The IWM state lines an access at `offset` leaves (even=clear, odd=set)
-static uint8_t iwm_lines_after(uint8_t lines, int offset) {
-    // Map offset pair to bit mask: offset/2 gives line index (0-7)
-    static const uint8_t line_masks[] = {IWM_LINE_CA0,    IWM_LINE_CA1,    IWM_LINE_CA2, IWM_LINE_LSTRB,
-                                         IWM_LINE_ENABLE, IWM_LINE_SELECT, IWM_LINE_Q6,  IWM_LINE_Q7};
-    uint8_t mask = line_masks[offset >> 1];
-    return (offset & 1) ? (uint8_t)(lines | mask) : (uint8_t)(lines & ~mask);
-}
-
-// Updates IWM state lines based on address offset (even=clear, odd=set)
-void floppy_update_iwm_lines(floppy_t *floppy, int offset) {
-    uint8_t prev = floppy->iwm_lines;
-    floppy->iwm_lines = iwm_lines_after(prev, offset);
-
-    LOG_OBJ(floppy->object, 7, "IWM line: offset=%d prev=0x%02X now=0x%02X", offset, prev, floppy->iwm_lines);
-    floppy_enbl_update(floppy);
-
-    // Fire disk control only on LSTRB rising edge (0→1 transition).
-    // On real IWM hardware, commands are latched on the LSTRB strobe,
-    // not when CA lines change while LSTRB is already high.  This
-    // prevents status reads (which set CA lines) from re-triggering
-    // the command that happens to share the same CA pattern.
-    bool lstrb_rose = IWM_LSTRB(floppy) && !(prev & IWM_LINE_LSTRB);
-    if (lstrb_rose)
-        floppy_disk_control(floppy);
-}
-
-// A guest read has carried the head past the end of the track buffer: back
-// to the index, where a weak track takes its next draw (iwm_track_index)
-// and may come back another length (*trk_len).  The buffer to read on from.
-static const uint8_t *iwm_read_index(floppy_t *floppy, floppy_drive_t *drive, image_t *disk, size_t *trk_len) {
-    drive->offset = 0;
-    const uint8_t *data = iwm_track_index(drive, disk, floppy->sel);
-    *trk_len = floppy_track_len(drive, floppy->sel, drive->track);
-    return data;
-}
-
-// A read of the IWM register at `offset`: the guest's, or an inspection's
-// (`peek`).  Every IWM access moves one of the state lines, and a guest read
-// stores that (an LSTRB rising edge also runs floppy_disk_control).  A peek
-// leaves iwm_lines exactly as it is: it reports the register the access would
-// select, from the lines it would leave, but runs no drive command, advances
-// no read position, clears no SWIM echo latch and encodes no GCR track (see
-// iwm_track_data_peek).
-static uint8_t iwm_reg_read(floppy_t *floppy, uint32_t offset, bool peek) {
-    GS_ASSERT(offset < 16);
-    uint8_t lines;
-    if (peek)
-        lines = iwm_lines_after(floppy->iwm_lines, (int)offset);
-    else {
-        floppy_update_iwm_lines(floppy, (int)offset);
-        lines = floppy->iwm_lines;
-    }
-    bool q6 = (lines & IWM_LINE_Q6) != 0, q7 = (lines & IWM_LINE_Q7) != 0;
-    bool enable = (lines & IWM_LINE_ENABLE) != 0;
-
-    int drv = floppy_enbl_drive(floppy, (lines & IWM_LINE_SELECT) ? 1 : 0);
-
-    // Mode register is WRITE ONLY.  Guest-reachable -- any code can set Q6 and
-    // Q7 and then read -- so it logs rather than asserting; GS_ASSERT pauses
-    // the scheduler and continues, which turns a wrong guest instruction into
-    // an emulator hang.
-    if (q6 && q7 && !peek)
-        LOG_OBJ(floppy->object, 1, "IWM: read of the write-only mode register (Q6=Q7=1)");
-
-    // Read status register: Q6=1, Q7=0
-    if (q6 && !q7) {
-        uint8_t status = floppy->mode & IWM_STATUS_MODE;
-        if (enable)
-            status |= IWM_STATUS_ENABLE;
-        if (floppy_disk_status_at(floppy, drv, lines, peek))
-            status |= IWM_STATUS_SENSE;
-        LOG_OBJ(floppy->object, 8, "  status=0x%02X (enable=%d mode=0x%02X)", status, enable ? 1 : 0,
-                floppy->mode & IWM_STATUS_MODE);
-        return status;
-    }
-
-    // Read handshake register: Q6=0, Q7=1
-    if (!q6 && q7) {
-        uint8_t hdshk = IWM_HDSHK_RES | IWM_HDSHK_WRITE | IWM_HDSHK_WB_EMTPY;
-        LOG_OBJ(floppy->object, 6, "Drive %d: Reading handshake = 0x%02X", drv, hdshk);
-        return hdshk;
-    }
-
-    // Read data register: Q6=0, Q7=0
-    if (!q6 && !q7) {
-        if (!(floppy->mode & IWM_MODE_ASYNC)) {
-            LOG_OBJ(floppy->object, 6, "Drive %d: Sync read mode not implemented = 0x00", drv);
-            return 0;
-        }
-
-        if (!enable) {
-            // The SWIM echoes the last byte the CPU put on the data bus; the
-            // plain IWM floats high.  One of the three real differences
-            // between the two register files.
-            if (floppy->type == FLOPPY_TYPE_SWIM) {
-                uint8_t val = floppy->iwm_latch_valid ? floppy->iwm_write_latch : 0xFF;
-                if (!peek)
-                    floppy->iwm_latch_valid = false;
-                LOG_OBJ(floppy->object, 6, "Drive %d: Reading data (disabled) echo = 0x%02X", drv, val);
-                return val;
-            }
-            LOG_OBJ(floppy->object, 6, "Drive %d: Reading data (disabled) = 0xFF", drv);
-            return 0xFF;
-        }
-
-        image_t *disk = floppy_cabled_disk(floppy, drv);
-        if (!disk) {
-            LOG_OBJ(floppy->object, 6, "Drive %d: Reading data (no disk) = 0x00", drv);
-            return 0x00;
-        }
-
-        floppy_drive_t *drive = &floppy->drives[drv];
-        size_t trk_len = 0;
-        const uint8_t *data = peek ? iwm_track_data_peek(drive, disk, floppy->sel, &trk_len)
-                                   : iwm_track_data(drive, disk, floppy->sel, floppy->scheduler);
-        if (!data) {
-            // MFM media in the drive, or an allocation failure.  The SWIM
-            // returns 0x00 so the ROM's GCR sync detection fails and it falls
-            // through to the ISM path; the plain IWM floats high.  Whether
-            // these should differ at all is an open question -- preserved
-            // per-variant rather than guessed.
-            uint8_t no_data = (floppy->type == FLOPPY_TYPE_SWIM) ? 0x00 : 0xFF;
-            LOG_OBJ(floppy->object, 5, "Drive %d: No GCR track data (MFM disk or alloc failure)", drv);
-            return no_data;
-        }
-
-        // The track's own length: a captured track's is its revolution's.
-        if (!peek)
-            trk_len = floppy_track_len(drive, floppy->sel, drive->track);
-
-        // A peek reads from where the head is without moving it.
-        if (peek) {
-            int pos = (drive->offset >= 0 && (size_t)drive->offset < trk_len) ? drive->offset : 0;
-            for (size_t i = 0; i < trk_len; i++) {
-                uint8_t byte = data[pos++];
-                if (pos >= (int)trk_len)
-                    pos = 0;
-                if (!(floppy->mode & IWM_MODE_LATCH) || (byte & 0x80))
-                    return byte;
-            }
-            return 0x00;
-        }
-
-        // IWM latch mode: only bytes with MSB=1 are latched (valid GCR bytes)
-        if (floppy->mode & IWM_MODE_LATCH) {
-            for (size_t i = 0; i < trk_len; i++) {
-                uint8_t byte = data[drive->offset++];
-                if (drive->offset >= (int)trk_len)
-                    data = iwm_read_index(floppy, drive, disk, &trk_len);
-                if (byte & 0x80) {
-                    LOG_OBJ(floppy->object, 8, "Drive %d: Reading data track=%d side=%d offset=%d = 0x%02X", drv,
-                            drive->track, floppy->sel, drive->offset, byte);
-                    return byte;
-                }
-                LOG_OBJ(floppy->object, 9, "Drive %d: Skipping MSB=0 byte 0x%02X at offset %d", drv, byte,
-                        drive->offset - 1);
-            }
-            LOG_OBJ(floppy->object, 6, "Drive %d: No valid GCR byte found on track", drv);
-            return 0x00;
-        }
-
-        // Non-latch mode: return raw bytes
-        uint8_t ret = data[drive->offset++];
-        if (drive->offset >= (int)trk_len)
-            iwm_read_index(floppy, drive, disk, &trk_len);
-        LOG_OBJ(floppy->object, 8, "Drive %d: Reading data track=%d side=%d offset=%d = 0x%02X", drv, drive->track,
-                floppy->sel, drive->offset, ret);
-        return ret;
-    }
-
-    // Every Q6/Q7 combination is handled above; this is unreachable.  Open bus
-    // rather than an assert, for the same reason as the cases above.
-    if (!peek)
-        LOG_OBJ(floppy->object, 1, "IWM: unhandled register read (lines=0x%02X)", lines);
-    return 0xFF;
-}
-
-// Reads from the IWM register at the specified offset
-uint8_t floppy_iwm_read(floppy_t *floppy, uint32_t offset) {
-    return iwm_reg_read(floppy, offset, false);
-}
-
-uint8_t floppy_iwm_peek(floppy_t *floppy, uint32_t offset) {
-    return iwm_reg_read(floppy, offset, true);
-}
-
-// Writes a byte to the IWM register at the specified offset
-void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
-    floppy_update_iwm_lines(floppy, offset);
-
-    // The SWIM latches every data-bus byte for the echo above.
-    if (floppy->type == FLOPPY_TYPE_SWIM) {
-        floppy->iwm_write_latch = byte;
-        floppy->iwm_latch_valid = true;
-    }
-
-    if (!IWM_Q6(floppy) || !IWM_Q7(floppy))
-        return;
-
-    int drv = DRIVE_INDEX(floppy);
-
-    if (IWM_ENABLE(floppy)) {
-        floppy_drive_t *drive = selected_drive(floppy);
-        if (!drive)
-            return; // the selected line reaches no drive
-        // Write data to disk
-
-        uint8_t *data = iwm_track_data(drive, floppy->disk[drv], floppy->sel, floppy->scheduler);
-        if (!data) {
-            LOG_OBJ(floppy->object, 5, "Drive %d: Write failed - no track data", drv);
-            return;
-        }
-
-        // Bound before the store and wrap with >=, matching the read path.
-        // This used to store unchecked and then wrap with `==`, so any path
-        // leaving offset > trk_len turned the write into an unbounded walk off
-        // the end of the heap track buffer -- the equality could never fire
-        // again.  offset is checkpointed plain data, so a corrupt checkpoint
-        // could supply one directly too; a load refuses an out-of-range
-        // one.
-        size_t trk_len_w = floppy_track_len(drive, floppy->sel, drive->track);
-        if (drive->offset < 0 || (size_t)drive->offset >= trk_len_w)
-            drive->offset = 0;
-        // A write-protected disk takes nothing: the drive does not write,
-        // though the IWM shifts the byte out and the disk turns under the
-        // head.  Storing it here put raw nibbles into the cache (and the
-        // checkpoint's residue) of a disk the guest cannot write.
-        if (!image_is_writable(floppy->disk[drv])) {
-            LOG_OBJ(floppy->object, 5, "Drive %d: write to a write-protected disk dropped (track=%d offset=%d)", drv,
-                    drive->track, drive->offset);
-            if ((size_t)++drive->offset >= trk_len_w)
-                drive->offset = 0;
-            return;
-        }
-        data[drive->offset++] = byte;
-        LOG_OBJ(floppy->object, 8, "Drive %d: Writing data track=%d side=%d offset=%d = 0x%02X", drv, drive->track,
-                floppy->sel, drive->offset - 1, byte);
-
-        floppy_track_t *trk = &drive->tracks[floppy->sel][drive->track];
-        trk->weak = false; // written into: its last draw stays, with the guest's bytes
-        if (!trk->modified) {
-            trk->modified = true;
-            LOG_OBJ(floppy->object, 3, "Drive %d: Track %d side %d marked dirty", drv, drive->track, floppy->sel);
-        }
-
-        // Per-sector write-through: the byte just written may have completed
-        // a sector (see iwm_write_through).
-        iwm_write_through(drive, floppy->disk[drv], drv, floppy->sel ? 1 : 0);
-
-        // The tracked sector start survives the wrap: a sector may run
-        // across the index, and the write-through reads it as a loop.
-        if ((size_t)drive->offset >= trk_len_w)
-            drive->offset = 0;
-    } else {
-        // Write mode register.  On the SWIM this is also where the IWM->ISM
-        // entry sequence is watched for.
-        if (floppy->type == FLOPPY_TYPE_SWIM && floppy_swim_mode_write_hook(floppy, byte))
-            return;
-        floppy->mode = byte;
-        LOG_OBJ(floppy->object, 4, "IWM: Mode register = 0x%02X", byte);
-    }
 }
 
 // ============================================================================
@@ -799,23 +396,10 @@ void floppy_set_sel_signal(floppy_t *floppy, bool sel) {
         LOG_OBJ(NULL, 4, "SEL signal -> %s (deferred, no floppy)", sel ? "high" : "low");
         return;
     }
-
-    if (floppy->type == FLOPPY_TYPE_SWIM) {
-        // SWIM has additional logging and side-latching behavior
-        if (sel != floppy->sel)
-            LOG_OBJ(floppy->object, 4, "SEL signal changed: %s -> %s (ISM=%d Setup=0x%02X Mode=0x%02X)",
-                    floppy->sel ? "high" : "low", sel ? "high" : "low", floppy->in_ism_mode, floppy->ism_setup,
-                    floppy->ism_mode);
-        else
-            LOG_OBJ(floppy->object, 6, "SEL signal: %s (no change)", sel ? "high" : "low");
-        floppy->sel = sel;
-        // Only update the current drive's data side when not actively reading/writing
-        if (!IWM_ENABLE(floppy) && selected_drive(floppy))
-            floppy_drive_latch_side(floppy, (unsigned)DRIVE_INDEX(floppy), sel);
-    } else {
-        LOG_OBJ(floppy->object, 6, "SEL signal: %s -> %s", floppy->sel ? "high" : "low", sel ? "high" : "low");
-        floppy->sel = sel;
-    }
+    bool was = floppy->sel;
+    floppy->sel = sel;
+    if (floppy->iwm)
+        iwm_sel_changed(floppy->iwm, was);
 }
 
 // Inserts a disk image into the specified drive
@@ -863,9 +447,6 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     // point at: this used to leave a stale offset on the freshly loaded drive
     // and clobber the other drive's in-progress read position.
     floppy->drives[drive].offset = 0;
-    // A new medium: what it carries is whatever its image implies, until
-    // something writes a format.
-    floppy->drives[drive].cur_format_known = false;
     const char *name = disk ? image_get_filename(disk) : NULL;
     LOG_OBJ(floppy->object, 2, "Drive %d: Inserted disk '%s' (writable=%d)", drive, name ? name : "<unnamed>",
             disk ? image_is_writable(disk) : 0);
@@ -898,23 +479,22 @@ int floppy_drive_side(const floppy_t *floppy, unsigned drive) {
         return 0;
     return floppy->drives[drive].data_side;
 }
-// The format this drive's medium currently carries, or -1 when nothing has
-// written one since it was inserted (use the image-implied format then).
+// The format the medium in this drive carries as one was laid down on it, or
+// -1 when none has been (the image-implied format stands then).  The medium
+// keeps it (image_laid_format), so it goes where the disk goes.
 int floppy_drive_format(const floppy_t *floppy, unsigned drive) {
-    if (!floppy || drive >= NUM_DRIVES || !floppy->drives[drive].cur_format_known)
+    if (!floppy || drive >= NUM_DRIVES)
         return -1;
-    return floppy->drives[drive].cur_format;
+    return image_laid_format(floppy->disk[drive]);
 }
 
 void floppy_media_set_format(floppy_t *floppy, unsigned drive, floppy_format_t format) {
-    if (!floppy || drive >= NUM_DRIVES)
+    if (!floppy || drive >= NUM_DRIVES || !floppy->disk[drive])
         return;
-    floppy_drive_t *d = &floppy->drives[drive];
-    if (d->cur_format_known && d->cur_format == (int)format)
+    if (image_laid_format(floppy->disk[drive]) == (int)format)
         return;
     LOG_OBJ(floppy->object, 2, "Drive %u: medium now carries format %d", drive, (int)format);
-    d->cur_format = (int)format;
-    d->cur_format_known = true;
+    image_set_laid_format(floppy->disk[drive], (int)format);
     // The GCR cache holds nibbles of the OLD format.
     floppy_drive_drop_tracks(floppy, drive);
 }
@@ -924,6 +504,17 @@ bool floppy_drive_motor_on(const floppy_t *floppy, unsigned drive) {
         return false;
     // motoron is active-low: false = motor running.
     return !floppy->drives[drive].motoron;
+}
+
+bool floppy_drive_mfm_mode(const floppy_t *floppy, unsigned drive) {
+    return floppy && drive < NUM_DRIVES && floppy->drives[drive].mfm_mode;
+}
+void floppy_drive_set_mfm_mode(floppy_t *floppy, unsigned drive, bool mfm) {
+    if (floppy && drive < NUM_DRIVES)
+        floppy->drives[drive].mfm_mode = mfm;
+}
+bool floppy_drive_dirtn(const floppy_t *floppy, unsigned drive) {
+    return floppy && drive < NUM_DRIVES && floppy->drives[drive].dirtn;
 }
 
 image_t *floppy_drive_image(const floppy_t *floppy, unsigned drive) {
@@ -1038,15 +629,6 @@ static bool floppy_restored_state_valid(const floppy_t *floppy, floppy_type_t bu
                 (int)floppy->type, (int)built_type);
         return false;
     }
-    if (floppy->ism_fifo_count > ISM_FIFO_SIZE || floppy->mfm_buf_len > MFM_SECTOR_BUF_SIZE ||
-        floppy->mfm_buf_pos > floppy->mfm_buf_len) {
-        LOG_OBJ(floppy->object, 0, "Floppy restore: SWIM FIFO %u or sector buffer %u/%u is not valid",
-                floppy->ism_fifo_count, floppy->mfm_buf_pos, floppy->mfm_buf_len);
-        return false;
-    }
-    // ism_write_pos and ism_param_idx need no check: every use of the first
-    // is guarded by `< 512` before its store, and every use of the second
-    // masks with & 0x0F.  Neither can index out of range.
     return true;
 }
 
@@ -1074,39 +656,6 @@ int floppy_drive_count(const floppy_t *floppy) {
     return floppy ? floppy->n_drives : 0;
 }
 
-// ============================================================================
-// Register port
-// ============================================================================
-
-// The controller's register file by its four select pins (CA0-CA2 and
-// LSTRB on the IWM; the same lines on the SWIM, which adds its ISM
-// registers in ISM mode).  The chip knows no address: its decoder wires the
-// pins (the compacts' and the II family's A12..A9, the IOP bypass's 2-byte
-// centres).
-uint8_t floppy_reg_read(floppy_t *floppy, unsigned reg, bool peek) {
-    reg &= 0x0F;
-    if (floppy->type == FLOPPY_TYPE_SWIM)
-        return peek ? floppy_swim_peek(floppy, reg) : floppy_swim_read(floppy, reg);
-    return peek ? floppy_iwm_peek(floppy, reg) : floppy_iwm_read(floppy, reg);
-}
-
-void floppy_reg_write(floppy_t *floppy, unsigned reg, uint8_t value) {
-    reg &= 0x0F;
-    if (floppy->type == FLOPPY_TYPE_SWIM)
-        floppy_swim_write(floppy, reg, value);
-    else
-        floppy_iwm_write(floppy, reg, value);
-}
-
-// The register port's entries (reg_port.h)
-static uint8_t floppy_port_read(void *chip, unsigned reg, bool peek) {
-    return floppy_reg_read((floppy_t *)chip, reg, peek);
-}
-static void floppy_port_write(void *chip, unsigned reg, uint8_t value) {
-    floppy_reg_write((floppy_t *)chip, reg, value);
-}
-const reg_port8_t floppy_reg_port = {.read = floppy_port_read, .write = floppy_port_write};
-
 // Initializes a floppy controller of the given type (the board maps its window)
 floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives) {
     floppy_t *floppy = malloc(sizeof(floppy_t));
@@ -1124,10 +673,12 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
         // active low), DIRTN 0.  A boot's first MotorOn spins the motor up.
         floppy->drives[d].motoron = true;
     }
-    floppy->enbl_drive = -1;
     floppy->type = type;
-
     floppy->scheduler = scheduler;
+    // The IWM and the SWIM time the drive mechanics and their drivers poll
+    // for them; a SuperDrive is on every controller but the IWM
+    floppy->timed = type == FLOPPY_TYPE_IWM || type == FLOPPY_TYPE_SWIM;
+    floppy->superdrive = type != FLOPPY_TYPE_IWM;
 
     if (type == FLOPPY_TYPE_SWIM3 || type == FLOPPY_TYPE_NEW_AGE) {
         // SWIM3 has no memory-mapped register file of its own: the board
@@ -1138,15 +689,16 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
         // floppy_drive_motor_on -- so the type used to be registered and never
         // armed.  New Age (the PSC island on the AV) is the same shape: its
         // own model times the /Ready handshake (core/peripherals/new_age.c).
-    } else if (type == FLOPPY_TYPE_SWIM) {
-        floppy->ev_motor_spinup =
-            scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_swim_motor_spinup_callback);
-        floppy->ev_ism_service =
-            scheduler_new_event_type(scheduler, floppy, "ism_service", &floppy_swim_service_callback);
-        floppy_swim_setup(floppy);
     } else {
+        // The IWM or the SWIM: the chip that drives these drives is beside them
         floppy->ev_motor_spinup =
             scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_motor_spinup_callback);
+        floppy->iwm = iwm_init(floppy, type == FLOPPY_TYPE_SWIM);
+        if (!floppy->iwm) {
+            LOG_OBJ(NULL, 0, "Floppy: Allocation failed");
+            free(floppy);
+            return NULL;
+        }
     }
     floppy->ev_step_settle = scheduler_new_event_type(scheduler, floppy, "step_settle", &floppy_step_settle_callback);
     floppy->ev_speed_settle =
@@ -1189,19 +741,25 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     return floppy;
 }
 
-// The controller's block: its plain data (floppy_t's prefix), which holds
-// no pointer.  Its drives are blocks of their own (floppy_drive_save).
+// The drive set's block: its plain data (floppy_t's prefix), then the IWM's
+// or SWIM's registers where the chip is one (iwm_save); neither holds a
+// pointer.  Its drives are blocks of their own (floppy_drive_save).
 static void floppy_save(floppy_t *floppy, checkpoint_t *checkpoint) {
     checkpoint_save_prefix(checkpoint, floppy, floppy_t);
+    if (floppy->iwm)
+        iwm_save(floppy->iwm, checkpoint);
 }
 
-// Load a saved controller over one as built.
+// Load a saved drive set (and its chip) over one as built.
 static void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint) {
     floppy_type_t built_type = floppy->type;
     checkpoint_load_prefix(checkpoint, floppy, floppy_t);
-    if (!floppy_restored_state_valid(floppy, built_type))
+    if (!floppy_restored_state_valid(floppy, built_type)) {
         checkpoint_set_error(checkpoint);
-    floppy->enbl_drive = floppy_enabled_drive(floppy);
+        return;
+    }
+    if (floppy->iwm && !iwm_load(floppy->iwm, checkpoint))
+        checkpoint_set_error(checkpoint);
 }
 
 // A drive's block: its plain data (floppy_drive_t's prefix), which disk's
@@ -1348,25 +906,11 @@ void floppy_reset(floppy_t *floppy) {
     if (!floppy)
         return;
 
-    // The IWM's state bits and mode register
-    floppy->mode = 0;
-    floppy->iwm_lines = 0;
-
-    // /ENBL1 and /ENBL2 go high, and both drives preset their latches
-    if (floppy->type == FLOPPY_TYPE_IWM || floppy->type == FLOPPY_TYPE_SWIM) {
-        for (int d = 0; d < NUM_DRIVES; d++)
-            floppy_drive_preset_latches(floppy, d);
-        floppy->enbl_drive = -1;
-    }
-
-    // The SWIM's ISM register file, and the IWM/ISM mode latch with it.
-    if (floppy->type == FLOPPY_TYPE_SWIM) {
-        // remove_event and NOT scheduler_forget_source: a live device that
-        // arms this again, and the primitive drops event-TYPE registrations.
-        remove_event(floppy->scheduler, floppy->ev_ism_service);
-        floppy->ism_service_armed = false;
-        floppy_swim_bus_reset(floppy);
-    }
+    // The chip's registers, and /ENBL1 and /ENBL2 high: both drives preset
+    // their latches (iwm_reset).  The SWIM III and the New Age reset in
+    // their own models.
+    if (floppy->iwm)
+        iwm_reset(floppy->iwm);
 
     LOG_OBJ(floppy->object, 2, "floppy_reset: controller registers and drive latches cleared (media, head, SEL kept)");
 }
@@ -1393,6 +937,7 @@ void floppy_delete(floppy_t *floppy) {
     object_destroy(&floppy->drives_object);
     object_destroy(&floppy->controller_object);
     object_destroy(&floppy->object);
+    iwm_delete(floppy->iwm);
 
     // Flush and free track data for both drives
     for (int d = 0; d < NUM_DRIVES; d++) {
@@ -1469,6 +1014,15 @@ static bool floppy_class_life_check(const void *params, checkpoint_t *cp, const 
         return false;
     checkpoint_load_prefix(cp, saved, floppy_t);
     bool ok = !checkpoint_has_error(cp) && floppy_restored_state_valid(saved, p->type);
+    if (ok && (p->type == FLOPPY_TYPE_IWM || p->type == FLOPPY_TYPE_SWIM)) {
+        iwm_t *chip = calloc(1, sizeof *chip);
+        ok = chip != NULL;
+        if (ok) {
+            checkpoint_load_prefix(cp, chip, iwm_t);
+            ok = !checkpoint_has_error(cp) && iwm_restored_state_valid(chip);
+        }
+        free(chip);
+    }
     free(saved);
     return ok;
 }
@@ -1518,20 +1072,22 @@ static bool floppy_role_present(void *self, int drive) {
 static const floppy_role_ops_t floppy_role_ops = {.insert = floppy_role_insert, .present = floppy_role_present};
 
 // The drives' timers, per controller type (each saved): the SWIM's ISM
-// service, the motor spin-up where the controller times it, the head's step
-// and the speed change.
+// service, the IWM's or ISM's motor-off timer, the motor spin-up where the
+// controller times it, the head's step and the speed change.
 static const event_decl_t floppy_iwm_events[] = {
-    {"motor_spinup", true },
-    {"speed_settle", true },
-    {"step_settle",  true },
-    {NULL,           false}
+    {"motor_off_timer", true },
+    {"motor_spinup",    true },
+    {"speed_settle",    true },
+    {"step_settle",     true },
+    {NULL,              false}
 };
 static const event_decl_t floppy_swim_events[] = {
-    {"ism_service",  true },
-    {"motor_spinup", true },
-    {"speed_settle", true },
-    {"step_settle",  true },
-    {NULL,           false}
+    {"ism_service",     true },
+    {"motor_off_timer", true },
+    {"motor_spinup",    true },
+    {"speed_settle",    true },
+    {"step_settle",     true },
+    {NULL,              false}
 };
 static const event_decl_t floppy_drive_events[] = {
     {"speed_settle", true },
@@ -1589,36 +1145,42 @@ const class_desc_t *floppy_class_for(int type) {
 // Members read as zero on a variant that has no such register; `type` on the
 // parent says which variant is in front of you.
 
+// The IWM or SWIM behind the controller node, or NULL (a SWIM III, a New Age)
+static const iwm_t *floppy_ctrl_chip(struct object *self) {
+    const floppy_t *f = (const floppy_t *)object_data(self);
+    return f ? f->iwm : NULL;
+}
+
 static DEF_GETTER(floppy_ctrl_attr_ism_mode) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_int(f ? f->ism_mode : 0);
 }
 static DEF_GETTER(floppy_ctrl_attr_ism_setup) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_int(f ? f->ism_setup : 0);
 }
 static DEF_GETTER(floppy_ctrl_attr_ism_error) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_int(f ? f->ism_error : 0);
 }
 static DEF_GETTER(floppy_ctrl_attr_ism_phase) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_int(f ? f->ism_phase : 0);
 }
 static DEF_GETTER(floppy_ctrl_attr_in_ism) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_bool(f && f->in_ism_mode);
 }
 static DEF_GETTER(floppy_ctrl_attr_fifo_count) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_int(f ? f->ism_fifo_count : 0);
 }
 static DEF_GETTER(floppy_ctrl_attr_iwm_lines) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_int(f ? f->iwm_lines : 0);
 }
 static DEF_GETTER(floppy_ctrl_attr_iwm_mode) {
-    floppy_t *f = (floppy_t *)object_data(self);
+    const iwm_t *f = floppy_ctrl_chip(self);
     return val_int(f ? f->mode : 0);
 }
 

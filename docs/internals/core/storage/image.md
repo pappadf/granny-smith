@@ -120,7 +120,7 @@ Every compressor and decompressor here — and the PNG reader's, peeler's zip an
   | SCSI hard disk / CD-ROM (`scsi_bus.c`), ATAPI CD-ROM | READ(6/10/12): CHECK CONDITION, MEDIUM ERROR / UNRECOVERED READ ERROR (11h). VERIFY: the same, with or without BytChk (a medium verification reads the blocks). ATAPI reports it as sense key 3 in the error register. |
   | ATA hard disk (`ata.c`) | Status ERR, error register UNC (uncorrectable data error), the task file addressing the first sector of the failing block. |
   | IWM/SWIM GCR floppy (`floppy_gcr.c`) | The track is read a sector at a time; each unreadable sector is laid down with a bad data checksum (the .Sony driver's badDCksum). The other sectors read. |
-  | SWIM ISM MFM floppy (`floppy_swim.c`) | The sector is laid down with a data CRC that fails the ISM's CRC check. |
+  | SWIM ISM MFM floppy (`iwm.c`) | The sector is laid down with a data CRC that fails the ISM's CRC check. |
   | SWIM3 (`swim3_xfer.c`) | Data CRC error (`SWIM3_E_CRC_DATA`). |
   | New Age FDC (`new_age.c`) | Abnormal termination, ST1 DE / ST2 DD (data error in the data field). |
   | IOP SWIM block transfer (`iop_swim.c`) | ioErr. |

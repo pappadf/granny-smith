@@ -10,7 +10,7 @@ model is board-independent; the AV supplies a small backend:
 |---|---|---|
 | chip | `src/core/peripherals/new_age.c` | the three-phase host protocol, the Apple-mode command set, the drive command latches (enable, motor, GCR/MFM mode), the sector-level transfer engine, the /CSTIN poller |
 | drive and media | `src/core/peripherals/floppy.c` (`FLOPPY_TYPE_NEW_AGE`) | head position, motor, the disk image, `machine.floppy.*` |
-| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 (the format a medium currently carries is kept per drive in `floppy.c`, `floppy_media_set_format`) |
+| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 (the format a medium currently carries is the medium's, `floppy_media_set_format`, see [floppy.md](floppy.md)) |
 | board backend | `src/machines/av/new_age.c` | the `$50F2A000` decode, the PSC channel-3 byte movers with terminal count, the PSC-VIA2 bit-5 interrupt |
 
 The hardware is described in the reference page

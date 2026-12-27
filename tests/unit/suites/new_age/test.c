@@ -58,6 +58,17 @@ void floppy_mech_step(floppy_t *f, unsigned d, bool outward, int count) {
     if (s_track < 0)
         s_track = 0;
 }
+// The drive's GCR/MFM mode latch (Set Drive Mode)
+static bool s_mfm_mode;
+bool floppy_drive_mfm_mode(const floppy_t *f, unsigned d) {
+    (void)f;
+    return d == 0 && s_mfm_mode;
+}
+void floppy_drive_set_mfm_mode(floppy_t *f, unsigned d, bool mfm) {
+    (void)f;
+    if (d == 0)
+        s_mfm_mode = mfm;
+}
 void floppy_mech_set_motor(floppy_t *f, unsigned d, bool on) {
     (void)f;
     (void)d;
@@ -225,6 +236,7 @@ static void fresh(void) {
     s_int = false;
     s_inserted = true;
     s_motor = false;
+    s_mfm_mode = false; // the drive comes up in GCR mode
     s_track = 5;
     fake_disk_close(s_img);
     for (size_t i = 0; i < sizeof s_disk; i++)

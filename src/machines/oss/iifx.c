@@ -821,6 +821,7 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->core.scc);
     line_connect(iop_irq(st->swim_iop), iifx_swim_iop_irq, st, NULL);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
+    iop_swim_attach_drives(st->swim_iop, st->floppy); // the media its block requests reach
     machine_connect_rtc_via1(st->core.rtc, st->core.via1);
     card_slots_connect_irq(cfg, iifx_nubus_slot_irq, st); // slots $9-$E → OSS source bits 0-5
     pulse_connect(scheduler_frame(cfg->scheduler), iifx_vbl, st); // the frame tick

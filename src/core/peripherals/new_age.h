@@ -79,7 +79,6 @@ typedef struct new_age {
     uint8_t perp; // Perpendicular Mode D1:D0
     // --- per-drive state the chip drives through ENBL/LSTRB ---
     uint8_t enabled; // ENBL0_b/ENBL1_b asserted (bit per drive)
-    uint8_t drive_mfm[2]; // the drive's GCR/MFM mode latch (Set Drive Mode)
     uint8_t motor_ready[2]; // spindle up to speed: /Ready can assert
     uint8_t pcn[2]; // present cylinder number
     uint8_t seeking[2]; // a seek/recalibrate is in flight (D*B)

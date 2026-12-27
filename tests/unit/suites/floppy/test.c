@@ -412,24 +412,33 @@ extern image_t *stub_drive_image;
 // ISM register indices (writes): data, mark, CRC, setup, mode 0s, mode 1s.
 enum { W_DATA = 0, W_MARK = 1, W_CRC = 2, W_SETUP = 5, W_ZEROS = 6, W_ONES = 7 };
 
-// A SWIM in ISM mode with a 1440K medium in drive 0 (the real image layer
-// over a blank buffer, fake_disk.h), head on `track`, side 0, and the sector
-// latch left at `cur_sector` as a previous read would leave it.  The medium
-// is closed by swim_ism_done.
-static image_t *swim_ism_rig(floppy_t *f, int track, int cur_sector) {
+// A SWIM in ISM mode beside a drive set with a 1440K medium in drive 0 (the
+// real image layer over a blank buffer, fake_disk.h), head on `track`, side
+// 0, and the sector latch left at `cur_sector` as a previous read would leave
+// it.  The medium is closed by swim_ism_done.
+typedef struct swim_rig {
+    floppy_t fd;
+    iwm_t chip;
+} swim_rig_t;
+static image_t *swim_ism_rig(swim_rig_t *r, int track, int cur_sector) {
     static uint8_t disk[1440 * 1024];
-    memset(f, 0, sizeof *f);
+    memset(r, 0, sizeof *r);
     image_t *img = fake_disk_open("1440k", disk, sizeof disk, IMAGE_KIND_FLOPPY, true);
     ASSERT_TRUE(img != NULL);
     stub_drive_image = img;
-    f->type = FLOPPY_TYPE_SWIM;
-    f->n_drives = 1; // one cabled drive: a select past n_drives reaches no drive
-    f->in_ism_mode = true;
-    f->ism_mode = ISM_MODE_ISM_IWM;
-    f->disk[0] = img;
-    f->drives[0].track = track;
-    f->mfm_cur_sector = (uint8_t)cur_sector;
-    floppy_swim_write(f, W_SETUP, 0x00); // MFM framing
+    r->fd.type = FLOPPY_TYPE_SWIM;
+    r->fd.n_drives = 1; // one cabled drive: a select past n_drives reaches no drive
+    r->fd.disk[0] = img;
+    r->fd.drives[0].track = track;
+    r->fd.iwm = &r->chip;
+    r->chip.fd = &r->fd;
+    r->chip.swim = true;
+    r->chip.enbl_drive = -1;
+    r->chip.timer_drive = -1;
+    r->chip.in_ism_mode = true;
+    r->chip.ism_mode = ISM_MODE_ISM_IWM;
+    r->chip.mfm_cur_sector = (uint8_t)cur_sector;
+    iwm_reg_write(&r->chip, W_SETUP, 0x00); // MFM framing
     return img;
 }
 
@@ -440,32 +449,32 @@ static void swim_ism_done(image_t *img) {
 }
 
 // Writes `n` copies of `byte` through the data register.
-static void swim_put(floppy_t *f, uint8_t byte, int n) {
+static void swim_put(swim_rig_t *f, uint8_t byte, int n) {
     for (int i = 0; i < n; i++)
-        floppy_swim_write(f, W_DATA, byte);
+        iwm_reg_write(&f->chip, W_DATA, byte);
 }
 
 // Writes an ID field naming C/H/R, as a format lays one down.
-static void swim_put_id(floppy_t *f, int c, int h, int r) {
+static void swim_put_id(swim_rig_t *f, int c, int h, int r) {
     swim_put(f, 0x00, 12);
     for (int i = 0; i < 3; i++)
-        floppy_swim_write(f, W_MARK, 0xA1);
+        iwm_reg_write(&f->chip, W_MARK, 0xA1);
     const uint8_t id[5] = {0xFE, (uint8_t)c, (uint8_t)h, (uint8_t)r, 0x02};
     for (int i = 0; i < 5; i++)
-        floppy_swim_write(f, W_DATA, id[i]);
-    floppy_swim_write(f, W_CRC, 0);
+        iwm_reg_write(&f->chip, W_DATA, id[i]);
+    iwm_reg_write(&f->chip, W_CRC, 0);
     swim_put(f, 0x4E, 22);
 }
 
 // Writes a data field whose 512 bytes are derived from `seed`.
-static void swim_put_data(floppy_t *f, int seed) {
+static void swim_put_data(swim_rig_t *f, int seed) {
     swim_put(f, 0x00, 12);
     for (int i = 0; i < 3; i++)
-        floppy_swim_write(f, W_MARK, 0xA1);
-    floppy_swim_write(f, W_DATA, 0xFB);
+        iwm_reg_write(&f->chip, W_MARK, 0xA1);
+    iwm_reg_write(&f->chip, W_DATA, 0xFB);
     for (int i = 0; i < 512; i++)
-        floppy_swim_write(f, W_DATA, (uint8_t)(seed * 37 + i));
-    floppy_swim_write(f, W_CRC, 0);
+        iwm_reg_write(&f->chip, W_DATA, (uint8_t)(seed * 37 + i));
+    iwm_reg_write(&f->chip, W_CRC, 0);
     swim_put(f, 0x4E, 40);
 }
 
@@ -486,16 +495,16 @@ static bool swim_block_holds(image_t *img, int track, int sector, int seed) {
 // latch still at 1) on blocks 1, 2, 3: silent corruption that a uniform-fill
 // format never shows.
 TEST(test_swim_write_addressed_by_id_field) {
-    static floppy_t f;
+    static swim_rig_t f;
     const int order[3] = {3, 1, 2};
 
     image_t *img = swim_ism_rig(&f, 5, 1);
-    floppy_swim_write(&f, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
+    iwm_reg_write(&f.chip, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
     for (int i = 0; i < 3; i++) {
         swim_put_id(&f, 5, 0, order[i]);
         swim_put_data(&f, order[i]);
     }
-    floppy_swim_write(&f, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
+    iwm_reg_write(&f.chip, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
     ASSERT_EQ_INT((int)image_get_writes(img), 3);
     for (int s = 1; s <= 3; s++)
         ASSERT_TRUE(swim_block_holds(img, 5, s, s));
@@ -504,19 +513,19 @@ TEST(test_swim_write_addressed_by_id_field) {
     // An ID field naming a sector the medium does not have drops its data
     // field rather than landing it on the latched block.
     img = swim_ism_rig(&f, 5, 4);
-    floppy_swim_write(&f, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
+    iwm_reg_write(&f.chip, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
     swim_put_id(&f, 5, 0, 19);
     swim_put_data(&f, 9);
-    floppy_swim_write(&f, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
+    iwm_reg_write(&f.chip, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
     ASSERT_EQ_INT((int)image_get_writes(img), 0);
     swim_ism_done(img);
 
     // With no ID field in the ACTION -- rewriting the sector whose header a
     // read just found -- the latched sector is still the target.
     img = swim_ism_rig(&f, 5, 7);
-    floppy_swim_write(&f, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
+    iwm_reg_write(&f.chip, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
     swim_put_data(&f, 7);
-    floppy_swim_write(&f, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
+    iwm_reg_write(&f.chip, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
     ASSERT_EQ_INT((int)image_get_writes(img), 1);
     ASSERT_TRUE(swim_block_holds(img, 5, 7, 7));
     swim_ism_done(img);
@@ -524,45 +533,67 @@ TEST(test_swim_write_addressed_by_id_field) {
 
 // A drive's /ENBL follows the ISM mode register's MotorOn and Drive bits, and
 // a drive whose /ENBL goes high presets its latches (motor off; drive spec
-// 3.2.14).  floppy.c does the preset; the SWIM's part is to report every
-// change of those bits, and the IWM->ISM switch, once the register holds
-// the new value.
-extern void (*stub_enbl_hook)(struct floppy *floppy);
-static int stub_enbl_updates;
-static uint8_t stub_enbl_last_mode;
-static bool stub_enbl_last_ism;
-static void record_enbl(struct floppy *f) {
-    stub_enbl_updates++;
-    stub_enbl_last_mode = f->ism_mode;
-    stub_enbl_last_ism = f->in_ism_mode;
-}
-TEST(test_swim_reports_enable_changes) {
-    static floppy_t f;
+// 3.2.14): the chip lets go of the drive when MotorOn clears (the ISM's
+// motor-off timer disabled), when it leaves the ISM for the IWM register set
+// with the IWM's ENABLE low, and takes it again on the way back in through
+// the four mode-register writes.
+extern int stub_preset_calls, stub_preset_last;
+TEST(test_swim_enables_follow_the_mode_register) {
+    static swim_rig_t f;
 
     image_t *img = swim_ism_rig(&f, 0, 1);
-    stub_enbl_hook = record_enbl;
-    stub_enbl_updates = 0;
-    floppy_swim_write(&f, W_ONES, ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1);
-    ASSERT_EQ_INT(stub_enbl_updates, 1);
-    ASSERT_TRUE((stub_enbl_last_mode & (ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1)) == (ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1));
-    floppy_swim_write(&f, W_ZEROS, ISM_MODE_MOTOR_ON);
-    ASSERT_EQ_INT(stub_enbl_updates, 2);
-    ASSERT_TRUE(!(stub_enbl_last_mode & ISM_MODE_MOTOR_ON));
+    stub_preset_calls = 0;
+    iwm_reg_write(&f.chip, W_ONES, ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1);
+    ASSERT_EQ_INT(f.chip.enbl_drive, 0);
+    ASSERT_EQ_INT(stub_preset_calls, 0);
+    iwm_reg_write(&f.chip, W_ZEROS, ISM_MODE_MOTOR_ON);
+    ASSERT_EQ_INT(f.chip.enbl_drive, -1);
+    ASSERT_EQ_INT(stub_preset_calls, 1);
+    ASSERT_EQ_INT(stub_preset_last, 0);
 
-    // Back to the IWM register set: reported with the chip already there
-    floppy_swim_write(&f, W_ZEROS, ISM_MODE_ISM_IWM);
-    ASSERT_EQ_INT(stub_enbl_updates, 3);
-    ASSERT_TRUE(!stub_enbl_last_ism);
+    // Enabled again, then back to the IWM register set: the IWM's ENABLE
+    // state bit is low, so the drive is let go of (the IWM's motor-off
+    // timer disabled, as every ROM measured sets it: mode bit 2)
+    f.chip.mode = IWM_MODE_NOTIMER;
+    iwm_reg_write(&f.chip, W_ONES, ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1);
+    ASSERT_EQ_INT(f.chip.enbl_drive, 0);
+    iwm_reg_write(&f.chip, W_ZEROS, ISM_MODE_ISM_IWM);
+    ASSERT_TRUE(!f.chip.in_ism_mode);
+    ASSERT_EQ_INT(f.chip.enbl_drive, -1);
+    ASSERT_EQ_INT(stub_preset_calls, 2);
 
-    // And into the ISM again through the four mode-register writes
-    stub_enbl_updates = 0;
+    // And into the ISM again through four mode-register writes (Q6 and Q7
+    // set, ENABLE low): its mode register still enables drive 0
+    iwm_reg_read(&f.chip, 0x0D, false); // Q6 on
     static const uint8_t seq[4] = {0x40, 0x00, 0x40, 0x40};
     for (int i = 0; i < 4; i++)
-        floppy_swim_mode_write_hook(&f, seq[i]);
-    ASSERT_EQ_INT(stub_enbl_updates, 1);
-    ASSERT_TRUE(stub_enbl_last_ism);
+        iwm_reg_write(&f.chip, 0x0F, seq[i]); // Q7 on: the mode register
+    ASSERT_TRUE(f.chip.in_ism_mode);
+    ASSERT_EQ_INT(f.chip.enbl_drive, 0);
+    ASSERT_EQ_INT(stub_preset_calls, 2);
 
-    stub_enbl_hook = NULL;
+    swim_ism_done(img);
+}
+
+// With the motor-off timer enabled (ISM Setup bit 7; the IWM's mode bit 2
+// clear) clearing MotorOn does not let the drive go: the timer holds its
+// enable, and the drive keeps its latches.  Enabled again before the timer
+// runs out, it never lost them; the timer stops.
+TEST(test_swim_motor_off_timer_holds_the_enable) {
+    static swim_rig_t f;
+
+    image_t *img = swim_ism_rig(&f, 0, 1);
+    stub_preset_calls = 0;
+    iwm_reg_write(&f.chip, W_SETUP, ISM_SETUP_MOTOR_TMO);
+    iwm_reg_write(&f.chip, W_ONES, ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1);
+    iwm_reg_write(&f.chip, W_ZEROS, ISM_MODE_MOTOR_ON);
+    ASSERT_EQ_INT(f.chip.enbl_drive, -1);
+    ASSERT_EQ_INT(f.chip.timer_drive, 0); // held
+    ASSERT_EQ_INT(stub_preset_calls, 0);
+    iwm_reg_write(&f.chip, W_ONES, ISM_MODE_MOTOR_ON);
+    ASSERT_EQ_INT(f.chip.enbl_drive, 0);
+    ASSERT_EQ_INT(f.chip.timer_drive, -1); // stopped, latches kept
+    ASSERT_EQ_INT(stub_preset_calls, 0);
     swim_ism_done(img);
 }
 
@@ -918,7 +949,8 @@ int main(void) {
     RUN(test_write_through_rejects_side_beyond_medium);
     RUN(test_swim_write_addressed_by_id_field);
     RUN(test_register_strides);
-    RUN(test_swim_reports_enable_changes);
+    RUN(test_swim_enables_follow_the_mode_register);
+    RUN(test_swim_motor_off_timer_holds_the_enable);
     printf("All floppy tests passed\n");
     return 0;
 }

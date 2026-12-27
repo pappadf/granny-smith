@@ -11,7 +11,7 @@ layer is `image.c`, `image.h`, `image_internal.h`, `storage.c`,
 `src/core/vfs/vfs_class.c` (the `files` node, identify), `archive.c`. Callers are
 `src/core/system.c` (`system_media_open`, the image table),
 `src/core/storage/media.c`, the device models
-`src/core/peripherals/{floppy,floppy_gcr,floppy_swim,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
+`src/core/peripherals/{floppy,floppy_gcr,iwm,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
 `src/machines/lisa/{lisa,lisa_fdc,lisa_profile}.c` and
 `src/machines/gossamer/gossamer_ata.c`.
 
@@ -51,7 +51,7 @@ way.
 
 | Device | Open (path → image) | Owner | Write path | Eject | Export | Checkpoint | Object node |
 |---|---|---|---|---|---|---|---|
-| Mac floppy (IWM/SWIM/SWIM3/New Age/IOP; one `floppy_t`) | `do_insert_fd` `system.c:625`: `image_create` or `image_open_readonly`. Bypasses `system_media_open` | image table (`config_add_image`) | `floppy_media_*_sector` `floppy_gcr.c:174`; `disk_write_data` + `disk_write_tag` in `floppy_gcr.c`, `floppy_swim.c:462`, `iop_swim.c:883/991`, `swim3_xfer.c:146` | `floppy_drive_eject` `floppy.c:834`: flushes tracks, **releases** the image (`config_release_image`) | `machine.floppy.drive[N].disk.export(path,[codec])`, I/O job | generic image list + `checkpoint_write_image_ref` (by filename) | `machine.floppy.drive[N].disk`: present, writable, density, path, filename, eject, export |
+| Mac floppy (IWM/SWIM/SWIM3/New Age/IOP; one `floppy_t`) | `do_insert_fd` `system.c:625`: `image_create` or `image_open_readonly`. Bypasses `system_media_open` | image table (`config_add_image`) | `floppy_media_*_sector` `floppy_gcr.c:174`; `disk_write_data` + `disk_write_tag` in `floppy_gcr.c`, `iwm.c`, `iop_swim.c:883/991`, `swim3_xfer.c:146` | `floppy_drive_eject` `floppy.c:834`: flushes tracks, **releases** the image (`config_release_image`) | `machine.floppy.drive[N].disk.export(path,[codec])`, I/O job | generic image list + `checkpoint_write_image_ref` (by filename) | `machine.floppy.drive[N].disk`: present, writable, density, path, filename, eject, export |
 | SCSI HD (every SCSI bus) | `system_media_open` `system.c:1528`: `image_create` + `image_wrap_volume` + drive catalog | image table | `scsi_bus.c` → `disk_*_data` | `scsi_eject_device` `scsi_bus.c:1957`: detaches, **does not release** (image stays open in the table) | `device[N].image.export(path,[codec])`, I/O job | generic list + ref | `machine.scsi.bus.device[N].image`: present, path, filename, raw_size, writable, export, eject (returns bool) |
 | SCSI CD-ROM | `system_media_open`: `image_open_readonly` + `image_set_type(cdrom)` | image table | none (device read-only) | drive stays, medium cleared; not released | as HD | as HD | as HD |
 | ATA HD (Gossamer) | `system_media_open` HD branch (so it also gets a SCSI drive-catalog identity it never uses) | image table | `ata.c:317` `hd_io` | **refused** (`ata_unit_eject` `gossamer_ata.c`: "not removable") | `machine.ata.export(unit,path)`: synchronous `image_export_to`, no codec, unit-first argument order | ref in `ata_checkpoint_save` | **none**; `machine.ata.devices` is a string |
@@ -108,7 +108,7 @@ on this commit.
 6. **Read-only means a ghost delta.** `image_open_readonly` still creates a
    scratch delta and journal (`ghost_paths`), so every identify or probe
    creates and deletes two files, and writes to a "read-only" medium succeed
-   silently. The Lisa FDC and the SWIM ISM write path (`floppy_swim.c:462`)
+   silently. The Lisa FDC and the SWIM ISM write path (`iwm.c`)
    do not check write-protect. `floppy_media_write_sector`, IWM GCR, IOP and
    New Age do.
 7. **Insert defaults differ.** `machine.floppy.drive[N].insert` and the
