@@ -51,12 +51,9 @@ typedef enum {
 
 // Display / semantic flags. Stored on attribute member_t and copied onto
 // value_t so formatters see the intent of the originating attribute.
-#define VFLAG_HEX       0x0001u // prefer hex output
-#define VFLAG_DEC       0x0002u // prefer decimal output
-#define VFLAG_VOLATILE  0x0004u // re-read every time (no caching)
-#define VFLAG_SENSITIVE 0x0008u // do not print payload (passwords, etc.)
-#define VFLAG_BIN       0x0020u // prefer binary output
-#define VFLAG_PATH      0x0040u // a string naming a VFS path (argument forms offer a file picker)
+#define VFLAG_HEX  0x0001u // prefer hex output
+#define VFLAG_BIN  0x0020u // prefer binary output
+#define VFLAG_PATH 0x0040u // a string naming a VFS path (argument forms offer a file picker)
 
 // Forward declaration; defined in object.h.
 struct object;
@@ -70,7 +67,7 @@ struct value_entry;
 typedef struct value {
     value_kind_t kind;
     uint8_t width; // bytes: 1, 2, 4, 8, 10 (FPU ext); 0 otherwise
-    uint16_t flags; // VFLAG_HEX | VFLAG_DEC | VFLAG_VOLATILE | ...
+    uint16_t flags; // VFLAG_HEX | VFLAG_BIN | VFLAG_PATH
     union {
         bool b;
         int64_t i;

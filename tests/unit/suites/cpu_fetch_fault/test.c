@@ -315,7 +315,7 @@ static void timeout_resolve(void *owner, uint32_t page, decode_side_t *rd, decod
 // harness map is reselected afterwards); the bus error must vector.
 static void run_user_timeout(cpu_t *cpu, int model, const uint16_t *words, int n, uint32_t usp) {
     memory_map_t *home = test_get_memory(test_get_active_context());
-    memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     ASSERT_TRUE(mem != NULL);
     memory_map_power_on(mem);
     memory_populate_pages(mem, 0x400000, 0x580000);

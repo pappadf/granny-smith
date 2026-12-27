@@ -48,7 +48,8 @@ typedef struct av_psc av_psc_t;
 
 // === Lifecycle ==============================================================
 
-av_psc_t *av_psc_init(config_t *cfg);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+av_psc_t *av_psc_init(struct object *node, config_t *cfg);
 
 // The PSC as the build engine makes it (machine_build.h), with the Singer
 // sound engine as its child `sound`; the board places it at machine.board.psc.

@@ -261,12 +261,12 @@ TEST(test_map_copy) {
 }
 
 // value_dup keeps the display flags for every kind (DBG-034): a duplicated
-// sensitive string must stay sensitive
+// path string must stay a path
 TEST(test_value_dup_keeps_flags) {
-    value_t s = val_str("secret");
-    s.flags |= VFLAG_SENSITIVE;
+    value_t s = val_str("/tmp/disk.img");
+    s.flags |= VFLAG_PATH;
     value_t d = value_dup(&s);
-    ASSERT_TRUE((d.flags & VFLAG_SENSITIVE) != 0);
+    ASSERT_TRUE((d.flags & VFLAG_PATH) != 0);
     value_free(&d);
     value_free(&s);
     value_t b = val_bytes("\x01\x02", 2);

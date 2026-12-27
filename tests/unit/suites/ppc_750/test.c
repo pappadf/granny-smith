@@ -265,7 +265,7 @@ static void test_dec_write_signal(void) {
 
 // The 601/604 models are untouched by the 750 registers.
 static void test_other_models_reject(void) {
-    P->cpu_model = CPU_MODEL_PPC604;
+    P->wire.cpu_model = CPU_MODEL_PPC604;
     ppc_reset(P);
     P->msr = PPC_MSR_ME | PPC_MSR_FP;
     ppc_update_active_maps(P);
@@ -276,7 +276,7 @@ static void test_other_models_reject(void) {
     P->gpr[4] = 0x77u;
     step1(e_spr(4, 1023, 1)); // PIR survives on the 604
     CHECK_EQ(P->pir, 0x77u);
-    P->cpu_model = CPU_MODEL_PPC750;
+    P->wire.cpu_model = CPU_MODEL_PPC750;
 }
 
 // The SPR table (ppc_spr.h) against what mfspr and mtspr do, its hand-
@@ -309,7 +309,7 @@ static void test_spr_table(void) {
     static const int models[2] = {CPU_MODEL_PPC604, CPU_MODEL_PPC750};
     static const uint32_t bits[2] = {PPC_SPR_M604, PPC_SPR_M750};
     for (int m = 0; m < 2; m++) {
-        P->cpu_model = models[m];
+        P->wire.cpu_model = models[m];
         for (uint32_t n = 0; n < 1024; n++) {
             int r = -1;
             for (int i = 0; i < (int)(sizeof rows / sizeof rows[0]); i++)
@@ -341,13 +341,13 @@ static void test_spr_table(void) {
 #undef SPR_DIR_PLAIN
 #undef SPR_DIR_OWN
 #undef SPR_DIR_NO
-    P->cpu_model = CPU_MODEL_PPC750;
+    P->wire.cpu_model = CPU_MODEL_PPC750;
 }
 
 int main(void) {
     // 32-bit map with RAM at 0 (the vectors land at $00000xxx).
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
-    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
+    ctx->memory = memory_map_init(NULL, 32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(ctx->memory); // RAM comes up uncleared
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
@@ -356,7 +356,7 @@ int main(void) {
     memory_populate_pages(ctx->memory, 0x40800000u, 0x40820000u);
     test_set_active_context(ctx);
 
-    P = ppc_init(CPU_MODEL_PPC750);
+    P = ppc_init(NULL, CPU_MODEL_PPC750);
     if (!P) {
         printf("FAIL: ppc_init\n");
         return 1;

@@ -150,11 +150,8 @@ value_t audio_out_match_value(const char *golden_wav) {
 // asc.c presents machine.sound through the shared surface (sound_surface.h);
 // this suite links asc.c but not the surface, so it is stubbed inert like the
 // object model below.  asc_init already handles a NULL object.
-struct object *sound_object_new(const sound_surface_t *s) {
-    (void)s;
-    return NULL;
-}
-struct object *sound_object_new_as(const sound_surface_t *s, const char *cls) {
+struct object *sound_object_new_as(struct object *node, const sound_surface_t *s, const char *cls) {
+    (void)node;
     (void)s;
     (void)cls;
     return NULL;
@@ -211,7 +208,7 @@ static void fresh_rbv_variant(rbv_variant_t variant) {
     g_irq_rises = 0;
     g_irq_falls = 0;
     g_irq_state = false;
-    g_rbv = rbv_init(variant, 6);
+    g_rbv = rbv_init(NULL, variant, 6);
     ASSERT_TRUE(g_rbv != NULL);
     line_connect(rbv_irq(g_rbv), machine_irq, NULL, NULL);
 }
@@ -287,7 +284,7 @@ TEST(test_asc_to_rbv_chain) {
     rwr(RV_IER, 0x90); // sound interrupts enabled
 
     s_cb = NULL;
-    asc_t *asc = asc_init((scheduler_t *)0x1);
+    asc_t *asc = asc_init(NULL, (scheduler_t *)0x1);
     ASSERT_TRUE(asc != NULL);
     line_connect(asc_irq(asc), asc_to_rbv, g_rbv, NULL);
 

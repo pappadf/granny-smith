@@ -288,7 +288,8 @@ siblings of equal weight fall to attach order (the build's).  The weight is
 display order only: power-on and reset walk the tree in attach order
 (`object_power_on_tree`).  Children inside one
 device keep local small numbers.  A device's own node is the one the build
-engine made for it, which its constructor claims (`object_claim`); a node a
+engine made for it, which its construct passes to the device's init and
+the init claims (`object_claim(node, …)`; NULL when built alone); a node a
 device makes itself takes `object_attach_new(parent, cls, data, name, label,
 order)`, one call for new + label + order + attach.  A process-wide facade
 (a node that exists with or without a machine) is attached by its module's

@@ -22,15 +22,6 @@
 #include "object.h"
 #include "value.h"
 
-// Provider hook installed by the shell layer. Left NULL in unit tests
-// that don't link the shell; `meta.complete(...)` then returns an empty
-// list instead of erroring (callers expect a tolerant degradation).
-static meta_complete_fn g_complete_provider = NULL;
-
-void meta_complete_register(meta_complete_fn fn) {
-    g_complete_provider = fn;
-}
-
 // === Attribute getters ====================================================
 
 // Return the inspected object — i.e. the object the Meta node was
@@ -118,77 +109,6 @@ static DEF_GETTER(meta_get_category) {
 
 // === Methods ==============================================================
 
-// `complete(line, cursor?)` — defer to the shell-installed provider. The
-// provider returns a VK_LIST<VK_STRING> on success or a VK_ERROR; when no
-// provider is registered (unit tests, headless boot before shell_init),
-// an empty list is the tolerant default.
-static DEF_METHOD(meta_method_complete) {
-    // `line` is a required VK_STRING and `cursor` a VK_INT, so node_validate_args
-    // has already rejected a call that does not supply them that way.  Only
-    // `cursor` being absent is still a live case -- it is optional with no
-    // default, so a one-argument call truncates argc to 1.
-    const char *line = argv[0].s;
-    int cursor = (argc >= 2 && argv[1].kind == VK_INT) ? (int)argv[1].i : (int)strlen(line);
-    if (!g_complete_provider)
-        return val_list(NULL, 0);
-    return g_complete_provider(line, cursor);
-}
-
-// `member(name)` — short text description of one named member. Cheaper
-// than enumerating the full attributes/methods list when the caller
-// already knows which member it wants.
-static DEF_METHOD(meta_method_member) {
-    // the declared arg table guarantees argv[0] is a non-empty string
-    struct object *insp = meta_inspected(self);
-    const class_desc_t *cls = insp ? object_class(insp) : NULL;
-    const member_t *mb = class_find_member(cls, argv[0].s);
-    if (!mb)
-        return val_err("%s: no member named '%s'", cls && cls->name ? cls->name : "?", argv[0].s);
-    const char *kind_str = "?";
-    switch (mb->kind) {
-    case MK_ATTR:
-        kind_str = member_is_readonly(mb) ? "attribute (read-only)" : "attribute";
-        break;
-    case MK_METHOD:
-        kind_str = "method";
-        break;
-    case MK_CHILD:
-        kind_str = member_is_collection(mb) ? "child[]" : "child";
-        break;
-    }
-    // The whole description, however long the doc
-    const char *name = mb->name ? mb->name : "?", *sep = mb->doc ? " — " : "", *doc = mb->doc ? mb->doc : "";
-    int n = snprintf(NULL, 0, "%s: %s%s%s", name, kind_str, sep, doc);
-    char *buf = n >= 0 ? malloc((size_t)n + 1) : NULL;
-    if (!buf)
-        return val_err("meta.member: out of memory");
-    snprintf(buf, (size_t)n + 1, "%s: %s%s%s", name, kind_str, sep, doc);
-    value_t r = val_str(buf);
-    free(buf);
-    return r;
-}
-
-// `member_category(name)` — visibility tier of a named member on the
-// inspected class: "basic" / "advanced" / "internal". The
-// SYSTEM tab reads this to decide whether to show an attribute/method row.
-// Unknown names default to "basic" (faithful-by-default).
-static DEF_METHOD(meta_method_member_category) {
-    // the declared arg table guarantees argv[0] is a non-empty string
-    struct object *insp = meta_inspected(self);
-    const member_t *mb = class_find_member(insp ? object_class(insp) : NULL, argv[0].s);
-    return val_str(category_name(mb ? mb->flags : 0));
-}
-
-// `member_label(name)` — display label of a named member, falling back to the
-// name itself.
-static DEF_METHOD(meta_method_member_label) {
-    // the declared arg table guarantees argv[0] is a non-empty string
-    struct object *insp = meta_inspected(self);
-    const member_t *mb = class_find_member(insp ? object_class(insp) : NULL, argv[0].s);
-    const char *label = (mb && mb->label) ? mb->label : argv[0].s;
-    return val_str(label);
-}
-
 // `method_info(name)` — UI metadata for a method member, a typed map so the
 // context menu and command browser render it without a static catalogue:
 // verb label, destructive/mutate/hidden/io flags, declared arg
@@ -235,8 +155,7 @@ static DEF_METHOD(meta_method_indices) {
 // `readonly` (and, with values=true, `value`) for an attribute, `indexed`
 // (and `indices`) for a child, and the method_info fields for a method.
 // Runtime-attached children are listed after the class members with their
-// own label and category.  A tree view used to spend two or three round
-// trips per member on member_category / member_label / indices.
+// own label and category.
 // Values are opt-in: some attributes are volatile or costly to read.
 
 // The live indices of an indexed-child member, as a VK_LIST<VK_INT>.
@@ -260,16 +179,12 @@ static value_t indices_of(struct object *insp, const member_t *mb) {
 // editors, argument forms, usage text and completion.
 
 const char *meta_presentation_text(uint16_t flags) {
-    if (flags & VFLAG_SENSITIVE)
-        return "sensitive";
     if (flags & VFLAG_PATH)
         return "path";
     if (flags & VFLAG_HEX)
         return "hex";
     if (flags & VFLAG_BIN)
         return "bin";
-    if (flags & VFLAG_DEC)
-        return "dec";
     return NULL;
 }
 
@@ -449,22 +364,6 @@ static DEF_METHOD(meta_method_members) {
 
 // === Class table =========================================================
 
-static const arg_decl_t meta_complete_args[] = {
-    {.name = "line", .kind = VK_STRING, .doc = "Input line to complete"},
-    {.name = "cursor",
-     .kind = VK_INT,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .doc = "Cursor position in line",
-     .default_doc = "the end of the line"},
-};
-
-static const arg_decl_t meta_member_args[] = {
-    {.name = "name",
-     .kind = VK_STRING,
-     .validation_flags = OBJ_ARG_NONEMPTY,
-     .doc = "Member name on the inspected class"},
-};
-
 static const arg_decl_t meta_named_member_args[] = {
     {.name = "name", .kind = VK_STRING, .validation_flags = OBJ_ARG_NONEMPTY, .doc = "Member name"},
 };
@@ -517,22 +416,6 @@ static const member_t meta_members[] = {
      .name = "methods",
      .doc = "Names of method members on the inspected class",
      .attr = {.type = VK_LIST, .get = meta_get_methods, .set = NULL}                                                                                                                         },
-    {.kind = MK_METHOD,
-     .name = "complete",
-     .doc = "Tab-completion candidates for a partial line",
-     .method = {METHOD_ARGS(meta_complete_args), .result = VK_LIST, .fn = meta_method_complete}                                                                                              },
-    {.kind = MK_METHOD,
-     .name = "member",
-     .doc = "Short description of one named member",
-     .method = {METHOD_ARGS(meta_member_args), .result = VK_STRING, .fn = meta_method_member}                                                                                                },
-    {.kind = MK_METHOD,
-     .name = "member_category",
-     .doc = "Visibility tier of a named member: basic | advanced | internal",
-     .method = {METHOD_ARGS(meta_named_member_args), .result = VK_STRING, .fn = meta_method_member_category}                                                                                 },
-    {.kind = MK_METHOD,
-     .name = "member_label",
-     .doc = "Display label of a named member (falls back to its name)",
-     .method = {METHOD_ARGS(meta_named_member_args), .result = VK_STRING, .fn = meta_method_member_label}                                                                                    },
     {.kind = MK_METHOD,
      .name = "method_info",
      .doc = "UI metadata for a method, as a map (verb, destructive, mutate, hidden, nargs)",

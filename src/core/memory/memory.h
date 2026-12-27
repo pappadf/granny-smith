@@ -232,6 +232,7 @@ typedef struct memory_bus_err_window {
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // Initialise a memory map with parameterised address space and RAM/ROM sizes.
 // address_bits: 24 for Plus (16 MB), 32 for SE/30 (4 GB)
 // ram_size: RAM size in bytes (e.g. 0x400000 for Plus)
@@ -241,8 +242,8 @@ typedef struct memory_bus_err_window {
 //      zero); a restore passes the ROM its description resolved
 // RAM is left uncleared: exactly one of memory_map_power_on (a new machine, a
 // power cycle) and memory_map_load (a restore) fills it.
-memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_size, memory_bus_err_window_t bus_err,
-                              const rom_image_t *rom);
+memory_map_t *memory_map_init(struct object *node, int address_bits, uint32_t ram_size, uint32_t rom_size,
+                              memory_bus_err_window_t bus_err, const rom_image_t *rom);
 // Power-on: DRAM reads zeros (deterministic, where real DRAM comes up
 // indeterminate), and the code cached from the old contents goes.  NULL-safe.
 void memory_map_power_on(memory_map_t *mem);
@@ -264,12 +265,12 @@ void memory_map_select(memory_map_t *mem);
 // g_user_soa_reserved, g_mem_map_changed and g_mem_logical_xlate below.
 typedef struct memory_cpu_hooks {
     bool user_soa_reserved;
-    void (*map_changed)(void);
+    void (*map_changed)(void *ctx);
     uint32_t (*logical_xlate)(void *ctx, uint32_t addr, bool *ok);
     // The map was selected: the CPU's process-wide translation caches describe
     // whichever map was selected before, so they start over.
     void (*selected)(void *ctx);
-    void *ctx; // passed to logical_xlate and selected
+    void *ctx; // passed to map_changed, logical_xlate, selected and decode_changed
     // Plant device entries in the physical (real-mode) view as well as in the
     // CPU's logical fills (g_mem_dev_entries_phys).
     bool dev_entries_phys;
@@ -757,12 +758,14 @@ extern bool g_user_soa_reserved;
 // bypass the slow path.  NULL when no CPU registered one.
 // Fired whenever the PHYSICAL MAP changes shape: a device window claimed or
 // released, a host region registered, or a logpoint installed or removed.
-// CPU-side fetch caches (g_ftlb, g_ppc_fetch) hold raw HOST POINTERS that
-// bypass the SoA arrays, so zeroing an SoA entry is not enough to evict them.
+// CPU-side fetch caches (g_ftlb, the PowerPC core's fetch window) hold raw
+// HOST POINTERS that bypass the SoA arrays, so zeroing an SoA entry is not
+// enough to evict them.
 // It used to be named g_mem_fastpath_changed and was fired only from the four
 // logpoint sites, which left those caches holding pointers into a window that
-// had since been remapped.
-extern void (*g_mem_map_changed)(void);
+// had since been remapped.  Called with g_mem_logical_xlate_ctx (the hooks'
+// ctx, the CPU).
+extern void (*g_mem_map_changed)(void *ctx);
 
 // Current-context logical→physical translation for machines whose data
 // translation lives outside g_mmu (the PPC 601 front end).  Used by the

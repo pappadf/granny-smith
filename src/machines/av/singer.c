@@ -981,7 +981,7 @@ static const member_t av_audioin_members[] = {
      .name = "listening",
      .flags = M_CAT_ADVANCED,
      .doc = "True while the guest has sound input enabled: the host microphone is attached only then",
-     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = ain_attr_listening, .set = NULL}},
+     .attr = {.type = VK_BOOL, .get = ain_attr_listening, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "RMS of the last quarter second of input, in int16 counts (the codec's dither floor is ~1)",
@@ -1169,7 +1169,7 @@ static uint64_t av_snd_overruns(void *ctx) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_singer_t, cfg);
 
-av_singer_t *av_singer_init(config_t *cfg) {
+av_singer_t *av_singer_init(struct object *node, config_t *cfg) {
     av_singer_t *s = calloc(1, sizeof(*s));
     if (!s)
         return NULL;
@@ -1200,7 +1200,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
         .overruns = av_snd_overruns,
         .ctx = s,
     };
-    s->object = sound_object_new_as(&surface, "psc_sound");
+    s->object = sound_object_new_as(node, &surface, "psc_sound");
 
     if (!s->ain_gain)
         s->ain_gain = 100; // unity on a fresh machine
@@ -1277,8 +1277,7 @@ void av_singer_checkpoint(av_singer_t *s, checkpoint_t *cp) {
 // its node).
 static void *singer_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    (void)self;
-    return av_singer_init(cfg);
+    return av_singer_init(self, cfg);
 }
 static void singer_life_save(void *self, checkpoint_t *cp) {
     av_singer_checkpoint((av_singer_t *)self, cp);

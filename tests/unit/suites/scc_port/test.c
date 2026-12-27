@@ -127,7 +127,7 @@ static void irq_sink(void *ctx, bool active) {
 
 // An SCC with its interrupt connected to irq_sink
 static scc_t *new_scc(struct scheduler *sched) {
-    scc_t *scc = scc_init(sched, 0, 0);
+    scc_t *scc = scc_init(NULL, sched, 0, 0);
     if (scc)
         line_connect(scc_irq(scc), irq_sink, NULL, NULL);
     return scc;
@@ -473,7 +473,7 @@ TEST(test_line_send_follows_brg_rate) {
     };
     for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
         memset(&g_ev, 0, sizeof g_ev);
-        scc_t *scc = scc_init((struct scheduler *)&fake_scheduler, 0, 3686400);
+        scc_t *scc = scc_init(NULL, (struct scheduler *)&fake_scheduler, 0, 3686400);
         ASSERT_TRUE(scc != NULL);
         wr(scc, CH_A_CTL, 4, 0x44); // x16 clock, one stop bit
         wr(scc, CH_A_CTL, 12, rates[i].tc);

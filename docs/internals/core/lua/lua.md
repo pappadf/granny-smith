@@ -142,6 +142,7 @@ modules (`package.cpath` is empty and `package.loadlib` removed).
 | `gs.bytes(v, w)` | a bytes value, big-endian; `gs.bytes("…")` the string's bytes |
 | `gs.hex(v [, width])`, `gs.contains(s, needle)` | formatting, and a plain substring test (over a list, whether an item is `needle`, as `files.identify(p).fits`) |
 | `gs.fourcc(v)`, `gs.pstr(addr [, max])`, `gs.cstr(addr [, max])`, `gs.mem(addr [, width])` | guest structures for logpoint templates: a four-character code, a Pascal string, a C string, a 1/2/4-byte big-endian read; logical, through the CPU's translation (`machine.memory.peek` with `space="logical"`), so on a PowerPC machine they read what the code sees at the live MSR[DR], not physical memory, and an untranslated address raises |
+| `gs.lisa.cursor()`, `gs.lisa.mouse_to(x, y)` | a Lisa's cursor: where the running system keeps it (`x, y, "los"` under the Office System, `"macworks"` under MacWorks; `nil` and the reason elsewhere), and placing it on a screen pixel by relative `mouse.move` deltas, running the machine until it arrives (an error where no probe applies). The COPS takes no absolute position, so this is the Lisa's `"global"` move |
 | `gs.node(path)` | what a path names (a proxy, or an attribute's value); `gs.path(p)`, `gs.is_node(x)` |
 | `gs.list(x)`, `gs.map(t)` | a collection or list read as a sequence; a table tagged as a map value (so a call passes it positionally, and `gs.str` renders it `{}` when empty) |
 | `gs.fmt(path)` | the attribute's plain text |
@@ -189,8 +190,18 @@ once (`gs.classify`, nothing evaluated):
    `"..."` with `${expr}` filled from the globals (a template slot, like a
    logpoint's `message`, keeps its text raw), `'raw'`, `(lua expr)`,
    `$alias` (with a path continuation), and bare words -- `true`, `false`,
-   `none`, numbers (`0x10`, `-3`, `1.5`), else strings.  A `#` or `--`
-   after a blank, outside quotes, starts a comment.
+   `none`, numbers (`0x10`, `-3`, `1.5`), else strings; a `{name=value,
+   ...}` map is one word.  A `#` or `--` at the start or after a blank,
+   outside quotes, starts a comment; a backslash escapes the next byte,
+   inside quotes or not.
+
+   Where a line's comment starts and where each argument word begins and
+   ends is defined once, by the C lexer (`src/core/shell/syntax.c`):
+   `gs.shell_line` asks it (`gs._lex`, `gs._args`) and only evaluates the
+   words it is given, and the highlighter and completion read lines with
+   the same functions, so a line colours and completes as it runs.  The
+   shared corpus `tests/unit/support/shell_corpus.h` pins the split; both
+   the C suite (`shell_highlight`) and the runner's (`lua_bridge`) check it.
 2. Anything else is **Lua**: tried as `return <line>` first, so an
    expression prints its results (`machine.cpu.pc + 4`), then as a
    statement.  `$name` in a Lua line reads the alias of that name (`$pc`),

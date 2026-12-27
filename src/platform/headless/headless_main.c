@@ -173,79 +173,6 @@ static void install_signal(int sig, void (*handler)(int)) {
     sigaction(sig, &sa, NULL);
 }
 
-// Print usage information
-static void print_usage(const char *program) {
-    printf("Usage: %s rom=<file> [hd=<file>] [cdrom=<file>] [fd=<file>] [script=<file>]\n", program);
-    printf("\n");
-    printf("Arguments:\n");
-    printf("  rom=<file>      ROM image file (required)\n");
-    printf("  ram=<kb>        RAM size in kilobytes (default: machine-specific)\n");
-    printf("  model=<id>      Machine model (e.g. pm8500) when the ROM serves several;\n");
-    printf("                  default: the first model the ROM identifies as\n");
-    printf("  hd=<file>       Hard disk image (optional, repeatable): each goes into the model's\n");
-    printf("                  next hard-disk bay, the boot bay first (the ProFile on a Lisa)\n");
-    printf("  cdrom=<file>    CD-ROM image (optional, once): into the model's CD bay --\n");
-    printf("                  SCSI ID 3 on a Macintosh, 0 on a Network Server\n");
-    printf("  fd=<file>       Floppy disk image file (optional, can specify multiple)\n");
-    printf("  fd0=<file>      Floppy disk image for drive 0 (internal)\n");
-    printf("  fd1=<file>      Floppy disk image for drive 1 (the second position; it gets a drive)\n");
-    printf("  config=<doc>    configuration document: a JSON file, or JSON inline\n");
-    printf("                  (see catalog.default_config); the arguments here are shorthand\n");
-    printf("  drive=<spec>    add a drive, bay:type[:image] (the bay by its path, as\n");
-    printf("                  catalog.profile lists it; type hd or cd; repeatable), e.g.\n");
-    printf("                  drive=machine.scsi.bus.device[4]:hd:data.img\n");
-    printf("                  a CD-ROM drive may name its model:\n");
-    printf("                  drive=machine.scsi.bus.device[3]:cd@applecd600i\n");
-    printf("  video_card=<id> NuBus video card for the configurable slot (e.g. 824gc);\n");
-    printf("                  default: the machine's default card\n");
-    printf("  slots=<spec>    expansion-slot cards, 'SLOT=CARD[,key=value]*;...'\n");
-    printf("                  (e.g. slots='$A=824gc,mode=gc_640x480_8bpp;$B=mdc_8_24,rom=substitute')\n");
-    printf("  monitor=<id>    monitor on the built-in video port ('none' = unconnected,\n");
-    printf("                  which hands the screen to a NuBus card)\n");
-    printf("  script=<file>   Lua script file to run at startup (optional)\n");
-    printf("\n");
-    printf("  Startup order: script= first, then --script-stdin, then the daemon or the\n");
-    printf("  interactive prompt.  A `quit` in a script, or a script= that fails, ends the\n");
-    printf("  run there (a daemon still prints READY, then exits).\n");
-    printf("\n");
-    printf("Options:\n");
-    printf("  --help, -h      Display this help message\n");
-    printf("  --speed=MODE    Pacing mode: paced, accelerated, turbo (default: paced). Headless\n");
-    printf("                  runs are budget-driven; only 'accelerated' changes execution\n");
-    printf("                  (more instructions per frame-unit, machine.scheduler.speed multiplier).\n");
-    printf("  --cycles=N      Run for N CPU cycles then exit (for testing)\n");
-    printf("  --quiet, -q     Suppress startup messages\n");
-    printf("  --daemon        Start in daemon mode (TCP socket interface for AI agents).\n");
-    printf("                  Listens on 127.0.0.1 with NO authentication: any local process\n");
-    printf("                  can run any statement, host file access included, as this user\n");
-    printf("  --port=PORT     TCP port for daemon mode (default: 6800)\n");
-    printf("  --kill          Kill existing daemon on same port before starting (SIGTERM,\n");
-    printf("                  SIGKILL after 5 s); PID file /tmp/gs-headless-<port>.pid\n");
-    printf("  --script-stdin  Read script commands from stdin instead of a file\n");
-    printf("  --var NAME=VAL  Set a shell variable (can be repeated)\n");
-    printf("  --no-prompt     Disable the prompt status line for all connections\n");
-    printf("  --checkpoint-dir=DIR  Machine directory: writable image deltas and the quick checkpoint\n");
-    printf("                       (default: none; deltas in a scratch directory, no quick checkpoint)\n");
-    printf("  --shared-dir=DIR     Publish DIR as the default AppleShare volume \"Shared\"\n");
-    printf("                       (also settable with $GS_SHARED_DIR; created if missing)\n");
-    printf("  --print-dir=DIR      Write each LaserWriter job's PDF as DIR/<job>-<title>.pdf\n");
-    printf("                       (also $GS_PRINT_DIR; created if missing; needs a PLATEN=1 build)\n");
-    printf("  --calibrate     Time the host-yardstick kernels (CPU benchmarks, metric C) and exit\n");
-    printf("  --framed        Core events as `@event <kind> <json>` lines, a job's output as `@out <json>`,\n");
-    printf("                  an I/O job's progress as `@progress <json>`, and `@end ok|error` after each\n");
-    printf("                  statement (for a client that parses)\n");
-    printf("  --io=sync       No I/O worker: file work runs on the emulator thread (a bisecting aid)\n");
-    printf("  --record=PATH   Record the screen and sound to PATH (.mkv) from the first frame (recorder.start)\n");
-    printf("  --recorder=inline  Code recordings on the emulator thread, not a recorder thread (byte-identical)\n");
-    printf("\n");
-    printf("Examples:\n");
-    printf("  %s rom=plus.rom\n", program);
-    printf("  %s rom=plus.rom hd=disk.img\n", program);
-    printf("  %s rom=plus.rom fd=system.dsk script=boot.lua\n", program);
-    printf("  %s --daemon rom=iix-iicx-se30-97221136.rom\n", program);
-    printf("  %s --daemon --port=7000 rom=iix-iicx-se30-97221136.rom hd=disk.img\n", program);
-}
-
 // Assertion failures seen this run.  A failed GS_ASSERT prints its
 // diagnostics and pauses the machine (debug.c diagnose_and_halt) so it can be
 // examined on the spot; it does not stop a script, which would otherwise run
@@ -744,13 +671,154 @@ void stmt_free(stmt_asm_t *a) {
     *a = (stmt_asm_t){0};
 }
 
-// Parse key=value argument, returns value or NULL if key doesn't match
-static const char *parse_arg(const char *arg, const char *key) {
-    size_t key_len = strlen(key);
-    if (strncmp(arg, key, key_len) == 0 && arg[key_len] == '=') {
-        return arg + key_len + 1;
+// --- Line reader ------------------------------------------------------------
+
+// Bytes read from the descriptor per read()
+#define LINE_READ_CHUNK 65536
+
+bool line_reader_fill(line_reader_t *r, int timeout_ms) {
+    if (r->eof || r->lost)
+        return false;
+    // Lines already handed out go: what is left is the start of the next
+    if (r->taken) {
+        memmove(r->buf, r->buf + r->taken, r->len - r->taken);
+        r->len -= r->taken;
+        r->taken = 0;
     }
-    return NULL;
+    // Room for one more read.  line_reader_next drops a line before it
+    // passes STMT_MAX, so the buffer stays under STMT_MAX + one read.
+    if (r->cap - r->len < LINE_READ_CHUNK) {
+        size_t cap = r->len + LINE_READ_CHUNK;
+        char *grown = realloc(r->buf, cap);
+        if (!grown) {
+            r->lost = true; // treated as a dead stream: nothing more is read
+            return false;
+        }
+        r->buf = grown;
+        r->cap = cap;
+    }
+    struct pollfd pfd = {.fd = r->fd, .events = POLLIN, .revents = 0};
+    if (poll(&pfd, 1, timeout_ms) <= 0)
+        return false;
+    ssize_t n = read(r->fd, r->buf + r->len, r->cap - r->len);
+    if (n > 0) {
+        r->len += (size_t)n;
+        return true;
+    }
+    if (n == 0)
+        r->eof = true; // no more input -- for a socket, not "client gone"
+    else if (errno != EINTR && errno != EAGAIN)
+        r->lost = true;
+    return false;
+}
+
+int line_reader_next(line_reader_t *r, const char **line, size_t *len) {
+    for (;;) {
+        char *start = r->buf + r->taken;
+        size_t avail = r->len - r->taken;
+        char *nl = avail ? memchr(start, '\n', avail) : NULL;
+        if (r->skipping) {
+            // Inside a line already reported as too long: drop to its end
+            if (!nl) {
+                r->taken = r->len;
+                return 0;
+            }
+            r->taken += (size_t)(nl - start) + 1;
+            r->skipping = false;
+            continue;
+        }
+        if (nl) {
+            *line = start;
+            *len = (size_t)(nl - start);
+            r->taken += *len + 1;
+            return 1;
+        }
+        if (avail > STMT_MAX) {
+            // No statement may be this long: drop the line, reporting it once
+            r->taken = r->len;
+            r->skipping = true;
+            return -1;
+        }
+        if ((r->eof || r->lost) && avail) {
+            // The last line may lack its newline; it is still a line
+            *line = start;
+            *len = avail;
+            r->taken = r->len;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+void line_reader_free(line_reader_t *r) {
+    free(r->buf);
+    r->buf = NULL;
+    r->len = r->cap = r->taken = 0;
+}
+
+// --- Statement pump ---------------------------------------------------------
+
+void stmt_pump_too_long(stmt_pump_t *p) {
+    printf("error: statement too long (over %u bytes); discarded\n", STMT_MAX);
+    stmt_reset(&p->a);
+    p->failed = true;
+}
+
+void stmt_pump_line(stmt_pump_t *p, const char *line, size_t len) {
+    while (len > 0 && line[len - 1] == '\r')
+        len--;
+    if (p->a.len == 0) {
+        // A comment line outside a statement, on every stream
+        if (len > 0 && line[0] == '#')
+            return;
+        if (p->flags & STMT_REPEAT_EMPTY) {
+            if (len == 0) {
+                // An empty line repeats the last command
+                if (!p->last)
+                    return;
+                line = p->last;
+                len = strlen(p->last);
+            } else {
+                char *copy = strndup(line, len);
+                if (copy) {
+                    free(p->last);
+                    p->last = copy;
+                    line = p->last; // the copy outlives the reader's buffer
+                }
+            }
+        }
+    }
+    int r = stmt_feed_line(&p->a, line, len);
+    if (r < 0) {
+        stmt_pump_too_long(p);
+        return;
+    }
+    if (r == 0) {
+        if ((p->flags & STMT_PROMPT) && p->a.len) {
+            printf("... ");
+            fflush(stdout);
+        }
+        return;
+    }
+    if (p->flags & STMT_ECHO)
+        printf("> %s\n", p->a.buf);
+    if (p->run(p->ctx, p->a.buf) != 0)
+        p->failed = true;
+    stmt_reset(&p->a);
+}
+
+void stmt_pump_end(stmt_pump_t *p) {
+    if (p->a.len) {
+        printf("error: incomplete chunk at end of input; not run\n");
+        stmt_reset(&p->a);
+        p->failed = true;
+    }
+}
+
+void stmt_pump_free(stmt_pump_t *p) {
+    stmt_free(&p->a);
+    free(p->last);
+    p->last = NULL;
 }
 
 // Run a script file: one `dofile` as a job, so `require` and `dofile` paths
@@ -778,65 +846,35 @@ static int run_script_file(const char *filename) {
     return 0;
 }
 
-// Run statements from stdin, each as soon as it is complete: a
-// line at a time through the statement assembler, so a multi-line block
-// runs when it closes.  getline, not a 1024-byte fgets: a longer line used to
-// be split into two statements.  Returns the exit status: 1 if any statement
-// failed, else 0.
+// Runs one statement for the local client (stdin): results print
+static int run_stdin_statement(void *ctx, const char *stmt) {
+    (void)ctx;
+    return hl_run_statement(HL_CLIENT_STDIN, stmt);
+}
+
+// Run statements from stdin, each as soon as it is complete, echoed, an
+// empty line repeating the last command (the shared stream reader, above).
+// Returns the exit status: 1 if any statement failed, else 0.
 static int run_script_stdin(void) {
-    int exit_code = 0;
-    stmt_asm_t stmt = {0};
-    char *line = NULL;
-    size_t line_cap = 0;
-    char *last_cmd = NULL;
-    ssize_t n;
-    while (g_running && !g_quit_requested && (n = getline(&line, &line_cap, stdin)) >= 0) {
-        size_t len = (size_t)n;
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-            line[--len] = '\0';
-
-        // Skip comments
-        if (line[0] == '#')
-            continue;
-
-        // An empty line repeats the last command -- only outside a
-        // continuation.
-        if (len == 0 && stmt.len == 0) {
-            if (!last_cmd)
-                continue;
-            free(line);
-            line = strdup(last_cmd);
-            line_cap = line ? strlen(line) + 1 : 0;
-            if (!line)
-                break;
-            len = strlen(line);
-        } else if (stmt.len == 0) {
-            free(last_cmd);
-            last_cmd = strdup(line);
-        }
-
-        int r = stmt_feed_line(&stmt, line, len);
-        if (r < 0) {
-            printf("error: statement too long (over %u bytes); discarded\n", STMT_MAX);
-            exit_code = 1;
-            continue;
-        }
-        if (r == 0)
-            continue;
-
-        printf("> %s\n", stmt.buf);
-        int result = hl_run_statement(HL_CLIENT_STDIN, stmt.buf); // interactive: results print
-        stmt_reset(&stmt);
-        if (result != 0)
-            exit_code = 1;
+    line_reader_t rd = {.fd = STDIN_FILENO};
+    stmt_pump_t pump = {.flags = STMT_ECHO | STMT_REPEAT_EMPTY, .run = run_stdin_statement};
+    while (g_running && !g_quit_requested) {
+        const char *line;
+        size_t len;
+        int r = line_reader_next(&rd, &line, &len);
+        if (r > 0)
+            stmt_pump_line(&pump, line, len);
+        else if (r < 0)
+            stmt_pump_too_long(&pump);
+        else if (rd.eof || rd.lost)
+            break;
+        else
+            line_reader_fill(&rd, -1);
     }
-    if (stmt.len) {
-        printf("error: incomplete chunk at end of input; not run\n");
-        exit_code = 1;
-    }
-    stmt_free(&stmt);
-    free(line);
-    free(last_cmd);
+    stmt_pump_end(&pump);
+    int exit_code = pump.failed ? 1 : 0;
+    stmt_pump_free(&pump);
+    line_reader_free(&rd);
     return exit_code;
 }
 
@@ -848,93 +886,37 @@ static void print_prompt(void) {
     fflush(stdout);
 }
 
-// The REPL's stdin, read with read() into our own buffer.  A FILE* would
-// read ahead: paste three lines and getline returns the first while the
-// other two sit in stdio's buffer, where poll() on the descriptor cannot see
-// them -- they ran only when more input arrived.  Here the buffer is ours,
-// so a complete line in it is taken before the descriptor is waited on.
-static char *g_stdin_buf;
-static size_t g_stdin_len, g_stdin_cap;
-static bool g_stdin_eof;
-
-// Take the next line out of g_stdin_buf into `line` (NUL-terminated, without
-// its newline; the caller frees it), waiting up to `timeout_ms` for input when
-// none is buffered.  At end of input the unterminated remainder is the last
-// line.  Returns false when there is no line yet (or no more input).
-static bool stdin_take_line(int timeout_ms, char **line, size_t *len) {
-    char *nl = g_stdin_len ? memchr(g_stdin_buf, '\n', g_stdin_len) : NULL;
-    if (!nl && !g_stdin_eof) {
-        struct pollfd pfd = {.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
-        if (poll(&pfd, 1, timeout_ms) > 0) {
-            if (g_stdin_cap - g_stdin_len < 4096) {
-                size_t cap = g_stdin_cap ? g_stdin_cap * 2 : 8192;
-                char *grown = realloc(g_stdin_buf, cap);
-                if (!grown)
-                    return false;
-                g_stdin_buf = grown;
-                g_stdin_cap = cap;
-            }
-            ssize_t n = read(STDIN_FILENO, g_stdin_buf + g_stdin_len, g_stdin_cap - g_stdin_len);
-            if (n > 0)
-                g_stdin_len += (size_t)n;
-            else if (n == 0 || (errno != EINTR && errno != EAGAIN))
-                g_stdin_eof = true; // end of input (or a dead descriptor): stop polling it
-            nl = g_stdin_len ? memchr(g_stdin_buf, '\n', g_stdin_len) : NULL;
-        }
-    } else if (!nl && timeout_ms > 0) {
-        usleep((useconds_t)timeout_ms * 1000); // no input will come: the caller's idle wait
-    }
-    size_t line_len, used;
-    if (nl) {
-        line_len = (size_t)(nl - g_stdin_buf);
-        used = line_len + 1;
-    } else if (g_stdin_eof && g_stdin_len) {
-        line_len = used = g_stdin_len;
-    } else {
-        return false;
-    }
-    *line = malloc(line_len + 1);
-    if (!*line)
-        return false;
-    memcpy(*line, g_stdin_buf, line_len);
-    (*line)[line_len] = '\0';
-    *len = line_len;
-    memmove(g_stdin_buf, g_stdin_buf + used, g_stdin_len - used);
-    g_stdin_len -= used;
-    return true;
-}
+// The REPL's stdin, read with read() into the reader's own buffer.  A FILE*
+// would read ahead: paste three lines and getline returns the first while
+// the other two sit in stdio's buffer, where poll() on the descriptor cannot
+// see them -- they ran only when more input arrived.  Here the buffer is
+// ours, so a complete line in it is taken before the descriptor is waited on.
+static line_reader_t g_stdin_rd = {.fd = STDIN_FILENO};
+static stmt_pump_t g_repl = {.flags = STMT_PROMPT, .run = run_stdin_statement};
 
 // Poll for shell input (called from the main loop, which passes how long it
-// may wait): a line at a time through the statement assembler, with the
-// continuation prompt "... " while a block is open.  Returns whether a line
-// was taken.
-static stmt_asm_t g_repl;
-
+// may wait): one line through the stream reader, with the continuation
+// prompt "... " while a block is open.  Returns whether a line was taken.
 static bool repl_poll(int timeout_ms) {
-    char *line;
+    const char *line;
     size_t len;
-    if (!stdin_take_line(timeout_ms, &line, &len))
-        return false;
-    while (len > 0 && line[len - 1] == '\r')
-        line[--len] = '\0';
-
-    int r = stmt_feed_line(&g_repl, line, len);
-    free(line);
-    if (r < 0) {
-        printf("error: statement too long (over %u bytes); discarded\n", STMT_MAX);
-        return true;
-    }
+    int r = line_reader_next(&g_stdin_rd, &line, &len);
     if (r == 0) {
-        if (g_repl.len) {
-            printf("... ");
-            fflush(stdout);
-        }
-        return true;
+        bool ended = g_stdin_rd.eof || g_stdin_rd.lost;
+        if (!ended)
+            line_reader_fill(&g_stdin_rd, timeout_ms);
+        else if (timeout_ms > 0)
+            usleep((useconds_t)timeout_ms * 1000); // no input will come: the caller's idle wait
+        r = line_reader_next(&g_stdin_rd, &line, &len);
+        // The end of input closes any statement still open
+        if (r == 0 && !ended && (g_stdin_rd.eof || g_stdin_rd.lost))
+            stmt_pump_end(&g_repl);
     }
-
-    hl_run_statement(HL_CLIENT_STDIN, g_repl.buf);
-    stmt_reset(&g_repl);
-    return true;
+    if (r < 0)
+        stmt_pump_too_long(&g_repl);
+    else if (r > 0)
+        stmt_pump_line(&g_repl, line, len);
+    return r != 0;
 }
 
 // Offer the ROM file's sibling *.vrom and *.prom files to the core's
@@ -990,25 +972,6 @@ void platform_print_host_callstack(void) {
     printf("(unavailable)\n");
 }
 
-// Limits on the repeatable arguments.  Going past one is an error, not a
-// warning: a run must not go on without media it was asked for (and in
-// daemon mode a warning would reach no client).
-#define HL_MAX_HD     8
-#define HL_MAX_CDROM  8
-#define HL_MAX_DRIVES 16
-#define HL_MAX_VARS   64
-
-// Report a repeatable argument given more than `max` times.  Returns main's
-// exit status.
-static int too_many(const char *program, const char *what, int max, const char *value) {
-    fprintf(stderr, "Error: too many %s (at most %d): %s\n", what, max, value);
-    fprintf(stderr, "Run %s --help for usage.\n", program);
-    return 1;
-}
-
-// The REPL: frame-units while the machine runs, a statement from stdin as
-// soon as it is complete, until quit, SIGTERM or --cycles (hl_pump_once ends
-// the session when the budget is spent).
 static void interactive_run(int quiet) {
     if (!quiet)
         printf("\nStarting emulation (Ctrl+C to stop)...\n\n");
@@ -1034,255 +997,353 @@ static void interactive_run(int quiet) {
     }
 }
 
-int main(int argc, char *argv[]) {
-    debug_set_failure_hook(headless_failure_hook);
+// === Command-line arguments ================================================
+//
+// One table drives both the parse and --help: an option is its entry, and
+// its help text is where its parsing is, so the two cannot drift apart.
 
-    // Configuration from arguments
-    const char *rom_file = NULL;
-    const char *hd_files[HL_MAX_HD] = {NULL};
-    int hd_count = 0;
-    const char *cdrom_files[HL_MAX_CDROM] = {NULL}; // cdrom=<file> arguments
-    int cdrom_count = 0;
-    const char *fd_files[FLOPPY_NUM_DRIVES] = {NULL};
-    int fd_count = 0;
-    const char *fd_explicit[FLOPPY_NUM_DRIVES] = {NULL}; // fd0= and fd1= explicit drive assignments
-    const char *script_file = NULL;
-    const char *speed_mode = "paced";
-    uint32_t ram_kb = 0;
-    const char *model_override = NULL;
-    const char *video_card_arg = NULL;
-    const char *slots_arg = NULL;
-    const char *monitor_arg = NULL;
-    const char *config_arg = NULL; // config=: a JSON document, or a file holding one
-    const char *drive_args[HL_MAX_DRIVES] = {NULL}; // drive=bay:type[:image]
-    int drive_count = 0;
-    int quiet = 0;
-    int script_stdin = 0;
-    int kill_daemon = 0;
-    int daemon_mode = 0; // --daemon
-    int daemon_port = DAEMON_DEFAULT_PORT;
-    int script_rc = 0; // the exit status script= and --script-stdin leave
-    int rc = 1; // main's own exit status on the failure paths below
-    int no_prompt = 0;
-    const char *checkpoint_dir = NULL; // explicit --checkpoint-dir=
-    const char *var_defs[HL_MAX_VARS] = {NULL}; // --var NAME=VALUE definitions
-    int var_count = 0;
-    const char *record_path = NULL; // --record=: record from the first frame
-    int recorder_inline = 0; // --recorder=inline
+// Limits on the repeatable arguments.  Going past one is an error, not a
+// warning: a run must not go on without media it was asked for (and in
+// daemon mode a warning would reach no client).
+#define HL_MAX_HD     8
+#define HL_MAX_CDROM  8
+#define HL_MAX_DRIVES 16
+#define HL_MAX_VARS   64
 
-    // Parse arguments
+// What the arguments ask for
+typedef struct hl_args {
+    const char *rom_file;
+    const char *hd_files[HL_MAX_HD];
+    int hd_count;
+    const char *cdrom_files[HL_MAX_CDROM]; // cdrom=<file> arguments
+    int cdrom_count;
+    const char *fd_files[FLOPPY_NUM_DRIVES];
+    int fd_count;
+    const char *fd_explicit[FLOPPY_NUM_DRIVES]; // fd0= and fd1= explicit drive assignments
+    const char *script_file;
+    const char *speed_mode;
+    const char *ram_text; // ram=<kb>, as given
+    const char *model_override;
+    const char *video_card_arg;
+    const char *slots_arg;
+    const char *monitor_arg;
+    const char *config_arg; // config=: a JSON document, or a file holding one
+    const char *drive_args[HL_MAX_DRIVES]; // drive=bay:type[:image]
+    int drive_count;
+    int quiet;
+    int script_stdin;
+    int kill_daemon;
+    int daemon_mode; // --daemon
+    const char *port_text; // --port=, as given
+    const char *cycles_text; // --cycles=, as given
+    int no_prompt;
+    const char *checkpoint_dir; // explicit --checkpoint-dir=
+    const char *shared_dir; // --shared-dir=
+    const char *print_dir; // --print-dir=
+    const char *var_defs[HL_MAX_VARS]; // --var NAME=VALUE definitions
+    int var_count;
+    const char *record_path; // --record=: record from the first frame
+    int recorder_inline; // --recorder=inline
+    int io_sync; // --io=sync
+    int framed; // --framed
+    int jobs_inline; // --jobs=inline (accepted and ignored)
+    int help; // --help
+    int calibrate; // --calibrate
+} hl_args_t;
+
+// How an option's value is stored
+typedef enum {
+    HL_OPT_FLAG, // no value: the int at `at` becomes 1
+    HL_OPT_VALUE, // one value: the const char * at `at` (the last one given wins)
+    HL_OPT_LIST, // repeatable: appended to the const char * array at `at`, counted at `count`
+} hl_opt_kind_t;
+
+// One option.  `name` is how it is spelt: `rom` is the key of rom=<file>,
+// `--speed` the option --speed=<value>, `--quiet` a flag; a flag may carry
+// its value in its name (--io=sync).
+typedef struct hl_option {
+    const char *name;
+    const char *alias; // a second spelling of a flag (-q), or NULL
+    const char *arg; // the value's placeholder in --help (NULL: a flag)
+    hl_opt_kind_t kind;
+    size_t at; // offsetof(hl_args_t, ...)
+    size_t count; // HL_OPT_LIST: offsetof the count
+    int max; // HL_OPT_LIST: how many it takes
+    const char *what; // HL_OPT_LIST: the items, for "too many"
+    const char *help; // one line per '\n'
+} hl_option_t;
+
+#define HL_FLAG(nm, al, field, text)  {nm, al, NULL, HL_OPT_FLAG, offsetof(hl_args_t, field), 0, 0, NULL, text}
+#define HL_VALUE(nm, ph, field, text) {nm, NULL, ph, HL_OPT_VALUE, offsetof(hl_args_t, field), 0, 0, NULL, text}
+#define HL_LIST(nm, ph, field, n, mx, w, t)                                                                            \
+    {nm, NULL, ph, HL_OPT_LIST, offsetof(hl_args_t, field), offsetof(hl_args_t, n), mx, w, t}
+
+// The machine's arguments (key=value), then the options
+static const hl_option_t k_args[] = {
+    HL_VALUE("rom", "<file>", rom_file, "ROM image file (required)"),
+    HL_VALUE("ram", "<kb>", ram_text, "RAM size in kilobytes (default: machine-specific)"),
+    HL_VALUE("model", "<id>", model_override,
+             "Machine model (e.g. pm8500) when the ROM serves several;\n"
+             "default: the first model the ROM identifies as"),
+    HL_LIST("hd", "<file>", hd_files, hd_count, HL_MAX_HD, "hd= images",
+            "Hard disk image (optional, repeatable): each goes into the model's\n"
+            "next hard-disk bay, the boot bay first (the ProFile on a Lisa)"),
+    HL_LIST("cdrom", "<file>", cdrom_files, cdrom_count, HL_MAX_CDROM, "cdrom= images",
+            "CD-ROM image (optional, once): into the model's CD bay --\n"
+            "SCSI ID 3 on a Macintosh, 0 on a Network Server"),
+    HL_LIST("fd", "<file>", fd_files, fd_count, FLOPPY_NUM_DRIVES, "fd= images",
+            "Floppy disk image file (optional, can specify multiple)"),
+    HL_VALUE("fd0", "<file>", fd_explicit[0], "Floppy disk image for drive 0 (internal)"),
+    HL_VALUE("fd1", "<file>", fd_explicit[1], "Floppy disk image for drive 1 (the second position; it gets a drive)"),
+    HL_VALUE("config", "<doc>", config_arg,
+             "configuration document: a JSON file, or JSON inline\n"
+             "(see catalog.default_config); the arguments here are shorthand"),
+    HL_LIST("drive", "<spec>", drive_args, drive_count, HL_MAX_DRIVES, "drive= arguments",
+            "add a drive, bay:type[:image] (the bay by its path, as\n"
+            "catalog.profile lists it; type hd or cd; repeatable), e.g.\n"
+            "drive=machine.scsi.bus.device[4]:hd:data.img\n"
+            "a CD-ROM drive may name its model:\n"
+            "drive=machine.scsi.bus.device[3]:cd@applecd600i"),
+    HL_VALUE("video_card", "<id>", video_card_arg,
+             "NuBus video card for the configurable slot (e.g. 824gc);\n"
+             "default: the machine's default card"),
+    HL_VALUE("slots", "<spec>", slots_arg,
+             "expansion-slot cards, 'SLOT=CARD[,key=value]*;...'\n"
+             "(e.g. slots='$A=824gc,mode=gc_640x480_8bpp;$B=mdc_8_24,rom=substitute')"),
+    HL_VALUE("monitor", "<id>", monitor_arg,
+             "monitor on the built-in video port ('none' = unconnected,\n"
+             "which hands the screen to a NuBus card)"),
+    HL_VALUE("script", "<file>", script_file, "Lua script file to run at startup (optional)"),
+};
+static const hl_option_t k_options[] = {
+    HL_FLAG("--help", "-h", help, "Display this help message"),
+    HL_VALUE("--speed", "MODE", speed_mode,
+             "Pacing mode: paced, accelerated, turbo (default: paced). Headless\n"
+             "runs are budget-driven; only 'accelerated' changes execution\n"
+             "(more instructions per frame-unit, machine.scheduler.speed multiplier)."),
+    HL_VALUE("--cycles", "N", cycles_text, "Run for N CPU cycles then exit (for testing)"),
+    HL_FLAG("--quiet", "-q", quiet, "Suppress startup messages"),
+    HL_FLAG("--daemon", NULL, daemon_mode,
+            "Start in daemon mode (TCP socket interface for AI agents).\n"
+            "Listens on 127.0.0.1 with NO authentication: any local process\n"
+            "can run any statement, host file access included, as this user"),
+    HL_VALUE("--port", "PORT", port_text, "TCP port for daemon mode (default: 6800)"),
+    HL_FLAG("--kill", NULL, kill_daemon,
+            "Kill existing daemon on same port before starting (SIGTERM,\n"
+            "SIGKILL after 5 s); PID file /tmp/gs-headless-<port>.pid"),
+    HL_FLAG("--script-stdin", NULL, script_stdin,
+            "Read script statements from stdin: each runs when complete, echoed;\n"
+            "an empty line repeats the last command, a line starting with # outside\n"
+            "a statement is a comment (as in the REPL and the daemon)"),
+    HL_LIST("--var", "NAME=VAL", var_defs, var_count, HL_MAX_VARS, "--var definitions",
+            "Set a script variable, vars.NAME (can be repeated; --var=NAME=VAL too)"),
+    HL_FLAG("--no-prompt", NULL, no_prompt, "Disable the prompt status line for all connections"),
+    HL_VALUE("--checkpoint-dir", "DIR", checkpoint_dir,
+             "Machine directory: writable image deltas and the quick checkpoint\n"
+             "(default: none; deltas in a scratch directory, no quick checkpoint)"),
+    HL_VALUE("--shared-dir", "DIR", shared_dir,
+             "Publish DIR as the default AppleShare volume \"Shared\"\n"
+             "(also settable with $GS_SHARED_DIR; created if missing)"),
+    HL_VALUE("--print-dir", "DIR", print_dir,
+             "Write each LaserWriter job's PDF as DIR/<job>-<title>.pdf\n"
+             "(also $GS_PRINT_DIR; created if missing; needs a PLATEN=1 build)"),
+    HL_FLAG("--calibrate", NULL, calibrate, "Time the host-yardstick kernels (CPU benchmarks, metric C) and exit"),
+    HL_FLAG("--framed", NULL, framed,
+            "Core events as `@event <kind> <json>` lines, a job's output as `@out <json>`,\n"
+            "an I/O job's progress as `@progress <json>`, and `@end ok|error` after each\n"
+            "statement (for a client that parses)"),
+    HL_FLAG("--io=sync", NULL, io_sync, "No I/O worker: file work runs on the emulator thread (a bisecting aid)"),
+    HL_VALUE("--record", "PATH", record_path,
+             "Record the screen and sound to PATH (.mkv) from the first frame (recorder.start)"),
+    HL_FLAG("--recorder=inline", NULL, recorder_inline,
+            "Code recordings on the emulator thread, not a recorder thread (byte-identical)"),
+    HL_FLAG("--jobs=inline", NULL, jobs_inline, "Accepted and ignored: scripts always run on the emulator thread"),
+};
+
+// One table's help: the spelling, then the text, continuation lines indented
+static void print_option_table(const hl_option_t *t, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        char head[48];
+        const char *eq = t[i].name[0] == '-' ? (t[i].kind == HL_OPT_LIST ? " " : "=") : "=";
+        if (t[i].arg)
+            snprintf(head, sizeof head, "%s%s%s", t[i].name, eq, t[i].arg);
+        else if (t[i].alias)
+            snprintf(head, sizeof head, "%s, %s", t[i].name, t[i].alias);
+        else
+            snprintf(head, sizeof head, "%s", t[i].name);
+        // One line per '\n', the first beside the spelling
+        const char *line = t[i].help;
+        bool first = true;
+        while (line) {
+            const char *nl = strchr(line, '\n');
+            int len = nl ? (int)(nl - line) : (int)strlen(line);
+            printf("  %-16s %.*s\n", first ? head : "", len, line);
+            first = false;
+            line = nl ? nl + 1 : NULL;
+        }
+    }
+}
+
+// --help, from the tables
+static void print_usage(const char *program) {
+    printf("Usage: %s rom=<file> [hd=<file>] [cdrom=<file>] [fd=<file>] [script=<file>]\n", program);
+    printf("\nArguments:\n");
+    print_option_table(k_args, GS_ARRAY_LEN(k_args));
+    printf("\n");
+    printf("  Startup order: script= first, then --script-stdin, then the daemon or the\n");
+    printf("  interactive prompt.  A `quit` in a script, or a script= that fails, ends the\n");
+    printf("  run there (a daemon still prints READY, then exits).\n");
+    printf("\nOptions:\n");
+    print_option_table(k_options, GS_ARRAY_LEN(k_options));
+    printf("\n");
+    printf("Examples:\n");
+    printf("  %s rom=plus.rom\n", program);
+    printf("  %s rom=plus.rom hd=disk.img\n", program);
+    printf("  %s rom=plus.rom fd=system.dsk script=boot.lua\n", program);
+    printf("  %s --daemon rom=iix-iicx-se30-97221136.rom\n", program);
+    printf("  %s --daemon --port=7000 rom=iix-iicx-se30-97221136.rom hd=disk.img\n", program);
+}
+
+// Report a repeatable argument given more than `max` times.  Returns main's
+// exit status.
+static int too_many(const char *program, const char *what, int max, const char *value) {
+    fprintf(stderr, "Error: too many %s (at most %d): %s\n", what, max, value);
+    fprintf(stderr, "Run %s --help for usage.\n", program);
+    return 1;
+}
+
+// The value `arg` gives option `o`, or NULL when it is not that option: a
+// key=value argument by its key, an --option=value by its name; a flag only
+// as itself (or its alias), returning "".  *next is set when the value is
+// the following argument (--var NAME=VAL).
+static const char *option_match(const hl_option_t *o, const char *arg, const char *next, bool *took_next) {
+    *took_next = false;
+    if (o->kind == HL_OPT_FLAG)
+        return (strcmp(arg, o->name) == 0 || (o->alias && strcmp(arg, o->alias) == 0)) ? "" : NULL;
+    size_t n = strlen(o->name);
+    if (strncmp(arg, o->name, n) != 0)
+        return NULL;
+    if (arg[n] == '=')
+        return arg + n + 1;
+    // A repeatable --option may take its value as the next argument
+    if (arg[n] == '\0' && o->name[0] == '-' && o->kind == HL_OPT_LIST && next) {
+        *took_next = true;
+        return next;
+    }
+    return NULL;
+}
+
+// Store `value` for option `o`.  Returns 0, or main's exit status.
+static int option_store(hl_args_t *a, const hl_option_t *o, const char *value, const char *program) {
+    char *base = (char *)a;
+    switch (o->kind) {
+    case HL_OPT_FLAG:
+        *(int *)(base + o->at) = 1;
+        return 0;
+    case HL_OPT_VALUE:
+        *(const char **)(base + o->at) = value;
+        return 0;
+    case HL_OPT_LIST: {
+        int *count = (int *)(base + o->count);
+        if (*count >= o->max)
+            return too_many(program, o->what, o->max, value);
+        ((const char **)(base + o->at))[(*count)++] = value;
+        return 0;
+    }
+    }
+    return 1;
+}
+
+// Parse the command line into `a`.  Returns -1 to go on, else main's exit
+// status (an error, or --help).
+static int parse_args(int argc, char *argv[], hl_args_t *a) {
+    *a = (hl_args_t){.speed_mode = "paced"};
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
-        const char *value;
-
-        if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
+        const hl_option_t *hit = NULL;
+        const char *value = NULL;
+        bool took_next = false;
+        // Options before the machine's keys; fd0/fd1 before fd, by table order
+        const hl_option_t *tables[2] = {k_options, k_args};
+        size_t sizes[2] = {GS_ARRAY_LEN(k_options), GS_ARRAY_LEN(k_args)};
+        for (int t = 0; t < 2 && !hit; t++)
+            for (size_t k = 0; k < sizes[t] && !hit; k++) {
+                // fd= must not swallow fd0=/fd1=: a key matches only up to its '='
+                value = option_match(&tables[t][k], arg, i + 1 < argc ? argv[i + 1] : NULL, &took_next);
+                if (value)
+                    hit = &tables[t][k];
+            }
+        if (!hit) {
+            fprintf(stderr, "Unknown argument: %s\n", arg);
             print_usage(argv[0]);
-            return 0;
+            return 1;
         }
+        if (took_next)
+            i++;
+        int rc = option_store(a, hit, value, argv[0]);
+        if (rc)
+            return rc;
+    }
+    return -1;
+}
 
-        // --calibrate: the host yardstick of the CPU benchmarks (calibrate.c)
-        if (strcmp(arg, "--calibrate") == 0)
-            return hl_calibrate();
+int main(int argc, char *argv[]) {
+    gs_assert_set_failure_hook(headless_failure_hook);
 
-        if (strcmp(arg, "--quiet") == 0 || strcmp(arg, "-q") == 0) {
-            quiet = 1;
-            continue;
-        }
-
-        if (strcmp(arg, "--daemon") == 0) {
-            daemon_mode = 1;
-            quiet = 1; // suppress banner in daemon mode
-            continue;
-        }
-
-        if (strcmp(arg, "--script-stdin") == 0) {
-            script_stdin = 1;
-            continue;
-        }
-
-        if (strcmp(arg, "--io=sync") == 0) {
-            g_io_sync = 1; // no I/O worker: writes run inline, byte-identical (a bisecting aid)
-            continue;
-        }
-
-        if (strcmp(arg, "--jobs=inline") == 0) {
-            // Accepted and ignored: scripts always run on the emulator
-            // thread now (job/job.h); older bench drivers still pass it.
-            continue;
-        }
-
-        if (strncmp(arg, "--record=", 9) == 0) {
-            record_path = arg + 9;
-            continue;
-        }
-
-        if (strcmp(arg, "--recorder=inline") == 0) {
-            recorder_inline = 1; // the coder on the emulator thread (the unit tier, debugging)
-            continue;
-        }
-
-        if (strcmp(arg, "--framed") == 0) {
-            g_framed = 1; // core events as `@event` lines, `@end` after each statement
-            continue;
-        }
-
-        if (strcmp(arg, "--kill") == 0) {
-            kill_daemon = 1;
-            continue;
-        }
-
-        if (strcmp(arg, "--no-prompt") == 0) {
-            no_prompt = 1;
-            continue;
-        }
-
-        if (strncmp(arg, "--port=", 7) == 0) {
-            daemon_port = atoi(arg + 7);
-            if (daemon_port <= 0 || daemon_port > 65535) {
-                fprintf(stderr, "Error: Invalid port number: %s\n", arg + 7);
-                return 1;
-            }
-            continue;
-        }
-
-        if (strncmp(arg, "--speed=", 8) == 0) {
-            speed_mode = arg + 8;
-            // An unknown mode is an error, not a silent paced run.
-            // The daemon's pacing is host state: every machine it builds or
-            // restores runs under it (platform_pacing).
-            if (!scheduler_mode_from_string(speed_mode, &s_pacing.mode)) {
-                fprintf(stderr, "Error: unknown --speed '%s' (paced, accelerated or turbo)\n", speed_mode);
-                return 1;
-            }
-            continue;
-        }
-
-        if (strncmp(arg, "--cycles=", 9) == 0) {
-            s_max_cycles = strtoull(arg + 9, NULL, 10);
-            continue;
-        }
-
-        if (strncmp(arg, "--shared-dir=", 13) == 0) {
-            snprintf(g_shared_dir, sizeof(g_shared_dir), "%s", arg + 13);
-            continue;
-        }
-        if (strncmp(arg, "--print-dir=", 12) == 0) {
-            snprintf(g_print_dir, sizeof(g_print_dir), "%s", arg + 12);
-            continue;
-        }
-        if (strncmp(arg, "--checkpoint-dir=", 17) == 0) {
-            checkpoint_dir = arg + 17;
-            continue;
-        }
-
-        // --var NAME=VALUE: set a shell variable before script execution
-        // (exactly --var or --var=: a longer option such as --variant is not this one)
-        if (strcmp(arg, "--var") == 0 || strncmp(arg, "--var=", 6) == 0) {
-            const char *def = NULL;
-            if (arg[5] == '=') {
-                def = arg + 6;
-            } else if (i + 1 < argc) {
-                def = argv[++i];
-            }
-            if (!def || !strchr(def, '=')) {
-                fprintf(stderr, "Error: --var requires NAME=VALUE\n");
-                return 1;
-            }
-            if (var_count >= HL_MAX_VARS)
-                return too_many(argv[0], "--var definitions", HL_MAX_VARS, def);
-            var_defs[var_count++] = def;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "rom")) != NULL) {
-            rom_file = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "hd")) != NULL) {
-            if (hd_count >= HL_MAX_HD)
-                return too_many(argv[0], "hd= images", HL_MAX_HD, value);
-            hd_files[hd_count++] = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "cdrom")) != NULL) {
-            if (cdrom_count >= HL_MAX_CDROM)
-                return too_many(argv[0], "cdrom= images", HL_MAX_CDROM, value);
-            cdrom_files[cdrom_count++] = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "fd0")) != NULL) {
-            fd_explicit[0] = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "fd1")) != NULL) {
-            fd_explicit[1] = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "fd")) != NULL) {
-            if (fd_count >= FLOPPY_NUM_DRIVES)
-                return too_many(argv[0], "fd= images", FLOPPY_NUM_DRIVES, value);
-            fd_files[fd_count++] = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "ram")) != NULL) {
-            ram_kb = (uint32_t)strtoul(value, NULL, 10);
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "model")) != NULL) {
-            model_override = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "video_card")) != NULL) {
-            video_card_arg = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "slots")) != NULL) {
-            slots_arg = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "config")) != NULL) {
-            config_arg = value;
-            continue;
-        }
-        if ((value = parse_arg(arg, "drive")) != NULL) {
-            if (drive_count >= HL_MAX_DRIVES)
-                return too_many(argv[0], "drive= arguments", HL_MAX_DRIVES, value);
-            // Split twice below (bay:type, then the image): refused whole
-            // rather than cut short in either pass
-            if (strlen(value) >= HL_DRIVE_ARG_MAX) {
-                fprintf(stderr, "Error: drive=%s: longer than %d characters\n", value, HL_DRIVE_ARG_MAX - 1);
-                return 1;
-            }
-            drive_args[drive_count++] = value;
-            continue;
-        }
-        if ((value = parse_arg(arg, "monitor")) != NULL) {
-            monitor_arg = value;
-            continue;
-        }
-
-        if ((value = parse_arg(arg, "script")) != NULL) {
-            script_file = value;
-            continue;
-        }
-
-        fprintf(stderr, "Unknown argument: %s\n", arg);
+    hl_args_t a;
+    int parsed = parse_args(argc, argv, &a);
+    if (parsed >= 0)
+        return parsed;
+    if (a.help) {
         print_usage(argv[0]);
+        return 0;
+    }
+    // --calibrate: the host yardstick of the CPU benchmarks (calibrate.c)
+    if (a.calibrate)
+        return hl_calibrate();
+    if (a.daemon_mode)
+        a.quiet = 1; // suppress banner in daemon mode
+    g_io_sync = a.io_sync; // no I/O worker: writes run inline, byte-identical (a bisecting aid)
+    g_framed = a.framed; // core events as `@event` lines, `@end` after each statement
+    if (a.shared_dir)
+        snprintf(g_shared_dir, sizeof(g_shared_dir), "%s", a.shared_dir);
+    if (a.print_dir)
+        snprintf(g_print_dir, sizeof(g_print_dir), "%s", a.print_dir);
+    if (a.cycles_text)
+        s_max_cycles = strtoull(a.cycles_text, NULL, 10);
+    uint32_t ram_kb = a.ram_text ? (uint32_t)strtoul(a.ram_text, NULL, 10) : 0;
+    int daemon_port = DAEMON_DEFAULT_PORT;
+    if (a.port_text) {
+        daemon_port = atoi(a.port_text);
+        if (daemon_port <= 0 || daemon_port > 65535) {
+            fprintf(stderr, "Error: Invalid port number: %s\n", a.port_text);
+            return 1;
+        }
+    }
+    // An unknown mode is an error, not a silent paced run.  The daemon's
+    // pacing is host state: every machine it builds or restores runs under it
+    // (platform_pacing).
+    if (!scheduler_mode_from_string(a.speed_mode, &s_pacing.mode)) {
+        fprintf(stderr, "Error: unknown --speed '%s' (paced, accelerated or turbo)\n", a.speed_mode);
         return 1;
     }
+    for (int i = 0; i < a.var_count; i++)
+        if (!strchr(a.var_defs[i], '=')) {
+            fprintf(stderr, "Error: --var requires NAME=VALUE\n");
+            return 1;
+        }
+    // Split twice below (bay:type, then the image): refused whole rather
+    // than cut short in either pass
+    for (int i = 0; i < a.drive_count; i++)
+        if (strlen(a.drive_args[i]) >= HL_DRIVE_ARG_MAX) {
+            fprintf(stderr, "Error: drive=%s: longer than %d characters\n", a.drive_args[i], HL_DRIVE_ARG_MAX - 1);
+            return 1;
+        }
+    int script_rc = 0; // the exit status script= and --script-stdin leave
+    int rc = 1; // main's own exit status on the failure paths below
 
     // Validate required arguments
-    if (!rom_file) {
+    if (!a.rom_file) {
         fprintf(stderr, "Error: ROM file is required\n\n");
         print_usage(argv[0]);
         return 1;
@@ -1293,7 +1354,7 @@ int main(int argc, char *argv[]) {
     // loader reports a path that does not open.
 
     // Line-buffer stdout when output is redirected or piped
-    if (script_file || !isatty(STDOUT_FILENO)) {
+    if (a.script_file || !isatty(STDOUT_FILENO)) {
         setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
     }
 
@@ -1307,21 +1368,21 @@ int main(int argc, char *argv[]) {
     // notices the failed write and cancels the run.
     signal(SIGPIPE, SIG_IGN);
 
-    if (!quiet) {
+    if (!a.quiet) {
         printf("Granny Smith - Headless Macintosh Emulator\n");
         printf("==========================================\n");
-        printf("ROM:    %s\n", rom_file);
+        printf("ROM:    %s\n", a.rom_file);
         if (ram_kb > 0)
             printf("RAM:    %u KB\n", ram_kb);
-        for (int i = 0; i < hd_count; i++)
-            printf("HD[%d]:  %s\n", i, hd_files[i]);
-        for (int i = 0; i < cdrom_count; i++)
-            printf("CD[%d]:  %s\n", i, cdrom_files[i]);
-        for (int i = 0; i < fd_count; i++)
-            printf("FD[%d]:  %s\n", i, fd_files[i]);
-        if (script_file)
-            printf("Script: %s\n", script_file);
-        printf("Speed:  %s\n", speed_mode);
+        for (int i = 0; i < a.hd_count; i++)
+            printf("HD[%d]:  %s\n", i, a.hd_files[i]);
+        for (int i = 0; i < a.cdrom_count; i++)
+            printf("CD[%d]:  %s\n", i, a.cdrom_files[i]);
+        for (int i = 0; i < a.fd_count; i++)
+            printf("FD[%d]:  %s\n", i, a.fd_files[i]);
+        if (a.script_file)
+            printf("Script: %s\n", a.script_file);
+        printf("Speed:  %s\n", a.speed_mode);
         if (s_max_cycles > 0)
             printf("Cycles: %llu\n", (unsigned long long)s_max_cycles);
         printf("\n");
@@ -1341,22 +1402,22 @@ int main(int argc, char *argv[]) {
     // Recordings: no real time to protect, so a full ring waits (and the
     // output is a function of the guest alone); a recording needs a path
     recorder_set_platform_defaults(true, NULL);
-    recorder_settings()->threaded = !recorder_inline;
+    recorder_settings()->threaded = !a.recorder_inline;
     if (!g_io_sync && !io_worker_start(256u << 10))
         fprintf(stderr, "headless: I/O worker could not be started; writes run inline\n");
 
     // Apply --var definitions (after core_init): `vars.NAME` in a script.
-    for (int i = 0; i < var_count; i++) {
+    for (int i = 0; i < a.var_count; i++) {
         // Split NAME=VALUE at first '=' (validated when parsed); the value is
         // used in place, so a long one is not cut short
-        const char *eq = strchr(var_defs[i], '=');
-        size_t name_len = (size_t)(eq - var_defs[i]);
+        const char *eq = strchr(a.var_defs[i], '=');
+        size_t name_len = (size_t)(eq - a.var_defs[i]);
         char *name = malloc(name_len + 1);
         if (!name) {
             fprintf(stderr, "Error: out of memory applying --var\n");
             return 1;
         }
-        memcpy(name, var_defs[i], name_len);
+        memcpy(name, a.var_defs[i], name_len);
         name[name_len] = '\0';
         // A name `vars.NAME` could not spell is a startup error, not a
         // variable that silently never matches.
@@ -1375,7 +1436,7 @@ int main(int argc, char *argv[]) {
     system_init();
 
     // Apply --no-prompt default so every client connection inherits it
-    if (no_prompt)
+    if (a.no_prompt)
         debug_set_prompt_default(false);
 
     // $GS_SHARED_DIR is the fallback for --shared-dir, so a CI job can turn the
@@ -1404,32 +1465,32 @@ int main(int argc, char *argv[]) {
     // It is also the root a machine.register'ed identity nests under, as
     // /opfs/checkpoints is in the browser (the default root does not exist
     // on a host).
-    if (checkpoint_dir && *checkpoint_dir) {
-        if (checkpoint_machine_set_dir(checkpoint_dir) != 0) {
-            fprintf(stderr, "Error: cannot create --checkpoint-dir %s: %s\n", checkpoint_dir, strerror(errno));
+    if (a.checkpoint_dir && *a.checkpoint_dir) {
+        if (checkpoint_machine_set_dir(a.checkpoint_dir) != 0) {
+            fprintf(stderr, "Error: cannot create --checkpoint-dir %s: %s\n", a.checkpoint_dir, strerror(errno));
             goto out;
         }
-        checkpoint_machine_set_root(checkpoint_dir);
+        checkpoint_machine_set_root(a.checkpoint_dir);
     }
 
     // Probe the ROM to find compatible machines, then explicitly boot one.
     // ROM identity does not pick the machine — multiple Mac models share the
     // same ROM (Universal IIx/IIcx/SE/30), so the user picks via model=.
     rom_file_info_t rom_fi = {0};
-    if (rom_probe_file(rom_file, &rom_fi) != 0 || !rom_fi.info) {
-        fprintf(stderr, "Error: ROM file %s could not be identified\n", rom_file);
+    if (rom_probe_file(a.rom_file, &rom_fi) != 0 || !rom_fi.info) {
+        fprintf(stderr, "Error: ROM file %s could not be identified\n", a.rom_file);
         goto out;
     }
     // A known ROM for a machine that is not emulated has no model to boot.
     if (!rom_is_supported(rom_fi.info)) {
-        fprintf(stderr, "Error: ROM file %s is the %s, for a machine Granny Smith does not emulate\n", rom_file,
+        fprintf(stderr, "Error: ROM file %s is the %s, for a machine Granny Smith does not emulate\n", a.rom_file,
                 rom_fi.info->family_name);
         goto out;
     }
 
     // Resolve target machine: model= overrides; else use the first entry in
     // the ROM's compatible list (the family default, e.g. SE/30 for Universal).
-    const char *target_model = model_override;
+    const char *target_model = a.model_override;
     if (!target_model) {
         target_model = rom_fi.info->compatible[0];
     } else {
@@ -1461,7 +1522,7 @@ int main(int argc, char *argv[]) {
     // Offer the ROM's sibling *.vrom files to the content-addressed registry
     // BEFORE the boot so the card factories can match them during machine
     // bring-up (offers persist across machine.boot).
-    offer_sibling_card_roms(rom_file);
+    offer_sibling_card_roms(a.rom_file);
 
     // Startup is the same boot-document path scripts use (machine.boot):
     // CLI args fill the document, and machine_boot_apply validates and
@@ -1470,19 +1531,19 @@ int main(int argc, char *argv[]) {
     // config= is the whole document (a file, or JSON inline); drive= adds to
     // its storage, and fd1= / two fd= ask for the second floppy position.
     char *config_text = NULL;
-    if (config_arg && *config_arg && *config_arg != '{') {
+    if (a.config_arg && *a.config_arg && *a.config_arg != '{') {
         // A machine configuration document is a few KB
         // config=<(...) and other pipes are streamed, not refused
-        if (read_text_stream(config_arg, 1u << 20, &config_text, NULL) != 0) {
-            fprintf(stderr, "Error: cannot read config=%s\n", config_arg);
+        if (read_text_stream(a.config_arg, 1u << 20, &config_text, NULL) != 0) {
+            fprintf(stderr, "Error: cannot read config=%s\n", a.config_arg);
             goto out;
         }
     }
     char drives_spec[1024] = "";
-    for (int i = 0; i < drive_count; i++) {
+    for (int i = 0; i < a.drive_count; i++) {
         // bay:type -- the image, a third field, is attached below.
         char one[HL_DRIVE_ARG_MAX];
-        snprintf(one, sizeof one, "%s", drive_args[i]);
+        snprintf(one, sizeof one, "%s", a.drive_args[i]);
         char *c1 = strchr(one, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
         if (c2)
             *c2 = '\0';
@@ -1492,14 +1553,14 @@ int main(int argc, char *argv[]) {
     boot_config_t boot_doc = {
         .model = target_model,
         .ram_kb = ram_kb,
-        .rom = rom_file,
-        .video_card = video_card_arg,
-        .slots = slots_arg,
-        .monitor = monitor_arg,
+        .rom = a.rom_file,
+        .video_card = a.video_card_arg,
+        .slots = a.slots_arg,
+        .monitor = a.monitor_arg,
         .video_sense = -1,
-        .config = config_text ? config_text : config_arg,
+        .config = config_text ? config_text : a.config_arg,
         .drives = drives_spec,
-        .floppies_wanted = (fd_explicit[1] || fd_count > 1) ? 2 : 0,
+        .floppies_wanted = (a.fd_explicit[1] || a.fd_count > 1) ? 2 : 0,
     };
     value_t boot_err = machine_boot_apply(&boot_doc);
     free(config_text);
@@ -1513,7 +1574,7 @@ int main(int argc, char *argv[]) {
 
     // In daemon mode the scheduler stays stopped (a machine is built stopped):
     // the agent sends "run" or "s" commands to control execution.
-    if (daemon_mode) {
+    if (a.daemon_mode) {
         scheduler_t *s = system_scheduler();
         if (s)
             scheduler_stop(s);
@@ -1533,25 +1594,25 @@ int main(int argc, char *argv[]) {
     media_bay_t bays[MEDIA_HD_BAYS_MAX];
     int n_bays = profile_hd_bays(active, bays, MEDIA_HD_BAYS_MAX);
     char attach_err[256];
-    for (int i = 0; i < hd_count; i++) {
+    for (int i = 0; i < a.hd_count; i++) {
         if (i >= n_bays) {
             fprintf(stderr, "Error: %s has %d hard-disk bay(s); none left for hd=%s\n", active->name, n_bays,
-                    hd_files[i]);
+                    a.hd_files[i]);
             goto out;
         }
-        if (!system_bay_insert(system_config(), &bays[i], false, hd_files[i], attach_err, sizeof(attach_err))) {
-            fprintf(stderr, "Error: hd=%s: %s\n", hd_files[i], attach_err);
+        if (!system_bay_insert(system_config(), &bays[i], false, a.hd_files[i], attach_err, sizeof(attach_err))) {
+            fprintf(stderr, "Error: hd=%s: %s\n", a.hd_files[i], attach_err);
             goto out;
         }
-        if (!quiet)
-            printf("Attached HD[%d]: %s (%s)\n", i, hd_files[i], bays[i].label);
+        if (!a.quiet)
+            printf("Attached HD[%d]: %s (%s)\n", i, a.hd_files[i], bays[i].label);
     }
 
     // drive=bay:type:image -- the image into the drive the document now has
     // in that bay.
-    for (int i = 0; i < drive_count; i++) {
+    for (int i = 0; i < a.drive_count; i++) {
         char one[HL_DRIVE_ARG_MAX];
-        snprintf(one, sizeof one, "%s", drive_args[i]);
+        snprintf(one, sizeof one, "%s", a.drive_args[i]);
         char *bay_path = one, *type = strchr(one, ':');
         char *image = type ? strchr(type + 1, ':') : NULL;
         if (!image)
@@ -1566,65 +1627,65 @@ int main(int argc, char *argv[]) {
         snprintf(attach_err, sizeof attach_err, "%s has no bay %.160s", active->name, bay_path);
         if (!machine_storage_media_bay(active, bay_path, &bay) ||
             !system_bay_insert(system_config(), &bay, cd, image, attach_err, sizeof(attach_err))) {
-            fprintf(stderr, "Error: drive=%s: %s\n", drive_args[i], attach_err);
+            fprintf(stderr, "Error: drive=%s: %s\n", a.drive_args[i], attach_err);
             goto out;
         }
-        if (!quiet)
+        if (!a.quiet)
             printf("Attached %s: %s (%s)\n", cd ? "CD-ROM" : "HD", image, bay_path);
     }
 
     // The CD, into the model's CD bay (profile_cdrom_bay: its cdrom_id -- 3 on
     // every Macintosh, 0 on the Network Servers), on a model that has one.
     // There is one bay, so one cdrom=.
-    if (cdrom_count > 1) {
-        fprintf(stderr, "Error: %s has one CD-ROM bay; got %d cdrom= arguments\n", active->name, cdrom_count);
+    if (a.cdrom_count > 1) {
+        fprintf(stderr, "Error: %s has one CD-ROM bay; got %d cdrom= arguments\n", active->name, a.cdrom_count);
         goto out;
     }
-    if (cdrom_count == 1) {
+    if (a.cdrom_count == 1) {
         media_bay_t cd;
         if (!profile_cdrom_bay(active, &cd)) {
-            fprintf(stderr, "Error: %s has no CD-ROM bay for cdrom=%s\n", active->name, cdrom_files[0]);
+            fprintf(stderr, "Error: %s has no CD-ROM bay for cdrom=%s\n", active->name, a.cdrom_files[0]);
             goto out;
         }
-        if (!system_bay_insert(system_config(), &cd, true, cdrom_files[0], attach_err, sizeof(attach_err))) {
-            fprintf(stderr, "Error: cdrom=%s: %s\n", cdrom_files[0], attach_err);
+        if (!system_bay_insert(system_config(), &cd, true, a.cdrom_files[0], attach_err, sizeof(attach_err))) {
+            fprintf(stderr, "Error: cdrom=%s: %s\n", a.cdrom_files[0], attach_err);
             goto out;
         }
-        if (!quiet)
-            printf("Attached CD-ROM: %s (%s)\n", cdrom_files[0], cd.path);
+        if (!a.quiet)
+            printf("Attached CD-ROM: %s (%s)\n", a.cdrom_files[0], cd.path);
     }
 
     // Insert explicit fd0=/fd1= floppy images into their designated drives
     for (int i = 0; i < FLOPPY_NUM_DRIVES; i++) {
-        if (!fd_explicit[i])
+        if (!a.fd_explicit[i])
             continue;
-        int rc = system_fd_insert(fd_explicit[i], i, FD_WRITABLE_DEFAULT);
+        int rc = system_fd_insert(a.fd_explicit[i], i, FD_WRITABLE_DEFAULT);
         if (rc == 0) {
-            if (!quiet)
-                printf("Inserted FD[%d]: %s\n", i, fd_explicit[i]);
+            if (!a.quiet)
+                printf("Inserted FD[%d]: %s\n", i, a.fd_explicit[i]);
         } else {
-            fprintf(stderr, "Warning: Cannot open floppy image for drive %d: %s\n", i, fd_explicit[i]);
+            fprintf(stderr, "Warning: Cannot open floppy image for drive %d: %s\n", i, a.fd_explicit[i]);
         }
     }
 
     // Insert sequential fd= floppy images into first available drives
     // (writable by default, matching the legacy `fd insert` default, unless
     // the medium records its own write protection).
-    for (int i = 0; i < fd_count; i++) {
-        int rc = system_fd_insert(fd_files[i], -1, FD_WRITABLE_DEFAULT);
+    for (int i = 0; i < a.fd_count; i++) {
+        int rc = system_fd_insert(a.fd_files[i], -1, FD_WRITABLE_DEFAULT);
         if (rc == 0) {
-            if (!quiet)
-                printf("Inserted FD[%d]: %s\n", i, fd_files[i]);
+            if (!a.quiet)
+                printf("Inserted FD[%d]: %s\n", i, a.fd_files[i]);
         } else {
-            fprintf(stderr, "Warning: Cannot open floppy image: %s\n", fd_files[i]);
+            fprintf(stderr, "Warning: Cannot open floppy image: %s\n", a.fd_files[i]);
         }
     }
 
     // --record: from the first frame, before any script runs the machine
-    if (record_path) {
+    if (a.record_path) {
         char err[300];
-        if (recorder_start(record_path, err, sizeof err) < 0) {
-            fprintf(stderr, "Error: --record=%s: %s\n", record_path, err);
+        if (recorder_start(a.record_path, err, sizeof err) < 0) {
+            fprintf(stderr, "Error: --record=%s: %s\n", a.record_path, err);
             goto out;
         }
     }
@@ -1632,30 +1693,30 @@ int main(int argc, char *argv[]) {
     // Startup order: script= runs first, then --script-stdin, then the
     // daemon or the REPL.  A `quit` in either script, or a script= that
     // fails, ends the process there: neither the daemon nor the REPL starts.
-    if (script_file) {
-        if (!quiet)
-            printf("Running script: %s\n", script_file);
-        script_rc = run_script_file(script_file);
+    if (a.script_file) {
+        if (!a.quiet)
+            printf("Running script: %s\n", a.script_file);
+        script_rc = run_script_file(a.script_file);
     }
 
     // Run commands from stdin if --script-stdin
-    if (script_stdin && !g_quit_requested) {
+    if (a.script_stdin && !g_quit_requested) {
         int stdin_rc = run_script_stdin();
         if (stdin_rc)
             script_rc = stdin_rc;
     }
 
-    if (daemon_mode) {
+    if (a.daemon_mode) {
         // Daemon mode: the shell on a TCP socket (headless_daemon.c); the
         // scheduler stays stopped until a client runs it.  After a `quit`
         // above it prints READY and returns at once.
-        if (daemon_run(daemon_port, kill_daemon) != 0)
+        if (daemon_run(daemon_port, a.kill_daemon) != 0)
             goto out;
     } else {
         // Interactive mode: the REPL on stdin/stdout
         if (!g_quit_requested)
-            interactive_run(quiet);
-        if (!quiet)
+            interactive_run(a.quiet);
+        if (!a.quiet)
             printf("\nShutting down...\n");
     }
     rc = headless_exit_code(script_rc);

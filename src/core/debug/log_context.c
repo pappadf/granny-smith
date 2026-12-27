@@ -10,7 +10,6 @@
 #include "log_context.h"
 
 #include "cpu.h" // cpu_get_pc
-#include "debug.h" // debug_trace_is_active / debug_trace_capture_log
 #include "debug_cpu.h" // debug_machine_pc / debug_format_machine_pc
 #include "log.h"
 #include "object.h" // the source's path, class, id slot and filter mark
@@ -46,11 +45,6 @@ static void ctx_format_pc(char *buf, size_t size) {
     debug_format_machine_pc(system_running(), buf, size);
 }
 
-// True while the debug trace records lines
-static bool ctx_observing(void) {
-    return debug_trace_is_active();
-}
-
 // The source's canonical path
 static void ctx_source_path(struct object *o, char *buf, size_t size) {
     object_compute_path(o, buf, size);
@@ -60,12 +54,6 @@ static void ctx_source_path(struct object *o, char *buf, size_t size) {
 static const char *ctx_source_class(struct object *o) {
     const class_desc_t *c = object_class(o);
     return c ? c->name : NULL;
-}
-
-// Hands each emitted line to the debug trace while it is recording
-static void ctx_observe_line(const char *line) {
-    if (debug_trace_is_active())
-        debug_trace_capture_log(line);
 }
 
 // The instance filter's test: marked in the filter's current generation
@@ -79,8 +67,6 @@ static const log_context_hooks_t k_hooks = {
     .time_ns = ctx_time_ns,
     .pc = ctx_pc,
     .format_pc = ctx_format_pc,
-    .observing = ctx_observing,
-    .observe_line = ctx_observe_line,
     .on_owner_thread = job_on_emulator_thread,
     .source_path = ctx_source_path,
     .source_class = ctx_source_class,

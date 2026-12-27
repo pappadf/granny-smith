@@ -522,22 +522,16 @@ static int cops_input_key_raw(void *self, uint8_t byte) {
     return 0;
 }
 
-// mouse.move → COPS mouse deltas (default/relative), or absolute screen-pixel
-// positioning in "global" mode.  The Lisa mouse hardware is relative and the OS
-// scales the deltas into screen pixels, so absolute placement uses a closed-loop
-// "warp": the COPS reads the OS's live cursor globals ($CC00F0 = X, $CC00F2 = Y)
-// each mouse report and emits a corrective delta toward the target, converging
-// regardless of the scaling.  This lets a test place the cursor on a button by
-// pixel coordinate.  mouse.click → the COPS button keycode, which the OS hit-tests
-// against the cursor it has tracked there.
+// mouse.move → COPS mouse deltas.  The Lisa mouse is relative, and the COPS a
+// chip model: it takes no absolute position.  Where the guest's cursor is is
+// a fact of the guest's software (the Office System and MacWorks keep it in
+// different globals, Xenix in neither), so placing it is the command line's
+// gs.lisa.mouse_to (gs_lua_lib.lua), which reads the cursor and moves by
+// deltas; a "global" move is refused here.  mouse.click → the COPS button
+// keycode, which the OS hit-tests against the cursor it has tracked.
 static int cops_input_mouse_move(void *self, int x, int y, const char *mode) {
-    if (mode && strcmp(mode, "global") == 0) {
-        // Absolute: steer the OS cursor to screen pixel (x,y) via the COPS
-        // closed-loop warp.  Converges over the next several mouse reports, so the
-        // caller follows with scheduler.run.
-        cops_set_warp(self, x, y);
-        return 0;
-    }
+    if (mode && strcmp(mode, "global") == 0)
+        return -1;
     cops_inject_mouse(self, x, y, -1);
     return 0;
 }

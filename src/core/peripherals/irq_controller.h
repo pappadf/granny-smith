@@ -89,15 +89,14 @@ value_t irq_ctrl_attr_levels(struct object *self, const member_t *m);
 
 #define IRQ_CONTROLLER_MEMBERS(OPS)                                                                                    \
     IRQ_CONTROLLER_ATTR("chip", VK_STRING, 0, irq_ctrl_attr_chip, (OPS), "The part this node models")                  \
-    IRQ_CONTROLLER_ATTR("pending", VK_UINT, VFLAG_HEX | VFLAG_VOLATILE, irq_ctrl_attr_pending, (OPS),                  \
+    IRQ_CONTROLLER_ATTR("pending", VK_UINT, VFLAG_HEX, irq_ctrl_attr_pending, (OPS),                                   \
                         "Interrupt request bits the chip is holding")                                                  \
-    IRQ_CONTROLLER_ATTR("enabled", VK_UINT, VFLAG_HEX | VFLAG_VOLATILE, irq_ctrl_attr_enabled, (OPS),                  \
+    IRQ_CONTROLLER_ATTR("enabled", VK_UINT, VFLAG_HEX, irq_ctrl_attr_enabled, (OPS),                                   \
                         "Enable/mask bits, same bit numbering as pending")                                             \
-    IRQ_CONTROLLER_ATTR("active", VK_UINT, VFLAG_HEX | VFLAG_VOLATILE, irq_ctrl_attr_active, (OPS),                    \
+    IRQ_CONTROLLER_ATTR("active", VK_UINT, VFLAG_HEX, irq_ctrl_attr_active, (OPS),                                     \
                         "Requests that survive masking and drive the CPU line")                                        \
-    IRQ_CONTROLLER_ATTR("ipl", VK_UINT, VFLAG_VOLATILE, irq_ctrl_attr_ipl, (OPS),                                      \
-                        "CPU interrupt level asserted now (0 = none)")                                                 \
-    IRQ_CONTROLLER_ATTR("levels", VK_LIST, VFLAG_VOLATILE, irq_ctrl_attr_levels, (OPS),                                \
+    IRQ_CONTROLLER_ATTR("ipl", VK_UINT, 0, irq_ctrl_attr_ipl, (OPS), "CPU interrupt level asserted now (0 = none)")    \
+    IRQ_CONTROLLER_ATTR("levels", VK_LIST, 0, irq_ctrl_attr_levels, (OPS),                                             \
                         "Per-CPU-level source bits: [{ipl, sources}], empty if the chip has no level map")
 
 #ifdef __cplusplus

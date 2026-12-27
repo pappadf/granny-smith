@@ -82,7 +82,7 @@ static int custom_open(ppc_backend *self, char *err, size_t errlen) {
         snprintf(err, errlen, "out of memory");
         return -1;
     }
-    CTX->memory = memory_map_init(32, TEST_RAM_SIZE, TEST_ROM_SIZE, MEMORY_BUS_ERR_NONE, NULL);
+    CTX->memory = memory_map_init(NULL, 32, TEST_RAM_SIZE, TEST_ROM_SIZE, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(CTX->memory); // RAM comes up uncleared
     if (!CTX->memory) {
         snprintf(err, errlen, "memory_map_init failed");
@@ -102,7 +102,7 @@ static int custom_open(ppc_backend *self, char *err, size_t errlen) {
     // predecoded handlers would go untested.  The rule is a performance
     // heuristic, so the conformance replay switches it off.
     predecode_set_thrash_ratio(0);
-    P = ppc_init(g_backend_model);
+    P = ppc_init(NULL, g_backend_model);
     if (!P) {
         snprintf(err, errlen, "ppc_init failed");
         return -1;
@@ -226,7 +226,7 @@ static int custom_step(ppc_backend *self, const ppc_vector *vec, const ppc_state
 
     P->reserve = 0;
     P->reserve_addr = 0;
-    P->ext_irq = 0; // no interrupt source in a vector replay
+    P->wire.ext_irq = 0; // no interrupt source in a vector replay
     P->dec_pending = 0;
 
     if (load_pages(&in->mem, err, errlen) != 0)

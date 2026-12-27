@@ -52,7 +52,7 @@ typedef enum rbv_variant {
 // (RvMonP bits 3-5: 6 = Macintosh II 13" RGB, 7 = nothing connected).
 // Does not register itself in the memory map — the machine's
 // I/O island decodes the $50F26000 window and calls rbv_reg_port.
-rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3);
+rbv_t *rbv_init(struct object *node, rbv_variant_t variant, uint8_t sense3);
 
 // The chip as the build engine makes it (machine_build.h): `rbv`, a node of
 // rbv_class with these parameters.

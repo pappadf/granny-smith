@@ -58,12 +58,6 @@ void lisa_mmu_delete(lisa_mmu_t *m);
 // the latches nor the SRAM.
 void lisa_mmu_power_on(lisa_mmu_t *m);
 
-// Read the live LisaOS on-screen cursor X/Y (OS globals $CC00F0 / $CC00F2, read
-// in supervisor context) for the COPS absolute-positioning "warp" closed loop.
-// Returns false if the globals block is not currently mapped.  `ctx` is accepted
-// for API compatibility but ignored (the cursor lives in supervisor space).
-bool lisa_mmu_get_cursor(int ctx, int *x, int *y);
-
 // True while the machine runs MacWorks (the Macintosh system on Lisa
 // hardware): ROMBase and the line-A vector, read in context 0, point at the
 // Macintosh ROM image MacWorks loaded.  The cursor warp and the debugger's

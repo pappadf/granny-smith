@@ -29,8 +29,11 @@ function bench_boot()
     -- The cable in, as the checkpoint was placed with: with no cable (the
     -- BMAC's default since it reports one only on request) the boot naps
     -- past 4.8 G.  Written only when it reads down -- an older binary has
-    -- the cable in already, and its `link` setter asserts.
-    if gs.try(function() return machine.bmac.link end, true) == false then machine.bmac.link = true end
+    -- the cable in already, and its `link` setter asserts.  (The BMAC is
+    -- machine.board.grackle.heathrow.ethernet: at machine.bmac, where this
+    -- looked before, nothing answers, and the boot napped.)
+    local function bmac() return machine.board.grackle.heathrow.ethernet end
+    if gs.try(function() return bmac().link end, true) == false then bmac().link = true end
     machine.scheduler.run(4800000000)
     bench_guard()
 end

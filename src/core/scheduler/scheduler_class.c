@@ -281,7 +281,7 @@ static const member_t scheduler_members[] = {
      .name = "events",
      .doc = "Pending event queue: {source, event, when, delta, data} per entry",
      .flags = M_CAT_ADVANCED,
-     .attr = {.type = VK_LIST, .presentation_flags = VFLAG_VOLATILE, .get = sched_attr_events}},
+     .attr = {.type = VK_LIST, .get = sched_attr_events}},
     {.kind = MK_METHOD,
      .name = "run",
      .examples = EXAMPLES("machine.scheduler.run", "machine.scheduler.run 20000000"),
@@ -313,9 +313,8 @@ static const object_life_t scheduler_life = {
 // and CPI, before the main CPU, which attaches itself to it.  Its construct
 // sets cfg->scheduler, which every later construct reaches.
 static void *scheduler_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const scheduler_params_t *p = params;
-    struct scheduler *s = scheduler_init();
+    struct scheduler *s = scheduler_init(self);
     if (!s)
         return NULL;
     // A saved event names its source by the path of the object it is an
@@ -364,8 +363,8 @@ const class_desc_t scheduler_class = {
     .doc = "Runs the machine: start, stop, pacing mode and speed",
 };
 
-struct object *scheduler_object_new(struct scheduler *s) {
-    struct object *obj = object_claim(&scheduler_class, s, "scheduler", machine_object());
+struct object *scheduler_object_new(struct object *node, struct scheduler *s) {
+    struct object *obj = object_claim(node, &scheduler_class, s, "scheduler", machine_object());
     if (obj)
         object_set_order(obj, OBJ_ORDER_SCHEDULER);
     return obj;

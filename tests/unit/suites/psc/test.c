@@ -521,7 +521,7 @@ TEST(test_checkpoint_roundtrip) {
     s_cp_w = s_cp_r = 0;
     av_psc_checkpoint(s_st.psc, (checkpoint_t *)1);
     av_psc_t *live = s_st.psc;
-    s_st.psc = av_psc_init(&s_cfg);
+    s_st.psc = av_psc_init(NULL, &s_cfg);
     av_psc_load(s_st.psc, (checkpoint_t *)1);
     ASSERT_EQ_INT((int)s_cp_r, (int)s_cp_w);
     ASSERT_EQ_HEX(r8(0x134), 0x81);
@@ -538,7 +538,7 @@ TEST(test_checkpoint_roundtrip) {
 }
 
 int main(void) {
-    s_st.psc = av_psc_init(&s_cfg);
+    s_st.psc = av_psc_init(NULL, &s_cfg);
     ASSERT_TRUE(s_st.psc != NULL);
     static const dma_mem_port_t port = {.read = mem_read, .write = mem_write};
     *av_psc_mem(s_st.psc) = port;

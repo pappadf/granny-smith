@@ -26,14 +26,14 @@
 void vbuf_append_json_escaped(vbuf_t *b, const char *s, size_t n) {
     char esc[JSON_ESCAPE_MAX];
     size_t run = 0; // start of the pending run of bytes that stand for themselves
-    for (size_t i = 0; s && i < n; i++) {
-        size_t k = json_escape_char((unsigned char)s[i], esc);
+    for (size_t i = 0, used; s && i < n; i += used) {
+        size_t k = json_escape_next((const unsigned char *)s + i, n - i, &used, esc);
         if (!k)
             continue;
         // Runs of ordinary characters go in one call, not byte by byte
         vbuf_append(b, s + run, i - run);
         vbuf_append(b, esc, k);
-        run = i + 1;
+        run = i + used;
     }
     if (s)
         vbuf_append(b, s + run, n - run);
@@ -103,14 +103,15 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
         // ignore it for VK_INT while format_scalar_inline honoured it, so the
         // same attribute rendered two ways.  Hex shows the two's-complement
         // bit pattern at the value's width (-1 at width 4 is 0xffffffff).
-        // JSON keeps VK_INT a bare number whatever its presentation, so web
-        // consumers of a signed attribute (a NuBus slot number) read a number.
-        if (!mode_is_json(mode) && (v->flags & VFLAG_HEX)) {
+        // In JSON a hex-flagged integer of either kind is one shape: a
+        // string holding that same text ("0x1f"), since 0x1f is no JSON
+        // number; every other integer is a bare number.
+        if (v->flags & VFLAG_HEX) {
             uint64_t bits = (uint64_t)v->i;
             // mask to the value's width so a negative shows its own bit pattern
             if (v->width > 0 && v->width < 8)
                 bits &= ((uint64_t)1 << (8 * v->width)) - 1;
-            vbuf_appendf(out, "0x%" PRIx64, bits);
+            vbuf_appendf(out, mode_is_json(mode) ? "\"0x%" PRIx64 "\"" : "0x%" PRIx64, bits);
         } else {
             vbuf_appendf(out, "%" PRId64, v->i);
         }
@@ -118,7 +119,8 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
 
     case VK_UINT:
         // A hex-flagged unsigned becomes a JSON *string*, because "0x1f" is
-        // not a JSON number and both encoders already agreed on that.
+        // not a JSON number (the VK_INT case does the same); a plain one is a
+        // bare number at full width, above 2^53 included.
         if (mode_is_json(mode) && (v->flags & VFLAG_HEX))
             vbuf_appendf(out, "\"0x%" PRIx64 "\"", v->u);
         else if (mode_is_json(mode))

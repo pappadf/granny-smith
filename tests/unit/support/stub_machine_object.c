@@ -37,8 +37,9 @@ struct class_desc;
 // Weak references: a suite with no object layer at all has no node either.
 __attribute__((weak)) struct object *object_new(const struct class_desc *cls, void *instance_data, const char *name);
 __attribute__((weak)) void object_attach(struct object *parent, struct object *child);
-__attribute__((weak)) struct object *object_claim(const struct class_desc *cls, void *instance_data, const char *name,
-                                                  struct object *parent) {
+__attribute__((weak)) struct object *object_claim(struct object *node, const struct class_desc *cls,
+                                                  void *instance_data, const char *name, struct object *parent) {
+    (void)node; // no engine: no node of its making
     struct object *o = object_new ? object_new(cls, instance_data, name) : NULL;
     if (o && parent && object_attach)
         object_attach(parent, o);

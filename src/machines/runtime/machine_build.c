@@ -5,6 +5,7 @@
 // The build engine (machine_build.h).
 
 #include "machine_build.h"
+#include "check_facts.h"
 
 #include "card_slots.h" // card_slots_connect_irq
 #include "checkpoint_blocks.h"
@@ -109,10 +110,9 @@ static void *build_at(config_t *cfg, int at, struct object *self, const object_b
     void *state = NULL;
     bool claimed = false;
     if (ops->construct) {
-        object_set_claimable(self); // the device's constructor finds its node (object_claim)
+        // The device's constructor takes `self` as its node (object_claim)
         state = ops->construct(self, params, cfg);
-        claimed = object_claimable() != self;
-        object_set_claimable(NULL);
+        claimed = object_claimed(self);
         if (!state) {
             char why[96];
             snprintf(why, sizeof why, "'%s' could not be constructed", object_name(self));

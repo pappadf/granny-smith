@@ -446,12 +446,12 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // Registered at construction, so a checkpoint taken with typing in flight
     // binds its saved events back to this callback (the event queue is
     // restored after the whole machine is built).
-    // The mouse trace (debug_mac.c) is this machine's too, but a debugging
+    // The mouse trace (host_mouse.c) is this machine's too, but a debugging
     // aid, not machine state: it is registered unsaved, so a checkpoint
     // leaves it out and a restored machine runs without it.
     if (hi->sched) {
         hi->ev_typed = scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
-        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
+        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &host_mouse_trace_tick);
     }
 
     // instance_data is the host_input_t: these nodes are per machine, and
@@ -698,7 +698,7 @@ int system_input_mouse_move(int x, int y, const char *mode) {
         return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
     if (route == MOUSE_ROUTE_INVALID)
         return -1; // unknown mode
-    return debug_mac_set_mouse_mode((long)x, (long)y, route) < 0 ? -1 : 0;
+    return host_mouse_move_route((long)x, (long)y, route) < 0 ? -1 : 0;
 }
 int system_input_mouse_button(bool down, const char *mode) {
     if (!system_config())
@@ -711,6 +711,6 @@ int system_input_mouse_button(bool down, const char *mode) {
     mouse_route_t route = input_mouse_mode_parse(mode);
     if (route == MOUSE_ROUTE_INVALID)
         return -1; // unknown mode
-    debug_mac_mouse_button_mode(down, route);
+    host_mouse_button_route(down, route);
     return 0;
 }

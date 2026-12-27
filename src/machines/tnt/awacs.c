@@ -31,12 +31,12 @@ static void awacs_life_load(void *self, checkpoint_t *cp) {
 // record channel on 9 (silence: see davbus.c), and its sound node; the board
 // connects it to the DBDMA engine (tnt_awacs_connect).
 static void *awacs_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
     tnt_sound_t *snd = calloc(1, sizeof *snd);
     if (!snd)
         return NULL;
     davbus_host_t *h = &snd->host;
+    h->node = self; // davbus_init claims it for the sound object
     h->regs = &snd->regs;
     h->sched = cfg->scheduler;
     h->out_chan = 8;

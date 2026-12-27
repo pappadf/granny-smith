@@ -70,7 +70,7 @@ static uint32_t phys32_read(ctx_t *c, uint32_t addr) {
 // Create memory map + bus MMU + attached 040 register file
 static void ctx_open(ctx_t *c) {
     memset(c, 0, sizeof(*c));
-    c->mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
+    c->mem = memory_map_init(NULL, 32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(c->mem); // RAM comes up uncleared
     ASSERT_TRUE(c->mem != NULL);
     memory_populate_pages(c->mem, 0x40000000, 0x40080000);

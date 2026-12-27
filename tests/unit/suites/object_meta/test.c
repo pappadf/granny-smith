@@ -11,8 +11,9 @@
 //     Meta class's own attribute names
 //   - cached Meta nodes survive across multiple lookups (same pointer)
 //   - class registration rejects "meta" as a user-defined member name
-//   - `meta.complete(...)` returns an empty list when no provider is
-//     installed (tolerant degradation for unit-test contexts)
+//   - the retired `meta.complete`, `meta.member`, `meta.member_category`
+//     and `meta.member_label` no longer resolve (meta.members and
+//     shell.complete replace them)
 
 #include "lint.h"
 #include "meta.h"
@@ -207,20 +208,17 @@ TEST(test_class_with_meta_member_rejected) {
     ASSERT_TRUE(strstr(err, "reserved") != NULL || strstr(err, "meta") != NULL);
 }
 
-TEST(test_meta_complete_returns_empty_without_provider) {
+TEST(test_retired_meta_methods_absent) {
     object_root_reset();
     attach_toy("toy");
-    // No provider installed in this test process — the method must still
-    // resolve and return an (empty) list rather than crashing.
-    node_t n = object_resolve(object_root(), "meta.complete");
-    ASSERT_TRUE(node_valid(n));
-    value_t args[2] = {val_str("toy.p"), val_int(5)};
-    value_t result = node_call(n, 2, args);
-    ASSERT_TRUE(result.kind == VK_LIST);
-    ASSERT_TRUE(result.list.len == 0);
-    value_free(&args[0]);
-    value_free(&args[1]);
-    value_free(&result);
+    // One completion surface (shell.complete) and one member description
+    // (meta.members): the older single-purpose methods are gone
+    static const char *const retired[] = {"meta.complete", "toy.meta.member", "toy.meta.member_category",
+                                          "toy.meta.member_label"};
+    for (size_t i = 0; i < sizeof retired / sizeof retired[0]; i++)
+        ASSERT_TRUE(!node_valid(object_resolve(object_root(), retired[i])));
+    // What replaces them still resolves
+    ASSERT_TRUE(node_valid(object_resolve(object_root(), "toy.meta.members")));
     object_root_reset();
 }
 
@@ -588,6 +586,60 @@ TEST(test_meta_members_keys) {
     object_root_reset();
 }
 
+// === Generated class boilerplate (object.h) ================================
+
+// A block with one field of each narrow width the generated members read
+typedef struct {
+    uint32_t pad;
+    uint16_t word;
+    uint8_t byte;
+    bool flag;
+    int saves, loads, resets, deletes;
+} gen_dev_t;
+
+static void gen_save(gen_dev_t *d, struct checkpoint *cp) {
+    (void)cp;
+    d->saves++;
+}
+static void gen_load(gen_dev_t *d, struct checkpoint *cp) {
+    (void)cp;
+    d->loads++;
+}
+static void gen_reset(gen_dev_t *d) {
+    d->resets++;
+}
+static void gen_delete(gen_dev_t *d) {
+    d->deletes++;
+}
+OBJECT_LIFE(gen_life, gen_dev_t, gen_save, gen_load, gen_reset);
+OBJECT_DESTROY_WITH(gen_destroy, gen_dev_t, gen_delete)
+
+static const member_t gen_members[] = {
+    OBJ_U16_FIELD(gen_dev_t, word, "a 16-bit field", VFLAG_HEX),
+    OBJ_U8_FIELD(gen_dev_t, byte, "an 8-bit field", 0),
+    OBJ_BOOL_FIELD(gen_dev_t, flag, "a flag"),
+};
+static const class_desc_t gen_class = {.name = "Gen", .members = gen_members, .n_members = 3};
+
+// The generated thunks forward to the typed functions, and the generated
+// members read their field at its width
+TEST(test_generated_class_boilerplate) {
+    gen_dev_t d = {.word = 0xBEEF, .byte = 0x5A, .flag = true};
+    gen_life.save(&d, NULL);
+    gen_life.load(&d, NULL);
+    gen_life.reset(&d);
+    gen_destroy(&d, NULL);
+    ASSERT_TRUE(d.saves == 1 && d.loads == 1 && d.resets == 1 && d.deletes == 1);
+    struct object *o = object_new(&gen_class, &d, "gen");
+    value_t w = object_attr_get(o, &gen_members[0]);
+    ASSERT_TRUE(w.kind == VK_UINT && w.u == 0xBEEF && w.width == 2 && (w.flags & VFLAG_HEX));
+    value_t b = object_attr_get(o, &gen_members[1]);
+    ASSERT_TRUE(b.kind == VK_UINT && b.u == 0x5A && b.width == 1);
+    value_t f = object_attr_get(o, &gen_members[2]);
+    ASSERT_TRUE(f.kind == VK_BOOL && f.b);
+    object_delete(o);
+}
+
 int main(void) {
     RUN(test_meta_segment_resolves);
     RUN(test_root_meta_resolves);
@@ -598,7 +650,7 @@ int main(void) {
     RUN(test_meta_meta_self_introspection);
     RUN(test_meta_node_cached);
     RUN(test_class_with_meta_member_rejected);
-    RUN(test_meta_complete_returns_empty_without_provider);
+    RUN(test_retired_meta_methods_absent);
     RUN(test_logical_parent_paths);
     RUN(test_resolver_adopts_unregistered_entries);
     RUN(test_valid_keys);
@@ -606,5 +658,6 @@ int main(void) {
     RUN(test_lint_examples);
     RUN(test_lint_once_per_class);
     RUN(test_walk_canonical_paths);
+    RUN(test_generated_class_boilerplate);
     return 0;
 }

@@ -649,8 +649,10 @@ mouse.click down [mode]
 
 On the Lisa, `mouse.click` reaches the COPS and the mode is not consulted —
 the Lisa button is a single COPS key code with no Toolbox-versus-hardware
-distinction to make. `mouse.move` *does* honour `"global"` there, through the
-closed-loop cursor warp described in `lisa.md` §11.4.
+distinction to make. `mouse.move` refuses `"global"` there: the COPS takes
+only deltas, and placing the cursor is the command line's `gs.lisa.mouse_to`
+([lua.md](../lua/lua.md)), which reads where the running system keeps its
+cursor and moves by deltas until it arrives.
 
 ### post-event (retired)
 

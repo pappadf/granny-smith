@@ -19,8 +19,8 @@
 #include "codec.h"
 #include "codec_flac.h"
 #include "codec_zmbv.h"
-#include "debug.h"
 #include "display.h"
+#include "display_class.h"
 #include "host_file.h"
 #include "mkv_read.h"
 #include "object.h"
@@ -786,39 +786,39 @@ static const member_t recorder_members[] = {
     {.kind = MK_ATTR,
      .name = "frames",
      .doc = "Output frames recorded, every segment",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_frames}},
+     .attr = {.type = VK_UINT, .get = rec_attr_frames}},
     {.kind = MK_ATTR,
      .name = "seconds",
      .doc = "Emulated seconds the recorded frames cover",
-     .attr = {.type = VK_FLOAT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_seconds}},
+     .attr = {.type = VK_FLOAT, .get = rec_attr_seconds}},
     {.kind = MK_ATTR,
      .name = "bytes",
      .doc = "File size so far, every segment",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_bytes}},
+     .attr = {.type = VK_UINT, .get = rec_attr_bytes}},
     {.kind = MK_ATTR,
      .name = "dropped",
      .doc = "Frames recorded as a repeat because the recorder was behind",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_dropped}},
+     .attr = {.type = VK_UINT, .get = rec_attr_dropped}},
     {.kind = MK_ATTR,
      .name = "units",
      .flags = M_CAT_ADVANCED,
      .doc = "Frame-units completed since the recording started (frames = units / rate's divisor)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_units}},
+     .attr = {.type = VK_UINT, .get = rec_attr_units}},
     {.kind = MK_ATTR,
      .name = "suspended",
      .flags = M_CAT_ADVANCED,
      .doc = "True while a recording is suspended: its last file is closed, resume opens the next",
-     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_suspended}},
+     .attr = {.type = VK_BOOL, .get = rec_attr_suspended}},
     {.kind = MK_ATTR,
      .name = "external",
      .flags = M_CAT_ADVANCED,
      .doc = "True when the GPU presents the screen (a WebGPU takeover): it is read back, at half rate at most",
-     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_external}},
+     .attr = {.type = VK_BOOL, .get = rec_attr_external}},
     {.kind = MK_ATTR,
      .name = "segments",
      .flags = M_CAT_ADVANCED,
      .doc = "Files the recording has written so far (a mode that does not fit starts the next)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_segments}},
+     .attr = {.type = VK_UINT, .get = rec_attr_segments}},
     {.kind = MK_METHOD,
      .name = "inspect",
      .flags = M_CAT_ADVANCED,

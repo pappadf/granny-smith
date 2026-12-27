@@ -15,6 +15,8 @@
 #include "gs_lua.h"
 #include "highlight.h"
 #include "object.h"
+#include "shell_corpus.h"
+#include "syntax.h"
 #include "test_assert.h"
 #include "value.h"
 
@@ -320,7 +322,33 @@ TEST(test_classification) {
     object_root_reset();
 }
 
+// The shared grammar corpus (shell_corpus.h) through the one lexer: each
+// line's comment and the argument words before it
+TEST(test_grammar_corpus) {
+    int failures = 0;
+    for (int i = 0; i < SHELL_CORPUS_N; i++) {
+        const shell_corpus_line_t *c = &k_shell_corpus[i];
+        const char *end = c->rest + strlen(c->rest);
+        const char *comment = script_comment_start(c->rest, end);
+        int at = comment ? (int)(comment - c->rest) : -1;
+        script_span_t spans[16];
+        int n = script_args(c->rest, comment ? comment : end, spans, 16);
+        char got[512] = "";
+        size_t o = 0;
+        for (int k = 0; k < n && k < 16; k++)
+            o += (size_t)snprintf(got + o, sizeof got - o, "%s%.*s", k ? "\n" : "",
+                                  (int)(spans[k].end - spans[k].start), spans[k].start);
+        if (at != c->comment || strcmp(got, c->words) != 0) {
+            fprintf(stderr, "  corpus %d: [%s]\n  comment want %d got %d\n  words want [%s]\n  got [%s]\n", i, c->rest,
+                    c->comment, at, c->words, got);
+            failures++;
+        }
+    }
+    ASSERT_EQ_INT(0, failures);
+}
+
 int main(void) {
+    RUN(test_grammar_corpus);
     RUN(test_command_lines);
     RUN(test_lua_chunks);
     RUN(test_deep_nesting_is_bounded);

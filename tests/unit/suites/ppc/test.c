@@ -92,7 +92,7 @@ static void step1_valid(uint32_t iw) {
 // model is pinned explicitly: ppc_reset preserves cpu_model, and the 604
 // section below flips it.
 static void fresh(void) {
-    P->cpu_model = CPU_MODEL_PPC601;
+    P->wire.cpu_model = CPU_MODEL_PPC601;
     ppc_reset(P);
     P->msr = PPC_MSR_ME | PPC_MSR_FP;
     ppc_update_active_maps(P);
@@ -1273,12 +1273,200 @@ static void test_mq_spr(void) {
     CHECK_EQ(P->gpr[3], 0x13579BDFu);
 }
 
+// === Trace (MSR[SE]/[BE]) and the per-core state ============================
+
+// Reset into `model` with EP cleared and FP on, then set the MSR's trace
+// bits `trace` (SE and/or BE) the way an rfi or mtmsr would (the window
+// follows the MSR).
+static void fresh_traced(int model, uint32_t trace) {
+    P->wire.cpu_model = model;
+    ppc_reset(P);
+    P->msr = PPC_MSR_ME | PPC_MSR_FP | trace;
+    ppc_update_active_maps(P);
+}
+
+// Single-step trace (601UM §5.4.12.2, PEM §6.4.11): a trace exception after
+// each instruction that completes without an exception, with SRR0 at the
+// next instruction and SE cleared; the 601 vectors through $02000, the 604
+// and 750 through $00D00.  Not traced: rfi, an instruction that took an
+// exception, one that cleared SE (601UM §5.4.12.1), and the 750's isync.
+static void test_trace(void) {
+    // 601: addi traced, SRR1[0-15] clear, the old MSR in SRR1[16-31]
+    fresh_traced(CPU_MODEL_PPC601, PPC_MSR_SE);
+    memory_write_uint32(0x1000, e_d(14, 3, 3, 1)); // addi r3,r3,1
+    memory_write_uint32(0x2000, e_d(14, 4, 4, 1)); // the handler: addi r4,r4,1
+    P->gpr[3] = 0;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->gpr[3], 1u); // the instruction completed
+    CHECK_EQ(P->pc, 0x00002000u);
+    CHECK_EQ(P->srr0, 0x1004u);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0u);
+    CHECK_EQ(P->srr1 & 0xFFFFu, PPC_MSR_ME | PPC_MSR_FP | PPC_MSR_SE);
+    CHECK(!(P->msr & PPC_MSR_SE));
+    // the handler's first instruction is not traced (SE is clear in it)
+    P->gpr[4] = 0;
+    run_at(0x2000, 1);
+    CHECK_EQ(P->gpr[4], 1u);
+    CHECK_EQ(P->pc, 0x2004u);
+    // two traced instructions in one sprint: each ends in the vector, whose
+    // handler returns with rfi (restoring SE), so the trace walks the code
+    fresh_traced(CPU_MODEL_PPC601, PPC_MSR_SE);
+    memory_write_uint32(0x1004, e_d(14, 3, 3, 1)); // addi r3,r3,1
+    memory_write_uint32(0x2000, (19u << 26) | (50u << 1)); // handler: rfi
+    P->gpr[3] = 0;
+    run_at(0x1000, 4); // addi, rfi, addi, rfi
+    CHECK_EQ(P->gpr[3], 2u);
+    CHECK_EQ(P->pc, 0x1008u);
+    CHECK(P->msr & PPC_MSR_SE);
+    // an instruction that takes an exception is not traced: sc vectors to
+    // $00C00 with SRR0 past it, and no trace follows
+    fresh_traced(CPU_MODEL_PPC601, PPC_MSR_SE);
+    memory_write_uint32(0x1000, 0x44000002u); // sc
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000C00u);
+    CHECK_EQ(P->srr0, 0x1004u);
+    // rfi is not traced, even into traced code; the instruction it returns to is
+    fresh_traced(CPU_MODEL_PPC601, PPC_MSR_SE);
+    P->srr0 = 0x1100;
+    P->srr1 = PPC_MSR_ME | PPC_MSR_FP | PPC_MSR_SE;
+    memory_write_uint32(0x1000, (19u << 26) | (50u << 1)); // rfi
+    memory_write_uint32(0x1100, e_d(14, 3, 0, 5)); // li r3,5
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1100u);
+    run_at(0x1100, 1);
+    CHECK_EQ(P->gpr[3], 5u);
+    CHECK_EQ(P->pc, 0x00002000u);
+    CHECK_EQ(P->srr0, 0x1104u);
+    // an mtmsr that clears SE ends trace mode at once: not traced itself
+    fresh_traced(CPU_MODEL_PPC601, PPC_MSR_SE);
+    P->gpr[5] = PPC_MSR_ME | PPC_MSR_FP;
+    memory_write_uint32(0x1000, e_x(5, 0, 0, 146, 0)); // mtmsr r5
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u);
+    // ...and one that sets it is not traced either; the next instruction is
+    fresh_traced(CPU_MODEL_PPC601, 0);
+    P->gpr[5] = PPC_MSR_ME | PPC_MSR_FP | PPC_MSR_SE;
+    memory_write_uint32(0x1004, e_d(14, 3, 0, 9)); // li r3,9
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u);
+    run_at(0x1004, 1);
+    CHECK_EQ(P->gpr[3], 9u);
+    CHECK_EQ(P->pc, 0x00002000u);
+    // the 601 has no MSR[BE]: mtmsr drops it, and nothing traces
+    fresh_traced(CPU_MODEL_PPC601, 0);
+    P->gpr[5] = PPC_MSR_ME | PPC_MSR_FP | PPC_MSR_BE;
+    memory_write_uint32(0x1000, e_x(5, 0, 0, 146, 0)); // mtmsr r5
+    memory_write_uint32(0x1004, 0x48000008u); // b +8
+    run_at(0x1000, 2);
+    CHECK(!(P->msr & PPC_MSR_BE));
+    CHECK_EQ(P->pc, 0x100Cu);
+
+    // 604: $00D00, and SRR1[0-15] describes the instruction (604UM Table 4-10)
+    fresh_traced(CPU_MODEL_PPC604, PPC_MSR_SE);
+    P->gpr[4] = 0x3000;
+    memory_write_uint32(0x1000, e_d(32, 3, 4, 0)); // lwz r3,0(r4)
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000D00u);
+    CHECK_EQ(P->srr0, 0x1004u);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0x40000000u | 0x10000000u); // 010, a load
+    fresh_traced(CPU_MODEL_PPC604, PPC_MSR_SE);
+    memory_write_uint32(0x1000, e_d(36, 3, 4, 0)); // stw r3,0(r4)
+    run_at(0x1000, 1);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0x40000000u | 0x08000000u); // 010, a store
+    fresh_traced(CPU_MODEL_PPC604, PPC_MSR_SE);
+    memory_write_uint32(0x1000, e_spr(3, 25, 1)); // mtspr SDR1,r3
+    run_at(0x1000, 1);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0x40000000u | 0x00100000u);
+    // branch trace alone: every branch, taken (SRR1[12]) or not; nothing else
+    fresh_traced(CPU_MODEL_PPC604, PPC_MSR_BE);
+    memory_write_uint32(0x1000, e_d(14, 3, 0, 1)); // li r3,1
+    memory_write_uint32(0x1004, 0x48000008u); // b +8
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u); // not a branch: not traced
+    run_at(0x1004, 1);
+    CHECK_EQ(P->pc, 0x00000D00u);
+    CHECK_EQ(P->srr0, 0x100Cu);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0x40000000u | 0x00080000u); // a taken branch
+    CHECK(!(P->msr & (PPC_MSR_BE | PPC_MSR_SE)));
+    fresh_traced(CPU_MODEL_PPC604, PPC_MSR_BE);
+    P->cr = 0;
+    memory_write_uint32(0x1000, e_bc(12, 2, 0x40, 0, 0)); // beq +0x40, not taken
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000D00u);
+    CHECK_EQ(P->srr0, 0x1004u);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0x40000000u);
+
+    // 750: $00D00 with SRR1[0-15] clear (PEM Table 6-20); isync not traced
+    fresh_traced(CPU_MODEL_PPC750, PPC_MSR_SE);
+    memory_write_uint32(0x1000, 0x4C00012Cu); // isync
+    memory_write_uint32(0x1004, e_d(14, 3, 0, 2)); // li r3,2
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u);
+    run_at(0x1004, 1);
+    CHECK_EQ(P->pc, 0x00000D00u);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0u);
+    // ...while the 604 traces its isync
+    fresh_traced(CPU_MODEL_PPC604, PPC_MSR_SE);
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000D00u);
+    CHECK_EQ(P->srr0, 0x1004u);
+}
+
+// The external-interrupt line is wiring, not processor state: a CPU reset
+// with the line held keeps its level, so the interrupt is taken once the
+// reset handler enables EE, as the board's controller (which reports only
+// transitions) expects.
+static void test_reset_keeps_ext_irq(void) {
+    fresh();
+    ppc_set_ext_irq(P, true);
+    ppc_reset(P);
+    CHECK(ppc_ext_irq(P));
+    P->msr = PPC_MSR_ME | PPC_MSR_EE;
+    ppc_update_active_maps(P);
+    ppc_poll_interrupt(P);
+    CHECK_EQ(P->pc, 0x00000500u);
+    ppc_set_ext_irq(P, false);
+}
+
+// Two cores keep their own derived state: running one leaves the other's
+// fetch window and MMU caches untouched (the running core's window is the
+// hot alias, g_ppc_fetch; the other's is kept in its ppc_t), and deleting
+// one leaves the survivor running.
+static void test_two_cores(void) {
+    fresh();
+    memory_write_uint32(0x1000, e_d(14, 3, 0, 1)); // li r3,1
+    run_at(0x1000, 1);
+    CHECK_EQ(ppc_fetch_window_of(P)->span, (uint32_t)MEM_PAGE_SIZE); // P's window maps the page
+    ppc_t *q = ppc_init(NULL, CPU_MODEL_PPC601);
+    CHECK(q != NULL);
+    if (!q)
+        return;
+    CHECK_EQ(ppc_fetch_window_of(q)->span, 0u); // a new core starts with none of P's
+    CHECK(q->mmu_cache != P->mmu_cache);
+    q->msr = PPC_MSR_ME;
+    ppc_update_active_maps(q);
+    q->pc = 0x1000;
+    uint32_t budget = 1;
+    ppc_run(q, &budget);
+    CHECK_EQ(q->gpr[3], 1u);
+    CHECK_EQ(ppc_fetch_window_of(q)->span, (uint32_t)MEM_PAGE_SIZE); // q runs on a window of its own now...
+    CHECK_EQ(ppc_fetch_window_of(P)->span, (uint32_t)MEM_PAGE_SIZE); // ...and P's is kept for it
+    ppc_mmu_invalidate_all(q);
+    CHECK_EQ(ppc_fetch_window_of(q)->span, 0u);
+    CHECK_EQ(ppc_fetch_window_of(P)->span, (uint32_t)MEM_PAGE_SIZE); // q's invalidation is q's
+    ppc_delete(q);
+    ppc_update_active_maps(P);
+    memory_write_uint32(0x1004, e_d(14, 3, 3, 1)); // addi r3,r3,1
+    run_at(0x1004, 1);
+    CHECK_EQ(P->gpr[3], 2u);
+}
+
 // === The 604 model (604UM/PEM citations inline) ============================
 
 // Reset into the 604 model with EP cleared (vectors at $000xxxxx) and FP
 // on — the 604-side counterpart of fresh().  cpu_model survives ppc_reset.
 static void fresh604(void) {
-    P->cpu_model = CPU_MODEL_PPC604;
+    P->wire.cpu_model = CPU_MODEL_PPC604;
     ppc_reset(P);
     P->msr = PPC_MSR_ME | PPC_MSR_FP;
     ppc_update_active_maps(P);
@@ -1298,7 +1486,7 @@ static void expect_illegal_604(uint32_t iw) {
 }
 
 static void test_604_reset_state(void) {
-    P->cpu_model = CPU_MODEL_PPC604;
+    P->wire.cpu_model = CPU_MODEL_PPC604;
     ppc_reset(P);
     CHECK_EQ(P->msr, 0x00000040u); // IP alone (604UM §8.8.4)
     CHECK_EQ(P->pc, 0xFFF00100u);
@@ -1903,7 +2091,7 @@ int main(void) {
     // canonical OS base) — the harness's own init is Plus-shaped (24-bit),
     // so the context is built by hand here.
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
-    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
+    ctx->memory = memory_map_init(NULL, 32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(ctx->memory); // RAM comes up uncleared
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
@@ -1917,7 +2105,7 @@ int main(void) {
         const char *pd_env = getenv("CPU_TEST_PREDECODE");
         predecode_set_enabled(pd_env && pd_env[0] == '1');
     }
-    P = ppc_init(CPU_MODEL_PPC601);
+    P = ppc_init(NULL, CPU_MODEL_PPC601);
     if (!P) {
         printf("FAIL: ppc_init\n");
         return 1;
@@ -1961,6 +2149,9 @@ int main(void) {
     test_fpscr_reserved_bits();
     test_sc_srr1_and_fe_enable();
     test_machine_check_me();
+    test_trace();
+    test_reset_keeps_ext_irq();
+    test_two_cores();
 
     ppc_delete(P);
     printf("ppc: %d checks, %d failures\n", checks, failures);

@@ -319,7 +319,9 @@ void object_attach(struct object *parent, struct object *child) {
 }
 // A device's constructor claims its node (object_claim): no engine here, so
 // it makes one as object_new does.
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent) {
+    (void)node; // no engine here: always a new node
     struct object *o = object_new(cls, instance_data, name);
     if (o && parent)
         object_attach(parent, o);
@@ -456,7 +458,7 @@ static const sched_cpu_if_t g_test_cpu_if = {&g_dummy_cpu, test_run_sprint, test
 
 // A scheduler running the stub CPU.
 static scheduler_t *test_scheduler_new(void) {
-    scheduler_t *s = scheduler_init();
+    scheduler_t *s = scheduler_init(NULL);
     if (s) {
         scheduler_attach_cpu(s, TEST_CPU);
         pulse_connect(scheduler_frame(s), test_frame, NULL);

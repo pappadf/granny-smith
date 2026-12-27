@@ -120,16 +120,17 @@ char *str_printf(const char *fmt, ...) {
 // JSON-escape into a bounded buffer
 int json_escape(const char *src, char *dst, size_t cap) {
     size_t o = 0;
-    for (const unsigned char *p = (const unsigned char *)(src ? src : ""); *p; p++) {
+    const unsigned char *p = (const unsigned char *)(src ? src : "");
+    size_t left = strlen((const char *)p);
+    for (size_t used; left; p += used, left -= used) {
         char esc[JSON_ESCAPE_MAX];
-        size_t need = json_escape_char(*p, esc);
-        if (!need) {
-            esc[0] = (char)*p;
-            need = 1;
-        }
+        size_t need = json_escape_next(p, left, &used, esc);
+        const char *from = need ? esc : (const char *)p;
+        if (!need)
+            need = used;
         if (o >= cap || need >= cap - o)
             return -EINVAL;
-        memcpy(dst + o, esc, need);
+        memcpy(dst + o, from, need);
         o += need;
     }
     if (o >= cap)
@@ -152,13 +153,15 @@ char *json_escape_dup(const char *src) {
 // A quoted JSON string literal to a stream
 void json_fputs(FILE *fp, const char *s) {
     fputc('"', fp);
-    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    size_t left = strlen((const char *)p);
+    for (size_t used; left; p += used, left -= used) {
         char esc[JSON_ESCAPE_MAX];
-        size_t n = json_escape_char(*p, esc);
+        size_t n = json_escape_next(p, left, &used, esc);
         if (n)
             fwrite(esc, 1, n, fp);
         else
-            fputc(*p, fp);
+            fwrite(p, 1, used, fp);
     }
     fputc('"', fp);
 }

@@ -94,12 +94,6 @@ int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down);
 // mouse interrupts (command #111 ennn), as on real hardware.
 void cops_inject_mouse(cops_t *cops, int dx, int dy, int button);
 
-// Absolute cursor positioning for `mouse.move x y "global"`: steer the OS cursor
-// to screen pixel (x,y) by closed-loop corrective deltas on each mouse report
-// (reads the OS cursor globals $486/$488).  Converges over several reports, so
-// follow with scheduler.run.  A subsequent relative cops_inject_mouse cancels it.
-void cops_set_warp(cops_t *cops, int x, int y);
-
 // Report a press of the Lisa's soft power-off switch.  The COPS delivers it as
 // the $80 lead-in + $FB status code (docs/reference/machines/lisa/lisa.md §11.2); LOS
 // catches $FB and runs its orderly shutdown (FS_Shutdown → the boot volume's

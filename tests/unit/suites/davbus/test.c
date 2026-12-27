@@ -87,8 +87,8 @@ void audio_out_push(const int16_t *frames, int nframes, int vol) {
 const uint32_t audio_atten_1p5db_x65536[16] = {65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
                                                65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536};
 
-struct object *sound_object_new_as(const sound_surface_t *s, const char *cls) {
-    (void)s, (void)cls;
+struct object *sound_object_new_as(struct object *node, const sound_surface_t *s, const char *cls) {
+    (void)node, (void)s, (void)cls;
     return NULL;
 }
 void sound_object_delete(struct object *o) {

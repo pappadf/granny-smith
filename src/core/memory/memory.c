@@ -151,7 +151,7 @@ static uint32_t g_mem_logpoints_active = 0;
 static memory_map_t *g_installed_map = NULL;
 memory_logpoint_hook_t g_mem_logpoint_hook = NULL;
 bool g_user_soa_reserved = false;
-void (*g_mem_map_changed)(void) = NULL;
+void (*g_mem_map_changed)(void *ctx) = NULL;
 uint32_t (*g_mem_logical_xlate)(void *ctx, uint32_t addr, bool *ok) = NULL;
 void *g_mem_logical_xlate_ctx = NULL;
 // The selected map's translation (NULL: none), and the bus its MMU owns, if
@@ -2096,7 +2096,7 @@ void memory_logpoint_install(uint32_t start_page, uint32_t end_page) {
         memory_soa_clear_page(p);
     }
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_uninstall(uint32_t start_page, uint32_t end_page) {
@@ -2110,7 +2110,7 @@ void memory_logpoint_uninstall(uint32_t start_page, uint32_t end_page) {
             rebuild_soa_page(p);
     }
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_install_phys(uint32_t start_page, uint32_t end_page) {
@@ -2134,7 +2134,7 @@ void memory_logpoint_install_phys(uint32_t start_page, uint32_t end_page) {
     if (g_installed_map)
         tlb_track_reset(g_installed_map);
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page) {
@@ -2147,7 +2147,7 @@ void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page) {
     }
     // No need to rebuild SoA entries; they refill lazily on next access.
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 // ============================================================================
@@ -2695,8 +2695,8 @@ bool memory_paging_on(void) {
 // The page table is allocated dynamically based on address_bits.
 // Machine-specific memory layout (page table population) is done by the machine's
 // memory_layout_init callback, not here.
-memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_size, memory_bus_err_window_t bus_err,
-                              const rom_image_t *rom) {
+memory_map_t *memory_map_init(struct object *node, int address_bits, uint32_t ram_size, uint32_t rom_size,
+                              memory_bus_err_window_t bus_err, const rom_image_t *rom) {
     // Validate address_bits before deciding the page-table shape so a 28 or 0
     // doesn't silently default to the 24-bit layout.
     GS_ASSERTF(address_bits == 24 || address_bits == 32, "memory_map_init: address_bits must be 24 or 32 (got %d)",
@@ -2789,7 +2789,7 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     // Object-tree binding — instance_data is the memory_map_t itself,
     // memory.peek's accessors call into the global memory_read_* helpers
     // directly so its instance_data is unused.
-    mem->memory_object = memory_object_new(mem, &mem->peek_object, &mem->poke_object);
+    mem->memory_object = memory_object_new(node, mem, &mem->peek_object, &mem->poke_object);
 
     return mem;
 }

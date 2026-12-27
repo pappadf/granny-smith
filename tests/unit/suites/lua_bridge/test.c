@@ -7,6 +7,7 @@
 
 #include "gs_lua.h"
 #include "object.h"
+#include "shell_corpus.h"
 #include "test_assert.h"
 #include "value.h"
 
@@ -281,6 +282,32 @@ TEST(test_interrupt_unwinds) {
     ASSERT_EQ_INT(0, run("assert(true)"));
 }
 
+// The runner reads a command line the way the one lexer splits it: the shared
+// corpus (shell_corpus.h) through gs._lex and gs._args, the same comment and
+// the same words
+TEST(test_runner_uses_the_one_lexer) {
+    for (int i = 0; i < SHELL_CORPUS_N; i++) {
+        char at[16];
+        snprintf(at, sizeof at, "%d", k_shell_corpus[i].comment);
+        gs_lua_var_set("REST", k_shell_corpus[i].rest);
+        gs_lua_var_set("WORDS", k_shell_corpus[i].words);
+        gs_lua_var_set("AT", at);
+        ASSERT_EQ_INT(0, run("local r = vars.REST; local lex = gs._lex('probe.add ' .. r)\n"
+                             "local c = lex.comment and lex.comment - 11 or -1\n"
+                             "assert(c == tonumber(vars.AT), 'comment ' .. tostring(c))\n"
+                             "local body = c >= 0 and r:sub(1, c) or r\n"
+                             "local w = {}\n"
+                             "for _, sp in ipairs(gs._args(body)) do w[#w + 1] = body:sub(sp[1], sp[2]) end\n"
+                             "assert(table.concat(w, '\\n') == vars.WORDS, table.concat(w, '|'))"));
+    }
+    // End to end: a map argument holding a blank is one argument; a word the
+    // reader would stop inside is refused, not split
+    ASSERT_EQ_INT(
+        0, run("local ok, e = pcall(gs.shell_line, 'probe.map_keys m={a=1, b=\"x y\"}'); assert(ok, tostring(e))"));
+    ASSERT_EQ_INT(0, run("pv = 5; assert(gs.ok(function() gs.shell_line('probe.add $pv 2') end))"));
+    ASSERT_EQ_INT(0, run("pv = 5; assert(not gs.ok(function() gs.shell_line('probe.add $pv+1 2') end))"));
+}
+
 int main(void) {
     RUN(test_read_and_write_attribute);
     RUN(test_string_enum_bytes);
@@ -296,6 +323,7 @@ int main(void) {
     RUN(test_cyclic_table_is_refused);
     RUN(test_template_braces_and_cache);
     RUN(test_interrupt_unwinds);
+    RUN(test_runner_uses_the_one_lexer);
     gs_lua_shutdown();
     return 0;
 }
