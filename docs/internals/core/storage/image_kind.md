@@ -7,7 +7,8 @@ with one object-model node (`image`) and one identify (`files.identify`).
 The kind table and the one kind-aware open live in
 `src/core/storage/image_kind.c` (`image_kind.h`); the rest of the image
 layer is `image.c`, `image.h`, `image_internal.h`, `storage.c`,
-`format_registry.c`, `storage_class.c`, `archive.c`. Callers are
+`format_registry.c`, `storage_class.c` (the image tools under `files`),
+`src/core/vfs/vfs_class.c` (the `files` node, identify), `archive.c`. Callers are
 `src/core/system.c` (`system_media_open`, the image table),
 `src/core/storage/media.c`, the device models
 `src/core/peripherals/{floppy,floppy_gcr,floppy_swim,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
@@ -57,7 +58,7 @@ way.
 | ATAPI CD (Gossamer) | `system_media_open` CD branch → hidden SCSI bus `atapi` | image table | none | as SCSI CD | `machine.board.grackle.heathrow.ata.atapi.bus.device[N].image.export` | as SCSI | `machine.board.grackle.heathrow.ata.atapi.bus.device[N].image` |
 | Lisa Sony floppy | `do_insert_fd` (shared with Mac) | image table | `lisa_fdc.c:223-232`: `disk_*_data` + `disk_*_tag`; **no write-protect check** | `lisa_fdc_eject` `lisa_fdc.c:469`: **not released** | `machine.floppy.drive[0].export(path)`, I/O job, no codec | ref (`lisa_fdc_checkpoint` `:730`) | flat `machine.floppy.drive[0]` (present, filename, insert, eject, export); **no medium child**; `machine.floppy` has no `identify` |
 | Lisa ProFile | `lisa_profile_attach` `lisa_profile.c:407`: own `image_create_with_geometry(532)`, own `pro_delta_dir` (matches the literal `"/tmp/"`, not `platform_path_is_volatile`); `system_media_open` PROFILE branch | **the ProFile itself**, not the table | `disk_*_data` on whole 532-byte blocks, tags in-band | `lisa_profile_detach`: `image_close` | `machine.disk.save(path)`, I/O job, no codec | **inline** `image_checkpoint` in the Lisa part; restore with `mac_checkpoint_restore_one_image(geom 532)` | `machine.hd`: present, attach, detach, save (+ pram_*) |
-| Unattached (VFS mounts, `files.*` tools) | `image_open_readonly[_source]` in `vfs.c:503`, `storage_class.c` (partmap, partitions, probe, convert, verify, xfer_read_disk), `system_find_media` | caller | none | `image_close` | n/a | n/a | `files.mounts[N]` |
+| Unattached (VFS mounts, `files.*` tools) | `image_open_readonly[_source]` in `vfs.c:503`, `storage_class.c` (partmap, convert, verify), `vfs_class.c` (identify, xfer_read_disk), `system_find_media` | caller | none | `image_close` | n/a | n/a | `files.mounts[N]` |
 
 ### 1.3 What is already shared
 
@@ -439,7 +440,7 @@ through one call, `image_open_kind`.
 
 ### 4.1 `files.identify(path)`
 
-Identify is `files.identify` (`storage_class.c`), with the kinds' accept
+Identify is `files.identify` (`vfs_class.c`), with the kinds' accept
 rules in `image_kind.c` (`image_kind_fits`).
 `files` is a root service that exists before any machine, so no facade is
 needed. It opens the file read-only, with no kind (T = 0, no wrapper) --

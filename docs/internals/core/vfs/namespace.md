@@ -5,7 +5,7 @@ namespace lifecycle and the registration of the namespace formats),
 `src/core/vfs/ns_disk.c`, `src/core/vfs/ns_archive.c`,
 `src/core/vfs/image_vfs.c` (the path glue), `src/core/vfs/vfs.c` (the
 resolver), `src/core/vfs/host_vfs.c` (the host filesystem backend) and
-`src/core/vfs/vfs_class.c` (the directory-level `files` methods).
+`src/core/vfs/vfs_class.c` (the `files` node).
 
 ## 1. Responsibilities & design
 

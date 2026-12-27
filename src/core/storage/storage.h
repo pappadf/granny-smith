@@ -229,9 +229,6 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 
 // === Maintenance ===
 
-// The `files` process singleton, created at shell init.
-void files_init(void);
-
 #ifdef __cplusplus
 }
 #endif

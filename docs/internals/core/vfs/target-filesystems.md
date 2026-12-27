@@ -510,7 +510,8 @@ stat as empty read-only directories; `opendir` on them returns `-ENOTDIR`. Use
 
 ### Shell / object-model commands
 
-Partition inspection (`src/core/storage/storage_class.c`):
+Partition inspection (`files.partmap` in `src/core/storage/storage_class.c`; the
+rest in `src/core/vfs/vfs_class.c`):
 
 | Command | Effect |
 |---------|--------|
@@ -628,7 +629,7 @@ The web frontend runs these through the **Terminal console**
 | `src/core/vfs/vfs.{c,h}` | VFS backend interface, path resolver, convenience wrappers, cwd |
 | `src/core/vfs/host_vfs.c` | Host (POSIX/OPFS) backend |
 | `src/core/vfs/image_vfs.{c,h}` | Auto-mount cache + image backend; in-image path parsing; partition routing |
-| `src/core/vfs/vfs_class.c` | Object-model `files.ls` / `files.cat` / `files.mkdir` bindings |
+| `src/core/vfs/vfs_class.{c,h}` | The `files` node: its member table and `files_init`, `files.ls` / `list` / `cat` / `mkdir`, `identify`, copies, the transfer window, `files.mounts` |
 | `src/core/storage/image_apm.{c,h}` | Pure APM parser |
 | `src/core/storage/image_volume.{c,h}` | `volume_sniff`: the one APM / HFS / HFS+ / HFSX / MFS / UFS / ISO 9660 classifier (registry detector, VFS open, `files.identify`, wrapper sniff, UDIF table name) |
 | `src/core/storage/mac_disk_layout.h` | DDM, APM entry and volume-header field offsets and every volume signature, shared by the parser, the wrapper, the classifier and the readers |
@@ -637,7 +638,7 @@ The web frontend runs these through the **Terminal console**
 | `src/core/vfs/fs_mfs.{c,h}` | MFS directory + allocation-map reader, fork reader; its `fs_ops_t` |
 | `src/core/vfs/fs_iso9660.{c,h}` | ISO 9660 descriptor + directory reader (Joliet, Rock Ridge), file reader; its `fs_ops_t` |
 | `src/core/macroman.{c,h}` | MacRoman → UTF-8 transcoder (shared) |
-| `src/core/storage/storage_class.c` | `files.partmap/identify/mounts/unmount` |
+| `src/core/storage/storage_class.{c,h}` | The image tools under `files`: `create`, `partmap`, the UDIF writer, `convert`, `verify`, `files.cache` |
 | `src/core/shell/cmd_cp.c` | `cp` (VFS-backed, supports image→host) |
 | `src/core/storage/image.{c,h}` | Underlying disk image; `image_source()`, the byte source the walkers read an image through |
 
