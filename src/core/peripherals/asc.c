@@ -248,6 +248,12 @@ struct asc {
     // event covers (0: one event per sample), the remainder accumulator and
     // the cycle it was scheduled from
     uint8_t idle_frames;
+    // Frames produced since the last tail flush, modulo AUDIO_PUSH_BATCH: the
+    // push batch's fill as the guest's own timeline has it.  The host batch
+    // (`out`) is not checkpointed, so a restored chip's batch starts empty;
+    // the idle batch's length counts from this instead, so the producer's
+    // events do not depend on when the host last pushed.
+    uint8_t batch_pos;
     uint32_t idle_frac0;
     uint64_t idle_start; // the CPU cycle the batch's periods count from
 
@@ -455,6 +461,13 @@ static void asc_flush(asc_t *asc) {
         return;
     audio_out_ensure_rate(asc_rate_hz(asc)); // a power cycle or restore may have left another rate
     audio_batch_flush(&asc->out);
+}
+
+// The guest stops the producer or changes its rate: deliver the tail frames,
+// and the next push batch starts here
+static void asc_flush_tail(asc_t *asc) {
+    asc->batch_pos = 0;
+    asc_flush(asc);
 }
 
 // === EASC sample engine ======================================================
@@ -751,6 +764,8 @@ static void asc_produce(asc_t *asc, int n) {
         // flatten the waveform.
         int16_t mono = (asc->mix == ASC_MIX_SUM) ? (int16_t)(((int32_t)left + right) >> 1) : left;
         // The speaker hears it through the chip's 3-bit volume (audio_out.h)
+        if (++asc->batch_pos >= AUDIO_PUSH_BATCH)
+            asc->batch_pos = 0;
         if (audio_batch_put(&asc->out, audio_volume_apply(mono, get_volume(asc))))
             asc_flush(asc);
     }
@@ -773,9 +788,9 @@ static bool asc_idle(const asc_t *asc) {
 static uint64_t asc_next_delay(asc_t *asc, uint64_t base) {
     const asc_rate_t *r = asc_rate(asc);
     asc->idle_frames = 0;
-    if (!asc_idle(asc) || asc->out.count >= AUDIO_PUSH_BATCH - 1)
+    if (!asc_idle(asc) || asc->batch_pos >= AUDIO_PUSH_BATCH - 1)
         return asc_period_cycles(asc, r, &asc->period_frac);
-    int n = AUDIO_PUSH_BATCH - asc->out.count;
+    int n = AUDIO_PUSH_BATCH - asc->batch_pos;
     asc->idle_frames = (uint8_t)n;
     asc->idle_frac0 = asc->period_frac;
     asc->idle_start = base;
@@ -1012,7 +1027,7 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
             asc_schedule_fifo_drain(asc, false);
         else if (!now_active && was_active) {
             asc_cancel_fifo_drain(asc);
-            asc_flush(asc); // deliver any tail frames before going quiet
+            asc_flush_tail(asc); // deliver any tail frames before going quiet
         }
         break;
     }
@@ -1055,7 +1070,7 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
         if ((data & 3) != (asc->clock_rate & 3)) {
             // Rate switch: flush at the old rate and retime the producer
             // event (the next flush moves the host stream to the new rate)
-            asc_flush(asc);
+            asc_flush_tail(asc);
             asc->clock_rate = data;
             asc->period_frac = 0; // the remainder was in the old rate's units
             if (asc->mode == MODE_FIFO || asc->mode == MODE_WAVETABLE) {
@@ -1215,7 +1230,7 @@ static void easc_write_byte(asc_t *asc, uint32_t addr, uint8_t data) {
             asc_schedule_fifo_drain(asc, false);
         else if (!now && was) {
             asc_cancel_fifo_drain(asc);
-            asc_flush(asc); // deliver any tail frames before going quiet
+            asc_flush_tail(asc); // deliver any tail frames before going quiet
         }
         asc_update_irq(asc);
         return;
