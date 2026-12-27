@@ -178,7 +178,7 @@ I/O-job leaves (`MM_IO`), so decoding and writing a large archive never
 blocks the emulator thread.
 
 The wrapper lives at
-[`src/core/storage/archive.c`](../../src/core/storage/archive.c) and
+[`src/core/vfs/archive.c`](../../src/core/vfs/archive.c) and
 attaches under `files` from `archive_init`.
 
 ## Usage
