@@ -11,12 +11,10 @@
 #include "checkpoint.h"
 #include "cpu_pd_ids.h"
 #include "debug.h"
-#include "debug_mmu.h"
 #include "fpu.h"
 #include "fpu_internal.h"
 #include "memory.h"
 #include "mmu040.h"
-#include "mmu851.h"
 #include "object.h"
 #include "object_order.h"
 #include "predecode.h"
@@ -32,10 +30,6 @@
 // Forward declarations — class descriptors are at the bottom of the file but
 // cpu_init / cpu_delete reference them.
 const class_desc_t *cpu_class_for(int model);
-static const class_desc_t fpu_class;
-static const class_desc_t mmu_class;
-static const class_desc_t mmu851_class;
-static const class_desc_t mmu040_class;
 
 // The checkpointed plain-data prefixes: cpu_t up to its first host pointer,
 // and the 68040 MMU register file up to its bus backlink (a host pointer).
@@ -53,37 +47,23 @@ void cpu_run_68040(cpu_t *restrict cpu, uint32_t *instructions);
 // The flag-liveness pass reads three static facts per id:
 // whether it overwrites all of NZVC without reading them, whether it can
 // fault or trap before writing them, and whether it has a no-flags twin.
-// The bits are derived from the family list so a family added to the id
-// space without a rule here defaults to the conservative T1 bits.
+// Each family declares them by its kind in PD_FAMILIES, so the table is an
+// expansion of the family list.
 
 uint8_t g_cpu_pd_prop[PD_ID_COUNT];
 
-// One row per family: its id range and its name (classified below).
+// One row per family: its id range, its name and its property kind.
 typedef struct pd_family_desc {
     uint16_t first, last;
     const char *name;
+    uint8_t kind;
 } pd_family_desc_t;
 
 static const pd_family_desc_t pd_families[] = {
-#define X(name, slots) {PDF_##name, PDF_##name##_END, #name},
+#define X(name, slots, kind) {PDF_##name, PDF_##name##_END, #name, PD_K_##kind},
     PD_FAMILIES(X)
 #undef X
 };
-
-static bool pd_name_starts(const char *s, const char *prefix) {
-    return strncmp(s, prefix, strlen(prefix)) == 0;
-}
-
-static bool pd_name_ends(const char *s, const char *suffix) {
-    size_t n = strlen(s), m = strlen(suffix);
-    return n >= m && strcmp(s + n - m, suffix) == 0;
-}
-
-// True for a destination-shape suffix that reaches memory (MOVE families).
-static bool pd_dst_shape_mem(const char *name) {
-    return pd_name_ends(name, "_IND") || pd_name_ends(name, "_INC") || pd_name_ends(name, "_DEC") ||
-           pd_name_ends(name, "_D16") || pd_name_ends(name, "_ABS");
-}
 
 // Fill a paired family: slot 2k = full (elidable), 2k+1 = its twin.
 // mem_shape(k) says whether shape k touches memory.
@@ -96,6 +76,14 @@ static void pd_fill_pairs(const pd_family_desc_t *f, uint8_t base, bool (*mem_sh
         g_cpu_pd_prop[f->first + 2 * k] = p;
         g_cpu_pd_prop[f->first + 2 * k + 1] = (uint8_t)((p & ~PD_P_ELIDABLE) | PD_P_TWIN);
     }
+}
+
+// Fill a family of singles with one property byte, or per shape when
+// mem_shape is given (the memory shapes can fault, the others carry none).
+static void pd_fill_singles(const pd_family_desc_t *f, uint8_t p, bool (*mem_shape)(int)) {
+    int slots = f->last - f->first + 1;
+    for (int k = 0; k < slots; k++)
+        g_cpu_pd_prop[f->first + k] = mem_shape ? (mem_shape(k) ? PD_P_CANFAULT : 0) : p;
 }
 
 // Seven source shapes (D, IND, INC, DEC, D16, ABS, IMM): memory for 1..5.
@@ -133,6 +121,7 @@ static const char *cpu_pd_id_name(uint16_t id) {
     return "?";
 }
 
+// Build g_cpu_pd_prop from the family list, each family by its kind.
 void cpu_pd_prop_init(void) {
     static bool done = false;
     if (done)
@@ -144,42 +133,39 @@ void cpu_pd_prop_init(void) {
         g_cpu_pd_prop[i] = PD_P_CANFAULT;
     for (size_t i = 0; i < sizeof(pd_families) / sizeof(pd_families[0]); i++) {
         const pd_family_desc_t *f = &pd_families[i];
-        const char *n = f->name;
-        int slots = f->last - f->first + 1;
-        if (pd_name_starts(n, "MOVE_")) {
-            pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, pd_dst_shape_mem(n));
-        } else if (pd_name_starts(n, "MOVEA_") || pd_name_starts(n, "ADDA_") || pd_name_starts(n, "SUBA_")) {
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = pd_s7_mem(k) ? PD_P_CANFAULT : 0;
-        } else if (pd_name_starts(n, "DIVU_") || pd_name_starts(n, "DIVS_")) {
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = PD_P_CANFAULT; // the divide can raise
-        } else if (pd_name_ends(n, "_EA_DN") || pd_name_starts(n, "TST_") || pd_name_starts(n, "CMPA_") ||
-                   pd_name_starts(n, "MULU_") || pd_name_starts(n, "MULS_")) {
+        switch (f->kind) {
+        case PD_K_MOVE_R:
             pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, false);
-        } else if (pd_name_ends(n, "_DN_EA") || pd_name_starts(n, "ADDI_") || pd_name_starts(n, "SUBI_") ||
-                   pd_name_starts(n, "ANDI_") || pd_name_starts(n, "ORI_") || pd_name_starts(n, "EORI_") ||
-                   pd_name_starts(n, "CMPI_") || pd_name_starts(n, "CLR_") ||
-                   ((pd_name_starts(n, "ADDQ_") || pd_name_starts(n, "SUBQ_")) && slots == PD_D6P_SLOTS)) {
+            break;
+        case PD_K_MOVE_M:
+            pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, true);
+            break;
+        case PD_K_S7P:
+            pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, false);
+            break;
+        case PD_K_D6P:
             pd_fill_pairs(f, PD_P_WNZVC, pd_d6_mem, false);
-        } else if (pd_name_starts(n, "CMPM_")) {
+            break;
+        case PD_K_CMPM:
             pd_fill_pairs(f, PD_P_WNZVC, NULL, true);
-        } else if (pd_name_starts(n, "BTST_") || pd_name_starts(n, "BCHG_") || pd_name_starts(n, "BCLR_") ||
-                   pd_name_starts(n, "BSET_")) {
+            break;
+        case PD_K_BIT:
             pd_fill_pairs(f, 0, NULL, false); // Z only: elidable, never an overwriter
-        } else if (slots == 2) {
-            pd_fill_pairs(f, PD_P_WNZVC, NULL, false); // NEG/NOT/EXT/SWAP/MOVEQ/shifts
-        } else if (pd_name_starts(n, "BSR_") || pd_name_starts(n, "JSR_") || pd_name_starts(n, "RTS") ||
-                   pd_name_starts(n, "RTD") || pd_name_starts(n, "UNLK") || pd_name_starts(n, "LINK_") ||
-                   pd_name_starts(n, "PEA_") || pd_name_starts(n, "MOVEM_") || pd_name_starts(n, "ATRAP") ||
-                   pd_name_starts(n, "TRAP")) {
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = PD_P_CANFAULT;
-        } else {
-            // ADDQ_AN/SUBQ_AN, EXG, ABCD/SBCD, Bcc/DBcc, JMP, NOP, LEA, Scc:
-            // no flag result to elide, never an overwriter, cannot fault.
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = 0;
+            break;
+        case PD_K_P1:
+            pd_fill_pairs(f, PD_P_WNZVC, NULL, false);
+            break;
+        case PD_K_S7:
+            pd_fill_singles(f, 0, pd_s7_mem);
+            break;
+        case PD_K_FAULT:
+            pd_fill_singles(f, PD_P_CANFAULT, NULL);
+            break;
+        case PD_K_NONE:
+            pd_fill_singles(f, 0, NULL); // no flag result to elide, never an overwriter, cannot fault
+            break;
+        default:
+            GS_ASSERT(!"predecode family without a property kind");
         }
     }
 }
@@ -544,7 +530,7 @@ void cpu_attach_mmu(cpu_t *cpu, void *mmu) {
     if (cpu->mmu_object)
         return; // already attached (idempotent)
     mmu_state_t *state = (mmu_state_t *)mmu;
-    cpu->mmu_object = object_new(state->pmmu_model == MMU_PMMU_68851 ? &mmu851_class : &mmu_class, mmu, "mmu");
+    cpu->mmu_object = object_new(state->pmmu_model == MMU_PMMU_68851 ? &pmmu851_class : &pmmu030_class, mmu, "mmu");
     if (cpu->mmu_object)
         object_attach(cpu->cpu_object, cpu->mmu_object);
 }
@@ -669,7 +655,17 @@ static int cpu_dbgif_disasm(void *ctx, uint32_t pc, char *buf, size_t buflen) {
 static uint32_t cpu_dbgif_translate(void *ctx, uint32_t logical, bool *ok) {
     (void)ctx;
     bool valid = true;
-    uint32_t phys = debug_translate_address(logical, NULL, NULL, &valid);
+    uint32_t phys = debug_translate_address(logical, NULL, &valid);
+    if (ok)
+        *ok = valid;
+    return phys;
+}
+
+// The instruction side (the 68040's ITT registers), for disassembly rows.
+static uint32_t cpu_dbgif_translate_code(void *ctx, uint32_t logical, bool *ok) {
+    (void)ctx;
+    bool valid = true;
+    uint32_t phys = debug_translate_pc(logical, NULL, &valid);
     if (ok)
         *ok = valid;
     return phys;
@@ -693,55 +689,10 @@ static void cpu_dbgif_regs(void *ctx, struct value_map_builder *regs) {
     val_map_put(regs, "ssp", val_int((int64_t)cpu_get_ssp(cpu)));
 }
 
-// Side-effect-free conversion of an 80-bit extended-precision register to
-// a host double for display: the FPU's own fpu_to_double (which normalizes
-// unnormals and rounds), run on a zeroed scratch state so it rounds to
-// nearest whatever the live FPCR says, and the inexact / SNaN bits it sets
-// land in the scratch FPSR, not the observed one.
-static double fp80_to_display_double(float80_reg_t f) {
-    fpu_state_t scratch = {0};
-    uint64_t bits = fpu_to_double(&scratch, f);
-    double result;
-    memcpy(&result, &bits, sizeof(result));
-    return result;
-}
-
-// The 68881/68882/68040 register file for debug.frame: fp0-fp7 as the raw
-// 80-bit value in hex plus a decimal rendering, and FPCR/FPSR/FPIAR.
+// The 68881/68882/68040 register file for debug.frame (fpu_debug_registers).
 static bool cpu_dbgif_fpu(void *ctx, struct value_map_builder *fb) {
-    fpu_state_t *fpu = (fpu_state_t *)((cpu_t *)ctx)->fpu;
-    if (!fpu)
-        return false;
-    value_t *fps = NULL;
-    size_t n_fps = 0, cap_fps = 0;
-    char hexbuf[24];
-    char valbuf[40];
-    for (int i = 0; i < 8; i++) {
-        value_map_builder_t *fpb = val_map_new();
-        // 4 hex digits of exponent (with sign bit) + underscore + 16 hex
-        // digits of mantissa. Underscore makes scanning easier.
-        snprintf(hexbuf, sizeof(hexbuf), "%04X_%016llX", fpu->fp[i].exponent, (unsigned long long)fpu->fp[i].mantissa);
-        val_map_put(fpb, "hex", val_str(hexbuf));
-        // Decimal display — handle special values explicitly and keep the
-        // value a string (Inf/NaN aren't legal JSON numbers).
-        uint16_t e = fp80_exp(fpu->fp[i]);
-        int sign = fp80_sign(fpu->fp[i]);
-        if (e == 0 && fpu->fp[i].mantissa == 0)
-            snprintf(valbuf, sizeof(valbuf), sign ? "-0" : "0");
-        else if (e == 0x7FFF)
-            snprintf(valbuf, sizeof(valbuf), "%s",
-                     (fpu->fp[i].mantissa == 0 || (fpu->fp[i].mantissa & ~(1ULL << 63)) == 0) ? (sign ? "-Inf" : "Inf")
-                                                                                              : "NaN");
-        else
-            snprintf(valbuf, sizeof(valbuf), "%.17g", fp80_to_display_double(fpu->fp[i]));
-        val_map_put(fpb, "val", val_str(valbuf));
-        val_list_push(&fps, &n_fps, &cap_fps, val_map_finish(fpb));
-    }
-    val_map_put(fb, "fp", val_list(fps, n_fps));
-    val_map_put(fb, "fpcr", val_int((int64_t)fpu->fpcr));
-    val_map_put(fb, "fpsr", val_int((int64_t)fpu->fpsr));
-    val_map_put(fb, "fpiar", val_int((int64_t)fpu->fpiar));
-    return true;
+    const fpu_state_t *fpu = (const fpu_state_t *)((cpu_t *)ctx)->fpu;
+    return fpu ? fpu_debug_registers(fpu, fb) : false;
 }
 
 // Supervisor state, from SR.S.
@@ -750,19 +701,15 @@ static bool cpu_dbgif_is_supervisor(void *ctx) {
 }
 
 cpu_debug_if_t cpu_debug_if(cpu_t *cpu) {
-    // translate_mac is NULL: on 68K machines the mac world is the core's
-    // own space (memory_debug_read already applies the 68k MMU).
-    // translate_code is NULL: the debug translation serves both sides.
     cpu_debug_if_t dif = {.ctx = cpu,
                           .get_pc = cpu_dbgif_get_pc,
                           .set_pc = cpu_dbgif_set_pc,
                           .disasm = cpu_dbgif_disasm,
                           .translate = cpu_dbgif_translate,
-                          .translate_mac = NULL,
                           .arch = "m68k",
                           .regs = cpu_dbgif_regs,
                           .fpu = cpu_dbgif_fpu,
-                          .translate_code = NULL,
+                          .translate_code = cpu_dbgif_translate_code,
                           .is_supervisor = cpu_dbgif_is_supervisor};
     return dif;
 }
@@ -1088,9 +1035,9 @@ static const object_life_t cpu_class_life = {
 static void cpu_build_children(const void *params, struct object_emit *e) {
     const cpu_params_t *p = params;
     if (p->model == CPU_MODEL_68030)
-        object_emit_child(e, "mmu", &mmu_class, NULL);
+        object_emit_child(e, "mmu", &pmmu030_class, NULL);
     else if (p->model == CPU_MODEL_68020 && p->mmu851)
-        object_emit_child(e, "mmu", &mmu851_class, NULL);
+        object_emit_child(e, "mmu", &pmmu851_class, NULL);
 }
 
 // Find the CPU node's `mmu` child (built before the CPU)
@@ -1118,7 +1065,7 @@ static void *cpu_build_construct(struct object *self, const void *params, struct
             return NULL;
         }
         mmu_attach_mmu040(mmu, (mmu040_state_t *)cpu->mmu);
-        memory_map_set_pmmu(cfg->memory_map, mmu);
+        mmu_install(cfg->memory_map, mmu);
     } else {
         // The 68030's PMMU or the 68020's MC68851: the child, the map's
         // already.  The fault hook runs on the map's PMMU and the 68030
@@ -1140,7 +1087,7 @@ static void cpu_build_destroy(void *state, struct config *cfg) {
     if (cfg->scheduler)
         scheduler_attach_cpu(cfg->scheduler, NULL); // the scheduler outlives the core
     if (cpu->cpu_model == CPU_MODEL_68040 && cfg->memory_map)
-        memory_map_set_pmmu(cfg->memory_map, NULL); // the 040's MMU state goes with the CPU
+        mmu_install(cfg->memory_map, NULL); // the 040's MMU state goes with the CPU
     else
         cpu->mmu = NULL; // the PMMU is its child's
     cpu_delete(cpu);
@@ -1187,771 +1134,6 @@ const class_desc_t *cpu_class_for(int model) {
         return &cpu_class;
     }
 }
-
-// === CPU.fpu child class ====================================================
-//
-// instance_data on the fpu node is the fpu_state_t* itself; lifetime
-// is tied to cpu_init / cpu_delete (the parent cpu owns the fpu).
-
-static fpu_state_t *fpu_from(struct object *self) {
-    return (fpu_state_t *)object_data(self);
-}
-
-// FP0..FP7: 80-bit extended precision. Expose the raw register bytes
-// as VK_BYTES (10 bytes) so the formatter can hex-dump it and tests
-// can compare bit-for-bit. Conversion to a host double is lossy and
-// belongs in a future helper; this keeps the raw payload visible.
-static DEF_GETTER(attr_fpu_fpN) {
-    fpu_state_t *fpu = fpu_from(self);
-    if (!fpu)
-        return val_err("fpu not present");
-    int n = (int)(uintptr_t)m->attr.user_data;
-    if (n < 0 || n > 7)
-        return val_err("invalid fp register index %d", n);
-    return val_bytes(&fpu->fp[n], sizeof(fpu->fp[n]));
-}
-
-#define FP_REG(idx)                                                                                                    \
-    {                                                                                                                  \
-        .kind = MK_ATTR, .name = "fp" #idx,                                                                            \
-        .doc = "Floating-point data register FP" #idx " — 80-bit extended precision, as raw bytes", .attr = {          \
-            .type = VK_BYTES,                                                                                          \
-            .get = attr_fpu_fpN,                                                                                       \
-            .set = NULL,                                                                                               \
-            .user_data = (const void *)(uintptr_t)idx                                                                  \
-        }                                                                                                              \
-    }
-
-static const member_t fpu_members[] = {
-    FP_REG(0),
-    FP_REG(1),
-    FP_REG(2),
-    FP_REG(3),
-    FP_REG(4),
-    FP_REG(5),
-    FP_REG(6),
-    FP_REG(7),
-    {.kind = MK_ATTR,
-         .name = "fpcr",
-         .flags = M_CAT_ADVANCED,
-         .doc = "Floating-point control register: rounding mode, rounding precision, and the exception enables",
-         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(fpu_state_t, fpcr), .set = NULL}                                                                                                                   },
-    {.kind = MK_ATTR,
-         .name = "fpsr",
-         .flags = M_CAT_ADVANCED,
-         .doc = "Floating-point status register: condition codes, quotient byte, and the accrued/current exception bytes",
-         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(fpu_state_t, fpsr), .set = NULL}                                                                                                                   },
-    {.kind = MK_ATTR,
-         .name = "fpiar",
-         .flags = M_CAT_ADVANCED,
-         .doc =
-         "Address of the last floating-point instruction that could take an exception — where a trap handler resumes",   .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(fpu_state_t, fpiar), .set = NULL}},
-};
-
-static const class_desc_t fpu_class = {
-    .name = "fpu",
-    .doc = "The 68881/68882 floating-point unit registers",
-    .members = fpu_members,
-    .n_members = sizeof(fpu_members) / sizeof(fpu_members[0]),
-};
-
-// === CPU.mmu child class ====================================================
-//
-// On M68030, the PMMU is integrated into the CPU.  Expose the MMU registers
-// (TC, CRP, SRP, TT0, TT1, MMUSR) as cpu.mmu.* attributes so debug probes
-// can compare translation state across machines without modifying the C
-// code.  instance_data on the mmu node is the mmu_state_t* directly.
-
-static mmu_state_t *mmu_from(struct object *self) {
-    return (mmu_state_t *)object_data(self);
-}
-
-static DEF_GETTER(attr_mmu_crp_hi) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(4, (uint32_t)(mmu->crp >> 32));
-}
-
-static DEF_GETTER(attr_mmu_crp_lo) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(4, (uint32_t)(mmu->crp & 0xFFFFFFFF));
-}
-
-static DEF_GETTER(attr_mmu_srp_hi) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(4, (uint32_t)(mmu->srp >> 32));
-}
-
-static DEF_GETTER(attr_mmu_srp_lo) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(4, (uint32_t)(mmu->srp & 0xFFFFFFFF));
-}
-
-static DEF_GETTER(attr_mmu_mmusr) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(2, mmu->mmusr); // a 16-bit register (MMUSR, the 851's PSR)
-}
-
-static DEF_GETTER(attr_mmu_drp_hi) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(4, (uint32_t)(mmu->drp >> 32));
-}
-
-static DEF_GETTER(attr_mmu_drp_lo) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(4, (uint32_t)(mmu->drp & 0xFFFFFFFF));
-}
-
-// The MC68851's narrow registers (PCSR, AC, CAL, VAL, SCC), read through one
-// getter per register.
-static DEF_GETTER(attr_mmu_pcsr) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(2, mmu->pcsr);
-}
-
-static DEF_GETTER(attr_mmu_ac) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(2, mmu->ac);
-}
-
-static DEF_GETTER(attr_mmu_cal) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(1, mmu->cal);
-}
-
-static DEF_GETTER(attr_mmu_val) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(1, mmu->val);
-}
-
-static DEF_GETTER(attr_mmu_scc) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(1, mmu->scc);
-}
-
-static DEF_GETTER(attr_mmu_enabled) {
-    mmu_state_t *mmu = mmu_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(1, mmu->enabled ? 1 : 0);
-}
-
-// === Inspection methods, shared by the 030 and 040 nodes ===================
-//
-// translate, walk, map, descriptor and peek exist on every MMU kind (68030,
-// 68040, PowerPC, the Lisa's segment MMU) with the same result shapes
-// (debug_mmu.h), so a debugger needs no per-kind code to label an address,
-// trace a translation, list the mappings or read memory.  The translation
-// itself is mmu_debug_translate, which dispatches to the 68040 walker.
-
-// The 68K MMUs' debugger translation (debug_mmu_xlate_fn).
-static void mmu68k_xlate(void *ctx, uint32_t addr, bool supervisor, bool fetch, mmu_xlate_t *out, mmu_trace_t *trace) {
-    (void)ctx;
-    mmu_debug_translate(g_mmu, addr, supervisor, fetch, out, trace);
-}
-
-// translate(addr, [supervisor], [fetch]) -> {phys, valid, via, access}.
-// Omitted `supervisor` means the CPU's current state.  `fetch` selects the
-// 040's instruction TT registers; the 030 PMMU's TT match does not distinguish.
-static DEF_METHOD(mmu68k_method_translate) {
-    return debug_mmu_translate(mmu68k_xlate, NULL, debug_cpu_is_supervisor(), argc, argv);
-}
-
-// walk(addr, [supervisor], [fetch]) -> translate's map plus the steps: the
-// TT check, the root pointer, and every table level the walk read.
-static DEF_METHOD(mmu68k_method_walk) {
-    return debug_mmu_walk(mmu68k_xlate, NULL, debug_cpu_is_supervisor(), argc, argv);
-}
-
-// map([start], [end], [supervisor], [fetch], [limit]) -> the mapped runs.
-// The scan steps one page: TC.PS on the 030 PMMU and the 851 (256 bytes to
-// 32 KB; below 4 KB a coarser step would call a run linear when the pages
-// between two samples map elsewhere), 4 KB otherwise (the 040's 4 or 8 KB).
-static DEF_METHOD(mmu68k_method_map) {
-    unsigned shift = 12;
-    if (g_mmu && !g_mmu->m040 && TC_PS(g_mmu->tc) >= 8 && TC_PS(g_mmu->tc) < 12)
-        shift = TC_PS(g_mmu->tc);
-    return debug_mmu_map(mmu68k_xlate, NULL, debug_cpu_is_supervisor(), 1ull << 32, shift, argc, argv);
-}
-
-// descriptor formats: the 030's two descriptor sizes; the 040's three table
-// levels (the level decides how a 4-byte descriptor reads).
-static const char *const mmu030_desc_formats[] = {"short", "long", NULL};
-static const char *const mmu040_desc_formats[] = {"root", "pointer", "page", NULL};
-
-// Index of the `format` argument (argv[2]) in its enum table; `dflt` when omitted.
-static int desc_format(int argc, const value_t *argv, const char *const *table, int dflt) {
-    if (argc <= 2)
-        return dflt;
-    if (argv[2].kind == VK_ENUM)
-        return argv[2].enm.idx;
-    if (argv[2].kind == VK_STRING && argv[2].s)
-        for (int i = 0; table[i]; i++)
-            if (strcmp(argv[2].s, table[i]) == 0)
-                return i;
-    return dflt;
-}
-
-// descriptor(addr, [count], [format]) on the 68030 and the MC68851: decode
-// short (4-byte) or long (8-byte) descriptors at a physical address.  A
-// descriptor's own type field says page or table; at the last level a table
-// type means indirect, whose address is bits 31:2 (`indirect`), where a
-// table's is bits 31:4 (`next`).  On the 851 a page descriptor also carries
-// G and L, and a long one RAL, WAL and SG (MC68851UM 5.1.5.3).
-static DEF_METHOD(mmu030_method_descriptor) {
-    if (!g_mmu)
-        return val_err("mmu not present");
-    uint32_t addr = (uint32_t)argv[0].u;
-    uint32_t count = debug_mmu_desc_count(argc, argv);
-    bool is_long = desc_format(argc, argv, mmu030_desc_formats, 0) == 1;
-    uint32_t ps_mask = (1u << TC_PS(g_mmu->tc)) - 1; // page-address bits below the page size are unused
-    bool m851 = mmu_is_68851(g_mmu);
-    value_t *items = NULL;
-    size_t len = 0, cap = 0;
-    for (uint32_t i = 0; i < count; i++, addr += is_long ? 8 : 4) {
-        uint32_t hi = memory_phys_read32(addr);
-        uint32_t lo = is_long ? memory_phys_read32(addr + 4) : hi;
-        uint32_t dt = hi & 3;
-        value_map_builder_t *b = val_map_new();
-        debug_mmu_put_hex(b, "addr", addr);
-        debug_mmu_put_hex(b, "desc", hi);
-        if (is_long)
-            debug_mmu_put_hex(b, "desc_lo", lo);
-        val_map_put(b, "dt", val_uint(4, dt));
-        val_map_put(b, "type", val_str(dt == DESC_DT_INVALID ? "invalid" : dt == DESC_DT_PAGE ? "page" : "table"));
-        if (dt != DESC_DT_INVALID) {
-            debug_mmu_put_bool(b, "wp", (hi >> 2) & 1);
-            debug_mmu_put_bool(b, "u", (hi >> 3) & 1);
-            if (is_long) {
-                debug_mmu_put_bool(b, "s", (hi >> 8) & 1);
-                // LIMIT and L/U: a long table descriptor and a long
-                // (early-termination) page descriptor both carry them
-                val_map_put(b, "limit", val_uint(4, (hi >> 16) & 0x7FFF));
-                debug_mmu_put_bool(b, "lower_limit", (hi >> 31) & 1);
-                if (m851) {
-                    val_map_put(b, "ral", val_uint(1, (hi >> 13) & 7));
-                    val_map_put(b, "wal", val_uint(1, (hi >> 10) & 7));
-                    debug_mmu_put_bool(b, "sg", (hi >> 9) & 1);
-                }
-            }
-        }
-        if (dt == DESC_DT_PAGE) {
-            debug_mmu_put_bool(b, "m", (hi >> 4) & 1);
-            debug_mmu_put_bool(b, "ci", (hi >> 6) & 1);
-            if (m851) {
-                debug_mmu_put_bool(b, "g", (hi >> 7) & 1);
-                debug_mmu_put_bool(b, "l", (hi >> 5) & 1);
-            }
-            debug_mmu_put_hex(b, "phys", lo & ~ps_mask & 0xFFFFFFFCu);
-        } else if (dt != DESC_DT_INVALID) {
-            debug_mmu_put_hex(b, "next", lo & 0xFFFFFFF0u);
-            debug_mmu_put_hex(b, "indirect", lo & 0xFFFFFFFCu);
-            val_map_put(b, "next_format", val_str(dt == DESC_DT_TABLE8 ? "long" : "short"));
-        }
-        val_list_push(&items, &len, &cap, val_map_finish(b));
-    }
-    return val_list(items, len);
-}
-
-// descriptor(addr, [count], [format]) on the 68040: decode 4-byte root,
-// pointer or page descriptors at a physical address.
-static DEF_METHOD(mmu040_method_descriptor) {
-    if (!g_mmu || !g_mmu->m040)
-        return val_err("mmu not present");
-    uint32_t addr = (uint32_t)argv[0].u;
-    uint32_t count = debug_mmu_desc_count(argc, argv);
-    int fmt = desc_format(argc, argv, mmu040_desc_formats, 2);
-    bool page8k = (g_mmu->m040->tc & TC040_P) != 0;
-    value_t *items = NULL;
-    size_t len = 0, cap = 0;
-    for (uint32_t i = 0; i < count; i++, addr += 4) {
-        uint32_t d = memory_phys_read32(addr);
-        uint32_t dt = d & 3;
-        value_map_builder_t *b = val_map_new();
-        debug_mmu_put_hex(b, "addr", addr);
-        debug_mmu_put_hex(b, "desc", d);
-        val_map_put(b, "dt", val_uint(4, dt));
-        if (fmt != 2) {
-            // Root / pointer level: UDT 2 or 3 is resident, pointing at the next table.
-            bool resident = dt >= 2;
-            val_map_put(b, "type", val_str(resident ? "table" : "invalid"));
-            if (resident) {
-                debug_mmu_put_bool(b, "wp", (d >> 2) & 1);
-                debug_mmu_put_bool(b, "u", (d >> 3) & 1);
-                uint32_t mask = fmt == 0 ? 0xFFFFFE00u : page8k ? 0xFFFFFF80u : 0xFFFFFF00u;
-                debug_mmu_put_hex(b, "next", d & mask);
-            }
-        } else if (dt == 2) {
-            // Page level, PDT 2: an indirect pointer to the real page descriptor.
-            val_map_put(b, "type", val_str("indirect"));
-            debug_mmu_put_hex(b, "next", d & 0xFFFFFFFCu);
-        } else {
-            val_map_put(b, "type", val_str(dt == 0 ? "invalid" : "page"));
-            if (dt != 0) {
-                debug_mmu_put_bool(b, "wp", (d >> 2) & 1);
-                debug_mmu_put_bool(b, "u", (d >> 3) & 1);
-                debug_mmu_put_bool(b, "m", (d >> 4) & 1);
-                debug_mmu_put_bool(b, "s", (d >> 7) & 1);
-                debug_mmu_put_bool(b, "g", (d >> 10) & 1);
-                val_map_put(b, "cm", val_uint(4, (d >> 5) & 3));
-                debug_mmu_put_hex(b, "phys", d & (page8k ? 0xFFFFE000u : 0xFFFFF000u));
-            }
-        }
-        val_list_push(&items, &len, &cap, val_map_finish(b));
-    }
-    return val_list(items, len);
-}
-
-// One peek read: "logical" reads through the MMU in the CPU's current state;
-// "physical" reads the physical address directly.
-static value_t mmu68k_peek_read(void *ctx, uint32_t addr, unsigned size, bool physical, uint32_t *out) {
-    (void)ctx;
-    if (physical) {
-        bool ok;
-        *out = memory_debug_read_phys(addr, size, &ok);
-        return ok ? val_none() : val_err("peek: nothing at physical $%08X", addr);
-    }
-    *out = size == 1   ? memory_debug_read_uint8(addr)
-           : size == 2 ? memory_debug_read_uint16(addr)
-                       : memory_debug_read_uint32(addr);
-    return val_none();
-}
-
-// peek(addr, [size], [space]) -> the value, big-endian (debug_mmu_peek).
-static DEF_METHOD(mmu68k_method_peek) {
-    return debug_mmu_peek(mmu68k_peek_read, NULL, argc, argv);
-}
-
-// descriptor's arguments, one table per descriptor-format vocabulary.
-static const arg_decl_t mmu030_desc_args[] = {
-    {.name = "addr",
-     .kind = VK_UINT,
-     .presentation_flags = VFLAG_HEX,
-     .doc = "physical address of the first descriptor"},
-    {.name = "count",
-     .kind = VK_UINT,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .default_value = &debug_mmu_desc_count_default,
-     .doc = "how many consecutive descriptors (at most 256)"},
-    {.name = "format",
-     .kind = VK_ENUM,
-     .enum_values = mmu030_desc_formats,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .doc = "\"short\" (4-byte) or \"long\" (8-byte) descriptors",
-     .default_doc = "short"},
-};
-static const arg_decl_t mmu040_desc_args[] = {
-    {.name = "addr",
-     .kind = VK_UINT,
-     .presentation_flags = VFLAG_HEX,
-     .doc = "physical address of the first descriptor"},
-    {.name = "count",
-     .kind = VK_UINT,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .default_value = &debug_mmu_desc_count_default,
-     .doc = "how many consecutive descriptors (at most 256)"},
-    {.name = "format",
-     .kind = VK_ENUM,
-     .enum_values = mmu040_desc_formats,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .doc = "the table level the descriptors sit at: \"root\", \"pointer\" or \"page\"",
-     .default_doc = "page"},
-};
-static const arg_decl_t mmu68k_peek_args[DEBUG_MMU_PEEK_NARGS] =
-    DEBUG_MMU_PEEK_ARGS("address", "\"logical\" or \"physical\"");
-
-// The methods both 68K mmu member tables share (descriptor differs: each
-// table adds its own after this).
-// clang-format off
-#define MMU68K_METHODS                                                                                                 \
-    {.kind = MK_METHOD,                                                                                                 \
-     .name = "translate",                                                                                              \
-     .examples = EXAMPLES("machine.cpu.mmu.translate 0x40800000", "machine.cpu.mmu.translate 0x2000 supervisor=false"),                     \
-     .doc = "Translate an address, side-effect-free (same shape on every MMU kind)",                                   \
-     .method = {.result_doc = "{phys, valid, via, access}",                                                            \
-                .args = debug_mmu_xlate_args, .nargs = DEBUG_MMU_XLATE_NARGS, .result = VK_MAP,                        \
-                .fn = mmu68k_method_translate}},                                                                       \
-    {.kind = MK_METHOD,                                                                                                 \
-     .name = "walk",                                                                                                   \
-     .examples = EXAMPLES("machine.cpu.mmu.walk 0x40800000", "machine.cpu.mmu.walk 0x2000 supervisor=false"),             \
-     .doc = "Translate an address and show every step: TT registers, root pointer, each table level read",           \
-     .method = {.result_doc = "{phys, valid, via, access, steps: [{step, outcome, ...}]}",                              \
-                .args = debug_mmu_xlate_args, .nargs = DEBUG_MMU_XLATE_NARGS, .result = VK_MAP,                        \
-                .fn = mmu68k_method_walk}},                                                                            \
-    {.kind = MK_METHOD,                                                                                                 \
-     .name = "map",                                                                                                    \
-     .examples = EXAMPLES("machine.cpu.mmu.map", "machine.cpu.mmu.map 0 0x10000000 supervisor=false"),                 \
-     .doc = "List the mapped address ranges: runs that translate linearly with the same via and access",            \
-     .method = {.result_doc = "[{start, size, phys, via, access}]",                                             \
-                .args = debug_mmu_map_args, .nargs = DEBUG_MMU_MAP_NARGS, .result = VK_LIST,                           \
-                .fn = mmu68k_method_map}},                                                                             \
-    {.kind = MK_METHOD,                                                                                                 \
-     .name = "peek",                                                                                                   \
-     .examples = EXAMPLES("machine.cpu.mmu.peek 0x40800000", "machine.cpu.mmu.peek 0x400 2 physical"),                                                                          \
-     .doc = "Read memory, logical (through the MMU) or physical; side-effect-free",                                    \
-     .method = {METHOD_ARGS(mmu68k_peek_args), .result = VK_UINT, .fn = mmu68k_method_peek}}
-// clang-format on
-
-static const member_t mmu_members[] = {
-    {.kind = MK_ATTR,
-     .name = "tc",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Translation control: the enable bit, page size, and the initial-shift/table-index split",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu_state_t, tc), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "crp_hi",
-     .flags = M_CAT_ADVANCED,
-     .doc = "CPU root pointer, high longword — descriptor type and limit for the user-space table",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_crp_hi, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "crp_lo",
-     .flags = M_CAT_ADVANCED,
-     .doc = "CPU root pointer, low longword — physical address of the user-space root table",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_crp_lo, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "srp_hi",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Supervisor root pointer, high longword; used only when TC selects a separate supervisor tree",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_srp_hi, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "srp_lo",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Supervisor root pointer, low longword — physical address of the supervisor root table",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_srp_lo, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "tt0",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Transparent translation register 0 — an address range that bypasses the page tables entirely",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu_state_t, tt0), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "tt1",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Transparent translation register 1 — the second such range",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu_state_t, tt1), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "mmusr",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Status of the last PTEST: bus error, resident, write-protected, and the level reached",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_mmusr, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "enabled",
-     .doc = "Nonzero when TC's enable bit is set and translation is actually in effect",
-     .attr = {.type = VK_UINT, .get = attr_mmu_enabled, .set = NULL}},
-    MMU68K_METHODS,
-    {.kind = MK_METHOD,
-     .name = "descriptor",
-     .examples = EXAMPLES("machine.cpu.mmu.descriptor 0x3000 4", "machine.cpu.mmu.descriptor 0x3000 2 long"),
-     .doc = "Decode raw PMMU descriptors at a physical address",
-     .method = {.result_doc = "[{addr, desc, desc_lo?, dt, type, ...}]",
-                .args = mmu030_desc_args,
-                .nargs = 3,
-                .result = VK_LIST,
-                .fn = mmu030_method_descriptor}},
-};
-
-// The PMMU's registers as its block, in canonical order, for both
-// directions.  tlb_was_enabled drives mmu_invalidate_tlb's disabled ->
-// disabled early-out, so a restored machine starts from the saved transition
-// state.  The ATC block cache and the instruction-cache hold are guest
-// state too: guests rely on ATC residency across a table change (A/UX 3.0.1
-// boot) and on the hold across PMOVE TC (the V8-family ROMs), so a
-// checkpoint taken inside either window must carry them.  The per-page SoA
-// fill is not carried: it refills from the tables.
-#define MMU030_CP_FIELDS(OP, cp, mmu)                                                                                  \
-    CP_FIELD(OP, cp, (mmu)->tc);                                                                                       \
-    CP_FIELD(OP, cp, (mmu)->crp);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->srp);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->tt0);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->tt1);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->mmusr);                                                                                    \
-    CP_FIELD(OP, cp, (mmu)->enabled);                                                                                  \
-    CP_FIELD(OP, cp, (mmu)->tlb_was_enabled);                                                                          \
-    CP_ARRAY(OP, cp, (mmu)->atc);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->atc_next);                                                                                 \
-    CP_FIELD(OP, cp, (mmu)->icache_hold);                                                                              \
-    CP_FIELD(OP, cp, (mmu)->icache_hold_pc);                                                                           \
-    CP_FIELD(OP, cp, (mmu)->icache_hold_log);                                                                          \
-    CP_FIELD(OP, cp, (mmu)->icache_hold_phys);                                                                         \
-    CP_FIELD(OP, cp, (mmu)->last_user_crp)
-
-// The MC68851's own registers (mmu.h), after the shared block: only an 851
-// carries them (the model is a construction fact, the same on both sides of
-// a checkpoint).
-#define MMU851_CP_FIELDS(OP, cp, mmu)                                                                                  \
-    CP_FIELD(OP, cp, (mmu)->drp);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->pcsr);                                                                                     \
-    CP_FIELD(OP, cp, (mmu)->ac);                                                                                       \
-    CP_FIELD(OP, cp, (mmu)->cal);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->val);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->scc);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->bad);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->bac);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->rpt);                                                                                      \
-    CP_FIELD(OP, cp, (mmu)->rpt_valid);                                                                                \
-    CP_FIELD(OP, cp, (mmu)->rpt_next)
-
-static void pmmu_life_save(void *self, checkpoint_t *cp) {
-    mmu_state_t *mmu = self;
-    MMU030_CP_FIELDS(system_write_checkpoint_data, cp, mmu);
-    if (mmu_is_68851(mmu)) {
-        MMU851_CP_FIELDS(system_write_checkpoint_data, cp, mmu);
-    }
-}
-static void pmmu_life_load(void *self, checkpoint_t *cp) {
-    mmu_state_t *mmu = self;
-    MMU030_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
-    if (mmu_is_68851(mmu)) {
-        MMU851_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
-    }
-    // A checkpoint is a user-supplied file: the cursor indexes the ATC.
-    if (mmu->atc_next < 0 || mmu->atc_next >= ATC_BLOCKS)
-        mmu->atc_next = 0;
-    if (mmu->icache_hold > 2)
-        mmu->icache_hold = 0;
-}
-static const object_life_t pmmu_life = {.save = pmmu_life_save, .load = pmmu_life_load};
-
-// Built by the engine as the CPU's child (cpu_build_children): the PMMU at
-// power-on, the memory map's translation unit (g_mmu) from here on.  The
-// board straps it (mmu_set_board_strap) in its own construct.
-static void *pmmu_construct(config_t *cfg, mmu_pmmu_model_t model) {
-    mmu_state_t *mmu = mmu_init();
-    if (!mmu)
-        return NULL;
-    mmu_set_pmmu_model(mmu, model);
-    memory_map_set_pmmu(cfg->memory_map, mmu);
-    return mmu;
-}
-static void *pmmu030_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    return pmmu_construct(cfg, MMU_PMMU_68030);
-}
-static void *pmmu851_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    return pmmu_construct(cfg, MMU_PMMU_68851);
-}
-static void pmmu_build_destroy(void *state, config_t *cfg) {
-    if (cfg->memory_map)
-        memory_map_set_pmmu(cfg->memory_map, NULL);
-    mmu_delete(state); // also clears g_mmu if it matches
-}
-static const object_build_ops_t pmmu030_build = {.construct = pmmu030_build_construct, .destroy = pmmu_build_destroy};
-static const object_build_ops_t pmmu851_build = {.construct = pmmu851_build_construct, .destroy = pmmu_build_destroy};
-
-static const class_desc_t mmu_class = {
-    .build = &pmmu030_build,
-    .life = &pmmu_life,
-    .name = "pmmu030",
-    .doc = "The 68030 PMMU: translation registers; translate, walk, map, descriptor and peek",
-    .members = mmu_members,
-    .n_members = sizeof(mmu_members) / sizeof(mmu_members[0]),
-};
-
-// === CPU.mmu child class (MC68851) ==========================================
-//
-// The 68020's coprocessor PMMU: the same mmu_state_t and walker as the 68030
-// PMMU (so translate/walk/map/descriptor/peek are the shared methods), with
-// the 851's register set -- no transparent-translation registers, the DMA
-// root pointer, PCSR and the access-control registers.
-
-static const member_t mmu851_members[] = {
-    {.kind = MK_ATTR,
-     .name = "tc",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Translation control: the enable bit, page size, and the initial-shift/table-index split",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu_state_t, tc), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "crp_hi",
-     .flags = M_CAT_ADVANCED,
-     .doc = "CPU root pointer, high longword — descriptor type and limit for the user-space table",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_crp_hi, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "crp_lo",
-     .flags = M_CAT_ADVANCED,
-     .doc = "CPU root pointer, low longword — physical address of the user-space root table",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_crp_lo, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "srp_hi",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Supervisor root pointer, high longword; used only when TC selects a separate supervisor tree",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_srp_hi, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "srp_lo",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Supervisor root pointer, low longword — physical address of the supervisor root table",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_srp_lo, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "drp_hi",
-     .flags = M_CAT_ADVANCED,
-     .doc = "DMA root pointer, high longword; translates only DMA masters (function code bit 3), never the CPU",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_drp_hi, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "drp_lo",
-     .flags = M_CAT_ADVANCED,
-     .doc = "DMA root pointer, low longword — physical address of the DMA root table",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_drp_lo, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "psr",
-     .flags = M_CAT_ADVANCED,
-     .doc = "PMMU status of the last PTEST: bus error, limit, supervisor, write-protected, invalid, levels",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_mmusr, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "pcsr",
-     .flags = M_CAT_ADVANCED,
-     .doc = "PMMU cache status: the task alias of the CPU root pointer, and whether loading it flushed entries",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_pcsr, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "ac",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Access control: module control, access-level bits in use, module descriptor size",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_ac, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "cal",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Current access level (bits 7:5)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_cal, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "val",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Validate access level: the caller's level, for PVALID (bits 7:5)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_val, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "scc",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Stack change control: which access-level changes switch stacks in a module call",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_scc, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "enabled",
-     .doc = "Nonzero when TC's enable bit is set and translation is actually in effect",
-     .attr = {.type = VK_UINT, .get = attr_mmu_enabled, .set = NULL}},
-    MMU68K_METHODS,
-    {.kind = MK_METHOD,
-     .name = "descriptor",
-     .examples = EXAMPLES("machine.cpu.mmu.descriptor 0x3000 4", "machine.cpu.mmu.descriptor 0x3000 2 long"),
-     .doc = "Decode raw PMMU descriptors at a physical address",
-     .method = {.result_doc = "[{addr, desc, desc_lo?, dt, type, ...}]",
-                .args = mmu030_desc_args,
-                .nargs = 3,
-                .result = VK_LIST,
-                .fn = mmu030_method_descriptor}},
-};
-
-static const class_desc_t mmu851_class = {
-    .build = &pmmu851_build,
-    .life = &pmmu_life,
-    .name = "pmmu851",
-    .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
-    .members = mmu851_members,
-    .n_members = sizeof(mmu851_members) / sizeof(mmu851_members[0]),
-};
-
-// === CPU.mmu child class (68040) ============================================
-//
-// The 040 MMU is on-chip (register file in mmu040_state_t, owned by the CPU;
-// registers reached via MOVEC, no PMOVE).  Expose TC, the four transparent-
-// translation registers, both root pointers, and MMUSR as cpu.mmu.*
-// attributes — the PMMU-shaped mmu_class above would misread this state.
-// instance_data on the node is the mmu040_state_t* directly.
-
-static mmu040_state_t *mmu040_from(struct object *self) {
-    return (mmu040_state_t *)object_data(self);
-}
-
-static DEF_GETTER(attr_mmu040_enabled) {
-    mmu040_state_t *mmu = mmu040_from(self);
-    if (!mmu)
-        return val_err("mmu not present");
-    return val_uint(1, mmu->enabled ? 1 : 0);
-}
-
-static const member_t mmu040_members[] = {
-    {.kind = MK_ATTR,
-     .name = "tc",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Translation control: enable bit and page size (4K or 8K); the 68040 has no configurable table split",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, tc), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "itt0",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Instruction transparent translation register 0 — an instruction-fetch range that bypasses the tables",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, itt0), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "itt1",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Instruction transparent translation register 1",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, itt1), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "dtt0",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Data transparent translation register 0 — a data-access range that bypasses the tables",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, dtt0), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "dtt1",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Data transparent translation register 1",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, dtt1), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "urp",
-     .flags = M_CAT_ADVANCED,
-     .doc = "User root pointer — physical address of the root table used in user mode",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, urp), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "srp",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Supervisor root pointer — physical address of the root table used in supervisor mode",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, srp), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "mmusr",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Status of the last PTEST: physical address plus the resident, write-protected and transparent bits",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, mmusr), .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "enabled",
-     .doc = "Nonzero when TC's enable bit is set and translation is actually in effect",
-     .attr = {.type = VK_UINT, .get = attr_mmu040_enabled, .set = NULL}},
-    MMU68K_METHODS,
-    {.kind = MK_METHOD,
-     .name = "descriptor",
-     .examples = EXAMPLES("machine.cpu.mmu.descriptor 0x3000 4 root", "machine.cpu.mmu.descriptor 0x3400 8"),
-     .doc = "Decode raw 68040 table descriptors at a physical address",
-     .method = {.result_doc = "[{addr, desc, dt, type, ...}]",
-                .args = mmu040_desc_args,
-                .nargs = 3,
-                .result = VK_LIST,
-                .fn = mmu040_method_descriptor}},
-};
-
-static const class_desc_t mmu040_class = {
-    .name = "mmu040",
-    .doc = "The 68040 MMU: translation registers; translate, walk, map, descriptor and peek",
-    .members = mmu040_members,
-    .n_members = sizeof(mmu040_members) / sizeof(mmu040_members[0]),
-};
 
 // The node in the machine's tree (see the header).
 struct object *cpu_object(cpu_t *self) {

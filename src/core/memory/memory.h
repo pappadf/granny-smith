@@ -42,7 +42,6 @@
 
 // === Type Definitions ===
 struct mmu_state;
-struct lisa_mmu;
 
 // A device's bus interface.  `read_*` is the guest's access and may have the
 // hardware's read side effects (a status toggle, a RAMDAC phase step, a FIFO
@@ -253,7 +252,7 @@ void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 void memory_map_delete(memory_map_t *mem);
 
 // The fast-path globals (g_page_table, the SoA arrays, the logpoint counts,
-// g_address_mask, the CPU hooks, g_mmu / g_lisa_mmu, the bus-error window)
+// g_address_mask, the CPU hooks, g_mmu, the translation, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
 // memory_map_init selects the map it creates, so the machine under
 // construction builds into its own map; the install step selects the active
@@ -281,10 +280,97 @@ typedef struct memory_cpu_hooks {
 } memory_cpu_hooks_t;
 void memory_map_set_cpu_hooks(memory_map_t *mem, const memory_cpu_hooks_t *hooks);
 
-// The machine's 68030 PMMU (g_mmu) and the Lisa's MMU (g_lisa_mmu): state of
-// the map, aliased while it is selected.
+// The machine's 68K PMMU state (g_mmu: the 68030's, the MC68851's, or the
+// one over the 68040's register file), which the fast and slow paths below
+// drive directly: state of the map, aliased while it is selected.  What the
+// rest of the core asks of an MMU goes through mem_translate_if_t instead.
 void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu);
-void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu);
+
+// === Address translation: one interface for every MMU kind ===
+//
+// Whoever owns the machine's MMU installs its translation on the memory map:
+// the 68K PMMUs and the 68040's MMU (mmu.c), the Lisa's segment MMU
+// (lisa_mmu.c), the PowerPC MMU (ppc.c).  The debugger, the memory
+// inspector and the CPU cores ask the interface (memory_translate_if) rather
+// than test which MMU global is set.  A map with none installed translates
+// nothing: logical is physical.
+
+// An MMU that owns the bus: it translates, routes and raises the bus errors
+// of every access the fast path misses (the Lisa's segment MMU, whose
+// fast-path arrays stay empty), and answers the debugger's side-effect-free
+// reads and writes itself.  `size` is 1, 2 or 4.
+typedef struct mem_bus_owner {
+    uint32_t (*read)(void *ctx, uint32_t addr, unsigned size, bool supervisor);
+    void (*write)(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value);
+    uint32_t (*debug_read)(void *ctx, uint32_t addr, unsigned size, bool supervisor);
+    bool (*debug_write)(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value);
+    uint32_t (*debug_read_phys)(void *ctx, uint32_t phys, unsigned size, bool *ok);
+} mem_bus_owner_t;
+
+// What an MMU answers.  Every member but `translate` may be NULL / 0.
+typedef struct mem_translate_if {
+    void *ctx;
+    // Side-effect-free: the physical address `logical` reaches for an access
+    // by `supervisor`, on the instruction side when `fetch` (the 68040's ITT
+    // registers, the PowerPC's IBATs).  True with *phys on a valid
+    // translation (identity while the MMU is off).  *space (may be NULL) is
+    // NULL for main memory, or names the MMU's other physical space ("io",
+    // "rom", "special" on the Lisa), which has no physical address here.  An
+    // MMU whose translation follows its own context rather than a privilege
+    // bit (the PowerPC's MSR) ignores `supervisor`.
+    bool (*translate)(void *ctx, uint32_t logical, bool supervisor, bool fetch, uint32_t *phys, const char **space);
+    // Whether a paged translation the guest switches on and off is on now
+    // (an enabled 68K PMMU or 68040 MMU): the debugger then shows logical and
+    // physical addresses side by side, and watches the physical pages behind
+    // a logical logpoint.  NULL: never (the Lisa's segments, the PowerPC).
+    bool (*paging_on)(void *ctx);
+    // Optional: the mapping of the guest's Macintosh world whatever context
+    // the CPU is in now (the PowerPC: the user data context its 68K emulator
+    // runs in).  NULL: the MMU has no such second view.
+    bool (*translate_world)(void *ctx, uint32_t logical, uint32_t *phys);
+    // Optional, for an MMU with contexts (the Lisa's): set the view the
+    // debugger's reads go through -- MEM_VIEW_CPU, MEM_VIEW_PHYSICAL or a
+    // context number from 0 -- returning the previous one.
+    int (*debug_view)(void *ctx, int view);
+    // Optional, for an MMU whose machine has a Macintosh world only part of
+    // the time (the Lisa's: under MacWorks): whether it has one now.  NULL:
+    // the machine is a Macintosh.
+    bool (*mac_world)(void *ctx);
+    // Optional: the map was selected (true) or another one was (false).
+    void (*selected)(void *ctx, bool selected);
+    // Optional: the MMU owns the bus (above).
+    const mem_bus_owner_t *bus;
+    uint32_t flags; // MEM_XLATE_*
+} mem_translate_if_t;
+
+// memory_debug_read_* reads physical memory, not through this translation:
+// a logical debug read translates first (the PowerPC).  Clear: the debug
+// reads are logical already (the 68K MMUs, the Lisa's).
+#define MEM_XLATE_DEBUG_READS_PHYSICAL (1u << 0)
+// The views mem_translate_if_t.debug_view takes besides a context number.
+#define MEM_VIEW_CPU      (-1) // what the CPU sees now (the default)
+#define MEM_VIEW_PHYSICAL (-2) // main memory by physical address
+
+// The 68000's predecoded executor must not run under this MMU (one that owns
+// the bus: every access must reach its slow path).
+#define MEM_XLATE_NO_PREDECODE (1u << 1)
+
+// Install (a copy of) `xif` as `mem`'s translation; NULL removes it.
+void memory_map_set_translate(memory_map_t *mem, const mem_translate_if_t *xif);
+
+// The selected map's translation, or NULL when it has none.
+const mem_translate_if_t *memory_translate_if(void);
+
+// The selected map's answer for `logical` (mem_translate_if_t.translate);
+// identity, valid, main memory, when the map has no translation.
+bool memory_translate(uint32_t logical, bool supervisor, bool fetch, uint32_t *phys, const char **space);
+
+// Whether the selected map's MMU has paging switched on (paging_on).
+bool memory_paging_on(void);
+
+// Whether the 68000's predecoded executor may run under the selected map's
+// MMU (not one flagged MEM_XLATE_NO_PREDECODE).
+bool memory_predecode_ok(void);
 
 void memory_map_checkpoint(memory_map_t *restrict mem, checkpoint_t *checkpoint);
 

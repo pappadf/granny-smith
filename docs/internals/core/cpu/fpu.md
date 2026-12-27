@@ -18,7 +18,7 @@ System 7 probes for the FPU at boot via `FBcc`/`FSAVE` instructions and crashes 
 | File | Responsibility |
 |------|----------------|
 | `src/core/cpu/fpu.h` | `float80_reg_t`, `fpu_unpacked_t`, `fpu_state_t`, public API, predicate helpers |
-| `src/core/cpu/fpu.c` | Soft-float core: 128-bit primitives, pack/unpack, arithmetic, FMOVE, FMOVEM, FMOVECR, FSAVE/FRESTORE, exception logic, operation dispatch |
+| `src/core/cpu/fpu.c` | Soft-float core: 128-bit primitives, pack/unpack, arithmetic, FMOVE, FMOVEM, FMOVECR, FSAVE/FRESTORE, exception logic, operation dispatch; the `machine.cpu.fpu` class (`fpu_class`) and the register file `debug.frame` shows (`fpu_debug_registers`) |
 | `src/core/cpu/fpu_format.c` | Memory-format conversions: 68882 extended, IEEE single/double (one shared rounding routine), byte/word/long integers |
 | `src/core/cpu/fpu_packed.c` | Packed decimal (FMOVE.P) conversions |
 | `src/core/cpu/fpu_internal.h` | Private interface between the FPU translation units |

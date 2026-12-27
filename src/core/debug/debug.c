@@ -25,7 +25,6 @@
 #include "gs_assert.h"
 #include "gs_lua.h"
 #include "host_file.h"
-#include "lisa_mmu.h"
 #include "log.h"
 #include "mac_mem.h"
 #include "memory.h"
@@ -478,9 +477,9 @@ static logpoint_t *set_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr
     // same physical instruction is executed via an aliased VA — same intent as
     // de9bde3 for memory logpoints, but address-exact: comparing pages made a
     // single-address logpoint fire on every instruction sharing its page.
-    // When MMU is off or translation fails, leave has_phys clear and fall
+    // When paging is off or translation fails, leave has_phys clear and fall
     // back to the logical match.
-    if (g_mmu && g_mmu->enabled) {
+    if (memory_paging_on()) {
         bool is_identity, valid;
         uint32_t phys_start = debug_translate_pc(addr, &is_identity, &valid);
         if (valid) {
@@ -561,10 +560,14 @@ static logpoint_t *install_memory_logpoint(debug_t *debug, uint32_t addr, uint32
         // Translate via the current CPU mode rather than hardcoded supervisor
         // so that under TC.SRE=1 (separate user/supervisor roots) a logpoint
         // installed while user code is running watches the user mapping.
-        if (g_mmu && g_mmu->enabled) {
+        const mem_translate_if_t *xif = memory_translate_if();
+        if (memory_paging_on()) {
             bool supervisor = debug_cpu_is_supervisor();
-            uint32_t phys_start = mmu_translate_debug(g_mmu, addr, supervisor) >> MEM_PAGE_SHIFT;
-            uint32_t phys_end = mmu_translate_debug(g_mmu, end_addr, supervisor) >> MEM_PAGE_SHIFT;
+            uint32_t phys_start, phys_end; // the logical address where none is valid
+            memory_translate(addr, supervisor, false, &phys_start, NULL);
+            memory_translate(end_addr, supervisor, false, &phys_end, NULL);
+            phys_start >>= MEM_PAGE_SHIFT;
+            phys_end >>= MEM_PAGE_SHIFT;
             if (phys_end < phys_start) {
                 uint32_t tmp = phys_start;
                 phys_start = phys_end;
@@ -574,17 +577,18 @@ static logpoint_t *install_memory_logpoint(debug_t *debug, uint32_t addr, uint32
             lp->has_phys_pages = true;
             lp->start_phys_page = phys_start;
             lp->end_phys_page = phys_end;
-        } else if (g_mem_logical_xlate) {
-            // PPC-translated machine (no g_mmu): watch the physical pages
-            // behind the 68k-world mapping too, so aliases and physical-
-            // address routes (DMA, supervisor identity) stay off the fast
-            // path.  translate_mac resolves the user data context whatever
-            // the stop context (debug.h).
-            const cpu_debug_if_t *dif = system_cpu_debug_if();
-            if (dif && dif->translate_mac) {
-                bool ok_start = false, ok_end = false;
-                uint32_t phys_start = dif->translate_mac(dif->ctx, addr, &ok_start) >> MEM_PAGE_SHIFT;
-                uint32_t phys_end = dif->translate_mac(dif->ctx, end_addr, &ok_end) >> MEM_PAGE_SHIFT;
+        } else if (xif && xif->translate_world) {
+            // An MMU with a Macintosh-world view (the PowerPC's): watch the
+            // physical pages behind the 68k-world mapping too, so aliases and
+            // physical-address routes (DMA, supervisor identity) stay off the
+            // fast path.  translate_world resolves the user data context
+            // whatever the stop context (memory.h).
+            {
+                uint32_t phys_start = 0, phys_end = 0;
+                bool ok_start = xif->translate_world(xif->ctx, addr, &phys_start);
+                bool ok_end = xif->translate_world(xif->ctx, end_addr, &phys_end);
+                phys_start >>= MEM_PAGE_SHIFT;
+                phys_end >>= MEM_PAGE_SHIFT;
                 if (ok_start && ok_end) {
                     if (phys_end < phys_start) {
                         uint32_t tmp = phys_start;
@@ -1187,14 +1191,15 @@ static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t va
         if (lp->space == ADDR_SPACE_PHYSICAL) {
             if (!phys_computed) {
                 bool supervisor = current_access_is_supervisor();
-                if (g_lisa_mmu) {
-                    // The Lisa: main memory's physical address; its I/O and ROM
-                    // spaces have none (lisa_mmu.c, lisa_logpoint_notify).
+                const mem_translate_if_t *xif = memory_translate_if();
+                if (xif && xif->bus) {
+                    // An MMU that owns the bus (the Lisa's): main memory's
+                    // physical address; its other spaces have none (lisa_mmu.c,
+                    // lisa_logpoint_notify).
                     const char *space = NULL;
-                    phys_valid = lisa_mmu_translate(g_lisa_mmu, addr, supervisor, &phys_addr, &space) && space &&
-                                 strcmp(space, "ram") == 0;
-                } else if (g_mmu && g_mmu->enabled) {
-                    phys_addr = mmu_translate_debug(g_mmu, addr, supervisor);
+                    phys_valid = memory_translate(addr, supervisor, false, &phys_addr, &space) && !space;
+                } else if (memory_paging_on()) {
+                    memory_translate(addr, supervisor, false, &phys_addr, NULL); // the logical address where none
                 } else if (g_mem_logical_xlate && g_mem_logpoint_page_count &&
                            g_mem_logpoint_page_count[addr >> MEM_PAGE_SHIFT]) {
                     // PPC keep-logical route: a logically-watched page
@@ -1343,17 +1348,20 @@ void debugger_disasm_pc(char *buf, size_t buf_size) {
     debugger_disasm(buf, buf_size, dif->get_pc(dif->ctx));
 }
 
-// True when the instruction at `pc` cannot even be fetched: on the Lisa, its
-// segment is not present (or out of limit) in the context the CPU uses now,
-// so the fetch takes a bus error and the operating system loads the segment
-// and returns to `pc` -- where the instruction then really executes.  A
-// breakpoint there means the latter.  (The Lisa's MMU makes no
-// instruction/data distinction, so its debug translation is exact for a
-// fetch; the other MMU kinds keep their behaviour.)
+// True when the instruction at `pc` cannot even be fetched under an MMU that
+// owns the bus (the Lisa's): its segment is not present (or out of limit) in
+// the context the CPU uses now, so the fetch takes a bus error and the
+// operating system loads the segment and returns to `pc` -- where the
+// instruction then really executes.  A breakpoint there means the latter.
+// (The Lisa's MMU makes no instruction/data distinction, so its debug
+// translation is exact for a fetch; the other MMU kinds keep their
+// behaviour.)
 static bool pc_fetch_faults(uint32_t pc) {
-    if (!g_lisa_mmu)
+    const mem_translate_if_t *xif = memory_translate_if();
+    if (!xif || !xif->bus)
         return false;
-    return !lisa_mmu_translate(g_lisa_mmu, pc, debug_cpu_is_supervisor(), NULL, NULL);
+    uint32_t phys;
+    return !memory_translate(pc, debug_cpu_is_supervisor(), true, &phys, NULL);
 }
 
 // Check the breakpoints at current_pc, the instruction about to execute.
@@ -3690,14 +3698,15 @@ bool debug_parse_space(int argc, const value_t *argv, int idx, bool *physical) {
 }
 
 bool debug_view_begin(int argc, const value_t *argv, int idx, bool physical, int *prev, value_t *err) {
-    *prev = LISA_VIEW_CPU;
-    int ctx = LISA_CTX_CPU;
+    const mem_translate_if_t *xif = memory_translate_if();
+    *prev = MEM_VIEW_CPU;
+    int ctx = MEM_VIEW_CPU;
     if (argc > idx && argv[idx].kind != VK_NONE) {
         if (argv[idx].kind != VK_UINT && argv[idx].kind != VK_INT) {
             *err = val_err("context must be a number, 0-3");
             return false;
         }
-        if (!g_lisa_mmu) {
+        if (!xif || !xif->debug_view) {
             *err = val_err("context: only the Lisa's segment MMU has contexts");
             return false;
         }
@@ -3711,14 +3720,15 @@ bool debug_view_begin(int argc, const value_t *argv, int idx, bool physical, int
         }
         ctx = (int)argv[idx].u;
     }
-    if (g_lisa_mmu)
-        *prev = lisa_mmu_debug_view_set(physical ? LISA_VIEW_PHYSICAL : ctx);
+    if (xif && xif->debug_view)
+        *prev = xif->debug_view(xif->ctx, physical ? MEM_VIEW_PHYSICAL : ctx);
     return true;
 }
 
 void debug_view_end(int prev) {
-    if (g_lisa_mmu)
-        lisa_mmu_debug_view_set(prev);
+    const mem_translate_if_t *xif = memory_translate_if();
+    if (xif && xif->debug_view)
+        xif->debug_view(xif->ctx, prev);
 }
 
 // The frame of one CPU-like core -- `debug.frame`, `machine.cpu.frame` and
@@ -3942,7 +3952,8 @@ static int mac_mode(void) {
 static bool debug_mac_world(void) {
     if (mac_mode() != MAC_MODE_AUTO)
         return mac_mode() == MAC_MODE_ON;
-    return !g_lisa_mmu || lisa_mmu_runs_macworks();
+    const mem_translate_if_t *xif = memory_translate_if();
+    return !(xif && xif->mac_world) || xif->mac_world(xif->ctx);
 }
 
 // Mac OS's low-memory globals and vector debug_mac_os_running reads
@@ -3965,13 +3976,14 @@ static bool debug_mac_world(void) {
 //    ApplZone.  A/UX keeps Mac OS's page 0 from the boot, ROMBase included,
 //    but takes the vector for its kernel, with both zones -1.  A PowerPC
 //    dispatches A-traps in its 68K emulator, so only the first test applies.
-// A Lisa runs Mac OS only under MacWorks, from a RAM copy of a Macintosh ROM
-// (lisa_mmu_runs_macworks).
+// A Lisa runs Mac OS only under MacWorks, from a RAM copy of a Macintosh ROM:
+// its MMU answers (mem_translate_if_t.mac_world, lisa_mmu_runs_macworks).
 bool debug_mac_os_running(void) {
     if (mac_mode() != MAC_MODE_AUTO)
         return mac_mode() == MAC_MODE_ON;
-    if (g_lisa_mmu)
-        return lisa_mmu_runs_macworks();
+    const mem_translate_if_t *xif = memory_translate_if();
+    if (xif && xif->mac_world)
+        return xif->mac_world(xif->ctx);
     memory_map_t *mem = system_memory();
     const uint8_t *rom = mem ? memory_rom_bytes(mem) : NULL;
     if (!rom || memory_rom_size(mem) < 4)

@@ -7,7 +7,7 @@
 function bench_boot()
     machine.boot{model = "se30", ram = 8192, rom = F"${vars.TEST_DATA}/roms/iix-iicx-se30-97221136.rom"}
     machine.rtc.time = "2026-04-26T21:30:00"
-    assert(machine.scsi.attach_hd(F"${vars.TEST_DATA}/systems/system_7_5_3_25mb_bare.img", 0), "se30-finder-idle: attach_hd failed")
+    assert(machine.attach_hd(F"${vars.TEST_DATA}/systems/system_7_5_3_25mb_bare.img", 0), "se30-finder-idle: attach_hd failed")
     machine.rtc.pram.boot_device = 0
     mac.wait_desktop(1600000000)
     bench_guard()

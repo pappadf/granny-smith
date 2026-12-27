@@ -34,15 +34,12 @@ uint32_t debug_mac_lookup_global_address(const char *name) {
 
 // Every 68k-world address in this file resolves through the mac-world
 // translation first: identity on 68K machines, the user-data view on PDM
-// (debug.h cpu_debug_if_t.translate_mac).
+// (mem_translate_if_t.translate_world, memory.h).
 uint32_t debug_mac_xlate(uint32_t addr) {
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    if (dif && dif->translate_mac) {
-        bool ok;
-        uint32_t pa = dif->translate_mac(dif->ctx, addr, &ok);
-        if (ok)
-            return pa;
-    }
+    const mem_translate_if_t *xif = memory_translate_if();
+    uint32_t pa;
+    if (xif && xif->translate_world && xif->translate_world(xif->ctx, addr, &pa))
+        return pa;
     return addr;
 }
 

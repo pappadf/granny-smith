@@ -261,6 +261,155 @@ TEST(unlk_pop_fault_leaves_an_and_sp) {
     teardown_mmu(cpu, mmu);
 }
 
+// Bus timeouts with no MMU (skip semantics: the handler's RTE does not
+// re-run the instruction).  A device at $600000-$60FFFF times out on every
+// access, as a board's watchdog does for an empty slot; the user stack is
+// placed so a push lands in it.  LINK and UNLK must commit An and SP only if
+// their access did not fault, on the switch core and on the predecoded
+// executor alike (the predecoded LINK.W/LINK.L once committed
+// unconditionally: An took the unmoved SP and SP moved by the displacement).
+#define TIMEOUT_LO 0x600000u
+
+static uint8_t timeout_read8(void *dev, uint32_t off) {
+    (void)dev;
+    memory_signal_bus_error(TIMEOUT_LO + off, false);
+    return 0xFF;
+}
+static uint16_t timeout_read16(void *dev, uint32_t off) {
+    (void)dev;
+    memory_signal_bus_error(TIMEOUT_LO + off, false);
+    return 0xFFFF;
+}
+static uint32_t timeout_read32(void *dev, uint32_t off) {
+    (void)dev;
+    memory_signal_bus_error(TIMEOUT_LO + off, false);
+    return 0xFFFFFFFFu;
+}
+static void timeout_write8(void *dev, uint32_t off, uint8_t v) {
+    (void)dev, (void)v;
+    memory_signal_bus_error(TIMEOUT_LO + off, true);
+}
+static void timeout_write16(void *dev, uint32_t off, uint16_t v) {
+    (void)dev, (void)v;
+    memory_signal_bus_error(TIMEOUT_LO + off, true);
+}
+static void timeout_write32(void *dev, uint32_t off, uint32_t v) {
+    (void)dev, (void)v;
+    memory_signal_bus_error(TIMEOUT_LO + off, true);
+}
+static const memory_interface_t timeout_dev = {.read_uint8 = timeout_read8,
+                                               .read_uint16 = timeout_read16,
+                                               .read_uint32 = timeout_read32,
+                                               .write_uint8 = timeout_write8,
+                                               .write_uint16 = timeout_write16,
+                                               .write_uint32 = timeout_write32};
+
+// The timing-out device, both directions
+static void timeout_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    (void)page;
+    *rd = *wr =
+        (decode_side_t){.kind = DECODE_DEVICE, .dev = &timeout_dev, .dev_context = owner, .base_addr = TIMEOUT_LO};
+}
+
+// Run `words` in user mode on a fresh map with the timing-out device (the
+// harness map is reselected afterwards); the bus error must vector.
+static void run_user_timeout(cpu_t *cpu, int model, const uint16_t *words, int n, uint32_t usp) {
+    memory_map_t *home = test_get_memory(test_get_active_context());
+    memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    ASSERT_TRUE(mem != NULL);
+    memory_map_power_on(mem);
+    memory_populate_pages(mem, 0x400000, 0x580000);
+    memory_claim(mem, &(decode_claim_t){.owner = mem,
+                                        .base = TIMEOUT_LO,
+                                        .size = 0x10000,
+                                        .level = 1,
+                                        .resolve = timeout_resolve,
+                                        .name = "timeout"});
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    cpu->cpu_model = model;
+    cpu->mmu = NULL;
+    store_be32(ram + 8, HANDLER_ADDR); // bus error vector
+    store_be16(ram + HANDLER_ADDR, 0x4E71); // NOP
+    store_be16(ram + 0x3EFE, 0x4E71); // a NOP first: see run_user_faulting
+    for (int i = 0; i < n; i++)
+        store_be16(ram + 0x3F00 + 2 * i, words[i]);
+    cpu->vbr = 0;
+    cpu->pc = 0x3EFE;
+    cpu->a[7] = STACK_TOP;
+    cpu->supervisor = 1;
+    cpu->usp = usp;
+    cpu->halted = 0;
+    cpu->last_bus_error_pc = 0;
+    cpu_set_sr(cpu, 0x0000); // user mode: A7 <- USP
+    uint32_t two = 2;
+    cpu_run_sprint(cpu, &two); // NOP, then the faulting instruction
+    run_one(cpu); // let the deferred bus error vector
+    ASSERT_TRUE(cpu->pc >= HANDLER_ADDR && cpu->pc <= HANDLER_ADDR + 4);
+    ASSERT_TRUE(cpu->halted == 0);
+    memory_map_select(home);
+    memory_map_delete(mem);
+}
+
+TEST(link_w_push_timeout_leaves_an_and_sp) {
+    // LINK A6,#-8 with the push at $600000, in the timeout window
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    const int models[] = {CPU_MODEL_68000, CPU_MODEL_68030};
+    for (int i = 0; i < 2; i++) {
+        cpu->a[6] = 0x12345678;
+        const uint16_t code[] = {0x4E56, 0xFFF8};
+        run_user_timeout(cpu, models[i], code, 2, TIMEOUT_LO + 4);
+        ASSERT_EQ_INT((int)cpu->a[6], 0x12345678);
+        ASSERT_EQ_INT((int)cpu->usp, (int)(TIMEOUT_LO + 4));
+    }
+}
+
+TEST(link_l_push_timeout_leaves_an_and_sp) {
+    // LINK.L A6,#-$100 (68020+) with the push at $600000
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    cpu->a[6] = 0x12345678;
+    const uint16_t code[] = {0x480E, 0xFFFF, 0xFF00};
+    run_user_timeout(cpu, CPU_MODEL_68030, code, 3, TIMEOUT_LO + 4);
+    ASSERT_EQ_INT((int)cpu->a[6], 0x12345678);
+    ASSERT_EQ_INT((int)cpu->usp, (int)(TIMEOUT_LO + 4));
+}
+
+TEST(unlk_pop_timeout_leaves_an_and_sp) {
+    // UNLK A6 with A6 in the timeout window
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    const int models[] = {CPU_MODEL_68000, CPU_MODEL_68030};
+    for (int i = 0; i < 2; i++) {
+        cpu->a[6] = TIMEOUT_LO + 0x100;
+        const uint16_t code[] = {0x4E5E};
+        run_user_timeout(cpu, models[i], code, 1, 0x5800);
+        ASSERT_EQ_INT((int)cpu->a[6], (int)(TIMEOUT_LO + 0x100));
+        ASSERT_EQ_INT((int)cpu->usp, 0x5800);
+    }
+}
+
+TEST(link_w_no_fault_links_frame) {
+    // Control: LINK A6,#-8 with a valid stack pushes A6, A6 <- SP, SP -= 8
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    memory_map_t *mem = test_get_memory(test_get_active_context());
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    cpu->cpu_model = CPU_MODEL_68000;
+    cpu->mmu = NULL;
+    store_be16(ram + 0x3EFE, 0x4E71);
+    store_be16(ram + 0x3F00, 0x4E56);
+    store_be16(ram + 0x3F02, 0xFFF8);
+    predecode_invalidate_host(ram + 0x3000, 0x1000);
+    cpu->pc = 0x3EFE;
+    cpu->a[7] = 0x5800;
+    cpu->supervisor = 1;
+    cpu->a[6] = 0x12345678;
+    uint32_t two = 2;
+    cpu_run_sprint(cpu, &two);
+    ASSERT_EQ_INT((int)cpu->a[6], 0x57FC);
+    ASSERT_EQ_INT((int)cpu->a[7], 0x57F4);
+    ASSERT_EQ_INT(
+        (int)(((uint32_t)ram[0x57FC] << 24) | ((uint32_t)ram[0x57FD] << 16) | (ram[0x57FE] << 8) | ram[0x57FF]),
+        0x12345678);
+}
+
 // The Format $B frame's stacked PC (SR at SSP, PC at SSP+2): the retry must
 // restart the faulting instruction, never the target it jumped to.
 static uint32_t frame_pc(cpu_t *cpu, memory_map_t *mem) {
@@ -444,6 +593,10 @@ int main(void) {
     RUN(clr_l_d16_valid_ext_word_still_writes);
     RUN(link_push_fault_leaves_an_and_sp);
     RUN(unlk_pop_fault_leaves_an_and_sp);
+    RUN(link_w_push_timeout_leaves_an_and_sp);
+    RUN(link_l_push_timeout_leaves_an_and_sp);
+    RUN(unlk_pop_timeout_leaves_an_and_sp);
+    RUN(link_w_no_fault_links_frame);
     RUN(rts_pop_fault_leaves_sp);
     RUN(rtd_pop_fault_leaves_sp);
     RUN(movem_postinc_fault_leaves_an);

@@ -622,6 +622,91 @@ static inline __attribute__((always_inline)) void write_ea_32(cpu_t *restrict cp
     }
 }
 
+// The MOVEM transfers, shared by the switch core (movem_to_register /
+// movem_from_register below) and the predecoded executor's MOVEM cases,
+// which pass the mask and the resolved address.  Mask bit i is register i of
+// the register file D0-D7 then A0-A7 (contiguous in cpu_t: d[8] then a[8]);
+// the loops visit only the set bits (__builtin_ctz), lowest register first,
+// which is the transfer order.
+
+// The register file as one array of 16: a[] follows d[] in cpu_t.
+#define MOVEM_REG(cpu, i) (*(uint32_t *)((uint8_t *)(cpu) + offsetof(cpu_t, d) + 4u * (unsigned)(i)))
+_Static_assert(offsetof(cpu_t, a) == offsetof(cpu_t, d) + 32, "MOVEM_REG: d[8] and a[8] must be contiguous");
+
+// Load the `mask` registers from *ea on, staged so a mid-instruction bus
+// error leaves every register untouched (real hardware restarts MOVEM from
+// scratch via RTE format $B).  True with *ea past the last operand when
+// every load succeeded and the registers are written; false on a fault.
+static inline bool movem_load(cpu_t *restrict cpu, unsigned mask, uint32_t *ea, int bits) {
+    uint32_t staged[16];
+    uint32_t addr = *ea;
+    for (unsigned m = mask; m; m &= m - 1) {
+        unsigned i = (unsigned)__builtin_ctz(m);
+        uint32_t v = bits == 16 ? (uint32_t)(int32_t)(int16_t)cpu_dread16(cpu, addr) : cpu_dread32(cpu, addr);
+        addr += (uint32_t)bits >> 3;
+        if (g_bus_error_pending)
+            return false;
+        staged[i] = v;
+    }
+    // Every transfer succeeded (a fault returned above): commit them all
+    for (unsigned m = mask; m; m &= m - 1) {
+        unsigned i = (unsigned)__builtin_ctz(m);
+        MOVEM_REG(cpu, i) = staged[i];
+    }
+    *ea = addr;
+    return true;
+}
+
+// Store the `mask` registers from ea on (a control mode), stopping at the
+// first fault.
+static inline void movem_store(cpu_t *restrict cpu, unsigned mask, uint32_t ea, int bits) {
+    for (unsigned m = mask; m; m &= m - 1) {
+        unsigned i = (unsigned)__builtin_ctz(m);
+        if (bits == 16)
+            cpu_dwrite16(cpu, ea, (uint16_t)MOVEM_REG(cpu, i));
+        else
+            cpu_dwrite32(cpu, ea, MOVEM_REG(cpu, i));
+        ea += (uint32_t)bits >> 3;
+        if (g_bus_error_pending)
+            return;
+    }
+}
+
+// Store the `mask` registers to -(An), An = A`an`: the mask is reversed (bit
+// i selects A(7-i), bit 8+i D(7-i)) and An moves only once every store has
+// succeeded, so the retry finds the original An.  The 68020 and later store
+// An - size when An is the base register and in the list; the 68000 stores
+// the initial An.
+static inline void movem_store_predec(cpu_t *restrict cpu, unsigned mask, int an, int bits) {
+    uint32_t step = (uint32_t)bits >> 3;
+    uint32_t addr = cpu->a[an];
+    for (unsigned m = mask & 0xFFu; m; m &= m - 1) {
+        int r = 7 - __builtin_ctz(m); // bit i selects A(7-i)
+        addr -= step;
+        uint32_t val = cpu->a[r];
+        if (CPU_IS_020PLUS(cpu) && r == an)
+            val -= step;
+        if (bits == 16)
+            cpu_dwrite16(cpu, addr, (uint16_t)val);
+        else
+            cpu_dwrite32(cpu, addr, val);
+        if (g_bus_error_pending)
+            return; // leave cpu->a[an] unchanged so RTE-retry sees the original An
+    }
+    for (unsigned m = mask >> 8; m; m &= m - 1) {
+        int r = 7 - __builtin_ctz(m); // bit 8+i selects D(7-i)
+        addr -= step;
+        if (bits == 16)
+            cpu_dwrite16(cpu, addr, (uint16_t)cpu->d[r]);
+        else
+            cpu_dwrite32(cpu, addr, cpu->d[r]);
+        if (g_bus_error_pending)
+            return;
+    }
+    // An empty mask leaves addr == An, so this store is a harmless no-op
+    cpu->a[an] = addr;
+}
+
 // Execute MOVEM instruction: load multiple registers from memory.
 //
 // If any access faults, `g_bus_error_pending` is set by the memory slow path
@@ -631,8 +716,7 @@ static inline __attribute__((always_inline)) void write_ea_32(cpu_t *restrict cp
 // unchanged — otherwise the retry restarts with already-incremented registers.
 //
 // The caller has validated the EA (control modes or (An)+, never -(An)); the
-// helper does not re-check it.  The mask loops visit only the set bits
-// (__builtin_ctz), lowest register first, which is the transfer order.
+// helper does not re-check it.
 static inline void movem_to_register(cpu_t *restrict cpu, uint16_t opcode, int bits) {
     uint16_t register_mask = fetch_16(cpu, true);
     if (__builtin_expect(g_bus_error_pending, 0))
@@ -641,38 +725,10 @@ static inline void movem_to_register(cpu_t *restrict cpu, uint16_t opcode, int b
     // with the final address below, but a fault return must put it back.
     uint32_t saved_an = cpu->a[opcode & 7];
     uint32_t ea = calculate_ea(cpu, 4, opcode >> 3 & 7, opcode & 7, true);
-    unsigned d_mask = register_mask & 0xFFu; // D0-D7 in bits 0-7
-    unsigned a_mask = register_mask >> 8; // A0-A7 in bits 8-15
-
-    // Stage register updates so a mid-instruction bus error leaves Dn/An
-    // untouched; real hardware restarts MOVEM from scratch via RTE fmt=$B.
-    uint32_t new_d[8], new_a[8];
-    for (unsigned m = d_mask; m; m &= m - 1) {
-        int i = __builtin_ctz(m);
-        uint32_t v = bits == 16 ? (uint32_t)(int32_t)(int16_t)cpu_dread16(cpu, ea) : cpu_dread32(cpu, ea);
-        ea += bits >> 3;
-        if (g_bus_error_pending) {
-            cpu->a[opcode & 7] = saved_an;
-            return;
-        }
-        new_d[i] = v;
+    if (!movem_load(cpu, register_mask, &ea, bits)) {
+        cpu->a[opcode & 7] = saved_an;
+        return;
     }
-    for (unsigned m = a_mask; m; m &= m - 1) {
-        int i = __builtin_ctz(m);
-        uint32_t v = bits == 16 ? (uint32_t)(int32_t)(int16_t)cpu_dread16(cpu, ea) : cpu_dread32(cpu, ea);
-        ea += bits >> 3;
-        if (g_bus_error_pending) {
-            cpu->a[opcode & 7] = saved_an;
-            return;
-        }
-        new_a[i] = v;
-    }
-
-    // Every transfer succeeded (a fault returned above): commit them all
-    for (unsigned m = d_mask; m; m &= m - 1)
-        cpu->d[__builtin_ctz(m)] = new_d[__builtin_ctz(m)];
-    for (unsigned m = a_mask; m; m &= m - 1)
-        cpu->a[__builtin_ctz(m)] = new_a[__builtin_ctz(m)];
 
     // Postincrement mode writes the incremented address back, and it does so
     // even when the base register is ALSO in the transfer list -- the loaded
@@ -683,86 +739,26 @@ static inline void movem_to_register(cpu_t *restrict cpu, uint16_t opcode, int b
     // written with the postincremented effective address."
     //
     // That paragraph is on the family-wide page, so unlike the predecrement
-    // store side -- where movem_from_register gates the base-in-list case on
-    // cpu_model >= CPU_MODEL_68030, because the 68000 and 68020+ genuinely
-    // differ there -- this side needs NO model gate.  The asymmetry with the
+    // store side -- where movem_store_predec gates the base-in-list case on
+    // the 68020 and later, because the 68000 and 68020+ genuinely differ
+    // there -- this side needs NO model gate.  The asymmetry with the
     // neighbouring function is correct, not an oversight; it was simply
     // undocumented, which is what made it read as one.
     if ((opcode & 0x38) == 0x18)
         cpu->a[opcode & 7] = ea;
 }
 
-// Execute MOVEM instruction: store multiple registers to memory.
-//
 // Same retry-safety concern as movem_to_register: on a mid-instruction bus
-// error the faulting instruction is restarted (Format $B), so An (for
-// predecrement mode) must not be updated until all writes have succeeded.
-//
-// The caller has validated the EA (control-alterable or -(An)); mode 4 is
-// recognised from the opcode bits alone.  For -(An) the mask is reversed
-// (bit 0 = A7 ... bit 15 = D0), so the lowest set bit is still the first
-// register stored.
+// error the predecrement base register must keep its original value
+// (movem_store_predec).
 static inline void movem_from_register(cpu_t *restrict cpu, uint16_t opcode, int bits) {
     uint16_t register_mask = fetch_16(cpu, true);
     if (__builtin_expect(g_bus_error_pending, 0))
         return; // opcode-fetch fault: bail before touching memory or registers
-    int step = bits >> 3; // 2 for 16-bit, 4 for 32-bit
-    unsigned lo_mask = register_mask & 0xFFu;
-    unsigned hi_mask = register_mask >> 8;
-
     if ((opcode & 0x38) == 0x20) // predecrement mode: -(An)
-    {
-        int an = opcode & 7; // base address register number
-        uint32_t addr = cpu->a[an];
-        for (unsigned m = lo_mask; m; m &= m - 1) {
-            int r = 7 - __builtin_ctz(m); // bit i selects A(7-i)
-            addr -= step;
-            // 68030 stores An-step when An is the predecrement base register
-            uint32_t val = cpu->a[r];
-            if (CPU_IS_020PLUS(cpu) && r == an)
-                val -= step;
-            if (bits == 16)
-                cpu_dwrite16(cpu, addr, val);
-            else
-                cpu_dwrite32(cpu, addr, val);
-            if (g_bus_error_pending)
-                return; // leave cpu->a[an] unchanged so RTE-retry sees the original An
-        }
-        for (unsigned m = hi_mask; m; m &= m - 1) {
-            int r = 7 - __builtin_ctz(m); // bit 8+i selects D(7-i)
-            addr -= step;
-            if (bits == 16)
-                cpu_dwrite16(cpu, addr, cpu->d[r]);
-            else
-                cpu_dwrite32(cpu, addr, cpu->d[r]);
-            if (g_bus_error_pending)
-                return;
-        }
-        // An empty mask leaves addr == An, so this store is a harmless no-op
-        cpu->a[an] = addr;
-    } else {
-        uint32_t ea = calculate_ea(cpu, 4, opcode >> 3 & 7, opcode & 7, true);
-        for (unsigned m = lo_mask; m; m &= m - 1) {
-            int i = __builtin_ctz(m);
-            if (bits == 16)
-                cpu_dwrite16(cpu, ea, cpu->d[i]);
-            else
-                cpu_dwrite32(cpu, ea, cpu->d[i]);
-            ea += step;
-            if (g_bus_error_pending)
-                return;
-        }
-        for (unsigned m = hi_mask; m; m &= m - 1) {
-            int i = __builtin_ctz(m);
-            if (bits == 16)
-                cpu_dwrite16(cpu, ea, cpu->a[i]);
-            else
-                cpu_dwrite32(cpu, ea, cpu->a[i]);
-            ea += step;
-            if (g_bus_error_pending)
-                return;
-        }
-    }
+        movem_store_predec(cpu, register_mask, opcode & 7, bits);
+    else
+        movem_store(cpu, register_mask, calculate_ea(cpu, 4, opcode >> 3 & 7, opcode & 7, true), bits);
 }
 
 // ABCD: add decimal with extend (based on research at https://gendev.spritesmind.net/forum/viewtopic.php?t=1964)
@@ -851,23 +847,20 @@ static inline void cpu_select_soa(bool supervisor) {
     g_active_write = supervisor ? g_supervisor_write : g_user_write;
 }
 
-// Enter supervisor mode on the interrupt stack for exception processing.
-// From user mode: save A7 to USP, load the supervisor stack, set S, clear M,
-// and repoint the active SoA so the frame push and vector fetch walk the
-// supervisor MMU view.  From master mode (68020+): save A7 to MSP and switch
-// to ISP.  The way back is write_sr, which RTE goes through.
+// Enter supervisor mode for exception processing.  The frame goes on the
+// active supervisor stack (MC68030UM 8.1): from user mode, save A7 to USP and
+// load the stack SR.M selects (MSP with M set on the 68020+, the interrupt
+// stack otherwise), set S, and repoint the active SoA so the frame push and
+// vector fetch walk the supervisor MMU view; in supervisor mode A7 already is
+// that stack.  M is left as it is: only an interrupt clears it, after its
+// frame (exception_interrupt).  The way back is write_sr, which RTE goes
+// through.
 static inline void enter_exception_supervisor(cpu_t *restrict cpu) {
     if (!cpu->supervisor) {
         cpu->usp = cpu->a[7];
         cpu->a[7] = (cpu->m && CPU_IS_020PLUS(cpu)) ? cpu->msp : cpu->ssp;
         cpu->supervisor = 1;
-        cpu->m = 0; // exceptions always switch to ISP (M=0)
         cpu_select_soa(true);
-    } else if (cpu->m && CPU_IS_020PLUS(cpu)) {
-        // In supervisor+master mode: switch to ISP for the exception frame
-        cpu->msp = cpu->a[7];
-        cpu->a[7] = cpu->ssp;
-        cpu->m = 0;
     }
 }
 
@@ -946,6 +939,27 @@ static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, 
         }
     }
     exception_format(cpu, vector, pc, sr, format);
+}
+
+// Take an interrupt (68000-68040).  The format $0 frame goes on the active
+// supervisor stack like any exception's.  On the 68020+ with SR.M set that is
+// the master stack, and the processor then clears M and pushes a format $1
+// throwaway frame on the interrupt stack: the same PC and vector, and the
+// same SR with S set (MC68030UM 8.1.9).  RTE of the throwaway frame pops it
+// and continues with the frame on the stack its SR selects.
+static inline void exception_interrupt(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr) {
+    exception_format(cpu, vector, pc, sr, 0);
+    if (__builtin_expect(CPU_IS_020PLUS(cpu) && cpu->m, 0)) {
+        cpu->msp = cpu->a[7];
+        cpu->a[7] = cpu->ssp;
+        cpu->m = 0;
+        cpu->a[7] -= 2;
+        memory_write_uint16(cpu->a[7], (uint16_t)((1u << 12) | (vector & 0x0FFF)));
+        cpu->a[7] -= 4;
+        memory_write_uint32(cpu->a[7], pc);
+        cpu->a[7] -= 2;
+        memory_write_uint16(cpu->a[7], (uint16_t)(sr | 0x2000));
+    }
 }
 
 // Push the MC68040 format $7 access-error frame (30 words, MC68040UM §8.4.4).
@@ -1300,7 +1314,7 @@ static inline void cpu_check_interrupt(cpu_t *restrict cpu) {
         if (cpu->ipl == 7)
             cpu->nmi_edge = 0;
         cpu->interrupt_mask = cpu->ipl;
-        exception(cpu, M68K_VEC_SPURIOUS + 4 * cpu->ipl, cpu->pc, sr); // vector includes VBR on 68030
+        exception_interrupt(cpu, M68K_VEC_SPURIOUS + 4 * cpu->ipl, cpu->pc, sr); // vector includes VBR on 68030
     }
 }
 
@@ -1361,7 +1375,11 @@ static inline void cpu_sp_write(cpu_t *cpu, cpu_sp_t which, uint32_t val) {
         cpu->ssp = val;
 }
 
-static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
+// The state half of an SR write: the stack switch the S and M bits imply, the
+// trace bits, the SoA view, the mask and the CCR.  write_sr adds what follows
+// an SR write at an instruction boundary; RTE of a throwaway frame uses this
+// half alone, since it pops another frame before the instruction ends.
+static inline void write_sr_state(cpu_t *restrict cpu, uint16_t sr) {
     bool new_s = (sr >> 13) & 1;
 
     if (CPU_IS_020PLUS(cpu)) {
@@ -1443,6 +1461,13 @@ static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
     cpu->supervisor = new_s;
     cpu->interrupt_mask = (sr >> 8) & 7;
     write_ccr(cpu, sr);
+}
+
+// Write SR (every SR write: MOVE/ANDI/EORI/ORI to SR, STOP, RTE): the state
+// change, then the trace arming, a newly unmasked interrupt and the bus-error
+// latch.
+static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
+    write_sr_state(cpu, sr);
     // Arm tracing at the right instruction.  The decoders sample T1
     // once per SPRINT, so an instruction that SETS T1 mid-sprint would not
     // start tracing until the next sprint -- potentially thousands of
