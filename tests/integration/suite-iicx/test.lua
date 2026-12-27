@@ -31,7 +31,7 @@ local function row_iicx_chime()
     machine.scheduler.run(12000000)
     machine.sound.capture.stop()
     assert(machine.id == "iicx", "iicx-chime: machine.id != iicx")
-    assert(machine.sound.capture.frames == 15367, F"iicx-chime: capture length ${machine.sound.capture.frames}, want 15367")
+    assert(machine.sound.capture.frames == 15368, F"iicx-chime: capture length ${machine.sound.capture.frames}, want 15368")
     machine.sound.match("goldens/iicx-chime.wav")
     mac.report_perf("suite-iicx/iicx-chime", machine.scheduler.instr_count)
 end
@@ -216,7 +216,10 @@ local function row_iicx_gc_beep()
     -- run with a disk in the startup bay (PRAM $01 bit 7, config_seed.c): the
     -- drag lands on the other timing phase, and this beep is now sample for
     -- sample what the second one was, 5423 frames.
-    mac.check_sound("goldens/iicx-gc-beep.wav", 5423)
+    -- Re-captured again when the ASC's sample pump came to re-arm from each
+    -- sample's deadline (CORE-005: the rate no longer loses the sprint's
+    -- overshoot): 5424 frames.
+    mac.check_sound("goldens/iicx-gc-beep.wav", 5424)
 
     -- Sample-exact compare against the golden (fails the test on any divergence).
     -- Loudness does NOT appear in the capture: the sink is pre-volume, and the
@@ -247,7 +250,7 @@ local function row_iicx_gc_beep()
     -- Re-captured when the Start Manager's startup-drive wait came to run
     -- with a disk in the startup bay (PRAM $01 bit 7, config_seed.c): 5424
     -- frames, sample for sample what the first beep was before it.
-    mac.check_sound("goldens/iicx-gc-beep2.wav", 5424)
+    mac.check_sound("goldens/iicx-gc-beep2.wav", 5425) -- 5424 before CORE-005's deadline re-arm
     -- The pre-volume waveform is the first beep's (up to the timing-phase
     -- effect below): the Sound Manager re-renders the same table and no state
     -- leaks between beeps.  The second beep is
