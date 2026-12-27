@@ -477,7 +477,16 @@ divergence 12) and the alpha blend; everything else in
 the p.15 pipe — texture chain, chroma key, colour/alpha combine, fog,
 alpha test, dither — is the fragment shader
 ([`voodoo2.wgsl.ts`](../../../../../../app/web2/src/gpu/voodoo2.wgsl.ts)),
-written in `u32` arithmetic beside the C, stage for stage.  Pipeline
+written in `u32` arithmetic beside the C, stage for stage.  The two are
+held to one table: `tests/unit/suites/voodoo2_stages/vectors.txt` gives
+inputs and outputs of the integer stages (`combine`, the 5-6-5 pack and
+dither, the RGBA/Z/W iterators' clamp and wrap, `wfloat`, `blend_mul`,
+`tex_coord`); the unit suite runs the C stages over it, and
+`make -C tests/unit/suites/voodoo2_stages wgsl` runs the shader's own
+functions over it as compute entry points on headless Chromium's WebGPU
+(SwiftShader), in CI beside the prod smoke.  The texel fetch, the texture
+chain and the full pixel pipe need textures and the draw state, and are
+not in the table.  Pipeline
 permutations are uniform branches; the pipeline cache holds only the
 blend/depth/write-mask combinations WebGPU bakes in (five for Quake).
 Every draw binds *both* attachments, whatever its write masks: the
