@@ -223,7 +223,7 @@ void adb_bus_made(struct object_emit *e);
 // (class adb_transceiver), with its bus `adb` (adb_bus) under it.  Returns
 // the bus: it carries the block, a part keyed by its path.
 struct object;
-struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name);
+struct object *adb_attach_object(struct object *node, adb_t *adb, struct object *parent, const char *name);
 // The bus alone, `adb` under `parent` (a companion: Egret, Cuda).
 struct object *adb_attach_bus(adb_t *adb, struct object *parent);
 // Take the bus off its parent before the parent's node goes.

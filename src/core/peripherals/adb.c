@@ -1784,10 +1784,10 @@ void adb_bus_made(struct object_emit *e) {
 }
 
 // Attach the transceiver and its bus (see the header).
-struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name) {
+struct object *adb_attach_object(struct object *node, adb_t *adb, struct object *parent, const char *name) {
     if (!adb || !parent || adb->object)
         return adb ? adb->object : NULL;
-    adb->object = object_claim(NULL, &adb_transceiver_class, adb, name, parent);
+    adb->object = object_claim(node, &adb_transceiver_class, adb, name, parent);
     if (!adb->object)
         return NULL;
     adb_attach_bus(adb, adb->object);

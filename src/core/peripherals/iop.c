@@ -514,10 +514,10 @@ struct adb *iop_adb(iop_t *iop) {
     return iop ? iop->adb : NULL;
 }
 
-struct object *iop_attach_object(iop_t *iop, struct object *parent) {
+struct object *iop_attach_object(struct object *node, iop_t *iop, struct object *parent) {
     if (!iop || !parent || iop->object)
         return iop ? iop->object : NULL;
     bool scc = iop->behavior == &iop_scc_behavior;
-    iop->object = object_claim(NULL, scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop", parent);
+    iop->object = object_claim(node, scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop", parent);
     return iop->object;
 }

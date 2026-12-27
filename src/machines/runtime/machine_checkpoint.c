@@ -169,7 +169,7 @@ const class_desc_t irq_router_class = {
 static void *adb_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
     adb_t *adb = adb_init(cfg->scheduler);
-    struct object *bus = adb ? adb_attach_object(adb, object_parent(self), object_name(self)) : NULL;
+    struct object *bus = adb ? adb_attach_object(self, adb, object_parent(self), object_name(self)) : NULL;
     if (!bus) {
         adb_delete(adb);
         return NULL;
@@ -253,9 +253,9 @@ static void *companion_build_construct(struct object *self, const void *params, 
     if (p->cuda && p->fw240)
         cuda_set_firmware_240(chip);
     if (p->cuda)
-        cuda_attach_object(chip, object_parent(self));
+        cuda_attach_object(self, chip, object_parent(self));
     else
-        egret_attach_object(chip, object_parent(self));
+        egret_attach_object(self, chip, object_parent(self));
     if (adb)
         adb_attach_bus(adb, self); // its block is the bus node's
     return chip;
@@ -318,7 +318,7 @@ static void *iop_build_construct(struct object *self, const void *params, struct
     iop_t *iop = iop_init(p->kind, cfg->scheduler);
     if (!iop)
         return NULL;
-    iop_attach_object(iop, object_parent(self));
+    iop_attach_object(self, iop, object_parent(self));
     if (p->adb) {
         adb_t *adb = adb_init(cfg->scheduler);
         if (!adb) {

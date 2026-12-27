@@ -146,6 +146,6 @@ extern const struct class_desc iop_swim_class;
 
 // Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
 // or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
-struct object *iop_attach_object(iop_t *iop, struct object *parent);
+struct object *iop_attach_object(struct object *node, iop_t *iop, struct object *parent);
 
 #endif // IOP_H

@@ -99,6 +99,6 @@ struct adb *egret_adb(egret_t *eg);
 
 // Put the companion in the machine's tree as `egret` under `parent`; its
 // checkpoint part is keyed by the node's path.
-struct object *egret_attach_object(egret_t *self, struct object *parent);
+struct object *egret_attach_object(struct object *node, egret_t *self, struct object *parent);
 
 #endif // EGRET_H
