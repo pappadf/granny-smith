@@ -7,12 +7,12 @@
 #include "image_chunkmap.h"
 
 #include "common.h"
+#include "host_file.h"
 #include "image_ndif.h"
 #include "image_qcow2.h"
 #include "image_udif.h"
 #include "log.h"
 #include "resource_fork.h"
-#include "storage_util.h"
 #include "vbuf.h"
 
 #include <errno.h>

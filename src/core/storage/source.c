@@ -8,8 +8,8 @@
 #include "log.h"
 
 #include "appledouble.h"
+#include "host_file.h"
 #include "resource_fork.h"
-#include "storage_util.h"
 
 #include <ctype.h>
 #include <errno.h>

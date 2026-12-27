@@ -18,9 +18,9 @@
 #include "pef_dump.h"
 
 #include "common.h"
+#include "host_file.h"
 #include "pef.h"
 #include "ppc_disasm.h"
-#include "storage_util.h"
 #include "decoders/decoders.h"
 
 #include <errno.h>

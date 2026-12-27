@@ -4,7 +4,7 @@
 // storage_util.c
 // Shared filesystem, string and JSON helpers.  See storage_util.h.
 
-#include "storage_util.h"
+#include "host_file.h"
 
 #include "json_escape.h"
 

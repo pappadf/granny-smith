@@ -10,8 +10,8 @@
 
 #include "afp_catalog.h"
 #include "appledouble.h"
+#include "host_file.h"
 #include "log.h"
-#include "storage_util.h"
 
 #include <errno.h>
 #include <limits.h>

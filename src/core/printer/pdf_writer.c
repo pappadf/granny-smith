@@ -14,7 +14,7 @@
 
 #include "codec.h"
 #include "common.h"
-#include "storage_util.h"
+#include "host_file.h"
 #include "vbuf.h"
 
 #include <stdarg.h>

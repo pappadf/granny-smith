@@ -24,9 +24,9 @@
 // single clean streams.
 
 #include "appledouble.h"
+#include "host_file.h"
 #include "out.h"
 #include "shell.h"
-#include "storage_util.h"
 #include "vfs.h"
 #include "io/io_worker.h"
 

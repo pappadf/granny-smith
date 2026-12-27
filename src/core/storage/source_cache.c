@@ -10,7 +10,7 @@
 #include "source.h"
 
 #include "common.h"
-#include "storage_util.h"
+#include "host_file.h"
 
 #include <errno.h>
 #include <fcntl.h>

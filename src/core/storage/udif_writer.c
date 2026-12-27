@@ -9,11 +9,11 @@
 
 #include "codec.h"
 #include "common.h"
+#include "host_file.h"
 #include "image_chunkmap.h"
 #include "image_udif.h"
 #include "image_volume.h"
 #include "mac_disk_layout.h"
-#include "storage_util.h"
 #include "udif_layout.h"
 #include "vbuf.h"
 

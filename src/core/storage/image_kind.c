@@ -8,6 +8,7 @@
 #include "image_kind.h"
 
 #include "checkpoint_machine.h"
+#include "host_file.h"
 #include "image.h"
 #include "image_internal.h"
 #include "image_wrap.h"
@@ -16,7 +17,6 @@
 #include "source.h"
 #include "status.h"
 #include "storage.h"
-#include "storage_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>

@@ -21,6 +21,7 @@
 
 #include "archive.h"
 #include "codec.h"
+#include "host_file.h"
 #include "image.h"
 #include "image_apm.h"
 #include "image_chunkmap.h"
@@ -40,7 +41,6 @@
 #include "rom.h"
 #include "root.h"
 #include "shell.h"
-#include "storage_util.h"
 #include "system.h"
 #include "system_internal.h"
 #include "udif_writer.h"

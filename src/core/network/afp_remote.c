@@ -27,9 +27,9 @@
 #include "afp_remote.h"
 #include "afp_wire.h"
 #include "appletalk_asp.h"
+#include "host_file.h"
 #include "log.h"
 #include "shell.h"
-#include "storage_util.h"
 #include "event/event.h"
 #include "io/io_worker.h"
 

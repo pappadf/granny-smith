@@ -15,11 +15,11 @@
 
 #include "audio_out.h"
 #include "display.h"
+#include "host_file.h"
 #include "json_escape.h"
 #include "log.h"
 #include "platform_clock.h"
 #include "scheduler.h"
-#include "storage_util.h"
 #include "system.h"
 #include "vfs.h"
 #include "event/event.h"

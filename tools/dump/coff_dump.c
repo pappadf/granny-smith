@@ -22,7 +22,7 @@
 
 #include "annotate_disasm.h"
 #include "coff.h"
-#include "storage_util.h"
+#include "host_file.h"
 #include "symbols.h"
 
 #include <errno.h>

@@ -3,7 +3,7 @@
 
 // Shared storage helpers.  See Makefile.
 
-#include "storage_util.h"
+#include "host_file.h"
 #include "test_assert.h"
 
 #include <errno.h>
@@ -17,7 +17,7 @@
 static char g_root[64];
 
 static void fresh_root(void) {
-    strcpy(g_root, "/tmp/storage_util_test_XXXXXX");
+    strcpy(g_root, "/tmp/host_file_test_XXXXXX");
     ASSERT_TRUE(mkdtemp(g_root) != NULL);
 }
 
@@ -81,7 +81,7 @@ TEST(test_rm_tree_does_not_follow_symlinks) {
     ASSERT_TRUE(!exists(tree_root));
     ASSERT_TRUE(exists(keep));
 
-    ASSERT_EQ_INT(0, rm_tree("/tmp/storage_util_test_no_such_path"));
+    ASSERT_EQ_INT(0, rm_tree("/tmp/host_file_test_no_such_path"));
     ASSERT_EQ_INT(0, rm_tree(g_root));
     free(target);
     free(keep);
@@ -109,7 +109,7 @@ TEST(test_read_file_is_capped) {
     ASSERT_EQ_INT(0, read_file(p, 10, &buf, &len));
     ASSERT_TRUE(buf != NULL && len == 0);
     free(buf);
-    ASSERT_EQ_INT(-ENOENT, read_file("/tmp/storage_util_test_missing", 10, &buf, &len));
+    ASSERT_EQ_INT(-ENOENT, read_file("/tmp/host_file_test_missing", 10, &buf, &len));
     free(p);
     ASSERT_EQ_INT(0, rm_tree(g_root));
 }
@@ -206,7 +206,7 @@ TEST(test_read_text_stream_reads_fifos) {
     free(text);
     ASSERT_EQ_INT(-EFBIG, read_text_stream(f, 6, &text, NULL));
     ASSERT_EQ_INT(-EISDIR, read_text_stream(g_root, 6, &text, NULL));
-    ASSERT_EQ_INT(-ENOENT, read_text_stream("/tmp/storage_util_test_missing", 6, &text, NULL));
+    ASSERT_EQ_INT(-ENOENT, read_text_stream("/tmp/host_file_test_missing", 6, &text, NULL));
     free(f);
     free(p);
     ASSERT_EQ_INT(0, rm_tree(g_root));
@@ -334,6 +334,6 @@ int main(void) {
     RUN(test_path_helpers);
     RUN(test_random_bytes);
     RUN(test_atomic_write_replaces_whole_or_not_at_all);
-    fprintf(stderr, "All storage_util tests passed\n");
+    fprintf(stderr, "All host_file tests passed\n");
     return 0;
 }

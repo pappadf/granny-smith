@@ -44,7 +44,7 @@ CORE_SRCS := $(CORE_CPU_DIR)/cpu_disasm.c \
              $(CORE_DBG_DIR)/mac_traps_data.c \
              $(CORE_DBG_DIR)/mac_globals_data.c \
              $(CORE_STORAGE_DIR)/resource_fork.c \
-             $(CORE_STORAGE_DIR)/storage_util.c \
+             $(CORE_DIR)/host_file.c \
              $(CORE_STORAGE_DIR)/macroman.c
 
 # The codec library (src/codec): compressed resources (dcmp) decode there.

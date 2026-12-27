@@ -15,6 +15,7 @@
 #include "io_leaf.h"
 #include "io/io_worker.h"
 
+#include "host_file.h"
 #include "image_chunkmap.h"
 #include "log.h"
 #include "macroman.h"
@@ -23,7 +24,6 @@
 #include "peeler.h"
 #include "shell.h"
 #include "source.h"
-#include "storage_util.h"
 #include "udif_writer.h"
 #include "value.h"
 #include "vfs.h"

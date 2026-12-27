@@ -8,10 +8,10 @@
 #include "format_registry.h"
 
 #include "common.h"
+#include "host_file.h"
 #include "image_chunkmap.h"
 #include "image_moof.h"
 #include "log.h"
-#include "storage_util.h"
 
 #include <errno.h>
 #include <pthread.h>

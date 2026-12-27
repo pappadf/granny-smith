@@ -10,8 +10,8 @@
 #include "codec.h"
 #include "common.h"
 
+#include "host_file.h"
 #include "log.h"
-#include "storage_util.h"
 
 #include <errno.h>
 #include <limits.h>

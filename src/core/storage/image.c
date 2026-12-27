@@ -15,6 +15,7 @@
 #include "format_registry.h"
 #include "gcr.h"
 #include "gs_assert.h"
+#include "host_file.h"
 #include "image_capture.h"
 #include "image_internal.h"
 #include "image_moof.h"
@@ -24,7 +25,6 @@
 #include "platform.h"
 #include "source.h"
 #include "status.h"
-#include "storage_util.h"
 #include "udif_writer.h"
 
 #include <errno.h>

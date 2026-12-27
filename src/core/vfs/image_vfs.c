@@ -10,10 +10,10 @@
 #include "image_vfs.h"
 
 #include "format_registry.h"
+#include "host_file.h"
 #include "image.h"
 #include "namespace.h"
 #include "resource_fork.h"
-#include "storage_util.h"
 #include "job/job.h"
 
 #include <errno.h>

@@ -44,8 +44,8 @@
 #include <string.h>
 
 #include "display.h"
+#include "host_file.h"
 #include "log.h"
-#include "storage_util.h"
 #include "system.h"
 #include "event/event.h"
 

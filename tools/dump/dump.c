@@ -25,10 +25,10 @@
 #include "coff.h"
 #include "coff_dump.h"
 #include "common.h"
+#include "host_file.h"
 #include "pef.h"
 #include "pef_dump.h"
 #include "resource_fork.h"
-#include "storage_util.h"
 #include "symbols.h"
 #include "decoders/decoders.h"
 

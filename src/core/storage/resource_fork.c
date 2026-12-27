@@ -19,8 +19,8 @@
 #include "common.h"
 
 #include "codec.h"
+#include "host_file.h"
 #include "macroman.h"
-#include "storage_util.h"
 
 #include <errno.h>
 #include <stdio.h>

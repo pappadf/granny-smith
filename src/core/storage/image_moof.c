@@ -12,8 +12,8 @@
 #include "common.h"
 #include "format_registry.h"
 #include "gcr.h"
+#include "host_file.h"
 #include "log.h"
-#include "storage_util.h"
 
 #include <errno.h>
 #include <stdlib.h>
