@@ -327,170 +327,80 @@ PD_DEF_ST_INC_DEC(32)
 // written exactly where the architecture writes it.
 // ============================================================================
 
-#define PD_OP_ADD(bits, _d, _s, FL, STORE)                                                                             \
-    UINT(bits) _r = (UINT(bits))((_d) + (_s));                                                                         \
-    if (FL) {                                                                                                          \
-        UPDATE_C_ADD(_d, _s, _r);                                                                                      \
-        UPDATE_V_ADD(_d, _s, _r);                                                                                      \
-        UPDATE_N(_r);                                                                                                  \
-        UPDATE_Z(_r);                                                                                                  \
-        CC_X = CC_C;                                                                                                   \
-    } else {                                                                                                           \
-        CC_X = (_r) < (_d);                                                                                            \
-    }                                                                                                                  \
-    STORE(bits, _r)
-#define PD_OP_SUB(bits, _d, _s, FL, STORE)                                                                             \
-    UINT(bits) _r = (UINT(bits))((_d) - (_s));                                                                         \
-    if (FL) {                                                                                                          \
-        UPDATE_C_SUB(_d, _s, _r);                                                                                      \
-        UPDATE_V_SUB(_d, _s, _r);                                                                                      \
-        UPDATE_N(_r);                                                                                                  \
-        UPDATE_Z(_r);                                                                                                  \
-        CC_X = CC_C;                                                                                                   \
-    } else {                                                                                                           \
-        CC_X = (_r) > (_d);                                                                                            \
-    }                                                                                                                  \
-    STORE(bits, _r)
-#define PD_OP_LOGIC(bits, _d, _s, op, FL, STORE)                                                                       \
-    UINT(bits) _r = (UINT(bits))((_d)op(_s));                                                                          \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_r);                                                                                        \
-    }                                                                                                                  \
-    STORE(bits, _r)
-#define PD_OP_CMP(bits, _d, _s, FL)                                                                                    \
-    if (FL) {                                                                                                          \
-        UINT(bits) _r;                                                                                                 \
-        GENERIC_SUB(_d, _s, _r);                                                                                       \
-    }
-#define PD_OP_AND(bits, _d, _s, FL, STORE) PD_OP_LOGIC(bits, _d, _s, &, FL, STORE)
-#define PD_OP_OR(bits, _d, _s, FL, STORE)  PD_OP_LOGIC(bits, _d, _s, |, FL, STORE)
-#define PD_OP_EOR(bits, _d, _s, FL, STORE) PD_OP_LOGIC(bits, _d, _s, ^, FL, STORE)
+// The ALU bodies are cpu_ops.h's: ADD_BODY, SUB_BODY, LOGIC_BODY, CMP_BODY.
 
 // --- ea,Dn (S7P families): a = Dn, source by shape ---
 #define PD_B_ADD_EA_DN(bits, SRC, FL)                                                                                  \
     UINT(bits) _d = PD_RD(bits, e.a);                                                                                  \
     UINT(bits) _s = SRC;                                                                                               \
-    PD_OP_ADD(bits, _d, _s, FL, PD_STORE_A)
+    ADD_BODY(bits, _d, _s, FL, PD_STORE_A)
 #define PD_B_SUB_EA_DN(bits, SRC, FL)                                                                                  \
     UINT(bits) _s = SRC;                                                                                               \
     UINT(bits) _d = PD_RD(bits, e.a);                                                                                  \
-    PD_OP_SUB(bits, _d, _s, FL, PD_STORE_A)
+    SUB_BODY(bits, _d, _s, FL, PD_STORE_A)
 #define PD_B_AND_EA_DN(bits, SRC, FL)                                                                                  \
     UINT(bits) _d = PD_RD(bits, e.a);                                                                                  \
     UINT(bits) _s = SRC;                                                                                               \
-    PD_OP_AND(bits, _d, _s, FL, PD_STORE_A)
+    LOGIC_BODY(bits, _d, _s, &, FL, PD_STORE_A)
 #define PD_B_OR_EA_DN(bits, SRC, FL)                                                                                   \
     UINT(bits) _d = PD_RD(bits, e.a);                                                                                  \
     UINT(bits) _s = SRC;                                                                                               \
-    PD_OP_OR(bits, _d, _s, FL, PD_STORE_A)
+    LOGIC_BODY(bits, _d, _s, |, FL, PD_STORE_A)
 #define PD_B_CMP_EA_DN(bits, SRC, FL)                                                                                  \
     UINT(bits) _s = SRC;                                                                                               \
     UINT(bits) _d = PD_RD(bits, e.a);                                                                                  \
     (void)_d;                                                                                                          \
     (void)_s;                                                                                                          \
-    PD_OP_CMP(bits, _d, _s, FL)
+    CMP_BODY(bits, _d, _s, FL)
 #define PD_B_TST(bits, SRC, FL)                                                                                        \
     UINT(bits) _s = SRC;                                                                                               \
     (void)_s;                                                                                                          \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_s);                                                                                        \
-    }
+    TST_BODY(_s, FL)
 #define PD_B_CMPA(bits, SRC, FL)                                                                                       \
     UINT(bits) _s = SRC;                                                                                               \
     (void)_s;                                                                                                          \
-    if (FL) {                                                                                                          \
-        uint32_t _r;                                                                                                   \
-        GENERIC_SUB(PD_R(e.a), (uint32_t)(int32_t)(INT(bits))_s, _r);                                                  \
-    }
-#define PD_B_MULU(bits, SRC, FL)                                                                                       \
-    uint16_t _s = SRC;                                                                                                 \
-    uint16_t _d = (uint16_t)PD_R(e.a);                                                                                 \
-    uint32_t _r = (uint32_t)(uint16_t)_s * (uint32_t)_d;                                                               \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_r);                                                                                        \
-    }                                                                                                                  \
-    PD_R(e.a) = _r
-#define PD_B_MULS(bits, SRC, FL)                                                                                       \
-    uint16_t _s = SRC;                                                                                                 \
-    int16_t _d = (int16_t)PD_R(e.a);                                                                                   \
-    int32_t _r = (int32_t)(int16_t)_s * (int32_t)_d;                                                                   \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_r);                                                                                        \
-    }                                                                                                                  \
-    PD_R(e.a) = (uint32_t)_r
-#define PD_STORE_A(bits, v) PD_STD(bits, e.a, v)
+    CMP_BODY(32, PD_R(e.a), (uint32_t)(int32_t)(INT(bits))_s, FL)
+#define PD_B_MULU(bits, SRC, FL) MUL_W_BODY(uint, SRC, PD_R(e.a), FL)
+#define PD_B_MULS(bits, SRC, FL) MUL_W_BODY(int, SRC, PD_R(e.a), FL)
+#define PD_STORE_A(bits, v)      PD_STD(bits, e.a, v)
 
 // --- S7S singles ---
 #define PD_B_MOVEA(bits, SRC) PD_R(e.a) = (uint32_t)(int32_t)(INT(bits))(SRC)
 #define PD_B_ADDA(bits, SRC)  PD_R(e.a) += (uint32_t)(int32_t)(INT(bits))(SRC)
 #define PD_B_SUBA(bits, SRC)  PD_R(e.a) -= (uint32_t)(int32_t)(INT(bits))(SRC)
-// Division (cpu_ops.h DIV16U/DIV16S): the divide-by-zero trap is taken
-// before the CCR is touched, and PC is materialized before it can raise.
-// The ids are never elided and count as faulting for their predecessor.
-#define PD_B_DIVU(bits, SRC)                                                                                           \
-    uint16_t _divisor = SRC;                                                                                           \
-    if (!_divisor) {                                                                                                   \
+// Division: cpu_ops.h's DIVU_W_BODY / DIVS_W_BODY, the divide-by-zero trap
+// with PC materialized first.  The ids are never elided and count as
+// faulting for their predecessor.
+#define PD_DIV_ZERO                                                                                                    \
+    do {                                                                                                               \
         PD_MAT(_len);                                                                                                  \
         EXC_DIVIDE_BY_ZERO();                                                                                          \
         goto relookup;                                                                                                 \
-    } else {                                                                                                           \
-        CLEAR_NZVC();                                                                                                  \
-        uint32_t _quotient = PD_R(e.a) / (uint16_t)_divisor;                                                           \
-        if (_quotient > UINT16_MAX) {                                                                                  \
-            CC_V = CC_N = 1;                                                                                           \
-        } else {                                                                                                       \
-            uint32_t _remainder = PD_R(e.a) % (uint16_t)_divisor;                                                      \
-            PD_R(e.a) = (_remainder << 16) | (_quotient & 0xFFFF);                                                     \
-            CC_N = _quotient & 0x8000;                                                                                 \
-            CC_Z = (_quotient == 0);                                                                                   \
-        }                                                                                                              \
-    }
-// INT32_MIN / -1 has no representable quotient, and the C division is UB
-// (the wasm build's i32.div_s traps on it), so it is tested first.
-#define PD_B_DIVS(bits, SRC)                                                                                           \
-    uint16_t _divisor = SRC;                                                                                           \
-    int32_t _dividend = (int32_t)PD_R(e.a);                                                                            \
-    if (!_divisor) {                                                                                                   \
-        PD_MAT(_len);                                                                                                  \
-        EXC_DIVIDE_BY_ZERO();                                                                                          \
-        goto relookup;                                                                                                 \
-    } else if ((int16_t)_divisor == -1 && _dividend == INT32_MIN) {                                                    \
-        CLEAR_NZVC();                                                                                                  \
-        CC_V = CC_N = 1;                                                                                               \
-    } else {                                                                                                           \
-        CLEAR_NZVC();                                                                                                  \
-        int32_t _q = _dividend / (int16_t)_divisor;                                                                    \
-        if (_q > INT16_MAX || _q < INT16_MIN) {                                                                        \
-            CC_V = CC_N = 1;                                                                                           \
-        } else {                                                                                                       \
-            int32_t _remainder = _dividend % (int16_t)_divisor;                                                        \
-            PD_R(e.a) = ((uint32_t)_remainder << 16) | ((uint32_t)_q & 0xFFFF);                                        \
-            CC_N = _q & 0x8000;                                                                                        \
-            CC_Z = (_q == 0);                                                                                          \
-        }                                                                                                              \
-    }
+    } while (0)
+#define PD_B_DIVU(bits, SRC) DIVU_W_BODY(SRC, PD_R(e.a), PD_DIV_ZERO)
+#define PD_B_DIVS(bits, SRC) DIVS_W_BODY(SRC, PD_R(e.a), PD_DIV_ZERO)
 
 // --- Dn,ea read-modify-write (D6P families): b = Dn, destination by shape ---
 #define PD_B_ADD_DN_EA(bits, DST, FL)                                                                                  \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     UINT(bits) _s = PD_RD(bits, e.b);                                                                                  \
-    PD_OP_ADD(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    ADD_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
 #define PD_B_SUB_DN_EA(bits, DST, FL)                                                                                  \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     UINT(bits) _s = PD_RD(bits, e.b);                                                                                  \
-    PD_OP_SUB(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    SUB_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
 #define PD_B_AND_DN_EA(bits, DST, FL)                                                                                  \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     UINT(bits) _s = PD_RD(bits, e.b);                                                                                  \
-    PD_OP_AND(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    LOGIC_BODY(bits, _d, _s, &, FL, PD_STORE_DST_##DST)
 #define PD_B_OR_DN_EA(bits, DST, FL)                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     UINT(bits) _s = PD_RD(bits, e.b);                                                                                  \
-    PD_OP_OR(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    LOGIC_BODY(bits, _d, _s, |, FL, PD_STORE_DST_##DST)
 #define PD_B_EOR_DN_EA(bits, DST, FL)                                                                                  \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     UINT(bits) _s = PD_RD(bits, e.b);                                                                                  \
-    PD_OP_EOR(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    LOGIC_BODY(bits, _d, _s, ^, FL, PD_STORE_DST_##DST)
 // The stores by destination shape (displacement low/high per family).
 #define PD_STORE_DST_D(bits, v)   PD_ST_D(bits, v, 0)
 #define PD_STORE_DST_IND(bits, v) PD_ST_IND(bits, v, 0)
@@ -503,30 +413,30 @@ PD_DEF_ST_INC_DEC(32)
 #define PD_B_ADDI(bits, DST, FL)                                                                                       \
     UINT(bits) _s = (UINT(bits))e.c;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_HI);                                                                    \
-    PD_OP_ADD(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    ADD_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
 #define PD_B_SUBI(bits, DST, FL)                                                                                       \
     UINT(bits) _s = (UINT(bits))e.c;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_HI);                                                                    \
-    PD_OP_SUB(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    SUB_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
 #define PD_B_ANDI(bits, DST, FL)                                                                                       \
     UINT(bits) _s = (UINT(bits))e.c;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_HI);                                                                    \
-    PD_OP_AND(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    LOGIC_BODY(bits, _d, _s, &, FL, PD_STORE_DST_##DST)
 #define PD_B_ORI(bits, DST, FL)                                                                                        \
     UINT(bits) _s = (UINT(bits))e.c;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_HI);                                                                    \
-    PD_OP_OR(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    LOGIC_BODY(bits, _d, _s, |, FL, PD_STORE_DST_##DST)
 #define PD_B_EORI(bits, DST, FL)                                                                                       \
     UINT(bits) _s = (UINT(bits))e.c;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_HI);                                                                    \
-    PD_OP_EOR(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    LOGIC_BODY(bits, _d, _s, ^, FL, PD_STORE_DST_##DST)
 // CMPI reads its operand with update ((An)+ / -(An) move like a source).
 #define PD_B_CMPI(bits, DST, FL)                                                                                       \
     UINT(bits) _s = (UINT(bits))e.c;                                                                                   \
     UINT(bits) _d = PD_CMPI_LD_##DST(bits);                                                                            \
     (void)_d;                                                                                                          \
     (void)_s;                                                                                                          \
-    PD_OP_CMP(bits, _d, _s, FL)
+    CMP_BODY(bits, _d, _s, FL)
 #define PD_CMPI_LD_D(bits)   PD_RD(bits, e.a)
 #define PD_CMPI_LD_IND(bits) READ##bits(PD_R(e.a))
 #define PD_CMPI_LD_INC(bits) pd_ld_inc##bits(cpu, e.a)
@@ -538,11 +448,11 @@ PD_DEF_ST_INC_DEC(32)
 #define PD_B_ADDQ(bits, DST, FL)                                                                                       \
     UINT(bits) _s = (UINT(bits))e.b;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
-    PD_OP_ADD(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    ADD_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
 #define PD_B_SUBQ(bits, DST, FL)                                                                                       \
     UINT(bits) _s = (UINT(bits))e.b;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
-    PD_OP_SUB(bits, _d, _s, FL, PD_STORE_DST_##DST)
+    SUB_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
 // --- CLR ea (D6P) ---
 // Flags before the store when they are live (a faulting store leaves them
 // set, as on the 68000); the E2 twin (FL = PD_FLM) keeps its after-the-fact
@@ -656,117 +566,25 @@ PD_DEF_ST_INC_DEC(32)
     PD_CASE(PDF_##FAM, 0, 1, BITS, BODY(BITS, 1))                                                                      \
     PD_CASE(PDF_##FAM + 1, 0, 1, BITS, BODY(BITS, 0))
 
-// --- register-only unary bodies ---
-#define PD_B_NEG(bits, FL)                                                                                             \
-    UINT(bits) _d = PD_RD(bits, e.a);                                                                                  \
-    UINT(bits) _r = (UINT(bits))(0 - _d);                                                                              \
-    PD_STD(bits, e.a, _r);                                                                                             \
-    if (FL) {                                                                                                          \
-        UPDATE_Z(_r);                                                                                                  \
-        UPDATE_N(_r);                                                                                                  \
-        CC_C = CC_X = (_d > 0);                                                                                        \
-        CC_V = (_d & _r) >> (bits - 1) & 1;                                                                            \
-    } else {                                                                                                           \
-        CC_X = (_d > 0);                                                                                               \
-    }
-#define PD_B_NOT(bits, FL)                                                                                             \
-    UINT(bits) _d = PD_RD(bits, e.a);                                                                                  \
-    _d = (UINT(bits)) ~_d;                                                                                             \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_d);                                                                                        \
-    }                                                                                                                  \
-    PD_STD(bits, e.a, _d)
-#define PD_B_EXT_W(bits, FL)                                                                                           \
-    uint16_t _r = (uint16_t)S_EXT_8TO16(PD_R(e.a));                                                                    \
-    PD_STD16(e.a, _r);                                                                                                 \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_r);                                                                                        \
-    }
-#define PD_B_EXT_L(bits, FL)                                                                                           \
-    uint32_t _r = (uint32_t)S_EXT_16TO32(PD_R(e.a));                                                                   \
-    PD_R(e.a) = _r;                                                                                                    \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_r);                                                                                        \
-    }
-#define PD_B_EXTB_L(bits, FL)                                                                                          \
-    uint32_t _r = (uint32_t)(int32_t)(int8_t)PD_R(e.a);                                                                \
-    PD_R(e.a) = _r;                                                                                                    \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_r);                                                                                        \
-    }
-#define PD_B_SWAP(bits, FL)                                                                                            \
-    PD_R(e.a) = (PD_R(e.a) >> 16) | (PD_R(e.a) << 16);                                                                 \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(PD_R(e.a));                                                                                 \
-    }
-#define PD_B_MOVEQ(bits, FL)                                                                                           \
-    uint32_t _r = e.c;                                                                                                 \
-    PD_R(e.a) = _r;                                                                                                    \
-    if (FL) {                                                                                                          \
-        UPDATE_NZ_CLEAR_CV(_r);                                                                                        \
-    }
+// --- register-only unary bodies: cpu_ops.h's, the register by offset ---
+#define PD_B_NEG(bits, FL)    NEG_BODY(bits, PD_RD(bits, e.a), PD_STORE_A, FL)
+#define PD_B_NOT(bits, FL)    NOT_BODY(bits, PD_RD(bits, e.a), PD_STORE_A, FL)
+#define PD_B_EXT_W(bits, FL)  EXT_BODY(16, S_EXT_8TO16(PD_R(e.a)), PD_STORE_A, FL)
+#define PD_B_EXT_L(bits, FL)  EXT_BODY(32, S_EXT_16TO32(PD_R(e.a)), PD_STORE_A, FL)
+#define PD_B_EXTB_L(bits, FL) EXT_BODY(32, (int32_t)(int8_t)PD_R(e.a), PD_STORE_A, FL)
+#define PD_B_SWAP(bits, FL)   SWAP_BODY(PD_R(e.a), FL)
+#define PD_B_MOVEQ(bits, FL)  EXT_BODY(32, e.c, PD_STORE_A, FL)
 
-// --- shifts and rotates (SHIFT_RIGHT / ASHIFT_LEFT / LSHIFT_LEFT / ROTATE_*
-//     of cpu_ops.h with the register by offset; the count is the immediate
-//     in b or Dx & 63 through b) ---
-#define PD_CNT_I ((uint32_t)e.b)
-#define PD_CNT_R (PD_R(e.b) & 0x3Fu)
-#define PD_B_SHR(bits, CNT, OPX, FL)                                                                                   \
-    UINT(bits) d = PD_RD(bits, e.a);                                                                                   \
-    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
-    UINT(bits) r = (UINT(bits))(OPX);                                                                                  \
-    PD_STD(bits, e.a, r);                                                                                              \
-    if (FL) {                                                                                                          \
-        UPDATE_C_SHIFT_R(d, c, r);                                                                                     \
-        UPDATE_X_SHIFT(c);                                                                                             \
-        UPDATE_NZ_CLEAR_V(r);                                                                                          \
-    } else {                                                                                                           \
-        uint32_t _cc = c && (c > BITS(d) ? r : d & 1u << (c - 1));                                                     \
-        CC_X = (c && _cc) || (!c && CC_X);                                                                             \
-    }
-#define PD_B_ASL(bits, CNT, OPX, FL)                                                                                   \
-    UINT(bits) d = PD_RD(bits, e.a);                                                                                   \
-    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
-    UINT(bits) r = (UINT(bits))(OPX);                                                                                  \
-    PD_STD(bits, e.a, r);                                                                                              \
-    if (FL) {                                                                                                          \
-        UPDATE_C_SHIFT_L(d, c);                                                                                        \
-        UPDATE_X_SHIFT(c);                                                                                             \
-        UPDATE_N(r);                                                                                                   \
-        UPDATE_Z(r);                                                                                                   \
-        UPDATE_V_ASL(bits, d, c, r);                                                                                   \
-    } else {                                                                                                           \
-        uint32_t _cc = c && (c <= BITS(d)) && (d & 1u << (BITS(d) - c));                                               \
-        CC_X = (c && _cc) || (!c && CC_X);                                                                             \
-    }
-#define PD_B_LSL(bits, CNT, OPX, FL)                                                                                   \
-    UINT(bits) d = PD_RD(bits, e.a);                                                                                   \
-    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
-    UINT(bits) r = (UINT(bits))(OPX);                                                                                  \
-    PD_STD(bits, e.a, r);                                                                                              \
-    if (FL) {                                                                                                          \
-        UPDATE_C_SHIFT_L(d, c);                                                                                        \
-        UPDATE_X_SHIFT(c);                                                                                             \
-        UPDATE_NZ_CLEAR_V(r);                                                                                          \
-    } else {                                                                                                           \
-        uint32_t _cc = c && (c <= BITS(d)) && (d & 1u << (BITS(d) - c));                                               \
-        CC_X = (c && _cc) || (!c && CC_X);                                                                             \
-    }
+// --- shifts and rotates: the shared bodies of cpu_ops.h (SHIFT_R_BODY,
+//     ASL_BODY, LSL_BODY, ROTATE_BODY) with the register by offset; the count
+//     is the immediate in b or Dx & 63 through b ---
+#define PD_CNT_I                     ((uint32_t)e.b)
+#define PD_CNT_R                     (PD_R(e.b) & 0x3Fu)
+#define PD_B_SHR(bits, CNT, OPX, FL) SHIFT_R_BODY(bits, PD_RD(bits, e.a), PD_STORE_A, CNT, OPX, FL)
+#define PD_B_ASL(bits, CNT, OPX, FL) ASL_BODY(bits, PD_RD(bits, e.a), PD_STORE_A, CNT, OPX, FL)
+#define PD_B_LSL(bits, CNT, OPX, FL) LSL_BODY(bits, PD_RD(bits, e.a), PD_STORE_A, CNT, OPX, FL)
 #define PD_B_ROT(bits, CNT, SHIFT_EXPR, CARRY_EXPR, FL)                                                                \
-    UINT(bits) d = PD_RD(bits, e.a);                                                                                   \
-    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
-    UINT(bits) s = c & ((bits) - 1);                                                                                   \
-    UINT(bits) r = (UINT(bits))(SHIFT_EXPR);                                                                           \
-    (void)s;                                                                                                           \
-    PD_STD(bits, e.a, r);                                                                                              \
-    if (FL) {                                                                                                          \
-        CC_C = c ? (CARRY_EXPR) : 0;                                                                                   \
-        UPDATE_NZ_CLEAR_V(r);                                                                                          \
-    }
-#define PD_ROR_EXPR(bits)  ((d >> s) | (d << ((bits - s) & ((bits) - 1))))
-#define PD_ROL_EXPR(bits)  ((d << s) | (d >> ((bits - s) & ((bits) - 1))))
-#define PD_ROR_CARRY(bits) ((r >> ((bits) - 1)) & 1)
-#define PD_ROL_CARRY(bits) (r & 1)
+    ROTATE_BODY(bits, PD_RD(bits, e.a), PD_STORE_A, CNT, SHIFT_EXPR, CARRY_EXPR, FL)
 // The per-size shift expressions, as the switch core spells them.
 #define PD_ASR_EXPR8  ((int8_t)d >> MIN(c, 7))
 #define PD_ASR_EXPR16 ((int16_t)d >> MIN(c, 15))
@@ -794,29 +612,23 @@ PD_DEF_ST_INC_DEC(32)
     PD_CASE(PDF_LSL_##SZ##_I + 1, 0, 1, BITS, PD_B_LSL(BITS, PD_CNT_I, PD_SL_EXPR##BITS, 0))                           \
     PD_CASE(PDF_LSL_##SZ##_R, 0, 1, BITS, PD_B_LSL(BITS, PD_CNT_R, PD_SL_EXPR##BITS, 1))                               \
     PD_CASE(PDF_LSL_##SZ##_R + 1, 0, 1, BITS, PD_B_LSL(BITS, PD_CNT_R, PD_SL_EXPR##BITS, 0))                           \
-    PD_CASE(PDF_ROR_##SZ##_I, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, PD_ROR_EXPR(BITS), PD_ROR_CARRY(BITS), 1))          \
-    PD_CASE(PDF_ROR_##SZ##_I + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, PD_ROR_EXPR(BITS), PD_ROR_CARRY(BITS), 0))      \
-    PD_CASE(PDF_ROR_##SZ##_R, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, PD_ROR_EXPR(BITS), PD_ROR_CARRY(BITS), 1))          \
-    PD_CASE(PDF_ROR_##SZ##_R + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, PD_ROR_EXPR(BITS), PD_ROR_CARRY(BITS), 0))      \
-    PD_CASE(PDF_ROL_##SZ##_I, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, PD_ROL_EXPR(BITS), PD_ROL_CARRY(BITS), 1))          \
-    PD_CASE(PDF_ROL_##SZ##_I + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, PD_ROL_EXPR(BITS), PD_ROL_CARRY(BITS), 0))      \
-    PD_CASE(PDF_ROL_##SZ##_R, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, PD_ROL_EXPR(BITS), PD_ROL_CARRY(BITS), 1))          \
-    PD_CASE(PDF_ROL_##SZ##_R + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, PD_ROL_EXPR(BITS), PD_ROL_CARRY(BITS), 0))
+    PD_CASE(PDF_ROR_##SZ##_I, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, ROR_EXPR(BITS), ROR_CARRY(BITS), 1))                \
+    PD_CASE(PDF_ROR_##SZ##_I + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, ROR_EXPR(BITS), ROR_CARRY(BITS), 0))            \
+    PD_CASE(PDF_ROR_##SZ##_R, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, ROR_EXPR(BITS), ROR_CARRY(BITS), 1))                \
+    PD_CASE(PDF_ROR_##SZ##_R + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, ROR_EXPR(BITS), ROR_CARRY(BITS), 0))            \
+    PD_CASE(PDF_ROL_##SZ##_I, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, ROL_EXPR(BITS), ROL_CARRY(BITS), 1))                \
+    PD_CASE(PDF_ROL_##SZ##_I + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_I, ROL_EXPR(BITS), ROL_CARRY(BITS), 0))            \
+    PD_CASE(PDF_ROL_##SZ##_R, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, ROL_EXPR(BITS), ROL_CARRY(BITS), 1))                \
+    PD_CASE(PDF_ROL_##SZ##_R + 1, 0, 1, BITS, PD_B_ROT(BITS, PD_CNT_R, ROL_EXPR(BITS), ROL_CARRY(BITS), 0))
 
-// --- bit operations on Dn ---
+// --- bit operations on Dn: cpu_ops.h's BTST_BODY / BIT_BODY over the
+//     register by offset (the bit number is already reduced to 0-31) ---
 #define PD_B_BTST(bits, BIT, FL)                                                                                       \
-    uint32_t _mask = 1u << (BIT);                                                                                      \
-    (void)_mask;                                                                                                       \
-    if (FL) {                                                                                                          \
-        CC_Z = !(PD_R(e.a) & _mask);                                                                                   \
-    }
+    uint32_t mask = 1u << (BIT);                                                                                       \
+    BTST_BODY(32, mask, PD_R(e.a), FL)
 #define PD_B_BITOP(bits, BIT, OPX, FL)                                                                                 \
-    uint32_t _mask = 1u << (BIT);                                                                                      \
-    uint32_t _dst = PD_R(e.a);                                                                                         \
-    if (FL) {                                                                                                          \
-        CC_Z = !(_dst & _mask);                                                                                        \
-    }                                                                                                                  \
-    PD_R(e.a) = (OPX)
+    uint32_t mask = 1u << (BIT);                                                                                       \
+    BIT_BODY(32, mask, PD_R(e.a), OPX, PD_STORE_A, FL)
 #define PD_BIT_I ((uint32_t)e.b)
 #define PD_BIT_D (PD_R(e.b) & 0x1Fu)
 
@@ -833,87 +645,18 @@ PD_DEF_ST_INC_DEC(32)
     }                                                                                                                  \
     (void)_d;                                                                                                          \
     (void)_s;                                                                                                          \
-    PD_OP_CMP(bits, _d, _s, FL)
+    CMP_BODY(bits, _d, _s, FL)
 
-// --- MOVEM helpers: the staged, restart-safe loops of cpu_internal.h with
-//     the mask and the resolved address passed in ---
+// --- MOVEM: cpu_internal.h's transfers (movem_load, movem_store,
+//     movem_store_predec) with the mask and the resolved address ---
+// Memory to registers; postinc_off >= 0 is (An)+'s register, which the
+// caller has already stepped as calculate_ea does: a fault puts it back (the
+// retry steps it), success leaves it past the last operand.
 static inline void pd_movem_to_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t ea, int bits, int postinc_off) {
-    // Mask bit i is register i of the contiguous d[8], a[8] file (D0-D7
-    // then A0-A7, cpu_pd_classify.h asserts the layout): visit only the set
-    // bits, staged so a fault partway leaves every register untouched.
-    uint32_t staged[16];
     uint32_t ea0 = ea;
-    for (unsigned m = mask; m; m &= m - 1) {
-        unsigned i = (unsigned)__builtin_ctz(m);
-        uint32_t v = bits == 16 ? (uint32_t)(int32_t)(int16_t)READ16(ea) : READ32(ea);
-        ea += (uint32_t)bits >> 3;
-        if (g_bus_error_pending) {
-            if (postinc_off >= 0)
-                PD_R((uint8_t)postinc_off) = ea0; // undo the caller's early (An)+ step: the retry steps it
-            return;
-        }
-        staged[i] = v;
-    }
-    for (unsigned m = mask; m; m &= m - 1) {
-        unsigned i = (unsigned)__builtin_ctz(m);
-        PD_R((uint8_t)(offsetof(cpu_t, d) + 4u * i)) = staged[i];
-    }
+    bool ok = movem_load(cpu, mask, &ea, bits);
     if (postinc_off >= 0)
-        PD_R((uint8_t)postinc_off) = ea; // (An)+ lands past the last register
-}
-
-static inline void pd_movem_from_regs_predec(cpu_t *restrict cpu, uint16_t mask, uint8_t an_off, int bits) {
-    int step = bits >> 3;
-    int an = (an_off - (int)offsetof(cpu_t, a)) / 4;
-    uint32_t addr = cpu->a[an];
-    for (int i = 0; i < 8; i++)
-        if (mask & (1 << i)) {
-            addr -= (uint32_t)step;
-            uint32_t val = cpu->a[7 - i];
-            if (CPU_IS_020PLUS(cpu) && (7 - i) == an)
-                val -= (uint32_t)step; // 030+: An-step when An is the base
-            if (bits == 16)
-                WRITE16(addr, (uint16_t)val);
-            else
-                WRITE32(addr, val);
-            if (g_bus_error_pending)
-                return; // leave An unchanged for the retry
-        }
-    for (int i = 0; i < 8; i++)
-        if (mask & (0x100 << i)) {
-            addr -= (uint32_t)step;
-            if (bits == 16)
-                WRITE16(addr, (uint16_t)cpu->d[7 - i]);
-            else
-                WRITE32(addr, cpu->d[7 - i]);
-            if (g_bus_error_pending)
-                return;
-        }
-    cpu->a[an] = addr;
-}
-
-static inline void pd_movem_from_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t ea, int bits) {
-    int step = bits >> 3;
-    for (int i = 0; i < 8; i++)
-        if (mask & (1 << i)) {
-            if (bits == 16)
-                WRITE16(ea, (uint16_t)cpu->d[i]);
-            else
-                WRITE32(ea, cpu->d[i]);
-            ea += (uint32_t)step;
-            if (g_bus_error_pending)
-                return;
-        }
-    for (int i = 0; i < 8; i++)
-        if (mask & (0x100 << i)) {
-            if (bits == 16)
-                WRITE16(ea, (uint16_t)cpu->a[i]);
-            else
-                WRITE32(ea, cpu->a[i]);
-            ea += (uint32_t)step;
-            if (g_bus_error_pending)
-                return;
-        }
+        PD_R((uint8_t)postinc_off) = ok ? ea : ea0;
 }
 
 // PUSH with the write-first ordering of cpu_ops.h.
@@ -1139,20 +882,20 @@ top:
             // ---- T0: bit operations on Dn ----
             PD_CASE(PDF_BTST_I_D, 0, 2, 32, PD_B_BTST(32, PD_BIT_I, 1))
             PD_CASE(PDF_BTST_I_D + 1, 0, 2, 32, PD_B_BTST(32, PD_BIT_I, 0))
-            PD_CASE(PDF_BCHG_I_D, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, _dst ^ _mask, 1))
-            PD_CASE(PDF_BCHG_I_D + 1, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, _dst ^ _mask, 0))
-            PD_CASE(PDF_BCLR_I_D, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, _dst & ~_mask, 1))
-            PD_CASE(PDF_BCLR_I_D + 1, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, _dst & ~_mask, 0))
-            PD_CASE(PDF_BSET_I_D, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, _dst | _mask, 1))
-            PD_CASE(PDF_BSET_I_D + 1, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, _dst | _mask, 0))
+            PD_CASE(PDF_BCHG_I_D, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, dst ^ mask, 1))
+            PD_CASE(PDF_BCHG_I_D + 1, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, dst ^ mask, 0))
+            PD_CASE(PDF_BCLR_I_D, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, dst & ~mask, 1))
+            PD_CASE(PDF_BCLR_I_D + 1, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, dst & ~mask, 0))
+            PD_CASE(PDF_BSET_I_D, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, dst | mask, 1))
+            PD_CASE(PDF_BSET_I_D + 1, 0, 2, 32, PD_B_BITOP(32, PD_BIT_I, dst | mask, 0))
             PD_CASE(PDF_BTST_D_D, 0, 1, 32, PD_B_BTST(32, PD_BIT_D, 1))
             PD_CASE(PDF_BTST_D_D + 1, 0, 1, 32, PD_B_BTST(32, PD_BIT_D, 0))
-            PD_CASE(PDF_BCHG_D_D, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, _dst ^ _mask, 1))
-            PD_CASE(PDF_BCHG_D_D + 1, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, _dst ^ _mask, 0))
-            PD_CASE(PDF_BCLR_D_D, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, _dst & ~_mask, 1))
-            PD_CASE(PDF_BCLR_D_D + 1, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, _dst & ~_mask, 0))
-            PD_CASE(PDF_BSET_D_D, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, _dst | _mask, 1))
-            PD_CASE(PDF_BSET_D_D + 1, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, _dst | _mask, 0))
+            PD_CASE(PDF_BCHG_D_D, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, dst ^ mask, 1))
+            PD_CASE(PDF_BCHG_D_D + 1, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, dst ^ mask, 0))
+            PD_CASE(PDF_BCLR_D_D, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, dst & ~mask, 1))
+            PD_CASE(PDF_BCLR_D_D + 1, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, dst & ~mask, 0))
+            PD_CASE(PDF_BSET_D_D, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, dst | mask, 1))
+            PD_CASE(PDF_BSET_D_D + 1, 0, 1, 32, PD_B_BITOP(32, PD_BIT_D, dst | mask, 0))
 
             // ---- T0: CMPM, EXG, ABCD/SBCD ----
             PD_CASE(PDF_CMPM_B, 1, 1, 8, PD_B_CMPM(8, 1))
@@ -1327,37 +1070,37 @@ top:
         case PDF_MOVEM_W_R_DEC: {
             PD_ENTER(2);
             PD_MAT(2);
-            pd_movem_from_regs_predec(cpu, (uint16_t)e.c, e.a, 16);
+            movem_store_predec(cpu, (uint16_t)e.c, (e.a - (int)offsetof(cpu_t, a)) / 4, 16);
             PD_NEXT(2);
         }
         case PDF_MOVEM_L_R_DEC: {
             PD_ENTER(2);
             PD_MAT(2);
-            pd_movem_from_regs_predec(cpu, (uint16_t)e.c, e.a, 32);
+            movem_store_predec(cpu, (uint16_t)e.c, (e.a - (int)offsetof(cpu_t, a)) / 4, 32);
             PD_NEXT(2);
         }
         case PDF_MOVEM_W_R_IND: {
             PD_ENTER(2);
             PD_MAT(2);
-            pd_movem_from_regs(cpu, (uint16_t)e.c, PD_R(e.a), 16);
+            movem_store(cpu, (uint16_t)e.c, PD_R(e.a), 16);
             PD_NEXT(2);
         }
         case PDF_MOVEM_L_R_IND: {
             PD_ENTER(2);
             PD_MAT(2);
-            pd_movem_from_regs(cpu, (uint16_t)e.c, PD_R(e.a), 32);
+            movem_store(cpu, (uint16_t)e.c, PD_R(e.a), 32);
             PD_NEXT(2);
         }
         case PDF_MOVEM_W_R_D16: {
             PD_ENTER(3);
             PD_MAT(3);
-            pd_movem_from_regs(cpu, (uint16_t)e.c, PD_R(e.a) + (uint32_t)PD_DISP_HI, 16);
+            movem_store(cpu, (uint16_t)e.c, PD_R(e.a) + (uint32_t)PD_DISP_HI, 16);
             PD_NEXT(3);
         }
         case PDF_MOVEM_L_R_D16: {
             PD_ENTER(3);
             PD_MAT(3);
-            pd_movem_from_regs(cpu, (uint16_t)e.c, PD_R(e.a) + (uint32_t)PD_DISP_HI, 32);
+            movem_store(cpu, (uint16_t)e.c, PD_R(e.a) + (uint32_t)PD_DISP_HI, 32);
             PD_NEXT(3);
         }
         case PDF_MOVEM_W_INC_R: {

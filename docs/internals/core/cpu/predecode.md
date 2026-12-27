@@ -106,9 +106,12 @@ These invariants keep the two executors byte-identical (§6):
 2. **One source of truth for semantics.**
    - A T1 entry runs the core's own `OP_` body (§3.4).
    - A T2 step runs the unmodified tree.
-   - A T0 handler uses the same condition-code macros, memory accessors
-     and restart rules as the switch core, so raw flag words, register
-     roll-back on fault, and access order all match.
+   - A T0 handler runs the switch core's own operation body: one shared
+     body per instruction family in `cpu_ops.h` / `cpu_internal.h`,
+     parameterised on its operand values, its store and the flag
+     liveness `FL` (§3.6, §3.8), which the switch core expands with `FL = 1`.
+     Raw flag words, register roll-back on fault, and access order match
+     by construction, and a fix to a body reaches both executors.
 3. **The cache is derived state.** It is never checkpointed (§5).  Any
    doubt about a block (memory map change, elision-level change, a store
    into the page) ends with the block, or the affected entries, being
@@ -739,13 +742,21 @@ case ID: {
   An and restores it if any fault is pending after the store
   (`PD_SAVE_SRC_*` / `PD_RESTORE_SRC_*`), matching the switch core's MOVE
   restart rule.
-- **Condition codes** use the switch core's own macros (`UPDATE_C_ADD`,
-  `UPDATE_NZ_CLEAR_CV`, `GENERIC_SUB`, …), so the raw flag words are
-  bit-identical, which checkpoint equality requires.
+- **Operation bodies** are the switch core's (`cpu_ops.h`): `ADD_BODY`,
+  `SUB_BODY`, `LOGIC_BODY`, `CMP_BODY` (ALU, immediate and quick forms),
+  `SHIFT_R_BODY`, `ASL_BODY`, `LSL_BODY`, `ROTATE_BODY` (register shifts and
+  rotates), `NEG_BODY`, `NOT_BODY`, `EXT_BODY` (EXT, EXTB, MOVEQ),
+  `SWAP_BODY`, `TST_BODY`, `MUL_W_BODY`, `DIVU_W_BODY` / `DIVS_W_BODY`,
+  `BIT_BODY` / `BTST_BODY`, `LINK_BODY` / `UNLK_BODY`.  Each takes the
+  operand values, a `STORE(bits, v)` and `FL`; the T0 case binds them to its
+  entry fields, the switch core to its effective-address accessors with
+  `FL = 1`.  The raw flag words are therefore bit-identical, which
+  checkpoint equality requires.
 - **The stack** (`PD_PUSH32`) uses `cpu_ops.h`'s write-first order: write
   at `SP - 4`, then update SP only if no fault is pending.
-- **MOVEM** uses the staged, restart-safe loops of `cpu_internal.h`
-  (`pd_movem_to_regs`, `pd_movem_from_regs`, `pd_movem_from_regs_predec`).
+- **MOVEM** uses the switch core's staged, restart-safe transfers of
+  `cpu_internal.h` (`movem_load`, `movem_store`, `movem_store_predec`) with
+  the entry's mask and address (`pd_movem_to_regs` adds the `(An)+` step).
 
 Branches:
 - `Bcc` has one case per condition and per in/out (`PD_BCC_CASES`).  An
@@ -827,7 +838,7 @@ Not overwriters:
 **The twin's body** is the same macro instantiated with flag-liveness
 argument `FL = 0`.  The compiler folds the `if (FL)` blocks away:
 - **X is still written wherever the architecture writes X.**  For example,
-  `PD_OP_ADD`'s no-flags arm computes `CC_X = (r < d)`.  X is not part of
+  `ADD_BODY`'s no-flags arm computes `CC_X = (r < d)`.  X is not part of
   NZVC, and the overwriter rule says nothing about it.
 - **Pure-flag ops** (TST, CMP, CMPA, CMPM) still perform their operand
   reads (address updates, faults and device side effects all happen), but
@@ -1502,8 +1513,10 @@ Measured, then reverted; recorded so they are not retried blind:
      operation, write the body once against `FL` and let the pair macros
      (`PD_S7P`, `PD_D6P`, `PD_PAIR`, `PD_MV_SIZE`) stamp both ids.
    - On the PowerPC, use `PPD_CASE` / `PPD_PAIR`.
-   - Use the switch core's flag macros and accessors, never local
-     re-implementations.
+   - Use the switch core's operation body (`cpu_ops.h`), never a local
+     re-implementation; if the switch core has none for the operation in
+     a parameterised form, give it one (operand values, `STORE`, `FL`) and
+     expand it in both executors.
 4. **Verify.**
    - Run every CPU suite both ways (`CPU_TEST_PREDECODE=0/1`, and
      `CPU_TEST_ELIDE=0/1/2` on the 68K).
