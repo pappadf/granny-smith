@@ -25,7 +25,8 @@ one interpreter for the byte stream, whichever front end delivers it.
  guest driver ──LLAP/ATP/PAP──► appletalk_imagewriter.c ─┤
  script ──feed() / feed_file()───────────────────────────┤
                                                          ▼
-                   iw_printer.c   device: settings, connection, jobs, object, checkpoint
+                   iw_printer.c   device: settings, connection, jobs, checkpoint
+                   iw_printer_class.c  the object: attributes, methods, build
                      iw_interp.c  parser, commands, line buffer, paper motion
                      iw_page.c    one sheet: 1-bit planes per ribbon band
                      iw_font.c    glyph lookup (iw_font_data.c, generated)
@@ -42,7 +43,8 @@ one interpreter for the byte stream, whichever front end delivers it.
 | `src/core/printer/iw_font.{c,h}`, `iw_font_data.{c,h}` | Glyphs: the generated tables (ImageWriter II draft, correspondence, NLQ, both proportional sets; the original ImageWriter's fixed and proportional sets), a built-in 5×7 placeholder where no table exists |
 | `src/core/printer/pdf_writer.{c,h}` | A small PDF 1.4 writer: pages added as 1-bit stencils or 4-bit indexed images, compressed as they come; no dates, so the same pages give the same bytes |
 | `src/core/printer/printer_sink.{c,h}` | The platform sinks (`printer_sink_document`, `_capture`, `_status`) with weak defaults |
-| `src/core/printer/iw_printer.{c,h}` | The device: settings, connection, input queue and scheduler events, jobs, the object model, the checkpoint block |
+| `src/core/printer/iw_printer.{c,h}` | The device: settings, connection, input queue and scheduler events, jobs, the checkpoint block |
+| `src/core/printer/iw_printer_class.c`, `iw_printer_internal.h` | The object surface (the `imagewriter` class: attributes, methods, its build operations) over the device's state and operations, which the internal header shares with it |
 | `src/core/network/appletalk_imagewriter.c` | The LocalTalk Option card's PAP server |
 
 ## 2. The interpreter
@@ -258,8 +260,11 @@ card over.
 `buffered`, `buffer_peak`, `buffer_waits`, `dropped`, `last_job_pages`,
 `last_outcome`, `last_pdf_crc`, `last_pdf_bytes`; read-outs `pitch`,
 `line_spacing`, `soft_switches`; methods `eject()`, `reset()`, `feed(data)`,
-`feed_file(path)`. `machine.serial.<ch>.device` names a device plugged into a
-channel. `help machine.printer` has the full text.
+`feed_file(path)`. `model`, `connection`, `paper`, `paper_mode`,
+`buffer_model` and `dot_shape` are enum attributes: their values are names,
+completion and the object view offer them, and any other name is refused
+before the setter runs. `machine.serial.<ch>.device` names a device plugged
+into a channel. `help machine.printer` has the full text.
 
 ## 9. Checkpoints
 
