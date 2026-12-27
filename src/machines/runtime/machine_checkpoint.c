@@ -10,6 +10,7 @@
 #include "machine_irq.h"
 
 #include "adb.h"
+#include "adb_transceiver.h"
 #include "appletalk.h"
 #include "asc.h"
 #include "checkpoint.h"
@@ -171,18 +172,22 @@ const class_desc_t irq_router_class = {
 static void *adb_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
     adb_t *adb = adb_init(cfg->scheduler);
-    struct object *bus = adb ? adb_attach_object(adb, object_parent(self), object_name(self)) : NULL;
-    if (!bus) {
+    adb_xcvr_t *x = adb ? adb_xcvr_init(adb, cfg->scheduler) : NULL;
+    struct object *node = x ? adb_xcvr_attach_object(x, object_parent(self), object_name(self)) : NULL;
+    if (!node) {
+        adb_xcvr_delete(x);
         adb_delete(adb);
         return NULL;
     }
-    return adb;
+    return x;
 }
 static void adb_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
-    adb_delete(state);
+    adb_t *adb = adb_xcvr_bus(state);
+    adb_xcvr_delete(state);
+    adb_delete(adb);
 }
-// The bus node the transceiver's construct makes (adb_attach_object)
+// The bus node the transceiver's construct makes (adb_xcvr_attach_object)
 static void adb_build_made(const void *params, struct object_emit *e) {
     (void)params;
     adb_bus_made(e);
@@ -373,9 +378,10 @@ void machine_connect_rtc_via1(rtc_t *rtc, via_t *via1) {
     pulse_connect(rtc_one_hz(rtc), via_ctl_pulse_in, via_ctl(via1, 0, 1));
 }
 
-void machine_connect_adb_via1(adb_t *adb, via_t *via1) {
-    *adb_host_link(adb) = (via_sr_link_t){.ops = &via_sr_link_ops, .peer = via1};
-    via_connect_pin(adb_int_line(adb), via1, 1, 3);
+void machine_connect_adb_via1(adb_xcvr_t *x, via_t *via1) {
+    *adb_xcvr_host_link(x) = (via_sr_link_t){.ops = &via_sr_link_ops, .peer = via1};
+    via_connect_pin(adb_xcvr_int_line(x), via1, 1, 3);
+    pulse_connect(adb_data(adb_xcvr_bus(x)), adb_xcvr_data_in, x); // new data on its bus
 }
 
 void machine_connect_cuda_via1(cuda_t *cuda, via_t *via1, rtc_t *rtc) {

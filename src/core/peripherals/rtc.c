@@ -469,6 +469,30 @@ const rtc_store_ops_t rtc_store_ops = {.get_seconds = store_get_seconds,
                                        .pram_read = store_pram_read,
                                        .pram_write = store_pram_write};
 
+// The unconnected store (rtc.h): zero, writes dropped
+static uint32_t none_get_seconds(void *peer) {
+    (void)peer;
+    return 0;
+}
+static void none_set_seconds(void *peer, uint32_t s) {
+    (void)peer;
+    (void)s;
+}
+static uint8_t none_pram_read(void *peer, uint8_t addr) {
+    (void)peer;
+    (void)addr;
+    return 0;
+}
+static void none_pram_write(void *peer, uint8_t addr, uint8_t value) {
+    (void)peer;
+    (void)addr;
+    (void)value;
+}
+const rtc_store_ops_t rtc_store_none = {.get_seconds = none_get_seconds,
+                                        .set_seconds = none_set_seconds,
+                                        .pram_read = none_pram_read,
+                                        .pram_write = none_pram_write};
+
 line_t *rtc_data(rtc_t *rtc) {
     return &rtc->data;
 }

@@ -31,7 +31,7 @@
 #include "slot_tables.h"
 #include "system_internal.h" // full config_t definition
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "appletalk.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
@@ -169,7 +169,7 @@ typedef struct compact_state {
     via_t *via1;
     scc_t *scc;
     rtc_t *rtc;
-    adb_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
+    adb_xcvr_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
     scsi_t *scsi; // NULL on the 128K and 512K
     floppy_t *floppy;
 } compact_state_t;
@@ -943,7 +943,7 @@ static void compact_via_pb(void *context, uint8_t output, uint8_t changed) {
     // BBU PB4/PB5: the ADB state lines ST0/ST1 -> the transceiver.  (PB3,
     // vFDBInt, is its interrupt input.)
     if (bbu)
-        adb_port_b_output(st->adb, output);
+        adb_xcvr_port_b_output(st->adb, output);
     // PB0-PB2: RTC enable, clock and data
     rtc_via1_pb_output(st->rtc, output);
     // BBU PB6 vH4: the SCSI interrupt mask

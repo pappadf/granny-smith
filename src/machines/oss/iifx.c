@@ -1455,7 +1455,7 @@ static void iifx_children(const void *params, struct object_emit *e) {
                      &(asc_params_t){.mix = ASC_MIX_CH_A});
     // The IIfx's ADB bus is bit-banged by the SWIM IOP firmware ($F032 in
     // iop-swim.bin), not by VIA1's shift register: slot-3 traffic on the SWIM
-    // IOP calls adb_iop_transact() directly
+    // IOP calls adb_transact() directly
     object_emit_with(e, "scc_iop", &iop_scc_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
                      &(machine_iop_params_t){.kind = SccIopNum});
     object_emit_with(e, "swim_iop", &iop_swim_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),

@@ -8,6 +8,8 @@ TEST_HARNESS := none
 STUBS        := machine_object assert
 EXTRA_SRCS   := ../../../../src/core/job/seam.c \
               ../../../../src/core/peripherals/adb.c \
+                ../../../../src/core/peripherals/adb_transceiver.c \
+                ../../../../src/core/peripherals/adb_mcu_link.c \
                 ../../../../src/core/object/object.c \
                 ../../../../src/core/object/parse.c \
                 ../../../../src/core/object/value.c \

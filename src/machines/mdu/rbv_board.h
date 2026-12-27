@@ -43,7 +43,7 @@ typedef struct rbv_board_spec {
 // The devices the boards share, built by the engine (machine_build.h), as
 // the family's typed pointers to them.
 typedef struct rbv_board_devs {
-    struct adb *adb; // the transceiver's, or the companion's
+    struct adb_xcvr *adb; // the VIA-side transceiver (NULL where Egret or Cuda has the bus)
     struct scsi *scsi;
     struct asc *asc;
     struct floppy *floppy;

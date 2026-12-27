@@ -142,6 +142,9 @@ typedef struct rtc_store {
     void *peer;
 } rtc_store_t;
 extern const rtc_store_ops_t rtc_store_ops;
+// The unconnected store a holder starts with: the clock reads zero, PRAM
+// reads zero, writes are dropped.
+extern const rtc_store_ops_t rtc_store_none;
 
 // The RTC's outputs, connected by the board: the serial data pin it drives
 // (VIA1 PB0 on the transceiver-RTC machines; every bit it shifts out is

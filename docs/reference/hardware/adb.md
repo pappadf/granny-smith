@@ -412,7 +412,7 @@ receiving its input unasked.
 
 The state is real, not readback: a device with bit 13 clear still answers
 when it is polled, but it no longer raises the SRQ path — neither the VIA
-transceiver's `adb_idle_talk_event` nor the shared `adb_autopoll_next`
+transceiver's `adb_idle_talk_event` nor the microcontrollers' shared `adb_autopoll_next`
 counts it as "another device is asking". If it did not change behaviour the
 bit would be decoration.
 
@@ -766,7 +766,7 @@ For the VIA-side transceiver, `adb_idle_talk_event` is that Talk:
    fires and nothing is rescheduled — new data schedules the next Talk.
 
 Egret and Cuda auto-poll in firmware and are modelled the same way
-(`egret_adb_service`, `cuda_adb_service`): `adb_set_data_hook` tells them when a
+(`adb_mcu_service`, their shared engine): the bus's `adb_data` pulse tells them when a
 device gets data; with auto-poll on, they run a Talk (`*_adb_talk_event`, timed
 by `adb_autopoll_talk_ns`) paced by the host's own poll period
 (`SetAutoPollRate`, $14, in milliseconds; read back with $16; 11 ms by
@@ -820,13 +820,13 @@ The ADB controller is driven primarily by the port B output callback:
    callback forwarding to a no-op `adb_shift_byte` now register `NULL`;
    `via.c` tolerates that.
 
-2. **`adb_port_b_output` (output_cb)**: The main entry point. Called by the
+2. **`adb_xcvr_port_b_output` (output_cb)**: The main entry point. Called by the
    machine layer on **every** VIA1 port B write — not only on an ST change.
-   The ST-transition filter is here, in `adb.c`, not in the machine glue:
+   The ST-transition filter is here, in `adb_transceiver.c`, not in the machine glue:
    PB0–PB2 are the RTC's bit-banged serial lines and the ROM drives them
    constantly, so a write whose PB5:PB4 do not change is not an ADB event
    (BUG-004). The shadow it compares against, `last_port_b`, is part of the
-   checkpointed ADB state and starts at `$30` (ST idle). Handles all four
+   transceiver's checkpointed state and starts at `$30` (ST idle). Handles all four
    states:
 
    - **State 0 (CMD)**: Read the command byte directly from `via_read_sr()`.
@@ -855,7 +855,7 @@ The ADB controller is driven primarily by the port B output callback:
 ### Port B Change Filtering
 
 The machine layer (`se30.c`) forwards **every** VIA1 port B write to
-`adb_port_b_output`; the ST-transition filter lives in `adb.c`, which compares
+`adb_xcvr_port_b_output`; the ST-transition filter lives in `adb_transceiver.c`, which compares
 each write against its `last_port_b` shadow and ignores writes whose PB5:PB4 do
 not change. The ROM frequently writes port B to update other bits (sound
 volume, overlay control, the RTC's bit-banged serial lines) without changing
@@ -879,7 +879,7 @@ EVEN/ODD handler, which would normally schedule another `deliver_next_byte`.
 
 The `dummy_sent` flag records this:
 - Set to `true` when the dummy byte is delivered in `adb_deliver_next_byte()`
-- Cleared when a new command is decoded in `adb_decode_command()`
+- Cleared when a new command is decoded in `xcvr_decode_command()`
 - The IDLE handler uses it to tell an aborted Talk (reply prepared, nothing
   fetched, no dummy sent) from a completed one
 
@@ -889,7 +889,7 @@ The ROM writes the command to SR (`$40807406`, ACR already in mode 7) about
 120 CPU cycles *before* it writes ST1:ST0 = CMD to port B (`$408073DC`), with
 interrupts masked in between. `via.c` used to schedule its generic 8-VIA-cycle
 shift-out completion (~160 CPU cycles) at that SR write and rely on
-`adb_port_b_output`'s `via_cancel_pending_shift()` to cancel it at the port-B
+`adb_xcvr_port_b_output`'s `via_cancel_pending_shift()` to cancel it at the port-B
 write. On the wrong E-clock phase the timer won first: IFR_SR was set before
 the command was even started, the ROM took the interrupt as the command
 completion, stepped to EVEN, and read the SR — still holding the command byte
@@ -958,7 +958,7 @@ triggering spurious `sr_shift_complete` callbacks. Fix: no `shift_cb` is
 registered at all; command bytes are read directly from `via_read_sr()` in the
 CMD handler. Additionally, `set_adb_int(true)` at CMD start deasserts vADBInt
 as real hardware would on seeing an attention pulse. The same bug is why
-`adb_port_b_output` filters on ST: the ROM bit-bangs the RTC on PB0-PB2 of the
+`adb_xcvr_port_b_output` filters on ST: the ROM bit-bangs the RTC on PB0-PB2 of the
 same port, and real hardware ignores a write whose ST lines do not change
 electrically.
 

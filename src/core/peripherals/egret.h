@@ -20,8 +20,8 @@
 //
 // The machine wires Egret to VIA1 with lines and pulses (see Connections
 // below): the host's port B and shift-register output in, xcvrSes (PB3) and
-// each shifted byte back out.  ADB transactions are delegated to adb.c
-// (adb_iop_transact), and clock/PRAM to rtc.c.
+// each shifted byte back out.  ADB transactions run on the bus (adb.c,
+// adb_transact) through the shared engine (adb_mcu_link.c), clock/PRAM in rtc.c.
 //
 // The host side of the protocol is the Egret Manager's (EgretInit /
 // SendEgretCmd / EgretDispatch / ShiftRegIRQ).

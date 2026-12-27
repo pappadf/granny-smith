@@ -31,7 +31,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-struct adb;
+struct adb_xcvr;
 struct asc;
 struct dafb;
 struct mmu_state;
@@ -76,7 +76,7 @@ typedef struct quadra040 {
     m68k_core_t core;
     struct scsi *scsi;
     struct floppy *floppy;
-    struct adb *adb; // the VIA-driven ADB transceiver; NULL where an IOP or a Cuda has the bus
+    struct adb_xcvr *adb; // the VIA-driven ADB transceiver; NULL where an IOP or a Cuda has the bus
     struct asc *asc; // EASC (ASC-compatible core)
     struct dafb *dafb; // DAFB(-compatible) built-in video
     struct scsi_53c96 *scsi96; // the (first) NCR 53C96
