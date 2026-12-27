@@ -103,7 +103,11 @@ levels("iici", 8192, "iici-368cadfe.rom", 35000000, true)
 levels("iisi", 9216, "iisi-36b7fb6c.rom", 30000000, true)
 levels("q700", 8192, "q700-q900-420dbff3.rom", 70000000, true)
 levels("q900", 8192, "q700-q900-420dbff3.rom", 70000000, true)
-levels("q950", 8192, "q950-3dc27823.rom", 70000000, true)
+-- The 700/900/950 carry the EASC, and their ROM plays the start-up chime to
+-- its end (about 1.5 s of CD-XA through the sample-rate converter) before
+-- POST goes on: the 950 reaches the Mac OS start-up after ~85 M instructions
+-- (~55 M with the discrete ASC it was built with before).
+levels("q950", 8192, "q950-3dc27823.rom", 100000000, true)
 -- The AVs' start-up waits on Cuda, which answers at the real part's ~65 us per
 -- byte: the 840AV reaches the Mac OS start-up after ~125 M instructions.
 levels("q840av", 8192, "q840av-q660av-5bf10fd1.rom", 160000000, true)
