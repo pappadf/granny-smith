@@ -1789,8 +1789,13 @@ static void test_fpscr_reserved_bits(void) {
 }
 
 // sc's SRR1[0-15]: the instruction's low half on the 601 (601UM Table
-// 5-22), cleared on the 604 (PEM Table 6-19).
-static void test_sc_srr1(void) {
+// 5-22), cleared on the 604 (PEM Table 6-19).  And an mtmsr or rfi that
+// enables FE0/FE1 with FPSCR[FEX] already set takes the FP-enabled program
+// exception with SRR0 at the next instruction (PEM §6.4.7; 601UM Figure
+// 5-1, footnote 2).  SRR1[15] (SRR0 holds a subsequent instruction) is set
+// on the 604 (OEA) and clear on the 601 (601UM §5.4.7: every FP-enabled
+// program exception clears it).
+static void test_sc_srr1_and_fe_enable(void) {
     for (int m = 0; m < 2; m++) {
         if (m)
             fresh604();
@@ -1800,6 +1805,55 @@ static void test_sc_srr1(void) {
         run_at(0x1000, 1);
         CHECK_EQ(P->pc, 0x00000C00u);
         CHECK_EQ(P->srr1 >> 16, m ? 0u : 0x0002u);
+        // mtmsr r3 turning FE0 on with FEX set
+        if (m)
+            fresh604();
+        else
+            fresh();
+        P->fpscr = ppc_fpscr_derive(PPC_FPSCR_FX | PPC_FPSCR_ZX | PPC_FPSCR_ZE);
+        P->gpr[3] = P->msr | PPC_MSR_FE0;
+        memory_write_uint32(0x1000, (31u << 26) | (3u << 21) | (146u << 1)); // mtmsr r3
+        run_at(0x1000, 1);
+        CHECK_EQ(P->pc, 0x00000700u);
+        CHECK_EQ(P->srr0, 0x1004u); // the instruction that would have run next
+        CHECK(P->srr1 & PPC_SRR1_PROG_FPENABLED);
+        CHECK_EQ(P->srr1 & 0x00010000u, m ? 0x00010000u : 0u);
+        CHECK(P->srr1 & PPC_MSR_FE0); // SRR1[16-31]: the MSR mtmsr wrote
+        // rfi to $2000 with FE1 set in SRR1
+        if (m)
+            fresh604();
+        else
+            fresh();
+        P->fpscr = ppc_fpscr_derive(PPC_FPSCR_FX | PPC_FPSCR_ZX | PPC_FPSCR_ZE);
+        P->srr0 = 0x2000u;
+        P->srr1 = P->msr | PPC_MSR_FE1;
+        memory_write_uint32(0x1000, (19u << 26) | (50u << 1)); // rfi
+        run_at(0x1000, 1);
+        CHECK_EQ(P->pc, 0x00000700u);
+        CHECK_EQ(P->srr0, 0x2000u);
+        CHECK(P->srr1 & PPC_SRR1_PROG_FPENABLED);
+        CHECK_EQ(P->srr1 & 0x00010000u, m ? 0x00010000u : 0u);
+        // already enabled: no new exception from mtmsr
+        if (m)
+            fresh604();
+        else
+            fresh();
+        P->msr |= PPC_MSR_FE0;
+        P->fpscr = ppc_fpscr_derive(PPC_FPSCR_FX | PPC_FPSCR_ZX | PPC_FPSCR_ZE);
+        P->gpr[3] = P->msr;
+        memory_write_uint32(0x1000, (31u << 26) | (3u << 21) | (146u << 1)); // mtmsr r3
+        run_at(0x1000, 1);
+        CHECK_EQ(P->pc, 0x1004u);
+        // FE0 on with FEX clear: nothing
+        if (m)
+            fresh604();
+        else
+            fresh();
+        P->fpscr = ppc_fpscr_derive(PPC_FPSCR_FX | PPC_FPSCR_ZX); // ZE clear: FEX = 0
+        P->gpr[3] = P->msr | PPC_MSR_FE0;
+        memory_write_uint32(0x1000, (31u << 26) | (3u << 21) | (146u << 1)); // mtmsr r3
+        run_at(0x1000, 1);
+        CHECK_EQ(P->pc, 0x1004u);
     }
 }
 
@@ -1905,7 +1959,7 @@ int main(void) {
     test_604_machine_check();
     test_604_optional_fp();
     test_fpscr_reserved_bits();
-    test_sc_srr1();
+    test_sc_srr1_and_fe_enable();
     test_machine_check_me();
 
     ppc_delete(P);

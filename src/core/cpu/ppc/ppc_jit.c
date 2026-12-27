@@ -2561,12 +2561,12 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         return;
     case JX_MTMSR: {
         // OP_MTMSR in place when only bits nothing translated depends on
-        // change (EE, RI, FP, ME, FE0/FE1, PM): the maps, the fetch mode and
-        // the region stay.  Any other change (IR, DR, PR, LE, SE, ...), POW
-        // (doze) or a pending BAT write (the context synchronization) leaves
-        // for the predecoded loop.
-        const uint32_t free_bits =
-            PPC_MSR_EE | PPC_MSR_RI | PPC_MSR_FP | PPC_MSR_ME | PPC_MSR_FE0 | PPC_MSR_FE1 | PPC_MSR_PM;
+        // change (EE, RI, FP, ME, PM): the maps, the fetch mode and the
+        // region stay.  Any other change (IR, DR, PR, LE, SE, ...), FE0/FE1
+        // (enabling them with FPSCR[FEX] set raises a program exception:
+        // ppc_fe_enable_check), POW (doze) or a pending BAT write (the
+        // context synchronization) leaves for the predecoded loop.
+        const uint32_t free_bits = PPC_MSR_EE | PPC_MSR_RI | PPC_MSR_FP | PPC_MSR_ME | PPC_MSR_PM;
         lget(RD(a));
         iconst(U.msr_mask);
         op(W_AND);
