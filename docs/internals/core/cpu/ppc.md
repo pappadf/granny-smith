@@ -100,9 +100,10 @@ the TEA path).
   cost the predecoded loop 2.7-3.9 % more host instructions per guest
   instruction on the 604 and 750 bench rows (its register allocation).
 
-Nothing about a core is process-global: two cores keep separate caches (the
-`ppc` unit suite runs two at once).  The translation tier is the exception:
-its regions and module table are the tier's own (one per process), keyed to
+Every core keeps its own state and caches (the `ppc` unit suite runs two
+at once); the only process-global is `g_ppc_fetch`, the alias of the
+running core's window.  The translation tier is the other exception: its
+regions and module table are the tier's own (one per process), keyed to
 the core they were made for and dropped when another one enters.
 
 ### Trace
