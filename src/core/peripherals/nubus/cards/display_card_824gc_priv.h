@@ -101,8 +101,6 @@ struct display_card_824gc_priv {
     uint32_t queue_base; // gcp address of the queue buffer (carved from free list)
     uint64_t queue_bytes; // total Transport-B bytes drained
     int32_t error; // last posted error (0 = none)
-    uint32_t mfb_sync; // MFB 0x44001C0 bus-side-effect toggle (value discarded)
-    uint32_t sync_hb; // read counter for the 0x4C00000 video heartbeat (bit 31)
     // Am29000 serial command latch ($04C00000): the decl-ROM driver bit-bangs
     // 12-bit frames into it (serialWrite $39C6: one long write per bit,
     // bit 31, MSB first) and strobes $0440003C (CLR.L) after each frame;
@@ -190,6 +188,7 @@ struct display_card_824gc_priv {
     // GC824_DRAM_SIZE bytes, like the DRAM a mode would have scanned.
     uint8_t *blank;
     uint32_t mon_w; // the monitor's visible width (the height is jmfb.raster_h)
+    const struct nubus_monitor *monitor; // the connected monitor's row (NULL: none)
 
     // --- Accelerator (super-slot space) ---
     uint8_t *sram; // GC824_SRAM_SIZE (firmware code sink; plain RAM)

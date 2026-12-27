@@ -26,6 +26,7 @@
 #include "mac_ii_video_card.h"
 
 #include "card.h"
+#include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "checkpoint.h"
 #include "declrom.h"
 #include "display.h"
@@ -58,7 +59,6 @@ typedef struct {
     ramdac_seq_t ramdac_seq; // the Bt453 address register and R/G/B phase
     uint8_t vint_enabled; // ClrVInt enables, DisableVInt masks
     uint8_t vint_pending; // the slot line is asserted
-    uint8_t vsync; // RdVSync bit 0, toggled per guest read
     // Scanning out black until the driver first programs the page base after
     // a /RESET or power-on: the TFB comes up with no picture.
     uint8_t blanked;
@@ -75,6 +75,9 @@ typedef struct {
 } toby_t;
 
 _Static_assert(offsetof(toby_t, display) < offsetof(toby_t, card), "toby checkpoint range must end before pointers");
+
+// The one monitor the card drives (the kind's table, below).
+static const nubus_monitor_t toby_monitors[];
 
 // === Display ================================================================
 
@@ -228,12 +231,10 @@ static uint8_t io_read(toby_t *t, uint32_t rel, bool peek) {
     case TOBY_RDVSYNC & 0xF0000u:
         if (a == TOBY_RDVSYNC) {
             // The driver waits for bit 0 to read low and then high: the
-            // start of a blanking period.  Like the JMFB's Stopwatch status
-            // (jmfb_family.c) it flips on every read, so the wait completes
-            // in a few reads and stays deterministic.
-            if (!peek)
-                t->vsync ^= 1u;
-            return t->vsync ? 0xFFu : 0xFEu;
+            // start of a blanking period.  It follows the raster
+            // (nubus_card_beam), so the wait takes the frame time it does on
+            // hardware.
+            return nubus_card_beam(t->card, 480, card_monitor_vtotal(&toby_monitors[0]), NULL) ? 0xFFu : 0xFEu;
         }
         if (a == TOBY_RDVINT)
             return t->vint_pending ? 0x00u : 0xFFu;
@@ -317,7 +318,6 @@ static void power_on_registers(toby_t *t) {
     ramdac_seq_init(&t->ramdac_seq, 0);
     t->vint_enabled = 0;
     t->vint_pending = 0;
-    t->vsync = 0;
     t->blanked = 1;
 }
 
@@ -404,6 +404,12 @@ static display_t *card_display(nubus_card_t *card) {
     return t ? &t->display : NULL;
 }
 
+// The 13" RGB's frame period: the card's VBL rate.
+static uint64_t card_frame_ns(nubus_card_t *card) {
+    (void)card;
+    return card_monitor_frame_ns(&toby_monitors[0]);
+}
+
 // The guest physical address of the first displayed byte: the VRAM sits at
 // the bottom of the card's slot space, and the TFB base registers pick the
 // page scanned.  0 while the blank is scanned.
@@ -448,6 +454,7 @@ static const nubus_card_ops_t mac_ii_video_card_ops = {
     .power_on = card_power_on,
     .teardown = card_teardown,
     .on_vbl = card_on_vbl,
+    .frame_ns = card_frame_ns,
     .display = card_display,
     .fb_base = card_fb_base,
     .checkpoint_save = card_checkpoint_save,

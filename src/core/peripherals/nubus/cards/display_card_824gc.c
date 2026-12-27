@@ -29,6 +29,7 @@
 
 #include "card.h"
 #include "card_buf.h"
+#include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
@@ -39,6 +40,7 @@
 #include "memory_iface_sized.h"
 #include "nubus.h"
 #include "object.h"
+#include "scheduler.h"
 #include "system.h"
 #include "system_internal.h"
 #include "value.h"
@@ -600,10 +602,15 @@ static bool gc_sense_line(display_card_824gc_priv_t *p, uint32_t reg) {
     }
 }
 
+// Whether the connected monitor's raster is in vertical blanking now
+// (nubus_card_beam): the sync bits the card-sync loop polls.
+static bool gc_in_vblank(display_card_824gc_priv_t *p) {
+    return nubus_card_beam(p->card, p->jmfb.raster_h, card_monitor_vtotal(p->monitor), NULL);
+}
+
 // One read: the guest's (`peek` false) or an inspection's
 // (memory_interface_t.peek_*), which returns what the read would return now
-// and leaves the JMFB Stopwatch VBL toggle, the SYNC_HB read counter and the
-// MFB_SYNC toggle where they are.
+// and changes nothing.
 static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned width, bool peek) {
     // GCQD command-block window (standard slot): alias onto the DRAM CB so the
     // marshaller's doorbell/status/heartbeat/args polls hit the live engine.
@@ -640,34 +647,24 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
             return reg_narrow(v, width);
         }
         case GC824_REG_SYNC_HB: {
-            // Video "heartbeat" the card-sync primitive actually polls.  Its
-            // delayTouch helper (decl ROM $3420) reads this cell 10× and leaves
-            // the LAST read in D0; cardSync ($33C8) then waits for bit 31 to
-            // cycle set→clear→set (a full frame).  (The $44001C0 read in that
-            // loop is a discarded bus side-effect.)  So synthesize a heartbeat
-            // here: flip bit 31 on a read counter, period > the 10-read delay
-            // loop so consecutive delayTouch results alternate and all three
-            // passes advance.  Synthesized on read (not stored): delayTouch
-            // writes the value back each iteration, so a RAM cell would be
-            // frozen.
+            // The video sync the card-sync primitive polls.  Its delayTouch
+            // helper (decl ROM $3420) reads this cell 10× and leaves the LAST
+            // read in D0; cardSync ($33C8) then waits for bit 31 to cycle
+            // set→clear→set (a full frame).  (The $44001C0 read in that loop
+            // is a discarded bus side-effect.)  Bit 31 is vertical blanking,
+            // from the raster (nubus_card_beam), so the wait takes a frame as
+            // on hardware.  Composed on read (not stored): delayTouch writes
+            // the value back each iteration, so a RAM cell would be frozen.
             if (width != 4)
                 return reg_read(p, cl - GC824_REGS_OFFSET, width);
             uint32_t v = reg_read(p, cl - GC824_REGS_OFFSET, 4) & ~0x80000000u;
-            if (((p->sync_hb >> 4) & 1u) != 0)
-                v |= 0x80000000u;
-            if (!peek)
-                p->sync_hb++;
-            return v;
+            return v | (gc_in_vblank(p) ? 0x80000000u : 0u);
         }
         case GC824_REG_MFB_SYNC:
             // MFB register the card-sync loop reads for its bus side-effect;
-            // its value is discarded (clobbered by delayTouch).  Toggle bit 31
-            // anyway in case other code polls it directly.
-            // (A peek reports the value that read would return.)
-            if (peek)
-                return p->mfb_sync ^ 0x80000000u;
-            p->mfb_sync ^= 0x80000000u;
-            return p->mfb_sync;
+            // its value is discarded (clobbered by delayTouch).  Bit 31 is the
+            // same vertical blanking, in case other code polls it directly.
+            return gc_in_vblank(p) ? 0x80000000u : 0u;
         case GC824_REG_ACDC_ID:
             // ACDC ID register: read-only, returns the ACDC identifier
             // (bits 24-27 = 6).  The video driver's ACDC probe writes then
@@ -1005,6 +1002,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     // depth.
     const nubus_monitor_t *monitor = nubus_entry_monitor(&display_card_824gc_kind, opts);
     p->jmfb.sense_code = opts->sense;
+    p->monitor = monitor;
     p->display.width = monitor ? monitor->width : 640;
     p->jmfb.raster_h = monitor ? monitor->height : 480;
     p->seeded_bpp = seeded_depth_bpp ? seeded_depth_bpp : 1;
@@ -1054,17 +1052,22 @@ static void card_reset(nubus_card_t *card, config_t *cfg) {
 }
 
 static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
-    (void)cfg;
     display_card_824gc_priv_t *p = card->priv;
     if (!p)
         return;
     if (!(p->jmfb.sw_ic & JMFB_SWIC_VINT_DISABLE) || p->vbl_enabled)
         nubus_assert_irq(card);
     // Heartbeat + ms-tick counter (the driver watchdogs these when it spins).
+    // The counter advances by the milliseconds this frame took: the whole
+    // milliseconds of scheduler time crossed since the previous VBL, so it
+    // keeps time at any refresh.
     if (p->booted) {
         dram_set_be32(p, GC824_DRAM_CB + GC824_CB_HEARTBEAT, dram_be32(p, GC824_DRAM_CB + GC824_CB_HEARTBEAT) + 1);
+        uint64_t now_ns = (uint64_t)scheduler_time_ns(cfg->scheduler);
+        uint64_t frame = nubus_card_frame_ns(card);
+        uint32_t ms = (uint32_t)(now_ns / 1000000u - (now_ns > frame ? now_ns - frame : 0) / 1000000u);
         dram_set_be32(p, GC824_DRAM_PUBLICOU + GC824_PO_MSTICKS,
-                      dram_be32(p, GC824_DRAM_PUBLICOU + GC824_PO_MSTICKS) + 16);
+                      dram_be32(p, GC824_DRAM_PUBLICOU + GC824_PO_MSTICKS) + ms);
     }
     p->display.fb_dirty = true;
 }
@@ -1072,6 +1075,12 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
 static display_t *card_display(nubus_card_t *card) {
     display_card_824gc_priv_t *p = card->priv;
     return p ? &p->display : NULL;
+}
+
+// The frame period of the connected monitor's raster: the card's VBL rate.
+static uint64_t card_frame_ns(nubus_card_t *card) {
+    display_card_824gc_priv_t *p = card->priv;
+    return p ? card_monitor_frame_ns(p->monitor) : 0;
 }
 
 // The guest physical address of the first displayed byte, in whichever of
@@ -1296,6 +1305,7 @@ static const nubus_card_ops_t display_card_824gc_ops = {
     .teardown = card_teardown,
     .reset = card_reset,
     .on_vbl = card_on_vbl,
+    .frame_ns = card_frame_ns,
     .display = card_display,
     .fb_base = card_fb_base,
     .vram = card_vram,
@@ -1329,7 +1339,9 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      .height = 624,
      .depths = display_card_824gc_depths,
      .sense_code = 6,
-     .srsrc_sister = 0x81},
+     .srsrc_sister = 0x81,
+     .refresh_mhz = 74550,
+     .vtotal = 667},
     {0},
 };
 

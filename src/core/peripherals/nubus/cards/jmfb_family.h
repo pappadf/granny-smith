@@ -59,7 +59,7 @@ struct nubus_card;
 
 #define JMFB_REG_SW_IC      0x3Cu // Interrupt/Control: SRST(b0), VINT_DISABLE(b1, active-high)
 #define JMFB_REG_SW_CLR_INT 0x48u // Clear pending VBL interrupt
-#define JMFB_REG_SW_STATUS  0xC0u // Stopwatch status (VBL toggle)
+#define JMFB_REG_SW_STATUS  0xC0u // Stopwatch status (vertical blanking, bit 2 of the low half)
 
 #define JMFB_REG_CLUT_ADDR 0x00u // RAMDAC palette index (resets the sub-counter)
 #define JMFB_REG_CLUT_DATA 0x04u // RAMDAC palette data (three longs = R, G, B)
@@ -120,7 +120,8 @@ typedef struct jmfb_bind {
     uint8_t *blank; // black raster shown while `blanked`; NULL = scan nothing
     size_t blank_size;
     rgba8_t *clut; // 256 entries
-    struct nubus_card *card; // for the Stopwatch interrupt acknowledge
+    struct nubus_card *card; // for the Stopwatch interrupt acknowledge and the beam
+    uint32_t vtotal; // the raster's total lines (card_monitor_vtotal; 0: a plausible blank)
     const char *tag; // log prefix ("JMFB" / "8*24 GC")
     uint16_t (*endeavor_read16)(void *ctx, uint32_t off);
     void (*endeavor_write16)(void *ctx, uint32_t off, uint16_t val);
@@ -147,7 +148,7 @@ void jmfb_apply_scanout(jmfb_regs_t *r, const jmfb_bind_t *b);
 void jmfb_write16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off, uint16_t val);
 uint16_t jmfb_read16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off);
 // The same register as an inspection (memory_interface_t.peek_*): the value
-// jmfb_read16 would return, with none of its side effects (the VBL toggle).
+// jmfb_read16 would return, with none of its side effects.
 uint16_t jmfb_peek16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off);
 
 // The whole register window as the bus sees it: `rel` is the offset from the

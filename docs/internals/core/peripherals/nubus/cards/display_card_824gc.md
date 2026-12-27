@@ -61,6 +61,13 @@ changes depth: its `SetDepth` op publishes the record, raises GO and waits for
 the ack. Before the boot a GO pattern that does not decode is left alone, since
 the page still holds firmware bytes.
 
+The card's VBL runs at its monitor's refresh, on its own frame event
+(`nubus_card_start_frames`); the firmware's heartbeat advances once a frame
+and its millisecond counter by the milliseconds the frame took.  The sync
+bits the card-sync loop polls (`$4C00000` bit 31, the MFB sync cell) read
+vertical blanking from the raster (`nubus_card_beam`), so a `cardSync` takes
+the frame it takes on hardware.
+
 ## 3. The drawing engine
 
 Func `$2D` (SetPort) accepts a port that draws to the screen at 1, 8, 16 or

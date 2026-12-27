@@ -412,7 +412,8 @@ static void glue_vbl(void *rx, uint32_t word) {
         return;
     }
     // Default GLUE VBL (IIcx/IIx, NuBus video): the 60.15 Hz interrupt on
-    // VIA1 CA1, then fan the VBL out to the NuBus cards.
+    // VIA1 CA1.  The cards' own VBLs run at their monitors' rates, each on
+    // its own frame event (nubus.c).
     //
     // VIA1 ONLY.  This used to pulse VIA2's CA1 too, "as the GLUE chip does"
     // -- but VIA2 CA1 is /SLOTIRQ, the slot-interrupt aggregate, so every
@@ -422,5 +423,4 @@ static void glue_vbl(void *rx, uint32_t word) {
     // interrupt (VBL) request, WHICH IS SENT BY VIA2 TO VIA1."  Two different
     // interrupts; only one of them lands on a CA1 pin here.
     mac_vbl_pulse(st->core.via1);
-    nubus_tick_vbl(st->cfg);
 }

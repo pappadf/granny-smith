@@ -901,7 +901,6 @@ static void av_vbl(void *rx, uint32_t word) {
     av_board_state_t *st = rx;
     via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
     av_psc_tick60(st->psc);
-    nubus_tick_vbl(st->cfg);
 }
 
 // CIVIC's built-in video as a display device.  Its monitor strap is fixed at

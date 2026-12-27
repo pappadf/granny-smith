@@ -1200,7 +1200,6 @@ static void iifx_vbl(void *rx, uint32_t word) {
     oss_set_source(st->oss, IIFX_OSS_60HZ, true);
     // (Per-IOP periodic state machines run via scheduler_new_cpu_event
     // from iop_swim.c / iop_scc.c — they don't need VBL ticks here.)
-    nubus_tick_vbl(st->cfg);
 }
 
 // Initializes IIfx physical memory, ROM switching, I/O, and NuBus aliases.

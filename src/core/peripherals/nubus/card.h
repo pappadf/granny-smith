@@ -107,10 +107,17 @@ typedef struct nubus_card_ops {
     // framebuffer is the machine's main RAM.
     size_t (*vram)(nubus_card_t *card, uint8_t **base);
 
-    // Called from the family VBL trigger (via nubus_tick_vbl) once per
-    // VBL.  Cards that drive their own VSync IRQ call nubus_assert_irq()
-    // here.
+    // Called at the start of each of the card's own vertical blanking
+    // intervals: the bus runs one frame event per card at its frame_ns
+    // (nubus.c, nubus_card_start_frames).  Cards that drive their own VSync
+    // IRQ call nubus_assert_irq() here.
     void (*on_vbl)(nubus_card_t *card, config_t *cfg);
+
+    // The card's frame period now, in nanoseconds: the refresh of the raster
+    // it drives for the monitor on its connector (card_monitor_frame_ns),
+    // which is what its VBL runs at.  NULL or 0: the Mac's 60.15 Hz retrace
+    // (MAC_VBL_PERIOD_NS).
+    uint64_t (*frame_ns)(nubus_card_t *card);
 
     // Optional: present this card's framebuffer as the primary display
     // surface.  Returns NULL if the card has no display.  The pointer is
@@ -164,6 +171,10 @@ struct nubus_card {
     // The card runs the emulator's substitute declaration ROM (its seat's
     // `substitute`, set before ops->init).
     bool substitute;
+    // The card's frame event (nubus_card_start_frames): its VBL, at the
+    // start of each vertical blanking interval.  NULL for a card with no
+    // on_vbl.
+    struct event_type *ev_frame;
 };
 
 // One monitor row of a card kind: card_monitor_t (card_monitor.h), shared

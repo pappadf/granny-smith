@@ -312,7 +312,6 @@ static void pdm_vbl(void *rx, uint32_t word) {
     (void)word;
     pdm_board_t *b = rx;
     via_pulse_c(b->amic->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(b->cfg);
 }
 
 // The core's cells into the AMIC: its island rows for the VIA and the SCC,

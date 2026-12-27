@@ -258,6 +258,15 @@ static inline uint32_t display_nearest_index(const rgba8_t clut[256], uint32_t r
     return best;
 }
 
+// Where a raster's beam is, from time: `elapsed` cycles since its vertical
+// blanking began (the producer's VBL), in a frame of `period` cycles.
+// Returns true inside vertical blanking, with *line (optional) the line being
+// scanned counting from the first active line (vactive..vtotal-1 in the
+// blank).  `vtotal` 0 takes a plausible blank of a sixteenth of the active
+// lines.  The one beam model every producer's sync and scan-line status bits
+// read, so a guest that polls for blanking waits as long as hardware makes it.
+bool display_beam(uint64_t elapsed, uint64_t period, uint32_t vactive, uint32_t vtotal, uint32_t *line);
+
 // One hardware-cursor pixel, as a cursor's row decoder reports it.
 #define DISPLAY_CURSOR_CLR0        0 // colour 0
 #define DISPLAY_CURSOR_CLR1        1 // colour 1

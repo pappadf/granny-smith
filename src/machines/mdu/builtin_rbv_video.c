@@ -55,6 +55,7 @@ typedef struct {
     // its scalar head is checkpointed separately as a display_head_t.
     display_t display;
     rbv_t *rbv; // RBV chip — set post-init by the machine (slot-0 IRQ)
+    const display_timing_t *timing; // the decoded monitor's raster (NULL: halted)
     uint8_t *fb; // framebuffer: main RAM from physical 0 (Bank A), the machine's
     // RvMonP's RvVIDOff bit, and the black raster presented while it is set.
     // A separate buffer because the framebuffer is LIVE GUEST MEMORY on the
@@ -175,6 +176,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     uint8_t sense = opts ? opts->sense : MACHINE_SENSE_NONE;
     const display_timing_t *t = rbv_decode_sense(card->kind, sense);
     p->halted = (t == NULL);
+    p->timing = t;
     if (!t)
         t = display_timing_for_sense(RBV_HALTED_SENSE);
     p->width = t->width;
@@ -267,6 +269,13 @@ static display_t *card_display(nubus_card_t *card) {
     return p ? &p->display : NULL;
 }
 
+// The decoded monitor's frame period: the built-in video's VBL rate (66.67 Hz
+// on the 13" RGB, 75 Hz on the Portrait, 60.15 Hz on the 12").
+static uint64_t card_frame_ns(nubus_card_t *card) {
+    rbv_video_priv_t *p = card->priv;
+    return p && p->timing && p->timing->refresh_mhz ? 1000000000000ull / p->timing->refresh_mhz : 0;
+}
+
 // The guest physical address of the first displayed byte: the raster is
 // main RAM from physical 0, so Mac OS's screen at the bottom of RAM reads 0.
 static uint64_t card_fb_base(nubus_card_t *card) {
@@ -325,6 +334,7 @@ static const nubus_card_ops_t builtin_rbv_video_ops = {
     .init = card_init,
     .teardown = card_teardown,
     .on_vbl = card_on_vbl,
+    .frame_ns = card_frame_ns,
     .display = card_display,
     .fb_base = card_fb_base,
     .checkpoint_save = card_checkpoint_save,

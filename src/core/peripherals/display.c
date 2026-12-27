@@ -48,3 +48,19 @@ void display_cursor_overlay(uint8_t *dst, uint32_t stride, uint32_t width, uint3
         }
     }
 }
+
+bool display_beam(uint64_t elapsed, uint64_t period, uint32_t vactive, uint32_t vtotal, uint32_t *line) {
+    if (!vactive)
+        vactive = 1;
+    if (vtotal <= vactive)
+        vtotal = vactive + (vactive + 15u) / 16u;
+    if (!period)
+        period = 1;
+    // The frame starts with the blank: lines vactive..vtotal-1, then 0..
+    uint32_t blank = vtotal - vactive;
+    uint64_t at = (elapsed % period) * vtotal / period; // lines since the blank began
+    uint32_t l = at < blank ? vactive + (uint32_t)at : (uint32_t)(at - blank);
+    if (line)
+        *line = l;
+    return at < blank;
+}

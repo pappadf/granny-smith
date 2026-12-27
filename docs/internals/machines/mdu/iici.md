@@ -77,7 +77,9 @@ declaration ROM: the boot ROM drives the video from the hard-coded
   sequencer (`display_ramdac.h`): latched R, G, B stored on blue, and runs in
   either direction advance the one index after blue.
 - The slot-0 video VBL interrupt (`RvIRQ0`) is asserted once per frame
-  in the card's `on_vbl`; the boot ROM polls `RvSInt` bit 6 for it during
+  in the card's `on_vbl`, at the decoded monitor's refresh (66.67 Hz on the
+  13" RGB, 75 Hz on the Portrait; the card's own frame event, separate from
+  the 60.15 Hz VIA1 tick); the boot ROM polls `RvSInt` bit 6 for it during
   video init.
 - v1 models the framebuffer pointer + depth/CLUT only — the RBV's
   cycle-stealing DMA-from-RAM (and the associated "RAM bandwidth tax")

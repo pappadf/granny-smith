@@ -227,7 +227,6 @@ static void mdu_vbl(void *rx, uint32_t word) {
     (void)word;
     mdu_state_t *st = rx;
     via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(st->cfg);
 }
 
 // The RBV's built-in video as a display device: the BUILTIN pseudo-slot's

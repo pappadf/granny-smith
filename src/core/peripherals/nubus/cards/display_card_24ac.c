@@ -33,6 +33,7 @@
 
 #include "card.h"
 #include "card_buf.h"
+#include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
@@ -86,7 +87,6 @@ struct display_card_24ac_priv {
     uint8_t vidctl; // 0xD00403 shadow (VBL mask / commit / depth bits)
     uint8_t mode_reg; // 0xD80001 shadow (bits 7-5 depth code)
     uint8_t depth_reg; // 0xD80005 shadow (low nibble depth/clock)
-    uint8_t status_busy; // toggling STATUS bit 4 (CLUT/VBL-sync poll)
     // Monitor sense (0xD8000D).  The vrom driver does an Apple 3-line + extended
     // sense: it drives the sense lines (writes here) and reads them back; the
     // primary code (bits 7-5, inverted) plus a 6-bit extended code disambiguate
@@ -141,6 +141,7 @@ struct display_card_24ac_priv {
     // its scalar head is checkpointed separately as a display_head_t.
     display_t display;
     nubus_card_t *card; // back-pointer for IRQ helpers
+    const nubus_monitor_t *monitor; // the connected monitor's row (NULL: none), fixed at card_init
     uint8_t *vram; // DISPLAY_CARD_24AC_VRAM_SIZE
     uint32_t slot_base; // physical bus base (== nubus_slot_base(slot))
 
@@ -426,14 +427,13 @@ static uint32_t reg_read(display_card_24ac_priv_t *p, uint32_t off, unsigned wid
     switch (off) {
     // --- Display side -------------------------------------------------------
     case DISPLAY_CARD_24AC_STATUS_OFFSET: {
-        // STATUS byte: [2:0] depth (cdev), [3] class, [4] busy/sync toggle.
-        // Toggle bit 4 each read so the driver's CLUT-safe / VBL-sync poll
-        // always sees both edges and exits (mirrors jmfb's VBL toggle).  A
-        // peek reports the edge the next read would see.
-        uint8_t busy = p->status_busy ^ DISPLAY_CARD_24AC_STATUS_BUSY;
-        if (!peek)
-            p->status_busy = busy;
-        return (uint32_t)((p->status_depth_code & 7u) | (p->status_class_bit ? 0x08u : 0x00u) | busy);
+        // STATUS byte: [2:0] depth (cdev), [3] class, [4] vertical blanking,
+        // which the driver's CLUT-safe / VBL-sync poll waits on: it follows
+        // the raster (nubus_card_beam), so the wait takes frame time.
+        (void)peek;
+        bool blank = nubus_card_beam(p->card, p->mon_height, card_monitor_vtotal(p->monitor), NULL);
+        return (uint32_t)((p->status_depth_code & 7u) | (p->status_class_bit ? 0x08u : 0x00u) |
+                          (blank ? DISPLAY_CARD_24AC_STATUS_BUSY : 0u));
     }
     case DISPLAY_CARD_24AC_VIDCTL_OFFSET:
         return p->vidctl;
@@ -757,7 +757,6 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     p->sense_primary = p->mon_sense_primary;
     p->sense_ext = p->mon_sense_ext;
     p->sense_last_write = 0;
-    p->status_busy = 0;
 
     // CLUT write sub-state (index / R-G-B phase / accumulating entry).
     ramdac_seq_init(&p->clut_seq, 0);
@@ -878,6 +877,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->mon_width = 640;
     p->mon_height = 480;
     p->mon_sense_ext = 0x3F;
+    p->monitor = monitor;
     if (monitor) {
         p->mon_width = (uint16_t)monitor->width;
         p->mon_height = (uint16_t)monitor->height;
@@ -960,6 +960,12 @@ static display_t *card_display(nubus_card_t *card) {
     return p ? &p->display : NULL;
 }
 
+// The frame period of the connected monitor's raster: its VBL rate.
+static uint64_t card_frame_ns(nubus_card_t *card) {
+    display_card_24ac_priv_t *p = card->priv;
+    return p ? card_monitor_frame_ns(p->monitor) : 0;
+}
+
 // The guest physical address of the first displayed byte: the VRAM sits at
 // the bottom of the card's slot space.  0 while the blank is scanned.
 static uint64_t card_fb_base(nubus_card_t *card) {
@@ -1028,6 +1034,7 @@ static const nubus_card_ops_t display_card_24ac_ops = {
     .teardown = card_teardown,
     .reset = card_reset,
     .on_vbl = card_on_vbl,
+    .frame_ns = card_frame_ns,
     .display = card_display,
     .fb_base = card_fb_base,
     .vram = card_vram,
@@ -1076,7 +1083,9 @@ static const nubus_monitor_t display_card_24ac_monitors[] = {
      .depths = display_card_24ac_depths,
      .sense_code = 6,
      .srsrc_sister = 0x6C,
-     .ext_sense = 0x0B},
+     .ext_sense = 0x0B,
+     .refresh_mhz = 74550,
+     .vtotal = 667},
     {.id = "rgb_1152x870",
      .monitor = "21in_rgb",
      .width = 1152,
@@ -1084,7 +1093,9 @@ static const nubus_monitor_t display_card_24ac_monitors[] = {
      .depths = display_card_24ac_depths,
      .sense_code = 6,
      .srsrc_sister = 0x6D,
-     .ext_sense = 0x23},
+     .ext_sense = 0x23,
+     .refresh_mhz = 75000,
+     .vtotal = 915},
     {0},
 };
 

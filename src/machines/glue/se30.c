@@ -206,11 +206,6 @@ static void se30_trigger_vbl(se30_state_t *se30) {
     // empty-queue panic path during the MAE→A/UX kernel handoff window
     // for some RTC values.
     scheduler_new_cpu_event(cfg->scheduler, se30->ev_vbl_slot_deassert, 0, 0, SE30_VBL_SLOT_IRQ_CYCLES);
-
-    // The built-in card is slot $E on this machine, and the default GLUE path
-    // ticks the bus; overriding trigger_vbl dropped that, so a card with an
-    // on_vbl hook would silently never tick.
-    nubus_tick_vbl(cfg);
 }
 
 // Deferred callback: deasserts slot $E when the blanking interval ends.

@@ -421,7 +421,6 @@ static void quadra040_vbl(void *rx, uint32_t word) {
     (void)word;
     quadra040_t *q = rx;
     via_pulse_c(q->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(q->cfg);
 }
 
 // ============================================================

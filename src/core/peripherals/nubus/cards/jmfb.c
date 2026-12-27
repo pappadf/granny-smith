@@ -26,6 +26,7 @@
 #include "jmfb_kong_crt.h" // the Kong CRT response table (data + provenance)
 
 #include "card.h"
+#include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "checkpoint.h"
 #include "declrom.h"
 #include "display.h"
@@ -379,6 +380,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->regs.sense_code = sense;
 
     const nubus_monitor_t *monitor = monitor_for_sense(p->regs.sense_code);
+    p->bind.vtotal = card_monitor_vtotal(monitor);
     uint32_t mon_w = monitor ? monitor->width : 640;
     uint32_t mon_h = monitor ? monitor->height : 480;
     // The custom resolution rides the sensed default monitor's slot, so
@@ -465,6 +467,12 @@ static display_t *card_display(nubus_card_t *card) {
     return p ? &p->display : NULL;
 }
 
+// The frame period of the sensed monitor's raster: its VBL rate.
+static uint64_t card_frame_ns(nubus_card_t *card) {
+    jmfb_priv_t *p = card->priv;
+    return p ? card_monitor_frame_ns(monitor_for_sense(p->regs.sense_code)) : 0;
+}
+
 // The guest physical address of the first displayed byte: the VRAM sits at
 // the bottom of the card's slot space, and VideoBase picks the scan start in
 // it.  0 while the blank is scanned.
@@ -538,6 +546,7 @@ static const nubus_card_ops_t mdc_8_24_ops = {
     .reset = card_reset,
     .teardown = card_teardown,
     .on_vbl = card_on_vbl,
+    .frame_ns = card_frame_ns,
     .display = card_display,
     .fb_base = card_fb_base,
     .vram = card_vram, // a power cycle takes the bus default

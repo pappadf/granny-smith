@@ -30,6 +30,7 @@
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
+#include "scheduler.h"
 #include "system_internal.h"
 #include "value.h"
 #include "vrom.h"
@@ -315,8 +316,19 @@ static bool card_check(const void *params, checkpoint_t *cp, const char *path, c
     return !checkpoint_has_error(cp);
 }
 
+// Power-on: the card's frames start (a load takes them from the queue).
+static void card_power_on(void *self) {
+    nubus_card_start_frames(self);
+}
+
 static const object_life_t nubus_card_life = {
-    .save = card_save, .load = card_load, .reset = card_reset, .check = card_check};
+    .save = card_save, .load = card_load, .power_on = card_power_on, .reset = card_reset, .check = card_check};
+
+// The event types a card registers: its frame (nubus_card_attach_frames).
+static const event_decl_t nubus_card_events[] = {
+    {.name = "frame", .saved = true},
+    {0},
+};
 
 static void *card_construct(struct object *self, const void *params, config_t *cfg) {
     const nubus_card_params_t *p = params;
@@ -352,6 +364,7 @@ static void *card_construct(struct object *self, const void *params, config_t *c
         free(o);
         return NULL;
     }
+    nubus_card_attach_frames(card);
     // The card's views
     card_label(card, o->label, sizeof o->label);
     object_set_label(self, o->label);
@@ -369,6 +382,8 @@ static void card_destroy(void *state, config_t *cfg) {
     nubus_card_obj_t *o = state;
     nubus_card_t *card = &o->card;
     card_slot_delete_views(o->node);
+    if (card->ev_frame)
+        scheduler_forget_source(cfg->scheduler, card);
     if (card->ops && card->ops->teardown)
         card->ops->teardown(card, cfg);
     free(card->declrom);
@@ -469,10 +484,10 @@ static void slot_children(const void *params, struct object_emit *e) {
     if (!kind)
         return;
     nubus_card_params_t card = {.kind = kind, .decl = p->plan.decl, .seat = p->plan.seat, .rom = p->rom};
-    object_emit_child(
-        e, "card",
-        card_slot_class_named(&nubus_card_class, kind->class_name ? kind->class_name : kind->id, "display", NULL),
-        &card);
+    object_emit_child(e, "card",
+                      card_slot_class_named(&nubus_card_class, kind->class_name ? kind->class_name : kind->id,
+                                            "display", nubus_card_events),
+                      &card);
 }
 
 static void *slot_construct(struct object *self, const void *params, config_t *cfg) {
