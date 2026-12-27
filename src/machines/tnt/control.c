@@ -225,7 +225,7 @@ static void tnt_control_update(tnt_control_t *c) {
     control_refresh_clut(c);
     control_compose(c);
     c->fb.display.shape_dirty = true;
-    c->fb.display.fb_dirty = true;
+    display_mark_dirty(&c->fb.display);
     c->fb.display.clut_dirty = true;
     // Control derives its raster from the CRTC, which is right for a
     // programmable timing generator -- but naming the standard timing it
@@ -265,11 +265,13 @@ static struct display *tnt_control_display(tnt_control_t *c) {
     return &c->fb.display;
 }
 
-// The host frame: refresh the cursor composite and mark the frame dirty.
+// The host frame: refresh the cursor composite.  Live VRAM shown is tracked
+// (display.h); a composite is the chip's own frame, rebuilt and so changed.
 void tnt_control_host_vbl(tnt_control_t *c) {
     if (c->fb.blank) {
         control_compose(c); // refresh the hardware-cursor composite
-        c->fb.display.fb_dirty = true; // guest drawing bypasses the renderer
+        if (c->fb.display.bits == c->fb.compose)
+            display_mark_dirty(&c->fb.display);
     }
 }
 
@@ -443,6 +445,8 @@ static void control_reg_write(tnt_control_t *c, uint32_t offset, uint32_t value)
         return;
     }
     LOG_OBJ(control_object(c), 4, "Control: reg[%u] = $%08X", idx, value);
+    if (idx == CR_VRAM_ATTR && value != c->reg[idx] && c->dev)
+        pci_bar_host_changed(c->dev); // the aperture's layout decides its host pages
     c->reg[idx] = value;
     switch (idx) {
     case CR_START_ADDR:
@@ -506,6 +510,14 @@ static int64_t vram_map(tnt_control_t *c, uint32_t offset) {
     return m < c->vram_fitted ? (int64_t)m : -1;
 }
 
+// The aperture page at `offset` as host bytes (pci_bar_backing_host): the
+// VRAM it maps, a byte for a byte -- every page lies in one bank or the hole.
+static uint8_t *vram_host_page(void *ctx, uint32_t offset) {
+    tnt_control_t *c = ctx;
+    int64_t m = vram_map(c, offset);
+    return m >= 0 ? c->fb.vram + m : NULL;
+}
+
 static uint8_t vram_read8(void *ctx, uint32_t offset) {
     tnt_control_t *c = ctx;
     int64_t m = vram_map(c, offset);
@@ -515,8 +527,10 @@ static uint8_t vram_read8(void *ctx, uint32_t offset) {
 static void vram_write8(void *ctx, uint32_t offset, uint8_t value) {
     tnt_control_t *c = ctx;
     int64_t m = vram_map(c, offset);
-    if (m >= 0)
+    if (m >= 0) {
         c->fb.vram[m] = value;
+        display_host_written(&c->fb.display, c->fb.vram + m, 1);
+    }
 }
 
 // ============================================================
@@ -944,6 +958,7 @@ int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_
     // Chaos bus at the IDSEL the machine's slot table declares.
     pci_bar_backing_iface(c->dev, CONTROL_BAR_REGS, &c->regs_if, c);
     pci_bar_backing_iface(c->dev, CONTROL_BAR_VRAM, &c->vram_if, c);
+    pci_bar_backing_host(c->dev, CONTROL_BAR_VRAM, vram_host_page);
 
     tnt_control_update(c);
     c->fb.display.response_dirty = true;

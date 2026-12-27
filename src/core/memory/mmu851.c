@@ -24,8 +24,8 @@ void mmu_set_pmmu_model(mmu_state_t *mmu, mmu_pmmu_model_t model) {
     mmu->pmmu_model = (uint8_t)model;
     if (model != MMU_PMMU_68030) {
         // Neither the 851 nor an empty socket has transparent-translation
-        // registers: nothing may leave one armed, a board's power-on TT1 included.
-        mmu->tt0 = mmu->tt1 = mmu->tt1_board = 0;
+        // registers: nothing may leave one armed.
+        mmu->tt0 = mmu->tt1 = 0;
     }
 }
 

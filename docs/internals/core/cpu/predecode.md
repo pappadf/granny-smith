@@ -1079,7 +1079,13 @@ from.  The memory layer guarantees that without a check on any fast path
      translation tier sets its own bit (`MEM_CODE_JIT`) through
      `memory_code_page_mark_owner`; a page stays marked while either
      owner holds it, and `memory_code_page_mark` / `unmark` are the
-     predecode owner's wrappers;
+     predecode owner's wrappers.  A third owner, `MEM_CODE_FB`, is not
+     code at all: a display watches the pages of the frame the renderer
+     last took (`display.c`, `display_frame_shown`), and the first store
+     into one reaches `g_mem_fb_written_hook` instead of the code caches,
+     which marks the page's rows dirty and drops the watch.  A card's
+     VRAM is its own region (`display_t.cpu_mem`), registered when its
+     frame is first watched; `MEM_CODE_REGIONS_MAX` is 12 for them;
    - it zeroes every **write** SoA entry, supervisor and user, that
      currently maps to that host page, and the PowerPC
      supervisor-translated write table through `g_mem_extra_write`.

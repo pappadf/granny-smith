@@ -46,11 +46,11 @@
 --
 -- spDepth $80/$81/$82/$83 = 1/2/4/8 bpp on every Bx/Ax sister.
 --
--- 24/32 bpp is intentionally NOT covered: on the JMFB, 32bpp lives
--- only in spDepth4 of the Ax INACTIVE-pair sisters (e.g. $A6 spDepth4)
--- and `_SlotManager $06 sReadFHeader` rejects them at boot — Apple's
--- "Millions of Colors" mode was runtime-only on this card and never
--- persisted across a reboot.
+-- 32 bpp: the card offers it on the 13" and 12" RGB (spDepth $84 of the
+-- $A6/$A2 sisters PrimaryInit boots), on every machine.  Whether a boot
+-- lands there is the machine ROM's: the IIcx's PrimaryInit rewrites a saved
+-- $84 to $80 and the card boots at 1 bpp (the 32 bpp cell below), while a
+-- IIci boots it at 32 bpp (suite-iici, iici-824-32bpp).
 --
 -- Reference-image note (Kong yellow tint).  The 21" Color reference
 -- PNGs at $\geq$2 bpp show a subtle yellow tint compared to the
@@ -127,6 +127,20 @@ assert(machine.memory.peek.l(0xf9200208, "physical") == 0x98, "13in_rgb 8bpp CLU
 assert(machine.memory.peek.l(0xf920000c, "physical") == 0xa0, "13in_rgb 8bpp RowWords != 0xa0")
 mac.check("welcome-13in_rgb-640x480-8bpp.png")
 mac.report_row("7.0.1", "jmfb", "rom-stage 640x480x8 13in_rgb")
+
+-- 32 bpp, the fifth mode: seeded, and rewritten to 1 bpp by the IIcx's
+-- PrimaryInit, as on hardware.  Same raster as the 1 bpp cell, so that cell's
+-- reference is reused; the asserts are what tell them apart.
+machine.boot{model = "iicx", ram = 8192, video_sense = 6, rom = vars.ROM}
+machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
+machine.rtc.pram.validate()
+machine.rtc.pram.poke(0x46, gs.bytes(0x002784a6a6000000, 8))
+machine.scheduler.run(49000000)
+assert(machine.rtc.pram.peek(0x48) == 0x80, "13in_rgb 32bpp: the IIcx's PrimaryInit did not fall back to $80")
+assert(machine.memory.peek.l(0xf9200208, "physical") == 0x80, "13in_rgb 32bpp fallback CLUTPBCR != 0x80")
+assert(machine.screen.source.depth == 1, "13in_rgb 32bpp fallback: depth != 1")
+mac.check("welcome-13in_rgb-640x480-1bpp.png")
+mac.report_row("7.0.1", "jmfb", "rom-stage 640x480x32 13in_rgb falls back to 1 bpp")
 
 -- --- 12" RGB (sense $2) at 1/2/4/8 bpp ---
 machine.boot{model = "iicx", ram = 8192, video_sense = 2, rom = vars.ROM}

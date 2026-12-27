@@ -325,8 +325,8 @@ reads back. Apple's OpenGL then lists ATI's renderer (`0x21000`,
 `AGL_ACCELERATED`, 16 MB of video and texture memory) next to the software
 one.
 
-**The WebGPU takeover** (`rage128_gpu.c`, `rage128_gpu_protocol.h`; the
-browser's side is `app/web2/src/gpu/rage128Gpu.worker.ts` and
+**The WebGPU takeover** (`rage128_gpu.c`, `rage128_gpu_protocol.h`, over
+the transport both GPU-backed cards share, `gpu_link.c`; the browser's side is `app/web2/src/gpu/rage128Gpu.worker.ts` and
 `rage128.wgsl.ts`). In the browser the host's GPU can draw the 3D engine's
 triangles — the Voodoo2's takeover ([`voodoo2.md`](voodoo2.md), "The WebGPU
 takeover") carried over to a card whose 3D, 2D, CCE, CPU and scanout all

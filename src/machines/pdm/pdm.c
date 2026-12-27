@@ -294,10 +294,6 @@ static void pdm_connect(config_t *cfg, const ppc_core_t *core, void *io) {
 static void pdm_take_core(void *amic, const ppc_core_t *core, const char *model) {
     pdm_amic_take_core(amic, core, model);
 }
-// The frame tick's PDM share: the NuBus cards' VBLs.
-static void pdm_tick(config_t *cfg) {
-    nubus_tick_vbl(cfg);
-}
 
 // The family: the Power Macintosh 6100, 7100, 8100 and the WGS 9150 build
 // with it (ppc_build.h).  The core's low-speed cells (Curio's ESCC, the
@@ -311,5 +307,4 @@ const ppc_family_t pdm_family = {
     .emit_board = pdm_emit_board,
     .connect = pdm_connect,
     .take_core = pdm_take_core,
-    .tick = pdm_tick,
 };

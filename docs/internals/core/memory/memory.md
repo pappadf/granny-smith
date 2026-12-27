@@ -251,6 +251,13 @@ signalling a bus error (`memory_signal_bus_error`) all count.  The usual shape
 is one register-read function taking `bool peek`, with each side effect
 guarded by `if (!peek)`, so the two paths cannot drift apart (#159).
 
+`memory.peek` and `memory.poke` take an optional space: `"physical"` reads
+or writes the physical page table past any translation
+(`memory_debug_read_phys`, `memory_debug_write_phys`), which is how a script
+reaches a card register whatever the guest's MMU maps at that address;
+`"logical"` goes through the CPU's translation.  Omitted, a 68K machine's
+access is logical and a PowerPC machine's physical.
+
 An I/O island that fronts several chips (the board_io island engine, PDM's
 AMIC, TNT's Grand Central, Gossamer's Heathrow) has a peek of its own that
 routes an inspection to each chip's peek: `memory_iface_read8` for a chip
@@ -389,9 +396,8 @@ to physical addresses. The page table serves as the translation layer:
   of the fast-path table, so the other goes to the tables. On the hardware a
   reset clears TT0.E and TT1.E and the II-family ROMs either never load them
   (IIx/IIcx/SE/30, IIci, IIfx) or load zero (IIsi), so their tables govern
-  slot space. The GLUE boards, the IIsi and the IIfx still preset TT1 =
-  `$F00F8143` as a model shim (`M68K_BOARD_TT1_NUBUS_SUPER`, which says
-  which models depend on it); the IIci does not.
+  slot space. No board presets
+  one.
 - **A table walk onto nothing inside the bus-error window times out.** A read
   the tables send to a physical page with no host memory and no device inside
   the board's bus-error window takes a bus timeout with skip semantics

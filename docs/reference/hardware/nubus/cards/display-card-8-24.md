@@ -312,11 +312,11 @@ The monitor/mode families, from the decoded catalog [4]:
 
 | Low nibble | Monitor (name string in the ROM) | Grid | dpi | vpBaseOffset | Depths (1 MB configuration) |
 |---|---|---|---|---|---|
-| $0 | 640×480 compatibility mode (stride 1024) | 640×480 | 72 | $2000 | 1, 2, 4, 8 |
+| $0 | 640×480 compatibility mode (stride 1024) | 640×480 | 72 | $2000 | 1, 2, 4, 8, and 32-bit direct |
 | $1 | `Mac Portrait Display` | 640×870 | 80 | $80 | 1, 2, 4, 8 |
-| $2 | 512×384 RGB ("small RGB") | 512×384 | 72 | $A00 | 1, 2, 4, 8 |
+| $2 | 512×384 RGB ("small RGB") | 512×384 | 72 | $A00 | 1, 2, 4, 8, and 32-bit direct |
 | $3 | `Mac Two-Page Display` | 1152×870 | 77 | $80 | 1, 2, 4, 8 |
-| $4 | 512×384 NTSC-convolved mode (stride 1024) | 512×384 | 72 | $2000 | 1, 2, 4, 8 |
+| $4 | 512×384 NTSC-convolved mode (stride 1024) | 512×384 | 72 | $2000 | 1, 2, 4, 8, and 32-bit direct |
 | $5 | `Mac 16″ Color Display` | 832×624 | 72 | $80 | 1, 2, 4, 8 |
 | $6 | `Mac Hi-Res Display` (13-inch RGB) | 640×480 | 72 | $A00 | 1, 2, 4, 8, and 32-bit direct |
 | $7 | `Mac 21″ Color Display` | 1152×870 | 77 | $80 | 1, 2, 4, 8 |
@@ -331,12 +331,12 @@ configurations: the 512 KB sisters cap at e.g. 7 pages of Portrait 1-bpp (487 KB
 1 MB sisters reach 15 (1.04 MB) [4] (*observed* catalog values; the configuration sizing is
 *inferred* from them).
 
-The **direct (24-bit colour) mode** appears only as a fifth depth entry on the $Ax arms of the
-NTSC-compatibility, small-RGB and high-resolution families ($A0/$A2/$A4/$A6/$AC), always with
-one page and a 2560-byte row at 640/512 width [4]. Because those arms are the *inactive*
-sisters of each pair (§4.5), the direct mode is reachable by the driver at runtime but is
-never the persisted boot default — recorded boots confirm the boot-time mode picker cannot
-select it (§4.5) (*observed*).
+The **direct (24-bit colour) mode** appears only as a fifth depth entry ($84) on the $Ax arms
+of the NTSC-compatibility, small-RGB and high-resolution families ($A0/$A2/$A4/$A6/$AC), always
+with one page and a 2560-byte row at 640/512 width [4]. $A6 is the sister PrimaryInit boots on
+the 13-inch RGB, so the direct mode is a boot mode as well as a runtime one; whether a saved
+$84 boots depends on the machine's ROM (§4.5): a IIci boots it at 32 bpp, a IIcx falls back to
+1 bpp (*observed*).
 
 ### 3.3 Frame-buffer addressing and VRAM apertures
 

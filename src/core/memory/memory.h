@@ -688,6 +688,10 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len);
 // Side-effect-free writes for memory.poke: write host RAM (if writable) or
 // dispatch the device write; drop ROM/unmapped silently; never fault or latch
 // g_bus_error_pending.  Returns true if the value landed.
+// The same at a PHYSICAL address, past any translation (memory.poke's
+// "physical" space; memory_debug_read_phys's twin): host RAM or a device,
+// ROM and unmapped space dropped.  True when it landed.
+bool memory_debug_write_phys(uint32_t phys, unsigned size, uint32_t value);
 bool memory_debug_write_uint8(uint32_t addr, uint8_t value);
 bool memory_debug_write_uint16(uint32_t addr, uint16_t value);
 bool memory_debug_write_uint32(uint32_t addr, uint32_t value);
@@ -801,7 +805,7 @@ void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page);
 // A host byte range that may carry code pages: region 0 is the flat
 // RAM+ROM image of the current memory map; unit tests register their own
 // buffers.  Marks are one byte per 4 KB page of the region.
-#define MEM_CODE_REGIONS_MAX 4
+#define MEM_CODE_REGIONS_MAX 12
 typedef struct mem_code_region {
     uint8_t *base; // host base of the region
     uintptr_t size; // bytes
@@ -904,6 +908,23 @@ int memory_code_region_register(uint8_t *base, uintptr_t size);
 // a code page while either holds it; each drops only its own.
 #define MEM_CODE_PREDECODE 1u
 #define MEM_CODE_JIT       2u
+// The same write-watch, held for a display instead of cached code: a page of
+// a frame the renderer showed (display.c's frame tracking).  The first guest
+// store into it after the frame was shown takes the slow path, reaches
+// g_mem_fb_written_hook, and the display drops the mark until the next frame.
+#define MEM_CODE_FB     4u
+#define MEM_CODE_CACHED (MEM_CODE_PREDECODE | MEM_CODE_JIT) // the owners that cache code
+
+// Called with the host range a guest store or a host-side writer is about to
+// change, when the page carries MEM_CODE_FB.  NULL = no display tracks pages.
+extern void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len);
+
+// True when `owner` holds the mark of the host page holding `host`.
+static inline bool memory_code_page_marked(const uint8_t *host, uint8_t owner) {
+    uint32_t page;
+    int r = memory_code_region_of(host, &page);
+    return r >= 0 && (g_mem_code_regions[r].marks[page] & owner) != 0;
+}
 
 // Mark the host page as a code page for `owner`: sets the owner's bit and,
 // on the page's first mark, zeroes every write SoA entry (supervisor and

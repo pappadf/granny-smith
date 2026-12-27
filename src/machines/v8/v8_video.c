@@ -89,7 +89,7 @@ static void v8_video_update(v8_state_t *st) {
                         v->blank_size);
     v8_video_refresh_clut(st);
     v->display.shape_dirty = true;
-    v->display.fb_dirty = true;
+    display_mark_dirty(&v->display);
 }
 
 // framebuffer node: the live descriptor.  Its owner is the board.
@@ -170,6 +170,8 @@ int v8_video_init(v8_state_t *st, uint8_t sense) {
     if (b->fb_source == V8_FB_VRAM) {
         v->vram_size = v8_video_vram_size(cfg);
         v->vram = calloc(1, v->vram_size);
+        v->display.cpu_mem = v->vram; // CPU stores into it are tracked (display.h)
+        v->display.cpu_mem_size = v->vram_size;
         if (!v->vram)
             return -1;
     }
@@ -205,11 +207,6 @@ display_t *v8_video_display(v8_state_t *st) {
     if (!st->video.blank || (!v8_board(st->cfg)->crt_width && st->video.sense == 7))
         return NULL;
     return &st->video.display;
-}
-
-void v8_video_vbl(v8_state_t *st) {
-    if (st->video.blank)
-        st->video.display.fb_dirty = true;
 }
 
 void v8_video_set_depth(v8_state_t *st, int depth_code) {

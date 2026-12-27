@@ -159,13 +159,14 @@ static void family_slot_irq(void *rx, int slot, bool active) {
 }
 
 // The frame tick (scheduler_frame): the 60.15 Hz reference into VIA1 CA1,
-// then the family's share.  Also media insertion polling and the display's
-// re-upload mark, through the cards' VBLs.
+// then the family's share, if it has one (the PCI families' cards' VBLs; a
+// NuBus card runs its own frame event).
 static void family_vbl(void *rx, uint32_t word) {
     (void)word;
     config_t *cfg = rx;
     via_pulse_c(machine_built_child(cfg, machine_object(), "via1"), 0, 0); // VBL: CA1 low then high
-    ppc_family_of(cfg)->tick(cfg);
+    if (ppc_family_of(cfg)->tick)
+        ppc_family_of(cfg)->tick(cfg);
 }
 
 void ppc_family_connect(struct object *self, config_t *cfg) {

@@ -279,10 +279,23 @@ void nubus_deassert_irq(nubus_card_t *card);
 // Every registered card-driver id (catalog.nubus_cards).
 value_t nubus_cards_list(void);
 
-// VBL fan-out: each of the machine's slot cards' ops->on_vbl, in slot order.
-// The slot holder's walk, which the family calls from its VBL trigger after
-// pulsing the glue-driven CA1 lines.
-void nubus_tick_vbl(config_t *cfg);
+// A card's VBL.  Each card with an on_vbl runs its own frame event at its
+// own raster's refresh (ops->frame_ns), not the machine's 60.15 Hz tick: a
+// 13" RGB card interrupts at 66.67 Hz, a Portrait at 75 Hz.  The event type
+// is registered as the card is built (nubus_card_attach_frames) and armed at
+// power-on (nubus_card_start_frames; a load takes it from the queue).  Each
+// frame is due one period after the last, from the cycle it was due at.
+void nubus_card_attach_frames(nubus_card_t *card);
+void nubus_card_start_frames(nubus_card_t *card);
+// The card's frame period now, in ns (ops->frame_ns, else MAC_VBL_PERIOD_NS).
+uint64_t nubus_card_frame_ns(nubus_card_t *card);
+// Where the card's raster is now, from scheduler time and its frame event:
+// true inside vertical blanking, with *line (optional) the line being
+// scanned, counting from the first active line.  `vactive` is the raster's
+// height, `vtotal` its total lines (0: a plausible blank, display_beam).
+// The sync status bits a driver polls follow this, so a poll for an edge
+// takes the frame time it takes on hardware.
+bool nubus_card_beam(nubus_card_t *card, uint32_t vactive, uint32_t vtotal, uint32_t *line);
 
 // NuBus /RESET from the bridge that drives it (BART's reset register): each
 // of the machine's slot cards to power-on via ops->reset.  The board's /RESET

@@ -19,7 +19,8 @@ EXTRA_SRCS    := ../../../../src/core/peripherals/pci/pci.c \
                  ../../../../src/core/peripherals/card_registry.c \
                  ../../../../src/core/object/value.c \
                  ../../../../src/core/peripherals/pci/config_space.c \
-                 ../../../../src/core/peripherals/pci/cards/cirrus54m30.c
-STUBS         := assert checkpoint prom machine_object
+                 ../../../../src/core/peripherals/pci/cards/cirrus54m30.c \
+                 ../../../../src/core/peripherals/display.c
+STUBS         := assert checkpoint prom machine_object code_marks
 EXTRA_CFLAGS  := -Wno-unused-parameter
 include ../../common.mk

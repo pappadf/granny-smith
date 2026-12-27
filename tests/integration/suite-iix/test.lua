@@ -360,27 +360,29 @@ local function row_iix_jmfb_refuse()
     local good = machine.screen.checksum()
 
     -- JMFB registers live at slot $9 + $200000; the low half of each long is
-    -- the live word (jmfb.h JMFBVideoBase $08 / JMFBRowWords $0C).
+    -- the live word (jmfb.h JMFBVideoBase $08 / JMFBRowWords $0C).  Bus
+    -- addresses, so the pokes name the physical space: with the ROM's MMU on,
+    -- a logical $F92xxxxx goes through its 24-bit tables.
     local reg_base = 0xF920000A
     local reg_rw = 0xF920000E
 
     -- VideoBase = $FFFF -> byte offset 2,097,120, one row-word short of the
     -- 2 MB end: the 640x480 raster cannot fit behind it.
-    machine.memory.poke.w(reg_base, 0xFFFF)
+    machine.memory.poke.w(reg_base, 0xFFFF, "physical")
     assert(machine.screen.source.height == 0, "iix-jmfb-refuse: out-of-VRAM VideoBase was accepted")
     assert(gs.try(function() return machine.screen.checksum() end, "refused") == "refused", "iix-jmfb-refuse: refused descriptor still scanned")
 
     -- ...and the next sane write brings the same picture back.
-    machine.memory.poke.w(reg_base, 0x0050)
+    machine.memory.poke.w(reg_base, 0x0050, "physical")
     assert(machine.screen.source.height == 480, "iix-jmfb-refuse: descriptor did not recover after VideoBase")
     assert(machine.screen.checksum() == good, "iix-jmfb-refuse: recovered picture differs after VideoBase")
 
     -- RowWords = $0FFF -> stride 16,380 at 1 bpp, a 7.8 MB raster.
-    machine.memory.poke.w(reg_rw, 0x0FFF)
+    machine.memory.poke.w(reg_rw, 0x0FFF, "physical")
     assert(machine.screen.source.height == 0, "iix-jmfb-refuse: out-of-VRAM RowWords was accepted")
     assert(gs.try(function() return machine.screen.checksum() end, "refused") == "refused", "iix-jmfb-refuse: refused stride still scanned")
 
-    machine.memory.poke.w(reg_rw, 0x0014)
+    machine.memory.poke.w(reg_rw, 0x0014, "physical")
     assert(machine.screen.source.height == 480, "iix-jmfb-refuse: descriptor did not recover after RowWords")
     assert(machine.screen.checksum() == good, "iix-jmfb-refuse: recovered picture differs after RowWords")
     mac.report_perf("suite-iix/iix-jmfb-refuse", machine.scheduler.instr_count)

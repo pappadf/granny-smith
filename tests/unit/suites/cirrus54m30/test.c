@@ -41,6 +41,14 @@ static void *s_fb_ctx, *s_io_ctx, *s_vga_ctx;
 static uint32_t s_vga_base, s_vga_span;
 static pci_space_t s_vga_space;
 
+void pci_bar_backing_host(pci_device_t *dev, int bar, uint8_t *(*host_page)(void *ctx, uint32_t off)) {
+    (void)dev;
+    (void)bar;
+    (void)host_page;
+}
+void pci_bar_host_changed(pci_device_t *dev) {
+    (void)dev;
+}
 void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t *iface, void *ctx) {
     (void)dev;
     if (bar == 0) {
@@ -76,6 +84,14 @@ static uint64_t s_cycles;
 uint64_t scheduler_cpu_cycles(struct scheduler *s) {
     (void)s;
     return s_cycles;
+}
+
+// The raster's frame, as pci.c gives it (the bus is not linked here).
+uint64_t pci_card_frame_pos(const pci_device_t *dev, config_t *cfg, uint64_t *period) {
+    *period = dev->vbl_period                             ? dev->vbl_period
+              : cfg->machine && cfg->machine->freq >= 60u ? cfg->machine->freq / 60u
+                                                          : 1u;
+    return dev->vbl_at && s_cycles >= dev->vbl_at ? s_cycles - dev->vbl_at : s_cycles;
 }
 
 // The checkpoint stream: a flat byte buffer, written in order and read back
@@ -542,23 +558,34 @@ TEST(dac_palette_load_and_expansion) {
     unseat(dev);
 }
 
-// Input Status 1 toggles vertical retrace (bit 3) with display-enable
-// inactive (bit 0) over the last 1/14 of each 1/60 s frame of emulated
-// time, so a wait-for-retrace loop terminates.  A 840 kHz clock makes a
-// 14,000-cycle frame with retrace from cycle 13,000.
-TEST(input_status_1_follows_emulated_time) {
+// Input Status 1 follows the raster of a 640 x 480 timing (525 lines, 800
+// dots), framed by the VBL that last ran the card's on_vbl
+// (pci_card_frame_pos): vertical retrace (bit 3, with display enable
+// inactive, bit 0) for the 45 blank lines from the VBL, then each active
+// line's display enable goes inactive in its horizontal blank (the last
+// 160 of its 800 dots).  An 840 kHz clock makes a 14,000-cycle frame; the
+// VBL fires at cycle 7,000, and retrace lasts 45/525 of it, 1,200 cycles.
+TEST(input_status_1_follows_the_raster_from_the_vbl) {
     pci_device_t *dev = seat();
     ASSERT_EQ_INT(port_in(P_STATUS1), 0); // no scheduler: never in retrace
     s_profile.freq = 60u * 14000u;
     s_cfg.machine = &s_profile;
     s_cfg.scheduler = (scheduler_t *)&s_sched_token;
-    s_cycles = 12999;
-    ASSERT_EQ_INT(port_in(P_STATUS1), 0x00);
-    s_cycles = 13000;
+    dev->vbl_at = 7000;
+    dev->vbl_period = 14000;
+    s_cycles = 7000; // the VBL: retrace begins
     ASSERT_EQ_INT(port_in(P_STATUS1), 0x09);
     ASSERT_EQ_INT(port_in(P_STATUS1_MONO), 0x09);
-    s_cycles = 14000 + 5; // next frame, active display again
+    s_cycles = 7000 + 1199;
+    ASSERT_EQ_INT(port_in(P_STATUS1), 0x09);
+    s_cycles = 7000 + 1200; // line 0, its first dot
     ASSERT_EQ_INT(port_in(P_STATUS1), 0x00);
+    s_cycles = 7000 + 1222; // line 0, dot 660: its horizontal blank
+    ASSERT_EQ_INT(port_in(P_STATUS1), 0x01);
+    s_cycles = 7000 + 1228; // line 1, dot 266: shown
+    ASSERT_EQ_INT(port_in(P_STATUS1), 0x00);
+    s_cycles = 7000 + 14000; // the next frame's VBL
+    ASSERT_EQ_INT(port_in(P_STATUS1), 0x09);
     unseat(dev);
 }
 
@@ -821,7 +848,7 @@ int main(void) {
     RUN(halfword_store_sets_index_then_data);
     RUN(attribute_flip_flop_resets_on_status_read);
     RUN(dac_palette_load_and_expansion);
-    RUN(input_status_1_follows_emulated_time);
+    RUN(input_status_1_follows_the_raster_from_the_vbl);
     RUN(aperture_beyond_the_fitted_megabyte_is_empty);
     RUN(reset_clears_registers_not_vram);
     RUN(reset_withdraws_the_mode);

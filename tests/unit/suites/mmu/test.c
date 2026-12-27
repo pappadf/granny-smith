@@ -1245,11 +1245,11 @@ TEST(test_68851_psr_layout) {
 // model setter strips transparent translation, which the 851 does not have.
 TEST(test_68851_conditions_frames_and_model) {
     mmu_state_t *mmu = test_pmmu(0, 0);
-    mmu->tt1_board = 0x00FF8507u;
+    mmu->tt1 = 0x00FF8507u;
     mmu->tt0 = 0x40008507u;
     mmu_set_pmmu_model(mmu, MMU_PMMU_68851);
     ASSERT_EQ_INT((int)mmu->tt0, 0);
-    ASSERT_EQ_INT((int)mmu->tt1_board, 0);
+    ASSERT_EQ_INT((int)mmu->tt1, 0);
 
     mmu->mmusr = MMUSR_W | PSR851_G;
     for (unsigned c = 0; c < 16; c++) {

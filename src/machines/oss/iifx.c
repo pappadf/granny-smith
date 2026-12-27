@@ -560,7 +560,6 @@ static void iifx_vbl(void *rx, uint32_t word) {
     oss_set_source(st->oss, IIFX_OSS_60HZ, true);
     // (Per-IOP periodic state machines run via scheduler_new_cpu_event
     // from iop_swim.c / iop_scc.c — they don't need VBL ticks here.)
-    nubus_tick_vbl(st->cfg);
 }
 
 // Initializes IIfx physical memory, ROM switching, I/O, and NuBus aliases.
@@ -790,8 +789,8 @@ static void iifx_setup(struct object *self, config_t *cfg) {
     // A board chip: machine.board.oss
     machine_node_move(oss_object(st->oss), st->board_object, NULL);
 
-    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
-    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iifx_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
+    // No TT register preset: this ROM never loads TT0/TT1 (see glue_setup)
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iifx_board_desc.rom_base);
 
     // Slot space is machine.nubus's claim
     iifx_memory_layout_init(st, machine_built_child(cfg, self, "nubus"));

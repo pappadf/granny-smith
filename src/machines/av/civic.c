@@ -437,10 +437,10 @@ static void civic_frame_event(void *source, uint64_t data) {
     if (cv->slot[SLOT_ENABLE] && cv->vbl_armed)
         civic_set_vbl(cv, true);
     // Refresh the composed overlay frame while video-in is being shown.
-    if (civic_overlay_active(cv))
+    if (civic_overlay_active(cv)) {
         civic_compose(cv);
-    // The framebuffer may have changed; nudge the renderer each frame.
-    cv->display.fb_dirty = true;
+        display_mark_dirty(&cv->display); // the composed frame is the card's own
+    }
     scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, civic_frame_ns(cv));
 }
 
@@ -737,6 +737,8 @@ av_civic_t *av_civic_init(config_t *cfg, uint8_t sense, uint32_t vram_fitted) {
     cv->vram_fitted = (vram_fitted && vram_fitted < AV_CIVIC_VRAM_SIZE) ? vram_fitted : AV_CIVIC_VRAM_SIZE;
     ramdac_seq_init(&cv->seb, RAMDAC_RGBA); // Sebastian: four bytes per entry, one index
     cv->vram = calloc(1, AV_CIVIC_VRAM_SIZE);
+    cv->display.cpu_mem = cv->vram; // CPU stores into it are tracked (display.h)
+    cv->display.cpu_mem_size = AV_CIVIC_VRAM_SIZE;
     if (!cv->vram) {
         free(cv);
         return NULL;
@@ -799,7 +801,7 @@ void av_civic_power_on(av_civic_t *cv) {
     memset(cv->vram, 0, AV_CIVIC_VRAM_SIZE);
     civic_update_display(cv);
     display_blank_raster(&cv->display);
-    cv->display.fb_dirty = true;
+    display_mark_dirty(&cv->display);
     if (!has_event(cv->cfg->scheduler, cv->ev_frame))
         scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, civic_frame_ns(cv));
 }
@@ -815,7 +817,7 @@ void av_civic_connect(av_civic_t *cv, av_psc_t *psc, av_vdc_t *vdc) {
 void av_civic_reset(av_civic_t *cv) {
     cv->blanked = true;
     civic_update_display(cv);
-    cv->display.fb_dirty = true;
+    display_mark_dirty(&cv->display);
 }
 
 void av_civic_delete(av_civic_t *cv) {

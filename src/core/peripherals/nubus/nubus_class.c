@@ -30,6 +30,7 @@
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
+#include "scheduler.h"
 #include "system_internal.h"
 #include "value.h"
 #include "vrom.h"
@@ -85,6 +86,8 @@ typedef struct nubus_slot_obj {
     nubus_card_obj_t *card;
     config_t *cfg;
 } nubus_slot_obj_t;
+// card_slot_destroy frees the state through its record
+_Static_assert(offsetof(nubus_slot_obj_t, rec) == 0, "a slot's record leads its state");
 
 // What a slot is built from: its plan (nubus_plan_slots), and on a restore
 // the ROM its card ran, as the description carried it.
@@ -284,20 +287,20 @@ static const member_t card_members[] = {
 static void card_save(void *self, checkpoint_t *cp) {
     nubus_card_t *card = self;
     card_slot_save_irq(card->cfg, card->slot, cp);
-    if (card->ops->checkpoint_save)
+    if (card->ops && card->ops->checkpoint_save)
         card->ops->checkpoint_save(card, cp);
 }
 static void card_load(void *self, checkpoint_t *cp) {
     nubus_card_t *card = self;
     card_slot_load_irq(card->cfg, card->slot, cp);
-    if (card->ops->checkpoint_restore)
+    if (card->ops && card->ops->checkpoint_restore)
         card->ops->checkpoint_restore(card, cp);
 }
 
 // NuBus /RESET: the card's externally-visible registers to power-on.
 static void card_reset(void *self) {
     nubus_card_t *card = self;
-    if (card->ops->reset)
+    if (card->ops && card->ops->reset)
         card->ops->reset(card, card->cfg);
 }
 
@@ -313,8 +316,19 @@ static bool card_check(const void *params, checkpoint_t *cp, const char *path, c
     return !checkpoint_has_error(cp);
 }
 
+// Power-on: the card's frames start (a load takes them from the queue).
+static void card_power_on(void *self) {
+    nubus_card_start_frames(self);
+}
+
 static const object_life_t nubus_card_life = {
-    .save = card_save, .load = card_load, .reset = card_reset, .check = card_check};
+    .save = card_save, .load = card_load, .power_on = card_power_on, .reset = card_reset, .check = card_check};
+
+// The event types a card registers: its frame (nubus_card_attach_frames).
+static const event_decl_t nubus_card_events[] = {
+    {.name = "frame", .saved = true},
+    {0},
+};
 
 static void *card_construct(struct object *self, const void *params, config_t *cfg) {
     const nubus_card_params_t *p = params;
@@ -350,6 +364,7 @@ static void *card_construct(struct object *self, const void *params, config_t *c
         free(o);
         return NULL;
     }
+    nubus_card_attach_frames(card);
     // The card's views
     card_label(card, o->label, sizeof o->label);
     object_set_label(self, o->label);
@@ -367,6 +382,8 @@ static void card_destroy(void *state, config_t *cfg) {
     nubus_card_obj_t *o = state;
     nubus_card_t *card = &o->card;
     card_slot_delete_views(o->node);
+    if (card->ev_frame)
+        scheduler_forget_source(cfg->scheduler, card);
     if (card->ops && card->ops->teardown)
         card->ops->teardown(card, cfg);
     free(card->declrom);
@@ -432,35 +449,32 @@ static bool slot_rom(const card_slot_t *s, const uint8_t **data, size_t *size, c
     return true;
 }
 
-// A power cycle: the card's power_on hook, or the default -- a card with
-// VRAM comes up as a cold one does (power-on registers, VRAM lost, the
-// raster black) rather than showing the last session's picture until its
-// ROM redraws.
-static void slot_power_cycle(card_slot_t *s) {
+// The card's hooks the shared slot policies use (card_slots.h).
+static void slot_reset(card_slot_t *s) {
     nubus_card_t *card = s->card;
-    config_t *cfg = card->cfg;
+    if (card->ops && card->ops->reset)
+        card->ops->reset(card, card->cfg);
+}
+static bool slot_power_on(card_slot_t *s) {
+    nubus_card_t *card = s->card;
     if (!card->ops)
-        return;
-    if (card->ops->power_on) {
-        card->ops->power_on(card, cfg);
-        return;
-    }
-    uint8_t *vram = NULL;
-    size_t size = card->ops->vram ? card->ops->vram(card, &vram) : 0;
-    if (!size || !vram)
-        return; // nothing the power held
-    // Registers first: the blank below paints the power-on raster
-    if (card->ops->reset)
-        card->ops->reset(card, cfg);
-    memset(vram, 0, size);
-    if (card->ops->display)
-        display_blank_raster(card->ops->display(card));
+        return true; // no hooks: nothing the power held
+    if (!card->ops->power_on)
+        return false;
+    card->ops->power_on(card, card->cfg);
+    return true;
+}
+static size_t slot_vram(card_slot_t *s, uint8_t **base) {
+    nubus_card_t *card = s->card;
+    return card->ops && card->ops->vram ? card->ops->vram(card, base) : 0;
 }
 
 static const card_slot_ops_t nubus_slot_ops = {
     .display = slot_display,
     .rom = slot_rom,
-    .power_cycle = slot_power_cycle,
+    .reset = slot_reset,
+    .power_on = slot_power_on,
+    .vram = slot_vram,
 };
 
 // The card the slot's plan seats, as its `card` child.
@@ -470,10 +484,10 @@ static void slot_children(const void *params, struct object_emit *e) {
     if (!kind)
         return;
     nubus_card_params_t card = {.kind = kind, .decl = p->plan.decl, .seat = p->plan.seat, .rom = p->rom};
-    object_emit_child(
-        e, "card",
-        card_slot_class_named(&nubus_card_class, kind->class_name ? kind->class_name : kind->id, "display", NULL),
-        &card);
+    object_emit_child(e, "card",
+                      card_slot_class_named(&nubus_card_class, kind->class_name ? kind->class_name : kind->id,
+                                            "display", nubus_card_events),
+                      &card);
 }
 
 static void *slot_construct(struct object *self, const void *params, config_t *cfg) {
@@ -505,23 +519,13 @@ static void *slot_construct(struct object *self, const void *params, config_t *c
     return s;
 }
 
-static void slot_destroy(void *state, config_t *cfg) {
-    nubus_slot_obj_t *s = state;
-    card_slot_unregister(cfg, &s->rec);
-    free(s);
-}
-
 // A slot's entry: what it seats
-static const param_field_t nubus_slot_fields[] = {
-    PARAM_FIELD(nubus_slot_params_t, plan.seat.card, PARAM_STR, "seat_card"),
-    PARAM_FIELD(nubus_slot_params_t, plan.seat.empty, PARAM_BOOL, "seat_empty"),
-    PARAM_FIELD(nubus_slot_params_t, definite, PARAM_BOOL, "definite"),
-};
+static const param_field_t nubus_slot_fields[] = {CARD_SLOT_PARAM_FIELDS(nubus_slot_params_t)};
 static const object_build_ops_t nubus_slot_build = {.fields = nubus_slot_fields,
                                                     .n_fields = sizeof nubus_slot_fields / sizeof nubus_slot_fields[0],
                                                     .children = slot_children,
                                                     .construct = slot_construct,
-                                                    .destroy = slot_destroy};
+                                                    .destroy = card_slot_destroy};
 
 static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
                                               .role = "nubus_slot",

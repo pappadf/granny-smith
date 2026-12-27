@@ -157,7 +157,6 @@ void v8_video_teardown(v8_state_t *st);
 // The descriptor system_display() presents (NULL with no monitor).
 display_t *v8_video_display(v8_state_t *st);
 // Once per VBL: the guest may have drawn.
-void v8_video_vbl(v8_state_t *st);
 // The V8 MonP depth field changed (rbv mode callback).
 void v8_video_set_depth(v8_state_t *st, int depth_code);
 // The video switched off (blank raster) or back on (rbv blank callback,

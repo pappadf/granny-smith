@@ -12,9 +12,10 @@
 TEST_NAME     := voodoo2_gpu_translator
 TEST_SRCS     := test.c
 TEST_HARNESS  := none
-STUBS         := assert
+STUBS         := assert breadcrumb
 EXTRA_SRCS    := ../../../../src/core/peripherals/pci/cards/voodoo2_raster.c \
                  ../../../../src/core/peripherals/pci/cards/raster_queue.c \
+                 ../../../../src/core/peripherals/pci/cards/gpu_link.c \
                  ../../../../src/core/mailbox/mailbox_ring.c
 SANITIZE      := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 EXTRA_LDFLAGS := -lpthread

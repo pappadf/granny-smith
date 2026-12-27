@@ -127,7 +127,7 @@ typedef struct ppc_family {
     // Interrupt source `n` of the I/O chip; NULL where the family has no PCI
     // slots (their INT lines name the source in the slot table).
     void (*set_source)(void *io, int n, bool level);
-    // The frame tick's family share, after the VIA1 CA1 pulse.
+    // Optional: the frame tick's family share, after the VIA1 CA1 pulse.
     void (*tick)(struct config *cfg);
 } ppc_family_t;
 

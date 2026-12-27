@@ -6,6 +6,7 @@
 #include "card_registry.h"
 
 #include "card_monitor.h"
+#include "display_timing.h"
 #include "monitor_catalog.h" // MONITOR_NONE
 
 #include <stdarg.h>
@@ -170,4 +171,24 @@ uint8_t card_monitor_ext_sense(const card_monitor_t *row) {
     uint8_t ext02 = (uint8_t)((((p >> 2) & 1u) << 1) | (p & 1u));
     uint8_t ext12 = (uint8_t)((((p >> 2) & 1u) << 1) | ((p >> 1) & 1u));
     return (uint8_t)((ext01 << 4) | (ext02 << 2) | ext12);
+}
+
+uint64_t card_monitor_frame_ns(const card_monitor_t *row) {
+    if (!row)
+        return 0;
+    uint32_t mhz = row->refresh_mhz;
+    if (!mhz) {
+        const display_timing_t *t = display_timing_for_sense(row->sense_code);
+        mhz = t ? t->refresh_mhz : 0;
+    }
+    return mhz ? 1000000000000ull / mhz : 0;
+}
+
+uint32_t card_monitor_vtotal(const card_monitor_t *row) {
+    if (!row)
+        return 0;
+    if (row->vtotal)
+        return row->vtotal;
+    const display_timing_t *t = display_timing_for_sense(row->sense_code);
+    return t ? t->vtotal : 0;
 }

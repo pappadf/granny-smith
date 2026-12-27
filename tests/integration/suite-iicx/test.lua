@@ -256,8 +256,10 @@ local function row_iicx_gc_beep()
     -- Re-captured when the ASC came to re-arm from each sample's deadline
     -- (CORE-005; 5425 frames at 22,257 Hz), and again when its rate became
     -- C16M / 704 exactly (22,254.5 Hz) and the capture came to carry the
-    -- volume: 5426 frames.
-    mac.check_sound("goldens/iicx-gc-beep2.wav", 5426)
+    -- volume: 5426 frames.  Re-captured when the cards' VBLs came to run at
+    -- their monitors' refresh and their sync bits to follow the raster
+    -- (M68-004, NUBUS-023): 5427 frames.
+    mac.check_sound("goldens/iicx-gc-beep2.wav", 5427)
     -- The waveform is the first beep's scaled from 5/7 to 6/7 (up to the
     -- timing-phase effect below): the Sound Manager re-renders the same table
     -- and no state leaks between beeps.  The second beep is LOUDER through

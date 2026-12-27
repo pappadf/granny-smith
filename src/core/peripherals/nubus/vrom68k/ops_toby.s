@@ -18,6 +18,7 @@
 .equ GS_NMODES,        4               | mode-list entries 0x80..0x83 (1/2/4/8 bpp)
 .equ GS_NPAGES,        1               | one framebuffer declared (mPageCnt)
 .equ GS_FIRSTDIRECT,   8               | no direct-RGB depth codes on this card
+.equ GS_SISTER24,     0               | no f32BitMode family, so no 24-bit sister
 .equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
 
 	.macro	GSDrvrName

@@ -184,15 +184,29 @@ uint32_t g_mem_map_generation = 0;
 uint8_t *g_mem_soa_chunk = NULL;
 uint64_t g_mem_code_write_count = 0;
 void (*g_mem_code_written_hook)(const uint8_t *host, uint32_t len) = NULL;
+void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len) = NULL;
 
-// A guest store is about to land on host bytes: if they belong to a code
-// page, count it and let the predecode cache drop the covered entries.
-static inline void code_write_notify(const uint8_t *host, uint32_t len) {
-    if (__builtin_expect(memory_host_is_code(host), 0)) {
+// Host bytes of a marked page are about to change: a code page's store is
+// counted and the code caches drop the covered entries; a watched frame
+// page tells its display.
+static inline __attribute__((always_inline)) void marked_write_notify(uint8_t marks, const uint8_t *host,
+                                                                      uint32_t len) {
+    if (marks & MEM_CODE_CACHED) {
         g_mem_code_write_count++;
         if (g_mem_code_written_hook)
             g_mem_code_written_hook(host, len);
     }
+    if ((marks & MEM_CODE_FB) && g_mem_fb_written_hook)
+        g_mem_fb_written_hook(host, len);
+}
+
+// A guest store is about to land on host bytes: if they belong to a marked
+// page, let its owners know.
+static inline void code_write_notify(const uint8_t *host, uint32_t len) {
+    uint32_t page;
+    int r = memory_code_region_of(host, &page);
+    if (__builtin_expect(r >= 0 && g_mem_code_regions[r].marks[page] != 0, 0))
+        marked_write_notify(g_mem_code_regions[r].marks[page], host, len);
 }
 
 // ============================================================================
@@ -1632,6 +1646,44 @@ static bool debug_write_n(uint32_t addr, unsigned size, uint32_t value) {
     return a && b;
 }
 
+bool memory_debug_write_phys(uint32_t phys, unsigned size, uint32_t value) {
+    if (size != 1 && size != 2 && size != 4)
+        return false;
+    // Under an MMU that owns the bus (the Lisa's) physical main memory has no
+    // page-table name: memory_debug_read_phys reads it through the bus, and
+    // there is no physical write there.
+    if (__builtin_expect(g_mem_bus != NULL, 0))
+        return false;
+    if ((phys & MEM_PAGE_MASK) > MEM_PAGE_SIZE - size) { // straddles a page: both halves
+        unsigned half = size / 2;
+        bool a = memory_debug_write_phys(phys, half, value >> (half * 8));
+        bool b = memory_debug_write_phys(phys + half, half, value & ((1u << (half * 8)) - 1));
+        return a && b;
+    }
+    uint32_t page = phys >> MEM_PAGE_SHIFT;
+    if (page >= g_page_count)
+        return false;
+    page_entry_t *pe = pt(page);
+    if (pe->host_rd || pe->host_wr) {
+        if (!pe->host_wr)
+            return false; // ROM -- dropped, as a logical poke drops it
+        uint8_t *hp = pe->host_wr + (phys & MEM_PAGE_MASK);
+        memory_host_written(hp, size);
+        if (size == 1)
+            STORE_BE8(hp, (uint8_t)value);
+        else if (size == 2)
+            STORE_BE16(hp, (uint16_t)value);
+        else
+            STORE_BE32(hp, value);
+        return true;
+    }
+    if (pe->dev) {
+        debug_dev_write(pe, phys, size, value);
+        return true;
+    }
+    return false; // unmapped
+}
+
 bool memory_debug_write_uint8(uint32_t addr, uint8_t value) {
     return debug_write_n(addr, 1, value);
 }
@@ -2388,11 +2440,9 @@ void memory_host_written(const uint8_t *host, uint32_t len) {
     while (p < end) {
         uint32_t in_page = MEM_PAGE_SIZE - (uint32_t)((uintptr_t)(p - base) & MEM_PAGE_MASK);
         uint32_t n = (uint32_t)(end - p) < in_page ? (uint32_t)(end - p) : in_page;
-        if (memory_host_is_code(p)) {
-            g_mem_code_write_count++;
-            if (g_mem_code_written_hook)
-                g_mem_code_written_hook(p, n);
-        }
+        uint8_t marks = g_mem_code_regions[r].marks[(uint32_t)((uintptr_t)(p - base) >> MEM_PAGE_SHIFT)];
+        if (marks)
+            marked_write_notify(marks, p, n);
         p += n;
     }
 }

@@ -32,9 +32,9 @@
 LOG_USE_CLASS(machine);
 
 // Strap the CPU's MMU -- see header.
-struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1) {
+struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base) {
     mmu_state_t *mmu = cpu_mmu(cfg->cpu);
-    mmu_set_board_strap(mmu, &(mmu_board_strap_t){.tt1 = tt1, .fault_lo = ram_reach, .fault_hi = rom_base});
+    mmu_set_board_strap(mmu, &(mmu_board_strap_t){.fault_lo = ram_reach, .fault_hi = rom_base});
     return mmu;
 }
 

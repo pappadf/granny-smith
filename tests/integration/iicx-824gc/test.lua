@@ -23,8 +23,10 @@
 -- therefore exercises the card model + the CB protocol engine directly rather
 -- than booting the OS through the (as-yet-unmodelled) video handshake.
 
--- --- Select the 8•24 GC card and (re)boot the IIcx with it in slot $9. ---
-machine.boot{model = "iicx", ram = 8192, video_card = "824gc", rom = vars.ROM}
+-- --- Select the 8•24 GC card and (re)boot the IIcx with it in slot $9, on
+-- the PAL encoder's configuration 0, whose frame-buffer layout (DRAM + $11400,
+-- 1024-byte rows) the guest code below writes. ---
+machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_1bpp", rom = vars.ROM}
 
 -- --- Card identity + declaration ROM. ---
 assert(machine.id == "iicx", "machine.id != iicx")

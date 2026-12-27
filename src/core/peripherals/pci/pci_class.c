@@ -64,6 +64,8 @@ typedef struct pci_slot_obj {
     pci_card_obj_t *card;
     config_t *cfg;
 } pci_slot_obj_t;
+// card_slot_destroy frees the state through its record
+_Static_assert(offsetof(pci_slot_obj_t, rec) == 0, "a slot's record leads its state");
 
 // What a slot is built from: its plan (pci_plan_slots), and on a restore the
 // ROM its card ran, as the description carried it.
@@ -303,6 +305,8 @@ static void card_save(void *self, checkpoint_t *cp) {
     pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
     system_write_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
     card_slot_save_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
+    uint64_t frame[2] = {dev->vbl_at, dev->vbl_period}; // the raster's frame (pci_card_frame_pos)
+    system_write_checkpoint_data(cp, frame, sizeof frame, "pci.frame");
     if (dev->ops && dev->ops->checkpoint_save)
         dev->ops->checkpoint_save(dev, cp);
 }
@@ -314,6 +318,10 @@ static void card_load(void *self, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
     pci_device_regions_changed(dev);
     card_slot_load_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
+    uint64_t frame[2];
+    system_read_checkpoint_data(cp, frame, sizeof frame, "pci.frame");
+    dev->vbl_at = frame[0];
+    dev->vbl_period = frame[1];
     if (dev->ops && dev->ops->checkpoint_restore)
         dev->ops->checkpoint_restore(dev, cp);
 }
@@ -342,6 +350,11 @@ static bool kind_check(const pci_card_kind_t *kind, checkpoint_t *cp, const char
     system_read_checkpoint_data(cp, &hdr, sizeof hdr, "pci.cfg");
     if (!card_slot_check_irq(cp, path))
         return false;
+    uint64_t size_frame = 0;
+    if (!checkpoint_peek_record_size(cp, &size_frame) || size_frame != 2 * sizeof(uint64_t))
+        return false;
+    uint64_t frame[2];
+    system_read_checkpoint_data(cp, frame, sizeof frame, "pci.frame");
     const pci_card_kind_t *base = kind ? pci_card_base(kind) : NULL;
     const pci_device_ops_t *ops = base ? base->ops : NULL;
     if (ops && ops->checkpoint_check)
@@ -632,36 +645,33 @@ static bool slot_rom(const card_slot_t *s, const uint8_t **data, size_t *size, c
     return true;
 }
 
-// A power cycle: the card's power_on, or the default -- a device with VRAM
-// comes up as a cold one does (power-on registers, VRAM lost, the raster
-// black) rather than showing the last session's picture until its ROM
-// redraws (the NuBus default's twin).
-static void slot_power_cycle(card_slot_t *s) {
+// The device's hooks the shared slot policies use (card_slots.h).
+static void slot_reset(card_slot_t *s) {
     pci_device_t *dev = s->card;
-    config_t *cfg = ((pci_slot_obj_t *)s)->cfg;
+    if (dev->ops && dev->ops->reset)
+        dev->ops->reset(dev, ((pci_slot_obj_t *)s)->cfg);
+}
+static bool slot_power_on(card_slot_t *s) {
+    pci_device_t *dev = s->card;
     if (!dev->ops)
-        return;
-    if (dev->ops->power_on) {
-        dev->ops->power_on(dev, cfg);
-        return;
-    }
-    uint8_t *vram = NULL;
-    size_t size = dev->ops->vram ? dev->ops->vram(dev, &vram) : 0;
-    if (!size || !vram)
-        return; // nothing the power held
-    // Registers first: the blank below paints the power-on raster
-    if (dev->ops->reset)
-        dev->ops->reset(dev, cfg);
-    memset(vram, 0, size);
-    if (dev->ops->display)
-        display_blank_raster(dev->ops->display(dev));
+        return true; // no hooks: nothing the power held
+    if (!dev->ops->power_on)
+        return false;
+    dev->ops->power_on(dev, ((pci_slot_obj_t *)s)->cfg);
+    return true;
+}
+static size_t slot_vram(card_slot_t *s, uint8_t **base) {
+    pci_device_t *dev = s->card;
+    return dev->ops && dev->ops->vram ? dev->ops->vram(dev, base) : 0;
 }
 
 static const card_slot_ops_t pci_slot_ops = {
     .display = slot_display,
     .holds_monitor = slot_holds_monitor,
     .rom = slot_rom,
-    .power_cycle = slot_power_cycle,
+    .reset = slot_reset,
+    .power_on = slot_power_on,
+    .vram = slot_vram,
 };
 
 // The class of a card node of `kind`: named by its class name (else its id),
@@ -715,23 +725,13 @@ static void *slot_construct(struct object *self, const void *params, config_t *c
     return s;
 }
 
-static void slot_destroy(void *state, config_t *cfg) {
-    pci_slot_obj_t *s = state;
-    card_slot_unregister(cfg, &s->rec);
-    free(s);
-}
-
 // A slot's entry: what it seats
-static const param_field_t pci_slot_fields[] = {
-    PARAM_FIELD(pci_slot_params_t, plan.seat.card, PARAM_STR, "seat_card"),
-    PARAM_FIELD(pci_slot_params_t, plan.seat.empty, PARAM_BOOL, "seat_empty"),
-    PARAM_FIELD(pci_slot_params_t, definite, PARAM_BOOL, "definite"),
-};
+static const param_field_t pci_slot_fields[] = {CARD_SLOT_PARAM_FIELDS(pci_slot_params_t)};
 static const object_build_ops_t pci_slot_build = {.fields = pci_slot_fields,
                                                   .n_fields = sizeof pci_slot_fields / sizeof pci_slot_fields[0],
                                                   .children = slot_children,
                                                   .construct = slot_construct,
-                                                  .destroy = slot_destroy};
+                                                  .destroy = card_slot_destroy};
 
 // --- soldered function -------------------------------------------------------
 //

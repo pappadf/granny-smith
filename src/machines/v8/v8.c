@@ -575,5 +575,4 @@ static void v8_vbl(void *rx, uint32_t word) {
     via_pulse_c(st->core.via1, 0, 0);
     if (v8_video_display(st))
         rbv_assert_slot_irq(st->devs.rbv, 0);
-    v8_video_vbl(st);
 }

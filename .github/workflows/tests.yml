@@ -427,6 +427,12 @@ jobs:
       - name: prod-smoke (Playwright)
         run: make ui2-prod-smoke
 
+      # The Voodoo2 pixel pipe's WGSL stages against the vector table the C
+      # stages reproduce (tests/unit/suites/voodoo2_stages), on headless
+      # Chromium's WebGPU (SwiftShader).
+      - name: Voodoo2 WGSL stage vectors
+        run: make -C tests/unit/suites/voodoo2_stages wgsl
+
       - name: Upload UI build (on failure)
         if: failure()
         uses: actions/upload-artifact@v7

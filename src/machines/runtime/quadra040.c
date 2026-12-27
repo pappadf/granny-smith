@@ -208,7 +208,7 @@ void quadra040_connect(quadra040_t *q, struct object *machine, const m68k_board_
     // The CPU's 68040 MMU, strapped by the board: RAM decodes through the
     // full 1 GiB aperture, and a translated access with nothing behind it
     // between there and the ROM window times out.
-    m68k_board_strap_mmu(cfg, 0x40000000u, q->common->rom_base, 0);
+    m68k_board_strap_mmu(cfg, 0x40000000u, q->common->rom_base);
     // The device set every board's island decodes
     board_io_t *io = &q->io;
     board_io_bind_port(io, BOARD_DEV_VIA1, q->core.via1, &via_reg_port);
@@ -301,7 +301,6 @@ static void quadra040_vbl(void *rx, uint32_t word) {
     (void)word;
     quadra040_t *q = rx;
     via_pulse_c(q->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(q->cfg);
 }
 
 // ============================================================

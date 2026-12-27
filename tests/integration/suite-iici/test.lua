@@ -420,6 +420,24 @@ local function row_iici_824_substitute()
     mac.report_row("7.1", "mdc_8_24 substitute", "hd-boot 32-bit card-only")
 end
 
+-- ---- iici-824-32bpp ---------------------------------------------------------
+-- The 8•24 offers 32 bpp on every machine: its 13" RGB sister ($A6) carries
+-- the direct mode as spDepth $84, and graphics modes are the card's and the
+-- monitor's, not the machine's.  Whether a boot lands there is the guest's.
+-- The IIci's ROM has 32-bit QuickDraw, so a saved $84 boots the card at
+-- 32 bpp (the IIcx's PrimaryInit falls back to 1 bpp: iicx-video-modes).
+local function row_iici_824_32bpp()
+    machine.boot{model = "iici", ram = 8192, rom = vars.ROM, config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x32\"}}}"}
+    machine.floppy.drive[0].insert(sys_701)
+    machine.scheduler.run(300000000)
+    mac.wait_stable(900000000)
+    assert(machine.rtc.pram.peek(0x60) == 0x84, F"iici-824-32bpp: savedMode ${machine.rtc.pram.peek(0x60):02x}, want 84")
+    assert(machine.screen.source.width == 640, "iici-824-32bpp: width != 640")
+    assert(machine.screen.source.depth == 32, F"iici-824-32bpp: depth ${machine.screen.source.depth}, want 32")
+    mac.check("goldens/iici-7.0.1-640x480x32-824-finder.png")
+    mac.report_row("7.0.1", "mdc_8_24", "fd-boot 32bpp")
+end
+
 -- ---- iici-checkpoint --------------------------------------------------------
 -- Checkpoint round-trip on the MDU device set (RBV, IIci VIA path, 5380): boot
 -- to a desktop, save, reboot into a DIFFERENT machine (1 MB), load, and
@@ -615,6 +633,7 @@ if mac.row_on("iici-824-substitute") then
         echo("skip: iici-824-substitute (7.1 image not fetched)")
     end
 end
+mac.row("iici-824-32bpp", row_iici_824_32bpp)
 mac.row("iici-checkpoint", row_iici_checkpoint)
 if mac.row_on("iici-mactest-diag") then
     if mac.have_media(mactest_img) then

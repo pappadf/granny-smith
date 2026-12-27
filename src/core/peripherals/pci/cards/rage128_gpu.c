@@ -37,6 +37,7 @@
 
 #include "breadcrumb.h"
 #include "display.h"
+#include "gpu_link.h"
 #include "log.h"
 #include "platform.h"
 #include "platform_hooks.h"
@@ -51,6 +52,12 @@
 #include <string.h>
 
 LOG_USE_CLASS(rage128);
+
+// The protocol's control words are the shared transport's (gpu_link.h).
+_Static_assert(R128GPU_C_HEAD == GPU_LINK_C_HEAD && R128GPU_C_TAIL == GPU_LINK_C_TAIL &&
+                   R128GPU_C_ACK == GPU_LINK_C_ACK && R128GPU_C_STATUS == GPU_LINK_C_STATUS &&
+                   R128GPU_STATUS_ATTACHED == GPU_LINK_STATUS_ATTACHED && R128GPU_STATUS_LOST == GPU_LINK_STATUS_LOST,
+               "the Rage 128 protocol's control words are gpu_link's");
 
 #define R128GPU_MAX_SURF      8
 #define R128GPU_MAX_ROWS      2048
@@ -115,12 +122,11 @@ struct r128_gpu {
     int policy;
     // The shared region.
     uint8_t *region;
-    volatile uint32_t *ctrl;
-    mbx_ring_t ring;
+    gpu_link_t link; // the op ring and control words, and the waits on the worker (gpu_link.h)
     uint8_t *rb;
     uint32_t rb_size;
     uint32_t seq;
-    bool attached, lost, warned_lost;
+    bool attached;
     // Mode.
     bool engaged;
     bool presenting; // the last vblank presented from the GPU
@@ -176,13 +182,13 @@ struct r128_gpu {
     // Rules.
     uint32_t idle_vbls, bands_frame, storm_frames, cooldown;
     // Statistics.
-    uint64_t n_engage, n_disengage, n_storm, n_lost, n_batches, n_tris, n_draws, n_fills, n_presents;
+    uint64_t n_engage, n_disengage, n_storm, n_batches, n_tris, n_draws, n_fills, n_presents;
     uint64_t n_readback_bands, n_readback_rows, n_upload_rows;
     uint64_t n_tex_create, n_tex_upload_bytes, n_tex_evict;
     uint64_t n_fallback[FB_COUNT];
     // Waits on the worker (the perf line): how many, and host ms spent
-    uint64_t n_wait_ring, n_wait_ack, n_wait_pace;
-    double ms_wait_ring, ms_wait_ack, ms_wait_pace, ms_wait_max;
+    uint64_t n_wait_pace; // the ring and acknowledgement waits are the link's
+    double ms_wait_pace;
     // The long-ack console throttle (wait_ack_inner): when it last
     // reported, and the waits folded since
     double long_wait_last_ms, long_wait_folded_ms;
@@ -194,24 +200,21 @@ struct r128_gpu {
 // ============================================================
 
 static inline uint32_t gload(r128_gpu_t *g, int word) {
-    return mbx_load(g->ctrl, word);
+    return gpu_link_load(&g->link, word);
 }
-
 static inline void gstore(r128_gpu_t *g, int word, uint32_t v) {
-    mbx_store(g->ctrl, word, v);
+    gpu_link_store(&g->link, word, v);
 }
 
 static void recompute_bounds(r128_gpu_t *g);
 
 // The worker reported the device gone (or stopped answering): the walker
-// draws from here on.  VRAM keeps whatever was read back last.
-static void mark_lost(r128_gpu_t *g, const char *why) {
-    if (!g->warned_lost) {
-        g->warned_lost = true;
+// draws from here on (gpu_link_t.on_lost).  VRAM keeps whatever was read
+// back last.
+static void on_lost(void *card, const char *why, bool first) {
+    r128_gpu_t *g = card;
+    if (first)
         LOG_ALERT("Rage 128 webgpu: %s — the software rasteriser draws from here on (VRAM may be stale)", why);
-    }
-    g->lost = true;
-    g->n_lost++;
     g->engaged = false;
     g->presenting = false;
     for (int i = 0; i < R128GPU_MAX_SURF; i++)
@@ -221,124 +224,72 @@ static void mark_lost(r128_gpu_t *g, const char *why) {
     g->tex_bytes = 0;
     g->draw_open = false;
     g->r->gpu_page_gen = NULL;
+    pci_bar_host_changed(g->r->dev); // the aperture's VRAM pages may be host memory again
     recompute_bounds(g);
 }
 
-static bool worker_lost(r128_gpu_t *g) {
-    if (g->lost)
-        return true;
-    uint32_t st = gload(g, R128GPU_C_STATUS);
-    if (st != R128GPU_STATUS_ATTACHED) {
-        mark_lost(g, st == R128GPU_STATUS_LOST ? "the GPU device was lost" : "the GPU worker detached");
-        return true;
+// An acknowledgement wait ended (gpu_link_t.on_ack_wait): a long one is
+// reported.
+static void on_ack_wait(void *card, uint32_t seq, double dt) {
+    r128_gpu_t *g = card;
+    if (dt > 250.0)
+        LOG_OBJ(g->r->dev->object, 1, "Rage 128 webgpu: the GPU worker took %.0f ms to acknowledge (seq %u)", dt, seq);
+    // A wait of a second or more holds the whole emulator: say so on the
+    // console (at most every 10 s, with what was folded)
+    if (dt >= 1000.0) {
+        double now = host_time_ms();
+        g->long_wait_folded++;
+        g->long_wait_folded_ms += dt;
+        if (now - g->long_wait_last_ms >= 10000.0) {
+            log_status("Rage 128 webgpu: the emulator waited %.1f s for the GPU worker (%u such waits, %.1f s, "
+                       "since the last report)",
+                       dt / 1000.0, g->long_wait_folded, g->long_wait_folded_ms / 1000.0);
+            g->long_wait_last_ms = now;
+            g->long_wait_folded = 0;
+            g->long_wait_folded_ms = 0;
+        }
     }
-    return false;
 }
 
-static void publish(r128_gpu_t *g) {
-    if (!mbx_unpublished(&g->ring))
-        return;
-    mbx_publish(&g->ring);
-    platform_wake(&g->ctrl[R128GPU_C_HEAD]);
+static inline void mark_lost(r128_gpu_t *g, const char *why) {
+    gpu_link_mark_lost(&g->link, why);
+}
+static inline bool worker_lost(r128_gpu_t *g) {
+    return gpu_link_worker_lost(&g->link);
+}
+static inline void publish(r128_gpu_t *g) {
+    gpu_link_publish(&g->link);
 }
 
-// Reserve a record (header included) that does not wrap, waiting for
-// room; UINT32_MAX when the worker is gone.
-// A wait on the worker ends: count it (the perf line, the breadcrumbs)
+// A wait on the worker ends: count it (the perf line, the breadcrumbs).  The
+// frame-pacing wait's; the ring and acknowledgement waits are gpu_link's.
 static void wait_done(r128_gpu_t *g, crumb_phase_t outer, double t0, uint64_t *n, double *ms) {
     double dt = host_time_ms() - t0;
     (*n)++;
     *ms += dt;
-    if (dt > g->ms_wait_max)
-        g->ms_wait_max = dt;
+    if (dt > g->link.ms_wait_max)
+        g->link.ms_wait_max = dt;
     crumb_gpu_wait(dt);
     crumb_leave(outer);
 }
 
-static uint32_t reserve(r128_gpu_t *g, uint32_t kind, uint32_t len) {
-    uint32_t at = mbx_reserve(&g->ring, kind, len);
-    if (at != UINT32_MAX)
-        return at;
-    // Real elapsed milliseconds (host_time_ms): the waits bound time, not wakeups
-    double t0 = host_time_ms();
-    crumb_phase_t outer = crumb_enter(CRUMB_GPU_RING);
-    for (;;) {
-        uint32_t tail = gload(g, R128GPU_C_TAIL);
-        at = mbx_reserve(&g->ring, kind, len);
-        if (at != UINT32_MAX)
-            break;
-        if (worker_lost(g))
-            break;
-        publish(g);
-        platform_wait(&g->ctrl[R128GPU_C_TAIL], tail, 20);
-        platform_gpu_keepalive();
-        if (host_time_ms() - t0 > (double)R128GPU_ACK_MS) {
-            mark_lost(g, "the GPU worker stopped consuming the op ring");
-            break;
-        }
-    }
-    wait_done(g, outer, t0, &g->n_wait_ring, &g->ms_wait_ring);
-    return at;
+static inline uint32_t reserve(r128_gpu_t *g, uint32_t kind, uint32_t len) {
+    return gpu_link_reserve(&g->link, kind, len);
 }
 
 static inline uint8_t *payload(r128_gpu_t *g, uint32_t at) {
-    return mbx_payload(&g->ring, at);
+    return gpu_link_payload(&g->link, at);
 }
 
 static void close_draw(r128_gpu_t *g);
 
 static bool emit(r128_gpu_t *g, uint32_t kind, const uint32_t *words, uint32_t n_words) {
     close_draw(g);
-    uint32_t at = reserve(g, kind, 8u + 4u * n_words);
-    if (at == UINT32_MAX)
-        return false;
-    memcpy(payload(g, at), words, 4u * n_words);
-    return true;
+    return gpu_link_emit(&g->link, kind, words, n_words);
 }
 
-static bool wait_ack_inner(r128_gpu_t *g, uint32_t seq, double t0);
-static bool wait_ack(r128_gpu_t *g, uint32_t seq) {
-    publish(g);
-    double t0 = host_time_ms();
-    crumb_phase_t outer = crumb_enter(CRUMB_GPU_ACK);
-    bool ok = wait_ack_inner(g, seq, t0);
-    wait_done(g, outer, t0, &g->n_wait_ack, &g->ms_wait_ack);
-    return ok;
-}
-static bool wait_ack_inner(r128_gpu_t *g, uint32_t seq, double t0) {
-    for (;;) {
-        uint32_t ack = gload(g, R128GPU_C_ACK);
-        if ((int32_t)(ack - seq) >= 0) {
-            double dt = host_time_ms() - t0;
-            if (dt > 250.0)
-                LOG_OBJ(g->r->dev->object, 1, "Rage 128 webgpu: the GPU worker took %.0f ms to acknowledge (seq %u)",
-                        dt, seq);
-            // A wait of a second or more holds the whole emulator: say so on
-            // the console (at most every 10 s, with what was folded)
-            if (dt >= 1000.0) {
-                double now = host_time_ms();
-                g->long_wait_folded++;
-                g->long_wait_folded_ms += dt;
-                if (now - g->long_wait_last_ms >= 10000.0) {
-                    log_status("Rage 128 webgpu: the emulator waited %.1f s for the GPU worker (%u such waits, %.1f s, "
-                               "since the last report)",
-                               dt / 1000.0, g->long_wait_folded, g->long_wait_folded_ms / 1000.0);
-                    g->long_wait_last_ms = now;
-                    g->long_wait_folded = 0;
-                    g->long_wait_folded_ms = 0;
-                }
-            }
-            return true;
-        }
-        if (worker_lost(g))
-            return false;
-        platform_wait(&g->ctrl[R128GPU_C_ACK], ack, 20);
-        platform_gpu_keepalive();
-        if (host_time_ms() - t0 > (double)R128GPU_ACK_MS) {
-            mark_lost(g, "the GPU worker stopped answering");
-            return false;
-        }
-    }
+static inline bool wait_ack(r128_gpu_t *g, uint32_t seq) {
+    return gpu_link_wait_ack(&g->link, seq);
 }
 
 // Close the open DRAW record: patch its header and give back the unused
@@ -350,7 +301,7 @@ static void close_draw(r128_gpu_t *g) {
     uint32_t len =
         8u + (uint32_t)sizeof(r128gpu_draw_hdr_t) + R128GPU_U_BYTES + g->draw_hdr.n_verts * R128GPU_VERTEX_BYTES;
     memcpy(payload(g, g->draw_off), &g->draw_hdr, sizeof(g->draw_hdr));
-    mbx_shrink_last(&g->ring, len);
+    mbx_shrink_last(&g->link.ring, len);
     g->n_draws++;
 }
 
@@ -514,9 +465,9 @@ static bool upload_rows(r128_gpu_t *g, surf_t *s) {
 static void surf_free(r128_gpu_t *g, surf_t *s, bool readback) {
     if (!s->id)
         return;
-    if (readback && !g->lost)
+    if (readback && !g->link.lost)
         readback_rows(g, s, 0, s->h);
-    if (!g->lost) {
+    if (!g->link.lost) {
         uint32_t w = s->id;
         emit(g, R128GPU_R_SURFACE_FREE, &w, 1);
     }
@@ -603,7 +554,7 @@ void r128_gpu_fence(r128_gpu_t *g, uint32_t at, uint32_t len, bool write) {
         uint32_t y0 = (lo - s->base) / s->stride, y1 = (hi - 1u - s->base) / s->stride + 1u;
         if (s->n_gpu)
             readback_rows(g, s, y0, y1);
-        if (g->lost)
+        if (g->link.lost)
             return;
         if (write)
             mark_cpu_newer(s, y0, y1);
@@ -617,7 +568,7 @@ void r128_gpu_fence(r128_gpu_t *g, uint32_t at, uint32_t len, bool write) {
 static void free_textures(r128_gpu_t *g) {
     for (int i = 0; i < R128GPU_MAX_TEX; i++) {
         if (g->tex[i].id) {
-            if (!g->lost) {
+            if (!g->link.lost) {
                 uint32_t w = g->tex[i].id;
                 emit(g, R128GPU_R_TEX_FREE, &w, 1);
             }
@@ -634,12 +585,13 @@ static void emit_mode(r128_gpu_t *g, bool on) {
 }
 
 static void engage(r128_gpu_t *g) {
-    if (g->lost || g->engaged)
+    if (g->link.lost || g->engaged)
         return;
     rage128_t *r = g->r;
     memset(g->page_gen, 0, ((r->vram_size >> R128GPU_PAGE_SHIFT) + 1u) * sizeof(uint32_t));
     r->gpu_gen = 1;
     r->gpu_page_gen = g->page_gen;
+    pci_bar_host_changed(r->dev); // every access must pass r128_vram_access now
     g->engaged = true;
     g->presenting = false;
     g->cur_sent = false;
@@ -655,7 +607,7 @@ void r128_gpu_disengage(r128_gpu_t *g, bool discard) {
     for (int i = 0; i < R128GPU_MAX_SURF; i++)
         surf_free(g, &g->surf[i], !discard);
     free_textures(g);
-    if (!g->lost) {
+    if (!g->link.lost) {
         // The overlay is hidden by the display path once the canvas
         // underneath holds a fresh frame (em_video.c), never here.
         if (g->presenting)
@@ -665,6 +617,7 @@ void r128_gpu_disengage(r128_gpu_t *g, bool discard) {
     g->presenting = false;
     g->engaged = false;
     g->r->gpu_page_gen = NULL;
+    pci_bar_host_changed(g->r->dev); // the aperture's VRAM pages may be host memory again
     recompute_bounds(g);
     g->n_disengage++;
     LOG_OBJ(g->r->dev->object, 2, "Rage 128 webgpu: disengaged (%s)",
@@ -783,7 +736,7 @@ static bool tex_upload(r128_gpu_t *g, const tex_unit_t *u, uint32_t top, gtex_t 
         if (!(base & R128_AGP_SPACE))
             r128_vram_access(r, base, bytes, false);
     }
-    if (g->lost)
+    if (g->link.lost)
         return false;
     uint32_t words[3] = {e->id, aw, ah};
     if (!emit(g, R128GPU_R_TEX, words, 3))
@@ -1061,7 +1014,7 @@ static void build_uniform(r128_gpu_t *g, const st_t *s) {
 }
 
 bool r128_gpu_batch_begin(r128_gpu_t *g, st_t *s, uint32_t prim, const r128_vertex_t *v, uint32_t n) {
-    if (!g || g->lost)
+    if (!g || g->link.lost)
         return false;
     if (!g->engaged) {
         if (g->cooldown || !wants_engage(g, s))
@@ -1139,7 +1092,7 @@ bool r128_gpu_batch_begin(r128_gpu_t *g, st_t *s, uint32_t prim, const r128_vert
     }
     // Uploads after the texture fences: a fence may have read a surface
     // row back and a texture conversion never writes VRAM.
-    if (!upload_rows(g, bc) || (bd && !upload_rows(g, bd)) || g->lost)
+    if (!upload_rows(g, bc) || (bd && !upload_rows(g, bd)) || g->link.lost)
         return false;
     int32_t x0 = s->sc_l < 0 ? 0 : s->sc_l, y0 = s->sc_t < 0 ? 0 : s->sc_t;
     int32_t x1 = s->sc_r + 1 > (int32_t)bc->w ? (int32_t)bc->w : s->sc_r + 1;
@@ -1207,7 +1160,7 @@ static void put_vertex(float *o, const svtx_t *v) {
 }
 
 void r128_gpu_tri(r128_gpu_t *g, const svtx_t *a, const svtx_t *b, const svtx_t *c) {
-    if (g->batch_empty || g->lost)
+    if (g->batch_empty || g->link.lost)
         return;
     if (!(g->draw_current && g->draw_open && g->draw_hdr.n_verts + 3u <= R128GPU_MAX_VERTS)) {
         if (!draw_matches(g) && !open_draw(g))
@@ -1231,7 +1184,7 @@ void r128_gpu_tri(r128_gpu_t *g, const svtx_t *a, const svtx_t *b, const svtx_t 
 }
 
 void r128_gpu_batch_end(r128_gpu_t *g) {
-    if (g->lost || g->batch_empty || g->by1 < g->by0)
+    if (g->link.lost || g->batch_empty || g->by1 < g->by0)
         return;
     int32_t y0 = g->by0 < g->sc_y0 ? g->sc_y0 : g->by0;
     int32_t y1 = g->by1 + 1 > g->sc_y1 ? g->sc_y1 : g->by1 + 1;
@@ -1253,7 +1206,7 @@ void r128_gpu_batch_end(r128_gpu_t *g) {
 
 bool r128_gpu_fill(r128_gpu_t *g, uint32_t base, uint32_t stride, uint32_t bpp, int32_t x0, int32_t y0, int32_t x1,
                    int32_t y1, uint32_t value) {
-    if (!g || !g->engaged || g->lost || x0 >= x1 || y0 >= y1 || x0 < 0 || y0 < 0)
+    if (!g || !g->engaged || g->link.lost || x0 >= x1 || y0 >= y1 || x0 < 0 || y0 < 0)
         return false;
     uint32_t a0 = base + (uint32_t)y0 * stride + (uint32_t)x0 * bpp;
     uint32_t a1 = base + (uint32_t)(y1 - 1) * stride + (uint32_t)x1 * bpp;
@@ -1315,7 +1268,7 @@ static bool pace(r128_gpu_t *g) {
         if (worker_lost(g))
             break;
         publish(g);
-        platform_wait(&g->ctrl[R128GPU_C_PRESENTS_DONE], done, 20);
+        platform_wait(&g->link.ctrl[R128GPU_C_PRESENTS_DONE], done, 20);
         platform_gpu_keepalive();
         if (host_time_ms() - t0 > (double)R128GPU_ACK_MS) {
             mark_lost(g, "the GPU worker stopped completing frames");
@@ -1351,7 +1304,7 @@ static bool send_cursor(r128_gpu_t *g) {
 }
 
 bool r128_gpu_vblank(r128_gpu_t *g) {
-    if (!g || g->lost)
+    if (!g || g->link.lost)
         return false;
     if (!g->engaged) {
         if (g->cooldown)
@@ -1462,7 +1415,7 @@ const char *r128_gpu_stats(r128_gpu_t *g, char *buf, size_t n) {
                  "engaged=%d presenting=%d lost=%d engages=%llu disengages=%llu storms=%llu batches=%llu "
                  "tris=%llu draws=%llu fills=%llu presents=%llu readback_bands=%llu readback_rows=%llu "
                  "upload_rows=%llu tex_create=%llu tex_upload_bytes=%llu tex_evict=%llu tex_bytes=%llu",
-                 g->engaged, g->presenting, g->lost, (unsigned long long)g->n_engage,
+                 g->engaged, g->presenting, g->link.lost, (unsigned long long)g->n_engage,
                  (unsigned long long)g->n_disengage, (unsigned long long)g->n_storm, (unsigned long long)g->n_batches,
                  (unsigned long long)g->n_tris, (unsigned long long)g->n_draws, (unsigned long long)g->n_fills,
                  (unsigned long long)g->n_presents, (unsigned long long)g->n_readback_bands,
@@ -1471,7 +1424,7 @@ const char *r128_gpu_stats(r128_gpu_t *g, char *buf, size_t n) {
                  (unsigned long long)g->n_tex_evict, (unsigned long long)g->tex_bytes);
     for (int i = 0; i < FB_COUNT && k > 0 && (size_t)k < n; i++)
         k += snprintf(buf + k, n - (size_t)k, " fallback_%s=%llu", k_fb_names[i], (unsigned long long)g->n_fallback[i]);
-    if (g->ctrl && k > 0 && (size_t)k < n)
+    if (g->link.ctrl && k > 0 && (size_t)k < n)
         k += snprintf(buf + k, n - (size_t)k,
                       " gpu_frames=%u gpu_draws=%u gpu_flushes=%u gpu_pipelines=%u gpu_readbacks=%u",
                       gload(g, R128GPU_C_STAT_FRAMES), gload(g, R128GPU_C_STAT_DRAWS), gload(g, R128GPU_C_STAT_FLUSHES),
@@ -1489,14 +1442,14 @@ const char *r128_gpu_wait_stats(r128_gpu_t *g, char *buf, size_t n) {
             buf[0] = 0;
         return buf;
     }
-    uint32_t backlog = g->ctrl ? gload(g, R128GPU_C_HEAD) - gload(g, R128GPU_C_TAIL) : 0;
-    uint32_t pending = g->ctrl ? g->present_seq - gload(g, R128GPU_C_PRESENTS_DONE) : 0;
+    uint32_t backlog = g->link.ctrl ? gload(g, R128GPU_C_HEAD) - gload(g, R128GPU_C_TAIL) : 0;
+    uint32_t pending = g->link.ctrl ? g->present_seq - gload(g, R128GPU_C_PRESENTS_DONE) : 0;
     snprintf(buf, n,
              " waits ring %llu/%.0fms ack %llu/%.0fms pace %llu/%.0fms (longest %.0fms); ring backlog %u B, "
              "presents pending %u, status %u, lost %d",
-             (unsigned long long)g->n_wait_ring, g->ms_wait_ring, (unsigned long long)g->n_wait_ack, g->ms_wait_ack,
-             (unsigned long long)g->n_wait_pace, g->ms_wait_pace, g->ms_wait_max, backlog, pending,
-             g->ctrl ? gload(g, R128GPU_C_STATUS) : 0, g->lost);
+             (unsigned long long)g->link.n_wait_ring, g->link.ms_wait_ring, (unsigned long long)g->link.n_wait_ack,
+             g->link.ms_wait_ack, (unsigned long long)g->n_wait_pace, g->ms_wait_pace, g->link.ms_wait_max, backlog,
+             pending, g->link.ctrl ? gload(g, R128GPU_C_STATUS) : 0, g->link.lost);
     return buf;
 }
 
@@ -1523,19 +1476,24 @@ r128_gpu_t *r128_gpu_create(rage128_t *r, int engage_policy) {
         return NULL;
     }
     uintptr_t base = ((uintptr_t)g->region + 63u) & ~(uintptr_t)63u;
-    g->ctrl = (volatile uint32_t *)base;
-    mbx_ring_init(&g->ring, g->ctrl, R128GPU_C_HEAD, R128GPU_C_TAIL, (uint8_t *)(base + ctrl_bytes), ring_size);
-    g->rb = g->ring.buf + ring_size;
+    g->link.ctrl = (volatile uint32_t *)base;
+    mbx_ring_init(&g->link.ring, g->link.ctrl, R128GPU_C_HEAD, R128GPU_C_TAIL, (uint8_t *)(base + ctrl_bytes),
+                  ring_size);
+    g->link.ack_ms = R128GPU_ACK_MS;
+    g->link.on_lost = on_lost;
+    g->link.on_ack_wait = on_ack_wait;
+    g->link.card = g;
+    g->rb = g->link.ring.buf + ring_size;
     for (int i = 0; i < R128GPU_CTRL_WORDS; i++)
-        g->ctrl[i] = 0;
-    g->ctrl[R128GPU_C_MAGIC] = R128GPU_MAGIC;
-    g->ctrl[R128GPU_C_VERSION] = R128GPU_PROTOCOL_VERSION;
-    g->ctrl[R128GPU_C_RING_OFF] = ctrl_bytes;
-    g->ctrl[R128GPU_C_RING_SIZE] = ring_size;
-    g->ctrl[R128GPU_C_RB_OFF] = ctrl_bytes + ring_size;
-    g->ctrl[R128GPU_C_RB_SIZE] = g->rb_size;
+        g->link.ctrl[i] = 0;
+    g->link.ctrl[R128GPU_C_MAGIC] = R128GPU_MAGIC;
+    g->link.ctrl[R128GPU_C_VERSION] = R128GPU_PROTOCOL_VERSION;
+    g->link.ctrl[R128GPU_C_RING_OFF] = ctrl_bytes;
+    g->link.ctrl[R128GPU_C_RING_SIZE] = ring_size;
+    g->link.ctrl[R128GPU_C_RB_OFF] = ctrl_bytes + ring_size;
+    g->link.ctrl[R128GPU_C_RB_SIZE] = g->rb_size;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (!platform_gpu_attach((void *)g->ctrl, ctrl_bytes + ring_size + g->rb_size)) {
+    if (!platform_gpu_attach((void *)g->link.ctrl, ctrl_bytes + ring_size + g->rb_size)) {
         LOG_ALERT("Rage 128 raster=webgpu: the host refused to attach a GPU worker — the software rasteriser draws");
         free(g->tex);
         free(g->page_gen);
@@ -1549,18 +1507,18 @@ r128_gpu_t *r128_gpu_create(rage128_t *r, int engage_policy) {
             LOG_ALERT(
                 "Rage 128 raster=webgpu: the GPU worker did not attach within %u ms — the software rasteriser draws",
                 R128GPU_ATTACH_MS);
-            platform_gpu_detach((void *)g->ctrl);
+            platform_gpu_detach((void *)g->link.ctrl);
             free(g->tex);
             free(g->page_gen);
             free(g->region);
             free(g);
             return NULL;
         }
-        platform_wait(&g->ctrl[R128GPU_C_STATUS], R128GPU_STATUS_DETACHED, 20);
+        platform_wait(&g->link.ctrl[R128GPU_C_STATUS], R128GPU_STATUS_DETACHED, 20);
         platform_gpu_keepalive();
     }
     g->attached = true;
-    LOG(2, "Rage 128 raster=webgpu: GPU worker attached (op ring %u KB)", g->ring.size >> 10);
+    LOG(2, "Rage 128 raster=webgpu: GPU worker attached (op ring %u KB)", g->link.ring.size >> 10);
     return g;
 }
 
@@ -1569,15 +1527,16 @@ void r128_gpu_destroy(r128_gpu_t *g) {
         return;
     if (g->engaged)
         r128_gpu_disengage(g, true);
-    if (g->attached && !g->lost) {
+    if (g->attached && !g->link.lost) {
         uint32_t seq = ++g->seq;
         gstore(g, R128GPU_C_REQ, seq);
         emit(g, R128GPU_R_SHUTDOWN, &seq, 1);
         wait_ack(g, seq);
     }
     if (g->attached)
-        platform_gpu_detach((void *)g->ctrl);
+        platform_gpu_detach((void *)g->link.ctrl);
     g->r->gpu_page_gen = NULL;
+    pci_bar_host_changed(g->r->dev); // the aperture's VRAM pages may be host memory again
     g->r->gpu_lo = g->r->gpu_hi = 0;
     free(g->region);
     free(g->tex);

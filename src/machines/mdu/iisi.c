@@ -155,8 +155,8 @@ static const m68k_board_desc_t iisi_board_desc = {
 static void iisi_memory_layout(iisi_state_t *st, struct nubus_decode *slots) {
     (void)slots; // no socket: no Mode-24 slot window
     config_t *cfg = st->cfg;
-    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
-    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iisi_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
+    // No TT register preset: this ROM loads TT0/TT1 from its MMU tables (0)
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iisi_board_desc.rom_base);
 
     // Slot space is machine.nubus's claim; the built-in video is slot $E's
     // card (mdu_connect).  On-board video reads its frame buffer from the

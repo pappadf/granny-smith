@@ -237,7 +237,7 @@ static void tnt_plat_update(tnt_platinum_t *p) {
                         p->fb.blank, TNT_VRAM_SIZE);
     plat_refresh_clut(p);
     p->fb.display.shape_dirty = true;
-    p->fb.display.fb_dirty = true;
+    display_mark_dirty(&p->fb.display);
     p->fb.display.clut_dirty = true;
     plat_compose(p);
     LOG_OBJ(p->object, 2, "mode: %ux%u %ubpp stride=%u base=+$%X dac_ctrl=$%02X%s", width, height, bpp, stride, base,
@@ -256,12 +256,13 @@ display_t *tnt_plat_display(tnt_platinum_t *p) {
 void tnt_plat_host_vbl(tnt_platinum_t *p) {
     if (!p->fb.blank)
         return;
-    // Back to live VRAM, then the cursor composite over it (a frame's worth
-    // of guest drawing bypasses the renderer either way).
+    // Back to live VRAM (tracked: display.h), then the cursor composite over
+    // it, the chip's own frame, rebuilt and so changed.
     if (p->fb.display.bits == p->fb.compose)
         p->fb.display.bits = p->fb.vram + plat_scan_base(p);
     plat_compose(p);
-    p->fb.display.fb_dirty = true;
+    if (p->fb.display.bits == p->fb.compose)
+        display_mark_dirty(&p->fb.display);
 }
 
 // The programmed dot clock in Hz (the "new" DACula's formula), 0 while
