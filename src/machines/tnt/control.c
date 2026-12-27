@@ -677,17 +677,18 @@ static const nubus_monitor_t control_monitors[] = {
     {.id = "rubik", .monitor = "12in_rgb", .width = 512, .height = 384, .sense_code = 0x2},
     // The multiple-scan displays (the developer notes' 15/17/20-inch rows):
     // the Hi-Res's passive code 6 with their own extended answers, one per
-    // scan band.  Width and height are each monitor's largest raster.
+    // scan band.  Width and height are the raster Open Firmware and the ROM's
+    // driver start each band in (measured).
     {.id = "multiscan_15",
      .monitor = "multiscan_15",
-     .width = 832,
-     .height = 624,
+     .width = 640,
+     .height = 480,
      .sense_code = 0x6,
      .ext_sense = MAC_SENSE_EXT_MSB1},
     {.id = "multiscan_17",
      .monitor = "multiscan_17",
-     .width = 1024,
-     .height = 768,
+     .width = 832,
+     .height = 624,
      .sense_code = 0x6,
      .ext_sense = MAC_SENSE_EXT_MSB2},
     {.id = "multiscan_20",

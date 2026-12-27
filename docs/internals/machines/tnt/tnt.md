@@ -276,7 +276,8 @@ The board model is the chipset skeleton plus the DMA architecture:
   three and Open Firmware programs 1152x870; `portrait`, `rubik`, `none`;
   the multiple-scan displays `multiscan_15`/`_17`/`_20`, the Hi-Res's code 6
   with their scan band's extended answer `$03`/`$0B`/`$23`, which the sense
-  read gives while the ROM drives one line low (`sense_ext.h`);
+  read gives while the ROM drives one line low (`sense_ext.h`); the ROM
+  starts them at 640x480, 832x624 and 1152x870;
   the pick survives `machine.restart` and a checkpoint, #146),
   and VBL as Grand Central interrupt **26** while `intr_ena` is
   set (an earlier map guessed 30; the shipping video driver toggles

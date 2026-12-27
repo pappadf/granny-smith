@@ -41,13 +41,15 @@ until_screen(640, 870)
 assert(machine.screen.source.width == 640, F"portrait: 640 pixels across (got ${machine.screen.source.width})")
 assert(machine.screen.source.height == 870, F"portrait: 870 lines (got ${machine.screen.source.height})")
 
--- A multiple-scan display answers the extended walk with its scan band:
--- Open Firmware mode-sets Control for the band's raster.
-machine.boot{model = "pm7500", ram = 32768, monitor = "multiscan_17", rom = vars.ROM}
-until_screen(1024, 768)
-echo(F"multiscan_17: ${machine.screen.source.width} x ${machine.screen.source.height}")
-assert(machine.screen.source.width == 1024, F"multiscan_17: 1024 pixels across (got ${machine.screen.source.width})")
-assert(machine.screen.source.height == 768, F"multiscan_17: 768 lines (got ${machine.screen.source.height})")
+-- A multiple-scan display answers the extended walk with its scan band, and
+-- the ROM starts the band in its own raster: the 17" at 832 x 624, the 20"
+-- at 1152 x 870.
+for _, m in ipairs({{"multiscan_17", 832, 624}, {"multiscan_20", 1152, 870}}) do
+    machine.boot{model = "pm7500", ram = 32768, monitor = m[1], rom = vars.ROM}
+    until_screen(m[2], m[3])
+    assert(machine.screen.source.width == m[2], F"${m[1]}: ${m[2]} pixels across (got ${machine.screen.source.width})")
+    assert(machine.screen.source.height == m[3], F"${m[1]}: ${m[3]} lines (got ${machine.screen.source.height})")
+end
 
 -- The default is still the 13"/14" strap.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
