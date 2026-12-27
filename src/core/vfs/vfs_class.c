@@ -99,15 +99,16 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
                 mtime = st.mtime;
             }
         }
-        // Expandable: a non-empty file the registry recognises (read from a
-        // bounded probe of its head and tail; a compressed archive member is
-        // decoded to find out only up to vfs_is_expandable's cap).
-        bool expandable = false;
+        // Expandable: a non-empty file the registry recognises, read from a
+        // bounded probe of its head and tail.  A compressed archive member
+        // would have to be decoded to find out: it is left unknown, and
+        // files.expandable decides it when the user opens it.
+        int expandable = 0;
         if (!(mode & VFS_MODE_DIR) && size > 0) {
             if (have_listing)
                 expandable = vfs_listing_expandable(&listing, entry.name);
             else if (have_child)
-                expandable = vfs_is_expandable(child);
+                expandable = vfs_is_expandable(child) ? 1 : 0;
         }
         value_map_builder_t *b = val_map_new();
         val_map_put(b, "name", val_str(entry.name));
@@ -115,7 +116,9 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         val_map_put(b, "size", val_int((int64_t)size));
         val_map_put(b, "rsrc_size", val_int((int64_t)rsrc_size));
         val_map_put(b, "mtime", val_int(mtime));
-        val_map_put(b, "expandable", val_bool(expandable));
+        // true / false, or nil when only a decode can tell (files.expandable
+        // decides it when the entry is opened)
+        val_map_put(b, "expandable", expandable == VFS_EXPANDABLE_UNKNOWN ? val_none() : val_bool(expandable == 1));
         val_list_push(&items, &len, &cap, val_map_finish(b));
     }
     be->closedir(dir);
@@ -129,6 +132,16 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
     }
 
     return val_list(items, len);
+}
+
+value_t files_method_expandable(struct object *self, const member_t *m, int argc, const value_t *argv) {
+    (void)self;
+    (void)m;
+    (void)argc;
+    const char *path = argv[0].s;
+    if (!path || !*path)
+        return val_err("files.expandable: expected a non-empty path");
+    return val_bool(vfs_is_expandable(path));
 }
 
 value_t files_method_mkdir(struct object *self, const member_t *m, int argc, const value_t *argv) {

@@ -1870,11 +1870,19 @@ static const member_t files_members[] = {
      .name = "list",
      .examples = EXAMPLES("files.list", "files.list \"/opfs/images/hd/system.img/System Folder\""),
      .doc = "List a directory, descending into disk images and archives",
-     .method = {.result_doc = "a list of {name, kind, size, rsrc_size, mtime, expandable} maps",
+     .method = {.result_doc = "a list of {name, kind, size, rsrc_size, mtime, expandable} maps; expandable is "
+                              "nil for a compressed archive member, which only a decode can tell "
+                              "(files.expandable)",
                 .args = files_path_arg_optional,
                 .nargs = 1,
                 .result = VK_LIST,
                 .fn = files_method_list}},
+    {.kind = MK_METHOD,
+     .name = "expandable",
+     .examples = EXAMPLES("files.expandable \"/opfs/dl/disks.zip/System.dsk\""),
+     .doc = "Whether a file opens as a disk image or an archive (decoding a compressed member to find out)",
+     .method =
+         {.ui_flags = MM_IO, .args = files_path_arg, .nargs = 1, .result = VK_BOOL, .fn = files_method_expandable}},
     {.kind = MK_METHOD,
      .name = "mkdir",
      .examples = EXAMPLES("files.mkdir \"/opfs/images/cd\""),
