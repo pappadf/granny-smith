@@ -795,7 +795,19 @@ static uint32_t mach64_reg_read(mach64_t *m, int dw, bool peek) {
 
 // --- writes ----------------------------------------------------------------
 
+static void mach64_reg_store(mach64_t *m, int dw, uint32_t value);
+
+// A register write, and the aperture's host pages resolved again when it
+// changed what they are (aper_host_page: the aperture size, the register
+// blocks it shows, the little-endian view's swap).
 static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
+    uint32_t cfg = m->reg[DW_CONFIG_CNTL], bus = m->reg[DW_BUS_CNTL], mem = m->reg[DW_MEM_CNTL];
+    mach64_reg_store(m, dw, value);
+    if (cfg != m->reg[DW_CONFIG_CNTL] || bus != m->reg[DW_BUS_CNTL] || mem != m->reg[DW_MEM_CNTL])
+        pci_bar_host_changed(m->dev);
+}
+
+static void mach64_reg_store(mach64_t *m, int dw, uint32_t value) {
     if (m->gp && gp_reg_write(m, dw, value))
         return;
     switch (dw) {
@@ -2580,6 +2592,37 @@ static void aper_repeat_note(mach64_t *m, uint32_t offset, bool peek) {
             offset, mach64_aperture_size(m) >> 20);
 }
 
+// The aperture page at `offset` as host bytes (pci_bar_backing_host): the
+// VRAM it decodes when the whole page is VRAM in the view's own byte order
+// -- the GX's aperture and the Rage Pro's big-endian one; the Rage Pro's
+// little-endian view only while it swaps nothing -- and no register block
+// shows in it.
+static uint8_t *aper_host_page(void *ctx, uint32_t offset) {
+    mach64_t *m = (mach64_t *)ctx;
+    uint32_t regs; // where the register blocks start in this view
+    if (m->gp) {
+        if (offset >= MACH64_APER_8MB) {
+            offset -= MACH64_APER_8MB;
+            regs = MACH64_APER_8MB;
+        } else {
+            if (mach64_aper_swap(m))
+                return NULL;
+            regs = (m->reg[DW_BUS_CNTL] & BUS_EXT_REG_EN)      ? RAGEPRO_BLOCK1_OFF
+                   : !(m->reg[DW_BUS_CNTL] & BUS_APER_REG_DIS) ? MACH64_MMIO_OFF_8MB
+                                                               : MACH64_APER_8MB;
+        }
+    } else {
+        uint32_t size = mach64_aperture_size(m);
+        if (!size)
+            return NULL;
+        offset %= size;
+        regs = mach64_mmio_offset(m);
+    }
+    if (offset + MEM_PAGE_SIZE > regs || offset + MEM_PAGE_SIZE > m->vram_size)
+        return NULL;
+    return m->vram + offset;
+}
+
 static uint8_t aper_rd8(void *ctx, uint32_t offset, bool peek) {
     mach64_t *m = (mach64_t *)ctx;
     int64_t at = aper_map(m, offset, peek);
@@ -3748,6 +3791,7 @@ static int mach64_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
     mach64_reset(dev, cfg);
 
     pci_bar_backing_iface(dev, MACH64_BAR_APER, &aper_iface, m);
+    pci_bar_backing_host(dev, MACH64_BAR_APER, aper_host_page);
     // The sparse I/O register file: not a BAR, a strapped decode.  Only
     // addresses congruent to the strapped base modulo 1024 are ours.
     pci_device_add_fixed_region(dev, PCI_SPACE_IO, 0, MACH64_IO_SPAN, MACH64_IO_MATCH_MASK, m->io_base, &io_iface, m);
@@ -3822,6 +3866,7 @@ static int ragepro_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom
     mach64_reset(dev, cfg);
 
     pci_bar_backing_iface(dev, MACH64_BAR_APER, &aper_iface, m);
+    pci_bar_backing_host(dev, MACH64_BAR_APER, aper_host_page);
     pci_bar_backing_iface(dev, RAGEPRO_BAR_IO, &bio_iface, m);
     pci_bar_backing_iface(dev, RAGEPRO_BAR_AUX, &aux_iface, m);
 

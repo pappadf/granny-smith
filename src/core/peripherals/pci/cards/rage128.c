@@ -579,6 +579,8 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
             LOG_OBJ(r->dev->object, 2, "Rage 128: CONFIG_CNTL := $%08X (aperture 0 %u, aperture 1 %u, registers %s)",
                     merged & CONFIG_CNTL_WMASK, APER_0_ENDIAN(merged), APER_1_ENDIAN(merged),
                     (merged & APER_REG_ENDIAN) ? "swapped" : "straight");
+        if ((merged ^ *p) & 0xFu)
+            pci_bar_host_changed(r->dev); // an aperture's byte swap decides its host pages
         *p = merged & CONFIG_CNTL_WMASK;
         return;
     case R_GEN_RESET_CNTL:
@@ -596,6 +598,8 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
             log_status("Rage 128: memory size set to %u MB on a %u MB card -- addresses above %u MB "
                        "wrap onto the memory fitted",
                        merged >> 20, r->vram_size >> 20, r->vram_size >> 20);
+        if (merged != *p)
+            pci_bar_host_changed(r->dev); // the pages that decode
         *p = merged;
         return;
     case R_CONFIG_APER_0_BASE:
@@ -758,6 +762,20 @@ static int64_t aper_map(const rage128_t *r, uint32_t off) {
     else if (endian == ENDIAN_32BPP)
         a ^= 3u;
     return vram_map(r, a);
+}
+
+// The aperture page at `off` as host bytes (pci_bar_backing_host): the VRAM
+// it decodes, while its half swaps no bytes and no GPU copy of the memory
+// must see the access (r128_vram_access).  Pages are whole: the aperture
+// and the memory are multiples of a page.
+static uint8_t *aper_host_page(void *ctx, uint32_t off) {
+    rage128_t *r = (rage128_t *)ctx;
+    uint32_t cntl = r->reg[R_CONFIG_CNTL / 4];
+    uint32_t endian = off < R128_APER_HALF ? APER_0_ENDIAN(cntl) : APER_1_ENDIAN(cntl);
+    if (endian != ENDIAN_NONE || r->gpu_page_gen)
+        return NULL;
+    int64_t a = vram_map(r, off & (R128_APER_HALF - 1u));
+    return a < 0 ? NULL : r->vram + a;
 }
 
 static uint8_t aper_rd8(void *ctx, uint32_t off, bool peek) {
@@ -1740,6 +1758,7 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
     r128_reset(dev, cfg);
 
     pci_bar_backing_iface(dev, R128_BAR_APER, &aper_iface, r);
+    pci_bar_backing_host(dev, R128_BAR_APER, aper_host_page);
     pci_bar_backing_iface(dev, R128_BAR_IO, &io_iface, r);
     pci_bar_backing_iface(dev, R128_BAR_REGS, &regs_iface, r);
 

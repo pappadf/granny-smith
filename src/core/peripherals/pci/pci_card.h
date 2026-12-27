@@ -96,10 +96,10 @@ typedef struct pci_device_ops {
 
 // How a device backs one decoded region.  Set once at init through
 // pci_bar_backing_iface(); the generic layer decides WHERE and WHEN the
-// region appears (the region-registration helper NuBus never had).  v1 has
-// one backing kind: the device's own handler, dispatched by the owning
-// bridge window.  See pci.h for why the host-memory overlay fast path is
-// not here yet.
+// region appears (the region-registration helper NuBus never had).  The
+// backing is the device's own handler, dispatched by the owning bridge
+// window; a frame-buffer aperture adds `host_page` (pci_bar_backing_host),
+// and its plain-VRAM pages are then host memory.
 typedef enum pci_backing_kind {
     PCI_BACKING_NONE = 0, // the BAR decodes nothing (probe hole)
     PCI_BACKING_IFACE, // device handler, dispatched by the bus window
@@ -109,6 +109,10 @@ typedef struct pci_bar_backing {
     pci_backing_kind_t kind;
     const memory_interface_t *iface;
     void *ctx;
+    // The host bytes behind the page at BAR offset `off` (page aligned) when
+    // the device decodes all of it as its memory, byte for byte in PCI byte
+    // order, in its current mode; NULL keeps the page on `iface`.
+    uint8_t *(*host_page)(void *ctx, uint32_t off);
 } pci_bar_backing_t;
 
 // Which address space a bridge window forwards / a region decodes.  Lives

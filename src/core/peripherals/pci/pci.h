@@ -188,12 +188,24 @@ void pci_bus_cfg_write(pci_bus_t *bus, int dev, uint32_t fn, uint32_t reg, uint3
 // appears, from the device's configuration header alone: whether a region
 // decodes and where are functions of the header (the BAR latches and the
 // command register's space gates), never a stored copy.  v1 offers the
-// dispatcher backing only: the region answers through the owning bridge
-// window, whose cached per-page decode (window_resolve_page) finds the
-// device, and buys correct fault semantics, no memory-map churn (so goldens
-// and determinism are safe) and support for non-linear apertures like
-// Control's banked VRAM view.  Every access is still a device call.
+// dispatcher backing: the region answers through the owning bridge window,
+// whose cached per-page decode (window_resolve_page) finds the device, and
+// buys correct fault semantics and support for non-linear apertures like
+// Control's banked VRAM view.
 void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t *iface, void *ctx);
+
+// A frame-buffer aperture's plain pages as host memory.  The window's claim
+// asks `host_page` (pci_card.h) for each page a single BAR decodes linearly
+// and maps the bytes it returns as host memory, so the CPU's loads and
+// stores run on the fast path; a page it declines stays on the handlers.
+// A host page holds the bytes in the order the CPU addresses them only while
+// the bridge's lanes are straight: with lanes reversed CPU byte a is PCI
+// byte a^7, which no host page can show, so every page then stays on the
+// handlers.  The device calls pci_bar_host_changed whenever an answer of
+// `host_page` may change (an aperture's byte-swap mode, the memory size,
+// a consumer that must see every access arriving or leaving).
+void pci_bar_backing_host(pci_device_t *dev, int bar, uint8_t *(*host_page)(void *ctx, uint32_t off));
+void pci_bar_host_changed(pci_device_t *dev);
 
 // Declare a region this device decodes WITHOUT a BAR — a legacy or
 // strapped decode, as on parts that predate BAR-based I/O.  See

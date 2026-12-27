@@ -224,6 +224,7 @@ static void on_lost(void *card, const char *why, bool first) {
     g->tex_bytes = 0;
     g->draw_open = false;
     g->r->gpu_page_gen = NULL;
+    pci_bar_host_changed(g->r->dev); // the aperture's VRAM pages may be host memory again
     recompute_bounds(g);
 }
 
@@ -590,6 +591,7 @@ static void engage(r128_gpu_t *g) {
     memset(g->page_gen, 0, ((r->vram_size >> R128GPU_PAGE_SHIFT) + 1u) * sizeof(uint32_t));
     r->gpu_gen = 1;
     r->gpu_page_gen = g->page_gen;
+    pci_bar_host_changed(r->dev); // every access must pass r128_vram_access now
     g->engaged = true;
     g->presenting = false;
     g->cur_sent = false;
@@ -615,6 +617,7 @@ void r128_gpu_disengage(r128_gpu_t *g, bool discard) {
     g->presenting = false;
     g->engaged = false;
     g->r->gpu_page_gen = NULL;
+    pci_bar_host_changed(g->r->dev); // the aperture's VRAM pages may be host memory again
     recompute_bounds(g);
     g->n_disengage++;
     LOG_OBJ(g->r->dev->object, 2, "Rage 128 webgpu: disengaged (%s)",
@@ -1533,6 +1536,7 @@ void r128_gpu_destroy(r128_gpu_t *g) {
     if (g->attached)
         platform_gpu_detach((void *)g->link.ctrl);
     g->r->gpu_page_gen = NULL;
+    pci_bar_host_changed(g->r->dev); // the aperture's VRAM pages may be host memory again
     g->r->gpu_lo = g->r->gpu_hi = 0;
     free(g->region);
     free(g->tex);

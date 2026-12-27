@@ -89,18 +89,50 @@ as the single transition point). This is the region-registration helper
 NuBus never had — no card repeats `base + offset` arithmetic against
 `cfg->memory_map`.
 
-v1 offers **one** backing kind: the device's own `memory_interface_t`,
-dispatched by the owning bridge window, whose decode is cached per page
-(`window_resolve_page`), so every access is a device call but finds its
-device without a search. It buys correct fault semantics for free, no memory-map churn
-(so goldens and determinism are safe), and support for non-linear
+The backing is the device's own `memory_interface_t`, dispatched by the
+owning bridge window, whose decode is cached per page
+(`window_resolve_page`), so a handled access finds its device without a
+search. It buys correct fault semantics and support for non-linear
 apertures — Control's banked VRAM view has a *hole* between its banks that
 the sizing probe depends on, which no flat host mapping can express.
 
-A host-overlay fast path for a framebuffer is **not** implemented: a
-*movable* host-backed BAR needs the bus window to become a claim whose
-resolve reads the BAR (`memory_decode_changed` over the old and new range
-on a move), which lands with the first card that wants the fast path.
+### Host-backed frame-buffer pages
+
+A frame-buffer aperture adds `pci_bar_backing_host(dev, bar, host_page)`.
+The bridge window is a memory claim (`memory_claim`), and its `resolve`
+asks, page by page: when one BAR decodes the whole page linearly, the BAR
+has a `host_page`, and the bridge's byte lanes are straight, the page is
+the host bytes `host_page` returns (`DECODE_HOST`), and the CPU's loads
+and stores run on the memory fast path. Every other page stays on the
+window's handlers. `host_page` answers only for a page the device shows as
+its memory byte for byte, in PCI byte order, in its current mode:
+
+| Card | Host pages | Handler pages, and why |
+|---|---|---|
+| Control (`tnt/control.c`) | both banks, and the 4 MB linear layout | the hole between the banks (decodes nothing) |
+| Mach64 GX | the aperture's VRAM | the register block in its last page; past the fitted VRAM |
+| Rage Pro | the big-endian aperture; the little-endian one while `MEM_PIX_WIDTH` swaps nothing | the register blocks; the little-endian view at 16/32 bpp (it swaps within each pixel) |
+| Rage 128 | an aperture half whose `CONFIG_CNTL` swap is off | a swapping half; every page while the WebGPU copy must see each access (`r128_vram_access`) |
+| Cirrus 54M30 | the fitted DRAM | the legacy window and the BLT registers; all of it while a system-to-screen BLT takes every write as its source |
+| Voodoo2 | none | its linear frame buffer converts pixel formats and feeds the pipeline: no aperture byte is a stored byte |
+
+Why lanes matter: Bandit and Grackle reverse the eight byte lanes for a
+little-endian client (CPU byte *a* is PCI byte *a* ^ 7, `pci_bus_lane_reverse`).
+A host page holds bytes in the CPU's order, so the composition of the lane
+map and the card's aperture map must be the identity, byte for byte: with
+straight lanes it is exactly the cards' no-swap modes above; with reversed
+lanes no card's mode makes it so (none swaps within eight bytes), and every
+page stays on the handlers.
+
+What `host_page` answers depends on the header (the BAR, the command
+register) and on the card's registers, so it is resolved again whenever
+either changes: `pci_device_regions_changed` and a lane change resolve a
+window again (only if it mapped a host page since), and the card calls
+`pci_bar_host_changed(dev)` when a mode `host_page` reads changes (it
+resolves only the device's own host BARs). A host-mapped page is outside
+the card's sight, so the frame's dirty rows come from the memory layer's
+write watch (`display.h`), and the handler paths report their own stores
+(`display_host_written`).
 
 ## Topology, attachment, and computed fit
 
@@ -394,7 +426,7 @@ Rage 128 GL (`cards/rage128.c`,
 to use all three (its CCE masters the bus), and the first with a BAR its FCode leaves out of `reg`
 yet needs assigned: it probes through its I/O BAR.
 
-Not done, with reasons: the host-overlay BAR fast path (above); PCI-PCI
+Not done, with reasons: PCI-PCI
 bridges (type-1 cycles keep returning all-ones — no subordinate buses
 exist on these machines).
 
