@@ -62,8 +62,9 @@ typedef struct {
     uint32_t region_base; // absolute physical base of this region
 } gc_reg_ctx_t;
 
-// Field order IS the checkpoint format (the via_t / adb_t / asc_t idiom).  Every
-// scalar the card must restore comes first, and card_checkpoint_save writes the
+// Field order IS the checkpoint format (the via_t / adb_t / asc_t idiom), and
+// every field in that range has a fixed width (no enum, int or bool, whose
+// sizes the compiler picks).  Every scalar the card must restore comes first, and card_checkpoint_save writes the
 // single range ending at `card`.  A scalar added above that line is checkpointed
 // automatically; a POINTER added above it restores a stale address, so every
 // pointer, construction fact, heap cache and region context lives below the
@@ -77,12 +78,12 @@ struct display_card_824gc_priv {
     // fields it replaced did.  Named `jmfb`, not `regs`: `regs` below is the
     // ACCELERATOR's register window, a different thing entirely.
     jmfb_regs_t jmfb;
-    int seeded_bpp; // boot depth from machine.nubus.video_mode (default 1).
-                    // The decl-ROM driver programs the boot mode at Open from
-                    // the slot PRAM (which the same seed wrote), so the model's
-                    // power-on format must match it across /RESET — the direct
-                    // (no-VidComm) programming path isn't decoded.  Runtime
-                    // depth switches arrive via VidComm (see gc_vidcomm).
+    int32_t seeded_bpp; // boot depth from machine.nubus.video_mode (default 1).
+                        // The decl-ROM driver programs the boot mode at Open from
+                        // the slot PRAM (which the same seed wrote), so the model's
+                        // power-on format must match it across /RESET — the direct
+                        // (no-VidComm) programming path isn't decoded.  Runtime
+                        // depth switches arrive via VidComm (see gc_vidcomm).
     // ACDC RAMDAC palette load state (GC decl-ROM SetEntries path).
     ramdac_seq_t acdc; // palette index, R/G/B phase and the entry being loaded
                        // (card-local 0x04000000..0x07FFFFFF), backed as RAM so the
@@ -90,10 +91,10 @@ struct display_card_824gc_priv {
                        // ACDC CLUT accesses behave; the few semantic registers
                        // (alive, MFB heartbeat, attach, kick) are intercepted.
 
-    gc_state_t state;
-    bool booted; // boot handshake completed (CB published)
-    bool armed; // CB armed
-    bool gc_on; // Control $0D observed ($04000050 kick)
+    uint8_t state; // gc_state_t
+    uint8_t booted; // boot handshake completed (CB published)
+    uint8_t armed; // CB armed
+    uint8_t gc_on; // Control $0D observed ($04000050 kick)
     uint32_t cb_nubus; // published NuBus(CB) address
     uint32_t expected_seq; // next RPC sequence expected
     uint32_t last_func; // last dispatched func code
@@ -111,7 +112,7 @@ struct display_card_824gc_priv {
     // idle/stop -> off (disableCardVBL $2FFA, also PrimaryInit's icache
     // echo-fill terminator).
     uint16_t risc_cmd_shift;
-    bool vbl_enabled; // slot VBL armed by RISC command 1
+    uint8_t vbl_enabled; // slot VBL armed by RISC command 1
 
     // --- DrawMultiObject interpreter state ---
     // The GCQD marshaller stages drawing as a queue of opcode records;
@@ -122,7 +123,7 @@ struct display_card_824gc_priv {
     uint8_t gc_pat_kind[4]; // 0 = classic 1-bit; 2 = RGB 2x2 dither (op $74);
                             // 3 = cached PixPat tile (op $72)
     uint32_t gc_pat_cell[4][4]; // RGBPat resolved device pixels, cell 0..3
-    int gc_pixpat_rr;
+    int32_t gc_pixpat_rr;
     uint8_t gc_pat_pp[4]; // active gc_pixpats index per slot (kind 3)
     uint8_t gc_pat_slot; // active pattern slot selected by opWhichPat ($73)
     uint16_t gc_mode; // current transfer mode (opMode $69); 8 = patCopy
@@ -145,14 +146,14 @@ struct display_card_824gc_priv {
                           // drained batch is single-origin, but it never
                           // re-stages the port record ($23AC)
     int16_t gc_pen_w, gc_pen_h; // pen size (opPenSize $6E)
-    int gc_font_rr, gc_wtab_rr; // round-robin replacement cursors
+    int32_t gc_font_rr, gc_wtab_rr; // round-robin replacement cursors
     uint32_t gc_cur_strike_size;
     uint8_t gc_font_info[26]; // op $67 font-info block (style/scale fields)
 
     uint32_t gc_cliprgn_len, gc_visrgn_len;
     int16_t gc_rgn_ox, gc_rgn_oy; // port origin the stored regions carry
     uint64_t draw_count; // primitives rasterized (introspection)
-    bool gc_accel; // func $2D accepted the port → interpret its queue
+    uint8_t gc_accel; // func $2D accepted the port → interpret its queue
     // Written by card_checkpoint_save just before the range goes out, read
     // back by the restore: what the host pointers below pointed at.
     uint8_t scan_store; // GC824_SCAN_*: the buffer display.bits points into

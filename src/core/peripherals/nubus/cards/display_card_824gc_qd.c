@@ -133,6 +133,109 @@ static void gc_px_arith(display_card_824gc_priv_t *p, uint8_t *b, uint32_t srcpi
         *b = (uint8_t)gc_resolve_rgb(p, cr[0], cr[1], cr[2]);
 }
 
+// === The pixel cores ===========================================================
+//
+// One accessor pair and one set of boolean transfer cores, shared by the
+// rasterizers (gc_px, gc_px_val) and the blitter (gc824_stretchbits): each
+// differs only in how it obtains its source.
+
+// The screen pixel at (x, y), raw: its bit at 1 bpp, its index at 8, the
+// big-endian word or long at 16 and 32 (the bits outside the colour too).
+static inline uint32_t gc_get(const display_card_824gc_priv_t *p, int x, int y) {
+    const uint8_t *row = p->display.bits + (size_t)y * p->display.stride;
+    switch (p->display.format) {
+    case PIXEL_32BPP_XRGB:
+        return LOAD_BE32(row + (size_t)x * 4);
+    case PIXEL_16BPP_555:
+        return LOAD_BE16(row + (size_t)x * 2);
+    case PIXEL_8BPP:
+        return row[x];
+    default:
+        return (row[x >> 3] >> (7 - (x & 7))) & 1u;
+    }
+}
+static inline void gc_put(display_card_824gc_priv_t *p, int x, int y, uint32_t v) {
+    uint8_t *row = (uint8_t *)p->display.bits + (size_t)y * p->display.stride;
+    switch (p->display.format) {
+    case PIXEL_32BPP_XRGB:
+        STORE_BE32(row + (size_t)x * 4, v);
+        return;
+    case PIXEL_16BPP_555:
+        STORE_BE16(row + (size_t)x * 2, (uint16_t)v);
+        return;
+    case PIXEL_8BPP:
+        row[x] = (uint8_t)v;
+        return;
+    default:
+        if (v & 1u)
+            row[x >> 3] |= (uint8_t)(0x80u >> (x & 7));
+        else
+            row[x >> 3] &= (uint8_t) ~(0x80u >> (x & 7));
+        return;
+    }
+}
+// The bits of a screen pixel that carry its colour: the index at 1 and 8 bpp,
+// 15 bits at 16, 24 at 32 (the x-bit and the alpha byte excluded).
+static inline uint32_t gc_colour_mask(const display_card_824gc_priv_t *p) {
+    switch (p->display.format) {
+    case PIXEL_32BPP_XRGB:
+        return 0x00FFFFFFu;
+    case PIXEL_16BPP_555:
+        return 0x7FFFu;
+    case PIXEL_8BPP:
+        return 0xFFu;
+    default:
+        return 1u;
+    }
+}
+// The byte address of a byte-or-wider screen pixel (the arithmetic and hilite
+// modes read and write through it).
+static inline uint8_t *gc_pix(display_card_824gc_priv_t *p, int x, int y) {
+    unsigned bytes = p->display.format == PIXEL_32BPP_XRGB ? 4u : p->display.format == PIXEL_16BPP_555 ? 2u : 1u;
+    return (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * bytes;
+}
+
+// The classic boolean transfer modes (mode & 3: Copy, Or, Xor, Bic) on a
+// source PIXEL VALUE `v` (a colour pattern, a same-depth blit source): the
+// destination's new raw value, which the caller masks to the colour bits.
+static inline uint32_t gc_bool_val(unsigned mode, uint32_t d, uint32_t v) {
+    switch (mode & 3u) {
+    case 1:
+        return d | v; // Or
+    case 2:
+        return d ^ v; // Xor
+    case 3:
+        return d & ~v; // Bic
+    default:
+        return v; // Copy
+    }
+}
+// The same modes on one source INK bit `s`, colorized (the invert already
+// applied): Copy paints fg on ink and bg elsewhere, Or paints fg where the
+// source has ink, Bic paints bg there, and Xor flips the colour bits under
+// the ink (never colorized: at 8 bpp dst ^= $FF, the B/W-mask expansion).
+static inline void gc_bool_ink(display_card_824gc_priv_t *p, int x, int y, unsigned mode, int s, uint32_t fg,
+                               uint32_t bg) {
+    uint32_t m = gc_colour_mask(p);
+    switch (mode & 3u) {
+    case 1:
+        if (s)
+            gc_put(p, x, y, fg & m); // Or: fg where ink
+        return;
+    case 2:
+        if (s)
+            gc_put(p, x, y, gc_get(p, x, y) ^ m); // Xor: flip the colour bits where ink
+        return;
+    case 3:
+        if (s)
+            gc_put(p, x, y, bg & m); // Bic: bg where ink
+        return;
+    default:
+        gc_put(p, x, y, (s ? fg : bg) & m); // Copy: fg on ink, bg elsewhere
+        return;
+    }
+}
+
 // Apply one source/pattern INK bit `s` (0/1, pre-invert) at (x,y) under the
 // current mode + clip, at the screen depth (1, 8, 16 or 32 bpp).  The classic boolean cores, colorized: the invert bit
 // (modes 4-7 / 12-15) flips the source first, then Copy paints fg on ink and bg elsewhere, Or paints fg where the
@@ -160,146 +263,22 @@ static inline void gc_px(display_card_824gc_priv_t *p, int x, int y, int s) {
             // Where the source has ink (pattern pixel ≠ bk): swap bk↔hilite
             // in the destination; every other dst pixel is untouched.
             if (s && p->gc_fg != p->gc_bg) {
-                if (p->display.format == PIXEL_32BPP_XRGB) {
-                    uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 4;
-                    uint32_t d = LOAD_BE32(b) & 0x00FFFFFFu;
-                    if (d == (p->gc_bg & 0x00FFFFFFu))
-                        STORE_BE32(b, p->gc_hilite & 0x00FFFFFFu);
-                    else if (d == (p->gc_hilite & 0x00FFFFFFu))
-                        STORE_BE32(b, p->gc_bg & 0x00FFFFFFu);
-                    return;
-                }
-                if (p->display.format == PIXEL_16BPP_555) {
-                    uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 2;
-                    uint16_t d = LOAD_BE16(b) & 0x7FFFu;
-                    if (d == (p->gc_bg & 0x7FFFu))
-                        STORE_BE16(b, (uint16_t)(p->gc_hilite & 0x7FFFu));
-                    else if (d == (p->gc_hilite & 0x7FFFu))
-                        STORE_BE16(b, (uint16_t)(p->gc_bg & 0x7FFFu));
-                    return;
-                }
-                uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + x;
-                if (*b == (uint8_t)p->gc_bg)
-                    *b = (uint8_t)p->gc_hilite;
-                else if (*b == (uint8_t)p->gc_hilite)
-                    *b = (uint8_t)p->gc_bg;
+                uint32_t m = gc_colour_mask(p);
+                uint32_t d = gc_get(p, x, y) & m;
+                if (d == (p->gc_bg & m))
+                    gc_put(p, x, y, p->gc_hilite & m);
+                else if (d == (p->gc_hilite & m))
+                    gc_put(p, x, y, p->gc_bg & m);
             }
             return;
         } else { // arithmetic $20-$27 / $28-$2F
-            uint32_t srcpix = s ? p->gc_fg : p->gc_bg; // colorized pattern pixel
-            uint8_t *b;
-            if (p->display.format == PIXEL_32BPP_XRGB)
-                b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 4;
-            else if (p->display.format == PIXEL_16BPP_555)
-                b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 2;
-            else
-                b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + x;
-            gc_px_arith(p, b, srcpix);
+            gc_px_arith(p, gc_pix(p, x, y), s ? p->gc_fg : p->gc_bg); // the colorized pattern pixel
             return;
         }
     } else if ((p->gc_mode & 0x04) != 0) {
         s ^= 1; // notSrc/notPat: invert the source before colorizing
     }
-    if (p->display.format == PIXEL_32BPP_XRGB) {
-        // Direct colour: the fg/bk colorize conjugation folds into the same net
-        // visual rule the cores below implement (Or = fg where ink, Bic = bg
-        // where ink, Copy = fg/bg); Xor inverts the RGB bits under the ink,
-        // alpha byte excluded (NOPfgColorTable masking).
-        uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 4;
-        switch (p->gc_mode & 3) {
-        case 1:
-            if (s)
-                STORE_BE32(b, p->gc_fg & 0x00FFFFFFu);
-            break; // Or: fg where ink
-        case 2:
-            if (s)
-                STORE_BE32(b, LOAD_BE32(b) ^ 0x00FFFFFFu);
-            break; // Xor
-        case 3:
-            if (s)
-                STORE_BE32(b, p->gc_bg & 0x00FFFFFFu);
-            break; // Bic: bg where ink
-        default:
-            STORE_BE32(b, (s ? p->gc_fg : p->gc_bg) & 0x00FFFFFFu);
-            break; // Copy
-        }
-        return;
-    }
-    if (p->display.format == PIXEL_16BPP_555) {
-        // Direct 15-bit colour: same net visual rules as the 8/32-bpp cores;
-        // Xor flips the colour bits (x-bit excluded).
-        uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 2;
-        switch (p->gc_mode & 3) {
-        case 1:
-            if (s)
-                STORE_BE16(b, (uint16_t)(p->gc_fg & 0x7FFFu));
-            break; // Or: fg where ink
-        case 2:
-            if (s)
-                STORE_BE16(b, (uint16_t)(LOAD_BE16(b) ^ 0x7FFFu));
-            break; // Xor
-        case 3:
-            if (s)
-                STORE_BE16(b, (uint16_t)(p->gc_bg & 0x7FFFu));
-            break; // Bic: bg where ink
-        default:
-            STORE_BE16(b, (uint16_t)((s ? p->gc_fg : p->gc_bg) & 0x7FFFu));
-            break; // Copy
-        }
-        return;
-    }
-    if (p->display.format == PIXEL_8BPP) {
-        uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + x;
-        uint8_t fg = (uint8_t)p->gc_fg, bg = (uint8_t)p->gc_bg;
-        switch (p->gc_mode & 3) {
-        case 1:
-            if (s)
-                *b = fg;
-            break; // Or: fg where ink ((fg & $FF)|(dst & ~$FF))
-        case 2:
-            if (s)
-                *b ^= 0xFF;
-            break; // Xor: flip the index bits where ink
-        case 3:
-            if (s)
-                *b = bg;
-            break; // Bic: bg where ink
-        default:
-            *b = s ? fg : bg;
-            break; // Copy: fg on ink, bg elsewhere
-        }
-        return;
-    }
-    uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (x >> 3);
-    uint8_t m = (uint8_t)(0x80u >> (x & 7));
-    switch (p->gc_mode & 3) {
-    case 1:
-        if (s) {
-            if (p->gc_fg & 1)
-                *b |= m;
-            else
-                *b &= (uint8_t)~m;
-        }
-        break; // Or: fg where ink
-    case 2:
-        if (s)
-            *b ^= m;
-        break; // Xor: flip where ink
-    case 3:
-        if (s) {
-            if (p->gc_bg & 1)
-                *b |= m;
-            else
-                *b &= (uint8_t)~m;
-        }
-        break; // Bic: bg where ink
-    default:
-        if ((s ? p->gc_fg : p->gc_bg) & 1)
-            *b |= m;
-        else
-            *b &= (uint8_t)~m;
-        break; // Copy: fg on ink, bg elsewhere
-    }
+    gc_bool_ink(p, x, y, p->gc_mode, s, p->gc_fg, p->gc_bg);
 }
 // The source INK bit at (x,y): the active pattern slot's bit.  (op $73 selects
 // the slot; op $71 sets a slot's bytes; gc_px colorizes with fg/bg.)  The
@@ -329,87 +308,7 @@ static void gc_px_val(display_card_824gc_priv_t *p, int x, int y, uint32_t v) {
                 p->gc_mode);
         return;
     }
-    if (p->display.format == PIXEL_32BPP_XRGB) {
-        uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 4;
-        uint32_t d = LOAD_BE32(b);
-        switch (p->gc_mode & 3) {
-        case 1:
-            d |= v;
-            break;
-        case 2:
-            d ^= v;
-            break;
-        case 3:
-            d &= ~v;
-            break;
-        default:
-            d = v;
-            break;
-        }
-        STORE_BE32(b, d & 0x00FFFFFFu);
-        return;
-    }
-    if (p->display.format == PIXEL_16BPP_555) {
-        uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (size_t)x * 2;
-        uint16_t d = LOAD_BE16(b);
-        switch (p->gc_mode & 3) {
-        case 1:
-            d |= (uint16_t)v;
-            break;
-        case 2:
-            d ^= (uint16_t)v;
-            break;
-        case 3:
-            d &= (uint16_t)~v;
-            break;
-        default:
-            d = (uint16_t)v;
-            break;
-        }
-        STORE_BE16(b, d & 0x7FFFu);
-        return;
-    }
-    if (p->display.format == PIXEL_8BPP) {
-        uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + x;
-        switch (p->gc_mode & 3) {
-        case 1:
-            *b |= (uint8_t)v;
-            break;
-        case 2:
-            *b ^= (uint8_t)v;
-            break;
-        case 3:
-            *b &= (uint8_t)~v;
-            break;
-        default:
-            *b = (uint8_t)v;
-            break;
-        }
-        return;
-    }
-    uint8_t *b = (uint8_t *)p->display.bits + (size_t)y * p->display.stride + (x >> 3);
-    uint8_t m = (uint8_t)(0x80u >> (x & 7));
-    int s = (int)(v & 1);
-    switch (p->gc_mode & 3) {
-    case 1:
-        if (s)
-            *b |= m;
-        break;
-    case 2:
-        if (s)
-            *b ^= m;
-        break;
-    case 3:
-        if (s)
-            *b &= (uint8_t)~m;
-        break;
-    default:
-        if (s)
-            *b |= m;
-        else
-            *b &= (uint8_t)~m;
-        break;
-    }
+    gc_put(p, x, y, gc_bool_val(p->gc_mode, gc_get(p, x, y), v) & gc_colour_mask(p));
 }
 static inline bool gc_clip_row_full(const uint8_t *mrow, int x0, int x1);
 // The span fast path: a copy-mode classic pattern (srcCopy/patCopy and their
@@ -1917,7 +1816,6 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
             continue;
         int sy = sRt + (dy - dRt) - srcBnT;
         int my = mRt + (dy - dRt) - maskBnT;
-        uint8_t *row = (uint8_t *)p->display.bits + (size_t)y * p->display.stride;
         for (int j = 0; j < dRr - dRl; j++) {
             int dx = right ? dRr - 1 - j : dRl + j;
             int x = dx - dstBnL;
@@ -1928,130 +1826,29 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
             int sx = sRl + (dx - dRl) - srcBnL;
             if (maskBase && !gc_bmp_pixel(p, maskBase, my, mRl + (dx - dRl) - maskBnL, maskRB))
                 continue; // outside the CopyMask 1-bit mask → leave the dst
-            if (depth == 8) {
-                // 8-bpp dst: same-depth source = bitwise index math on bytes
-                // (classic boolean cores, colorize-NOP guaranteed by the
-                // envelope); 1-bit source expands 1→fg pixel / 0→bk pixel
-                // first.
-                uint8_t s;
-                if (srcPS == 8) {
-                    s = gc_src_read8(p, srcBase, (uint32_t)sy * (uint32_t)srcRB + (uint32_t)sx);
-                    if (inv)
-                        s = (uint8_t)~s;
-                } else {
-                    int b1 = gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv;
-                    s = (uint8_t)(b1 ? fg : bk);
-                }
-                switch (mode & 3) {
-                case 1:
-                    row[x] |= s;
-                    break; // Or
-                case 2:
-                    row[x] ^= s;
-                    break; // Xor
-                case 3:
-                    row[x] &= (uint8_t)~s;
-                    break; // Bic
-                default:
-                    row[x] = s;
-                    break; // Copy
-                }
+            if (depth == 1) {
+                // 1-bit dst: the source's ink bit, colorized fg/bk.
+                gc_bool_ink(p, x, y, mode, gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv, fg != 0, bk != 0);
                 continue;
             }
-            if (depth == 16) {
-                // 16-bpp dst: same rules on 15-bit direct values.
-                uint16_t sv;
-                if (srcPS == 16) {
-                    uint32_t off = (uint32_t)sy * (uint32_t)srcRB + (uint32_t)sx * 2;
-                    sv = (uint16_t)(((uint16_t)gc_src_read8(p, srcBase, off) << 8) | gc_src_read8(p, srcBase, off + 1));
-                    if (inv)
-                        sv = (uint16_t)~sv;
-                } else {
-                    int b1 = gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv;
-                    sv = (uint16_t)(b1 ? fg : bk);
-                }
-                uint8_t *px = row + (size_t)x * 2;
-                uint16_t d = LOAD_BE16(px);
-                switch (mode & 3) {
-                case 1:
-                    d |= sv;
-                    break; // Or
-                case 2:
-                    d ^= sv;
-                    break; // Xor
-                case 3:
-                    d &= (uint16_t)~sv;
-                    break; // Bic
-                default:
-                    d = sv;
-                    break; // Copy
-                }
-                STORE_BE16(px, d & 0x7FFFu);
-                continue;
+            // 8/16/32-bpp dst: a same-depth source is index or colour math on
+            // the pixel values (classic boolean cores, colorize-NOP
+            // guaranteed by the envelope); a 1-bit source expands 1 → fg
+            // pixel, 0 → bk pixel first.
+            uint32_t sv;
+            if (srcPS == depth) {
+                unsigned bytes = (unsigned)depth / 8u;
+                uint32_t off = (uint32_t)sy * (uint32_t)srcRB + (uint32_t)sx * bytes;
+                sv = 0;
+                for (unsigned k = 0; k < bytes; k++)
+                    sv = (sv << 8) | gc_src_read8(p, srcBase, off + k);
+                if (inv)
+                    sv = ~sv;
+            } else {
+                int b1 = gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv;
+                sv = (uint32_t)(b1 ? fg : bk);
             }
-            if (depth == 32) {
-                // 32-bpp dst: same rules on 00RRGGBB longs (alpha excluded).
-                uint32_t sv;
-                if (srcPS == 32) {
-                    uint32_t off = (uint32_t)sy * (uint32_t)srcRB + (uint32_t)sx * 4;
-                    sv = ((uint32_t)gc_src_read8(p, srcBase, off) << 24) |
-                         ((uint32_t)gc_src_read8(p, srcBase, off + 1) << 16) |
-                         ((uint32_t)gc_src_read8(p, srcBase, off + 2) << 8) | gc_src_read8(p, srcBase, off + 3);
-                    if (inv)
-                        sv = ~sv;
-                } else {
-                    int b1 = gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv;
-                    sv = (uint32_t)(b1 ? fg : bk);
-                }
-                uint8_t *px = row + (size_t)x * 4;
-                uint32_t d = LOAD_BE32(px);
-                switch (mode & 3) {
-                case 1:
-                    d |= sv;
-                    break; // Or
-                case 2:
-                    d ^= sv;
-                    break; // Xor
-                case 3:
-                    d &= ~sv;
-                    break; // Bic
-                default:
-                    d = sv;
-                    break; // Copy
-                }
-                STORE_BE32(px, d & 0x00FFFFFFu);
-                continue;
-            }
-            uint8_t bit = (uint8_t)(0x80u >> (x & 7));
-            int s = gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv;
-            switch (mode & 3) {
-            case 1: // Or: fg where ink
-                if (s) {
-                    if (fg)
-                        row[x >> 3] |= bit;
-                    else
-                        row[x >> 3] &= (uint8_t)~bit;
-                }
-                break;
-            case 2: // Xor: flip where ink (never colorized)
-                if (s)
-                    row[x >> 3] ^= bit;
-                break;
-            case 3: // Bic: bk where ink
-                if (s) {
-                    if (bk)
-                        row[x >> 3] |= bit;
-                    else
-                        row[x >> 3] &= (uint8_t)~bit;
-                }
-                break;
-            default: // Copy: fg on ink, bk elsewhere
-                if (s ? fg : bk)
-                    row[x >> 3] |= bit;
-                else
-                    row[x >> 3] &= (uint8_t)~bit;
-                break;
-            }
+            gc_put(p, x, y, gc_bool_val(mode, gc_get(p, x, y), sv) & gc_colour_mask(p));
         }
     }
     p->draw_count++;
