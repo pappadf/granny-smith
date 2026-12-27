@@ -139,9 +139,6 @@ double platform_audio_ring_fill(void) {
 
 static scheduler_t *g_sched;
 
-scheduler_t *system_running_scheduler(void) {
-    return NULL;
-}
 scheduler_t *system_scheduler(void) {
     return g_sched;
 }
@@ -1541,6 +1538,61 @@ static void delay_cb(void *src, uint64_t data) {
     }
 }
 
+// A handler that re-arms from its deadline (scheduler_event_deadline +
+// scheduler_new_cpu_event_at) keeps an exact period although each event is
+// dispatched when the sprint that reaches it ends, up to an instruction late;
+// one that re-arms from "now" adds that overshoot to every period (CORE-005).
+static scheduler_t *g_chain_sched;
+static uint64_t g_chain_deadlines[64];
+static uint64_t g_chain_fired_at[64];
+static int g_chain_n;
+static bool g_chain_from_deadline;
+static sched_event_t g_chain_ev;
+#define CHAIN_PERIOD 37 // not a multiple of any CPI
+static void chain_cb(void *src, uint64_t data) {
+    (void)src;
+    (void)data;
+    if (g_chain_n >= 64)
+        return;
+    uint64_t due = scheduler_event_deadline(g_chain_sched);
+    g_chain_deadlines[g_chain_n] = due;
+    g_chain_fired_at[g_chain_n] = scheduler_cpu_cycles(g_chain_sched);
+    g_chain_n++;
+    if (g_chain_from_deadline)
+        scheduler_new_cpu_event_at(g_chain_sched, g_chain_ev, 0, due + CHAIN_PERIOD);
+    else
+        scheduler_new_cpu_event(g_chain_sched, g_chain_ev, 0, CHAIN_PERIOD, 0);
+}
+
+static void run_chain(bool from_deadline) {
+    int src = 0;
+    g_host.now = 1000.0;
+    scheduler_t *s = test_scheduler_new();
+    scheduler_set_frequency(s, 1000000);
+    g_chain_sched = s;
+    g_chain_n = 0;
+    g_chain_from_deadline = from_deadline;
+    g_chain_ev = scheduler_new_event_type(s, &src, "chain", chain_cb);
+    scheduler_new_cpu_event(s, g_chain_ev, 0, CHAIN_PERIOD, 0);
+    scheduler_run_instructions(s, 1000);
+    remove_event(s, g_chain_ev);
+    scheduler_delete(s);
+}
+
+TEST(test_rearm_from_deadline_keeps_an_exact_period) {
+    run_chain(true);
+    ASSERT_TRUE(g_chain_n > 20);
+    for (int i = 0; i < g_chain_n; i++) {
+        // Every deadline exactly one period after the last, never fired early
+        ASSERT_EQ_INT((int)g_chain_deadlines[i], CHAIN_PERIOD * (i + 1));
+        ASSERT_TRUE(g_chain_fired_at[i] >= g_chain_deadlines[i]);
+    }
+    // Re-arming from "now" drifts: the overshoot is added to each period
+    run_chain(false);
+    ASSERT_TRUE(g_chain_n > 20);
+    ASSERT_TRUE(g_chain_deadlines[g_chain_n - 1] > (uint64_t)CHAIN_PERIOD * (uint64_t)g_chain_n);
+}
+
 TEST(test_delay_events_keeps_order_and_spacing) {
     int src = 0, other = 0; // two sources: a type is its (source, callback)
     g_host.now = 1000.0;
@@ -2201,6 +2253,7 @@ TEST(test_a_breakpoint_stop_leaves_no_overdue_event) {
 int main(void) {
     RUN(test_a_mode_reports_its_owner_and_its_reason);
     RUN(test_ns_delay_rounds_sub_cycle_up_to_one_cycle);
+    RUN(test_rearm_from_deadline_keeps_an_exact_period);
     RUN(test_ns_delay_conversion_does_not_overflow);
     RUN(test_paced_rate_60hz);
     RUN(test_paced_rate_5994hz);

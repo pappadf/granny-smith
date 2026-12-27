@@ -81,6 +81,18 @@ uint64_t scheduler_cpu_cycles(scheduler_t *sch) {
     (void)sch;
     return s_cycles;
 }
+event_t *scheduler_new_cpu_event_at(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t when) {
+    (void)sch;
+    (void)data;
+    (void)when;
+    s_armed_cb = stub_ev_callback(ev_);
+    s_armed_src = stub_ev_source(ev_);
+    return NULL;
+}
+uint64_t scheduler_event_deadline(scheduler_t *sch) {
+    (void)sch;
+    return s_cycles;
+}
 struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
     (void)cls;
     (void)instance_data;

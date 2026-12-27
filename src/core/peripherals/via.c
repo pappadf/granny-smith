@@ -310,16 +310,26 @@ static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_ev
     LOG_OBJ(via->object, 5, "arm_timer: timer=%d counter=0x%04x", timer, counter);
 
     uint64_t lead = how == ARM_RELOAD ? via_cycles_to_cpu(via, 1) : via_cycles_to_cpu(via, 1) / 2;
+    // A free-run reload counts from the time-out itself, the cycle the
+    // timer's event was due at, not from when the sprint that reached it
+    // ended: a real 6522's free-run period is exactly N + 2 cycles, and
+    // dating each reload from the dispatch added the overshoot to every
+    // period (CORE-005).
+    uint64_t base = how == ARM_RELOAD ? scheduler_event_deadline(via->scheduler) : scheduler_cpu_cycles(via->scheduler);
     via->timers[timer].start_value = counter;
     via->timers[timer].counter = counter;
     via->timers[timer].pre_value = how == ARM_RELOAD ? 0xFFFF : counter;
-    via->timers[timer].start_timestamp = scheduler_cpu_cycles(via->scheduler) + lead;
+    via->timers[timer].start_timestamp = base + lead;
     via->timers[timer].started = true;
 
     // The flag is set when the counter passes from 0 to $FFFF: counter + 1
     // cycles after the start.  Promote to uint64_t before the multiply so an
     // exotic int-width host can't sign-overflow the intermediate.
-    scheduler_new_cpu_event(via->scheduler, ev, 0, lead + via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
+    uint64_t to_flag = lead + via_cycles_to_cpu(via, (uint64_t)counter + 1);
+    if (how == ARM_RELOAD)
+        scheduler_new_cpu_event_at(via->scheduler, ev, 0, base + to_flag);
+    else
+        scheduler_new_cpu_event(via->scheduler, ev, 0, to_flag, 0);
 }
 
 // Shift register completion callback - fires after 8 clock cycles

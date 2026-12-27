@@ -254,6 +254,30 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *s, sched_event_t ev, uint6
 #define SCHED_EV_ONESHOT(s, ev, d, cyc, ns)                  scheduler_new_cpu_event_ex((s), (ev), (d), (cyc), (ns), false)
 #define scheduler_new_cpu_event(...)                         SCHED_EV_SELECT_6(__VA_ARGS__, SCHED_EV_PERIODIC, SCHED_EV_ONESHOT)(__VA_ARGS__)
 
+// Re-arming from the deadline.  An event fires when the sprint that reaches
+// it ends, up to one instruction late; scheduler_new_cpu_event dates a new
+// event from that overshot "now", so a handler that re-arms itself with it
+// adds the overshoot to every period.  A handler whose period is not
+// constant (a 6522 free-running T1 whose latch the guest rewrites, a sound
+// chip whose sample period carries a fraction) re-arms from the cycle its
+// event was due at instead:
+//
+//     uint64_t due = scheduler_event_deadline(s);
+//     scheduler_new_cpu_event_at(s, dev->ev_tick, 0, due + period_cycles);
+//
+// and keeps any sub-cycle remainder of the period itself.  Opt-in per device:
+// a device that re-arms from "now" keeps its timing.
+//
+// The cycle the event now being dispatched was due at.  Valid only inside an
+// event callback (asserted; elsewhere it answers the current cycle).
+uint64_t scheduler_event_deadline(struct scheduler *s);
+// Arm a one-shot event at absolute cycle `when` (the scheduler_cpu_cycles
+// clock).  A `when` already past fires at the next dispatch.
+event_t *scheduler_new_cpu_event_at(struct scheduler *s, sched_event_t ev, uint64_t data, uint64_t when);
+// The CPU clock in Hz (scheduler_set_frequency): what a device converts its
+// own rate to cycles by when it keeps the remainder itself.
+uint32_t scheduler_frequency(const struct scheduler *s);
+
 // Drop every queued event and the event-type registration held for `source`.
 // One call per destructor, keyed on the object alone, so the cleanup cannot be
 // half-done the way N-callbacks-N-remove_event calls repeatedly was.  Call it

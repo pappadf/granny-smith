@@ -79,6 +79,8 @@ static uint64_t s_cycles;
 static event_callback_t s_armed_cb;
 static void *s_armed_src;
 static uint64_t s_armed_cycles; // the delay of the most recent arm
+static uint64_t s_armed_at; // the cycle the most recent arm is due at
+static uint64_t s_deadline; // the cycle the event being fired was due at
 
 sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name,
                                        event_callback_t callback) {
@@ -102,7 +104,22 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     s_armed_cb = callback;
     s_armed_src = source;
     s_armed_cycles = cycles;
+    s_armed_at = s_cycles + cycles;
     return NULL;
+}
+// A re-arm from the deadline: the delay is reported from that deadline.
+event_t *scheduler_new_cpu_event_at(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t when) {
+    (void)sch;
+    (void)data;
+    s_armed_cb = stub_ev_callback(ev_);
+    s_armed_src = stub_ev_source(ev_);
+    s_armed_cycles = when - s_deadline;
+    s_armed_at = when;
+    return NULL;
+}
+uint64_t scheduler_event_deadline(scheduler_t *sch) {
+    (void)sch;
+    return s_deadline;
 }
 void remove_event(scheduler_t *sch, sched_event_t ev_) {
     event_callback_t callback = stub_ev_callback(ev_);
@@ -262,6 +279,7 @@ static void fire_armed(void) {
     void *src = s_armed_src;
     ASSERT_TRUE(cb != NULL);
     s_armed_cb = NULL;
+    s_deadline = s_armed_at; // the cycle the event was due at
     cb(src, 0);
 }
 
@@ -557,6 +575,30 @@ TEST(test_t1_timing_n_plus_1_5_and_n_plus_2) {
     ASSERT_EQ_INT(via_timer_counter(via, 0), 0xFFFF);
     s_cycles += 10;
     ASSERT_EQ_INT(via_timer_counter(via, 0), 16);
+    via_delete(via);
+}
+
+// A free-run reload is dated from the time-out the event was due at, not
+// from when the dispatch ran (CORE-005): an event fired some cycles late (a
+// sprint's overshoot) leaves the period at exactly N + 2, and the counter
+// reads as if the reload had happened on time.
+TEST(test_t1_free_run_reloads_from_deadline) {
+    via_t *via = via_init(NULL, 10, "via_deadline");
+    ASSERT_TRUE(via != NULL);
+    s_cycles = 1000;
+    wr(via, REG_ACR, 0x40); // free-run
+    wr(via, REG_T1C_L, 0x10);
+    wr(via, REG_T1C_H, 0x00); // N = 16: the time-out at 1000 + 175
+    ASSERT_EQ_INT((int)s_armed_at, 1175);
+    s_cycles = 1175 + 7; // dispatched 7 cycles late
+    fire_armed();
+    ASSERT_EQ_INT((int)s_armed_at, 1175 + (16 * 10) + 20); // N + 2 after the time-out
+    s_cycles = 1175 + 10 + 3 * 10; // three cycles after the reload
+    ASSERT_EQ_INT(via_timer_counter(via, 0), 13);
+    // Each further period is N + 2 from the last deadline, however late
+    s_cycles = s_armed_at + 9;
+    fire_armed();
+    ASSERT_EQ_INT((int)s_armed_at, 1175 + 2 * ((16 * 10) + 20));
     via_delete(via);
 }
 
@@ -885,6 +927,7 @@ int main(void) {
     RUN(test_t1_pb7_keeps_orb7_separate);
     RUN(test_t1l_h_write_clears_t1_flag);
     RUN(test_t1_free_run_rearms);
+    RUN(test_t1_free_run_reloads_from_deadline);
     RUN(test_peek_reports_without_clearing);
     RUN(test_register_select_is_four_bits);
     RUN(test_port_publishes_level_changes);

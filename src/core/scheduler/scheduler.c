@@ -501,8 +501,8 @@ static event_t *add_event_internal(struct scheduler *restrict s, event_type_t *t
 uint64_t g_sched_events_fired = 0;
 
 // Process all events in the queue that are due at or before current_time
-static void process_event_queue(event_t **queue, uint64_t current_time) {
-    GS_ASSERT(queue != NULL);
+static void process_event_queue(struct scheduler *s, uint64_t current_time) {
+    event_t **queue = &s->cpu_events;
 
     while (*queue != NULL && (*queue)->timestamp <= current_time) {
         event_t *e = *queue;
@@ -531,7 +531,13 @@ static void process_event_queue(event_t **queue, uint64_t current_time) {
             }
         }
 
+        // The handler may re-arm from the cycle this event was due at
+        // (scheduler_event_deadline); a nested dispatch cannot happen, the
+        // queue is only drained here.
+        s->dispatching = true;
+        s->dispatch_deadline = e->timestamp;
         (e->type->callback)(e->type->source, e->data);
+        s->dispatching = false;
         event_free(e);
     }
 }
@@ -1191,6 +1197,46 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *s, sched_event_t ev, uint6
     return result;
 }
 
+// The cycle the event being dispatched was due at (see the header).
+uint64_t scheduler_event_deadline(struct scheduler *s) {
+    GS_ASSERT(s != NULL);
+    GS_ASSERTF(s->dispatching, "scheduler_event_deadline outside an event callback");
+    return s->dispatching ? s->dispatch_deadline : current_cpu_cycles(s);
+}
+
+// Schedule an event at an absolute cycle (see the header).
+event_t *scheduler_new_cpu_event_at(struct scheduler *s, sched_event_t ev, uint64_t data, uint64_t when) {
+    GS_ASSERT(s != NULL);
+    GS_ASSERTF(ev != NULL, "scheduler_new_cpu_event_at: no event type (register it with scheduler_new_event_type)");
+    if (!ev)
+        return NULL;
+    if (s->queue_frozen)
+        queue_frozen_violation("post", ev);
+    CHECK_INVARIANTS(s);
+    validate_cpu_events(s);
+    reconcile_sprint(s);
+
+    // A deadline already behind "now" (a period shorter than the sprint's
+    // overshoot) fires at once: the queue never holds the past.
+    uint64_t now = current_cpu_cycles(s);
+    event_t *event = event_alloc();
+    if (event == NULL)
+        return NULL;
+    event->type = ev;
+    event->data = data;
+    event->periodic = false;
+    event->interval_cycles = 0;
+    event->timestamp = when > now ? when : now;
+    s->cpu_events = insert_event_queue(s->cpu_events, event);
+    CHECK_INVARIANTS(s);
+    return event;
+}
+
+// The CPU clock in Hz (scheduler_set_frequency).
+uint32_t scheduler_frequency(const struct scheduler *s) {
+    return s ? s->frequency : 0;
+}
+
 // Unlink and free every queued event of type `ev` -- and, when match_data is
 // set, with this data value.  The shared body of remove_event and
 // remove_event_by_data.
@@ -1688,7 +1734,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
                 uint64_t advance = min_u64(cte, remaining_cycles);
                 remaining_cycles -= advance;
                 s->saved.cpu_cycles += advance;
-                process_event_queue(&s->cpu_events, s->saved.cpu_cycles);
+                process_event_queue(s, s->saved.cpu_cycles);
                 cpu->poll_interrupt(cpu->ctx); // event may have raised the IPL → take it (clears stopped)
             }
             continue;
@@ -1837,7 +1883,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // strict check below and the next run's entry check reject (#419).
         // It is also the state the next instruction runs in, so a breakpoint
         // condition or a logpoint message sees what the CPU will see.
-        process_event_queue(&s->cpu_events, s->saved.cpu_cycles);
+        process_event_queue(s, s->saved.cpu_cycles);
 
         // Strict now, not relaxed as above: process_event_queue fires every
         // event due at or before cpu_cycles -- including any a callback or a
