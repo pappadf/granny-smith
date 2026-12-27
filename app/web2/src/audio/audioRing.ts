@@ -6,7 +6,7 @@
 // Real-time machinery on the consumer side (per the sound-emulation
 // strategy): linear-interpolation resampling with PI rate trim (±2000 ppm), a
 // start gate at the target depth, silence-aware depth trimming, per-quantum
-// volume ramping, a one-pole LPF, a DC blocker and a bound at full scale.
+// a fade-in at start, a one-pole LPF, a DC blocker and a bound at full scale.
 // The producer stays deterministic.
 //
 // One writer per index: the emulator writes WRITE, this class
@@ -27,7 +27,6 @@ import {
   ARING_W_READ,
   ARING_W_RESET_GEN,
   ARING_W_SILENT,
-  ARING_W_VOL,
   ARING_W_WRITE,
   shmBlockOk,
 } from '@/bus/shmLayout';
@@ -35,7 +34,7 @@ import {
 // Output frames the silent-depth trim crossfades over (~0.7 ms at 48 kHz).
 const XFADE_FRAMES = 32;
 
-// The output level at volume 7, a little below full scale, and the bound
+// The output level of a full-scale stream, a little below full scale, and the bound
 // every sample is held to.  The DC blocker is a high-pass: a full-scale
 // square wave leaves it with every edge stepping from a level that has
 // drooped toward zero, so the Plus's beep at volume 7 peaked at 1.08
@@ -201,7 +200,8 @@ export class AudioRingConsumer {
       this.started = true;
     }
     const ts = this.targetFrames;
-    const targetGain = (Math.min(Math.max(Atomics.load(hdr, ARING_W_VOL), 0), 7) / 7) * FULL_VOLUME;
+    // The frames carry the guest's volume; the gain only ramps in from 0 at start
+    const targetGain = FULL_VOLUME;
     // PI controller trims the resample step ±2000 ppm toward target depth.
     // No plant model sets these gains; what they do, per render quantum:
     //  - P: an error of one whole target depth (ring empty, or twice full)

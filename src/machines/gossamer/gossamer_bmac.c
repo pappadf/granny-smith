@@ -10,6 +10,7 @@
 
 #include "gossamer.h"
 
+#include "appletalk.h"
 #include "bmac.h"
 #include "checkpoint.h"
 #include "log.h"
@@ -18,6 +19,7 @@
 #include "object_order.h"
 
 #include <stdio.h>
+#include <string.h>
 
 LOG_USE_CLASS(bmac);
 
@@ -35,9 +37,33 @@ static void gos_bmac_irq(void *ctx, bool level) {
 }
 
 // Its interrupt (source $2A, into Heathrow) and its DBDMA channels 2/3.
+// The cell's transmit side: the frame is kept for `last_tx` and goes on to
+// the network the port is cabled to
+static void gos_bmac_wire_tx(void *ctx, const uint8_t *frame, int len) {
+    struct gos_bmac_cable *c = ctx;
+    int n = len < (int)sizeof c->last_tx ? len : (int)sizeof c->last_tx;
+    memcpy(c->last_tx, frame, (size_t)n);
+    c->last_tx_len = n;
+    if (c->atalk)
+        atalk_conn_ether_input(c->atalk, frame, (size_t)len);
+}
+
 void gos_bmac_connect(gos_heathrow_t *hr) {
     line_connect(bmac_irq(hr->bmac), gos_bmac_irq, hr, NULL);
     bmac_attach_dbdma(hr->bmac, hr->mio.dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
+    // The Ethernet port's cable, to the AppleTalk network (EtherTalk): the
+    // cell transmits into it, and the network delivers into the cell's
+    // receiver (ether_common.h).  The transceiver's link still reads as the
+    // cell's own state (`link`).
+    struct gos_bmac_cable *c = &hr->bmac_cable;
+    c->atalk = machine_find_role("appletalk", 0);
+    c->last_tx_len = 0;
+    ether_link_t wire = {.tx = gos_bmac_wire_tx, .ctx = c};
+    bmac_attach_wire(hr->bmac, &wire);
+    if (c->atalk) {
+        ether_link_t to_nic = bmac_rx_link(hr->bmac);
+        atalk_conn_attach_ether(c->atalk, &to_nic);
+    }
 }
 
 // The reset pulse (bit 31 rising) returns the cell to its power-on
@@ -157,10 +183,11 @@ static value_t bmac_attr_rx(struct object *self, const member_t *m) {
 static value_t bmac_attr_last_tx(struct object *self, const member_t *m) {
     (void)m;
     bmac_t *b = obj_bmac(self);
-    uint8_t f[1600];
-    int n = b ? bmac_last_tx(b, f, (int)sizeof f) : 0;
-    char hex[2 * sizeof f + 1];
-    hex_encode(hex, f, (size_t)n, false);
+    const ether_link_t *w = b ? bmac_wire(b) : NULL;
+    const struct gos_bmac_cable *c = w && w->tx == gos_bmac_wire_tx ? w->ctx : NULL;
+    int n = c ? c->last_tx_len : 0;
+    char hex[2 * sizeof c->last_tx + 1];
+    hex_encode(hex, c ? c->last_tx : (const uint8_t *)"", (size_t)n, false);
     return val_str(hex);
 }
 
@@ -188,7 +215,7 @@ static value_t bmac_method_receive(struct object *self, const member_t *m, int a
         f[n++] = (uint8_t)(hi << 4 | lo);
         p += 2;
     }
-    return val_bool(bmac_receive(b, f, n));
+    return val_bool(bmac_wire_rx(b, f, n));
 }
 
 static const arg_decl_t bmac_receive_args[] = {
@@ -242,6 +269,11 @@ static void *bmac_build_construct(struct object *self, const void *params, confi
 }
 static void bmac_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
+    // Unplug the cable first: the network must not deliver into a freed cell
+    const ether_link_t *w = state ? bmac_wire(state) : NULL;
+    const struct gos_bmac_cable *c = w && w->tx == gos_bmac_wire_tx ? w->ctx : NULL;
+    if (c && c->atalk)
+        atalk_conn_attach_ether(c->atalk, NULL);
     bmac_delete(state);
 }
 static const object_build_ops_t bmac_build = {.construct = bmac_build_construct, .destroy = bmac_build_destroy};

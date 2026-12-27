@@ -24,6 +24,7 @@ typedef struct log_gate {
 #define LOG_GATE(id, ...)        static log_gate_t log_gate_##id __attribute__((unused))
 #define LOG_SHARED_GATE(id, ...) static log_gate_t log_gate_##id __attribute__((unused))
 #define LOG_DECLARE_GATE(id)     static log_gate_t log_gate_##id __attribute__((unused))
+#define LOG_DECLARE_EVENT(var)   static log_event_t var __attribute__((unused))
 #define LOG_USE_CLASS(id)                                                                                              \
     LOG_DECLARE_GATE(id);                                                                                              \
     static inline __attribute__((unused)) log_gate_t *log_local_gate(void) {                                           \

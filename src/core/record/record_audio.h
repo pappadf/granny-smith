@@ -26,9 +26,9 @@
 // they are a window behind the target: no correction can reach them then.
 //
 // A push is converted on the way in: to the segment's channel count (mono
-// to both sides, stereo averaged), through the guest's volume (gain
-// volume / 7, linear, ramped across the push that changes it), and, when the
-// stream's rate is not the segment's, resampled by linear interpolation.
+// to both sides, stereo averaged) and, when the stream's rate is not the
+// segment's, resampled by linear interpolation.  Its frames already carry
+// the guest's volume (the engines apply it before the push).
 //
 // Pure C over libc: the unit tier drives it with synthetic pushes.
 
@@ -55,7 +55,6 @@ typedef struct rec_timeline {
     bool ever_pushed; // a push has arrived since the timeline began
     bool pushed_since; // a push arrived since the last boundary
     uint64_t last_push_target; // the target at the last boundary that followed a push
-    int vol; // the volume the last push ended at (-1: none yet)
     // The resampler, while the stream's rate differs from `rate`.
     uint32_t src_rate; // the rate the resampler was set up for (0: none)
     uint64_t pos; // 32.32 position in the source, index 0 = prev
@@ -72,13 +71,13 @@ int rec_tl_init(rec_timeline_t *t, uint32_t rate, int channels, uint32_t frame_s
 // Release the timeline's buffer.
 void rec_tl_free(rec_timeline_t *t);
 
-// A sample through the guest's volume `vol` (0..7) as the recording applies
-// it: vol / 7, rounded half away from zero.
+// A sample through the guest's volume `vol` (0..7) as the engines apply it
+// (audio_volume_apply): vol / 7, rounded half away from zero.
 int16_t rec_volume_apply(int16_t s, int vol);
 
-// Take one push of `n` interleaved frames of `src_channels` at `src_rate` Hz
-// with the guest's volume `vol` (0..7).  0, or -1 when out of memory.
-int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels, uint32_t src_rate, int vol);
+// Take one push of `n` interleaved frames of `src_channels` at `src_rate` Hz.
+// 0, or -1 when out of memory.
+int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels, uint32_t src_rate);
 
 // An output frame boundary: emulated time says `target` sample frames
 // exist.  Applies the hold and drop rules above.  0, or -1 when out of memory.

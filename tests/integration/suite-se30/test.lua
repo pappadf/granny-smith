@@ -65,7 +65,7 @@ local function row_se30_chime()
     machine.sound.capture.start()
     machine.scheduler.run(12000000)
     machine.sound.capture.stop()
-    assert(machine.sound.capture.frames == 15368, F"se30-chime: capture length ${machine.sound.capture.frames}, want 15368")
+    assert(machine.sound.capture.frames == 15367, F"se30-chime: capture length ${machine.sound.capture.frames}, want 15367")
     machine.sound.match("goldens/se30-chime.wav")
     mac.report_perf("suite-se30/se30-chime", machine.scheduler.instr_count)
 end

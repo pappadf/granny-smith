@@ -11,6 +11,12 @@
 // platform_audio_* boundary. The capture sink records the producer output at
 // guest rate, ahead of any host resampling, so captures are bit-reproducible
 // for a given instruction budget and identical across hosts and CI.
+//
+// One rule for every engine: a pushed frame is what the machine's speaker
+// plays, the guest's volume already applied (the codecs' attenuation, the
+// Plus's and the ASC's 3-bit volume through audio_volume_apply).  A capture
+// or a recording therefore follows the guest's volume, and the host plays
+// the frames as they come.
 
 #ifndef AUDIO_OUT_H
 #define AUDIO_OUT_H
@@ -44,14 +50,14 @@ void audio_out_open(uint32_t src_rate_hz, int channels);
 // Host-side this is a stream restart: trim to target depth, brief gain ramp.
 void audio_out_set_rate(uint32_t src_rate_hz);
 
-// Pushes nframes interleaved int16 frames at the current source rate.
-// vol_0_7 is the guest's 3-bit volume; applied host-side (not captured).
-void audio_out_push(const int16_t *frames, int nframes, int vol_0_7);
+// Pushes nframes interleaved int16 frames at the current source rate, the
+// guest's volume already applied (see the top of the file).
+void audio_out_push(const int16_t *frames, int nframes);
 
 // A second sink beside the capture: called with every push, its channel
-// count, the stream's rate and the guest's volume (the screen recorder,
-// record.h).  NULL removes it.
-typedef void (*audio_out_sink_t)(const int16_t *frames, int nframes, int channels, uint32_t rate, int vol_0_7);
+// count and the stream's rate (the screen recorder, record.h).  NULL removes
+// it.
+typedef void (*audio_out_sink_t)(const int16_t *frames, int nframes, int channels, uint32_t rate);
 void audio_out_set_record_sink(audio_out_sink_t sink);
 
 // Current stream parameters (0 / 0 before the first open).
@@ -72,6 +78,19 @@ static inline int16_t audio_sat16(int32_t v) {
     return (int16_t)(v > INT16_MAX ? INT16_MAX : v < INT16_MIN ? INT16_MIN : v);
 }
 
+// A sample through the guest's 3-bit volume `vol_0_7` (0 silent, 7 full):
+// a linear gain of vol / 7, rounded half away from zero.  The Plus PWM and
+// the ASC apply it before the push; the recorder's volume argument to
+// recorder.find scales a reference the same way.
+static inline int16_t audio_volume_apply(int16_t s, int vol_0_7) {
+    if (vol_0_7 >= 7)
+        return s;
+    if (vol_0_7 <= 0)
+        return 0;
+    int32_t p = (int32_t)s * vol_0_7 * 2;
+    return (int16_t)((p + (p >= 0 ? 7 : -7)) / 14);
+}
+
 // The same for a float sample on the int16 scale (truncated toward zero).
 static inline int16_t audio_sat16f(float v) {
     return (int16_t)(v < -32768.0f ? -32768.0f : (v > 32767.0f ? 32767.0f : v));
@@ -86,7 +105,7 @@ typedef struct audio_meter {
 
 // Push `nframes` frames of `channels` interleaved samples into the host
 // stream, metering them on the way: the one push every engine makes.
-static inline void audio_meter_push(audio_meter_t *m, const int16_t *frames, int nframes, int channels, int vol_0_7) {
+static inline void audio_meter_push(audio_meter_t *m, const int16_t *frames, int nframes, int channels) {
     if (nframes <= 0)
         return;
     for (int i = 0; i < nframes * channels; i++) {
@@ -95,7 +114,7 @@ static inline void audio_meter_push(audio_meter_t *m, const int16_t *frames, int
             m->peak = a;
     }
     m->frames += (uint64_t)nframes;
-    audio_out_push(frames, nframes, vol_0_7);
+    audio_out_push(frames, nframes);
 }
 
 // The mono push batch the 68K engines (Plus PWM, ASC) keep: their producers
@@ -110,9 +129,9 @@ typedef struct audio_batch {
     audio_meter_t meter;
 } audio_batch_t;
 
-// Push and meter what the batch holds (at the guest volume `vol_0_7`)
-static inline void audio_batch_flush(audio_batch_t *b, int vol_0_7) {
-    audio_meter_push(&b->meter, b->buf, b->count, 1, vol_0_7);
+// Push and meter what the batch holds
+static inline void audio_batch_flush(audio_batch_t *b) {
+    audio_meter_push(&b->meter, b->buf, b->count, 1);
     b->count = 0;
 }
 
@@ -127,7 +146,7 @@ static inline bool audio_batch_put(audio_batch_t *b, int16_t sample) {
 // same sixteen values.
 extern const uint32_t audio_atten_1p5db_x65536[16];
 
-// --- Capture sink (deterministic, guest-rate, pre-volume) ------------------
+// --- Capture sink (deterministic, guest-rate, as the speaker plays it) -----
 
 // Starts recording pushed frames. Returns false if already recording.
 bool audio_out_capture_start(void);

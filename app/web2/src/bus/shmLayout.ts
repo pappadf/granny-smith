@@ -42,14 +42,14 @@ export const MIC_W_RESET_ACK = 15; // consumer: the last request honoured (rd = 
 
 // === Audio out: an SPSC ring of interleaved int16 frames ===
 export const ARING_MAGIC = 0x4e495241; // 'ARIN'
-export const ARING_VERSION = 1;
+export const ARING_VERSION = 2;
 export const ARING_W_MAGIC = 0; // GS_ARING_MAGIC
 export const ARING_W_VERSION = 1; // GS_ARING_VERSION
 export const ARING_W_DATA_OFF = 2; // byte offset of the frame data from the block
 export const ARING_W_FRAMES = 3; // ring capacity in frames, a power of two
 export const ARING_W_WRITE = 4; // producer (emulator) index, free-running: its only writer
 export const ARING_W_READ = 5; // consumer (worklet) index, free-running: its only writer
-export const ARING_W_VOL = 6; // 0..7, the latest producer volume
+export const ARING_W_UNUSED6 = 6; // unused (the frames carry the guest's volume)
 export const ARING_W_SILENT = 7; // consecutive all-equal frames pushed (silence-aware depth trim)
 export const ARING_W_FILL_PM = 8; // worklet -> producer: fill against target depth, per mille
 export const ARING_W_PUSH_SEQ = 9; // bumped per push: the worklet's quiet-stream detector

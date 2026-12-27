@@ -65,14 +65,14 @@ The script prints each resident font name followed by a newline, then emits `*` 
 With the environment prepared, the driver streams the actual PostScript job:
 
 1. **SendData requests.** The printer alternates between issuing PAP SendData transactions (requests for more PostScript) and waiting for responses. Each response corresponds to a segment of the document.
-2. **Placeholder EOFs.** While the driver is waiting to start the real job it may send empty writes carrying the PAP EOF. To a printer an EOF ends a (possibly empty) job; the emulator's spool-only build, which recognises queries by their text, tolerates a few of these (`PAP_QUERY_PLACEHOLDER_LIMIT`) before treating one as a job.
+2. **Placeholder EOFs.** While the driver is waiting to start the real job it may send empty writes carrying the PAP EOF. To a printer an EOF ends a (possibly empty) job, and the printer answers it with EOF on the workstation's next read, as it ends every job's output; the driver waits for that EOF before it goes on.
 3. **Status updates.** Throughout the job the driver polls for status text (`SendStatus`; the printer answers with its `status: …` string) and may show progress messages to the user.
 4. **Completion.** When the PAP EOF that ends the document arrives, the printer closes the job and answers the outstanding read with the job's last output and EOF; its status string, answered to SendStatus, returns to `status: idle`. The driver either issues CloseConn or keeps the PAP session alive for the next print request.
 
 ## Summary of Expected Printer Behavior
 
 * **Status strings** should follow the PAP format (`status: …`) and be ready any time the driver issues a `SendStatus`.
-* **PatchPrep handshake** always precedes the first real page. Answer the initial query (`0` or `1`) and, if an upload follows, report completion with `1` before accepting subsequent queries.
+* **PatchPrep handshake** always precedes the first real page. Answer the initial query (`0` or `1`); an upload that follows is a job of its own, acknowledged by its `exitserver` and ended, like every job, with EOF on the read channel.
 * **Font list reply** is newline-delimited, terminated by `*`, and delivered over the printer-to-workstation data stream using the `SendData` credits supplied by the workstation.
 * **Flow control** relies entirely on the PAP SendData bitmap/credit scheme; the printer must not send unsolicited data.
 
@@ -85,12 +85,15 @@ Understanding this sequence makes it easier to build accurate emulations or trou
 The workflow above is what the *driver* does. What the emulated printer
 does with the PostScript it receives depends on the build:
 
-* **Default (`PLATEN=0`).** The printer captures the PostScript and hands it
-  to the platform when the job ends (headless writes `<job>.ps` in
-  `--print-dir`, the browser downloads it), and answers the driver's queries
-  with fixed placeholders (the PatchPrep `0`/`1`
-  handshake and the built-in font list). No PDF is produced. This keeps
-  `main` builds free of any Rust toolchain.
+* **Default (`PLATEN=0`).** The printer is a spooler: it captures each
+  job's PostScript and hands it to the platform when the job ends (headless
+  writes `<job>.ps` in `--print-dir`, the browser downloads it), and
+  answers the driver's queries itself, from the DSC comments that frame
+  them: the PatchPrep `0`/`1`, the resident fonts, and for any other query
+  the default its `%%?End` comment names, as DSC asks of a spooler
+  ([`laserwriter_job.md`](../../internals/core/network/laserwriter_job.md), "The spool-only printer"). Its jobs, their
+  output and their EOFs follow the same PAP path as the interpreter's. No
+  PDF is produced. This keeps `main` builds free of any Rust toolchain.
 * **`PLATEN=1`.** EfterScript's `platen` library — a per-job PostScript
   interpreter that produces a PDF — is linked in. Every PAP job becomes one
   interpreter job (`src/core/network/laserwriter_job.c`,
@@ -138,6 +141,14 @@ gated on the interpreter: a `PLATEN=0` binary makes them log a skip
 and pass, so CI runs the integration tiers with `PLATEN=1` — otherwise
 they are green without printing anything, which is how a System 7.1
 defect once reached a user with CI green.
+
+`tests/integration/appletalk-print-spool`, `-spool-71` and `-spool-lw8`
+are their counterparts for the spooler: the same three driver flows
+against a `PLATEN=0` binary (a `PLATEN=1` one makes them skip). Each takes
+a pcapng capture of the network and checks that every job the driver
+sends finishes and is captured, that each job it ends is answered with
+EOF before the close, that the read channel carries no status line, and
+that the last capture is the one document.
 
 They exist separately because the driver versions differ in what they
 send; see the bridge note for the defects only the 7.1.2 path reached.

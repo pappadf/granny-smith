@@ -44,10 +44,12 @@ hardware page is [bmac.md](../../../reference/machines/g3/bmac.md).
   promiscuous mode, and `RxRejectOwnPackets`.
 - **Loopback.** `XIFC` bit 1 or 2 sends a transmitted frame back through
   the filter.
-- **No wire.** Any other transmitted frame goes nowhere; `machine.board.grackle.heathrow.ethernet`
-  records it as `last_tx`. Nothing arrives except what
-  `machine.board.grackle.heathrow.ethernet.receive(hex)` offers. Bridging to a host network is
-  separate, future work, as it is for SONIC ([sonic.md](sonic.md)).
+- **The cable.** Any other transmitted frame goes on the attached link
+  (`bmac_attach_wire`); a frame off the cable arrives through
+  `bmac_wire_rx` ([mace.md](mace.md), "The cable"). The G3 cables the cell
+  to the AppleTalk network; its glue keeps the last frame sent as
+  `last_tx`, and `machine.board.grackle.heathrow.ethernet.receive(hex)`
+  offers a frame as if from the cable.
 
 ## The DBDMA frame hooks
 

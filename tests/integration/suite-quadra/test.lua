@@ -56,48 +56,18 @@ local quadra_rom = "../../data/roms/q700-q900-420dbff3.rom"
 local q950_rom = "../../data/roms/q950-3dc27823.rom"
 
 -- ---- q700-chime -------------------------------------------------------------
--- The chime's observables. The capture window is frame-exact: the constants
--- are load-bearing, not padding.
---
--- An open question asked whether pinning rtc.time plus a fixed power-on phase
--- could make this capture sample-exact, or whether the window assert had to
--- stay. Measured 2026-07-28, and the premise was wrong in both directions:
---
---   * The capture is ALREADY bit-reproducible, and rtc.time is irrelevant to
---     it. Three separate processes with the clock pinned and three more with it
---     untouched all produced the same frame count and a byte-identical WAV —
---     six runs, one md5. The believed +-1 frame RTC-phase sensitivity does not
---     reproduce. (The count was 62,362 when measured; it became 58,777 when the
---     VIA phi2 clock was corrected — this substrate had been running its timers
---     1.6x fast, so a fixed instruction budget now spans different guest time.
---     Reproducibility is unchanged; only the constant moved.)
---
---     It moved once more, to 58,779, when mcu_init adopted via_set_exact_clock.
---     The integer divisor via_freq_factor_for_clock returns for 25 MHz is 32,
---     giving phi2 = 781,250 Hz — 0.27% slow against the true 783,360 Hz;
---     the exact rational removes that residue. Two frames in 58,777. Confirmed
---     bit-reproducible at the new value the same way as the old: three separate
---     processes, same count.
---
---     It became 62,104 when the 68040 machines moved from CPI 4 to CPI 1.  The
---     budget went from 30 M to 120 M slots so the window spans the same 120 M
---     cycles of guest time; the ROM now reaches the chime sooner within it,
---     because its code before the chime runs four times faster.
---   * A sample-exact golden is nevertheless impossible here, for an unrelated
---     reason: sound.match refuses the comparison with "sample rate changed
---     mid-capture". The ASC reads a steady 22,257 Hz whenever it is sampled, so
---     the change is a transient inside the capture; starting the capture 500 K
---     or 2 M instructions later does not clear it either.
---
--- So the window assert stays, but it becomes an EXACT frame count rather than a
--- 5,000-frame range — which the reproducibility measurement earns. If the ASC
--- transient is ever tracked down, this row can adopt check_sound() unchanged.
+-- The chime's observables. The Quadra 700/900/950 carry the EASC, whose
+-- output runs at a fixed 44.1 kHz (the boot chime is CD-XA 4:1 data through
+-- the sample-rate converter), so the capture has one rate throughout and is
+-- matched sample for sample against a golden.  The window is frame-exact:
+-- the budget is load-bearing, not padding.  185,205 frames since the
+-- producer re-arms from each sample's deadline (CORE-005): the window's
+-- samples are the ones before, 97 fewer of them in the 120 M instructions.
 local function row_q700_chime()
     machine.boot{model = "q700", ram = 8192, rom = quadra_rom}
     machine.sound.capture.start()
     machine.scheduler.run(120000000)
-    machine.sound.capture.stop()
-    assert(machine.sound.capture.frames == 62090, F"q700-chime: capture length ${machine.sound.capture.frames}, want 62090 (bit-reproducible across processes — a change here is a real change)")
+    mac.check_sound("goldens/q700-chime.wav", 185205)
     assert(machine.debug.mac.globals.read("MemTop") == 0x800000, "q700-chime: RAM sizing wrong")
     assert(machine.debug.mac.globals.read("ROMBase") == 0x40800000, "q700-chime: ROMBase wrong")
     local t0 = machine.debug.mac.globals.read("Ticks")
@@ -183,7 +153,14 @@ end
 local function row_q700_20m()
     for _, kb in ipairs({4096, 8192, 20480, 36864, 69632}) do
         machine.boot{model = "q700", ram = kb, rom = quadra_rom}
-        machine.scheduler.run(100000000)
+        -- The EASC's boot chime plays to its end before POST sizes the RAM,
+        -- and the memory test scales with the size: run until MemTop is
+        -- published, up to 300 M instructions
+        local n = 0
+        repeat
+            machine.scheduler.run(50000000)
+            n = n + 1
+        until machine.debug.mac.globals.read("MemTop") == kb * 1024 or n == 6
         assert(machine.ram == kb, F"q700-20m: machine.ram != ${kb}")
         assert(machine.debug.mac.globals.read("MemTop") == kb * 1024, F"q700-20m: RAM sizing incomplete at ${kb} KB (MemTop=${machine.debug.mac.globals.read(\"MemTop\"):08x}, want ${kb * 1024:08x}, PC=${machine.cpu.pc:08x})")
     end
@@ -405,8 +382,9 @@ local function row_q950_76_hd()
     machine.boot{model = "q950", ram = 32768, rom = q950_rom}
     machine.rtc.time = 3000000000
     scsi_bus().attach_hd(hd_76, 0)
-    machine.scheduler.run(700000000)
-    mac.wait_stable(1600000000)
+    -- To the Finder, not to the first quiet screen: the extension parade
+    -- has pauses long enough to look settled
+    mac.wait_desktop(2300000000)
     assert(machine.debug.mac.globals.read("MMUFluff") == 20, "q950-76-hd: not identified as Quadra 950")
     assert(machine.ram == 32768, "q950-76-hd: machine.ram != 32768")
     mac.assert_addr(true)

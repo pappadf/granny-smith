@@ -142,6 +142,7 @@ struct via {
     /* Pointers and interfaces last */
     struct scheduler *scheduler;
     sched_event_t ev_t1, ev_t2, ev_sr; // its event types (scheduler handles)
+    sched_event_t ev_sr_bit; // SR mode 4's bit clock
 
     // The two ports' pins (line.h): the board's pulls, the level last
     // published (saved after the prefix, via_checkpoint) and the receivers.
@@ -152,6 +153,10 @@ struct via {
     // The shift register's output: each byte shifted out, to the device on
     // the far end of CB2 (the keyboard, Egret, Cuda).
     pulse_t sr_out;
+
+    // CB2 in SR mode 4: each bit as it is shifted out (0 or 1), to the
+    // device clocked by CB1 (the Lisa's CVSD).
+    pulse_t sr_cb2;
 
     // Port A as a strobed parallel port (the Lisa's ProFile): the device on
     // it supplies the input byte and latches the output on each access.
@@ -333,6 +338,27 @@ static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_ev
 }
 
 // Shift register completion callback - fires after 8 clock cycles
+// SR mode 4 (shift out free-running at the T2 rate): CB1 changes level
+// every N + 2 phi2 cycles for T2's low-order latch N, so one bit goes out
+// on CB2 every 2 (N + 2) cycles.
+static uint64_t sr_free_run_bit_cycles(via_t *via) {
+    return via_cycles_to_cpu(via, 2u * ((via->timers[TIMER_2].latch & 0xFFu) + 2u));
+}
+
+// One SR mode 4 bit: SR7 goes out on CB2 and back into bit 0, so the byte
+// recirculates; the counter is disabled, so no interrupt flag is set.
+static void sr_free_run_bit(void *source, uint64_t data) {
+    (void)data;
+    via_t *via = (via_t *)source;
+    if (((via->acr >> 2) & 7) != 4)
+        return;
+    uint8_t bit = (uint8_t)(via->sr >> 7);
+    via->sr = (uint8_t)((via->sr << 1) | bit);
+    LOG_OBJ(via->object, 6, "SR mode 4: bit %u out on CB2 (T2L %u)", bit, via->timers[TIMER_2].latch & 0xFFu);
+    pulse_fire(&via->sr_cb2, bit);
+    scheduler_new_cpu_event(via->scheduler, via->ev_sr_bit, 0, sr_free_run_bit_cycles(via), 0);
+}
+
 static void sr_shift_complete_callback(void *source, uint64_t data) {
     (void)data;
     via_t *via = (via_t *)source;
@@ -721,7 +747,11 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     case SR:
         via->sr = value;
         update_ifr(via, via->ifr & ~IFR_SR);
-        if (via->acr & 0x10) { // shift out (bit 4 set means output mode)
+        if (((via->acr >> 2) & 7) == 4) {
+            // Mode 4 recirculates whatever the register holds: the free-running
+            // bit clock takes the new byte at its next shift
+            LOG_OBJ(via->object, 5, "via SR write: value=0x%02x (free-running shift out)", value);
+        } else if (via->acr & 0x10) { // shift out (bit 4 set means output mode)
             LOG_OBJ(via->object, 5, "via SR write: value=0x%02x (shift out, mode=%u)", value, (via->acr >> 2) & 7);
             // Store data and mark shift as pending - don't deliver until complete
             via->sr_shift_data = value;
@@ -763,7 +793,6 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         via->acr = value;
         static const char *const sr_stub[8] = {[1] = "SR mode 1 (shift in under T2)",
                                                [2] = "SR mode 2 (shift in under phi2)",
-                                               [4] = "SR mode 4 (shift out free-running at T2 rate)",
                                                [5] = "SR mode 5 (shift out under T2)",
                                                [6] = "SR mode 6 (shift out under phi2)"};
         if (sr_stub[new_sr_mode])
@@ -771,6 +800,14 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         // ACR bit 7 hands PB7 between ORB bit 7 and Timer 1's output
         if (pb7_mode_changed)
             publish(via, PORT_B);
+
+        // Mode 4's bit clock runs while the ACR selects it
+        if (new_sr_mode == 4 && old_sr_mode != 4)
+            scheduler_new_cpu_event(via->scheduler, via->ev_sr_bit, 0, sr_free_run_bit_cycles(via), 0);
+        else if (new_sr_mode != 4 && old_sr_mode == 4) {
+            remove_event(via->scheduler, via->ev_sr_bit);
+            pulse_fire(&via->sr_cb2, VIA_SR_CB2_STOP); // the bit clock stops
+        }
 
         // If shift register mode changed and we had a pending shift, cancel it
         if (old_sr_mode != new_sr_mode && via->sr_shift_pending) {
@@ -892,6 +929,7 @@ void via_reset(via_t *restrict via) {
     remove_event(via->scheduler, via->ev_t1);
     remove_event(via->scheduler, via->ev_t2);
     remove_event(via->scheduler, via->ev_sr);
+    remove_event(via->scheduler, via->ev_sr_bit);
     via->sr_shift_pending = false;
 
     // "Clears all internal registers", except the three named above.
@@ -1000,6 +1038,7 @@ via_t *via_init(struct object *node, struct scheduler *scheduler, uint8_t freq_f
     via->ev_t1 = scheduler_new_event_type(scheduler, via, "t1", &t1_callback);
     via->ev_t2 = scheduler_new_event_type(scheduler, via, "t2", &t2_callback);
     via->ev_sr = scheduler_new_event_type(scheduler, via, "sr", &sr_shift_complete_callback);
+    via->ev_sr_bit = scheduler_new_event_type(scheduler, via, "sr_bit", &sr_free_run_bit);
 
     // Object-tree binding — instance_data is the via_t itself; ports are
     // attached as named children of one class (via_port_class) -- the VIA
@@ -1150,6 +1189,10 @@ line_t *via_irq(via_t *via) {
 
 pulse_t *via_sr_out(via_t *via) {
     return &via->sr_out;
+}
+
+pulse_t *via_sr_cb2(via_t *via) {
+    return &via->sr_cb2;
 }
 
 via_strobed_port_t *via_strobed_port(via_t *via) {
@@ -1488,10 +1531,11 @@ static const object_build_ops_t via_build = {PARAM_FIELDS(via_fields), .construc
 
 // The timers and the shift register (each saved)
 static const event_decl_t via_events[] = {
-    {"t1", true },
-    {"t2", true },
-    {"sr", true },
-    {NULL, false}
+    {"t1",     true },
+    {"t2",     true },
+    {"sr",     true },
+    {"sr_bit", true },
+    {NULL,     false}
 };
 
 const class_desc_t via_class = {

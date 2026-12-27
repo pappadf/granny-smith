@@ -18,6 +18,7 @@
 #include "sound_surface.h"
 
 #include "adb.h"
+#include "appletalk.h"
 #include "asc.h"
 #include "checkpoint.h"
 #include "cpu.h"
@@ -48,6 +49,43 @@ LOG_USE_CLASS(mcu_board);
 // Construction
 // ============================================================
 
+// Built by the engine (machine_build.h): the SONIC (a 20 MHz-class part; no
+// wire), its bus-master DMA through the shared guest-physical port.
+static void *sonic_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    sonic_t *sonic = sonic_init();
+    if (sonic)
+        sonic_set_memory_port(sonic, &dma_mem_port_physical);
+    return sonic;
+}
+static void sonic_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    // Unplug the cable first: the network must not deliver into a freed chip
+    // (the connection is built before the SONIC, so it is still there)
+    atalk_conn_t *atalk = state ? machine_find_role("appletalk", 0) : NULL;
+    if (atalk)
+        atalk_conn_attach_ether(atalk, NULL);
+    sonic_delete(state);
+}
+static const object_build_ops_t sonic_build = {.construct = sonic_build_construct, .destroy = sonic_build_destroy};
+static void sonic_life_save(void *self, checkpoint_t *cp) {
+    sonic_checkpoint((sonic_t *)self, cp);
+}
+static void sonic_life_load(void *self, checkpoint_t *cp) {
+    sonic_load((sonic_t *)self, cp);
+}
+static const object_life_t sonic_node_life = {.save = sonic_life_save, .load = sonic_life_load};
+
+static const class_desc_t sonic_node_class = {
+    .build = &sonic_build,
+    .name = "sonic",
+    .role = "ethernet",
+    .doc = "The SONIC (DP83932) Ethernet controller",
+    .life = &sonic_node_life,
+};
+
 void quadra040_children(struct object_emit *e, const machine_build_params_t *p, const m68k_board_desc_t *common,
                         const class_desc_t *board_class, const quadra040_spec_t *spec) {
     // Both VIAs on exact-rational phi2: the integer divisor rounds, and on
@@ -71,9 +109,10 @@ void quadra040_children(struct object_emit *e, const machine_build_params_t *p, 
         object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof scsi, &scsi);
     if (spec->sonic)
         object_emit_child(e, "ethernet", &sonic_node_class, NULL);
-    // EASC: an ASC-compatible core, the left channel to the speaker
+    // The sound chip, the left channel to the speaker: the EASC where the
+    // board has one
     object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
-                     &(asc_params_t){.mix = ASC_MIX_CH_A});
+                     &(asc_params_t){.mix = ASC_MIX_CH_A, .easc = spec->easc});
     int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
                       &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = drives});
@@ -181,8 +220,18 @@ void quadra040_connect(quadra040_t *q, struct object *machine, const m68k_board_
     // The interrupts
     m68k_board_core_connect(cfg, &q->core, w);
     line_connect(scsi_53c96_irq_line(q->scsi96), scsi96_irq, q, NULL);
-    if (q->sonic)
+    if (q->sonic) {
         line_connect(sonic_irq(q->sonic), quadra040_sonic_irq, q, NULL);
+        // The Ethernet port's cable, to the AppleTalk network (EtherTalk),
+        // as on the AV Quadras: the SONIC transmits into the network, and the
+        // network delivers into its receiver (ether_common.h)
+        atalk_conn_t *atalk = machine_find_role("appletalk", 0);
+        if (atalk) {
+            ether_link_t to_net = atalk_conn_ether_link(atalk), to_nic = sonic_rx_link(q->sonic);
+            sonic_attach_wire(q->sonic, &to_net);
+            atalk_conn_attach_ether(atalk, &to_nic);
+        }
+    }
     line_connect(asc_irq(q->asc), quadra040_asc_irq, q, NULL);
     line_connect(dafb_irq(q->dafb), quadra040_dafb_irq, q, NULL);
     if (q->yancc)

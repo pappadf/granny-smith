@@ -81,7 +81,7 @@ typedef struct quadra040 {
     struct asc *asc; // EASC (ASC-compatible core)
     struct dafb *dafb; // DAFB(-compatible) built-in video
     struct scsi_53c96 *scsi96; // the (first) NCR 53C96
-    struct sonic *sonic; // DP83932 SONIC Ethernet (no wire); NULL on a board without one
+    struct sonic *sonic; // DP83932 SONIC Ethernet, cabled to the AppleTalk network; NULL on a board without one
     yancc_t *yancc; // the YANCC / Kiwi NuBus bridge (machine.board.nubus_bridge); NULL: no NuBus
     // The board's own state
     uint8_t sonic_byte2; // high byte latched from an in-flight SONIC register write
@@ -112,6 +112,7 @@ typedef dafb_video_t quadra040_video_t;
 // What a board has of the devices the 040 boards share.
 typedef struct quadra040_spec {
     bool sonic; // the SONIC Ethernet (a MEMC board may have none)
+    bool easc; // the Enhanced ASC (else the discrete ASC's programming model)
     quadra040_video_t video; // the built-in video
     const char *bridge; // the NuBus bridge's name in its log lines ("YANCC", "Kiwi"); NULL: no NuBus
     // The internal bus is machine.scsi[0] (the MCU boards, whose towers add

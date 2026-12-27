@@ -107,6 +107,9 @@ static inline const char *log_gate_class(const log_gate_t *g) {
 // Declares a gate another file defines (for LOG_CLASS_OBJ and friends).
 #define LOG_DECLARE_GATE(id) extern log_gate_t log_gate_##id
 
+// Declares an event LOG_EVENT/LOG_EVENT_EX defines in another file
+#define LOG_DECLARE_EVENT(var) extern log_event_t var
+
 // The file's default gate, for LOG_OBJ, and for plain LOG when the gate has
 // one class.
 #define LOG_USE_CLASS(id)                                                                                              \

@@ -236,6 +236,13 @@ typedef struct gos_heathrow {
     struct scsi *scsi;
     struct gos_ata *ata;
     struct bmac *bmac;
+    // The BMAC's cable (gossamer_bmac.c): the network it is plugged into,
+    // and the last frame it put on the wire (`last_tx`, host-side)
+    struct gos_bmac_cable {
+        struct atalk_conn *atalk;
+        uint8_t last_tx[1536];
+        int last_tx_len;
+    } bmac_cable;
     struct gos_i2c *i2c;
     memory_interface_t interface; // BAR0 backing
 } gos_heathrow_t;

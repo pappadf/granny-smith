@@ -8,12 +8,10 @@
 // Singer, and the AWACS on the PDM and TNT.  That looks like five copies of
 // one class.  It is not quite -- the five member lists really do differ -- but
 // the differences turned out to be mostly OUR gaps rather than the hardware's:
-//   * Volume exists on all five.  The Plus and ASC pass a real 0..7 level to
-//     audio_out_push(); the AWACS and Singer machines apply their attenuation
-//     ladder during their own mixing and push a hardcoded 7 ("attenuation
-//     already applied"), so the value never had to leave the device and nobody
-//     surfaced it.  awacs_speaker_gains() has been computing gain AND mute on
-//     every render all along.
+//   * Volume exists on all five, and every engine applies it before the push
+//     (audio_out.h): the Plus and ASC through their 3-bit level, the AWACS
+//     and Singer machines through their attenuation ladder
+//     (awacs_speaker_gains() computes gain and mute on every render).
 //   * Sound input exists on all five.  Only the AV models it.  The TNT's own
 //     register notes document an "Input SubFrame Select" field; the path is
 //     simply not written yet.

@@ -23,7 +23,9 @@
 #include "log.h"
 #include "pap_server.h"
 
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CLASS(imagewriter);
@@ -34,8 +36,6 @@ LOG_USE_CLASS(imagewriter);
 // workstation holds it while its driver waits on an alert (the "select" light
 // is off, out of paper) for as long as the user takes.  Our own Tickle is
 // pap_submit_tickle's.
-// The workstation's read credits held until the job ends
-#define IW_PAP_MAX_CREDITS 8
 
 // statusBits (NW20): sheet feeder installed, paper out, deselected, paper
 // jam (what a printer with a sheet feeder reports for running out of paper).
@@ -47,38 +47,25 @@ LOG_USE_CLASS(imagewriter);
 #define IW_STATUS_DESELECTED   (1u << 11)
 #define IW_STATUS_PAPER_JAM    (1u << 10)
 
-// A held SendData from the workstation (its read of our output)
-typedef struct {
-    ddp_header_t ddp;
-    atp_packet_t atp;
-} iw_credit_t;
-
-// The connection (one at a time)
-typedef struct {
-    bool active;
-    uint8_t conn_id;
-    atalk_socket_addr_t client;
-    uint8_t quantum; // packets per SendData
-    uint16_t next_seq;
-    bool awaiting; // a SendData is outstanding
-    bool eof; // the transaction in flight carried the EOF
-    atp_request_handle_t *send;
-    atp_request_handle_t *tickle; // our Tickle to the workstation
-    uint64_t last_activity_ns;
-    iw_credit_t credits[IW_PAP_MAX_CREDITS];
-    uint8_t n_credits;
-} iw_session_t;
-
 static struct {
     bool registered; // the socket handler is installed
     bool published; // the NBP entry is up
     char object[ATALK_NBP_TEXT_CAP]; // UTF-8; at most 32 MacRoman characters
     atalk_nbp_entry_t *nbp;
+    iw_link_t *links; // every connection's (atalk_imagewriter_link_new)
 } g_iw = {.object = IW_PAP_OBJECT_DEFAULT};
 
-static iw_session_t g_s;
+// The ImageWriter's part of a machine's connection (atalk_conn_t): the
+// session with that Mac's workstation (one at a time), its timers with it.
+struct iw_link {
+    pap_session_t s;
+    bool eof; // the SendData in flight carried the EOF
+    iw_link_t *next; // in g_iw.links
+};
 
-static void iw_pap_close(bool notify);
+#define IW_OF(session) ((iw_link_t *)(void *)((char *)(session) - offsetof(iw_link_t, s)))
+
+static void iw_pap_close(iw_link_t *iw, bool notify);
 
 // The status word the printer would report now
 static uint16_t status_bits(const iw_printer_t *p) {
@@ -108,136 +95,84 @@ static int status_payload(uint16_t result, uint8_t out[7]) {
     return 7;
 }
 
-// Answer every held read with an empty EOF: the job is over.
-static void release_credits(void) {
-    for (int i = 0; i < g_s.n_credits; i++) {
-        uint8_t user[4] = {g_s.conn_id, PAP_FUNC_DATA, 1, 0};
-        atp_response_packet_desc_t desc = {.payload = NULL, .payload_len = 0, .user = user, .sts = false, .eom = true};
-        atp_responder_send_packets(&g_s.credits[i].ddp, &g_s.credits[i].atp, &desc, 1);
-    }
-    g_s.n_credits = 0;
+static void session_reset(iw_link_t *iw) {
+    pap_session_reset(&iw->s);
+    iw->eof = false;
 }
 
-static void session_reset(void) {
-    atalk_timer_cancel_all(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP));
-    atalk_timer_cancel_all(atalk_plugged_timer(ATALK_PEER_IWPAP_IDLE));
-    if (g_s.send)
-        atp_request_cancel(g_s.send);
-    if (g_s.tickle)
-        atp_request_cancel(g_s.tickle);
-    memset(&g_s, 0, sizeof(g_s));
-}
-
-static void on_fragment(const atp_response_fragment_t *f, void *ctx);
-static void on_complete(atp_request_handle_t *h, atp_request_result_t result, void *ctx);
-
-// Pull the next flow quantum of data from the workstation.
-static void issue_senddata(void) {
-    if (!g_s.active || g_s.awaiting)
-        return;
-    // The printer must take data: selected, with paper; otherwise wait
+// The printer must take data: selected, with paper; otherwise wait
+static bool may_read(pap_session_t *s) {
     iw_printer_t *p = iw_printer_localtalk();
     if (!p || !iw_printer_selected(p) || iw_printer_paper_out(p)) {
-        atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP), 0, PAP_SENDDATA_GAP_NS * 10);
-        return;
+        pap_session_schedule_read(s, PAP_SENDDATA_GAP_NS * 10);
+        return false;
     }
-    uint16_t seq = pap_take_seq(&g_s.next_seq);
-    atp_request_callbacks_t cb = {.on_response = on_fragment, .on_complete = on_complete};
-    g_s.send = pap_submit_senddata(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id, g_s.quantum, seq,
-                                   PAP_SENDDATA_RETRY_FOREVER, &cb, &g_s);
-    if (!g_s.send) {
-        LOG(1, "imagewriter pap: SendData could not be submitted");
-        iw_pap_close(true);
-        return;
-    }
-    g_s.awaiting = true;
-    g_s.last_activity_ns = atalk_now_ns();
+    return true;
 }
 
-static void gap_cb(void *source, uint64_t data) {
-    (void)source;
-    (void)data;
-    issue_senddata();
-}
-
-// The connection timer: a workstation silent for two minutes is gone.
-static void idle_cb(void *source, uint64_t data) {
-    (void)source;
-    (void)data;
-    if (!g_s.active)
-        return;
-    uint64_t idle = atalk_now_ns() - g_s.last_activity_ns;
-    if (idle >= PAP_SESSION_TIMEOUT_NS) {
-        LOG(1, "imagewriter pap: connection timeout");
-        iw_pap_close(true);
-        return;
-    }
-    atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_IDLE), 0, PAP_SESSION_TIMEOUT_NS - idle);
+static void on_fail(pap_session_t *s, pap_session_failure_t why) {
+    LOG(1, "imagewriter pap: %s",
+        why == PAP_SESSION_TIMEOUT ? "connection timeout" : "SendData could not be submitted");
+    iw_pap_close(IW_OF(s), true);
 }
 
 // One Data packet: its bytes go to the printer as they come.
-static void on_fragment(const atp_response_fragment_t *f, void *ctx) {
-    (void)ctx;
-    if (!g_s.active || !f || f->duplicate)
+static void on_data(pap_session_t *s, const atp_response_fragment_t *f) {
+    if (f->duplicate)
         return;
-    g_s.last_activity_ns = atalk_now_ns();
     iw_printer_t *p = iw_printer_localtalk();
     if (p && f->data && f->data_len > 0)
         iw_printer_feed(p, f->data, (size_t)f->data_len);
     if (f->user[2])
-        g_s.eof = true;
+        IW_OF(s)->eof = true;
 }
 
 // A SendData transaction ended: the EOF ends the job, else read on.
-static void on_complete(atp_request_handle_t *h, atp_request_result_t result, void *ctx) {
-    (void)ctx;
-    if (g_s.send == h)
-        g_s.send = NULL;
-    g_s.awaiting = false;
-    if (!g_s.active)
+static void on_read_done(pap_session_t *s, atp_request_result_t result, uint16_t seq) {
+    (void)seq;
+    iw_link_t *iw = IW_OF(s);
+    if (!s->active)
         return;
     if (result == ATP_REQUEST_RESULT_TIMEOUT) {
         LOG(1, "imagewriter pap: SendData timed out");
-        iw_pap_close(true);
+        iw_pap_close(iw, true);
         return;
     }
     if (result != ATP_REQUEST_RESULT_OK)
         return;
-    if (g_s.eof) {
-        g_s.eof = false;
+    if (iw->eof) {
+        iw->eof = false;
         LOG(2, "imagewriter pap: EOF, job complete");
         iw_printer_end_network_job(iw_printer_localtalk(), false);
-        release_credits();
+        pap_session_release_reads(s);
         // The workstation closes the connection, or sends the next job
     }
-    atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP), 0, PAP_SENDDATA_GAP_NS);
+    pap_session_schedule_read(s, PAP_SENDDATA_GAP_NS);
 }
+
+static const pap_session_ops_t k_iw_ops = {
+    .data = on_data, .read_done = on_read_done, .fail = on_fail, .may_read = may_read};
 
 // End the connection (optionally telling the workstation); a job cut off
 // ends with what arrived, and the next job starts on a new page.
-static void iw_pap_close(bool notify) {
-    if (!g_s.active) {
-        session_reset();
+static void iw_pap_close(iw_link_t *iw, bool notify) {
+    if (!iw->s.active) {
+        session_reset(iw);
         return;
     }
-    if (notify && g_s.client.socket)
-        pap_submit_close_conn(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id, NULL, NULL);
-    release_credits();
+    if (notify && iw->s.client.socket)
+        pap_session_close_conn(&iw->s, NULL, NULL);
+    pap_session_release_reads(&iw->s);
     iw_printer_end_network_job(iw_printer_localtalk(), true);
-    session_reset();
-}
-
-// Tickle the workstation every PAP_TICKLE_MS while connected: without it
-// the workstation's connection timer runs out while its driver waits on an
-// alert (the select light, paper), and its next write fails with "The
-// AppleTalk network is not responding".
-static void tickle_start(void) {
-    g_s.tickle = pap_submit_tickle(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id);
+    session_reset(iw);
 }
 
 // An OpenConn: silent while withdrawn or malformed, busy while a job runs
-// (pap_open_answerable), else the connection.
-static void handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
+// (pap_open_answerable), else the connection.  The Tickle runs while
+// connected: without it the workstation's connection timer runs out while
+// its driver waits on an alert (the select light, paper), and its next write
+// fails with "The AppleTalk network is not responding".
+static void handle_open(iw_link_t *iw, const ddp_header_t *ddp, atp_packet_t *atp) {
     uint8_t conn_id = atp->user[0];
     uint16_t result = PAP_RESULT_OK;
     iw_printer_t *p = iw_printer_localtalk();
@@ -245,20 +180,12 @@ static void handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
         LOG(2, "imagewriter pap: OpenConn conn=%u while withdrawn or malformed: no answer", (unsigned)conn_id);
         return;
     }
-    if (g_s.active || iw_printer_busy(p)) {
+    if (iw->s.active || iw_printer_busy(p)) {
         result = PAP_RESULT_BUSY;
     } else {
-        session_reset();
-        g_s.active = true;
-        g_s.conn_id = conn_id;
-        g_s.client.net = ddp->src_net;
-        g_s.client.node = ddp->llap.src;
-        g_s.client.socket = atp->data[0];
-        g_s.quantum = PAP_MAX_FLOW_QUANTUM;
-        g_s.next_seq = 1;
-        g_s.last_activity_ns = atalk_now_ns();
-        atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_IDLE), 0, PAP_SESSION_TIMEOUT_NS);
-        tickle_start();
+        session_reset(iw);
+        pap_session_open(&iw->s, ddp, atp);
+        pap_session_start_tickle(&iw->s);
     }
     uint8_t payload[7];
     int len = status_payload(result, payload);
@@ -266,7 +193,7 @@ static void handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
     LOG(2, "imagewriter pap: OpenConn conn=%u -> %s", (unsigned)conn_id, result == PAP_RESULT_OK ? "ok" : "busy");
     atp_responder_send_simple(ddp, atp, user, payload, len, false);
     if (result == PAP_RESULT_OK)
-        atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP), 0, PAP_SENDDATA_GAP_NS);
+        pap_session_schedule_read(&iw->s, PAP_SENDDATA_GAP_NS);
 }
 
 static void handle_status(const ddp_header_t *ddp, atp_packet_t *atp) {
@@ -277,42 +204,38 @@ static void handle_status(const ddp_header_t *ddp, atp_packet_t *atp) {
     atp_responder_send_simple(ddp, atp, user, payload, len, false);
 }
 
-static bool is_session(const ddp_header_t *ddp, const atp_packet_t *atp) {
-    return pap_request_is_session(g_s.active, g_s.conn_id, &g_s.client, ddp, atp);
-}
-
 static void handle_request(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
     (void)ctx;
     if (!ddp || !atp)
         return;
+    // The session with the Mac the request came from
+    iw_link_t *iw = atalk_conn_iw(ddp->conn);
+    if (!iw)
+        return;
     switch (atp->user[1]) {
     case PAP_FUNC_OPEN:
-        handle_open(ddp, atp);
+        handle_open(iw, ddp, atp);
         break;
     case PAP_FUNC_SEND_STATUS:
         handle_status(ddp, atp);
         break;
     case PAP_FUNC_TICKLE:
-        if (is_session(ddp, atp))
-            g_s.last_activity_ns = atalk_now_ns();
+        if (pap_session_owns(&iw->s, ddp, atp))
+            pap_session_touch(&iw->s);
         break;
     case PAP_FUNC_CLOSE: {
         uint8_t user[4] = {atp->user[0], PAP_FUNC_CLOSE_REPLY, 0, 0};
         atp_responder_send_simple(ddp, atp, user, NULL, 0, false);
-        if (is_session(ddp, atp)) {
+        if (pap_session_owns(&iw->s, ddp, atp)) {
             LOG(2, "imagewriter pap: closed by the workstation");
-            iw_pap_close(false);
+            iw_pap_close(iw, false);
         }
         break;
     }
     case PAP_FUNC_SENDDATA:
         // The workstation reads our output: the card sends none, so the read
         // is held and answered with EOF when the job ends
-        if (is_session(ddp, atp) && g_s.n_credits < IW_PAP_MAX_CREDITS) {
-            g_s.credits[g_s.n_credits].ddp = *ddp;
-            g_s.credits[g_s.n_credits].atp = atp_packet_header_only(atp);
-            g_s.n_credits++;
-        } else {
+        if (!pap_session_owns(&iw->s, ddp, atp) || !pap_session_hold_read(&iw->s, ddp, atp)) {
             uint8_t user[4] = {atp->user[0], PAP_FUNC_DATA, 1, 0};
             atp_responder_send_simple(ddp, atp, user, NULL, 0, false);
         }
@@ -322,30 +245,54 @@ static void handle_request(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx
     }
 }
 
-void atalk_imagewriter_register(void) {
+void atalk_imagewriter_register(atalk_network_t *net) {
     if (g_iw.registered)
         return;
     static const atp_socket_handler_t handler = {.handle_request = handle_request};
-    atp_register_socket_handler(ATALK_HOST_IW_PAP_SOCKET, &handler, NULL);
+    atp_register_socket_handler(net, ATALK_HOST_IW_PAP_SOCKET, &handler, NULL);
     g_iw.registered = true;
 }
 
-void atalk_imagewriter_register_timers(struct atalk_conn *conn) {
-    atalk_timer_init(conn, atalk_peer_timer(conn, ATALK_PEER_IWPAP_GAP), "iwpap.senddata_gap", &gap_cb);
-    atalk_timer_init(conn, atalk_peer_timer(conn, ATALK_PEER_IWPAP_IDLE), "iwpap.idle", &idle_cb);
+iw_link_t *atalk_imagewriter_link_new(struct atalk_conn *conn) {
+    iw_link_t *iw = calloc(1, sizeof(*iw));
+    if (!iw)
+        return NULL;
+    pap_session_init(&iw->s, conn, ATALK_HOST_IW_PAP_SOCKET, &k_iw_ops);
+    iw->next = g_iw.links;
+    g_iw.links = iw;
+    return iw;
 }
 
-void atalk_imagewriter_unplug(void) {
+void atalk_imagewriter_link_free(iw_link_t *iw) {
+    if (!iw)
+        return;
+    for (iw_link_t **pp = &g_iw.links; *pp; pp = &(*pp)->next) {
+        if (*pp == iw) {
+            *pp = iw->next;
+            break;
+        }
+    }
+    free(iw);
+}
+
+void atalk_imagewriter_register_timers(struct atalk_conn *conn, iw_link_t *iw) {
+    pap_session_register_timers(&iw->s, conn, "iwpap.senddata_gap", "iwpap.idle");
+}
+
+void atalk_imagewriter_link_unplug(iw_link_t *iw) {
+    if (!iw)
+        return;
     // The workstation is gone; so is its connection.  The printer (a part of
     // the machine) ends the job with what arrived.
-    session_reset();
+    session_reset(iw);
 }
 
 int atalk_imagewriter_publish(bool on) {
     if (on == g_iw.published)
         return 0;
     if (!on) {
-        iw_pap_close(true);
+        for (iw_link_t *iw = g_iw.links; iw; iw = iw->next)
+            iw_pap_close(iw, true);
         atalk_nbp_withdraw(&g_iw.nbp);
         g_iw.published = false;
         LOG(2, "imagewriter pap: withdrawn");
@@ -353,7 +300,7 @@ int atalk_imagewriter_publish(bool on) {
     }
     if (!appletalk_network())
         return -1;
-    atalk_imagewriter_register();
+    atalk_imagewriter_register(appletalk_network());
     if (atalk_nbp_publish_host(&g_iw.nbp, g_iw.object, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET) != 0) {
         LOG(1, "imagewriter pap: cannot publish '%s'", g_iw.object);
         return -1;

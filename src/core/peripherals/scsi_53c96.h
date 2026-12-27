@@ -96,20 +96,53 @@ void scsi_53c96_dma_short_transfer(scsi_53c96_t *c);
 
 // The rule a bus-master pump applies when its byte loop stops: did it stop
 // because the TARGET ran out, rather than because the pump did?
-//
-// Every machine that bus-masters this chip has to ask it, and each one's loop
-// is its own — the AMIC walks a host pointer with a page-table check, the PSC
-// hands bytes to a channel function that returns a count — so what is shared
-// is this question, not the loop that precedes it.  Call it once after the
-// loop with what the loop did:
+// scsi_53c96_dma_pump asks it after every pass:
 //
 //   `moved`      bytes this pass actually transferred
 //   `mem_to_scsi` the channel's direction (true = writing the target)
-//   `phase_ok`   the pump's own data-phase gate, re-read after the loop
+//   `phase_ok`   the pump's data-phase gate, re-read after the loop
 //
 // It is a no-op unless all three say the target quit mid-read with DREQ still
 // up, and the chip checks its own transfer mode on top of that.
 void scsi_53c96_dma_end_if_short(scsi_53c96_t *c, int moved, bool mem_to_scsi, bool phase_ok);
+
+// ---- The bus-master DMA pump ------------------------------------------------
+//
+// A board that drives this chip from its own DMA channel (the PDM's AMIC, the
+// AV's PSC) runs one pump: every SCSI_53C96_DMA_PUMP_NS while the channel is
+// armed, a pass moves up to SCSI_53C96_DMA_PUMP_MAX bytes between the chip's
+// FIFO and memory, by DREQ/DACK, functionally.  The pass is the chip's; the
+// board supplies the memory side (the sink) and owns the event that paces it,
+// arming it idempotently (an already-pending pass keeps its cadence) and
+// re-arming while its channel is armed.
+#define SCSI_53C96_DMA_PUMP_NS  10000.0 // 10 us between passes
+#define SCSI_53C96_DMA_PUMP_MAX 2048 // bytes per pass (a CD sector burst)
+
+// The memory side of a pump pass: the board's DMA channel (`ctx`).
+typedef struct scsi_53c96_dma_sink {
+    // The channel's direction now: 1 device to memory, 0 memory to device,
+    // -1 not armed.  Asked again after every byte (a channel can reach its
+    // terminal count mid-pass).
+    int (*dir)(void *ctx);
+    // May the channel move a byte now?  Asked before the chip gives or takes
+    // one, so a refusal (a bus error, an address outside RAM) stops the pass
+    // with the byte still in the FIFO.
+    bool (*ready)(void *ctx);
+    // A byte the chip delivered, stored to memory; false stops the pass.
+    bool (*put)(void *ctx, uint8_t byte);
+    // A byte from memory for the chip; false stops the pass.
+    bool (*get)(void *ctx, uint8_t *byte);
+} scsi_53c96_dma_sink_t;
+
+// One pump pass.  Bytes move only while the bus is in a phase whose payload
+// the DMA engine carries (DATA IN/OUT, and COMMAND: a DMA-mode select streams
+// the CDB through the same engine), or while a short read's tail is still in
+// the FIFO, and DREQ is up.  STATUS and the MESSAGE phases are the CPU's
+// through the FIFO: pumping there would steal the bytes the driver is about
+// to read, and DREQ alone stays true across a phase change.  Applies the
+// short-transfer rule (scsi_53c96_dma_end_if_short) when the loop stops.
+// Returns the bytes moved.
+int scsi_53c96_dma_pump(scsi_53c96_t *c, const scsi_53c96_dma_sink_t *sink, void *ctx);
 
 // The chip as a register port: `reg` is the register file's four select
 // pins, and a /DACK cycle is the pseudo-DMA port.  Byte cycles only -- its

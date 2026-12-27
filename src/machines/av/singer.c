@@ -653,7 +653,7 @@ static void singer_frame_event(void *source, uint64_t data) {
         uint32_t base = av_psc_snd_read32(s->psc, 0x14) + half * size * 4; // sndOutBase
         audio_out_ensure_rate(rate);
         singer_stage_output(s, base, size);
-        audio_out_push(s->stage, (int)size, 7);
+        audio_out_push(s->stage, (int)size);
         s->frames += size; // sample frames, the unit machine.sound.frames is in
     }
     if (com & SND_IN_EN) {

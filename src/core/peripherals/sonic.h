@@ -10,15 +10,16 @@
 // self-tests pin (OS/StartMgr/UnivTestEnv/SONIC_*.c — register bit-march
 // quirks, CAM load/readback via descriptor DMA, interrupt mask/status gating,
 // MAC/ENDEC/transceiver loopback through the real RRA/RDA/TDA linked-list
-// buffer management, DP83932B datasheet §3/§4). There is no wire: non-loopback
-// transmissions complete successfully into the void and nothing is ever
-// received (bridging SONIC to a network is not implemented).
+// buffer management, DP83932B datasheet §3/§4), and the cable: a
+// non-loopback transmission goes on the attached link, and a frame off the
+// cable (sonic_wire_rx) passes the address filter into the receive buffers.
 
 #ifndef SONIC_H
 #define SONIC_H
 
 #include "checkpoint.h"
 #include "dma_mem.h"
+#include "ether_common.h"
 #include "line.h"
 
 #include <stdbool.h>
@@ -53,9 +54,16 @@ void sonic_reg_write(sonic_t *s, uint32_t reg, uint16_t value);
 // Hardware reset (power-on / RESET line).
 void sonic_hard_reset(sonic_t *s);
 
-// The SONIC as a board builds it (its `ethernet` object): its bus-master DMA
-// through the shared guest-physical port.
-struct class_desc;
-extern const struct class_desc sonic_node_class;
+// The cable (ether_common.h): the link the transmitter puts each frame on
+// (not in a loopback mode; NULL: none), and the link whose far end delivers
+// into sonic_wire_rx.
+void sonic_attach_wire(sonic_t *s, const ether_link_t *wire);
+ether_link_t sonic_rx_link(sonic_t *s);
+
+// A frame arrives on the cable (destination address first, no FCS).  It
+// passes the receiver's enable and the address filter (promiscuous,
+// broadcast, all-multicast, the CAM) and goes through the receive buffer
+// management, or is dropped; true when it was delivered.
+bool sonic_wire_rx(sonic_t *s, const uint8_t *frame, int len);
 
 #endif // SONIC_H

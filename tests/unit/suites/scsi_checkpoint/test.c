@@ -264,12 +264,12 @@ TEST(test_a_pending_data_out_settle_survives_a_round_trip) {
 TEST(test_5380_state_survives_a_round_trip) {
     scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(scsi_5380_attach(a) != NULL);
-    a->chip5380->reg.mr = MR_DMA;
-    a->chip5380->reg.icr = ICR_ACK;
-    a->chip5380->end_of_dma = true;
-    a->chip5380->dma_write_armed = true;
-    a->chip5380->cdr_idx = 2;
-    a->chip5380->irq_active = true; // the IRQ pin as the chip drives it
+    scsi_5380_of(a)->reg.mr = MR_DMA;
+    scsi_5380_of(a)->reg.icr = ICR_ACK;
+    scsi_5380_of(a)->end_of_dma = true;
+    scsi_5380_of(a)->dma_write_armed = true;
+    scsi_5380_of(a)->cdr_idx = 2;
+    scsi_5380_of(a)->irq_active = true; // the IRQ pin as the chip drives it
 
     cp_reset();
     scsi_checkpoint(a, (checkpoint_t *)1);
@@ -279,15 +279,15 @@ TEST(test_5380_state_survives_a_round_trip) {
     ASSERT_TRUE(scsi_5380_attach(b) != NULL);
     scsi_load(b, (checkpoint_t *)1);
 
-    ASSERT_EQ_INT(b->chip5380->reg.mr, MR_DMA);
-    ASSERT_EQ_INT(b->chip5380->reg.icr, ICR_ACK);
-    ASSERT_TRUE(b->chip5380->end_of_dma);
-    ASSERT_TRUE(b->chip5380->dma_write_armed);
-    ASSERT_EQ_INT(b->chip5380->cdr_idx, 2);
+    ASSERT_EQ_INT(scsi_5380_of(b)->reg.mr, MR_DMA);
+    ASSERT_EQ_INT(scsi_5380_of(b)->reg.icr, ICR_ACK);
+    ASSERT_TRUE(scsi_5380_of(b)->end_of_dma);
+    ASSERT_TRUE(scsi_5380_of(b)->dma_write_armed);
+    ASSERT_EQ_INT(scsi_5380_of(b)->cdr_idx, 2);
     // The pin levels are the chip's saved state, restored exactly (the IRQ
     // and DRQ lines are computed from them); the load recomputes nothing and
     // calls no receiver (N5)
-    ASSERT_TRUE(b->chip5380->irq_active);
+    ASSERT_TRUE(scsi_5380_of(b)->irq_active);
     ASSERT_TRUE(line_get(ncr5380_irq_line(b)));
     ASSERT_TRUE(!line_get(ncr5380_drq_line(b)));
 
@@ -349,7 +349,7 @@ TEST(test_busless_round_trip_is_symmetric) {
     scsi_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(b->devices[0].sense.key, SENSE_NOT_READY);
     ASSERT_EQ_INT(b->devices[0].sense.asc, ASC_SONY_CADDY_NOT_INSERTED);
-    ASSERT_TRUE(b->chip5380 == NULL);
+    ASSERT_TRUE(scsi_5380_of(b) == NULL);
     // The whole stream was consumed: no chip block was written, and none read.
     ASSERT_TRUE(s_cp_r == written);
 

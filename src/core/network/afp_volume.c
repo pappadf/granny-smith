@@ -94,28 +94,26 @@ bool session_set_has(const afp_session_set_t *set, uint16_t session) {
 // Per-error-code tally, indexed by (0 - code) so -5000..-5047 map to 0..47.
 #define AFP_ERR_TALLY_BASE 5000
 
-afp_server_t *g_afp;
 afp_server_t *g_afp_servers[AFP_MAX_SERVERS];
 
-afp_server_t *afp_use_server(afp_server_t *srv) {
-    afp_server_t *prev = g_afp;
-    if (srv)
-        g_afp = srv;
-    return prev;
+// The network's file server (atalk_server_init): the one the atalk_afp_*
+// accessors describe.  Every command and session callback names its own.
+static afp_server_t *afp_primary(void) {
+    return g_afp_servers[0];
 }
 
 // Record one command outcome for the stats subtree.
-void afp_count_result(uint8_t opcode, uint32_t result) {
-    g_afp->stats.commands_served++;
+void afp_count_result(afp_server_t *srv, uint8_t opcode, uint32_t result) {
+    srv->stats.commands_served++;
     if (result == AFPERR_NoErr) {
-        g_afp->ok_tally[opcode]++;
+        srv->ok_tally[opcode]++;
         return;
     }
-    g_afp->stats.errors++;
+    srv->stats.errors++;
     int32_t code = (int32_t)result;
     int idx = -code - AFP_ERR_TALLY_BASE;
     if (idx >= 0 && idx < AFP_ERR_TALLY_COUNT)
-        g_afp->err_tally[idx]++;
+        srv->err_tally[idx]++;
 }
 
 // ============================================================================
@@ -186,27 +184,27 @@ void vol_record_store(const vol_t *v) {
         LOG(1, "AFP: cannot record the dates of volume '%s'", v->name);
 }
 
-static int find_vol_slot_by_name(const char *name) {
+static int find_vol_slot_by_name(const afp_server_t *srv, const char *name) {
     if (!name)
         return -1;
     for (int i = 0; i < AFP_MAX_VOLUMES; i++)
-        if (g_afp->vols[i].in_use && strcmp(g_afp->vols[i].name, name) == 0)
+        if (srv->vols[i].in_use && strcmp(srv->vols[i].name, name) == 0)
             return i;
     return -1;
 }
 
-vol_t *find_vol_by_id(uint16_t id) {
+vol_t *find_vol_by_id(afp_server_t *srv, uint16_t id) {
     for (int i = 0; i < AFP_MAX_VOLUMES; i++)
-        if (g_afp->vols[i].in_use && g_afp->vols[i].vol_id == id)
-            return &g_afp->vols[i];
+        if (srv->vols[i].in_use && srv->vols[i].vol_id == id)
+            return &srv->vols[i];
     return NULL;
 }
 
 // The volume a request's Volume ID names, if the session has it open.  ParamErr
 // for anything else -- an ID another session opened is not this one's to use.
 vol_t *afp_session_vol(const afp_ctx_t *ctx, uint16_t vol_id) {
-    vol_t *v = find_vol_by_id(vol_id);
-    return (v && ctx && session_set_has(&v->open_by, ctx->session_id)) ? v : NULL;
+    vol_t *v = ctx ? find_vol_by_id(ctx->srv, vol_id) : NULL;
+    return (v && session_set_has(&v->open_by, ctx->session_id)) ? v : NULL;
 }
 
 vol_t *afp_vol_by_id_any(uint16_t id, afp_server_t **out_srv) {
@@ -222,9 +220,9 @@ vol_t *afp_vol_by_id_any(uint16_t id, afp_server_t **out_srv) {
     return NULL;
 }
 
-vol_t *find_vol_by_name(const char *name) {
-    int slot = find_vol_slot_by_name(name);
-    return slot < 0 ? NULL : &g_afp->vols[slot];
+vol_t *find_vol_by_name(afp_server_t *srv, const char *name) {
+    int slot = find_vol_slot_by_name(srv, name);
+    return slot < 0 ? NULL : &srv->vols[slot];
 }
 
 // Report a failure through the caller's message buffer as well as the log, so
@@ -261,7 +259,7 @@ static bool vol_id_in_use(uint32_t id, const void *ctx) {
 }
 
 // Publish `path` as volume `name`, under the next free volume id.
-int atalk_afp_volume_add(const char *name, const char *path, char *err, size_t err_len) {
+int afp_server_volume_add(afp_server_t *srv, const char *name, const char *path, char *err, size_t err_len) {
     if (err && err_len)
         err[0] = '\0';
     if (!name || !*name)
@@ -283,19 +281,19 @@ int atalk_afp_volume_add(const char *name, const char *path, char *err, size_t e
         return vol_fail(err, err_len, "path '%s' does not exist (%s)", path, strerror(errno));
     if (!S_ISDIR(st.st_mode))
         return vol_fail(err, err_len, "path '%s' is not a directory", path);
-    if (find_vol_slot_by_name(name) >= 0)
+    if (find_vol_slot_by_name(srv, name) >= 0)
         return vol_fail(err, err_len, "volume '%s' already exists", name);
 
     int slot = -1;
     for (int i = 0; i < AFP_MAX_VOLUMES; i++)
-        if (!g_afp->vols[i].in_use) {
+        if (!srv->vols[i].in_use) {
             slot = i;
             break;
         }
     if (slot < 0)
         return vol_fail(err, err_len, "volume table full (max %d)", AFP_MAX_VOLUMES);
 
-    vol_t *v = &g_afp->vols[slot];
+    vol_t *v = &srv->vols[slot];
     memset(v, 0, sizeof(*v));
     snprintf(v->name, sizeof(v->name), "%s", name);
     char resolved[PATH_MAX];
@@ -326,7 +324,7 @@ static void vol_teardown(vol_t *v) {
     afp_fork_close_volume(v->vol_id);
     afp_remote_vol_free(v->remote);
     v->remote = NULL;
-    enum_snapshots_drop(ENUM_ANY, v->vol_id);
+    enum_snapshots_drop(NULL, ENUM_ANY, v->vol_id); // in every connection's table
     if (v->catalog)
         afp_catalog_close(v->catalog);
     if (v->desktop)
@@ -335,45 +333,62 @@ static void vol_teardown(vol_t *v) {
     v->desktop = NULL;
 }
 
-int atalk_afp_volume_remove(const char *name, char *err, size_t err_len) {
+int afp_server_volume_remove(afp_server_t *srv, const char *name, char *err, size_t err_len) {
     if (err && err_len)
         err[0] = '\0';
-    int slot = find_vol_slot_by_name(name);
+    int slot = find_vol_slot_by_name(srv, name);
     if (slot < 0)
         return vol_fail(err, err_len, "no such volume '%s'", name ? name : "");
-    vol_teardown(&g_afp->vols[slot]);
-    memset(&g_afp->vols[slot], 0, sizeof(g_afp->vols[slot]));
+    vol_teardown(&srv->vols[slot]);
+    memset(&srv->vols[slot], 0, sizeof(srv->vols[slot]));
     LOG(1, "AFP: removed volume '%s'", name);
     return 0;
 }
 
+int atalk_afp_volume_add(const char *name, const char *path, char *err, size_t err_len) {
+    return afp_server_volume_add(afp_primary(), name, path, err, err_len);
+}
+
+int atalk_afp_volume_remove(const char *name, char *err, size_t err_len) {
+    return afp_server_volume_remove(afp_primary(), name, err, err_len);
+}
+
 int atalk_afp_volume_find(const char *name) {
-    return find_vol_slot_by_name(name);
+    const afp_server_t *srv = afp_primary();
+    return find_vol_slot_by_name(srv, name);
 }
 
 bool atalk_afp_volume_in_use(int slot) {
-    return slot >= 0 && slot < AFP_MAX_VOLUMES && g_afp->vols[slot].in_use;
+    afp_server_t *srv = afp_primary();
+    return slot >= 0 && slot < AFP_MAX_VOLUMES && srv->vols[slot].in_use;
 }
 const char *atalk_afp_volume_name(int slot) {
-    return atalk_afp_volume_in_use(slot) ? g_afp->vols[slot].name : NULL;
+    afp_server_t *srv = afp_primary();
+    return atalk_afp_volume_in_use(slot) ? srv->vols[slot].name : NULL;
 }
 const char *atalk_afp_volume_path(int slot) {
-    return atalk_afp_volume_in_use(slot) ? g_afp->vols[slot].root : NULL;
+    afp_server_t *srv = afp_primary();
+    return atalk_afp_volume_in_use(slot) ? srv->vols[slot].root : NULL;
 }
 unsigned atalk_afp_volume_vol_id(int slot) {
-    return atalk_afp_volume_in_use(slot) ? g_afp->vols[slot].vol_id : 0;
+    afp_server_t *srv = afp_primary();
+    return atalk_afp_volume_in_use(slot) ? srv->vols[slot].vol_id : 0;
 }
 unsigned atalk_afp_volume_open_forks(int slot) {
-    return atalk_afp_volume_in_use(slot) ? afp_fork_count_volume(g_afp->vols[slot].vol_id) : 0;
+    afp_server_t *srv = afp_primary();
+    return atalk_afp_volume_in_use(slot) ? afp_fork_count_volume(srv->vols[slot].vol_id) : 0;
 }
 unsigned atalk_afp_volume_sessions_using(int slot) {
-    return atalk_afp_volume_in_use(slot) ? g_afp->vols[slot].open_by.n : 0;
+    afp_server_t *srv = afp_primary();
+    return atalk_afp_volume_in_use(slot) ? srv->vols[slot].open_by.n : 0;
 }
 unsigned atalk_afp_volume_catalog_generation(int slot) {
-    return atalk_afp_volume_in_use(slot) ? afp_catalog_generation(g_afp->vols[slot].catalog) : 0;
+    afp_server_t *srv = afp_primary();
+    return atalk_afp_volume_in_use(slot) ? afp_catalog_generation(srv->vols[slot].catalog) : 0;
 }
 unsigned atalk_afp_volume_cnid_count(int slot) {
-    return atalk_afp_volume_in_use(slot) ? afp_catalog_count(g_afp->vols[slot].catalog) : 0;
+    afp_server_t *srv = afp_primary();
+    return atalk_afp_volume_in_use(slot) ? afp_catalog_count(srv->vols[slot].catalog) : 0;
 }
 
 // ============================================================================
@@ -381,15 +396,18 @@ unsigned atalk_afp_volume_cnid_count(int slot) {
 // ============================================================================
 
 const char *atalk_afp_get_name(void) {
-    return g_afp->object;
+    afp_server_t *srv = afp_primary();
+    return srv->object;
 }
 
 bool atalk_afp_get_enabled(void) {
-    return g_afp->enabled;
+    afp_server_t *srv = afp_primary();
+    return srv->enabled;
 }
 
 const char *atalk_afp_get_message(void) {
-    return g_afp->message;
+    afp_server_t *srv = afp_primary();
+    return srv->message;
 }
 
 const char *const *atalk_afp_versions(int *count) {
@@ -399,32 +417,36 @@ const char *const *atalk_afp_versions(int *count) {
 }
 
 const atalk_afp_stats_t *atalk_afp_get_stats(void) {
-    g_afp->stats.open_forks = afp_fork_count_total();
-    return &g_afp->stats;
+    afp_server_t *srv = afp_primary();
+    srv->stats.open_forks = afp_fork_count_total();
+    return &srv->stats;
 }
 
 uint64_t atalk_afp_error_count(int32_t code) {
+    afp_server_t *srv = afp_primary();
     int idx = -code - AFP_ERR_TALLY_BASE;
     if (idx < 0 || idx >= AFP_ERR_TALLY_COUNT)
         return 0;
-    return g_afp->err_tally[idx];
+    return srv->err_tally[idx];
 }
 
 uint64_t afp_ok_count(uint8_t opcode) {
-    return g_afp->ok_tally[opcode];
+    afp_server_t *srv = afp_primary();
+    return srv->ok_tally[opcode];
 }
 
 int atalk_afp_error_code_at(int index, int32_t *out_code, uint64_t *out_count) {
+    afp_server_t *srv = afp_primary();
     int seen = 0;
     for (int i = 0; i < AFP_ERR_TALLY_COUNT; i++) {
-        if (!g_afp->err_tally[i])
+        if (!srv->err_tally[i])
             continue;
         if (seen++ != index)
             continue;
         if (out_code)
             *out_code = -(AFP_ERR_TALLY_BASE + i);
         if (out_count)
-            *out_count = g_afp->err_tally[i];
+            *out_count = srv->err_tally[i];
         return 0;
     }
     return -1;
@@ -432,52 +454,54 @@ int atalk_afp_error_code_at(int index, int32_t *out_code, uint64_t *out_count) {
 
 // Advertise the server as `object` (registering, or renaming in place).  On
 // failure the advertisement -- and the caller's stored name -- stay as they were.
-static int afp_nbp_publish(const char *object) {
-    return atalk_nbp_publish_host(&g_afp->nbp_entry, object, AFP_ENTITY_TYPE, g_afp->socket);
+static int afp_nbp_publish(afp_server_t *srv, const char *object) {
+    return atalk_nbp_publish_host(&srv->nbp_entry, object, AFP_ENTITY_TYPE, srv->socket);
 }
 
 // Withdraw the NBP advertisement so the Chooser stops listing the server.
-static void afp_nbp_withdraw(void) {
-    atalk_nbp_withdraw(&g_afp->nbp_entry);
+static void afp_nbp_withdraw(afp_server_t *srv) {
+    atalk_nbp_withdraw(&srv->nbp_entry);
 }
 
 int atalk_afp_set_name(const char *name, char *err, size_t err_len) {
+    afp_server_t *srv = afp_primary();
     if (err && err_len)
         err[0] = '\0';
     // Published under the new name first, stored after: a name another entity
     // holds leaves the server advertised, and named, as it was.
-    if (atalk_nbp_rename(&g_afp->nbp_entry, "server name", name, AFP_ENTITY_TYPE, g_afp->socket, g_afp->enabled, err,
+    if (atalk_nbp_rename(&srv->nbp_entry, "server name", name, AFP_ENTITY_TYPE, srv->socket, srv->enabled, err,
                          err_len) != 0)
         return -1;
-    snprintf(g_afp->object, sizeof(g_afp->object), "%s", name);
-    LOG(1, "AFP: server name is now '%s'", g_afp->object);
+    snprintf(srv->object, sizeof(srv->object), "%s", name);
+    LOG(1, "AFP: server name is now '%s'", srv->object);
     return 0;
 }
 
 int atalk_afp_set_enabled(bool enabled, char *err, size_t err_len) {
+    afp_server_t *srv = afp_primary();
     if (err && err_len)
         err[0] = '\0';
-    if (enabled == g_afp->enabled)
+    if (enabled == srv->enabled)
         return 0;
-    g_afp->enabled = enabled;
+    srv->enabled = enabled;
     if (enabled) {
-        if (afp_nbp_publish(g_afp->object) != 0) {
-            g_afp->enabled = false;
+        if (afp_nbp_publish(srv, srv->object) != 0) {
+            srv->enabled = false;
             return vol_fail(err, err_len, "NBP registration failed");
         }
         LOG(1, "AFP: server enabled");
     } else {
         // Tell every live client the server is going away, then drop their
         // state: NBP lookups stop resolving and OpenSess is refused.
-        asp_service_broadcast_attention(g_afp->asp_service, ATALK_ATTN_SHUTDOWN);
-        afp_nbp_withdraw();
+        asp_service_broadcast_attention(srv->asp_service, ATALK_ATTN_SHUTDOWN);
+        afp_nbp_withdraw(srv);
         for (int i = 0; i < AFP_MAX_VOLUMES; i++) // this server's forks only
-            if (g_afp->vols[i].in_use)
-                afp_fork_close_volume(g_afp->vols[i].vol_id);
-        asp_service_close_sessions(g_afp->asp_service);
+            if (srv->vols[i].in_use)
+                afp_fork_close_volume(srv->vols[i].vol_id);
+        asp_service_close_sessions(srv->asp_service);
         for (int i = 0; i < AFP_MAX_VOLUMES; i++) {
-            g_afp->vols[i].open_by.n = 0;
-            g_afp->vols[i].dt_open_by.n = 0;
+            srv->vols[i].open_by.n = 0;
+            srv->vols[i].dt_open_by.n = 0;
         }
         LOG(1, "AFP: server disabled");
     }
@@ -485,56 +509,55 @@ int atalk_afp_set_enabled(bool enabled, char *err, size_t err_len) {
 }
 
 int atalk_afp_set_message(const char *message, char *err, size_t err_len) {
+    afp_server_t *srv = afp_primary();
     if (err && err_len)
         err[0] = '\0';
     if (message && strlen(message) > AFP_META_COMMENT_MAX)
         return vol_fail(err, err_len, "server message max %d chars", AFP_META_COMMENT_MAX);
-    snprintf(g_afp->message, sizeof(g_afp->message), "%s", message ? message : "");
+    snprintf(srv->message, sizeof(srv->message), "%s", message ? message : "");
     // Nudge every logged-in client to fetch it (AFP_21_22 Table 1-7, "0010").
-    if (g_afp->message[0])
-        asp_service_broadcast_attention(g_afp->asp_service, ATALK_ATTN_SERVER_MSG);
+    if (srv->message[0])
+        asp_service_broadcast_attention(srv->asp_service, ATALK_ATTN_SERVER_MSG);
     return 0;
 }
 
 // The ASP client: what a session's commands, status request and close mean.
-// `ctx` is the server the session is with; it is g_afp for the call.
-static uint32_t afp_asp_command(void *ctx, uint16_t session_ref, uint8_t opcode, const uint8_t *in, int in_len,
-                                uint8_t *out, int out_max, int *out_len) {
-    afp_server_t *prev = afp_use_server(ctx);
-    uint32_t r = afp_handle_command(session_ref, opcode, in, in_len, out, out_max, out_len);
-    afp_use_server(prev);
-    return r;
+// `ctx` is the server the session is with.
+// The connection's AFP part a session callback is for
+static afp_link_t *afp_call_link(const asp_call_t *call) {
+    return call ? atalk_conn_afp(call->conn) : NULL;
+}
+
+static uint32_t afp_asp_command(void *ctx, const asp_call_t *call, uint16_t session_ref, uint8_t opcode,
+                                const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len) {
+    return afp_handle_command(ctx, afp_call_link(call), call, session_ref, opcode, in, in_len, out, out_max, out_len);
 }
 // The call span of the next command (asp_client_t.call_span)
 static uint32_t afp_asp_call_span(void *ctx) {
     (void)ctx;
     return afp_log_call_span();
 }
-static void afp_asp_close(void *ctx, uint16_t session_ref) {
-    afp_server_t *prev = afp_use_server(ctx);
-    afp_session_closed(session_ref);
-    afp_use_server(prev);
+static void afp_asp_close(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    (void)ctx;
+    afp_session_closed(afp_call_link(call), session_ref);
 }
 static int afp_asp_status(void *ctx, uint8_t **out, size_t *out_len) {
-    const afp_server_t *srv = ctx ? ctx : g_afp;
+    const afp_server_t *srv = ctx ? ctx : afp_primary();
     return atalk_build_status_block(srv->object, AFP_MACHINE_TYPE, out, out_len);
 }
-static uint32_t afp_asp_open_forks(void *ctx, uint16_t session_ref) {
+static uint32_t afp_asp_open_forks(void *ctx, const asp_call_t *call, uint16_t session_ref) {
     (void)ctx; // forks are keyed by session, which is unique across servers
-    return afp_session_open_forks(session_ref);
+    return afp_session_open_forks(afp_call_link(call), session_ref);
 }
 // A disabled server takes no new sessions: the workstation hears ServerBusy.
 // (The comment in atalk_afp_set_enabled always said so; nothing did it until
 // ASP gained a client.)
-static bool afp_asp_open(void *ctx, uint16_t session_ref) {
-    afp_server_t *prev = afp_use_server(ctx);
-    bool ok = afp_session_opened(session_ref);
-    afp_use_server(prev);
-    return ok;
+static bool afp_asp_open(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    return afp_session_opened(ctx, afp_call_link(call), session_ref);
 }
-static const char *afp_asp_version(void *ctx, uint16_t session_ref) {
+static const char *afp_asp_version(void *ctx, const asp_call_t *call, uint16_t session_ref) {
     (void)ctx;
-    return afp_session_version(session_ref);
+    return afp_session_version(afp_call_link(call), session_ref);
 }
 static const asp_client_t k_afp_asp_client = {
     .on_open = afp_asp_open,
@@ -558,10 +581,9 @@ afp_server_t *atalk_server_init(void) {
     srv->enabled = true;
     srv->socket = ATALK_HOST_AFP_SOCKET;
     srv->asp_service = 0;
-    g_afp = srv;
     g_afp_servers[0] = srv;
     asp_set_client(&k_afp_asp_client, srv);
-    if (afp_nbp_publish(srv->object) != 0)
+    if (afp_nbp_publish(srv, srv->object) != 0)
         LOG(1, "AFP: failed to register NBP advertisement");
     return srv;
 }
@@ -620,9 +642,7 @@ int atalk_afp_server_add(const char *name, char *err, size_t err_len) {
         return vol_fail(err, err_len, "ASP socket %u is not free", (unsigned)(AFP_EXTRA_SOCKET_BASE + slot - 1));
     }
     g_afp_servers[slot] = srv;
-    afp_server_t *prev = afp_use_server(srv);
-    int rc = afp_nbp_publish(srv->object);
-    afp_use_server(prev);
+    int rc = afp_nbp_publish(srv, srv->object);
     if (rc != 0) {
         asp_remove_service(srv->asp_service);
         g_afp_servers[slot] = NULL;
@@ -644,14 +664,12 @@ int atalk_afp_server_remove(const char *name, char *err, size_t err_len) {
     if (slot == 0)
         return vol_fail(err, err_len, "the first server cannot be removed (disable it instead)");
     afp_server_t *srv = g_afp_servers[slot];
-    afp_server_t *prev = afp_use_server(srv);
     asp_service_broadcast_attention(srv->asp_service, ATALK_ATTN_SHUTDOWN);
     asp_remove_service(srv->asp_service); // closes the sessions
-    afp_nbp_withdraw();
+    afp_nbp_withdraw(srv);
     for (int i = 0; i < AFP_MAX_VOLUMES; i++)
         if (srv->vols[i].in_use)
             vol_teardown(&srv->vols[i]);
-    afp_use_server(prev == srv ? g_afp_servers[0] : prev);
     g_afp_servers[slot] = NULL;
     free(srv);
     LOG(1, "AFP: server '%s' removed", name);

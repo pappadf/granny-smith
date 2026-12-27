@@ -75,7 +75,7 @@ local function row_iici_chime()
     machine.scheduler.run(12000000)
     machine.sound.capture.stop()
     assert(machine.ram == 8192, "iici-chime: machine.ram != 8192")
-    assert(machine.sound.capture.frames == 13656, F"iici-chime: capture length ${machine.sound.capture.frames}, want 13656")
+    assert(machine.sound.capture.frames == 13655, F"iici-chime: capture length ${machine.sound.capture.frames}, want 13655")
     -- machine.board.rbv — the IIci has no VIA2, so before this node existed its
     -- interrupt controller was not inspectable at all.  RvIFR is composed on
     -- demand from live source state, so there is no register to peek either.

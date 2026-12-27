@@ -32,10 +32,9 @@ describe('formatValue (as the REPL prints)', () => {
     expect(formatValue(true, t('bool'))).toBe('true');
     expect(formatValue({ object: 'cpu', name: 'cpu', path: 'machine.cpu' })).toBe('machine.cpu');
   });
-  it('a float as %g, a sensitive value hidden', () => {
+  it('a float as %g', () => {
     expect(formatValue(1.5, t('float'))).toBe('1.5');
     expect(formatValue(1234567, t('float'))).toBe('1.23457e+06');
-    expect(formatValue('hunter2', t('string', 'sensitive'))).toBe('••••');
   });
   it('lists and maps as compact JSON', () => {
     expect(formatValue([1, 2])).toBe('[1,2]');

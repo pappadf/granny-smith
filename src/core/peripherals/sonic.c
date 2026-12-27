@@ -13,9 +13,7 @@
 #include "sonic.h"
 
 #include "checkpoint.h"
-#include "dma_mem.h" // dma_mem_port_physical (bus-master DMA)
 #include "ether_common.h"
-#include "object.h"
 
 #include "log.h"
 
@@ -109,6 +107,11 @@ LOG_CLASS(sonic, .role = "ethernet");
 // === RCR bits (datasheet 4.3.3) [D] ===
 #define RCR_LB_MASK 0x0600 // LB1:LB0 — nonzero = a loopback mode is on
 #define RCR_CTL     0xFE00 // writable control bits (ERR RNT BRD PRO AMC LB1 LB0)
+#define RCR_BRD     0x2000 // accept broadcast packets
+#define RCR_PRO     0x1000 // physical promiscuous
+#define RCR_AMC     0x0800 // accept all multicast packets
+#define RCR_MC      0x0100 // multicast packet received
+#define RCR_BC      0x0080 // broadcast packet received
 #define RCR_LPKT    0x0040 // last packet in RBA
 #define RCR_LBK     0x0002 // loopback packet received
 #define RCR_PRX     0x0001 // packet received OK
@@ -146,8 +149,9 @@ struct sonic {
     bool rx_at_eol;
 
     // === Pointers last (not checkpointed; see sonic_checkpoint) ===
-    line_t irq; // INT out; its level is checkpointed after the prefix
+    line_t irq; // INT out; a load restores its level from ISR and IMR
     dma_mem_port_t mem; // guest-physical port (dma_mem.h)
+    ether_link_t wire; // the cable (sonic_attach_wire)
 };
 
 // ============================================================
@@ -198,8 +202,13 @@ static void field_write(sonic_t *s, uint32_t addr, uint16_t value) {
 // Interrupt line
 // ============================================================
 
+// The INT level the registers ask for
+static bool irq_wanted(const sonic_t *s) {
+    return (s->reg[R_ISR] & s->reg[R_IMR]) != 0;
+}
+
 static void update_irq(sonic_t *s) {
-    line_set(&s->irq, (s->reg[R_ISR] & s->reg[R_IMR]) != 0);
+    line_set(&s->irq, irq_wanted(s));
 }
 
 static void raise_isr(sonic_t *s, uint16_t bits) {
@@ -260,13 +269,14 @@ static bool cmd_read_rra(sonic_t *s) {
     return true;
 }
 
-// Deliver one looped-back frame through the receive buffer management:
-// packet bytes into the current RBA, then a filled RDA descriptor
-// (datasheet 3.4.3-3.4.6) [D].  `frame` excludes the FCS; four CRC bytes
-// are appended unless TCR.CRCI suppressed them on transmit.
-static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
+// Deliver one frame -- looped back, or off the cable -- through the receive
+// buffer management: packet bytes into the current RBA, then a filled RDA
+// descriptor (datasheet 3.4.3-3.4.6) [D].  `frame` excludes the FCS; four
+// CRC bytes are appended unless a looped-back frame's TCR.CRCI suppressed
+// them on transmit.
+static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len, bool loopback) {
     unsigned step = field_step(s);
-    uint32_t rx_len = len + ((s->reg[R_TCR] & TCR_CRCI) ? 0 : ETH_FCS);
+    uint32_t rx_len = len + ((loopback && (s->reg[R_TCR] & TCR_CRCI)) ? 0 : ETH_FCS);
 
     // The last reception left the descriptor list at EOL: re-read that
     // descriptor's link.  Still EOL: no descriptor to receive into.
@@ -327,9 +337,13 @@ static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
     s->reg[R_RBWC1] = (uint16_t)(rbwc >> 16);
     bool last_in_rba = rbwc < s->reg[R_EOBC];
 
-    // Receive status: OK + loopback (+ last-packet), mirrored into RCR's
-    // status half and the descriptor status field [D].
-    uint16_t status = RCR_PRX | RCR_LBK | (last_in_rba ? RCR_LPKT : 0);
+    // Receive status: OK (+ loopback, broadcast or multicast, last-packet),
+    // mirrored into RCR's status half and the descriptor status field [D].
+    uint16_t status = RCR_PRX | (loopback ? RCR_LBK : 0) | (last_in_rba ? RCR_LPKT : 0);
+    if (eth_is_broadcast(frame))
+        status |= RCR_BC;
+    else if (frame[0] & 1u)
+        status |= RCR_MC;
     s->reg[R_RCR] = (uint16_t)((s->reg[R_RCR] & RCR_CTL) | status);
 
     // Fill the current RDA descriptor: status, byte_count, ptr0/1, seq_no;
@@ -445,12 +459,14 @@ static void cmd_transmit(sonic_t *s) {
         s->reg[R_TCR] = (uint16_t)((s->reg[R_TCR] & TCR_CTL) | status);
         field_write(s, tda, status);
         LOG(3, "TX %u bytes (%u frags)%s", total, frag_count,
-            (s->reg[R_RCR] & RCR_LB_MASK) ? " -> loopback" : " -> void");
+            (s->reg[R_RCR] & RCR_LB_MASK) ? " -> loopback" : " -> wire");
 
         // Loop the frame back when a loopback mode is programmed and the
         // receiver is listening.
         if ((s->reg[R_RCR] & RCR_LB_MASK) && s->rx_enabled)
-            rx_deliver(s, frame, total);
+            rx_deliver(s, frame, total, true);
+        else
+            ether_link_send(&s->wire, frame, (int)total);
 
         if (link & 1) {
             s->tx_at_eol = true; // CTDA stays on the descriptor sent last
@@ -613,7 +629,7 @@ sonic_t *sonic_init(void) {
 // the INT level last driven.
 void sonic_load(sonic_t *s, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, s, sonic_t);
-    CP_FIELD(system_read_checkpoint_data, cp, s->irq.level);
+    line_restore(&s->irq, irq_wanted(s)); // the level follows the registers
 }
 
 void sonic_delete(sonic_t *s) {
@@ -624,7 +640,6 @@ void sonic_checkpoint(sonic_t *s, checkpoint_t *cp) {
     // Up to the first pointer.  This was the last whole-struct checkpoint
     // write in the tree.
     checkpoint_save_prefix(cp, s, sonic_t);
-    CP_FIELD(system_write_checkpoint_data, cp, s->irq.level);
 }
 
 line_t *sonic_irq(sonic_t *s) {
@@ -638,38 +653,59 @@ void sonic_set_memory_port(sonic_t *s, const dma_mem_port_t *port) {
         s->mem = (dma_mem_port_t){0};
 }
 
-// ============================================================
-// The object (the build engine's): a board's `ethernet`
-// ============================================================
+// The address filter (datasheet 3.4.1): every frame in promiscuous mode,
+// broadcast with RCR.BRD, any multicast with RCR.AMC, else a match on an
+// enabled CAM entry (ap0 holds address bytes 0-1, byte 0 in its low half)
+static bool rx_accept(const sonic_t *s, const uint8_t *da) {
+    uint16_t rcr = s->reg[R_RCR];
+    if (rcr & RCR_PRO)
+        return true;
+    if (eth_is_broadcast(da))
+        return (rcr & RCR_BRD) != 0;
+    if ((da[0] & 1u) && (rcr & RCR_AMC))
+        return true;
+    for (int i = 0; i < 16; i++) {
+        if (!(s->reg[R_CE] & (1u << i)))
+            continue;
+        const uint16_t *e = s->cam[i];
+        if (e[0] == (uint16_t)(da[0] | (da[1] << 8)) && e[1] == (uint16_t)(da[2] | (da[3] << 8)) &&
+            e[2] == (uint16_t)(da[4] | (da[5] << 8)))
+            return true;
+    }
+    return false;
+}
 
-// Built by the engine (machine_build.h): the SONIC (a 20 MHz-class part; no
-// wire), its bus-master DMA through the shared guest-physical port.
-static void *sonic_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
-    (void)params;
-    (void)cfg;
-    sonic_t *sonic = sonic_init();
-    if (sonic)
-        sonic_set_memory_port(sonic, &dma_mem_port_physical);
-    return sonic;
+bool sonic_wire_rx(sonic_t *s, const uint8_t *frame, int len) {
+    if (len < ETH_HDR || len > SONIC_FRAME_MAX - ETH_FCS) {
+        LOG(1, "RX %d-byte frame off the cable dropped", len);
+        return false;
+    }
+    if (s->in_reset || !s->rx_enabled || (s->reg[R_RCR] & RCR_LB_MASK))
+        return false; // the receiver is off, or listening to its own loopback
+    if (!rx_accept(s, frame)) {
+        LOG(4, "RX frame for %02X:%02X:%02X:%02X:%02X:%02X filtered", frame[0], frame[1], frame[2], frame[3], frame[4],
+            frame[5]);
+        return false;
+    }
+    uint8_t padded[ETH_MIN];
+    if (len < ETH_MIN) { // the sender padded it on the wire
+        memcpy(padded, frame, (size_t)len);
+        len = eth_pad_min(padded, len);
+        frame = padded;
+    }
+    rx_deliver(s, frame, (uint32_t)len, false);
+    return true;
 }
-static void sonic_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    sonic_delete(state);
-}
-static const object_build_ops_t sonic_build = {.construct = sonic_build_construct, .destroy = sonic_build_destroy};
-static void sonic_life_save(void *self, checkpoint_t *cp) {
-    sonic_checkpoint((sonic_t *)self, cp);
-}
-static void sonic_life_load(void *self, checkpoint_t *cp) {
-    sonic_load((sonic_t *)self, cp);
-}
-static const object_life_t sonic_node_life = {.save = sonic_life_save, .load = sonic_life_load};
 
-const class_desc_t sonic_node_class = {
-    .build = &sonic_build,
-    .name = "sonic",
-    .role = "ethernet",
-    .doc = "The SONIC (DP83932) Ethernet controller",
-    .life = &sonic_node_life,
-};
+void sonic_attach_wire(sonic_t *s, const ether_link_t *wire) {
+    s->wire = wire ? *wire : (ether_link_t){0};
+}
+
+// The cable's receive side as a link (ether_common.h)
+static void wire_rx_link(void *ctx, const uint8_t *frame, int len) {
+    sonic_wire_rx((sonic_t *)ctx, frame, len);
+}
+
+ether_link_t sonic_rx_link(sonic_t *s) {
+    return (ether_link_t){.tx = wire_rx_link, .ctx = s};
+}

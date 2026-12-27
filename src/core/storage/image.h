@@ -33,6 +33,14 @@ typedef struct image image_t;
 image_kind_t image_get_kind(const image_t *image);
 // The floppy layout its size implies (IMAGE_LAYOUT_NONE: not floppy-sized)
 image_layout_t image_layout(const image_t *image);
+// The format a drive last laid down on the medium, in the drive's own terms
+// (a floppy_format_t), or -1 when none has been since the image was made:
+// its size-implied layout stands.  The size cannot say it -- an 800K-sized
+// disk may carry 720K of MFM -- so the image keeps it and its parameters
+// record it (image_medium_t.laid_format): it survives an eject, a re-insert
+// of the ejected disk and a checkpoint, and every controller reads it.
+int image_laid_format(const image_t *image);
+void image_set_laid_format(image_t *image, int format);
 // True when the caller opened the image for writing
 bool image_is_writable(const image_t *image);
 // Logical size in bytes (a synthesised wrapper prefix included)
@@ -204,6 +212,7 @@ typedef struct image_medium {
     char *instance; // the delta+journal stem (NULL: none, a read-only base)
     uint64_t generation; // the delta's commit generation when recorded
     uint32_t capture_crc;
+    int laid_format; // the format a drive last laid down (image_laid_format), -1: none
 } image_medium_t;
 
 // The parameters of an open image (strings copied).  False out of memory.

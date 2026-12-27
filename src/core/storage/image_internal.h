@@ -58,6 +58,9 @@ struct image {
     // source `source_key` names (image_medium_t.whole)
     bool whole_in_delta;
     image_kind_t kind; // What the opening device presents it as (image_open_kind); IMAGE_KIND_NONE unheld
+    // The format a drive last laid down on the medium (image_laid_format), or
+    // -1: none since it was made, so its size-implied layout stands.
+    int laid_format;
     bool from_diskcopy; // True if a DiskCopy 4.2 layer was peeled
 
     // disk_read_data / disk_write_data calls since open: the drive-activity

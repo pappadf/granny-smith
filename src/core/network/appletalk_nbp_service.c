@@ -5,7 +5,7 @@
 // The advertised name of a service the host offers on the network (the
 // LaserWriter, the ImageWriter, the AFP server, the program-linking port):
 // one description literal, one name check and one "publish before store"
-// rename, over atalk_nbp_name_check and atalk_nbp_publish (appletalk.c).
+// rename, over atalk_nbp_name_check and atalk_nbp_publish (appletalk_nbp.c).
 
 #include "appletalk.h"
 #include "appletalk_internal.h"

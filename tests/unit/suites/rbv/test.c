@@ -124,10 +124,9 @@ void audio_out_open(uint32_t src_rate_hz, int channels) {
     (void)src_rate_hz;
     (void)channels;
 }
-void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
+void audio_out_push(const int16_t *frames, int nframes) {
     (void)frames;
     (void)nframes;
-    (void)vol_0_7;
 }
 void audio_out_set_rate(uint32_t src_rate_hz) {
     (void)src_rate_hz;

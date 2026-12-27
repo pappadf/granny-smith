@@ -104,6 +104,7 @@ gos_grackle_class
 gos_heathrow_class
 host_input_class
 i2c_bus_class
+iifx_scsi_dma_class
 image_class
 iop_scc_class
 iop_swim_class
@@ -141,8 +142,6 @@ scsi_device_class
 shell_alias_class
 shell_class
 shell_command_class
-sonic_node_class
-tnt_fdc_class
 tnt_gbus_class
 tnt_gc_class
 tnt_hammerhead_class
