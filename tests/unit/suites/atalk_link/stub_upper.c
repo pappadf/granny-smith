@@ -39,17 +39,17 @@ uint8_t g_afp_last_opcode;
 uint16_t g_afp_last_session;
 int g_asp_closes;
 
-static uint32_t rec_command(void *ctx, uint16_t session_ref, uint8_t opcode, const uint8_t *in, int in_len,
-                            uint8_t *out, int out_max, int *out_len) {
-    (void)ctx, (void)in, (void)in_len, (void)out, (void)out_max;
+static uint32_t rec_command(void *ctx, const asp_call_t *call, uint16_t session_ref, uint8_t opcode, const uint8_t *in,
+                            int in_len, uint8_t *out, int out_max, int *out_len) {
+    (void)ctx, (void)call, (void)in, (void)in_len, (void)out, (void)out_max;
     g_afp_calls++;
     g_afp_last_opcode = opcode;
     g_afp_last_session = session_ref;
     *out_len = 0;
     return g_afp_defer ? ASP_RESULT_DEFERRED : 0;
 }
-static void rec_close(void *ctx, uint16_t session_ref) {
-    (void)ctx, (void)session_ref;
+static void rec_close(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    (void)ctx, (void)call, (void)session_ref;
     g_asp_closes++;
 }
 static const asp_client_t k_rec_client = {.on_close = rec_close, .on_command = rec_command};

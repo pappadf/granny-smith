@@ -942,7 +942,7 @@ static void asp_request(uint8_t node, uint8_t func, uint8_t sid, uint16_t tid, c
 static int live_sessions(void) {
     int n = 0;
     for (int i = 0; i < atalk_asp_session_max(); i++)
-        n += atalk_asp_session_in_use(i);
+        n += atalk_asp_session_in_use(link_conn(), i);
     return n;
 }
 
@@ -1157,7 +1157,7 @@ TEST(a_restored_connection_is_a_restarted_server) {
     uint8_t sid = asp_open_session(GUEST_NODE, 100, 0x1001);
     ASSERT_TRUE(sid != 0);
     atalk_session_info_t info;
-    ASSERT_TRUE(atalk_asp_session_info(0, &info));
+    ASSERT_TRUE(atalk_asp_session_info(link_conn(), 0, &info));
     unsigned ref = info.session_ref;
     link_checkpoint();
     link_load(false);
@@ -1174,7 +1174,7 @@ TEST(a_restored_connection_is_a_restarted_server) {
 
     uint8_t sid2 = asp_open_session(GUEST_NODE, 100, 0x1003);
     ASSERT_TRUE(sid2 != 0 && sid2 != sid);
-    ASSERT_TRUE(atalk_asp_session_info(0, &info));
+    ASSERT_TRUE(atalk_asp_session_info(link_conn(), 0, &info));
     ASSERT_TRUE(info.session_ref != ref);
     link_delete();
 }

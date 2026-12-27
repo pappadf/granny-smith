@@ -17,19 +17,30 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// A session's context, handed to every callback of its client: the
+// connection the session is on, the workstation's LLAP node and, for a
+// command, the span id its call opens with (asp_client_t's call_span gave it;
+// 0 when the client logs no call).
+struct atalk_conn;
+typedef struct asp_call {
+    struct atalk_conn *conn;
+    uint8_t node;
+    uint32_t call_span;
+} asp_call_t;
+
 // The layer above ASP.  Every callback is optional.
 typedef struct {
     // A workstation asks to open a session; return false to refuse it (the
     // workstation hears ServerBusy).  NULL accepts every session.
-    bool (*on_open)(void *ctx, uint16_t session_ref);
+    bool (*on_open)(void *ctx, const asp_call_t *call, uint16_t session_ref);
     // A session closed -- the client asked, it expired, or the stack is
     // detaching: release what it held.
-    void (*on_close)(void *ctx, uint16_t session_ref);
+    void (*on_close)(void *ctx, const asp_call_t *call, uint16_t session_ref);
     // One command, or an SPWrite's command with its data appended.  Returns
     // the 32-bit result that travels back in the ATP user bytes; the reply
     // payload goes in `out` (at most `out_max` bytes), its length in *out_len.
-    uint32_t (*on_command)(void *ctx, uint16_t session_ref, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
-                           int out_max, int *out_len);
+    uint32_t (*on_command)(void *ctx, const asp_call_t *call, uint16_t session_ref, uint8_t opcode, const uint8_t *in,
+                           int in_len, uint8_t *out, int out_max, int *out_len);
     // A span id (log_span_new) for the call the next on_command logs, or 0
     // when it logs none: the command's record names it as parent, since the
     // call is the outer span, and on_command opens its call with it
@@ -40,8 +51,8 @@ typedef struct {
     int (*get_status)(void *ctx, uint8_t **out, size_t *out_len);
     // Forks a session holds, and the AFP version it logged in with, for the
     // session view.
-    uint32_t (*open_forks)(void *ctx, uint16_t session_ref);
-    const char *(*session_version)(void *ctx, uint16_t session_ref);
+    uint32_t (*open_forks)(void *ctx, const asp_call_t *call, uint16_t session_ref);
+    const char *(*session_version)(void *ctx, const asp_call_t *call, uint16_t session_ref);
 } asp_client_t;
 
 // Install the client (NULL removes it) of the first service, the one on the
@@ -67,15 +78,8 @@ void asp_service_close_sessions(int service);
 // is positive, so the value cannot collide with one.
 #define ASP_RESULT_DEFERRED 0x7FFFFFFFu
 
-// The LLAP node of the workstation whose command is running now (0 outside
-// a command): the AFP call's sender, for its log events
-uint8_t asp_command_node(void);
-
-// The span id the running command's call opens with (asp_client_t's
-// call_span gave it), 0 outside a command or when the client logs no call
-uint32_t asp_command_call_span(void);
-
-// Replay every deferred command (the client's data arrived).  Safe to call
+// Replay every deferred command, on every connection (the client's data
+// arrived).  Safe to call
 // from inside a command: the replay then runs once that command is answered.
 void asp_retry_deferred(void);
 
@@ -89,19 +93,18 @@ asp_server_t *asp_init(struct atalk_network *net);
 // that Mac and the session numbering.
 typedef struct asp_link asp_link_t;
 
-struct atalk_conn;
-asp_link_t *asp_link_new(struct atalk_conn *conn);
+asp_link_t *asp_link_new(struct atalk_conn *conn, asp_server_t *server);
 void asp_link_free(asp_link_t *link);
 
 // Register `link`'s session sweep timer with `conn`'s machine's scheduler,
 // while the connection is being built.
 void asp_link_register_timers(struct atalk_conn *conn, asp_link_t *link);
 
-// Serve `link`'s sessions: the connection was plugged in.  NULL when it is
-// unplugged, after the sessions were closed: forget what is left -- a write
-// waiting for its data -- without calling back.  The numbering stays with the
-// link, so a connection plugged in again does not reissue a reference.
-void asp_plug(asp_link_t *link);
+// Close every session of `link`, as when the stack is detached or the
+// connection unplugged: each client lets go of what its sessions held.  The
+// numbering stays with the link, so a connection plugged in again does not
+// reissue a reference.
+void atalk_asp_close_all_sessions(asp_link_t *link);
 
 // Session numbering, carried in the connection's checkpoint block: the next
 // session reference and the next one-byte session id the wire carries.  A

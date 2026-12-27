@@ -183,21 +183,15 @@ typedef struct {
     uint64_t idle_ns; // since the last packet from this client
 } atalk_session_info_t;
 
+// The ASP sessions of connection `conn` (none for NULL)
+struct atalk_conn;
 int atalk_asp_session_max(void);
-bool atalk_asp_session_in_use(int index);
-bool atalk_asp_session_info(int index, atalk_session_info_t *out);
+bool atalk_asp_session_in_use(const struct atalk_conn *conn, int index);
+bool atalk_asp_session_info(const struct atalk_conn *conn, int index, atalk_session_info_t *out);
 
 // ASP Attention codes we raise (AFP_21_22 Table 1-7).
 #define ATALK_ATTN_SHUTDOWN   0x8000u // shutdown, no message
 #define ATALK_ATTN_SERVER_MSG 0x2000u // a server message is available
-
-// Send an ASP Attention to one session / to every open session.
-int atalk_asp_send_attention(uint16_t session_ref, uint16_t code);
-void atalk_asp_broadcast_attention(uint16_t code);
-
-// Tear down every ASP session (server disable, the link detached, the
-// connection unplugged).
-void atalk_asp_close_all_sessions(void);
 
 // === The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c) ======
 //

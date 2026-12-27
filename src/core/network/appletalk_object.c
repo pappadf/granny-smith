@@ -495,27 +495,28 @@ static const class_desc_t atalk_volumes_collection_class = {
 
 static DEF_GETTER(atalk_session_attr_ref) {
     atalk_session_info_t info;
-    return val_uint(2, atalk_asp_session_info(atalk_slot_of(self), &info) ? info.session_ref : 0);
+    return val_uint(2, atalk_asp_session_info(atalk_plugged_conn(), atalk_slot_of(self), &info) ? info.session_ref : 0);
 }
 static DEF_GETTER(atalk_session_attr_client_node) {
     atalk_session_info_t info;
-    return val_uint(1, atalk_asp_session_info(atalk_slot_of(self), &info) ? info.client_node : 0);
+    return val_uint(1, atalk_asp_session_info(atalk_plugged_conn(), atalk_slot_of(self), &info) ? info.client_node : 0);
 }
 static DEF_GETTER(atalk_session_attr_server_socket) {
     atalk_session_info_t info;
-    return val_uint(1, atalk_asp_session_info(atalk_slot_of(self), &info) ? info.server_socket : 0);
+    return val_uint(1,
+                    atalk_asp_session_info(atalk_plugged_conn(), atalk_slot_of(self), &info) ? info.server_socket : 0);
 }
 static DEF_GETTER(atalk_session_attr_afp_version) {
     atalk_session_info_t info;
-    return val_str(atalk_asp_session_info(atalk_slot_of(self), &info) ? info.afp_version : "");
+    return val_str(atalk_asp_session_info(atalk_plugged_conn(), atalk_slot_of(self), &info) ? info.afp_version : "");
 }
 static DEF_GETTER(atalk_session_attr_open_forks) {
     atalk_session_info_t info;
-    return val_uint(4, atalk_asp_session_info(atalk_slot_of(self), &info) ? info.open_forks : 0);
+    return val_uint(4, atalk_asp_session_info(atalk_plugged_conn(), atalk_slot_of(self), &info) ? info.open_forks : 0);
 }
 static DEF_GETTER(atalk_session_attr_idle_ns) {
     atalk_session_info_t info;
-    return val_uint(8, atalk_asp_session_info(atalk_slot_of(self), &info) ? info.idle_ns : 0);
+    return val_uint(8, atalk_asp_session_info(atalk_plugged_conn(), atalk_slot_of(self), &info) ? info.idle_ns : 0);
 }
 
 static const member_t atalk_session_members[] = {
@@ -553,7 +554,7 @@ static const class_desc_t atalk_session_class = {
 
 static struct object *atalk_sessions_get(struct object *self, int index) {
     (void)self;
-    if (index < 0 || index >= ATALK_ASP_MAX_SESSIONS || !atalk_asp_session_in_use(index))
+    if (index < 0 || index >= ATALK_ASP_MAX_SESSIONS || !atalk_asp_session_in_use(atalk_plugged_conn(), index))
         return NULL;
     return object_cache_at(&g_session_objects, index, NULL);
 }

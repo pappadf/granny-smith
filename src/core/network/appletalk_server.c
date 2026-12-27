@@ -2763,26 +2763,27 @@ uint32_t afp_log_call_span(void) {
     return log_event_on(&afp_ev_call) ? log_span_new() : 0;
 }
 
-uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
-                            int out_max, int *out_len) {
+uint32_t afp_handle_command(const asp_call_t *call, uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len,
+                            uint8_t *out, int out_max, int *out_len) {
     // The server's tables are unlocked globals: single worker thread only
     EMU_THREAD_CHECK("afp_handle_command");
     // The call travels from the workstation's node to the server's, and is
     // the outermost span: the ASP command carrying it, opened first, took
     // its id (asp_command_call_span) and names it as parent.  So a refused
     // command is a call too.
-    unsigned ws = asp_command_node();
-    uint32_t pre = asp_command_call_span();
-    uint32_t span = log_event_span(
-        &afp_ev_call, atalk_afp_object(), pre, pre ? 0 : atalk_log_parent(g_afp_link ? g_afp_link->conn : NULL),
-        (unsigned)session_id, (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
+    unsigned ws = call ? call->node : 0;
+    uint32_t pre = call ? call->call_span : 0;
+    struct atalk_conn *conn = call ? call->conn : NULL;
+    uint32_t span =
+        log_event_span(&afp_ev_call, atalk_afp_object(), pre, pre ? 0 : atalk_log_parent(conn), (unsigned)session_id,
+                       (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
     int reply_len = 0;
     uint32_t result = afp_run_command(session_id, opcode, in, in_len, out, out_max, &reply_len);
     if (out_len)
         *out_len = reply_len;
     // Held, when the call answers a request, until the answer is through
-    atalk_log_end(g_afp_link ? g_afp_link->conn : NULL, &afp_ev_done, atalk_afp_object(), span, 0, (unsigned)session_id,
-                  (unsigned)opcode, afp_result_index(result), (unsigned)reply_len, (unsigned)ATALK_HOST_NODE, ws);
+    atalk_log_end(conn, &afp_ev_done, atalk_afp_object(), span, 0, (unsigned)session_id, (unsigned)opcode,
+                  afp_result_index(result), (unsigned)reply_len, (unsigned)ATALK_HOST_NODE, ws);
     return result;
 }
 

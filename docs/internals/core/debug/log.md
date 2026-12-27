@@ -177,7 +177,8 @@ text.
     a Command or Write;
   - when ASP opens the `cmd`, its client (AFP) gives the `call`'s id
     (`asp_client_t.call_span`), and AFP opens its call with it
-    (`asp_command_call_span`), a refused one included.
+    (`asp_call_t.call_span`, handed to the command), a refused one
+    included.
 
   A child can thus precede its parent in the stream; consumers match by
   id. A deferred command's replays repeat its call's id.

@@ -15,8 +15,9 @@
 #include <stdint.h>
 
 // One AFP command from session `session_id`.  Returns the AFP result code.
-uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
-                            int out_max, int *out_len);
+struct asp_call;
+uint32_t afp_handle_command(const struct asp_call *call, uint16_t session_id, uint8_t opcode, const uint8_t *in,
+                            int in_len, uint8_t *out, int out_max, int *out_len);
 
 // A span id for the next command's call, 0 when calls are not logged
 // (asp_client_t's call_span: the ASP command names it as parent first).

@@ -498,10 +498,10 @@ int atalk_afp_set_message(const char *message, char *err, size_t err_len) {
 
 // The ASP client: what a session's commands, status request and close mean.
 // `ctx` is the server the session is with; it is g_afp for the call.
-static uint32_t afp_asp_command(void *ctx, uint16_t session_ref, uint8_t opcode, const uint8_t *in, int in_len,
-                                uint8_t *out, int out_max, int *out_len) {
+static uint32_t afp_asp_command(void *ctx, const asp_call_t *call, uint16_t session_ref, uint8_t opcode,
+                                const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len) {
     afp_server_t *prev = afp_use_server(ctx);
-    uint32_t r = afp_handle_command(session_ref, opcode, in, in_len, out, out_max, out_len);
+    uint32_t r = afp_handle_command(call, session_ref, opcode, in, in_len, out, out_max, out_len);
     afp_use_server(prev);
     return r;
 }
@@ -510,7 +510,8 @@ static uint32_t afp_asp_call_span(void *ctx) {
     (void)ctx;
     return afp_log_call_span();
 }
-static void afp_asp_close(void *ctx, uint16_t session_ref) {
+static void afp_asp_close(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    (void)call;
     afp_server_t *prev = afp_use_server(ctx);
     afp_session_closed(session_ref);
     afp_use_server(prev);
@@ -519,20 +520,23 @@ static int afp_asp_status(void *ctx, uint8_t **out, size_t *out_len) {
     const afp_server_t *srv = ctx ? ctx : g_afp;
     return atalk_build_status_block(srv->object, AFP_MACHINE_TYPE, out, out_len);
 }
-static uint32_t afp_asp_open_forks(void *ctx, uint16_t session_ref) {
+static uint32_t afp_asp_open_forks(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    (void)call;
     (void)ctx; // forks are keyed by session, which is unique across servers
     return afp_session_open_forks(session_ref);
 }
 // A disabled server takes no new sessions: the workstation hears ServerBusy.
 // (The comment in atalk_afp_set_enabled always said so; nothing did it until
 // ASP gained a client.)
-static bool afp_asp_open(void *ctx, uint16_t session_ref) {
+static bool afp_asp_open(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    (void)call;
     afp_server_t *prev = afp_use_server(ctx);
     bool ok = afp_session_opened(session_ref);
     afp_use_server(prev);
     return ok;
 }
-static const char *afp_asp_version(void *ctx, uint16_t session_ref) {
+static const char *afp_asp_version(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    (void)call;
     (void)ctx;
     return afp_session_version(session_ref);
 }

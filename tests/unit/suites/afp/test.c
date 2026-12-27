@@ -177,14 +177,14 @@ static uint32_t rd32(const uint8_t *p) {
 static uint32_t call(uint8_t opcode) {
     g_reply_len = 0;
     memset(g_reply, 0, sizeof(g_reply));
-    return afp_handle_command(SESSION, opcode, g_req, g_req_len, g_reply, (int)sizeof(g_reply), &g_reply_len);
+    return afp_handle_command(NULL, SESSION, opcode, g_req, g_req_len, g_reply, (int)sizeof(g_reply), &g_reply_len);
 }
 
 // The same, for another session.
 static uint32_t call_as(uint16_t session, uint8_t opcode) {
     g_reply_len = 0;
     memset(g_reply, 0, sizeof(g_reply));
-    return afp_handle_command(session, opcode, g_req, g_req_len, g_reply, (int)sizeof(g_reply), &g_reply_len);
+    return afp_handle_command(NULL, session, opcode, g_req, g_req_len, g_reply, (int)sizeof(g_reply), &g_reply_len);
 }
 
 // --- share fixture ----------------------------------------------------------
@@ -3133,7 +3133,8 @@ TEST(a_command_refused_for_reply_room_has_no_effect) {
     put16(0x0001);
     put_path("f.txt");
     int len = 0;
-    ASSERT_EQ_INT((int)ERR_PARAM, (int)afp_handle_command(SESSION, OP_OPEN_FORK, g_req, g_req_len, g_reply, 2, &len));
+    ASSERT_EQ_INT((int)ERR_PARAM,
+                  (int)afp_handle_command(NULL, SESSION, OP_OPEN_FORK, g_req, g_req_len, g_reply, 2, &len));
     ASSERT_EQ_INT(0, (int)afp_fork_count_total());
 
     uint16_t other = 0x0048;
@@ -3141,7 +3142,7 @@ TEST(a_command_refused_for_reply_room_has_no_effect) {
     req_reset();
     put_pstr("AFPVersion 2.1");
     put_pstr("No User Authent");
-    ASSERT_EQ_INT((int)ERR_PARAM, (int)afp_handle_command(other, OP_LOGIN, g_req, g_req_len, g_reply, 1, &len));
+    ASSERT_EQ_INT((int)ERR_PARAM, (int)afp_handle_command(NULL, other, OP_LOGIN, g_req, g_req_len, g_reply, 1, &len));
     ASSERT_EQ_INT(0, (int)strlen(afp_session_version(other))); // not logged in
     afp_session_closed(other);
     fixture_down();
@@ -3345,7 +3346,8 @@ TEST(get_user_info_never_writes_past_the_reply_buffer) {
     put32(0);
     put16(0x0003); // User ID and Primary Group ID: 2 + 4 + 4 bytes
     int len = 0;
-    ASSERT_EQ_INT((int)ERR_PARAM, (int)afp_handle_command(SESSION, OP_GET_USER_INFO, g_req, g_req_len, buf, 6, &len));
+    ASSERT_EQ_INT((int)ERR_PARAM,
+                  (int)afp_handle_command(NULL, SESSION, OP_GET_USER_INFO, g_req, g_req_len, buf, 6, &len));
     for (int i = 6; i < (int)sizeof buf; i++)
         ASSERT_EQ_INT(0xEE, buf[i]);
     ASSERT_EQ_INT((int)ERR_OK, (int)call(OP_GET_USER_INFO)); // a real buffer
@@ -4337,8 +4339,8 @@ static uint16_t g_rvol;
 static uint32_t rcall(uint8_t opcode) {
     g_reply_len = 0;
     memset(g_reply, 0, sizeof(g_reply));
-    return stub_service_client[g_svc]->on_command(stub_service_ctx[g_svc], REMOTE_SESSION, opcode, g_req, g_req_len,
-                                                  g_reply, (int)sizeof(g_reply), &g_reply_len);
+    return stub_service_client[g_svc]->on_command(stub_service_ctx[g_svc], NULL, REMOTE_SESSION, opcode, g_req,
+                                                  g_req_len, g_reply, (int)sizeof(g_reply), &g_reply_len);
 }
 
 static void put_host_file(const char *path, const char *contents) {
@@ -4373,7 +4375,7 @@ static void remote_up(const char *tag, const char *uri) {
     if (!uri)
         snprintf(full_uri, sizeof full_uri, "dir://%s", g_src);
     ASSERT_TRUE(afp_remote_volume_add("Archive", "Remote", full_uri, g_cache, err, sizeof err) >= 0);
-    ASSERT_TRUE(stub_service_client[g_svc]->on_open(stub_service_ctx[g_svc], REMOTE_SESSION));
+    ASSERT_TRUE(stub_service_client[g_svc]->on_open(stub_service_ctx[g_svc], NULL, REMOTE_SESSION));
     req_reset();
     put_pstr("AFPVersion 2.1");
     put_pstr("No User Authent");
@@ -4387,7 +4389,7 @@ static void remote_up(const char *tag, const char *uri) {
 }
 
 static void remote_down(void) {
-    stub_service_client[g_svc]->on_close(stub_service_ctx[g_svc], REMOTE_SESSION);
+    stub_service_client[g_svc]->on_close(stub_service_ctx[g_svc], NULL, REMOTE_SESSION);
     char err[192];
     ASSERT_EQ_INT(0, atalk_afp_server_remove("Archive", err, sizeof err));
     rm_rf(g_src);
@@ -4549,14 +4551,14 @@ TEST(a_remote_volume_is_listed_and_fetched_on_demand_and_refuses_changes) {
     // The listing and the data stay in the cache: a later session is served
     // from it, with no request.
     uint32_t issued = afp_remote_requests_issued();
-    stub_service_client[g_svc]->on_close(stub_service_ctx[g_svc], REMOTE_SESSION);
+    stub_service_client[g_svc]->on_close(stub_service_ctx[g_svc], NULL, REMOTE_SESSION);
     char err[192];
     ASSERT_EQ_INT(0, atalk_afp_server_remove("Archive", err, sizeof err));
     ASSERT_TRUE(atalk_afp_server_add("Archive", err, sizeof err) > 0);
     char uri[400];
     snprintf(uri, sizeof uri, "dir://%s", g_src);
     ASSERT_TRUE(afp_remote_volume_add("Archive", "Remote", uri, g_cache, err, sizeof err) >= 0);
-    ASSERT_TRUE(stub_service_client[g_svc]->on_open(stub_service_ctx[g_svc], REMOTE_SESSION));
+    ASSERT_TRUE(stub_service_client[g_svc]->on_open(stub_service_ctx[g_svc], NULL, REMOTE_SESSION));
     req_reset();
     put_pstr("AFPVersion 2.1");
     put_pstr("No User Authent");

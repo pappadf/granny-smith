@@ -415,6 +415,10 @@ uint64_t atalk_now_ns(const atalk_conn_t *c) {
     return s ? (uint64_t)scheduler_time_ns(s) : 0;
 }
 
+asp_link_t *atalk_conn_asp(const atalk_conn_t *c) {
+    return c ? c->asp : NULL;
+}
+
 atalk_conn_t *atalk_plugged_conn(void) {
     return g_net.plugged;
 }
@@ -1516,7 +1520,6 @@ static void atalk_conn_plug_in(atalk_conn_t *c) {
     atalk_capture_epoch("a machine took the cable: guest time starts over");
     if (c->scc)
         scc_set_frame_sink(c->scc, llap_receive, c);
-    asp_plug(c->asp);
     afp_plug(c->afp);
     atalk_adsp_plug(c->adsp);
     atalk_ppc_plug(c->ppc);
@@ -1547,14 +1550,13 @@ static void atalk_conn_register_timers(atalk_conn_t *c) {
 static void atalk_conn_unplug(atalk_conn_t *c) {
     // Sessions first, top down: closing them hands the AFP layer its forks
     // back, and ADSP's close puts CLOSE advice on the wire.
-    atalk_asp_close_all_sessions();
+    atalk_asp_close_all_sessions(c->asp);
     atalk_aevt_plug(NULL);
     atalk_ppc_plug(NULL);
     atalk_adsp_plug(NULL);
     atalk_printer_plug(NULL);
     atalk_imagewriter_unplug();
     afp_plug(NULL);
-    asp_plug(NULL);
 
     // Then the transport: nothing above can call into it any more, so
     // requests are dropped without completing.
@@ -1582,7 +1584,7 @@ atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, s
     c->enabled = true;
     c->next_tid = 0x2000;
     c->nbp_next_lookup_id = 1;
-    c->asp = asp_link_new(c);
+    c->asp = asp_link_new(c, g_net.asp);
     c->afp = afp_link_new(c);
     c->adsp = atalk_adsp_link_new(c);
     c->ppc = atalk_ppc_link_new(c);
@@ -1679,7 +1681,7 @@ int atalk_set_enabled(bool enabled, char *err, size_t err_len) {
     if (!enabled) {
         // Detaching from the link strands every session; drop them rather than
         // leave forks and locks held by clients that can no longer be reached.
-        atalk_asp_close_all_sessions();
+        atalk_asp_close_all_sessions(c->asp);
         atalk_ppc_close_all("the stack was detached from the link");
         adsp_close_all(atalk_adsp_stack(), "the stack was detached from the link");
         atalk_printer_link_down();
