@@ -30,7 +30,6 @@ LOG_CLASS(atalk_printer);
 #define PRINTER_DEFAULT_OBJECT "Virtual LaserWriter"
 #define PRINTER_STATUS_IDLE    "status: idle"
 #define PRINTER_STATUS_OFFLINE "status: offline" // disabled: not advertised, takes no jobs
-#define PRINTER_STATUS_BUSY    "status: print spooler processing job"
 #define PRINTER_ENTITY_TYPE    "LaserWriter"
 // PAP_SENDDATA_GAP_NS (pap_server.h) is the gap between a frame the printer
 // has just sent (an OpenReply, a TRel, a reply to the workstation's read)
@@ -40,29 +39,6 @@ LOG_CLASS(atalk_printer);
 // had propagated, and it answered the new sequence number with the buffer it
 // had already sent (Inside AppleTalk 2e, ch. 10, "Duplicate filtration": a
 // new number means new data).
-// Spool-only builds: after answering a query, the driver may send bare
-// "%%EOF" writes while it decides what to do next; they are ignored while the
-// printer waits for the job.  This many in a row means no job is coming, and
-// the session is finished.  The bound only has to be past what a driver
-// sends between a query and its job (one or two); its equality with
-// PAP_MAX_FLOW_QUANTUM is a coincidence, not a relation.
-#define PAP_QUERY_PLACEHOLDER_LIMIT 8
-
-// The PostScript markers the spool-only printer answers queries by, found in
-// a stream the workstation splits anywhere: one window of the last bytes
-// seen, as long as the longest marker, serves all three.  Each had its own
-// window and its own copy of the sliding code.
-#define PAP_SCAN_WINDOW 32
-enum { PAP_MARK_FLUSH = 1u << 0, PAP_MARK_PATCHPREP = 1u << 1, PAP_MARK_FONTLIST = 1u << 2 };
-
-// With the interpreter linked (PLATEN=1) the capture is an optional copy of
-// the PostScript beside the PDF; without it the capture is the only output.
-#if GS_PLATEN
-#define PRINTER_CAPTURE_DEFAULT false
-#else
-#define PRINTER_CAPTURE_DEFAULT true
-#endif
-
 // A job's captured PostScript is held in memory and handed to the platform
 // (printer_sink_capture) when the job ends.  It went to a file under /tmp
 // -- a path the core has no business naming, and one the browser cannot
@@ -70,10 +46,6 @@ enum { PAP_MARK_FLUSH = 1u << 0, PAP_MARK_PATCHPREP = 1u << 1, PAP_MARK_FONTLIST
 #ifndef PRINTER_CAPTURE_MAX
 #define PRINTER_CAPTURE_MAX (32u * 1024u * 1024u)
 #endif
-
-// Kinds of PostScript queries we synthesize replies for (builds without the
-// interpreter; with PLATEN=1 a query is a job whose program prints its answer).
-typedef enum { PAP_QUERY_NONE = 0, PAP_QUERY_PATCH_STATUS, PAP_QUERY_FONT_LIST } pap_query_mode_t;
 
 // The printer's part of the network: its configuration and status, its
 // counters, and a job a closed connection left finishing.
@@ -85,10 +57,8 @@ struct pap_printer {
     uint8_t status_len;
     atalk_nbp_entry_t *nbp_entry;
     uint32_t job_counter;
-    bool patch_installed; // True once the PatchPrep procset has been uploaded
     bool capture; // Capture each job's PostScript for the platform
     atalk_printer_stats_t stats;
-#if GS_PLATEN
     // A job that outlives its connection.  The LaserWriter 7.0 driver closes
     // the connection the instant its last write (the one carrying EOF) is
     // acknowledged, without waiting for the printer; a LaserWriter has the
@@ -96,7 +66,7 @@ struct pap_printer {
     // page's worker (the ring transport) its FINISHED arrives in host time,
     // long after that close at turbo speed, so the job must not go down with
     // the session: it stays with the bridge, its events go to
-    // pap_platen_detached_event, and an OpenConn meanwhile is answered busy.
+    // pap_job_detached_event, and an OpenConn meanwhile is answered busy.
     // `detached_eof` says the close overtook an unacknowledged feed: the
     // EOF's FINISH goes out at its FED.  `detached_rx` is a last transaction
     // that was complete (it carried the EOF) but still waited for the job's
@@ -107,7 +77,6 @@ struct pap_printer {
     uint16_t detached_rx_seq;
     size_t detached_rx_len;
     uint8_t detached_rx[PAP_MAX_FLOW_QUANTUM * PAP_MAX_DATA_SIZE];
-#endif
     // The connection whose session holds the printer, or held it last: the
     // one printer takes one workstation at a time, its job's events go to
     // that session, and disabling or restarting the printer ends it.  NULL
@@ -115,32 +84,20 @@ struct pap_printer {
     struct pap_link *client;
 };
 
-// The LaserWriter's job on a PAP session (pap_session_t): what it has read,
-// the queries it answers and the output owed to the workstation.
+// The LaserWriter's job on a PAP session (pap_session_t): what it has read
+// and the output owed to the workstation.
 typedef struct {
     bool eof_pending;
-    bool blocked_for_reply;
     byteq_t capture; // this job's PostScript, when capturing
     uint32_t job_id;
     size_t bytes_received;
-    char pending_reply[PRINTER_STATUS_MAX + 1];
-    uint8_t pending_reply_len;
-    bool pending_reply_ready;
-    char scan[PAP_SCAN_WINDOW]; // the stream's last bytes, for pap_scan
-    uint8_t scan_len;
-    bool query_detected;
-    bool query_waiting_job;
-    uint8_t query_placeholder_eofs;
-    bool expecting_patch; // Query requested a PatchPrep upload before the job
-    bool patch_active; // Currently ingesting a PatchPrep payload
-    pap_query_mode_t query_mode;
-    bool font_query_detected;
-    // Interpreter output (PLATEN=1) waiting for the workstation's read
-    // credits, and the end-of-job EOF that follows the last of it.
+    // The job's output (laserwriter_job_read_output) waiting for the
+    // workstation's read credits, and the end-of-job EOF that follows the
+    // last of it.
     byteq_t reply; // bounded by LASERWRITER_OUTPUT_MAX, as the output it drains
     bool reply_eof_pending;
-    // One SendData transaction's data (PLATEN=1): the fragments are
-    // gathered here and fed to the interpreter as one piece when the
+    // One SendData transaction's data: the fragments are
+    // gathered here and fed to the job as one piece when the
     // transaction completes — at most one flow quantum (PAP_MAX_FLOW_QUANTUM
     // packets of PAP_MAX_DATA_SIZE), the FEED record's bound.
     uint8_t rx[PAP_MAX_FLOW_QUANTUM * PAP_MAX_DATA_SIZE];
@@ -184,36 +141,23 @@ static int pap_build_status_payload(uint8_t socket_id, uint8_t flow_quantum, uin
                                     size_t out_max);
 static void pap_session_finish(pap_link_t *pap, bool success, const char *reason, bool notify_client);
 static void pap_session_abort(pap_link_t *pap, const char *reason);
-#if GS_PLATEN
-static bool pap_platen_detach_job(pap_link_t *pap, bool clean_close);
-static void pap_platen_forget_detached(void);
-static void pap_platen_detached_event(pap_link_t *pap, laserwriter_event_t event, const char *detail);
-#endif
+static bool pap_job_detach(pap_link_t *pap, bool clean_close);
+static void pap_job_forget_detached(void);
+static void pap_job_detached_event(pap_link_t *pap, laserwriter_event_t event, const char *detail);
 static void pap_capture_deliver(lw_session_t *sess, uint32_t job_id, bool complete);
 static void pap_update_progress_status(pap_link_t *pap);
-#if !GS_PLATEN
-static void pap_queue_postscript_reply(pap_link_t *pap, const char *text);
-static unsigned pap_scan(lw_session_t *sess, const uint8_t *data, int len);
-static bool pap_consume_query_eof(pap_link_t *pap, lw_session_t *sess);
-static void pap_handle_patch_complete(pap_link_t *pap, lw_session_t *sess);
-static bool pap_finalize_job(pap_link_t *pap, const char *reason);
-static void pap_queue_font_list_reply(pap_link_t *pap);
-static bool pap_fragment_is_placeholder_eof(const atp_response_fragment_t *fragment);
-#endif
 static bool pap_status_queue_enqueue(pap_link_t *pap, const ddp_header_t *ddp, const atp_packet_t *atp);
 static pap_held_read_t *pap_status_queue_head(pap_link_t *pap);
 static void pap_status_queue_pop(pap_link_t *pap);
 static void pap_status_queue_drain(pap_link_t *pap, const char *text, bool eof_on_last);
 static bool pap_try_deliver_pending_reply(pap_link_t *pap);
-#if GS_PLATEN
 static void pap_reply_bytes_append(pap_link_t *pap, const uint8_t *data, size_t len);
-static void pap_platen_pull_output(pap_link_t *pap);
-static void pap_platen_ingest_fragment(pap_link_t *pap, lw_session_t *sess, const atp_response_fragment_t *fragment);
-static void pap_platen_transaction_done(pap_link_t *pap, lw_session_t *sess, uint16_t seq);
-static void pap_platen_flush_rx(pap_link_t *pap, lw_session_t *sess);
-static void pap_platen_finalize_job(pap_link_t *pap);
-static void pap_platen_event(laserwriter_event_t event, const char *detail, void *ctx);
-#endif
+static void pap_job_pull_output(pap_link_t *pap);
+static void pap_job_ingest_fragment(pap_link_t *pap, lw_session_t *sess, const atp_response_fragment_t *fragment);
+static void pap_job_transaction_done(pap_link_t *pap, lw_session_t *sess, uint16_t seq);
+static void pap_job_flush_rx(pap_link_t *pap, lw_session_t *sess);
+static void pap_job_finalize(pap_link_t *pap);
+static void pap_job_event(laserwriter_event_t event, const char *detail, void *ctx);
 static int pap_append_crlf(const char *text, char *out, size_t out_len);
 static void pap_completion_set(pap_link_t *pap, uint8_t conn_id, const char *text, const atalk_socket_addr_t *addr);
 static void pap_completion_clear(pap_link_t *pap);
@@ -246,31 +190,13 @@ static void pap_schedule_senddata(pap_link_t *pap) {
     pap_session_schedule_read(&pap->s, PAP_SENDDATA_GAP_NS);
 }
 
-// Forgets the query state machine -- all of it at a job's end; all but the
-// PatchPrep expectation when a query's EOF is consumed (the upload it asked
-// for comes next).  Four copies each reset their own subset of it.
-static void pap_query_reset(lw_session_t *sess, bool keep_patch) {
-    sess->query_detected = false;
-    sess->query_waiting_job = false;
-    sess->query_placeholder_eofs = 0;
-    sess->query_mode = PAP_QUERY_NONE;
-    sess->font_query_detected = false;
-    sess->scan_len = 0;
-    if (!keep_patch) {
-        sess->expecting_patch = false;
-        sess->patch_active = false;
-    }
-}
-
 // Resets the active session, canceling pending ATP requests and dropping the capture.
 static void lw_session_reset(pap_link_t *pap) {
     pap_session_reset(&pap->s); // its timers, SendData, Tickle and held reads
     byteq_free(&pap->session.capture);
     // A connection that goes away mid-job takes its interpreter with it --
     // unless the job was detached at a clean close (its data is complete)
-#if GS_PLATEN
     if (!g_printer->detached_job)
-#endif
         laserwriter_job_abort();
     byteq_free(&pap->session.reply);
     pap->session.reply_eof_pending = false;
@@ -279,13 +205,8 @@ static void lw_session_reset(pap_link_t *pap) {
     pap->session.rx_eof = false;
     pap->session.rx_pending = false;
     pap->session.eof_pending = false;
-    pap->session.blocked_for_reply = false;
     pap->session.job_id = 0;
     pap->session.bytes_received = 0;
-    pap->session.pending_reply[0] = '\0';
-    pap->session.pending_reply_len = 0;
-    pap->session.pending_reply_ready = false;
-    pap_query_reset(&pap->session, false);
 }
 
 // Updates the status string with formatted text (truncated to the PAP maximum).
@@ -371,21 +292,17 @@ static void pap_session_finish(pap_link_t *pap, bool success, const char *reason
     if (closing_conn)
         pap_completion_set(pap, closing_conn, final_msg, &pap->s.client);
 
-#if GS_PLATEN
     // A clean close after the EOF leaves the job to finish on its own
-    bool detached = pap_platen_detach_job(pap, success);
-#endif
+    bool detached = pap_job_detach(pap, success);
     lw_session_reset(pap);
     if (!g_printer->enabled) {
         pap_printer_set_status_offline();
         return;
     }
-#if GS_PLATEN
     if (detached) {
         pap_update_progress_status(pap);
         return;
     }
-#endif
     pap_printer_set_status_fmt("%s", final_msg);
 }
 
@@ -424,21 +341,13 @@ static bool pap_capture_fragment(pap_link_t *pap, lw_session_t *sess, const uint
 
 // Updates the status string with the current job progress.
 static void pap_update_progress_status(pap_link_t *pap) {
-#if GS_PLATEN
     if (!pap->s.active && !g_printer->detached_job)
         return;
-#else
-    if (!pap->s.active)
-        return;
-#endif
-#if GS_PLATEN
-    // Composed from the interpreter's facts: the job name and pages shown so far
+    // Composed by the job: with the interpreter, the job name and pages
+    // shown so far; without it, the spooler's busy line
     char text[PRINTER_STATUS_MAX + 1];
     laserwriter_job_status(text, sizeof(text));
     pap_printer_set_status_fmt("%s", text);
-#else
-    pap_printer_set_status_fmt("%s", PRINTER_STATUS_BUSY);
-#endif
 }
 
 // The session cannot go on: the connection timer ran out (a session idle
@@ -454,165 +363,6 @@ static void pap_session_fail(pap_session_t *s, pap_session_failure_t why) {
         pap_session_abort(pap, "senddata submit");
     }
 }
-
-#if !GS_PLATEN
-
-// Queues a short reply string (e.g., PostScript '=' output) for delivery over the status channel.
-static void pap_queue_postscript_reply(pap_link_t *pap, const char *text) {
-    if (!text || !pap->s.active)
-        return;
-    size_t len = strlen(text);
-    if (len > PRINTER_STATUS_MAX)
-        len = PRINTER_STATUS_MAX;
-    memcpy(pap->session.pending_reply, text, len);
-    pap->session.pending_reply[len] = '\0';
-    pap->session.pending_reply_len = (uint8_t)len;
-    pap->session.pending_reply_ready = true;
-    pap->session.blocked_for_reply = true;
-    LOG(2, "pap: queued synthetic PostScript reply '%s'", pap->session.pending_reply);
-    pap_log_session_state(pap, "queue-reply");
-    pap_try_deliver_pending_reply(pap);
-}
-
-// Queues a newline-delimited list of built-in fonts for font queries.
-static void pap_queue_font_list_reply(pap_link_t *pap) {
-    static const char *k_font_names[] = {"Courier",
-                                         "Courier-Bold",
-                                         "Courier-Oblique",
-                                         "Courier-BoldOblique",
-                                         "Helvetica",
-                                         "Helvetica-Bold",
-                                         "Helvetica-Oblique",
-                                         "Helvetica-BoldOblique",
-                                         "Times-Roman",
-                                         "Times-Bold",
-                                         "Times-Italic",
-                                         "Times-BoldItalic",
-                                         "Symbol",
-                                         "*"};
-    char buffer[PRINTER_STATUS_MAX + 1];
-    size_t offset = 0;
-    size_t total = sizeof(k_font_names) / sizeof(k_font_names[0]);
-    for (size_t i = 0; i < total; i++) {
-        const char *name = k_font_names[i];
-        size_t name_len = strlen(name);
-        if (name_len == 0)
-            continue;
-        if (offset + name_len >= sizeof(buffer))
-            break;
-        memcpy(&buffer[offset], name, name_len);
-        offset += name_len;
-        if (i + 1 < total && offset + 1 < sizeof(buffer))
-            buffer[offset++] = '\n';
-    }
-    if (offset >= sizeof(buffer))
-        offset = sizeof(buffer) - 1;
-    buffer[offset] = '\0';
-    LOG(2, "pap: queued synthetic font list reply (%zu bytes)", offset);
-    pap_queue_postscript_reply(pap, buffer);
-}
-
-static const struct {
-    const char *text;
-    unsigned mark;
-} k_pap_marks[] = {
-    {"= flush",               PAP_MARK_FLUSH    },
-    {"PatchPrep",             PAP_MARK_PATCHPREP},
-    {"%%?BeginFontListQuery", PAP_MARK_FONTLIST },
-};
-
-// Feeds bytes through the window; returns the markers that end in them.
-static unsigned pap_scan(lw_session_t *sess, const uint8_t *data, int len) {
-    unsigned found = 0;
-    for (int i = 0; data && i < len; i++) {
-        if (sess->scan_len == sizeof(sess->scan)) {
-            memmove(sess->scan, sess->scan + 1, sizeof(sess->scan) - 1);
-            sess->scan_len--;
-        }
-        sess->scan[sess->scan_len++] = (char)data[i];
-        for (size_t k = 0; k < sizeof(k_pap_marks) / sizeof(k_pap_marks[0]); k++) {
-            size_t n = strlen(k_pap_marks[k].text);
-            if (sess->scan_len >= n && memcmp(sess->scan + sess->scan_len - n, k_pap_marks[k].text, n) == 0)
-                found |= k_pap_marks[k].mark;
-        }
-    }
-    return found;
-}
-
-// Consumes the EOF from the query handshake so the workstation can submit the real job.
-static bool pap_consume_query_eof(pap_link_t *pap, lw_session_t *sess) {
-    if (!sess || !sess->query_waiting_job)
-        return false;
-    LOG(2, "pap: query handshake complete, awaiting real job");
-    pap_query_reset(sess, true);
-    sess->eof_pending = false;
-    sess->bytes_received = 0;
-    byteq_clear(&sess->capture); // the real job replaces the query
-    if (pap->s.active && !sess->blocked_for_reply)
-        pap_schedule_senddata(pap);
-    return true;
-}
-
-// Handles the completion of a PatchPrep upload without terminating the session.
-static void pap_handle_patch_complete(pap_link_t *pap, lw_session_t *sess) {
-    if (!sess)
-        return;
-    LOG(2, "pap: PatchPrep upload complete; retaining session for job");
-    sess->eof_pending = false;
-    sess->bytes_received = 0;
-    pap_query_reset(sess, false);
-    g_printer->patch_installed = true;
-    // LaserWriter returns "1" after PatchPrep installs so the Mac skips re-sending it
-    pap_queue_postscript_reply(pap, "1");
-    byteq_clear(&sess->capture); // the real job replaces the PatchPrep upload
-    if (pap->s.active && !sess->blocked_for_reply)
-        pap_schedule_senddata(pap);
-}
-
-// Hands over the capture, reports completion, and primes the session for another job.
-static bool pap_finalize_job(pap_link_t *pap, const char *reason) {
-    lw_session_t *sess = &pap->session;
-    if (!pap->s.active)
-        return false;
-
-    uint32_t completed_job = sess->job_id;
-    LOG(2, "pap: job %u complete (%s)", completed_job, reason ? reason : "done");
-    g_printer->stats.jobs++;
-    pap_capture_deliver(sess, completed_job, true);
-
-    pap_printer_set_status_idle();
-    pap_status_queue_drain(pap, PRINTER_STATUS_IDLE, false);
-
-    sess->pending_reply_ready = false;
-    sess->blocked_for_reply = false;
-    sess->pending_reply[0] = '\0';
-    sess->eof_pending = false;
-    sess->bytes_received = 0;
-    pap_query_reset(sess, false);
-
-    sess->job_id = ++g_printer->job_counter;
-    LOG(4, "pap: prepared for next job %u", sess->job_id);
-    return true;
-}
-
-// Returns true when the fragment payload is just a "%%EOF" marker (optionally CR/LF).
-// Only asked while the printer waits for the job after a query, and only of
-// an EOF-flagged write of five or six bytes: a real document's closing
-// %%EOF comes after its body, whose first byte ends the wait.
-static bool pap_fragment_is_placeholder_eof(const atp_response_fragment_t *fragment) {
-    if (!fragment || fragment->data_len < 5 || fragment->data_len > 6)
-        return false;
-    const uint8_t *d = fragment->data;
-    if (!d)
-        return false;
-    if (d[0] != '%' || d[1] != '%' || d[2] != 'E' || d[3] != 'O' || d[4] != 'F')
-        return false;
-    if (fragment->data_len == 6 && d[5] != '\r' && d[5] != '\n')
-        return false;
-    return true;
-}
-
-#endif // !GS_PLATEN
 
 // Clears all queued SendData credits for the active session.
 // Stores a SendData request so we can answer it when data becomes available.
@@ -652,18 +402,16 @@ static int pap_append_crlf(const char *text, char *out, size_t out_len) {
     return len;
 }
 
-#if GS_PLATEN
-
-// Queues interpreter output for the workstation's read credits.  It drains
+// Queues the job's output for the workstation's read credits.  It drains
 // the job's output queue, and is bounded as that is; it grew without bound.
 static void pap_reply_bytes_append(pap_link_t *pap, const uint8_t *data, size_t len) {
     if (data && len && !byteq_append(&pap->session.reply, data, len, LASERWRITER_OUTPUT_MAX))
         LOG(1, "pap: dropping %zu reply bytes (past %u, or out of memory)", len, LASERWRITER_OUTPUT_MAX);
 }
 
-// Moves everything the interpreter wrote since the last pull into the
+// Moves everything the job wrote since the last pull into the
 // reply queue and tries to send it on the queued credits.
-static void pap_platen_pull_output(pap_link_t *pap) {
+static void pap_job_pull_output(pap_link_t *pap) {
     uint8_t chunk[PAP_MAX_DATA_SIZE];
     size_t n;
     bool any = false;
@@ -678,7 +426,7 @@ static void pap_platen_pull_output(pap_link_t *pap) {
     }
 }
 
-// Sends queued interpreter output on the pending SendData credits, at most
+// Sends the job's queued output on the pending SendData credits, at most
 // one PAP data unit per credit, with EOF on the unit that ends a finished
 // job's output (an empty one when nothing is left to say).
 static bool pap_try_deliver_pending_reply(pap_link_t *pap) {
@@ -704,37 +452,12 @@ static bool pap_try_deliver_pending_reply(pap_link_t *pap) {
     }
     if (!sent)
         return false;
-    // The next SendData is issued by the interpreter's events (OPENED,
+    // The next SendData is issued by the job's events (OPENED,
     // FED, FINISHED), never by a delivery: a read must not go out while a
     // feed is unacknowledged.
     pap_log_session_state(pap, "deliver-reply");
     return true;
 }
-
-#else // !GS_PLATEN
-
-// Sends a stored reply string out on the oldest pending SendData credit.
-static bool pap_try_deliver_pending_reply(pap_link_t *pap) {
-    if (!pap->session.pending_reply_ready)
-        return false;
-    pap_held_read_t *credit = pap_status_queue_head(pap);
-    if (!credit)
-        return false;
-    char line[PRINTER_STATUS_MAX + 3];
-    int len = pap_append_crlf(pap->session.pending_reply, line, sizeof(line));
-    LOG(2, "PAP -> Mac StatusData conn=%u bytes=%d source=postscript-reply", (unsigned)credit->atp.user[0], len);
-    pap_send_data_response(&credit->ddp, &credit->atp, credit->atp.user[0], (len > 0) ? (const uint8_t *)line : NULL,
-                           len, false);
-    pap_status_queue_pop(pap);
-    pap->session.pending_reply_ready = false;
-    pap->session.blocked_for_reply = false;
-    pap_log_session_state(pap, "deliver-reply");
-    if (pap->s.active && !pap->s.awaiting)
-        pap_schedule_senddata(pap);
-    return true;
-}
-
-#endif // GS_PLATEN
 
 // Flushes queued SendData credits with a specific text (or EOF) before teardown.
 static void pap_status_queue_drain(pap_link_t *pap, const char *text, bool eof_on_last) {
@@ -803,11 +526,11 @@ static void pap_log_session_state(pap_link_t *pap, const char *tag) {
     if (!pap->s.active)
         return;
     LOG(5,
-        "pap: state[%s] conn=%u job=%u awaiting=%d blocked=%d pendingCredits=%u inflightSeq=%u eofPending=%d "
-        "replyReady=%d bytes=%zu",
+        "pap: state[%s] conn=%u job=%u awaiting=%d pendingCredits=%u inflightSeq=%u eofPending=%d "
+        "replyBytes=%zu bytes=%zu",
         tag ? tag : "-", (unsigned)pap->s.conn_id, (unsigned)pap->session.job_id, pap->s.awaiting ? 1 : 0,
-        pap->session.blocked_for_reply ? 1 : 0, (unsigned)pap->s.held_count, (unsigned)pap->s.inflight_seq,
-        pap->session.eof_pending ? 1 : 0, pap->session.pending_reply_ready ? 1 : 0, pap->session.bytes_received);
+        (unsigned)pap->s.held_count, (unsigned)pap->s.inflight_seq, pap->session.eof_pending ? 1 : 0,
+        byteq_len(&pap->session.reply), pap->session.bytes_received);
 }
 
 // Returns a readable label for a PAP function code or NULL when unknown.
@@ -889,16 +612,6 @@ static bool pap_issue_senddata_request(pap_link_t *pap) {
     return pap_session_read(&pap->s);
 }
 
-// The printer reads no more while the workstation's reads wait for output.
-static bool pap_may_read(pap_session_t *s) {
-    pap_link_t *pap = PAP_OF(s);
-    if (pap->session.blocked_for_reply) {
-        LOG(6, "pap: skipping SendData issue (blocked_for_reply pendingCredits=%u)", (unsigned)pap->s.held_count);
-        return false;
-    }
-    return true;
-}
-
 static void pap_read_sent(pap_session_t *s, uint16_t seq) {
     pap_link_t *pap = PAP_OF(s);
     LOG(2, "pap: SendData conn=%u seq=%u quantum=%u pendingCredits=%u", pap->s.conn_id, seq, (unsigned)pap->s.quantum,
@@ -906,7 +619,7 @@ static void pap_read_sent(pap_session_t *s, uint16_t seq) {
     pap_log_session_state(pap, "senddata-issue");
 }
 
-// One Data packet of a SendData response: captured (and, with the interpreter, fed).
+// One Data packet of a SendData response: captured (on request) and gathered for the job.
 static void pap_handle_data_fragment(pap_session_t *s, const atp_response_fragment_t *fragment) {
     pap_link_t *pap = PAP_OF(s);
     lw_session_t *sess = &pap->session;
@@ -930,109 +643,23 @@ static void pap_handle_data_fragment(pap_session_t *s, const atp_response_fragme
     }
     if (fragment->duplicate)
         return;
-#if GS_PLATEN
-    // Every byte goes to the interpreter as it arrived; no query heuristics
-    pap_platen_ingest_fragment(pap, sess, fragment);
-#else
-    bool placeholder_eof = false;
-    if (sess->query_waiting_job && fragment->user[2])
-        placeholder_eof = pap_fragment_is_placeholder_eof(fragment);
-
-    unsigned marks = pap_scan(sess, fragment->data, fragment->data_len);
-    bool patch_token = (marks & PAP_MARK_PATCHPREP) != 0;
-    bool font_query_token = (marks & PAP_MARK_FONTLIST) != 0;
-    if (patch_token && sess->query_detected && sess->query_waiting_job && !sess->expecting_patch &&
-        !g_printer->patch_installed) {
-        sess->expecting_patch = true;
-        LOG(2, "pap: PatchPrep query detected; expecting upload");
-    }
-    if (font_query_token && !sess->font_query_detected) {
-        sess->font_query_detected = true;
-        sess->query_mode = PAP_QUERY_FONT_LIST;
-        LOG(2, "pap: detected PostScript font list query prolog");
-    }
-
-    if (placeholder_eof) {
-        sess->query_placeholder_eofs++;
-        LOG(3, "pap: ignoring placeholder EOF while waiting for job (count=%u)",
-            (unsigned)sess->query_placeholder_eofs);
-        if (sess->query_placeholder_eofs >= PAP_QUERY_PLACEHOLDER_LIMIT) {
-            LOG(1, "pap: placeholder EOF limit reached; finishing session");
-            sess->query_waiting_job = false;
-            sess->query_placeholder_eofs = 0;
-            sess->eof_pending = true;
-        }
-    } else if (fragment->data_len > 0) {
-        // Without the interpreter the capture is the job's only output: always kept
-        if (!pap_capture_fragment(pap, sess, fragment->data, (size_t)fragment->data_len))
-            return;
-        sess->bytes_received += (size_t)fragment->data_len;
-        g_printer->stats.bytes += (uint64_t)fragment->data_len;
-        pap_update_progress_status(pap);
-        bool flush_sequence = (marks & PAP_MARK_FLUSH) != 0;
-        if (!sess->query_detected && flush_sequence) {
-            sess->query_detected = true;
-            sess->query_waiting_job = true;
-            sess->query_placeholder_eofs = 0;
-            if (sess->font_query_detected) {
-                sess->query_mode = PAP_QUERY_FONT_LIST;
-                LOG(2, "pap: detected font list query; sending built-in names");
-                pap_queue_font_list_reply(pap);
-            } else {
-                sess->query_mode = PAP_QUERY_PATCH_STATUS;
-                const char *patch_reply = g_printer->patch_installed ? "1" : "0";
-                LOG(2, "pap: detected query flush sequence; reply=%s (patch_installed=%d)", patch_reply,
-                    g_printer->patch_installed ? 1 : 0);
-                pap_queue_postscript_reply(pap, patch_reply);
-            }
-        } else if (sess->query_waiting_job && sess->query_mode != PAP_QUERY_FONT_LIST) {
-            sess->query_waiting_job = false;
-            sess->query_placeholder_eofs = 0;
-            sess->query_mode = PAP_QUERY_NONE;
-            if (sess->expecting_patch && !sess->patch_active) {
-                sess->patch_active = true;
-                LOG(2, "pap: PatchPrep payload upload in progress");
-            } else {
-                LOG(2, "pap: real job payload detected after query");
-            }
-        }
-    }
-    if (fragment->user[2] && !placeholder_eof)
-        sess->eof_pending = true;
-#endif // GS_PLATEN
+    // Every byte goes to the job as it arrived
+    pap_job_ingest_fragment(pap, sess, fragment);
 }
 
 // A SendData transaction ended: read on, or finalize the job.
 static void pap_handle_data_complete(pap_session_t *s, atp_request_result_t result, uint16_t completed_seq) {
     pap_link_t *pap = PAP_OF(s);
     lw_session_t *sess = &pap->session;
-    LOG(4, "pap: SendData complete seq=%u result=%d eof_pending=%d blocked=%d pendingCredits=%u",
-        (unsigned)completed_seq, (int)result, sess->eof_pending ? 1 : 0, sess->blocked_for_reply ? 1 : 0,
-        (unsigned)pap->s.held_count);
+    LOG(4, "pap: SendData complete seq=%u result=%d eof_pending=%d pendingCredits=%u", (unsigned)completed_seq,
+        (int)result, sess->eof_pending ? 1 : 0, (unsigned)pap->s.held_count);
     pap_log_session_state(pap, "senddata-complete");
 
     switch (result) {
     case ATP_REQUEST_RESULT_OK:
-#if GS_PLATEN
-        // The transaction's data goes to the interpreter as one piece; the
-        // next read waits for its acknowledgement (or for OPENED)
-        pap_platen_transaction_done(pap, sess, completed_seq);
-#else
-        if (sess->eof_pending) {
-            if (pap_consume_query_eof(pap, sess))
-                break;
-            if (sess->patch_active) {
-                pap_handle_patch_complete(pap, sess);
-                break;
-            }
-            if (pap_finalize_job(pap, "EOF received") && pap->s.active && !sess->blocked_for_reply)
-                pap_schedule_senddata(pap);
-            break;
-        }
-        if (pap->s.active && !sess->blocked_for_reply) {
-            pap_schedule_senddata(pap);
-        }
-#endif // GS_PLATEN
+        // The transaction's data goes to the job as one piece; the next
+        // read waits for its acknowledgement (or for OPENED)
+        pap_job_transaction_done(pap, sess, completed_seq);
         break;
     case ATP_REQUEST_RESULT_TIMEOUT:
         LOG(1, "pap: SendData timeout (seq=%u)", (unsigned)completed_seq);
@@ -1047,7 +674,6 @@ static void pap_handle_data_complete(pap_session_t *s, atp_request_result_t resu
 static const pap_session_ops_t k_lw_ops = {.data = pap_handle_data_fragment,
                                            .read_done = pap_handle_data_complete,
                                            .fail = pap_session_fail,
-                                           .may_read = pap_may_read,
                                            .read_sent = pap_read_sent};
 
 // Handles incoming PAP OpenConn requests.  Busy is said only when the
@@ -1079,8 +705,8 @@ static void pap_handle_open(pap_link_t *pap, const ddp_header_t *ddp, atp_packet
         pap->session.job_id = ++g_printer->job_counter;
         pap->session.bytes_received = 0;
         g_printer->client = pap;
-        if (laserwriter_job_available() && !laserwriter_job_begin(pap->s.conn, pap->session.job_id)) {
-            // No interpreter, no job: busy is the only honest answer
+        if (!laserwriter_job_begin(pap->s.conn, pap->session.job_id)) {
+            // No job: busy is the only honest answer
             result = PAP_RESULT_BUSY;
             lw_session_reset(pap);
         } else {
@@ -1108,10 +734,8 @@ static void pap_handle_open(pap_link_t *pap, const ddp_header_t *ddp, atp_packet
         LOG(10, "pap: session opened conn=%u job=%u clientSock=%u clientFlow=%u clientAddr=%u.%u.%u", conn_id,
             pap->session.job_id, pap->s.client.socket, pap->s.client_quantum, pap->s.client.net, pap->s.client.node,
             pap->s.client.socket);
-        // With the interpreter the OpenReply went out at once ("starting
-        // up"); the first SendData follows its OPENED (pap_platen_event)
-        if (!laserwriter_job_available())
-            pap_schedule_senddata(pap);
+        // The OpenReply went out at once; the first SendData follows the
+        // job's OPENED (pap_job_event)
     }
 }
 
@@ -1171,7 +795,7 @@ static void pap_handle_status_read(pap_link_t *pap, const ddp_header_t *ddp, atp
         } else {
             LOG(3, "pap: queued SendData credit conn=%u seq=%u depth=%u", (unsigned)conn_id, (unsigned)seq,
                 (unsigned)pap->s.held_count);
-            // With the interpreter a credit waits for the program's own
+            // A credit waits for the job's own
             // output, as a LaserWriter's does: the read channel carries
             // replies and EOF, never status (that is SendStatus's job).
             // Answering it with a status line made LaserWriter 8 take the
@@ -1262,11 +886,9 @@ static void pap_socket_request_handler(const ddp_header_t *ddp, atp_packet_t *re
     LOG_INDENT(-4);
 }
 
-#if GS_PLATEN
-
-// Captures (on request) and gathers one data fragment for the interpreter;
+// Captures (on request) and gathers one data fragment for the job;
 // the transaction's data is fed as one piece when it completes.
-static void pap_platen_ingest_fragment(pap_link_t *pap, lw_session_t *sess, const atp_response_fragment_t *fragment) {
+static void pap_job_ingest_fragment(pap_link_t *pap, lw_session_t *sess, const atp_response_fragment_t *fragment) {
     if (fragment->data_len > 0 && fragment->data) {
         g_printer->stats.bytes += (uint64_t)fragment->data_len;
         if (g_printer->capture && !pap_capture_fragment(pap, sess, fragment->data, (size_t)fragment->data_len))
@@ -1285,11 +907,11 @@ static void pap_platen_ingest_fragment(pap_link_t *pap, lw_session_t *sess, cons
         sess->rx_eof = true;
 }
 
-// A SendData transaction completed: its data (and EOF) go to the
-// interpreter.  The first job on a connection was opened at OpenConn; a
+// A SendData transaction completed: its data (and EOF) go to the job
+// (laserwriter_job.h).  The first job on a connection was opened at OpenConn; a
 // later one opens here, on its first data, and the data waits for OPENED.
 // An empty transaction without EOF is a zero-length write: read again.
-static void pap_platen_transaction_done(pap_link_t *pap, lw_session_t *sess, uint16_t seq) {
+static void pap_job_transaction_done(pap_link_t *pap, lw_session_t *sess, uint16_t seq) {
     sess->rx_seq = seq;
     if (sess->rx_len == 0 && !sess->rx_eof) {
         pap_schedule_senddata(pap);
@@ -1304,13 +926,13 @@ static void pap_platen_transaction_done(pap_link_t *pap, lw_session_t *sess, uin
         sess->rx_pending = true;
         return;
     }
-    pap_platen_flush_rx(pap, sess);
+    pap_job_flush_rx(pap, sess);
 }
 
-// Hands the gathered transaction to the interpreter: a FEED for its data
+// Hands the gathered transaction to the job: a FEED for its data
 // (the EOF, if any, becomes a FINISH after the acknowledgement), or a FINISH
 // at once for a bare EOF.
-static void pap_platen_flush_rx(pap_link_t *pap, lw_session_t *sess) {
+static void pap_job_flush_rx(pap_link_t *pap, lw_session_t *sess) {
     sess->rx_pending = false;
     if (sess->rx_len > 0) {
         sess->bytes_received += sess->rx_len;
@@ -1337,7 +959,7 @@ static void pap_platen_flush_rx(pap_link_t *pap, lw_session_t *sess) {
 // Ends the job at FINISHED: the document went to the platform sink already;
 // the output is followed by EOF on the read channel, the session is primed
 // for the next job, and a read goes out for it.
-static void pap_platen_finalize_job(pap_link_t *pap) {
+static void pap_job_finalize(pap_link_t *pap) {
     lw_session_t *sess = &pap->session;
     if (!pap->s.active)
         return;
@@ -1345,7 +967,7 @@ static void pap_platen_finalize_job(pap_link_t *pap) {
     LOG(2, "pap: job %u complete (%s)", completed_job, laserwriter_job_last_outcome());
     g_printer->stats.jobs++;
     pap_capture_deliver(sess, completed_job, true);
-    pap_platen_pull_output(pap);
+    pap_job_pull_output(pap);
     // A LaserWriter closes its side of the job with EOF once its output is out
     sess->reply_eof_pending = true;
     sess->eof_pending = false;
@@ -1361,17 +983,17 @@ static void pap_platen_finalize_job(pap_link_t *pap) {
     pap_schedule_senddata(pap);
 }
 
-// The interpreter's events, from the scheduler (never from inside a call
+// The job's events (laserwriter_job.h), from the scheduler (never from inside a call
 // into the bridge).  This is where every SendData after the first
 // OpenConn is decided: after OPENED, after each FED, after FINISHED.
-static void pap_platen_event(laserwriter_event_t event, const char *detail, void *ctx) {
+static void pap_job_event(laserwriter_event_t event, const char *detail, void *ctx) {
     (void)ctx;
     pap_link_t *pap = g_printer->client;
     if (!pap)
         return; // its connection is gone, and the printer restarted with it
     lw_session_t *sess = &pap->session;
     if (!pap->s.active) {
-        pap_platen_detached_event(pap, event, detail);
+        pap_job_detached_event(pap, event, detail);
         return;
     }
     switch (event) {
@@ -1380,7 +1002,7 @@ static void pap_platen_event(laserwriter_event_t event, const char *detail, void
         // Data gathered before the job opened (a later job on the
         // connection) goes first; otherwise ask the driver for some
         if (sess->rx_pending)
-            pap_platen_flush_rx(pap, sess);
+            pap_job_flush_rx(pap, sess);
         else
             pap_schedule_senddata(pap);
         break;
@@ -1389,7 +1011,7 @@ static void pap_platen_event(laserwriter_event_t event, const char *detail, void
         // The feed's reply goes out on the held credits (the rest wait for
         // more output); then the driver's EOF ends the job or the next
         // read goes out
-        pap_platen_pull_output(pap);
+        pap_job_pull_output(pap);
         if (sess->eof_pending) {
             sess->eof_pending = false;
             LOG(2, "pap: job %u EOF after %zu bytes", sess->job_id, sess->bytes_received);
@@ -1400,7 +1022,7 @@ static void pap_platen_event(laserwriter_event_t event, const char *detail, void
         }
         break;
     case LASERWRITER_EVENT_FINISHED:
-        pap_platen_finalize_job(pap);
+        pap_job_finalize(pap);
         break;
     case LASERWRITER_EVENT_FAILED:
         // The session ends; the error stays in the status string until the
@@ -1415,7 +1037,7 @@ static void pap_platen_event(laserwriter_event_t event, const char *detail, void
 // complete (the EOF handed over: FINISH outstanding, or a feed outstanding
 // with the EOF behind it).  True when the job stays.  An incomplete job
 // (the driver cancelled, the connection failed) is abandoned as before.
-static bool pap_platen_detach_job(pap_link_t *pap, bool clean_close) {
+static bool pap_job_detach(pap_link_t *pap, bool clean_close) {
     if (!clean_close || !laserwriter_job_active())
         return false;
     lw_session_t *sess = &pap->session;
@@ -1442,18 +1064,18 @@ static bool pap_platen_detach_job(pap_link_t *pap, bool clean_close) {
 }
 
 // The detached job is over (or is to be dropped with the printer).
-static void pap_platen_forget_detached(void) {
+static void pap_job_forget_detached(void) {
     g_printer->detached_job = false;
     g_printer->detached_eof = false;
     g_printer->detached_rx_pending = false;
     g_printer->detached_rx_len = 0;
 }
 
-// The interpreter's events for a job whose connection is gone: the FED
+// The job's events once its connection is gone: the FED
 // that the close overtook issues the FINISH; FINISHED counts the job (the
 // document went to the sink already) and drops its output, which has no
 // reader; the printer returns to idle.
-static void pap_platen_detached_event(pap_link_t *pap, laserwriter_event_t event, const char *detail) {
+static void pap_job_detached_event(pap_link_t *pap, laserwriter_event_t event, const char *detail) {
     if (!g_printer->detached_job)
         return;
     switch (event) {
@@ -1484,20 +1106,18 @@ static void pap_platen_detached_event(pap_link_t *pap, laserwriter_event_t event
         LOG(2, "pap: detached job complete (%s)", laserwriter_job_last_outcome());
         g_printer->stats.jobs++;
         laserwriter_job_discard_output();
-        pap_platen_forget_detached();
+        pap_job_forget_detached();
         pap_printer_set_status_idle();
         break;
     case LASERWRITER_EVENT_FAILED:
         LOG(1, "pap: detached job failed: %s", detail);
         g_printer->stats.aborts++; // a job that did not run to its end
         laserwriter_job_discard_output();
-        pap_platen_forget_detached();
+        pap_job_forget_detached();
         pap_printer_set_status_fmt("%s; error: %s", PRINTER_STATUS_IDLE, detail);
         break;
     }
 }
-
-#endif // GS_PLATEN
 
 // Registers the printer PAP socket handler and enables the LaserWriter
 // advertisement: once, when the network comes up.  A printer is enabled by
@@ -1509,12 +1129,12 @@ pap_printer_t *atalk_printer_register(atalk_network_t *net) {
     snprintf(printer->object_name, sizeof(printer->object_name), "%s", PRINTER_DEFAULT_OBJECT);
     printer->status_len =
         (uint8_t)snprintf(printer->status_text, sizeof(printer->status_text), "%s", PRINTER_STATUS_IDLE);
-    printer->capture = PRINTER_CAPTURE_DEFAULT;
+    // With the interpreter the capture is an optional copy of the PostScript
+    // beside the PDF; without it the capture is the job's only output
+    printer->capture = !laserwriter_job_available();
     g_printer = printer;
-#if GS_PLATEN
-    // The interpreter answers later, through events
-    laserwriter_job_set_listener(pap_platen_event, NULL);
-#endif
+    // The job answers later, through events
+    laserwriter_job_set_listener(pap_job_event, NULL);
     static const atp_socket_handler_t handler = {.handle_request = pap_socket_request_handler};
     atp_register_socket_handler(net, ATALK_HOST_PAP_SOCKET, &handler, NULL);
     if (atalk_printer_enable(NULL) != 0)
@@ -1550,15 +1170,13 @@ void atalk_printer_register_timers(struct atalk_conn *conn, pap_link_t *link) {
     laserwriter_job_register_timers(conn);
 }
 
-#if GS_PLATEN
-// Replace the interpreter: the job a closed connection left finishing goes,
+// Replace the printer: the job a closed connection left finishing goes,
 // its output with it, and the next job starts on a new printer.
-static void pap_platen_new_printer(void) {
-    pap_platen_forget_detached();
+static void pap_job_new_printer(void) {
+    pap_job_forget_detached();
     laserwriter_job_discard_output();
     laserwriter_printer_retire();
 }
-#endif
 
 // A machine's connection leaves the cable.  Its session goes, and the
 // printer restarts as the machine goes, so no job crosses from one machine to
@@ -1574,9 +1192,7 @@ void atalk_printer_link_unplug(pap_link_t *pap) {
         return; // the printer is another machine's
     laserwriter_job_unplug(pap->s.conn); // the job's clock goes with the machine
     g_printer->client = NULL;
-#if GS_PLATEN
-    pap_platen_new_printer();
-#endif
+    pap_job_new_printer();
     pap_printer_set_status_resting();
 }
 
@@ -1621,9 +1237,7 @@ int atalk_printer_enable(const char *object_name) {
 int atalk_printer_disable(void) {
     atalk_nbp_withdraw(&g_printer->nbp_entry);
     g_printer->enabled = false;
-#if GS_PLATEN
-    pap_platen_forget_detached(); // a job finishing after its close goes too
-#endif
+    pap_job_forget_detached(); // a job finishing after its close goes too
     if (g_printer->client)
         pap_session_abort(g_printer->client, "printer disabled");
     pap_printer_set_status_offline();
@@ -1712,18 +1326,15 @@ uint32_t atalk_printer_interpreter_permanent_jobs(void) {
 // would when a LaserWriter is switched off mid-job, and the interpreter is
 // replaced.  The machine, the advertisement and the configuration stay.
 int atalk_printer_restart(char *err, size_t err_len) {
-#if GS_PLATEN
-    (void)err;
-    (void)err_len;
+    if (!laserwriter_job_available()) {
+        if (err && err_len)
+            snprintf(err, err_len, "this build has no PostScript interpreter (PLATEN=0)");
+        return -1;
+    }
     if (g_printer->client && g_printer->client->s.active)
         pap_session_abort(g_printer->client, "the printer was restarted");
-    pap_platen_new_printer();
+    pap_job_new_printer();
     pap_printer_set_status_resting();
     LOG(2, "pap: printer restarted");
     return 0;
-#else
-    if (err && err_len)
-        snprintf(err, err_len, "this build has no PostScript interpreter (PLATEN=0)");
-    return -1;
-#endif
 }

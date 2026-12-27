@@ -30,7 +30,7 @@ uint64_t atalk_now_ns(const struct atalk_conn *conn) {
     return g_now_ns;
 }
 
-// Timers fire when the test runs them (fire_timers), those that are due.
+// Timers fire when the test moves the clock (advance), as they fall due.
 #define MAX_ARMED 8
 static struct {
     atalk_timer_t *t;
@@ -70,24 +70,27 @@ void atalk_timer_cancel_all(atalk_timer_t *t) {
         if (g_armed[i].t == t)
             g_armed[i--] = g_armed[--g_n_armed];
 }
-static void fire_timers(void) {
-    for (int i = 0; i < g_n_armed;) {
-        if (g_armed[i].due > g_now_ns) {
-            i++;
-            continue;
-        }
-        atalk_timer_t *t = g_armed[i].t;
-        uint64_t data = g_armed[i].data;
-        g_armed[i] = g_armed[--g_n_armed];
-        stub_ev_callback(t->ev)(t, data);
-        i = 0; // the callback may have armed or cancelled others
-    }
-}
-
-// Move the clock on by `ns` and run whatever fell due.
+// Move the clock on by `ns`, running each timer at its due time, earliest
+// first, as a scheduler does: one a callback arms runs too if it falls due
+// before the end.  (The job's events come a moment after its requests, so a
+// SendData can follow an event within one step.)
 static void advance(uint64_t ns) {
-    g_now_ns += ns;
-    fire_timers();
+    uint64_t end = g_now_ns + ns;
+    for (;;) {
+        int k = -1;
+        for (int i = 0; i < g_n_armed; i++)
+            if (g_armed[i].due <= end && (k < 0 || g_armed[i].due < g_armed[k].due))
+                k = i;
+        if (k < 0)
+            break;
+        if (g_armed[k].due > g_now_ns)
+            g_now_ns = g_armed[k].due;
+        atalk_timer_t *t = g_armed[k].t;
+        uint64_t data = g_armed[k].data;
+        g_armed[k] = g_armed[--g_n_armed];
+        stub_ev_callback(t->ev)(t, data);
+    }
+    g_now_ns = end;
 }
 void atp_unregister_socket_handler(struct atalk_network *net, uint8_t socket) {
     (void)net;
@@ -133,6 +136,7 @@ void atp_request_cancel(atp_request_handle_t *h) {
 // What the printer last answered a workstation's read with, and how many
 // reads it has answered.
 static int g_replies;
+static bool g_last_eof; // the last read's answer carried EOF
 static char g_last_reply[256];
 static void record_reply(const uint8_t *pl, int len) {
     int n = len < (int)sizeof g_last_reply - 1 ? len : (int)sizeof g_last_reply - 1;
@@ -146,8 +150,10 @@ int atp_responder_send_packets(const ddp_header_t *d, const atp_packet_t *a, con
     (void)d;
     (void)a;
     g_replies++;
-    if (n)
+    if (n) {
         record_reply(p[0].payload, p[0].payload_len);
+        g_last_eof = p[0].user && p[0].user[2] != 0;
+    }
     return 0;
 }
 // Requests a handler declined, leaving them for their retry: their XO
@@ -242,7 +248,7 @@ static void open_conn(uint8_t conn) {
 }
 
 // One SendData transaction answered with `n` fragments, the last with EOF.
-static void answer(const char *const *parts, int n, bool eof) {
+static void answer_now(const char *const *parts, int n, bool eof) {
     ASSERT_TRUE(g_req_cb.on_response != NULL);
     for (int i = 0; i < n; i++) {
         atp_response_fragment_t f = {0};
@@ -254,6 +260,11 @@ static void answer(const char *const *parts, int n, bool eof) {
         g_req_cb.on_response(&f, g_req_ctx);
     }
     g_req_cb.on_complete((atp_request_handle_t *)&g_req_handle, ATP_REQUEST_RESULT_OK, g_req_ctx);
+}
+
+// The same, and the time for the printer to take it in.
+static void answer(const char *const *parts, int n, bool eof) {
+    answer_now(parts, n, eof);
     advance(20000000);
 }
 
@@ -379,13 +390,15 @@ TEST(a_printer_rename_that_cannot_be_published_changes_nothing) {
     ASSERT_EQ_INT(0, strcmp(atalk_printer_get_name(), "Before"));
 }
 
-// A query's "= flush" marker split across two fragments is still found, and
-// answered on the workstation's next read with the PatchPrep state ("0": not
-// installed).
+// A query split across two fragments, its closing comment cut in two, is
+// still found, and answered on the workstation's next read with the PatchPrep
+// state ("0": not installed).  The query is framed as the LaserWriter 7
+// driver frames its PatchPrep query, as DSC frames any (%%?Begin...Query ...
+// %%?End...Query: <default>): the spool-only printer finds it by that.
 TEST(a_query_split_across_fragments_is_answered) {
     setup();
     open_conn(8);
-    const char *parts[] = {"%!PS\n/PatchPrep where { pop 1 } { 0 } ifelse = fl", "ush\n"};
+    const char *parts[] = {"%%?BeginProcSetQuery: md\n(0) = flush\n%%?EndProcSet", "Query: 0\n"};
     answer(parts, 2, false);
     g_last_reply[0] = '\0';
     request(10, 8, PAP_FUNC_SENDDATA, NULL, 0); // the workstation reads
@@ -413,7 +426,7 @@ TEST(a_senddata_past_the_flow_quantum_is_left_for_its_retry) {
     ASSERT_EQ_INT(2, g_xo_forgets);
 
     // A query's answer goes out on the oldest credit, freeing one ...
-    const char *parts[] = {"%!PS\n/PatchPrep where { pop 1 } { 0 } ifelse = flush\n"};
+    const char *parts[] = {"%%?BeginProcSetQuery: md\n(0) = flush\n%%?EndProcSetQuery: 0\n"};
     answer(parts, 1, false);
     ASSERT_EQ_INT(1, g_replies);
     // ... which the next retry takes
@@ -433,6 +446,57 @@ TEST(restart_without_an_interpreter_is_refused) {
     ASSERT_EQ_INT(0, (int)atalk_printer_interpreter_permanent_jobs());
 }
 
+// A query is a job: its answer goes out on the workstation's read, and the
+// EOF that ends the job (the driver's "%%EOF" placeholder write) is answered
+// with EOF on the next read, as a LaserWriter ends a job's output.  The
+// spool-only printer never set it, and the LaserWriter driver waited for it
+// for ever.
+TEST(a_query_job_ends_with_eof_on_the_read) {
+    setup();
+    atalk_printer_stats_t before = *atalk_printer_get_stats();
+    uint32_t documents = atalk_printer_documents();
+    open_conn(11);
+    const char *query[] = {"%%?BeginProcSetQuery: md\n(0) = flush\n%%?EndProcSetQuery: 0\n"};
+    answer(query, 1, false);
+    request_tid(10, 11, PAP_FUNC_SENDDATA, NULL, 0, 1);
+    ASSERT_TRUE(g_last_reply[0] == '0');
+    ASSERT_TRUE(!g_last_eof); // the job goes on
+    const char *placeholder[] = {"%%EOF"};
+    answer(placeholder, 1, true);
+    request_tid(10, 11, PAP_FUNC_SENDDATA, NULL, 0, 2);
+    ASSERT_TRUE(g_last_eof);
+    ASSERT_EQ_INT(0, (int)strlen(g_last_reply));
+    const atalk_printer_stats_t *after = atalk_printer_get_stats();
+    ASSERT_EQ_INT(1, (int)(after->jobs - before.jobs));
+    ASSERT_EQ_INT(0, (int)(after->aborts - before.aborts));
+    ASSERT_EQ_INT(0, (int)(atalk_printer_documents() - documents)); // a query prints nothing
+}
+
+// The driver closes the connection the instant its last write is
+// acknowledged.  The job has all its data by then and still finishes: it is
+// counted, its PostScript handed over whole, and it is the printer's
+// document.  Here the close comes while the last feed is unanswered, so the
+// job finishes detached, as with the interpreter (on the wire the
+// spool-only path lost such a job: appletalk-print-spool).
+TEST(a_close_right_after_the_last_write_still_finishes_the_job) {
+    setup();
+    atalk_printer_stats_t before = *atalk_printer_get_stats();
+    uint32_t documents = atalk_printer_documents();
+    open_conn(12);
+    const char *parts[] = {"%!PS-Adobe-3.0\n", "%%Page: 1 1\n", "showpage\n%%EOF\n"};
+    answer_now(parts, 3, true);
+    request(10, 12, PAP_FUNC_CLOSE, NULL, 0);
+    advance(20000000);
+    const atalk_printer_stats_t *after = atalk_printer_get_stats();
+    ASSERT_EQ_INT(1, (int)(after->jobs - before.jobs));
+    ASSERT_EQ_INT(0, (int)(after->aborts - before.aborts));
+    ASSERT_EQ_INT(1, g_captures);
+    ASSERT_TRUE(g_captured_complete);
+    ASSERT_EQ_INT(1, (int)(atalk_printer_documents() - documents));
+    ASSERT_EQ_INT(1, (int)atalk_printer_last_pages());
+    ASSERT_TRUE(strstr(atalk_printer_get_status(), "idle") != NULL);
+}
+
 int main(void) {
     RUN(a_job_reaches_the_capture_sink_whole);
     RUN(a_job_too_large_is_aborted);
@@ -442,6 +506,8 @@ int main(void) {
     RUN(a_query_split_across_fragments_is_answered);
     RUN(a_senddata_past_the_flow_quantum_is_left_for_its_retry);
     RUN(restart_without_an_interpreter_is_refused);
+    RUN(a_query_job_ends_with_eof_on_the_read);
+    RUN(a_close_right_after_the_last_write_still_finishes_the_job);
     printf("pap: all tests passed\n");
     return 0;
 }

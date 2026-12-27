@@ -162,23 +162,24 @@ slow host or heavy logging cannot end a session by itself):
 * Receiver resets timer but sends no response.
 * If timer expires → connection considered dead; PAP tears down the connection.
 
-### 6.3a PostScript interpreter path (`PLATEN=1`)
+### 6.3a The job path (`laserwriter_job.c`)
 
 The read-driven model below describes the transport, which is unchanged by
-the interpreter. What differs is *what answers a read*, and *when the
-printer reads*. With `PLATEN=1` (`src/core/network/laserwriter_job.c`,
-[`laserwriter_job.md`](../../internals/core/network/laserwriter_job.md), `laserwriter-session.md` §5) every
-EOF-delimited PAP job is a `platen` interpreter job: incoming Data payloads
-are fed to it verbatim, and its own output (query replies, error reports)
-is what the workstation's status-channel reads return — the placeholder
-query detection (`PAP_QUERY_*`, the `= flush` / PatchPrep / font-list
-heuristics) is compiled out entirely. The reader→writer SendData that
-pulls PostScript is a separate transaction and is never answered with
-status.
+the job behind it. What differs is *what answers a read*, and *when the
+printer reads*. Every EOF-delimited PAP job is one job of
+`src/core/network/laserwriter_job.c`
+([`laserwriter_job.md`](../../internals/core/network/laserwriter_job.md), `laserwriter-session.md` §5): with
+`PLATEN=1` a `platen` interpreter job, without it the spooler's job, which
+answers the driver's queries from their DSC comments. Incoming Data
+payloads are fed to it verbatim, and its own output (query replies, error
+reports) is what the workstation's status-channel reads return. Both
+raise the same events, so the session below is the same in both builds.
+The reader→writer SendData that pulls PostScript is a separate
+transaction and is never answered with status.
 
-The interpreter answers **asynchronously** (in the browser it runs in a
-Web Worker; headless defers through the scheduler so the same bridge runs
-in both), and the session follows its events:
+The job answers **asynchronously** (in the browser the interpreter runs in
+a Web Worker; headless, and the spooler, defer through the scheduler so the
+same bridge runs in all three), and the session follows its events:
 
 - **OpenConn** is answered at once with OpenReply and the status `status:
   starting up`; the interpreter job is opened in the same instant, but the

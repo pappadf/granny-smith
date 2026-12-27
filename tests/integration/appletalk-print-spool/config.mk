@@ -27,10 +27,5 @@ TEST_SETUP := cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(TEST_TMP
 
 TEST_RUNNER := run.sh
 
-# The spool-only LaserWriter never finished a print with any of the three
-# drivers: it answered no job with EOF, and lost a job whose close came
-# straight after its last write (NET-027).
-TEST_EXPECT_FAIL := the spool-only LaserWriter does not finish a print (NET-027)
-
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := extended

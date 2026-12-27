@@ -8,8 +8,11 @@
 // process for headless, in a Web Worker for the browser).  Everything is asynchronous: the PAP layer
 // (appletalk_printer.c) issues begin / feed / finish and hears back through
 // a listener; the platform supplies the sink that keeps the document.
-// Built only with PLATEN=1 (GS_PLATEN); without it every entry is a stub and
-// laserwriter_job_available() reports false.
+// The interpreter is linked only with PLATEN=1 (GS_PLATEN).  Without it the
+// same entries are a spooler's (laserwriter_job.c, "The spool-only
+// printer"): it answers the driver's queries from their DSC comments, raises
+// the same events, and the job's PostScript (the PAP layer's capture) is its
+// only output; laserwriter_job_available() reports false.
 
 #ifndef LASERWRITER_JOB_H
 #define LASERWRITER_JOB_H
@@ -60,7 +63,7 @@ typedef void (*laserwriter_listener_t)(laserwriter_event_t event, const char *de
 
 // === Operations ===
 
-// True when the interpreter is linked in (PLATEN=1).
+// True when the interpreter is linked in (PLATEN=1); false for the spooler.
 bool laserwriter_job_available(void);
 
 // Installs the PAP layer's listener (once).

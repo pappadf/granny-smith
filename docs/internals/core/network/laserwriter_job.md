@@ -9,10 +9,11 @@ the two, asynchronously, through a *transport*
 (`laserwriter_transport.h`). `appletalk_printer.c` owns the PAP session and
 calls in here; `laserwriter_job.h` is the interface.
 
-Built only with `PLATEN=1` (`-DGS_PLATEN=1`, see
-[`laserwriter-session.md`](../../../reference/protocols/laserwriter-session.md)). Without it every entry is a stub and
-`laserwriter_job_available()` returns false, so the printer keeps its
-spool-only behaviour and the placeholder query answers.
+The interpreter is linked only with `PLATEN=1` (`-DGS_PLATEN=1`, see
+[`laserwriter-session.md`](../../../reference/protocols/laserwriter-session.md)). Without it the same entries are a
+spooler's ([below](#the-spool-only-printer-platen0)), with the same
+events, so `appletalk_printer.c` has one PAP path for both builds;
+`laserwriter_job_available()` returns false.
 
 ## The transport: where the interpreter runs
 
@@ -226,6 +227,48 @@ and a capture (`appletalk.printer.capture`) to `printer_sink_capture` as
   the viewer dialog (a "Printed:" notice)
   ([`laserwriter-session.md`](../../../reference/protocols/laserwriter-session.md) §5.5). The document count still moves.
 - the default (no platform override) logs and drops the document.
+
+## The spool-only printer (`PLATEN=0`)
+
+Without the interpreter the printer is a spooler: it cannot run a job's
+program, so it answers the driver's queries itself and keeps each job's
+PostScript, which the PAP layer captures (the capture is on by default in
+this build), as the job's only output. It implements the same
+`laserwriter_job_*` entries with the same contract: begin, feed and finish
+are answered by OPENED, FED and FINISHED 1 ms of guest time later, from the
+poll tick (`laserwriter.transport_poll`), never from inside the call; an
+answer is the job's output, read by the PAP layer at the FED of the feed
+that completed the query; and FINISHED ends the job, so the PAP layer
+answers its last read with EOF and a close straight after the last write
+leaves the job to finish detached, exactly as with the interpreter.
+
+It reads the job line by line and finds the queries by the comments DSC
+frames them with (`%%?Begin…Query` … `%%?End…Query: <default>`). At the
+`%%?End` line it answers:
+
+| Query | Answer |
+|---|---|
+| font list (`%%?BeginFontListQuery`) | the 13 resident fonts, one per line, then `*` |
+| fonts (`%%?BeginFontQuery: <names>`, `%%+` continuations) | `/<name>:Yes` or `:No` for each, then `*` |
+| procset (`%%?BeginProcSetQuery: <procset>`) | `1` when a job on this printer installed it permanently, else `0` — the LaserWriter 7 driver's PatchPrep query for `(AppleDict md)` reads them as installed and absent |
+| any other (`Query`, `FeatureQuery`, `ResourceQuery`, …) | its default, the value of its `%%?End` comment — what DSC asks of a spooler; LaserWriter 8 asks whether it talks to one (`ADOSpooler`) and is told `spooler` |
+
+An exitserver section (`%%BeginExitServer` … `%%EndExitServer`) is
+acknowledged as a LaserWriter acknowledges it (`%%[exitserver: permanent
+state may be changed]%%`), and the procsets the job defines
+(`%%BeginProcSet:`) stay installed until the printer is retired (a new
+machine on the cable). A finished job is a *document* when its header
+(`%!…`) does not name a `Query` or `ExitServer` file, or, without a header,
+when it has program text outside any query; `documents`, `last_pages` (its
+`%%Page:` comments) and `last_outcome` count it as they count the
+interpreter's. `status` reads `status: print spooler processing job` while
+a job is held. The interpreter's counters (`interpreter_jobs`,
+`interpreter_permanent_jobs`) stay 0, and `restart()` is refused.
+
+The `appletalk-print-spool`, `-spool-71` and `-spool-lw8` integration rows
+print with the three drivers against a `PLATEN=0` binary and check the PAP
+conversation from a pcapng capture
+([`laserwriter-session.md`](../../../reference/protocols/laserwriter-session.md), "The rows that print, and CI").
 
 ## The prelude and identity
 
