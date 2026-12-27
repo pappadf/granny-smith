@@ -28,7 +28,7 @@ Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 
 | | Quick (`CHECKPOINT_KIND_QUICK`) | Consolidated (`CHECKPOINT_KIND_CONSOLIDATED`) |
 |---|---|---|
-| Made by | The browser's autosave, `checkpoint.snapshot(label)` | `checkpoint.save(path)` |
+| Made by | The browser's autosave, `checkpoint.snapshot(reason)` | `checkpoint.save(path)` |
 | Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint`; a large machine's streamed to `state.checkpoint.tmp` and renamed (below) | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
 | Blocks | Raw | RLE-encoded when 64 bytes or more (a per-record flag) |
 | Main ROM | Named by its path when that path persists (under `/opfs/` in the browser) and still holds the ROM; carried otherwise | Always carried |

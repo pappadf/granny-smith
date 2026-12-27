@@ -70,9 +70,9 @@ static DEF_METHOD(checkpoint_method_save) {
     return val_bool(system_checkpoint(argv[0].s, CHECKPOINT_KIND_CONSOLIDATED) == STATUS_OK);
 }
 
-// `checkpoint.snapshot(name)` — capture a quick (background) checkpoint
-// under the given label, filed under the registered machine identity.  Routes
-// to system_background_checkpoint (system.c), which every platform shares.
+// `checkpoint.snapshot(reason)` — capture a quick (background) checkpoint:
+// the machine's one <machine dir>/state.checkpoint, which the next snapshot
+// or autosave replaces.  `reason` only names the save in its log lines.
 static DEF_METHOD(checkpoint_method_snapshot) {
     return val_bool(system_background_checkpoint(argv[0].s) == 0);
 }
@@ -111,7 +111,7 @@ static const arg_decl_t checkpoint_save_args[] = {
 };
 
 static const arg_decl_t checkpoint_snapshot_args[] = {
-    {.name = "name", .kind = VK_STRING, .doc = "Snapshot label"},
+    {.name = "reason", .kind = VK_STRING, .doc = "Why the snapshot is taken, for the log (it does not name the file)"},
 };
 
 static const member_t checkpoint_members[] = {
@@ -159,7 +159,7 @@ static const member_t checkpoint_members[] = {
     {.kind = MK_METHOD,
      .name = "snapshot",
      .examples = EXAMPLES("checkpoint.snapshot \"before-install\""),
-     .doc = "Capture a quick (background) checkpoint under the given label",
+     .doc = "Capture a quick (background) checkpoint now: the machine's one state.checkpoint, replacing the last",
      .method = {.args = checkpoint_snapshot_args, .nargs = 1, .result = VK_BOOL, .fn = checkpoint_method_snapshot}},
 };
 
