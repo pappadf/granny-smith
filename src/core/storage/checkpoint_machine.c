@@ -8,13 +8,13 @@
 
 #include "build_id.h"
 #include "common.h"
+#include "host_file.h"
 #include "image.h"
 #include "image_class.h"
 #include "image_internal.h"
 #include "log.h"
 #include "machine_profile.h" // machine_object
 #include "memory.h"
-#include "storage_util.h"
 #include "system_internal.h"
 #include "vbuf.h"
 

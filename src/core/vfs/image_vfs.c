@@ -13,7 +13,7 @@
 #include "image.h"
 #include "namespace.h"
 #include "resource_fork.h"
-#include "storage_util.h"
+#include "vbuf.h"
 #include "job/job.h"
 
 #include <errno.h>

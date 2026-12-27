@@ -14,7 +14,7 @@
 #include "root.h"
 #include "scheduler.h" // pacing_init
 #include "shell.h"
-#include "storage.h"
+#include "vfs_class.h"
 #include "job/job.h"
 #include "record/record.h"
 

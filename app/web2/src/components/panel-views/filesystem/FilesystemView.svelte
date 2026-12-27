@@ -177,8 +177,10 @@
         .map((e) => {
           // A file the core recognises as an image or archive is expandable --
           // at any depth: expanding it lists its partitions or members via
-          // the VFS.
-          const expandableImage = e.kind === 'file' && e.expandable === true;
+          // the VFS.  One it left unknown (a compressed archive member) is
+          // offered too, and expanding it asks the core first (listDir).
+          const expandableImage =
+            e.kind === 'file' && (e.expandable === true || e.expandable === null);
           // A Mac file's size counts its resource fork too (#416)
           const sizeCell =
             e.kind === 'file' && e.size !== undefined ? fileSizeCell(e.size, e.rsrcSize) : null;

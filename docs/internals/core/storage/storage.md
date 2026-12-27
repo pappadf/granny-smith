@@ -9,6 +9,24 @@ This document describes the **delta-file** storage engine that backs each emulat
 * Reads check a bitmap: bit set → read from delta, bit clear → read from base.
 * There is no consolidation, no directory scanning, and no per-block files.
 
+### 1.1 The storage directory
+
+`src/core/storage/` is layered; a file includes only from its own layer and
+the ones before it, and nothing from `vfs/`, `shell/` or `mailbox/` (the
+VFS builds on storage, not the other way round). A long stream reports to
+a `progress_fn` (`common.h`) its caller passes, so the engine knows nothing
+of I/O jobs either.
+
+| Layer | Files |
+|---|---|
+| sources | `source.{c,h}`, `source_cache.c` (the chunk cache, the scratch directory) |
+| containers | `format_registry.{c,h}`, `image_chunkmap.{c,h}`, `image_ndif`, `image_qcow2`, `image_udif`, `udif_writer`, `image_dc42`, `image_moof`, `resource_fork`, `gcr` |
+| engine | `storage.{c,h}` (this document) |
+| image | `image.{c,h}`, `image_internal.h`, `image_kind.{c,h}`, `image_wrap.{c,h}`, `gsdisk/` |
+| disk layout | `image_apm.{c,h}`, `image_volume.{c,h}`, `mac_disk_layout.h` |
+| media | `image_class.{c,h}`, `media.{c,h}`, `checkpoint_machine.{c,h}` (a machine's checkpoint directory and manifest) |
+| surface | `storage_class.{c,h}`: the image tools under `files` (the node itself is `vfs/vfs_class.c`) |
+
 ## 2. Filesystem Layout
 
 Delta and journal files are created in the delta directory the caller
@@ -92,7 +110,8 @@ status_t storage_rollback_to_commit(storage_t*);              // §8
 status_t storage_save_state(storage_t*, void* ctx, storage_write_callback_t cb);
 status_t storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
 storage_export_view_t *storage_export_view_begin(storage_t*); // an export's private read view
-int storage_export_view_write(storage_export_view_t*, void* ctx, storage_write_callback_t cb);
+int storage_export_view_write(storage_export_view_t*, void* ctx, storage_write_callback_t cb,
+                              progress_fn progress, void* progress_ctx); // told as it streams; may stop it
 void storage_export_view_end(storage_export_view_t*);
 storage_export_view_t *storage_read_view_begin(storage_t*);   // a browser's unlocked read view
 status_t storage_view_read_blocks(storage_export_view_t*, uint64_t first, void* out, size_t count);
@@ -166,7 +185,7 @@ This restores the delta to its last committed state. The operation is idempotent
 
 On startup, `storage_new()` opens the existing delta file (if present), reads the header, bitmaps and tables, and scans the journal to build the in-memory index. A v2 delta reopens at its last commit: anything past `slots_committed` is truncated away, as a rollback would, and a current table that names an uncommitted slot falls back to the committed one. No directory scanning or file enumeration is needed. If the delta doesn't exist, it is created with empty bitmaps.
 
-**Clean close.** `storage_close_clean()` flushes the held write run, writes the *current* bitmaps, tables and slot count, and sets the header's clean mark, without committing and keeping the journal. A reopen with `storage_config_t.resume` of a delta carrying the mark keeps the current tables, slots and journal index, so a later rollback still returns to the last commit; it clears the mark, so a crash from then on is not taken for a clean close. A delta without the mark, or one opened without `resume`, reopens at its last commit as above. This is what lets an ejected disk keep its writes (`media_ejected.h`): the eject closes it cleanly and an insert of the same file resumes it.
+**Clean close.** `storage_close_clean()` flushes the held write run, writes the *current* bitmaps, tables and slot count, and sets the header's clean mark, without committing and keeping the journal. A reopen with `storage_config_t.resume` of a delta carrying the mark keeps the current tables, slots and journal index, so a later rollback still returns to the last commit; it clears the mark, so a crash from then on is not taken for a clean close. A delta without the mark, or one opened without `resume`, reopens at its last commit as above. This is what lets an ejected disk keep its writes (`media.h`): the eject closes it cleanly and an insert of the same file resumes it.
 
 ## 10. Unit Tests
 

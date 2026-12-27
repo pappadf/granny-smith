@@ -107,7 +107,7 @@ size_t floppy_media_sector_offset(const floppy_media_t *m, int track, int side, 
 // to a read-only image.  Tags are not touched: a controller that carries
 // them adds disk_read_tag / disk_write_tag itself.
 //
-// A sector the medium's bit-level capture could not read (image_capture.h)
+// A sector the medium's bit-level capture could not read (image_moof.h)
 // fails to read, as it does on the original disk, until something writes
 // it: floppy_media_block_unreadable.
 bool floppy_media_read_sector(const floppy_media_t *m, int track, int side, int sector, uint8_t *data);

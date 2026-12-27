@@ -11,6 +11,7 @@
 #include "common.h"
 #include "out.h"
 #include "test_assert.h"
+#include "io/io_leaf.h"
 #include "io/io_worker.h"
 #include "job/job.h"
 #include "mailbox/mailbox.h"
@@ -18,7 +19,6 @@
 #include "object/meta.h"
 #include "object/object.h"
 #include "storage/image.h"
-#include "storage/io_leaf.h"
 
 #include <errno.h>
 #include <stdint.h>

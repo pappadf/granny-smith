@@ -9,11 +9,11 @@
 
 #include "audio_out.h"
 #include "common.h"
+#include "host_file.h"
 #include "log.h"
 #include "object.h"
 #include "out.h"
 #include "platform.h"
-#include "storage_util.h"
 #include "value.h"
 
 #include <stdio.h>

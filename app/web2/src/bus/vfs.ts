@@ -11,7 +11,7 @@
 
 import { gsEval, gsErrorText, gsOk } from './emulator';
 import { opfs } from './opfs';
-import { listViaVfs, isExpandable, markExpandable } from '@/lib/diskImage';
+import { listViaVfs, isExpandable, isMaybeExpandable, markExpandable } from '@/lib/diskImage';
 import { identifyFile } from '@/lib/media';
 import type { OpfsEntry } from './types';
 
@@ -21,7 +21,14 @@ interface VfsRawEntry {
   size: number;
   rsrc_size?: number;
   mtime?: number;
-  expandable?: boolean;
+  // null: only a decode can tell (a compressed archive member)
+  expandable?: boolean | null;
+}
+
+// A file entry's expandable answer: true, false, or null (unknown).
+function expandableOf(e: VfsRawEntry | undefined): boolean | null {
+  if (!e || e.kind !== 'file') return false;
+  return e.expandable === true ? true : e.expandable === null ? null : false;
 }
 
 // List a directory through the core. `dir` is the full extended path (e.g.
@@ -38,7 +45,7 @@ export async function vfsList(dir: string): Promise<OpfsEntry[]> {
   if (!Array.isArray(parsed)) throw new Error(gsErrorText(parsed));
   return (parsed as VfsRawEntry[]).map((e) => {
     const path = `${dir}/${e.name}`;
-    const expandable = e.kind === 'file' && e.expandable === true;
+    const expandable = expandableOf(e);
     markExpandable(path, expandable);
     return {
       name: e.name,
@@ -68,7 +75,7 @@ async function opfsListAnnotated(dir: string): Promise<OpfsEntry[]> {
   return entries.map((e) => {
     if (e.kind !== 'file' || !core) return e;
     const c = core.get(e.name);
-    const expandable = c?.expandable === true;
+    const expandable = expandableOf(c);
     markExpandable(e.path, expandable);
     return { ...e, expandable, size: e.size ?? c?.size };
   });
@@ -79,6 +86,12 @@ async function opfsListAnnotated(dir: string): Promise<OpfsEntry[]> {
 // raw single-volume images have no partition map — the VFS reports a single
 // "partition1" — so descend straight into the volume).
 export async function listDir(dir: string): Promise<OpfsEntry[]> {
+  // A file the listing left unknown: the core decides now, decoding it
+  if (isMaybeExpandable(dir)) {
+    const yes = (await gsEval('files.expandable', [dir])) === true;
+    markExpandable(dir, yes);
+    if (!yes) throw new Error('Not a disk image or archive Granny Smith can open');
+  }
   if (!listViaVfs(dir)) return opfsListAnnotated(dir);
   const entries = await vfsList(dir);
   if (

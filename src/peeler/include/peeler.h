@@ -68,6 +68,7 @@ typedef struct {
     uint32_t mac_type; // Classic Mac file type  (e.g. 'TEXT')
     uint32_t mac_creator; // Classic Mac creator    (e.g. 'ttxt')
     uint16_t finder_flags; // Finder flags
+    bool is_dir; // a folder: `name` is its path, and it has no forks
 } peel_file_meta_t;
 
 // === Extracted File ===
@@ -338,6 +339,17 @@ int peel_lookup(const peel_archive_t *a, const char *path); // -1 if absent
 // fork is an empty source.  The returned source outlives the archive.
 peel_source_t *peel_open_fork(peel_archive_t *a, int i, int fork, peel_err_t **err);
 
+// peel_open_fork for a reader that must not take unchecked bytes: a stored
+// fork (a zip member stored without compression, a StuffIt method 0 fork),
+// which peel_open_fork serves as a view of the archive with no check,
+// opens instead as a decode-through source over the format's decoder, so
+// the container's checksum is checked when the fork has been read through
+// (a mismatch fails that read).  Its tier is then PEEL_TIER_EARNED.  A
+// compressed fork is checked either way, and a format that stores no
+// checksum (tar, MacBinary) gives the view.  What files.archive.import
+// copies an image through; browsing keeps the views.
+peel_source_t *peel_open_fork_verified(peel_archive_t *a, int i, int fork, peel_err_t **err);
+
 // Decode a whole fork into an owned buffer (what peel() does per file).
 peel_buf_t peel_read_fork(peel_archive_t *a, int i, int fork, peel_err_t **err);
 
@@ -369,7 +381,8 @@ peel_buf_t peel_hqx(const uint8_t *src, size_t len, peel_err_t **err);
 // BinHex 4.0 — peel wrapper, return file with both forks and metadata.
 peel_file_t peel_hqx_file(const uint8_t *src, size_t len, peel_err_t **err);
 
-// MacBinary (.bin) — peel wrapper, return data fork only.
+// MacBinary (.bin) — peel wrapper, return data fork only (whatever it
+// holds: peel() finds an archive in either fork).
 peel_buf_t peel_bin(const uint8_t *src, size_t len, peel_err_t **err);
 
 // MacBinary — peel wrapper, return file with both forks and metadata.

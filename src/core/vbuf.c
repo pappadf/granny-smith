@@ -6,6 +6,9 @@
 
 #include "vbuf.h"
 
+#include "json_escape.h"
+
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,4 +85,80 @@ char *vbuf_take(vbuf_t *b) {
     b->len = b->cap = 0;
     b->oom = false;
     return p;
+}
+
+// ============================================================================
+// Strings and JSON escapes
+// ============================================================================
+
+// strdup that tolerates NULL
+char *gs_strdup(const char *s) {
+    if (!s)
+        return NULL;
+    size_t n = strlen(s) + 1;
+    char *copy = malloc(n);
+    if (copy)
+        memcpy(copy, s, n);
+    return copy;
+}
+
+// A malloc'd formatted string
+char *str_printf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    va_list ap2;
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    char *out = NULL;
+    if (n >= 0 && (out = malloc((size_t)n + 1)) != NULL)
+        vsnprintf(out, (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    return out;
+}
+
+// JSON-escape into a bounded buffer
+int json_escape(const char *src, char *dst, size_t cap) {
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)(src ? src : ""); *p; p++) {
+        char esc[JSON_ESCAPE_MAX];
+        size_t need = json_escape_char(*p, esc);
+        if (!need) {
+            esc[0] = (char)*p;
+            need = 1;
+        }
+        if (o >= cap || need >= cap - o)
+            return -EINVAL;
+        memcpy(dst + o, esc, need);
+        o += need;
+    }
+    if (o >= cap)
+        return -EINVAL;
+    dst[o] = '\0';
+    return (int)o;
+}
+
+// JSON-escape into a malloc'd string
+char *json_escape_dup(const char *src) {
+    size_t cap = (src ? strlen(src) : 0) * JSON_ESCAPE_MAX + 1; // every byte as \u00XX at worst
+    char *out = malloc(cap);
+    if (out && json_escape(src, out, cap) < 0) {
+        free(out);
+        out = NULL;
+    }
+    return out;
+}
+
+// A quoted JSON string literal to a stream
+void json_fputs(FILE *fp, const char *s) {
+    fputc('"', fp);
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+        char esc[JSON_ESCAPE_MAX];
+        size_t n = json_escape_char(*p, esc);
+        if (n)
+            fwrite(esc, 1, n, fp);
+        else
+            fputc(*p, fp);
+    }
+    fputc('"', fp);
 }

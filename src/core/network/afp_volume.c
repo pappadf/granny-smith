@@ -22,9 +22,9 @@
 #include "appletalk_internal.h"
 #include "atalk_id.h"
 #include "common.h"
+#include "host_file.h"
 #include "log.h"
 #include "macroman.h"
-#include "storage_util.h"
 
 #include <ctype.h>
 #include <dirent.h>

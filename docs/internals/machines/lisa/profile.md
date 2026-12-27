@@ -203,7 +203,7 @@ layer decides which by content, never by name:
   Hard-Disk Images"). It is read for compatibility only, so that the many
   existing images made with LisaEm attach as they are; nothing in the model <!-- lint-allow: LisaEm -->
   follows LisaEm's emulation. The format registry's `lisaem` wrapper <!-- lint-allow: LisaEm -->
-  (`src/core/storage/format_registry.c`) serves it as the raw shape: drive
+  (`src/core/storage/image_dc42.c`) serves it as the raw shape: drive
   block `k` is logical block `16(k/16) + (13k mod 16)`
   (`lisaem_logical_block()`), the inverse of the OS driver's 5:1 <!-- lint-allow: LisaEm -->
   interleave. It is a read-only view; writes go to the image's delta, as

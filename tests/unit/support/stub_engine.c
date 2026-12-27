@@ -12,11 +12,14 @@
 // A suite built without the emulator core's include paths (the codecs, the
 // archive peeler) links none of the modules these serve.
 #if __has_include("object.h") && __has_include("dma_mem.h")
+#include "checkpoint.h"
 #include "dma_mem.h"
 #include "object.h"
+#include "io/io_leaf.h"
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 struct config;
 struct scsi;
@@ -86,5 +89,90 @@ __attribute__((weak)) void tnt_nvram_seed(uint8_t *nv, const struct machine_buil
 }
 __attribute__((weak)) void gos_nvram_seed(uint8_t *nv, const struct machine_build_params *p) {
     (void)nv, (void)p;
+}
+// The I/O-job leaf (io/io_leaf.c) runs its work on the I/O worker through
+// the mailbox; a suite that links an object with an I/O method (the image
+// node's export) but not the worker runs the work here and now.  The answer
+// is built without the value module, which such a suite may not link.
+__attribute__((weak)) io_leaf_t *io_leaf_new(const char *a, const char *b) {
+    (void)a, (void)b;
+    return (io_leaf_t *)calloc(1, sizeof(io_leaf_t));
+}
+__attribute__((weak)) void io_leaf_free(io_leaf_t *j) {
+    if (j && j->cleanup)
+        j->cleanup(j);
+    free(j);
+}
+__attribute__((weak)) int io_leaf_report_progress(void *ctx, uint64_t done, uint64_t total) {
+    (void)ctx, (void)done, (void)total;
+    return 0;
+}
+__attribute__((weak)) value_t io_leaf_dispatch(io_leaf_t *j) {
+    int rc = j->work(j);
+    io_leaf_free(j);
+    return (value_t){.kind = VK_BOOL, .b = rc == 0};
+}
+// The image layer's two links outward.  The bare-volume wrapper embeds the
+// generated GSDisk driver (image_wrap.c, built by the m68k assembler), which
+// unit suites do not link: an image here is never wrapped.  And a writable
+// image keeps its delta beside the machine's checkpoints when there is a
+// machine (checkpoint_machine_dir); a suite has none, so deltas go to the
+// scratch root.
+// (The storage headers are not included: a suite may build with an include
+// path that has no peeler.h under them.)
+struct image;
+struct image_wrap_params;
+struct image_medium;
+__attribute__((weak)) int image_wrap_volume(struct image *image) {
+    (void)image;
+    return 0; // IMAGE_WRAP_NONE
+}
+__attribute__((weak)) int image_wrap_apply(struct image *image, const struct image_wrap_params *params) {
+    (void)image, (void)params;
+    return -1;
+}
+__attribute__((weak)) const char *checkpoint_machine_dir(void) {
+    return NULL;
+}
+// The media record's files in a checkpoint (media.c): a suite that links
+// the media layer without checkpoint.c writes and reads none.
+__attribute__((weak)) void checkpoint_embedded_begin(checkpoint_t *checkpoint, const char *id) {
+    (void)checkpoint, (void)id;
+}
+__attribute__((weak)) void checkpoint_embedded_end(checkpoint_t *checkpoint) {
+    (void)checkpoint;
+}
+__attribute__((weak)) bool checkpoint_embedded_open(checkpoint_t *checkpoint, const char *id) {
+    (void)checkpoint, (void)id;
+    return false;
+}
+__attribute__((weak)) bool checkpoint_embedded_close(checkpoint_t *checkpoint) {
+    (void)checkpoint;
+    return false;
+}
+// A bay's medium is built as an `image` object by the engine (image_class.c).
+// A suite of one drive builds no machine: its media are its own, never
+// built, mounted or restored as objects.
+__attribute__((weak)) checkpoint_t *machine_build_restore(void) {
+    return NULL;
+}
+__attribute__((weak)) void machine_build_fail(const char *why) {
+    (void)why;
+}
+__attribute__((weak)) struct object *machine_build_child(struct config *cfg, struct object *parent, const char *name,
+                                                         const class_desc_t *cls, const void *params) {
+    (void)cfg, (void)parent, (void)name, (void)cls, (void)params;
+    return NULL;
+}
+__attribute__((weak)) void machine_destroy_child(struct config *cfg, struct object *node) {
+    (void)cfg, (void)node;
+}
+__attribute__((weak)) void machine_startup_medium_inserted(struct config *cfg, const char *bay) {
+    (void)cfg, (void)bay;
+}
+__attribute__((weak)) struct image *media_restore_image(checkpoint_t *cp, const struct image_medium *m,
+                                                        const char *path) {
+    (void)cp, (void)m, (void)path;
+    return NULL;
 }
 #endif

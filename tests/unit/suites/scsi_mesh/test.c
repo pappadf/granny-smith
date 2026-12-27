@@ -124,6 +124,12 @@ bool checkpoint_has_error(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return false;
 }
+// A stream's kind, which the image layer asks before writing an image's
+// storage; no stream here holds one.
+checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
+    (void)checkpoint;
+    return CHECKPOINT_KIND_CONSOLIDATED;
+}
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
     (void)bus, (void)path, (void)scsi_id;
     return -1;
@@ -178,60 +184,6 @@ void scheduler_forget_source(struct scheduler *sch, void *source) {
     (void)sch;
     (void)source;
 }
-// The medium itself is out of scope here: these tests stage the state AROUND a
-// device, not its contents, and no checkpoint names an image, so
-// no image is ever opened.
-size_t disk_read_data(image_t *img, uint64_t off, uint8_t *buf, size_t len) {
-    (void)img, (void)off, (void)buf, (void)len;
-    return 0;
-}
-size_t disk_write_data(image_t *img, uint64_t off, uint8_t *buf, size_t len) {
-    (void)img, (void)off, (void)buf, (void)len;
-    return 0;
-}
-uint64_t disk_size(image_t *img) {
-    (void)img;
-    return 0;
-}
-uint32_t disk_block_size(image_t *img) {
-    (void)img;
-    return 512;
-}
-const char *image_get_filename(const image_t *img) {
-    (void)img;
-    return NULL;
-}
-const char *image_path(const image_t *img) {
-    (void)img;
-    return NULL;
-}
-image_t *image_open_readonly(const char *path) {
-    (void)path;
-    return NULL;
-}
-void image_close(image_t *img) {
-    (void)img;
-}
-int image_export_to(image_t *img, const char *path) {
-    (void)img, (void)path;
-    return -1;
-}
-int image_export_to_codec(image_t *img, const char *path, const char *codec) {
-    (void)img, (void)path, (void)codec;
-    return -1;
-}
-int drive_catalog_count(void) {
-    return 0;
-}
-const struct drive_model *drive_catalog_get(int i) {
-    (void)i;
-    return NULL;
-}
-const struct drive_model *drive_catalog_find_closest(size_t bytes) {
-    (void)bytes;
-    return NULL;
-}
-
 struct cpu *system_cpu(void) {
     return NULL;
 }

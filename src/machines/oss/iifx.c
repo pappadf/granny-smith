@@ -18,7 +18,6 @@
 #include "asc.h"
 #include "card_slots.h"
 #include "checkpoint.h"
-#include "checkpoint_machine.h"
 #include "cpu.h"
 #include "cpuid_page.h"
 #include "debug.h"

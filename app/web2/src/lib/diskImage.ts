@@ -12,10 +12,23 @@
 // path is forgotten when the core says it is no longer expandable.
 const roots = new Set<string>();
 
-// Record what a listing said about the file at `path`.
-export function markExpandable(path: string, expandable: boolean): void {
-  if (expandable) roots.add(path);
-  else roots.delete(path);
+// Paths of files the core could not answer for without decoding them (a
+// compressed archive member: files.list says null). They are offered as
+// expandable, and probed with files.expandable when the user opens one.
+const maybe = new Set<string>();
+
+// Record what a listing said about the file at `path`: true, false, or null
+// (unknown until opened).
+export function markExpandable(path: string, expandable: boolean | null): void {
+  roots.delete(path);
+  maybe.delete(path);
+  if (expandable === true) roots.add(path);
+  else if (expandable === null) maybe.add(path);
+}
+
+// True when the core left the file at `path` unknown: opening it asks.
+export function isMaybeExpandable(path: string): boolean {
+  return maybe.has(path);
 }
 
 // True when the core has reported the file at `path` as expandable.

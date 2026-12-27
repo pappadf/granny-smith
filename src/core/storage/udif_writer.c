@@ -9,12 +9,10 @@
 
 #include "codec.h"
 #include "common.h"
-#include "image_chunkmap.h"
+#include "host_file.h"
 #include "image_udif.h"
 #include "image_volume.h"
 #include "mac_disk_layout.h"
-#include "storage_util.h"
-#include "udif_layout.h"
 #include "vbuf.h"
 
 #include <errno.h>
@@ -174,20 +172,6 @@ static int add_zero(udif_writer_t *w, uint64_t sectors) {
     return 0;
 }
 
-static bool all_zero(const uint8_t *p, size_t n) {
-    size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        uint64_t v;
-        memcpy(&v, p + i, 8);
-        if (v)
-            return false;
-    }
-    for (; i < n; i++)
-        if (p[i])
-            return false;
-    return true;
-}
-
 static int write_out(udif_writer_t *w, const void *p, size_t n) {
     if (n && fwrite(p, 1, n, w->f) != n)
         return errno ? -errno : -EIO;
@@ -199,7 +183,7 @@ static int emit_chunk(udif_writer_t *w, const uint8_t *p, size_t n) {
     uint64_t secs = n / UDIF_SECTOR_SIZE;
     if (w->sectors == 0)
         w->table_name = table_name_for(p, n);
-    if (all_zero(p, n))
+    if (mem_is_zero(p, n))
         return add_zero(w, secs);
     w->crc_dec = codec_crc32(w->crc_dec, p, n);
     const uint8_t *out = p;
@@ -630,6 +614,79 @@ static int window_read(read_window_t *w, uint64_t off, void *dst, size_t n) {
     return 0;
 }
 
+// The bytes of `src` written in steps of this size.
+#define UDIF_COPY_STEP (1u << 20)
+
+// A write failure's reason, as a conversion reports it.
+static void copy_errmsg(char *err, size_t cap, const char *what, const char *name, int rc) {
+    if (rc == -ENOSPC || rc == -EDQUOT)
+        snprintf(err, cap, "not enough storage to %s '%s'", what, name);
+    else
+        snprintf(err, cap, "%s '%s' failed: %s", what, name, strerror(rc < 0 ? -rc : EIO));
+}
+
+int udif_write_source(source_t *src, const char *name, const char *dest, const udif_writer_opts_t *opts,
+                      progress_fn progress, void *progress_ctx, udif_writer_stats_t *stats, char *err, size_t errcap) {
+    uint64_t total = source_size(src);
+    uint8_t *buf = malloc(UDIF_COPY_STEP);
+    if (!buf)
+        return -ENOMEM;
+    udif_writer_t *w = udif_writer_open(dest, opts, err, errcap);
+    if (!w) {
+        free(buf);
+        return -EIO;
+    }
+    int rc = 0;
+    uint32_t crc = 0;
+    for (uint64_t at = 0; !rc && at < total;) {
+        if (progress && progress(progress_ctx, at, total) != 0) {
+            rc = -ECANCELED;
+            snprintf(err, errcap, "cancelled");
+            break;
+        }
+        size_t n = total - at < UDIF_COPY_STEP ? (size_t)(total - at) : UDIF_COPY_STEP;
+        rc = source_read_exact(src, at, buf, n);
+        if (rc) {
+            snprintf(err, errcap, "read of '%s' at %llu failed", name, (unsigned long long)at);
+            break;
+        }
+        crc = codec_crc32(crc, buf, n);
+        if ((rc = udif_writer_append(w, buf, n)) != 0)
+            copy_errmsg(err, errcap, "write", name, rc);
+        at += n;
+    }
+    free(buf);
+    if (rc) {
+        udif_writer_abort(w);
+        return rc;
+    }
+    if (progress)
+        progress(progress_ctx, total, total); // the whole of it: the last report
+    udif_writer_stats_t st = {0};
+    rc = udif_writer_finish(w, &st);
+    if (stats)
+        *stats = st;
+    if (rc) {
+        copy_errmsg(err, errcap, "finish", name, rc);
+        return rc;
+    }
+    // Read what was written back through the verifier: the decoded bytes
+    // must be the ones read (whole sectors: a tail is zero-padded).
+    source_t *out = source_host(dest, NULL);
+    udif_writer_stats_t vs;
+    char msg[200] = {0};
+    rc = out ? udif_verify(out, &vs, msg, sizeof msg) : -EIO;
+    source_release(out);
+    uint32_t want = codec_crc32_zeros(crc, st.sectors * UDIF_SECTOR_SIZE - total);
+    if (rc == 0 && (vs.crc != st.crc || vs.crc != want))
+        rc = -EILSEQ, snprintf(msg, sizeof msg, "decoded checksum %08x, the source's is %08x", vs.crc, want);
+    if (rc) {
+        snprintf(err, errcap, "'%s' did not verify: %s", dest, msg);
+        remove(dest);
+    }
+    return rc;
+}
+
 int udif_verify(source_t *data, udif_writer_stats_t *stats, char *err, size_t errcap) {
 #define FAIL(rc_, ...)                                                                                                 \
     do {                                                                                                               \
@@ -677,8 +734,10 @@ int udif_verify(source_t *data, udif_writer_stats_t *stats, char *err, size_t er
     for (size_t t = 0; t < map->n_tables; t++) {
         const udif_table_t *tbl = &map->tables[t];
         uint32_t crc = 0;
-        for (size_t i = 0; i < tbl->n_chunks; i++) {
-            const udif_chunk_t *c = &tbl->chunks[i];
+        udif_iter_t it;
+        udif_iter_init(&it, &tr, map, t);
+        for (int step; (step = udif_iter_next(&it)) != 0;) {
+            const udif_chunk_t *c = it.chunk;
             uint64_t bytes = c->count * UDIF_SECTOR_SIZE;
             st.extents++;
             if (c->type == UDIF_CHUNK_ZERO || c->type == UDIF_CHUNK_IGNORE) {
@@ -690,10 +749,10 @@ int udif_verify(source_t *data, udif_writer_stats_t *stats, char *err, size_t er
             if (bytes > (256u << 20) || c->length > (256u << 20))
                 FAIL(-EFBIG, "chunk at sector %llu is too large to verify",
                      (unsigned long long)(tbl->base_sector + c->sector));
-            uint64_t out_sector, in_off;
-            if (udif_chunk_place(&tr, tbl, c, &out_sector, &in_off) != 0)
+            if (step < 0)
                 FAIL(-EINVAL, "chunk at sector %llu lies outside the image or the data fork",
                      (unsigned long long)(tbl->base_sector + c->sector));
+            uint64_t in_off = it.in_off;
             if (c->length > in_cap) {
                 free(in);
                 in_cap = (size_t)c->length;
@@ -758,16 +817,16 @@ int udif_info(source_t *data, udif_info_t *out) {
         }
         udif_plist_value(xml, xl, "gs-source", out->source_name, sizeof(out->source_name));
         udif_plist_value(xml, xl, "gs-origin", out->origin, sizeof(out->origin));
-        for (size_t t = 0; t < map->n_tables; t++) {
-            for (size_t i = 0; i < map->tables[t].n_chunks; i++) {
-                const udif_chunk_t *c = &map->tables[t].chunks[i];
-                out->extents++;
-                uint64_t bytes = c->count * UDIF_SECTOR_SIZE;
-                if (c->type == UDIF_CHUNK_ZERO || c->type == UDIF_CHUNK_IGNORE)
-                    out->zero_bytes += bytes;
-                else if (c->type != UDIF_CHUNK_RAW && bytes > out->max_chunk_bytes)
-                    out->max_chunk_bytes = bytes;
-            }
+        udif_iter_t it;
+        udif_iter_init(&it, &tr, map, UDIF_ALL_TABLES);
+        while (udif_iter_next(&it) != 0) {
+            const udif_chunk_t *c = it.chunk;
+            out->extents++;
+            uint64_t bytes = c->count * UDIF_SECTOR_SIZE;
+            if (c->type == UDIF_CHUNK_ZERO || c->type == UDIF_CHUNK_IGNORE)
+                out->zero_bytes += bytes;
+            else if (c->type != UDIF_CHUNK_RAW && bytes > out->max_chunk_bytes)
+                out->max_chunk_bytes = bytes;
         }
         if (map->n_tables == 1)
             out->crc = map->tables[0].checksum;

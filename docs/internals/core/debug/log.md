@@ -229,8 +229,8 @@ at a black screen needs to see them without knowing which class to turn
 up. Those sites use `LOG_ALERT(fmt, ...)`:
 
 - an image or delta read that fails (`source.c` host reads, `storage.c`
-  block reads, a compressed chunk that cannot be read or decoded in
-  `image_chunkmap.c`), a delta or journal write that fails or is refused;
+  block reads, a compressed chunk that cannot be read or decoded by the
+  chunk-map engine, `image_chunkmap.c`), a delta or journal write that fails or is refused;
 - a MEDIUM ERROR returned to the guest by the SCSI layer;
 - a background checkpoint that fails to serialise or to be written;
 - the renderer or the Rage 128's WebGPU path failing (the black-screen causes).

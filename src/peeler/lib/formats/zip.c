@@ -469,44 +469,6 @@ static peel_buf_t zip_rsrc(peel_archive_t *a, int i, peel_err_t **err) {
     return b;
 }
 
-static peel_buf_t zip_decode(peel_archive_t *a, int i, int fork, peel_err_t **err) {
-    if (fork == PEEL_FORK_RSRC)
-        return zip_rsrc(a, i, err);
-    const zip_member_t *m = zip_member(a, i, err);
-    uint64_t start;
-    if (!m || zip_data_start(a, m, &start, err) != 0)
-        return (peel_buf_t){0};
-    uint8_t *packed = peel_archive_read(a, start, m->csize, "ZIP member", err);
-    if (!packed)
-        return (peel_buf_t){0};
-    uint8_t *out = malloc(m->usize ? (size_t)m->usize : 1);
-    if (!out) {
-        free(packed);
-        *err = make_err("ZIP: out of memory");
-        return (peel_buf_t){0};
-    }
-    int64_t n;
-    if (m->method == ZIP_METHOD_STORED) {
-        n = m->csize >= m->usize ? (int64_t)m->usize : -1;
-        if (n >= 0)
-            memcpy(out, packed, (size_t)m->usize);
-    } else {
-        n = codec_decode(CODEC_DEFLATE, packed, (size_t)m->csize, out, (size_t)m->usize);
-    }
-    free(packed);
-    if (n != (int64_t)m->usize) {
-        free(out);
-        *err = make_err("ZIP: '%s' does not decode to its stated size", a->entries[i].path);
-        return (peel_buf_t){0};
-    }
-    if (codec_crc32(0, out, (size_t)m->usize) != m->crc) {
-        free(out);
-        *err = make_err("ZIP: '%s' CRC mismatch", a->entries[i].path);
-        return (peel_buf_t){0};
-    }
-    return (peel_buf_t){.data = out, .size = (size_t)m->usize, .owned = true};
-}
-
 // ---- Streaming decoder ----
 
 // A deflated member as it is read: DEFLATE over its compressed range, its
@@ -521,6 +483,15 @@ static codec_dec_t *zip_decoder(peel_archive_t *a, int i, int fork, peel_err_t *
     bool stored = m->method == ZIP_METHOD_STORED;
     codec_dec_opts_t o = {.out_len = m->usize, .check = CODEC_CHECK_CRC32, .check_value = m->crc};
     return peel_fork_decoder(a->src, start, m->csize, stored ? CODEC_COPY : CODEC_DEFLATE, &o, "ZIP", err);
+}
+
+// A whole fork: the data through the streaming decoder (stored or deflated,
+// its CRC-32 checked), the folded resource fork copied.
+static peel_buf_t zip_decode(peel_archive_t *a, int i, int fork, peel_err_t **err) {
+    if (fork == PEEL_FORK_RSRC)
+        return zip_rsrc(a, i, err);
+    codec_dec_t *d = zip_decoder(a, i, fork, err);
+    return d ? peel_decoder_drain(d, a->entries[i].data_len, "ZIP", NULL, NULL, err) : (peel_buf_t){0};
 }
 
 // A stored member is a view -- but its data offset is only known from the

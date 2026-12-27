@@ -10,7 +10,7 @@
 #include "codec.h"
 #include "gcr.h"
 #include "gs_assert.h"
-#include "image_capture.h"
+#include "image_moof.h"
 #include "log.h"
 #include "memory.h"
 

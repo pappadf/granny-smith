@@ -119,7 +119,7 @@ Every eject ends in `floppy_drive_eject`: the IWM/SWIM eject command, the
 SWIM3, the New Age, the IIfx SWIM IOP and the bay's `eject()`
 (`machine.floppy.drive[N].eject`). It writes the modified GCR tracks back
 into the image, drops the track cache, and hands the image to
-`ejected_release` (`media_ejected.h`): a writable disk whose delta holds
+`ejected_release` (`media.h`): a writable disk whose delta holds
 writes is closed cleanly and listed in the machine's description (its
 `ejected` list, `machine.ejected`), so inserting the same file again
 continues from its state; any other image is closed. Either way the bay's
@@ -178,7 +178,7 @@ restore; only bytes the guest wrote that never formed a sector
    of a 400K disk): the track is laid down from the image's sectors and tags
    as a Mac formats it — 2:1 interleave, self-sync before each field — and
    padded with sync to the zone's length (9,320 down to 6,224 bytes).
-2. **A bit-level capture** (a MOOF; `src/core/storage/image_capture.h`)
+2. **A bit-level capture** (a MOOF; `src/core/storage/image_moof.h`)
    **whose sectors the image still holds**: the captured revolution itself,
    framed as the IWM frames it in steady state (`gcr_frame_revolution`), so
    gaps, marks and fields that are not sectors reach the guest as they were

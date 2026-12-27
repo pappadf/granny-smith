@@ -7,9 +7,10 @@ with one object-model node (`image`) and one identify (`files.identify`).
 The kind table and the one kind-aware open live in
 `src/core/storage/image_kind.c` (`image_kind.h`); the rest of the image
 layer is `image.c`, `image.h`, `image_internal.h`, `storage.c`,
-`format_registry.c`, `storage_class.c`, `archive.c`. Callers are
+`format_registry.c`, `storage_class.c` (the image tools under `files`),
+`src/core/vfs/vfs_class.c` (the `files` node, identify), `archive.c`. Callers are
 `src/core/system.c` (`system_media_open`, the image table),
-`src/core/storage/checkpoint_images.c`, the device models
+`src/core/storage/media.c`, the device models
 `src/core/peripherals/{floppy,floppy_gcr,floppy_swim,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
 `src/machines/lisa/{lisa,lisa_fdc,lisa_profile}.c` and
 `src/machines/gossamer/gossamer_ata.c`.
@@ -57,7 +58,7 @@ way.
 | ATAPI CD (Gossamer) | `system_media_open` CD branch → hidden SCSI bus `atapi` | image table | none | as SCSI CD | `machine.board.grackle.heathrow.ata.atapi.bus.device[N].image.export` | as SCSI | `machine.board.grackle.heathrow.ata.atapi.bus.device[N].image` |
 | Lisa Sony floppy | `do_insert_fd` (shared with Mac) | image table | `lisa_fdc.c:223-232`: `disk_*_data` + `disk_*_tag`; **no write-protect check** | `lisa_fdc_eject` `lisa_fdc.c:469`: **not released** | `machine.floppy.drive[0].export(path)`, I/O job, no codec | ref (`lisa_fdc_checkpoint` `:730`) | flat `machine.floppy.drive[0]` (present, filename, insert, eject, export); **no medium child**; `machine.floppy` has no `identify` |
 | Lisa ProFile | `lisa_profile_attach` `lisa_profile.c:407`: own `image_create_with_geometry(532)`, own `pro_delta_dir` (matches the literal `"/tmp/"`, not `platform_path_is_volatile`); `system_media_open` PROFILE branch | **the ProFile itself**, not the table | `disk_*_data` on whole 532-byte blocks, tags in-band | `lisa_profile_detach`: `image_close` | `machine.disk.save(path)`, I/O job, no codec | **inline** `image_checkpoint` in the Lisa part; restore with `mac_checkpoint_restore_one_image(geom 532)` | `machine.hd`: present, attach, detach, save (+ pram_*) |
-| Unattached (VFS mounts, `files.*` tools) | `image_open_readonly[_source]` in `vfs.c:503`, `storage_class.c` (partmap, partitions, probe, convert, verify, xfer_read_disk), `system_find_media` | caller | none | `image_close` | n/a | n/a | `files.mounts[N]` |
+| Unattached (VFS mounts, `files.*` tools) | `image_open_readonly[_source]` in `vfs.c:503`, `storage_class.c` (partmap, convert, verify), `vfs_class.c` (identify, xfer_read_disk), `system_find_media` | caller | none | `image_close` | n/a | n/a | `files.mounts[N]` |
 
 ### 1.3 What is already shared
 
@@ -290,7 +291,7 @@ written in either case.
   the pointer.
 - **One eject.** Every eject — host or guest, on every device, the Lisa
   diskette included — drops the device's pointer and hands the image to
-  `ejected_release` (`media_ejected.h`), which takes the bay's `image`
+  `ejected_release` (`media.h`), which takes the bay's `image`
   object and its entry away: a writable disk with writes in its
   delta is closed cleanly and listed in the description (`machine.ejected`), so
   inserting the same file again continues from its state; any other image
@@ -337,8 +338,8 @@ storage blob · DiskCopy identity (name field, format byte)`
 
 ### 2.8 Export
 
-`image_export_to_codec` (through `io_leaf_export_image`) is the only entry point and always runs as
-an I/O job. The destination's name still picks the format:
+`image.export` (`image_export_leaf` in `image_class.c`, over `image_export_begin` / `run` / `end`)
+always runs as an I/O job. The destination's name still picks the format:
 
 | Destination | floppy (T=12) | floppy (T=0) | hd / cd | profile |
 |---|---|---|---|---|
@@ -381,7 +382,7 @@ images: an image exists only as the child of a bay.
 | `sectors` | uint | 512-byte sectors |
 | `tag_bytes` | uint | T: 0, 12 or 20 |
 | `writable` | bool | the guest may write it (false = write-protected) |
-| `capture` | bool | a bit-level capture (a MOOF) is kept beside the sectors; a GCR drive reads its tracks (`image_capture.h`) |
+| `capture` | bool | a bit-level capture (a MOOF) is kept beside the sectors; a GCR drive reads its tracks (`image_moof.h`) |
 | `delta` | string | instance stem; `""` when read-only |
 | `reads` / `writes` / `read_errors` | uint, volatile | I/O counters |
 | `export(path, [codec])` | → `true` or error | I/O job; §2.8 |
@@ -439,7 +440,7 @@ through one call, `image_open_kind`.
 
 ### 4.1 `files.identify(path)`
 
-Identify is `files.identify` (`storage_class.c`), with the kinds' accept
+Identify is `files.identify` (`vfs_class.c`), with the kinds' accept
 rules in `image_kind.c` (`image_kind_fits`).
 `files` is a root service that exists before any machine, so no facade is
 needed. It opens the file read-only, with no kind (T = 0, no wrapper) --

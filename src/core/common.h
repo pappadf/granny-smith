@@ -131,6 +131,28 @@ static inline int64_t unix_to_mac64(int64_t unix_secs) {
     return unix_secs + MAC_EPOCH_UNIX_OFFSET;
 }
 
+// True when all `n` bytes at `p` are zero: a word at a time, then the tail.
+static inline bool mem_is_zero(const void *p, size_t n) {
+    const uint8_t *b = (const uint8_t *)p;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t v;
+        __builtin_memcpy(&v, b + i, 8);
+        if (v)
+            return false;
+    }
+    for (; i < n; i++)
+        if (b[i])
+            return false;
+    return true;
+}
+
+// A long operation's progress and cancel hook: told `done` of `total` bytes
+// before each piece, nonzero stops the operation (it fails -ECANCELED).
+// Work run as an I/O job passes io_leaf_report_progress (io/io_leaf.h); the
+// storage layer that streams knows nothing of jobs.
+typedef int (*progress_fn)(void *ctx, uint64_t done, uint64_t total);
+
 // FNV-1a, 32- and 64-bit: a hash `h` (start from FNV1A32_INIT /
 // FNV1A64_INIT) continued over `n` bytes, or over a C string.  Standard
 // FNV-1a, so values that reach a file (checkpoint block tags, the AFP remote

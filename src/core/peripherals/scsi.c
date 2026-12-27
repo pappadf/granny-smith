@@ -7,16 +7,11 @@
 #define _CRT_SECURE_NO_WARNINGS 1
 
 #include "scsi.h"
-#include "format_registry.h"
-#include "image_iso9660.h"
-#include "image_part.h"
 #include "out.h"
 
 #include "checkpoint.h"
-#include "drive_catalog.h"
 #include "gs_assert.h"
 #include "image.h"
-#include "io_leaf.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "memory.h"

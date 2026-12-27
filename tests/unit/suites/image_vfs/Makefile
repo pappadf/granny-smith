@@ -18,18 +18,8 @@ TEST_SRCS := test.c
 TEST_HARNESS := isolated
 S := ../../../../src/core
 EXTRA_SRCS := $(S)/vfs/image_vfs.c \
-              $(S)/vfs/namespace.c \
-              $(S)/vfs/ns_disk.c \
-              $(S)/vfs/ns_archive.c \
-              $(S)/storage/image_hfs.c \
-              $(S)/storage/image_ufs.c \
-              $(S)/storage/image_mfs.c \
-              $(S)/storage/image_iso9660.c \
-              $(S)/storage/image_part.c \
-              $(S)/storage/image_apm.c \
-              $(S)/storage/image_apm_io.c \
               ../../support/hfsplus_builder.c
-USE_SOURCE_LAYER := 1
+USE_NAMESPACE_LAYER := 1
 
 # Natively, realpath() is wrapped (test.c) so a test can make it fail the way
 # a filesystem backend that cannot answer it does.  The wasm build runs

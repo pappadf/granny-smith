@@ -5,14 +5,15 @@
 //
 // The real core/peripherals/new_age.c, with the real geometry and rotation
 // helpers (floppy_gcr.c), against a fake SuperDrive (the floppy.h drive
-// accessors it calls), a fake 1.44 MB image and a fake scheduler that fires
+// accessors it calls), a 1.44 MB medium on the real image layer over memory
+// (fake_disk.h) and a fake scheduler that fires
 // events in time order.  Each test replays a register sequence the shipped
 // AV driver (NewAgeDrvr.a) issues and checks what the chip answers.
 
+#include "fake_disk.h"
 #include "floppy.h"
 #include "floppy_geometry.h"
 #include "image.h"
-#include "image_internal.h"
 #include "new_age.h"
 #include "scheduler.h"
 #include "test_assert.h"
@@ -25,8 +26,10 @@
 // Fake drive and medium
 // ============================================================================
 
-static image_t s_img; // only `writable` is read through the struct
-static uint8_t s_disk[80 * 2 * 18 * 512]; // a 1.44 MB MFM medium
+// A 1.44 MB MFM medium: the real image layer over memory (fake_disk.h),
+// each sector filled with its index
+static image_t *s_img;
+static uint8_t s_disk[80 * 2 * 18 * 512];
 static bool s_inserted = true;
 static bool s_motor = false;
 static int s_track = 5;
@@ -37,7 +40,7 @@ int floppy_drive_count(const floppy_t *f) {
 }
 image_t *floppy_drive_image(const floppy_t *f, unsigned d) {
     (void)f;
-    return (d == 0 && s_inserted) ? &s_img : NULL;
+    return (d == 0 && s_inserted) ? s_img : NULL;
 }
 bool floppy_drive_motor_on(const floppy_t *f, unsigned d) {
     (void)f;
@@ -79,118 +82,7 @@ void floppy_media_set_format(struct floppy *f, unsigned d, floppy_format_t fmt) 
     (void)d;
     (void)fmt;
 }
-uint64_t disk_size(image_t *disk) {
-    (void)disk;
-    return sizeof s_disk;
-}
-// An image sector the backing image cannot read, or -1 for none: a read
-// touching it comes back short, as image.c returns it.
-static long s_bad_sector = -1;
-
-// The capture store (image_capture.c) is the storage layer's: these suites'
-// media have none.
-#include "image_capture.h"
 #include "stub_event_type.h"
-
-bool image_has_capture(const image_t *img) {
-    (void)img;
-    return false;
-}
-image_capture_t *image_capture(image_t *img) {
-    (void)img;
-    return NULL;
-}
-image_sector_status_t image_sector_status(image_t *img, uint64_t block) {
-    (void)img;
-    (void)block;
-    return IMAGE_SECTOR_OK;
-}
-image_sector_status_t image_capture_sector_status(const image_capture_t *cap, uint64_t block) {
-    (void)cap;
-    (void)block;
-    return IMAGE_SECTOR_OK;
-}
-int image_capture_sides(const image_capture_t *cap) {
-    (void)cap;
-    return 0;
-}
-uint32_t image_capture_crc(const image_capture_t *cap) {
-    (void)cap;
-    return 0;
-}
-size_t image_capture_track(const image_capture_t *cap, int track, int side, uint8_t **nib,
-                           moof_sector_t sec[MOOF_MAX_SECTORS]) {
-    (void)cap;
-    (void)track;
-    (void)side;
-    (void)sec;
-    *nib = NULL;
-    return 0;
-}
-uint32_t image_capture_track_diff(const moof_sector_t sec[MOOF_MAX_SECTORS], int nsec, const uint8_t *data,
-                                  const uint8_t *tags, uint32_t in_delta) {
-    (void)sec;
-    (void)nsec;
-    (void)data;
-    (void)tags;
-    (void)in_delta;
-    return 0;
-}
-bool image_capture_weak_runs(const image_capture_t *cap, int track, int side, const gcr_weak_run_t **runs, size_t *n) {
-    (void)cap;
-    (void)track;
-    (void)side;
-    *runs = NULL;
-    *n = 0;
-    return false;
-}
-size_t image_capture_weak_track(const image_capture_t *cap, int track, int side, uint32_t draw, uint8_t **nib) {
-    (void)cap;
-    (void)track;
-    (void)side;
-    (void)draw;
-    *nib = NULL;
-    return 0;
-}
-// The sector scan (image_moof.c) finds nothing on these suites' tracks: the
-// eject flush, its one caller here, writes nothing back.
-void moof_scan_track(const uint8_t *rev, size_t n, int track, int side, moof_sector_t sec[MOOF_MAX_SECTORS],
-                     uint8_t *format_byte) {
-    (void)rev;
-    (void)n;
-    (void)track;
-    (void)side;
-    (void)format_byte;
-    memset(sec, 0, sizeof(moof_sector_t) * MOOF_MAX_SECTORS);
-    for (int k = 0; k < MOOF_MAX_SECTORS; k++)
-        sec[k].state = MOOF_SECTOR_MISSING;
-}
-bool image_block_in_delta(image_t *img, uint64_t block) {
-    (void)img;
-    (void)block;
-    return false;
-}
-
-size_t disk_read_data(image_t *disk, uint64_t off, uint8_t *buf, size_t size) {
-    (void)disk;
-    if (s_bad_sector >= 0 && off <= (size_t)s_bad_sector * 512 && off + size > (size_t)s_bad_sector * 512)
-        return 0;
-    memcpy(buf, s_disk + off, size);
-    return size;
-}
-size_t disk_write_data(image_t *disk, uint64_t off, uint8_t *buf, size_t size) {
-    (void)disk;
-    memcpy(s_disk + off, buf, size);
-    return size;
-}
-size_t disk_read_tag(image_t *disk, size_t sector, uint8_t *buf, size_t size) {
-    (void)disk, (void)sector, (void)buf;
-    return size;
-}
-size_t disk_write_tag(image_t *disk, size_t sector, const uint8_t *buf, size_t size) {
-    (void)disk, (void)sector, (void)buf;
-    return size;
-}
 
 // ============================================================================
 // Fake scheduler: a small queue fired in time order
@@ -334,10 +226,13 @@ static void fresh(void) {
     s_inserted = true;
     s_motor = false;
     s_track = 5;
-    s_img.writable = true;
-    s_img.raw_size = 1440 * 1024; // a 1.44 MB MFM medium
+    fake_disk_close(s_img);
+    for (size_t i = 0; i < sizeof s_disk; i++)
+        s_disk[i] = (uint8_t)(i / 512);
+    s_img = fake_disk_open("1440k", s_disk, sizeof s_disk, IMAGE_KIND_FLOPPY, true);
+    ASSERT_TRUE(s_img != NULL);
     const new_age_backend_t be = {.dma_put = dma_put, .dma_get = dma_get, .set_irq = set_irq};
-    new_age_bind(&s_na, (floppy_t *)&s_img /* any non-NULL handle */, (struct scheduler *)1, &be);
+    new_age_bind(&s_na, (floppy_t *)s_img /* any non-NULL handle */, (struct scheduler *)1, &be);
     new_age_reset(&s_na);
     new_age_register_events(&s_na);
     new_age_start_poll(&s_na);
@@ -490,8 +385,6 @@ static void read_track(int count_bytes, uint8_t *st0, uint8_t *st1, uint8_t *st2
 
 TEST(test_read_tc) {
     fresh();
-    for (size_t i = 0; i < sizeof s_disk; i++)
-        s_disk[i] = (uint8_t)(i / 512);
     uint8_t st0, st1, c, r;
     read_track(3 * 512, &st0, &st1, NULL, &c, &r);
     ASSERT_EQ_INT(st0, 0x04); // normal, head 1
@@ -517,12 +410,9 @@ TEST(test_read_no_tc) {
 // not as a sector that is not there (ND).  The sectors before it transferred.
 TEST(test_read_unreadable_sector_is_a_data_error) {
     fresh();
-    for (size_t i = 0; i < sizeof s_disk; i++)
-        s_disk[i] = (uint8_t)(i / 512);
-    s_bad_sector = (5 * 2 + 1) * 18 + 3; // cylinder 5 head 1 sector 4
+    fake_disk_fail_sector(s_img, (5 * 2 + 1) * 18 + 3); // cylinder 5 head 1 sector 4
     uint8_t st0, st1, st2, c, r;
     read_track(3 * 512, &st0, &st1, &st2, &c, &r);
-    s_bad_sector = -1;
     ASSERT_EQ_INT(st0 & 0xC0, 0x40); // abnormal termination
     ASSERT_EQ_INT(st1, NEW_AGE_ST1_DE);
     ASSERT_EQ_INT(st2, NEW_AGE_ST2_DD);
@@ -575,6 +465,7 @@ int main(void) {
     RUN(test_read_unreadable_sector_is_a_data_error);
     RUN(test_wrong_encoding);
     RUN(test_disabled_drive_is_absent);
+    fake_disk_close(s_img);
     fprintf(stderr, "new_age: all tests passed\n");
     return 0;
 }

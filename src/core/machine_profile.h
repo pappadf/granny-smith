@@ -219,9 +219,15 @@ typedef struct machine_build_params {
 // description) as the node's parameters.  0, or -1 when a construct failed
 // (out of memory, a resource gone): the machine is then partly built, and
 // machine_build_destroy takes down what exists.  A new machine is powered on
-// once it is built; a restore's (`restoring`) is left as built, for
-// machine_load_blocks.  No checkpoint reaches construction.
-int machine_build(struct config *cfg, bool restoring, const struct object_build_ops *family, const void *params);
+// once it is built; a restore's (`restore`, its checkpoint; NULL for a boot)
+// is left as built, for machine_load_blocks.
+int machine_build(struct config *cfg, checkpoint_t *restore, const struct object_build_ops *family, const void *params);
+
+// The checkpoint the build in progress restores (NULL: a boot, or no build).
+// One thing reads it during construction: a bay's medium, which a restore
+// opens from what the checkpoint carries (media.h); every other object's
+// state is its block, loaded after the build.
+checkpoint_t *machine_build_restore(void);
 
 // The lifecycle of the machine's object `o` and what it is called with
 // (*self): its build operations' where they carry one (a shared class's

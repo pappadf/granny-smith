@@ -2,8 +2,11 @@
 // Copyright (c) pappadf
 
 // image_chunkmap.h
-// Chunk-mapped byte sources: the decoded image of a Disk Copy 6 (NDIF),
-// UDIF (.dmg) or QEMU QCOW2 file, read on demand.
+// The chunk-map engine: the decoded image of a Disk Copy 6 (NDIF), UDIF
+// (.dmg) or QEMU QCOW2 file as a byte source read on demand.  Each format
+// builds its map in its own module (image_ndif.c, image_udif.c,
+// image_qcow2.c) and decodes its own compressed runs; this is what they
+// share.
 //
 // All three formats describe the decoded disk as runs of sectors, each zero-fill,
 // a raw copy of a range of the data fork, or a compressed range (ADC, zlib).
@@ -23,60 +26,65 @@
 #ifndef GS_IMAGE_CHUNKMAP_H
 #define GS_IMAGE_CHUNKMAP_H
 
-#include "image_udif.h"
 #include "source.h"
 
-// The decoded image of an NDIF file: `data` is its data fork, `rsrc` its
-// resource fork (holding the 'bcem' map).  NULL with *err set when `rsrc` is
-// not an NDIF map or the map is unusable.
-source_t *ndif_source_open(source_t *data, source_t *rsrc, int *err);
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
-// True when `rsrc` carries an NDIF 'bcem' map (reads at most the fork).
-bool ndif_source_detect(source_t *rsrc);
+// The sector size every chunk map is laid out in.
+#define CM_SECTOR 512u
 
-// The decoded image of a UDIF file (trailer, XML block map and payload all in
-// `data`).  NULL with *err when it is not UDIF or cannot be read.
-source_t *udif_source_open(source_t *data, int *err);
+// What a run holds.
+typedef enum {
+    CM_RUN_ZERO, // zeros, nothing stored
+    CM_RUN_RAW, // the bytes as stored in the data fork
+    CM_RUN_CODED, // a compressed range, decoded by the format's cm_decode_fn
+} cm_run_kind_t;
 
-// Like udif_source_open, with an explicit bound on a decoded chunk (0: the
-// in-place bound below for a foreign image, none for one this emulator
-// wrote).  A converter that streams every chunk once passes a large bound.
-source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err);
+// One run of the decoded image.
+typedef struct {
+    uint64_t out_off, out_len; // bytes of the decoded image
+    uint64_t in_off, in_len; // bytes of the data fork
+    cm_run_kind_t kind;
+    uint32_t type; // the format's own chunk type (NDIF / UDIF); QCOW2: the cluster bits
+} cm_run_t;
 
-// The bound on a decoded chunk a foreign UDIF is opened in place with:
-// every read of a chunk the cache does not hold decodes it whole, so a 64 MB
-// chunk would cost 64 MB per miss.  Larger-chunked images are refused (-EFBIG); importing one
-// re-chunks it.  Default UDIF_INPLACE_MAX_CHUNK_DEFAULT; files.udif_max_chunk_kb.
-#define UDIF_INPLACE_MAX_CHUNK_DEFAULT (4u * 1024u * 1024u)
-size_t udif_inplace_max_chunk(void);
-void udif_set_inplace_max_chunk(size_t bytes);
+// Decode one compressed run's stored bytes `in` into `buf` (`cap` bytes, at
+// least the run's out_len), as the format's own policy says.  0 or a
+// negative errno.
+typedef int (*cm_decode_fn)(const cm_run_t *r, const uint8_t *in, uint8_t *buf, size_t cap);
 
-// Read a UDIF file's trailer, property list and block map: the one load
-// sequence under udif_source_open, udif_verify and udif_info.  Returns 0 with
-// *tr and *map set (free with udif_map_free) and, when `xml` is not NULL, the
-// property list in *xml (NUL-terminated, *xml_len bytes before the NUL; the
-// caller frees it).  On failure a negative errno, nothing to free, and *why
-// (if not NULL) a sentence naming the step that failed -- left NULL when
-// `data` simply has no UDIF trailer (UDIF_NO_TRAILER says that).  A read
-// failure is -EIO, an allocation failure -ENOMEM.
-#define UDIF_NO_TRAILER "not a UDIF image (no usable 'koly' trailer)"
-int udif_load(source_t *data, udif_trailer_t *tr, char **xml, size_t *xml_len, udif_map_t **map, const char **why);
+// A map under construction (and, once published, the source's state).
+typedef struct {
+    source_t *data; // the data fork (retained)
+    cm_run_t *runs; // sorted by out_off, non-overlapping once published
+    size_t n_runs, cap_runs;
+    uint64_t size; // decoded image size: the format sets it
+    char *key;
+    const char *what; // "ndif" / "udif" / "qcow2", for messages
+    const char *what_upper; // "NDIF" / "UDIF" / "QCOW2", for the open log
+    cm_decode_fn decode;
+} cm_src_t;
 
-// True when a UDIF property list carries the gs-profile key: an image this
-// emulator wrote (udif_writer.h).
-bool udif_xml_is_gs_profile(const char *xml, size_t len);
+// A new map over `data` (retained), keyed "<data key>#<what>".  NULL out of
+// memory.
+cm_src_t *cm_new(source_t *data, const char *what, const char *what_upper, cm_decode_fn decode);
 
-// True when the last 512 bytes (`tail`, `len` of them) are a UDIF trailer.
-bool udif_source_detect(const uint8_t *tail, size_t len);
+// Free a map that was never published.  NULL is ignored.
+void cm_free(cm_src_t *m);
 
-// The guest disk of a QEMU QCOW2 image (image_qcow2.h): its L1 and L2 tables
-// are read once, into runs -- raw host ranges, deflated clusters, and zeros
-// for what is unallocated.  NULL with
-// *err (-ENOTSUP for a backing file, encryption, an external data file or
-// zstd clusters; -EINVAL for a damaged map).
-source_t *qcow2_source_open(source_t *data, int *err);
+// Append a run.  0 or -ENOMEM.
+int cm_add(cm_src_t *m, cm_run_t r);
 
-// True when `head` (`len` bytes, the start of a file) is a QCOW2 header.
-bool qcow2_source_detect(const uint8_t *head, size_t len);
+// The run's stored bytes lie inside the data fork of `dsize` bytes (a zero
+// run stores none); checked without a wrapping add.  0 or -EINVAL.
+int cm_check_bounds(const cm_run_t *r, uint64_t dsize);
+
+// The one open tail: sort and check the map built into `m` (when `rc` is
+// still 0) and publish it as a source, or log the failure ("UDIF '<key>':
+// unusable block map (rc)"), free `m` and set *err.  `m` may be NULL when
+// building it ran out of memory.
+source_t *cm_publish(cm_src_t *m, int rc, const char *map_name, source_t *data, int *err);
 
 #endif // GS_IMAGE_CHUNKMAP_H

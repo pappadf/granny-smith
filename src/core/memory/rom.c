@@ -13,9 +13,9 @@
 // source of truth.
 
 #include "rom.h"
+#include "host_file.h" // file_write_atomic
 #include "out.h"
 #include "source.h"
-#include "storage_util.h" // file_write_atomic
 
 #include "machine_profile.h"
 #include "memory.h"

@@ -17,9 +17,8 @@ its own block over itself.
 | `src/machines/machine_config.c` | The resolver of a boot: a boot document to a description |
 | `src/machines/runtime/machine_build.[ch]` | The build engine; `machine_save_blocks` / `machine_load_blocks`; the dry run (`machine_describe`) and `machine_validate` |
 | `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`), quick checkpoints |
-| `src/core/storage/image_class.[ch]`, `image_build.c` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
-| `src/core/storage/checkpoint_images.[ch]` | The media in a checkpoint: their entries at a save, the ejected media's files, the image probe |
-| `src/core/storage/media_ejected.[ch]` | The description's list of ejected writable media |
+| `src/core/storage/image_class.[ch]` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
+| `src/core/storage/media.[ch]` | A machine's media: their entries at a save, the ejected media's files, the image probe; the description's list of ejected writable media; the drive-activity lights |
 | `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`) |
 
 ## Two kinds: quick and consolidated
@@ -448,9 +447,12 @@ generation and the capture CRC.
   `machine_destroy_child`). So `machine.config` and every checkpoint
   describe the media in the bays as they are.
 - **A restore builds each medium in the build itself**, from its entry: the
-  image object's construct opens it (`media_restore_image`) and hands it to
-  its bay silently (the bay's `hold`), before any block loads, so a bay
-  holds an image when its block loads exactly when it held one at the save.
+  restore's checkpoint is `machine_build`'s argument (`NULL` for a boot),
+  which the image object's construct -- the one construct that reads it --
+  asks for (`machine_build_restore`), opens the medium from
+  (`media_restore_image`) and hands to its bay silently (the bay's `hold`),
+  before any block loads, so a bay holds an image when its block loads
+  exactly when it held one at the save.
 - **A bus's run-time `attach_hd` / `attach_cdrom`** adds the bay to the
   description (`system_storage_add_bay`: its entry at its canonical path),
   and the medium it attaches is the bay's `image` child as above. The bays
@@ -488,7 +490,7 @@ built:
 
 A writable disk ejected with writes in its delta is closed cleanly and
 listed in the description's root `ejected` list, as its parameters
-(`ejected_release`, `media_ejected.h`). A bay's insert (`media_insert_open`)
+(`ejected_release`, `media.h`). A bay's insert (`media_insert_open`)
 consults the list: a writable insert of the same source as the same kind
 continues the newest such disk from its state, in any bay that takes the
 kind, and drops the entry. `machine.ejected` lists them and

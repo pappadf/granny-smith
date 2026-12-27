@@ -14,7 +14,6 @@
 #include "build_id.h"
 #include "card_slots.h"
 #include "checkpoint.h"
-#include "checkpoint_images.h"
 #include "checkpoint_machine.h"
 #include "codec.h"
 #include "consistency.h"
@@ -26,6 +25,7 @@
 #include "drive_catalog.h"
 #include "floppy.h"
 #include "gs_assert.h"
+#include "host_file.h"
 #include "host_input.h"
 #include "image.h"
 #include "image_class.h"
@@ -34,7 +34,7 @@
 #include "keyboard.h"
 #include "log.h"
 #include "machine_profile.h"
-#include "media_ejected.h"
+#include "media.h"
 #include "memory.h"
 #include "mouse.h"
 #include "out.h"
@@ -50,7 +50,7 @@
 #include "shell.h"
 #include "sound.h"
 #include "status.h"
-#include "storage_util.h"
+#include "vbuf.h"
 #include "vfs.h"
 #include "via.h"
 #include "vrom.h"
@@ -634,7 +634,7 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
 
     char err[256];
     // The drive's insert: a disk this machine ejected with its writes
-    // continues where it was (media_ejected.h).
+    // continues where it was (media.h).
     image_t *disk = media_insert_open(
         config, path,
         &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock}, err,
@@ -1220,9 +1220,7 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     // which is what makes this safe here.
     // A restore's media are built with the machine, from the description;
     // a consolidated checkpoint fills a read-only one from its files
-    image_build_restore_from(checkpoint);
-    int built = machine_build(cfg, checkpoint != NULL, profile->family, &params);
-    image_build_restore_from(NULL);
+    int built = machine_build(cfg, checkpoint, profile->family, &params);
     free(slots); // the buses copied their seats, the cards their ROMs
     if (built == 0 && !describe_built(cfg)) {
         LOG(0, "Error: out of memory describing %s", profile->name);
@@ -1521,7 +1519,7 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
         return true;
     }
     // The bay's insert: a disk this machine ejected with its writes continues
-    // where it was (media_ejected.h), wrapped as it was.
+    // where it was (media.h), wrapped as it was.
     slot->img = media_insert_open(global_emulator, path, &(image_open_opts_t){.kind = IMAGE_KIND_HD, .writable = true},
                                   err, sizeof err);
     if (!slot->img) {

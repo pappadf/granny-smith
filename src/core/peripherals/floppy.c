@@ -40,8 +40,8 @@ static const class_desc_t floppy_controller_class;
 #include <string.h>
 
 #include "image.h"
-#include "image_capture.h"
-#include "media_ejected.h"
+#include "image_moof.h"
+#include "media.h"
 
 LOG_SHARED(floppy, .role = "floppy_controller", .classes = {"iwm", "swim", "swim3", "new_age"});
 
@@ -976,7 +976,7 @@ bool floppy_drive_eject(floppy_t *floppy, unsigned drive) {
     // The drive owns the image_t; it is closed now, so the ejected file is
     // free at once (copy, rename, delete, replace) the way a real disk is out
     // of the drive.  One with writes is listed as ejected, and inserting it
-    // again continues its delta (media_ejected.h).
+    // again continues its delta (media.h).
     ejected_release(system_running(), disk);
     floppy_notify_present(floppy, (int)drive, false);
     return true;

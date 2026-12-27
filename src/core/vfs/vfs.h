@@ -201,9 +201,13 @@ typedef struct {
 // Resolve `dir` (as vfs_opendir does).  0, or a negative errno.
 int vfs_listing_init(vfs_listing_t *l, const char *dir);
 
-// vfs_is_expandable for entry `name` of the listed directory, opening it
-// inside its mount directly rather than resolving its absolute path again.
-bool vfs_listing_expandable(const vfs_listing_t *l, const char *name);
+// Whether entry `name` of the listed directory is expandable, opening it
+// inside its mount directly rather than resolving its absolute path again:
+// 1 yes, 0 no, or VFS_EXPANDABLE_UNKNOWN for a member only a decode can
+// answer for (a compressed archive member), which a listing does not pay
+// for: vfs_is_expandable decides it when the user opens the entry.
+#define VFS_EXPANDABLE_UNKNOWN (-1)
+int vfs_listing_expandable(const vfs_listing_t *l, const char *name);
 
 // Register the namespace formats and install vfs_open_source as the storage
 // engine's path opener.  Called once at start-up (files_init).

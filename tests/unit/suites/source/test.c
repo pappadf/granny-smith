@@ -4,9 +4,9 @@
 // The byte-source layer: views, decode-through, the chunk cache, the format
 // registry.  See Makefile.
 
-#include "chunk_cache.h"
 #include "common.h"
 #include "format_registry.h"
+#include "image_dc42.h"
 #include "source.h"
 #include "test_assert.h"
 
@@ -155,37 +155,6 @@ TEST(test_key_containment) {
     ASSERT_TRUE(!source_key_within("x", ""));
 }
 
-// ---- Decode-through --------------------------------------------------------
-
-// A forward-only source behind decode-through: reading forward drives it
-// once; reading backward afterwards touches it not at all; and the bytes are
-// the source's.
-TEST(test_decode_through_backward_reads_never_redecode) {
-    count_t c;
-    source_t *s = counting(&c, 5 * GS_DECODE_CHUNK + 123, GS_TIER_STREAM, "stream-src");
-    chunk_cache_t *cache = chunk_cache_new(64u << 20, NULL, 0);
-    source_t *dt = source_decode_through(s, cache);
-    ASSERT_EQ_INT((int)(5 * GS_DECODE_CHUNK + 123), (int)source_size(dt));
-
-    // Straight to the last chunk: every chunk on the way is stored.
-    uint8_t b[64];
-    ASSERT_EQ_INT(0, source_read_exact(dt, 5 * GS_DECODE_CHUNK + 100, b, 20));
-    ASSERT_EQ_INT(pattern(5 * GS_DECODE_CHUNK + 100), b[0]);
-    uint64_t bytes_after_forward = c.bytes;
-    ASSERT_TRUE(bytes_after_forward >= 5 * GS_DECODE_CHUNK); // one pass
-
-    // Backward, across chunk boundaries: all hits.
-    for (uint64_t off = 0; off < 5 * GS_DECODE_CHUNK; off += GS_DECODE_CHUNK / 3) {
-        ASSERT_EQ_INT(0, source_read_exact(dt, off, b, sizeof(b)));
-        for (size_t i = 0; i < sizeof(b); i++)
-            ASSERT_EQ_INT(pattern(off + i), b[i]);
-    }
-    ASSERT_EQ_INT((int)bytes_after_forward, (int)c.bytes);
-    source_release(dt);
-    source_release(s);
-    chunk_cache_free(cache);
-}
-
 // ---- The chunk cache -------------------------------------------------------
 
 typedef struct {
@@ -221,7 +190,7 @@ static void *reader(void *arg) {
 
 // Eight readers of one absent chunk share one fetch; each gets the bytes.
 TEST(test_chunk_cache_coalesces_concurrent_readers) {
-    race_t r = {.cache = chunk_cache_new(1u << 20, NULL, 0)};
+    race_t r = {.cache = chunk_cache_new(1u << 20)};
     pthread_mutex_init(&r.mu, NULL);
     pthread_t t[8];
     reader_t rd[8];
@@ -247,7 +216,7 @@ TEST(test_chunk_cache_coalesces_concurrent_readers) {
 // fetch's (possibly stale) bytes cached: the fetcher still gets them, the
 // next read fetches again.
 TEST(test_chunk_cache_drop_key_dooms_an_inflight_fetch) {
-    race_t r = {.cache = chunk_cache_new(1u << 20, NULL, 0)};
+    race_t r = {.cache = chunk_cache_new(1u << 20)};
     pthread_mutex_init(&r.mu, NULL);
     pthread_t t;
     reader_t rd = {.r = &r};
@@ -277,38 +246,24 @@ static int64_t fill_fetch(void *ctx, uint64_t idx, uint8_t *buf, size_t cap) {
     return (int64_t)cap;
 }
 
-// Past its budget the cache evicts; with a spill directory an evicted chunk
-// comes back from the spill file, without fetching again.
-TEST(test_chunk_cache_spills_evicted_chunks) {
-    char dir[] = "/tmp/gs_chunk_spill_XXXXXX";
-    ASSERT_TRUE(mkdtemp(dir) != NULL);
-    chunk_cache_t *c = chunk_cache_new(4096, dir, 0); // room for two 2 KiB chunks
+// Past its budget the cache evicts, and an evicted chunk is fetched again
+// (the cache is memory only).
+TEST(test_chunk_cache_evicts_past_its_budget) {
+    chunk_cache_t *c = chunk_cache_new(4096); // room for two 2 KiB chunks
     int calls = 0;
     uint8_t b[4];
     for (uint64_t i = 0; i < 6; i++)
-        ASSERT_EQ_INT(4, (int)chunk_cache_get(c, "spilly", i, 2048, 0, b, 4, fill_fetch, &calls));
+        ASSERT_EQ_INT(4, (int)chunk_cache_get(c, "k", i, 2048, 0, b, 4, fill_fetch, &calls));
     ASSERT_EQ_INT(6, calls);
     chunk_cache_stats_t st;
     chunk_cache_stats(c, &st);
     ASSERT_TRUE(st.evictions >= 4);
     ASSERT_TRUE(st.mem_bytes <= 4096);
-    // Chunk 0 was evicted; it is read back from spill, not fetched.
-    ASSERT_EQ_INT(4, (int)chunk_cache_get(c, "spilly", 0, 2048, 100, b, 4, fill_fetch, &calls));
+    // Chunk 0 was evicted: it is fetched again
+    ASSERT_EQ_INT(4, (int)chunk_cache_get(c, "k", 0, 2048, 100, b, 4, fill_fetch, &calls));
     ASSERT_EQ_INT(0, b[0]);
-    ASSERT_EQ_INT(6, calls);
-    chunk_cache_stats(c, &st);
-    ASSERT_TRUE(st.spill_hits >= 1);
-    // Without spill, an evicted chunk is fetched again.
-    chunk_cache_t *ns = chunk_cache_new(4096, NULL, 0);
-    calls = 0;
-    for (uint64_t i = 0; i < 6; i++)
-        chunk_cache_get(ns, "k", i, 2048, 0, b, 4, fill_fetch, &calls);
-    chunk_cache_get(ns, "k", 0, 2048, 0, b, 4, fill_fetch, &calls);
     ASSERT_EQ_INT(7, calls);
-    chunk_cache_free(ns);
-    chunk_cache_drop_key(c, "spilly");
     chunk_cache_free(c);
-    rmdir(dir);
 }
 
 // ---- The format registry ------------------------------------------------------
@@ -404,9 +359,6 @@ TEST(test_unwrap_diskcopy_inside_gzip) {
     source_release(s);
 }
 
-// The budgets can change at run time (files.cache): a smaller memory budget
-// evicts at once, and a spill area over its new budget is emptied -- the
-// chunks are fetched again, correctly, when next read.
 // A DiskCopy 4.2 file of `blocks` 512-byte blocks and `tag_bytes` of tag
 // per block (`tag_extra` more in the tag section), each data block filled
 // with its index and each tag with 0x80 | its index.  Caller frees.
@@ -565,41 +517,34 @@ TEST(test_lisaem_profile_detection_is_exact) {
     ASSERT_TRUE(strcmp(chain, "lisaem") != 0);
 }
 
+// The budget can change at run time (files.cache.image_mb): a smaller one
+// evicts at once, and the chunks are fetched again, correctly, when next read.
 TEST(test_chunk_cache_budgets_change_at_run_time) {
-    char dir[] = "/tmp/gs_chunk_budget_XXXXXX";
-    ASSERT_TRUE(mkdtemp(dir) != NULL);
-    chunk_cache_t *c = chunk_cache_new(16384, dir, 0);
+    chunk_cache_t *c = chunk_cache_new(16384);
     int calls = 0;
     uint8_t b[4];
     for (uint64_t i = 0; i < 8; i++)
         ASSERT_EQ_INT(4, (int)chunk_cache_get(c, "bud", i, 2048, 0, b, 4, fill_fetch, &calls));
     chunk_cache_stats_t st;
     chunk_cache_stats(c, &st);
-    ASSERT_TRUE(st.mem_bytes == 8 * 2048 && st.spill_bytes == 0);
-    size_t mem;
-    uint64_t spill;
-    chunk_cache_set_budgets(c, 4096, 0);
-    chunk_cache_budgets(c, &mem, &spill);
-    ASSERT_TRUE(mem == 4096 && spill == 0);
+    ASSERT_TRUE(st.mem_bytes == 8 * 2048);
+    // A lowered budget frees what is over it at once
+    chunk_cache_set_budget(c, 4096);
+    ASSERT_TRUE(chunk_cache_budget(c) == 4096);
     chunk_cache_stats(c, &st);
     ASSERT_TRUE(st.mem_bytes <= 4096);
-    ASSERT_TRUE(st.spill_bytes >= 4 * 2048); // evicted to spill
-    chunk_cache_set_budgets(c, 4096, 2048); // the spill area is over: emptied
-    chunk_cache_stats(c, &st);
-    ASSERT_EQ_INT(0, (int)st.spill_bytes);
     int before = calls;
     ASSERT_EQ_INT(4, (int)chunk_cache_get(c, "bud", 0, 2048, 8, b, 4, fill_fetch, &calls));
     ASSERT_EQ_INT(before + 1, calls); // fetched again
     ASSERT_EQ_INT(0, b[0]);
     chunk_cache_free(c);
-    rmdir(dir);
 }
 
 // With a chunk-count floor, a budget that would hold only a few large chunks
 // is raised to hold min_chunks of them (up to the cap), so a working set of
 // large chunks is not re-fetched (#377); small chunks keep the plain budget.
 TEST(test_chunk_cache_min_chunks_floor) {
-    chunk_cache_t *c = chunk_cache_new(4096, NULL, 0); // two 2 KiB chunks by budget alone
+    chunk_cache_t *c = chunk_cache_new(4096); // two 2 KiB chunks by budget alone
     chunk_cache_set_min_chunks(c, 4, 0);
     ASSERT_EQ_INT(4, (int)chunk_cache_min_chunks(c));
     int calls = 0;
@@ -785,11 +730,10 @@ int main(void) {
     RUN(test_view_arithmetic_at_boundaries);
     RUN(test_pad_lengthens_with_a_patch);
     RUN(test_key_containment);
-    RUN(test_decode_through_backward_reads_never_redecode);
     RUN(test_dc42_header_rules);
     RUN(test_chunk_cache_coalesces_concurrent_readers);
     RUN(test_chunk_cache_drop_key_dooms_an_inflight_fetch);
-    RUN(test_chunk_cache_spills_evicted_chunks);
+    RUN(test_chunk_cache_evicts_past_its_budget);
     RUN(test_detection_reads_within_the_budget);
     RUN(test_unwrap_diskcopy_inside_gzip);
     RUN(test_lisaem_profile_interleave);

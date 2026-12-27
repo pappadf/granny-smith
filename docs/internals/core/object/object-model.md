@@ -94,12 +94,14 @@ is a table that keeps the tree's insertion order; a `${…}` template (and
 
 A method's UI metadata (`meta.method_info(name)`, and each method entry of
 `meta.members()`) carries four flags from `ui_flags`: `destructive`,
-`mutate`, `hidden` and `io`. `io` (`MM_IO`) marks an I/O job — a method
-whose cost is the size of a file rather than of the machine (`files.cp`,
-`files.archive.extract`, `image.export`, `files.download`, …): it answers when the work
-ends, reports progress (`EVT_PROGRESS`), and a cancel of its request stops
-it between chunks (see [`../../guide/web.md`](../../../guide/web.md), "I/O
-jobs").
+`mutate`, `hidden` and `io`. `io` (`MM_IO`) marks a method that may take
+long: its cost is the size of a file rather than of the machine. Most run
+as an I/O job (`files.cp`, `files.mv`, `files.rm`, `files.archive.extract`,
+`image.export`, …): it answers when the work ends, reports progress
+(`EVT_PROGRESS`), and a cancel of its request stops it between chunks (see
+[`../../guide/web.md`](../../../guide/web.md), "I/O jobs"). A few
+(`files.identify`, `files.path_compare`, `files.find_media`,
+`files.partmap`, `files.download`) are only marked, and answer when done.
 
 Display flags follow the value: an unsigned attribute declared with
 `VFLAG_HEX` emits values that the JSON encoder serialises as
@@ -670,7 +672,7 @@ configure, and what the JS frontend operates on:
   its `node_get` / `node_set` / `node_call` are plain C calls on that
   thread and a leaf's author never sees another thread: guest state is
   reachable without locks. A leaf whose cost is the size of a file — flagged
-  `io` (above) — hands its work to the I/O worker through `io_leaf.h` and
+  `io` (above) — hands its work to the I/O worker through `io/io_leaf.h` and
   answers later (`mailbox_result_defer` / `mailbox_result_complete`); the worker
   touches host files only. What a leaf prints goes through `out.h`
   (`out_printf`, never `printf`) to the client whose request it is.

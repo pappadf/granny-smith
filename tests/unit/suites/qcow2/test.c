@@ -3,7 +3,7 @@
 
 // Unit tests for the QCOW2 reader: the header parser and cluster decoder
 // (src/core/storage/image_qcow2.c) and the chunk-mapped source over it
-// (qcow2_source_open in image_chunkmap.c).  Images are built in memory here,
+// (qcow2_source_open in image_qcow2.c).  Images are built in memory here,
 // laid out as QEMU's docs/interop/qcow2.rst describes, so the suite needs no
 // fixtures: raw clusters (adjacent and not), unallocated and zero-flagged
 // clusters, deflated clusters packed back to back at unaligned offsets, a
@@ -12,7 +12,6 @@
 
 #include "codec.h"
 #include "format_registry.h"
-#include "image_chunkmap.h"
 #include "image_qcow2.h"
 #include "test_assert.h"
 
@@ -197,7 +196,7 @@ TEST(qcow2_unwraps_through_the_registry) {
     format_unwrapped_t u;
     ASSERT_EQ_INT(0, format_unwrap(d, NULL, &u));
     ASSERT_EQ_INT(0, strcmp(u.chain, "qcow2"));
-    ASSERT_TRUE(u.failed_format == NULL);
+    ASSERT_TRUE(u.failed == NULL);
     ASSERT_EQ_INT((int)VSIZE, (int)source_size(u.data));
     uint8_t b[4];
     ASSERT_EQ_INT(0, source_read_exact(u.data, 0, b, sizeof b));

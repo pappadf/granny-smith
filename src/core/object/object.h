@@ -80,7 +80,12 @@ struct class_desc;
 #define MM_DESTRUCTIVE 0x0001u // confirm before invoking (eject, rm, …)
 #define MM_MUTATE      0x0002u // changes state (vs a pure query)
 #define MM_HIDDEN      0x0004u // not surfaced in UI menus / browser
-#define MM_IO          0x0008u // an I/O job: cost proportional to a file; answers later, reports progress, cancellable
+// May take long: its cost is the size of a file, not of the machine.  Most
+// such methods run as an I/O job (io/io_leaf.h) -- they answer later,
+// report progress and are cancellable; a few (files.identify,
+// files.path_compare, files.find_media, files.partmap, files.download) are
+// only marked, and answer when done.
+#define MM_IO 0x0008u
 
 // One declared parameter on a method.
 //

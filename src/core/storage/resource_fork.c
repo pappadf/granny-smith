@@ -20,7 +20,7 @@
 
 #include "codec.h"
 #include "macroman.h"
-#include "storage_util.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>

@@ -17,7 +17,7 @@
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_irq.h"
-#include "media_ejected.h"
+#include "media.h"
 #include "system_internal.h"
 
 #include "appletalk.h"
@@ -31,7 +31,6 @@
 #include "host_input.h" // host_input_ops_t
 #include "image.h"
 #include "image_kind.h"
-#include "io_leaf.h"
 #include "iw_printer.h"
 #include "lisa_fdc.h"
 #include "lisa_keymap.h"
@@ -627,7 +626,7 @@ static void lisa_profile_eject(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
     if (!ls || !lisa_profile_attached(ls->profile))
         return;
-    // The image is closed: the file is free (media_ejected.h).
+    // The image is closed: the file is free (media.h).
     ejected_release(cfg, lisa_profile_detach(ls->profile));
     lisa_profile_update_lines(ls);
 }

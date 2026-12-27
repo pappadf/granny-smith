@@ -9,7 +9,6 @@
 
 #include "codec.h"
 #include "common.h"
-#include "image_chunkmap.h"
 #include "image_ndif.h"
 #include "resource_fork.h"
 #include "test_assert.h"

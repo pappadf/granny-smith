@@ -39,8 +39,10 @@ export interface OpfsEntry {
   name: string;
   path: string;
   kind: 'file' | 'directory';
-  // A file the core can descend into (an image or archive), from files.list.
-  expandable?: boolean;
+  // A file the core can descend into (an image or archive), from files.list:
+  // null when only a decode can tell (a compressed archive member), which
+  // opening it probes.
+  expandable?: boolean | null;
   // A file's size in bytes, when known (a Mac file's data fork).
   size?: number;
   // A Mac file's resource fork in bytes (inside a disk image), when it has one.

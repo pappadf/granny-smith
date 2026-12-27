@@ -586,25 +586,6 @@ TEST(test_nested_volume_mounts_from_its_source) {
     unmount_volume();
 }
 
-// ---- The image.c entry points image_part.c links against -----------------
-// (its image-backed helpers are not used here: every mount reads a source)
-
-uint64_t disk_size(image_t *img) {
-    (void)img;
-    return 0;
-}
-uint32_t disk_block_size(image_t *img) {
-    (void)img;
-    return 512;
-}
-size_t disk_read_data(image_t *img, uint64_t offset, uint8_t *buf, size_t size) {
-    (void)img;
-    (void)offset;
-    (void)buf;
-    (void)size;
-    return 0;
-}
-
 // ---- Names the VFS also synthesises ------------------------------------------
 
 // A file literally named "rsrc" or "finf" resolves as itself: those names
