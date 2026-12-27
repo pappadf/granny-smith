@@ -273,8 +273,14 @@ In a **pair**, the even id is the full-flags handler and the odd id
 `family + stride * shape`, adding 1 for the twin.  The executor stamps its
 `case` labels from the same family list, so ids and cases cannot drift.
 
-`g_cpu_pd_prop[id]` is built by `cpu_pd_prop_init()` (`cpu.c`) from the
-family list.  It holds per-id property bits that the elision pass reads:
+Each family names its **property kind** as the third argument of its
+`PD_FAMILIES` entry, `X(name, slots, kind)`: `MOVE_R`, `MOVE_M`, `S7P`,
+`D6P`, `CMPM`, `BIT`, `P1` (pairs), `S7`, `FAULT`, `NONE` (singles); the
+header says what each kind implies.  A family without a kind, or with a
+misspelled one, does not compile, and a slot count that does not match the
+kind's shape list fails a static assert.  `g_cpu_pd_prop[id]` is built by
+`cpu_pd_prop_init()` (`cpu.c`) as an expansion of the family list, one rule
+per kind.  It holds per-id property bits that the elision pass reads:
 
 | Bit | Meaning |
 |---|---|
@@ -810,7 +816,7 @@ when all of the following hold:
 
 Because T1 and control ids carry only `PD_P_CANFAULT`, a T1 successor
 never lets its predecessor elide.  The property bits are declared once per
-family in `cpu_pd_prop_init`, next to a reviewable list of names.
+family, by its kind in `PD_FAMILIES`.
 
 Not overwriters:
 - the bit operations write only Z;
@@ -1482,10 +1488,10 @@ Measured, then reverted; recorded so they are not retried blind:
 ## Appendix A. Adding a shape
 
 1. **Declare it.**
-   - On the 68K, add the family to `PD_FAMILIES` with its slot count, and
-     extend `cpu_pd_prop_init` if the family needs property bits that its
-     name prefix does not imply.  A wrong `PD_P_WNZVC` or `PD_P_CANFAULT`
-     bit is an elision bug.
+   - On the 68K, add the family to `PD_FAMILIES` with its slot count and
+     its property kind (a new kind needs a rule in `cpu_pd_prop_init`).
+     A wrong kind gives a wrong `PD_P_WNZVC` or `PD_P_CANFAULT` bit, which
+     is an elision bug.
    - On the PowerPC, add the id (and its `_RC` twin) to `PPC_PD_T0`.
 2. **Teach the classifier to emit it.**  Override the tree's `OP_` name in
    `cpu_pd_classify.h` / `ppc_pd_classify.h`.  Return the T1 id whenever the

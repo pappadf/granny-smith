@@ -53,37 +53,23 @@ void cpu_run_68040(cpu_t *restrict cpu, uint32_t *instructions);
 // The flag-liveness pass reads three static facts per id:
 // whether it overwrites all of NZVC without reading them, whether it can
 // fault or trap before writing them, and whether it has a no-flags twin.
-// The bits are derived from the family list so a family added to the id
-// space without a rule here defaults to the conservative T1 bits.
+// Each family declares them by its kind in PD_FAMILIES, so the table is an
+// expansion of the family list.
 
 uint8_t g_cpu_pd_prop[PD_ID_COUNT];
 
-// One row per family: its id range and its name (classified below).
+// One row per family: its id range, its name and its property kind.
 typedef struct pd_family_desc {
     uint16_t first, last;
     const char *name;
+    uint8_t kind;
 } pd_family_desc_t;
 
 static const pd_family_desc_t pd_families[] = {
-#define X(name, slots) {PDF_##name, PDF_##name##_END, #name},
+#define X(name, slots, kind) {PDF_##name, PDF_##name##_END, #name, PD_K_##kind},
     PD_FAMILIES(X)
 #undef X
 };
-
-static bool pd_name_starts(const char *s, const char *prefix) {
-    return strncmp(s, prefix, strlen(prefix)) == 0;
-}
-
-static bool pd_name_ends(const char *s, const char *suffix) {
-    size_t n = strlen(s), m = strlen(suffix);
-    return n >= m && strcmp(s + n - m, suffix) == 0;
-}
-
-// True for a destination-shape suffix that reaches memory (MOVE families).
-static bool pd_dst_shape_mem(const char *name) {
-    return pd_name_ends(name, "_IND") || pd_name_ends(name, "_INC") || pd_name_ends(name, "_DEC") ||
-           pd_name_ends(name, "_D16") || pd_name_ends(name, "_ABS");
-}
 
 // Fill a paired family: slot 2k = full (elidable), 2k+1 = its twin.
 // mem_shape(k) says whether shape k touches memory.
@@ -96,6 +82,14 @@ static void pd_fill_pairs(const pd_family_desc_t *f, uint8_t base, bool (*mem_sh
         g_cpu_pd_prop[f->first + 2 * k] = p;
         g_cpu_pd_prop[f->first + 2 * k + 1] = (uint8_t)((p & ~PD_P_ELIDABLE) | PD_P_TWIN);
     }
+}
+
+// Fill a family of singles with one property byte, or per shape when
+// mem_shape is given (the memory shapes can fault, the others carry none).
+static void pd_fill_singles(const pd_family_desc_t *f, uint8_t p, bool (*mem_shape)(int)) {
+    int slots = f->last - f->first + 1;
+    for (int k = 0; k < slots; k++)
+        g_cpu_pd_prop[f->first + k] = mem_shape ? (mem_shape(k) ? PD_P_CANFAULT : 0) : p;
 }
 
 // Seven source shapes (D, IND, INC, DEC, D16, ABS, IMM): memory for 1..5.
@@ -133,6 +127,7 @@ static const char *cpu_pd_id_name(uint16_t id) {
     return "?";
 }
 
+// Build g_cpu_pd_prop from the family list, each family by its kind.
 void cpu_pd_prop_init(void) {
     static bool done = false;
     if (done)
@@ -144,42 +139,39 @@ void cpu_pd_prop_init(void) {
         g_cpu_pd_prop[i] = PD_P_CANFAULT;
     for (size_t i = 0; i < sizeof(pd_families) / sizeof(pd_families[0]); i++) {
         const pd_family_desc_t *f = &pd_families[i];
-        const char *n = f->name;
-        int slots = f->last - f->first + 1;
-        if (pd_name_starts(n, "MOVE_")) {
-            pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, pd_dst_shape_mem(n));
-        } else if (pd_name_starts(n, "MOVEA_") || pd_name_starts(n, "ADDA_") || pd_name_starts(n, "SUBA_")) {
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = pd_s7_mem(k) ? PD_P_CANFAULT : 0;
-        } else if (pd_name_starts(n, "DIVU_") || pd_name_starts(n, "DIVS_")) {
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = PD_P_CANFAULT; // the divide can raise
-        } else if (pd_name_ends(n, "_EA_DN") || pd_name_starts(n, "TST_") || pd_name_starts(n, "CMPA_") ||
-                   pd_name_starts(n, "MULU_") || pd_name_starts(n, "MULS_")) {
+        switch (f->kind) {
+        case PD_K_MOVE_R:
             pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, false);
-        } else if (pd_name_ends(n, "_DN_EA") || pd_name_starts(n, "ADDI_") || pd_name_starts(n, "SUBI_") ||
-                   pd_name_starts(n, "ANDI_") || pd_name_starts(n, "ORI_") || pd_name_starts(n, "EORI_") ||
-                   pd_name_starts(n, "CMPI_") || pd_name_starts(n, "CLR_") ||
-                   ((pd_name_starts(n, "ADDQ_") || pd_name_starts(n, "SUBQ_")) && slots == PD_D6P_SLOTS)) {
+            break;
+        case PD_K_MOVE_M:
+            pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, true);
+            break;
+        case PD_K_S7P:
+            pd_fill_pairs(f, PD_P_WNZVC, pd_s7_mem, false);
+            break;
+        case PD_K_D6P:
             pd_fill_pairs(f, PD_P_WNZVC, pd_d6_mem, false);
-        } else if (pd_name_starts(n, "CMPM_")) {
+            break;
+        case PD_K_CMPM:
             pd_fill_pairs(f, PD_P_WNZVC, NULL, true);
-        } else if (pd_name_starts(n, "BTST_") || pd_name_starts(n, "BCHG_") || pd_name_starts(n, "BCLR_") ||
-                   pd_name_starts(n, "BSET_")) {
+            break;
+        case PD_K_BIT:
             pd_fill_pairs(f, 0, NULL, false); // Z only: elidable, never an overwriter
-        } else if (slots == 2) {
-            pd_fill_pairs(f, PD_P_WNZVC, NULL, false); // NEG/NOT/EXT/SWAP/MOVEQ/shifts
-        } else if (pd_name_starts(n, "BSR_") || pd_name_starts(n, "JSR_") || pd_name_starts(n, "RTS") ||
-                   pd_name_starts(n, "RTD") || pd_name_starts(n, "UNLK") || pd_name_starts(n, "LINK_") ||
-                   pd_name_starts(n, "PEA_") || pd_name_starts(n, "MOVEM_") || pd_name_starts(n, "ATRAP") ||
-                   pd_name_starts(n, "TRAP")) {
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = PD_P_CANFAULT;
-        } else {
-            // ADDQ_AN/SUBQ_AN, EXG, ABCD/SBCD, Bcc/DBcc, JMP, NOP, LEA, Scc:
-            // no flag result to elide, never an overwriter, cannot fault.
-            for (int k = 0; k < slots; k++)
-                g_cpu_pd_prop[f->first + k] = 0;
+            break;
+        case PD_K_P1:
+            pd_fill_pairs(f, PD_P_WNZVC, NULL, false);
+            break;
+        case PD_K_S7:
+            pd_fill_singles(f, 0, pd_s7_mem);
+            break;
+        case PD_K_FAULT:
+            pd_fill_singles(f, PD_P_CANFAULT, NULL);
+            break;
+        case PD_K_NONE:
+            pd_fill_singles(f, 0, NULL); // no flag result to elide, never an overwriter, cannot fault
+            break;
+        default:
+            GS_ASSERT(!"predecode family without a property kind");
         }
     }
 }
