@@ -581,7 +581,7 @@ TEST(truncated_large_block_is_refused) {
 // checkpoint_read_count() and checkpoint_read_string() are the shape that
 // makes the next variable-length field correct by construction, so they are
 // tested directly rather than only through their callers -- the callers
-// (checkpoint_images.c's restore loop and its two path strings) need a config
+// (media.c's restore loop and its two path strings) need a config
 // and an image stack that this suite deliberately does not build.
 
 TEST(bounded_count_accepts_within_cap) {

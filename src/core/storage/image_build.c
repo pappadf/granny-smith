@@ -9,10 +9,10 @@
 
 #include "image_class.h"
 
-#include "checkpoint_images.h"
 #include "image.h"
 #include "log.h"
 #include "machine_profile.h" // machine_build_child, machine_build_fail
+#include "media.h"
 #include "system.h"
 #include "system_internal.h"
 

@@ -193,7 +193,7 @@ void image_objects_close_released(void) {
 //
 // The storage of a writable image.  An image object of a read-only medium
 // (its disk is its base, or a file of the checkpoint's own:
-// checkpoint_images.h) has no block.  A restore built the image from the
+// media.h) has no block.  A restore built the image from the
 // description and handed it to the bay before the blocks load, so an object
 // has a block exactly when it had one when saved.
 

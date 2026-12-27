@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// checkpoint_images.c
-// A machine's media in its checkpoint -- see checkpoint_images.h.
+// media.c
+// A machine's media in its checkpoint -- see media.h.
 
-#include "checkpoint_images.h"
+#include "media.h"
 #include "out.h"
 
 #include "checkpoint.h"

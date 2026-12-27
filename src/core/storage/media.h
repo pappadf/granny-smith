@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// checkpoint_images.h
+// media.h
 // A machine's media in its checkpoint.  The description names each of them
 // by its parameters (image_medium_t, as image_medium_value writes them): a
 // medium in a bay is the entry "<bay>.image" (class image), an ejected one
@@ -20,8 +20,8 @@
 // Family-agnostic, so it lives in core for every machine and for the
 // restore's own probe (system.c).
 
-#ifndef GS_CORE_STORAGE_CHECKPOINT_IMAGES_H
-#define GS_CORE_STORAGE_CHECKPOINT_IMAGES_H
+#ifndef GS_CORE_STORAGE_MEDIA_H
+#define GS_CORE_STORAGE_MEDIA_H
 
 #include "checkpoint.h"
 #include "description.h"
@@ -66,4 +66,4 @@ image_t *media_restore_image(checkpoint_t *cp, const image_medium_t *m, const ch
 // NULL, the checkpoint flagged, when it cannot be.
 image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp);
 
-#endif // GS_CORE_STORAGE_CHECKPOINT_IMAGES_H
+#endif // GS_CORE_STORAGE_MEDIA_H
