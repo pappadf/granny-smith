@@ -23,7 +23,7 @@ struct scheduler;
 // Creates an OSS instance.  `scheduler` drives the free-running counter
 // ($208-$20F), which is derived from emulated time rather than counted per
 // access.  Its outputs start unconnected.
-oss_t *oss_init(struct scheduler *scheduler);
+oss_t *oss_init(struct object *node, struct scheduler *scheduler);
 
 // The OSS as the build engine makes it (machine_build.h): `oss`, a node of
 // oss_class; its board connects its interrupt and control outputs.

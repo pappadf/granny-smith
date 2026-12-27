@@ -139,47 +139,9 @@ typedef struct debug debug_t;
 
 debug_t *debug_init(void);
 
-// Called after every GS_ASSERT failure and every GS_UNIMPLEMENTED report, once
-// the diagnostics are printed and the machine is stopped.  `kind` is
-// "assertion" or "unimplemented function"; `expr` is the failed condition,
-// or NULL.  One hook per process, set by the platform at startup -- not per
-// machine, so a failure while a machine is being built (a checkpoint restore)
-// reaches it too.  NULL for none.
-typedef void (*debug_failure_hook_fn)(const char *kind, const char *expr, const char *file, int line, const char *func);
-void debug_set_failure_hook(debug_failure_hook_fn fn);
 void debug_cleanup(debug_t *debug);
 
-// machine.screen, the display the user sees: per machine, made by
-// system_create once the machine is built and deleted with it.  Its methods
-// read the machine's selected display; its `source` names it.
-struct config;
-typedef struct screen screen_t;
-screen_t *screen_init(struct config *cfg);
-void screen_delete(screen_t *sc);
-
-// Counts a completed frame-unit and emits the screen's `frame` event
-// (scheduler_run_frame calls it, beside its frame hook)
-void screen_frame_done(void);
-
 // === Operations ===
-
-// Framebuffer utilities — used by the typed `screen.*` methods.  Each takes a const display_t * so the
-// helper can read `bits`, `width`, `height`, `stride`, `format`, and, for
-// the indexed formats, `clut`.
-struct display;
-typedef struct display display_t;
-uint32_t framebuffer_checksum(const display_t *d);
-uint32_t framebuffer_region_checksum(const display_t *d, int top, int left, int bottom, int right);
-// Compare the framebuffer against a reference PNG.  `exclude_rect`, when
-// non-NULL, points to {top, left, bottom, right} (half-open) — pixels inside
-// that region are masked out of the comparison in both images (used to ignore
-// blinking carets and other incidental, phase-dependent pixels).  Pass NULL to
-// compare the whole screen.
-int match_framebuffer_with_png(const display_t *d, const char *filename, const int *exclude_rects, int n_rects);
-int save_framebuffer_as_png(const display_t *d, const char *filename);
-// Decode a width x height PNG into a caller-owned RGBA8888 buffer
-// (width*height*4 bytes).  Returns 0 / -1 (the machine.videoin.load path).
-int debug_load_png_rgba(const char *filename, int width, int height, uint8_t *out_rgba);
 
 void debugger_disasm_pc(char *buf, size_t buf_size);
 
@@ -188,12 +150,6 @@ void debugger_disasm_pc(char *buf, size_t buf_size);
 int debugger_disasm(char *buf, size_t buf_size, uint32_t addr);
 
 int debug_break_and_trace(void);
-
-void debug_print_target_trace(void);
-
-void debug_trace_capture_log(const char *line);
-
-int debug_trace_is_active(void);
 
 // Note the PC the next instruction starts at (run entry, interrupt entry),
 // for the breakpoint resume skip (see debug.c).

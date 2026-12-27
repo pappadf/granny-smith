@@ -946,7 +946,7 @@ static void strobed_none_write(void *peer, uint8_t value, bool handshake) {
 }
 static const via_strobed_port_ops_t strobed_none = {.read = strobed_none_read, .write = strobed_none_write};
 
-via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name) {
+via_t *via_init(struct object *node, struct scheduler *scheduler, uint8_t freq_factor, const char *name) {
     via_t *via = (via_t *)malloc(sizeof(via_t));
     if (via == NULL)
         return NULL;
@@ -1004,7 +1004,7 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     // Object-tree binding — instance_data is the via_t itself; ports are
     // attached as named children of one class (via_port_class) -- the VIA
     // identity comes from the object's instance_data, the port from its name.
-    via->object = object_claim(&via_class, via, name ? name : "via", machine_object());
+    via->object = object_claim(node, &via_class, via, name ? name : "via", machine_object());
     if (via->object) {
         object_set_order(via->object, OBJ_ORDER_VIA); // via1/via2 tiebreak on attach order
         via->port_a_object = object_new(&via_port_class, via, "port_a");
@@ -1456,26 +1456,16 @@ static const member_t via_members[] = {
      .attr = {.type = VK_UINT, .get = via_attr_freq_factor, .set = NULL}                         },
 };
 
-// The VIA's lifecycle: its block, saved and loaded over it as built.
-static void via_class_life_save(void *self, checkpoint_t *cp) {
-    via_checkpoint((via_t *)self, cp);
-}
-static void via_class_life_load(void *self, checkpoint_t *cp) {
-    via_load((via_t *)self, cp);
-}
-// The board's /RESET net reaches it (object_life_t.reset)
-static void via_class_life_reset(void *self) {
-    via_reset((via_t *)self);
-}
-static const object_life_t via_class_life = {
-    .save = via_class_life_save, .load = via_class_life_load, .reset = via_class_life_reset};
+// The VIA's lifecycle: its block, saved and loaded over it as built; the
+// board's /RESET net reaches it (object_life_t.reset)
+OBJECT_LIFE(via_class_life, via_t, via_checkpoint, via_load, via_reset);
 
 // Built by the engine (machine_build.h): named by its node (via1, via2),
 // which names its events; the board connects its ports, shift register and
 // interrupt (via_port, via_sr_out, via_irq).
 static void *via_build_construct(struct object *self, const void *params, struct config *cfg) {
     const via_params_t *p = params;
-    via_t *via = via_init(cfg->scheduler, p->freq_factor, object_name(self));
+    via_t *via = via_init(self, cfg->scheduler, p->freq_factor, object_name(self));
     if (!via)
         return NULL;
     // The board's straps: what its tied pins read from power-on
@@ -1485,19 +1475,15 @@ static void *via_build_construct(struct object *self, const void *params, struct
         via_set_exact_clock(via, p->exact_clock_hz);
     return via;
 }
-static void via_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    via_delete(state);
-}
+// Freed with the machine
+OBJECT_DESTROY_WITH(via_build_destroy, via_t, via_delete)
 // A VIA's entry
 static const param_field_t via_fields[] = {
     PARAM_FIELD(via_params_t, freq_factor, PARAM_UINT, "freq_factor"),
     PARAM_FIELD(via_params_t, strap_low, PARAM_BYTES, "strap_low"),
     PARAM_FIELD(via_params_t, exact_clock_hz, PARAM_UINT, "exact_clock_hz"),
 };
-static const object_build_ops_t via_build = {.fields = via_fields,
-                                             .n_fields = sizeof via_fields / sizeof via_fields[0],
-                                             .construct = via_build_construct,
+static const object_build_ops_t via_build = {PARAM_FIELDS(via_fields), .construct = via_build_construct,
                                              .destroy = via_build_destroy};
 
 // The timers and the shift register (each saved)

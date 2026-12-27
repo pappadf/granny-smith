@@ -345,7 +345,11 @@ A record that passes its gate goes to:
    ```
 
    (one line in the file). A free-text record has `"msg"` in place of
-   `"ev"` and `"f"`. Each new epoch writes `{"epoch":n}` to every
+   `"ev"` and `"f"`. Strings, integers, hex fields and non-finite floats
+   follow the core's one JSON wire form
+   ([object-model.md](../object/object-model.md), "The JSON wire form"):
+   bytes that are not UTF-8 as `\u00XX`, integers as bare numbers, a hex
+   field as a `"0x…"` string, NaN and infinity as `null`. Each new epoch writes `{"epoch":n}` to every
    JSON-lines file. Each file writes through its own 1 MiB buffer, written
    out when it fills, every 500 ms (`log_files_poll`, from the watch poll in
    the browser and the pump in headless), at every `log.set`, at a new

@@ -6,8 +6,10 @@
 // and tab completion (cmd_complete.c): what shape a command line has (a
 // command with argument-mode words, or `PATH = VALUE`), where a path or an
 // argument word ends, and which declared argument a word fills -- the
-// grammar gs.shell_line (gs_lua_lib.lua) runs a command line by.  Lua lines
-// are not read here.  Nothing here touches the object tree; all scanning is
+// grammar gs.shell_line (gs_lua_lib.lua) runs a command line by: the Lua
+// runner asks these for a line's comment and its argument words (gs._lex,
+// gs._args in gs_lua.c) and only evaluates what they delimit, so the line is
+// split one way everywhere.  Lua lines are not read here.  Nothing here touches the object tree; all scanning is
 // bounded by an explicit end pointer.
 
 #ifndef GS_SHELL_SYNTAX_H
@@ -86,11 +88,28 @@ const char *script_path_end(const char *p, const char *end);
 // skipped), or NULL when it is not closed before `end`.
 const char *script_bracket_close(const char *open, const char *end);
 
+// The `}` matching the `{` at `open`, the same way.
+const char *script_brace_close(const char *open, const char *end);
+
 // The end of one argument-mode word at p: an optional `name=`, then a quoted
-// string (to its closing quote), a parenthesised expression, a `$` path, or
-// a bare word (to whitespace, `\` escaping the next byte).  `open`
-// (optional) is set when a quote or parenthesis is still open at `end`.
+// string (to its closing quote; in "..." a `${...}` is skipped whole), a
+// `{...}` map literal, a parenthesised expression, a `$` path, or a bare
+// word (to whitespace, `\` escaping the next byte).  `open` (optional) is
+// set when a quote, brace or parenthesis is still open at `end`.
 const char *script_arg_end(const char *p, const char *end, bool *open);
+
+// One argument word: [start, end), and whether it is still open at the end
+// of the text
+typedef struct {
+    const char *start, *end;
+    bool open;
+} script_span_t;
+
+// Split the argument-mode text [text, end) into its words (script_arg_end):
+// the count, the first `max` of them into `out` (which may be NULL).  This is
+// where a command line's arguments begin and end for everything that reads
+// one: the runner (gs._args, gs.shell_line), the highlighter, completion.
+int script_args(const char *text, const char *end, script_span_t *out, int max);
 
 // Where the command line [line, end)'s comment starts, or NULL: a `#` or
 // `--` at the start or after a blank, outside quotes -- the rule

@@ -3,9 +3,9 @@
 
 // check_facts.c
 // The facts a block's check emits, for the invariants across blocks
-// (object.h, "Facts and invariants across blocks").
+// (check_facts.h).
 
-#include "object.h"
+#include "check_facts.h"
 
 #include <stdlib.h>
 #include <string.h>

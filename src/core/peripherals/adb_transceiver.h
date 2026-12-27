@@ -60,7 +60,7 @@ void adb_xcvr_port_b_output(adb_xcvr_t *x, uint8_t value);
 // Put the transceiver in the machine's tree as `name` under `parent` (class
 // adb_transceiver), with its bus `adb` (adb_bus) under it.  Returns the
 // transceiver's node.
-struct object *adb_xcvr_attach_object(adb_xcvr_t *x, struct object *parent, const char *name);
+struct object *adb_xcvr_attach_object(struct object *node, adb_xcvr_t *x, struct object *parent, const char *name);
 
 // The transceiver's class (the BBU boards' and the II family's
 // machine.adb_transceiver), what a family emits it as

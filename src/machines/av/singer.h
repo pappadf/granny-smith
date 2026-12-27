@@ -35,7 +35,8 @@ typedef struct av_singer av_singer_t;
 
 // === Lifecycle ==============================================================
 
-av_singer_t *av_singer_init(config_t *cfg);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+av_singer_t *av_singer_init(struct object *node, config_t *cfg);
 
 // The Singer frame engine as the build engine makes it (machine_build.h): the
 // PSC's child `sound`, a node of sound_class_named("psc_sound"), with the

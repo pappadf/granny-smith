@@ -93,7 +93,7 @@ int system_input_mouse_button(bool down, const char *mode) {
 bool system_mouse_input_pending(void) {
     return false;
 }
-void debug_mac_set_trace_mouse(host_input_t *hi, bool enabled) {
+void host_mouse_set_trace(host_input_t *hi, bool enabled) {
     (void)hi, (void)enabled;
 }
 

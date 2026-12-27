@@ -375,7 +375,9 @@ void object_destroy(struct object **slot) {
     if (slot)
         *slot = NULL;
 }
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent) {
+    (void)node; // no engine here: always a new node
     (void)cls;
     (void)instance_data;
     (void)name;

@@ -63,7 +63,7 @@ static const member_t irq_router_members[] = {
     {.kind = MK_ATTR,
      .name = "pending",
      .doc = "Interrupt sources asserted now, one bit per source (bit meanings are per family)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = irq_router_attr_pending}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = irq_router_attr_pending}},
 };
 
 // Built by the engine (machine_build.h): the board's router, its state its

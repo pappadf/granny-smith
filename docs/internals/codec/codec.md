@@ -20,7 +20,7 @@ containers.
 | compressed resources (`resource_fork.c`, `tools/dump`) | dcmp 0, 2 and 3 |
 | the checkpoint file (`src/core/checkpoint.c`) | GSRLE, both ways |
 | the UDIF writer (`udif_writer.c`) | the zlib encoder (or, opted into, the xz encoder), CRC-32 (and its zero-run form) |
-| the PNG reader and writer (`src/core/debug/debug.c`), the ImageWriter's page store (`iw_page.c`) and the PDF writer (`pdf_writer.c`) | zlib, both ways |
+| the PNG codec (`lib/png.c`, §1.4), the ImageWriter's page store (`iw_page.c`) and the PDF writer (`pdf_writer.c`) | zlib, both ways |
 | MOOF, AFP's append logs, BMAC, the Rage 128 CCE, the PCI option-ROM identity | CRC-32 |
 | the screen recorder (`src/core/record/`) | ZMBV and FLAC, both ways (with streaming zlib inside ZMBV) |
 
@@ -182,8 +182,8 @@ framework they are written on is `lib/codec_internal.h`:
 
 ### 1.4 Media codecs
 
-Two codecs are not byte streams of the `codec_id_t` kind, and have APIs of
-their own beside `codec.h`:
+Three codecs are not byte streams of the `codec_id_t` kind, and have APIs
+of their own beside `codec.h`:
 
 - **ZMBV** ([`codec_zmbv.h`](../../../src/codec/include/codec_zmbv.h)),
   the DOSBox capture video codec, frame by frame: an encoder
@@ -193,8 +193,16 @@ their own beside `codec.h`:
   RFC 9639, as a streaming encoder for 16-bit mono and stereo
   (`codec_flac_enc_*`: samples pushed as they come, one frame out per
   4096) and a decoder for the subset it writes (`codec_flac_dec_*`).
+- **PNG** ([`codec_png.h`](../../../src/codec/include/codec_png.h)), over
+  RGBA8888 pixels: `codec_png_encode_rgba` writes a whole file image (8-bit
+  RGBA, rows unfiltered, one IDAT deflated at level 6) and
+  `codec_png_decode_rgba` reads 8-bit greyscale, RGB and RGBA with every
+  row filter and any IDAT split, refusing interlaced, palette and other
+  depths.  It is the screen's (`machine.screen.save` / `match`, in
+  `src/core/peripherals/display_class.c`), the recorder's frame export and
+  the AV video-in's source frames.
 
-Both are for the screen recorder's lossless Matroska files
+ZMBV and FLAC are for the screen recorder's lossless Matroska files
 ([../core/record/record.md](../core/record/record.md)) and the tools that
 read them back. ZMBV is named after DOSBox, the program that defined it,
 only because the format is that program's: the files are written so that
@@ -225,6 +233,7 @@ and nothing else is taken from it.
 | `lib/gsrle.c`, `lib/gsrle_enc.c` | the checkpoint file's run lengths, both ways |
 | `lib/zmbv.c`, `lib/zmbv_enc.c`, `include/codec_zmbv.h` | ZMBV video, both ways |
 | `lib/flac.c`, `lib/flac_enc.c`, `include/codec_flac.h` | FLAC audio, both ways (the decoder for the encoder's subset) |
+| `lib/png.c`, `include/codec_png.h` | PNG images over RGBA8888, both ways |
 | `lib/checksum.c` | every checksum |
 
 ## 3. Behaviour/algorithms
@@ -437,7 +446,10 @@ file's blocks, but keeps nothing of its own in one.)
   decoders' own tables and models (including the Arsenic arithmetic
   coder), and the Huffman pool's bounds.
 - `tests/unit/suites/codec_media` (ASan, UBSan, and again on wasm32)
-  covers the streaming zlib encoder — chunks of every kind of data, empty
+  covers PNG (an encode-decode round trip, and a file written the way other
+  tools write one: RGB, every row filter, a split IDAT, an ancillary chunk,
+  cut short at every few bytes, interlaced and refused), the streaming
+  zlib encoder — chunks of every kind of data, empty
   ones included, at stored, 1, 3 and 9, each ending in the sync flush and
   inflating to its own bytes through `codec_zstream_dec` and, natively,
   the system zlib (`inflate(Z_SYNC_FLUSH)`); overflow, reset and truncation

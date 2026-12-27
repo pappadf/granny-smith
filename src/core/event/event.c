@@ -57,12 +57,14 @@ char *event_json_text(const char *event, const char *field, const char *text) {
     if (!buf)
         return NULL;
     size_t o = (size_t)snprintf(buf, cap, "{\"event\":\"%s\",\"%s\":\"", event, field);
-    for (const unsigned char *c = (const unsigned char *)text; *c; c++) {
-        size_t k = json_escape_char(*c, buf + o);
-        if (k)
-            o += k;
-        else
-            buf[o++] = (char)*c;
+    const unsigned char *c = (const unsigned char *)text;
+    for (size_t left = n, used; left; c += used, left -= used) {
+        size_t k = json_escape_next(c, left, &used, buf + o);
+        if (!k) {
+            memcpy(buf + o, c, used);
+            k = used;
+        }
+        o += k;
     }
     buf[o++] = '"';
     buf[o++] = '}';

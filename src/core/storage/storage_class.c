@@ -741,7 +741,6 @@ static DEF_GETTER(cache_attr_direct_bytes) {
             .type = VK_UINT,                                                                                           \
             .get = cache_attr_stat,                                                                                    \
             .set = NULL,                                                                                               \
-            .presentation_flags = VFLAG_VOLATILE                                                                       \
         }                                                                                                              \
     }
 
@@ -749,11 +748,11 @@ static const member_t files_cache_members[] = {
     {.kind = MK_ATTR,
      .name = "image_mb",
      .doc = "Memory, in MiB, for the image cache: every disk image's bytes, raw or decoded from UDIF, NDIF or "
-            "QCOW2 (a compressed chunk held whole)",                                                          .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}                          },
+            "QCOW2 (a compressed chunk held whole)",                                                          .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}},
     {.kind = MK_ATTR,
      .name = "image_budget_mb",
      .doc = "The image budget in force, in MiB: image_mb is sized for 64 KiB chunks and is raised to hold as many "
-            "chunks of an image whose chunks are larger (up to 256 MiB)",                                     .attr = {.type = VK_UINT, .get = cache_attr_image_budget_mb, .set = NULL, .presentation_flags = VFLAG_VOLATILE}},
+            "chunks of an image whose chunks are larger (up to 256 MiB)",                                     .attr = {.type = VK_UINT, .get = cache_attr_image_budget_mb, .set = NULL}            },
     CACHE_STAT("image_memory_bytes", "Bytes of disk-image units held now"),
     CACHE_STAT("image_hits", "Disk-image units read from the cache"),
     CACHE_STAT("image_misses", "Disk-image units read or decoded from the image"),
@@ -761,7 +760,7 @@ static const member_t files_cache_members[] = {
     {.kind = MK_ATTR,
      .name = "image_direct_bytes",
      .doc = "Bytes of disk images read past the image cache: the plain bytes of reads of a megabyte or more",
-     .attr = {.type = VK_UINT, .get = cache_attr_direct_bytes, .set = NULL, .presentation_flags = VFLAG_VOLATILE}                                                                                                            },
+     .attr = {.type = VK_UINT, .get = cache_attr_direct_bytes, .set = NULL}                                                                                                                        },
 };
 
 static const class_desc_t files_cache_class = {

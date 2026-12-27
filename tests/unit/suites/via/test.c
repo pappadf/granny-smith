@@ -166,7 +166,9 @@ void object_attach(struct object *parent, struct object *child) {
 }
 // A device's constructor claims its node (object_claim): no engine here, so
 // it makes one as object_new does.
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent) {
+    (void)node; // no engine here: always a new node
     struct object *o = object_new(cls, instance_data, name);
     if (o && parent)
         object_attach(parent, o);
@@ -248,7 +250,7 @@ static void pb_sink(void *ctx, uint8_t level, uint8_t changed) {
 
 // A VIA with its ports, shift register and interrupt connected to the sinks
 static via_t *new_via(const char *name) {
-    via_t *via = via_init(NULL, 1, name);
+    via_t *via = via_init(NULL, NULL, 1, name);
     if (!via)
         return NULL;
     port8_connect(via_port(via, 0), pa_sink, NULL, 0);
@@ -565,7 +567,7 @@ TEST(test_timer_armed_at_cycle_zero_still_counts) {
 // write, a free-run period of N + 2, the counter reading $FFFF for one cycle
 // between 0 and the reload.  VIA clock = CPU / 10 here.
 TEST(test_t1_timing_n_plus_1_5_and_n_plus_2) {
-    via_t *via = via_init(NULL, 10, "via_timing");
+    via_t *via = via_init(NULL, NULL, 10, "via_timing");
     ASSERT_TRUE(via != NULL);
     s_cycles = 1000;
     wr(via, REG_ACR, 0x40); // free-run
@@ -591,7 +593,7 @@ TEST(test_t1_timing_n_plus_1_5_and_n_plus_2) {
 // sprint's overshoot) leaves the period at exactly N + 2, and the counter
 // reads as if the reload had happened on time.
 TEST(test_t1_free_run_reloads_from_deadline) {
-    via_t *via = via_init(NULL, 10, "via_deadline");
+    via_t *via = via_init(NULL, NULL, 10, "via_deadline");
     ASSERT_TRUE(via != NULL);
     s_cycles = 1000;
     wr(via, REG_ACR, 0x40); // free-run
@@ -615,7 +617,7 @@ TEST(test_t1_free_run_reloads_from_deadline) {
 // set, and the expiry does not land after it (the LOS ProFile driver's
 // "load 0, then clear the flag" kill of Timer 2).
 TEST(test_access_catches_up_a_due_timeout) {
-    via_t *via = via_init(NULL, 10, "via_catch_up");
+    via_t *via = via_init(NULL, NULL, 10, "via_catch_up");
     ASSERT_TRUE(via != NULL);
     s_cycles = 1000;
     wr(via, REG_ACR, 0x00); // T2 one-shot

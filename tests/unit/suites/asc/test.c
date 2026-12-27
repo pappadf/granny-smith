@@ -215,14 +215,11 @@ value_t audio_out_match_value(const char *golden_wav) {
 // --- machine.sound surface: inert ------------------------------------------
 // asc.c presents machine.sound through the shared surface (sound_surface.h)
 // rather than its own class.  This suite links only asc.c, so the surface is
-// stubbed the same way audio_out is: sound_object_new returns NULL, which
+// stubbed the same way audio_out is: sound_object_new_as returns NULL, which
 // asc_init already treats as "no object tree", and the ASC register model --
 // the only thing under test here -- is unaffected.
-struct object *sound_object_new(const sound_surface_t *s) {
-    (void)s;
-    return NULL;
-}
-struct object *sound_object_new_as(const sound_surface_t *s, const char *cls) {
+struct object *sound_object_new_as(struct object *node, const sound_surface_t *s, const char *cls) {
+    (void)node;
     (void)s;
     (void)cls;
     return NULL;
@@ -346,7 +343,7 @@ static void fresh(void) {
     s_open_rate = 0;
     s_open_channels = 0;
     s_set_rate = 0;
-    g_asc = asc_init((scheduler_t *)0x1);
+    g_asc = asc_init(NULL, (scheduler_t *)0x1);
     ASSERT_TRUE(g_asc != NULL);
     // The interrupt on VIA2 CB1, active low; CB1 idles high
     via_input_c((via_t *)0x1, 1, 0, true);
@@ -718,7 +715,7 @@ TEST(test_restore_running_chip_schedules_no_drain) {
 
     // Restore into a second instance: it is running, yet arms nothing.
     s_period_n = 0;
-    asc_t *restored = asc_init((scheduler_t *)0x1);
+    asc_t *restored = asc_init(NULL, (scheduler_t *)0x1);
     asc_load(restored, (checkpoint_t *)0x1);
     ASSERT_TRUE(restored != NULL);
     ASSERT_EQ_INT((int)s_cp_r, (int)s_cp_w); // the whole saved block was read

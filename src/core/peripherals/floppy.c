@@ -1107,7 +1107,7 @@ static void floppy_port_write(void *chip, unsigned reg, uint8_t value) {
 const reg_port8_t floppy_reg_port = {.read = floppy_port_read, .write = floppy_port_write};
 
 // Initializes a floppy controller of the given type (the board maps its window)
-floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives) {
+floppy_t *floppy_init(struct object *node, floppy_type_t type, struct scheduler *scheduler, int n_drives) {
     floppy_t *floppy = malloc(sizeof(floppy_t));
     if (!floppy) {
         LOG_OBJ(NULL, 0, "Floppy: Allocation failed");
@@ -1153,7 +1153,7 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
-    floppy->object = object_claim(floppy_class_for(floppy->type), floppy, "floppy", machine_object());
+    floppy->object = object_claim(node, floppy_class_for(floppy->type), floppy, "floppy", machine_object());
     // Logged once the controller has its object, so the record carries its
     // own class (iwm, swim, swim3), not the shared gate's first
     static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
@@ -1481,9 +1481,8 @@ static const object_life_t floppy_class_life = {.save = floppy_class_life_save,
 // the SWIM III and New Age boards hang off their I/O chips.
 // Built by the engine (machine_build.h): the controller and its drives.
 static void *floppy_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const floppy_params_t *p = params;
-    return floppy_init(p->type, cfg->scheduler, p->n_drives);
+    return floppy_init(self, p->type, cfg->scheduler, p->n_drives);
 }
 static void floppy_build_destroy(void *state, struct config *cfg) {
     (void)cfg;

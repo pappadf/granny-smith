@@ -15,7 +15,8 @@ struct object;
 // Create machine.memory for `mem` with its peek and poke children, attached
 // under the machine node.  Returns the memory node (NULL if it could not be
 // made); the children come back through *peek_out / *poke_out.
-struct object *memory_object_new(memory_map_t *mem, struct object **peek_out, struct object **poke_out);
+struct object *memory_object_new(struct object *node, memory_map_t *mem, struct object **peek_out,
+                                 struct object **poke_out);
 
 // Detach and free the three nodes memory_object_new made (any may be NULL).
 void memory_object_delete(struct object *obj, struct object *peek, struct object *poke);

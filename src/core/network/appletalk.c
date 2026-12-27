@@ -3688,7 +3688,7 @@ static void *atalk_link_construct(struct object *self, const void *params, struc
     (void)params;
     atalk_conn_t *c = atalk_conn_new(appletalk_network(), cfg->scheduler, NULL);
     if (c)
-        atalk_conn_attach_object(c, object_parent(self));
+        atalk_conn_attach_object(self, c, object_parent(self));
     return c;
 }
 static void atalk_link_destroy(void *state, struct config *cfg) {
@@ -3719,10 +3719,10 @@ static const class_desc_t atalk_peer_class = {
 };
 
 // Attach the link as `appletalk` under `parent` (see the header).
-struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) {
+struct object *atalk_conn_attach_object(struct object *node, atalk_conn_t *c, struct object *parent) {
     if (!c || !parent || c->object)
         return c ? c->object : NULL;
-    c->object = object_claim(&atalk_link_class, c, "appletalk", parent);
+    c->object = object_claim(node, &atalk_link_class, c, "appletalk", parent);
     if (c->object) {
         c->peer_object = object_new(&atalk_peer_class, c, "peer");
         if (c->peer_object)

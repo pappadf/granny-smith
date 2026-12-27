@@ -104,9 +104,8 @@ static DEF_METHOD(shell_method_run) {
 // candidates cover the whole word; filesystem candidates only the
 // basename) and truncated says candidates were dropped (the bound, or a
 // list too big for one mailbox result, which keeps its leading candidates).  With detail,
-// candidates are {text, kind, doc} and the map adds `context`. The `meta.complete` method on the synthetic Meta overlay
-// delegates here through the provider hook in shell.c and keeps the
-// bare-list shape.
+// candidates are {text, kind, doc} and the map adds `context`.  It is the
+// one object-model surface of the completion engine.
 static DEF_METHOD(shell_method_complete) {
     const char *line = (argc >= 1 && argv[0].kind == VK_STRING && argv[0].s) ? argv[0].s : "";
     int cursor = (int)strlen(line);

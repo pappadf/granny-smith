@@ -885,7 +885,7 @@ static const char *ppc_pd_id_name(uint16_t id) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(ppc_t, cpu_object);
 
-ppc_t *ppc_init(int cpu_model) {
+ppc_t *ppc_init(struct object *node, int cpu_model) {
     ppc_t *p = (ppc_t *)malloc(sizeof(ppc_t));
     if (!p)
         return NULL;
@@ -898,7 +898,7 @@ ppc_t *ppc_init(int cpu_model) {
     ppc_reset(p);
 
     // Object-tree binding: the main CPU owns `machine.cpu`.
-    p->cpu_object = object_claim(ppc_class_for(p->cpu_model), p, "cpu", machine_object());
+    p->cpu_object = object_claim(node, ppc_class_for(p->cpu_model), p, "cpu", machine_object());
     if (p->cpu_object) {
         object_set_label(p->cpu_object, "CPU");
         object_set_order(p->cpu_object, OBJ_ORDER_CPU);
@@ -1468,11 +1468,10 @@ static const event_decl_t ppc_events[] = {
 // that scheduler at the tick its parameters give (ppc_bind_time registers the
 // decrementer's event type).
 static void *ppc_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const ppc_params_t *pp = params;
     if (!cfg->scheduler)
         return NULL; // no scheduler was built before it
-    ppc_t *p = ppc_init(pp->model);
+    ppc_t *p = ppc_init(self, pp->model);
     if (!p) {
         LOG_OBJ(self, 0, "Error: out of memory constructing the PowerPC core");
         return NULL;

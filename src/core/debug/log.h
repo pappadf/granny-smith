@@ -481,8 +481,6 @@ typedef struct log_context_hooks {
     double (*time_ns)(void); // guest time
     uint32_t (*pc)(void); // the guest pc (0 when none)
     void (*format_pc)(char *buf, size_t size); // the PC decoration ("PC=...")
-    bool (*observing)(void); // true while observe_line wants lines
-    void (*observe_line)(const char *line); // sees every emitted line (debug trace)
     bool (*on_owner_thread)(void); // the sinks may be called from here (log_alert; NULL: always)
     // The source: its canonical path, its class name, its id slot, and the
     // instance filter's mark

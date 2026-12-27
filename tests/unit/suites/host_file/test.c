@@ -275,6 +275,20 @@ TEST(test_json_escape) {
     // UTF-8 as themselves
     ASSERT_EQ_INT(18, json_escape("\r\x1f\x7f\xc3\xa9/\x0b", out, sizeof(out)));
     ASSERT_TRUE(strcmp(out, "\\r\\u001f\x7f\xc3\xa9/\\u000b") == 0);
+    // Bytes that are not UTF-8 (MacRoman guest text) become \u00XX, their
+    // Latin-1 reading: "Caf\x8e" (MacRoman e-acute), a truncated sequence,
+    // an overlong form and a surrogate
+    ASSERT_EQ_INT(9, json_escape("Caf\x8e", out, sizeof(out)));
+    ASSERT_TRUE(strcmp(out, "Caf\\u008e") == 0);
+    ASSERT_EQ_INT(12, json_escape("\xe2\x80", out, sizeof(out)));
+    ASSERT_TRUE(strcmp(out, "\\u00e2\\u0080") == 0);
+    ASSERT_EQ_INT(12, json_escape("\xc0\xaf", out, sizeof(out)));
+    ASSERT_TRUE(strcmp(out, "\\u00c0\\u00af") == 0);
+    ASSERT_EQ_INT(18, json_escape("\xed\xa0\x80", out, sizeof(out)));
+    ASSERT_TRUE(strcmp(out, "\\u00ed\\u00a0\\u0080") == 0);
+    // Well-formed three- and four-byte sequences stay as they are
+    ASSERT_EQ_INT(7, json_escape("\xe2\x80\x94\xf0\x9f\x8d\x8f", out, sizeof(out)));
+    ASSERT_TRUE(strcmp(out, "\xe2\x80\x94\xf0\x9f\x8d\x8f") == 0);
 }
 
 // Suffix checks (one ignoring case, one exact) and the join: one separator

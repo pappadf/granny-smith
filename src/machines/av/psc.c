@@ -849,20 +849,18 @@ static DEF_GETTER(psc_attr_sint_active) {
 }
 
 static const member_t psc_members[] = {
-    IRQ_CONTROLLER_MEMBERS(&psc_irq_ops){
-                                         .kind = MK_ATTR,
+    IRQ_CONTROLLER_MEMBERS(&psc_irq_ops){.kind = MK_ATTR,
                                          .name = "level_pending",
                                          .doc = "L3-L6 source registers, unmasked, index 0 = L3",
-                                         .attr = {.type = VK_LIST, .presentation_flags = VFLAG_VOLATILE, .get = psc_attr_level_pending, .set = NULL}},
+                                         .attr = {.type = VK_LIST, .get = psc_attr_level_pending, .set = NULL}                               },
     {.kind = MK_ATTR,
                                          .name = "level_ier",
                                          .doc = "L3-L6 enable registers, index 0 = L3",
-                                         .attr = {.type = VK_LIST, .get = psc_attr_level_ier, .set = NULL}                                          },
+                                         .attr = {.type = VK_LIST, .get = psc_attr_level_ier, .set = NULL}                                   },
     {.kind = MK_ATTR,
                                          .name = "sint_active",
                                          .doc = "SInt slot sources currently asserting (aggregated onto VIA2 CA1)",
-                                         .attr =
-         {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = psc_attr_sint_active, .set = NULL}                              },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = psc_attr_sint_active, .set = NULL}},
 };
 
 // The PSC's block: interrupt state and the seven DMA channels.
@@ -914,9 +912,8 @@ static void psc_build_children(const void *params, struct object_emit *e) {
     object_emit_with(e, "sound", sound_class_named("psc_sound"), &av_singer_build_ops, 0, NULL);
 }
 static void *psc_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
-    av_psc_t *psc = av_psc_init(cfg);
+    av_psc_t *psc = av_psc_init(self, cfg);
     if (psc)
         *av_psc_mem(psc) = dma_mem_port_physical;
     return psc;
@@ -976,13 +973,14 @@ const class_desc_t av_psc_class = {
         AV_PSC_CHAN_CP_FIELDS(OP, cp, &(psc)->chan[n_]);                                                               \
     }
 
-av_psc_t *av_psc_init(config_t *cfg) {
+av_psc_t *av_psc_init(struct object *node, config_t *cfg) {
     av_psc_t *psc = calloc(1, sizeof(*psc));
     if (!psc)
         return NULL;
     psc->cfg = cfg;
     psc->dreq = line_input_none(); // unconnected until the board connects it
-    psc->object = object_attach_new(machine_object(), &av_psc_class, psc, "psc", NULL, OBJ_ORDER_IO_CONTROLLER);
+    psc->object = object_claim(node, &av_psc_class, psc, "psc", machine_object());
+    object_set_order(psc->object, OBJ_ORDER_IO_CONTROLLER);
     return psc;
 }
 

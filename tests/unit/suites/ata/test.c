@@ -220,7 +220,7 @@ static void setup(void) {
     s_hd_img = fake_disk_open("hd.img", s_hd, sizeof s_hd, IMAGE_KIND_HD, true);
     s_cd_img = fake_disk_open("cd.iso", s_cd, sizeof s_cd, IMAGE_KIND_CD, false);
     ASSERT_TRUE(s_hd_img && s_cd_img);
-    s_bus = scsi_init_named(NULL, "atapi");
+    s_bus = scsi_init_named(NULL, NULL, "atapi");
     ASSERT_TRUE(s_bus != NULL);
     scsi_add_device(s_bus, CD_ID, "GS", "CD-ROM", "1.0", s_cd_img, scsi_dev_cdrom, 2048, true);
     ata_channel_init(&s_ch, 0);

@@ -222,22 +222,19 @@ static bool job_flush_output(struct mailbox *m, job_t *j) {
         if (a && a->at - j->out_base < limit)
             limit = (size_t)(a->at - j->out_base);
         // The chunk and its escaped length, measured once
-        size_t n = 0, esc = 0;
+        // Whole characters only (json_escape_next steps over a UTF-8
+        // sequence at once), so a chunk never splits one.
+        size_t n = 0, esc = 0, used = 0;
         while (n < limit) {
-            size_t e = json_escaped_len((unsigned char)p[n]);
+            size_t e = json_escaped_len_next((const unsigned char *)p + n, limit - n, &used);
             if (esc + e > budget)
                 break;
             esc += e;
-            n++;
+            n += used;
         }
-        // Do not split a UTF-8 sequence: back up to a boundary unless this
-        // chunk ends where it must (the tail, or an annotation).
-        if (n < limit)
-            while (n > 1 && ((unsigned char)p[n] & 0xC0u) == 0x80u)
-                esc -= json_escaped_len((unsigned char)p[--n]);
         if (n == 0) {
-            n = 1;
-            esc = json_escaped_len((unsigned char)p[0]);
+            esc = json_escaped_len_next((const unsigned char *)p, limit, &used);
+            n = used;
         }
         vbuf_t json = {0};
         vbuf_appendf(&json, "{\"event\":\"output\",\"id\":%u,\"client\":%u,\"text\":\"", (unsigned)j->req_id,

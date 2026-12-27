@@ -46,7 +46,7 @@ bool mouse_input_pending(const mouse_t *mouse);
 // Put the mouse in the machine's tree as `name` under `parent` (class
 // quadrature_mouse); its checkpoint part is keyed by the node's path.
 struct object;
-struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const char *name);
+struct object *mouse_attach_object(struct object *node, mouse_t *mouse, struct object *parent, const char *name);
 
 // The quadrature mouse as the build engine makes it (machine_build.h); the
 // board connects its outputs.

@@ -651,10 +651,10 @@ const class_desc_t adb_transceiver_class = {
 };
 
 // Attach the transceiver and its bus (see the header).
-struct object *adb_xcvr_attach_object(adb_xcvr_t *x, struct object *parent, const char *name) {
+struct object *adb_xcvr_attach_object(struct object *node, adb_xcvr_t *x, struct object *parent, const char *name) {
     if (!x || !parent || x->object)
         return x ? x->object : NULL;
-    x->object = object_claim(&adb_transceiver_class, x, name, parent);
+    x->object = object_claim(node, &adb_transceiver_class, x, name, parent);
     if (!x->object)
         return NULL;
     adb_attach_bus(x->adb, x->object);

@@ -12,9 +12,11 @@
 #include "scheduler_internal.h"
 
 #include "breadcrumb.h"
+#include "check_facts.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "debug.h"
+#include "display_class.h" // screen_frame_done
 #include "governor.h"
 #include "gs_assert.h"
 #include "log.h"
@@ -686,7 +688,7 @@ void scheduler_attach_cpu(struct scheduler *s, const sched_cpu_if_t *cpu) {
     s->cpu = *cpu;
 }
 
-struct scheduler *scheduler_init(void) {
+struct scheduler *scheduler_init(struct object *node) {
     // Zero-initialize to avoid uninitialized padding bytes
     struct scheduler *s = (struct scheduler *)calloc(1, sizeof(struct scheduler));
     if (s == NULL)
@@ -723,7 +725,7 @@ struct scheduler *scheduler_init(void) {
     // so no 'vbl_tick' event type is registered and none is ever checkpointed.
 
     // Object-tree binding — instance_data is the scheduler itself.
-    s->object = scheduler_object_new(s);
+    s->object = scheduler_object_new(node, s);
 
     return s;
 }

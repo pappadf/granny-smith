@@ -575,8 +575,8 @@ void rtc_pram_reset(rtc_t *rtc) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(rtc_t, data);
 
-rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_defaults_t *defaults,
-                uint32_t seconds) {
+rtc_t *rtc_init(struct object *node, struct scheduler *restrict scheduler, bool extended,
+                const pram_defaults_t *defaults, uint32_t seconds) {
     rtc_t *rtc = (rtc_t *)malloc(sizeof(rtc_t));
     if (rtc == NULL)
         return NULL;
@@ -612,7 +612,7 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     // node so per-byte / range / whole-buffer access lives at one
     // dotted prefix instead of being smeared across `pram`/`pram_read`/
     // `pram_write` on the rtc root.
-    rtc->object = object_claim(&rtc_class, rtc, "rtc", machine_object());
+    rtc->object = object_claim(node, &rtc_class, rtc, "rtc", machine_object());
     if (rtc->object) {
         object_set_label(rtc->object, "RTC");
         object_set_order(rtc->object, OBJ_ORDER_RTC);
@@ -782,9 +782,8 @@ static const object_life_t rtc_class_life = {.save = rtc_class_life_save,
 
 // Built by the engine (machine_build.h)
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const rtc_params_t *p = params;
-    rtc_t *rtc = rtc_init(cfg->scheduler, p->extended, p->defaults, p->seconds);
+    rtc_t *rtc = rtc_init(self, cfg->scheduler, p->extended, p->defaults, p->seconds);
     // The configuration's records over the factory content (rtc_pram_seed_t),
     // both in the image layout (pram_from_image)
     if (rtc && p->seeded) {

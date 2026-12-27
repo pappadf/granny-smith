@@ -367,9 +367,8 @@ static const object_life_t memory_life = {
 // Built by the engine (machine_build.h): the machine's address space, its RAM
 // and ROM, the infrastructure every later construct reaches through cfg.
 static void *memory_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const memory_params_t *p = params;
-    memory_map_t *m = memory_map_init(p->address_bits, p->ram_size, p->rom_size, p->bus_err, p->rom);
+    memory_map_t *m = memory_map_init(self, p->address_bits, p->ram_size, p->rom_size, p->bus_err, p->rom);
     cfg->memory_map = m;
     return m;
 }
@@ -654,9 +653,10 @@ static const class_desc_t mem_poke_class = {
     .n_members = sizeof(mem_poke_members) / sizeof(mem_poke_members[0]),
 };
 
-struct object *memory_object_new(memory_map_t *mem, struct object **peek_out, struct object **poke_out) {
+struct object *memory_object_new(struct object *node, memory_map_t *mem, struct object **peek_out,
+                                 struct object **poke_out) {
     *peek_out = *poke_out = NULL;
-    struct object *obj = object_claim(&memory_class, mem, "memory", machine_object());
+    struct object *obj = object_claim(node, &memory_class, mem, "memory", machine_object());
     if (!obj)
         return NULL;
     object_set_label(obj, "Memory");

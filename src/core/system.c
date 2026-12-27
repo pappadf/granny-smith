@@ -24,6 +24,7 @@
 #include "consistency.h"
 #include "cpu.h"
 #include "description.h"
+#include "display_class.h" // screen_init, screen_delete
 #include "gs_assert.h"
 #include "host_input.h"
 #include "image_class.h"

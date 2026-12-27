@@ -44,6 +44,7 @@ job -> object
 lua -> .
 lua -> job
 lua -> object
+lua -> shell
 mailbox -> .
 mailbox -> debug
 mailbox -> io
@@ -104,6 +105,7 @@ scheduler -> debug
 scheduler -> event
 scheduler -> memory
 scheduler -> object
+scheduler -> peripherals
 scheduler -> shell
 shell -> .
 shell -> debug

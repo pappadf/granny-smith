@@ -341,7 +341,7 @@ void platform_video_in_state(bool active) {
     s_state_pushes++;
     s_state_last = active;
 }
-int debug_load_png_rgba(const char *filename, int width, int height, uint8_t *out_rgba) {
+int display_png_load(const char *filename, int width, int height, uint8_t *out_rgba) {
     (void)filename;
     (void)width;
     (void)height;
@@ -664,7 +664,7 @@ int main(void) {
     memset(&s_st, 0, sizeof(s_st));
     s_st.civic = av_civic_init(&s_cfg, 0); // sense lines all grounded, as a zeroed machine reads
     ASSERT_TRUE(s_st.civic != NULL);
-    s_st.vdc = av_vdc_init(&s_cfg);
+    s_st.vdc = av_vdc_init(NULL, &s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);
     // The PSC's slot line is the stub above (any handle will do)
     av_civic_connect(s_st.civic, (av_psc_t *)&s_st, s_st.vdc);

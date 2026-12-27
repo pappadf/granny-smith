@@ -91,7 +91,8 @@ static inline uint8_t via_freq_factor_for_clock(uint32_t cpu_hz) {
     return (uint8_t)f;
 }
 
-via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+via_t *via_init(struct object *node, struct scheduler *scheduler, uint8_t freq_factor, const char *name);
 
 // Load a saved VIA over one as built (via_checkpoint's block).
 void via_load(via_t *via, checkpoint_t *checkpoint);

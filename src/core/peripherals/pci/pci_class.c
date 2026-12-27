@@ -24,6 +24,7 @@
 #include "card_registry.h"
 #include "card_slots.h"
 #include "card_view.h"
+#include "check_facts.h"
 #include "config_space.h"
 #include "description.h"
 #include "display.h"

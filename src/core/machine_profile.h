@@ -533,7 +533,7 @@ int machine_floppy_count(const struct config *cfg);
 // device records over them, scsi_load).  `own_node`: the bus is its own node,
 // `<controller>.bus` (scsi_init_bus), else a controller node with the bus
 // under it.
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node);
+struct scsi *machine_scsi_bus_init(struct object *node, struct config *cfg, const char *name, bool own_node);
 
 // A SCSI bus as the build engine makes it (machine_build.h): emitted with
 // these operations as a scsi_class node; `ncr5380` seats a 5380 on it.  With
