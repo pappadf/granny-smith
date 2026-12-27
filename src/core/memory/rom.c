@@ -593,7 +593,7 @@ bool system_path_holds_rom(const char *path) {
     static const char *const keys[] = {"path", "path2"};
     size_t n = strlen(path);
     while (n > 1 && path[n - 1] == '/')
-        n--; // "/opfs/images/rom/" holds what "/opfs/images/rom" does
+        n--; // a folder named with a trailing slash holds what it holds without one
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
         const value_t *v = value_map_get(rom, keys[i]);
         char abs[VFS_PATH_MAX];

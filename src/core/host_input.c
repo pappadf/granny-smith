@@ -534,15 +534,17 @@ void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char
 
 // The running machine's input devices, found by role: its ADB bus, else the
 // quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
-// Lisa (its COPS takes host input itself: system_input_controller).
+// Lisa (its COPS takes host input itself: system_input_controller).  These
+// lookups are reached while the machine is built (host_input_init asks what
+// carries its input), so they read it with system_running().
 static adb_t *input_adb(void) {
-    return system_config() ? machine_find_role("adb", 0) : NULL;
+    return system_running() ? machine_find_role("adb", 0) : NULL;
 }
 static mouse_t *input_mouse(void) {
-    return system_config() ? machine_find_role("mouse", 0) : NULL;
+    return system_running() ? machine_find_role("mouse", 0) : NULL;
 }
 static keyboard_t *input_keyboard(void) {
-    return system_config() ? machine_find_role("keyboard", 0) : NULL;
+    return system_running() ? machine_find_role("keyboard", 0) : NULL;
 }
 
 // System-level mouse input wrapper: routes input to appropriate mouse device model
@@ -633,7 +635,7 @@ void system_keyboard_update(key_event_t event, int key) {
 // NULL on a Macintosh, whose keyboard and mouse are reached by their own
 // roles (the ADB bus, or the Plus's keyboard and mouse).
 static const host_input_ops_t *input_controller(void **self) {
-    struct object *o = system_config() ? machine_find_role_node("input_controller", 0) : NULL;
+    struct object *o = system_running() ? machine_find_role_node("input_controller", 0) : NULL;
     const class_desc_t *cls = o ? object_class(o) : NULL;
     if (!cls || !cls->role_ops)
         return NULL;
