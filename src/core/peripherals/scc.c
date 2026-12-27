@@ -780,7 +780,7 @@ static uint8_t rr2(scc_t *scc, int ch) {
     if (pending) { // if interrupts are pending...
         // [x] table 4-1: interrupt priority
         // same order as the bits in rr3 (msb to lsb)
-        int irq = platform_bsr32(pending);
+        int irq = bsr32(pending);
 
         GS_ASSERT(irq >= 0 && irq < 6);
 

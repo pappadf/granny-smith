@@ -14,6 +14,7 @@
 #include "object.h"
 #include "out.h"
 #include "platform.h"
+#include "platform_hooks.h"
 #include "value.h"
 
 #include <stdio.h>

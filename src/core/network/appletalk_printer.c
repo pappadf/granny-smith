@@ -12,7 +12,6 @@
 #include "laserwriter_job.h"
 #include "log.h"
 #include "pap_server.h"
-#include "platform.h"
 #include "scheduler.h"
 #include "event/event.h"
 

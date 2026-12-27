@@ -10,9 +10,10 @@
 
 #include "tnt.h"
 
+#include "chip_classes.h"
 #include "davbus.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "scheduler.h"
 
 #include <stdlib.h>

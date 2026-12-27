@@ -23,6 +23,7 @@
 #include "log.h"
 #include "machine.h"
 #include "machine_config.h"
+#include "media.h"
 #include "memory.h"
 #include "nubus.h"
 #include "platform_hooks.h"

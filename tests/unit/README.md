@@ -137,6 +137,7 @@ suite can add one with `STUBS` or drop one with `OMIT_STUBS`.
 | `stub_debugger.c` | isolated, cpu | No-op debugger hooks (`debugger_init()`, `debug_break_and_trace()`, ...) |
 | `stub_display_class.c` | | `display_attach_video_node()` / `display_detach_video_node()`, for a device linked without the framebuffer object |
 | `stub_engine.c` | all | Weak fallbacks for the build engine's and the machine's lookups, so a suite that builds a device on its own links without the engine; and for the image and media layers' links outward (the I/O-job leaf, the bare-volume wrapper, the machine's checkpoint directory, the checkpoint's embedded files) |
+| `stub_media.c` | `USE_MEDIA_LAYER` | Weak fallbacks for the drives and bays the running machine's media code (`media.c`) reaches beyond the media layer: the floppy controller, the SCSI bus, the drive catalog, the machine's roles and description bays |
 | `stub_lisa_mmu.c` | cpu | The Lisa segment-MMU entry points the real `memory.c` slow path calls |
 | `stub_machine_object.c` | | `machine_object()` alone, for `none` suites that do not link `stub_system.c` |
 | `stub_memory.c` | isolated | No-op memory access, for tests that do not use real memory |

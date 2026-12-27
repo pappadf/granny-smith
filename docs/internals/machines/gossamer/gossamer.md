@@ -33,7 +33,7 @@ The shared core models carry the rest: `core/cpu/ppc` with the 750 deltas
 [ppc.md](../../core/cpu/ppc.md)), `core/peripherals/dbdma.c` (thirteen
 channels), `davbus.c` in its Screamer face, `scsi_mesh.c`, `scc.c`,
 `swim3.c` (fed through the SWIM3 byte ring and DBDMA port the TNT boards
-share, `machines/runtime/swim3_dbdma.c`, which empties the ring when the
+share, `machines/ppc/swim3_dbdma.c`, which empties the ring when the
 driver stops the channel), and the Rage Pro face of `pci/cards/mach64gx.c`.
 
 Sound on this board is the Screamer codec passing through to a TDA7433
@@ -155,7 +155,7 @@ the disks are their bays' image nodes' blocks.  The NVRAM
 `machine.restart` because neither destroys the machine (the board
 battery), and a new machine (`machine.boot`) gets a new
 part. The new part holds what the board's own firmware formats
-(`src/machines/runtime/of_nvram.c`, the TNT rule in
+(`src/machines/ppc/of_nvram.c`, the TNT rule in
 `docs/internals/machines/tnt/tnt.md`): OF 2.4's variables (Rev C; the Rev A
 ROM's OF 2.0f1 accepts the same store, its own format differing only in
 `diag-device`) and the ROM's parameter RAM defaults (startup device `$6666`,

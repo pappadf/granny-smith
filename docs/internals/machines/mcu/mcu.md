@@ -13,10 +13,10 @@ and the stand-alone DAFB video controller ([dafb.md](dafb.md)).
 The devices and plumbing this generation shares with the MEMC family
 (Centris/Quadra 610/650/800, LC 475/575, Quadra 605 —
 [../memc/memc.md](../memc/memc.md)) live in
-[quadra040.c](../../../../src/machines/mcu/quadra040.c) /
-[quadra040.h](../../../../src/machines/mcu/quadra040.h), and the YANCC
-register file in [yancc.c](../../../../src/machines/mcu/yancc.c) /
-[yancc.h](../../../../src/machines/mcu/yancc.h) (see "Shared 040 Quadra
+[quadra040.c](../../../../src/machines/runtime/quadra040.c) /
+[quadra040.h](../../../../src/machines/runtime/quadra040.h), and the YANCC
+register file in [yancc.c](../../../../src/machines/runtime/yancc.c) /
+[yancc.h](../../../../src/machines/runtime/yancc.h) (see "Shared 040 Quadra
 block" below).
 
 Machine pages: [q700.md](q700.md), [q900.md](q900.md), [q950.md](q950.md).

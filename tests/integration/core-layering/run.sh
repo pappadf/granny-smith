@@ -26,6 +26,11 @@ if [ "$fail" -ne 0 ]; then
 fi
 echo "core-layering: OK — src/core/ includes no machine-implementation headers"
 
+# The directory edges inside src/core: each must be in allowed-edges.txt, so a
+# new dependency between two areas (memory -> peripherals, object -> cpu, ...)
+# is a deliberate edit of that list (scripts/check-layering.py).
+python3 "$ROOT/scripts/check-layering.py" || exit 1
+
 # Core may open a path it was handed, but must never FABRICATE one.  Two
 # greps keep the boundary honest:
 #   1. no environment path literal ("/opfs/…", "tests/data…") in the vROM

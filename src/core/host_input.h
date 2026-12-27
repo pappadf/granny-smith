@@ -143,4 +143,32 @@ static inline int input_clamp_delta(int delta, int lo, int hi, int *remaining) {
     return clamped;
 }
 
+// === Host input to the running machine (host_input.c) ===
+#include "keyboard.h" // key_event_t
+
+// System-level input wrappers (route to appropriate device models)
+// Note: system_keyboard_update requires keyboard.h to be included for key_event_t
+void system_mouse_update(bool button, int dx, int dy);
+// True while host mouse input still waits for the guest to take it
+bool system_mouse_input_pending(void);
+// True while key transitions still wait in the machine's keyboard queue
+bool system_keyboard_input_pending(void);
+// True while an ADB keyboard holds a transition the host has not read
+// (keyboard.type's pacing; false on non-ADB machines)
+bool system_keyboard_report_waiting(void);
+bool system_mouse_move(int dx, int dy);
+bool system_mouse_pending_adb(int *dx, int *dy);
+void system_keyboard_update(key_event_t event, int key);
+
+// Host-input dispatch to what carries it on the machine (a Mac's ADB or
+// M0110A by their roles, the Lisa's COPS as its input controller).  Each returns 0 when the machine took the request
+// and -1 when it refused it (a key its keyboard has not got, a bad mouse mode) or no machine is running. `adb_code` is
+// an ADB raw keycode (0x00-0x7F) -- the model's universal key identity, see machine_profile.h.  Resolve names with
+// host_keymap_name_to_adb (host_keys.h) before calling.
+int system_input_key(int adb_code, bool down);
+// This machine's own keyboard wire byte; -1 if the machine has no raw form.
+int system_input_key_raw(uint8_t byte);
+int system_input_mouse_move(int x, int y, const char *mode);
+int system_input_mouse_button(bool down, const char *mode);
+
 #endif // HOST_INPUT_H

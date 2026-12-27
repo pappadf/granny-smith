@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <sys/time.h>
 
-// platform_bsr32 / platform_ntz32 come from the shared platform.h now.
+// bsr32 / ntz32 come from common.h.
 
 void platform_play_8bit_pwm(unsigned char *buf, int n, unsigned int vol) {
     (void)buf;

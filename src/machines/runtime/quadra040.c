@@ -9,10 +9,11 @@
 #include "description.h"
 
 #include "card_slots.h"
+#include "chip_classes.h"
 #include "consistency.h"
 #include "display_class.h" // display_role_ops_t
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "slot_irq.h"
 #include "sound_surface.h"
 
@@ -38,6 +39,7 @@
 #include "sonic.h"
 #include "via.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CLASS(mcu_board);

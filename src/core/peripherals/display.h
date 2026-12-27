@@ -13,8 +13,8 @@
 // it sets the matching `*_dirty` flag.  The renderer clears the flag after
 // consuming it.
 
-#ifndef NUBUS_DISPLAY_H
-#define NUBUS_DISPLAY_H
+#ifndef DISPLAY_H
+#define DISPLAY_H
 
 #include "common.h" // GS_UNIMPLEMENTED
 #include "gs_assert.h"
@@ -617,4 +617,4 @@ static inline bool display_raster_is_pristine(const display_t *d) {
     return true;
 }
 
-#endif // NUBUS_DISPLAY_H
+#endif // DISPLAY_H

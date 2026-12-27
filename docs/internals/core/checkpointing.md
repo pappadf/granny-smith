@@ -16,10 +16,10 @@ its own block over itself.
 | `src/core/machine_params.[ch]` | Typed views of the description: the root's parameters, a slot's seat, a bay, the startup device, the resources it names by content |
 | `src/machines/machine_config.c` | The resolver of a boot: a boot document to a description |
 | `src/machines/runtime/machine_build.[ch]` | The build engine; `machine_save_blocks` / `machine_load_blocks`; the dry run (`machine_describe`) and `machine_validate` |
-| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`), quick checkpoints |
+| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_publish` (a quick save's write), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`) |
 | `src/core/storage/image_class.[ch]` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
-| `src/core/storage/media.[ch]` | A machine's media: their entries at a save, the ejected media's files, the image probe; the description's list of ejected writable media; the drive-activity lights |
-| `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`) |
+| `src/core/storage/media.[ch]` | A machine's media: their entries at a save, the ejected media's files, the image probe; the description's list of ejected writable media; the drive-activity lights; the running machine's drives and bays (floppy insert, SCSI attach, `system_media_open`) |
+| `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`), and what lives in it: the quick checkpoint and its policy (`system_quick_checkpoint`, `system_background_checkpoint`), `find_valid_checkpoint_path`, clearing the directory |
 
 ## Two kinds: quick and consolidated
 
@@ -27,7 +27,7 @@ Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 
 | | Quick (`CHECKPOINT_KIND_QUICK`) | Consolidated (`CHECKPOINT_KIND_CONSOLIDATED`) |
 |---|---|---|
-| Made by | The browser's autosave, `checkpoint.snapshot(label)` | `checkpoint.save(path)` |
+| Made by | The browser's autosave, `checkpoint.snapshot(reason)` | `checkpoint.save(path)` |
 | Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint`; a large machine's streamed to `state.checkpoint.tmp` and renamed (below) | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
 | Blocks | Raw | RLE-encoded when 64 bytes or more (a per-record flag) |
 | Main ROM | Named by its path when that path persists (under `/opfs/` in the browser) and still holds the ROM; carried otherwise | Always carried |

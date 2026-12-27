@@ -889,7 +889,7 @@ inherits nothing it was not given). Nothing holds a store across a
 teardown (#112).
 
 **What a new part holds.** A new Macintosh board's part is not blank: it
-holds the store its own firmware formats (`src/machines/runtime/of_nvram.c`).
+holds the store its own firmware formats (`src/machines/ppc/of_nvram.c`).
 The map is fixed, with no partition headers (Apple, *Designing PCI Cards and
 Drivers for Power Macintosh Computers*, 1999, Table 12-1): POST's log at
 `$1000`, Mac OS's parameter RAM at `$1300`, Name Registry properties at
@@ -1031,7 +1031,7 @@ block, `….gc.floppy.fdc`) sits
 between them: reads fill the ring and kick the channel, writes drain it.
 The ring and the DBDMA device port over it are shared with Gossamer's
 Heathrow, which feeds its SWIM3 the same way:
-`src/machines/runtime/swim3_dbdma.c`.
+`src/machines/ppc/swim3_dbdma.c`.
 The ring is emptied when the driver stops the channel (the DBDMA port's
 `stop` hook): a write's OUTPUT command is larger than the sector, so the
 channel tops the ring up past the one stream the chip consumes, and that

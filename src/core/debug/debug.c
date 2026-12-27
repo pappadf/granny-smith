@@ -31,6 +31,7 @@
 #include "mmu.h"
 #include "object.h"
 #include "object_order.h"
+#include "platform_hooks.h"
 #include "ppc.h"
 #include "scheduler.h"
 #include "shell.h"

@@ -91,7 +91,7 @@ function is never even compiled into the fast-path code flow.
 ### State and Globals
 
 The penalty mechanism keeps its state in one struct, `sprint_io_t g_sprint_io`
-(declared in `memory.h`, stored in `memory.c`), the single channel between the
+(declared in `scheduler.h`, stored in `scheduler.c`), the single channel between the
 scheduler, which sets it up and harvests it around every sprint, and the slow
 paths that charge a sprint from inside it:
 
@@ -188,8 +188,8 @@ nanosecond-based event scheduling and the `scheduler_time_ns()` query).
 |------|---------|
 | `src/core/scheduler/scheduler.h` | Public API: event management, time queries, mode control |
 | `src/core/scheduler/scheduler.c` | Sprint loop, event queue, cycle accounting, VBL timing |
-| `src/core/memory/memory.h` | `memory_io_penalty()` inline, penalty globals |
-| `src/core/memory/memory.c` | Penalty global definitions, slow-path device dispatch |
+| `src/core/scheduler/scheduler.h` | `memory_io_penalty()` and the E-sync inlines, the sprint channel `g_sprint_io` |
+| `src/core/memory/memory.c` | Slow-path device dispatch |
 | `src/machines/runtime/board_io.c` | The I/O-island dispatch engine that charges each window's penalty |
 | `src/machines/glue/glue_io.c` | The GLUE family's window table with its per-device penalty constants |
 | `docs/internals/core/scheduler/scheduler.md` | Detailed scheduler internals (sprint model, event lifecycle) |

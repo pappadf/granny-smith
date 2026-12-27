@@ -27,6 +27,7 @@
 #include "image_vfs.h"
 #include "image_volume.h"
 #include "image_wrap.h"
+#include "media.h" // system_find_media
 #include "object.h"
 #include "object_order.h"
 #include "out.h"

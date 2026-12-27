@@ -77,6 +77,34 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     return NULL;
 }
 
+// The ASC dates its chain from each event's deadline: a stub clock that the
+// event being fired was due at, and the scheduled period in cycles from it.
+#define STUB_FREQ 15667200u // the SE/30's clock
+static uint64_t s_now; // the stub's cycle clock
+static uint64_t s_period_cyc; // the most recent period, in cycles
+event_t *scheduler_new_cpu_event_at(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t when) {
+    (void)sch;
+    (void)data;
+    s_cb = (event_callback_t_local)stub_ev_callback(ev_);
+    s_cb_src = stub_ev_source(ev_);
+    s_period_cyc = when - s_now;
+    s_period_sum += s_period_cyc;
+    s_period_n++;
+    s_now = when; // the next fire is due exactly there
+    return NULL;
+}
+uint64_t scheduler_event_deadline(scheduler_t *sch) {
+    (void)sch;
+    return s_now;
+}
+uint64_t scheduler_cpu_cycles(scheduler_t *sch) {
+    (void)sch;
+    return s_now;
+}
+uint32_t scheduler_frequency(const scheduler_t *sch) {
+    (void)sch;
+    return STUB_FREQ;
+}
 bool has_event(scheduler_t *sch, sched_event_t ev) {
     (void)sch;
     (void)ev;
@@ -108,10 +136,10 @@ sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const cha
 }
 
 // Advance the producer by n sample ticks (the drain re-schedules itself)
-// The drain period is 1e9/rate ns, not an integer: each event waits the
-// integer part or one more, the remainder carried so the mean is exact.
+// The drain period is frequency/rate cycles, not an integer: each event waits
+// the integer part or one more, the remainder carried so the mean is exact.
 #define ASSERT_PERIOD_FOR(rate)                                                                                        \
-    ASSERT_TRUE(s_period_ns == 1000000000ULL / (rate) || s_period_ns == 1000000000ULL / (rate) + 1)
+    ASSERT_TRUE(s_period_cyc == STUB_FREQ / (rate) || s_period_cyc == STUB_FREQ / (rate) + 1)
 
 static void tick(int n) {
     for (int i = 0; i < n; i++) {
@@ -645,8 +673,9 @@ TEST(test_producer_rate_switch) {
     ASSERT_EQ_INT((int)s_set_rate, 22257);
 }
 
-// Over one second of samples the periods add up to exactly one second (no
-// drift from rounding 1e9/22257 down to 44929 ns every time).
+// Over one second of samples the periods add up to exactly one second of
+// cycles (no drift from rounding frequency/22257 down every time, and none
+// from the dispatch's overshoot: each period is dated from the last deadline).
 TEST(test_producer_period_no_drift) {
     fresh();
     wr(R_MODE, 1);
@@ -655,7 +684,7 @@ TEST(test_producer_period_no_drift) {
     tick(22257);
     wr(R_MODE, 0);
     ASSERT_EQ_INT((int)s_period_n, 22257);
-    ASSERT_TRUE(s_period_sum >= 1000000000ULL - 1 && s_period_sum <= 1000000000ULL + 1);
+    ASSERT_TRUE(s_period_sum >= STUB_FREQ - 1 && s_period_sum <= STUB_FREQ + 1);
 }
 
 TEST(test_producer_stops_when_off) {

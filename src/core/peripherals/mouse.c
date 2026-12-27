@@ -14,6 +14,7 @@
 #include "system_internal.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_CLASS(quadrature_mouse, .role = "mouse");

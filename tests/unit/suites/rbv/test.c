@@ -64,6 +64,26 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     s_cb_src = source;
     return NULL;
 }
+event_t *scheduler_new_cpu_event_at(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t when) {
+    (void)sch;
+    (void)data;
+    (void)when;
+    s_cb = (void (*)(void *, uint64_t))stub_ev_callback(ev_);
+    s_cb_src = stub_ev_source(ev_);
+    return NULL;
+}
+uint64_t scheduler_event_deadline(scheduler_t *sch) {
+    (void)sch;
+    return 0;
+}
+uint64_t scheduler_cpu_cycles(scheduler_t *sch) {
+    (void)sch;
+    return 0;
+}
+uint32_t scheduler_frequency(const scheduler_t *sch) {
+    (void)sch;
+    return 15667200; // the SE/30's clock
+}
 bool has_event(scheduler_t *sch, sched_event_t ev) {
     (void)sch;
     (void)ev;

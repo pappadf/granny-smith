@@ -19,7 +19,6 @@ static void floppy_notify_present(floppy_t *floppy, int drive, bool present);
 #include "memory.h"
 #include "object.h"
 #include "object_order.h"
-#include "platform.h"
 #include "shell.h"
 #include "system.h"
 #include "system_internal.h"

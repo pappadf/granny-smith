@@ -123,6 +123,11 @@ struct scheduler {
     // restore step may post or cancel an event, because the queue is the
     // scheduler's own block, loaded into the empty queue the build left.
     bool queue_frozen;
+    // While an event's callback runs (process_event_queue): the cycle it was
+    // due at, which a handler re-arms from (scheduler_event_deadline) instead
+    // of the dispatch time, which a sprint may have overshot.
+    bool dispatching;
+    uint64_t dispatch_deadline;
 
     double vbl_acc_error; // accumulated VBL timing error (seconds)
     double host_secs_per_vbl; // smoothed host seconds per VBL

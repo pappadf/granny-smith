@@ -121,7 +121,7 @@ void cuda_set_firmware_240(cuda_t *cuda);
 
 struct object;
 // The companion as the build engine makes it (machine_build.h): a node of
-// this class, built by machine_companion_build_ops (machine_checkpoint.h).
+// this class, built by machine_companion_build_ops (chip_classes.h).
 struct class_desc;
 extern const struct class_desc cuda_object_class;
 

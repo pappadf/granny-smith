@@ -5,6 +5,7 @@
 
 #include "display.h"
 #include "harness.h"
+#include "scheduler.h"
 #include "stub_event_type.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -225,3 +226,7 @@ __attribute__((weak)) void ejected_release(struct config *cfg, struct image *ima
     (void)cfg;
     (void)image;
 }
+
+// The sprint channel's storage is scheduler.c's (scheduler.h); a suite that
+// links the memory slow paths and the CPU without the scheduler gets this one.
+__attribute__((weak)) sprint_io_t g_sprint_io;

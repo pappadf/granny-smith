@@ -40,7 +40,7 @@
 #include "image.h"
 #include "log.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "media.h"
 #include "memory.h"
 #include "of_nvram.h"

@@ -45,6 +45,8 @@ specifications beside the code, in `src/peeler/docs/`.
 | `core/storage/bare-volume-wrapper.md` | the bare-volume wrapper `src/core/storage/image_wrap.c` plus its `gsdisk/` driver (added by #204, placed here by the mirror rule) |
 | `core/vfs/target-filesystems.md` | the filesystem readers `src/core/vfs/fs_hfs.c`, `fs_mfs.c`, `fs_ufs.c`, `fs_iso9660.c` and the APM parser `src/core/storage/image_apm.c` they sit on |
 | `machines/lisa/fdc.md` | `src/machines/lisa/lisa_fdc.c` — the doc drops the `lisa_` prefix |
+| `machines/mcu/dafb.md` | `src/machines/runtime/dafb.c` — a chip shared by the MCU and MEMC families, so its source is in `runtime/`; the doc stays with the MCU Quadras, whose boards introduced it |
+| `machines/mdu/rbv.md` | `src/machines/runtime/rbv.c` (with `rbv_board.c`) — a chip shared by the MDU and V8 families, so its source is in `runtime/`; the doc stays with the MDU machines, whose boards introduced it |
 | `machines/lisa/mmu.md` | `src/core/memory/lisa_mmu.c` — the doc drops the `lisa_` prefix and stays with the Lisa family |
 | `machines/lisa/profile.md` | `src/machines/lisa/lisa_profile.c` — the doc drops the `lisa_` prefix |
 | `machines/pdm/video.md` | the PDM video path built on `src/machines/pdm/ariel.c` |

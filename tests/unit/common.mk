@@ -93,8 +93,11 @@ IMAGE_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,storage.c image.c image_kin
 # The media layer over the image layer: the image node and its bays, and a
 # machine's media record (src/core/storage/media.h) with the description it
 # lives in.  A suite linking image_class.c or media.c sets
-# USE_MEDIA_LAYER := 1 (which brings the image and source layers too).
+# USE_MEDIA_LAYER := 1 (which brings the image and source layers too); the
+# drives and bays media.c reaches beyond it have weak fallbacks
+# (support/stub_media.c).
 MEDIA_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,image_class.c media.c) \
+                    $(UNIT_ROOT)/support/stub_media.c \
                     $(CORE_DIR)/description.c
 
 # The VFS namespaces over the source layer (src/core/vfs/namespace.h): the

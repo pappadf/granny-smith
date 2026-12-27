@@ -123,7 +123,7 @@ The AMIC's build makes the floppy object (`machine.board.amic.floppy`, of
 maps nothing: PDM decodes SWIM3 through the AMIC
 island, not through a memory-mapped floppy region, so the shared module
 carries only the drive and the media.  The floppy controller's role
-operations (`floppy_role_ops_t`, asked by `system.c`, bounded by the
+operations (`floppy_role_ops_t`, asked by the media code (`storage/media.c`), bounded by the
 profile's floppy slots) forward to it for drive 0 and refuse drive 1, which
 does not exist on this family.
 

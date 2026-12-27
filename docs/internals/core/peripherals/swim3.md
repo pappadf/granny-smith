@@ -13,7 +13,7 @@ backend:
 | register file + drive protocol | `src/core/peripherals/swim3.c` | the 16 registers, their readback / read-to-clear semantics, the interrupt contract, the Sony drive-register sense/strobe protocol, head routing |
 | transfer engine | `src/core/peripherals/swim3_xfer.c` | header hunt, sector read and write, whole-track format, raw capture, the GCR nibble stream (the codec, shared with the IWM/SWIM track codec and the MOOF reader, is `src/core/storage/gcr.c`), the rotational model |
 | drive and media | `src/core/peripherals/floppy.c` | head position, motor, the disk image, the drive's bay (`<controller>.drive[0]`, e.g. `machine.board.amic.floppy.drive[0]`) |
-| board backend | `src/machines/pdm/swim3.c`, `src/machines/tnt/swim3.c`, `src/machines/gossamer/heathrow.c`; the DBDMA byte ring the last two share, `src/machines/runtime/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
+| board backend | `src/machines/pdm/swim3.c`, `src/machines/tnt/swim3.c`, `src/machines/gossamer/heathrow.c`; the DBDMA byte ring the last two share, `src/machines/ppc/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
 
 Sources: Apple SWIM3 ERS v1.2 (3/24/93); the ISM ASIC specification rev
 4.1 and SWIM2 ERS rev 3.1 for lineage; Apple, *Power Macintosh Computers*

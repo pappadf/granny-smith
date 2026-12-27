@@ -73,4 +73,20 @@ typedef void (*machine_describe_fn)(void *ud, const char *path, const class_desc
 void machine_describe(const object_build_ops_t *family, const void *params, const machine_desc_t *desc,
                       machine_describe_fn fn, void *ud);
 
+// === Indexed nodes (machine_build.c) ===
+
+// Move `node` under `parent`, renamed `name` (NULL keeps its name): a node
+// a family places once its own nodes exist.
+void machine_node_move(struct object *node, struct object *parent, const char *name);
+
+// The indexed node `name` under `parent`, made on first use: its entries
+// are name[0], name[1], ... (machine_indexed_put).
+struct object *machine_indexed_node(struct config *cfg, struct object *parent, const char *name);
+
+// Move `node` to entry `index` of the indexed node `name` under `parent`.
+void machine_indexed_put(struct config *cfg, struct object *parent, const char *name, int index, struct object *node);
+
+// Entry `index` of the indexed node `name` under `parent` (NULL when none).
+struct object *machine_indexed_entry(struct config *cfg, struct object *parent, const char *name, int index);
+
 #endif // MACHINE_BUILD_H

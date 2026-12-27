@@ -11,10 +11,11 @@
 
 #include "memc.h"
 
+#include "chip_classes.h"
 #include "cpuid_page.h"
 #include "mac_io_rows.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "regfile.h"
 
 #include "adb_transceiver.h"

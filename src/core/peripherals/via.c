@@ -17,7 +17,6 @@
 #include "log.h"
 #include "object.h"
 #include "object_order.h"
-#include "platform.h"
 #include "system.h"
 #include "system_internal.h"
 #include "value.h"
@@ -302,7 +301,8 @@ enum { ARM_LOAD, ARM_RELOAD };
 // callback: the scheduler unlinks a one-shot event before running it, so
 // there is nothing to cancel and the O(n) remove_event() queue scan can be
 // skipped on the free-run re-arm path.  Every other caller must pass false.
-static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_event_t ev, bool dequeued, int how) {
+static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_event_t ev, bool dequeued, int how,
+                      uint64_t due) {
     // Cancel any existing event
     if (!dequeued)
         remove_event(via->scheduler, ev);
@@ -310,16 +310,26 @@ static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_ev
     LOG_OBJ(via->object, 5, "arm_timer: timer=%d counter=0x%04x", timer, counter);
 
     uint64_t lead = how == ARM_RELOAD ? via_cycles_to_cpu(via, 1) : via_cycles_to_cpu(via, 1) / 2;
+    // A free-run reload counts from the time-out itself, `due` (the cycle the
+    // timer's event was due at), not from when the sprint that reached it
+    // ended: a real 6522's free-run period is exactly N + 2 cycles, and
+    // dating each reload from the dispatch added the overshoot to every
+    // period (CORE-005).
+    uint64_t base = how == ARM_RELOAD ? due : scheduler_cpu_cycles(via->scheduler);
     via->timers[timer].start_value = counter;
     via->timers[timer].counter = counter;
     via->timers[timer].pre_value = how == ARM_RELOAD ? 0xFFFF : counter;
-    via->timers[timer].start_timestamp = scheduler_cpu_cycles(via->scheduler) + lead;
+    via->timers[timer].start_timestamp = base + lead;
     via->timers[timer].started = true;
 
     // The flag is set when the counter passes from 0 to $FFFF: counter + 1
     // cycles after the start.  Promote to uint64_t before the multiply so an
     // exotic int-width host can't sign-overflow the intermediate.
-    scheduler_new_cpu_event(via->scheduler, ev, 0, lead + via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
+    uint64_t to_flag = lead + via_cycles_to_cpu(via, (uint64_t)counter + 1);
+    if (how == ARM_RELOAD)
+        scheduler_new_cpu_event_at(via->scheduler, ev, 0, base + to_flag);
+    else
+        scheduler_new_cpu_event(via->scheduler, ev, 0, to_flag, 0);
 }
 
 // Shift register completion callback - fires after 8 clock cycles
@@ -348,12 +358,8 @@ static void sr_shift_complete_callback(void *source, uint64_t data) {
     update_ifr(via, via->ifr | IFR_SR);
 }
 
-// Timer 1 timeout callback - handles one-shot and free-running modes
-static void t1_callback(void *source, uint64_t data) {
-    (void)data;
-
-    via_t *via = (via_t *)source;
-
+// Timer 1's time-out, due at cycle `due`: one-shot and free-running modes.
+static void t1_expire(via_t *via, uint64_t due) {
     GS_ASSERT(via->timers[TIMER_1].started);
 
     LOG_OBJ(via->object, 4, "t1_callback: acr=0x%02x mode=%u latch=0x%04x start_value=0x%04x", via->acr,
@@ -375,13 +381,13 @@ static void t1_callback(void *source, uint64_t data) {
         // the datasheet names for the running counter.
         break;
     case 1: // Free‑run
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD, due);
         break;
     case 2: // One-shot w/ PB7 output
         t1_set_pb7(via, true); // PB7 is set high when the timer expires
         break;
     case 3: // Free‑run w/ PB7 output
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD, due);
         t1_set_pb7(via, !via->t1_pb7); // PB7 toggles on each timeout
         break;
     default:
@@ -391,12 +397,15 @@ static void t1_callback(void *source, uint64_t data) {
     update_ifr(via, via->ifr | IFR_T1);
 }
 
-// Timer 2 timeout callback - handles one-shot interval timing
-static void t2_callback(void *source, uint64_t data) {
+// Timer 1 timeout callback: the time-out at the cycle its event was due at.
+static void t1_callback(void *source, uint64_t data) {
     (void)data;
-
     via_t *via = (via_t *)source;
+    t1_expire(via, scheduler_event_deadline(via->scheduler));
+}
 
+// Timer 2's time-out: one-shot interval timing.
+static void t2_expire(via_t *via) {
     GS_ASSERT(via->timers[TIMER_2].started);
 
     LOG_OBJ(via->object, 5, "t2_callback: IFR will be set to 0x%02x", (unsigned)(via->ifr | IFR_T2));
@@ -413,6 +422,34 @@ static void t2_callback(void *source, uint64_t data) {
     update_ifr(via, via->ifr | IFR_T2);
 }
 
+// Timer 2 timeout callback.
+static void t2_callback(void *source, uint64_t data) {
+    (void)data;
+    t2_expire((via_t *)source);
+}
+
+// A guest access lands between a timer's due cycle and the end of the sprint
+// that reaches it (an event fires when that sprint ends): the time-out has
+// happened, and the access must see it -- a flag the guest clears must have
+// been set first.  The LOS ProFile driver kills Timer 2 by loading 0 and then
+// clearing its IFR bit, counting on the zeroed one-shot to have expired
+// before the (E-synchronized, two E later) clearing write; delivered after
+// the write, the expiry left a flag nothing cleared.  So each access first
+// runs every time-out already due, dated from its own due cycle (CORE-005).
+static void catch_up_timers(via_t *via) {
+    uint64_t now = scheduler_cpu_cycles(via->scheduler);
+    uint64_t due;
+    // Timer 1 free-running may come due again: each reload is one period on
+    while (scheduler_event_due(via->scheduler, via->ev_t1, &due) && due <= now) {
+        remove_event(via->scheduler, via->ev_t1);
+        t1_expire(via, due);
+    }
+    if (scheduler_event_due(via->scheduler, via->ev_t2, &due) && due <= now) {
+        remove_event(via->scheduler, via->ev_t2);
+        t2_expire(via);
+    }
+}
+
 // Write to Timer 1 counter high byte - starts the timer
 // (the T1 interrupt flag is cleared by the caller, the T1C-H write case)
 static void set_t1c_high(via_t *restrict via, uint8_t value) {
@@ -422,7 +459,7 @@ static void set_t1c_high(via_t *restrict via, uint8_t value) {
     // In both PB7 modes the output goes low when the counter is loaded
     if (via->acr & 0x80)
         t1_set_pb7(via, false);
-    arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, false, ARM_LOAD);
+    arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, false, ARM_LOAD, 0);
 }
 
 // Write to Timer 2 counter high byte - starts the timer
@@ -434,7 +471,7 @@ static void set_t2c_high(via_t *restrict via, uint8_t value) {
     update_ifr(via, via->ifr & ~IFR_T2);
 
     if ((via->acr & 0x20) == 0) { // one-shot interval timer
-        arm_timer(via, TIMER_2, counter_value, via->ev_t2, false, ARM_LOAD);
+        arm_timer(via, TIMER_2, counter_value, via->ev_t2, false, ARM_LOAD, 0);
     } else { // pulse counting timer
         log_stub_mode(via, STUB_T2_PULSE, "T2 pulse counting");
         // Pulse counting is not modelled: hold the loaded count.  Drop any arm
@@ -500,6 +537,8 @@ static inline bool generic_reg_log(unsigned rs) {
 uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
     uint8_t ret = 0;
     rs &= 15; // four select pins
+    if (!peek)
+        catch_up_timers(via); // the time-outs already due, first
 
     switch (rs) {
     case ORB_IRB:
@@ -613,6 +652,7 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
 // A register write by RS3..RS0.
 void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     rs &= 15; // four select pins
+    catch_up_timers(via); // the time-outs already due, first
 
     switch (rs) {
     case ORB_IRB:

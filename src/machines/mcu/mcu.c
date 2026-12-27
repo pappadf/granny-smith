@@ -17,6 +17,7 @@
 #include "adb_transceiver.h"
 #include "asc.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "cpu.h"
 #include "dafb.h"
 #include "debug.h"
@@ -27,7 +28,7 @@
 #include "iop.h" // tower SCC/SWIM Apple PIC/IOPs (IIfx-compatible host aperture)
 #include "log.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "memory.h"
 #include "mmu.h"
 #include "nubus.h"

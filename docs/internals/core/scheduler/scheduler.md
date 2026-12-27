@@ -588,6 +588,21 @@ was armed with, in cycles) until something cancels it. Two details are load-bear
 
 A checkpoint carries the interval and the flag, so a restored periodic keeps firing.
 
+### 5.3 Re-arming from the deadline
+
+An event fires when the sprint that reaches it ends, up to one instruction late,
+and `scheduler_new_cpu_event` dates a new event from that overshot "now".  A
+handler that re-arms itself with it adds the overshoot (0 to CPI-1 cycles) to
+every period, so its rate depends on the effective CPI.  A device whose period is
+not a constant interval re-arms from the cycle its event was due at instead:
+`scheduler_event_deadline(s)`, valid inside an event callback, and
+`scheduler_new_cpu_event_at(s, ev, data, cycle)`, a one-shot at an absolute
+cycle (one already past fires at the next dispatch).  It keeps any sub-cycle
+remainder of the period itself, converting its rate with `scheduler_frequency`.
+The 6522's free-running T1 (`via.c`: every period exactly N + 2 phi2 cycles from
+the time-out) and the ASC's sample pump (`asc.c`: frequency/rate cycles, the
+remainder carried in the chip) do; every other device re-arms from "now".
+
 ---
 
 ## 6. Running the CPU: the sprint loop
@@ -657,7 +672,7 @@ Rather than lie about this, the emulator converts the surplus cycles into **phan
 instructions** that are deducted from `sprint_burndown`:
 
 ```c
-// memory.h — memory_io_penalty
+// scheduler.h — memory_io_penalty
 g_sprint_io.penalty_remainder += extra_cycles << 8;  // whole cycles onto the x256 grid
 burn = g_sprint_io.penalty_remainder / g_sprint_io.cpi_x256;
 if (burn > 0) {

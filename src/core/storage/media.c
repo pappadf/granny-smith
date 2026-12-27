@@ -5,31 +5,43 @@
 // A machine's media in its checkpoint -- see media.h.
 
 #include "media.h"
+#include "host_file.h"
 #include "out.h"
 
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
 #include "common.h"
+#include "drive_catalog.h"
+#include "floppy.h"
 #include "image.h"
 #include "image_class.h"
 #include "image_kind.h"
 #include "image_moof.h"
+#include "image_wrap.h"
 #include "json_value.h"
 #include "log.h"
+#include "machine_profile.h"
 #include "object.h"
+#include "scsi.h"
+#include "scsi_internal.h"
 #include "source.h"
 #include "status.h"
 #include "storage.h"
 #include "system.h"
 #include "system_internal.h"
+#include "value.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 LOG_USE_CLASS(image);
+LOG_DECLARE_GATE(machine);
 
 // The id of the file a consolidated checkpoint carries a read-only medium in:
 // the same for the same disk, so two bays holding one disk share it.
@@ -595,4 +607,627 @@ unsigned drive_activity_update(drive_activity_t *a, const uint64_t reads[DRIVE_K
     }
     a->primed = true;
     return changed;
+}
+
+// === The running machine's media: drives, bays, attach and insert ============
+//
+// Putting a medium into the machine: the floppy drives through the machine's
+// floppy controller, the SCSI buses' devices, any bay by its path; finding a
+// medium in a directory; the drive-activity sums.
+
+// One held image's counters into its kind's sums.
+typedef struct {
+    uint64_t *reads, *writes;
+} io_counts_t;
+
+static void io_count_one(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    io_counts_t *c = ud;
+    image_kind_t kind = image_get_kind(img);
+    int k = kind == IMAGE_KIND_FLOPPY ? DRIVE_KIND_FD : kind == IMAGE_KIND_CD ? DRIVE_KIND_CD : DRIVE_KIND_HD;
+    c->reads[k] += image_get_reads(img);
+    c->writes[k] += image_get_writes(img);
+}
+
+// Per-kind sums of the I/O counters of the images the machine's bays hold;
+// host-side browsing opens its own handles and never counts.  An ejected
+// image does no I/O, so it never lights.
+void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]) {
+    for (int k = 0; k < DRIVE_KIND_COUNT; k++)
+        reads[k] = writes[k] = 0;
+    if (system_config()) {
+        io_counts_t c = {reads, writes};
+        image_objects_each_held(io_count_one, &c);
+    }
+}
+
+// Floppy insertion through the machine's floppy controller: the first object
+// with the role "floppy_controller" whose class carries floppy_role_ops_t (a
+// Mac's IWM, SWIM, SWIM3 or New Age; the Lisa's parallel FDC), bounded by the
+// configuration's drive count (machine_floppy_count): a drive the machine
+// does not have refuses a disk and holds none.  With no controller nothing
+// can be inserted, and every drive answers "occupied" so none is picked.
+static const floppy_role_ops_t *fd_controller(void **self) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("floppy_controller", n)) != NULL; n++) {
+        const class_desc_t *cls = object_class(o);
+        if (cls && cls->role_ops) {
+            *self = object_data(o);
+            return cls->role_ops;
+        }
+    }
+    return NULL;
+}
+
+static bool sys_fd_is_inserted(config_t *cfg, int drive) {
+    if (drive < 0 || drive >= machine_floppy_count(cfg))
+        return false;
+    void *self = NULL;
+    const floppy_role_ops_t *ops = fd_controller(&self);
+    return ops ? ops->present(self, drive) : true;
+}
+
+static int sys_fd_insert(config_t *cfg, int drive, image_t *disk) {
+    if (drive < 0 || drive >= machine_floppy_count(cfg))
+        return -1;
+    void *self = NULL;
+    const floppy_role_ops_t *ops = fd_controller(&self);
+    return ops ? ops->insert(self, drive, disk) : -1;
+}
+
+// The running machine's floppy module (see the header).
+floppy_t *system_floppy(void) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("floppy_controller", n)) != NULL; n++) {
+        floppy_t *f = floppy_from_object(o);
+        if (f)
+            return f;
+    }
+    return NULL;
+}
+
+static int sys_fd_count(config_t *cfg) {
+    floppy_t *floppy = system_floppy();
+    int n = floppy ? floppy_drive_count(floppy) : profile_floppy_count(cfg->machine);
+    return n > FLOPPY_NUM_DRIVES ? FLOPPY_NUM_DRIVES : n;
+}
+
+// The drive to put a disk in: `preferred` when it exists and is free, else
+// with preferred == -1 the first free one.  -1 with the reason printed when
+// there is none.  An explicit drive is a request, not a hint: fail rather than
+// silently load the disk into another drive (a caller feeding a guest that
+// is waiting on drive 1 must never have its disk land in drive 0).
+static int sys_fd_pick(config_t *cfg, int preferred, const char *who) {
+    int n = sys_fd_count(cfg);
+    if (preferred < -1 || preferred >= n) {
+        out_printf("%s: no machine.floppy.drive[%d] (this machine has %d).\n", who, preferred, n);
+        return -1;
+    }
+    if (preferred != -1) {
+        if (sys_fd_is_inserted(cfg, preferred)) {
+            out_printf("%s: machine.floppy.drive[%d] is already occupied.\n", who, preferred);
+            return -1;
+        }
+        return preferred;
+    }
+    for (int d = 0; d < n; d++)
+        if (!sys_fd_is_inserted(cfg, d))
+            return d;
+    if (n == 0)
+        out_printf("%s: this machine has no floppy drive.\n", who);
+    else
+        out_printf("%s: no free floppy drive.\n", who);
+    return -1;
+}
+
+// Why floppy drive `drive` of `cfg` cannot read `disk`, or NULL when it can.
+// A drive reads its own kind's disks and the smaller ones of its family
+// (machine_profile.h: a 400K drive 400K disks, an 800K drive 400K and 800K
+// GCR ones, a SuperDrive all four): a 1.4 MB disk in a Plus's 800K drive was
+// taken, and the Mac ejected it (E1-11).  Drive N is the profile's position
+// N: positions fill in order (machine_config.c, "needs a drive first").
+static const char *fd_fit_refusal(config_t *cfg, int drive, image_layout_t layout) {
+    const floppy_slot_t *slots = cfg && cfg->machine ? cfg->machine->floppy_slots : NULL;
+    for (int i = 0; slots && slots[i].label; i++) {
+        if (i != drive)
+            continue;
+        switch (slots[i].kind) {
+        case FLOPPY_400K:
+            return layout == IMAGE_LAYOUT_GCR400 ? NULL : "this drive reads 400K disks only";
+        case FLOPPY_800K:
+            return layout == IMAGE_LAYOUT_GCR400 || layout == IMAGE_LAYOUT_GCR800
+                       ? NULL
+                       : "this drive reads 400K and 800K disks only";
+        default:
+            return NULL;
+        }
+    }
+    return NULL; // a drive the profile does not describe: the drive decides
+}
+
+static int do_insert_fd(const char *path, int preferred, int writable_flag) {
+    // Writable unless explicitly 0; by default a medium's own write
+    // protection (a MOOF capture's INFO flag) still holds.
+    bool writable = (writable_flag != 0);
+    bool honour_lock = writable_flag == FD_WRITABLE_DEFAULT;
+
+    config_t *config = system_config();
+    if (!config) {
+        out_printf("fd insert: emulator config not initialized.\n");
+        return -1;
+    }
+    int target = sys_fd_pick(config, preferred, "fd insert");
+    if (target < 0)
+        return -1;
+
+    char err[256];
+    // The drive's insert: a disk this machine ejected with its writes
+    // continues where it was (media.h).
+    image_t *disk = media_insert_open(
+        config, path,
+        &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock}, err,
+        sizeof err);
+    if (!disk) {
+        out_printf("fd insert: %s\n", err);
+        return -1;
+    }
+    // A disk the drive cannot read is refused, not inserted to be ejected.
+    const char *unfit = fd_fit_refusal(config, target, image_layout(disk));
+    if (unfit) {
+        out_printf("fd insert: %s: %s.\n", path, unfit);
+        image_close(disk);
+        return -1;
+    }
+
+    // Register the image only once the drive has taken it.  This ignored the
+    // insert's result and printed "inserted" whatever the drive said, so a
+    // drive that refused left an orphan on the image list and a success claim.
+    if (sys_fd_insert(config, target, disk) != 0) {
+        out_printf("fd insert: machine.floppy.drive[%d] refused %s.\n", target, path);
+        image_close(disk);
+        return -1;
+    }
+    // The drive by its object path, 0-based like the path: the page's own
+    // messages number drives from 1, and a bare "drive 0" read as another one.
+    out_printf("fd insert: inserted %s into machine.floppy.drive[%d].\n", path, target);
+    return 0;
+}
+
+// Attach a SCSI hard disk image. Delegates to system_attach_scsi_hd().
+// Returns 0 on success, -1 on error.
+static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
+    if (scsi_id < 0 || scsi_id > 6) { // 7 is the initiator on every Mac bus
+        out_printf("hd attach: invalid SCSI ID %d (expected 0..6)\n", scsi_id);
+        return -1;
+    }
+    config_t *config = system_config();
+    if (!config) {
+        out_printf("hd attach: emulator not initialized.\n");
+        return -1;
+    }
+    // Report what actually happened.  This returned 0 unconditionally, so
+    // `attach_hd` on an unopenable file printed "Failed to open image" and then
+    // answered true -- and once insert() started reporting its attach result,
+    // a test could assert on a lie.
+    return system_attach_scsi_hd(config, bus, path, scsi_id) ? 0 : -1;
+}
+
+// Find a mountable media file in a directory: walks `dir_path`, picks the
+// first regular file recognised as a floppy image, optionally copies it to
+// `dest`, and prints its path.  Returns 0 on success, non-zero on "no media
+// found" / IO error.  The web frontend runs it after an archive extraction
+// (FS.readdir from the main thread is broken with WasmFS pthreads, so this
+// runs on the worker).
+int system_find_media(const char *dir_path, const char *dest) {
+    DIR *dir = opendir(dir_path);
+    if (!dir) {
+        out_printf("find-media: cannot open '%s': %s\n", dir_path, strerror(errno));
+        return 1;
+    }
+
+    struct dirent *entry;
+    char found_path[1024] = {0};
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.')
+            continue;
+        char full[1024];
+        if (!path_join(full, sizeof(full), dir_path, entry->d_name))
+            continue; // too long to name exactly
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+        // Try as floppy image
+        image_t *img = image_open_readonly(full);
+        if (img) {
+            bool is_floppy = (image_layout(img) != IMAGE_LAYOUT_NONE);
+            image_close(img);
+            if (is_floppy) {
+                snprintf(found_path, sizeof(found_path), "%s", full);
+                break;
+            }
+        }
+    }
+    closedir(dir);
+
+    if (!found_path[0])
+        return 1;
+
+    // Optionally copy to dest
+    if (dest) {
+        FILE *fin = fopen(found_path, "rb");
+        if (!fin)
+            return 1;
+        FILE *fout = fopen(dest, "wb");
+        if (!fout) {
+            fclose(fin);
+            return 1;
+        }
+        char buf[65536];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), fin)) > 0) {
+            if (fwrite(buf, 1, n, fout) != n) {
+                fclose(fin);
+                fclose(fout);
+                return 1;
+            }
+        }
+        fclose(fin);
+        fclose(fout);
+    }
+
+    out_printf("%s\n", found_path);
+    return 0;
+}
+
+// Why a hard disk cannot leave its bay now (see the header).
+const char *system_hd_eject_refusal(void) {
+    config_t *cfg = system_config();
+    if (!cfg || !scheduler_instr_count(cfg->scheduler))
+        return NULL;
+    return "the machine has started, and the guest may be using this disk: shut the machine down first";
+}
+
+// True when `path` is the delta or journal of an image the machine holds
+// open: clearing must not pull a live file from under it.
+typedef struct {
+    const char *path;
+    bool hit;
+} in_use_t;
+
+static void in_use_one(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    in_use_t *u = ud;
+    if ((image_get_delta_path(img) && strcmp(image_get_delta_path(img), u->path) == 0) ||
+        (image_get_journal_path(img) && strcmp(image_get_journal_path(img), u->path) == 0))
+        u->hit = true;
+}
+
+bool media_file_in_use(const char *path) {
+    in_use_t u = {.path = path};
+    if (system_config())
+        image_objects_each_held(in_use_one, &u);
+    return u.hit;
+}
+
+// Open `path` as a medium of `kind` and fill in `slot` (see the header).
+bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) {
+    *slot = (media_slot_t){0};
+    if (!path || !*path) {
+        out_printf("Cannot attach: no image path\n");
+        return false;
+    }
+    char err[256];
+    if (kind == IMAGE_KIND_PROFILE) {
+        slot->img = media_insert_open(
+            system_config(), path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = true}, err, sizeof err);
+        if (!slot->img)
+            out_printf("Failed to open ProFile image: %s\n", err);
+        return slot->img != NULL;
+    }
+    if (kind == IMAGE_KIND_CD) {
+        // The drive is the one the machine's profile declares for its CD bay.
+        const struct scsi_cd_drive *drive = system_config() ? system_config()->machine->cdrom_drive : NULL;
+        if (!drive) {
+            out_printf("Cannot attach a CD-ROM: this machine takes no CD-ROM drive\n");
+            return false;
+        }
+        // A CD-ROM medium is always read-only (image_open_kind).
+        slot->img = image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_CD}, err, sizeof err);
+        if (!slot->img) {
+            out_printf("Failed to open CD-ROM image: %s\n", err);
+            return false;
+        }
+        // The attach names the medium a CD-ROM, whatever its size says.  Say
+        // so when the size is a floppy's: the caller may have picked the
+        // wrong file.
+        if (image_layout(slot->img) != IMAGE_LAYOUT_NONE)
+            LOG_CLASS_OBJ(machine, NULL, 1, "%s: floppy-sized image attached as a CD-ROM", path);
+        // A CD-ROM drive presents 2048-byte logical blocks — that is the Mode 1
+        // sector, not a property of the disc — so serve every disc at 2048 and let
+        // the guest ask for anything else.  A host that wants 512-byte addressing
+        // issues MODE SELECT with a block descriptor, which scsi_cdrom_mode_select
+        // already honours; A/UX does exactly that when it mounts its install CD.
+        //
+        // Do NOT adopt the sbBlkSize the disc's Driver Descriptor Map records
+        // (block 0, 'ER' signature, bytes 2-3).  That field is the unit the
+        // PARTITION MAP is addressed in — 512 on an HFS disc, including a raw hard
+        // disk image burned to CD — and not the drive's block length.  Conflating
+        // the two hands the Apple CD-ROM driver a 512-byte device when it is
+        // addressing 2048-byte sectors, so every sector number it computes lands a
+        // quarter of the way into the disc: it reads byte 8192 looking for the
+        // ISO 9660 descriptor at sector 16, never finds the partition map, and the
+        // Finder offers to initialize the disc.  Mapping the map's 512-byte units
+        // onto 2048-byte sectors is the driver's job, and it does it in software.
+        slot->scsi_type = scsi_dev_cdrom;
+        slot->block_size = drive->block_size;
+        slot->read_only = true;
+        snprintf(slot->vendor, sizeof(slot->vendor), "%s", drive->vendor);
+        snprintf(slot->product, sizeof(slot->product), "%s", drive->product);
+        snprintf(slot->revision, sizeof(slot->revision), "%s", drive->revision);
+        // The drive it lands in may be a configured model other than the
+        // profile's (system_media_attach_scsi_bus), so the line names the disc.
+        out_printf("Attaching SCSI CD-ROM: %s (size: %llu bytes, %u-byte blocks)\n", path,
+                   (unsigned long long)disk_size(slot->img), slot->block_size);
+        return true;
+    }
+    // The bay's insert: a disk this machine ejected with its writes continues
+    // where it was (media.h), wrapped as it was.
+    slot->img = media_insert_open(system_config(), path, &(image_open_opts_t){.kind = IMAGE_KIND_HD, .writable = true},
+                                  err, sizeof err);
+    if (!slot->img) {
+        out_printf("Failed to open image: %s\n", err);
+        return false;
+    }
+    // An HFS volume with no driver in front of it (a bare volume, or a
+    // partition map without a driver partition) is invisible to the ROM's
+    // SCSI boot code; present it behind a synthesised map and the GSDisk
+    // driver instead.  The file itself is untouched.
+    int wrapped = image_wrap_volume(slot->img);
+    if (wrapped < 0) {
+        out_printf("Failed to wrap volume: %s\n", path);
+        image_close(slot->img);
+        slot->img = NULL;
+        return false;
+    }
+    if (wrapped == IMAGE_WRAP_BARE)
+        out_printf("%s: bare HFS volume — wrapped with a partition map and the GSDisk driver\n", path);
+    else if (wrapped == IMAGE_WRAP_DRIVERLESS)
+        out_printf("%s: partitioned disk without a driver — its HFS partition wrapped with a partition map and the "
+                   "GSDisk driver\n",
+                   path);
+    uint64_t sz = disk_size(slot->img);
+    // Find the closest drive model from the catalog
+    const struct drive_model *best = drive_catalog_find_closest(sz);
+    if (!best) {
+        LOG_CLASS_OBJ(machine, NULL, 0, "system_media_open: drive catalog is empty; cannot attach %s", path);
+        image_close(slot->img);
+        slot->img = NULL;
+        return false;
+    }
+    LOG_CLASS_OBJ(machine, NULL, 2, "Attaching SCSI drive: %s as %s %s (size: %llu bytes)", path, best->vendor,
+                  best->product, (unsigned long long)sz);
+    slot->scsi_type = scsi_dev_hd;
+    slot->block_size = 512;
+    slot->read_only = false;
+    snprintf(slot->vendor, sizeof(slot->vendor), "%s", best->vendor);
+    snprintf(slot->product, sizeof(slot->product), "%s", best->product);
+    snprintf(slot->revision, sizeof(slot->revision), "%s", best->revision);
+    return true;
+}
+
+// Add a SCSI hard disk to the configuration, on a NAMED bus.  Every
+// Macintosh has exactly one SCSI bus a guest can see, so nearly every caller
+// passes the machine's `scsi` bus.  The Apple Network Servers are the first machines
+// with more than one:
+// two fast/wide 53C825A channels carrying the backplane's bays between
+// them, `machine.board.pci_bridge[0].scsi[0].bus` and `scsi[1].bus`.  Passing
+// the bus explicitly is what lets the second bus's `attach_hd` mean what it
+// says.
+//
+// A NULL bus is refused: the Lisa has no SCSI at all, and `hd=` on a Lisa
+// used to hand NULL to scsi_add_device and crash the harness.
+static bool attach_scsi_image(struct config *config, struct scsi *bus, image_kind_t kind, const char *what,
+                              const char *filename, int scsi_id) {
+    if (!bus) {
+        out_printf("Cannot attach %s%s: this machine has no SCSI bus\n", what, filename);
+        return false;
+    }
+    media_slot_t slot;
+    if (!system_media_open(kind, filename, &slot))
+        return false;
+    slot.unit = scsi_id;
+    if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
+        image_close(slot.img);
+        return false;
+    }
+    return true;
+}
+
+bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id) {
+    return attach_scsi_image(config, bus, IMAGE_KIND_HD, "", filename, scsi_id);
+}
+
+// Attach a SCSI CD-ROM on a named bus, in the drive the machine has there
+// (the profile's model unless the configuration chose another); see
+// system_attach_scsi_hd.
+bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id) {
+    return attach_scsi_image(config, bus, IMAGE_KIND_CD, "CD-ROM ", filename, scsi_id);
+}
+
+// === Media attach ===========================================================
+
+// Attach one opened medium to a SCSI bus (see the header): a machine may
+// have more than one visible bus, and a SCSI id does not identify a device
+// on its own there (the Network Servers' two fast/wide channels).
+int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_slot_t *slot) {
+    (void)cfg;
+    if (!bus)
+        return -1;
+    // A CD-ROM drive is construction: a hard disk cannot replace one, or the
+    // next checkpoint would hold a bus no restore of this machine can rebuild.
+    if (slot->scsi_type != scsi_dev_cdrom && slot->unit >= 0 && scsi_device_is_cd_drive(bus, (unsigned)slot->unit)) {
+        out_printf("Cannot attach %s at SCSI id %d: that is a CD-ROM drive (insert a CD there instead)\n",
+                   slot->img ? image_get_filename(slot->img) : "the image", slot->unit);
+        return -1;
+    }
+    // A disc goes into the drive that is there: a CD-ROM drive seated at power-on
+    // keeps its own model (a storage entry's "model" may differ from the
+    // profile's default that system_media_open filled in).
+    const scsi_cd_drive_t *seated = NULL;
+    if (slot->scsi_type == scsi_dev_cdrom && slot->unit >= 0)
+        seated = scsi_cd_drive_at(bus, (unsigned)slot->unit);
+    if (seated) {
+        scsi_add_device(bus, slot->unit, seated->vendor, seated->product, seated->revision, slot->img, scsi_dev_cdrom,
+                        seated->block_size, true);
+        return 0;
+    }
+    scsi_add_device(bus, slot->unit, slot->vendor, slot->product, slot->revision, slot->img,
+                    (enum scsi_device_type)slot->scsi_type, slot->block_size, slot->read_only);
+    return 0;
+}
+
+// === Machine-level insert ===================================================
+//
+// One verb for "put this disk in that bay", whatever bus the bay is on: the
+// bay object's own insert, found by the bay's path.
+
+image_t *system_media_image_scsi_bus(struct scsi *bus, int unit) {
+    return (bus && unit >= 0 && unit <= 6) ? scsi_device_image(bus, (unsigned)unit) : NULL;
+}
+
+bool system_media_present_scsi_bus(struct scsi *bus, int unit) {
+    return system_media_image_scsi_bus(bus, unit) != NULL;
+}
+
+int system_media_eject_scsi_bus(struct scsi *bus, int unit) {
+    if (!bus || unit < 0 || unit > 6)
+        return -1;
+    int rc = scsi_eject_device(bus, unit);
+    return rc == 1 ? 0 : rc == -2 ? -2 : -1;
+}
+
+// Call method `name` of the object at `path` with `argc` arguments; the
+// result is the method's (an error value when there is no such method).
+static value_t bay_call(const char *path, const char *name, int argc, const value_t *argv) {
+    char at[MACHINE_STORAGE_BAY_MAX + 32];
+    snprintf(at, sizeof at, "%s.%s", path, name);
+    node_t n = object_resolve(object_root(), at);
+    if (!node_valid(n) || !n.member || n.member->kind != MK_METHOD)
+        return val_err("%s has no %s", path, name);
+    return node_call(n, argc, argv);
+}
+
+// Attribute `name` of the object at `path` (VK_NONE when it has none).
+static value_t bay_attr(const char *path, const char *name) {
+    char at[MACHINE_STORAGE_BAY_MAX + 32];
+    snprintf(at, sizeof at, "%s.%s", path, name);
+    node_t n = object_resolve(object_root(), at);
+    if (!node_valid(n) || !n.member || n.member->kind != MK_ATTR)
+        return val_none();
+    return node_get(n);
+}
+
+// Whether a call's result says it did what it was asked: an error, or a
+// false, is a refusal (a method with no result reports through its error).
+static bool bay_call_ok(value_t r, char *err, size_t errlen, const char *who) {
+    bool ok = r.kind != VK_ERROR && !(r.kind == VK_BOOL && !r.b);
+    if (!ok)
+        snprintf(err, errlen, "%s", r.kind == VK_ERROR && r.err ? r.err : who);
+    value_free(&r);
+    return ok;
+}
+
+struct object *system_bay_insert(config_t *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
+                                 size_t errlen) {
+    const char *who = bay->label ? bay->label : bay->path;
+    if (!cfg || !cfg->machine) {
+        snprintf(err, errlen, "no machine is running");
+        return NULL;
+    }
+    if (!path || !*path) {
+        snprintf(err, errlen, "cannot open '': no image path");
+        return NULL;
+    }
+    struct object *o = object_at_path(bay->path);
+    if (!o) {
+        // No device in that bay yet: a SCSI bus adds one with its attach
+        // verb, which makes the bay a bay of the description
+        const char *dev = strstr(bay->path, ".device[");
+        int unit = -1;
+        if (!dev || sscanf(dev, ".device[%d]", &unit) != 1) {
+            snprintf(err, errlen, "%s: no such bay", bay->path);
+            return NULL;
+        }
+        char bus[MACHINE_STORAGE_BAY_MAX];
+        snprintf(bus, sizeof bus, "%.*s", (int)(dev - bay->path), bay->path);
+        value_t args[2] = {val_str(path), val_int(unit)};
+        value_t r = bay_call(bus, cdrom ? "attach_cdrom" : "attach_hd", 2, args);
+        value_free(&args[0]);
+        char why[160];
+        snprintf(why, sizeof why, "%s cannot take '%s'", who, path);
+        if (!bay_call_ok(r, err, errlen, why))
+            return NULL;
+        o = object_at_path(bay->path);
+        if (!o)
+            snprintf(err, errlen, "%s: attached, but no bay holds the image", bay->path);
+        return o;
+    }
+    value_t present = bay_attr(bay->path, "present");
+    bool occupied = present.kind == VK_BOOL && present.b;
+    value_free(&present);
+    if (occupied) {
+        snprintf(err, errlen, "%s is occupied; eject it first", who);
+        return NULL;
+    }
+    // The bay takes what its configuration says: a hard disk or a CD-ROM
+    value_t type = bay_attr(bay->path, "type");
+    const char *t = type.kind == VK_STRING ? type.s
+                    : type.kind == VK_ENUM && type.enm.idx >= 0 && (size_t)type.enm.idx < type.enm.n_table
+                        ? type.enm.table[type.enm.idx]
+                        : NULL;
+    bool mismatch = t && ((cdrom && strcmp(t, "hd") == 0) || (!cdrom && strcmp(t, "cd") == 0));
+    value_free(&type);
+    if (mismatch) {
+        snprintf(err, errlen, "%s takes %s", who, cdrom ? "a hard disk, not a CD-ROM" : "a CD-ROM, not a hard disk");
+        return NULL;
+    }
+    value_t arg = val_str(path);
+    value_t r = bay_call(bay->path, "insert", 1, &arg);
+    value_free(&arg);
+    char why[160];
+    snprintf(why, sizeof why, "%s cannot take '%s'", who, path);
+    return bay_call_ok(r, err, errlen, why) ? o : NULL;
+}
+
+// ===== Typed object-model entry points =====================================
+// Thin wrappers the typed methods (floppy.drives[N].insert,
+// scsi.attach_hd) call directly — no line
+// re-tokenisation, no legacy command framework.
+
+// Insert a floppy image into a drive (or the first free drive when
+// drive < 0). Returns 0 on success, negative on error.
+int system_fd_insert(const char *path, int drive, int writable) {
+    return do_insert_fd(path, drive, writable);
+}
+
+// Attach a SCSI hard-disk image at `scsi_id` on `bus` (NULL: refused).
+int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
+    return do_attach_hd_on(bus, path, scsi_id);
+}
+
+bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) {
+    if (!cfg || !bay || !*bay || strlen(bay) >= MACHINE_STORAGE_BAY_MAX)
+        return false;
+    machine_storage_dev_t d = {.type = type};
+    snprintf(d.bay, sizeof d.bay, "%s", bay);
+    char label[64], position[112];
+    machine_bay_label(bay, label, sizeof label, position, sizeof position);
+    if (!machine_desc_add_bay(cfg->desc, &d, label))
+        return false;
+    // The bay is an object: its entry names its class
+    struct object *o = object_at_path(bay);
+    const class_desc_t *cls = o ? object_class(o) : NULL;
+    if (cls && cls->name)
+        desc_set_class(desc_find(cfg->desc, bay), cls->name);
+    return true;
 }

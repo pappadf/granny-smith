@@ -10,12 +10,12 @@
 // Mac architecture.  See docs/reference/machines/lisa/lisa.md for the hardware reference.
 
 #include "board_io.h"
+#include "chip_classes.h"
 #include "config_seed.h"
 #include "description.h"
 #include "image_class.h"
 #include "machine.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
 #include "machine_irq.h"
 #include "media.h"
 #include "system_internal.h"

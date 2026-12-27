@@ -32,8 +32,9 @@
 
 #include "m68k_board.h"
 
+#include "chip_classes.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "mdu_io.h" // mdu_io_ranges_tbl: the island
 #include "slot_tables.h"
 

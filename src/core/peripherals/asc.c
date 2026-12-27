@@ -110,11 +110,13 @@ LOG_CLASS(asc, .role = "sound");
 // 22,257 is the spec's nominal label.
 static const uint32_t asc_rate_table[4] = {22257, 22257, 22050, 44100};
 
-// The drain event's period is 1e9 / rate ns of emulated time, which is not
-// an integer: each event waits the integer part, and the remainder
-// (1e9 % rate) accumulates in period_frac to add one ns whenever it reaches
-// a whole one, so the mean period is exact instead of drifting ~1.4 samples
-// per 100k at 22,257 Hz.
+// The drain event's period is frequency / rate CPU cycles, which is not an
+// integer: each event waits the integer part, and the remainder
+// (frequency % rate) accumulates in period_frac to add one cycle whenever it
+// reaches a whole one, so the mean period is exact.  Each event is dated from
+// the cycle the previous one was due at (scheduler_event_deadline), not from
+// when the sprint that reached it ended, so neither the sprint's overshoot
+// nor a per-hop ns-to-cycles floor adds to the period (CORE-005).
 
 // ============================================================================
 // Type Definitions (Private)
@@ -136,7 +138,7 @@ struct asc {
     uint8_t wave_control; // 0x805: voice enable bits (bits 0-3)
     uint8_t volume; // 0x806: bits 5-7 = 3-bit digital volume level
     uint8_t clock_rate; // 0x807: sample rate select
-    uint32_t period_frac; // drain-period remainder accumulator, in 1/rate ns (asc_schedule_fifo_drain)
+    uint32_t period_frac; // drain-period remainder accumulator, in 1/rate cycles (asc_schedule_fifo_drain)
     uint8_t play_rec_a; // 0x80A: channel A play/record mode
     uint8_t play_rec_b; // 0x80B: channel B play/record mode
     uint8_t test_reg; // 0x80F: hardware test register
@@ -193,7 +195,7 @@ struct asc {
 
 static void asc_write_byte(void *device, uint32_t addr, uint8_t data);
 static void asc_fifo_drain_callback(void *source, uint64_t data);
-static void asc_schedule_fifo_drain(asc_t *asc);
+static void asc_schedule_fifo_drain(asc_t *asc, bool from_deadline);
 static void asc_cancel_fifo_drain(asc_t *asc);
 
 // ============================================================================
@@ -396,22 +398,28 @@ static void asc_fifo_drain_callback(void *source, uint64_t data) {
     if (audio_batch_put(&asc->out, mono))
         asc_flush(asc);
 
-    // Re-schedule for the next sample period
-    asc_schedule_fifo_drain(asc);
+    // Re-schedule for the next sample period, from this one's deadline
+    asc_schedule_fifo_drain(asc, true);
 }
 
-// Schedules the next producer event at the current ASC sample rate
-static void asc_schedule_fifo_drain(asc_t *asc) {
+// Schedules the next producer event one sample period at the current ASC
+// rate after the drain event now being dispatched was due (`from_deadline`,
+// the chain), or after now (a start or a rate switch).
+static void asc_schedule_fifo_drain(asc_t *asc, bool from_deadline) {
     if (!asc->scheduler)
         return;
     uint32_t rate = asc_rate_hz(asc);
-    uint64_t period = 1000000000ULL / rate;
-    asc->period_frac += (uint32_t)(1000000000ULL % rate);
-    if (asc->period_frac >= rate) {
+    uint32_t freq = scheduler_frequency(asc->scheduler);
+    uint64_t period = freq / rate;
+    asc->period_frac += freq % rate;
+    while (asc->period_frac >= rate) { // a rate switch may leave more than one
         asc->period_frac -= rate;
         period++;
     }
-    scheduler_new_cpu_event(asc->scheduler, asc->ev_fifo_drain, 0, 0, period);
+    if (period == 0)
+        period = 1; // a clock below the sample rate: one event per cycle
+    uint64_t base = from_deadline ? scheduler_event_deadline(asc->scheduler) : scheduler_cpu_cycles(asc->scheduler);
+    scheduler_new_cpu_event_at(asc->scheduler, asc->ev_fifo_drain, 0, base + period);
 }
 
 // Cancels any pending FIFO drain event
@@ -564,7 +572,7 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
         bool was_active = (old_mode == MODE_FIFO || old_mode == MODE_WAVETABLE);
         bool now_active = (data == MODE_FIFO || data == MODE_WAVETABLE);
         if (now_active && !was_active)
-            asc_schedule_fifo_drain(asc);
+            asc_schedule_fifo_drain(asc, false);
         else if (!now_active && was_active) {
             asc_cancel_fifo_drain(asc);
             asc_flush(asc); // deliver any tail frames before going quiet
@@ -614,7 +622,7 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
             asc->clock_rate = data;
             if (asc->mode == MODE_FIFO || asc->mode == MODE_WAVETABLE) {
                 asc_cancel_fifo_drain(asc);
-                asc_schedule_fifo_drain(asc);
+                asc_schedule_fifo_drain(asc, false);
             }
         } else {
             asc->clock_rate = data;
@@ -711,7 +719,7 @@ void asc_power_on(asc_t *asc) {
     asc->fifo_last[1] = 0x80;
     if (asc->fifo_only) {
         asc->mode = MODE_FIFO; // FIFO-only: running from power-on
-        asc_schedule_fifo_drain(asc);
+        asc_schedule_fifo_drain(asc, false);
     }
     // The interrupt output follows the cleared status.  irq_active was cleared
     // with the rest, so tell the receiver explicitly; a FIFO-only block then

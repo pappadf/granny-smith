@@ -17,12 +17,13 @@
 // Header-only: the globals the charging wrapper uses are defined here.
 
 #include "memory.h"
+#include "scheduler.h" // the sprint channel and the E-sync inlines
 #include "test_assert.h"
 
 #include <stdint.h>
 #include <stdio.h>
 
-// --- the sprint state the memory.h inline helpers use (stored in memory.c,
+// --- the sprint state the scheduler.h inline helpers use (stored in scheduler.c,
 // which this suite does not link) ---------------------------------------------
 sprint_io_t g_sprint_io;
 
