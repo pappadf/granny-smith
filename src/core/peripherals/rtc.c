@@ -61,9 +61,11 @@ struct rtc {
 
     // Chip variant — set at construction, NOT checkpointed (it is a fixed
     // machine property, restored from the constructor arg).  true = the
-    // 256-byte "extended" RTC (SE/30 + Mac II family); false = the 20-byte
-    // RTC of the Plus/SE.  Selects how the legacy one-byte PRAM commands map
-    // onto physical PRAM bytes (see read_cmd/write_cmd).
+    // 256-byte RTC of the 512K enhanced and every later 68k Macintosh;
+    // false = the 20-byte RTC of the 128K and 512K (rtc.h).  Selects how the
+    // legacy one-byte PRAM commands map onto physical PRAM bytes
+    // (legacy_pram_addr) and whether the extended commands exist at all
+    // (is_extended_cmd).
     bool extended;
     // The machine's power-up PRAM (rtc.h), for rtc.pram.validate's token.
     const pram_defaults_t *defaults;
@@ -99,10 +101,9 @@ static void pram_store(rtc_t *rtc, uint8_t addr, uint8_t value);
 // Map a legacy one-byte PRAM command to its physical PRAM byte index, or -1
 // if `cmd` is not a PRAM register command.  The classic 20-byte SysParam
 // block is addressed as two register groups whose physical base differs by
-// chip variant (Inside Macintosh Vol. III, "The Real-Time Clock"; confirmed
-// by the Mini-vMac-derived macsehw MacRTC.c):
-//   group "A" (z010aa01, 4 bytes)  -> $08..$0B (extended) / $10..$13 (pre-Plus)
-//   group "B" (z1aaaa01, 16 bytes) -> $10..$1F (extended) / $00..$0F (pre-Plus)
+// chip variant (Inside Macintosh Vol. III, "The Real-Time Clock"):
+//   group "A" (z010aa01, 4 bytes)  -> $08..$0B (256-byte) / $10..$13 (20-byte)
+//   group "B" (z1aaaa01, 16 bytes) -> $10..$1F (256-byte) / $00..$0F (20-byte)
 // On the extended chip this leaves physical $0C..$0F free for the XPRAM
 // 'NuMc' validity signature (reached only by the two-byte extended command),
 // so stamping 'NuMc' no longer collides with SysParam bytes such as SPKbd
@@ -113,6 +114,41 @@ static int legacy_pram_addr(const rtc_t *rtc, uint8_t cmd) {
     if ((cmd & 0x40) == 0x40) // group "B": z1aaaa01 (16 bytes)
         return (rtc->extended ? 0x10 : 0x00) + ((cmd >> 2) & 0x0F);
     return -1;
+}
+
+// True if `cmd` opens a two-byte extended (XPRAM) transfer on this chip.
+// The 20-byte RTC has no extended mode: z0111aaa matches none of its
+// register groups, so to it the byte is an unknown one-byte command -- a
+// read answers 0, a write takes one data byte and stores nothing.
+static bool is_extended_cmd(const rtc_t *rtc, uint8_t cmd) {
+    return rtc->extended && RTC_IS_EXTENDED(cmd);
+}
+
+// Lay a PRAM image into the chip's store.  An image is always in the
+// 256-byte chip's layout: it is what the factory defaults
+// (pram_defaults_apply) and the configuration's seed are written in.  The
+// 20-byte chip keeps only the SysParam block of it, in its own layout
+// (legacy_pram_addr): group B ($10..$1F of the image) at $00..$0F, group A
+// ($08..$0B) at $10..$13; it has no XPRAM, so the rest is dropped.
+static void pram_from_image(rtc_t *rtc, const uint8_t img[256]) {
+    if (rtc->extended) {
+        memcpy(rtc->pram, img, sizeof rtc->pram);
+        return;
+    }
+    memset(rtc->pram, 0, sizeof rtc->pram);
+    memcpy(rtc->pram + 0x00, img + 0x10, 16); // group B
+    memcpy(rtc->pram + 0x10, img + 0x08, 4); // group A
+}
+
+// The chip's store as a PRAM image (the inverse of pram_from_image).
+static void pram_to_image(const rtc_t *rtc, uint8_t img[256]) {
+    if (rtc->extended) {
+        memcpy(img, rtc->pram, sizeof rtc->pram);
+        return;
+    }
+    memset(img, 0, 256);
+    memcpy(img + 0x10, rtc->pram + 0x00, 16); // group B
+    memcpy(img + 0x08, rtc->pram + 0x10, 4); // group A
 }
 
 static uint8_t read_cmd(rtc_t *rtc, uint8_t cmd) {
@@ -328,19 +364,19 @@ void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data) {
             if (!rtc->command) {
 
                 // Non-extended read command: return data immediately
-                if (RTC_IS_READ(rtc->shift) && !RTC_IS_EXTENDED(rtc->shift)) {
+                if (RTC_IS_READ(rtc->shift) && !is_extended_cmd(rtc, (uint8_t)rtc->shift)) {
                     rtc->shift = read_cmd(rtc, (uint8_t)rtc->shift);
                     rtc->tx_bits = 8;
                 } else { // In all other cases, we need to wait for more input
                     rtc->command = (uint8_t)rtc->shift;
-                    if (RTC_IS_EXTENDED(rtc->command) && !RTC_IS_READ(rtc->command))
+                    if (is_extended_cmd(rtc, rtc->command) && !RTC_IS_READ(rtc->command))
                         // Extended write: need cmd2 (8 bits) + data (8 bits) = 16 bits total
                         rtc->rx_bits = 16;
                     else
                         // Extended read or normal write: need one more byte (8 bits)
                         rtc->rx_bits = 8;
                 }
-            } else if (RTC_IS_EXTENDED(rtc->command)) {
+            } else if (is_extended_cmd(rtc, rtc->command)) {
 
                 if (RTC_IS_READ(rtc->command)) {
                     // Extended read: look up PRAM value and switch to transmit mode
@@ -506,8 +542,9 @@ bool rtc_pram_write(rtc_t *rtc, uint8_t addr, uint8_t value) {
 void rtc_pram_reset(rtc_t *rtc) {
     if (!rtc)
         return;
-    memset(rtc->pram, 0, sizeof(rtc->pram)); // the store's construction state...
-    pram_defaults_apply(rtc->pram, rtc->defaults); // ...plus the family's valid defaults
+    uint8_t img[256] = {0}; // the store's construction state...
+    pram_defaults_apply(img, rtc->defaults); // ...plus the family's valid defaults
+    pram_from_image(rtc, img);
     LOG_OBJ(rtc->object, 2, "PRAM reset to its defaults");
 }
 
@@ -525,7 +562,9 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     rtc->scheduler = scheduler;
     rtc->extended = extended; // fixed machine property (the saved block does not carry it)
     rtc->defaults = defaults;
-    pram_defaults_apply(rtc->pram, defaults); // a load restores over it
+    uint8_t img[256] = {0};
+    pram_defaults_apply(img, defaults); // a load restores over it
+    pram_from_image(rtc, img);
 
     rtc->seconds = seconds; // a parameter: the host clock is the resolver's
 
@@ -722,9 +761,15 @@ static void *rtc_build_construct(struct object *self, const void *params, struct
     (void)self;
     const rtc_params_t *p = params;
     rtc_t *rtc = rtc_init(cfg->scheduler, p->extended, p->defaults, p->seconds);
-    // The configuration's records over the factory content (rtc_pram_seed_t)
-    for (int i = 0; rtc && p->seeded && i < 256; i++)
-        rtc->pram[i] = (uint8_t)((rtc->pram[i] & p->seed.keep[i]) | p->seed.set[i]);
+    // The configuration's records over the factory content (rtc_pram_seed_t),
+    // both in the image layout (pram_from_image)
+    if (rtc && p->seeded) {
+        uint8_t img[256];
+        pram_to_image(rtc, img);
+        for (int i = 0; i < 256; i++)
+            img[i] = (uint8_t)((img[i] & p->seed.keep[i]) | p->seed.set[i]);
+        pram_from_image(rtc, img);
+    }
     return rtc;
 }
 static void rtc_build_destroy(void *state, struct config *cfg) {
@@ -811,6 +856,9 @@ static DEF_METHOD(rtc_pram_method_validate) {
     rtc_t *rtc = rtc_from(self);
     if (!rtc)
         return val_err("rtc not available");
+    // The 20-byte RTC has no XPRAM, so no token to stamp
+    if (!rtc->extended)
+        return val_err("rtc.pram.validate: the 20-byte RTC has no extended PRAM");
     // The machine's own token: the Plus ROM checks 'Bugs', not 'NuMc'.
     uint32_t token = rtc->defaults ? rtc->defaults->xpram_token : RTC_PRAM_TOKEN_NUMC;
     for (int i = 0; i < 4; i++)

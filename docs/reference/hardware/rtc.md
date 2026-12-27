@@ -181,6 +181,12 @@ of the second byte. The read/write flag remains in bit 7 of the first byte.
 The 20 bytes of traditional PRAM accessible via regular commands map to the same
 addresses via extended commands, providing full backward compatibility.
 
+The 20-byte chip of the 128K and 512K has no extended mode. Its 20 bytes sit
+at different physical addresses (the 16-byte group at 0x00–0x0F, the 4-byte
+group at 0x10–0x13); the 256-byte chip moved them up to free 0x0C–0x0F for
+the XPRAM validity signature. A first byte of the `z0111aaa` form matches
+none of its register groups: it is an unknown one-byte command.
+
 ## Special Commands
 
 ### Write Protection
