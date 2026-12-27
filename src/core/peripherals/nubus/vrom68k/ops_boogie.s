@@ -41,7 +41,8 @@
 \pfx&SpidTab:
 	dc.w	0x006B,0x006C,0x006D
 	dc.w	0                       | terminator
-| Extended-sense code -> spID rows (byte pairs), 0-terminated.
+| Extended-sense code -> spID rows (byte pairs), 0-terminated: each monitor
+| row's ext_sense to its spID (checked at generation, gsvrom_tables_check).
 \pfx&ExtMap:
 	dc.b	0x03,0x6B
 	dc.b	0x0B,0x6C

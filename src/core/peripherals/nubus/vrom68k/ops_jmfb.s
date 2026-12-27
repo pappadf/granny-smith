@@ -53,7 +53,8 @@
 	dc.w	0x00A6,0x00A2,0x00A1,0x00A7
 	dc.w	0                       | terminator
 | Raw 3-bit sense -> functional sResource spID (0 = no usable monitor).
-| Mapping mirrors jmfb.c::monitor_for_sense (JMFBPrimaryInit.a's table).
+| Each monitor row's sense code must select its spID: the generator
+| checks this table against the card's monitors[] (gsvrom_tables_check).
 \pfx&SenseMap:
 	dc.b	0xA7                    | 000 RGB Workstation (Kong 21")
 	dc.b	0xA1                    | 001 B&W Portrait

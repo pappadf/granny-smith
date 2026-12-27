@@ -86,7 +86,16 @@ construction, in two halves:
   at them. What the fragments still carry beyond code is *logic-only*
   data: the sense-probe strategy, the per-depth gray-fill patterns, and a
   bare list of the personality's top-level video spIDs (the sister ids the
-  emulator seeds into PRAM) that `PrimaryInit`'s prune walks. Mode
+  emulator seeds into PRAM) that `PrimaryInit`'s prune walks, with the
+  personality's sense map (`SenseMap`, by raw code) or extended-sense map
+  (`ExtMap`). These tables are written by hand beside the code, so
+  `gsvrom_generate` checks them first (`gsvrom_tables_check`) and refuses
+  an image whose tables disagree with `monitors[]`: every row's spID is in
+  `SpidTab` and nothing else is, every row's sense or extended code selects
+  its own spID, and every depth a row offers is one the personality's driver
+  programs (only the 24AC's drives direct depths). The build finds the
+  tables through the assembler's symbols (`build/vrom68k/gsvrom_tables.h`,
+  written by `vrom68k.mk`). Mode
   geometry is **not** in the fragments — `PrimaryInit` and the `DRVR` read
   the boot mode's `vpRowBytes`/bounds back out of the generated records
   through the Slot Manager (`sRsrcInfo` → `sFindStruct` → `sReadStruct`),

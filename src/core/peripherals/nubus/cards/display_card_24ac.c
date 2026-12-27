@@ -716,18 +716,9 @@ static uint8_t savedmode_for_bpp(int bpp) {
 // (The 800×600 and 640×870 sResources in the vrom image are not reachable
 // from primary 6 or 7 at all; 640×870 is the primary-1 portrait default.)
 // Every monitor this card offers is a primary-6 multisync, and the primary
-// code is the seat's sense (card_init); this answers the extended code.
-static uint8_t ext_sense_for_sister(uint8_t sister) {
-    switch (sister) {
-    case 0x6Cu:
-        return 0x0Bu; // 832×624
-    case 0x6Du:
-        return 0x23u; // 1152×870
-    case 0x6Bu:
-    default:
-        return 0x03u; // 640×480
-    }
-}
+// code is the seat's sense (card_init); the extended code is its row's
+// `ext_sense` (the table below), which the substitute ROM's ExtMap mirrors
+// (checked when it is generated).
 
 // === Card vtable ============================================================
 
@@ -890,7 +881,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     if (monitor) {
         p->mon_width = (uint16_t)monitor->width;
         p->mon_height = (uint16_t)monitor->height;
-        p->mon_sense_ext = ext_sense_for_sister(monitor->srsrc_sister);
+        p->mon_sense_ext = monitor->ext_sense;
     }
     p->mon_sense_primary = opts->sense;
 
@@ -1050,7 +1041,7 @@ static const nubus_card_ops_t display_card_24ac_ops = {
 // Advertised monitors.  The card is a 24-bit colour board (4 MB VRAM), so
 // every one supports 1/4/8/16/32 bpp — there is NO 2-bpp mode (vrom RE depth
 // ladder).  Each row's geometry is the raster the REAL vrom programs when the
-// card reports that monitor's sense pair; see ext_sense_for_sister above for the
+// card reports that monitor's sense pair; see the sense notes above for the
 // decode of the vrom's own dispatch tables and how the id↔geometry column was
 // measured.  Getting this wrong is not a cosmetic labelling error: the vrom
 // programs the guest's GDevice from the sensed monitor while the card scans
@@ -1064,9 +1055,10 @@ static const nubus_card_ops_t display_card_24ac_ops = {
 // measured too ($2D → 832×624, $17 → 640×480, $3A → 1024×768 on the real
 // vrom), but the GENERIC sibling shares this table and its GS vrom
 // personality (vrom68k/ops_boogie.s) is written around exactly the three
-// 0x6B/0x6C/0x6D multisync spIDs — a fourth row generates a video sResource
-// its PrimaryInit will not prune, and the Slot Manager then picks the wrong
-// one.  Adding a monitor here means teaching that personality first.
+// 0x6B/0x6C/0x6D multisync spIDs (its SpidTab and ExtMap): a fourth row
+// would leave a video sResource its PrimaryInit does not prune, so the
+// substitute ROM's generation refuses it (gsvrom_tables_check).  Adding a
+// monitor here means teaching that personality first.
 static const int display_card_24ac_depths[] = {1, 4, 8, 16, 32, 0};
 static const nubus_monitor_t display_card_24ac_monitors[] = {
     {.id = "rgb_640x480",
@@ -1075,21 +1067,24 @@ static const nubus_monitor_t display_card_24ac_monitors[] = {
      .height = 480,
      .depths = display_card_24ac_depths,
      .sense_code = 6,
-     .srsrc_sister = 0x6B},
+     .srsrc_sister = 0x6B,
+     .ext_sense = 0x03},
     {.id = "rgb_832x624",
      .monitor = "16in_rgb",
      .width = 832,
      .height = 624,
      .depths = display_card_24ac_depths,
      .sense_code = 6,
-     .srsrc_sister = 0x6C},
+     .srsrc_sister = 0x6C,
+     .ext_sense = 0x0B},
     {.id = "rgb_1152x870",
      .monitor = "21in_rgb",
      .width = 1152,
      .height = 870,
      .depths = display_card_24ac_depths,
      .sense_code = 6,
-     .srsrc_sister = 0x6D},
+     .srsrc_sister = 0x6D,
+     .ext_sense = 0x23},
     {0},
 };
 

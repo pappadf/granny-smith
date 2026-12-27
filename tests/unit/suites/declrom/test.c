@@ -52,16 +52,34 @@ static const int depths5[] = {1, 4, 8, 16, 32, 0};
 static const int depths1[] = {1, 0};
 
 static const nubus_monitor_t jmfb_mons[] = {
-    {.id = "13in_rgb", .width = 640, .height = 480, .depths = depths4, .srsrc_sister = 0xA6},
-    {.id = "12in_rgb", .width = 512, .height = 384, .depths = depths4, .srsrc_sister = 0xA2},
-    {.id = "15in_bw", .width = 640, .height = 870, .depths = depths4, .srsrc_sister = 0xA1},
-    {.id = "21in_rgb", .width = 1152, .height = 870, .depths = depths4, .srsrc_sister = 0xA7},
+    {.id = "13in_rgb", .width = 640, .height = 480, .depths = depths4, .sense_code = 6, .srsrc_sister = 0xA6},
+    {.id = "12in_rgb", .width = 512, .height = 384, .depths = depths4, .sense_code = 2, .srsrc_sister = 0xA2},
+    {.id = "15in_bw", .width = 640, .height = 870, .depths = depths4, .sense_code = 1, .srsrc_sister = 0xA1},
+    {.id = "21in_rgb", .width = 1152, .height = 870, .depths = depths4, .sense_code = 0, .srsrc_sister = 0xA7},
     {0},
 };
 static const nubus_monitor_t boogie_mons[] = {
-    {.id = "rgb_640x480", .width = 640, .height = 480, .depths = depths5, .srsrc_sister = 0x6B},
-    {.id = "rgb_800x600", .width = 800, .height = 600, .depths = depths5, .srsrc_sister = 0x6C},
-    {.id = "rgb_832x624", .width = 832, .height = 624, .depths = depths5, .srsrc_sister = 0x6D},
+    {.id = "rgb_640x480",
+     .width = 640,
+     .height = 480,
+     .depths = depths5,
+     .sense_code = 6,
+     .srsrc_sister = 0x6B,
+     .ext_sense = 0x03},
+    {.id = "rgb_800x600",
+     .width = 800,
+     .height = 600,
+     .depths = depths5,
+     .sense_code = 6,
+     .srsrc_sister = 0x6C,
+     .ext_sense = 0x0B},
+    {.id = "rgb_832x624",
+     .width = 832,
+     .height = 624,
+     .depths = depths5,
+     .sense_code = 6,
+     .srsrc_sister = 0x6D,
+     .ext_sense = 0x23},
     {0},
 };
 static const nubus_monitor_t gc_mons[] = {
@@ -259,6 +277,39 @@ TEST(test_generate_determinism) {
     }
 }
 
+// The tables a PrimaryInit fragment carries by hand must agree with the
+// monitors the records come from: a row the fragment would not prune to, a
+// sense or extended code that selects another row's spID, or a depth the
+// personality's driver cannot program each refuse generation.
+TEST(test_fragment_tables_checked) {
+    char why[160];
+    for (size_t i = 0; i < sizeof(PERSONALITIES) / sizeof(PERSONALITIES[0]); i++)
+        ASSERT_TRUE(gsvrom_tables_check(PERSONALITIES[i].p, PERSONALITIES[i].mons, why, sizeof why));
+    // A fifth 8*24 row: not in SpidTab
+    nubus_monitor_t extra[6];
+    memcpy(extra, jmfb_mons, sizeof jmfb_mons);
+    extra[4] = (nubus_monitor_t){.id = "16in", .width = 832, .height = 624, .depths = depths4, .srsrc_sister = 0xA5};
+    extra[5] = (nubus_monitor_t){0};
+    ASSERT_TRUE(!gsvrom_tables_check(GSVROM_JMFB, extra, why, sizeof why));
+    ASSERT_TRUE(gsvrom_generate(GSVROM_JMFB, extra) == NULL);
+    // The 12" row on the 13"'s sense code: SenseMap selects the 13"
+    nubus_monitor_t wrong_sense[5];
+    memcpy(wrong_sense, jmfb_mons, sizeof jmfb_mons);
+    wrong_sense[1].sense_code = 6;
+    ASSERT_TRUE(!gsvrom_tables_check(GSVROM_JMFB, wrong_sense, why, sizeof why));
+    // A 24AC row whose extended code is another's
+    nubus_monitor_t wrong_ext[4];
+    memcpy(wrong_ext, boogie_mons, sizeof boogie_mons);
+    wrong_ext[2].ext_sense = 0x0B;
+    ASSERT_TRUE(!gsvrom_tables_check(GSVROM_BOOGIE, wrong_ext, why, sizeof why));
+    // A direct depth on the 8*24 substitute, whose driver programs only 1-8
+    static const int direct[] = {8, 32, 0};
+    nubus_monitor_t deep[5];
+    memcpy(deep, jmfb_mons, sizeof jmfb_mons);
+    deep[0].depths = direct;
+    ASSERT_TRUE(!gsvrom_tables_check(GSVROM_JMFB, deep, why, sizeof why));
+}
+
 TEST(test_validation_guards) {
     declrom_builder_t *b = declrom_builder_new(0x8000);
     ASSERT_TRUE(declrom_set_board(b, "Guard", 0x0001));
@@ -326,6 +377,7 @@ TEST(test_builder_input_guards) {
 int main(void) {
     RUN(test_generate_all_personalities);
     RUN(test_generate_determinism);
+    RUN(test_fragment_tables_checked);
     RUN(test_validation_guards);
     RUN(test_builder_input_guards);
     fprintf(stderr, "declrom: all tests passed\n");
