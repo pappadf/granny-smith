@@ -259,6 +259,8 @@ int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip, struct object *o
     fb->sched = cfg->scheduler;
     fb->cpu_hz = cfg->machine->freq;
     fb->vram = calloc(1, TNT_VRAM_SIZE);
+    fb->display.cpu_mem = fb->vram; // CPU stores into it are tracked (display.h)
+    fb->display.cpu_mem_size = TNT_VRAM_SIZE;
     fb->blank = calloc(1, TNT_VRAM_SIZE);
     fb->compose = calloc(1, TNT_VRAM_SIZE);
     if (!fb->vram || !fb->blank || !fb->compose) {

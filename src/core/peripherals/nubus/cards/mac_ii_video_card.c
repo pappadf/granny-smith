@@ -134,7 +134,7 @@ static void apply_scanout(toby_t *t) {
                         t->blank, t->blank_size);
     if (t->display.bits != old || t->display.stride != old_stride)
         t->display.shape_dirty = true;
-    t->display.fb_dirty = true;
+    display_mark_dirty(&t->display);
     rebuild_display_clut(t);
 }
 
@@ -330,6 +330,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     t->card = card;
     t->slot_base = nubus_slot_base(card->slot);
     t->vram = calloc(1, TOBY_VRAM_SIZE);
+    t->display.cpu_mem = t->vram; // CPU stores into it are tracked (display.h)
+    t->display.cpu_mem_size = TOBY_VRAM_SIZE;
     t->blank_size = (size_t)(128u << 3) * TOBY_HEIGHT; // the widest stride
     t->blank = calloc(1, t->blank_size);
     if (!t->vram || !t->blank) {
@@ -394,9 +396,6 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
         t->vint_pending = 1;
         nubus_assert_irq(card);
     }
-    // VRAM is written straight through its host mapping; surface it once a
-    // frame.
-    t->display.fb_dirty = true;
 }
 
 static display_t *card_display(nubus_card_t *card) {

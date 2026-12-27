@@ -1674,7 +1674,7 @@ static void v2_blt_go(voodoo2_t *v) {
     cmd.u.blt.base = base;
     cmd.u.blt.color = color;
     v2_raster_submit(v->raster, &cmd);
-    v->display.fb_dirty = true;
+    display_mark_dirty(&v->display);
 }
 
 // One register write, already decoded: `chip_mask` bit 0 = Chuck, bits
@@ -1800,7 +1800,7 @@ static void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t val
                 v->clut_written = true;
                 v->clut_dirty = true;
                 if (v->driving)
-                    v->display.fb_dirty = true;
+                    display_mark_dirty(&v->display);
             }
         }
         return;
@@ -1845,7 +1845,7 @@ static void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t val
         // client's grBufferNumPending() throttle never blocks.
         if (!(value & (1u << 9))) {
             v->displayed_buffer ^= 1u;
-            v->display.fb_dirty = true;
+            display_mark_dirty(&v->display);
             // fbiSwapHistory shifts a 4-bit vsync count per swap.
             v->reg[R_SWAPHISTORY] = (v->reg[R_SWAPHISTORY] << 4) | 1u;
         }
@@ -3008,7 +3008,7 @@ static void v2_display_convert(voodoo2_t *v) {
             dst[4 * x + 3] = b8;
         }
     }
-    v->display.fb_dirty = true;
+    display_mark_dirty(&v->display);
 }
 
 // The display's on-demand pixel sync (display_t.sync_pixels): a

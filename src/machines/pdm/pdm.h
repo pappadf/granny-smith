@@ -479,7 +479,6 @@ void pdm_video_update(pdm_video_t *v); // re-derive the descriptor from the regs
 // A load changed registers the descriptor is derived from: the next reader
 // derives it again.
 void pdm_video_mark_stale(pdm_video_t *v);
-void pdm_video_vbl(pdm_video_t *v); // per-VBL framebuffer re-upload mark
 display_t *pdm_video_display(pdm_video_t *v);
 uint8_t pdm_video_ctl_read(pdm_amic_t *a, uint32_t off); // $50F28000 block
 void pdm_video_ctl_write(pdm_amic_t *a, uint32_t off, uint8_t value);

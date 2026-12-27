@@ -350,7 +350,7 @@ static void engine_fill_run(display_card_24ac_priv_t *p, uint32_t dest, uint32_t
     p->engine_pat_pos = (pos + len) % plen;
     p->fill_ops++;
     p->fill_bytes += len;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 // Block copy through the active aperture (`CONTROL=$7F`).
@@ -416,7 +416,7 @@ static void engine_store_long(display_card_24ac_priv_t *p, uint32_t dest, uint32
     memmove(p->vram + dest, p->vram + src, len); // source/dest may overlap
     p->copy_ops++;
     p->copy_bytes += len;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 // === Unified register/engine dispatcher =====================================
@@ -549,7 +549,7 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
     // (the VRAM host region stops at DISPLAY_CARD_24AC_VRAM_VISIBLE — see reg_read).
     if (off >= DISPLAY_CARD_24AC_VRAM_VISIBLE && off < DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET) {
         card_buf_write(p->vram, off, DISPLAY_CARD_24AC_VRAM_SIZE, val, width);
-        p->display.fb_dirty = true;
+        display_mark_dirty(&p->display);
         return;
     }
     // Active-bank alias (engine-transforming): off ∈ [0x400000, +VRAM).
@@ -607,7 +607,7 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
             // nothing bus-errors and the model can be compared to the
             // driver's software fallback.
             card_buf_write(p->vram, dest, DISPLAY_CARD_24AC_VRAM_SIZE, val, width);
-            p->display.fb_dirty = true;
+            display_mark_dirty(&p->display);
             return;
         }
         // CONTROL $7F is the block copy; every other code the accelerator
@@ -864,6 +864,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         seeded_depth_bpp = 0;
 
     p->vram = calloc(1, DISPLAY_CARD_24AC_VRAM_SIZE);
+    p->display.cpu_mem = p->vram; // CPU stores into it are tracked (display.h)
+    p->display.cpu_mem_size = DISPLAY_CARD_24AC_VRAM_SIZE;
     if (!p->vram) {
         free(p);
         return -1;
@@ -950,9 +952,6 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
         return;
     if (p->vbl_enabled)
         nubus_assert_irq(card);
-    // CPU writes to VRAM go straight through the host_region mapping and
-    // don't notify the renderer; this VBL pulse surfaces ongoing drawing.
-    p->display.fb_dirty = true;
 }
 
 static display_t *card_display(nubus_card_t *card) {

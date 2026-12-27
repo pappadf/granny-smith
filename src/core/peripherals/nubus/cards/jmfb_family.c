@@ -168,7 +168,7 @@ static void jmfb_block_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t of
         r->blanked = 0;
         jmfb_apply_scanout(r, b);
         if (b->display)
-            b->display->fb_dirty = true;
+            display_mark_dirty(b->display);
         return;
     case JMFB_REG_ROW_WORDS + 2:
         r->row_words = val;

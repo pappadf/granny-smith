@@ -6,6 +6,6 @@ TEST_NAME    := display_dac
 TEST_SRCS    := test.c
 # display.c for the shared cursor overlay; the test supplies main().
 TEST_HARNESS := none
-STUBS        := assert checkpoint
+STUBS        := assert checkpoint code_marks
 EXTRA_SRCS   := ../../../../src/core/peripherals/display.c
 include ../../common.mk

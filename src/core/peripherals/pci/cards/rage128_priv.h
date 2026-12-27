@@ -423,9 +423,12 @@ static inline uint32_t r128_datatype_bytes(uint32_t dt) {
 // Every VRAM access that is not the GPU's own goes through here: the CPU
 // through the apertures and MM_DATA, the 2D engine, the CCE's fetches,
 // the scanout and the software rasteriser.  Under the software
-// rasteriser, and while the takeover is not engaged, it is one test.
+// rasteriser, and while the takeover is not engaged, it is one test after
+// the frame's dirty rows.
 void r128_gpu_fence(struct r128_gpu *g, uint32_t at, uint32_t len, bool write);
 static inline void r128_vram_access(rage128_t *r, uint32_t at, uint32_t len, bool write) {
+    if (write)
+        display_host_written(&r->display, r->vram + at, len); // the frame's rows (display.h)
     if (!r->gpu_page_gen)
         return;
     if (write && len) {

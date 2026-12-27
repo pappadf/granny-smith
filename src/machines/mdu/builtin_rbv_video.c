@@ -259,9 +259,6 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
     // VBL surfaces as a single pulse.
     if (p->rbv)
         rbv_assert_slot_irq(p->rbv, 0);
-    // Mark the framebuffer dirty every VBL so the renderer re-uploads ongoing
-    // Mac OS drawing (CPU writes to the framebuffer bypass the renderer).
-    p->display.fb_dirty = true;
 }
 
 static display_t *card_display(nubus_card_t *card) {
@@ -359,7 +356,7 @@ void builtin_rbv_video_set_blank(nubus_card_t *card, bool video_off) {
     p->video_off = video_off;
     rbv_video_apply_scanout(p);
     p->display.shape_dirty = true;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
     LOG_OBJ(card->object, 2, "RBV video: video %s", video_off ? "off (blanked)" : "on");
 }
 
@@ -385,7 +382,7 @@ void builtin_rbv_video_set_depth(nubus_card_t *card, int depth_code) {
         display_blank_raster(&p->display);
     rbv_video_apply_clut_window(p);
     p->display.shape_dirty = true;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
     LOG_OBJ(card->object, 2, "RBV video: depth -> %u bpp (stride %u)", display_bpp(f), p->display.stride);
 }
 

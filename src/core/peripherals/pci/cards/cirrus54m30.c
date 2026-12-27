@@ -736,7 +736,7 @@ static void aperture_write8(c54m30_t *c, uint32_t offset, uint8_t value) {
     }
     if (offset < C54M30_VRAM) {
         c->vram[offset] = value;
-        c->display.fb_dirty = true;
+        display_host_written(&c->display, c->vram + offset, 1);
     }
 }
 
@@ -1439,7 +1439,7 @@ static void c54m30_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     c54m30_update(c);
     c->display.clut_dirty = true;
     c->display.shape_dirty = true;
-    c->display.fb_dirty = true;
+    display_mark_dirty(&c->display);
 }
 
 static const pci_device_ops_t c54m30_ops = {

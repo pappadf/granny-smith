@@ -184,15 +184,28 @@ uint32_t g_mem_map_generation = 0;
 uint8_t *g_mem_soa_chunk = NULL;
 uint64_t g_mem_code_write_count = 0;
 void (*g_mem_code_written_hook)(const uint8_t *host, uint32_t len) = NULL;
+void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len) = NULL;
 
-// A guest store is about to land on host bytes: if they belong to a code
-// page, count it and let the predecode cache drop the covered entries.
-static inline void code_write_notify(const uint8_t *host, uint32_t len) {
-    if (__builtin_expect(memory_host_is_code(host), 0)) {
+// Host bytes of a marked page are about to change: a code page's store is
+// counted and the code caches drop the covered entries; a watched frame
+// page tells its display.
+static void marked_write_notify(uint8_t marks, const uint8_t *host, uint32_t len) {
+    if (marks & MEM_CODE_CACHED) {
         g_mem_code_write_count++;
         if (g_mem_code_written_hook)
             g_mem_code_written_hook(host, len);
     }
+    if ((marks & MEM_CODE_FB) && g_mem_fb_written_hook)
+        g_mem_fb_written_hook(host, len);
+}
+
+// A guest store is about to land on host bytes: if they belong to a marked
+// page, let its owners know.
+static inline void code_write_notify(const uint8_t *host, uint32_t len) {
+    uint32_t page;
+    int r = memory_code_region_of(host, &page);
+    if (__builtin_expect(r >= 0 && g_mem_code_regions[r].marks[page] != 0, 0))
+        marked_write_notify(g_mem_code_regions[r].marks[page], host, len);
 }
 
 // ============================================================================
@@ -2426,11 +2439,9 @@ void memory_host_written(const uint8_t *host, uint32_t len) {
     while (p < end) {
         uint32_t in_page = MEM_PAGE_SIZE - (uint32_t)((uintptr_t)(p - base) & MEM_PAGE_MASK);
         uint32_t n = (uint32_t)(end - p) < in_page ? (uint32_t)(end - p) : in_page;
-        if (memory_host_is_code(p)) {
-            g_mem_code_write_count++;
-            if (g_mem_code_written_hook)
-                g_mem_code_written_hook(p, n);
-        }
+        uint8_t marks = g_mem_code_regions[r].marks[(uint32_t)((uintptr_t)(p - base) >> MEM_PAGE_SHIFT)];
+        if (marks)
+            marked_write_notify(marks, p, n);
         p += n;
     }
 }

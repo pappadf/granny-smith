@@ -1099,7 +1099,7 @@ static void r128_update(rage128_t *r) {
         r128_refresh_dac(r);
     }
     r->display.shape_dirty = true;
-    r->display.fb_dirty = true;
+    display_mark_dirty(&r->display);
     LOG_OBJ(r->dev->object, 2, "Rage 128: mode %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u,
             r->display.stride, base, r->scan_blanked ? " BLANKED" : "");
 }
@@ -1187,9 +1187,12 @@ static void r128_on_vbl(pci_device_t *dev, config_t *cfg) {
     // (display_t.sync_pixels brings it into VRAM for a screenshot).
     r->display.presented_externally = r->gpu && r128_gpu_vblank(r->gpu);
     if (!r->display.presented_externally) {
-        // CPU stores to VRAM bypass the renderer: re-upload every frame.
-        r->display.fb_dirty = true;
+        // Guest stores into live VRAM shown are tracked (display.h); a new
+        // scanout pointer or a composite is a changed frame.
+        const uint8_t *was = r->display.bits;
         r128_present(r);
+        if (r->display.bits != was || r->display.bits == r->compose)
+            display_mark_dirty(&r->display);
     }
     if (r->clut_dirty) {
         r->clut_dirty = false;
@@ -1713,6 +1716,8 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
     r->vram_size = pci_card_option_payload(r128_options, opts, "memory", R128_VRAM_16MB);
     r->vram = (uint8_t *)calloc(1, r->vram_size);
+    r->display.cpu_mem = r->vram; // CPU stores into it are tracked (display.h)
+    r->display.cpu_mem_size = r->vram_size;
     // The blank covers the largest frame r128_update presents (2048 x 1536
     // at 32 bpp), not the whole VRAM: a 32 MB card would commit 32 MB of
     // zeros for it.

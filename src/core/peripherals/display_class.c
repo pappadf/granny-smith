@@ -571,7 +571,54 @@ struct screen {
     struct config *cfg; // the machine whose display this is
     struct object *node; // machine.screen
     uint64_t frames; // frame-units completed since the machine was built
+    // The dirty audit (screen.dirty_audit): each frame, the rows of the
+    // display that changed since the last frame must lie in the rows its
+    // dirty flags name; a row that changed outside them is a miss.
+    bool audit;
+    uint64_t misses;
+    uint8_t *prev; // the last frame taken
+    size_t prev_cap;
+    const display_t *prev_d;
+    uint32_t prev_stride, prev_height;
 };
+
+// The renderer's view of one frame, kept in a headless run: compare the
+// display with the frame taken last time, count the rows that changed
+// without a dirty flag covering them, then take the frame (which re-arms the
+// display's write tracking exactly as the renderer does).
+static void screen_audit(screen_t *sc) {
+    display_t *d = system_display_of(sc->cfg);
+    if (!d || !d->bits || !d->stride || !d->height || d->presented_externally)
+        return;
+    display_sync_pixels(d);
+    size_t len = (size_t)d->stride * d->height;
+    if (sc->prev && sc->prev_d == d && sc->prev_stride == d->stride && sc->prev_height == d->height &&
+        !d->shape_dirty) {
+        uint32_t y0 = d->fb_dirty ? d->dirty_y0 : 0, y1 = d->fb_dirty ? d->dirty_y1 : 0;
+        for (uint32_t y = 0; y < d->height; y++) {
+            if (y >= y0 && y < y1)
+                continue;
+            if (memcmp(sc->prev + (size_t)y * d->stride, d->bits + (size_t)y * d->stride, d->stride) != 0) {
+                sc->misses++;
+                LOG_ALERT("screen.dirty_audit: frame %llu row %u changed outside the dirty rows [%u, %u)",
+                          (unsigned long long)sc->frames, y, y0, y1);
+                break;
+            }
+        }
+    }
+    if (len > sc->prev_cap) {
+        uint8_t *p = realloc(sc->prev, len);
+        if (!p)
+            return;
+        sc->prev = p;
+        sc->prev_cap = len;
+    }
+    memcpy(sc->prev, d->bits, len);
+    sc->prev_d = d;
+    sc->prev_stride = d->stride;
+    sc->prev_height = d->height;
+    display_frame_shown(d);
+}
 
 // A frame-unit completed: the screen is the one just before the next retrace
 LOG_EVENT_EX(frame_ev, screen, 3, "frame", LOG_INSTANT, (.doc = "A frame-unit ran to completion"), "frame {n}",
@@ -584,6 +631,8 @@ void screen_frame_done(void) {
         return;
     sc->frames++;
     log_event(&frame_ev, sc->node, (unsigned long long)sc->frames);
+    if (sc->audit)
+        screen_audit(sc);
 }
 
 // The display the machine's screen shows, its pixels made current; NULL
@@ -765,6 +814,25 @@ static DEF_GETTER(screen_attr_source) {
     return f.found ? val_obj(f.found) : val_none();
 }
 
+static DEF_GETTER(screen_attr_dirty_audit_get) {
+    const screen_t *sc = object_data(self);
+    return val_bool(sc && sc->audit);
+}
+
+static DEF_SETTER(screen_attr_dirty_audit_set) {
+    screen_t *sc = object_data(self);
+    if (!sc)
+        return val_err("screen not available");
+    sc->audit = in.b;
+    sc->prev_d = NULL; // the next frame starts the compare afresh
+    return val_none();
+}
+
+static DEF_GETTER(screen_attr_dirty_misses) {
+    const screen_t *sc = object_data(self);
+    return val_uint(8, sc ? sc->misses : 0);
+}
+
 static const arg_decl_t screen_save_args[] = {
     {.name = "path", .kind = VK_STRING, .presentation_flags = VFLAG_PATH, .doc = "Output PNG path (must end in .png)"},
 };
@@ -820,6 +888,17 @@ static const member_t screen_members[] = {
      .name = "source",
      .doc = "The selected display's framebuffer (an object reference): its width, height, depth, stride, format, "
             "par_w and par_h", .attr = {.type = VK_OBJECT, .validation_flags = OBJ_ARG_NONE_OK, .get = screen_attr_source, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "dirty_audit",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Check the display's dirty flags every frame, as the renderer trusts them: a row that changed outside the "
+            "rows the flags name counts in dirty_misses (headless; the environment variable GS_DISPLAY_AUDIT=1 sets it "
+            "at build)", .attr = {.type = VK_BOOL, .get = screen_attr_dirty_audit_get, .set = screen_attr_dirty_audit_set}},
+    {.kind = MK_ATTR,
+     .name = "dirty_misses",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Frames in which the dirty audit found a changed row its dirty flags did not name",
+     .attr = {.type = VK_UINT, .get = screen_attr_dirty_misses, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "save",
      .doc = "Save the current framebuffer to a PNG file",
@@ -860,6 +939,8 @@ screen_t *screen_init(struct config *cfg) {
     if (!sc)
         return NULL;
     sc->cfg = cfg;
+    const char *audit = getenv("GS_DISPLAY_AUDIT");
+    sc->audit = audit && *audit && *audit != '0';
     sc->node = object_attach_new(machine_object(), &screen_class, sc, "screen", "Screen", OBJ_ORDER_SCREEN);
     return sc;
 }
@@ -867,6 +948,10 @@ screen_t *screen_init(struct config *cfg) {
 void screen_delete(screen_t *sc) {
     if (!sc)
         return;
+    if (sc->misses)
+        fprintf(stderr, "screen.dirty_audit: %llu frame(s) with a change the dirty flags missed\n",
+                (unsigned long long)sc->misses);
     object_destroy(&sc->node);
+    free(sc->prev);
     free(sc);
 }

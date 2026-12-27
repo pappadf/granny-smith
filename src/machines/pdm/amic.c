@@ -923,7 +923,6 @@ static void pdm_vbl_event(void *source, uint64_t data) {
     pdm_via2_t *v2 = &a->via2;
     v2->slot_ifr &= (uint8_t)~0x40u;
     pdm_amic_recompute(a);
-    pdm_video_vbl(a->video); // guest drawing since the last frame needs re-upload
     scheduler_new_cpu_event(a->sched, a->ev_vbl, 0, vbl_period_cycles(a), 0);
 }
 

@@ -8,7 +8,7 @@
 TEST_NAME     := gc824_vidcomm
 TEST_SRCS     := test.c
 TEST_HARNESS  := none
-STUBS         := checkpoint assert
+STUBS         := checkpoint assert code_marks
 SANITIZE      := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 EXTRA_LDFLAGS := -lpthread
 RUN_ENV       := ASAN_OPTIONS=detect_leaks=1

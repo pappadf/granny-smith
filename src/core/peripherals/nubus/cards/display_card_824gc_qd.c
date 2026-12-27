@@ -355,7 +355,7 @@ static bool gc_span_fast(display_card_824gc_priv_t *p, int y, int l, int r) {
         for (int x = l; x < r; x++)
             STORE_BE32(d + (size_t)x * 4, v[x & 7] & 0x00FFFFFFu);
     }
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
     return true;
 }
 
@@ -495,7 +495,7 @@ static void gc_cursor_shield(display_card_824gc_priv_t *p, int t, int l, int b, 
                 for (int j = 0; j < 4 * rowlongs; j++)
                     p->dram[doff + (uint32_t)i * pitch + (uint32_t)j] =
                         memory_debug_read_uint8(buf + (uint32_t)(i * 4 * rowlongs + j));
-            p->display.fb_dirty = true;
+            display_mark_dirty(&p->display);
         }
     }
     dram_set_be32(p, GC824_DRAM_CB + GC824_CB_CRSRHID, 1);
@@ -1508,7 +1508,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
         }
         off += adv;
     }
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 // A pointer a request carries, as the address to read it at: a pointer into
@@ -1803,7 +1803,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
                                                 (uint32_t)ncols);
                 }
                 p->draw_count++;
-                p->display.fb_dirty = true;
+                display_mark_dirty(&p->display);
                 return 1;
             }
         }
@@ -1852,7 +1852,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
         }
     }
     p->draw_count++;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
     return 1;
 }
 

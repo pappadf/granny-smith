@@ -161,6 +161,18 @@ typedef struct rgba8 {
 // palette (clut_dirty).  shape_dirty implies the framebuffer texture
 // must be reallocated and its contents re-uploaded; the renderer treats
 // shape_dirty as fb-implying so producers don't need to set both.
+//
+// fb_dirty is exact: while it is false, `bits` (and the bytes it points
+// at) are what the consumer last took (display_frame_shown).  The renderer
+// trusts it and compares nothing.  Two kinds of producer keep it so:
+//   * the card or chip, for every change it makes itself (a pointer swap,
+//     an engine's drawing, a handler-served store, a conversion into a
+//     buffer of its own): display_mark_dirty, or display_mark_rows when it
+//     knows the rows;
+//   * guest stores into a frame the CPU maps as host pages -- the machine's
+//     RAM, or a card's VRAM it names in `cpu_mem` -- are tracked:
+//     display_frame_shown write-watches the frame's pages (memory.h,
+//     MEM_CODE_FB), and the first store into one marks that page's rows.
 typedef struct display {
     uint32_t width; // pixels
     uint32_t height; // pixels
@@ -186,7 +198,8 @@ typedef struct display {
     const uint8_t (*crt_response)[256]; // 3 × 256 bytes (R/G/B inverse gamma); NULL = identity
     const uint8_t (*dac_lut)[256]; // the card's DAC table in a direct-colour mode (see above); NULL = none
 
-    bool fb_dirty; // `bits` contents may have changed (incl. pointer swap)
+    bool fb_dirty; // `bits` contents may have changed (incl. pointer swap): rows [dirty_y0, dirty_y1)
+    uint32_t dirty_y0, dirty_y1; // while fb_dirty: the rows that may have changed (y1 may exceed height)
     bool shape_dirty; // width/height/stride/format changed — texture needs reallocation
     bool clut_dirty; // CLUT entries changed
     bool response_dirty; // crt_response or dac_lut changed
@@ -201,6 +214,13 @@ typedef struct display {
     bool presented_externally;
     void (*sync_pixels)(void *ctx);
     void *sync_ctx;
+
+    // The host buffer `bits` lies in when the CPU maps that buffer as host
+    // pages, page for page from its start (a card's VRAM): guest stores into
+    // the frame are tracked (see the dirty flags above).  The machine's RAM
+    // needs no naming.  NULL: the producer reports every change of `bits`.
+    uint8_t *cpu_mem;
+    uint32_t cpu_mem_size;
 } display_t;
 
 // ============================================================================
@@ -476,12 +496,51 @@ static inline void display_sync_pixels(display_t *d) {
         d->sync_pixels(d->sync_ctx);
 }
 
+// The rows [y0, y1) of `bits` changed (or may have): widen the dirty range.
+static inline void display_mark_rows(display_t *d, uint32_t y0, uint32_t y1) {
+    if (y1 <= y0)
+        return;
+    if (!d->fb_dirty) {
+        d->fb_dirty = true;
+        d->dirty_y0 = y0;
+        d->dirty_y1 = y1;
+        return;
+    }
+    if (y0 < d->dirty_y0)
+        d->dirty_y0 = y0;
+    if (y1 > d->dirty_y1)
+        d->dirty_y1 = y1;
+}
+
+// `len` bytes at `host` changed (a handler-served store, an engine's
+// write): the frame's rows they cover, if any, are dirty.
+static inline void display_host_written(display_t *d, const uint8_t *host, uint32_t len) {
+    if (!d->bits || !d->stride || host + len <= d->bits)
+        return;
+    size_t off = (size_t)(host - d->bits);
+    if (off >= (size_t)d->stride * d->height)
+        return;
+    display_mark_rows(d, (uint32_t)(off / d->stride), (uint32_t)((off + len - 1) / d->stride) + 1);
+}
+
+// `bits` changed anywhere (or now points elsewhere).
+static inline void display_mark_dirty(display_t *d) {
+    d->fb_dirty = true;
+    d->dirty_y0 = 0;
+    d->dirty_y1 = UINT32_MAX;
+}
+
+// The consumer took the frame: every flag clears, and guest stores into the
+// frame's host pages are watched again (display.c).  The renderer and the
+// headless dirty audit call it; nothing else clears the flags.
+void display_frame_shown(display_t *d);
+
 // Mark everything the frontend caches from `d` stale (geometry, pixels,
 // palette and response curve), as a construction or a restore must.
 static inline void display_mark_all_dirty(display_t *d) {
     d->shape_dirty = true;
     d->clut_dirty = true;
-    d->fb_dirty = true;
+    display_mark_dirty(d);
     d->response_dirty = true;
 }
 

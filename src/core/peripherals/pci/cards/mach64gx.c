@@ -1758,7 +1758,7 @@ static void mach64_engine_run(mach64_t *m) {
         LOG_OBJ(m->dev->object, 0, "Mach64: %ux%u operation overdraws VRAM past its pixel budget; the rest is dropped",
                 width, height);
     m->blits++;
-    m->display.fb_dirty = true;
+    display_mark_dirty(&m->display);
     if (op.frgd_sel == DP_SRC_BLIT || op.bkgd_sel == DP_SRC_BLIT || op.mono_sel == DP_MONO_BLIT)
         LOG_OBJ(m->dev->object, 3,
                 "op #%llu %s %ux%u at (%u,%u) dst=$%X/%u BLIT src=(%u,%u) srcsurf=$%X/%u traj=%s "
@@ -1821,7 +1821,7 @@ static void mach64_host_feed_colour(mach64_t *m, const mach64_op_t *op, uint32_t
             if (++m->host_op.row >= m->host_op.h) {
                 m->host_op.active = false;
                 m->blits++;
-                m->display.fb_dirty = true;
+                display_mark_dirty(&m->display);
                 LOG_OBJ(m->dev->object, 3, "Mach64: op #%llu HOST colour %ux%u at (%u,%u) dst=$%X/%u",
                         (unsigned long long)m->blits, m->host_op.w, m->host_op.h, m->host_op.x0, m->host_op.y0,
                         op->dst.base, op->dst.pitch);
@@ -1855,7 +1855,7 @@ static void mach64_host_feed_op(mach64_t *m, const mach64_op_t *op, uint32_t val
             if (++m->host_op.row >= m->host_op.h) {
                 m->host_op.active = false;
                 m->blits++;
-                m->display.fb_dirty = true;
+                display_mark_dirty(&m->display);
                 LOG_OBJ(m->dev->object, 3, "Mach64: op #%llu HOST %ux%u at (%u,%u) dst=$%X/%u",
                         (unsigned long long)m->blits, m->host_op.w, m->host_op.h, m->host_op.x0, m->host_op.y0,
                         op->dst.base, op->dst.pitch);
@@ -2182,7 +2182,7 @@ static void mach64_engine_line(mach64_t *m) {
     m->reg[DW_DST_X] = (uint32_t)(x & 0xFFFF);
     m->reg[DW_DST_Y] = (uint32_t)(y & 0xFFFF);
     m->blits++;
-    m->display.fb_dirty = true;
+    display_mark_dirty(&m->display);
     LOG_OBJ(m->dev->object, 3, "Mach64: line #%llu %u px from (%d,%d) %s-major dir(%+d,%+d)",
             (unsigned long long)m->blits, lnth, (int)(m->reg[DW_DST_X]), (int)(m->reg[DW_DST_Y]), y_major ? "Y" : "X",
             xstep, ystep);
@@ -2606,6 +2606,7 @@ static void aper_write8(void *ctx, uint32_t offset, uint8_t value) {
         return;
     }
     m->vram[at] = value;
+    display_host_written(&m->display, m->vram + at, 1);
 }
 
 static uint16_t aper_rd16(void *ctx, uint32_t offset, bool peek) {
@@ -2627,6 +2628,7 @@ static void aper_write16(void *ctx, uint32_t offset, uint16_t value) {
     if (at >= 0 && !(m->gp && offset < MACH64_APER_8MB)) {
         m->vram[at] = (uint8_t)(value >> 8);
         m->vram[vram_wrap(m, at + 1)] = (uint8_t)value;
+        display_host_written(&m->display, m->vram + at, 2);
         return;
     }
     aper_write8(ctx, offset, (uint8_t)(value >> 8));
@@ -2676,6 +2678,7 @@ static void aper_write32(void *ctx, uint32_t offset, uint32_t value) {
     m->vram[vram_wrap(m, at + 1)] = (uint8_t)(value >> 16);
     m->vram[vram_wrap(m, at + 2)] = (uint8_t)(value >> 8);
     m->vram[vram_wrap(m, at + 3)] = (uint8_t)value;
+    display_host_written(&m->display, m->vram + at, 4);
 }
 
 // ============================================================
@@ -3155,7 +3158,7 @@ static void mach64_update(mach64_t *m) {
         m->display.clut_len = 0;
     }
     m->display.shape_dirty = true;
-    m->display.fb_dirty = true;
+    display_mark_dirty(&m->display);
     LOG_OBJ(m->dev->object, 2, "Mach64: mode: %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u,
             m->display.stride, base, blanked ? " BLANKED" : "");
 }
@@ -3219,12 +3222,14 @@ static void mach64_on_vbl(pci_device_t *dev, config_t *cfg) {
     mach64_t *m = (mach64_t *)dev->priv;
     if (!m || !m->blank)
         return;
-    // Guest CPU writes into VRAM bypass the renderer, so every host frame
-    // has to be re-uploaded regardless of whether the card raised anything.
-    m->display.fb_dirty = true;
     // The cursor moves by a register write with no CRTC involvement, so the
     // composite has to be rebuilt per frame rather than only on a mode set.
+    // Guest stores into live VRAM shown are tracked (display.h); a new
+    // scanout pointer or a composite (rebuilt) is a changed frame.
+    const uint8_t *was = m->display.bits;
     mach64_present(m);
+    if (m->display.bits != was || m->display.bits == m->compose)
+        display_mark_dirty(&m->display);
     if (m->clut_dirty) {
         m->clut_dirty = false;
         if (mach64_pix_width(m) == CRTC_PIX_8BPP)
@@ -3726,6 +3731,8 @@ static int mach64_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
 
     m->vram_size = pci_card_option_payload(mach64_options, opts, "vram", MACH64_VRAM_2MB);
     m->vram = (uint8_t *)calloc(1, m->vram_size);
+    m->display.cpu_mem = m->vram; // CPU stores into it are tracked (display.h)
+    m->display.cpu_mem_size = m->vram_size;
     m->blank_size = m->vram_size < MACH64_BLANK_MAX ? m->vram_size : MACH64_BLANK_MAX;
     m->blank = (uint8_t *)calloc(1, m->blank_size);
     m->compose = (uint8_t *)calloc(1, m->vram_size);
@@ -3800,6 +3807,8 @@ static int ragepro_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom
     // depends on having less.
     m->vram_size = RAGEPRO_VRAM;
     m->vram = (uint8_t *)calloc(1, m->vram_size);
+    m->display.cpu_mem = m->vram; // CPU stores into it are tracked (display.h)
+    m->display.cpu_mem_size = m->vram_size;
     m->blank_size = m->vram_size < MACH64_BLANK_MAX ? m->vram_size : MACH64_BLANK_MAX;
     m->blank = (uint8_t *)calloc(1, m->blank_size);
     m->compose = (uint8_t *)calloc(1, m->vram_size);

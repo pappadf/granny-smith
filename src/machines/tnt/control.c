@@ -222,7 +222,7 @@ static void tnt_control_update(tnt_control_t *c) {
     control_refresh_clut(c);
     control_compose(c);
     c->fb.display.shape_dirty = true;
-    c->fb.display.fb_dirty = true;
+    display_mark_dirty(&c->fb.display);
     c->fb.display.clut_dirty = true;
     // Control derives its raster from the CRTC, which is right for a
     // programmable timing generator -- but naming the standard timing it
@@ -262,11 +262,13 @@ static struct display *tnt_control_display(tnt_control_t *c) {
     return &c->fb.display;
 }
 
-// The host frame: refresh the cursor composite and mark the frame dirty.
+// The host frame: refresh the cursor composite.  Live VRAM shown is tracked
+// (display.h); a composite is the chip's own frame, rebuilt and so changed.
 void tnt_control_host_vbl(tnt_control_t *c) {
     if (c->fb.blank) {
         control_compose(c); // refresh the hardware-cursor composite
-        c->fb.display.fb_dirty = true; // guest drawing bypasses the renderer
+        if (c->fb.display.bits == c->fb.compose)
+            display_mark_dirty(&c->fb.display);
     }
 }
 
@@ -498,8 +500,10 @@ static uint8_t vram_read8(void *ctx, uint32_t offset) {
 static void vram_write8(void *ctx, uint32_t offset, uint8_t value) {
     tnt_control_t *c = ctx;
     int64_t m = vram_map(c, offset);
-    if (m >= 0)
+    if (m >= 0) {
         c->fb.vram[m] = value;
+        display_host_written(&c->fb.display, c->fb.vram + m, 1);
+    }
 }
 
 // ============================================================

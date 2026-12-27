@@ -240,7 +240,7 @@ static void lisa_video_refresh(lisa_video_t *v) {
     // and the next latch write that lands in range brings it back.
     display_set_scanout(&v->display, v->ram, v->ram_size, base, v->display.width / 8u, v->display.width,
                         v->display.height, NULL, 0);
-    v->display.fb_dirty = true; // contents change every frame
+    display_mark_dirty(&v->display); // contents change every frame
     if (v->display.bits != prev)
         v->display.shape_dirty = true;
 }

@@ -310,7 +310,7 @@ static void compact_video_select(compact_video_t *v, bool main) {
     v->main = main;
     uint32_t addr = v->ram_size - COMPACT_SCREEN_FROM_TOP - (main ? 0 : COMPACT_ALT_SCREEN_BELOW);
     v->display.bits = v->ram + addr;
-    v->display.fb_dirty = true;
+    display_mark_dirty(&v->display);
 }
 
 // The built-in video's raster as the machine's display (display_role_ops_t):

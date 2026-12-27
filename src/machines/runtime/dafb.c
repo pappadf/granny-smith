@@ -304,7 +304,7 @@ static void reconfigure(dafb_t *dafb) {
     dafb->display.clut = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? NULL : clut_view(dafb);
     dafb->display.clut_len = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? 0 : 256;
     dafb->display.shape_dirty = true;
-    dafb->display.fb_dirty = true;
+    display_mark_dirty(&dafb->display);
 
     // Frame period: line time = h_total SWATCH ticks at the CRTC tick rate;
     // v_total lines from the half-line total.
@@ -339,7 +339,6 @@ static void dafb_frame_event(void *source, uint64_t data) {
     (void)data;
     dafb_t *dafb = (dafb_t *)source;
     dafb->regs[SWATCH_INTR_STATUS >> 2] |= 0x5u; // VBL (bit 0) + cursor (bit 2)
-    dafb->display.fb_dirty = true; // guest drew during the frame
     update_irq(dafb);
     scheduler_new_cpu_event(dafb->sched, dafb->ev_swatch_frame, 0, 0,
                             dafb->timing_valid ? dafb->frame_ns : DAFB_FALLBACK_FRAME_NS);
@@ -720,7 +719,7 @@ static void dafb_present_blanked(dafb_t *dafb) {
     display_set_scanout(&dafb->display, NULL, dafb->vram_size, 0x1000, DAFB_BLANK_STRIDE, 640, DAFB_BLANK_HEIGHT,
                         dafb->blank, dafb->blank ? DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT : 0);
     dafb->display.shape_dirty = true;
-    dafb->display.fb_dirty = true;
+    display_mark_dirty(&dafb->display);
 }
 
 // ============================================================
@@ -750,6 +749,8 @@ dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor) {
     dafb->drq_in[0] = dafb->drq_in[1] = line_input_none(); // unconnected until the board connects them
     dafb->vram_size = vram_size;
     dafb->vram = (uint8_t *)calloc(1, vram_size);
+    dafb->display.cpu_mem = dafb->vram; // CPU stores into it are tracked (display.h)
+    dafb->display.cpu_mem_size = vram_size;
     dafb->blank = (uint8_t *)calloc(1, DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT);
     if (!dafb->vram || !dafb->blank) {
         free(dafb->vram);

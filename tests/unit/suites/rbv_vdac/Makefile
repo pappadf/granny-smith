@@ -7,6 +7,7 @@ TEST_NAME    := rbv_vdac
 TEST_SRCS    := test.c
 TEST_HARNESS := isolated
 OMIT_STUBS   := shell memory debugger peripherals
+STUBS        := code_marks
 EXTRA_SRCS   := ../../../../src/machines/mdu/builtin_rbv_video.c
 # The display head checkpoint block the card saves
 EXTRA_SRCS += ../../../../src/core/peripherals/display.c

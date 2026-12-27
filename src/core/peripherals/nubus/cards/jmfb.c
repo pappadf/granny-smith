@@ -306,7 +306,7 @@ static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, 
     p->display.clut_len = 256;
     p->display.shape_dirty = true;
     p->display.clut_dirty = true;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
     // CRT response for the attached monitor — see display_t::crt_response.
     // NULL means "identity gamma", which is the right model for 12"/13"
     // RGB and Portrait B&W (their gamma tables are near-identity in our
@@ -344,6 +344,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->regs.sw_ic = JMFB_SWIC_VINT_DISABLE;
 
     p->vram = calloc(1, JMFB_VRAM_SIZE);
+    p->display.cpu_mem = p->vram; // CPU stores into it are tracked (display.h)
+    p->display.cpu_mem_size = JMFB_VRAM_SIZE;
     if (!p->vram) {
         free(p);
         return -1;
@@ -436,7 +438,7 @@ static void reset_registers(jmfb_priv_t *p) {
     p->display.format = PIXEL_1BPP_MSB;
     jmfb_apply_scanout(&p->regs, &p->bind);
     p->display.shape_dirty = true;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 static void card_reset(nubus_card_t *card, config_t *cfg) {
@@ -455,11 +457,6 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
         return;
     if (!(p->regs.sw_ic & JMFB_SWIC_VINT_DISABLE))
         nubus_assert_irq(card);
-    // Mark the framebuffer dirty every VBL so the renderer re-uploads.
-    // CPU writes to VRAM happen directly through the host_region mapping
-    // and don't otherwise notify the renderer, so this VBL pulse is what
-    // surfaces ongoing Mac OS drawing to the canvas.
-    p->display.fb_dirty = true;
 }
 
 static display_t *card_display(nubus_card_t *card) {

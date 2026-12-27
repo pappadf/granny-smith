@@ -449,7 +449,7 @@ static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
         bool fits = display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, fboff - GC824_DRAM_OFFSET, rowbytes,
                                         width, height, p->blank, GC824_DRAM_SIZE);
         p->display.shape_dirty = true;
-        p->display.fb_dirty = true;
+        display_mark_dirty(&p->display);
         LOG_OBJ(p->card->object, fits ? 2 : 0,
                 "8*24 GC: VidComm mode change%s: fb=$%08x rowBytes=%u bpp=%u scanlines=%u",
                 fits ? "" : " does not fit the DRAM (blanked)", fbbase, rowbytes, bpp, scanlines);
@@ -800,11 +800,13 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
     }
     if (cl >= GC824_DRAM_OFFSET && cl < GC824_DRAM_OFFSET + GC824_DRAM_SIZE) {
         card_buf_write(p->dram, cl - GC824_DRAM_OFFSET, GC824_DRAM_SIZE, val, width);
+        display_host_written(&p->display, p->dram + (cl - GC824_DRAM_OFFSET), width);
         gc_check_triggers(p);
         return;
     }
     if (cl >= GC824_DRAM_MIRROR_OFFSET && cl < GC824_DRAM_MIRROR_OFFSET + GC824_DRAM_SIZE) {
         card_buf_write(p->dram, cl - GC824_DRAM_MIRROR_OFFSET, GC824_DRAM_SIZE, val, width);
+        display_host_written(&p->display, p->dram + (cl - GC824_DRAM_MIRROR_OFFSET), width);
         gc_check_triggers(p);
         return;
     }
@@ -1038,6 +1040,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->vram = calloc(1, GC824_VRAM_SIZE);
     p->sram = calloc(1, GC824_SRAM_SIZE);
     p->dram = calloc(1, GC824_DRAM_SIZE);
+    p->display.cpu_mem = p->dram; // CPU stores into it are tracked (display.h)
+    p->display.cpu_mem_size = GC824_DRAM_SIZE;
     p->blank = calloc(1, GC824_DRAM_SIZE);
     p->regs = calloc(GC824_REG_PAGES, sizeof *p->regs);
     p->gc_clipmask = calloc(1, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
@@ -1150,7 +1154,6 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
         dram_set_be32(p, GC824_DRAM_PUBLICOU + GC824_PO_MSTICKS,
                       dram_be32(p, GC824_DRAM_PUBLICOU + GC824_PO_MSTICKS) + ms);
     }
-    p->display.fb_dirty = true;
 }
 
 static display_t *card_display(nubus_card_t *card) {
