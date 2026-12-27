@@ -839,6 +839,7 @@ static void *gc_build_construct(struct object *self, const void *params, config_
     // The shared mac-io core: one bank, DBDMA channels 0-10 its sources 0-10
     macio_t *m = &gc->mio;
     macio_init(m, "Grand Central", 1, cfg->ppc, DBDMA_CHANNELS_GRAND_CENTRAL, NULL);
+    m->log = &log_gate_grand_central;
     m->src = (macio_sources_t){.via1 = TNT_INT_VIA1,
                                .scca = TNT_INT_SCCA,
                                .sccb = TNT_INT_SCCB,

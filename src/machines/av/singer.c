@@ -45,9 +45,9 @@
 #include <string.h>
 
 LOG_CLASS(av_audio_in, .role = "audio_in");
-// The codec and its frame engine log under their own class, apart from the
-// microphone source (av_audio_in).
-LOG_GATE(singer);
+// The codec and its frame engine log as the PSC's sound object (psc_sound),
+// apart from the microphone source (av_audio_in).
+LOG_GATE(psc_sound, .role = "sound");
 
 // sndComCtl fields.
 #define SND_FRM_INT_EN (1u << 6)
@@ -662,7 +662,7 @@ static void singer_frame_event(void *source, uint64_t data) {
     }
 
     if ((com ^ s->last_com) & (SND_FRM_INT_EN | SND_OUT_EN | SND_IN_EN))
-        LOG_CLASS_OBJ(singer, NULL, 2, "sndComCtl now $%04X at frame %llu (int %d out %d in %d)", com,
+        LOG_CLASS_OBJ(psc_sound, s->object, 2, "sndComCtl now $%04X at frame %llu (int %d out %d in %d)", com,
                       (unsigned long long)frame, !!(com & SND_FRM_INT_EN), !!(com & SND_OUT_EN), !!(com & SND_IN_EN));
     // Host capture lifecycle, on the GUEST's own gate — the mirror of the
     // VDC clock driving platform_video_in_state.  A browser platform attaches its
@@ -686,7 +686,7 @@ static void singer_frame_event(void *source, uint64_t data) {
         if (av_dsp_running(s->dsp) && av_dsp_ext1_pending(s->dsp)) {
             if (++s->missed == 2) {
                 s->overruns++;
-                LOG_CLASS_OBJ(singer, NULL, 1, "frame overrun (frame %llu)", (unsigned long long)frame);
+                LOG_CLASS_OBJ(psc_sound, s->object, 1, "frame overrun (frame %llu)", (unsigned long long)frame);
                 av_psc_dsp_frame_overrun(s->psc);
             }
         } else {
@@ -1219,7 +1219,7 @@ av_singer_t *av_singer_init(struct object *node, config_t *cfg) {
         }
     }
 
-    LOG_CLASS_OBJ(singer, NULL, 2, "Singer init (%u Hz, audioin %s)", s->open_rate, ain_src_name(s->ain_src));
+    LOG_CLASS_OBJ(psc_sound, s->object, 2, "Singer init (%u Hz, audioin %s)", s->open_rate, ain_src_name(s->ain_src));
     return s;
 }
 

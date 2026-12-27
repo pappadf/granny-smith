@@ -31,7 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_CLASS(ppc_family);
+LOG_USE_CLASS(machine);
 
 // ============================================================================
 // Constants and Macros

@@ -736,6 +736,7 @@ static void *hr_build_construct(struct object *self, const void *params, config_
     // The shared mac-io core: two banks, the DBDMA channels' sources by table
     macio_t *m = &hr->mio;
     macio_init(m, "Heathrow", 2, cfg->ppc, DBDMA_CHANNELS_HEATHROW, gos_dbdma_source);
+    m->log = &log_gate_heathrow;
     m->src = (macio_sources_t){.via1 = GOS_INT_VIA,
                                .scca = GOS_INT_SCCA,
                                .sccb = GOS_INT_SCCB,

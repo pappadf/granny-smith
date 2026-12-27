@@ -136,6 +136,7 @@ typedef struct macio {
 
     // --- As built: never checkpointed -------------------------------------
     const char *chip; // "Grand Central", "Heathrow" (logs)
+    struct log_gate *log; // the chip's own gate: the shared cells log as that chip's class
     int banks; // 1 or 2
     int dbdma_channels;
     int (*dbdma_source)(int chan); // a channel's interrupt source; NULL = the channel number

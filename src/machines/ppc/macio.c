@@ -26,8 +26,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_CLASS(macio, .role = "interrupt_router");
-
 // ============================================================================
 // Lifecycle
 // ============================================================================
@@ -122,8 +120,8 @@ void macio_set_source(macio_t *m, int n, bool level) {
             k->latch |= bit;
     }
     if (was != level)
-        LOG(3, "%s source %d %s (events=$%08X levels=$%08X mask=$%08X latch=$%08X)", m->chip, n,
-            level ? "asserted" : "cleared", k->events, k->levels, k->mask, k->latch);
+        LOG_WITH(m->log, 3, "%s source %d %s (events=$%08X levels=$%08X mask=$%08X latch=$%08X)", m->chip, n,
+                 level ? "asserted" : "cleared", k->events, k->levels, k->mask, k->latch);
     macio_pic_recompute(m);
 }
 
@@ -153,7 +151,7 @@ void macio_pic_write(macio_t *m, int b, uint32_t reg, uint32_t value, bool top_l
     switch (reg) {
     case MACIO_INT_EVENTS:
         // No driver clears through Events (all use Clear)
-        LOG(2, "%s: write to Events%d ($%08X) ignored", m->chip, b + 1, value);
+        LOG_WITH(m->log, 2, "%s: write to Events%d ($%08X) ignored", m->chip, b + 1, value);
         break;
     case MACIO_INT_CLEAR: {
         // Write-1-to-clear into Events, bit 31 excepted (the mode acknowledge)
@@ -163,7 +161,7 @@ void macio_pic_write(macio_t *m, int b, uint32_t reg, uint32_t value, bool top_l
             if (k->mode1)
                 k->latch = 0; // the acknowledge drops the line
         }
-        LOG(4, "%s: clear%d $%08X -> events $%08X (mode %d)", m->chip, b + 1, value, k->events, k->mode1);
+        LOG_WITH(m->log, 4, "%s: clear%d $%08X -> events $%08X (mode %d)", m->chip, b + 1, value, k->events, k->mode1);
         // DBDMA completions are levels held until acknowledged here; the
         // release is itself the change mode 1 needs to lower the posted IPL
         uint32_t release = value & m->dbdma_levels[b] & k->levels;
@@ -178,12 +176,12 @@ void macio_pic_write(macio_t *m, int b, uint32_t reg, uint32_t value, bool top_l
         uint32_t newly = value & ~k->mask;
         k->mask = value;
         k->latch |= (k->events | k->levels) & newly;
-        LOG(4, "%s: mask%d = $%08X (pc=$%08X)", m->chip, b + 1, value, ppc_get_pc(m->cpu));
+        LOG_WITH(m->log, 4, "%s: mask%d = $%08X (pc=$%08X)", m->chip, b + 1, value, ppc_get_pc(m->cpu));
         break;
     }
     default:
         // SCSI Manager 4.3 writes Levels in its clear path; nothing happens
-        LOG(4, "%s: write to read-only Levels%d ($%08X) ignored", m->chip, b + 1, value);
+        LOG_WITH(m->log, 4, "%s: write to read-only Levels%d ($%08X) ignored", m->chip, b + 1, value);
         break;
     }
     macio_pic_recompute(m);
@@ -191,7 +189,7 @@ void macio_pic_write(macio_t *m, int b, uint32_t reg, uint32_t value, bool top_l
 
 void macio_interrupt_switch(config_t *cfg, bool down) {
     macio_t *m = ppc_family_io(cfg); // the family's I/O chip is a mac-io chip
-    LOG(2, "%s: interrupt switch %s", m->chip, down ? "down" : "up");
+    LOG_WITH(m->log, 2, "%s: interrupt switch %s", m->chip, down ? "down" : "up");
     macio_set_source(m, m->src.nmi, down);
 }
 
@@ -309,7 +307,7 @@ void macio_escc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t valu
     macio_t *m = owner;
     (void)addr;
     if (!escc_aperture_write(&m->escc_dma, win_off, value))
-        LOG(1, "%s: ESCC +$%03X = $%02X (not a channel register; ignored)", m->chip, win_off, value);
+        LOG_WITH(m->log, 1, "%s: ESCC +$%03X = $%02X (not a channel register; ignored)", m->chip, win_off, value);
 }
 
 void macio_take_core(macio_t *m, const ppc_core_t *core, const reg_port8_t *scc_port, void *scc_chip,
