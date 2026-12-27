@@ -24,6 +24,6 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/core/peripherals/scsi_mesh.c \
                 ../../../../src/core/peripherals/scsi_msgsession.c \
                 ../../../../src/core/vbuf.c
-EXTRA_SRCS += ../../../../src/core/storage/image_class.c
+EXTRA_SRCS += ../../../../src/core/storage/image_class.c ../../../../src/core/description.c
 USE_IMAGE_LAYER := 1
 include ../../common.mk

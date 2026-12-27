@@ -25,6 +25,6 @@ SANITIZE := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=addres
 EXTRA_CFLAGS := $(SANITIZE)
 LDFLAGS += $(SANITIZE)
 
-EXTRA_SRCS += ../../../../src/core/storage/image_class.c
+EXTRA_SRCS += ../../../../src/core/storage/image_class.c ../../../../src/core/description.c
 USE_IMAGE_LAYER := 1
 include ../../common.mk

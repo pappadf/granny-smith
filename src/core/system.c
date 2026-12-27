@@ -1220,9 +1220,7 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     // which is what makes this safe here.
     // A restore's media are built with the machine, from the description;
     // a consolidated checkpoint fills a read-only one from its files
-    image_build_restore_from(checkpoint);
-    int built = machine_build(cfg, checkpoint != NULL, profile->family, &params);
-    image_build_restore_from(NULL);
+    int built = machine_build(cfg, checkpoint, profile->family, &params);
     free(slots); // the buses copied their seats, the cards their ROMs
     if (built == 0 && !describe_built(cfg)) {
         LOG(0, "Error: out of memory describing %s", profile->name);

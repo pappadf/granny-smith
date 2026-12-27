@@ -28,6 +28,6 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
 ifneq ($(filter emcc%,$(notdir $(firstword $(CC)))),)
 override LDFLAGS += -sNODERAWFS=1
 endif
-EXTRA_SRCS += ../../../../src/core/storage/image_class.c
+EXTRA_SRCS += ../../../../src/core/storage/image_class.c ../../../../src/core/description.c
 USE_IMAGE_LAYER := 1
 include ../../common.mk

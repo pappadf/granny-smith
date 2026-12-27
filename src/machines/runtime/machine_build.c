@@ -62,6 +62,7 @@ static bool child_path(char *out, const char *parent, const char *name, int inde
 }
 
 static const char *s_failed; // why a construct failed, NULL while none has
+static checkpoint_t *s_restore; // the checkpoint the build restores (NULL: a boot)
 #ifndef GS_FAST
 static bool s_running; // a build is in progress (checked by the asserts)
 #endif
@@ -472,12 +473,17 @@ static void consistency_pass(config_t *cfg, const object_build_ops_t *family, co
 }
 #endif
 
-int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *family, const void *params) {
+checkpoint_t *machine_build_restore(void) {
+    return s_restore;
+}
+
+int machine_build(config_t *cfg, checkpoint_t *restore, const object_build_ops_t *family, const void *params) {
     GS_ASSERTF(!s_running, "machine_build while another machine is being built");
 #ifndef GS_FAST
     s_running = true;
 #endif
     s_failed = NULL;
+    s_restore = restore;
     // Process-global prices a machine's board may set while it is built
     // start from nothing, so none carries over from an earlier machine
     g_uncached_read_cycles = 0;
@@ -498,7 +504,7 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     // object's state and drives no line, so the order is not load-bearing).
     // Its build operations' power_on where they carry one (called with what
     // its construct made), else its class's.
-    for (int i = 0; !restoring && !s_failed && i < cfg->n_built; i++) {
+    for (int i = 0; !restore && !s_failed && i < cfg->n_built; i++) {
         const struct machine_built *b = &cfg->built[i];
         struct object *o = b->node;
         const class_desc_t *cls = o ? object_class(o) : NULL;
@@ -522,6 +528,7 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     s_running = false;
 #endif
     s_failed = NULL;
+    s_restore = NULL;
     return rc;
 }
 

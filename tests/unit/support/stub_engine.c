@@ -141,4 +141,28 @@ __attribute__((weak)) bool checkpoint_embedded_close(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return false;
 }
+// A bay's medium is built as an `image` object by the engine (image_class.c).
+// A suite of one drive builds no machine: its media are its own, never
+// built, mounted or restored as objects.
+__attribute__((weak)) checkpoint_t *machine_build_restore(void) {
+    return NULL;
+}
+__attribute__((weak)) void machine_build_fail(const char *why) {
+    (void)why;
+}
+__attribute__((weak)) struct object *machine_build_child(struct config *cfg, struct object *parent, const char *name,
+                                                         const class_desc_t *cls, const void *params) {
+    (void)cfg, (void)parent, (void)name, (void)cls, (void)params;
+    return NULL;
+}
+__attribute__((weak)) void machine_destroy_child(struct config *cfg, struct object *node) {
+    (void)cfg, (void)node;
+}
+__attribute__((weak)) void machine_startup_medium_inserted(struct config *cfg, const char *bay) {
+    (void)cfg, (void)bay;
+}
+__attribute__((weak)) image_t *media_restore_image(checkpoint_t *cp, const image_medium_t *m, const char *path) {
+    (void)cp, (void)m, (void)path;
+    return NULL;
+}
 #endif
