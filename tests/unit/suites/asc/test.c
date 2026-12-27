@@ -769,6 +769,33 @@ TEST(test_producer_stops_when_off) {
 // 4. Checkpoint restore
 // ============================================================================
 
+// A restored chip's host push batch starts empty while the saved one held
+// frames.  The producer's events must not notice: an idle batch runs to the
+// end of the push batch as the guest's timeline counts it (checkpointed), so
+// the restored chip re-arms exactly as the uninterrupted one does.
+TEST(test_idle_batch_ignores_the_host_batch_after_restore) {
+    fresh();
+    wr(R_MODE, 1);
+    wr(0x000, 0xC0); // one byte to play, then nothing
+    tick(1); // the host batch holds 1 frame; the pending event covers 63
+    event_callback_t_local drain = s_cb;
+    uint64_t due = s_due;
+    s_cp_w = s_cp_r = 0;
+    asc_checkpoint(g_asc, (checkpoint_t *)0x1);
+    asc_t *restored = asc_init(NULL, (scheduler_t *)0x1);
+    asc_load(restored, (checkpoint_t *)0x1);
+
+    // Both fire the pending batch at its cycle and re-arm the next one
+    s_now = (double)due;
+    drain(g_asc, 0);
+    uint64_t uninterrupted = s_period;
+    s_now = (double)due;
+    drain(restored, 0);
+    ASSERT_TRUE(s_period == uninterrupted);
+    ASSERT_TRUE(uninterrupted > 62 * 1123ULL); // a whole idle batch, not one sample
+    asc_delete(restored);
+}
+
 // F-719: a running chip's pending fifo_drain event is saved in the
 // scheduler's event queue and re-inserted by scheduler_restore_events.
 // asc_init used to schedule another one when it restored a running chip, so
@@ -964,6 +991,7 @@ int main(void) {
     RUN(test_producer_period_no_drift);
     RUN(test_producer_idle_batch);
     RUN(test_producer_stops_when_off);
+    RUN(test_idle_batch_ignores_the_host_batch_after_restore);
     RUN(test_restore_running_chip_schedules_no_drain);
     RUN(test_fifo_only_level_interrupt);
     RUN(test_easc_registers);
