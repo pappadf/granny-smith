@@ -106,9 +106,12 @@ These invariants keep the two executors byte-identical (§6):
 2. **One source of truth for semantics.**
    - A T1 entry runs the core's own `OP_` body (§3.4).
    - A T2 step runs the unmodified tree.
-   - A T0 handler uses the same condition-code macros, memory accessors
-     and restart rules as the switch core, so raw flag words, register
-     roll-back on fault, and access order all match.
+   - A T0 handler runs the switch core's own operation body: one shared
+     body per instruction family in `cpu_ops.h` / `cpu_internal.h`,
+     parameterised on its operand values, its store and the flag
+     liveness `FL` (§3.6, §3.8), which the switch core expands with `FL = 1`.
+     Raw flag words, register roll-back on fault, and access order match
+     by construction, and a fix to a body reaches both executors.
 3. **The cache is derived state.** It is never checkpointed (§5).  Any
    doubt about a block (memory map change, elision-level change, a store
    into the page) ends with the block, or the affected entries, being
@@ -127,7 +130,7 @@ These invariants keep the two executors byte-identical (§6):
 
 | Core | Predecoded? | Notes |
 |---|---|---|
-| 68000 (Plus, SE, Portable…) | yes | not when the Lisa segment MMU is installed (`g_lisa_mmu != NULL`), see §7 |
+| 68000 (Plus, SE, Portable…) | yes | not under an MMU that owns the bus (the Lisa segment MMU, `MEM_XLATE_NO_PREDECODE`), see §7 |
 | 68020/030 (II family, SE/30, IIfx…) | yes | 030 PMMU: §3.5, §3.15 |
 | 68040 (Quadra, 840AV) | yes | shares the 030 template (`CPU_DECODER_IS_68030` is set for both) |
 | PowerPC 601 / 604 / 750 | yes | little-endian mode (MSR[LE]) runs on the generic tier (§3.10) |
@@ -273,8 +276,14 @@ In a **pair**, the even id is the full-flags handler and the odd id
 `family + stride * shape`, adding 1 for the twin.  The executor stamps its
 `case` labels from the same family list, so ids and cases cannot drift.
 
-`g_cpu_pd_prop[id]` is built by `cpu_pd_prop_init()` (`cpu.c`) from the
-family list.  It holds per-id property bits that the elision pass reads:
+Each family names its **property kind** as the third argument of its
+`PD_FAMILIES` entry, `X(name, slots, kind)`: `MOVE_R`, `MOVE_M`, `S7P`,
+`D6P`, `CMPM`, `BIT`, `P1` (pairs), `S7`, `FAULT`, `NONE` (singles); the
+header says what each kind implies.  A family without a kind, or with a
+misspelled one, does not compile, and a slot count that does not match the
+kind's shape list fails a static assert.  `g_cpu_pd_prop[id]` is built by
+`cpu_pd_prop_init()` (`cpu.c`) as an expansion of the family list, one rule
+per kind.  It holds per-id property bits that the elision pass reads:
 
 | Bit | Meaning |
 |---|---|
@@ -353,7 +362,7 @@ The public entry point dispatches at run time:
 
 ```c
 void cpu_run_68000(cpu_t *restrict cpu, uint32_t *instructions) {
-    if (predecode_enabled() && g_lisa_mmu == NULL)
+    if (predecode_enabled() && memory_predecode_ok())
         cpu_pd_run_68000(cpu, instructions);
     else
         cpu_run_68000_switch(cpu, instructions);
@@ -733,13 +742,21 @@ case ID: {
   An and restores it if any fault is pending after the store
   (`PD_SAVE_SRC_*` / `PD_RESTORE_SRC_*`), matching the switch core's MOVE
   restart rule.
-- **Condition codes** use the switch core's own macros (`UPDATE_C_ADD`,
-  `UPDATE_NZ_CLEAR_CV`, `GENERIC_SUB`, …), so the raw flag words are
-  bit-identical, which checkpoint equality requires.
+- **Operation bodies** are the switch core's (`cpu_ops.h`): `ADD_BODY`,
+  `SUB_BODY`, `LOGIC_BODY`, `CMP_BODY` (ALU, immediate and quick forms),
+  `SHIFT_R_BODY`, `ASL_BODY`, `LSL_BODY`, `ROTATE_BODY` (register shifts and
+  rotates), `NEG_BODY`, `NOT_BODY`, `EXT_BODY` (EXT, EXTB, MOVEQ),
+  `SWAP_BODY`, `TST_BODY`, `MUL_W_BODY`, `DIVU_W_BODY` / `DIVS_W_BODY`,
+  `BIT_BODY` / `BTST_BODY`, `LINK_BODY` / `UNLK_BODY`.  Each takes the
+  operand values, a `STORE(bits, v)` and `FL`; the T0 case binds them to its
+  entry fields, the switch core to its effective-address accessors with
+  `FL = 1`.  The raw flag words are therefore bit-identical, which
+  checkpoint equality requires.
 - **The stack** (`PD_PUSH32`) uses `cpu_ops.h`'s write-first order: write
   at `SP - 4`, then update SP only if no fault is pending.
-- **MOVEM** uses the staged, restart-safe loops of `cpu_internal.h`
-  (`pd_movem_to_regs`, `pd_movem_from_regs`, `pd_movem_from_regs_predec`).
+- **MOVEM** uses the switch core's staged, restart-safe transfers of
+  `cpu_internal.h` (`movem_load`, `movem_store`, `movem_store_predec`) with
+  the entry's mask and address (`pd_movem_to_regs` adds the `(An)+` step).
 
 Branches:
 - `Bcc` has one case per condition and per in/out (`PD_BCC_CASES`).  An
@@ -810,7 +827,7 @@ when all of the following hold:
 
 Because T1 and control ids carry only `PD_P_CANFAULT`, a T1 successor
 never lets its predecessor elide.  The property bits are declared once per
-family in `cpu_pd_prop_init`, next to a reviewable list of names.
+family, by its kind in `PD_FAMILIES`.
 
 Not overwriters:
 - the bit operations write only Z;
@@ -821,7 +838,7 @@ Not overwriters:
 **The twin's body** is the same macro instantiated with flag-liveness
 argument `FL = 0`.  The compiler folds the `if (FL)` blocks away:
 - **X is still written wherever the architecture writes X.**  For example,
-  `PD_OP_ADD`'s no-flags arm computes `CC_X = (r < d)`.  X is not part of
+  `ADD_BODY`'s no-flags arm computes `CC_X = (r < d)`.  X is not part of
   NZVC, and the overwriter rule says nothing about it.
 - **Pure-flag ops** (TST, CMP, CMPA, CMPM) still perform their operand
   reads (address updates, faults and device side effects all happen), but
@@ -1482,10 +1499,10 @@ Measured, then reverted; recorded so they are not retried blind:
 ## Appendix A. Adding a shape
 
 1. **Declare it.**
-   - On the 68K, add the family to `PD_FAMILIES` with its slot count, and
-     extend `cpu_pd_prop_init` if the family needs property bits that its
-     name prefix does not imply.  A wrong `PD_P_WNZVC` or `PD_P_CANFAULT`
-     bit is an elision bug.
+   - On the 68K, add the family to `PD_FAMILIES` with its slot count and
+     its property kind (a new kind needs a rule in `cpu_pd_prop_init`).
+     A wrong kind gives a wrong `PD_P_WNZVC` or `PD_P_CANFAULT` bit, which
+     is an elision bug.
    - On the PowerPC, add the id (and its `_RC` twin) to `PPC_PD_T0`.
 2. **Teach the classifier to emit it.**  Override the tree's `OP_` name in
    `cpu_pd_classify.h` / `ppc_pd_classify.h`.  Return the T1 id whenever the
@@ -1496,8 +1513,10 @@ Measured, then reverted; recorded so they are not retried blind:
      operation, write the body once against `FL` and let the pair macros
      (`PD_S7P`, `PD_D6P`, `PD_PAIR`, `PD_MV_SIZE`) stamp both ids.
    - On the PowerPC, use `PPD_CASE` / `PPD_PAIR`.
-   - Use the switch core's flag macros and accessors, never local
-     re-implementations.
+   - Use the switch core's operation body (`cpu_ops.h`), never a local
+     re-implementation; if the switch core has none for the operation in
+     a parameterised form, give it one (operand values, `STORE`, `FL`) and
+     expand it in both executors.
 4. **Verify.**
    - Run every CPU suite both ways (`CPU_TEST_PREDECODE=0/1`, and
      `CPU_TEST_ELIDE=0/1/2` on the 68K).

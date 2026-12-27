@@ -742,6 +742,19 @@ value_t obj_u32_field_get(struct object *self, const member_t *m);
         }                                                                                                              \
     }
 
+// The same .attr fragment for a 16-bit and an 8-bit field (a narrow register,
+// a bool): a 2- or 1-byte VK_UINT read at the member's offset, 0 when the
+// object has no block.  The width is checked at compile time.
+value_t obj_u16_field_get(struct object *self, const member_t *m);
+value_t obj_u8_field_get(struct object *self, const member_t *m);
+
+#define OBJ_FIELD_OFFSET_W(block_type, field, w)                                                                       \
+    (offsetof(block_type, field) + 0 * sizeof(char[sizeof(((block_type *)0)->field) == (w) ? 1 : -1]))
+#define OBJ_U16_GET(block_type, field)                                                                                 \
+    .get = obj_u16_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 2)
+#define OBJ_U8_GET(block_type, field)                                                                                  \
+    .get = obj_u8_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 1)
+
 // === Display label & ordering ================================================
 //
 // An object's `name` is its stable path segment (`machine`); its `label`

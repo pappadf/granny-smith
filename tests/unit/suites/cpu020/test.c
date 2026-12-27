@@ -236,6 +236,136 @@ TEST(stack_pointer_accessors_follow_s_and_m) {
     cpu_set_sr(cpu, 0x2700);
 }
 
+// ============================================================================
+// SR.M (MC68030UM 8.1, 8.1.9, 8.1.11): an exception stacks on the ACTIVE
+// supervisor stack and leaves M alone; only an interrupt clears M, after
+// pushing its frame on the master stack, and then pushes a format $1
+// throwaway frame (same PC and vector, SR with S set) on the interrupt stack.
+// RTE of the throwaway frame pops it, takes its SR and continues with the
+// frame on the stack that SR selects.
+// ============================================================================
+
+#define MSP_TOP 0x3000u
+
+// A TRAP in supervisor mode with M set: the frame goes on the master stack,
+// M stays set, the interrupt stack is untouched.
+TEST(trap_with_m_set_stacks_on_the_master_stack) {
+    static const int models[] = {CPU_MODEL_68020, CPU_MODEL_68030, CPU_MODEL_68040};
+    for (int i = 0; i < 3; i++) {
+        cpu_t *cpu = make_68020();
+        cpu->cpu_model = models[i];
+        cpu->msp = MSP_TOP;
+        cpu_set_sr(cpu, 0x3700); // S, M: A7 is the MSP
+        uint16_t code[] = {0x4E40}; // TRAP #0
+        write_words(CODE_ADDR, code, 1);
+        run_n(cpu, 1);
+        ASSERT_EQ_INT((int)VEC(32), (int)cpu->pc);
+        ASSERT_EQ_INT(1, (int)cpu->m);
+        ASSERT_EQ_INT((int)(MSP_TOP - 8), (int)cpu->a[7]);
+        ASSERT_EQ_INT((int)STACK_TOP, (int)cpu_get_ssp(cpu));
+        ASSERT_EQ_INT(0x3700, (int)memory_read_uint16(cpu->a[7]));
+        ASSERT_EQ_INT((int)(CODE_ADDR + 2), (int)memory_read_uint32(cpu->a[7] + 2));
+        ASSERT_EQ_INT(0, (int)frame_format(cpu));
+        ASSERT_EQ_INT(32, (int)frame_vector(cpu));
+        cpu->cpu_model = CPU_MODEL_68020;
+        cpu_set_sr(cpu, 0x2700);
+    }
+}
+
+// A TRAP from user mode with M set stacks on the master stack, keeps M, and
+// its RTE returns to user mode with every stack pointer where it was.
+TEST(trap_from_user_with_m_set_round_trips) {
+    cpu_t *cpu = make_68020();
+    cpu->msp = MSP_TOP;
+    uint32_t usp = cpu->usp;
+    cpu_set_sr(cpu, 0x1000); // user, M set: A7 is the USP
+    uint16_t code[] = {0x4E40, 0x4E71}; // TRAP #0; NOP
+    write_words(CODE_ADDR, code, 2);
+    uint16_t handler[] = {0x4E73}; // RTE
+    write_words(VEC(32), handler, 1);
+    run_n(cpu, 1);
+    ASSERT_EQ_INT((int)VEC(32), (int)cpu->pc);
+    ASSERT_EQ_INT(1, (int)cpu->supervisor);
+    ASSERT_EQ_INT(1, (int)cpu->m);
+    ASSERT_EQ_INT((int)(MSP_TOP - 8), (int)cpu->a[7]);
+    ASSERT_EQ_INT(0x1000, (int)memory_read_uint16(cpu->a[7]));
+    run_n(cpu, 1); // RTE
+    ASSERT_EQ_INT((int)(CODE_ADDR + 2), (int)cpu->pc);
+    ASSERT_EQ_INT(0, (int)cpu->supervisor);
+    ASSERT_EQ_INT((int)usp, (int)cpu->a[7]);
+    ASSERT_EQ_INT((int)MSP_TOP, (int)cpu_get_msp(cpu));
+    ASSERT_EQ_INT((int)STACK_TOP, (int)cpu_get_ssp(cpu));
+    cpu_set_sr(cpu, 0x2700);
+}
+
+// Take a level-3 interrupt with SR = `sr` (M set) and check both frames, then
+// run the handler's RTE and check the machine is back where it was.
+static void interrupt_with_m_set(int model, uint16_t sr) {
+    cpu_t *cpu = make_68020();
+    cpu->cpu_model = model;
+    cpu->msp = MSP_TOP;
+    uint32_t usp = cpu->usp;
+    cpu_set_sr(cpu, sr);
+    uint16_t code[] = {0x4E71, 0x4E71}; // NOP; NOP
+    write_words(CODE_ADDR, code, 2);
+    uint16_t handler[] = {0x4E71, 0x4E73}; // NOP; RTE
+    write_words(VEC(27), handler, 2);
+    cpu->ipl = 3;
+    run_n(cpu, 1); // the interrupt, then the handler's NOP
+    cpu->ipl = 0;
+    ASSERT_EQ_INT((int)(VEC(27) + 2), (int)cpu->pc);
+    ASSERT_EQ_INT(1, (int)cpu->supervisor);
+    ASSERT_EQ_INT(0, (int)cpu->m);
+    ASSERT_EQ_INT(3, (int)cpu->interrupt_mask);
+    // The throwaway frame on the interrupt stack: format $1, SR with S set
+    ASSERT_EQ_INT((int)(STACK_TOP - 8), (int)cpu->a[7]);
+    ASSERT_EQ_INT((int)(sr | 0x2000), (int)memory_read_uint16(cpu->a[7]));
+    ASSERT_EQ_INT((int)CODE_ADDR, (int)memory_read_uint32(cpu->a[7] + 2));
+    ASSERT_EQ_INT(1, (int)frame_format(cpu));
+    ASSERT_EQ_INT(27, (int)frame_vector(cpu));
+    // The format $0 frame on the master stack, with the SR as it was
+    uint32_t msp = cpu_get_msp(cpu);
+    ASSERT_EQ_INT((int)(MSP_TOP - 8), (int)msp);
+    ASSERT_EQ_INT((int)sr, (int)memory_read_uint16(msp));
+    ASSERT_EQ_INT((int)CODE_ADDR, (int)memory_read_uint32(msp + 2));
+    ASSERT_EQ_INT((int)((0u << 12) | (27u * 4u)), (int)memory_read_uint16(msp + 6));
+    run_n(cpu, 1); // RTE: the throwaway frame, then the master frame
+    ASSERT_EQ_INT((int)CODE_ADDR, (int)cpu->pc);
+    ASSERT_EQ_INT((int)sr, (int)cpu_get_sr(cpu));
+    ASSERT_EQ_INT((int)MSP_TOP, (int)cpu_get_msp(cpu));
+    ASSERT_EQ_INT((int)STACK_TOP, (int)cpu_get_ssp(cpu));
+    ASSERT_EQ_INT((int)usp, (int)cpu_get_usp(cpu));
+    cpu->cpu_model = CPU_MODEL_68020;
+    cpu_set_sr(cpu, 0x2700);
+}
+
+TEST(interrupt_with_m_set_pushes_a_throwaway_frame) {
+    static const int models[] = {CPU_MODEL_68020, CPU_MODEL_68030, CPU_MODEL_68040};
+    for (int i = 0; i < 3; i++) {
+        interrupt_with_m_set(models[i], 0x3000); // supervisor, master stack
+        interrupt_with_m_set(models[i], 0x1000); // user mode with M set
+    }
+}
+
+// Without M the interrupt is an ordinary format $0 frame on the interrupt
+// stack: no throwaway frame.
+TEST(interrupt_without_m_pushes_one_frame) {
+    cpu_t *cpu = make_68020();
+    cpu_set_sr(cpu, 0x2000);
+    uint16_t code[] = {0x4E71};
+    write_words(CODE_ADDR, code, 1);
+    uint16_t handler[] = {0x4E71};
+    write_words(VEC(27), handler, 1);
+    cpu->ipl = 3;
+    run_n(cpu, 1);
+    cpu->ipl = 0;
+    ASSERT_EQ_INT((int)(STACK_TOP - 8), (int)cpu->a[7]);
+    ASSERT_EQ_INT(0, (int)frame_format(cpu));
+    ASSERT_EQ_INT(27, (int)frame_vector(cpu));
+    ASSERT_EQ_INT(0x2000, (int)memory_read_uint16(cpu->a[7]));
+    cpu_set_sr(cpu, 0x2700);
+}
+
 // The 68030 implements a subset of the MC68851's instructions: the rest take
 // the F-line exception (MC68030UM 9.6), with the PC at the instruction.
 TEST(the_68030_traps_mc68851_only_encodings) {
@@ -715,6 +845,10 @@ int main(void) {
     RUN(instructions_not_executed_are_not_traced);
     RUN(the_68000_traces_too);
     RUN(stack_pointer_accessors_follow_s_and_m);
+    RUN(trap_with_m_set_stacks_on_the_master_stack);
+    RUN(trap_from_user_with_m_set_round_trips);
+    RUN(interrupt_with_m_set_pushes_a_throwaway_frame);
+    RUN(interrupt_without_m_pushes_one_frame);
     RUN(the_68030_traps_mc68851_only_encodings);
     RUN(the_68030_runs_pmove_tc_to_postincrement);
     RUN(the_68030_tc_check_stops_at_the_first_zero_tix);

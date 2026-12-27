@@ -92,7 +92,7 @@ int format_address_pair(char *buf, size_t buf_size, uint32_t addr) {
     // Expanded: show both L: and P:
     bool is_identity = true;
     bool valid = true;
-    uint32_t phys_addr = debug_translate_address(addr, &is_identity, NULL, &valid);
+    uint32_t phys_addr = debug_translate_address(addr, &is_identity, &valid);
 
     if (!valid)
         return snprintf(buf, buf_size, "L:$%08X P:" ADDR_UNMAPPED_TEXT, addr);

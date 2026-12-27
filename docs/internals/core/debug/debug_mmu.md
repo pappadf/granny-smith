@@ -11,9 +11,11 @@ per-MMU halves live with each MMU:
 [mmu040.c](../../../../src/core/memory/mmu040.c) (68040),
 [ppc_mmu.c](../../../../src/core/cpu/ppc/ppc_mmu.c) (PowerPC 601/604) and
 [lisa_mmu.c](../../../../src/core/memory/lisa_mmu.c) (the Lisa's segment
-MMU). Their member tables are in
-[cpu.c](../../../../src/core/cpu/cpu.c),
-[ppc.c](../../../../src/core/cpu/ppc/ppc.c) and `lisa_mmu.c`.
+MMU). Their member tables live with each MMU too: the 68030 PMMU's and the
+MC68851's (`pmmu030`, `pmmu851`) in `mmu.c`, the 68040's (`mmu040`) in
+`mmu040.c`, the PowerPC's in [ppc.c](../../../../src/core/cpu/ppc/ppc.c) and
+the Lisa's in `lisa_mmu.c`. The three 68K classes share their translate,
+walk, map and peek entries (`MMU68K_METHODS`, `mmu.h`).
 
 ## 1. Responsibilities & design
 

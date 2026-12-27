@@ -1065,12 +1065,6 @@ static uint32_t ppc_dbgif_translate(void *ctx, uint32_t logical, bool *ok) {
     return ppc_mmu_translate_debug((ppc_t *)ctx, logical, true, ok);
 }
 
-// The mac world on PDM is the user data context (the 68k emulator runs in
-// user mode); debug.mac resolves through it whatever the stop context.
-static uint32_t ppc_dbgif_translate_mac(void *ctx, uint32_t logical, bool *ok) {
-    return ppc_mmu_translate_mac((ppc_t *)ctx, logical, ok);
-}
-
 // The PPC register file for debug.frame: the GPRs, PC and the user and
 // supervisor control registers a debugger reads first.  The segment and BAT
 // registers stay on machine.cpu (the MMU view reads them there).
@@ -1138,13 +1132,46 @@ cpu_debug_if_t ppc_debug_if(ppc_t *p) {
                           .set_pc = ppc_dbgif_set_pc,
                           .disasm = ppc_dbgif_disasm,
                           .translate = ppc_dbgif_translate,
-                          .translate_mac = ppc_dbgif_translate_mac,
                           .arch = "ppc",
                           .regs = ppc_dbgif_regs,
                           .fpu = ppc_dbgif_fpu,
                           .translate_code = ppc_dbgif_translate_code,
                           .is_supervisor = ppc_dbgif_is_supervisor};
     return dif;
+}
+
+// === The memory map's translation (mem_translate_if_t) ======================
+
+// mem_translate_if_t.translate: the current context's translation (MSR, the
+// BATs and the page table), the fetch rules for `fetch`; the PowerPC's
+// privilege is MSR[PR], so `supervisor` is not consulted.
+static bool ppc_xif_translate(void *ctx, uint32_t logical, bool supervisor, bool fetch, uint32_t *phys,
+                              const char **space) {
+    (void)supervisor;
+    if (space)
+        *space = NULL;
+    bool ok = false;
+    uint32_t pa = ppc_mmu_translate_debug((ppc_t *)ctx, logical, !fetch, &ok);
+    *phys = ok ? pa : logical;
+    return ok;
+}
+
+// mem_translate_if_t.translate_world: the mac world on PDM is the user data
+// context (the 68K emulator runs in user mode); debug.mac resolves through it
+// whatever the stop context.
+static bool ppc_xif_translate_world(void *ctx, uint32_t logical, uint32_t *phys) {
+    bool ok = false;
+    uint32_t pa = ppc_mmu_translate_mac((ppc_t *)ctx, logical, &ok);
+    *phys = ok ? pa : logical;
+    return ok;
+}
+
+// The PowerPC MMU as the memory map carries it: a debug read is physical.
+static mem_translate_if_t ppc_translate_if(ppc_t *p) {
+    return (mem_translate_if_t){.ctx = p,
+                                .translate = ppc_xif_translate,
+                                .translate_world = ppc_xif_translate_world,
+                                .flags = MEM_XLATE_DEBUG_READS_PHYSICAL};
 }
 
 // === Object-model class =====================================================
@@ -1457,6 +1484,8 @@ static void *ppc_build_construct(struct object *self, const void *params, struct
     cfg->ppc = p;
     memory_cpu_hooks_t hooks = ppc_memory_hooks(p);
     memory_map_set_cpu_hooks(cfg->memory_map, &hooks);
+    mem_translate_if_t xif = ppc_translate_if(p);
+    memory_map_set_translate(cfg->memory_map, &xif);
     sched_cpu_if_t cif = ppc_sched_if(p);
     scheduler_attach_cpu(cfg->scheduler, &cif);
     ppc_bind_time(p, cfg->scheduler, cfg->machine->freq, pp->tb_hz);
@@ -1467,6 +1496,8 @@ static void ppc_build_destroy(void *state, struct config *cfg) {
     ppc_t *p = state;
     if (cfg->ppc == p)
         cfg->ppc = NULL;
+    if (cfg->memory_map)
+        memory_map_set_translate(cfg->memory_map, NULL);
     // The scheduler was built before the core and outlives it
     if (cfg->scheduler)
         scheduler_attach_cpu(cfg->scheduler, NULL);

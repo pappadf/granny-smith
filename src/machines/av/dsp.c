@@ -439,7 +439,6 @@ static cpu_debug_if_t dsp_debug_if(av_dsp_t *d) {
                           .set_pc = NULL,
                           .disasm = dsp_dbgif_disasm,
                           .translate = NULL,
-                          .translate_mac = NULL,
                           .arch = "dsp3210",
                           .regs = dsp_dbgif_regs,
                           .fpu = dsp_dbgif_fpu,

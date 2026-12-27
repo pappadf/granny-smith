@@ -1129,6 +1129,88 @@ bool lisa_mmu_debug_write(uint32_t addr, unsigned size, bool supervisor, uint32_
     return true;
 }
 
+// === The memory map's translation (mem_translate_if_t) ======================
+//
+// The segment MMU owns the bus: every access the fast path misses, and the
+// debugger's reads and writes, come here.  The functions above work on
+// g_lisa_mmu, the selected map's MMU, which the `selected` hook keeps.
+
+// mem_translate_if_t.translate: main memory has the physical address the
+// debugger reads; the I/O, ROM and descriptor spaces have none.
+static bool lisa_xif_translate(void *ctx, uint32_t logical, bool supervisor, bool fetch, uint32_t *phys,
+                               const char **space) {
+    (void)fetch; // the segment MMU makes no instruction/data distinction
+    const char *s = NULL;
+    uint32_t p = logical;
+    bool ok = lisa_mmu_translate(ctx, logical, supervisor, &p, &s);
+    *phys = ok ? p : logical;
+    if (space)
+        *space = (s && strcmp(s, "ram") == 0) ? NULL : s;
+    return ok;
+}
+
+// mem_translate_if_t.selected: the functions above find the MMU of the
+// selected map through g_lisa_mmu.
+static void lisa_xif_selected(void *ctx, bool selected) {
+    if (selected)
+        g_lisa_mmu = ctx;
+    else if (g_lisa_mmu == ctx)
+        g_lisa_mmu = NULL;
+}
+
+// The bus the MMU owns (mem_bus_owner_t), over the size-generic paths above.
+static uint32_t lisa_bus_read(void *ctx, uint32_t addr, unsigned size, bool supervisor) {
+    (void)ctx;
+    return lisa_read(addr, size, supervisor);
+}
+static void lisa_bus_write(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value) {
+    (void)ctx;
+    lisa_write(addr, size, supervisor, value);
+}
+static uint32_t lisa_bus_debug_read(void *ctx, uint32_t addr, unsigned size, bool supervisor) {
+    (void)ctx;
+    return lisa_mmu_debug_read(addr, size, supervisor);
+}
+static bool lisa_bus_debug_write(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value) {
+    (void)ctx;
+    return lisa_mmu_debug_write(addr, size, supervisor, value);
+}
+static uint32_t lisa_bus_debug_read_phys(void *ctx, uint32_t phys, unsigned size, bool *ok) {
+    (void)ctx;
+    return lisa_mmu_debug_read_phys(phys, size, ok);
+}
+static const mem_bus_owner_t lisa_bus = {.read = lisa_bus_read,
+                                         .write = lisa_bus_write,
+                                         .debug_read = lisa_bus_debug_read,
+                                         .debug_write = lisa_bus_debug_write,
+                                         .debug_read_phys = lisa_bus_debug_read_phys};
+
+// mem_translate_if_t.debug_view: the view the debugger's reads go through
+// (the memory map's MEM_VIEW_* and the context numbers, as the Lisa's views).
+static int lisa_xif_debug_view(void *ctx, int view) {
+    (void)ctx;
+    int lisa = view == MEM_VIEW_PHYSICAL ? LISA_VIEW_PHYSICAL : view == MEM_VIEW_CPU ? LISA_VIEW_CPU : view;
+    int prev = lisa_mmu_debug_view_set(lisa);
+    return prev == LISA_VIEW_PHYSICAL ? MEM_VIEW_PHYSICAL : prev == LISA_VIEW_CPU ? MEM_VIEW_CPU : prev;
+}
+
+// mem_translate_if_t.mac_world: the Macintosh system runs only under MacWorks.
+static bool lisa_xif_mac_world(void *ctx) {
+    (void)ctx;
+    return lisa_mmu_runs_macworks();
+}
+
+// The Lisa MMU's translation as the memory map carries it.
+static mem_translate_if_t lisa_translate_if(lisa_mmu_t *m) {
+    return (mem_translate_if_t){.ctx = m,
+                                .translate = lisa_xif_translate,
+                                .debug_view = lisa_xif_debug_view,
+                                .mac_world = lisa_xif_mac_world,
+                                .selected = lisa_xif_selected,
+                                .bus = &lisa_bus,
+                                .flags = MEM_XLATE_NO_PREDECODE};
+}
+
 // === Object model: machine.board.mmu on the Lisa ============================
 //
 // The segment MMU is real hardware with its own translation; before this node
@@ -1432,13 +1514,14 @@ static void *lisa_mmu_build_construct(struct object *self, const void *params, s
                                   memory_rom_size(mem), p->ram_high);
     if (!m)
         return NULL;
-    memory_map_set_lisa_mmu(mem, m); // the slow path's g_lisa_mmu
+    mem_translate_if_t xif = lisa_translate_if(m);
+    memory_map_set_translate(mem, &xif); // the map's translation, and the bus it owns
     lisa_mmu_set_clock(m, cfg->scheduler); // cycle source for the retrace status bit
     return m;
 }
 static void lisa_mmu_build_destroy(void *state, struct config *cfg) {
     if (cfg->memory_map)
-        memory_map_set_lisa_mmu(cfg->memory_map, NULL);
+        memory_map_set_translate(cfg->memory_map, NULL);
     lisa_mmu_delete(state);
 }
 // The Lisa MMU's entry

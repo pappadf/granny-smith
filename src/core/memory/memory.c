@@ -9,7 +9,6 @@
 // ============================================================================
 
 #include "memory.h"
-#include "lisa_mmu.h"
 #include "memory_class.h"
 #include "mmu.h"
 #include "out.h"
@@ -162,6 +161,11 @@ bool g_user_soa_reserved = false;
 void (*g_mem_map_changed)(void) = NULL;
 uint32_t (*g_mem_logical_xlate)(void *ctx, uint32_t addr, bool *ok) = NULL;
 void *g_mem_logical_xlate_ctx = NULL;
+// The selected map's translation (NULL: none), and the bus its MMU owns, if
+// it owns one (mem_translate_if_t.bus), for the slow paths' one-load test.
+static const mem_translate_if_t *g_mem_xlate = NULL;
+static const mem_bus_owner_t *g_mem_bus = NULL;
+static void *g_mem_bus_ctx = NULL;
 
 // Slow-path access counter (diagnostic; exposed as memory.slowpath_count)
 uint64_t g_mem_slowpath_count = 0;
@@ -253,7 +257,7 @@ typedef struct memory {
     // What the machine hangs on its map (aliased while selected).
     memory_cpu_hooks_t cpu_hooks;
     struct mmu_state *pmmu;
-    struct lisa_mmu *lisa_mmu;
+    mem_translate_if_t xlate; // the MMU's translation (xlate.translate NULL: none)
 
     // The board's bus-error window as built, and the one the CPU decodes now
     // (an owner's cpu_decode may change it; aliased by g_bus_err_lo/hi while
@@ -1286,12 +1290,11 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
             return dev_desc_read((const mem_dev_desc_t *)e, addr, size);
     }
 
-    // Lisa segment MMU owns translation, routing, and bus errors for Lisa/XL
-    // machines (its SoA stays empty so every access reaches here).
-    if (__builtin_expect(g_lisa_mmu != NULL, 0))
-        return size == 1   ? lisa_mmu_read8(addr, supervisor)
-               : size == 2 ? lisa_mmu_read16(addr, supervisor)
-                           : lisa_mmu_read32(addr, supervisor);
+    // An MMU that owns the bus (the Lisa's segment MMU) translates, routes
+    // and raises bus errors itself (its SoA stays empty so every access
+    // reaches here).
+    if (__builtin_expect(g_mem_bus != NULL, 0))
+        return g_mem_bus->read(g_mem_bus_ctx, addr, size, supervisor);
 
     // A byte can never straddle a page, so this is constant-true for size 1.
     const bool in_page = (size == 1) || ((addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size);
@@ -1474,8 +1477,8 @@ static inline void debug_dev_write(const page_entry_t *pe, uint32_t phys, unsign
 static uint32_t debug_read_n(uint32_t addr, unsigned size) {
     addr &= g_address_mask;
     bool super = g_active_read == g_supervisor_read;
-    if (__builtin_expect(g_lisa_mmu != NULL, 0))
-        return lisa_mmu_debug_read(addr, size, super);
+    if (__builtin_expect(g_mem_bus != NULL, 0))
+        return g_mem_bus->debug_read(g_mem_bus_ctx, addr, size, super);
     uint32_t ones = size == 4 ? 0xFFFFFFFFu : (1u << (size * 8)) - 1; // the unmapped sentinel
     // Single-page reads hit the device's own width handler
     if ((addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size) {
@@ -1518,10 +1521,11 @@ uint32_t memory_debug_read_phys(uint32_t phys, unsigned size, bool *ok) {
         *ok = false;
     if (size != 1 && size != 2 && size != 4)
         return 0;
-    // The Lisa's physical main memory is not the logical page table: its
-    // own MMU owns the RAM (and its I/O and ROM spaces have no physical name).
-    if (__builtin_expect(g_lisa_mmu != NULL, 0))
-        return lisa_mmu_debug_read_phys(phys, size, ok);
+    // Under an MMU that owns the bus (the Lisa's), physical main memory is
+    // not the logical page table: the MMU owns the RAM (and its other
+    // spaces have no physical name).
+    if (__builtin_expect(g_mem_bus != NULL, 0))
+        return g_mem_bus->debug_read_phys(g_mem_bus_ctx, phys, size, ok);
     uint32_t value = 0;
     for (unsigned i = 0; i < size; i++) { // byte-wise: an access may straddle pages
         uint32_t a = phys + i;
@@ -1559,7 +1563,7 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len) {
         // Try to memcpy the whole chunk straight out of the page's host backing.
         // Translate through the MMU per page (offset preserved, so the chunk
         // stays inside one physical page) so this stays fast in 32-bit mode too.
-        if (__builtin_expect(g_lisa_mmu == NULL, 1)) {
+        if (__builtin_expect(g_mem_bus == NULL, 1)) {
             uint32_t phys = a;
             bool ok = !(g_mmu && g_mmu->enabled) ||
                       mmu_translate_checked(g_mmu, a, g_active_read == g_supervisor_read, &phys);
@@ -1597,8 +1601,8 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len) {
 static bool debug_write_n(uint32_t addr, unsigned size, uint32_t value) {
     addr &= g_address_mask;
     bool super = g_active_write == g_supervisor_write;
-    if (__builtin_expect(g_lisa_mmu != NULL, 0))
-        return lisa_mmu_debug_write(addr, size, super, value);
+    if (__builtin_expect(g_mem_bus != NULL, 0))
+        return g_mem_bus->debug_write(g_mem_bus_ctx, addr, size, super, value);
     if ((addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size) {
         uint32_t phys = addr;
         if (g_mmu && g_mmu->enabled && !mmu_translate_checked(g_mmu, addr, super, &phys))
@@ -1700,14 +1704,9 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
         }
     }
 
-    // Lisa segment MMU owns translation, routing and bus errors for Lisa/XL.
-    if (__builtin_expect(g_lisa_mmu != NULL, 0)) {
-        if (size == 1)
-            lisa_mmu_write8(addr, supervisor, (uint8_t)value);
-        else if (size == 2)
-            lisa_mmu_write16(addr, supervisor, (uint16_t)value);
-        else
-            lisa_mmu_write32(addr, supervisor, value);
+    // An MMU that owns the bus (the Lisa's) routes the write itself.
+    if (__builtin_expect(g_mem_bus != NULL, 0)) {
+        g_mem_bus->write(g_mem_bus_ctx, addr, size, supervisor, value);
         return;
     }
 
@@ -2595,7 +2594,14 @@ void memory_map_select(memory_map_t *mem) {
     g_mem_logical_xlate = mem ? mem->cpu_hooks.logical_xlate : NULL;
     g_mem_logical_xlate_ctx = mem ? mem->cpu_hooks.ctx : NULL;
     g_mmu = mem ? mem->pmmu : NULL;
-    g_lisa_mmu = mem ? mem->lisa_mmu : NULL;
+    // The translation: the previous map's MMU is no longer the selected one
+    if (prev && prev != mem && prev->xlate.selected)
+        prev->xlate.selected(prev->xlate.ctx, false);
+    g_mem_xlate = (mem && mem->xlate.translate) ? &mem->xlate : NULL;
+    g_mem_bus = g_mem_xlate ? g_mem_xlate->bus : NULL;
+    g_mem_bus_ctx = g_mem_xlate ? g_mem_xlate->ctx : NULL;
+    if (g_mem_xlate && g_mem_xlate->selected)
+        g_mem_xlate->selected(g_mem_xlate->ctx, true);
     if (mem && mem->cpu_hooks.selected)
         mem->cpu_hooks.selected(mem->cpu_hooks.ctx);
 }
@@ -2612,10 +2618,42 @@ void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu) {
         g_mmu = mmu;
 }
 
-void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu) {
-    mem->lisa_mmu = mmu;
-    if (g_installed_map == mem)
-        g_lisa_mmu = mmu;
+void memory_map_set_translate(memory_map_t *mem, const mem_translate_if_t *xif) {
+    if (!mem)
+        return;
+    bool selected = g_installed_map == mem;
+    if (selected && mem->xlate.selected)
+        mem->xlate.selected(mem->xlate.ctx, false); // the MMU it had is leaving
+    mem->xlate = xif ? *xif : (mem_translate_if_t){0};
+    if (selected) {
+        g_mem_xlate = mem->xlate.translate ? &mem->xlate : NULL;
+        g_mem_bus = g_mem_xlate ? g_mem_xlate->bus : NULL;
+        g_mem_bus_ctx = g_mem_xlate ? g_mem_xlate->ctx : NULL;
+        if (g_mem_xlate && g_mem_xlate->selected)
+            g_mem_xlate->selected(g_mem_xlate->ctx, true);
+    }
+}
+
+const mem_translate_if_t *memory_translate_if(void) {
+    return g_mem_xlate;
+}
+
+bool memory_translate(uint32_t logical, bool supervisor, bool fetch, uint32_t *phys, const char **space) {
+    if (space)
+        *space = NULL;
+    if (!g_mem_xlate) {
+        *phys = logical; // no MMU: logical is physical
+        return true;
+    }
+    return g_mem_xlate->translate(g_mem_xlate->ctx, logical, supervisor, fetch, phys, space);
+}
+
+bool memory_predecode_ok(void) {
+    return !g_mem_xlate || !(g_mem_xlate->flags & MEM_XLATE_NO_PREDECODE);
+}
+
+bool memory_paging_on(void) {
+    return g_mem_xlate && g_mem_xlate->paging_on && g_mem_xlate->paging_on(g_mem_xlate->ctx);
 }
 
 // ============================================================================
