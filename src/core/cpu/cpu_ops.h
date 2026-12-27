@@ -197,6 +197,22 @@ static inline int quick_data(uint16_t op) {
 #define UPDATE_C_SHIFT_L(data, count)      CC_C = count && (count <= BITS(data)) && (data & 1u << (BITS(data) - count))
 #define UPDATE_C_SHIFT_R(data, count, res) CC_C = count && (count > BITS(data) ? res : data & 1u << (count - 1))
 
+// ASL's V: the MSB changed at some point during the shift.  The sign bit of
+// data smeared over the top count+1 bits, XORed with data, keeps every bit
+// that differs from the sign; any of them that survives the final shift sets
+// V.  Both shift counts are masked to the operand width: a count >= bits is
+// reachable (Dx & $3F yields 0-63, ASL.B #8 yields 8), which makes the inner
+// >> count and the then-negative (bits - count - 1) undefined.  The ||
+// short-circuits whenever data != 0, so the unmasked form was only reached
+// with data == 0, where its accidental answer happened to be right.  Masking
+// is a no-op for every count below the width.  One macro for the switch core
+// (ASHIFT_LEFT) and the predecoded executor (PD_B_ASL).
+#define UPDATE_V_ASL(bits, data, count, res)                                                                           \
+    CC_V =                                                                                                             \
+        (!(res) && (data)) ||                                                                                          \
+        (UINT(bits))((UINT(bits))((INT(bits))((1u << ((bits) - 1)) & (data)) >> ((count) & ((bits) - 1))) ^ (data)) >> \
+            (((bits) - (count) - 1) & ((bits) - 1))
+
 // Generic SUB.  The UPDATE_V/N/Z steps never touch C, so SUB/ADD can copy
 // the finished C into X last (CC_X = CC_C) -- keep it that way.
 #define GENERIC_SUB(dst, src, res)                                                                                     \
@@ -486,25 +502,15 @@ static inline int quick_data(uint16_t op) {
     UPDATE_X_SHIFT(c);                                                                                                 \
     UPDATE_NZ_CLEAR_V(r);
 
-// Arithmetic shift left.  Both shift counts in the V term are masked to the
-// operand width: a count >= bits is reachable (DX & $3F yields 0-63, and
-// ASL.B #8 yields 8), which makes the inner >> c and the then-negative
-// (bits - c - 1) undefined.  The || short-circuits whenever d != 0, so the
-// UB is only reached with d == 0, where the accidental answer happens to be
-// correct -- latent rather than wrong.  Masking is a no-op for every count
-// below the width, so defined inputs are unaffected.
+// Arithmetic shift left; V by UPDATE_V_ASL (shared with the predecoded
+// executor).
 #define ASHIFT_LEFT(bits, data, count, op)                                                                             \
     SHIFT_COMMON(bits, data, count, op);                                                                               \
     UPDATE_C_SHIFT_L(d, c);                                                                                            \
     UPDATE_X_SHIFT(c);                                                                                                 \
     UPDATE_N(r);                                                                                                       \
     UPDATE_Z(r);                                                                                                       \
-    /* V: the MSB changed at some point during the shift.  asl_sign_ is d's */                                         \
-    /* sign bit smeared over the top c+1 bits; any of those bits of d that */                                          \
-    /* differ from it survive the final shift and make asl_flip_ non-zero. */                                          \
-    UINT(bits) asl_sign_ = (UINT(bits))((INT(bits))((1u << (bits - 1)) & d) >> (c & (bits - 1)));                      \
-    UINT(bits) asl_flip_ = (UINT(bits))((asl_sign_ ^ d) >> ((bits - c - 1) & (bits - 1)));                             \
-    CC_V = (!r && d) || asl_flip_;
+    UPDATE_V_ASL(bits, d, c, r);
 
 #define LSHIFT_LEFT(bits, data, count, op)                                                                             \
     SHIFT_COMMON(bits, data, count, op);                                                                               \
@@ -800,30 +806,41 @@ static inline int quick_data(uint16_t op) {
 #define OP_RTS   OP(POP32(PC))
 #define OP_TRAPV OP(if (CC_V) EXC_TRAPV())
 #define OP_RTR   OP(uint16_t ccr; POP16(ccr); WRITE_CCR(ccr); POP32(PC))
+// LINK's body, shared with the predecoded executor (PDF_LINK_W/L): push An,
+// then An <- SP, then SP += disp (M68000PRM §8.1), the register updates
+// committed only if the push did not fault, so a Format-$B retry re-runs the
+// instruction from intact registers.  AN and SPR are the two register
+// lvalues (the same one for LINK A7), DISP the sign-extended displacement.
+#define LINK_BODY(AN, SPR, DISP)                                                                                       \
+    do {                                                                                                               \
+        uint32_t link_an_ = (AN);                                                                                      \
+        WRITE32((SPR) - 4, link_an_);                                                                                  \
+        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
+            (SPR) -= 4;                                                                                                \
+            (AN) = (SPR);                                                                                              \
+            (SPR) += (DISP);                                                                                           \
+        }                                                                                                              \
+    } while (0)
+// UNLK's body, shared with the predecoded executor (PDF_UNLK): read the saved
+// An through An and commit SP/An only if the read did not fault, so a
+// Format-$B retry re-runs UNLK from intact registers.
+#define UNLK_BODY(AN, SPR)                                                                                             \
+    do {                                                                                                               \
+        uint32_t unlk_v_ = READ32(AN);                                                                                 \
+        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
+            (SPR) = (AN) + 4;                                                                                          \
+            (AN) = unlk_v_;                                                                                            \
+        }                                                                                                              \
+    } while (0)
 // LINK: fetch the displacement word *before* mutating any register, so a
 // page-cross fault on the immediate restarts the instruction cleanly (the
-// pre-PUSH/AY-update state is untouched). M68000PRM §8.1: An is pushed,
-// then An <- SP, then SP += disp.
+// pre-PUSH/AY-update state is untouched).
 #define OP_LINK                                                                                                        \
     OP({                                                                                                               \
         int32_t disp_ = (int32_t)(int16_t)FETCH16();                                                                   \
-        uint32_t ay_ = AY;                                                                                             \
-        PUSH(ay_);                                                                                                     \
-        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
-            AY = SP;                                                                                                   \
-            SP += disp_;                                                                                               \
-        }                                                                                                              \
+        LINK_BODY(AY, SP, disp_);                                                                                      \
     })
-// Read the saved An through AY and commit SP/An only if the read did not
-// fault, so a Format-$B retry re-runs UNLK from intact registers.
-#define OP_UNLK                                                                                                        \
-    OP({                                                                                                               \
-        uint32_t a_ = READ32(AY);                                                                                      \
-        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
-            SP = AY + 4;                                                                                               \
-            AY = a_;                                                                                                   \
-        }                                                                                                              \
-    })
+#define OP_UNLK               OP(UNLK_BODY(AY, SP))
 #define OP_NOP                OP(/* no-op */)
 #define OP_MOVE_AN_USP        OP(SUPER(SET_USP(A(EA_REG))))
 #define OP_MOVE_USP_AN        OP(SUPER(A(EA_REG) = GET_USP()))
@@ -1744,12 +1761,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_LINK_L_AN_DISP                                                                                              \
     OP({                                                                                                               \
         int32_t disp_ = (int32_t)FETCH32();                                                                            \
-        uint32_t a_ = AY;                                                                                              \
-        PUSH(a_);                                                                                                      \
-        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
-            AY = SP;                                                                                                   \
-            SP += disp_;                                                                                               \
-        }                                                                                                              \
+        LINK_BODY(AY, SP, disp_);                                                                                      \
     })
 
 // --- PBcc, PSAVE, PRESTORE: MC68851 instructions the MC68030 does not have ---

@@ -734,7 +734,7 @@ PD_DEF_ST_INC_DEC(32)
         UPDATE_X_SHIFT(c);                                                                                             \
         UPDATE_N(r);                                                                                                   \
         UPDATE_Z(r);                                                                                                   \
-        CC_V = (!r && d) || (UINT(bits))((INT(bits))(1u << (bits - 1) & d) >> c ^ d) >> (bits - c - 1);                \
+        UPDATE_V_ASL(bits, d, c, r);                                                                                   \
     } else {                                                                                                           \
         uint32_t _cc = c && (c <= BITS(d)) && (d & 1u << (BITS(d) - c));                                               \
         CC_X = (c && _cc) || (!c && CC_X);                                                                             \
@@ -1274,32 +1274,19 @@ top:
         case PDF_UNLK: {
             PD_ENTER(1);
             PD_MAT(1);
-            // Read through An before SP moves, and commit only if the read
-            // did not fault, as the switch core's OP_UNLK does: the retry
-            // rollback (exception_bus_error_retry) cannot restore UNLK A7.
-            uint32_t _v = READ32(PD_R(e.a));
-            if (__builtin_expect(!g_bus_error_pending, 1)) {
-                PD_SP = PD_R(e.a) + 4;
-                PD_R(e.a) = _v;
-            }
+            UNLK_BODY(PD_R(e.a), PD_SP);
             PD_NEXT(1);
         }
         case PDF_LINK_W: {
             PD_ENTER(2);
             PD_MAT(2);
-            uint32_t _ay = PD_R(e.a);
-            PD_PUSH32(_ay);
-            PD_R(e.a) = PD_SP;
-            PD_SP += (uint32_t)(int32_t)e.c;
+            LINK_BODY(PD_R(e.a), PD_SP, (uint32_t)(int32_t)e.c);
             PD_NEXT(2);
         }
         case PDF_LINK_L: {
             PD_ENTER(3);
             PD_MAT(3);
-            uint32_t _a = PD_R(e.a);
-            PD_PUSH32(_a);
-            PD_R(e.a) = PD_SP;
-            PD_SP += e.c;
+            LINK_BODY(PD_R(e.a), PD_SP, e.c);
             PD_NEXT(3);
         }
         case PDF_PEA_IND: {

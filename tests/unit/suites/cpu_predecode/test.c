@@ -174,6 +174,56 @@ TEST(test_differential) {
     predecode_set_enabled(false);
 }
 
+// ASL Dx,Dy with a count at or past the operand width (Dx & 63 reaches 63):
+// the result is 0, V is set exactly when any bit of the operand was set (the
+// MSB changed on the way out), C and X are the last bit shifted out.  Both
+// executors compute V with one macro (UPDATE_V_ASL), whose shift counts are
+// masked to the width: the predecoded handler once shifted by the raw count
+// and by a negative (width - count - 1), which is undefined.
+TEST(test_asl_count_past_width) {
+    static const uint16_t ops[3] = {0xE320, 0xE360, 0xE3A0}; // ASL.B/W/L D1,D0
+    static const int widths[3] = {8, 16, 32};
+    static const uint32_t data[] = {0, 1, 0x80, 0x8000, 0x80000000u, 0xFFFFFFFFu, 0x40, 0x55555555u};
+    static const uint32_t counts[] = {7, 8, 9, 15, 16, 17, 31, 32, 33, 63};
+    for (int sz = 0; sz < 3; sz++) {
+        emit(0x1000, 3, 0x4E71, ops[sz], 0x60FE); // NOP; ASL D1,D0; BRA.S self
+        uint32_t mask = widths[sz] == 32 ? 0xFFFFFFFFu : (1u << widths[sz]) - 1;
+        for (size_t di = 0; di < sizeof(data) / sizeof(data[0]); di++) {
+            for (size_t ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ci++) {
+                uint32_t c = counts[ci];
+                if ((int)c < widths[sz])
+                    continue;
+                uint32_t d = data[di] | 0x12345600u; // the bits above the operand must survive
+                uint32_t ref_d0 = 0, ref_sr = 0;
+                for (int pd = 0; pd <= 1; pd++) {
+                    predecode_set_enabled(pd != 0);
+                    predecode_reset();
+                    reset_cpu(0x1000);
+                    cpu_set_dn(CPU, 0, widths[sz] == 32 ? data[di] : d);
+                    cpu_set_dn(CPU, 1, c);
+                    run(2, 1000);
+                    uint32_t d0 = cpu_get_dn(CPU, 0);
+                    uint32_t sr = cpu_get_sr(CPU) & 0x1F;
+                    uint32_t op = (widths[sz] == 32 ? data[di] : d) & mask;
+                    // Expected: result 0, Z set, V = operand non-zero, C = X = bit 0 when
+                    // the count equals the width (the last bit out), else 0.
+                    uint32_t cx = ((int)c == widths[sz]) ? (op & 1) : 0;
+                    uint32_t want_sr = 0x04 | (op ? 0x02 : 0) | (cx ? 0x11 : 0);
+                    ASSERT_EQ_INT((int)want_sr, (int)sr);
+                    ASSERT_EQ_INT(0, (int)(d0 & mask));
+                    if (pd == 0) {
+                        ref_d0 = d0, ref_sr = sr;
+                    } else {
+                        ASSERT_EQ_INT((int)ref_d0, (int)d0);
+                        ASSERT_EQ_INT((int)ref_sr, (int)sr);
+                    }
+                }
+            }
+        }
+    }
+    predecode_set_enabled(false);
+}
+
 // A store through the guest path into cached code takes effect at the next
 // execution (invalidation), including when the program patches itself.
 TEST(test_self_modifying) {
@@ -446,6 +496,7 @@ int main(void) {
     }
     RUN(test_basic_loop);
     RUN(test_differential);
+    RUN(test_asl_count_past_width);
     RUN(test_self_modifying);
     RUN(test_invalidate_lookback);
     RUN(test_host_written);
