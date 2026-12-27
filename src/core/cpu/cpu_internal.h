@@ -851,23 +851,20 @@ static inline void cpu_select_soa(bool supervisor) {
     g_active_write = supervisor ? g_supervisor_write : g_user_write;
 }
 
-// Enter supervisor mode on the interrupt stack for exception processing.
-// From user mode: save A7 to USP, load the supervisor stack, set S, clear M,
-// and repoint the active SoA so the frame push and vector fetch walk the
-// supervisor MMU view.  From master mode (68020+): save A7 to MSP and switch
-// to ISP.  The way back is write_sr, which RTE goes through.
+// Enter supervisor mode for exception processing.  The frame goes on the
+// active supervisor stack (MC68030UM 8.1): from user mode, save A7 to USP and
+// load the stack SR.M selects (MSP with M set on the 68020+, the interrupt
+// stack otherwise), set S, and repoint the active SoA so the frame push and
+// vector fetch walk the supervisor MMU view; in supervisor mode A7 already is
+// that stack.  M is left as it is: only an interrupt clears it, after its
+// frame (exception_interrupt).  The way back is write_sr, which RTE goes
+// through.
 static inline void enter_exception_supervisor(cpu_t *restrict cpu) {
     if (!cpu->supervisor) {
         cpu->usp = cpu->a[7];
         cpu->a[7] = (cpu->m && CPU_IS_020PLUS(cpu)) ? cpu->msp : cpu->ssp;
         cpu->supervisor = 1;
-        cpu->m = 0; // exceptions always switch to ISP (M=0)
         cpu_select_soa(true);
-    } else if (cpu->m && CPU_IS_020PLUS(cpu)) {
-        // In supervisor+master mode: switch to ISP for the exception frame
-        cpu->msp = cpu->a[7];
-        cpu->a[7] = cpu->ssp;
-        cpu->m = 0;
     }
 }
 
@@ -946,6 +943,27 @@ static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, 
         }
     }
     exception_format(cpu, vector, pc, sr, format);
+}
+
+// Take an interrupt (68000-68040).  The format $0 frame goes on the active
+// supervisor stack like any exception's.  On the 68020+ with SR.M set that is
+// the master stack, and the processor then clears M and pushes a format $1
+// throwaway frame on the interrupt stack: the same PC and vector, and the
+// same SR with S set (MC68030UM 8.1.9).  RTE of the throwaway frame pops it
+// and continues with the frame on the stack its SR selects.
+static inline void exception_interrupt(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr) {
+    exception_format(cpu, vector, pc, sr, 0);
+    if (__builtin_expect(CPU_IS_020PLUS(cpu) && cpu->m, 0)) {
+        cpu->msp = cpu->a[7];
+        cpu->a[7] = cpu->ssp;
+        cpu->m = 0;
+        cpu->a[7] -= 2;
+        memory_write_uint16(cpu->a[7], (uint16_t)((1u << 12) | (vector & 0x0FFF)));
+        cpu->a[7] -= 4;
+        memory_write_uint32(cpu->a[7], pc);
+        cpu->a[7] -= 2;
+        memory_write_uint16(cpu->a[7], (uint16_t)(sr | 0x2000));
+    }
 }
 
 // Push the MC68040 format $7 access-error frame (30 words, MC68040UM §8.4.4).
@@ -1300,7 +1318,7 @@ static inline void cpu_check_interrupt(cpu_t *restrict cpu) {
         if (cpu->ipl == 7)
             cpu->nmi_edge = 0;
         cpu->interrupt_mask = cpu->ipl;
-        exception(cpu, M68K_VEC_SPURIOUS + 4 * cpu->ipl, cpu->pc, sr); // vector includes VBR on 68030
+        exception_interrupt(cpu, M68K_VEC_SPURIOUS + 4 * cpu->ipl, cpu->pc, sr); // vector includes VBR on 68030
     }
 }
 
@@ -1361,7 +1379,11 @@ static inline void cpu_sp_write(cpu_t *cpu, cpu_sp_t which, uint32_t val) {
         cpu->ssp = val;
 }
 
-static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
+// The state half of an SR write: the stack switch the S and M bits imply, the
+// trace bits, the SoA view, the mask and the CCR.  write_sr adds what follows
+// an SR write at an instruction boundary; RTE of a throwaway frame uses this
+// half alone, since it pops another frame before the instruction ends.
+static inline void write_sr_state(cpu_t *restrict cpu, uint16_t sr) {
     bool new_s = (sr >> 13) & 1;
 
     if (CPU_IS_020PLUS(cpu)) {
@@ -1443,6 +1465,13 @@ static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
     cpu->supervisor = new_s;
     cpu->interrupt_mask = (sr >> 8) & 7;
     write_ccr(cpu, sr);
+}
+
+// Write SR (every SR write: MOVE/ANDI/EORI/ORI to SR, STOP, RTE): the state
+// change, then the trace arming, a newly unmasked interrupt and the bus-error
+// latch.
+static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
+    write_sr_state(cpu, sr);
     // Arm tracing at the right instruction.  The decoders sample T1
     // once per SPRINT, so an instruction that SETS T1 mid-sprint would not
     // start tracing until the next sprint -- potentially thousands of

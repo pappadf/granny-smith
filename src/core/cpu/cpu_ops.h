@@ -1456,68 +1456,81 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 // --- RTE: Return from Exception (68030 format word parsing) ---
 #define OP_RTE                                                                                                         \
     OP(SUPER({                                                                                                         \
-        /* Read SR, PC, format from stack without advancing SP */                                                      \
-        uint16_t sr_ = memory_read_uint16(SP);                                                                         \
-        uint32_t pc_ = memory_read_uint32(SP + 2);                                                                     \
-        uint16_t fmt_ = memory_read_uint16(SP + 6);                                                                    \
-        int format_ = (fmt_ >> 12) & 0xF;                                                                              \
-        int offset_ = 8; /* base frame size: SR(2) + PC(4) + fmt/vec(2) */                                             \
-        int fmterr_ = 0;                                                                                               \
-        switch (format_) {                                                                                             \
-        case 0x0:                                                                                                      \
-            break; /* 4-word frame, no extra data */                                                                   \
-        case 0x2:                                                                                                      \
-            offset_ += 4;                                                                                              \
-            break; /* 6-word frame: +instruction address */                                                            \
-        case 0x3: /* 68040 FP post-instruction frame: +effective address */                                            \
-            if (CPU_IS_68040(cpu))                                                                                     \
+        for (;;) {                                                                                                     \
+            /* Read SR, PC, format from stack without advancing SP */                                                  \
+            uint16_t sr_ = memory_read_uint16(SP);                                                                     \
+            uint32_t pc_ = memory_read_uint32(SP + 2);                                                                 \
+            uint16_t fmt_ = memory_read_uint16(SP + 6);                                                                \
+            int format_ = (fmt_ >> 12) & 0xF;                                                                          \
+            int offset_ = 8; /* base frame size: SR(2) + PC(4) + fmt/vec(2) */                                         \
+            int fmterr_ = 0;                                                                                           \
+            if (format_ == 0x1) {                                                                                      \
+                /* Throwaway four-word frame (an interrupt taken with M set): */                                       \
+                /* pop it, take its SR -- which selects the stack the next   */                                        \
+                /* frame is on -- and start over (MC68030UM 8.1.11).  The SR */                                        \
+                /* write is the state half only: no interrupt is taken and   */                                        \
+                /* nothing is armed until the RTE ends.                      */                                        \
+                SP += 8;                                                                                               \
+                write_sr_state(cpu, sr_);                                                                              \
+                continue;                                                                                              \
+            }                                                                                                          \
+            switch (format_) {                                                                                         \
+            case 0x0:                                                                                                  \
+                break; /* 4-word frame, no extra data */                                                               \
+            case 0x2:                                                                                                  \
                 offset_ += 4;                                                                                          \
-            else                                                                                                       \
+                break; /* 6-word frame: +instruction address */                                                        \
+            case 0x3: /* 68040 FP post-instruction frame: +effective address */                                        \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    offset_ += 4;                                                                                      \
+                else                                                                                                   \
+                    fmterr_ = 1;                                                                                       \
+                break;                                                                                                 \
+            case 0x7:                                                                                                  \
+                /* MC68040 access error (30-word) frame.  Writebacks are never  */                                     \
+                /* pending in this functional model, so the WBxS fields the     */                                     \
+                /* handler may have completed are simply discarded.             */                                     \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    offset_ += 52;                                                                                     \
+                else                                                                                                   \
+                    fmterr_ = 1;                                                                                       \
+                break;                                                                                                 \
+            /* $9/$A/$B are 68020/030 frames; the 68040 defines only $0-$4 and */                                      \
+            /* $7 (MC68040UM §8.4) and takes a format error on anything else.  */                                     \
+            case 0x9: /* coprocessor mid-instruction (+12) */                                                          \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    fmterr_ = 1;                                                                                       \
+                else                                                                                                   \
+                    offset_ += 12;                                                                                     \
+                break;                                                                                                 \
+            case 0xA: /* short bus fault (+24) */                                                                      \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    fmterr_ = 1;                                                                                       \
+                else                                                                                                   \
+                    offset_ += 24;                                                                                     \
+                break;                                                                                                 \
+            case 0xB: /* long bus fault (+84) */                                                                       \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    fmterr_ = 1;                                                                                       \
+                else                                                                                                   \
+                    offset_ += 84;                                                                                     \
+                break;                                                                                                 \
+            default:                                                                                                   \
                 fmterr_ = 1;                                                                                           \
+                break;                                                                                                 \
+            }                                                                                                          \
+            if (fmterr_) {                                                                                             \
+                /* Invalid format: clear trace bits, format error (vector 14) */                                       \
+                /* SP is NOT advanced; stacked SR is the current (pre-RTE) SR */                                       \
+                cpu->trace = 0;                                                                                        \
+                exception(cpu, M68K_VEC_FORMAT, cpu->instruction_pc, GET_SR());                                        \
+            } else {                                                                                                   \
+                /* Valid format: advance SP past entire frame, apply new SR and PC */                                  \
+                SP += offset_;                                                                                         \
+                PC = pc_;                                                                                              \
+                SET_SR(sr_);                                                                                           \
+            }                                                                                                          \
             break;                                                                                                     \
-        case 0x7:                                                                                                      \
-            /* MC68040 access error (30-word) frame.  Writebacks are never  */                                         \
-            /* pending in this functional model, so the WBxS fields the     */                                         \
-            /* handler may have completed are simply discarded.             */                                         \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                offset_ += 52;                                                                                         \
-            else                                                                                                       \
-                fmterr_ = 1;                                                                                           \
-            break;                                                                                                     \
-        /* $9/$A/$B are 68020/030 frames; the 68040 defines only $0-$4 and */                                          \
-        /* $7 (MC68040UM §8.4) and takes a format error on anything else.  */                                         \
-        case 0x9: /* coprocessor mid-instruction (+12) */                                                              \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                fmterr_ = 1;                                                                                           \
-            else                                                                                                       \
-                offset_ += 12;                                                                                         \
-            break;                                                                                                     \
-        case 0xA: /* short bus fault (+24) */                                                                          \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                fmterr_ = 1;                                                                                           \
-            else                                                                                                       \
-                offset_ += 24;                                                                                         \
-            break;                                                                                                     \
-        case 0xB: /* long bus fault (+84) */                                                                           \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                fmterr_ = 1;                                                                                           \
-            else                                                                                                       \
-                offset_ += 84;                                                                                         \
-            break;                                                                                                     \
-        default:                                                                                                       \
-            fmterr_ = 1;                                                                                               \
-            break;                                                                                                     \
-        }                                                                                                              \
-        if (fmterr_) {                                                                                                 \
-            /* Invalid format: clear trace bits, format error (vector 14) */                                           \
-            /* SP is NOT advanced; stacked SR is the current (pre-RTE) SR */                                           \
-            cpu->trace = 0;                                                                                            \
-            exception(cpu, M68K_VEC_FORMAT, cpu->instruction_pc, GET_SR());                                            \
-        } else {                                                                                                       \
-            /* Valid format: advance SP past entire frame, apply new SR and PC */                                      \
-            SP += offset_;                                                                                             \
-            PC = pc_;                                                                                                  \
-            SET_SR(sr_);                                                                                               \
         }                                                                                                              \
     }))
 
