@@ -6,8 +6,12 @@
 // printers speak -- the LaserWriter (appletalk_printer.c) and the
 // ImageWriter's LocalTalk Option card (appletalk_imagewriter.c): the shared
 // timing, the status-reply prefix, the OpenConn acceptance rule, the
-// SendData and CloseConn requests and the session predicate, once.  Each
-// printer keeps its own session state, data sink and status payload.
+// SendData and CloseConn requests and the session predicate, once -- and
+// the session itself (pap_session_t): the connection, its client, the
+// SendData pacing with the gap and connection timers, the Tickle, the
+// workstation's held reads.  A printer supplies what differs through its
+// callback table (pap_session_ops_t): what it does with the data, when a
+// read may go out, and what a timeout or a finished read means to its job.
 //
 // Sources: Inside AppleTalk, 2nd ed., ch. 10 (PAP); Technical Note NW20.
 
@@ -85,5 +89,101 @@ atp_request_handle_t *pap_submit_tickle(struct atalk_conn *conn, const atalk_soc
 atp_request_handle_t *pap_submit_close_conn(struct atalk_conn *conn, const atalk_socket_addr_t *client,
                                             uint8_t src_socket, uint8_t conn_id, const atp_request_callbacks_t *cb,
                                             void *ctx);
+
+// === The session ================================================================
+
+typedef struct pap_session pap_session_t;
+
+// Why a session cannot go on
+typedef enum {
+    PAP_SESSION_TIMEOUT, // the connection timer ran out: the workstation is gone
+    PAP_SESSION_SUBMIT_FAILED, // a SendData could not be submitted
+} pap_session_failure_t;
+
+// What a printer does with its session.  Each gets the session; the printer
+// finds its own state around it (the session is embedded in its link).
+typedef struct {
+    // One Data packet of a SendData response, not a duplicate
+    void (*data)(pap_session_t *s, const atp_response_fragment_t *f);
+    // A SendData transaction ended: `seq` is its sequence number.  The
+    // printer schedules the next read (pap_session_schedule_read), or not.
+    void (*read_done)(pap_session_t *s, atp_request_result_t result, uint16_t seq);
+    // The session cannot go on (pap_session_failure_t); the printer ends it
+    void (*fail)(pap_session_t *s, pap_session_failure_t why);
+    // A SendData went out (optional, NULL: nothing to note)
+    void (*read_sent)(pap_session_t *s, uint16_t seq);
+    // May a SendData go out now?  NULL: whenever the session is idle.  A
+    // printer that says no re-schedules the read itself.
+    bool (*may_read)(pap_session_t *s);
+} pap_session_ops_t;
+
+// A read of the workstation's held: its SendData, answered when there is
+// output for it (or EOF at the job's end)
+typedef struct {
+    ddp_header_t ddp;
+    atp_packet_t atp;
+} pap_held_read_t;
+
+// One connection with one workstation (one at a time per printer and
+// machine).  Embedded in the printer's part of the machine's connection.
+struct pap_session {
+    const pap_session_ops_t *ops;
+    struct atalk_conn *conn; // the machine's connection it is on
+    uint8_t socket; // the printer's PAP socket
+    bool active;
+    uint8_t conn_id;
+    atalk_socket_addr_t client; // the workstation's PAP socket
+    uint8_t quantum; // packets the printer asks for per SendData
+    uint8_t client_quantum; // the workstation's, from its OpenConn
+    uint16_t next_seq;
+    uint16_t inflight_seq; // the SendData outstanding (0: none)
+    bool awaiting; // a SendData is outstanding
+    atp_request_handle_t *send;
+    atp_request_handle_t *tickle; // ours to the workstation, while connected
+    uint64_t last_activity_ns;
+    atalk_timer_t gap_timer; // the deferred SendData
+    atalk_timer_t idle_timer; // the connection timer
+    // The held reads, a ring: a flow quantum bounds them at eight
+    pap_held_read_t held[PAP_MAX_FLOW_QUANTUM];
+    uint8_t held_head;
+    uint8_t held_count;
+};
+
+// A session on `conn`, served from `socket`, idle.
+void pap_session_init(pap_session_t *s, struct atalk_conn *conn, uint8_t socket, const pap_session_ops_t *ops);
+// Register its two timers with the connection's machine, under the names
+// `gap_name` and `idle_name` (atalk_timer_init).
+void pap_session_register_timers(pap_session_t *s, struct atalk_conn *conn, const char *gap_name,
+                                 const char *idle_name);
+// Accept an OpenConn: the session is the workstation's from now, its
+// connection timer runs.  The printer answers the OpenConn, then starts
+// the Tickle (pap_session_start_tickle) and its first read.
+void pap_session_open(pap_session_t *s, const ddp_header_t *ddp, const atp_packet_t *open);
+// Each end tickles the other from the moment the connection opens (Inside
+// AppleTalk 10-9): see pap_submit_tickle.
+void pap_session_start_tickle(pap_session_t *s);
+// End it here: its timers, its SendData and its Tickle are cancelled, its
+// held reads forgotten (unanswered), and it is inactive.
+void pap_session_reset(pap_session_t *s);
+// The workstation was heard from: its connection timer starts over.
+void pap_session_touch(pap_session_t *s);
+// True when a request belongs to this session (pap_request_is_session).
+bool pap_session_owns(const pap_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp);
+// The next SendData in `delay_ns` (PAP_SENDDATA_GAP_NS between reads).
+void pap_session_schedule_read(pap_session_t *s, uint64_t delay_ns);
+void pap_session_cancel_read(pap_session_t *s);
+// Pull the next quantum from the workstation now; false when none went out
+// (inactive, one outstanding, the printer's may_read said no, or it could
+// not be submitted -- then the printer's fail ends it).
+bool pap_session_read(pap_session_t *s);
+// Ask the workstation to close the connection (pap_submit_close_conn).
+void pap_session_close_conn(pap_session_t *s, const atp_request_callbacks_t *cb, void *ctx);
+// Hold a SendData of the workstation's; false when the ring is full.
+bool pap_session_hold_read(pap_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp);
+// The oldest held read (NULL: none), and its removal
+pap_held_read_t *pap_session_held_read(pap_session_t *s);
+void pap_session_pop_read(pap_session_t *s);
+// Answer every held read with an empty EOF: the job is over.
+void pap_session_release_reads(pap_session_t *s);
 
 #endif // GS_PAP_SERVER_H

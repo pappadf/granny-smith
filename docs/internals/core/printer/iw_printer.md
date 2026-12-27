@@ -171,10 +171,14 @@ sit on that alert for minutes, and without our Tickles the workstation's
 connection timer ran out after two and its next write failed ("The AppleTalk
 network is not responding").
 
-The protocol pieces it shares with the LaserWriter's server live once in
-`src/core/network/pap_server.c`: the status-reply prefix, the SendData and
-CloseConn requests (CloseConn exactly-once with SendData's release hint,
-retried five times) and the session predicate. So does the OpenConn rule.
+The PAP session itself is the LaserWriter's too, once, in
+`src/core/network/pap_server.c` (`pap_session_t`): the connection and its
+client, the SendData pacing with its gap and connection timers, the Tickle,
+the workstation's held reads, the status-reply prefix, the CloseConn request
+(exactly-once with SendData's release hint, retried five times) and the
+session predicate. Each printer gives it a callback table for what differs:
+where the data goes, when it may read, and what a finished read or a dead
+connection means to its job. So does the OpenConn rule.
 While withdrawn, or for an OpenConn with less than its 4 bytes of data, the
 card stays silent rather than answering PrinterBusy, which the workstation
 would retry without end. `localtalk_name` follows NBP's name rule: 32
