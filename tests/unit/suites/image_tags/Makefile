@@ -28,7 +28,7 @@ EXTRA_SRCS   := ../../../../src/core/storage/checkpoint_images.c \
                 ../../../../src/core/object/api.c \
                 ../../../../src/core/object/json_value.c \
                 ../../../../src/core/object/value_format.c ../../../../src/core/vbuf.c \
-                ../../../../src/core/storage/drive_catalog.c \
+                ../../../../src/core/peripherals/drive_catalog.c \
                 ../../../../src/core/storage/image_part.c \
                 ../../../../src/core/storage/image_iso9660.c
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/machines/runtime

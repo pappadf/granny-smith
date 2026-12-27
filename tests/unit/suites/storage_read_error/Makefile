@@ -37,7 +37,7 @@ EXTRA_SRCS   := $(S)/job/seam.c \
                 $(S)/object/api.c \
                 $(S)/object/json_value.c \
                 $(S)/object/value_format.c $(S)/vbuf.c \
-                $(S)/storage/drive_catalog.c
+                $(S)/peripherals/drive_catalog.c
 USE_SOURCE_LAYER := 1
 
 SANITIZE := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
