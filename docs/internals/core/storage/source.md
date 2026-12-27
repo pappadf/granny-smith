@@ -94,11 +94,14 @@ compressed StuffIt or Compact Pro fork and a BinHex fork are `EARNED` --
 decoded a buffer at a time as reads reach them, into a sink that keeps what
 was decoded -- and `RANDOM` once the sink holds all of it. A decode-through
 wrapper is
-`EARNED`. `vfs_is_expandable` probes what is cheap to read now (`INDEXED`
-or better) as it is, and decodes a compressed member of at most 64 MB to
+`EARNED`. A listing (`vfs_listing_expandable`) probes what is cheap to read
+now (`INDEXED` or better) as it is and leaves a member that only a decode
+could answer for unknown; `vfs_is_expandable` (`files.expandable`, what
+opening such a member asks) decodes a compressed member of at most 64 MB to
 probe it (one pass into the sink serves both its head and its tail), so a
 disk inside a `.sit.hqx` or a deflated zip member is offered like a stored
-one; a larger member is not decoded and is not marked expandable.
+one; a larger member is not decoded and is not expandable.  A verdict is
+cached by the source's key, so a later listing answers it at once.
 
 ### 3.3 Path opening
 
