@@ -13,6 +13,7 @@
 #include "object.h"
 #include "out.h"
 #include "platform.h"
+#include "platform_hooks.h"
 #include "storage_util.h"
 #include "value.h"
 

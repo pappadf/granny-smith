@@ -11,7 +11,6 @@
 #include "log.h"
 #include "memory.h"
 #include "object.h"
-#include "platform.h"
 #include "scheduler.h"
 #include "sound_surface.h"
 #include "system.h"

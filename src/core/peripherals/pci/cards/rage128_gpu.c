@@ -38,6 +38,7 @@
 #include "breadcrumb.h"
 #include "display.h"
 #include "log.h"
+#include "platform.h"
 #include "platform_hooks.h"
 #include "rage128_gpu_protocol.h"
 #include "raster_float.h"

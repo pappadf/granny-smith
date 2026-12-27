@@ -6,7 +6,6 @@
 // the AppleCD SC Plus (Sony CDU-8002) to the AppleCD 24X (Matsushita CR-508).
 
 #include "gs_assert.h"
-#include "platform.h"
 #include "scsi.h"
 #include "scsi_internal.h"
 

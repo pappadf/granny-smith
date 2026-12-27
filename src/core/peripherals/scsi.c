@@ -648,7 +648,7 @@ static void write_icr(scsi_t *scsi, uint8_t val) {
             // is 32, and `& 7` used to turn that into target 0, selecting
             // whatever was at ID 0.)
             uint32_t target_bits = scsi->chip5380->reg.odr & ~(1u << scsi->bus.initiator) & 0xFFu;
-            scsi->bus.target = target_bits ? platform_ntz32(target_bits) : 7;
+            scsi->bus.target = target_bits ? ntz32(target_bits) : 7;
 
             // [6]: target will assert BSY - if no target, the bus will be free again.
             // A drive answers whether or not it holds a medium: an empty CD-ROM
@@ -779,7 +779,7 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
         // is always in the data register.
         scsi->chip5380->aip = true;
         scsi->bus.data = scsi->chip5380->reg.odr;
-        scsi->bus.initiator = platform_ntz32(scsi->chip5380->reg.odr);
+        scsi->bus.initiator = ntz32(scsi->chip5380->reg.odr);
 
         // Assert BSY on the bus after winning arbitration.  The NCR 5380
         // drives BSY when it becomes bus master; the ROM polls CSR_BSY

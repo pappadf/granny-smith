@@ -20,7 +20,6 @@
 #include "image_kind.h"
 #include "keyboard.h"
 #include "machine_profile.h" // media_slot_t
-#include "platform.h"
 #include "scheduler.h"
 #include "status.h"
 
@@ -196,7 +195,7 @@ config_t *system_running(void);
 // change that the machine went back through its boot code in between.
 uint32_t system_reset_count(void);
 
-// Forward declaration; full definition in nubus/display.h.
+// Forward declaration; full definition in peripherals/display.h.
 struct display;
 typedef struct display display_t;
 

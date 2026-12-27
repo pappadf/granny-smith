@@ -7,5 +7,5 @@ TEST_SRCS    := test.c
 # display.c for the shared cursor overlay; the test supplies main().
 TEST_HARNESS := none
 STUBS        := assert checkpoint
-EXTRA_SRCS   := ../../../../src/core/peripherals/nubus/display.c
+EXTRA_SRCS   := ../../../../src/core/peripherals/display.c
 include ../../common.mk

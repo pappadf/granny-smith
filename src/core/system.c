@@ -32,6 +32,7 @@
 #include "machine_profile.h"
 #include "memory.h"
 #include "out.h"
+#include "platform.h"
 #include "platform_hooks.h"
 #include "ppc.h" // ppc_debug_if (the PPC main-CPU debug seam)
 #include "rom.h"

@@ -3,7 +3,8 @@
 
 // common.h
 // Small project-local helpers with no better home: the unaligned byte-order
-// accessors, the four-character-code converters, GS_ARRAY_LEN, hex digits,
+// accessors, the four-character-code converters, GS_ARRAY_LEN, MIN/MAX and
+// the 32-bit bit scans, hex digits,
 // the Mac epoch and FNV-1a.  Charter: only header-only helpers that are
 // genuinely used across subsystems and depend on nothing but
 // <stdint.h>/<stdbool.h>/<stddef.h>.  Not a place for module types, status
@@ -166,6 +167,25 @@ static inline uint64_t fnv1a64_str(uint64_t h, const char *s) {
     for (const uint8_t *b = (const uint8_t *)s; *b; b++)
         h = (h ^ *b) * FNV1A64_PRIME;
     return h;
+}
+
+// === MIN / MAX and the bit scans ===========================================
+
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
+
+// Count trailing zeros in a 32-bit value (32 for zero).
+static inline int ntz32(uint32_t mask) {
+    return mask ? __builtin_ctz(mask) : 32;
+}
+
+// The highest set bit's position (bit scan reverse); -1 for zero.
+static inline int bsr32(uint32_t value) {
+    return value ? 31 - __builtin_clz(value) : -1;
 }
 
 #endif // COMMON_H

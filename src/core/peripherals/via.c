@@ -17,7 +17,6 @@
 #include "log.h"
 #include "object.h"
 #include "object_order.h"
-#include "platform.h"
 #include "system.h"
 #include "system_internal.h"
 #include "value.h"

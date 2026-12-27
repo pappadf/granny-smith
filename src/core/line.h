@@ -27,8 +27,8 @@
 //     port8_publish, pulse_fire) reaches the receiver.
 //   - A change costs one indirect call, as the callback it replaces did.
 
-#ifndef GS_CORE_PERIPHERALS_LINE_H
-#define GS_CORE_PERIPHERALS_LINE_H
+#ifndef GS_CORE_LINE_H
+#define GS_CORE_LINE_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -179,4 +179,4 @@ static inline void port8_connect_written(port8_t *p, void (*fn)(void *, uint8_t,
     p->written_ctx = ctx;
 }
 
-#endif // GS_CORE_PERIPHERALS_LINE_H
+#endif // GS_CORE_LINE_H
