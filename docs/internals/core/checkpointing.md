@@ -16,11 +16,11 @@ its own block over itself.
 | `src/core/machine_params.[ch]` | Typed views of the description: the root's parameters, a slot's seat, a bay, the startup device, the resources it names by content |
 | `src/machines/machine_config.c` | The resolver of a boot: a boot document to a description |
 | `src/machines/runtime/machine_build.[ch]` | The build engine; `machine_save_blocks` / `machine_load_blocks`; the dry run (`machine_describe`) and `machine_validate` |
-| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`), quick checkpoints |
+| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_publish` (a quick save's write), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`) |
 | `src/core/storage/image_class.[ch]`, `image_build.c` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
 | `src/core/storage/checkpoint_images.[ch]` | The media in a checkpoint: their entries at a save, the ejected media's files, the image probe |
 | `src/core/storage/media_ejected.[ch]` | The description's list of ejected writable media |
-| `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`) |
+| `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`), and what lives in it: the quick checkpoint and its policy (`system_quick_checkpoint`, `system_background_checkpoint`), `find_valid_checkpoint_path`, clearing the directory |
 
 ## Two kinds: quick and consolidated
 

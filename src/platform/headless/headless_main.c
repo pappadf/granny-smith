@@ -4,6 +4,7 @@
 // headless_main.c
 // Command-line entry point for running the emulator without a GUI.
 
+#include "checkpoint_images.h"
 #include "platform.h"
 
 #include "headless.h"

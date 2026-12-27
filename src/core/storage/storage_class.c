@@ -10,6 +10,7 @@
 // delta-storage API without pulling in image / vfs / shell dependencies.
 
 #include "checkpoint.h"
+#include "checkpoint_images.h"
 #include "chunk_cache.h"
 #include "drive_catalog.h"
 #include "format_registry.h"

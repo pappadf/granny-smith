@@ -102,7 +102,7 @@ the step settle. Motor spin-up from rest takes `MOTOR_SPINUP_TIME_NS`
 media — 400K and 800K GCR, 720K and 1440K MFM — and refuses anything else,
 whatever the caller validated before it.
 
-Before that, the insert (`do_insert_fd`, `system.c`) refuses a disk the
+Before that, the insert (`do_insert_fd`, `storage/checkpoint_images.c`) refuses a disk the
 drive cannot read: drive N is the profile's floppy position N (positions
 fill in order), and its `floppy_kind_t` names the largest disk it reads —
 a 400K drive reads 400K GCR, an 800K drive 400K and 800K GCR, a

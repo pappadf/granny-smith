@@ -101,3 +101,40 @@ int lisa_mmu_debug_view_set(int view) {
     (void)view;
     return -1;
 }
+
+// rom.c names the running machine's ROM in its description
+// (system_describe_rom, system_path_holds_rom): no machine runs here.
+struct config;
+struct config *system_config(void) {
+    return NULL;
+}
+int vfs_normalise_path(const char *in, char *out, size_t cap) {
+    (void)in;
+    (void)out;
+    (void)cap;
+    return -1;
+}
+// The description the ROM is named in (description.c, machine_params.c):
+// never reached, as no machine is described here.
+#include "description.h"
+#include "machine_params.h"
+desc_node_t *desc_root(const machine_desc_t *d) {
+    (void)d;
+    return NULL;
+}
+const value_t *desc_get(const desc_node_t *n, const char *key) {
+    (void)n;
+    (void)key;
+    return NULL;
+}
+void desc_set(desc_node_t *n, const char *key, value_t v) {
+    (void)n;
+    (void)key;
+    value_free(&v);
+}
+void rom_content_id(char *out, size_t n, uint64_t size, uint64_t crc64) {
+    (void)size;
+    (void)crc64;
+    if (n)
+        out[0] = '\0';
+}

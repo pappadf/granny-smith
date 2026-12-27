@@ -8,7 +8,7 @@ The kind table and the one kind-aware open live in
 `src/core/storage/image_kind.c` (`image_kind.h`); the rest of the image
 layer is `image.c`, `image.h`, `image_internal.h`, `storage.c`,
 `format_registry.c`, `storage_class.c`, `archive.c`. Callers are
-`src/core/system.c` (`system_media_open`, the image table),
+`src/core/storage/checkpoint_images.c` (`system_media_open`, the image table),
 `src/core/storage/checkpoint_images.c`, the device models
 `src/core/peripherals/{floppy,floppy_gcr,floppy_swim,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
 `src/machines/lisa/{lisa,lisa_fdc,lisa_profile}.c` and
@@ -86,7 +86,7 @@ on this commit.
    (`image.c:51`) decides floppy or HD from the byte count, and finds a CD
    from an ISO descriptor. A CD attach overrides this (`image_set_type`), but
    a restore re-guesses: an HFS-only CD comes back as `hd`, and its drive
-   light becomes the HD light (`system_drive_io_counts` `system.c:456`).
+   light becomes the HD light (`system_drive_io_counts`, `checkpoint_images.c`).
 3. **Tags are not in base+delta.** A floppy's 12-byte tags live in
    `image->tags`: they are loaded from DiskCopy or zero-filled for 400K/800K
    (`image_ensure_gcr_tags` `image.c:254`), carried as a checkpoint tail, and
@@ -300,7 +300,7 @@ written in either case.
   (`scsi_eject_device` `-2`). The host may eject an HD on every bus, which
   is SCSI's behaviour today, so ATA's refusal goes (§1.4 item 9) -- but
   only while the machine has not run: once it has executed an instruction
-  (`system_hd_eject_refusal`, `system.c`) every hard-disk bay's eject (SCSI
+  (`system_hd_eject_refusal`, `checkpoint_images.c`) every hard-disk bay's eject (SCSI
   `device[N]`, ATA `device[N]`, the Lisa's `machine.disk`) refuses with
   "shut the machine down first", since the guest may have the disk mounted
   and pulling it out crashed the Mac (E4-07). A disc and a floppy stay the

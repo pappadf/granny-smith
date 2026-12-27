@@ -5,7 +5,7 @@
 # it through the real mac_checkpoint_restore_one_image.
 
 TEST_NAME    := image_tags
-TEST_SRCS    := test.c
+TEST_SRCS    := test.c stub_media.c
 TEST_HARNESS := isolated
 OMIT_STUBS   := checkpoint
 EXTRA_SRCS   := ../../../../src/core/storage/checkpoint_images.c \

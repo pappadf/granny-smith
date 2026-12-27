@@ -5,9 +5,11 @@
 
 #include "host_input.h"
 
+#include "adb.h"
 #include "debug.h"
 #include "debug_mac.h"
 #include "host_keys.h"
+#include "keyboard.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "mouse.h"
@@ -21,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 LOG_CLASS(host_input);
 LOG_GATE(host_keyboard)
@@ -521,4 +524,174 @@ void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char
     }
     if (record)
         log_event(&move_ev, hi->mouse, known ? to_x : 0, known ? to_y : 0, dx, dy, (int)known, m);
+}
+
+// === Host input to the running machine =======================================
+//
+// Where the host's keyboard and mouse reach the machine: its ADB bus, the
+// compact boards' M0110 keyboard and quadrature mouse, or an input controller
+// that takes host input itself (the Lisa's COPS).
+
+// The running machine's input devices, found by role: its ADB bus, else the
+// quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
+// Lisa (its COPS takes host input itself: system_input_controller).
+static adb_t *input_adb(void) {
+    return system_config() ? machine_find_role("adb", 0) : NULL;
+}
+static mouse_t *input_mouse(void) {
+    return system_config() ? machine_find_role("mouse", 0) : NULL;
+}
+static keyboard_t *input_keyboard(void) {
+    return system_config() ? machine_find_role("keyboard", 0) : NULL;
+}
+
+// System-level mouse input wrapper: routes input to appropriate mouse device model
+void system_mouse_update(bool button, int dx, int dy) {
+    adb_t *adb = input_adb();
+    mouse_t *mouse = adb ? NULL : input_mouse();
+    if (adb)
+        adb_mouse_event(adb, button, dx, dy);
+    else if (mouse)
+        mouse_update(mouse, button, dx, dy);
+}
+
+// True while key transitions still wait in the machine's keyboard queue (ADB
+// keyboard or the Plus's M0110A); the Lisa's COPS FIFO is not covered.
+bool system_keyboard_input_pending(void) {
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_keyboard_input_pending(adb);
+    keyboard_t *keyboard = input_keyboard();
+    return keyboard && keyboard_input_pending(keyboard);
+}
+
+// True while an ADB keyboard holds a key transition the host has not read
+// yet (a prepared Talk R0 reply included).  Only ADB reports carry two
+// transitions; the Plus's M0110A and the Lisa's COPS send one byte per
+// transition, so they answer false.
+bool system_keyboard_report_waiting(void) {
+    adb_t *adb = input_adb();
+    return adb && adb_keyboard_report_waiting(adb);
+}
+
+// True while host mouse input still waits for the guest to take it (ADB:
+// motion or a button change not yet reported, or events queued behind one;
+// quadrature: motion counts still to play out).  Lisa and machines without
+// either path answer false.
+bool system_mouse_input_pending(void) {
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_mouse_input_pending(adb);
+    mouse_t *mouse = input_mouse();
+    return mouse && mouse_input_pending(mouse);
+}
+
+// Injects mouse movement deltas without changing button state.
+// Routes to the appropriate hardware path (ADB or quadrature).
+// Returns true if deltas were injected, false if no mouse device is available.
+bool system_mouse_move(int dx, int dy) {
+    adb_t *adb = input_adb();
+    if (adb) {
+        adb_mouse_move(adb, dx, dy);
+        return true;
+    }
+    mouse_t *mouse = input_mouse();
+    if (mouse) {
+        mouse_move(mouse, dx, dy);
+        return true;
+    }
+    return false;
+}
+
+// Deltas already queued at the ADB device but not yet consumed — see
+// adb_mouse_pending().  Returns false (zeros) on non-ADB machines.
+bool system_mouse_pending_adb(int *dx, int *dy) {
+    if (dx)
+        *dx = 0;
+    if (dy)
+        *dy = 0;
+    adb_t *adb = input_adb();
+    if (!adb)
+        return false;
+    adb_mouse_pending(adb, dx, dy);
+    return true;
+}
+
+// System-level keyboard input wrapper: routes input to appropriate keyboard device model
+void system_keyboard_update(key_event_t event, int key) {
+    adb_t *adb = input_adb();
+    keyboard_t *keyboard = adb ? NULL : input_keyboard();
+    if (adb)
+        adb_keyboard_event(adb, event, key);
+    else if (keyboard)
+        keyboard_update(keyboard, event, key);
+}
+
+// The machine's keyboard-and-mouse controller that takes the host's input
+// itself (the Lisa's COPS): the first object with the role
+// "input_controller" whose class carries host_input_ops_t, and its data.
+// NULL on a Macintosh, whose keyboard and mouse are reached by their own
+// roles (the ADB bus, or the Plus's keyboard and mouse).
+static const host_input_ops_t *input_controller(void **self) {
+    struct object *o = system_config() ? machine_find_role_node("input_controller", 0) : NULL;
+    const class_desc_t *cls = o ? object_class(o) : NULL;
+    if (!cls || !cls->role_ops)
+        return NULL;
+    *self = object_data(o);
+    return cls->role_ops;
+}
+
+const host_input_ops_t *system_input_controller(void **self) {
+    return input_controller(self);
+}
+
+// Host-input dispatch: to the machine's input controller where it has one,
+// else to the Macintosh keyboard (system_keyboard_update) and the Toolbox
+// cursor (debug_mac).  Each returns 0 on success, <0 on failure (unknown
+// key/mode, uninitialised memory, no machine).
+int system_input_key(int adb_code, bool down) {
+    if (!system_config() || adb_code < 0 || adb_code > 0x7F)
+        return -1;
+    host_input_log_key(system_config()->host_input, adb_code, down);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->key ? ops->key(self, adb_code, down) : -1;
+    system_keyboard_update(down ? key_down : key_up, adb_code);
+    return 0;
+}
+int system_input_key_raw(uint8_t byte) {
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    return ops && ops->key_raw ? ops->key_raw(self, byte) : -1;
+}
+int system_input_mouse_move(int x, int y, const char *mode) {
+    if (!system_config())
+        return -1;
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    // x, y are a delta in the relative modes; an input controller (the
+    // Lisa's COPS) takes a position only in "global" (host_input.h)
+    mouse_route_t route = ops ? MOUSE_ROUTE_INVALID : input_mouse_mode_parse(mode);
+    bool relative = ops ? !(mode && strcmp(mode, "global") == 0) : route == MOUSE_ROUTE_HW;
+    host_input_log_mouse(system_config()->host_input, HOST_MOUSE_MOVE, x, y, mode, relative);
+    if (ops)
+        return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    return debug_mac_set_mouse_mode((long)x, (long)y, route) < 0 ? -1 : 0;
+}
+int system_input_mouse_button(bool down, const char *mode) {
+    if (!system_config())
+        return -1;
+    host_input_log_mouse(system_config()->host_input, down ? HOST_MOUSE_DOWN : HOST_MOUSE_UP, 0, 0, mode, false);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->mouse_button ? ops->mouse_button(self, down, mode) : -1;
+    mouse_route_t route = input_mouse_mode_parse(mode);
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    debug_mac_mouse_button_mode(down, route);
+    return 0;
 }

@@ -6,8 +6,14 @@
 
 #include "display_class.h"
 
+#include "card_slots.h"
+#include "display.h"
 #include "machine_profile.h"
 #include "object_order.h"
+#include "system.h"
+#include "system_internal.h"
+
+#include <stdio.h>
 
 static display_fb_node_t *fb_node(struct object *self) {
     return (display_fb_node_t *)object_data(self);
@@ -151,4 +157,63 @@ void display_detach_video_node(struct object *video) {
     // child, one leaked object per machine.boot.  Caught by ASan on a
     // pm9500 boot, where Control attaches one of these.
     object_destroy(&video);
+}
+
+// === The display a machine shows =============================================
+
+display_t *system_display_synced(void) {
+    return system_display_synced_of(system_config());
+}
+
+display_t *system_display_synced_of(config_t *cfg) {
+    display_t *d = system_display_of(cfg);
+    display_sync_pixels(d);
+    return d;
+}
+
+// The machine's built-in display: the first object with the role "display"
+// whose class says how to reach its raster (display_role_ops_t) and that has
+// one now.  NULL with none.
+static display_t *builtin_display(void) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("display", n)) != NULL; n++) {
+        const class_desc_t *cls = object_class(o);
+        const display_role_ops_t *ops = cls ? cls->role_ops : NULL;
+        display_t *d = ops && ops->display ? ops->display(object_data(o)) : NULL;
+        if (d)
+            return d;
+    }
+    return NULL;
+}
+
+// System-level display accessor: the display device the monitor is plugged
+// into.  A card (or a built-in video that is a slot device -- the SE/30's,
+// the IIci's RBV, the TNT's Control, Gossamer's Rage Pro) marked connected
+// by the configuration wins; otherwise the machine's own built-in video, its
+// display controller (the Plus's, the Lisa's, the DAFB, CIVIC, Ariel, the
+// V8's, Platinum).  Returns NULL when no machine is booted or the booted
+// machine has no screen (a IIcx with no card seated, or a configuration that
+// plugs no monitor in).
+display_t *system_display(void) {
+    return system_display_of(system_config());
+}
+
+// The last boot's note on an emptied seat (system_display_note)
+static char s_display_note[192];
+
+void system_set_display_note(const char *note) {
+    snprintf(s_display_note, sizeof s_display_note, "%s", note ? note : "");
+}
+
+const char *system_display_note(void) {
+    return s_display_note;
+}
+
+display_t *system_display_of(config_t *cfg) {
+    if (!cfg || !cfg->machine)
+        return NULL;
+    display_t *connected = card_slots_display(cfg);
+    if (connected)
+        return connected;
+    return builtin_display();
 }

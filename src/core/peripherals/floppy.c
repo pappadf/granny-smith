@@ -7,6 +7,7 @@
 // and SWIM (SE/30) controller types.
 
 #include "floppy.h"
+#include "checkpoint_images.h"
 #include "description.h"
 #include "floppy_internal.h"
 #include "log.h"

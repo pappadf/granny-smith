@@ -8,6 +8,7 @@
 // carries no object-model surface.
 
 #include "checkpoint.h"
+#include "checkpoint_machine.h"
 
 #include "object.h"
 #include "object_order.h"

@@ -7,6 +7,7 @@
 #define _CRT_SECURE_NO_WARNINGS 1
 
 #include "scsi.h"
+#include "checkpoint_images.h"
 #include "format_registry.h"
 #include "image_iso9660.h"
 #include "image_part.h"

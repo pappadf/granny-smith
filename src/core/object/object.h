@@ -752,6 +752,9 @@ const char *object_label(struct object *o); // label if set, else name
 // object_each_attached_ordered (and thus meta.children); display only: the
 // life-cycle walks (object_power_on_tree, object_reset_tree) go in attach order.
 void object_set_order(struct object *o, int order);
+// The object at the tree path `path`, a collection's entry included
+// ("machine.scsi.bus.device[0]"), or NULL when the path names no object.
+struct object *object_at_path(const char *path);
 int object_order(struct object *o);
 
 // object_new + object_set_label (when `label` is non-NULL) + object_set_order

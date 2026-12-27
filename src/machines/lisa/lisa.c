@@ -10,6 +10,7 @@
 // Mac architecture.  See docs/reference/machines/lisa/lisa.md for the hardware reference.
 
 #include "board_io.h"
+#include "checkpoint_images.h"
 #include "config_seed.h"
 #include "description.h"
 #include "image_class.h"

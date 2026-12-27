@@ -23,6 +23,7 @@
 // child `atapi` (`machine.board.grackle.heathrow.ata.atapi.bus`), SCSI id = cell * 2 + device: a disc
 // attached there appears on the ATA channel.
 
+#include "checkpoint_images.h"
 #include "gossamer.h"
 
 #include "ata.h"

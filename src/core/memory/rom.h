@@ -155,6 +155,18 @@ uint8_t *rom_read_file(const char *path, size_t *out_size, bool quiet);
 // size 0 with *out NULL.
 int rom_file_read(const char *path, size_t cap, uint8_t **out, size_t *out_size);
 
+// Name `rom` by its content in the description's root (`rom`: its content
+// id, size, CRC-64, checksum id, and the file(s) it came from as a hint).
+struct machine_desc;
+struct rom_image;
+void system_describe_rom(struct machine_desc *d, const struct rom_image *rom);
+
+// True when a machine exists and its ROM was loaded from the file at `path`
+// (absolute, normalised) or from one under it -- either chip of a Lisa
+// pair.  files.rm and files.mv refuse such a path: a checkpoint names the
+// ROM's file, and Resume needs it (E4-01).
+bool system_path_holds_rom(const char *path);
+
 void rom_init(void);
 
 #endif // ROM_H

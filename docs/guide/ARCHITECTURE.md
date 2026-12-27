@@ -262,7 +262,7 @@ interactions are handled cleanly.
     constructor parameters or referencing global state for read-only needs.
 
 - **Lifecycle management:**
-  - `system_init()`: Performs one-time, machine-independent setup, run once
+  - `system_init()` (`src/core/core_init.c`, beside `core_init`): Performs one-time, machine-independent setup, run once
     at startup: prints the build id, creates the process-wide AppleTalk
     network and installs the machine description as the objects' parameter
     provider. The process singletons' classes are registered by `core_init`

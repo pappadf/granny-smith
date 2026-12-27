@@ -2691,3 +2691,18 @@ void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void
     struct life_walk w = {.resolve = resolve, .ctx = ctx, .power_on = false};
     life_walk_tree(root, &w);
 }
+
+// The object at `path` (an entry of a collection included), or NULL.
+struct object *object_at_path(const char *path) {
+    node_t n = object_resolve(object_root(), path);
+    if (!node_valid(n))
+        return NULL;
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind != MK_CHILD)
+        return NULL;
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
+}

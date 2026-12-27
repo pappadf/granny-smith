@@ -5,6 +5,7 @@
 // Machine profile registry plus the machine.* object-model surface.
 
 #include "machine.h"
+#include "checkpoint_machine.h"
 #include "core_singletons.h" // machine_init, catalog_init
 #include "drive_catalog.h"
 #include "machine_config.h"

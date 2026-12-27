@@ -7,6 +7,7 @@
 // guest memory it samples goes through the debug readers (no side effects).
 
 #include "watch.h"
+#include "checkpoint_images.h"
 
 #include "breadcrumb.h" // the GPU wait totals
 #include "cpu.h" // cpu_get_pc
