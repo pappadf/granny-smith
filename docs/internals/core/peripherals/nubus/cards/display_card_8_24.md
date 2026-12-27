@@ -26,7 +26,7 @@ byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardwar
 | **Slot** | `$9` **default** video card on IIcx, IIx, IIfx |
 | **VRAM** | 2 MB (`defMinorLengthB`) |
 | **decl-ROM** | 32 KB chip → 128 KB bus footprint (byteLanes `$78`), at slot `0xFE0000` |
-| **Depths** | 1/2/4/8 bpp offered as boot modes; 24 bpp ("Millions", stored as 32-bit XRGB) reached at run time |
+| **Depths** | 1/2/4/8 bpp on every monitor, and 24 bpp ("Millions", stored as 32-bit XRGB) on the 13" and 12" RGB, on every machine; the substitute ROM offers 1/2/4/8 |
 | **Accelerator** | none (contrast the [24AC](display_card_24ac.md)) |
 
 ## 1. What is modelled
@@ -129,7 +129,11 @@ unanswered.
 32-bit XRGB. The mode lives in the `$Ax` sister sResources (`$A6` for the 13"
 RGB): a boot reaches it on a ROM with 32-bit QuickDraw (a IIci boots a saved
 32 bpp mode) but not on the IIcx, whose boot falls back to 1 bpp; at run time
-`cscSetMode` reaches it on both. The offered boot modes stop at 8 bpp.
+`cscSetMode` reaches it on both. The card offers it as a mode (`13in_rgb_32bpp`,
+`12in_rgb_32bpp`) on every machine, since modes are the card's and the
+monitor's; where the machine's ROM falls back, so does the boot, as on
+hardware. The substitute ROM's driver programs only the indexed depths, so its
+seats offer 1/2/4/8 (`gsvrom_tables_check` refuses a direct depth on it).
 
 ## 3. No acceleration engine
 

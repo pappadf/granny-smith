@@ -220,7 +220,8 @@ static const nubus_monitor_t *custom_monitors(const slot_opts_t *opts, nubus_mon
     if (!opts->substitute || !opts->custom_mode[0] || !nubus_custom_mode_parse(opts->custom_mode, &cw, &ch, &cd, NULL))
         return NULL;
     size_t n = 0;
-    for (const nubus_monitor_t *mm = mdc_8_24_kind.monitors; mm->id && n < NUBUS_SUBST_MONITORS_MAX - 1; mm++)
+    for (const nubus_monitor_t *mm = mdc_8_24_kind.substitute_monitors; mm->id && n < NUBUS_SUBST_MONITORS_MAX - 1;
+         mm++)
         scratch[n++] = *mm;
     for (size_t i = 0; i < n; i++) {
         if (scratch[i].sense_code == 0x6) {
@@ -315,8 +316,8 @@ static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, 
     // The substitute ROM always uses identity response: the GS vROM ships
     // identity gamma for every monitor, so there is no Apple gamma
     // pre-correction to invert.  This is the ONLY place that distinction is
-    // made -- both ROMs drive mdc_8_24_monitors, so the decision is the ROM's,
-    // not a second table's.
+    // made -- both ROMs drive the same monitors (the substitute's table is
+    // the same rows at the indexed depths), so the decision is the ROM's.
     p->display.crt_response = (!substitute && monitor) ? monitor->crt_response : NULL;
     p->display.response_dirty = true;
 
@@ -550,13 +551,15 @@ static const nubus_card_ops_t mdc_8_24_ops = {
 // Monitor types the Rev B ROM supports (the mode catalog Apple ships in
 // chip[$4000..$502B] of the JMFB VROM).
 //
-// `depths` lists the boot depths offered: 1/2/4/8 bpp.  The 24 bpp mode
-// (spDepth4, mode $84) lives in the $Ax sister sResources -- $A6, the 13"
-// RGB's boot sister, among them.  Whether a boot reaches it depends on the
-// machine's ROM: a IIci (32-bit QuickDraw in ROM) boots a saved $84 at
-// 32 bpp, while the IIcx's PrimaryInit rewrites it to $80 and boots 1 bpp.
-// At run time cscSetMode reaches it on both, and the model switches.
-// Offering it as a boot mode is an open choice, so the table stops at 8.
+// `depths` lists the modes the card offers.  The 13" and 12" RGB carry the
+// 32 bpp direct mode as their fifth (spDepth $84) beside 1/2/4/8 -- it lives
+// in their $Ax sister sResources ($A6, $A2), the ones PrimaryInit boots --
+// and the card offers it on every machine: graphics modes are the card's and
+// the monitor's, never the machine's.  Whether a boot lands in it is the
+// guest's: a IIci (32-bit QuickDraw in its ROM) boots a saved $84 at 32 bpp,
+// while the IIcx's PrimaryInit rewrites it to $80 and boots 1 bpp, as on
+// hardware.  At run time cscSetMode reaches it on both.  The Portrait and the
+// 21" have no direct mode (the VRAM cannot hold one at their size).
 //
 // `sense_code` is the value the card's monitor-sense lines report
 // when this display is connected.  `srsrc_sister` is the top-level
@@ -568,39 +571,28 @@ static const nubus_card_ops_t mdc_8_24_ops = {
 // JMFB's cold-init sense ($6 = 13" RGB) when no monitor is explicitly
 // chosen.  monitor_for_sense() looks up by sense_code, not list order.
 static const int mdc_8_24_4depths[] = {1, 2, 4, 8, 0};
+static const int mdc_8_24_direct_depths[] = {1, 2, 4, 8, 32, 0};
 
-static const nubus_monitor_t mdc_8_24_monitors[] = {
-    {.id = "13in_rgb",
-     .monitor = "13in_rgb",
-     .width = 640,
-     .height = 480,
-     .depths = mdc_8_24_4depths,
-     .sense_code = 0x6,
-     .srsrc_sister = 0xA6},
-    {.id = "12in_rgb",
-     .monitor = "12in_rgb",
-     .width = 512,
-     .height = 384,
-     .depths = mdc_8_24_4depths,
-     .sense_code = 0x2,
-     .srsrc_sister = 0xA2},
-    {.id = "15in_bw",
-     .monitor = "15in_portrait",
-     .width = 640,
-     .height = 870,
-     .depths = mdc_8_24_4depths,
-     .sense_code = 0x1,
-     .srsrc_sister = 0xA1},
-    {.id = "21in_rgb",
-     .monitor = "21in_rgb",
-     .width = 1152,
-     .height = 870,
-     .depths = mdc_8_24_4depths,
-     .sense_code = 0x0,
-     .srsrc_sister = 0xA7,
-     .crt_response = kong_crt_response},
-    {0},
-};
+// The rows, with `rgb_depths` the 13" and 12" RGB's depth list.
+// clang-format off
+#define MDC_8_24_MONITORS(rgb_depths) {                                                                          \
+    {.id = "13in_rgb", .monitor = "13in_rgb", .width = 640, .height = 480, .depths = rgb_depths,                 \
+     .sense_code = 0x6, .srsrc_sister = 0xA6},                                                                   \
+    {.id = "12in_rgb", .monitor = "12in_rgb", .width = 512, .height = 384, .depths = rgb_depths,                 \
+     .sense_code = 0x2, .srsrc_sister = 0xA2},                                                                   \
+    {.id = "15in_bw", .monitor = "15in_portrait", .width = 640, .height = 870, .depths = mdc_8_24_4depths,       \
+     .sense_code = 0x1, .srsrc_sister = 0xA1},                                                                   \
+    {.id = "21in_rgb", .monitor = "21in_rgb", .width = 1152, .height = 870, .depths = mdc_8_24_4depths,          \
+     .sense_code = 0x0, .srsrc_sister = 0xA7, .crt_response = kong_crt_response},                                \
+    {0},                                                                                                         \
+}
+// clang-format on
+
+// Apple's ROM: every mode the card has.
+static const nubus_monitor_t mdc_8_24_monitors[] = MDC_8_24_MONITORS(mdc_8_24_direct_depths);
+// The substitute ROM: the same monitors at the indexed depths, the only ones
+// its driver programs (gsvrom_tables_check refuses a direct depth on it).
+static const nubus_monitor_t mdc_8_24_substitute_monitors[] = MDC_8_24_MONITORS(mdc_8_24_4depths);
 
 // Map the JMFB's 3-bit raw monitor sense to the (width, height) the
 // JMFB driver's PrimaryInit will configure once it scans the sense
@@ -666,7 +658,8 @@ static bool jmfb_video_mode_lookup(const char *id, const nubus_monitor_t **out_m
 }
 
 // The slot's startup-mode record: the sPRAMRec the Monitors control
-// panel saves -- BoardID $0027, savedMode (spDepth: $80 + log2 of the depth),
+// panel saves -- BoardID $0027, savedMode (spDepth: $80 + the depth's place
+// in the monitor's mode list, so 32 bpp after 8 is $84),
 // and the monitor's sister sResource as both savedSRsrcID and
 // savedRawSRsrcID; bytes 5..7 are zero (docs/reference/formats/mac-pram.md
 // §6).  A custom geometry rides the 13" RGB row (card_init).
@@ -680,7 +673,9 @@ static bool jmfb_startup_record(const slot_opts_t *e, uint8_t rec[8]) {
     } else if (!e->video_mode[0] || !jmfb_video_mode_lookup(e->video_mode, &row, &depth)) {
         return false;
     }
-    uint8_t sp_depth = nubus_spdepth_for_bpp(depth, 0x80);
+    uint8_t sp_depth = 0x80;
+    for (const int *dp = row->depths; dp && *dp && *dp != depth; dp++)
+        sp_depth++;
     const uint8_t r[8] = {0x00, 0x27, sp_depth, row->srsrc_sister, row->srsrc_sister, 0, 0, 0};
     memcpy(rec, r, sizeof r);
     return true;
@@ -692,10 +687,12 @@ const nubus_card_kind_t mdc_8_24_kind = {
                     "24",
     .attach = CARD_ATTACH_NUBUS,
     .requires_vrom = true,
-    // One monitor table for both ROMs: the substitute generates its records
-    // from it, and identity gamma for every row is card_init's decision.
+    // The same monitors for both ROMs: the substitute generates its records
+    // from its indexed-depth copy, and identity gamma for every row is
+    // card_init's decision.
     .substitute = true,
     .monitors = mdc_8_24_monitors,
+    .substitute_monitors = mdc_8_24_substitute_monitors,
     .substitute_monitors_for = substitute_monitors_for,
     .declrom_bus_size = JMFB_DECLROM_BUS_SIZE,
     .gsvrom = GSVROM_JMFB,
