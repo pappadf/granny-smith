@@ -188,6 +188,10 @@ void cpu_pd_prop_init(void) {
 bool g_trace_cancel = false;
 bool g_trace_armed = false; // a traced sprint is running (cpu_sprint.h)
 
+// The 68000 register file and CCR at an address error (cpu_internal.h).
+uint32_t g_m68k_fault_regs[16];
+uint8_t g_m68k_fault_ccr;
+
 // === Public Accessors ===
 
 // FPU presence per CPU model (see cpu.h): the machine capability, true for

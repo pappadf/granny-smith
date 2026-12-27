@@ -13,6 +13,7 @@
 #include "memory_class.h"
 #include "mmu.h"
 #include "out.h"
+#include "ppc.h" // the held data-cache lines (mem_lines_t)
 
 #include "addr_format.h"
 #include "checkpoint.h"
@@ -22,7 +23,6 @@
 #include "gs_assert.h"
 #include "log.h"
 #include "object.h"
-#include "platform.h"
 #include "rom.h"
 #include "shell.h"
 #include "system.h"
@@ -112,9 +112,7 @@ bool g_bus_error_is_pmmu = false;
 // The 68000 core raises its address errors through the same deferred path
 // (cpu_68000.c): this distinguishes them from a bus error at delivery.
 bool g_bus_error_is_address = false;
-uint32_t g_m68k_fault_regs[16]; // the 68000 register file at the address error (cpu_internal.h)
-uint8_t g_m68k_fault_ccr;
-uint32_t *g_bus_fault_regfile = NULL; // see memory.h
+uint32_t *g_bus_fault_regfile = NULL; // see cpu.h
 uint32_t g_bus_fault_regs[16];
 bool g_bus_fault_regs_valid = false;
 unsigned g_bus_fault_size = 0;
@@ -129,11 +127,6 @@ static inline void bus_fault_snapshot_regs(unsigned size) {
     }
 }
 uint32_t *g_bus_error_instr_ptr = NULL;
-
-// The running sprint's state shared with the slow paths (memory.h).  The
-// scheduler sets it up at each sprint's start and harvests it at its end;
-// it is stored here so every build that links the memory slow paths has it.
-sprint_io_t g_sprint_io;
 
 // Memory logpoint support: non-zero entries force the page through the slow
 // path even when the underlying page is plain RAM/ROM.  See memory.h.

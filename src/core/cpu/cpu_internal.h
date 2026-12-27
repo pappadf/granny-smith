@@ -16,6 +16,7 @@
 #include "debug.h"
 #include "memory.h"
 #include "mmu.h"
+#include "scheduler.h"
 
 #include <assert.h>
 #include <stdbool.h>

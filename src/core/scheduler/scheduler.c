@@ -20,6 +20,8 @@
 #include "log.h"
 #include "memory.h"
 #include "object.h"
+#include "platform.h"
+#include "platform_hooks.h"
 #include "shell.h"
 #include "system.h"
 #include "value.h"
@@ -499,6 +501,11 @@ static event_t *add_event_internal(struct scheduler *restrict s, event_type_t *t
 // Total events dispatched since process start (diagnostic; exposed as
 // scheduler.events_fired).  Process-global like the event pool.
 uint64_t g_sched_events_fired = 0;
+
+// The running sprint's state shared with the memory slow paths and the CPU
+// (scheduler.h, "The sprint channel"): set up at each sprint's start and
+// harvested at its end, here.
+sprint_io_t g_sprint_io;
 
 // Process all events in the queue that are due at or before current_time
 static void process_event_queue(struct scheduler *s, uint64_t current_time) {
