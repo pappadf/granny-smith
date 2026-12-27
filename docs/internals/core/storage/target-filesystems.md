@@ -259,7 +259,7 @@ typedef struct hfs_fork {
 ### Filenames: MacRoman → UTF-8 and the `/`↔`:` swap
 
 - Catalog names are transcoded from **MacRoman to UTF-8** via
-  `macroman_to_utf8()` in `src/core/storage/macroman.{c,h}` (a standalone
+  `macroman_to_utf8()` in `src/core/macroman.{c,h}` (a standalone
   translation unit so a future resource-fork parser or HFS+ walker can share the
   128-entry table without depending on `image_hfs.c`).
 - HFS uses `:` as its on-disk path separator and allows `/` **freely inside
@@ -634,7 +634,7 @@ The web frontend runs these through the **Terminal console**
 | `src/core/storage/image_ufs.{c,h}` | UFS-1 superblock + inode walker, file reader |
 | `src/core/storage/image_mfs.{c,h}` | MFS directory + allocation-map reader, fork reader |
 | `src/core/storage/image_iso9660.{c,h}` | ISO 9660 descriptor + directory reader (Joliet, Rock Ridge), file reader |
-| `src/core/storage/macroman.{c,h}` | MacRoman → UTF-8 transcoder (shared) |
+| `src/core/macroman.{c,h}` | MacRoman → UTF-8 transcoder (shared) |
 | `src/core/storage/storage_class.c` | `files.partmap/identify/mounts/unmount` |
 | `src/core/shell/cmd_cp.c` | `cp` (VFS-backed, supports image→host) |
 | `src/core/storage/image.{c,h}` | Underlying disk image; `image_source()`, the byte source the walkers read an image through |

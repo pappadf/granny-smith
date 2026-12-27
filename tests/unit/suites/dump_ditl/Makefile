@@ -8,7 +8,7 @@ EXTRA_SRCS := ../../../../tools/dump/decoders/decoders.c \
               ../../../../tools/dump/decoders/decode_size.c \
               ../../../../tools/dump/decoders/decode_str.c \
               ../../../../tools/dump/decoders/decode_vers.c \
-              ../../../../src/core/storage/macroman.c \
+              ../../../../src/core/macroman.c \
               ../../../../src/core/host_file.c ../../../../src/core/vbuf.c
 include ../../common.mk
 

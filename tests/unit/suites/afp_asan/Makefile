@@ -25,7 +25,7 @@ EXTRA_SRCS := ../../../../src/core/network/appletalk_server.c \
               ../../../../src/core/network/afp_desktop.c \
               ../../../../src/core/network/afp_fork.c \
               ../../../../src/core/network/afp_meta.c \
-              ../../../../src/core/storage/macroman.c \
+              ../../../../src/core/macroman.c \
               ../../../../src/peeler/lib/appledouble.c
 EXTRA_CFLAGS := -fsanitize=address -fno-omit-frame-pointer -DAFP_MAX_ENUM_ENTRIES=1023u -DAFP_VOL_ID_MAX=16u
 LDFLAGS := -fsanitize=address

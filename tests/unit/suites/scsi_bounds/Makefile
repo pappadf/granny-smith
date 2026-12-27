@@ -30,7 +30,7 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 $(wildcard ../../../../src/codec/lib/*.c) \
                 ../../../../src/core/storage/image_udif.c \
                 ../../../../src/core/storage/resource_fork.c \
-                ../../../../src/core/storage/macroman.c \
+                ../../../../src/core/macroman.c \
                 ../../../../src/core/object/object.c \
         ../../../../src/core/object/parse.c \
                 ../../../../src/core/object/value.c \
