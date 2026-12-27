@@ -94,12 +94,14 @@ is a table that keeps the tree's insertion order; a `${…}` template (and
 
 A method's UI metadata (`meta.method_info(name)`, and each method entry of
 `meta.members()`) carries four flags from `ui_flags`: `destructive`,
-`mutate`, `hidden` and `io`. `io` (`MM_IO`) marks an I/O job — a method
-whose cost is the size of a file rather than of the machine (`files.cp`,
-`files.archive.extract`, `image.export`, `files.download`, …): it answers when the work
-ends, reports progress (`EVT_PROGRESS`), and a cancel of its request stops
-it between chunks (see [`../../guide/web.md`](../../../guide/web.md), "I/O
-jobs").
+`mutate`, `hidden` and `io`. `io` (`MM_IO`) marks a method that may take
+long: its cost is the size of a file rather than of the machine. Most run
+as an I/O job (`files.cp`, `files.mv`, `files.rm`, `files.archive.extract`,
+`image.export`, …): it answers when the work ends, reports progress
+(`EVT_PROGRESS`), and a cancel of its request stops it between chunks (see
+[`../../guide/web.md`](../../../guide/web.md), "I/O jobs"). A few
+(`files.identify`, `files.path_compare`, `files.find_media`,
+`files.partmap`, `files.download`) are only marked, and answer when done.
 
 Display flags follow the value: an unsigned attribute declared with
 `VFLAG_HEX` emits values that the JSON encoder serialises as

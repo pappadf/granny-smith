@@ -382,14 +382,16 @@ one is running, is stopped. `REQ_MODE_STOP {id, client, owner}` stops a
 running mode by owner (0: any); both answer `true` / `false`.
 
 **I/O jobs.** A leaf whose cost is the size of a file rather than of the
-machine — `files.cp`, `files.import`, `files.export_raw`,
-`files.create`, `files.xfer_write`
+machine — `files.cp`, `files.mv`, `files.rm`, `files.import`,
+`files.export_raw`, `files.create`, `files.xfer_write`
 / `xfer_read`, `files.archive.extract`, every drive's `image.export`
 (floppy, SCSI, ATA, the Lisa's diskette and ProFile alike),
 `files.download`, and the quick checkpoint's publish — runs on
 the **I/O worker** (`src/core/io/io_worker.h`), a second thread created
 at boot. `meta.method_info` reports such a method with `io: true`
-(`MM_IO`). The leaf takes its request off the drain's answer path
+(`MM_IO`), as it does the few that may take long but answer when done
+(`files.identify`, `files.path_compare`, `files.find_media`,
+`files.partmap`, `files.download`). The leaf takes its request off the drain's answer path
 (`mailbox_result_defer`) and returns at once; the worker does the work in
 1 MB chunks (`GS_IO_CHUNK_KB`), yielding between them and reporting
 progress (`io_progress` → `EVT_PROGRESS {id, done, total}`; `gsEvalWithProgress`

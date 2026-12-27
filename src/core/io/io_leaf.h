@@ -12,7 +12,8 @@
 // the work at its next chunk.  Without a worker, or when nothing is being
 // served that can wait, the same work runs here and now with the same
 // hooks bound.  meta.method_info reports such a method with `io: true`
-// (MM_IO, object.h).
+// (MM_IO, object.h, which also marks the few that may take long and run
+// here and now).
 
 #ifndef GS_IO_LEAF_H
 #define GS_IO_LEAF_H

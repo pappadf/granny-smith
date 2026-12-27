@@ -107,6 +107,40 @@ static int work_create(io_leaf_t *j) {
     return rc == 0 ? 0 : -EIO;
 }
 
+// The answer of a leaf whose method returns nothing (files.rm, files.mv).
+static value_t answer_none(io_leaf_t *j) {
+    (void)j;
+    return val_none();
+}
+
+// files.rm's work: the tree at `a`, gone.
+static int work_rm(io_leaf_t *j) {
+    int rc = rm_tree(j->a);
+    if (rc < 0)
+        snprintf(j->err, sizeof j->err, "files.rm: cannot remove '%s': %s", j->a, strerror(-rc));
+    return rc < 0 ? rc : 0;
+}
+
+// files.mv's work: rename() (fast and atomic on one volume), else a
+// recursive copy and the source removed.
+static int work_mv(io_leaf_t *j) {
+    if (rename(j->a, j->b) == 0)
+        return 0;
+    char err[256] = {0};
+    if (shell_cp_to_host(j->a, j->b, true, err, sizeof(err)) < 0) {
+        snprintf(j->err, sizeof j->err, "files.mv: %s", err[0] ? err : "move failed");
+        return -EIO;
+    }
+    // The copy succeeded; if the source can't be fully removed the operation
+    // is a copy, not a move -- report that instead of pretending success.
+    int rc = rm_tree(j->a);
+    if (rc < 0) {
+        snprintf(j->err, sizeof j->err, "files.mv: copied, but failed to remove source '%s': %s", j->a, strerror(-rc));
+        return rc;
+    }
+    return 0;
+}
+
 // Returns the destination path as a VK_STRING.
 static DEF_METHOD(files_method_import) {
     const char *host_path = argv[0].s;
@@ -391,10 +425,14 @@ static DEF_METHOD(files_method_rm) {
         return val_err("files.rm: cannot remove '%s': %s", path, strerror(errno));
     release_cached_mounts(path);
     read_disk_release(path);
-    int rc = rm_tree(path);
-    if (rc < 0)
-        return val_err("files.rm: cannot remove '%s': %s", path, strerror(-rc));
-    return val_none();
+    // The removal itself is an I/O job: a directory tree is as large as the
+    // files in it
+    io_leaf_t *j = io_leaf_new(path, NULL);
+    if (!j)
+        return val_err("files.rm: out of memory");
+    j->work = work_rm;
+    j->answer = answer_none;
+    return io_leaf_dispatch(j);
 }
 
 // `files.mv(src, dst)` — move/rename within the host filesystem. Like
@@ -434,17 +472,13 @@ static DEF_METHOD(files_method_mv) {
         return val_err("files.mv: destination '%s' already exists", dst);
     release_cached_mounts(src);
     read_disk_release(src);
-    if (rename(src, dst) == 0)
-        return val_none();
-    char err[256] = {0};
-    if (shell_cp_to_host(src, dst, true, err, sizeof(err)) < 0)
-        return val_err("files.mv: %s", err[0] ? err : "move failed");
-    // The copy succeeded; if the source can't be fully removed the operation
-    // is a copy, not a move — report that instead of pretending success.
-    int rc = rm_tree(src);
-    if (rc < 0)
-        return val_err("files.mv: copied, but failed to remove source '%s': %s", src, strerror(-rc));
-    return val_none();
+    // The move itself is an I/O job: its fallback copies the whole tree
+    io_leaf_t *j = io_leaf_new(src, dst);
+    if (!j)
+        return val_err("files.mv: out of memory");
+    j->work = work_mv;
+    j->answer = answer_none;
+    return io_leaf_dispatch(j);
 }
 
 // `files.partmap(path)` — print the Apple Partition Map of an image.
@@ -1769,7 +1803,11 @@ static const member_t files_members[] = {
      .examples = EXAMPLES("files.find_media \"/opfs/unpacked\"",
      "files.find_media \"/opfs/unpacked\" \"/opfs/images/fd/found.dsk\""),
      .doc = "Find a recognised floppy/disk image in a directory",
-     .method = {.args = files_find_media_args, .nargs = 2, .result = VK_BOOL, .fn = files_method_find_media}},
+     .method = {.ui_flags = MM_IO,
+                .args = files_find_media_args,
+                .nargs = 2,
+                .result = VK_BOOL,
+                .fn = files_method_find_media}},
     {.kind = MK_METHOD,
      .name = "create",
      .examples = EXAMPLES("files.create \"/opfs/images/hd/new.dmg\" \"hd\" \"40M\"",
@@ -1786,12 +1824,12 @@ static const member_t files_members[] = {
      .name = "mv",
      .examples = EXAMPLES("files.mv \"/opfs/images/hd/new.img\" \"/opfs/images/hd/work.img\""),
      .doc = "Move/rename a file or directory (keeps the worker FS coherent)",
-     .method = {.args = files_mv_args, .nargs = 2, .result = VK_NONE, .fn = files_method_mv}},
+     .method = {.ui_flags = MM_IO, .args = files_mv_args, .nargs = 2, .result = VK_NONE, .fn = files_method_mv}},
     {.kind = MK_METHOD,
      .name = "partmap",
      .examples = EXAMPLES("files.partmap \"/opfs/images/hd/system.img\""),
      .doc = "Print the Apple Partition Map of an image",
-     .method = {.args = files_path_arg, .nargs = 1, .result = VK_BOOL, .fn = files_method_partmap}},
+     .method = {.ui_flags = MM_IO, .args = files_path_arg, .nargs = 1, .result = VK_BOOL, .fn = files_method_partmap}},
     {.kind = MK_METHOD,
      .name = "identify",
      .examples = EXAMPLES("files.identify \"/opfs/upload/disk.img\""),
@@ -1802,7 +1840,8 @@ static const member_t files_members[] = {
                 .args = files_path_arg,
                 .nargs = 1,
                 .result = VK_MAP,
-                .fn = files_method_identify}},
+                .fn = files_method_identify,
+                .ui_flags = MM_IO}},
     {.kind = MK_METHOD,
      .name = "path_exists",
      .examples = EXAMPLES("files.path_exists \"/opfs/images/hd/system.img\""),
@@ -1817,7 +1856,11 @@ static const member_t files_members[] = {
      .name = "path_compare",
      .flags = M_CAT_ADVANCED,
      .doc = "Byte-compare two files: -1 if identical, else the first differing offset",
-     .method = {.args = files_compare_args, .nargs = 2, .result = VK_INT, .fn = files_method_path_compare}},
+     .method = {.ui_flags = MM_IO,
+                .args = files_compare_args,
+                .nargs = 2,
+                .result = VK_INT,
+                .fn = files_method_path_compare}},
     {.kind = MK_METHOD,
      .name = "ls",
      .examples = EXAMPLES("files.ls", "files.ls \"/opfs/images\""),
