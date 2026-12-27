@@ -749,7 +749,8 @@ const char *object_label(struct object *o); // label if set, else name
 
 // Ordering weight for a deterministic SYSTEM tree. Lower sorts earlier;
 // ties break on attach order. Default 0. Honoured by
-// object_each_attached_ordered (and thus meta.children).
+// object_each_attached_ordered (and thus meta.children); display only: the
+// life-cycle walks (object_power_on_tree, object_reset_tree) go in attach order.
 void object_set_order(struct object *o, int order);
 int object_order(struct object *o);
 
@@ -852,13 +853,15 @@ void object_walk(struct object *start, const object_visitor_t *v, void *ud);
 typedef const object_life_t *(*object_life_resolve_fn)(void *ctx, struct object *o, void **self);
 
 // Run every object's power_on (object_life_t) over the subtree at `root`, the
-// root first, then its attached children depth first, each object's life as
+// root first, then its attached children depth first in attach order (the
+// build's order, not the display order of object_set_order), each object's life as
 // `resolve` gives it (NULL: its class's, with its data).  A power_on writes
 // only its own object's state and drives no line, so the order is not
 // load-bearing.
 void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx);
 
-// Run every object's reset (object_life_t) over the subtree at `root`: the
+// Run every object's reset (object_life_t) over the subtree at `root`, in the
+// same order as object_power_on_tree: the
 // machine's /RESET line reaching each object on it.  A reset drives no
 // output, so the order is not load-bearing.
 void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx);

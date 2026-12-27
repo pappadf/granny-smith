@@ -2643,18 +2643,26 @@ static const object_life_t *walk_life(const struct life_walk *w, struct object *
 
 static void life_walk_tree(struct object *root, const struct life_walk *w);
 
-// Walk one attached child (object_each_attached_ordered's callback)
-static void life_walk_visit(struct object *parent, struct object *child, void *ud) {
-    (void)parent;
-    life_walk_tree(child, ud);
+// Walk the attached children from `c` on in attach order.  object_attach
+// links a child at the head of its parent's list, so the list runs newest
+// first and its tail is the first attached: recurse to the tail, then visit
+// on the way back.
+static void life_walk_siblings(struct object *c, const struct life_walk *w) {
+    if (!c)
+        return;
+    life_walk_siblings(c->next_sibling, w);
+    life_walk_tree(c, w);
 }
 
 // Call the walk's hook on `root`, then on the entries of its indexed
 // collections (machine.scsi[1], a PCI bridge's slots: they are on the net as
 // its attached children are, and what hangs beneath them too -- the Grand
 // Central under the TNT's pci_bridge[0], its Cuda and RTC), then on its
-// attached children in display order (object_each_attached_ordered).  One
-// walker for both hooks, so power_on reaches everything reset does.
+// attached children in attach order, which is the build's order and so the
+// same at a boot and at a restore of the same description.  Not the display
+// order (object_order.h): a SYSTEM-tab renumbering must not reorder power-on
+// or reset.  One walker for both hooks, so power_on reaches everything reset
+// does.
 static void life_walk_tree(struct object *root, const struct life_walk *w) {
     if (!root)
         return;
@@ -2671,7 +2679,7 @@ static void life_walk_tree(struct object *root, const struct life_walk *w) {
         for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
             life_walk_tree(object_entry_at(root, m, k), w);
     }
-    object_each_attached_ordered(root, life_walk_visit, (void *)w);
+    life_walk_siblings(root->first_child, w);
 }
 
 void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
