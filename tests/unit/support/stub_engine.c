@@ -12,8 +12,8 @@
 // A suite built without the emulator core's include paths (the codecs, the
 // archive peeler) links none of the modules these serve.
 #if __has_include("object.h") && __has_include("dma_mem.h")
+#include "checkpoint.h"
 #include "dma_mem.h"
-#include "image_wrap.h"
 #include "object.h"
 #include "io/io_leaf.h"
 
@@ -114,11 +114,16 @@ __attribute__((weak)) value_t io_leaf_dispatch(io_leaf_t *j) {
 // image keeps its delta beside the machine's checkpoints when there is a
 // machine (checkpoint_machine_dir); a suite has none, so deltas go to the
 // scratch root.
-__attribute__((weak)) int image_wrap_volume(image_t *image) {
+// (The storage headers are not included: a suite may build with an include
+// path that has no peeler.h under them.)
+struct image;
+struct image_wrap_params;
+struct image_medium;
+__attribute__((weak)) int image_wrap_volume(struct image *image) {
     (void)image;
-    return IMAGE_WRAP_NONE;
+    return 0; // IMAGE_WRAP_NONE
 }
-__attribute__((weak)) int image_wrap_apply(image_t *image, const image_wrap_params_t *params) {
+__attribute__((weak)) int image_wrap_apply(struct image *image, const struct image_wrap_params *params) {
     (void)image, (void)params;
     return -1;
 }
@@ -161,7 +166,8 @@ __attribute__((weak)) void machine_destroy_child(struct config *cfg, struct obje
 __attribute__((weak)) void machine_startup_medium_inserted(struct config *cfg, const char *bay) {
     (void)cfg, (void)bay;
 }
-__attribute__((weak)) image_t *media_restore_image(checkpoint_t *cp, const image_medium_t *m, const char *path) {
+__attribute__((weak)) struct image *media_restore_image(checkpoint_t *cp, const struct image_medium *m,
+                                                        const char *path) {
     (void)cp, (void)m, (void)path;
     return NULL;
 }
