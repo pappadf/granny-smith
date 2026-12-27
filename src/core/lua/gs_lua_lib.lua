@@ -372,17 +372,20 @@ local LISA_STEP_CYCLES = 20000
 -- take it, again.  Fails when no probe applies or the guest does not move
 -- its cursor (mouse reports off).
 function gs.lisa.mouse_to(x, y)
-  local cx, cy, os = gs.lisa.cursor()
+  local cx, cy = gs.lisa.cursor()
   if not cx then error(cy, 2) end
   local function clamp(v) return v > 120 and 120 or (v < -120 and -120 or v) end
   for _ = 1, 120 do
     local ex, ey = x - cx, y - cy
     if ex >= -3 and ex <= 3 and ey >= -3 and ey <= 3 then return cx, cy end
     -- Counts for the remaining distance: the Office System moves 3/2 pixel a
-    -- count in x; the loop corrects whatever the rounding leaves
-    local dx = clamp(os == "los" and ex * 2 // 3 or ex)
+    -- count in x (and MacWorks' cursor is driven the same way), rounded
+    -- toward zero; the loop corrects whatever the rounding leaves, a lone
+    -- count at a time once that rounds to nothing
+    local q = ex * 2 / 3
+    local dx = clamp(q >= 0 and math.floor(q) or math.ceil(q))
     local dy = clamp(ey)
-    if dx == 0 and ex ~= 0 then dx = ex > 0 and 1 or -1 end
+    if dx == 0 and ex > 3 then dx = 1 elseif dx == 0 and ex < -3 then dx = -1 end
     machine.input.mouse.move(dx, dy)
     -- Run until the cursor has moved and come to rest
     local moved = false
