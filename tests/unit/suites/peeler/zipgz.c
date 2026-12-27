@@ -716,17 +716,28 @@ TEST(test_zip_round_trip) {
     peel_err_t *err = NULL;
     peel_file_list_t list = peel(zip, zn, &err);
     ASSERT_TRUE(err == NULL);
-    ASSERT_EQ_INT(3, list.count); // the empty file is not a file of the result
+    // Every member, the empty file included, and the two folders
+    ASSERT_EQ_INT(6, list.count);
+    int files = 0, folders = 0;
     for (int i = 0; i < list.count; i++) {
         const peel_file_t *f = &list.files[i];
+        if (f->meta.is_dir) {
+            ASSERT_TRUE(strcmp(f->meta.name, "data") == 0 || strcmp(f->meta.name, "data/deep") == 0);
+            ASSERT_EQ_INT(0, (int)f->data_fork.size);
+            folders++;
+            continue;
+        }
+        files++;
         const zt_member_t *want = NULL;
         for (int j = 0; j < 4; j++)
             if (strcmp(m[j].name, f->meta.name) == 0)
                 want = &m[j];
         ASSERT_TRUE(want != NULL);
         ASSERT_EQ_INT((int)want->len, (int)f->data_fork.size);
-        ASSERT_TRUE(memcmp(want->data, f->data_fork.data, want->len) == 0);
+        ASSERT_TRUE(want->len == 0 || memcmp(want->data, f->data_fork.data, want->len) == 0);
     }
+    ASSERT_EQ_INT(4, files);
+    ASSERT_EQ_INT(2, folders);
     peel_file_list_free(&list);
     free(zip);
     free(p);
@@ -749,9 +760,18 @@ TEST(test_peel_keeps_long_paths_whole) {
     peel_err_t *err = NULL;
     peel_file_list_t list = peel(zip, zn, &err);
     ASSERT_TRUE(err == NULL);
-    ASSERT_EQ_INT(2, list.count);
-    ASSERT_TRUE(strcmp(list.files[0].meta.name, a) == 0 || strcmp(list.files[1].meta.name, a) == 0);
-    ASSERT_TRUE(strcmp(list.files[0].meta.name, b) == 0 || strcmp(list.files[1].meta.name, b) == 0);
+    // The two files, and the folder above them (peel() lists folders)
+    ASSERT_EQ_INT(3, list.count);
+    int files = 0, found_a = 0, found_b = 0;
+    for (int i = 0; i < list.count; i++) {
+        if (list.files[i].meta.is_dir)
+            continue;
+        files++;
+        found_a += strcmp(list.files[i].meta.name, a) == 0;
+        found_b += strcmp(list.files[i].meta.name, b) == 0;
+    }
+    ASSERT_EQ_INT(2, files);
+    ASSERT_TRUE(found_a == 1 && found_b == 1);
     peel_file_list_free(&list);
     free(zip);
 }

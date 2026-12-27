@@ -321,9 +321,9 @@ TEST(test_cpt_folder_nesting_is_bounded) {
     free(a);
 }
 
-// ...while nesting up to the cap still parses -- folders are not files, so a
-// chain of empty folders yields an empty archive and no error -- and one level
-// past it does not.  The cap is exact: PEEL_MAX_DIR_DEPTH (internal.h), 128, parse.
+// ...while nesting up to the cap still parses -- a chain of empty folders
+// yields every folder (peel() keeps empty folders, so an extraction writes
+// them) and no error -- and one level past it does not.  The cap is exact: PEEL_MAX_DIR_DEPTH (internal.h), 128, parse.
 // (A literal on purpose -- change the cap and this test makes you look.)
 TEST(test_cpt_nesting_cap_is_exact) {
     size_t len;
@@ -333,7 +333,9 @@ TEST(test_cpt_nesting_cap_is_exact) {
     if (err)
         fprintf(stderr, "  cpt: %s\n", peel_err_msg(err));
     ASSERT_TRUE(err == NULL);
-    ASSERT_EQ_INT(0, list.count);
+    ASSERT_EQ_INT(128, list.count);
+    for (int i = 0; i < list.count; i++)
+        ASSERT_TRUE(list.files[i].meta.is_dir && list.files[i].data_fork.size == 0);
     peel_file_list_free(&list);
     free(a);
 
@@ -923,18 +925,27 @@ TEST(test_path_is_confined) {
         ASSERT_TRUE(!peel_path_is_confined(bad[i]));
 }
 
-// The first entry name a one-file archive yields, and whether it is confined.
+// The name of the one file a one-file archive yields (its folders, which
+// peel() lists too, aside), and that every name it yields is confined.
 static void expect_single_name(const uint8_t *a, size_t len, const char *want) {
     peel_err_t *err = NULL;
     peel_file_list_t list = peel(a, len, &err);
     if (err)
         fprintf(stderr, "  peel: %s\n", peel_err_msg(err));
     ASSERT_TRUE(err == NULL);
-    ASSERT_EQ_INT(1, list.count);
-    if (strcmp(list.files[0].meta.name, want) != 0)
-        fprintf(stderr, "  name: got '%s', want '%s'\n", list.files[0].meta.name, want);
-    ASSERT_TRUE(strcmp(list.files[0].meta.name, want) == 0);
-    ASSERT_TRUE(peel_path_is_confined(list.files[0].meta.name));
+    int files = 0;
+    const char *name = NULL;
+    for (int i = 0; i < list.count; i++) {
+        ASSERT_TRUE(peel_path_is_confined(list.files[i].meta.name));
+        if (!list.files[i].meta.is_dir) {
+            files++;
+            name = list.files[i].meta.name;
+        }
+    }
+    ASSERT_EQ_INT(1, files);
+    if (strcmp(name, want) != 0)
+        fprintf(stderr, "  name: got '%s', want '%s'\n", name, want);
+    ASSERT_TRUE(strcmp(name, want) == 0);
     peel_file_list_free(&list);
 }
 
@@ -1357,8 +1368,49 @@ TEST(test_cpt_decoder_resumes_byte_by_byte) {
 // Zip, gzip and inflate: zipgz.c.
 void zipgz_tests(void);
 
+// A Compact Pro self-extractor travels as a .sea.bin: the archive in the
+// MacBinary file's data fork, the extractor code in its resource fork.
+// peel() looks for the archive in the data fork first, as the structure
+// API (and the emulator) does -- it used to take the resource fork unless
+// the data fork was StuffIt, and left the archive packed (LIB-009).
+TEST(test_peel_finds_cpt_in_a_macbinary_data_fork) {
+    static const uint8_t payload[] = {'h', 'e', 'l', 'l', 'o', ' ', 'c', 'p', 't'};
+    size_t clen;
+    uint8_t *cpt = make_cpt_data_fork(payload, sizeof payload, sizeof payload, false, &clen);
+    cpt_set_data_crc(cpt, payload, sizeof payload);
+    // MacBinary II: the header, the data fork (the archive) padded to 128,
+    // then a 16-byte resource fork
+    size_t dpad = (clen + 127) / 128 * 128;
+    size_t len = 128 + dpad + 128;
+    uint8_t *bin = calloc(len, 1);
+    ASSERT_TRUE(bin != NULL);
+    bin[1] = 11;
+    memcpy(bin + 2, "Archive.sea", 11);
+    memcpy(bin + 65, "APPLEXTR", 8); // type and creator
+    put32(bin + 83, (uint32_t)clen);
+    put32(bin + 87, 16);
+    bin[122] = 129; // MacBinary II
+    bin[123] = 129;
+    put16(bin + 124, codec_crc16_xmodem(0, bin, 124));
+    memcpy(bin + 128, cpt, clen);
+    memset(bin + 128 + dpad, 0xEE, 16);
+    peel_err_t *err = NULL;
+    peel_file_list_t list = peel(bin, len, &err);
+    if (err)
+        fprintf(stderr, "  peel: %s\n", peel_err_msg(err));
+    ASSERT_TRUE(err == NULL);
+    ASSERT_EQ_INT(1, list.count);
+    ASSERT_TRUE(strcmp(list.files[0].meta.name, "F") == 0);
+    ASSERT_EQ_INT((int)sizeof payload, (int)list.files[0].data_fork.size);
+    ASSERT_TRUE(memcmp(list.files[0].data_fork.data, payload, sizeof payload) == 0);
+    peel_file_list_free(&list);
+    free(bin);
+    free(cpt);
+}
+
 int main(void) {
     RUN(test_cpt_lzh_round_trip);
+    RUN(test_peel_finds_cpt_in_a_macbinary_data_fork);
     RUN(test_cpt_lzh_offset_zero_is_a_full_window_back);
     RUN(test_cpt_short_fork_is_rejected);
     RUN(test_cpt_crcs_are_checked);

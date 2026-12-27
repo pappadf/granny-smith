@@ -68,6 +68,7 @@ typedef struct {
     uint32_t mac_type; // Classic Mac file type  (e.g. 'TEXT')
     uint32_t mac_creator; // Classic Mac creator    (e.g. 'ttxt')
     uint16_t finder_flags; // Finder flags
+    bool is_dir; // a folder: `name` is its path, and it has no forks
 } peel_file_meta_t;
 
 // === Extracted File ===
@@ -369,7 +370,8 @@ peel_buf_t peel_hqx(const uint8_t *src, size_t len, peel_err_t **err);
 // BinHex 4.0 — peel wrapper, return file with both forks and metadata.
 peel_file_t peel_hqx_file(const uint8_t *src, size_t len, peel_err_t **err);
 
-// MacBinary (.bin) — peel wrapper, return data fork only.
+// MacBinary (.bin) — peel wrapper, return data fork only (whatever it
+// holds: peel() finds an archive in either fork).
 peel_buf_t peel_bin(const uint8_t *src, size_t len, peel_err_t **err);
 
 // MacBinary — peel wrapper, return file with both forks and metadata.

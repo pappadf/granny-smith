@@ -115,39 +115,6 @@ static bool gz_detect_probe(const peel_probe_t *p) {
 }
 
 // ============================================================================
-// Whole-buffer decode (peel_gz, and decode() for the buffer API)
-// ============================================================================
-
-peel_buf_t peel_gz(const uint8_t *src, size_t len, peel_err_t **err) {
-    *err = NULL;
-    codec_dec_opts_t o = {.in.src = src, .in.len = len, .out_len = PEEL_MAX_FORK};
-    int rc = 0;
-    codec_dec_t *d = codec_dec_new(CODEC_GZIP, &o, &rc);
-    if (!d) {
-        *err = make_err("gzip: %s", codec_strerror(rc));
-        return (peel_buf_t){0};
-    }
-    // Every member, into a buffer that grows, up to the fork limit.
-    size_t n = 0;
-    rc = 0;
-    uint8_t *out = codec_dec_read_alloc(d, (size_t)PEEL_MAX_FORK, &n, &rc);
-    if (!out) {
-        if (rc == CODEC_ERR_OVERFLOW)
-            *err = make_err("gzip: decodes to over the %u MiB limit", (unsigned)(PEEL_MAX_FORK >> 20));
-        else
-            *err = make_err("%s", *codec_dec_message(d) ? codec_dec_message(d) : codec_strerror(rc));
-        codec_dec_free(d);
-        return (peel_buf_t){0};
-    }
-    codec_dec_free(d);
-    if (n == 0) {
-        free(out);
-        return (peel_buf_t){0};
-    }
-    return (peel_buf_t){.data = out, .size = n, .owned = true};
-}
-
-// ============================================================================
 // Structure-first access
 // ============================================================================
 
@@ -254,15 +221,16 @@ static int gz_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
     return 0;
 }
 
+// A whole fork: the payload as the structure API serves it (decoded
+// through the streaming decoder, or a BGZF file block by block).
 static peel_buf_t gz_decode(peel_archive_t *a, int i, int fork, peel_err_t **err) {
-    (void)i;
     if (fork == PEEL_FORK_RSRC)
         return (peel_buf_t){0};
-    peel_buf_t text = peel_source_slurp(a->src, err);
-    if (*err)
+    peel_source_t *s = peel_open_fork(a, i, PEEL_FORK_DATA, err);
+    if (!s)
         return (peel_buf_t){0};
-    peel_buf_t out = peel_gz(text.data, text.size, err);
-    peel_free(&text);
+    peel_buf_t out = peel_source_slurp(s, err);
+    peel_source_release(s);
     return out;
 }
 
