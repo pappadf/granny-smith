@@ -21,6 +21,7 @@
 #include "system_internal.h"
 
 #include "appletalk.h"
+#include "audio_out.h"
 #include "checkpoint.h"
 #include "cops.h"
 #include "cpu.h"
@@ -45,6 +46,7 @@
 #include "out.h"
 #include "scc.h"
 #include "scheduler.h"
+#include "sound_surface.h"
 #include "system.h"
 #include "value.h"
 #include "via.h"
@@ -75,6 +77,7 @@ typedef struct lisa_state {
     cops_t *cops; // keyboard/mouse/clock/power microcontroller on VIA1 port A (machine.cops)
     lisa_fdc_t *fdc; // intelligent 6504A floppy controller (shared RAM @ $C001) (machine.floppy)
     lisa_profile_t *profile; // ProFile parallel hard disk on VIA2 (machine.disk)
+    struct lisa_speaker *speaker; // the CVSD and speaker on VIA1 (machine.sound)
     bool via1_pb7; // last VIA1 PB7 (CRES/) level, for edge-detecting ProFile reset
     // Level 1 is shared by VIA2 (parallel/floppy demux) and the video VBL
     // (docs/reference/machines/lisa/lisa.md §7.1/§12).  Track each sub-source so deasserting one does
@@ -423,6 +426,208 @@ static void lisa_via2_irq(void *ctx, bool active) {
     ls->l1_via2 = active;
     lisa_update_l1(ls);
 }
+// ============================================================
+// The speaker: VIA1's shift register into an MC3417 CVSD
+// ============================================================
+//
+// The keyboard VIA drives the speaker circuit: in SR mode 4 the shift
+// register recirculates its byte onto CB2 at the T2 rate, CB1 clocking each
+// bit into a continuously variable slope delta (CVSD) decoder, whose output
+// goes through the volume DAC (PB1-PB3, VC0-VC2: louder as the 3-bit number
+// grows) to the speaker.  A 1 raises the signal by the current step and a 0
+// lowers it; three equal bits in a row widen the step (the syllabic filter
+// charges toward its maximum), anything else lets it relax toward the
+// minimum, and the integrator leaks toward zero.  Alternating bits make no
+// sound; a run of ones then zeros makes a tone at the pattern's rate.
+//
+// The decoder runs on each bit, on the bit's time; its output is sampled
+// (held between bits) at LISA_SPK_RATE for the shared audio stream.  The
+// time constants are the decoder's typical application values, not measured
+// on a Lisa board.
+
+#define LISA_SPK_RATE     22050u // the output stream's rate (Hz)
+#define LISA_SPK_TAU_SYL  6000000u // syllabic filter time constant (ns)
+#define LISA_SPK_TAU_INT  1000000u // integrator leak time constant (ns)
+#define LISA_SPK_STEP_MIN 128 // the step at rest, on the int16 scale
+#define LISA_SPK_STEP_MAX 4096 // the step with the syllabic filter charged
+#define LISA_SPK_QUIET_NS 20000000u // a gap of 20 ms between bits: the clock had stopped
+
+// The speaker's state; plain data first (the checkpointed prefix)
+typedef struct lisa_speaker {
+    int32_t level; // the integrator's output, on the int16 scale
+    int32_t syllabic; // the syllabic filter, 0..STEP_MAX - STEP_MIN
+    uint8_t history; // the last three bits
+    uint8_t volume; // VC2..VC0 (VIA1 PB3..PB1)
+    bool active; // bits are arriving
+    uint64_t last_bit_ns; // the time of the last bit
+    uint64_t next_out_ns; // the time of the next output sample
+    uint32_t out_frac; // the output period's remainder, in 1/LISA_SPK_RATE ns
+    // Transient
+    scheduler_t *scheduler;
+    audio_batch_t out; // the push batch and its meter
+    struct object *object;
+} lisa_speaker_t;
+
+// Emulated time in whole ns
+static uint64_t lisa_spk_now(const lisa_speaker_t *spk) {
+    return (uint64_t)scheduler_time_ns(spk->scheduler);
+}
+
+// Output samples, the decoder's level held, up to and including time `t`
+static void lisa_spk_emit_until(lisa_speaker_t *spk, uint64_t t) {
+    while (spk->next_out_ns <= t) {
+        int16_t v = audio_volume_apply((int16_t)spk->level, spk->volume);
+        if (audio_batch_put(&spk->out, v)) {
+            audio_out_ensure_rate(LISA_SPK_RATE);
+            audio_batch_flush(&spk->out);
+        }
+        // 1e9 / 22,050 ns: the integer part, and the remainder carried
+        spk->next_out_ns += 1000000000u / LISA_SPK_RATE;
+        spk->out_frac += 1000000000u % LISA_SPK_RATE;
+        if (spk->out_frac >= LISA_SPK_RATE) {
+            spk->out_frac -= LISA_SPK_RATE;
+            spk->next_out_ns++;
+        }
+    }
+}
+
+// A filter's coefficient for `dt` ns at time constant `tau` ns (Q16, at most 1)
+static int64_t lisa_spk_coef(uint64_t dt, uint32_t tau) {
+    uint64_t a = (dt << 16) / tau;
+    return a > 65536u ? 65536 : (int64_t)a;
+}
+
+// The bit clock stopped (the ACR left mode 4, or a gap between bits longer
+// than LISA_SPK_QUIET_NS): the samples up to the last bit go out with the
+// batch's tail, and the decoder rests
+static void lisa_spk_rest(lisa_speaker_t *spk) {
+    lisa_spk_emit_until(spk, spk->last_bit_ns);
+    if (spk->out.count > 0) {
+        audio_out_ensure_rate(LISA_SPK_RATE);
+        audio_batch_flush(&spk->out);
+    }
+    spk->active = false;
+    spk->level = 0;
+    spk->syllabic = 0;
+    spk->history = 0;
+}
+
+// One bit off CB2 (VIA1 SR mode 4) into the decoder, or the end of the
+// bit clock (the ACR left mode 4)
+static void lisa_spk_bit(void *ctx, uint32_t bit) {
+    lisa_speaker_t *spk = ctx;
+    if (bit == VIA_SR_CB2_STOP) {
+        if (spk->active)
+            lisa_spk_rest(spk);
+        return;
+    }
+    uint64_t now = lisa_spk_now(spk);
+    if (spk->active && now - spk->last_bit_ns > LISA_SPK_QUIET_NS)
+        lisa_spk_rest(spk); // the last tone ended at its last bit
+    if (!spk->active) {
+        spk->active = true;
+        spk->next_out_ns = now;
+        spk->last_bit_ns = now;
+    }
+    lisa_spk_emit_until(spk, now);
+    uint64_t dt = now - spk->last_bit_ns;
+    spk->last_bit_ns = now;
+    // The syllabic filter: three equal bits charge it, anything else discharges it
+    spk->history = (uint8_t)(((spk->history << 1) | (bit & 1)) & 7);
+    bool coincide = spk->history == 0 || spk->history == 7;
+    int64_t a_syl = lisa_spk_coef(dt, LISA_SPK_TAU_SYL);
+    int32_t room = LISA_SPK_STEP_MAX - LISA_SPK_STEP_MIN;
+    if (coincide)
+        spk->syllabic += (int32_t)(((int64_t)(room - spk->syllabic) * a_syl) >> 16);
+    else
+        spk->syllabic -= (int32_t)(((int64_t)spk->syllabic * a_syl) >> 16);
+    // The integrator: up or down by the step, leaking toward zero
+    int32_t step = LISA_SPK_STEP_MIN + spk->syllabic;
+    int32_t level = spk->level + ((bit & 1) ? step : -step);
+    level -= (int32_t)(((int64_t)level * lisa_spk_coef(dt, LISA_SPK_TAU_INT)) >> 16);
+    spk->level = level > INT16_MAX ? INT16_MAX : level < INT16_MIN ? INT16_MIN : level;
+}
+
+// VIA1 port B: PB1-PB3 are the volume (VC0-VC2)
+static void lisa_spk_volume(lisa_speaker_t *spk, uint8_t portb) {
+    if (spk)
+        spk->volume = (uint8_t)((portb >> 1) & 7);
+}
+
+// === machine.sound ===
+static uint32_t lisa_spk_rate_get(void *ctx) {
+    (void)ctx;
+    return LISA_SPK_RATE;
+}
+static uint32_t lisa_spk_volume_get(void *ctx) {
+    return ((lisa_speaker_t *)ctx)->volume;
+}
+static bool lisa_spk_muted(void *ctx) {
+    return ((lisa_speaker_t *)ctx)->volume == 0;
+}
+static bool lisa_spk_out_enabled(void *ctx) {
+    return ((lisa_speaker_t *)ctx)->active;
+}
+static bool lisa_spk_in_enabled(void *ctx) {
+    (void)ctx;
+    return false; // the CVSD's record side (ENC, PB0) is not modelled
+}
+static uint64_t lisa_spk_frames(void *ctx) {
+    return ((lisa_speaker_t *)ctx)->out.meter.frames;
+}
+static int32_t lisa_spk_peak(void *ctx) {
+    return ((lisa_speaker_t *)ctx)->out.meter.peak;
+}
+static uint64_t lisa_spk_overruns(void *ctx) {
+    (void)ctx;
+    return 0;
+}
+
+CHECKPOINT_PREFIX(lisa_speaker_t, scheduler);
+
+// Built by the engine (machine_build.h) as machine.sound; the family's
+// connect joins it to VIA1's CB2 and port B
+static void *lisa_speaker_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    lisa_speaker_t *spk = calloc(1, sizeof *spk);
+    if (!spk)
+        return NULL;
+    spk->scheduler = cfg->scheduler;
+    audio_out_open(LISA_SPK_RATE, 1);
+    const sound_surface_t surface = {
+        .sample_rate = lisa_spk_rate_get,
+        .volume = lisa_spk_volume_get,
+        .muted = lisa_spk_muted,
+        .out_enabled = lisa_spk_out_enabled,
+        .in_enabled = lisa_spk_in_enabled,
+        .frames = lisa_spk_frames,
+        .peak = lisa_spk_peak,
+        .overruns = lisa_spk_overruns,
+        .ctx = spk,
+    };
+    spk->object = sound_object_new_as(&surface, NULL);
+    return spk;
+}
+static void lisa_speaker_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    lisa_speaker_t *spk = state;
+    if (!spk)
+        return;
+    sound_object_delete(spk->object);
+    free(spk);
+}
+static void lisa_speaker_save(void *self, checkpoint_t *cp) {
+    checkpoint_save_prefix(cp, (lisa_speaker_t *)self, lisa_speaker_t);
+}
+static void lisa_speaker_load(void *self, checkpoint_t *cp) {
+    lisa_speaker_t *spk = self;
+    checkpoint_load_prefix(cp, spk, lisa_speaker_t);
+}
+static const object_life_t lisa_speaker_life = {.save = lisa_speaker_save, .load = lisa_speaker_load};
+static const object_build_ops_t lisa_speaker_build = {
+    .construct = lisa_speaker_build_construct, .destroy = lisa_speaker_build_destroy, .life = &lisa_speaker_life};
+
 // VIA1 port B → COPS (PB0 reset line).  PB7 (CRES/, active low) also resets
 // the ProFile controller (boot ROM DOCRES pulses it low on handshake-retry);
 // act on the falling edge.  (Port A's command jam is its written pulse,
@@ -431,6 +636,7 @@ static void lisa_via1_pb(void *ctx, uint8_t value, uint8_t changed) {
     (void)changed;
     lisa_state_t *ls = ctx;
     cops_via_output(ls->cops, 1, value);
+    lisa_spk_volume(ls->speaker, value); // PB1-PB3: the speaker volume
     bool pb7 = (value & 0x80) != 0;
     if (ls->via1_pb7 && !pb7) // 1→0: CRES/ asserted
         lisa_profile_reset(ls->profile);
@@ -1496,6 +1702,8 @@ static void lisa_children(const void *params, struct object_emit *e) {
             .width = board->screen_w, .height = board->screen_h, .par_w = board->par_w, .par_h = board->par_h});
     // The COPS keyboard/mouse/clock/power microcontroller, with its power switch
     object_emit_child(e, "cops", &lisa_cops_class, NULL);
+    // The speaker behind VIA1's shift register (machine.sound)
+    object_emit_with(e, "sound", sound_class_named(NULL), &lisa_speaker_build, 0, NULL);
     // Expose the Sony drive so disks can be inserted/ejected at runtime
     // (floppy.drive[0].insert / .eject), e.g. swapping the MacWorks loader
     // disk for its system disk.
@@ -1634,8 +1842,11 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     lisa_setup(self, cfg); // the family root keeps no state of its own
     lisa_state_t *ls = machine_built_child(cfg, self, "board");
     // Every VIA pin is pulled up: an undriven pin reads high.
+    ls->speaker = machine_built_child(cfg, self, "sound");
     port8_connect(via_port(ls->via1, 1), lisa_via1_pb, ls, 0xFF);
     pulse_connect(via_sr_out(ls->via1), lisa_via_shift_out, ls);
+    // The speaker's CVSD, clocked off CB1 with the bits on CB2 (SR mode 4)
+    pulse_connect(via_sr_cb2(ls->via1), lisa_spk_bit, ls->speaker);
     line_connect(via_irq(ls->via1), lisa_via1_irq, ls, NULL);
     // Port B's lines to the ProFile are open-collector and pulled up: an
     // undriven pin reads high (CMD/ is asserted only when driven low).

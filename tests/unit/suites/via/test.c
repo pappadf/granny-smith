@@ -863,6 +863,49 @@ TEST(test_control_lines_idle_high_at_power_on) {
     via_delete(via);
 }
 
+// SR mode 4 (shift out free-running at the T2 rate): one bit every
+// 2 (N + 2) phi2 cycles for T2's low latch N, SR7 out on CB2 and back into
+// bit 0 so the byte recirculates, no interrupt flag; leaving the mode stops it.
+static uint32_t s_cb2_bits[32];
+static int s_cb2_n;
+static void on_cb2(void *ctx, uint32_t bit) {
+    (void)ctx;
+    if (s_cb2_n < 32)
+        s_cb2_bits[s_cb2_n++] = bit;
+}
+
+TEST(test_sr_mode4_free_runs_at_the_t2_rate) {
+    via_t *via = make_via(0);
+    pulse_connect(via_sr_cb2(via), on_cb2, NULL);
+    s_cb2_n = 0;
+    wr(via, REG_T2C_L, 10); // N = 10: a bit every 24 phi2 cycles
+    wr(via, 10, 0xC5); // SR = 1100 0101
+    wr(via, REG_ACR, 0x10); // SR mode 4
+    ASSERT_TRUE(s_armed_cb != NULL);
+    uint64_t per_bit = s_armed_cycles;
+    for (int i = 0; i < 16; i++) {
+        ASSERT_EQ_INT((int)s_armed_cycles, (int)per_bit);
+        fire_armed();
+    }
+    ASSERT_EQ_INT(s_cb2_n, 16);
+    static const uint32_t want[8] = {1, 1, 0, 0, 0, 1, 0, 1};
+    for (int i = 0; i < 16; i++)
+        ASSERT_EQ_INT((int)s_cb2_bits[i], (int)want[i % 8]); // recirculated twice
+    ASSERT_EQ_INT(rd(via, 10), 0xC5); // back where it started
+    ASSERT_EQ_INT(rd(via, REG_IFR) & 0x04, 0); // the counter is disabled: no SR flag
+    // The bit time follows T2's low latch, 2 (N + 2) phi2 cycles
+    wr(via, REG_T2C_L, 22); // N = 22: twice as slow
+    fire_armed();
+    ASSERT_EQ_INT((int)s_armed_cycles, (int)(per_bit * 2));
+    // Leaving the mode stops the clock, and says so on CB2
+    int n = s_cb2_n;
+    wr(via, REG_ACR, 0x00);
+    ASSERT_TRUE(s_armed_cb == NULL);
+    ASSERT_EQ_INT(s_cb2_n, n + 1);
+    ASSERT_EQ_INT((int)s_cb2_bits[n], (int)VIA_SR_CB2_STOP);
+    via_delete(via);
+}
+
 int main(void) {
     RUN(test_ca2_input_modes_latch_the_programmed_edge);
     RUN(test_ca2_output_modes_ignore_input_edges);
@@ -890,6 +933,7 @@ int main(void) {
     RUN(test_port_publishes_level_changes);
     RUN(test_port_written_pulse);
     RUN(test_control_lines_idle_high_at_power_on);
+    RUN(test_sr_mode4_free_runs_at_the_t2_rate);
     fprintf(stderr, "All VIA control-line tests passed\n");
     return 0;
 }

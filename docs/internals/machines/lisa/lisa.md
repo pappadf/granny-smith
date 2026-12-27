@@ -68,6 +68,23 @@ SCC is decoded across the whole `$00D000–$00D3FF` window; an earlier
 eight-byte decode at `$00D240` served the boot ROM and dropped every access
 the OS's serial driver made.
 
+## The speaker
+
+`machine.sound` is the Lisa's speaker circuit (`lisa.c`, "The speaker"):
+VIA1's shift register in SR mode 4 — shift out free-running at the T2
+rate, its byte recirculating onto CB2 one bit every 2 (N + 2) φ2 cycles
+for T2's low latch N (`via_sr_cb2`) — clocks an MC3417 continuously
+variable slope delta decoder. Each bit moves the decoder's level up (1) or
+down (0) by its step; three equal bits in a row charge the syllabic filter
+toward the maximum step (4,096 on the int16 scale), anything else lets it
+relax toward the minimum (128), with time constants of 6 ms (syllabic) and
+1 ms (integrator leak), the decoder's typical application values. The level
+is held between bits, sampled at 22,050 Hz into the shared audio stream,
+and scaled by the volume on VIA1 PB1–PB3 (VC0–VC2, *v* / 7). The ACR
+leaving mode 4 (the VIA's `VIA_SR_CB2_STOP` on CB2), or a gap of more than
+20 ms between bits, ends a tone: the samples up to its last bit go out and
+the decoder rests. The record side (ENC, PB0) is not modelled.
+
 ## I/O board identity
 
 `machine_lisa` presents disk-controller ROM id `$A0` (`iob_sony`, a Lisa
