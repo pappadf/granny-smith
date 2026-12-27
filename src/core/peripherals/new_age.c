@@ -297,7 +297,7 @@ static int na_first_sector(bool mfm) {
 // MFM additionally needs the 500 kbps rate and conventional (not 1 Mbps
 // perpendicular) recording — the SuperDrive has no ED media.
 static bool na_can_read(const new_age_t *na, int d, const floppy_media_t *m, bool mfm) {
-    if (!m->valid || (na->drive_mfm[d] != 0) != mfm || m->mfm != mfm)
+    if (!m->valid || floppy_drive_mfm_mode(na->fd, (unsigned)d) != mfm || m->mfm != mfm)
         return false;
     if (mfm && ((na->drr & 0x03) != 0 || na->perp == 3))
         return false;
@@ -325,7 +325,7 @@ static uint8_t na_st3(const new_age_t *na, int d) {
         st3 |= 0x20; // /Ready
     if (floppy_drive_track(na->fd, (unsigned)d) != 0)
         st3 |= 0x10; // /TK0
-    if (!na->drive_mfm[d])
+    if (!floppy_drive_mfm_mode(na->fd, (unsigned)d))
         st3 |= 0x01; // /MFM mode high: GCR
     return st3;
 }
@@ -472,7 +472,7 @@ static void na_start_data(new_age_t *na) {
         // The write starts at the index in MFM and anywhere in GCR
         // [µPD72070 spec p. 54, Format A Track]; either way one revolution
         // passes.
-        if ((na->drive_mfm[d] != 0) != mfm || !have) {
+        if (floppy_drive_mfm_mode(na->fd, (unsigned)d) != mfm || !have) {
             na->x_st0 |= NEW_AGE_ST0_EC;
             na_arm(na, NA_EV_XFER, d, NA_SHORT_NS);
             return;
@@ -596,21 +596,6 @@ static bool na_format_of(const new_age_t *na, bool mfm, floppy_format_t *out) {
     return true;
 }
 
-// The bytes a format's sectors take on the image.
-static uint64_t na_format_bytes(floppy_format_t fmt) {
-    switch (fmt) {
-    case FLOPPY_FMT_GCR_400K:
-        return 400u * 1024u;
-    case FLOPPY_FMT_GCR_800K:
-        return 800u * 1024u;
-    case FLOPPY_FMT_MFM_720K:
-        return 720u * 1024u;
-    case FLOPPY_FMT_MFM_1440K:
-    default:
-        return 1440u * 1024u;
-    }
-}
-
 // Format A Track / Format/Write: one revolution has passed.  Each sector
 // costs four DMA bytes (C, H, R, N) [µPD72070 spec p. 54, Format A Track],
 // Format/Write a further 512 of data [p. 56, Format/Write]; Format A Track fills the data field with
@@ -626,7 +611,7 @@ static void na_step_format(new_age_t *na, int track, bool mfm) {
         // The image is the medium and its size is fixed: a format it cannot
         // hold is refused rather than reported done over a disk that would
         // then fail every block past its end
-        if (disk_size(m.img) < na_format_bytes(fmt)) {
+        if (!floppy_media_can_carry(m.img, fmt)) {
             LOG_OBJ(floppy_object(na->fd), 1, "format of drive %d refused: the image cannot hold the format", d);
             na->x_st0 |= NEW_AGE_ST0_EC;
             na_fail(na, 0, 0);
@@ -944,7 +929,7 @@ static void na_execute(new_age_t *na) {
     case 0x5C: // ... MFM — reconfigures the DRIVE [p. 111]
         na->phase = NA_IDLE;
         if (na_drive_enabled(na, dd))
-            na->drive_mfm[dd] = op == 0x5C;
+            floppy_drive_set_mfm_mode(na->fd, (unsigned)dd, op == 0x5C); // the drive's mode latch
         remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_MODE << 8) | dd));
         na_arm(na, NA_EV_MODE, dd, NA_MODE_NS);
         return;
@@ -988,10 +973,12 @@ static uint8_t na_msr(const new_age_t *na) {
         msr = NEW_AGE_MSR_RQM | NEW_AGE_MSR_DIO | NEW_AGE_MSR_CB;
         break;
     }
+    // D*I: the drive is installed -- the register description's reading
+    // (µPD72070 §3.1.1), not the Chapter 6 flowchart note's (new_age.h)
     int n = na_drive_count(na);
-    if (n < 1)
+    if (n >= 1)
         msr |= NEW_AGE_MSR_D0I;
-    if (n < 2)
+    if (n >= 2)
         msr |= NEW_AGE_MSR_D1I;
     // D*B: a seek in flight, or its end not yet collected [§3.1.1, pp. 32-33].
     for (int d = 0; d < 2; d++) {

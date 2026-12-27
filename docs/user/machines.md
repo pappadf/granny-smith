@@ -126,6 +126,14 @@ would.
 All have SCSI with a hard disk at ID 0 and a CD-ROM drive at ID 3 by
 default. The NuBus cards you can add are listed in §8.
 
+The 7500, 7600, 8500 and 8600 have an extra option, **vram**: the built-in
+video's memory, 4 MB (millions of colours on a 21″ monitor, the default) or
+2 MB as they shipped (millions up to a 17″; on the 8500 the screen stays
+black with 2 MB). The 9500 is the 150 MHz model on a
+50 MHz bus. The interrupt switch is `machine.interrupt_switch` (and
+`machine.interrupt_switch false` to let it go) on these machines, the
+Network Servers and the G3.
+
 **Addressing.** These machines start in 24-bit mode (as System 6 needs).
 Mac OS 7.6 and later need 32-bit: choose **32-bit** under **Addressing**
 (or `addressing=32` in a link), otherwise the system switches itself and
@@ -140,8 +148,8 @@ mode on them also needs MODE32 installed on the startup disk. The LC uses only
 | Quadra 700 | `q700` | 20 MB; 4, 8, 20, 36, 68 MB | built-in; 12″–21″ monitors | NuBus D, E |
 | Quadra 900 | `q900` | 16 MB; 4–256 MB | built-in; 12″–21″ monitors | NuBus A–E |
 | Quadra 950 | `q950` | 16 MB; 4–256 MB | built-in; 12″–21″ monitors | NuBus A–E |
-| Quadra 840AV | `q840av` | 16 MB; 8–128 MB | built-in 13″ RGB | — |
-| Centris 660AV / Quadra 660AV | `q660av` | 16 MB; 4–68 MB | built-in 13″ RGB | — |
+| Quadra 840AV | `q840av` | 16 MB; 8–128 MB | built-in 13″ RGB, 2 MB VRAM | NuBus C–E |
+| Centris 660AV / Quadra 660AV | `q660av` | 16 MB; 4–68 MB | built-in 13″ RGB, 1 MB VRAM (to thousands of colours) | — |
 | Centris 610 | `c610` | 8 MB; 4–68 MB | built-in; 12″–21″ monitors | one NuBus card (adapter, slot E) |
 | Centris 650 | `c650` | 16 MB; 8–136 MB | built-in; 12″–21″ monitors | NuBus C, D, E |
 | Quadra 610 | `q610` | 8 MB; 4–68 MB | built-in; 12″–21″ monitors | one NuBus card (adapter, slot E) |
@@ -177,12 +185,12 @@ and System 7.5 and later need no enabler.
 | Power Mac 7100 | `pm7100` | 24 MB; 8–136 MB | built-in | SCSI: two hard disks, CD-ROM | NuBus B–D |
 | Power Mac 8100 | `pm8100` | 32 MB; 8–264 MB | built-in | SCSI, CD-ROM | NuBus B–D |
 | Power Mac 7200 | `pm7200` | 16 MB; 8–256 MB | built-in, 1 MB VRAM (12″–21″) | one SCSI bus: hard disk, CD-ROM, external | PCI A1–C1 |
-| Power Mac 7500 | `pm7500` | 32 MB; 8–512 MB | built-in (12″–21″) | internal SCSI bays; CD-ROM | PCI A1–C1 |
-| Power Mac 8500 | `pm8500` | 32 MB; 16–512 MB | built-in | internal SCSI bays; CD-ROM | PCI A1–C1 |
+| Power Mac 7500 | `pm7500` | 32 MB; 8–512 MB | built-in, 2 or 4 MB VRAM (12″–21″, 15″/17″/20″ multiple-scan) | internal SCSI bays; CD-ROM | PCI A1–C1 |
+| Power Mac 8500 | `pm8500` | 32 MB; 16–512 MB | built-in, 2 or 4 MB VRAM | internal SCSI bays; CD-ROM | PCI A1–C1 |
 | Power Mac 9500 | `pm9500` | 64 MB; 16–512 MB | PCI graphics card in A1 | internal SCSI bays; CD-ROM | PCI A1–F2 |
 | Power Mac 7300 | `pm7300` | 32 MB; 16–512 MB | built-in | internal SCSI bays; CD-ROM | PCI A1–C1 |
-| Power Mac 7600 | `pm7600` | 32 MB; 16–512 MB | built-in | internal SCSI bays; CD-ROM | PCI A1–C1 |
-| Power Mac 8600 | `pm8600` | 32 MB; 16–512 MB | built-in | internal SCSI bays; CD-ROM | PCI A1–C1 |
+| Power Mac 7600 | `pm7600` | 32 MB; 16–512 MB | built-in, 2 or 4 MB VRAM | internal SCSI bays; CD-ROM | PCI A1–C1 |
+| Power Mac 8600 | `pm8600` | 32 MB; 16–512 MB | built-in, 2 or 4 MB VRAM | internal SCSI bays; CD-ROM | PCI A1–C1 |
 | Power Mac 9600 | `pm9600` | 64 MB; 16–512 MB | PCI graphics card in A1 | internal SCSI bays; CD-ROM | PCI A1–F2 |
 | Workgroup Server 9150/80 | `wgs9150` | 32 MB; 8–264 MB | built-in | SCSI, CD-ROM | NuBus A–D |
 | Workgroup Server 9150/120 | `wgs9150_120` | 32 MB; 8–264 MB | built-in | SCSI, CD-ROM | NuBus A–D |
@@ -204,8 +212,8 @@ cards you can add are listed in §8.
 
 | Model | id | Memory (default; choices) | Video | Storage | Slots |
 |---|---|---|---|---|---|
-| Network Server 500 | `ans500` | 64 MB; 16–512 MB | built-in VGA | two SCSI buses; CD-ROM in bay 0, hard disk in bay 2 | PCI 1–6 |
-| Network Server 700 | `ans700` | 64 MB; 16–512 MB | built-in VGA | as the 500, plus two rear bays | PCI 1–6 |
+| Network Server 500 | `ans500` | 32 MB; 16–512 MB | built-in VGA | two SCSI buses; CD-ROM in bay 0, hard disk in bay 2 | PCI 1–6 |
+| Network Server 700 | `ans700` | 48 MB; 16–512 MB | built-in VGA | as the 500, plus two rear bays | PCI 1–6 |
 
 Extra options: **keyswitch** (unlocked, service, locked) and, on the 700,
 the number of **power supplies**. Which operating system the server runs is

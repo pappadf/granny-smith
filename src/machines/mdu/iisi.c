@@ -76,11 +76,13 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
     // memory."  Each bank mirrors its installed size throughout its 64 MB window
     // (the boot ROM sizes a bank by that wrap).  This static (MMU-off) page table
     // models the physical map the ROM probes before it builds its PMMU tree.
-    memory_claim_host(cfg->memory_map, 0, IISI_BANK_B_PHYS, ram_base, IISI_BANK_A_SIZE, true, 1, "RAM bank A");
     uint32_t bank_b_size = (ram_size > IISI_BANK_A_SIZE) ? (ram_size - IISI_BANK_A_SIZE) : 0;
-    if (bank_b_size >= MEM_PAGE_SIZE)
-        memory_claim_host(cfg->memory_map, IISI_BANK_B_PHYS, IISI_BANK_WINDOW, ram_base + IISI_BANK_A_SIZE,
-                          bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
+    const ram_window_t w[2] = {
+        {0,                IISI_BANK_B_PHYS, ram_base,                    IISI_BANK_A_SIZE                      },
+        {IISI_BANK_B_PHYS, IISI_BANK_WINDOW, ram_base + IISI_BANK_A_SIZE, bank_b_size & ~(uint32_t)MEM_PAGE_MASK},
+    };
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, IISI_BANK_B_PHYS + IISI_BANK_WINDOW, "RAM");
+    ram_banks_decode(&st->ram, w, 2); // the strapped decode, once (an empty bank decodes nothing)
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IISI_IO_BASE, IISI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 

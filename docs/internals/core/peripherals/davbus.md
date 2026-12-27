@@ -14,7 +14,7 @@ itself defines lives in
 
 | Family | Glue | Output | Input |
 |---|---|---|---|
-| TNT | Grand Central (`machines/tnt/awacs.c`) | DBDMA channel 8 | channel 9, recording silence |
+| TNT | Grand Central (the mac-io sound cell, `machines/ppc/macio.c`) | DBDMA channel 8 | channel 9, recording silence |
 | Beige G3 | Heathrow (Screamer; a TDA7433 after the codec, `post_gains`) | DBDMA channel 8 | its audio-in channel, recording silence |
 | PDM | `machines/pdm/awacs.c` (AMIC face, its own DMA) | — | — |
 

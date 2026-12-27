@@ -107,9 +107,9 @@ keeps no state of its own: the board is an object of its own class
 descriptor `.common` block both families use (`MCU_BOARD_COMMON(io)` is
 it with `"MCU+DAFB"`).
 
-RAM banks are decoded by the shared `m68k_board_map_banks`
-(`runtime/m68k_board.c`) as windows of the board's RAM claim
-(`m68k_board_ram_claim`, over the Orwell's 316 MB reach): each populated
+RAM banks are decoded by the banked-RAM decode every memory controller
+shares, `ram_banks_place` (`runtime/ram_banks.c`), as windows of the
+board's RAM claim (`ram_banks_claim`, over the Orwell's 316 MB reach): each populated
 bank mirrors from its start to the next bank above it or its 64 MB window.
 A remap re-decodes the claim's whole reach (`memory_decode_changed`), so a
 bank the ROM moves while sizing leaves no stale image, and the bus MMU's
@@ -145,6 +145,6 @@ in a fresh process, must finish booting to the pixel-exact desktop.
 
 - YANCC register semantics remain accept-and-log [U]; annotating the
   captured access logs against the ROM listing would harden them.
-- EASC is still the plain ASC-compatible core (boot chime works; the
-  recording path and EASC FIFO extensions are deferred).
+- The EASC's record mode has no ADC behind it: FIFO A records mid-scale
+  ([sound.md](../../core/peripherals/sound.md), "The ASC producer").
 - The DAFB block-write engine register is a latch only [U].

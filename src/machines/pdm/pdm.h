@@ -30,6 +30,7 @@
 #include "memory.h"
 #include "nubus.h" // struct nubus_slot_decl, for the shared slot table below
 #include "ppc_build.h" // ppc_core_t
+#include "ram_banks.h"
 #include "swim3.h"
 #include "system_internal.h"
 
@@ -92,6 +93,7 @@ typedef struct pdm_hmc {
     const struct pdm_board_desc *desc; // the bank layout and the wait-state penalty
     memory_map_t *map; // the DRAM it decodes
     memory_interface_t wait_interface; // page 0 while the wait state is on
+    ram_banks_t ram; // the DRAM decode (ram_banks.h)
     struct pdm_video *video; // its scan base is configuration bit 33 (connect)
 } pdm_hmc_t;
 
@@ -261,7 +263,7 @@ extern const uint32_t pm8100_ram_options_kb[];
     .floppy_slots = mac_floppy_slots_1hd, .floppy_path = "machine.board.amic.floppy",                                  \
     .storage = pdm_storage_scsi_cd_bay, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,             \
     .cdrom_drive = &scsi_cd_drive_applecd_300i_plus, .builtin_video = &pdm_builtin_video, .pram = &pram_defaults_pdm,  \
-    .family = &pdm_family
+    .family = &pdm_family.ops
 
 // === Video presentation state (ariel.c) =====================================
 // Everything here is DERIVED from the amic register file (vid_mode/vid_depth/
@@ -489,6 +491,6 @@ void pdm_ariel_write(pdm_amic_t *a, uint32_t off, uint8_t value);
 
 // === pdm.c ==================================================================
 
-extern const struct object_build_ops pdm_family;
+extern const struct ppc_family pdm_family;
 
 #endif // GS_MACHINES_PDM_H

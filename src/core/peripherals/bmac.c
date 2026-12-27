@@ -51,8 +51,7 @@ LOG_CLASS(bmac, .role = "ethernet");
 // kRxAbortBit / kRxLengthMask).
 #define TRAILER_LEN_MASK 0x3FFFu
 
-#define FRAME_MAX 1536 // frame + FCS + trailer, with room to spare
-#define RXQ_DEPTH 8
+#define FRAME_MAX ETHER_RXQ_FRAME // frame + FCS + trailer, with room to spare
 
 // The EEPROM: 64 x 16 bits, a 93C46-class Microwire part.  Words 10-12 are
 // the station address (Apple's kSROMStartOffset/kSROMReadCount), each byte
@@ -82,20 +81,15 @@ struct bmac {
     int tx_len;
 
     // Receive: frames ready for DMA, each with FCS (if kept) and trailer.
-    uint8_t rxq[RXQ_DEPTH][FRAME_MAX];
-    int rxq_len[RXQ_DEPTH];
-    int rx_head, rx_count, rx_pos;
+    ether_rxq_t rxq;
     bool rx_boundary; // the last byte of a frame went out; the descriptor ends
     bool rx_s6;
 
     uint32_t tx_frames, rx_frames;
 
-    // The last frame transmitted (padded, no FCS): what the wire saw.
-    uint8_t last_tx[FRAME_MAX];
-    int last_tx_len;
-
     // === Pointers last (not checkpointed) ===
-    line_t irq; // INT out; its level is checkpointed after the prefix
+    line_t irq; // INT out; a load restores its level from STATUS and INTDISABLE
+    ether_link_t wire; // the cable (bmac_attach_wire)
     // The DBDMA channels the board wires the chip to (bmac_attach_dbdma):
     // wiring, so a restore keeps the ones this build set
     int tx_chan, rx_chan;
@@ -113,8 +107,13 @@ static uint8_t bitrev8(uint8_t v) {
 }
 
 // Drives INT from the unmasked status bits; the consumer hears edges only
+// The INT level the registers ask for
+static bool irq_wanted(const bmac_t *b) {
+    return (b->reg[R(BMAC_STATUS)] & ~b->reg[R(BMAC_INTDISABLE)]) != 0;
+}
+
 static void update_irq(bmac_t *b) {
-    line_set(&b->irq, (b->reg[R(BMAC_STATUS)] & ~b->reg[R(BMAC_INTDISABLE)]) != 0);
+    line_set(&b->irq, irq_wanted(b));
 }
 
 static void station(const bmac_t *b, uint8_t mac[6]) {
@@ -168,7 +167,7 @@ static bool rx_accept(const bmac_t *b, const uint8_t *f) {
     return (f[0] & 1u) && (cfg & RXCFG_HASH_FILTER) && hash_hit(b, f);
 }
 
-bool bmac_receive(bmac_t *b, const uint8_t *frame, int len) {
+bool bmac_wire_rx(bmac_t *b, const uint8_t *frame, int len) {
     if (len < 14 || len > FRAME_MAX - ETH_FCS - 2) {
         LOG(1, "receive: %d-byte frame dropped", len);
         return false;
@@ -178,14 +177,13 @@ bool bmac_receive(bmac_t *b, const uint8_t *frame, int len) {
             frame[4], frame[5]);
         return false;
     }
-    if (b->rx_count == RXQ_DEPTH) {
+    uint8_t *q = ether_rxq_slot(&b->rxq);
+    if (!q) {
         b->reg[R(BMAC_STATUS)] |= BMAC_ST_RX_OVERFLOW;
         update_irq(b);
         LOG(1, "receive: queue full, frame dropped");
         return false;
     }
-    int slot = (b->rx_head + b->rx_count) % RXQ_DEPTH;
-    uint8_t *q = b->rxq[slot];
     int n = len;
     memcpy(q, frame, (size_t)len);
     n = eth_pad_min(q, n);
@@ -195,9 +193,8 @@ bool bmac_receive(bmac_t *b, const uint8_t *frame, int len) {
     // it is in the buffer), no abort.
     q[n] = (uint8_t)((n & TRAILER_LEN_MASK) >> 8);
     q[n + 1] = (uint8_t)n;
-    b->rxq_len[slot] = n + 2;
-    b->rx_count++;
-    LOG(3, "receive: %d-byte frame queued (%d waiting)", n, b->rx_count);
+    ether_rxq_commit(&b->rxq, n + 2);
+    LOG(3, "receive: %d-byte frame queued (%d waiting)", n, b->rxq.count);
     if (b->dbdma)
         dbdma_kick(b->dbdma, b->rx_chan);
     return true;
@@ -205,21 +202,19 @@ bool bmac_receive(bmac_t *b, const uint8_t *frame, int len) {
 
 static int rx_port_in(void *ctx, uint8_t *buf, int len) {
     bmac_t *b = (bmac_t *)ctx;
-    if (b->rx_boundary || b->rx_count == 0)
+    int flen;
+    const uint8_t *q = ether_rxq_head(&b->rxq, &flen);
+    if (b->rx_boundary || !q)
         return 0;
-    const uint8_t *q = b->rxq[b->rx_head];
-    int flen = b->rxq_len[b->rx_head];
-    if (b->rx_pos == 0)
+    if (b->rxq.pos == 0)
         b->rx_s6 = false; // a new frame starts
-    int n = flen - b->rx_pos;
+    int n = flen - b->rxq.pos;
     if (n > len)
         n = len;
-    memcpy(buf, q + b->rx_pos, (size_t)n);
-    b->rx_pos += n;
-    if (b->rx_pos == flen) {
-        b->rx_head = (b->rx_head + 1) % RXQ_DEPTH;
-        b->rx_count--;
-        b->rx_pos = 0;
+    memcpy(buf, q + b->rxq.pos, (size_t)n);
+    b->rxq.pos = (uint16_t)(b->rxq.pos + n);
+    if (b->rxq.pos == flen) {
+        ether_rxq_pop(&b->rxq);
         b->rx_boundary = true;
         b->rx_s6 = true;
         b->rx_frames++;
@@ -241,7 +236,7 @@ static uint8_t rx_port_sbits(void *ctx) {
 }
 
 static void rx_flush(bmac_t *b) {
-    b->rx_head = b->rx_count = b->rx_pos = 0;
+    ether_rxq_clear(&b->rxq);
     b->rx_boundary = b->rx_s6 = false;
 }
 
@@ -286,15 +281,15 @@ static void tx_port_last(void *ctx) {
     uint8_t f[FRAME_MAX];
     memcpy(f, b->tx_buf, (size_t)n);
     n = eth_pad_min(f, n);
-    memcpy(b->last_tx, f, (size_t)n);
-    b->last_tx_len = n;
     b->tx_frames++;
     b->reg[R(BMAC_STATUS)] |= BMAC_ST_FRAME_SENT;
     update_irq(b);
     LOG(3, "transmit: %d-byte frame to %02X:%02X:%02X:%02X:%02X:%02X%s", n, f[0], f[1], f[2], f[3], f[4], f[5],
         (b->reg[R(BMAC_XIFC)] & XIFC_LOOPBACK) ? " (loopback)" : "");
     if (b->reg[R(BMAC_XIFC)] & XIFC_LOOPBACK)
-        (void)bmac_receive(b, f, n);
+        (void)bmac_wire_rx(b, f, n);
+    else
+        ether_link_send(&b->wire, f, n);
 }
 
 static uint8_t tx_port_sbits(void *ctx) {
@@ -484,7 +479,7 @@ bmac_t *bmac_init(const uint8_t mac[6]) {
 // heard, so the next edge is filtered against it exactly as before the save.
 void bmac_load(bmac_t *b, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, b, bmac_t);
-    CP_FIELD(system_read_checkpoint_data, cp, b->irq.level);
+    line_restore(&b->irq, irq_wanted(b)); // the level follows the registers
 }
 
 void bmac_delete(bmac_t *b) {
@@ -493,7 +488,6 @@ void bmac_delete(bmac_t *b) {
 
 void bmac_checkpoint(bmac_t *b, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, b, bmac_t);
-    CP_FIELD(system_write_checkpoint_data, cp, b->irq.level);
 }
 
 line_t *bmac_irq(bmac_t *b) {
@@ -534,8 +528,19 @@ uint32_t bmac_rx_frames(const bmac_t *b) {
     return b->rx_frames;
 }
 
-int bmac_last_tx(const bmac_t *b, uint8_t *buf, int max) {
-    int n = b->last_tx_len < max ? b->last_tx_len : max;
-    memcpy(buf, b->last_tx, (size_t)n);
-    return n;
+void bmac_attach_wire(bmac_t *b, const ether_link_t *wire) {
+    b->wire = wire ? *wire : (ether_link_t){0};
+}
+
+const ether_link_t *bmac_wire(const bmac_t *b) {
+    return &b->wire;
+}
+
+// The cable's receive side as a link (ether_common.h)
+static void wire_rx_link(void *ctx, const uint8_t *frame, int len) {
+    bmac_wire_rx((bmac_t *)ctx, frame, len);
+}
+
+ether_link_t bmac_rx_link(bmac_t *b) {
+    return (ether_link_t){.tx = wire_rx_link, .ctx = b};
 }

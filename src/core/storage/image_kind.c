@@ -335,6 +335,7 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
         }
     }
     img->kind = (image_kind_t)m->kind;
+    img->laid_format = m->laid_format;
     // The wrapper again, from what the attach found: the disk is not read.
     if (m->wrap.kind != IMAGE_WRAP_NONE && image_wrap_apply(img, &m->wrap) != 0) {
         set_err(err, err_cap, "cannot wrap %s again", what);
@@ -349,7 +350,7 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
 // The map a description holds for an image (its entry's parameters) and for
 // an ejected medium: source, key, whole, kind, writable, sectors, tag_bytes,
 // units_in_file, wrap {kind, base, volume_blocks, entry}, instance,
-// generation, capture_crc.  An absent string is "".
+// generation, capture_crc, laid_format (absent: -1).  An absent string is "".
 
 #define MEDIUM_STRING_MAX CHECKPOINT_MAX_PATH
 
@@ -381,6 +382,7 @@ value_t image_medium_value(const image_medium_t *m) {
     val_map_put(b, "instance", str_or_empty(m->instance));
     val_map_put(b, "generation", val_int((int64_t)m->generation));
     val_map_put(b, "capture_crc", val_int(m->capture_crc));
+    val_map_put(b, "laid_format", val_int(m->laid_format));
     return val_map_finish(b);
 }
 
@@ -415,6 +417,7 @@ static bool medium_bool(const value_t *map, const char *key, bool *out) {
 
 bool image_medium_from_value(const value_t *v, image_medium_t *m) {
     memset(m, 0, sizeof *m);
+    m->laid_format = -1;
     if (!v || v->kind != VK_MAP)
         return false;
     const value_t *kind = value_map_get(v, "kind");
@@ -459,5 +462,12 @@ bool image_medium_from_value(const value_t *v, image_medium_t *m) {
     m->wrap.kind = (uint8_t)wk;
     m->wrap.base = (uint64_t)wbase;
     m->wrap.volume_blocks = (uint64_t)wblocks;
+    // The format a drive laid down: absent from a medium that never had one
+    int64_t laid = -1;
+    if (value_map_get(v, "laid_format") && !medium_int(v, "laid_format", -1, 255, &laid)) {
+        image_medium_clear(m);
+        return false;
+    }
+    m->laid_format = (int)laid;
     return true;
 }

@@ -203,6 +203,7 @@ struct iop {
 
     const reg_port8_t *bypass_port; // the front-side chip (iop_set_bypass_port)
     void *bypass_device;
+    struct floppy *drives; // SWIM IOP only: the drives behind its SWIM (iop_swim_attach_drives)
     line_t irq; // the `hint` line to the host (iop_irq): a computed line, host_irq
 
     // Scheduler for autonomous events (firmware-replacement timers).

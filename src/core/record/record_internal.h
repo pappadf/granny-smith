@@ -18,7 +18,7 @@
 //            or a mode change), and the CLUT and response tables when they
 //            changed (always after a resync).
 //   REPEAT   `count` output frames identical to the one before.
-//   AUDIO    one push: its rate, channels, volume and samples.
+//   AUDIO    one push: its rate, channels and samples.
 //   CLOSE    finalise the file; the recording carries on, and the next
 //            SEGMENT opens the next file (recorder_suspend).
 //   STOP     finalise the file and end.
@@ -101,7 +101,7 @@ typedef struct rec_repeat_hdr {
 typedef struct rec_audio_hdr {
     uint32_t rate;
     uint16_t channels;
-    uint16_t vol;
+    uint16_t pad16;
     uint32_t frames;
     uint32_t pad;
 } rec_audio_hdr_t;

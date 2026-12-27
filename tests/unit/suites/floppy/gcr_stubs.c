@@ -41,49 +41,41 @@ int floppy_drive_format(const struct floppy *floppy, unsigned drive) {
     return -1;
 }
 
-// floppy_swim.c records the format a write lays down, and hands IWM-mode
-// register accesses and the drive's control/status lines to floppy.c; the
-// SWIM tests run in ISM mode only and drive neither.
+// iwm.c records the format a write lays down, and hands the drive's control
+// and status lines to floppy.c's Sony drive protocol; the SWIM tests run in
+// ISM mode and need no drive answer.
 void floppy_media_set_format(struct floppy *floppy, unsigned drive, int format) {
     (void)floppy;
     (void)drive;
     (void)format;
 }
 
-uint8_t floppy_iwm_read(struct floppy *floppy, uint32_t offset) {
-    (void)floppy;
-    (void)offset;
-    return 0;
-}
-
-void floppy_iwm_write(struct floppy *floppy, uint32_t offset, uint8_t byte) {
-    (void)floppy;
-    (void)offset;
-    (void)byte;
-}
-
-uint8_t floppy_iwm_peek(struct floppy *floppy, uint32_t offset) {
-    (void)floppy;
-    (void)offset;
-    return 0;
-}
-
-int floppy_disk_status_at(struct floppy *floppy, int drv, uint8_t lines, bool peek) {
+int sony_drive_sense(struct floppy *floppy, int drv, unsigned addr, bool peek) {
     (void)floppy;
     (void)drv;
-    (void)lines;
+    (void)addr;
     (void)peek;
     return 0;
 }
 
-void floppy_disk_control(struct floppy *floppy) {
+void sony_drive_strobe(struct floppy *floppy, int drv, unsigned addr) {
     (void)floppy;
+    (void)drv;
+    (void)addr;
 }
 
-// The drive-enable tracker is floppy.c's: handed to the test's hook, so a
-// test can see the controller state each report was made in.
-void (*stub_enbl_hook)(struct floppy *floppy);
-void floppy_enbl_update(struct floppy *floppy) {
-    if (stub_enbl_hook)
-        stub_enbl_hook(floppy);
+void floppy_mech_set_side(struct floppy *floppy, unsigned drive, int side) {
+    (void)floppy;
+    (void)drive;
+    (void)side;
+}
+
+// A drive whose /ENBL went high presets its latches (floppy.c): counted, so a
+// test sees which drive the chip let go of.
+int stub_preset_calls;
+int stub_preset_last;
+void floppy_drive_preset_latches(struct floppy *floppy, int drv) {
+    (void)floppy;
+    stub_preset_calls++;
+    stub_preset_last = drv;
 }

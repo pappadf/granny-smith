@@ -23,6 +23,24 @@ Three other controllers drive the same bus model (`scsi_bus.c`): the
 NCR 53C96 ([scsi_53c96.md](scsi_53c96.md)), MESH and the 53C8xx SCRIPTS
 engine.
 
+The bus names no chip.  Every controller, the 5380 included, registers its
+class operations with `scsi_set_controller` (`scsi_controller_ops_t` in
+`scsi.h`), and the bus reports wire events through them: a phase change, DATA
+OUT and STATUS entered, the bus gone free, a selection time-out, and the
+bus-master byte paths (whether the chip is in its DMA mode when a pump takes a
+DATA IN byte; the chip's own path for a pumped DATA OUT byte).  Each operation
+is optional.  The 5380 is the bus's controller like the others
+(`scsi_5380_of(bus)` finds it), and its DRQ-service and status-IRQ events are
+its own.
+
+A complete CDB reaches `scsi_run_cmd`, which applies the checks every command
+passes (logical unit, pending UNIT ATTENTION, medium present), then dispatches
+through one table indexed by operation code: the handler that runs the CDB for
+every device type, a CD-ROM's own handler taken first where it has one, and the
+handler that finishes the command once its DATA OUT has arrived
+(`scsi_command_complete`).  An opcode with no handler for the target's type is
+refused with ILLEGAL REQUEST / INVALID OPERATION CODE.
+
 ---
 
 ## 1. The SCSI-1 bus
@@ -318,7 +336,7 @@ The emulator **must** reproduce this: the phase-match gate on
 The same interrupt ends every DMA data-in transfer whose host stays in DMA
 mode: the target changes to STATUS some microseconds after the last ACK,
 and with TCR still saying DATA IN the 5380 raises the phase-mismatch IRQ.
-`scsi_5380_entered_status()` defers it by `SCSI_STATUS_IRQ_CYCLES` (1600,
+The 5380's `entered_status` operation defers it by `SCSI_STATUS_IRQ_CYCLES` (1600,
 100 µs at 16 MHz) instead of raising it during the read of the last byte,
 and the deferred `scsi_status_irq()` acts only on a real mismatch (MR.DMA
 set, TCR not STATUS), raising it with BSR's end-of-DMA latch and DRQ clear

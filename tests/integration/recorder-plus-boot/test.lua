@@ -60,11 +60,11 @@ machine.scheduler.run(1000000 - machine.scheduler.instr_count)
 local wav = F"${vars.WORK_DIR}/beep.wav"
 machine.board.sound.capture.stop(wav)
 assert(machine.board.sound.capture.frames == 15112, F"the beep window is ${machine.board.sound.capture.frames} frames")
-local volume = machine.board.sound.volume
 recorder.stop()
-local at = recorder.find(beep, wav, volume)
+-- The capture carries the guest's volume, as the recording does
+local at = recorder.find(beep, wav)
 local want = (silent_units * 16625103 * 22255 + 500000000) // 1000000000
-echo(F"beep: first push after ${silent_units} silent frame-units; found at sample ${at}, want ${want} (volume ${volume})")
+echo(F"beep: first push after ${silent_units} silent frame-units; found at sample ${at}, want ${want}")
 assert(at == want, F"the beep is at sample ${at}, its time is sample ${want}")
 
 quit()

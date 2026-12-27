@@ -111,45 +111,57 @@ static void v8_io_bind(v8_state_t *st) {
 // RAM decode
 // ============================================================
 
-// Host pointer of soldered-RAM offset `off` (0 <= off < pcb_size).
-static uint8_t *v8_pcb_at(v8_state_t *st, uint32_t off) {
-    if (st->pcb_hidden) {
-        // Full 10 MB: the bottom 2 MB is the side buffer, the top follows the SIMMs.
-        return off < 2 * MB ? st->pcb_hidden + off : st->pcb_host + (off - 2 * MB);
+// The windows that show soldered-RAM offsets [off, off + len) at `base`,
+// repeating every pcb_size where the span runs past it (a decode window wider
+// than the RAM).  With the full 10 MB the bottom 2 MB is the side buffer and
+// the top follows the SIMMs, so a span is split where the two meet.
+static int v8_pcb_windows(const v8_state_t *st, ram_window_t *w, uint32_t base, uint32_t len, uint32_t off) {
+    if (!st->pcb_hidden) {
+        uint32_t size = off + len <= st->pcb_size ? len : st->pcb_size;
+        w[0] = (ram_window_t){base, len, st->pcb_host + (off + len <= st->pcb_size ? off : 0), size};
+        return 1;
     }
-    return st->pcb_host + off;
+    int n = 0;
+    if (off < 2 * MB) {
+        uint32_t part = len < 2 * MB - off ? len : 2 * MB - off;
+        w[n++] = (ram_window_t){base, part, st->pcb_hidden + off, part};
+        base += part, off += part, len -= part;
+    }
+    if (len)
+        w[n++] = (ram_window_t){base, len, st->pcb_host + (off - 2 * MB), len};
+    return n;
 }
 
-// The 10 MB RAM space as the decoded size bits place it, for one page (the
-// claim's resolve): nothing until the first decode.
-static void v8_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    v8_state_t *st = owner;
-    *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
-    if (!st->ram_decoded)
-        return;
+// The 10 MB RAM space as the decoded size bits place it (ram_banks.h): the
+// SIMM bank from 0 through bank A's size, the soldered RAM above it through
+// its decode window, and the soldered RAM's top 2 MB imaged at the top of the
+// space (the last window, so it wins over the soldered window's tail).
+static int v8_ram_windows(const v8_state_t *st, ram_window_t *w) {
     static const uint32_t bank_a_sizes[4] = {0, 2 * MB, 4 * MB, 8 * MB};
     uint8_t exp = st->ram_decoded_exp;
     uint32_t bank_a = bank_a_sizes[(exp >> 6) & 3];
     uint32_t pcb_decode = (exp & 0x20) ? 2 * MB : 4 * MB;
-    uint32_t a = page << MEM_PAGE_SHIFT;
-    uint8_t *host = NULL;
-    if (a >= V8_RAM_IMAGE) // the top-2 MB image of the soldered RAM
-        host = v8_pcb_at(st, st->pcb_size - (V8_RAM_SPACE - V8_RAM_IMAGE) + (a - V8_RAM_IMAGE));
-    else if (a < bank_a)
-        host = st->simm_size ? st->simm_host + (a % st->simm_size) : NULL;
-    else if (a - bank_a < pcb_decode)
-        host = v8_pcb_at(st, (a - bank_a) % st->pcb_size);
-    if (host)
-        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+    int n = 0;
+    if (bank_a && st->simm_size)
+        w[n++] = (ram_window_t){0, bank_a, st->simm_host, st->simm_size};
+    n += v8_pcb_windows(st, w + n, bank_a, pcb_decode, 0);
+    n += v8_pcb_windows(st, w + n, V8_RAM_IMAGE, V8_RAM_SPACE - V8_RAM_IMAGE,
+                        st->pcb_size - (V8_RAM_SPACE - V8_RAM_IMAGE));
+    return n;
+}
+
+void v8_ram_apply(v8_state_t *st) {
+    ram_window_t w[RAM_BANKS_WINDOWS];
+    int n = st->ram_decoded ? v8_ops(st->cfg)->ram_windows(st, w) : 0;
+    ram_banks_decode(&st->ram, w, n);
 }
 
 // Decode the 10 MB RAM space as the size bits in `exp` place it (MMU-off view).
 static void v8_map_ram_decode(v8_state_t *st, uint8_t exp) {
-    config_t *cfg = st->cfg;
     st->ram_exp = exp;
     st->ram_decoded_exp = exp;
     st->ram_decoded = true;
-    memory_decode_changed(cfg->memory_map, 0, V8_RAM_SPACE);
+    v8_ram_apply(st);
 }
 
 // The overlay's change hook: a drop decodes the RAM space, RAM at zero as
@@ -239,13 +251,7 @@ static void v8_memory_layout_init(v8_state_t *st) {
     memory_map_add(cfg->memory_map, V8_ISLAND_BASE, V8_ISLAND_SIZE, "I/O", &st->io_interface, &st->io);
 
     // The RAM space, decoded by the size bits
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
-                                                    .base = 0,
-                                                    .size = V8_RAM_SPACE,
-                                                    .level = 1,
-                                                    .resolve = v8_resolve_ram,
-                                                    .cpu_decode = v8_cpu_decode,
-                                                    .name = "RAM"});
+    ram_banks_claim_cpu(cfg->memory_map, &st->ram, 0, V8_RAM_SPACE, "RAM", v8_cpu_decode, st);
 
     // VRAM pages direct over the island's window, repeating through the
     // 512 KB decode (the ROM sizes the VRAM by that wrap).
@@ -289,6 +295,7 @@ const v8_chip_ops_t v8_chip_ops = {
                },
     .ram_layout = v8_ram_layout,
     .map_ram_decode = v8_map_ram_decode,
+    .ram_windows = v8_ram_windows,
     .memory_layout_init = v8_memory_layout_init,
     .vram_base = V8_VRAM_BASE,
     // The decoder answers the whole low 16 MB (RAM, the 24-bit ROM and I/O
@@ -363,7 +370,7 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
     // The board's own decode follows what was just read: the overlay's pages
     // and the RAM space are stale, and the CPU decode follows the map latch
     m68k_board_overlay_loaded(&st->overlay, armed != 0);
-    memory_decode_changed(cfg->memory_map, 0, v8_ops(cfg)->ram_space);
+    v8_ram_apply(st);
     v8_apply_map_select(st);
 }
 

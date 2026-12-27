@@ -53,13 +53,16 @@
 #include "tnt.h"
 
 #include "card.h"
+#include "card_registry.h"
 #include "config_space.h"
 #include "display.h"
 #include "log.h"
 #include "machine_build.h"
+#include "of_nvram.h"
 #include "pci.h"
 #include "ppc.h"
 #include "scheduler.h"
+#include "sense_ext.h"
 
 #include <assert.h>
 #include <stddef.h>
@@ -393,8 +396,18 @@ static uint32_t control_vcount(tnt_control_t *c) {
 // Monitor sense readback: bits 5:3 tristate line A/B/C (1 = driver off),
 // bits 2:0 the driven levels; lines read back at bits 8:6 (A/B/C), each
 // low when driven low or strapped to ground (wired-AND).
+// While the ROM drives exactly one line low (the extended walk), the other
+// two read the monitor's tie answer (sense_ext.h); a monitor with no ties
+// answers with its straps, so its extended code is its passive one.
 static uint32_t control_sense_read(tnt_control_t *c) {
     uint32_t v = c->reg[CR_MON_SENSE] & 0x3Fu;
+    uint8_t drive = 7u; // the lines driven low, active low: bit 2 = A .. bit 0 = C
+    for (int i = 0; i < 3; i++)
+        if (!((v >> (5 - i)) & 1u) && !((v >> (2 - i)) & 1u))
+            drive &= (uint8_t) ~(1u << (2 - i));
+    uint8_t ext = 0;
+    if (mac_sense_extended(c->mon_ext, drive, &ext))
+        return v | ((uint32_t)ext << 6);
     uint32_t lines = 0;
     for (int i = 0; i < 3; i++) { // i: 0=A, 1=B, 2=C
         uint32_t drive_off = (v >> (5 - i)) & 1u;
@@ -484,13 +497,17 @@ static void control_reg_write(tnt_control_t *c, uint32_t offset, uint32_t value)
 static int64_t vram_map(tnt_control_t *c, uint32_t offset) {
     uint32_t off = offset & 0x7FFFFFu; // 8 MB view, repeated
     uint32_t attr = c->reg[CR_VRAM_ATTR];
+    uint32_t m;
     if (attr & 0x40u)
-        return off & (TNT_VRAM_SIZE - 1u); // 4 MB linear (attr $51)
-    if (off < 0x200000u)
-        return off; // bank 1
-    if (off >= 0x600000u)
-        return 0x200000u + (off & 0x1FFFFFu); // bank 2 shows through
-    return -1; // the hole between the banks
+        m = off & (TNT_VRAM_SIZE - 1u); // 4 MB linear (attr $51)
+    else if (off < 0x200000u)
+        m = off; // bank 1
+    else if (off >= 0x600000u)
+        m = 0x200000u + (off & 0x1FFFFFu); // bank 2 shows through
+    else
+        return -1; // the hole between the banks
+    // An unfitted bank: the sizing probe's writes do not read back
+    return m < c->vram_fitted ? (int64_t)m : -1;
 }
 
 // The aperture page at `offset` as host bytes (pci_bar_backing_host): the
@@ -646,9 +663,13 @@ static const pci_device_ops_t control_pci_ops = {
 // soldered function, machine.board.display_bridge.display: one object, its
 // PCI header the generic layer's and its registers, VRAM and RaDACal the
 // device's own data (tnt_control_t).
+static const nubus_monitor_t control_monitors[];
 static int control_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)rom;
-    return tnt_control_start(dev->priv, dev, cfg, opts->sense);
+    // The monitor's extended answer: its row's (or its strap's), and every
+    // line floating with no cable
+    const card_monitor_t *row = card_monitor_row(control_monitors, opts->monitor);
+    return tnt_control_start(dev->priv, dev, cfg, opts->sense, card_monitor_ext_sense(row));
 }
 
 // The monitors the built-in port can present, by the 3-bit passive sense
@@ -668,6 +689,28 @@ static const nubus_monitor_t control_monitors[] = {
     {.id = "twopage", .monitor = "21in_rgb", .width = 1152, .height = 870, .sense_code = 0x0},
     {.id = "portrait", .monitor = "15in_portrait", .width = 640, .height = 870, .sense_code = 0x1},
     {.id = "rubik", .monitor = "12in_rgb", .width = 512, .height = 384, .sense_code = 0x2},
+    // The multiple-scan displays (the developer notes' 15/17/20-inch rows):
+    // the Hi-Res's passive code 6 with their own extended answers, one per
+    // scan band.  Width and height are the raster Open Firmware and the ROM's
+    // driver start each band in (measured).
+    {.id = "multiscan_15",
+     .monitor = "multiscan_15",
+     .width = 640,
+     .height = 480,
+     .sense_code = 0x6,
+     .ext_sense = MAC_SENSE_EXT_MSB1},
+    {.id = "multiscan_17",
+     .monitor = "multiscan_17",
+     .width = 832,
+     .height = 624,
+     .sense_code = 0x6,
+     .ext_sense = MAC_SENSE_EXT_MSB2},
+    {.id = "multiscan_20",
+     .monitor = "multiscan_20",
+     .width = 1152,
+     .height = 870,
+     .sense_code = 0x6,
+     .ext_sense = MAC_SENSE_EXT_MSB3},
     {0},
 };
 
@@ -877,7 +920,7 @@ void tnt_control_init_chip(tnt_control_t *c, config_t *cfg) {
     c->fb.cpu_hz = cfg->machine->freq;
 }
 
-int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense) {
+int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense, uint8_t ext) {
     tnt_control_init_chip(c, cfg);
     c->dev = dev;
     c->ev_vbl = scheduler_new_event_type(c->fb.sched, c, "vbl", control_vbl_event);
@@ -885,6 +928,11 @@ int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_
     // built-in monitor).  The only place the strap is set: the chip's block
     // leaves it out (tnt_control_save).
     c->mon_grounded = (uint8_t)(~sense & 7u);
+    c->mon_ext = ext;
+    // The VRAM fitted: the machine's "vram" option, else the board's
+    const char *opt = machine_desc_option(cfg->desc, "vram");
+    uint32_t kb = opt ? (strcmp(opt, "4mb") == 0 ? 4096u : 2048u) : tnt_board(cfg)->vram_kb;
+    c->vram_fitted = (kb && kb * 1024u < TNT_VRAM_SIZE) ? kb * 1024u : TNT_VRAM_SIZE;
     if (tnt_fb_alloc(&c->fb, cfg, "Control", control_object(c)) != 0) {
         c->dev = NULL;
         return -1;
@@ -972,4 +1020,79 @@ pci_device_t *tnt_control_card(config_t *cfg) {
             return dev;
     }
     return NULL;
+}
+
+// ============================================================
+// The depth Control's driver saves in the NVRAM (Grand Central's store)
+// ============================================================
+
+// control_depth: the built-in Control video's saved depth, in bits per
+// pixel, in the store behind Grand Central (its nvram).  The
+// driver keeps one Name Registry record, 'gprf', whose data is {0, display
+// mode, depth index 0/1/2 = 8/16/32 bpp, monitor code, 0...}; it reads it
+// at boot and rewrites it when the depth changes.  0 = no record yet.
+static uint8_t *gprf_data(uint8_t *nv) {
+    return of_nvram_nr_find(nv, "gprf");
+}
+
+// Control's saved depth in the store (machine.board.pci_bridge[0].gc.control_depth).
+DEF_GETTER(tnt_gc_attr_control_depth) {
+    tnt_gc_t *gc = object_data(self);
+    uint8_t *d = gc && gc->nvram ? gprf_data(gc->nvram) : NULL;
+    return val_uint(1, (d && d[2] <= 2) ? (8u << d[2]) : 0);
+}
+
+// The record a first save writes for each monitor sense (Control's own
+// mode number and monitor code, measured per strap).
+static void gprf_mode_for_sense(uint8_t sense, uint8_t *mode, uint8_t *code) {
+    switch (sense) {
+    case 0x0:
+        *mode = 0x12;
+        *code = 0x08;
+        break; // 21" two-page, 1152x870
+    case 0x1:
+        *mode = 0x07;
+        *code = 0x05;
+        break; // portrait, 640x870
+    case 0x2:
+        *mode = 0x02;
+        *code = 0x02;
+        break; // 12", 512x384
+    case 0x7:
+        *mode = 0x06;
+        *code = 0x00;
+        break; // no monitor
+    default:
+        *mode = 0x06;
+        *code = 0x03;
+        break; // 13"/14" hi-res, 640x480
+    }
+}
+
+DEF_SETTER(tnt_gc_attr_control_depth_set) {
+    tnt_gc_t *gc = object_data(self);
+    tnt_control_t *c = gc->control;
+    bool ok = true;
+    uint64_t bpp = val_as_u64(&in, &ok);
+    value_free(&in);
+    if (gc->desc->kind != TNT_BOARD_MAC)
+        return val_err("control_depth: this board has no built-in Control video");
+    uint8_t idx = bpp == 8 ? 0 : bpp == 16 ? 1 : bpp == 32 ? 2 : 0xFF;
+    if (!ok || idx == 0xFF)
+        return val_err("control_depth: 8, 16 or 32");
+    uint8_t *d = gprf_data(gc->nvram);
+    if (d) {
+        d[2] = idx;
+        return val_none();
+    }
+    // No record yet: write the one the driver's first save would, for the
+    // monitor on the port.  Location: PCI bus 0 through one bridge, Chaos
+    // device $0B -- the Control node's path.
+    static const uint8_t control_location[6] = {0x11, 0x40, 0x00, 0x00, 0x10, 0x0B};
+    uint8_t mode = 0, code = 0;
+    gprf_mode_for_sense((uint8_t)(~c->mon_grounded & 7u), &mode, &code);
+    const uint8_t data[OF_NVRAM_NR_DATA] = {0, mode, idx, code, 0, 0, 0, 0};
+    if (!of_nvram_nr_add(gc->nvram, control_location, "gprf", data))
+        return val_err("control_depth: the Name Registry area is full");
+    return val_none();
 }

@@ -109,10 +109,15 @@ one flat block failed on the 660AV: 28 MB flat is banks of 16 + 12, and the
 
 (Hardware reference: family doc §5.4 — NuBus and the MUNI.)
 
-Two latches the boot ROM touches: `IntCntrl` (+`$00`) and `Control` (+`$08`).
+Two latches the boot ROM touches: `IntCntrl` (+`$00`) and `Control` (+`$08`),
+and the block-attempt enables (+`$0C`, `BlkAttmpt`) the Slot Manager and
+`_SlotBlockXferCtl` read-modify-write for a card that can be a block-transfer
+slave: written bit n enables slot n+1, and a read returns the mask shifted
+left by one (bit n = slot n). The 840AV's slots C, D and E are declared
+(`machine.nubus`; their `/NMRQ` lines reach the PSC's SInt bits 3–5).
 The load-bearing behavior is the **absence** case: a 660AV without the NuBus
-adapter has no MUNI at all, so reads *and* writes of `MUNI_Control` must raise
-a bus error. That is what makes the ROM's `TestForMUNI` clear `MUNIExists`;
+adapter has no MUNI at all, so reads *and* writes of the whole MUNI window
+(`$50F30000`–`$50F303FF`) raise a bus error. That is what makes the ROM's `TestForMUNI` clear `MUNIExists`;
 a model that answers the read instead leaves the flag wrongly set. The
 speed-programming write in `JumpIntoROM` runs under a temporary bus-error
 handler and is skipped harmlessly.
@@ -169,7 +174,7 @@ hangs forever inside `SCSIComplete`'s phase wait (whose deadline is
 
 GeoPort serial receive DMA (transmit DMA is modelled, for LocalTalk: [psc.md](psc.md)), Ethernet
 beyond the emulator's AppleTalk network (no host network bridge: the cable carries EtherTalk to the
-built-in AppleTalk servers only), and NuBus cards in the AV slots.  The DSP3210 **is** modelled — a live core
+built-in AppleTalk servers only), and the 660AV's NuBus adapter (its slot).  The DSP3210 **is** modelled — a live core
 executing Apple's RTM kernel out of the ROM ([dsp.md](dsp.md)) — as is the
 Singer sound datapath in both directions ([singer.md](singer.md):
 `machine.board.psc.sound` with the golden-WAV capture sink, and `machine.board.psc.sound.audioin`,

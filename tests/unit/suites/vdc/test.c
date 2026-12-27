@@ -40,6 +40,17 @@
 #include <stdio.h>
 #include <string.h>
 
+// The description (description.c), which CIVIC's object reads at
+// construction; this suite builds the chip directly.
+desc_node_t *desc_root(const machine_desc_t *d) {
+    (void)d;
+    return NULL;
+}
+int64_t desc_int(const desc_node_t *n, const char *key, int64_t def) {
+    (void)n, (void)key;
+    return def;
+}
+
 // ============================================================================
 // Recording stubs
 // ============================================================================
@@ -662,7 +673,7 @@ TEST(test_clock_gate_notifications) {
 int main(void) {
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_st, 0, sizeof(s_st));
-    s_st.civic = av_civic_init(&s_cfg, 0); // sense lines all grounded, as a zeroed machine reads
+    s_st.civic = av_civic_init(&s_cfg, 0, AV_CIVIC_VRAM_SIZE); // sense lines all grounded, as a zeroed machine reads
     ASSERT_TRUE(s_st.civic != NULL);
     s_st.vdc = av_vdc_init(NULL, &s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);

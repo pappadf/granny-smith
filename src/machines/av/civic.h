@@ -27,13 +27,26 @@
 struct av_civic;
 typedef struct av_civic av_civic_t;
 
-// VRAM: 2 MB at $50100000 (the 'Nano' probe at base+2MB-8 sizes it).
+// VRAM: up to 2 MB at $50100000 (the 'Nano' probe at base+2MB-8 sizes it).
+// The store is always 2 MB: the video-in buffer lives at VRAM offset
+// $100800 ($50200800, the ROM's csBaseAddr) whatever is fitted.  With 1 MB
+// fitted the model backs the graphics aperture's first megabyte and the
+// video-in buffer's 512 KB budget (AV_CIVIC_VIDIN_END), and leaves the rest
+// of the second megabyte unbacked, so the probe at $502FFFF8 reads back
+// wrong and the ROM sizes 1 MB.  No document states which array backs the
+// second megabyte on a 1 MB board; this is the model every ROM-visible
+// constraint allows (CivicCalcMaxHeight caps 16 bpp video-in at 512 KB there).
 #define AV_CIVIC_VRAM_BASE 0x50100000u
 #define AV_CIVIC_VRAM_SIZE 0x00200000u
+#define AV_CIVIC_VIDIN_END 0x00181000u // VRAM offset: $100800 + 512 KB, to the page
 
 // === Lifecycle ==============================================================
 
-av_civic_t *av_civic_init(config_t *cfg, uint8_t sense);
+av_civic_t *av_civic_init(config_t *cfg, uint8_t sense, uint32_t vram_fitted);
+
+// The display object (machine.board.display): CIVIC with its frame clock.
+struct class_desc;
+extern const struct class_desc av_civic_class;
 // Load a saved CIVIC over one as built (av_civic_checkpoint's block).
 void av_civic_load(av_civic_t *cv, checkpoint_t *cp);
 // The size of the block's first record, the registers (av_civic_checkpoint);

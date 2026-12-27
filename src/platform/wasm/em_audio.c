@@ -10,8 +10,9 @@
 //
 // Real-time machinery lives here on the consumer side (per the sound-emulation
 // strategy): linear-interpolation resampling with PI rate trim (±2000 ppm),
-// a start gate at the target depth, silence-aware depth trimming, per-quantum
-// volume ramping, and a one-pole LPF. Producers stay deterministic.
+// a start gate at the target depth, silence-aware depth trimming, a fade-in
+// at start, and a one-pole LPF. Producers stay deterministic (and apply the
+// guest's volume themselves, audio_out.h).
 //
 // With PROXY_TO_PTHREAD, the emulator runs on a worker thread.  AudioContext
 // and AudioWorklet are main-thread-only APIs, so the *control-plane* calls
@@ -70,7 +71,7 @@ typedef struct audio_ring {
     uint32_t data_off, frames;
     _Atomic uint32_t write_idx;
     _Atomic uint32_t read_idx;
-    _Atomic int32_t vol;
+    int32_t unused6; // GS_ARING_W_UNUSED6
     _Atomic int32_t silent_frames; // consecutive all-equal frames pushed
     _Atomic int32_t fill_pm;
     _Atomic uint32_t push_seq;
@@ -340,9 +341,9 @@ void platform_audio_open(uint32_t src_rate_hz, int channels) {
 }
 
 // Push interleaved int16 frames to the stream: a local copy into the shared
-// ring plus atomic index/volume updates.  No main-thread round trip — this
+// ring plus atomic index updates.  No main-thread round trip — this
 // runs entirely on the emulation thread.
-void platform_audio_push(const int16_t *frames, int nframes, int vol_0_7) {
+void platform_audio_push(const int16_t *frames, int nframes) {
     if (!frames || nframes <= 0)
         return;
     audio_ring_t *ring = &g_aring;
@@ -380,7 +381,6 @@ void platform_audio_push(const int16_t *frames, int nframes, int vol_0_7) {
     // Publish: data first, then the release-store of write_idx the consumer
     // acquires — the worklet never reads frames it can't see completely.
     atomic_store_explicit(&ring->write_idx, w_idx + n, memory_order_release);
-    atomic_store_explicit(&ring->vol, vol_0_7 & 7, memory_order_relaxed);
     // Count consecutive silent FRAMES, not pushes: the worklet trims only
     // when they cover the whole ring depth, so the skipped span is all
     // silence whatever the push size (saturating, so a long silence cannot

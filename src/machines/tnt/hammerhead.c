@@ -53,7 +53,7 @@
 //         the banks it found contiguously from 0 -- so a bank must show
 //         its DIMM, ALIASED, through a 64 MB window at whatever base its
 //         registers name, and an empty bank must read nothing back
-//         (hh_resolve).  The merging pass then pairs adjacent
+//         (tnt_hh_decode_changed).  The merging pass then pairs adjacent
 //         equal-sized banks (2k, 2k+1): the LOWER bank's A[26] is set and
 //         the UPPER bank's base is rewritten to the END of the pair, so
 //         the pair decodes as one region of twice the size from the lower
@@ -94,9 +94,13 @@ LOG_CLASS(hammerhead);
 // bit 31 marks the 7500/8500 class — Open Firmware folds the top byte
 // into its model selector as (b>>5)|((b>>1)&8) ($80 -> 7500/8500,
 // $40 -> 9500) and falls back to "AAPL,????" (no display nodes) when
-// neither bit is set.  The +$30 top byte feeds the AAPL,cpu-id low
-// nibble the same way (>>4); it is unattested and currently zero.
+// neither bit is set ($50, Technote 1062's 9500, gives the 9500 as $40
+// does; its bit 4 picks the boot program's +$80 option word).  The +$30
+// top byte's bits 6-5 pick one of the boot program's four Hammerhead timing
+// rows, a bus-speed strap (row 3 on a 50 MHz bus), and its top nibble is
+// AAPL,cpu-id's low nibble.
 #define HH_REG_MACHID 0x20u
+#define HH_REG_TIMING 0x30u
 
 // The bank base register pairs.
 #define HH_BANK_A(k)     (0x1C0u + 0x20u * (k)) // A word: bit 24 = base bit 30, 25 = mode, 26 = interleaved
@@ -164,16 +168,17 @@ static uint32_t hh_bank_base(const tnt_hammerhead_t *hh, unsigned k) {
     return ((b >> 24) << 22) | ((a & 0x01000000u) ? 0x40000000u : 0u);
 }
 
-// The DRAM decode the bank registers name, for one page (the claim's
-// resolve): every bank with a DIMM shows it, aliased, through a window from
-// its base up to the next bank's base or 64 MB, whichever comes first, and
-// a later bank wins where two windows meet; everything else in the decode
-// space reads nothing (0, which fails POST's pattern compare -- the "empty
-// banks must not echo" requirement the sizing loop depends on).
-static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    const tnt_hammerhead_t *hh = owner;
-    uint32_t a = page << MEM_PAGE_SHIFT;
-    uint8_t *host = NULL;
+// The DRAM decode the bank registers name (ram_banks.h): every bank with a
+// DIMM shows it, aliased, through a window from its base up to the next
+// bank's base or 64 MB, whichever comes first, and a later bank wins where
+// two windows meet; everything else in the decode space reads nothing (0,
+// which fails POST's pattern compare -- the "empty banks must not echo"
+// requirement the sizing loop depends on).  Decoded again whenever a bank
+// base moves, at reset, and after a load.
+static void tnt_hh_decode_changed(tnt_hammerhead_t *hh) {
+    uint8_t *image = ram_native_pointer(hh->map, 0);
+    ram_window_t w[RAM_BANKS_WINDOWS];
+    int n = 0;
     for (unsigned k = 0; k < TNT_HH_BANKS; k++) {
         uint32_t size = hh->bank_size[k];
         // An interleaved pair is decoded by its lower bank, as one region
@@ -188,7 +193,7 @@ static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_sid
         if (!size || ilv_upper)
             continue;
         uint32_t base = hh_bank_base(hh, k);
-        if (base >= HH_DECODE_TOP || a < base)
+        if (base >= HH_DECODE_TOP)
             continue;
         uint32_t window = ilv_lower ? 2 * HH_BANK_WINDOW : HH_BANK_WINDOW;
         for (unsigned j = 0; j < TNT_HH_BANKS; j++) {
@@ -200,19 +205,12 @@ static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_sid
         }
         if (base + window > HH_DECODE_TOP)
             window = HH_DECODE_TOP - base;
-        if (a - base < window)
-            host = ram_native_pointer(hh->map, 0) + hh->bank_host_off[k] + ((a - base) % size);
+        if (n < RAM_BANKS_WINDOWS)
+            w[n++] = (ram_window_t){base, window, image + hh->bank_host_off[k], size};
+        else
+            LOG(0, "more than %d DRAM windows; bank %u not decoded", RAM_BANKS_WINDOWS, k);
     }
-    if (host)
-        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
-    else
-        *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
-}
-
-// A bank base moved (or the registers came back from a checkpoint): the
-// DRAM decode follows.
-static void tnt_hh_decode_changed(tnt_hammerhead_t *hh) {
-    memory_decode_changed(hh->map, 0, HH_DECODE_TOP);
+    ram_banks_decode(&hh->ram, w, n);
 }
 
 void tnt_hh_reset(tnt_hammerhead_t *hh) {
@@ -227,6 +225,7 @@ void tnt_hh_reset(tnt_hammerhead_t *hh) {
     // an earlier "$3001 required" reading was the Catalyst branch).
     hh->reg[HH_REG_ID >> 4] = hh->desc->hh_id;
     hh->reg[HH_REG_MACHID >> 4] = hh->desc->hh_r20;
+    hh->reg[HH_REG_TIMING >> 4] = hh->desc->hh_r30;
     hh->reg[HH_REG_ARBCONFIG >> 4] = 0x00u; // TwoCPU clear: uniprocessor
     hh->reg[HH_REG_WHOAMI >> 4] = 0x10u << 24; // primary CPU
     hh->reg[HH_REG_L2CFG >> 4] = (uint32_t)hh_l2cfg_strap(hh) << 24;
@@ -245,6 +244,7 @@ void tnt_hh_reset(tnt_hammerhead_t *hh) {
     // the variable set restored the sticky behaviour on a machine that never
     // had it.  To try a different strap now, give the board a different
     // l2_kb, which is visible, checkpointed as board data, and scriptable.
+    tnt_hh_decode_changed(hh); // the DRAM decode the power-on registers name
 }
 
 // Byte read.  The register file is 128 x 32-bit on $10 centres; within a
@@ -335,15 +335,10 @@ static void *hh_construct(struct object *self, const void *params, config_t *cfg
     hh->desc = tnt_board(cfg);
     hh->map = cfg->memory_map;
     hh->cpu = cfg->ppc;
+    ram_banks_claim(cfg->memory_map, &hh->ram, 0, HH_DECODE_TOP, "Hammerhead DRAM");
     tnt_hh_reset(hh);
     hh->window = (memory_interface_t){.read_uint8 = hh_read8, .write_uint8 = hh_write8};
     memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Hammerhead", &hh->window, hh);
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = hh,
-                                                    .base = 0,
-                                                    .size = HH_DECODE_TOP,
-                                                    .level = 1,
-                                                    .resolve = hh_resolve,
-                                                    .name = "Hammerhead DRAM"});
     return hh;
 }
 static void hh_destroy(void *state, config_t *cfg) {

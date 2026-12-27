@@ -13,7 +13,7 @@ backend:
 | register file + drive protocol | `src/core/peripherals/swim3.c` | the 16 registers, their readback / read-to-clear semantics, the interrupt contract, the Sony drive-register sense/strobe protocol, head routing |
 | transfer engine | `src/core/peripherals/swim3_xfer.c` | header hunt, sector read and write, whole-track format, raw capture, the GCR nibble stream (the codec, shared with the IWM/SWIM track codec and the MOOF reader, is `src/core/storage/gcr.c`), the rotational model |
 | drive and media | `src/core/peripherals/floppy.c` | head position, motor, the disk image, the drive's bay (`<controller>.drive[0]`, e.g. `machine.board.amic.floppy.drive[0]`) |
-| board backend | `src/machines/pdm/swim3.c`, `src/machines/tnt/swim3.c`, `src/machines/gossamer/heathrow.c`; the DBDMA byte ring the last two share, `src/machines/ppc/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
+| board backend | `src/machines/pdm/swim3.c`, and the mac-io cell Grand Central and Heathrow share, `src/machines/ppc/macio.c`, over the DBDMA byte ring `src/machines/ppc/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
 
 Sources: Apple SWIM3 ERS v1.2 (3/24/93); the ISM ASIC specification rev
 4.1 and SWIM2 ERS rev 3.1 for lineage; Apple, *Power Macintosh Computers*
@@ -39,7 +39,7 @@ own FIFO would report — an underrun on write, an overrun on read — and
 ends the transfer with the matching Error bit.  The PDM answers from the
 AMIC floppy channel (`pdm_amic_fd_dma_*`); Grand Central (TNT) and
 Heathrow (the beige G3) answer from a byte ring in front of DBDMA channel
-1 (`runtime/swim3_dbdma.c`), which turns the engine's push into the DBDMA
+1 (`ppc/swim3_dbdma.c`), which turns the engine's push into the DBDMA
 engine's pull.
 
 `swim3_t` is plain data first — the checkpoint block (`swim3_checkpoint`,
@@ -137,9 +137,15 @@ The emulated drive is a SuperDrive: `rNoDrive` = 0, `rDoubleSided` = 1,
 `rMFMDrive` = 1, the `x011` pattern the Mac OS `FindDriveKind` decodes as
 `DSMFMGCRDriveKind`.  Drive 2 senses absent at every address.
 
-Media-dependent answers come from the shared floppy module: disk-in-place
-(8), write-protect (9), track-0 (10), index/tach (11), ready (14), and
-HD-versus-DD media (15).
+The drive answers from the drive set's one Sony sense table
+(`sony_drive_sense`, `floppy.c`), the table the IWM and the SWIM read too:
+direction (0), step (1), motor (2), disk-in-place (8), write-protect (9),
+track-0 (10), the SuperDrive's MFM-mode latch (13), ready (14: a disk in
+place and the motor on) and HD-versus-DD media (15).  The SWIM III answers
+the data heads (4, 12) and the index (11) itself.  Its strobes go to the
+drive set's one strobe table (`sony_drive_strobe`): the direction, motor
+and eject latches and the SuperDrive's MFM-mode latch, which a motor-off
+clears, are the drive's.
 
 **Head routing.**  Addresses 4 and 12 (RdData0 / RdData1) are also the
 head select: whatever the SEL/CA lines address at transfer time is the
@@ -168,7 +174,7 @@ for byte:
 Then `Gap`-many pad requests (drivers set it to zero).  The cost: media
 that depend on flux timing or non-standard sector layouts do not work,
 and a damaged image reads as a clean error.  The same trade the IIfx's
-`iop_swim.c` and the SE/30's `floppy_swim.c` make.
+`iop_swim.c` and the SE/30's `iwm.c` make.
 
 ### Rotation is modelled
 
@@ -211,8 +217,14 @@ use, a 720 KB track holds half the bits of a 1.44 MB one).
 The Mac OS driver's search order is MFM1440K, MFM720K, GCR800K, GCR400K,
 GCRonHD, and every wrong-mode attempt has to fail: the engine presents
 address fields only when the chip's framing (Setup bit 2) matches the
-media, so a wrong-mode attempt sees nothing and the driver's timeout
-fires.  Geometry comes from the image's size alone:
+medium's current format, so a wrong-mode attempt sees nothing and the
+driver's timeout fires.  The test applies to reads and writes; a format
+framing another encoding than the medium carries lays the new one down,
+where the medium can carry it (`floppy_media_can_carry`): GCR framing a GCR
+format (800K, or 400K where the image holds no more), MFM framing the
+class's MFM format.  The format a medium carries is the medium's
+(`floppy_media_current`, [floppy.md](floppy.md)); with none laid down, it
+is the one the image's size implies:
 
 | Size | Encoding | Sides | Sectors/track | Format byte |
 |---|---|---|---|---|

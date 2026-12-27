@@ -21,6 +21,44 @@ RvSndIRQ flag (bit 4), and the IIfx routes it to OSS interrupt
 source 8 (OSSIntSound). So every supported Mac model
 boots with its chime through this one pipeline.
 
+### The ASC producer
+
+- **Rate.** `ascClockRate` 0 is C16M ÷ 704 = 15,667,200 / 704 =
+  22,254.545 Hz exactly; 2 and 3 are 22,050 and 44,100 Hz. Each rate is a
+  ratio *num* / *den*: the drain event waits ⌊*f* · *den* / *num*⌋ CPU
+  cycles for a CPU clock of *f* Hz and carries the remainder
+  (`period_frac`, in 1/*num* cycles, reset on a rate switch), so the mean
+  period is exact. Each event is dated from the cycle the previous one was
+  due at (`scheduler_event_deadline`), so the dispatch's overshoot does not
+  add to the period. The host stream and a WAV header carry the
+  whole-hertz figure (22,255).
+- **Idle batching.** While the chip runs in FIFO mode with both FIFOs empty
+  and no half-empty latch armed (the EASC: both channels starved), every
+  sample repeats the last one and no status changes. The producer then
+  schedules one event for the frames up to the next full push batch instead
+  of one per sample. A guest write inside such a batch first produces the
+  samples whose times have passed and re-arms the next one at its own time
+  (`asc_catch_up`), so the frames pushed, and when, are the per-sample ones;
+  only the number of scheduler events changes.
+- **EASC.** The Quadra 700/900/950 build the chip as the Enhanced ASC
+  (`asc_params_t.easc`, VERSION `$B0`): no wavetable mode (modes 2 and 3 do
+  not run the chip), a fixed 44.1 kHz output, per-channel FIFO control
+  blocks at `$F00`/`$F20` (pointers, SRC time increment, left/right scale
+  factors in 1.7 fixed point, FIFO control, interrupt mask) and CD-XA
+  coefficients at `$F10`/`$F30`. Per output sample each channel reads an
+  input sample — a FIFO byte or a CD-XA 8/4/2-bit decoded one (a parameter
+  byte, then 28 samples, low bits first, shifted by the range and added to
+  the filter's prediction) — directly, or through the SRC (a 12-point
+  Blackman-windowed sinc, Q14 taps at 64 phases, linearly interpolated); a
+  channel whose FIFO is empty repeats its last value. The two channels are
+  summed per side through their scale factors. FIFO status (`$804`) reports
+  levels and is not cleared by a read; the interrupt is level-sensitive:
+  asserted while the chip runs and an unmasked channel is less than half
+  full (channel A recording: more than half full). Record mode fills FIFO A
+  at the ADC clock (1,015 or 2,030 crystal clocks a sample); no ADC is
+  connected, so it records mid-scale. The ROM's boot chime is CD-XA 4:1
+  through the SRC.
+
 ---
 
 ## 1. Macintosh Plus Sound Hardware (Summary)
@@ -76,9 +114,7 @@ Per emulated VBL:
     e03e5bea  30bc  MOVE.W    #$5A,(A0)
     ```
    - Sound data is in big-endian 16-bit words; high (even address) byte contains the sound sample, low (odd address) byte contains disk-speed information.
-2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n, volume)` → `platform_audio_push`. With sound disabled the event chain is parked: nothing is read or emitted, and no event runs. The hardware's scan keeps moving, and its position is a function of the time since the VBL anchor, so when sound is enabled mid-frame the chain restarts at word `(now − anchor) / 352 + 1` of the frame against the anchored slot; past the frame's last word it waits for the next VBL. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
-
-Volume (0–7) is passed through unchanged; scaling to linear 0.0–1.0 happens in JS.
+2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n)` → `platform_audio_push`; each frame goes through the 3-bit volume first (`audio_volume_apply`, §4a). With sound disabled the event chain is parked: nothing is read or emitted, and no event runs. The hardware's scan keeps moving, and its position is a function of the time since the VBL anchor, so when sound is enabled mid-frame the chain restarts at word `(now − anchor) / 352 + 1` of the frame against the anchored slot; past the frame's last word it waits for the next VBL. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
 
 Note: On cold boot the emulator initializes the mixer volume to 4 (a reasonable audible level) so the boot chime is audible even before the guest sets the VIA volume register.
 
@@ -90,11 +126,11 @@ Note: On cold boot the emulator initializes the mixer volume to 4 (a reasonable 
 
 ```
 pwm_scan event chain (sound_scan_batch)          (C)
-  -> audio_out_push(frames, n, vol)             (C, core — capture-sink tap)
+  -> audio_out_push(frames, n)                  (C, core — capture-sink tap)
     -> platform_audio_push()                    (C, platform boundary, emulation thread)
         - Detects silence (all samples equal)
         - memcpy of the int16 frames into the shared ring (g_aring)
-        - Release-store of write_idx; stores vol; counts silent_frames;
+        - Release-store of write_idx; counts silent_frames;
           bumps push_seq
 
 AudioWorkletProcessor ('gs-audio-worklet', AudioRingConsumer) process()
@@ -108,7 +144,7 @@ executes per render quantum (~128 frames @ output rate):
   - Micro rate trim: PI controller computes stepAdj to keep ring depth near target
   - If have < 2 source frames: count underrun, output 0
   - Resample (linear interpolation, per channel) + one-pole LPF + DC blocker
-    + volume ramp (volume 7 = 0.9 of full scale) + clamp to ±1
+    + gain (0.9 of full scale, ramped in from 0 at start) + clamp to ±1
   - Advance fractional source position & consume ring frames traversed
   - Ring ran dry: re-arm the start gate
   - Silence-aware depth trim: once the consecutive silent frames cover the
@@ -158,10 +194,10 @@ Implemented in `src/platform/wasm/em_audio.c` (compiled into `build/main.mjs`); 
 * `audio_set_rate_on_main(rate)` (from `platform_audio_set_rate`)
   - Posts `{rate}` to the worklet: flush ring, re-gate at target depth, brief
     gain ramp — a stream restart, per the rate-switching design.
-* `platform_audio_push(frames, nframes, volume)` — runs on the emulation
+* `platform_audio_push(frames, nframes)` — runs on the emulation
   thread, with no main-thread round trip: a silence scan (all samples equal),
   a `memcpy` into the ring in at most two spans, then the release-store of
-  `write_idx` and relaxed stores of the volume, the silent-push count and
+  `write_idx` and relaxed stores of the silent-push count and
   `push_seq`; never blocks.
 * `platform_audio_ring_fill()` — the ring's fill against the target depth for
   the accelerated-mode governor: an atomic read of the worklet's periodic
@@ -173,7 +209,13 @@ Autoplay unlock: Modern browsers (especially Safari) start `AudioContext` in a s
 
 Every engine pushes through `audio_out_push`, metered by `audio_meter_push`
 (the frame count and peak `machine.sound` reports); the 68K engines (Plus
-PWM, ASC) batch 64 mono frames in an `audio_batch_t` first.
+PWM, ASC) batch 64 mono frames in an `audio_batch_t` first. A pushed frame is
+what the speaker plays: every engine applies the guest's volume before the
+push — the Plus PWM and the ASC their 3-bit level through
+`audio_volume_apply` (a gain of *v* / 7, rounded half away from zero), the
+codec machines their attenuation ladder — so a capture or a recording gets
+louder or quieter with the guest's volume, and the host plays the frames as
+they come.
 
 ### The `machine.sound` surface
 
@@ -192,7 +234,7 @@ by every machine:
 
 ```c
 void platform_audio_open(uint32_t src_rate_hz, int channels /*1|2*/);
-void platform_audio_push(const int16_t *frames, int nframes, int vol_0_7);
+void platform_audio_push(const int16_t *frames, int nframes);
 void platform_audio_set_rate(uint32_t src_rate_hz);   // e.g. ascClockRate
 ```
 
@@ -202,7 +244,8 @@ platform sink and hosts the **capture sink** for deterministic audio testing
 (the audio analog of the `machine.screen.match` screenshot machinery):
 
 * `machine.sound.capture.start` / `machine.sound.capture.stop [file.wav]` —
-  record the producer output **at guest rate** (pre-resampling, pre-volume)
+  record the producer output **at guest rate** (pre-resampling, the guest's
+  volume applied)
   between two points in a test script; bounded by instruction budgets, hence
   bit-reproducible on every host and in CI.
 * `machine.sound.match <golden>.wav` — sample-exact comparison (PCM int16 WAV;
@@ -220,8 +263,8 @@ the exact frames the browser worklet would receive.
 
 A second sink sits beside the capture: `audio_out_set_record_sink` installs
 the screen recorder's while a recording runs, and every push reaches it with
-the stream's channel count and rate and the guest's volume; the recorder
-applies the volume itself and places the samples on emulated time
+the stream's channel count and rate; the recorder places the samples on
+emulated time
 ([record.md](../record/record.md) §3.4).
 
 ---
@@ -248,11 +291,11 @@ Properties (worklet path):
 * Linear interpolation executed sample-by-sample inside `process()`.
 * Followed by a one-pole low-pass smoothing filter (`lpfY += a*(x - lpfY)`) with cutoff ~8 kHz to soften PWM edges.
 * Then a DC blocker (~20 Hz high-pass, the speaker's AC coupling), so an underrun or the start gate's zero fill never steps against a DC offset — an audible click.
-* Volume ramp applied per frame for click-free volume changes. Volume 7 is
-  0.9 of full scale, not 1.0, and every sample is clamped to ±1: the DC
-  blocker overshoots a full-scale square wave (every edge steps from a level
-  that has drooped toward zero), and the Plus's beep at volume 7 peaked at
-  1.08 before the headroom.
+* A fixed gain of 0.9 of full scale, not 1.0, ramped in from 0 when a stream
+  starts, and every sample is clamped to ±1: the DC blocker overshoots a
+  full-scale square wave (every edge steps from a level that has drooped
+  toward zero), and the Plus's beep at volume 7 peaked at 1.08 before the
+  headroom.
 
 ---
 
@@ -330,10 +373,13 @@ Additional protection:
 
 ## 10. Volume Handling
 
-* Raw 3-bit (0–7) volume stored in the ring's `vol` word by the push side.
-* Worklet maps to linear gain: `targetGain = min(max(volume,0),7) / 7`.
-* Gain is ramped smoothly over each render quantum (`gainStep = (target - current) / frames`) to avoid clicks on volume changes.
-* Future work: Implement a perceptually closer curve or replicate original analog characteristics if documented (e.g., approximate dB steps).
+* The engines apply the guest's volume before the push (§4a): the Plus PWM
+  and the ASC multiply each frame by *v* / 7 (`audio_volume_apply`), the
+  codec machines apply their 1.5 dB attenuation ladder. The frames in the
+  ring, a capture and a recording all carry it.
+* The worklet's gain is constant (0.9 of full scale); it ramps in from 0 over
+  the first render quantum of a stream (`gainStep = (target - current) /
+  frames`).
 
 ---
 
@@ -417,7 +463,7 @@ Testing: headless golden-WAV capture tests (§4a) exercise the producer path det
   detect silence (all samples equal)
   memcpy nframes × channels int16 samples into the ring at write_idx & mask
   release-store write_idx += nframes      // overwrites the oldest if full
-  store vol; silent_frames = sil ? silent_frames+n : 0; push_seq++
+  silent_frames = sil ? silent_frames+n : 0; push_seq++
 
 === Worklet onmessage (audio thread) ===
 
@@ -445,7 +491,7 @@ Testing: headless golden-WAV capture tests (§4a) exercise the producer path det
   for each output frame:
     if have < 2: underruns++; output 0; continue
     per channel: linear interpolate two source samples,
-                 one-pole LPF, DC blocker, volume ramp
+                 one-pole LPF, DC blocker, gain
     advance frac += stepAdj; consume passed source frames
   if the ring ran dry: started = false; r = w2
 

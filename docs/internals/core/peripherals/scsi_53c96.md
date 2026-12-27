@@ -44,7 +44,7 @@ document covers the emulator's model.
   a short read's remainder fits the FIFO the chip has all of it and the
   target moves on to STATUS: the model moves those bytes into the FIFO and
   lets the bus advance (`data_in_short_tail`); DREQ stays up, the aperture
-  and the FIFO register drain them, the AMIC and PSC pumps keep moving them
+  and the FIFO register drain them, the bus-master pump keeps moving them
   past the phase change (`scsi_53c96_dma_read_tail`), and the completion
   interrupt is posted when the FIFO is empty.  The
   polled pseudo-DMA read loop of the PDM ROM (the 5200/6200 and the
@@ -130,3 +130,18 @@ transfer in flight — even mid-pseudo-DMA burst — resumes at the next
 aperture access or DMA step from `xfer_mode`, the counter, the FIFO and
 the bus's buffer. Machine wiring: [q700](../../machines/mcu/q700.md)
 one controller, [q900/q950](../../machines/mcu/q900.md) dual.
+
+## The bus-master DMA pump
+
+The boards that drive the chip from their own DMA channel (the PDM's AMIC,
+the AV's PSC) share one pump, `scsi_53c96_dma_pump`.  Each pass moves up to
+2,048 bytes (`SCSI_53C96_DMA_PUMP_MAX`) between the FIFO and memory while
+the bus is in DATA IN, DATA OUT or COMMAND (a DMA-mode select streams the
+CDB through the engine), or while a short read's tail is still in the FIFO,
+and DREQ is up; STATUS and the MESSAGE phases are the CPU's.  After the loop
+it applies the short-transfer rule (`scsi_53c96_dma_end_if_short`).  The
+board supplies the memory side as a sink (`scsi_53c96_dma_sink_t`: the
+channel's direction, whether it can move a byte now, and the byte movers)
+and owns the event that runs a pass every 10 µs (`SCSI_53C96_DMA_PUMP_NS`):
+armed idempotently when the guest touches the channel, re-armed while the
+channel is armed.

@@ -78,9 +78,6 @@ typedef struct swim3 {
     uint8_t step, ctrack, csect, gap, sector, nsect; // regs 9-14 storage
     uint8_t intmask; // reg 15, R/W
     uint8_t error; // reg 2, read-to-clear
-    uint8_t motor_on; // drive-1 spindle latch (strobe-controlled)
-    uint8_t mfm_mode; // drive mode latch; forgotten at motor-off (reference page §3.10)
-    uint8_t step_dir; // step-direction latch (sense addr 0); 1 = outward
     uint8_t fmt_byte; // reg 12 read side: 4th address-field byte
     // --- transfer engine (swim3_xfer.c) ---
     uint8_t engine_running; // an engine event is armed (GO seen)

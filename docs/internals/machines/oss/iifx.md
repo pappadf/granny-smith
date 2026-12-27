@@ -4,6 +4,13 @@ Modelling notes for the IIfx SCSI DMA path. The chip is
 [reference scsi-dma.md](../../../reference/machines/iifx/scsi-dma.md); the machine is
 [reference iifx.md](../../../reference/machines/iifx/iifx.md).
 
+The SCSI DMA wrapper is a device of its own, `machine.scsi_dma`
+(`src/machines/oss/iifx_scsi_dma.c`): a register port the IIfx's I/O island
+decodes (the register is the offset in the `$50F08000` window), the 5380's
+/IRQ and DRQ lines as its inputs, and a gated /INT output the board routes
+to OSS source 9.  The board file keeps the FMC, the OSS-extension registers
+and the RPU probe.
+
 ## What the SCSI DMA model must expose
 
 To support the path above end-to-end, an IIfx emulator has to

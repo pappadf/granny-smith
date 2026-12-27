@@ -25,9 +25,12 @@
 #include "sense_ext.h"
 
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "display_class.h"
 #include "display_ramdac.h"
 #include "log.h"
+#include "machine_build.h"
+#include "monitor_catalog.h"
 #include "regfile.h"
 #include "scheduler.h"
 #include "system.h"
@@ -940,3 +943,156 @@ const memory_interface_t *dafb_reg_interface(dafb_t *dafb) {
     (void)dafb;
     return &dafb_reg_iface;
 }
+
+// ============================================================
+// Built-in video as a display device
+// ============================================================
+// The DAFB's monitor straps, in Apple's indexed numbering (dafb.h): the
+// passive 3-bit codes plus the GoldFish 16" on the extended probe, each
+// measured through a Q700/Q900 ROM boot ("dafb.c": only GoldFish produced a
+// new raster among the extended codes).  Code 7 with no extended answer is
+// an unplugged port.  The MEMC's WombatDAFB drives the same set.
+
+// One monitor the DAFB drives: its catalogue id and its strap.
+typedef struct dafb_monitor {
+    const char *monitor; // catalogue id (doubles as the strap's token)
+    uint8_t sense;
+} dafb_monitor_t;
+
+static const dafb_monitor_t k_dafb_monitors[] = {
+    {"13in_rgb",            0x6u                 },
+    {"12in_rgb",            0x2u                 },
+    {"15in_portrait",       0x1u                 },
+    {"15in_portrait_color", 0x5u                 },
+    {"16in_rgb",            DAFB_SENSE_INDEXED_GF},
+    {"21in_rgb",            0x0u                 },
+    {"21in_mono",           0x3u                 },
+    {"none",                0x7u                 },
+    {NULL,                  0                    },
+};
+
+// Whether the monitor strapped as `sense` is monochrome (the catalog's
+// `grays`)
+static bool dafb_monitor_grays(uint8_t sense) {
+    for (const dafb_monitor_t *m = k_dafb_monitors; m->monitor; m++) {
+        if (m->sense == sense) {
+            const monitor_catalog_entry_t *c = monitor_catalog_find(m->monitor);
+            return c && c->grays;
+        }
+    }
+    return false;
+}
+
+// The table's rows a ROM can show: all of them, or the passive codes only.
+static bool dafb_monitor_at(bool passive_only, size_t i, const char **id, const char **monitor) {
+    size_t n = 0;
+    for (const dafb_monitor_t *m = k_dafb_monitors; m->monitor; m++) {
+        if (passive_only && m->sense > 7)
+            continue;
+        if (n++ == i) {
+            *id = *monitor = m->monitor;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool dafb_monitor_any_at(size_t i, const char **id, const char **monitor) {
+    return dafb_monitor_at(false, i, id, monitor);
+}
+
+bool dafb_monitor_passive_at(size_t i, const char **id, const char **monitor) {
+    return dafb_monitor_at(true, i, id, monitor);
+}
+
+bool dafb_monitor_sense(const char *id, uint8_t *out) {
+    for (const dafb_monitor_t *m = k_dafb_monitors; m->monitor; m++) {
+        if (strcmp(m->monitor, id) == 0) {
+            *out = m->sense;
+            return true;
+        }
+    }
+    return false;
+}
+
+// ============================================================
+// The object (machine_build.h): machine.board.display
+// ============================================================
+
+static void dafb_life_save(void *self, checkpoint_t *cp) {
+    dafb_checkpoint((dafb_t *)self, cp);
+}
+static void dafb_life_load(void *self, checkpoint_t *cp) {
+    dafb_load((dafb_t *)self, cp);
+}
+// Power-on: VRAM lost and the power-on raster (black), the Swatch's frame
+// clock running (a power cycle leaves it where it is), and the registers at
+// their reset values -- on the MEMC boards too, whose controller is not on
+// the 040's /RESET: they go with the power.
+static void dafb_life_power_on(void *self) {
+    dafb_power_on((dafb_t *)self);
+    dafb_start_frames((dafb_t *)self);
+    dafb_reset((dafb_t *)self);
+}
+
+// The built-in video's parameters: the board's video and the monitor
+// strapped on its sense lines.
+// Built by the engine (machine_build.h): the video with its VRAM and the
+// board's variant; its own nodes (machine.video) are its constructor's.
+static void *dafb_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    const dafb_params_t *p = params;
+    dafb_t *dafb = dafb_init(p->video.vram_size, p->sense);
+    if (!dafb) {
+        LOG(0, "Error: out of memory constructing the built-in video");
+        return NULL;
+    }
+    dafb_set_mono(dafb, dafb_monitor_grays(p->sense)); // blue gun only on a mono monitor
+    dafb_attach_scheduler(dafb, cfg->scheduler);
+    dafb_attach_objects(dafb); // machine.video{,.framebuffer}
+    dafb_set_version(dafb, p->video.version); // 3 on the Q950 (DAFB 3)
+    dafb_set_ac842a(dafb, p->video.ac842a); // AC842a x555 (Q950; the MEMC's Antelope answers it too)
+    dafb_set_antelope(dafb, p->video.antelope); // the Antelope's non-zero mfg/rev
+    return dafb;
+}
+static void dafb_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    dafb_delete(state);
+}
+// DAFB's entry
+static const param_field_t dafb_fields[] = {
+    PARAM_FIELD(dafb_params_t, video.vram_size, PARAM_UINT, "vram_size"),
+    PARAM_FIELD(dafb_params_t, video.version, PARAM_UINT, "version"),
+    PARAM_FIELD(dafb_params_t, video.ac842a, PARAM_BOOL, "ac842a"),
+    PARAM_FIELD(dafb_params_t, video.antelope, PARAM_BOOL, "antelope"),
+    PARAM_FIELD(dafb_params_t, sense, PARAM_UINT, "sense"),
+};
+static const object_build_ops_t dafb_build = {.fields = dafb_fields,
+                                              .n_fields = sizeof dafb_fields / sizeof dafb_fields[0],
+                                              .construct = dafb_build_construct,
+                                              .destroy = dafb_build_destroy};
+static const object_life_t dafb_node_life = {
+    .save = dafb_life_save, .load = dafb_life_load, .power_on = dafb_life_power_on};
+
+// The built-in video's scanout as the machine's display (display_role_ops_t).
+static display_t *dafb_role_display(void *self) {
+    return dafb_display(self);
+}
+static const display_role_ops_t dafb_display_role = {.display = dafb_role_display};
+
+// The frame clock (saved)
+static const event_decl_t dafb_events[] = {
+    {"swatch_frame", true },
+    {NULL,           false}
+};
+
+const class_desc_t dafb_node_class = {
+    .events = dafb_events,
+    .build = &dafb_build,
+    .params_size = sizeof(dafb_params_t),
+    .name = "dafb",
+    .role = "display",
+    .role_ops = &dafb_display_role,
+    .doc = "The DAFB built-in video: its registers, CLUT, clock and VRAM",
+    .life = &dafb_node_life,
+};

@@ -58,6 +58,17 @@ void floppy_mech_step(floppy_t *f, unsigned d, bool outward, int count) {
     if (s_track < 0)
         s_track = 0;
 }
+// The drive's GCR/MFM mode latch (Set Drive Mode)
+static bool s_mfm_mode;
+bool floppy_drive_mfm_mode(const floppy_t *f, unsigned d) {
+    (void)f;
+    return d == 0 && s_mfm_mode;
+}
+void floppy_drive_set_mfm_mode(floppy_t *f, unsigned d, bool mfm) {
+    (void)f;
+    if (d == 0)
+        s_mfm_mode = mfm;
+}
 void floppy_mech_set_motor(floppy_t *f, unsigned d, bool on) {
     (void)f;
     (void)d;
@@ -225,6 +236,7 @@ static void fresh(void) {
     s_int = false;
     s_inserted = true;
     s_motor = false;
+    s_mfm_mode = false; // the drive comes up in GCR mode
     s_track = 5;
     fake_disk_close(s_img);
     for (size_t i = 0; i < sizeof s_disk; i++)
@@ -256,10 +268,11 @@ static uint8_t sense_interrupt(int *len, uint8_t *pcn) {
 // Tests
 // ============================================================================
 
-// Idle after reset: RQM only, drive 1 "not installed" (one drive cabled).
+// Idle after reset: RQM, and drive 0 installed -- D0I set, D1I clear with
+// one drive cabled (the register description's reading of the two bits).
 TEST(test_idle_msr) {
     fresh();
-    ASSERT_EQ_INT(msr(), NEW_AGE_MSR_RQM | NEW_AGE_MSR_D1I);
+    ASSERT_EQ_INT(msr(), NEW_AGE_MSR_RQM | NEW_AGE_MSR_D0I);
 }
 
 // The driver's Open probe: Set Enable Control interrupts at once, Sense

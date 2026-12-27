@@ -27,9 +27,13 @@ emulator's model.
   carries its real CRC-32 FCS. Loopback frames are not filtered through
   the CAM, and a transmit list longer than 64 descriptors in one pass
   raises TXER.
-- **No wire:** non-loopback transmissions complete successfully into the
-  void and nothing is ever received. Bridging SONIC to a network is
-  separate, future work.
+- **The cable:** a non-loopback transmission goes on the attached link
+  (`sonic_attach_wire`); a frame off the cable (`sonic_wire_rx`) passes
+  the receiver's enable and the address filter — promiscuous (RCR.PRO),
+  broadcast (RCR.BRD), any multicast (RCR.AMC), or an enabled CAM entry —
+  and is delivered with PRX (and BC or MC) and its FCS, never LBK
+  ([mace.md](mace.md), "The cable"). The Quadra 700/900/950 cable it to
+  the AppleTalk network.
 
 ## Bus mastering
 

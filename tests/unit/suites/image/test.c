@@ -9,6 +9,7 @@
 #include "image.h"
 #include "source.h"
 #include "test_assert.h"
+#include "value.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -59,9 +60,43 @@ TEST(test_reads_see_the_delta) {
     fake_disk_close(img);
 }
 
+// The format a drive laid down on a medium is the medium's: none on a fresh
+// image, kept once set, and carried by its parameters and their value -- what
+// an ejected disk and a checkpoint's description keep -- and back.  A value
+// with no laid format (none was ever laid) reads as none; one out of range is
+// refused.
+TEST(test_laid_format_goes_with_the_medium) {
+    image_t *img = open_disk();
+    ASSERT_EQ_INT(-1, image_laid_format(img));
+    image_set_laid_format(img, 2);
+    ASSERT_EQ_INT(2, image_laid_format(img));
+    image_medium_t m;
+    ASSERT_TRUE(image_medium_of(img, &m));
+    ASSERT_EQ_INT(2, m.laid_format);
+    value_t v = image_medium_value(&m);
+    image_medium_t back;
+    ASSERT_TRUE(image_medium_from_value(&v, &back));
+    ASSERT_EQ_INT(2, back.laid_format);
+    image_medium_clear(&back);
+    value_free(&v);
+    m.laid_format = -1;
+    v = image_medium_value(&m);
+    ASSERT_TRUE(image_medium_from_value(&v, &back));
+    ASSERT_EQ_INT(-1, back.laid_format);
+    image_medium_clear(&back);
+    value_free(&v);
+    m.laid_format = 999;
+    v = image_medium_value(&m);
+    ASSERT_TRUE(!image_medium_from_value(&v, &back));
+    value_free(&v);
+    image_medium_clear(&m);
+    fake_disk_close(img);
+}
+
 int main(void) {
     RUN(test_read_bytes_unaligned);
     RUN(test_reads_see_the_delta);
+    RUN(test_laid_format_goes_with_the_medium);
     fprintf(stderr, "image: all tests passed\n");
     return 0;
 }

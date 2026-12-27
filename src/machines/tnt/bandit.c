@@ -510,7 +510,7 @@ void tnt_bandit_init(tnt_board_t *st, config_t *cfg) {
     tnt_gc_pci_attach(st->gc, bandit1->bus);
     // The island and its DBDMA engine sit behind Bandit 1: the board's
     // direct mapping of them follows this bus's lane mode (tnt.c).
-    st->gc->bus = bandit1->bus;
+    st->gc->mio.lane_bus = bandit1->bus;
 }
 
 // Power-on reset of every bridge's software-visible state: idle address

@@ -105,11 +105,16 @@ void glue_memory_layout(glue_state_t *st, const m68k_board_desc_t *desc) {
     // of 1, 4, 16 and 64 MB.
     uint32_t bank_a, bank_b;
     glue_split_ram_banks(ram_size, &bank_a, &bank_b);
-    for (uint32_t base = 0; base < (bank_b ? 4 * bank_a : bank_a); base += 2 * bank_a) {
-        memory_claim_host(cfg->memory_map, base, bank_a, ram_base, bank_a, true, 1, "RAM bank A");
+    ram_window_t w[4];
+    int n = 0;
+    uint32_t reach = bank_b ? 4 * bank_a : bank_a;
+    for (uint32_t base = 0; base < reach; base += 2 * bank_a) {
+        w[n++] = (ram_window_t){base, bank_a, ram_base, bank_a};
         if (bank_b)
-            memory_claim_host(cfg->memory_map, base + bank_a, bank_a, ram_base + bank_a, bank_b, true, 1, "RAM bank B");
+            w[n++] = (ram_window_t){base + bank_a, bank_a, ram_base + bank_a, bank_b};
     }
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, reach, "RAM");
+    ram_banks_decode(&st->ram, w, n); // the strapped decode, once
 
     // --- ROM, mirrored across the board's window (read-only) ---
     if (rom_size > 0)
