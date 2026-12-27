@@ -103,6 +103,10 @@ __attribute__((weak)) void io_leaf_free(io_leaf_t *j) {
         j->cleanup(j);
     free(j);
 }
+__attribute__((weak)) int io_leaf_report_progress(void *ctx, uint64_t done, uint64_t total) {
+    (void)ctx, (void)done, (void)total;
+    return 0;
+}
 __attribute__((weak)) value_t io_leaf_dispatch(io_leaf_t *j) {
     int rc = j->work(j);
     io_leaf_free(j);

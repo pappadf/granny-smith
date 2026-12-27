@@ -34,7 +34,6 @@
 #include "common.h"
 #include "source.h"
 #include "status.h"
-#include "io/io_worker.h"
 
 #include "log.h"
 
@@ -1459,10 +1458,10 @@ static block_src_t block_source(const block_src_view_t *s, uint64_t block) {
     return s->base ? BLOCK_SRC_BASE : BLOCK_SRC_ZERO;
 }
 
-// Stream every block through write_cb.  A status_t, or -ECANCELED when
-// `cancellable` and the I/O job was cancelled.
+// Stream every block through write_cb, telling `progress` (may be NULL)
+// before each run.  A status_t, or -ECANCELED when `progress` stopped it.
 static int stream_blocks(const block_src_view_t *storage, void *context, storage_write_callback_t write_cb,
-                         bool cancellable) {
+                         progress_fn progress, void *progress_ctx) {
     // Chunk sized in whole blocks.  If the staging allocation fails, fall back
     // to a single block so a memory-starved host still exports, just slowly.
     uint64_t chunk_blocks = STORAGE_STREAM_CHUNK_BYTES / storage->block_size;
@@ -1479,7 +1478,8 @@ static int stream_blocks(const block_src_view_t *storage, void *context, storage
     int rc = STATUS_OK;
     uint64_t block = 0;
     while (block < storage->block_count) {
-        if (cancellable && io_check_cancelled()) {
+        if (progress &&
+            progress(progress_ctx, block * storage->block_size, storage->block_count * storage->block_size) != 0) {
             rc = -ECANCELED;
             break;
         }
@@ -1541,9 +1541,9 @@ static int stream_blocks(const block_src_view_t *storage, void *context, storage
         if (rc != STATUS_OK)
             break;
         block += run;
-        if (cancellable)
-            io_report_progress(block * storage->block_size, storage->block_count * storage->block_size);
     }
+    if (rc == STATUS_OK && progress) // the whole of it: the last report
+        progress(progress_ctx, storage->block_count * storage->block_size, storage->block_count * storage->block_size);
 
     free(buffer);
     return rc;
@@ -1563,7 +1563,7 @@ status_t storage_save_state(storage_t *storage, void *context, storage_write_cal
         .layout = layout_of(storage),
     };
     // Not cancellable, so the result is always a status_t
-    return (status_t)stream_blocks(&v, context, write_cb, false);
+    return (status_t)stream_blocks(&v, context, write_cb, NULL, NULL);
 }
 
 // === Export views ============================================================
@@ -1673,10 +1673,11 @@ uint64_t storage_view_block_count(const storage_export_view_t *v) {
     return v ? v->src.block_count : 0;
 }
 
-int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb) {
+int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb,
+                              progress_fn progress, void *progress_ctx) {
     if (!v || !context || !write_cb)
         return STATUS_E_INVAL;
-    return stream_blocks(&v->src, context, write_cb, true);
+    return stream_blocks(&v->src, context, write_cb, progress, progress_ctx);
 }
 
 void storage_export_view_end(storage_export_view_t *v) {

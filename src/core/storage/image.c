@@ -1431,6 +1431,8 @@ struct image_export {
     uint8_t disk_format;
     uint8_t format_byte;
     bool unreadable; // the view could not read the disk (export_view_write)
+    progress_fn progress; // told as the view streams; stops it (NULL: never)
+    void *progress_ctx;
     // A .moof export of an image with a capture: the store (a reference,
     // read on the I/O worker), and which sectors were in the delta when the
     // view was taken (a bit per sector) -- with the snapshot's sectors, what
@@ -1466,8 +1468,8 @@ static int split_write_cb(void *ctx, const void *data, size_t size) {
 static int export_view_write(image_export_t *e, void *ctx, storage_write_callback_t write_cb) {
     split_stream_t sp = {e, ctx, write_cb};
     e->tags_seen = 0;
-    int rc = e->split ? storage_export_view_write(e->view, &sp, split_write_cb)
-                      : storage_export_view_write(e->view, ctx, write_cb);
+    int rc = e->split ? storage_export_view_write(e->view, &sp, split_write_cb, e->progress, e->progress_ctx)
+                      : storage_export_view_write(e->view, ctx, write_cb, e->progress, e->progress_ctx);
     e->unreadable = rc == STATUS_E_IO;
     return rc;
 }
@@ -1710,6 +1712,13 @@ void image_export_end(image_export_t *e) {
     free(e->name);
     free(e->tags);
     free(e);
+}
+
+void image_export_set_progress(image_export_t *e, progress_fn progress, void *ctx) {
+    if (!e)
+        return;
+    e->progress = progress;
+    e->progress_ctx = ctx;
 }
 
 int image_export_set_codec(image_export_t *e, const char *codec, char *err, size_t err_cap) {

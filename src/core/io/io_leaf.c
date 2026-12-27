@@ -29,6 +29,14 @@ char *io_leaf_opt_str(int argc, const value_t *argv, int at) {
     return strdup(argv[at].s);
 }
 
+int io_leaf_report_progress(void *ctx, uint64_t done, uint64_t total) {
+    (void)ctx;
+    if (io_check_cancelled())
+        return -1;
+    io_report_progress(done, total);
+    return 0;
+}
+
 void io_leaf_free(io_leaf_t *j) {
     if (!j)
         return;

@@ -614,6 +614,79 @@ static int window_read(read_window_t *w, uint64_t off, void *dst, size_t n) {
     return 0;
 }
 
+// The bytes of `src` written in steps of this size.
+#define UDIF_COPY_STEP (1u << 20)
+
+// A write failure's reason, as a conversion reports it.
+static void copy_errmsg(char *err, size_t cap, const char *what, const char *name, int rc) {
+    if (rc == -ENOSPC || rc == -EDQUOT)
+        snprintf(err, cap, "not enough storage to %s '%s'", what, name);
+    else
+        snprintf(err, cap, "%s '%s' failed: %s", what, name, strerror(rc < 0 ? -rc : EIO));
+}
+
+int udif_write_source(source_t *src, const char *name, const char *dest, const udif_writer_opts_t *opts,
+                      progress_fn progress, void *progress_ctx, udif_writer_stats_t *stats, char *err, size_t errcap) {
+    uint64_t total = source_size(src);
+    uint8_t *buf = malloc(UDIF_COPY_STEP);
+    if (!buf)
+        return -ENOMEM;
+    udif_writer_t *w = udif_writer_open(dest, opts, err, errcap);
+    if (!w) {
+        free(buf);
+        return -EIO;
+    }
+    int rc = 0;
+    uint32_t crc = 0;
+    for (uint64_t at = 0; !rc && at < total;) {
+        if (progress && progress(progress_ctx, at, total) != 0) {
+            rc = -ECANCELED;
+            snprintf(err, errcap, "cancelled");
+            break;
+        }
+        size_t n = total - at < UDIF_COPY_STEP ? (size_t)(total - at) : UDIF_COPY_STEP;
+        rc = source_read_exact(src, at, buf, n);
+        if (rc) {
+            snprintf(err, errcap, "read of '%s' at %llu failed", name, (unsigned long long)at);
+            break;
+        }
+        crc = codec_crc32(crc, buf, n);
+        if ((rc = udif_writer_append(w, buf, n)) != 0)
+            copy_errmsg(err, errcap, "write", name, rc);
+        at += n;
+    }
+    free(buf);
+    if (rc) {
+        udif_writer_abort(w);
+        return rc;
+    }
+    if (progress)
+        progress(progress_ctx, total, total); // the whole of it: the last report
+    udif_writer_stats_t st = {0};
+    rc = udif_writer_finish(w, &st);
+    if (stats)
+        *stats = st;
+    if (rc) {
+        copy_errmsg(err, errcap, "finish", name, rc);
+        return rc;
+    }
+    // Read what was written back through the verifier: the decoded bytes
+    // must be the ones read (whole sectors: a tail is zero-padded).
+    source_t *out = source_host(dest, NULL);
+    udif_writer_stats_t vs;
+    char msg[200] = {0};
+    rc = out ? udif_verify(out, &vs, msg, sizeof msg) : -EIO;
+    source_release(out);
+    uint32_t want = codec_crc32_zeros(crc, st.sectors * UDIF_SECTOR_SIZE - total);
+    if (rc == 0 && (vs.crc != st.crc || vs.crc != want))
+        rc = -EILSEQ, snprintf(msg, sizeof msg, "decoded checksum %08x, the source's is %08x", vs.crc, want);
+    if (rc) {
+        snprintf(err, errcap, "'%s' did not verify: %s", dest, msg);
+        remove(dest);
+    }
+    return rc;
+}
+
 int udif_verify(source_t *data, udif_writer_stats_t *stats, char *err, size_t errcap) {
 #define FAIL(rc_, ...)                                                                                                 \
     do {                                                                                                               \

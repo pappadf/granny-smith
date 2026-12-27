@@ -342,6 +342,10 @@ typedef struct image_export image_export_t;
 image_export_t *image_export_begin(image_t *image, const char *dest_path, char *err, size_t err_cap);
 // Between begin and run: the codec of a .dmg export (as image_export_to_codec
 // takes it).  0, or -1 with the reason in `err`.
+// Between begin and run: the hook the stream reports its progress to and
+// that may stop it (common.h; an I/O job's is io_leaf_report_progress).  None by
+// default: the export runs to the end unreported.
+void image_export_set_progress(image_export_t *e, progress_fn progress, void *ctx);
 int image_export_set_codec(image_export_t *e, const char *codec, char *err, size_t err_cap);
 int image_export_run(image_export_t *e, char *err, size_t err_cap);
 void image_export_end(image_export_t *e);

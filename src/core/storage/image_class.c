@@ -424,6 +424,7 @@ static value_t image_export_leaf(struct image *img, const char *dest, const char
     image_export_t *e = image_export_begin(img, dest, err, sizeof err);
     if (!e)
         return val_err("%s: %s", what, err[0] ? err : "cannot export");
+    image_export_set_progress(e, io_leaf_report_progress, NULL); // reported to the job, stopped by its cancel
     if (image_export_set_codec(e, codec, err, sizeof err) != 0) {
         image_export_end(e);
         return val_err("%s: %s", what, err);

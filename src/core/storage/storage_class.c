@@ -1132,6 +1132,54 @@ static int work_convert_moof(io_leaf_t *j, udif_job_t *u) {
     return rc;
 }
 
+// files.convert to a flat raw image: the decoded bytes, copied.
+static int convert_raw(io_leaf_t *j, udif_job_t *u, source_t *src) {
+    uint64_t total = source_size(src);
+    uint8_t *buf = malloc(CONVERT_STEP);
+    if (!buf)
+        return -ENOMEM;
+    FILE *raw = fopen(j->b, "wbx"); // exclusive: never truncates a file that appeared since the check
+    int rc = 0;
+    if (!raw) {
+        rc = errno ? -errno : -EIO;
+        snprintf(j->err, sizeof j->err, "cannot create '%s': %s", j->b, strerror(-rc));
+        free(buf);
+        return rc;
+    }
+    uint32_t crc = 0;
+    for (uint64_t at = 0; !rc && at < total;) {
+        if (io_leaf_report_progress(NULL, at, total) != 0) {
+            rc = -ECANCELED;
+            snprintf(j->err, sizeof j->err, "cancelled");
+            break;
+        }
+        size_t n = total - at < CONVERT_STEP ? (size_t)(total - at) : CONVERT_STEP;
+        rc = source_read_exact(src, at, buf, n);
+        if (rc) {
+            snprintf(j->err, sizeof j->err, "read of '%s' at %llu failed", j->a, (unsigned long long)at);
+            break;
+        }
+        crc = codec_crc32(crc, buf, n);
+        if (fwrite(buf, 1, n, raw) != n) {
+            rc = errno ? -errno : -EIO;
+            udif_errmsg(j, "write", rc);
+        }
+        at += n;
+    }
+    free(buf);
+    if (fclose(raw) != 0 && !rc)
+        rc = -EIO;
+    if (rc) {
+        remove(j->b);
+        return rc;
+    }
+    io_leaf_report_progress(NULL, total, total);
+    u->st.bytes_in = u->st.stored_bytes = total;
+    u->st.sectors = total / UDIF_SECTOR_SIZE;
+    u->st.crc = crc;
+    return 0;
+}
+
 static int work_convert(io_leaf_t *j) {
     udif_job_t *u = (udif_job_t *)j->ud;
     vfs_stat_t vst;
@@ -1147,19 +1195,12 @@ static int work_convert(io_leaf_t *j) {
         image_close(img);
         return -EINVAL;
     }
-    uint64_t total = source_size(src);
-    uint8_t *buf = malloc(CONVERT_STEP);
-    udif_writer_t *w = NULL;
-    FILE *raw = NULL;
-    int rc = buf ? 0 : -ENOMEM;
     mkdir_parents(j->b);
-    if (!rc && u->raw) {
-        raw = fopen(j->b, "wbx"); // exclusive: never truncates a file that appeared since the check
-        if (!raw) {
-            rc = errno ? -errno : -EIO;
-            snprintf(j->err, sizeof j->err, "cannot create '%s': %s", j->b, strerror(-rc));
-        }
-    } else if (!rc) {
+    int rc;
+    if (u->raw) {
+        rc = convert_raw(j, u, src);
+    } else {
+        // Written, then read back and verified (udif_writer.c)
         const char *base = strrchr(j->a, '/');
         udif_writer_opts_t o = {.chunk_sectors = u->chunk_kb * 2,
                                 .codec = u->codec,
@@ -1168,71 +1209,10 @@ static int work_convert(io_leaf_t *j) {
                                                : base         ? base + 1
                                                               : j->a,
                                 .origin = u->origin};
-        w = udif_writer_open(j->b, &o, j->err, sizeof j->err);
-        if (!w)
-            rc = -EIO;
+        rc = udif_write_source(src, j->a, j->b, &o, io_leaf_report_progress, NULL, &u->st, j->err, sizeof j->err);
     }
-    uint32_t crc = 0;
-    for (uint64_t at = 0; !rc && at < total;) {
-        if (io_check_cancelled()) {
-            rc = -ECANCELED;
-            snprintf(j->err, sizeof j->err, "cancelled");
-            break;
-        }
-        size_t n = total - at < CONVERT_STEP ? (size_t)(total - at) : CONVERT_STEP;
-        rc = source_read_exact(src, at, buf, n);
-        if (rc) {
-            snprintf(j->err, sizeof j->err, "read of '%s' at %llu failed", j->a, (unsigned long long)at);
-            break;
-        }
-        crc = codec_crc32(crc, buf, n);
-        if (raw) {
-            if (fwrite(buf, 1, n, raw) != n) {
-                rc = errno ? -errno : -EIO;
-                udif_errmsg(j, "write", rc);
-            }
-        } else if ((rc = udif_writer_append(w, buf, n)) != 0) {
-            udif_errmsg(j, "write", rc);
-        }
-        at += n;
-        io_report_progress(at, total);
-    }
-    free(buf);
     source_release(src);
     image_close(img);
-    if (raw) {
-        if (fclose(raw) != 0 && !rc)
-            rc = -EIO;
-        if (rc)
-            remove(j->b);
-        u->st.bytes_in = u->st.stored_bytes = total;
-        u->st.sectors = total / UDIF_SECTOR_SIZE;
-        u->st.crc = crc;
-        return rc;
-    }
-    if (rc) {
-        udif_writer_abort(w);
-        return rc;
-    }
-    rc = udif_writer_finish(w, &u->st);
-    if (rc) {
-        udif_errmsg(j, "finish", rc);
-        return rc;
-    }
-    // Read what was written back through the verifier: the decoded bytes
-    // must be the ones read (whole sectors: a tail is zero-padded).
-    source_t *out = source_host(j->b, NULL);
-    udif_writer_stats_t vs;
-    char msg[200] = {0};
-    rc = out ? udif_verify(out, &vs, msg, sizeof msg) : -EIO;
-    source_release(out);
-    uint32_t want = codec_crc32_zeros(crc, u->st.sectors * UDIF_SECTOR_SIZE - total);
-    if (rc == 0 && (vs.crc != u->st.crc || vs.crc != want))
-        rc = -EILSEQ, snprintf(msg, sizeof msg, "decoded checksum %08x, the source's is %08x", vs.crc, want);
-    if (rc) {
-        snprintf(j->err, sizeof j->err, "'%s' did not verify: %s", j->b, msg);
-        remove(j->b);
-    }
     return rc;
 }
 

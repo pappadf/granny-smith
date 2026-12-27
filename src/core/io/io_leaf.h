@@ -18,6 +18,7 @@
 #ifndef GS_IO_LEAF_H
 #define GS_IO_LEAF_H
 
+#include "common.h"
 #include "object/value.h"
 
 #include <stdbool.h>
@@ -41,6 +42,11 @@ struct io_leaf {
 // A job with the two paths copied (either may be NULL); NULL when out of
 // memory.
 io_leaf_t *io_leaf_new(const char *a, const char *b);
+
+// A long stream's progress hook (progress_fn, source.h) for work run
+// as an I/O job: reports `done` of `total` to the client and answers nonzero
+// once the job was cancelled.  `ctx` is unused.
+int io_leaf_report_progress(void *ctx, uint64_t done, uint64_t total);
 
 // The optional string argument argv[at] as a copy: NULL when it is absent,
 // not a string, or empty (and when out of memory).

@@ -147,6 +147,12 @@ static inline bool mem_is_zero(const void *p, size_t n) {
     return true;
 }
 
+// A long operation's progress and cancel hook: told `done` of `total` bytes
+// before each piece, nonzero stops the operation (it fails -ECANCELED).
+// Work run as an I/O job passes io_leaf_report_progress (io/io_leaf.h); the
+// storage layer that streams knows nothing of jobs.
+typedef int (*progress_fn)(void *ctx, uint64_t done, uint64_t total);
+
 // FNV-1a, 32- and 64-bit: a hash `h` (start from FNV1A32_INIT /
 // FNV1A64_INIT) continued over `n` bytes, or over a C string.  Standard
 // FNV-1a, so values that reach a file (checkpoint block tags, the AFP remote
