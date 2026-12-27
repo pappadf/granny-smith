@@ -139,14 +139,30 @@ void scsi_delete(scsi_t *scsi);
 // Servers -- drives the bus with a 53C96, a 53C825 or MESH and needs no 5380.
 typedef struct scsi_5380 scsi_5380_t;
 scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scsi_load)
-// The chip that drives the bus when it is not the 5380 (a 53C96, MESH): the
-// bus's parent, which the bus calls through its class operations (`ops`,
-// static wiring set when the two are built together; NULL for a chip whose
-// bus never times out a select for it).
+// The chip that drives the bus (a 5380, a 53C96, MESH): the bus's parent,
+// which the bus tells about wire events through its class operations (`ops`,
+// static wiring set when the two are built together).  Every operation is
+// optional: a chip that does not care about an event leaves it NULL.
 typedef struct scsi_controller_ops {
     // The bus's selection time-out fired (scsi_bus_arm_select_timeout):
     // nobody answered the select the controller's own registers name.
     void (*select_timed_out)(void *chip);
+    // The target entered COMMAND, DATA IN, MESSAGE OUT or MESSAGE IN, or
+    // resumed a phase after MESSAGE OUT: REQ and the phase lines changed.
+    void (*phase_changed)(void *chip);
+    // The target entered DATA OUT (a fresh payload follows).
+    void (*entered_data_out)(void *chip);
+    // The target entered STATUS; `from_data_in` when straight out of DATA IN.
+    void (*entered_status)(void *chip, bool from_data_in);
+    // The bus went free: nothing is in flight for the controller any more.
+    void (*bus_freed)(void *chip);
+    // A DATA IN byte was taken by a bus-master pump (scsi_pop_data_in_byte):
+    // true when the chip is in its DMA mode, where REQ then follows the data
+    // that remains rather than dropping with the handshake.
+    bool (*dma_mode)(void *chip);
+    // A bus-master pump's DATA OUT byte (scsi_push_data_out_byte), through
+    // the chip's own data path; NULL puts it straight onto the wire.
+    void (*data_out_byte)(void *chip, uint8_t byte);
 } scsi_controller_ops_t;
 void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops);
 void *scsi_controller(const scsi_t *bus);

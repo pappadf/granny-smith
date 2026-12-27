@@ -116,6 +116,11 @@ void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint);
 // whose receiver is iop_swim_adb_data_in.
 struct adb;
 void iop_swim_attach_adb(iop_t *iop, struct adb *adb);
+// Give the SWIM IOP the floppy drives behind its SWIM (the board's connect,
+// with iop_set_bypass_port): its block requests read, write and format the
+// media in them.
+struct floppy;
+void iop_swim_attach_drives(iop_t *iop, struct floppy *drives);
 void iop_swim_adb_data_in(void *rx, uint32_t word);
 
 // The PIC's host side as a register port: `reg` is its five register-select

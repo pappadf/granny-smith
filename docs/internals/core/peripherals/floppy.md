@@ -1,20 +1,36 @@
-# Floppy — the IWM/SWIM controller model (`floppy.c`)
+# Floppy — the drives and the IWM/SWIM controller (`floppy.c`)
 
-`src/core/peripherals/floppy.c` (with `floppy_gcr.c` and `floppy_swim.c`;
-the 6-and-2 GCR codec under the track encoder is `src/core/storage/gcr.c`)
-models the Macintosh floppy controller in its IWM-only form (Mac Plus) and
-the SWIM's dual IWM/ISM form (SE/30 and the II family), together with the
-drives behind it. The controller-driven SWIM III and New Age chips have
-their own pages ([swim3.md](swim3.md), [new_age.md](new_age.md)). This page
-records the model's timing choices that deliberately depart from the drive
-specification.
+`src/core/peripherals/floppy.c` models the Sony drives a Macintosh floppy
+controller cables — the drive set: the drives, their media, the track
+cache, the mechanics (motor, head, settles) and the Sony drive protocol, one
+sense table and one control-strobe table for every controller
+(`sony_drive_sense`, `sony_drive_strobe`).  `floppy_gcr.c` holds the GCR
+track encoder and the media geometry (the 6-and-2 GCR codec under it is
+`src/core/storage/gcr.c`).  `iwm.c` is the IWM (Mac Plus) and the SWIM, an
+IWM with the ISM beside it (SE/30 and the II family): its own allocation
+(`iwm_t`) beside the drive set, which reaches the drives only through the
+protocol.  The SWIM III and the New Age are models of their own
+([swim3.md](swim3.md), [new_age.md](new_age.md)) driving the same drive set
+(the SWIM III through the same sense and strobe tables), and so is the
+IIfx's and Quadra 900's SWIM IOP (`iop_swim.c`), which is handed the drive
+set at bind (`iop_swim_attach_drives`).
+
+The drive set knows two facts about its controller: whether it times the
+drive mechanics (the motor spin-up and the step and speed settles the drive
+reports on /READY and /STEP — the IWM and the SWIM do, their drivers poll
+them), and whether its drive is a SuperDrive (every controller but the IWM):
+a SuperDrive answers the SuperDrive sense registers (5, 13, 15) and keeps a
+GCR/MFM mode latch the MFM-mode commands set and a motor-off clears.  /READY
+reads 0 once a disk is in place and the motor is on and up to speed.  This
+page records the model's timing choices that deliberately depart from the
+drive specification.
 
 ## Register windows
 
 The controller maps nothing itself (`floppy_init` takes no memory map), and
-knows no address: it is a register port (`floppy_reg_port`,
-`floppy_reg_read(floppy, reg, peek)`), its four select pins for the IWM and
-the SWIM alike.  The boards decode the window: the 68000 compacts through
+knows no address: it is a register port (`floppy_reg_port`, whose chip is
+the drive set; `iwm_reg_read(iwm, reg, peek)`), its four select pins for the
+IWM and the SWIM alike.  The boards decode the window: the 68000 compacts through
 one row (`board_io_row_iface`), CPU A12..A9 on the pins, a wide cycle open
 bus; the GLUE, MDU, V8, MCU and MEMC islands with a `BOARD_IO_REG` row on the
 same lines; the IIfx's and the Quadra 900's SWIM IOP through its bypass
@@ -43,7 +59,7 @@ decide instead (`floppy_ism_selects`).
 
 ## /RESET
 
-`floppy_reset` is the board's /RESET reaching the controller.  The IWM's
+`floppy_reset` is the board's /RESET reaching the controller (`iwm_reset`).  The IWM's
 eight state bits (CA0–CA2, LSTRB, ENABLE, SELECT, Q6, Q7 — the chip's own,
 latched from the address lines) and its mode register clear; a SWIM's ISM
 register file resets and it returns to IWM mode.  SEL (VIA1 PA5), the
@@ -60,16 +76,39 @@ presets the latches of a drive that loses its enable: Motor-On cleared, the
 select moved to the other drive, or the switch between the IWM and ISM
 register sets with the motor bit clear in between.  At power-on every drive
 starts with its motor off.  The guest drivers expect this: after each such
-drop they send MotorOn again and wait for the spin-up.  The motor-off timer
-(IWM mode bit 2 = 0, ISM Setup bit 7) that holds an enable low for about a
-second is not modelled; with it enabled the drive keeps its latches.  Every
-ROM measured disables the IWM timer (mode $1F, $57).
+drop they send MotorOn again and wait for the spin-up.
+
+The motor-off timer holds an enable low after Motor-On clears: the IWM's
+for 2^23 FCLK periods (mode bit 2 = 0; about 1.2 s at 7 MHz, 1.05 s at
+8 MHz, mode bit 4), the ISM's for about half a second (Setup bit 7).  While
+it runs the drive stays enabled — it takes commands, drives its sense line,
+and the IWM status register's enable bit (bit 5) reads 1 — and keeps its
+latches; when it runs out the enable goes high and the drive presets them.
+Enabled again in time, the drive never lost them; another drive enabled
+moves the enable there and lets the held one go at once.  Every ROM measured
+disables the IWM timer (mode $1F, $57), so the timer is not reached by a
+boot.
 
 The SWIM's switch from the IWM register set into the ISM's carries only the
-phase lines over; Setup, Mode, Error and the parameter RAM keep what the
+phase lines over (the ISM phase register's low nibble and the IWM's CA0–CA2
+and LSTRB state bits are the same four lines); Setup, Mode, Error and the parameter RAM keep what the
 driver programmed (they reset on /RESET only).  In ISM mode the four
 address lines select one of the sixteen ISM registers directly; no IWM
 register or state line is reached.
+
+## The ISM's data rate
+
+In ISM mode the read head delivers one byte into the two-byte FIFO every
+16 µs (MFM at 500 kbit/s), on a scheduler slot of its own while ACTION is
+set, and the FIFO is primed when ACTION rises.  Reading rHandshake or rMark
+also refills the FIFO from the sector buffer, so a read runs at the rate the
+guest polls, about twice the disk's.  The register is not yet pure: with
+it pure, System 6.0.8's driver on a IIci cannot mount a 1.4 MB disk, because
+after an address mark it polls for the next byte for about 10 µs of emulated
+time, shorter than a byte, a SWIM register access costing the boards' I/O
+islands two CPU cycles.  Charged twelve, the pure register mounts the disk;
+the SWIM's real access time on these boards is not established.  The write shifter takes each byte as it is
+written: writes are not paced.
 
 ## Step settle time
 
@@ -112,6 +151,24 @@ console line gives the reason ("this drive reads 400K and 800K disks
 only"); the page checks the same rule first (`floppyFitRefusal`,
 `lib/media.ts`) to say why. The guest's own formats are not checked here:
 an 800K disk the SuperDrive's guest reformats as 720K MFM stays in.
+
+## The format a medium carries
+
+A disk image's size says what class of medium it is (double or high
+density) and the format it most likely carries, not the format it carries
+now: a double-density disk is 800K GCR or 720K MFM depending on what was
+last laid down on it.  The format a controller lays down is the medium's
+(`image_set_laid_format`): kept with the image and recorded with its
+parameters (`image_medium_t.laid_format`), so it survives an eject, a
+re-insert of the ejected disk and a checkpoint.  Every controller reads the
+medium through `floppy_media_current` — the laid-down format, else the
+size-implied one — and lays one down only where the medium can carry it
+(`floppy_media_can_carry`: a format of its own class that the fixed-size
+image can hold).  The SWIM's ISM lays MFM down with its first data field;
+the SWIM III lays down the encoding its framing names when it formats (its
+framing test applies to reads and writes, not to a format); the New Age
+with Format A Track; the SWIM IOP with its block-level format, whose
+FormatsAllowed lists every format the medium can carry.
 
 ## Ejecting a disk
 
@@ -289,12 +346,14 @@ toward its activity light); a plain disk's unbuilt track reads as sync.
 
 ### Checkpoints
 
-The controller and each drive are blocks of their own. The controller's
-node (`machine.floppy`) saves the chip's plain data (`floppy_t`'s prefix:
-the IWM lines and mode, the SWIM's ISM registers, FIFO and sector buffers),
-which holds no pointer. Each drive's object (`machine.floppy.drive[N]`, a
+The drive set and each drive are blocks of their own. The drive set's node
+(`machine.floppy`) saves its plain data (`floppy_t`'s prefix: the
+controller type and the head-select line) and, on an IWM or SWIM, the
+chip's (`iwm_t`'s prefix: the IWM lines and mode, the SWIM's ISM registers,
+FIFO and sector buffers, the drive the motor-off timer holds), neither of
+which holds a pointer. Each drive's object (`machine.floppy.drive[N]`, a
 drive the machine cables) saves the drive's plain data (`floppy_drive_t`'s
-prefix: head, motor, side, format, revolution), its disk's capture
+prefix: head, motor, side, the SuperDrive's mode latch, revolution), its disk's capture
 fingerprint, and each track's fields one by one — its `weak` flag and
 `draw`, and its residue — so no host pointer (a track's buffer) reaches the
 file. (The drives used to sit inside the controller's prefix, whose 320

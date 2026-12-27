@@ -85,15 +85,24 @@ bool floppy_media_from_image(image_t *img, floppy_media_t *out);
 // Fills in everything that follows from a format (sides, spt, format byte).
 void floppy_media_apply_format(floppy_media_t *m, floppy_format_t format);
 
-// The format a medium is CURRENTLY carrying, tracked per drive from the format
-// operations the guest performs.  Falls back to the image-implied format when
-// nothing has reformatted the disk since it was inserted.
+// The format the medium in `drive` is CURRENTLY carrying: the one a drive
+// last laid down on it (image_laid_format, kept with the medium across
+// ejects, re-inserts and checkpoints), else the format its size implies.
+// Every controller reads the medium through this.
 struct floppy;
 bool floppy_media_current(struct floppy *floppy, unsigned drive, floppy_media_t *out);
 
-// Records that `drive`'s medium now carries `format`.  Called by the paths that
-// lay a format down.
+// Records on `drive`'s medium that it now carries `format`.  Called by the
+// paths that lay a format down.
 void floppy_media_set_format(struct floppy *floppy, unsigned drive, floppy_format_t format);
+
+// The bytes a medium laid down in `format` holds.
+uint64_t floppy_format_bytes(floppy_format_t format);
+
+// Can the medium `img` be laid down in `format`?  Only in a format of its own
+// class -- an HD disk takes 1440K, a DD disk 400K, 800K or 720K -- and only
+// in one the image can hold: the image is the medium, and its size is fixed.
+bool floppy_media_can_carry(image_t *img, floppy_format_t format);
 
 // Sectors per track for this medium: uniform on MFM, zoned on GCR.
 int floppy_media_spt(const floppy_media_t *m, int track);

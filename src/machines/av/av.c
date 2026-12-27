@@ -308,63 +308,35 @@ static void av_scsi96_irq(void *board, bool active) {
     av_psc_via2_source(((av_board_state_t *)board)->psc, AV_PSC_VIA2_SCSI_CB2, active);
 }
 
-// The channel-0 pump: the hardware's DREQ/DACK engine, functionally — while
-// the chip has payload to move and the channel's active set is armed,
-// shuttle bytes between the 53C96 FIFO and memory.  The SCSI HAL polls CIRQ
-// in the CmdStat for completion and never installs a channel-0 handler.
-//
-// The phase gate matters: `scsi_53c96_dreq()` only reports "a DMA-mode
-// transfer is armed", which stays true across a phase change, so without it
-// the pump can drain bytes the CPU is about to read out of the FIFO during a
-// STATUS or MESSAGE phase.
-#define AV_SCSI_PUMP_NS  10000.0 // 10 us cadence
-#define AV_SCSI_PUMP_MAX 2048 // bytes per firing (a CD sector burst)
-
-// True while the bus is in a phase whose payload the DMA engine carries.
-// DATA IN/OUT are the payload phases, and COMMAND is included because a
-// DMA-mode select streams the CDB out of the same engine.  STATUS and the
-// MESSAGE phases are always the CPU's through the FIFO, so pumping there
-// would steal bytes the driver is about to read.
-static bool av_scsi_data_phase(av_board_state_t *st) {
-    int ph = scsi_get_bus_phase(st->scsi);
-    return ph == scsi_data_in || ph == scsi_data_out || ph == scsi_command;
+// The channel-0 pump: the chip's shared bus-master pump
+// (scsi_53c96_dma_pump) with the PSC's SCSI channel as its memory side.  The
+// SCSI HAL polls CIRQ in the CmdStat for completion and never installs a
+// channel-0 handler.
+static int av_scsi_sink_dir(void *ctx) {
+    return av_psc_dma_dir(((av_board_state_t *)ctx)->psc, AV_PSC_DMA_SCSI);
 }
+// Asked before a byte leaves the chip: a bus error stops the channel and the
+// byte stays in the FIFO
+static bool av_scsi_sink_ready(void *ctx) {
+    return av_psc_dma_addr_ok(((av_board_state_t *)ctx)->psc, AV_PSC_DMA_SCSI);
+}
+static bool av_scsi_sink_put(void *ctx, uint8_t byte) {
+    return av_psc_dma_device_in(((av_board_state_t *)ctx)->psc, AV_PSC_DMA_SCSI, &byte, 1) == 1;
+}
+static bool av_scsi_sink_get(void *ctx, uint8_t *byte) {
+    return av_psc_dma_device_out(((av_board_state_t *)ctx)->psc, AV_PSC_DMA_SCSI, byte, 1) == 1;
+}
+static const scsi_53c96_dma_sink_t av_scsi_sink = {
+    .dir = av_scsi_sink_dir, .ready = av_scsi_sink_ready, .put = av_scsi_sink_put, .get = av_scsi_sink_get};
 
 static void av_scsi_pump_event(void *source, uint64_t data) {
     (void)data;
     av_board_state_t *st = source;
-    int dir = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI);
     // The channel being armed at all is what keeps the pump alive; a
     // transfer that has not reached its first DREQ yet still counts.
-    bool running = dir >= 0;
-    bool mem_to_scsi = dir == 0;
-    int moved = 0;
-    // A short read's tail is still payload after the target has moved on
-    while (dir >= 0 && moved < AV_SCSI_PUMP_MAX && (av_scsi_data_phase(st) || scsi_53c96_dma_read_tail(st->scsi96)) &&
-           scsi_53c96_dreq(st->scsi96)) {
-        uint8_t byte;
-        // Ask before taking a byte out of the chip: a bus error stops the
-        // channel and the byte stays in the FIFO.
-        if (!av_psc_dma_addr_ok(st->psc, AV_PSC_DMA_SCSI))
-            break;
-        if (dir == 1) { // device → memory
-            byte = scsi_53c96_pdma_read8(st->scsi96);
-            if (av_psc_dma_device_in(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)
-                break;
-        } else { // memory → device
-            if (av_psc_dma_device_out(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)
-                break;
-            scsi_53c96_pdma_write8(st->scsi96, byte);
-        }
-        moved++;
-        dir = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI);
-    }
-    if (moved)
+    bool running = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI) >= 0;
+    if (scsi_53c96_dma_pump(st->scsi96, &av_scsi_sink, st))
         running = true; // a pass that did work is asked again next tick
-    // Did the loop stop because the TARGET ran out?  Same rule the AMIC
-    // pump applies, and for the same reason -- this path had the identical
-    // structure and never asked.
-    scsi_53c96_dma_end_if_short(st->scsi96, moved, mem_to_scsi, av_scsi_data_phase(st));
     // Re-arm only while there is something to pump.
     //
     // This used to re-arm unconditionally, from av_construct onward, for the life
@@ -375,7 +347,7 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     // transfer exists.  Measured across the AV suite: 129,200,000 firings in
     // 1,292 s of guest time, of which 24,604 moved a byte.  One in 5,251.
     if (running)
-        scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
+        scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }
 
 // Arm the pump when the PSC's SCSI channel is touched.
@@ -399,7 +371,7 @@ void av_scsi_pump_arm(void *board, uint32_t chan) {
     av_board_state_t *st = board;
     if (has_event(st->cfg->scheduler, st->ev_scsi_pump))
         return; // already pumping: leave its cadence where it is
-    scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
+    scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }
 
 // The PSC's SCC transmit channels.  The ROM's LocalTalk driver (.MPP,

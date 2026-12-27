@@ -757,6 +757,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
         errno = ENOMEM;
         return NULL;
     }
+    image->laid_format = -1; // nothing laid down yet: the size says what it carries
     // A volume trimmed short of its own header's claim is opened at that
     // claim (image_wrap.h): the storage's base becomes the file followed by
     // zeros, with a copy of the volume's header where its alternate belongs
@@ -974,6 +975,7 @@ image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const c
     image_t *image = (image_t *)calloc(1, sizeof(image_t));
     if (!image)
         return NULL;
+    image->laid_format = -1; // nothing laid down yet
     image->filename = NULL; // no backing base file: unwritten blocks read as zeros
     image->raw_size = block_count * STORAGE_BLOCK_SIZE; // the data bytes
     image->block_size = block_size;
@@ -1300,6 +1302,13 @@ image_layout_t image_layout(const image_t *image) {
 }
 bool image_is_writable(const image_t *image) {
     return image && image->writable;
+}
+int image_laid_format(const image_t *image) {
+    return image ? image->laid_format : -1;
+}
+void image_set_laid_format(image_t *image, int format) {
+    if (image)
+        image->laid_format = format < 0 ? -1 : format;
 }
 uint64_t image_get_raw_size(const image_t *image) {
     return image ? image->raw_size : 0;
@@ -1800,6 +1809,7 @@ void image_medium_clear(image_medium_t *m) {
     free(m->key);
     free(m->instance);
     memset(m, 0, sizeof *m);
+    m->laid_format = -1;
 }
 
 // strdup of a string that may be NULL; *ok goes false when it cannot be.
@@ -1814,6 +1824,7 @@ static char *dup_or_null(const char *s, bool *ok) {
 
 bool image_medium_of(const image_t *image, image_medium_t *out) {
     memset(out, 0, sizeof *out);
+    out->laid_format = -1;
     if (!image)
         return false;
     bool ok = true;
@@ -1844,6 +1855,7 @@ bool image_medium_of(const image_t *image, image_medium_t *out) {
     // Two captures can share a size and a time stamp; a quick restore's probe
     // refuses another one before anything is torn down.
     out->capture_crc = image_capture_crc(image_capture((image_t *)image));
+    out->laid_format = image->laid_format;
     if (!ok)
         image_medium_clear(out);
     return ok;

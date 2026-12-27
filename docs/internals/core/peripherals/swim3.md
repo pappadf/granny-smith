@@ -137,9 +137,15 @@ The emulated drive is a SuperDrive: `rNoDrive` = 0, `rDoubleSided` = 1,
 `rMFMDrive` = 1, the `x011` pattern the Mac OS `FindDriveKind` decodes as
 `DSMFMGCRDriveKind`.  Drive 2 senses absent at every address.
 
-Media-dependent answers come from the shared floppy module: disk-in-place
-(8), write-protect (9), track-0 (10), index/tach (11), ready (14), and
-HD-versus-DD media (15).
+The drive answers from the drive set's one Sony sense table
+(`sony_drive_sense`, `floppy.c`), the table the IWM and the SWIM read too:
+direction (0), step (1), motor (2), disk-in-place (8), write-protect (9),
+track-0 (10), the SuperDrive's MFM-mode latch (13), ready (14: a disk in
+place and the motor on) and HD-versus-DD media (15).  The SWIM III answers
+the data heads (4, 12) and the index (11) itself.  Its strobes go to the
+drive set's one strobe table (`sony_drive_strobe`): the direction, motor
+and eject latches and the SuperDrive's MFM-mode latch, which a motor-off
+clears, are the drive's.
 
 **Head routing.**  Addresses 4 and 12 (RdData0 / RdData1) are also the
 head select: whatever the SEL/CA lines address at transfer time is the
@@ -168,7 +174,7 @@ for byte:
 Then `Gap`-many pad requests (drivers set it to zero).  The cost: media
 that depend on flux timing or non-standard sector layouts do not work,
 and a damaged image reads as a clean error.  The same trade the IIfx's
-`iop_swim.c` and the SE/30's `floppy_swim.c` make.
+`iop_swim.c` and the SE/30's `iwm.c` make.
 
 ### Rotation is modelled
 
@@ -211,8 +217,14 @@ use, a 720 KB track holds half the bits of a 1.44 MB one).
 The Mac OS driver's search order is MFM1440K, MFM720K, GCR800K, GCR400K,
 GCRonHD, and every wrong-mode attempt has to fail: the engine presents
 address fields only when the chip's framing (Setup bit 2) matches the
-media, so a wrong-mode attempt sees nothing and the driver's timeout
-fires.  Geometry comes from the image's size alone:
+medium's current format, so a wrong-mode attempt sees nothing and the
+driver's timeout fires.  The test applies to reads and writes; a format
+framing another encoding than the medium carries lays the new one down,
+where the medium can carry it (`floppy_media_can_carry`): GCR framing a GCR
+format (800K, or 400K where the image holds no more), MFM framing the
+class's MFM format.  The format a medium carries is the medium's
+(`floppy_media_current`, [floppy.md](floppy.md)); with none laid down, it
+is the one the image's size implies:
 
 | Size | Encoding | Sides | Sectors/track | Format byte |
 |---|---|---|---|---|

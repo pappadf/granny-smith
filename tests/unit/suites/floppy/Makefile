@@ -19,8 +19,9 @@ TEST_HARNESS := isolated
 EXTRA_SRCS   := gcr_stubs.c
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/core/peripherals -I$(EMU_ROOT)/core/storage
 
-# The SWIM, for its ISM write capture: driven through its register interface
-EXTRA_SRCS += ../../../../src/core/peripherals/floppy_swim.c
+# The IWM and the SWIM, for the ISM write capture and the drive enables: driven
+# through the register interface
+EXTRA_SRCS += ../../../../src/core/peripherals/iwm.c
 # Its CRC and the MFM layout's: codec_crc16_xmodem
 STUBS        := fake_disk
 USE_IMAGE_LAYER := 1
