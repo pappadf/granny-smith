@@ -18,7 +18,6 @@
 #include "image_capture.h"
 #include "image_internal.h"
 #include "image_moof.h"
-#include "image_scratch.h"
 #include "image_udif.h"
 #include "image_wrap.h"
 #include "log.h"
@@ -683,7 +682,7 @@ static size_t tagged_write_data(image_t *disk, uint64_t offset, const uint8_t *b
 }
 
 // Scratch sidecars -- read-only deltas and blank-image deltas -- live under
-// image_scratch_dir() (image_scratch.h), which honours GS_STORAGE_CACHE;
+// image_scratch_dir() (source.h), which honours GS_STORAGE_CACHE;
 // so does a writable mount whose caller names no delta directory.  Decoded images are
 // never written anywhere: an NDIF, UDIF or archived image is a source the
 // storage reads through (source.h, format_registry.h).

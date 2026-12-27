@@ -170,20 +170,93 @@ source_t *source_open_path(const char *path, source_fork_t fork, int *err);
 // "%NAME"), or a raw "NAME.rsrc" for the resource fork.
 source_t *source_open_host_path(const char *path, source_fork_t fork, int *err);
 
-// === Decode-through and sinks ==============================================
+// === The chunk cache =========================================================
+//
+// A bounded in-memory LRU of decoded units keyed by (source key, index), with
+// request coalescing.  Whatever is expensive to produce -- an NDIF or UDIF
+// chunk decoded from ADC or zlib -- is kept here keyed by the identity of the
+// source it came from, so a second read is a copy.  Units are variable-sized
+// (a UDIF chunk is what its table says); the budget is in bytes.  When
+// several threads ask for the same absent unit at once (the emulator reading
+// a disk while the I/O worker exports it), one of them fetches and the others
+// wait for that fetch rather than repeating it.  Memory only: nothing is ever
+// written to disk.
 
-struct chunk_cache;
+typedef struct chunk_cache chunk_cache_t;
 
-// Chunk size decode-through caches in.
-#define GS_DECODE_CHUNK (128u * 1024u)
+// Fill `buf` (`cap` bytes) with chunk `idx` of the source the caller keys.
+// Returns the chunk's length (<= cap), or a negative errno.
+typedef int64_t (*chunk_fetch_fn)(void *ctx, uint64_t idx, uint8_t *buf, size_t cap);
 
-// Wrap an expensive or forward-only source (tier STREAM / WHOLE / EARNED) in
-// a cache-backed one: reads fill chunks of GS_DECODE_CHUNK bytes keyed by
-// src's key; a read ahead of the decode cursor drives the source forward,
-// storing every chunk it passes, so a backward read later is a cache hit
-// (and, with spill, never a restart).  Its tier is EARNED.  Retains `src`.
-// `cache` NULL means chunk_cache_default().
-source_t *source_decode_through(source_t *src, struct chunk_cache *cache);
+// A cache holding at most `mem_budget` bytes.
+chunk_cache_t *chunk_cache_new(size_t mem_budget);
+
+// Free a cache and every chunk it holds.
+void chunk_cache_free(chunk_cache_t *c);
+
+// The image cache's store (source_cached, below): every disk image's bytes
+// -- raw, or decoded from UDIF, NDIF or QCOW2.  Budget GS_IMAGE_CACHE_MB
+// (default 128 MiB), sized for 64 KiB chunks: it is raised to hold as many
+// chunks of the largest size held (up to 256 MiB), since an image written
+// with 1 MiB chunks would otherwise fit only that many of them and thrash
+// (#377).
+chunk_cache_t *chunk_cache_images(void);
+
+// Set the image cache's budget and the chunk-count floor that goes with it.
+void chunk_cache_images_set_budget(chunk_cache_t *c, size_t mem_budget);
+
+// Raise the memory budget, while it is lower, to hold `min_chunks` chunks of
+// the largest length the cache has held, but never past `floor_cap` bytes
+// (0: no cap).  `min_chunks` 0 turns the floor off.
+void chunk_cache_set_min_chunks(chunk_cache_t *c, unsigned min_chunks, size_t floor_cap);
+
+// The chunk-count floor set by chunk_cache_set_min_chunks.
+unsigned chunk_cache_min_chunks(chunk_cache_t *c);
+
+// The memory budget in force: the configured one or the min_chunks floor.
+size_t chunk_cache_effective_budget(chunk_cache_t *c);
+
+// Change the configured budget; memory over it is freed at once.
+void chunk_cache_set_budget(chunk_cache_t *c, size_t mem_budget);
+
+// The configured budget.
+size_t chunk_cache_budget(chunk_cache_t *c);
+
+// Copy `n` bytes at `in_off` within chunk (key, idx) into `out`, fetching
+// the chunk (into a buffer of `chunk_cap` bytes) through `fetch` if it is
+// not held.  Returns the bytes copied -- fewer than `n` only at the chunk's
+// end, 0 past it -- or a negative errno (the fetch's).  Thread-safe;
+// concurrent requests for one chunk share a single fetch.
+int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off, void *out,
+                        size_t n, chunk_fetch_fn fetch, void *ctx);
+
+// Forget every chunk of `key`; one being fetched is dropped when it lands.
+void chunk_cache_drop_key(chunk_cache_t *c, const char *key);
+
+// Counters, for the unit suite and diagnostics.
+typedef struct {
+    uint64_t hits; // served from memory
+    uint64_t misses; // needed a fetch
+    uint64_t fetches; // fetches actually run (misses less coalesced waits)
+    uint64_t coalesced; // requests that waited on another's fetch
+    uint64_t evictions; // chunks pushed out of memory
+    size_t mem_bytes; // bytes held in memory now
+} chunk_cache_stats_t;
+
+// A snapshot of the cache's counters.
+void chunk_cache_stats(chunk_cache_t *c, chunk_cache_stats_t *out);
+
+// === The scratch root ========================================================
+//
+// Where the emulator keeps files nobody asked for by name: the ghost delta
+// and journal of a read-only mount or a blank disk, and the decode sinks of
+// large archive members.  Decoded images are never written here: an NDIF,
+// UDIF or archived image is read through its source.
+
+// Root of every scratch file: GS_STORAGE_CACHE when set (the integration
+// runner points it at a per-test directory so no test writes beside shared
+// media and tests can run in parallel), else /tmp/gs-image-scratch.
+const char *image_scratch_dir(void);
 
 // === The image cache ========================================================
 //
@@ -217,7 +290,7 @@ source_t *source_locked(source_t *src);
 
 // The sink peeler's decode-through forks fill (peel_open's sink): memory for
 // a small fork, an unlinked scratch file under image_scratch_dir() for a
-// large one -- the spill area -- so a decoded disk image does not sit in RAM.
+// large one, so a decoded disk image does not sit in RAM.
 const peel_sink_ops_t *source_scratch_sink(void);
 
 #endif // GS_SOURCE_H

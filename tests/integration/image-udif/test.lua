@@ -56,11 +56,5 @@ assert(files.cache.image_budget_mb >= files.cache.image_mb, "the budget in force
 files.cache.image_mb = 1
 assert(files.cache.image_mb == 1, "the image budget is settable")
 assert(files.cache.image_memory_bytes <= files.cache.image_budget_mb * 1048576, "a smaller image budget evicts at once")
-assert(files.cache.memory_bytes <= files.cache.memory_mb * 1048576, "the cache holds no more than its budget")
-files.cache.memory_mb = 1
-assert(files.cache.memory_mb == 1, "the memory budget is settable")
-assert(files.cache.memory_bytes <= 1048576, "a smaller budget evicts at once")
-files.cache.spill_mb = 7
-assert(files.cache.spill_mb == 7, "the spill budget is settable")
 
 quit()

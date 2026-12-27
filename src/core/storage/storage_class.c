@@ -10,7 +10,6 @@
 // delta-storage API without pulling in image / vfs / shell dependencies.
 
 #include "checkpoint.h"
-#include "chunk_cache.h"
 #include "drive_catalog.h"
 #include "format_registry.h"
 #include "image_class.h"
@@ -2094,53 +2093,18 @@ static const collection_desc_t files_mounts = {
 // `files` is a process singleton created at shell init: the file methods,
 // the mounts collection and the archive child live as long as the process.
 // The images a machine holds are its bays' (find role=image).
-// === files.cache: the chunk cache's budgets and counters ======================
+// === files.cache: the image cache's budget and counters =====================
 //
-// Decoded chunks of compressed images and archive members (the chunk cache)
-// live in memory up to one budget and spill to scratch files up to another
-// (0: unbounded).  Lowering a budget frees what is over it at once; a
-// spilled chunk is only ever a faster way to fetch it again.
+// Every disk image's bytes, raw or decoded, are read through the image cache
+// (source_cached, source.h).  Lowering its budget frees what is over it at
+// once.
 
 static uint64_t cache_mib(uint64_t bytes) {
     return bytes >> 20;
 }
 
-static DEF_GETTER(cache_attr_memory_mb) {
-    size_t mem = 0;
-    chunk_cache_budgets(chunk_cache_default(), &mem, NULL);
-    return val_uint(8, cache_mib(mem));
-}
-
-static DEF_SETTER(cache_attr_memory_mb_set) {
-    if (in.u < 1 || in.u > 1u << 20)
-        return val_err("files.cache.memory_mb: %llu out of range (1..1048576)", (unsigned long long)in.u);
-    if (in.u > SIZE_MAX >> 20) // a 32-bit host (wasm32): the byte count must fit size_t
-        return val_err("files.cache.memory_mb: %llu MB is more than this build can address", (unsigned long long)in.u);
-    uint64_t spill = 0;
-    chunk_cache_budgets(chunk_cache_default(), NULL, &spill);
-    chunk_cache_set_budgets(chunk_cache_default(), (size_t)(in.u << 20), spill);
-    return val_none();
-}
-
-static DEF_GETTER(cache_attr_spill_mb) {
-    uint64_t spill = 0;
-    chunk_cache_budgets(chunk_cache_default(), NULL, &spill);
-    return val_uint(8, cache_mib(spill));
-}
-
-static DEF_SETTER(cache_attr_spill_mb_set) {
-    if (in.u > 1u << 24)
-        return val_err("files.cache.spill_mb: %llu out of range (0..16777216)", (unsigned long long)in.u);
-    size_t mem = 0;
-    chunk_cache_budgets(chunk_cache_default(), &mem, NULL);
-    chunk_cache_set_budgets(chunk_cache_default(), mem, in.u << 20);
-    return val_none();
-}
-
 static DEF_GETTER(cache_attr_image_mb) {
-    size_t mem = 0;
-    chunk_cache_budgets(chunk_cache_images(), &mem, NULL);
-    return val_uint(8, cache_mib(mem));
+    return val_uint(8, cache_mib(chunk_cache_budget(chunk_cache_images())));
 }
 
 static DEF_SETTER(cache_attr_image_mb_set) {
@@ -2157,19 +2121,16 @@ static DEF_GETTER(cache_attr_image_budget_mb) {
     return val_uint(8, cache_mib(chunk_cache_effective_budget(chunk_cache_images())));
 }
 
-// One counter of chunk_cache_stats, picked by the member's name.
+// One counter of the image cache's chunk_cache_stats, picked by the member's
+// name (image_<counter>).
 static DEF_GETTER(cache_attr_stat) {
     chunk_cache_stats_t st;
-    const char *n = m->name;
-    bool image = strncmp(n, "image_", 6) == 0;
-    chunk_cache_stats(image ? chunk_cache_images() : chunk_cache_default(), &st);
-    if (image)
-        n += 6;
-    uint64_t v = strcmp(n, "memory_bytes") == 0  ? st.mem_bytes
-                 : strcmp(n, "spill_bytes") == 0 ? st.spill_bytes
-                 : strcmp(n, "hits") == 0        ? st.hits + st.spill_hits
-                 : strcmp(n, "misses") == 0      ? st.misses
-                                                 : st.evictions;
+    chunk_cache_stats(chunk_cache_images(), &st);
+    const char *n = m->name + 6;
+    uint64_t v = strcmp(n, "memory_bytes") == 0 ? st.mem_bytes
+                 : strcmp(n, "hits") == 0       ? st.hits
+                 : strcmp(n, "misses") == 0     ? st.misses
+                                                : st.evictions;
     return val_uint(8, v);
 }
 
@@ -2189,26 +2150,13 @@ static DEF_GETTER(cache_attr_direct_bytes) {
 
 static const member_t files_cache_members[] = {
     {.kind = MK_ATTR,
-     .name = "memory_mb",
-     .doc = "Memory the chunk cache may hold, in MiB (decoded chunks of compressed images and archive members)",
-     .attr = {.type = VK_UINT, .get = cache_attr_memory_mb, .set = cache_attr_memory_mb_set}                                                                                                                                    },
-    {.kind = MK_ATTR,
-     .name = "spill_mb",
-     .doc = "Scratch space evicted chunks may spill to, in MiB; 0 is unbounded",
-     .attr = {.type = VK_UINT, .get = cache_attr_spill_mb, .set = cache_attr_spill_mb_set}                                                                                                                                      },
-    {.kind = MK_ATTR,
      .name = "image_mb",
      .doc = "Memory, in MiB, for the image cache: every disk image's bytes, raw or decoded from UDIF, NDIF or "
-            "QCOW2 (a compressed chunk held whole); never spilled",                                              .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}                          },
+            "QCOW2 (a compressed chunk held whole)",                                                          .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}                          },
     {.kind = MK_ATTR,
      .name = "image_budget_mb",
      .doc = "The image budget in force, in MiB: image_mb is sized for 64 KiB chunks and is raised to hold as many "
-            "chunks of an image whose chunks are larger (up to 256 MiB)",                                        .attr = {.type = VK_UINT, .get = cache_attr_image_budget_mb, .set = NULL, .presentation_flags = VFLAG_VOLATILE}},
-    CACHE_STAT("memory_bytes", "Bytes of chunks held in memory now"),
-    CACHE_STAT("spill_bytes", "Bytes of chunks in spill files now"),
-    CACHE_STAT("hits", "Reads served without decoding again (memory or spill)"),
-    CACHE_STAT("misses", "Reads that needed a chunk fetched"),
-    CACHE_STAT("evictions", "Chunks pushed out of memory"),
+            "chunks of an image whose chunks are larger (up to 256 MiB)",                                     .attr = {.type = VK_UINT, .get = cache_attr_image_budget_mb, .set = NULL, .presentation_flags = VFLAG_VOLATILE}},
     CACHE_STAT("image_memory_bytes", "Bytes of disk-image units held now"),
     CACHE_STAT("image_hits", "Disk-image units read from the cache"),
     CACHE_STAT("image_misses", "Disk-image units read or decoded from the image"),
@@ -2216,14 +2164,14 @@ static const member_t files_cache_members[] = {
     {.kind = MK_ATTR,
      .name = "image_direct_bytes",
      .doc = "Bytes of disk images read past the image cache: the plain bytes of reads of a megabyte or more",
-     .attr = {.type = VK_UINT, .get = cache_attr_direct_bytes, .set = NULL, .presentation_flags = VFLAG_VOLATILE}                                                                                                               },
+     .attr = {.type = VK_UINT, .get = cache_attr_direct_bytes, .set = NULL, .presentation_flags = VFLAG_VOLATILE}                                                                                                            },
 };
 
 static const class_desc_t files_cache_class = {
     .name = "cache",
     .members = files_cache_members,
     .n_members = sizeof(files_cache_members) / sizeof(files_cache_members[0]),
-    .doc = "The chunk cache that decoded image and archive data is served from: its budgets and counters",
+    .doc = "The image cache every disk image's bytes are served from: its budget and counters",
 };
 
 void files_init(void) {

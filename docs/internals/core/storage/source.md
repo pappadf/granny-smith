@@ -1,7 +1,7 @@
 # Byte sources, the chunk cache and the format registry
 
-Owning files: `src/core/storage/source.{h,c}`, `src/core/storage/source_cache.c`,
-`src/core/storage/chunk_cache.{h,c}`, `src/core/storage/format_registry.{h,c}`,
+Owning files: `src/core/storage/source.{h,c}`, `src/core/storage/source_cache.c`
+(the chunk cache, the image cache and the scratch root), `src/core/storage/format_registry.{h,c}`,
 `src/core/storage/image_chunkmap.{h,c}`, and the type's definition in
 `src/peeler/include/peeler.h`.
 
@@ -44,12 +44,12 @@ therefore a source the storage engine can mount with no adapter.
 | `source_host` | `source.c` | a host file, `pread`, thread-safe; opened through `open_regular_file` (`storage_util.c`), the one host opener the host VFS backend and `read_file` share: regular files only, non-blocking open so a FIFO is refused rather than waited on |
 | `source_view`, `source_memory` | `source.c` | offset window; bytes in memory |
 | `source_open_path` | `source.c` | open a path's data / resource fork / Finder info through the installed opener |
-| `source_decode_through` | `source_cache.c` | cache-backed wrapper for forward-only or expensive sources |
 | `source_cached` | `source_cache.c` | the image cache: a disk image's bytes in its natural units, thread-safe |
 | `source_chunk` | `source.h` (the optional `chunk` op) | a source's natural unit: a compressed run, or all zeros |
 | `source_locked` | `source_cache.c` | serialise reads of a source that is not thread-safe |
 | `source_scratch_sink` | `source_cache.c` | where peeler's compressed forks decode to |
-| `chunk_cache_t` | `chunk_cache.c` | LRU of decoded chunks with coalescing and spill |
+| `chunk_cache_t` | `source_cache.c` | LRU of decoded chunks with coalescing, memory only |
+| `image_scratch_dir` | `source_cache.c` | the scratch root (`GS_STORAGE_CACHE`) |
 | `format_t`, `format_unwrap` | `format_registry.c` | the one table of formats |
 | `ndif_source_open`, `udif_source_open`, `qcow2_source_open` | `image_chunkmap.c` | NDIF / UDIF / QCOW2 as chunk-mapped sources |
 | `moof_source_open` | `image_moof.c` | a MOOF's GCR tracks decoded to a DiskCopy 4.2 image in memory |
@@ -142,16 +142,13 @@ zeros) — see [image.md](image.md).
 
 ### 3.6 The chunk cache
 
-A bounded LRU (64 MiB by default, `GS_CHUNK_CACHE_MB`) of variable-sized
-chunks keyed by (source key, chunk index). When two threads ask for the same
-absent chunk — the guest reading a disk while the I/O worker exports it —
-one fetches and the other waits for it. With a spill directory
-(`image_scratch_dir()/chunks`), an evicted chunk is appended to a per-key
-spill file rather than dropped; the spill budget is `GS_CHUNK_SPILL_MB`
-(512 MiB on WASM, unbounded natively). Both budgets are settings at run time
-(`files.cache.memory_mb`, `files.cache.spill_mb`; §4): a smaller memory
-budget evicts at once, and a spill area over its new budget is emptied --
-spilled chunks are only ever a faster way to fetch them again.
+A bounded LRU of variable-sized chunks keyed by (source key, chunk index),
+in memory only. When two threads ask for the same absent chunk — the guest
+reading a disk while the I/O worker exports it — one fetches and the other
+waits for it. An evicted chunk is dropped and fetched again when next read.
+Its one product instance is the image cache's store (§3.7), whose budget is
+a setting at run time (`files.cache.image_mb`; §4): a smaller budget evicts
+at once.
 
 ### 3.7 The image cache
 
@@ -182,11 +179,7 @@ not once decoded and again in pieces.
   starts cold: a host file's key (path, size, mtime to the second) cannot
   tell a file rewritten in the same second at the same size from the old.
 
-### 3.8 Decode-through and sinks
-
-`source_decode_through(src)` caches another source in 128 KiB chunks.
-Reading ahead of a forward-only source's cursor stores every chunk passed on
-the way, so a backward read later is a hit rather than a restart.
+### 3.8 Sinks
 
 Peeler never allocates scratch space for a compressed fork itself: it fills
 the sink the caller supplies. The core's sink keeps a fork of up to 8 MiB in
@@ -217,9 +210,7 @@ hits wait behind the export's reads.
 
 ## 4. Object-model / shell surface
 
-- `files.cache` — the chunk cache: `memory_mb` and `spill_mb` (read-write;
-  `spill_mb` 0 is unbounded), and the counters `memory_bytes`,
-  `spill_bytes`, `hits`, `misses`, `evictions`. The image cache:
+- `files.cache` — the image cache:
   `image_mb` (read-write), `image_budget_mb`, `image_memory_bytes`,
   `image_hits`, `image_misses`, `image_evictions` (units read from it; read
   or decoded from the image; dropped for room), and `image_direct_bytes`
@@ -242,7 +233,7 @@ its base is not compared.
 ## 6. Testing
 
 - Unit: `peeler` (the source type, archives, resumable decoders), `source`
-  (views, decode-through, chunk-cache coalescing, spill and run-time
+  (views, chunk-cache coalescing, eviction and run-time
   budgets, the detection budget, `GS_EAGAIN` and poll, key comparison),
   `udif` (and the image cache over a UDIF of every chunk type: a run held
   whole and decoded once, a zero run not held, a chunk larger than a bulk

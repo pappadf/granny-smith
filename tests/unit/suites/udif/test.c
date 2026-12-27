@@ -14,7 +14,6 @@
 // Toast-mastered UDZO CD image and Jonathan Levin's "Demystifying the DMG
 // File Format".
 
-#include "chunk_cache.h"
 #include "codec.h"
 #include "image_chunkmap.h"
 #include "image_udif.h"
