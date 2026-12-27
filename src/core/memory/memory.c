@@ -189,7 +189,8 @@ void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len) = NULL;
 // Host bytes of a marked page are about to change: a code page's store is
 // counted and the code caches drop the covered entries; a watched frame
 // page tells its display.
-static void marked_write_notify(uint8_t marks, const uint8_t *host, uint32_t len) {
+static inline __attribute__((always_inline)) void marked_write_notify(uint8_t marks, const uint8_t *host,
+                                                                      uint32_t len) {
     if (marks & MEM_CODE_CACHED) {
         g_mem_code_write_count++;
         if (g_mem_code_written_hook)
