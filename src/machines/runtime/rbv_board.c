@@ -6,9 +6,10 @@
 
 #include "rbv_board.h"
 
+#include "chip_classes.h"
 #include "m68k_board.h" // m68k_board_via2_irq
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 
 #include "adb.h"
 #include "asc.h"

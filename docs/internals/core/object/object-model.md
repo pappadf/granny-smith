@@ -821,7 +821,7 @@ build reads it, a run-time attach or eject edits it, a checkpoint writes it
   descendants whose lowest common ancestor it is: the only place
   connections are made.  The shared recipes for common pairs (an RTC, an
   ADB transceiver, a Cuda or an Egret on VIA1) are in
-  `src/machines/runtime/machine_checkpoint.h`.
+  `src/machines/runtime/chip_classes.h`.
 - `destroy(state, cfg)` frees what construct made and cancels the object's
   own events.  A device's delete also frees the node it claimed; the engine
   deletes every other node.

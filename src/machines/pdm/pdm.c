@@ -35,7 +35,7 @@
 #include "image.h"
 #include "log.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "nubus.h"
 #include "ppc.h"
 #include "ppc_build.h"

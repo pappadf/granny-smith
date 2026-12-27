@@ -60,6 +60,7 @@ CORE_INCLUDES := $(CODEC_INCLUDES) \
                  -I$(CORE_DIR)/vfs \
                  -I$(MACHINES_DIR) \
                  -I$(MACHINES_DIR)/runtime \
+                 -I$(MACHINES_DIR)/ppc \
                  -I$(MACHINES_DIR)/glue \
                  -I$(MACHINES_DIR)/mdu \
                  -I$(MACHINES_DIR)/mcu \

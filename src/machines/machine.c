@@ -21,6 +21,7 @@
 #include "object_order.h"
 #include "out.h"
 #include "platform.h"
+#include "platform_hooks.h"
 #include "prom.h"
 #include "rom.h"
 #include "rtc.h"
@@ -432,7 +433,7 @@ static DEF_GETTER(attr_machine_ram) {
 }
 
 // `machine.ipl` — the level the CPU is actually seeing.  The sources it is
-// resolved from are the interrupt router's `pending` (machine_checkpoint.c).
+// resolved from are the interrupt router's `pending` (machine_irq.c).
 static DEF_GETTER(attr_machine_ipl) {
     value_t err;
     config_t *cfg = active_cfg_or_error("ipl", &err);

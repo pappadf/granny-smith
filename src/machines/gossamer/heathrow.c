@@ -73,7 +73,7 @@
 #include "log.h"
 #include "machine.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "nvram8k.h"
 #include "object.h"
 #include "object_order.h"

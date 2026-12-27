@@ -139,7 +139,7 @@ void iop_set_peripheral_irq(iop_t *iop, bool active);
 struct adb *iop_adb(iop_t *iop);
 
 // The IOPs as the build engine makes them (machine_build.h): `scc_iop` and
-// `swim_iop`, built by machine_iop_build_ops (machine_checkpoint.h).
+// `swim_iop`, built by machine_iop_build_ops (chip_classes.h).
 struct class_desc;
 extern const struct class_desc iop_scc_class;
 extern const struct class_desc iop_swim_class;

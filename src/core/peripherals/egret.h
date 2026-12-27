@@ -90,7 +90,7 @@ void egret_via1_pb_input(egret_t *eg, uint8_t port_b);
 
 struct object;
 // The companion as the build engine makes it (machine_build.h): a node of
-// this class, built by machine_companion_build_ops (machine_checkpoint.h).
+// this class, built by machine_companion_build_ops (chip_classes.h).
 struct class_desc;
 extern const struct class_desc egret_object_class;
 

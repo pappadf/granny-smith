@@ -30,9 +30,10 @@
 #include "gossamer.h"
 
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "log.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 
 #include <math.h>
 #include <stdlib.h>

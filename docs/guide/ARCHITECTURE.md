@@ -295,7 +295,7 @@ interactions are handled cleanly.
     built (`machine_teardown_bracket`), closes images, and frees the
     configuration.
 
-- **Module interconnection via connections** (`src/core/peripherals/line.h`):
+- **Module interconnection via connections** (`src/core/line.h`):
   - A device exposes the ends of its signals — a `line_t` (one bit, one
     driver: an interrupt output, a handshake pin), a `port8_t` (a VIA
     port), a `pulse_t` (an event with no held level: a shifted-out byte, a
@@ -501,18 +501,24 @@ The repository is organized as follows:
     these; the public types live in `core/machine_profile.h`)
     - _machine.c_ — Static `const` profile registry + the `machine.*` object surface
     - _runtime/_ — Family-agnostic helpers: the build engine
-      (`machine_build`), the shared connection and checkpoint recipes
-      (`machine_checkpoint`), the table-driven I/O dispatch engine every
+      (`machine_build`, with the indexed nodes), the shared chips' classes,
+      build operations and connection recipes (`chip_classes`), the
+      interrupt router (`machine_irq`), the table-driven I/O dispatch engine every
       family shares (`board_io`), and the 68k II/Quadra board runtime
       (`m68k_board*`: the board object, descriptor face of the I/O engine,
-      ROM overlay, IRQ routing)
+      ROM overlay, IRQ routing), and the chips several families carry (the
+      RBV with `rbv_board` and `mdu_io`, MDU and V8; DAFB, YANCC and the
+      `quadra040` board base, MCU and MEMC; Ariel, V8 and PDM)
+    - _ppc/_ — What the PowerPC families share: their build operations
+      (`ppc_build`), Open Firmware NVRAM (`of_nvram`, `nvram8k`) and the
+      mac-io DBDMA glue for the ESCC and SWIM3 (`escc_dbdma`, `swim3_dbdma`)
     - _glue/_ — GLUE chipset family (macii, iix, iicx, se30: `glue.c`,
       `glue_io.c`) + amu, built-in SE/30 video
-    - _mdu/_ — MDU+RBV chipset family (iici, iisi) + rbv, built-in RBV video
+    - _mdu/_ — MDU+RBV chipset family (iici, iisi), built-in RBV video
     - _oss/_ — OSS+FMC chipset family (iifx) + oss
     - _v8/_ — V8 and Sonora chipset families (lc, lcii, classicii,
       colorclassic; lciii, lciiip, lc520, lc550, colorclassicii)
-    - _mcu/_ — MCU+DAFB chipset family (q700, q900, q950) + dafb
+    - _mcu/_ — MCU+DAFB chipset family (q700, q900, q950)
     - _memc/_ — MEMC and MEMCjr chipset family (c610, c650, q610, q650,
       q800; lc475, lc575, q605) + iosb
     - _av/_ — YMCA+PSC "AV" chipset family (q840av, q660av) + psc, civic,
@@ -654,8 +660,11 @@ behavior pointers:
 
 **Layout rule:** a chip lives with the narrowest scope that uses it — generic,
 or shared by several families → `core/peripherals/` (`egret`, `cuda`, `iop*`,
-`mace`, `new_age`); one family → that family's dir (`rbv` → `mdu/`, `oss` →
-`oss/`, `dafb`/`yancc` → `mcu/`, `psc`/`civic`/`vdc`/`singer` → `av/`,
+`mace`, `new_age`), or `machines/runtime/` when it is a board chip that needs
+the machine side (`rbv` for MDU and V8, `dafb`/`yancc` with the `quadra040`
+board base for MCU and MEMC, `ariel` for V8 and PDM), or `machines/ppc/` when
+only the PowerPC families share it; one family → that family's dir (`oss` →
+`oss/`, `psc`/`civic`/`vdc`/`singer` → `av/`,
 `cops`/`lisa_fdc`/`lisa_profile` → `lisa/`, the built-in video cards with their
 family); one machine → that machine's file. A family may add its own face of
 a shared chip: `av/new_age.c` is the AV Quadras' island decode, DMA channel and

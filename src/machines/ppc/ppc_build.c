@@ -10,11 +10,12 @@
 
 #include "adb.h"
 #include "appletalk.h"
+#include "chip_classes.h"
 #include "config_seed.h"
 #include "iw_printer.h"
 #include "log.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "memory.h"
 #include "memory_class.h"
 #include "ppc.h"

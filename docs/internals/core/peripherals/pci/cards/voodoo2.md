@@ -156,7 +156,7 @@ had no such format (1/2/4/8 indexed, 1-5-5-5, 32-bpp XRGB). Rather than
 have the card convert to a neighbouring format — which would throw away
 one bit of green on every pixel and make every golden a lossy record —
 `PIXEL_16BPP_565` was added to
-[`display.h`](../../../../../../src/core/peripherals/nubus/display.h):
+[`display.h`](../../../../../../src/core/peripherals/display.h):
 
 - big-endian byte order, matching `PIXEL_16BPP_555` (the display layer's
   convention; a card owns any byte-order conversion at its own edge);

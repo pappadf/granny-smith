@@ -16,7 +16,9 @@
 //     $F402/$F502 (OrwellDecoderTable); INTs wire-OR onto VIA2 CB2
 //   * five NuBus '90 slots A-E on VIA2 PA1-PA5
 
-#include "machine_checkpoint.h"
+#include "chip_classes.h"
+#include "machine_build.h"
+#include "machine_irq.h"
 #include "mcu.h"
 #include "q900_internal.h"
 

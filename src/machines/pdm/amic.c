@@ -18,6 +18,7 @@
 #include "pdm.h"
 #include "regfile.h"
 
+#include "chip_classes.h"
 #include "consistency.h"
 #include "display_timing.h"
 #include "floppy.h"
@@ -25,7 +26,7 @@
 #include "log.h"
 #include "machine.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "object.h"
 #include "object_order.h"
 #include "ppc.h"

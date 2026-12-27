@@ -53,4 +53,9 @@ int machine_irq_update(struct config *cfg, const machine_irq_route_t *routes, in
 // block, the CPU's).  A board without the router only sets the IPL.
 void machine_irq_cold_reset(struct config *cfg);
 
+// The board's interrupt router (machine.interrupt_router) as the build
+// engine makes it (machine_build.h); no parameters.
+struct class_desc;
+extern const struct class_desc irq_router_class;
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_IRQ_H
