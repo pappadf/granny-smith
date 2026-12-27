@@ -39,17 +39,17 @@ uint8_t g_afp_last_opcode;
 uint16_t g_afp_last_session;
 int g_asp_closes;
 
-static uint32_t rec_command(void *ctx, uint16_t session_ref, uint8_t opcode, const uint8_t *in, int in_len,
-                            uint8_t *out, int out_max, int *out_len) {
-    (void)ctx, (void)in, (void)in_len, (void)out, (void)out_max;
+static uint32_t rec_command(void *ctx, const asp_call_t *call, uint16_t session_ref, uint8_t opcode, const uint8_t *in,
+                            int in_len, uint8_t *out, int out_max, int *out_len) {
+    (void)ctx, (void)call, (void)in, (void)in_len, (void)out, (void)out_max;
     g_afp_calls++;
     g_afp_last_opcode = opcode;
     g_afp_last_session = session_ref;
     *out_len = 0;
     return g_afp_defer ? ASP_RESULT_DEFERRED : 0;
 }
-static void rec_close(void *ctx, uint16_t session_ref) {
-    (void)ctx, (void)session_ref;
+static void rec_close(void *ctx, const asp_call_t *call, uint16_t session_ref) {
+    (void)ctx, (void)call, (void)session_ref;
     g_asp_closes++;
 }
 static const asp_client_t k_rec_client = {.on_close = rec_close, .on_command = rec_command};
@@ -99,16 +99,18 @@ int g_printer_registers;
 int g_printer_timer_registrations;
 int g_printer_unplugs;
 
-afp_link_t *afp_link_new(void) {
+afp_link_t *afp_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (afp_link_t *)(void *)&g_link_dummy;
 }
 void afp_link_free(afp_link_t *link) {
     (void)link;
 }
-void afp_plug(afp_link_t *link) {
+void afp_link_unplug(afp_link_t *link) {
     (void)link;
 }
-adsp_link_t *atalk_adsp_link_new(void) {
+adsp_link_t *atalk_adsp_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (adsp_link_t *)(void *)&g_link_dummy;
 }
 void atalk_adsp_link_free(adsp_link_t *link) {
@@ -118,34 +120,38 @@ void atalk_adsp_link_register_timers(struct atalk_conn *conn, adsp_link_t *link)
     (void)conn;
     (void)link;
 }
-void atalk_adsp_plug(adsp_link_t *link) {
+void atalk_adsp_link_unplug(adsp_link_t *link) {
     (void)link;
 }
-ppc_link_t *atalk_ppc_link_new(void) {
+ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (ppc_link_t *)(void *)&g_link_dummy;
 }
 void atalk_ppc_link_free(ppc_link_t *link) {
     (void)link;
 }
-void atalk_ppc_plug(ppc_link_t *link) {
+void atalk_ppc_link_unplug(ppc_link_t *link) {
     (void)link;
 }
-aevt_link_t *atalk_aevt_link_new(void) {
+aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (aevt_link_t *)(void *)&g_link_dummy;
 }
 void atalk_aevt_link_free(aevt_link_t *link) {
     (void)link;
 }
-void atalk_aevt_plug(aevt_link_t *link) {
+void atalk_aevt_link_unplug(aevt_link_t *link) {
     (void)link;
 }
 
 // ---- printer (appletalk_printer.c) ----------------------------------------
-pap_printer_t *atalk_printer_register(void) {
+pap_printer_t *atalk_printer_register(struct atalk_network *net) {
+    (void)net;
     g_printer_registers++;
     return (pap_printer_t *)(void *)&g_link_dummy;
 }
-pap_link_t *atalk_printer_link_new(void) {
+pap_link_t *atalk_printer_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (pap_link_t *)(void *)&g_link_dummy;
 }
 void atalk_printer_link_free(pap_link_t *link) {
@@ -156,18 +162,32 @@ void atalk_printer_register_timers(struct atalk_conn *conn, pap_link_t *link) {
     (void)link;
     g_printer_timer_registrations++;
 }
-void atalk_printer_plug(pap_link_t *link) {
-    if (!link)
-        g_printer_unplugs++;
+void atalk_printer_link_unplug(pap_link_t *link) {
+    (void)link;
+    g_printer_unplugs++;
 }
 // The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c)
-void atalk_imagewriter_register(void) {}
-void atalk_imagewriter_register_timers(struct atalk_conn *conn) {
-    (void)conn;
+void atalk_imagewriter_register(struct atalk_network *net) {
+    (void)net;
 }
-void atalk_imagewriter_unplug(void) {}
+iw_link_t *atalk_imagewriter_link_new(struct atalk_conn *conn) {
+    (void)conn;
+    return (iw_link_t *)(void *)&g_link_dummy;
+}
+void atalk_imagewriter_link_free(iw_link_t *iw) {
+    (void)iw;
+}
+void atalk_imagewriter_register_timers(struct atalk_conn *conn, iw_link_t *iw) {
+    (void)conn;
+    (void)iw;
+}
+void atalk_imagewriter_link_unplug(iw_link_t *iw) {
+    (void)iw;
+}
 void iw_printer_network_plug(void) {}
-void atalk_printer_link_down(void) {}
+void atalk_printer_link_down(pap_link_t *link) {
+    (void)link;
+}
 const char *atalk_printer_get_status(void) {
     return "";
 }
@@ -200,7 +220,8 @@ int atalk_printer_restart(char *err, size_t err_len) {
 }
 
 // ---- ADSP / PPC / AEVT -------------------------------------------------------
-adsp_stack_t *atalk_adsp_stack(void) {
+adsp_stack_t *atalk_adsp_stack(const struct atalk_conn *conn) {
+    (void)conn;
     return NULL;
 }
 void adsp_close_all(adsp_stack_t *s, const char *r) {
@@ -222,8 +243,8 @@ void afp_remote_install_objects(struct object *p) {
 void atalk_adsp_install_objects(struct object *p) {
     (void)p;
 }
-void atalk_ppc_close_all(const char *r) {
-    (void)r;
+void atalk_ppc_close_all(ppc_link_t *link, const char *r) {
+    (void)link, (void)r;
 }
 ppc_host_t *atalk_ppc_init(void) {
     return (ppc_host_t *)(void *)&g_link_dummy;

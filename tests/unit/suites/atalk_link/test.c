@@ -14,6 +14,7 @@
 #include "appletalk.h"
 #include "appletalk_asp.h"
 #include "appletalk_internal.h"
+#include "ether_common.h"
 #include "link_harness.h"
 #include "stub_upper.h"
 #include "test_assert.h"
@@ -579,7 +580,7 @@ static void count_lookup_result(void *ctx, const atalk_nbp_info_t *info) {
 TEST(a_lookup_reply_with_eight_tuples_delivers_all_eight) {
     link_boot();
     g_lookup_results = 0;
-    ASSERT_EQ_INT(0, atalk_nbp_lookup("=", "PPCToolBox", "*", 252, count_lookup_result, NULL));
+    ASSERT_EQ_INT(0, atalk_nbp_lookup(link_conn(), "=", "PPCToolBox", "*", 252, count_lookup_result, NULL));
     // Our LkUp went out broadcast; find its NBP id.
     size_t len = 0;
     const uint8_t *req = wire_last_ddp(0xFF, 2, &len);
@@ -608,7 +609,7 @@ TEST(a_lookup_reply_with_eight_tuples_delivers_all_eight) {
     }
     guest_ddp(GUEST_NODE, 252, 2, 2, reply, n);
     ASSERT_EQ_INT(8, g_lookup_results);
-    atalk_nbp_lookup_cancel();
+    atalk_nbp_lookup_cancel(link_conn());
     link_delete();
 }
 
@@ -687,7 +688,8 @@ static void keep_lookup_object(void *ctx, const atalk_nbp_info_t *info) {
 TEST(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8) {
     link_boot();
     g_lookup_object[0] = '\0';
-    ASSERT_EQ_INT(0, atalk_nbp_lookup("Caf\xe2\x89\x88", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
+    ASSERT_EQ_INT(0,
+                  atalk_nbp_lookup(link_conn(), "Caf\xe2\x89\x88", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
     size_t len = 0;
     const uint8_t *req = wire_last_ddp(0xFF, 2, &len);
     ASSERT_TRUE(req != NULL);
@@ -715,8 +717,9 @@ TEST(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8) {
     ASSERT_TRUE(strcmp(g_lookup_object, "N\xc3\xb1nez") == 0);
 
     // A pattern MacRoman cannot hold does not go out at all.
-    ASSERT_EQ_INT(-1, atalk_nbp_lookup("\xf0\x9f\x93\x81", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
-    atalk_nbp_lookup_cancel();
+    ASSERT_EQ_INT(-1,
+                  atalk_nbp_lookup(link_conn(), "\xf0\x9f\x93\x81", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
+    atalk_nbp_lookup_cancel(link_conn());
     link_delete();
 }
 
@@ -798,7 +801,7 @@ static void decline_or_answer(const ddp_header_t *ddp, atp_packet_t *req, void *
 TEST(a_declined_xo_request_is_seen_again_on_its_retry) {
     link_boot();
     static const atp_socket_handler_t handler = {.handle_request = decline_or_answer};
-    ASSERT_EQ_INT(0, atp_register_socket_handler(DECLINE_SOCKET, &handler, NULL));
+    ASSERT_EQ_INT(0, atp_register_socket_handler(appletalk_network(), DECLINE_SOCKET, &handler, NULL));
     g_decline_calls = 0;
     g_decline = true;
     uint8_t treq[8] = {ATP_TREQ | ATP_XO, 0x01, 0x30, 0x01, 0, 0, 0, 0};
@@ -823,7 +826,7 @@ TEST(a_declined_xo_request_is_seen_again_on_its_retry) {
     guest_advance_to(link_now_ns() + 5e6);
     ASSERT_EQ_INT(3, g_decline_calls);
     ASSERT_EQ_INT(2, wire_count_atp(GUEST_NODE, ATP_TRESP, 0xFF)); // from the cache
-    atp_unregister_socket_handler(DECLINE_SOCKET);
+    atp_unregister_socket_handler(appletalk_network(), DECLINE_SOCKET);
     link_delete();
 }
 
@@ -861,7 +864,7 @@ static uint16_t host_request(uint8_t bitmap) {
         .retry_limit = 3
     };
     wire_clear();
-    ASSERT_TRUE(atp_request_submit(&p, &cb, NULL) != NULL);
+    ASSERT_TRUE(atp_request_submit(link_conn(), &p, &cb, NULL) != NULL);
     guest_advance_to(link_now_ns() + 5e6);
     size_t len = 0;
     const uint8_t *treq = wire_last_ddp(GUEST_NODE, 3, &len);
@@ -939,7 +942,7 @@ static void asp_request(uint8_t node, uint8_t func, uint8_t sid, uint16_t tid, c
 static int live_sessions(void) {
     int n = 0;
     for (int i = 0; i < atalk_asp_session_max(); i++)
-        n += atalk_asp_session_in_use(i);
+        n += atalk_asp_session_in_use(link_conn(), i);
     return n;
 }
 
@@ -1154,7 +1157,7 @@ TEST(a_restored_connection_is_a_restarted_server) {
     uint8_t sid = asp_open_session(GUEST_NODE, 100, 0x1001);
     ASSERT_TRUE(sid != 0);
     atalk_session_info_t info;
-    ASSERT_TRUE(atalk_asp_session_info(0, &info));
+    ASSERT_TRUE(atalk_asp_session_info(link_conn(), 0, &info));
     unsigned ref = info.session_ref;
     link_checkpoint();
     link_load(false);
@@ -1171,7 +1174,7 @@ TEST(a_restored_connection_is_a_restarted_server) {
 
     uint8_t sid2 = asp_open_session(GUEST_NODE, 100, 0x1003);
     ASSERT_TRUE(sid2 != 0 && sid2 != sid);
-    ASSERT_TRUE(atalk_asp_session_info(0, &info));
+    ASSERT_TRUE(atalk_asp_session_info(link_conn(), 0, &info));
     ASSERT_TRUE(info.session_ref != ref);
     link_delete();
 }
@@ -1224,12 +1227,14 @@ static size_t g_eth_len[16];
 static int g_neth;
 
 // The port's send hook: what the network puts on the Ethernet cable.
-static void eth_capture(void *ctx, const uint8_t *frame, size_t len) {
+static void eth_capture(void *ctx, const uint8_t *frame, int len) {
     (void)ctx;
     ASSERT_TRUE(g_neth < 16 && len <= ETH_MAX);
     memcpy(g_eth[g_neth], frame, len);
     g_eth_len[g_neth++] = len;
 }
+// The Ethernet port's receive side (ether_common.h)
+static const ether_link_t k_eth_link = {.tx = eth_capture, .ctx = NULL};
 
 static const uint8_t k_guest_mac[6] = {0x02, 0x00, 0x00, 0x09, 0x07, 0x02};
 static const uint8_t k_host_mac[6] = ATALK_HOST_MAC_INIT;
@@ -1241,7 +1246,7 @@ static const uint8_t k_snap_aarp[8] = {0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x80,
 // Boot with an Ethernet port attached and nothing captured yet.
 static void ether_boot(void) {
     link_boot();
-    atalk_conn_attach_ether(link_conn(), eth_capture, NULL);
+    atalk_conn_attach_ether(link_conn(), &k_eth_link);
     g_neth = 0;
 }
 
@@ -1412,11 +1417,11 @@ TEST(ethertalk_ignores_what_is_not_its_own) {
     e2[13] = 0x9B;
     atalk_conn_ether_input(link_conn(), e2, sizeof e2);
     ASSERT_EQ_INT(0, g_neth);
-    atalk_conn_attach_ether(link_conn(), NULL, NULL);
+    atalk_conn_attach_ether(link_conn(), NULL);
     guest_ext_ddp(k_host_mac, GUEST_NET, HOST_NODE, 4, 200, 4, ping, sizeof ping);
     ASSERT_EQ_INT(0, g_neth);
     ASSERT_TRUE(atalk_get_stats()->tx_dropped >= 1);
-    atalk_conn_attach_ether(link_conn(), eth_capture, NULL);
+    atalk_conn_attach_ether(link_conn(), &k_eth_link);
     set_enabled(false);
     guest_ext_ddp(k_host_mac, GUEST_NET, HOST_NODE, 4, 200, 4, ping, sizeof ping);
     ASSERT_EQ_INT(0, g_neth);

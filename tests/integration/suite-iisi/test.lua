@@ -40,7 +40,7 @@ local function row_iisi_chime()
     machine.scheduler.run(12000000)
     machine.sound.capture.stop()
     assert(machine.ram == 66560, "iisi-chime: machine.ram != 66560")
-    assert(machine.sound.capture.frames == 13661, F"iisi-chime: capture length ${machine.sound.capture.frames}, want 13661")
+    assert(machine.sound.capture.frames == 13660, F"iisi-chime: capture length ${machine.sound.capture.frames}, want 13660")
     -- machine.board.rbv on the V8 superset — same node, same four attributes, and
     -- the variant is the part the node has to distinguish.
     assert(machine.board.rbv.chip == "RBV", "iisi-chime: machine.board.rbv missing")

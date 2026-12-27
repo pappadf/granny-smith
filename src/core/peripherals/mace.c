@@ -68,17 +68,15 @@ struct mace {
 
     // Receive: frames ready for the DMA engine, each with its FCS (unless
     // stripped) and its RFS status; rx_pos is a programmed-I/O read cursor.
-    uint8_t rxq[MACE_RXQ_DEPTH][MACE_FRAME_MAX];
-    uint16_t rxq_len[MACE_RXQ_DEPTH];
-    uint8_t rx_head, rx_count;
-    uint16_t rx_pos;
+    ether_rxq_t rxq;
 
     uint32_t tx_frames, rx_frames;
 
     // === Pointers last (not checkpointed) ===
-    line_t irq; // INTR; its level is checkpointed after the list
+    line_t irq; // INTR; a load restores its level from IR and IMR
     mace_ops_t ops;
     void *ops_ctx;
+    ether_link_t wire; // the cable (mace_attach_wire)
 };
 
 // The checkpointed state, one list for both directions (checkpoint.h).
@@ -108,14 +106,9 @@ struct mace {
     CP_ARRAY(OP, cp, (m)->tx_buf);                                                                                     \
     CP_FIELD(OP, cp, (m)->tx_len);                                                                                     \
     CP_FIELD(OP, cp, (m)->tx_held);                                                                                    \
-    CP_ARRAY(OP, cp, (m)->rxq);                                                                                        \
-    CP_ARRAY(OP, cp, (m)->rxq_len);                                                                                    \
-    CP_FIELD(OP, cp, (m)->rx_head);                                                                                    \
-    CP_FIELD(OP, cp, (m)->rx_count);                                                                                   \
-    CP_FIELD(OP, cp, (m)->rx_pos);                                                                                     \
+    CP_FIELD(OP, cp, (m)->rxq);                                                                                        \
     CP_FIELD(OP, cp, (m)->tx_frames);                                                                                  \
-    CP_FIELD(OP, cp, (m)->rx_frames);                                                                                  \
-    CP_FIELD(OP, cp, (m)->irq.level)
+    CP_FIELD(OP, cp, (m)->rx_frames)
 
 // ============================================================
 // Helpers
@@ -174,9 +167,7 @@ static bool address_match(const mace_t *m, const uint8_t *da) {
 
 // Empty the receive FIFO (RCVFWU, reset): frames and any undrained status.
 static void rx_flush(mace_t *m) {
-    m->rx_head = 0;
-    m->rx_count = 0;
-    m->rx_pos = 0;
+    ether_rxq_clear(&m->rxq);
     m->rfs_idx = 4;
 }
 
@@ -195,13 +186,12 @@ static bool rx_queue(mace_t *m, const uint8_t *frame, int len, bool fcs) {
             frame[4], frame[5]);
         return false;
     }
-    if (m->rx_count == MACE_RXQ_DEPTH) {
+    uint8_t *q = ether_rxq_slot(&m->rxq);
+    if (!q) {
         count_missed(m); // the FIFO is full: a missed packet
         LOG(1, "receive: FIFO full, frame missed (MPC %u)", m->mpc);
         return false;
     }
-    int slot = (m->rx_head + m->rx_count) % MACE_RXQ_DEPTH;
-    uint8_t *q = m->rxq[slot];
     int n = len;
     memcpy(q, frame, (size_t)len);
     // Automatic pad stripping (data manual p. 55): only a frame whose length
@@ -213,24 +203,22 @@ static bool rx_queue(mace_t *m, const uint8_t *frame, int len, bool fcs) {
         n = ETH_HDR + (int)field;
     else if (fcs)
         n = eth_append_fcs(q, n);
-    m->rxq_len[slot] = (uint16_t)n;
-    m->rx_count++;
-    LOG(3, "receive: %d-byte frame queued (%u waiting)", n, m->rx_count);
+    ether_rxq_commit(&m->rxq, n);
+    LOG(3, "receive: %d-byte frame queued (%u waiting)", n, m->rxq.count);
     m->ops.rx_ready(m->ops_ctx);
     return true;
 }
 
 // Pop the head frame: its status becomes RCVFS, RCVINT is raised.
 static void rx_pop(mace_t *m) {
-    int n = m->rxq_len[m->rx_head];
+    int n;
+    ether_rxq_head(&m->rxq, &n);
     m->rfs[0] = (uint8_t)n; // RCVCNT[7:0]
     m->rfs[1] = (uint8_t)((n >> 8) & 0x0Fu); // no OFLO/CLSN/FRAM/FCS error
     m->rfs[2] = 0; // runts since the last good frame
     m->rfs[3] = 0; // collisions since the last good frame
     m->rfs_idx = 0;
-    m->rx_head = (uint8_t)((m->rx_head + 1) % MACE_RXQ_DEPTH);
-    m->rx_count--;
-    m->rx_pos = 0;
+    ether_rxq_pop(&m->rxq);
     m->rx_frames++;
     raise(m, MACE_IR_RCVINT);
 }
@@ -255,7 +243,7 @@ static void tx_send(mace_t *m) {
     unsigned mode = loop_mode(m);
     LOG(3, "transmit: %d-byte frame (loop %u)", n, mode >> 1);
     if (!internal_loopback(m))
-        m->ops.wire_tx(m->ops_ctx, frame, n);
+        ether_link_send(&m->wire, frame, n);
     if (mode) {
         // Loopback: the frame comes back through the receiver.  With
         // RCVFCSE clear the transmitter appended the FCS, so it arrives
@@ -271,8 +259,11 @@ static void tx_send(mace_t *m) {
 
 uint8_t mace_peek(const mace_t *m, unsigned reg) {
     switch (reg & 0x1Fu) {
-    case MACE_RCVFIFO:
-        return (m->rx_count && m->rx_pos < m->rxq_len[m->rx_head]) ? m->rxq[m->rx_head][m->rx_pos] : 0;
+    case MACE_RCVFIFO: {
+        int hlen;
+        const uint8_t *h = ether_rxq_head(&m->rxq, &hlen);
+        return (h && m->rxq.pos < hlen) ? h[m->rxq.pos] : 0;
+    }
     case MACE_XMTFC:
         return m->xmtfc;
     case MACE_XMTFS:
@@ -285,7 +276,7 @@ uint8_t mace_peek(const mace_t *m, unsigned reg) {
         return m->rfs_idx < 4 ? m->rfs[m->rfs_idx] : 0;
     case MACE_FIFOFC: {
         // Frames in the receive FIFO (high nibble) and the transmit FIFO.
-        unsigned rx = m->rx_count > 15 ? 15 : m->rx_count;
+        unsigned rx = m->rxq.count > 15 ? 15 : m->rxq.count;
         return (uint8_t)((rx << 4) | (m->tx_held ? 1u : 0u));
     }
     case MACE_IR:
@@ -294,7 +285,7 @@ uint8_t mace_peek(const mace_t *m, unsigned reg) {
         return m->imr;
     case MACE_PR:
         return (uint8_t)((m->xmtfs & MACE_XMTFS_XMTSV ? PR_XMTSV : 0) | (mace_tx_ready(m) ? PR_TDTREQ : 0) |
-                         (m->rx_count ? PR_RDTREQ : 0));
+                         (m->rxq.count ? PR_RDTREQ : 0));
     case MACE_BIUCC:
         return m->biucc;
     case MACE_FIFOCC:
@@ -335,8 +326,8 @@ uint8_t mace_read(mace_t *m, unsigned reg) {
     case MACE_RCVFIFO:
         // Programmed-I/O receive: one byte per read; the frame's last byte
         // ends it, and its status becomes readable through RCVFS.
-        if (m->rx_count && m->rfs_idx >= 4) {
-            if (++m->rx_pos >= m->rxq_len[m->rx_head])
+        if (m->rxq.count && m->rfs_idx >= 4) {
+            if (++m->rxq.pos >= m->rxq.len[m->rxq.head])
                 rx_pop(m);
         }
         break;
@@ -496,14 +487,17 @@ void mace_tx_eof(mace_t *m) {
 }
 
 int mace_rx_pending(const mace_t *m) {
-    return m->rx_count ? m->rxq_len[m->rx_head] : 0;
+    int n;
+    ether_rxq_head(&m->rxq, &n);
+    return n;
 }
 
 int mace_rx_take(mace_t *m, uint8_t *buf, int max, uint8_t rfs[4]) {
-    if (!m->rx_count)
+    if (!m->rxq.count)
         return 0;
-    int n = m->rxq_len[m->rx_head];
-    memcpy(buf, m->rxq[m->rx_head], (size_t)(n < max ? n : max));
+    int n;
+    const uint8_t *h = ether_rxq_head(&m->rxq, &n);
+    memcpy(buf, h, (size_t)(n < max ? n : max));
     rx_pop(m);
     memcpy(rfs, m->rfs, 4);
     m->rfs_idx = 4; // FIFO-direct status went to the DMA engine
@@ -570,9 +564,6 @@ void mace_reset(mace_t *m) {
 }
 
 // The unconnected host side: every hook does nothing
-static void no_wire_tx(void *ctx, const uint8_t *frame, int len) {
-    (void)ctx, (void)frame, (void)len;
-}
 static void no_ready(void *ctx) {
     (void)ctx;
 }
@@ -605,11 +596,22 @@ line_t *mace_irq(mace_t *m) {
 
 void mace_connect(mace_t *m, const mace_ops_t *ops, void *ctx) {
     m->ops = ops ? *ops : (mace_ops_t){0};
-    if (!m->ops.wire_tx)
-        m->ops.wire_tx = no_wire_tx;
     if (!m->ops.rx_ready)
         m->ops.rx_ready = no_ready;
     if (!m->ops.tx_ready)
         m->ops.tx_ready = no_ready;
     m->ops_ctx = ctx;
+}
+
+void mace_attach_wire(mace_t *m, const ether_link_t *wire) {
+    m->wire = wire ? *wire : (ether_link_t){0};
+}
+
+// The cable's receive side as a link (ether_common.h)
+static void wire_rx_link(void *ctx, const uint8_t *frame, int len) {
+    mace_wire_rx((mace_t *)ctx, frame, len);
+}
+
+ether_link_t mace_rx_link(mace_t *m) {
+    return (ether_link_t){.tx = wire_rx_link, .ctx = m};
 }

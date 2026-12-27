@@ -72,9 +72,35 @@ needs the AMIC's Ethernet DMA first. The hardware page is
 
 | Hook | Called | AV | TNT |
 |---|---|---|---|
-| `wire_tx` | a frame goes on the cable (not in internal loopback) | the AppleTalk network's `atalk_conn_ether_input` | unbound |
 | `rx_ready` | a frame waits in the receive FIFO | schedule the ENetRd pump | unbound (the receive port offers nothing) |
 | `tx_ready` | the transmitter can take another frame | schedule the ENetWr pump | unbound (DBDMA polls s5 = XMTSV) |
+
+## The cable
+
+Every NIC model (MACE, BMAC, SONIC) is cabled the same way
+(`ether_common.h`): one transmit hook, an `ether_link_t {tx, ctx}` the
+board attaches (`mace_attach_wire`, `bmac_attach_wire`,
+`sonic_attach_wire`), into which the chip puts each frame it sends
+(destination address first, no FCS, never in a loopback mode); and one
+receive entry, `X_wire_rx(chip, frame, len)`, offered as a link by
+`X_rx_link(chip)`. The board joins the two ends to the other side of the
+cable — the AppleTalk network's EtherTalk port (`atalk_conn_ether_link`
+for the direction into the network, `atalk_conn_attach_ether` with the
+chip's receive link for the other) — or to another NIC. The AV Quadras'
+MACE, the Quadra 700/900/950's SONIC and the G3's BMAC are all cabled to
+the network this way; a board that wires a MACE (the PDM's) does the same:
+
+```c
+ether_link_t to_net = atalk_conn_ether_link(atalk), to_nic = mace_rx_link(mace);
+mace_attach_wire(mace, &to_net);
+atalk_conn_attach_ether(atalk, &to_nic);   // and atalk_conn_attach_ether(atalk, NULL) before the chip is freed
+```
+
+The chips that hold received frames for their DMA engine (MACE, BMAC)
+keep them in the shared `ether_rxq_t` (eight 1,536-byte slots and a read
+cursor). A chip's interrupt level is never saved: a load restores the
+registers and then the level they ask for (`line_restore`), the one
+interrupt-restore rule of the three.
 
 ## Checkpoint
 

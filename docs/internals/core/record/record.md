@@ -114,8 +114,9 @@ At a frame (`capture`):
    worth have gathered.
 
 The audio sink (`recorder_audio_push`, installed with
-`audio_out_set_record_sink`) copies each push — samples, channels, the
-stream's rate, the guest's volume — into an AUDIO record.
+`audio_out_set_record_sink`) copies each push — samples, channels and the
+stream's rate — into an AUDIO record. The samples already carry the guest's
+volume: every sound engine applies it before the push.
 
 ### 3.2 Falling behind
 
@@ -187,10 +188,8 @@ no correction reaches them. At the end of a segment the stream is held or
 cut to exactly the target, so a file's sound covers its frames exactly;
 across segments the surplus carries into the next file. On the way in,
 each push goes to the segment's channel count (mono to both sides, stereo
-averaged), through the guest's volume — gain *v* / 7, linear, ramped from
-the previous push's volume across the push that changes it — and, when the
-stream's rate is not the segment's, through a linear-interpolation
-resampler. A machine with no stream (rate 0) or `recorder.audio = false`
+averaged) and, when the stream's rate is not the segment's, through a
+linear-interpolation resampler. A machine with no stream (rate 0) or `recorder.audio = false`
 records no audio track. The FLAC STREAMINFO is fixed before any audio
 exists (block size 4,096, unknown frame sizes, length and MD5).
 
@@ -376,7 +375,7 @@ registered by `core_init`.
 | `external` | attr, ro, advanced | True while the screen is presented by the GPU: taken at half rate at most (§3.1) |
 | `inspect(path)` | method, advanced | A recording read end to end: frames, keyframes, size, bits, frame period, video and audio bytes, audio rate, channels and sample frames, decode errors, truncation, the file's size and CRC-32 |
 | `extract(path, out, [index], [count])` | method, advanced | A frame (`.png`; `index` counts from the end when negative, default the last) or the sound (`.wav`, from sample `index`, `count` of them) decoded in tree |
-| `find(path, wav, [volume])` | method, advanced | The sample frame at which a WAV's samples appear exactly in a recording's sound (a capture taken before the guest's volume is scaled by `volume` first), or -1 |
+| `find(path, wav, [volume])` | method, advanced | The sample frame at which a WAV's samples appear exactly in a recording's sound, or -1; `volume` (0..7) scales the WAV first, *v* / 7 rounded half away from zero, to find a sound taken at full volume where the guest played it quieter |
 | `snapshot(path)` | method, advanced | The screen now as a recording shows it: `screen.save`'s pixels through the monitor's curve, computed per pixel apart from the recorder |
 
 `machine.screen.save` and `machine.sound.capture` are unchanged.
@@ -405,7 +404,7 @@ load during a recording is a cut (§3.5).
   corrected a held sample at a time and never dropped, and ends on exactly
   round(*T* × *rate*) samples; a silent gap is held and the sound after it
   starts at its own sample; a silent start does not displace the first
-  sound; a fast chip's surplus is dropped; the volume ramp's values; a
+  sound; a fast chip's surplus is dropped; a push's frames pass unchanged; a
   half-rate stereo stream resampled and averaged into mono; the band scan
   and XOR; sub-byte widening, 16 bpp swapping, the composite table through
   the palette and per pixel; records through the ring, inline and threaded

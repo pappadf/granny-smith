@@ -183,21 +183,15 @@ typedef struct {
     uint64_t idle_ns; // since the last packet from this client
 } atalk_session_info_t;
 
+// The ASP sessions of connection `conn` (none for NULL)
+struct atalk_conn;
 int atalk_asp_session_max(void);
-bool atalk_asp_session_in_use(int index);
-bool atalk_asp_session_info(int index, atalk_session_info_t *out);
+bool atalk_asp_session_in_use(const struct atalk_conn *conn, int index);
+bool atalk_asp_session_info(const struct atalk_conn *conn, int index, atalk_session_info_t *out);
 
 // ASP Attention codes we raise (AFP_21_22 Table 1-7).
 #define ATALK_ATTN_SHUTDOWN   0x8000u // shutdown, no message
 #define ATALK_ATTN_SERVER_MSG 0x2000u // a server message is available
-
-// Send an ASP Attention to one session / to every open session.
-int atalk_asp_send_attention(uint16_t session_ref, uint16_t code);
-void atalk_asp_broadcast_attention(uint16_t code);
-
-// Tear down every ASP session (server disable, the link detached, the
-// connection unplugged).
-void atalk_asp_close_all_sessions(void);
 
 // === The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c) ======
 //
@@ -317,9 +311,10 @@ void atalk_nbp_withdraw(atalk_nbp_entry_t **entry);
 // replaces it.  Returns 0 if the request went out; -1 if not, as for a
 // pattern MacRoman cannot hold.
 typedef void (*atalk_nbp_reply_fn)(void *ctx, const atalk_nbp_info_t *info);
-int atalk_nbp_lookup(const char *object, const char *type, const char *zone, uint8_t reply_socket,
-                     atalk_nbp_reply_fn cb, void *ctx);
-void atalk_nbp_lookup_cancel(void);
+struct atalk_conn;
+int atalk_nbp_lookup(struct atalk_conn *conn, const char *object, const char *type, const char *zone,
+                     uint8_t reply_socket, atalk_nbp_reply_fn cb, void *ctx);
+void atalk_nbp_lookup_cancel(struct atalk_conn *conn);
 
 // === Lifecycle ===
 //
@@ -379,15 +374,18 @@ void atalk_conn_checkpoint(const atalk_conn_t *conn, checkpoint_t *checkpoint);
 //
 // A machine whose Ethernet controller is cabled to the network attaches its
 // port to its connection: the network sends frames to the machine through
-// `send` (an 802.3 frame, destination address first, no FCS), and the
-// machine hands every frame its controller puts on the cable to
-// atalk_conn_ether_input.  The network speaks EtherTalk Phase 2 there:
-// ELAP (802.2 LLC/SNAP, protocol $809B) carrying extended DDP, and AARP
-// ($80F3) to resolve and defend the host's AppleTalk address.  With no
-// router on the cable the guest keeps an address in the startup range, and
-// the host takes its node on the guest's network.  NULL detaches the port.
-typedef void (*atalk_ether_send_fn)(void *ctx, const uint8_t *frame, size_t len);
-void atalk_conn_attach_ether(atalk_conn_t *conn, atalk_ether_send_fn send, void *ctx);
+// `to_nic` (the controller's receive link, ether_common.h: an 802.3 frame,
+// destination address first, no FCS), and the controller transmits into
+// atalk_conn_ether_link -- the same cable, the other direction.  The
+// network speaks EtherTalk Phase 2 there: ELAP (802.2 LLC/SNAP, protocol
+// $809B) carrying extended DDP, and AARP ($80F3) to resolve and defend the
+// host's AppleTalk address.  With no router on the cable the guest keeps an
+// address in the startup range, and the host takes its node on the guest's
+// network.  NULL detaches the port.
+struct ether_link;
+void atalk_conn_attach_ether(atalk_conn_t *conn, const struct ether_link *to_nic);
+// The link a controller transmits into (atalk_conn_ether_input).
+struct ether_link atalk_conn_ether_link(atalk_conn_t *conn);
 // A frame the machine's controller transmitted; only the plugged-in,
 // enabled connection acts on it.
 void atalk_conn_ether_input(atalk_conn_t *conn, const uint8_t *frame, size_t len);

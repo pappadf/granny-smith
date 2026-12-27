@@ -567,8 +567,10 @@ static value_t extract_audio(const char *path, const char *out, int64_t from, in
 
 // `recorder.find(path, wav, [volume])`: the sample frame at which a WAV's
 // samples appear, exactly, in a recording's sound -- where a captured sound
-// landed on the recording's timeline -- or -1.  A capture is taken before
-// the guest's volume: `volume` (0..7) scales it as the recording did.
+// landed on the recording's timeline -- or -1.  A capture carries the
+// guest's volume, as the recording does; `volume` (0..7) scales the WAV
+// first, to find a sound taken at full volume where the guest played it
+// quieter.
 static DEF_METHOD(rec_method_find) {
     char err[300];
     int16_t *all;
@@ -705,7 +707,7 @@ static const arg_decl_t rec_find_args[] = {
     {.name = "volume",
                                                                     .kind = VK_INT,
                                                                     .validation_flags = OBJ_ARG_OPTIONAL,
-                                                                    .doc = "The guest's volume (0..7) the recording applied to the sound the WAV captured",
+                                                                    .doc = "A guest volume (0..7) to scale the WAV by before the search",
                                                                     .default_doc = "7, the samples as they are"},
 };
 

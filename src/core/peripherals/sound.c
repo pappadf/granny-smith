@@ -158,7 +158,7 @@ unsigned sound_get_sample_rate(const sound_t *sound) {
 static void sound_flush(sound_t *sound) {
     if (sound->out.count <= 0)
         return;
-    audio_batch_flush(&sound->out, (int)sound->volume);
+    audio_batch_flush(&sound->out);
 }
 
 static void sound_scan_batch_event(void *source, uint64_t data);
@@ -187,7 +187,9 @@ static void sound_scan_batch(sound_t *sound) {
         return;
     }
     uint8_t b = LOAD_BE16(&sound->buffer[sound->scan_idx]) >> 8;
-    if (audio_batch_put(&sound->out, (int16_t)(((int)b - 128) << 8)))
+    // The speaker hears the sample through the 3-bit volume (audio_out.h)
+    int16_t s = audio_volume_apply((int16_t)(((int)b - 128) << 8), (int)sound->volume);
+    if (audio_batch_put(&sound->out, s))
         sound_flush(sound);
     sound->scan_idx = (uint16_t)((sound->scan_idx + 1) % BUF_SIZE);
 

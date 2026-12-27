@@ -126,6 +126,6 @@ void recorder_get_state(recorder_state_t *out);
 void recorder_frame_boundary(void);
 
 // The audio sink (installed on audio_out; exposed for the unit tier).
-void recorder_audio_push(const int16_t *frames, int nframes, int channels, uint32_t rate, int vol);
+void recorder_audio_push(const int16_t *frames, int nframes, int channels, uint32_t rate);
 
 #endif // RECORD_H

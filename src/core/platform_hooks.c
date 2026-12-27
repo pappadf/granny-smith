@@ -136,10 +136,9 @@ __attribute__((weak)) void platform_audio_open(uint32_t src_rate_hz, int channel
     (void)channels;
 }
 
-__attribute__((weak)) void platform_audio_push(const int16_t *frames, int nframes, int vol_0_7) {
+__attribute__((weak)) void platform_audio_push(const int16_t *frames, int nframes) {
     (void)frames;
     (void)nframes;
-    (void)vol_0_7;
 }
 
 __attribute__((weak)) void platform_audio_set_rate(uint32_t src_rate_hz) {
