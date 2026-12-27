@@ -5,7 +5,13 @@ accelerator on the same board. Implemented in
 [`display_card_824gc.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc.c)
 (the card: address map, bring-up, RPC transport) and
 [`display_card_824gc_qd.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_qd.c)
-(the "GC QuickDraw" drawing engine), sharing the JMFB chip model with the
+(the "GC QuickDraw" drawing engine: the DrawMultiObject interpreter, its
+rasterizers and the region clip), with the engine's func-$15 blit in
+[`display_card_824gc_blit.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_blit.c),
+its text (func $30, ops $67/$06) in
+[`display_card_824gc_text.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_text.c)
+and the pixel cores all three draw through in
+[`display_card_824gc_qd.h`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_qd.h); sharing the JMFB chip model with the
 8•24 ([`display_card_8_24.md`](display_card_8_24.md),
 [`jmfb_family.c`](../../../../../../src/core/peripherals/nubus/cards/jmfb_family.c)).
 The card's hardware reference page is

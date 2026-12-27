@@ -13,6 +13,8 @@ SANITIZE      := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=a
 EXTRA_LDFLAGS := -lpthread
 RUN_ENV       := ASAN_OPTIONS=detect_leaks=1
 EXTRA_SRCS    := ../../../../src/core/peripherals/nubus/cards/display_card_824gc_qd.c \
+                 ../../../../src/core/peripherals/nubus/cards/display_card_824gc_blit.c \
+                 ../../../../src/core/peripherals/nubus/cards/display_card_824gc_text.c \
                  ../../../../src/core/object/value.c
 # The display head checkpoint block the card saves
 EXTRA_SRCS += ../../../../src/core/peripherals/display.c
