@@ -111,7 +111,7 @@ static void awacs_render(davbus_host_t *h, const uint8_t *bytes, uint32_t nframe
         h->stage[i * 2 + 1] = r;
     }
     audio_out_ensure_rate(awacs_rate(w));
-    audio_meter_push(&h->meter, h->stage, (int)nframes, 2, 7); // attenuation already applied
+    audio_meter_push(&h->meter, h->stage, (int)nframes, 2); // attenuation already applied
 }
 
 static void awacs_tick_event(void *source, uint64_t data);

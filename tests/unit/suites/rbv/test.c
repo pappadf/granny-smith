@@ -64,6 +64,11 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     s_cb_src = source;
     return NULL;
 }
+// Emulated time stands still: the test fires the producer by hand
+double scheduler_time_ns(scheduler_t *sch) {
+    (void)sch;
+    return 0;
+}
 bool has_event(scheduler_t *sch, sched_event_t ev) {
     (void)sch;
     (void)ev;
@@ -104,10 +109,9 @@ void audio_out_open(uint32_t src_rate_hz, int channels) {
     (void)src_rate_hz;
     (void)channels;
 }
-void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
+void audio_out_push(const int16_t *frames, int nframes) {
     (void)frames;
     (void)nframes;
-    (void)vol_0_7;
 }
 void audio_out_set_rate(uint32_t src_rate_hz) {
     (void)src_rate_hz;

@@ -111,7 +111,7 @@ end
 -- The former iicx-824gc-beep test, folded in as a row on its ORIGINAL host and
 -- mode (IIcx, 1 bpp). The beep was meant to travel to the IIx with the 1 bpp
 -- accel/decline pair; measurement says it should not. Its strongest assertion
--- is that the two beeps are byte-identical pre-volume — the guard proving no
+-- is that the two beeps are the same waveform up to the volume — the guard proving no
 -- Sound Manager state (wavetable fill, phase accumulators, FIFO pointers) leaks
 -- from one beep into the next. On the 68020 IIx that invariant does NOT
 -- reproduce: the second capture runs 3 frames longer and the waveforms diverge
@@ -183,8 +183,9 @@ local function row_iicx_gc_beep()
     machine.input.mouse.click(false)
     machine.scheduler.run(40000000)
 
-    -- The beep window is Sound-Manager-controlled: mode 2 at 22,257 Hz,
-    -- captured pre-resampling/pre-volume.
+    -- The beep window is Sound-Manager-controlled: mode 2 at C16M / 704 =
+    -- 22,254.5 Hz, captured pre-resampling with the chip's volume applied
+    -- (the slider's level 5: 5/7 of full scale).
     --
     -- The exact count is a CAPTURE-WINDOW measurement, not a property of the
     -- beep, and it moves whenever anything shifts where the guest is when the
@@ -216,12 +217,14 @@ local function row_iicx_gc_beep()
     -- run with a disk in the startup bay (PRAM $01 bit 7, config_seed.c): the
     -- drag lands on the other timing phase, and this beep is now sample for
     -- sample what the second one was, 5423 frames.
+    -- Re-captured when the ASC's rate became C16M / 704 exactly and the
+    -- capture came to carry the volume (5/7 here): 5423 frames.
     mac.check_sound("goldens/iicx-gc-beep.wav", 5423)
 
     -- Sample-exact compare against the golden (fails the test on any divergence).
-    -- Loudness does NOT appear in the capture: the sink is pre-volume, and the
-    -- slider level lands in the ASC volume register (post-DAC attenuation the
-    -- host applies at playback). The register is asserted directly instead.
+    -- Loudness appears in the capture: the slider level lands in the ASC
+    -- volume register, which the chip applies before the push.  The register
+    -- is asserted directly as well.
     assert(machine.sound.volume == 5, "ASC volume register != slider level 5")
 
     -- --- Drag the slider one more notch, from level 5 to 6: a second beep. ---
@@ -247,11 +250,13 @@ local function row_iicx_gc_beep()
     -- Re-captured when the Start Manager's startup-drive wait came to run
     -- with a disk in the startup bay (PRAM $01 bit 7, config_seed.c): 5424
     -- frames, sample for sample what the first beep was before it.
-    mac.check_sound("goldens/iicx-gc-beep2.wav", 5424)
-    -- The pre-volume waveform is the first beep's (up to the timing-phase
-    -- effect below): the Sound Manager re-renders the same table and no state
-    -- leaks between beeps.  The second beep is
-    -- LOUDER only through the volume register, asserted below.
+    -- Re-captured when the ASC's rate became C16M / 704 exactly (22,254.5
+    -- Hz, from 22,257) and the capture came to carry the volume: 5426 frames.
+    mac.check_sound("goldens/iicx-gc-beep2.wav", 5426)
+    -- The waveform is the first beep's scaled from 5/7 to 6/7 (up to the
+    -- timing-phase effect below): the Sound Manager re-renders the same table
+    -- and no state leaks between beeps.  The second beep is LOUDER through
+    -- the volume register, asserted below, and so in the capture.
     --
     -- "byte-for-byte", as this said until 2026-09-13, overstates it and is not
     -- asserted anywhere -- the two captures have never been the same length

@@ -58,6 +58,11 @@ static uint64_t s_period_ns;
 static uint64_t s_period_sum; // every scheduled period since fresh()
 static uint64_t s_period_n;
 static int s_cancels;
+// Emulated time: now, and when the pending event is due (ns)
+static double s_now_ns;
+static uint64_t s_due_ns;
+// One sample period at the rate under test (ns): how far tick(1) moves time
+static double s_sample_ns;
 
 event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
                                     bool periodic) {
@@ -74,7 +79,13 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     s_period_ns = ns;
     s_period_sum += ns;
     s_period_n++;
+    s_due_ns = (uint64_t)s_now_ns + ns;
     return NULL;
+}
+
+double scheduler_time_ns(scheduler_t *sch) {
+    (void)sch;
+    return (double)(uint64_t)s_now_ns;
 }
 
 bool has_event(scheduler_t *sch, sched_event_t ev) {
@@ -107,17 +118,24 @@ sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const cha
     return stub_event_type(source, event_name, callback);
 }
 
-// Advance the producer by n sample ticks (the drain re-schedules itself)
-// The drain period is 1e9/rate ns, not an integer: each event waits the
+// The drain period is 1e9 / rate ns, not an integer: each event waits the
 // integer part or one more, the remainder carried so the mean is exact.
-#define ASSERT_PERIOD_FOR(rate)                                                                                        \
-    ASSERT_TRUE(s_period_ns == 1000000000ULL / (rate) || s_period_ns == 1000000000ULL / (rate) + 1)
+#define ASSERT_PERIOD_NS(period) ASSERT_TRUE(s_period_ns == (uint64_t)(period) || s_period_ns == (uint64_t)(period) + 1)
 
+// Sample periods (ns) of the clock-rate settings: C16M / 704, 22,050, 44,100
+#define PERIOD_MAC   (704e9 / 15667200.0)
+#define PERIOD_22050 (1e9 / 22050.0)
+#define PERIOD_44100 (1e9 / 44100.0)
+
+// Advance emulated time by n sample periods, firing every producer event due
+// by then (the drain re-schedules itself; an idle batch is one event)
 static void tick(int n) {
-    for (int i = 0; i < n; i++) {
-        ASSERT_TRUE(s_cb != NULL);
+    double target = s_now_ns + n * s_sample_ns + 0.5;
+    while (s_cb && (double)s_due_ns <= target) {
+        s_now_ns = (double)s_due_ns;
         s_cb(s_cb_src, 0);
     }
+    s_now_ns = target - 0.5;
 }
 
 // --- VIA: record the CB1 interrupt line (active-low) ---
@@ -143,7 +161,7 @@ static void asc_to_cb1(void *ctx, bool active) {
 static int16_t s_frames[65536];
 static size_t s_nframes;
 static int s_last_push_len;
-static int s_vol;
+static int s_pushes;
 static uint32_t s_open_rate;
 static int s_open_channels;
 static uint32_t s_set_rate;
@@ -156,11 +174,11 @@ void audio_out_open(uint32_t src_rate_hz, int channels) {
     s_open_channels = channels;
 }
 
-void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
+void audio_out_push(const int16_t *frames, int nframes) {
     memcpy(&s_frames[s_nframes], frames, (size_t)nframes * sizeof(int16_t));
     s_nframes += (size_t)nframes;
     s_last_push_len = nframes;
-    s_vol = vol_0_7;
+    s_pushes++;
 }
 
 void audio_out_set_rate(uint32_t src_rate_hz) {
@@ -310,11 +328,14 @@ static void fresh(void) {
     s_period_sum = 0;
     s_period_n = 0;
     s_cancels = 0;
+    s_now_ns = 0;
+    s_due_ns = 0;
+    s_sample_ns = PERIOD_MAC;
     s_cb1 = false;
     s_cb1_falls = 0;
     s_nframes = 0;
     s_last_push_len = 0;
-    s_vol = -1;
+    s_pushes = 0;
     s_open_rate = 0;
     s_open_channels = 0;
     s_set_rate = 0;
@@ -468,8 +489,7 @@ TEST(test_fifo_clear_strobe_and_hold_last_byte) {
     wr(R_MODE, 0); // flush the partial batch
     ASSERT_EQ_INT((int)s_nframes, 2);
     ASSERT_EQ_INT(s_frames[0], (0xC0 - 128) << 8);
-    ASSERT_EQ_INT(s_frames[1], (0xC0 - 128) << 8);
-    ASSERT_EQ_INT(s_vol, 7);
+    ASSERT_EQ_INT(s_frames[1], (0xC0 - 128) << 8); // volume 7: as the DAC gives them
 
     // FIFO-clear strobe (bit 7 rising edge) resets fill counts: fill 600,
     // clear, fill 512 — the first tick after must cross the half threshold
@@ -493,12 +513,12 @@ TEST(test_fifo_clear_strobe_and_hold_last_byte) {
 TEST(test_producer_open_batch_and_conversion) {
     fresh();
 
-    // asc_init opened the shared stream: mono at the default 22,257 Hz
-    ASSERT_EQ_INT((int)s_open_rate, 22257);
+    // asc_init opened the shared stream: mono at the default rate, C16M /
+    // 704 = 22,254.5 Hz, which the stream carries as 22,255
+    ASSERT_EQ_INT((int)s_open_rate, 22255);
     ASSERT_EQ_INT(s_open_channels, 1);
 
     wr(R_MODE, 1);
-    ASSERT_PERIOD_FOR(22257);
     wr(R_VOLUME, 0x80); // volume 4
 
     // Fill A with a known ramp; mono routing (control bit 1 = 0) takes A
@@ -507,6 +527,7 @@ TEST(test_producer_open_batch_and_conversion) {
     wr(0x000, 0xFF);
     for (int i = 0; i < 61; i++)
         wr(0x000, 0x80);
+    ASSERT_PERIOD_NS(PERIOD_MAC); // a FIFO to play: one event per sample
 
     // 63 ticks: still below the batch size — nothing pushed yet
     tick(63);
@@ -516,10 +537,10 @@ TEST(test_producer_open_batch_and_conversion) {
     tick(1);
     ASSERT_EQ_INT((int)s_nframes, 64);
     ASSERT_EQ_INT(s_last_push_len, 64);
-    ASSERT_EQ_INT(s_frames[0], -32768); // 0x00 → full negative
+    // The frames carry the volume: 4/7, rounded half away from zero
+    ASSERT_EQ_INT(s_frames[0], -18725); // 0x00 → full negative, -32768 * 4/7
     ASSERT_EQ_INT(s_frames[1], 0); // 0x80 → offset-binary silence
-    ASSERT_EQ_INT(s_frames[2], 32512); // 0xFF → (255-128)<<8
-    ASSERT_EQ_INT(s_vol, 4);
+    ASSERT_EQ_INT(s_frames[2], 18578); // 0xFF → (255-128)<<8 = 32512, * 4/7
 }
 
 TEST(test_producer_stereo_mix) {
@@ -527,6 +548,7 @@ TEST(test_producer_stereo_mix) {
     // folds to the speaker: channel A on IIx/IIcx, the averaged analog
     // L+R mix on the SE/30.
     fresh();
+    wr(R_VOLUME, 0xE0); // volume 7: the frames as the DACs give them
     wr(R_MODE, 1);
     wr(R_CONTROL, 0x02);
     asc_set_mix(g_asc, ASC_MIX_CH_A);
@@ -538,6 +560,7 @@ TEST(test_producer_stereo_mix) {
     ASSERT_EQ_INT(s_frames[0], 0); // channel A only
 
     fresh();
+    wr(R_VOLUME, 0xE0); // volume 7: the frames as the DACs give them
     wr(R_MODE, 1);
     wr(R_CONTROL, 0x02);
     asc_set_mix(g_asc, ASC_MIX_SUM);
@@ -556,6 +579,7 @@ TEST(test_producer_wavetable_free_run) {
     // full-scale. Table bytes are offset-binary (0x80 = zero), the same DAC
     // convention as FIFO mode.
     fresh();
+    wr(R_VOLUME, 0xE0); // volume 7: the frames as the DACs give them
     wr(R_CONTROL, 0x02); // stereo
     wr(0x000, 0xC0); // voice 0 table[0] = +64
     wr(0x200, 0x80); // voice 1 table[0] = 0 (silence)
@@ -571,6 +595,7 @@ TEST(test_producer_wavetable_free_run) {
     ASSERT_EQ_INT(s_frames[0], 64 << 7); // left pair only
 
     fresh();
+    wr(R_VOLUME, 0xE0); // volume 7: the frames as the DACs give them
     wr(R_CONTROL, 0x02); // stereo
     wr(0x000, 0xC0);
     wr(0x200, 0x80);
@@ -587,6 +612,7 @@ TEST(test_producer_wavetable_free_run) {
     // left-speaker board hears voices 2 and 3 too (ASC spec, "Four Voice
     // Synthesis (mono)"); the four-voice sum spans int16
     fresh();
+    wr(R_VOLUME, 0xE0); // volume 7: the frames as the DACs give them
     wr(0x000, 0xC0);
     wr(0x200, 0x80);
     wr(0x400, 0xFF);
@@ -600,6 +626,7 @@ TEST(test_producer_wavetable_free_run) {
 
     // Phase advance: increment of 1.0 (integer step) walks the table
     fresh();
+    wr(R_VOLUME, 0xE0); // volume 7: the frames as the DACs give them
     wr(R_CONTROL, 0x02); // stereo
     wr(0x000, 0x80 + 10);
     wr(0x001, 0x80 + 20);
@@ -620,42 +647,98 @@ TEST(test_producer_wavetable_free_run) {
     ASSERT_EQ_INT(s_frames[2], 30 << 7);
 }
 
+// Fills FIFO A with n bytes of silence (a FIFO with something to play keeps
+// the producer at one event per sample)
+static void fill_a(int n) {
+    for (int i = 0; i < n; i++)
+        wr(0x000, 0x80);
+}
+
 TEST(test_producer_rate_switch) {
     fresh();
     wr(R_MODE, 1);
-    ASSERT_PERIOD_FOR(22257);
+    fill_a(1000);
+    ASSERT_PERIOD_NS(PERIOD_MAC);
 
     // ascClockRate = 3 → 44,100 Hz: event retimed at once; the host stream
     // moves to the new rate with the next batch pushed (audio_out_ensure_rate)
     wr(R_CLOCK, 3);
-    ASSERT_PERIOD_FOR(44100);
+    s_sample_ns = PERIOD_44100;
+    ASSERT_PERIOD_NS(PERIOD_44100);
     tick(64);
     ASSERT_EQ_INT((int)s_set_rate, 44100);
 
     // = 2 → 22,050 Hz
     wr(R_CLOCK, 2);
-    ASSERT_PERIOD_FOR(22050);
+    s_sample_ns = PERIOD_22050;
+    ASSERT_PERIOD_NS(PERIOD_22050);
     tick(64);
     ASSERT_EQ_INT((int)s_set_rate, 22050);
 
     // back to the default
     wr(R_CLOCK, 0);
-    ASSERT_PERIOD_FOR(22257);
+    s_sample_ns = PERIOD_MAC;
+    ASSERT_PERIOD_NS(PERIOD_MAC);
     tick(64);
-    ASSERT_EQ_INT((int)s_set_rate, 22257);
+    ASSERT_EQ_INT((int)s_set_rate, 22255);
 }
 
-// Over one second of samples the periods add up to exactly one second (no
-// drift from rounding 1e9/22257 down to 44929 ns every time).
+// The default rate is C16M / 704 exactly: 153 periods are 6,875,000 ns (the
+// smallest whole number of samples that is a whole number of ns), with no
+// drift over 100 of them, whether the producer runs per sample or idle.
 TEST(test_producer_period_no_drift) {
     fresh();
     wr(R_MODE, 1);
+    fill_a(1000);
     s_period_sum = 0;
     s_period_n = 0;
-    tick(22257);
-    wr(R_MODE, 0);
-    ASSERT_EQ_INT((int)s_period_n, 22257);
-    ASSERT_TRUE(s_period_sum >= 1000000000ULL - 1 && s_period_sum <= 1000000000ULL + 1);
+    tick(153);
+    ASSERT_EQ_INT((int)s_period_n, 153); // per sample while there is data
+    ASSERT_TRUE(s_period_sum == 6875000ULL);
+
+    // Idle (both FIFOs empty): far fewer events, the same exact time
+    fresh();
+    wr(R_MODE, 1);
+    s_period_sum = s_due_ns; // the first (batch) event, armed by the mode write
+    s_period_n = 0;
+    tick(153 * 100);
+    uint64_t frames = (uint64_t)s_nframes; // every push is a full batch here
+    ASSERT_EQ_INT((int)(frames % 64), 0);
+    ASSERT_TRUE(s_period_n <= frames / 64 + 1);
+    // The events fired cover `frames` samples, due at whole periods
+    ASSERT_TRUE(s_now_ns >= (double)(frames / 153) * 6875000.0);
+}
+
+// Idle: both FIFOs empty and nothing armed.  One event covers the frames up
+// to a full push batch, the frames are the per-sample ones (the last byte
+// held), and a guest write inside the batch first produces the samples whose
+// times have passed, then the producer goes back to one event per sample.
+TEST(test_producer_idle_batch) {
+    fresh();
+    wr(R_MODE, 1);
+    wr(R_VOLUME, 0xE0);
+    wr(0x000, 0xC0); // one byte to play, then nothing
+    ASSERT_PERIOD_NS(PERIOD_MAC);
+    tick(1); // plays 0xC0; the FIFO is empty: the next event covers 63 frames
+    ASSERT_TRUE(s_period_ns > 62 * 44934ULL && s_period_ns < 64 * 44935ULL);
+    uint64_t events = s_period_n;
+    tick(63);
+    ASSERT_EQ_INT((int)(s_period_n - events), 1); // one event for the batch
+    ASSERT_EQ_INT((int)s_nframes, 64); // the batch pushed when it filled
+    for (int i = 0; i < 64; i++)
+        ASSERT_EQ_INT(s_frames[i], (0xC0 - 128) << 8); // held
+    // A write 10 samples into the next batch: those 10 first, then this byte
+    tick(10);
+    ASSERT_EQ_INT((int)s_nframes, 64);
+    wr(0x000, 0x40);
+    ASSERT_TRUE(s_period_ns <= 44935); // re-armed for the rest of the 11th period ...
+    ASSERT_TRUE(s_due_ns > (uint64_t)s_now_ns);
+    tick(1); // ... which plays the new byte
+    wr(R_MODE, 0); // flush
+    ASSERT_EQ_INT((int)s_nframes, 64 + 11);
+    for (int i = 64; i < 74; i++)
+        ASSERT_EQ_INT(s_frames[i], (0xC0 - 128) << 8);
+    ASSERT_EQ_INT(s_frames[74], -64 * 256); // (0x40 - 128) << 8
 }
 
 TEST(test_producer_stops_when_off) {
@@ -724,6 +807,137 @@ TEST(test_fifo_only_level_interrupt) {
     ASSERT_TRUE(!s_cb1); // drained below half again
 }
 
+// ============================================================================
+// 5. The Enhanced ASC (343S1036)
+// ============================================================================
+
+#define E_A       0xF00 // channel A's FIFO control block
+#define E_B       0xF20 // channel B's
+#define E_INCR_HI 0x04
+#define E_INCR_LO 0x05
+#define E_SCALE_L 0x06
+#define E_SCALE_R 0x07
+#define E_FIFOCTL 0x08
+#define E_INTCTL  0x09
+#define E_CDXA    0x10
+
+// A fresh EASC at full volume, channel A to the left at 1.0, B silent
+static void fresh_easc(void) {
+    fresh();
+    asc_set_easc(g_asc);
+    asc_power_on(g_asc);
+    s_sample_ns = PERIOD_44100;
+    wr(R_VOLUME, 0xE0);
+    wr(E_A + E_SCALE_L, 0x80);
+    wr(E_B + E_SCALE_L, 0x00);
+}
+
+TEST(test_easc_registers) {
+    fresh_easc();
+    ASSERT_EQ_INT(rd(R_VERSION), 0xB0);
+    ASSERT_EQ_INT(rd(R_CLOCK), 3); // hardwired 44.1 kHz
+    wr(R_CLOCK, 0);
+    ASSERT_EQ_INT(rd(R_CLOCK), 3);
+    ASSERT_EQ_INT(rd(0x80A), 0x02); // power-up: channel A play, 22 kHz
+    ASSERT_EQ_INT((int)s_open_rate, 44100); // the stream at the fixed output rate
+    // FIFO status: both empty (HF and FE set), and a read does not clear it
+    ASSERT_EQ_INT(rd(R_FIFOINT), 0x0F);
+    ASSERT_EQ_INT(rd(R_FIFOINT), 0x0F);
+    // No wavetable mode: mode 2 does not run the chip
+    wr(R_MODE, 2);
+    ASSERT_TRUE(s_cb == NULL);
+    wr(R_MODE, 1);
+    ASSERT_TRUE(s_cb != NULL);
+    // The pointers read back through the control block, and track the FIFO
+    for (int i = 0; i < 0x123; i++)
+        wr(0x000, 0x80);
+    ASSERT_EQ_INT(rd(E_A + 0), 0x01);
+    ASSERT_EQ_INT(rd(E_A + 1), 0x23);
+    ASSERT_EQ_INT(rd(R_FIFOINT), 0x0D); // A less than half full (not empty), B empty
+}
+
+TEST(test_easc_level_interrupt) {
+    fresh_easc();
+    ASSERT_TRUE(s_cb1); // quiescent: no interrupt
+    wr(R_MODE, 1);
+    ASSERT_TRUE(!s_cb1); // running with both FIFOs less than half full
+    wr(E_B + E_INTCTL, 1); // mask B
+    ASSERT_TRUE(!s_cb1); // A still asks
+    for (int i = 0; i < 600; i++)
+        wr(0x000, 0x80);
+    ASSERT_TRUE(s_cb1); // A above half, B masked
+    rd(R_FIFOINT); // a status read does not change the line
+    ASSERT_TRUE(s_cb1);
+    tick(100); // drains A below half
+    ASSERT_TRUE(!s_cb1);
+    wr(E_A + E_INTCTL, 1); // masking A releases it
+    ASSERT_TRUE(s_cb1);
+    wr(E_A + E_INTCTL, 0); // and unmasking re-asserts it (a new edge)
+    ASSERT_TRUE(!s_cb1);
+}
+
+TEST(test_easc_playback_scale) {
+    fresh_easc();
+    wr(R_MODE, 1);
+    wr(0x000, 0xC0);
+    wr(0x400, 0xFF);
+    tick(1);
+    wr(E_A + E_SCALE_L, 0x40); // A at 0.5
+    wr(E_B + E_SCALE_L, 0x80); // B at 1.0 into the left as well
+    wr(0x000, 0xC0);
+    wr(0x400, 0x40);
+    tick(1);
+    wr(R_MODE, 0);
+    ASSERT_EQ_INT((int)s_nframes, 2);
+    ASSERT_EQ_INT(s_frames[0], 64 << 8); // A alone, the left speaker
+    ASSERT_EQ_INT(s_frames[1], (32 << 8) - (64 << 8)); // A / 2 + B
+}
+
+// SRC at half the output rate: each input sample lasts two output samples,
+// a DC input comes out exactly (every tap row sums to 1.0), and the FIFO
+// drains at the input rate
+TEST(test_easc_src) {
+    fresh_easc();
+    wr(E_A + E_FIFOCTL, 0x00);
+    wr(E_A + E_INCR_HI, 0x80); // 0x8000: ISR / OSR = 0.5
+    wr(E_A + E_INCR_LO, 0x00);
+    wr(E_A + E_FIFOCTL, 0x80);
+    wr(R_MODE, 1);
+    for (int i = 0; i < 300; i++)
+        wr(0x000, 0xC0);
+    tick(64 * 4);
+    ASSERT_EQ_INT((int)s_nframes, 256);
+    ASSERT_EQ_INT(rd(E_A + 3) & 0xFF, 128); // read pointer: 256 outputs took 128 inputs
+    for (int i = 32; i < 256; i++)
+        ASSERT_EQ_INT(s_frames[i], 64 << 8); // past the history's fill: the DC level
+}
+
+// CD-XA 4:1: a parameter byte (filter, range) then 28 samples two to a byte,
+// the low nibble first, each shifted to the top of 16 bits and down by the
+// range, plus the filter's prediction from the last two outputs
+TEST(test_easc_cdxa) {
+    fresh_easc();
+    wr(E_A + E_CDXA + 2, 0x00); // K1[1] = 0
+    wr(E_A + E_CDXA + 3, 0x3C); // K0[1] = 60
+    wr(E_A + E_FIFOCTL, 0x02); // CD-XA 4-bit, no SRC
+    wr(R_MODE, 1);
+    wr(0x000, 0x02); // filter 0, range 2
+    wr(0x000, 0x21); // D1 = 1, D2 = 2
+    wr(0x000, 0x0F); // D3 = -1, D4 = 0
+    for (int i = 0; i < 12; i++) // D5..D28 = 0
+        wr(0x000, 0x00);
+    wr(0x000, 0x10); // next block: filter 1, range 0
+    wr(0x000, 0x01); // D1 = 1, D2 = 0
+    tick(30);
+    wr(R_MODE, 0);
+    ASSERT_EQ_INT(s_frames[0], 1024); // 1 << 12 >> 2
+    ASSERT_EQ_INT(s_frames[1], 2048);
+    ASSERT_EQ_INT(s_frames[2], -1024);
+    ASSERT_EQ_INT(s_frames[3], 0);
+    ASSERT_EQ_INT(s_frames[28], 4096); // 1 << 12, last output 0
+    ASSERT_EQ_INT(s_frames[29], 3840); // 0 + 4096 * 60 / 64
+}
+
 int main(void) {
     RUN(test_post_register_vectors);
     RUN(test_post_sram_patterns);
@@ -735,9 +949,15 @@ int main(void) {
     RUN(test_producer_wavetable_free_run);
     RUN(test_producer_rate_switch);
     RUN(test_producer_period_no_drift);
+    RUN(test_producer_idle_batch);
     RUN(test_producer_stops_when_off);
     RUN(test_restore_running_chip_schedules_no_drain);
     RUN(test_fifo_only_level_interrupt);
+    RUN(test_easc_registers);
+    RUN(test_easc_level_interrupt);
+    RUN(test_easc_playback_scale);
+    RUN(test_easc_src);
+    RUN(test_easc_cdxa);
     fprintf(stderr, "asc: all tests passed\n");
     return 0;
 }

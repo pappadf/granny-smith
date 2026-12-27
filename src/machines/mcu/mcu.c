@@ -423,6 +423,7 @@ static void mcu_children(const void *params, struct object_emit *e) {
     // beside the keyswitch, bus-lock and soft-power senses, which idle high.
     const quadra040_spec_t spec = {
         .sonic = true,
+        .easc = true, // the Quadra 700/900/950 carry the EASC (343S1036)
         .video = {.vram_size = desc->dafb_vram_size, .version = desc->dafb_version, .ac842a = desc->has_ac842a},
         .bridge = "YANCC",
         .scsi_indexed = true,

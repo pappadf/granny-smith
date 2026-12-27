@@ -121,7 +121,7 @@ static void awacs_render_half(pdm_amic_t *a, uint32_t half) {
     }
     uint32_t rate = awacs_rate(a);
     audio_out_ensure_rate(rate);
-    audio_out_push(a->awacs->stage, (int)frames, 7); // attenuation already applied
+    audio_out_push(a->awacs->stage, (int)frames); // attenuation already applied
     a->snd_frames += frames; // sample frames, the unit machine.sound.frames is in
 }
 

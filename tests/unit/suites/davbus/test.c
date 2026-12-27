@@ -80,8 +80,8 @@ void audio_out_set_rate(uint32_t rate) {
 uint32_t audio_out_rate(void) {
     return s_rate;
 }
-void audio_out_push(const int16_t *frames, int nframes, int vol) {
-    (void)frames, (void)vol;
+void audio_out_push(const int16_t *frames, int nframes) {
+    (void)frames;
     s_pushed += (uint64_t)nframes;
 }
 const uint32_t audio_atten_1p5db_x65536[16] = {65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,

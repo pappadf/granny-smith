@@ -115,6 +115,7 @@ typedef struct quadra040_video {
 // What a board has of the devices the 040 boards share.
 typedef struct quadra040_spec {
     bool sonic; // the SONIC Ethernet (a MEMC board may have none)
+    bool easc; // the Enhanced ASC (else the discrete ASC's programming model)
     quadra040_video_t video; // the built-in video
     const char *bridge; // the NuBus bridge's name in its log lines ("YANCC", "Kiwi"); NULL: no NuBus
     // The internal bus is machine.scsi[0] (the MCU boards, whose towers add

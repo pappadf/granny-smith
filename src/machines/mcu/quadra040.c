@@ -238,9 +238,10 @@ void quadra040_children(struct object_emit *e, const machine_build_params_t *p, 
         object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof scsi, &scsi);
     if (spec->sonic)
         object_emit_child(e, "ethernet", &sonic_node_class, NULL);
-    // EASC: an ASC-compatible core, the left channel to the speaker
+    // The sound chip, the left channel to the speaker: the EASC where the
+    // board has one
     object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
-                     &(asc_params_t){.mix = ASC_MIX_CH_A});
+                     &(asc_params_t){.mix = ASC_MIX_CH_A, .easc = spec->easc});
     int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
                       &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = drives});

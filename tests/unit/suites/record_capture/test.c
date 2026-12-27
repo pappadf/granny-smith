@@ -5,9 +5,9 @@
 // chip at 22,254.54 Hz into a stream declared 22,255 Hz stays inside the
 // window, is corrected a held sample at a time, never dropped, and ends
 // exactly on emulated time; a silent gap is held, so the sound after it
-// starts at its own sample; a fast chip's surplus is dropped; the volume
-// ramps across the push that changes it; another rate is resampled and
-// stereo averaged into mono.  The pixel work: the changed band and its
+// starts at its own sample; a fast chip's surplus is dropped; a push's
+// frames pass unchanged (they carry the guest's volume); another rate is
+// resampled and stereo averaged into mono.  The pixel work: the changed band and its
 // XOR, sub-byte indices widened, 16 bpp swapped, the response tables
 // through the palette and per pixel.  The coder: records through the ring,
 // inline and on a thread with blocking, give byte-identical files whose
@@ -72,7 +72,7 @@ TEST(timeline_hour_slow_chip) {
         size_t n = (size_t)(due - pushed);
         for (size_t i = 0; i < n; i++)
             buf[i] = (int16_t)((pushed + i) & 0x3FFF);
-        ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n, 1, RATE, 7));
+        ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n, 1, RATE));
         pushed = due;
         uint64_t target = rec_tl_target(k, PERIOD_NS, RATE);
         ASSERT_EQ_INT(0, rec_tl_boundary(&t, target));
@@ -122,8 +122,8 @@ TEST(timeline_gap_is_held) {
                 buf[i] = v;
             if (k == 91)
                 resume_at = rec_tl_target(90, PERIOD_NS, RATE);
-            ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n / 2, 1, RATE, 7));
-            ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n - n / 2, 1, RATE, 7));
+            ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n / 2, 1, RATE));
+            ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n - n / 2, 1, RATE));
             pushed = target;
         } else {
             pushed = target; // the next push owes only its own frame-unit
@@ -159,7 +159,7 @@ TEST(timeline_start_silent) {
             size_t n = (size_t)(target - rec_tl_target(k - 1, PERIOD_NS, RATE));
             for (size_t i = 0; i < n; i++)
                 buf[i] = 500;
-            ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n, 1, RATE, 7));
+            ASSERT_EQ_INT(0, rec_tl_push(&t, buf, n, 1, RATE));
         }
         ASSERT_EQ_INT(0, rec_tl_boundary(&t, target));
         got += drain(&t, out, got, sizeof out / sizeof out[0]);
@@ -182,7 +182,7 @@ TEST(timeline_surplus_dropped) {
     for (uint64_t k = 1; k <= units; k++) {
         // A chip 0.6 % fast
         uint64_t due = (uint64_t)((double)k * (double)PERIOD_NS * 22400.0 / 1e9);
-        ASSERT_EQ_INT(0, rec_tl_push(&t, buf, (size_t)(due - pushed), 1, RATE, 7));
+        ASSERT_EQ_INT(0, rec_tl_push(&t, buf, (size_t)(due - pushed), 1, RATE));
         pushed = due;
         uint64_t target = rec_tl_target(k, PERIOD_NS, RATE);
         ASSERT_EQ_INT(0, rec_tl_boundary(&t, target));
@@ -196,29 +196,26 @@ TEST(timeline_surplus_dropped) {
     rec_tl_free(&t);
 }
 
-TEST(timeline_volume_ramp) {
+TEST(timeline_volume_apply) {
     rec_timeline_t t;
     ASSERT_EQ_INT(0, rec_tl_init(&t, RATE, 1, 371));
+    // A push's frames already carry the guest's volume: they pass unchanged
     int16_t s[8];
     for (int i = 0; i < 8; i++)
-        s[i] = 7000;
-    ASSERT_EQ_INT(0, rec_tl_push(&t, s, 8, 1, RATE, 7)); // full volume: the samples as they are
-    ASSERT_EQ_INT(0, rec_tl_push(&t, s, 8, 1, RATE, 0)); // 7 -> 0 across this push
-    ASSERT_EQ_INT(0, rec_tl_push(&t, s, 8, 1, RATE, 0)); // silent
-    ASSERT_EQ_INT(0, rec_tl_push(&t, s, 8, 1, RATE, 3)); // 0 -> 3/7
-    ASSERT_EQ_INT(0, rec_tl_finish(&t, 32, true));
-    int16_t out[32];
-    ASSERT_EQ_INT(32, (int)rec_tl_read(&t, out, 32));
+        s[i] = (int16_t)(7000 - 1000 * i);
+    ASSERT_EQ_INT(0, rec_tl_push(&t, s, 8, 1, RATE));
+    ASSERT_EQ_INT(0, rec_tl_finish(&t, 8, true));
+    int16_t out[8];
+    ASSERT_EQ_INT(8, (int)rec_tl_read(&t, out, 8));
     for (int i = 0; i < 8; i++)
-        ASSERT_EQ_INT(7000, out[i]);
-    // gain (7 (7 - i) + 0 (i + 1)) / 56 for i = 0..7: 6125 down to 0
-    ASSERT_EQ_INT(6125, out[8]);
-    ASSERT_EQ_INT(875, out[14]);
-    ASSERT_EQ_INT(0, out[15]);
-    for (int i = 16; i < 24; i++)
-        ASSERT_EQ_INT(0, out[i]);
-    ASSERT_EQ_INT(375, out[24]); // 3 * 1 / 56 of 7000
-    ASSERT_EQ_INT(3000, out[31]); // 3 / 7 of 7000
+        ASSERT_EQ_INT(s[i], out[i]);
+    // recorder.find's scaling: vol / 7, rounded half away from zero
+    ASSERT_EQ_INT(7000, rec_volume_apply(7000, 7));
+    ASSERT_EQ_INT(3000, rec_volume_apply(7000, 3));
+    ASSERT_EQ_INT(0, rec_volume_apply(7000, 0));
+    ASSERT_EQ_INT(-3000, rec_volume_apply(-7000, 3));
+    ASSERT_EQ_INT(5, rec_volume_apply(9, 4)); // 5.14
+    ASSERT_EQ_INT(-1, rec_volume_apply(-2, 3)); // -0.857
     rec_tl_free(&t);
 }
 
@@ -231,8 +228,8 @@ TEST(timeline_resample_and_mix) {
         s[2 * i] = (int16_t)(i * 10);
         s[2 * i + 1] = (int16_t)(2000 - i * 10);
     }
-    ASSERT_EQ_INT(0, rec_tl_push(&t, s, 500, 2, 11000, 7));
-    ASSERT_EQ_INT(0, rec_tl_push(&t, s + 1000, 500, 2, 11000, 7));
+    ASSERT_EQ_INT(0, rec_tl_push(&t, s, 500, 2, 11000));
+    ASSERT_EQ_INT(0, rec_tl_push(&t, s + 1000, 500, 2, 11000));
     uint64_t n = t.count;
     // Twice the frames, give or take the interpolation's edge
     ASSERT_TRUE(n >= 1998 && n <= 2000);
@@ -249,7 +246,7 @@ TEST(timeline_resample_and_mix) {
     int16_t m[100];
     for (int i = 0; i < 100; i++)
         m[i] = (int16_t)(i * 100);
-    ASSERT_EQ_INT(0, rec_tl_push(&t, m, 100, 1, 11000, 7));
+    ASSERT_EQ_INT(0, rec_tl_push(&t, m, 100, 1, 11000));
     n = t.count;
     ASSERT_EQ_INT(0, rec_tl_finish(&t, n, true));
     ASSERT_EQ_INT((int)n, (int)rec_tl_read(&t, out, 2000));
@@ -437,7 +434,7 @@ static void put_frame(rec_worker_t *w, uint32_t flags, uint32_t width, uint32_t 
 // One audio push of `n` mono frames of value `v`.
 static void put_audio(rec_worker_t *w, size_t n, int16_t v) {
     static uint8_t buf[sizeof(rec_audio_hdr_t) + 2048 * 2];
-    rec_audio_hdr_t h = {.rate = RATE, .channels = 1, .vol = 7, .frames = (uint32_t)n};
+    rec_audio_hdr_t h = {.rate = RATE, .channels = 1, .frames = (uint32_t)n};
     memcpy(buf, &h, sizeof h);
     int16_t *s = (int16_t *)(buf + sizeof h);
     for (size_t i = 0; i < n; i++)
@@ -747,7 +744,7 @@ TEST(worker_full_ring_refuses) {
     ASSERT_TRUE(rec_worker_reserve(w, REC_K_AUDIO, 25000, 0, false) == NULL);
     // A record larger than half the ring needs the ring to grow first
     ASSERT_TRUE(rec_worker_reserve(w, REC_K_AUDIO, 40000, 0, false) == NULL);
-    rec_audio_hdr_t h = {.rate = RATE, .channels = 1, .vol = 7, .frames = 0};
+    rec_audio_hdr_t h = {.rate = RATE, .channels = 1, .frames = 0};
     memcpy(a, &h, sizeof h);
     rec_worker_commit(w);
     uint8_t *s = rec_worker_reserve(w, REC_K_STOP, 0, 0, true);
@@ -769,7 +766,7 @@ TEST(worker_fit_then_fits) {
         ASSERT_EQ_INT(0, rec_worker_fit(w, len));
         uint8_t *p = rec_worker_reserve(w, REC_K_AUDIO, len, REC_RESERVE_ROOM_MAX, false);
         ASSERT_TRUE(p != NULL);
-        rec_audio_hdr_t h = {.rate = RATE, .channels = 1, .vol = 7, .frames = 0};
+        rec_audio_hdr_t h = {.rate = RATE, .channels = 1, .frames = 0};
         memcpy(p, &h, sizeof h);
         rec_worker_commit(w);
         rec_worker_sync(w);
@@ -841,7 +838,7 @@ int main(void) {
     RUN(timeline_gap_is_held);
     RUN(timeline_start_silent);
     RUN(timeline_surplus_dropped);
-    RUN(timeline_volume_ramp);
+    RUN(timeline_volume_apply);
     RUN(timeline_resample_and_mix);
     RUN(pixels_band);
     RUN(pixels_convert);

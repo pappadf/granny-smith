@@ -145,6 +145,6 @@ in a fresh process, must finish booting to the pixel-exact desktop.
 
 - YANCC register semantics remain accept-and-log [U]; annotating the
   captured access logs against the ROM listing would harden them.
-- EASC is still the plain ASC-compatible core (boot chime works; the
-  recording path and EASC FIFO extensions are deferred).
+- The EASC's record mode has no ADC behind it: FIFO A records mid-scale
+  ([sound.md](../../core/peripherals/sound.md), "The ASC producer").
 - The DAFB block-write engine register is a latch only [U].
