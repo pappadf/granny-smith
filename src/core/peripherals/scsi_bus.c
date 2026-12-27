@@ -62,6 +62,14 @@ LOG_CLASS(scsi_bus, .role = "scsi_bus");
 // I/O); SEL, RST, ATN and ACK are the controllers' and are not in `signal`.
 
 // Operation names, by opcode ("op_XX" for the ones without a name)
+// Tells the bus's controller about a wire event, if it takes that event
+// (scsi_controller_ops_t): the bus knows no chip by name.
+#define CONTROLLER_TELL(bus, op, ...)                                                                                  \
+    do {                                                                                                               \
+        if ((bus)->controller_ops && (bus)->controller_ops->op)                                                        \
+            (bus)->controller_ops->op((bus)->controller, ##__VA_ARGS__);                                               \
+    } while (0)
+
 static const char *s_op_names[257];
 static char s_op_hex[256][6];
 
@@ -283,10 +291,7 @@ void scsi_phase_free(scsi_t *scsi) {
     scsi->bus.req = false;
     scsi->bus.bsy = false;
     log_bus_state(scsi);
-    scsi_5380_bus_freed(scsi);
-    scsi_cancel_drq_service(scsi);
-    scsi_update_drq(scsi);
-    scsi_update_irq(scsi);
+    CONTROLLER_TELL(scsi, bus_freed);
 }
 
 // A guest drives every one of these transitions through the 5380 register
@@ -348,7 +353,7 @@ void scsi_phase_command(scsi_t *scsi) {
                   (unsigned)(scsi->bus.target & 7), 0u);
     scsi->log.bytes_in = scsi->log.bytes_out = 0;
     log_bus_state(scsi);
-    scsi_update_irq(scsi);
+    CONTROLLER_TELL(scsi, phase_changed);
 }
 
 // Transition SCSI bus to data-in phase (target to initiator)
@@ -368,7 +373,7 @@ void scsi_phase_data_in(scsi_t *scsi, int bytes) {
     log_bus_state(scsi);
     if (!scsi->log.in_rw)
         log_data(scsi, false, (uint32_t)bytes, 0);
-    scsi_update_irq(scsi);
+    CONTROLLER_TELL(scsi, phase_changed);
 }
 
 // Arm DATA IN for a response bounded by the CDB's allocation length.  See the
@@ -490,8 +495,8 @@ void scsi_phase_data_out(scsi_t *scsi, int bytes) {
     log_bus_state(scsi);
     if (!scsi->log.in_rw)
         log_data(scsi, true, (uint32_t)bytes, 0);
-    // Entering DATA OUT resets a 5380's priming state, if there is one.
-    scsi_5380_entered_data_out(scsi);
+    // Entering DATA OUT (a 5380 re-arms its priming state)
+    CONTROLLER_TELL(scsi, entered_data_out);
     if (!sch)
         scsi_bus_settle_poll(scsi); // no scheduler (unit tests): settled at once
 }
@@ -506,7 +511,7 @@ void scsi_phase_message_out(scsi_t *scsi) {
     // MSG + C/D + REQ + BSY, no I/O (direction is initiator → target)
     scsi->bus.req = scsi->bus.bsy = true;
     log_bus_state(scsi);
-    scsi_update_irq(scsi);
+    CONTROLLER_TELL(scsi, phase_changed);
 }
 
 // Return from a MESSAGE OUT that needed nothing more to the phase it
@@ -540,7 +545,7 @@ void scsi_phase_resume(scsi_t *scsi) {
     scsi->bus.phase = scsi->bus.saved_phase;
     scsi->bus.req = scsi->bus.bsy = true;
     log_bus_state(scsi);
-    scsi_update_irq(scsi);
+    CONTROLLER_TELL(scsi, phase_changed);
 }
 
 // Transition SCSI bus to status phase
@@ -598,7 +603,7 @@ void scsi_phase_status(scsi_t *scsi, uint8_t status) {
     // own business.  The 5380 latches end-of-DMA here and, coming out of DATA
     // IN under DMA, evaluates its interrupt after the target's turnaround --
     // reasoning that belongs with the chip.
-    scsi_5380_entered_status(scsi, was_data_in);
+    CONTROLLER_TELL(scsi, entered_status, was_data_in);
 }
 
 // Transition SCSI bus to message-in phase: COMMAND COMPLETE after STATUS, or
@@ -610,7 +615,7 @@ void scsi_phase_message_in(scsi_t *scsi, uint8_t message) {
     scsi->bus.req = scsi->bus.bsy = true;
     scsi->bus.data = message;
     log_bus_state(scsi);
-    scsi_update_irq(scsi);
+    CONTROLLER_TELL(scsi, phase_changed);
 }
 
 // Set sense data for a device
@@ -2142,7 +2147,7 @@ bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
     // driver aborts the transfer with only the first segment delivered,
     // and the rest of a multi-page read is left as stale RAM — the source
     // of the residual "bad block" garbage on large (>1 segment) reads.
-    if (scsi_get_mr_dma(scsi)) {
+    if (scsi->controller_ops && scsi->controller_ops->dma_mode && scsi->controller_ops->dma_mode(scsi->controller)) {
         if (scsi->buf.size > 0)
             scsi->bus.req = true;
         else
@@ -2220,14 +2225,14 @@ void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value) {
 // worked only because this function set the arm flag first, so every gate
 // happened to pass.
 //
-// Now the 5380 path is taken only when there is a 5380: the IIfx's SDMA engine
-// genuinely needs it (see scsi_5380_dma_push_byte).  Everyone else goes
-// straight onto the wire, which is what they were effectively doing anyway.
+// Now the byte takes the controller's own data path only where the controller
+// has one (data_out_byte): the 5380's, which the IIfx's SDMA engine genuinely
+// needs (ncr5380_data_out_byte).  Everyone else goes straight onto the wire.
 void scsi_push_data_out_byte(scsi_t *scsi, uint8_t byte) {
     if (!scsi)
         return;
-    if (scsi->chip5380)
-        scsi_5380_dma_push_byte(scsi, byte);
+    if (scsi->controller_ops && scsi->controller_ops->data_out_byte)
+        scsi->controller_ops->data_out_byte(scsi->controller, byte);
     else
         scsi_bus_accept_data_out_byte(scsi, byte);
 }

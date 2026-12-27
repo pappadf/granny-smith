@@ -533,7 +533,7 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
 static void scsi_bus_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     // The chip goes before the bus it drives: the controller node's class
-    // says which chip the construct made (a 5380 bus has neither)
+    // says which chip the construct made (a 5380 goes with its bus)
     void *chip = scsi_controller(state);
     const class_desc_t *ctl = object_class(scsi_object(state));
     if (chip && ctl == &mesh_class)
