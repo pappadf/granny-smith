@@ -268,10 +268,11 @@ static uint8_t sense_interrupt(int *len, uint8_t *pcn) {
 // Tests
 // ============================================================================
 
-// Idle after reset: RQM only, drive 1 "not installed" (one drive cabled).
+// Idle after reset: RQM, and drive 0 installed -- D0I set, D1I clear with
+// one drive cabled (the register description's reading of the two bits).
 TEST(test_idle_msr) {
     fresh();
-    ASSERT_EQ_INT(msr(), NEW_AGE_MSR_RQM | NEW_AGE_MSR_D1I);
+    ASSERT_EQ_INT(msr(), NEW_AGE_MSR_RQM | NEW_AGE_MSR_D0I);
 }
 
 // The driver's Open probe: Set Enable Control interrupts at once, Sense

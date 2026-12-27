@@ -1006,6 +1006,12 @@ state that would separate a bit-slip failure from a wrong-track address field.
 15. **The result ID at EOT.** Whether Read/Write Data terminated at EOT with MT = 0 reports C+1 (the
     specification's table, §3.2.2) or the current cylinder (what the shipped driver's cylinder tracking
     implies) is untested against silicon.
+16. **D0I/D1I polarity.** The register description reads the two bits as "drive installed" [1] §3.1.1
+    p. 32; a note on the Chapter 6 firmware flowchart reads the other way ("If drive is not installed,
+    set DxI") [1] Chapter 6 p. 136.  The shipped driver names the bits "drive installed" and never
+    reads them: it finds its drives with Sense Drive Status (ST3 = $FF for none, §4.2), and System 7.1
+    and MacTest Pro's floppy test on the 840AV read the MSR only for RQM, DIO, CB and the busy bits
+    (*observed*).  Which reading the silicon follows is untested.
 
 ## References
 

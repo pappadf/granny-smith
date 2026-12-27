@@ -136,8 +136,10 @@ uint8_t new_age_read(new_age_t *na, unsigned reg);
 uint8_t new_age_peek(new_age_t *na, unsigned reg);
 void new_age_write(new_age_t *na, unsigned reg, uint8_t value);
 
-// MSR bits [µPD72070 §3.1.1].  D0I/D1I follow the firmware flowchart
-// ("If drive is not installed, set DxI").
+// MSR bits [µPD72070 §3.1.1].  D0I/D1I set for a drive that is installed,
+// as the register description reads; the Chapter 6 flowchart's note ("If
+// drive is not installed, set DxI") reads the other way.  The machine's
+// software never reads the two bits (new_age.md).
 #define NEW_AGE_MSR_RQM 0x80u
 #define NEW_AGE_MSR_DIO 0x40u
 #define NEW_AGE_MSR_CB  0x10u

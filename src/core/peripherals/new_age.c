@@ -973,10 +973,12 @@ static uint8_t na_msr(const new_age_t *na) {
         msr = NEW_AGE_MSR_RQM | NEW_AGE_MSR_DIO | NEW_AGE_MSR_CB;
         break;
     }
+    // D*I: the drive is installed -- the register description's reading
+    // (µPD72070 §3.1.1), not the Chapter 6 flowchart note's (new_age.h)
     int n = na_drive_count(na);
-    if (n < 1)
+    if (n >= 1)
         msr |= NEW_AGE_MSR_D0I;
-    if (n < 2)
+    if (n >= 2)
         msr |= NEW_AGE_MSR_D1I;
     // D*B: a seek in flight, or its end not yet collected [§3.1.1, pp. 32-33].
     for (int d = 0; d < 2; d++) {
