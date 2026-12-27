@@ -22,8 +22,8 @@
 
 #include "annotate_disasm.h"
 #include "coff.h"
-#include "host_file.h"
 #include "symbols.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <limits.h>

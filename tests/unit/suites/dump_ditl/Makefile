@@ -9,7 +9,7 @@ EXTRA_SRCS := ../../../../tools/dump/decoders/decoders.c \
               ../../../../tools/dump/decoders/decode_str.c \
               ../../../../tools/dump/decoders/decode_vers.c \
               ../../../../src/core/storage/macroman.c \
-              ../../../../src/core/host_file.c
+              ../../../../src/core/host_file.c ../../../../src/core/vbuf.c
 include ../../common.mk
 
 # The per-type resource decoders live in tools/dump/decoders/.

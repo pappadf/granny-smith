@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// Shared storage helpers.  See Makefile.
+// Host-file helpers.  See Makefile.
 
 #include "host_file.h"
 #include "test_assert.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>

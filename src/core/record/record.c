@@ -21,6 +21,7 @@
 #include "platform_clock.h"
 #include "scheduler.h"
 #include "system.h"
+#include "vbuf.h"
 #include "vfs.h"
 #include "event/event.h"
 #include "mailbox/mailbox_ring.h"

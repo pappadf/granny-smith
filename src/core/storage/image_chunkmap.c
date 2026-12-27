@@ -7,7 +7,6 @@
 #include "image_chunkmap.h"
 
 #include "common.h"
-#include "host_file.h"
 #include "image_ndif.h"
 #include "image_qcow2.h"
 #include "image_udif.h"

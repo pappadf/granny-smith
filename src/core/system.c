@@ -51,6 +51,7 @@
 #include "shell.h"
 #include "sound.h"
 #include "status.h"
+#include "vbuf.h"
 #include "vfs.h"
 #include "via.h"
 #include "vrom.h"

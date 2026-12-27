@@ -44,9 +44,9 @@
 #include <string.h>
 
 #include "display.h"
-#include "host_file.h"
 #include "log.h"
 #include "system.h"
+#include "vbuf.h"
 #include "event/event.h"
 
 // The renderer is part of the display path, so it shares its category:

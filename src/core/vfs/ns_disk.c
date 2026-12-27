@@ -14,13 +14,13 @@
 
 #include "namespace.h"
 
-#include "host_file.h"
 #include "image_apm.h"
 #include "image_hfs.h"
 #include "image_iso9660.h"
 #include "image_mfs.h"
 #include "image_ufs.h"
 #include "image_volume.h"
+#include "vbuf.h"
 #include "vfs.h"
 
 #include <errno.h>

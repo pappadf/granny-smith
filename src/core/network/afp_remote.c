@@ -30,6 +30,7 @@
 #include "host_file.h"
 #include "log.h"
 #include "shell.h"
+#include "vbuf.h"
 #include "event/event.h"
 #include "io/io_worker.h"
 

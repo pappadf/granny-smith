@@ -30,6 +30,7 @@
 #include "pef_dump.h"
 #include "resource_fork.h"
 #include "symbols.h"
+#include "vbuf.h"
 #include "decoders/decoders.h"
 
 #include <errno.h>

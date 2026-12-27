@@ -26,6 +26,7 @@
 #include "source.h"
 #include "status.h"
 #include "udif_writer.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <fcntl.h>

@@ -45,6 +45,7 @@
 #include "system_internal.h"
 #include "udif_writer.h"
 #include "value.h"
+#include "vbuf.h"
 #include "vfs.h"
 #include "vfs_class.h"
 

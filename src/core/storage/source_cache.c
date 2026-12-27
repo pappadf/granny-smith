@@ -11,6 +11,7 @@
 
 #include "common.h"
 #include "host_file.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <fcntl.h>

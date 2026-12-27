@@ -12,11 +12,11 @@
 #include "vfs.h"
 
 #include "format_registry.h"
-#include "host_file.h"
 #include "image.h"
 #include "image_vfs.h"
 #include "namespace.h"
 #include "source.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <pthread.h>

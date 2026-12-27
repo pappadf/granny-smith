@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// storage_util.h
-// Filesystem, string and JSON helpers the storage code shares.  Each of these
-// used to exist two to four times across image.c, checkpoint_machine.c,
-// archive.c, storage_class.c, image_scratch.c and tools/dump, with differing
-// edge cases.  src/peeler keeps its own
+// host_file.h
+// The host-file helpers every part of the emulator shares: directories,
+// atomic replacement, the one regular-file opener and the capped readers,
+// path suffixes and joins, and random bytes.  src/peeler keeps its own
 // copies so it stays buildable on its own.
 
-#ifndef GS_STORAGE_UTIL_H
-#define GS_STORAGE_UTIL_H
+#ifndef GS_HOST_FILE_H
+#define GS_HOST_FILE_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-
-// strdup that tolerates NULL (returns NULL).
-char *gs_strdup(const char *s);
-
-// A freshly malloc'd, formatted string; NULL on OOM or a format error.
-char *str_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // mkdir -p: create `dir` and any missing parents.  0 on success or when it
 // already exists; a negative errno otherwise.
@@ -101,18 +94,4 @@ bool path_has_suffix(const char *s, const char *suffix);
 // different file, so a caller must not use it.
 bool path_join(char *out, size_t cap, const char *dir, const char *leaf);
 
-// JSON-escape `src` (the body of a string literal, no quotes) into `dst`
-// with the one escape set (json_escape.h): quote, backslash, \b \f \n \r
-// \t, and any other control byte as \u00XX.
-// Returns the escaped length, or -EINVAL if it does not fit in `cap` with
-// its NUL.
-int json_escape(const char *src, char *dst, size_t cap);
-
-// The same into a malloc'd string ("" for NULL); NULL on OOM.
-char *json_escape_dup(const char *src);
-
-// Write `s` to `fp` as a quoted JSON string literal (NULL writes ""): the
-// form for tools and manifest writers.
-void json_fputs(FILE *fp, const char *s);
-
-#endif // GS_STORAGE_UTIL_H
+#endif // GS_HOST_FILE_H

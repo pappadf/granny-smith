@@ -13,8 +13,8 @@
 
 #include "namespace.h"
 
-#include "host_file.h"
 #include "macroman.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>

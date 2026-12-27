@@ -10,6 +10,7 @@
 #include "appledouble.h"
 #include "host_file.h"
 #include "resource_fork.h"
+#include "vbuf.h"
 
 #include <ctype.h>
 #include <errno.h>

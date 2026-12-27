@@ -21,6 +21,7 @@
 #include "host_file.h"
 #include "pef.h"
 #include "ppc_disasm.h"
+#include "vbuf.h"
 #include "decoders/decoders.h"
 
 #include <errno.h>
