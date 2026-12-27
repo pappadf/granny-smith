@@ -14,7 +14,7 @@
 
 #include "mmu040.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "asc.h"
 #include "checkpoint.h"
 #include "cpu.h"

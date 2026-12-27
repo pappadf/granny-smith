@@ -12,7 +12,7 @@
 #include "machine_build.h"
 #include "memory_class.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "debug.h"
@@ -238,9 +238,9 @@ void m68k_board_via1_head_sel(floppy_t *floppy, uint8_t port_a) {
     floppy_set_sel_signal(floppy, (port_a & 0x20) != 0);
 }
 
-void m68k_board_via1_adb_rtc(adb_t *adb, rtc_t *rtc, uint8_t port_b) {
-    // The ADB ST-transition filter and its port-B shadow live in adb.c
-    adb_port_b_output(adb, port_b);
+void m68k_board_via1_adb_rtc(adb_xcvr_t *x, rtc_t *rtc, uint8_t port_b) {
+    // The ADB ST-transition filter and its port-B shadow live in the transceiver
+    adb_xcvr_port_b_output(x, port_b);
     rtc_via1_pb_output(rtc, port_b);
 }
 

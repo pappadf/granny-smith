@@ -2,7 +2,11 @@
 // Copyright (c) pappadf
 
 // adb.h
-// Public interface for Apple Desktop Bus (ADB) transceiver emulation (SE/30).
+// The Apple Desktop Bus every ADB Macintosh shares: its keyboard and mouse,
+// their registers, and the bus-level command dispatch (Talk, Listen, Flush,
+// SendReset) that each machine's transceiver drives.  The transceivers are
+// their own chips: the II family's VIA-side transceiver (adb_transceiver.h),
+// Egret and Cuda (adb_mcu_link.h) and the IIfx's SWIM IOP (iop_swim.c).
 
 #ifndef ADB_H
 #define ADB_H
@@ -13,7 +17,6 @@
 #include "common.h"
 #include "keyboard.h"
 #include "scheduler.h"
-#include "via.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,35 +28,29 @@ struct object;
 
 // === Type Definitions ===
 
-// Opaque handle for the ADB transceiver + device state machine
+// Opaque handle for the bus and the devices on it
 typedef struct adb adb_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// Creates and initialises an ADB controller instance; its connections start
-// unconnected (adb_host_link, adb_int_line, adb_data)
+// Creates the bus with its keyboard and mouse at their power-on addresses
 adb_t *adb_init(struct scheduler *scheduler);
 // Load a saved ADB over one as built (adb_checkpoint's block).
 void adb_load(adb_t *adb, checkpoint_t *checkpoint);
 
-// Frees all resources associated with an ADB controller instance
+// Frees all resources associated with the bus
 void adb_delete(adb_t *adb);
 
 // Power cycle: the ADB bus is powered by the machine, so every device on it
 // comes back at its default address and handler with its buffers empty --
-// what an ADB SendReset does -- and the transceiver goes idle.  Keys still
-// physically held, a latched Caps Lock among them, stay held.
+// what an ADB SendReset does.  Keys still physically held, a latched Caps
+// Lock among them, stay held.
 void adb_power_on(adb_t *adb);
 
-// Saves ADB controller state to a checkpoint
+// Saves the bus's state to a checkpoint
 void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint);
 
-// === VIA Callback Hooks ===
-
-// Called by the machine's VIA port-B output callback when ST0/ST1 state lines change
-void adb_port_b_output(adb_t *adb, uint8_t value);
-
-// === Operations ===
+// === Host input ===
 
 // Enqueues a host keyboard event in ADB Register 0 format
 void adb_keyboard_event(adb_t *adb, key_event_t event, int key);
@@ -146,93 +143,87 @@ static inline uint64_t adb_talk_ns(int data_bytes) {
 }
 
 // Fired whenever a device gets new data (a key transition, mouse motion or a
-// button change): a pulse whose receiver, a transceiver outside this file
-// (Egret, Cuda, the IOP), starts its Talk from it.
+// button change): a pulse whose receiver, the machine's transceiver, starts
+// its Talk from it.
 pulse_t *adb_data(adb_t *adb);
 
-// The VIA-side transceiver's connections (the II family's ADB transceiver):
-// its link to VIA1's shift register (via_sr_link_t; connected means the
-// transceiver runs the bus itself, unconnected that Egret, Cuda or an IOP
-// does) and its vADBInt output (VIA1 PB3, driven on every phase).
-via_sr_link_t *adb_host_link(adb_t *adb);
-line_t *adb_int_line(adb_t *adb);
-
-// Whether any device has data a Talk R0 would return -- what an auto-poll
-// would find (adb_autopoll_next answers exactly when this is true).
+// Whether any device has data a Talk R0 would return.
 bool adb_has_data(const adb_t *adb);
 
-// How long the Talk that adb_autopoll_next would run now takes on the bus
-// (its reply length through adb_talk_ns), or 0 if no device would answer.
-// A transceiver schedules the end of its Talk with this.
-uint64_t adb_autopoll_talk_ns(const adb_t *adb, uint16_t enable_mask);
+// Whether the device at `addr` has data a Talk R0 would return.  On real
+// hardware a device with no new data does not answer Talk R0 at all.
+bool adb_device_has_data(const adb_t *adb, uint8_t addr);
 
-// === IOP-based ADB transaction (Macintosh IIfx and friends) ================
-//
-// On VIA-shift machines (SE/30, IIcx, IIx) the host writes the ADB command
-// byte into VIA1's shift register and clocks bytes back via SR interrupts
-// (handled by adb_port_b_output above).  On the Macintosh
-// IIfx, the SWIM IOP firmware bit-bangs the ADB bus itself — the host
-// just posts an ADBMsg on XmtMsg[3] and reads the reply from RcvMsg[3].
-//
-// adb_iop_transact bridges that protocol to this module's existing device
-// state machine: given an ADB command byte plus any Listen-side payload,
-// it runs the same dispatch (Talk / Listen / Reset / Flush) and returns
-// the Talk reply (if any).
-//
-// Output buffer must hold up to 8 bytes.  That is the HARDWARE's contract:
-// the IOP ADB Driver ERS puts the ADB data field at "zero, or in the range 2
-// to 8 bytes", and all callers size `out[8]` accordingly.  The extended
-// mouse's Register 0 is 4 bytes and its Register 1 is 8.
-//
-// Returns true if a device responded with `*out_data_len` reply bytes;
-// false for "no device at this address" (= NoReply, the firmware sets
-// ADBMSG_FLAG_NOREPLY on the reply).
-bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data,
-                      int *out_data_len);
+// The bus's Service Request line, as the model stands it in: true if a
+// device at an address other than `except` (any address when `except` is
+// out of range, e.g. 0xFF) that `mask` allows (adb_device_mask's layout; 0:
+// every address) has data AND has Register 3 bit 13, the Service Request
+// enable, set.
+bool adb_srq(const adb_t *adb, uint16_t mask, uint8_t except);
+
+// How many bytes the Register 0 report of the device at `addr` has: the
+// extended mouse's is 4, everything else's 2.
+int adb_report_bytes(const adb_t *adb, uint8_t addr);
 
 // Bit per ADB address (bit N = address N) of the devices the model actually
 // has, at wherever Listen R3 has most recently moved them.  This is the shape
 // every transport's device bitmap takes: the IOP ADB Driver ERS's SetPollEnables
 // DevMap ("The most significant bit corresponds to device address 15, and the
 // least significant bit corresponds to device address 0"), and Cuda's
-// RdDevList, which built the same value by hand.
+// RdDevList.
 uint16_t adb_device_mask(const adb_t *adb);
 
-// One autonomous auto-poll step, shared by every transport that polls the bus
-// on its own: Egret, Cuda and the IIfx's SWIM IOP, which between them used to
-// carry four copies of this loop that disagreed four ways.  (The VIA
-// transceiver in this file is deliberately NOT one of them -- it repeats the
-// last active device and leaves the SRQ scan to the 68k ADB Manager, which is
-// what Guide 2e pp. 325-326 describes and what the hardware does.)
+// === Bus transactions ======================================================
 //
-// `enable_mask` is the host's polling-enable bitmap in adb_device_mask's
-// layout; 0 means the host has installed none, so every address is eligible.
-// On a reply the answering address becomes the most-recently-used one.
-//
-// Returns true and fills *cmd_out (the Talk R0 that was issued, so the
-// transport can tell the host which device answered), out_data and *len_out.
-// out_data must hold 8 bytes, the same contract as adb_iop_transact's.
-bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out);
+// A transceiver puts a command byte on the bus with adb_command.  A Talk's
+// reply is prepared then; the transceiver says what became of it: delivered
+// to the host (adb_reply_taken: the device data in it leaves the device), or
+// never fetched (adb_reply_abandoned: the device keeps it and reports it
+// again).  A Listen's data bytes follow with adb_listen.  Egret, Cuda and
+// the SWIM IOP run each transaction to completion at once (adb_transact);
+// the VIA-side transceiver clocks the bytes through the host's shift
+// register in between.
+
+// Run command byte `cmd` on the bus.  For a Talk, the device's reply goes
+// into `reply` (8 bytes: the most an ADB register holds; the extended
+// mouse's Register 0 is 4 and its Register 1 is 8) and its length is
+// returned; 0 means no device answered (the timeout).  SendReset and Flush
+// take effect here; a Listen waits for adb_listen.  Returns 0 for those.
+int adb_command(adb_t *adb, uint8_t cmd, uint8_t reply[8]);
+
+// The data bytes of the Listen command `cmd`, `n` of them.  A device takes
+// a Register 2 or 3 write of two bytes; fewer is a Listen the host aborted.
+void adb_listen(adb_t *adb, uint8_t cmd, const uint8_t *data, int n);
+
+// The last Talk's reply reached the host: its device data is consumed.
+void adb_reply_taken(adb_t *adb);
+
+// The last Talk's reply was never fetched (the host walked away from it):
+// the device keeps its data and reports it on the next Talk R0.
+void adb_reply_abandoned(adb_t *adb);
+
+// One transaction run to completion, as a transceiver that talks to the
+// host in packets does it (Egret, Cuda, the SWIM IOP): `cmd`, with
+// `in_data_len` bytes of Listen data, and the Talk reply into `out_data`
+// (8 bytes, adb_command's contract; the IOP ADB Driver ERS puts the ADB data
+// field at "zero, or in the range 2 to 8 bytes").  Returns false when no
+// device answered a Talk (the NoReply flag), true otherwise.
+bool adb_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data,
+                  int *out_data_len);
+
+// === The bus as an object ===
 
 // For a dry run (object_build_ops_t.made): the bus node, `adb`, that
 // adb_attach_bus makes under its parent (the emitter).
 struct object_emit;
 void adb_bus_made(struct object_emit *e);
 
-// Put a discrete transceiver in the machine's tree as `name` under `parent`
-// (class adb_transceiver), with its bus `adb` (adb_bus) under it.  Returns
-// the bus: it carries the block, a part keyed by its path.
-struct object;
-struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name);
-// The bus alone, `adb` under `parent` (a companion: Egret, Cuda).
+// The bus as `adb` under `parent` (the transceiver or companion that drives
+// it); it carries the bus's block, a part keyed by its path.
 struct object *adb_attach_bus(adb_t *adb, struct object *parent);
 // Take the bus off its parent before the parent's node goes.
 void adb_detach_bus(adb_t *adb);
-
-// The ADB transceiver's class (the BBU boards' and the SE/30's
-// machine.adb_transceiver), what a family emits it as
-// (machine_adb_build_ops); the board connects it to VIA1.
-struct class_desc;
-extern const struct class_desc adb_transceiver_class;
+// The bus's node, or NULL before it is attached.
+struct object *adb_bus_object(adb_t *adb);
 
 #endif // ADB_H

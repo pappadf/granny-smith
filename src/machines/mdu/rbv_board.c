@@ -10,7 +10,7 @@
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "asc.h"
 #include "cuda.h"
 #include "egret.h"
@@ -43,7 +43,7 @@ static void rbv_board_asc_irq(void *context, bool active) {
 void rbv_board_children(struct object_emit *e, const rbv_board_spec_t *spec, rbv_variant_t variant, uint8_t sense,
                         int n_drives) {
     // With no companion the ADB transceiver is VIA1's shift register; Egret
-    // and Cuda service ADB themselves (adb_iop_transact), and own its bus.
+    // and Cuda service ADB themselves (adb_mcu_link.c), and own its bus.
     if (spec->companion == RBV_BOARD_NO_COMPANION)
         object_emit_with(e, "adb_transceiver", &adb_transceiver_class, &machine_adb_build_ops, 0, NULL);
     else if (spec->companion == RBV_BOARD_EGRET)
@@ -68,9 +68,7 @@ void rbv_board_children(struct object_emit *e, const rbv_board_spec_t *spec, rbv
 void rbv_board_construct(config_t *cfg, struct object *machine, rbv_board_devs_t *d) {
     d->egret = machine_built_child(cfg, machine, "egret");
     d->cuda = machine_built_child(cfg, machine, "cuda");
-    d->adb = d->egret  ? egret_adb(d->egret)
-             : d->cuda ? cuda_adb(d->cuda)
-                       : machine_built_child(cfg, machine, "adb_transceiver");
+    d->adb = (d->egret || d->cuda) ? NULL : machine_built_child(cfg, machine, "adb_transceiver");
     d->scsi = machine_built_child(cfg, machine, "scsi");
     d->asc = machine_built_child(cfg, machine, "sound");
     d->floppy = machine_built_child(cfg, machine, "floppy");

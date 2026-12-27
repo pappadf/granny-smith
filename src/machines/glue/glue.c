@@ -14,7 +14,7 @@
 
 #include "machine_profile.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "asc.h"
 #include "card_slots.h"
 #include "checkpoint.h"

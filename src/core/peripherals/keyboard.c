@@ -54,6 +54,10 @@ struct keyboard {
     key_queue_t queue; // key transitions and command replies waiting for the Mac
 
     bool pressed[128]; // Tracks which keys are currently held down
+    // When each held key went down (a running count), so the re-report after
+    // a Model Number command replays the holds in the order they were made
+    uint32_t press_seq[128];
+    uint32_t press_count;
 
     // Pointers last (not checkpointed)
     struct scheduler *scheduler; // Scheduler for timed events
@@ -204,35 +208,10 @@ static void add_key_sequence(keyboard_t *keyboard, const uint8_t *seq, unsigned 
     }
 }
 
-// Processes a key event from the host and converts to Mac keyboard protocol
-void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
-    LOG_OBJ(keyboard->object, 4, "keyboard_update: event=%s, host_key=0x%02X",
-            event == key_down ? "key_down" : "key_up", host_key);
-
-    // Two checks with different jobs: this one bounds pressed[] (any int can
-    // arrive from the host layer); the table lookup below rejects in-range
-    // ADB codes the Plus keyboard does not have.
-    if (host_key < 0 || host_key >= 128) {
-        LOG_OBJ(keyboard->object, 1, "keyboard_update: invalid host_key=%d, ignoring", host_key);
-        return;
-    }
-
-    // Suppress auto-repeat key_down if already pressed
-    if (event == key_down) {
-        if (keyboard->pressed[host_key]) {
-            LOG_OBJ(keyboard->object, 4, "keyboard_update: ignoring repeat for key 0x%02X", host_key);
-            return; // ignore repeat
-        }
-        keyboard->pressed[host_key] = true;
-    } else { // key_up
-        if (!keyboard->pressed[host_key]) {
-            LOG_OBJ(keyboard->object, 1, "keyboard_update: spurious key_up for key 0x%02X, ignoring", host_key);
-            // Spurious key_up – ignore (or could still emit)
-            return;
-        }
-        keyboard->pressed[host_key] = false;
-    }
-
+// The M0110A's bytes for one transition of the key with ADB virtual code
+// `host_key` (0..127): its prefixes and its raw code, into `seq` (3 bytes).
+// Returns how many, or 0 for a key the Plus keyboard does not have.
+static unsigned int key_sequence(keyboard_t *keyboard, key_event_t event, int host_key, uint8_t seq[3]) {
     // Translate ADB virtual key code to Mac Plus raw code.
     // The full table is docs/reference/hardware/keyboard.md §6.4, derived from
     // Guide to the Macintosh Family Hardware 2e Figure 7-6 (p.282).
@@ -333,8 +312,7 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
     }
     if (!found) {
         if (!plus_has_key) {
-            LOG_OBJ(keyboard->object, 1, "keyboard_update: unknown ADB virtual key 0x%02X", host_key);
-            return;
+            return 0;
         }
         raw_code = (uint8_t)((host_key << 1) | 1);
     }
@@ -347,7 +325,6 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
     // Plus sends on release of keypad + * /.  The plus-keyboard test asserts
     // Shift's KeyMap bit is clear afterwards, which catches a stuck latch
     // whichever way the real hardware behaved.
-    uint8_t seq[3];
     unsigned int n = 0;
     if (prefix == PREFIX_SHIFT_KEYPAD)
         seq[n++] = (event == key_up) ? (SHIFT_DOWN_CODE | 0x80) : SHIFT_DOWN_CODE;
@@ -358,18 +335,83 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
     if (event == key_up)
         raw_code |= 0x80;
 
-    LOG_OBJ(keyboard->object, 3, "keyboard_update: ADB 0x%02X -> raw 0x%02X (%s)", host_key, raw_code,
+    LOG_OBJ(keyboard->object, 3, "key_sequence: ADB 0x%02X -> raw 0x%02X (%s)", host_key, raw_code,
             (raw_code & 0x80) ? "key_up" : "key_down");
 
     seq[n++] = raw_code;
+    return n;
+}
+
+// Processes a key event from the host and converts to Mac keyboard protocol
+void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
+    LOG_OBJ(keyboard->object, 4, "keyboard_update: event=%s, host_key=0x%02X",
+            event == key_down ? "key_down" : "key_up", host_key);
+
+    // Two checks with different jobs: this one bounds pressed[] (any int can
+    // arrive from the host layer); the table lookup below rejects in-range
+    // ADB codes the Plus keyboard does not have.
+    if (host_key < 0 || host_key >= 128) {
+        LOG_OBJ(keyboard->object, 1, "keyboard_update: invalid host_key=%d, ignoring", host_key);
+        return;
+    }
+
+    // Suppress auto-repeat key_down if already pressed
+    if (event == key_down) {
+        if (keyboard->pressed[host_key]) {
+            LOG_OBJ(keyboard->object, 4, "keyboard_update: ignoring repeat for key 0x%02X", host_key);
+            return; // ignore repeat
+        }
+        keyboard->pressed[host_key] = true;
+        keyboard->press_seq[host_key] = ++keyboard->press_count;
+    } else { // key_up
+        if (!keyboard->pressed[host_key]) {
+            LOG_OBJ(keyboard->object, 1, "keyboard_update: spurious key_up for key 0x%02X, ignoring", host_key);
+            // Spurious key_up – ignore (or could still emit)
+            return;
+        }
+        keyboard->pressed[host_key] = false;
+    }
+
+    uint8_t seq[3];
+    unsigned int n = key_sequence(keyboard, event, host_key, seq);
+    if (!n) {
+        LOG_OBJ(keyboard->object, 1, "keyboard_update: unknown ADB virtual key 0x%02X", host_key);
+        return;
+    }
     add_key_sequence(keyboard, seq, n);
 }
 
-// Resets keyboard state including queue and pressed key tracking
+// The keyboard's reset (the Model Number command): its queue goes, but not
+// what the user is still holding -- pressed[] is the switches' state, and
+// kbd_rereport_held queues a key-down for each key still held.
 static void reset(keyboard_t *keyboard) {
-    LOG_OBJ(keyboard->object, 2, "reset: clearing queue and pressed state");
+    LOG_OBJ(keyboard->object, 2, "reset: clearing queue");
     queue_reset(keyboard);
-    memset(keyboard->pressed, 0, sizeof(keyboard->pressed));
+}
+
+// Re-reports every key still held after a reset, in the order the keys went
+// down.  The keyboard's processor scans its matrix against its own cleared
+// state, so a switch still closed is a fresh key-down on the next scan --
+// as on ADB (adb.c, kbd_rereport_held).  The ROM's keyboard start-up sends
+// Model Number, which resets the keyboard; without the re-report a key held
+// from power-on (a start-up key such as Shift) never reached the guest, and
+// its eventual release was dropped as spurious.
+static void kbd_rereport_held(keyboard_t *keyboard) {
+    bool sent[128] = {false};
+    for (;;) {
+        int next = -1;
+        for (int k = 0; k < 128; k++)
+            if (keyboard->pressed[k] && !sent[k] && (next < 0 || keyboard->press_seq[k] < keyboard->press_seq[next]))
+                next = k;
+        if (next < 0)
+            return;
+        sent[next] = true;
+        uint8_t seq[3];
+        unsigned int n = key_sequence(keyboard, key_down, next, seq);
+        LOG_OBJ(keyboard->object, 3, "reset: key $%02X is still held: re-reporting the key-down", next);
+        if (n)
+            add_key_sequence(keyboard, seq, n);
+    }
 }
 
 // Handles a command byte received from the Mac via VIA shift register
@@ -405,6 +447,7 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
         LOG_OBJ(keyboard->object, 3, "keyboard_input: MODEL_NUMBER command, responding 0x%02X", MODEL_NUMBER);
         reset(keyboard);
         enqueue_response(keyboard, MODEL_NUMBER);
+        kbd_rereport_held(keyboard); // after the reply, as the next scan finds them
         break;
     case CMD_TEST:
         LOG_OBJ(keyboard->object, 3, "keyboard_input: TEST command, responding ACK 0x%02X", TEST_ACK_RESPONSE);

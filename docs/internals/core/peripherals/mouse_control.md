@@ -847,7 +847,7 @@ runs it only for a real mouse report, so a one-shot `"global"` write is not
 overwritten.
 
 
-**ADB transceiver** (`src/core/peripherals/adb.c`):
+**ADB transceiver** (`src/core/peripherals/adb_transceiver.c`, on the bus in `adb.c`):
 
 - **Auto-poll:** `adb_idle_talk_event()` is the transceiver's idle Talk: it
   repeats the last Talk R0 (`last_poll_addr`), signalling SRQ when another
@@ -855,7 +855,7 @@ overwritten.
   left when the bus goes idle), no sooner than a poll period after the last
   Talk, and completes after the Talk's bus time (`adb_talk_ns`).  A device
   answers only with new data (§10).  Egret and Cuda run the same Talks in
-  `egret_adb_service` / `cuda_adb_service`, told of new data through the
+  their shared engine (`adb_mcu_service`, `adb_mcu_link.c`), told of new data through the
   ADB's `adb_data` pulse, which the board connects when the machine is
   built (reference: adb.md, "Emulator Auto-Poll").
 - **Mouse reply:** `prepare_mouse_reply()` clamps deltas to +-63 (7-bit

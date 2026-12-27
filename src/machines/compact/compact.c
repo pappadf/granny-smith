@@ -31,7 +31,7 @@
 #include "slot_tables.h"
 #include "system_internal.h" // full config_t definition
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "appletalk.h"
 #include "checkpoint.h"
 #include "consistency.h"
@@ -96,6 +96,9 @@ typedef struct compact_board {
     // 128K/512K $D00000-$DFFFFF (Guide 2e, Figures 3-2 and 3-1); 0 is the
     // BBU boards' $D80000-$DFFFFF.
     uint32_t floppy_base;
+    // The 128K and 512K: the 20-byte RTC, without the extended (XPRAM)
+    // commands of the 256-byte part the 512K enhanced introduced (rtc.h).
+    bool rtc_20byte;
     // The SCC's PCLK, the clock its internal logic runs on (Hz).  The PAL
     // boards and the SE run it from C3.7M (3.672 MHz); the Classic, which
     // Apple lists among the "newer Macintoshes", from C8M (7.8336 MHz):
@@ -165,7 +168,7 @@ typedef struct compact_state {
     via_t *via1;
     scc_t *scc;
     rtc_t *rtc;
-    adb_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
+    adb_xcvr_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
     scsi_t *scsi; // NULL on the 128K and 512K
     floppy_t *floppy;
 } compact_state_t;
@@ -764,7 +767,8 @@ static void compact_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     // The RTC with the configuration's parameter-memory records over its
     // factory content (config_seed.h)
-    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
+    rtc_params_t rtc = {
+        .extended = !board->rtc_20byte, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
     // SCC PCLK is the board's (compact_board_t.scc_pclk_hz).  RTxC is the
@@ -938,7 +942,7 @@ static void compact_via_pb(void *context, uint8_t output, uint8_t changed) {
     // BBU PB4/PB5: the ADB state lines ST0/ST1 -> the transceiver.  (PB3,
     // vFDBInt, is its interrupt input.)
     if (bbu)
-        adb_port_b_output(st->adb, output);
+        adb_xcvr_port_b_output(st->adb, output);
     // PB0-PB2: RTC enable, clock and data
     rtc_via1_pb_output(st->rtc, output);
     // BBU PB6 vH4: the SCSI interrupt mask
@@ -1065,12 +1069,13 @@ static const builtin_video_desc_t compact_builtin_video = {
 
 // --- Board descriptors -----------------------------------------------------
 
-// 128K, 512K: PALs, IWM, no SCSI, the 400K drive on the disk-speed PWM
+// 128K, 512K: PALs, IWM, no SCSI, the 400K drive on the disk-speed PWM, the 20-byte RTC
 static const compact_board_t compact_board_pal = {.bbu = false,
                                                   .has_scsi = false,
                                                   .floppy_chip = FLOPPY_TYPE_IWM,
                                                   .pwm_disk_speed = true,
                                                   .floppy_base = 0xD00000,
+                                                  .rtc_20byte = true,
                                                   .scc_pclk_hz = MAC_SCC_CLOCK_HZ};
 // 512K enhanced: the same board with the Plus's 800K drive, which regulates
 // its own speed.  It carries the Plus ROM, but the 512K board repeats the

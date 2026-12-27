@@ -109,8 +109,8 @@ static host_input_t *hi_from(struct object *self) {
 
 // === Object-model class descriptor =========================================
 //
-// `keyboard.press(key)` — inject a key-down + key-up via the keyboard
-// subsystem. The arg is either a string name ("return", "space",
+// `keyboard.press(key)` — a key-down, then its key-up paced like
+// keyboard.type's transitions (keyboard_method_press). The arg is either a string name ("return", "space",
 // "esc", "f8", a-z, 0-9 …) resolved by host_keymap_name_to_adb, or an
 // integer ADB raw keycode (0x00–0x7F).
 
@@ -146,7 +146,6 @@ static const char *keyboard_arg_text(const value_t *arg, char *buf, size_t size)
 }
 
 static value_t keyboard_method_press(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)self;
     (void)m;
     (void)argc;
     char buf[8];
@@ -154,15 +153,33 @@ static value_t keyboard_method_press(struct object *self, const member_t *m, int
     int code = keyboard_arg_keycode(&argv[0]);
     if (code < 0)
         return val_err("keyboard.press: unknown key '%s'", as_written);
+    host_input_t *hi = hi_from(self);
 
-    // Tap (down then up) through the machine (system_input_key): Macs inject via the
-    // keyboard / Toolbox path, the Lisa via its COPS — one uniform path.
-    // A negative result here means this KEYBOARD has no
-    // such key, which is a different thing from an unknown name: the Lisa has
-    // no Control key and no function keys.
+    // A tap: the key goes down and comes up one transition apart, paced like
+    // keyboard.type -- KEY_TYPE_SPACING later, and on ADB not before the
+    // report carrying the key-down has been read (host_typed_key), so the
+    // two are separate reports, as a person's tap is.  Behind typing still
+    // in flight, both wait their turn.  Through the machine
+    // (system_input_key): the keyboard / Toolbox path on a Mac, the COPS on
+    // a Lisa.
+    uint64_t now = hi && hi->sched ? (uint64_t)scheduler_time_ns(hi->sched) : 0;
+    uint64_t pending = hi && hi->sched ? (uint64_t)scheduler_last_event_ns(hi->sched, hi->ev_typed) : 0;
+    if (hi && hi->sched && pending > now) {
+        uint64_t at = pending + KEY_TYPE_SPACING;
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, ((uint64_t)code << 1) | 1u, 0, at - now);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, (uint64_t)code << 1, 0, at + KEY_TYPE_SPACING - now);
+        LOG(3, "keyboard.press: key=%s adb=0x%02X (behind typing in flight)", as_written, code);
+        return val_none();
+    }
+    // Nothing in flight: the key goes down now.  A negative result means
+    // this KEYBOARD has no such key, which is a different thing from an
+    // unknown name: the Lisa has no Control key and no function keys.
     if (system_input_key(code, true) < 0)
         return val_err("keyboard.press: this machine's keyboard has no '%s' key", as_written);
-    system_input_key(code, false);
+    if (hi && hi->sched)
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, (uint64_t)code << 1, 0, KEY_TYPE_SPACING);
+    else
+        system_input_key(code, false); // no clock to pace by
     LOG(3, "keyboard.press: key=%s adb=0x%02X", as_written, code);
     return val_none();
 }
@@ -329,7 +346,7 @@ static const member_t keyboard_members[] = {
      .attr = {.type = VK_BOOL, .get = keyboard_attr_pending}},
     {.kind = MK_METHOD,
      .name = "press",
-     .doc = "Tap a key (down + up) on the emulated keyboard",
+     .doc = "Tap a key on the emulated keyboard: down, then up one transition later (paced like type)",
      .method = {.args = keyboard_press_args, .nargs = 1, .result = VK_NONE, .fn = keyboard_method_press}},
     {.kind = MK_METHOD,
      .name = "down",

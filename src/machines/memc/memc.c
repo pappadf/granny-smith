@@ -17,7 +17,7 @@
 #include "machine_checkpoint.h"
 #include "regfile.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "cuda.h"

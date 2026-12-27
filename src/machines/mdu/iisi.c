@@ -10,7 +10,7 @@
 // Diff vs iici.c at a glance:
 //   * VIA1 port B + shift register drive the Egret companion (egret.c) instead
 //     of the classic transceiver/RTC bit-bang.  ADB is delegated to the shared
-//     adb_t via adb_iop_transact() (like the IIfx IOP path), not VIA-shift.
+//     adb_t via adb_transact() (like the IIfx IOP path), not VIA-shift.
 //   * RBV runs in its V8/VISA variant (RBV_VARIANT_V8_IISI).
 //   * Built-in video framebuffer lives in the slot-$E aperture ($FEE08000 per
 //     VideoInfoMacIIsi), not the IIci's slot-$B ($FBB08000).

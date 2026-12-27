@@ -90,7 +90,7 @@ extern const struct object_build_ops machine_iop_build_ops;
 // has them; each recipe makes them all for one pair.  Called only from a
 // connect step.
 struct rtc;
-struct adb;
+struct adb_xcvr;
 struct cuda;
 struct egret;
 
@@ -101,8 +101,8 @@ void machine_connect_rtc_via1(struct rtc *rtc, struct via *via1);
 
 // The ADB transceiver on VIA1 (the II family): its shift-register link and
 // its vADBInt line on PB3.  (Its state lines come from VIA1's port B through
-// the board's receiver: adb_port_b_output.)
-void machine_connect_adb_via1(struct adb *adb, struct via *via1);
+// the board's receiver: adb_xcvr_port_b_output.)  And new data on its bus.
+void machine_connect_adb_via1(struct adb_xcvr *x, struct via *via1);
 
 // A Cuda or an Egret on VIA1: VIA1's port B and shift register into it,
 // TREQ (xcvrSes) onto PB3 and its bytes into the shift register; the Cuda

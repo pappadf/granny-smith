@@ -196,6 +196,7 @@ struct iop {
         uint32_t hfs_tag_addr; // SetHFSTagAddr's host address (HD-20 extended tags)
         bool talk_pending; // an auto-poll Talk is running on the bus
         double talk_start_ns; // when the last one started (paces the next)
+        uint8_t adb_mru; // the most recently used ADB address (adb_autopoll_next)
     } swim;
 
     const iop_behavior_t *behavior;

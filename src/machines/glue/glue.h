@@ -21,7 +21,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-struct adb;
+struct adb_xcvr;
 struct asc;
 struct glue_amu;
 struct floppy;
@@ -74,7 +74,7 @@ typedef struct glue_state {
     // Its peers under the machine (glue_connect): VIA1, VIA2, the SCC and the
     // RTC, the ADB transceiver, the 5380, the floppy chip and the ASC
     m68k_core_t core;
-    struct adb *adb;
+    struct adb_xcvr *adb;
     struct scsi *scsi;
     struct floppy *floppy;
     struct asc *asc;

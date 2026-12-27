@@ -8,7 +8,7 @@
 # boot-disk wait.
 
 TEST_NAME := Keyboard arrows
-TEST_DESC := keyboard.down "left"/"right"/"down"/"up" set the arrow bits of KeyMap, not a modifier's (iicx, lisa)
+TEST_DESC := keyboard.down "left"/"right"/"down"/"up" set the arrow bits of KeyMap, not a modifier's; keyboard.press is a tap the guest sees (iicx, lisa)
 
 TEST_ROM := roms/iix-iicx-se30-97221136.rom
 TEST_ARGS := model=iicx ram=8192

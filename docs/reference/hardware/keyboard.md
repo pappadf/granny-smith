@@ -109,8 +109,11 @@ waits with it (`scheduler_delay_events`, rechecked every 1 ms,
 whatever the poll rate, as a typist's would; a typed character costs about
 two poll periods (four when shifted). The Plus's M0110A and the Lisa's COPS
 send one byte per transition and are not held.
-`press`, `down` and `up` act at once and are not paced: `press` puts the
-down and the up in one report.
+`press(key)` is a tap paced the same way: the key goes down at once (behind
+any typing still in flight), and its up follows one spacing later and, on
+ADB, only once the host has read the report carrying the down, so the two
+are separate reports, as a person's tap is. `down` and `up` act at once and
+are not paced.
 
 "Whatever a previous call left in flight" is read off the scheduler
 (`scheduler_last_event_ns`) rather than remembered in a field, so there is

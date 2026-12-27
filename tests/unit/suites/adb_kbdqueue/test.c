@@ -162,7 +162,7 @@ static int drain(adb_t *adb, uint8_t *out, int max) {
     for (int guard = 0; guard < 512 && n < max; guard++) {
         uint8_t reply[8];
         int len = 0;
-        if (!adb_iop_transact(adb, talk_r0_cmd(adb), NULL, 0, reply, &len) || len < 2)
+        if (!adb_transact(adb, talk_r0_cmd(adb), NULL, 0, reply, &len) || len < 2)
             break;
         bool got = false;
         for (int i = 0; i < len && n < max; i++) {
@@ -283,14 +283,14 @@ TEST(held_keys_are_re_reported_after_a_reset_and_a_flush) {
     uint8_t reply[8];
     int len = 0;
     // SendReset (broadcast $00): nothing held comes up released.
-    adb_iop_transact(adb, 0x00u, NULL, 0, reply, &len);
+    adb_transact(adb, 0x00u, NULL, 0, reply, &len);
     int n = drain(adb, bytes, (int)sizeof(bytes));
     ASSERT_EQ_HEX(n, 4);
     for (int i = 0; i < 4; i++)
         ASSERT_EQ_HEX(bytes[i], held[i]);
 
     // Flush (addressed $X1) drops the buffer, and the held keys come back.
-    adb_iop_transact(adb, (uint8_t)((adb_keyboard_address(adb) << 4) | 0x01u), NULL, 0, reply, &len);
+    adb_transact(adb, (uint8_t)((adb_keyboard_address(adb) << 4) | 0x01u), NULL, 0, reply, &len);
     n = drain(adb, bytes, (int)sizeof(bytes));
     ASSERT_EQ_HEX(n, 4);
     for (int i = 0; i < 4; i++)
@@ -299,7 +299,7 @@ TEST(held_keys_are_re_reported_after_a_reset_and_a_flush) {
     // A key let go before the reset is not re-reported.
     adb_keyboard_event(adb, key_up, 0x1F);
     n = drain(adb, bytes, (int)sizeof(bytes));
-    adb_iop_transact(adb, 0x00u, NULL, 0, reply, &len);
+    adb_transact(adb, 0x00u, NULL, 0, reply, &len);
     n = drain(adb, bytes, (int)sizeof(bytes));
     ASSERT_EQ_HEX(n, 3);
     ASSERT_EQ_HEX(bytes[0], 0x37u);

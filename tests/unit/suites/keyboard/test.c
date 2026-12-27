@@ -324,6 +324,42 @@ TEST(test_overflow_keeps_a_keypad_release_whole) {
     keyboard_delete(kbd);
 }
 
+#define CMD_MODEL_NUMBER 0x16
+#define MODEL_NUMBER     0x0B
+
+// Keys held through the ROM's Model Number command (the keyboard's reset)
+// are re-reported after its reply, in the order they went down -- the way
+// a start-up key held from power-on reaches the guest -- and their release
+// is then a real release, not a spurious one.
+TEST(test_model_number_rereports_held_keys) {
+    keyboard_t *kbd = setup();
+    fire_event(s_tx_cb); // the INQUIRY waits
+
+    // Shift (ADB $38, raw $71) then Option ($3A, raw $75) go down before the
+    // reset: the first answers the waiting INQUIRY, the second queues
+    keyboard_update(kbd, key_down, 0x38);
+    keyboard_update(kbd, key_down, 0x3A);
+    s_sr_len = 0;
+
+    keyboard_input(kbd, CMD_MODEL_NUMBER);
+    fire_event(s_tx_cb);
+    ASSERT_EQ_INT(1, s_sr_len);
+    ASSERT_EQ_INT(MODEL_NUMBER, s_sr[0]);
+
+    int from = drain(kbd);
+    ASSERT_EQ_INT(2, s_sr_len - from);
+    ASSERT_EQ_INT(0x71, s_sr[from]); // Shift first: it went down first
+    ASSERT_EQ_INT(0x75, s_sr[from + 1]);
+
+    // Releasing Shift is reported
+    keyboard_update(kbd, key_up, 0x38);
+    from = drain(kbd);
+    ASSERT_EQ_INT(1, s_sr_len - from);
+    ASSERT_EQ_INT(0xF1, s_sr[from]);
+
+    keyboard_delete(kbd);
+}
+
 // The keyboard's node: this suite builds no object tree.
 struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
     (void)cls;
@@ -362,6 +398,7 @@ int main(void) {
     RUN(test_a_key_answers_the_inquiry_and_cancels_the_timeout);
     RUN(test_overflow_keeps_a_queued_release);
     RUN(test_overflow_keeps_a_keypad_release_whole);
+    RUN(test_model_number_rereports_held_keys);
     printf("[PASS] All keyboard tests passed\n");
     return 0;
 }

@@ -63,7 +63,7 @@
 // Each trigger executes the corresponding firmware code paths translated
 // into C, on the mailboxes in iop->ram[] and the model's state in iop->swim.
 //
-// ADB transactions go to the machine's ADB bus (adb_iop_transact): a device
+// ADB transactions go to the machine's ADB bus (adb_transact): a device
 // that answers returns its data, and an address nobody answers produces the
 // "NoReply" response that lets the host's ADBMgr advance through its device
 // table scan.
@@ -94,6 +94,7 @@
 #include "iop_internal.h"
 
 #include "adb.h"
+#include "adb_mcu_link.h"
 
 #include "floppy.h"
 #include "floppy_geometry.h"
@@ -485,7 +486,7 @@ static void swim_handle_xmt_slot(iop_t *iop, int slot) {
         // command these are the bytes the device should latch (e.g.
         // Listen R3 for SetPollEnables uses 2 bytes).  We stash them in
         // our scratch area so swim_adb_response() can pass them to
-        // adb_iop_transact() when it fires, since the OS may overwrite
+        // adb_transact() when it fires, since the OS may overwrite
         // XmtMsg[3] before the scheduler tick lands.
         if (count > 8)
             count = 8;
@@ -1157,7 +1158,7 @@ static void swim_adb_post_explicit(iop_t *iop) {
 
     uint8_t out_data[8] = {0};
     int out_data_len = 0;
-    bool has_reply = iop->adb && adb_iop_transact(iop->adb, cmd, in_data, in_count, out_data, &out_data_len);
+    bool has_reply = iop->adb && adb_transact(iop->adb, cmd, in_data, in_count, out_data, &out_data_len);
 
     uint8_t reply_flags = req_flags;
     if (!has_reply)
@@ -1211,7 +1212,7 @@ static void swim_adb_service(iop_t *iop) {
     }
     if (iop->swim.adb_busy || !iop->swim.adb_autopoll || iop->swim.talk_pending || !swim_adb_slot_free(iop))
         return;
-    uint64_t talk_ns = adb_autopoll_talk_ns(iop->adb, swim_adb_devmap(iop));
+    uint64_t talk_ns = adb_autopoll_talk_ns(iop->adb, swim_adb_devmap(iop), iop->swim.adb_mru);
     if (!talk_ns)
         return; // no device has data
     double now = scheduler_time_ns(iop->scheduler);
@@ -1237,7 +1238,7 @@ static void swim_adb_talk_event(void *source, uint64_t data) {
     uint8_t talk_r0 = 0;
     uint8_t buf[8] = {0};
     int n = 0;
-    if (!adb_autopoll_next(iop->adb, swim_adb_devmap(iop), &talk_r0, buf, &n))
+    if (!adb_autopoll_next(iop->adb, swim_adb_devmap(iop), &iop->swim.adb_mru, &talk_r0, buf, &n))
         return;
 
     uint32_t pl = IOPMsgPayload(IOPRcvMsgBase, ADB_SLOT);

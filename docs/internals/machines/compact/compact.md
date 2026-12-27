@@ -61,8 +61,9 @@ declines its pages, so the board's RAM claim answers at zero again.
    `m68k_board_overlay_t` (DROP_ON_ACCESS) over $400000-$57FFFF; the armed
    flag is saved in the board's checkpoint block, since no VIA line
    re-derives it.
-2. *ADB.* `adb.c` behind the VIA shift register and PB3-PB5, exactly as on
-   the GLUE family (no shift-out callback; `adb.c` reads SR itself). There
+2. *ADB.* The VIA-side transceiver (`adb_transceiver.c`) behind the VIA shift
+   register and PB3-PB5, exactly as on the GLUE family (no shift-out callback;
+   the transceiver reads SR itself). There
    is no `keyboard.c` or `mouse.c` on these boards.
 3. *PA4 is vDriveSel* (SE, SE FDHD): it steers /ENBL1 to the lower or the
    upper internal drive.  The board drives a drive-select line from it,

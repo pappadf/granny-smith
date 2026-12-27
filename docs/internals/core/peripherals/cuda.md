@@ -18,15 +18,25 @@ what Cuda 2.37 actually does — not only against the host's view of it. That is
 where the rejected-command list,
 the exact PRAM geometry and the handshake polarities below come from.
 
-Forked from [egret.c](../../../../src/core/peripherals/egret.c) and diverged;
-both live in `src/core/peripherals/`, since each crosses family lines. What the two
-still share verbatim lives in
-[adb_mcu_link.c](../../../../src/core/peripherals/adb_mcu_link.c): the packet
-types and ADB flags, the response header, the reply to an ADB command packet,
-and the auto-poll Talk scheduling and packet build (`adb_mcu_autopoll_t`). The
-transport, its timing and sync, the pseudo-command tables, the error packet
-for an unknown type and the busy-link policy for a parked auto-poll packet
-stay per chip — they are firmware differences.
+Cuda and [egret.c](../../../../src/core/peripherals/egret.c) both live in
+`src/core/peripherals/`, since each crosses family lines, and share one
+transport engine,
+[adb_mcu_link.c](../../../../src/core/peripherals/adb_mcu_link.c)
+(`adb_mcu_t`, embedded in each chip): the receive and send buffers and the
+transport state, the response header and the reply to an ADB command packet,
+the two auto-poll packets that may wait (`adb_mcu_autopoll_t`) and the
+auto-poll Talk, the send watchdog and the re-presentation of what it reaped,
+the 1-second tick, and the pseudo-commands both answer alike (RdTime, WrTime,
+Rd6805, RdPram, Wr6805, WrPram, APoll, SetAutoPoll, RdAutoRate, PwrDown). The
+engine's state is its own checkpoint block after the chip's, and its events
+(`tick`, `adb_talk`, `sendto`, `resend`) are saved under the chip's node.
+What stays per chip, through `adb_mcu_ops_t`, is the pin handshake — Cuda's
+ByteAck toggle, sync cycle and idle acknowledge — its own pseudo-commands
+(I2C, RdDevList, Wr1SecMode with Mode3Clock, Reset), its rejection table and
+PRAM-page check with their error packet, and the reply to an unknown packet
+type. The engine also holds the microcontrollers' device selection
+(`adb_autopoll_next`, the IOP ADB Driver ERS's rule), which the IIfx's SWIM
+IOP uses too.
 
 ## Transport
 

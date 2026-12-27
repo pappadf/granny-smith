@@ -272,9 +272,9 @@ void m68k_board_power_off(void *cfg, uint32_t word);
 // The VIA1 lines every ADB-era 68k board wires the same way, for its port
 // callbacks: PA5 (vHeadSel) is the floppy drives' SEL line; PB4/PB5 (ST0/ST1)
 // are the ADB state lines and PB0-PB2 the RTC's enable, clock and data.
-struct adb;
+struct adb_xcvr;
 struct floppy;
 void m68k_board_via1_head_sel(struct floppy *floppy, uint8_t port_a);
-void m68k_board_via1_adb_rtc(struct adb *adb, rtc_t *rtc, uint8_t port_b);
+void m68k_board_via1_adb_rtc(struct adb_xcvr *x, rtc_t *rtc, uint8_t port_b);
 
 #endif // GS_MACHINES_RUNTIME_M68K_BOARD_H
