@@ -4,7 +4,14 @@ Third-party 3D-only **pass-through** PCI accelerator (not an Apple
 product; the Mac boards — TechWorks Power3D II, Micro Conversions Game
 Wizard — were the PC reference design with Mac drivers and a monitor
 pass-through cable). Modelled in
-[`src/core/peripherals/pci/cards/voodoo2.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2.c).
+[`src/core/peripherals/pci/cards/voodoo2.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2.c) (the register
+file, triangle setup, the BAR faces, the object model and the card kind),
+[`voodoo2_lfb.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2_lfb.c) (LFB and texture-memory addressing),
+[`voodoo2_fifo.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2_fifo.c) (the CMDFIFO engine) and
+[`voodoo2_display.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2_display.c) (the ICS5342 DAC and PLLs,
+pass-through, gamma, scanout and the VBL), sharing the card's state through
+[`voodoo2_priv.h`](../../../../../../src/core/peripherals/pci/cards/voodoo2_priv.h); the raster executor is
+`voodoo2_raster.c` and the WebGPU translator `voodoo2_gpu.c`.
 The card's hardware reference page is
 [`voodoo2.md`](../../../../../reference/hardware/pci/cards/voodoo2.md)
 (section 2 for the register file, section 3 for behaviour); this page
