@@ -252,8 +252,9 @@ interactions are handled cleanly.
   - The global emulator state is referenced via a single pointer,
     `global_emulator`, private (`static`) to `system.c`; everyone else reads
     it through `system_config()` (asserts it is not called while a machine
-    is being built) or `system_running()` (for observers, such as log
-    decoration, that may run during a build).  `system.c` is its only writer
+    is being built: `GS_ASSERT`, so not in a `GS_FAST` build) or
+    `system_running()` (for observers, such as log decoration, that may run
+    during a build, and for the build engine's `machine_build_config()`).  `system.c` is its only writer
     (`system_install` publishes a built machine, `system_destroy` clears it);
     readers are expected to run on the emulator thread.  This is a
     convention, not an enforced lock.
@@ -275,9 +276,11 @@ interactions are handled cleanly.
     build operations (`hw_profile_t.family`) emit the machine's objects, each built
     with its class's construct, then the family's own construct and
     connect; a restore then loads each object's block over the machine as
-    built.  The new machine is not the
-    active one: constructors use the `cfg` they are given, never the
-    `system_*()` accessors (which assert it).
+    built.  The machine being built is the running one from the start of
+    its build (there is only ever one), but it is not yet ready to be
+    reached from outside: constructors, connects and a restore's loads use
+    the `cfg` they are given, never the `system_*()` accessors, which assert
+    while `system_create` runs.
   - `system_replace_begin()`: one machine at a time.  Once a boot or a load
     has validated everything it can without a machine, it announces
     `machine_replacing` and destroys the running machine; if the build then
@@ -324,8 +327,9 @@ Both patterns are in use, each where it fits:
   - When a module needs another subsystem at construction, it receives a
     pointer and stores it internally. For example, the sound module receives
     a `memory_map_t*` pointer during `sound_init()`.  Constructors MUST use
-    this pattern: the machine being built is not yet the active one, and the
-    accessors below assert when called during construction.
+    this pattern: the accessors below assert when called while
+    `system_create` builds the machine (`GS_ASSERT`, compiled out of a
+    `GS_FAST` build).
 
 - **System accessor functions (everything else):**
   - Shell and object-model handlers, debug surfaces, logging and other

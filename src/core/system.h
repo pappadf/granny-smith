@@ -213,7 +213,8 @@ void system_reset_devices(void);
 // accessor is the bare noun (system_scheduler, system_cpu, system_display),
 // an action is a verb phrase (system_machine_reset, system_install) -- no
 // get_ prefix.  Each answers NULL when no machine is active.  A constructor
-// uses the cfg it was given, not these (nothing checks it).
+// uses the cfg it was given, not these: while system_create builds a machine
+// they assert (GS_ASSERT, so not in a GS_FAST build).
 
 // System-level scheduler accessor: returns the current scheduler object
 scheduler_t *system_scheduler(void);
@@ -234,16 +235,14 @@ cpu_t *system_cpu(void);
 struct cpu_debug_if;
 const struct cpu_debug_if *system_cpu_debug_if(void);
 
-// The active machine configuration (NULL before setup).  One machine exists
-// at a time, so this is also the running machine an observer (a log line's
-// PC decoration) describes while another is being built; constructors use
-// their own cfg.
+// The active machine configuration (NULL before setup).  Asserts that no
+// machine is being built; constructors use their own cfg.
 config_t *system_config(void);
-// Older names of system_config() and system_scheduler(), kept as calls of
-// them (one implementation each) until the callers outside core move to the
-// bare names.
+// The machine that exists, the one being built included, without the
+// assertion: for observers that may run during a build (a log line's PC
+// decoration, the debugger's watches) and the build engine itself
+// (machine_build_config).  NULL before setup.
 config_t *system_running(void);
-struct scheduler *system_running_scheduler(void);
 // How many times the board's /RESET net has been asserted
 // (system_reset_devices: the guest's RESET instruction, machine.reset,
 // machine.restart): an observer that samples now and then sees from a

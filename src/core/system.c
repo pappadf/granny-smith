@@ -82,6 +82,29 @@ static void machine_nodes_destroy(config_t *cfg);
 // never reads it (it uses the cfg it was given; nothing checks this).
 static config_t *global_emulator = NULL;
 
+// True while system_create builds the machine global_emulator names (its
+// objects' construct and connect, a restore's loads): the accessors below
+// assert it is false, since a constructor uses the cfg it was given
+// (ARCHITECTURE.md, "Dependency Injection").  system_running() is the one
+// reader allowed during a build: an observer (a log line's PC decoration)
+// and the build engine itself (machine_build_config).
+static bool s_building;
+
+// An accessor reached during a build.  The flag drops first: the assertion's
+// own diagnostics (the backtrace, the scheduler it pauses) read the machine
+// through these accessors and would otherwise fail again inside the report.
+#ifdef GS_FAST
+#define ASSERT_NOT_BUILDING(name) ((void)0)
+#else
+#define ASSERT_NOT_BUILDING(name)                                                                                      \
+    do {                                                                                                               \
+        if (s_building) {                                                                                              \
+            s_building = false;                                                                                        \
+            GS_ASSERTF(false, "%s() during a machine build: a constructor uses its cfg", name);                        \
+        }                                                                                                              \
+    } while (0)
+#endif
+
 // The running machine's input devices, found by role: its ADB bus, else the
 // quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
 // Lisa (its COPS takes host input itself: system_input_controller).
@@ -310,6 +333,7 @@ uint32_t system_reset_count(void) {
 // this one line plus its declaration in system.h.
 #define DEFINE_SUBSYSTEM_ACCESSOR(type, name, field)                                                                   \
     type *name(void) {                                                                                                 \
+        ASSERT_NOT_BUILDING(#name);                                                                                    \
         return global_emulator ? global_emulator->field : NULL;                                                        \
     }
 
@@ -329,15 +353,13 @@ const struct cpu_debug_if *system_cpu_debug_if(void) {
 
 // The active machine configuration (what host-input/object methods act on).
 config_t *system_config(void) {
+    ASSERT_NOT_BUILDING("system_config");
     return global_emulator;
 }
 
+// The machine that exists, the one being built included (see the header).
 config_t *system_running(void) {
-    return system_config();
-}
-
-struct scheduler *system_running_scheduler(void) {
-    return system_scheduler();
+    return global_emulator;
 }
 
 // One held image's counters into its kind's sums.
@@ -1210,7 +1232,9 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     }
 
     // The machine being built is the running machine: there is no other.
+    // Until system_create returns, the accessors refuse it (s_building).
     global_emulator = cfg;
+    s_building = true;
 
     // Build the machine (machine_build.h): the family's objects and its own
     // construct, in place under `machine`.  A non-zero return means the
@@ -1230,6 +1254,7 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     }
     if (built != 0) {
         LOG(0, "Error: failed to construct %s", profile->name);
+        s_building = false;
         system_destroy(cfg);
         return NULL;
     }
@@ -1268,6 +1293,7 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     } else
         consistency_check(cfg, "power_on");
 
+    s_building = false;
     return cfg;
 }
 
