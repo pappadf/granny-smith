@@ -14,6 +14,7 @@
 #include "appletalk.h"
 #include "appletalk_asp.h"
 #include "appletalk_internal.h"
+#include "ether_common.h"
 #include "link_harness.h"
 #include "stub_upper.h"
 #include "test_assert.h"
@@ -1224,12 +1225,14 @@ static size_t g_eth_len[16];
 static int g_neth;
 
 // The port's send hook: what the network puts on the Ethernet cable.
-static void eth_capture(void *ctx, const uint8_t *frame, size_t len) {
+static void eth_capture(void *ctx, const uint8_t *frame, int len) {
     (void)ctx;
     ASSERT_TRUE(g_neth < 16 && len <= ETH_MAX);
     memcpy(g_eth[g_neth], frame, len);
     g_eth_len[g_neth++] = len;
 }
+// The Ethernet port's receive side (ether_common.h)
+static const ether_link_t k_eth_link = {.tx = eth_capture, .ctx = NULL};
 
 static const uint8_t k_guest_mac[6] = {0x02, 0x00, 0x00, 0x09, 0x07, 0x02};
 static const uint8_t k_host_mac[6] = ATALK_HOST_MAC_INIT;
@@ -1241,7 +1244,7 @@ static const uint8_t k_snap_aarp[8] = {0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x80,
 // Boot with an Ethernet port attached and nothing captured yet.
 static void ether_boot(void) {
     link_boot();
-    atalk_conn_attach_ether(link_conn(), eth_capture, NULL);
+    atalk_conn_attach_ether(link_conn(), &k_eth_link);
     g_neth = 0;
 }
 
@@ -1412,11 +1415,11 @@ TEST(ethertalk_ignores_what_is_not_its_own) {
     e2[13] = 0x9B;
     atalk_conn_ether_input(link_conn(), e2, sizeof e2);
     ASSERT_EQ_INT(0, g_neth);
-    atalk_conn_attach_ether(link_conn(), NULL, NULL);
+    atalk_conn_attach_ether(link_conn(), NULL);
     guest_ext_ddp(k_host_mac, GUEST_NET, HOST_NODE, 4, 200, 4, ping, sizeof ping);
     ASSERT_EQ_INT(0, g_neth);
     ASSERT_TRUE(atalk_get_stats()->tx_dropped >= 1);
-    atalk_conn_attach_ether(link_conn(), eth_capture, NULL);
+    atalk_conn_attach_ether(link_conn(), &k_eth_link);
     set_enabled(false);
     guest_ext_ddp(k_host_mac, GUEST_NET, HOST_NODE, 4, 200, 4, ping, sizeof ping);
     ASSERT_EQ_INT(0, g_neth);
