@@ -92,7 +92,13 @@ the TEA path).
   the MMU's other caches (`mmu_cache`, allocated with the core), the last
   `rfi` target, the physical-decode generation the translation tier keys
   its real-mode code on, and `ppc_ticks_now`'s carried division.  Per
-  core, never saved, rebuilt lazily; `ppc_delete` frees it.
+  core, never saved, rebuilt lazily; `ppc_delete` frees it.  The running
+  core's fetch window is worked on in `g_ppc_fetch`, an alias of it that
+  `ppc_run` plants (`ppc_fetch_activate`: the previous core's goes back
+  into its `ppc_t`), as the memory system works on the active SoA maps;
+  `ppc_fetch_window_of(p)` finds a core's window wherever it is.  Behind `p` it
+  cost the predecoded loop 2.7-3.9 % more host instructions per guest
+  instruction on the 604 and 750 bench rows (its register allocation).
 
 Nothing about a core is process-global: two cores keep separate caches (the
 `ppc` unit suite runs two at once).  The translation tier is the exception:
@@ -102,7 +108,7 @@ the core they were made for and dropped when another one enters.
 ### Trace
 
 MSR[SE] (single-step) and, on the 604 and 750, MSR[BE] (branch trace) are
-delivered by the generic step (`ppc_step_generic`, `ppc_trace_check`):
+delivered by the generic step (`ppc_step_traced`, `ppc_trace_check`):
 after an instruction that started with either bit set and completed
 without an exception, the core takes the trace exception with SRR0 at the
 next instruction — $02000 on the 601 (its run-mode/trace vector, 601UM
@@ -115,7 +121,12 @@ describes the instruction (604UM Table 4-10: bits 0-2 = 010, a load, a
 store, `lswx`/`stswx`, an `mtspr` to SDR1/EAR/HID0/PIR/a BAT or a
 segment-register move, a taken branch).  The predecoded loop runs traced
 code on the generic step, as it does little-endian code, and the
-translation tier declines it.  IABR and DABR are stored only.
+translation tier declines it.  No fetch window is valid while either bit
+is set (every MSR write flushes it, and the traced step leaves none), so
+the generic step's window hit, its common case, needs no test of them: the
+trace path starts where the window misses.  (Testing the MSR on every step
+instead cost 2-4 % host instructions per guest instruction on the bench
+rows.)  IABR and DABR are stored only.
 
 ### The (PR, DT)-keyed SoA discipline
 
@@ -214,9 +225,10 @@ in memory.c to keep their hands off the user arrays.
   scans are about 2.3 % of the Mac OS X warm round, and the fetch TLB
   would keep its scan anyway, because translated code reads its entries).
   An MSR write drops only the window, never the fetch TLB.  All of it is
-  per core, in the derived part of `ppc_t` (the fetch window and TLB, the
-  supervisor-translated arrays) and the `ppc_mmu_cache_t` beside it (the
-  translation TLB, the fill lists) — outside the checkpointed state (host
+  per core, in the derived part of `ppc_t` (the fetch window -- the running
+  core's aliased in `g_ppc_fetch` -- and TLB, the supervisor-translated
+  arrays) and the `ppc_mmu_cache_t` beside it (the translation TLB, the
+  fill lists) — outside the checkpointed state (host
   pointers in the stream would break checkpoint byte-determinism) — and
   rebuilds lazily after restore.
 - **Debug surface**: `machine.cpu.mmu.translate(ea, [supervisor], [fetch])`
@@ -362,7 +374,7 @@ precedent).  The deltas, each keyed on `cpu_model`:
   byte/halfword/word (`ppc_le_ea`), a doubleword FP transfer becomes two
   munged word accesses with the high word at the higher LE address
   (`ppc_le_ld64/st64`), and instruction fetch munges like a word load
-  (`ppc_t.fetch.le_xor`, refreshed on every refill — every MSR write
+  (`g_ppc_fetch.le_xor`, refreshed on every refill — every MSR write
   flushes the window).  Memory therefore holds the LE program's image with
   each doubleword byte-reversed (code: the two words of each doubleword
   swapped).  Any access that is not naturally aligned, and every

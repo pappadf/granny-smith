@@ -322,7 +322,7 @@ it is the architectural record form, not an elision twin.
 | `cpu_pd_run.h` | the 68K one-instruction executor (T2), lazy decode with the elision pass, operand macros, operation bodies, case stamping, and the sprint loop |
 | `cpu.c` | `cpu_pd_prop_init` (the property table) and `cpu_pd_id_name` (names for `predecode.hist`) |
 | `ppc/ppc_pd_ids.h`, `ppc/ppc_pd_classify.h`, `ppc/ppc_pd_run.h` | the same three roles for the PowerPC |
-| `ppc/ppc_internal.h` | `ppc_t.fetch.blk`: the block for the fetch window's page |
+| `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the running core's fetch window's page |
 | `scripts/gen-pd-cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
 | `memory.h` / `memory.c` | code regions, marks, `memory_write_fill`, `memory_host_written`, the refused-write record, `g_mem_slowpath_count` |
 
@@ -908,8 +908,9 @@ Shape rules:
 `ppc_pd_run` follows the same structure as the 68K loop.  The differences
 come from the switch loop it mirrors.
 
-**The fetch window decides where the PC runs from.**  `ppc_t.fetch` (the
-switch loop's one-page fetch window: `lo`, `span`, `host_adjust`) gains
+**The fetch window decides where the PC runs from.**  `g_ppc_fetch` (the
+switch loop's one-page fetch window of the running core: `lo`, `span`,
+`host_adjust`) gains
 `blk`, the block for the window's page, and `fe`, the fetch-TLB entry the
 window came from.  At sprint start `blk` is cleared, so it is re-validated
 once per sprint.
@@ -1002,7 +1003,7 @@ through `retire_relookup`, as T1 does.
 
 1. **Same page:** if the PC is word-aligned and still in the page, and the
    window still stands behind the block (`span == 4K`, `lo == page_lo`,
-   `p->fetch.blk == blk`), set `cur` and go to `top`.
+   `g_ppc_fetch.blk == blk`), set `cur` and go to `top`.
 
    Several things flush the window, because the same logical page may now
    fetch from another physical page:
@@ -1025,7 +1026,7 @@ through `retire_relookup`, as T1 does.
      This avoids a generic step for the common page transition.  An ISI or
      a fetch bus error is handled as in `t2_step`.
    - **Use the window's block.** If the window is a full page:
-     - take `p->fetch.blk` if `predecode_block_ok` holds;
+     - take `g_ppc_fetch.blk` if `predecode_block_ok` holds;
      - otherwise look the page up through `predecode_find` (§3.1) and
        store the result in the fetch-TLB entry;
      - enter the block, set `ipc_bias`, and go to `top`;

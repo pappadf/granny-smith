@@ -1429,18 +1429,19 @@ static void test_reset_keeps_ext_irq(void) {
 }
 
 // Two cores keep their own derived state: running one leaves the other's
-// fetch window, fetch TLB and tick cache untouched, and deleting it
-// leaves the survivor running.
+// fetch window and MMU caches untouched (the running core's window is the
+// hot alias, g_ppc_fetch; the other's is kept in its ppc_t), and deleting
+// one leaves the survivor running.
 static void test_two_cores(void) {
     fresh();
     memory_write_uint32(0x1000, e_d(14, 3, 0, 1)); // li r3,1
     run_at(0x1000, 1);
-    CHECK_EQ(P->fetch.span, (uint32_t)MEM_PAGE_SIZE); // P's window maps the page
+    CHECK_EQ(ppc_fetch_window_of(P)->span, (uint32_t)MEM_PAGE_SIZE); // P's window maps the page
     ppc_t *q = ppc_init(CPU_MODEL_PPC601);
     CHECK(q != NULL);
     if (!q)
         return;
-    CHECK_EQ(q->fetch.span, 0u); // a new core starts with none of P's
+    CHECK_EQ(ppc_fetch_window_of(q)->span, 0u); // a new core starts with none of P's
     CHECK(q->mmu_cache != P->mmu_cache);
     q->msr = PPC_MSR_ME;
     ppc_update_active_maps(q);
@@ -1448,9 +1449,11 @@ static void test_two_cores(void) {
     uint32_t budget = 1;
     ppc_run(q, &budget);
     CHECK_EQ(q->gpr[3], 1u);
+    CHECK_EQ(ppc_fetch_window_of(q)->span, (uint32_t)MEM_PAGE_SIZE); // q runs on a window of its own now...
+    CHECK_EQ(ppc_fetch_window_of(P)->span, (uint32_t)MEM_PAGE_SIZE); // ...and P's is kept for it
     ppc_mmu_invalidate_all(q);
-    CHECK_EQ(q->fetch.span, 0u);
-    CHECK_EQ(P->fetch.span, (uint32_t)MEM_PAGE_SIZE); // q's invalidation is q's
+    CHECK_EQ(ppc_fetch_window_of(q)->span, 0u);
+    CHECK_EQ(ppc_fetch_window_of(P)->span, (uint32_t)MEM_PAGE_SIZE); // q's invalidation is q's
     ppc_delete(q);
     ppc_update_active_maps(P);
     memory_write_uint32(0x1004, e_d(14, 3, 3, 1)); // addi r3,r3,1

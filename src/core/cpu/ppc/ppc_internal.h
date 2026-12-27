@@ -265,7 +265,9 @@ struct ppc {
     ppc_wiring_t wire;
 
     // === Derived state, per instance ===
-    ppc_fetch_window_t fetch; // the one-page fetch window, checked inline in the sprint loops
+    // The one-page fetch window while the core is not the running one: the
+    // running core's is g_ppc_fetch (ppc_fetch_window_of, ppc_fetch_activate)
+    ppc_fetch_window_t fetch;
     ppc_ftlb_entry_t ftlb[PPC_FTLB_SIZE]; // the fetch TLB behind it
     // The address the last rfi returned to.  An interrupt lands on any word
     // of hot code and its return is not an entry worth a block leader: the
@@ -440,9 +442,27 @@ static inline void ppc_set_ca(ppc_t *p, int ca) {
 
 // === MMU front end (ppc_mmu.c, 601UM Ch. 6) =================================
 
-// Refill the window from a fetch-TLB hit, inline: the common page
-// transition.  False on a miss (or with MSR[IT] clear): ppc_fetch_fill
-// then translates and fills.
+// The running core's fetch window, checked inline in the sprint loops, and
+// the core it is.  Each core keeps its window in ppc_t.fetch; the one that
+// runs works on this alias of it, as the memory system works on the active
+// SoA maps (g_active_read), because the sprint loops pay for a window
+// behind `p` (the predecoded loop's register allocation: 2.7-3.9 % more
+// host instructions per guest instruction on the 604 and 750 bench rows).
+// ppc_run plants it (ppc_fetch_activate); the fetch paths -- the loops,
+// ppc_fetch_window_hit, ppc_fetch_fill -- run only on the planted core.
+extern ppc_fetch_window_t g_ppc_fetch;
+extern ppc_t *g_ppc_fetch_cpu;
+// Make p the running core: its window into g_ppc_fetch, the previous
+// core's back into its ppc_t (ppc_mmu.c)
+void ppc_fetch_activate(ppc_t *p);
+// A core's window, wherever it is
+static inline ppc_fetch_window_t *ppc_fetch_window_of(ppc_t *p) {
+    return p == g_ppc_fetch_cpu ? &g_ppc_fetch : &p->fetch;
+}
+
+// Refill the running core's window from a fetch-TLB hit, inline: the
+// common page transition.  False on a miss (or with MSR[IT] clear):
+// ppc_fetch_fill then translates and fills.
 static inline bool ppc_fetch_window_hit(ppc_t *p, uint32_t msr, uint32_t pc) {
     if (!(msr & PPC_MSR_IT))
         return false;
@@ -450,12 +470,12 @@ static inline bool ppc_fetch_window_hit(ppc_t *p, uint32_t msr, uint32_t pc) {
     ppc_ftlb_entry_t *fe = &p->ftlb[(pc >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
     if (fe->tag != (page | ((msr & PPC_MSR_PR) ? 2u : 0u) | 1u))
         return false;
-    p->fetch.lo = page;
-    p->fetch.span = MEM_PAGE_SIZE;
-    p->fetch.host_adjust = fe->host_adjust;
-    p->fetch.le_xor = (msr & PPC_MSR_LE) ? 4u : 0u;
-    p->fetch.blk = fe->blk;
-    p->fetch.fe = fe;
+    g_ppc_fetch.lo = page;
+    g_ppc_fetch.span = MEM_PAGE_SIZE;
+    g_ppc_fetch.host_adjust = fe->host_adjust;
+    g_ppc_fetch.le_xor = (msr & PPC_MSR_LE) ? 4u : 0u;
+    g_ppc_fetch.blk = fe->blk;
+    g_ppc_fetch.fe = fe;
     return true;
 }
 
@@ -466,13 +486,14 @@ static inline bool ppc_fetch_window_hit(ppc_t *p, uint32_t msr, uint32_t pc) {
 // and rfi cost the 68K emulator a full translation on 15 % of its page
 // transitions.)
 static inline void ppc_mmu_flush_fetch_window(ppc_t *p) {
-    p->fetch.span = 0;
-    p->fetch.blk = NULL;
-    p->fetch.fe = NULL;
+    ppc_fetch_window_t *w = ppc_fetch_window_of(p);
+    w->span = 0;
+    w->blk = NULL;
+    w->fe = NULL;
 }
 
-// Refill the fetch window for pc (and return the word there via *iw).
-// Returns false when the fetch raised ISI.
+// Refill the running core's fetch window for pc (and return the word there
+// via *iw).  Returns false when the fetch raised ISI.
 bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw);
 
 // Full data translation (slow half of ppc_dxlate below).  On return

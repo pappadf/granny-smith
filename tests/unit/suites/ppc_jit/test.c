@@ -386,6 +386,20 @@ typedef struct {
     uint8_t win[WIN_SZ];
 } snap_t;
 static snap_t g_ref, g_jit;
+// The window's bytes in and out, a word at a time
+static void win_put(const uint8_t *src) {
+    for (uint32_t i = 0; i < WIN_SZ; i += 4)
+        memory_write_uint32(WIN + i, (uint32_t)src[i] << 24 | (uint32_t)src[i + 1] << 16 | (uint32_t)src[i + 2] << 8 |
+                                         src[i + 3]);
+}
+static void win_get(uint8_t *dst) {
+    for (uint32_t i = 0; i < WIN_SZ; i += 4) {
+        uint32_t v = memory_read_uint32(WIN + i);
+        dst[i] = (uint8_t)(v >> 24), dst[i + 1] = (uint8_t)(v >> 16), dst[i + 2] = (uint8_t)(v >> 8),
+        dst[i + 3] = (uint8_t)v;
+    }
+}
+static ppc_t g_in; // (the state before, for a failure's report)
 static uint8_t g_win0[WIN_SZ];
 
 // A random value with the edges well represented
@@ -434,13 +448,13 @@ static void make_state(uint32_t iw) {
     P->reserve = rnd() & 1;
     P->reserve_addr = WIN;
     uint32_t op = iw >> 26, ra = (iw >> 16) & 31u, rb = (iw >> 11) & 31u;
-    if (op >= 32 && op <= 55 && ra) // D-form: EA = (rA) + d, in the window
-        P->gpr[ra] = WIN + 0x8000u - (uint32_t)(int32_t)(int16_t)iw;
+    if (op >= 32 && op <= 55 && ra) // D-form: EA = (rA) + d, in the window (a multiple's 128 bytes too)
+        P->gpr[ra] = WIN + 0x800u - (uint32_t)(int32_t)(int16_t)iw;
     if (op == 31) { // X-form: (rA|0) + (rB)
         if (ra)
-            P->gpr[ra] = WIN + 0x4000u;
+            P->gpr[ra] = WIN + 0x400u;
         if (rb && rb != ra)
-            P->gpr[rb] = rnd() & ((rnd() & 3) ? 0xFFCu : 0xFFFu);
+            P->gpr[rb] = rnd() & ((rnd() & 3) ? 0x3FCu : 0x3FFu);
     }
 }
 
@@ -473,14 +487,19 @@ static void compare(uint32_t iw, int model) {
     if (what[0]) {
         failures++;
         if (shown++ < 24) {
-            printf("FAIL model %d: %08X: the translation's %s differs from the interpreter's\n", model, iw, what);
+            printf(
+                "FAIL model %d: %08X: the translation's %s differs from the interpreter's (the word at the pc: %08X)\n",
+                model, iw, what, memory_read_uint32(CODE));
             for (int r = 0; r < 32; r++)
                 if (a->gpr[r] != b->gpr[r])
-                    printf("    r%d: interpreter %08X, translation %08X\n", r, a->gpr[r], b->gpr[r]);
+                    printf("    r%d: before %08X, interpreter %08X, translation %08X\n", r, g_in.gpr[r], a->gpr[r],
+                           b->gpr[r]);
             for (int r = 0; r < 32; r++)
                 if (a->fpr[r] != b->fpr[r])
                     printf("    f%d: interpreter %016llX, translation %016llX\n", r, (unsigned long long)a->fpr[r],
                            (unsigned long long)b->fpr[r]);
+            printf("    rA (r%u) before %08X, rB before %08X\n", (iw >> 16) & 31u, g_in.gpr[(iw >> 16) & 31u],
+                   g_in.gpr[(iw >> 11) & 31u]);
             printf("    pc %08X/%08X cr %08X/%08X xer %08X/%08X fpscr %08X/%08X msr %08X/%08X\n", a->pc, b->pc, a->cr,
                    b->cr, a->xer, b->xer, a->fpscr, b->fpscr, a->msr, b->msr);
         }
@@ -505,20 +524,19 @@ static bool differential(int model, const char *name, uint32_t states) {
             // The interpreter: exactly one instruction
             fresh(model);
             make_state(iw);
-            for (uint32_t i = 0; i < WIN_SZ; i++)
-                memory_write_uint8(WIN + i, g_win0[i]);
+            win_put(g_win0);
             P->pc = CODE;
+            memcpy(&g_in, P, offsetof(ppc_t, wire));
+            CHECK(memory_read_uint32(CODE) == iw);
             uint32_t budget = 1;
             ppc_run(P, &budget);
             memcpy(&g_ref.st, P, offsetof(ppc_t, wire));
-            for (uint32_t i = 0; i < WIN_SZ; i++)
-                g_ref.win[i] = memory_read_uint8(WIN + i);
+            win_get(g_ref.win);
             // The translation, from the same state
             g_rng = seed;
             fresh(model);
             make_state(iw);
-            for (uint32_t i = 0; i < WIN_SZ; i++)
-                memory_write_uint8(WIN + i, g_win0[i]);
+            win_put(g_win0);
             P->pc = CODE;
             int exit = 0;
             int32_t left = ppc_jit_test_run(P, blk, 16, 16, &exit);
@@ -532,8 +550,7 @@ static bool differential(int model, const char *name, uint32_t states) {
                 continue;
             }
             memcpy(&g_jit.st, P, offsetof(ppc_t, wire));
-            for (uint32_t i = 0; i < WIN_SZ; i++)
-                g_jit.win[i] = memory_read_uint8(WIN + i);
+            win_get(g_jit.win);
             ran++;
             compare(iw, model);
         }
@@ -553,6 +570,7 @@ int main(void) {
         return 1;
     }
     memory_map_power_on(ctx->memory);
+    memory_populate_pages(ctx->memory, 0x40800000u, 0x40820000u); // the RAM's claim (and a ROM, unused)
     test_set_active_context(ctx);
     predecode_set_enabled(false); // the reference is the switch interpreter
     P = ppc_init(CPU_MODEL_PPC601);

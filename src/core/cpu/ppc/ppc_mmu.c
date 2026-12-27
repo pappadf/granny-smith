@@ -193,6 +193,16 @@ static inline void user_wok_set(ppc_t *p, uint32_t pg, uintptr_t adjusted) {
 }
 #endif
 
+ppc_fetch_window_t g_ppc_fetch; // the running core's window (ppc_internal.h)
+ppc_t *g_ppc_fetch_cpu; // the core it is
+
+void ppc_fetch_activate(ppc_t *p) {
+    if (g_ppc_fetch_cpu)
+        g_ppc_fetch_cpu->fetch = g_ppc_fetch;
+    g_ppc_fetch = p->fetch;
+    g_ppc_fetch_cpu = p;
+}
+
 bool ppc_mmu_create(ppc_t *p) {
     ppc_mmu_cache_t *mc = calloc(1, sizeof *mc);
     if (!mc)
@@ -209,6 +219,10 @@ bool ppc_mmu_create(ppc_t *p) {
 }
 
 void ppc_mmu_destroy(ppc_t *p) {
+    if (g_ppc_fetch_cpu == p) { // (its window goes with it)
+        g_ppc_fetch_cpu = NULL;
+        memset(&g_ppc_fetch, 0, sizeof g_ppc_fetch);
+    }
     if (p->sv_read) {
         // The memory system must let go of the arrays before they go: the
         // device-entry records, the extra write table, the active pair
@@ -399,7 +413,7 @@ void ppc_mmu_tlbie(ppc_t *p, uint32_t ea) {
     for (int i = 0; i < PPC_FTLB_SIZE; i++)
         if (((p->ftlb[i].tag >> MEM_PAGE_SHIFT) & mask) == cls)
             p->ftlb[i].tag = 0;
-    p->fetch.span = 0;
+    ppc_fetch_window_of(p)->span = 0;
 }
 
 // Recompute the which-segments-have-T=1 mask consulted by the inline
@@ -1253,13 +1267,13 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     // write flushes the window, so a stale value cannot survive a mode
     // change.  Translation is unaffected (the munge stays inside the page).
     const uint32_t le_xor = (p->msr & PPC_MSR_LE) ? 4u : 0u;
-    p->fetch.le_xor = le_xor;
+    g_ppc_fetch.le_xor = le_xor;
 
     if (p->msr & PPC_MSR_IT) {
         // A fetch-TLB hit (its block is re-validated by the predecoded loop
         // before use)
         if (ppc_fetch_window_hit(p, p->msr, pc)) {
-            *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ le_xor)));
+            *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ le_xor)));
             return true;
         }
         uint32_t tag = page | (user ? 2u : 0u) | 1u;
@@ -1304,11 +1318,11 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
             fe->tag = tag;
             fe->host_adjust = adj;
             fe->blk = NULL; // a new mapping: the block is looked up afresh
-            p->fetch.lo = page;
-            p->fetch.span = MEM_PAGE_SIZE;
-            p->fetch.host_adjust = adj;
-            p->fetch.blk = NULL;
-            p->fetch.fe = fe;
+            g_ppc_fetch.lo = page;
+            g_ppc_fetch.span = MEM_PAGE_SIZE;
+            g_ppc_fetch.host_adjust = adj;
+            g_ppc_fetch.blk = NULL;
+            g_ppc_fetch.fe = fe;
             *iw = LOAD_BE32((uint8_t *)(adj + (pc ^ le_xor)));
             return true;
         }
@@ -1318,12 +1332,12 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
         bool watched = (g_mem_logpoint_page_count && g_mem_logpoint_page_count[ppg]) ||
                        (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppg]);
         if (host && !watched) {
-            p->fetch.lo = page;
-            p->fetch.span = MEM_PAGE_SIZE;
-            p->fetch.host_adjust = (uintptr_t)host - page;
-            p->fetch.blk = NULL;
-            p->fetch.fe = NULL; // real mode: no fetch-TLB entry behind the window
-            *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ le_xor)));
+            g_ppc_fetch.lo = page;
+            g_ppc_fetch.span = MEM_PAGE_SIZE;
+            g_ppc_fetch.host_adjust = (uintptr_t)host - page;
+            g_ppc_fetch.blk = NULL;
+            g_ppc_fetch.fe = NULL; // real mode: no fetch-TLB entry behind the window
+            *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ le_xor)));
             return true;
         }
     }
@@ -1331,9 +1345,9 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     // Not host-backed (device window) or memory-logpointed: single-word
     // fetch through the physical slow path so logpoints and device
     // semantics stay honest.  No window: every fetch here re-resolves.
-    p->fetch.span = 0;
-    p->fetch.blk = NULL;
-    p->fetch.fe = NULL;
+    g_ppc_fetch.span = 0;
+    g_ppc_fetch.blk = NULL;
+    g_ppc_fetch.fe = NULL;
     *iw = memory_read_uint32_slow((pa ^ le_xor) & g_address_mask);
     return !g_bus_error_pending;
 }

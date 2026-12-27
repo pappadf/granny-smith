@@ -580,23 +580,24 @@ bool ppc_le_st64(ppc_t *p, uint32_t iw, uint32_t ea, uint64_t v) {
 // === Instruction fetch ======================================================
 
 // Fetch the instruction word at p->pc.  The one-page window in
-// p->fetch caches the host mapping (identity or translated —
-// ppc_mmu.c owns the refill, including ISI delivery); fetch never goes
-// through the mode-dependent g_active maps.  Returns false when the
-// fetch raised ISI (pc has been redirected to the vector) or bus-errored
-// (the burndown is zeroed: the loop ends and the epilogue delivers it).
+// g_ppc_fetch (the running core's) caches the host mapping (identity or
+// translated — ppc_mmu.c owns the refill, including ISI delivery); fetch
+// never goes through the mode-dependent g_active maps.  Returns false when
+// the fetch raised ISI (pc has been redirected to the vector) or
+// bus-errored (the burndown is zeroed: the loop ends and the epilogue
+// delivers it).  Not for traced code (ppc_step_generic).
 static inline bool ppc_fetch(ppc_t *p, uint32_t *iw) {
     uint32_t pc = p->pc;
-    if (__builtin_expect(pc - p->fetch.lo < p->fetch.span, 1)) {
+    if (__builtin_expect(pc - g_ppc_fetch.lo < g_ppc_fetch.span, 1)) {
         // LE mode munges the fetch like a word load (XOR 4); le_xor is 0
         // otherwise and is refreshed by every refill (an MSR write flushes
         // the window), so the BE path pays one XOR against a cached field.
-        *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ p->fetch.le_xor)));
+        *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ g_ppc_fetch.le_xor)));
         return true;
     }
     // A page seen before: refill the window from the fetch TLB inline.
     if (ppc_fetch_window_hit(p, p->msr, pc)) {
-        *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ p->fetch.le_xor)));
+        *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ g_ppc_fetch.le_xor)));
         return true;
     }
     return ppc_fetch_fill(p, pc, iw);
@@ -664,20 +665,40 @@ static inline __attribute__((always_inline)) void ppc_retire(ppc_t *restrict p, 
 // Table 5-11 clears MSR[IT] on entry and the IT == 0 arm of ppc_fetch_fill
 // always succeeds.
 //
-// With MSR[SE] or MSR[BE] set the instruction may end in the trace
-// exception (ppc_trace_check): this step is the one place trace is
-// delivered, which is why the predecoded loop runs traced code here and the
-// translation tier declines it.
+// With MSR[SE] or MSR[BE] set the fetch hands the instruction to
+// ppc_step_traced, the one place the trace exception is delivered (which is
+// why the predecoded loop runs traced code here and the translation tier
+// declines it).  The window hit, the common case, never sees traced code,
+// so the untraced step pays nothing for it.
+static bool ppc_step_traced(ppc_t *restrict p);
 static inline __attribute__((always_inline)) bool ppc_step_generic(ppc_t *restrict p) {
     p->instruction_pc = p->pc;
-    uint32_t traced = p->msr & (PPC_MSR_SE | PPC_MSR_BE);
+    // No fetch window is ever valid while MSR[SE] or MSR[BE] is set (every
+    // MSR write flushes it, and the traced step leaves none), so a window
+    // miss is where traced code is found
+    if (__builtin_expect(p->pc - g_ppc_fetch.lo >= g_ppc_fetch.span, 0) && (p->msr & (PPC_MSR_SE | PPC_MSR_BE)))
+        return ppc_step_traced(p);
     uint32_t iw;
     if (!ppc_fetch(p, &iw))
         return false;
     p->pc += 4;
     ppc_execute(p, iw);
-    if (__builtin_expect(traced != 0, 0))
-        ppc_trace_check(p, iw, traced);
+    return true;
+}
+
+// The generic step of an instruction that starts with MSR[SE] or MSR[BE]
+// set, out of line: fetched without leaving a window behind, executed, and
+// followed by the trace exception when it is due.
+static __attribute__((noinline)) bool ppc_step_traced(ppc_t *restrict p) {
+    uint32_t traced = p->msr & (PPC_MSR_SE | PPC_MSR_BE);
+    uint32_t iw;
+    bool ok = ppc_fetch_fill(p, p->pc, &iw);
+    ppc_mmu_flush_fetch_window(p); // (traced code keeps no window)
+    if (!ok)
+        return false;
+    p->pc += 4;
+    ppc_execute(p, iw);
+    ppc_trace_check(p, iw, traced);
     return true;
 }
 
@@ -719,6 +740,8 @@ static void ppc_sprint_epilogue(ppc_t *restrict p) {
 static void ppc_pd_run(ppc_t *restrict p, uint32_t *instructions);
 
 void ppc_run(ppc_t *restrict p, uint32_t *instructions) {
+    if (__builtin_expect(g_ppc_fetch_cpu != p, 0))
+        ppc_fetch_activate(p); // this core's window is the one the loops use
     if (predecode_enabled()) {
         ppc_pd_run(p, instructions);
         return;

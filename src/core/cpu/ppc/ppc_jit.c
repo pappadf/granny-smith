@@ -4796,7 +4796,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     }
     uint32_t k = (pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1);
     uint32_t idx = (pc & MEM_PAGE_MASK) >> 2;
-    uint32_t host_adjust = (uint32_t)p->fetch.host_adjust;
+    uint32_t host_adjust = (uint32_t)g_ppc_fetch.host_adjust; // (p is the running core)
     jit_slot_t *s = R->slot[k];
     R->since++;
     if (s && s->volatile_ && s->host_adjust == host_adjust) {
