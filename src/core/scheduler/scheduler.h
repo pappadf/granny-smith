@@ -274,6 +274,12 @@ uint64_t scheduler_event_deadline(struct scheduler *s);
 // Arm a one-shot event at absolute cycle `when` (the scheduler_cpu_cycles
 // clock).  A `when` already past fires at the next dispatch.
 event_t *scheduler_new_cpu_event_at(struct scheduler *s, sched_event_t ev, uint64_t data, uint64_t when);
+// The cycle the earliest queued event of type `ev` is due at, in *when; false
+// when none is queued.  A device whose registers must show an expiry already
+// due when the guest reads or writes them (the access lands between the due
+// cycle and the end of the sprint that reaches it) catches up with it: it
+// cancels the event and runs the expiry itself, dated from this cycle.
+bool scheduler_event_due(const struct scheduler *s, sched_event_t ev, uint64_t *when);
 // The CPU clock in Hz (scheduler_set_frequency): what a device converts its
 // own rate to cycles by when it keeps the remainder itself.
 uint32_t scheduler_frequency(const struct scheduler *s);

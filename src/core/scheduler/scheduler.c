@@ -1211,6 +1211,19 @@ uint64_t scheduler_event_deadline(struct scheduler *s) {
     return s->dispatching ? s->dispatch_deadline : current_cpu_cycles(s);
 }
 
+// The cycle the earliest queued event of type `ev` is due at (see the header).
+bool scheduler_event_due(const struct scheduler *s, sched_event_t ev, uint64_t *when) {
+    if (!s || !ev)
+        return false;
+    for (event_t *e = s->cpu_events; e != NULL; e = e->next) { // sorted: the first is the earliest
+        if (e->type == ev) {
+            *when = e->timestamp;
+            return true;
+        }
+    }
+    return false;
+}
+
 // Schedule an event at an absolute cycle (see the header).
 event_t *scheduler_new_cpu_event_at(struct scheduler *s, sched_event_t ev, uint64_t data, uint64_t when) {
     GS_ASSERT(s != NULL);

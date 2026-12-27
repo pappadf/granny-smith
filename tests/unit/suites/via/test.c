@@ -121,6 +121,14 @@ uint64_t scheduler_event_deadline(scheduler_t *sch) {
     (void)sch;
     return s_deadline;
 }
+// The armed event, when it is of type `ev`, is due at s_armed_at.
+bool scheduler_event_due(const scheduler_t *sch, sched_event_t ev, uint64_t *when) {
+    (void)sch;
+    if (!s_armed_cb || stub_ev_callback(ev) != s_armed_cb)
+        return false;
+    *when = s_armed_at;
+    return true;
+}
 void remove_event(scheduler_t *sch, sched_event_t ev_) {
     event_callback_t callback = stub_ev_callback(ev_);
     (void)callback;
@@ -602,6 +610,25 @@ TEST(test_t1_free_run_reloads_from_deadline) {
     via_delete(via);
 }
 
+// A guest access between a timer's due cycle and its dispatch sees the
+// time-out first: a write that clears T2's flag clears the flag the expiry
+// set, and the expiry does not land after it (the LOS ProFile driver's
+// "load 0, then clear the flag" kill of Timer 2).
+TEST(test_access_catches_up_a_due_timeout) {
+    via_t *via = via_init(NULL, 10, "via_catch_up");
+    ASSERT_TRUE(via != NULL);
+    s_cycles = 1000;
+    wr(via, REG_ACR, 0x00); // T2 one-shot
+    wr(via, REG_T2C_L, 0x00);
+    wr(via, REG_T2C_H, 0x00); // N = 0: due 1.5 phi2 cycles later
+    ASSERT_TRUE(s_armed_cb != NULL);
+    s_cycles = s_armed_at + 3; // the clearing write lands after the due cycle
+    wr(via, REG_IFR, 0x20); // clear T2's flag
+    ASSERT_TRUE((rd(via, REG_IFR) & 0x20) == 0); // cleared, not set again afterwards
+    ASSERT_TRUE(s_armed_cb == NULL); // the expiry ran; nothing left to fire
+    via_delete(via);
+}
+
 // Loading T2 in pulse-counting mode (ACR bit 5) holds the loaded count: pulse
 // counting is not modelled, and an arm left over from interval mode must not
 // keep the counter decrementing from its old start point.
@@ -928,6 +955,7 @@ int main(void) {
     RUN(test_t1l_h_write_clears_t1_flag);
     RUN(test_t1_free_run_rearms);
     RUN(test_t1_free_run_reloads_from_deadline);
+    RUN(test_access_catches_up_a_due_timeout);
     RUN(test_peek_reports_without_clearing);
     RUN(test_register_select_is_four_bits);
     RUN(test_port_publishes_level_changes);
