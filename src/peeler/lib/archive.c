@@ -652,6 +652,38 @@ peel_source_t *peel_open_fork(peel_archive_t *a, int i, int fork, peel_err_t **e
     return s;
 }
 
+peel_source_t *peel_open_fork_verified(peel_archive_t *a, int i, int fork, peel_err_t **err) {
+    *err = NULL;
+    const peel_entry_t *e = peel_entry(a, i);
+    if (!e || e->is_dir) {
+        *err = make_err("no such file in the archive");
+        return NULL;
+    }
+    // Only a stored fork differs: peel_open_fork would give a view of it
+    // (prepare may fill in its offset first, as peel_open_fork's does)
+    if (a->fmt->prepare && a->fmt->prepare(a, i, fork, err) != 0)
+        return NULL;
+    uint64_t off = fork == PEEL_FORK_RSRC ? e->rsrc_off : e->data_off;
+    peel_tier_t tier = fork == PEEL_FORK_RSRC ? e->rsrc_tier : e->data_tier;
+    uint64_t len = fork == PEEL_FORK_RSRC ? e->rsrc_len : e->data_len;
+    bool stored = tier == PEEL_TIER_RANDOM && off != UINT64_MAX && len > 0;
+    if (!stored || !a->fmt->decoder)
+        return peel_open_fork(a, i, fork, err); // decoded (and checked) already, or nothing to check against
+    // The stored bytes through the format's decoder, which copies them and
+    // checks the container's checksum (zip's CRC-32, StuffIt's CRC-16) at
+    // the end: a decode-through source, as for a compressed fork.
+    codec_dec_t *dec = a->fmt->decoder(a, i, fork, err);
+    if (!dec)
+        return *err ? NULL : peel_open_fork(a, i, fork, err);
+    char key[1024];
+    peel_fork_key(a, i, fork, key, sizeof(key));
+    bool exact = !a->fmt->len_exact || a->fmt->len_exact(a, i, fork);
+    peel_source_t *src = decode_source_new(a, i, fork, key, len, exact, PEEL_TIER_EARNED, dec);
+    if (!src)
+        *err = make_err("out of memory opening a fork");
+    return src;
+}
+
 peel_buf_t peel_read_fork(peel_archive_t *a, int i, int fork, peel_err_t **err) {
     *err = NULL;
     const peel_entry_t *e = peel_entry(a, i);

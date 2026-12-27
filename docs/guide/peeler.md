@@ -90,7 +90,10 @@ peel_source_release(src);
   method 15's from the CRC-32 in its own stream; Compact Pro's per-file CRC
   by the fork that ends its coverage). A stored fork (a zip member stored
   without compression, a StuffIt method 0 fork) is a view of the archive and
-  is not checked. The buffer API drains the same decoders for every format.
+  is not checked: random access is its price.  `peel_open_fork_verified`
+  opens one through the format's decoder instead, so the archive's checksum
+  of it is checked once it has been read through; `files.archive.import`
+  copies an image that way, and browsing keeps the views. The buffer API drains the same decoders for every format.
   A plain gzip stream
   states no reliable size -- its tail ISIZE names only the last member,
   modulo 4 GiB -- so the listing shows that as a hint (as `gzip -l` does)

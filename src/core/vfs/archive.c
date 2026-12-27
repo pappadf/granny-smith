@@ -345,11 +345,14 @@ static int work_archive_import(io_leaf_t *j) {
         return -EIO;
     }
     a = peel_open(arc, &import_sink_ops, k, &pe);
-    source_t *fork = a ? peel_open_fork(a, pick, PEEL_FORK_DATA, &pe) : NULL;
+    // Verified: a stored member is copied through its format's decoder, so
+    // the archive's checksum of it is checked as for a compressed one
+    // (only a format that stores none gives a view)
+    source_t *fork = a ? peel_open_fork_verified(a, pick, PEEL_FORK_DATA, &pe) : NULL;
     int rc = fork ? 0 : -EIO;
     uint64_t len = fork ? source_size(fork) : 0;
     if (fork && source_tier(fork) == GS_TIER_RANDOM) {
-        // Stored: a view of the archive; copy it across.
+        // Stored with no checksum: a view of the archive; copy it across.
         uint8_t *buf = malloc(1u << 20);
         rc = buf ? 0 : -ENOMEM;
         for (uint64_t at = 0; !rc && at < len;) {
@@ -367,8 +370,8 @@ static int work_archive_import(io_leaf_t *j) {
         }
         free(buf);
     } else if (fork && len > 0) {
-        // Compressed: one byte at the end drives the whole decode through
-        // the sink, a piece at a time.
+        // Compressed, or stored and checked: one byte at the end drives the
+        // whole decode through the sink, a piece at a time.
         uint8_t last;
         if (source_read(fork, len - 1, &last, 1) != 1)
             rc = k->err ? k->err : -EIO;
