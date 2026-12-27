@@ -70,6 +70,68 @@ int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len);
 void stmt_reset(stmt_asm_t *a);
 void stmt_free(stmt_asm_t *a);
 
+// === Statements from a stream ===
+// The one reader of statements from a descriptor, shared by --script-stdin,
+// the REPL and each daemon client: a line reader over the descriptor, and a
+// pump that assembles its lines into statements and runs each one.  What
+// differs between the three is what the flags say, and nothing else.
+
+// Newline-ended lines from `fd` (stdin, a client socket).  A line, and so
+// the buffer, never grows past STMT_MAX: a longer one is dropped to its end
+// and reported once.
+typedef struct line_reader {
+    int fd;
+    char *buf;
+    size_t len, cap;
+    size_t taken; // bytes at the front already handed out as lines
+    bool eof; // the descriptor said end of input
+    bool lost; // a read failed: no more input will come
+    bool skipping; // dropping the rest of a line longer than STMT_MAX
+} line_reader_t;
+
+// Wait up to `timeout_ms` (-1: until there is some) for input and read what
+// there is.  Returns whether bytes arrived.
+bool line_reader_fill(line_reader_t *r, int timeout_ms);
+
+// The next line (without its newline; *line points into the reader until the
+// next call): 1; at end of input the unterminated rest is the last line.
+// 0: no whole line yet.  -1: a line longer than STMT_MAX was dropped.
+int line_reader_next(line_reader_t *r, const char **line, size_t *len);
+
+// Release the reader's buffer (the descriptor is the caller's)
+void line_reader_free(line_reader_t *r);
+
+// What a stream's statements get besides running
+#define STMT_ECHO         0x1u // print "> statement" before running it (--script-stdin)
+#define STMT_REPEAT_EMPTY 0x2u // an empty line repeats the last command (--script-stdin)
+#define STMT_PROMPT       0x4u // "... " while a statement is open (the REPL)
+
+// Lines to statements to runs.  A line starting with `#` outside a
+// statement is a comment on every stream; inside one (a Lua chunk running
+// on, where `#` is the length operator) it is part of the statement.
+typedef struct stmt_pump {
+    stmt_asm_t a;
+    unsigned flags; // STMT_*
+    int (*run)(void *ctx, const char *stmt); // runs one statement: 0 ok, -1 failed
+    void *ctx;
+    char *last; // the last command's line (STMT_REPEAT_EMPTY)
+    bool failed; // a statement failed, or input was refused
+} stmt_pump_t;
+
+// Feed one line read from the stream (a statement it completes runs now)
+void stmt_pump_line(stmt_pump_t *p, const char *line, size_t len);
+
+// The reader dropped a line longer than STMT_MAX: say so, and drop the
+// statement it belonged to
+void stmt_pump_too_long(stmt_pump_t *p);
+
+// End of input: a statement still open is reported, never run or dropped
+// silently
+void stmt_pump_end(stmt_pump_t *p);
+
+// Release the pump's buffers
+void stmt_pump_free(stmt_pump_t *p);
+
 // === The daemon (headless_daemon.c) ===
 
 #define DAEMON_DEFAULT_PORT 6800 // Motorola 68xx heritage
