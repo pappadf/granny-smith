@@ -34,6 +34,8 @@ check("iicx+824gc", 30000000)
 machine.boot{model = "pm7500", ram = 32768, rom = "../../data/roms/pm7500-pm8500-pm9500-96cd923d.rom"}
 check("pm7500", 300000000)
 machine.boot{model = "pm9500", ram = 32768, pci_card = "mach64_gx", rom = "../../data/roms/pm7500-pm8500-pm9500-96cd923d.rom"}
-check("pm9500+mach64_gx", 300000000)
+-- The 9500 runs at 150 MHz on a 50 MHz bus (F15), so the ROM's timed waits
+-- take more instructions: the card's first frame lands between 300M and 350M.
+check("pm9500+mach64_gx", 400000000)
 
 quit()
