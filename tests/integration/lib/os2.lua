@@ -123,8 +123,8 @@ function os2_screen(golden, ceiling, regen_at)
     error(F"${golden}: not reached in ${ceiling} instructions; ttya said: ${OS2_LOG}")
 end
 
--- One key on the ADB keyboard.  OS/2's ADB driver takes keyboard.press
--- (both transitions in one auto-poll) as one keystroke.
+-- One key on the ADB keyboard (keyboard.press: down and up in reports of
+-- their own).
 function os2_key(name)
     machine.input.keyboard.press(name)
     machine.scheduler.run(100000000)
