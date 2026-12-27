@@ -28,6 +28,7 @@
 
 #include "checkpoint.h"
 #include "dbdma.h"
+#include "ether_common.h"
 #include "line.h"
 
 #include <stdbool.h>
@@ -103,13 +104,16 @@ void bmac_get_mac(const bmac_t *b, uint8_t mac[6]);
 uint32_t bmac_tx_frames(const bmac_t *b);
 uint32_t bmac_rx_frames(const bmac_t *b);
 
-// The last frame the transmitter sent (padded to 60 bytes, no FCS): its
-// length, at most `max` bytes copied.  0 before the first.
-int bmac_last_tx(const bmac_t *b, uint8_t *buf, int max);
+// The cable (ether_common.h): the link the transmitter puts each frame on
+// (padded to 60 bytes, no FCS; not in loopback; NULL: none), and the link
+// whose far end delivers into bmac_wire_rx.
+void bmac_attach_wire(bmac_t *b, const ether_link_t *wire);
+ether_link_t bmac_rx_link(bmac_t *b);
+// The link bmac_attach_wire attached
+const ether_link_t *bmac_wire(const bmac_t *b);
 
-// Offer a frame (destination address first, no FCS) to the receiver, as
-// if it had arrived on the wire.  It passes the address filter or is
-// dropped; true when it was queued.
-bool bmac_receive(bmac_t *b, const uint8_t *frame, int len);
+// A frame arrives on the cable (destination address first, no FCS).  It
+// passes the address filter or is dropped; true when it was queued.
+bool bmac_wire_rx(bmac_t *b, const uint8_t *frame, int len);
 
 #endif // GS_CORE_PERIPHERALS_BMAC_H

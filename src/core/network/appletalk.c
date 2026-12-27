@@ -9,6 +9,7 @@
 // ============================================================================
 
 #include "appletalk.h"
+#include "ether_common.h"
 #include "iw_printer.h"
 #include "system_internal.h"
 
@@ -231,8 +232,7 @@ typedef struct {
 // What the network knows of the Ethernet cable: the port's hooks, the
 // host's address on it, and the stations it has heard.
 typedef struct {
-    atalk_ether_send_fn send; // NULL: no Ethernet port attached
-    void *ctx;
+    ether_link_t to_nic; // the controller's receive side (no hook: no Ethernet port attached)
     uint16_t net; // the host's network number on the cable (the guest's)
     bool net_known;
     uint8_t guest_mac[6]; // the last station heard: the default destination
@@ -584,9 +584,6 @@ static uint32_t s_in_span;
 // ATP end it carries waits for (the frame reaches the stack at its start)
 static uint32_t s_wire_pkt;
 static double s_wire_ns;
-// What the datagram ddp_send is about to send logs above the link, set by
-// the ATP senders around the call (tx_log_t)
-static tx_log_t s_tx;
 
 // Numbers a new packet: a frame in, or a datagram or control frame out
 static uint32_t pkt_new(void) {
@@ -1683,10 +1680,10 @@ const atalk_stats_t *atalk_get_stats(void) {
 // Returns 0 once the frame is on the link, -1 if it could not be sent (the
 // stack is detached, the guest's driver is not up, or the payload will not
 // fit a DDP packet).  Callers that originate traffic report that upwards.
-static int ddp_send(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *data, int size) {
-    // What the datagram logs above the link, logged as its frame goes out
-    tx_log_t tx = s_tx;
-    s_tx = (tx_log_t){0};
+// `log` is what the datagram logs above the link (an ATP packet's
+// transaction), logged as its frame goes out; NULL: nothing.
+static int ddp_send(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *data, int size, const tx_log_t *log) {
+    tx_log_t tx = log ? *log : (tx_log_t){0};
     // A datagram with no data is legal (DDP carries 0-586 bytes)
     if (!header || size < 0 || size > DDP_MAX_DATA_SIZE || (size > 0 && !data))
         return -1;
@@ -1727,7 +1724,7 @@ int atalk_ddp_send_to(const atalk_socket_addr_t *dest, uint8_t src_socket, uint8
         return -1; // no machine on the cable, or it is detached from the link
     ddp_header_t ddp;
     ddp_header_to(&ddp, dest, src_socket, ddp_type, len);
-    return ddp_send(c, &ddp, data, len);
+    return ddp_send(c, &ddp, data, len, NULL);
 }
 
 // Process an incoming DDP packet and dispatch to appropriate protocol handler
@@ -1777,7 +1774,7 @@ static void ddp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_
         ddp_setup_reply(ddp, &reply);
         reply.type = DDP_AEP;
         LOG(3, "AEP: echoing %zu bytes", len);
-        ddp_send(c, &reply, echo, (int)len);
+        ddp_send(c, &reply, echo, (int)len, NULL);
         break;
     }
 
@@ -1864,11 +1861,19 @@ static const uint8_t k_elap_snap_ddp[ELAP_LLC_SIZE] = {0xAA, 0xAA, 0x03, 0x08, 0
 static const uint8_t k_elap_snap_aarp[ELAP_LLC_SIZE] = {0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x80, 0xF3};
 static const uint8_t k_elap_broadcast[6] = {0x09, 0x00, 0x07, 0xFF, 0xFF, 0xFF}; // AppleTalk broadcast
 
-void atalk_conn_attach_ether(atalk_conn_t *c, atalk_ether_send_fn send, void *ctx) {
+void atalk_conn_attach_ether(atalk_conn_t *c, const ether_link_t *to_nic) {
     if (!c)
         return;
-    c->ether.send = send;
-    c->ether.ctx = ctx;
+    c->ether.to_nic = to_nic ? *to_nic : (ether_link_t){0};
+}
+
+// The controller's transmit side: into the network
+static void ether_link_in(void *ctx, const uint8_t *frame, int len) {
+    atalk_conn_ether_input((atalk_conn_t *)ctx, frame, (size_t)len);
+}
+
+ether_link_t atalk_conn_ether_link(atalk_conn_t *c) {
+    return (ether_link_t){.tx = ether_link_in, .ctx = c};
 }
 
 // Remember that (net, node) is at `mac`.
@@ -1913,7 +1918,7 @@ static bool aarp_resolve(const atalk_conn_t *c, uint16_t net, uint8_t node, uint
 
 // Put one 802.3 frame with `snap` and `payload` on the cable to `dst`.
 static int elap_wire_send(atalk_conn_t *c, const uint8_t dst[6], const uint8_t *snap, const uint8_t *payload, int len) {
-    if (!c->enabled || !c->ether.send) {
+    if (!c->enabled || !c->ether.to_nic.tx) {
         c->stats.tx_dropped++;
         return -1;
     }
@@ -1937,7 +1942,7 @@ static int elap_wire_send(atalk_conn_t *c, const uint8_t dst[6], const uint8_t *
               is_ddp ? FRAME_DDP_EXT : FRAME_AARP, (size_t)(ELAP_HEADER_SIZE + len), ATALK_PORT_ETHER);
     atalk_capture_frame(ATALK_PORT_ETHER, frame, (size_t)(ELAP_HEADER_SIZE + len), (double)atalk_now_ns());
     c->stats.elap_tx++;
-    c->ether.send(c->ether.ctx, frame, (size_t)(ELAP_HEADER_SIZE + len));
+    ether_link_send(&c->ether.to_nic, frame, ELAP_HEADER_SIZE + len);
     return 0;
 }
 
@@ -2757,7 +2762,7 @@ static void nbp_send(atalk_conn_t *c, const ddp_header_t *ddp_header, const nbp_
             (unsigned)nbp_header->nbp_id, size);
     }
     LOG_INDENT(4);
-    if (ddp_send(c, ddp_header, buffer, size) == 0)
+    if (ddp_send(c, ddp_header, buffer, size, NULL) == 0)
         log_nbp(ATALK_DIR_OUT, ATALK_HOST_NODE, ddp_header->llap.dst, buffer, (size_t)size);
     LOG_INDENT(-4);
 
@@ -3031,9 +3036,9 @@ static void atp_send_trel(atalk_conn_t *c, const atp_request_handle_t *req) {
     atp_encode_header(buffer, ATP_CONTROL_TREL, 0, req->tid, NULL);
     ddp_header_t ddp;
     ddp_header_to(&ddp, &req->dest, req->src_socket, DDP_ATP, (int)sizeof(buffer));
-    s_tx = (tx_log_t){.atp = atp_log_on(), .span = req->span, .parent = req->parent};
+    tx_log_t tx = {.atp = atp_log_on(), .span = req->span, .parent = req->parent};
     uint32_t prev = atalk_log_set_parent(req->span);
-    ddp_send(c, &ddp, buffer, sizeof(buffer));
+    ddp_send(c, &ddp, buffer, sizeof(buffer), &tx);
     atalk_log_set_parent(prev);
     LOG_ATP(4, "ATP: sent TRel tid=0x%04X srcSock=%u dstSock=%u", req->tid, (unsigned)req->src_socket,
             (unsigned)req->dest.socket);
@@ -3053,10 +3058,10 @@ static void atp_send_request_packets(atalk_conn_t *c, atp_request_handle_t *req,
     if (!req->span && log_event_on(&atp_ev_treq))
         req->span = log_span_new();
     // Its treq is logged when its first frame goes on the wire (tx_log_t)
-    s_tx = (tx_log_t){
+    tx_log_t tx = {
         .atp = atp_log_on(), .retry = retry, .one_way = req->one_way, .span = req->span, .parent = req->parent};
     uint32_t prev = atalk_log_set_parent(req->span);
-    ddp_send(c, &ddp, atp_buf, total);
+    ddp_send(c, &ddp, atp_buf, total, &tx);
     atalk_log_set_parent(prev);
     LOG_ATP(4, "ATP: sent TReq tid=0x%04X srcSock=%u dstSock=%u bitmap=0x%02X", req->tid, (unsigned)req->src_socket,
             (unsigned)req->dest.socket, (unsigned)bitmap);
@@ -3292,8 +3297,8 @@ static void atp_xo_send_cached(atalk_conn_t *c, atp_xo_entry_t *entry, const ddp
         // bitmap=0x00: peer received all packets, resend the last (EOM) packet
         for (int i = ATP_MAX_RESPONSE_FRAGMENTS - 1; i >= 0; i--) {
             if (entry->packets[i].valid) {
-                s_tx = (tx_log_t){.atp = atp_log_on(), .retry = true, .span = entry->span};
-                ddp_send(c, &reply, entry->packets[i].bytes, entry->packets[i].len);
+                tx_log_t tx = {.atp = atp_log_on(), .retry = true, .span = entry->span};
+                ddp_send(c, &reply, entry->packets[i].bytes, entry->packets[i].len, &tx);
                 break;
             }
         }
@@ -3305,8 +3310,8 @@ static void atp_xo_send_cached(atalk_conn_t *c, atp_xo_entry_t *entry, const ddp
                 continue;
             if (!(bitmap & (1u << slot->seq)))
                 continue;
-            s_tx = (tx_log_t){.atp = atp_log_on(), .retry = true, .span = entry->span};
-            ddp_send(c, &reply, slot->bytes, slot->len);
+            tx_log_t tx = {.atp = atp_log_on(), .retry = true, .span = entry->span};
+            ddp_send(c, &reply, slot->bytes, slot->len, &tx);
         }
     }
     atalk_log_set_parent(prev);
@@ -3357,9 +3362,9 @@ int atp_responder_send_packets(const ddp_header_t *request_ddp, const atp_packet
             memcpy(&buffer[total], desc->payload, (size_t)desc->payload_len);
         total += desc->payload_len;
         // Its tresp ends the transaction once its frame is through (tx_log_t)
-        s_tx = (tx_log_t){.atp = atp_log_on(), .span = request_atp->span};
+        tx_log_t tx = {.atp = atp_log_on(), .span = request_atp->span};
         uint32_t prev = atalk_log_set_parent(request_atp->span);
-        ddp_send(c, &reply, buffer, total);
+        ddp_send(c, &reply, buffer, total, &tx);
         atalk_log_set_parent(prev);
         if (xo_index >= 0)
             atp_xo_store_packet(&c->xo_entries[xo_index], (uint8_t)i, buffer, total);
@@ -3568,10 +3573,13 @@ static uint32_t atp_in_span(atalk_conn_t *c, const ddp_header_t *ddp, const atp_
 // The parent of an inbound frame whose DDP datagram (short or extended
 // header) starts at `d`: the ATP transaction it carries, as outbound frames
 // name theirs.  A new request's span is taken now, so the frame, its
-// datagram and the request share it.  0 for anything else.
+// datagram and the request share it.  0 for anything else, and 0 without a
+// lookup while the ATP records are off: no transaction has a span then.
 static uint32_t inbound_frame_parent(atalk_conn_t *c, const uint8_t *d, size_t len, bool extended) {
     s_in_pkt = s_pkt;
     s_in_span = 0;
+    if (!atp_log_on())
+        return 0;
     size_t hdr = extended ? DDP_EXTENDED_HEADER_SIZE : DDP_SHORT_HEADER_SIZE;
     if (len < hdr + 8)
         return 0; // no ATP header

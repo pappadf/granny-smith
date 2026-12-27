@@ -379,15 +379,18 @@ void atalk_conn_checkpoint(const atalk_conn_t *conn, checkpoint_t *checkpoint);
 //
 // A machine whose Ethernet controller is cabled to the network attaches its
 // port to its connection: the network sends frames to the machine through
-// `send` (an 802.3 frame, destination address first, no FCS), and the
-// machine hands every frame its controller puts on the cable to
-// atalk_conn_ether_input.  The network speaks EtherTalk Phase 2 there:
-// ELAP (802.2 LLC/SNAP, protocol $809B) carrying extended DDP, and AARP
-// ($80F3) to resolve and defend the host's AppleTalk address.  With no
-// router on the cable the guest keeps an address in the startup range, and
-// the host takes its node on the guest's network.  NULL detaches the port.
-typedef void (*atalk_ether_send_fn)(void *ctx, const uint8_t *frame, size_t len);
-void atalk_conn_attach_ether(atalk_conn_t *conn, atalk_ether_send_fn send, void *ctx);
+// `to_nic` (the controller's receive link, ether_common.h: an 802.3 frame,
+// destination address first, no FCS), and the controller transmits into
+// atalk_conn_ether_link -- the same cable, the other direction.  The
+// network speaks EtherTalk Phase 2 there: ELAP (802.2 LLC/SNAP, protocol
+// $809B) carrying extended DDP, and AARP ($80F3) to resolve and defend the
+// host's AppleTalk address.  With no router on the cable the guest keeps an
+// address in the startup range, and the host takes its node on the guest's
+// network.  NULL detaches the port.
+struct ether_link;
+void atalk_conn_attach_ether(atalk_conn_t *conn, const struct ether_link *to_nic);
+// The link a controller transmits into (atalk_conn_ether_input).
+struct ether_link atalk_conn_ether_link(atalk_conn_t *conn);
 // A frame the machine's controller transmitted; only the plugged-in,
 // enabled connection acts on it.
 void atalk_conn_ether_input(atalk_conn_t *conn, const uint8_t *frame, size_t len);

@@ -80,7 +80,7 @@ typedef struct quadra040 {
     struct asc *asc; // EASC (ASC-compatible core)
     struct dafb *dafb; // DAFB(-compatible) built-in video
     struct scsi_53c96 *scsi96; // the (first) NCR 53C96
-    struct sonic *sonic; // DP83932 SONIC Ethernet (no wire); NULL on a board without one
+    struct sonic *sonic; // DP83932 SONIC Ethernet, cabled to the AppleTalk network; NULL on a board without one
     yancc_t *yancc; // the YANCC / Kiwi NuBus bridge (machine.board.nubus_bridge); NULL: no NuBus
     // The board's own state
     uint8_t sonic_byte2; // high byte latched from an in-flight SONIC register write

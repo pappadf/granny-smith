@@ -217,9 +217,10 @@ patch: its offsets are the Rev C firmware's.
 
 ## 5. Known debts
 
-- **BMAC has no wire**: frames go nowhere unless looped back, and only
-  `machine.board.grackle.heathrow.ethernet.receive` delivers one.  Mac OS 9 networking over it is
-  unexercised.
+- **BMAC networking is unexercised**: the cell is cabled to the AppleTalk
+  network, but its transceiver reports the link down (`link`, the default),
+  so the guest does not use it; Mac OS 9 EtherTalk over it has not been
+  run.
 - **LocalTalk on the SCC through DBDMA** is exercised as far as an
   AppleShare login and volume list; what the ESCC register at `+$A0` does
   is not known, and writes to it are dropped.
