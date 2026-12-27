@@ -75,6 +75,9 @@ echo "core-layering: OK — no path fabrication in the ROM/vROM loader areas"
 # imported by every family that builds one (adb_transceiver_class through
 # via_class below), and a dry run (machine_describe) names the nodes a
 # construct or the machine makes itself (host_input_class, scsi_device_class).
+# The CPU binds its children's classes, which live with their state: the
+# FPU's (fpu.c) and the MMUs' (pmmu030_class, pmmu851_class in mmu.c,
+# mmu040_class in mmu040.c), named by cpu.c.
 ALLOWED_EXTERNAL_CLASSES="
 adb_transceiver_class
 atalk_link_class
@@ -87,6 +90,7 @@ dbdma_class
 display_fb_class
 egret_object_class
 find_class
+fpu_class
 gos_ata_class
 gos_bmac_class
 gos_grackle_class
@@ -104,6 +108,7 @@ lisa_mmu_class
 mace_class
 memory_class
 mesh_class
+mmu040_class
 mouse_object_class
 ncr53c96_class
 nubus_class
@@ -114,6 +119,8 @@ pdm_bart_class
 pdm_hmc_class
 pdm_swim3_class
 pdm_video_class
+pmmu030_class
+pmmu851_class
 rbv_class
 rtc_class
 scc_class
