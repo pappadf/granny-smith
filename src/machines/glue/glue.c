@@ -310,9 +310,10 @@ static void glue_setup(struct object *self, config_t *cfg) {
     glue_state_t *st = machine_built_child(cfg, self, "board");
     m68k_board_core_construct(cfg, self, &st->core);
 
-    // The CPU's MMU, strapped by the board: TT1 is a 68030 PMMU register (the
-    // Macintosh II's MC68851 has none, and the AMU is no translation unit).
-    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, board->desc->rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
+    // The CPU's MMU, strapped by the board with its bus-timeout window.  No
+    // TT register is preset: reset clears TT0/TT1.E and this ROM never loads
+    // them, so the ROM's tables govern slot space (CORE-003).
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, board->desc->rom_base);
 
     // Slot space is machine.nubus's claim (nubus_decode_claim)
     glue_memory_layout(st, board->desc);

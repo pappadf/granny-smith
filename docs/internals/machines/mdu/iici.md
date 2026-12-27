@@ -66,8 +66,8 @@ declaration ROM: the boot ROM drives the video from the hard-coded
   path to the screen lands where the renderer reads — the same model as the
   IIsi. There is no private VRAM and no host region at `$FBB00000`.
 - The machine does not preset TT1. Reset leaves TT0/TT1 disabled and this
-  ROM never loads them, so the ROM's tables govern slot space; the GLUE
-  machines' identity TT1 for `$F0`–`$FF` would send supervisor screen
+  ROM never loads them, so the ROM's tables govern slot space (as on every
+  II-family machine); an identity TT1 for `$F0`–`$FF` would send supervisor screen
   writes past Bank A.
 - The default monitor sense is `6` (binary 110 = 13" RGB) → 640×480, at
   1/2/4/8 bpp selected via `RvMonP`; the 15" Portrait (sense `1`) gives

@@ -77,6 +77,19 @@ construction, in two halves:
   every offset is a backward self-relative reference) and computes the
   Format-Block CRC in C — the job the old `crc.py` did at build time.
 
+- **Two sisters per monitor where the family declares `f32BitMode`** (the
+  8•24, 24AC and GC personalities): the functional sResource at the row's
+  spID, with `f32BitMode`, and a 24-bit sister at the spID with bit 4 set
+  (`$A6` / `$B6`), the same modes without it.  The Slot Manager gives an
+  `f32BitMode` sResource its device base in the 32-bit form (`$Fs000000`),
+  which a 24-bit system's code reaches as low RAM; the sister's base is the
+  `$Fss00000` form.  `PrimaryInit` keeps the 24-bit sister on a machine
+  whose ROM has no 32-bit QuickDraw (ROM version below `$067C`: the II,
+  IIx, IIcx, SE/30), and the `f32BitMode` family otherwise (`GS_SISTER24`),
+  and records the family's own spID in slot PRAM, as Apple's 8•24 ROM boots
+  its `$Bx` family on a IIcx while PRAM names `$A6`.  The driver's
+  `csBaseAddr` gives a 24-bit caller the `$Fss` form too.
+
 - The **68K code blocks** — `PrimaryInit`, the `DRVR`, and the GC's
   `SecondaryInit` — are per-personality fragments under
   `src/core/peripherals/nubus/vrom68k/`, assembled by the core build (see

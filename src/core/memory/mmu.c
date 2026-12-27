@@ -583,9 +583,6 @@ mmu_state_t *mmu_init(void) {
 void mmu_set_board_strap(mmu_state_t *mmu, const mmu_board_strap_t *strap) {
     if (!mmu || !strap)
         return;
-    // TT1 is a 68030 PMMU register: the MC68851 has none
-    if (mmu->pmmu_model == MMU_PMMU_68030)
-        mmu->tt1 = mmu->tt1_board = strap->tt1;
     mmu->fault_lo = strap->fault_lo;
     mmu->fault_hi = strap->fault_hi;
     mmu->icache_hold_enabled = strap->icache_hold;

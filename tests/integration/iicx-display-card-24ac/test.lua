@@ -20,7 +20,10 @@
 --
 -- The debug memory.poke/peek path dispatches to device callbacks, so we
 -- can drive the engine exactly as the cdev would and check the
--- resulting VRAM against hand-computed values.  A fresh machine.boot
+-- resulting VRAM against hand-computed values.  Every access names the
+-- "physical" space: card registers are bus addresses, and once the ROM
+-- has its MMU on, a logical $F9xxxxxx goes through its tables (in 24-bit
+-- mode they fold it elsewhere; no TT register maps slot space).  A fresh machine.boot
 -- leaves the card at its 8 bpp power-on default.
 -- =====================================================================
 machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", rom = vars.ROM}
@@ -29,30 +32,30 @@ assert(machine.id == "iicx", "machine.id != iicx")
 -- Card present + engine status: STATUS[2:0] = depth code 2 (8 bpp power-on
 -- default — vrom RE depth ladder), STATUS[3] = class bit (large-VRAM) → low
 -- nibble 0x0A.  CONFIG[0] = geometry variant.
-assert((machine.memory.peek.b(0xF9D00402) & 0x0F) == 0x0A, "STATUS low nibble != 0x0A (card absent / wrong depth)")
-assert(machine.memory.peek.b(0xF9D40402) == 0x01, "CONFIG (geometry variant) != 0x01")
+assert((machine.memory.peek.b(0xF9D00402, "physical") & 0x0F) == 0x0A, "STATUS low nibble != 0x0A (card absent / wrong depth)")
+assert(machine.memory.peek.b(0xF9D40402, "physical") == 0x01, "CONFIG (geometry variant) != 0x01")
 
 -- --- Fill: load a 4-byte pattern operand, commit, then run-length fill ---
 -- CONTROL=$01 (fill); operand=$AABBCCDD; commit ($4 written twice through
 -- the aperture's +0x400000 alias); then write the run length (16) through
 -- the active bank at dest 0 → 16 bytes filled with the operand pattern.
-machine.memory.poke.b(0xF9D40403, 0x01)
-machine.memory.poke.l(0xF93FE000, 0xAABBCCDD)
-machine.memory.poke.l(0xF97FE000, 0x04)
-machine.memory.poke.l(0xF97FE000, 0x04)
-assert(machine.memory.peek.l(0xF93FE000) == 0xAABBCCDD, "operand aperture read-back mismatch")
-machine.memory.poke.l(0xF9400000, 0x10)
-assert(machine.memory.peek.l(0xF9000000) == 0xAABBCCDD, "fill: word 0 not operand pattern")
-assert(machine.memory.peek.l(0xF900000C) == 0xAABBCCDD, "fill: word 3 not operand pattern")
-assert(machine.memory.peek.l(0xF9000010) == 0x00000000, "fill: overran the 16-byte run")
+machine.memory.poke.b(0xF9D40403, 0x01, "physical")
+machine.memory.poke.l(0xF93FE000, 0xAABBCCDD, "physical")
+machine.memory.poke.l(0xF97FE000, 0x04, "physical")
+machine.memory.poke.l(0xF97FE000, 0x04, "physical")
+assert(machine.memory.peek.l(0xF93FE000, "physical") == 0xAABBCCDD, "operand aperture read-back mismatch")
+machine.memory.poke.l(0xF9400000, 0x10, "physical")
+assert(machine.memory.peek.l(0xF9000000, "physical") == 0xAABBCCDD, "fill: word 0 not operand pattern")
+assert(machine.memory.peek.l(0xF900000C, "physical") == 0xAABBCCDD, "fill: word 3 not operand pattern")
+assert(machine.memory.peek.l(0xF9000010, "physical") == 0x00000000, "fill: overran the 16-byte run")
 
 -- --- Solid fill at a non-zero destination (operand = colour ×4) ---
-machine.memory.poke.l(0xF93FE000, 0xCCCCCCCC)
-machine.memory.poke.l(0xF97FE000, 0x04)
-machine.memory.poke.l(0xF9401000, 0x08)
-assert(machine.memory.peek.l(0xF9001000) == 0xCCCCCCCC, "solid fill: word 0")
-assert(machine.memory.peek.l(0xF9001004) == 0xCCCCCCCC, "solid fill: word 1")
-assert(machine.memory.peek.l(0xF9001008) == 0x00000000, "solid fill: overran the 8-byte run")
+machine.memory.poke.l(0xF93FE000, 0xCCCCCCCC, "physical")
+machine.memory.poke.l(0xF97FE000, 0x04, "physical")
+machine.memory.poke.l(0xF9401000, 0x08, "physical")
+assert(machine.memory.peek.l(0xF9001000, "physical") == 0xCCCCCCCC, "solid fill: word 0")
+assert(machine.memory.peek.l(0xF9001004, "physical") == 0xCCCCCCCC, "solid fill: word 1")
+assert(machine.memory.peek.l(0xF9001008, "physical") == 0x00000000, "solid fill: overran the 8-byte run")
 
 -- --- Block copy (CONTROL=$7F): VRAM→VRAM via the two-write handshake ---
 -- The driver (ScrollRect / CopyBits) latches a SOURCE with a no-flag write to
@@ -60,43 +63,43 @@ assert(machine.memory.peek.l(0xF9001008) == 0x00000000, "solid fill: overran the
 -- DEST.  (NOT "the written longword is the source pixels" — that older model
 -- stored the command words as pixels and tore scrolled windows.)  Seed source
 -- pixels at 0x200, copy 8 bytes to 0x4000.
-machine.memory.poke.l(0xF9000200, 0x11223344)
-machine.memory.poke.l(0xF9000204, 0x55667788)
-machine.memory.poke.b(0xF9D40403, 0x7F)
-machine.memory.poke.l(0xF9400200, 0x00000008)
-machine.memory.poke.l(0xF9404000, 0x40000008)
-assert(machine.memory.peek.l(0xF9004000) == 0x11223344, "block copy: long 0")
-assert(machine.memory.peek.l(0xF9004004) == 0x55667788, "block copy: long 1")
-assert(machine.memory.peek.l(0xF9004008) == 0x00000000, "block copy: overran the 8-byte run")
+machine.memory.poke.l(0xF9000200, 0x11223344, "physical")
+machine.memory.poke.l(0xF9000204, 0x55667788, "physical")
+machine.memory.poke.b(0xF9D40403, 0x7F, "physical")
+machine.memory.poke.l(0xF9400200, 0x00000008, "physical")
+machine.memory.poke.l(0xF9404000, 0x40000008, "physical")
+assert(machine.memory.peek.l(0xF9004000, "physical") == 0x11223344, "block copy: long 0")
+assert(machine.memory.peek.l(0xF9004004, "physical") == 0x55667788, "block copy: long 1")
+assert(machine.memory.peek.l(0xF9004008, "physical") == 0x00000000, "block copy: overran the 8-byte run")
 -- A no-flag write only latches — it must NOT store its value as pixels.
-assert(machine.memory.peek.l(0xF9000200) == 0x11223344, "source-latch write must not corrupt VRAM")
+assert(machine.memory.peek.l(0xF9000200, "physical") == 0x11223344, "source-latch write must not corrupt VRAM")
 -- Reading the active-bank alias returns the underlying passive VRAM.
-assert(machine.memory.peek.l(0xF9404000) == 0x11223344, "active-bank alias read != passive VRAM")
+assert(machine.memory.peek.l(0xF9404000, "physical") == 0x11223344, "active-bank alias read != passive VRAM")
 
 -- --- Backward copy (bit 31): the latch and each execute name the LAST
 -- longword of the run, and the source pointer steps down (errata E11).  The
 -- driver splits a copy across an 8 KB bank boundary into two executes from
 -- one latch: 16 bytes from 0x300 to 0x6000, as 8 + 8.
-for i = 0, 3 do machine.memory.poke.l(0xF9000300 + 4 * i, 0xA0A0A0A0 + i) end
-machine.memory.poke.l(0xF9400300 + 12, 0x00000010)   -- latch: src's last longword
-machine.memory.poke.l(0xF9406000 + 12, 0xC0000008)   -- execute: the upper 8 bytes
-machine.memory.poke.l(0xF9406000 + 4, 0xC0000008)    -- execute: the lower 8, source stepped down
+for i = 0, 3 do machine.memory.poke.l(0xF9000300 + 4 * i, 0xA0A0A0A0 + i, "physical") end
+machine.memory.poke.l(0xF9400300 + 12, 0x00000010, "physical")   -- latch: src's last longword
+machine.memory.poke.l(0xF9406000 + 12, 0xC0000008, "physical")   -- execute: the upper 8 bytes
+machine.memory.poke.l(0xF9406000 + 4, 0xC0000008, "physical")    -- execute: the lower 8, source stepped down
 for i = 0, 3 do
-    assert(machine.memory.peek.l(0xF9006000 + 4 * i) == 0xA0A0A0A0 + i, F"backward copy: long ${i}")
+    assert(machine.memory.peek.l(0xF9006000 + 4 * i, "physical") == 0xA0A0A0A0 + i, F"backward copy: long ${i}")
 end
-assert(machine.memory.peek.l(0xF9005FFC) == 0, "backward copy: wrote below the run")
-assert(machine.memory.peek.l(0xF9006010) == 0, "backward copy: wrote above the run")
+assert(machine.memory.peek.l(0xF9005FFC, "physical") == 0, "backward copy: wrote below the run")
+assert(machine.memory.peek.l(0xF9006010, "physical") == 0, "backward copy: wrote above the run")
 
 -- --- 1152x870 at 32 bpp: the raster ($3D2C00 bytes) runs above $380000, and
 -- an engine fill there is a fill, not an aperture command. ---
 machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", video_mode = "rgb_1152x870_32bpp", rom = vars.ROM}
 assert(machine.screen.source.width == 1152 and machine.screen.source.depth == 32, "1152x870x32 power-on geometry")
-machine.memory.poke.b(0xF9D40403, 0x01)
-machine.memory.poke.l(0xF93FE000, 0x00123456)
-machine.memory.poke.l(0xF97FE000, 0x04)
-machine.memory.poke.l(0xF97A0000, 0x40000008)
-assert(machine.memory.peek.l(0xF93A0000) == 0x00123456, "fill above $380000 in the 32 bpp raster did not land")
-assert(machine.memory.peek.l(0xF93A0004) == 0x00123456, "fill above $380000: word 1")
+machine.memory.poke.b(0xF9D40403, 0x01, "physical")
+machine.memory.poke.l(0xF93FE000, 0x00123456, "physical")
+machine.memory.poke.l(0xF97FE000, 0x04, "physical")
+machine.memory.poke.l(0xF97A0000, 0x40000008, "physical")
+assert(machine.memory.peek.l(0xF93A0000, "physical") == 0x00123456, "fill above $380000 in the 32 bpp raster did not land")
+assert(machine.memory.peek.l(0xF93A0004, "physical") == 0x00123456, "fill above $380000: word 1")
 machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", rom = vars.ROM} -- Part C's power-on default
 
 -- =====================================================================
@@ -115,26 +118,26 @@ machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", rom =
 -- Engine ON, fill mode; operand $A1B2C3D4; commit (×2); fill 16 bytes at
 -- dest 0x3000 (region E) through the active-bank alias.
 machine.nubus.slot[9].card.engine.enabled = true
-machine.memory.poke.b(0xF9D40403, 0x01)
-machine.memory.poke.l(0xF93FE000, 0xA1B2C3D4)
-machine.memory.poke.l(0xF97FE000, 0x04)
-machine.memory.poke.l(0xF97FE000, 0x04)
-machine.memory.poke.l(0xF9403000, 0x10)
+machine.memory.poke.b(0xF9D40403, 0x01, "physical")
+machine.memory.poke.l(0xF93FE000, 0xA1B2C3D4, "physical")
+machine.memory.poke.l(0xF97FE000, 0x04, "physical")
+machine.memory.poke.l(0xF97FE000, 0x04, "physical")
+machine.memory.poke.l(0xF9403000, 0x10, "physical")
 
 -- Force the software fallback: with the engine off, the active bank is plain
 -- VRAM — write the same operand longwords directly (the CPU path, region F).
 machine.nubus.slot[9].card.engine.enabled = false
-machine.memory.poke.l(0xF9403040, 0xA1B2C3D4)
-machine.memory.poke.l(0xF9403044, 0xA1B2C3D4)
-machine.memory.poke.l(0xF9403048, 0xA1B2C3D4)
-machine.memory.poke.l(0xF940304C, 0xA1B2C3D4)
+machine.memory.poke.l(0xF9403040, 0xA1B2C3D4, "physical")
+machine.memory.poke.l(0xF9403044, 0xA1B2C3D4, "physical")
+machine.memory.poke.l(0xF9403048, 0xA1B2C3D4, "physical")
+machine.memory.poke.l(0xF940304C, 0xA1B2C3D4, "physical")
 machine.nubus.slot[9].card.engine.enabled = true
 
 -- Engine fill (region E) must equal the CPU fill (region F), byte for byte.
-assert(machine.memory.peek.l(0xF9003000) == machine.memory.peek.l(0xF9003040), "oracle: engine fill != CPU fallback (long 0)")
-assert(machine.memory.peek.l(0xF9003004) == machine.memory.peek.l(0xF9003044), "oracle: engine fill != CPU fallback (long 1)")
-assert(machine.memory.peek.l(0xF900300C) == machine.memory.peek.l(0xF900304C), "oracle: engine fill != CPU fallback (long 3)")
-assert(machine.memory.peek.l(0xF9003000) == 0xA1B2C3D4, "oracle: engine fill pattern wrong")
+assert(machine.memory.peek.l(0xF9003000, "physical") == machine.memory.peek.l(0xF9003040, "physical"), "oracle: engine fill != CPU fallback (long 0)")
+assert(machine.memory.peek.l(0xF9003004, "physical") == machine.memory.peek.l(0xF9003044, "physical"), "oracle: engine fill != CPU fallback (long 1)")
+assert(machine.memory.peek.l(0xF900300C, "physical") == machine.memory.peek.l(0xF900304C, "physical"), "oracle: engine fill != CPU fallback (long 3)")
+assert(machine.memory.peek.l(0xF9003000, "physical") == 0xA1B2C3D4, "oracle: engine fill pattern wrong")
 
 -- Pattern rows at 16 and 32 bpp (E5-10): the cdev writes CONTROL $03 / $07
 -- (the row's length in longs minus one) and selects a 16- or 32-byte row
@@ -143,23 +146,23 @@ assert(machine.memory.peek.l(0xF9003000) == 0xA1B2C3D4, "oracle: engine fill pat
 -- the first part stopped.  So a run that starts off a multiple of the row
 -- length still lays the row from its first byte.
 for _, row in ipairs({{control = 0x07, len = 32, dest = 0x3104}, {control = 0x03, len = 16, dest = 0x3204}}) do
-    machine.memory.poke.b(0xF9D40403, row.control)
+    machine.memory.poke.b(0xF9D40403, row.control, "physical")
     for i = 0, row.len - 4, 4 do
-        machine.memory.poke.l(0xF93FE000 + i, 0x10203040 + i * 0x01010101)
+        machine.memory.poke.l(0xF93FE000 + i, 0x10203040 + i * 0x01010101, "physical")
     end
-    machine.memory.poke.l(0xF97FE000, row.len) -- the row select
-    machine.memory.poke.l(0xF9400000 + row.dest, 0x40000000 | 12) -- the run, in two executes
-    machine.memory.poke.l(0xF9400000 + row.dest + 12, 0x40000000 | (row.len + 4))
+    machine.memory.poke.l(0xF97FE000, row.len, "physical") -- the row select
+    machine.memory.poke.l(0xF9400000 + row.dest, 0x40000000 | 12, "physical") -- the run, in two executes
+    machine.memory.poke.l(0xF9400000 + row.dest + 12, 0x40000000 | (row.len + 4), "physical")
     for i = 0, row.len - 4, 4 do
         local want = 0x10203040 + i * 0x01010101
-        assert(machine.memory.peek.l(0xF9000000 + row.dest + i) == want,
+        assert(machine.memory.peek.l(0xF9000000 + row.dest + i, "physical") == want,
             F"${row.len}-byte row: long ${i // 4} of the run is not the row's")
     end
     -- ...and the run's last long is the row's first again
-    assert(machine.memory.peek.l(0xF9000000 + row.dest + row.len) == 0x10203040,
+    assert(machine.memory.peek.l(0xF9000000 + row.dest + row.len, "physical") == 0x10203040,
         F"${row.len}-byte row: the run does not wrap to the row's start")
 end
-machine.memory.poke.b(0xF9D40403, 0x01)
+machine.memory.poke.b(0xF9D40403, 0x01, "physical")
 
 -- Object-model surface: the populated slot projects a card
 -- node with framebuffer / declrom / clut / mode / engine children.
@@ -201,7 +204,7 @@ machine.scheduler.run(121500000)
 assert(machine.screen.source.width == 640, "boot: screen width != 640")
 assert(machine.screen.source.height == 480, "boot: screen height != 480")
 -- The OS selected 8 bpp: MODE depth bits 7-5 == 0x40 (vrom RE depth ladder).
-assert((machine.memory.peek.b(0xF9D80001) & 0xE0) == 0x40, "boot: MODE depth latch != 8 bpp")
+assert((machine.memory.peek.b(0xF9D80001, "physical") & 0xE0) == 0x40, "boot: MODE depth latch != 8 bpp")
 assert(machine.rtc.pram.peek(0x48) == 0x82, "boot: savedMode (8bpp) rewritten by ROM")
 -- The colour desktop is the card's framebuffer at 8 bpp.
 assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "boot: framebuffer not 8 bpp")

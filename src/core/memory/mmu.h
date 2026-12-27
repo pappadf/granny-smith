@@ -130,13 +130,6 @@ typedef struct mmu_state {
     uint32_t tc; // Translation control
     uint32_t tt0; // Transparent translation register 0
     uint32_t tt1; // Transparent translation register 1
-    // The TT1 value the board holds from power-on, which every CPU reset
-    // restores (0: none -- a reset clears TT1.E as the 68030 does).  NOT
-    // hardware: a reset clears TT1.E on every 68030 and no II-family ROM sets
-    // TT1 (m68k_board.h, M68K_BOARD_TT1_NUBUS_SUPER, says why it is still
-    // here).  A construction fact of the board (mmu_board_strap_t), not guest
-    // state, so it is not checkpointed.
-    uint32_t tt1_board;
     uint16_t mmusr; // MMU status register
 
     bool enabled; // TC.E bit — is translation active?
@@ -234,9 +227,6 @@ void mmu_delete(mmu_state_t *mmu);
 // What the board straps the CPU's MMU with: construction facts, not guest
 // state, so not checkpointed.
 typedef struct mmu_board_strap {
-    // TT1 from power-on, which every CPU reset restores (0: none).  A 68030's
-    // only: an MC68851 has no transparent-translation registers.
-    uint32_t tt1;
     // [fault_lo, fault_hi): a translated access with nothing behind it there
     // times out (mmu_fault_epilogue); elsewhere it floats.
     uint32_t fault_lo, fault_hi;

@@ -27,6 +27,7 @@
                                         | SetPage op -- see gsvrom_drvr.s
 .equ GS_FIRSTDIRECT,   8               | direct modes arrive via VidComm only
 .equ GS_BOOT_SPID,     0x80            | 24-bit boot family (std-slot VRAM)
+.equ GS_SISTER24,     0x10            | the 24-bit sister of the boot family: $80 -> $90
 .equ GS_DEFER_SPID,    0xA0            | 32-bit family (super-slot DRAM) that
                                         | 32-Bit QuickDraw re-opens the driver
                                         | on (or SecondaryInit swaps in)

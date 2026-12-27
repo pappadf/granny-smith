@@ -219,9 +219,8 @@ static const m68k_board_desc_t iici_board_desc = {
 // the RTC on VIA1 (classic transceiver path; connected in rbv_board_connect).
 static void iici_memory_layout(iici_state_t *st, struct nubus_decode *slots) {
     config_t *cfg = st->cfg;
-    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iici_board_desc.rom_base, 0);
-    // No TT1 preset (the GLUE machines identity-map NuBus $F0-$FF with one).
-    // Reset leaves TT0/TT1 disabled and this ROM never loads them, so its
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iici_board_desc.rom_base);
+    // No TT1 preset.  Reset leaves TT0/TT1 disabled and this ROM never loads them, so its
     // tables govern slot space -- and they map the built-in video's screen
     // base $FBB08000 to Bank A, which an identity TT1 would bypass.
 

@@ -860,7 +860,7 @@ static void av_connect(struct object *self, config_t *cfg) {
     machine_node_move(machine_built_node(cfg, self, "fdc"), floppy_object(floppy), NULL);
     // The CPU's MMU: RAM decoded up to the ROM base, so RAM-sizing probes
     // above installed memory read $FF, not bus-error (no timeout window).
-    m68k_board_strap_mmu(cfg, desc->common.rom_base, desc->common.rom_base, 0);
+    m68k_board_strap_mmu(cfg, desc->common.rom_base, desc->common.rom_base);
     // The island's devices; VRAM pages + the $50036000 CIVIC alias layer
     // over the flat map.
     av_io_bind(st);

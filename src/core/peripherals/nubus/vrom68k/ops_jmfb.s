@@ -21,6 +21,7 @@
                                         | no page code at all and needs no
                                         | SetPage op -- see gsvrom_drvr.s
 .equ GS_FIRSTDIRECT,   8               | no direct-RGB depth codes on this card
+.equ GS_SISTER24,     0x10            | the 24-bit sister of each monitor: $Ax -> $Bx
 .equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
 
 | DRVR name — "." + the functional sResource name the builder generates

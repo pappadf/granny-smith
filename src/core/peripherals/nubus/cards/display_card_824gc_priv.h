@@ -179,6 +179,7 @@ struct display_card_824gc_priv {
     uint32_t slot_base; // standard slot space base ($Fs000000)
     uint32_t super_base; // super-slot space base ($s0000000)
     uint32_t gcp_base; // GCQD "gcp" CB window (standard slot; = card+$16C+$8C00)
+    uint32_t minor_base; // the 1 MB frame-buffer mirror at slot offset $s00000 (nubus_minor_slot_base)
 
     // --- Display half (standard slot space) ---
     uint8_t *vram; // GC824_VRAM_SIZE
@@ -234,7 +235,8 @@ struct display_card_824gc_priv {
     // Region contexts.
     gc_reg_ctx_t ctx_jmfb; // slot+$200000 display registers (standard slot)
     gc_reg_ctx_t ctx_super; // whole super-slot space (SRAM/DRAM/ctl/comm)
-    gc_reg_ctx_t ctx_gcp; // GCQD CB window (standard slot; aliases DRAM CB)
+    gc_reg_ctx_t ctx_gcp; // the pages of the GCQD CB window in the mirror (aliases DRAM CB)
+    gc_reg_ctx_t ctx_gcp_std; // the same pages at the slot base (where 24-bit mode reaches them)
 };
 
 // The layout above is load-bearing: card_checkpoint_save writes the range that

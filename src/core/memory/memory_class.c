@@ -611,22 +611,57 @@ static const class_desc_t mem_peek_class = {
 // caller-supplied address. Pairs with memory.peek, replacing the legacy
 // `set <addr>.<size> <value>` shell form.
 
-static DEF_METHOD(method_mem_poke_b) {
-    memory_debug_write_uint8((uint32_t)argv[0].u, (uint8_t)argv[1].u);
-    return val_none();
-}
-static DEF_METHOD(method_mem_poke_w) {
-    memory_debug_write_uint16((uint32_t)argv[0].u, (uint16_t)argv[1].u);
-    return val_none();
-}
-static DEF_METHOD(method_mem_poke_l) {
-    memory_debug_write_uint32((uint32_t)argv[0].u, (uint32_t)argv[1].u);
+// `space` as for memory.peek: omitted, the historical write (through the
+// 68K or Lisa MMU; physical on a PowerPC machine); "physical" the physical
+// page table, past any translation, the way a card register is reached
+// whatever the MMU maps at its address; "logical" what the running code
+// sees at that address.
+static value_t mem_poke_sized(const char *name, int argc, const value_t *argv, unsigned size) {
+    uint32_t addr = (uint32_t)argv[0].u;
+    uint32_t v = (uint32_t)argv[1].u;
+    bool have_space = argc >= 3 && argv[2].kind != VK_NONE;
+    bool physical;
+    if (!debug_parse_space(argc, argv, 2, &physical))
+        return val_err("memory.poke.%s: space must be \"logical\" or \"physical\"", name);
+    if (have_space && physical) {
+        memory_debug_write_phys(addr, size, v);
+        return val_none();
+    }
+    if (have_space && debug_reads_physical()) { // PowerPC logical: translate first
+        uint32_t pa;
+        if (!memory_translate(addr, debug_cpu_is_supervisor(), false, &pa, NULL))
+            return val_err("memory.poke.%s: no translation for $%08X", name, addr);
+        memory_debug_write_phys(pa, size, v);
+        return val_none();
+    }
+    if (size == 1)
+        memory_debug_write_uint8(addr, (uint8_t)v);
+    else if (size == 2)
+        memory_debug_write_uint16(addr, (uint16_t)v);
+    else
+        memory_debug_write_uint32(addr, v);
     return val_none();
 }
 
+static DEF_METHOD(method_mem_poke_b) {
+    return mem_poke_sized("b", argc, argv, 1);
+}
+static DEF_METHOD(method_mem_poke_w) {
+    return mem_poke_sized("w", argc, argv, 2);
+}
+static DEF_METHOD(method_mem_poke_l) {
+    return mem_poke_sized("l", argc, argv, 4);
+}
+
 static const arg_decl_t mem_poke_args[] = {
-    {.name = "addr",  .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "guest memory address"},
-    {.name = "value", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "value to write"      },
+    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "guest memory address"},
+    {.name = "value", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "value to write"},
+    {.name = "space",
+     .kind = VK_ENUM,
+     .enum_values = debug_space_values,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "\"logical\" (what the running code sees: through the CPU's translation) or \"physical\"",
+     .default_doc = "68K logical, PowerPC physical"},
 };
 
 static const member_t mem_poke_members[] = {
@@ -634,17 +669,17 @@ static const member_t mem_poke_members[] = {
      .name = "b",
      .examples = EXAMPLES("machine.memory.poke.b 0x12f 0"),
      .doc = "Write 1 byte at addr",
-     .method = {.args = mem_poke_args, .nargs = 2, .result = VK_NONE, .fn = method_mem_poke_b}},
+     .method = {.args = mem_poke_args, .nargs = 3, .result = VK_NONE, .fn = method_mem_poke_b}},
     {.kind = MK_METHOD,
      .name = "w",
      .examples = EXAMPLES("machine.memory.poke.w 0x28e 0x3fff"),
      .doc = "Write 2 bytes (big-endian word) at addr",
-     .method = {.args = mem_poke_args, .nargs = 2, .result = VK_NONE, .fn = method_mem_poke_w}},
+     .method = {.args = mem_poke_args, .nargs = 3, .result = VK_NONE, .fn = method_mem_poke_w}},
     {.kind = MK_METHOD,
      .name = "l",
      .examples = EXAMPLES("machine.memory.poke.l 0x16a 0"),
      .doc = "Write 4 bytes (big-endian long) at addr",
-     .method = {.args = mem_poke_args, .nargs = 2, .result = VK_NONE, .fn = method_mem_poke_l}},
+     .method = {.args = mem_poke_args, .nargs = 3, .result = VK_NONE, .fn = method_mem_poke_l}},
 };
 
 static const class_desc_t mem_poke_class = {

@@ -16,6 +16,7 @@
                                         | no page code at all and needs no
                                         | SetPage op -- see gsvrom_drvr.s
 .equ GS_FIRSTDIRECT,   3               | codes 3 (16 bpp) and 4 (32 bpp) are direct
+.equ GS_SISTER24,     0x10            | the 24-bit sister of each monitor: $6x -> $7x
 .equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
 
 	.macro	GSDrvrName

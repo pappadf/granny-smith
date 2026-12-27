@@ -101,11 +101,12 @@ static const struct {
     const nubus_monitor_t *mons;
     uint16_t board_id;
     const char *vid_name;
-    size_t n_vidsrsrc; // directory video entries (GC adds the $A0 family)
+    size_t n_vidsrsrc; // directory video entries (a 24-bit sister per monitor where the
+                       // family declares f32BitMode; the GC adds the $A0 family)
 } PERSONALITIES[] = {
-    {GSVROM_JMFB,   jmfb_mons,   0x0027, "Display_Video_Apple_MDC",    4},
-    {GSVROM_BOOGIE, boogie_mons, 0x05FA, "Display_Video_Apple_Boogie", 3},
-    {GSVROM_MDCGC,  gc_mons,     0x002C, "Display_Video_Apple_MDCGC",  2},
+    {GSVROM_JMFB,   jmfb_mons,   0x0027, "Display_Video_Apple_MDC",    8},
+    {GSVROM_BOOGIE, boogie_mons, 0x05FA, "Display_Video_Apple_Boogie", 6},
+    {GSVROM_MDCGC,  gc_mons,     0x002C, "Display_Video_Apple_MDCGC",  3},
     {GSVROM_SE30,   se30_mons,   0x000C, "Display_Video_Apple_SE30",   1},
     {GSVROM_TOBY,   toby_mons,   0x0005, "Display_Video_Apple_TFB",    1},
 };

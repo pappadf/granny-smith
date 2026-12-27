@@ -25,9 +25,15 @@ The card answers in two spaces.
 - **Standard slot space** (`$Fs000000`): the 2 MB VRAM the early boot screen
   uses, the declaration ROM at the top, the JMFB register window at
   `$200000` (blocks 0-2 shared with the 8•24, the Endeavor block unanswered),
-  the GCQD command-block window `gcp` at the minor-slot base + `$8C00` (a
-  device region over DRAM `$7000-$8FFF`), and the frame buffer mirrored in the
-  card's 1 MB 24-bit window at `$s00000` (`nubus_minor_slot_base`).
+  and the frame buffer mirrored in the card's 1 MB window at `$s00000`
+  (`nubus_minor_slot_base`).  The GCQD command-block window `gcp` (DRAM
+  `$7000-$8FFF`) answers at offset `$8C00` of both: GCQD's pointer is the
+  24-bit form `$Fss08C00`, which a 32-bit-mode access puts on the bus as it
+  is (the mirror) and the ROM's 24-bit page tables fold to `$Fs008C00` (the
+  slot base).  The pages around the window (`$8000-$AFFF`) are a device
+  region at both places; outside the window they answer VRAM (`gc_cb_pages`).
+  No transparent-translation register is involved: the II-family ROMs set
+  none.
 - **Super slot space** (`$s0000000`): one device region over all 256 MB,
   decoded by `gc_read` / `gc_write`, with the card's plain memories mapped
   over it as host memory, which the decoder prefers to a device region:

@@ -191,6 +191,7 @@
 .equ JIODone,         0x08FC          | jump vector: Device Manager IODone
 .equ JVBLTask,        0x0D28          | jump vector: run slot VBL tasks (D0=slot)
 .equ MMU32Bit,        0x0CB2          | current addressing-mode flag byte
+.equ ROMBase,         0x02AE          | long: base of the machine's ROM (version word at +8)
 .equ DeviceList,      0x08A8          | handle: the first GDevice in the device list
 .equ ScrnBase,        0x0824          | long: boot-screen framebuffer base
 .equ UTableBase,      0x011C          | pointer: unit table (DCE handles)

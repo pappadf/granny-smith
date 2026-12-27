@@ -602,6 +602,32 @@ static bool gc_sense_line(display_card_824gc_priv_t *p, uint32_t reg) {
     }
 }
 
+// The pages around the GCQD command-block window: the decoder maps whole
+// pages, and the window ($8C00-$ABFF) shares its first and last with VRAM.
+#define GC_CB_PAGES_LO (GC824_GCP_OFFSET & ~0xFFFu)
+#define GC_CB_PAGES_HI ((GC824_GCP_OFFSET + GC824_GCP_WINDOW + 0xFFFu) & ~0xFFFu)
+
+// Where `phys` lands in the pages around the command-block window, if it is
+// in them: the window (*cb true, *off its offset in it) or the VRAM around it
+// (*cb false, *off the VRAM offset).  GCQD's `gcp` pointer is the 24-bit
+// form card+$16C+$8C00 ($Fss08C00): in 32-bit mode the CPU puts it on the
+// bus as it is (the minor slot base + $8C00, in the frame buffer's 1 MB
+// mirror), and in 24-bit mode the ROM's page tables fold the $Fss form to
+// $Fs0 (the slot base + $8C00).  The card answers the window at both.
+static bool gc_cb_pages(const display_card_824gc_priv_t *p, uint32_t phys, bool *cb, uint32_t *off) {
+    uint32_t base;
+    if (phys - p->slot_base - GC_CB_PAGES_LO < GC_CB_PAGES_HI - GC_CB_PAGES_LO)
+        base = p->slot_base;
+    else if (phys - p->minor_base - GC_CB_PAGES_LO < GC_CB_PAGES_HI - GC_CB_PAGES_LO)
+        base = p->minor_base;
+    else
+        return false;
+    uint32_t o = phys - base;
+    *cb = o - GC824_GCP_OFFSET < GC824_GCP_WINDOW;
+    *off = *cb ? o - GC824_GCP_OFFSET : o;
+    return true;
+}
+
 // Whether the connected monitor's raster is in vertical blanking now
 // (nubus_card_beam): the sync bits the card-sync loop polls.
 static bool gc_in_vblank(display_card_824gc_priv_t *p) {
@@ -614,8 +640,11 @@ static bool gc_in_vblank(display_card_824gc_priv_t *p) {
 static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned width, bool peek) {
     // GCQD command-block window (standard slot): alias onto the DRAM CB so the
     // marshaller's doorbell/status/heartbeat/args polls hit the live engine.
-    if (phys >= p->gcp_base && phys < p->gcp_base + GC824_GCP_WINDOW)
-        return card_buf_read(p->dram, GC824_DRAM_CB + (phys - p->gcp_base), GC824_DRAM_SIZE, width);
+    bool in_cb;
+    uint32_t off;
+    if (gc_cb_pages(p, phys, &in_cb, &off))
+        return in_cb ? card_buf_read(p->dram, GC824_DRAM_CB + off, GC824_DRAM_SIZE, width)
+                     : card_buf_read(p->vram, off, GC824_VRAM_SIZE, width);
     // Display registers (standard slot space): the shared JMFB chip.
     uint32_t jmfb_base = p->slot_base + GC824_JMFB_BLOCK_OFFSET;
     if (phys >= jmfb_base && phys < jmfb_base + JMFB_WINDOW_SIZE)
@@ -689,8 +718,14 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
 static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, unsigned width) {
     // GCQD command-block window (standard slot): write into the DRAM CB and run
     // the comm-region trigger check, exactly as a super-slot CB write would.
-    if (phys >= p->gcp_base && phys < p->gcp_base + GC824_GCP_WINDOW) {
-        card_buf_write(p->dram, GC824_DRAM_CB + (phys - p->gcp_base), GC824_DRAM_SIZE, val, width);
+    bool in_cb;
+    uint32_t off;
+    if (gc_cb_pages(p, phys, &in_cb, &off) && !in_cb) {
+        card_buf_write(p->vram, off, GC824_VRAM_SIZE, val, width);
+        return;
+    }
+    if (gc_cb_pages(p, phys, &in_cb, &off)) {
+        card_buf_write(p->dram, GC824_DRAM_CB + off, GC824_DRAM_SIZE, val, width);
         gc_check_triggers(p);
         return;
     }
@@ -904,18 +939,25 @@ static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monito
 static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     display_card_824gc_priv_t *p = card->priv;
     // --- Standard slot space: VRAM, framebuffer alias, declrom, display regs.
-    nubus_region_host(rs, "gc824_vram", p->vram, p->slot_base, GC824_VRAM_SIZE, /*writable*/ true);
-    // The frame buffer again in the card's 24-bit window (slot offset $s00000;
-    // see nubus_minor_slot_base), where 24-bit-mode boot drawing lands.
-    nubus_region_alias_sized(rs, nubus_minor_slot_base(card->slot), p->slot_base, NUBUS_MINOR_SLOT_SIZE);
+    // VRAM, but for the pages of the command-block window at offset $8C00
+    // (below), which the card answers there: in 24-bit mode GCQD's `gcp`
+    // pointer reaches the card at that offset (gc_cb_pages).
+    const uint32_t lo = GC_CB_PAGES_LO, hi = GC_CB_PAGES_HI;
+    nubus_region_host(rs, "gc824_vram", p->vram, p->slot_base, lo, /*writable*/ true);
+    nubus_region_host(rs, "gc824_vram_hi", p->vram + hi, p->slot_base + hi, GC824_VRAM_SIZE - hi, /*writable*/ true);
+    nubus_region_device(rs, p->slot_base + lo, hi - lo, "gc824_gcp_std", &s_gc824_mem_iface, &p->ctx_gcp_std);
+    // The frame buffer again in the card's 1 MB window at slot offset $s00000
+    // (nubus_minor_slot_base), where a 32-bit-mode access to a 24-bit-form
+    // address ($Fss00000) lands, around the same window.
+    nubus_region_alias_sized(rs, p->minor_base, p->slot_base, lo);
+    nubus_region_alias_sized(rs, p->minor_base + hi, p->slot_base + hi, NUBUS_MINOR_SLOT_SIZE - hi);
     nubus_region_host(rs, "gc824_declrom", card->declrom, p->slot_base + GC824_DECLROM_BUS_OFFSET,
                       GC824_DECLROM_BUS_SIZE, /*writable*/ false);
     nubus_region_device(rs, p->slot_base + GC824_JMFB_BLOCK_OFFSET, JMFB_WINDOW_SIZE, "gc824_jmfb_regs",
                         &s_gc824_mem_iface, &p->ctx_jmfb);
-    // GCQD command-block window (standard slot, card+$16C+$8C00, inside the
-    // 24-bit window above) — a device region so CB writes fire the trigger
-    // engine; a register window takes precedence over a mirror.
-    nubus_region_device(rs, p->gcp_base, GC824_GCP_WINDOW, "gc824_gcp", &s_gc824_mem_iface, &p->ctx_gcp);
+    // GCQD command-block window (card+$16C+$8C00, in the mirror above) — a
+    // device region so CB writes fire the trigger engine, over its whole pages.
+    nubus_region_device(rs, p->minor_base + lo, hi - lo, "gc824_gcp", &s_gc824_mem_iface, &p->ctx_gcp);
 
     // --- Super-slot space: a catch-all device region over the whole 256 MB
     // slot super-space, with the card's plain memories mapped over it as
@@ -949,7 +991,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->slot_base = nubus_slot_base(card->slot);
     p->super_base = nubus_super_slot_base(card->slot);
     // GCQD command-block window: card+$16C = std base | (slot<<20); gcp = +$8C00.
-    p->gcp_base = nubus_minor_slot_base(card->slot) + GC824_GCP_OFFSET;
+    p->minor_base = nubus_minor_slot_base(card->slot);
+    p->gcp_base = p->minor_base + GC824_GCP_OFFSET;
 
     // The slot's video mode (checked against this card's catalog before the
     // boot began): its depth is the power-on one below.
@@ -1014,7 +1057,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
 
     // The register windows' contexts (card_regions maps them)
     p->ctx_jmfb = (gc_reg_ctx_t){.p = p, .region_base = p->slot_base + GC824_JMFB_BLOCK_OFFSET};
-    p->ctx_gcp = (gc_reg_ctx_t){.p = p, .region_base = p->gcp_base};
+    p->ctx_gcp = (gc_reg_ctx_t){.p = p, .region_base = p->minor_base + GC_CB_PAGES_LO};
+    p->ctx_gcp_std = (gc_reg_ctx_t){.p = p, .region_base = p->slot_base + GC_CB_PAGES_LO};
     p->ctx_super = (gc_reg_ctx_t){.p = p, .region_base = p->super_base};
 
     return 0;

@@ -271,6 +271,13 @@ static uint32_t window_length(gsvrom_personality_t p, const nubus_monitor_t *m) 
     return 0;
 }
 
+// The spID bit that names a monitor's 24-bit sister (0: none): the
+// personalities whose sResources declare f32BitMode (the fragments'
+// GS_SISTER24, which must agree).
+static uint8_t gsvrom_sister24(gsvrom_personality_t p) {
+    return (p == GSVROM_JMFB || p == GSVROM_BOOGIE || p == GSVROM_MDCGC) ? 0x10u : 0u;
+}
+
 declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t *monitors) {
     if ((size_t)p >= GSVROM_PERSONALITIES || !monitors)
         return NULL;
@@ -327,6 +334,16 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
             .mode_count = nmodes,
         };
         ok = ok && declrom_add_video_srsrc(b, m->srsrc_sister, &v);
+        if (ok && gsvrom_sister24(p)) {
+            // The monitor's 24-bit sister: the same modes without
+            // f32BitMode, so the Slot Manager gives a 24-bit system the
+            // device base in the $Fss00000 form its code reaches (Apple's
+            // 8*24 ROM pairs its $Ax family with $Bx the same way).
+            // PrimaryInit keeps the one the boot's addressing mode wants.
+            declrom_vidsrsrc_t s24 = v;
+            s24.flags = 2; // fOpenAtStart
+            ok = declrom_add_video_srsrc(b, (uint8_t)(m->srsrc_sister ^ gsvrom_sister24(p)), &s24);
+        }
         if (ok && p == GSVROM_MDCGC) {
             // The GC's 32-bit sister family: same modes, framebuffer in
             // super-slot DRAM.

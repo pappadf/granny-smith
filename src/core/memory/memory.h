@@ -687,6 +687,10 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len);
 // Side-effect-free writes for memory.poke: write host RAM (if writable) or
 // dispatch the device write; drop ROM/unmapped silently; never fault or latch
 // g_bus_error_pending.  Returns true if the value landed.
+// The same at a PHYSICAL address, past any translation (memory.poke's
+// "physical" space; memory_debug_read_phys's twin): host RAM or a device,
+// ROM and unmapped space dropped.  True when it landed.
+bool memory_debug_write_phys(uint32_t phys, unsigned size, uint32_t value);
 bool memory_debug_write_uint8(uint32_t addr, uint8_t value);
 bool memory_debug_write_uint16(uint32_t addr, uint16_t value);
 bool memory_debug_write_uint32(uint32_t addr, uint32_t value);

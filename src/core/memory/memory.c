@@ -1632,6 +1632,44 @@ static bool debug_write_n(uint32_t addr, unsigned size, uint32_t value) {
     return a && b;
 }
 
+bool memory_debug_write_phys(uint32_t phys, unsigned size, uint32_t value) {
+    if (size != 1 && size != 2 && size != 4)
+        return false;
+    // Under an MMU that owns the bus (the Lisa's) physical main memory has no
+    // page-table name: memory_debug_read_phys reads it through the bus, and
+    // there is no physical write there.
+    if (__builtin_expect(g_mem_bus != NULL, 0))
+        return false;
+    if ((phys & MEM_PAGE_MASK) > MEM_PAGE_SIZE - size) { // straddles a page: both halves
+        unsigned half = size / 2;
+        bool a = memory_debug_write_phys(phys, half, value >> (half * 8));
+        bool b = memory_debug_write_phys(phys + half, half, value & ((1u << (half * 8)) - 1));
+        return a && b;
+    }
+    uint32_t page = phys >> MEM_PAGE_SHIFT;
+    if (page >= g_page_count)
+        return false;
+    page_entry_t *pe = pt(page);
+    if (pe->host_rd || pe->host_wr) {
+        if (!pe->host_wr)
+            return false; // ROM -- dropped, as a logical poke drops it
+        uint8_t *hp = pe->host_wr + (phys & MEM_PAGE_MASK);
+        memory_host_written(hp, size);
+        if (size == 1)
+            STORE_BE8(hp, (uint8_t)value);
+        else if (size == 2)
+            STORE_BE16(hp, (uint16_t)value);
+        else
+            STORE_BE32(hp, value);
+        return true;
+    }
+    if (pe->dev) {
+        debug_dev_write(pe, phys, size, value);
+        return true;
+    }
+    return false; // unmapped
+}
+
 bool memory_debug_write_uint8(uint32_t addr, uint8_t value) {
     return debug_write_n(addr, 1, value);
 }
