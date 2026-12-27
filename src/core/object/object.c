@@ -481,6 +481,24 @@ DEF_GETTER(obj_u32_field_get) {
     return obj_u32_at(object_data(self), m);
 }
 
+// A 16-bit field of the object's block (OBJ_U16_GET)
+DEF_GETTER(obj_u16_field_get) {
+    const void *block = object_data(self);
+    uint16_t v = 0;
+    if (block)
+        memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
+    return val_uint(2, v);
+}
+
+// An 8-bit field of the object's block (OBJ_U8_GET)
+DEF_GETTER(obj_u8_field_get) {
+    const void *block = object_data(self);
+    uint8_t v = 0;
+    if (block)
+        memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
+    return val_uint(1, v);
+}
+
 struct object *object_parent(struct object *o) {
     return o ? o->parent : NULL;
 }
