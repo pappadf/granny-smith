@@ -50,3 +50,10 @@ int atalk_ddp_send_to(struct atalk_conn *conn, const atalk_socket_addr_t *dest, 
     (void)len;
     return -1;
 }
+struct atalk_conn *atalk_plugged_conn(void) {
+    return NULL;
+}
+struct adsp_link *atalk_conn_adsp(const struct atalk_conn *conn) {
+    (void)conn;
+    return NULL;
+}

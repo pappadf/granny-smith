@@ -23,6 +23,7 @@
 #include "appletalk_aevt.h"
 
 #include "appletalk.h"
+#include "appletalk_internal.h"
 #include "appletalk_ppc.h"
 #include "common.h"
 #include "gs_assert.h"
@@ -71,6 +72,7 @@ static const char *const AEVT_STATE_NAMES[] = {"queued", "sent", "replied", "err
 
 // One outgoing event and everything a script can ask about it.
 typedef struct {
+    struct aevt_link *link; // the connection's part the event belongs to
     bool in_use;
     int slot;
     uint32_t return_id; // correlates the reply (§5.1)
@@ -145,10 +147,14 @@ struct aevt_link {
     aevt_stats_t stats;
 };
 
-// The link of the connection plugged into the network.  While none is, this
-// points at an empty link no event is added to (sends are refused).
+// What the object tree shows while no connection is plugged in: an empty link
+// no event is added to (sends are refused).
 static aevt_link_t g_no_link;
-static aevt_link_t *g_aevt = &g_no_link;
+
+// The link of the connection a PPC session is on.
+static aevt_link_t *aevt_session_link(const ppc_session_t *s) {
+    return atalk_conn_aevt(atalk_ppc_session_conn(s));
+}
 
 // ============================================================================
 // Forward declarations
@@ -164,21 +170,22 @@ static bool aevt_dispatch(aevt_event_t *ev, char *err, size_t err_len);
 
 static aevt_state_t aevt_effective_state(aevt_event_t *ev);
 
-static aevt_event_t *aevt_alloc_event(void) {
+static aevt_event_t *aevt_alloc_event(aevt_link_t *link) {
     // Events are append-only for the life of the connection so the VK_OBJECT a
     // send returns stays valid while a script holds it (§8).
-    if (g_aevt == &g_no_link || g_aevt->event_count >= AEVT_MAX_EVENTS)
+    if (!link || link == &g_no_link || link->event_count >= AEVT_MAX_EVENTS)
         return NULL;
     // Expire what has waited past its budget, so an event nobody reads still
     // gives its session back before a new one is opened.
-    for (int i = 0; i < g_aevt->event_count; i++)
-        if (g_aevt->events[i].in_use)
-            aevt_effective_state(&g_aevt->events[i]);
-    aevt_event_t *ev = &g_aevt->events[g_aevt->event_count];
+    for (int i = 0; i < link->event_count; i++)
+        if (link->events[i].in_use)
+            aevt_effective_state(&link->events[i]);
+    aevt_event_t *ev = &link->events[link->event_count];
     memset(ev, 0, sizeof(*ev));
+    ev->link = link;
     ev->in_use = true;
-    ev->slot = g_aevt->event_count++;
-    ev->return_id = g_aevt->next_return_id++;
+    ev->slot = link->event_count++;
+    ev->return_id = link->next_return_id++;
     ev->reply = val_none();
     ev->request = val_none();
     return ev;
@@ -200,7 +207,7 @@ static void aevt_fail(aevt_event_t *ev, const char *reason) {
     free(ev->error);
     ev->error = strdup(reason ? reason : "the event failed");
     aevt_settle(ev);
-    g_aevt->stats.errors++;
+    ev->link->stats.errors++;
     LOG(3, "AE: event %u to '%s' failed — %s", (unsigned)ev->return_id, ev->target, reason ? reason : "");
 }
 
@@ -216,16 +223,16 @@ static aevt_state_t aevt_effective_state(aevt_event_t *ev) {
             free(ev->error);
             ev->error = strdup("no reply within the instruction budget");
             aevt_settle(ev);
-            g_aevt->stats.timeouts++;
+            ev->link->stats.timeouts++;
         }
     }
     return ev->state;
 }
 
-static aevt_event_t *aevt_find_by_return_id(uint32_t return_id) {
-    for (int i = 0; i < g_aevt->event_count; i++) {
-        if (g_aevt->events[i].in_use && g_aevt->events[i].return_id == return_id)
-            return &g_aevt->events[i];
+static aevt_event_t *aevt_find_by_return_id(aevt_link_t *link, uint32_t return_id) {
+    for (int i = 0; i < link->event_count; i++) {
+        if (link->events[i].in_use && link->events[i].return_id == return_id)
+            return &link->events[i];
     }
     return NULL;
 }
@@ -303,7 +310,7 @@ static bool aevt_dispatch(aevt_event_t *ev, char *err, size_t err_len) {
     // when the guest has acknowledged it (aevt_session_sent).
     ev->state = ev->no_reply ? AEVT_STATE_REPLIED : AEVT_STATE_SENT;
     ev->sent_at_instr = cpu_instr_count();
-    g_aevt->stats.sent++;
+    ev->link->stats.sent++;
     LOG(3, "AE: sent %s/%s to '%s' (return id %u)", ev->class4, ev->id4, ev->target, (unsigned)ev->return_id);
     return true;
 }
@@ -321,8 +328,11 @@ static void aevt_session_ready(void *ctx, ppc_session_t *s) {
 // arrived, and nothing will answer it, so its session has done its job.
 static void aevt_session_sent(void *ctx, ppc_session_t *s) {
     (void)ctx;
-    for (int i = 0; i < g_aevt->event_count; i++) {
-        aevt_event_t *ev = &g_aevt->events[i];
+    aevt_link_t *link = aevt_session_link(s);
+    if (!link)
+        return;
+    for (int i = 0; i < link->event_count; i++) {
+        aevt_event_t *ev = &link->events[i];
         if (ev->in_use && ev->session == s && ev->no_reply && ev->state == AEVT_STATE_REPLIED) {
             aevt_settle(ev);
             return; // the session is closed
@@ -332,8 +342,11 @@ static void aevt_session_sent(void *ctx, ppc_session_t *s) {
 
 static void aevt_session_failed(void *ctx, ppc_session_t *s, const char *reason) {
     (void)ctx;
-    for (int i = 0; i < g_aevt->event_count; i++) {
-        aevt_event_t *ev = &g_aevt->events[i];
+    aevt_link_t *link = aevt_session_link(s);
+    if (!link)
+        return;
+    for (int i = 0; i < link->event_count; i++) {
+        aevt_event_t *ev = &link->events[i];
         if (ev->in_use && ev->session == s && (ev->state == AEVT_STATE_QUEUED || ev->state == AEVT_STATE_SENT))
             aevt_fail(ev, reason);
     }
@@ -341,8 +354,11 @@ static void aevt_session_failed(void *ctx, ppc_session_t *s, const char *reason)
 
 static void aevt_session_closed(void *ctx, ppc_session_t *s) {
     (void)ctx;
-    for (int i = 0; i < g_aevt->event_count; i++) {
-        aevt_event_t *ev = &g_aevt->events[i];
+    aevt_link_t *link = aevt_session_link(s);
+    if (!link)
+        return;
+    for (int i = 0; i < link->event_count; i++) {
+        aevt_event_t *ev = &link->events[i];
         if (ev->in_use && ev->session == s) {
             if (ev->state == AEVT_STATE_SENT || ev->state == AEVT_STATE_QUEUED)
                 aevt_fail(ev, "the session closed before a reply arrived");
@@ -357,15 +373,18 @@ static void aevt_session_block(void *ctx, ppc_session_t *s, uint32_t creator, ui
                                const uint8_t *payload, int len) {
     (void)ctx;
     (void)user_data;
+    aevt_link_t *link = aevt_session_link(s);
+    if (!link)
+        return;
     if (len < AEVT_HLE_HEADER_SIZE) {
-        g_aevt->stats.malformed++;
+        link->stats.malformed++;
         LOG(3, "AE: a %d-byte block is too short to be a high-level event", len);
         return;
     }
     uint16_t header_len = RD_BE16(&payload[0]);
     uint16_t version = RD_BE16(&payload[2]);
     if (header_len < AEVT_HLE_HEADER_SIZE || header_len > len) {
-        g_aevt->stats.malformed++;
+        link->stats.malformed++;
         LOG(3, "AE: high-level event header length %u is not usable", (unsigned)header_len);
         return;
     }
@@ -410,7 +429,8 @@ static const ppc_client_t g_session_client = {
 
 // Answer an inbox event with the configured template, if there is one (§8).
 static void aevt_send_auto_reply(ppc_session_t *s, uint32_t return_id) {
-    if (!s)
+    aevt_link_t *link = aevt_session_link(s);
+    if (!s || !link)
         return;
     char err[192] = "";
     value_t reply;
@@ -443,7 +463,7 @@ static void aevt_send_auto_reply(ppc_session_t *s, uint32_t return_id) {
         return;
     }
     if (aevt_write_event(s, class4, id4, return_id, true, stream, len, err, sizeof(err)))
-        g_aevt->stats.auto_replies++;
+        link->stats.auto_replies++;
     else
         LOG(2, "AE: the auto-reply could not be sent — %s", err);
     free(stream);
@@ -452,6 +472,9 @@ static void aevt_send_auto_reply(ppc_session_t *s, uint32_t return_id) {
 
 void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *class4, const char *id4,
                         uint32_t return_id, bool is_reply, const uint8_t *stream, int len) {
+    aevt_link_t *link = aevt_session_link(session);
+    if (!link)
+        return;
     value_t map = aevt_decode(class4, id4, stream, len);
 
     // What makes an arriving event a reply is that its return ID matches one
@@ -463,7 +486,7 @@ void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *
     // The reply comes back on the event's own session: a guest's event to
     // the host port on another session that happens to carry the same
     // return ID (small integers on both sides) is not this one's reply.
-    aevt_event_t *pending = aevt_find_by_return_id(return_id);
+    aevt_event_t *pending = aevt_find_by_return_id(link, return_id);
     if (pending && (pending->state != AEVT_STATE_SENT || pending->session != session))
         pending = NULL; // already settled, or not its session
     if (pending || is_reply) {
@@ -484,7 +507,7 @@ void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *
         ev->errn = aevt_reply_errn(&ev->reply);
         ev->state = AEVT_STATE_REPLIED;
         aevt_settle(ev);
-        g_aevt->stats.replied++;
+        link->stats.replied++;
         LOG(3, "AE: event %u replied (errn=%lld)", (unsigned)return_id, (long long)ev->errn);
         return;
     }
@@ -494,18 +517,18 @@ void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *
     // inbox is full and it is not kept.  A full inbox returned without
     // answering: the guest waited out its own timeout, and nothing counted the
     // loss.
-    g_aevt->stats.received++;
-    if (g_aevt->inbox_count >= AEVT_MAX_INBOX) {
-        g_aevt->stats.dropped++;
+    link->stats.received++;
+    if (link->inbox_count >= AEVT_MAX_INBOX) {
+        link->stats.dropped++;
         LOG(2, "AE: the inbox is full; answering but not keeping %s/%s (inbox.clear() makes room)", class4, id4);
         value_free(&map);
         aevt_send_auto_reply(session, return_id);
         return;
     }
-    aevt_inbox_t *in = &g_aevt->inbox[g_aevt->inbox_count];
+    aevt_inbox_t *in = &link->inbox[link->inbox_count];
     memset(in, 0, sizeof(*in));
     in->in_use = true;
-    in->slot = g_aevt->inbox_count++;
+    in->slot = link->inbox_count++;
     snprintf(in->sender, sizeof(in->sender), "%s", sender ? sender : "");
     snprintf(in->class4, sizeof(in->class4), "%s", class4 ? class4 : "");
     snprintf(in->id4, sizeof(in->id4), "%s", id4 ? id4 : "");
@@ -532,8 +555,8 @@ void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *
 // the send simply never gets a reply.  Observed against both the 7.1 and the
 // 7.5 Finder: the first event on a session is answered, every later one is
 // not, and a fresh session is answered again.
-static ppc_session_t *aevt_session_for(const char *port, char *err, size_t err_len) {
-    return atalk_ppc_open(port, &g_session_client, NULL, err, err_len);
+static ppc_session_t *aevt_session_for(aevt_link_t *link, const char *port, char *err, size_t err_len) {
+    return atalk_ppc_open(atalk_conn_ppc(link->conn), port, &g_session_client, NULL, err, err_len);
 }
 
 // An event has reached a final state, so its session has done its job.
@@ -543,9 +566,9 @@ static void aevt_settle(aevt_event_t *ev) {
     ppc_session_t *s = ev->session;
     ev->session = NULL;
     // Any other event still riding this session loses it too.
-    for (int i = 0; i < g_aevt->event_count; i++)
-        if (g_aevt->events[i].in_use && g_aevt->events[i].session == s)
-            g_aevt->events[i].session = NULL;
+    for (int i = 0; i < ev->link->event_count; i++)
+        if (ev->link->events[i].in_use && ev->link->events[i].session == s)
+            ev->link->events[i].session = NULL;
     atalk_ppc_close(s, "the event it carried has been answered");
 }
 
@@ -558,8 +581,11 @@ static void aevt_settle(aevt_event_t *ev) {
 // several events into one session, which the application services only once.
 // The stress test caught it as a leaked initiator session.
 static void aevt_flush_session(ppc_session_t *s) {
-    for (int i = 0; i < g_aevt->event_count; i++) {
-        aevt_event_t *ev = &g_aevt->events[i];
+    aevt_link_t *link = aevt_session_link(s);
+    if (!link)
+        return;
+    for (int i = 0; i < link->event_count; i++) {
+        aevt_event_t *ev = &link->events[i];
         if (!ev->in_use || ev->state != AEVT_STATE_QUEUED || ev->session != s)
             continue;
         char err[192] = "";
@@ -571,7 +597,7 @@ static void aevt_flush_session(ppc_session_t *s) {
 // Start an event on its way, queueing it if the session is still opening.
 static void aevt_begin(aevt_event_t *ev) {
     char err[192] = "";
-    ppc_session_t *s = aevt_session_for(ev->target, err, sizeof(err));
+    ppc_session_t *s = aevt_session_for(ev->link, ev->target, err, sizeof(err));
     if (!s) {
         aevt_fail(ev, err);
         return;
@@ -592,15 +618,15 @@ static void aevt_begin(aevt_event_t *ev) {
 
 // Empty the inbox.  Its entries are never handed to a script as bindings, so
 // nothing can be left holding one.
-static void aevt_inbox_clear(void) {
+static void aevt_inbox_clear(aevt_link_t *link) {
     for (int i = 0; i < AEVT_MAX_INBOX; i++) {
-        if (!g_aevt->inbox[i].in_use)
+        if (!link->inbox[i].in_use)
             continue;
-        value_free(&g_aevt->inbox[i].map);
-        free(g_aevt->inbox[i].text);
-        memset(&g_aevt->inbox[i], 0, sizeof(g_aevt->inbox[i]));
+        value_free(&link->inbox[i].map);
+        free(link->inbox[i].text);
+        memset(&link->inbox[i], 0, sizeof(link->inbox[i]));
     }
-    g_aevt->inbox_count = 0;
+    link->inbox_count = 0;
 }
 
 // Once, when the network comes up: take the PPC layer's inbound events and
@@ -629,21 +655,19 @@ aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn) {
 void atalk_aevt_link_free(aevt_link_t *link) {
     if (!link)
         return;
-    GS_ASSERT(link != g_aevt);
     free(link);
 }
 
-void atalk_aevt_plug(aevt_link_t *link) {
-    if (!link && g_aevt != &g_no_link) {
-        // The Mac is gone, and with it every event to or from it.
-        for (int i = 0; i < AEVT_MAX_EVENTS; i++)
-            if (g_aevt->events[i].in_use)
-                aevt_event_free_contents(&g_aevt->events[i]);
-        memset(g_aevt->events, 0, sizeof(g_aevt->events));
-        g_aevt->event_count = 0;
-        aevt_inbox_clear();
-    }
-    g_aevt = link ? link : &g_no_link;
+void atalk_aevt_link_unplug(aevt_link_t *link) {
+    if (!link)
+        return;
+    // The Mac is gone, and with it every event to or from it.
+    for (int i = 0; i < AEVT_MAX_EVENTS; i++)
+        if (link->events[i].in_use)
+            aevt_event_free_contents(&link->events[i]);
+    memset(link->events, 0, sizeof(link->events));
+    link->event_count = 0;
+    aevt_inbox_clear(link);
 }
 
 // ============================================================================
@@ -657,6 +681,13 @@ static const class_desc_t aevt_inbox_class;
 static const class_desc_t aevt_inbox_entry_class;
 static const class_desc_t aevt_stats_class;
 
+// The object tree shows the plugged-in connection's link (an empty one while
+// none is).
+static aevt_link_t *aevt_obj_link(void) {
+    aevt_link_t *link = atalk_conn_aevt(atalk_plugged_conn());
+    return link ? link : &g_no_link;
+}
+
 static int aevt_obj_slot(struct object *self) {
     return object_entry_index(self);
 }
@@ -665,10 +696,10 @@ static int aevt_obj_slot(struct object *self) {
 // its session), whichever member is read.
 static aevt_event_t *aevt_obj_event(struct object *self) {
     int slot = aevt_obj_slot(self);
-    if (slot < 0 || slot >= g_aevt->event_count || !g_aevt->events[slot].in_use)
+    if (slot < 0 || slot >= aevt_obj_link()->event_count || !aevt_obj_link()->events[slot].in_use)
         return NULL;
-    aevt_effective_state(&g_aevt->events[slot]);
-    return &g_aevt->events[slot];
+    aevt_effective_state(&aevt_obj_link()->events[slot]);
+    return &aevt_obj_link()->events[slot];
 }
 
 // --- appletalk.aevt.events[i] ------------------------------------------------
@@ -776,15 +807,16 @@ static const class_desc_t aevt_event_class = {
 
 static struct object *aevt_events_get(struct object *self, int index) {
     (void)self;
-    if (index < 0 || index >= g_aevt->event_count || !g_aevt->events[index].in_use)
+    if (index < 0 || index >= aevt_obj_link()->event_count || !aevt_obj_link()->events[index].in_use)
         return NULL;
     return object_cache_at(&g_host->event_entries, index, NULL);
 }
 // Name lookup resolves the `tag:` given at send time (§8).
 static struct object *aevt_events_lookup(struct object *self, const char *name) {
     (void)self;
-    for (int i = 0; i < g_aevt->event_count; i++)
-        if (g_aevt->events[i].in_use && g_aevt->events[i].tag[0] && !strcmp(g_aevt->events[i].tag, name))
+    for (int i = 0; i < aevt_obj_link()->event_count; i++)
+        if (aevt_obj_link()->events[i].in_use && aevt_obj_link()->events[i].tag[0] &&
+            !strcmp(aevt_obj_link()->events[i].tag, name))
             return object_cache_at(&g_host->event_entries, i, NULL);
     return NULL;
 }
@@ -810,9 +842,9 @@ static const class_desc_t aevt_events_class = {
 
 static aevt_inbox_t *aevt_obj_inbox(struct object *self) {
     int slot = aevt_obj_slot(self);
-    if (slot < 0 || slot >= g_aevt->inbox_count || !g_aevt->inbox[slot].in_use)
+    if (slot < 0 || slot >= aevt_obj_link()->inbox_count || !aevt_obj_link()->inbox[slot].in_use)
         return NULL;
-    return &g_aevt->inbox[slot];
+    return &aevt_obj_link()->inbox[slot];
 }
 
 static DEF_GETTER(aevt_inbox_attr_sender) {
@@ -873,13 +905,13 @@ static const class_desc_t aevt_inbox_entry_class = {
 
 static struct object *aevt_inbox_get(struct object *self, int index) {
     (void)self;
-    if (index < 0 || index >= g_aevt->inbox_count || !g_aevt->inbox[index].in_use)
+    if (index < 0 || index >= aevt_obj_link()->inbox_count || !aevt_obj_link()->inbox[index].in_use)
         return NULL;
     return object_cache_at(&g_host->inbox_entries, index, NULL);
 }
 
 static DEF_METHOD(aevt_inbox_method_clear) {
-    aevt_inbox_clear();
+    aevt_inbox_clear(aevt_obj_link());
     return val_none();
 }
 
@@ -910,7 +942,7 @@ static const class_desc_t aevt_inbox_class = {
 
 // The plugged-in connection's counters (zeros while none is).
 static DEF_GETTER(aevt_stats_get) {
-    return obj_u64_at(&g_aevt->stats, m);
+    return obj_u64_at(&aevt_obj_link()->stats, m);
 }
 
 static const member_t aevt_stats_members[] = {
@@ -990,9 +1022,9 @@ static DEF_SETTER(aevt_attr_set_auto_reply) {
 // Shared head of send and send_raw: a fresh event addressed to `target`, or
 // NULL with the reason in *err.
 static aevt_event_t *aevt_new_send(const char *target, value_t *err) {
-    aevt_event_t *ev = aevt_alloc_event();
+    aevt_event_t *ev = aevt_alloc_event(aevt_obj_link());
     if (!ev) {
-        *err = g_aevt == &g_no_link
+        *err = aevt_obj_link() == &g_no_link
                    ? val_err("no machine is connected to the network")
                    : val_err("no room for another event on this connection (limit %d)", AEVT_MAX_EVENTS);
         return NULL;

@@ -120,7 +120,7 @@ void atalk_adsp_link_register_timers(struct atalk_conn *conn, adsp_link_t *link)
     (void)conn;
     (void)link;
 }
-void atalk_adsp_plug(adsp_link_t *link) {
+void atalk_adsp_link_unplug(adsp_link_t *link) {
     (void)link;
 }
 ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn) {
@@ -130,7 +130,7 @@ ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn) {
 void atalk_ppc_link_free(ppc_link_t *link) {
     (void)link;
 }
-void atalk_ppc_plug(ppc_link_t *link) {
+void atalk_ppc_link_unplug(ppc_link_t *link) {
     (void)link;
 }
 aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn) {
@@ -140,7 +140,7 @@ aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn) {
 void atalk_aevt_link_free(aevt_link_t *link) {
     (void)link;
 }
-void atalk_aevt_plug(aevt_link_t *link) {
+void atalk_aevt_link_unplug(aevt_link_t *link) {
     (void)link;
 }
 
@@ -208,7 +208,8 @@ int atalk_printer_restart(char *err, size_t err_len) {
 }
 
 // ---- ADSP / PPC / AEVT -------------------------------------------------------
-adsp_stack_t *atalk_adsp_stack(void) {
+adsp_stack_t *atalk_adsp_stack(const struct atalk_conn *conn) {
+    (void)conn;
     return NULL;
 }
 void adsp_close_all(adsp_stack_t *s, const char *r) {
@@ -230,8 +231,8 @@ void afp_remote_install_objects(struct object *p) {
 void atalk_adsp_install_objects(struct object *p) {
     (void)p;
 }
-void atalk_ppc_close_all(const char *r) {
-    (void)r;
+void atalk_ppc_close_all(ppc_link_t *link, const char *r) {
+    (void)link, (void)r;
 }
 ppc_host_t *atalk_ppc_init(void) {
     return (ppc_host_t *)(void *)&g_link_dummy;

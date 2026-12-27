@@ -17,6 +17,23 @@
 // connection, whose inbox, events and counters start empty.
 static aevt_link_t *g_link;
 
+// The network's side of the connection (appletalk.c): one connection, plugged
+// in, whose Apple-event part is g_link and on which every session runs.
+static int g_conn_dummy;
+struct atalk_conn *atalk_plugged_conn(void) {
+    return (struct atalk_conn *)(void *)&g_conn_dummy;
+}
+struct aevt_link *atalk_conn_aevt(const struct atalk_conn *conn) {
+    return conn ? g_link : NULL;
+}
+struct ppc_link *atalk_conn_ppc(const struct atalk_conn *conn) {
+    (void)conn;
+    return NULL;
+}
+struct atalk_conn *atalk_ppc_session_conn(const ppc_session_t *s) {
+    return s ? atalk_plugged_conn() : NULL;
+}
+
 static void setup(void) {
     static bool installed;
     if (!installed) {
@@ -24,10 +41,9 @@ static void setup(void) {
         atalk_aevt_install_objects(object_root());
         installed = true;
     }
-    atalk_aevt_plug(NULL);
+    atalk_aevt_link_unplug(g_link);
     atalk_aevt_link_free(g_link);
     g_link = atalk_aevt_link_new(NULL);
-    atalk_aevt_plug(g_link);
     stub_ppc_reset();
 }
 

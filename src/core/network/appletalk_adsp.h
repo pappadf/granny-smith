@@ -218,9 +218,9 @@ const adsp_stats_t *adsp_get_stats(const adsp_stack_t *s);
 //
 // ADSP's part of a machine's connection (atalk_conn_t): one stack instance --
 // the connection ends with that Mac -- wired to the emulator's DDP layer and
-// to the machine's scheduler.  The network serves the plugged-in
-// connection's stack; atalk_adsp_plug with NULL, when the connection is
-// unplugged, closes every connection end it holds.
+// to the machine's scheduler.  Each layer above reaches the stack of the
+// connection it is serving (atalk_adsp_stack); atalk_adsp_link_unplug, when
+// the connection is unplugged, closes every connection end it holds.
 typedef struct adsp_link adsp_link_t;
 
 struct atalk_conn;
@@ -230,12 +230,14 @@ void atalk_adsp_link_free(adsp_link_t *link);
 // connection is being built.
 struct atalk_conn;
 void atalk_adsp_link_register_timers(struct atalk_conn *conn, adsp_link_t *link);
-void atalk_adsp_plug(adsp_link_t *link);
+// The Mac is gone: close every connection end on `link` and stop its timer.
+void atalk_adsp_link_unplug(adsp_link_t *link);
 
-// The plugged-in connection's stack, or NULL while none is plugged in.
-adsp_stack_t *atalk_adsp_stack(void);
+// `conn`'s stack, or NULL for no connection.
+adsp_stack_t *atalk_adsp_stack(const struct atalk_conn *conn);
 
-// DDP dispatch hook, called by appletalk.c for DDP type 7.
+// DDP dispatch hook, called by appletalk.c for DDP type 7: the packet goes to
+// the stack of the connection it came in on (ddp_header_t.conn).
 void atalk_adsp_ddp_in(const ddp_header_t *ddp, const uint8_t *buf, int len);
 
 // Once, when the network comes up: make ADSP's part of the network (its

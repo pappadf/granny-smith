@@ -423,6 +423,18 @@ afp_link_t *atalk_conn_afp(const atalk_conn_t *c) {
     return c ? c->afp : NULL;
 }
 
+adsp_link_t *atalk_conn_adsp(const atalk_conn_t *c) {
+    return c ? c->adsp : NULL;
+}
+
+ppc_link_t *atalk_conn_ppc(const atalk_conn_t *c) {
+    return c ? c->ppc : NULL;
+}
+
+aevt_link_t *atalk_conn_aevt(const atalk_conn_t *c) {
+    return c ? c->aevt : NULL;
+}
+
 atalk_conn_t *atalk_plugged_conn(void) {
     return g_net.plugged;
 }
@@ -1524,9 +1536,6 @@ static void atalk_conn_plug_in(atalk_conn_t *c) {
     atalk_capture_epoch("a machine took the cable: guest time starts over");
     if (c->scc)
         scc_set_frame_sink(c->scc, llap_receive, c);
-    atalk_adsp_plug(c->adsp);
-    atalk_ppc_plug(c->ppc);
-    atalk_aevt_plug(c->aevt);
     atalk_printer_plug(c->pap);
     // The machine's AppleTalk ImageWriter: its name is pulled now
     iw_printer_network_plug();
@@ -1554,9 +1563,9 @@ static void atalk_conn_unplug(atalk_conn_t *c) {
     // Sessions first, top down: closing them hands the AFP layer its forks
     // back, and ADSP's close puts CLOSE advice on the wire.
     atalk_asp_close_all_sessions(c->asp);
-    atalk_aevt_plug(NULL);
-    atalk_ppc_plug(NULL);
-    atalk_adsp_plug(NULL);
+    atalk_aevt_link_unplug(c->aevt);
+    atalk_ppc_link_unplug(c->ppc);
+    atalk_adsp_link_unplug(c->adsp);
     atalk_printer_plug(NULL);
     atalk_imagewriter_unplug();
     afp_link_unplug(c->afp);
@@ -1685,8 +1694,8 @@ int atalk_set_enabled(bool enabled, char *err, size_t err_len) {
         // Detaching from the link strands every session; drop them rather than
         // leave forks and locks held by clients that can no longer be reached.
         atalk_asp_close_all_sessions(c->asp);
-        atalk_ppc_close_all("the stack was detached from the link");
-        adsp_close_all(atalk_adsp_stack(), "the stack was detached from the link");
+        atalk_ppc_close_all(c->ppc, "the stack was detached from the link");
+        adsp_close_all(atalk_adsp_stack(c), "the stack was detached from the link");
         atalk_printer_link_down();
         atalk_imagewriter_unplug();
         // ...and nothing below them keeps talking: outgoing requests end as

@@ -71,6 +71,7 @@ typedef enum {
 } ppc_use_t;
 
 struct ppc_session {
+    ppc_link_t *link; // the connection's PPC part the session is on
     bool in_use;
     int slot;
     uint32_t id;
@@ -121,6 +122,7 @@ struct ppc_host {
     void *inbound_ctx;
     object_cache_t port_entries;
     object_cache_t session_entries;
+    ppc_link_t *links; // every connection's link (atalk_ppc_link_new)
 };
 
 // The network's, set by atalk_ppc_init.
@@ -158,12 +160,8 @@ struct ppc_link {
     ppc_machine_t machines[PPC_MAX_MACHINES];
     int machine_count;
     bool browse_active;
+    ppc_link_t *next; // in the host's list of every connection's link
 };
-
-// The link of the connection plugged into the network.  While none is, this
-// points at an empty link that no session or browse can start on.
-static ppc_link_t g_no_link;
-static ppc_link_t *g_ppc = &g_no_link;
 
 // ============================================================================
 // Forward declarations
@@ -171,7 +169,7 @@ static ppc_link_t *g_ppc = &g_no_link;
 
 static void ppc_session_release(ppc_session_t *s, const char *reason, bool notify);
 static void ppc_handle_message(ppc_session_t *s, const uint8_t *msg, int len);
-static void ppc_start_browse_session(const ppc_machine_t *m);
+static void ppc_start_browse_session(ppc_link_t *link, const ppc_machine_t *m);
 
 // ============================================================================
 // Operations — field helpers
@@ -238,17 +236,18 @@ static void put_location(uint8_t *dst, const char *object) {
 // Operations — the session table
 // ============================================================================
 
-static ppc_session_t *ppc_alloc_session(void) {
-    if (g_ppc == &g_no_link)
+static ppc_session_t *ppc_alloc_session(ppc_link_t *link) {
+    if (!link || !atalk_conn_live(link->conn))
         return NULL; // no machine to hold a session with
     for (int i = 0; i < PPC_MAX_SESSIONS; i++) {
-        ppc_session_t *s = &g_ppc->sessions[i];
+        ppc_session_t *s = &link->sessions[i];
         if (s->in_use)
             continue;
         memset(s, 0, sizeof(*s));
+        s->link = link;
         s->in_use = true;
         s->slot = i;
-        s->id = g_ppc->next_session_id++;
+        s->id = link->next_session_id++;
         s->rx = (uint8_t *)malloc(PPC_MAX_MESSAGE);
         if (!s->rx) {
             s->in_use = false;
@@ -264,11 +263,11 @@ static ppc_session_t *ppc_alloc_session(void) {
 // AppleTalk 12-5), and a guest's end lingers briefly after we close ours, so
 // every outgoing connection takes its own local socket — the same thing a
 // real PPC Toolbox does by asking ADSP to assign one.
-static uint8_t ppc_alloc_client_socket(void) {
+static uint8_t ppc_alloc_client_socket(const ppc_link_t *link) {
     for (uint8_t sock = PPC_CLIENT_SOCKET; sock < PPC_CLIENT_SOCKET + PPC_MAX_SESSIONS * 2; sock++) {
         bool taken = false;
         for (int i = 0; i < PPC_MAX_SESSIONS; i++) {
-            const ppc_session_t *s = &g_ppc->sessions[i];
+            const ppc_session_t *s = &link->sessions[i];
             if (s->in_use && s->initiator && s->local_socket == sock) {
                 taken = true;
                 break;
@@ -280,10 +279,10 @@ static uint8_t ppc_alloc_client_socket(void) {
     return PPC_CLIENT_SOCKET;
 }
 
-static ppc_session_t *ppc_session_for_conn(adsp_conn_t *c) {
+static ppc_session_t *ppc_session_for_conn(ppc_link_t *link, adsp_conn_t *c) {
     for (int i = 0; i < PPC_MAX_SESSIONS; i++) {
-        if (g_ppc->sessions[i].in_use && g_ppc->sessions[i].conn == c)
-            return &g_ppc->sessions[i];
+        if (link->sessions[i].in_use && link->sessions[i].conn == c)
+            return &link->sessions[i];
     }
     return NULL;
 }
@@ -308,7 +307,7 @@ static void ppc_session_release(ppc_session_t *s, const char *reason, bool notif
     s->state = PPC_SESSION_FREE;
     s->conn = NULL;
     if (conn)
-        adsp_close(atalk_adsp_stack(), conn, reason ? reason : "the PPC session ended");
+        adsp_close(atalk_adsp_stack(s->link->conn), conn, reason ? reason : "the PPC session ended");
     if (notify && client) {
         if (was_open && client->on_closed)
             client->on_closed(ctx, s);
@@ -325,7 +324,7 @@ static void ppc_session_release(ppc_session_t *s, const char *reason, bool notif
 static int ppc_write_message(ppc_session_t *s, const uint8_t *msg, int len) {
     if (!s || !s->conn)
         return -1;
-    if (adsp_write(atalk_adsp_stack(), s->conn, msg, len, true) < 0) {
+    if (adsp_write(atalk_adsp_stack(s->link->conn), s->conn, msg, len, true) < 0) {
         LOG(2, "PPC: session %u could not queue a %d-byte message", (unsigned)s->id, len);
         return -1;
     }
@@ -358,7 +357,7 @@ static int ppc_write_reject(ppc_session_t *s, uint32_t reason) {
     uint8_t blk[PPC_ANSWER_SIZE];
     WR_BE32(&blk[0], PPC_MSG_SREJ);
     WR_BE32(&blk[4], reason);
-    g_ppc->stats.sessions_refused++;
+    s->link->stats.sessions_refused++;
     LOG(3, "PPC: rejecting a session request, reason %u", (unsigned)reason);
     return ppc_write_message(s, blk, sizeof(blk));
 }
@@ -381,7 +380,7 @@ static int ppc_write_list_request(ppc_session_t *s) {
 static int ppc_tx_pump(ppc_session_t *s) {
     if (!s->tx || !s->conn)
         return 0;
-    adsp_stack_t *stack = atalk_adsp_stack();
+    adsp_stack_t *stack = atalk_adsp_stack(s->link->conn);
     int left = s->tx_len - s->tx_off;
     int space = adsp_send_space(s->conn);
     bool last = space >= left + 1; // the EOM marker takes a sequence number too
@@ -396,7 +395,7 @@ static int ppc_tx_pump(ppc_session_t *s) {
         free(s->tx);
         s->tx = NULL;
         s->tx_len = s->tx_off = 0;
-        g_ppc->stats.blocks_out++;
+        s->link->stats.blocks_out++;
     }
     return 0;
 }
@@ -434,29 +433,29 @@ int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint
 // Operations — the browse (§3, §4.6)
 // ============================================================================
 
-static void ppc_ports_clear(void) {
-    g_ppc->port_count = 0;
-    memset(g_ppc->ports, 0, sizeof(g_ppc->ports));
+static void ppc_ports_clear(ppc_link_t *link) {
+    link->port_count = 0;
+    memset(link->ports, 0, sizeof(link->ports));
 }
 
-static void ppc_port_add(const char *machine, uint8_t node, uint8_t socket, const char *name, const char *type,
-                         bool auth_required) {
+static void ppc_port_add(ppc_link_t *link, const char *machine, uint8_t node, uint8_t socket, const char *name,
+                         const char *type, bool auth_required) {
     // Ports are keyed by (machine, name): a re-browse refreshes in place
     // rather than growing the table.
-    for (int i = 0; i < g_ppc->port_count; i++) {
-        if (!strcmp(g_ppc->ports[i].machine, machine) && !strcmp(g_ppc->ports[i].name, name)) {
-            g_ppc->ports[i].node = node;
-            g_ppc->ports[i].socket = socket;
-            g_ppc->ports[i].auth_required = auth_required;
-            snprintf(g_ppc->ports[i].type, sizeof(g_ppc->ports[i].type), "%s", type);
+    for (int i = 0; i < link->port_count; i++) {
+        if (!strcmp(link->ports[i].machine, machine) && !strcmp(link->ports[i].name, name)) {
+            link->ports[i].node = node;
+            link->ports[i].socket = socket;
+            link->ports[i].auth_required = auth_required;
+            snprintf(link->ports[i].type, sizeof(link->ports[i].type), "%s", type);
             return;
         }
     }
-    if (g_ppc->port_count >= PPC_MAX_PORTS) {
+    if (link->port_count >= PPC_MAX_PORTS) {
         LOG(2, "PPC: port table full, dropping '%s'", name);
         return;
     }
-    ppc_port_info_t *p = &g_ppc->ports[g_ppc->port_count++];
+    ppc_port_info_t *p = &link->ports[link->port_count++];
     snprintf(p->machine, sizeof(p->machine), "%s", machine);
     snprintf(p->name, sizeof(p->name), "%s", name);
     snprintf(p->type, sizeof(p->type), "%s", type);
@@ -479,75 +478,76 @@ static int ppc_port_cmp(const void *a, const void *b) {
     return strcmp(x->name, y->name);
 }
 
-static void ppc_ports_sort(void) {
-    if (g_ppc->port_count > 1)
-        qsort(g_ppc->ports, (size_t)g_ppc->port_count, sizeof(g_ppc->ports[0]), ppc_port_cmp);
+static void ppc_ports_sort(ppc_link_t *link) {
+    if (link->port_count > 1)
+        qsort(link->ports, (size_t)link->port_count, sizeof(link->ports[0]), ppc_port_cmp);
 }
 
 // One NBP reply tuple: a machine that speaks program linking (§3).
+// `ctx` is the browsing link.
 static void ppc_on_nbp_reply(void *ctx, const atalk_nbp_info_t *info) {
-    (void)ctx;
-    if (!info || !g_ppc->browse_active)
+    ppc_link_t *link = ctx;
+    if (!info || !link->browse_active)
         return;
     if (info->node == ATALK_HOST_NODE)
         return; // that is our own advertisement
-    for (int i = 0; i < g_ppc->machine_count; i++) {
-        if (g_ppc->machines[i].node == info->node && g_ppc->machines[i].socket == info->socket)
+    for (int i = 0; i < link->machine_count; i++) {
+        if (link->machines[i].node == info->node && link->machines[i].socket == info->socket)
             return; // already queried this round
     }
-    if (g_ppc->machine_count >= PPC_MAX_MACHINES)
+    if (link->machine_count >= PPC_MAX_MACHINES)
         return;
-    ppc_machine_t *m = &g_ppc->machines[g_ppc->machine_count++];
+    ppc_machine_t *m = &link->machines[link->machine_count++];
     snprintf(m->name, sizeof(m->name), "%s", info->object);
     m->node = info->node;
     m->socket = info->socket;
     LOG(3, "PPC: '%s' answers at %u:%u — asking for its ports", m->name, (unsigned)m->node, (unsigned)m->socket);
-    ppc_start_browse_session(m);
+    ppc_start_browse_session(link, m);
 }
 
-int atalk_ppc_browse(char *err, size_t err_len) {
-    if (!atalk_get_enabled()) {
+int atalk_ppc_browse(ppc_link_t *link, char *err, size_t err_len) {
+    if (!link || !atalk_conn_live(link->conn)) {
         snprintf(err, err_len, "the AppleTalk stack is detached from the link");
         return -1;
     }
-    g_ppc->browse_active = true;
-    g_ppc->machine_count = 0;
-    ppc_ports_clear();
-    g_ppc->stats.browses++;
+    link->browse_active = true;
+    link->machine_count = 0;
+    ppc_ports_clear(link);
+    link->stats.browses++;
     // Every program-linking machine registers one entity of this type (§3).
-    if (atalk_nbp_lookup(g_ppc->conn, "=", PPC_NBP_TYPE, "*", PPC_CLIENT_SOCKET, ppc_on_nbp_reply, NULL) != 0) {
-        g_ppc->browse_active = false;
+    if (atalk_nbp_lookup(link->conn, "=", PPC_NBP_TYPE, "*", PPC_CLIENT_SOCKET, ppc_on_nbp_reply, link) != 0) {
+        link->browse_active = false;
         snprintf(err, err_len, "the NBP lookup could not be sent");
         return -1;
     }
     return 0;
 }
 
-bool atalk_ppc_browse_in_flight(void) {
-    if (!g_ppc->browse_active)
+bool atalk_ppc_browse_in_flight(const ppc_link_t *link) {
+    if (!link || !link->browse_active)
         return false;
     for (int i = 0; i < PPC_MAX_SESSIONS; i++)
-        if (g_ppc->sessions[i].in_use && g_ppc->sessions[i].use == PPC_USE_BROWSE)
+        if (link->sessions[i].in_use && link->sessions[i].use == PPC_USE_BROWSE)
             return true;
     return false;
 }
 
-int atalk_ppc_port_count(void) {
-    return g_ppc->port_count;
+int atalk_ppc_port_count(const ppc_link_t *link) {
+    return link ? link->port_count : 0;
 }
 
-bool atalk_ppc_port_info(int index, ppc_port_info_t *out) {
-    if (index < 0 || index >= g_ppc->port_count || !out)
+bool atalk_ppc_port_info(const ppc_link_t *link, int index, ppc_port_info_t *out) {
+    if (!link || index < 0 || index >= link->port_count || !out)
         return false;
-    *out = g_ppc->ports[index];
+    *out = link->ports[index];
     return true;
 }
 
-int atalk_ppc_port_find(const char *name) {
-    if (!name)
+int atalk_ppc_port_find(const ppc_link_t *link, const char *name) {
+    if (!link || !name)
         return -1;
-    for (int i = 0; i < g_ppc->port_count; i++)
-        if (!strcmp(g_ppc->ports[i].name, name))
+    for (int i = 0; i < link->port_count; i++)
+        if (!strcmp(link->ports[i].name, name))
             return i;
     return -1;
 }
@@ -562,7 +562,7 @@ static void ppc_handle_browse_reply(ppc_session_t *s, const uint8_t *msg, int le
     if (len >= 4 && RD_BE32(msg) == PPC_MSG_LRSP) {
         int actual = (len >= 6) ? RD_BE16(&msg[4]) : s->ports_collected;
         LOG(3, "PPC: '%s' listed %d port(s)", s->machine, actual);
-        ppc_ports_sort();
+        ppc_ports_sort(s->link);
         ppc_session_release(s, "the port list is complete", false);
         return;
     }
@@ -576,10 +576,10 @@ static void ppc_handle_browse_reply(ppc_session_t *s, const uint8_t *msg, int le
         get_port_rec(&e[2], name, sizeof(name), type, sizeof(type));
         if (!name[0])
             continue;
-        ppc_port_add(s->machine, s->peer_node, s->peer_socket, name, type, e[1] != 0);
+        ppc_port_add(s->link, s->machine, s->peer_node, s->peer_socket, name, type, e[1] != 0);
         s->ports_collected++;
     }
-    ppc_ports_sort();
+    ppc_ports_sort(s->link);
 }
 
 // The answer to our session request (§4.4).
@@ -594,7 +594,7 @@ static void ppc_handle_session_answer(ppc_session_t *s, const uint8_t *msg, int 
     switch (kind) {
     case PPC_MSG_SAPT:
         s->state = PPC_SESSION_OPEN;
-        g_ppc->stats.sessions_opened++;
+        s->link->stats.sessions_opened++;
         LOG(3, "PPC: session %u to '%s' accepted", (unsigned)s->id, s->port_name);
         if (s->client && s->client->on_ready)
             s->client->on_ready(s->client_ctx, s);
@@ -612,20 +612,20 @@ static void ppc_handle_session_answer(ppc_session_t *s, const uint8_t *msg, int 
             "program linking is switched off on that machine",
         };
         const char *why = (detail < GS_ARRAY_COUNT(REASONS)) ? REASONS[detail] : "the far side rejected the session";
-        g_ppc->stats.sessions_rejected++;
+        s->link->stats.sessions_rejected++;
         ppc_session_release(s, why, true);
         return;
     }
     case PPC_MSG_UREJ: {
         char why[96];
         snprintf(why, sizeof(why), "the program refused the link (code %u)", (unsigned)detail);
-        g_ppc->stats.sessions_rejected++;
+        s->link->stats.sessions_rejected++;
         ppc_session_release(s, why, true);
         return;
     }
     case PPC_MSG_ACNT:
         // Authenticated linking; we only speak guest (§4.5).
-        g_ppc->stats.sessions_rejected++;
+        s->link->stats.sessions_rejected++;
         ppc_session_release(s, "that port requires an authenticated link, which is not implemented", true);
         return;
     default:
@@ -669,7 +669,7 @@ static void ppc_handle_session_request(ppc_session_t *s, const uint8_t *msg, int
 
     snprintf(s->port_name, sizeof(s->port_name), "%s", src_name[0] ? src_name : dest_name);
     s->state = PPC_SESSION_OPEN;
-    g_ppc->stats.sessions_opened++;
+    s->link->stats.sessions_opened++;
     LOG(3, "PPC: accepted a guest session from '%s' on node %u", s->port_name, (unsigned)s->peer_node);
     if (ppc_write_accept(s) != 0) {
         ppc_session_release(s, "the acceptance could not be sent", true);
@@ -748,14 +748,14 @@ static void ppc_handle_message(ppc_session_t *s, const uint8_t *msg, int len) {
 
     // An open session carries message blocks (§4.7).
     if (len < PPC_BLOCK_HEADER_SIZE) {
-        g_ppc->stats.malformed++;
+        s->link->stats.malformed++;
         LOG(3, "PPC: session %u sent a %d-byte block, shorter than its header", (unsigned)s->id, len);
         return;
     }
     uint32_t creator = RD_BE32(&msg[0]);
     uint32_t type = RD_BE32(&msg[4]);
     uint32_t user_data = RD_BE32(&msg[8]);
-    g_ppc->stats.blocks_in++;
+    s->link->stats.blocks_in++;
     if (s->client && s->client->on_block)
         s->client->on_block(s->client_ctx, s, creator, type, user_data, msg + PPC_BLOCK_HEADER_SIZE,
                             len - PPC_BLOCK_HEADER_SIZE);
@@ -766,8 +766,7 @@ static void ppc_handle_message(ppc_session_t *s, const uint8_t *msg, int len) {
 // ============================================================================
 
 static void ppc_adsp_open(void *ctx, adsp_conn_t *c) {
-    (void)ctx;
-    ppc_session_t *s = ppc_session_for_conn(c);
+    ppc_session_t *s = ppc_session_for_conn(ctx, c);
     if (!s)
         return;
     if (!s->initiator)
@@ -781,16 +780,15 @@ static void ppc_adsp_open(void *ctx, adsp_conn_t *c) {
     // Ask for the session; the answer arrives as the next message (§4.4).
     s->state = PPC_SESSION_REQUESTED;
     char type[ATALK_NBP_TEXT_CAP] = "";
-    int idx = atalk_ppc_port_find(s->port_name);
+    int idx = atalk_ppc_port_find(s->link, s->port_name);
     if (idx >= 0)
-        snprintf(type, sizeof(type), "%s", g_ppc->ports[idx].type);
+        snprintf(type, sizeof(type), "%s", s->link->ports[idx].type);
     if (ppc_write_session_request(s, s->port_name, type) != 0)
         ppc_session_release(s, "the session request could not be sent", true);
 }
 
 static void ppc_adsp_data(void *ctx, adsp_conn_t *c, const uint8_t *data, int len, bool eom) {
-    (void)ctx;
-    ppc_session_t *s = ppc_session_for_conn(c);
+    ppc_session_t *s = ppc_session_for_conn(ctx, c);
     if (!s || !s->rx)
         return;
     if (len > 0) {
@@ -824,8 +822,7 @@ static void ppc_adsp_data(void *ctx, adsp_conn_t *c, const uint8_t *data, int le
 // The far side acknowledged data: feed more of a pending block, and tell the
 // client once everything written is through.
 static void ppc_adsp_acked(void *ctx, adsp_conn_t *c) {
-    (void)ctx;
-    ppc_session_t *s = ppc_session_for_conn(c);
+    ppc_session_t *s = ppc_session_for_conn(ctx, c);
     if (!s)
         return;
     if (ppc_tx_pump(s) != 0) {
@@ -837,8 +834,7 @@ static void ppc_adsp_acked(void *ctx, adsp_conn_t *c) {
 }
 
 static void ppc_adsp_close(void *ctx, adsp_conn_t *c, const char *reason) {
-    (void)ctx;
-    ppc_session_t *s = ppc_session_for_conn(c);
+    ppc_session_t *s = ppc_session_for_conn(ctx, c);
     if (!s)
         return;
     s->conn = NULL; // the engine has already freed it
@@ -857,12 +853,12 @@ static bool ppc_adsp_accept(void *ctx, const atalk_socket_addr_t *from) {
 }
 
 static void ppc_adsp_open_inbound(void *ctx, adsp_conn_t *c) {
-    (void)ctx;
-    if (ppc_session_for_conn(c))
+    ppc_link_t *link = ctx;
+    if (ppc_session_for_conn(link, c))
         return;
-    ppc_session_t *s = ppc_alloc_session();
+    ppc_session_t *s = ppc_alloc_session(link);
     if (!s) {
-        adsp_close(atalk_adsp_stack(), c, "no PPC session slot is free");
+        adsp_close(atalk_adsp_stack(link->conn), c, "no PPC session slot is free");
         return;
     }
     const atalk_socket_addr_t *peer = adsp_conn_remote(c);
@@ -898,8 +894,8 @@ static const adsp_client_t g_dial_client = {
 // Operations — opening sessions
 // ============================================================================
 
-static void ppc_start_browse_session(const ppc_machine_t *m) {
-    ppc_session_t *s = ppc_alloc_session();
+static void ppc_start_browse_session(ppc_link_t *link, const ppc_machine_t *m) {
+    ppc_session_t *s = ppc_alloc_session(link);
     if (!s)
         return;
     s->initiator = true;
@@ -911,27 +907,28 @@ static void ppc_start_browse_session(const ppc_machine_t *m) {
     snprintf(s->port_name, sizeof(s->port_name), "(browse)");
 
     atalk_socket_addr_t dest = {.net = 0, .node = m->node, .socket = m->socket};
-    s->local_socket = ppc_alloc_client_socket();
-    s->conn = adsp_open(atalk_adsp_stack(), &dest, s->local_socket, &g_dial_client, NULL);
+    s->local_socket = ppc_alloc_client_socket(link);
+    s->conn = adsp_open(atalk_adsp_stack(link->conn), &dest, s->local_socket, &g_dial_client, link);
     if (!s->conn)
         ppc_session_release(s, "no ADSP connection was available", false);
 }
 
-ppc_session_t *atalk_ppc_open(const char *port_name, const ppc_client_t *client, void *ctx, char *err, size_t err_len) {
+ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *port_name, const ppc_client_t *client, void *ctx, char *err,
+                              size_t err_len) {
     if (!port_name || !*port_name) {
         snprintf(err, err_len, "no target port was named");
         return NULL;
     }
-    int idx = atalk_ppc_port_find(port_name);
+    int idx = atalk_ppc_port_find(link, port_name);
     if (idx < 0) {
         snprintf(err, err_len, "no program-linking port named '%s' has been discovered", port_name);
         return NULL;
     }
-    if (g_ppc->ports[idx].auth_required) {
+    if (link->ports[idx].auth_required) {
         snprintf(err, err_len, "'%s' requires an authenticated link, which is not implemented", port_name);
         return NULL;
     }
-    ppc_session_t *s = ppc_alloc_session();
+    ppc_session_t *s = ppc_alloc_session(link);
     if (!s) {
         snprintf(err, err_len, "no PPC session slot is free");
         return NULL;
@@ -939,16 +936,16 @@ ppc_session_t *atalk_ppc_open(const char *port_name, const ppc_client_t *client,
     s->initiator = true;
     s->use = PPC_USE_SESSION;
     s->state = PPC_SESSION_CONNECTING;
-    s->peer_node = g_ppc->ports[idx].node;
-    s->peer_socket = g_ppc->ports[idx].socket;
+    s->peer_node = link->ports[idx].node;
+    s->peer_socket = link->ports[idx].socket;
     s->client = client;
     s->client_ctx = ctx;
     snprintf(s->port_name, sizeof(s->port_name), "%s", port_name);
-    snprintf(s->machine, sizeof(s->machine), "%s", g_ppc->ports[idx].machine);
+    snprintf(s->machine, sizeof(s->machine), "%s", link->ports[idx].machine);
 
     atalk_socket_addr_t dest = {.net = 0, .node = s->peer_node, .socket = s->peer_socket};
-    s->local_socket = ppc_alloc_client_socket();
-    s->conn = adsp_open(atalk_adsp_stack(), &dest, s->local_socket, &g_dial_client, NULL);
+    s->local_socket = ppc_alloc_client_socket(link);
+    s->conn = adsp_open(atalk_adsp_stack(link->conn), &dest, s->local_socket, &g_dial_client, link);
     if (!s->conn) {
         ppc_session_release(s, "no ADSP connection was available", false);
         snprintf(err, err_len, "no ADSP connection was available");
@@ -962,20 +959,23 @@ void atalk_ppc_close(ppc_session_t *s, const char *reason) {
     ppc_session_release(s, reason ? reason : "closed locally", false);
 }
 
-void atalk_ppc_close_all(const char *reason) {
+void atalk_ppc_close_all(ppc_link_t *link, const char *reason) {
+    if (!link)
+        return;
     for (int i = 0; i < PPC_MAX_SESSIONS; i++)
-        if (g_ppc->sessions[i].in_use)
-            atalk_ppc_close(&g_ppc->sessions[i], reason);
+        if (link->sessions[i].in_use)
+            atalk_ppc_close(&link->sessions[i], reason);
 }
 
 // ============================================================================
 // Operations — the host port
 // ============================================================================
 
-// Accept guest sessions on the plugged-in connection's ADSP stack.
-static int ppc_listen(void) {
-    adsp_unlisten(atalk_adsp_stack(), PPC_HOST_SOCKET);
-    return adsp_listen(atalk_adsp_stack(), PPC_HOST_SOCKET, &g_listen_client, NULL);
+// Accept guest sessions on `link`'s connection's ADSP stack.
+static int ppc_listen(ppc_link_t *link) {
+    adsp_stack_t *stack = atalk_adsp_stack(link->conn);
+    adsp_unlisten(stack, PPC_HOST_SOCKET);
+    return adsp_listen(stack, PPC_HOST_SOCKET, &g_listen_client, link);
 }
 
 ppc_host_t *atalk_ppc_init(void) {
@@ -1005,9 +1005,10 @@ int atalk_ppc_set_host_port(const char *name, bool enabled, char *err, size_t er
             snprintf(g_host->port, sizeof(g_host->port), "%s", port);
         g_host->enabled = false;
         // Sessions belong to the port; withdrawing it strands them.
-        atalk_ppc_close_all("the host program-linking port was withdrawn");
-        if (atalk_adsp_stack())
-            adsp_unlisten(atalk_adsp_stack(), PPC_HOST_SOCKET);
+        for (ppc_link_t *link = g_host->links; link; link = link->next) {
+            atalk_ppc_close_all(link, "the host program-linking port was withdrawn");
+            adsp_unlisten(atalk_adsp_stack(link->conn), PPC_HOST_SOCKET);
+        }
         return 0;
     }
 
@@ -1020,12 +1021,16 @@ int atalk_ppc_set_host_port(const char *name, bool enabled, char *err, size_t er
     if (port != g_host->port)
         snprintf(g_host->port, sizeof(g_host->port), "%s", port);
     if (!g_host->enabled) {
-        // Accepting sessions needs a machine on the cable; one plugged in
-        // later listens when it is (atalk_ppc_plug).
-        if (atalk_adsp_stack() && ppc_listen() != 0) {
-            atalk_nbp_withdraw(&g_host->nbp);
-            snprintf(err, err_len, "the PPC listening socket could not be opened");
-            return -1;
+        // Every machine's stack accepts sessions; a machine built later
+        // listens from the start (atalk_ppc_link_new).
+        for (ppc_link_t *link = g_host->links; link; link = link->next) {
+            if (ppc_listen(link) != 0) {
+                for (ppc_link_t *l = g_host->links; l != link; l = l->next)
+                    adsp_unlisten(atalk_adsp_stack(l->conn), PPC_HOST_SOCKET);
+                atalk_nbp_withdraw(&g_host->nbp);
+                snprintf(err, err_len, "the PPC listening socket could not be opened");
+                return -1;
+            }
         }
         g_host->enabled = true;
     }
@@ -1042,10 +1047,13 @@ void atalk_ppc_set_inbound_client(const ppc_client_t *client, void *ctx) {
 // Operations — accessors
 // ============================================================================
 
-ppc_session_t *atalk_ppc_session_at(int slot) {
-    if (slot < 0 || slot >= PPC_MAX_SESSIONS || !g_ppc->sessions[slot].in_use)
+ppc_session_t *atalk_ppc_session_at(ppc_link_t *link, int slot) {
+    if (!link || slot < 0 || slot >= PPC_MAX_SESSIONS || !link->sessions[slot].in_use)
         return NULL;
-    return &g_ppc->sessions[slot];
+    return &link->sessions[slot];
+}
+struct atalk_conn *atalk_ppc_session_conn(const ppc_session_t *s) {
+    return (s && s->link) ? s->link->conn : NULL;
 }
 ppc_session_state_t atalk_ppc_session_state(const ppc_session_t *s) {
     return s ? s->state : PPC_SESSION_FREE;
@@ -1075,33 +1083,39 @@ uint32_t atalk_ppc_session_id(const ppc_session_t *s) {
 
 ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn) {
     ppc_link_t *link = calloc(1, sizeof(*link));
-    if (link) {
-        link->conn = conn;
-        link->next_session_id = 1;
-    }
+    if (!link)
+        return NULL;
+    link->conn = conn;
+    link->next_session_id = 1;
+    link->next = g_host->links;
+    g_host->links = link;
+    // The published host port takes sessions on the new machine's stack.
+    if (g_host->enabled && ppc_listen(link) != 0)
+        LOG(1, "PPC: the host port cannot accept sessions on this machine");
     return link;
 }
 
 void atalk_ppc_link_free(ppc_link_t *link) {
     if (!link)
         return;
-    GS_ASSERT(link != g_ppc);
+    for (ppc_link_t **pp = &g_host->links; *pp; pp = &(*pp)->next) {
+        if (*pp == link) {
+            *pp = link->next;
+            break;
+        }
+    }
     free(link);
 }
 
-void atalk_ppc_plug(ppc_link_t *link) {
-    if (!link && g_ppc != &g_no_link) {
-        // The Mac is gone: its sessions close (their ADSP connections are
-        // still up and say goodbye), and a browse of it ends.
-        atalk_ppc_close_all("the emulated machine is going away");
-        g_ppc->browse_active = false;
-        g_ppc->machine_count = 0;
-        ppc_ports_clear();
-    }
-    g_ppc = link ? link : &g_no_link;
-    // The published host port takes sessions on the new machine's stack.
-    if (link && g_host->enabled && atalk_adsp_stack() && ppc_listen() != 0)
-        LOG(1, "PPC: the host port cannot accept sessions on this machine");
+void atalk_ppc_link_unplug(ppc_link_t *link) {
+    if (!link)
+        return;
+    // The Mac is gone: its sessions close (their ADSP connections are still
+    // up and say goodbye), and a browse of it ends.
+    atalk_ppc_close_all(link, "the emulated machine is going away");
+    link->browse_active = false;
+    link->machine_count = 0;
+    ppc_ports_clear(link);
 }
 
 // ============================================================================
@@ -1115,6 +1129,11 @@ static const class_desc_t ppc_sessions_class;
 static const class_desc_t ppc_session_class;
 static const class_desc_t ppc_stats_class;
 
+// The object tree shows the plugged-in connection's link: NULL while none is.
+static ppc_link_t *ppc_obj_link(void) {
+    return atalk_conn_ppc(atalk_plugged_conn());
+}
+
 static int ppc_obj_slot(struct object *self) {
     return object_entry_index(self);
 }
@@ -1123,27 +1142,27 @@ static int ppc_obj_slot(struct object *self) {
 
 static DEF_GETTER(ppc_port_attr_name) {
     ppc_port_info_t info;
-    return val_str(atalk_ppc_port_info(ppc_obj_slot(self), &info) ? info.name : "");
+    return val_str(atalk_ppc_port_info(ppc_obj_link(), ppc_obj_slot(self), &info) ? info.name : "");
 }
 static DEF_GETTER(ppc_port_attr_type) {
     ppc_port_info_t info;
-    return val_str(atalk_ppc_port_info(ppc_obj_slot(self), &info) ? info.type : "");
+    return val_str(atalk_ppc_port_info(ppc_obj_link(), ppc_obj_slot(self), &info) ? info.type : "");
 }
 static DEF_GETTER(ppc_port_attr_machine) {
     ppc_port_info_t info;
-    return val_str(atalk_ppc_port_info(ppc_obj_slot(self), &info) ? info.machine : "");
+    return val_str(atalk_ppc_port_info(ppc_obj_link(), ppc_obj_slot(self), &info) ? info.machine : "");
 }
 static DEF_GETTER(ppc_port_attr_node) {
     ppc_port_info_t info;
-    return val_uint(1, atalk_ppc_port_info(ppc_obj_slot(self), &info) ? info.node : 0);
+    return val_uint(1, atalk_ppc_port_info(ppc_obj_link(), ppc_obj_slot(self), &info) ? info.node : 0);
 }
 static DEF_GETTER(ppc_port_attr_socket) {
     ppc_port_info_t info;
-    return val_uint(1, atalk_ppc_port_info(ppc_obj_slot(self), &info) ? info.socket : 0);
+    return val_uint(1, atalk_ppc_port_info(ppc_obj_link(), ppc_obj_slot(self), &info) ? info.socket : 0);
 }
 static DEF_GETTER(ppc_port_attr_auth) {
     ppc_port_info_t info;
-    return val_bool(atalk_ppc_port_info(ppc_obj_slot(self), &info) ? info.auth_required : false);
+    return val_bool(atalk_ppc_port_info(ppc_obj_link(), ppc_obj_slot(self), &info) ? info.auth_required : false);
 }
 
 static const member_t ppc_port_members[] = {
@@ -1183,13 +1202,13 @@ static const class_desc_t ppc_port_class = {
 
 static struct object *ppc_ports_get(struct object *self, int index) {
     (void)self;
-    if (index < 0 || index >= atalk_ppc_port_count())
+    if (index < 0 || index >= atalk_ppc_port_count(ppc_obj_link()))
         return NULL;
     return object_cache_at(&g_host->port_entries, index, NULL);
 }
 static struct object *ppc_ports_lookup(struct object *self, const char *name) {
     (void)self;
-    int idx = atalk_ppc_port_find(name);
+    int idx = atalk_ppc_port_find(ppc_obj_link(), name);
     return (idx >= 0) ? object_cache_at(&g_host->port_entries, idx, NULL) : NULL;
 }
 
@@ -1213,7 +1232,7 @@ static const class_desc_t ppc_ports_class = {
 // --- appletalk.ppc.sessions[i] -----------------------------------------------
 
 static ppc_session_t *ppc_obj_session(struct object *self) {
-    return atalk_ppc_session_at(ppc_obj_slot(self));
+    return atalk_ppc_session_at(ppc_obj_link(), ppc_obj_slot(self));
 }
 
 static DEF_GETTER(ppc_session_attr_id) {
@@ -1280,7 +1299,7 @@ static const class_desc_t ppc_session_class = {
 
 static struct object *ppc_sessions_get(struct object *self, int index) {
     (void)self;
-    if (!atalk_ppc_session_at(index))
+    if (!atalk_ppc_session_at(ppc_obj_link(), index))
         return NULL;
     return object_cache_at(&g_host->session_entries, index, NULL);
 }
@@ -1289,7 +1308,7 @@ static struct object *ppc_sessions_get(struct object *self, int index) {
 static struct object *ppc_sessions_lookup(struct object *self, const char *name) {
     (void)self;
     for (int i = 0; i < PPC_MAX_SESSIONS; i++) {
-        const ppc_session_t *s = atalk_ppc_session_at(i);
+        const ppc_session_t *s = atalk_ppc_session_at(ppc_obj_link(), i);
         if (s && !strcmp(s->port_name, name))
             return object_cache_at(&g_host->session_entries, i, NULL);
     }
@@ -1316,7 +1335,9 @@ static const class_desc_t ppc_sessions_class = {
 
 // The plugged-in connection's counters: zero while none is.
 static DEF_GETTER(ppc_stats_get) {
-    return obj_u64_at(&g_ppc->stats, m);
+    static const ppc_stats_t none;
+    const ppc_link_t *link = ppc_obj_link();
+    return obj_u64_at(link ? &link->stats : &none, m);
 }
 
 static const member_t ppc_stats_members[] = {
@@ -1339,13 +1360,13 @@ static const class_desc_t ppc_stats_class = {
 
 static DEF_METHOD(ppc_method_browse) {
     char err[192] = "";
-    if (atalk_ppc_browse(err, sizeof(err)) != 0)
+    if (atalk_ppc_browse(ppc_obj_link(), err, sizeof(err)) != 0)
         return val_err("cannot browse for program-linking ports: %s", err);
     return val_none();
 }
 
 static DEF_GETTER(ppc_attr_browsing) {
-    return val_bool(atalk_ppc_browse_in_flight());
+    return val_bool(atalk_ppc_browse_in_flight(ppc_obj_link()));
 }
 
 static const member_t ppc_members[] = {

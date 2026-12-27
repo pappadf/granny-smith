@@ -81,15 +81,17 @@ aevt_host_t *atalk_aevt_init(void);
 void atalk_aevt_install_objects(struct object *parent);
 
 // The Apple-event layer's part of a machine's connection (atalk_conn_t): the
-// events sent to that Mac, its inbox and their counters.  The network serves
-// the plugged-in connection's link; atalk_aevt_plug with NULL, when the
-// connection is unplugged, drops every event and inbox entry it held.
+// events sent to that Mac, its inbox and their counters.  An event belongs to
+// the link it was sent on, a delivery to the link of the session it came in
+// on; the object tree shows the plugged-in connection's.
+// atalk_aevt_link_unplug, when the connection is unplugged, drops every event
+// and inbox entry it held.
 typedef struct aevt_link aevt_link_t;
 
 struct atalk_conn;
 aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn);
 void atalk_aevt_link_free(aevt_link_t *link);
-void atalk_aevt_plug(aevt_link_t *link);
+void atalk_aevt_link_unplug(aevt_link_t *link);
 
 // Delivery hook, called by the PPC session layer when a high-level event
 // arrives on `session`: either the reply to a pending send, or a new inbox

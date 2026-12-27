@@ -91,16 +91,18 @@ typedef struct {
 // === Lifecycle ==============================================================
 
 // PPC's part of a machine's connection (atalk_conn_t): the sessions with that
-// Mac and what a browse of it found.  The network serves the plugged-in
-// connection's link; atalk_ppc_plug with NULL, when the connection is
-// unplugged, drops its sessions and browse results.  Plugging one in puts the
-// host port's listener on its ADSP stack (atalk_adsp_plug runs first).
+// Mac and what a browse of it found.  Every operation names the link it acts
+// on; the object tree shows the plugged-in connection's.  A new link listens
+// for guest sessions on its connection's ADSP stack while the host port is
+// published (the connection's ADSP link is made first).
+// atalk_ppc_link_unplug, when the connection is unplugged, drops its sessions
+// and browse results.
 typedef struct ppc_link ppc_link_t;
 
 struct atalk_conn;
 ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn);
 void atalk_ppc_link_free(ppc_link_t *link);
-void atalk_ppc_plug(ppc_link_t *link);
+void atalk_ppc_link_unplug(ppc_link_t *link);
 
 // Once, when the network comes up: make PPC's part of the network, the host
 // port (named PPC_HOST_PORT_DEFAULT, not yet published), which the network
@@ -111,7 +113,7 @@ ppc_host_t *atalk_ppc_init(void);
 
 // Publish (or withdraw) the host port; a NULL or empty name keeps the
 // current one.  Registering it puts the NBP entity on the network and starts
-// accepting guest sessions on PPC_HOST_SOCKET.
+// accepting guest sessions on PPC_HOST_SOCKET, on every connection.
 int atalk_ppc_set_host_port(const char *name, bool enabled, char *err, size_t err_len);
 const char *atalk_ppc_host_port_name(void);
 bool atalk_ppc_host_port_enabled(void);
@@ -124,19 +126,21 @@ void atalk_ppc_set_inbound_client(const ppc_client_t *client, void *ctx);
 // Kick off a fresh discovery: NBP lookup for PPC machines, then a list-ports
 // exchange with each.  Non-blocking — results land in the port table as the
 // guest answers, so the caller runs the scheduler and reads it afterwards.
-int atalk_ppc_browse(char *err, size_t err_len);
+// A link off the cable, or detached from it, cannot browse.
+int atalk_ppc_browse(ppc_link_t *link, char *err, size_t err_len);
 
-int atalk_ppc_port_count(void);
-bool atalk_ppc_port_info(int index, ppc_port_info_t *out);
-int atalk_ppc_port_find(const char *name); // index, or -1
-bool atalk_ppc_browse_in_flight(void);
+int atalk_ppc_port_count(const ppc_link_t *link);
+bool atalk_ppc_port_info(const ppc_link_t *link, int index, ppc_port_info_t *out);
+int atalk_ppc_port_find(const ppc_link_t *link, const char *name); // index, or -1
+bool atalk_ppc_browse_in_flight(const ppc_link_t *link);
 
 // === Sessions ===============================================================
 
 // Open a guest session to a discovered port.  Returns NULL with a reason in
 // `err` when the port is unknown or no session slot is free.  The session is
 // not usable until `on_ready` fires.
-ppc_session_t *atalk_ppc_open(const char *port_name, const ppc_client_t *client, void *ctx, char *err, size_t err_len);
+ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *port_name, const ppc_client_t *client, void *ctx, char *err,
+                              size_t err_len);
 
 // Write one message block (§4.7).  Returns 0 on success.  A block larger than
 // the ADSP send queue is streamed into it as the far side acknowledges what
@@ -145,10 +149,12 @@ int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint
                          int len);
 
 void atalk_ppc_close(ppc_session_t *s, const char *reason);
-void atalk_ppc_close_all(const char *reason);
+void atalk_ppc_close_all(ppc_link_t *link, const char *reason);
 
 // Accessors for the object model.
-ppc_session_t *atalk_ppc_session_at(int slot);
+ppc_session_t *atalk_ppc_session_at(ppc_link_t *link, int slot);
+// The connection the session is on.
+struct atalk_conn *atalk_ppc_session_conn(const ppc_session_t *s);
 ppc_session_state_t atalk_ppc_session_state(const ppc_session_t *s);
 bool atalk_ppc_session_initiator(const ppc_session_t *s);
 const char *atalk_ppc_session_port(const ppc_session_t *s);

@@ -35,8 +35,14 @@ struct atalk_conn *atalk_plugged_conn(void);
 // connection (a request's ddp_header_t.conn) and wants its own part
 struct asp_link;
 struct afp_link;
+struct adsp_link;
+struct ppc_link;
+struct aevt_link;
 struct asp_link *atalk_conn_asp(const struct atalk_conn *conn);
 struct afp_link *atalk_conn_afp(const struct atalk_conn *conn);
+struct adsp_link *atalk_conn_adsp(const struct atalk_conn *conn);
+struct ppc_link *atalk_conn_ppc(const struct atalk_conn *conn);
+struct aevt_link *atalk_conn_aevt(const struct atalk_conn *conn);
 
 // True while `conn` is on the cable and attached to the link: what the layers
 // above may send on.
