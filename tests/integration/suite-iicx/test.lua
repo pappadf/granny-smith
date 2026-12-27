@@ -220,8 +220,10 @@ local function row_iicx_gc_beep()
     -- sample's deadline (CORE-005: the rate no longer loses the sprint's
     -- overshoot): 5424 frames.  Re-captured when the cards' VBLs came to run at
     -- their monitors' refresh and their sync bits to follow the raster
-    -- (M68-004, NUBUS-023): 5425 frames.
-    mac.check_sound("goldens/iicx-gc-beep.wav", 5425)
+    -- (M68-004, NUBUS-023): 5425 frames.  Re-captured when the card's default
+    -- monitor became the 13" RGB it boots configuration 6 for (NUBUS-006):
+    -- 5424 frames.
+    mac.check_sound("goldens/iicx-gc-beep.wav", 5424)
 
     -- Sample-exact compare against the golden (fails the test on any divergence).
     -- Loudness does NOT appear in the capture: the sink is pre-volume, and the

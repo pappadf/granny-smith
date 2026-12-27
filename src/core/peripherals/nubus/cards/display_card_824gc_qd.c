@@ -140,12 +140,9 @@ static void gc_px_arith(display_card_824gc_priv_t *p, uint8_t *b, uint32_t srcpi
 // at 8 bpp that is dst ^= $FF, the B/W-mask expansion).  fg/bg are the pixel values from opFg/BkColor's pixValue.  The
 // arithmetic modes ($20+, hilite included) go through gc_px_arith and the hilite swap below.
 static inline void gc_px(display_card_824gc_priv_t *p, int x, int y, int s) {
-    // Bounded by the clip mask as well as the descriptor: the mask is one bit
-    // per pixel of a fixed GC824_CLIP_STRIDE*8 x GC824_CLIP_ROWS screen, and x
-    // used to be checked only against display.width -- which at a wider raster
-    // walks off the end of the row.  The literals 80 and 480 that used to be
-    // here were the same two constants, spelled so that changing them would not
-    // have moved the guards that enforce them.
+    // Bounded by the live raster and by the clip mask, which is one bit per
+    // pixel of the largest raster the card's monitors have
+    // (GC824_CLIP_STRIDE*8 x GC824_CLIP_ROWS).
     if (x < 0 || x >= (int)p->display.width || x >= GC824_CLIP_STRIDE * 8 || y < 0 || y >= (int)p->display.height ||
         y >= GC824_CLIP_ROWS)
         return;
@@ -318,12 +315,9 @@ static inline int gc_src(display_card_824gc_priv_t *p, int x, int y) {
 // RGBPat/PixPat path: patType != 0 patterns are never colorized, so the classic
 // boolean cores run non-colorized with the pattern pixel as S.
 static void gc_px_val(display_card_824gc_priv_t *p, int x, int y, uint32_t v) {
-    // Bounded by the clip mask as well as the descriptor: the mask is one bit
-    // per pixel of a fixed GC824_CLIP_STRIDE*8 x GC824_CLIP_ROWS screen, and x
-    // used to be checked only against display.width -- which at a wider raster
-    // walks off the end of the row.  The literals 80 and 480 that used to be
-    // here were the same two constants, spelled so that changing them would not
-    // have moved the guards that enforce them.
+    // Bounded by the live raster and by the clip mask, which is one bit per
+    // pixel of the largest raster the card's monitors have
+    // (GC824_CLIP_STRIDE*8 x GC824_CLIP_ROWS).
     if (x < 0 || x >= (int)p->display.width || x >= GC824_CLIP_STRIDE * 8 || y < 0 || y >= (int)p->display.height ||
         y >= GC824_CLIP_ROWS)
         return;
@@ -596,7 +590,7 @@ static void gc_cursor_shield(display_card_824gc_priv_t *p, int t, int l, int b, 
         uint32_t doff = (dest & 0x0FFFFFFFu) - GC824_DRAM_OFFSET; // ScrnBase is super-slot
         uint32_t pitch = 4u * (uint32_t)rowlongs + stride;
         if (buf && rows > 0 && rows <= 64 && rowlongs > 0 && rowlongs <= 8 &&
-            (dest & 0xF0000000u) == (p->super_base & 0xF0000000u) && doff >= GC824_FB_OFFSET &&
+            (dest & 0xF0000000u) == (p->super_base & 0xF0000000u) && doff >= p->fb_offset &&
             doff + (uint32_t)(rows - 1) * pitch + 4u * (uint32_t)rowlongs <= GC824_DRAM_SIZE) {
             for (int i = 0; i < rows; i++)
                 for (int j = 0; j < 4 * rowlongs; j++)
@@ -1755,27 +1749,16 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
     int mRt = (int16_t)dram_be16(p, rb + 0xB8), mRl = (int16_t)dram_be16(p, rb + 0xBA);
 
     // Accept only: boolean modes, destination is the screen FB, 1:1 (no stretch).
-    uint32_t screen = p->super_base | (GC824_DRAM_OFFSET + GC824_FB_OFFSET);
+    uint32_t screen = p->super_base | (GC824_DRAM_OFFSET + p->fb_offset);
     if (mode > 7 || dstBase != screen) {
         LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: mode $%x dst $%08x (screen $%08x)", mode, dstBase,
                 screen);
         return 0; // arithmetic/hilite (incl. pending-hilite 50) → ROM
     }
-    // ...and only a raster the clip mask actually covers.  The mask is one bit
-    // per pixel of a GC824_CLIP_STRIDE*8 x GC824_CLIP_ROWS screen, while the
-    // loops below bound y and x by the LIVE descriptor -- so on a taller mode
-    // (the card advertises 832x624, where display.height is 624) every row past
-    // 479 indexed ~11 KB past the allocation, and the destination writes had no
-    // buffer bound at all.
-    //
-    // Declining is the fix rather than clamping: this function's contract is
-    // that 0 means "I did not draw it", and the caller then runs QuickDraw's
-    // own ROM blit.  Clamping the loops would skip the rows past the mask while
-    // still answering 1, so nothing would draw them at all.  Declining costs
-    // acceleration on a raster the mask cannot describe and keeps the picture
-    // correct, which is the right trade for a clip mask that is sized for one
-    // resolution.  (That it IS sized for one resolution is a separate,
-    // still-open question.)
+    // ...and only a raster the clip mask covers (the mask is sized for the
+    // card's largest monitor, so this declines only a VidComm geometry no
+    // monitor has).  Declining rather than clamping: 0 means "I did not draw
+    // it", and the caller then runs QuickDraw's own ROM blit.
     if (p->display.height > GC824_CLIP_ROWS || p->display.width > GC824_CLIP_STRIDE * 8u) {
         LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: %ux%u exceeds the %ux%u clip mask", p->display.width,
                 p->display.height, GC824_CLIP_STRIDE * 8u, GC824_CLIP_ROWS);

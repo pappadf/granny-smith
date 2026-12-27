@@ -24,11 +24,12 @@
 #include <stddef.h> // offsetof — the checkpoint range
 #include <stdint.h>
 
-// Clip/blit mask geometry (1 bit per pixel over the largest screen mode) and
-// the cap on a stored/fetched QuickDraw region — shared by the engine's
-// rasterizers and the shell's allocations.
-#define GC824_CLIP_STRIDE 80
-#define GC824_CLIP_ROWS   480
+// Clip/blit mask geometry (1 bit per pixel over the largest raster any of
+// the card's monitors has, 1152 x 870; the engine bounds every walk by the
+// live raster inside it) and the cap on a stored/fetched QuickDraw region —
+// shared by the engine's rasterizers and the shell's allocations.
+#define GC824_CLIP_STRIDE 144
+#define GC824_CLIP_ROWS   870
 #define GC824_RGN_MAX     4096
 
 // The register window's sparse backing: GC824_REGS_SIZE in 4 KB pages.
@@ -190,6 +191,10 @@ struct display_card_824gc_priv {
     uint8_t *blank;
     uint32_t mon_w; // the monitor's visible width (the height is jmfb.raster_h)
     const struct nubus_monitor *monitor; // the connected monitor's row (NULL: none)
+    // The configuration PrimaryInit selects for that monitor (gc_config_t):
+    // where its frame buffer sits in DRAM and its row bytes at each depth.
+    const struct gc_config *config;
+    uint32_t fb_offset; // the frame buffer's DRAM offset (config->fb_offset)
 
     // --- Accelerator (super-slot space) ---
     uint8_t *sram; // GC824_SRAM_SIZE (firmware code sink; plain RAM)

@@ -16,7 +16,7 @@ The card's hardware reference page is
 | **Card kind** | `824gc` |
 | **vROM** | any of the three GC ROMs (v1.1 `341-0266`, v1.0, the alpha), found by content; or the substitute ROM |
 | **Accelerator** | simulated, not emulated: the firmware the driver downloads is stored, never run |
-| **Monitors** | `gc_640x480` (the config-0 raster the model is verified at); `gc_832x624` is offered but not modelled (sense and clip masks are config 0's) |
+| **Monitors** | every configuration the card's ROM boots: `gc_13in_rgb`, `gc_12in_rgb`, `gc_15in_bw` (Portrait), `gc_832x624` (16"), `gc_21in_rgb`, `gc_21in_mono` (two-page), `gc_ntsc` and `gc_640x480` (the PAL encoder's 640×480); the substitute ROM carries `gc_640x480` only |
 
 ## 1. Address map
 
@@ -53,6 +53,25 @@ The card answers in two spaces.
   allocated by the first non-zero store. About fifteen cells mean something
   (the sense lines, the serial command latch, the heartbeat, the ACDC RAMDAC
   ports, attach and kick); they are intercepted.
+
+## 1a. Monitors and configurations
+
+The card answers its monitor-sense lines (`$44/$48/$4C`, bit 31) from the
+monitor on its connector: the row's 3-bit code, and for code 7 its extended
+code when PrimaryInit drives one line at a time (`gc_sense_line`).
+PrimaryInit maps the reading to a configuration and keeps its code in the
+slot PRAM (`$49`, low three bits): 13" RGB (code 6) 6, 12" RGB (2) 2,
+Portrait (1) 1, two-page (3) 3, 21" RGB (0) 7, 16" (7, extended `$2D`) 5,
+NTSC encoder (7, `$14`) 4, PAL encoder (7, `$00`) 0.  Each configuration
+puts its frame buffer at its own DRAM offset with its own row bytes per
+depth, as the ROM's 32-bit sResource family declares them (`gc_configs`;
+`$10000` and packed rows for the monitors, `$11400` and 1024-byte rows for
+the encoders); the model boots the display there at the seeded depth.  The
+boot depths are the 24-bit family's (1-8 bpp; 1-4 on the 21" monitors);
+16 and 32 bpp, and 8 bpp on the 21", are run-time modes through VidComm.
+The clip and blit masks cover the largest raster (1152×870) and every walk
+is bounded by the live one.  `tests/integration/iicx-824gc-monitors` boots
+each to the Finder.
 
 ## 2. Bring-up and transport
 
@@ -103,4 +122,5 @@ interrupt line rides the card's block (`card_slot_save_irq`).
 | `tests/integration/iicx-824gc` | boot, accelerator bring-up, pixel-exact drawing |
 | `tests/integration/iicx-824gc-16bpp`, `iicx-824gc-arith8` | the direct depth and the arithmetic modes |
 | `tests/integration/iicx-824gc-sysinfo` | System Info's display benchmark, accelerated and declined |
+| `tests/integration/iicx-824gc-monitors` | every monitor configuration: sense, geometry, the Finder |
 | `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM |
