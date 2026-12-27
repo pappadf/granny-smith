@@ -19,10 +19,12 @@
 // HFS Plus on-disk format.
 
 #include "fs_hfs.h"
+
 #include "common.h"
 #include "log.h"
 #include "mac_disk_layout.h"
 #include "macroman.h"
+#include "namespace.h"
 #include "source.h"
 #include "vbuf.h"
 
@@ -1180,3 +1182,65 @@ int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t off, void 
         *nread = n;
     return 0;
 }
+
+// ============================================================================
+// The disk namespace's view (fs_ops_t, namespace.h)
+// ============================================================================
+
+static void hfs_entry(const hfs_dirent_t *d, fs_entry_t *out) {
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "%s", d->name);
+    out->is_dir = d->is_dir;
+    out->size = d->is_dir ? 0 : d->data_fork.logical_size;
+    out->rsrc_size = d->is_dir ? 0 : d->rsrc_fork.logical_size;
+    out->mtime = fs_unix_time(d->mod_date);
+    out->id = d->cnid;
+    out->data_fork = d->data_fork;
+    out->rsrc_fork = d->rsrc_fork;
+    if (!d->is_dir) {
+        memcpy(out->finder_info, d->finder_info, GS_FINDER_INFO_SIZE);
+        out->has_finder_info = true;
+    }
+}
+static void *hfs_ops_open(source_t *src, uint64_t off, uint64_t size) {
+    return hfs_open_source(src, off, size);
+}
+static void hfs_ops_close(void *vol) {
+    hfs_close(vol);
+}
+static int hfs_ops_lookup(void *vol, const char *const *comp, size_t nc, fs_entry_t *out) {
+    hfs_dirent_t d = {0};
+    int rc = hfs_lookup(vol, comp, nc, &d);
+    if (rc == 0)
+        hfs_entry(&d, out);
+    return rc;
+}
+static void *hfs_ops_opendir(void *vol, uint64_t dir_id) {
+    return hfs_opendir_cnid(vol, (uint32_t)dir_id);
+}
+static int hfs_ops_readdir(void *iter, fs_entry_t *out) {
+    hfs_dirent_t d = {0};
+    int rc = hfs_readdir_next(iter, &d);
+    if (rc > 0)
+        hfs_entry(&d, out);
+    return rc;
+}
+static void hfs_ops_closedir(void *iter) {
+    hfs_closedir_iter(iter);
+}
+static int hfs_ops_read(void *vol, const fs_entry_t *file, source_fork_t fork, uint64_t off, void *buf, size_t n,
+                        size_t *nread) {
+    return hfs_read_fork(vol, fork == GS_FORK_RSRC ? &file->rsrc_fork : &file->data_fork, off, buf, n, nread);
+}
+
+// HFS and HFS+ as the disk namespace sees them
+const fs_ops_t hfs_fs_ops = {"HFS",
+                             true,
+                             HFS_ROOT_ID,
+                             hfs_ops_open,
+                             hfs_ops_close,
+                             hfs_ops_lookup,
+                             hfs_ops_opendir,
+                             hfs_ops_readdir,
+                             hfs_ops_closedir,
+                             hfs_ops_read};

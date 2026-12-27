@@ -13,12 +13,11 @@
 #ifndef FS_MFS_H
 #define FS_MFS_H
 
+#include "mac_disk_layout.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-// drSigWord, at byte 1024 of the volume.
-#define MFS_SIG 0xD2D7
 
 typedef struct peel_source source_t; // source.h's byte source, without peeler.h
 typedef struct mfs_volume mfs_volume_t;

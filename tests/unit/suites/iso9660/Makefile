@@ -2,6 +2,5 @@
 TEST_NAME := iso9660
 TEST_SRCS := test.c
 TEST_HARNESS := isolated
-EXTRA_SRCS := ../../../../src/core/vfs/fs_iso9660.c
-USE_SOURCE_LAYER := 1
+USE_NAMESPACE_LAYER := 1
 include ../../common.mk

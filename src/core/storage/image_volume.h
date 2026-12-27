@@ -15,7 +15,7 @@
 #ifndef IMAGE_VOLUME_H
 #define IMAGE_VOLUME_H
 
-#include "fs_iso9660.h"
+#include "mac_disk_layout.h"
 #include "source.h"
 
 #include <stdbool.h>

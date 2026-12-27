@@ -27,7 +27,6 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/core/object/api.c \
                 ../../../../src/core/object/json_value.c \
                 ../../../../src/core/object/value_format.c ../../../../src/core/vbuf.c \
-                ../../../../src/core/peripherals/drive_catalog.c \
-                ../../../../src/core/vfs/fs_iso9660.c
+                ../../../../src/core/peripherals/drive_catalog.c
 USE_SOURCE_LAYER := 1
 include ../../common.mk

@@ -18,14 +18,11 @@
 #ifndef FS_ISO9660_H
 #define FS_ISO9660_H
 
+#include "mac_disk_layout.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-// The standard identifier of every volume descriptor.
-#define ISO9660_ID "CD001"
-// Volume descriptors start at logical sector 16 (of 2048 bytes).
-#define ISO9660_VD_OFF (16u * 2048u)
 
 typedef struct peel_source source_t; // source.h's byte source, without peeler.h
 typedef struct iso_volume iso_volume_t;

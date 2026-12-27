@@ -23,7 +23,8 @@
 #ifndef FS_UFS_H
 #define FS_UFS_H
 
-#include "image.h"
+#include "mac_disk_layout.h"
+#include "source.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -32,15 +33,6 @@
 // Root inode per UFS convention.  Inode 0 is unused, 1 is reserved for bad
 // blocks, 2 is the root directory.
 #define UFS_ROOT_ID 2
-
-// FS_MAGIC at superblock offset 1372 when the FS is valid.
-#define UFS_FS_MAGIC 0x011954
-
-// Superblock offset in bytes within the partition.
-#define UFS_SBOFF 8192
-
-// fs_magic within the superblock.
-#define UFS_SB_MAGIC_OFF 1372
 
 // Opaque volume handle.
 typedef struct ufs_volume ufs_volume_t;

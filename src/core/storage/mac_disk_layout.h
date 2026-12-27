@@ -4,11 +4,12 @@
 // mac_disk_layout.h
 // On-disk layout of a Macintosh disk, shared by everything that reads or
 // builds one: the Driver Descriptor Map in block 0, the Apple Partition Map
-// entries from block 1, and the fields of the HFS Master Directory Block and
-// HFS Plus Volume Header that identify and size a volume.  The parser
-// (image_apm.c), the wrapper's builder and sniff (image_wrap*.c), the HFS
-// reader (fs_hfs.c) and the volume classifier (image_volume.c) all spell
-// them from here, so the copies cannot drift.  Offsets are bytes from the
+// entries from block 1, the fields of the HFS Master Directory Block and
+// HFS Plus Volume Header that identify and size a volume, and the
+// signatures of every volume the emulator reads (HFS, MFS, UFS, ISO 9660).
+// The parser (image_apm.c), the wrapper's builder and sniff (image_wrap*.c),
+// the volume classifier (image_volume.c) and the VFS's filesystem readers
+// (vfs/fs_*.c) all spell them from here, so the copies cannot drift.  Offsets are bytes from the
 // start of the block or header named; every field is big-endian.
 
 #ifndef MAC_DISK_LAYOUT_H
@@ -66,5 +67,24 @@
 #define VH_OFF_SIG        0x00 // uint16 "H+" / "HX"
 #define VH_OFF_BLOCK_SIZE 0x28 // uint32 allocation block size
 #define VH_OFF_TOTAL_BLKS 0x2C // uint32 total allocation blocks
+
+// The signature words the volume header starts with.
+#define HFS_SIG_BD 0x4244 // "BD" — classic HFS Master Directory Block
+#define HFS_SIG_HP 0x482B // "H+" — HFS Plus Volume Header
+#define HFS_SIG_HX 0x4858 // "HX" — HFSX Volume Header
+#define MFS_SIG    0xD2D7 // MFS drSigWord
+
+// ---- Other volumes ----------------------------------------------------------
+
+// A UFS-1 superblock: its offset in bytes within the partition, the offset
+// of fs_magic within it, and the magic when the filesystem is valid.
+#define UFS_SBOFF        8192
+#define UFS_SB_MAGIC_OFF 1372
+#define UFS_FS_MAGIC     0x011954
+
+// ISO 9660: the standard identifier of every volume descriptor, and where
+// the descriptors start (logical sector 16, of 2048 bytes).
+#define ISO9660_ID     "CD001"
+#define ISO9660_VD_OFF (16u * 2048u)
 
 #endif // MAC_DISK_LAYOUT_H

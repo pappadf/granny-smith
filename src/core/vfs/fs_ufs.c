@@ -11,7 +11,9 @@
 // once, so per-inode disk reads are the right granularity.
 
 #include "fs_ufs.h"
+
 #include "common.h"
+#include "namespace.h"
 #include "source.h"
 
 #include <errno.h>
@@ -545,3 +547,52 @@ int ufs_read_file(ufs_volume_t *vol, uint32_t ino, uint64_t off, void *buf, size
     // error; preserving device numbers is not modelled here).
     return read_file_by_dinode(vol, di, off, buf, n, nread);
 }
+
+// ============================================================================
+// The disk namespace's view (fs_ops_t, namespace.h)
+// ============================================================================
+
+static void ufs_entry(const ufs_dirent_t *d, fs_entry_t *out) {
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "%s", d->name);
+    out->is_dir = d->is_dir;
+    out->size = d->is_dir ? 0 : d->size;
+    out->mtime = d->mtime;
+    out->id = d->ino;
+}
+static void *ufs_ops_open(source_t *src, uint64_t off, uint64_t size) {
+    return ufs_open_source(src, off, size);
+}
+static void ufs_ops_close(void *vol) {
+    ufs_close(vol);
+}
+static int ufs_ops_lookup(void *vol, const char *const *comp, size_t nc, fs_entry_t *out) {
+    ufs_dirent_t d = {0};
+    int rc = ufs_lookup(vol, comp, nc, &d);
+    if (rc == 0)
+        ufs_entry(&d, out);
+    return rc;
+}
+static void *ufs_ops_opendir(void *vol, uint64_t dir_id) {
+    return ufs_opendir_ino(vol, (uint32_t)dir_id);
+}
+static int ufs_ops_readdir(void *iter, fs_entry_t *out) {
+    ufs_dirent_t d = {0};
+    int rc = ufs_readdir_next(iter, &d);
+    if (rc > 0)
+        ufs_entry(&d, out);
+    return rc;
+}
+static void ufs_ops_closedir(void *iter) {
+    ufs_closedir_iter(iter);
+}
+static int ufs_ops_read(void *vol, const fs_entry_t *file, source_fork_t fork, uint64_t off, void *buf, size_t n,
+                        size_t *nread) {
+    if (fork != GS_FORK_DATA)
+        return -ENOENT;
+    return ufs_read_file(vol, (uint32_t)file->id, off, buf, n, nread);
+}
+
+// UFS as the disk namespace sees it
+const fs_ops_t ufs_fs_ops = {"UFS",          false,           UFS_ROOT_ID,     ufs_ops_open,     ufs_ops_close,
+                             ufs_ops_lookup, ufs_ops_opendir, ufs_ops_readdir, ufs_ops_closedir, ufs_ops_read};

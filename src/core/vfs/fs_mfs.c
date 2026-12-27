@@ -6,12 +6,15 @@
 
 #include "fs_mfs.h"
 
+#include "namespace.h"
+
 #include "common.h"
 #include "mac_disk_layout.h"
 #include "macroman.h"
 #include "source.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -229,3 +232,77 @@ int mfs_read_fork(mfs_volume_t *vol, const mfs_dirent_t *file, bool rsrc, uint64
     free(seen);
     return rc;
 }
+
+// ============================================================================
+// The disk namespace's view (fs_ops_t, namespace.h)
+// ============================================================================
+
+static void mfs_fs_entry(const mfs_dirent_t *m, fs_entry_t *out) {
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "%s", m->name);
+    out->size = m->data_len;
+    out->rsrc_size = m->rsrc_len;
+    out->mtime = fs_unix_time(m->modified);
+    out->mfs = *m;
+    memcpy(out->finder_info, m->finder_info, sizeof(m->finder_info)); // FInfo; FXInfo stays zero
+    out->has_finder_info = true;
+}
+static void *mfs_ops_open(source_t *src, uint64_t off, uint64_t size) {
+    return mfs_open_source(src, off, size);
+}
+static void mfs_ops_close(void *vol) {
+    mfs_close(vol);
+}
+static int mfs_ops_lookup(void *vol, const char *const *comp, size_t nc, fs_entry_t *out) {
+    if (nc == 0) {
+        memset(out, 0, sizeof(*out));
+        out->is_dir = true;
+        return 0;
+    }
+    if (nc > 1)
+        return -ENOTDIR; // MFS has no folders: everything is in the root
+    mfs_dirent_t m;
+    int rc = mfs_lookup(vol, comp[0], &m);
+    if (rc == 0)
+        mfs_fs_entry(&m, out);
+    return rc;
+}
+typedef struct {
+    mfs_volume_t *vol;
+    int next;
+} mfs_iter_t;
+static void *mfs_ops_opendir(void *vol, uint64_t dir_id) {
+    (void)dir_id; // the root: the only directory
+    mfs_iter_t *it = calloc(1, sizeof(*it));
+    if (it)
+        it->vol = vol;
+    return it;
+}
+static int mfs_ops_readdir(void *iter, fs_entry_t *out) {
+    mfs_iter_t *it = iter;
+    const mfs_dirent_t *m = mfs_entry(it->vol, it->next);
+    if (!m)
+        return 0;
+    it->next++;
+    mfs_fs_entry(m, out);
+    return 1;
+}
+static void mfs_ops_closedir(void *iter) {
+    free(iter);
+}
+static int mfs_ops_read(void *vol, const fs_entry_t *file, source_fork_t fork, uint64_t off, void *buf, size_t n,
+                        size_t *nread) {
+    return mfs_read_fork(vol, &file->mfs, fork == GS_FORK_RSRC, off, buf, n, nread);
+}
+
+// MFS as the disk namespace sees it: one flat directory
+const fs_ops_t mfs_fs_ops = {"MFS",
+                             true,
+                             0,
+                             mfs_ops_open,
+                             mfs_ops_close,
+                             mfs_ops_lookup,
+                             mfs_ops_opendir,
+                             mfs_ops_readdir,
+                             mfs_ops_closedir,
+                             mfs_ops_read};

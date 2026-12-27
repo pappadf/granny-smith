@@ -6,12 +6,15 @@
 
 #include "fs_iso9660.h"
 
+#include "namespace.h"
+
 #include "common.h"
 #include "log.h"
 #include "macroman.h"
 #include "source.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -396,3 +399,75 @@ int iso_read(iso_volume_t *vol, uint32_t extent, uint64_t size, uint64_t off, vo
     *nread = n;
     return 0;
 }
+
+// ============================================================================
+// The disk namespace's view (fs_ops_t, namespace.h)
+// ============================================================================
+
+// A directory's id packs its extent (high half) and size (low half).
+static uint64_t iso_dir_id(uint32_t extent, uint64_t size) {
+    return (uint64_t)extent << 32 | (size & 0xFFFFFFFFu);
+}
+static void iso_fs_entry(const iso_dirent_t *e, fs_entry_t *out) {
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "%s", e->name);
+    out->is_dir = e->is_dir;
+    out->size = e->is_dir ? 0 : e->size;
+    out->rsrc_size = e->is_dir ? 0 : e->rsrc_size;
+    out->id = iso_dir_id(e->extent, e->size);
+    out->iso = *e;
+    if (!e->is_dir && e->has_finder_info) {
+        ns_finder_info(e->type, e->creator, e->finder_flags, out->finder_info);
+        out->has_finder_info = true;
+    }
+}
+static void *iso_ops_open(source_t *src, uint64_t off, uint64_t size) {
+    return iso_open_source(src, off, size);
+}
+static void iso_ops_close(void *vol) {
+    iso_close(vol);
+}
+static int iso_ops_lookup(void *vol, const char *const *comp, size_t nc, fs_entry_t *out) {
+    iso_dirent_t e;
+    int rc = iso_lookup(vol, comp, nc, &e);
+    if (rc == 0)
+        iso_fs_entry(&e, out);
+    return rc;
+}
+static void *iso_ops_opendir(void *vol, uint64_t dir_id) {
+    if (dir_id == 0) { // the root
+        iso_dirent_t root;
+        if (iso_lookup(vol, NULL, 0, &root) != 0)
+            return NULL;
+        dir_id = iso_dir_id(root.extent, root.size);
+    }
+    return iso_opendir(vol, (uint32_t)(dir_id >> 32), dir_id & 0xFFFFFFFFu);
+}
+static int iso_ops_readdir(void *iter, fs_entry_t *out) {
+    iso_dirent_t e;
+    int rc = iso_readdir_next(iter, &e);
+    if (rc > 0)
+        iso_fs_entry(&e, out);
+    return rc;
+}
+static void iso_ops_closedir(void *iter) {
+    iso_closedir(iter);
+}
+static int iso_ops_read(void *vol, const fs_entry_t *file, source_fork_t fork, uint64_t off, void *buf, size_t n,
+                        size_t *nread) {
+    if (fork == GS_FORK_RSRC)
+        return iso_read(vol, file->iso.rsrc_extent, file->iso.rsrc_size, off, buf, n, nread);
+    return iso_read(vol, file->iso.extent, file->iso.size, off, buf, n, nread);
+}
+
+// ISO 9660 as the disk namespace sees it
+const fs_ops_t iso_fs_ops = {"ISO",
+                             true,
+                             0,
+                             iso_ops_open,
+                             iso_ops_close,
+                             iso_ops_lookup,
+                             iso_ops_opendir,
+                             iso_ops_readdir,
+                             iso_ops_closedir,
+                             iso_ops_read};

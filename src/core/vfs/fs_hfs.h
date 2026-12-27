@@ -23,7 +23,8 @@
 #ifndef FS_HFS_H
 #define FS_HFS_H
 
-#include "image.h"
+#include "mac_disk_layout.h"
+#include "source.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,11 +32,6 @@
 
 // Root directory CNID per HFS convention.
 #define HFS_ROOT_ID 2
-
-// Volume signature words at offset 0 of the MDB / Volume Header.
-#define HFS_SIG_BD 0x4244 // "BD" — classic HFS Master Directory Block
-#define HFS_SIG_HP 0x482B // "H+" — HFS Plus Volume Header
-#define HFS_SIG_HX 0x4858 // "HX" — HFSX Volume Header
 
 // Inline extents captured in a catalog file record: HFS uses exactly 3,
 // HFS+ uses 8.  HFS_FORK_EXTENTS sizes the fork descriptor's array so a
