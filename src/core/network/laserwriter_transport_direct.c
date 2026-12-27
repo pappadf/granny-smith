@@ -208,7 +208,7 @@ static void direct_event_cb(void *source, uint64_t data) {
 // Arms the delivery event on the stack's scheduler; false when there is
 // none (poll runs the request instead).
 static bool direct_arm(void) {
-    if (!atalk_scheduler())
+    if (!atalk_scheduler(atalk_plugged_conn()))
         return false;
     atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_LW_DIRECT), 0, LASERWRITER_DIRECT_DELAY_NS);
     return true;
@@ -476,7 +476,7 @@ void laserwriter_transport_printer_free(uint32_t printer_id) {
 
 void laserwriter_transport_poll(void) {
     // With a scheduler the event delivers; without one, this does
-    if (!atalk_scheduler())
+    if (!atalk_scheduler(atalk_plugged_conn()))
         direct_run_pending();
 }
 

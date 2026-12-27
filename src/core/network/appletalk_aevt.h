@@ -86,7 +86,8 @@ void atalk_aevt_install_objects(struct object *parent);
 // connection is unplugged, drops every event and inbox entry it held.
 typedef struct aevt_link aevt_link_t;
 
-aevt_link_t *atalk_aevt_link_new(void);
+struct atalk_conn;
+aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn);
 void atalk_aevt_link_free(aevt_link_t *link);
 void atalk_aevt_plug(aevt_link_t *link);
 

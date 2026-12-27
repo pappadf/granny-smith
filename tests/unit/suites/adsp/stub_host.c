@@ -17,11 +17,13 @@ double scheduler_time_ns(void *scheduler) {
     return 0.0;
 }
 
-uint64_t atalk_now_ns(void) {
+uint64_t atalk_now_ns(const struct atalk_conn *conn) {
+    (void)conn;
     return 0;
 }
 
-struct scheduler *atalk_scheduler(void) {
+struct scheduler *atalk_scheduler(const struct atalk_conn *conn) {
+    (void)conn;
     return NULL;
 }
 
@@ -38,8 +40,9 @@ void atalk_timer_cancel_all(atalk_timer_t *t) {
     (void)t;
 }
 
-int atalk_ddp_send_to(const atalk_socket_addr_t *dest, uint8_t src_socket, uint8_t ddp_type, const uint8_t *data,
-                      int len) {
+int atalk_ddp_send_to(struct atalk_conn *conn, const atalk_socket_addr_t *dest, uint8_t src_socket, uint8_t ddp_type,
+                      const uint8_t *data, int len) {
+    (void)conn;
     (void)dest;
     (void)src_socket;
     (void)ddp_type;

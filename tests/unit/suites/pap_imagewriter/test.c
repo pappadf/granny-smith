@@ -18,7 +18,8 @@
 // --- stubs: the clock and timers ------------------------------------------------
 
 static uint64_t g_now_ns;
-uint64_t atalk_now_ns(void) {
+uint64_t atalk_now_ns(const struct atalk_conn *conn) {
+    (void)conn;
     return g_now_ns;
 }
 void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb) {
@@ -46,7 +47,8 @@ void atalk_timer_cancel_all(atalk_timer_t *t) {
 // --- stubs: ATP -----------------------------------------------------------------
 
 static const atp_socket_handler_t *g_handler;
-int atp_register_socket_handler(uint8_t s, const atp_socket_handler_t *h, void *c) {
+int atp_register_socket_handler(struct atalk_network *net, uint8_t s, const atp_socket_handler_t *h, void *c) {
+    (void)net;
     (void)s;
     (void)c;
     g_handler = h;
@@ -57,7 +59,9 @@ int atp_register_socket_handler(uint8_t s, const atp_socket_handler_t *h, void *
 static int g_close_requests;
 static atp_request_params_t g_close_params;
 static int g_req_handle;
-atp_request_handle_t *atp_request_submit(const atp_request_params_t *p, const atp_request_callbacks_t *cb, void *ctx) {
+atp_request_handle_t *atp_request_submit(struct atalk_conn *conn, const atp_request_params_t *p,
+                                         const atp_request_callbacks_t *cb, void *ctx) {
+    (void)conn;
     (void)cb;
     (void)ctx;
     if (p->user[1] == PAP_FUNC_CLOSE) {
@@ -183,7 +187,7 @@ static void open_conn(uint8_t conn) {
 static void setup(void) {
     atalk_imagewriter_publish(false);
     atalk_imagewriter_unplug();
-    atalk_imagewriter_register();
+    atalk_imagewriter_register(NULL);
     g_responses = 0;
     g_close_requests = 0;
     g_last_result = 0;

@@ -223,7 +223,8 @@ const adsp_stats_t *adsp_get_stats(const adsp_stack_t *s);
 // unplugged, closes every connection end it holds.
 typedef struct adsp_link adsp_link_t;
 
-adsp_link_t *atalk_adsp_link_new(void);
+struct atalk_conn;
+adsp_link_t *atalk_adsp_link_new(struct atalk_conn *conn);
 void atalk_adsp_link_free(adsp_link_t *link);
 // Register `link`'s timer with `conn`'s machine's scheduler, while the
 // connection is being built.

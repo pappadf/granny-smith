@@ -20,11 +20,13 @@
 // A scheduler to hand out, so the printer registers its timers; they run
 // through the stubs below, never through it.
 static int g_scheduler_dummy;
-struct scheduler *atalk_scheduler(void) {
+struct scheduler *atalk_scheduler(const struct atalk_conn *conn) {
+    (void)conn;
     return (struct scheduler *)&g_scheduler_dummy;
 }
 static uint64_t g_now_ns; // the guest clock, moved by the test
-uint64_t atalk_now_ns(void) {
+uint64_t atalk_now_ns(const struct atalk_conn *conn) {
+    (void)conn;
     return g_now_ns;
 }
 
@@ -90,13 +92,15 @@ static void advance(uint64_t ns) {
     g_now_ns += ns;
     fire_timers();
 }
-void atp_unregister_socket_handler(uint8_t socket) {
+void atp_unregister_socket_handler(struct atalk_network *net, uint8_t socket) {
+    (void)net;
     (void)socket;
 }
 
 static const atp_socket_handler_t *g_pap;
 static void *g_pap_ctx;
-int atp_register_socket_handler(uint8_t s, const atp_socket_handler_t *h, void *c) {
+int atp_register_socket_handler(struct atalk_network *net, uint8_t s, const atp_socket_handler_t *h, void *c) {
+    (void)net;
     (void)s;
     g_pap = h;
     g_pap_ctx = c;
@@ -111,7 +115,9 @@ static int g_close_requests;
 static int g_tickles;
 static int g_tickle_retry_limit;
 static int g_senddata_retry_limit;
-atp_request_handle_t *atp_request_submit(const atp_request_params_t *p, const atp_request_callbacks_t *cb, void *ctx) {
+atp_request_handle_t *atp_request_submit(struct atalk_conn *conn, const atp_request_params_t *p,
+                                         const atp_request_callbacks_t *cb, void *ctx) {
+    (void)conn;
     if (p->user[1] == PAP_FUNC_CLOSE)
         g_close_requests++;
     else if (p->user[1] == PAP_FUNC_TICKLE) {
@@ -269,12 +275,12 @@ static void setup(void) {
     // The last test's machine goes, and a new one takes the cable.
     atalk_printer_plug(NULL);
     atalk_printer_link_free(g_link);
-    g_link = atalk_printer_link_new();
+    g_link = atalk_printer_link_new(NULL);
     ASSERT_TRUE(g_link != NULL);
     g_n_armed = 0;
     static bool registered; // the printer is the network's: made once
     if (!registered) {
-        ASSERT_TRUE(atalk_printer_register() != NULL);
+        ASSERT_TRUE(atalk_printer_register(NULL) != NULL);
         registered = true;
     }
     atalk_printer_register_timers(NULL, g_link);

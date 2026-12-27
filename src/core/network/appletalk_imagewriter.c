@@ -56,6 +56,7 @@ typedef struct {
 // The connection (one at a time)
 typedef struct {
     bool active;
+    struct atalk_conn *conn; // the connection the session is on
     uint8_t conn_id;
     atalk_socket_addr_t client;
     uint8_t quantum; // packets per SendData
@@ -143,7 +144,7 @@ static void issue_senddata(void) {
     }
     uint16_t seq = pap_take_seq(&g_s.next_seq);
     atp_request_callbacks_t cb = {.on_response = on_fragment, .on_complete = on_complete};
-    g_s.send = pap_submit_senddata(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id, g_s.quantum, seq,
+    g_s.send = pap_submit_senddata(g_s.conn, &g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id, g_s.quantum, seq,
                                    PAP_SENDDATA_RETRY_FOREVER, &cb, &g_s);
     if (!g_s.send) {
         LOG(1, "imagewriter pap: SendData could not be submitted");
@@ -151,7 +152,7 @@ static void issue_senddata(void) {
         return;
     }
     g_s.awaiting = true;
-    g_s.last_activity_ns = atalk_now_ns();
+    g_s.last_activity_ns = atalk_now_ns(g_s.conn);
 }
 
 static void gap_cb(void *source, uint64_t data) {
@@ -166,7 +167,7 @@ static void idle_cb(void *source, uint64_t data) {
     (void)data;
     if (!g_s.active)
         return;
-    uint64_t idle = atalk_now_ns() - g_s.last_activity_ns;
+    uint64_t idle = atalk_now_ns(g_s.conn) - g_s.last_activity_ns;
     if (idle >= PAP_SESSION_TIMEOUT_NS) {
         LOG(1, "imagewriter pap: connection timeout");
         iw_pap_close(true);
@@ -180,7 +181,7 @@ static void on_fragment(const atp_response_fragment_t *f, void *ctx) {
     (void)ctx;
     if (!g_s.active || !f || f->duplicate)
         return;
-    g_s.last_activity_ns = atalk_now_ns();
+    g_s.last_activity_ns = atalk_now_ns(g_s.conn);
     iw_printer_t *p = iw_printer_localtalk();
     if (p && f->data && f->data_len > 0)
         iw_printer_feed(p, f->data, (size_t)f->data_len);
@@ -221,7 +222,7 @@ static void iw_pap_close(bool notify) {
         return;
     }
     if (notify && g_s.client.socket)
-        pap_submit_close_conn(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id, NULL, NULL);
+        pap_submit_close_conn(g_s.conn, &g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id, NULL, NULL);
     release_credits();
     iw_printer_end_network_job(iw_printer_localtalk(), true);
     session_reset();
@@ -232,7 +233,7 @@ static void iw_pap_close(bool notify) {
 // alert (the select light, paper), and its next write fails with "The
 // AppleTalk network is not responding".
 static void tickle_start(void) {
-    g_s.tickle = pap_submit_tickle(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id);
+    g_s.tickle = pap_submit_tickle(g_s.conn, &g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id);
 }
 
 // An OpenConn: silent while withdrawn or malformed, busy while a job runs
@@ -250,13 +251,14 @@ static void handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
     } else {
         session_reset();
         g_s.active = true;
+        g_s.conn = ddp->conn;
         g_s.conn_id = conn_id;
         g_s.client.net = ddp->src_net;
         g_s.client.node = ddp->llap.src;
         g_s.client.socket = atp->data[0];
         g_s.quantum = PAP_MAX_FLOW_QUANTUM;
         g_s.next_seq = 1;
-        g_s.last_activity_ns = atalk_now_ns();
+        g_s.last_activity_ns = atalk_now_ns(g_s.conn);
         atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_IDLE), 0, PAP_SESSION_TIMEOUT_NS);
         tickle_start();
     }
@@ -294,7 +296,7 @@ static void handle_request(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx
         break;
     case PAP_FUNC_TICKLE:
         if (is_session(ddp, atp))
-            g_s.last_activity_ns = atalk_now_ns();
+            g_s.last_activity_ns = atalk_now_ns(g_s.conn);
         break;
     case PAP_FUNC_CLOSE: {
         uint8_t user[4] = {atp->user[0], PAP_FUNC_CLOSE_REPLY, 0, 0};
@@ -322,11 +324,11 @@ static void handle_request(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx
     }
 }
 
-void atalk_imagewriter_register(void) {
+void atalk_imagewriter_register(atalk_network_t *net) {
     if (g_iw.registered)
         return;
     static const atp_socket_handler_t handler = {.handle_request = handle_request};
-    atp_register_socket_handler(ATALK_HOST_IW_PAP_SOCKET, &handler, NULL);
+    atp_register_socket_handler(net, ATALK_HOST_IW_PAP_SOCKET, &handler, NULL);
     g_iw.registered = true;
 }
 
@@ -353,7 +355,7 @@ int atalk_imagewriter_publish(bool on) {
     }
     if (!appletalk_network())
         return -1;
-    atalk_imagewriter_register();
+    atalk_imagewriter_register(appletalk_network());
     if (atalk_nbp_publish_host(&g_iw.nbp, g_iw.object, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET) != 0) {
         LOG(1, "imagewriter pap: cannot publish '%s'", g_iw.object);
         return -1;

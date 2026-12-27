@@ -97,7 +97,8 @@ typedef struct {
 // host port's listener on its ADSP stack (atalk_adsp_plug runs first).
 typedef struct ppc_link ppc_link_t;
 
-ppc_link_t *atalk_ppc_link_new(void);
+struct atalk_conn;
+ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn);
 void atalk_ppc_link_free(ppc_link_t *link);
 void atalk_ppc_plug(ppc_link_t *link);
 

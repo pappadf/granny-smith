@@ -24,7 +24,9 @@ static int g_attentions;
 struct object *atalk_afp_object(void) {
     return NULL;
 }
-void atalk_log_end(struct log_event *ev, struct object *src, uint32_t span, uint32_t parent, ...) {
+void atalk_log_end(struct atalk_conn *conn, struct log_event *ev, struct object *src, uint32_t span, uint32_t parent,
+                   ...) {
+    (void)conn;
     (void)ev;
     (void)src;
     (void)span;

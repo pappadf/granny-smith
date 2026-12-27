@@ -58,7 +58,7 @@ ADSP_EV(adsp_ev_ack, "ack", "An acknowledgement or other control packet: what it
         "{code} {dir} cid={cid} next={next} window={window}")
 
 // Logs an ADSP packet (header and body) between this host and `node`
-static void adsp_log_packet(int dir, unsigned node, const uint8_t *p, int len) {
+static void adsp_log_packet(struct atalk_conn *conn, int dir, unsigned node, const uint8_t *p, int len) {
     if (len < ADSP_HEADER_SIZE)
         return;
     uint8_t desc = p[12];
@@ -69,7 +69,7 @@ static void adsp_log_packet(int dir, unsigned node, const uint8_t *p, int len) {
     if (!log_event_on(ev))
         return;
     unsigned src = dir ? ATALK_HOST_NODE : node, dst = dir ? node : ATALK_HOST_NODE;
-    log_event_in(ev, NULL, atalk_log_parent(), (unsigned)atalk_log_pkt(), (unsigned)dir, src, dst,
+    log_event_in(ev, NULL, atalk_log_parent(conn), (unsigned)atalk_log_pkt(conn), (unsigned)dir, src, dst,
                  (unsigned)RD_BE16(&p[0]), (unsigned)RD_BE32(&p[2]), (unsigned)RD_BE32(&p[6]),
                  (unsigned)RD_BE16(&p[10]), code, (unsigned)(len - ADSP_HEADER_SIZE),
                  (int)((desc & ADSP_DESC_EOM) != 0), (int)((desc & ADSP_DESC_ACK_REQ) != 0));
@@ -228,9 +228,7 @@ static int adsp_emit(adsp_stack_t *s, const atalk_socket_addr_t *dest, uint8_t s
         (unsigned)next_seq, (unsigned)wdw, body_len);
     if (!s->cfg.send)
         return -1;
-    int rc = s->cfg.send(s->cfg.ctx, dest, src_socket, pkt, total);
-    adsp_log_packet(1, dest->node, pkt, total);
-    return rc;
+    return s->cfg.send(s->cfg.ctx, dest, src_socket, pkt, total);
 }
 
 // Send a control packet on an established (or opening) connection end.
@@ -1166,6 +1164,7 @@ const adsp_stats_t *adsp_get_stats(const adsp_stack_t *s) {
 // ============================================================================
 
 struct adsp_link {
+    struct atalk_conn *conn; // the connection the stack's sessions are on
     adsp_stack_t *stack;
     atalk_timer_t timer; // the one event at the engine's earliest deadline
     uint64_t armed_at;
@@ -1176,14 +1175,17 @@ static adsp_link_t *g_adsp_link;
 // Its stack, which every entry point below uses.
 static adsp_stack_t *g_adsp;
 
+// `ctx` is the stack's link (adsp_config_t.ctx).
 static uint64_t adsp_host_now(void *ctx) {
-    (void)ctx;
-    return atalk_now_ns();
+    const adsp_link_t *link = ctx;
+    return atalk_now_ns(link->conn);
 }
 
 static int adsp_host_send(void *ctx, const atalk_socket_addr_t *dest, uint8_t src_socket, const uint8_t *pkt, int len) {
-    (void)ctx;
-    return atalk_ddp_send_to(dest, src_socket, DDP_TYPE_ADSP, pkt, len);
+    adsp_link_t *link = ctx;
+    int rc = atalk_ddp_send_to(link->conn, dest, src_socket, DDP_TYPE_ADSP, pkt, len);
+    adsp_log_packet(link->conn, 1, dest->node, pkt, len);
+    return rc;
 }
 
 static void adsp_host_timer_cb(void *source, uint64_t data) {
@@ -1199,7 +1201,7 @@ static void adsp_host_timer_cb(void *source, uint64_t data) {
 // `ctx` is the stack's link (adsp_config_t.ctx).
 static void adsp_host_rearm(void *ctx, uint64_t deadline_ns) {
     adsp_link_t *link = ctx;
-    if (link != g_adsp_link || !atalk_scheduler())
+    if (!atalk_scheduler(link->conn))
         return; // only the plugged-in connection's timer is registered
     if (deadline_ns == link->armed_at)
         return;
@@ -1208,16 +1210,17 @@ static void adsp_host_rearm(void *ctx, uint64_t deadline_ns) {
         atalk_timer_cancel_all(&link->timer);
         return;
     }
-    uint64_t now = adsp_host_now(NULL);
+    uint64_t now = adsp_host_now(link);
     // A deadline already due arms the shortest delay atalk_timer_arm allows
     // (the scheduler refuses a zero one).
     atalk_timer_arm(&link->timer, 0, (deadline_ns > now) ? (deadline_ns - now) : 0);
 }
 
-adsp_link_t *atalk_adsp_link_new(void) {
+adsp_link_t *atalk_adsp_link_new(struct atalk_conn *conn) {
     adsp_link_t *link = calloc(1, sizeof(*link));
     if (!link)
         return NULL;
+    link->conn = conn;
     link->armed_at = ADSP_NO_DEADLINE;
     adsp_config_t cfg = {
         .ctx = link,
@@ -1265,7 +1268,7 @@ void atalk_adsp_ddp_in(const ddp_header_t *ddp, const uint8_t *buf, int len) {
     if (!g_adsp || !ddp)
         return;
     atalk_socket_addr_t from = {.net = ddp->src_net, .node = ddp->llap.src, .socket = ddp->src_socket};
-    adsp_log_packet(0, ddp->llap.src, buf, len);
+    adsp_log_packet(ddp->conn, 0, ddp->llap.src, buf, len);
     adsp_input(g_adsp, &from, ddp->dst_socket, buf, len);
 }
 

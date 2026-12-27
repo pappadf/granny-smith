@@ -14,14 +14,26 @@
 struct log_event;
 struct object;
 
-// The scheduler of the machine plugged into the network (NULL while none is),
-// for guest-time timers in the protocol modules.
-struct scheduler *atalk_scheduler(void);
+struct atalk_conn;
 
-// The network's clock: guest time from the plugged-in machine's scheduler, in
-// ns, so a run is deterministic; 0 while no machine is plugged in.  ASP, PAP
-// and ADSP all read it.
-uint64_t atalk_now_ns(void);
+// The scheduler of connection `conn`'s machine while that connection is on the
+// cable (NULL otherwise), for guest-time timers in the protocol modules.
+struct scheduler *atalk_scheduler(const struct atalk_conn *conn);
+
+// A connection's clock: guest time from its machine's scheduler, in ns, so a
+// run is deterministic; 0 while the connection is off the cable.  ASP, PAP and
+// ADSP all read it.
+uint64_t atalk_now_ns(const struct atalk_conn *conn);
+
+// The connection on the cable (NULL while none is): for the network's own
+// services that serve whichever machine is plugged in -- the object model and
+// the LaserWriter's interpreter -- never for a layer's session, which knows
+// its connection.
+struct atalk_conn *atalk_plugged_conn(void);
+
+// True while `conn` is on the cable and attached to the link: what the layers
+// above may send on.
+bool atalk_conn_live(const struct atalk_conn *conn);
 
 // A guest-time timer -- one scheduler event type.
 //
@@ -200,10 +212,11 @@ typedef struct {
 // contains its ATP transactions, which contain their frames.  The parent
 // span is the innermost transaction open around the code running now (an
 // ASP command): ATP requests started under it record it as their parent.
-// atalk_log_set_parent returns the previous one, to restore.
-uint32_t atalk_log_pkt(void);
-uint32_t atalk_log_parent(void);
-uint32_t atalk_log_set_parent(uint32_t span);
+// atalk_log_set_parent returns the previous one, to restore.  The context is
+// the connection's: each machine's traffic is numbered and nested on its own.
+uint32_t atalk_log_pkt(const struct atalk_conn *conn);
+uint32_t atalk_log_parent(const struct atalk_conn *conn);
+uint32_t atalk_log_set_parent(struct atalk_conn *conn, uint32_t span);
 
 // Spans end on the wire's time: an ATP transaction when the frame that
 // answers it has finished, and the spans of the layers above (an ASP
@@ -214,9 +227,10 @@ uint32_t atalk_log_set_parent(uint32_t span);
 // that answer's frames are through.  Outside such code, or when a field is
 // a string, it is emitted at once.  atp_in does this around a request's
 // handler.
-uint32_t atalk_log_answering(uint32_t atp_span);
-void atalk_log_answered(uint32_t prev);
-void atalk_log_end(struct log_event *ev, struct object *src, uint32_t span, uint32_t parent, ...);
+uint32_t atalk_log_answering(struct atalk_conn *conn, uint32_t atp_span);
+void atalk_log_answered(struct atalk_conn *conn, uint32_t prev);
+void atalk_log_end(struct atalk_conn *conn, struct log_event *ev, struct object *src, uint32_t span, uint32_t parent,
+                   ...);
 
 // The capture (appletalk_capture.c): the plugged cable's frames to a pcapng
 // file.  start replaces a capture already running; epoch starts a new
@@ -264,8 +278,9 @@ typedef struct {
     bool one_way; // no response comes (a tickle): its log span ends once the request is through
 } atp_request_params_t;
 
-atp_request_handle_t *atp_request_submit(const atp_request_params_t *params, const atp_request_callbacks_t *callbacks,
-                                         void *ctx);
+// Ask on connection `conn` (NULL, or one off the cable: nothing is sent).
+atp_request_handle_t *atp_request_submit(struct atalk_conn *conn, const atp_request_params_t *params,
+                                         const atp_request_callbacks_t *callbacks, void *ctx);
 void atp_request_cancel(atp_request_handle_t *handle);
 
 typedef struct {
@@ -286,10 +301,14 @@ typedef struct {
     uint32_t (*log_parent)(const ddp_header_t *ddp, const atp_packet_t *request, void *ctx);
 } atp_socket_handler_t;
 
-int atp_register_socket_handler(uint8_t socket, const atp_socket_handler_t *handler, void *ctx);
-void atp_unregister_socket_handler(uint8_t socket);
+// The handlers are the network's: a host service answers on every
+// connection, and each request names its own (ddp_header_t.conn).
+struct atalk_network;
+int atp_register_socket_handler(struct atalk_network *net, uint8_t socket, const atp_socket_handler_t *handler,
+                                void *ctx);
+void atp_unregister_socket_handler(struct atalk_network *net, uint8_t socket);
 // True when a handler serves `socket`.
-bool atp_socket_handler_in_use(uint8_t socket);
+bool atp_socket_handler_in_use(const struct atalk_network *net, uint8_t socket);
 
 int atp_responder_send_packets(const ddp_header_t *request_ddp, const atp_packet_t *request_atp,
                                const atp_response_packet_desc_t *packets, size_t packet_count);
@@ -314,8 +333,8 @@ void atp_log_one_way(const ddp_header_t *ddp, const atp_packet_t *request);
 // built here; `data` is the protocol payload (for ADSP, its 13-byte header
 // plus body).  Returns 0 on success, -1 if the stack is detached or the
 // payload does not fit a DDP packet.
-int atalk_ddp_send_to(const atalk_socket_addr_t *dest, uint8_t src_socket, uint8_t ddp_type, const uint8_t *data,
-                      int len);
+int atalk_ddp_send_to(struct atalk_conn *conn, const atalk_socket_addr_t *dest, uint8_t src_socket, uint8_t ddp_type,
+                      const uint8_t *data, int len);
 
 // Printer AppleTalk entry points.  register runs once, when the network comes
 // up: it makes the printer -- the network owns what it returns -- and takes
@@ -330,8 +349,8 @@ int atalk_ddp_send_to(const atalk_socket_addr_t *dest, uint8_t src_socket, uint8
 // configuration stay.
 typedef struct pap_printer pap_printer_t;
 typedef struct pap_link pap_link_t;
-pap_printer_t *atalk_printer_register(void);
-pap_link_t *atalk_printer_link_new(void);
+pap_printer_t *atalk_printer_register(struct atalk_network *net);
+pap_link_t *atalk_printer_link_new(struct atalk_conn *conn);
 void atalk_printer_link_free(pap_link_t *link);
 void atalk_printer_register_timers(struct atalk_conn *conn, pap_link_t *link);
 void atalk_printer_plug(pap_link_t *link);
@@ -356,7 +375,7 @@ int atalk_nbp_rename(struct atalk_nbp_entry **entry, const char *what, const cha
 // The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c): its
 // socket is installed when the network comes up, its timers with each
 // connection, and its connection drops when the machine is unplugged.
-void atalk_imagewriter_register(void);
+void atalk_imagewriter_register(struct atalk_network *net);
 void atalk_imagewriter_register_timers(struct atalk_conn *conn);
 void atalk_imagewriter_unplug(void);
 

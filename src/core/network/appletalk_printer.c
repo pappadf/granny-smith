@@ -182,6 +182,7 @@ static pap_printer_t *g_printer;
 // Mac, the completion its next status read is owed, and the timers that pace
 // the session.
 struct pap_link {
+    struct atalk_conn *conn; // the connection the session is on
     pap_session_t session;
     pap_completion_stream_t completion;
     atalk_timer_t gap_timer; // the deferred SendData (pap_schedule_senddata)
@@ -274,7 +275,7 @@ static void pap_senddata_gap_cb(void *source, uint64_t data) {
 }
 
 static void pap_schedule_senddata(void) {
-    scheduler_t *sched = atalk_scheduler();
+    scheduler_t *sched = atalk_scheduler(g_pap->conn);
     if (!sched) {
         pap_issue_senddata_request();
         return;
@@ -407,7 +408,7 @@ static int pap_build_status_payload(uint8_t socket_id, uint8_t flow_quantum, uin
 static void pap_session_record_activity(void) {
     if (!g_pap->session.active)
         return;
-    g_pap->session.last_activity_ns = atalk_now_ns();
+    g_pap->session.last_activity_ns = atalk_now_ns(g_pap->conn);
 }
 
 // Terminates the active session, optionally notifying the workstation beforehand.
@@ -520,7 +521,7 @@ static void pap_idle_cb(void *source, uint64_t data) {
     (void)data;
     if (!g_pap->session.active)
         return;
-    uint64_t idle = atalk_now_ns() - g_pap->session.last_activity_ns;
+    uint64_t idle = atalk_now_ns(g_pap->conn) - g_pap->session.last_activity_ns;
     if (idle >= PAP_SESSION_TIMEOUT_NS) {
         LOG(1, "pap: connection timeout for job %u", g_pap->session.job_id);
         pap_session_abort("connection timeout");
@@ -864,8 +865,8 @@ static void pap_issue_close_conn(uint8_t conn_id, const atalk_socket_addr_t *add
     if (!addr || addr->socket == 0 || conn_id == 0)
         return;
     static const atp_request_callbacks_t callbacks = {.on_complete = pap_close_request_complete};
-    atp_request_handle_t *handle =
-        pap_submit_close_conn(addr, ATALK_HOST_PAP_SOCKET, conn_id, &callbacks, (void *)(uintptr_t)conn_id);
+    atp_request_handle_t *handle = pap_submit_close_conn(g_pap->conn, addr, ATALK_HOST_PAP_SOCKET, conn_id, &callbacks,
+                                                         (void *)(uintptr_t)conn_id);
     if (!handle) {
         LOG(1, "pap: failed to submit CloseConn request for conn=%u", (unsigned)conn_id);
         return;
@@ -993,7 +994,7 @@ static bool pap_issue_senddata_request(void) {
     uint16_t seq = pap_take_seq(&g_pap->session.next_send_seq);
     atp_request_callbacks_t callbacks = {.on_response = pap_handle_data_fragment,
                                          .on_complete = pap_handle_data_complete};
-    g_pap->session.send_handle = pap_submit_senddata(&g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET,
+    g_pap->session.send_handle = pap_submit_senddata(g_pap->conn, &g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET,
                                                      g_pap->session.conn_id, g_pap->session.server_flow_quantum, seq,
                                                      PAP_SENDDATA_RETRY_FOREVER, &callbacks, &g_pap->session);
     if (!g_pap->session.send_handle) {
@@ -1193,7 +1194,7 @@ static void pap_handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
         g_pap->session.job_id = ++g_printer->job_counter;
         g_pap->session.next_send_seq = 1;
         g_pap->session.bytes_received = 0;
-        g_pap->session.last_activity_ns = atalk_now_ns();
+        g_pap->session.last_activity_ns = atalk_now_ns(g_pap->conn);
         atalk_timer_arm(&g_pap->idle_timer, 0, PAP_SESSION_TIMEOUT_NS);
         if (laserwriter_job_available() && !laserwriter_job_begin(g_pap->session.job_id)) {
             // No interpreter, no job: busy is the only honest answer
@@ -1221,7 +1222,7 @@ static void pap_handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
         // interpreter it sends nothing new, and the workstation's connection
         // timer would expire mid-job.
         g_pap->session.tickle =
-            pap_submit_tickle(&g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET, g_pap->session.conn_id);
+            pap_submit_tickle(g_pap->conn, &g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET, g_pap->session.conn_id);
         LOG(10, "pap: session opened conn=%u job=%u clientSock=%u clientFlow=%u clientAddr=%u.%u.%u", conn_id,
             g_pap->session.job_id, g_pap->session.client_socket, g_pap->session.client_flow_quantum,
             g_pap->session.client_addr.net, g_pap->session.client_addr.node, g_pap->session.client_addr.socket);
@@ -1612,7 +1613,7 @@ static void pap_platen_detached_event(laserwriter_event_t event, const char *det
 // Registers the printer PAP socket handler and enables the LaserWriter
 // advertisement: once, when the network comes up.  A printer is enabled by
 // default; from then on its configuration is what a script sets.
-pap_printer_t *atalk_printer_register(void) {
+pap_printer_t *atalk_printer_register(atalk_network_t *net) {
     pap_printer_t *printer = calloc(1, sizeof(*printer));
     if (!printer)
         return NULL;
@@ -1626,23 +1627,24 @@ pap_printer_t *atalk_printer_register(void) {
     laserwriter_job_set_listener(pap_platen_event, NULL);
 #endif
     static const atp_socket_handler_t handler = {.handle_request = pap_socket_request_handler};
-    atp_register_socket_handler(ATALK_HOST_PAP_SOCKET, &handler, NULL);
+    atp_register_socket_handler(net, ATALK_HOST_PAP_SOCKET, &handler, NULL);
     if (atalk_printer_enable(NULL) != 0)
         LOG(1, "pap: failed to auto-enable printer");
     return printer;
 }
 
 // A link with no session: what a session reset leaves (pap_session_reset).
-static void pap_link_init(pap_link_t *link) {
+static void pap_link_init(pap_link_t *link, struct atalk_conn *conn) {
     memset(link, 0, sizeof(*link));
+    link->conn = conn;
     link->session.server_flow_quantum = PAP_MAX_FLOW_QUANTUM;
     link->session.next_send_seq = 1;
 }
 
-pap_link_t *atalk_printer_link_new(void) {
+pap_link_t *atalk_printer_link_new(struct atalk_conn *conn) {
     pap_link_t *link = malloc(sizeof(*link));
     if (link)
-        pap_link_init(link);
+        pap_link_init(link, conn);
     return link;
 }
 

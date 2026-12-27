@@ -82,18 +82,19 @@ void asp_retry_deferred(void);
 // Called once, when the network comes up: take the AFP sockets.  Returns
 // ASP's part of the network (the client it serves), which the network owns.
 typedef struct asp_server asp_server_t;
-asp_server_t *asp_init(void);
+struct atalk_network;
+asp_server_t *asp_init(struct atalk_network *net);
 
 // ASP's part of a machine's connection (atalk_conn_t): the sessions with
 // that Mac and the session numbering.
 typedef struct asp_link asp_link_t;
 
-asp_link_t *asp_link_new(void);
+struct atalk_conn;
+asp_link_t *asp_link_new(struct atalk_conn *conn);
 void asp_link_free(asp_link_t *link);
 
 // Register `link`'s session sweep timer with `conn`'s machine's scheduler,
 // while the connection is being built.
-struct atalk_conn;
 void asp_link_register_timers(struct atalk_conn *conn, asp_link_t *link);
 
 // Serve `link`'s sessions: the connection was plugged in.  NULL when it is

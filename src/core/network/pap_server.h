@@ -65,22 +65,25 @@ bool pap_request_is_session(bool active, uint8_t conn_id, const atalk_socket_add
 // Pull the next `quantum` packets from the workstation: a SendData request
 // (XO, SendData's release hint) for sequence `seq`, retried every
 // PAP_SENDDATA_RETRY_MS up to `retry_limit` times (-1: without end).
-atp_request_handle_t *pap_submit_senddata(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id,
-                                          uint8_t quantum, uint16_t seq, int retry_limit,
-                                          const atp_request_callbacks_t *cb, void *ctx);
+struct atalk_conn;
+atp_request_handle_t *pap_submit_senddata(struct atalk_conn *conn, const atalk_socket_addr_t *client,
+                                          uint8_t src_socket, uint8_t conn_id, uint8_t quantum, uint16_t seq,
+                                          int retry_limit, const atp_request_callbacks_t *cb, void *ctx);
 
 // Start the printer's Tickle to the workstation, as soon as connection
 // `conn_id` is open: an at-least-once request with PAP function Tickle,
 // retried every PAP_TICKLE_MS without end, so each retry reaches the
 // workstation as a sign of life (Inside AppleTalk 10-9).  Cancel it when
 // the connection ends.
-atp_request_handle_t *pap_submit_tickle(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id);
+atp_request_handle_t *pap_submit_tickle(struct atalk_conn *conn, const atalk_socket_addr_t *client, uint8_t src_socket,
+                                        uint8_t conn_id);
 
 // Ask the workstation to close connection `conn_id`.  Exactly-once, as every
 // PAP request but Tickle is: the workstation's PAP keeps the CloseConnReply
 // for a retransmission, which an ALO request would make it act on twice.  The
 // release hint is SendData's; retried every 2 s, five times.  `cb` may be NULL.
-atp_request_handle_t *pap_submit_close_conn(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id,
-                                            const atp_request_callbacks_t *cb, void *ctx);
+atp_request_handle_t *pap_submit_close_conn(struct atalk_conn *conn, const atalk_socket_addr_t *client,
+                                            uint8_t src_socket, uint8_t conn_id, const atp_request_callbacks_t *cb,
+                                            void *ctx);
 
 #endif // GS_PAP_SERVER_H

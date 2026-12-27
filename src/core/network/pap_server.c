@@ -34,9 +34,9 @@ bool pap_request_is_session(bool active, uint8_t conn_id, const atalk_socket_add
     return active && atp->user[0] == conn_id && ddp->llap.src == client->node && ddp->src_net == client->net;
 }
 
-atp_request_handle_t *pap_submit_senddata(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id,
-                                          uint8_t quantum, uint16_t seq, int retry_limit,
-                                          const atp_request_callbacks_t *cb, void *ctx) {
+atp_request_handle_t *pap_submit_senddata(struct atalk_conn *conn, const atalk_socket_addr_t *client,
+                                          uint8_t src_socket, uint8_t conn_id, uint8_t quantum, uint16_t seq,
+                                          int retry_limit, const atp_request_callbacks_t *cb, void *ctx) {
     // One response packet per unit of the flow quantum, at most eight
     uint8_t q = quantum ? quantum : PAP_MAX_FLOW_QUANTUM;
     if (q > PAP_MAX_FLOW_QUANTUM)
@@ -53,11 +53,12 @@ atp_request_handle_t *pap_submit_senddata(const atalk_socket_addr_t *client, uin
     params.user[1] = PAP_FUNC_SENDDATA;
     params.user[2] = (uint8_t)(seq >> 8);
     params.user[3] = (uint8_t)seq;
-    return atp_request_submit(&params, cb, ctx);
+    return atp_request_submit(conn, &params, cb, ctx);
 }
 
-atp_request_handle_t *pap_submit_close_conn(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id,
-                                            const atp_request_callbacks_t *cb, void *ctx) {
+atp_request_handle_t *pap_submit_close_conn(struct atalk_conn *conn, const atalk_socket_addr_t *client,
+                                            uint8_t src_socket, uint8_t conn_id, const atp_request_callbacks_t *cb,
+                                            void *ctx) {
     atp_request_params_t params = {.dest = *client,
                                    .src_socket = src_socket,
                                    .bitmap = 0x01,
@@ -67,10 +68,11 @@ atp_request_handle_t *pap_submit_close_conn(const atalk_socket_addr_t *client, u
                                    .retry_limit = 5};
     params.user[0] = conn_id;
     params.user[1] = PAP_FUNC_CLOSE;
-    return atp_request_submit(&params, cb, ctx);
+    return atp_request_submit(conn, &params, cb, ctx);
 }
 
-atp_request_handle_t *pap_submit_tickle(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id) {
+atp_request_handle_t *pap_submit_tickle(struct atalk_conn *conn, const atalk_socket_addr_t *client, uint8_t src_socket,
+                                        uint8_t conn_id) {
     atp_request_params_t params = {.dest = *client,
                                    .src_socket = src_socket,
                                    .bitmap = 0x01,
@@ -79,5 +81,5 @@ atp_request_handle_t *pap_submit_tickle(const atalk_socket_addr_t *client, uint8
                                    .retry_limit = -1};
     params.user[0] = conn_id;
     params.user[1] = PAP_FUNC_TICKLE;
-    return atp_request_submit(&params, NULL, NULL);
+    return atp_request_submit(conn, &params, NULL, NULL);
 }

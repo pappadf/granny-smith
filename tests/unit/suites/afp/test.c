@@ -4676,7 +4676,7 @@ int main(void) {
     // The server is the network's, made once; it serves the plugged-in
     // connection's sessions -- here, one connection for the whole run.
     ASSERT_TRUE(atalk_server_init() != NULL);
-    afp_plug(afp_link_new());
+    afp_plug(afp_link_new(NULL));
     RUN(vol_parms_report_real_sizes_and_dates);
     RUN(vol_parms_hold_an_afp20_session_below_1_gb);
     RUN(vol_space_keeps_the_used_fraction_above_the_ceiling);

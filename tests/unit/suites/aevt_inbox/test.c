@@ -26,7 +26,7 @@ static void setup(void) {
     }
     atalk_aevt_plug(NULL);
     atalk_aevt_link_free(g_link);
-    g_link = atalk_aevt_link_new();
+    g_link = atalk_aevt_link_new(NULL);
     atalk_aevt_plug(g_link);
     stub_ppc_reset();
 }

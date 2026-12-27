@@ -580,7 +580,7 @@ static void count_lookup_result(void *ctx, const atalk_nbp_info_t *info) {
 TEST(a_lookup_reply_with_eight_tuples_delivers_all_eight) {
     link_boot();
     g_lookup_results = 0;
-    ASSERT_EQ_INT(0, atalk_nbp_lookup("=", "PPCToolBox", "*", 252, count_lookup_result, NULL));
+    ASSERT_EQ_INT(0, atalk_nbp_lookup(link_conn(), "=", "PPCToolBox", "*", 252, count_lookup_result, NULL));
     // Our LkUp went out broadcast; find its NBP id.
     size_t len = 0;
     const uint8_t *req = wire_last_ddp(0xFF, 2, &len);
@@ -609,7 +609,7 @@ TEST(a_lookup_reply_with_eight_tuples_delivers_all_eight) {
     }
     guest_ddp(GUEST_NODE, 252, 2, 2, reply, n);
     ASSERT_EQ_INT(8, g_lookup_results);
-    atalk_nbp_lookup_cancel();
+    atalk_nbp_lookup_cancel(link_conn());
     link_delete();
 }
 
@@ -688,7 +688,8 @@ static void keep_lookup_object(void *ctx, const atalk_nbp_info_t *info) {
 TEST(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8) {
     link_boot();
     g_lookup_object[0] = '\0';
-    ASSERT_EQ_INT(0, atalk_nbp_lookup("Caf\xe2\x89\x88", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
+    ASSERT_EQ_INT(0,
+                  atalk_nbp_lookup(link_conn(), "Caf\xe2\x89\x88", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
     size_t len = 0;
     const uint8_t *req = wire_last_ddp(0xFF, 2, &len);
     ASSERT_TRUE(req != NULL);
@@ -716,8 +717,9 @@ TEST(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8) {
     ASSERT_TRUE(strcmp(g_lookup_object, "N\xc3\xb1nez") == 0);
 
     // A pattern MacRoman cannot hold does not go out at all.
-    ASSERT_EQ_INT(-1, atalk_nbp_lookup("\xf0\x9f\x93\x81", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
-    atalk_nbp_lookup_cancel();
+    ASSERT_EQ_INT(-1,
+                  atalk_nbp_lookup(link_conn(), "\xf0\x9f\x93\x81", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
+    atalk_nbp_lookup_cancel(link_conn());
     link_delete();
 }
 
@@ -799,7 +801,7 @@ static void decline_or_answer(const ddp_header_t *ddp, atp_packet_t *req, void *
 TEST(a_declined_xo_request_is_seen_again_on_its_retry) {
     link_boot();
     static const atp_socket_handler_t handler = {.handle_request = decline_or_answer};
-    ASSERT_EQ_INT(0, atp_register_socket_handler(DECLINE_SOCKET, &handler, NULL));
+    ASSERT_EQ_INT(0, atp_register_socket_handler(appletalk_network(), DECLINE_SOCKET, &handler, NULL));
     g_decline_calls = 0;
     g_decline = true;
     uint8_t treq[8] = {ATP_TREQ | ATP_XO, 0x01, 0x30, 0x01, 0, 0, 0, 0};
@@ -824,7 +826,7 @@ TEST(a_declined_xo_request_is_seen_again_on_its_retry) {
     guest_advance_to(link_now_ns() + 5e6);
     ASSERT_EQ_INT(3, g_decline_calls);
     ASSERT_EQ_INT(2, wire_count_atp(GUEST_NODE, ATP_TRESP, 0xFF)); // from the cache
-    atp_unregister_socket_handler(DECLINE_SOCKET);
+    atp_unregister_socket_handler(appletalk_network(), DECLINE_SOCKET);
     link_delete();
 }
 
@@ -862,7 +864,7 @@ static uint16_t host_request(uint8_t bitmap) {
         .retry_limit = 3
     };
     wire_clear();
-    ASSERT_TRUE(atp_request_submit(&p, &cb, NULL) != NULL);
+    ASSERT_TRUE(atp_request_submit(link_conn(), &p, &cb, NULL) != NULL);
     guest_advance_to(link_now_ns() + 5e6);
     size_t len = 0;
     const uint8_t *treq = wire_last_ddp(GUEST_NODE, 3, &len);

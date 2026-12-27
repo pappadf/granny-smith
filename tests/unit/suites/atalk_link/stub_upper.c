@@ -99,7 +99,8 @@ int g_printer_registers;
 int g_printer_timer_registrations;
 int g_printer_unplugs;
 
-afp_link_t *afp_link_new(void) {
+afp_link_t *afp_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (afp_link_t *)(void *)&g_link_dummy;
 }
 void afp_link_free(afp_link_t *link) {
@@ -108,7 +109,8 @@ void afp_link_free(afp_link_t *link) {
 void afp_plug(afp_link_t *link) {
     (void)link;
 }
-adsp_link_t *atalk_adsp_link_new(void) {
+adsp_link_t *atalk_adsp_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (adsp_link_t *)(void *)&g_link_dummy;
 }
 void atalk_adsp_link_free(adsp_link_t *link) {
@@ -121,7 +123,8 @@ void atalk_adsp_link_register_timers(struct atalk_conn *conn, adsp_link_t *link)
 void atalk_adsp_plug(adsp_link_t *link) {
     (void)link;
 }
-ppc_link_t *atalk_ppc_link_new(void) {
+ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (ppc_link_t *)(void *)&g_link_dummy;
 }
 void atalk_ppc_link_free(ppc_link_t *link) {
@@ -130,7 +133,8 @@ void atalk_ppc_link_free(ppc_link_t *link) {
 void atalk_ppc_plug(ppc_link_t *link) {
     (void)link;
 }
-aevt_link_t *atalk_aevt_link_new(void) {
+aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (aevt_link_t *)(void *)&g_link_dummy;
 }
 void atalk_aevt_link_free(aevt_link_t *link) {
@@ -141,11 +145,13 @@ void atalk_aevt_plug(aevt_link_t *link) {
 }
 
 // ---- printer (appletalk_printer.c) ----------------------------------------
-pap_printer_t *atalk_printer_register(void) {
+pap_printer_t *atalk_printer_register(struct atalk_network *net) {
+    (void)net;
     g_printer_registers++;
     return (pap_printer_t *)(void *)&g_link_dummy;
 }
-pap_link_t *atalk_printer_link_new(void) {
+pap_link_t *atalk_printer_link_new(struct atalk_conn *conn) {
+    (void)conn;
     return (pap_link_t *)(void *)&g_link_dummy;
 }
 void atalk_printer_link_free(pap_link_t *link) {
@@ -161,7 +167,9 @@ void atalk_printer_plug(pap_link_t *link) {
         g_printer_unplugs++;
 }
 // The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c)
-void atalk_imagewriter_register(void) {}
+void atalk_imagewriter_register(struct atalk_network *net) {
+    (void)net;
+}
 void atalk_imagewriter_register_timers(struct atalk_conn *conn) {
     (void)conn;
 }

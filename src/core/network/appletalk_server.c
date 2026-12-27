@@ -173,6 +173,7 @@ typedef struct {
 // sessions with that Mac have done in AFP -- their login state, the forks
 // they hold open and their FPEnumerate snapshots.
 struct afp_link {
+    struct atalk_conn *conn; // the connection the sessions are on
     afp_session_t sessions[AFP_MAX_SESSIONS];
     afp_fork_table_t forks;
     afp_enum_table_t *enums;
@@ -2772,16 +2773,16 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
     // command is a call too.
     unsigned ws = asp_command_node();
     uint32_t pre = asp_command_call_span();
-    uint32_t span =
-        log_event_span(&afp_ev_call, atalk_afp_object(), pre, pre ? 0 : atalk_log_parent(), (unsigned)session_id,
-                       (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
+    uint32_t span = log_event_span(
+        &afp_ev_call, atalk_afp_object(), pre, pre ? 0 : atalk_log_parent(g_afp_link ? g_afp_link->conn : NULL),
+        (unsigned)session_id, (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
     int reply_len = 0;
     uint32_t result = afp_run_command(session_id, opcode, in, in_len, out, out_max, &reply_len);
     if (out_len)
         *out_len = reply_len;
     // Held, when the call answers a request, until the answer is through
-    atalk_log_end(&afp_ev_done, atalk_afp_object(), span, 0, (unsigned)session_id, (unsigned)opcode,
-                  afp_result_index(result), (unsigned)reply_len, (unsigned)ATALK_HOST_NODE, ws);
+    atalk_log_end(g_afp_link ? g_afp_link->conn : NULL, &afp_ev_done, atalk_afp_object(), span, 0, (unsigned)session_id,
+                  (unsigned)opcode, afp_result_index(result), (unsigned)reply_len, (unsigned)ATALK_HOST_NODE, ws);
     return result;
 }
 
@@ -2816,10 +2817,11 @@ uint32_t afp_session_open_forks(uint16_t session_id) {
 
 // === The connection's AFP state ================================================
 
-afp_link_t *afp_link_new(void) {
+afp_link_t *afp_link_new(struct atalk_conn *conn) {
     afp_link_t *link = calloc(1, sizeof(*link));
     if (!link)
         return NULL;
+    link->conn = conn;
     afp_fork_table_init(&link->forks);
     link->enums = enum_table_new();
     if (!link->enums) {

@@ -43,7 +43,8 @@ uint32_t afp_session_open_forks(uint16_t session_id);
 // sessions held.
 typedef struct afp_link afp_link_t;
 
-afp_link_t *afp_link_new(void);
+struct atalk_conn;
+afp_link_t *afp_link_new(struct atalk_conn *conn);
 void afp_link_free(afp_link_t *link);
 void afp_plug(afp_link_t *link);
 

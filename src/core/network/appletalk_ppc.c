@@ -149,6 +149,7 @@ typedef struct {
 // PPC's part of a machine's connection (atalk_conn_t): the sessions with that
 // Mac, what a browse of it has found, and the traffic's counters.
 struct ppc_link {
+    struct atalk_conn *conn; // the connection its sessions and browses are on
     ppc_stats_t stats; // published as `appletalk.ppc.stats`
     ppc_session_t sessions[PPC_MAX_SESSIONS];
     uint32_t next_session_id;
@@ -514,7 +515,7 @@ int atalk_ppc_browse(char *err, size_t err_len) {
     ppc_ports_clear();
     g_ppc->stats.browses++;
     // Every program-linking machine registers one entity of this type (§3).
-    if (atalk_nbp_lookup("=", PPC_NBP_TYPE, "*", PPC_CLIENT_SOCKET, ppc_on_nbp_reply, NULL) != 0) {
+    if (atalk_nbp_lookup(g_ppc->conn, "=", PPC_NBP_TYPE, "*", PPC_CLIENT_SOCKET, ppc_on_nbp_reply, NULL) != 0) {
         g_ppc->browse_active = false;
         snprintf(err, err_len, "the NBP lookup could not be sent");
         return -1;
@@ -1072,10 +1073,12 @@ uint32_t atalk_ppc_session_id(const ppc_session_t *s) {
 // Lifecycle
 // ============================================================================
 
-ppc_link_t *atalk_ppc_link_new(void) {
+ppc_link_t *atalk_ppc_link_new(struct atalk_conn *conn) {
     ppc_link_t *link = calloc(1, sizeof(*link));
-    if (link)
+    if (link) {
+        link->conn = conn;
         link->next_session_id = 1;
+    }
     return link;
 }
 

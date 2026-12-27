@@ -317,9 +317,10 @@ void atalk_nbp_withdraw(atalk_nbp_entry_t **entry);
 // replaces it.  Returns 0 if the request went out; -1 if not, as for a
 // pattern MacRoman cannot hold.
 typedef void (*atalk_nbp_reply_fn)(void *ctx, const atalk_nbp_info_t *info);
-int atalk_nbp_lookup(const char *object, const char *type, const char *zone, uint8_t reply_socket,
-                     atalk_nbp_reply_fn cb, void *ctx);
-void atalk_nbp_lookup_cancel(void);
+struct atalk_conn;
+int atalk_nbp_lookup(struct atalk_conn *conn, const char *object, const char *type, const char *zone,
+                     uint8_t reply_socket, atalk_nbp_reply_fn cb, void *ctx);
+void atalk_nbp_lookup_cancel(struct atalk_conn *conn);
 
 // === Lifecycle ===
 //

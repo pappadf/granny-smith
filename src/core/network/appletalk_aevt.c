@@ -136,6 +136,7 @@ typedef struct {
 // The Apple-event layer's part of a machine's connection (atalk_conn_t): the
 // events a script sent that Mac, the ones it sent us, and their counters.
 struct aevt_link {
+    struct atalk_conn *conn; // the connection its sessions are on
     aevt_event_t events[AEVT_MAX_EVENTS];
     int event_count; // append-only high-water mark
     aevt_inbox_t inbox[AEVT_MAX_INBOX];
@@ -616,10 +617,12 @@ aevt_host_t *atalk_aevt_init(void) {
     return host;
 }
 
-aevt_link_t *atalk_aevt_link_new(void) {
+aevt_link_t *atalk_aevt_link_new(struct atalk_conn *conn) {
     aevt_link_t *link = calloc(1, sizeof(*link));
-    if (link)
+    if (link) {
+        link->conn = conn;
         link->next_return_id = 1;
+    }
     return link;
 }
 
