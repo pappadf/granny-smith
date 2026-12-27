@@ -126,6 +126,8 @@ pdm_swim3_class
 pdm_video_class
 pmmu030_class
 pmmu851_class
+ppc_fpu_class
+ppc_mmu_class
 rbv_class
 rtc_class
 scc_class

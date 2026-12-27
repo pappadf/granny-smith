@@ -62,8 +62,10 @@ test-%:
 # parse untrusted input or do storage arithmetic are rebuilt with emcc and run
 # under node.  Separate BUILD_DIR, so the native binaries are never touched.
 # The first line of output from this target is the probe's word size: if it
-# says 64, the run is not testing what it claims to.
-WASM32_SUITES := codec codec_media peeler resfork ndif udif qcow2 moof hfsplus mfs iso9660 appledouble storage scsi_bounds vfs image_vfs checkpoint afp audio_wav
+# says 64, the run is not testing what it claims to.  ppc_jit is here for
+# another reason: only a wasm build runs the code the PowerPC translation
+# tier generates, so this is where its one-instruction differential runs.
+WASM32_SUITES := codec codec_media peeler resfork ndif udif qcow2 moof hfsplus mfs iso9660 appledouble storage scsi_bounds vfs image_vfs checkpoint afp audio_wav ppc_jit
 WASM32_BUILD  := $(abspath $(BUILD_DIR))-wasm32
 # The shipping build's memory model (Makefile: -s STACK_SIZE=5MB,
 # -s ALLOW_MEMORY_GROWTH=1), not emscripten's defaults of a 64 KB stack and a

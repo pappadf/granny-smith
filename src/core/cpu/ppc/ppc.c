@@ -3,12 +3,13 @@
 
 // ppc.c
 // PPC (MPC601/MPC604/MPC750) core: lifecycle, exception machinery, SPR file,
-// scheduler and debugger adapters, object class.  The interpreter lives in
-// ppc_run.c; model-specific behavior is discriminated on ppc_t.cpu_model.
+// scheduler and debugger adapters, the `machine.cpu` class.  The interpreter
+// lives in ppc_run.c, the MMU and its `machine.cpu.mmu` node in ppc_mmu.c, the
+// FP semantics and the `machine.cpu.fpu` node in ppc_fpu.c; model-specific
+// behavior is discriminated on ppc_t.wire.cpu_model.
 
 #include "description.h"
 #include "ppc_internal.h"
-#include "ppc_jit.h" // g_ppc_decode_gen
 #include "ppc_softfp.h"
 #include "ppc_spr.h"
 
@@ -39,8 +40,6 @@ LOG_SHARED(ppc_cpu, .classes = {"ppc601", "ppc604", "ppc750"});
 // is not a declaration of the file-scope object, it is a *new* zero-filled
 // one that shadows it, so object_new() would bind an empty member table.
 const class_desc_t *ppc_class_for(int model);
-static const class_desc_t ppc_mmu_class;
-static const class_desc_t ppc_fpu_class;
 
 // === Exception machinery ====================================================
 
@@ -71,7 +70,7 @@ void ppc_context_sync(ppc_t *p) {
     // Only a real change costs a fetch-cache flush; guests re-write
     // identical BAT values constantly (the nanokernel's SetSpace).
     if (changed)
-        ppc_mmu_flush_fetch();
+        ppc_mmu_flush_fetch(p);
 }
 
 // Raise an exception (601UM §5.4 / 604UM §4.3, per-exception Register
@@ -104,13 +103,115 @@ void ppc_exception(ppc_t *p, uint32_t vector, uint32_t srr1_hi, uint32_t resume_
     exc_trace_record_ppc(vector, resume_pc, p->dar, p->msr);
 }
 
+// The 604's trace SRR1 bits that describe the traced instruction (604UM
+// Table 4-10): bits 0-2 = 010, bit 3 a load, bit 4 a store, bit 10 lswx or
+// stswx, bit 11 an mtspr to SDR1/EAR/HID0/PIR/a BAT or a segment-register
+// move, bit 12 a taken branch.
+static uint32_t ppc_trace_srr1_604(const ppc_t *p, uint32_t iw, bool branch) {
+    uint32_t srr1 = 0x40000000u;
+    uint32_t op = PPC_OPCD(iw);
+    bool load = (op >= 32 && op <= 35) || (op >= 40 && op <= 43) || op == 46 || (op >= 48 && op <= 51);
+    bool store = (op >= 36 && op <= 39) || op == 44 || op == 45 || op == 47 || (op >= 52 && op <= 55);
+    if (op == 31) {
+        switch (PPC_XO10(iw)) {
+        case 20: // lwarx
+        case 23: // lwzx
+        case 55: // lwzux
+        case 87: // lbzx
+        case 119: // lbzux
+        case 279: // lhzx
+        case 310: // eciwx
+        case 311: // lhzux
+        case 343: // lhax
+        case 375: // lhaux
+        case 533: // lswx
+        case 534: // lwbrx
+        case 535: // lfsx
+        case 567: // lfsux
+        case 597: // lswi
+        case 599: // lfdx
+        case 631: // lfdux
+        case 790: // lhbrx
+            load = true;
+            break;
+        case 150: // stwcx.
+        case 151: // stwx
+        case 183: // stwux
+        case 215: // stbx
+        case 247: // stbux
+        case 407: // sthx
+        case 438: // ecowx
+        case 439: // sthux
+        case 661: // stswx
+        case 662: // stwbrx
+        case 663: // stfsx
+        case 695: // stfsux
+        case 725: // stswi
+        case 727: // stfdx
+        case 759: // stfdux
+        case 918: // sthbrx
+        case 983: // stfiwx
+            store = true;
+            break;
+        case 210: // mtsr
+        case 242: // mtsrin
+            srr1 |= 0x00100000u;
+            break;
+        case 467: { // mtspr: the SPR number's halves are swapped in the word
+            uint32_t spr = ((iw >> 16) & 0x1Fu) | ((iw >> 6) & 0x3E0u);
+            if (spr == 25 || spr == 282 || spr == 1008 || spr == 1023 || (spr >= 528 && spr <= 543))
+                srr1 |= 0x00100000u;
+            break;
+        }
+        }
+        if (PPC_XO10(iw) == 533 || PPC_XO10(iw) == 661)
+            srr1 |= 0x00200000u; // lswx / stswx
+    }
+    if (load)
+        srr1 |= 0x10000000u;
+    if (store)
+        srr1 |= 0x08000000u;
+    if (branch && p->pc != p->instruction_pc + 4u)
+        srr1 |= 0x00080000u; // taken
+    return srr1;
+}
+
+// After an instruction that ran with MSR[SE] or MSR[BE] set (`traced`, the
+// MSR's trace bits when it started): take the trace exception when it
+// completed (601UM §5.4.12.2; PEM §6.4.11; 604UM §4.5.11; 750UM §4.5.11).
+// An instruction that took an exception is not traced -- every exception
+// entry clears SE and BE, which is also how an instruction that clears SE
+// ends trace mode at once (601UM §5.4.12.1) -- and neither is rfi, nor, on
+// the 750, isync.  BE (604 and 750; the 601 has none) traces every branch,
+// taken or not.  SRR0 is the next instruction; SRR1[0-15] is 0 on the 601
+// and the 750 (PEM Table 6-20) and describes the instruction on the 604.
+// The 601 vectors through its run-mode/trace vector $02000, the others
+// through $00D00.
+void ppc_trace_check(ppc_t *p, uint32_t iw, uint32_t traced) {
+    uint32_t op = PPC_OPCD(iw);
+    uint32_t xo = PPC_XO10(iw);
+    if (op == 19 && xo == 50)
+        return; // rfi
+    if (op == 19 && xo == 150 && ppc_is_750(p))
+        return; // isync (750UM §4.5.11)
+    bool branch = op == 16 || op == 18 || (op == 19 && (xo == 16 || xo == 528));
+    bool se = (traced & PPC_MSR_SE) && (p->msr & PPC_MSR_SE);
+    bool be = (traced & PPC_MSR_BE) && (p->msr & PPC_MSR_BE) && branch;
+    if (!se && !be)
+        return;
+    if (!ppc_is_604(p))
+        ppc_exception(p, PPC_VEC_TRACE, 0, p->pc);
+    else
+        ppc_exception(p, PPC_VEC_TRACE604, ppc_is_750(p) ? 0u : ppc_trace_srr1_604(p, iw, branch), p->pc);
+}
+
 // Take a pending external/decrementer interrupt when MSR[EE] allows.
 // Level-sensitive: called before each instruction and from the sched-if
 // poll hook (the just-re-enabled case after rfi/mtmsr).
 void ppc_poll_interrupt(ppc_t *p) {
     if (!(p->msr & PPC_MSR_EE) || p->dozing == PPC_CHECKSTOP)
         return;
-    if (p->ext_irq) {
+    if (p->wire.ext_irq) {
         ppc_exception(p, PPC_VEC_EXTERNAL, 0, p->pc);
     } else if (p->dec_pending) {
         p->dec_pending = 0;
@@ -119,16 +220,16 @@ void ppc_poll_interrupt(ppc_t *p) {
 }
 
 bool ppc_ext_irq(const ppc_t *p) {
-    return p && p->ext_irq != 0;
+    return p && p->wire.ext_irq != 0;
 }
 
 void ppc_set_ext_irq(ppc_t *p, bool level) {
     uint32_t next = level ? 1u : 0u;
-    if (next != p->ext_irq) {
-        debug_irq_level_ppc(p->cpu_object, next);
-        LOG_OBJ(p->cpu_object, 4, "ext_irq %u->%u pc=$%08X msr=$%08X", p->ext_irq, next, p->pc, p->msr);
+    if (next != p->wire.ext_irq) {
+        debug_irq_level_ppc(p->wire.cpu_object, next);
+        LOG_OBJ(p->wire.cpu_object, 4, "ext_irq %u->%u pc=$%08X msr=$%08X", p->wire.ext_irq, next, p->pc, p->msr);
     }
-    p->ext_irq = next;
+    p->wire.ext_irq = next;
 }
 
 // === RTC/TB/DEC time derivation =============================================
@@ -139,23 +240,19 @@ void ppc_set_ext_irq(ppc_t *p, bool level) {
 // The guest polls the timebase in tight loops (mftb), so consecutive reads
 // are usually less than tick_div cycles apart: the quotient and remainder of
 // the last read carry forward without a 64-bit division.  The cache is pure
-// arithmetic on (cycles, tick_div), so any CPU, a restore or a reset may use
-// it; anything else recomputes.
-static struct {
-    uint64_t cycles, q;
-    uint32_t r, div;
-} g_tick_cache;
+// arithmetic on (cycles, tick_div), so a restore or a reset may use it;
+// anything else recomputes.  Per core (ppc_t.tick_cache).
 
 uint64_t ppc_ticks_now(ppc_t *p) {
-    if (!p->tick_mul || !p->scheduler)
+    if (!p->wire.tick_mul || !p->wire.scheduler)
         return 0;
-    uint64_t cycles = scheduler_cpu_cycles(p->scheduler);
-    uint32_t div = p->tick_div;
-    uint64_t q, d = cycles - g_tick_cache.cycles;
+    uint64_t cycles = scheduler_cpu_cycles(p->wire.scheduler);
+    uint32_t div = p->wire.tick_div;
+    uint64_t q, d = cycles - p->tick_cache.cycles;
     uint32_t r;
-    if (g_tick_cache.div == div && cycles >= g_tick_cache.cycles && d < div && div <= 0x80000000u) {
-        q = g_tick_cache.q; // the last read's division, advanced by under one divisor
-        r = g_tick_cache.r + (uint32_t)d;
+    if (p->tick_cache.div == div && cycles >= p->tick_cache.cycles && d < div && div <= 0x80000000u) {
+        q = p->tick_cache.q; // the last read's division, advanced by under one divisor
+        r = p->tick_cache.r + (uint32_t)d;
         if (r >= div) {
             r -= div;
             q++;
@@ -164,18 +261,18 @@ uint64_t ppc_ticks_now(ppc_t *p) {
         q = cycles / div;
         r = (uint32_t)(cycles % div);
     }
-    g_tick_cache.cycles = cycles;
-    g_tick_cache.q = q;
-    g_tick_cache.r = r;
-    g_tick_cache.div = div;
+    p->tick_cache.cycles = cycles;
+    p->tick_cache.q = q;
+    p->tick_cache.r = r;
+    p->tick_cache.div = div;
     // q*mul + r*mul/div: the remainder's share is zero when mul is 1 (r < div)
-    return q * p->tick_mul + (p->tick_mul == 1 ? 0 : (uint64_t)r * p->tick_mul / div);
+    return q * p->wire.tick_mul + (p->wire.tick_mul == 1 ? 0 : (uint64_t)r * p->wire.tick_mul / div);
 }
 
 // RTCL advances 128 units per 7.8336 MHz tick and rolls into RTCU at 10^9
 // (601UM §2.3.3.4); RTCU/RTCL hold their rebase-instant values.
 static void ppc_rtc_now(ppc_t *p, uint32_t *rtcu, uint32_t *rtcl) {
-    if (!p->tick_mul) {
+    if (!p->wire.tick_mul) {
         *rtcu = p->rtcu;
         *rtcl = p->rtcl;
         return;
@@ -203,7 +300,7 @@ uint32_t ppc_rtcl_now(ppc_t *p) {
 // hold TBU/TBL at the rebase instant.
 uint64_t ppc_tb_now(ppc_t *p) {
     uint64_t base = ((uint64_t)p->rtcu << 32) | p->rtcl;
-    if (!p->tick_mul)
+    if (!p->wire.tick_mul)
         return base;
     return base + (ppc_ticks_now(p) - p->rtc_base_ticks);
 }
@@ -216,7 +313,7 @@ static inline int ppc_dec_shift(const ppc_t *p) {
 }
 
 uint32_t ppc_dec_now(ppc_t *p) {
-    if (!p->tick_mul)
+    if (!p->wire.tick_mul)
         return p->dec;
     uint64_t elapsed = ppc_ticks_now(p) - p->dec_base_ticks;
     return p->dec - (uint32_t)(elapsed << ppc_dec_shift(p));
@@ -233,9 +330,9 @@ static void ppc_dec_event(void *source, uint64_t data) {
 
 // Schedule the next 0→negative transition of DEC as a scheduler event.
 void ppc_dec_arm(ppc_t *p) {
-    if (!p->tick_mul || !p->scheduler)
+    if (!p->wire.tick_mul || !p->wire.scheduler)
         return;
-    remove_event(p->scheduler, p->ev_dec);
+    remove_event(p->wire.scheduler, p->wire.ev_dec);
     uint32_t dec = ppc_dec_now(p);
     // Ticks until the sign transition: a non-negative DEC crosses below zero
     // after floor(dec/units_per_tick)+1 ticks; an already-negative DEC
@@ -247,8 +344,8 @@ void ppc_dec_arm(ppc_t *p) {
     else
         ticks_until = (((uint64_t)dec + 0x100000000ull) >> shift) + 1u;
     // ticks→cycles, rounded up so the event never fires early.
-    uint64_t cycles = (ticks_until * p->tick_div + p->tick_mul - 1) / p->tick_mul;
-    scheduler_new_cpu_event(p->scheduler, p->ev_dec, 0, cycles, 0);
+    uint64_t cycles = (ticks_until * p->wire.tick_div + p->wire.tick_mul - 1) / p->wire.tick_mul;
+    scheduler_new_cpu_event(p->wire.scheduler, p->wire.ev_dec, 0, cycles, 0);
 }
 
 void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tick_hz) {
@@ -259,10 +356,10 @@ void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tic
         a = b;
         b = t;
     }
-    p->scheduler = s;
-    p->tick_mul = tick_hz / a;
-    p->tick_div = freq_hz / a;
-    p->ev_dec = scheduler_new_event_type(s, p, "dec", ppc_dec_event);
+    p->wire.scheduler = s;
+    p->wire.tick_mul = tick_hz / a;
+    p->wire.tick_div = freq_hz / a;
+    p->wire.ev_dec = scheduler_new_event_type(s, p, "dec", ppc_dec_event);
     // No rebase: the stored base ticks are in the scheduler-cycle-derived
     // tick domain, which checkpoint restore reproduces exactly (cold init
     // starts both at zero).  The expiry event is armed by power_on, or is
@@ -357,7 +454,7 @@ static bool spr_undefined(ppc_t *p, uint32_t n, bool is_read) {
         ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_ILLEGAL, p->instruction_pc);
         return true;
     }
-    LOG_OBJ(p->cpu_object, 5, "%s %u: unimplemented SPR (no-op)", is_read ? "mfspr" : "mtspr", n);
+    LOG_OBJ(p->wire.cpu_object, 5, "%s %u: unimplemented SPR (no-op)", is_read ? "mfspr" : "mtspr", n);
     return false;
 }
 
@@ -379,8 +476,8 @@ static bool spr_undefined(ppc_t *p, uint32_t n, bool is_read) {
 // runs out; unbound (unit tests), it reads 1 exactly once.
 static uint32_t ppc_l2cr_read(ppc_t *p) {
     uint32_t v = p->l2cr & ~PPC750_L2CR_L2IP;
-    if (p->scheduler && p->tick_mul) {
-        if (scheduler_cpu_cycles(p->scheduler) < p->l2_inval_end)
+    if (p->wire.scheduler && p->wire.tick_mul) {
+        if (scheduler_cpu_cycles(p->wire.scheduler) < p->l2_inval_end)
             v |= PPC750_L2CR_L2IP;
     } else if (p->l2_inval_reads) {
         p->l2_inval_reads--;
@@ -398,8 +495,8 @@ static void ppc_l2cr_write(ppc_t *p, uint32_t v) {
     bool start = (v & PPC750_L2CR_L2I) && !(p->l2cr & PPC750_L2CR_L2I);
     p->l2cr = v & ~PPC750_L2CR_L2IP;
     if (start) {
-        if (p->scheduler && p->tick_mul)
-            p->l2_inval_end = scheduler_cpu_cycles(p->scheduler) + PPC750_L2_INVAL_CYCLES;
+        if (p->wire.scheduler && p->wire.tick_mul)
+            p->l2_inval_end = scheduler_cpu_cycles(p->wire.scheduler) + PPC750_L2_INVAL_CYCLES;
         else
             p->l2_inval_reads = 1;
     }
@@ -706,8 +803,8 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
 // === Public register accessors ==============================================
 
 void ppc_set_identity(ppc_t *p, uint32_t pvr, uint32_t hid1) {
-    p->reset_pvr = pvr;
-    p->reset_hid1 = hid1;
+    p->wire.reset_pvr = pvr;
+    p->wire.reset_hid1 = hid1;
     if (pvr)
         p->pvr = pvr;
     if (ppc_is_750(p))
@@ -740,36 +837,10 @@ void ppc_set_msr(ppc_t *restrict p, uint32_t value) {
 // DEC all-ones).  The cpu_model and the profile's identity survive.
 void ppc_reset(ppc_t *p) {
     memory_lines_drop_all(&p->dlines); // a reset invalidates the cache
-    struct object *keep_cpu = p->cpu_object;
-    struct object *keep_fpu = p->fpu_object;
-    struct object *keep_mmu = p->mmu_object;
-    int keep_model = p->cpu_model;
-    uint32_t keep_pvr = p->reset_pvr, keep_hid1 = p->reset_hid1;
-    // The TIME BINDING survives a reset, for the same reason the object
-    // handles and the model do: it is not processor state, it is how this
-    // core is wired to the machine's clock.  A reset line does not unbind a
-    // CPU from its oscillator.
-    //
-    // This mattered the moment anything actually asserted the line.  Cuda's
-    // RESET SYSTEM is the first thing to do so on a PowerPC machine here —
-    // the Apple Network Server's firmware resets itself mid-install — and
-    // with the binding zeroed, tick_mul is 0, ppc_ticks_now stops advancing,
-    // the timebase freezes, and the first firmware delay loop after the
-    // reset spins forever with the machine apparently alive.
-    struct scheduler *keep_sched = p->scheduler;
-    sched_event_t keep_ev_dec = p->ev_dec;
-    uint32_t keep_tick_mul = p->tick_mul, keep_tick_div = p->tick_div;
-    memset(p, 0, sizeof(*p));
-    p->cpu_object = keep_cpu;
-    p->fpu_object = keep_fpu;
-    p->mmu_object = keep_mmu;
-    p->cpu_model = keep_model;
-    p->reset_pvr = keep_pvr;
-    p->reset_hid1 = keep_hid1;
-    p->scheduler = keep_sched;
-    p->ev_dec = keep_ev_dec;
-    p->tick_mul = keep_tick_mul;
-    p->tick_div = keep_tick_div;
+    // The processor state is the prefix up to the wiring (ppc_internal.h):
+    // the wiring -- the model, the identity, the time binding, the
+    // interrupt line, the object nodes -- and the derived caches survive.
+    memset(p, 0, offsetof(ppc_t, wire));
     // Both counters restart from NOW rather than from tick zero: they are
     // derived as (ticks_now - base), and a base of zero would have the
     // timebase read out as however long the machine had been running.
@@ -787,15 +858,15 @@ void ppc_reset(ppc_t *p) {
         p->pvr = 0x00010001u;
         p->hid0 = 0x80010080u;
     }
-    if (p->reset_pvr)
-        p->pvr = p->reset_pvr; // the profile's part (upgrade cards, other revisions)
+    if (p->wire.reset_pvr)
+        p->pvr = p->wire.reset_pvr; // the profile's part (upgrade cards, other revisions)
     if (ppc_is_750(p))
-        p->hid1 = p->reset_hid1; // PLL_CFG pins, sampled at HRESET
+        p->hid1 = p->wire.reset_hid1; // PLL_CFG pins, sampled at HRESET
     p->pc = 0xFFF00100u; // reset vector, MSR[EP]=1 on every model
     p->instruction_pc = p->pc;
     ppc_mmu_invalidate_all(p); // translation state gone with the SRs/BATs
     ppc_context_sync(p); // the fetch-side BAT view starts out cleared too
-    if (p->tick_mul)
+    if (p->wire.tick_mul)
         ppc_dec_arm(p); // the decrementer's expiry event, against the new base
 }
 
@@ -820,8 +891,8 @@ static void register_ppc_aliases(void) {
 // Memory-logpoint installs reshape the SoA fast path behind the MMU's
 // back; drop every cache that could bypass the slow path (the xtlb's
 // physical rewrites included — see ppc_mmu_logpoints_changed).
-static void ppc_fastpath_changed(void) {
-    ppc_mmu_logpoints_changed();
+static void ppc_fastpath_changed(void *ctx) {
+    ppc_mmu_logpoints_changed((ppc_t *)ctx);
 }
 
 // g_mem_logical_xlate: current-data-context logical→physical for the
@@ -831,7 +902,7 @@ static uint32_t ppc_hook_logical_xlate(void *ctx, uint32_t addr, bool *ok) {
 }
 
 static void ppc_hook_selected(void *ctx) {
-    ppc_mmu_caches_unknown();
+    ppc_mmu_caches_unknown((ppc_t *)ctx);
     ppc_update_active_maps((ppc_t *)ctx); // the active pair follows the MSR, not the sprint
 }
 
@@ -839,16 +910,19 @@ static void ppc_hook_selected(void *ctx) {
 // translation TLB, translated fills, fetch window and fetch TLB describe
 // host pages that may have moved, and so do the JIT's real-mode
 // translations.
-uint32_t g_ppc_decode_gen;
 static void ppc_hook_decode_changed(void *ctx) {
-    ppc_mmu_invalidate_all((ppc_t *)ctx);
-    g_ppc_decode_gen++;
+    ppc_t *p = (ppc_t *)ctx;
+    ppc_mmu_invalidate_all(p);
+    p->decode_gen++;
+}
+
+// The predecode pool freed its blocks (predecode_set_pool_cap): the fetch
+// TLB keeps predecoded block pointers across sprints, so it goes with them.
+static void ppc_pool_freed(void *ctx) {
+    ppc_mmu_flush_fetch((ppc_t *)ctx);
 }
 
 memory_cpu_hooks_t ppc_memory_hooks(ppc_t *p) {
-    // The fetch TLB keeps predecoded block pointers across sprints: drop
-    // them with the blocks when the pool is freed.
-    g_pd_pool_freed_hook = ppc_mmu_flush_fetch;
     // The user SoA arrays carry this MMU's logical fills — the generic
     // identity-restore paths must leave them alone (memory.h).  Real-mode
     // device pages go in the physical view's tables too.
@@ -882,37 +956,45 @@ static const char *ppc_pd_id_name(uint16_t id) {
     return "?";
 }
 
-// The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(ppc_t, cpu_object);
+// The checkpointed processor state: the prefix up to the wiring
+CHECKPOINT_PREFIX(ppc_t, wire);
 
 ppc_t *ppc_init(struct object *node, int cpu_model) {
-    ppc_t *p = (ppc_t *)malloc(sizeof(ppc_t));
+    assert(cpu_model == CPU_MODEL_PPC601 || cpu_model == CPU_MODEL_PPC604 || cpu_model == CPU_MODEL_PPC750);
+    ppc_t *p = (ppc_t *)calloc(1, sizeof(ppc_t));
     if (!p)
         return NULL;
+    if (!ppc_mmu_create(p)) {
+        free(p);
+        return NULL;
+    }
     g_pd_id_name[PD_ARCH_PPC] = ppc_pd_id_name;
     g_pd_t0_first[PD_ARCH_PPC] = PPD_FIRST;
-    assert(cpu_model == CPU_MODEL_PPC601 || cpu_model == CPU_MODEL_PPC604 || cpu_model == CPU_MODEL_PPC750);
+    // The fetch TLB keeps predecoded block pointers across sprints: drop
+    // them with the blocks when the pool is freed.
+    g_pd_pool_freed_hook = ppc_pool_freed;
+    g_pd_pool_freed_ctx = p;
 
-    memset(p, 0, sizeof(ppc_t));
-    p->cpu_model = cpu_model; // ppc_reset keeps the model
+    p->wire.cpu_model = cpu_model; // ppc_reset keeps the wiring
+    p->rfi_pc = 1; // (odd: no rfi yet)
     ppc_reset(p);
 
     // Object-tree binding: the main CPU owns `machine.cpu`.
-    p->cpu_object = object_claim(node, ppc_class_for(p->cpu_model), p, "cpu", machine_object());
-    if (p->cpu_object) {
-        object_set_label(p->cpu_object, "CPU");
-        object_set_order(p->cpu_object, OBJ_ORDER_CPU);
+    p->wire.cpu_object = object_claim(node, ppc_class_for(p->wire.cpu_model), p, "cpu", machine_object());
+    if (p->wire.cpu_object) {
+        object_set_label(p->wire.cpu_object, "CPU");
+        object_set_order(p->wire.cpu_object, OBJ_ORDER_CPU);
         // machine.cpu.mmu: the translation debug window.
-        p->mmu_object = object_new(&ppc_mmu_class, p, "mmu");
-        if (p->mmu_object) {
-            object_set_label(p->mmu_object, "MMU");
-            object_attach(p->cpu_object, p->mmu_object);
+        p->wire.mmu_object = object_new(&ppc_mmu_class, p, "mmu");
+        if (p->wire.mmu_object) {
+            object_set_label(p->wire.mmu_object, "MMU");
+            object_attach(p->wire.cpu_object, p->wire.mmu_object);
         }
         // machine.cpu.fpu: the FPR file + FPSCR.
-        p->fpu_object = object_new(&ppc_fpu_class, p, "fpu");
-        if (p->fpu_object) {
-            object_set_label(p->fpu_object, "FPU");
-            object_attach(p->cpu_object, p->fpu_object);
+        p->wire.fpu_object = object_new(&ppc_fpu_class, p, "fpu");
+        if (p->wire.fpu_object) {
+            object_set_label(p->wire.fpu_object, "FPU");
+            object_attach(p->wire.cpu_object, p->wire.fpu_object);
         }
     }
 
@@ -927,11 +1009,8 @@ ppc_t *ppc_init(struct object *node, int cpu_model) {
 // it -- the object nodes, the time source -- stays this machine's), then the
 // state derived from it.
 void ppc_load(ppc_t *p, checkpoint_t *checkpoint) {
-    // The time base's ratio is the build's (ppc_bind_time), not the file's
-    uint32_t tick_mul = p->tick_mul, tick_div = p->tick_div;
     checkpoint_load_prefix(checkpoint, p, ppc_t);
-    p->tick_mul = tick_mul;
-    p->tick_div = tick_div;
+    system_read_checkpoint_data(checkpoint, &p->wire.ext_irq, sizeof p->wire.ext_irq, "ppc_t.ext_irq");
     g_mem_lines = p->dlines.count ? &p->dlines : NULL;
     // The MMU caches are derived state and refill lazily; the T-bit
     // mask is derived from the restored SRs.
@@ -948,26 +1027,28 @@ void ppc_delete(ppc_t *p) {
         return;
     memory_lines_drop_all(&p->dlines);
     // The decrementer event carries `p`; only the live re-arm path removed it.
-    if (p->scheduler)
-        scheduler_forget_source(p->scheduler, p);
-    object_destroy(&p->fpu_object);
-    object_destroy(&p->mmu_object);
-    object_destroy(&p->cpu_object);
+    if (p->wire.scheduler)
+        scheduler_forget_source(p->wire.scheduler, p);
+    object_destroy(&p->wire.fpu_object);
+    object_destroy(&p->wire.mmu_object);
+    object_destroy(&p->wire.cpu_object);
+    if (g_pd_pool_freed_ctx == p) {
+        g_pd_pool_freed_hook = NULL;
+        g_pd_pool_freed_ctx = NULL;
+    }
+    ppc_mmu_destroy(p); // the MMU's caches and arrays (the SoA tables they fill are released there)
     free(p);
 }
 
 void ppc_checkpoint(ppc_t *restrict p, checkpoint_t *checkpoint) {
     if (!p || !checkpoint)
         return;
-    // Everything before the pointer section, which ppc_internal.h marks and
-    // ppc_init nulls on the way back in.  It used to write sizeof(ppc_t) and
-    // null them afterwards -- harmless to the restore, but it put four host
-    // pointers into a user-shareable save file and made two saves of the same
-    // guest state differ between processes, which defeats diff-based
-    // checkpoint testing.  Measured: four 4-byte runs at 8-byte stride,
-    // exactly cpu_object/fpu_object/mmu_object/scheduler.  cpu.c's 68k
-    // checkpoint stops short of its pointers the same way.
+    // The processor state (the prefix up to the wiring: no host pointer
+    // reaches the stream, so two saves of one guest state are byte-equal),
+    // then the one input level the wiring holds -- the interrupt controller
+    // drives it on transitions only, so a restore must bring it back.
     checkpoint_save_prefix(checkpoint, p, ppc_t);
+    system_write_checkpoint_data(checkpoint, &p->wire.ext_irq, sizeof p->wire.ext_irq, "ppc_t.ext_irq");
 }
 
 // === Scheduler adapter (the main-CPU seam) ==================================
@@ -1053,7 +1134,7 @@ static int ppc_dbgif_disasm(void *ctx, uint32_t pc, char *buf, size_t buflen) {
     if (p->msr & PPC_MSR_LE)
         pa ^= 4u;
     ppc_insn ins;
-    ppc_disassemble_model(ok ? memory_debug_read_uint32(pa) : 0, pc, p->cpu_model, &ins);
+    ppc_disassemble_model(ok ? memory_debug_read_uint32(pa) : 0, pc, p->wire.cpu_model, &ins);
     // debug.c splits on '\t'; ppc_disasm emits "mnemonic\toperands" already.
     snprintf(buf, buflen, "%s", ins.text); // ins.text is char[96]; caller gives 100
     return 4;
@@ -1083,7 +1164,7 @@ static void ppc_dbgif_regs(void *ctx, struct value_map_builder *regs) {
     val_map_put(regs, "msr", val_int((int64_t)p->msr));
     val_map_put(regs, "srr0", val_int((int64_t)p->srr0));
     val_map_put(regs, "srr1", val_int((int64_t)p->srr1));
-    if (p->cpu_model == CPU_MODEL_PPC601)
+    if (p->wire.cpu_model == CPU_MODEL_PPC601)
         val_map_put(regs, "mq", val_int((int64_t)p->mq)); // POWER MQ: 601 only
 }
 
@@ -1180,13 +1261,6 @@ static ppc_t *ppc_from(struct object *self) {
     return (ppc_t *)object_data(self);
 }
 
-// An FPSCR poke (machine.cpu.fpscr, machine.cpu.fpu.fpscr): the bits the
-// model has no storage for stay clear and FEX/VX are re-derived, so the
-// trap check never trusts a summary inconsistent with its conditions.
-static void ppc_poke_fpscr(ppc_t *p, uint32_t v) {
-    p->fpscr = ppc_fpscr_derive(v & ~(ppc_fpscr_nowrite(p) & ~PPC_FPSCR_UNWRITABLE));
-}
-
 // Uniform hex attribute plumbing: user_data selects the field.
 enum ppc_attr_id {
     PA_PC = 0,
@@ -1272,9 +1346,10 @@ static DEF_GETTER(attr_ppc_get) {
     else if (id == PA_DEC)
         raw = ppc_dec_now(p);
     else if (id == PA_L2CR)
-        raw = p->l2cr | ((p->scheduler && p->tick_mul && scheduler_cpu_cycles(p->scheduler) < p->l2_inval_end)
-                             ? 1u
-                             : 0u); // L2IP without consuming a read
+        raw = p->l2cr |
+              ((p->wire.scheduler && p->wire.tick_mul && scheduler_cpu_cycles(p->wire.scheduler) < p->l2_inval_end)
+                   ? 1u
+                   : 0u); // L2IP without consuming a read
     else {
         uint32_t *slot = ppc_attr_slot(p, id);
         if (!slot)
@@ -1526,283 +1601,3 @@ const class_desc_t *ppc_class_for(int model) {
            : model == CPU_MODEL_PPC750 ? &ppc_cpu_class_750
                                        : &ppc_cpu_class;
 }
-
-// === machine.cpu.mmu ========================================================
-// Debug window into the 601/604 translation: side-effect-free translate,
-// walk and map, the page-table entry decoder and a translated peek -- the
-// same methods and result shapes as every other MMU kind (debug_mmu.h), so
-// tests and debugging reach the 68k world's logical memory without knowing
-// the HTAB layout.
-
-// The PowerPC's debugger translation (debug_mmu_xlate_fn): data side unless
-// `fetch`, which takes the instruction-side rules (the IBATs, MSR[IT]).
-static void ppc_mmu_xlate(void *ctx, uint32_t addr, bool supervisor, bool fetch, mmu_xlate_t *out, mmu_trace_t *trace) {
-    ppc_mmu_debug_translate((ppc_t *)ctx, addr, !fetch, !supervisor, out, trace);
-}
-
-// translate(addr, [supervisor], [fetch]) -> {phys, valid, via, access}.
-// Omitted `supervisor` means the current MSR[PR].
-static DEF_METHOD(mmu_method_translate) {
-    ppc_t *p = (ppc_t *)object_data(self);
-    if (!p)
-        return val_err("cpu not initialised");
-    return debug_mmu_translate(ppc_mmu_xlate, p, (p->msr & PPC_MSR_PR) == 0, argc, argv);
-}
-
-// walk(addr, [supervisor], [fetch]) -> translate's map plus the steps: the
-// segment register, the BAT file and each PTE group searched, in the
-// model's order (601: segment, BATs, page table; 604: BATs, segment, page
-// table).
-static DEF_METHOD(mmu_method_walk) {
-    ppc_t *p = (ppc_t *)object_data(self);
-    if (!p)
-        return val_err("cpu not initialised");
-    return debug_mmu_walk(ppc_mmu_xlate, p, (p->msr & PPC_MSR_PR) == 0, argc, argv);
-}
-
-// map([start], [end], [supervisor], [fetch], [limit]) -> the mapped runs of
-// the current context (the segment registers' VSIDs).
-static DEF_METHOD(mmu_method_map) {
-    ppc_t *p = (ppc_t *)object_data(self);
-    if (!p)
-        return val_err("cpu not initialised");
-    return debug_mmu_map(ppc_mmu_xlate, p, (p->msr & PPC_MSR_PR) == 0, 1ull << 32, 12, argc, argv);
-}
-
-// descriptor(addr, [count], [format]) -> decoded 8-byte page-table entries
-// at a physical address (eight make a PTE group).  A valid entry whose VSID
-// a segment register currently holds also gets `ea`, the effective page
-// address it maps: the page index's low bits come back out of the hash
-// that placed the entry in its group.
-static DEF_METHOD(mmu_method_descriptor) {
-    ppc_t *p = (ppc_t *)object_data(self);
-    if (!p)
-        return val_err("cpu not initialised");
-    uint32_t addr = (uint32_t)argv[0].u & ~7u; // PTEs are 8-byte aligned
-    uint32_t count = debug_mmu_desc_count(argc, argv);
-    value_t *items = NULL;
-    size_t len = 0, cap = 0;
-    for (uint32_t i = 0; i < count; i++, addr += 8) {
-        uint32_t hi = memory_debug_read_uint32(addr);
-        uint32_t lo = memory_debug_read_uint32(addr + 4);
-        bool v = (hi >> 31) != 0;
-        value_map_builder_t *b = val_map_new();
-        debug_mmu_put_hex(b, "addr", addr);
-        debug_mmu_put_hex(b, "desc", hi);
-        debug_mmu_put_hex(b, "desc_lo", lo);
-        val_map_put(b, "type", val_str(v ? "page" : "invalid"));
-        if (v) {
-            uint32_t vsid = (hi >> 7) & 0x00FFFFFFu;
-            bool h = (hi >> 6) & 1u;
-            uint32_t api = hi & 0x3Fu;
-            debug_mmu_put_hex(b, "vsid", vsid);
-            debug_mmu_put_bool(b, "h", h);
-            val_map_put(b, "api", val_uint(4, api));
-            debug_mmu_put_hex(b, "phys", lo & 0xFFFFF000u);
-            debug_mmu_put_bool(b, "r", (lo >> 8) & 1u);
-            debug_mmu_put_bool(b, "c", (lo >> 7) & 1u);
-            val_map_put(b, "wimg", val_uint(4, (lo >> 3) & 0xFu));
-            val_map_put(b, "pp", val_uint(4, lo & 3u));
-            // Reverse the hash: the group's address holds the low ten hash
-            // bits (complemented for a secondary entry), and hash = VSID ^
-            // page index, so the page index is those bits ^ the VSID's low
-            // ten, under the API's top six.
-            uint32_t hs = (addr >> 6) & 0x3FFu;
-            if (h)
-                hs = ~hs & 0x3FFu;
-            uint32_t page_idx = (api << 10) | ((hs ^ vsid) & 0x3FFu);
-            for (int sr = 0; sr < 16; sr++) {
-                if (!(p->sr[sr] & 0x80000000u) && (p->sr[sr] & 0x00FFFFFFu) == vsid) {
-                    debug_mmu_put_hex(b, "ea", ((uint32_t)sr << 28) | (page_idx << 12));
-                    break;
-                }
-            }
-        }
-        val_list_push(&items, &len, &cap, val_map_finish(b));
-    }
-    return val_list(items, len);
-}
-
-// Translate one peek address on the data side at the CPU's live MSR[DR] and
-// MSR[PR].  With MSR[DR] clear that is the identity (logical = physical),
-// except in a 601 T=1 segment, as the hardware sees it.  A miss is an error
-// naming the address asked for and the reason.
-static bool ppc_peek_translate(ppc_t *p, uint32_t ea, uint32_t *pa, value_t *err) {
-    bool ok;
-    const char *via = NULL;
-    *pa = ppc_mmu_translate_debug_ex(p, ea, true, (p->msr & PPC_MSR_PR) != 0, &ok, &via);
-    if (ok)
-        return true;
-    const char *why = (via && strcmp(via, "segment") == 0) ? "T=1 direct-store segment" : "no page-table entry";
-    *err = val_err("peek: no translation for $%08X (%s, MSR[DR]=%d)", ea, why, (p->msr & PPC_MSR_DT) ? 1 : 0);
-    return false;
-}
-
-// One peek read: "logical" goes through the data-side translation (above),
-// "physical" reads the address as is.  Within one 4 KB page one translation
-// covers every byte, so the read is made at full width, exactly as
-// machine.memory.peek reads that physical address (a device register
-// answers at its own width; unbacked space reads as all ones).  A read that
-// straddles a page translates byte by byte.
-static value_t ppc_peek_read(void *ctx, uint32_t addr, unsigned size, bool physical, uint32_t *out) {
-    ppc_t *p = (ppc_t *)ctx;
-    value_t err;
-    if ((addr & 0xFFFu) <= 0x1000u - size) {
-        uint32_t pa = addr;
-        if (!physical && !ppc_peek_translate(p, addr, &pa, &err))
-            return err;
-        *out = size == 1   ? memory_debug_read_uint8(pa)
-               : size == 2 ? memory_debug_read_uint16(pa)
-                           : memory_debug_read_uint32(pa);
-        return val_none();
-    }
-    uint32_t raw = 0;
-    for (uint32_t i = 0; i < size; i++) {
-        uint32_t pa = addr + i;
-        if (!physical && !ppc_peek_translate(p, addr + i, &pa, &err))
-            return err;
-        raw = (raw << 8) | memory_debug_read_uint8(pa);
-    }
-    *out = raw;
-    return val_none();
-}
-
-// peek(addr, [size], [space]) -> the value, big-endian (debug_mmu_peek).
-// (machine.memory.peek on a PowerPC machine is physical; this is the
-// logical read a debugger wants.)
-static DEF_METHOD(mmu_method_peek) {
-    ppc_t *p = (ppc_t *)object_data(self);
-    if (!p)
-        return val_err("cpu not initialised");
-    return debug_mmu_peek(ppc_peek_read, p, argc, argv);
-}
-
-// descriptor formats: the one PowerPC page-table entry layout.
-static const char *const ppc_desc_formats[] = {"pte", NULL};
-
-static const arg_decl_t mmu_desc_args[] = {
-    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "physical address of the first entry"},
-    {.name = "count",
-     .kind = VK_UINT,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .default_value = &debug_mmu_desc_count_default,
-     .doc = "how many consecutive entries (8 = one PTE group; at most 256)"},
-    {.name = "format",
-     .kind = VK_ENUM,
-     .enum_values = ppc_desc_formats,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .doc = "\"pte\", the one PowerPC entry layout (accepted for the uniform signature)",
-     .default_doc = "pte"},
-};
-static const arg_decl_t mmu_peek_args[DEBUG_MMU_PEEK_NARGS] =
-    DEBUG_MMU_PEEK_ARGS("effective (logical) address", "\"logical\" or \"physical\"");
-
-static const member_t ppc_mmu_members[] = {
-    {.kind = MK_METHOD,
-     .name = "translate",
-     .examples = EXAMPLES("machine.cpu.mmu.translate 0x5fff8000"),
-     .doc = "Translate an address, side-effect-free (same shape on every MMU kind)",
-     .method = {.result_doc = "{phys, valid, via, access}",
-                .args = debug_mmu_xlate_args,
-                .nargs = DEBUG_MMU_XLATE_NARGS,
-                .result = VK_MAP,
-                .fn = mmu_method_translate}},
-    {.kind = MK_METHOD,
-     .name = "walk",
-     .examples = EXAMPLES("machine.cpu.mmu.walk 0x5fff8000", "machine.cpu.mmu.walk 0x2000 supervisor=false"),
-     .doc = "Translate an address and show every step: segment register, BATs, each PTE group searched",
-     .method = {.result_doc = "{phys, valid, via, access, steps: [{step, outcome, ...}]}",
-                .args = debug_mmu_xlate_args,
-                .nargs = DEBUG_MMU_XLATE_NARGS,
-                .result = VK_MAP,
-                .fn = mmu_method_walk}},
-    {.kind = MK_METHOD,
-     .name = "map",
-     .examples = EXAMPLES("machine.cpu.mmu.map", "machine.cpu.mmu.map 0 0x10000000 supervisor=false"),
-     .doc = "List the mapped address ranges: runs that translate linearly with the same via and access",
-     .method = {.result_doc = "[{start, size, phys, via, access}]",
-                .args = debug_mmu_map_args,
-                .nargs = DEBUG_MMU_MAP_NARGS,
-                .result = VK_LIST,
-                .fn = mmu_method_map}},
-    {.kind = MK_METHOD,
-     .name = "descriptor",
-     .examples = EXAMPLES("machine.cpu.mmu.descriptor 0x00F00000 8"),
-     .doc = "Decode raw page-table entries at a physical address",
-     .method = {.result_doc = "[{addr, desc, desc_lo, type, vsid, h, api, phys, r, c, wimg, pp, ea?}]",
-                .args = mmu_desc_args,
-                .nargs = 3,
-                .result = VK_LIST,
-                .fn = mmu_method_descriptor}},
-    {.kind = MK_METHOD,
-     .name = "peek",
-     .examples = EXAMPLES("machine.cpu.mmu.peek 0x5fff8000", "machine.cpu.mmu.peek 0x3000 2 physical"),
-     .doc = "Read memory, logical (through the translation) or physical; side-effect-free",
-     .method = {.args = mmu_peek_args, .nargs = DEBUG_MMU_PEEK_NARGS, .result = VK_UINT, .fn = mmu_method_peek}},
-};
-
-static const class_desc_t ppc_mmu_class = {
-    .name = "ppc_mmu",
-    .doc = "The PowerPC MMU: translate, walk, map, descriptor and peek over the BATs, segments and page table",
-    .members = ppc_mmu_members,
-    .n_members = sizeof(ppc_mmu_members) / sizeof(ppc_mmu_members[0]),
-};
-
-// === machine.cpu.fpu — the FPR file and FPSCR ===============================
-// Registered alongside the arithmetic datapath; its existence is
-// also what flips the capability probe's `fpu` bit for the PDM machines.
-
-static DEF_GETTER(attr_fpr_get) {
-    ppc_t *p = ppc_from(self);
-    if (!p)
-        return val_err("cpu not initialised");
-    if (p->reset_pending)
-        ppc_reset(p); // a machine not yet run shows the registers it will start with
-    int idx = (int)(uintptr_t)m->attr.user_data;
-    value_t v = (idx == 32) ? val_uint(4, p->fpscr) : val_uint(8, p->fpr[idx]);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
-static DEF_SETTER(attr_fpr_set) {
-    ppc_t *p = ppc_from(self);
-    if (!p)
-        return val_err("cpu not initialised");
-    if (p->reset_pending)
-        ppc_reset(p); // a write to a machine not yet run: take its reset first
-    int idx = (int)(uintptr_t)m->attr.user_data;
-    if (idx == 32)
-        ppc_poke_fpscr(p, (uint32_t)in.u); // FEX/VX stay derived
-    else
-        p->fpr[idx] = in.u;
-    return val_none();
-}
-
-#define PPC_FPR_ATTR(name_, id_, doc_)                                                                                 \
-    {                                                                                                                  \
-        .kind = MK_ATTR, .name = name_, .doc = doc_, .attr = {                                                         \
-            .type = VK_UINT,                                                                                           \
-            .presentation_flags = VFLAG_HEX,                                                                           \
-            .get = attr_fpr_get,                                                                                       \
-            .set = attr_fpr_set,                                                                                       \
-            .user_data = (const void *)(uintptr_t)(id_)                                                                \
-        }                                                                                                              \
-    }
-#define PPC_FPR(N) PPC_FPR_ATTR("fpr" #N, (N), "Floating-point register fpr" #N " — the raw 64-bit double")
-
-// clang-format off
-static const member_t ppc_fpu_members[] = {
-    PPC_FPR_ATTR("fpscr", 32, "Floating-point status and control register, as the FPU node sees it"),
-    PPC_FPR(0),  PPC_FPR(1),  PPC_FPR(2),  PPC_FPR(3),  PPC_FPR(4),  PPC_FPR(5),  PPC_FPR(6),  PPC_FPR(7),
-    PPC_FPR(8),  PPC_FPR(9),  PPC_FPR(10), PPC_FPR(11), PPC_FPR(12), PPC_FPR(13), PPC_FPR(14), PPC_FPR(15),
-    PPC_FPR(16), PPC_FPR(17), PPC_FPR(18), PPC_FPR(19), PPC_FPR(20), PPC_FPR(21), PPC_FPR(22), PPC_FPR(23),
-    PPC_FPR(24), PPC_FPR(25), PPC_FPR(26), PPC_FPR(27), PPC_FPR(28), PPC_FPR(29), PPC_FPR(30), PPC_FPR(31),
-};
-// clang-format on
-
-static const class_desc_t ppc_fpu_class = {
-    .name = "ppc_fpu",
-    .doc = "The PowerPC floating-point registers and FPSCR",
-    .members = ppc_fpu_members,
-    .n_members = sizeof(ppc_fpu_members) / sizeof(ppc_fpu_members[0]),
-};

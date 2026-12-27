@@ -151,7 +151,7 @@ static uint32_t g_mem_logpoints_active = 0;
 static memory_map_t *g_installed_map = NULL;
 memory_logpoint_hook_t g_mem_logpoint_hook = NULL;
 bool g_user_soa_reserved = false;
-void (*g_mem_map_changed)(void) = NULL;
+void (*g_mem_map_changed)(void *ctx) = NULL;
 uint32_t (*g_mem_logical_xlate)(void *ctx, uint32_t addr, bool *ok) = NULL;
 void *g_mem_logical_xlate_ctx = NULL;
 // The selected map's translation (NULL: none), and the bus its MMU owns, if
@@ -2058,7 +2058,7 @@ void memory_logpoint_install(uint32_t start_page, uint32_t end_page) {
         memory_soa_clear_page(p);
     }
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_uninstall(uint32_t start_page, uint32_t end_page) {
@@ -2072,7 +2072,7 @@ void memory_logpoint_uninstall(uint32_t start_page, uint32_t end_page) {
             rebuild_soa_page(p);
     }
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_install_phys(uint32_t start_page, uint32_t end_page) {
@@ -2096,7 +2096,7 @@ void memory_logpoint_install_phys(uint32_t start_page, uint32_t end_page) {
     if (g_installed_map)
         tlb_track_reset(g_installed_map);
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page) {
@@ -2109,7 +2109,7 @@ void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page) {
     }
     // No need to rebuild SoA entries; they refill lazily on next access.
     if (g_mem_map_changed)
-        g_mem_map_changed(); // CPU-side caches must drop bypassing entries
+        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 // ============================================================================

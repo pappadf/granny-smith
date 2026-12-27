@@ -265,7 +265,7 @@ static void test_dec_write_signal(void) {
 
 // The 601/604 models are untouched by the 750 registers.
 static void test_other_models_reject(void) {
-    P->cpu_model = CPU_MODEL_PPC604;
+    P->wire.cpu_model = CPU_MODEL_PPC604;
     ppc_reset(P);
     P->msr = PPC_MSR_ME | PPC_MSR_FP;
     ppc_update_active_maps(P);
@@ -276,7 +276,7 @@ static void test_other_models_reject(void) {
     P->gpr[4] = 0x77u;
     step1(e_spr(4, 1023, 1)); // PIR survives on the 604
     CHECK_EQ(P->pir, 0x77u);
-    P->cpu_model = CPU_MODEL_PPC750;
+    P->wire.cpu_model = CPU_MODEL_PPC750;
 }
 
 // The SPR table (ppc_spr.h) against what mfspr and mtspr do, its hand-
@@ -309,7 +309,7 @@ static void test_spr_table(void) {
     static const int models[2] = {CPU_MODEL_PPC604, CPU_MODEL_PPC750};
     static const uint32_t bits[2] = {PPC_SPR_M604, PPC_SPR_M750};
     for (int m = 0; m < 2; m++) {
-        P->cpu_model = models[m];
+        P->wire.cpu_model = models[m];
         for (uint32_t n = 0; n < 1024; n++) {
             int r = -1;
             for (int i = 0; i < (int)(sizeof rows / sizeof rows[0]); i++)
@@ -341,7 +341,7 @@ static void test_spr_table(void) {
 #undef SPR_DIR_PLAIN
 #undef SPR_DIR_OWN
 #undef SPR_DIR_NO
-    P->cpu_model = CPU_MODEL_PPC750;
+    P->wire.cpu_model = CPU_MODEL_PPC750;
 }
 
 int main(void) {

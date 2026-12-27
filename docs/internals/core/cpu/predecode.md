@@ -331,7 +331,7 @@ it is the architectural record form, not an elision twin.
 | `cpu_pd_run.h` | the 68K one-instruction executor (T2), lazy decode with the elision pass, operand macros, operation bodies, case stamping, and the sprint loop |
 | `cpu.c` | `cpu_pd_prop_init` (the property table) and `cpu_pd_id_name` (names for `predecode.hist`) |
 | `ppc/ppc_pd_ids.h`, `ppc/ppc_pd_classify.h`, `ppc/ppc_pd_run.h` | the same three roles for the PowerPC |
-| `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the fetch window's page |
+| `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the running core's fetch window's page |
 | `scripts/gen-pd-cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
 | `memory.h` / `memory.c` | code regions, marks, `memory_write_fill`, `memory_host_written`, the refused-write record, `g_mem_slowpath_count` |
 
@@ -926,13 +926,14 @@ Shape rules:
 come from the switch loop it mirrors.
 
 **The fetch window decides where the PC runs from.**  `g_ppc_fetch` (the
-switch loop's one-page fetch window: `lo`, `span`, `host_adjust`) gains
+switch loop's one-page fetch window of the running core: `lo`, `span`,
+`host_adjust`) gains
 `blk`, the block for the window's page, and `fe`, the fetch-TLB entry the
 window came from.  At sprint start `blk` is cleared, so it is re-validated
 once per sprint.
 
 **The fetch TLB carries the block.**  Behind the window is the fetch TLB
-(`g_ppc_ftlb`, 256 entries, direct-mapped by logical page, tagged with the
+(`ppc_t.ftlb`, 256 entries, direct-mapped by logical page, tagged with the
 page and MSR[PR], used only with MSR[IT] set).  Each entry also remembers
 the predecoded block last found for its page.  `ppc_fetch_window_hit`
 refills the window from a hit inline, with the entry's block; both cores
@@ -1024,7 +1025,7 @@ through `retire_relookup`, as T1 does.
    Several things flush the window, because the same logical page may now
    fetch from another physical page:
    - every MSR write (an exception, `rfi`, `mtmsr`; it also covers setting
-     `MSR[LE]`), through `ppc_update_active_maps` →
+     `MSR[LE]`, `MSR[SE]` or `MSR[BE]`), through `ppc_update_active_maps` →
      `ppc_mmu_flush_fetch_window`;
    - a segment-register value change;
    - a TLB invalidation (`tlbie`, or a full flush).
@@ -1035,7 +1036,8 @@ through `retire_relookup`, as T1 does.
    - `predecode_enter(NULL, …)` charges the page being left;
    - if the budget is 0, go to `done`;
    - from here `p->pc` is authoritative.
-3. If the PC is aligned and **`MSR[LE]` is clear**:
+3. If the PC is aligned and **`MSR[LE]`, `MSR[SE]` and `MSR[BE]` are clear**
+   (little-endian and traced code run on the generic step):
    - **Refill the window.** If the PC is outside the window, refill it
      from the fetch TLB inline, or call `ppc_fetch_fill` right here.
      This avoids a generic step for the common page transition.  An ISI or

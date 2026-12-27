@@ -226,7 +226,7 @@ static int custom_step(ppc_backend *self, const ppc_vector *vec, const ppc_state
 
     P->reserve = 0;
     P->reserve_addr = 0;
-    P->ext_irq = 0; // no interrupt source in a vector replay
+    P->wire.ext_irq = 0; // no interrupt source in a vector replay
     P->dec_pending = 0;
 
     if (load_pages(&in->mem, err, errlen) != 0)

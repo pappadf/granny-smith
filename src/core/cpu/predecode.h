@@ -124,9 +124,11 @@ void predecode_set_elide(int level);
 
 // Tunables (also settable through the `predecode` node).  Setting the pool
 // cap drops every block and frees them: g_pd_pool_freed_hook then lets a
-// core that keeps block pointers of its own (the PowerPC fetch TLB) drop them.
+// core that keeps block pointers of its own (the PowerPC fetch TLB) drop them,
+// called with g_pd_pool_freed_ctx (the core).
 void predecode_set_pool_cap(uint32_t blocks);
-extern void (*g_pd_pool_freed_hook)(void);
+extern void (*g_pd_pool_freed_hook)(void *ctx);
+extern void *g_pd_pool_freed_ctx;
 void predecode_set_thrash(uint32_t limit, uint32_t window_lookups, uint32_t demote_hold_allocs);
 
 // === Pool ===

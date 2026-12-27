@@ -106,7 +106,9 @@ jobs:
         run: make -j"$(nproc)" --output-sync=target -C tests/unit run WERROR=1
 
       # The parser and storage suites again under emcc + node: the shipping
-      # build is wasm32, where size_t and long are 32 bits.
+      # build is wasm32, where size_t and long are 32 bits.  And ppc_jit, the
+      # PowerPC translation tier's code run one instruction at a time against
+      # the interpreter: only a wasm build runs what the tier generates.
       - name: Run unit tests (wasm32)
         run: make -C tests/unit run-wasm32 WERROR=1
 

@@ -601,9 +601,11 @@ relookup:
         if (*instructions == 0)
             goto done;
         // Little-endian mode munges every fetch (XOR 4) and is rare: it runs
-        // on the generic tier, whose fetch applies the munge.  Setting MSR[LE]
-        // flushes the fetch window, so a block never outlives the switch.
-        if (!(pc & 3u) && !(p->msr & PPC_MSR_LE)) {
+        // on the generic tier, whose fetch applies the munge.  So does traced
+        // code (MSR[SE] or MSR[BE]): the generic step delivers the trace
+        // exception.  Setting any of the three flushes the fetch window, so a
+        // block never outlives the switch.
+        if (!(pc & 3u) && !(p->msr & (PPC_MSR_LE | PPC_MSR_SE | PPC_MSR_BE))) {
             bool refilled = false;
             if ((pc - g_ppc_fetch.lo) >= g_ppc_fetch.span) {
                 // The window belongs to the page being left: refill it here
@@ -612,7 +614,7 @@ relookup:
                 // fetch TLB, which also hands over the page's last block.
                 g_pd_stats.relookup_nomap++;
                 refilled = true;
-                if (!ppc_fetch_window_hit(p->msr, pc)) {
+                if (!ppc_fetch_window_hit(p, p->msr, pc)) {
                     uint32_t iw;
                     p->instruction_pc = pc;
                     if (!ppc_fetch_fill(p, pc, &iw)) {

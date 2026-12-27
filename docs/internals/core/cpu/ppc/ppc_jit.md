@@ -8,8 +8,11 @@ runs only where its result is the predecoded tier's; for anything else it
 leaves, with the guest state committed, and the predecoded loop goes on.
 
 Source: `src/core/cpu/ppc/ppc_jit.[ch]` (the byte writer, the translator,
-the tier manager and the `jit` node), the `PPD_JIT_TRY` hook in
-`ppc_pd_run.h`, `ppc_pd_classify_word` in `ppc_run.c`, `g_ppc_user_wok` in
+the tier manager), `ppc_jit_diag.c` (the diagnostics behind `jit.trace`
+and the `jit` node; the tier's dispatcher, FP helper and coherence hook
+test the one flag, `jit.trace` nonzero, and call in there),
+`ppc_jit_internal.h` (the declarations the two share), the `PPD_JIT_TRY` hook in
+`ppc_pd_run.h`, `ppc_pd_classify_word` in `ppc_run.c`, `ppc_t.user_wok` in
 `ppc_mmu.c`, the owner bits of the code-page marks in
 `src/core/memory/memory.[ch]` and the tier hooks of
 `src/core/cpu/predecode.[ch]`.
@@ -48,11 +51,13 @@ translation still has its predecoded block, a translation can be dropped
 at any time, and which tier ran an instruction is invisible to the guest.
 The guest timeline is identical with and without it (§5).
 
-It is not a tier for every build: native builds have no runtime code
-generation (`jit.available` is 0 there, and setting `jit.enabled = 1`
-fails with "no code generation in this build").  They do not pay for its
-upkeep either: `PPD_JIT_TRY` and its no-progress latch, the
-`g_ppc_user_wok` upkeep beside the user fills and the call to the tier's
+It is not a tier for every build: native builds run no generated code
+(`jit.available` is 0 there, and setting `jit.enabled = 1` fails with "no
+code generation in this build").  They compile the translator and the
+tier manager all the same, with host bindings that report an engine
+running nothing, so the unit suite can emit and validate modules natively
+(§5).  They do not pay for the tier's upkeep: `PPD_JIT_TRY` and its
+no-progress latch, the `user_wok` upkeep beside the user fills and the call to the tier's
 write hook are compiled in under `__EMSCRIPTEN__` only (without that guard
 the native bench gate measured +2.34 % host instructions on g3dt-boot
 predecoded; with it +0.09 %).  The tunables can be set in every build, so
@@ -279,7 +284,7 @@ once the predecoded tier has run `jit.threshold` instructions in it (the
 budget spent between a declined lookup and the next one); a word that
 leads no block becomes an entry point after `JIT_ENTRY_HOT` (8) entries
 (one entered rarely is not worth a translation) -- except the word the
-last `rfi` returned to (`g_ppc_rfi_pc`), which is not counted
+last `rfi` returned to (`ppc_t.rfi_pc`), which is not counted
 (`jit.rfi_skips`): an interrupt lands on any word of hot code, and
 counting its return made a leader of every word of the hottest routines
 within seconds of play, splitting them into one-instruction blocks for
@@ -703,7 +708,7 @@ One miss is common enough to complete in place: a store into a code page,
 whose write entry the code-page marks took away (the 68K emulator's own
 variables sit next to its code).  `ppc_jit_code_store` completes it when
 the active tables are the user tables, the page's read entry is set and
-`g_ppc_user_wok` (the write entry the fill that planted it would have
+`ppc_t.user_wok` (the write entry the fill that planted it would have
 planted, kept in step with the user fills by `ppc_mmu.c`) equals it, the
 page is still a code page, and on the 604 and 750 only: the coherence
 hooks, then the bytes.  When the page's user entries are gone it asks the
@@ -840,7 +845,7 @@ The churn limit (§3.2) is what that measurement set.
 |---|---|
 | `ppc_pd_run.h` | `PPD_JIT_TRY` at relookup; a deopt continues at `t2_step` |
 | `ppc_run.c` | `ppc_pd_classify_word`: the classifier, for the translator |
-| `ppc_mmu.c` | `g_ppc_user_wok`, beside the user SoA fills |
+| `ppc_mmu.c` | `ppc_t.user_wok`, beside the user SoA fills |
 | `predecode.[ch]` | `g_pd_tier_written_hook`, `g_pd_tier_reset_hook` |
 | `memory.[ch]` | code-page marks per owner (`MEM_CODE_PREDECODE`, `MEM_CODE_JIT`) |
 | `object/root.c` | `ppc_jit_object_install` (the `jit` node, the hooks) |
@@ -854,6 +859,22 @@ without them the tier turns itself off with one log line, and so it does
 after `JIT_FAILURES_MAX` (8) modules the engine refused.
 
 ## 5. Testing
+
+**One instruction at a time** (`tests/unit/suites/ppc_jit`, through the
+seam `ppc_jit_test_translate` / `ppc_jit_test_run` in `ppc_jit.h`).  A
+sweep over every primary and extended opcode, with pseudo-random other
+fields, finds the words the translator takes on the 601, 604 and 750, and
+translates each as a block of its own (the word, then `sc`, which is
+never translated).  Natively every module is validated: its sections,
+the control structure of each function, every branch's label depth, and
+the local, function, type and table indices.  In the wasm32 unit run
+(`make -C tests/unit run-wasm32`, under Node) each module also runs from
+random states, and what it leaves -- registers, FPRs and FPSCR, the
+machine state, the reservation, the bytes of the data window its loads
+and stores reach -- is compared with the interpreter's after the same
+instruction; a run that leaves at the word (a deopt) is counted and not
+compared.  That puts the FP emitters and the inline FP arithmetic's
+differential (`jit.trace = 17`'s check) in CI.
 
 The predecode differential (`tests/integration/predecode-diff`) runs each
 PowerPC row (the 6100 and 7500 ROM boots, and `dr`: the 8500 booting
