@@ -8,7 +8,7 @@
 // refuse rather than trust.
 
 #include "common.h"
-#include "image_mfs.h"
+#include "fs_mfs.h"
 #include "source.h"
 #include "test_assert.h"
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_hfs.h
+// fs_hfs.h
 // Read-only HFS / HFS+ catalog walker.  Given an image_t plus the byte
 // offset and size of a partition, opens the volume (classic HFS Master
 // Directory Block or an HFS Plus Volume Header), loads the catalog file
@@ -20,8 +20,8 @@
 
 #pragma once
 
-#ifndef IMAGE_HFS_H
-#define IMAGE_HFS_H
+#ifndef FS_HFS_H
+#define FS_HFS_H
 
 #include "image.h"
 
@@ -111,4 +111,4 @@ void hfs_closedir_iter(hfs_dir_iter_t *iter);
 // returns a negated errno on read failure.
 int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t off, void *buf, size_t n, size_t *nread);
 
-#endif // IMAGE_HFS_H
+#endif // FS_HFS_H

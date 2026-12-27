@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_hfs.c
+// fs_hfs.c
 // Read-only HFS / HFS+ catalog walker.  Loads the catalog file into memory
 // on open, scans every leaf node to collect catalog records in a flat
 // array, and answers directory enumeration / path lookup / fork reads
@@ -18,7 +18,7 @@
 // allocation blocks, 8 inline fork extents).  See Apple TN1150 for the
 // HFS Plus on-disk format.
 
-#include "image_hfs.h"
+#include "fs_hfs.h"
 #include "common.h"
 #include "log.h"
 #include "mac_disk_layout.h"
@@ -37,7 +37,7 @@ LOG_USE_CLASS(image);
 // ---- Big-endian helpers ----------------------------------------------------
 
 // MacRoman -> UTF-8 transcoder lives in macroman.{c,h} so future
-// consumers can share the table without depending on image_hfs.c.
+// consumers can share the table without depending on fs_hfs.c.
 
 // ---- HFS on-disk offsets --------------------------------------------------
 

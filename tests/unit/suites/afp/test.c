@@ -2819,7 +2819,7 @@ TEST(path_type_and_length_are_checked) {
 }
 
 // Names are MacRoman on the wire and UTF-8 on the host, with a Mac '/' as a
-// host ':' -- the convention image_hfs.c already used.
+// host ':' -- the convention fs_hfs.c already used.
 // They went across as raw bytes: "Résumé" became an invalid UTF-8 host name,
 // "café.txt" reached the Mac as mojibake, and "a/b" was split into a path.
 TEST(names_are_macroman_on_the_wire_and_utf8_on_the_host) {

@@ -14,11 +14,11 @@
 
 #include "namespace.h"
 
+#include "fs_hfs.h"
+#include "fs_iso9660.h"
+#include "fs_mfs.h"
+#include "fs_ufs.h"
 #include "image_apm.h"
-#include "image_hfs.h"
-#include "image_iso9660.h"
-#include "image_mfs.h"
-#include "image_ufs.h"
 #include "image_volume.h"
 #include "vbuf.h"
 #include "vfs.h"
@@ -158,7 +158,7 @@ static int ufs_ops_read(void *vol, const fs_entry_t *file, source_fork_t fork, u
     return ufs_read_file(vol, (uint32_t)file->id, off, buf, n, nread);
 }
 
-// ---- MFS: one flat directory (image_mfs.h) ----
+// ---- MFS: one flat directory (fs_mfs.h) ----
 
 static void mfs_fs_entry(const mfs_dirent_t *m, fs_entry_t *out) {
     memset(out, 0, sizeof(*out));
@@ -218,7 +218,7 @@ static int mfs_ops_read(void *vol, const fs_entry_t *file, source_fork_t fork, u
     return mfs_read_fork(vol, &file->mfs, fork == GS_FORK_RSRC, off, buf, n, nread);
 }
 
-// ---- ISO 9660 (image_iso9660.h) ----
+// ---- ISO 9660 (fs_iso9660.h) ----
 
 // A directory's id packs its extent (high half) and size (low half).
 static uint64_t iso_dir_id(uint32_t extent, uint64_t size) {

@@ -8,14 +8,14 @@
 // namespace, files.identify, the bare-volume wrapper's sniff and the UDIF
 // writer's block-table name all ask it, so a disk one of them claims is one
 // the others recognise too.  Each test is the signature check of the
-// module that opens that kind (image_apm, image_hfs, image_mfs, image_ufs,
-// image_iso9660), under the same minimum size, so a disk classified here
+// module that opens that kind (image_apm, and the VFS readers fs_hfs, fs_mfs, fs_ufs,
+// fs_iso9660), under the same minimum size, so a disk classified here
 // is one its opener does not refuse on sight.
 
 #ifndef IMAGE_VOLUME_H
 #define IMAGE_VOLUME_H
 
-#include "image_iso9660.h"
+#include "fs_iso9660.h"
 #include "source.h"
 
 #include <stdbool.h>

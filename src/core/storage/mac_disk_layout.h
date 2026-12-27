@@ -7,7 +7,7 @@
 // entries from block 1, and the fields of the HFS Master Directory Block and
 // HFS Plus Volume Header that identify and size a volume.  The parser
 // (image_apm.c), the wrapper's builder and sniff (image_wrap*.c), the HFS
-// reader (image_hfs.c) and the volume classifier (image_volume.c) all spell
+// reader (fs_hfs.c) and the volume classifier (image_volume.c) all spell
 // them from here, so the copies cannot drift.  Offsets are bytes from the
 // start of the block or header named; every field is big-endian.
 

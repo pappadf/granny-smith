@@ -36,7 +36,7 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/core/object/json_value.c \
                 ../../../../src/core/object/value_format.c ../../../../src/core/vbuf.c \
                 ../../../../src/core/peripherals/drive_catalog.c \
-                ../../../../src/core/storage/image_iso9660.c
+                ../../../../src/core/vfs/fs_iso9660.c
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/core/peripherals
 USE_SOURCE_LAYER := 1
 include ../../common.mk

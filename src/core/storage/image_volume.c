@@ -7,10 +7,10 @@
 #include "image_volume.h"
 
 #include "common.h"
+#include "fs_hfs.h"
+#include "fs_mfs.h"
+#include "fs_ufs.h"
 #include "image_apm.h"
-#include "image_hfs.h"
-#include "image_mfs.h"
-#include "image_ufs.h"
 #include "mac_disk_layout.h"
 
 #include <stdlib.h>

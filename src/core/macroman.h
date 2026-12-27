@@ -4,7 +4,7 @@
 // macroman.h
 // MacRoman <-> UTF-8 transcoder.  Lives in its own translation unit so
 // any future consumers (resource-fork parser, HFS+ catalog walker, ...)
-// can share one table without forcing image_hfs.c to expose its
+// can share one table without forcing fs_hfs.c to expose its
 // internals.  The table covers 0x80..0xFF; bytes < 0x80 round-trip as
 // plain ASCII.
 
@@ -34,7 +34,7 @@ int macroman_from_utf8(const char *utf8, uint8_t *dst, size_t dst_cap);
 // back: the name is UTF-8 on the host, and a Mac '/' -- legal in
 // an HFS name, a separator in a host path -- is a host ':' (and a host ':',
 // illegal in a Mac name, is a Mac '/').  macOS stores Finder names the same
-// way, and image_hfs.c exposes HFS names through the VFS the same way.
+// way, and fs_hfs.c exposes HFS names through the VFS the same way.
 
 // The host name for the Mac name `mac` (MacRoman, `len` bytes), NUL-terminated
 // in `dst`.  False if the name holds a NUL or a ':' (neither is legal in a Mac

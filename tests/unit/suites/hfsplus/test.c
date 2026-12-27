@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 // HFS Plus catalog-walker unit tests.
 //
-// image_hfs.c reads a byte source, so the fixture is an in-memory source
+// fs_hfs.c reads a byte source, so the fixture is an in-memory source
 // (source_memory) over a buffer holding a hand-built HFS+ volume (per Apple
 // TN1150), and the tests drive the public API directly -- no image or
 // storage layer.  The fixture is a
@@ -19,7 +19,7 @@
 //   block 2  catalog B-tree node 1 (leaf node)
 //   block 3  "Hello" data fork
 
-#include "image_hfs.h"
+#include "fs_hfs.h"
 #include "macroman.h"
 #include "source.h"
 #include "test_assert.h"

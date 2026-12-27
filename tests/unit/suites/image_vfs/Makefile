@@ -21,10 +21,10 @@ EXTRA_SRCS := $(S)/vfs/image_vfs.c \
               $(S)/vfs/namespace.c \
               $(S)/vfs/ns_disk.c \
               $(S)/vfs/ns_archive.c \
-              $(S)/storage/image_hfs.c \
-              $(S)/storage/image_ufs.c \
-              $(S)/storage/image_mfs.c \
-              $(S)/storage/image_iso9660.c \
+              $(S)/vfs/fs_hfs.c \
+              $(S)/vfs/fs_ufs.c \
+              $(S)/vfs/fs_mfs.c \
+              $(S)/vfs/fs_iso9660.c \
               $(S)/storage/image_apm.c \
               ../../support/hfsplus_builder.c
 USE_SOURCE_LAYER := 1

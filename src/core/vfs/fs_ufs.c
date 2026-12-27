@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_ufs.c
+// fs_ufs.c
 // Read-only UFS-1 (BSD FFS) walker.  The superblock captures the cylinder
 // group geometry and block-address scaling; reads are done on demand by
 // translating inode number -> cylinder group -> fragment -> byte offset,
@@ -10,7 +10,7 @@
 // volumes can reach 35 000+ inodes, but `cp -r` touches each one at most
 // once, so per-inode disk reads are the right granularity.
 
-#include "image_ufs.h"
+#include "fs_ufs.h"
 #include "common.h"
 #include "source.h"
 

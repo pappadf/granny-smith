@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_iso9660.c
-// Read-only ISO 9660 over a byte source.  See image_iso9660.h.
+// fs_iso9660.c
+// Read-only ISO 9660 over a byte source.  See fs_iso9660.h.
 
-#include "image_iso9660.h"
+#include "fs_iso9660.h"
 
 #include "common.h"
 #include "log.h"

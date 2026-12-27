@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_ufs.h
+// fs_ufs.h
 // Read-only UFS-1 walker.  Given a byte source plus the byte offset and size of
 // a partition, opens the BSD FFS superblock, caches the parameters needed
 // for inode and block address math, and exposes path-lookup, directory
@@ -20,8 +20,8 @@
 
 #pragma once
 
-#ifndef IMAGE_UFS_H
-#define IMAGE_UFS_H
+#ifndef FS_UFS_H
+#define FS_UFS_H
 
 #include "image.h"
 
@@ -93,4 +93,4 @@ void ufs_closedir_iter(ufs_dir_iter_t *iter);
 // FIFO or socket (di_size 0) reads as an empty file.
 int ufs_read_file(ufs_volume_t *vol, uint32_t ino, uint64_t off, void *buf, size_t n, size_t *nread);
 
-#endif // IMAGE_UFS_H
+#endif // FS_UFS_H

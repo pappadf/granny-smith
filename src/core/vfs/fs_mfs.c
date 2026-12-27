@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_mfs.c
-// Read-only MFS over a byte source.  See image_mfs.h.
+// fs_mfs.c
+// Read-only MFS over a byte source.  See fs_mfs.h.
 
-#include "image_mfs.h"
+#include "fs_mfs.h"
 
 #include "common.h"
 #include "mac_disk_layout.h"

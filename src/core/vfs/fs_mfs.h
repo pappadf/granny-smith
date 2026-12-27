@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_mfs.h
+// fs_mfs.h
 // Read-only MFS (the Macintosh File System of the 64K ROM: 400K floppies,
 // System 1 to 3) over a byte source.  Inside Macintosh II, "The File
 // Manager": the master directory block at block 2, the allocation block
@@ -10,8 +10,8 @@
 // Both forks and the Finder info of each file are served.
 
 #pragma once
-#ifndef IMAGE_MFS_H
-#define IMAGE_MFS_H
+#ifndef FS_MFS_H
+#define FS_MFS_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -59,4 +59,4 @@ int mfs_lookup(const mfs_volume_t *vol, const char *name, mfs_dirent_t *out);
 int mfs_read_fork(mfs_volume_t *vol, const mfs_dirent_t *file, bool rsrc, uint64_t off, void *buf, size_t n,
                   size_t *nread);
 
-#endif // IMAGE_MFS_H
+#endif // FS_MFS_H

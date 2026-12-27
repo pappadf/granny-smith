@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// image_iso9660.h
+// fs_iso9660.h
 // Read-only ISO 9660 (ECMA-119) over a byte source: CD-ROM images that are
 // not HFS -- PC and Unix discs, the ISO side of a disc made for both.
 //
@@ -15,8 +15,8 @@
 // Multi-extent and interleaved files are refused rather than misread.
 
 #pragma once
-#ifndef IMAGE_ISO9660_H
-#define IMAGE_ISO9660_H
+#ifndef FS_ISO9660_H
+#define FS_ISO9660_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -74,4 +74,4 @@ void iso_closedir(iso_dir_iter_t *it);
 // Short at its end; *nread is what was filled.  0 or a negative errno.
 int iso_read(iso_volume_t *vol, uint32_t extent, uint64_t size, uint64_t off, void *buf, size_t n, size_t *nread);
 
-#endif // IMAGE_ISO9660_H
+#endif // FS_ISO9660_H
