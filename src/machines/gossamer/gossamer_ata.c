@@ -32,7 +32,7 @@
 #include "log.h"
 #include "machine.h"
 #include "machine_checkpoint.h"
-#include "media_ejected.h"
+#include "media.h"
 #include "object.h"
 #include "object_order.h"
 #include "regfile.h"
@@ -329,7 +329,7 @@ static int ata_unit_eject(gos_ata_t *a, int unit) {
         return -1;
     // A hard disk comes off the bus as a SCSI disk does (the host's detach,
     // not the guest's eject); a disc comes out of its ATAPI drive.  Either
-    // way the image is closed (media_ejected.h).
+    // way the image is closed (media.h).
     image_t *hd = a->ata[unit >> 1].img[unit & 1];
     if (hd) {
         ata_detach(&a->ata[unit >> 1], unit & 1);

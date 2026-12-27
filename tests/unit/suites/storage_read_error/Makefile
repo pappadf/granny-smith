@@ -19,13 +19,12 @@ EXTRA_SRCS   := $(S)/job/seam.c \
                 $(S)/peripherals/scsi_bus.c \
                 $(S)/peripherals/scsi_msgsession.c \
                 $(S)/event/event.c \
-                $(S)/peripherals/scsi_cdrom.c \
-                $(S)/storage/image_class.c
+                $(S)/peripherals/scsi_cdrom.c
 
 SANITIZE := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 EXTRA_CFLAGS := $(SANITIZE)
 LDFLAGS += $(SANITIZE)
 
-# The drive-to-image checkpoint reference the media controllers write
+EXTRA_SRCS += ../../../../src/core/storage/image_class.c
 USE_IMAGE_LAYER := 1
 include ../../common.mk

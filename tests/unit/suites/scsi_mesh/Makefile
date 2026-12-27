@@ -25,6 +25,5 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/core/peripherals/scsi_msgsession.c \
                 ../../../../src/core/vbuf.c
 EXTRA_SRCS += ../../../../src/core/storage/image_class.c
-# The drive-to-image checkpoint reference the media controllers write
 USE_IMAGE_LAYER := 1
 include ../../common.mk

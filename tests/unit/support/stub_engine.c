@@ -125,4 +125,20 @@ __attribute__((weak)) int image_wrap_apply(image_t *image, const image_wrap_para
 __attribute__((weak)) const char *checkpoint_machine_dir(void) {
     return NULL;
 }
+// The media record's files in a checkpoint (media.c): a suite that links
+// the media layer without checkpoint.c writes and reads none.
+__attribute__((weak)) void checkpoint_embedded_begin(checkpoint_t *checkpoint, const char *id) {
+    (void)checkpoint, (void)id;
+}
+__attribute__((weak)) void checkpoint_embedded_end(checkpoint_t *checkpoint) {
+    (void)checkpoint;
+}
+__attribute__((weak)) bool checkpoint_embedded_open(checkpoint_t *checkpoint, const char *id) {
+    (void)checkpoint, (void)id;
+    return false;
+}
+__attribute__((weak)) bool checkpoint_embedded_close(checkpoint_t *checkpoint) {
+    (void)checkpoint;
+    return false;
+}
 #endif

@@ -15,11 +15,11 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "debug.h"
-#include "drive_activity.h"
 #include "image.h"
 #include "image_kind.h"
 #include "keyboard.h"
 #include "machine_profile.h" // media_slot_t
+#include "media.h"
 #include "platform.h"
 #include "scheduler.h"
 #include "status.h"
@@ -251,7 +251,7 @@ struct scheduler *system_running_scheduler(void);
 uint32_t system_reset_count(void);
 
 // Per-kind (DRIVE_KIND_*) sums of the attached images' read / write call
-// counters, for the drive-activity lights (storage/drive_activity.h).
+// counters, for the drive-activity lights (storage/media.h).
 void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]);
 
 // Host-input dispatch to what carries it on the machine (a Mac's ADB or

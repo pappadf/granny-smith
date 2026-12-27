@@ -127,13 +127,6 @@ bool checkpoint_embedded_close(checkpoint_t *cp) {
     (void)cp;
     return true;
 }
-// No bays in this suite: no image object holds an image
-void image_nodes_each(struct object *root, void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
-    (void)root, (void)fn, (void)ud;
-}
-void image_unmounted(struct image *img) {
-    (void)img;
-}
 
 bool checkpoint_part_end(checkpoint_t *cp) {
     (void)cp;

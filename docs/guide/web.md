@@ -554,7 +554,7 @@ The Svelte app is organised under
   the image (`<bay>.image.reads` / `.writes`), the worker tick sums
   them per kind and emits a `drive_activity` event only when
   a light changes, holding each on at least 100 ms
-  ([`drive_activity.c`](../../src/core/storage/drive_activity.c)). A model
+  ([`media.c`](../../src/core/storage/media.c)). A model
   shows only the lights its profile has drives for.
 - **Common** ([`common/`](../../app/web2/src/components/common/)) —
   CollapsibleSection, Tree, Table, PaneSplit, Modal, Toast, ContextMenu,

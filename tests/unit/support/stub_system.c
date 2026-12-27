@@ -214,7 +214,7 @@ const rom_info_t *rom_identify_data(const uint8_t *data, size_t size, struct rom
     return NULL;
 }
 
-// An eject closes the image the bay held (ejected_release, media_ejected.c).
+// An eject closes the image the bay held (ejected_release, media.c).
 // The harness has no machine: the suite that made the image closes it.
 struct config;
 struct image;

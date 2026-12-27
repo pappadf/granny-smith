@@ -290,7 +290,7 @@ written in either case.
   the pointer.
 - **One eject.** Every eject — host or guest, on every device, the Lisa
   diskette included — drops the device's pointer and hands the image to
-  `ejected_release` (`media_ejected.h`), which takes the bay's `image`
+  `ejected_release` (`media.h`), which takes the bay's `image`
   object and its entry away: a writable disk with writes in its
   delta is closed cleanly and listed in the description (`machine.ejected`), so
   inserting the same file again continues from its state; any other image

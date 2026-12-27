@@ -14,7 +14,7 @@
 #include "image_class.h"
 #include "json_value.h"
 #include "log.h"
-#include "media_ejected.h"
+#include "media.h"
 #include "nubus.h"
 #include "object.h"
 #include "object_order.h"
@@ -384,7 +384,7 @@ static DEF_GETTER(attr_machine_config) {
     return desc_value(cfg->desc);
 }
 
-// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
+// The ejected media (media.h): {source, kind} for each, oldest first.
 static DEF_GETTER(attr_machine_ejected) {
     value_t err;
     config_t *cfg = active_cfg_or_error("ejected", &err);

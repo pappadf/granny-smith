@@ -18,8 +18,7 @@ its own block over itself.
 | `src/machines/runtime/machine_build.[ch]` | The build engine; `machine_save_blocks` / `machine_load_blocks`; the dry run (`machine_describe`) and `machine_validate` |
 | `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`), quick checkpoints |
 | `src/core/storage/image_class.[ch]`, `image_build.c` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
-| `src/core/storage/media.[ch]` | The media in a checkpoint: their entries at a save, the ejected media's files, the image probe |
-| `src/core/storage/media_ejected.[ch]` | The description's list of ejected writable media |
+| `src/core/storage/media.[ch]` | A machine's media: their entries at a save, the ejected media's files, the image probe; the description's list of ejected writable media; the drive-activity lights |
 | `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`) |
 
 ## Two kinds: quick and consolidated
@@ -488,7 +487,7 @@ built:
 
 A writable disk ejected with writes in its delta is closed cleanly and
 listed in the description's root `ejected` list, as its parameters
-(`ejected_release`, `media_ejected.h`). A bay's insert (`media_insert_open`)
+(`ejected_release`, `media.h`). A bay's insert (`media_insert_open`)
 consults the list: a writable insert of the same source as the same kind
 continues the newest such disk from its state, in any bay that takes the
 kind, and drops the entry. `machine.ejected` lists them and

@@ -35,7 +35,6 @@
 #include "log.h"
 #include "machine_profile.h"
 #include "media.h"
-#include "media_ejected.h"
 #include "memory.h"
 #include "mouse.h"
 #include "out.h"
@@ -635,7 +634,7 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
 
     char err[256];
     // The drive's insert: a disk this machine ejected with its writes
-    // continues where it was (media_ejected.h).
+    // continues where it was (media.h).
     image_t *disk = media_insert_open(
         config, path,
         &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock}, err,
@@ -1522,7 +1521,7 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
         return true;
     }
     // The bay's insert: a disk this machine ejected with its writes continues
-    // where it was (media_ejected.h), wrapped as it was.
+    // where it was (media.h), wrapped as it was.
     slot->img = media_insert_open(global_emulator, path, &(image_open_opts_t){.kind = IMAGE_KIND_HD, .writable = true},
                                   err, sizeof err);
     if (!slot->img) {

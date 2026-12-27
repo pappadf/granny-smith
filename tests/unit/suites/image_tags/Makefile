@@ -8,10 +8,7 @@ TEST_NAME    := image_tags
 TEST_SRCS    := test.c
 TEST_HARNESS := isolated
 OMIT_STUBS   := checkpoint
-EXTRA_SRCS   := ../../../../src/core/storage/media.c \
-                ../../../../src/core/storage/media_ejected.c \
-                ../../../../src/core/job/seam.c \
-                ../../../../src/core/description.c
+EXTRA_SRCS   := ../../../../src/core/job/seam.c
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/machines/runtime
-USE_IMAGE_LAYER := 1
+USE_MEDIA_LAYER := 1
 include ../../common.mk

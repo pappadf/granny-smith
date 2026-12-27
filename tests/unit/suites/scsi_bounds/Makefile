@@ -21,7 +21,6 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/core/event/event.c \
                 ../../../../src/core/peripherals/scsi_cdrom.c
 # The image_t accessors (image.h)
-EXTRA_SRCS += ../../../../src/core/storage/image_class.c
 # On wasm32 the suite's files live on the host filesystem (NODERAWFS), not
 # emscripten's in-memory one: the 4 GB test opens a sparse 5 GiB disk, which
 # MEMFS would have to allocate whole.  `override` because run-wasm32 passes
@@ -29,6 +28,6 @@ EXTRA_SRCS += ../../../../src/core/storage/image_class.c
 ifneq ($(filter emcc%,$(notdir $(firstword $(CC)))),)
 override LDFLAGS += -sNODERAWFS=1
 endif
-# The drive-to-image checkpoint reference the media controllers write
+EXTRA_SRCS += ../../../../src/core/storage/image_class.c
 USE_IMAGE_LAYER := 1
 include ../../common.mk

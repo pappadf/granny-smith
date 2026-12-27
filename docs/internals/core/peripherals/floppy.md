@@ -119,7 +119,7 @@ Every eject ends in `floppy_drive_eject`: the IWM/SWIM eject command, the
 SWIM3, the New Age, the IIfx SWIM IOP and the bay's `eject()`
 (`machine.floppy.drive[N].eject`). It writes the modified GCR tracks back
 into the image, drops the track cache, and hands the image to
-`ejected_release` (`media_ejected.h`): a writable disk whose delta holds
+`ejected_release` (`media.h`): a writable disk whose delta holds
 writes is closed cleanly and listed in the machine's description (its
 `ejected` list, `machine.ejected`), so inserting the same file again
 continues from its state; any other image is closed. Either way the bay's

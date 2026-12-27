@@ -51,7 +51,7 @@ const char *image_get_delta_path(const image_t *image);
 const char *image_get_journal_path(const image_t *image);
 // The backing storage engine instance
 storage_t *image_get_storage(const image_t *image);
-// disk_read_data / disk_write_data calls since open (drive_activity.h)
+// disk_read_data / disk_write_data calls since open (media.h)
 uint64_t image_get_reads(const image_t *image);
 uint64_t image_get_writes(const image_t *image);
 // Reads the backing store could not serve (each a guest read error)
@@ -194,7 +194,7 @@ typedef struct image_wrap_params {
 
 // A medium's parameters: what a checkpoint's description records of an
 // image, and what a disk ejected with its writes is kept as
-// (media_ejected.h).  Enough to build the image again: its source (the
+// (media.h).  Enough to build the image again: its source (the
 // base's source key, and the path it was opened from as a hint; no key for
 // a medium with no base), whether its delta holds the whole disk (so it
 // opens without its base, though the key still names the source it
