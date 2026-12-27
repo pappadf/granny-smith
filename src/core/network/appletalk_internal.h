@@ -38,7 +38,8 @@ uint64_t atalk_now_ns(void);
 // its own address as `source`.
 typedef void (*atalk_timer_fn)(void *source, uint64_t data);
 typedef struct atalk_timer {
-    struct event_type *ev; // its event type with the plugged-in machine's scheduler (atalk_timer_init)
+    struct event_type *ev; // its event type with its connection's scheduler (atalk_timer_init)
+    struct atalk_conn *conn; // the connection it was registered on: it arms on that one's scheduler
 } atalk_timer_t;
 
 struct atalk_conn;

@@ -389,6 +389,7 @@ void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *event_name,
     // Host-side: the network's timers are not the guest's (a restore is a
     // server restart, with no transaction in flight)
     t->ev = scheduler_new_unsaved_event_type(c->scheduler, t, event_name, cb);
+    t->conn = c;
     for (int i = 0; i < c->num_timers; i++)
         if (c->timers[i] == t)
             return;
@@ -399,9 +400,16 @@ void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *event_name,
         scheduler_set_source_object(c->scheduler, t, c->peer_object);
 }
 
+// The scheduler a timer arms on: its own connection's, while that
+// connection is the one on the cable (an unplugged connection's timers do
+// nothing)
+static scheduler_t *timer_scheduler(const atalk_timer_t *t) {
+    return (t && t->conn && t->conn == g_net.plugged) ? t->conn->scheduler : NULL;
+}
+
 void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
-    scheduler_t *s = atalk_scheduler();
-    if (!s || !t)
+    scheduler_t *s = timer_scheduler(t);
+    if (!s)
         return;
     GS_ASSERT(t->ev); // a registration hook missed atalk_timer_init
     if (!t->ev)
@@ -413,13 +421,13 @@ void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
 }
 
 void atalk_timer_cancel(atalk_timer_t *t, uint64_t data) {
-    scheduler_t *s = atalk_scheduler();
+    scheduler_t *s = timer_scheduler(t);
     if (s && t && t->ev)
         remove_event_by_data(s, t->ev, data);
 }
 
 void atalk_timer_cancel_all(atalk_timer_t *t) {
-    scheduler_t *s = atalk_scheduler();
+    scheduler_t *s = timer_scheduler(t);
     if (s && t && t->ev)
         remove_event(s, t->ev);
 }
