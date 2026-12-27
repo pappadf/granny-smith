@@ -47,7 +47,7 @@ static inline void ppc_record_fold(ppc_t *p) {
 // 64-bit set (601UM §10.3 Tables 10-6/10-8) — and for invalid forms the
 // shared decode tree routes to OP_ILLEGAL).
 void ppc_illegal_op(ppc_t *p, uint32_t iw) {
-    LOG_OBJ(p->cpu_object, 5, "illegal instruction $%08X at $%08X", iw, p->instruction_pc);
+    LOG_OBJ(p->wire.cpu_object, 5, "illegal instruction $%08X at $%08X", iw, p->instruction_pc);
     ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_ILLEGAL, p->instruction_pc);
     // Bit-exactness with the loop's former post-hoc opcode test: an illegal
     // FORM of a branch opcode (invalid BO) classified as folded there, so it
@@ -580,23 +580,23 @@ bool ppc_le_st64(ppc_t *p, uint32_t iw, uint32_t ea, uint64_t v) {
 // === Instruction fetch ======================================================
 
 // Fetch the instruction word at p->pc.  The one-page window in
-// g_ppc_fetch caches the host mapping (identity or translated —
+// p->fetch caches the host mapping (identity or translated —
 // ppc_mmu.c owns the refill, including ISI delivery); fetch never goes
 // through the mode-dependent g_active maps.  Returns false when the
 // fetch raised ISI (pc has been redirected to the vector) or bus-errored
 // (the burndown is zeroed: the loop ends and the epilogue delivers it).
 static inline bool ppc_fetch(ppc_t *p, uint32_t *iw) {
     uint32_t pc = p->pc;
-    if (__builtin_expect(pc - g_ppc_fetch.lo < g_ppc_fetch.span, 1)) {
+    if (__builtin_expect(pc - p->fetch.lo < p->fetch.span, 1)) {
         // LE mode munges the fetch like a word load (XOR 4); le_xor is 0
         // otherwise and is refreshed by every refill (an MSR write flushes
         // the window), so the BE path pays one XOR against a cached field.
-        *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ g_ppc_fetch.le_xor)));
+        *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ p->fetch.le_xor)));
         return true;
     }
     // A page seen before: refill the window from the fetch TLB inline.
-    if (ppc_fetch_window_hit(p->msr, pc)) {
-        *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ g_ppc_fetch.le_xor)));
+    if (ppc_fetch_window_hit(p, p->msr, pc)) {
+        *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ p->fetch.le_xor)));
         return true;
     }
     return ppc_fetch_fill(p, pc, iw);
@@ -663,13 +663,21 @@ static inline __attribute__((always_inline)) void ppc_retire(ppc_t *restrict p, 
 // semantics the ISI-vector test pins down).  The ISI cannot recur: MPC601UM
 // Table 5-11 clears MSR[IT] on entry and the IT == 0 arm of ppc_fetch_fill
 // always succeeds.
+//
+// With MSR[SE] or MSR[BE] set the instruction may end in the trace
+// exception (ppc_trace_check): this step is the one place trace is
+// delivered, which is why the predecoded loop runs traced code here and the
+// translation tier declines it.
 static inline __attribute__((always_inline)) bool ppc_step_generic(ppc_t *restrict p) {
     p->instruction_pc = p->pc;
+    uint32_t traced = p->msr & (PPC_MSR_SE | PPC_MSR_BE);
     uint32_t iw;
     if (!ppc_fetch(p, &iw))
         return false;
     p->pc += 4;
     ppc_execute(p, iw);
+    if (__builtin_expect(traced != 0, 0))
+        ppc_trace_check(p, iw, traced);
     return true;
 }
 
@@ -686,11 +694,11 @@ static void ppc_sprint_epilogue(ppc_t *restrict p) {
         return;
     g_bus_error_pending = false;
     p->dar = g_bus_error_address;
-    LOG_OBJ(p->cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address, p->instruction_pc,
-            p->gpr[24]);
+    LOG_OBJ(p->wire.cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address,
+            p->instruction_pc, p->gpr[24]);
     bool checkstop_enabled = ppc_is_604(p) || ((p->hid0 & 0x80000000u) && (p->hid0 & 0x00008000u));
     if (!(p->msr & PPC_MSR_ME) && checkstop_enabled) {
-        LOG_OBJ(p->cpu_object, 1, "checkstop: machine check with MSR[ME] clear at pc $%08X", p->instruction_pc);
+        LOG_OBJ(p->wire.cpu_object, 1, "checkstop: machine check with MSR[ME] clear at pc $%08X", p->instruction_pc);
         p->dozing = PPC_CHECKSTOP;
         return;
     }

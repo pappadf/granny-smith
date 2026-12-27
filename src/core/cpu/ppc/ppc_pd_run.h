@@ -6,7 +6,7 @@
 // block pool as the 68K, one entry per instruction word, specialized (T0)
 // handlers for the register-only shapes, and the flattened decode tree
 // (T1) for everything else with the raw word in the entry.  The fetch
-// window (g_ppc_fetch) still decides where the PC executes from; a block
+// window (ppc_t.fetch) still decides where the PC executes from; a block
 // hangs off the window's page.  Included by ppc_run.c after its executor
 // and helpers, so the T1 cases run ppc_ops.h's bodies and the branch
 // handlers use the same folding helpers as the switch loop.
@@ -143,7 +143,7 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     p->instruction_pc = ipc;                                                                                           \
     p->pc = ipc + 4;
 #define PPD_LS_END()                                                                                                   \
-    if (__builtin_expect(g_ppc_fetch.blk != blk || g_ppc_fetch.span != MEM_PAGE_SIZE, 0))                              \
+    if (__builtin_expect(p->fetch.blk != blk || p->fetch.span != MEM_PAGE_SIZE, 0))                                    \
         goto retire_relookup;                                                                                          \
     cur++;                                                                                                             \
     goto retire_access;                                                                                                \
@@ -269,7 +269,7 @@ static void PPC_PD_RUN_NAME(ppc_t *restrict p, uint32_t *instructions) {
 #ifdef __EMSCRIPTEN__
     uint32_t jit_skip_pc = 1, jit_skip_budget = 0; // PPD_JIT_TRY's no-progress latch (odd: none)
 #endif
-    g_ppc_fetch.blk = NULL; // re-validate the window's block once per sprint (demotions, logpoints)
+    p->fetch.blk = NULL; // re-validate the window's block once per sprint (demotions, logpoints)
     goto relookup;
 
 top:
@@ -571,7 +571,7 @@ relookup:
     {
         uint32_t pc = p->pc;
 #ifdef __EMSCRIPTEN__
-        if (!(pc & 3u) && g_ppc_fetch.span == MEM_PAGE_SIZE && (pc - g_ppc_fetch.lo) < MEM_PAGE_SIZE)
+        if (!(pc & 3u) && p->fetch.span == MEM_PAGE_SIZE && (pc - p->fetch.lo) < MEM_PAGE_SIZE)
             PPD_JIT_TRY();
 #endif
         // Same logical page: reuse the block only while the fetch window
@@ -579,12 +579,12 @@ relookup:
         // TLB invalidation, flushes the window (ppc_mmu_flush_fetch) because
         // the same logical page may now fetch from another physical page —
         // the switch loop re-resolves on every fetch; this is its equivalent.
-        if (blk && (pc - page_lo) < MEM_PAGE_SIZE && !(pc & 3u) && g_ppc_fetch.span == MEM_PAGE_SIZE &&
-            g_ppc_fetch.lo == page_lo && g_ppc_fetch.blk == blk) {
+        if (blk && (pc - page_lo) < MEM_PAGE_SIZE && !(pc & 3u) && p->fetch.span == MEM_PAGE_SIZE &&
+            p->fetch.lo == page_lo && p->fetch.blk == blk) {
             cur = blk->e + ((pc - page_lo) >> 2);
             goto top;
         }
-        if (!blk && (pc - held_lo) < MEM_PAGE_SIZE && g_ppc_fetch.lo == held_lo && g_ppc_fetch.span == MEM_PAGE_SIZE) {
+        if (!blk && (pc - held_lo) < MEM_PAGE_SIZE && p->fetch.lo == held_lo && p->fetch.span == MEM_PAGE_SIZE) {
             // Still on the declined page: generic, with the boundary's
             // budget and interrupt checks.
             if (*instructions == 0)
@@ -601,18 +601,20 @@ relookup:
         if (*instructions == 0)
             goto done;
         // Little-endian mode munges every fetch (XOR 4) and is rare: it runs
-        // on the generic tier, whose fetch applies the munge.  Setting MSR[LE]
-        // flushes the fetch window, so a block never outlives the switch.
-        if (!(pc & 3u) && !(p->msr & PPC_MSR_LE)) {
+        // on the generic tier, whose fetch applies the munge.  So does traced
+        // code (MSR[SE] or MSR[BE]): the generic step delivers the trace
+        // exception.  Setting any of the three flushes the fetch window, so a
+        // block never outlives the switch.
+        if (!(pc & 3u) && !(p->msr & (PPC_MSR_LE | PPC_MSR_SE | PPC_MSR_BE))) {
             bool refilled = false;
-            if ((pc - g_ppc_fetch.lo) >= g_ppc_fetch.span) {
+            if ((pc - p->fetch.lo) >= p->fetch.span) {
                 // The window belongs to the page being left: refill it here
                 // rather than through a generic step — the transition is the
                 // common case.  A page seen before refills inline from the
                 // fetch TLB, which also hands over the page's last block.
                 g_pd_stats.relookup_nomap++;
                 refilled = true;
-                if (!ppc_fetch_window_hit(p->msr, pc)) {
+                if (!ppc_fetch_window_hit(p, p->msr, pc)) {
                     uint32_t iw;
                     p->instruction_pc = pc;
                     if (!ppc_fetch_fill(p, pc, &iw)) {
@@ -623,16 +625,16 @@ relookup:
                     }
                 }
             }
-            if ((pc - g_ppc_fetch.lo) < g_ppc_fetch.span && g_ppc_fetch.span == MEM_PAGE_SIZE) {
+            if ((pc - p->fetch.lo) < p->fetch.span && p->fetch.span == MEM_PAGE_SIZE) {
                 // The window's block (kept in the fetch TLB across sprints)
                 // may have been recycled, demoted or reset since: trust it
                 // only while predecode_block_ok holds.  Taking it on a
                 // refill ticks the lookup clock as the lookup it replaces.
-                uint8_t *host_page = (uint8_t *)(g_ppc_fetch.host_adjust + g_ppc_fetch.lo);
-                if (!predecode_block_ok(g_ppc_fetch.blk, host_page, g_ppc_fetch.lo)) {
-                    g_ppc_fetch.blk = predecode_find(host_page, g_ppc_fetch.lo, PD_ARCH_PPC);
-                    if (g_ppc_fetch.fe)
-                        g_ppc_fetch.fe->blk = g_ppc_fetch.blk;
+                uint8_t *host_page = (uint8_t *)(p->fetch.host_adjust + p->fetch.lo);
+                if (!predecode_block_ok(p->fetch.blk, host_page, p->fetch.lo)) {
+                    p->fetch.blk = predecode_find(host_page, p->fetch.lo, PD_ARCH_PPC);
+                    if (p->fetch.fe)
+                        p->fetch.fe->blk = p->fetch.blk;
                 } else if (refilled) {
                     g_pd_stats.lookups++;
                 }
@@ -640,8 +642,8 @@ relookup:
                 if (refilled) // (with the window already in place, the relookup's start tried)
                     PPD_JIT_TRY();
 #endif
-                blk = g_ppc_fetch.blk;
-                page_lo = g_ppc_fetch.lo;
+                blk = p->fetch.blk;
+                page_lo = p->fetch.lo;
                 if (blk) {
                     predecode_enter(blk, *instructions);
                     ipc_bias = page_lo - (uint32_t)((uintptr_t)blk->e >> 1);
@@ -650,7 +652,7 @@ relookup:
                     goto top;
                 }
                 g_pd_stats.relookup_nopool++;
-                held_lo = g_ppc_fetch.lo;
+                held_lo = p->fetch.lo;
             }
         }
         // No window for this page yet, a device window, a logpointed or

@@ -13,9 +13,10 @@
 // that misses the fast path, the sprint's last block -- leaves it, with the
 // state committed, for the predecoded loop.
 //
-// Only the wasm build generates code: the translator bakes linear-memory
-// addresses into what it emits, so it exists only there (ppc_jit.c, parts 2
-// and 3); native builds keep the tunables and report jit.available = 0.
+// Only the wasm build runs generated code: the translator bakes
+// linear-memory addresses into what it emits.  Native builds compile the
+// translator too -- the unit suite (tests/unit/suites/ppc_jit) emits and
+// validates modules there -- but report jit.available = 0.
 
 #ifndef PPC_JIT_H
 #define PPC_JIT_H
@@ -67,12 +68,6 @@ void ppc_jit_code_written(const uint8_t *host, uint32_t len);
 // checkpoint restore).
 void ppc_jit_reset(void);
 
-// Bumped when the physical decode changes (the CPU's decode_changed hook):
-// the real-mode translations, which are identity-mapped onto host pages,
-// are dropped at the JIT's next entry.  A counter of its own, because
-// moving the memory map's generation would empty the predecode pool too.
-extern uint32_t g_ppc_decode_gen;
-
 // The `jit` node (object root).
 void ppc_jit_object_install(void);
 
@@ -96,5 +91,21 @@ typedef struct ppc_jit_perf {
     double compile_ms;
 } ppc_jit_perf_t;
 void ppc_jit_perf(ppc_jit_perf_t *out);
+
+// The unit suite's seam (tests/unit/suites/ppc_jit), outside the tier's own
+// bookkeeping.  ppc_jit_test_translate translates `words`, the page at the
+// logical address `lpage`, as one chunk of its own: a block starts at each
+// word `leader` marks 1, under the fetch mode of p's MSR and for p's model.
+// It returns the number of blocks, with the module in *module / *len (valid
+// until the next translation; NULL / 0 with no block).
+// ppc_jit_test_block is the block a leader word starts (0xFFFF: none).
+// ppc_jit_test_run installs the module, runs it from `block` with the
+// budget and fold allowance given, and releases it: the budget left, *exit
+// how it ended, or -1 when the engine refused the module (and always in a
+// native build, which runs no generated code).
+uint32_t ppc_jit_test_translate(struct ppc *p, uint32_t lpage, const uint32_t *words, const uint8_t *leader,
+                                const uint8_t **module, uint32_t *len);
+uint16_t ppc_jit_test_block(uint32_t word);
+int32_t ppc_jit_test_run(struct ppc *p, uint32_t block, int32_t budget, int32_t folds, int *exit);
 
 #endif // PPC_JIT_H

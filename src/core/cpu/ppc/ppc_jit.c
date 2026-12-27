@@ -8,8 +8,10 @@
 //      module whose function runs the chunk's blocks;
 //   3. the tier manager: regions, entry, invalidation, instantiation;
 //   4. the `jit` node (its tunables and counters).
-// Parts 2 and 3 exist only in the wasm build (they bake linear-memory
-// addresses into the code); native builds keep the stubs before part 4.
+// Every build compiles all four.  Only the wasm build runs what part 2
+// emits (it bakes linear-memory addresses into the code); a native build
+// emits and validates modules for the unit suite, and its host bindings
+// (part 3) report an engine that runs no generated code.
 //
 // The translated function:
 //   (param p budget entry folds) (result budget)
@@ -93,8 +95,22 @@ static uint32_t g_trace; // jit.trace: print every entry and exit (debugging)
 #define JIT_COOL_MAX  65536u // the compile backoff's ceiling, in entries
 
 #ifdef __EMSCRIPTEN__
-
 #include <emscripten.h>
+#else
+// A native build compiles the translator and the tier manager too, so the
+// unit suite (tests/unit/suites/ppc_jit) can emit and validate modules
+// natively; nothing ever runs them there -- the host bindings in part 3
+// report an engine that runs no generated code, and jit.enabled stays 0.
+#include <time.h>
+#define EMSCRIPTEN_KEEPALIVE
+// The host clock in milliseconds (the translation governor's and the
+// profile's time base)
+static double emscripten_get_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+#endif
 
 #include "log.h"
 
@@ -201,7 +217,11 @@ static void mem(uint8_t o, uint32_t align, uint32_t off) {
     uleb(align);
     uleb(off);
 }
-// A linear-memory address as a wasm i32 (the build is wasm32)
+// A linear-memory address as a wasm i32: every host address the translator
+// bakes into the code goes through here.  The wasm build is wasm32, so it is
+// the address itself; in a native build (which only emits modules, for the
+// unit suite) it is the address's low half, a placeholder of the right
+// encoding.
 static uint32_t addr_of(const void *p) {
     return (uint32_t)(uintptr_t)p;
 }
@@ -441,13 +461,15 @@ static void emit_fetch_check(uint32_t target, uint32_t host_adjust) {
     if (!U.it)
         return; // real mode: identity, bound to the memory map's generation
     uint32_t page = target & ~(uint32_t)MEM_PAGE_MASK;
-    const ppc_ftlb_entry_t *fe = &g_ppc_ftlb[(target >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
-    iconst(addr_of(fe));
-    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
+    // The running core's fetch TLB (ppc_t.ftlb), at a constant offset from p
+    uint32_t fe = (uint32_t)(offsetof(ppc_t, ftlb) +
+                             ((target >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)) * sizeof(ppc_ftlb_entry_t));
+    lget(L_P);
+    mem(W_LOAD, 2, fe + (uint32_t)offsetof(ppc_ftlb_entry_t, tag));
     iconst(page | (U.pr ? 2u : 0u) | 1u);
     op(W_NE);
-    iconst(addr_of(fe));
-    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
+    lget(L_P);
+    mem(W_LOAD, 2, fe + (uint32_t)offsetof(ppc_ftlb_entry_t, host_adjust));
     iconst(host_adjust);
     op(W_NE);
     op(W_OR);
@@ -469,10 +491,10 @@ static void emit_ftlb_mismatch(uint32_t tmp, uint32_t hadj_base, uint32_t hadj_o
     op(W_AND);
     iconst(sizeof(ppc_ftlb_entry_t));
     op(W_MUL);
-    iconst(addr_of(g_ppc_ftlb));
+    lget(L_P); // the running core's fetch TLB (ppc_t.ftlb)
     op(W_ADD);
     ltee(tmp);
-    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
+    mem(W_LOAD, 2, offsetof(ppc_t, ftlb) + offsetof(ppc_ftlb_entry_t, tag));
     lget(L_NPC);
     iconst(~(uint32_t)MEM_PAGE_MASK);
     op(W_AND);
@@ -480,7 +502,7 @@ static void emit_ftlb_mismatch(uint32_t tmp, uint32_t hadj_base, uint32_t hadj_o
     op(W_OR);
     op(W_NE);
     lget(tmp);
-    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
+    mem(W_LOAD, 2, offsetof(ppc_t, ftlb) + offsetof(ppc_ftlb_entry_t, host_adjust));
     lget(hadj_base);
     mem(W_LOAD, 2, hadj_off);
     op(W_NE);
@@ -2594,7 +2616,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(0);
         op(W_NE);
         lget(L_P);
-        mem(W_LOAD, 2, offsetof(ppc_t, ext_irq));
+        mem(W_LOAD, 2, offsetof(ppc_t, wire.ext_irq));
         lget(L_P);
         mem(W_LOAD, 2, offsetof(ppc_t, dec_pending));
         op(W_OR);
@@ -3661,6 +3683,7 @@ static uint32_t translate(void) {
 // === 3. The tier manager ====================================================
 
 // clang-format off
+#ifdef __EMSCRIPTEN__
 // Compile and instantiate synchronously against this module's memory;
 // install the export in the function table (in a freed slot, or a new one)
 // and return its index, which is the function pointer.
@@ -3741,6 +3764,45 @@ EM_JS(void, jit_release_slot, (uint32_t slot), {
 EM_JS(int, jit_memory_shared, (void), {
     return (typeof SharedArrayBuffer !== 'undefined' && wasmMemory.buffer instanceof SharedArrayBuffer) ? 1 : 0;
 });
+#else
+// The native build's host bindings: an engine that runs no generated code
+// (jit_engine_ok is 0, so jit.available reads 0 and nothing is installed).
+static uint32_t jit_instantiate(const uint8_t *p, uint32_t n, uint32_t slot) {
+    (void)p;
+    (void)n;
+    (void)slot;
+    return 0;
+}
+static void jit_compile_async(const uint8_t *p, uint32_t n, uint32_t token) {
+    (void)p;
+    (void)n;
+    (void)token;
+}
+static uint32_t jit_install_async(uint32_t token, uint32_t slot) {
+    (void)token;
+    (void)slot;
+    return 0;
+}
+static void jit_drop_async(uint32_t token) {
+    (void)token;
+}
+static int jit_host_is_node(void) {
+    return 0;
+}
+static uint32_t jit_table_grow(uint32_t n) {
+    (void)n;
+    return (uint32_t)-1;
+}
+static int jit_engine_ok(void) {
+    return 0;
+}
+static void jit_release_slot(uint32_t slot) {
+    (void)slot;
+}
+static int jit_memory_shared(void) {
+    return 0;
+}
+#endif
 // clang-format on
 
 typedef int32_t (*jit_fn_t)(ppc_t *p, int32_t budget, int32_t entry, int32_t folds);
@@ -3880,7 +3942,8 @@ static jit_region_t *g_rdirect[4][1u << (32 - JIT_REGION_SHIFT)];
 #define JIT_HOST_HASH 1024
 static jit_slot_t *g_by_host[JIT_HOST_HASH];
 static uint32_t g_mapgen; // the memory map the translations belong to
-static uint32_t g_decodegen; // the physical decode they were made under (g_ppc_decode_gen)
+static uint32_t g_decodegen; // the physical decode they were made under (ppc_t.decode_gen)
+static const ppc_t *g_jit_cpu; // the core they were made for (its decode_gen and model)
 static uint32_t g_model = ~0u; // the CPU model they were made for
 static bool g_inited;
 // The region lookup's cache, and the page whose heat the next entry settles
@@ -4048,7 +4111,6 @@ void ppc_jit_reset(void) {
     g_ppc_jit_cold.key = 0;
     memset(g_ppc_jit_skip, 0, sizeof g_ppc_jit_skip);
     g_mapgen = g_mem_map_generation;
-    g_decodegen = g_ppc_decode_gen;
 }
 
 // The region key of a pc in the fetch mode of msr: logical megabyte |
@@ -4893,7 +4955,8 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     g_wa_p = p;
     if ((++g_st.lookups & 4095) == 0) // skipped words are asked about again now and then
         memset(g_ppc_jit_skip, 0, sizeof g_ppc_jit_skip);
-    // Not translated: little-endian mode; supervisor data translation unless
+    // Not translated: little-endian mode; traced code (MSR[SE] or MSR[BE]:
+    // the trace exception is the generic step's); supervisor data translation unless
     // jit.supervisor is set (a net loss so far: Mac OS X's kernel leaves
     // translated code every few dozen instructions), and even then before
     // its logical SoA exists (every access would take the slow path); a
@@ -4901,7 +4964,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     // sprint's tail.  (Translated code reads whichever maps are active at
     // each function's entry, and leaves at every MSR change that touches
     // them or the fetch mode, and at every segment change.)
-    if ((msr & PPC_MSR_LE) ||
+    if ((msr & (PPC_MSR_LE | PPC_MSR_SE | PPC_MSR_BE)) ||
         ((msr & (PPC_MSR_DT | PPC_MSR_PR)) == PPC_MSR_DT && (!g_supervisor || g_active_read == g_supervisor_read)))
         return false;
     if (ppc_irq_deliverable(p))
@@ -4922,17 +4985,21 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         g_inited = true;
         if (!jit_engine_ok()) { // no tail calls: the generated code cannot run here
             g_ppc_jit_on = false;
-            LOG_OBJ(p->cpu_object, 1, "jit: this engine lacks wasm tail calls; the translation tier is off");
+            LOG_OBJ(p->wire.cpu_object, 1, "jit: this engine lacks wasm tail calls; the translation tier is off");
             return false;
         }
         g_mapgen = g_mem_map_generation;
-        g_decodegen = g_ppc_decode_gen;
+        g_decodegen = p->decode_gen;
+        g_jit_cpu = p;
         if (!g_async_set) // a script under Node never returns to the event loop
             g_async = !jit_host_is_node();
     }
-    if (g_mapgen != g_mem_map_generation || g_decodegen != g_ppc_decode_gen || g_model != (uint32_t)p->cpu_model) {
+    if (g_jit_cpu != p || g_mapgen != g_mem_map_generation || g_decodegen != p->decode_gen ||
+        g_model != (uint32_t)p->wire.cpu_model) {
         ppc_jit_reset(); // real-mode translations follow the memory map and its decode; ids follow the model
-        g_model = (uint32_t)p->cpu_model;
+        g_jit_cpu = p;
+        g_decodegen = p->decode_gen;
+        g_model = (uint32_t)p->wire.cpu_model;
     }
     uint32_t pc = p->pc;
     uint32_t key = jit_region_key(pc, msr);
@@ -4945,7 +5012,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     }
     uint32_t k = (pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1);
     uint32_t idx = (pc & MEM_PAGE_MASK) >> 2;
-    uint32_t host_adjust = (uint32_t)g_ppc_fetch.host_adjust;
+    uint32_t host_adjust = (uint32_t)p->fetch.host_adjust;
     jit_slot_t *s = R->slot[k];
     R->since++;
     if (s && s->volatile_ && s->host_adjust == host_adjust) {
@@ -4981,13 +5048,13 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
             // return made a leader of every word of the hottest routines
             // within seconds (one-instruction blocks, for good).  The loop
             // runs on from the return to the next leader instead.
-            if (pc == g_ppc_rfi_pc)
+            if (pc == p->rfi_pc)
                 g_st.rfi_skips++;
             else if (++s->extra[idx] == JIT_ENTRY_HOT) {
                 R->want = true;
                 if (g_trace == 6)
                     printf("jit: leader %08x prev %08x id %u ipc %08x rfi %08x exit %u\n", pc,
-                           idx ? s->words[idx - 1] : 0, idx ? s->ids[idx - 1] : 0, p->instruction_pc, g_ppc_rfi_pc,
+                           idx ? s->words[idx - 1] : 0, idx ? s->ids[idx - 1] : 0, p->instruction_pc, p->rfi_pc,
                            g_ppc_jit_exit);
             }
         }
@@ -5070,7 +5137,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
 // marks took away (a data word next to code: the 68K emulator's own
 // variables): user mode, translation on, the 604.  The mapping is the
 // page's read entry when the fill that planted it allowed stores
-// (g_ppc_user_wok), so the store completes as it would through the write
+// (ppc_t.user_wok), so the store completes as it would through the write
 // entry the switch core holds, after the coherence hooks.  `ea` is masked.
 // Returns 1 when it did nothing (the translation leaves at the store), 2
 // when it completed and invalidated translated code (it leaves after the
@@ -5233,22 +5300,23 @@ int32_t ppc_jit_fp(uint32_t iw, uint32_t mode, uint32_t unused) {
 
 EMSCRIPTEN_KEEPALIVE int32_t ppc_jit_code_store(uint32_t ea, uint32_t value, uint32_t size);
 int32_t ppc_jit_code_store(uint32_t ea, uint32_t value, uint32_t size) {
+    ppc_t *p = g_wa_p;
     uint32_t page = ea >> MEM_PAGE_SHIFT;
     static uint32_t why[6];
     if (g_trace == 10 && (++why[5] & 0xFFFF) == 0)
         printf("jit: code_store declines: tables %u, read %u, wok %u, cross %u, uncode %u\n", why[0], why[1], why[2],
                why[3], why[4]);
-    if (g_active_write != g_user_write || !g_ppc_user_wok || page >= g_page_count)
+    if (g_active_write != g_user_write || !p->user_wok || page >= g_page_count)
         return why[0]++, 1;
     if ((ea & MEM_PAGE_MASK) > MEM_PAGE_SIZE - size)
         return why[3]++, 1;
     uintptr_t rd = g_user_read[page];
     uint8_t *host;
     if (!rd) { // the entries are gone; the translation TLB may still serve it
-        host = ppc_mmu_user_store_host(ea);
+        host = ppc_mmu_user_store_host(p, ea);
         if (!host)
             return why[1]++, 1;
-    } else if (g_ppc_user_wok[page] != rd)
+    } else if (p->user_wok[page] != rd)
         return why[2]++, 1;
     else
         host = MEM_ENTRY_HOST(rd, ea);
@@ -5610,28 +5678,95 @@ void ppc_jit_code_written(const uint8_t *host, uint32_t len) {
     }
 }
 
-#else // !__EMSCRIPTEN__: no code generation
+// === The unit suite's seam ===================================================
 
-bool ppc_jit_enter(struct ppc *p, uint32_t *instructions, uint64_t *folds_left, int *exit) {
-    (void)p;
-    (void)instructions;
-    (void)folds_left;
-    (void)exit;
-    return false;
-}
-void ppc_jit_code_written(const uint8_t *host, uint32_t len) {
-    (void)host;
-    (void)len;
-}
-void ppc_jit_reset(void) {}
-void ppc_jit_status(ppc_jit_status_t *out) {
-    *out = (ppc_jit_status_t){0};
-}
-void ppc_jit_perf(ppc_jit_perf_t *out) {
-    *out = (ppc_jit_perf_t){0};
+// One page translated on its own (ppc_jit_test_translate): the unit's page,
+// its tables, and the module's block count.
+static struct {
+    uint32_t words[JIT_PAGE_INSNS];
+    uint8_t leader[JIT_PAGE_INSNS];
+    uint8_t reached[JIT_PAGE_INSNS], owner[JIT_PAGE_INSNS];
+    uint16_t map[JIT_PAGE_INSNS], cov[JIT_PAGE_INSNS], ids[JIT_PAGE_INSNS];
+    pd_entry_t ents[JIT_PAGE_INSNS];
+    jt_page_t page;
+    uint32_t slot_page;
+    jt_ref_t refs[JIT_REGION_PAGES];
+    uint8_t bvalid[JIT_PAGE_INSNS + 1];
+    uint32_t nb;
+} T;
+
+uint32_t ppc_jit_test_translate(ppc_t *p, uint32_t lpage, const uint32_t *words, const uint8_t *leader,
+                                const uint8_t **module, uint32_t *len) {
+    uint32_t msr = p->msr;
+    lpage &= ~(uint32_t)MEM_PAGE_MASK;
+    // The unit as compile_region describes a chunk: one member page, the
+    // region's other pages absent, the fetch mode of the core's MSR
+    U.lbase = lpage & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1);
+    U.it = (msr & PPC_MSR_IT) != 0;
+    U.pr = (msr & PPC_MSR_PR) != 0;
+    U.is601 = !ppc_is_604(p);
+    U.msr_mask = ppc_msr_mask(p);
+    U.shared = jit_memory_shared() != 0;
+    U.rdirect = addr_of(&g_rdirect[jit_region_key(lpage, msr) & 3u][0]);
+    U.roff_slot = offsetof(jit_region_t, slot);
+    U.roff_chunk = offsetof(jit_region_t, chunk);
+    U.chunk_size = sizeof(jit_chunk_t);
+    U.chunk_fn = offsetof(jit_chunk_t, fn);
+    U.chunk_maps = offsetof(jit_chunk_t, maps);
+    U.slot_owner = offsetof(jit_slot_t, owner);
+    U.slot_hadj = offsetof(jit_slot_t, host_adjust);
+    uint32_t k = (lpage >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1);
+    for (uint32_t r = 0; r < JIT_REGION_PAGES; r++)
+        U.slot[r] = r == k ? 0 : -1;
+    T.slot_page = k;
+    // The page's host mapping (the fetch window's host_adjust), where it has one
+    const page_entry_t *pe = memory_phys_page(lpage >> MEM_PAGE_SHIFT);
+    uint32_t host_adjust = pe && pe->host_rd ? (uint32_t)((uintptr_t)pe->host_rd - lpage) : 0;
+    for (uint32_t i = 0; i < JIT_PAGE_INSNS; i++) {
+        T.words[i] = words[i];
+        T.leader[i] = leader[i];
+        T.reached[i] = 1;
+        T.owner[i] = 0;
+        T.ids[i] = jit_classify(words[i], lpage + 4 * i, lpage, &T.ents[i]);
+    }
+    // churny: no block runs on through a branch into a copy (jit.inline)
+    T.page = (jt_page_t){lpage, T.words, T.leader, T.map, T.cov, host_adjust, T.ids, T.ents, T.reached, T.owner, true};
+    memset(T.refs, 0, sizeof T.refs);
+    memset(T.bvalid, 1, sizeof T.bvalid);
+    U.pages = &T.page;
+    U.slot_page = &T.slot_page;
+    U.n = 1;
+    U.refs = T.refs;
+    U.bvalid = T.bvalid;
+    U.guarded = false;
+    U.R = NULL;
+    U.ci = 0;
+    T.nb = translate();
+    T.refs[k].map = addr_of(T.map);
+    T.refs[k].host_adjust = host_adjust;
+    *module = T.nb ? g_buf : NULL;
+    *len = T.nb ? g_len : 0;
+    return T.nb;
 }
 
-#endif // __EMSCRIPTEN__
+uint16_t ppc_jit_test_block(uint32_t word) {
+    return word < JIT_PAGE_INSNS ? T.map[word] : NONE16;
+}
+
+int32_t ppc_jit_test_run(ppc_t *p, uint32_t block, int32_t budget, int32_t folds, int *exit) {
+    if (!T.nb || block >= T.nb)
+        return -1;
+    uint32_t fn = install_fn(0, p->msr);
+    if (!fn)
+        return -1; // the engine refused the module (or this build runs none)
+    g_wa_p = p;
+    g_ppc_jit_exit = PPC_JIT_EXIT_PC;
+    g_ppc_jit_folds = folds;
+    int32_t left = ((jit_fn_t)(uintptr_t)fn)(p, budget, (int32_t)block, folds);
+    release_fn(fn);
+    *exit = (int)g_ppc_jit_exit;
+    return left;
+}
 
 // === 4. The `jit` node ======================================================
 
@@ -5687,7 +5822,6 @@ static value_t jit_attr_get(struct object *self, const member_t *m) {
         return val_uint(4, g_churn_ok);
     case JA_INLINE:
         return val_uint(4, g_inl);
-#ifdef __EMSCRIPTEN__
     case JA_AVAILABLE: // (a build with the tier, on an engine that runs its code)
         return val_uint(1, jit_engine_ok() ? 1 : 0);
     case JA_REGIONS:
@@ -5720,7 +5854,6 @@ static value_t jit_attr_get(struct object *self, const member_t *m) {
         return val_uint(4, g_direct);
     case JA_ASYNC:
         return val_uint(4, g_async);
-#endif
     default:
         return val_uint(1, 0);
     }
@@ -5758,10 +5891,8 @@ static value_t jit_attr_set(struct object *self, const member_t *m, value_t in) 
         g_chunk_cap = (uint32_t)in.u;
         return val_none();
     case JA_ASYNC:
-#ifdef __EMSCRIPTEN__
         g_async = in.u ? 1 : 0;
         g_async_set = true;
-#endif
         return val_none();
     case JA_BUDGET:
         if (in.u > 100)
@@ -5769,33 +5900,24 @@ static value_t jit_attr_set(struct object *self, const member_t *m, value_t in) 
         g_budget_pct = (uint32_t)in.u;
         return val_none();
     case JA_REGS:
-#ifdef __EMSCRIPTEN__
         g_fn_regs = in.u ? 1 : 0;
         ppc_jit_reset();
-#endif
         return val_none();
     case JA_INLINE:
         if (in.u > JIT_INL_SEGS)
             return val_err("inline is the number of stretches a block may have, 0..16");
         g_inl = (uint32_t)in.u;
-#ifdef __EMSCRIPTEN__
         ppc_jit_reset();
-#endif
         return val_none();
     case JA_CHURN_OK:
         g_churn_ok = in.u ? 1 : 0;
-#ifdef __EMSCRIPTEN__
         ppc_jit_reset(); // (pages already volatile, words already unstable: start over)
-#endif
         return val_none();
     case JA_DIRECT:
-#ifdef __EMSCRIPTEN__
         g_direct = in.u ? 1 : 0;
         ppc_jit_reset();
-#endif
         return val_none();
     case JA_TRACE:
-#ifdef __EMSCRIPTEN__
         if (in.u == 3 && g_last_p) {
             exit_hist_dump(g_last_p);
             return val_none();
@@ -5817,7 +5939,6 @@ static value_t jit_attr_set(struct object *self, const member_t *m, value_t in) 
             wa_snapshot();
             return val_none();
         }
-#endif
         g_trace = (uint32_t)in.u;
         return val_none();
     default:

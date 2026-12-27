@@ -80,9 +80,9 @@
 #define PPC_VEC_IOERROR   0x00A00u // 601-only I/O controller interface error
 #define PPC_VEC_SYSCALL   0x00C00u
 #define PPC_VEC_TRACE     0x02000u // 601 run-mode/trace (not $00D00)
-// 604-only vectors (604UM Table 4-2).  Neither model delivers trace today
-// (MSR[SE]/[BE] are storage-only, matching the 601 model's standing
-// behavior); the constants pin the per-model addresses.  $00F00 never
+// 604-only vectors (604UM Table 4-2).  Trace (MSR[SE]/[BE]) is delivered by
+// the generic step on every model (ppc_trace_check); the instruction and
+// data address breakpoints (IABR, DABR) are stored only.  $00F00 never
 // fires: the performance monitor SPRs are read-zero/write-ignore stubs.
 #define PPC_VEC_TRACE604 0x00D00u
 #define PPC_VEC_PERFMON  0x00F00u
@@ -103,9 +103,77 @@
 
 // === Instruction state ===
 
-// The core state of every model (601, 604, 750).  Plain data first; pointer
-// fields last — the checkpoint stream carries the prefix up to the first
-// pointer (CHECKPOINT_PREFIX in ppc.c), and the pointers stay the build's.
+// The one-page instruction-fetch window, refilled by ppc_fetch_fill and
+// checked inline in the sprint loop.  host_adjust = host_base - lo, so
+// LOAD_BE32(host_adjust + pc) fetches directly.  span == 0 = invalid.
+typedef struct ppc_fetch_window {
+    uint32_t lo, span;
+    uintptr_t host_adjust;
+    struct pd_block *blk; // the predecoded block of the window's page (NULL: not looked up / none)
+    uint32_t le_xor; // 4 while MSR[LE] is set (fetch munges like a word load), else 0; refreshed by every refill
+    struct ppc_ftlb_entry *fe; // the fetch-TLB entry the window came from (NULL: real mode, a device window)
+} ppc_fetch_window_t;
+
+// The fetch TLB behind the window: direct-mapped, logical page and
+// privilege to host page, for MSR[IT] set.  Each entry also remembers the
+// predecoded block last found for its page, so a page transition to a page
+// seen before needs neither ppc_fetch_fill nor a pool lookup (the block is
+// re-validated with predecode_block_ok before use).  Invalidated by
+// ppc_mmu_flush_fetch and, per congruence class, by tlbie.
+#define PPC_FTLB_SIZE 256
+typedef struct ppc_ftlb_entry {
+    uint32_t tag; // (pc & 0xFFFFF000) | user<<1 | valid
+    uintptr_t host_adjust; // host_base - page_base
+    struct pd_block *blk; // the predecoded block last found for this page (NULL: none yet)
+} ppc_ftlb_entry_t;
+
+// How a core is wired into its machine: what it was built with and what
+// drives it.  None of it is processor state -- a reset line does not
+// unbind a CPU from its oscillator, its object nodes or its interrupt
+// controller -- so ppc_reset leaves it alone and the checkpoint stream
+// carries only ext_irq (ppc_checkpoint).
+typedef struct ppc_wiring {
+    int cpu_model; // CPU_MODEL_PPC601 / CPU_MODEL_PPC604 / CPU_MODEL_PPC750 (the model discriminator)
+    // Identity the machine profile chose (ppc_set_identity): PVR and the
+    // 750's HID1 PLL_CFG image -- pins and mask ROM, so they survive a hard
+    // reset.  Zero = the model's default.
+    uint32_t reset_pvr, reset_hid1;
+    // The time binding (ppc_bind_time): ticks = cycles * tick_mul / tick_div,
+    // the reduced tick_hz/freq_hz rational (601: the 7.8336 MHz RTC input;
+    // 604: the timebase rate, bus/4); tick_mul == 0 means unbound (unit
+    // tests: static SPRs).
+    //
+    // That it survives a reset mattered the moment anything asserted the
+    // line: Cuda's RESET SYSTEM on the Apple Network Server (its firmware
+    // resets itself mid-install) zeroed the binding while it was reset
+    // state, ppc_ticks_now stopped advancing, the timebase froze, and the
+    // first firmware delay loop after the reset spun forever.
+    uint32_t tick_mul, tick_div;
+    // Level of the external-interrupt line, driven by the board's interrupt
+    // controller on its transitions only (ppc_set_ext_irq): a CPU reset must
+    // not drop a level the controller still holds.  Saved with the core.
+    uint32_t ext_irq;
+    struct object *cpu_object; // machine.cpu node
+    struct object *fpu_object; // machine.cpu.fpu
+    struct object *mmu_object; // machine.cpu.mmu
+    struct scheduler *scheduler; // time source (ppc_bind_time; NULL in tests)
+    sched_event_t ev_dec; // its event types (scheduler handles)
+} ppc_wiring_t;
+
+// The cycles->ticks division ppc_ticks_now carries forward between reads.
+typedef struct ppc_tick_cache {
+    uint64_t cycles, q;
+    uint32_t r, div;
+} ppc_tick_cache_t;
+
+// One PowerPC core (601, 604, 750) in three parts:
+//   - the processor state, first: architected registers and execution
+//     state, plain data -- checkpointed whole (the prefix up to `wire`,
+//     CHECKPOINT_PREFIX in ppc.c) and zeroed whole by a hard reset;
+//   - the wiring (ppc_wiring_t);
+//   - the derived state: the MMU's and the fetch path's caches, the tick
+//     cache.  Per instance, never saved (they embed host pointers), and
+//     rebuilt lazily after an invalidation or a restore.
 struct ppc {
     // --- user register file ---
     uint32_t gpr[32];
@@ -166,7 +234,6 @@ struct ppc {
     // binding, l2_inval_reads counts the L2IP=1 reads still owed instead.
     uint64_t l2_inval_end;
     uint32_t l2_inval_reads;
-    uint32_t ext_irq; // level of the external-interrupt line
     uint32_t dec_pending; // latched decrementer exception request
     // Nap/doze: MSR[POW] (with a HID0 mode on the 750) stops instruction
     // fetch until an interrupt -- Mac OS 9's idle loop does exactly this.
@@ -185,34 +252,45 @@ struct ppc {
     // mem_lines_t; g_mem_lines points here while any is held).  In the
     // struct so a checkpoint carries them.
     mem_lines_t dlines;
-    int cpu_model; // CPU_MODEL_PPC601 / CPU_MODEL_PPC604 / CPU_MODEL_PPC750 (the model discriminator)
 
     // --- time derivation (exact-rational RTC/TB/DEC) ---
-    // ticks = cycles * tick_mul / tick_div, the reduced tick_hz/freq_hz
-    // rational (601: the 7.8336 MHz RTC input; 604: the timebase rate,
-    // bus/4); tick_mul == 0 means unbound (unit tests: static SPRs).
-    // rtcu/rtcl/dec above hold the values AT their rebase instant.  Per
-    // tick, the 601's RTCL advances 128 ns-units and DEC drops 128 units;
-    // the 604's TB advances 1 and DEC drops 1.
-    uint32_t tick_mul, tick_div;
+    // ticks = cycles * wire.tick_mul / wire.tick_div.  rtcu/rtcl/dec above
+    // hold the values AT their rebase instant.  Per tick, the 601's RTCL
+    // advances 128 ns-units and DEC drops 128 units; the 604's TB advances
+    // 1 and DEC drops 1.
     uint64_t rtc_base_ticks; // tick count when rtcu/rtcl (601 RTC / 604 TB) were written
     uint64_t dec_base_ticks; // tick count when dec was written
 
-    // NOTE: the MMU/fetch translation caches live as file statics in
-    // ppc_mmu.c, NOT here — they embed host pointers, and this struct is
-    // written to the checkpoint stream verbatim (byte-determinism).
+    // === The wiring (the first byte past the processor state) ===
+    ppc_wiring_t wire;
 
-    // --- pointers (nulled on checkpoint restore, re-planted by owners) ---
-    struct object *cpu_object; // machine.cpu node
-    struct object *fpu_object; // machine.cpu.fpu
-    struct object *mmu_object; // machine.cpu.mmu
-    struct scheduler *scheduler; // time source (ppc_bind_time; NULL in tests)
-    sched_event_t ev_dec; // its event types (scheduler handles)
-    // Identity the machine profile chose (ppc_set_identity): PVR and the
-    // 750's HID1 PLL_CFG image.  Construction parameters, outside the saved
-    // block: they survive a hard reset (they are pins and mask ROM, not
-    // processor state).  Zero = the model's default.
-    uint32_t reset_pvr, reset_hid1;
+    // === Derived state, per instance ===
+    ppc_fetch_window_t fetch; // the one-page fetch window, checked inline in the sprint loops
+    ppc_ftlb_entry_t ftlb[PPC_FTLB_SIZE]; // the fetch TLB behind it
+    // The address the last rfi returned to.  An interrupt lands on any word
+    // of hot code and its return is not an entry worth a block leader: the
+    // translation tier does not count it (ppc_jit_enter).  Odd: none yet.
+    uint32_t rfi_pc;
+    // Bumped when the physical decode changes (ppc_hook_decode_changed): the
+    // real-mode translations, which are identity-mapped onto host pages, are
+    // dropped at the translation tier's next entry.  A counter of its own,
+    // because moving the memory map's generation would empty the predecode
+    // pool too.
+    uint32_t decode_gen;
+    ppc_tick_cache_t tick_cache; // ppc_ticks_now's carried division
+    // The supervisor-translated SoA arrays (ppc_mmu.c): LOGICAL fills for
+    // data accesses with MSR[PR]=0 and MSR[DT]=1 -- a kernel that runs with
+    // translation on (Mac OS X, Linux, the BSDs, AIX) -- kept like the user
+    // arrays' fills.  NULL until the first such access allocates them.
+    uintptr_t *sv_read, *sv_write;
+    // Per logical page, the write entry the last user SoA fill would have
+    // planted had the page not been a code page (0: the fill left it
+    // read-only).  It describes the current mapping only while it equals the
+    // page's g_user_read entry: every fill sets both, every invalidation of a
+    // fill zeroes both.  The translation tier completes a store into a code
+    // page through it (ppc_jit_code_store).  NULL where there is no tier.
+    uintptr_t *user_wok;
+    struct ppc_mmu_cache *mmu_cache; // the translation TLB and the fill trackers (ppc_mmu.c)
 };
 
 // Instruction-field accessors, shared with the dependency-free disassembler.
@@ -231,7 +309,7 @@ static inline uint32_t ppc_ra0(ppc_t *p, uint32_t iw) {
 // MSR[EE] set.  The boundary test every tier makes before
 // ppc_poll_interrupt.
 static inline bool ppc_irq_deliverable(const ppc_t *p) {
-    return (p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE);
+    return (p->wire.ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE);
 }
 
 // Model discrimination (the cpu.c 68000/030/040 pattern).  ppc_is_604 is
@@ -240,7 +318,7 @@ static inline bool ppc_irq_deliverable(const ppc_t *p) {
 // split BATs, FP group and holdover rejection are the 604's (750UM §1.1,
 // §2.3).  The 750's own deltas key on ppc_is_750.
 static inline bool ppc_is_604(const ppc_t *p) {
-    return p->cpu_model != CPU_MODEL_PPC601;
+    return p->wire.cpu_model != CPU_MODEL_PPC601;
 }
 
 // The MPC750: L2CR/ICTC/THRM, read-only HID1, its own performance-monitor
@@ -248,7 +326,7 @@ static inline bool ppc_is_604(const ppc_t *p) {
 void ppc_check_power_mode(ppc_t *p);
 
 static inline bool ppc_is_750(const ppc_t *p) {
-    return p->cpu_model == CPU_MODEL_PPC750;
+    return p->wire.cpu_model == CPU_MODEL_PPC750;
 }
 
 // MSR bits the active model implements (mtmsr/rfi/pokes mask to this).
@@ -362,52 +440,22 @@ static inline void ppc_set_ca(ppc_t *p, int ca) {
 
 // === MMU front end (ppc_mmu.c, 601UM Ch. 6) =================================
 
-// The one-page instruction-fetch window, refilled by ppc_fetch_fill and
-// checked inline in the sprint loop.  host_adjust = host_base - lo, so
-// LOAD_BE32(host_adjust + pc) fetches directly.  span == 0 = invalid.
-typedef struct ppc_fetch_window {
-    uint32_t lo, span;
-    uintptr_t host_adjust;
-    struct pd_block *blk; // the predecoded block of the window's page (NULL: not looked up / none)
-    uint32_t le_xor; // 4 while MSR[LE] is set (fetch munges like a word load), else 0; refreshed by every refill
-    struct ppc_ftlb_entry *fe; // the fetch-TLB entry the window came from (NULL: real mode, a device window)
-} ppc_fetch_window_t;
-extern ppc_fetch_window_t g_ppc_fetch;
-// The address the last rfi returned to.  An interrupt lands on any word
-// of hot code and its return is not an entry worth a block leader: the
-// translation tier does not count it (ppc_jit_enter).
-extern uint32_t g_ppc_rfi_pc;
-
-// The fetch TLB behind the window: direct-mapped, logical page and
-// privilege to host page, for MSR[IT] set.  Each entry also remembers the
-// predecoded block last found for its page, so a page transition to a page
-// seen before needs neither ppc_fetch_fill nor a pool lookup (the block is
-// re-validated with predecode_block_ok before use).  Invalidated by
-// ppc_mmu_flush_fetch and, per congruence class, by tlbie.
-#define PPC_FTLB_SIZE 256
-typedef struct ppc_ftlb_entry {
-    uint32_t tag; // (pc & 0xFFFFF000) | user<<1 | valid
-    uintptr_t host_adjust; // host_base - page_base
-    struct pd_block *blk; // the predecoded block last found for this page (NULL: none yet)
-} ppc_ftlb_entry_t;
-extern ppc_ftlb_entry_t g_ppc_ftlb[PPC_FTLB_SIZE];
-
 // Refill the window from a fetch-TLB hit, inline: the common page
 // transition.  False on a miss (or with MSR[IT] clear): ppc_fetch_fill
 // then translates and fills.
-static inline bool ppc_fetch_window_hit(uint32_t msr, uint32_t pc) {
+static inline bool ppc_fetch_window_hit(ppc_t *p, uint32_t msr, uint32_t pc) {
     if (!(msr & PPC_MSR_IT))
         return false;
     uint32_t page = pc & ~(uint32_t)MEM_PAGE_MASK;
-    ppc_ftlb_entry_t *fe = &g_ppc_ftlb[(pc >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
+    ppc_ftlb_entry_t *fe = &p->ftlb[(pc >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
     if (fe->tag != (page | ((msr & PPC_MSR_PR) ? 2u : 0u) | 1u))
         return false;
-    g_ppc_fetch.lo = page;
-    g_ppc_fetch.span = MEM_PAGE_SIZE;
-    g_ppc_fetch.host_adjust = fe->host_adjust;
-    g_ppc_fetch.le_xor = (msr & PPC_MSR_LE) ? 4u : 0u;
-    g_ppc_fetch.blk = fe->blk;
-    g_ppc_fetch.fe = fe;
+    p->fetch.lo = page;
+    p->fetch.span = MEM_PAGE_SIZE;
+    p->fetch.host_adjust = fe->host_adjust;
+    p->fetch.le_xor = (msr & PPC_MSR_LE) ? 4u : 0u;
+    p->fetch.blk = fe->blk;
+    p->fetch.fe = fe;
     return true;
 }
 
@@ -417,10 +465,10 @@ static inline bool ppc_fetch_window_hit(uint32_t msr, uint32_t pc) {
 // translation, so its entries stay valid.  (Wiping it on every exception
 // and rfi cost the 68K emulator a full translation on 15 % of its page
 // transitions.)
-static inline void ppc_mmu_flush_fetch_window(void) {
-    g_ppc_fetch.span = 0;
-    g_ppc_fetch.blk = NULL;
-    g_ppc_fetch.fe = NULL;
+static inline void ppc_mmu_flush_fetch_window(ppc_t *p) {
+    p->fetch.span = 0;
+    p->fetch.blk = NULL;
+    p->fetch.fe = NULL;
 }
 
 // Refill the fetch window for pc (and return the word there via *iw).
@@ -452,9 +500,9 @@ void ppc_recompute_sr_t_mask(ppc_t *p);
 // fetch TLB (BAT change at a context synchronization, logpoints).
 void ppc_mmu_invalidate_all(ppc_t *p);
 void ppc_mmu_tlbie(ppc_t *p, uint32_t ea);
-void ppc_mmu_flush_fetch(void);
-void ppc_mmu_logpoints_changed(void); // memory-logpoint shape changed: drop xtlb + fetch caches
-void ppc_mmu_caches_unknown(void); // the memory map was selected: the fill tracker and caches start over
+void ppc_mmu_flush_fetch(ppc_t *p);
+void ppc_mmu_logpoints_changed(ppc_t *p); // memory-logpoint shape changed: drop xtlb + fetch caches
+void ppc_mmu_caches_unknown(ppc_t *p); // the memory map was selected: the fill tracker and caches start over
 
 // Segment-register write with change-triggered invalidation (the
 // nanokernel reloads identical SR values wholesale on space touches).
@@ -482,23 +530,15 @@ void ppc_mmu_debug_translate(ppc_t *p, uint32_t ea, bool data, bool user, mmu_xl
 // debug.mac — stable across supervisor/user stop contexts.
 uint32_t ppc_mmu_translate_mac(ppc_t *p, uint32_t ea, bool *ok);
 
-// Per logical page, the write entry the last user SoA fill would have
-// planted had the page not been a code page (0: the fill left it
-// read-only).  It describes the current mapping only while it equals the
-// page's g_user_read entry: every fill sets both, every invalidation of a
-// fill zeroes both.  The translation tier completes a store into a code
-// page through it (ppc_jit_code_store).
-extern uintptr_t *g_ppc_user_wok;
-// The same store served from the translation TLB (ppc_mmu.c): the host bytes
-// a user store to ea reaches without a walk, or NULL.
-uint8_t *ppc_mmu_user_store_host(uint32_t ea);
+// A user store served from the translation TLB (ppc_mmu.c): the host bytes
+// a user store to ea reaches without a walk, or NULL (ppc_t.user_wok's
+// companion for the translation tier).
+uint8_t *ppc_mmu_user_store_host(ppc_t *p, uint32_t ea);
 
-// The supervisor-translated SoA (ppc_mmu.c): LOGICAL fills for data
-// accesses with MSR[PR]=0 and MSR[DT]=1 -- a kernel that runs with
-// translation on (Mac OS X, Linux, the BSDs, AIX) -- kept like the user
-// arrays' fills.  NULL until the first such access allocates them.
-extern uintptr_t *g_ppc_sv_read;
-extern uintptr_t *g_ppc_sv_write;
+// The MMU's per-instance caches (ppc_t.mmu_cache): made with the core,
+// freed with it (with the supervisor-translated arrays and user_wok).
+bool ppc_mmu_create(ppc_t *p);
+void ppc_mmu_destroy(ppc_t *p);
 
 // Keep the SoA fast-path maps in sync with the (MSR[PR], MSR[DT]) pair — the
 // one global obligation of a main CPU.  Called on every MSR write, exception
@@ -509,14 +549,14 @@ extern uintptr_t *g_ppc_sv_write;
 // arrays cannot serve rewrite their address to physical in ppc_dxlate_slow
 // before touching memory.)
 static inline void ppc_update_active_maps(ppc_t *p) {
-    ppc_mmu_flush_fetch_window();
+    ppc_mmu_flush_fetch_window(p);
     uint32_t m = p->msr & (PPC_MSR_PR | PPC_MSR_DT);
     if (m == (PPC_MSR_PR | PPC_MSR_DT)) {
         g_active_read = g_user_read;
         g_active_write = g_user_write;
-    } else if (m == PPC_MSR_DT && g_ppc_sv_read) {
-        g_active_read = g_ppc_sv_read;
-        g_active_write = g_ppc_sv_write;
+    } else if (m == PPC_MSR_DT && p->sv_read) {
+        g_active_read = p->sv_read;
+        g_active_write = p->sv_write;
     } else {
         g_active_read = g_supervisor_read;
         g_active_write = g_supervisor_write;
@@ -560,6 +600,12 @@ void ppc_dec_arm(ppc_t *p); // (re)schedule the DEC sign-transition event
 // mutated per the per-exception Register Settings tables (EE/PR/FP/FE0/SE/
 // FE1/IT/DT cleared; ME and EP kept), PC vectored via MSR[EP].
 void ppc_exception(ppc_t *p, uint32_t vector, uint32_t srr1_hi, uint32_t resume_pc);
+
+// The trace exception after an instruction that started with MSR[SE] or
+// MSR[BE] set (`traced`: those bits of the MSR it ran under); ppc.c.  Only
+// the generic step calls it: the predecoded loop runs traced code there,
+// and the translation tier declines it.
+void ppc_trace_check(ppc_t *p, uint32_t iw, uint32_t traced);
 
 // DSISR image for an alignment exception (601UM Table 5-13): opcode fields
 // repacked so the handler can emulate the access without re-reading the
@@ -778,6 +824,9 @@ void ppc_do_mtfsf(ppc_t *p, uint32_t iw);
 void ppc_do_mtfsfi(ppc_t *p, uint32_t iw);
 void ppc_do_mtfsb(ppc_t *p, uint32_t iw, bool set);
 void ppc_fp_trap_check(ppc_t *p);
+// An FPSCR poke from the object tree (machine.cpu.fpscr, machine.cpu.fpu.fpscr):
+// the bits the model has no storage for stay clear, FEX/VX are re-derived.
+void ppc_poke_fpscr(ppc_t *p, uint32_t v);
 // 604 optional-FP group (PEM fselx/fresx/frsqrtex pages)
 void ppc_do_fsel(ppc_t *p, uint32_t iw);
 void ppc_do_fres(ppc_t *p, uint32_t iw);
@@ -791,5 +840,12 @@ void ppc_do_frsqrte(ppc_t *p, uint32_t iw);
 // word was one of them and ran, nonzero (nothing done) otherwise.  The
 // caller checks MSR[FP] and that FP exceptions are disabled first.
 int ppc_execute_fp(ppc_t *restrict p, uint32_t iw);
+
+// The core's child nodes: machine.cpu.mmu, the translation debug window
+// (ppc_mmu.c, beside the translation it inspects), and machine.cpu.fpu, the
+// FPR file and FPSCR (ppc_fpu.c, beside the FP semantics).
+struct class_desc;
+extern const struct class_desc ppc_mmu_class;
+extern const struct class_desc ppc_fpu_class;
 
 #endif // GS_CPU_PPC_INTERNAL_H

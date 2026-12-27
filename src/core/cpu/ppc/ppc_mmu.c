@@ -4,24 +4,25 @@
 // ppc_mmu.c
 // The 601/604/750 MMU front end: T=1 I/O-controller segments, BAT match, and
 // the hashed page table search, with four software caches in front of the
-// full walk:
+// full walk, and the `machine.cpu.mmu` debug node over it (at the end):
 //
 //   1. the user SoA fast path — with MSR[PR]=1 and MSR[DT]=1 the active
 //      maps are g_user_read/write, which hold LOGICAL page fills made
 //      here (the supervisor arrays keep the machine's eager physical
 //      identity view, so exception entry/rfi cost nothing);
 //   2. the supervisor-translated SoA — with MSR[PR]=0 and MSR[DT]=1 the
-//      active maps are g_ppc_sv_read/write, LOGICAL fills kept like the
+//      active maps are the core's sv_read/sv_write, LOGICAL fills kept like the
 //      user ones (a kernel that runs translated: Mac OS X, Linux, AIX);
 //      both kinds are tracked per 256 MB segment;
 //   3. a small direct-mapped translation TLB serving the pages the SoA
 //      arrays cannot hold (device I/O, watched pages, stores owing C);
 //   4. a fetch window + fetch TLB caching instruction-page host pointers.
 //
-// All cache state lives in file statics, NOT in ppc_t: entries embed host
-// pointers and are derived state — putting them in the checkpointed blob
-// would break checkpoint byte-determinism.  Everything here rebuilds
-// lazily after restore/invalidation.
+// The cache state is per core: the fetch window, the fetch TLB and the
+// supervisor-translated arrays in ppc_t's derived part, the translation TLB
+// and the fill trackers in ppc_mmu_cache_t beside it.  It embeds host
+// pointers and is derived: none of it is checkpointed, and everything here
+// rebuilds lazily after restore/invalidation.
 //
 // 601-specific rules implemented here (Motorola/IBM, "PowerPC 601 RISC
 // Microprocessor User's Manual", 1995 — "601UM"):
@@ -73,12 +74,15 @@
 #define TLB_HIT_FILLS_RAM() false
 #endif
 
+#include "debug_mmu.h"
 #include "log.h"
+#include "object.h"
+#include "value.h"
 
 LOG_CLASS(ppc_mmu);
 
 // ============================================================
-// Cache state (file statics; see header comment for why)
+// Cache state (per core: ppc_t's derived part and ppc_mmu_cache_t)
 // ============================================================
 
 // Direct-mapped translation TLB for the slow (non-SoA) paths.  Tag packs
@@ -91,13 +95,6 @@ typedef struct {
     uint32_t pa_page; // physical page base
     uint32_t w_ok; // store permitted with no walk side effects
 } xtlb_entry_t;
-static xtlb_entry_t g_xtlb[XTLB_SIZE];
-
-// Fetch cache: a one-page window (checked inline in ppc_run.c via the
-// extern below) backed by a small direct-mapped TLB of page→host maps.
-ppc_fetch_window_t g_ppc_fetch; // the inline-checked window
-uint32_t g_ppc_rfi_pc = 1; // (odd: none yet)
-ppc_ftlb_entry_t g_ppc_ftlb[PPC_FTLB_SIZE]; // the fetch TLB (ppc_internal.h)
 
 // Pages filled into the logical SoA arrays -- the user ones and the
 // supervisor-translated ones -- since their last invalidation, one list per
@@ -111,8 +108,6 @@ typedef struct {
     uint16_t n[16];
     uint32_t over; // segments whose list overflowed
 } fill_track_t;
-static fill_track_t g_ut = {.over = 0xFFFFu}; // the user fills (conservative until the first invalidation)
-static fill_track_t g_svt = {.over = 0xFFFFu}; // the supervisor-translated fills
 
 static inline void track_add(fill_track_t *t, uint32_t pg) {
     uint32_t sg = pg >> 16;
@@ -122,63 +117,13 @@ static inline void track_add(fill_track_t *t, uint32_t pg) {
         t->over |= 1u << sg;
 }
 
-// The write entry each user fill would plant were the page not a code page
-// (ppc_internal.h): set by every fill, zeroed with the fills.  Only the
-// translation tier reads it, so builds without one keep it NULL and skip
-// the upkeep.
-uintptr_t *g_ppc_user_wok;
-#ifdef __EMSCRIPTEN__
-static uint32_t g_ppc_user_wok_pages;
-static void user_wok_clear_all(void) {
-    if (g_ppc_user_wok)
-        memset(g_ppc_user_wok, 0, (size_t)g_ppc_user_wok_pages * sizeof(uintptr_t));
-}
-static inline void user_wok_zero(uint32_t pg) {
-    if (pg < g_ppc_user_wok_pages)
-        g_ppc_user_wok[pg] = 0;
-}
-static void user_wok_zero_range(uint32_t lo, uint32_t hi) {
-    if (hi > g_ppc_user_wok_pages)
-        hi = g_ppc_user_wok_pages;
-    if (lo < hi)
-        memset(g_ppc_user_wok + lo, 0, (size_t)(hi - lo) * sizeof(uintptr_t));
-}
-static inline void user_wok_set(uint32_t pg, uintptr_t adjusted) {
-    if (g_ppc_user_wok_pages != g_page_count) {
-        free(g_ppc_user_wok);
-        g_ppc_user_wok = calloc(g_page_count, sizeof(uintptr_t));
-        g_ppc_user_wok_pages = g_ppc_user_wok ? g_page_count : 0;
-    }
-    if (pg < g_ppc_user_wok_pages)
-        g_ppc_user_wok[pg] = adjusted;
-}
-#else
-static inline void user_wok_clear_all(void) {}
-static inline void user_wok_zero(uint32_t pg) {
-    (void)pg;
-}
-static inline void user_wok_zero_range(uint32_t lo, uint32_t hi) {
-    (void)lo;
-    (void)hi;
-}
-static inline void user_wok_set(uint32_t pg, uintptr_t adjusted) {
-    (void)pg;
-    (void)adjusted;
-}
-#endif
-
-// The supervisor-translated SoA (ppc_internal.h): logical fills for data
-// accesses with MSR[PR]=0, MSR[DT]=1, tracked like the user fills.  The
-// arrays are sized to the page table and reallocated when it changes; a
-// code-page mark strips their write entries through g_mem_extra_write.
-uintptr_t *g_ppc_sv_read;
-uintptr_t *g_ppc_sv_write;
-
 // One logical SoA array pair the translated fills maintain: the user arrays,
-// with their write-ok shadow, or the supervisor-translated ones, which are
-// allocated lazily (sv_soa_ready) and written with no write tag (they are
-// the "extra" write table, g_mem_extra_write).
+// with their write-ok shadow (ppc_t.user_wok), or the supervisor-translated
+// ones (ppc_t.sv_read/sv_write), which are allocated lazily (sv_soa_ready)
+// and written with no write tag (they are the "extra" write table,
+// g_mem_extra_write).
 typedef struct {
+    ppc_t *p; // the core whose fills these are
     uintptr_t **rd; // the read array (reallocated, so held by address)
     uintptr_t **wr; // the write array
     fill_track_t *t; // the fills to undo, per segment
@@ -187,9 +132,102 @@ typedef struct {
     uint32_t wt; // memory_write_fill's write tag
 } soa_set_t;
 
-static uint32_t g_sv_pages;
-static const soa_set_t k_user = {&g_user_read, &g_user_write, &g_ut, &g_page_count, true, MEM_WT_USER};
-static const soa_set_t k_sv = {&g_ppc_sv_read, &g_ppc_sv_write, &g_svt, &g_sv_pages, false, 0};
+// The MMU's caches beside ppc_t (ppc_t.mmu_cache), allocated with the core.
+// They embed host pointers and are derived state: nothing here is saved,
+// and everything rebuilds lazily after a restore or an invalidation.
+typedef struct ppc_mmu_cache {
+    xtlb_entry_t xtlb[XTLB_SIZE];
+    fill_track_t ut; // the user fills (conservative until the first invalidation)
+    fill_track_t svt; // the supervisor-translated fills
+    uint32_t sv_pages; // ppc_t.sv_read/sv_write's length in pages
+    uint32_t user_wok_pages; // ppc_t.user_wok's length in pages
+    soa_set_t user, sv; // the two logical sets, over this core's arrays
+} ppc_mmu_cache_t;
+
+// The write entry each user fill would plant were the page not a code page
+// (ppc_t.user_wok): set by every fill, zeroed with the fills.  Only the
+// translation tier reads it, so builds without one keep it NULL and skip
+// the upkeep.
+#ifdef __EMSCRIPTEN__
+static void user_wok_clear_all(ppc_t *p) {
+    if (p->user_wok)
+        memset(p->user_wok, 0, (size_t)p->mmu_cache->user_wok_pages * sizeof(uintptr_t));
+}
+static inline void user_wok_zero(ppc_t *p, uint32_t pg) {
+    if (pg < p->mmu_cache->user_wok_pages)
+        p->user_wok[pg] = 0;
+}
+static void user_wok_zero_range(ppc_t *p, uint32_t lo, uint32_t hi) {
+    if (hi > p->mmu_cache->user_wok_pages)
+        hi = p->mmu_cache->user_wok_pages;
+    if (lo < hi)
+        memset(p->user_wok + lo, 0, (size_t)(hi - lo) * sizeof(uintptr_t));
+}
+static inline void user_wok_set(ppc_t *p, uint32_t pg, uintptr_t adjusted) {
+    ppc_mmu_cache_t *mc = p->mmu_cache;
+    if (mc->user_wok_pages != g_page_count) {
+        free(p->user_wok);
+        p->user_wok = calloc(g_page_count, sizeof(uintptr_t));
+        mc->user_wok_pages = p->user_wok ? g_page_count : 0;
+    }
+    if (pg < mc->user_wok_pages)
+        p->user_wok[pg] = adjusted;
+}
+#else
+static inline void user_wok_clear_all(ppc_t *p) {
+    (void)p;
+}
+static inline void user_wok_zero(ppc_t *p, uint32_t pg) {
+    (void)p;
+    (void)pg;
+}
+static inline void user_wok_zero_range(ppc_t *p, uint32_t lo, uint32_t hi) {
+    (void)p;
+    (void)lo;
+    (void)hi;
+}
+static inline void user_wok_set(ppc_t *p, uint32_t pg, uintptr_t adjusted) {
+    (void)p;
+    (void)pg;
+    (void)adjusted;
+}
+#endif
+
+bool ppc_mmu_create(ppc_t *p) {
+    ppc_mmu_cache_t *mc = calloc(1, sizeof *mc);
+    if (!mc)
+        return false;
+    mc->ut.over = 0xFFFFu; // conservative until the first invalidation
+    mc->svt.over = 0xFFFFu;
+    // The user set's arrays are the memory map's (g_user_read/write, filled
+    // here only: user_soa_reserved); the supervisor-translated set's are
+    // this core's own
+    mc->user = (soa_set_t){p, &g_user_read, &g_user_write, &mc->ut, &g_page_count, true, MEM_WT_USER};
+    mc->sv = (soa_set_t){p, &p->sv_read, &p->sv_write, &mc->svt, &mc->sv_pages, false, 0};
+    p->mmu_cache = mc;
+    return true;
+}
+
+void ppc_mmu_destroy(ppc_t *p) {
+    if (p->sv_read) {
+        // The memory system must let go of the arrays before they go: the
+        // device-entry records, the extra write table, the active pair
+        memory_dev_entries_forget(p->sv_read);
+        memory_dev_entries_forget(p->sv_write);
+        if (g_mem_extra_write == p->sv_write)
+            g_mem_extra_write = NULL;
+        if (g_active_read == p->sv_read) {
+            g_active_read = g_supervisor_read;
+            g_active_write = g_supervisor_write;
+        }
+    }
+    free(p->sv_read);
+    free(p->sv_write);
+    free(p->user_wok);
+    p->sv_read = p->sv_write = p->user_wok = NULL;
+    free(p->mmu_cache);
+    p->mmu_cache = NULL;
+}
 
 // Zero one segment's tracked fills (all of it when its list overflowed).
 static void soa_zero_seg(const soa_set_t *s, uint32_t sg) {
@@ -206,7 +244,7 @@ static void soa_zero_seg(const soa_set_t *s, uint32_t sg) {
             if (wr)
                 memset(wr + lo, 0, (size_t)(hi - lo) * sizeof(uintptr_t));
             if (s->user)
-                user_wok_zero_range(lo, hi);
+                user_wok_zero_range(s->p, lo, hi);
         }
     } else if (rd || s->user) { // the supervisor arrays may not exist yet
         for (uint32_t i = 0; i < t->n[sg]; i++) {
@@ -216,7 +254,7 @@ static void soa_zero_seg(const soa_set_t *s, uint32_t sg) {
             rd[pg] = 0;
             wr[pg] = 0;
             if (s->user)
-                user_wok_zero(pg);
+                user_wok_zero(s->p, pg);
         }
     }
     t->n[sg] = 0;
@@ -233,7 +271,8 @@ static void soa_invalidate_all(const soa_set_t *s) {
 // The arrays for the current page table (false: none could be had).  A
 // reallocation makes the old ones unreachable before the maps switch back.
 static bool sv_soa_ready(ppc_t *p) {
-    if (g_ppc_sv_read && g_sv_pages == g_page_count)
+    ppc_mmu_cache_t *mc = p->mmu_cache;
+    if (p->sv_read && mc->sv_pages == g_page_count)
         return true;
     uintptr_t *r = calloc(g_page_count, sizeof(uintptr_t));
     uintptr_t *w = calloc(g_page_count, sizeof(uintptr_t));
@@ -242,17 +281,17 @@ static bool sv_soa_ready(ppc_t *p) {
         free(w);
         return false;
     }
-    uintptr_t *old_r = g_ppc_sv_read, *old_w = g_ppc_sv_write;
+    uintptr_t *old_r = p->sv_read, *old_w = p->sv_write;
     if (old_r) { // the device-entry records must not write into freed tables
         memory_dev_entries_forget(old_r);
         memory_dev_entries_forget(old_w);
     }
-    g_ppc_sv_read = r;
-    g_ppc_sv_write = w;
+    p->sv_read = r;
+    p->sv_write = w;
     g_mem_extra_write = w;
-    g_sv_pages = g_page_count;
-    memset(g_svt.n, 0, sizeof g_svt.n);
-    g_svt.over = 0;
+    mc->sv_pages = g_page_count;
+    memset(mc->svt.n, 0, sizeof mc->svt.n);
+    mc->svt.over = 0;
     ppc_update_active_maps(p); // the supervisor-translated mode now runs on them
     free(old_r);
     free(old_w);
@@ -269,26 +308,25 @@ static inline uint32_t tlbie_class_mask(const ppc_t *p) {
 // Invalidation
 // ============================================================
 
-void ppc_mmu_flush_fetch(void) {
-    g_ppc_fetch.span = 0;
-    g_ppc_fetch.blk = NULL;
-    g_ppc_fetch.fe = NULL;
-    memset(g_ppc_ftlb, 0, sizeof(g_ppc_ftlb));
+void ppc_mmu_flush_fetch(ppc_t *p) {
+    ppc_mmu_flush_fetch_window(p);
+    memset(p->ftlb, 0, sizeof(p->ftlb));
 }
 
 // The machine's memory map was selected: the translation caches and the fill
 // tracker describe whichever map was selected before, so the user tracker
 // goes back to its conservative state (the next invalidation zeroes
 // everything) and the caches refill.  The supervisor-translated arrays are
-// this file's own: their host pointers belong to the old map, so they go now.
-void ppc_mmu_caches_unknown(void) {
-    memset(g_ut.n, 0, sizeof g_ut.n);
-    g_ut.over = 0xFFFFu;
-    g_svt.over = 0xFFFFu;
-    soa_invalidate_all(&k_sv);
-    user_wok_clear_all();
-    memset(g_xtlb, 0, sizeof(g_xtlb));
-    ppc_mmu_flush_fetch();
+// this core's own: their host pointers belong to the old map, so they go now.
+void ppc_mmu_caches_unknown(ppc_t *p) {
+    ppc_mmu_cache_t *mc = p->mmu_cache;
+    memset(mc->ut.n, 0, sizeof mc->ut.n);
+    mc->ut.over = 0xFFFFu;
+    mc->svt.over = 0xFFFFu;
+    soa_invalidate_all(&mc->sv);
+    user_wok_clear_all(p);
+    memset(mc->xtlb, 0, sizeof(mc->xtlb));
+    ppc_mmu_flush_fetch(p);
 }
 
 // Memory-logpoint install/uninstall reshaped the watch arrays: drop the
@@ -296,33 +334,33 @@ void ppc_mmu_caches_unknown(void) {
 // EA to physical before ppc_dxlate_slow's keep-logical check can run.
 // (The installer zeroes the four SoA arrays itself; the supervisor-
 // translated ones go whole here.)
-void ppc_mmu_logpoints_changed(void) {
-    g_svt.over = 0xFFFFu;
-    soa_invalidate_all(&k_sv);
-    memset(g_xtlb, 0, sizeof(g_xtlb));
-    ppc_mmu_flush_fetch();
+void ppc_mmu_logpoints_changed(ppc_t *p) {
+    ppc_mmu_cache_t *mc = p->mmu_cache;
+    mc->svt.over = 0xFFFFu;
+    soa_invalidate_all(&mc->sv);
+    memset(mc->xtlb, 0, sizeof(mc->xtlb));
+    ppc_mmu_flush_fetch(p);
 }
 
 // Full invalidation: context change (BAT/SDR1 value change, HMC bank
 // remap, checkpoint restore).
 void ppc_mmu_invalidate_all(ppc_t *p) {
-    (void)p;
-    soa_invalidate_all(&k_user);
-    soa_invalidate_all(&k_sv);
-    memset(g_xtlb, 0, sizeof(g_xtlb));
-    ppc_mmu_flush_fetch();
+    ppc_mmu_cache_t *mc = p->mmu_cache;
+    soa_invalidate_all(&mc->user);
+    soa_invalidate_all(&mc->sv);
+    memset(mc->xtlb, 0, sizeof(mc->xtlb));
+    ppc_mmu_flush_fetch(p);
 }
 
 // Drop a tracker's fills in tlbie's congruence class, keeping the rest
 // listed.
-static void track_tlbie(fill_track_t *t, uintptr_t *r, uintptr_t *w, uint32_t pages, bool user, uint32_t mask,
-                        uint32_t cls) {
+static void track_tlbie(const soa_set_t *s, uint32_t mask, uint32_t cls) {
+    fill_track_t *t = s->t;
+    uintptr_t *r = *s->rd, *w = *s->wr;
+    uint32_t pages = *s->npages;
     for (uint32_t sg = 0; sg < 16; sg++) {
         if (t->over & (1u << sg)) {
-            if (user)
-                soa_zero_seg(&k_user, sg);
-            else
-                soa_zero_seg(&k_sv, sg);
+            soa_zero_seg(s, sg);
             continue;
         }
         uint32_t k = 0;
@@ -334,8 +372,8 @@ static void track_tlbie(fill_track_t *t, uintptr_t *r, uintptr_t *w, uint32_t pa
             }
             if (pg < pages) {
                 r[pg] = w[pg] = 0;
-                if (user)
-                    user_wok_zero(pg);
+                if (s->user)
+                    user_wok_zero(s->p, pg);
             }
         }
         t->n[sg] = (uint16_t)k;
@@ -350,17 +388,18 @@ static void track_tlbie(fill_track_t *t, uintptr_t *r, uintptr_t *w, uint32_t pa
 void ppc_mmu_tlbie(ppc_t *p, uint32_t ea) {
     uint32_t mask = tlbie_class_mask(p);
     uint32_t cls = (ea >> MEM_PAGE_SHIFT) & mask;
+    ppc_mmu_cache_t *mc = p->mmu_cache;
     if (g_user_read)
-        track_tlbie(&g_ut, g_user_read, g_user_write, g_page_count, true, mask, cls);
-    if (g_ppc_sv_read)
-        track_tlbie(&g_svt, g_ppc_sv_read, g_ppc_sv_write, g_sv_pages, false, mask, cls);
+        track_tlbie(&mc->user, mask, cls);
+    if (p->sv_read)
+        track_tlbie(&mc->sv, mask, cls);
     for (int i = 0; i < XTLB_SIZE; i++)
-        if (((g_xtlb[i].tag >> MEM_PAGE_SHIFT) & mask) == cls)
-            g_xtlb[i].tag = 0;
+        if (((mc->xtlb[i].tag >> MEM_PAGE_SHIFT) & mask) == cls)
+            mc->xtlb[i].tag = 0;
     for (int i = 0; i < PPC_FTLB_SIZE; i++)
-        if (((g_ppc_ftlb[i].tag >> MEM_PAGE_SHIFT) & mask) == cls)
-            g_ppc_ftlb[i].tag = 0;
-    g_ppc_fetch.span = 0;
+        if (((p->ftlb[i].tag >> MEM_PAGE_SHIFT) & mask) == cls)
+            p->ftlb[i].tag = 0;
+    p->fetch.span = 0;
 }
 
 // Recompute the which-segments-have-T=1 mask consulted by the inline
@@ -392,15 +431,16 @@ void ppc_set_sr(ppc_t *p, uint32_t n, uint32_t v) {
         return;
     p->sr[n] = v;
     ppc_recompute_sr_t_mask(p);
-    soa_zero_seg(&k_user, n);
-    soa_zero_seg(&k_sv, n);
+    ppc_mmu_cache_t *mc = p->mmu_cache;
+    soa_zero_seg(&mc->user, n);
+    soa_zero_seg(&mc->sv, n);
     for (int i = 0; i < XTLB_SIZE; i++)
-        if ((g_xtlb[i].tag >> 28) == n)
-            g_xtlb[i].tag = 0;
+        if ((mc->xtlb[i].tag >> 28) == n)
+            mc->xtlb[i].tag = 0;
     for (int i = 0; i < PPC_FTLB_SIZE; i++)
-        if ((g_ppc_ftlb[i].tag >> 28) == n)
-            g_ppc_ftlb[i].tag = 0;
-    ppc_mmu_flush_fetch_window();
+        if ((p->ftlb[i].tag >> 28) == n)
+            p->ftlb[i].tag = 0;
+    ppc_mmu_flush_fetch_window(p);
 }
 
 // ============================================================
@@ -824,7 +864,7 @@ static void soa_fill(const soa_set_t *s, ppc_t *p, uint32_t ea, uint32_t pa, boo
         track_add(s->t, lpage);
         memory_dev_entry_install(rd, lpage, d);
         if (s->user)
-            user_wok_set(lpage, 0);
+            user_wok_set(s->p, lpage, 0);
         if (write_ok)
             memory_dev_entry_install(wr, lpage, d);
         return;
@@ -835,7 +875,7 @@ static void soa_fill(const soa_set_t *s, ppc_t *p, uint32_t ea, uint32_t pa, boo
     // The write side: the same page except on a split page
     uintptr_t wadjusted = pe->host_wr ? MEM_RAM_ENTRY((uintptr_t)pe->host_wr - (lpage << MEM_PAGE_SHIFT)) : 0;
     if (s->user)
-        user_wok_set(lpage, (write_ok && pe->host_wr) ? wadjusted : 0);
+        user_wok_set(s->p, lpage, (write_ok && pe->host_wr) ? wadjusted : 0);
     if (write_ok && pe->host_wr) // refused on a predecoded code page (memory.h)
         wr[lpage] = memory_write_fill(lpage, pe->host_wr, wadjusted, s->wt);
 }
@@ -857,7 +897,7 @@ static void soa_phys_fallback(const soa_set_t *s, uint32_t pa, bool store) {
     else {
         (*s->rd)[ppage] = 0;
         if (s->user)
-            user_wok_zero(ppage);
+            user_wok_zero(s->p, ppage);
     }
 }
 
@@ -870,12 +910,12 @@ static void soa_phys_fallback(const soa_set_t *s, uint32_t pa, bool store) {
 static bool soa_try_logical(ppc_t *p, bool user, uint32_t ea, uint32_t pa, bool w_ok, bool store) {
     uint32_t lpage = ea >> MEM_PAGE_SHIFT;
     if (user) {
-        soa_fill(&k_user, p, ea, pa, w_ok);
+        soa_fill(&p->mmu_cache->user, p, ea, pa, w_ok);
         return (store ? g_user_write : g_user_read)[lpage] != 0;
     }
-    soa_fill(&k_sv, p, ea, pa, w_ok);
-    uintptr_t *tab = store ? g_ppc_sv_write : g_ppc_sv_read;
-    return tab && g_active_read == g_ppc_sv_read && tab[lpage];
+    soa_fill(&p->mmu_cache->sv, p, ea, pa, w_ok);
+    uintptr_t *tab = store ? p->sv_write : p->sv_read;
+    return tab && g_active_read == p->sv_read && tab[lpage];
 }
 
 // ============================================================
@@ -887,8 +927,9 @@ static bool soa_try_logical(ppc_t *p, bool user, uint32_t ea, uint32_t pa, bool 
 static void raise_dsi(ppc_t *p, uint32_t ea, uint32_t dsisr) {
     p->dar = ea;
     p->dsisr = dsisr;
-    LOG_OBJ(p->mmu_object, 4, "DSI: ea $%08X dsisr $%08X pc $%08X r14 $%08X r25 $%08X r28 $%08X r31 $%08X sr0 $%08X",
-            ea, dsisr, p->instruction_pc, p->gpr[14], p->gpr[25], p->gpr[28], p->gpr[31], p->sr[0]);
+    LOG_OBJ(p->wire.mmu_object, 4,
+            "DSI: ea $%08X dsisr $%08X pc $%08X r14 $%08X r25 $%08X r28 $%08X r31 $%08X sr0 $%08X", ea, dsisr,
+            p->instruction_pc, p->gpr[14], p->gpr[25], p->gpr[28], p->gpr[31], p->sr[0]);
     ppc_exception(p, PPC_VEC_DSI, 0, p->instruction_pc);
 }
 
@@ -945,7 +986,7 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
     // tag would cost tag space and buy nothing.  The invariant lives in two
     // other files, which is why it is written down here.
     uint32_t tag = (ea & 0xFFFFF000u) | (user ? 2u : 0u) | 1u;
-    xtlb_entry_t *te = &g_xtlb[(ea >> MEM_PAGE_SHIFT) & (XTLB_SIZE - 1)];
+    xtlb_entry_t *te = &p->mmu_cache->xtlb[(ea >> MEM_PAGE_SHIFT) & (XTLB_SIZE - 1)];
     if (!lp_watched && te->tag == tag && (!store || te->w_ok)) {
         // A device page served from the TLB gets its table entry, so the next
         // access to it skips this walk entirely.  So does RAM whose entry a
@@ -967,7 +1008,8 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
         }
         *addr = te->pa_page | (ea & 0xFFFu);
         if (dt)
-            soa_phys_fallback(user ? &k_user : &k_sv, *addr, store); // the slot may have refilled since the miss
+            soa_phys_fallback(user ? &p->mmu_cache->user : &p->mmu_cache->sv, *addr,
+                              store); // the slot may have refilled since the miss
         return false;
     }
 
@@ -1025,7 +1067,7 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
             *addr = ea;
             return false;
         }
-        soa_phys_fallback(user ? &k_user : &k_sv, out.pa, store);
+        soa_phys_fallback(user ? &p->mmu_cache->user : &p->mmu_cache->sv, out.pa, store);
     }
     // Not SoA-fillable (device page, logpointed, a store owing C):
     // cache in the translation TLB and access physically.
@@ -1041,11 +1083,11 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
 // user entry for ea -- the case ppc_dxlate_slow serves from it without a
 // walk -- return the host bytes, as that path would reach them, with its
 // side effect on the user write array.  NULL otherwise.
-uint8_t *ppc_mmu_user_store_host(uint32_t ea) {
+uint8_t *ppc_mmu_user_store_host(ppc_t *p, uint32_t ea) {
     if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[ea >> MEM_PAGE_SHIFT])
         return NULL;
     uint32_t tag = (ea & 0xFFFFF000u) | 2u | 1u;
-    const xtlb_entry_t *te = &g_xtlb[(ea >> MEM_PAGE_SHIFT) & (XTLB_SIZE - 1)];
+    const xtlb_entry_t *te = &p->mmu_cache->xtlb[(ea >> MEM_PAGE_SHIFT) & (XTLB_SIZE - 1)];
     if (te->tag != tag || !te->w_ok)
         return NULL;
     uint32_t pa = te->pa_page | (ea & 0xFFFu);
@@ -1057,7 +1099,7 @@ uint8_t *ppc_mmu_user_store_host(uint32_t ea) {
         return NULL;
     if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppage])
         return NULL;
-    soa_phys_fallback(&k_user, pa, true);
+    soa_phys_fallback(&p->mmu_cache->user, pa, true);
     return pe->host_wr + (pa & MEM_PAGE_MASK);
 }
 
@@ -1126,7 +1168,7 @@ int ppc_dxlate_dcbz(ppc_t *p, uint32_t iw, uint32_t *addr) {
             *addr = ea;
             return 0;
         }
-        soa_phys_fallback(user ? &k_user : &k_sv, out.pa, true);
+        soa_phys_fallback(user ? &p->mmu_cache->user : &p->mmu_cache->sv, out.pa, true);
     }
     *addr = out.pa;
     return 0;
@@ -1211,17 +1253,17 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     // write flushes the window, so a stale value cannot survive a mode
     // change.  Translation is unaffected (the munge stays inside the page).
     const uint32_t le_xor = (p->msr & PPC_MSR_LE) ? 4u : 0u;
-    g_ppc_fetch.le_xor = le_xor;
+    p->fetch.le_xor = le_xor;
 
     if (p->msr & PPC_MSR_IT) {
         // A fetch-TLB hit (its block is re-validated by the predecoded loop
         // before use)
-        if (ppc_fetch_window_hit(p->msr, pc)) {
-            *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ le_xor)));
+        if (ppc_fetch_window_hit(p, p->msr, pc)) {
+            *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ le_xor)));
             return true;
         }
         uint32_t tag = page | (user ? 2u : 0u) | 1u;
-        ppc_ftlb_entry_t *fe = &g_ppc_ftlb[(pc >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
+        ppc_ftlb_entry_t *fe = &p->ftlb[(pc >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
         xl_out_t out;
         xl_result_t res = xlate(p, pc, user, false, true, true, false, &out, NULL);
         if (res == XL_IOSEG || res == XL_NOEXEC) {
@@ -1262,11 +1304,11 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
             fe->tag = tag;
             fe->host_adjust = adj;
             fe->blk = NULL; // a new mapping: the block is looked up afresh
-            g_ppc_fetch.lo = page;
-            g_ppc_fetch.span = MEM_PAGE_SIZE;
-            g_ppc_fetch.host_adjust = adj;
-            g_ppc_fetch.blk = NULL;
-            g_ppc_fetch.fe = fe;
+            p->fetch.lo = page;
+            p->fetch.span = MEM_PAGE_SIZE;
+            p->fetch.host_adjust = adj;
+            p->fetch.blk = NULL;
+            p->fetch.fe = fe;
             *iw = LOAD_BE32((uint8_t *)(adj + (pc ^ le_xor)));
             return true;
         }
@@ -1276,12 +1318,12 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
         bool watched = (g_mem_logpoint_page_count && g_mem_logpoint_page_count[ppg]) ||
                        (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppg]);
         if (host && !watched) {
-            g_ppc_fetch.lo = page;
-            g_ppc_fetch.span = MEM_PAGE_SIZE;
-            g_ppc_fetch.host_adjust = (uintptr_t)host - page;
-            g_ppc_fetch.blk = NULL;
-            g_ppc_fetch.fe = NULL; // real mode: no fetch-TLB entry behind the window
-            *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ le_xor)));
+            p->fetch.lo = page;
+            p->fetch.span = MEM_PAGE_SIZE;
+            p->fetch.host_adjust = (uintptr_t)host - page;
+            p->fetch.blk = NULL;
+            p->fetch.fe = NULL; // real mode: no fetch-TLB entry behind the window
+            *iw = LOAD_BE32((uint8_t *)(p->fetch.host_adjust + (pc ^ le_xor)));
             return true;
         }
     }
@@ -1289,9 +1331,9 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     // Not host-backed (device window) or memory-logpointed: single-word
     // fetch through the physical slow path so logpoints and device
     // semantics stay honest.  No window: every fetch here re-resolves.
-    g_ppc_fetch.span = 0;
-    g_ppc_fetch.blk = NULL;
-    g_ppc_fetch.fe = NULL;
+    p->fetch.span = 0;
+    p->fetch.blk = NULL;
+    p->fetch.fe = NULL;
     *iw = memory_read_uint32_slow((pa ^ le_xor) & g_address_mask);
     return !g_bus_error_pending;
 }
@@ -1367,3 +1409,224 @@ uint32_t ppc_mmu_translate_mac(ppc_t *p, uint32_t ea, bool *ok) {
         *ok = false;
     return ea;
 }
+
+// === machine.cpu.mmu ========================================================
+// Debug window into the 601/604 translation: side-effect-free translate,
+// walk and map, the page-table entry decoder and a translated peek -- the
+// same methods and result shapes as every other MMU kind (debug_mmu.h), so
+// tests and debugging reach the 68k world's logical memory without knowing
+// the HTAB layout.
+
+// The PowerPC's debugger translation (debug_mmu_xlate_fn): data side unless
+// `fetch`, which takes the instruction-side rules (the IBATs, MSR[IT]).
+static void ppc_mmu_xlate(void *ctx, uint32_t addr, bool supervisor, bool fetch, mmu_xlate_t *out, mmu_trace_t *trace) {
+    ppc_mmu_debug_translate((ppc_t *)ctx, addr, !fetch, !supervisor, out, trace);
+}
+
+// translate(addr, [supervisor], [fetch]) -> {phys, valid, via, access}.
+// Omitted `supervisor` means the current MSR[PR].
+static DEF_METHOD(mmu_method_translate) {
+    ppc_t *p = (ppc_t *)object_data(self);
+    if (!p)
+        return val_err("cpu not initialised");
+    return debug_mmu_translate(ppc_mmu_xlate, p, (p->msr & PPC_MSR_PR) == 0, argc, argv);
+}
+
+// walk(addr, [supervisor], [fetch]) -> translate's map plus the steps: the
+// segment register, the BAT file and each PTE group searched, in the
+// model's order (601: segment, BATs, page table; 604: BATs, segment, page
+// table).
+static DEF_METHOD(mmu_method_walk) {
+    ppc_t *p = (ppc_t *)object_data(self);
+    if (!p)
+        return val_err("cpu not initialised");
+    return debug_mmu_walk(ppc_mmu_xlate, p, (p->msr & PPC_MSR_PR) == 0, argc, argv);
+}
+
+// map([start], [end], [supervisor], [fetch], [limit]) -> the mapped runs of
+// the current context (the segment registers' VSIDs).
+static DEF_METHOD(mmu_method_map) {
+    ppc_t *p = (ppc_t *)object_data(self);
+    if (!p)
+        return val_err("cpu not initialised");
+    return debug_mmu_map(ppc_mmu_xlate, p, (p->msr & PPC_MSR_PR) == 0, 1ull << 32, 12, argc, argv);
+}
+
+// descriptor(addr, [count], [format]) -> decoded 8-byte page-table entries
+// at a physical address (eight make a PTE group).  A valid entry whose VSID
+// a segment register currently holds also gets `ea`, the effective page
+// address it maps: the page index's low bits come back out of the hash
+// that placed the entry in its group.
+static DEF_METHOD(mmu_method_descriptor) {
+    ppc_t *p = (ppc_t *)object_data(self);
+    if (!p)
+        return val_err("cpu not initialised");
+    uint32_t addr = (uint32_t)argv[0].u & ~7u; // PTEs are 8-byte aligned
+    uint32_t count = debug_mmu_desc_count(argc, argv);
+    value_t *items = NULL;
+    size_t len = 0, cap = 0;
+    for (uint32_t i = 0; i < count; i++, addr += 8) {
+        uint32_t hi = memory_debug_read_uint32(addr);
+        uint32_t lo = memory_debug_read_uint32(addr + 4);
+        bool v = (hi >> 31) != 0;
+        value_map_builder_t *b = val_map_new();
+        debug_mmu_put_hex(b, "addr", addr);
+        debug_mmu_put_hex(b, "desc", hi);
+        debug_mmu_put_hex(b, "desc_lo", lo);
+        val_map_put(b, "type", val_str(v ? "page" : "invalid"));
+        if (v) {
+            uint32_t vsid = (hi >> 7) & 0x00FFFFFFu;
+            bool h = (hi >> 6) & 1u;
+            uint32_t api = hi & 0x3Fu;
+            debug_mmu_put_hex(b, "vsid", vsid);
+            debug_mmu_put_bool(b, "h", h);
+            val_map_put(b, "api", val_uint(4, api));
+            debug_mmu_put_hex(b, "phys", lo & 0xFFFFF000u);
+            debug_mmu_put_bool(b, "r", (lo >> 8) & 1u);
+            debug_mmu_put_bool(b, "c", (lo >> 7) & 1u);
+            val_map_put(b, "wimg", val_uint(4, (lo >> 3) & 0xFu));
+            val_map_put(b, "pp", val_uint(4, lo & 3u));
+            // Reverse the hash: the group's address holds the low ten hash
+            // bits (complemented for a secondary entry), and hash = VSID ^
+            // page index, so the page index is those bits ^ the VSID's low
+            // ten, under the API's top six.
+            uint32_t hs = (addr >> 6) & 0x3FFu;
+            if (h)
+                hs = ~hs & 0x3FFu;
+            uint32_t page_idx = (api << 10) | ((hs ^ vsid) & 0x3FFu);
+            for (int sr = 0; sr < 16; sr++) {
+                if (!(p->sr[sr] & 0x80000000u) && (p->sr[sr] & 0x00FFFFFFu) == vsid) {
+                    debug_mmu_put_hex(b, "ea", ((uint32_t)sr << 28) | (page_idx << 12));
+                    break;
+                }
+            }
+        }
+        val_list_push(&items, &len, &cap, val_map_finish(b));
+    }
+    return val_list(items, len);
+}
+
+// Translate one peek address on the data side at the CPU's live MSR[DR] and
+// MSR[PR].  With MSR[DR] clear that is the identity (logical = physical),
+// except in a 601 T=1 segment, as the hardware sees it.  A miss is an error
+// naming the address asked for and the reason.
+static bool ppc_peek_translate(ppc_t *p, uint32_t ea, uint32_t *pa, value_t *err) {
+    bool ok;
+    const char *via = NULL;
+    *pa = ppc_mmu_translate_debug_ex(p, ea, true, (p->msr & PPC_MSR_PR) != 0, &ok, &via);
+    if (ok)
+        return true;
+    const char *why = (via && strcmp(via, "segment") == 0) ? "T=1 direct-store segment" : "no page-table entry";
+    *err = val_err("peek: no translation for $%08X (%s, MSR[DR]=%d)", ea, why, (p->msr & PPC_MSR_DT) ? 1 : 0);
+    return false;
+}
+
+// One peek read: "logical" goes through the data-side translation (above),
+// "physical" reads the address as is.  Within one 4 KB page one translation
+// covers every byte, so the read is made at full width, exactly as
+// machine.memory.peek reads that physical address (a device register
+// answers at its own width; unbacked space reads as all ones).  A read that
+// straddles a page translates byte by byte.
+static value_t ppc_peek_read(void *ctx, uint32_t addr, unsigned size, bool physical, uint32_t *out) {
+    ppc_t *p = (ppc_t *)ctx;
+    value_t err;
+    if ((addr & 0xFFFu) <= 0x1000u - size) {
+        uint32_t pa = addr;
+        if (!physical && !ppc_peek_translate(p, addr, &pa, &err))
+            return err;
+        *out = size == 1   ? memory_debug_read_uint8(pa)
+               : size == 2 ? memory_debug_read_uint16(pa)
+                           : memory_debug_read_uint32(pa);
+        return val_none();
+    }
+    uint32_t raw = 0;
+    for (uint32_t i = 0; i < size; i++) {
+        uint32_t pa = addr + i;
+        if (!physical && !ppc_peek_translate(p, addr + i, &pa, &err))
+            return err;
+        raw = (raw << 8) | memory_debug_read_uint8(pa);
+    }
+    *out = raw;
+    return val_none();
+}
+
+// peek(addr, [size], [space]) -> the value, big-endian (debug_mmu_peek).
+// (machine.memory.peek on a PowerPC machine is physical; this is the
+// logical read a debugger wants.)
+static DEF_METHOD(mmu_method_peek) {
+    ppc_t *p = (ppc_t *)object_data(self);
+    if (!p)
+        return val_err("cpu not initialised");
+    return debug_mmu_peek(ppc_peek_read, p, argc, argv);
+}
+
+// descriptor formats: the one PowerPC page-table entry layout.
+static const char *const ppc_desc_formats[] = {"pte", NULL};
+
+static const arg_decl_t mmu_desc_args[] = {
+    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "physical address of the first entry"},
+    {.name = "count",
+     .kind = VK_UINT,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .default_value = &debug_mmu_desc_count_default,
+     .doc = "how many consecutive entries (8 = one PTE group; at most 256)"},
+    {.name = "format",
+     .kind = VK_ENUM,
+     .enum_values = ppc_desc_formats,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "\"pte\", the one PowerPC entry layout (accepted for the uniform signature)",
+     .default_doc = "pte"},
+};
+static const arg_decl_t mmu_peek_args[DEBUG_MMU_PEEK_NARGS] =
+    DEBUG_MMU_PEEK_ARGS("effective (logical) address", "\"logical\" or \"physical\"");
+
+static const member_t ppc_mmu_members[] = {
+    {.kind = MK_METHOD,
+     .name = "translate",
+     .examples = EXAMPLES("machine.cpu.mmu.translate 0x5fff8000"),
+     .doc = "Translate an address, side-effect-free (same shape on every MMU kind)",
+     .method = {.result_doc = "{phys, valid, via, access}",
+                .args = debug_mmu_xlate_args,
+                .nargs = DEBUG_MMU_XLATE_NARGS,
+                .result = VK_MAP,
+                .fn = mmu_method_translate}},
+    {.kind = MK_METHOD,
+     .name = "walk",
+     .examples = EXAMPLES("machine.cpu.mmu.walk 0x5fff8000", "machine.cpu.mmu.walk 0x2000 supervisor=false"),
+     .doc = "Translate an address and show every step: segment register, BATs, each PTE group searched",
+     .method = {.result_doc = "{phys, valid, via, access, steps: [{step, outcome, ...}]}",
+                .args = debug_mmu_xlate_args,
+                .nargs = DEBUG_MMU_XLATE_NARGS,
+                .result = VK_MAP,
+                .fn = mmu_method_walk}},
+    {.kind = MK_METHOD,
+     .name = "map",
+     .examples = EXAMPLES("machine.cpu.mmu.map", "machine.cpu.mmu.map 0 0x10000000 supervisor=false"),
+     .doc = "List the mapped address ranges: runs that translate linearly with the same via and access",
+     .method = {.result_doc = "[{start, size, phys, via, access}]",
+                .args = debug_mmu_map_args,
+                .nargs = DEBUG_MMU_MAP_NARGS,
+                .result = VK_LIST,
+                .fn = mmu_method_map}},
+    {.kind = MK_METHOD,
+     .name = "descriptor",
+     .examples = EXAMPLES("machine.cpu.mmu.descriptor 0x00F00000 8"),
+     .doc = "Decode raw page-table entries at a physical address",
+     .method = {.result_doc = "[{addr, desc, desc_lo, type, vsid, h, api, phys, r, c, wimg, pp, ea?}]",
+                .args = mmu_desc_args,
+                .nargs = 3,
+                .result = VK_LIST,
+                .fn = mmu_method_descriptor}},
+    {.kind = MK_METHOD,
+     .name = "peek",
+     .examples = EXAMPLES("machine.cpu.mmu.peek 0x5fff8000", "machine.cpu.mmu.peek 0x3000 2 physical"),
+     .doc = "Read memory, logical (through the translation) or physical; side-effect-free",
+     .method = {.args = mmu_peek_args, .nargs = DEBUG_MMU_PEEK_NARGS, .result = VK_UINT, .fn = mmu_method_peek}},
+};
+
+const class_desc_t ppc_mmu_class = {
+    .name = "ppc_mmu",
+    .doc = "The PowerPC MMU: translate, walk, map, descriptor and peek over the BATs, segments and page table",
+    .members = ppc_mmu_members,
+    .n_members = sizeof(ppc_mmu_members) / sizeof(ppc_mmu_members[0]),
+};

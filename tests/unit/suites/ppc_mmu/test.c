@@ -49,7 +49,7 @@ static void run_at(uint32_t addr, int n) {
 // vectors land at $00000xxx (mapped RAM), translation off.  The model is
 // pinned: ppc_reset preserves cpu_model and the 604 section flips it.
 static void fresh(void) {
-    P->cpu_model = CPU_MODEL_PPC601;
+    P->wire.cpu_model = CPU_MODEL_PPC601;
     ppc_reset(P);
     P->msr = PPC_MSR_ME | PPC_MSR_FP;
     ppc_update_active_maps(P);
@@ -461,7 +461,7 @@ static void test_ioseg_error(void) {
 
 // Reset into the 604 model, low vectors, translation off.
 static void fresh604(void) {
-    P->cpu_model = CPU_MODEL_PPC604;
+    P->wire.cpu_model = CPU_MODEL_PPC604;
     ppc_reset(P);
     P->msr = PPC_MSR_ME | PPC_MSR_FP;
     ppc_update_active_maps(P);

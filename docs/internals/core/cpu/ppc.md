@@ -15,7 +15,8 @@ reference) and the predecoded executor (`ppc_pd_run.h`,
 [predecode.md](predecode.md) §3.9-§3.10, the default), and in the wasm
 builds a third: hot pages translated to WebAssembly
 ([ppc/ppc_jit.md](ppc/ppc_jit.md); on by default there, kernel code
-included).  Little-endian mode runs on the switch core's generic step.
+included).  Little-endian mode and traced code (MSR[SE]/[BE]) run on the
+switch core's generic step.
 
 Sources of truth: Motorola/IBM, *PowerPC 601 RISC Microprocessor User's
 Manual*, 1995 (MPC601UM/AD) for the 601; *PowerPC 604 RISC Microprocessor
@@ -33,9 +34,9 @@ drift out of sync and each cross-checks the other.
 | File | Contents |
 |---|---|
 | `ppc.h` | public surface: `ppc_t` (opaque), init/reset/run, sched-if and debug-if adapters, external-interrupt line |
-| `ppc_internal.h` | the `ppc_t` state (POD, pointers last), MSR/XER/vector constants, shared inline helpers (the fused load/store fast path, the interrupt predicate) |
+| `ppc_internal.h` | `ppc_t` in its three parts (see "The core's state" below), MSR/XER/vector constants, shared inline helpers (the fused load/store fast path, the interrupt predicate) |
 | `ppc_fields.h` | the instruction-field macros and branch-target decode, dependency-free (shared with the standalone disassembler) |
-| `ppc.c` | lifecycle, checkpoint, exception machinery, SPR file, `machine.cpu` object class, `$` aliases |
+| `ppc.c` | lifecycle, checkpoint, exception machinery (trace included), SPR file, `machine.cpu` object class, `$` aliases |
 | `ppc_spr.h` | **the SPR table**: one X-macro row per SPR number (name, what mfspr and mtspr do with it, its `ppc_t` field, privilege, models); `ppc_mfspr`/`ppc_mtspr`'s plain arms, the disassembler's SPR names, the translator's SPR set and the SPR attributes' slots are generated from it, and the `ppc_750` suite checks the rows against the hand-written arms; dependency-free |
 | `ppc_decode.h` | **the shared decode tree** — an include-guard-free template configured via `PPC_DECODER_*` macros with one `OP_`-prefixed leaf per instruction; carries the validity rules (BO forms, the reserved fields of the rows that check them, `sc` and its 601-only POWER forms) so both includers agree by construction |
 | `ppc_ops.h` | the emulator's overloads: factored bodies (carry/overflow, compares, branch conditions, alignment) + the one-liner `OP_` table |
@@ -44,10 +45,10 @@ drift out of sync and each cross-checks the other.
 | `ppc_pd_run.h` | the predecoded sprint loop (one function, included once by `ppc_run.c`) |
 | `ppc_pd_classify.h` | the decode tree's classifier instantiation: a word to its predecoded entry (T0 id, or the T1 leaf) |
 | `ppc_pd_ids.h` | the predecoded tier's T0 ids |
-| `ppc_jit.c`, `ppc_jit.h` | the translation tier (wasm builds only; the `jit` node in every build), see [ppc/ppc_jit.md](ppc/ppc_jit.md) |
+| `ppc_jit.c`, `ppc_jit.h` | the translation tier (runs in wasm builds only; every build compiles it, and the `ppc_jit` unit suite emits and validates its modules natively), see [ppc/ppc_jit.md](ppc/ppc_jit.md) |
 | `ppc_jit_classify.h` | the tree's fourth instantiation: the translation tier's classifier (`ppc_jit.c`, see [ppc/ppc_jit.md](ppc/ppc_jit.md)); host code, so the `ppc_jit_classify` unit suite runs it natively |
-| `ppc_mmu.c` | the 601/604/750 MMU front end: T=1 segments, the 601 BATs and the 604's split BAT files, hashed page table search, the translation caches and their invalidation (see below) |
-| `ppc_fpu.c` | FP bodies: single↔double conversions, compares, the FPSCR-instruction write rules, and the arithmetic wrappers (writeback/CR1/precise-trap delivery) |
+| `ppc_mmu.c` | the 601/604/750 MMU front end: T=1 segments, the 601 BATs and the 604's split BAT files, hashed page table search, the translation caches and their invalidation (see below), and the `machine.cpu.mmu` debug node |
+| `ppc_fpu.c` | FP bodies: single↔double conversions, compares, the FPSCR-instruction write rules, and the arithmetic wrappers (writeback/CR1/precise-trap delivery), and the `machine.cpu.fpu` node |
 | `ppc_softfp.c/.h` | **the FPU arithmetic kernel**: integer-only IEEE 754 with the full FPSCR status model — pure functions of (operands, FPSCR), dependency-free (the `ppc_disasm` precedent) |
 | `ppc_disasm.c/.h` | the second instantiation of the same tree with sprintf-style `ASM(…)` overloads; dependency-free (`tools/disasm --arch ppc`) |
 
@@ -69,6 +70,52 @@ the 68K decoders: burn-down counter, `g_bus_error_instr_ptr` fault-exit,
 deferred fault delivered in the epilogue as a machine check (601UM §5.4.2,
 the TEA path).
 
+### The core's state
+
+`ppc_t` (`ppc_internal.h`) has three parts:
+
+- **the processor state**, first: the architected registers and the
+  execution state (reservation, nap/doze, the pending power-on reset, the
+  held cache lines, the RTC/TB/DEC rebase points).  It is plain data; a
+  hard reset zeroes it whole (`memset` up to `wire`) and the checkpoint
+  saves it whole (`CHECKPOINT_PREFIX(ppc_t, wire)`);
+- **the wiring** (`ppc_wiring_t wire`): what the core was built with and
+  what drives it — the model, the profile's PVR/HID1 straps, the time
+  binding (`tick_mul/tick_div`), the external-interrupt line's level, the
+  object nodes, the scheduler and the decrementer's event.  A reset leaves
+  it alone (a reset line does not unbind a CPU from its oscillator or its
+  interrupt controller, which reports only transitions); the checkpoint
+  carries `ext_irq` after the prefix, and the rest is the build's;
+- **the derived state**: the fetch window and fetch TLB, the
+  supervisor-translated arrays, the translation tier's `user_wok` shadow,
+  the MMU's other caches (`mmu_cache`, allocated with the core), the last
+  `rfi` target, the physical-decode generation the translation tier keys
+  its real-mode code on, and `ppc_ticks_now`'s carried division.  Per
+  core, never saved, rebuilt lazily; `ppc_delete` frees it.
+
+Nothing about a core is process-global: two cores keep separate caches (the
+`ppc` unit suite runs two at once).  The translation tier is the exception:
+its regions and module table are the tier's own (one per process), keyed to
+the core they were made for and dropped when another one enters.
+
+### Trace
+
+MSR[SE] (single-step) and, on the 604 and 750, MSR[BE] (branch trace) are
+delivered by the generic step (`ppc_step_generic`, `ppc_trace_check`):
+after an instruction that started with either bit set and completed
+without an exception, the core takes the trace exception with SRR0 at the
+next instruction — $02000 on the 601 (its run-mode/trace vector, 601UM
+§5.4.12), $00D00 on the 604 and 750 (PEM §6.4.11).  Not traced: `rfi`, an
+instruction that took an exception (every exception entry clears SE and
+BE), an instruction that cleared SE (601UM §5.4.12.1: trace mode ends at
+once), and on the 750 `isync` (750UM §4.5.11).  BE traces every branch,
+taken or not.  SRR1[0-15] is clear on the 601 and the 750; on the 604 it
+describes the instruction (604UM Table 4-10: bits 0-2 = 010, a load, a
+store, `lswx`/`stswx`, an `mtspr` to SDR1/EAR/HID0/PIR/a BAT or a
+segment-register move, a taken branch).  The predecoded loop runs traced
+code on the generic step, as it does little-endian code, and the
+translation tier declines it.  IABR and DABR are stored only.
+
 ### The (PR, DT)-keyed SoA discipline
 
 Unlike the 68K cores (whose supervisor/user arrays are both filled by the
@@ -78,8 +125,8 @@ bus-side MMU), the 601 core splits the two array pairs by ROLE:
   view** (filled lazily from the claims as pages are touched);
 - the **user arrays belong to the MMU front end**, which fills them with
   LOGICAL page mappings as translated user-mode accesses succeed;
-- a third pair, the **supervisor-translated arrays** (`g_ppc_sv_read/write`,
-  private to `ppc_mmu.c`), holds the same kind of LOGICAL fills for
+- a third pair, the **supervisor-translated arrays** (`ppc_t.sv_read/sv_write`,
+  the core's own, kept by `ppc_mmu.c`), holds the same kind of LOGICAL fills for
   supervisor accesses with translation on -- a kernel that runs with
   MSR[DR] set (Mac OS X, Linux, the BSDs, AIX, NT).
 
@@ -165,9 +212,12 @@ in memory.c to keep their hands off the user arrays.
   segment-register value at fill so `mtsr` need not scan (no gain: the
   scans are about 2.3 % of the Mac OS X warm round, and the fetch TLB
   would keep its scan anyway, because translated code reads its entries).
-  An MSR write drops only the window, never the fetch TLB.  All of it lives in file statics — NOT
-  in the checkpointed `ppc_t` blob (host pointers in the stream would
-  break checkpoint byte-determinism) — and rebuilds lazily after restore.
+  An MSR write drops only the window, never the fetch TLB.  All of it is
+  per core, in the derived part of `ppc_t` (the fetch window and TLB, the
+  supervisor-translated arrays) and the `ppc_mmu_cache_t` beside it (the
+  translation TLB, the fill lists) — outside the checkpointed state (host
+  pointers in the stream would break checkpoint byte-determinism) — and
+  rebuilds lazily after restore.
 - **Debug surface**: `machine.cpu.mmu.translate(ea, [supervisor], [fetch])`
   returns `{phys, valid, via, access}` (`via` is identity / bat / segment /
   page); `walk` adds the steps — the segment register, the BAT file and each
@@ -311,7 +361,7 @@ precedent).  The deltas, each keyed on `cpu_model`:
   byte/halfword/word (`ppc_le_ea`), a doubleword FP transfer becomes two
   munged word accesses with the high word at the higher LE address
   (`ppc_le_ld64/st64`), and instruction fetch munges like a word load
-  (`g_ppc_fetch.le_xor`, refreshed on every refill — every MSR write
+  (`ppc_t.fetch.le_xor`, refreshed on every refill — every MSR write
   flushes the window).  Memory therefore holds the LE program's image with
   each doubleword byte-reversed (code: the two words of each doubleword
   swapped).  Any access that is not naturally aligned, and every
@@ -341,9 +391,8 @@ precedent).  The deltas, each keyed on `cpu_model`:
 - **Fault images**: ISI HTAB miss sets SRR1 bit 1 alone ($40000000);
   direct-store fetches set SRR1[3]; direct-store data accesses take a DSI
   with DSISR bit 0 (bit 5 for lwarx/stwcx./eciwx/ecowx) — there is no
-  $00A00 vector.  The trace vector is $00D00 and $00F00 is the (never
-  firing) performance monitor; neither model delivers trace today
-  (MSR[SE]/[BE] are storage-only).  A TEA machine check sets SRR1[13],
+  $00A00 vector.  The trace vector is $00D00 (see "Trace" below) and
+  $00F00 is the (never firing) performance monitor.  A TEA machine check sets SRR1[13],
   zeroes SRR1[30], and clears MSR[ME] (604UM Table 4-8).
 - **Alignment** (604UM §4.5.6): only FP loads/stores, lmw/stmw,
   lwarx/stwcx. and eciwx/ecowx require word alignment; every other
