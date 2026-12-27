@@ -142,16 +142,22 @@ static const reg_port8_t av_ymca_port = {.read = av_ymca_read, .write = av_ymca_
 // differs only for an access through the island's mirror).
 #define AV_MUNI_ISLAND_OFF 0x30000u
 
+// Without MUNI (a 660AV with no NuBus adapter) the whole window bus-errors:
+// nothing answers it.  BlkAttmpt (_SlotBlockXferCtl's read-modify-write)
+// reads back the mask it was given shifted left by one -- bit n = slot n.
 static uint8_t av_muni_read(void *board, unsigned win_off, bool peek) {
     av_board_state_t *st = board;
     uint32_t off = win_off & 0x3FFu;
     uint32_t reg = off & ~3u;
-    if (reg == AV_MUNI_CONTROL && !st->desc->muni_present) {
+    if (!st->desc->muni_present) {
         if (!peek)
             memory_signal_bus_error(AV_MUNI_ISLAND_OFF + off, false);
         return 0xFF;
     }
-    uint32_t v = (reg == AV_MUNI_CONTROL) ? st->muni_control : (reg == AV_MUNI_INTCNTRL) ? st->muni_intcntrl : 0;
+    uint32_t v = (reg == AV_MUNI_CONTROL)     ? st->muni_control
+                 : (reg == AV_MUNI_INTCNTRL)  ? st->muni_intcntrl
+                 : (reg == AV_MUNI_BLKATTMPT) ? st->muni_blkattmpt << 1
+                                              : 0;
     return be_lane8(v, off & 3);
 }
 
@@ -160,16 +166,19 @@ static void av_muni_write(void *board, unsigned win_off, uint8_t value) {
     uint32_t off = win_off & 0x3FFu;
     uint32_t reg = off & ~3u;
     unsigned lane = off & 3u;
+    if (!st->desc->muni_present) {
+        memory_signal_bus_error(AV_MUNI_ISLAND_OFF + off, true);
+        return;
+    }
     if (reg == AV_MUNI_CONTROL) {
-        if (!st->desc->muni_present) {
-            memory_signal_bus_error(AV_MUNI_ISLAND_OFF + off, true);
-            return;
-        }
         be_lane8_set(&st->muni_control, lane, value);
         LOG(2, "MUNI Control = $%08X (pc=%08X)", st->muni_control, cpu_get_pc(st->cfg->cpu));
     } else if (reg == AV_MUNI_INTCNTRL) {
         be_lane8_set(&st->muni_intcntrl, lane, value);
         LOG(2, "MUNI IntCntrl = $%08X (pc=%08X)", st->muni_intcntrl, cpu_get_pc(st->cfg->cpu));
+    } else if (reg == AV_MUNI_BLKATTMPT) {
+        be_lane8_set(&st->muni_blkattmpt, lane, value);
+        LOG(2, "MUNI BlkAttmpt = $%08X (pc=%08X)", st->muni_blkattmpt, cpu_get_pc(st->cfg->cpu));
     }
 }
 
@@ -257,6 +266,18 @@ void av_update_ipl(config_t *cfg, int source, bool active) {
     machine_irq_update(cfg, av_irq_routes_tbl, source, active);
 }
 
+// The PSC's interrupt outputs (av_psc_ipl) into the router, one CPU source
+// each: its VIA2 window at IPL 2, its level registers at IPL 3-6.
+#define AV_PSC_IPL_RX(name, source)                                                                                    \
+    static void name(void *rx, bool active) {                                                                          \
+        av_update_ipl(((av_board_state_t *)rx)->cfg, (source), active);                                                \
+    }
+AV_PSC_IPL_RX(av_psc_via2_rx, AV_IRQ_VIA2)
+AV_PSC_IPL_RX(av_psc_l3_rx, AV_IRQ_L3)
+AV_PSC_IPL_RX(av_psc_l4_rx, AV_IRQ_L4)
+AV_PSC_IPL_RX(av_psc_l5_rx, AV_IRQ_L5)
+AV_PSC_IPL_RX(av_psc_l6_rx, AV_IRQ_L6)
+
 // VIA1 interrupt line → IPL 1 (the board is the context).
 static void av_via1_irq(void *board, bool active) {
     av_update_ipl(((av_board_state_t *)board)->cfg, AV_IRQ_VIA1, active);
@@ -273,9 +294,7 @@ static void av_via1_irq(void *board, bool active) {
 // and inverts, the register reading active-LOW).  So bit = slot - $9, and
 // av_psc_slot_source owns the inversion.
 //
-// No AV board declares a slot table yet (.slots = NULL on both, "declared but
-// unpopulated"), so nothing reaches this today.  It exists so the first AV
-// declaration-ROM card does not have to discover that its /NMRQ went nowhere.
+// The 840AV declares its three slots (q840av.c); the 660AV has none.
 static void av_nubus_slot_irq(void *board, int slot, bool active) {
     int bit = slot - 0x9;
     if (bit < 3 || bit > 5) // only C/D/E exist on this family
@@ -529,7 +548,8 @@ static void av_ymca_split(av_board_state_t *st) {
 static void av_ymca_remap(av_board_state_t *st) {
     if (st->overlay.armed)
         return;
-    m68k_board_ram_window_t w[AV_YMCA_BANK_COUNT];
+    uint8_t *image = ram_native_pointer(st->cfg->memory_map, 0);
+    ram_window_t w[AV_YMCA_BANK_COUNT];
     int n = 0;
     for (int b = 0; b < AV_YMCA_BANK_COUNT; b++) {
         uint32_t boundary = 0, code = 0;
@@ -540,9 +560,9 @@ static void av_ymca_remap(av_board_state_t *st) {
         if (!code || !st->bank_size[b])
             continue;
         uint32_t window = 1u << (20 + (code > 5 ? 5 : code) - 1);
-        w[n++] = (m68k_board_ram_window_t){boundary << 20, window, st->bank_image_off[b], st->bank_size[b]};
+        w[n++] = (ram_window_t){boundary << 20, window, image + st->bank_image_off[b], st->bank_size[b]};
     }
-    m68k_board_ram_decode(&st->ram, w, n, NULL);
+    ram_banks_decode(&st->ram, w, n);
 }
 
 // The overlay's change hook: a drop decodes the RAM.
@@ -565,24 +585,6 @@ static void av_overlay_changed(void *owner, bool armed) {
 // Devices the board builds (machine_build.h)
 // ============================================================
 
-static void av_civic_life_save(void *self, checkpoint_t *cp) {
-    av_civic_checkpoint((av_civic_t *)self, cp);
-}
-static void av_civic_life_load(void *self, checkpoint_t *cp) {
-    av_civic_load((av_civic_t *)self, cp);
-}
-static bool av_civic_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
-    (void)params, (void)facts;
-    const uint64_t sizes[] = {av_civic_registers_size(), AV_CIVIC_VRAM_SIZE};
-    return checkpoint_check_record_sizes(cp, path, sizes, 2);
-}
-
-// Power-on: VRAM lost and the first picture black (a restore loads real
-// pixels), the frame clock running.
-static void part_power_on_av_civic(void *obj) {
-    av_civic_power_on((av_civic_t *)obj);
-}
-
 // The MACE (a mace_class object, its data the core), on PSC DMA channels 1
 // and 2 and level 3, with the address PROM; the board cables its AAUI port to
 // the AppleTalk network (av_enet_connect).
@@ -599,48 +601,6 @@ static void av_mace_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t av_mace_build = {.construct = av_mace_construct, .destroy = av_mace_destroy};
 
-// CIVIC + Sebastian video (Hi-Res 640x480 monitor, 2 MB VRAM).  On /RESET
-// its sync goes off until the ROM re-enables video.
-static void av_civic_life_reset(void *self) {
-    av_civic_reset(self);
-}
-static const object_life_t av_civic_life = {.save = av_civic_life_save,
-                                            .load = av_civic_life_load,
-                                            .check = av_civic_life_check,
-                                            .power_on = part_power_on_av_civic,
-                                            .reset = av_civic_life_reset};
-// Its scanout as the machine's display (display_role_ops_t).
-static display_t *av_civic_role_display(void *self) {
-    return av_civic_display(self);
-}
-static const display_role_ops_t av_civic_display_role = {.display = av_civic_role_display};
-static void *av_civic_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    // The built-in port's sense lines, the strap the description gives
-    return av_civic_init(cfg, (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE));
-}
-static void av_civic_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_civic_delete(state);
-}
-static const object_build_ops_t av_civic_build = {.construct = av_civic_construct, .destroy = av_civic_destroy};
-// The frame clock (saved)
-static const event_decl_t av_civic_events[] = {
-    {"frame", true },
-    {NULL,    false}
-};
-
-static const class_desc_t av_civic_class = {
-    .events = av_civic_events,
-    .build = &av_civic_build,
-    .life = &av_civic_life,
-    .name = "civic",
-    .role = "display",
-    .role_ops = &av_civic_display_role,
-    .doc = "CIVIC and Sebastian: the AV Quadras' built-in video",
-};
-
 // ============================================================
 // The board object (machine.board)
 // ============================================================
@@ -651,7 +611,8 @@ static const class_desc_t av_civic_class = {
 #define AV_PRIVATE_CP_FIELDS(OP, cp, st)                                                                               \
     CP_ARRAY(OP, cp, (st)->ymca_regs);                                                                                 \
     CP_FIELD(OP, cp, (st)->muni_intcntrl);                                                                             \
-    CP_FIELD(OP, cp, (st)->muni_control)
+    CP_FIELD(OP, cp, (st)->muni_control);                                                                              \
+    CP_FIELD(OP, cp, (st)->muni_blkattmpt)
 
 static void av_board_save(void *obj, checkpoint_t *cp) {
     av_board_state_t *st = obj;
@@ -687,6 +648,7 @@ static void av_board_reset(void *obj) {
     av_ymca_split(st);
     st->muni_control = 0;
     st->muni_intcntrl = 0;
+    st->muni_blkattmpt = 0;
     av_new_age_reset(st->fdc);
     av_enet_reset(st->enet);
 }
@@ -731,7 +693,7 @@ static void *av_board_construct(struct object *self, const void *params, config_
     cpuid_page_install(&st->cpuid, cfg->memory_map, AV_CPUID_VALUE);
     // The RAM the YMCA decodes: a bank boundary is 7 bits of 1 MB and a
     // window at most 16 MB, so its reach ends 144 MB up.
-    m68k_board_ram_claim(cfg, &st->ram, (128u << 20) + (16u << 20), "YMCA RAM");
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, (128u << 20) + (16u << 20), "YMCA RAM");
     // The overlay over low memory and its ROM-aperture trip-wire, as claims;
     // its drop decodes the RAM (the change hook).
     m68k_board_overlay_init(&st->overlay, cfg, st, desc->common.rom_base, desc->common.rom_end, "AV");
@@ -872,6 +834,10 @@ static void av_connect(struct object *self, config_t *cfg) {
     machine_connect_cuda_via1(st->cuda, st->core.via1, st->core.rtc);
     // The AV Quadras have soft power: Cuda's PwrDown switches them off
     pulse_connect(cuda_power_off(st->cuda), system_power_off_pulse, NULL);
+    static void (*const psc_ipl_rx[AV_PSC_IPL_LINES])(void *, bool) = {av_psc_via2_rx, av_psc_l3_rx, av_psc_l4_rx,
+                                                                       av_psc_l5_rx, av_psc_l6_rx};
+    for (int n = 0; n < AV_PSC_IPL_LINES; n++)
+        line_connect(av_psc_ipl(st->psc, n), psc_ipl_rx[n], st, NULL);
     pulse_connect(av_psc_dsp(st->psc), av_dsp_overrun_hook, dsp);
     av_dsp_connect(dsp, st->psc);
     av_singer_set_dsp(singer, dsp);
@@ -939,7 +905,15 @@ static bool civic_monitor_sense(const char *id, uint8_t *out) {
         {0},                                                                                                           \
     }
 static const builtin_startup_t q840av_startup[] = CIVIC_STARTUP(0x3D);
-static const builtin_startup_t q660av_startup[] = CIVIC_STARTUP(0x50);
+// The 660AV's 1 MB holds no 640x480 at 32 bpp (1.2 MB): 1 to 16 bpp.
+static const builtin_startup_t q660av_startup[] = {
+    {.monitor = "13in_rgb",
+     .width = 640,
+     .height = 480,
+     .record = {0x00, 0x50, 0x80, 0xB1, 0xB1, 0x06, 0, 0},
+     .modes = {{1, 0x80}, {2, 0x81}, {4, 0x82}, {8, 0x83}, {16, 0x84}}},
+    {0},
+};
 
 const builtin_video_desc_t av_builtin_video_q840av = {
     .detail = "CIVIC",

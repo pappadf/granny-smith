@@ -37,7 +37,7 @@ static void gos_bmac_irq(void *ctx, bool level) {
 // Its interrupt (source $2A, into Heathrow) and its DBDMA channels 2/3.
 void gos_bmac_connect(gos_heathrow_t *hr) {
     line_connect(bmac_irq(hr->bmac), gos_bmac_irq, hr, NULL);
-    bmac_attach_dbdma(hr->bmac, hr->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
+    bmac_attach_dbdma(hr->bmac, hr->mio.dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
 }
 
 // The reset pulse (bit 31 rising) returns the cell to its power-on

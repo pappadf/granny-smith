@@ -104,21 +104,25 @@ struct av_psc {
     dma_mem_port_t mem; // guest-physical port for DMA (dma_mem.h)
     struct object *object; // machine.psc; after the blob, never saved
     av_singer_t *sound; // its sound engine (the child `sound`), whose frames its power-on starts
+    line_t ipl[AV_PSC_IPL_LINES]; // its interrupt outputs (av_psc_ipl), the board's to route
 };
 
 // ============================================================
 // IPL derivation
 // ============================================================
 
+line_t *av_psc_ipl(av_psc_t *psc, int n) {
+    return &psc->ipl[n];
+}
+
 static void psc_update_via2_ipl(av_psc_t *psc) {
     uint8_t ifr = (uint8_t)((psc->via2_level | psc->via2_latched) & 0x7F);
-    av_update_ipl(psc->cfg, AV_IRQ_VIA2, (ifr & psc->via2_ier & 0x7F) != 0);
+    line_drive(&psc->ipl[AV_PSC_IPL_VIA2], (ifr & psc->via2_ier & 0x7F) != 0);
 }
 
 static void psc_update_level_ipl(av_psc_t *psc, int level) {
-    static const int src[4] = {AV_IRQ_L3, AV_IRQ_L4, AV_IRQ_L5, AV_IRQ_L6};
     uint8_t ir = (uint8_t)((psc->l_level[level] | psc->l_latched[level]) & 0x7F);
-    av_update_ipl(psc->cfg, src[level], (ir & psc->l_ier[level] & 0x7F) != 0);
+    line_drive(&psc->ipl[AV_PSC_IPL_LEVEL + level], (ir & psc->l_ier[level] & 0x7F) != 0);
 }
 
 // Recompute the VIA2 slot bit (CA1 aggregate of SInt sources) then the IPL.

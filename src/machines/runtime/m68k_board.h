@@ -115,50 +115,7 @@ void m68k_board_scc_irq(void *context, bool active);
 void m68k_board_via1_irq(void *context, bool active);
 void m68k_board_via2_irq(void *context, bool active);
 
-// One DRAM bank as a memory controller places it.
-typedef struct m68k_board_bank {
-    uint32_t start; // the physical address the controller decodes it from
-    uint32_t size; // installed bytes (0 = an empty bank)
-    uint32_t image_off; // where its bytes live in the flat RAM image
-} m68k_board_bank_t;
-
-// One window of a memory controller's RAM decode: [base, base + len) shows
-// `size` bytes of the flat RAM image from `image_off`, repeating.
-typedef struct m68k_board_ram_window {
-    uint32_t base, len, image_off, size;
-} m68k_board_ram_window_t;
-
-#define M68K_BOARD_RAM_WINDOWS 16
-
-// A memory controller's RAM decode as a claim (memory.h) over its reach:
-// nothing until the controller first decodes, then the windows of its last
-// decode -- a snapshot, so a register written while the decode is held
-// (the ROM overlay over low memory) takes effect at the next decode, not at
-// the next page lookup.  Where two windows meet, the later one wins.  Not
-// saved: a restore decodes again from the restored registers.
-typedef struct m68k_board_ram {
-    config_t *cfg;
-    uint32_t reach;
-    bool decoded;
-    int n;
-    m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
-} m68k_board_ram_t;
-
-// Register the claim over [0, reach), once, at construction.
-void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, const char *name);
-
-// Decode: the RAM shows these windows from now on.  `mmu` (NULL: none) has
-// its TLB flushed (the 040 boards pass the CPU's MMU, cpu_mmu).
-void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *mmu);
-
-// Decode a memory controller's bank placement.  A populated bank decodes
-// from its start up to whichever populated bank starts next above it, or
-// `window` bytes if none does, and mirrors its size through that span --
-// the boot ROMs size a bank by parking it on a window boundary and finding
-// where its image repeats.  `span` (0: none) caps every bank's decode at the
-// controller's reach.
-void m68k_board_map_banks(const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          m68k_board_ram_t *ram, struct mmu_state *mmu);
+// (A memory controller's RAM decode is the shared ram_banks.h.)
 
 struct nubus_slot_decl;
 

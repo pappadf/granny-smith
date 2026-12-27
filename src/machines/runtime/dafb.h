@@ -17,6 +17,7 @@
 #include "memory.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct config;
@@ -119,5 +120,33 @@ const memory_interface_t *dafb_reg_interface(dafb_t *dafb);
 
 // Reset to power-on state (registers cleared; VRAM preserved).
 void dafb_reset(dafb_t *dafb);
+
+// === The board's built-in DAFB ==============================================
+
+// What a board's DAFB is: its VRAM and variant.
+typedef struct dafb_video {
+    uint32_t vram_size; // VRAM fitted into the fixed 2 MiB aperture
+    uint8_t version; // DAFB_Test bits 11:9 (3 on the Quadra 950's DAFB 3)
+    bool ac842a; // AC842a-compatible RAMDAC (PCBR1, x555 16-bit mode)
+    bool antelope; // the Antelope CLUT/DAC: PCBR1's mfg/rev nibble reads non-zero
+} dafb_video_t;
+
+// The display object's parameters: the board's DAFB and the monitor
+// strapped on its sense lines.
+typedef struct dafb_params {
+    dafb_video_t video;
+    uint8_t sense;
+} dafb_params_t;
+
+// The display object (machine.board.display) the 040 boards build.
+struct class_desc;
+extern const struct class_desc dafb_node_class;
+
+// The monitors the DAFB drives, as a built-in port offers them
+// (builtin_video_desc_t): every row, or the passive codes only; and a row's
+// strap.
+bool dafb_monitor_any_at(size_t i, const char **id, const char **monitor);
+bool dafb_monitor_passive_at(size_t i, const char **id, const char **monitor);
+bool dafb_monitor_sense(const char *id, uint8_t *out);
 
 #endif // GS_MACHINES_MCU_DAFB_H

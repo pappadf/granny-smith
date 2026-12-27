@@ -20,6 +20,7 @@
 #include "m68k_board_overlay.h"
 #include "mac_io_rows.h"
 #include "memory.h"
+#include "ram_banks.h"
 #include "rbv_board.h" // rbv_board_devs_t
 #include "system_internal.h"
 
@@ -67,6 +68,7 @@ typedef struct mdu_state {
     mdu_io_t mdu_io; // device handles for the shared MDU dispatcher
 
     memory_interface_t io_interface; // registered at the $50000000 I/O region
+    ram_banks_t ram; // the RAM decode (ram_banks.h)
 
     struct object *board_object; // machine.board (mdu_board)
     config_t *cfg; // the machine the board is (its lifecycle's way back)

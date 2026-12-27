@@ -49,7 +49,8 @@ const hw_profile_t machine_pm7300 = {
     .freq = 200000000, // 200 MHz (the 7300/200)
 
     .ram_default = 0x2000000, // 32 MB (the 7300/200's shipping configuration)
-    .ram_max = 0x40000000, // 1 GB
+    .ram_max =
+        0x20000000, // 512 MB: the largest total offered (TNT_RAM_TOTALS_KB); the board takes more, past the carve
 
     .ram_options = tnt_ram_options_kb,
     .storage = tnt_storage_7500,

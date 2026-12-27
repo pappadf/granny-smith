@@ -136,20 +136,23 @@ static uint32_t plat_bank_base(const tnt_platinum_t *p, unsigned k) {
 static void plat_vram_map(tnt_platinum_t *p);
 static void plat_fresh(tnt_platinum_t *p);
 
-// The DRAM decode for one page (the claim's resolve): a bank decodes its
-// DIMM, aliased, from its base up to the next bank's base or 128 MB (at
-// least its own size) -- POST's probe walks the window for the highest
-// address that holds a pattern, so the DRAM must echo through all of it and
-// stop at the next bank.  A later bank wins where two meet; a page no bank
-// decodes is empty.
-static void plat_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    tnt_platinum_t *p = owner;
-    uint32_t a = page << MEM_PAGE_SHIFT;
-    uint8_t *host = NULL;
+// The DRAM decode and the VRAM view follow the bank registers
+// (ram_banks.h): a bank decodes its DIMM, aliased, from its base up to the
+// next bank's base or 128 MB (at least its own size) -- POST's probe walks
+// the window for the highest address that holds a pattern, so the DRAM must
+// echo through all of it and stop at the next bank.  A later bank wins where
+// two meet; a page no bank decodes is empty.
+static void tnt_plat_remap(tnt_platinum_t *p) {
+    plat_vram_map(p);
+    uint8_t *image = ram_native_pointer(p->map, 0);
+    ram_window_t w[TNT_PLAT_BANKS];
+    int n = 0;
     for (unsigned k = 0; k < TNT_PLAT_BANKS; k++) {
         uint32_t size = p->bank_size[k];
         uint32_t base = plat_bank_base(p, k);
-        if (!size || base >= PLAT_DECODE_TOP || a < base)
+        if (size)
+            LOG_OBJ(p->object, 2, "bank %u: $%X bytes at $%08X", k, size, base);
+        if (!size || base >= PLAT_DECODE_TOP)
             continue;
         uint32_t window = PLAT_BANK_WINDOW;
         for (unsigned j = 0; j < TNT_PLAT_BANKS; j++) {
@@ -161,22 +164,9 @@ static void plat_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_s
             window = size;
         if (base + window > PLAT_DECODE_TOP)
             window = PLAT_DECODE_TOP - base;
-        if (a - base < window)
-            host = ram_native_pointer(p->map, 0) + p->bank_host_off[k] + ((a - base) % size);
+        w[n++] = (ram_window_t){base, window, image + p->bank_host_off[k], size};
     }
-    if (host)
-        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
-    else
-        *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
-}
-
-// The DRAM decode (and the VRAM view) follow the bank registers.
-static void tnt_plat_remap(tnt_platinum_t *p) {
-    plat_vram_map(p);
-    for (unsigned k = 0; k < TNT_PLAT_BANKS; k++)
-        if (p->bank_size[k])
-            LOG_OBJ(p->object, 2, "bank %u: $%X bytes at $%08X", k, p->bank_size[k], plat_bank_base(p, k));
-    memory_decode_changed(p->map, 0, PLAT_DECODE_TOP);
+    ram_banks_decode(&p->ram, w, n);
 }
 
 // ============================================================
@@ -722,12 +712,7 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
                                            .name = "Platinum VRAM"});
     p->fb.display.response_dirty = true;
     tnt_fb_attach_node(&p->fb, plat_fb_resolve, plat_fb_base, p, "Video (Platinum)");
-    memory_claim(p->map, &(decode_claim_t){.owner = p,
-                                           .base = 0,
-                                           .size = PLAT_DECODE_TOP,
-                                           .level = 1,
-                                           .resolve = plat_resolve,
-                                           .name = "Platinum DRAM"});
+    ram_banks_claim(p->map, &p->ram, 0, PLAT_DECODE_TOP, "Platinum DRAM");
     plat_reset_regs(p);
     tnt_plat_remap(p);
     tnt_plat_update(p);

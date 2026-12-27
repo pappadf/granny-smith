@@ -59,6 +59,7 @@
 #include "m68k_board_overlay.h"
 #include "memory.h"
 #include "quadra040.h" // the device block and plumbing shared with the MCU family
+#include "ram_banks.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -194,7 +195,7 @@ typedef struct memc_board_state {
     uint8_t jr_bank_hi[MEMCJR_MAX_BANKS]; // MEMCjr: the latch's high start bits each bank took
     uint32_t bank_size[MEMC_MAX_BANKS]; // installed bytes per bank (0 = empty)
     uint32_t bank_image_off[MEMC_MAX_BANKS]; // where the bank lives in the flat RAM image
-    m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
+    ram_banks_t ram; // the RAM decode's claim (ram_banks.h)
 } memc_board_state_t;
 
 // The MEMC family; c610/c650/q610/q650/q800 and lc475/lc575/q605

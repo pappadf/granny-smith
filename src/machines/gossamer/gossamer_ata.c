@@ -269,7 +269,7 @@ static void gos_ata_follow_fcr(gos_ata_t *a) {
 void gos_ata_connect(gos_heathrow_t *hr) {
     gos_ata_t *a = hr->ata;
     a->hr = hr;
-    a->dbdma = hr->dbdma;
+    a->dbdma = hr->mio.dbdma;
     a->fcr = &hr->fcr;
     for (int c = 0; c < 2; c++) {
         dbdma_port_t port = {

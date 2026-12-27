@@ -119,6 +119,7 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `machine.shutdown` | Shut the machine down, as the toolbar's **Shut down**: nothing of it is left |
 | `machine.restart` | Power-cycle the machine: memory is cleared; PRAM, the clock and disks stay |
 | `reset` (`machine.reset`) | Press the reset switch: keeps memory, PRAM and disks |
+| `machine.interrupt_switch`, `machine.interrupt_switch false` | Hold the interrupt switch down, and let it go (Power Macintosh 7200–9600, the Network Servers and the beige G3; it enters the installed debugger) |
 | `machine.screen.save("<file>.png")` | Save a screenshot of the Mac's screen |
 | `pacing.mode = "paced"` | Speed mode: `paced` (Real), `accelerated` (Faster), `turbo` (Max) |
 | `checkpoint.save "<file>"` | Save the whole machine to a file in storage (one saved into `/opfs/checkpoints/` is listed in the Checkpoints tab) |

@@ -32,12 +32,12 @@
 // Recording stubs
 // ============================================================================
 
-// --- av_update_ipl: record the last L4 state the engine derived ---
-static int s_l4_active = -1; // -1 = never called for L4
-void av_update_ipl(config_t *cfg, int source, bool active) {
-    (void)cfg;
-    if (source == AV_IRQ_L4)
-        s_l4_active = active ? 1 : 0;
+// --- the L4 interrupt output (av_psc_ipl): record the last state the
+// engine derived ---
+static int s_l4_active = -1; // -1 = never driven
+static void l4_rx(void *rx, bool active) {
+    (void)rx;
+    s_l4_active = active ? 1 : 0;
 }
 
 // --- cpu_get_pc: log-line decoration only ---
@@ -540,6 +540,7 @@ TEST(test_checkpoint_roundtrip) {
 int main(void) {
     s_st.psc = av_psc_init(NULL, &s_cfg);
     ASSERT_TRUE(s_st.psc != NULL);
+    line_connect(av_psc_ipl(s_st.psc, AV_PSC_IPL_LEVEL + AV_PSC_L4), l4_rx, NULL, NULL);
     static const dma_mem_port_t port = {.read = mem_read, .write = mem_write};
     *av_psc_mem(s_st.psc) = port;
 

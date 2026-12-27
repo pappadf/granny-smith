@@ -13,7 +13,7 @@ backend:
 | register file + drive protocol | `src/core/peripherals/swim3.c` | the 16 registers, their readback / read-to-clear semantics, the interrupt contract, the Sony drive-register sense/strobe protocol, head routing |
 | transfer engine | `src/core/peripherals/swim3_xfer.c` | header hunt, sector read and write, whole-track format, raw capture, the GCR nibble stream (the codec, shared with the IWM/SWIM track codec and the MOOF reader, is `src/core/storage/gcr.c`), the rotational model |
 | drive and media | `src/core/peripherals/floppy.c` | head position, motor, the disk image, the drive's bay (`<controller>.drive[0]`, e.g. `machine.board.amic.floppy.drive[0]`) |
-| board backend | `src/machines/pdm/swim3.c`, `src/machines/tnt/swim3.c`, `src/machines/gossamer/heathrow.c`; the DBDMA byte ring the last two share, `src/machines/ppc/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
+| board backend | `src/machines/pdm/swim3.c`, and the mac-io cell Grand Central and Heathrow share, `src/machines/ppc/macio.c`, over the DBDMA byte ring `src/machines/ppc/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
 
 Sources: Apple SWIM3 ERS v1.2 (3/24/93); the ISM ASIC specification rev
 4.1 and SWIM2 ERS rev 3.1 for lineage; Apple, *Power Macintosh Computers*
@@ -39,7 +39,7 @@ own FIFO would report — an underrun on write, an overrun on read — and
 ends the transfer with the matching Error bit.  The PDM answers from the
 AMIC floppy channel (`pdm_amic_fd_dma_*`); Grand Central (TNT) and
 Heathrow (the beige G3) answer from a byte ring in front of DBDMA channel
-1 (`runtime/swim3_dbdma.c`), which turns the engine's push into the DBDMA
+1 (`ppc/swim3_dbdma.c`), which turns the engine's push into the DBDMA
 engine's pull.
 
 `swim3_t` is plain data first — the checkpoint block (`swim3_checkpoint`,

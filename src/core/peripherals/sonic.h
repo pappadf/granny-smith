@@ -53,4 +53,9 @@ void sonic_reg_write(sonic_t *s, uint32_t reg, uint16_t value);
 // Hardware reset (power-on / RESET line).
 void sonic_hard_reset(sonic_t *s);
 
+// The SONIC as a board builds it (its `ethernet` object): its bus-master DMA
+// through the shared guest-physical port.
+struct class_desc;
+extern const struct class_desc sonic_node_class;
+
 #endif // SONIC_H

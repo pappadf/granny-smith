@@ -13,7 +13,9 @@
 #include "sonic.h"
 
 #include "checkpoint.h"
+#include "dma_mem.h" // dma_mem_port_physical (bus-master DMA)
 #include "ether_common.h"
+#include "object.h"
 
 #include "log.h"
 
@@ -635,3 +637,39 @@ void sonic_set_memory_port(sonic_t *s, const dma_mem_port_t *port) {
     else
         s->mem = (dma_mem_port_t){0};
 }
+
+// ============================================================
+// The object (the build engine's): a board's `ethernet`
+// ============================================================
+
+// Built by the engine (machine_build.h): the SONIC (a 20 MHz-class part; no
+// wire), its bus-master DMA through the shared guest-physical port.
+static void *sonic_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    sonic_t *sonic = sonic_init();
+    if (sonic)
+        sonic_set_memory_port(sonic, &dma_mem_port_physical);
+    return sonic;
+}
+static void sonic_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    sonic_delete(state);
+}
+static const object_build_ops_t sonic_build = {.construct = sonic_build_construct, .destroy = sonic_build_destroy};
+static void sonic_life_save(void *self, checkpoint_t *cp) {
+    sonic_checkpoint((sonic_t *)self, cp);
+}
+static void sonic_life_load(void *self, checkpoint_t *cp) {
+    sonic_load((sonic_t *)self, cp);
+}
+static const object_life_t sonic_node_life = {.save = sonic_life_save, .load = sonic_life_load};
+
+const class_desc_t sonic_node_class = {
+    .build = &sonic_build,
+    .name = "sonic",
+    .role = "ethernet",
+    .doc = "The SONIC (DP83932) Ethernet controller",
+    .life = &sonic_node_life,
+};

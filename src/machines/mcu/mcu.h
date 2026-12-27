@@ -28,6 +28,7 @@
 #include "m68k_board_overlay.h"
 #include "memory.h"
 #include "quadra040.h" // the device block and plumbing shared with the MEMC family
+#include "ram_banks.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -149,7 +150,7 @@ typedef struct mcu_board_state {
     uint32_t bank_size[ORWELL_MAX_BANKS]; // installed bytes in each bank (0 = empty socket)
     uint32_t bank_image_off[ORWELL_MAX_BANKS]; // where the bank lives in the flat RAM image
     int bank_count; // populated banks
-    m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
+    ram_banks_t ram; // the RAM decode's claim (ram_banks.h)
 } mcu_board_state_t;
 
 // The MCU family; q700/q900/q950 build with it.

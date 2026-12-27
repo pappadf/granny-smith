@@ -12,12 +12,13 @@ local function until_screen(w, h)
     return spent
 end
 
--- The port and its monitors are published through the profile: four
--- monitors ("no monitor" is not one -- an unplugged port is the connected
--- display being another device).
+-- The port and its monitors are published through the profile: the four
+-- passive-sense monitors and the three multiple-scan displays ("no monitor"
+-- is not one -- an unplugged port is the connected display being another
+-- device).
 local bv = catalog.profile("pm7500").displays.builtin
-assert(#bv.monitors == 4, "the Control port lists four monitors")
-assert(#catalog.profile("pm8500").displays.builtin.monitors == 4, "so does the 8500's")
+assert(#bv.monitors == 7, "the Control port lists seven monitors")
+assert(#catalog.profile("pm8500").displays.builtin.monitors == 7, "so does the 8500's")
 
 -- Open Firmware reads the sense lines and mode-sets Control for the monitor
 -- it finds; the ROM ladder puts the native driver's mode set inside 720 M
@@ -39,6 +40,14 @@ machine.boot{model = "pm7500", ram = 32768, monitor = "portrait", rom = vars.ROM
 until_screen(640, 870)
 assert(machine.screen.source.width == 640, F"portrait: 640 pixels across (got ${machine.screen.source.width})")
 assert(machine.screen.source.height == 870, F"portrait: 870 lines (got ${machine.screen.source.height})")
+
+-- A multiple-scan display answers the extended walk with its scan band:
+-- Open Firmware mode-sets Control for the band's raster.
+machine.boot{model = "pm7500", ram = 32768, monitor = "multiscan_17", rom = vars.ROM}
+until_screen(1024, 768)
+echo(F"multiscan_17: ${machine.screen.source.width} x ${machine.screen.source.height}")
+assert(machine.screen.source.width == 1024, F"multiscan_17: 1024 pixels across (got ${machine.screen.source.width})")
+assert(machine.screen.source.height == 768, F"multiscan_17: 768 lines (got ${machine.screen.source.height})")
 
 -- The default is still the 13"/14" strap.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}

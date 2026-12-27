@@ -33,6 +33,17 @@
 #include <stdio.h>
 #include <string.h>
 
+// The description (description.c), which CIVIC's object reads at
+// construction; this suite builds the chip directly.
+desc_node_t *desc_root(const machine_desc_t *d) {
+    (void)d;
+    return NULL;
+}
+int64_t desc_int(const desc_node_t *n, const char *key, int64_t def) {
+    (void)n, (void)key;
+    return def;
+}
+
 // ============================================================================
 // Recording stubs
 // ============================================================================
@@ -283,7 +294,7 @@ TEST(test_monitor_sense) {
 
     // Nothing connected (strap 7): each pattern pulls exactly its own line.
     av_civic_t *hires_civic = s_st.civic;
-    s_st.civic = av_civic_init(&s_cfg, 7);
+    s_st.civic = av_civic_init(&s_cfg, 7, AV_CIVIC_VRAM_SIZE);
     ASSERT_TRUE(s_st.civic != NULL);
     ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), 7);
     static const int none[4] = {7, 3, 5, 6};
@@ -450,7 +461,7 @@ TEST(test_overlay_stride_bounded) {
 }
 
 int main(void) {
-    s_st.civic = av_civic_init(&s_cfg, 6); // the Hi-Res 13" the machine ships with
+    s_st.civic = av_civic_init(&s_cfg, 6, AV_CIVIC_VRAM_SIZE); // the Hi-Res 13" the machine ships with
     ASSERT_TRUE(s_st.civic != NULL);
     // The stub above records the PSC's slot-interrupt calls, so any handle
     // will do; no digitizer (its clock-gate hook is stubbed)

@@ -149,8 +149,8 @@ static void gos_board_reset(void *self) {
     gos_heathrow_t *hr = b->hr;
     gos_grackle_reset(b->grackle);
     gos_heathrow_reset(hr);
-    davbus_reset(&hr->screamer->host);
-    swim3_reset(&hr->fdc->chip);
+    davbus_reset(&hr->mio.snd->host);
+    swim3_reset(&hr->mio.fdc->chip);
     gos_ata_reset(hr->ata);
     bmac_reset(hr->bmac);
     pci_bus_reset(b->grackle->bus);
@@ -179,20 +179,16 @@ gos_board_t *gos_board_of(config_t *cfg) {
 // The ESCC (PCLK 15.6672 MHz, RTxC 3.6864 MHz), the AppleTalk connection on
 // its LocalTalk channel, and VIA1; both interrupts are Heathrow sources.
 static const ppc_lowspeed_opts_t gos_lowspeed = {
-    .scc_irq = gos_heathrow_scc_irq,
+    .scc_irq = macio_scc_irq,
     .scc_rtxc_hz = 3686400,
-    .via1_irq = gos_heathrow_via1_irq,
+    .via1_irq = macio_via1_irq,
 };
 
-// The machine's objects, in the order they are built (machine_build.h): the
-// PowerPC core (its low-speed cells and Cuda end up under Heathrow), the
-// board with its chips, and the SCSI bus a card in a socket brings.
-static void gos_children(const void *params, struct object_emit *e) {
-    const machine_build_params_t *p = params;
+// The core's straps: the 750's PVR and PLL, the time base at a quarter of
+// the bus clock, and the Cuda's firmware.
+static void gos_core_opts(const machine_build_params_t *p, ppc_core_opts_t *o) {
     const gossamer_board_desc_t *board = (const gossamer_board_desc_t *)p->profile->board;
-    // The core's straps (the 750's PVR and PLL, the time base at a quarter of
-    // the bus clock) and the Cuda's firmware
-    const ppc_core_opts_t core_opts = {
+    *o = (ppc_core_opts_t){
         .cpi = GOS_CPI,
         .tb_hz = board->bus_hz / 4u,
         .set_identity = true,
@@ -200,70 +196,49 @@ static void gos_children(const void *params, struct object_emit *e) {
         .hid1 = board->hid1,
         .cuda_fw240 = true,
     };
-    ppc_core_children(e, p, &core_opts, &gos_lowspeed, "board.grackle.heathrow");
+}
+// The board with its chips, and the SCSI bus a card in a socket brings.
+static void gos_emit_board(struct object_emit *e, const machine_build_params_t *p) {
     object_emit_with(e, "board", &gos_board_class, &gos_board_build, sizeof(machine_build_params_t), p);
 }
-
-// The core's time base, and its low-speed cells and the I2C bus moved under
-// the chips whose cells they are.
-static void gos_setup(struct object *self, config_t *cfg) {
+// The I2C bus moved under the Cuda whose bus it is.
+static void gos_place(config_t *cfg, struct object *machine, struct object *io) {
     ppc_core_t core;
-    ppc_core_cells(cfg, self, &core);
-
-    struct object *hr =
-        machine_built_node(cfg, machine_built_node(cfg, machine_built_node(cfg, self, "board"), "grackle"), "heathrow");
-    machine_node_move(via_object(core.via1), hr, NULL);
-    machine_node_move(cuda_object(core.cuda), hr, NULL);
-    machine_node_move(rtc_object(core.rtc), hr, NULL);
-    machine_node_move(scc_object(core.scc), hr, NULL);
-    machine_node_move(machine_built_node(cfg, hr, "i2c"), cuda_object(core.cuda), NULL);
-
-    cfg->debugger = debug_init();
+    ppc_core_cells(cfg, machine, &core);
+    machine_node_move(machine_built_node(cfg, io, "i2c"), cuda_object(core.cuda), NULL);
 }
-
-static void gossamer_pci_slot_irq(void *rx, int slot, bool active);
-static void gos_vbl(void *rx, uint32_t word);
-
-// The core's cells into Heathrow (its island rows, the ESCC's DBDMA ports,
-// the interrupts), the I2C bus on Cuda, and the serial side; a card's SCSI
-// bus.
-static void gos_connect(struct object *self, config_t *cfg) {
-    gos_setup(self, cfg); // the family root keeps no state of its own
-    gos_heathrow_t *hr = gos_board_of(cfg)->hr;
-    ppc_core_t core;
-    ppc_core_cells(cfg, self, &core);
+// The I2C bus on Cuda.
+static void gos_connect(config_t *cfg, const ppc_core_t *core, void *io) {
+    (void)cfg;
     static const cuda_i2c_ops_t i2c = {.read = gos_i2c_read, .write = gos_i2c_write};
-    cuda_connect_i2c(core.cuda, &i2c, hr->i2c);
-    gos_heathrow_take_core(hr, &core, cfg->machine->id);
-    ppc_core_connect(cfg, &core, &gos_lowspeed, hr);
-    card_slots_connect_irq(cfg, gossamer_pci_slot_irq, cfg); // the slots' INTA lines into Heathrow
-    pulse_connect(scheduler_frame(cfg->scheduler), gos_vbl, gos_board_of(cfg)); // the frame tick
+    cuda_connect_i2c(core->cuda, &i2c, ((gos_heathrow_t *)io)->i2c);
+}
+static void gos_take_core(void *hr, const ppc_core_t *core, const char *model) {
+    gos_heathrow_take_core(hr, core, model);
+}
+// A PCI slot's INTA line: the Heathrow source its slot entry names.
+static void gos_set_source_io(void *hr, int n, bool level) {
+    gos_set_source(hr, n, level);
+}
+// The frame tick's Gossamer share: the PCI cards' VBL.
+static void gos_tick(config_t *cfg) {
+    pci_tick_vbl(cfg);
 }
 
-// The family: the beige G3 desktop and minitower build with it.
-const object_build_ops_t gossamer_family = {.children = gos_children, .connect = gos_connect};
-
-// The frame tick (scheduler_frame): the 60.15 Hz reference into VIA1 CA1
-// (Cuda's driver waits on it), and the PCI cards' VBL.
-static void gos_vbl(void *rx, uint32_t word) {
-    (void)word;
-    gos_board_t *b = rx;
-    via_pulse_c(b->hr->core.via1, 0, 0); // VBL: CA1 low then high
-    pci_tick_vbl(b->cfg);
-}
-
-// A PCI slot's INTA line: the Heathrow source its slot entry names.  The
-// receiver of the slots' lines (card_slots_connect_irq), with the machine as
-// `rx`.
-static void gossamer_pci_slot_irq(void *rx, int slot, bool active) {
-    config_t *cfg = rx;
-    const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
-    if (!d || d->int_line <= 0) {
-        LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
-        return;
-    }
-    gos_set_source(gos_board_of(cfg)->hr, d->int_line, active);
-}
+// The family: the beige G3 desktop and minitower build with it (ppc_build.h).
+// The core's low-speed cells and Cuda end up under Heathrow.
+const ppc_family_t gossamer_family = {
+    .ops = PPC_FAMILY_OPS,
+    .io_chip = "board.grackle.heathrow",
+    .lowspeed = &gos_lowspeed,
+    .core_opts = gos_core_opts,
+    .emit_board = gos_emit_board,
+    .place = gos_place,
+    .connect = gos_connect,
+    .take_core = gos_take_core,
+    .set_source = gos_set_source_io,
+    .tick = gos_tick,
+};
 
 // The board's storage: the MESH SCSI bus (the internal 50-pin cable and the
 // external DB-25 on one bus, with no named bay) and Heathrow's two ATA

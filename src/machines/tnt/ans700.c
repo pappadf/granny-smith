@@ -32,6 +32,19 @@
 #include "slot_tables.h"
 #include "tnt.h"
 
+// The 700 takes a second, redundant power supply; it shipped with one.
+static const config_value_decl_t ans_psu_values[] = {
+    {.id = "one", .label = "One"},
+    {.id = "two", .label = "Two"},
+    {.id = NULL},
+};
+
+const config_option_decl_t ans700_options[] = {
+    {.id = "power_supplies", .label = "Power supplies", .values = ans_psu_values, .default_value = "one"},
+    ANS_KEYSWITCH_OPTION,
+    {.id = NULL},
+};
+
 // Bus 1 carries the same front bays 4-6 as the 500, PLUS the two rear bays
 // this model adds -- which is how Apple's count works out: "The buses
 // accommodate four, five, and seven SCSI devices, respectively."  Four on
@@ -65,6 +78,7 @@ const hw_profile_t machine_ans700 = {
     .menu_family = "Servers",
     .menu_order = 4,
     .freq = 150000000, // 150 MHz 604 processor card
+    .ram_default = 0x3000000, // 48 MB, as shipped
     ANS_PROFILE_COMMON,
     .storage = ans700_storage,
     .options = ans700_options,

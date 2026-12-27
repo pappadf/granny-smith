@@ -20,6 +20,7 @@
 #define GS_MACHINES_MCU_QUADRA040_H
 
 #include "checkpoint.h"
+#include "dafb.h"
 #include "m68k_board.h"
 #include "m68k_board_io.h"
 #include "m68k_board_overlay.h"
@@ -102,13 +103,9 @@ typedef struct quadra040 {
 #define QUADRA040_DEV_MEMCTL QUADRA040_DEV(3) // the memory controller's registers (the family's port)
 #define QUADRA040_DEV_NEXT   4 // the family's own slots from QUADRA040_DEV(QUADRA040_DEV_NEXT)
 
-// What a board's built-in video is (quadra040_spec_t).
-typedef struct quadra040_video {
-    uint32_t vram_size; // VRAM fitted into the fixed 2 MiB aperture
-    uint8_t version; // DAFB_Test bits 11:9 (3 on the Quadra 950's DAFB 3)
-    bool ac842a; // AC842a-compatible RAMDAC (PCBR1, x555 16-bit mode)
-    bool antelope; // the Antelope CLUT/DAC: PCBR1's mfg/rev nibble reads non-zero
-} quadra040_video_t;
+// What a board's built-in video is (quadra040_spec_t): the DAFB variant
+// (dafb.h).
+typedef dafb_video_t quadra040_video_t;
 
 // --- Construction ------------------------------------------------------------
 
@@ -203,10 +200,10 @@ void quadra040_scsi96_irq(void *board, bool active);
 // The DAFB's monitors, by strap (dafb.h's indexed numbering): every one a
 // ROM was measured with (the passive codes plus the 16" on the extended
 // probe), or the passive codes only.
-bool quadra040_monitor_at(size_t i, const char **id, const char **monitor);
-bool quadra040_monitor_passive_at(size_t i, const char **id, const char **monitor);
+#define quadra040_monitor_at         dafb_monitor_any_at
+#define quadra040_monitor_passive_at dafb_monitor_passive_at
 // The strap a monitor id names.
-bool quadra040_monitor_sense(const char *id, uint8_t *out);
+#define quadra040_monitor_sense dafb_monitor_sense
 
 // --- I/O island rows ----------------------------------------------------------
 

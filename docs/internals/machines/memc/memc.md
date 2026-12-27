@@ -117,7 +117,7 @@ MEMCjr and PrimeTime timing. A MEMCjr board differs from a MEMC one in:
 | `memc_board_state_t` | `memc.h` | `machine.board`'s state: the shared `quadra040_t` first, then the register files, the CPU-ID page, the video latch, and the board's pointers to the IOSB and Cuda |
 | `memc_chip_ops_t` | `memc.c` | what the MEMC and the MEMCjr do differently |
 | `memc_ram_banks` | `memc.c` | decomposes a RAM total into the chip's banks |
-| `memc_map_ram` | `memc.c` | applies the bank registers to the page table (`m68k_board_map_banks`) |
+| `memc_map_ram` | `memc.c` | applies the bank registers to the page table (`ram_banks_place`, `runtime/ram_banks.c`) |
 | `memc_io_ranges` | `memc.c` | the I/O island decode table |
 | `memcjr_io_ranges` | `memc.c` | the MEMCjr boards' I/O island decode |
 | `iosb_t` | `iosb.h` | the IOSB configuration registers and VIA2's DREQ flag |
@@ -130,7 +130,7 @@ field counts 4 MB. A populated bank decodes from its start up to the next
 populated bank above it, or 64 MB, and mirrors its size through that span:
 the boot ROM sizes a bank by parking it on a 64 MB boundary and looking for
 the repeat, then stitches the banks contiguous. The banks are windows
-of the board's RAM claim (`m68k_board_ram_claim`, over the whole 640 MB
+of the board's RAM claim (`ram_banks_claim`, over the whole 640 MB
 span), and a remap re-decodes all of it, so a moved bank leaves no stale
 image. A bank register landing while the ROM overlay is armed remaps
 nothing; the overlay drop maps the banks as they then stand. A RAM total

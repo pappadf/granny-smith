@@ -43,15 +43,15 @@
 #include "board_io.h" // board_io_t, the island decode engine
 #include "checkpoint.h"
 #include "davbus.h" // the DAVbus sound cell (Screamer face)
-#include "escc_dbdma.h"
 #include "image_class.h"
 #include "machine.h"
 #include "machine_profile.h"
+#include "macio.h" // the mac-io core shared with Grand Central
 #include "memory.h"
 #include "pci.h"
 #include "ppc_build.h"
+#include "ram_banks.h"
 #include "swim3.h"
-#include "swim3_dbdma.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -90,7 +90,7 @@ struct object;
 // device tree; the ROM's device -> source literal pairs $C/$1C $D/$17 $E/$18
 // $F/$19 $12/$16).
 #define GOS_DEV_GRACKLE  0x00 // the bridge itself (no IDSEL)
-#define GOS_DEV_PERCH    0x0C // the personality-card slot's PCI presence
+#define GOS_DEV_PERCH    0x0C // the personality-card slot's PCI presence (not modelled: no PERCH card)
 #define GOS_DEV_SLOT_A1  0x0D
 #define GOS_DEV_SLOT_B1  0x0E
 #define GOS_DEV_SLOT_C1  0x0F
@@ -109,17 +109,17 @@ struct object;
 #define GOS_INT_ATA1    14 // $0E
 #define GOS_INT_SCCA    15 // $0F
 #define GOS_INT_SCCB    16 // $10
-#define GOS_INT_DAVBUS  17 // $11 Screamer
+#define GOS_INT_DAVBUS  17 // $11 Screamer (not modelled: the cell raises only its DBDMA channels)
 #define GOS_INT_VIA     18 // $12 VIA / Cuda
 #define GOS_INT_SWIM3   19 // $13
-#define GOS_INT_NMI     20 // $14 programmer's switch
-#define GOS_INT_PERCH2  21 // $15
+#define GOS_INT_NMI     20 // $14 programmer's switch (machine.interrupt_switch)
+#define GOS_INT_PERCH2  21 // $15 (not modelled: no PERCH card)
 #define GOS_INT_ATI     22 // $16 on-board graphics (device $12)
 #define GOS_INT_SLOT_A1 23 // $17
 #define GOS_INT_SLOT_B1 24 // $18
 #define GOS_INT_SLOT_C1 25 // $19
-#define GOS_INT_PERCH1  26 // $1A
-#define GOS_INT_PERCH   28 // $1C the PERCH slot as PCI device $0C
+#define GOS_INT_PERCH1  26 // $1A (not modelled: no PERCH card)
+#define GOS_INT_PERCH   28 // $1C the PERCH slot as PCI device $0C (not modelled: no PERCH card)
 #define GOS_INT_BMAC    42 // $2A (bank 2)
 #define GOS_INT_SOURCES 64
 
@@ -183,6 +183,7 @@ typedef struct gos_grackle {
     uint32_t bank_host_off[GOS_MEM_BANKS];
     pci_device_t dev; // Grackle's own header at device 0
     pci_bus_t *bus; // the PCI bus it bridges to (its slots' cards on it)
+    ram_banks_t ram; // the RAM decode (ram_banks.h)
 
     // --- As built ----------------------------------------------------------
     memory_map_t *map; // the DRAM it decodes
@@ -209,18 +210,15 @@ typedef struct gos_dimm {
 // machine.board.grackle.heathrow: its block is the registers up to `nvram`
 // and its PCI header's configuration bytes.
 typedef struct gos_heathrow {
-    // Interrupt controller, two banks (index 0 = sources 0-31 at +$20..
-    // +$2C, index 1 = sources 32-63 at +$10..+$1C).  Per bank: Events
-    // edge-latches source rising edges, Levels is the live picture, and
-    // the output latch / clear mode are Grand Central's (tnt.h), because
-    // the Gossamer NanoKernel's kind-7 handler acknowledges each bank
-    // with a $80000000 Clear write and classifies from Levels & Mask —
-    // the TNT scheme, twice.
-    uint32_t events[2];
-    uint32_t mask[2];
-    uint32_t levels[2];
-    uint32_t latch[2];
-    uint8_t mode1[2];
+    // The mac-io core it shares with Grand Central (ppc/macio.h), FIRST: the
+    // interrupt controller, two banks (index 0 = sources 0-31 at +$20..+$2C,
+    // index 1 = sources 32-63 at +$10..+$1C), whose registers start the
+    // block, and the cells every mac-io island has -- the DBDMA engine, the
+    // SuperDrive and its SWIM3, the Screamer cell, MESH, the ESCC's DBDMA
+    // ports and the byte decode.  The Gossamer NanoKernel's kind-7 handler
+    // acknowledges each bank with a $80000000 Clear write and classifies
+    // from Levels & Mask -- the TNT scheme, twice.
+    macio_t mio;
     uint8_t brightness, contrast; // +$32 / +$33 (All-in-One display)
     uint16_t reg30; // +$30..+$31 (no known user)
     uint32_t mbcr; // +$34 media-bay control / ID register
@@ -232,26 +230,13 @@ typedef struct gos_heathrow {
     pci_device_t dev; // Heathrow's header at device $10
 
     // --- As built: outside the block ---------------------------------------
-    struct ppc *cpu; // whose external interrupt it drives
     memory_map_t *map; // the RAM its DMA masters reach
-    // Its cells (typed pointers to its children): the PowerPC core's
-    // low-speed chips the root moves under it, the DBDMA engine, the
-    // SuperDrive and its SWIM3 with its channel-1 port, the MESH bus, the
-    // Screamer cell, the ATA cells, the BMAC, and the I2C bus behind Cuda.
-    ppc_core_t core;
-    struct dbdma *dbdma;
-    struct floppy *floppy;
-    struct gos_fdc *fdc;
+    // Its own cells (typed pointers to its children): the MESH bus, the ATA
+    // cells, the BMAC, and the I2C bus behind Cuda.
     struct scsi *scsi;
-    struct mesh *mesh;
-    struct gos_screamer *screamer;
     struct gos_ata *ata;
     struct bmac *bmac;
     struct gos_i2c *i2c;
-    escc_dbdma_t escc_dma; // the ESCC's four DBDMA ports (runtime/escc_dbdma.c; wired in connect)
-    // Its byte decode: the range table bound to its VIA and SCC.  Host
-    // pointers, never checkpointed.
-    board_io_t io;
     memory_interface_t interface; // BAR0 backing
 } gos_heathrow_t;
 
@@ -281,22 +266,6 @@ typedef struct gos_i2c {
 extern const struct object_build_ops gos_i2c_build_ops; // an i2c_bus_class object
 
 // === The cells behind Heathrow ===============================================
-
-// machine.board.grackle.heathrow.sound: the DAVbus sound cell at +$14000,
-// Screamer variant, output on DBDMA channel 8: the register block is the
-// node's block, the host is wiring.
-typedef struct gos_screamer {
-    davbus_host_t host; // first: its events' source is the cell's object
-    davbus_t regs;
-} gos_screamer_t;
-
-// machine.board.grackle.heathrow.floppy.fdc: the shared SWIM3 model and its
-// DBDMA channel-1 port (runtime/swim3_dbdma.c; the ring is checkpointed, the
-// wiring is not).
-typedef struct gos_fdc {
-    swim3_t chip;
-    swim3_dbdma_t port;
-} gos_fdc_t;
 
 // Callback context of one ATA cell (IRQ, DMA kick, the dma_pump event's
 // source): names its ATA object and its cell.
@@ -349,7 +318,7 @@ gos_board_t *gos_board_of(config_t *cfg);
 
 // === gossamer.c =============================================================
 
-extern const struct object_build_ops gossamer_family;
+extern const struct ppc_family gossamer_family;
 
 // The configuration's records in Heathrow's NVRAM, written by its construct
 // over the factory store `nv` (config_seed.h).
@@ -395,12 +364,12 @@ void gos_heathrow_pci_attach(gos_heathrow_t *hr, struct pci_bus *bus);
 void gos_heathrow_take_core(gos_heathrow_t *hr, const ppc_core_t *core, const char *model);
 // Level of interrupt source n (0-63): updates Levels, edge-latches into
 // Events, recomputes the CPU line.
-void gos_set_source(gos_heathrow_t *hr, int n, bool level);
-void gos_recompute_irq(gos_heathrow_t *hr);
-// The receivers of VIA1's and the SCC's interrupt lines (their context
-// Heathrow).
-void gos_heathrow_via1_irq(void *hr, bool active);
-void gos_heathrow_scc_irq(void *hr, bool active);
+static inline void gos_set_source(gos_heathrow_t *hr, int n, bool level) {
+    macio_set_source(&hr->mio, n, level);
+}
+static inline void gos_recompute_irq(gos_heathrow_t *hr) {
+    macio_pic_recompute(&hr->mio);
+}
 
 // === gossamer_i2c.c =========================================================
 
@@ -463,6 +432,7 @@ uint32_t gos_ata_peek32(gos_ata_t *a, uint32_t off);
     .default_storage = gossamer_default_storage, .appletalk = true, .builtin_video = &gossamer_builtin_video,          \
     .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .floppy_slots = mac_floppy_slots_1hd,                               \
     .floppy_path = "machine.board.grackle.heathrow.floppy", .pci_slots = gossamer_pci_slots,                           \
-    .pci_bus_places = gossamer_pci_bus_places, .family = &gossamer_family, .of_nvram_check = of_nvram_check_g3
+    .pci_bus_places = gossamer_pci_bus_places, .family = &gossamer_family.ops, .of_nvram_check = of_nvram_check_g3,    \
+    .interrupt_switch = macio_interrupt_switch
 
 #endif // GS_MACHINES_GOSSAMER_H

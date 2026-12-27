@@ -90,29 +90,25 @@ static void hmc_init(pdm_hmc_t *h, uint32_t ram) {
 // The DRAM decode space, $00000000-$3FFFFFFF: everything the HMC decodes.
 #define HMC_DECODE_TOP 0x40000000u
 
-// One bank window: [base, base + window) shows `size` bytes of host RAM from
-// `host_off`, wrapping so undersized banks alias -- the sizing probe depends
-// on finding the aliases.
-typedef struct {
-    uint32_t base, window, host_off, size;
-} hmc_window_t;
-
 // Most windows a configuration places: the motherboard bank and one per bank
 #define HMC_WINDOWS_MAX (1 + PDM_MAX_BANKS)
 
-// The windows the configuration places, in decode priority (a later window
-// wins where two meet), at most HMC_WINDOWS_MAX.  Returns how many.
-static int hmc_windows(const pdm_hmc_t *h, hmc_window_t *w) {
+// The windows the configuration places (ram_banks.h: an undersized bank
+// aliases through its window -- the sizing probe depends on finding the
+// aliases; a later window wins where two meet), at most HMC_WINDOWS_MAX.
+// Returns how many.
+static int hmc_windows(const pdm_hmc_t *h, ram_window_t *w) {
     const pdm_board_desc_t *bd = h->desc;
+    uint8_t *image = ram_native_pointer(h->map, 0);
     int n = 0;
     // Motherboard bank at 0: 8 MB window, 4 MB parts alias twice.
     uint32_t mb_decode = (h->cfg_lo & HMC_MB_4MB) ? 0x400000u : 0x800000u;
-    w[n++] = (hmc_window_t){0, 0x800000u, 0, h->mb_size < mb_decode ? h->mb_size : mb_decode};
+    w[n++] = (ram_window_t){0, 0x800000u, image, h->mb_size < mb_decode ? h->mb_size : mb_decode};
     if (bd->bank_layout == PDM_BANKS_FIXED) {
         // 7100/8100: bank n in its fixed 32 MB window at $01000000 +
         // n*$04000000, independent of the config.
         for (int b = 0; b < bd->bank_count && b < PDM_MAX_BANKS; b++)
-            w[n++] = (hmc_window_t){0x01000000u + (uint32_t)b * 0x04000000u, 0x02000000u, h->bank_host_off[b],
+            w[n++] = (ram_window_t){0x01000000u + (uint32_t)b * 0x04000000u, 0x02000000u, image + h->bank_host_off[b],
                                     h->bank_size[b]};
         return n;
     }
@@ -125,52 +121,42 @@ static int hmc_windows(const pdm_hmc_t *h, hmc_window_t *w) {
         // the configured state when bank 2 is empty: the ROM then records
         // bank 1 at the motherboard top (any size up to 120 MB = $08000000
         // - 8 MB), so that is where it must be.
-        w[n++] = (hmc_window_t){0x800000u, 0x08000000u - 0x800000u, h->bank_host_off[0], h->bank_size[0]};
-        w[n++] = (hmc_window_t){0x10000000u, 0x08000000u, h->bank_host_off[0], h->bank_size[0]};
-        w[n++] = (hmc_window_t){0x08000000u, 0x08000000u, h->bank_host_off[1], h->bank_size[1]};
+        w[n++] = (ram_window_t){0x800000u, 0x08000000u - 0x800000u, image + h->bank_host_off[0], h->bank_size[0]};
+        w[n++] = (ram_window_t){0x10000000u, 0x08000000u, image + h->bank_host_off[0], h->bank_size[0]};
+        w[n++] = (ram_window_t){0x08000000u, 0x08000000u, image + h->bank_host_off[1], h->bank_size[1]};
     } else {
         // Sized: banks contiguous after motherboard RAM, each with a
         // bank-size decode window.
         uint32_t bank_decode = 0x200000u << (2 * (code - 1)); // 2/8/32 MB
         uint32_t base = 0x800000u; // motherboard top (8 MB model)
         for (int b = 0; b < 2; b++) {
-            w[n++] = (hmc_window_t){base, bank_decode, h->bank_host_off[b], h->bank_size[b]};
+            w[n++] = (ram_window_t){base, bank_decode, image + h->bank_host_off[b], h->bank_size[b]};
             base += bank_decode;
         }
     }
     return n;
 }
 
-// The DRAM decode for one page (the claim's resolve): physical page 0 is
-// the wait-state device while the timing field is zero; otherwise the bank
-// window that covers the page, or nothing -- unmapped pages read 0 (outside
+// Physical page 0 while the timing field is zero: the wait-state device, an
+// overlay over the DRAM decode (any other page, and page 0 once the timing
+// is set, declines to the DRAM below).  Unmapped DRAM pages read 0 (outside
 // the bus-error range), so empty windows fail the probe's signature compare
 // (the "empty banks must not echo" requirement).
-static void hmc_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+static void hmc_wait_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
     pdm_hmc_t *h = owner;
-    if (page == 0 && h->wait_state) {
+    if (page == 0 && h->wait_state)
         *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &h->wait_interface, .dev_context = h};
-        return;
-    }
-    hmc_window_t w[HMC_WINDOWS_MAX];
-    int n = hmc_windows(h, w);
-    uint32_t a = page << MEM_PAGE_SHIFT;
-    uint8_t *host = NULL;
-    for (int i = 0; i < n; i++)
-        if (w[i].size && a >= w[i].base && a - w[i].base < w[i].window)
-            host = ram_native_pointer(h->map, 0) + w[i].host_off + ((a - w[i].base) % w[i].size);
-    if (host)
-        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
     else
-        *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+        *rd = *wr = (decode_side_t){.kind = DECODE_DECLINED};
 }
 
 // The DRAM decode follows the configuration: at power-on, after a config
-// write changes the placement-relevant fields (a load marks it stale: hmc_life_load).
+// write changes the placement-relevant fields, and after a load.
 static void hmc_remap(pdm_hmc_t *h) {
     if (h->desc->bank_layout != PDM_BANKS_FIXED)
         h->active_code = (h->cfg_lo & HMC_SIMM_SIZE) >> 29;
-    memory_decode_changed(h->map, 0, HMC_DECODE_TOP);
+    ram_window_t w[HMC_WINDOWS_MAX];
+    ram_banks_decode(&h->ram, w, hmc_windows(h, w));
 }
 
 void pdm_hmc_reset(pdm_hmc_t *h) {
@@ -252,8 +238,8 @@ static void pdm_hmc_wait_state_changed(pdm_hmc_t *h) {
     memory_decode_changed(h->map, 0, MEM_PAGE_SIZE);
 }
 
-// Claim the DRAM decode space at construction; the wait-state device is
-// fixed, and the claim answers whether page 0 is it.
+// Claim the DRAM decode space at construction, and page 0 for the wait-state
+// device (its claim answers whether page 0 is it).
 static void hmc_claim(pdm_hmc_t *h) {
     h->wait_interface.read_uint8 = wait_read8;
     h->wait_interface.read_uint16 = wait_read16;
@@ -264,10 +250,13 @@ static void hmc_claim(pdm_hmc_t *h) {
     h->wait_interface.peek_uint8 = wait_peek8;
     h->wait_interface.peek_uint16 = wait_peek16;
     h->wait_interface.peek_uint32 = wait_peek32;
-    memory_claim(
-        h->map,
-        &(decode_claim_t){
-            .owner = h, .base = 0, .size = HMC_DECODE_TOP, .level = 1, .resolve = hmc_resolve, .name = "HMC DRAM"});
+    ram_banks_claim(h->map, &h->ram, 0, HMC_DECODE_TOP, "HMC DRAM");
+    memory_claim(h->map, &(decode_claim_t){.owner = h,
+                                           .base = 0,
+                                           .size = MEM_PAGE_SIZE,
+                                           .level = 2,
+                                           .resolve = hmc_wait_resolve,
+                                           .name = "HMC wait state"});
 }
 
 // ============================================================
@@ -362,7 +351,7 @@ static void hmc_life_save(void *self, checkpoint_t *cp) {
 static void hmc_life_load(void *self, checkpoint_t *cp) {
     pdm_hmc_t *h = self;
     system_read_checkpoint_data(cp, h, PDM_HMC_SAVED, "hmc");
-    memory_decode_changed(h->map, 0, HMC_DECODE_TOP);
+    hmc_remap(h); // the wait-state page's claim reads wait_state, and it follows too
     pdm_video_mark_stale(h->video);
 }
 static const object_life_t hmc_life = {.save = hmc_life_save, .load = hmc_life_load};

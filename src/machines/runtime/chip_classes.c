@@ -342,29 +342,52 @@ static void *companion_build_construct(struct object *self, const void *params, 
         adb_attach_bus(adb, self); // its block is the bus node's
     return chip;
 }
-// The companion goes before the ADB bus it services
+// A chip with an optional ADB bus as its child (Cuda, Egret, the SWIM IOP):
+// how to reach its bus, the bus's data pulse into it, and its delete.  The
+// chip goes before the ADB bus it services; new data on the bus starts the
+// chip's auto-poll.
+typedef struct adb_host_ops {
+    adb_t *(*adb)(void *chip);
+    void (*data_in)(void *chip, uint32_t word);
+    void (*del)(void *chip);
+} adb_host_ops_t;
+#define ADB_HOST_OPS(name, T, adb_fn, data_in_fn, delete_fn)                                                           \
+    static adb_t *name##_host_adb(void *chip) {                                                                        \
+        return adb_fn((T *)chip);                                                                                      \
+    }                                                                                                                  \
+    static void name##_host_delete(void *chip) {                                                                       \
+        delete_fn((T *)chip);                                                                                          \
+    }                                                                                                                  \
+    static const adb_host_ops_t name##_host = {                                                                        \
+        .adb = name##_host_adb, .data_in = data_in_fn, .del = name##_host_delete};
+ADB_HOST_OPS(cuda, cuda_t, cuda_adb, cuda_adb_data_in, cuda_delete)
+ADB_HOST_OPS(egret, egret_t, egret_adb, egret_adb_data_in, egret_delete)
+ADB_HOST_OPS(iop, iop_t, iop_adb, iop_swim_adb_data_in, iop_delete)
+
+static void adb_host_destroy(const adb_host_ops_t *h, void *chip) {
+    adb_t *adb = h->adb(chip);
+    h->del(chip);
+    adb_delete(adb);
+}
+static void adb_host_connect(const adb_host_ops_t *h, struct object *self, struct config *cfg) {
+    void *chip = machine_built_state(cfg, self);
+    if (h->adb(chip))
+        pulse_connect(adb_data(h->adb(chip)), h->data_in, chip);
+}
+
 static void cuda_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
-    adb_t *adb = cuda_adb(state);
-    cuda_delete(state);
-    adb_delete(adb);
+    adb_host_destroy(&cuda_host, state);
 }
 static void egret_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
-    adb_t *adb = egret_adb(state);
-    egret_delete(state);
-    adb_delete(adb);
+    adb_host_destroy(&egret_host, state);
 }
-// The companion and its bus: new data on the bus starts its auto-poll Talk
 static void cuda_build_connect(struct object *self, struct config *cfg) {
-    cuda_t *cuda = machine_built_state(cfg, self);
-    if (cuda_adb(cuda))
-        pulse_connect(adb_data(cuda_adb(cuda)), cuda_adb_data_in, cuda);
+    adb_host_connect(&cuda_host, self, cfg);
 }
 static void egret_build_connect(struct object *self, struct config *cfg) {
-    egret_t *eg = machine_built_state(cfg, self);
-    if (egret_adb(eg))
-        pulse_connect(adb_data(egret_adb(eg)), egret_adb_data_in, eg);
+    adb_host_connect(&egret_host, self, cfg);
 }
 // The bus node a companion with ADB makes under its own
 static void companion_build_made(const void *params, struct object_emit *e) {
@@ -412,18 +435,12 @@ static void *iop_build_construct(struct object *self, const void *params, struct
     }
     return iop;
 }
-// The IOP goes before the ADB bus it services
 static void iop_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
-    adb_t *adb = iop_adb(state);
-    iop_delete(state);
-    adb_delete(adb);
+    adb_host_destroy(&iop_host, state);
 }
-// The SWIM IOP and its bus: new data on the bus starts its auto-poll
 static void iop_build_connect(struct object *self, struct config *cfg) {
-    iop_t *iop = machine_built_state(cfg, self);
-    if (iop_adb(iop))
-        pulse_connect(adb_data(iop_adb(iop)), iop_swim_adb_data_in, iop);
+    adb_host_connect(&iop_host, self, cfg);
 }
 // The bus node the SWIM IOP makes under its own
 static void iop_build_made(const void *params, struct object_emit *e) {
