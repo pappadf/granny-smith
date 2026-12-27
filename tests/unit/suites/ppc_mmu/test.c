@@ -1000,7 +1000,7 @@ int main(void) {
     // 32-bit address space: 8 MB RAM at 0, 128 KB ROM at $40800000 (the
     // ppc-suite context shape).
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
-    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
+    ctx->memory = memory_map_init(NULL, 32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(ctx->memory); // RAM comes up uncleared
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
@@ -1014,7 +1014,7 @@ int main(void) {
         const char *pd_env = getenv("CPU_TEST_PREDECODE");
         predecode_set_enabled(pd_env && pd_env[0] == '1');
     }
-    P = ppc_init(CPU_MODEL_PPC601);
+    P = ppc_init(NULL, CPU_MODEL_PPC601);
     if (!P) {
         printf("FAIL: ppc_init\n");
         return 1;

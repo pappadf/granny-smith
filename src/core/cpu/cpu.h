@@ -74,10 +74,11 @@ typedef struct cpu cpu_t;
 // Create a CPU of the given CPU_MODEL_* and bind its `machine.cpu` object node.
 cpu_t *cpu_init(int cpu_model);
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // cpu_init with the FPU's presence stated: `fpu` false builds the model
 // without its floating-point unit (the 68LC040), so every FPU instruction
 // takes the F-line trap and the OS falls back to software floating point.
-cpu_t *cpu_init_fpu(int cpu_model, bool fpu);
+cpu_t *cpu_init_fpu(struct object *node, int cpu_model, bool fpu);
 
 // The main CPU as the build engine makes it (machine_build.h): the class of
 // a CPU of `model`, with the model, whether its FPU is fitted and whether

@@ -287,7 +287,8 @@ from `src/core/object/object_order.h` (`OBJ_ORDER_*`), never a literal, and
 no two nodes that can be siblings share one: siblings of equal weight fall to
 attach order, which a checkpoint load need not repeat.  Children inside one
 device keep local small numbers.  A device's own node is the one the build
-engine made for it, which its constructor claims (`object_claim`); a node a
+engine made for it, which its construct passes to the device's init and
+the init claims (`object_claim(node, …)`; NULL when built alone); a node a
 device makes itself takes `object_attach_new(parent, cls, data, name, label,
 order)`, one call for new + label + order + attach.  A process-wide facade
 (a node that exists with or without a machine) is attached by its module's

@@ -14,6 +14,7 @@
 #include "value.h"
 #include "value_format.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -272,9 +273,10 @@ TEST(test_args_json_is_the_one_reader) {
     fixture_down(a, b);
 }
 
-// A hex-flagged VK_INT renders its bit pattern at its width in text, but stays
-// a bare JSON number (a hex VK_UINT is a "0x…" string); strings escape
-// control characters.
+// A hex-flagged VK_INT renders its bit pattern at its width in text, and in
+// JSON that same text as a string -- the one shape of a hex-flagged integer,
+// as for a hex VK_UINT; strings escape control characters, and bytes that
+// are not UTF-8 as \u00XX.
 TEST(test_value_format_hex_int_and_escapes) {
     char buf[64];
     value_t v = val_int(-1);
@@ -283,13 +285,19 @@ TEST(test_value_format_hex_int_and_escapes) {
     value_format_into(&v, VFMT_TEXT, buf, sizeof(buf));
     ASSERT_TRUE(strcmp(buf, "0xffffffff") == 0);
     value_format_into(&v, VFMT_JSON_TAGGED, buf, sizeof(buf));
-    ASSERT_TRUE(strcmp(buf, "-1") == 0);
+    ASSERT_TRUE(strcmp(buf, "\"0xffffffff\"") == 0);
     value_format_into(&v, VFMT_JSON, buf, sizeof(buf));
-    ASSERT_TRUE(strcmp(buf, "-1") == 0);
-    value_t slot = val_int(0xe); // a NuBus slot number reaches JSON as 14
+    ASSERT_TRUE(strcmp(buf, "\"0xffffffff\"") == 0);
+    value_t slot = val_int(0xe); // a NuBus slot number reaches JSON as "0xe"
     slot.flags |= VFLAG_HEX;
     value_format_into(&slot, VFMT_JSON_TAGGED, buf, sizeof(buf));
-    ASSERT_TRUE(strcmp(buf, "14") == 0);
+    ASSERT_TRUE(strcmp(buf, "\"0xe\"") == 0);
+    value_t plain = val_int(-5); // an unflagged integer is a bare number
+    value_format_into(&plain, VFMT_JSON, buf, sizeof(buf));
+    ASSERT_TRUE(strcmp(buf, "-5") == 0);
+    value_t big = val_uint(8, UINT64_MAX); // at full width, above 2^53 too
+    value_format_into(&big, VFMT_JSON, buf, sizeof(buf));
+    ASSERT_TRUE(strcmp(buf, "18446744073709551615") == 0);
     value_format_into(&slot, VFMT_TEXT, buf, sizeof(buf));
     ASSERT_TRUE(strcmp(buf, "0xe") == 0);
     value_t u = val_uint(4, 0x1f); // a hex VK_UINT is still a JSON string
@@ -301,6 +309,13 @@ TEST(test_value_format_hex_int_and_escapes) {
     value_format_into(&s, VFMT_JSON, buf, sizeof(buf));
     ASSERT_TRUE(strcmp(buf, "\"a\\\"b\\\\c\\n\\u0001d\"") == 0);
     value_free(&s);
+    value_t mr = val_str("Caf\x8e \xe2\x80\x94"); // MacRoman e-acute, then a UTF-8 em dash
+    value_format_into(&mr, VFMT_JSON, buf, sizeof(buf));
+    ASSERT_TRUE(strcmp(buf, "\"Caf\\u008e \xe2\x80\x94\"") == 0);
+    value_free(&mr);
+    value_t nan_v = val_float(NAN); // JSON has no NaN
+    value_format_into(&nan_v, VFMT_JSON, buf, sizeof(buf));
+    ASSERT_TRUE(strcmp(buf, "null") == 0);
 }
 
 int main(void) {

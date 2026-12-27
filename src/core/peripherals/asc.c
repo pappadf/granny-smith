@@ -723,7 +723,7 @@ void asc_power_on(asc_t *asc) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(asc_t, scheduler);
 
-asc_t *asc_init(scheduler_t *scheduler) {
+asc_t *asc_init(struct object *node, scheduler_t *scheduler) {
     asc_t *asc = (asc_t *)malloc(sizeof(asc_t));
     if (!asc)
         return NULL;
@@ -765,7 +765,7 @@ asc_t *asc_init(scheduler_t *scheduler) {
         .overruns = asc_snd_overruns,
         .ctx = asc,
     };
-    asc->object = sound_object_new_as(&surface, "asc");
+    asc->object = sound_object_new_as(node, &surface, "asc");
     if (asc->object) {
         struct object *detail = object_new(&asc_detail_class, asc, "asc");
         if (detail) {

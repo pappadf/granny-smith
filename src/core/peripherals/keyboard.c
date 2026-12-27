@@ -491,7 +491,7 @@ static void *keyboard_build_construct(struct object *self, const void *params, s
     (void)params;
     keyboard_t *keyboard = keyboard_init(cfg->scheduler);
     if (keyboard)
-        keyboard_attach_object(keyboard, object_parent(self), object_name(self));
+        keyboard_attach_object(self, keyboard, object_parent(self), object_name(self));
     return keyboard;
 }
 static void keyboard_build_destroy(void *state, struct config *cfg) {
@@ -518,10 +518,11 @@ const class_desc_t keyboard_object_class = {
 };
 
 // Attach the node (see the header).
-struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *parent, const char *name) {
+struct object *keyboard_attach_object(struct object *node, keyboard_t *keyboard, struct object *parent,
+                                      const char *name) {
     if (!keyboard || !parent || keyboard->object)
         return keyboard ? keyboard->object : NULL;
-    keyboard->object = object_claim(&keyboard_object_class, keyboard, name, parent);
+    keyboard->object = object_claim(node, &keyboard_object_class, keyboard, name, parent);
     return keyboard->object;
 }
 

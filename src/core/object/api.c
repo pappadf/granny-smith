@@ -5,7 +5,7 @@
 // Public entry point: object_eval. The former gs_inspect and gs_complete
 // entry points were folded into the object model itself — schema is now
 // reached via `<path>.meta.*` and tab-completion via
-// `object_eval("meta.complete", [...])`.
+// `object_eval("shell.complete", [...])`.
 
 #include "api.h"
 

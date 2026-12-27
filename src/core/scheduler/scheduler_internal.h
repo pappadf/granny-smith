@@ -221,7 +221,7 @@ extern uint64_t g_sched_events_fired;
 
 // Create the `scheduler` node for `s` (machine.scheduler)
 // (scheduler_class.c); NULL if the object could not be made.
-struct object *scheduler_object_new(struct scheduler *s);
+struct object *scheduler_object_new(struct object *node, struct scheduler *s);
 // Detach and free a node made by scheduler_object_new (NULL is a no-op).
 void scheduler_object_delete(struct object *obj);
 

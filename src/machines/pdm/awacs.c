@@ -332,7 +332,6 @@ void pdm_awacs_register_events(pdm_amic_t *a) {
 // Built by the engine (machine_build.h): the staging buffer and the sound
 // node, whose surface reads the AMIC's registers.
 static void *awacs_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
     (void)cfg;
     pdm_awacs_t *w = calloc(1, sizeof *w);
@@ -355,7 +354,7 @@ static void *awacs_build_construct(struct object *self, const void *params, conf
         .overruns = pdm_snd_overruns,
         .ctx = w,
     };
-    w->object = sound_object_new_as(&surface, "amic_sound");
+    w->object = sound_object_new_as(self, &surface, "amic_sound");
     return w;
 }
 static void awacs_build_destroy(void *state, config_t *cfg) {

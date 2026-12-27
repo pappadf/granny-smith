@@ -426,12 +426,12 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // Registered at construction, so a checkpoint taken with typing in flight
     // binds its saved events back to this callback (the event queue is
     // restored after the whole machine is built).
-    // The mouse trace (debug_mac.c) is this machine's too, but a debugging
+    // The mouse trace (host_mouse.c) is this machine's too, but a debugging
     // aid, not machine state: it is registered unsaved, so a checkpoint
     // leaves it out and a restored machine runs without it.
     if (hi->sched) {
         hi->ev_typed = scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
-        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
+        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &host_mouse_trace_tick);
     }
 
     // instance_data is the host_input_t: these nodes are per machine, and

@@ -1847,7 +1847,7 @@ static void scc_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t scc_reg_port = {.read = scc_port_read, .write = scc_port_write};
 
-scc_t *scc_init(struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz) {
+scc_t *scc_init(struct object *node, struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz) {
     scc_t *scc = (scc_t *)malloc(sizeof(scc_t));
 
     if (scc == NULL)
@@ -1874,7 +1874,7 @@ scc_t *scc_init(struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz)
     }
 
     // Object-tree binding — instance_data is the scc itself.
-    scc->object = object_claim(&scc_class, scc, "serial", machine_object());
+    scc->object = object_claim(node, &scc_class, scc, "serial", machine_object());
     if (scc->object) {
         object_set_label(scc->object, "SCC");
         object_set_order(scc->object, OBJ_ORDER_SCC);
@@ -2426,39 +2426,24 @@ static const member_t scc_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = scc_method_reset}},
 };
 
-// The SCC's lifecycle: its block, saved and loaded over it as built.
-static void scc_class_life_save(void *self, checkpoint_t *cp) {
-    scc_checkpoint((scc_t *)self, cp);
-}
-static void scc_class_life_load(void *self, checkpoint_t *cp) {
-    scc_load((scc_t *)self, cp);
-}
-// The board's /RESET net reaches it (object_life_t.reset)
-static void scc_class_life_reset(void *self) {
-    scc_reset((scc_t *)self);
-}
-static const object_life_t scc_class_life = {
-    .save = scc_class_life_save, .load = scc_class_life_load, .reset = scc_class_life_reset};
+// The SCC's lifecycle: its block, saved and loaded over it as built; the
+// board's /RESET net reaches it (object_life_t.reset)
+OBJECT_LIFE(scc_class_life, scc_t, scc_checkpoint, scc_load, scc_reset);
 
 // Built by the engine (machine_build.h): its interrupt is connected by the
 // board (scc_irq).
 static void *scc_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const scc_params_t *p = params;
-    return scc_init(cfg->scheduler, p->pclk_hz, p->rtxc_hz);
+    return scc_init(self, cfg->scheduler, p->pclk_hz, p->rtxc_hz);
 }
-static void scc_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    scc_delete(state);
-}
+// Freed with the machine
+OBJECT_DESTROY_WITH(scc_build_destroy, scc_t, scc_delete)
 // The SCC's entry: its clocks
 static const param_field_t scc_fields[] = {
     PARAM_FIELD(scc_params_t, pclk_hz, PARAM_UINT, "pclk_hz"),
     PARAM_FIELD(scc_params_t, rtxc_hz, PARAM_UINT, "rtxc_hz"),
 };
-static const object_build_ops_t scc_build = {.fields = scc_fields,
-                                             .n_fields = sizeof scc_fields / sizeof scc_fields[0],
-                                             .construct = scc_build_construct,
+static const object_build_ops_t scc_build = {PARAM_FIELDS(scc_fields), .construct = scc_build_construct,
                                              .destroy = scc_build_destroy};
 
 // The baud generators, paced transmit, the line input and the end of a

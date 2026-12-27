@@ -418,7 +418,7 @@ int system_input_mouse_move(int x, int y, const char *mode) {
         return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
     if (route == MOUSE_ROUTE_INVALID)
         return -1; // unknown mode
-    return debug_mac_set_mouse_mode((long)x, (long)y, route) < 0 ? -1 : 0;
+    return host_mouse_move_route((long)x, (long)y, route) < 0 ? -1 : 0;
 }
 int system_input_mouse_button(bool down, const char *mode) {
     if (!global_emulator)
@@ -431,7 +431,7 @@ int system_input_mouse_button(bool down, const char *mode) {
     mouse_route_t route = input_mouse_mode_parse(mode);
     if (route == MOUSE_ROUTE_INVALID)
         return -1; // unknown mode
-    debug_mac_mouse_button_mode(down, route);
+    host_mouse_button_route(down, route);
     return 0;
 }
 

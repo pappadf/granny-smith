@@ -1157,7 +1157,7 @@ static bool g_storage_persistent = true;
 int main(void) {
     // No signal handlers: the browser delivers none (the page stops the
     // machine with gsEval('machine.scheduler.stop'), like every other JS->C call).
-    debug_set_failure_hook(em_assertion_callback);
+    gs_assert_set_failure_hook(em_assertion_callback);
 
     // Single OPFS mount at /opfs — everything under it persists.
     // The root stays memory-backed (wasmfs_create_opfs_backend() cannot run

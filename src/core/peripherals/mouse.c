@@ -309,7 +309,7 @@ static void *mouse_build_construct(struct object *self, const void *params, stru
     (void)params;
     mouse_t *mouse = mouse_init(cfg->scheduler);
     if (mouse)
-        mouse_attach_object(mouse, object_parent(self), object_name(self));
+        mouse_attach_object(self, mouse, object_parent(self), object_name(self));
     return mouse;
 }
 static void mouse_build_destroy(void *state, struct config *cfg) {
@@ -335,10 +335,10 @@ const class_desc_t mouse_object_class = {
 };
 
 // Attach the node (see the header).
-struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const char *name) {
+struct object *mouse_attach_object(struct object *node, mouse_t *mouse, struct object *parent, const char *name) {
     if (!mouse || !parent || mouse->object)
         return mouse ? mouse->object : NULL;
-    mouse->object = object_claim(&mouse_object_class, mouse, name, parent);
+    mouse->object = object_claim(node, &mouse_object_class, mouse, name, parent);
     return mouse->object;
 }
 

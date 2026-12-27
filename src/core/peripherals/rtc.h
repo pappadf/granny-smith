@@ -89,6 +89,7 @@ void pram_defaults_apply(uint8_t pram[256], const pram_defaults_t *d);
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // `extended` selects the chip variant: true for the 256-byte XPRAM RTC used
 // by the Plus, SE, SE/30 and the whole Mac II family; false only for the
 // 20-byte RTC of the 128K and 512K (Apple part 343-0040).  Note the 512K
@@ -115,7 +116,8 @@ void pram_defaults_apply(uint8_t pram[256], const pram_defaults_t *d);
 // instead, of_nvram.h); a checkpoint restores over it.
 // `seconds` is the clock's power-on value, a parameter: the description's
 // `clock`, which the resolver took from the host (rtc_host_local_seconds).
-rtc_t *rtc_init(struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults, uint32_t seconds);
+rtc_t *rtc_init(struct object *node, struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults,
+                uint32_t seconds);
 
 // The host's current local time as Mac seconds: what a resolver seeds a new
 // machine's clock with.  The Mac RTC holds local time, not UTC: the OS shows

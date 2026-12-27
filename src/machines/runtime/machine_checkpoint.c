@@ -62,7 +62,7 @@ void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, b
     atalk_conn_t *link = machine_built_child(cfg, machine, "appletalk");
     iw_printer_t *printer = machine_built_child(cfg, machine, "printer");
     iw_printer_t *net_printer =
-        link ? machine_built_child(cfg, atalk_conn_attach_object(link, machine), "printer") : NULL;
+        link ? machine_built_child(cfg, atalk_conn_attach_object(NULL, link, machine), "printer") : NULL;
     atalk_conn_set_scc(link, scc);
     if (!lisa) {
         iw_printer_set_title_source(printer, mac_print_title);
@@ -131,7 +131,7 @@ static const member_t irq_router_members[] = {
     {.kind = MK_ATTR,
      .name = "pending",
      .doc = "Interrupt sources asserted now, one bit per source (bit meanings are per family)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = irq_router_attr_pending}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = irq_router_attr_pending}},
 };
 
 // Built by the engine (machine_build.h): the board's router, its state its
@@ -192,9 +192,8 @@ const object_build_ops_t machine_adb_build_ops = {
 // (machine.sound), whose class is the shared sound surface's: its block is
 // these operations'.  The board connects its VIA and its interrupt.
 static void *asc_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const asc_params_t *p = params;
-    asc_t *asc = asc_init(cfg->scheduler);
+    asc_t *asc = asc_init(self, cfg->scheduler);
     if (!asc)
         return NULL;
     if (p->version)
@@ -231,11 +230,8 @@ static const param_field_t asc_fields[] = {
     PARAM_FIELD(asc_params_t, version, PARAM_UINT, "version"),
     PARAM_FIELD(asc_params_t, fifo_only, PARAM_BOOL, "fifo_only"),
 };
-const object_build_ops_t machine_asc_build_ops = {.fields = asc_fields,
-                                                  .n_fields = sizeof asc_fields / sizeof asc_fields[0],
-                                                  .construct = asc_build_construct,
-                                                  .destroy = asc_build_destroy,
-                                                  .made = asc_build_made,
+const object_build_ops_t machine_asc_build_ops = {PARAM_FIELDS(asc_fields), .construct = asc_build_construct,
+                                                  .destroy = asc_build_destroy, .made = asc_build_made,
                                                   .life = &asc_life};
 
 // Built by the engine (machine_build.h): the companion, with the ADB bus it
@@ -492,7 +488,7 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
         machine_build_fail("a SCSI bus names more than one controller");
         return NULL;
     }
-    scsi_t *bus = machine_scsi_bus_init(cfg, object_name(self), p->own_node);
+    scsi_t *bus = machine_scsi_bus_init(self, cfg, object_name(self), p->own_node);
     if (!bus)
         return NULL;
     if (p->ncr5380)

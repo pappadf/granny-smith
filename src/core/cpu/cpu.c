@@ -421,10 +421,10 @@ static void register_fpu_aliases(void) {
 
 // Create and initialize a CPU instance for the specified model.
 cpu_t *cpu_init(int cpu_model) {
-    return cpu_init_fpu(cpu_model, cpu_has_fpu(cpu_model));
+    return cpu_init_fpu(NULL, cpu_model, cpu_has_fpu(cpu_model));
 }
 
-cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
+cpu_t *cpu_init_fpu(struct object *node, int cpu_model, bool fpu) {
 
     cpu_t *cpu = (cpu_t *)malloc(sizeof(cpu_t));
     if (!cpu)
@@ -463,7 +463,7 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
 
     // Object-tree binding — instance_data on the cpu node is the cpu_t
     // itself, on the fpu node it's the fpu_state_t* directly.
-    cpu->cpu_object = object_claim(cpu_class_for(cpu->cpu_model), cpu, "cpu", machine_object());
+    cpu->cpu_object = object_claim(node, cpu_class_for(cpu->cpu_model), cpu, "cpu", machine_object());
     if (cpu->cpu_object) {
         object_set_label(cpu->cpu_object, "CPU");
         object_set_order(cpu->cpu_object, OBJ_ORDER_CPU);
@@ -1053,7 +1053,7 @@ static void *cpu_build_construct(struct object *self, const void *params, struct
     const cpu_params_t *p = params;
     if (!cfg->scheduler)
         return NULL; // no scheduler was built before it
-    cpu_t *cpu = cpu_init_fpu(p->model, p->fpu);
+    cpu_t *cpu = cpu_init_fpu(self, p->model, p->fpu);
     if (!cpu)
         return NULL;
     if (cpu->cpu_model == CPU_MODEL_68040) {

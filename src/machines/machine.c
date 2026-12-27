@@ -201,8 +201,8 @@ int machine_floppy_count(const struct config *cfg) {
     return (int)desc_int(desc_root(cfg->desc), "floppies", 0);
 }
 
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node) {
-    scsi_t *bus = own_node ? scsi_init_bus(cfg->scheduler) : scsi_init_named(cfg->scheduler, name);
+struct scsi *machine_scsi_bus_init(struct object *node, struct config *cfg, const char *name, bool own_node) {
+    scsi_t *bus = own_node ? scsi_init_bus(node, cfg->scheduler) : scsi_init_named(node, cfg->scheduler, name);
     if (!bus || !scsi_bus_object(bus))
         return bus;
     // The bus is named by its path: a bay of the configuration on it is
@@ -1060,7 +1060,7 @@ static const member_t machine_members[] = {
     {.kind = MK_ATTR,
      .name = "ipl",
      .doc = "CPU interrupt level asserted now (0 on a PowerPC machine, which has a single pin)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = attr_machine_ipl, .set = NULL}},
+     .attr = {.type = VK_UINT, .get = attr_machine_ipl, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "created",
      .doc = "True if a machine has been booted",
@@ -1068,7 +1068,7 @@ static const member_t machine_members[] = {
     {.kind = MK_ATTR,
      .name = "powered_off",
      .doc = "True once the guest has switched the machine off (Shut Down on a soft-power model); machine.restart "
-            "switches it on", .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = attr_machine_powered_off, .set = NULL}},
+            "switches it on", .attr = {.type = VK_BOOL, .get = attr_machine_powered_off, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "boot",
      .examples = EXAMPLES("machine.boot model=plus rom=\"roms/plus.rom\"",

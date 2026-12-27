@@ -110,17 +110,18 @@ void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive);
 // medium in it or not; a hard disk with none answers no selection.
 void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const char *position);
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // A SCSI bus.  Built by the engine it takes the node being constructed
 // (object_claim), wherever its family put it (machine.scsi, machine.scsi[1],
 // ...gc.scsi[1]); otherwise it mounts at `machine.<name>` (a unit suite's
 // bus).  The bus's bays are its
 // `bus.device[n]` entries, named by that path.
-scsi_t *scsi_init_named(struct scheduler *sched, const char *name);
+scsi_t *scsi_init_named(struct object *node, struct scheduler *sched, const char *name);
 // A bus that is its own node, `<controller>.bus` (class scsi_bus), for a
 // controller whose node is not the bus's -- a 53C825A.  Built by the engine
 // it takes the node being constructed.  The bus's node carries its block and
 // takes /RESET.
-scsi_t *scsi_init_bus(struct scheduler *sched);
+scsi_t *scsi_init_bus(struct object *node, struct scheduler *sched);
 extern const struct class_desc scsi_bus_class;
 
 // A bus's bays, `device[n]` (the nodes scsi_init_bus makes).

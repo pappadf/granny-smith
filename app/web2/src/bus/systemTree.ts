@@ -38,7 +38,7 @@ export interface MemberInfo {
 export interface TypeDescriptor {
   kind: string; // "uint", "enum", "string", …
   width: number;
-  presentation: string | null; // "hex" | "path" | "bin" | "dec" | "sensitive" | null
+  presentation: string | null; // "hex" | "path" | "bin" | null
   enum: string[] | null;
 }
 

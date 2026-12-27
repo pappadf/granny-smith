@@ -140,7 +140,7 @@ static void irq_sink(void *ctx, bool active) {
 
 // An SCC with its interrupt connected to irq_sink
 static scc_t *new_scc(struct scheduler *sched) {
-    scc_t *scc = scc_init(sched, 7833600, 3686400); // C8M PCLK, 3.6864 MHz RTxC
+    scc_t *scc = scc_init(NULL, sched, 7833600, 3686400); // C8M PCLK, 3.6864 MHz RTxC
     if (scc)
         line_connect(scc_irq(scc), irq_sink, NULL, NULL);
     return scc;

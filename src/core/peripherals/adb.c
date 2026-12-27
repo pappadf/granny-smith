@@ -1787,7 +1787,7 @@ void adb_bus_made(struct object_emit *e) {
 struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name) {
     if (!adb || !parent || adb->object)
         return adb ? adb->object : NULL;
-    adb->object = object_claim(&adb_transceiver_class, adb, name, parent);
+    adb->object = object_claim(NULL, &adb_transceiver_class, adb, name, parent);
     if (!adb->object)
         return NULL;
     adb_attach_bus(adb, adb->object);

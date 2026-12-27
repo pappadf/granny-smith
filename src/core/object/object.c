@@ -62,6 +62,7 @@ struct object {
     bool lkeyed; // true: lname is a collection key, not a member name
     int entry_index; // index its object_cache made it at, or -1
     bool owned_elsewhere; // its parent does not own it: a subtree delete detaches it (object_set_owned_elsewhere)
+    bool claimed; // a device's constructor took this engine-made node (object_claim)
     // Built by the engine (build.c): its parameters (a copy, owned) and its
     // name (owned), which the build's children() emitted.
     void *params;
@@ -499,6 +500,15 @@ DEF_GETTER(obj_u8_field_get) {
     return val_uint(1, v);
 }
 
+// A bool field of the object's block (OBJ_BOOL_GET)
+DEF_GETTER(obj_bool_field_get) {
+    const void *block = object_data(self);
+    bool v = false;
+    if (block)
+        memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
+    return val_bool(v);
+}
+
 struct object *object_parent(struct object *o) {
     return o ? o->parent : NULL;
 }
@@ -597,34 +607,35 @@ void object_set_order(struct object *o, int order) {
         o->order = order;
 }
 
-// The node the build engine made for the object whose construct is running,
-// until that construct claims it (object_claim).
-static struct object *g_claimable;
-
-struct object *object_claimable(void) {
-    return g_claimable;
-}
-
-void object_set_claimable(struct object *node) {
-    g_claimable = node;
-}
-
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
-    struct object *o = g_claimable;
-    if (o && o->cls == cls && !o->instance_data) {
-        g_claimable = NULL; // claimed once: a device's own sub-nodes are new
-        o->instance_data = instance_data;
-        return o;
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent) {
+    // A node of another class is some other object's (a family's construct
+    // whose shared code makes a node of its own class): this device gets a
+    // new one.  A node of this class is taken once, before it has data.
+    if (node && node->cls == cls) {
+        GS_ASSERTF(!node->instance_data && !node->claimed, "object_claim: '%s' was claimed already",
+                   node->name ? node->name : "?");
+        if (!node->instance_data && !node->claimed) {
+            node->instance_data = instance_data;
+            node->claimed = true;
+            return node;
+        }
     }
-    o = object_new(cls, instance_data, name);
+    struct object *o = object_new(cls, instance_data, name);
     if (o && parent)
         object_attach(parent, o);
     return o;
 }
 
+bool object_claimed(const struct object *o) {
+    return o && o->claimed;
+}
+
 struct object *object_attach_new(struct object *parent, const class_desc_t *cls, void *instance_data, const char *name,
                                  const char *label, int order) {
-    struct object *o = object_claim(cls, instance_data, name, parent);
+    struct object *o = object_new(cls, instance_data, name);
+    if (o && parent)
+        object_attach(parent, o);
     if (!o)
         return NULL;
     if (label)
@@ -2412,7 +2423,7 @@ value_t object_attr_get(struct object *o, const member_t *m) {
         return val_err("attribute '%s' has no getter", m->name);
     value_t v = m->attr.get(o, m);
     // Propagate display flags from the slot's presentation_flags
-    // (VFLAG_HEX/VFLAG_DEC/VFLAG_BIN/VFLAG_VOLATILE/VFLAG_SENSITIVE) onto the
+    // (VFLAG_HEX/VFLAG_BIN/VFLAG_PATH) onto the
     // value so formatters see the intent without consulting the
     // descriptor separately.
     v.flags |= m->attr.presentation_flags;

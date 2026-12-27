@@ -41,7 +41,8 @@ typedef struct scc_params {
     uint32_t pclk_hz;
     uint32_t rtxc_hz;
 } scc_params_t;
-scc_t *scc_init(struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+scc_t *scc_init(struct object *node, struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz);
 // Load a saved scc over one as built.
 void scc_load(scc_t *scc, checkpoint_t *checkpoint);
 

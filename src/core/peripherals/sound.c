@@ -293,7 +293,7 @@ static uint64_t plus_snd_overruns(void *ctx) {
 CHECKPOINT_PREFIX(sound_t, buffer);
 
 // Initializes the sound subsystem
-sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
+sound_t *sound_init(struct object *node, memory_map_t *map, scheduler_t *scheduler) {
     sound_t *sound = (sound_t *)malloc(sizeof(sound_t));
 
     if (sound == NULL)
@@ -331,7 +331,7 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
         .set_volume = plus_snd_set_volume,
         .ctx = sound,
     };
-    sound->object = sound_object_new_as(&surface, "pwm_sound");
+    sound->object = sound_object_new_as(node, &surface, "pwm_sound");
 
     return sound;
 }
@@ -339,9 +339,8 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
 // Built by the engine (machine_build.h), as a pwm_sound surface
 // (object_emit_with): the PWM over the machine's memory map.
 static void *sound_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     (void)params;
-    return sound_init(cfg->memory_map, cfg->scheduler);
+    return sound_init(self, cfg->memory_map, cfg->scheduler);
 }
 static void sound_build_destroy(void *state, struct config *cfg) {
     (void)cfg;

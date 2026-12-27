@@ -693,7 +693,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
         return NULL;
     a->cfg = cfg;
     // The back end is the controller's: under it, not under the machine
-    a->atapi = scsi_init_named(cfg->scheduler, "atapi");
+    a->atapi = scsi_init_named(NULL, cfg->scheduler, "atapi");
     if (!a->atapi) {
         free(a);
         return NULL;

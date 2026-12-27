@@ -145,7 +145,7 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 // Create a scheduler with an empty queue and no CPU.  A machine's scheduler is
 // built before its main CPU, whose construct attaches itself and registers
 // its event types (the PowerPC decrementer).
-struct scheduler *scheduler_init(void);
+struct scheduler *scheduler_init(struct object *node);
 
 // The main CPU the scheduler runs: `cpu` is copied, and every entry must be
 // non-NULL; NULL detaches it (the core is being destroyed).  Nothing runs

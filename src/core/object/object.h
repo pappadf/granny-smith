@@ -92,7 +92,7 @@ struct class_desc;
 // Two flag fields:
 //   `validation_flags` change what the validator does (OBJ_ARG_*).
 //   `presentation_flags` steer formatters and inspectors (VFLAG_HEX,
-//      VFLAG_DEC, VFLAG_BIN, VFLAG_VOLATILE, VFLAG_SENSITIVE) — no effect at
+//      VFLAG_BIN, VFLAG_PATH) — no effect at
 //      call time on a method-arg slot, but propagated to help text.
 typedef struct arg_decl {
     const char *name;
@@ -102,7 +102,7 @@ typedef struct arg_decl {
     value_kind_t kind;
     uint8_t width; // 1/2/4/8 for VK_INT/VK_UINT range check; 0 = unconstrained
     uint16_t validation_flags; // OBJ_ARG_* (OPTIONAL, REST, NONEMPTY, STRICT_KIND, TEMPLATE, GROUPED, NONE_OK, POLY)
-    uint16_t presentation_flags; // VFLAG_HEX | VFLAG_DEC | VFLAG_BIN | ...
+    uint16_t presentation_flags; // VFLAG_HEX | VFLAG_BIN | VFLAG_PATH
     const char *const *enum_values; // NULL-terminated table for VK_ENUM
     const value_t *default_value; // optional default for OBJ_ARG_OPTIONAL slots
     const char *doc;
@@ -234,7 +234,7 @@ typedef struct member {
             value_kind_t type;
             uint8_t width; // 1/2/4/8 for VK_INT/VK_UINT range check; 0 = unconstrained
             uint16_t validation_flags; // OBJ_ARG_NONEMPTY | OBJ_ARG_STRICT_KIND | OBJ_ARG_NONE_OK
-            uint16_t presentation_flags; // VFLAG_HEX | VFLAG_DEC | VFLAG_BIN | VFLAG_VOLATILE | VFLAG_SENSITIVE
+            uint16_t presentation_flags; // VFLAG_HEX | VFLAG_BIN | VFLAG_PATH
             const char *const *enum_values; // NULL-terminated table for VK_ENUM
             attr_get_fn get;
             attr_set_fn set; // NULL → read-only
@@ -285,36 +285,10 @@ struct checkpoint;
 
 // --- Facts and invariants across blocks --------------------------------------
 //
-// A block's `check` sees one block.  Some conditions span two: a 53C8xx's
-// "start pending" flag holds only if exactly one script-start event of that
-// chip is in the scheduler's queue.  So a check may emit named facts about
-// what it read -- a number, keyed by an object's path and a name -- and a
-// class may list invariants: pure functions over every fact the checks of a
-// restore emitted, run after the per-block checks and before the running
-// machine is touched (machine_validate).  A file that violates one is
-// refused there; a load never tidies.
+// A class's `check` may emit facts and its life may list invariants over
+// them (check_facts.h); only the types are needed here.
 typedef struct check_facts check_facts_t;
-
-// Add `delta` to the fact (`path`, `name`) (absent: 0), or set it.
-void check_fact_add(check_facts_t *f, const char *path, const char *name, int64_t delta);
-void check_fact_set(check_facts_t *f, const char *path, const char *name, int64_t value);
-// The fact's value (0: no check emitted it), and whether one did.
-int64_t check_fact_get(const check_facts_t *f, const char *path, const char *name);
-// Every fact, in the order first emitted.
-int check_facts_count(const check_facts_t *f);
-const char *check_fact_path_at(const check_facts_t *f, int i);
-const char *check_fact_name_at(const check_facts_t *f, int i);
-int64_t check_fact_value_at(const check_facts_t *f, int i);
-// The store a validation fills (check_facts_new), and its end.
-check_facts_t *check_facts_new(void);
-void check_facts_free(check_facts_t *f);
-
-// An invariant across blocks: true when it holds over `facts`, else false
-// with the reason in `why`.
-typedef struct check_invariant {
-    const char *name;
-    bool (*holds)(const check_facts_t *facts, char *why, size_t why_size);
-} check_invariant_t;
+typedef struct check_invariant check_invariant_t;
 
 // An event type a class's objects register (scheduler_new_event_type), by
 // name, with its saved bit: what a restore's validation checks a saved
@@ -395,6 +369,52 @@ typedef struct object_build_ops {
     // bus): called with what construct returned.  NULL: the class's own.
     const struct object_life *life;
 } object_build_ops_t;
+
+// --- Class boilerplate, generated ---------------------------------------------
+//
+// Most device classes forward their life and build callbacks to functions
+// that take the device's own pointer type; these stamp the cast-only thunks
+// and tables instead of writing them out per class (memory_iface_sized.h is
+// the same trade for the memory interface).  A thunk that does real work is
+// still written by hand, which is what makes it stand out.
+
+// The thunks `tbl`_save_ / `tbl`_load_ / `tbl`_reset_ casting `void *self` to
+// `type *` for `save_fn(type *, checkpoint_t *)`, `load_fn(...)` and
+// `reset_fn(type *)`; OBJECT_LIFE then defines the object_life_t `tbl` over
+// all three, OBJECT_LIFE_SAVE_LOAD over the first two (no reset).
+#define OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                     \
+    static void tbl##_save_(void *self, struct checkpoint *cp) {                                                       \
+        save_fn((type *)self, cp);                                                                                     \
+    }
+#define OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                     \
+    static void tbl##_load_(void *self, struct checkpoint *cp) {                                                       \
+        load_fn((type *)self, cp);                                                                                     \
+    }
+#define OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                   \
+    static void tbl##_reset_(void *self) {                                                                             \
+        reset_fn((type *)self);                                                                                        \
+    }
+#define OBJECT_LIFE(tbl, type, save_fn, load_fn, reset_fn)                                                             \
+    OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
+    OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
+    OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                       \
+    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_, .reset = tbl##_reset_}
+#define OBJECT_LIFE_SAVE_LOAD(tbl, type, save_fn, load_fn)                                                             \
+    OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
+    OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
+    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_}
+
+// An object_build_ops_t.destroy named `name` that frees the state with
+// `delete_fn(type *)` and needs nothing from the machine.
+#define OBJECT_DESTROY_WITH(name, type, delete_fn)                                                                     \
+    static void name(void *state, struct config *cfg) {                                                                \
+        (void)cfg;                                                                                                     \
+        delete_fn((type *)state);                                                                                      \
+    }
+
+// `.fields` and `.n_fields` of an object_build_ops_t from one field table, the
+// way METHOD_ARGS fills a method's argument table.
+#define PARAM_FIELDS(tbl) .fields = (tbl), .n_fields = GS_ARRAY_LEN(tbl)
 
 // --- Emitting children (what a class's children() is handed) ----------------
 
@@ -497,15 +517,20 @@ struct object *object_new(const class_desc_t *cls, void *instance_data, const ch
 // use object_delete_tree for cascade teardown.
 void object_delete(struct object *o);
 
-// A device's node: the one the build engine made for it, when its class's
-// construct is running and the node has the device's class (machine_build.h),
-// else a new one attached under `parent` (NULL: unattached).  So a device's
-// constructor serves both an engine build and a caller that builds it alone.
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent);
-// The engine's: the node the running construct may claim (NULL: none), and
-// whether it still may (a construct that claimed its node consumed it).
-void object_set_claimable(struct object *node);
-struct object *object_claimable(void);
+// A device's node: `node`, the one the build engine made for it and handed
+// to its class's construct as `self` (machine_build.h), when it has the
+// device's class (it must then have no data yet); otherwise -- `node` NULL,
+// or a node of another class -- a new one attached under `parent` (NULL:
+// unattached).  So a device's constructor serves both
+// an engine build (its construct passes `self` down) and a caller that
+// builds it alone (NULL).  The node is passed, never found: nothing global
+// says which node a running construct may take.
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent);
+
+// Whether a device's constructor claimed `o` (object_claim): the engine's
+// test of who frees the node (a device's delete frees the node it claimed).
+bool object_claimed(const struct object *o);
 
 // The engine's setters (machine_build.c): an object built before its state exists
 // gets its instance data once its class's construct has made it; its
@@ -755,6 +780,35 @@ value_t obj_u8_field_get(struct object *self, const member_t *m);
 #define OBJ_U8_GET(block_type, field)                                                                                  \
     .get = obj_u8_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 1)
 
+// A `bool` field, read as VK_BOOL (OBJ_BOOL_GET); its width is checked as 1.
+value_t obj_bool_field_get(struct object *self, const member_t *m);
+#define OBJ_BOOL_GET(block_type, field)                                                                                \
+    .get = obj_bool_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 1)
+
+// Whole read-only members over a 16-bit, an 8-bit and a bool field, named
+// after the field, as OBJ_U32_FIELD is for a 32-bit one: the trivial getter
+// a class would otherwise write out (or stamp with a macro of its own).
+#define OBJ_U16_FIELD(block_type, field, doc_text, pflags)                                                             \
+    {                                                                                                                  \
+        .kind = MK_ATTR, .name = #field, .doc = doc_text, .attr = {                                                    \
+            .type = VK_UINT,                                                                                           \
+            .presentation_flags = (pflags),                                                                            \
+            OBJ_U16_GET(block_type, field)                                                                             \
+        }                                                                                                              \
+    }
+#define OBJ_U8_FIELD(block_type, field, doc_text, pflags)                                                              \
+    {                                                                                                                  \
+        .kind = MK_ATTR, .name = #field, .doc = doc_text, .attr = {                                                    \
+            .type = VK_UINT,                                                                                           \
+            .presentation_flags = (pflags),                                                                            \
+            OBJ_U8_GET(block_type, field)                                                                              \
+        }                                                                                                              \
+    }
+#define OBJ_BOOL_FIELD(block_type, field, doc_text)                                                                    \
+    {                                                                                                                  \
+        .kind = MK_ATTR, .name = #field, .doc = doc_text, .attr = {.type = VK_BOOL, OBJ_BOOL_GET(block_type, field) }  \
+    }
+
 // === Display label & ordering ================================================
 //
 // An object's `name` is its stable path segment (`machine`); its `label`
@@ -913,7 +967,7 @@ node_t object_resolve(struct object *root, const char *path);
 value_t node_get(node_t n);
 
 // Read attribute `m` of `o` the one way: its getter, then the slot's
-// presentation_flags (VFLAG_HEX, VFLAG_SENSITIVE, ...) merged onto the value,
+// presentation_flags (VFLAG_HEX, VFLAG_PATH, ...) merged onto the value,
 // then (debug builds) the declared-type check.  node_get and every shell
 // listing read through it, so a getter never sets a flag its member
 // already declares.  On the calling thread (node_get marshals).

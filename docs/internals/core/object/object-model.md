@@ -43,14 +43,14 @@ the same errors. There is no shadow API.
 | [value_format.h](../../../../src/core/object/value_format.h) | The one value renderer (`value_format`), in the modes the terminal, `${…}`, cells and JSON use |
 | [json_value.c](../../../../src/core/object/json_value.c) | The JSON reader into `value_t` |
 | [byte_store.h](../../../../src/core/object/byte_store.h) | Shared `dump`/`snapshot` methods over a device's byte store (NVRAM, PRAM) |
-| [check_facts.c](../../../../src/core/object/check_facts.c) | The checkpoint consistency facts behind `check_invariant_t` |
+| [check_facts.h](../../../../src/core/object/check_facts.h) | The checkpoint consistency facts behind `check_invariant_t` (out of `object.h`: only the build and restore engines and the classes that emit facts need them) |
 | [object_order.h](../../../../src/core/object/object_order.h) | The display weights of the root's and the machine node's children |
 | [parse.c](../../../../src/core/object/parse.c) | The literal parser (one integer grammar for literals and path indices) and the keyword / reserved-word table |
 | [gs_lua.c](../../../../src/core/lua/gs_lua.c) | The Lua bridge: node proxies, value conversions, the `gs` library, `F"…"` templates ([lua.md](../lua/lua.md)) |
 | [alias.h](../../../../src/core/object/alias.h) | Two-tier `$name` alias table (built-in + user) |
 | [alias_class.c](../../../../src/core/object/alias_class.c) | The `shell.alias` class (`add`/`remove`/`list`) over that table |
 | [api.h](../../../../src/core/object/api.h) | Public C entry point (`object_eval` — single dispatch for reads, writes, calls, schema, completion, and shell-line input) |
-| [meta.h](../../../../src/core/object/meta.h) | The synthetic `meta` class (`<path>.meta.*` introspection + `meta.complete`) |
+| [meta.h](../../../../src/core/object/meta.h) | The synthetic `meta` class (`<path>.meta.*` introspection; completion is `shell.complete`) |
 | [usage.c](../../../../src/core/object/usage.c) | Usage text for any path (`help`, `shell.usage`) |
 | [lint.c](../../../../src/core/object/lint.c) | The member-doc lint behind `shell.lint_members` |
 | [shell_class.c](../../../../src/core/shell/shell_class.c) | The `shell` class (`shell.run`, `shell.eval`, `shell.complete`, `shell.expand`, `shell.script_run`, `shell.interrupt`, `shell.prompt`/`running`/`vars`; aliases live on its `shell.alias` child: `add`/`remove`/`list`) |
@@ -64,15 +64,14 @@ Every value crossing an object-model boundary is a `value_t` — a tagged
 union with a discriminator (`VK_NONE` / `VK_BOOL` / `VK_INT` / `VK_UINT` /
 `VK_FLOAT` / `VK_STRING` / `VK_BYTES` / `VK_ENUM` / `VK_LIST` / `VK_MAP` /
 `VK_OBJECT` / `VK_ERROR`), a width hint for fixed-size integers, and display
-flags (`VFLAG_HEX`, `VFLAG_VOLATILE`, `VFLAG_SENSITIVE`, `VFLAG_PATH`, …). Errors are
+flags (`VFLAG_HEX`, `VFLAG_BIN`, `VFLAG_PATH`). Errors are
 in-band: a `value_t` of kind `VK_ERROR` carries a string message rather
 than relying on a separate return channel or out-pointer.
 
 An attribute is read one way, `object_attr_get`: its getter, then the
 member's `presentation_flags` merged onto the value.  `node_get` and the
 REPL's object and list tables all go through it, so a getter returns a
-plain value and never sets a flag its member declares, and the REPL prints
-a `VFLAG_SENSITIVE` value as `<sensitive>`.
+plain value and never sets a flag its member declares.
 
 Ownership is single-owner: the receiver of a `value_t` owns it and
 must call `value_free` (which is safe on every kind, including the
@@ -262,7 +261,7 @@ class's.  A method may declare a `result_doc` and `examples`.
 `meta.members(values?)` describes each member with, besides name, kind,
 category, label and doc: for an attribute
 its `type` descriptor `{kind, width, presentation, enum}` (presentation is
-the first of sensitive / path / hex / bin / dec, `VFLAG_PATH` marking a string
+the first of path / hex / bin, `VFLAG_PATH` marking a string
 that names a VFS path); for a method its `args` (name, doc, type, optional,
 rest, default), `result` type and, when declared, `result_doc` and
 `examples`; for a child `collection` (and a container's live `indices` /
@@ -303,7 +302,9 @@ machine declares** (a socket or a built-in slot), populated or not, carrying
 whose class is its kind's (`mdc_8_24`, `mach64_gx`, ...). PCI's slot nodes add the declaration (`label`,
 `firmware_name`, `bus`, `device`, `irq`). The root's own
 methods are `find`, `objects`, `attributes`, `methods`, `help`, `time`,
-`quit` and `echo`.
+`quit` and `echo`; `objects`, `attributes` and `methods` (each taking an
+optional path) are command-line aliases of `<path>.meta.children`,
+`.attributes` and `.methods`.
 
 ### Objects are instances; nodes are addresses
 
@@ -690,6 +691,20 @@ configure, and what the JS frontend operates on:
   gives the reason. A shell statement such as `machine.cpu.d0 = 1` is
   **not** an `object_eval` path — write an attribute by passing the value as
   the single argument: `gsEval('machine.cpu.d0', [1])`.
+
+  **The JSON wire form** (every JSON the core writes: `gsEval` results, job
+  output and event records, and the logger's JSON lines, all through
+  `src/core/json_escape.h`) is always valid UTF-8. A well-formed UTF-8
+  sequence in a string goes as itself; any other byte at or above `0x80` —
+  guest text is MacRoman (file and volume names) — goes as `\u00XX`, its
+  Latin-1 code point, so a consumer that wants the MacRoman bytes back
+  maps each such code point to its byte. An integer is a bare JSON number
+  at its full width, values above 2^53 included (a JavaScript reader
+  loses precision there; read such a value as text if that matters). A
+  hex-flagged integer (`VFLAG_HEX`, or a logger field declared hex), signed
+  or unsigned, is instead one shape: a string holding its REPL text
+  (`"0x1f"`, `"0xffffffff"` for -1 at width 4). A non-finite float is
+  `null`.
 - **Inspector UI.** The browser inspector panel reads the tree through
   each node's `meta.members` (one call per node: every member's kind,
   type, doc and value) and renders the results. No bespoke inspection protocol; the panel is just another
@@ -813,8 +828,11 @@ build reads it, a run-time attach or eject edits it, a checkpoint writes it
   exist and returns it (NULL fails the build; `machine_build_fail` says
   why).  It calls no other device; the machine's infrastructure (memory map,
   scheduler, CPU) is reached through `cfg` (`machine_build_config()`).  A
-  device's constructor claims the node the engine made (`object_claim`),
-  so the same constructor serves a caller that builds the device alone.  A
+  device's constructor claims the node the engine made: the construct
+  passes its `self` down to the device's init function, which hands it to
+  `object_claim(node, …)` (nothing global says which node a running
+  construct may take), and a caller that builds the device alone passes
+  NULL and gets a new node, so the same constructor serves both.  A
   construct may instead give the node other data (`object_set_data`), for a
   block that spans the board.  What it returns is recorded before the
   object's `connect` runs, and a parent reaches its children's state with

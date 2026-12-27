@@ -740,6 +740,6 @@ struct adb *egret_adb(egret_t *eg) {
 struct object *egret_attach_object(egret_t *self, struct object *parent) {
     if (!self || !parent || self->object)
         return self ? self->object : NULL;
-    self->object = object_claim(&egret_object_class, self, "egret", parent);
+    self->object = object_claim(NULL, &egret_object_class, self, "egret", parent);
     return self->object;
 }

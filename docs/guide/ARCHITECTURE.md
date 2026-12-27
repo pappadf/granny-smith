@@ -148,7 +148,8 @@ consistent pattern to maximize encapsulation, maintainability, and testability:
     descendants, `destroy` frees it) and what it does over its life
     (`life`: `power_on`, `reset`, `save` / `load` of its checkpoint block,
     and `check`, a pure test of a saved block before anything is built).
-    The constructor claims the node the engine made (`object_claim`).
+    The constructor claims the node the engine made, which its construct
+    passes down as `self` (`object_claim(node, …)`).
   - Core code finds a device by its role (`machine_find_role`), and a
     class may carry the operations asked of it in that role
     (`class_desc_t.role_ops`: a display's raster, a floppy controller's

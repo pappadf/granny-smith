@@ -39,8 +39,9 @@ typedef enum asc_mix {
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // Creates and initialises an ASC instance (the board maps its register port)
-asc_t *asc_init(scheduler_t *scheduler);
+asc_t *asc_init(struct object *node, scheduler_t *scheduler);
 // Load a saved asc over one as built.
 void asc_load(asc_t *asc, checkpoint_t *checkpoint);
 

@@ -1399,14 +1399,14 @@ static void scsi_bind_devices(scsi_t *scsi) {
     }
 }
 
-scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
+scsi_t *scsi_init_named(struct object *node, struct scheduler *sched, const char *name) {
     scsi_t *scsi = scsi_new(sched);
     if (!scsi)
         return NULL;
     // Object-tree binding: the controller node (instance_data is the scsi
     // itself) with its bus and the bus's devices
     bool primary = (name == NULL) || strcmp(name, "scsi") == 0;
-    scsi->object = object_claim(&scsi_class, scsi, primary ? "scsi" : name, machine_object());
+    scsi->object = object_claim(node, &scsi_class, scsi, primary ? "scsi" : name, machine_object());
     if (scsi->object) {
         object_set_label(scsi->object, primary ? "SCSI" : name);
         object_set_order(scsi->object, primary ? OBJ_ORDER_SCSI : OBJ_ORDER_SCSI_SECONDARY);
@@ -1420,12 +1420,12 @@ scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
     return scsi;
 }
 
-scsi_t *scsi_init_bus(struct scheduler *sched) {
+scsi_t *scsi_init_bus(struct object *node, struct scheduler *sched) {
     scsi_t *scsi = scsi_new(sched);
     if (!scsi)
         return NULL;
     // The bus is its own node, `<controller>.bus`, which it claims
-    scsi->object = object_claim(&scsi_bus_class, scsi, "bus", machine_object());
+    scsi->object = object_claim(node, &scsi_bus_class, scsi, "bus", machine_object());
     scsi->bus_object = scsi->object;
     if (scsi->object) {
         object_set_label(scsi->object, "SCSI bus");

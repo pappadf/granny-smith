@@ -1238,7 +1238,7 @@ struct adb *cuda_adb(cuda_t *cuda) {
 struct object *cuda_attach_object(cuda_t *self, struct object *parent) {
     if (!self || !parent || self->object)
         return self ? self->object : NULL;
-    self->object = object_claim(&cuda_object_class, self, "cuda", parent);
+    self->object = object_claim(NULL, &cuda_object_class, self, "cuda", parent);
     return self->object;
 }
 

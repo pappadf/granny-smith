@@ -11,8 +11,9 @@
 //     machine.cpu.meta.children    -> [...sub-object names...]
 //     machine.cpu.meta.attributes  -> [...attribute names...]
 //     machine.cpu.meta.methods     -> [...method names...]
-//     meta.complete(line, c)       -> tab-completion candidates
-//     meta.member("pc")            -> short description of the named member
+//     machine.cpu.meta.members()   -> one description map per member
+//
+// Tab completion is `shell.complete` (shell_class.c), not a meta method.
 
 #ifndef GS_OBJECT_META_H
 #define GS_OBJECT_META_H
@@ -38,13 +39,6 @@ struct object *meta_node_for(struct object *inspected);
 // Free the cached Meta node on `inspected`, if any. Called from
 // object_delete so a meta cache cannot outlive its inspected node.
 void meta_node_release(struct object *inspected);
-
-// Provider for `meta.complete(line, cursor)`. The shell module
-// registers this at init time with a wrapper around shell_complete.
-// When no provider is registered (e.g. unit tests that don't link the
-// shell), the method returns an empty list.
-typedef value_t (*meta_complete_fn)(const char *line, int cursor);
-void meta_complete_register(meta_complete_fn fn);
 
 // Type descriptor {kind, width, presentation, enum} for a slot: what
 // meta.members exports for attributes, arguments and results.

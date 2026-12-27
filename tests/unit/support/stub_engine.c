@@ -29,9 +29,9 @@ struct av_psc;
 // Without the engine a device's node is a plain new one (when the suite has
 // object_new at all).
 extern struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) __attribute__((weak));
-__attribute__((weak)) struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name,
-                                                  struct object *parent) {
-    (void)parent;
+__attribute__((weak)) struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data,
+                                                  const char *name, struct object *parent) {
+    (void)node, (void)parent;
     return object_new ? object_new(cls, instance_data, name) : NULL;
 }
 

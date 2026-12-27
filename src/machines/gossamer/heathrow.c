@@ -924,26 +924,25 @@ static value_t hr_attr_clear_mode(struct object *self, const member_t *m) {
     }
 
 static const member_t hr_members[] = {
-    IRQ_CONTROLLER_MEMBERS(&hr_irq_ops)
-        HR_RO_ATTR(events, "Bank 1 edge-latched events (sources 0-31)", VFLAG_HEX | VFLAG_VOLATILE),
+    IRQ_CONTROLLER_MEMBERS(&hr_irq_ops) HR_RO_ATTR(events, "Bank 1 edge-latched events (sources 0-31)", VFLAG_HEX),
     {.kind = MK_ATTR,
-                                                                                       .name = "source_levels",
-                                                                                       .doc = "Bank 1 live source picture, never latched",
-                                                                                       .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = hr_attr_levels, .set = NULL}},
+                                                                                              .name = "source_levels",
+                                                                                              .doc = "Bank 1 live source picture, never latched",
+                                                                                              .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = hr_attr_levels, .set = NULL}},
     HR_RO_ATTR(mask, "Bank 1 per-source enables", VFLAG_HEX),
-    HR_RO_ATTR(latch, "Bank 1 mode-1 output latch", VFLAG_HEX | VFLAG_VOLATILE),
-    HR_RO_ATTR(events2, "Bank 2 edge-latched events (sources 32-63)", VFLAG_HEX | VFLAG_VOLATILE),
-    HR_RO_ATTR(levels2, "Bank 2 live source picture", VFLAG_HEX | VFLAG_VOLATILE),
+    HR_RO_ATTR(latch, "Bank 1 mode-1 output latch", VFLAG_HEX),
+    HR_RO_ATTR(events2, "Bank 2 edge-latched events (sources 32-63)", VFLAG_HEX),
+    HR_RO_ATTR(levels2, "Bank 2 live source picture", VFLAG_HEX),
     HR_RO_ATTR(mask2, "Bank 2 per-source enables", VFLAG_HEX),
-    HR_RO_ATTR(latch2, "Bank 2 mode-1 output latch", VFLAG_HEX | VFLAG_VOLATILE),
+    HR_RO_ATTR(latch2, "Bank 2 mode-1 output latch", VFLAG_HEX),
     HR_RO_ATTR(active2, "Bank 2 sources requesting the CPU line (pending/enabled/active cover bank 1; ipl both)",
-               VFLAG_HEX | VFLAG_VOLATILE),
+               VFLAG_HEX),
     HR_RO_ATTR(fcr, "Feature Control Register (+$38)", VFLAG_HEX),
     HR_RO_ATTR(mbcr, "Media-bay control / ID register (+$34)", VFLAG_HEX),
     {.kind = MK_ATTR,
-                                                                                       .name = "clear_mode",
-                                                                                       .doc = "Bank 1: 0 = power-on ((events | level-type levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
-                                                                                       .attr = {.type = VK_UINT, .get = hr_attr_clear_mode, .set = NULL}                                              },
+                                                                                              .name = "clear_mode",
+                                                                                              .doc = "Bank 1: 0 = power-on ((events | level-type levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
+                                                                                              .attr = {.type = VK_UINT, .get = hr_attr_clear_mode, .set = NULL}                             },
 };
 
 // ============================================================
@@ -1066,12 +1065,12 @@ static void screamer_part_load(void *obj, checkpoint_t *cp) {
     CP_FIELD(system_read_checkpoint_data, cp, ((gos_screamer_t *)obj)->regs);
 }
 static void *screamer_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
     gos_screamer_t *s = calloc(1, sizeof *s);
     if (!s)
         return NULL;
     davbus_host_t *h = &s->host;
+    h->node = self; // davbus_init claims it for the sound object
     h->regs = &s->regs;
     h->sched = cfg->scheduler;
     h->out_chan = GOS_DMA_AUD_OUT;

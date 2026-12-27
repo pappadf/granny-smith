@@ -441,26 +441,23 @@ static const member_t rbv_members[] = {
     IRQ_CONTROLLER_MEMBERS(&rbv_irq_ops){.kind = MK_ATTR,
                                          .name = "variant",
                                          .doc = "RBV silicon variant",
-                                         .attr = {.type = VK_STRING, .get = rbv_attr_variant, .set = NULL}                                 },
+                                         .attr = {.type = VK_STRING, .get = rbv_attr_variant, .set = NULL}                                    },
     {.kind = MK_ATTR,
                                          .name = "slot_pending",
                                          .doc = "Raw slot IRQ requests, active-high (before RvSEnb)",
-                                         .attr = {.type = VK_UINT,
-              .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE,
-              .get = rbv_attr_slot_pending,
-              .set = NULL}                                                                                                                 },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_slot_pending, .set = NULL}},
     {.kind = MK_ATTR,
                                          .name = "slot_enable",
                                          .doc = "RvSEnb: which slots may raise RvAnySlot",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_senb, .set = NULL} },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_senb, .set = NULL}    },
     {.kind = MK_ATTR,
                                          .name = "monp",
                                          .doc = "RvMonP: depth, monitor sense and video bits",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_monp, .set = NULL} },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_monp, .set = NULL}    },
     {.kind = MK_ATTR,
                                          .name = "datab",
                                          .doc = "RvDataB: latched control bits (cache, soft power, sound path)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_datab, .set = NULL}},
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_datab, .set = NULL}   },
 };
 
 // The RBV's lifecycle: its register prefix, saved and loaded over it as built.
@@ -475,10 +472,9 @@ static const object_life_t rbv_life = {.save = rbv_life_save, .load = rbv_life_l
 // Built by the engine (machine_build.h): the chip with its variant and the
 // monitor strapped on its sense lines; its board wires its interrupts.
 static void *rbv_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     (void)cfg;
     const rbv_params_t *p = params;
-    return rbv_init(p->variant, p->sense);
+    return rbv_init(self, p->variant, p->sense);
 }
 static void rbv_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
@@ -489,9 +485,7 @@ static const param_field_t rbv_fields[] = {
     PARAM_FIELD(rbv_params_t, variant, PARAM_INT, "variant"),
     PARAM_FIELD(rbv_params_t, sense, PARAM_UINT, "sense"),
 };
-static const object_build_ops_t rbv_build = {.fields = rbv_fields,
-                                             .n_fields = sizeof rbv_fields / sizeof rbv_fields[0],
-                                             .construct = rbv_build_construct,
+static const object_build_ops_t rbv_build = {PARAM_FIELDS(rbv_fields), .construct = rbv_build_construct,
                                              .destroy = rbv_build_destroy};
 
 const class_desc_t rbv_class = {
@@ -507,7 +501,7 @@ const class_desc_t rbv_class = {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(rbv_t, irq);
 
-rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3) {
+rbv_t *rbv_init(struct object *node, rbv_variant_t variant, uint8_t sense3) {
     rbv_t *rbv = (rbv_t *)calloc(1, sizeof(*rbv));
     if (!rbv)
         return NULL;
@@ -523,8 +517,8 @@ rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3) {
     // The monitor strap on the sense lines, depth 0.
     rbv->reg_monp = (uint8_t)(((uint32_t)sense3 << RVMONP_SENSE_SHIFT) & RVMONP_SENSE_MASK);
 
-    rbv->object = object_attach_new(machine_object(), &rbv_class, rbv, "rbv", NULL,
-                                    OBJ_ORDER_IO_CONTROLLER); // beside the other controllers
+    rbv->object = object_claim(node, &rbv_class, rbv, "rbv", machine_object());
+    object_set_order(rbv->object, OBJ_ORDER_IO_CONTROLLER); // beside the other controllers
     return rbv;
 }
 

@@ -149,7 +149,7 @@ static void set_protect(rtc_t *rtc, bool on) {
 
 // The headline: the same physical byte, reached both ways, obeys the same law.
 static void test_protect_covers_both_windows(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -185,7 +185,7 @@ static void test_protect_covers_both_windows(void) {
 // 8 sectors x 32 bytes: walk one address in each sector and confirm it lands
 // where the decode says, with no aliasing between sectors.
 static void test_extended_address_decode(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
     set_protect(rtc, false);
@@ -209,7 +209,7 @@ static void test_extended_address_decode(void) {
 // The extended layout leaves $0C..$0F free for the XPRAM 'NuMc' signature,
 // which is the whole point of the split.
 static void test_legacy_group_mapping(void) {
-    rtc_t *ext = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *ext = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!ext)
         return;
     set_protect(ext, false);
@@ -225,7 +225,7 @@ static void test_legacy_group_mapping(void) {
         CHECK(rtc_pram_read(ext, a) == 0x00, "extended chip: legacy write touched $%02X (the 'NuMc' slot)", a);
     rtc_delete(ext);
 
-    rtc_t *legacy = rtc_init(NULL, false, NULL, rtc_host_local_seconds());
+    rtc_t *legacy = rtc_init(NULL, NULL, false, NULL, rtc_host_local_seconds());
     if (!legacy)
         return;
     set_protect(legacy, false);
@@ -255,7 +255,7 @@ static void test_legacy_group_mapping(void) {
 // It runs first: reintroducing the defect aborts here, at rtc.c's invariant,
 // before the rest of the suite has run.
 static void test_fresh_chip_accepts_a_command(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -277,7 +277,7 @@ static void test_fresh_chip_accepts_a_command(void) {
 // deliberate policy choice (a test that protects PRAM should see writes
 // refused), which is separate from the chip law above.
 static void test_host_path_honours_protect(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
 
@@ -298,7 +298,7 @@ static void test_host_path_honours_protect(void) {
 static void test_construction_defaults(void) {
     static const uint8_t tbl[PRAM_STARTMGR_LEN] = {0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xDF};
     const pram_defaults_t d = {.xpram_token = 0x4E754D63u, .startmgr = tbl, .mmflags = 0x05, .mmflags_booted = 0x20};
-    rtc_t *rtc = rtc_init(NULL, true, &d, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, &d, rtc_host_local_seconds());
     if (!rtc)
         return;
     CHECK(rtc_pram_read(rtc, 0x0C) == 'N' && rtc_pram_read(rtc, 0x0F) == 'c', "XPRAM token not stamped");
@@ -310,7 +310,7 @@ static void test_construction_defaults(void) {
     rtc_delete(rtc);
 
     // No defaults: all zero (the Open Firmware machines).
-    rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
     CHECK(rtc_pram_read(rtc, 0x0C) == 0 && rtc_pram_read(rtc, 0x01) == 0, "PRAM not zero without defaults");
@@ -325,7 +325,7 @@ static void check_seed_in_zone(const char *tz, int64_t offset) {
     setenv("TZ", tz, 1);
     tzset();
     int64_t before = (int64_t)time(NULL);
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     int64_t after = (int64_t)time(NULL);
     if (!rtc)
         return;
@@ -347,7 +347,7 @@ static void test_seed_is_host_local_time(void) {
 // Raising /CE abandons a half-clocked byte even with no clock edge while it
 // is high: the next byte selected is a fresh command.
 static void test_ce_alone_aborts_a_byte(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -373,7 +373,7 @@ static void test_ce_alone_aborts_a_byte(void) {
 // must already take the clock as high, or it clocks in a bit nobody sent and
 // frames the whole transaction one place off.
 static void test_reset_leaves_clock_high(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;

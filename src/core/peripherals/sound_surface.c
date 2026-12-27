@@ -192,11 +192,7 @@ const class_desc_t *sound_class_named(const char *class_name) {
     return &sound_surface_class;
 }
 
-struct object *sound_object_new(const sound_surface_t *s) {
-    return sound_object_new_as(s, NULL);
-}
-
-struct object *sound_object_new_as(const sound_surface_t *s, const char *class_name) {
+struct object *sound_object_new_as(struct object *node, const sound_surface_t *s, const char *class_name) {
     const class_desc_t *cls = sound_class_named(class_name);
     if (!s)
         return NULL;
@@ -205,7 +201,7 @@ struct object *sound_object_new_as(const sound_surface_t *s, const char *class_n
         return NULL;
     *copy = *s;
 
-    struct object *obj = object_claim(cls, copy, "sound", machine_object());
+    struct object *obj = object_claim(node, cls, copy, "sound", machine_object());
     if (!obj) {
         free(copy);
         return NULL;

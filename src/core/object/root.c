@@ -45,6 +45,9 @@ static struct object *resolve_target(const value_t *path_arg) {
     return c ? c : n.obj;
 }
 
+// `objects` / `attributes` / `methods(path?)`: the root's command-line
+// aliases of `<path>.meta.children` / `.attributes` / `.methods` -- the same
+// object_member_names call, kept as short commands for the terminal.
 static DEF_METHOD(method_root_objects) {
     struct object *target = resolve_target(argc >= 1 ? &argv[0] : NULL);
     if (!target)
@@ -210,15 +213,15 @@ static const member_t emu_root_members[] = {
      .method = {METHOD_ARGS(root_find_args), .result = VK_LIST, .fn = method_root_find}      },
     {.kind = MK_METHOD,
      .name = "objects",
-     .doc = "List child object names at the given path (or root)",
+     .doc = "Child object names at the given path (or root); an alias of <path>.meta.children",
      .method = {METHOD_ARGS(root_path_args), .result = VK_LIST, .fn = method_root_objects}   },
     {.kind = MK_METHOD,
      .name = "attributes",
-     .doc = "List attribute names of the resolved object's class",
+     .doc = "Attribute names of the resolved object's class; an alias of <path>.meta.attributes",
      .method = {METHOD_ARGS(root_path_args), .result = VK_LIST, .fn = method_root_attributes}},
     {.kind = MK_METHOD,
      .name = "methods",
-     .doc = "List method names of the resolved object's class",
+     .doc = "Method names of the resolved object's class; an alias of <path>.meta.methods",
      .method = {METHOD_ARGS(root_path_args), .result = VK_LIST, .fn = method_root_methods}   },
     {.kind = MK_METHOD,
      .name = "help",

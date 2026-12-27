@@ -45,7 +45,7 @@ typedef struct floppy floppy_t;
 // cables (its profile's floppy_slots): the chip always has two drive
 // selects, but drives past n_drives are not in the object model and refuse an
 // insert.
-floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives);
+floppy_t *floppy_init(struct object *node, floppy_type_t type, struct scheduler *scheduler, int n_drives);
 
 // How many drives the controller was built with (or restored with).
 int floppy_drive_count(const floppy_t *floppy);

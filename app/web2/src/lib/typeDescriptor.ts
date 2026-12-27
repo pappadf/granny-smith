@@ -37,7 +37,6 @@ export function typeText(t?: TypeDescriptor): string {
 // A value as the REPL prints it (lists and maps as compact JSON on one line).
 export function formatValue(v: unknown, t?: TypeDescriptor): string {
   if (v === null || v === undefined) return '';
-  if (t?.presentation === 'sensitive') return '••••';
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   if (typeof v === 'string') return v; // strings as-is; a hex uint arrives as "0x…"
   if (typeof v === 'number') {

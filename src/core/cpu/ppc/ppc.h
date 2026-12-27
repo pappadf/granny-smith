@@ -48,6 +48,7 @@ typedef struct ppc ppc_t;
 
 // === Lifecycle ===
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // Create a core of `cpu_model` (CPU_MODEL_PPC601 / 604 / 750) in the
 // hard-reset state: 601 per 601UM Table 5-8 (MSR = $00001040 (ME + EP),
 // PVR = $00010001, HID0 = $80010080); 604 per 604UM §8.8.4 (MSR = $00000040
@@ -55,7 +56,7 @@ typedef struct ppc ppc_t;
 // 2-19 (MSR = $00000040, PVR = $00080202, HID0 = L2CR = 0).
 // Registers the `machine.cpu` object node and `$` register aliases (the
 // main-CPU privilege per docs/internals/core/cpu/cores.md).
-ppc_t *ppc_init(int cpu_model);
+ppc_t *ppc_init(struct object *node, int cpu_model);
 
 // The core as the build engine makes it (machine_build.h): a node of
 // ppc_class_for(model), named "cpu", with these parameters.
