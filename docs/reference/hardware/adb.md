@@ -460,6 +460,12 @@ tests: Copland's boot blocks pick between the NuKernel loader and an ordinary bo
 - Apple Extended Keyboard: `$02` default; `$03` enables separate right-hand modifier
   codes
 
+Granny Smith's keyboard answers as handler `$01`, the Standard Keyboard, while it
+sends the Extended Keyboard's key codes. A Listen R3 moves it to `$02` and back;
+it refuses `$03` (it has no separate right-hand modifier codes) and any other
+ID, so a host that probes for one reads the old handler back. Listen R2 sets the
+three LED bits, which Talk R2 then reports.
+
 ## Mouse
 
 The mouse device model and its handler IDs are covered in
