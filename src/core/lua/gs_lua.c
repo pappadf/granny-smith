@@ -26,6 +26,7 @@
 #include "out.h"
 #include "parse.h"
 #include "platform_hooks.h"
+#include "syntax.h"
 #include "value.h"
 #include "value_format.h"
 #include "job/job.h"
@@ -1353,6 +1354,56 @@ static int gs_call_show(lua_State *L) {
     return call_node(L, lua_tostring(L, 1), 2, true);
 }
 
+// gs._lex(line): the command line's lexical shape, from the one lexer
+// (syntax.h): a table {kind = "empty"|"invalid"|"assign"|"command"|"expr",
+// comment = the 1-based index its comment starts at (nil: none), and for an
+// assignment or a command head = its path text, rest = the 1-based index of
+// what follows the head or the `=`}.
+static int gs_lex(lua_State *L) {
+    size_t n = 0;
+    const char *s = luaL_checklstring(L, 1, &n);
+    script_line_t sl;
+    script_line_split(s, s + n, &sl);
+    static const char *const kinds[] = {"empty", "invalid", "assign", "command", "expr"};
+    lua_createtable(L, 0, 4);
+    lua_pushstring(L, kinds[sl.stmt.kind]);
+    lua_setfield(L, -2, "kind");
+    if (sl.comment) {
+        lua_pushinteger(L, (lua_Integer)(sl.comment - s) + 1);
+        lua_setfield(L, -2, "comment");
+    }
+    if (sl.stmt.head) {
+        lua_pushlstring(L, sl.stmt.head, (size_t)(sl.stmt.head_end - sl.stmt.head));
+        lua_setfield(L, -2, "head");
+        lua_pushinteger(L, (lua_Integer)(sl.stmt.rest - s) + 1);
+        lua_setfield(L, -2, "rest");
+    }
+    return 1;
+}
+
+// gs._args(text): the argument words of argument-mode text, from the one
+// lexer (script_args): a list of {first, last, open} (1-based, inclusive;
+// `open` when a quote, brace or parenthesis is still open at the end).
+static int gs_args(lua_State *L) {
+    size_t n = 0;
+    const char *s = luaL_checklstring(L, 1, &n);
+    int count = script_args(s, s + n, NULL, 0);
+    script_span_t *spans = count ? (script_span_t *)lua_newuserdatauv(L, sizeof(*spans) * (size_t)count, 0) : NULL;
+    script_args(s, s + n, spans, count);
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        lua_createtable(L, 3, 0);
+        lua_pushinteger(L, (lua_Integer)(spans[i].start - s) + 1);
+        lua_rawseti(L, -2, 1);
+        lua_pushinteger(L, (lua_Integer)(spans[i].end - s));
+        lua_rawseti(L, -2, 2);
+        lua_pushboolean(L, spans[i].open);
+        lua_rawseti(L, -2, 3);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
 // gs._literal(word): the number a bare word spells (`0x10`, `-3`, `1.5`),
 // or nil when it is not a clean numeric literal.
 static int gs_literal(lua_State *L) {
@@ -1443,6 +1494,8 @@ static const luaL_Reg gs_funcs[] = {
     {"_show",          gs_show         },
     {"_call_show",     gs_call_show    },
     {"_literal",       gs_literal      },
+    {"_lex",           gs_lex          },
+    {"_args",          gs_args         },
     {"_template_slot", gs_template_slot},
     {"_command",       gs_command      },
     {"_print_values",  gs_print_values },
