@@ -6,22 +6,33 @@
 // AFP server's (afp, its volumes, sessions and stats) and the printer's.  It
 // is glue over the public API in appletalk.h and holds no protocol state;
 // the program-linking layers (adsp, ppc, aevt) install their own subtrees.
+// Also the stack-level accessors the tree reads (enabled, node, stats) and
+// the link object, machine.appletalk, a connection's place in its machine.
 
+#define ATALK_STACK_PRIVATE
 #include "appletalk.h"
 #include "common.h"
 
 #include "afp_remote.h"
 #include "appletalk_adsp.h"
 #include "appletalk_aevt.h"
+#include "appletalk_asp.h"
 #include "appletalk_internal.h"
 #include "appletalk_ppc.h"
+#include "checkpoint.h"
+#include "iw_printer.h"
+#include "log.h"
 #include "object.h"
 #include "object_order.h"
+#include "scheduler.h"
+#include "system_internal.h"
 #include "value.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CLASS(appletalk);
 
 static const class_desc_t atalk_class;
 static const class_desc_t atalk_stats_class;
@@ -899,3 +910,119 @@ static const class_desc_t atalk_class = {
     .n_members = GS_ARRAY_COUNT(atalk_members),
     .doc = "Simulated AppleTalk network: file server, printer, program linking",
 };
+
+// === Stack-level object-model accessors ====================================
+
+bool atalk_get_enabled(void) {
+    return g_net.plugged && g_net.plugged->enabled;
+}
+
+int atalk_set_enabled(bool enabled, char *err, size_t err_len) {
+    atalk_conn_t *c = g_net.plugged;
+    if (!c) {
+        snprintf(err, err_len, "no machine is connected to the network");
+        return -1;
+    }
+    if (enabled == c->enabled)
+        return 0;
+    c->enabled = enabled;
+    if (!enabled) {
+        // Detaching from the link strands every session; drop them rather than
+        // leave forks and locks held by clients that can no longer be reached.
+        atalk_asp_close_all_sessions(c->asp);
+        atalk_ppc_close_all(c->ppc, "the stack was detached from the link");
+        adsp_close_all(atalk_adsp_stack(c), "the stack was detached from the link");
+        atalk_printer_link_down(c->pap);
+        atalk_imagewriter_link_unplug(c->iw);
+        // ...and nothing below them keeps talking: outgoing requests end as
+        // ABORTED, the lookup is cancelled, and frames waiting for a CTS are
+        // dropped.
+        atp_reset(c, false);
+        atalk_nbp_lookup_cancel(c);
+        llap_rts_reset(c);
+    }
+    LOG(1, "atalk: stack %s", enabled ? "attached to the link" : "detached from the link");
+    return 0;
+}
+
+// Our LLAP node address is fixed (ATALK_HOST_NODE) rather than acquired by the
+// dynamic-node-assignment probe, so it is known as soon as the stack is up.
+unsigned atalk_node_id(void) {
+    return atalk_get_enabled() ? ATALK_HOST_NODE : 0;
+}
+
+static const atalk_stats_t k_no_stats;
+
+const atalk_stats_t *atalk_get_stats(void) {
+    return g_net.plugged ? &g_net.plugged->stats : &k_no_stats;
+}
+
+// === The link as an object ====================================================
+
+// The link's lifecycle: its block (the network's own state is the
+// process's, never a machine's).
+static void atalk_link_life_save(void *self, checkpoint_t *cp) {
+    atalk_conn_checkpoint((const atalk_conn_t *)self, cp);
+}
+static void atalk_link_life_load(void *self, checkpoint_t *cp) {
+    atalk_conn_load((atalk_conn_t *)self, cp);
+}
+static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .load = atalk_link_life_load};
+
+// Built by the engine (machine_build.h): the link, with its AppleTalk
+// ImageWriter beside the network's LaserWriter on every machine with
+// AppleTalk (#345); the machine connects it to its SCC (atalk_conn_set_scc).
+static void atalk_link_children(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "printer", &iw_printer_class, &(iw_printer_params_t){.network = true});
+}
+static void *atalk_link_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    atalk_conn_t *c = atalk_conn_new(appletalk_network(), cfg->scheduler, NULL);
+    if (c)
+        atalk_conn_attach_object(c, object_parent(self));
+    return c;
+}
+static void atalk_link_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    atalk_conn_delete(state);
+}
+static const object_build_ops_t atalk_link_build = {
+    .children = atalk_link_children, .construct = atalk_link_construct, .destroy = atalk_link_destroy};
+
+const class_desc_t atalk_link_class = {
+    .build = &atalk_link_build,
+    .name = "atalk_link",
+    .role = "appletalk",
+    .doc = "This machine's AppleTalk link: its end of the network cable, on the serial controller or Ethernet",
+    .life = &atalk_link_life,
+};
+
+// The protocols' timers, named by their callers: host-side, none saved
+static const event_decl_t atalk_peer_events[] = {
+    {"*",  false},
+    {NULL, false}
+};
+
+static const class_desc_t atalk_peer_class = {
+    .events = atalk_peer_events,
+    .name = "atalk_peer",
+    .doc = "The network's end of this machine's cable: external, never saved (a restore is a server restart)",
+};
+
+// Attach the link as `appletalk` under `parent` (see the header).
+struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) {
+    if (!c || !parent || c->object)
+        return c ? c->object : NULL;
+    c->object = object_claim(&atalk_link_class, c, "appletalk", parent);
+    if (c->object) {
+        c->peer_object = object_new(&atalk_peer_class, c, "peer");
+        if (c->peer_object)
+            object_attach(c->object, c->peer_object);
+        // Every AppleTalk timer is the peer's: its events name it as their
+        // source (they are unsaved; the name is for whoever lists the queue)
+        for (int i = 0; c->peer_object && i < c->num_timers; i++)
+            scheduler_set_source_object(c->scheduler, c->timers[i], c->peer_object);
+    }
+    return c->object;
+}
