@@ -392,6 +392,13 @@ static inline bool mmu_fault_epilogue(struct mmu_state *bus, uint32_t emu_page, 
     return true;
 }
 
+// === The memory map's translation (mem_translate_if_t) ===
+
+// Install `mmu` on `mem`: as the PMMU state its fast and slow paths drive
+// (memory_map_set_pmmu, g_mmu) and as the map's translation, the one every
+// MMU kind answers (memory_map_set_translate).  NULL removes both.
+void mmu_install(memory_map_t *mem, mmu_state_t *mmu);
+
 // === The machine.cpu.mmu inspectors (object model) ===
 //
 // Each 68K MMU's class lives next to its state: the 68030 PMMU's (pmmu030)

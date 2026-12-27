@@ -130,7 +130,7 @@ These invariants keep the two executors byte-identical (§6):
 
 | Core | Predecoded? | Notes |
 |---|---|---|
-| 68000 (Plus, SE, Portable…) | yes | not when the Lisa segment MMU is installed (`g_lisa_mmu != NULL`), see §7 |
+| 68000 (Plus, SE, Portable…) | yes | not under an MMU that owns the bus (the Lisa segment MMU, `MEM_XLATE_NO_PREDECODE`), see §7 |
 | 68020/030 (II family, SE/30, IIfx…) | yes | 030 PMMU: §3.5, §3.15 |
 | 68040 (Quadra, 840AV) | yes | shares the 030 template (`CPU_DECODER_IS_68030` is set for both) |
 | PowerPC 601 / 604 / 750 | yes | little-endian mode (MSR[LE]) runs on the generic tier (§3.10) |
@@ -362,7 +362,7 @@ The public entry point dispatches at run time:
 
 ```c
 void cpu_run_68000(cpu_t *restrict cpu, uint32_t *instructions) {
-    if (predecode_enabled() && g_lisa_mmu == NULL)
+    if (predecode_enabled() && memory_predecode_ok())
         cpu_pd_run_68000(cpu, instructions);
     else
         cpu_run_68000_switch(cpu, instructions);

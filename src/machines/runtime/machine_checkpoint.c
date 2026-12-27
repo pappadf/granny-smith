@@ -39,11 +39,9 @@
 // A Macintosh print job's title: the foreground application's name, the
 // Pascal string in the low-memory global CurApName ($910, 32 bytes).
 static bool mac_print_title(char *out, size_t cap) {
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    bool xl = dif && dif->translate_mac;
     uint8_t name[32];
     for (uint32_t i = 0; i < sizeof(name); i++)
-        name[i] = memory_debug_read_uint8(xl ? debug_mac_xlate(0x910 + i) : 0x910 + i);
+        name[i] = memory_debug_read_uint8(debug_mac_xlate(0x910 + i)); // the Macintosh world's view
     size_t len = name[0];
     if (len == 0 || len > 31)
         return false;

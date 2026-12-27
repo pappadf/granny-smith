@@ -20,8 +20,6 @@
 #include "cpu_pd_ids.h"
 #include "predecode.h"
 
-#include "lisa_mmu.h"
-
 // ============================================================================
 // The one-instruction executor (tier 2): the unmodified decode tree wrapped
 // in do { } while (0) so the bodies' `continue` still means "abandon".

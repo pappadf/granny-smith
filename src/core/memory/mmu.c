@@ -1131,6 +1131,40 @@ bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t cr
 }
 
 // ============================================================================
+// The memory map's translation (mem_translate_if_t)
+// ============================================================================
+
+// mem_translate_if_t.translate: the side-effect-free walk (data side, TT
+// registers first), or on the 68040 the instruction side's ITT registers for
+// a fetch; identity, valid, while translation is off.
+static bool mmu_xif_translate(void *ctx, uint32_t logical, bool supervisor, bool fetch, uint32_t *phys,
+                              const char **space) {
+    mmu_state_t *mmu = ctx;
+    if (space)
+        *space = NULL; // one physical space
+    if (fetch && mmu->m040 && mmu->enabled) {
+        mmu_xlate_t x;
+        mmu_debug_translate(mmu, logical, supervisor, true, &x, NULL);
+        *phys = x.valid ? x.phys : logical;
+        return x.valid;
+    }
+    return mmu_translate_checked(mmu, logical, supervisor, phys);
+}
+
+// mem_translate_if_t.paging_on: TC's enable bit.
+static bool mmu_xif_paging_on(void *ctx) {
+    return ((const mmu_state_t *)ctx)->enabled;
+}
+
+void mmu_install(memory_map_t *mem, mmu_state_t *mmu) {
+    if (!mem)
+        return;
+    memory_map_set_pmmu(mem, mmu);
+    mem_translate_if_t xif = {.ctx = mmu, .translate = mmu_xif_translate, .paging_on = mmu_xif_paging_on};
+    memory_map_set_translate(mem, mmu ? &xif : NULL);
+}
+
+// ============================================================================
 // The machine.cpu.mmu inspectors: the 68030 PMMU and the MC68851
 // ============================================================================
 //
@@ -1484,12 +1518,12 @@ static void *pmmu_build_construct(struct object *self, const void *params, confi
     if (!mmu)
         return NULL;
     mmu_set_pmmu_model(mmu, object_class(self) == &pmmu851_class ? MMU_PMMU_68851 : MMU_PMMU_68030);
-    memory_map_set_pmmu(cfg->memory_map, mmu);
+    mmu_install(cfg->memory_map, mmu);
     return mmu;
 }
 static void pmmu_build_destroy(void *state, config_t *cfg) {
     if (cfg->memory_map)
-        memory_map_set_pmmu(cfg->memory_map, NULL);
+        mmu_install(cfg->memory_map, NULL);
     mmu_delete(state); // also clears g_mmu if it matches
 }
 static const object_build_ops_t pmmu_build = {.construct = pmmu_build_construct, .destroy = pmmu_build_destroy};

@@ -655,7 +655,17 @@ static int cpu_dbgif_disasm(void *ctx, uint32_t pc, char *buf, size_t buflen) {
 static uint32_t cpu_dbgif_translate(void *ctx, uint32_t logical, bool *ok) {
     (void)ctx;
     bool valid = true;
-    uint32_t phys = debug_translate_address(logical, NULL, NULL, &valid);
+    uint32_t phys = debug_translate_address(logical, NULL, &valid);
+    if (ok)
+        *ok = valid;
+    return phys;
+}
+
+// The instruction side (the 68040's ITT registers), for disassembly rows.
+static uint32_t cpu_dbgif_translate_code(void *ctx, uint32_t logical, bool *ok) {
+    (void)ctx;
+    bool valid = true;
+    uint32_t phys = debug_translate_pc(logical, NULL, &valid);
     if (ok)
         *ok = valid;
     return phys;
@@ -691,19 +701,15 @@ static bool cpu_dbgif_is_supervisor(void *ctx) {
 }
 
 cpu_debug_if_t cpu_debug_if(cpu_t *cpu) {
-    // translate_mac is NULL: on 68K machines the mac world is the core's
-    // own space (memory_debug_read already applies the 68k MMU).
-    // translate_code is NULL: the debug translation serves both sides.
     cpu_debug_if_t dif = {.ctx = cpu,
                           .get_pc = cpu_dbgif_get_pc,
                           .set_pc = cpu_dbgif_set_pc,
                           .disasm = cpu_dbgif_disasm,
                           .translate = cpu_dbgif_translate,
-                          .translate_mac = NULL,
                           .arch = "m68k",
                           .regs = cpu_dbgif_regs,
                           .fpu = cpu_dbgif_fpu,
-                          .translate_code = NULL,
+                          .translate_code = cpu_dbgif_translate_code,
                           .is_supervisor = cpu_dbgif_is_supervisor};
     return dif;
 }
@@ -1059,7 +1065,7 @@ static void *cpu_build_construct(struct object *self, const void *params, struct
             return NULL;
         }
         mmu_attach_mmu040(mmu, (mmu040_state_t *)cpu->mmu);
-        memory_map_set_pmmu(cfg->memory_map, mmu);
+        mmu_install(cfg->memory_map, mmu);
     } else {
         // The 68030's PMMU or the 68020's MC68851: the child, the map's
         // already.  The fault hook runs on the map's PMMU and the 68030
@@ -1081,7 +1087,7 @@ static void cpu_build_destroy(void *state, struct config *cfg) {
     if (cfg->scheduler)
         scheduler_attach_cpu(cfg->scheduler, NULL); // the scheduler outlives the core
     if (cpu->cpu_model == CPU_MODEL_68040 && cfg->memory_map)
-        memory_map_set_pmmu(cfg->memory_map, NULL); // the 040's MMU state goes with the CPU
+        mmu_install(cfg->memory_map, NULL); // the 040's MMU state goes with the CPU
     else
         cpu->mmu = NULL; // the PMMU is its child's
     cpu_delete(cpu);
