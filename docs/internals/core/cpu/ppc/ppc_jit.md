@@ -8,7 +8,10 @@ runs only where its result is the predecoded tier's; for anything else it
 leaves, with the guest state committed, and the predecoded loop goes on.
 
 Source: `src/core/cpu/ppc/ppc_jit.[ch]` (the byte writer, the translator,
-the tier manager and the `jit` node), the `PPD_JIT_TRY` hook in
+the tier manager), `ppc_jit_diag.c` (the diagnostics behind `jit.trace`
+and the `jit` node; the tier's dispatcher, FP helper and coherence hook
+test the one flag, `jit.trace` nonzero, and call in there),
+`ppc_jit_internal.h` (the declarations the two share), the `PPD_JIT_TRY` hook in
 `ppc_pd_run.h`, `ppc_pd_classify_word` in `ppc_run.c`, `ppc_t.user_wok` in
 `ppc_mmu.c`, the owner bits of the code-page marks in
 `src/core/memory/memory.[ch]` and the tier hooks of

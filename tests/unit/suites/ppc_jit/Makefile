@@ -15,7 +15,8 @@ EXTRA_SRCS := ../../../../src/core/cpu/ppc/ppc.c \
               ../../../../src/core/cpu/ppc/ppc_fpu.c \
               ../../../../src/core/cpu/ppc/ppc_softfp.c \
               ../../../../src/core/cpu/ppc/ppc_disasm.c \
-              ../../../../src/core/cpu/ppc/ppc_jit.c
+              ../../../../src/core/cpu/ppc/ppc_jit.c \
+              ../../../../src/core/cpu/ppc/ppc_jit_diag.c
 EXTRA_CFLAGS := -I$(abspath ../../../../src/core/cpu/ppc)
 STUBS := breadcrumb
 # The translated modules are installed in the function table (ppc_jit.c)

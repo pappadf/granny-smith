@@ -46,6 +46,7 @@ drift out of sync and each cross-checks the other.
 | `ppc_pd_classify.h` | the decode tree's classifier instantiation: a word to its predecoded entry (T0 id, or the T1 leaf) |
 | `ppc_pd_ids.h` | the predecoded tier's T0 ids |
 | `ppc_jit.c`, `ppc_jit.h` | the translation tier (runs in wasm builds only; every build compiles it, and the `ppc_jit` unit suite emits and validates its modules natively), see [ppc/ppc_jit.md](ppc/ppc_jit.md) |
+| `ppc_jit_diag.c`, `ppc_jit_internal.h` | the tier's diagnostics (`jit.trace`) and its `jit` node; the private declarations the tier and they share |
 | `ppc_jit_classify.h` | the tree's fourth instantiation: the translation tier's classifier (`ppc_jit.c`, see [ppc/ppc_jit.md](ppc/ppc_jit.md)); host code, so the `ppc_jit_classify` unit suite runs it natively |
 | `ppc_mmu.c` | the 601/604/750 MMU front end: T=1 segments, the 601 BATs and the 604's split BAT files, hashed page table search, the translation caches and their invalidation (see below), and the `machine.cpu.mmu` debug node |
 | `ppc_fpu.c` | FP bodies: single↔double conversions, compares, the FPSCR-instruction write rules, and the arithmetic wrappers (writeback/CR1/precise-trap delivery), and the `machine.cpu.fpu` node |
