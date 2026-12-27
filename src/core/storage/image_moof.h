@@ -221,6 +221,23 @@ typedef enum {
     IMAGE_SECTOR_BAD = MOOF_SECTOR_BAD, // the data checksum failed: the sector view holds it as read
 } image_sector_status_t;
 
+// The capture behind an open image (defined in image.c, which owns the
+// image's layout).
+struct image;
+
+// True when the image was opened from a bit-level capture (and the capture
+// has not failed to parse).  Builds nothing.
+bool image_has_capture(const struct image *img);
+
+// The image's capture store, built on the first call; NULL for an image
+// with none (or out of memory, logged once, after which the image is served
+// as a plain sector image).  Emulator thread only.
+image_capture_t *image_capture(struct image *img);
+
+// What the capture held for a block (a sector, in image order).
+// IMAGE_SECTOR_OK for any image with no capture.
+image_sector_status_t image_sector_status(struct image *img, uint64_t block);
+
 // What the capture held for a block (a sector, in image order);
 // IMAGE_SECTOR_OK for no store.
 image_sector_status_t image_capture_sector_status(const image_capture_t *cap, uint64_t block);
