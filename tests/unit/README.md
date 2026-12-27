@@ -26,7 +26,7 @@ From the repository root:
 make -j$(nproc) -C tests/unit run   # build every suite in parallel, then run them all
 make -C tests/unit test-<name>      # build and run one suite (e.g. test-disasm)
 make -C tests/unit list             # list the suites
-make -C tests/unit run-wasm32       # rerun the parser/storage suites on wasm32 under node
+make -C tests/unit run-wasm32       # rerun the parser/storage suites, and run ppc_jit's translated code, on wasm32 under node
 make -C tests/unit clean            # remove build artifacts
 ```
 

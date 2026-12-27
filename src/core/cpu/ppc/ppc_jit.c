@@ -5084,12 +5084,15 @@ static struct {
     jt_ref_t refs[JIT_REGION_PAGES];
     uint8_t bvalid[JIT_PAGE_INSNS + 1];
     uint32_t nb;
+    uint32_t fn; // the module installed by ppc_jit_test_run (0: none), until the next translation
 } T;
 
 uint32_t ppc_jit_test_translate(ppc_t *p, uint32_t lpage, const uint32_t *words, const uint8_t *leader,
                                 const uint8_t **module, uint32_t *len) {
     uint32_t msr = p->msr;
     lpage &= ~(uint32_t)MEM_PAGE_MASK;
+    release_fn(T.fn); // (the last translation's module)
+    T.fn = 0;
     // The unit as compile_region describes a chunk: one member page, the
     // region's other pages absent, the fetch mode of the core's MSR
     U.lbase = lpage & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1);
@@ -5147,14 +5150,14 @@ uint16_t ppc_jit_test_block(uint32_t word) {
 int32_t ppc_jit_test_run(ppc_t *p, uint32_t block, int32_t budget, int32_t folds, int *exit) {
     if (!T.nb || block >= T.nb)
         return -1;
-    uint32_t fn = install_fn(0, p->msr);
-    if (!fn)
+    if (!T.fn)
+        T.fn = install_fn(0, p->msr); // (once per translation: kept for the next run)
+    if (!T.fn)
         return -1; // the engine refused the module (or this build runs none)
     g_wa_p = p;
     g_ppc_jit_exit = PPC_JIT_EXIT_PC;
     g_ppc_jit_folds = folds;
-    int32_t left = ((jit_fn_t)(uintptr_t)fn)(p, budget, (int32_t)block, folds);
-    release_fn(fn);
+    int32_t left = ((jit_fn_t)(uintptr_t)T.fn)(p, budget, (int32_t)block, folds);
     *exit = (int)g_ppc_jit_exit;
     return left;
 }

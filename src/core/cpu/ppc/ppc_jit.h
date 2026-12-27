@@ -99,10 +99,11 @@ void ppc_jit_perf(ppc_jit_perf_t *out);
 // It returns the number of blocks, with the module in *module / *len (valid
 // until the next translation; NULL / 0 with no block).
 // ppc_jit_test_block is the block a leader word starts (0xFFFF: none).
-// ppc_jit_test_run installs the module, runs it from `block` with the
-// budget and fold allowance given, and releases it: the budget left, *exit
-// how it ended, or -1 when the engine refused the module (and always in a
-// native build, which runs no generated code).
+// ppc_jit_test_run runs the module from `block` with the budget and fold
+// allowance given (installing it at the first run; the next translation
+// releases it): the budget left, *exit how it ended, or -1 when the engine
+// refused the module (and always in a native build, which runs no
+// generated code).
 uint32_t ppc_jit_test_translate(struct ppc *p, uint32_t lpage, const uint32_t *words, const uint8_t *leader,
                                 const uint8_t **module, uint32_t *len);
 uint16_t ppc_jit_test_block(uint32_t word);
