@@ -14,6 +14,7 @@
 // bridge's printer id; OPEN creates one on the first job for its id and
 // opens the job on it.
 
+#include "laserwriter_job.h"
 #include "laserwriter_transport.h"
 
 #include "byteq.h"
@@ -208,15 +209,16 @@ static void direct_event_cb(void *source, uint64_t data) {
 // Arms the delivery event on the stack's scheduler; false when there is
 // none (poll runs the request instead).
 static bool direct_arm(void) {
-    if (!atalk_scheduler(atalk_plugged_conn()))
+    struct atalk_conn *conn = laserwriter_job_conn();
+    if (!atalk_scheduler(conn))
         return false;
-    atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_LW_DIRECT), 0, LASERWRITER_DIRECT_DELAY_NS);
+    atalk_timer_arm(atalk_peer_timer(conn, ATALK_PEER_LW_DIRECT), 0, LASERWRITER_DIRECT_DELAY_NS);
     return true;
 }
 
 // Cancels a delivery event, if any.
 static void direct_disarm(void) {
-    atalk_timer_cancel_all(atalk_plugged_timer(ATALK_PEER_LW_DIRECT));
+    atalk_timer_cancel_all(atalk_peer_timer(laserwriter_job_conn(), ATALK_PEER_LW_DIRECT));
 }
 
 // Executes OPEN: builds the platen_config from the copy and creates the job.
@@ -476,7 +478,7 @@ void laserwriter_transport_printer_free(uint32_t printer_id) {
 
 void laserwriter_transport_poll(void) {
     // With a scheduler the event delivers; without one, this does
-    if (!atalk_scheduler(atalk_plugged_conn()))
+    if (!atalk_scheduler(laserwriter_job_conn()))
         direct_run_pending();
 }
 

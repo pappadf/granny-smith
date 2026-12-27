@@ -76,7 +76,15 @@ void laserwriter_job_register_timers(struct atalk_conn *conn);
 // from the identity and prelude on its first job), opened through the
 // transport.  Returns false when the request could not be issued;
 // otherwise OPENED or FAILED follows.  A job still held is abandoned first.
-bool laserwriter_job_begin(uint32_t job_id);
+// The job runs on `conn`'s clock: the connection of the session that sent it.
+bool laserwriter_job_begin(struct atalk_conn *conn, uint32_t job_id);
+
+// The connection the current (or last) job runs on, whose clock paces the
+// transport; NULL when none.
+struct atalk_conn *laserwriter_job_conn(void);
+
+// `conn` is leaving the cable: a job on it no longer has a clock.
+void laserwriter_job_unplug(struct atalk_conn *conn);
 
 // True between begin and FINISHED / FAILED / abort.
 bool laserwriter_job_active(void);

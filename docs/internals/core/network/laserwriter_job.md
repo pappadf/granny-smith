@@ -152,8 +152,8 @@ machine into the next:
 | an interpreter wedged by an earlier job | replaced, logged |
 
 A new printer is what `appletalk.printer.restart()` makes
-(`atalk_printer_plug(NULL)`, when a machine leaves the cable): the PAP
-session goes, any job in flight is abandoned -- one finishing after its
+(`atalk_printer_link_unplug`, when the machine whose session last held the
+printer leaves the cable): the PAP session goes, any job in flight is abandoned -- one finishing after its
 connection closed included -- and what earlier jobs made permanent goes
 with the interpreter. The printer's name, enabled state and capture setting
 are the host's configuration and stay.
@@ -165,7 +165,13 @@ that never prints costs nothing. `laserwriter_printer_retire()` abandons
 the job, sends PRINTER_FREE, and the next job gets a new id
 (`laserwriter_job.h`, "The printer"); it runs at
 `appletalk.printer.restart()` and whenever the machine on the cable
-changes (`atalk_printer_plug(NULL)`, above).
+changes (`atalk_printer_link_unplug`, above).
+
+The job runs on the clock of the connection whose session began it
+(`laserwriter_job_begin(conn, job_id)`): the poll tick and the direct
+transport's delivery event arm on that connection's timers
+(`laserwriter_job_conn`), and `laserwriter_job_unplug` forgets the
+connection when its machine leaves the cable.
 
 A printer whose `platen_printer_job` fails is *wedged*: an earlier job
 kept its interpreter (a document that could not be closed, a panic). The

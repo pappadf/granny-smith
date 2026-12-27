@@ -114,6 +114,7 @@ typedef struct {
     char last_outcome[128];
     laserwriter_listener_t listener;
     void *listener_ctx;
+    struct atalk_conn *conn; // whose clock the job runs on (laserwriter_job_begin)
     // The printer the jobs run on (laserwriter_job.h, "The printer")
     uint32_t printer_id; // 0 until its first job
     uint32_t printer_jobs; // jobs it has served
@@ -157,12 +158,12 @@ static void lw_notify(laserwriter_event_t event, const char *detail) {
 // Arms the transport poll tick for one period; re-armed from the tick
 // while a request is outstanding.
 static void lw_poll_arm(void) {
-    atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_LW_POLL), 0, LASERWRITER_POLL_NS);
+    atalk_timer_arm(atalk_peer_timer(g_lw.conn, ATALK_PEER_LW_POLL), 0, LASERWRITER_POLL_NS);
 }
 
 // Cancels the poll tick.
 static void lw_poll_disarm(void) {
-    atalk_timer_cancel_all(atalk_plugged_timer(ATALK_PEER_LW_POLL));
+    atalk_timer_cancel_all(atalk_peer_timer(g_lw.conn, ATALK_PEER_LW_POLL));
 }
 
 // The current printer's id, taking a new one when there is none (the
@@ -482,9 +483,21 @@ void laserwriter_job_set_listener(laserwriter_listener_t fn, void *ctx) {
     laserwriter_transport_set_callbacks(&callbacks, NULL);
 }
 
-bool laserwriter_job_begin(uint32_t job_id) {
+struct atalk_conn *laserwriter_job_conn(void) {
+    return g_lw.conn;
+}
+
+void laserwriter_job_unplug(struct atalk_conn *conn) {
+    if (g_lw.conn == conn) {
+        lw_poll_disarm();
+        g_lw.conn = NULL;
+    }
+}
+
+bool laserwriter_job_begin(struct atalk_conn *conn, uint32_t job_id) {
     if (g_lw.state != JOB_IDLE)
         laserwriter_job_abort();
+    g_lw.conn = conn;
     // The three identity values are the ones systemdict must agree with
     static const laserwriter_identity_t identity[] = {
         {"product",  "(" LASERWRITER_PRODUCT ")"},
@@ -671,9 +684,18 @@ void laserwriter_job_set_listener(laserwriter_listener_t fn, void *ctx) {
     (void)ctx;
 }
 
-bool laserwriter_job_begin(uint32_t job_id) {
+bool laserwriter_job_begin(struct atalk_conn *conn, uint32_t job_id) {
+    (void)conn;
     (void)job_id;
     return false;
+}
+
+struct atalk_conn *laserwriter_job_conn(void) {
+    return NULL;
+}
+
+void laserwriter_job_unplug(struct atalk_conn *conn) {
+    (void)conn;
 }
 
 bool laserwriter_job_active(void) {

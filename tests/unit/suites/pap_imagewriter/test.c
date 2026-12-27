@@ -32,9 +32,6 @@ atalk_timer_t *atalk_peer_timer(struct atalk_conn *conn, atalk_peer_timer_t whic
     (void)conn;
     return &g_peer_timers[which];
 }
-atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which) {
-    return &g_peer_timers[which];
-}
 void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
     (void)t;
     (void)data;
@@ -184,9 +181,20 @@ static void open_conn(uint8_t conn) {
     request(conn, PAP_FUNC_OPEN, open_data, 4);
 }
 
+// The one connection every request arrives on, and its ImageWriter part
+static iw_link_t *g_iw_link;
+iw_link_t *atalk_conn_iw(const struct atalk_conn *conn) {
+    (void)conn;
+    return g_iw_link;
+}
+
 static void setup(void) {
     atalk_imagewriter_publish(false);
-    atalk_imagewriter_unplug();
+    if (!g_iw_link) {
+        g_iw_link = atalk_imagewriter_link_new(NULL);
+        atalk_imagewriter_register_timers(NULL, g_iw_link);
+    }
+    atalk_imagewriter_link_unplug(g_iw_link);
     atalk_imagewriter_register(NULL);
     g_responses = 0;
     g_close_requests = 0;

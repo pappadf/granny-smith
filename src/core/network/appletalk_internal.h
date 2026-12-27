@@ -74,14 +74,12 @@ struct atalk_conn;
 // connection is being built; repeat calls are harmless.
 void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb);
 
-// The timers of the process-level printer services (the AppleTalk
-// ImageWriter's PAP session, the LaserWriter's job and direct transport):
-// their session and job state is process state, but their handles are the
-// peer's (machine.appletalk.peer, the network's end of this machine's
-// cable), registered with the connection's other timers and gone with it.
+// The timers of the LaserWriter's job and direct transport: the job is the
+// network's printer's, but its clock is the connection whose session sent it
+// (laserwriter_job_conn), so the handles are the peer's (machine.appletalk.
+// peer, the network's end of this machine's cable), registered with the
+// connection's other timers and gone with it.
 typedef enum {
-    ATALK_PEER_IWPAP_GAP, // iwpap.senddata_gap
-    ATALK_PEER_IWPAP_IDLE, // iwpap.idle
     ATALK_PEER_LW_POLL, // laserwriter.transport_poll
     ATALK_PEER_LW_DIRECT, // laserwriter.direct_reply
     ATALK_PEER_TIMERS
@@ -89,9 +87,6 @@ typedef enum {
 
 // `conn`'s handle of one (for its registration hook).
 atalk_timer_t *atalk_peer_timer(struct atalk_conn *conn, atalk_peer_timer_t which);
-// The plugged-in connection's handle of one; NULL when nothing is plugged in
-// (arming or cancelling NULL does nothing, as for an unplugged timer).
-atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which);
 // One-shot `delay_ns` from now, carrying `data`; replaces a pending event of
 // this timer with the same `data`, so distinct data (one per ATP transaction)
 // can be pending together.  Delays under ATALK_TIMER_MIN_NS are raised to it:
@@ -355,19 +350,21 @@ int atalk_ddp_send_to(struct atalk_conn *conn, const atalk_socket_addr_t *dest, 
 // PAP link, the printer's session with that Mac; register_timers runs when
 // the connection is built (the PAP timers on the link, the LaserWriter's, all
 // on its scheduler).  link_down drops the session when the connection is
-// detached from the link, since its client is unreachable.  plug(link) puts
-// the connection's link on the cable; plug(NULL), when the machine leaves it
-// (a machine.boot or a checkpoint load), restarts the printer: the session,
+// detached from the link, since its client is unreachable.  link_unplug,
+// when the machine leaves the cable (a machine.boot or a checkpoint load),
+// drops its session and, when the printer was that machine's, restarts it:
 // any job in flight and what jobs made permanent go.  Its name and
-// configuration stay.
+// configuration stay.  A request reaches the session of the connection it
+// came in on (atalk_conn_pap).
 typedef struct pap_printer pap_printer_t;
 typedef struct pap_link pap_link_t;
 pap_printer_t *atalk_printer_register(struct atalk_network *net);
 pap_link_t *atalk_printer_link_new(struct atalk_conn *conn);
 void atalk_printer_link_free(pap_link_t *link);
 void atalk_printer_register_timers(struct atalk_conn *conn, pap_link_t *link);
-void atalk_printer_plug(pap_link_t *link);
-void atalk_printer_link_down(void);
+void atalk_printer_link_unplug(pap_link_t *link);
+void atalk_printer_link_down(pap_link_t *link);
+pap_link_t *atalk_conn_pap(const struct atalk_conn *conn);
 
 // === Advertised names of the host's services (appletalk_nbp_service.c) ====
 
@@ -386,11 +383,17 @@ int atalk_nbp_rename(struct atalk_nbp_entry **entry, const char *what, const cha
                      uint8_t socket, bool published, char *err, size_t err_len);
 
 // The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c): its
-// socket is installed when the network comes up, its timers with each
-// connection, and its connection drops when the machine is unplugged.
+// socket is installed when the network comes up; each connection has its own
+// session with the workstation (an iw_link_t, reached by atalk_conn_iw), its
+// timers registered when the connection is built, and the session drops when
+// the machine is unplugged.
+typedef struct iw_link iw_link_t;
 void atalk_imagewriter_register(struct atalk_network *net);
-void atalk_imagewriter_register_timers(struct atalk_conn *conn);
-void atalk_imagewriter_unplug(void);
+iw_link_t *atalk_imagewriter_link_new(struct atalk_conn *conn);
+void atalk_imagewriter_link_free(iw_link_t *iw);
+void atalk_imagewriter_register_timers(struct atalk_conn *conn, iw_link_t *iw);
+void atalk_imagewriter_link_unplug(iw_link_t *iw);
+iw_link_t *atalk_conn_iw(const struct atalk_conn *conn);
 
 // Publish (or rename) / withdraw the LaserWriter NBP entity.  The object model
 // drives these through atalk_printer_set_enabled / atalk_printer_set_name.

@@ -365,6 +365,7 @@ struct atalk_conn {
     ppc_link_t *ppc;
     aevt_link_t *aevt;
     pap_link_t *pap;
+    iw_link_t *iw;
 };
 
 // The network: one per process, created by appletalk_network_init.  The
@@ -435,6 +436,14 @@ aevt_link_t *atalk_conn_aevt(const atalk_conn_t *c) {
     return c ? c->aevt : NULL;
 }
 
+pap_link_t *atalk_conn_pap(const atalk_conn_t *c) {
+    return c ? c->pap : NULL;
+}
+
+iw_link_t *atalk_conn_iw(const atalk_conn_t *c) {
+    return c ? c->iw : NULL;
+}
+
 atalk_conn_t *atalk_plugged_conn(void) {
     return g_net.plugged;
 }
@@ -497,10 +506,6 @@ void atalk_timer_cancel_all(atalk_timer_t *t) {
 
 atalk_timer_t *atalk_peer_timer(atalk_conn_t *c, atalk_peer_timer_t which) {
     return (c && which < ATALK_PEER_TIMERS) ? &c->peer_timers[which] : NULL;
-}
-
-atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which) {
-    return atalk_peer_timer(g_net.plugged, which);
 }
 
 // Drop every pending event of the timers the connection registered, and
@@ -1536,7 +1541,6 @@ static void atalk_conn_plug_in(atalk_conn_t *c) {
     atalk_capture_epoch("a machine took the cable: guest time starts over");
     if (c->scc)
         scc_set_frame_sink(c->scc, llap_receive, c);
-    atalk_printer_plug(c->pap);
     // The machine's AppleTalk ImageWriter: its name is pulled now
     iw_printer_network_plug();
 }
@@ -1553,7 +1557,7 @@ static void atalk_conn_register_timers(atalk_conn_t *c) {
     asp_link_register_timers(c, c->asp);
     atalk_adsp_link_register_timers(c, c->adsp);
     atalk_printer_register_timers(c, c->pap);
-    atalk_imagewriter_register_timers(c);
+    atalk_imagewriter_register_timers(c, c->iw);
 }
 
 // Take `c` off the cable, as a server sees a Mac vanish: every session with
@@ -1566,8 +1570,8 @@ static void atalk_conn_unplug(atalk_conn_t *c) {
     atalk_aevt_link_unplug(c->aevt);
     atalk_ppc_link_unplug(c->ppc);
     atalk_adsp_link_unplug(c->adsp);
-    atalk_printer_plug(NULL);
-    atalk_imagewriter_unplug();
+    atalk_printer_link_unplug(c->pap);
+    atalk_imagewriter_link_unplug(c->iw);
     afp_link_unplug(c->afp);
 
     // Then the transport: nothing above can call into it any more, so
@@ -1602,7 +1606,8 @@ atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, s
     c->ppc = atalk_ppc_link_new(c);
     c->aevt = atalk_aevt_link_new(c);
     c->pap = atalk_printer_link_new(c);
-    if (!c->asp || !c->afp || !c->adsp || !c->ppc || !c->aevt || !c->pap) {
+    c->iw = atalk_imagewriter_link_new(c);
+    if (!c->asp || !c->afp || !c->adsp || !c->ppc || !c->aevt || !c->pap || !c->iw) {
         atalk_conn_delete(c);
         return NULL;
     }
@@ -1665,6 +1670,7 @@ void atalk_conn_delete(atalk_conn_t *c) {
     if (g_net.plugged == c)
         atalk_conn_unplug(c);
     atalk_printer_link_free(c->pap);
+    atalk_imagewriter_link_free(c->iw);
     atalk_aevt_link_free(c->aevt);
     atalk_ppc_link_free(c->ppc);
     atalk_adsp_link_free(c->adsp);
@@ -1696,8 +1702,8 @@ int atalk_set_enabled(bool enabled, char *err, size_t err_len) {
         atalk_asp_close_all_sessions(c->asp);
         atalk_ppc_close_all(c->ppc, "the stack was detached from the link");
         adsp_close_all(atalk_adsp_stack(c), "the stack was detached from the link");
-        atalk_printer_link_down();
-        atalk_imagewriter_unplug();
+        atalk_printer_link_down(c->pap);
+        atalk_imagewriter_link_unplug(c->iw);
         // ...and nothing below them keeps talking: outgoing requests end as
         // ABORTED, the lookup is cancelled, and frames waiting for a CTS are
         // dropped.

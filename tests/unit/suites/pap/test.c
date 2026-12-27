@@ -48,9 +48,6 @@ atalk_timer_t *atalk_peer_timer(struct atalk_conn *conn, atalk_peer_timer_t whic
     (void)conn;
     return &g_peer_timers[which];
 }
-atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which) {
-    return &g_peer_timers[which];
-}
 void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
     int i = 0;
     while (i < g_n_armed && !(g_armed[i].t == t && g_armed[i].data == data))
@@ -262,6 +259,12 @@ static void answer(const char *const *parts, int n, bool eof) {
 
 // The test machine's connection's PAP link.
 static pap_link_t *g_link;
+// The network's side (appletalk.c): every request is on the one connection,
+// whose PAP part is g_link.
+pap_link_t *atalk_conn_pap(const struct atalk_conn *conn) {
+    (void)conn;
+    return g_link;
+}
 
 static void setup(void) {
     g_captures = 0;
@@ -273,7 +276,7 @@ static void setup(void) {
     g_xo_forgets = 0;
     memset(&g_req_cb, 0, sizeof(g_req_cb));
     // The last test's machine goes, and a new one takes the cable.
-    atalk_printer_plug(NULL);
+    atalk_printer_link_unplug(g_link);
     atalk_printer_link_free(g_link);
     g_link = atalk_printer_link_new(NULL);
     ASSERT_TRUE(g_link != NULL);
@@ -284,7 +287,6 @@ static void setup(void) {
         registered = true;
     }
     atalk_printer_register_timers(NULL, g_link);
-    atalk_printer_plug(g_link);
     ASSERT_TRUE(g_pap != NULL);
 }
 

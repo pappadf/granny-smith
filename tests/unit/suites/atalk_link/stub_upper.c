@@ -162,20 +162,32 @@ void atalk_printer_register_timers(struct atalk_conn *conn, pap_link_t *link) {
     (void)link;
     g_printer_timer_registrations++;
 }
-void atalk_printer_plug(pap_link_t *link) {
-    if (!link)
-        g_printer_unplugs++;
+void atalk_printer_link_unplug(pap_link_t *link) {
+    (void)link;
+    g_printer_unplugs++;
 }
 // The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c)
 void atalk_imagewriter_register(struct atalk_network *net) {
     (void)net;
 }
-void atalk_imagewriter_register_timers(struct atalk_conn *conn) {
+iw_link_t *atalk_imagewriter_link_new(struct atalk_conn *conn) {
     (void)conn;
+    return (iw_link_t *)(void *)&g_link_dummy;
 }
-void atalk_imagewriter_unplug(void) {}
+void atalk_imagewriter_link_free(iw_link_t *iw) {
+    (void)iw;
+}
+void atalk_imagewriter_register_timers(struct atalk_conn *conn, iw_link_t *iw) {
+    (void)conn;
+    (void)iw;
+}
+void atalk_imagewriter_link_unplug(iw_link_t *iw) {
+    (void)iw;
+}
 void iw_printer_network_plug(void) {}
-void atalk_printer_link_down(void) {}
+void atalk_printer_link_down(pap_link_t *link) {
+    (void)link;
+}
 const char *atalk_printer_get_status(void) {
     return "";
 }
