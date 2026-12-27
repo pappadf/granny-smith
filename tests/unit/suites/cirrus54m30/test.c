@@ -41,6 +41,14 @@ static void *s_fb_ctx, *s_io_ctx, *s_vga_ctx;
 static uint32_t s_vga_base, s_vga_span;
 static pci_space_t s_vga_space;
 
+void pci_bar_backing_host(pci_device_t *dev, int bar, uint8_t *(*host_page)(void *ctx, uint32_t off)) {
+    (void)dev;
+    (void)bar;
+    (void)host_page;
+}
+void pci_bar_host_changed(pci_device_t *dev) {
+    (void)dev;
+}
 void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t *iface, void *ctx) {
     (void)dev;
     if (bar == 0) {

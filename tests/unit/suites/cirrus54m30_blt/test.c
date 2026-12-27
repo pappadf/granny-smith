@@ -742,3 +742,8 @@ void memory_claim(memory_map_t *mem, const decode_claim_t *claim) {
     (void)claim;
 }
 void memory_dev_entries_flush(void) {}
+void memory_decode_changed(memory_map_t *mem, uint32_t base, uint32_t size) {
+    (void)mem;
+    (void)base;
+    (void)size;
+}
