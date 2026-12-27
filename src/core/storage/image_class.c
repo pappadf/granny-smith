@@ -14,18 +14,12 @@
 #include "status.h"
 #include "storage.h"
 #include "value.h"
+#include "io/io_leaf.h"
 
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-// The export runs as an I/O job (io_leaf.h): the disk is snapshotted and
-// write-locked here, streamed to the file on the I/O worker, and the answer
-// comes when it is done.  Weak: a unit suite of one drive links no I/O
-// leaves, and exports here and now.
-value_t io_leaf_export_image(struct image *img, const char *dest, const char *codec, const char *what)
-    __attribute__((weak));
 
 // The block's storage I/O, weak for the same reason: a unit suite of one
 // drive links no storage engine and saves no image node.
@@ -289,6 +283,43 @@ static DEF_GETTER(image_attr_read_errors) {
     return val_uint(8, image_get_read_errors(image_node_image(self)));
 }
 
+// The export's work, on either thread
+static int work_export_image(io_leaf_t *j) {
+    return image_export_run((image_export_t *)j->ud, j->err, sizeof j->err);
+}
+
+// Release the export's snapshot and lock
+static void cleanup_export_image(io_leaf_t *j) {
+    image_export_end((image_export_t *)j->ud);
+}
+
+// The export of a device's live image (base + delta) to a new file as an
+// I/O job (io_leaf.h): the disk is snapshotted and write-locked here,
+// streamed to the file on the I/O worker (image_export_begin/run/end,
+// image.h), and the answer comes when it is done.  `codec` is a .dmg
+// export's (image_export_set_codec; NULL: zlib), `what` names the leaf.
+static value_t image_export_leaf(struct image *img, const char *dest, const char *codec, const char *what) {
+    if (image_path_is_open_writable(dest))
+        return val_err("%s: '%s' is attached to a device (E_BUSY)", what, dest);
+    char err[256];
+    image_export_t *e = image_export_begin(img, dest, err, sizeof err);
+    if (!e)
+        return val_err("%s: %s", what, err[0] ? err : "cannot export");
+    if (image_export_set_codec(e, codec, err, sizeof err) != 0) {
+        image_export_end(e);
+        return val_err("%s: %s", what, err);
+    }
+    io_leaf_t *j = io_leaf_new(dest, NULL);
+    if (!j) {
+        image_export_end(e);
+        return val_err("%s: out of memory", what);
+    }
+    j->ud = e;
+    j->work = work_export_image;
+    j->cleanup = cleanup_export_image;
+    return io_leaf_dispatch(j);
+}
+
 // `export(path, [codec])` -- write the image as it is now (base + delta, and
 // the sector tags for a DiskCopy or MOOF destination) to a NEW file; the
 // name picks the format (image_export_to), and a .dmg is compressed with
@@ -299,11 +330,7 @@ static DEF_METHOD(image_method_export) {
         return val_err("image.export: no image");
     const char *dest = argv[0].s;
     const char *codec = argc > 1 && argv[1].kind == VK_STRING ? argv[1].s : NULL;
-    if (io_leaf_export_image)
-        return io_leaf_export_image(img, dest, codec, "image.export");
-    if (image_export_to_codec(img, dest, codec) != 0)
-        return val_err("image.export: failed to write '%s' (refuses to overwrite an existing file)", dest);
-    return val_bool(true);
+    return image_export_leaf(img, dest, codec, "image.export");
 }
 
 static const arg_decl_t image_export_args[] = {

@@ -13,9 +13,9 @@
 #include "drive_catalog.h"
 #include "format_registry.h"
 #include "image_class.h"
-#include "io_leaf.h"
 #include "out.h"
 #include "storage.h"
+#include "io/io_leaf.h"
 #include "io/io_worker.h"
 #include "mailbox/mailbox.h"
 
@@ -75,7 +75,7 @@
 // A destination under a device is never written over (E_BUSY): the guest
 // is using it.
 static bool destination_attached(const char *dst) {
-    return io_leaf_destination_attached(dst);
+    return image_path_is_open_writable(dst);
 }
 
 static void read_disk_release(const char *path); // the download cache (files.xfer_read_disk)

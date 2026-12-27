@@ -3,11 +3,10 @@
 
 // io_leaf.c -- see io_leaf.h.
 
-#include "io_leaf.h"
+#include "io/io_leaf.h"
 
-#include "image.h"
+#include "io_worker.h"
 #include "value_format.h"
-#include "io/io_worker.h"
 #include "job/job.h"
 #include "mailbox/mailbox.h"
 
@@ -38,10 +37,6 @@ void io_leaf_free(io_leaf_t *j) {
     free(j->a);
     free(j->b);
     free(j);
-}
-
-bool io_leaf_destination_attached(const char *dst) {
-    return dst && image_path_is_open_writable(dst);
 }
 
 // The work, on either thread.  Its reason is always in j->err; the worker's
@@ -147,36 +142,4 @@ value_t io_leaf_dispatch(io_leaf_t *j) {
     value_t v = rc == 0 ? (j->answer ? j->answer(j) : val_bool(true)) : val_err("%s", j->err);
     io_leaf_free(j);
     return v;
-}
-
-// --- image export --------------------------------------------------------------
-
-static int work_export_image(io_leaf_t *j) {
-    return image_export_run((image_export_t *)j->ud, j->err, sizeof j->err);
-}
-
-static void cleanup_export_image(io_leaf_t *j) {
-    image_export_end((image_export_t *)j->ud);
-}
-
-value_t io_leaf_export_image(struct image *img, const char *dest, const char *codec, const char *what) {
-    if (io_leaf_destination_attached(dest))
-        return val_err("%s: '%s' is attached to a device (E_BUSY)", what, dest);
-    char err[256];
-    image_export_t *e = image_export_begin(img, dest, err, sizeof err);
-    if (!e)
-        return val_err("%s: %s", what, err[0] ? err : "cannot export");
-    if (image_export_set_codec(e, codec, err, sizeof err) != 0) {
-        image_export_end(e);
-        return val_err("%s: %s", what, err);
-    }
-    io_leaf_t *j = io_leaf_new(dest, NULL);
-    if (!j) {
-        image_export_end(e);
-        return val_err("%s: out of memory", what);
-    }
-    j->ud = e;
-    j->work = work_export_image;
-    j->cleanup = cleanup_export_image;
-    return io_leaf_dispatch(j);
 }

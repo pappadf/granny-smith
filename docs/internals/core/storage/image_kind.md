@@ -337,8 +337,8 @@ storage blob · DiskCopy identity (name field, format byte)`
 
 ### 2.8 Export
 
-`image_export_to_codec` (through `io_leaf_export_image`) is the only entry point and always runs as
-an I/O job. The destination's name still picks the format:
+`image.export` (`image_export_leaf` in `image_class.c`, over `image_export_begin` / `run` / `end`)
+always runs as an I/O job. The destination's name still picks the format:
 
 | Destination | floppy (T=12) | floppy (T=0) | hd / cd | profile |
 |---|---|---|---|---|

@@ -14,9 +14,11 @@
 #if __has_include("object.h") && __has_include("dma_mem.h")
 #include "dma_mem.h"
 #include "object.h"
+#include "io/io_leaf.h"
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 struct config;
 struct scsi;
@@ -86,5 +88,23 @@ __attribute__((weak)) void tnt_nvram_seed(uint8_t *nv, const struct machine_buil
 }
 __attribute__((weak)) void gos_nvram_seed(uint8_t *nv, const struct machine_build_params *p) {
     (void)nv, (void)p;
+}
+// The I/O-job leaf (io/io_leaf.c) runs its work on the I/O worker through
+// the mailbox; a suite that links an object with an I/O method (the image
+// node's export) but not the worker runs the work here and now.  The answer
+// is built without the value module, which such a suite may not link.
+__attribute__((weak)) io_leaf_t *io_leaf_new(const char *a, const char *b) {
+    (void)a, (void)b;
+    return (io_leaf_t *)calloc(1, sizeof(io_leaf_t));
+}
+__attribute__((weak)) void io_leaf_free(io_leaf_t *j) {
+    if (j && j->cleanup)
+        j->cleanup(j);
+    free(j);
+}
+__attribute__((weak)) value_t io_leaf_dispatch(io_leaf_t *j) {
+    int rc = j->work(j);
+    io_leaf_free(j);
+    return (value_t){.kind = VK_BOOL, .b = rc == 0};
 }
 #endif

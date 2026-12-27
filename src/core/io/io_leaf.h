@@ -54,14 +54,4 @@ void io_leaf_free(io_leaf_t *j);
 // way it ran.
 value_t io_leaf_dispatch(io_leaf_t *j);
 
-// A destination under a device is never written over (E_BUSY): the guest
-// is using it.  (image_vfs.c applies the same predicate to descents.)
-bool io_leaf_destination_attached(const char *dst);
-
-// The export of a device's live image (base + delta) to a new file as an
-// I/O job (image_export_begin/run/end, image.h); `codec` is a .dmg
-// export's (image_export_set_codec; NULL: zlib), `what` names the leaf.
-struct image;
-value_t io_leaf_export_image(struct image *img, const char *dest, const char *codec, const char *what);
-
 #endif // GS_IO_LEAF_H

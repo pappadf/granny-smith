@@ -670,7 +670,7 @@ configure, and what the JS frontend operates on:
   its `node_get` / `node_set` / `node_call` are plain C calls on that
   thread and a leaf's author never sees another thread: guest state is
   reachable without locks. A leaf whose cost is the size of a file — flagged
-  `io` (above) — hands its work to the I/O worker through `io_leaf.h` and
+  `io` (above) — hands its work to the I/O worker through `io/io_leaf.h` and
   answers later (`mailbox_result_defer` / `mailbox_result_complete`); the worker
   touches host files only. What a leaf prints goes through `out.h`
   (`out_printf`, never `printf`) to the client whose request it is.

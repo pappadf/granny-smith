@@ -12,7 +12,7 @@
 #include "archive.h"
 #include "out.h"
 
-#include "io_leaf.h"
+#include "io/io_leaf.h"
 #include "io/io_worker.h"
 
 #include "host_file.h"
