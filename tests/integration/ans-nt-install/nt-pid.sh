@@ -6,10 +6,10 @@
 #
 # The ID is the owner's own (it is on the CD's Certificate of Authenticity),
 # so it lives beside the other fixtures, never in the repository.  It is
-# typed one ADB key at a time rather than with keyboard.type(): that paces
-# transitions 4 ms apart, inside one 11 ms Cuda auto-poll, and NT's ADB
-# path acts on only the first transition of a packet — the rest of the
-# digits would go nowhere.  The ID is not in the repository, hence a
+# typed one ADB key at a time (nt_key): NT's ADB path acts on only the
+# first transition of a packet, and keyboard.type once paced transitions
+# 4 ms apart, inside one 11 ms Cuda auto-poll.  (It now holds each
+# transition until the previous report is read.)  The ID is not in the repository, hence a
 # generated file (globals, so the test's dofile sees them).
 #
 # The three boxes around the literal "OEM" do not auto-advance, so each

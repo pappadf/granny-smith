@@ -35,6 +35,12 @@ void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t 
 void pci_cfg_reset(pci_device_t *dev) {
     (void)dev;
 }
+uint64_t pci_card_frame_pos(const pci_device_t *dev, config_t *cfg, uint64_t *period) {
+    (void)dev;
+    (void)cfg;
+    *period = 1;
+    return 0;
+}
 uint64_t scheduler_cpu_cycles(struct scheduler *s) {
     (void)s;
     return 0;

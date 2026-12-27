@@ -49,8 +49,8 @@ assert(machine.memory.peek.l(0xAC011440) == 0xB6DB6DB6, "slot $A fb: boot dither
 -- alternate $55/$AA at the JMFB's standard-slot framebuffer).
 assert(machine.screen.source.width == 640, "screen.width != 640")
 assert(machine.screen.source.height == 480, "screen.height != 480")
-assert(machine.memory.peek.l(0xF9008000) == 0x55555555, "slot $9 fb: dither row 0 mismatch")
-assert(machine.memory.peek.l(0xF9008050) == 0xAAAAAAAA, "slot $9 fb: dither row 1 mismatch")
+assert(machine.memory.peek.l(0xF9008000, "physical") == 0x55555555, "slot $9 fb: dither row 0 mismatch")
+assert(machine.memory.peek.l(0xF9008050, "physical") == 0xAAAAAAAA, "slot $9 fb: dither row 1 mismatch")
 assert(machine.screen.checksum() ~= 0, "primary ($9) framebuffer unexpectedly empty")
 
 quit()

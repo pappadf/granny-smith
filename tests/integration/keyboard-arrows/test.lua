@@ -24,6 +24,25 @@ arrow("up", 0x183, 0x40)
 arrow("pagedown", 0x183, 0x02)
 arrow("f8", 0x180, 0x10)
 
+-- keyboard.press is a tap: the key goes down, and its up waits until the
+-- report carrying the down has been read -- two reports, so the guest sees
+-- the key held for a moment.  With both transitions in one report the ROM
+-- set and cleared the bit inside one interrupt and KeyMap never showed it.
+machine.input.keyboard.press("left")
+assert(machine.input.keyboard.pending, "press: the key-up is paced, not sent with the down")
+local seen = false
+for _ = 1, 4000 do
+    machine.scheduler.run(10000)
+    if machine.memory.peek.b(0x183) & 0x08 ~= 0 then
+        seen = true
+    end
+    if seen and not machine.input.keyboard.pending and machine.memory.peek.b(0x183) & 0x08 == 0 then
+        break
+    end
+end
+assert(seen, "press: the guest never saw the key down")
+assert(not machine.input.keyboard.pending and machine.memory.peek.l(0x180) == 0, "press: still held after the tap")
+
 -- The Lisa's keymap takes the same raw codes.
 machine.boot{model = "lisa", rom = F"${vars.TEST_DATA}/roms/lisa2-revh-098917b2.rom"}
 -- The Lisa accepts the left arrow (a refused key is an error)

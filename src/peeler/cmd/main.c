@@ -89,6 +89,27 @@ static bool write_data_fork(const char *dir, const peel_file_t *f) {
     return write_blob(path, f->data_fork.data, f->data_fork.size);
 }
 
+// Create a folder entry (and its parents) under the output directory, so
+// an empty folder is extracted too.
+static bool write_folder(const char *dir, const peel_file_t *f) {
+    const char *name = f->meta.name;
+    if (!name[0] || !peel_path_is_confined(name)) {
+        fprintf(stderr, "peeler: refusing folder '%s': it would land outside the output directory\n", name);
+        return false;
+    }
+    char path[1024];
+    if (!build_path(path, sizeof(path), dir, name) || strlen(path) + 2 > sizeof(path)) {
+        fprintf(stderr, "peeler: path too long for '%s'\n", name);
+        return false;
+    }
+    strcat(path, "/");
+    if (!ensure_parent_dirs(path)) {
+        fprintf(stderr, "peeler: cannot create '%s'\n", name);
+        return false;
+    }
+    return true;
+}
+
 // Write the AppleDouble sidecar ("._<name>") carrying the file's resource
 // fork and Finder info, through the same builder the emulator's archive
 // extraction uses, so the two produce the same sidecar.  A file with neither
@@ -296,6 +317,13 @@ int main(int argc, char **argv) {
     int failures = 0;
     for (int i = 0; i < files.count; i++) {
         const peel_file_t *f = &files.files[i];
+
+        // A folder: created, even when nothing is in it
+        if (f->meta.is_dir) {
+            if (!write_folder(output_dir, f))
+                failures++;
+            continue;
+        }
 
         // Write data fork (always, even if empty — Mac archives track
         // files that have only a resource fork or metadata).

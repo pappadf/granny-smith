@@ -146,10 +146,11 @@ static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
         glue_slot_irq_source(se30, /*PA5 = slot $E*/ 5, false);
 }
 
-// True when VIA1 PB6 (vSyncEnA) drives low: the slot-$E vSync request is
-// enabled.  An undriven pin (DDR bit clear) counts as disabled.
+// True when VIA1 PB6 (vSyncEnA) reads low: the slot-$E vSync request is
+// enabled.  The pin is pulled up, so undriven it reads high: disabled.
 static bool se30_vsync_irq_enabled(se30_state_t *se30) {
-    return (via_port_direction(se30->core.via1, 1) & 0x40) && !(via_port_output(se30->core.via1, 1) & 0x40);
+    const port8_t *pb = via_port(se30->core.via1, 1);
+    return !((pb->known ? pb->seen : pb->pull) & 0x40);
 }
 
 // VIA2 outputs: none is observed here today (sound-enable bit 7, VSync-IRQ-
@@ -205,11 +206,6 @@ static void se30_trigger_vbl(se30_state_t *se30) {
     // empty-queue panic path during the MAE→A/UX kernel handoff window
     // for some RTC values.
     scheduler_new_cpu_event(cfg->scheduler, se30->ev_vbl_slot_deassert, 0, 0, SE30_VBL_SLOT_IRQ_CYCLES);
-
-    // The built-in card is slot $E on this machine, and the default GLUE path
-    // ticks the bus; overriding trigger_vbl dropped that, so a card with an
-    // on_vbl hook would silently never tick.
-    nubus_tick_vbl(cfg);
 }
 
 // Deferred callback: deasserts slot $E when the blanking interval ends.

@@ -15,12 +15,13 @@
 
 #include "audio_out.h"
 #include "display.h"
+#include "host_file.h"
 #include "json_escape.h"
 #include "log.h"
 #include "platform_clock.h"
 #include "scheduler.h"
-#include "storage_util.h"
 #include "system.h"
+#include "vbuf.h"
 #include "vfs.h"
 #include "event/event.h"
 #include "mailbox/mailbox_ring.h"
@@ -520,7 +521,7 @@ void recorder_frame_boundary(void) {
     }
 }
 
-void recorder_audio_push(const int16_t *frames, int nframes, int channels, uint32_t rate, int vol) {
+void recorder_audio_push(const int16_t *frames, int nframes, int channels, uint32_t rate) {
     if (!R.active || R.suspended || !R.arate || nframes <= 0 || channels < 1)
         return;
     // Repeats owed come first, so the record order is the time order; with
@@ -531,8 +532,7 @@ void recorder_audio_push(const int16_t *frames, int nframes, int channels, uint3
     uint8_t *p = rec_worker_reserve(R.w, REC_K_AUDIO, sizeof(rec_audio_hdr_t) + bytes, 0, false);
     if (!p)
         return;
-    rec_audio_hdr_t h = {
-        .rate = rate, .channels = (uint16_t)channels, .vol = (uint16_t)(vol & 7), .frames = (uint32_t)nframes};
+    rec_audio_hdr_t h = {.rate = rate, .channels = (uint16_t)channels, .frames = (uint32_t)nframes};
     memcpy(p, &h, sizeof h);
     memcpy(p + sizeof h, frames, bytes);
     rec_worker_commit(R.w);
@@ -544,8 +544,8 @@ static void frame_hook(void) {
 }
 
 // audio_out's sink.
-static void audio_hook(const int16_t *frames, int nframes, int channels, uint32_t rate, int vol) {
-    recorder_audio_push(frames, nframes, channels, rate, vol);
+static void audio_hook(const int16_t *frames, int nframes, int channels, uint32_t rate) {
+    recorder_audio_push(frames, nframes, channels, rate);
 }
 
 // ============================================================================

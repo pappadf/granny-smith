@@ -872,29 +872,7 @@ static void lisa_ram_write(lisa_mmu_t *m, uint32_t phys, unsigned size, uint32_t
     lisa_ram_store(m, phys, size, value);
 }
 
-// === Absolute cursor positioning (mouse.move ... "global") =================
-//
-// The LisaOS keeps the live on-screen cursor position in two word globals in the
-// OS globals block: $CC00F0 = X (horizontal pixel) and $CC00F2 = Y (vertical
-// pixel).  They are written by the cursor tracker (rev-H LOS 3.1 routine at
-// $520DA2/$520DA8) in SUPERVISOR mode — i.e. context 0 — and re-asserted on every
-// VBL, so a supervisor read always returns the live cursor.  (These were found by
-// instrumenting the writes that track injected COPS deltas; the $486/$488 globals
-// some references cite are a different, stale copy in our model and never move.)  The COPS
-// "warp" closed loop reads these and emits corrective deltas to reach a target.
-#define LISA_CURSOR_X_ADDR 0x00CC00F0u
-#define LISA_CURSOR_Y_ADDR 0x00CC00F2u
-
-// Read the live LisaOS cursor X/Y in supervisor context.  Returns false if the
-// globals block is not currently mapped (e.g. before the OS is up).  `ctx` is
-// accepted for API compatibility but ignored — the cursor lives in supervisor
-// (context 0) space.
-// Under MacWorks the cursor is the Macintosh's: the low-memory global Mouse
-// ($830, a QuickDraw Point: v then h), in the flat map MacWorks sets up in
-// context 0.  The LOS globals above mean nothing there, which is why the
-// "global" mouse move did nothing under MacWorks.
-#define MAC_MOUSE_V_ADDR 0x00000830u
-#define MAC_MOUSE_H_ADDR 0x00000832u
+// === Which system the Lisa runs ==============================================
 
 bool lisa_mmu_runs_macworks(void) {
     lisa_mmu_t *m = g_lisa_mmu;
@@ -910,23 +888,6 @@ bool lisa_mmu_runs_macworks(void) {
     uint32_t rom_base = lisa_mmu_debug_read_phys(rb.phys, 4, NULL) & 0x00FFFFFFu;
     uint32_t line_a = lisa_mmu_debug_read_phys(va.phys, 4, NULL) & 0x00FFFFFFu;
     return rom_base >= 0x400000u && rom_base < 0xF00000u && line_a - rom_base < 0x80000u;
-}
-
-bool lisa_mmu_get_cursor(int ctx, int *x, int *y) {
-    (void)ctx;
-    lisa_mmu_t *m = g_lisa_mmu;
-    if (!m)
-        return false;
-    bool mac = lisa_mmu_runs_macworks();
-    lisa_resolved_t rx = lisa_resolve(m, mac ? MAC_MOUSE_H_ADDR : LISA_CURSOR_X_ADDR, /*supervisor=*/true, false);
-    lisa_resolved_t ry = lisa_resolve(m, mac ? MAC_MOUSE_V_ADDR : LISA_CURSOR_Y_ADDR, /*supervisor=*/true, false);
-    if (rx.route != L_RAM || ry.route != L_RAM)
-        return false;
-    if (x)
-        *x = (int)(int16_t)lisa_ram_read(m, rx.phys, 2);
-    if (y)
-        *y = (int)(int16_t)lisa_ram_read(m, ry.phys, 2);
-    return true;
 }
 
 // 12-bit descriptor register read (word-sized on real hardware).
@@ -1127,6 +1088,88 @@ bool lisa_mmu_debug_write(uint32_t addr, unsigned size, bool supervisor, uint32_
         return false; // only RAM is poke-able without side effects
     lisa_ram_store(m, r.phys, size, value); // a plain store: no parity bookkeeping
     return true;
+}
+
+// === The memory map's translation (mem_translate_if_t) ======================
+//
+// The segment MMU owns the bus: every access the fast path misses, and the
+// debugger's reads and writes, come here.  The functions above work on
+// g_lisa_mmu, the selected map's MMU, which the `selected` hook keeps.
+
+// mem_translate_if_t.translate: main memory has the physical address the
+// debugger reads; the I/O, ROM and descriptor spaces have none.
+static bool lisa_xif_translate(void *ctx, uint32_t logical, bool supervisor, bool fetch, uint32_t *phys,
+                               const char **space) {
+    (void)fetch; // the segment MMU makes no instruction/data distinction
+    const char *s = NULL;
+    uint32_t p = logical;
+    bool ok = lisa_mmu_translate(ctx, logical, supervisor, &p, &s);
+    *phys = ok ? p : logical;
+    if (space)
+        *space = (s && strcmp(s, "ram") == 0) ? NULL : s;
+    return ok;
+}
+
+// mem_translate_if_t.selected: the functions above find the MMU of the
+// selected map through g_lisa_mmu.
+static void lisa_xif_selected(void *ctx, bool selected) {
+    if (selected)
+        g_lisa_mmu = ctx;
+    else if (g_lisa_mmu == ctx)
+        g_lisa_mmu = NULL;
+}
+
+// The bus the MMU owns (mem_bus_owner_t), over the size-generic paths above.
+static uint32_t lisa_bus_read(void *ctx, uint32_t addr, unsigned size, bool supervisor) {
+    (void)ctx;
+    return lisa_read(addr, size, supervisor);
+}
+static void lisa_bus_write(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value) {
+    (void)ctx;
+    lisa_write(addr, size, supervisor, value);
+}
+static uint32_t lisa_bus_debug_read(void *ctx, uint32_t addr, unsigned size, bool supervisor) {
+    (void)ctx;
+    return lisa_mmu_debug_read(addr, size, supervisor);
+}
+static bool lisa_bus_debug_write(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value) {
+    (void)ctx;
+    return lisa_mmu_debug_write(addr, size, supervisor, value);
+}
+static uint32_t lisa_bus_debug_read_phys(void *ctx, uint32_t phys, unsigned size, bool *ok) {
+    (void)ctx;
+    return lisa_mmu_debug_read_phys(phys, size, ok);
+}
+static const mem_bus_owner_t lisa_bus = {.read = lisa_bus_read,
+                                         .write = lisa_bus_write,
+                                         .debug_read = lisa_bus_debug_read,
+                                         .debug_write = lisa_bus_debug_write,
+                                         .debug_read_phys = lisa_bus_debug_read_phys};
+
+// mem_translate_if_t.debug_view: the view the debugger's reads go through
+// (the memory map's MEM_VIEW_* and the context numbers, as the Lisa's views).
+static int lisa_xif_debug_view(void *ctx, int view) {
+    (void)ctx;
+    int lisa = view == MEM_VIEW_PHYSICAL ? LISA_VIEW_PHYSICAL : view == MEM_VIEW_CPU ? LISA_VIEW_CPU : view;
+    int prev = lisa_mmu_debug_view_set(lisa);
+    return prev == LISA_VIEW_PHYSICAL ? MEM_VIEW_PHYSICAL : prev == LISA_VIEW_CPU ? MEM_VIEW_CPU : prev;
+}
+
+// mem_translate_if_t.mac_world: the Macintosh system runs only under MacWorks.
+static bool lisa_xif_mac_world(void *ctx) {
+    (void)ctx;
+    return lisa_mmu_runs_macworks();
+}
+
+// The Lisa MMU's translation as the memory map carries it.
+static mem_translate_if_t lisa_translate_if(lisa_mmu_t *m) {
+    return (mem_translate_if_t){.ctx = m,
+                                .translate = lisa_xif_translate,
+                                .debug_view = lisa_xif_debug_view,
+                                .mac_world = lisa_xif_mac_world,
+                                .selected = lisa_xif_selected,
+                                .bus = &lisa_bus,
+                                .flags = MEM_XLATE_NO_PREDECODE};
 }
 
 // === Object model: machine.board.mmu on the Lisa ============================
@@ -1432,13 +1475,14 @@ static void *lisa_mmu_build_construct(struct object *self, const void *params, s
                                   memory_rom_size(mem), p->ram_high);
     if (!m)
         return NULL;
-    memory_map_set_lisa_mmu(mem, m); // the slow path's g_lisa_mmu
+    mem_translate_if_t xif = lisa_translate_if(m);
+    memory_map_set_translate(mem, &xif); // the map's translation, and the bus it owns
     lisa_mmu_set_clock(m, cfg->scheduler); // cycle source for the retrace status bit
     return m;
 }
 static void lisa_mmu_build_destroy(void *state, struct config *cfg) {
     if (cfg->memory_map)
-        memory_map_set_lisa_mmu(cfg->memory_map, NULL);
+        memory_map_set_translate(cfg->memory_map, NULL);
     lisa_mmu_delete(state);
 }
 // The Lisa MMU's entry

@@ -14,8 +14,11 @@
 #include "declrom.h"
 #include "gsvrom.h"
 #include "gsvrom_fragments.h"
+#include "gsvrom_tables.h"
 #include "log.h"
 
+#include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 LOG_USE_CLASS(nubus_declrom);
@@ -48,6 +51,121 @@ const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t 
     if (out_size)
         *out_size = s_frags[p][k].size;
     return s_frags[p][k].bytes;
+}
+
+// === The fragments' monitor tables ============================================
+//
+// A personality's PrimaryInit carries what it needs of the card's monitor
+// table as its own data, hand-written beside its code: the top-level spIDs it
+// prunes down to (SpidTab), and how it turns what the sense lines read into
+// one of them (SenseMap, by raw code; ExtMap, by extended code).  They mirror
+// the card kind's monitors[], which the records are generated from; a
+// mismatch would boot the wrong sResource without a word, so generation
+// checks them and refuses an image whose tables disagree.  Where each table
+// sits in the fragment comes from the assembler's symbols (vrom68k.mk).
+
+// Offsets into the PrimaryInit fragment, -1 where the personality has none.
+typedef struct {
+    long spid_tab; // dc.w spID list, 0-terminated
+    long sense_map; // dc.b spID per raw 3-bit sense code, 8 entries
+    long ext_map; // dc.b (extended code, spID) pairs, (0, 0)-terminated
+} gsvrom_tables_t;
+
+static const gsvrom_tables_t s_tables[GSVROM_PERSONALITIES] = {
+    [GSVROM_JMFB] = GSVROM_TABLES_jmfb, [GSVROM_BOOGIE] = GSVROM_TABLES_boogie, [GSVROM_MDCGC] = GSVROM_TABLES_mdcgc,
+    [GSVROM_SE30] = GSVROM_TABLES_se30, [GSVROM_TOBY] = GSVROM_TABLES_toby,
+};
+
+// Whether some row of `monitors` has top-level spID `spid`.
+static bool monitors_have_spid(const nubus_monitor_t *monitors, unsigned spid) {
+    for (const nubus_monitor_t *m = monitors; m->id; m++)
+        if (m->srsrc_sister == spid)
+            return true;
+    return false;
+}
+
+// Whether the personality's drivers program direct (16/32 bpp) depths.
+static bool personality_has_direct(gsvrom_personality_t p) {
+    return p == GSVROM_BOOGIE;
+}
+
+bool gsvrom_tables_check(gsvrom_personality_t p, const nubus_monitor_t *monitors, char *why, size_t why_len) {
+    size_t n = 0;
+    const uint8_t *f = gsvrom_frag(p, GSVROM_FRAG_INIT, &n);
+    if (!f || !monitors) {
+        snprintf(why, why_len, "no PrimaryInit fragment or no monitors");
+        return false;
+    }
+    const gsvrom_tables_t *t = &s_tables[p];
+    // Every depth a row offers is one the personality's driver programs
+    for (const nubus_monitor_t *m = monitors; m->id; m++)
+        for (const int *d = m->depths; d && *d; d++)
+            if (*d > 8 && !personality_has_direct(p)) {
+                snprintf(why, why_len, "row %s offers %d bpp, which this ROM's driver cannot program", m->id, *d);
+                return false;
+            }
+    // SpidTab: exactly the rows' spIDs
+    if (t->spid_tab >= 0) {
+        for (size_t at = (size_t)t->spid_tab; at + 1 < n; at += 2) {
+            unsigned id = (unsigned)f[at] << 8 | f[at + 1];
+            if (!id)
+                break;
+            if (!monitors_have_spid(monitors, id)) {
+                snprintf(why, why_len, "SpidTab lists $%02X, which no monitor row has", id);
+                return false;
+            }
+        }
+        for (const nubus_monitor_t *m = monitors; m->id; m++) {
+            bool found = false;
+            for (size_t at = (size_t)t->spid_tab; at + 1 < n && !found; at += 2) {
+                unsigned id = (unsigned)f[at] << 8 | f[at + 1];
+                if (!id)
+                    break;
+                found = id == m->srsrc_sister;
+            }
+            if (!found) {
+                snprintf(why, why_len, "row %s's spID $%02X is missing from SpidTab", m->id, m->srsrc_sister);
+                return false;
+            }
+        }
+    }
+    // SenseMap: each row's raw code selects its spID; every entry is a row's
+    if (t->sense_map >= 0 && (size_t)t->sense_map + 8 <= n) {
+        const uint8_t *map = f + t->sense_map;
+        for (const nubus_monitor_t *m = monitors; m->id; m++)
+            if (map[m->sense_code & 7] != m->srsrc_sister) {
+                snprintf(why, why_len, "SenseMap gives $%02X for row %s's sense code %u, not its spID $%02X",
+                         map[m->sense_code & 7], m->id, m->sense_code & 7, m->srsrc_sister);
+                return false;
+            }
+        for (int code = 0; code < 8; code++)
+            if (map[code] && !monitors_have_spid(monitors, map[code])) {
+                snprintf(why, why_len, "SenseMap gives $%02X for code %d, which no monitor row has", map[code], code);
+                return false;
+            }
+    }
+    // ExtMap: each row's extended code selects its spID; every pair is a row's
+    if (t->ext_map >= 0) {
+        for (const nubus_monitor_t *m = monitors; m->id; m++) {
+            bool found = false;
+            for (size_t at = (size_t)t->ext_map; at + 1 < n && f[at]; at += 2)
+                if (f[at] == m->ext_sense) {
+                    found = f[at + 1] == m->srsrc_sister;
+                    break;
+                }
+            if (!found) {
+                snprintf(why, why_len, "ExtMap does not take row %s's extended code $%02X to its spID $%02X", m->id,
+                         m->ext_sense, m->srsrc_sister);
+                return false;
+            }
+        }
+        for (size_t at = (size_t)t->ext_map; at + 1 < n && f[at]; at += 2)
+            if (!monitors_have_spid(monitors, f[at + 1])) {
+                snprintf(why, why_len, "ExtMap gives $%02X for code $%02X, which no monitor row has", f[at + 1], f[at]);
+                return false;
+            }
+    }
+    return true;
 }
 
 // === Per-personality identity + mode rules ==================================
@@ -153,10 +271,22 @@ static uint32_t window_length(gsvrom_personality_t p, const nubus_monitor_t *m) 
     return 0;
 }
 
+// The spID bit that names a monitor's 24-bit sister (0: none): the
+// personalities whose sResources declare f32BitMode (the fragments'
+// GS_SISTER24, which must agree).
+static uint8_t gsvrom_sister24(gsvrom_personality_t p) {
+    return (p == GSVROM_JMFB || p == GSVROM_BOOGIE || p == GSVROM_MDCGC) ? 0x10u : 0u;
+}
+
 declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t *monitors) {
     if ((size_t)p >= GSVROM_PERSONALITIES || !monitors)
         return NULL;
     const gsvrom_traits_t *t = &s_traits[p];
+    char why[160];
+    if (!gsvrom_tables_check(p, monitors, why, sizeof why)) {
+        LOG(0, "gsvrom: personality %d: the PrimaryInit's tables disagree with the card's monitors: %s", (int)p, why);
+        return NULL;
+    }
     declrom_builder_t *b = declrom_builder_new(0x8000);
     if (!b)
         return NULL;
@@ -204,6 +334,16 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
             .mode_count = nmodes,
         };
         ok = ok && declrom_add_video_srsrc(b, m->srsrc_sister, &v);
+        if (ok && gsvrom_sister24(p)) {
+            // The monitor's 24-bit sister: the same modes without
+            // f32BitMode, so the Slot Manager gives a 24-bit system the
+            // device base in the $Fss00000 form its code reaches (Apple's
+            // 8*24 ROM pairs its $Ax family with $Bx the same way).
+            // PrimaryInit keeps the one the boot's addressing mode wants.
+            declrom_vidsrsrc_t s24 = v;
+            s24.flags = 2; // fOpenAtStart
+            ok = declrom_add_video_srsrc(b, (uint8_t)(m->srsrc_sister ^ gsvrom_sister24(p)), &s24);
+        }
         if (ok && p == GSVROM_MDCGC) {
             // The GC's 32-bit sister family: same modes, framebuffer in
             // super-slot DRAM.

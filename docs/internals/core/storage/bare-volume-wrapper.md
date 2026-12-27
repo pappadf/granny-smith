@@ -89,7 +89,7 @@ startup, and Disk First Aid says "This is not an HFS disk".
 The image layer opens such an image at the length the volume claims, before
 it sizes the storage (`image_open_source` in `image.c`):
 
-- `image_wrap_extended_blocks` (`image_wrap_sniff.c`) runs the same two
+- `image_wrap_extended_blocks` (`image_volume.c`) runs the same two
   sniffs as the wrapper. For a bare volume, or the `Apple_HFS` partition of a
   driverless disk, it returns where the volume would end by its own header
   (`image_wrap_volume_blocks`): HFS `drAlBlSt + drNmAlBlks × drAlBlkSiz/512 + 2`
@@ -298,9 +298,10 @@ computing the checksum, so a guest's disk names the driver that ran.
 like `vrom68k.mk`: `m68k-linux-gnu-as -m68000` → `objcopy -O binary` →
 `build/gsdisk/gsdisk_drvr.bin` → `scripts/bin2c.py` →
 `build/gsdisk/gsdisk_driver.h`, which `image_wrap.c` includes. There is no
-fallback when the assembler is missing. The sniffs and sizing live in
-`image_wrap_sniff.c`, which does not need the driver, so the image layer
-(which calls `image_wrap_extended_blocks`) links without it.
+fallback when the assembler is missing. The sniffs and sizing live with
+the volume classifier in `image_volume.c`, which does not need the driver,
+so the image layer (which calls `image_wrap_extended_blocks`) links without
+it.
 
 ### Tests
 

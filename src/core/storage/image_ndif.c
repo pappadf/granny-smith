@@ -6,6 +6,8 @@
 
 #include "image_ndif.h"
 #include "common.h"
+#include "format_registry.h"
+#include "image_chunkmap.h"
 
 #include "codec.h"
 #include "resource_fork.h"
@@ -196,3 +198,114 @@ int ndif_decode_chunk(const ndif_chunk_t *chunk, const uint8_t *src, size_t src_
         return -EINVAL; // KenCode / RLE / LZH / StuffIt not implemented
     }
 }
+
+// ============================================================================
+// The decoded image as a chunk-mapped source
+// ============================================================================
+
+// An NDIF ADC run: an ADC chunk that runs short is zero-padded
+// (ndif_decode_chunk).
+static int ndif_decode_run(const cm_run_t *r, const uint8_t *in, uint8_t *buf, size_t cap) {
+    ndif_chunk_t c = {.count = (uint32_t)(r->out_len / CM_SECTOR), .type = (uint8_t)r->type};
+    return ndif_decode_chunk(&c, in, (size_t)r->in_len, buf, cap);
+}
+
+bool ndif_source_detect(source_t *rsrc) {
+    if (!rsrc)
+        return false;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    if (source_read_all(rsrc, RFORK_MAX_FORK_LEN, &buf, &len) != 0)
+        return false;
+    bool yes = ndif_detect(buf, len);
+    free(buf);
+    return yes;
+}
+
+source_t *ndif_source_open(source_t *data, source_t *rsrc, int *err) {
+    int e = 0;
+    if (!err)
+        err = &e;
+    *err = -EINVAL;
+    if (!data || !rsrc)
+        return NULL;
+    uint8_t *rbuf = NULL;
+    size_t rlen = 0;
+    if (source_read_all(rsrc, RFORK_MAX_FORK_LEN, &rbuf, &rlen) != 0)
+        return NULL;
+    ndif_map_t *map = NULL;
+    int rc = ndif_detect(rbuf, rlen) ? ndif_parse(rbuf, rlen, &map) : -EINVAL;
+    free(rbuf);
+    if (rc != 0) {
+        *err = rc;
+        return NULL;
+    }
+    cm_src_t *m = cm_new(data, "ndif", "NDIF", ndif_decode_run);
+    if (!m) {
+        ndif_map_free(map);
+        *err = -ENOMEM;
+        return NULL;
+    }
+    m->size = (uint64_t)map->sectors * CM_SECTOR;
+    uint64_t dsize = source_size(data);
+    rc = 0;
+    for (size_t i = 0; i < map->n_chunks && rc == 0; i++) {
+        const ndif_chunk_t *c = &map->chunks[i];
+        if (c->count == 0)
+            continue;
+        // Every chunk stays inside the image the header declares, and its
+        // stored bytes inside the data fork; checked without a wrapping add.
+        if (c->count > map->sectors || c->sector > map->sectors - c->count) {
+            rc = -EINVAL;
+            break;
+        }
+        cm_run_t r = {.out_off = (uint64_t)c->sector * CM_SECTOR,
+                      .out_len = (uint64_t)c->count * CM_SECTOR,
+                      .in_off = c->offset,
+                      .in_len = c->length,
+                      .type = c->type};
+        if (c->type == NDIF_CHUNK_ZERO) {
+            r.kind = CM_RUN_ZERO;
+        } else if (c->type == NDIF_CHUNK_COPY) {
+            r.kind = CM_RUN_RAW;
+            if (c->length < r.out_len)
+                rc = -EINVAL; // the map promises more sectors than the fork holds
+        } else if (c->type == NDIF_CHUNK_ADC) {
+            r.kind = CM_RUN_CODED;
+            if (r.out_len > NDIF_MAX_CHUNK_BYTES || c->length > NDIF_MAX_CHUNK_BYTES)
+                rc = -EFBIG;
+        } else {
+            rc = -ENOTSUP; // KenCode / RLE / LZH / StuffIt chunks
+        }
+        if (rc == 0)
+            rc = cm_check_bounds(&r, dsize);
+        if (rc == 0)
+            rc = cm_add(m, r);
+    }
+    ndif_map_free(map);
+    return cm_publish(m, rc, "block map", data, err);
+}
+
+// ---- The format registry's row ----
+
+static bool ndif_detect_probe(const format_probe_t *p) {
+    return p->rsrc && ndif_source_detect(p->rsrc);
+}
+
+static int ndif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
+    int err = 0;
+    *data = ndif_source_open(p->data, p->rsrc, &err);
+    *rsrc = NULL; // the decoded disk has no forks of its own
+    return *data ? 0 : (err ? err : -EINVAL);
+}
+
+// Why an NDIF would not open in place.
+static const char *ndif_why(int rc) {
+    return rc == -EFBIG     ? "a chunk is too large to decode on demand; import it to re-chunk it"
+           : rc == -ENOTSUP ? "it uses a compression this emulator does not decode"
+                            : NULL;
+}
+
+const format_t ndif_format = {"ndif",      GS_FMT_WRAPPER, "Disk Copy 6 (NDIF) disk image", ndif_detect_probe,
+                              ndif_unwrap, NULL,           GS_FMT_FAILURE_IS_FATAL,         "NDIF",
+                              ndif_why};

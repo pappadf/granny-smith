@@ -28,13 +28,34 @@ document covers the emulator's model.
   2–0, survives every reset), the clock conversion factor returns to
   2, the synchronous period to 5, and the chip stays **locked until a NOP**
   is written — any other command is ignored (and logged) until then.
-- Terminal Count (Status bit 4) is reported from the moment a DMA read is
-  armed, on every board, where the manual sets it only when the transfer
-  counter reaches zero: the Quadras' ROM drain tests TC before its MOVE.W
-  loop and the model has no DREQ timing, and reporting it at the end on the
-  bus-master boards stalled the PDM's Mac OS 8.1 CD boot (MacTest Pro).
-  The known deviation: a driver sampling Status mid-transfer sees "count
-  exhausted" from the first byte.
+- During a DMA read the transfer counter is the chip's SCSI-side count:
+  in asynchronous initiator data-in it decrements as each byte comes off
+  the bus into the FIFO, not as the byte leaves it, so the chip runs up
+  to a FIFO's worth (16 bytes) ahead of the drain, whether the CPU drains
+  it through the aperture or a DMA engine does.  The model keeps the
+  bytes in the target's buffer until they are drained and derives the
+  chip's view from them (`data_in_lead`): the FIFO flags read the bytes
+  the chip would hold (the counted bytes still to drain, at most 16 and
+  at most what the target has to send), the counter reads the rest, and
+  Terminal Count (Status bit 4) is set when that counter is zero.  A read
+  of up to 16 bytes therefore reports TC at once, a longer one when its
+  last 16 bytes are in the FIFO, and a short transfer (the target has less
+  than the count) leaves TC clear with the counter at the shortfall.  Once
+  a short read's remainder fits the FIFO the chip has all of it and the
+  target moves on to STATUS: the model moves those bytes into the FIFO and
+  lets the bus advance (`data_in_short_tail`); DREQ stays up, the aperture
+  and the FIFO register drain them, the bus-master pump keeps moving them
+  past the phase change (`scsi_53c96_dma_read_tail`), and the completion
+  interrupt is posted when the FIFO is empty.  The
+  polled pseudo-DMA read loop of the PDM ROM (the 5200/6200 and the
+  Workgroup Server 9150 ROMs carry the same code) depends on it: it moves 16 or 8 bytes while the FIFO flags show them and
+  leaves for its tail drain on INT, TC or a phase change, so with 1 to 7
+  bytes left only TC or the phase change gets it out (Mac OS 8.1's 36-byte
+  INQUIRY of the CD on a Power Macintosh 6100, and its short INQUIRYs in
+  MacTest Pro's device survey).  Synchronous data-in, which counts on DACK,
+  is not modelled: no guest in the corpus negotiates it on this chip.
+  The completion interrupt still waits for the drain (see the residual
+  rule below), as if the drain always kept up with the target.
 - Select-with-ATN discards the selection's message bytes (an IDENTIFY in
   every guest observed), select-and-stop returns in COMMAND, and there is
   no MESSAGE OUT phase, so SDTR or ABORT cannot be expressed on this
@@ -109,3 +130,18 @@ transfer in flight — even mid-pseudo-DMA burst — resumes at the next
 aperture access or DMA step from `xfer_mode`, the counter, the FIFO and
 the bus's buffer. Machine wiring: [q700](../../machines/mcu/q700.md)
 one controller, [q900/q950](../../machines/mcu/q900.md) dual.
+
+## The bus-master DMA pump
+
+The boards that drive the chip from their own DMA channel (the PDM's AMIC,
+the AV's PSC) share one pump, `scsi_53c96_dma_pump`.  Each pass moves up to
+2,048 bytes (`SCSI_53C96_DMA_PUMP_MAX`) between the FIFO and memory while
+the bus is in DATA IN, DATA OUT or COMMAND (a DMA-mode select streams the
+CDB through the engine), or while a short read's tail is still in the FIFO,
+and DREQ is up; STATUS and the MESSAGE phases are the CPU's.  After the loop
+it applies the short-transfer rule (`scsi_53c96_dma_end_if_short`).  The
+board supplies the memory side as a sink (`scsi_53c96_dma_sink_t`: the
+channel's direction, whether it can move a byte now, and the byte movers)
+and owns the event that runs a pass every 10 µs (`SCSI_53C96_DMA_PUMP_NS`):
+armed idempotently when the guest touches the channel, re-armed while the
+channel is armed.

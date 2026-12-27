@@ -90,4 +90,11 @@ uint8_t card_monitor_sense_read(uint8_t primary, uint8_t ext, uint8_t driven);
 // Formats a slot-check refusal into `why` and returns false.
 __attribute__((format(printf, 3, 4))) bool card_refuse(char *why, size_t len, const char *fmt, ...);
 
+// The frame period, in ns, of the raster a card drives for monitor `row`
+// (its refresh_mhz, else its sense code's standard timing), and that
+// raster's total lines; 0 for no row or an unknown timing (the caller's
+// default: the Mac's 60.15 Hz retrace, a plausible blank).
+uint64_t card_monitor_frame_ns(const card_monitor_t *row);
+uint32_t card_monitor_vtotal(const card_monitor_t *row);
+
 #endif // CARD_REGISTRY_H

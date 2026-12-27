@@ -139,6 +139,21 @@ static void ext_write(rtc_t *rtc, uint8_t addr, uint8_t data) {
     send_byte(rtc, data);
 }
 
+static uint8_t ext_read(rtc_t *rtc, uint8_t addr) {
+    uint8_t cmd1 = (uint8_t)(0xB8 | ((addr >> 5) & 0x07));
+    uint8_t cmd2 = (uint8_t)((addr & 0x1F) << 2);
+    begin(rtc);
+    send_byte(rtc, cmd1);
+    send_byte(rtc, cmd2);
+    uint8_t v = 0;
+    for (int i = 0; i < 8; i++) {
+        rtc_input(rtc, false, false, false);
+        rtc_input(rtc, false, true, false); // the chip drives the bit on this edge
+        v = (uint8_t)((v << 1) | (line_get(rtc_data(rtc)) ? 1 : 0));
+    }
+    return v;
+}
+
 static void set_protect(rtc_t *rtc, bool on) {
     // $35 is the write-protect register; bit 7 of the data byte is the latch.
     // $35 $55 clears it (writes allowed), $35 $D5 sets it (protected).
@@ -149,7 +164,7 @@ static void set_protect(rtc_t *rtc, bool on) {
 
 // The headline: the same physical byte, reached both ways, obeys the same law.
 static void test_protect_covers_both_windows(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -185,7 +200,7 @@ static void test_protect_covers_both_windows(void) {
 // 8 sectors x 32 bytes: walk one address in each sector and confirm it lands
 // where the decode says, with no aliasing between sectors.
 static void test_extended_address_decode(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
     set_protect(rtc, false);
@@ -209,7 +224,7 @@ static void test_extended_address_decode(void) {
 // The extended layout leaves $0C..$0F free for the XPRAM 'NuMc' signature,
 // which is the whole point of the split.
 static void test_legacy_group_mapping(void) {
-    rtc_t *ext = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *ext = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!ext)
         return;
     set_protect(ext, false);
@@ -225,7 +240,7 @@ static void test_legacy_group_mapping(void) {
         CHECK(rtc_pram_read(ext, a) == 0x00, "extended chip: legacy write touched $%02X (the 'NuMc' slot)", a);
     rtc_delete(ext);
 
-    rtc_t *legacy = rtc_init(NULL, false, NULL, rtc_host_local_seconds());
+    rtc_t *legacy = rtc_init(NULL, NULL, false, NULL, rtc_host_local_seconds());
     if (!legacy)
         return;
     set_protect(legacy, false);
@@ -236,6 +251,49 @@ static void test_legacy_group_mapping(void) {
     CHECK(rtc_pram_read(legacy, 0x00) == 0x44, "20-byte chip: group B index 0 should be physical $00 (got $%02X)",
           rtc_pram_read(legacy, 0x00));
     rtc_delete(legacy);
+}
+
+// Extended read: [cmd1][cmd2], then the chip clocks a byte out.
+static uint8_t ext_read(rtc_t *rtc, uint8_t addr);
+
+// The 20-byte chip has no extended commands: z0111aaa is an unknown one-byte
+// command to it.  A "two-byte" write's second byte is taken as its data (and
+// stored nowhere); a read answers 0, not the PRAM byte.
+static void test_20byte_chip_has_no_extended_commands(void) {
+    rtc_t *rtc = rtc_init(NULL, NULL, false, NULL, rtc_host_local_seconds());
+    if (!rtc)
+        return;
+    set_protect(rtc, false);
+    legacy_write(rtc, 0x41, 0x5A); // group B index 0: physical $00
+    // Extended write to $10 (cmd1 $38, cmd2 $40), data $A5
+    ext_write(rtc, 0x10, 0xA5);
+    for (int a = 0; a < 256; a++)
+        CHECK(rtc_pram_read(rtc, (uint8_t)a) == (a == 0x00 ? 0x5A : 0x00),
+              "20-byte chip: an extended write changed $%02X (now $%02X)", a, rtc_pram_read(rtc, (uint8_t)a));
+    // An extended read of physical $00 answers the unknown-command 0
+    CHECK(ext_read(rtc, 0x00) == 0x00, "20-byte chip: an extended read returned PRAM data");
+    rtc_delete(rtc);
+
+    // The 256-byte chip still answers it
+    rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
+    if (!rtc)
+        return;
+    set_protect(rtc, false);
+    ext_write(rtc, 0x10, 0xA5);
+    CHECK(ext_read(rtc, 0x10) == 0xA5, "256-byte chip: extended read-back failed");
+    rtc_delete(rtc);
+}
+
+// Defaults are given in the 256-byte layout; the 20-byte chip keeps their
+// SysParam at its own addresses and drops the XPRAM (the token at $0C).
+static void test_20byte_chip_takes_sysparam_from_the_image(void) {
+    pram_defaults_t d = {.xpram_token = 0x4E754D63u};
+    rtc_t *rtc = rtc_init(NULL, NULL, false, &d, rtc_host_local_seconds());
+    if (!rtc)
+        return;
+    for (uint8_t a = 0x00; a < 0x14; a++)
+        CHECK(rtc_pram_read(rtc, a) == 0x00, "20-byte chip: XPRAM token leaked into SysParam $%02X", a);
+    rtc_delete(rtc);
 }
 
 // A fresh chip is waiting for a command byte.
@@ -255,7 +313,7 @@ static void test_legacy_group_mapping(void) {
 // It runs first: reintroducing the defect aborts here, at rtc.c's invariant,
 // before the rest of the suite has run.
 static void test_fresh_chip_accepts_a_command(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -277,7 +335,7 @@ static void test_fresh_chip_accepts_a_command(void) {
 // deliberate policy choice (a test that protects PRAM should see writes
 // refused), which is separate from the chip law above.
 static void test_host_path_honours_protect(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
 
@@ -298,7 +356,7 @@ static void test_host_path_honours_protect(void) {
 static void test_construction_defaults(void) {
     static const uint8_t tbl[PRAM_STARTMGR_LEN] = {0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xDF};
     const pram_defaults_t d = {.xpram_token = 0x4E754D63u, .startmgr = tbl, .mmflags = 0x05, .mmflags_booted = 0x20};
-    rtc_t *rtc = rtc_init(NULL, true, &d, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, &d, rtc_host_local_seconds());
     if (!rtc)
         return;
     CHECK(rtc_pram_read(rtc, 0x0C) == 'N' && rtc_pram_read(rtc, 0x0F) == 'c', "XPRAM token not stamped");
@@ -310,7 +368,7 @@ static void test_construction_defaults(void) {
     rtc_delete(rtc);
 
     // No defaults: all zero (the Open Firmware machines).
-    rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
     CHECK(rtc_pram_read(rtc, 0x0C) == 0 && rtc_pram_read(rtc, 0x01) == 0, "PRAM not zero without defaults");
@@ -325,7 +383,7 @@ static void check_seed_in_zone(const char *tz, int64_t offset) {
     setenv("TZ", tz, 1);
     tzset();
     int64_t before = (int64_t)time(NULL);
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     int64_t after = (int64_t)time(NULL);
     if (!rtc)
         return;
@@ -347,7 +405,7 @@ static void test_seed_is_host_local_time(void) {
 // Raising /CE abandons a half-clocked byte even with no clock edge while it
 // is high: the next byte selected is a fresh command.
 static void test_ce_alone_aborts_a_byte(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -366,14 +424,43 @@ static void test_ce_alone_aborts_a_byte(void) {
     rtc_delete(rtc);
 }
 
+// A reset of VIA1 leaves port B undriven and the board publishes the floating
+// pins high (pull-ups): /CE, the clock and the data line.  The guest's first
+// write after the reset drives /CE low with the clock still undriven (high),
+// as a Quadra ROM does on a warm restart.  That is no clock edge: the chip
+// must already take the clock as high, or it clocks in a bit nobody sent and
+// frames the whole transaction one place off.
+static void test_reset_leaves_clock_high(void) {
+    rtc_t *rtc = rtc_init(NULL, NULL, true, NULL, rtc_host_local_seconds());
+    CHECK(rtc != NULL, "rtc_init returned NULL");
+    if (!rtc)
+        return;
+    set_protect(rtc, false);
+    // The guest's last transaction left /CE and the clock high; then the reset
+    rtc_input(rtc, true, true, true);
+    rtc_deselect(rtc);
+    // First port-B write after the reset: /CE driven low, clock and data
+    // still floating high
+    rtc_input(rtc, false, true, true);
+    send_byte(rtc, 0x41); // legacy write, physical $10
+    send_byte(rtc, 0x33);
+    CHECK(rtc_pram_read(rtc, 0x10) == 0x33,
+          "the first write after a reset was misframed: the chip saw a clock edge in the floating line (got $%02X)",
+          rtc_pram_read(rtc, 0x10));
+    rtc_delete(rtc);
+}
+
 int main(void) {
     test_ce_alone_aborts_a_byte();
+    test_reset_leaves_clock_high();
     test_seed_is_host_local_time();
     test_fresh_chip_accepts_a_command();
     test_construction_defaults();
     test_protect_covers_both_windows();
     test_extended_address_decode();
     test_legacy_group_mapping();
+    test_20byte_chip_has_no_extended_commands();
+    test_20byte_chip_takes_sysparam_from_the_image();
     test_host_path_honours_protect();
 
     if (failures) {

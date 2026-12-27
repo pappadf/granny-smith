@@ -48,6 +48,7 @@
 // Mode register bits
 #define MR_ARBITRATE 0x01
 #define MR_DMA       0x02
+#define MR_EOP_INT   0x08 // bit 3: ENABLE EOP INTERRUPT (S6.3, S8.2)
 #define MR_TARGET    0x40 // target mode
 
 // Target command register bits (NCR 5380 S6.4, register 3).  The manual spells
@@ -357,21 +358,10 @@ struct scsi {
     // The machine's scheduler (NULL in the unit suites, which have no time):
     // the bus's events are its, registered when the bus is built.
     struct scheduler *sched;
-    sched_event_t ev_drq_service, ev_status_irq, ev_select_timeout; // its event types (scheduler handles)
-
-    // The NCR 5380 driving this bus, or NULL on the machines that have none.
-    // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
-    // carry a full 5380 register file inside this struct and never touch it,
-    // because the chip and the wire were one allocation.
-    //
-    // This is the bus knowing what is attached to it, which is the direction
-    // the dependency should run.  The other three controllers need no such
-    // pointer: they are pure clients, driving the bus through scsi.h and
-    // reading it through scsi_get_bus_phase().
-    scsi_5380_t *chip5380;
+    sched_event_t ev_select_timeout; // its event type (scheduler handle)
 
     struct object *object; // top-level scsi node
-    void *controller; // the chip that drives the bus when it is not the 5380 (a 53C96), or NULL
+    void *controller; // the chip that drives the bus (a 5380, a 53C96, MESH), or NULL
     struct object *bus_object; // scsi.bus child
     struct object *devices_object; // scsi.device collection
     struct object *device_objects[8]; // per-slot entry objects
@@ -464,22 +454,29 @@ struct scsi_5380 {
     scsi_t *bus;
     line_t irq_line; // the /IRQ output, active high (ncr5380_irq_line)
     line_t drq_line; // the DRQ output, active high (ncr5380_drq_line)
+    sched_event_t ev_drq_service, ev_status_irq; // its event types (scheduler handles)
 };
+
+// The 5380's controller operations (scsi.c): what the bus tells it
+extern const scsi_controller_ops_t ncr5380_controller_ops;
+
+// The NCR 5380 driving `bus`, or NULL on a bus driven by another chip (or
+// none): the bus's controller, when that controller is a 5380.
+static inline scsi_5380_t *scsi_5380_of(const scsi_t *bus) {
+    return bus && bus->controller_ops == &ncr5380_controller_ops ? (scsi_5380_t *)bus->controller : NULL;
+}
 
 // ============================================================================
 // The seam between the bus (scsi_bus.c) and the NCR 5380 (scsi.c)
 // ============================================================================
 //
-// These two lists ARE the coupling, written down so it can be seen and reduced.
-// Every other controller -- the 53C96, the 53C825 SCRIPTS engine, MESH -- needs
-// none of the first list: they drive the bus through the initiator API in
-// scsi.h (select / push / pop / status / message / release) and read phase
-// through scsi_get_bus_phase().  The 5380 needs twelve bus internals because it
-// grew up inside the bus's own translation unit rather than as a client of it.
-//
-// Narrowing the first list is the measure of progress on that.
-
-// Bus internals the 5380 still reaches for.
+// The bus tells whichever chip drives it about wire events through that
+// chip's controller operations (scsi_controller_ops_t, scsi.h) and knows no
+// chip by name; the 5380 registers its operations like the 53C96 and MESH.
+// What remains is the other direction: the bus internals the 5380 still
+// reaches for, because it drives the wire register by register rather than
+// through the initiator API in scsi.h (select / push / pop / status /
+// message / release) the other controllers use.
 size_t scsi_cmd_size(uint8_t opcode);
 void scsi_command_complete(scsi_t *scsi);
 uint8_t scsi_next_byte(scsi_t *scsi);
@@ -492,20 +489,12 @@ const char *scsi_phase_name(int p);
 void scsi_phase_selection(scsi_t *scsi);
 void scsi_run_cmd(scsi_t *scsi);
 bool scsi_buf_ensure(scsi_t *scsi, size_t bytes);
+void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value);
 
-// 5380 services the bus calls back into: the chip's interrupt and DRQ wiring,
-// which the bus pokes when a phase changes, its reactions to bus events, and
-// the pseudo-DMA byte path.  A bus that did not know which chip was attached
-// would not need any of them -- see the notes in scsi_bus.c.
-void scsi_cancel_drq_service(scsi_t *scsi);
-void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value);
+// The 5380's interrupt and DRQ outputs, re-evaluated from its registers and
+// the bus (scsi.c; the register unit suite drives them directly).
 void scsi_update_drq(scsi_t *scsi);
 void scsi_update_irq(scsi_t *scsi);
-void scsi_5380_entered_status(scsi_t *scsi, bool from_data_in);
-void scsi_5380_entered_data_out(scsi_t *bus);
-void scsi_5380_bus_freed(scsi_t *bus);
-void scsi_5380_dma_push_byte(scsi_t *bus, uint8_t byte);
-void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value);
 // Register the bus's own event types with its scheduler (scsi_init_named).
 void scsi_bus_register_events(scsi_t *bus);
 

@@ -116,6 +116,11 @@ void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint);
 // whose receiver is iop_swim_adb_data_in.
 struct adb;
 void iop_swim_attach_adb(iop_t *iop, struct adb *adb);
+// Give the SWIM IOP the floppy drives behind its SWIM (the board's connect,
+// with iop_set_bypass_port): its block requests read, write and format the
+// media in them.
+struct floppy;
+void iop_swim_attach_drives(iop_t *iop, struct floppy *drives);
 void iop_swim_adb_data_in(void *rx, uint32_t word);
 
 // The PIC's host side as a register port: `reg` is its five register-select
@@ -129,17 +134,23 @@ struct object;
 // cycle; its board connects it.
 line_t *iop_irq(iop_t *iop);
 
+// The front-side chip's interrupt output (the SCC's /INT on the SCC IOP).  The
+// PIC routes it: in bypass mode the host sees it as status D6 (PINT) and on
+// the IOP's `hint` line; otherwise it goes to the 65C02 and the host does not
+// see it.  The board wires the chip's interrupt here, not to the host.
+void iop_set_peripheral_irq(iop_t *iop, bool active);
+
 // The ADB bus the SWIM IOP services (NULL: none).
 struct adb *iop_adb(iop_t *iop);
 
 // The IOPs as the build engine makes them (machine_build.h): `scc_iop` and
-// `swim_iop`, built by machine_iop_build_ops (machine_checkpoint.h).
+// `swim_iop`, built by machine_iop_build_ops (chip_classes.h).
 struct class_desc;
 extern const struct class_desc iop_scc_class;
 extern const struct class_desc iop_swim_class;
 
 // Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
 // or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
-struct object *iop_attach_object(iop_t *iop, struct object *parent);
+struct object *iop_attach_object(struct object *node, iop_t *iop, struct object *parent);
 
 #endif // IOP_H

@@ -320,8 +320,8 @@ value_t value_dup(const value_t *v) {
         // a complete duplicate, flags included.
         return *v;
     }
-    // The display flags (VFLAG_HEX, VFLAG_PATH, VFLAG_SENSITIVE, ...) go with
-    // the copy for every kind: a duplicated sensitive string must stay so
+    // The display flags (VFLAG_HEX, VFLAG_PATH, ...) go with the copy for
+    // every kind: a duplicated hex value must still print as hex
     if (r.kind != VK_ERROR)
         r.flags = v->flags;
     return r;

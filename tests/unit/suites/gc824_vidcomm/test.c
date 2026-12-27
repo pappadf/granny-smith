@@ -52,6 +52,27 @@ void nubus_assert_irq(nubus_card_t *card) {
 void nubus_deassert_irq(nubus_card_t *card) {
     (void)card;
 }
+// The card's frames and raster (nubus.c, card_registry.c): none in this rig.
+bool nubus_card_beam(nubus_card_t *card, uint32_t vactive, uint32_t vtotal, uint32_t *line) {
+    (void)card, (void)vactive, (void)vtotal, (void)line;
+    return false;
+}
+uint64_t nubus_card_frame_ns(nubus_card_t *card) {
+    (void)card;
+    return 0;
+}
+uint64_t card_monitor_frame_ns(const card_monitor_t *row) {
+    (void)row;
+    return 0;
+}
+uint32_t card_monitor_vtotal(const card_monitor_t *row) {
+    (void)row;
+    return 0;
+}
+double scheduler_time_ns(struct scheduler *restrict s) {
+    (void)s;
+    return 0;
+}
 bool nubus_monitor_mode_lookup(const nubus_monitor_t *list, const char *id, const nubus_monitor_t **out_monitor,
                                int *out_depth_bpp) {
     (void)list, (void)id, (void)out_monitor, (void)out_depth_bpp;

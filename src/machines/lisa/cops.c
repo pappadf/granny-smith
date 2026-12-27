@@ -14,7 +14,6 @@
 
 #include "checkpoint.h"
 #include "host_input.h"
-#include "lisa_mmu.h"
 #include "log.h"
 #include "scheduler.h"
 #include "via.h"
@@ -173,16 +172,6 @@ struct cops {
     // The programmed NMI key: the key-down byte ($5n high nibble, $6n low)
     // that raises the keyboard-reset NMI instead of a key event; 0 = none.
     uint8_t nmi_key;
-
-    // Absolute-positioning "warp" (mouse.move x y "global").  The Lisa mouse is
-    // relative and the OS scales deltas to pixels, so we can't place the cursor
-    // with one delta.  Instead, each mouse report we read the OS's live cursor
-    // globals ($CC00F0 = X, $CC00F2 = Y) and emit a corrective delta toward the
-    // target — a closed loop that re-reads the cursor each report and corrects, so
-    // it converges regardless of the OS's fixed per-axis scale (X×3/2, Y×1).
-    bool warp_active;
-    int warp_x, warp_y; // target screen pixel
-    int warp_ticks; // convergence-loop safety counter
 
     // The real-time clock.  Eleven BCD nibbles:
     // year, three day-of-year digits, hh, mm, ss and tenths.  Held unpacked,
@@ -429,48 +418,6 @@ static void cops_mouse_tick(void *source, uint64_t data) {
     c->mouse_scheduled = false;
     if (!c->mouse_enabled || c->mouse_interval == 0)
         return;
-    // Closed-loop absolute positioning: steer the OS cursor toward warp_x/warp_y
-    // by emitting a small corrective delta each report (small chunks stay under
-    // the OS's acceleration threshold, so movement is ~1:1 and the loop converges).
-    if (c->warp_active) {
-        // Read the live on-screen cursor (OS globals $CC00F0/$CC00F2, supervisor
-        // context).  The OS scales COPS mouse deltas into screen pixels by a fixed
-        // per-axis factor — X ×3/2 (the 720×364 pixel aspect), Y ×1 — measured
-        // exactly and linearly (no acceleration threshold).  So to move the cursor
-        // toward the target we inject err/scale mickeys: dx = errX×2/3, dy = errY.
-        // The loop re-reads each report, so integer-division residue self-corrects.
-        int cx = 0, cy = 0;
-        bool got = lisa_mmu_get_cursor(0, &cx, &cy);
-        if (got && cx >= -64 && cx <= 1023 && cy >= -64 && cy <= 511) {
-            int ex = c->warp_x - cx, ey = c->warp_y - cy;
-            const int tol = 3;
-            if ((ex >= -tol && ex <= tol && ey >= -tol && ey <= tol) || ++c->warp_ticks > 120) {
-                c->warp_active = false; // arrived (sub-pixel) or timed out
-            } else {
-                int idx = (ex * 2) / 3; // undo the ×3/2 X scaling
-                int idy = ey; // Y is 1:1
-                const int cap = 120; // stay within the signed-byte report range
-                if (idx > cap)
-                    idx = cap;
-                else if (idx < -cap)
-                    idx = -cap;
-                if (idy > cap)
-                    idy = cap;
-                else if (idy < -cap)
-                    idy = -cap;
-                // Nudge past the dead reckoning when the residual error rounds to a
-                // zero inject but is still outside tolerance (small X errors).
-                if (idx == 0 && ex > tol)
-                    idx = 1;
-                else if (idx == 0 && ex < -tol)
-                    idx = -1;
-                c->mouse_dx = (int8_t)idx;
-                c->mouse_dy = (int8_t)idy;
-            }
-        } else {
-            c->warp_active = false; // cursor globals unreadable; give up
-        }
-    }
     // Emit a report only when there is accumulated motion.  The real COPS detects
     // movement by quadrature pulse edges (Hardware Manual 1983, §8.x "Mouse
     // Movement Waveforms") and reports it; it does NOT stream idle (0,0,0) updates.
@@ -478,7 +425,6 @@ static void cops_mouse_tick(void *source, uint64_t data) {
     // the 0x00 mouse marker repeatedly re-enters the "expect dx/dy" state, so a
     // keystroke that lands off the 3-byte report boundary is consumed as a
     // coordinate.  This made the keyboard unusable at the Xenix boot-loader prompt.
-    // LOS cursor warp/move still works — it sets non-zero deltas while converging.
     if (c->mouse_dx != 0 || c->mouse_dy != 0) {
         const uint8_t report[3] = {COPS_MOUSE_MARK, (uint8_t)c->mouse_dx, (uint8_t)c->mouse_dy};
         fifo_push_msg(c, report, 3);
@@ -568,24 +514,9 @@ void cops_soft_power_off(cops_t *c) {
     LOG(2, "cops soft power-off ($80 $FB)");
 }
 
-// Begin an absolute "warp" of the OS cursor to screen pixel (x,y).  The mouse
-// report tick (cops_mouse_tick) does the convergence by reading $CC00F0/$CC00F2
-// and emitting corrective deltas.  Requires the OS to have enabled mouse reports.
-void cops_set_warp(cops_t *c, int x, int y) {
-    if (!c)
-        return;
-    c->warp_x = x;
-    c->warp_y = y;
-    c->warp_active = true;
-    c->warp_ticks = 0;
-    c->mouse_dx = 0;
-    c->mouse_dy = 0;
-}
-
 void cops_inject_mouse(cops_t *c, int dx, int dy, int button) {
     if (!c)
         return;
-    c->warp_active = false; // an explicit relative move cancels any pending warp
     // Accumulate deltas the way the real COPS sums pulse edges between reports;
     // cops_mouse_tick emits them (guest must have enabled mouse interrupts).
     // Clamp with CARRY, not destructively.  The leftover is re-added to the
@@ -755,9 +686,9 @@ void cops_delete(cops_t *c) {
 CHECKPOINT_PREFIX(cops_t, host);
 
 // Save the COPS's plain-data region: the response FIFO and its indices, the
-// command/mouse state, the clock and the warp target.  None of it is
-// re-derived by the reset handshake -- a restored Lisa without this comes up
-// with an empty FIFO, the mouse disabled and any in-flight warp forgotten.
+// command/mouse state and the clock.  None of it is re-derived by the reset
+// handshake -- a restored Lisa without this comes up with an empty FIFO and
+// the mouse disabled.
 //
 // The block is unversioned (build-ID gated), so this and cops_restore must
 // change together, in one commit.

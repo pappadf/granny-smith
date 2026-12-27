@@ -106,9 +106,12 @@ These invariants keep the two executors byte-identical (§6):
 2. **One source of truth for semantics.**
    - A T1 entry runs the core's own `OP_` body (§3.4).
    - A T2 step runs the unmodified tree.
-   - A T0 handler uses the same condition-code macros, memory accessors
-     and restart rules as the switch core, so raw flag words, register
-     roll-back on fault, and access order all match.
+   - A T0 handler runs the switch core's own operation body: one shared
+     body per instruction family in `cpu_ops.h` / `cpu_internal.h`,
+     parameterised on its operand values, its store and the flag
+     liveness `FL` (§3.6, §3.8), which the switch core expands with `FL = 1`.
+     Raw flag words, register roll-back on fault, and access order match
+     by construction, and a fix to a body reaches both executors.
 3. **The cache is derived state.** It is never checkpointed (§5).  Any
    doubt about a block (memory map change, elision-level change, a store
    into the page) ends with the block, or the affected entries, being
@@ -127,7 +130,7 @@ These invariants keep the two executors byte-identical (§6):
 
 | Core | Predecoded? | Notes |
 |---|---|---|
-| 68000 (Plus, SE, Portable…) | yes | not when the Lisa segment MMU is installed (`g_lisa_mmu != NULL`), see §7 |
+| 68000 (Plus, SE, Portable…) | yes | not under an MMU that owns the bus (the Lisa segment MMU, `MEM_XLATE_NO_PREDECODE`), see §7 |
 | 68020/030 (II family, SE/30, IIfx…) | yes | 030 PMMU: §3.5, §3.15 |
 | 68040 (Quadra, 840AV) | yes | shares the 030 template (`CPU_DECODER_IS_68030` is set for both) |
 | PowerPC 601 / 604 / 750 | yes | little-endian mode (MSR[LE]) runs on the generic tier (§3.10) |
@@ -273,8 +276,14 @@ In a **pair**, the even id is the full-flags handler and the odd id
 `family + stride * shape`, adding 1 for the twin.  The executor stamps its
 `case` labels from the same family list, so ids and cases cannot drift.
 
-`g_cpu_pd_prop[id]` is built by `cpu_pd_prop_init()` (`cpu.c`) from the
-family list.  It holds per-id property bits that the elision pass reads:
+Each family names its **property kind** as the third argument of its
+`PD_FAMILIES` entry, `X(name, slots, kind)`: `MOVE_R`, `MOVE_M`, `S7P`,
+`D6P`, `CMPM`, `BIT`, `P1` (pairs), `S7`, `FAULT`, `NONE` (singles); the
+header says what each kind implies.  A family without a kind, or with a
+misspelled one, does not compile, and a slot count that does not match the
+kind's shape list fails a static assert.  `g_cpu_pd_prop[id]` is built by
+`cpu_pd_prop_init()` (`cpu.c`) as an expansion of the family list, one rule
+per kind.  It holds per-id property bits that the elision pass reads:
 
 | Bit | Meaning |
 |---|---|
@@ -322,7 +331,7 @@ it is the architectural record form, not an elision twin.
 | `cpu_pd_run.h` | the 68K one-instruction executor (T2), lazy decode with the elision pass, operand macros, operation bodies, case stamping, and the sprint loop |
 | `cpu.c` | `cpu_pd_prop_init` (the property table) and `cpu_pd_id_name` (names for `predecode.hist`) |
 | `ppc/ppc_pd_ids.h`, `ppc/ppc_pd_classify.h`, `ppc/ppc_pd_run.h` | the same three roles for the PowerPC |
-| `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the fetch window's page |
+| `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the running core's fetch window's page |
 | `scripts/gen-pd-cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
 | `memory.h` / `memory.c` | code regions, marks, `memory_write_fill`, `memory_host_written`, the refused-write record, `g_mem_slowpath_count` |
 
@@ -353,7 +362,7 @@ The public entry point dispatches at run time:
 
 ```c
 void cpu_run_68000(cpu_t *restrict cpu, uint32_t *instructions) {
-    if (predecode_enabled() && g_lisa_mmu == NULL)
+    if (predecode_enabled() && memory_predecode_ok())
         cpu_pd_run_68000(cpu, instructions);
     else
         cpu_run_68000_switch(cpu, instructions);
@@ -733,13 +742,21 @@ case ID: {
   An and restores it if any fault is pending after the store
   (`PD_SAVE_SRC_*` / `PD_RESTORE_SRC_*`), matching the switch core's MOVE
   restart rule.
-- **Condition codes** use the switch core's own macros (`UPDATE_C_ADD`,
-  `UPDATE_NZ_CLEAR_CV`, `GENERIC_SUB`, …), so the raw flag words are
-  bit-identical, which checkpoint equality requires.
+- **Operation bodies** are the switch core's (`cpu_ops.h`): `ADD_BODY`,
+  `SUB_BODY`, `LOGIC_BODY`, `CMP_BODY` (ALU, immediate and quick forms),
+  `SHIFT_R_BODY`, `ASL_BODY`, `LSL_BODY`, `ROTATE_BODY` (register shifts and
+  rotates), `NEG_BODY`, `NOT_BODY`, `EXT_BODY` (EXT, EXTB, MOVEQ),
+  `SWAP_BODY`, `TST_BODY`, `MUL_W_BODY`, `DIVU_W_BODY` / `DIVS_W_BODY`,
+  `BIT_BODY` / `BTST_BODY`, `LINK_BODY` / `UNLK_BODY`.  Each takes the
+  operand values, a `STORE(bits, v)` and `FL`; the T0 case binds them to its
+  entry fields, the switch core to its effective-address accessors with
+  `FL = 1`.  The raw flag words are therefore bit-identical, which
+  checkpoint equality requires.
 - **The stack** (`PD_PUSH32`) uses `cpu_ops.h`'s write-first order: write
   at `SP - 4`, then update SP only if no fault is pending.
-- **MOVEM** uses the staged, restart-safe loops of `cpu_internal.h`
-  (`pd_movem_to_regs`, `pd_movem_from_regs`, `pd_movem_from_regs_predec`).
+- **MOVEM** uses the switch core's staged, restart-safe transfers of
+  `cpu_internal.h` (`movem_load`, `movem_store`, `movem_store_predec`) with
+  the entry's mask and address (`pd_movem_to_regs` adds the `(An)+` step).
 
 Branches:
 - `Bcc` has one case per condition and per in/out (`PD_BCC_CASES`).  An
@@ -810,7 +827,7 @@ when all of the following hold:
 
 Because T1 and control ids carry only `PD_P_CANFAULT`, a T1 successor
 never lets its predecessor elide.  The property bits are declared once per
-family in `cpu_pd_prop_init`, next to a reviewable list of names.
+family, by its kind in `PD_FAMILIES`.
 
 Not overwriters:
 - the bit operations write only Z;
@@ -821,7 +838,7 @@ Not overwriters:
 **The twin's body** is the same macro instantiated with flag-liveness
 argument `FL = 0`.  The compiler folds the `if (FL)` blocks away:
 - **X is still written wherever the architecture writes X.**  For example,
-  `PD_OP_ADD`'s no-flags arm computes `CC_X = (r < d)`.  X is not part of
+  `ADD_BODY`'s no-flags arm computes `CC_X = (r < d)`.  X is not part of
   NZVC, and the overwriter rule says nothing about it.
 - **Pure-flag ops** (TST, CMP, CMPA, CMPM) still perform their operand
   reads (address updates, faults and device side effects all happen), but
@@ -909,13 +926,14 @@ Shape rules:
 come from the switch loop it mirrors.
 
 **The fetch window decides where the PC runs from.**  `g_ppc_fetch` (the
-switch loop's one-page fetch window: `lo`, `span`, `host_adjust`) gains
+switch loop's one-page fetch window of the running core: `lo`, `span`,
+`host_adjust`) gains
 `blk`, the block for the window's page, and `fe`, the fetch-TLB entry the
 window came from.  At sprint start `blk` is cleared, so it is re-validated
 once per sprint.
 
 **The fetch TLB carries the block.**  Behind the window is the fetch TLB
-(`g_ppc_ftlb`, 256 entries, direct-mapped by logical page, tagged with the
+(`ppc_t.ftlb`, 256 entries, direct-mapped by logical page, tagged with the
 page and MSR[PR], used only with MSR[IT] set).  Each entry also remembers
 the predecoded block last found for its page.  `ppc_fetch_window_hit`
 refills the window from a hit inline, with the entry's block; both cores
@@ -1007,7 +1025,7 @@ through `retire_relookup`, as T1 does.
    Several things flush the window, because the same logical page may now
    fetch from another physical page:
    - every MSR write (an exception, `rfi`, `mtmsr`; it also covers setting
-     `MSR[LE]`), through `ppc_update_active_maps` →
+     `MSR[LE]`, `MSR[SE]` or `MSR[BE]`), through `ppc_update_active_maps` →
      `ppc_mmu_flush_fetch_window`;
    - a segment-register value change;
    - a TLB invalidation (`tlbie`, or a full flush).
@@ -1018,7 +1036,8 @@ through `retire_relookup`, as T1 does.
    - `predecode_enter(NULL, …)` charges the page being left;
    - if the budget is 0, go to `done`;
    - from here `p->pc` is authoritative.
-3. If the PC is aligned and **`MSR[LE]` is clear**:
+3. If the PC is aligned and **`MSR[LE]`, `MSR[SE]` and `MSR[BE]` are clear**
+   (little-endian and traced code run on the generic step):
    - **Refill the window.** If the PC is outside the window, refill it
      from the fetch TLB inline, or call `ppc_fetch_fill` right here.
      This avoids a generic step for the common page transition.  An ISI or
@@ -1060,7 +1079,13 @@ from.  The memory layer guarantees that without a check on any fast path
      translation tier sets its own bit (`MEM_CODE_JIT`) through
      `memory_code_page_mark_owner`; a page stays marked while either
      owner holds it, and `memory_code_page_mark` / `unmark` are the
-     predecode owner's wrappers;
+     predecode owner's wrappers.  A third owner, `MEM_CODE_FB`, is not
+     code at all: a display watches the pages of the frame the renderer
+     last took (`display.c`, `display_frame_shown`), and the first store
+     into one reaches `g_mem_fb_written_hook` instead of the code caches,
+     which marks the page's rows dirty and drops the watch.  A card's
+     VRAM is its own region (`display_t.cpu_mem`), registered when its
+     frame is first watched; `MEM_CODE_REGIONS_MAX` is 12 for them;
    - it zeroes every **write** SoA entry, supervisor and user, that
      currently maps to that host page, and the PowerPC
      supervisor-translated write table through `g_mem_extra_write`.
@@ -1482,10 +1507,10 @@ Measured, then reverted; recorded so they are not retried blind:
 ## Appendix A. Adding a shape
 
 1. **Declare it.**
-   - On the 68K, add the family to `PD_FAMILIES` with its slot count, and
-     extend `cpu_pd_prop_init` if the family needs property bits that its
-     name prefix does not imply.  A wrong `PD_P_WNZVC` or `PD_P_CANFAULT`
-     bit is an elision bug.
+   - On the 68K, add the family to `PD_FAMILIES` with its slot count and
+     its property kind (a new kind needs a rule in `cpu_pd_prop_init`).
+     A wrong kind gives a wrong `PD_P_WNZVC` or `PD_P_CANFAULT` bit, which
+     is an elision bug.
    - On the PowerPC, add the id (and its `_RC` twin) to `PPC_PD_T0`.
 2. **Teach the classifier to emit it.**  Override the tree's `OP_` name in
    `cpu_pd_classify.h` / `ppc_pd_classify.h`.  Return the T1 id whenever the
@@ -1496,8 +1521,10 @@ Measured, then reverted; recorded so they are not retried blind:
      operation, write the body once against `FL` and let the pair macros
      (`PD_S7P`, `PD_D6P`, `PD_PAIR`, `PD_MV_SIZE`) stamp both ids.
    - On the PowerPC, use `PPD_CASE` / `PPD_PAIR`.
-   - Use the switch core's flag macros and accessors, never local
-     re-implementations.
+   - Use the switch core's operation body (`cpu_ops.h`), never a local
+     re-implementation; if the switch core has none for the operation in
+     a parameterised form, give it one (operand values, `STORE`, `FL`) and
+     expand it in both executors.
 4. **Verify.**
    - Run every CPU suite both ways (`CPU_TEST_PREDECODE=0/1`, and
      `CPU_TEST_ELIDE=0/1/2` on the 68K).

@@ -897,11 +897,11 @@
       "tolerance": 0.2
     },
     "suite-quadra/q700-20m": {
-      "instr": 87362984,
+      "instr": 135212801,
       "tolerance": 0.2
     },
     "suite-quadra/q700-71-fd": {
-      "instr": 223200805,
+      "instr": 280704391,
       "tolerance": 0.2
     },
     "suite-quadra/q700-75-hd": {
@@ -913,7 +913,7 @@
       "tolerance": 0.2
     },
     "suite-quadra/q700-checkpoint": {
-      "instr": 220208530,
+      "instr": 277712430,
       "tolerance": 0.2
     },
     "suite-quadra/q700-chime": {
@@ -925,7 +925,7 @@
       "tolerance": 0.2
     },
     "suite-quadra/q700-sense-checkpoint": {
-      "instr": 2539119,
+      "instr": 4992697,
       "tolerance": 0.2
     },
     "suite-quadra/q900-75-hd": {

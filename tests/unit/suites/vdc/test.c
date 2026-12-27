@@ -40,6 +40,17 @@
 #include <stdio.h>
 #include <string.h>
 
+// The description (description.c), which CIVIC's object reads at
+// construction; this suite builds the chip directly.
+desc_node_t *desc_root(const machine_desc_t *d) {
+    (void)d;
+    return NULL;
+}
+int64_t desc_int(const desc_node_t *n, const char *key, int64_t def) {
+    (void)n, (void)key;
+    return def;
+}
+
 // ============================================================================
 // Recording stubs
 // ============================================================================
@@ -188,8 +199,7 @@ bool rtc_pram_write(rtc_t *rtc, uint8_t addr, uint8_t value) {
     (void)value;
     return true;
 }
-bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data,
-                      int *out_len) {
+bool adb_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data, int *out_len) {
     (void)adb;
     (void)cmd;
     (void)in_data;
@@ -211,8 +221,8 @@ uint8_t adb_mouse_address(adb_t *adb) {
     (void)adb;
     return 3;
 }
-// The shared auto-poll engine (adb.c, its own suite).  This suite drives no
-// ADB traffic; a quiet bus is the right answer.
+// The bus's answers the shared auto-poll engine asks for (adb.c, its own
+// suite).  This suite drives no ADB traffic; a quiet bus is the right answer.
 uint16_t adb_device_mask(const adb_t *adb) {
     (void)adb;
     return (1 << 2) | (1 << 3);
@@ -226,14 +236,41 @@ bool adb_has_data(const adb_t *adb) {
     (void)adb;
     return false;
 }
-uint64_t adb_autopoll_talk_ns(const adb_t *adb, uint16_t enable_mask) {
-    (void)adb, (void)enable_mask;
-    return 0;
-}
-bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out) {
-    (void)adb, (void)enable_mask, (void)cmd_out, (void)out_data, (void)len_out;
+bool adb_device_has_data(const adb_t *adb, uint8_t addr) {
+    (void)adb, (void)addr;
     return false;
 }
+bool adb_srq(const adb_t *adb, uint16_t mask, uint8_t except) {
+    (void)adb, (void)mask, (void)except;
+    return false;
+}
+int adb_report_bytes(const adb_t *adb, uint8_t addr) {
+    (void)adb, (void)addr;
+    return 2;
+}
+// The engine's events are named by the chip's node; the suite has no tree
+void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object) {
+    (void)s, (void)source, (void)object;
+}
+// The RTC's unconnected store (rtc.c)
+static uint32_t none_get_seconds(void *peer) {
+    (void)peer;
+    return 0;
+}
+static void none_set_seconds(void *peer, uint32_t secs) {
+    (void)peer, (void)secs;
+}
+static uint8_t none_pram_read(void *peer, uint8_t addr) {
+    (void)peer, (void)addr;
+    return 0;
+}
+static void none_pram_write(void *peer, uint8_t addr, uint8_t value) {
+    (void)peer, (void)addr, (void)value;
+}
+const rtc_store_ops_t rtc_store_none = {.get_seconds = none_get_seconds,
+                                        .set_seconds = none_set_seconds,
+                                        .pram_read = none_pram_read,
+                                        .pram_write = none_pram_write};
 
 // --- object model: registration is skipped when object_new returns NULL ---
 struct object *machine_object(void) {
@@ -315,7 +352,7 @@ void platform_video_in_state(bool active) {
     s_state_pushes++;
     s_state_last = active;
 }
-int debug_load_png_rgba(const char *filename, int width, int height, uint8_t *out_rgba) {
+int display_png_load(const char *filename, int width, int height, uint8_t *out_rgba) {
     (void)filename;
     (void)width;
     (void)height;
@@ -636,9 +673,9 @@ TEST(test_clock_gate_notifications) {
 int main(void) {
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_st, 0, sizeof(s_st));
-    s_st.civic = av_civic_init(&s_cfg, 0); // sense lines all grounded, as a zeroed machine reads
+    s_st.civic = av_civic_init(&s_cfg, 0, AV_CIVIC_VRAM_SIZE); // sense lines all grounded, as a zeroed machine reads
     ASSERT_TRUE(s_st.civic != NULL);
-    s_st.vdc = av_vdc_init(&s_cfg);
+    s_st.vdc = av_vdc_init(NULL, &s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);
     // The PSC's slot line is the stub above (any handle will do)
     av_civic_connect(s_st.civic, (av_psc_t *)&s_st, s_st.vdc);

@@ -720,6 +720,119 @@ TEST(short_transfer_ignores_a_pump_that_stopped_on_its_own) {
     teardown();
 }
 
+static uint16_t counter(void) {
+    return (uint16_t)(rd(R_XFER_LO) | (rd(R_XFER_HI) << 8));
+}
+
+// Asynchronous initiator data-in counts on the chip's ACK, as bytes come off
+// the bus into the FIFO, so the counter -- and Terminal Count with it -- runs
+// up to a FIFO's worth ahead of the drain (PSTOR-016).  The ROM's polled read
+// loop moves 16 bytes whenever the FIFO flags show 16, and leaves for its
+// tail drain on INT, TC or a phase change; a 36-byte INQUIRY leaves 4 bytes
+// that only TC gets it to.  Same on a bus-master board: the chip does not know
+// who drains it.
+static void check_terminal_count_leads_the_drain(bool bus_master) {
+    setup();
+    scsi_53c96_set_bus_master(chip, bus_master);
+    arm_dma_read(36);
+    ASSERT_EQ_INT(0, rd(R_STATUS) & 0x10); // 20 bytes still on the target
+    ASSERT_EQ_INT(16, rd(R_FIFOFLAGS) & 0x1F);
+    ASSERT_EQ_INT(20, counter());
+    for (int w = 0; w < 8; w++)
+        (void)scsi_53c96_pdma_read16(chip);
+    ASSERT_EQ_INT(0, rd(R_STATUS) & 0x10);
+    ASSERT_EQ_INT(16, rd(R_FIFOFLAGS) & 0x1F);
+    ASSERT_EQ_INT(4, counter());
+    for (int w = 0; w < 8; w++)
+        (void)scsi_53c96_pdma_read16(chip);
+    // The last 4 bytes are in the FIFO: the counter has run out
+    ASSERT_EQ_INT(0x10, rd(R_STATUS) & 0x10);
+    ASSERT_EQ_INT(4, rd(R_FIFOFLAGS) & 0x1F);
+    ASSERT_EQ_INT(0, counter());
+    ASSERT_TRUE(!irq_level);
+    for (int b = 0; b < 4; b++)
+        ASSERT_EQ_INT((uint8_t)(32 + b), scsi_53c96_pdma_read8(chip));
+    ASSERT_TRUE(irq_level);
+    ASSERT_EQ_INT(0x10, rd(R_STATUS) & 0x10);
+    (void)take_int();
+    teardown();
+}
+
+TEST(terminal_count_leads_the_drain_cpu) {
+    check_terminal_count_leads_the_drain(false);
+}
+
+TEST(terminal_count_leads_the_drain_bus_master) {
+    check_terminal_count_leads_the_drain(true);
+}
+
+// A transfer of up to 16 bytes is all in the FIFO before anything drains, so
+// TC is set from the start.
+TEST(terminal_count_set_at_once_for_a_fifo_sized_read) {
+    setup();
+    arm_dma_read(12);
+    ASSERT_EQ_INT(0x10, rd(R_STATUS) & 0x10);
+    ASSERT_EQ_INT(12, rd(R_FIFOFLAGS) & 0x1F);
+    ASSERT_EQ_INT(0, counter());
+    teardown();
+}
+
+// A short read (the target has less than the count) whose remainder fits the
+// FIFO: the chip takes it all, the target moves on to STATUS, the counter
+// holds the shortfall and TC stays clear.  The ROM's read loop sees the phase
+// change, drains the FIFO, and the drain completes the command.  Pinned for
+// Mac OS 8.1's INQUIRYs during MacTest Pro's "Getting Mass Storage Devices
+// Info" on a Power Macintosh 6100, which spun in that loop otherwise.
+static void check_short_read_tail(bool through_fifo_register) {
+    setup();
+    wr(R_COMMAND, 0x01);
+    wr(R_STATUS, 0);
+    wr(R_INTERRUPT, 0xA7);
+    wr(R_XFER_LO, 6);
+    wr(R_XFER_HI, 0);
+    wr(R_COMMAND, 0xC1);
+    uint8_t cdb[6] = {0x08, 0, 0, 0, 1, 0};
+    for (int i = 0; i < 6; i++)
+        wr(R_FIFO, cdb[i]);
+    (void)take_int();
+    mb.data_len = 36; // the target has 36 bytes
+    wr(R_XFER_LO, 52);
+    wr(R_XFER_HI, 0);
+    wr(R_COMMAND, 0x90);
+    for (int w = 0; w < 8; w++)
+        (void)scsi_53c96_pdma_read16(chip);
+    // 20 left on the target: more than the FIFO, still in DATA IN
+    ASSERT_EQ_INT(MB_data_in, mb.phase);
+    ASSERT_EQ_INT(16, rd(R_FIFOFLAGS) & 0x1F);
+    for (int w = 0; w < 8; w++)
+        (void)scsi_53c96_pdma_read16(chip);
+    // 4 left: the chip has them, the target has gone to STATUS
+    ASSERT_EQ_INT(MB_status, mb.phase);
+    uint8_t st = rd(R_STATUS);
+    ASSERT_EQ_INT(0, st & 0x10); // the counter did not run out
+    ASSERT_EQ_INT(3, st & 0x07); // STATUS phase
+    ASSERT_EQ_INT(4, rd(R_FIFOFLAGS) & 0x1F);
+    ASSERT_EQ_INT(16, counter());
+    ASSERT_TRUE(!irq_level);
+    ASSERT_TRUE(scsi_53c96_dreq(chip));
+    for (int b = 0; b < 4; b++) {
+        uint8_t got = through_fifo_register ? rd(R_FIFO) : scsi_53c96_pdma_read8(chip);
+        ASSERT_EQ_INT((uint8_t)(32 + b), got);
+    }
+    ASSERT_TRUE(irq_level);
+    ASSERT_TRUE(!scsi_53c96_dreq(chip));
+    ASSERT_EQ_INT(0x10, take_int() & 0x10); // Bus Service
+    teardown();
+}
+
+TEST(short_read_tail_drained_through_the_aperture) {
+    check_short_read_tail(false);
+}
+
+TEST(short_read_tail_drained_through_the_fifo_register) {
+    check_short_read_tail(true);
+}
+
 // After a hard reset or Reset Chip the chip executes nothing until a NOP is
 // written; the reset clears Config 1's mode bits but keeps its bus ID.
 TEST(reset_chip_locks_until_nop) {
@@ -780,6 +893,11 @@ int main(void) {
     RUN(status_reflects_live_phase);
     RUN(flush_preserves_paused_select);
     RUN(reset_chip_locks_until_nop);
+    RUN(terminal_count_leads_the_drain_cpu);
+    RUN(terminal_count_leads_the_drain_bus_master);
+    RUN(terminal_count_set_at_once_for_a_fifo_sized_read);
+    RUN(short_read_tail_drained_through_the_aperture);
+    RUN(short_read_tail_drained_through_the_fifo_register);
     RUN(dma_data_out_completed_by_the_preload_interrupts);
     printf("[scsi96] all tests passed\n");
     return 0;

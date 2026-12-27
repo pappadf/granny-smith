@@ -18,7 +18,6 @@ function makeRing() {
   hdr[L.ARING_W_VERSION] = L.ARING_VERSION;
   hdr[L.ARING_W_DATA_OFF] = L.ARING_HDR_BYTES;
   hdr[L.ARING_W_FRAMES] = FRAMES;
-  hdr[L.ARING_W_VOL] = 7;
   hdr[L.ARING_W_OWNER] = 1;
   const data = new Int16Array(sab, PTR + L.ARING_HDR_BYTES, FRAMES * 2);
   // The producer: a square wave, so the DC blocker leaves something audible.

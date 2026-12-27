@@ -9,8 +9,9 @@
 // pages and a power-on START (setup) mode that bypasses translation.  See
 // docs/reference/machines/lisa/lisa.md §4-5 for the model.
 //
-// Integration seam: the Lisa machine routes ALL CPU memory accesses through
-// this module via the slow path in memory.c (gated on g_lisa_mmu != NULL).
+// Integration seam: the MMU installs itself as the memory map's translation
+// (mem_translate_if_t, memory.h) and owns the bus there, so memory.c's slow
+// path routes ALL CPU memory accesses through this module.
 // The Lisa fast-path SoA cache is intentionally left empty in this first cut,
 // so every access takes the slow path and is fully translated here; SoA
 // fast-path filling is a later performance optimisation.
@@ -33,15 +34,15 @@ typedef struct memory_interface memory_interface_t;
 
 typedef struct lisa_mmu lisa_mmu_t;
 
-// Global active Lisa MMU.  Non-NULL only while a Lisa/XL machine is active;
-// memory.c's slow path delegates to lisa_mmu_* when this is set.  NULL for
-// every Mac-architecture machine (which use g_mmu / the direct page table).
+// The selected memory map's Lisa MMU (its translation's `selected` hook keeps
+// it): non-NULL only while a Lisa/XL machine is selected, NULL for every
+// Macintosh.  The bus paths below work on it.
 extern lisa_mmu_t *g_lisa_mmu;
 
 // === Lifecycle =============================================================
 
 // Create the segment MMU over the machine's physical RAM and 16 KB boot ROM.
-// Installs itself as g_lisa_mmu.  Power-on state: START set, descriptors
+// Power-on state: START set, descriptors
 // cleared (so contexts 1-3 read back as "unprogrammed").
 // ram_high: true for the Lisa 2 / Office-System layout (DRAM based at $80000,
 // the way Lisa memory boards actually populate the space — required for LOS to
@@ -56,12 +57,6 @@ void lisa_mmu_delete(lisa_mmu_t *m);
 // constructed MMU has them.  A power cycle, not a reset: reset clears neither
 // the latches nor the SRAM.
 void lisa_mmu_power_on(lisa_mmu_t *m);
-
-// Read the live LisaOS on-screen cursor X/Y (OS globals $CC00F0 / $CC00F2, read
-// in supervisor context) for the COPS absolute-positioning "warp" closed loop.
-// Returns false if the globals block is not currently mapped.  `ctx` is accepted
-// for API compatibility but ignored (the cursor lives in supervisor space).
-bool lisa_mmu_get_cursor(int ctx, int *x, int *y);
 
 // True while the machine runs MacWorks (the Macintosh system on Lisa
 // hardware): ROMBase and the line-A vector, read in context 0, point at the

@@ -7,18 +7,31 @@
 
 #include "core_init.h"
 
+#include "appletalk.h"
+#include "build_id.h"
 #include "checkpoint.h"
 #include "core_singletons.h"
+#include "description.h"
+#include "log.h"
 #include "log_context.h"
+#include "object.h"
+#include "out.h"
 #include "rom.h"
 #include "root.h"
 #include "scheduler.h" // pacing_init
 #include "shell.h"
-#include "storage.h"
+#include "system.h"
+#include "system_internal.h"
+#include "vfs_class.h"
 #include "job/job.h"
 #include "record/record.h"
 
+#include <errno.h>
 #include <stdbool.h>
+#include <string.h>
+#include <sys/stat.h>
+
+LOG_USE_CLASS(machine);
 
 int core_init(void) {
     static bool done = false;
@@ -72,4 +85,55 @@ int core_init(void) {
 
     done = true;
     return 0;
+}
+
+// === Process start-up beside the core's own ==================================
+
+// The parameters of object `o`: its entry in the running machine's
+// description, by its canonical path (object_set_params_provider).
+static const value_t *described_params(struct object *o) {
+    config_t *cfg = system_running(); // read while the machine is built
+    if (!cfg || !cfg->desc)
+        return NULL;
+    char path[DESC_PATH_MAX];
+    object_compute_path(o, path, sizeof path);
+    desc_node_t *n = path[0] ? desc_find(cfg->desc, path) : NULL;
+    return n ? desc_params(n) : NULL;
+}
+
+// Process start-up: the banner, the AppleTalk network and the description's
+// parameter provider.
+void system_init(void) {
+    out_printf("Granny Smith build %s\n", build_id_get());
+
+    // Built-in machine profiles are a static const array in machine.c
+    // (machine_find / machine_list walk it) — no runtime registration needed.
+
+    // The AppleTalk network: host state, one per process.  Machines plug into
+    // it as they are built (atalk_conn_new) and never tear it down.
+    appletalk_network_init();
+
+    // An object's construction parameters read back as its attributes: its
+    // entry in the running machine's description
+    object_set_params_provider(described_params);
+}
+
+// The default AppleShare volume.  The platform names its path once, at
+// startup, after system_init (the browser: /opfs/shared; headless:
+// --shared-dir or $GS_SHARED_DIR), and the network publishes it then: a
+// share is the network's, so it is there for every machine that plugs in.
+// A failure is a logged warning, never a startup error -- a user who removed
+// the directory still gets a running emulator.
+#define GS_DEFAULT_SHARE_NAME "Shared"
+
+void system_set_default_share(const char *path) {
+    if (!path || !*path || atalk_afp_volume_find(GS_DEFAULT_SHARE_NAME) >= 0)
+        return;
+    if (mkdir(path, 0755) != 0 && errno != EEXIST) {
+        LOG(1, "warning: default share: cannot create %s: %s", path, strerror(errno));
+        return;
+    }
+    char err[192];
+    if (atalk_afp_volume_add(GS_DEFAULT_SHARE_NAME, path, err, sizeof(err)) < 0)
+        LOG(1, "warning: default share: %s", err);
 }

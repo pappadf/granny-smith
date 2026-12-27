@@ -30,6 +30,7 @@
 #ifndef GS_UDIF_WRITER_H
 #define GS_UDIF_WRITER_H
 
+#include "common.h"
 #include "source.h"
 
 #include <stdbool.h>
@@ -98,6 +99,16 @@ void udif_writer_abort(udif_writer_t *w);
 // Write a GS-profile UDIF of `size` zero bytes (one ZERO extent; a couple of
 // KB whatever the size).  0 or a negative errno (-EEXIST when `path` exists).
 int udif_create_empty(const char *path, uint64_t size);
+
+// Write the whole of `src` to a new UDIF at `dest` (opts as
+// udif_writer_open takes them), then read it back through udif_verify:
+// its decoded bytes must be `src`'s (whole sectors: a tail is zero-padded).
+// `progress` (may be NULL) is told as the copy goes and may stop it.  0
+// with *stats filled; else a negative errno -- -ECANCELED when stopped --
+// with the reason in `err` (naming `src` as `name`), and no file left.
+// What a conversion is, whatever the source (image_open_decoded).
+int udif_write_source(source_t *src, const char *name, const char *dest, const udif_writer_opts_t *opts,
+                      progress_fn progress, void *progress_ctx, udif_writer_stats_t *stats, char *err, size_t errcap);
 
 // Stream a UDIF through every chunk: decode each, check every block table's
 // CRC-32 and the data fork's.  0 when it is sound; a negative errno

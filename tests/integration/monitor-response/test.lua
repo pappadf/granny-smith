@@ -35,7 +35,8 @@ row("q700-16in", {golden = "q700-16in", model = "q700", rom = q700, bus = scsi0,
 -- to the byte the picture the Quadra 950 draws with the neutral table.
 row("q700-21in", {golden = "quadra-21in", model = "q700", rom = q700, bus = scsi0, budget = 200000000, width = 1152, height = 870,
     config = builtin("21in_rgb", 1152, 870), corrected = true})
-row("q950-21in", {golden = "quadra-21in", model = "q950", rom = "q950-3dc27823.rom", bus = scsi0, budget = 200000000, width = 1152, height = 870,
+-- (The Quadra 950 shows the startup screen from about 210 M to 310 M instructions.)
+row("q950-21in", {golden = "quadra-21in", model = "q950", rom = "q950-3dc27823.rom", bus = scsi0, budget = 260000000, width = 1152, height = 870,
     config = builtin("21in_rgb", 1152, 870), corrected = false})
 -- A monochrome monitor: the driver loads the blue output only, and that is gray.
 row("q700-portrait", {golden = "q700-portrait", model = "q700", rom = q700, bus = scsi0, budget = 200000000,

@@ -16,6 +16,7 @@
                                         | no page code at all and needs no
                                         | SetPage op -- see gsvrom_drvr.s
 .equ GS_FIRSTDIRECT,   3               | codes 3 (16 bpp) and 4 (32 bpp) are direct
+.equ GS_SISTER24,     0x10            | the 24-bit sister of each monitor: $6x -> $7x
 .equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
 
 	.macro	GSDrvrName
@@ -41,7 +42,8 @@
 \pfx&SpidTab:
 	dc.w	0x006B,0x006C,0x006D
 	dc.w	0                       | terminator
-| Extended-sense code -> spID rows (byte pairs), 0-terminated.
+| Extended-sense code -> spID rows (byte pairs), 0-terminated: each monitor
+| row's ext_sense to its spID (checked at generation, gsvrom_tables_check).
 \pfx&ExtMap:
 	dc.b	0x03,0x6B
 	dc.b	0x0B,0x6C

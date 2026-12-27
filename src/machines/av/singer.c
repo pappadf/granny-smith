@@ -24,9 +24,10 @@
 
 #include "audio_out.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "log.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "machine_profile.h"
 #include "mmu.h"
 #include "object.h"
@@ -44,6 +45,9 @@
 #include <string.h>
 
 LOG_CLASS(av_audio_in, .role = "audio_in");
+// The codec and its frame engine log as the PSC's sound object (psc_sound),
+// apart from the microphone source (av_audio_in).
+LOG_GATE(psc_sound, .role = "sound");
 
 // sndComCtl fields.
 #define SND_FRM_INT_EN (1u << 6)
@@ -649,7 +653,7 @@ static void singer_frame_event(void *source, uint64_t data) {
         uint32_t base = av_psc_snd_read32(s->psc, 0x14) + half * size * 4; // sndOutBase
         audio_out_ensure_rate(rate);
         singer_stage_output(s, base, size);
-        audio_out_push(s->stage, (int)size, 7);
+        audio_out_push(s->stage, (int)size);
         s->frames += size; // sample frames, the unit machine.sound.frames is in
     }
     if (com & SND_IN_EN) {
@@ -658,8 +662,8 @@ static void singer_frame_event(void *source, uint64_t data) {
     }
 
     if ((com ^ s->last_com) & (SND_FRM_INT_EN | SND_OUT_EN | SND_IN_EN))
-        LOG_OBJ(s->ain_object, 2, "sndComCtl now $%04X at frame %llu (int %d out %d in %d)", com,
-                (unsigned long long)frame, !!(com & SND_FRM_INT_EN), !!(com & SND_OUT_EN), !!(com & SND_IN_EN));
+        LOG_CLASS_OBJ(psc_sound, s->object, 2, "sndComCtl now $%04X at frame %llu (int %d out %d in %d)", com,
+                      (unsigned long long)frame, !!(com & SND_FRM_INT_EN), !!(com & SND_OUT_EN), !!(com & SND_IN_EN));
     // Host capture lifecycle, on the GUEST's own gate — the mirror of the
     // VDC clock driving platform_video_in_state.  A browser platform attaches its
     // microphone track here, so the recording indicator is lit only while
@@ -682,7 +686,7 @@ static void singer_frame_event(void *source, uint64_t data) {
         if (av_dsp_running(s->dsp) && av_dsp_ext1_pending(s->dsp)) {
             if (++s->missed == 2) {
                 s->overruns++;
-                LOG_OBJ(s->ain_object, 1, "frame overrun (frame %llu)", (unsigned long long)frame);
+                LOG_CLASS_OBJ(psc_sound, s->object, 1, "frame overrun (frame %llu)", (unsigned long long)frame);
                 av_psc_dsp_frame_overrun(s->psc);
             }
         } else {
@@ -980,7 +984,7 @@ static const member_t av_audioin_members[] = {
      .name = "listening",
      .flags = M_CAT_ADVANCED,
      .doc = "True while the guest has sound input enabled: the host microphone is attached only then",
-     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = ain_attr_listening, .set = NULL}},
+     .attr = {.type = VK_BOOL, .get = ain_attr_listening, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "RMS of the last quarter second of input, in int16 counts (the codec's dither floor is ~1)",
@@ -1168,7 +1172,7 @@ static uint64_t av_snd_overruns(void *ctx) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_singer_t, cfg);
 
-av_singer_t *av_singer_init(config_t *cfg) {
+av_singer_t *av_singer_init(struct object *node, config_t *cfg) {
     av_singer_t *s = calloc(1, sizeof(*s));
     if (!s)
         return NULL;
@@ -1199,7 +1203,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
         .overruns = av_snd_overruns,
         .ctx = s,
     };
-    s->object = sound_object_new_as(&surface, "psc_sound");
+    s->object = sound_object_new_as(node, &surface, "psc_sound");
 
     if (!s->ain_gain)
         s->ain_gain = 100; // unity on a fresh machine
@@ -1215,7 +1219,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
         }
     }
 
-    LOG_OBJ(s->ain_object, 2, "Singer init (%u Hz, audioin %s)", s->open_rate, ain_src_name(s->ain_src));
+    LOG_CLASS_OBJ(psc_sound, s->object, 2, "Singer init (%u Hz, audioin %s)", s->open_rate, ain_src_name(s->ain_src));
     return s;
 }
 
@@ -1276,8 +1280,7 @@ void av_singer_checkpoint(av_singer_t *s, checkpoint_t *cp) {
 // its node).
 static void *singer_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    (void)self;
-    return av_singer_init(cfg);
+    return av_singer_init(self, cfg);
 }
 static void singer_life_save(void *self, checkpoint_t *cp) {
     av_singer_checkpoint((av_singer_t *)self, cp);

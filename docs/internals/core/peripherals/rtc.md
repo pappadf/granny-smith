@@ -2,7 +2,7 @@
 
 `src/core/peripherals/rtc.c` models the Macintosh real-time clock: a
 32-bit seconds counter and 256 bytes of battery-backed parameter RAM
-(20 bytes on the pre-SE chip), reached either through the three-wire
+(20 bytes on the 128K and 512K chip, which has no extended commands), reached either through the three-wire
 serial interface on VIA1 port B (the classic chip on the Plus and the II
 family) or as plain storage behind Egret or Cuda, which carry the same
 clock and PRAM in their own firmware. The chip itself — its command set,
@@ -73,11 +73,17 @@ any transfer the guest left half-done. `rtc_deselect` models that edge
 (it is the RTC's `reset` operation, which the /RESET walk,
 `object_reset_tree`, reaches): the
 command and shift state go back to waiting for a command byte, the data
-line is released, and the chip's idea of the clock line goes back to low.
-That last part matters — `rtc_input` acts only on a rising clock edge, so a
-chip still remembering the guest's last HIGH swallows the ROM's first
-clock pulse after the reset, frames every later bit one place off, and the
-ROM's own RTC test fails.
+line is released, and the chip's idea of the clock line goes to high: the
+clock line floats to its pull-up like `/CE` and the data line, and the board
+publishes undriven port-B pins as high (pull `0xFF`). That last part matters
+— `rtc_input` acts only on a rising clock edge, so the chip must hold the
+level the pin really shows. A chip holding LOW while the pin floats HIGH
+takes the first port-B write after the reset as a rising edge: the ROM
+drives `/CE` low with the clock still undriven, the chip clocks in a bit
+nobody sent, and the ROM's first transaction is framed one place off (a
+Quadra 610 read command `$DF` instead of the ROM's own on every warm
+restart; before the `/CE` abort, that left the 7.6 hard-disk boot at the
+blinking question mark).
 
 ## The PRAM store
 
@@ -100,6 +106,13 @@ seed), ignoring write-protect, for a hardware
 reset of the store: the Network Server's fail-safe red button
 (`machine.board.pci_bridge[0].gc.gbus.reset_button()` on the Network Server), which resets parameter RAM but not
 NVRAM.
+
+The defaults and the seed are written in the 256-byte chip's layout. The
+128K and 512K build the 20-byte chip (`rtc_params_t.extended` false, from
+the compact board's `rtc_20byte`): it keeps only the SysParam block of that
+image, at its own physical addresses (the 16-byte group at `$00`, the
+4-byte group at `$10`), its extended commands are unknown one-byte commands,
+and `rtc.pram.validate` refuses, as there is no XPRAM token to stamp.
 
 The object surface is `machine.rtc` (`time`, `read_only`) and
 `machine.rtc.pram` (`peek`, `poke`, `dump`, `snapshot`, `restore`,

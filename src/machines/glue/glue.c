@@ -14,16 +14,18 @@
 
 #include "machine_profile.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "asc.h"
 #include "card_slots.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
 #include "log.h"
-#include "machine_checkpoint.h"
+#include "machine_build.h"
+#include "machine_irq.h"
 #include "memory.h"
 #include "mmu.h"
 #include "nubus.h"
@@ -103,11 +105,16 @@ void glue_memory_layout(glue_state_t *st, const m68k_board_desc_t *desc) {
     // of 1, 4, 16 and 64 MB.
     uint32_t bank_a, bank_b;
     glue_split_ram_banks(ram_size, &bank_a, &bank_b);
-    for (uint32_t base = 0; base < (bank_b ? 4 * bank_a : bank_a); base += 2 * bank_a) {
-        memory_claim_host(cfg->memory_map, base, bank_a, ram_base, bank_a, true, 1, "RAM bank A");
+    ram_window_t w[4];
+    int n = 0;
+    uint32_t reach = bank_b ? 4 * bank_a : bank_a;
+    for (uint32_t base = 0; base < reach; base += 2 * bank_a) {
+        w[n++] = (ram_window_t){base, bank_a, ram_base, bank_a};
         if (bank_b)
-            memory_claim_host(cfg->memory_map, base + bank_a, bank_a, ram_base + bank_a, bank_b, true, 1, "RAM bank B");
+            w[n++] = (ram_window_t){base + bank_a, bank_a, ram_base + bank_a, bank_b};
     }
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, reach, "RAM");
+    ram_banks_decode(&st->ram, w, n); // the strapped decode, once
 
     // --- ROM, mirrored across the board's window (read-only) ---
     if (rom_size > 0)
@@ -308,9 +315,10 @@ static void glue_setup(struct object *self, config_t *cfg) {
     glue_state_t *st = machine_built_child(cfg, self, "board");
     m68k_board_core_construct(cfg, self, &st->core);
 
-    // The CPU's MMU, strapped by the board: TT1 is a 68030 PMMU register (the
-    // Macintosh II's MC68851 has none, and the AMU is no translation unit).
-    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, board->desc->rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
+    // The CPU's MMU, strapped by the board with its bus-timeout window.  No
+    // TT register is preset: reset clears TT0/TT1.E and this ROM never loads
+    // them, so the ROM's tables govern slot space (CORE-003).
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, board->desc->rom_base);
 
     // Slot space is machine.nubus's claim (nubus_decode_claim)
     glue_memory_layout(st, board->desc);
@@ -410,7 +418,8 @@ static void glue_vbl(void *rx, uint32_t word) {
         return;
     }
     // Default GLUE VBL (IIcx/IIx, NuBus video): the 60.15 Hz interrupt on
-    // VIA1 CA1, then fan the VBL out to the NuBus cards.
+    // VIA1 CA1.  The cards' own VBLs run at their monitors' rates, each on
+    // its own frame event (nubus.c).
     //
     // VIA1 ONLY.  This used to pulse VIA2's CA1 too, "as the GLUE chip does"
     // -- but VIA2 CA1 is /SLOTIRQ, the slot-interrupt aggregate, so every
@@ -420,5 +429,4 @@ static void glue_vbl(void *rx, uint32_t word) {
     // interrupt (VBL) request, WHICH IS SENT BY VIA2 TO VIA1."  Two different
     // interrupts; only one of them lands on a CA1 pin here.
     mac_vbl_pulse(st->core.via1);
-    nubus_tick_vbl(st->cfg);
 }

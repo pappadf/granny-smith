@@ -24,6 +24,15 @@ end
 local function row_q950_bookworm()
     machine.boot{model = "q950", ram = 262144, rom = vars.ROM, config = "{\"options\":{\"addressing\":\"32\"},\"displays\":{\"builtin\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x16\"}}}"}
     machine.rtc.time = "2026-04-26T21:30:36"
+    -- Serial Switch set to "Compatible", as Penguin's system requirements
+    -- and Linux (arch/m68k/mac/iop.c) ask on the IIfx and Quadra 900/950:
+    -- XPRAM $89 bit 0 makes the IOP Manager leave the SCC IOP in bypass, so
+    -- the kernel's zilog driver reaches the SCC through the PIC's window.
+    -- With "Faster" (bit 0 clear) the IOP Manager takes the SCC out of
+    -- bypass, the window is dead, and the kernel hangs as on the real
+    -- machine.  validate() first, or the ROM's PRAM init clears the byte.
+    machine.rtc.pram.validate()
+    machine.rtc.pram.poke(0x89, gs.bytes(0x01, 1))
     machine.scsi[0].bus.attach_hd(tostring(D) .. "/system_7_1_20mb_24ac_cd_32bit_penguin_bookworm.dmg", 0)
     machine.scsi[0].bus.attach_hd(tostring(D) .. "/debian_12_2gb_q950_xfce.dmg", 1)
     assert(machine.id == "q950", "machine.id != q950")

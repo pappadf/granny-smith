@@ -46,9 +46,17 @@ typedef struct av_psc av_psc_t;
 #define AV_PSC_L5 2
 #define AV_PSC_L6 3
 
+// The PSC's interrupt outputs (av_psc_ipl): its VIA2 window, then the four
+// level registers.  Each is driven on every re-derivation (line_drive), and
+// the board routes it to its CPU level (av.c).
+#define AV_PSC_IPL_VIA2  0
+#define AV_PSC_IPL_LEVEL 1 // + AV_PSC_L3..L6
+#define AV_PSC_IPL_LINES 5
+
 // === Lifecycle ==============================================================
 
-av_psc_t *av_psc_init(config_t *cfg);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+av_psc_t *av_psc_init(struct object *node, config_t *cfg);
 
 // The PSC as the build engine makes it (machine_build.h), with the Singer
 // sound engine as its child `sound`; the board places it at machine.board.psc.
@@ -76,6 +84,9 @@ extern const reg_port8_t av_psc_via2_port;
 extern const reg_port8_t av_psc_reg_port;
 
 // === Interrupt sources ======================================================
+
+// The interrupt output `n` (AV_PSC_IPL_*).
+line_t *av_psc_ipl(av_psc_t *psc, int n);
 
 // The SCSI chip's live DREQ, surfaced in PSC-VIA2 IFR bit 0: the slot for
 // its line (scsi_53c96_dreq_line); unconnected, it reads low.

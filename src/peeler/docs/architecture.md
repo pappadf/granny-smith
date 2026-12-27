@@ -20,10 +20,15 @@ The formats themselves are specified beside this page: `sit.md`,
 `peel()`, `peel_path()` and the per-format `peel_hqx` / `peel_bin` /
 `peel_sit` / `peel_cpt` / `peel_zip` / `peel_gz` / `peel_tar` take a whole
 buffer and return owned buffers: what the CLI's default mode and the
-simple callers use.  `peel()` strips wrapper layers (BinHex, MacBinary,
-gzip), extracts the archive it reaches, and peels again any extracted file
-that is itself a wrapper.  Input that is no recognised format comes back
-as one unnamed file.
+simple callers use.  They are a thin layer over the structure-first API:
+`peel()` sees through wrapper layers (BinHex, MacBinary, gzip) with
+`peel_innermost_source` -- a wrapper's data fork first, then its resource
+fork -- extracts every entry of the archive it reaches, empty files and
+folders (`meta.is_dir`) included, and peels again any extracted file that
+is itself a wrapper; a wrapper whose payload is no archive gives its one
+file, named, with both forks.  Input that is no recognised format comes
+back as one unnamed file.  Every fork is decoded by the same decoders the
+structure API streams through.
 
 ## 2  Errors
 

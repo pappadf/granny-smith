@@ -35,6 +35,7 @@ static const av_board_desc_t q660av_board_desc = {
     .simm_slots = 2, // banks 2/3 and 4/5
     .simm_first_bank = 2,
     .uncached_read_cycles = 4, // single read at 25 MHz
+    .vram_size = 0x100000, // 1 MB: the most the board takes
 };
 
 static const av_board_t q660av_board = {

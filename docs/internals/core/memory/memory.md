@@ -251,6 +251,13 @@ signalling a bus error (`memory_signal_bus_error`) all count.  The usual shape
 is one register-read function taking `bool peek`, with each side effect
 guarded by `if (!peek)`, so the two paths cannot drift apart (#159).
 
+`memory.peek` and `memory.poke` take an optional space: `"physical"` reads
+or writes the physical page table past any translation
+(`memory_debug_read_phys`, `memory_debug_write_phys`), which is how a script
+reaches a card register whatever the guest's MMU maps at that address;
+`"logical"` goes through the CPU's translation.  Omitted, a 68K machine's
+access is logical and a PowerPC machine's physical.
+
 An I/O island that fronts several chips (the board_io island engine, PDM's
 AMIC, TNT's Grand Central, Gossamer's Heathrow) has a peek of its own that
 routes an inspection to each chip's peek: `memory_iface_read8` for a chip
@@ -383,6 +390,19 @@ to physical addresses. The page table serves as the translation layer:
   invalidation or a decode change clears it. In 24-bit mode, where every I/O
   access is a translation onto a mirror (logical `$50F0xxxx` → physical
   `$500xxxxx`), the device therefore sees its physical offset.
+- **A 68030 TT register can match one direction.** R/W is bit 9 and RWM
+  bit 8 (MC68030 User's Manual §9.7.3); with RWM = 0 only reads (R/W = 1) or
+  only writes (R/W = 0) are transparent, and a match fills only that direction
+  of the fast-path table, so the other goes to the tables. On the hardware a
+  reset clears TT0.E and TT1.E and the II-family ROMs either never load them
+  (IIx/IIcx/SE/30, IIci, IIfx) or load zero (IIsi), so their tables govern
+  slot space. No board presets
+  one.
+- **A table walk onto nothing inside the bus-error window times out.** A read
+  the tables send to a physical page with no host memory and no device inside
+  the board's bus-error window takes a bus timeout with skip semantics
+  (`mmu_fault_epilogue`), as with the MMU off or through a TT register: the
+  Slot Manager's probe of an empty slot in 32-bit mode is such a read.
 - **Transparent translation does not tell fetches from data.** The fast path has
   one read table for instruction fetch and data, so the 68030's TT match treats
   every access as data (FC 1 or 5) and the 68040 consults all four TTRs for any
@@ -402,6 +422,29 @@ range the descriptor covers: the physical address is the frame *plus* the
 unwalked logical bits (MC68030UM 9.5.3.1). The IIci ROM relies on this — its
 level-A descriptor `$00050019` places logical 0 at physical `$50000`, past
 the RBV's in-RAM screen buffer.
+
+### One translation interface for every MMU kind
+
+Whoever owns the machine's MMU installs its translation on the memory map:
+`mmu_install` (`mmu.c`) for the 68030 PMMU, the MC68851 and the 68040's MMU,
+`lisa_translate_if` for the Lisa's segment MMU, `ppc_translate_if` for the
+PowerPC MMU (`memory_map_set_translate`, a `mem_translate_if_t`, aliased while
+the map is selected). The rest of the core asks the interface
+(`memory_translate_if`, `memory_translate`, `memory_paging_on`) instead of
+testing which MMU global is set:
+
+| Member | What it answers | 68K PMMU / 040 | Lisa | PowerPC |
+|---|---|---|---|---|
+| `translate` | logical → physical for a privilege, the instruction side for a fetch; side-effect-free | the table walk, TT first (the 040's ITTs for a fetch) | segment translation; I/O, ROM and descriptor spaces have no physical address | the current context (MSR, BATs, page table) |
+| `paging_on` | a paged translation the guest switches is on (the debugger shows L:/P: pairs and watches the physical pages behind a logical logpoint) | TC.E | — | — |
+| `translate_world` | the Macintosh world's mapping whatever the CPU's context | — | — | the 68K emulator's user data context |
+| `debug_view` | the context the debugger's reads use | — | contexts 0-3, physical | — |
+| `mac_world` | whether the machine has a Macintosh world now | — | under MacWorks | — |
+| `bus` | the MMU owns the bus: the slow paths and debug reads go to it | — | yes | — |
+| flags | `MEM_XLATE_DEBUG_READS_PHYSICAL`, `MEM_XLATE_NO_PREDECODE` | — | no predecode | debug reads physical |
+
+`g_mmu` stays: it is the PMMU state the fast and slow paths below drive
+directly (`memory_map_set_pmmu`), not a question other modules ask.
 
 Each of these MMUs also answers the debugger's `machine.cpu.mmu.translate` /
 `walk` / `map` / `descriptor` through one side-effect-free translation
@@ -560,7 +603,7 @@ as `slowpath_count`, beside the per-address-bucket `slowpath_hist`.
 | `src/core/memory/memory.h` | Page table types, inline accessors, public API |
 | `src/core/memory/memory.c` | Page table allocation, population, slow-path handlers |
 | `src/core/memory/memory_class.c` | The `machine.memory` object node and its `peek` / `poke` children |
-| `src/core/memory/mmu.h` | 68030 PMMU state struct and API (`mmu.c`) |
+| `src/core/memory/mmu.h` | 68030 PMMU / MC68851 state struct and API (`mmu.c`), its translation (`mmu_install`) and its `machine.cpu.mmu` classes (`pmmu030`, `pmmu851`) |
 | `src/core/memory/mmu_trace.h` | The debugger's translation answer and walk trace, shared by every MMU kind |
 
 ---

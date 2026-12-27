@@ -1,6 +1,6 @@
 #!/bin/bash
 # The plus-moof-weak-bits row (see config.mk):
-#   1. the emulator writes the System 6.0.8 disk as a MOOF (make.lua);
+#   1. the emulator writes the System 6.0.5 disk as a MOOF (make.lua);
 #   2. make-weak-moof.py puts the weak area into a copy's bits;
 #   3. the Plus boots from the plain MOOF with the weak one in drive 1,
 #      and test.lua runs the check;
@@ -19,7 +19,7 @@ cd "$WORK_DIR"
 GS_STORAGE_CACHE="$STORAGE_CACHE" $HEADLESS_BIN \
     rom="$ROM_PATH" \
     script="$SCRIPT_DIR/make.lua" \
-    --var SRC="$TEST_DATA/systems/System_6_0_8.dsk" \
+    --var SRC="$TEST_DATA/systems/System_6_0_5.dsk" \
     --var DST="$PLAIN" \
     --speed=turbo
 [ -f "$PLAIN" ] || { echo "ERROR: no MOOF was written"; exit 1; }

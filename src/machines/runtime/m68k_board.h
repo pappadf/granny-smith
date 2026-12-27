@@ -115,50 +115,7 @@ void m68k_board_scc_irq(void *context, bool active);
 void m68k_board_via1_irq(void *context, bool active);
 void m68k_board_via2_irq(void *context, bool active);
 
-// One DRAM bank as a memory controller places it.
-typedef struct m68k_board_bank {
-    uint32_t start; // the physical address the controller decodes it from
-    uint32_t size; // installed bytes (0 = an empty bank)
-    uint32_t image_off; // where its bytes live in the flat RAM image
-} m68k_board_bank_t;
-
-// One window of a memory controller's RAM decode: [base, base + len) shows
-// `size` bytes of the flat RAM image from `image_off`, repeating.
-typedef struct m68k_board_ram_window {
-    uint32_t base, len, image_off, size;
-} m68k_board_ram_window_t;
-
-#define M68K_BOARD_RAM_WINDOWS 16
-
-// A memory controller's RAM decode as a claim (memory.h) over its reach:
-// nothing until the controller first decodes, then the windows of its last
-// decode -- a snapshot, so a register written while the decode is held
-// (the ROM overlay over low memory) takes effect at the next decode, not at
-// the next page lookup.  Where two windows meet, the later one wins.  Not
-// saved: a restore decodes again from the restored registers.
-typedef struct m68k_board_ram {
-    config_t *cfg;
-    uint32_t reach;
-    bool decoded;
-    int n;
-    m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
-} m68k_board_ram_t;
-
-// Register the claim over [0, reach), once, at construction.
-void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, const char *name);
-
-// Decode: the RAM shows these windows from now on.  `mmu` (NULL: none) has
-// its TLB flushed (the 040 boards pass the CPU's MMU, cpu_mmu).
-void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *mmu);
-
-// Decode a memory controller's bank placement.  A populated bank decodes
-// from its start up to whichever populated bank starts next above it, or
-// `window` bytes if none does, and mirrors its size through that span --
-// the boot ROMs size a bank by parking it on a window boundary and finding
-// where its image repeats.  `span` (0: none) caps every bank's decode at the
-// controller's reach.
-void m68k_board_map_banks(const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          m68k_board_ram_t *ram, struct mmu_state *mmu);
+// (A memory controller's RAM decode is the shared ram_banks.h.)
 
 struct nubus_slot_decl;
 
@@ -227,10 +184,9 @@ typedef struct m68k_board_desc {
 // decides about it: a translated access with nothing behind it in
 // [ram_reach, rom_base) times out (`ram_reach` is how far the memory
 // controller decodes RAM: the profile's ram_max on the 030 boards, the 1 GiB
-// RAM aperture on the 040's), and TT1 from power-on (`tt1`, 0: none; a
-// 68030's only).  No-op on a machine whose CPU has no MMU.  Returns the MMU
-// (NULL: none).
-struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1);
+// RAM aperture on the 040's).  No-op on a machine whose CPU has no MMU.
+// Returns the MMU (NULL: none).
+struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base);
 
 // IRQ source bits driven into the interrupt router.  GLUE routes them to fixed IPLs:
 // VIA1→1, VIA2→2, SCC→4, NMI→7.  The one set for the whole family (the
@@ -248,13 +204,6 @@ const machine_irq_route_t *m68k_board_irq_routes(void);
 // Set/clear an IRQ source bit and re-derive the CPU IPL (highest active wins).
 void m68k_board_update_ipl(config_t *cfg, int source, bool active);
 
-// TT1 as the 68030 boards set it (GLUE, the IIsi, the IIfx): a supervisor-
-// only transparent translation of $F0000000-$FFFFFFFF (NuBus slot space), so
-// slot accesses bypass the page tables.  The ROMs never write TT1
-// themselves; the chipset routes $F0-$FF to NuBus and this identity map lets
-// a translated access reach card memory.
-#define M68K_BOARD_TT1_NUBUS_SUPER 0xF00F8043u
-
 // The receiver of a board's power-off request (a pulse whose context is the
 // config_t): the supply goes, so the machine stops.  The RBV's RvPowerOff,
 // the Egret/Caboose PwrDown, and the GLUE boards' VIA2 PB2 all end here.
@@ -263,9 +212,9 @@ void m68k_board_power_off(void *cfg, uint32_t word);
 // The VIA1 lines every ADB-era 68k board wires the same way, for its port
 // callbacks: PA5 (vHeadSel) is the floppy drives' SEL line; PB4/PB5 (ST0/ST1)
 // are the ADB state lines and PB0-PB2 the RTC's enable, clock and data.
-struct adb;
+struct adb_xcvr;
 struct floppy;
 void m68k_board_via1_head_sel(struct floppy *floppy, uint8_t port_a);
-void m68k_board_via1_adb_rtc(struct adb *adb, rtc_t *rtc, uint8_t port_b);
+void m68k_board_via1_adb_rtc(struct adb_xcvr *x, rtc_t *rtc, uint8_t port_b);
 
 #endif // GS_MACHINES_RUNTIME_M68K_BOARD_H

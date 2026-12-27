@@ -168,7 +168,7 @@ static void jmfb_block_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t of
         r->blanked = 0;
         jmfb_apply_scanout(r, b);
         if (b->display)
-            b->display->fb_dirty = true;
+            display_mark_dirty(b->display);
         return;
     case JMFB_REG_ROW_WORDS + 2:
         r->row_words = val;
@@ -249,19 +249,17 @@ static void stopwatch_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t off
 static uint16_t stopwatch_read16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t off, bool peek) {
     switch (off) {
     case JMFB_REG_SW_STATUS:
-        // Top half of the 32-bit status word.  Real hardware exposes the VBL
-        // toggle at LONG-word bit 2 (= byte $C3 bit 2, big-endian), which the
-        // Apple driver polls via BFEXTU (A0){#$1D:#$1}.  The toggle is in the
-        // +2 path below; this half is a stable 0.
+        // Top half of the 32-bit status word.  Real hardware exposes the
+        // blanking bit at LONG-word bit 2 (= byte $C3 bit 2, big-endian), which
+        // the Apple driver polls via BFEXTU (A0){#$1D:#$1}.  It is in the +2
+        // path below; this half is a stable 0.
         return 0;
     case JMFB_REG_SW_STATUS + 2:
-        // Bit 2 of this half is the VBL toggle the OS polls.  Flip it on every
-        // read so the poll sees both edges; a peek reports the edge the next
-        // read would see, without flipping it.
-        if (peek)
-            return (r->sw_status ^ 0x0004u) & 0x0004u;
-        r->sw_status ^= 0x0004u;
-        return r->sw_status & 0x0004u;
+        // Bit 2 of this half is vertical blanking, which the OS polls for an
+        // edge: it follows the raster (nubus_card_beam), so a wait for the
+        // next blank takes the frame time it does on hardware.
+        (void)peek;
+        return nubus_card_beam(b->card, r->raster_h, b->vtotal, NULL) ? 0x0004u : 0u;
     case JMFB_REG_SW_IC:
         return 0; // high half -- bus drives zero
     case JMFB_REG_SW_IC + 2:

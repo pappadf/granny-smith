@@ -42,7 +42,7 @@ typedef enum { GS_FMT_WRAPPER, GS_FMT_NAMESPACE } format_kind_t;
 // What a format means to the layers above it (format_t.flags).
 enum {
     GS_FMT_KEEPS_DC42_IDENTITY = 1u << 0, // its container carries a DiskCopy 4.2 header and tag section
-    GS_FMT_IS_CAPTURE = 1u << 1, // its input is a bit-level floppy capture (image_capture.h)
+    GS_FMT_IS_CAPTURE = 1u << 1, // its input is a bit-level floppy capture (image_moof.h)
     GS_FMT_PEELER = 1u << 2, // one of peeler's one-file wrappers (BinHex, MacBinary, gzip)
     GS_FMT_FAILURE_IS_FATAL = 1u << 3, // detected but not opened: the file is no disk (never read raw)
 };
@@ -57,6 +57,10 @@ typedef struct format {
     // Namespace: the tree.  NULL when the source is not usable after all.
     struct ns *(*open_namespace)(source_t *data, source_t *rsrc);
     unsigned flags; // GS_FMT_KEEPS_DC42_IDENTITY, ...
+    const char *label; // the format's name in messages ("UDIF")
+    // Wrapper: the reason, for a message, that a file it detected would not
+    // open with `rc` (unwrap's error), or NULL for strerror's.
+    const char *(*why)(int rc);
 } format_t;
 
 // Register a namespace format (appended; detection order is registration
@@ -79,18 +83,19 @@ typedef struct {
     // or NULL when there was none.
     source_t *dc42;
     // A MOOF layer's input -- the bit-level capture itself (a reference) --
-    // for the image to keep beside its sector view (image_capture.h), or
+    // for the image to keep beside its sector view (image_moof.h), or
     // NULL when there was none.
     source_t *capture;
     // The last peeler wrapper's container and format (a reference), so a
     // payload that is no namespace can be shown as that one-file wrapper.
     source_t *peeler_outer;
     const char *peeler_format;
+    // The innermost wrapper peeled, or NULL for none.
+    const format_t *last;
     // A wrapper that detected but would not open (a codec we lack, a UDIF
-    // chunk too large to read in place), ending the loop: its name and
-    // error, or NULL / 0.  The payload is then not the disk.
-    const char *failed_format;
-    unsigned failed_flags; // its format_t.flags
+    // chunk too large to read in place), ending the loop, and its error, or
+    // NULL / 0.  The payload is then not the disk.
+    const format_t *failed;
     int failed_rc;
 } format_unwrapped_t;
 
@@ -128,83 +133,5 @@ const format_t *format_contents(source_t *data, source_t *rsrc);
 // Opener the registry uses to show a peeler wrapper as a one-file
 // namespace; installed by the VFS with its archive namespace.
 void format_set_wrapper_namespace(struct ns *(*open)(source_t *src, const char *format));
-
-// === DiskCopy 4.2 ===========================================================
-
-#define DISKCOPY_HEADER_SIZE 0x54
-
-// The data and tag section sizes of a DiskCopy 4.2 image whose 0x54-byte
-// header is `hdr`, in a file of `file_size` bytes.  True when it is one.
-bool dc42_parse_header(const uint8_t *hdr, size_t len, uint64_t file_size, uint32_t *data_size, uint32_t *tag_size);
-
-// Header fields past the two section sizes: the two checksums, the disk
-// format (0 = 400K GCR, 1 = 800K GCR, 2 = 720K MFM, 3 = 1440K MFM), the
-// format byte ($12 Mac 400K, $22 Mac 800K and MFM, $02 Lisa 400K) and the
-// $0100 "private" word the parser takes as the signature.
-#define DC42_NAME_FIELD      64 // the name: a Pascal string padded to 64 bytes
-#define DC42_NAME_MAX        63
-#define DC42_OFF_DATA_SUM    0x48
-#define DC42_OFF_TAG_SUM     0x4C
-#define DC42_OFF_DISK_FORMAT 0x50
-#define DC42_OFF_FORMAT_BYTE 0x51
-
-// Fold `n` bytes (even) of big-endian words into a running DiskCopy 4.2
-// checksum: add each word, rotate right by one.  Start from 0; the data
-// sum covers the whole data section, the tag sum every tag but the first
-// sector's (DiskCopy skips it, so a tool that recomputes it does too).
-uint32_t dc42_checksum(uint32_t sum, const uint8_t *p, size_t n);
-
-// Make the 64-byte name field from a C string: a Pascal string of at most
-// DC42_NAME_MAX bytes (longer is cut), zero-padded.
-void dc42_name_field(uint8_t field[DC42_NAME_FIELD], const char *name);
-
-// Fill a DiskCopy 4.2 header.  `name_field` goes in as it is, padding and
-// all, so a disk keeps the exact field its source file had.
-void dc42_build_header(uint8_t hdr[DISKCOPY_HEADER_SIZE], const uint8_t name_field[DC42_NAME_FIELD], uint32_t data_size,
-                       uint32_t tag_size, uint32_t data_sum, uint32_t tag_sum, uint8_t disk_format,
-                       uint8_t format_byte);
-
-// The format byte for a disk whose source names none, by its DiskCopy
-// diskFormat (0 400K GCR, 1 800K GCR, 2 720K MFM, 3 1440K MFM).  The one
-// table for both places the byte goes: `media` false gives the DiskCopy 4.2
-// header's ($12 for 400K, as DiskCopy writes; $22 otherwise), `media` true
-// the GCR address fields' ($02 for single-sided, as the Mac formats a 400K
-// disk; $22 double-sided).  Both 400K values are valid in either place --
-// the Mac's floppy driver takes $02 and $12 alike -- so a byte a source
-// does carry is passed through unchanged.
-uint8_t dc42_default_format_byte(uint8_t disk_format, bool media);
-
-// === LisaEm ProFile images ===================================================
-//
-// Compatibility with LisaEm: this format exists only so that the Lisa hard
-// disk images LisaEm writes (and the many archived ones made with it or its
-// companion tools) attach as they are.  Nothing here follows LisaEm's
-// emulation; the format is named after it because that is where the images
-// come from and what users know them as.
-//
-// LisaEm keeps a ProFile as a DiskCopy 4.2 file whose tag section holds 20
-// bytes per 512-byte block -- the ProFile's 532-byte block split into data
-// and tag -- with the blocks in the Lisa OS's logical order.  The emulated
-// ProFile serves blocks in the drive's order, which the OS driver's 5:1
-// software interleave defines within each group of 16; the wrapper presents
-// the file as that: 532-byte blocks, 20-byte tag first, in ProFile block
-// order.  See docs/internals/machines/lisa/profile.md.
-
-#define LISAEM_TAG_BYTES  20u // per block
-#define LISAEM_INTERLEAVE 16u // blocks per interleave group
-
-// The block count of a LisaEm ProFile image whose DiskCopy 4.2 header is
-// `hdr`, in a file of `file_size` bytes, or 0 when it is not one: a valid
-// DiskCopy 4.2 header with exactly LISAEM_TAG_BYTES of tag per data block
-// and a whole number of interleave groups.  (Apple's DiskCopy writes 12-byte
-// tags or none, so no floppy image matches.)
-uint32_t lisaem_profile_blocks(const uint8_t *hdr, size_t len, uint64_t file_size);
-
-// The LisaEm (logical) block that holds ProFile block `block`: the inverse
-// of the OS driver's interleave, 5 x 13 = 65 = 1 (mod 16).
-static inline uint32_t lisaem_logical_block(uint32_t block) {
-    uint32_t group = block - block % LISAEM_INTERLEAVE;
-    return group + (13u * (block % LISAEM_INTERLEAVE)) % LISAEM_INTERLEAVE;
-}
 
 #endif // GS_FORMAT_REGISTRY_H

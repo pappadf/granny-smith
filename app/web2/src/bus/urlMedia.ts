@@ -1096,7 +1096,7 @@ async function fetchAndStage(
       }).pipeThrough(decompressor('gzip'));
       await rmPath(staged);
       if (!(await streamToOpfs(staged, body))) return null;
-      // Stored and listed as what it holds: System_6_0_8.dsk, not .dsk.gz.
+      // Stored and listed as what it holds: System_6_0_5.dsk, not .dsk.gz.
       shown = storeAs.replace(/\.gz$/i, '') || storeAs;
     } else if (archive === 'zip' || /\bzip/i.test(ct)) {
       // A bare zip: its first file of the slot's kind, stored and announced

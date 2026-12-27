@@ -54,7 +54,7 @@ static void touch_pages(uint32_t first, uint32_t end) {
 
 // Plus layout: 4 MB RAM at 0, 128 KB ROM at $400000, the pages touched.
 static memory_map_t *make_plus(void) {
-    memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x400000, 0x580000);
     touch_pages(0, 0x580);
@@ -249,7 +249,7 @@ TEST(test_phys_write_reports) {
 // suppresses the write entry of the other, and a store through the alias
 // invalidates the same host bytes.
 TEST(test_alias_mirror) {
-    memory_map_t *mem = memory_map_init(24, 0x100000, 0x020000, MEMORY_BUS_ERR_NONE, NULL); // 1 MB RAM
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x100000, 0x020000, MEMORY_BUS_ERR_NONE, NULL); // 1 MB RAM
     memory_populate_pages(mem, 0x400000, 0x580000);
     // 3 aliases of RAM, as the Plus's undecoded high address bits give
     memory_claim_host(mem, 0x100000, 0x300000, ram_native_pointer(mem, 0), 0x100000, true, 1, "RAM mirror");
@@ -277,7 +277,7 @@ TEST(test_alias_mirror) {
 // marked physical page (and plants the read entry), and rebuild after a
 // logpoint uninstall declines too.
 TEST(test_refill_sites_honour_mark) {
-    memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
@@ -313,14 +313,14 @@ TEST(test_refill_sites_honour_mark) {
 // The MMU-enabled slow write path completes a store to a marked page
 // through the physical host pointer (the write entry stays suppressed).
 TEST(test_mmu_slow_write_lands) {
-    memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
     g_mmu = mmu;
     // Transparent translation of the whole space (TT0: all addresses, any FC).
-    mmu->tt0 = 0x00FF8043u;
+    mmu->tt0 = 0x00FF8143u; // RWM = 1: both directions
     mmu->enabled = true;
     g_active_read = g_supervisor_read;
     g_active_write = g_supervisor_write;
@@ -356,7 +356,7 @@ static void test_overlay_resolve(void *owner, uint32_t page, decode_side_t *rd, 
 }
 
 TEST(test_read_only_fill_drops_refused_record) {
-    memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
@@ -385,7 +385,7 @@ TEST(test_read_only_fill_drops_refused_record) {
     ASSERT_TRUE(!memory_write_refused(0x20, true));
     ASSERT_TRUE(!memory_write_refused(0x20, false));
     // A store under the MMU (transparent translation) leaves the ROM alone.
-    mmu->tt0 = 0x00FF8043u;
+    mmu->tt0 = 0x00FF8143u; // RWM = 1: both directions
     mmu->enabled = true;
     g_active_read = g_supervisor_read;
     g_active_write = g_supervisor_write;

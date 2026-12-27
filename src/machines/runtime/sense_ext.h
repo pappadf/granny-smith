@@ -3,7 +3,7 @@
 
 // sense_ext.h
 // The extended monitor-sense probe the Apple video decoders share (DAFB,
-// Sonora).  A monitor whose three sense lines read as no-connect (code 7)
+// Sonora, Control).  A monitor whose three sense lines read as no-connect (code 7)
 // answers a tie matrix instead: the ROM drives one line low and reads the
 // other two, three times, assembling a 6-bit code bc/ac/ab.  Line numbering
 // is A/B/C = bit 2/1/0, and the drive masks are the code's complement: $3
@@ -20,6 +20,10 @@
 // Apple's extended-sense codes for the monitors more than one decoder drives.
 #define MAC_SENSE_EXT_VGA 0x17u // 640 x 480 VGA
 #define MAC_SENSE_EXT_GF  0x2Du // the Apple 16" RGB, 832 x 624
+// The Apple multiple-scan displays, by scan band (passive code 6):
+#define MAC_SENSE_EXT_MSB1 0x03u // band 1: the 15" (to 832 x 624)
+#define MAC_SENSE_EXT_MSB2 0x0Bu // band 2: the 17" (to 1024 x 768)
+#define MAC_SENSE_EXT_MSB3 0x23u // band 3: the 20" (to 1152 x 870)
 
 // The three line levels (bit 2 = A .. bit 0 = C, 1 = high) a monitor with
 // extended code `ext` presents while the host drives `drive` (active low).

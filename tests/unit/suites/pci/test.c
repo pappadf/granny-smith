@@ -221,6 +221,13 @@ void card_slot_restore_irq(struct config *cfg, int number, bool level) {
     (void)level;
 }
 
+// A restored seat's check (card_slots.c): no restore in this rig.
+bool card_slot_seat_valid(slot_opts_t *seat, card_entry_check_fn check, const void *slots, const char *model,
+                          const char *bus, bool hex) {
+    (void)seat, (void)check, (void)slots, (void)model, (void)bus, (void)hex;
+    return true;
+}
+
 // A machine just real enough for pci.c: a profile.
 static hw_profile_t g_profile;
 static config_t g_cfg;
@@ -639,6 +646,60 @@ TEST(test_window_lane_reversal) {
     mem_if->read_uint8(mem_ctx, 0x1040u);
     ASSERT_EQ_INT((int)g_regs.last_offset, 0x40);
 
+    pci_bus_delete(bus);
+}
+
+// A BAR with host pages (pci_bar_backing_host): the window's claim resolves
+// a page the BAR decodes whole to the bytes host_page gives, with straight
+// lanes only; a page host_page declines, and every page under reversed
+// lanes, stays on the window; a mode change resolves the mapped window again.
+static decode_claim_t g_claim; // the stubs below record them
+static int g_redecodes;
+static uint8_t g_host_bytes[0x2000];
+static bool g_host_decline;
+static uint8_t *test_host_page(void *ctx, uint32_t off) {
+    (void)ctx;
+    return g_host_decline ? NULL : g_host_bytes + off;
+}
+TEST(test_host_backed_bar_pages) {
+    config_t *cfg = test_cfg();
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
+    device_reset();
+    pci_bus_add_device(bus, &g_dev, 13);
+    pci_bus_add_window(bus, PCI_SPACE_MEM, 0x80000000u, 0x10000000u, 0x80000000u, 0xFFFFFFFFu, "mem");
+    cfg_write_dword(&g_dev, PCI_CFG_BAR0, 0x80001000u);
+    cfg_write_dword(&g_dev, PCI_CFG_COMMAND, PCI_CMD_MEM_SPACE);
+    pci_bar_backing_host(&g_dev, 0, test_host_page);
+    g_host_decline = false;
+    static uint8_t map_token; // the stubs never look inside the map
+    cfg->memory_map = (memory_map_t *)(void *)&map_token;
+
+    decode_side_t rd, wr;
+    g_claim.resolve(g_claim.owner, 0x80001u, &rd, &wr);
+    ASSERT_EQ_INT(rd.kind, DECODE_HOST);
+    ASSERT_EQ_INT(wr.kind, DECODE_HOST);
+    ASSERT_TRUE(rd.host == g_host_bytes && wr.host == g_host_bytes);
+    g_claim.resolve(g_claim.owner, 0x80000u, &rd, &wr); // nothing decodes it
+    ASSERT_EQ_INT(rd.kind, DECODE_DEVICE);
+
+    // A mode the answer reads changed: the window that mapped a page is redone.
+    int before = g_redecodes;
+    pci_bar_host_changed(&g_dev);
+    ASSERT_TRUE(g_redecodes > before);
+    g_host_decline = true;
+    g_claim.resolve(g_claim.owner, 0x80001u, &rd, &wr);
+    ASSERT_EQ_INT(rd.kind, DECODE_DEVICE);
+
+    // Reversed lanes: CPU byte a is PCI byte a^7, which no host page shows.
+    g_host_decline = false;
+    set_lanes(bus, true);
+    g_claim.resolve(g_claim.owner, 0x80001u, &rd, &wr);
+    ASSERT_EQ_INT(rd.kind, DECODE_DEVICE);
+    set_lanes(bus, false);
+    g_claim.resolve(g_claim.owner, 0x80001u, &rd, &wr);
+    ASSERT_EQ_INT(rd.kind, DECODE_HOST);
+    g_dev.backing[0].host_page = NULL;
+    cfg->memory_map = NULL;
     pci_bus_delete(bus);
 }
 
@@ -1215,6 +1276,7 @@ int main(void) {
     RUN(test_absent_devices_read_all_ones);
     RUN(test_window_dispatch_and_faults);
     RUN(test_window_lane_reversal);
+    RUN(test_host_backed_bar_pages);
     RUN(test_fixed_region_sparse_decode);
     RUN(test_fixed_region_contiguous);
     RUN(test_slot_interrupts);
@@ -1235,8 +1297,20 @@ int main(void) {
 
 // pci.c claims its windows and flushes resolved device pages (memory.h,
 // mem_dev_desc_t); this suite links pci.c without memory.c.
+static decode_claim_t g_claim; // the last window claim registered
 void memory_claim(memory_map_t *mem, const decode_claim_t *claim) {
     (void)mem;
-    (void)claim;
+    g_claim = *claim;
 }
 void memory_dev_entries_flush(void) {}
+uint64_t scheduler_cpu_cycles(struct scheduler *s) {
+    (void)s;
+    return 0;
+}
+static int g_redecodes; // memory_decode_changed calls
+void memory_decode_changed(memory_map_t *mem, uint32_t base, uint32_t size) {
+    (void)mem;
+    (void)base;
+    (void)size;
+    g_redecodes++;
+}

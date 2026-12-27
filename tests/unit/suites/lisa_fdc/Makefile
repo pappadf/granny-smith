@@ -11,26 +11,9 @@ TEST_HARNESS := isolated
 # paths under test).  fdc_stubs.c supplies the GCR-geometry + guest-PC symbols
 # that belong to subsystems this isolated suite deliberately does not link.
 EXTRA_SRCS   := ../../../../src/machines/lisa/lisa_fdc.c \
-                ../../../../src/core/storage/image.c \
-                ../../../../src/core/storage/image_kind.c \
-                ../../../../src/core/platform_hooks.c \
-                ../../../../src/core/storage/image_wrap_sniff.c \
-                ../../../../src/core/storage/image_iso9660.c \
-                ../../../../src/core/storage/image_apm.c \
-                ../../../../src/core/storage/storage_util.c \
-                ../../../../src/core/storage/image_scratch.c \
-                ../../../../src/core/storage/storage.c \
-                ../../../../src/peeler/lib/appledouble.c \
-                ../../../../src/core/storage/image_ndif.c \
-                $(wildcard ../../../../src/codec/lib/*.c) \
-                ../../../../src/core/storage/image_udif.c \
-                ../../../../src/core/storage/resource_fork.c \
-                ../../../../src/core/storage/macroman.c \
                 fdc_stubs.c
 # lisa_fdc.h lives under machines/lisa, which is not on common.mk's default path.
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/machines/lisa
 
-USE_SOURCE_LAYER := 1
-# The drive-to-image checkpoint reference the media controllers write
-EXTRA_SRCS += ../../../../src/core/storage/image_access.c
+USE_IMAGE_LAYER := 1
 include ../../common.mk

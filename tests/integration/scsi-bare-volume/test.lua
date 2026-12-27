@@ -35,7 +35,7 @@ local scsi_identify_ok
 -- System 7.5.3 on the 840AV stops with "illegal instruction" behind Apple's
 -- own driver as well, so that row boots 7.1 instead.
 --   two-volumes     two wrapped disks on one bus: two driver copies, two drives
---   plus-608-fd     the Plus boots System 6.0.8 from floppy with the bare 7.0.1
+--   plus-605-fd     the Plus boots System 6.0.5 from floppy with the bare 7.0.1
 --                   volume on the bus: the driver's accRun announces it and it
 --                   mounts beside the floppy
 --   checkpoint      a checkpoint of a machine running off a wrapped disk
@@ -274,23 +274,23 @@ local function row_two_volumes()
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-two-volumes.png")
 end
 
--- ---- plus-608-fd -------------------------------------------------------------------
--- The Plus boots the 6.0.8 floppy; the wrapped volume is not the startup disk,
+-- ---- plus-605-fd -------------------------------------------------------------------
+-- The Plus boots the 6.0.5 floppy; the wrapped volume is not the startup disk,
 -- so its driver posts the disk-inserted event from accRun once the system is
 -- up, and the Finder mounts it.  That Control call's exit used to store the
 -- result through A0 after the announce loop had left the event code (diskEvt,
 -- 7) there: a word write to $17, an address error on the 68000 -- "Sorry, a
 -- system error occurred. ID = 02" on every such boot.
-local function row_plus_608_fd()
+local function row_plus_605_fd()
     machine.boot{model = "plus", ram = 4096, rom = ROM_PLUS}
     find{role = 'rtc'}[1].time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
-    machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/fd608.dsk")
-    assert(scsi_bus().attach_hd(vol701, 0), "plus-608-fd: attach_hd failed")
+    machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/fd605.dsk")
+    assert(scsi_bus().attach_hd(vol701, 0), "plus-605-fd: attach_hd failed")
     machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
-    assert_desktop("plus-608-fd")
-    assert(image_of(vol701).reads > 0, "plus-608-fd: the volume was never read")
-    check_desktop("goldens/plus-6.0.8-512x342x1-fd-bare-701-mounted.png")
+    assert_desktop("plus-605-fd")
+    assert(image_of(vol701).reads > 0, "plus-605-fd: the volume was never read")
+    check_desktop("goldens/plus-6.0.5-512x342x1-fd-bare-701-mounted.png")
 end
 
 -- ---- checkpoint -------------------------------------------------------------------
@@ -380,11 +380,11 @@ if mac.have_media(vol753) and mac.have_media(vol701) then
     mac.row("pm6100-xpt-lock", row_pm6100_xpt_lock)
     mac.row("pm7500-753", row_pm7500_753)
     mac.row("two-volumes", row_two_volumes)
-    if mac.row_on("plus-608-fd") then
-        if mac.have_media(F"${vars.WORK_DIR}/fd608.dsk") then
-            mac.row("plus-608-fd", row_plus_608_fd)
+    if mac.row_on("plus-605-fd") then
+        if mac.have_media(F"${vars.WORK_DIR}/fd605.dsk") then
+            mac.row("plus-605-fd", row_plus_605_fd)
         else
-            echo(F"skip: plus-608-fd (no 6.0.8 floppy at ${vars.WORK_DIR}/fd608.dsk)")
+            echo(F"skip: plus-605-fd (no 6.0.5 floppy at ${vars.WORK_DIR}/fd605.dsk)")
         end
     end
     mac.row("checkpoint", row_checkpoint)

@@ -58,10 +58,13 @@ struct image {
     // source `source_key` names (image_medium_t.whole)
     bool whole_in_delta;
     image_kind_t kind; // What the opening device presents it as (image_open_kind); IMAGE_KIND_NONE unheld
+    // The format a drive last laid down on the medium (image_laid_format), or
+    // -1: none since it was made, so its size-implied layout stands.
+    int laid_format;
     bool from_diskcopy; // True if a DiskCopy 4.2 layer was peeled
 
     // disk_read_data / disk_write_data calls since open: the drive-activity
-    // lights (drive_activity.h) and <bay>.image.reads / .writes.
+    // lights (media.h) and <bay>.image.reads / .writes.
     uint64_t reads;
     uint64_t writes;
     // Reads the backing store failed (a corrupt compressed chunk, a bad
@@ -93,7 +96,7 @@ struct image {
     // medium, so a restore wraps it again without sniffing the disk.
     image_wrap_params_t wrap_params;
 
-    // A bit-level capture behind the sector view (image_capture.h): the
+    // A bit-level capture behind the sector view (image_moof.h): the
     // MOOF source the format registry peeled (a reference), and the store
     // parsed from it on first use.  NULL for every other image.
     source_t *capture_src;

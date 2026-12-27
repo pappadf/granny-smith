@@ -18,15 +18,25 @@ what Cuda 2.37 actually does — not only against the host's view of it. That is
 where the rejected-command list,
 the exact PRAM geometry and the handshake polarities below come from.
 
-Forked from [egret.c](../../../../src/core/peripherals/egret.c) and diverged;
-both live in `src/core/peripherals/`, since each crosses family lines. What the two
-still share verbatim lives in
-[adb_mcu_link.c](../../../../src/core/peripherals/adb_mcu_link.c): the packet
-types and ADB flags, the response header, the reply to an ADB command packet,
-and the auto-poll Talk scheduling and packet build (`adb_mcu_autopoll_t`). The
-transport, its timing and sync, the pseudo-command tables, the error packet
-for an unknown type and the busy-link policy for a parked auto-poll packet
-stay per chip — they are firmware differences.
+Cuda and [egret.c](../../../../src/core/peripherals/egret.c) both live in
+`src/core/peripherals/`, since each crosses family lines, and share one
+transport engine,
+[adb_mcu_link.c](../../../../src/core/peripherals/adb_mcu_link.c)
+(`adb_mcu_t`, embedded in each chip): the receive and send buffers and the
+transport state, the response header and the reply to an ADB command packet,
+the two auto-poll packets that may wait (`adb_mcu_autopoll_t`) and the
+auto-poll Talk, the send watchdog and the re-presentation of what it reaped,
+the 1-second tick, and the pseudo-commands both answer alike (RdTime, WrTime,
+Rd6805, RdPram, Wr6805, WrPram, APoll, SetAutoPoll, RdAutoRate, PwrDown). The
+engine's state is its own checkpoint block after the chip's, and its events
+(`tick`, `adb_talk`, `sendto`, `resend`) are saved under the chip's node.
+What stays per chip, through `adb_mcu_ops_t`, is the pin handshake — Cuda's
+ByteAck toggle, sync cycle and idle acknowledge — its own pseudo-commands
+(I2C, RdDevList, Wr1SecMode with Mode3Clock, Reset), its rejection table and
+PRAM-page check with their error packet, and the reply to an unknown packet
+type. The engine also holds the microcontrollers' device selection
+(`adb_autopoll_next`, the IOP ADB Driver ERS's rule), which the IIfx's SWIM
+IOP uses too.
 
 ## Transport
 
@@ -167,6 +177,20 @@ System 7.5's TV patch builds Gestalt `'tv  '` from the TV-tuner parts that
 answer at `$41`/`$4F`/`$80`/`$C1`. When every probe was acknowledged, a 7500
 claimed a video decoder, and the `'jbtv'` digitizer then bus-errored at
 startup.
+
+## The auto-poll packet queue
+
+An auto-poll packet carries key transitions already taken from the
+device, so it is never thrown away short of a sync or reset. While one is
+on its way to the host the next Talk may already have built another
+(`adb_mcu_autopoll_t.pkt`). If the host then leaves the first unclaimed
+(the send watchdog reaps it) or starts a command over it (a collision),
+it goes back to the head of the queue and the newer one waits behind it
+(`adb_mcu_autopoll_requeue`; Egret does the same). Until 2026-12-25 the
+returning packet was copied over the waiting one: with `keyboard.type`
+running ahead of the polls on the beige G3, Quake III's console lost a
+`[B8 0E]` report (Shift up, `e` down) that way, leaving Shift down and the
+`e` gone.
 
 ## Not modelled
 

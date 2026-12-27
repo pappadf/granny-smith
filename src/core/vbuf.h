@@ -6,7 +6,9 @@
 // the renderers' output and is used well beyond them (jobs, the expression
 // interpolator, scripts, the Apple-event codec), so it lives in core with
 // no dependency on the object model; value_format.h re-exports it.  Also
-// gs_grow(), the doubling grow step for typed arrays.
+// gs_grow(), the doubling grow step for typed arrays, and the plain string
+// helpers (gs_strdup, str_printf) and JSON escapes (json_escape,
+// json_escape_dup, json_fputs) that need no buffer.
 
 #ifndef GS_VBUF_H
 #define GS_VBUF_H
@@ -14,6 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #ifdef __cplusplus
@@ -79,6 +82,28 @@ static inline void *gs_grow(void *p, size_t *cap, size_t need, size_t elem, size
     *cap = ncap;
     return np;
 }
+
+// === Strings and JSON escapes =================================================
+
+// strdup that tolerates NULL (returns NULL).
+char *gs_strdup(const char *s);
+
+// A freshly malloc'd, formatted string; NULL on OOM or a format error.
+char *str_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+// JSON-escape `src` (the body of a string literal, no quotes) into `dst`
+// with the one escape set (json_escape.h): quote, backslash, \b \f \n \r
+// \t, and any other control byte as \u00XX.
+// Returns the escaped length, or -EINVAL if it does not fit in `cap` with
+// its NUL.
+int json_escape(const char *src, char *dst, size_t cap);
+
+// The same into a malloc'd string ("" for NULL); NULL on OOM.
+char *json_escape_dup(const char *src);
+
+// Write `s` to `fp` as a quoted JSON string literal (NULL writes ""): the
+// form for tools and manifest writers.
+void json_fputs(FILE *fp, const char *s);
 
 #ifdef __cplusplus
 }

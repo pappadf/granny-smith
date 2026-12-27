@@ -380,12 +380,12 @@ function row_xl_macworks_boot()
     assert(machine.debug.mac.os, "MacWorks runs Mac OS, but machine.debug.mac.os is false")
     -- The absolute mouse move steers the Macintosh cursor (the Mouse global,
     -- v then h) under MacWorks; it used to read the LOS cursor and do nothing.
-    machine.input.mouse.move(300, 200, "global")
+    gs.lisa.mouse_to(300, 200)
     machine.scheduler.run(10000000)
     local mw_mouse = machine.debug.mac.globals.read("Mouse")
     local mw_h = mw_mouse & 0xFFFF
     local mw_v = mw_mouse >> 16
-    assert(mw_h >= 297 and mw_h <= 303 and mw_v >= 197 and mw_v <= 203, "the global mouse move missed under MacWorks")
+    assert(mw_h >= 297 and mw_h <= 303 and mw_v >= 197 and mw_v <= 203, "gs.lisa.mouse_to missed under MacWorks")
     mac.report_row("MacWorks 3.0", "builtin", "fd-boot loader-eject")
     mac.report_perf("suite-lisa/xl-macworks-boot", machine.scheduler.instr_count)
 end
@@ -455,7 +455,7 @@ function row_lisa_checkpoint()
     machine.scheduler.run(60000000)
     -- Put COPS state in the machine BEFORE saving.  Until 2026-09-21
     -- cops_checkpoint was a no-op, so a restored Lisa came up with an empty
-    -- response FIFO, the mouse disabled and any in-flight warp forgotten --
+    -- response FIFO and the mouse disabled --
     -- and this row could not see it, because it saved a COPS that had never
     -- been touched.  A keypress and a mouse delta are enough to make the FIFO
     -- and the accumulated deltas non-empty at save time.

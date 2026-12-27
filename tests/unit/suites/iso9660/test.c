@@ -7,7 +7,7 @@
 // resource fork) and its "AA" / "BA" Finder info -- then records made corrupt in the ways a reader must
 // refuse rather than trust.
 
-#include "image_iso9660.h"
+#include "fs_iso9660.h"
 #include "source.h"
 #include "test_assert.h"
 

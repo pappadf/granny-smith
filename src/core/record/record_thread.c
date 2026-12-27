@@ -560,7 +560,7 @@ int rec_coder_record(rec_coder_t *c, uint32_t kind, const uint8_t *p, size_t len
             return fail(c, -EINVAL, "audio record");
         if (c->audio && c->tl_live) {
             int16_t *s = (int16_t *)(uintptr_t)(p + sizeof h); // 8-aligned in the ring
-            if (rec_tl_push(&c->tl, s, h.frames, h.channels, h.rate, h.vol) < 0)
+            if (rec_tl_push(&c->tl, s, h.frames, h.channels, h.rate) < 0)
                 rc = fail(c, -ENOMEM, "audio");
         }
         break;

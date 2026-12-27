@@ -62,7 +62,7 @@ int shell_cp_contents(const char *src, const char *dst, uint64_t *files, uint64_
 
 // === Tab Completion ===
 //
-// shell_complete (cmd_complete.h) is the engine; `shell.complete` and
-// `meta.complete` are its object-model surfaces.
+// shell_complete (cmd_complete.h) is the engine; `shell.complete` is its
+// object-model surface.
 
 #endif // SHELL_H

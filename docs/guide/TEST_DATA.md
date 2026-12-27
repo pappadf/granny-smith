@@ -166,14 +166,13 @@ Single-disk system images (`System_<ver>.dsk`, 400K/800K raw — exactly
 `SSW-2.0-400K/`, `SSW-3.2-400K/`, `SSW-4.2-800K/`, `SSW-6.08-800K/`,
 `SSW-7.0-800K/`, `SSW-7.1-1.4M/`, `SSW-7.5-1.4M/`, `SSW-7.6-1.4M/`.
 
-⚠️ **Three media labels are known to lie**, so do not trust a filename as
+⚠️ **Two media labels are known to lie**, so do not trust a filename as
 a system version:
 
 | File | Claims | Actually boots |
 |---|---|---|
 | `System_7_1_0.dsk` | System 7.1 | a 6.0.7-class System (7.1 does not fit on 800K) |
 | `SSW-7.0-800K/` boot disk | System 7.0 | a minimal 6.0.7 that *installs* 7.0 |
-| `System_6_0_8.dsk` | System 6.0.8 | reports Finder 6.1.5 / **System 6.0.5** in its own About box |
 
 Deliberately unused as a result: `System_7_1_0.dsk` and the SSW-7.0 set.
 Real 7.1 comes from the 1.4 M `SSW-7.1-1.4M/Disk Tools.img` or the
@@ -223,7 +222,7 @@ The test data is stored in a private GitHub repository. To set this up:
    ├── roms/
    │   └── plus-v3-4d1f8172.rom
    ├── systems/
-   │   ├── System_6_0_8.dsk
+   │   ├── System_6_0_5.dsk
    │   └── ...
    └── apps/
        └── ...
@@ -312,4 +311,4 @@ ls -la tests/data/roms/
 ls -la tests/data/systems/
 ```
 
-The most commonly needed file is `tests/data/roms/plus-v3-4d1f8172.rom` and `tests/data/systems/System_6_0_8.dsk`.
+The most commonly needed file is `tests/data/roms/plus-v3-4d1f8172.rom` and `tests/data/systems/System_6_0_5.dsk`.

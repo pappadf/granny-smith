@@ -15,7 +15,7 @@ TEST_DESC := Hard disks and floppies attached writable are browsed read-only, an
 
 TEST_ROM := roms/iix-iicx-se30-97221136.rom
 
-TEST_SETUP := python3 image-udif/make-fixture.py "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(WORK_DIR)/fixture.dmg" && cp "$(TEST_DATA)/systems/System_6_0_8.dsk" "$(WORK_DIR)/floppy.dsk" && cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(WORK_DIR)/hd.img"
+TEST_SETUP := python3 image-udif/make-fixture.py "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(WORK_DIR)/fixture.dmg" && cp "$(TEST_DATA)/systems/System_6_0_5.dsk" "$(WORK_DIR)/floppy.dsk" && cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(WORK_DIR)/hd.img"
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

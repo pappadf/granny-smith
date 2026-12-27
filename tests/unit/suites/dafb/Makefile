@@ -11,6 +11,7 @@ TEST_SRCS    := test.c
 TEST_HARNESS := isolated
 OMIT_STUBS   := shell memory debugger peripherals
 STUBS        := display_class assert
-EXTRA_SRCS   := ../../../../src/machines/mcu/dafb.c \
+EXTRA_SRCS   := ../../../../src/machines/runtime/dafb.c \
+                ../../../../src/core/peripherals/monitor_catalog.c \
                 ../../../../src/core/peripherals/nubus/crt_response.c
 include ../../common.mk

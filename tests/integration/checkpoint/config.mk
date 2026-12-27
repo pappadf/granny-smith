@@ -26,7 +26,7 @@ TEST_RUNNER := run.sh
 # removes the suite's last TEST_SETUP unzip.
 # Copy the SCSI HD image and the floppy into the results directory:
 # both stay out of tests/data so the originals are never touched.
-TEST_SETUP := cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(TEST_RESULTS_DIR)/hd.img" && cp $(TEST_DATA)/systems/System_6_0_8.dsk $(TEST_RESULTS_DIR)/System_6_0_8.dsk
+TEST_SETUP := cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(TEST_RESULTS_DIR)/hd.img" && cp $(TEST_DATA)/systems/System_6_0_5.dsk $(TEST_RESULTS_DIR)/System_6_0_5.dsk
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := matrix

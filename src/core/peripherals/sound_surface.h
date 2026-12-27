@@ -8,12 +8,10 @@
 // Singer, and the AWACS on the PDM and TNT.  That looks like five copies of
 // one class.  It is not quite -- the five member lists really do differ -- but
 // the differences turned out to be mostly OUR gaps rather than the hardware's:
-//   * Volume exists on all five.  The Plus and ASC pass a real 0..7 level to
-//     audio_out_push(); the AWACS and Singer machines apply their attenuation
-//     ladder during their own mixing and push a hardcoded 7 ("attenuation
-//     already applied"), so the value never had to leave the device and nobody
-//     surfaced it.  awacs_speaker_gains() has been computing gain AND mute on
-//     every render all along.
+//   * Volume exists on all five, and every engine applies it before the push
+//     (audio_out.h): the Plus and ASC through their 3-bit level, the AWACS
+//     and Singer machines through their attenuation ladder
+//     (awacs_speaker_gains() computes gain and mute on every render).
 //   * Sound input exists on all five.  Only the AV models it.  The TNT's own
 //     register notes document an "Input SubFrame Select" field; the path is
 //     simply not written yet.
@@ -71,12 +69,12 @@ static inline uint32_t sound_volume_from_atten(unsigned atten_0_15) {
     return 7u - (atten_0_15 / 2u);
 }
 
-// Create `machine.sound` over `s`.  The surface is copied, so the caller may
-// pass a stack literal.  Attaches the shared `capture` child too.
-struct object *sound_object_new(const sound_surface_t *s);
-// sound_object_new, the node of class `class_name` ("pwm_sound"; NULL or an
-// unknown name: "sound").
-struct object *sound_object_new_as(const sound_surface_t *s, const char *class_name);
+// Create `machine.sound` over `s`, of class `class_name` ("pwm_sound"; NULL
+// or an unknown name: "sound"): `node` when the build engine made it (the
+// construct's `self`, object_claim), else a new node.  The surface is
+// copied, so the caller may pass a stack literal.  Attaches the shared
+// `capture` child too.
+struct object *sound_object_new_as(struct object *node, const sound_surface_t *s, const char *class_name);
 
 // Tear it down (detach + delete, including the capture child).
 void sound_object_delete(struct object *obj);

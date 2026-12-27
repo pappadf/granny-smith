@@ -125,4 +125,9 @@ bool mmu040_translate_checked(struct mmu_state *bus, uint32_t logical_addr, bool
 void mmu040_debug_translate(mmu040_state_t *mmu, struct mmu_state *bus, uint32_t logical_addr, bool supervisor,
                             bool fetch, mmu_xlate_t *out, mmu_trace_t *trace);
 
+// The machine.cpu.mmu inspector class of the 68040's MMU (cpu_init binds it
+// over the CPU's register file).
+struct class_desc;
+extern const struct class_desc mmu040_class;
+
 #endif // MMU040_H

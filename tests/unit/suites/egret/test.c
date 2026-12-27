@@ -1,28 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// Egret's send-abandon watchdog.
+// Egret's send-abandon watchdog, and the engine it shares with Cuda
+// (adb_mcu_link.c).
 //
-// egret_try_unsolicited is the whole gate on unsolicited traffic:
-//
-//     static bool egret_try_unsolicited(egret_t *eg) { return eg->state == EG_IDLE; }
-//
-// and EG_SENDING was left only on a host port-B edge.  So a response whose
-// attention byte the host never takes wedged the transport for the rest of
-// the run, and with it the 1-second tick AND the ADB autopoll: no clock, no
-// keyboard, no mouse, on the IIsi, the LC and the Quadra 900.  Cuda has had
-// a watchdog for this since it was written; Egret never got one, and the
-// only primary statement of an Egret/Cuda firmware difference anywhere in
-// the library (Macintosh Hardware Overview rev.2 :1793) is about ADB
-// transfer-completion timing, not about a host-side abandon protocol.  The
-// host driver is literally shared -- EgretMgr.a serves both.
-//
+// Egret's link is free for unsolicited traffic only while its transport is
+// idle (egret_link_free), and it left SENDING only on a host port-B edge.
+// So a response whose attention byte the host never takes wedged the
+// transport for the rest of the run, and with it the 1-second tick AND the
+// ADB autopoll: no clock, no keyboard, no mouse, on the IIsi, the LC and the
+// Quadra 900.  The watchdog that prevents it is the shared engine's now, the
+// same one Cuda has always had; the host driver is shared too -- the Egret
+// Manager serves both.
+
 // These tests drive the wire protocol the way VIA1 does: port-B edges in,
 // shift-register bytes out.
 
 #include "egret.h"
 
 #include "adb.h"
+#include "adb_mcu_link.h"
 #include "checkpoint.h"
 #include "object.h"
 #include "rtc.h"
@@ -188,8 +185,7 @@ uint8_t adb_mouse_address(adb_t *adb) {
     (void)adb;
     return 3;
 }
-bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data,
-                      int *out_len) {
+bool adb_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data, int *out_len) {
     (void)adb, (void)cmd, (void)in_data, (void)in_data_len;
     if (!s_adb_has_data) {
         *out_len = 0;
@@ -209,20 +205,47 @@ bool adb_has_data(const adb_t *adb) {
     (void)adb;
     return s_adb_has_data;
 }
-uint64_t adb_autopoll_talk_ns(const adb_t *adb, uint16_t enable_mask) {
-    (void)adb, (void)enable_mask;
-    return s_adb_has_data ? 3705000 : 0;
+// The device with data is the keyboard at address 2.  Device selection is
+// adb_mcu_link.c's and has its own suite (adb); here it only has to answer,
+// so that the autopoll path produces a packet.
+bool adb_device_has_data(const adb_t *adb, uint8_t addr) {
+    (void)adb;
+    return s_adb_has_data && addr == 2;
+}
+bool adb_srq(const adb_t *adb, uint16_t mask, uint8_t except) {
+    (void)adb, (void)mask, (void)except;
+    return false;
+}
+int adb_report_bytes(const adb_t *adb, uint8_t addr) {
+    (void)adb, (void)addr;
+    return 2;
 }
 // The bus's data pulse's receiver: the test fires it to announce new data,
 // as adb.c does when a device gets some.
 static egret_t *s_data_rx;
-// Device selection is adb.c's business and has its own suite; here it only
-// has to answer, so that the autopoll path produces a packet.
-bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out) {
-    (void)enable_mask;
-    *cmd_out = 0x2C; // Talk R0, address 2
-    return adb_iop_transact(adb, *cmd_out, NULL, 0, out_data, len_out) && *len_out > 0;
+// The engine's events are named by the chip's node; the suite has no tree
+void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object) {
+    (void)s, (void)source, (void)object;
 }
+// The RTC's unconnected store (rtc.c): the clock reads zero
+static uint32_t none_get_seconds(void *peer) {
+    (void)peer;
+    return 0;
+}
+static void none_set_seconds(void *peer, uint32_t secs) {
+    (void)peer, (void)secs;
+}
+static uint8_t none_pram_read(void *peer, uint8_t addr) {
+    (void)peer, (void)addr;
+    return 0;
+}
+static void none_pram_write(void *peer, uint8_t addr, uint8_t value) {
+    (void)peer, (void)addr, (void)value;
+}
+const rtc_store_ops_t rtc_store_none = {.get_seconds = none_get_seconds,
+                                        .set_seconds = none_set_seconds,
+                                        .pram_read = none_pram_read,
+                                        .pram_write = none_pram_write};
 
 // The VIA side: the shift register and the PB3 (xcvrSes) level Egret drives.
 static uint8_t s_sr[64];
@@ -352,7 +375,7 @@ TEST(test_an_unclaimed_response_does_not_wedge_the_transport) {
     ASSERT_TRUE(s_xcvr_high); // transport released
 
     // The proof that it is unwedged: an unsolicited packet gets out.
-    // (Before the fix, egret_try_unsolicited saw EG_SENDING forever.)  A
+    // (Before the fix, the transport stayed in SENDING forever.)  A
     // device has data, so Egret runs its Talk; the auto-poll packet then
     // waits behind the reaped reply, which is re-presented first and would
     // otherwise be overwritten in tx_buf.
@@ -370,6 +393,35 @@ TEST(test_an_unclaimed_response_does_not_wedge_the_transport) {
     ASSERT_TRUE(s_sr_len > before + 1);
     ASSERT_TRUE(!s_xcvr_high);
     egret_delete(eg);
+}
+
+// The auto-poll queue (adb_mcu_link.c, Egret's and Cuda's): a packet the
+// host left unclaimed goes back AHEAD of one the next Talk built meanwhile,
+// and that one is kept, not overwritten.  Overwriting it lost a
+// [Shift-up, e-down] report under Quake III on Mac OS 9 (Cuda): Shift stuck,
+// the e gone.
+TEST(test_an_unclaimed_auto_poll_packet_goes_back_ahead_of_a_newer_one) {
+    adb_mcu_autopoll_t ap = {0};
+    const uint8_t older[6] = {0x00, 0x00, 0x40, 0x2C, 0x27, 0xA7}; // ' down, ' up
+    const uint8_t newer[6] = {0x00, 0x00, 0x40, 0x2C, 0xB8, 0x0E}; // Shift up, e down
+    uint8_t tx[ADB_MCU_AP_MAX];
+
+    // The newer one waits for the link, the older one comes back unclaimed
+    adb_mcu_autopoll_requeue(&ap, newer, 6);
+    adb_mcu_autopoll_requeue(&ap, older, 6);
+
+    ASSERT_EQ_INT(6, adb_mcu_autopoll_take(&ap, tx));
+    ASSERT_EQ_INT(0x27, tx[4]); // the older first
+    ASSERT_EQ_INT(6, adb_mcu_autopoll_take(&ap, tx));
+    ASSERT_EQ_INT(0xB8, tx[4]); // then the newer, whole
+    ASSERT_EQ_INT(0x0E, tx[5]);
+    ASSERT_EQ_INT(0, adb_mcu_autopoll_take(&ap, tx));
+
+    // A sync drops both
+    adb_mcu_autopoll_requeue(&ap, newer, 6);
+    adb_mcu_autopoll_requeue(&ap, older, 6);
+    adb_mcu_autopoll_drop(&ap);
+    ASSERT_EQ_INT(0, adb_mcu_autopoll_take(&ap, tx));
 }
 
 // Auto-poll runs on data, not on a clock: nothing is scheduled while no
@@ -489,6 +541,7 @@ TEST(test_restore_arms_no_events) {
 int main(void) {
     RUN(test_an_unclaimed_response_does_not_wedge_the_transport);
     RUN(test_auto_poll_runs_on_data_not_on_a_clock);
+    RUN(test_an_unclaimed_auto_poll_packet_goes_back_ahead_of_a_newer_one);
     RUN(test_a_reaped_response_is_re_presented);
     RUN(test_a_reaped_tick_is_dropped_not_re_presented);
     RUN(test_host_engagement_cancels_the_watchdog);

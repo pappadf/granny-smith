@@ -15,13 +15,14 @@
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
 #include "memory.h" // memory_interface_t
+#include "ram_banks.h"
 #include "slot_irq.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
-struct adb;
+struct adb_xcvr;
 struct asc;
 struct glue_amu;
 struct floppy;
@@ -62,6 +63,7 @@ typedef struct glue_state {
     struct nubus_card *video_card;
 
     memory_interface_t io_interface; // registered at the $50000000 I/O region
+    ram_banks_t ram; // the RAM decode (ram_banks.h)
 
     // The Macintosh II's Address Management Unit in the PMMU socket (amu.h);
     // NULL on every other board, the Macintosh II with an MC68851 included.
@@ -74,7 +76,7 @@ typedef struct glue_state {
     // Its peers under the machine (glue_connect): VIA1, VIA2, the SCC and the
     // RTC, the ADB transceiver, the 5380, the floppy chip and the ASC
     m68k_core_t core;
-    struct adb *adb;
+    struct adb_xcvr *adb;
     struct scsi *scsi;
     struct floppy *floppy;
     struct asc *asc;

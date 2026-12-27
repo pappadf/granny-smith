@@ -103,7 +103,7 @@ static void make_disk(void) {
 }
 
 static scsi_t *attach_disk(void) {
-    scsi_t *scsi = scsi_init_named(NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     // These tests drive the 5380's register file, so the bus needs one
     // attached -- a bus on its own has no registers to write.
@@ -298,16 +298,16 @@ TEST(bus_reset_raises_an_irq_that_no_mode_bit_gates) {
     // Mode register explicitly empty: no DMA, nothing enabled.  The reset
     // interrupt must not care.
     wr(scsi, NCR5380_MR, 0x00);
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
 
     wr(scsi, NCR5380_ICR, ICR_RST); // assert RST -- the bus reset
-    ASSERT_TRUE(scsi->chip5380->irq_active); // the PIN, not just the status bit
+    ASSERT_TRUE(scsi_5380_of(scsi)->irq_active); // the PIN, not just the status bit
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_INT) != 0);
 
     // S6.9: reading the Reset Parity/Interrupt register clears the latch, and
     // the pin follows it down.
     (void)rd(scsi, NCR5380_RESET);
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_INT) == 0);
     scsi_delete(scsi);
 }
@@ -318,10 +318,10 @@ TEST(bus_reset_raises_an_irq_that_no_mode_bit_gates) {
 TEST(chip_reset_leaves_no_interrupt_behind) {
     scsi_t *scsi = attach_disk();
     wr(scsi, NCR5380_ICR, ICR_RST); // a bus reset first, so there IS a latch to clear
-    ASSERT_TRUE(scsi->chip5380->irq_active);
+    ASSERT_TRUE(scsi_5380_of(scsi)->irq_active);
 
     scsi_reset_pin(scsi); // the 68k RESET instruction
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_INT) == 0);
     scsi_delete(scsi);
 }
@@ -341,11 +341,11 @@ TEST(start_dma_send_asserts_drq_only_when_there_is_a_send_to_do) {
     // meaningless and must not raise DRQ.
     scsi->bus.phase = scsi_status;
     scsi->bus.req = true;
-    scsi->chip5380->reg.bsr &= (uint8_t)~BSR_DR;
+    scsi_5380_of(scsi)->reg.bsr &= (uint8_t)~BSR_DR;
     wr(scsi, NCR5380_MR, MR_DMA);
     wr(scsi, NCR5380_DMA, 0x00); // the write's data is meaningless per S6.8
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_DR) == 0);
-    ASSERT_TRUE(!scsi->chip5380->drq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->drq_active);
 
     scsi_delete(scsi);
 }
@@ -358,7 +358,7 @@ TEST(start_dma_send_asserts_drq_in_an_out_phase) {
     scsi->bus.req = true;
     scsi->buf.size = 0;
     scsi->buf.max = 512;
-    scsi->chip5380->reg.bsr &= (uint8_t)~BSR_DR;
+    scsi_5380_of(scsi)->reg.bsr &= (uint8_t)~BSR_DR;
     wr(scsi, NCR5380_MR, MR_DMA);
     wr(scsi, NCR5380_DMA, 0x00);
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_DR) != 0);
@@ -529,7 +529,7 @@ TEST(message_out_sdtr_is_collected_and_answered) {
     ASSERT_EQ_INT(message_in_byte(scsi), 0x00); // offset 0: asynchronous
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_status);
     ASSERT_EQ_INT(rd(scsi, NCR5380_CDR), 0x00); // GOOD
-    ASSERT_EQ_INT(scsi->chip5380->msg.out_len, 0); // the session is spent
+    ASSERT_EQ_INT(scsi_5380_of(scsi)->msg.out_len, 0); // the session is spent
     scsi_delete(scsi);
 }
 
@@ -564,9 +564,9 @@ static void park(scsi_t *scsi, scsi_phase_t phase, uint8_t tcr) {
 TEST(bus_free_under_dma_raises_no_interrupt) {
     scsi_t *scsi = attach_disk();
     park(scsi, scsi_status, 3); // STATUS, TCR matching
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     scsi_phase_free(scsi);
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     scsi_delete(scsi);
 }
 
@@ -575,9 +575,9 @@ TEST(bus_free_under_dma_raises_no_interrupt) {
 TEST(tcr_mismatch_with_req_already_high_raises_no_interrupt) {
     scsi_t *scsi = attach_disk();
     park(scsi, scsi_data_in, 1); // DATA IN, TCR matching
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     wr(scsi, NCR5380_TCR, 3);
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     scsi_delete(scsi);
 }
 
@@ -587,22 +587,54 @@ TEST(tcr_mismatch_with_req_already_high_raises_no_interrupt) {
 TEST(mismatch_on_req_edge_latches_until_register_7_read) {
     scsi_t *scsi = attach_disk();
     park(scsi, scsi_command, 2); // COMMAND, TCR matching
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     scsi_phase_data_in(scsi, 4); // REQ in DATA IN while TCR says COMMAND
-    ASSERT_TRUE(scsi->chip5380->irq_active);
+    ASSERT_TRUE(scsi_5380_of(scsi)->irq_active);
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_INT) != 0);
-    scsi->chip5380->end_of_dma = true; // the end of DMA, while the latch is set
+    scsi_5380_of(scsi)->end_of_dma = true; // the end of DMA, while the latch is set
     scsi_update_irq(scsi);
     (void)rd(scsi, NCR5380_RESET);
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_EDMA) != 0); // EDMA survives the read
-    scsi->chip5380->irq_latch = true; // latch again, then leave DMA mode
+    scsi_5380_of(scsi)->irq_latch = true; // latch again, then leave DMA mode
     scsi_update_irq(scsi);
     wr(scsi, NCR5380_MR, 0);
-    ASSERT_TRUE(scsi->chip5380->irq_active); // the latch survives MR.DMA=0
+    ASSERT_TRUE(scsi_5380_of(scsi)->irq_active); // the latch survives MR.DMA=0
     ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_EDMA) == 0); // ...EDMA does not
     (void)rd(scsi, NCR5380_RESET);
-    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
+    scsi_delete(scsi);
+}
+
+// END OF DMA interrupts only with ENABLE EOP INTERRUPT (MR bit 3) set (S8.2:
+// the EOP "will set the END OF DMA status bit ... and will optionally generate
+// an interrupt if ENABLE EOP INTERRUPT bit (port 2, bit 3) is true").  The
+// status bit is set either way.  Every non-IIfx Mac driver arms pseudo-DMA
+// with MR=$02 and so never takes this interrupt; the IIfx's drivers use $0A.
+TEST(end_of_dma_interrupts_only_when_enabled) {
+    scsi_t *scsi = attach_disk();
+    park(scsi, scsi_data_in, 1); // DATA IN, TCR matching, MR=DMA only
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
+    scsi_5380_of(scsi)->end_of_dma = true;
+    scsi_update_irq(scsi);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active); // no interrupt...
+    ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_EDMA) != 0); // ...but the bit is set
+    scsi_signal_eop(scsi); // an external EOP pulse: likewise
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
+
+    wr(scsi, NCR5380_MR, MR_DMA | MR_EOP_INT); // enable, then a fresh EOP
+    scsi_signal_eop(scsi);
+    ASSERT_TRUE(scsi_5380_of(scsi)->irq_active);
+    ASSERT_TRUE((rd(scsi, NCR5380_BSR) & BSR_INT) != 0);
+    (void)rd(scsi, NCR5380_RESET);
+    ASSERT_TRUE(!scsi_5380_of(scsi)->irq_active);
+
+    wr(scsi, NCR5380_MR, 0); // leaving DMA mode clears END OF DMA (S6.7)
+    park(scsi, scsi_data_in, 1);
+    wr(scsi, NCR5380_MR, MR_DMA | MR_EOP_INT);
+    scsi_5380_of(scsi)->end_of_dma = true; // END OF DMA rising, enabled
+    scsi_update_irq(scsi);
+    ASSERT_TRUE(scsi_5380_of(scsi)->irq_active);
     scsi_delete(scsi);
 }
 
@@ -759,6 +791,7 @@ int main(void) {
     RUN(bus_free_under_dma_raises_no_interrupt);
     RUN(tcr_mismatch_with_req_already_high_raises_no_interrupt);
     RUN(mismatch_on_req_edge_latches_until_register_7_read);
+    RUN(end_of_dma_interrupts_only_when_enabled);
     RUN(icr_aip_is_derived_not_stored);
     RUN(bsr_and_csr_reflect_icr_driven_lines);
     RUN(message_out_during_data_out_resumes_the_transfer);

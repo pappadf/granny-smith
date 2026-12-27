@@ -2,16 +2,16 @@
 // Copyright (c) pappadf
 
 // source_cache.c
-// Sources that add a cache or a lock around another: decode-through (one
-// primitive for everything expensive to re-read), the image cache, the
-// locked wrapper, and the scratch sink peeler's compressed forks decode
-// into.  See source.h.
+// The chunk cache and the sources built on it: the bounded LRU of decoded
+// units, the image cache every disk image is read through, the locked
+// wrapper, the scratch root, and the scratch sink peeler's compressed forks
+// decode into.  See source.h.
 
 #include "source.h"
 
-#include "chunk_cache.h"
-#include "image_scratch.h"
-#include "storage_util.h"
+#include "common.h"
+#include "host_file.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -23,121 +23,369 @@
 #include <unistd.h>
 
 // ============================================================================
-// Decode-through
+// The chunk cache
 // ============================================================================
 
-typedef struct {
-    source_t *src; // retained
-    chunk_cache_t *cache;
-    char *key; // the cache key: the source's key
-    uint64_t size;
-    pthread_mutex_t mu; // serialises reads of src and the cursor
-    uint64_t cursor; // where a sequential read of src would continue
-    uint8_t *scratch; // one chunk, for the chunks a forward pass passes over
-} dt_src_t;
+#define CC_BUCKETS 1024
 
-// Read chunk `idx` of the underlying source into `buf`.  Caller holds d->mu.
-static int64_t dt_read_chunk(dt_src_t *d, uint64_t idx, uint8_t *buf, size_t cap) {
-    uint64_t off = idx * GS_DECODE_CHUNK;
-    if (off >= d->size)
-        return 0;
-    size_t n = d->size - off < cap ? (size_t)(d->size - off) : cap;
-    int rc = source_read_exact(d->src, off, buf, n);
-    if (rc != 0)
-        return rc;
-    d->cursor = off + n;
-    return (int64_t)n;
+typedef enum { CE_FETCHING, CE_READY } ce_state_t;
+
+// One chunk held in memory (or being fetched).
+typedef struct cc_entry {
+    uint64_t hash; // of (key, idx)
+    char *key;
+    uint64_t idx;
+    uint8_t *data;
+    size_t len;
+    ce_state_t state;
+    // A FETCHING placeholder whose key was dropped while it fetched: what
+    // it fetched may be stale, so it is removed, not made READY, when the
+    // fetch completes (its own caller still gets the bytes).
+    bool doomed;
+    struct cc_entry *next_hash;
+    struct cc_entry *lru_prev, *lru_next; // READY entries only
+} cc_entry_t;
+
+struct chunk_cache {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    size_t mem_budget;
+    unsigned min_chunks; // 0: none; else the budget holds at least this many of the largest chunk
+    size_t floor_cap; // upper bound on the min_chunks floor, in bytes
+    size_t max_len; // largest chunk held so far (monotonic)
+    cc_entry_t *buckets[CC_BUCKETS];
+    cc_entry_t *lru_head, *lru_tail; // most recent at head
+    chunk_cache_stats_t st;
+};
+
+// ============================================================================
+// Hashing
+// ============================================================================
+
+// FNV-1a over the key, then the index.
+static uint64_t cc_hash(const char *key, uint64_t idx) {
+    uint8_t le[8]; // the index little-endian, whatever the host
+    for (int i = 0; i < 8; i++)
+        le[i] = (uint8_t)(idx >> (8 * i));
+    return fnv1a64(fnv1a64_str(FNV1A64_INIT, key), le, sizeof le);
 }
 
-// Chunk fetch for the cache.  A forward-only source reads everything
-// between its cursor and the chunk asked for anyway, so each chunk passed
-// on the way is stored too: a later backward read is then a hit.
-static int64_t dt_fetch(void *ctx, uint64_t idx, uint8_t *buf, size_t cap) {
-    dt_src_t *d = ctx;
-    pthread_mutex_lock(&d->mu);
-    uint64_t want = idx * GS_DECODE_CHUNK;
-    if (source_tier(d->src) >= GS_TIER_STREAM && d->cursor < want && d->cursor % GS_DECODE_CHUNK == 0) {
-        for (uint64_t k = d->cursor / GS_DECODE_CHUNK; k < idx; k++) {
-            int64_t n = dt_read_chunk(d, k, d->scratch, GS_DECODE_CHUNK);
-            if (n < 0) {
-                pthread_mutex_unlock(&d->mu);
-                return n;
-            }
-            chunk_cache_put(d->cache, d->key, k, d->scratch, (size_t)n);
+static cc_entry_t *find_entry(chunk_cache_t *c, uint64_t h, const char *key, uint64_t idx) {
+    for (cc_entry_t *e = c->buckets[h % CC_BUCKETS]; e; e = e->next_hash)
+        if (e->hash == h && e->idx == idx && strcmp(e->key, key) == 0)
+            return e;
+    return NULL;
+}
+
+// ============================================================================
+// LRU
+// ============================================================================
+
+static void lru_unlink(chunk_cache_t *c, cc_entry_t *e) {
+    if (e->lru_prev)
+        e->lru_prev->lru_next = e->lru_next;
+    else if (c->lru_head == e)
+        c->lru_head = e->lru_next;
+    if (e->lru_next)
+        e->lru_next->lru_prev = e->lru_prev;
+    else if (c->lru_tail == e)
+        c->lru_tail = e->lru_prev;
+    e->lru_prev = e->lru_next = NULL;
+}
+
+static void lru_push_head(chunk_cache_t *c, cc_entry_t *e) {
+    e->lru_prev = NULL;
+    e->lru_next = c->lru_head;
+    if (c->lru_head)
+        c->lru_head->lru_prev = e;
+    c->lru_head = e;
+    if (!c->lru_tail)
+        c->lru_tail = e;
+}
+
+// Remove `e` from the hash table (not the LRU) and free it.
+static void entry_remove(chunk_cache_t *c, cc_entry_t *e) {
+    for (cc_entry_t **pp = &c->buckets[e->hash % CC_BUCKETS]; *pp; pp = &(*pp)->next_hash) {
+        if (*pp == e) {
+            *pp = e->next_hash;
+            break;
         }
     }
-    int64_t n = dt_read_chunk(d, idx, buf, cap);
-    pthread_mutex_unlock(&d->mu);
+    if (e->state == CE_READY)
+        c->st.mem_bytes -= e->len;
+    free(e->data);
+    free(e->key);
+    free(e);
+}
+
+// The memory budget in force: the configured one, raised to hold `min_chunks`
+// of the largest chunk seen (bounded by `floor_cap`).  Caller holds the lock.
+static size_t effective_budget(const chunk_cache_t *c) {
+    if (!c->min_chunks || !c->max_len)
+        return c->mem_budget;
+    uint64_t floor = (uint64_t)c->min_chunks * c->max_len;
+    if (c->floor_cap && floor > c->floor_cap)
+        floor = c->floor_cap; // never grow past the cap on account of chunk size
+    return floor > c->mem_budget ? (size_t)floor : c->mem_budget;
+}
+
+// Note a chunk of `len` bytes for the min_chunks floor.  Caller holds the lock.
+static void note_len(chunk_cache_t *c, size_t len) {
+    if (len > c->max_len)
+        c->max_len = len;
+}
+
+// Evict from the LRU tail until the budget holds.  `keep` is never evicted.
+static void evict(chunk_cache_t *c, const cc_entry_t *keep) {
+    cc_entry_t *e = c->lru_tail;
+    size_t budget = effective_budget(c);
+    while (c->st.mem_bytes > budget && e) {
+        cc_entry_t *prev = e->lru_prev;
+        if (e != keep) {
+            lru_unlink(c, e);
+            entry_remove(c, e);
+            c->st.evictions++;
+        }
+        e = prev;
+    }
+}
+
+// ============================================================================
+// Lifecycle
+// ============================================================================
+
+chunk_cache_t *chunk_cache_new(size_t mem_budget) {
+    chunk_cache_t *c = calloc(1, sizeof(*c));
+    if (!c)
+        return NULL;
+    pthread_mutex_init(&c->mu, NULL);
+    pthread_cond_init(&c->cv, NULL);
+    c->mem_budget = mem_budget;
+    return c;
+}
+
+void chunk_cache_free(chunk_cache_t *c) {
+    if (!c)
+        return;
+    for (int b = 0; b < CC_BUCKETS; b++) {
+        cc_entry_t *e = c->buckets[b];
+        while (e) {
+            cc_entry_t *n = e->next_hash;
+            free(e->data);
+            free(e->key);
+            free(e);
+            e = n;
+        }
+    }
+    pthread_mutex_destroy(&c->mu);
+    pthread_cond_destroy(&c->cv);
+    free(c);
+}
+
+void chunk_cache_set_budget(chunk_cache_t *c, size_t mem_budget) {
+    if (!c)
+        return;
+    pthread_mutex_lock(&c->mu);
+    c->mem_budget = mem_budget;
+    evict(c, NULL); // what is over a lowered budget goes at once
+    pthread_mutex_unlock(&c->mu);
+}
+
+void chunk_cache_set_min_chunks(chunk_cache_t *c, unsigned min_chunks, size_t floor_cap) {
+    if (!c)
+        return;
+    pthread_mutex_lock(&c->mu);
+    c->min_chunks = min_chunks;
+    c->floor_cap = floor_cap;
+    evict(c, NULL); // a lowered floor frees what is over it at once
+    pthread_mutex_unlock(&c->mu);
+}
+
+unsigned chunk_cache_min_chunks(chunk_cache_t *c) {
+    if (!c)
+        return 0;
+    pthread_mutex_lock(&c->mu);
+    unsigned n = c->min_chunks;
+    pthread_mutex_unlock(&c->mu);
     return n;
 }
 
-static int64_t dt_read(source_t *s, uint64_t off, void *buf, size_t len) {
-    dt_src_t *d = s->ctx;
-    if (off >= d->size)
+size_t chunk_cache_effective_budget(chunk_cache_t *c) {
+    if (!c)
         return 0;
-    if (len > d->size - off)
-        len = (size_t)(d->size - off);
-    size_t done = 0;
-    while (done < len) {
-        uint64_t at = off + done;
-        uint64_t idx = at / GS_DECODE_CHUNK;
-        uint64_t in = at - idx * GS_DECODE_CHUNK;
-        size_t want = GS_DECODE_CHUNK - (size_t)in < len - done ? GS_DECODE_CHUNK - (size_t)in : len - done;
-        int64_t n =
-            chunk_cache_get(d->cache, d->key, idx, GS_DECODE_CHUNK, in, (uint8_t *)buf + done, want, dt_fetch, d);
-        if (n < 0)
-            return done ? (int64_t)done : n;
-        if (n == 0)
-            break; // short source
-        done += (size_t)n;
+    pthread_mutex_lock(&c->mu);
+    size_t b = effective_budget(c);
+    pthread_mutex_unlock(&c->mu);
+    return b;
+}
+
+size_t chunk_cache_budget(chunk_cache_t *c) {
+    if (!c)
+        return 0;
+    pthread_mutex_lock(&c->mu);
+    size_t b = c->mem_budget;
+    pthread_mutex_unlock(&c->mu);
+    return b;
+}
+
+// A size in MiB from the environment, or `dflt`.
+static uint64_t env_mib(const char *name, uint64_t dflt) {
+    const char *v = getenv(name);
+    if (!v || !*v)
+        return dflt;
+    char *end = NULL;
+    unsigned long long n = strtoull(v, &end, 10);
+    return (end && *end == '\0') ? (uint64_t)n << 20 : dflt;
+}
+
+static chunk_cache_t *g_images;
+#define IMAGE_DEFAULT_MB 128 // the default budget: a boot's working set, raw images included
+#define IMAGE_REF_CHUNK  (64u << 10) // the chunk size the image budget is sized for
+#define IMAGE_FLOOR_CAP  (256ull << 20) // the most the chunk-count floor raises it to
+static pthread_once_t g_images_once = PTHREAD_ONCE_INIT;
+
+static void images_init(void) {
+    g_images = chunk_cache_new(0);
+    chunk_cache_images_set_budget(g_images, (size_t)env_mib("GS_IMAGE_CACHE_MB", (uint64_t)IMAGE_DEFAULT_MB << 20));
+}
+
+void chunk_cache_images_set_budget(chunk_cache_t *c, size_t mem_budget) {
+    // The budget is sized for 64 KiB chunks: it holds mem_budget / 64 KiB of
+    // them.  An image with larger chunks (hdiutil writes 1 MiB) keeps that
+    // many chunks too, up to 256 MiB, so a boot's working set is not
+    // re-inflated over and over (#377)
+    size_t n = mem_budget / IMAGE_REF_CHUNK;
+    chunk_cache_set_budget(c, mem_budget);
+    chunk_cache_set_min_chunks(c, (unsigned)(n ? n : 1), IMAGE_FLOOR_CAP);
+}
+
+chunk_cache_t *chunk_cache_images(void) {
+    pthread_once(&g_images_once, images_init);
+    return g_images;
+}
+
+// ============================================================================
+// Access
+// ============================================================================
+
+// Copy out [in_off, in_off + n) of a chunk of `len` bytes: the count copied.
+static int64_t copy_range(const uint8_t *data, size_t len, uint64_t in_off, void *out, size_t n) {
+    if (in_off >= len)
+        return 0;
+    size_t k = len - (size_t)in_off < n ? len - (size_t)in_off : n;
+    memcpy(out, data + in_off, k);
+    return (int64_t)k;
+}
+
+int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off, void *out,
+                        size_t n, chunk_fetch_fn fetch, void *ctx) {
+    size_t cap = chunk_cap;
+    uint64_t h = cc_hash(key, idx);
+    pthread_mutex_lock(&c->mu);
+    bool waited = false;
+    for (;;) {
+        cc_entry_t *e = find_entry(c, h, key, idx);
+        if (e && e->state == CE_READY) {
+            if (!waited)
+                c->st.hits++;
+            lru_unlink(c, e);
+            lru_push_head(c, e);
+            int64_t k = copy_range(e->data, e->len, in_off, out, n);
+            pthread_mutex_unlock(&c->mu);
+            return k;
+        }
+        if (e) {
+            // Someone is fetching it: wait for that, do not fetch again.
+            if (!waited)
+                c->st.coalesced++;
+            waited = true;
+            pthread_cond_wait(&c->cv, &c->mu);
+            continue;
+        }
+        break;
     }
-    return (int64_t)done;
-}
-
-static uint64_t dt_size(source_t *s) {
-    return ((dt_src_t *)s->ctx)->size;
-}
-
-static const char *dt_key(source_t *s) {
-    return ((dt_src_t *)s->ctx)->key;
-}
-
-static source_tier_t dt_tier(source_t *s) {
-    (void)s;
-    return GS_TIER_EARNED; // O(1) for every chunk one pass has produced
-}
-
-static void dt_close(source_t *s) {
-    dt_src_t *d = s->ctx;
-    if (!d)
-        return;
-    source_release(d->src);
-    pthread_mutex_destroy(&d->mu);
-    free(d->scratch);
-    free(d->key);
-    free(d);
-}
-
-static const source_ops_t dt_ops = {dt_read, dt_size, dt_key, dt_tier, dt_close};
-
-source_t *source_decode_through(source_t *src, chunk_cache_t *cache) {
-    if (!src)
-        return NULL;
-    dt_src_t *d = calloc(1, sizeof(*d));
-    if (!d)
-        return NULL;
-    d->src = source_retain(src);
-    d->cache = cache ? cache : chunk_cache_default();
-    d->key = gs_strdup(source_key(src));
-    d->size = source_size(src);
-    d->scratch = malloc(GS_DECODE_CHUNK);
-    pthread_mutex_init(&d->mu, NULL);
-    if (!d->cache || !d->key || !d->scratch) {
-        source_t tmp = {.ctx = d};
-        dt_close(&tmp);
-        return NULL;
+    // Absent: fetch it, with a placeholder so others wait on us.
+    c->st.misses++;
+    c->st.fetches++;
+    cc_entry_t *ph = calloc(1, sizeof(*ph));
+    char *k = gs_strdup(key);
+    if (!ph || !k) {
+        free(ph);
+        free(k);
+        pthread_mutex_unlock(&c->mu);
+        return -ENOMEM;
     }
-    return source_new(&dt_ops, d, NULL);
+    ph->hash = h;
+    ph->key = k;
+    ph->idx = idx;
+    ph->state = CE_FETCHING;
+    ph->next_hash = c->buckets[h % CC_BUCKETS];
+    c->buckets[h % CC_BUCKETS] = ph;
+    pthread_mutex_unlock(&c->mu);
+
+    uint8_t *buf = malloc(cap ? cap : 1);
+    int64_t got = buf ? fetch(ctx, idx, buf, cap) : -ENOMEM;
+    int64_t result = got;
+
+    pthread_mutex_lock(&c->mu);
+    if (got >= 0 && ph->doomed) {
+        result = copy_range(buf, (size_t)got, in_off, out, n);
+        entry_remove(c, ph); // waiters retry, and fetch afresh
+        free(buf);
+    } else if (got < 0) {
+        entry_remove(c, ph); // waiters retry (and fetch themselves)
+        free(buf);
+    } else {
+        result = copy_range(buf, (size_t)got, in_off, out, n);
+        uint8_t *shrunk = realloc(buf, got ? (size_t)got : 1);
+        ph->data = shrunk ? shrunk : buf;
+        ph->len = (size_t)got;
+        ph->state = CE_READY;
+        lru_push_head(c, ph);
+        c->st.mem_bytes += ph->len;
+        note_len(c, ph->len);
+        evict(c, ph);
+    }
+    pthread_cond_broadcast(&c->cv);
+    pthread_mutex_unlock(&c->mu);
+    return result;
+}
+
+void chunk_cache_drop_key(chunk_cache_t *c, const char *key) {
+    pthread_mutex_lock(&c->mu);
+    for (int b = 0; b < CC_BUCKETS; b++) {
+        for (cc_entry_t *e = c->buckets[b]; e;) {
+            cc_entry_t *n = e->next_hash;
+            if (strcmp(e->key, key) == 0) {
+                if (e->state == CE_READY) {
+                    lru_unlink(c, e);
+                    entry_remove(c, e);
+                } else {
+                    e->doomed = true; // in flight: dropped when it lands
+                }
+            }
+            e = n;
+        }
+    }
+    pthread_mutex_unlock(&c->mu);
+}
+
+void chunk_cache_stats(chunk_cache_t *c, chunk_cache_stats_t *out) {
+    pthread_mutex_lock(&c->mu);
+    *out = c->st;
+    pthread_mutex_unlock(&c->mu);
+}
+
+// ============================================================================
+// The scratch root
+// ============================================================================
+
+#define SCRATCH_DEFAULT_DIR "/tmp/gs-image-scratch"
+
+// GS_STORAGE_CACHE when set, else the default under /tmp.
+const char *image_scratch_dir(void) {
+    const char *cache = getenv("GS_STORAGE_CACHE");
+    return (cache && *cache) ? cache : SCRATCH_DEFAULT_DIR;
 }
 
 // ============================================================================

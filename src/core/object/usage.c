@@ -250,15 +250,13 @@ static void attr_text(vbuf_t *t, struct object *obj, const member_t *m) {
     if (member_is_readonly(m))
         put(t, " (read-only)");
     newline(t);
-    if (!(m->attr.presentation_flags & VFLAG_SENSITIVE)) {
-        value_t v = node_get((node_t){.obj = obj, .member = m, .index = -1});
-        if (v.kind != VK_ERROR) {
-            put(t, " = ");
-            value_text(t, &v);
-            newline(t);
-        }
-        value_free(&v);
+    value_t v = node_get((node_t){.obj = obj, .member = m, .index = -1});
+    if (v.kind != VK_ERROR) {
+        put(t, " = ");
+        value_text(t, &v);
+        newline(t);
     }
+    value_free(&v);
     if (m->doc && *m->doc) {
         newline(t);
         wrap(t, m->doc, 0, false);

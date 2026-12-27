@@ -5,6 +5,7 @@
 // The build engine (machine_build.h).
 
 #include "machine_build.h"
+#include "check_facts.h"
 
 #include "card_slots.h" // card_slots_connect_irq
 #include "checkpoint_blocks.h"
@@ -12,7 +13,6 @@
 #include "host_input.h" // machine.input, a node the machine makes
 #include "image_class.h" // the medium a bay's entry carries
 #include "log.h"
-#include "machine_checkpoint.h" // machine_indexed_put, the indexed collections
 #include "machine_profile.h" // machine_object
 #include "memory.h" // g_uncached_read_cycles
 
@@ -62,6 +62,7 @@ static bool child_path(char *out, const char *parent, const char *name, int inde
 }
 
 static const char *s_failed; // why a construct failed, NULL while none has
+static checkpoint_t *s_restore; // the checkpoint the build restores (NULL: a boot)
 #ifndef GS_FAST
 static bool s_running; // a build is in progress (checked by the asserts)
 #endif
@@ -109,10 +110,9 @@ static void *build_at(config_t *cfg, int at, struct object *self, const object_b
     void *state = NULL;
     bool claimed = false;
     if (ops->construct) {
-        object_set_claimable(self); // the device's constructor finds its node (object_claim)
+        // The device's constructor takes `self` as its node (object_claim)
         state = ops->construct(self, params, cfg);
-        claimed = object_claimable() != self;
-        object_set_claimable(NULL);
+        claimed = object_claimed(self);
         if (!state) {
             char why[96];
             snprintf(why, sizeof why, "'%s' could not be constructed", object_name(self));
@@ -267,7 +267,7 @@ static void build_described_one(const char *path, void *ud) {
     config_t *cfg = ud;
     if (s_failed)
         return;
-    image_params_t p;
+    image_params_t p = {0}; // a restore: no image to adopt
     snprintf(p.path, sizeof p.path, "%s", path);
     char bay[DESC_PATH_MAX];
     snprintf(bay, sizeof bay, "%s", path);
@@ -290,7 +290,7 @@ struct describe_described {
 };
 static void describe_described_one(const char *path, void *ud) {
     struct describe_described *d = ud;
-    image_params_t p;
+    image_params_t p = {0};
     snprintf(p.path, sizeof p.path, "%s", path);
     d->fn(d->ud, path, &image_class, image_class.build, image_class.life, &p, false);
 }
@@ -472,12 +472,17 @@ static void consistency_pass(config_t *cfg, const object_build_ops_t *family, co
 }
 #endif
 
-int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *family, const void *params) {
+checkpoint_t *machine_build_restore(void) {
+    return s_restore;
+}
+
+int machine_build(config_t *cfg, checkpoint_t *restore, const object_build_ops_t *family, const void *params) {
     GS_ASSERTF(!s_running, "machine_build while another machine is being built");
 #ifndef GS_FAST
     s_running = true;
 #endif
     s_failed = NULL;
+    s_restore = restore;
     // Process-global prices a machine's board may set while it is built
     // start from nothing, so none carries over from an earlier machine
     g_uncached_read_cycles = 0;
@@ -498,7 +503,7 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     // object's state and drives no line, so the order is not load-bearing).
     // Its build operations' power_on where they carry one (called with what
     // its construct made), else its class's.
-    for (int i = 0; !restoring && !s_failed && i < cfg->n_built; i++) {
+    for (int i = 0; !restore && !s_failed && i < cfg->n_built; i++) {
         const struct machine_built *b = &cfg->built[i];
         struct object *o = b->node;
         const class_desc_t *cls = o ? object_class(o) : NULL;
@@ -522,6 +527,7 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     s_running = false;
 #endif
     s_failed = NULL;
+    s_restore = NULL;
     return rc;
 }
 
@@ -868,4 +874,94 @@ struct object *machine_find_role_node(const char *role, int nth) {
 void *machine_find_role(const char *role, int nth) {
     struct object *o = machine_find_role_node(role, nth);
     return o ? object_data(o) : NULL;
+}
+
+// === Indexed nodes ===========================================================
+
+// Entry `index` of an indexed node.
+static struct object *machine_indexed_get(struct object *self, int index) {
+    struct machine_indexed *x = object_data(self);
+    if (!x || index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0]))
+        return NULL;
+    return x->entry[index];
+}
+
+// What an indexed node's entries are: any chip's node.
+static const class_desc_t machine_indexed_entry_class = {
+    .name = "node",
+    .doc = "A chip's node",
+};
+
+static const collection_desc_t machine_indexed_entries = {
+    .entry = &machine_indexed_entry_class,
+    .by_index = {.get = machine_indexed_get, .slots = 16},
+};
+
+static const member_t machine_indexed_members[] = {
+    OBJ_ENTRIES(&machine_indexed_entries, NULL),
+};
+
+static const class_desc_t machine_indexed_class = {
+    .name = "indexed",
+    .doc = "Nodes of one role, by index",
+    .members = machine_indexed_members,
+    .n_members = 1,
+};
+
+// The indexed node `name` under `parent` (see the header).
+struct object *machine_indexed_node(config_t *cfg, struct object *parent, const char *name) {
+    if (!parent)
+        return NULL;
+    for (int i = 0; i < cfg->n_indexed; i++) {
+        struct object *o = cfg->indexed[i].node;
+        if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
+            return o;
+    }
+    if (cfg->n_indexed >= (int)(sizeof cfg->indexed / sizeof cfg->indexed[0])) {
+        // A fixed table (system_internal.h): one more indexed node fails the
+        // build rather than writing past it
+        machine_build_fail("too many indexed nodes");
+        return NULL;
+    }
+    struct machine_indexed *x = &cfg->indexed[cfg->n_indexed++];
+    x->node = object_new(&machine_indexed_class, x, name);
+    if (x->node) {
+        object_set_owned_elsewhere(x->node); // the machine deletes it (machine_indexed_destroy)
+        object_attach(parent, x->node);
+    }
+    return x->node;
+}
+
+// Move a node to an entry of an indexed node (see the header).
+void machine_indexed_put(config_t *cfg, struct object *parent, const char *name, int index, struct object *node) {
+    struct object *coll = machine_indexed_node(cfg, parent, name);
+    struct machine_indexed *x = coll ? object_data(coll) : NULL;
+    if (!x || !node)
+        return;
+    if (index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0])) {
+        machine_build_fail("an indexed entry's index is out of range");
+        return;
+    }
+    if (object_parent(node))
+        object_detach(node);
+    object_set_owned_elsewhere(node); // its maker still deletes it
+    x->entry[index] = node;
+    object_set_logical_parent(node, coll, NULL, index, NULL);
+}
+
+// An indexed node's entry (see the header).
+struct object *machine_indexed_entry(config_t *cfg, struct object *parent, const char *name, int index) {
+    struct object *coll = machine_indexed_node(cfg, parent, name);
+    return coll ? machine_indexed_get(coll, index) : NULL;
+}
+
+// Move a node the shared code made to its canonical place (see the header).
+void machine_node_move(struct object *node, struct object *parent, const char *name) {
+    if (!node || !parent)
+        return;
+    object_detach(node);
+    if (name)
+        object_set_name(node, name);
+    object_set_owned_elsewhere(node); // its maker still deletes it
+    object_attach(parent, node);
 }

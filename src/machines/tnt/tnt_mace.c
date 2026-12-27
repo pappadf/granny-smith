@@ -89,8 +89,8 @@ void tnt_mace_connect(tnt_gc_t *gc) {
     line_connect(mace_irq(gc->mace), tnt_mace_irq, gc, NULL);
     dbdma_port_t tx = {.out = tx_port_out, .out_last = tx_port_out_last, .s_bits = tx_port_s_bits, .ctx = gc};
     dbdma_port_t rx = {.in = rx_port_in, .ctx = gc};
-    *dbdma_chan_port(gc->dbdma, MACE_TX_CHAN) = tx;
-    *dbdma_chan_port(gc->dbdma, MACE_RX_CHAN) = rx;
+    *dbdma_chan_port(gc->mio.dbdma, MACE_TX_CHAN) = tx;
+    *dbdma_chan_port(gc->mio.dbdma, MACE_RX_CHAN) = rx;
 }
 
 // --- the register file ------------------------------------------------------

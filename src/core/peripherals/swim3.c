@@ -32,12 +32,7 @@
 #include "log.h"
 #include "scheduler.h"
 
-// One shared gate for the whole subsystem -- drive mechanics AND every
-// controller -- so `log.set role=floppy_controller level=4` turns on the
-// register trace, stepping, motor, /TKO, /TACH, GCR encode/flush, eject and
-// the SWIM3's DBDMA ring alike.  Each record is of its controller's class
-// (LOG_OBJ).  Levels: 2 state changes, 3 per operation, 4+ per register or
-// byte.
+// The floppy subsystem's one shared log gate (floppy.c)
 LOG_USE_SHARED(floppy);
 
 // Register indices (offset >> 9)
@@ -90,64 +85,35 @@ static uint32_t drive_addr(swim3_t *sw) {
 }
 
 // The drive's sense response for the currently addressed register (reference
-// page §3.10, the sense registers).
-// Reading a sense address also ROUTES a head: addresses 4 / 12 select head
-// 0 / 1 for data transfer, and during a GCR format the driver uses 1 / 15
-// instead, because those read back as 1 while it writes from the index.
-// An inspection (`peek`) reports the same sense but routes no head.
+// page §3.10, the sense registers): the drive's own (sony_drive_sense), but
+// for what the SWIM III wires its own way.  Reading a sense address also
+// ROUTES a head: addresses 4 / 12 select head 0 / 1 for data transfer, and
+// during a GCR format the driver uses 1 / 15 instead, because those read back
+// as 1 while it writes from the index.  The data head itself is the chip's
+// transfer engine's, and index in MFM mode the chip's rotation model.  An
+// inspection (`peek`) reports the same sense but routes no head.
 static uint8_t drive_sense(swim3_t *sw, bool peek) {
     if (!drive1_selected(sw))
         return 1; // no second drive: RdData floats high at every address
 
     uint32_t addr = drive_addr(sw);
-    floppy_t *fd = sw->fd;
-    image_t *disk = fd ? floppy_drive_image(fd, FD) : NULL;
-    bool present = disk != NULL;
-
     switch (addr) {
-    case 0: // rDirPrev — current step-direction latch
-        return sw->step_dir;
-    case 1: // rStepOff — 1 = step complete (seeks retire on their own event)
+    case SONY_STEP: // rStepOff: seeks retire on their own event
+    case SONY_NEWINTF: // r1MegMedia
         if ((sw->mode & SWIM3_M_FORMAT) && !peek)
-            sw->xfer_side = 0; // GCRFmtSelDecode routes head 0 here
-        return 1;
-    case 2: // rMotorOff
-        return (fd && floppy_drive_motor_on(fd, FD)) ? 0 : 1;
-    case 3: // rEjectOn — the emulated drive has no eject button
-        return 0;
-    case 4: // rRdData0 — route head 0
+            sw->xfer_side = addr == SONY_STEP ? 0 : 1; // GCRFmtSelDecode routes the head here
+        break;
+    case SONY_RDDATA0: // rRdData0 / rRdData1 — route the head
+    case SONY_RDDATA1:
         if (!peek)
-            sw->xfer_side = 0;
+            sw->xfer_side = addr == SONY_RDDATA1 ? 1 : 0;
         return 0;
-    case 5: // rMFMDrive — 1 = SuperDrive
-        return 1;
-    case 6: // rDoubleSided
-        return 1;
-    case 7: // rNoDrive — 0 = drive present
-        return 0;
-    case 8: // rNoDiskInPl — 1 = NO disk in place
-        return present ? 0 : 1;
-    case 9: // rNoWrProtect — 1 = NOT write-protected
-        return (present && image_is_writable(disk)) ? 1 : 0;
-    case 10: // rNotTrack0 — 1 = head is not over track 0
-        return (fd && floppy_drive_track(fd, FD) != 0) ? 1 : 0;
-    case 11: // rNoTachPulse (GCR) / rIndexPulse (MFM)
+    case SONY_TACH: // rNoTachPulse (GCR) / rIndexPulse (MFM)
         return (uint8_t)swim3_index_pulse(sw);
-    case 12: // rRdData1 — route head 1
-        if (!peek)
-            sw->xfer_side = 1;
-        return 0;
-    case 13: // rMFMModeOn
-        return sw->mfm_mode;
-    case 14: // rNotReady — 0 = ready: media present and the spindle turning
-        return (present && fd && floppy_drive_motor_on(fd, FD)) ? 0 : 1;
-    case 15: // rNotRevised (no disk) / r1MegMedia: 1 = DD media, 0 = HD
-        if ((sw->mode & SWIM3_M_FORMAT) && !peek)
-            sw->xfer_side = 1; // GCRFmtSelDecode routes head 1 here
-        return swim3_media_is_hd(sw) ? 0 : 1;
     default:
-        return 0;
+        break;
     }
+    return sw->fd ? (uint8_t)sony_drive_sense(sw->fd, (int)FD, addr, peek) : 1;
 }
 
 // The head the drive puts on RD.  The RdData0 / RdData1 sense addresses (4
@@ -167,42 +133,13 @@ static void route_head(swim3_t *sw) {
 }
 
 // A control strobe: LSTRB (phase bit 3) rose with address {SEL,CA2,CA1,CA0}
-// (reference page §3.10, the control registers).  CA2 carries the on/off data bit, so each function has an "on"
-// and an "off" address four apart.
+// (reference page §3.10, the control registers): the drive's command.
 static void drive_strobe(swim3_t *sw) {
     uint32_t addr = drive_addr(sw);
-    floppy_t *fd = sw->fd;
-    switch (addr) {
-    case 0: // wDirNext — step inward
-        sw->step_dir = 0;
-        break;
-    case 4: // wDirPrev — step outward
-        sw->step_dir = 1;
-        break;
-    case 2: // wMotorOn
-        sw->motor_on = 1;
-        floppy_mech_set_motor(fd, FD, true);
-        break;
-    case 6: // wMotorOff — the drive forgets its GCR/MFM mode (reference page §3.10)
-        sw->motor_on = 0;
-        sw->mfm_mode = 0;
-        floppy_mech_set_motor(fd, FD, false);
-        break;
-    case 7: // wEjectOn — the mechanism takes up to 1.5 s, which the driver
-        // spends waiting for rNoDiskInPl to read 1; the media leaves now.
-        if (fd && floppy_drive_eject(fd, FD))
-            LOG_OBJ(floppy_object(sw->fd), 2, "eject: media removed");
-        break;
-    case 9: // wMFMModeOn
-        sw->mfm_mode = 1;
-        break;
-    case 13: // wMFMModeOff (GCR mode)
-        sw->mfm_mode = 0;
-        break;
-    default: // wEjectOff / wDiskInPl / wNoDiskInPl: latch resets, inert here
-        break;
-    }
-    LOG_OBJ(floppy_object(sw->fd), 3, "strobe addr %u (motor=%u mfm=%u)", addr, sw->motor_on, sw->mfm_mode);
+    if (sw->fd)
+        sony_drive_strobe(sw->fd, (int)FD, addr);
+    LOG_OBJ(floppy_object(sw->fd), 3, "strobe addr %u (motor=%d mfm=%d)", addr,
+            sw->fd ? floppy_drive_motor_on(sw->fd, FD) : 0, sw->fd ? floppy_drive_mfm_mode(sw->fd, FD) : 0);
 }
 
 const event_decl_t swim3_events[] = {
@@ -386,9 +323,6 @@ void swim3_reset(swim3_t *sw) {
     z.be = sw->be;
     z.ev_timer = sw->ev_timer; // its event types, registered at construction
     z.ev_engine = sw->ev_engine;
-    z.motor_on = sw->motor_on; // the drive's latches
-    z.mfm_mode = sw->mfm_mode;
-    z.step_dir = sw->step_dir;
     z.xfer_side = sw->xfer_side;
     swim3_timer_stop(sw);
     *sw = z;

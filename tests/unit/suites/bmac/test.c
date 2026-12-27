@@ -131,6 +131,15 @@ static void dma_irq(void *ctx, uint32_t chan) {
     s_dma_irqs[chan]++;
 }
 
+// The cable: the last frame the transmitter put on it
+static uint8_t s_wire[2048];
+static int s_wire_len;
+static void on_wire(void *ctx, const uint8_t *frame, int len) {
+    (void)ctx;
+    memcpy(s_wire, frame, (size_t)len);
+    s_wire_len = len;
+}
+
 static void fixture(void) {
     if (s_b)
         bmac_delete(s_b);
@@ -145,6 +154,9 @@ static void fixture(void) {
     pulse_connect(dbdma_irq(s_d), dma_irq, NULL);
     s_b = bmac_init(k_mac);
     line_connect(bmac_irq(s_b), cell_irq, NULL, NULL);
+    static const ether_link_t wire = {.tx = on_wire, .ctx = NULL};
+    bmac_attach_wire(s_b, &wire);
+    s_wire_len = 0;
     bmac_attach_dbdma(s_b, s_d, TX, RX);
 }
 
@@ -301,8 +313,8 @@ TEST(test_transmit_apple_slot) {
     dbdma_reg_write(s_d, TX, DBDMA_REG_WAITSEL, 0x00200020);
     start(TX, 0x100);
     ASSERT_EQ_INT((int)bmac_tx_frames(s_b), 1);
-    uint8_t sent[128];
-    int len = bmac_last_tx(s_b, sent, sizeof sent);
+    const uint8_t *sent = s_wire; // what went on the cable
+    int len = s_wire_len;
     ASSERT_EQ_INT(len, 60); // padded to the minimum
     ASSERT_TRUE(memcmp(sent, f, (size_t)n) == 0);
     ASSERT_EQ_INT(sent[n], 0);
@@ -352,7 +364,7 @@ TEST(test_receive_ends_descriptor_with_trailer) {
     ASSERT_EQ_INT(xfer_status(0x200), 0); // nothing yet: the channel waits
     uint8_t f[64];
     int n = frame(f, k_mac, k_other, 28); // 42 bytes, padded to 60
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     ASSERT_EQ_INT(xfer_status(0x200), 0x8440);
     ASSERT_EQ_INT(res_count(0x200), 1520 - (60 + 4 + 2));
     ASSERT_EQ_INT(s_dma_irqs[RX], 1);
@@ -370,7 +382,7 @@ TEST(test_receive_ends_descriptor_with_trailer) {
     chip_init(0x0A00);
     desc(0x200, op(INPUT_LAST, ALWAYS, NEVER, NEVER, 1520), 0x2000, 0);
     start(RX, 0x200);
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     ASSERT_EQ_INT(res_count(0x200), 1520 - (60 + 2));
     ASSERT_EQ_INT(s_mem[0x2000 + 60] << 8 | s_mem[0x2000 + 61], 60);
 }
@@ -395,7 +407,7 @@ TEST(test_receive_apple_two_segment_slots) {
 
     uint8_t f[300];
     int n = frame(f, k_bcast, k_other, 50); // 64 + FCS + trailer = 70: fits
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     ASSERT_EQ_INT(xfer_status(0x300), 0x8540); // RUN | ACTIVE | BT | S6
     ASSERT_EQ_INT(res_count(0x300), 128 - 70);
     ASSERT_EQ_INT(xfer_status(0x310), 0); // skipped
@@ -403,7 +415,7 @@ TEST(test_receive_apple_two_segment_slots) {
     ASSERT_EQ_INT((int)dbdma_reg_read(s_d, RX, DBDMA_REG_CMDPTRLO), 0x320);
 
     n = frame(f, k_bcast, k_other, 200); // 214 + 4 + 2 = 220: spills
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     ASSERT_EQ_INT(xfer_status(0x320) & 0xFF, 0); // filled, no frame end yet
     ASSERT_EQ_INT(res_count(0x320), 0);
     ASSERT_EQ_INT(xfer_status(0x330), 0x8440);
@@ -424,12 +436,12 @@ TEST(test_receive_exact_fill) {
     start(RX, 0x200);
     uint8_t f[64];
     int n = frame(f, k_bcast, k_other, 46); // 60 + 4 + 2 = 66
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     ASSERT_EQ_INT(xfer_status(0x200), 0x8440);
     ASSERT_EQ_INT(res_count(0x200), 0);
     ASSERT_EQ_INT(xfer_status(0x210), 0);
     ASSERT_EQ_INT(s_dma_irqs[RX], 1);
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     ASSERT_EQ_INT(xfer_status(0x210), 0x8440);
     ASSERT_EQ_INT(res_count(0x210), 1520 - 66);
 }
@@ -438,29 +450,29 @@ TEST(test_receive_filter) {
     fixture();
     uint8_t f[64];
     int n = frame(f, k_mac, k_other, 46);
-    ASSERT_TRUE(!bmac_receive(s_b, f, n)); // receiver not enabled
+    ASSERT_TRUE(!bmac_wire_rx(s_b, f, n)); // receiver not enabled
     chip_init(0x0B00);
-    ASSERT_TRUE(bmac_receive(s_b, f, n)); // to us
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n)); // to us
     n = frame(f, k_bcast, k_other, 46);
-    ASSERT_TRUE(bmac_receive(s_b, f, n)); // broadcast
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n)); // broadcast
     static const uint8_t elsewhere[6] = {0x00, 0x05, 0x02, 0x00, 0x00, 0x01};
     n = frame(f, elsewhere, k_other, 46);
-    ASSERT_TRUE(!bmac_receive(s_b, f, n)); // someone else's
+    ASSERT_TRUE(!bmac_wire_rx(s_b, f, n)); // someone else's
     static const uint8_t mcast[6] = {0x09, 0x00, 0x07, 0xFF, 0xFF, 0xFF}; // AppleTalk broadcast
     n = frame(f, mcast, k_other, 46);
-    ASSERT_TRUE(!bmac_receive(s_b, f, n)); // hash table empty
+    ASSERT_TRUE(!bmac_wire_rx(s_b, f, n)); // hash table empty
     for (uint32_t r = BMAC_HASH3; r <= BMAC_HASH0; r += 0x10)
         bmac_write(s_b, r, 0xFFFF);
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     // Our own frames come back only without RxRejectOwnPackets.
     n = frame(f, k_bcast, k_mac, 46);
-    ASSERT_TRUE(!bmac_receive(s_b, f, n));
+    ASSERT_TRUE(!bmac_wire_rx(s_b, f, n));
     bmac_write(s_b, BMAC_RXCFG, 0x0901);
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
     // Promiscuous takes anyone's.
     bmac_write(s_b, BMAC_RXCFG, 0x0B41);
     n = frame(f, elsewhere, k_other, 46);
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
 }
 
 // The drivers' multicast hash, as Linux's bmac_crc writes it (CRC-32 register
@@ -507,14 +519,14 @@ TEST(test_multicast_hash_matches_driver) {
         for (uint32_t r = BMAC_HASH3; r <= BMAC_HASH0; r += 0x10)
             bmac_write(s_b, r, 0);
         bmac_write(s_b, BMAC_HASH3 + 0x10u * (uint32_t)(h >> 4), (uint16_t)(1u << (h & 15)));
-        ASSERT_TRUE(bmac_receive(s_b, f, len));
+        ASSERT_TRUE(bmac_wire_rx(s_b, f, len));
         // Every bit but h, in both mappings (HASH3 + word and HASH0 - word)
         for (uint32_t r = BMAC_HASH3; r <= BMAC_HASH0; r += 0x10)
             bmac_write(s_b, r, 0xFFFF);
         uint16_t keep = (uint16_t) ~(1u << (h & 15));
         bmac_write(s_b, BMAC_HASH3 + 0x10u * (uint32_t)(h >> 4), keep);
         bmac_write(s_b, BMAC_HASH0 - 0x10u * (uint32_t)(h >> 4), keep);
-        ASSERT_TRUE(!bmac_receive(s_b, f, len));
+        ASSERT_TRUE(!bmac_wire_rx(s_b, f, len));
     }
 }
 
@@ -563,14 +575,14 @@ TEST(test_receive_overflow) {
     uint8_t f[64];
     int n = frame(f, k_bcast, k_other, 46);
     int queued = 0;
-    while (bmac_receive(s_b, f, n))
+    while (bmac_wire_rx(s_b, f, n))
         queued++;
     ASSERT_TRUE(queued > 0);
     ASSERT_EQ_INT(s_irq_level, 1);
     ASSERT_EQ_INT(bmac_read(s_b, BMAC_STATUS) & BMAC_ST_RX_OVERFLOW, BMAC_ST_RX_OVERFLOW);
     // RXRST drops what was waiting.
     bmac_write(s_b, BMAC_RXRST, 0);
-    ASSERT_TRUE(bmac_receive(s_b, f, n));
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n));
 }
 
 TEST(test_checkpoint_roundtrip) {
@@ -578,7 +590,7 @@ TEST(test_checkpoint_roundtrip) {
     chip_init(0x0B00);
     uint8_t f[64];
     int n = frame(f, k_bcast, k_other, 46);
-    ASSERT_TRUE(bmac_receive(s_b, f, n)); // one frame waiting
+    ASSERT_TRUE(bmac_wire_rx(s_b, f, n)); // one frame waiting
     s_cp_w = s_cp_r = 0;
     bmac_checkpoint(s_b, NULL);
     bmac_t *r = bmac_init(k_mac);

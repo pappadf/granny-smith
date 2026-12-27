@@ -36,7 +36,7 @@ assert(machine.floppy.drive[0].present, "the diskette did not come back with the
 -- not the supervisor one, or its first fetch bus-errors into a system error.)
 machine.scheduler.run(5000000)
 mac.check("desktop.png")
-machine.input.mouse.move(250, 6, "global")
+gs.lisa.mouse_to(250, 6)
 machine.scheduler.run(3000000)
 machine.input.mouse.click(true)
 machine.scheduler.run(3000000)

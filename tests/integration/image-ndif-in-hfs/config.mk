@@ -3,7 +3,7 @@
 # used.
 #
 # lib/make-hfs-volume.py builds the HFS volume at setup and writes the System
-# 6.0.8 floppy into it as an NDIF file: zero-fill, copy and ADC chunks, with
+# 6.0.5 floppy into it as an NDIF file: zero-fill, copy and ADC chunks, with
 # the chunk map in the file's 'bcem' resource.  Both layers are written from
 # their specs, not from the emulator's readers.  Opening the NDIF reads its
 # resource fork through the HFS catalog and its chunks through the data
@@ -14,7 +14,7 @@ TEST_DESC := Attach an NDIF image held inside an HFS disk image as a SCSI CD-ROM
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 
-TEST_SETUP := python3 lib/make-hfs-volume.py "$(WORK_DIR)/toast.img" 2048 "Disk.ndif=$(TEST_DATA)/systems/System_6_0_8.dsk@ndif"
+TEST_SETUP := python3 lib/make-hfs-volume.py "$(WORK_DIR)/toast.img" 2048 "Disk.ndif=$(TEST_DATA)/systems/System_6_0_5.dsk@ndif"
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

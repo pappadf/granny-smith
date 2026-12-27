@@ -166,16 +166,13 @@ done
 # Both are 68040 machines with the integrated 040 MMU, and both carry the
 # same 2 MB ROM — so what distinguishes them in the profile is the clock and
 # the NuBus story.  The 840AV's three slots ride a MUNI bridge and the
-# 660AV's single slot rides an adapter that is absent by default; neither
-# machine declares NuBus sockets while no AV declaration-ROM work exists, so
-# `nubus:false` here is the load-bearing assertion that the profile is not
-# quietly offering cards the family cannot seat.
+# 660AV's single slot rides an adapter that is absent by default, so only the
+# 840AV declares sockets.
 for m in q840av q660av; do
     assert_contains "$m" '"model":68040' "$m is a 68040"
     assert_contains "$m" '"kind":"68040"' "$m has the integrated 040 MMU"
     assert_contains "$m" '"fpu":true' "$m has an FPU"
     assert_contains "$m" '"address_bits":32' "$m is 32-bit"
-    assert_contains "$m" '"nubus":false' "$m declares no NuBus sockets"
     assert_contains "$m" '"label":"ID 3 · CD-ROM bay","short":"ID 3"}' "$m has a CD-ROM bay at ID 3"
     assert_contains "$m" '{"bay":"machine.scsi.bus.device[3]","type":"cd"}' "$m opens with a CD-ROM drive in it"
     # ONE internal SuperDrive behind the New Age FDC.  This moved from
@@ -267,7 +264,7 @@ for m in pm7500 pm8500 pm9500; do
 done
 assert_contains pm7500 '"freq":100000000' "pm7500 runs at 100 MHz"
 assert_contains pm8500 '"freq":120000000' "pm8500 runs at 120 MHz"
-assert_contains pm9500 '"freq":132000000' "pm9500 runs at 132 MHz"
+assert_contains pm9500 '"freq":150000000' "pm9500 runs at 150 MHz (Technote 1062's board)"
 
 # The 1997 TNT machines: the 7500/8500/9500 boards with a 604e card (run
 # as the 604 core) at 200 MHz.  The same storage and floppy as their
@@ -322,7 +319,7 @@ for m in ans500 ans700; do
     assert_contains "$m" '"video_in":false' "$m has no video digitizer"
     # The bay the diagnostic floppy goes in (suite-ans's ans500-diag-floppy).
     assert_contains "$m" '"floppies":[{"path":"machine.board.pci_bridge[0].gc.floppy.drive[0]","label":"Internal floppy drive","types":[{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"hd"}]' "$m offers the one internal SuperDrive"
-    assert_contains "$m" '{"id":"524288","label":"512 MB"}],"default":"65536"' "$m caps RAM at the ROM's 512 MB decode limit and opens at 64 MB"
+    assert_contains "$m" '{"id":"524288","label":"512 MB"}]' "$m caps RAM at the ROM's 512 MB decode limit"
     # Seven hot-swap bays split across two fast/wide controllers; front bay 0
     # is Apple's expected CD-ROM position, front bay 2 Open Firmware's
     # default boot disk (disk2:aix).  Both fast/wide channels are declared:
@@ -343,8 +340,8 @@ assert_contains ans700 '{"id":"power_supplies","label":"Power supplies","kind":"
 assert_absent ans500 '"id":"power_supplies"' "ans500 has one supply, no option"
 assert_contains ans500 '"freq":132000000' "ans500 runs a 132 MHz 604 card"
 assert_contains ans700 '"freq":150000000' "ans700 runs a 150 MHz 604 card"
-assert_contains ans500 '"memory":"65536"' "ans500 opens at 64 MB (D20)"
-assert_contains ans700 '"memory":"65536"' "ans700 opens at 64 MB (D20)"
+assert_contains ans500 '"memory":"32768"' "ans500 opens at 32 MB, as shipped"
+assert_contains ans700 '"memory":"49152"' "ans700 opens at 48 MB, as shipped"
 
 # The beige Power Macintosh G3 (Gossamer): a 750 behind Grackle, Heathrow's
 # MESH bus with two HD slots and the CD at id 3, the SWIM3 SuperDrive, three
@@ -379,12 +376,13 @@ done
 for m in plus se30 iicx iix iifx iici iisi lisa macxl; do
     assert_contains "$m" '"video_in":false' "$m has no video digitizer"
 done
-# Built-in CIVIC video is motherboard circuitry, not a card: neither machine
-# may offer a pluggable video card.
-for m in q840av q660av; do
-    for card in mdc_8_24 display_card_24ac 824gc; do
-        assert_absent "$m" "\"id\":\"$card\"" "$m has no socket for $card"
-    done
+# The 840AV's three NuBus sockets (MUNI); the 660AV has none without its
+# adapter, so it offers no card.
+assert_contains q840av '"nubus":true' "q840av declares its NuBus sockets"
+assert_contains q840av '"id":"824gc"' "q840av offers a NuBus display card"
+assert_contains q660av '"nubus":false' "q660av declares no NuBus sockets"
+for card in mdc_8_24 display_card_24ac 824gc; do
+    assert_absent q660av "\"id\":\"$card\"" "q660av has no socket for $card"
 done
 
 # The three MCU Quadras.  The profile states their CPU, clocks, sockets and

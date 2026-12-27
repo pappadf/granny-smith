@@ -31,10 +31,10 @@
 #include "slot_tables.h"
 #include "system_internal.h" // full config_t definition
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "appletalk.h"
 #include "checkpoint.h"
-#include "checkpoint_machine.h"
+#include "chip_classes.h"
 #include "consistency.h"
 #include "cpu.h"
 #include "debug.h"
@@ -45,12 +45,13 @@
 #include "iw_printer.h"
 #include "keyboard.h"
 #include "log.h"
-#include "machine_checkpoint.h"
+#include "machine_build.h"
 #include "machine_irq.h"
 #include "memory.h"
 #include "memory_class.h"
 #include "mouse.h"
 #include "pram_defaults.h"
+#include "ram_banks.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
@@ -97,6 +98,9 @@ typedef struct compact_board {
     // 128K/512K $D00000-$DFFFFF (Guide 2e, Figures 3-2 and 3-1); 0 is the
     // BBU boards' $D80000-$DFFFFF.
     uint32_t floppy_base;
+    // The 128K and 512K: the 20-byte RTC, without the extended (XPRAM)
+    // commands of the 256-byte part the 512K enhanced introduced (rtc.h).
+    bool rtc_20byte;
     // The SCC's PCLK, the clock its internal logic runs on (Hz).  The PAL
     // boards and the SE run it from C3.7M (3.672 MHz); the Classic, which
     // Apple lists among the "newer Macintoshes", from C8M (7.8336 MHz):
@@ -166,9 +170,10 @@ typedef struct compact_state {
     via_t *via1;
     scc_t *scc;
     rtc_t *rtc;
-    adb_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
+    adb_xcvr_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
     scsi_t *scsi; // NULL on the 128K and 512K
     floppy_t *floppy;
+    ram_banks_t ram; // the RAM decode (ram_banks.h)
 } compact_state_t;
 
 // The VIA's aperture: the 6522's register select on A12..A9 (16 registers
@@ -307,7 +312,7 @@ static void compact_video_select(compact_video_t *v, bool main) {
     v->main = main;
     uint32_t addr = v->ram_size - COMPACT_SCREEN_FROM_TOP - (main ? 0 : COMPACT_ALT_SCREEN_BELOW);
     v->display.bits = v->ram + addr;
-    v->display.fb_dirty = true;
+    display_mark_dirty(&v->display);
 }
 
 // The built-in video's raster as the machine's display (display_role_ops_t):
@@ -454,16 +459,21 @@ static uint32_t compact_phase_read_uint32(void *dev, uint32_t addr) {
 // picks the row) -- not a wrap of the 2.5 MB total, which would alias
 // $280000 onto $000000.  The SE ROM's memory sizing depends on it (Guide 2e,
 // ch. 5, Figures 5-2 to 5-4).
-static void compact_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = ((compact_state_t *)owner)->cfg;
-    uint32_t a = page << MEM_PAGE_SHIFT, off;
-    if (a < memory_ram_size(cfg->memory_map))
-        off = a;
-    else if (memory_ram_size(cfg->memory_map) == COMPACT_RAM_2_5MB)
-        off = COMPACT_RAM_ROW_2MB + ((a - COMPACT_RAM_ROW_2MB) % (COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB));
-    else
-        off = a % memory_ram_size(cfg->memory_map);
-    *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = ram_native_pointer(cfg->memory_map, 0) + off};
+static void compact_map_ram(compact_state_t *st) {
+    config_t *cfg = st->cfg;
+    uint32_t ram_size = memory_ram_size(cfg->memory_map);
+    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, COMPACT_ROM_START, "RAM");
+    if (ram_size == COMPACT_RAM_2_5MB) {
+        const ram_window_t rows[2] = {
+            {0,                   COMPACT_RAM_ROW_2MB,                     ram,                       COMPACT_RAM_ROW_2MB},
+            {COMPACT_RAM_ROW_2MB, COMPACT_ROM_START - COMPACT_RAM_ROW_2MB, ram + COMPACT_RAM_ROW_2MB,
+             COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB                                                                     },
+        };
+        ram_banks_decode(&st->ram, rows, 2);
+    } else {
+        ram_banks_decode(&st->ram, &(ram_window_t){0, COMPACT_ROM_START, ram, ram_size}, 1);
+    }
 }
 
 // The ROM's window, $400000-$4FFFFF: the image mirrored, read-only.  On the
@@ -492,12 +502,7 @@ static void compact_resolve_rom(void *owner, uint32_t page, decode_side_t *rd, d
 static void compact_memory_layout_init(compact_state_t *st) {
     config_t *cfg = st->cfg;
     const compact_board_t *board = compact_board(cfg);
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
-                                                    .base = 0,
-                                                    .size = COMPACT_ROM_START,
-                                                    .level = 1,
-                                                    .resolve = compact_resolve_ram,
-                                                    .name = "RAM"});
+    compact_map_ram(st); // the strapped decode, once
     memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
                                                     .base = COMPACT_ROM_START,
                                                     .size = COMPACT_ROM_END - COMPACT_ROM_START,
@@ -765,7 +770,8 @@ static void compact_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     // The RTC with the configuration's parameter-memory records over its
     // factory content (config_seed.h)
-    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
+    rtc_params_t rtc = {
+        .extended = !board->rtc_20byte, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
     // SCC PCLK is the board's (compact_board_t.scc_pclk_hz).  RTxC is the
@@ -939,7 +945,7 @@ static void compact_via_pb(void *context, uint8_t output, uint8_t changed) {
     // BBU PB4/PB5: the ADB state lines ST0/ST1 -> the transceiver.  (PB3,
     // vFDBInt, is its interrupt input.)
     if (bbu)
-        adb_port_b_output(st->adb, output);
+        adb_xcvr_port_b_output(st->adb, output);
     // PB0-PB2: RTC enable, clock and data
     rtc_via1_pb_output(st->rtc, output);
     // BBU PB6 vH4: the SCSI interrupt mask
@@ -1066,12 +1072,13 @@ static const builtin_video_desc_t compact_builtin_video = {
 
 // --- Board descriptors -----------------------------------------------------
 
-// 128K, 512K: PALs, IWM, no SCSI, the 400K drive on the disk-speed PWM
+// 128K, 512K: PALs, IWM, no SCSI, the 400K drive on the disk-speed PWM, the 20-byte RTC
 static const compact_board_t compact_board_pal = {.bbu = false,
                                                   .has_scsi = false,
                                                   .floppy_chip = FLOPPY_TYPE_IWM,
                                                   .pwm_disk_speed = true,
                                                   .floppy_base = 0xD00000,
+                                                  .rtc_20byte = true,
                                                   .scc_pclk_hz = MAC_SCC_CLOCK_HZ};
 // 512K enhanced: the same board with the Plus's 800K drive, which regulates
 // its own speed.  It carries the Plus ROM, but the 512K board repeats the

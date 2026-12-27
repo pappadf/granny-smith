@@ -48,4 +48,33 @@ int checkpoint_machine_set_dir(const char *dir);
 struct config;
 int checkpoint_machine_write_manifest(const struct config *cfg);
 
+// === The machine's checkpoints in its directory (checkpoint_machine.c) ===
+#include "status.h"
+#include <stdbool.h>
+
+// Checkpoints of the running machine in its directory, the same on every
+// platform.  0 on success, non-zero on failure.
+//
+//   system_quick_checkpoint(reason, verbose, rate_limit)
+//                            — save state.checkpoint in the machine's
+//                              directory (tmp + rename), at most once per
+//                              750 ms when rate-limited.  A status_t.
+//   system_background_checkpoint(reason)
+//                            — the same, unthrottled and verbose.
+//   system_checkpoint_clear()    — delete the machine's checkpoint files.
+//   system_register_machine(id, created)
+//                            — set the machine identity that scopes its
+//                              checkpoint directory.
+status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_limit);
+int system_background_checkpoint(const char *reason);
+int system_checkpoint_clear(void);
+int system_register_machine(const char *machine_id, const char *created);
+
+// The path of the active machine's current valid quick checkpoint
+// (<machine_dir>/state.checkpoint from this build), in a static buffer, or
+// NULL when there is none.
+const char *find_valid_checkpoint_path(void);
+// True when a valid quick checkpoint exists to load.
+bool system_checkpoint_probe(void);
+
 #endif // CHECKPOINT_MACHINE_H

@@ -44,12 +44,12 @@ assert(find{role = "rtc"}[1].time > 3700000000, "a new machine kept the old RTC 
 -- --- determinism: a pinned boot run twice is byte-identical ------------------
 machine.boot{model = "plus", ram = 4096, rom = plus_rom}
 find{role = "rtc"}[1].time = PIN
-machine.floppy.drive[0].insert("../../data/systems/System_6_0_8.dsk", false)
+machine.floppy.drive[0].insert("../../data/systems/System_6_0_5.dsk", false)
 machine.scheduler.run(60000000)
 local frame1 = machine.screen.checksum()
 machine.boot{model = "plus", ram = 4096, rom = plus_rom}
 find{role = "rtc"}[1].time = PIN
-machine.floppy.drive[0].insert("../../data/systems/System_6_0_8.dsk", false)
+machine.floppy.drive[0].insert("../../data/systems/System_6_0_5.dsk", false)
 machine.scheduler.run(60000000)
 assert(machine.screen.checksum() == frame1, "a pinned boot run twice drew different frames")
 

@@ -5,9 +5,11 @@
 
 #include "host_input.h"
 
+#include "adb.h"
 #include "debug.h"
 #include "debug_mac.h"
 #include "host_keys.h"
+#include "keyboard.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "mouse.h"
@@ -21,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 LOG_CLASS(host_input);
 LOG_GATE(host_keyboard)
@@ -47,14 +50,25 @@ LOG_EVENT_EX(move_ev, host_mouse, 3, "move", LOG_INSTANT,
              "mouse move to {x},{y} by {dx},{dy} ({mode})", F_I32(x), F_I32(y), F_I32(dx), F_I32(dy), F_BOOL(known),
              F_STR(mode))
 
-// Spacing between the key events keyboard.type() queues, in nanoseconds.
-// A real keyboard reports two key transitions in one Talk R0 only when both
-// happened inside one poll interval; a typist's Shift-down and the key it
-// shifts never do.  Queued back to back they would, and a guest that reads
-// one transition per report (the Network Server Diagnostic Utility does)
-// then sees Shift go down and never come up.  4 ms per event is a brisk
-// 125 events/s — faster than any typist, slower than any poll loop.
+// Spacing between the key events keyboard.type() queues, in nanoseconds:
+// the least time between two transitions.  On an ADB machine that is not
+// all -- see KEY_TYPE_RECHECK.
 #define KEY_TYPE_SPACING ((uint64_t)4 * 1000 * 1000)
+
+// An ADB keyboard's register 0 holds two key transitions, so a report
+// carries two whenever both happened within one poll period (11 ms by
+// default under Cuda, Egret and the transceivers' auto-poll; whatever the
+// host chooses otherwise).  A typist never releases Shift and presses the
+// next key that close together, and some guests rely on it: Windows NT's
+// ADB path and the Network Server Diagnostic Utility act on the first
+// transition of a report only.  At 4 ms the line also ran ahead of the
+// polls (three transitions per poll, two per report), so what a report
+// carried depended on the poll phase.  So a typed transition that comes
+// due while the keyboard still holds one the host has not read waits, and
+// the rest of the line waits with it, rechecking this often: each typed
+// transition gets a report of its own, whatever the poll rate.  (Machines whose keyboard
+// sends one byte per transition -- the Plus, the Lisa -- are not held.)
+#define KEY_TYPE_RECHECK ((uint64_t)1 * 1000 * 1000)
 
 // The default key-queue budget, in key-transition bytes: the ADB ring and the
 // Plus's M0110A queue are both 128 and a character costs two of them (four
@@ -81,7 +95,14 @@ struct host_input {
 // keycode and a direction bit, which is all a transition is now that key
 // identity is machine-independent (machine_profile.h).
 static void host_typed_key(void *source, uint64_t data) {
-    (void)source;
+    host_input_t *hi = (host_input_t *)source;
+    if (hi && hi->sched && system_keyboard_report_waiting()) {
+        // The previous report is unread: hold this transition and the rest
+        // of the line back (KEY_TYPE_RECHECK), keeping their spacing
+        scheduler_delay_events(hi->sched, hi->ev_typed, KEY_TYPE_RECHECK);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, data, 0, KEY_TYPE_RECHECK);
+        return;
+    }
     system_input_key((int)((data >> 1) & 0x7F), (data & 1u) != 0);
 }
 
@@ -91,8 +112,8 @@ static host_input_t *hi_from(struct object *self) {
 
 // === Object-model class descriptor =========================================
 //
-// `keyboard.press(key)` — inject a key-down + key-up via the keyboard
-// subsystem. The arg is either a string name ("return", "space",
+// `keyboard.press(key)` — a key-down, then its key-up paced like
+// keyboard.type's transitions (keyboard_method_press). The arg is either a string name ("return", "space",
 // "esc", "f8", a-z, 0-9 …) resolved by host_keymap_name_to_adb, or an
 // integer ADB raw keycode (0x00–0x7F).
 
@@ -128,7 +149,6 @@ static const char *keyboard_arg_text(const value_t *arg, char *buf, size_t size)
 }
 
 static value_t keyboard_method_press(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)self;
     (void)m;
     (void)argc;
     char buf[8];
@@ -136,15 +156,33 @@ static value_t keyboard_method_press(struct object *self, const member_t *m, int
     int code = keyboard_arg_keycode(&argv[0]);
     if (code < 0)
         return val_err("keyboard.press: unknown key '%s'", as_written);
+    host_input_t *hi = hi_from(self);
 
-    // Tap (down then up) through the machine (system_input_key): Macs inject via the
-    // keyboard / Toolbox path, the Lisa via its COPS — one uniform path.
-    // A negative result here means this KEYBOARD has no
-    // such key, which is a different thing from an unknown name: the Lisa has
-    // no Control key and no function keys.
+    // A tap: the key goes down and comes up one transition apart, paced like
+    // keyboard.type -- KEY_TYPE_SPACING later, and on ADB not before the
+    // report carrying the key-down has been read (host_typed_key), so the
+    // two are separate reports, as a person's tap is.  Behind typing still
+    // in flight, both wait their turn.  Through the machine
+    // (system_input_key): the keyboard / Toolbox path on a Mac, the COPS on
+    // a Lisa.
+    uint64_t now = hi && hi->sched ? (uint64_t)scheduler_time_ns(hi->sched) : 0;
+    uint64_t pending = hi && hi->sched ? (uint64_t)scheduler_last_event_ns(hi->sched, hi->ev_typed) : 0;
+    if (hi && hi->sched && pending > now) {
+        uint64_t at = pending + KEY_TYPE_SPACING;
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, ((uint64_t)code << 1) | 1u, 0, at - now);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, (uint64_t)code << 1, 0, at + KEY_TYPE_SPACING - now);
+        LOG(3, "keyboard.press: key=%s adb=0x%02X (behind typing in flight)", as_written, code);
+        return val_none();
+    }
+    // Nothing in flight: the key goes down now.  A negative result means
+    // this KEYBOARD has no such key, which is a different thing from an
+    // unknown name: the Lisa has no Control key and no function keys.
     if (system_input_key(code, true) < 0)
         return val_err("keyboard.press: this machine's keyboard has no '%s' key", as_written);
-    system_input_key(code, false);
+    if (hi && hi->sched)
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, (uint64_t)code << 1, 0, KEY_TYPE_SPACING);
+    else
+        system_input_key(code, false); // no clock to pace by
     LOG(3, "keyboard.press: key=%s adb=0x%02X", as_written, code);
     return val_none();
 }
@@ -201,7 +239,8 @@ static value_t keyboard_method_raw(struct object *self, const member_t *m, int a
 // holding Shift for the characters that need it.  Newline and tab in the
 // string type Return and Tab, so a whole command line ends itself.
 //
-// The transitions are paced in guest time (KEY_TYPE_SPACING apart), but a
+// The transitions are paced in guest time (KEY_TYPE_SPACING apart, and on
+// ADB no closer than one report each -- KEY_TYPE_RECHECK), but a
 // guest that stops taking keys -- busy, or not reading the keyboard yet --
 // leaves everything in flight to pile up in the machine's keyboard queue,
 // whose drop-oldest overflow would silently lose the line's head.  So what
@@ -310,7 +349,7 @@ static const member_t keyboard_members[] = {
      .attr = {.type = VK_BOOL, .get = keyboard_attr_pending}},
     {.kind = MK_METHOD,
      .name = "press",
-     .doc = "Tap a key (down + up) on the emulated keyboard",
+     .doc = "Tap a key on the emulated keyboard: down, then up one transition later (paced like type)",
      .method = {.args = keyboard_press_args, .nargs = 1, .result = VK_NONE, .fn = keyboard_method_press}},
     {.kind = MK_METHOD,
      .name = "down",
@@ -407,12 +446,12 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // Registered at construction, so a checkpoint taken with typing in flight
     // binds its saved events back to this callback (the event queue is
     // restored after the whole machine is built).
-    // The mouse trace (debug_mac.c) is this machine's too, but a debugging
+    // The mouse trace (host_mouse.c) is this machine's too, but a debugging
     // aid, not machine state: it is registered unsaved, so a checkpoint
     // leaves it out and a restored machine runs without it.
     if (hi->sched) {
         hi->ev_typed = scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
-        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
+        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &host_mouse_trace_tick);
     }
 
     // instance_data is the host_input_t: these nodes are per machine, and
@@ -502,4 +541,176 @@ void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char
     }
     if (record)
         log_event(&move_ev, hi->mouse, known ? to_x : 0, known ? to_y : 0, dx, dy, (int)known, m);
+}
+
+// === Host input to the running machine =======================================
+//
+// Where the host's keyboard and mouse reach the machine: its ADB bus, the
+// compact boards' M0110 keyboard and quadrature mouse, or an input controller
+// that takes host input itself (the Lisa's COPS).
+
+// The running machine's input devices, found by role: its ADB bus, else the
+// quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
+// Lisa (its COPS takes host input itself: system_input_controller).  These
+// lookups are reached while the machine is built (host_input_init asks what
+// carries its input), so they read it with system_running().
+static adb_t *input_adb(void) {
+    return system_running() ? machine_find_role("adb", 0) : NULL;
+}
+static mouse_t *input_mouse(void) {
+    return system_running() ? machine_find_role("mouse", 0) : NULL;
+}
+static keyboard_t *input_keyboard(void) {
+    return system_running() ? machine_find_role("keyboard", 0) : NULL;
+}
+
+// System-level mouse input wrapper: routes input to appropriate mouse device model
+void system_mouse_update(bool button, int dx, int dy) {
+    adb_t *adb = input_adb();
+    mouse_t *mouse = adb ? NULL : input_mouse();
+    if (adb)
+        adb_mouse_event(adb, button, dx, dy);
+    else if (mouse)
+        mouse_update(mouse, button, dx, dy);
+}
+
+// True while key transitions still wait in the machine's keyboard queue (ADB
+// keyboard or the Plus's M0110A); the Lisa's COPS FIFO is not covered.
+bool system_keyboard_input_pending(void) {
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_keyboard_input_pending(adb);
+    keyboard_t *keyboard = input_keyboard();
+    return keyboard && keyboard_input_pending(keyboard);
+}
+
+// True while an ADB keyboard holds a key transition the host has not read
+// yet (a prepared Talk R0 reply included).  Only ADB reports carry two
+// transitions; the Plus's M0110A and the Lisa's COPS send one byte per
+// transition, so they answer false.
+bool system_keyboard_report_waiting(void) {
+    adb_t *adb = input_adb();
+    return adb && adb_keyboard_report_waiting(adb);
+}
+
+// True while host mouse input still waits for the guest to take it (ADB:
+// motion or a button change not yet reported, or events queued behind one;
+// quadrature: motion counts still to play out).  Lisa and machines without
+// either path answer false.
+bool system_mouse_input_pending(void) {
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_mouse_input_pending(adb);
+    mouse_t *mouse = input_mouse();
+    return mouse && mouse_input_pending(mouse);
+}
+
+// Injects mouse movement deltas without changing button state.
+// Routes to the appropriate hardware path (ADB or quadrature).
+// Returns true if deltas were injected, false if no mouse device is available.
+bool system_mouse_move(int dx, int dy) {
+    adb_t *adb = input_adb();
+    if (adb) {
+        adb_mouse_move(adb, dx, dy);
+        return true;
+    }
+    mouse_t *mouse = input_mouse();
+    if (mouse) {
+        mouse_move(mouse, dx, dy);
+        return true;
+    }
+    return false;
+}
+
+// Deltas already queued at the ADB device but not yet consumed — see
+// adb_mouse_pending().  Returns false (zeros) on non-ADB machines.
+bool system_mouse_pending_adb(int *dx, int *dy) {
+    if (dx)
+        *dx = 0;
+    if (dy)
+        *dy = 0;
+    adb_t *adb = input_adb();
+    if (!adb)
+        return false;
+    adb_mouse_pending(adb, dx, dy);
+    return true;
+}
+
+// System-level keyboard input wrapper: routes input to appropriate keyboard device model
+void system_keyboard_update(key_event_t event, int key) {
+    adb_t *adb = input_adb();
+    keyboard_t *keyboard = adb ? NULL : input_keyboard();
+    if (adb)
+        adb_keyboard_event(adb, event, key);
+    else if (keyboard)
+        keyboard_update(keyboard, event, key);
+}
+
+// The machine's keyboard-and-mouse controller that takes the host's input
+// itself (the Lisa's COPS): the first object with the role
+// "input_controller" whose class carries host_input_ops_t, and its data.
+// NULL on a Macintosh, whose keyboard and mouse are reached by their own
+// roles (the ADB bus, or the Plus's keyboard and mouse).
+static const host_input_ops_t *input_controller(void **self) {
+    struct object *o = system_running() ? machine_find_role_node("input_controller", 0) : NULL;
+    const class_desc_t *cls = o ? object_class(o) : NULL;
+    if (!cls || !cls->role_ops)
+        return NULL;
+    *self = object_data(o);
+    return cls->role_ops;
+}
+
+const host_input_ops_t *system_input_controller(void **self) {
+    return input_controller(self);
+}
+
+// Host-input dispatch: to the machine's input controller where it has one,
+// else to the Macintosh keyboard (system_keyboard_update) and the Toolbox
+// cursor (debug_mac).  Each returns 0 on success, <0 on failure (unknown
+// key/mode, uninitialised memory, no machine).
+int system_input_key(int adb_code, bool down) {
+    if (!system_config() || adb_code < 0 || adb_code > 0x7F)
+        return -1;
+    host_input_log_key(system_config()->host_input, adb_code, down);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->key ? ops->key(self, adb_code, down) : -1;
+    system_keyboard_update(down ? key_down : key_up, adb_code);
+    return 0;
+}
+int system_input_key_raw(uint8_t byte) {
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    return ops && ops->key_raw ? ops->key_raw(self, byte) : -1;
+}
+int system_input_mouse_move(int x, int y, const char *mode) {
+    if (!system_config())
+        return -1;
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    // x, y are a delta in the relative modes; an input controller (the
+    // Lisa's COPS) takes a position only in "global" (host_input.h)
+    mouse_route_t route = ops ? MOUSE_ROUTE_INVALID : input_mouse_mode_parse(mode);
+    bool relative = ops ? !(mode && strcmp(mode, "global") == 0) : route == MOUSE_ROUTE_HW;
+    host_input_log_mouse(system_config()->host_input, HOST_MOUSE_MOVE, x, y, mode, relative);
+    if (ops)
+        return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    return host_mouse_move_route((long)x, (long)y, route) < 0 ? -1 : 0;
+}
+int system_input_mouse_button(bool down, const char *mode) {
+    if (!system_config())
+        return -1;
+    host_input_log_mouse(system_config()->host_input, down ? HOST_MOUSE_DOWN : HOST_MOUSE_UP, 0, 0, mode, false);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->mouse_button ? ops->mouse_button(self, down, mode) : -1;
+    mouse_route_t route = input_mouse_mode_parse(mode);
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    host_mouse_button_route(down, route);
+    return 0;
 }

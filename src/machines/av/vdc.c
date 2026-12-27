@@ -32,8 +32,8 @@
 
 #include "checkpoint.h"
 #include "cuda.h"
-#include "debug.h"
 #include "display.h"
+#include "display_class.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "object.h"
@@ -485,7 +485,7 @@ static DEF_METHOD(videoin_method_load) {
     uint8_t *frame = malloc((size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
     if (!frame)
         return val_err("videoin.load: out of memory");
-    if (debug_load_png_rgba(argv[0].s, AV_VDC_SRC_W, AV_VDC_SRC_H, frame) < 0) {
+    if (display_png_load(argv[0].s, AV_VDC_SRC_W, AV_VDC_SRC_H, frame) < 0) {
         free(frame);
         return val_err("videoin.load: cannot load '%s' as a %dx%d PNG", argv[0].s, AV_VDC_SRC_W, AV_VDC_SRC_H);
     }
@@ -515,7 +515,7 @@ static const member_t videoin_members[] = {
      .name = "capturing",
      .flags = M_CAT_ADVANCED,
      .doc = "True while the guest runs the capture clock: the host camera is attached only then",
-     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = videoin_attr_capturing, .set = NULL}},
+     .attr = {.type = VK_BOOL, .get = videoin_attr_capturing, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fields",
      .doc = "Fields the capture engine has written since power-on",
@@ -564,9 +564,8 @@ static const object_life_t vdc_life = {.save = vdc_life_save,
                                        .power_on = vdc_life_power_on,
                                        .reset = vdc_life_reset};
 static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
-    return av_vdc_init(cfg);
+    return av_vdc_init(self, cfg);
 }
 static void vdc_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
@@ -598,7 +597,7 @@ const class_desc_t av_videoin_class = {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_vdc_t, cfg);
 
-av_vdc_t *av_vdc_init(config_t *cfg) {
+av_vdc_t *av_vdc_init(struct object *node, config_t *cfg) {
     av_vdc_t *vdc = calloc(1, sizeof(*vdc));
     if (!vdc)
         return NULL;
@@ -611,7 +610,7 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
 
     vdc->ev_field = scheduler_new_event_type(cfg->scheduler, vdc, "field", &vdc_field_event);
 
-    vdc->object = object_claim(&av_videoin_class, vdc, "videoin", machine_object());
+    vdc->object = object_claim(node, &av_videoin_class, vdc, "videoin", machine_object());
     if (vdc->object) {
         object_set_label(vdc->object, "Video In");
         object_set_order(vdc->object, OBJ_ORDER_VIDEO_IN);

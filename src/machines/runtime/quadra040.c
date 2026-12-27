@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) pappadf
+
+// quadra040.c
+// The board state and plumbing the MCU and MEMC families share -- see
+// quadra040.h.
+
+#include "quadra040.h"
+#include "description.h"
+
+#include "card_slots.h"
+#include "chip_classes.h"
+#include "consistency.h"
+#include "display_class.h" // display_role_ops_t
+#include "machine_build.h"
+#include "machine_irq.h"
+#include "slot_irq.h"
+#include "sound_surface.h"
+
+#include "adb.h"
+#include "appletalk.h"
+#include "asc.h"
+#include "checkpoint.h"
+#include "cpu.h"
+#include "dafb.h"
+#include "debug.h"
+#include "dma_mem.h" // dma_mem_port_physical (SONIC bus-master DMA)
+#include "floppy.h"
+#include "image.h"
+#include "log.h"
+#include "memory.h"
+#include "mmu.h"
+#include "monitor_catalog.h"
+#include "nubus.h"
+#include "object.h"
+#include "rtc.h"
+#include "scc.h"
+#include "scsi.h"
+#include "scsi_53c96.h"
+#include "sonic.h"
+#include "via.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+LOG_USE_CLASS(mcu_board);
+
+// ============================================================
+// Construction
+// ============================================================
+
+// Built by the engine (machine_build.h): the SONIC (a 20 MHz-class part; no
+// wire), its bus-master DMA through the shared guest-physical port.
+static void *sonic_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    sonic_t *sonic = sonic_init();
+    if (sonic)
+        sonic_set_memory_port(sonic, &dma_mem_port_physical);
+    return sonic;
+}
+static void sonic_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    // Unplug the cable first: the network must not deliver into a freed chip
+    // (the connection is built before the SONIC, so it is still there)
+    atalk_conn_t *atalk = state ? machine_find_role("appletalk", 0) : NULL;
+    if (atalk)
+        atalk_conn_attach_ether(atalk, NULL);
+    sonic_delete(state);
+}
+static const object_build_ops_t sonic_build = {.construct = sonic_build_construct, .destroy = sonic_build_destroy};
+static void sonic_life_save(void *self, checkpoint_t *cp) {
+    sonic_checkpoint((sonic_t *)self, cp);
+}
+static void sonic_life_load(void *self, checkpoint_t *cp) {
+    sonic_load((sonic_t *)self, cp);
+}
+static const object_life_t sonic_node_life = {.save = sonic_life_save, .load = sonic_life_load};
+
+static const class_desc_t sonic_node_class = {
+    .build = &sonic_build,
+    .name = "sonic",
+    .role = "ethernet",
+    .doc = "The SONIC (DP83932) Ethernet controller",
+    .life = &sonic_node_life,
+};
+
+void quadra040_children(struct object_emit *e, const machine_build_params_t *p, const m68k_board_desc_t *common,
+                        const class_desc_t *board_class, const quadra040_spec_t *spec) {
+    // Both VIAs on exact-rational phi2: the integer divisor rounds, and on
+    // these clocks that rounding is not negligible (the Q950 lands 1.04%
+    // slow); via_set_exact_clock installs ticks = cycles x 783360/cpu_hz
+    // reduced.  The board's straps are their parameters.
+    const m68k_core_vias_t vias = {
+        .via1_strap_low = {spec->via1_strap_low[0], spec->via1_strap_low[1]},
+        .via2_strap_low = {spec->via2_strap_low[0], spec->via2_strap_low[1]},
+        .exact_clock = true,
+    };
+    m68k_board_core_children_vias(e, p, common, M68K_CORE_VIA2, &vias);
+    object_emit_child(e, "board", board_class, NULL);
+    // The bus/target model carries the disks and CD; the 53C96 chip model is
+    // the protocol front-end driving it through the external-initiator API
+    // (there is no NCR 5380 register file on these boards)
+    const machine_scsi_params_t scsi = {.ncr53c96_hz = 25000000};
+    if (spec->scsi_indexed)
+        object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof scsi, &scsi);
+    else
+        object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof scsi, &scsi);
+    if (spec->sonic)
+        object_emit_child(e, "ethernet", &sonic_node_class, NULL);
+    // The sound chip, the left channel to the speaker: the EASC where the
+    // board has one
+    object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
+                     &(asc_params_t){.mix = ASC_MIX_CH_A, .easc = spec->easc});
+    int drives = p->floppies;
+    object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
+                      &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = drives});
+    // The monitor on the built-in port, a parameter of the build: the
+    // document's on a boot, the description's on a restore
+    object_emit_child_at(e, "board", "display", &dafb_node_class,
+                         &(dafb_params_t){.video = spec->video, .sense = p->slots->builtin_sense});
+    if (spec->bridge) { // a board with NuBus: the bridge decodes slot space and holds the slots
+        object_emit_child_at(e, "board", "nubus_bridge", &yancc_class, &spec->bridge);
+        nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->slots);
+    }
+}
+
+// The overlay's change hook: a drop decodes the RAM, through the family's map.
+static void quadra040_overlay_changed(void *owner, bool armed) {
+    if (!armed) {
+        quadra040_t *q = owner;
+        q->map_ram(q);
+    }
+}
+
+// The board's port for each of its own rows (board_io.h register ports).
+static const reg_port8_t quadra040_prom_port, quadra040_sonic_port, quadra040_bridge_port;
+
+void quadra040_board_init(quadra040_t *q, config_t *cfg, const m68k_board_desc_t *common, const uint8_t *mac_prom,
+                          void (*map_ram)(quadra040_t *q), const char *name) {
+    q->cfg = cfg;
+    q->common = common;
+    q->mac_prom = mac_prom;
+    q->map_ram = map_ram;
+    slot_irq_init(&q->slot);
+    // The island's table; the devices on it are bound when the family
+    // connects them.  The 256 KiB island at $50000000: the published map
+    // repeats it through $53FFFFFF, and the mirror mask folds accesses.
+    m68k_board_io_install(&q->io, cfg, common);
+    board_io_bind_port(&q->io, QUADRA040_DEV_PROM, q, &quadra040_prom_port);
+    board_io_bind_port(&q->io, QUADRA040_DEV_SONIC, q, &quadra040_sonic_port);
+    board_io_bind_port(&q->io, QUADRA040_DEV_BRIDGE, q, &quadra040_bridge_port);
+    board_io_fill_interface(&q->io_interface);
+    memory_map_add(cfg->memory_map, 0x50000000u, 0x04000000u, "I/O", &q->io_interface, &q->io);
+    // The overlay over low memory and its ROM-aperture trip-wire, as claims;
+    // its drop decodes the RAM through the change hook.
+    m68k_board_overlay_init(&q->overlay, cfg, q, common->rom_base, common->rom_end, name);
+    q->overlay.on_change = quadra040_overlay_changed;
+    m68k_board_overlay_claim(&q->overlay);
+    m68k_board_overlay_arm(&q->overlay);
+}
+
+void quadra040_board_loaded(quadra040_t *q, bool armed) {
+    m68k_board_overlay_loaded(&q->overlay, armed);
+    if (!armed)
+        q->map_ram(q);
+    slot_irq_loaded(&q->slot);
+}
+
+// Built-in video interrupt -> VIA2 PA6 (active-low) through the /SLOTIRQ
+// aggregate on CA1, alongside the NuBus slot sources.
+static void quadra040_dafb_irq(void *board, bool active) {
+    quadra040_slot_irq_source(board, 6, active);
+}
+
+// EASC interrupt -> VIA2 CB1 (active low).
+static void quadra040_asc_irq(void *board, bool active) {
+    // CB1 is active-low on the board; the 6522 PCR polarity handles edges.
+    via_input_c(((quadra040_t *)board)->core.via2, 1, 0, active ? 0 : 1);
+}
+
+// SONIC INT -> VIA2 PA0 through the /SLOTIRQ aggregate.
+static void quadra040_sonic_irq(void *board, bool active) {
+    quadra040_slot_irq_source(board, 0, active);
+}
+
+// The NuBus controller's error request -> the level-7 (NMI) source.
+static void quadra040_yancc_irq(void *board, bool active) {
+    m68k_board_update_ipl(((quadra040_t *)board)->cfg, M68K_BOARD_IRQ_NMI, active);
+}
+
+void quadra040_connect(quadra040_t *q, struct object *machine, const m68k_board_wiring_t *w,
+                       void (*scsi96_irq)(void *, bool)) {
+    config_t *cfg = q->cfg;
+    // The board's peers
+    m68k_board_core_construct(cfg, machine, &q->core);
+    q->scsi = machine_built_child(cfg, machine, "scsi");
+    if (!q->scsi) // machine.scsi[0]
+        q->scsi = machine_built_state(cfg, machine_indexed_entry(cfg, machine, "scsi", 0));
+    q->scsi96 = scsi_controller(q->scsi);
+    q->sonic = machine_built_child(cfg, machine, "ethernet");
+    q->asc = machine_built_child(cfg, machine, "sound");
+    q->floppy = machine_built_child(cfg, machine, "floppy");
+    q->dafb = machine_built_child(cfg, machine, "display");
+    q->yancc = machine_built_child(cfg, machine, "nubus_bridge");
+    q->adb = machine_built_child(cfg, machine, "adb_transceiver"); // NULL where an IOP or a Cuda has the bus
+    // The CPU's 68040 MMU, strapped by the board: RAM decodes through the
+    // full 1 GiB aperture, and a translated access with nothing behind it
+    // between there and the ROM window times out.
+    m68k_board_strap_mmu(cfg, 0x40000000u, q->common->rom_base);
+    // The device set every board's island decodes
+    board_io_t *io = &q->io;
+    board_io_bind_port(io, BOARD_DEV_VIA1, q->core.via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA2, q->core.via2, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, q->core.scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_ASC, q->asc, &asc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_FLOPPY, q->floppy, &floppy_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCSI96, q->scsi96, &scsi_53c96_reg_port);
+    // The interrupts
+    m68k_board_core_connect(cfg, &q->core, w);
+    line_connect(scsi_53c96_irq_line(q->scsi96), scsi96_irq, q, NULL);
+    if (q->sonic) {
+        line_connect(sonic_irq(q->sonic), quadra040_sonic_irq, q, NULL);
+        // The Ethernet port's cable, to the AppleTalk network (EtherTalk),
+        // as on the AV Quadras: the SONIC transmits into the network, and the
+        // network delivers into its receiver (ether_common.h)
+        atalk_conn_t *atalk = machine_find_role("appletalk", 0);
+        if (atalk) {
+            ether_link_t to_net = atalk_conn_ether_link(atalk), to_nic = sonic_rx_link(q->sonic);
+            sonic_attach_wire(q->sonic, &to_net);
+            atalk_conn_attach_ether(atalk, &to_nic);
+        }
+    }
+    line_connect(asc_irq(q->asc), quadra040_asc_irq, q, NULL);
+    line_connect(dafb_irq(q->dafb), quadra040_dafb_irq, q, NULL);
+    if (q->yancc)
+        line_connect(&q->yancc->err, quadra040_yancc_irq, q, NULL);
+    slot_irq_connect(&q->slot, q->core.via2);
+    q->slot_check = (slot_irq_check_t){.via2 = &q->core.via2, .mask = &q->slot.mask};
+    consistency_add_check(cfg, slot_irq_consistent, &q->slot_check, "/SLOTIRQ mask vs VIA2 port A");
+}
+
+void quadra040_turbo_scsi(quadra040_t *q, struct scsi_53c96 *scsi96_ext) {
+    *dafb_scsi_drq(q->dafb, 0) = scsi_53c96_dreq_line(q->scsi96);
+    if (scsi96_ext)
+        *dafb_scsi_drq(q->dafb, 1) = scsi_53c96_dreq_line(scsi96_ext);
+}
+
+static void quadra040_nubus_slot_irq(void *board, int slot, bool active);
+static void quadra040_vbl(void *rx, uint32_t word);
+
+void quadra040_connect_finish(quadra040_t *q) {
+    // NuBus: the bridge decodes its slots' space (its claim, in its
+    // construct), and the slots' /NMRQ lines join the VIA2 PA aggregate.
+    // No Mode-24 slot window -- these ROMs and
+    // Systems are 32-bit clean, and a low window would shadow RAM at
+    // $00s00000 on large-memory configurations.
+    card_slots_connect_irq(q->cfg, quadra040_nubus_slot_irq, q);
+    pulse_connect(scheduler_frame(q->cfg->scheduler), quadra040_vbl, q); // the frame tick
+    board_io_validate(&q->io, q->cfg->machine->id);
+    q->cfg->debugger = debug_init();
+}
+
+void quadra040_map_video(quadra040_t *q, const char *regs_name, const memory_interface_t *regs_iface, void *regs_ctx) {
+    config_t *cfg = q->cfg;
+    if (!regs_iface) {
+        regs_iface = dafb_reg_interface(q->dafb);
+        regs_ctx = q->dafb;
+    }
+    memory_map_add(cfg->memory_map, DAFB_REG_BASE, DAFB_REG_APERTURE, regs_name, (memory_interface_t *)regs_iface,
+                   regs_ctx);
+    // The VRAM decode spans the whole 2 MB aperture whatever is fitted, the
+    // installed VRAM repeating through it: the MEMC's PrimaryInit reads
+    // the top of every possible VRAM size before it sizes (it must not
+    // bus-error), and the repeat is what makes its write-then-compare sizing
+    // find the fitted amount.  (The MCU boards fit the whole 2 MB.)  The 040
+    // walker and translated accesses reaching physical $F9xxxxxx resolve to
+    // the buffer through the same claim.
+    uint8_t *vram = dafb_vram(q->dafb);
+    uint32_t vram_size = dafb_vram_size(q->dafb);
+    memory_claim_host(cfg->memory_map, DAFB_VRAM_BASE, DAFB_VRAM_APERTURE, vram, vram_size & ~(uint32_t)MEM_PAGE_MASK,
+                      true, 1, "VRAM");
+}
+
+// ============================================================
+// Lifecycle
+// ============================================================
+
+void quadra040_board_reset(quadra040_t *q, bool reset_video) {
+    // The overlay re-arms with /RESET.  The 040's own MMU is reset by
+    // cpu_hardware_reset_040 -- it is inside the CPU, not on the net.
+    m68k_board_overlay_arm(&q->overlay);
+    if (reset_video)
+        dafb_reset(q->dafb);
+}
+
+// The frame tick (scheduler_frame): VIA1 CA1 (the 60.15 Hz chain) and the
+// NuBus cards' VBL.  The video interrupt is the DAFB's own timing.
+static void quadra040_vbl(void *rx, uint32_t word) {
+    (void)word;
+    quadra040_t *q = rx;
+    via_pulse_c(q->core.via1, 0, 0); // VBL: CA1 low then high
+}
+
+// ============================================================
+// Interrupt wiring
+// ============================================================
+// The slot/video/Ethernet request lines land on VIA2 PA0-PA6 (active-low)
+// and OR into the active-low /SLOTIRQ on VIA2 CA1.  Every source funnels
+// through here so the aggregate stays consistent regardless of origin
+// (video = PA6, SONIC = PA0, NuBus slots A-E = PA1-PA5).
+
+void quadra040_slot_irq_source(quadra040_t *q, int pa_bit, bool active) {
+    slot_irq_source(&q->slot, pa_bit, active);
+}
+
+// The receiver of the NuBus slots' /NMRQ lines (card_slots_connect_irq): a
+// card's request lands on VIA2 PA(slot - 9) (slot $A -> PA1 .. $E -> PA5).
+static void quadra040_nubus_slot_irq(void *board, int slot, bool active) {
+    // Slot 9 is the built-in video and never arrives here: it drives PA6
+    // directly through the aggregate.
+    int pa_bit = slot - 0x9;
+    if (pa_bit < 1 || pa_bit > 5)
+        return;
+    quadra040_slot_irq_source(board, pa_bit, active);
+}
+
+void quadra040_via1_pa(void *board, uint8_t output, uint8_t changed) {
+    (void)changed;
+    quadra040_t *q = board;
+    m68k_board_via1_head_sel(q->floppy, output);
+    // No overlay bit here: the overlay is access-triggered.
+}
+
+void quadra040_via1_pb(void *board, uint8_t output, uint8_t changed) {
+    (void)changed;
+    quadra040_t *q = board;
+    m68k_board_via1_adb_rtc(q->adb, q->core.rtc, output);
+}
+
+void quadra040_scsi96_irq(void *board, bool active) {
+    via_input_c(((quadra040_t *)board)->core.via2, 1, 1, active ? 0 : 1);
+}
+
+// ============================================================
+// I/O island rows
+// ============================================================
+
+// --- Ethernet MAC-address PROM ($08000) ---
+// The presentation Apple's SONIC driver consumes:
+// bytes 0-5 hold the station address with each byte BIT-REVERSED (the
+// driver's NormAddr undoes it), and the XOR of all eight bytes must equal
+// $FF (checksum probed before the address is trusted).  The eight bytes
+// repeat across the PROM's $2000 window (mcu.md): MacTest Pro reads sixteen
+// bytes and checks each half's XOR.  Each family supplies its bytes
+// (quadra040_t.mac_prom).
+
+static uint8_t quadra040_prom_read(void *board, unsigned reg, bool peek) {
+    (void)peek;
+    return ((quadra040_t *)board)->mac_prom[reg & 7u];
+}
+
+static void quadra040_prom_write(void *board, unsigned reg, uint8_t value) {
+    (void)board;
+    LOG(1, "MAC PROM write $%X = $%02X ignored (read-only)", reg & 7u, value);
+}
+
+static const reg_port8_t quadra040_prom_port = {.read = quadra040_prom_read, .write = quadra040_prom_write};
+
+// --- SONIC ($0A000; 16-bit registers on 4-byte spacing) ---
+// The register value rides the LOW half of the 32-bit slot; the engine
+// byte-decomposes wider accesses, so reads serve bytes 2-3 of each slot and a
+// write COMMITS when byte 3 lands (the Quadra driver and tests use 32-bit
+// accesses throughout).
+// Bytes 0-1 read as zero and their writes are ignored.
+
+static uint8_t quadra040_sonic_read(void *board, unsigned reg, bool peek) {
+    (void)peek;
+    quadra040_t *q = board;
+    uint32_t off = reg & 0xFFFu;
+    uint32_t byte = off & 3u;
+    if (byte < 2)
+        return 0;
+    uint16_t v = sonic_reg_read(q->sonic, off >> 2);
+    return (byte == 2) ? (uint8_t)(v >> 8) : (uint8_t)v;
+}
+
+static void quadra040_sonic_write(void *board, unsigned reg, uint8_t value) {
+    quadra040_t *q = board;
+    uint32_t off = reg & 0xFFFu;
+    uint32_t byte = off & 3u;
+    if (byte == 2)
+        q->sonic_byte2 = value;
+    else if (byte == 3)
+        sonic_reg_write(q->sonic, off >> 2, (uint16_t)((q->sonic_byte2 << 8) | value));
+}
+
+static const reg_port8_t quadra040_sonic_port = {.read = quadra040_sonic_read, .write = quadra040_sonic_write};
+
+// --- YANCC / Kiwi ($28000; yancc.h) ---
+// Latch-and-readback under a log (the PC of the access in its lines); an
+// inspection logs no first touch.
+
+static uint8_t quadra040_bridge_read(void *board, unsigned reg, bool peek) {
+    quadra040_t *q = board;
+    return yancc_read(q->yancc, reg, peek, peek ? 0 : cpu_get_pc(q->cfg->cpu));
+}
+
+static void quadra040_bridge_write(void *board, unsigned reg, uint8_t value) {
+    quadra040_t *q = board;
+    yancc_write(q->yancc, reg, value, cpu_get_pc(q->cfg->cpu));
+}
+
+static const reg_port8_t quadra040_bridge_port = {.read = quadra040_bridge_read, .write = quadra040_bridge_write};

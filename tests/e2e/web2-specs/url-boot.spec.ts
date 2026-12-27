@@ -20,7 +20,7 @@ import { gsEvalInPage } from '../helpers/web2-eval';
 import { opfsFiles } from '../helpers/upload';
 
 const PLUS_ROM = path.resolve(__dirname, '../../data/roms/plus-v3-4d1f8172.rom');
-const SYSTEM_FD = path.resolve(__dirname, '../../data/systems/System_6_0_8.dsk');
+const SYSTEM_FD = path.resolve(__dirname, '../../data/systems/System_6_0_5.dsk');
 const IICX_ROM = path.resolve(__dirname, '../../data/roms/iix-iicx-se30-97221136.rom');
 const G3_ROM = path.resolve(__dirname, '../../data/roms/pmg3dt-pmg3mt-78f57389.rom');
 // The declaration ROM of the IIcx's slot-$9 default card (mdc_8_24).

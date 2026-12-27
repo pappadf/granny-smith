@@ -147,26 +147,28 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
 // precedent).  The phase of a nominal 60 Hz frame against the programmed
 // vertical total is enough.
 
-static uint32_t r128_scanline(const rage128_t *r, uint32_t *out_vtotal) {
+// The CRTC's current line, framed by the VBL that runs on_vbl
+// (pci_card_frame_pos): the blank begins at the VBL, then the active lines.
+static uint32_t r128_scanline(const rage128_t *r, bool *in_vblank) {
     uint32_t vtotal = (r->reg[R_CRTC_V_TOTAL_DISP / 4] & 0x7FFu) + 1u;
     if (vtotal < 2u || vtotal > 4096u)
         vtotal = 525u;
-    if (out_vtotal)
-        *out_vtotal = vtotal;
-    uint64_t frame = r->cfg->machine->freq / 60u;
-    if (!frame)
-        return 0;
-    uint64_t pos = scheduler_cpu_cycles(r->cfg->scheduler) % frame;
-    return (uint32_t)(pos * vtotal / frame);
-}
-
-static bool r128_in_vblank(const rage128_t *r) {
-    uint32_t vtotal = 0;
-    uint32_t line = r128_scanline(r, &vtotal);
     uint32_t v_disp = ((r->reg[R_CRTC_V_TOTAL_DISP / 4] >> 16) & 0x7FFu) + 1u;
     if (v_disp >= vtotal)
         v_disp = vtotal - vtotal / 16u; // unprogrammed: a plausible blank
-    return line >= v_disp;
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(r->dev, r->cfg, &period);
+    uint32_t line;
+    bool blank = display_beam(at, period, v_disp, vtotal, &line);
+    if (in_vblank)
+        *in_vblank = blank;
+    return line;
+}
+
+static bool r128_in_vblank(const rage128_t *r) {
+    bool blank;
+    r128_scanline(r, &blank);
+    return blank;
 }
 
 // ============================================================
@@ -579,6 +581,8 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
             LOG_OBJ(r->dev->object, 2, "Rage 128: CONFIG_CNTL := $%08X (aperture 0 %u, aperture 1 %u, registers %s)",
                     merged & CONFIG_CNTL_WMASK, APER_0_ENDIAN(merged), APER_1_ENDIAN(merged),
                     (merged & APER_REG_ENDIAN) ? "swapped" : "straight");
+        if ((merged ^ *p) & 0xFu)
+            pci_bar_host_changed(r->dev); // an aperture's byte swap decides its host pages
         *p = merged & CONFIG_CNTL_WMASK;
         return;
     case R_GEN_RESET_CNTL:
@@ -596,6 +600,8 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
             log_status("Rage 128: memory size set to %u MB on a %u MB card -- addresses above %u MB "
                        "wrap onto the memory fitted",
                        merged >> 20, r->vram_size >> 20, r->vram_size >> 20);
+        if (merged != *p)
+            pci_bar_host_changed(r->dev); // the pages that decode
         *p = merged;
         return;
     case R_CONFIG_APER_0_BASE:
@@ -758,6 +764,20 @@ static int64_t aper_map(const rage128_t *r, uint32_t off) {
     else if (endian == ENDIAN_32BPP)
         a ^= 3u;
     return vram_map(r, a);
+}
+
+// The aperture page at `off` as host bytes (pci_bar_backing_host): the VRAM
+// it decodes, while its half swaps no bytes and no GPU copy of the memory
+// must see the access (r128_vram_access).  Pages are whole: the aperture
+// and the memory are multiples of a page.
+static uint8_t *aper_host_page(void *ctx, uint32_t off) {
+    rage128_t *r = (rage128_t *)ctx;
+    uint32_t cntl = r->reg[R_CONFIG_CNTL / 4];
+    uint32_t endian = off < R128_APER_HALF ? APER_0_ENDIAN(cntl) : APER_1_ENDIAN(cntl);
+    if (endian != ENDIAN_NONE || r->gpu_page_gen)
+        return NULL;
+    int64_t a = vram_map(r, off & (R128_APER_HALF - 1u));
+    return a < 0 ? NULL : r->vram + a;
 }
 
 static uint8_t aper_rd8(void *ctx, uint32_t off, bool peek) {
@@ -1099,7 +1119,7 @@ static void r128_update(rage128_t *r) {
         r128_refresh_dac(r);
     }
     r->display.shape_dirty = true;
-    r->display.fb_dirty = true;
+    display_mark_dirty(&r->display);
     LOG_OBJ(r->dev->object, 2, "Rage 128: mode %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u,
             r->display.stride, base, r->scan_blanked ? " BLANKED" : "");
 }
@@ -1151,7 +1171,7 @@ static uint64_t r128_fb_base(pci_device_t *dev) {
     return (uint64_t)pci_cfg_bar_base(dev, R128_BAR_APER) + r->scan_base;
 }
 
-// The VRAM a power cycle loses (the bus default, the PCI slot's power_cycle).
+// The VRAM a power cycle loses (the bus default, card_slots_power_cycle).
 static size_t r128_vram(pci_device_t *dev, uint8_t **base) {
     rage128_t *r = (rage128_t *)dev->priv;
     *base = r ? r->vram : NULL;
@@ -1187,9 +1207,12 @@ static void r128_on_vbl(pci_device_t *dev, config_t *cfg) {
     // (display_t.sync_pixels brings it into VRAM for a screenshot).
     r->display.presented_externally = r->gpu && r128_gpu_vblank(r->gpu);
     if (!r->display.presented_externally) {
-        // CPU stores to VRAM bypass the renderer: re-upload every frame.
-        r->display.fb_dirty = true;
+        // Guest stores into live VRAM shown are tracked (display.h); a new
+        // scanout pointer or a composite is a changed frame.
+        const uint8_t *was = r->display.bits;
         r128_present(r);
+        if (r->display.bits != was || r->display.bits == r->compose)
+            display_mark_dirty(&r->display);
     }
     if (r->clut_dirty) {
         r->clut_dirty = false;
@@ -1713,6 +1736,8 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
     r->vram_size = pci_card_option_payload(r128_options, opts, "memory", R128_VRAM_16MB);
     r->vram = (uint8_t *)calloc(1, r->vram_size);
+    r->display.cpu_mem = r->vram; // CPU stores into it are tracked (display.h)
+    r->display.cpu_mem_size = r->vram_size;
     // The blank covers the largest frame r128_update presents (2048 x 1536
     // at 32 bpp), not the whole VRAM: a 32 MB card would commit 32 MB of
     // zeros for it.
@@ -1735,6 +1760,7 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
     r128_reset(dev, cfg);
 
     pci_bar_backing_iface(dev, R128_BAR_APER, &aper_iface, r);
+    pci_bar_backing_host(dev, R128_BAR_APER, aper_host_page);
     pci_bar_backing_iface(dev, R128_BAR_IO, &io_iface, r);
     pci_bar_backing_iface(dev, R128_BAR_REGS, &regs_iface, r);
 

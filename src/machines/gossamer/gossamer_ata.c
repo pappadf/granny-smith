@@ -27,12 +27,14 @@
 
 #include "ata.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "dbdma.h"
 #include "image.h"
 #include "log.h"
 #include "machine.h"
-#include "machine_checkpoint.h"
-#include "media_ejected.h"
+#include "machine_build.h"
+#include "machine_irq.h"
+#include "media.h"
 #include "object.h"
 #include "object_order.h"
 #include "regfile.h"
@@ -267,7 +269,7 @@ static void gos_ata_follow_fcr(gos_ata_t *a) {
 void gos_ata_connect(gos_heathrow_t *hr) {
     gos_ata_t *a = hr->ata;
     a->hr = hr;
-    a->dbdma = hr->dbdma;
+    a->dbdma = hr->mio.dbdma;
     a->fcr = &hr->fcr;
     for (int c = 0; c < 2; c++) {
         dbdma_port_t port = {
@@ -329,7 +331,7 @@ static int ata_unit_eject(gos_ata_t *a, int unit) {
         return -1;
     // A hard disk comes off the bus as a SCSI disk does (the host's detach,
     // not the guest's eject); a disc comes out of its ATAPI drive.  Either
-    // way the image is closed (media_ejected.h).
+    // way the image is closed (media.h).
     image_t *hd = a->ata[unit >> 1].img[unit & 1];
     if (hd) {
         ata_detach(&a->ata[unit >> 1], unit & 1);
@@ -693,7 +695,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
         return NULL;
     a->cfg = cfg;
     // The back end is the controller's: under it, not under the machine
-    a->atapi = scsi_init_named(cfg->scheduler, "atapi");
+    a->atapi = scsi_init_named(NULL, cfg->scheduler, "atapi");
     if (!a->atapi) {
         free(a);
         return NULL;

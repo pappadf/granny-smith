@@ -23,7 +23,8 @@ typedef struct av_dsp av_dsp_t;
 
 // === Lifecycle ==============================================================
 
-av_dsp_t *av_dsp_init(config_t *cfg);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+av_dsp_t *av_dsp_init(struct object *node, config_t *cfg);
 // Load a saved DSP over one as built (av_dsp_checkpoint's block).
 void av_dsp_load(av_dsp_t *d, checkpoint_t *cp);
 

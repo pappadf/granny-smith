@@ -415,11 +415,10 @@ static void pump_in(mesh_t *m) {
 // DBDMA channel-10 device port (the data phases)
 // ============================================================
 
-// Per-firing byte budget and pump cadence.  Both are the values av.c and
-// amic.c already use for the same job on the two other families
-// (AV_SCSI_PUMP_MAX / AV_SCSI_PUMP_NS, PDM_SCSI_PUMP_MAX /
-// PDM_SCSI_PUMP_NS): a 2 KB burst -- one CD sector and change -- every
-// 10 us.
+// Per-firing byte budget and pump cadence.  Both are the values the 53C96's
+// bus-master pump uses for the same job on the AV and PDM boards
+// (SCSI_53C96_DMA_PUMP_MAX / SCSI_53C96_DMA_PUMP_NS): a 2 KB burst -- one
+// CD sector and change -- every 10 us.
 //
 // Why this exists.  The port used to drain the whole `remaining` count in one
 // call, so a DBDMA data command completed inside the guest's control-register

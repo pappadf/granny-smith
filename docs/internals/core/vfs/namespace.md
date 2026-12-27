@@ -5,7 +5,7 @@ namespace lifecycle and the registration of the namespace formats),
 `src/core/vfs/ns_disk.c`, `src/core/vfs/ns_archive.c`,
 `src/core/vfs/image_vfs.c` (the path glue), `src/core/vfs/vfs.c` (the
 resolver), `src/core/vfs/host_vfs.c` (the host filesystem backend) and
-`src/core/vfs/vfs_class.c` (the directory-level `files` methods).
+`src/core/vfs/vfs_class.c` (the `files` node).
 
 ## 1. Responsibilities & design
 
@@ -104,8 +104,11 @@ image can be a file inside another image or an archive.
 ## 4. Object-model / shell surface
 
 `files.list` entries (`{name, kind, size, expandable}`) carry `expandable: true` for a file the registry
-recognises as a namespace; the web UI routes on that flag rather than on the
-file's extension. `files.mounts[n]` lists live mounts with their format.
+recognises as a namespace, `false` for one it does not, and `nil` for a
+compressed archive member that only a decode could answer for: a listing
+does not pay for that decode, and `files.expandable(path)` decides it when
+the user opens the entry.  The web UI routes on that flag rather than on the
+file's extension, offering an unknown entry and asking when it is opened. `files.mounts[n]` lists live mounts with their format.
 
 ## 5. Checkpointing
 
@@ -130,4 +133,4 @@ Mounts are not checkpointed; they are rebuilt on demand.
 
 [../storage/source.md](../storage/source.md),
 [../storage/image.md](../storage/image.md),
-[../storage/target-filesystems.md](../storage/target-filesystems.md).
+[target-filesystems.md](target-filesystems.md).

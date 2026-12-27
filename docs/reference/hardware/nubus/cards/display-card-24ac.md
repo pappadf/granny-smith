@@ -159,7 +159,7 @@ reads or writes the other lanes of a register's longword [1] [2] (*observed*).
 | $400000–$7FFFFF | **Active bank**: alias of the passive bank through the fill/copy engine — writes are transformed per the latched CONTROL mode | §3.5–§3.8 |
 | $0FE000 (small) / $3FE000 (large) | **Operand aperture**: the engine's latched 32-bit pattern/colour register (write to load, read to read back) | §3.5 |
 | $4FE000 / $7FE000 | **Commit window**: active-bank alias of the operand aperture; the commit command is written here | §3.5 |
-| $s00000–$sFFFFF (`s` = slot) | **Minor-slot window**: 24-bit-mode supervisor writes made through the base `$Fss0_0000` arrive here and must land in the framebuffer (*observed* under emulation; reads, and slots $C/$D where it overlaps the register pages, are open, §6.16) | §3.9 |
+| $s00000–$sFFFFF (`s` = slot) | **Minor-slot window**: reached only by a 32-bit-mode access through a 24-bit-form pointer `$Fss0_0000` (in 24-bit mode the tables fold that pointer to offset 0); whether the card decodes it, and slots $C/$D where it overlaps the register pages, are open, §6.16 | §3.9 |
 | $C80000–$C8FFFF | **RAMDAC/CLUT block**: command, two index/data port pairs, end-of-load strobe | §2.2 |
 | $D00000–$D0FFFF | **STATUS** (byte read, $D00402) and **VIDCTL** (byte read/write, $D00403) | §2.3 |
 | $D40000–$D4FFFF | **CONFIG** (byte read, $D40402) and **CONTROL** (byte write, $D40403) — the engine pair | §2.4 |
@@ -588,17 +588,18 @@ Two further engine-adjacent behaviours:
 
 The card's functional sResources carry no `sRsrcFlags`, so the Slot Manager hands out the
 24-bit base form `$Fss0_0000` ([declaration-rom.md](../declaration-rom.md) §4.1; the field
-"defaults to a value of 2", [3] p. 184). On a Macintosh IIcx in 24-bit mode the boot ROM sets TT1 = `$F00F8043`, which
-makes **supervisor writes** to `$F0000000`–`$FFFFFFFF` transparent (MC68030 transparent
-translation, R/W at bit 9 = 0: writes). QuickDraw's stores through `$Fss0_0000` therefore
-appear on NuBus unchanged, at slot offset `$s00000` and up, while reads go through the
-translation tables, which fold `$Fss0xxxx` to `$Fs00xxxx`, and come back from offset 0
-(*observed* under emulation: about 176 000 such writes in a System 7.0.1 boot before the
-screen base is rewritten to the 32-bit form `$Fs000000` later in the boot). A working card
-must therefore accept writes in its 1 MB minor-slot window `$s00000`–`$sFFFFF` as
-framebuffer writes; the card knows its slot from the NuBus ID lines. Whether it also
-decodes reads there, and what it does in slots $C and $D, where that window overlaps its
-own register pages, are open (§6.16). The 32-bit-mode base (offset 0) is the one the
+"defaults to a value of 2", [3] p. 184). On a Macintosh IIcx in 24-bit mode that pointer
+goes through the ROM's 24-bit translation table (TC `$80F84500`: IS = 8, so A31–A24 are
+ignored; logical `$s0_0000` lies in the 1 MB page for slot `s`, which the table maps to
+`$Fs00_0000`), so reads and writes through `$Fss0_0000` both reach slot offset 0. No
+transparent translation is involved: a reset clears TT0.E and TT1.E (MC68030 User's Manual
+§9.7.3) and the IIx/IIcx/SE/30 ROM never loads either register (it holds no PMOVE to TT0
+or TT1). Only a 32-bit-mode access through a 24-bit-form pointer
+reaches slot offset `$s00000`, the card's 1 MB minor-slot window; a card that decodes its
+frame buffer on /AD19–/AD0 alone answers there with the same bytes
+([display-card-8-24.md](display-card-8-24.md)). Whether the 24AC decodes that window, and
+what it does in slots $C and $D, where the window overlaps its own register pages, are
+open (§6.16). The 32-bit-mode base (offset 0) is the one the
 declaration ROM's MinorBaseOS entries declare.
 
 ### 3.10 The vertical-blank interrupt
@@ -1019,8 +1020,9 @@ chain back to it when they decline [2].
 - **Registers are byte-wide, one lane per block** (§2.1), and every access is bracketed by
   `_SwapMMUMode`; the accelerator refuses the hardware path entirely under the 24-bit
   Memory Manager (§3.1).
-- **24-bit-mode writes arrive in the minor-slot window.** Under the IIcx ROM's TT1, stores
-  through the 24-bit base `$Fss0_0000` reach slot offset `$s00000`, not offset 0 (§3.9).
+- **24-bit-form pointers.** In 24-bit mode the IIcx's tables fold the 24-bit base
+  `$Fss0_0000` to slot offset 0; only a 32-bit-mode access through such a pointer reaches
+  the minor-slot window `$s00000` (§3.9).
 - **The monitor-sense port is stateful.** Extended sense drives line groups and reads the
   others back; a static sense byte can only ever produce a simple id — the multisync and
   Radius hi-res monitors are unreachable without the stateful probe (§3.2).
@@ -1096,7 +1098,7 @@ chain back to it when they decline [2].
     (`Joy!peff`/`pwpc`) that the 68K `INIT` deliberately leaves in charge on PowerPC
     machines; its register usage is not in the evidence set, and whether it drives the
     same engine contract is unverified (§1.5, §4.9).
-16. **The minor-slot window.** Whether the card decodes *reads* in `$s00000`–`$sFFFFF`, and
+16. **The minor-slot window.** Whether the card decodes `$s00000`–`$sFFFFF` at all, and
     what it does in slots $C and $D, where that 1 MB window overlaps the register pages at
     `$C80000`, `$D00000`, `$D40000` and `$D80000` (§3.9).
 

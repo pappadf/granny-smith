@@ -133,10 +133,11 @@ static __attribute__((noinline)) void cpu_pd_step_68000(cpu_t *restrict cpu, uin
 // The 68000 core's class gate: its exception records (debug.c) and any site here
 LOG_CLASS(m68000);
 
-// The core's entry point: the predecoded executor when enabled, else the
+// The core's entry point: the predecoded executor when enabled and the
+// machine's MMU allows it (not one that owns the bus: the Lisa's), else the
 // switch core (kept for A/B from the shell: machine.cpu.predecode = 0).
 void cpu_run_68000(cpu_t *restrict cpu, uint32_t *instructions) {
-    if (predecode_enabled() && g_lisa_mmu == NULL)
+    if (predecode_enabled() && memory_predecode_ok())
         cpu_pd_run_68000(cpu, instructions);
     else
         cpu_run_68000_switch(cpu, instructions);

@@ -7,10 +7,11 @@ with one object-model node (`image`) and one identify (`files.identify`).
 The kind table and the one kind-aware open live in
 `src/core/storage/image_kind.c` (`image_kind.h`); the rest of the image
 layer is `image.c`, `image.h`, `image_internal.h`, `storage.c`,
-`format_registry.c`, `storage_class.c`, `archive.c`. Callers are
-`src/core/system.c` (`system_media_open`, the image table),
-`src/core/storage/checkpoint_images.c`, the device models
-`src/core/peripherals/{floppy,floppy_gcr,floppy_swim,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
+`format_registry.c`, `storage_class.c` (the image tools under `files`),
+`src/core/vfs/vfs_class.c` (the `files` node, identify), `archive.c`. Callers are
+`src/core/storage/media.c` (`system_media_open`, the image table, the checkpoint's media),
+the device models
+`src/core/peripherals/{floppy,floppy_gcr,iwm,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
 `src/machines/lisa/{lisa,lisa_fdc,lisa_profile}.c` and
 `src/machines/gossamer/gossamer_ata.c`.
 
@@ -50,14 +51,14 @@ way.
 
 | Device | Open (path → image) | Owner | Write path | Eject | Export | Checkpoint | Object node |
 |---|---|---|---|---|---|---|---|
-| Mac floppy (IWM/SWIM/SWIM3/New Age/IOP; one `floppy_t`) | `do_insert_fd` `system.c:625`: `image_create` or `image_open_readonly`. Bypasses `system_media_open` | image table (`config_add_image`) | `floppy_media_*_sector` `floppy_gcr.c:174`; `disk_write_data` + `disk_write_tag` in `floppy_gcr.c`, `floppy_swim.c:462`, `iop_swim.c:883/991`, `swim3_xfer.c:146` | `floppy_drive_eject` `floppy.c:834`: flushes tracks, **releases** the image (`config_release_image`) | `machine.floppy.drive[N].disk.export(path,[codec])`, I/O job | generic image list + `checkpoint_write_image_ref` (by filename) | `machine.floppy.drive[N].disk`: present, writable, density, path, filename, eject, export |
+| Mac floppy (IWM/SWIM/SWIM3/New Age/IOP; one `floppy_t`) | `do_insert_fd` `system.c:625`: `image_create` or `image_open_readonly`. Bypasses `system_media_open` | image table (`config_add_image`) | `floppy_media_*_sector` `floppy_gcr.c:174`; `disk_write_data` + `disk_write_tag` in `floppy_gcr.c`, `iwm.c`, `iop_swim.c:883/991`, `swim3_xfer.c:146` | `floppy_drive_eject` `floppy.c:834`: flushes tracks, **releases** the image (`config_release_image`) | `machine.floppy.drive[N].disk.export(path,[codec])`, I/O job | generic image list + `checkpoint_write_image_ref` (by filename) | `machine.floppy.drive[N].disk`: present, writable, density, path, filename, eject, export |
 | SCSI HD (every SCSI bus) | `system_media_open` `system.c:1528`: `image_create` + `image_wrap_volume` + drive catalog | image table | `scsi_bus.c` → `disk_*_data` | `scsi_eject_device` `scsi_bus.c:1957`: detaches, **does not release** (image stays open in the table) | `device[N].image.export(path,[codec])`, I/O job | generic list + ref | `machine.scsi.bus.device[N].image`: present, path, filename, raw_size, writable, export, eject (returns bool) |
 | SCSI CD-ROM | `system_media_open`: `image_open_readonly` + `image_set_type(cdrom)` | image table | none (device read-only) | drive stays, medium cleared; not released | as HD | as HD | as HD |
 | ATA HD (Gossamer) | `system_media_open` HD branch (so it also gets a SCSI drive-catalog identity it never uses) | image table | `ata.c:317` `hd_io` | **refused** (`ata_unit_eject` `gossamer_ata.c`: "not removable") | `machine.ata.export(unit,path)`: synchronous `image_export_to`, no codec, unit-first argument order | ref in `ata_checkpoint_save` | **none**; `machine.ata.devices` is a string |
 | ATAPI CD (Gossamer) | `system_media_open` CD branch → hidden SCSI bus `atapi` | image table | none | as SCSI CD | `machine.board.grackle.heathrow.ata.atapi.bus.device[N].image.export` | as SCSI | `machine.board.grackle.heathrow.ata.atapi.bus.device[N].image` |
 | Lisa Sony floppy | `do_insert_fd` (shared with Mac) | image table | `lisa_fdc.c:223-232`: `disk_*_data` + `disk_*_tag`; **no write-protect check** | `lisa_fdc_eject` `lisa_fdc.c:469`: **not released** | `machine.floppy.drive[0].export(path)`, I/O job, no codec | ref (`lisa_fdc_checkpoint` `:730`) | flat `machine.floppy.drive[0]` (present, filename, insert, eject, export); **no medium child**; `machine.floppy` has no `identify` |
 | Lisa ProFile | `lisa_profile_attach` `lisa_profile.c:407`: own `image_create_with_geometry(532)`, own `pro_delta_dir` (matches the literal `"/tmp/"`, not `platform_path_is_volatile`); `system_media_open` PROFILE branch | **the ProFile itself**, not the table | `disk_*_data` on whole 532-byte blocks, tags in-band | `lisa_profile_detach`: `image_close` | `machine.disk.save(path)`, I/O job, no codec | **inline** `image_checkpoint` in the Lisa part; restore with `mac_checkpoint_restore_one_image(geom 532)` | `machine.hd`: present, attach, detach, save (+ pram_*) |
-| Unattached (VFS mounts, `files.*` tools) | `image_open_readonly[_source]` in `vfs.c:503`, `storage_class.c` (partmap, partitions, probe, convert, verify, xfer_read_disk), `system_find_media` | caller | none | `image_close` | n/a | n/a | `files.mounts[N]` |
+| Unattached (VFS mounts, `files.*` tools) | `image_open_readonly[_source]` in `vfs.c:503`, `storage_class.c` (partmap, convert, verify), `vfs_class.c` (identify, xfer_read_disk), `system_find_media` | caller | none | `image_close` | n/a | n/a | `files.mounts[N]` |
 
 ### 1.3 What is already shared
 
@@ -86,7 +87,7 @@ on this commit.
    (`image.c:51`) decides floppy or HD from the byte count, and finds a CD
    from an ISO descriptor. A CD attach overrides this (`image_set_type`), but
    a restore re-guesses: an HFS-only CD comes back as `hd`, and its drive
-   light becomes the HD light (`system_drive_io_counts` `system.c:456`).
+   light becomes the HD light (`system_drive_io_counts`, `media.c`).
 3. **Tags are not in base+delta.** A floppy's 12-byte tags live in
    `image->tags`: they are loaded from DiskCopy or zero-filled for 400K/800K
    (`image_ensure_gcr_tags` `image.c:254`), carried as a checkpoint tail, and
@@ -107,7 +108,7 @@ on this commit.
 6. **Read-only means a ghost delta.** `image_open_readonly` still creates a
    scratch delta and journal (`ghost_paths`), so every identify or probe
    creates and deletes two files, and writes to a "read-only" medium succeed
-   silently. The Lisa FDC and the SWIM ISM write path (`floppy_swim.c:462`)
+   silently. The Lisa FDC and the SWIM ISM write path (`iwm.c`)
    do not check write-protect. `floppy_media_write_sector`, IWM GCR, IOP and
    New Age do.
 7. **Insert defaults differ.** `machine.floppy.drive[N].insert` and the
@@ -290,7 +291,7 @@ written in either case.
   the pointer.
 - **One eject.** Every eject — host or guest, on every device, the Lisa
   diskette included — drops the device's pointer and hands the image to
-  `ejected_release` (`media_ejected.h`), which takes the bay's `image`
+  `ejected_release` (`media.h`), which takes the bay's `image`
   object and its entry away: a writable disk with writes in its
   delta is closed cleanly and listed in the description (`machine.ejected`), so
   inserting the same file again continues from its state; any other image
@@ -300,7 +301,7 @@ written in either case.
   (`scsi_eject_device` `-2`). The host may eject an HD on every bus, which
   is SCSI's behaviour today, so ATA's refusal goes (§1.4 item 9) -- but
   only while the machine has not run: once it has executed an instruction
-  (`system_hd_eject_refusal`, `system.c`) every hard-disk bay's eject (SCSI
+  (`system_hd_eject_refusal`, `media.c`) every hard-disk bay's eject (SCSI
   `device[N]`, ATA `device[N]`, the Lisa's `machine.disk`) refuses with
   "shut the machine down first", since the guest may have the disk mounted
   and pulling it out crashed the Mac (E4-07). A disc and a floppy stay the
@@ -337,8 +338,8 @@ storage blob · DiskCopy identity (name field, format byte)`
 
 ### 2.8 Export
 
-`image_export_to_codec` (through `io_leaf_export_image`) is the only entry point and always runs as
-an I/O job. The destination's name still picks the format:
+`image.export` (`image_export_leaf` in `image_class.c`, over `image_export_begin` / `run` / `end`)
+always runs as an I/O job. The destination's name still picks the format:
 
 | Destination | floppy (T=12) | floppy (T=0) | hd / cd | profile |
 |---|---|---|---|---|
@@ -381,7 +382,7 @@ images: an image exists only as the child of a bay.
 | `sectors` | uint | 512-byte sectors |
 | `tag_bytes` | uint | T: 0, 12 or 20 |
 | `writable` | bool | the guest may write it (false = write-protected) |
-| `capture` | bool | a bit-level capture (a MOOF) is kept beside the sectors; a GCR drive reads its tracks (`image_capture.h`) |
+| `capture` | bool | a bit-level capture (a MOOF) is kept beside the sectors; a GCR drive reads its tracks (`image_moof.h`) |
 | `delta` | string | instance stem; `""` when read-only |
 | `reads` / `writes` / `read_errors` | uint, volatile | I/O counters |
 | `export(path, [codec])` | → `true` or error | I/O job; §2.8 |
@@ -439,7 +440,7 @@ through one call, `image_open_kind`.
 
 ### 4.1 `files.identify(path)`
 
-Identify is `files.identify` (`storage_class.c`), with the kinds' accept
+Identify is `files.identify` (`vfs_class.c`), with the kinds' accept
 rules in `image_kind.c` (`image_kind_fits`).
 `files` is a root service that exists before any machine, so no facade is
 needed. It opens the file read-only, with no kind (T = 0, no wrapper) --

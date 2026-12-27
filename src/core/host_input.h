@@ -20,7 +20,7 @@
 // many key-transition bytes the machine's queue can hold before it starts
 // dropping, which its input controller declares.
 //
-// The object is also the source of the mouse trace's event (debug_mac.c): it
+// The object is also the source of the mouse trace's event (host_mouse.c): it
 // belongs to one machine.  The trace is a debugging aid, registered unsaved,
 // so a checkpoint leaves it out.
 
@@ -28,7 +28,6 @@
 #define HOST_INPUT_H
 
 #include "common.h"
-#include "debug_mac.h" // mouse_route_t
 
 struct config;
 struct scheduler;
@@ -49,6 +48,33 @@ void host_input_delete(host_input_t *hi);
 
 // The debugger's mouse trace: the host input's (unsaved) event type
 struct event_type *host_input_trace_event(host_input_t *hi);
+
+// How a mouse.move / mouse.click reaches the guest (the `mode` argument,
+// parsed by input_mouse_mode_parse in host_mouse.c).
+typedef enum mouse_route {
+    MOUSE_ROUTE_INVALID = 0, // not a mode (the parser's "bad argument")
+    MOUSE_ROUTE_DEFAULT, // per-platform best route
+    MOUSE_ROUTE_GLOBAL, // Mac OS Toolbox low-memory globals (MTemp, MBState)
+    MOUSE_ROUTE_HW, // hardware: raw quadrature / ADB delta, VIA PB3 / ADB button
+    MOUSE_ROUTE_AUX, // A/UX MAE: physical-page writes through the cached user CRP
+} mouse_route_t;
+
+// Set a Macintosh's mouse position by the given route (host_mouse.c).
+// Returns 0 on success, -1 if the memory system isn't initialised or the
+// route could not deliver the position (the reason is printed).
+int host_mouse_move_route(long x, long y, mouse_route_t route);
+
+// Inject a Macintosh mouse button event by the given route.  GLOBAL writes
+// MBState directly; every other route (AUX included: the button has no
+// per-process copy to target) goes through the ADB/VIA PB3 hardware path.
+void host_mouse_button_route(bool button_down, mouse_route_t route);
+
+// The mouse trace's 1 Hz sample: a scheduler event callback whose source is
+// the machine's host_input object and whose payload is the trace's state.
+void host_mouse_trace_tick(void *source, uint64_t data);
+
+// Toggle the 1 Hz mouse-position trace on the machine `hi` belongs to.
+void host_mouse_set_trace(host_input_t *hi, bool enabled);
 
 // The `mouse` child of `input` (host_mouse.c), its data `hi`.
 struct object;
@@ -142,5 +168,33 @@ static inline int input_clamp_delta(int delta, int lo, int hi, int *remaining) {
         *remaining = delta - clamped;
     return clamped;
 }
+
+// === Host input to the running machine (host_input.c) ===
+#include "keyboard.h" // key_event_t
+
+// System-level input wrappers (route to appropriate device models)
+// Note: system_keyboard_update requires keyboard.h to be included for key_event_t
+void system_mouse_update(bool button, int dx, int dy);
+// True while host mouse input still waits for the guest to take it
+bool system_mouse_input_pending(void);
+// True while key transitions still wait in the machine's keyboard queue
+bool system_keyboard_input_pending(void);
+// True while an ADB keyboard holds a transition the host has not read
+// (keyboard.type's pacing; false on non-ADB machines)
+bool system_keyboard_report_waiting(void);
+bool system_mouse_move(int dx, int dy);
+bool system_mouse_pending_adb(int *dx, int *dy);
+void system_keyboard_update(key_event_t event, int key);
+
+// Host-input dispatch to what carries it on the machine (a Mac's ADB or
+// M0110A by their roles, the Lisa's COPS as its input controller).  Each returns 0 when the machine took the request
+// and -1 when it refused it (a key its keyboard has not got, a bad mouse mode) or no machine is running. `adb_code` is
+// an ADB raw keycode (0x00-0x7F) -- the model's universal key identity, see machine_profile.h.  Resolve names with
+// host_keymap_name_to_adb (host_keys.h) before calling.
+int system_input_key(int adb_code, bool down);
+// This machine's own keyboard wire byte; -1 if the machine has no raw form.
+int system_input_key_raw(uint8_t byte);
+int system_input_mouse_move(int x, int y, const char *mode);
+int system_input_mouse_button(bool down, const char *mode);
 
 #endif // HOST_INPUT_H

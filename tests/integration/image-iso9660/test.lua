@@ -16,7 +16,7 @@ assert(files.path_compare(readme, "config.mk") == -1, "file contents")
 assert(files.path_size(F"${iso}/partition1/read me.txt") > 0, "names are matched without case")
 
 -- A floppy image on the disc is a disk in turn: descend into its HFS volume.
-local fd = F"${iso}/partition1/Disk Images/System 6.0.8.dsk"
+local fd = F"${iso}/partition1/Disk Images/System 6.0.5.dsk"
 assert(files.path_size(fd) == 819200, "the floppy image on the disc")
 assert(#files.list(F"${fd}/partition1/System Folder") > 0, "the HFS volume inside the floppy image on the disc")
 assert(files.path_size(F"${fd}/partition1/System Folder/System/rsrc/_raw") > 0, "a resource fork two levels down")

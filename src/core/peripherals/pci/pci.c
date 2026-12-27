@@ -28,6 +28,7 @@
 #include "log.h"
 #include "machine_profile.h"
 #include "prom.h"
+#include "scheduler.h"
 #include "system_internal.h"
 
 #include <stdarg.h>
@@ -52,6 +53,7 @@ typedef struct pci_range {
     uint32_t match_mask, match_value;
     const memory_interface_t *iface;
     void *ctx;
+    uint8_t *(*host_page)(void *ctx, uint32_t off); // a BAR's host pages (pci_bar_backing_host)
     bool bar;
 } pci_range_t;
 
@@ -69,6 +71,7 @@ typedef struct pci_window {
     pci_range_t range[PCI_WINDOW_RANGES];
     int range_count;
     uint32_t range_gen;
+    bool host_mapped; // some page resolved to a device's host memory since the last redecode
 } pci_window_t;
 
 // Bumped wherever what a window decodes can change: a header write or load,
@@ -239,6 +242,7 @@ typedef struct pci_decode {
     const memory_interface_t *iface;
     void *ctx;
     uint32_t sub;
+    uint8_t *(*host_page)(void *ctx, uint32_t off);
     bool bar; // decoded by a BAR (linear), not a fixed region
 } pci_decode_t;
 
@@ -264,8 +268,12 @@ static void window_ranges_build(pci_window_t *w) {
             uint32_t size = pci_cfg_bar_size(dev, b);
             if (!size)
                 continue;
-            w->range[n++] = (pci_range_t){
-                .lo = pci_cfg_bar_base(dev, b), .span = size, .iface = bk->iface, .ctx = bk->ctx, .bar = true};
+            w->range[n++] = (pci_range_t){.lo = pci_cfg_bar_base(dev, b),
+                                          .span = size,
+                                          .iface = bk->iface,
+                                          .ctx = bk->ctx,
+                                          .host_page = bk->host_page,
+                                          .bar = true};
         }
         // Then the non-BAR regions: parts that predate BAR-based I/O decode
         // at strapped addresses, and a sparse decoder answers only its own
@@ -304,6 +312,7 @@ static bool window_locate(const pci_window_t *cw, uint32_t pci_addr, pci_decode_
         out->iface = r->iface;
         out->ctx = r->ctx;
         out->sub = pci_addr - r->lo;
+        out->host_page = r->host_page;
         out->bar = r->bar;
         return true;
     }
@@ -465,11 +474,40 @@ static bool window_resolve_page(void *ctx, uint32_t offset, mem_dev_desc_t *out)
     return true;
 }
 
-// The window's claim (memory.h): each page of it decodes to the window.
+// The window's claim (memory.h): each page of it decodes to the window,
+// unless one BAR decodes the whole page linearly, its device maps the page
+// as host bytes (pci_bar_backing_host) and the lanes are straight: then the
+// page is that host memory.
 static void window_claim_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    (void)page;
     pci_window_t *w = owner;
+    uint32_t offset = (page << MEM_PAGE_SHIFT) - w->map_base;
+    uint32_t a0 = window_pci_addr(w, offset), a1 = window_pci_addr(w, offset + MEM_PAGE_SIZE - 1);
+    pci_decode_t d0, d1;
+    if (w->space == PCI_SPACE_MEM && a1 - a0 == MEM_PAGE_SIZE - 1 && !pci_bus_lane_reverse(w->bus) &&
+        window_locate(w, a0, &d0) && d0.bar && d0.host_page && window_locate(w, a1, &d1) && d1.ctx == d0.ctx &&
+        d1.sub - d0.sub == MEM_PAGE_SIZE - 1) {
+        uint8_t *host = d0.host_page(d0.ctx, d0.sub);
+        if (host) {
+            w->host_mapped = true;
+            *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+            return;
+        }
+    }
     *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &w->iface, .dev_context = w, .base_addr = w->map_base};
+}
+
+// The bus's decode changed in a way a host-mapped page may depend on: every
+// window that mapped one is resolved again.
+static void bus_host_pages_changed(pci_bus_t *bus) {
+    if (!bus || !bus->cfg || !bus->cfg->memory_map)
+        return;
+    for (int i = 0; i < bus->window_count; i++) {
+        pci_window_t *w = &bus->window[i];
+        if (!w->host_mapped)
+            continue;
+        w->host_mapped = false;
+        memory_decode_changed(bus->cfg->memory_map, w->map_base, w->size);
+    }
 }
 
 void pci_bus_add_window(pci_bus_t *bus, pci_space_t space, uint32_t map_base, uint32_t size, uint32_t pci_base,
@@ -531,6 +569,7 @@ void pci_bus_set_lane_source(pci_bus_t *bus, bool (*reversed)(void *ctx), void *
 
 void pci_bus_lane_changed(pci_bus_t *bus) {
     memory_dev_entries_flush(); // resolved window pages carry the lane mode
+    bus_host_pages_changed(bus); // and host pages show straight lanes only
     if (bus)
         LOG(2, "%s: byte lanes %s", bus->name,
             pci_bus_lane_reverse(bus) ? "REVERSED (little-endian client)" : "straight (big-endian)");
@@ -557,6 +596,41 @@ void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t 
     bk->kind = iface ? PCI_BACKING_IFACE : PCI_BACKING_NONE;
     bk->iface = iface;
     bk->ctx = ctx;
+    bk->host_page = NULL;
+    bus_host_pages_changed(dev->bus);
+}
+
+void pci_bar_backing_host(pci_device_t *dev, int bar, uint8_t *(*host_page)(void *ctx, uint32_t off)) {
+    if (!dev || bar < 0 || bar >= PCI_BAR_SLOTS)
+        return;
+    dev->backing[bar].host_page = host_page;
+    g_pci_decode_gen++;
+    bus_host_pages_changed(dev->bus);
+}
+
+// Only the device's own host BARs are resolved again, where a window shows
+// them once; a window that aliases its PCI range is resolved again whole.
+void pci_bar_host_changed(pci_device_t *dev) {
+    pci_bus_t *bus = dev ? dev->bus : NULL;
+    if (!bus || !bus->cfg || !bus->cfg->memory_map)
+        return;
+    for (int i = 0; i < bus->window_count; i++) {
+        pci_window_t *w = &bus->window[i];
+        if (!w->host_mapped)
+            continue;
+        if ((uint64_t)w->pci_mask + 1u < w->size) {
+            w->host_mapped = false;
+            memory_decode_changed(bus->cfg->memory_map, w->map_base, w->size);
+            continue;
+        }
+        for (int b = 0; b < PCI_BAR_SLOTS; b++) {
+            uint32_t size = dev->backing[b].host_page && pci_cfg_bar_enabled(dev, b) ? pci_cfg_bar_size(dev, b) : 0;
+            uint32_t off = pci_cfg_bar_base(dev, b) - w->pci_base;
+            if (!size || off >= w->size)
+                continue;
+            memory_decode_changed(bus->cfg->memory_map, w->map_base + off, size < w->size - off ? size : w->size - off);
+        }
+    }
 }
 
 void pci_device_add_fixed_region(pci_device_t *dev, pci_space_t space, uint32_t base, uint32_t span,
@@ -586,9 +660,10 @@ void pci_device_add_fixed_region(pci_device_t *dev, pci_space_t space, uint32_t 
 // windows' decode tables and every resolved window page are dropped, and the
 // next access decodes from the header as it is now.
 void pci_device_regions_changed(pci_device_t *dev) {
-    (void)dev;
     memory_dev_entries_flush(); // resolved window pages may have moved
     g_pci_decode_gen++; // and the windows' decode tables
+    if (dev)
+        bus_host_pages_changed(dev->bus); // and the host pages
 }
 
 // === Buses and devices ======================================================
@@ -644,6 +719,7 @@ void pci_bus_remove_device(pci_bus_t *bus, pci_device_t *dev) {
     bus->dev[dev->device_num] = NULL;
     dev->bus = NULL;
     pci_device_regions_changed(dev);
+    bus_host_pages_changed(bus); // its host pages go with it
 }
 
 pci_device_t *pci_bus_device(pci_bus_t *bus, int device_num) {
@@ -838,14 +914,7 @@ static bool slot_entry_check_thunk(const void *slots, const char *model, const s
 }
 
 bool pci_slot_seat_valid(const pci_slot_decl_t *slots, const char *model, slot_opts_t *entry) {
-    char why[256];
-    if (card_slot_entry_valid(entry, entry->slot, slot_entry_check_thunk, slots, model, why, sizeof why))
-        return true;
-    if (!why[0])
-        LOG(0, "Error: the checkpoint's PCI slot %d entry is malformed", entry->slot);
-    else
-        LOG(0, "Error: the checkpoint's PCI slot %d: %s", entry->slot, why);
-    return false;
+    return card_slot_seat_valid(entry, slot_entry_check_thunk, slots, model, "PCI", false);
 }
 
 // A stand-in that seats takes the place of the display card it stands in for:
@@ -1021,10 +1090,25 @@ void pci_bus_reset(pci_bus_t *bus) {
 void pci_tick_vbl(config_t *cfg) {
     pci_device_t *devs[MACHINE_SLOTS_MAX];
     int n = slot_cards(cfg, devs, MACHINE_SLOTS_MAX);
+    uint64_t now = scheduler_cpu_cycles(cfg->scheduler);
     for (int i = 0; i < n; i++) {
-        if (devs[i]->ops && devs[i]->ops->on_vbl)
-            devs[i]->ops->on_vbl(devs[i], cfg);
+        pci_device_t *d = devs[i];
+        if (d->vbl_at && now > d->vbl_at)
+            d->vbl_period = now - d->vbl_at;
+        d->vbl_at = now;
+        if (d->ops && d->ops->on_vbl)
+            d->ops->on_vbl(d, cfg);
     }
+}
+
+uint64_t pci_card_frame_pos(const pci_device_t *dev, config_t *cfg, uint64_t *period) {
+    uint64_t p = dev->vbl_period;
+    if (!p)
+        p = cfg->machine && cfg->machine->freq >= 60u ? cfg->machine->freq / 60u : 1u;
+    *period = p;
+    uint64_t now = scheduler_cpu_cycles(cfg->scheduler);
+    // Never ticked (a device no VBL drives): the raster free-runs from zero.
+    return dev->vbl_at && now >= dev->vbl_at ? now - dev->vbl_at : now;
 }
 
 // === Slot interrupts ========================================================

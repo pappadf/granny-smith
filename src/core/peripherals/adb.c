@@ -2,16 +2,12 @@
 // Copyright (c) pappadf
 
 // adb.c
-// The ADB (Apple Desktop Bus): its keyboard and mouse, the bus-level command
-// dispatch the other transceivers (Egret, Cuda, the IIfx's IOP) share, and
-// the VIA-side transceiver of the Mac II family and the SE/30.
-//
-// The VIA-side transceiver hears each byte the OS shifts out (a command or
-// Listen data) and each port-B write (the ST0/ST1 state lines, bits 5:4); it
-// answers through the host link into VIA1's shift register and the vADBInt
-// line on port B bit 3.
-//
-// Keyboard (address 2) and mouse (address 3) are emulated as built-in ADB devices.
+// The ADB (Apple Desktop Bus) every ADB family shares: its keyboard
+// (address 2) and mouse (address 3), their registers, and the bus-level
+// command dispatch each machine's transceiver drives (adb.h).  The
+// transceivers are elsewhere: the II family's VIA-side one in
+// adb_transceiver.c, Egret and Cuda over adb_mcu_link.c, the IIfx's SWIM
+// IOP in iop_swim.c.
 
 // ============================================================================
 // Includes
@@ -19,19 +15,13 @@
 
 #include "adb.h"
 #include "checkpoint.h"
-#include "debug_mac.h"
 #include "host_input.h"
 #include "key_queue.h"
 #include "keyboard.h"
 #include "log.h"
-#include "machine_profile.h"
 #include "object.h"
-#include "object_order.h"
 #include "ring.h"
-#include "system.h"
 #include "value.h"
-
-#include <stdio.h>
 
 #include <assert.h>
 #include <stddef.h>
@@ -43,25 +33,6 @@
 // ============================================================================
 
 LOG_CLASS(adb_bus, .role = "adb");
-LOG_GATE(adb_transceiver); // the discrete VIA-side transceiver's sites
-
-// Delay (nanoseconds) before signalling shift-register completion after the OS
-// writes a command or Listen byte.  On real hardware the ADB transceiver clocks
-// 8 bits at ~38 µs each (~300 µs total).  We use a generous 800 µs to match the
-// approximate ADB attention-plus-command duration, ensuring the ROM's VBL handler
-// (which enables nested interrupts) has time to finish setting up ADB state
-// machine callback pointers before the completion interrupt fires (BUG-003).
-#define ADB_SHIFT_DELAY ((uint64_t)800 * 1000)
-
-// Delay (nanoseconds) before delivering the next reply byte via the VIA shift
-// register.  On real hardware the ADB transceiver completes a full command–
-// response cycle in ~3 ms (800 µs attention + 800 µs command + stop-to-start
-// time + 800 µs response data).  We use 2.64 ms to match the deferred-delivery
-// timing in keyboard.c (RX_TO_TX_DELAY = 330 * 8 * 1000 ns).  The delay must
-// be long enough for the ROM's VBL handler (which enables interrupts mid-flight)
-// to finish setting up the ADB state machine callback pointers before the next
-// SR interrupt fires.
-#define ADB_BYTE_DELAY (330 * 8 * 1000)
 
 // Default ADB device addresses assigned at power-on
 #define KBD_DEFAULT_ADDR   2
@@ -106,17 +77,6 @@ static const uint8_t k_mouse_reg1[8] = {'g', 's', 'm', 's', 0x00, 72, 0x01, 0x01
 #define CMD_TYPE_LISTEN    0x02
 #define CMD_TYPE_TALK      0x03
 
-// VIA1 port B bit assignments for ADB signalling
-#define ADB_INT_PIN 3 // vADBInt: active-low SRQ/end-of-transfer (bit 3)
-#define ADB_ST0_BIT 4 // ST0: ADB state bit 0 (bit 4)
-#define ADB_ST1_BIT 5 // ST1: ADB state bit 1 (bit 5)
-
-// ADB transaction state values (ST1:ST0)
-#define ADB_STATE_CMD  0 // Command phase: OS writes command byte to SR
-#define ADB_STATE_EVEN 1 // Even data byte
-#define ADB_STATE_ODD  2 // Odd data byte
-#define ADB_STATE_IDLE 3 // Idle; transceiver may auto-poll every ~11 ms
-
 // Keyboard event queue size (ring buffer capacity)
 // Mouse events waiting behind an unreported button change (adb_mouse_event)
 #define MOUSE_QUEUE_SIZE 16
@@ -153,26 +113,16 @@ struct adb_mouse_ev {
     int dx, dy;
 };
 
-// Full ADB transceiver state; plain data placed first so the checkpoint
-// boundary at offsetof(adb_t, host) works correctly (same pattern as keyboard.c)
+// The bus and its two devices; plain data first, so the checkpoint boundary
+// at offsetof(adb_t, scheduler) covers it
 struct adb {
-    // === Plain data (checkpointed via memcpy up to the `host` link) ===
+    // === Plain data (checkpointed via memcpy up to `scheduler`) ===
 
-    // Current VIA transaction state (0-3), extracted from port B bits 5:4
-    int state;
-
-    // Reply buffer for the current Talk command (8 bytes: an ADB register's
-    // most; the extended mouse sends 4, its Register 1 record 8)
-    uint8_t reply_buf[8]; // bytes to deliver to the OS
-    int reply_len; // valid bytes in reply_buf (0 = no device)
-    int reply_index; // index of next byte to deliver
-
-    // Listen accumulation: the OS shifts out data bytes for a Listen command
-    bool listen_active; // true while expecting Listen data via shift_cb
-    uint8_t listen_buf[2]; // accumulated data bytes from the OS
-    int listen_index; // how many Listen data bytes have been received
-    uint8_t listen_addr; // target device address for the current Listen
-    uint8_t listen_reg; // target register for the current Listen
+    // The reply the last Talk prepared (8 bytes: an ADB register's most; the
+    // extended mouse sends 4, its Register 1 record 8) and its length (0: no
+    // device answered)
+    uint8_t reply_buf[8];
+    int reply_len;
 
     // Keyboard event queue (ADB Register 0 bytes), and how many of its oldest
     // bytes a prepared Talk R0 reply already carries (kbd_peeked): they stay
@@ -217,65 +167,20 @@ struct adb {
     adb_device_t kbd;
     adb_device_t mouse;
 
-    // Set after the end-of-transfer dummy byte is delivered; cleared when
-    // a new command is decoded.  Prevents the EVEN/ODD handler from scheduling
-    // spurious deliveries during the ROM's data replay phase (BUG-006d).
-    bool dummy_sent;
-
-    // Address of the last Talk R0 target device; used by the auto-poll mechanism
-    // to repeat the last command while in idle state, matching the real ADB
-    // transceiver's behaviour.
-    uint8_t last_poll_addr;
-
-    // Whether the host's most recent command was a Talk R0.  Only then is
-    // there a command for the idle transceiver to repeat: after a Listen (an
-    // LED update, an address move), a Flush or a Talk R1-R3, a device with
-    // data shows as a Service Request and the host polls for it.  Linux 2.2's
-    // Mac II ADB driver files every idle-poll reply under the last command it
-    // sent; a keyboard report delivered after its Listen R2 came back tagged
-    // as register 2 and the key-down was dropped.
-    bool last_cmd_talk_r0;
-
     // Aborted-mouse-Talk recovery.  prepare_mouse_reply consumes the deltas it
-    // reports, but the ROM probes the mouse during its SRQ scan and may
-    // transition CMD->IDLE without ever fetching the reply; these fields let
-    // the IDLE handler put them back.  (The keyboard's bytes are only peeked
-    // until delivery: kbd_peeked.)
+    // reports, but a host may walk away from a Talk without fetching the reply
+    // (the Mac ROM's SRQ scan does, through the VIA-side transceiver); these
+    // fields let adb_reply_abandoned put them back.  (The keyboard's bytes are
+    // only peeked until delivery: kbd_peeked.)
     bool reply_from_mouse; // reply_buf holds freshly-consumed mouse deltas
     int mouse_reply_dx, mouse_reply_dy; // the consumed deltas (for abort restore)
     bool mouse_reply_unreported; // mouse_button_unreported before the reply (for abort restore)
 
-    // The most recently used ADB address, in the IOP ADB Driver ERS's sense:
-    // the one that answered the last autonomous auto-poll.  adb_autopoll_next
-    // anchors its scan here.  Plain data, so it checkpoints with the rest.
-    uint8_t autopoll_mru;
-
-    // The VIA-side transceiver's idle Talk: when the last one started (paces
-    // the next, adb_poll_wait_ns) and whether one is scheduled.
-    double idle_talk_start_ns;
-    bool idle_talk_pending;
-
-    // Shadow of the last VIA1 port-B output, for the ST-transition filter in
-    // adb_port_b_output.  It lived in four machine-state structs -- se30_t,
-    // iicx/iix, iici and q700 -- each with its own copy of the filter and,
-    // in three of the four, no comment saying what the filter was for.  None
-    // of those copies was checkpointed: all three initialisers set it to
-    // $30 at machine init and a restore simply got $30 back, whatever the
-    // VIA's actual ORB was.  Here it rides in adb_t's plain-data block and
-    // round-trips exactly.
-    uint8_t last_port_b;
-
     // === Connections and pointers last (not checkpointed) ===
-    // The VIA-side transceiver's link to VIA1's shift register (unconnected
-    // where Egret, Cuda or an IOP services the bus) and its vADBInt line
-    // (PB3, driven on every phase).
-    via_sr_link_t host;
-    line_t int_line;
     struct scheduler *scheduler;
-    sched_event_t ev_deliver, ev_shift_done, ev_idle_talk; // its event types (scheduler handles)
     // Fired when a device gets new data (adb_data)
     pulse_t data;
-    struct object *object, *bus_object; // the transceiver's node and its bus's, once attached
+    struct object *bus_object; // the bus's node, once attached
 };
 
 // ============================================================================
@@ -283,18 +188,15 @@ struct adb {
 // ============================================================================
 
 static void adb_reset(adb_t *adb);
-static void adb_deliver_next_byte(adb_t *adb);
-static void adb_deliver_next_byte_deferred(void *source, uint64_t data);
-static void adb_shift_complete_deferred(void *source, uint64_t data);
-
-static void adb_idle_talk_event(void *source, uint64_t data);
-static void device_data_arrived(adb_t *adb);
-static int report_bytes(const adb_t *adb, uint8_t addr);
-static void adb_decode_command(adb_t *adb, uint8_t cmd);
 
 // ============================================================================
 // Static Helpers
 // ============================================================================
+
+// A device has new data: the machine's transceiver hears it (adb_data)
+static void device_data_arrived(adb_t *adb) {
+    pulse_fire(&adb->data, 0);
+}
 
 // Queue one key transition under key_queue.h's full-queue policy; the bytes
 // a prepared reply already carries are never displaced.
@@ -354,16 +256,6 @@ static uint8_t encode_delta(int clamped) {
 // Drives the vADBInt line on VIA1 port B bit 3: high = idle/continue, low = SRQ/done.
 // On IOP-based machines (Macintosh IIfx) the ADB module is initialised with a
 // NULL VIA pointer because the SWIM IOP drives the bus directly; this is a no-op
-// in that case — IRQ delivery from RcvMsg[3] is the IOP's job.
-static void set_adb_int(adb_t *adb, bool high) {
-    line_drive(&adb->int_line, high);
-}
-
-// Extracts the ADB state (ST1:ST0) from a VIA1 port B output value
-static int extract_state(uint8_t port_b_val) {
-    // ST0 is bit 4, ST1 is bit 5; together they form a 2-bit state index
-    return (port_b_val >> ADB_ST0_BIT) & 0x03;
-}
 
 // Returns true if there is mouse or keyboard data worth reporting via auto-poll.
 static bool has_pending_data(const adb_t *adb) {
@@ -484,31 +376,24 @@ uint16_t adb_device_mask(const adb_t *adb) {
     return (uint16_t)((1u << (adb->kbd.address & 0x0F)) | (1u << (adb->mouse.address & 0x0F)));
 }
 
-// True if this address may be polled under `mask`.  A zero mask means the
-// host has not installed one, so nothing is excluded.
-static bool autopoll_addr_enabled(uint16_t mask, uint8_t addr) {
+// True if address `addr` is in `mask` (adb_device_mask's layout); a zero
+// mask means none was given, so nothing is excluded.
+static bool addr_in_mask(uint16_t mask, uint8_t addr) {
     return mask == 0 || (mask & (1u << addr)) != 0;
 }
 
-// The first address from `first` round that may be polled under `mask` and
-// has data, or -1.
-static int autopoll_first_with_data(const adb_t *adb, uint16_t mask, uint8_t first) {
-    for (int step = 0; step < 16; step++) {
-        uint8_t addr = (uint8_t)((first + step) & 0x0F);
-        if (autopoll_addr_enabled(mask, addr) && device_has_pending_data(adb, addr))
-            return addr;
-    }
-    return -1;
+bool adb_device_has_data(const adb_t *adb, uint8_t addr) {
+    return adb && device_has_pending_data(adb, addr);
 }
 
-// True if any address other than `except` is service-requesting under `mask`
-// (a zero mask: any address at all).
-// This is the model's stand-in for the ADB bus's Service Request line, which
-// nothing here drives: a device with data AND Register 3 bit 13 set is a
-// device that would be pulling SRQ low.
-static bool autopoll_others_pending(const adb_t *adb, uint16_t mask, uint8_t except) {
+// The model's stand-in for the ADB bus's Service Request line, which nothing
+// here drives: a device with data AND Register 3 bit 13 set is a device that
+// would be pulling SRQ low (see adb.h).
+bool adb_srq(const adb_t *adb, uint16_t mask, uint8_t except) {
+    if (!adb)
+        return false;
     for (uint8_t addr = 0; addr < 16; addr++) {
-        if (addr == except || !autopoll_addr_enabled(mask, addr))
+        if (addr == except || !addr_in_mask(mask, addr))
             continue;
         if (device_can_service_request(adb, addr))
             return true;
@@ -516,74 +401,12 @@ static bool autopoll_others_pending(const adb_t *adb, uint16_t mask, uint8_t exc
     return false;
 }
 
-// Which address an auto-poll would hear from now, or -1.
-static int autopoll_pick(const adb_t *adb, uint16_t enable_mask) {
-    uint8_t mru = (uint8_t)(adb->autopoll_mru & 0x0F);
-
-    // The Apple IOP ADB Driver ERS:
-    // "it will poll the most recently used device (which has its polling
-    // enable bit set) until it receives data, or until another device asserts
-    // Service Request.  To handle a service request, it will start polling
-    // all of the other devices ... in most recently used order until it hits
-    // one that returns data.  If after polling all of the enabled devices,
-    // SRQ is active, and no data was received from any of the devices, SRQ
-    // polling will continue, polling ALL device addresses, ignoring the
-    // enable mask."
-    //
-    // Three clauses, three scans.  The only liberty taken is that the ERS's
-    // per-address MRU CHAIN collapses to "start at the MRU address and go
-    // round": the chain is permuted only by which device replied, and with
-    // no SRQ line to make the intermediate hops observable, the order in
-    // which empty addresses are visited cannot be seen by any guest.  What
-    // IS observable -- who is re-polled, and who wins when two devices have
-    // data at once -- is exactly what the clauses below decide.
-    //
-    // Honouring the SRQ clause matters, and is not pedantry: without it the
-    // rule is "re-poll the MRU device", and a mouse in continuous motion
-    // always has data, so typing while dragging would never be delivered.
-    if (autopoll_addr_enabled(enable_mask, mru) && device_has_pending_data(adb, mru) &&
-        !autopoll_others_pending(adb, enable_mask, mru))
-        return mru; // Clause 1: the MRU device, and nobody else is asking.
-
-    // Clause 2: somebody else is asking (or the MRU has nothing) -- walk the
-    // others, MRU-relative, starting past the MRU address.
-    int answered = autopoll_first_with_data(adb, enable_mask, (uint8_t)((mru + 1) & 0x0F));
-
-    // Clause 3: nothing enabled answered.  If an address outside the mask has
-    // data, SRQ is still asserted as far as the bus is concerned, so poll
-    // everything.  (Skipped when there is no mask: that scan just ran.)
-    if (answered < 0 && enable_mask != 0)
-        answered = autopoll_first_with_data(adb, 0, (uint8_t)((mru + 1) & 0x0F));
-    return answered;
-}
-
 // The Register 0 report the device at `addr` sends: the extended mouse's is
 // 4 bytes, everything else's 2.
-static int report_bytes(const adb_t *adb, uint8_t addr) {
-    if (addr == adb->mouse.address && adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED)
+int adb_report_bytes(const adb_t *adb, uint8_t addr) {
+    if (adb && addr == adb->mouse.address && adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED)
         return 4;
     return 2;
-}
-
-uint64_t adb_autopoll_talk_ns(const adb_t *adb, uint16_t enable_mask) {
-    int addr = adb ? autopoll_pick(adb, enable_mask) : -1;
-    return addr < 0 ? 0 : adb_talk_ns(report_bytes(adb, (uint8_t)addr));
-}
-
-bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out) {
-    if (!adb || !cmd_out || !out_data || !len_out)
-        return false;
-    int addr = autopoll_pick(adb, enable_mask);
-    if (addr < 0)
-        return false;
-    uint8_t cmd = (uint8_t)((addr << 4) | 0x0C); // Talk register 0
-    int n = 0;
-    if (!adb_iop_transact(adb, cmd, NULL, 0, out_data, &n) || n <= 0)
-        return false;
-    *cmd_out = cmd;
-    *len_out = n;
-    adb->autopoll_mru = (uint8_t)addr;
-    return true;
 }
 
 // Resets all ADB devices to power-on defaults and clears all data queues
@@ -614,12 +437,8 @@ static void adb_reset(adb_t *adb) {
     adb->mouse_button_unreported = false;
     ring_clear(&adb->mouse_queue);
     adb->mouse_ext_identified = false;
-    adb->last_poll_addr = MOUSE_DEFAULT_ADDR;
 
-    adb->listen_active = false;
-    adb->listen_index = 0;
     adb->reply_len = 0;
-    adb->reply_index = 0;
 }
 
 // Returns the device record for the given ADB address, or NULL if unknown
@@ -801,22 +620,19 @@ static void prepare_kbd_reg2_reply(adb_t *adb) {
     adb->reply_len = 2;
 }
 
-// Configures a "no device" reply: zero bytes cause bit3=0 on the first SR interrupt
+// Configures a "no device" reply: nothing answers the Talk
 static void prepare_no_device_reply(adb_t *adb) {
-    // reply_len=0 means the first call to adb_deliver_next_byte() immediately
-    // sends a dummy byte with bit3=0, matching the OS "no-reply" detection path
+    // reply_len=0: no device drives the bus, and the transceiver sees the
+    // timeout
     adb->reply_len = 0;
-    adb->reply_index = 0;
 }
 
 // Prepares the reply buffer for a Talk command targeting the given address + register
 static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
-    adb->reply_index = 0;
-    // A previous reply's keyboard bytes not put back by an abort were taken
-    // (kbd_commit); prepare_mouse_reply re-sets reply_from_mouse when it
-    // consumes data.
-    kbd_commit(adb);
-    adb->reply_from_mouse = false;
+    // A previous reply's device data not put back by adb_reply_abandoned was
+    // taken; prepare_mouse_reply re-sets reply_from_mouse when it consumes
+    // data.
+    adb_reply_taken(adb);
 
     if (reg == 0) {
         // On real ADB hardware, a device with no new data does not drive the
@@ -867,15 +683,21 @@ static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
     }
 }
 
-// Applies the accumulated Listen bytes to the target device register
-static void apply_listen_data(adb_t *adb) {
-    if (adb->listen_index < 2) {
-        // Incomplete Listen data; OS must have aborted the transaction
-        LOG_OBJ(adb->bus_object, 1, "apply_listen_data: only %d bytes received, ignoring", adb->listen_index);
+// Applies a Listen's data bytes to the target device register
+void adb_listen(adb_t *adb, uint8_t cmd, const uint8_t *data, int n) {
+    if (!adb)
+        return;
+    uint8_t listen_addr = (cmd >> 4) & 0x0F;
+    uint8_t listen_reg = cmd & CMD_REG_MASK;
+    if (n < 2 || !data) {
+        // Incomplete Listen data; the host must have aborted the transaction
+        LOG_OBJ(adb->bus_object, 1, "adb_listen: only %d bytes received, ignoring", n < 0 ? 0 : n);
         return;
     }
+    // A register write is two bytes; anything after them is dropped
+    const uint8_t listen_buf[2] = {data[0], data[1]};
 
-    if (adb->listen_reg == 3) {
+    if (listen_reg == 3) {
         // Register 3.  The handler byte selects a COMMAND, not a value to
         // store (ADB spec; both the ROM's enumeration and Copland's
         // FullProbe depend on it):
@@ -891,10 +713,10 @@ static void apply_listen_data(adb_t *adb) {
         // "not a mouse" when it read R3 back after a move, and dropped the
         // device — its boot console's "ADB device @ 0 = 3-FE" was this
         // model talking.
-        adb_device_t *dev = find_device(adb, adb->listen_addr);
+        adb_device_t *dev = find_device(adb, listen_addr);
         if (dev) {
-            uint8_t new_addr = adb->listen_buf[0] & 0x0F;
-            uint8_t cmd_byte = adb->listen_buf[1];
+            uint8_t new_addr = listen_buf[0] & 0x0F;
+            uint8_t cmd_byte = listen_buf[1];
             switch (cmd_byte) {
             case 0x00:
                 // The $00 form is the one the Guide ties bit 13 to
@@ -904,9 +726,9 @@ static void apply_listen_data(adb_t *adb) {
                 // of $00... To enable the Service Request ability, set this
                 // bit to 1."  So this form moves the address AND sets SRQ.
                 LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: move to addr=%d, SRQ %s (handler preserved)",
-                        adb->listen_addr, new_addr, (adb->listen_buf[0] & 0x20) ? "on" : "off");
+                        listen_addr, new_addr, (listen_buf[0] & 0x20) ? "on" : "off");
                 dev->address = new_addr;
-                dev->srq_enabled = (adb->listen_buf[0] & 0x20) != 0;
+                dev->srq_enabled = (listen_buf[0] & 0x20) != 0;
                 break;
             case 0xFE:
                 // The collision-safe move.  Bit 13 is DELIBERATELY not taken
@@ -919,12 +741,12 @@ static void apply_listen_data(adb_t *adb) {
                 // here costs nothing if the guess is wrong, because the host
                 // has the $00 form when it means to change the bit.
                 LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: move to addr=%d (handler and SRQ preserved)",
-                        adb->listen_addr, new_addr);
+                        listen_addr, new_addr);
                 dev->address = new_addr;
                 break;
             case 0xFD:
             case 0xFF:
-                LOG_OBJ(adb->bus_object, 3, "listen R3 addr=%d: command 0x%02X (no state change)", adb->listen_addr,
+                LOG_OBJ(adb->bus_object, 3, "listen R3 addr=%d: command 0x%02X (no state change)", listen_addr,
                         cmd_byte);
                 break;
             default:
@@ -940,58 +762,54 @@ static void apply_listen_data(adb_t *adb) {
                 if (dev == &adb->mouse && cmd_byte != MOUSE_HANDLER_ID && cmd_byte != MOUSE_HANDLER_ID_200CPI &&
                     cmd_byte != MOUSE_HANDLER_ID_EXTENDED) {
                     LOG_OBJ(adb->bus_object, 2,
-                            "listen R3 addr=%d: handler 0x%02X not implemented by the mouse, kept 0x%02X",
-                            adb->listen_addr, cmd_byte, dev->handler);
+                            "listen R3 addr=%d: handler 0x%02X not implemented by the mouse, kept 0x%02X", listen_addr,
+                            cmd_byte, dev->handler);
                     break;
                 }
                 if (dev == &adb->kbd && cmd_byte != KBD_HANDLER_ID && cmd_byte != KBD_HANDLER_ID_EXTENDED) {
                     LOG_OBJ(adb->bus_object, 2,
                             "listen R3 addr=%d: handler 0x%02X not implemented by the keyboard, kept 0x%02X",
-                            adb->listen_addr, cmd_byte, dev->handler);
+                            listen_addr, cmd_byte, dev->handler);
                     break;
                 }
-                LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: handler 0x%02X adopted", adb->listen_addr, cmd_byte);
+                LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: handler 0x%02X adopted", listen_addr, cmd_byte);
                 dev->handler = cmd_byte;
                 if (dev == &adb->mouse)
                     adb->mouse_ext_identified = false; // a new driver: identified again by Register 1
                 break;
             }
         } else {
-            LOG_OBJ(adb->bus_object, 3, "listen R3 unknown addr=%d, ignoring", adb->listen_addr);
+            LOG_OBJ(adb->bus_object, 3, "listen R3 unknown addr=%d, ignoring", listen_addr);
         }
-    } else if (adb->listen_reg == 2 && adb->listen_addr == adb->kbd.address) {
+    } else if (listen_reg == 2 && listen_addr == adb->kbd.address) {
         // The keyboard's LEDs: bits 2:0 of Register 2's low byte, 0 = lit
-        adb->kbd_leds = adb->listen_buf[1] & 0x07;
+        adb->kbd_leds = listen_buf[1] & 0x07;
         adb->kbd_leds_written = true;
         LOG_OBJ(adb->bus_object, 3, "listen R2 kbd: LEDs %X", adb->kbd_leds);
     } else {
         // A register the device has no writable state in: accept and discard
-        LOG_OBJ(adb->bus_object, 3, "listen R%d addr=%d: no writable state, ignoring", adb->listen_reg,
-                adb->listen_addr);
+        LOG_OBJ(adb->bus_object, 3, "listen R%d addr=%d: no writable state, ignoring", listen_reg, listen_addr);
     }
 }
 
-// Decodes a command byte received from the VIA shift register and prepares the reply
-static void adb_decode_command(adb_t *adb, uint8_t cmd) {
+// Runs a command byte on the bus (see adb.h)
+int adb_command(adb_t *adb, uint8_t cmd, uint8_t reply[8]) {
+    if (!adb)
+        return 0;
     uint8_t addr = (cmd >> 4) & 0x0F;
     uint8_t type = (cmd >> 2) & 0x03;
     uint8_t reg = cmd & 0x03;
     static const char *type_names[] = {"SendReset", "Flush", "Listen", "Talk"};
 
-    LOG_OBJ(adb->bus_object, 3, "adb_decode_command: cmd=0x%02X (%s R%d) addr=%d", cmd, type_names[type], reg, addr);
+    LOG_OBJ(adb->bus_object, 3, "adb_command: cmd=0x%02X (%s R%d) addr=%d", cmd, type_names[type], reg, addr);
 
-    // Only a Talk R0 is repeated by the idle transceiver (see last_cmd_talk_r0)
-    adb->last_cmd_talk_r0 = (type == CMD_TYPE_TALK && reg == 0);
-
-    // Clear any previous reply and listen state before processing the new command
+    // Clear any previous reply before processing the new command
     adb->reply_len = 0;
-    adb->reply_index = 0;
-    adb->dummy_sent = false;
 
     if (cmd == 0x00) {
         // SendReset (broadcast) resets all devices to their default addresses
         adb_reset(adb);
-        return;
+        return 0;
     }
 
     switch (type) {
@@ -1036,489 +854,59 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd) {
         break;
 
     case CMD_TYPE_LISTEN:
-        // Arm the Listen accumulator; subsequent shift_cb calls will fill listen_buf
-        adb->listen_active = true;
-        adb->listen_index = 0;
-        adb->listen_addr = addr;
-        adb->listen_reg = reg;
+        // The data bytes follow (adb_listen)
         break;
 
     case CMD_TYPE_TALK:
-        // Build the reply buffer; bytes are delivered via output_cb state
-        // transitions.  Address 0 is the host's own and no device answers
+        // Build the reply.  Address 0 is the host's own and no device answers
         // there, so a Talk to it gets the no-reply (timeout) path like any
         // other empty address -- deliberately not special-cased.
         prepare_talk_reply(adb, addr, reg);
-        // Track the last Talk R0 target for auto-poll (the transceiver repeats it)
-        if (reg == 0)
-            adb->last_poll_addr = addr;
-        break;
+        memcpy(reply, adb->reply_buf, sizeof adb->reply_buf);
+        return adb->reply_len;
     }
-}
-
-// Delivers the next byte from the reply buffer via the VIA shift register.
-// Keeps vADBInt high while bytes remain; pulls it low on the final dummy cycle
-// so the OS recognises end-of-transfer and exits its fetch loop.
-static void adb_deliver_next_byte(adb_t *adb) {
-    if (adb->reply_index < adb->reply_len) {
-        // Real reply byte: keep vADBInt HIGH (deasserted) so the ROM's fetch
-        // loop continues.  The ROM's FDBShiftInt entry does BTST #3 on port B
-        // before jumping to the resume handler; bit3=HIGH (Z=0) means "no SRQ,
-        // normal data", while bit3=LOW (Z=1) signals SRQ/end-of-transfer.
-        uint8_t byte = adb->reply_buf[adb->reply_index++];
-        kbd_commit(adb); // the host is fetching the reply: its keyboard bytes are taken
-        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: byte[%d]=0x%02X (%d remaining)", adb->reply_index - 1, byte,
-                adb->reply_len - adb->reply_index);
-        set_adb_int(adb, true); // bit3=1 → continue fetching
-        adb->host.ops->shift_in(adb->host.peer, byte);
-    } else if (adb->reply_len == 0 && adb->state == ADB_STATE_ODD) {
-        // Second byte of a no-reply Talk.  The ROM's SR handler reads vADBInt
-        // per phase, not as one "done" line (universal ROM $40807002):
-        //   - first EVEN byte low  = the device did not answer ($4080 70DA,
-        //     fDBFlag bit 1); the byte is still read into the buffer
-        //   - first ODD byte low   = Service Request from some device
-        //     ($40807124: fDBFlag bit 2 + $15D bit 3 -> rescan every device)
-        //   - a later EVEN byte low = end of data -> completion routine
-        // So this byte must carry the bus's SRQ state, not "end of transfer":
-        // pulled low here after every idle poll, the ROM set its SRQ-pending
-        // bit each time and never left the scan loop ($408071F2) -- two
-        // explicit Talk R0s every 12 ms for the life of the machine, and no
-        // transceiver auto-poll at all.  The completion routine is never
-        // reached on this path either way (no-reply exits via $4080719C /
-        // $40807184), so the byte value is irrelevant.
-        bool srq = autopoll_others_pending(adb, 0, 0xFF); // any device at all
-        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: no-reply second byte (SRQ=%d)", srq);
-        adb->dummy_sent = true;
-        set_adb_int(adb, !srq);
-        adb->host.ops->shift_in(adb->host.peer, 0xFF);
-    } else {
-        // All reply bytes delivered (or reply_len=0 for "no device"):
-        // Send a dummy byte with vADBInt LOW (asserted) to signal end-of-transfer.
-        // The ROM sees bit3=LOW → BEQ at fetch exit → completion handler.
-        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: dummy byte (end-of-transfer)");
-        adb->dummy_sent = true; // suppress further deliveries during replay
-        set_adb_int(adb, false); // bit3=0 → stop fetching
-        adb->host.ops->shift_in(adb->host.peer, 0xFF);
-    }
-}
-
-// Scheduler callback that delivers the next ADB reply byte after a realistic delay.
-// On real hardware the ADB transceiver takes ~200 µs to clock 8 bits via CB1.
-// Deferring the delivery ensures the current interrupt handler has time to finish
-// and RTE before the next SR interrupt fires; without this delay the ROM's ADB
-// state machine sees uninitialised callback pointers (BUG-003).
-static void adb_deliver_next_byte_deferred(void *source, uint64_t data) {
-    (void)data;
-    adb_t *adb = (adb_t *)source;
-    adb_deliver_next_byte(adb);
-}
-
-// Scheduler callback that signals shift-register completion after the ADB
-// transceiver finishes clocking a command or Listen byte.  On real hardware the
-// transceiver drives CB1 to clock 8 bits through the VIA shift register;
-// when complete, the resulting edge on CB1 sets IFR_SR.  We simulate this by
-// feeding the byte back through via_input_sr() after ADB_SHIFT_DELAY ns.
-static void adb_shift_complete_deferred(void *source, uint64_t data) {
-    (void)data;
-    adb_t *adb = (adb_t *)source;
-    LOG_OBJ(adb->bus_object, 4, "adb_shift_complete_deferred: state=%d reply_len=%d reply_idx=%d", adb->state,
-            adb->reply_len, adb->reply_index);
-    // Feed back the current SR value to set IFR_SR; the VIA must be in shift-in
-    // mode (ACR mode 3) by now — the ROM switches from mode 7 to mode 3
-    // after writing SR.  The byte value does not matter; the ROM reads
-    // the actual command from memory, not from the shift register.
-    adb->host.ops->shift_in(adb->host.peer, adb->host.ops->read_sr(adb->host.peer));
-}
-
-// === The VIA-side transceiver's auto-poll ===================================
-//
-// In IDLE (state 3) the real transceiver repeats the last Talk R0 every ~11 ms
-// and interrupts only when a device answers -- or, when another device is
-// service-requesting, with SRQ.  The host sees only that interrupt, so the
-// model runs the idle Talk when there is something to hear: when a device
-// gets data while the bus is idle, and when the bus goes idle with data still
-// waiting (the rest of a motion, or a reply the ROM walked away from).  The
-// interrupt comes when that Talk would have finished on the bus.  A quiet bus
-// runs nothing.
-//
-// (A fixed 11 ms poll used to stand in for this, and since the ROM goes idle
-// after each Talk it issues to resume polling, it delayed every report by a
-// full poll, and the first report after an SRQ scan by two: ~29 ms.)
-static void xcvr_idle_talk(adb_t *adb) {
-    if (!via_sr_link_connected(&adb->host) || adb->state != ADB_STATE_IDLE || adb->idle_talk_pending ||
-        !has_pending_data(adb))
-        return;
-    // The polled device answers with its report; if it has nothing, the
-    // Talk times out and the transceiver sees another device's SRQ.  The
-    // Talk starts once a poll period is up since the last one (adb.h).
-    uint8_t addr = adb->last_poll_addr;
-    int bytes = adb->last_cmd_talk_r0 && device_has_pending_data(adb, addr) ? report_bytes(adb, addr) : 0;
-    adb_poll_schedule(adb->scheduler, adb->ev_idle_talk, &adb->idle_talk_start_ns, &adb->idle_talk_pending,
-                      ADB_POLL_PERIOD_NS, adb_talk_ns(bytes));
-}
-
-// Cancel a scheduled idle Talk: the ROM started a transaction of its own.
-static void xcvr_cancel_idle_talk(adb_t *adb) {
-    remove_event(adb->scheduler, adb->ev_idle_talk);
-    adb->idle_talk_pending = false;
-}
-
-// A device has new data: the VIA-side transceiver pulls SRQ and runs its idle
-// Talk, and a transceiver outside this file is told (adb_data).
-static void device_data_arrived(adb_t *adb) {
-    if (via_sr_link_connected(&adb->host) && adb->state == ADB_STATE_IDLE) {
-        set_adb_int(adb, false);
-        xcvr_idle_talk(adb);
-    }
-    pulse_fire(&adb->data, 0);
-}
-
-// The idle Talk has finished: the polled device's report is ready, so fire
-// IFR_SR with bit3=HIGH and let the ROM's FDBShiftInt handler fetch the bytes
-// via EVEN/ODD transitions -- or bit3=LOW for another device's SRQ.
-//
-// Important: the real transceiver always repeats the LAST Talk R0 command
-// issued by the ROM (tracked in last_poll_addr).  It does NOT choose which
-// device to poll.  If a non-active device has data, the transceiver signals
-// SRQ (bit3=LOW) during the idle response so the ROM's SRQ handler can
-// discover and poll the correct device.  Overriding the poll address broke
-// the SE/30 ROM's ADB state machine because the ROM's device-handler pointer
-// at $134(ADBBase) was set for last_poll_addr, not for the device we chose.
-//
-// The SR byte written here serves only as a wake-up: the ROM's FDBShiftInt
-// ISR uses IFR_SR to enter the handler but does not process the SR value as
-// data.  Actual reply bytes are read via EVEN/ODD port-B state transitions,
-// so reply_index must be 0 when the idle Talk completes.
-static void adb_idle_talk_event(void *source, uint64_t data) {
-    (void)data;
-    adb_t *adb = (adb_t *)source;
-    adb->idle_talk_pending = false;
-
-    LOG_OBJ(adb->bus_object, 4, "idle talk: entry state=%d pending=%d mouse_pending=%d mouse_btn=%d", adb->state,
-            has_pending_data(adb), adb->mouse_data_pending, adb->mouse_button);
-
-    // Only the VIA-side transceiver schedules this (xcvr_idle_talk); a
-    // machine whose ADB is Egret, Cuda or the IOP has no VIA here.
-    if (!via_sr_link_connected(&adb->host))
-        return;
-
-    // Stale event: the ROM started a transaction meanwhile
-    if (adb->state != ADB_STATE_IDLE)
-        return;
-
-    // Always repeat the last Talk R0 target, matching real transceiver behaviour.
-    uint8_t poll_addr = adb->last_poll_addr;
-    bool polled_device_has_data = adb->last_cmd_talk_r0 && device_has_pending_data(adb, poll_addr);
-
-    // There is something to do only if the polled device answers, or if some
-    // other device is SERVICE-REQUESTING.  The second half is where Register
-    // 3 bit 13 bites: a device the host has told to stop
-    // service-requesting has data nobody has asked for, and the transceiver
-    // stays quiet until that device is polled again.  Before bit 13 was real
-    // state the test here was has_pending_data(), which could not tell the
-    // difference.
-    // With no Talk R0 to repeat, the last-polled device's own data is an SRQ
-    // like anyone else's.
-    uint8_t srq_except = adb->last_cmd_talk_r0 ? poll_addr : 0xFF;
-    if (!polled_device_has_data && !autopoll_others_pending(adb, 0, srq_except)) {
-        // The real transceiver gets no response and stays quiet.  Don't fire
-        // IFR_SR — the ROM remains waiting, and so does the model: new data
-        // for the polled device schedules the next answer.
-        LOG_OBJ(adb->bus_object, 4, "idle talk: nothing to report");
-        return;
-    }
-
-    if (polled_device_has_data) {
-        // Last-polled device has data: prepare reply and fire IFR_SR with
-        // bit3=HIGH so the ROM's FDBShiftInt handler enters the data path.
-        // The ROM's exit/idle handler calls the device handler at $134(ADBBase),
-        // which was set up for last_poll_addr — so it matches correctly.
-        // The SR byte (0xFF) is a wake-up only; actual data is delivered via
-        // EVEN/ODD transitions starting from reply_index 0.
-        prepare_talk_reply(adb, poll_addr, 0);
-        LOG_OBJ(adb->bus_object, 3, "idle talk: addr=%d has data, signalling ROM", poll_addr);
-        adb->reply_index = 0;
-        adb->dummy_sent = false;
-        set_adb_int(adb, true); // bit3=HIGH → data available
-        adb->host.ops->shift_in(adb->host.peer, 0xFF); // wake-up byte fires IFR_SR
-    } else {
-        // Last-polled device has no data, but another device does (SRQ case).
-        // Signal SRQ (bit3=LOW) to prompt the ROM's SRQ handler to poll other
-        // devices and discover which one needs attention.
-        LOG_OBJ(adb->bus_object, 3, "idle talk: addr=%d no data, SRQ for other device", poll_addr);
-        adb->reply_len = 0;
-        adb->reply_index = 0;
-        set_adb_int(adb, false); // bit3=LOW → SRQ from another device
-        adb->host.ops->shift_in(adb->host.peer, 0xFF); // fire IFR_SR for the SRQ path
-    }
-}
-
-// ============================================================================
-// Lifecycle: Constructor
-// ============================================================================
-
-// The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(adb_t, host);
-
-// Allocates and initialises an ADB controller instance, optionally from a checkpoint
-// The host link's unconnected default (via.h): every operation a no-op
-static void link_none_shift_in(void *peer, uint8_t byte) {
-    (void)peer;
-    (void)byte;
-}
-static uint8_t link_none_read_sr(void *peer) {
-    (void)peer;
     return 0;
 }
-static void link_none_cancel_shift(void *peer) {
-    (void)peer;
-}
-static const via_sr_link_ops_t link_none = {
-    .shift_in = link_none_shift_in, .read_sr = link_none_read_sr, .cancel_shift = link_none_cancel_shift};
 
-adb_t *adb_init(struct scheduler *scheduler) {
-    adb_t *adb = (adb_t *)malloc(sizeof(adb_t));
-    if (!adb)
-        return NULL;
-    memset(adb, 0, sizeof(adb_t));
-
-    adb->host = (via_sr_link_t){.ops = &link_none}; // unconnected until the board connects it
-    adb->scheduler = scheduler;
-
-    // Register the deferred delivery event type for checkpoint save/restore
-    adb->ev_deliver = scheduler_new_event_type(scheduler, adb, "deliver", &adb_deliver_next_byte_deferred);
-
-    // Register the shift-complete event type (command/Listen byte completion)
-    adb->ev_shift_done = scheduler_new_event_type(scheduler, adb, "shift_done", &adb_shift_complete_deferred);
-
-    // Register the auto-poll event type (IDLE-state Talk R0 repetition)
-    adb->ev_idle_talk = scheduler_new_event_type(scheduler, adb, "idle_talk", &adb_idle_talk_event);
-
-    // Set device register 3 defaults and clear all queues/deltas
-    adb_reset(adb);
-    adb->state = ADB_STATE_IDLE;
-    adb->last_port_b = 0x30; // ADB ST1:ST0 idle = 11 (a load overwrites it with the saved value)
-
-    return adb;
-}
-
-// Load a saved ADB over one as built: its plain-data state (the pointers
-// stay as built).  vADBInt was restored as part of the VIA's block.
-void adb_load(adb_t *adb, checkpoint_t *checkpoint) {
-    checkpoint_load_prefix(checkpoint, adb, adb_t);
-    // The mouse queue's cursors index its ring and come from a file the
-    // user supplies: out of range, the queued events are dropped
-    if (!ring_valid(&adb->mouse_queue))
-        ring_clear(&adb->mouse_queue);
-    if (!ring_valid(&adb->kbd_queue) || adb->kbd_peeked > ring_count(&adb->kbd_queue))
-        kbd_queue_reset(adb);
-}
-
-// ============================================================================
-// Lifecycle: Destructor
-// ============================================================================
-
-// The host-side transceiver back to its power-on transport state: idle, no
-// transfer in flight, no auto-poll armed.  Without it the auto-poll timer the
-// running OS left armed keeps firing through the ROM's next start-up,
-// shifting stale bytes into a VIA that was just powered up.  Only a power
-// cycle calls it (adb_power_on): nothing we hold puts the transceiver on the
-// /RESET net.
-static void adb_transceiver_reset(adb_t *adb) {
+// The last Talk's reply reached the host (see adb.h)
+void adb_reply_taken(adb_t *adb) {
     if (!adb)
         return;
-    remove_event(adb->scheduler, adb->ev_deliver);
-    remove_event(adb->scheduler, adb->ev_shift_done);
-    xcvr_cancel_idle_talk(adb);
-    adb->state = ADB_STATE_IDLE;
-    adb->listen_active = false;
-    adb->listen_index = 0;
-    adb->reply_len = 0;
-    adb->reply_index = 0;
-    adb->dummy_sent = false;
-    adb->last_port_b = 0x30; // ST1:ST0 idle, as adb_init leaves it
-    set_adb_int(adb, true); // vADBInt deasserted, as on a cold boot
+    kbd_commit(adb);
+    adb->reply_from_mouse = false;
 }
 
-// See adb.h.  The device half is adb_reset, which is also what an ADB
-// SendReset does; a machine reset leaves the devices alone because they are
-// not on the board's /RESET net, but a power cycle takes their power away.
-void adb_power_on(adb_t *adb) {
+// The last Talk's reply was never fetched (see adb.h): what it took from its
+// device goes back.  A real ADB device keeps unread data until the host
+// reads it.
+void adb_reply_abandoned(adb_t *adb) {
     if (!adb)
         return;
-    adb_transceiver_reset(adb);
-    adb_reset(adb);
-    adb->autopoll_mru = 0;
-}
-
-// Frees all resources associated with an ADB controller instance
-void adb_delete(adb_t *adb) {
-    if (!adb)
-        return;
-    // Four callbacks are scheduled with `adb` as their source; drop them all
-    // before the controller is freed.
-    scheduler_forget_source(adb->scheduler, adb);
-    object_destroy(&adb->bus_object);
-    object_destroy(&adb->object);
-    free(adb);
-}
-
-// ============================================================================
-// Lifecycle: Checkpointing
-// ============================================================================
-
-// Saves plain ADB state (up to the `host` link) to a checkpoint
-void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint) {
-    if (!adb || !checkpoint)
-        return;
-    checkpoint_save_prefix(checkpoint, adb, adb_t);
-}
-
-// ============================================================================
-// VIA Callback Hooks
-// ============================================================================
-
-// Called by the machine's VIA port-B output callback when the OS changes ST0/ST1.
-//
-// On the SE/30 the VIA shift register operates in mode 7 (shift-out under
-// external clock driven by the ADB transceiver).  Rather than waiting for the
-// VIA's internal sr_shift_complete callback (which fires for every SR write,
-// even spurious ones during interrupt handling), we read VIA SR directly at
-// each CMD and Listen-data transition.  This matches real hardware where the
-// ADB transceiver controls shift timing via CB1 (BUG-004).
-void adb_port_b_output(adb_t *adb, uint8_t value) {
-    // ST-transition filter.  The ROM bit-bangs the RTC on PB0-PB2 without
-    // intending to touch ST1:ST0 on PB5:PB4, and on real hardware the
-    // transceiver ignores writes where the ST lines do not change
-    // electrically (BUG-004).  Four machines each carried this test in their
-    // VIA1 port-B callback; only se30.c carried the reason.  It belongs
-    // here, where the ST lines are what the module is about.
-    const uint8_t st_mask = 0x30; // PB5:PB4 = ST1:ST0
-    bool st_changed = ((value ^ adb->last_port_b) & st_mask) != 0;
-    adb->last_port_b = value;
-    if (!st_changed)
-        return;
-
-    int new_state = extract_state(value);
-    adb->state = new_state;
-
-    LOG_OBJ(adb->bus_object, 4, "adb_port_b_output: port_b=0x%02X new_state=%d reply_len=%d reply_idx=%d", value,
-            new_state, adb->reply_len, adb->reply_index);
-
-    switch (new_state) {
-    case ADB_STATE_CMD:
-        // A new command is starting; abort any partially received Listen data.
-        // Read the command byte directly from the VIA shift register.  The ROM
-        // pre-loads SR (via adb_start_xfer) before writing port B to CMD, so
-        // the byte is already available.  We read it here instead of relying
-        // on the VIA's sr_shift_complete callback, because the ROM sometimes
-        // writes SR while ACR is still in mode 7 during interrupt handling,
-        // which would cause spurious sr_shift_complete firings (BUG-004).
-        adb->listen_active = false;
-        adb->listen_index = 0;
-        // Cancel the VIA's generic shift-complete timer; ADB reads SR directly
-        // and controls completion timing via adb_shift_complete_deferred.
-        adb->host.ops->cancel_shift(adb->host.peer);
-        // Deassert vADBInt (set HIGH) at the start of every new command.
-        // The previous transaction's deliver_next_byte may have left vADBInt
-        // LOW to signal end-of-transfer; the ROM checks bit 3 during the CMD
-        // completion interrupt and takes different paths depending on its state.
-        // On real hardware the ADB transceiver deasserts vADBInt when it sees
-        // a new attention pulse from the host (BUG-004).
-        set_adb_int(adb, true);
-        adb_decode_command(adb, adb->host.ops->read_sr(adb->host.peer));
-        // Cancel any stale reply delivery or auto-poll from a previous
-        // transaction, then schedule a deferred completion event that fires
-        // IFR_SR well after the VBL handler has finished setting up ADB state
-        // machine callbacks.
-        remove_event(adb->scheduler, adb->ev_deliver);
-        remove_event(adb->scheduler, adb->ev_shift_done);
-        xcvr_cancel_idle_talk(adb);
-        scheduler_new_cpu_event(adb->scheduler, adb->ev_shift_done, 0, 0, ADB_SHIFT_DELAY);
-        break;
-
-    case ADB_STATE_EVEN:
-    case ADB_STATE_ODD:
-        if (adb->listen_active) {
-            // Listen data phase: read the data byte directly from VIA SR
-            // (same rationale as CMD — avoid spurious sr_shift_complete).
-            adb->host.ops->cancel_shift(adb->host.peer);
-            uint8_t byte = adb->host.ops->read_sr(adb->host.peer);
-            if (adb->listen_index < 2)
-                adb->listen_buf[adb->listen_index++] = byte;
-            if (adb->listen_index == 2) {
-                adb->listen_active = false;
-                apply_listen_data(adb);
-            }
-            remove_event(adb->scheduler, adb->ev_shift_done);
-            scheduler_new_cpu_event(adb->scheduler, adb->ev_shift_done, 0, 0, ADB_SHIFT_DELAY);
-        } else {
-            // Reply phase: schedule delivery of the next reply byte after a
-            // realistic ADB bus delay.  The delivery is deferred so the current
-            // SR interrupt handler can finish and RTE before the next IFR_SR
-            // fires.  Without this delay the ROM's ADB state machine reads
-            // uninitialised callback pointers (BUG-003).
-            remove_event(adb->scheduler, adb->ev_deliver);
-            scheduler_new_cpu_event(adb->scheduler, adb->ev_deliver, 0, 0, ADB_BYTE_DELAY);
-        }
-        break;
-
-    case ADB_STATE_IDLE:
-        // Transaction complete: cancel any stale events from the previous
-        // transaction and schedule a new auto-poll.  The real ADB transceiver
-        // repeats the last Talk R0 command every ~11 ms while in IDLE state.
-        //
-        // Cancel stale shift-complete and byte-delivery events from a previous
-        // CMD or EVEN/ODD phase.  If the ROM transitions CMD→IDLE without
-        // fetching reply data (aborted Talk during SRQ scan), a pending
-        // shift_complete_deferred would fire spuriously and confuse the ROM's
-        // ADB state machine, preventing subsequent auto-polls from working.
-        remove_event(adb->scheduler, adb->ev_shift_done);
-        remove_event(adb->scheduler, adb->ev_deliver);
-        //
-        // Detect aborted Talk: if a reply was prepared (reply_len > 0) but no
-        // bytes were fetched by the ROM (reply_index == 0 and no dummy sent),
-        // the ROM went CMD→IDLE without reading the data.  This happens during
-        // the SE/30 ROM's SRQ scan when timing doesn't match the ROM's
-        // expectations.  Recover the un-fetched data so the next auto-poll can
-        // re-present it; without this a transition is lost forever.
-        if (adb->reply_len > 0 && adb->reply_index == 0 && !adb->dummy_sent) {
-            if (adb->kbd_peeked) {
-                // The aborted Talk was a Talk R0 to the keyboard: the bytes it
-                // peeked were never taken, so they are re-presented next poll.
-                // A real ADB keyboard keeps unread data until the host reads it.
-                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted kbd Talk, re-presenting %d byte(s)", adb->kbd_peeked);
-                adb->kbd_peeked = 0;
-            } else if (adb->reply_from_mouse) {
-                // Put the consumed deltas back into the accumulators
-                // (additive — new motion may have arrived since the prepare).
-                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted mouse Talk, restoring deltas (dx=%d dy=%d)",
-                        adb->mouse_reply_dx, adb->mouse_reply_dy);
-                adb->mouse_dx += adb->mouse_reply_dx;
-                adb->mouse_dy += adb->mouse_reply_dy;
-                adb->mouse_button_unreported = adb->mouse_reply_unreported;
-                adb->reply_from_mouse = false;
-                adb->mouse_data_pending = true;
-            } else {
-                // A register read (Talk R2 / R3) consumes nothing, so there is
-                // nothing to put back -- and no device gains data from it.
-                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted register Talk (reply_len=%d), nothing to restore",
-                        adb->reply_len);
-            }
-        }
-        xcvr_cancel_idle_talk(adb);
-        set_adb_int(adb, !has_pending_data(adb));
-        xcvr_idle_talk(adb); // data still waiting: the idle Talk hears it
-        break;
+    if (adb->kbd_peeked) {
+        // A Talk R0 to the keyboard: the bytes it peeked were never taken,
+        // so they are re-presented next poll
+        LOG_OBJ(adb->bus_object, 3, "aborted kbd Talk, re-presenting %d byte(s)", adb->kbd_peeked);
+        adb->kbd_peeked = 0;
+    } else if (adb->reply_from_mouse) {
+        // Put the consumed deltas back into the accumulators (additive --
+        // new motion may have arrived since the prepare)
+        LOG_OBJ(adb->bus_object, 3, "aborted mouse Talk, restoring deltas (dx=%d dy=%d)", adb->mouse_reply_dx,
+                adb->mouse_reply_dy);
+        adb->mouse_dx += adb->mouse_reply_dx;
+        adb->mouse_dy += adb->mouse_reply_dy;
+        adb->mouse_button_unreported = adb->mouse_reply_unreported;
+        adb->reply_from_mouse = false;
+        adb->mouse_data_pending = true;
+    } else {
+        // A register read (Talk R2 / R3) consumes nothing, so there is
+        // nothing to put back -- and no device gains data from it
+        LOG_OBJ(adb->bus_object, 3, "aborted register Talk (reply_len=%d), nothing to restore", adb->reply_len);
     }
 }
-
-// ============================================================================
-// Operations (Public API)
-// ============================================================================
 
 // Enqueues a host keyboard event into the ADB keyboard queue in Register 0 format.
 // Bit 7 = key-up flag; bits 6-0 = ADB virtual key code.  Auto-repeat is suppressed.
+
 void adb_keyboard_event(adb_t *adb, key_event_t event, int key) {
     LOG_OBJ(adb->bus_object, 3, "adb_keyboard_event: %s key=0x%02X", event == key_down ? "key_down" : "key_up", key);
 
@@ -1549,7 +937,7 @@ void adb_keyboard_event(adb_t *adb, key_event_t event, int key) {
     if (event == key_up)
         byte |= 0x80;
 
-    kbd_enqueue(adb, byte); // tells the transceiver (device_data_arrived)
+    kbd_enqueue(adb, byte); // tells the transceiver (adb_data)
 }
 
 // The button level the host last asked for: the newest queued event's, or the
@@ -1611,14 +999,6 @@ pulse_t *adb_data(adb_t *adb) {
     return &adb->data;
 }
 
-via_sr_link_t *adb_host_link(adb_t *adb) {
-    return &adb->host;
-}
-
-line_t *adb_int_line(adb_t *adb) {
-    return &adb->int_line;
-}
-
 // Injects mouse movement deltas without changing the current button state.
 // Used by set-mouse to move the cursor through the ADB hardware path.
 void adb_mouse_move(adb_t *adb, int dx, int dy) {
@@ -1647,79 +1027,112 @@ bool adb_keyboard_input_pending(const adb_t *adb) {
     return adb && !kbd_queue_empty(adb);
 }
 
+// True while the keyboard holds a key transition the host has not read: one
+// queued, or one a prepared Talk R0 reply carries that has not been fetched
+// (kbd_peeked -- an aborted Talk re-presents it).  keyboard.type holds its
+// next transition back until this is false, so each lands in a report of
+// its own.
+bool adb_keyboard_report_waiting(const adb_t *adb) {
+    return adb && ring_count(&adb->kbd_queue) > 0;
+}
+
 // True while host mouse input waits for the guest: motion or a button
 // change not yet carried by a Talk R0, or events queued behind one.
 bool adb_mouse_input_pending(const adb_t *adb) {
     return adb && (adb->mouse_data_pending || !ring_empty(&adb->mouse_queue));
 }
 
-// IOP-based ADB transaction (Macintosh IIfx).  See adb.h for the protocol
-// background.  Runs the same Talk / Listen / Reset / Flush dispatch as the
-// VIA-shift path but returns the Talk reply by value instead of clocking
-// it out byte-by-byte through via_input_sr().
-//
-// Note: this reuses adb_decode_command() — which leaves a few internal
-// fields (reply_buf, listen_active, listen_addr/reg) set up as if a real
-// VIA Talk/Listen were in progress.  That's fine because the SWIM IOP
-// firmware on real hardware drives each transaction to completion before
-// the next host kick, so the next call's adb_decode_command() clears the
-// stale state on entry.
-bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data,
-                      int *out_data_len) {
+// One transaction run to completion (see adb.h): a transceiver that talks to
+// the host in packets delivers a Talk's reply at once.
+bool adb_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_data_len, uint8_t *out_data,
+                  int *out_data_len) {
     if (!adb || !out_data || !out_data_len)
         return false;
     *out_data_len = 0;
 
     uint8_t type = (cmd >> 2) & 0x03;
-
-    // Run the existing command dispatch.  This populates adb->reply_buf
-    // for Talk, sets listen_active/listen_addr/listen_reg for Listen,
-    // or runs Reset / Flush in place.
-    adb_decode_command(adb, cmd);
+    uint8_t reply[8];
+    int n = adb_command(adb, cmd, reply);
 
     if (type == CMD_TYPE_TALK) {
-        if (adb->reply_len == 0)
+        if (n == 0)
             return false; // no device at this address
-        // Bound by the SOURCE: reply_buf is 8 bytes, the most an ADB
-        // register holds and the size of the caller's buffer.
-        int n = adb->reply_len;
-        if (n > (int)sizeof adb->reply_buf)
-            n = (int)sizeof adb->reply_buf;
-        memcpy(out_data, adb->reply_buf, (size_t)n);
+        memcpy(out_data, reply, (size_t)n);
         *out_data_len = n;
-        kbd_commit(adb); // this path delivers the reply at once
-        // Drain the reply buffer so a follow-up Talk poll on the same
-        // address with no new data returns NoReply (matches real-hw
-        // autopoll behaviour — devices only respond once per change).
+        adb_reply_taken(adb); // delivered at once
+        // A follow-up Talk on the same address with no new data returns
+        // NoReply: devices only respond once per change
         adb->reply_len = 0;
-        adb->reply_index = 0;
         return true;
     }
 
-    if (type == CMD_TYPE_LISTEN) {
-        // adb_decode_command set listen_active/listen_addr/listen_reg.
-        // Feed the IOP-supplied data into listen_buf[] and run the same
-        // apply_listen_data() the VIA-shift path uses.
-        int n = in_data_len;
-        if (n < 0)
-            n = 0;
-        if (n > (int)sizeof adb->listen_buf)
-            n = (int)sizeof adb->listen_buf;
-        if (in_data && n > 0)
-            memcpy(adb->listen_buf, in_data, (size_t)n);
-        adb->listen_index = n;
-        apply_listen_data(adb);
-        adb->listen_active = false;
-        return true;
-    }
+    if (type == CMD_TYPE_LISTEN)
+        adb_listen(adb, cmd, in_data, in_data_len);
 
-    // SendReset / Flush: dispatched by adb_decode_command(), no reply data.
+    // SendReset / Flush ran in adb_command; no reply data
     return true;
 }
 
-// === The transceiver as an object ============================================
+// ============================================================================
+// Lifecycle
+// ============================================================================
 
-// The transceiver's lifecycle: its block, and a fresh machine's devices.
+// The checkpointed plain-data prefix, up to the first host pointer
+CHECKPOINT_PREFIX(adb_t, scheduler);
+
+// Creates the bus with its devices at their power-on defaults
+adb_t *adb_init(struct scheduler *scheduler) {
+    adb_t *adb = (adb_t *)calloc(1, sizeof(adb_t));
+    if (!adb)
+        return NULL;
+    adb->scheduler = scheduler;
+    // Set device register 3 defaults and clear all queues/deltas
+    adb_reset(adb);
+    return adb;
+}
+
+// Load a saved ADB over one as built: its plain-data state (the pointers
+// stay as built).
+void adb_load(adb_t *adb, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, adb, adb_t);
+    // The mouse queue's cursors index its ring and come from a file the
+    // user supplies: out of range, the queued events are dropped
+    if (!ring_valid(&adb->mouse_queue))
+        ring_clear(&adb->mouse_queue);
+    if (!ring_valid(&adb->kbd_queue) || adb->kbd_peeked > ring_count(&adb->kbd_queue))
+        kbd_queue_reset(adb);
+    if (adb->reply_len < 0 || adb->reply_len > (int)sizeof adb->reply_buf)
+        adb->reply_len = 0;
+}
+
+// See adb.h.  The devices are adb_reset, which is also what an ADB SendReset
+// does; a machine reset leaves them alone because they are not on the
+// board's /RESET net, but a power cycle takes their power away.
+void adb_power_on(adb_t *adb) {
+    if (adb)
+        adb_reset(adb);
+}
+
+// Frees the bus
+void adb_delete(adb_t *adb) {
+    if (!adb)
+        return;
+    object_destroy(&adb->bus_object);
+    free(adb);
+}
+
+// Saves plain ADB state (up to the `scheduler` pointer) to a checkpoint
+void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint) {
+    if (!adb || !checkpoint)
+        return;
+    checkpoint_save_prefix(checkpoint, adb, adb_t);
+}
+
+// ============================================================================
+// The bus as an object
+// ============================================================================
+
+// The bus's lifecycle: its block, and a fresh machine's devices.
 static void adb_life_save(void *self, checkpoint_t *cp) {
     adb_checkpoint((adb_t *)self, cp);
 }
@@ -1731,23 +1144,8 @@ static void adb_life_power_on(void *self) {
 }
 static const object_life_t adb_bus_life = {.save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
 
-// The bus's events: a reply's delivery, the idle auto-poll and a byte's shift (each saved)
-static const event_decl_t adb_events[] = {
-    {"deliver",    true },
-    {"idle_talk",  true },
-    {"shift_done", true },
-    {NULL,         false}
-};
-
-const class_desc_t adb_transceiver_class = {
-    .events = adb_events,
-    .name = "adb_transceiver",
-    .doc = "The discrete ADB transceiver, driven through VIA1's shift register and port B",
-};
-
-// The bus carries the block: its devices' state and the transaction in flight.
+// The bus carries the block: its devices' state and the reply in flight.
 static const class_desc_t adb_bus_class = {
-    .events = adb_events,
     .name = "adb_bus",
     .role = "adb",
     .doc = "The Apple Desktop Bus and the devices on it",
@@ -1758,18 +1156,7 @@ void adb_bus_made(struct object_emit *e) {
     object_emit_child(e, "adb", &adb_bus_class, NULL);
 }
 
-// Attach the transceiver and its bus (see the header).
-struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name) {
-    if (!adb || !parent || adb->object)
-        return adb ? adb->object : NULL;
-    adb->object = object_claim(&adb_transceiver_class, adb, name, parent);
-    if (!adb->object)
-        return NULL;
-    adb_attach_bus(adb, adb->object);
-    return adb->bus_object;
-}
-
-// Attach the bus alone (see the header).
+// Attach the bus (see the header).
 struct object *adb_attach_bus(adb_t *adb, struct object *parent) {
     if (!adb || !parent || adb->bus_object)
         return adb ? adb->bus_object : NULL;
@@ -1785,4 +1172,8 @@ struct object *adb_attach_bus(adb_t *adb, struct object *parent) {
 void adb_detach_bus(adb_t *adb) {
     if (adb && adb->bus_object)
         object_detach(adb->bus_object);
+}
+
+struct object *adb_bus_object(adb_t *adb) {
+    return adb ? adb->bus_object : NULL;
 }

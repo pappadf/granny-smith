@@ -83,7 +83,7 @@ fail=0
 outs=()
 # A floppy for the image objects, write-protected, in every model with a
 # floppy controller
-FLOPPY="$TEST_DATA/systems/System_6_0_8.dsk"
+FLOPPY="$TEST_DATA/systems/System_6_0_5.dsk"
 
 for entry in $MODELS; do
     IFS=: read -r model romfile cards <<<"$entry"

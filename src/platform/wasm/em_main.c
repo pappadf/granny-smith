@@ -44,6 +44,7 @@
 #include "checkpoint_machine.h"
 #include "core_init.h"
 #include "cpu.h"
+#include "host_input.h"
 #include "host_keys.h"
 #include "json_escape.h"
 #include "keyboard.h"
@@ -52,6 +53,7 @@
 #include "log.h"
 #include "log_wire.h"
 #include "machine.h"
+#include "media.h"
 #include "memory.h"
 #include "mouse.h"
 #include "platform.h"
@@ -63,8 +65,8 @@
 #include "scheduler.h"
 #include "shell.h"
 #include "status.h"
-#include "storage_util.h"
 #include "system.h"
+#include "vbuf.h"
 #include "vrom.h"
 #include "watch.h"
 #include "record/record.h"
@@ -1158,7 +1160,7 @@ static bool g_storage_persistent = true;
 int main(void) {
     // No signal handlers: the browser delivers none (the page stops the
     // machine with gsEval('machine.scheduler.stop'), like every other JS->C call).
-    debug_set_failure_hook(em_assertion_callback);
+    gs_assert_set_failure_hook(em_assertion_callback);
 
     // Single OPFS mount at /opfs — everything under it persists.
     // The root stays memory-backed (wasmfs_create_opfs_backend() cannot run

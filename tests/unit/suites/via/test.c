@@ -79,6 +79,8 @@ static uint64_t s_cycles;
 static event_callback_t s_armed_cb;
 static void *s_armed_src;
 static uint64_t s_armed_cycles; // the delay of the most recent arm
+static uint64_t s_armed_at; // the cycle the most recent arm is due at
+static uint64_t s_deadline; // the cycle the event being fired was due at
 
 sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name,
                                        event_callback_t callback) {
@@ -102,7 +104,30 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     s_armed_cb = callback;
     s_armed_src = source;
     s_armed_cycles = cycles;
+    s_armed_at = s_cycles + cycles;
     return NULL;
+}
+// A re-arm from the deadline: the delay is reported from that deadline.
+event_t *scheduler_new_cpu_event_at(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t when) {
+    (void)sch;
+    (void)data;
+    s_armed_cb = stub_ev_callback(ev_);
+    s_armed_src = stub_ev_source(ev_);
+    s_armed_cycles = when - s_deadline;
+    s_armed_at = when;
+    return NULL;
+}
+uint64_t scheduler_event_deadline(scheduler_t *sch) {
+    (void)sch;
+    return s_deadline;
+}
+// The armed event, when it is of type `ev`, is due at s_armed_at.
+bool scheduler_event_due(const scheduler_t *sch, sched_event_t ev, uint64_t *when) {
+    (void)sch;
+    if (!s_armed_cb || stub_ev_callback(ev) != s_armed_cb)
+        return false;
+    *when = s_armed_at;
+    return true;
 }
 void remove_event(scheduler_t *sch, sched_event_t ev_) {
     event_callback_t callback = stub_ev_callback(ev_);
@@ -141,7 +166,9 @@ void object_attach(struct object *parent, struct object *child) {
 }
 // A device's constructor claims its node (object_claim): no engine here, so
 // it makes one as object_new does.
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent) {
+    (void)node; // no engine here: always a new node
     struct object *o = object_new(cls, instance_data, name);
     if (o && parent)
         object_attach(parent, o);
@@ -223,7 +250,7 @@ static void pb_sink(void *ctx, uint8_t level, uint8_t changed) {
 
 // A VIA with its ports, shift register and interrupt connected to the sinks
 static via_t *new_via(const char *name) {
-    via_t *via = via_init(NULL, 1, name);
+    via_t *via = via_init(NULL, NULL, 1, name);
     if (!via)
         return NULL;
     port8_connect(via_port(via, 0), pa_sink, NULL, 0);
@@ -262,6 +289,7 @@ static void fire_armed(void) {
     void *src = s_armed_src;
     ASSERT_TRUE(cb != NULL);
     s_armed_cb = NULL;
+    s_deadline = s_armed_at; // the cycle the event was due at
     cb(src, 0);
 }
 
@@ -539,7 +567,7 @@ TEST(test_timer_armed_at_cycle_zero_still_counts) {
 // write, a free-run period of N + 2, the counter reading $FFFF for one cycle
 // between 0 and the reload.  VIA clock = CPU / 10 here.
 TEST(test_t1_timing_n_plus_1_5_and_n_plus_2) {
-    via_t *via = via_init(NULL, 10, "via_timing");
+    via_t *via = via_init(NULL, NULL, 10, "via_timing");
     ASSERT_TRUE(via != NULL);
     s_cycles = 1000;
     wr(via, REG_ACR, 0x40); // free-run
@@ -557,6 +585,49 @@ TEST(test_t1_timing_n_plus_1_5_and_n_plus_2) {
     ASSERT_EQ_INT(via_timer_counter(via, 0), 0xFFFF);
     s_cycles += 10;
     ASSERT_EQ_INT(via_timer_counter(via, 0), 16);
+    via_delete(via);
+}
+
+// A free-run reload is dated from the time-out the event was due at, not
+// from when the dispatch ran (CORE-005): an event fired some cycles late (a
+// sprint's overshoot) leaves the period at exactly N + 2, and the counter
+// reads as if the reload had happened on time.
+TEST(test_t1_free_run_reloads_from_deadline) {
+    via_t *via = via_init(NULL, NULL, 10, "via_deadline");
+    ASSERT_TRUE(via != NULL);
+    s_cycles = 1000;
+    wr(via, REG_ACR, 0x40); // free-run
+    wr(via, REG_T1C_L, 0x10);
+    wr(via, REG_T1C_H, 0x00); // N = 16: the time-out at 1000 + 175
+    ASSERT_EQ_INT((int)s_armed_at, 1175);
+    s_cycles = 1175 + 7; // dispatched 7 cycles late
+    fire_armed();
+    ASSERT_EQ_INT((int)s_armed_at, 1175 + (16 * 10) + 20); // N + 2 after the time-out
+    s_cycles = 1175 + 10 + 3 * 10; // three cycles after the reload
+    ASSERT_EQ_INT(via_timer_counter(via, 0), 13);
+    // Each further period is N + 2 from the last deadline, however late
+    s_cycles = s_armed_at + 9;
+    fire_armed();
+    ASSERT_EQ_INT((int)s_armed_at, 1175 + 2 * ((16 * 10) + 20));
+    via_delete(via);
+}
+
+// A guest access between a timer's due cycle and its dispatch sees the
+// time-out first: a write that clears T2's flag clears the flag the expiry
+// set, and the expiry does not land after it (the LOS ProFile driver's
+// "load 0, then clear the flag" kill of Timer 2).
+TEST(test_access_catches_up_a_due_timeout) {
+    via_t *via = via_init(NULL, NULL, 10, "via_catch_up");
+    ASSERT_TRUE(via != NULL);
+    s_cycles = 1000;
+    wr(via, REG_ACR, 0x00); // T2 one-shot
+    wr(via, REG_T2C_L, 0x00);
+    wr(via, REG_T2C_H, 0x00); // N = 0: due 1.5 phi2 cycles later
+    ASSERT_TRUE(s_armed_cb != NULL);
+    s_cycles = s_armed_at + 3; // the clearing write lands after the due cycle
+    wr(via, REG_IFR, 0x20); // clear T2's flag
+    ASSERT_TRUE((rd(via, REG_IFR) & 0x20) == 0); // cleared, not set again afterwards
+    ASSERT_TRUE(s_armed_cb == NULL); // the expiry ran; nothing left to fire
     via_delete(via);
 }
 
@@ -863,6 +934,49 @@ TEST(test_control_lines_idle_high_at_power_on) {
     via_delete(via);
 }
 
+// SR mode 4 (shift out free-running at the T2 rate): one bit every
+// 2 (N + 2) phi2 cycles for T2's low latch N, SR7 out on CB2 and back into
+// bit 0 so the byte recirculates, no interrupt flag; leaving the mode stops it.
+static uint32_t s_cb2_bits[32];
+static int s_cb2_n;
+static void on_cb2(void *ctx, uint32_t bit) {
+    (void)ctx;
+    if (s_cb2_n < 32)
+        s_cb2_bits[s_cb2_n++] = bit;
+}
+
+TEST(test_sr_mode4_free_runs_at_the_t2_rate) {
+    via_t *via = make_via(0);
+    pulse_connect(via_sr_cb2(via), on_cb2, NULL);
+    s_cb2_n = 0;
+    wr(via, REG_T2C_L, 10); // N = 10: a bit every 24 phi2 cycles
+    wr(via, 10, 0xC5); // SR = 1100 0101
+    wr(via, REG_ACR, 0x10); // SR mode 4
+    ASSERT_TRUE(s_armed_cb != NULL);
+    uint64_t per_bit = s_armed_cycles;
+    for (int i = 0; i < 16; i++) {
+        ASSERT_EQ_INT((int)s_armed_cycles, (int)per_bit);
+        fire_armed();
+    }
+    ASSERT_EQ_INT(s_cb2_n, 16);
+    static const uint32_t want[8] = {1, 1, 0, 0, 0, 1, 0, 1};
+    for (int i = 0; i < 16; i++)
+        ASSERT_EQ_INT((int)s_cb2_bits[i], (int)want[i % 8]); // recirculated twice
+    ASSERT_EQ_INT(rd(via, 10), 0xC5); // back where it started
+    ASSERT_EQ_INT(rd(via, REG_IFR) & 0x04, 0); // the counter is disabled: no SR flag
+    // The bit time follows T2's low latch, 2 (N + 2) phi2 cycles
+    wr(via, REG_T2C_L, 22); // N = 22: twice as slow
+    fire_armed();
+    ASSERT_EQ_INT((int)s_armed_cycles, (int)(per_bit * 2));
+    // Leaving the mode stops the clock, and says so on CB2
+    int n = s_cb2_n;
+    wr(via, REG_ACR, 0x00);
+    ASSERT_TRUE(s_armed_cb == NULL);
+    ASSERT_EQ_INT(s_cb2_n, n + 1);
+    ASSERT_EQ_INT((int)s_cb2_bits[n], (int)VIA_SR_CB2_STOP);
+    via_delete(via);
+}
+
 int main(void) {
     RUN(test_ca2_input_modes_latch_the_programmed_edge);
     RUN(test_ca2_output_modes_ignore_input_edges);
@@ -885,11 +999,14 @@ int main(void) {
     RUN(test_t1_pb7_keeps_orb7_separate);
     RUN(test_t1l_h_write_clears_t1_flag);
     RUN(test_t1_free_run_rearms);
+    RUN(test_t1_free_run_reloads_from_deadline);
+    RUN(test_access_catches_up_a_due_timeout);
     RUN(test_peek_reports_without_clearing);
     RUN(test_register_select_is_four_bits);
     RUN(test_port_publishes_level_changes);
     RUN(test_port_written_pulse);
     RUN(test_control_lines_idle_high_at_power_on);
+    RUN(test_sr_mode4_free_runs_at_the_t2_rate);
     fprintf(stderr, "All VIA control-line tests passed\n");
     return 0;
 }

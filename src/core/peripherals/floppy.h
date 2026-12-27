@@ -2,9 +2,10 @@
 // Copyright (c) pappadf
 
 // floppy.h
-// Public interface for the unified floppy disk controller module.
-// Supports the IWM (Mac Plus), SWIM (SE/30), SWIM3 (Power Macintosh) and New
-// Age (AV Quadras) controller types.
+// Public interface of the floppy drive set: the Sony drives a controller
+// cables (machine.floppy) and the Sony drive protocol, for the IWM (Mac
+// Plus), SWIM (SE/30), SWIM3 (Power Macintosh) and New Age (AV Quadras)
+// controller types.
 
 #ifndef FLOPPY_H
 #define FLOPPY_H
@@ -45,13 +46,14 @@ typedef struct floppy floppy_t;
 // cables (its profile's floppy_slots): the chip always has two drive
 // selects, but drives past n_drives are not in the object model and refuse an
 // insert.
-floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives);
+floppy_t *floppy_init(struct object *node, floppy_type_t type, struct scheduler *scheduler, int n_drives);
 
 // How many drives the controller was built with (or restored with).
 int floppy_drive_count(const floppy_t *floppy);
 // Bus /RESET: the IWM's state bits and mode register and a SWIM's ISM
-// registers back to power-on.  Media, decoded tracks, head position, the
-// drives' latches and SEL are NOT disturbed.
+// registers back to power-on, and the drives' control latches preset (motor
+// off, DIRTN 0) because both /ENBL lines go high.  Media, decoded tracks,
+// head position and SEL are NOT disturbed.
 void floppy_reset(floppy_t *floppy);
 
 // Frees all resources associated with the floppy controller
@@ -81,19 +83,10 @@ void floppy_set_pwm_rpm(floppy_t *floppy, double rpm);
 // steers /ENBL1 to drive 1, low to drive 0, and /ENBL2 then reaches no
 // drive.  Unconnected (NULL), /ENBL1 reaches drive 0 and /ENBL2 drive 1.
 const line_t **floppy_drive_sel_in(floppy_t *floppy);
-// The SWIM register file, addressed by INDEX (0-15).  Whoever owns the bus
-// window maps addresses onto the index -- the chip never sees an address.
-// Mirrors swim3_read / swim3_write.
-uint8_t floppy_swim_read(floppy_t *floppy, unsigned reg);
-// The same register without the read's side effects (memory_interface_t.peek_*).
-uint8_t floppy_swim_peek(floppy_t *floppy, unsigned reg);
-void floppy_swim_write(floppy_t *floppy, unsigned reg, uint8_t value);
-
 // An IWM or SWIM controller's register file by its four select pins (0-15),
-// and the same as a register port.  The chip knows no address: its decoder
-// wires the pins.  A read with `peek` moves no state line.
-uint8_t floppy_reg_read(floppy_t *floppy, unsigned reg, bool peek);
-void floppy_reg_write(floppy_t *floppy, unsigned reg, uint8_t value);
+// as a register port; the port's chip is the drive set (the node's state).
+// The chip knows no address: its decoder wires the pins.  A read with `peek`
+// moves no state line.  Reads $FF on a drive set no IWM or SWIM drives.
 extern const reg_port8_t floppy_reg_port;
 // Frees and clears a drive's cached GCR track buffers.  Call after writing to
 // the drive's image behind the controller's back (the IIfx/Q900 IOP block
@@ -127,6 +120,53 @@ bool floppy_drive_eject(floppy_t *floppy, unsigned drive);
 // service block-level read/write/format requests issued by the host's
 // .Sony driver through XmtMsg[2].
 image_t *floppy_drive_image(const floppy_t *floppy, unsigned drive);
+
+// === The Sony drive protocol ===============================================
+//
+// Every controller reaches the drives through it: the IWM and the SWIM from
+// their state lines, the SWIM III from its phase register.
+
+// A Sony drive's register addresses: {SEL, CA2, CA1, CA0}.  A sense read
+// returns one bit, a control strobe (LSTRB rising) runs a command; CA2 is a
+// command's data bit, so each function's "on" and "off" addresses are four
+// apart.
+enum {
+    SONY_DIRTN = 0x0, // sense /DIRTN; strobe: step direction inward
+    SONY_STEP = 0x1, // sense /STEP (0 while settling); strobe: step
+    SONY_MOTORON = 0x2, // sense /MOTORON; strobe: motor on
+    SONY_EJECT = 0x3, // sense EJECT
+    SONY_RDDATA0 = 0x4, // sense: head 0's data; strobe: step direction outward
+    SONY_SUPERDRIVE = 0x5, // sense: 1 on a SuperDrive
+    SONY_SIDES = 0x6, // sense: double-sided drive; strobe: motor off
+    SONY_DRVIN = 0x7, // sense /DRVIN; strobe: eject
+    SONY_CSTIN = 0x8, // sense /CSTIN (0: a disk in place)
+    SONY_WRTPRT = 0x9, // sense /WRTPRT; strobe: MFM mode (SuperDrive)
+    SONY_TK0 = 0xA, // sense /TK0 (0: head on track 0)
+    SONY_TACH = 0xB, // sense /TACH, or INDEX in MFM mode
+    SONY_RDDATA1 = 0xC, // sense: head 1's data
+    SONY_MFMMODE = 0xD, // sense: the MFM mode latch (SuperDrive); strobe: GCR mode
+    SONY_READY = 0xE, // sense /READY
+    SONY_NEWINTF = 0xF, // sense: 0 for HD media in a SuperDrive
+};
+
+// The drive's answer at sense address `addr` for drive `drv`: the facts the
+// drive itself holds.  A controller answers the addresses its family wires
+// its own way (the SWIM's ISM index and drive-exists bit, the SWIM III's
+// head routing and index) before it asks.  A drive the machine does not
+// cable floats high (1).  `peek` builds no track cache.
+int sony_drive_sense(floppy_t *fd, int drv, unsigned addr, bool peek);
+
+// A control strobe at `addr` to drive `drv`: direction, step, motor, eject
+// and a SuperDrive's mode latch.  The mechanics are timed when the drive
+// set's controller times them (floppy_t.timed).
+void sony_drive_strobe(floppy_t *fd, int drv, unsigned addr);
+
+// A SuperDrive's GCR/MFM mode latch (the New Age's Set Drive Mode reaches
+// it through its own command; the others strobe SONY_WRTPRT / SONY_MFMMODE).
+bool floppy_drive_mfm_mode(const floppy_t *floppy, unsigned drive);
+void floppy_drive_set_mfm_mode(floppy_t *floppy, unsigned drive, bool mfm);
+// The step direction latch (/DIRTN): true = outward
+bool floppy_drive_dirtn(const floppy_t *floppy, unsigned drive);
 
 // === Controller-driven drive controls ======================================
 //

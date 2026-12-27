@@ -12,14 +12,16 @@
 #include "machine_build.h"
 #include "memory_class.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "cpu.h"
 #include "debug.h"
 #include "floppy.h"
 #include "gs_assert.h"
 #include "log.h"
-#include "machine_checkpoint.h"
+#include "machine_build.h"
+#include "machine_irq.h"
 #include "memory.h"
 #include "mmu.h"
 #include "rtc.h"
@@ -30,9 +32,9 @@
 LOG_USE_CLASS(machine);
 
 // Strap the CPU's MMU -- see header.
-struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1) {
+struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base) {
     mmu_state_t *mmu = cpu_mmu(cfg->cpu);
-    mmu_set_board_strap(mmu, &(mmu_board_strap_t){.tt1 = tt1, .fault_lo = ram_reach, .fault_hi = rom_base});
+    mmu_set_board_strap(mmu, &(mmu_board_strap_t){.fault_lo = ram_reach, .fault_hi = rom_base});
     return mmu;
 }
 
@@ -114,15 +116,18 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
 static void connect_via(config_t *cfg, void *ctx, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
                         void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool),
                         void (*irq_default)(void *, bool)) {
-    // The ports publish ORA & DDRA (no pull-up): with every pin pulled up
-    // here (as the compacts, the Lisa and the Cuda/Egret connects have
-    // them), a Quadra 610 booting System 7.6 from its hard disk stops in
-    // ROM, for a reason not yet found.  The receivers that care about an
-    // undriven pin test the direction register themselves.
+    // Every pin of a Mac VIA is pulled up: an undriven one reads high.  The
+    // receivers here take only pins that run to a peripheral's input -- VIA1
+    // PA5 SEL, PA4 Overlay (II/IIx/IIcx/SE/30), PB0-PB2 the RTC, PB4-PB5 the
+    // ADB ST lines, SE/30 PB6 vSyncEnA, VIA2 PB2 v2PowerOff and PB3 the II's
+    // vFC3 (AMU mode) -- so 0xFF is the level they see whenever the VIA lets go,
+    // after a reset included.  The RTC holds its clock HIGH across a reset to
+    // match (rtc_deselect); holding it LOW is what turned this pull into a
+    // misframed RTC transaction on every warm restart (Quadra 610, 7.6).
     if (pa)
-        port8_connect(via_port(via, 0), pa, ctx, via_port(via, 0)->pull);
+        port8_connect(via_port(via, 0), pa, ctx, 0xFF);
     if (pb)
-        port8_connect(via_port(via, 1), pb, ctx, via_port(via, 1)->pull);
+        port8_connect(via_port(via, 1), pb, ctx, 0xFF);
     if (sr)
         pulse_connect(via_sr_out(via), sr, ctx);
     if (irq)
@@ -146,68 +151,6 @@ void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_
 void m68k_board_sr_ignored(void *context, uint32_t byte) {
     (void)context;
     (void)byte;
-}
-
-// The claim's resolve: the last window of the last decode that covers the
-// page, its page offset into the bank wrapped to the bank's whole pages
-static void board_ram_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    m68k_board_ram_t *r = owner;
-    *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
-    if (!r->decoded)
-        return;
-    uint8_t *ram = ram_native_pointer(r->cfg->memory_map, 0);
-    uint32_t a = page << MEM_PAGE_SHIFT;
-    uint8_t *host = NULL;
-    for (int i = 0; i < r->n; i++) {
-        const m68k_board_ram_window_t *w = &r->w[i];
-        uint32_t size_pages = w->size >> MEM_PAGE_SHIFT;
-        if (!size_pages || a < w->base || ((a - w->base) >> MEM_PAGE_SHIFT) >= (w->len >> MEM_PAGE_SHIFT))
-            continue;
-        host = ram + w->image_off + ((((a - w->base) >> MEM_PAGE_SHIFT) % size_pages) << MEM_PAGE_SHIFT);
-    }
-    if (host)
-        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
-}
-
-void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, const char *name) {
-    *ram = (m68k_board_ram_t){.cfg = cfg, .reach = reach};
-    memory_claim(cfg->memory_map,
-                 &(decode_claim_t){
-                     .owner = ram, .base = 0, .size = reach, .level = 1, .resolve = board_ram_resolve, .name = name});
-}
-
-void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *mmu) {
-    GS_ASSERT(n <= M68K_BOARD_RAM_WINDOWS);
-    ram->n = n;
-    memcpy(ram->w, w, (size_t)n * sizeof *w);
-    ram->decoded = true;
-    memory_decode_changed(ram->cfg->memory_map, 0, ram->reach);
-    if (mmu)
-        mmu_invalidate_tlb(mmu);
-}
-
-void m68k_board_map_banks(const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          m68k_board_ram_t *ram, struct mmu_state *mmu) {
-    m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
-    int n = 0;
-    for (int b = 0; b < count && n < M68K_BOARD_RAM_WINDOWS; b++) {
-        uint32_t size = banks[b].size;
-        if (!size)
-            continue;
-        uint32_t start = banks[b].start;
-        // The span this bank owns ends at the next populated bank above it.
-        uint32_t end = start + window;
-        for (int o = 0; o < count; o++) {
-            if (o != b && banks[o].size && banks[o].start > start && banks[o].start < end)
-                end = banks[o].start;
-        }
-        if (span && end > span)
-            end = span; // the controller decodes nothing beyond its reach
-        if (start >= end)
-            continue;
-        w[n++] = (m68k_board_ram_window_t){start, end - start, banks[b].image_off, size};
-    }
-    m68k_board_ram_decode(ram, w, n, mmu);
 }
 
 // Shared IRQ callbacks — route a device's interrupt line to the CPU IPL.
@@ -235,9 +178,9 @@ void m68k_board_via1_head_sel(floppy_t *floppy, uint8_t port_a) {
     floppy_set_sel_signal(floppy, (port_a & 0x20) != 0);
 }
 
-void m68k_board_via1_adb_rtc(adb_t *adb, rtc_t *rtc, uint8_t port_b) {
-    // The ADB ST-transition filter and its port-B shadow live in adb.c
-    adb_port_b_output(adb, port_b);
+void m68k_board_via1_adb_rtc(adb_xcvr_t *x, rtc_t *rtc, uint8_t port_b) {
+    // The ADB ST-transition filter and its port-B shadow live in the transceiver
+    adb_xcvr_port_b_output(x, port_b);
     rtc_via1_pb_output(rtc, port_b);
 }
 

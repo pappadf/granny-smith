@@ -46,7 +46,8 @@ typedef struct av_vdc av_vdc_t;
 
 // === Lifecycle ==============================================================
 
-av_vdc_t *av_vdc_init(config_t *cfg);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+av_vdc_t *av_vdc_init(struct object *node, config_t *cfg);
 // Load a saved digitizer over one as built (av_vdc_checkpoint's block).
 void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp);
 

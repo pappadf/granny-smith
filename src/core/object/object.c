@@ -62,6 +62,7 @@ struct object {
     bool lkeyed; // true: lname is a collection key, not a member name
     int entry_index; // index its object_cache made it at, or -1
     bool owned_elsewhere; // its parent does not own it: a subtree delete detaches it (object_set_owned_elsewhere)
+    bool claimed; // a device's constructor took this engine-made node (object_claim)
     // Built by the engine (build.c): its parameters (a copy, owned) and its
     // name (owned), which the build's children() emitted.
     void *params;
@@ -481,6 +482,33 @@ DEF_GETTER(obj_u32_field_get) {
     return obj_u32_at(object_data(self), m);
 }
 
+// A 16-bit field of the object's block (OBJ_U16_GET)
+DEF_GETTER(obj_u16_field_get) {
+    const void *block = object_data(self);
+    uint16_t v = 0;
+    if (block)
+        memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
+    return val_uint(2, v);
+}
+
+// An 8-bit field of the object's block (OBJ_U8_GET)
+DEF_GETTER(obj_u8_field_get) {
+    const void *block = object_data(self);
+    uint8_t v = 0;
+    if (block)
+        memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
+    return val_uint(1, v);
+}
+
+// A bool field of the object's block (OBJ_BOOL_GET)
+DEF_GETTER(obj_bool_field_get) {
+    const void *block = object_data(self);
+    bool v = false;
+    if (block)
+        memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
+    return val_bool(v);
+}
+
 struct object *object_parent(struct object *o) {
     return o ? o->parent : NULL;
 }
@@ -579,34 +607,35 @@ void object_set_order(struct object *o, int order) {
         o->order = order;
 }
 
-// The node the build engine made for the object whose construct is running,
-// until that construct claims it (object_claim).
-static struct object *g_claimable;
-
-struct object *object_claimable(void) {
-    return g_claimable;
-}
-
-void object_set_claimable(struct object *node) {
-    g_claimable = node;
-}
-
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
-    struct object *o = g_claimable;
-    if (o && o->cls == cls && !o->instance_data) {
-        g_claimable = NULL; // claimed once: a device's own sub-nodes are new
-        o->instance_data = instance_data;
-        return o;
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent) {
+    // A node of another class is some other object's (a family's construct
+    // whose shared code makes a node of its own class): this device gets a
+    // new one.  A node of this class is taken once, before it has data.
+    if (node && node->cls == cls) {
+        GS_ASSERTF(!node->instance_data && !node->claimed, "object_claim: '%s' was claimed already",
+                   node->name ? node->name : "?");
+        if (!node->instance_data && !node->claimed) {
+            node->instance_data = instance_data;
+            node->claimed = true;
+            return node;
+        }
     }
-    o = object_new(cls, instance_data, name);
+    struct object *o = object_new(cls, instance_data, name);
     if (o && parent)
         object_attach(parent, o);
     return o;
 }
 
+bool object_claimed(const struct object *o) {
+    return o && o->claimed;
+}
+
 struct object *object_attach_new(struct object *parent, const class_desc_t *cls, void *instance_data, const char *name,
                                  const char *label, int order) {
-    struct object *o = object_claim(cls, instance_data, name, parent);
+    struct object *o = object_new(cls, instance_data, name);
+    if (o && parent)
+        object_attach(parent, o);
     if (!o)
         return NULL;
     if (label)
@@ -2394,7 +2423,7 @@ value_t object_attr_get(struct object *o, const member_t *m) {
         return val_err("attribute '%s' has no getter", m->name);
     value_t v = m->attr.get(o, m);
     // Propagate display flags from the slot's presentation_flags
-    // (VFLAG_HEX/VFLAG_DEC/VFLAG_BIN/VFLAG_VOLATILE/VFLAG_SENSITIVE) onto the
+    // (VFLAG_HEX/VFLAG_BIN/VFLAG_PATH) onto the
     // value so formatters see the intent without consulting the
     // descriptor separately.
     v.flags |= m->attr.presentation_flags;
@@ -2643,18 +2672,26 @@ static const object_life_t *walk_life(const struct life_walk *w, struct object *
 
 static void life_walk_tree(struct object *root, const struct life_walk *w);
 
-// Walk one attached child (object_each_attached_ordered's callback)
-static void life_walk_visit(struct object *parent, struct object *child, void *ud) {
-    (void)parent;
-    life_walk_tree(child, ud);
+// Walk the attached children from `c` on in attach order.  object_attach
+// links a child at the head of its parent's list, so the list runs newest
+// first and its tail is the first attached: recurse to the tail, then visit
+// on the way back.
+static void life_walk_siblings(struct object *c, const struct life_walk *w) {
+    if (!c)
+        return;
+    life_walk_siblings(c->next_sibling, w);
+    life_walk_tree(c, w);
 }
 
 // Call the walk's hook on `root`, then on the entries of its indexed
 // collections (machine.scsi[1], a PCI bridge's slots: they are on the net as
 // its attached children are, and what hangs beneath them too -- the Grand
 // Central under the TNT's pci_bridge[0], its Cuda and RTC), then on its
-// attached children in display order (object_each_attached_ordered).  One
-// walker for both hooks, so power_on reaches everything reset does.
+// attached children in attach order, which is the build's order and so the
+// same at a boot and at a restore of the same description.  Not the display
+// order (object_order.h): a SYSTEM-tab renumbering must not reorder power-on
+// or reset.  One walker for both hooks, so power_on reaches everything reset
+// does.
 static void life_walk_tree(struct object *root, const struct life_walk *w) {
     if (!root)
         return;
@@ -2671,7 +2708,7 @@ static void life_walk_tree(struct object *root, const struct life_walk *w) {
         for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
             life_walk_tree(object_entry_at(root, m, k), w);
     }
-    object_each_attached_ordered(root, life_walk_visit, (void *)w);
+    life_walk_siblings(root->first_child, w);
 }
 
 void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
@@ -2682,4 +2719,19 @@ void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, v
 void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
     struct life_walk w = {.resolve = resolve, .ctx = ctx, .power_on = false};
     life_walk_tree(root, &w);
+}
+
+// The object at `path` (an entry of a collection included), or NULL.
+struct object *object_at_path(const char *path) {
+    node_t n = object_resolve(object_root(), path);
+    if (!node_valid(n))
+        return NULL;
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind != MK_CHILD)
+        return NULL;
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
 }

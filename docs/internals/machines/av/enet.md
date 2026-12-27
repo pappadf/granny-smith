@@ -31,11 +31,14 @@ and the AAUI port cabled to the emulator's AppleTalk network. Implementation:
   eight `$FF`. The address is 02:00:00:09:07:02 (locally administered).
   The checksum is checked by `.ENET`'s open before anything else; the old
   register stub's PROM failed it, so `.ENET` never reached the MACE.
-- **The cable.** `wire_tx` hands every frame the MACE puts on the wire to
-  the AppleTalk network (`atalk_conn_ether_input`), and the network's
-  frames for this machine come back through `mace_wire_rx` — the port is
-  attached with `atalk_conn_attach_ether` when the family's connect wires
-  the part (`av_enet_connect`) and detached when it is deleted. The network speaks EtherTalk Phase 2 there
+- **The cable.** The MACE transmits into the AppleTalk network's link
+  (`mace_attach_wire` with `atalk_conn_ether_link`), and the network's
+  frames for this machine come back through the MACE's receive link
+  (`atalk_conn_attach_ether` with `mace_rx_link`, i.e. `mace_wire_rx`) —
+  the one cable interface every NIC has ([mace.md](../../core/peripherals/mace.md),
+  "The cable"). Both ends are joined when the family's connect wires the
+  part (`av_enet_connect`) and the network's end is detached when it is
+  deleted. The network speaks EtherTalk Phase 2 there
   ([appletalk.md](../../../reference/protocols/appletalk.md), Part I-B;
   `appletalk.h`, "EtherTalk").
 

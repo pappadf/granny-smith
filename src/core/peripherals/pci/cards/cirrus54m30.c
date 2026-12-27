@@ -414,15 +414,23 @@ static void c54m30_blt_screen(c54m30_t *c, const c54m30_blt_params_t *p) {
         dline += (uint32_t)(p->step * p->dpitch);
         sline += (uint32_t)(p->step * p->spitch);
     }
-    c->display.fb_dirty = true;
+    display_mark_dirty(&c->display);
+}
+
+// A system-to-screen BLT starts or ends: while one waits for its source, every write into
+// display memory is that source, so the fitted DRAM's pages leave host memory (fb_host_page).
+static void blt_set_active(c54m30_t *c, bool active) {
+    if (c->blt.active != active && c->dev)
+        pci_bar_host_changed(c->dev);
+    c->blt.active = active;
 }
 
 // Finish the current scan line of a system-to-screen BLT and move to the next.  False once the
 // whole transfer is done and the engine has gone idle.
 static bool c54m30_blt_next_line(c54m30_t *c) {
-    c->display.fb_dirty = true;
+    display_mark_dirty(&c->display);
     if (++c->blt.y >= c->blt.p.height) {
-        c->blt.active = false;
+        blt_set_active(c, false);
         c->gr[0x31] &= (uint8_t) ~(C54M30_BLT_START | C54M30_BLT_BUSY | C54M30_BLT_PROGRESS);
         LOG(3, "BLT: system-to-screen transfer complete");
         return false;
@@ -487,7 +495,7 @@ static void c54m30_blt_feed(c54m30_t *c, uint8_t byte) {
 static void c54m30_blt_start(c54m30_t *c) {
     c54m30_blt_params_t p;
     if (!c54m30_blt_gather(c, &p)) {
-        c->blt.active = false;
+        blt_set_active(c, false);
         return;
     }
     LOG(3,
@@ -497,7 +505,7 @@ static void c54m30_blt_start(c54m30_t *c) {
         (p.mode & C54M30_BLT_SYSTEM) ? "system-source " : "", (p.mode & C54M30_BLT_BACKWARD) ? "backwards" : "forwards",
         p.rop, p.dst, p.dpitch, p.src, p.spitch, p.clip);
     if (!(p.mode & C54M30_BLT_SYSTEM)) {
-        c->blt.active = false;
+        blt_set_active(c, false);
         c54m30_blt_screen(c, &p);
         return;
     }
@@ -507,7 +515,7 @@ static void c54m30_blt_start(c54m30_t *c) {
     c->blt.p = p;
     c->blt.dst = p.dst;
     c->blt.line = p.dst;
-    c->blt.active = true;
+    blt_set_active(c, true);
 }
 
 // A write to a graphics register, from either door -- the $3CE/$3CF index/data pair or the
@@ -521,7 +529,7 @@ static void c54m30_gr_write(c54m30_t *c, uint8_t index, uint8_t value) {
     if (value & C54M30_BLT_RESET) {
         // "the entire BLT engine will be immediately reset and any operation in progress will
         // be terminated... GR31[3] and GR31[0] will be forced to '0'" (Appendix D8 section 14.2).
-        c->blt.active = false;
+        blt_set_active(c, false);
         c->gr[0x31] = (uint8_t)(value & ~(C54M30_BLT_START | C54M30_BLT_BUSY | C54M30_BLT_PROGRESS));
         LOG(2, "BLT engine reset");
         return;
@@ -700,6 +708,14 @@ static uint32_t c54m30_win_translate(const c54m30_t *c, uint32_t sa) {
 // the mirror, would need Open Firmware to assign it an address the card does
 // not really decode.
 
+// The aperture page at `offset` as host bytes (pci_bar_backing_host): the fitted DRAM, a
+// byte for a byte, unless a system-to-screen BLT is taking every write as its source.  The
+// register block and the legacy window both sit far above it.
+static uint8_t *fb_host_page(void *ctx, uint32_t offset) {
+    c54m30_t *c = (c54m30_t *)ctx;
+    return !c->blt.active && offset + MEM_PAGE_SIZE <= C54M30_VRAM ? c->vram + offset : NULL;
+}
+
 // One byte into the aperture, with no logging: the decode itself.
 static uint8_t aperture_read8(c54m30_t *c, uint32_t offset) {
     uint8_t reg;
@@ -736,7 +752,7 @@ static void aperture_write8(c54m30_t *c, uint32_t offset, uint8_t value) {
     }
     if (offset < C54M30_VRAM) {
         c->vram[offset] = value;
-        c->display.fb_dirty = true;
+        display_host_written(&c->display, c->vram + offset, 1);
     }
 }
 
@@ -872,21 +888,27 @@ static void fb_write32(void *ctx, uint32_t offset, uint32_t value) {
 #define C54M30_STATUS1_COLOUR 0xDAu // $3DA
 #define C54M30_STAT_DE        0x01u // display enable INACTIVE (blanking)
 #define C54M30_STAT_VR        0x08u // vertical retrace in progress
-#define C54M30_FRAME_HZ       60u
+#define C54M30_RASTER_VTOTAL  525u
+#define C54M30_RASTER_VACTIVE 480u
+#define C54M30_RASTER_HTOTAL  800u
+#define C54M30_RASTER_HACTIVE 640u
 
 static uint8_t status1_value(c54m30_t *c) {
-    if (!c->cfg || !c->cfg->scheduler)
+    if (!c->cfg || !c->cfg->scheduler || !c->dev)
         return 0;
-    uint64_t freq = c->cfg->machine ? c->cfg->machine->freq : 0;
-    if (!freq)
-        return 0;
-    uint64_t frame = freq / C54M30_FRAME_HZ;
-    uint64_t pos = scheduler_cpu_cycles(c->cfg->scheduler) % (frame ? frame : 1u);
-    // A ~7% vertical blanking interval, which is close enough to a real
-    // 640x480 timing for an edge-waiting loop and is not pretending to be
-    // a pixel-accurate raster.
-    bool vr = pos >= (frame - frame / 14u);
-    return (uint8_t)((vr ? (C54M30_STAT_VR | C54M30_STAT_DE) : 0u));
+    // The raster of a 640 x 480 timing (525 lines, 480 shown; 800 dots a
+    // line, 640 shown), framed by the VBL that runs on_vbl
+    // (pci_card_frame_pos): retrace begins there.  Display enable goes
+    // inactive in every line's horizontal blank as well as in the vertical
+    // one, so a wait for the horizontal blank sees it each line.
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(c->dev, c->cfg, &period);
+    at %= period;
+    uint32_t line;
+    bool vr = display_beam(at, period, C54M30_RASTER_VACTIVE, C54M30_RASTER_VTOTAL, &line);
+    uint64_t in_line = (at * C54M30_RASTER_VTOTAL) % period; // the beam's place in its line
+    bool hblank = in_line * C54M30_RASTER_HTOTAL >= (uint64_t)C54M30_RASTER_HACTIVE * period;
+    return (uint8_t)((vr ? C54M30_STAT_VR : 0u) | (vr || hblank ? C54M30_STAT_DE : 0u));
 }
 
 // The VGA port map, as low bytes of the legacy block.
@@ -1311,7 +1333,7 @@ static uint64_t c54m30_fb_base(pci_device_t *dev) {
     return (uint64_t)pci_cfg_bar_base(dev, C54M30_BAR_FB) + c->scan_start;
 }
 
-// The display memory a power cycle loses (the bus default, the PCI slot's power_cycle).
+// The display memory a power cycle loses (the bus default, card_slots_power_cycle).
 static size_t c54m30_vram(pci_device_t *dev, uint8_t **base) {
     c54m30_t *c = (c54m30_t *)dev->priv;
     *base = c ? c->vram : NULL;
@@ -1439,7 +1461,7 @@ static void c54m30_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     c54m30_update(c);
     c->display.clut_dirty = true;
     c->display.shape_dirty = true;
-    c->display.fb_dirty = true;
+    display_mark_dirty(&c->display);
 }
 
 static const pci_device_ops_t c54m30_ops = {
@@ -1470,10 +1492,13 @@ static int c54m30_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
     c->dev = dev;
     c->cfg = cfg;
     c->vram = vram;
+    c->display.cpu_mem = vram; // CPU stores into it are tracked (display.h)
+    c->display.cpu_mem_size = C54M30_VRAM;
 
     c54m30_reset(dev, cfg);
 
     pci_bar_backing_iface(dev, C54M30_BAR_FB, &fb_iface, c);
+    pci_bar_backing_host(dev, C54M30_BAR_FB, fb_host_page);
     pci_bar_backing_iface(dev, C54M30_BAR_IO, &io_iface, c);
     // The legacy VGA block: a contiguous strapped claim (match mask 0), not
     // a BAR.  Faking a BAR for it would be worse than doing nothing —

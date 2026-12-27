@@ -11,13 +11,19 @@ use of it) carries the MMU end to end.
 
 ## Where it plugs in
 
-The Lisa MMU is **not** the Motorola PMMU (`mmu.c`). It coexists behind the same
-`memory.c` translation seam, selected by the global `g_lisa_mmu` (non-NULL only
-while a Lisa/XL machine is active). Each `memory.c` slow-path function — the two
-size-switched CPU delegates and the three side-effect-free debug read/write
-paths — begins with a predicted-not-taken `if (g_lisa_mmu) return lisa_mmu_*(...)`
-delegate. For every Mac-architecture machine `g_lisa_mmu` is NULL and the
-behaviour is byte-for-byte unchanged.
+The Lisa MMU is **not** the Motorola PMMU (`mmu.c`). Like every MMU kind it
+installs itself as the memory map's translation (`mem_translate_if_t`,
+`memory.h`): `lisa_translate_if` answers `translate` (main memory's physical
+address; the I/O, ROM and descriptor spaces have none), the debugger's views
+by context (`debug_view`), whether MacWorks runs (`mac_world`), and — the
+Lisa's alone — the **bus**: a `mem_bus_owner_t` whose read, write and three
+side-effect-free debug paths take every access the fast path misses. Each
+`memory.c` slow-path function begins with a predicted-not-taken
+`if (g_mem_bus) return g_mem_bus->...` delegate, and the flag
+`MEM_XLATE_NO_PREDECODE` keeps the 68000 on its switch core. For every
+Macintosh the map's translation owns no bus and the behaviour is unchanged.
+The module's own functions find the selected map's MMU through `g_lisa_mmu`,
+which the translation's `selected` hook keeps.
 
 **Page-size decision.** The hot-path SoA cache hard-codes
 `MEM_PAGE_SHIFT 12` (4 KB). Rather than parameterise it (approach A, which perturbs

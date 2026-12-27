@@ -253,6 +253,35 @@ void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value) {
 // is therefore store-and-readback, with the disable logged so that a guest
 // which really does drive the sequence shows up in the ladder rather than
 // silently diverging.  Freezing for real is part of the MP follow-up.
+// GBUS device 3: the LCD's command and data registers (lcd.c) at $00/$10,
+// and the board's own two halfwords at $20 (timebase enable) and $30.  A
+// halfword the guest reaches a byte at a time merges into its shadow.
+uint8_t tnt_gbus_dev3_read8(tnt_gbus_t *g, uint32_t offset) {
+    switch (offset & 0x30u) {
+    case ANS_LCD_TBEN:
+        return (uint8_t)(tnt_gbus_tben_read(g) >> (offset & 1u ? 0 : 8));
+    case ANS_LCD_MISC:
+        return (uint8_t)(tnt_gbus_misc_read(g) >> (offset & 1u ? 0 : 8));
+    default:
+        return tnt_lcd_read8(g->lcd, offset);
+    }
+}
+
+void tnt_gbus_dev3_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value) {
+    uint16_t keep = offset & 1u ? 0xFF00u : 0x00FFu, v = (uint16_t)((uint16_t)value << (offset & 1u ? 0 : 8));
+    switch (offset & 0x30u) {
+    case ANS_LCD_TBEN:
+        tnt_gbus_tben_write(g, (uint16_t)((tnt_gbus_tben_read(g) & keep) | v));
+        return;
+    case ANS_LCD_MISC:
+        tnt_gbus_misc_write(g, (uint16_t)((tnt_gbus_misc_read(g) & keep) | v));
+        return;
+    default:
+        tnt_lcd_write8(g->lcd, offset, value);
+        return;
+    }
+}
+
 void tnt_gbus_tben_write(tnt_gbus_t *g, uint16_t value) {
     if ((g->tb_enable & 0x8000u) && !(value & 0x8000u))
         LOG(1, "timebase enable cleared ($1C020 = $%04X); single-CPU: the counter keeps running", value);
@@ -417,7 +446,7 @@ static DEF_GETTER(board_attr_doorbell) {
 // parameter RAM back to its defaults, then a machine reset (level 2), with
 // the 8 KB NVRAM -- and everything else machine.reset keeps -- untouched.
 static DEF_METHOD(board_method_reset_button) {
-    rtc_pram_reset(((tnt_gbus_t *)object_data(self))->gc->core.rtc);
+    rtc_pram_reset(((tnt_gbus_t *)object_data(self))->gc->mio.core.rtc);
     system_machine_reset();
     return val_bool(true);
 }

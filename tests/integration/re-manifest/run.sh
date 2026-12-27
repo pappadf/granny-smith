@@ -8,7 +8,7 @@
 #      advertised.
 set -euo pipefail
 
-IMG="$TEST_DATA/systems/System_6_0_8.dsk"
+IMG="$TEST_DATA/systems/System_6_0_5.dsk"
 FINDER="$IMG/partition1/System Folder/Finder"
 
 EXTRACT="$WORK_DIR/extract"

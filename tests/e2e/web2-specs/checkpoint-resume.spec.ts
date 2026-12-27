@@ -36,7 +36,7 @@ import { uploadRomViaWelcome } from '../helpers/upload';
 const PLUS_ROM = path.resolve(__dirname, '../../data/roms/plus-v3-4d1f8172.rom');
 const SE30_ROM = path.resolve(__dirname, '../../data/roms/iix-iicx-se30-97221136.rom');
 const SE30_VROM = path.resolve(__dirname, '../../data/roms/builtin-se30-video-4f71ff1a.vrom');
-const SYSTEM_608 = path.resolve(__dirname, '../../data/systems/System_6_0_8.dsk');
+const SYSTEM_605 = path.resolve(__dirname, '../../data/systems/System_6_0_5.dsk');
 
 // Open the New Machine dialog, pick a model, and start it.
 async function startMachine(page: Page, modelId: string): Promise<void> {
@@ -159,14 +159,14 @@ test.describe('checkpoint save → reload → resume', () => {
     // OPFS files must keep their identity across a reload for that to hold.
     test.setTimeout(180_000);
     await gotoWeb2(page);
-    await stageOpfsFile(page, '/opfs/images/fd/System_6_0_8.dsk', SYSTEM_608);
+    await stageOpfsFile(page, '/opfs/images/fd/System_6_0_5.dsk', SYSTEM_605);
     await uploadRomViaWelcome(page, PLUS_ROM);
     await startMachine(page, 'plus');
     await gsCallInPage(page, 'machine.floppy.drive[0].insert', {
-      path: '/opfs/images/fd/System_6_0_8.dsk',
+      path: '/opfs/images/fd/System_6_0_5.dsk',
       writable: true,
     });
-    expect(await gsEvalInPage(page, 'machine.floppy.drive[0].image.source')).toBe('/opfs/images/fd/System_6_0_8.dsk');
+    expect(await gsEvalInPage(page, 'machine.floppy.drive[0].image.source')).toBe('/opfs/images/fd/System_6_0_5.dsk');
     await page.waitForTimeout(2_000);
     await createCheckpoint(page);
 
@@ -177,7 +177,7 @@ test.describe('checkpoint save → reload → resume', () => {
       page.locator('.toast .msg').filter({ hasText: 'Resumed from saved checkpoint' }),
     ).toBeVisible({ timeout: 60_000 });
     await expect(statusLabel(page)).toHaveText('Running', { timeout: 15_000 });
-    expect(await gsEvalInPage(page, 'machine.floppy.drive[0].image.source')).toBe('/opfs/images/fd/System_6_0_8.dsk');
+    expect(await gsEvalInPage(page, 'machine.floppy.drive[0].image.source')).toBe('/opfs/images/fd/System_6_0_5.dsk');
   });
 
   test('Start fresh discards the checkpoint and a second reload does not re-prompt', async ({

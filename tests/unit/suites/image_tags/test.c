@@ -10,14 +10,15 @@
 // checkpoint at all, which is what lost them when they lived in memory.
 
 #include "checkpoint.h"
-#include "checkpoint_images.h"
 #include "checkpoint_machine.h"
 #include "format_registry.h"
 #include "image.h"
 #include "image_class.h"
+#include "image_dc42.h"
 #include "image_internal.h" // the block geometry under test
 #include "image_kind.h"
 #include "image_wrap.h"
+#include "media.h"
 #include "test_assert.h"
 
 #include <stdio.h>
@@ -108,7 +109,7 @@ bool checkpoint_part_peek(checkpoint_t *cp, const char *name) {
     (void)name;
     return false;
 }
-// The machine's media list (checkpoint_images.c) is not under test: its
+// The machine's media list (media.c) is not under test: its
 // files-section streams and its bay lookup are never reached here.
 void checkpoint_embedded_begin(checkpoint_t *cp, const char *id) {
     (void)cp;
@@ -126,13 +127,6 @@ bool checkpoint_embedded_close(checkpoint_t *cp) {
     (void)cp;
     return true;
 }
-// No bays in this suite: no image object holds an image
-void image_nodes_each(struct object *root, void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
-    (void)root, (void)fn, (void)ud;
-}
-void image_unmounted(struct image *img) {
-    (void)img;
-}
 
 bool checkpoint_part_end(checkpoint_t *cp) {
     (void)cp;
@@ -143,13 +137,6 @@ static char g_dir[64]; // the media and the deltas
 
 const char *checkpoint_machine_dir(void) {
     return g_dir;
-}
-
-// Never reached: no image here is attached through the volume wrapper.
-int image_wrap_apply(image_t *img, const image_wrap_params_t *params) {
-    (void)img;
-    (void)params;
-    return -1;
 }
 
 // ============================================================

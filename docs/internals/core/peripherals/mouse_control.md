@@ -649,8 +649,10 @@ mouse.click down [mode]
 
 On the Lisa, `mouse.click` reaches the COPS and the mode is not consulted —
 the Lisa button is a single COPS key code with no Toolbox-versus-hardware
-distinction to make. `mouse.move` *does* honour `"global"` there, through the
-closed-loop cursor warp described in `lisa.md` §11.4.
+distinction to make. `mouse.move` refuses `"global"` there: the COPS takes
+only deltas, and placing the cursor is the command line's `gs.lisa.mouse_to`
+([lua.md](../lua/lua.md)), which reads where the running system keeps its
+cursor and moves by deltas until it arrives.
 
 ### post-event (retired)
 
@@ -847,7 +849,7 @@ runs it only for a real mouse report, so a one-shot `"global"` write is not
 overwritten.
 
 
-**ADB transceiver** (`src/core/peripherals/adb.c`):
+**ADB transceiver** (`src/core/peripherals/adb_transceiver.c`, on the bus in `adb.c`):
 
 - **Auto-poll:** `adb_idle_talk_event()` is the transceiver's idle Talk: it
   repeats the last Talk R0 (`last_poll_addr`), signalling SRQ when another
@@ -855,7 +857,7 @@ overwritten.
   left when the bus goes idle), no sooner than a poll period after the last
   Talk, and completes after the Talk's bus time (`adb_talk_ns`).  A device
   answers only with new data (§10).  Egret and Cuda run the same Talks in
-  `egret_adb_service` / `cuda_adb_service`, told of new data through the
+  their shared engine (`adb_mcu_service`, `adb_mcu_link.c`), told of new data through the
   ADB's `adb_data` pulse, which the board connects when the machine is
   built (reference: adb.md, "Emulator Auto-Poll").
 - **Mouse reply:** `prepare_mouse_reply()` clamps deltas to +-63 (7-bit

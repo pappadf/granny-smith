@@ -46,14 +46,19 @@ typedef struct image_node {
     unsigned slot;
 } image_node_t;
 
-// The image class (members in image_class.c), and how the build engine
-// builds one (image_build.c).
+// The image class: its members, and how the build engine builds one.
 extern const class_desc_t image_class;
 
 // An image object's parameters, as the build hands them to its construct:
-// the path of its entry, from which it reads the medium.
+// the path of its entry, from which a restore reads the medium; and for a
+// run-time insert the image the bay already opened (to learn its
+// parameters) and took, which the construct adopts rather than opening the
+// medium a second time, and that bay.  Both NULL in a build from the
+// description.
 typedef struct image_params {
     char path[DESC_PATH_MAX];
+    struct image *adopt;
+    struct object *bay;
 } image_params_t;
 
 // An image object's state: the image, its node, and the bay it is in.
@@ -99,10 +104,5 @@ void image_objects_each_held(void (*fn)(struct object *node, struct image *img, 
 // The images the machine's destroyed image objects held, closed now that
 // nothing else is left of the machine (system_destroy).
 void image_objects_close_released(void);
-
-// The restore whose description the build makes media from (NULL: none,
-// a boot).  Set by system_create around the build (image_build.c).
-struct checkpoint;
-void image_build_restore_from(struct checkpoint *cp);
 
 #endif // IMAGE_CLASS_H

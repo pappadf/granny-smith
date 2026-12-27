@@ -14,7 +14,7 @@ TEST_DESC := A nested image's source key is the same for every spelling of its p
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 
-TEST_SETUP := python3 lib/make-hfs-volume.py "$(WORK_DIR)/outer.img" 2048 "inner.img=$(TEST_DATA)/systems/System_6_0_8.dsk"
+TEST_SETUP := python3 lib/make-hfs-volume.py "$(WORK_DIR)/outer.img" 2048 "inner.img=$(TEST_DATA)/systems/System_6_0_5.dsk"
 TEST_ARGS := fd0=$(WORK_DIR)/outer.img/partition1/inner.img
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended

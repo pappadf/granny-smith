@@ -18,6 +18,7 @@
 #include "tnt.h"
 
 static const tnt_board_desc_t pm7600_board = {
+    .vram_kb = 4096u, // Control's VRAM: both banks (the "vram" option fits one, as shipped)
     TNT_MAC_BOARD_COMMON,
     .boxid = TNT_BOXID_7500, // the 7500's straps (tnt.h)
     .hh_r20 = TNT_HH_R20_7500,
@@ -37,7 +38,8 @@ const hw_profile_t machine_pm7600 = {
     .freq = 200000000, // 200 MHz
 
     .ram_default = 0x2000000, // 32 MB (the shipping configuration, ibid. Table 1-4)
-    .ram_max = 0x40000000, // 1 GB
+    .ram_max =
+        0x20000000, // 512 MB: the largest total offered (TNT_RAM_TOTALS_KB); the board takes more, past the carve
 
     // 168-pin DIMMs in 8 slots, interleaved in pairs, as on the 7500.
     .ram_options = tnt_ram_options_kb,
@@ -50,5 +52,6 @@ const hw_profile_t machine_pm7600 = {
 
     .builtin_video = &tnt_builtin_video,
 
+    .options = tnt_control_vram_options,
     .board = &pm7600_board,
 };

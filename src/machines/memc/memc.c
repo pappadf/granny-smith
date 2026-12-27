@@ -10,14 +10,16 @@
 // decode tables run on the shared board_io engine.
 
 #include "memc.h"
+#include "mmu.h"
 
+#include "chip_classes.h"
 #include "cpuid_page.h"
 #include "mac_io_rows.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "regfile.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "cuda.h"
@@ -210,7 +212,7 @@ static void memc_bank_layout(memc_board_state_t *st) {
 #define MEMC_RAM_SPAN (MEMC_MAX_BANKS * MEMC_BANK_WINDOW)
 
 // Apply the bank configuration registers to the page table
-// (m68k_board_map_banks): each populated bank mirrors through its span up to
+// (ram_banks_place): each populated bank mirrors through its span up to
 // the next bank or 64 MB.  The pages the previous placement reached are
 // cleared first: a bank that moves (the ROM parks the banks, sizes them,
 // then stitches them contiguous) must not leave its old image behind.  Not
@@ -222,13 +224,16 @@ static void memc_map_ram(quadra040_t *q) {
     if (st->q.overlay.armed)
         return;
     const memc_chip_ops_t *ops = memc_ops(st);
-    m68k_board_bank_t banks[MEMC_MAX_BANKS];
+    uint8_t *image = ram_native_pointer(q->cfg->memory_map, 0);
+    ram_bank_t banks[MEMC_MAX_BANKS];
     for (int b = 0; b < MEMC_MAX_BANKS; b++) {
         // A bank the chip has no register for is empty.
         uint32_t start = b < ops->max_banks ? ops->bank_start(st, b) : 0;
-        banks[b] = (m68k_board_bank_t){start, st->bank_size[b], st->bank_image_off[b]};
+        banks[b] = (ram_bank_t){start, st->bank_size[b], image + st->bank_image_off[b]};
     }
-    m68k_board_map_banks(banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram, cpu_mmu(q->cfg->cpu));
+    ram_banks_place(&st->ram, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN);
+    if (cpu_mmu(q->cfg->cpu))
+        mmu_invalidate_tlb(cpu_mmu(q->cfg->cpu)); // the 040's ATC caches host pages
 }
 
 // The register file's power-up state: zero, then the chip's bank placement,
@@ -515,7 +520,7 @@ static void *memc_board_construct(struct object *self, const void *params, confi
     memc_bank_layout(st);
     // The controller's reach is its claim; it decodes RAM from the first
     // overlay drop on.
-    m68k_board_ram_claim(cfg, &st->ram, MEMC_RAM_SPAN, "MEMC RAM");
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, MEMC_RAM_SPAN, "MEMC RAM");
     quadra040_board_init(&st->q, cfg, &desc->common, memc_mac_prom, memc_map_ram, "MEMC");
     board_io_bind_port(&st->q.io, QUADRA040_DEV_MEMCTL, st, &memc_reg_port);
     board_io_bind_port(&st->q.io, MEMC_DEV_IOSB, st, &memc_iosb_port);

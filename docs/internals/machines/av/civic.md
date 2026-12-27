@@ -95,10 +95,19 @@ path.
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §2.5; family
 doc §2.10 for the VRAM.)
 
-2 MB at `$50100000`, a host claim of direct writable pages
-(`av_civic_install_memory`), which the page table caches for the CPU and
-which the 040 table walker and any DMA reach by physical address too. The `'Nano'` probe at
-`base + 2 MB − 8` sizes it. On the 660AV the 2 MB is a modelling choice: that machine ships with 1 MB of VRAM, fixed ([reference av.md](../../../reference/machines/av/av.md) §1.2), and how 1 MB is split between the frame buffer and video-in is undocumented. The civic class's display operation (`display_role_ops_t`) exposes the scanout;
+The VRAM the board carries (`av_board_desc_t.vram_size`: 2 MB on the 840AV,
+1 MB on the 660AV, which cannot take more) at `$50100000`, host claims of
+direct writable pages (`av_civic_install_memory`), which the page table
+caches for the CPU and which the 040 table walker and any DMA reach by
+physical address too. The `'Nano'` probe at `base + 2 MB − 8` sizes it. The
+store is always 2 MB: the video-in buffer is at VRAM offset `$100800`
+(`$50200800`) whatever is fitted. How a 1 MB board splits its VRAM between
+the frame buffer and video-in is undocumented; the model is the one every
+ROM-visible constraint allows: the first megabyte backs the frame buffer,
+`$50200000`–`$50280FFF` backs video-in's 512 KB budget (16 bpp video-in is
+capped at 512 KB on 1 MB), and the rest of the second megabyte is unbacked,
+so the probe reads back wrong and the ROM sizes 1 MB. The 660AV's startup
+modes stop at 16 bpp (640×480 at 32 bpp needs 1.2 MB). The civic class's display operation (`display_role_ops_t`) exposes the scanout;
 geometry is the strapped monitor's raster (`display_timing_for_sense`; the
 Hi-Res 640×480) with the depth from PCBR.
 

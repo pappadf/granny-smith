@@ -247,10 +247,13 @@ local function sweep_cell(sense, sister, spid, w, h, settle, golden)
     machine.rtc.pram.poke(0x46, sister)
     -- The budget is per-cell and MEASURED: the Welcome splash is a transient
     -- (bare desktop before, gone again after), so a budget outside a cell's
-    -- window silently captures a bare desktop. 48..52M is inside every cell's
-    -- window today (1 M-step sweep); under the old wait bypass three cells came ~5x
-    -- later than their siblings. Runs are bit-reproducible, so a fixed instant
-    -- is exact; re-measure every cell whenever boot timing changes.
+    -- window silently captures a bare desktop. 51..55M is inside every cell's
+    -- window today (1 M-step sweep, re-measured when the drives came up with
+    -- their motors off and the latch preset on /ENBL high added a spin-up to
+    -- the boot: the windows moved from 48..52M); under the old wait bypass
+    -- three cells came ~5x later than their siblings. Runs are
+    -- bit-reproducible, so a fixed instant is exact; re-measure every cell
+    -- whenever boot timing changes.
     machine.scheduler.run(settle)
     assert(machine.screen.source.width == w, F"jmfb-sweep ${golden}: width != ${w}")
     assert(machine.screen.source.height == h, F"jmfb-sweep ${golden}: height != ${h}")
@@ -274,7 +277,7 @@ end
 
 local function row_iix_jmfb_sweep()
     -- 15" Portrait B&W, sense $1, 640x870.
-    sweep_cell(1, gs.bytes(0x002780a1a1000000, 8), 0x80, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-1bpp.png")
+    sweep_cell(1, gs.bytes(0x002780a1a1000000, 8), 0x80, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-1bpp.png")
     -- golden-collision-ok: iix-jmfb-15in_bw-640x870-1bpp.png iix-jmfb-15in_bw-640x870-2bpp.png iix-6.0.3-640x870x1-welcome.png
     -- - three-way, and all three are the same ROM-stage Welcome splash at
     -- 640x870. 1 bpp vs 2 bpp: the splash is black-and-white, so it scans out
@@ -282,16 +285,16 @@ local function row_iix_jmfb_sweep()
     -- vs iix-portrait-603's golden: that row seeds the identical sense and
     -- sPRAMRec and checks the same pre-System frame, so it cannot differ — its
     -- 6.0.3-specific work is the desktop-geometry assertions that follow it.
-    sweep_cell(1, gs.bytes(0x002781a1a1000000, 8), 0x81, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-2bpp.png")
-    sweep_cell(1, gs.bytes(0x002782a1a1000000, 8), 0x82, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-4bpp.png")
-    sweep_cell(1, gs.bytes(0x002783a1a1000000, 8), 0x83, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-8bpp.png")
+    sweep_cell(1, gs.bytes(0x002781a1a1000000, 8), 0x81, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-2bpp.png")
+    sweep_cell(1, gs.bytes(0x002782a1a1000000, 8), 0x82, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-4bpp.png")
+    sweep_cell(1, gs.bytes(0x002783a1a1000000, 8), 0x83, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-8bpp.png")
     -- 21" RGB (Kong), sense $0, 1152x870. References at >= 2 bpp carry Kong's
     -- gamma pre-distortion — see iicx-video-modes' header for why that is
     -- correct for a pre-CRT-response capture.
-    sweep_cell(0, gs.bytes(0x002780a7a7000000, 8), 0x80, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-1bpp.png")
-    sweep_cell(0, gs.bytes(0x002781a7a7000000, 8), 0x81, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-2bpp.png")
-    sweep_cell(0, gs.bytes(0x002782a7a7000000, 8), 0x82, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-4bpp.png")
-    sweep_cell(0, gs.bytes(0x002783a7a7000000, 8), 0x83, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-8bpp.png")
+    sweep_cell(0, gs.bytes(0x002780a7a7000000, 8), 0x80, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-1bpp.png")
+    sweep_cell(0, gs.bytes(0x002781a7a7000000, 8), 0x81, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-2bpp.png")
+    sweep_cell(0, gs.bytes(0x002782a7a7000000, 8), 0x82, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-4bpp.png")
+    sweep_cell(0, gs.bytes(0x002783a7a7000000, 8), 0x83, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-8bpp.png")
     mac.report_perf("suite-iix/iix-jmfb-sweep", machine.scheduler.instr_count)
 end
 
@@ -357,27 +360,29 @@ local function row_iix_jmfb_refuse()
     local good = machine.screen.checksum()
 
     -- JMFB registers live at slot $9 + $200000; the low half of each long is
-    -- the live word (jmfb.h JMFBVideoBase $08 / JMFBRowWords $0C).
+    -- the live word (jmfb.h JMFBVideoBase $08 / JMFBRowWords $0C).  Bus
+    -- addresses, so the pokes name the physical space: with the ROM's MMU on,
+    -- a logical $F92xxxxx goes through its 24-bit tables.
     local reg_base = 0xF920000A
     local reg_rw = 0xF920000E
 
     -- VideoBase = $FFFF -> byte offset 2,097,120, one row-word short of the
     -- 2 MB end: the 640x480 raster cannot fit behind it.
-    machine.memory.poke.w(reg_base, 0xFFFF)
+    machine.memory.poke.w(reg_base, 0xFFFF, "physical")
     assert(machine.screen.source.height == 0, "iix-jmfb-refuse: out-of-VRAM VideoBase was accepted")
     assert(gs.try(function() return machine.screen.checksum() end, "refused") == "refused", "iix-jmfb-refuse: refused descriptor still scanned")
 
     -- ...and the next sane write brings the same picture back.
-    machine.memory.poke.w(reg_base, 0x0050)
+    machine.memory.poke.w(reg_base, 0x0050, "physical")
     assert(machine.screen.source.height == 480, "iix-jmfb-refuse: descriptor did not recover after VideoBase")
     assert(machine.screen.checksum() == good, "iix-jmfb-refuse: recovered picture differs after VideoBase")
 
     -- RowWords = $0FFF -> stride 16,380 at 1 bpp, a 7.8 MB raster.
-    machine.memory.poke.w(reg_rw, 0x0FFF)
+    machine.memory.poke.w(reg_rw, 0x0FFF, "physical")
     assert(machine.screen.source.height == 0, "iix-jmfb-refuse: out-of-VRAM RowWords was accepted")
     assert(gs.try(function() return machine.screen.checksum() end, "refused") == "refused", "iix-jmfb-refuse: refused stride still scanned")
 
-    machine.memory.poke.w(reg_rw, 0x0014)
+    machine.memory.poke.w(reg_rw, 0x0014, "physical")
     assert(machine.screen.source.height == 480, "iix-jmfb-refuse: descriptor did not recover after RowWords")
     assert(machine.screen.checksum() == good, "iix-jmfb-refuse: recovered picture differs after RowWords")
     mac.report_perf("suite-iix/iix-jmfb-refuse", machine.scheduler.instr_count)

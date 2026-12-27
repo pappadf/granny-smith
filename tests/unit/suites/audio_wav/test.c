@@ -31,8 +31,8 @@ void platform_audio_open(uint32_t rate, int channels) {
 void platform_audio_set_rate(uint32_t rate) {
     (void)rate;
 }
-void platform_audio_push(const int16_t *frames, int nframes, int vol) {
-    (void)frames, (void)nframes, (void)vol;
+void platform_audio_push(const int16_t *frames, int nframes) {
+    (void)frames, (void)nframes;
 }
 struct object *object_new(const class_desc_t *cls, void *data, const char *name) {
     (void)cls, (void)data, (void)name;

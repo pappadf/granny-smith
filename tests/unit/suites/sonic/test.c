@@ -569,6 +569,82 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
 //
 // The test looks for the callback's own address in the bytes.  That is the
 // defect stated directly, rather than through a proxy.
+// The cable (ether_common.h): with no loopback programmed, a transmitted
+// frame goes on the attached link; a frame off the cable passes the address
+// filter -- the CAM, broadcast with RCR.BRD, everything when promiscuous --
+// into the receive buffers with PRX and no LBK.
+static uint8_t s_wire[2048];
+static int s_wire_frames, s_wire_len;
+static void on_wire(void *ctx, const uint8_t *frame, int len) {
+    (void)ctx;
+    memcpy(s_wire, frame, (size_t)len);
+    s_wire_len = len;
+    s_wire_frames++;
+}
+
+TEST(test_the_cable) {
+    sonic_t *s = fresh();
+    lb_setup(s);
+    static const ether_link_t wire = {.tx = on_wire, .ctx = NULL};
+    sonic_attach_wire(s, &wire);
+    s_wire_frames = 0;
+    // CAM entry 0 = 08:00:07:12:34:56, enabled (LCAM, as the CAM test)
+    uint32_t cda = MOCK_BASE + 0x1000;
+    poke_field(cda + 0x00, 0);
+    poke_field(cda + 0x04, 0x0008);
+    poke_field(cda + 0x08, 0x1207);
+    poke_field(cda + 0x0C, 0x5634);
+    poke_field(cda + 0x10, 0x0001);
+    sonic_reg_write(s, S_CDC, 1);
+    sonic_reg_write(s, S_URRA, (uint16_t)((cda >> 16) & 0xFFFF));
+    sonic_reg_write(s, S_CDP, (uint16_t)(cda & 0xFFFF));
+    sonic_reg_write(s, S_CR, 0x0200); // Load CAM
+
+    // Transmit with the receiver off and no loopback: onto the cable
+    for (int i = 0; i < 60; i++)
+        mem[(LB_TBA - MOCK_BASE) + i] = (uint8_t)i;
+    poke_field(LB_TDA + 0x00, 0);
+    poke_field(LB_TDA + 0x04, 0x0000);
+    poke_field(LB_TDA + 0x08, 60);
+    poke_field(LB_TDA + 0x0C, 1);
+    poke_field(LB_TDA + 0x10, (uint16_t)(LB_TBA & 0xFFFF));
+    poke_field(LB_TDA + 0x14, (uint16_t)(LB_TBA >> 16));
+    poke_field(LB_TDA + 0x18, 60);
+    poke_field(LB_TDA + 0x1C, (uint16_t)((LB_TDA & 0xFFFF) | 1));
+    sonic_reg_write(s, S_UTDA, (uint16_t)(LB_TDA >> 16));
+    sonic_reg_write(s, S_CTDA, (uint16_t)(LB_TDA & 0xFFFF));
+    sonic_reg_write(s, S_RCR, 0x2000); // BRD, no loopback
+    sonic_reg_write(s, S_CR, 0x0002); // transmit
+    ASSERT_EQ_INT(s_wire_frames, 1);
+    ASSERT_EQ_INT(s_wire_len, 60);
+    ASSERT_EQ_INT(s_wire[59], 59);
+
+    // Receiver off: nothing is taken
+    uint8_t f[64];
+    memset(f, 0, sizeof f);
+    memcpy(f, (const uint8_t[]){0x08, 0x00, 0x07, 0x12, 0x34, 0x56}, 6);
+    ASSERT_TRUE(!sonic_wire_rx(s, f, 60));
+    sonic_reg_write(s, S_CR, 0x0008); // receiver on
+    // Another station's unicast is filtered; ours (the CAM) is received
+    f[5] = 0x57;
+    ASSERT_TRUE(!sonic_wire_rx(s, f, 60));
+    f[5] = 0x56;
+    f[20] = 0xAB;
+    ASSERT_TRUE(sonic_wire_rx(s, f, 60));
+    uint16_t rxs = peek_field(LB_RDA1 + 0x00);
+    ASSERT_TRUE(rxs & 0x0001); // PRX
+    ASSERT_EQ_INT(rxs & 0x0002, 0); // not a loopback packet
+    ASSERT_EQ_INT(peek_field(LB_RDA1 + 0x04), 64); // with its FCS
+    ASSERT_EQ_INT(mem[(LB_RBA1 - MOCK_BASE) + 20], 0xAB);
+    ASSERT_TRUE(sonic_reg_read(s, S_ISR) & I_PKTRX);
+    // A broadcast is taken with BRD (status BC), and refused without it
+    memset(f, 0xFF, 6);
+    ASSERT_TRUE(sonic_wire_rx(s, f, 60));
+    ASSERT_TRUE(peek_field(LB_RDA2 + 0x00) & 0x0080); // BC
+    sonic_reg_write(s, S_RCR, 0x0000);
+    ASSERT_TRUE(!sonic_wire_rx(s, f, 60));
+}
+
 TEST(test_the_checkpoint_carries_no_host_pointers) {
     sonic_t *s = fresh(); // binds irq_cb and a dma_mem_port_t
     cp_w = cp_r = 0;
@@ -625,6 +701,7 @@ TEST(test_eobc_powers_up_at_the_datasheet_value) {
 }
 
 int main(void) {
+    RUN(test_the_cable);
     RUN(test_the_checkpoint_carries_no_host_pointers);
     RUN(test_the_checkpoint_round_trips);
     RUN(test_eobc_powers_up_at_the_datasheet_value);

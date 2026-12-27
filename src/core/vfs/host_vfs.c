@@ -8,7 +8,7 @@
 
 #include "vfs.h"
 
-#include "storage_util.h"
+#include "host_file.h"
 
 #include <dirent.h>
 #include <errno.h>

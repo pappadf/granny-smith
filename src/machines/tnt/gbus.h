@@ -116,6 +116,7 @@ typedef struct tnt_gbus {
     // --- As built: outside the block (TNT_GBUS_SAVED) ----------------------
     const struct tnt_board_desc *desc; // the board's parity, L2 and bus-clock facts
     struct tnt_gc *gc; // Board Register 1 is Grand Central's BoxID; the RTC and the store behind it (connect)
+    struct tnt_lcd *lcd; // device 3's LCD registers (connect)
 } tnt_gbus_t;
 
 #define TNT_GBUS_SAVED offsetof(tnt_gbus_t, desc)
@@ -141,12 +142,9 @@ typedef struct tnt_lcd {
     bool display_on;
     uint32_t writes; // data writes since power-on
     uint32_t commands; // command writes since power-on
-
-    // --- As built: outside the block (TNT_LCD_SAVED) -----------------------
-    tnt_gbus_t *gbus; // GBUS device 3's other registers (connect)
 } tnt_lcd_t;
 
-#define TNT_LCD_SAVED offsetof(tnt_lcd_t, gbus)
+#define TNT_LCD_SAVED sizeof(tnt_lcd_t) // plain data: all of it
 
 // === gbus.c =================================================================
 
@@ -169,6 +167,10 @@ void tnt_gbus_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value);
 uint32_t tnt_gbus_read32(tnt_gbus_t *g, uint32_t offset);
 uint32_t tnt_gbus_peek32(tnt_gbus_t *g, uint32_t offset); // without ringing the doorbell
 void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value);
+// GBUS device 3 at +$1C000 (`offset` from there): the LCD's two write-only
+// registers (lcd.c), the timebase enable and the undocumented halfword.
+uint8_t tnt_gbus_dev3_read8(tnt_gbus_t *g, uint32_t offset);
+void tnt_gbus_dev3_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value);
 
 // === lcd.c ==================================================================
 

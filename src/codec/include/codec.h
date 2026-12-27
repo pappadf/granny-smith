@@ -21,7 +21,8 @@
 // its own.  Every encoder has one shape too (codec_enc_*): a whole input to
 // one complete stream, with state reused across calls.  One zlib stream can
 // also be written and read in sync-flushed chunks (codec_zstream_*), and
-// the media codecs have headers of their own (codec_zmbv.h, codec_flac.h).
+// the media codecs have headers of their own (codec_zmbv.h, codec_flac.h,
+// codec_png.h).
 //
 //   id                  decode  encode  stream
 //   CODEC_COPY            x             stored bytes

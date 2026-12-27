@@ -9,7 +9,9 @@
 // Caboose, one SCSI bus.  Shares the 420DBFF3 ROM with the Quadra 900 (model
 // sense on VIA1 PA distinguishes them).
 
-#include "machine_checkpoint.h"
+#include "chip_classes.h"
+#include "machine_build.h"
+#include "machine_irq.h"
 #include "mcu.h"
 
 #include "machine.h"
@@ -19,7 +21,6 @@
 #include "adb.h"
 #include "asc.h"
 #include "checkpoint.h"
-#include "checkpoint_machine.h"
 #include "cpu.h"
 #include "cpu_internal.h" // cpu->mmu — the CPU-owned 040 MMU register file
 #include "dafb.h"

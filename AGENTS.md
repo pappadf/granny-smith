@@ -36,7 +36,10 @@ case there is nothing to do.
   `docs/internals/README.md`, enforced by `scripts/check-doc-mirror.py`);
   a family doc may cover
   several sources (`tnt/tnt.md` is the whole TNT family). `src/machines/runtime/`
-  is shared infrastructure and has no doc directory. A PR adding a machine,
+  is what several families share (the build engine, the board runtime, the
+  chips more than one family carries: RBV, DAFB, YANCC, Ariel) and
+  `src/machines/ppc/` what the PowerPC families share (the PPC build ops,
+  Open Firmware NVRAM, the mac-io DBDMA glue); neither has a doc directory. A PR adding a machine,
   family or device to `src/` also adds its `reference/` page, at least as a
   stub, in the same PR; content rules R1–R6 and the doc templates live in
   `docs/README.md`, linted by `scripts/check-doc-rules.py`.

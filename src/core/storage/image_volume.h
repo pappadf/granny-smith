@@ -8,14 +8,14 @@
 // namespace, files.identify, the bare-volume wrapper's sniff and the UDIF
 // writer's block-table name all ask it, so a disk one of them claims is one
 // the others recognise too.  Each test is the signature check of the
-// module that opens that kind (image_apm, image_hfs, image_mfs, image_ufs,
-// image_iso9660), under the same minimum size, so a disk classified here
+// module that opens that kind (image_apm, and the VFS readers fs_hfs, fs_mfs, fs_ufs,
+// fs_iso9660), under the same minimum size, so a disk classified here
 // is one its opener does not refuse on sight.
 
 #ifndef IMAGE_VOLUME_H
 #define IMAGE_VOLUME_H
 
-#include "image_iso9660.h"
+#include "mac_disk_layout.h"
 #include "source.h"
 
 #include <stdbool.h>
@@ -67,5 +67,46 @@ const char *volume_kind_label(volume_kind_t kind);
 // after them.  0 when `hdr` is no such header or names an allocation block
 // size that is not a whole number of 512-byte blocks.
 uint64_t volume_hfs_blocks(const uint8_t hdr[512]);
+
+// === The bare-volume wrapper's sniffs (image_wrap.h) ========================
+//
+// Which images the wrapper wraps, and how long a trimmed volume really is.
+
+// True when the first `len` bytes of an image (at least 1536) look like a
+// bare HFS or HFS+ volume: a volume header at 1024 ('BD' or 'H+'), and
+// neither a Driver Descriptor Map at 0 nor a partition map at 512.
+bool image_wrap_is_bare_volume(const uint8_t *head, size_t len);
+
+// The length, in 512-byte blocks, the volume whose first `len` bytes (at
+// least 1536) are at `vol` says it has: for HFS the allocation blocks plus
+// the alternate MDB and the reserved block after them, for HFS+ its
+// totalBlocks.  0 when there is no volume header there or it is malformed.
+// An image cut short of this (a trimmed archive download) is opened at this
+// length — see image_wrap_extended_blocks.  Pure: exposed for the unit suite.
+uint64_t image_wrap_volume_blocks(const uint8_t *vol, size_t len);
+
+// True when the first `len` bytes of an image (block 0 on) show a partition
+// map with no driver — block 0 is not a DDM or is one naming no drivers, and
+// no map entry is an Apple_Driver* — and exactly one Apple_HFS partition.
+// That partition's start and length (512-byte blocks) are returned through
+// `start` / `blocks`.  `len` must cover the whole map (a map longer than the
+// buffer is rejected).  Pure: exposed for the unit suite.
+bool image_wrap_find_driverless_hfs(const uint8_t *head, size_t len, uint64_t *start, uint64_t *blocks);
+
+// Reads `size` bytes at byte `offset` of an image's own file; false on a
+// short read.
+typedef bool (*image_wrap_read_fn)(void *ctx, uint64_t offset, uint8_t *buf, size_t size);
+
+// The length, in 512-byte blocks, an image of `raw_blocks` blocks is to be
+// opened at.  An HFS volume the wrapper would present (bare, or the HFS
+// partition of a driverless disk) whose own header claims more blocks than
+// the file holds — an image trimmed of its free tail — gets its claimed
+// length, so the guest sees the volume's whole extent; `volume_start` (may
+// be NULL) is then where the volume starts (0 for a bare one).  The image
+// layer serves the missing tail as zeros with the alternate MDB / volume
+// header in its place, the second-last block, and keeps guest writes there
+// in the delta like any others (image.c).  Anything else, or an extension
+// past IMAGE_WRAP_MAX_EXTEND_BLOCKS, keeps `raw_blocks`.
+uint64_t image_wrap_extended_blocks(image_wrap_read_fn read, void *ctx, uint64_t raw_blocks, uint64_t *volume_start);
 
 #endif // IMAGE_VOLUME_H

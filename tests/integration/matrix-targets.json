@@ -1425,6 +1425,36 @@
       "suite": "suite-compact"
     },
     {
+      "machine": "plus",
+      "system": "6.0.5",
+      "card": "builtin",
+      "width": 512,
+      "height": 342,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-compact"
+    },
+    {
+      "machine": "se",
+      "system": "6.0.5",
+      "card": "builtin",
+      "width": 512,
+      "height": 342,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-compact"
+    },
+    {
+      "machine": "classic",
+      "system": "6.0.5",
+      "card": "builtin",
+      "width": 512,
+      "height": 342,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-compact"
+    },
+    {
       "machine": "lcii",
       "system": "7.0.1",
       "card": "builtin",

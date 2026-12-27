@@ -27,22 +27,23 @@ bool debug_cpu_is_supervisor(void);
 // a register of the live machine's CPU.
 bool debug_cpu_register_value(const char *name, uint32_t *value);
 
-// Whether address translation is currently on (68030/68040 PMMU enabled).
+// Whether a paged translation the guest switches on and off is on (an
+// enabled 68K PMMU or 68040 MMU; memory_paging_on).
 bool debug_cpu_mmu_enabled(void);
 
 // Translate a logical address to physical for debug display, without
-// touching machine state (no MMUSR update, no ATC/SoA fill).
-// Returns the physical address.  If no MMU or MMU disabled, returns logical_addr.
-// Sets *is_identity to true if logical == physical.
-// Sets *tt_hit to true if the address matched a transparent translation register.
-// Sets *valid to true if translation succeeded.
-// Any out-pointer may be NULL.
-// On a PowerPC machine the core's own translation (cpu_debug_if_t), so an
-// address is translated the way its MMU would on every architecture.
-uint32_t debug_translate_address(uint32_t logical_addr, bool *is_identity, bool *tt_hit, bool *valid);
+// touching machine state (no MMUSR update, no ATC/SoA fill), through the
+// machine's MMU whichever kind it is (memory_translate: the 68K PMMUs, the
+// Lisa's segment MMU, the PowerPC MMU), in the CPU's current privilege.
+// Returns the physical address, or logical_addr when there is no valid
+// translation (identity with no MMU or one switched off).
+// Sets *is_identity to true if logical == physical, *valid to whether the
+// translation succeeded.  Either out-pointer may be NULL.
+uint32_t debug_translate_address(uint32_t logical_addr, bool *is_identity, bool *valid);
 
-// The same for an instruction address: a physical-space breakpoint or PC
-// logpoint compares against this (the PowerPC's instruction-side BATs).
+// The same for an instruction address, on the instruction side where the
+// MMU keeps one apart (the 68040's ITT registers, the PowerPC's IBATs): a
+// physical-space breakpoint or PC logpoint compares against this.
 uint32_t debug_translate_pc(uint32_t logical_pc, bool *is_identity, bool *valid);
 
 // The PC of machine `m`'s main CPU (0 with none).  On a PowerPC machine

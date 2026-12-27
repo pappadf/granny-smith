@@ -10,6 +10,7 @@
 
 #include "memory.h" // g_active_read/g_active_write/g_page_count for the shared fault epilogue
 #include "mmu_trace.h" // mmu_xlate_t / mmu_trace_t for the debugger's translation
+#include "object.h" // the inspector methods' types (member_t, arg_decl_t, value_t)
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -40,14 +41,9 @@ struct mmu040_state;
 #define TT_ENABLE(tt) (((tt) >> 15) & 1)
 #define TT_BASE(tt)   (((tt) >> 24) & 0xFF)
 #define TT_MASK(tt)   (((tt) >> 16) & 0xFF)
-// The R/W qualifier as the model has always read it (bits 13/12, which the
-// Mac ROMs leave zero, so every TT register matches both directions).  The
-// MC68030UM puts R/W at bit 9 and RWM at bit 8; read that way, the ROMs'
-// TT1 = $F00F8043 (RWM = 0, R/W = 0) is transparent for writes only, and the
-// emulated II-family boots then lose their NuBus card reads -- see the
-// review's CORE-003 notes before changing this.
-#define TT_RW(tt)      (((tt) >> 13) & 1)
-#define TT_RWM(tt)     (((tt) >> 12) & 1)
+// MC68030UM 9.7.3, Figure 9-37: bits 14-11 and 7 are reserved zero.
+#define TT_RW(tt)      (((tt) >> 9) & 1) // R/W: 0 = writes transparent, 1 = reads
+#define TT_RWM(tt)     (((tt) >> 8) & 1) // RWM: 1 = R/W ignored (both directions)
 #define TT_CI(tt)      (((tt) >> 10) & 1) // cache inhibit
 #define TT_FC_BASE(tt) (((tt) >> 4) & 7) // function code base
 #define TT_FC_MASK(tt) ((tt) & 7) // function code mask
@@ -134,12 +130,6 @@ typedef struct mmu_state {
     uint32_t tc; // Translation control
     uint32_t tt0; // Transparent translation register 0
     uint32_t tt1; // Transparent translation register 1
-    // The TT1 value the board holds from power-on, which every CPU reset
-    // restores (0: none -- a reset clears TT1.E as the 68030 does).  The II
-    // boards use it for a supervisor-only identity map of NuBus $F0..$FF that
-    // their slot space depends on (glue.c); a construction fact of the
-    // board (mmu_board_strap_t), not guest state, so it is not checkpointed.
-    uint32_t tt1_board;
     uint16_t mmusr; // MMU status register
 
     bool enabled; // TC.E bit — is translation active?
@@ -237,9 +227,6 @@ void mmu_delete(mmu_state_t *mmu);
 // What the board straps the CPU's MMU with: construction facts, not guest
 // state, so not checkpointed.
 typedef struct mmu_board_strap {
-    // TT1 from power-on, which every CPU reset restores (0: none).  A 68030's
-    // only: an MC68851 has no transparent-translation registers.
-    uint32_t tt1;
     // [fault_lo, fault_hi): a translated access with nothing behind it there
     // times out (mmu_fault_epilogue); elsewhere it floats.
     uint32_t fault_lo, fault_hi;
@@ -370,6 +357,19 @@ static inline bool mmu_fault_epilogue(struct mmu_state *bus, uint32_t emu_page, 
             // Closer unmapped ranges (e.g. $006DB000 from corrupted page
             // tables) do not fault here; an instruction fetch from one reads
             // $FFFF, and f_trap (cpu_internal.h) turns that into a bus error.
+            //
+            // A read that the tables translate onto unmapped physical space
+            // inside the board's bus-error window times out exactly as one
+            // the TT registers pass through does: the II-family ROMs map
+            // slot space through their tables (no TT register is set), and
+            // the Slot Manager's probe of an empty slot must time out, skip
+            // semantics, or it finds a phantom card.  Writes are dropped, as
+            // on the TT path.
+            const page_entry_t *ppe = memory_phys_page(phys_page >> MEM_PAGE_SHIFT);
+            if (!write && memory_addr_faults_when_unmapped(phys_page) && (!ppe || (!ppe->host_rd && !ppe->dev))) {
+                g_bus_error_is_pmmu = false;
+                return false;
+            }
             if (phys_page >= bus->fault_lo && phys_page < bus->fault_hi) {
                 // A write entry the code-page marks refused is backed memory,
                 // not a hole (RAM above fault_lo: the IIsi's bank B): the
@@ -384,5 +384,88 @@ static inline bool mmu_fault_epilogue(struct mmu_state *bus, uint32_t emu_page, 
     }
     return true;
 }
+
+// === The memory map's translation (mem_translate_if_t) ===
+
+// Install `mmu` on `mem`: as the PMMU state its fast and slow paths drive
+// (memory_map_set_pmmu, g_mmu) and as the map's translation, the one every
+// MMU kind answers (memory_map_set_translate).  NULL removes both.
+void mmu_install(memory_map_t *mem, mmu_state_t *mmu);
+
+// === The machine.cpu.mmu inspectors (object model) ===
+//
+// Each 68K MMU's class lives next to its state: the 68030 PMMU's (pmmu030)
+// and the MC68851's (pmmu851) in mmu.c, the 68040's (mmu040) in mmu040.c.
+// All three answer translate, walk, map and peek the same way (the shapes are
+// debug_mmu.h's); the macros below are for the member tables, which include
+// object.h and debug_mmu.h.
+
+// The PMMU classes: the CPU's `mmu` child on a 68030, or on a 68020 with an
+// MC68851 in its socket (cpu_build_children).
+extern const class_desc_t pmmu030_class;
+extern const class_desc_t pmmu851_class;
+
+// The methods every 68K MMU node shares (mmu.c): translate, walk and map
+// through mmu_debug_translate, peek through the debug memory view.
+value_t mmu68k_method_translate(struct object *self, const struct member *m, int argc, const value_t *argv);
+value_t mmu68k_method_walk(struct object *self, const struct member *m, int argc, const value_t *argv);
+value_t mmu68k_method_map(struct object *self, const struct member *m, int argc, const value_t *argv);
+value_t mmu68k_method_peek(struct object *self, const struct member *m, int argc, const value_t *argv);
+extern const arg_decl_t mmu68k_peek_args[];
+
+// Index of descriptor's `format` argument (argv[2]) in its enum table;
+// `dflt` when omitted.
+int mmu68k_desc_format(int argc, const value_t *argv, const char *const *table, int dflt);
+
+// descriptor's (addr, [count], [format]) table; the format vocabulary, its
+// doc and its default are what differ between the MMU kinds.
+#define MMU68K_DESC_ARGS(formats, format_doc, format_default)                                                          \
+    {                                                                                                                  \
+        {.name = "addr",                                                                                               \
+         .kind = VK_UINT,                                                                                              \
+         .presentation_flags = VFLAG_HEX,                                                                              \
+         .doc = "physical address of the first descriptor"},                                                           \
+            {.name = "count",                                                                                          \
+             .kind = VK_UINT,                                                                                          \
+             .validation_flags = OBJ_ARG_OPTIONAL,                                                                     \
+             .default_value = &debug_mmu_desc_count_default,                                                           \
+             .doc = "how many consecutive descriptors (at most 256)"},                                                 \
+        {                                                                                                              \
+            .name = "format", .kind = VK_ENUM, .enum_values = (formats), .validation_flags = OBJ_ARG_OPTIONAL,         \
+            .doc = (format_doc), .default_doc = (format_default)                                                       \
+        }                                                                                                              \
+    }
+
+// The shared methods as member-table entries (each table adds its own
+// `descriptor` after them).
+// clang-format off
+#define MMU68K_METHODS                                                                                                 \
+    {.kind = MK_METHOD,                                                                                                 \
+     .name = "translate",                                                                                              \
+     .examples = EXAMPLES("machine.cpu.mmu.translate 0x40800000", "machine.cpu.mmu.translate 0x2000 supervisor=false"),                     \
+     .doc = "Translate an address, side-effect-free (same shape on every MMU kind)",                                   \
+     .method = {.result_doc = "{phys, valid, via, access}",                                                            \
+                .args = debug_mmu_xlate_args, .nargs = DEBUG_MMU_XLATE_NARGS, .result = VK_MAP,                        \
+                .fn = mmu68k_method_translate}},                                                                       \
+    {.kind = MK_METHOD,                                                                                                 \
+     .name = "walk",                                                                                                   \
+     .examples = EXAMPLES("machine.cpu.mmu.walk 0x40800000", "machine.cpu.mmu.walk 0x2000 supervisor=false"),             \
+     .doc = "Translate an address and show every step: TT registers, root pointer, each table level read",           \
+     .method = {.result_doc = "{phys, valid, via, access, steps: [{step, outcome, ...}]}",                              \
+                .args = debug_mmu_xlate_args, .nargs = DEBUG_MMU_XLATE_NARGS, .result = VK_MAP,                        \
+                .fn = mmu68k_method_walk}},                                                                            \
+    {.kind = MK_METHOD,                                                                                                 \
+     .name = "map",                                                                                                    \
+     .examples = EXAMPLES("machine.cpu.mmu.map", "machine.cpu.mmu.map 0 0x10000000 supervisor=false"),                 \
+     .doc = "List the mapped address ranges: runs that translate linearly with the same via and access",            \
+     .method = {.result_doc = "[{start, size, phys, via, access}]",                                             \
+                .args = debug_mmu_map_args, .nargs = DEBUG_MMU_MAP_NARGS, .result = VK_LIST,                           \
+                .fn = mmu68k_method_map}},                                                                             \
+    {.kind = MK_METHOD,                                                                                                 \
+     .name = "peek",                                                                                                   \
+     .examples = EXAMPLES("machine.cpu.mmu.peek 0x40800000", "machine.cpu.mmu.peek 0x400 2 physical"),                                                                          \
+     .doc = "Read memory, logical (through the MMU) or physical; side-effect-free",                                    \
+     .method = {.args = mmu68k_peek_args, .nargs = DEBUG_MMU_PEEK_NARGS, .result = VK_UINT, .fn = mmu68k_method_peek}}
+// clang-format on
 
 #endif // MMU_H

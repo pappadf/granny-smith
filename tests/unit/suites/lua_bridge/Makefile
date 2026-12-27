@@ -10,6 +10,7 @@ EXTRA_SRCS = ../../../../src/core/job/seam.c \
               ../../../../src/core/object/value_format.c \
               ../../../../src/core/vbuf.c \
               ../../../../src/core/lua/gs_lua.c \
+              ../../../../src/core/shell/syntax.c \
               ../../../../src/core/platform_hooks.c \
               $(LUA_SRC)
 include ../../common.mk

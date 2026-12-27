@@ -31,6 +31,7 @@
 #define GS_CORE_PERIPHERALS_MACE_H
 
 #include "checkpoint.h"
+#include "ether_common.h"
 #include "line.h"
 
 #include <stdbool.h>
@@ -86,15 +87,12 @@ typedef struct mace mace_t;
 
 // The longest frame the FIFOs carry: 1518 bytes plus the 4-byte FCS, with
 // room for a driver that hands over a few bytes more.
-#define MACE_FRAME_MAX 1536
-#define MACE_RXQ_DEPTH 8 // frames the receive side holds before MPC counts
+#define MACE_FRAME_MAX ETHER_RXQ_FRAME
+#define MACE_RXQ_DEPTH ETHER_RXQ_DEPTH // frames the receive side holds before MPC counts
 
 // The host side of the core, a typed interface its parent connects
 // (mace_connect).  An unconnected core, or a hook left NULL, does nothing.
 typedef struct mace_ops {
-    // A frame the transmitter put on the cable (no FCS); not called for the
-    // internal loopback modes.
-    void (*wire_tx)(void *ctx, const uint8_t *frame, int len);
     // A frame is waiting in the receive FIFO for the DMA engine.
     void (*rx_ready)(void *ctx);
     // The transmitter can take another frame (the status of the last one was
@@ -151,6 +149,12 @@ int mace_rx_take(mace_t *m, uint8_t *buf, int max, uint8_t rfs[4]);
 // passes the receiver's enable, the loopback state and the address filter
 // or is dropped; true when it was queued.
 bool mace_wire_rx(mace_t *m, const uint8_t *frame, int len);
+
+// The cable (ether_common.h): the link the transmitter puts each frame on
+// (not in the internal loopback modes; NULL: none), and the link whose far
+// end delivers into mace_wire_rx.
+void mace_attach_wire(mace_t *m, const ether_link_t *wire);
+ether_link_t mace_rx_link(mace_t *m);
 
 // The station address loaded through IAC/PADR (byte 0 first on the wire).
 void mace_get_padr(const mace_t *m, uint8_t mac[6]);

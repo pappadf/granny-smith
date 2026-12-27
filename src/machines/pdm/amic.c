@@ -18,6 +18,7 @@
 #include "pdm.h"
 #include "regfile.h"
 
+#include "chip_classes.h"
 #include "consistency.h"
 #include "display_timing.h"
 #include "floppy.h"
@@ -25,7 +26,7 @@
 #include "log.h"
 #include "machine.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "object.h"
 #include "object_order.h"
 #include "ppc.h"
@@ -559,12 +560,10 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
 // each.  The AMIC SCSI DMA channels are single-shot and address-only —
 // no count register, no ping-pong: transfer length is governed entirely
 // by the 53C9x transfer counter, and AMIC just services DREQ from/to the
-// advancing address while RUN is set.  The pump below is the functional
-// model of that service loop, cadenced like the AV PSC pump; FLUSH
-// self-clears immediately because nothing is staged (bytes move whole).
-
-#define PDM_SCSI_PUMP_NS  10000.0 // 10 us cadence while a channel runs
-#define PDM_SCSI_PUMP_MAX 2048 // bytes per firing and channel
+// advancing address while RUN is set.  The pump is the chip's shared
+// bus-master pump (scsi_53c96_dma_pump) with the AMIC channel as its memory
+// side; FLUSH self-clears immediately because nothing is staged (bytes move
+// whole).
 
 // Physical RAM byte access through the identity page table (the DMA buffer
 // sits wherever the HMC mapped it; the 7100/8100 fixed bank windows are
@@ -609,55 +608,51 @@ static void pdm_scsi_io_write(pdm_amic_t *a, int chip, uint32_t off, uint8_t val
     LOG(1, "write of undecoded SCSI space chip %d +$%03X", chip, off);
 }
 
-// Only move bytes while the bus is in an information-transfer phase the
-// chip's DMA command covers — mirrors the AV pump's gate.
-static bool pdm_scsi_data_phase(pdm_amic_t *a) {
-    int ph = scsi_get_bus_phase(a->scsi_bus);
-    return ph == scsi_data_in || ph == scsi_data_out || ph == scsi_command;
+// The AMIC SCSI channel as the pump's memory side: RUN arms it, DIR is
+// memory to device, and the address advances per byte
+static int pdm_scsi_sink_dir(void *ctx) {
+    const pdm_dma_ch_t *ch = ctx;
+    if (!(ch->ctrl & DMA_RUN))
+        return -1;
+    return (ch->ctrl & 0x40u) ? 0 : 1; // DIR
 }
+// A window that points outside RAM (or at ROM) drops the request
+static bool pdm_scsi_sink_ready(void *ctx) {
+    const pdm_dma_ch_t *ch = ctx;
+    return pdm_dma_host_ptr(ch->addr, pdm_scsi_sink_dir(ctx) == 1) != NULL;
+}
+static bool pdm_scsi_sink_put(void *ctx, uint8_t byte) {
+    pdm_dma_ch_t *ch = ctx;
+    uint8_t *host = pdm_dma_host_ptr(ch->addr++, true);
+    memory_host_written(host, 1); // DMA byte over cached code
+    *host = byte;
+    return true;
+}
+static bool pdm_scsi_sink_get(void *ctx, uint8_t *byte) {
+    pdm_dma_ch_t *ch = ctx;
+    *byte = *pdm_dma_host_ptr(ch->addr++, false);
+    return true;
+}
+static const scsi_53c96_dma_sink_t pdm_scsi_sink = {
+    .dir = pdm_scsi_sink_dir, .ready = pdm_scsi_sink_ready, .put = pdm_scsi_sink_put, .get = pdm_scsi_sink_get};
 
+// One pump pass on channel 0.  Channel 1 (the 8100/9150 fast 53CF96) has no
+// bus behind it, so its DREQ never asserts: a RUN on it is never work, and
+// must not keep the event alive (sprint length is capped by the next event).
 static void pdm_scsi_pump_event(void *source, uint64_t data) {
     (void)data;
     pdm_amic_t *a = source;
-    bool any_running = false;
-    for (int chip = 0; chip < 2; chip++) {
-        pdm_dma_ch_t *ch = &a->scsi[chip];
-        scsi_53c96_t *c96 = a->scsi96[chip];
-        // Chip 1 (the 8100/9150 fast 53CF96) has no bus behind it, so its
-        // DREQ never asserts: a RUN on it is never work, and must not keep
-        // the event alive (sprint length is capped by the next event).
-        if (chip == 1 || !c96 || !(ch->ctrl & DMA_RUN))
-            continue;
-        any_running = true;
-        bool mem_to_scsi = (ch->ctrl & 0x40u) != 0; // DIR
-        int moved = 0;
-        while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(a) && scsi_53c96_dreq(c96)) {
-            uint8_t *host = pdm_dma_host_ptr(ch->addr, !mem_to_scsi);
-            if (!host)
-                break; // window points outside RAM (or at ROM): drop the request
-            if (mem_to_scsi) {
-                scsi_53c96_pdma_write8(c96, *host);
-            } else {
-                memory_host_written(host, 1); // DMA byte over cached code
-                *host = scsi_53c96_pdma_read8(c96);
-            }
-            ch->addr++;
-            moved++;
-        }
-        // Did the loop stop because the TARGET ran out?  The rule lives with
-        // the chip (scsi_53c96_dma_end_if_short); the measured symptom that
-        // put it there — Drive Setup 2.0d5c2 hanging at "Setting drive
-        // options..." on a 16-byte MODE SENSE the drive answered with 12 — is
-        // recorded with it.
-        scsi_53c96_dma_end_if_short(c96, moved, mem_to_scsi, pdm_scsi_data_phase(a));
-        if (moved) {
-            LOG(4, "pump chip%d moved %d, addr now $%08X dreq=%d phase=%d", chip, moved, ch->addr, scsi_53c96_dreq(c96),
-                scsi_get_bus_phase(a->scsi_bus));
-            pdm_amic_recompute(a);
-        }
+    pdm_dma_ch_t *ch = &a->scsi[0];
+    scsi_53c96_t *c96 = a->scsi96[0];
+    if (!c96 || !(ch->ctrl & DMA_RUN))
+        return;
+    int moved = scsi_53c96_dma_pump(c96, &pdm_scsi_sink, ch);
+    if (moved) {
+        LOG(4, "pump moved %d, addr now $%08X dreq=%d phase=%d", moved, ch->addr, scsi_53c96_dreq(c96),
+            scsi_get_bus_phase(a->scsi_bus));
+        pdm_amic_recompute(a);
     }
-    if (any_running)
-        scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
+    scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }
 
 // Arm the pump when a SCSI channel starts running (ctrl-write hook; the
@@ -667,7 +662,7 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
 static void pdm_scsi_pump_arm(pdm_amic_t *a) {
     if (has_event(a->sched, a->ev_scsi_pump))
         return;
-    scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
+    scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }
 
 // ============================================================
@@ -919,7 +914,6 @@ static void pdm_vbl_event(void *source, uint64_t data) {
     pdm_via2_t *v2 = &a->via2;
     v2->slot_ifr &= (uint8_t)~0x40u;
     pdm_amic_recompute(a);
-    pdm_video_vbl(a->video); // guest drawing since the last frame needs re-upload
     scheduler_new_cpu_event(a->sched, a->ev_vbl, 0, vbl_period_cycles(a), 0);
 }
 
@@ -1032,12 +1026,11 @@ static const member_t amic_members[] = {
     {.kind = MK_ATTR,
                                           .name = "latch",
                                           .doc = "CPUINT latch (INTMODE 1 only)",
-                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = amic_attr_latch, .set = NULL}},
+                                          .attr = {.type = VK_UINT, .get = amic_attr_latch, .set = NULL}                                      },
     {.kind = MK_ATTR,
                                           .name = "slot_ifr",
                                           .doc = "Pseudo-VIA2 slot flags, ACTIVE LOW (a clear bit is an asserted /NMRQ)",
-                                          .attr =
-         {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = amic_attr_slot_ifr, .set = NULL}                          },
+                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_slot_ifr, .set = NULL}  },
     {.kind = MK_ATTR,
                                           .name = "slot_ier",
                                           .doc = "Pseudo-VIA2 slot enables (one per slot line, plus VBL)",
@@ -1045,8 +1038,7 @@ static const member_t amic_members[] = {
     {.kind = MK_ATTR,
                                           .name = "dev_levels",
                                           .doc = "Pseudo-VIA2 device sources, active-high internal view",
-                                          .attr =
-         {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = amic_attr_dev_levels, .set = NULL}                        },
+                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_dev_levels, .set = NULL}},
     {.kind = MK_ATTR,
                                           .name = "dev_ier",
                                           .doc = "Pseudo-VIA2 device enables (mask $3B)",

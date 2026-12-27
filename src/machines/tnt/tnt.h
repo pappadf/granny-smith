@@ -47,14 +47,14 @@
 #include "memory.h"
 #include "pci.h" // the generic PCI core: bus, device, config header
 #include "ppc_build.h"
+#include "ram_banks.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "escc_dbdma.h"
+#include "macio.h" // the mac-io core shared with Heathrow
 #include "swim3.h"
-#include "swim3_dbdma.h"
 
 struct cuda; // the shared behavioral Cuda model (core/peripherals/cuda.h)
 struct dbdma; // the DBDMA engine (dbdma.h)
@@ -120,7 +120,7 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 // NOTE the trap: a slot's line does NOT follow its bridge.  Slot 3
 // sits on Bandit 2 but keeps EXT5 — the line a 9500 gives Bandit 1's third
 // slot — so the map is DATA in the profile's slot table, never derived.
-#define ANS_INT_ERROR    21 // EXT1: Error_Int, both Bandits ganged
+#define ANS_INT_ERROR    21 // EXT1: Error_Int, both Bandits ganged (not modelled: no bus timeout is raised)
 #define ANS_INT_FW0      22 // EXT2: FW0_Int — 53C825A #0 (IDSEL 17)
 #define ANS_INT_SLOT1    23 // EXT3
 #define ANS_INT_SLOT2    24 // EXT4
@@ -168,6 +168,10 @@ typedef struct tnt_board_desc {
     // the +$20 register whose bit 30 ($40000000) marks the 9500.
     uint32_t hh_id;
     uint32_t hh_r20;
+    // The +$30 register's power-on value: its top byte's bits 6-5 pick the
+    // boot program's Hammerhead timing row (a bus-speed strap), and its top
+    // nibble is AAPL,cpu-id's low nibble.  0: row 0.
+    uint32_t hh_r30;
     uint32_t bus_hz; // processor (AR) bus clock: 50/40/44 MHz
     int bandit_count; // 1 (7200/7300/7500/7600/8500/8600) or 2 (9500/9600, ANS)
 
@@ -203,7 +207,10 @@ typedef struct tnt_board_desc {
     // $F1000000 and the DACula RAMDAC behind Grand Central +$1B000
     // (platinum.c).
     bool platinum;
-    uint32_t vram_kb; // Platinum VRAM fitted: 1024 (soldered), 2048 or 4096
+    // The built-in video's VRAM fitted, in KB: Platinum's 1024 (soldered),
+    // 2048 or 4096; Control's 4096, which the machine's "vram" option
+    // (tnt_control_vram_options) can make the shipped 2048.  0: 4096.
+    uint32_t vram_kb;
 } tnt_board_desc_t;
 
 // === The Macintosh boards' straps ===========================================
@@ -254,6 +261,15 @@ typedef struct tnt_board_desc {
 #define TNT_HH_ID       0x39000000u
 #define TNT_HH_R20_7500 0x80000000u // the 7500/8500 class
 #define TNT_HH_R20_9500 0x40000000u // the 9500 class
+// The 9500 Technote 1062 documents (AAPL,cpu-id 3900A69D on a 50 MHz bus):
+// +$20 top byte $50 (bit 6, the 9500 class, and bit 4, which picks the boot
+// program's +$80 option word), +$30 top nibble 6 (timing row 3, the 50 MHz
+// row), and BoxID bits 15-11 = 11101.  Open Firmware's selector gives the
+// 9500 for $50 as for $40, and the 68k routine tests +$20 bit 30 before the
+// BoxID bits.
+#define TNT_HH_R20_9500_TN1062 0x50000000u
+#define TNT_HH_R30_9500_TN1062 0x60000000u
+#define TNT_BOXID_9500_TN1062  (TNT_BOXID_9500 | TNT_BOXID_OF_7500 | TNT_BOXID_68K_8500)
 // The fields every Hammerhead Macintosh board shares: the TNT identifier,
 // MESH and the Chaos bridge.
 #define TNT_MAC_BOARD_COMMON .hh_id = TNT_HH_ID, .kind = TNT_BOARD_MAC, .has_mesh = true, .has_chaos = true
@@ -284,6 +300,7 @@ typedef struct tnt_hammerhead {
     memory_map_t *map; // the DRAM it decodes
     struct ppc *cpu; // the processor on its bus (log annotations)
     memory_interface_t window; // $F8000000, its register file
+    ram_banks_t ram; // the DRAM decode (ram_banks.h)
 } tnt_hammerhead_t;
 
 // === The on-board RAMDAC's palette (tnt_fb.c) ===============================
@@ -356,6 +373,7 @@ typedef struct tnt_platinum {
     memory_interface_t window; // $F8000000, its register file
     memory_interface_t vram_if; // the $F1000000 aperture beyond the fitted VRAM
     memory_interface_t vhalf_if; // the 1 MB half bank seen through the 64-bit organisation
+    ram_banks_t ram; // the DRAM decode (ram_banks.h)
     // its node (the source of its log records)
     struct object *object;
 } tnt_platinum_t;
@@ -385,49 +403,25 @@ typedef struct tnt_bandit {
 #define TNT_NVRAM_SIZE 0x2000u // 8 KB: 256 banks of 32 bytes
 
 typedef struct tnt_gc {
-    // Interrupt controller (little-endian bit numbering, bit 0 = LSB):
-    // Events edge-latches source rising edges, Levels is the live source
-    // picture.  Two clear modes (grand_central.c): mode 0 (power-on) has
-    // the CPU line follow (events & mask); a Clear write with bit 31 — the
-    // NanoKernel's ifMode1Clear acknowledge — selects mode 1, where the line
-    // follows (latch & mask), the latch set by any change of an enabled
-    // source.
-    uint32_t int_events;
-    uint32_t int_mask;
-    uint32_t int_levels; // live source levels (mirror of the source state)
-    // The mode-1 output latch, PER SOURCE: a bit is set by that source's
-    // enabled change and cleared by the $80000000 acknowledge, and the CPU
-    // line follows `latch & mask`.  Per-source rather than a single flag
-    // because masking a source has to quiet it: AIX services the fast/wide
-    // controllers by polling and leaves their externals masked, so a single
-    // sticky flag left the line asserted for a source the guest had
-    // deliberately turned off and the machine took nothing but external
-    // interrupts from then on.
-    uint32_t int_latch;
-    uint8_t int_mode1; // Clear-mode 1 selected (see above)
+    // The mac-io core it shares with Heathrow (ppc/macio.h), FIRST: the
+    // interrupt controller (one bank; its registers are the start of the
+    // block), and the cells every mac-io island has -- the DBDMA engine, the
+    // SuperDrive and its SWIM3, the DAVbus cell, MESH, the ESCC's DBDMA ports
+    // and the byte decode.
+    macio_t mio;
     uint8_t nvram_bank; // +$1D000 bank-select port (bank = offset / 32)
-    uint8_t *nvram; // the store: gc.nvram's bytes (an nvram8k), past the saved registers
+    uint8_t *nvram; // the store: gc.nvram's bytes (an nvram8k)
 
     // --- As built: outside the block ---------------------------------------
     pci_device_t dev; // its config presence (device 16 on Bandit 1); its header is in the block
     const struct tnt_board_desc *desc;
     struct config *machine; // the machine whose slots BoxID reports (pci_slot_device)
-    struct ppc *cpu; // whose external interrupt it drives
     memory_map_t *map; // the RAM its DMA masters reach
-    struct pci_bus *bus; // Bandit 1's: the island's mapping follows its lane mode
-    // Its cells (typed pointers to its children): the PowerPC core's
-    // low-speed chips the root moves under it, the DBDMA engine, the
-    // SuperDrive and its controller, the MACE (Macintosh boards), the 53C94
-    // and MESH, the DAVbus cell, and the Network Server's GBUS and LCD.
-    ppc_core_t core;
-    struct dbdma *dbdma;
-    struct floppy *floppy;
-    struct tnt_fdc *fdc;
+    // Its own cells (typed pointers to its children): the MACE, the 53C94,
+    // and the Network Server's GBUS and LCD.
     struct mace *mace; // the Ethernet controller (every board)
     uint32_t mace_tx_bytes; // bytes of the frame in flight on channel 2 (diagnostic, not saved)
     struct scsi_53c96 *scsi96;
-    struct mesh *mesh; // NULL where the board has none
-    struct tnt_sound *snd;
     tnt_gbus_t *gbus; // NULL on the Macintosh boards
     tnt_lcd_t *lcd;
     struct object *nvram_object; // its store's node (gc.nvram)
@@ -436,12 +430,6 @@ typedef struct tnt_gc {
     const tnt_dac_ops_t *dac;
     void *dac_chip;
     struct tnt_control *control;
-    // The ESCC's DBDMA ports (4/5 = A tx/rx, 6/7 = B tx/rx; runtime/
-    // escc_dbdma.c), wired in connect.
-    escc_dbdma_t escc_dma;
-    // Its byte decode: the range table bound to its VIA and SCC.  Host
-    // pointers, never checkpointed.
-    board_io_t io;
     memory_interface_t interface; // $F3000000 island (128 KB)
 } tnt_gc_t;
 
@@ -453,10 +441,11 @@ typedef struct tnt_gc {
 #define TNT_INT_MACE  14 // MACE Ethernet chip
 #define TNT_INT_SCCA  15 // SCC channel A
 #define TNT_INT_SCCB  16 // SCC channel B
-#define TNT_INT_AWACS 17 // AWACS codec
+#define TNT_INT_AWACS 17 // AWACS codec (not modelled: the cell raises only its DBDMA channels)
 #define TNT_INT_VIA1  18 // VIA1/Cuda cascade (60 Hz tick, ADB, timers)
 #define TNT_INT_SWIM3 19 // SWIM3 chip
-#define TNT_INT_NMI   20 // External Int 0 — the NanoKernel's IPL-7 bit
+#define TNT_INT_NMI                                                                                                    \
+    20 // External Int 0 — the NanoKernel's IPL-7 bit: the programmer's switch (machine.interrupt_switch)
 // Control video VBL.  An earlier interrupt map guessed 30, but the
 // shipping System's video driver is authoritative: right as it writes
 // Control INTR_ENA it toggles GC mask BIT 26 through the kernel's
@@ -506,6 +495,13 @@ typedef struct tnt_control {
     // The monitor on the sense lines, as the lines it straps to ground
     // (bits {A,B,C} = {2,1,0}): the built-in port's `monitor=` pick.
     uint8_t mon_grounded;
+    // Its 6-bit extended sense code: what the lines read while the ROM
+    // drives one of them low (sense_ext.h).  Construction data, like the
+    // strap.
+    uint8_t mon_ext;
+    // The VRAM fitted: one 2 MB bank or both (TNT_VRAM_SIZE).  Construction
+    // data: the store is always TNT_VRAM_SIZE, an unfitted bank unbacked.
+    uint32_t vram_fitted;
 
     // --- As built: outside the block ---------------------------------------
     // Its VRAM and the raster it scans, where the board seats its card (the
@@ -542,16 +538,6 @@ extern const builtin_video_desc_t tnt_builtin_video;
 
 // === The board ==============================================================
 
-// The floppy controller's object: the shared SWIM3 model behind Grand
-// Central +$15000, fed by DBDMA channel 1 through the shared byte ring and
-// port (runtime/swim3_dbdma.c).  The chip's prefix and the ring are plain
-// data, checkpointed; the chip's pointer tail and the port are bound once,
-// in Grand Central's connect.
-typedef struct tnt_fdc {
-    swim3_t swim3;
-    swim3_dbdma_t fdport;
-} tnt_fdc_t;
-
 // machine.board: the glue that decodes the CPU bus -- the ROM, the rest of
 // the Chaos window -- with typed pointers to its chips (its children): the
 // memory controller (Hammerhead, or the 7200's Platinum), the bridges (Chaos
@@ -584,7 +570,7 @@ tnt_board_t *tnt_board_of(config_t *cfg);
 
 // === tnt.c ==================================================================
 
-extern const struct object_build_ops tnt_family;
+extern const struct ppc_family tnt_family;
 
 // The configuration's records in Grand Central's NVRAM, written by its
 // construct over the factory store `nv` (config_seed.h).
@@ -611,6 +597,9 @@ extern const pci_slot_decl_t tnt_pci_slots_1bandit[];
 extern const char *const tnt_pci_bus_places[];
 extern const pci_slot_decl_t tnt_pci_slots_9500[];
 extern const uint32_t tnt_ram_options_kb[];
+// The "vram" option of the boards with Control's built-in video: its two
+// banks, one as shipped (2 MB) or both (4 MB).
+extern const config_option_decl_t tnt_control_vram_options[];
 extern const uint32_t ans_ram_options_kb[];
 
 // A Power Macintosh PCI socket: slot n, lettered `name_` (label and the
@@ -657,15 +646,15 @@ extern const uint32_t ans_ram_options_kb[];
 // of_nvram.h and slot_tables.h for the names it expands to.
 #define TNT_MAC_PROFILE_COMMON                                                                                         \
     .address_bits = 32, .rom_size = 0x400000, .appletalk = true, .floppy_slots = mac_floppy_slots_1hd,                 \
-    .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .family = &tnt_family,                                     \
-    .of_nvram_check = of_nvram_check_tnt
+    .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .family = &tnt_family.ops,                                 \
+    .interrupt_switch = macio_interrupt_switch, .of_nvram_check = of_nvram_check_tnt
 // What both Network Server profiles carry identically.
 #define ANS_PROFILE_COMMON                                                                                             \
-    TNT_CPU_604, .address_bits = 32, .ram_default = 0x4000000, .ram_max = 0x20000000, .rom_size = 0x400000,            \
-        .ram_options = ans_ram_options_kb, .floppy_slots = mac_floppy_slots_1hd,                                       \
-        .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .default_storage = ans_default_storage,                \
-        .appletalk = true, .builtin_video = &ans_builtin_video, .cdrom_drive = &scsi_cd_drive_applecd_600i,            \
-        .pci_slots = ans_pci_slots, .pci_bus_places = tnt_pci_bus_places, .family = &tnt_family
+    TNT_CPU_604, .address_bits = 32, .ram_max = 0x20000000, .rom_size = 0x400000, .ram_options = ans_ram_options_kb,   \
+        .floppy_slots = mac_floppy_slots_1hd, .floppy_path = "machine.board.pci_bridge[0].gc.floppy",                  \
+        .default_storage = ans_default_storage, .appletalk = true, .builtin_video = &ans_builtin_video,                \
+        .cdrom_drive = &scsi_cd_drive_applecd_600i, .pci_slots = ans_pci_slots, .pci_bus_places = tnt_pci_bus_places,  \
+        .family = &tnt_family.ops, .interrupt_switch = macio_interrupt_switch
 // The processor cards.  The 1997 boards' 604e cards (7300/7600/8600/9600)
 // run on the 604 core with its default PVR ($0004), not the 604e's
 // ($0009): POST times a 604e through HID1's PLL configuration, which the
@@ -683,6 +672,10 @@ extern const storage_device_decl_t ans_default_storage[];
 // The Network Servers' options (keyswitch; the 700's power supplies) and
 // their built-in video (the Cirrus Logic 54M30).
 extern const config_option_decl_t ans500_options[];
+// The front keyswitch's positions (ans500.c), an option of both models.
+extern const config_value_decl_t ans_keyswitch_values[];
+#define ANS_KEYSWITCH_OPTION                                                                                           \
+    {.id = "keyswitch", .label = "Keyswitch", .values = ans_keyswitch_values, .default_value = "unlocked"}
 extern const config_option_decl_t ans700_options[];
 extern const builtin_video_desc_t ans_builtin_video;
 #define ANS_SCSI_DETAIL "Fast and wide SCSI-2 \xc2\xb7 Symbios 53C825A"
@@ -733,33 +726,6 @@ void tnt_bandit_tick_vbl(config_t *cfg); // VBL to the slot cards
 // owns $90000000 depends on whether the VCI bus seated anything.
 void tnt_bandit_claim_memory(tnt_board_t *b);
 
-// === awacs.c ================================================================
-
-// The AWACS cell as the build engine makes it: Grand Central's child `sound`,
-// a node of sound_class_named("davbus"), its block the register file.
-typedef struct tnt_sound {
-    davbus_host_t host; // the cell's wiring (not checkpointed)
-    tnt_awacs_t regs;
-} tnt_sound_t;
-extern const struct object_build_ops tnt_awacs_build_ops;
-void tnt_awacs_connect(tnt_gc_t *gc); // the DBDMA ch-8/9 ports
-void tnt_awacs_reset(tnt_sound_t *snd); // power-on register state
-// Island access for the +$14000 block (little-endian register domain).
-uint32_t tnt_awacs_read32(tnt_sound_t *snd, uint32_t offset);
-void tnt_awacs_write32(tnt_sound_t *snd, uint32_t offset, uint32_t value);
-
-// === swim3.c (tnt) ==========================================================
-// The floppy: Grand Central +$15000 on $10 centres, interrupt 19, DBDMA
-// channel 1.  The controller's object (machine.board.pci_bridge[0].gc.floppy.fdc)
-// registers its events at construction; Grand Central's connect binds it to
-// the drive and channel 1.
-extern const struct class_desc tnt_fdc_class;
-void tnt_swim3_connect(tnt_gc_t *gc);
-uint8_t tnt_swim3_read(tnt_fdc_t *fdc, uint32_t off); // off from +$15000
-// The same register without the read's side effects (an inspection).
-uint8_t tnt_swim3_peek(tnt_fdc_t *fdc, uint32_t off);
-void tnt_swim3_write(tnt_fdc_t *fdc, uint32_t off, uint8_t value);
-
 // === tnt_mace.c =============================================================
 // The MACE Ethernet: Grand Central +$11000 on $10 centres, interrupt 14,
 // transmit on DBDMA channel 2 and receive on channel 3, no wire behind it
@@ -806,7 +772,7 @@ extern const struct pci_card_kind tnt_control_kind;
 // backings, at the sense `sense` its seat gave the port.  0 on success, -1
 // when the VRAM could not be had.  The board's connect resets it once Grand
 // Central, which takes its VBL, is joined.
-int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense);
+int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense, uint8_t ext);
 void tnt_control_reset(tnt_control_t *c); // power-on registers (VRAM survives)
 void tnt_control_host_vbl(tnt_control_t *c); // the host frame: re-composite, mark the frame dirty
 // The pixel-clock synthesiser on Cuda's I2C bus (the write hook of the board's
@@ -898,23 +864,25 @@ uint32_t tnt_gc_read32(tnt_gc_t *gc, uint32_t offset);
 uint32_t tnt_gc_peek32(tnt_gc_t *gc, uint32_t offset); // side-effect-free
 void tnt_gc_write32(tnt_gc_t *gc, uint32_t offset, uint32_t value);
 // Level-sensitive source line n (0..30): updates Levels, edge-latches into
-// Events on assertion, recomputes the CPU line.
-void tnt_gc_set_source(tnt_gc_t *gc, int n, bool level);
-// The receivers of VIA1's and the SCC's interrupt lines (their context Grand
-// Central).
-void tnt_gc_via1_irq(void *gc, bool active);
-void tnt_gc_scc_irq(void *gc, bool active);
+// Events on assertion, recomputes the CPU line (macio.h).
+static inline void tnt_gc_set_source(tnt_gc_t *gc, int n, bool level) {
+    macio_set_source(&gc->mio, n, level);
+}
 
-// Control's display node's `depth`: the depth its driver saved in the NVRAM
-// (8/16/32; 0 before the first save), read at boot (grand_central.c).
+// Grand Central's `control_depth`: the depth Control's driver saved in the
+// NVRAM (8/16/32; 0 before the first save), read at boot (control.c).
 struct object;
 struct member;
 value_t tnt_gc_attr_control_depth(struct object *self, const struct member *m);
 value_t tnt_gc_attr_control_depth_set(struct object *self, const struct member *m, value_t in);
 // Momentary event on line n (edge-latch only; Levels untouched).
-void tnt_gc_pulse_event(tnt_gc_t *gc, int n);
-// Recompute the CPU external line for the selected clear mode (grand_central.c).
-void tnt_gc_recompute(tnt_gc_t *gc);
+static inline void tnt_gc_pulse_event(tnt_gc_t *gc, int n) {
+    macio_pulse_event(&gc->mio, n);
+}
+// Recompute the CPU external line for the selected clear mode (macio.h).
+static inline void tnt_gc_recompute(tnt_gc_t *gc) {
+    macio_pic_recompute(&gc->mio);
+}
 // Pull the battery: the store goes back to what a new board carries
 // (blank on the Network Server).
 void tnt_nvram_clear(tnt_gc_t *gc);

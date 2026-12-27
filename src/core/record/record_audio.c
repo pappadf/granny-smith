@@ -142,7 +142,6 @@ int rec_tl_init(rec_timeline_t *t, uint32_t rate, int channels, uint32_t frame_s
     t->rate = rate;
     t->channels = channels;
     t->frame_samples = frame_samples ? frame_samples : 1;
-    t->vol = -1;
     return reserve(t, 4096);
 }
 
@@ -166,7 +165,7 @@ int64_t rec_tl_lead(const rec_timeline_t *t, uint64_t target) {
     return (int64_t)(t->emitted + t->count) - (int64_t)target;
 }
 
-int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels, uint32_t src_rate, int vol) {
+int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels, uint32_t src_rate) {
     if (!n || !s || src_channels < 1)
         return 0;
     // A frame is src_channels samples apart, however many are read: only
@@ -174,13 +173,6 @@ int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels,
     size_t stride = (size_t)src_channels;
     if (src_channels > 2)
         src_channels = 2;
-    if (vol < 0)
-        vol = 0;
-    if (vol > 7)
-        vol = 7;
-    // The volume ramps from where the last push left it to this push's
-    int v0 = t->vol < 0 ? vol : t->vol, v1 = vol;
-    t->vol = vol;
     bool resample = src_rate && src_rate != t->rate;
     if (resample && t->src_rate != src_rate) {
         // A new source rate: start the interpolation at this push
@@ -197,13 +189,6 @@ int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels,
     for (size_t i = 0; i < n; i++) {
         int16_t f[2];
         convert_channels(s + i * stride, src_channels, t->channels, f);
-        if (v0 != 7 || v1 != 7) {
-            // gain = v / 7, interpolated across the push: v0 before it, v1 at its end
-            int64_t num = (int64_t)v0 * (int64_t)(n - 1 - i) + (int64_t)v1 * (int64_t)(i + 1);
-            int64_t den = 7 * (int64_t)n;
-            for (int c = 0; c < t->channels; c++)
-                f[c] = gain(f[c], num, den);
-        }
         if (resample) {
             if (resample_frame(t, f) < 0)
                 return -1;

@@ -45,8 +45,8 @@
 
 #include "display.h"
 #include "log.h"
-#include "storage_util.h"
 #include "system.h"
+#include "vbuf.h"
 #include "event/event.h"
 
 // The renderer is part of the display path, so it shares its category:
@@ -761,9 +761,10 @@ static void publish_blank(void) {
 }
 
 // Publish `d` in full or in the parts its dirty flags (and `full`) name,
-// then clear the flags.  The pixels are always copied whole: the renderer
-// draws whatever the slot holds.  `hide` asks the renderer to hide the
-// overlay once this frame is on the canvas.
+// then hand the frame back (display_frame_shown).  The slot keeps the last
+// frame's pixels, so only the dirty rows are copied in; the renderer draws
+// whatever the slot holds.  `hide` asks the renderer to hide the overlay
+// once this frame is on the canvas.
 static void publish(display_t *d, bool full, bool hide) {
     // A geometry the slot does not hold is a new shape, whether or not the
     // producer set shape_dirty (only this thread writes the slot's)
@@ -780,7 +781,15 @@ static void publish(display_t *d, bool full, bool hide) {
         s_slot.stride = d->stride;
         s_slot.shape = true;
     }
-    memcpy(s_slot.pixels, d->bits, (size_t)d->stride * d->height);
+    // The rows that changed: all of them for a new shape or a full publish,
+    // else the producers' dirty range (display.h: fb_dirty is exact).
+    uint32_t y0 = 0, y1 = d->height;
+    if (!shape && !full) {
+        y0 = d->fb_dirty ? d->dirty_y0 : d->height;
+        y1 = d->fb_dirty && d->dirty_y1 < d->height ? d->dirty_y1 : d->height;
+    }
+    if (y0 < y1)
+        memcpy(s_slot.pixels + (size_t)d->stride * y0, d->bits + (size_t)d->stride * y0, (size_t)d->stride * (y1 - y0));
     if (clut) {
         // Unused entries black, so an out-of-range index samples no stale colour.
         memset(s_slot.clut, 0, sizeof s_slot.clut);
@@ -814,10 +823,7 @@ static void publish(display_t *d, bool full, bool hide) {
     s_blanked = false;
     // Consumer-cleared, plain bools: the producers (the machine's video
     // hardware) and the publisher both run on the emulator thread.
-    d->fb_dirty = false;
-    d->shape_dirty = false;
-    d->clut_dirty = false;
-    d->response_dirty = false;
+    display_frame_shown(d);
 }
 
 // Ask the renderer to hide the overlay without a new frame (the canvas
@@ -949,15 +955,10 @@ void em_video_update(void) {
     // composite) builds it now
     display_sync_pixels(d);
 
-    // The producer-side dirty flags are undercomplete: pixel writes from
-    // emulated CPU code (the ROM's RAM test, the OS painting between
-    // vsyncs, any direct framebuffer poke) never trip fb_dirty, and
-    // plus_use_video_buffer sets it on every VIA1 port-A write whether
-    // pixels moved or not.  So fb_dirty is a hint: content change is
-    // re-derived by comparing the framebuffer with the slot's pixels, the
-    // last frame published (only this thread writes them, so no lock).
-    bool content_changed = !s_published_any || s_slot.stride != d->stride || s_slot.height != d->height ||
-                           memcmp(s_slot.pixels, d->bits, (size_t)d->stride * d->height) != 0;
+    // fb_dirty is exact (display.h): guest stores into the frame are
+    // tracked and every producer reports its own changes, so a clean
+    // display is the frame the canvas shows.
+    bool content_changed = !s_published_any || s_slot.stride != d->stride || s_slot.height != d->height || d->fb_dirty;
     if (!s_blanked && !content_changed && !d->shape_dirty && !d->clut_dirty && !d->response_dirty) {
         request_overlay_hide(); // the canvas already shows this frame
         return;

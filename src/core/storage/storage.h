@@ -83,11 +83,13 @@ typedef int (*storage_write_callback_t)(void *context, const void *data, size_t 
 typedef struct storage_export_view storage_export_view_t;
 storage_export_view_t *storage_export_view_begin(storage_t *storage);
 // Any thread: streams every block (one callback per block, the checkpoint
-// record shape), reporting progress and stopping on cancel (io_worker.h).
-// STATUS_OK; STATUS_E_IO when a block of the disk could not be read,
-// STATUS_ERROR when write_cb failed, another STATUS_E_* failure, or
-// -ECANCELED (a status_t is a negative errno, status.h, so one int holds all).
-int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb);
+// record shape), telling `progress` (may be NULL) before each run and
+// stopping when it says so (common.h).  STATUS_OK; STATUS_E_IO when a block
+// of the disk could not be read, STATUS_ERROR when write_cb failed, another
+// STATUS_E_* failure, or -ECANCELED (a status_t is a negative errno,
+// status.h, so one int holds all).
+int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb,
+                              progress_fn progress, void *progress_ctx);
 // Emulator thread: closes the view's handles and lifts the lock.  A read view
 // (below) holds no lock, and may be ended on any thread.
 void storage_export_view_end(storage_export_view_t *v);
@@ -226,9 +228,6 @@ status_t storage_save_state(storage_t *storage, void *context, storage_write_cal
 status_t storage_load_state(storage_t *storage, void *context, storage_read_callback_t read_cb);
 
 // === Maintenance ===
-
-// The `files` process singleton, created at shell init.
-void files_init(void);
 
 #ifdef __cplusplus
 }

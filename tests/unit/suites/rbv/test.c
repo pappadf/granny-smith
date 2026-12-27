@@ -64,6 +64,26 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     s_cb_src = source;
     return NULL;
 }
+event_t *scheduler_new_cpu_event_at(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t when) {
+    (void)sch;
+    (void)data;
+    (void)when;
+    s_cb = (void (*)(void *, uint64_t))stub_ev_callback(ev_);
+    s_cb_src = stub_ev_source(ev_);
+    return NULL;
+}
+uint64_t scheduler_event_deadline(scheduler_t *sch) {
+    (void)sch;
+    return 0;
+}
+uint64_t scheduler_cpu_cycles(scheduler_t *sch) {
+    (void)sch;
+    return 0;
+}
+uint32_t scheduler_frequency(const scheduler_t *sch) {
+    (void)sch;
+    return 15667200; // the SE/30's clock
+}
 bool has_event(scheduler_t *sch, sched_event_t ev) {
     (void)sch;
     (void)ev;
@@ -104,10 +124,9 @@ void audio_out_open(uint32_t src_rate_hz, int channels) {
     (void)src_rate_hz;
     (void)channels;
 }
-void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
+void audio_out_push(const int16_t *frames, int nframes) {
     (void)frames;
     (void)nframes;
-    (void)vol_0_7;
 }
 void audio_out_set_rate(uint32_t src_rate_hz) {
     (void)src_rate_hz;
@@ -130,11 +149,8 @@ value_t audio_out_match_value(const char *golden_wav) {
 // asc.c presents machine.sound through the shared surface (sound_surface.h);
 // this suite links asc.c but not the surface, so it is stubbed inert like the
 // object model below.  asc_init already handles a NULL object.
-struct object *sound_object_new(const sound_surface_t *s) {
-    (void)s;
-    return NULL;
-}
-struct object *sound_object_new_as(const sound_surface_t *s, const char *cls) {
+struct object *sound_object_new_as(struct object *node, const sound_surface_t *s, const char *cls) {
+    (void)node;
     (void)s;
     (void)cls;
     return NULL;
@@ -191,7 +207,7 @@ static void fresh_rbv_variant(rbv_variant_t variant) {
     g_irq_rises = 0;
     g_irq_falls = 0;
     g_irq_state = false;
-    g_rbv = rbv_init(variant, 6);
+    g_rbv = rbv_init(NULL, variant, 6);
     ASSERT_TRUE(g_rbv != NULL);
     line_connect(rbv_irq(g_rbv), machine_irq, NULL, NULL);
 }
@@ -267,7 +283,7 @@ TEST(test_asc_to_rbv_chain) {
     rwr(RV_IER, 0x90); // sound interrupts enabled
 
     s_cb = NULL;
-    asc_t *asc = asc_init((scheduler_t *)0x1);
+    asc_t *asc = asc_init(NULL, (scheduler_t *)0x1);
     ASSERT_TRUE(asc != NULL);
     line_connect(asc_irq(asc), asc_to_rbv, g_rbv, NULL);
 

@@ -13,26 +13,26 @@ assert(kids == " machine checkpoint pacing predecode jit recorder files log shel
 assert(verbs == " find objects attributes methods help time quit echo", "root methods (no download)")
 
 -- === files: one node for host files, images, mounts, archives ==============
-assert(files.path_exists("../../data/systems/System_6_0_8.dsk"), "files.path_exists")
-assert(files.identify("../../data/systems/System_6_0_8.dsk").archive == "", "files.identify: no archive")
+assert(files.path_exists("../../data/systems/System_6_0_5.dsk"), "files.path_exists")
+assert(files.identify("../../data/systems/System_6_0_5.dsk").archive == "", "files.identify: no archive")
 assert(gs.try(function() return files.images.meta.path end, "absent") == "absent", "no files.images: images are their bays'")
 
 -- files.mounts: indexed by a never-reused serial.  Descend into the floppy to
 -- mount it, unmount it, mount it again: the second mount gets a new index.
 assert(files.mounts.count == 0, "no mounts yet")
-local l1 = files.list("../../data/systems/System_6_0_8.dsk/partition1")
-local first = files.mounts.find("../../data/systems/System_6_0_8.dsk")
+local l1 = files.list("../../data/systems/System_6_0_5.dsk/partition1")
+local first = files.mounts.find("../../data/systems/System_6_0_5.dsk")
 assert(first >= 0, "the floppy is mounted after a descent")
 assert(files.mounts[first].meta.path == F"files.mounts[${first}]", "a mount entry has its path")
 assert(files.mounts[first].format == "HFS", "mount format")
 assert(files.mounts[first].partitions == 1, "mount partitions")
 assert(files.mounts[first].busy == false, "mount not busy")
-assert(gs.contains(files.mounts[first].path, "System_6_0_8.dsk"), "mount path is the image")
+assert(gs.contains(files.mounts[first].path, "System_6_0_5.dsk"), "mount path is the image")
 assert(files.mounts[first].unmount(), "unmount succeeds")
 assert(files.mounts.count == 0, "unmount drops the entry")
-assert(files.mounts.find("../../data/systems/System_6_0_8.dsk") == -1, "unmounted image is not found")
-local l2 = files.list("../../data/systems/System_6_0_8.dsk/partition1")
-local second = files.mounts.find("../../data/systems/System_6_0_8.dsk")
+assert(files.mounts.find("../../data/systems/System_6_0_5.dsk") == -1, "unmounted image is not found")
+local l2 = files.list("../../data/systems/System_6_0_5.dsk/partition1")
+local second = files.mounts.find("../../data/systems/System_6_0_5.dsk")
 assert(second > first, F"a remount gets a new serial (${first} -> ${second})")
 assert(gs.try(function() return files.mounts[first].format end, "gone") == "gone", "the old serial does not resolve")
 files.mounts[second].unmount()
@@ -107,7 +107,7 @@ assert(machine.debug.find.meta.path == "machine.debug.find", "machine.debug.find
 -- === Callback-backed children have paths ===================================
 assert(machine.scsi.bus.device.meta.path == "machine.scsi.bus.device", "collection container path")
 assert(machine.floppy.drive[0].meta.path == "machine.floppy.drive[0]", "drive entry path")
-machine.scsi.bus.attach_hd("../../data/systems/System_6_0_8.dsk", 4)
+machine.scsi.bus.attach_hd("../../data/systems/System_6_0_5.dsk", 4)
 assert(machine.scsi.bus.device[4].meta.path == "machine.scsi.bus.device[4]", "device entry path")
 assert(machine.scsi.bus.device[4].image.meta.path == "machine.scsi.bus.device[4].image", "lookup-backed child path")
 

@@ -11,7 +11,6 @@
 #include "log.h"
 #include "memory.h"
 #include "object.h"
-#include "platform.h"
 #include "scheduler.h"
 #include "sound_surface.h"
 #include "system.h"
@@ -159,7 +158,7 @@ unsigned sound_get_sample_rate(const sound_t *sound) {
 static void sound_flush(sound_t *sound) {
     if (sound->out.count <= 0)
         return;
-    audio_batch_flush(&sound->out, (int)sound->volume);
+    audio_batch_flush(&sound->out);
 }
 
 static void sound_scan_batch_event(void *source, uint64_t data);
@@ -188,7 +187,9 @@ static void sound_scan_batch(sound_t *sound) {
         return;
     }
     uint8_t b = LOAD_BE16(&sound->buffer[sound->scan_idx]) >> 8;
-    if (audio_batch_put(&sound->out, (int16_t)(((int)b - 128) << 8)))
+    // The speaker hears the sample through the 3-bit volume (audio_out.h)
+    int16_t s = audio_volume_apply((int16_t)(((int)b - 128) << 8), (int)sound->volume);
+    if (audio_batch_put(&sound->out, s))
         sound_flush(sound);
     sound->scan_idx = (uint16_t)((sound->scan_idx + 1) % BUF_SIZE);
 
@@ -293,7 +294,7 @@ static uint64_t plus_snd_overruns(void *ctx) {
 CHECKPOINT_PREFIX(sound_t, buffer);
 
 // Initializes the sound subsystem
-sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
+sound_t *sound_init(struct object *node, memory_map_t *map, scheduler_t *scheduler) {
     sound_t *sound = (sound_t *)malloc(sizeof(sound_t));
 
     if (sound == NULL)
@@ -331,7 +332,7 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
         .set_volume = plus_snd_set_volume,
         .ctx = sound,
     };
-    sound->object = sound_object_new_as(&surface, "pwm_sound");
+    sound->object = sound_object_new_as(node, &surface, "pwm_sound");
 
     return sound;
 }
@@ -339,9 +340,8 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
 // Built by the engine (machine_build.h), as a pwm_sound surface
 // (object_emit_with): the PWM over the machine's memory map.
 static void *sound_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     (void)params;
-    return sound_init(cfg->memory_map, cfg->scheduler);
+    return sound_init(self, cfg->memory_map, cfg->scheduler);
 }
 static void sound_build_destroy(void *state, struct config *cfg) {
     (void)cfg;

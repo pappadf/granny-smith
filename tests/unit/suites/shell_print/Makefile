@@ -1,6 +1,6 @@
 # The REPL's printing of objects (core/shell/shell.c): an object's
 # attribute table reads every attribute through object_attr_get, so the
-# member's presentation_flags (VFLAG_HEX, VFLAG_SENSITIVE) reach the
+# member's presentation_flags (VFLAG_HEX) reach the
 # printed text the way they reach node_get.  test.c captures the output
 # sink (out_route) and stubs the shell's other collaborators.
 

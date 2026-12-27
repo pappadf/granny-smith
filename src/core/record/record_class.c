@@ -19,12 +19,12 @@
 #include "codec.h"
 #include "codec_flac.h"
 #include "codec_zmbv.h"
-#include "debug.h"
 #include "display.h"
+#include "display_class.h"
+#include "host_file.h"
 #include "mkv_read.h"
 #include "object.h"
 #include "object_order.h"
-#include "storage_util.h"
 #include "system.h"
 #include "value.h"
 
@@ -567,8 +567,10 @@ static value_t extract_audio(const char *path, const char *out, int64_t from, in
 
 // `recorder.find(path, wav, [volume])`: the sample frame at which a WAV's
 // samples appear, exactly, in a recording's sound -- where a captured sound
-// landed on the recording's timeline -- or -1.  A capture is taken before
-// the guest's volume: `volume` (0..7) scales it as the recording did.
+// landed on the recording's timeline -- or -1.  A capture carries the
+// guest's volume, as the recording does; `volume` (0..7) scales the WAV
+// first, to find a sound taken at full volume where the guest played it
+// quieter.
 static DEF_METHOD(rec_method_find) {
     char err[300];
     int16_t *all;
@@ -705,7 +707,7 @@ static const arg_decl_t rec_find_args[] = {
     {.name = "volume",
                                                                     .kind = VK_INT,
                                                                     .validation_flags = OBJ_ARG_OPTIONAL,
-                                                                    .doc = "The guest's volume (0..7) the recording applied to the sound the WAV captured",
+                                                                    .doc = "A guest volume (0..7) to scale the WAV by before the search",
                                                                     .default_doc = "7, the samples as they are"},
 };
 
@@ -786,39 +788,39 @@ static const member_t recorder_members[] = {
     {.kind = MK_ATTR,
      .name = "frames",
      .doc = "Output frames recorded, every segment",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_frames}},
+     .attr = {.type = VK_UINT, .get = rec_attr_frames}},
     {.kind = MK_ATTR,
      .name = "seconds",
      .doc = "Emulated seconds the recorded frames cover",
-     .attr = {.type = VK_FLOAT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_seconds}},
+     .attr = {.type = VK_FLOAT, .get = rec_attr_seconds}},
     {.kind = MK_ATTR,
      .name = "bytes",
      .doc = "File size so far, every segment",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_bytes}},
+     .attr = {.type = VK_UINT, .get = rec_attr_bytes}},
     {.kind = MK_ATTR,
      .name = "dropped",
      .doc = "Frames recorded as a repeat because the recorder was behind",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_dropped}},
+     .attr = {.type = VK_UINT, .get = rec_attr_dropped}},
     {.kind = MK_ATTR,
      .name = "units",
      .flags = M_CAT_ADVANCED,
      .doc = "Frame-units completed since the recording started (frames = units / rate's divisor)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_units}},
+     .attr = {.type = VK_UINT, .get = rec_attr_units}},
     {.kind = MK_ATTR,
      .name = "suspended",
      .flags = M_CAT_ADVANCED,
      .doc = "True while a recording is suspended: its last file is closed, resume opens the next",
-     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_suspended}},
+     .attr = {.type = VK_BOOL, .get = rec_attr_suspended}},
     {.kind = MK_ATTR,
      .name = "external",
      .flags = M_CAT_ADVANCED,
      .doc = "True when the GPU presents the screen (a WebGPU takeover): it is read back, at half rate at most",
-     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_external}},
+     .attr = {.type = VK_BOOL, .get = rec_attr_external}},
     {.kind = MK_ATTR,
      .name = "segments",
      .flags = M_CAT_ADVANCED,
      .doc = "Files the recording has written so far (a mode that does not fit starts the next)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = rec_attr_segments}},
+     .attr = {.type = VK_UINT, .get = rec_attr_segments}},
     {.kind = MK_METHOD,
      .name = "inspect",
      .flags = M_CAT_ADVANCED,

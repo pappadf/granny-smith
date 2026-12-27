@@ -4,7 +4,7 @@
 -- into this directory, so image paths are relative and WORK_DIR is absolute.
 
 -- Export the source floppy to a flat raw image.
-assert(files.export_raw("../../data/systems/System_6_0_8.dsk", F"${vars.WORK_DIR}/exported.img"), "export_raw returned false")
+assert(files.export_raw("../../data/systems/System_6_0_5.dsk", F"${vars.WORK_DIR}/exported.img"), "export_raw returned false")
 
 -- The exported file exists on the host and is the decoded logical size
 -- (raw 800 KB floppy = 819200 bytes).
@@ -17,6 +17,6 @@ assert(files.identify(F"${vars.WORK_DIR}/exported.img").opens, "the export opens
 assert(#files.list(F"${vars.WORK_DIR}/exported.img/partition1") > 0, "exported raw image did not re-mount as HFS")
 
 -- Sanity: the source still lists too (no state clobbered by the export).
-assert(#files.list("../../data/systems/System_6_0_8.dsk/partition1") > 0, "source listing empty after export")
+assert(#files.list("../../data/systems/System_6_0_5.dsk/partition1") > 0, "source listing empty after export")
 
 quit()

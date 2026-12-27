@@ -14,7 +14,7 @@ TEST_ROM := roms/plus-v3-4d1f8172.rom
 
 TEST_RUNNER := run.sh
 
-TEST_SETUP := rm -rf "$(TEST_RESULTS_DIR)/cp" && mkdir -p "$(TEST_RESULTS_DIR)/cp" && cp "$(TEST_DATA)/systems/System_6_0_8.dsk" "$(TEST_RESULTS_DIR)/sys608.dsk" && python3 -c "import zipfile, sys; z = zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED); z.write(sys.argv[2], 'sys608.dsk'); z.close()" "$(TEST_RESULTS_DIR)/floppies.zip" "$(TEST_DATA)/systems/System_6_0_8.dsk"
+TEST_SETUP := rm -rf "$(TEST_RESULTS_DIR)/cp" && mkdir -p "$(TEST_RESULTS_DIR)/cp" && cp "$(TEST_DATA)/systems/System_6_0_5.dsk" "$(TEST_RESULTS_DIR)/sys605.dsk" && python3 -c "import zipfile, sys; z = zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED); z.write(sys.argv[2], 'sys605.dsk'); z.close()" "$(TEST_RESULTS_DIR)/floppies.zip" "$(TEST_DATA)/systems/System_6_0_5.dsk"
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

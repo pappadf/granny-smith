@@ -33,6 +33,7 @@
 
 #include "card.h"
 #include "card_buf.h"
+#include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
@@ -86,7 +87,6 @@ struct display_card_24ac_priv {
     uint8_t vidctl; // 0xD00403 shadow (VBL mask / commit / depth bits)
     uint8_t mode_reg; // 0xD80001 shadow (bits 7-5 depth code)
     uint8_t depth_reg; // 0xD80005 shadow (low nibble depth/clock)
-    uint8_t status_busy; // toggling STATUS bit 4 (CLUT/VBL-sync poll)
     // Monitor sense (0xD8000D).  The vrom driver does an Apple 3-line + extended
     // sense: it drives the sense lines (writes here) and reads them back; the
     // primary code (bits 7-5, inverted) plus a 6-bit extended code disambiguate
@@ -141,6 +141,7 @@ struct display_card_24ac_priv {
     // its scalar head is checkpointed separately as a display_head_t.
     display_t display;
     nubus_card_t *card; // back-pointer for IRQ helpers
+    const nubus_monitor_t *monitor; // the connected monitor's row (NULL: none), fixed at card_init
     uint8_t *vram; // DISPLAY_CARD_24AC_VRAM_SIZE
     uint32_t slot_base; // physical bus base (== nubus_slot_base(slot))
 
@@ -349,7 +350,7 @@ static void engine_fill_run(display_card_24ac_priv_t *p, uint32_t dest, uint32_t
     p->engine_pat_pos = (pos + len) % plen;
     p->fill_ops++;
     p->fill_bytes += len;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 // Block copy through the active aperture (`CONTROL=$7F`).
@@ -415,7 +416,7 @@ static void engine_store_long(display_card_24ac_priv_t *p, uint32_t dest, uint32
     memmove(p->vram + dest, p->vram + src, len); // source/dest may overlap
     p->copy_ops++;
     p->copy_bytes += len;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 // === Unified register/engine dispatcher =====================================
@@ -426,14 +427,13 @@ static uint32_t reg_read(display_card_24ac_priv_t *p, uint32_t off, unsigned wid
     switch (off) {
     // --- Display side -------------------------------------------------------
     case DISPLAY_CARD_24AC_STATUS_OFFSET: {
-        // STATUS byte: [2:0] depth (cdev), [3] class, [4] busy/sync toggle.
-        // Toggle bit 4 each read so the driver's CLUT-safe / VBL-sync poll
-        // always sees both edges and exits (mirrors jmfb's VBL toggle).  A
-        // peek reports the edge the next read would see.
-        uint8_t busy = p->status_busy ^ DISPLAY_CARD_24AC_STATUS_BUSY;
-        if (!peek)
-            p->status_busy = busy;
-        return (uint32_t)((p->status_depth_code & 7u) | (p->status_class_bit ? 0x08u : 0x00u) | busy);
+        // STATUS byte: [2:0] depth (cdev), [3] class, [4] vertical blanking,
+        // which the driver's CLUT-safe / VBL-sync poll waits on: it follows
+        // the raster (nubus_card_beam), so the wait takes frame time.
+        (void)peek;
+        bool blank = nubus_card_beam(p->card, p->mon_height, card_monitor_vtotal(p->monitor), NULL);
+        return (uint32_t)((p->status_depth_code & 7u) | (p->status_class_bit ? 0x08u : 0x00u) |
+                          (blank ? DISPLAY_CARD_24AC_STATUS_BUSY : 0u));
     }
     case DISPLAY_CARD_24AC_VIDCTL_OFFSET:
         return p->vidctl;
@@ -549,7 +549,7 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
     // (the VRAM host region stops at DISPLAY_CARD_24AC_VRAM_VISIBLE — see reg_read).
     if (off >= DISPLAY_CARD_24AC_VRAM_VISIBLE && off < DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET) {
         card_buf_write(p->vram, off, DISPLAY_CARD_24AC_VRAM_SIZE, val, width);
-        p->display.fb_dirty = true;
+        display_mark_dirty(&p->display);
         return;
     }
     // Active-bank alias (engine-transforming): off ∈ [0x400000, +VRAM).
@@ -607,7 +607,7 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
             // nothing bus-errors and the model can be compared to the
             // driver's software fallback.
             card_buf_write(p->vram, dest, DISPLAY_CARD_24AC_VRAM_SIZE, val, width);
-            p->display.fb_dirty = true;
+            display_mark_dirty(&p->display);
             return;
         }
         // CONTROL $7F is the block copy; every other code the accelerator
@@ -716,18 +716,9 @@ static uint8_t savedmode_for_bpp(int bpp) {
 // (The 800×600 and 640×870 sResources in the vrom image are not reachable
 // from primary 6 or 7 at all; 640×870 is the primary-1 portrait default.)
 // Every monitor this card offers is a primary-6 multisync, and the primary
-// code is the seat's sense (card_init); this answers the extended code.
-static uint8_t ext_sense_for_sister(uint8_t sister) {
-    switch (sister) {
-    case 0x6Cu:
-        return 0x0Bu; // 832×624
-    case 0x6Du:
-        return 0x23u; // 1152×870
-    case 0x6Bu:
-    default:
-        return 0x03u; // 640×480
-    }
-}
+// code is the seat's sense (card_init); the extended code is its row's
+// `ext_sense` (the table below), which the substitute ROM's ExtMap mirrors
+// (checked when it is generated).
 
 // === Card vtable ============================================================
 
@@ -766,7 +757,6 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     p->sense_primary = p->mon_sense_primary;
     p->sense_ext = p->mon_sense_ext;
     p->sense_last_write = 0;
-    p->status_busy = 0;
 
     // CLUT write sub-state (index / R-G-B phase / accumulating entry).
     ramdac_seq_init(&p->clut_seq, 0);
@@ -874,6 +864,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         seeded_depth_bpp = 0;
 
     p->vram = calloc(1, DISPLAY_CARD_24AC_VRAM_SIZE);
+    p->display.cpu_mem = p->vram; // CPU stores into it are tracked (display.h)
+    p->display.cpu_mem_size = DISPLAY_CARD_24AC_VRAM_SIZE;
     if (!p->vram) {
         free(p);
         return -1;
@@ -887,10 +879,11 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->mon_width = 640;
     p->mon_height = 480;
     p->mon_sense_ext = 0x3F;
+    p->monitor = monitor;
     if (monitor) {
         p->mon_width = (uint16_t)monitor->width;
         p->mon_height = (uint16_t)monitor->height;
-        p->mon_sense_ext = ext_sense_for_sister(monitor->srsrc_sister);
+        p->mon_sense_ext = monitor->ext_sense;
     }
     p->mon_sense_primary = opts->sense;
 
@@ -959,14 +952,17 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
         return;
     if (p->vbl_enabled)
         nubus_assert_irq(card);
-    // CPU writes to VRAM go straight through the host_region mapping and
-    // don't notify the renderer; this VBL pulse surfaces ongoing drawing.
-    p->display.fb_dirty = true;
 }
 
 static display_t *card_display(nubus_card_t *card) {
     display_card_24ac_priv_t *p = card->priv;
     return p ? &p->display : NULL;
+}
+
+// The frame period of the connected monitor's raster: its VBL rate.
+static uint64_t card_frame_ns(nubus_card_t *card) {
+    display_card_24ac_priv_t *p = card->priv;
+    return p ? card_monitor_frame_ns(p->monitor) : 0;
 }
 
 // The guest physical address of the first displayed byte: the VRAM sits at
@@ -976,7 +972,7 @@ static uint64_t card_fb_base(nubus_card_t *card) {
     return p ? display_guest_addr(&p->display, p->vram, DISPLAY_CARD_24AC_VRAM_SIZE, p->slot_base) : 0;
 }
 
-// The VRAM a power cycle loses (the bus default, the NuBus slot's power_cycle).
+// The VRAM a power cycle loses (the bus default, card_slots_power_cycle).
 static size_t card_vram(nubus_card_t *card, uint8_t **base) {
     display_card_24ac_priv_t *p = card->priv;
     *base = p ? p->vram : NULL;
@@ -1037,6 +1033,7 @@ static const nubus_card_ops_t display_card_24ac_ops = {
     .teardown = card_teardown,
     .reset = card_reset,
     .on_vbl = card_on_vbl,
+    .frame_ns = card_frame_ns,
     .display = card_display,
     .fb_base = card_fb_base,
     .vram = card_vram,
@@ -1050,7 +1047,7 @@ static const nubus_card_ops_t display_card_24ac_ops = {
 // Advertised monitors.  The card is a 24-bit colour board (4 MB VRAM), so
 // every one supports 1/4/8/16/32 bpp — there is NO 2-bpp mode (vrom RE depth
 // ladder).  Each row's geometry is the raster the REAL vrom programs when the
-// card reports that monitor's sense pair; see ext_sense_for_sister above for the
+// card reports that monitor's sense pair; see the sense notes above for the
 // decode of the vrom's own dispatch tables and how the id↔geometry column was
 // measured.  Getting this wrong is not a cosmetic labelling error: the vrom
 // programs the guest's GDevice from the sensed monitor while the card scans
@@ -1064,9 +1061,10 @@ static const nubus_card_ops_t display_card_24ac_ops = {
 // measured too ($2D → 832×624, $17 → 640×480, $3A → 1024×768 on the real
 // vrom), but the GENERIC sibling shares this table and its GS vrom
 // personality (vrom68k/ops_boogie.s) is written around exactly the three
-// 0x6B/0x6C/0x6D multisync spIDs — a fourth row generates a video sResource
-// its PrimaryInit will not prune, and the Slot Manager then picks the wrong
-// one.  Adding a monitor here means teaching that personality first.
+// 0x6B/0x6C/0x6D multisync spIDs (its SpidTab and ExtMap): a fourth row
+// would leave a video sResource its PrimaryInit does not prune, so the
+// substitute ROM's generation refuses it (gsvrom_tables_check).  Adding a
+// monitor here means teaching that personality first.
 static const int display_card_24ac_depths[] = {1, 4, 8, 16, 32, 0};
 static const nubus_monitor_t display_card_24ac_monitors[] = {
     {.id = "rgb_640x480",
@@ -1075,21 +1073,28 @@ static const nubus_monitor_t display_card_24ac_monitors[] = {
      .height = 480,
      .depths = display_card_24ac_depths,
      .sense_code = 6,
-     .srsrc_sister = 0x6B},
+     .srsrc_sister = 0x6B,
+     .ext_sense = 0x03},
     {.id = "rgb_832x624",
      .monitor = "16in_rgb",
      .width = 832,
      .height = 624,
      .depths = display_card_24ac_depths,
      .sense_code = 6,
-     .srsrc_sister = 0x6C},
+     .srsrc_sister = 0x6C,
+     .ext_sense = 0x0B,
+     .refresh_mhz = 74550,
+     .vtotal = 667},
     {.id = "rgb_1152x870",
      .monitor = "21in_rgb",
      .width = 1152,
      .height = 870,
      .depths = display_card_24ac_depths,
      .sense_code = 6,
-     .srsrc_sister = 0x6D},
+     .srsrc_sister = 0x6D,
+     .ext_sense = 0x23,
+     .refresh_mhz = 75000,
+     .vtotal = 915},
     {0},
 };
 

@@ -21,6 +21,8 @@
 #ifndef GS_IMAGE_QCOW2_H
 #define GS_IMAGE_QCOW2_H
 
+#include "source.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -106,5 +108,21 @@ void qcow2_compressed_extent(uint64_t entry, uint32_t cluster_bits, uint64_t *of
 // for bad arguments, or the stream's failure as an errno (codec_errno): -EIO
 // when it does not decode, or decodes to other than a whole cluster.
 int qcow2_decode_cluster(const uint8_t *src, size_t src_len, uint32_t cluster_bits, uint8_t *dst, size_t dst_len);
+
+// === The decoded image as a source (image_chunkmap.h) ======================
+
+// The guest disk of a QEMU QCOW2 image (image_qcow2.h): its L1 and L2 tables
+// are read once, into runs -- raw host ranges, deflated clusters, and zeros
+// for what is unallocated.  NULL with
+// *err (-ENOTSUP for a backing file, encryption, an external data file or
+// zstd clusters; -EINVAL for a damaged map).
+source_t *qcow2_source_open(source_t *data, int *err);
+
+// True when `head` (`len` bytes, the start of a file) is a QCOW2 header.
+bool qcow2_source_detect(const uint8_t *head, size_t len);
+
+// The format registry's row (format_registry.h).
+struct format;
+extern const struct format qcow2_format;
 
 #endif // GS_IMAGE_QCOW2_H

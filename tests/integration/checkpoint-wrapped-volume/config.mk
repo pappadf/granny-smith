@@ -20,7 +20,7 @@ TEST_ROM := roms/plus-v3-4d1f8172.rom
 # deleted (see run.sh).
 TEST_RUNNER := run.sh
 
-TEST_SETUP := cp "$(TEST_DATA)/systems/System_6_0_8.dsk" "$(TEST_RESULTS_DIR)/vol.dsk"
+TEST_SETUP := cp "$(TEST_DATA)/systems/System_6_0_5.dsk" "$(TEST_RESULTS_DIR)/vol.dsk"
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

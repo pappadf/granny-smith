@@ -12,7 +12,7 @@
 #ifndef IMAGE_APM_H
 #define IMAGE_APM_H
 
-#include "image.h"
+#include "source.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -69,22 +69,18 @@ typedef struct apm_table {
 // Return true if `block1` (a 512-byte buffer read from image offset 512)
 // carries the APM signature "PM" and a plausible pmMapBlkCnt. This is the
 // cheap sniff the implicit-mount probe calls before committing to a full
-// parse; direct callers can skip it and go straight to image_apm_parse.
-// Defined in image_volume.c beside the other volume signature tests.
+// parse; direct callers can skip it and go straight to image_apm_parse_source.
 bool image_apm_probe_magic(const uint8_t *block1);
 
-// Parse the APM from an open image.  Returns NULL and leaves *errmsg
-// pointing at a static message on failure.  The caller owns the returned
-// table and must free it with image_apm_free.  `errmsg` may be NULL.
-apm_table_t *image_apm_parse(image_t *img, const char **errmsg);
-
-// The same over a byte source holding the disk.
-typedef struct peel_source source_t; // source.h's byte source, without peeler.h
+// Parse the APM from a byte source holding the disk (an open image's is
+// image_source(img)).  Returns NULL and leaves *errmsg pointing at a static
+// message on failure.  The caller owns the returned table and must free it
+// with image_apm_free.  `errmsg` may be NULL.
 apm_table_t *image_apm_parse_source(source_t *src, const char **errmsg);
 
 // Parse APM directly from a contiguous byte buffer.  Exposed for unit
 // tests that want to exercise the parser without dragging in the full
-// image/storage stack; production callers should use image_apm_parse.
+// image/storage stack; production callers should use image_apm_parse_source.
 // `buf` must point at byte 0 of the image (driver descriptor in block 0,
 // partition map entries starting at offset 512).
 apm_table_t *image_apm_parse_buffer(const uint8_t *buf, size_t buf_size, const char **errmsg);

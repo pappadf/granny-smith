@@ -5,7 +5,13 @@ accelerator on the same board. Implemented in
 [`display_card_824gc.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc.c)
 (the card: address map, bring-up, RPC transport) and
 [`display_card_824gc_qd.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_qd.c)
-(the "GC QuickDraw" drawing engine), sharing the JMFB chip model with the
+(the "GC QuickDraw" drawing engine: the DrawMultiObject interpreter, its
+rasterizers and the region clip), with the engine's func-$15 blit in
+[`display_card_824gc_blit.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_blit.c),
+its text (func $30, ops $67/$06) in
+[`display_card_824gc_text.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_text.c)
+and the pixel cores all three draw through in
+[`display_card_824gc_qd.h`](../../../../../../src/core/peripherals/nubus/cards/display_card_824gc_qd.h); sharing the JMFB chip model with the
 8•24 ([`display_card_8_24.md`](display_card_8_24.md),
 [`jmfb_family.c`](../../../../../../src/core/peripherals/nubus/cards/jmfb_family.c)).
 The card's hardware reference page is
@@ -16,7 +22,7 @@ The card's hardware reference page is
 | **Card kind** | `824gc` |
 | **vROM** | any of the three GC ROMs (v1.1 `341-0266`, v1.0, the alpha), found by content; or the substitute ROM |
 | **Accelerator** | simulated, not emulated: the firmware the driver downloads is stored, never run |
-| **Monitors** | `gc_640x480` (the config-0 raster the model is verified at); `gc_832x624` is offered but not modelled (sense and clip masks are config 0's) |
+| **Monitors** | every configuration the card's ROM boots: `gc_13in_rgb`, `gc_12in_rgb`, `gc_15in_bw` (Portrait), `gc_832x624` (16"), `gc_21in_rgb`, `gc_21in_mono` (two-page), `gc_ntsc` and `gc_640x480` (the PAL encoder's 640×480); the substitute ROM carries `gc_640x480` only |
 
 ## 1. Address map
 
@@ -25,9 +31,15 @@ The card answers in two spaces.
 - **Standard slot space** (`$Fs000000`): the 2 MB VRAM the early boot screen
   uses, the declaration ROM at the top, the JMFB register window at
   `$200000` (blocks 0-2 shared with the 8•24, the Endeavor block unanswered),
-  the GCQD command-block window `gcp` at the minor-slot base + `$8C00` (a
-  device region over DRAM `$7000-$8FFF`), and the frame buffer mirrored in the
-  card's 1 MB 24-bit window at `$s00000` (`nubus_minor_slot_base`).
+  and the frame buffer mirrored in the card's 1 MB window at `$s00000`
+  (`nubus_minor_slot_base`).  The GCQD command-block window `gcp` (DRAM
+  `$7000-$8FFF`) answers at offset `$8C00` of both: GCQD's pointer is the
+  24-bit form `$Fss08C00`, which a 32-bit-mode access puts on the bus as it
+  is (the mirror) and the ROM's 24-bit page tables fold to `$Fs008C00` (the
+  slot base).  The pages around the window (`$8000-$AFFF`) are a device
+  region at both places; outside the window they answer VRAM (`gc_cb_pages`).
+  No transparent-translation register is involved: the II-family ROMs set
+  none.
 - **Super slot space** (`$s0000000`): one device region over all 256 MB,
   decoded by `gc_read` / `gc_write`, with the card's plain memories mapped
   over it as host memory, which the decoder prefers to a device region:
@@ -48,6 +60,25 @@ The card answers in two spaces.
   (the sense lines, the serial command latch, the heartbeat, the ACDC RAMDAC
   ports, attach and kick); they are intercepted.
 
+## 1a. Monitors and configurations
+
+The card answers its monitor-sense lines (`$44/$48/$4C`, bit 31) from the
+monitor on its connector: the row's 3-bit code, and for code 7 its extended
+code when PrimaryInit drives one line at a time (`gc_sense_line`).
+PrimaryInit maps the reading to a configuration and keeps its code in the
+slot PRAM (`$49`, low three bits): 13" RGB (code 6) 6, 12" RGB (2) 2,
+Portrait (1) 1, two-page (3) 3, 21" RGB (0) 7, 16" (7, extended `$2D`) 5,
+NTSC encoder (7, `$14`) 4, PAL encoder (7, `$00`) 0.  Each configuration
+puts its frame buffer at its own DRAM offset with its own row bytes per
+depth, as the ROM's 32-bit sResource family declares them (`gc_configs`;
+`$10000` and packed rows for the monitors, `$11400` and 1024-byte rows for
+the encoders); the model boots the display there at the seeded depth.  The
+boot depths are the 24-bit family's (1-8 bpp; 1-4 on the 21" monitors);
+16 and 32 bpp, and 8 bpp on the 21", are run-time modes through VidComm.
+The clip and blit masks cover the largest raster (1152×870) and every walk
+is bounded by the live one.  `tests/integration/iicx-824gc-monitors` boots
+each to the Finder.
+
 ## 2. Bring-up and transport
 
 `gc_check_triggers` drives the state machine from DRAM writes: the boot magic
@@ -60,6 +91,13 @@ handshake too, which is how the substitute ROM's driver (no firmware to boot)
 changes depth: its `SetDepth` op publishes the record, raises GO and waits for
 the ack. Before the boot a GO pattern that does not decode is left alone, since
 the page still holds firmware bytes.
+
+The card's VBL runs at its monitor's refresh, on its own frame event
+(`nubus_card_start_frames`); the firmware's heartbeat advances once a frame
+and its millisecond counter by the milliseconds the frame took.  The sync
+bits the card-sync loop polls (`$4C00000` bit 31, the MFB sync cell) read
+vertical blanking from the raster (`nubus_card_beam`), so a `cardSync` takes
+the frame it takes on hardware.
 
 ## 3. The drawing engine
 
@@ -90,4 +128,5 @@ interrupt line rides the card's block (`card_slot_save_irq`).
 | `tests/integration/iicx-824gc` | boot, accelerator bring-up, pixel-exact drawing |
 | `tests/integration/iicx-824gc-16bpp`, `iicx-824gc-arith8` | the direct depth and the arithmetic modes |
 | `tests/integration/iicx-824gc-sysinfo` | System Info's display benchmark, accelerated and declined |
+| `tests/integration/iicx-824gc-monitors` | every monitor configuration: sense, geometry, the Finder |
 | `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM |

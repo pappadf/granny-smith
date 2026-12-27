@@ -11,7 +11,9 @@
 --   * pattern blend ($28, default $7FFF weight) of red over black ->
 --     r = ($FFFF*$7FFF)>>16 = $7FFE -> 5 bits $0F -> $3C00.
 
-machine.boot{model = "iicx", ram = 8192, video_card = "824gc", rom = vars.ROM}
+-- On the PAL encoder's configuration 0, whose frame-buffer layout (DRAM +
+-- $11400, 1024-byte rows) the staged port below names.
+machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_1bpp", rom = vars.ROM}
 
 machine.memory.poke.l(0x9C006400, 0x42005300)
 machine.memory.poke.l(0x9C007048, 0x00000001)

@@ -58,7 +58,7 @@
 
 // === Audio out: an SPSC ring of interleaved int16 frames ====================
 #define GS_ARING_MAGIC   0x4E495241u // 'ARIN'
-#define GS_ARING_VERSION 1u
+#define GS_ARING_VERSION 2u
 
 #define GS_ARING_W_MAGIC     0 // GS_ARING_MAGIC
 #define GS_ARING_W_VERSION   1 // GS_ARING_VERSION
@@ -66,7 +66,7 @@
 #define GS_ARING_W_FRAMES    3 // ring capacity in frames, a power of two
 #define GS_ARING_W_WRITE     4 // producer (emulator) index, free-running: its only writer
 #define GS_ARING_W_READ      5 // consumer (worklet) index, free-running: its only writer
-#define GS_ARING_W_VOL       6 // 0..7, the latest producer volume
+#define GS_ARING_W_UNUSED6   6 // unused (the frames carry the guest's volume)
 #define GS_ARING_W_SILENT    7 // consecutive all-equal frames pushed (silence-aware depth trim)
 #define GS_ARING_W_FILL_PM   8 // worklet -> producer: fill against target depth, per mille
 #define GS_ARING_W_PUSH_SEQ  9 // bumped per push: the worklet's quiet-stream detector

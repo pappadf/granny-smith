@@ -13,8 +13,10 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
               ../../../../src/core/network/appletalk.c \
                 ../../../../src/core/network/appletalk_capture.c \
                 ../../../../src/core/network/appletalk_object.c \
+                ../../../../src/core/network/appletalk_atp.c \
+                ../../../../src/core/network/appletalk_nbp.c \
                 ../../../../src/core/network/appletalk_asp.c \
-                ../../../../src/core/storage/macroman.c \
+                ../../../../src/core/macroman.c \
                 ../../../../src/core/object/object.c \
                 ../../../../src/core/object/parse.c \
                 ../../../../src/core/object/value.c \

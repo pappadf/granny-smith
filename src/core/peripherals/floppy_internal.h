@@ -2,9 +2,9 @@
 // Copyright (c) pappadf
 
 // floppy_internal.h
-// Internal shared types, constants, and struct definition for the unified
-// floppy subsystem (IWM + SWIM). This header is NOT part of the public API;
-// include it only from floppy*.c files.
+// Internal shared types, constants, and structs of the floppy subsystem: the
+// drive set (floppy.c, floppy_gcr.c) and the IWM/SWIM beside it (iwm.c).
+// This header is NOT part of the public API; include it only from those.
 //
 // The Sony zone geometry that machine files legitimately need lives in the
 // public floppy_geometry.h instead -- lisa_fdc.c used to include THIS header
@@ -83,10 +83,10 @@
 static inline int floppy_enbl_drive(const struct floppy *f, int line);
 
 // Current drive index (0 or 1, or FLOPPY_NO_DRIVE)
-#define DRIVE_INDEX(f) floppy_enbl_drive((f), IWM_SELECT(f) ? 1 : 0)
+#define DRIVE_INDEX(f) floppy_enbl_drive((f)->fd, IWM_SELECT(f) ? 1 : 0)
 // The drive the ISM mode register's DRIVE1/DRIVE2 enables select (DRIVE2
 // selects drive 1; DRIVE1, or neither, drive 0)
-#define ISM_DRIVE_INDEX(f) floppy_enbl_drive((f), ((f)->ism_mode & ISM_MODE_DRIVE2) ? 1 : 0)
+#define ISM_DRIVE_INDEX(f) floppy_enbl_drive((f)->fd, ((f)->ism_mode & ISM_MODE_DRIVE2) ? 1 : 0)
 
 // ============================================================================
 // IWM Mode Register Bits
@@ -200,6 +200,7 @@ typedef struct floppy_track {
 // before `tracks`, then each track's fields (floppy.c).
 typedef struct floppy_drive {
     bool dirtn; // step direction: 0=inward (higher tracks), 1=outward
+    bool mfm_mode; // a SuperDrive's GCR/MFM mode latch (forgotten at motor-off)
     bool motoron; // motor signal (active low: true=off, false=on)
     bool motor_spinning_up; // true during motor spin-up period
     bool speed_settling; // true while motor adjusts RPM after zone change
@@ -207,12 +208,6 @@ typedef struct floppy_drive {
     int track; // current head position (0-79)
     int offset; // byte offset within current track
     int data_side; // latched head side for data I/O
-    int cur_format; // floppy_format_t: what the medium in this drive carries
-                    // NOW.  Seeded from the image on insert and updated by the
-                    // paths that lay a format down, because the image's size
-                    // only tells you the medium's class -- a DD disk is 800K
-                    // GCR or 720K MFM depending on what was last written.
-    bool cur_format_known; // false = fall back to the image-implied format
     int write_hdr_start; // offset of the D5 AA 96 of the sector being written,
                          // or -1 when no header has passed under the head since
                          // the last completed sector (GCR write-through)
@@ -233,18 +228,82 @@ typedef struct {
     int slot;
 } floppy_drive_link_t;
 
-// Unified floppy disk controller state (IWM or SWIM)
+// The drive set: the drives one controller cables (machine.floppy and its
+// drive[N]), with their media.  Every controller drives it -- the IWM and the
+// SWIM through their own register file (iwm_t, beside it), the SWIM III, the
+// New Age and the IIfx's SWIM IOP from their own models -- through the Sony
+// drive protocol (sony_drive_sense, sony_drive_strobe) and the mechanics
+// calls (floppy_mech_*).
 typedef struct floppy floppy_t;
+typedef struct iwm iwm_t;
 struct floppy {
-    // === Plain data: the controller's block (its prefix, up to `drives`) ===
+    // === Plain data: the drive set's block (its prefix, up to `drives`) ===
 
-    // Controller type (FLOPPY_TYPE_IWM or FLOPPY_TYPE_SWIM)
+    // The controller that drives them (FLOPPY_TYPE_*): a construction
+    // parameter, checked against a restored block
     floppy_type_t type;
+    // The head-select line at the drives (VIA1 PA5 on the 68K boards; the
+    // address's SEL bit of a Sony register)
+    bool sel;
+
+    // === Not the drive set's block ===
+
+    // The drive state machines: each is its drive object's block
+    floppy_drive_t drives[NUM_DRIVES];
+
+    image_t *disk[NUM_DRIVES]; // disk image pointers
+    struct scheduler *scheduler; // scheduler for timed events
+    // The IWM or SWIM register file driving the drives, its own allocation
+    // (NULL for the SWIM III and the New Age, whose models are their own)
+    iwm_t *iwm;
+    // Does the controller time the drive mechanics -- the motor spin-up and
+    // the step and speed settles the drive reports on /READY and /STEP?  The
+    // IWM and the SWIM do, and their drivers poll for them; the SWIM III and
+    // the New Age leave the timing to their own models or the driver.
+    bool timed;
+    // A SuperDrive (the SWIM's, the SWIM III's, the New Age's): it answers
+    // the SuperDrive sense registers and takes the MFM mode commands; the
+    // IWM's 400K/800K drive does not.
+    bool superdrive;
+    sched_event_t ev_motor_spinup, ev_step_settle, ev_speed_settle; // its event types (scheduler handles)
+
+    // Object-tree binding — lifetime tied to floppy_init / floppy_delete.
+    struct object *object; // top-level floppy node
+    struct object *controller_object; // floppy.controller node (the register file)
+    struct object *drives_object; // floppy.drive collection child
+    struct object *drive_objects[NUM_DRIVES]; // per-drive entry objects
+    image_node_t image_nodes[NUM_DRIVES]; // each drive as a bay: this floppy and the drive (image_class.h)
+    // Per-drive back-link used as instance_data for each drive entry.
+    floppy_drive_link_t drive_links[NUM_DRIVES];
+    // How many of the controller's NUM_DRIVES the machine has cabled
+    // (its profile's floppy_slots).  The chip always has two drive selects;
+    // a one-drive Mac simply has nothing on the second, and neither the host
+    // nor the object model may put a disk there.  Set from the profile at
+    // every build, so not checkpointed.
+    int n_drives;
+    // The spindle speed the board's disk-speed PWM commands, in rpm, for a
+    // drive with no speed control of its own (the 128K's and 512K's
+    // single-sided 400K drive); 0 = the drive regulates itself by track zone.
+    // Re-sent by the board every VBL, so not checkpointed.
+    double pwm_rpm;
+    // The board's drive-select line (floppy_drive_sel_in), NULL when the
+    // board does not steer the enables.  A connection, and the level is the
+    // board's state, so nothing here is checkpointed.
+    const line_t *drive_sel;
+};
+
+// The drive set's block: its plain data, before the drives
+CHECKPOINT_PREFIX(floppy_t, drives);
+
+// The IWM, or a SWIM -- an IWM with the ISM beside it: the register file that
+// drives a drive set on the 68K Macintoshes (FLOPPY_TYPE_IWM and
+// FLOPPY_TYPE_SWIM), its own allocation beside the drive set (iwm.c).
+struct iwm {
+    // === Plain data: the chip's block (its prefix, up to `fd`) ===
 
     // IWM controller state (shared drive interface)
     uint8_t iwm_lines; // packed IWM state lines (CA0-Q7)
     uint8_t mode; // IWM mode register
-    bool sel; // VIA-driven SEL signal (head select)
 
     // SWIM mode tracking
     bool in_ism_mode; // true = ISM mode active
@@ -288,40 +347,22 @@ struct floppy {
     uint8_t ism_write_id_pos; // ID field bytes captured so far (0-4)
     bool ism_write_id_valid; // ism_write_id is complete and addresses the next data field
 
-    // === Not the controller's block ===
+    // The drive whose enable the motor-off timer holds low after Motor-On
+    // cleared (-1: none); its expiry is the drive set's pending event
+    int8_t timer_drive;
 
-    // The drive state machines: each is its drive object's block
-    floppy_drive_t drives[NUM_DRIVES];
+    // === Not the chip's block ===
 
-    image_t *disk[NUM_DRIVES]; // disk image pointers
-    struct scheduler *scheduler; // scheduler for timed events
-    sched_event_t ev_motor_spinup, ev_ism_service, ev_step_settle,
-        ev_speed_settle; // its event types (scheduler handles)
-
-    // Object-tree binding — lifetime tied to floppy_init / floppy_delete.
-    struct object *object; // top-level floppy node
-    struct object *controller_object; // floppy.controller node (the register file)
-    struct object *drives_object; // floppy.drive collection child
-    struct object *drive_objects[NUM_DRIVES]; // per-drive entry objects
-    image_node_t image_nodes[NUM_DRIVES]; // each drive as a bay: this floppy and the drive (image_class.h)
-    // Per-drive back-link used as instance_data for each drive entry.
-    floppy_drive_link_t drive_links[NUM_DRIVES];
-    // How many of the controller's NUM_DRIVES the machine has cabled
-    // (its profile's floppy_slots).  The chip always has two drive selects;
-    // a one-drive Mac simply has nothing on the second, and neither the host
-    // nor the object model may put a disk there.  Set from the profile at
-    // every build, so not checkpointed.
-    int n_drives;
-    // The spindle speed the board's disk-speed PWM commands, in rpm, for a
-    // drive with no speed control of its own (the 128K's and 512K's
-    // single-sided 400K drive); 0 = the drive regulates itself by track zone.
-    // Re-sent by the board every VBL, so not checkpointed.
-    double pwm_rpm;
-    // The board's drive-select line (floppy_drive_sel_in), NULL when the
-    // board does not steer the enables.  A connection, and the level is the
-    // board's state, so nothing here is checkpointed.
-    const line_t *drive_sel;
+    struct floppy *fd; // the drives it drives
+    bool swim; // the ISM is there: a SWIM, not a plain IWM
+    // The drive whose /ENBL the chip holds low (-1: none), as last seen by
+    // floppy_enbl_update.  Derived from the registers above, so it is not in
+    // the checkpoint: a load recomputes it.
+    int enbl_drive;
+    sched_event_t ev_ism_service; // the ISM's transfer slot (an event of the drive set's node)
+    sched_event_t ev_motor_timer; // the motor-off timer's expiry (likewise)
 };
+CHECKPOINT_PREFIX(iwm_t, fd);
 
 // See DRIVE_INDEX above.
 static inline int floppy_enbl_drive(const struct floppy *f, int line) {
@@ -343,9 +384,6 @@ static inline floppy_drive_t *floppy_cabled_drive(struct floppy *f, int drv) {
 static inline image_t *floppy_cabled_disk(const struct floppy *f, int drv) {
     return (drv >= 0 && drv < f->n_drives) ? f->disk[drv] : NULL;
 }
-
-// The controller's block: its plain data, before the drives
-CHECKPOINT_PREFIX(floppy_t, drives);
 
 // ============================================================================
 // Shared Utility Functions (parameterized, no struct dependency)
@@ -402,58 +440,45 @@ void iwm_write_through(floppy_drive_t *drive, image_t *img, int drive_index, int
 // The GCR codec (codeword tables, sector nibblizer, address field) is gcr.h.
 
 // ============================================================================
-// Shared drive/IWM functions (defined in floppy.c), genuinely shared with
-// floppy_swim.c.  floppy_iwm_read/floppy_iwm_write ARE the SWIM's IWM-mode
-// register file: the SWIM used to carry its own near-identical copy, with the
-// three real differences (the data-bus echo latch, the ISM entry-sequence
-// watcher and the no-track-data return value) buried in 77 lines of drift.
-// Those three are now explicit inside the shared core.
+// The drive set (floppy.c); the Sony drive protocol itself is in floppy.h
 // ============================================================================
 
-// Returns the current disk status based on IWM CA lines and SEL signal
-int floppy_disk_status(floppy_t *floppy, int drv);
-// The same with the CA lines given by `lines`; `peek` builds no track cache.
-int floppy_disk_status_at(floppy_t *floppy, int drv, uint8_t lines, bool peek);
-
-// Processes disk control commands when LSTRB is high
-void floppy_disk_control(floppy_t *floppy);
-
-// Motor spin-up callback (needed for scheduler event registration)
+// Motor spin-up done (the drive set's event)
 void floppy_motor_spinup_callback(void *source, uint64_t data);
 
-// The SWIM's mode-register write hook: tracks bit 6 for the IWM->ISM 4-write
-// entry sequence.  Returns true when it consumed the write (the switch
-// completed), false when the caller should store the byte as the mode
-// register.  Defined in floppy_swim.c; the IWM has no equivalent.
-bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte);
-
-// Updates IWM state lines from register offset (even=clear, odd=set)
-void floppy_update_iwm_lines(floppy_t *floppy, int offset);
-
-// Reads from the IWM register at the specified offset
-uint8_t floppy_iwm_read(floppy_t *floppy, uint32_t offset);
-// The same register without the read's side effects: iwm_lines unchanged, no
-// drive command, no read-position advance (memory_interface_t.peek_*).
-uint8_t floppy_iwm_peek(floppy_t *floppy, uint32_t offset);
-
-// Writes a byte to the IWM register at the specified offset
-void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte);
+// A drive whose /ENBL went high presets its control latches (motor off,
+// /DIRTN 0): the drive spec's rule, for the chip that drives /ENBL.
+void floppy_drive_preset_latches(floppy_t *fd, int drv);
 
 // ============================================================================
-// SWIM-Specific Functions (defined in floppy_swim.c)
+// The IWM and the SWIM (iwm.c)
 // ============================================================================
 
-// Sets up the SWIM's ISM initial state
-void floppy_swim_setup(floppy_t *floppy);
+// The chip as built (floppy_init, for a drive set of FLOPPY_TYPE_IWM or
+// FLOPPY_TYPE_SWIM): its registers at power-on, its event types registered
+// on the drive set's node.  NULL out of memory.
+iwm_t *iwm_init(floppy_t *fd, bool swim);
+void iwm_delete(iwm_t *iwm);
+// Bus /RESET: the IWM's state bits and mode register, the SWIM's ISM
+// register file, and both enables high (the drives preset their latches).
+void iwm_reset(iwm_t *iwm);
+// The chip's block, saved and loaded with the drive set's; a load checks
+// what later code indexes with (false: refuse the restore).
+void iwm_save(iwm_t *iwm, checkpoint_t *checkpoint);
+bool iwm_load(iwm_t *iwm, checkpoint_t *checkpoint);
+bool iwm_restored_state_valid(const iwm_t *iwm);
 
-// Bus /RESET for the SWIM/ISM register file.
-void floppy_swim_bus_reset(floppy_t *floppy);
+// The register file by its four select pins
+uint8_t iwm_reg_read(iwm_t *iwm, unsigned reg, bool peek);
+void iwm_reg_write(iwm_t *iwm, unsigned reg, uint8_t value);
 
-// SWIM motor spin-up callback (separate for scheduler event identity)
-void floppy_swim_motor_spinup_callback(void *source, uint64_t data);
+// The head-select line moved (floppy_set_sel_signal): a SWIM latches the
+// selected drive's data side from it while the drive is not enabled.
+void iwm_sel_changed(iwm_t *iwm, bool was);
 
-// The ISM transfer engine's service slot: one byte per bit-cell time.
-void floppy_swim_service_callback(void *source, uint64_t data);
-void floppy_swim_service_arm(floppy_t *floppy);
+// Re-derives which drive the chip enables (/ENBL low) after a change to the
+// IWM state bits, the ISM mode register or the IWM/ISM switch, and presets
+// the control latches of a drive that lost its enable.
+void floppy_enbl_update(iwm_t *iwm);
 
 #endif // FLOPPY_INTERNAL_H

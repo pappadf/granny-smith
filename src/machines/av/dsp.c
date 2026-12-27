@@ -439,7 +439,6 @@ static cpu_debug_if_t dsp_debug_if(av_dsp_t *d) {
                           .set_pc = NULL,
                           .disasm = dsp_dbgif_disasm,
                           .translate = NULL,
-                          .translate_mac = NULL,
                           .arch = "dsp3210",
                           .regs = dsp_dbgif_regs,
                           .fpu = dsp_dbgif_fpu,
@@ -581,9 +580,8 @@ static bool dsp_life_check(const void *params, checkpoint_t *cp, const char *pat
 static const object_life_t dsp_life = {
     .save = dsp_life_save, .load = dsp_life_load, .check = dsp_life_check, .reset = dsp_life_reset};
 static void *dsp_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
-    return av_dsp_init(cfg);
+    return av_dsp_init(self, cfg);
 }
 static void dsp_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
@@ -633,7 +631,7 @@ static void av_dsp_set_step(av_dsp_t *d) {
     d->step_den = 4u * cfg->machine->freq;
 }
 
-av_dsp_t *av_dsp_init(config_t *cfg) {
+av_dsp_t *av_dsp_init(struct object *node, config_t *cfg) {
     av_dsp_t *d = calloc(1, sizeof(*d));
     if (!d)
         return NULL;
@@ -653,7 +651,9 @@ av_dsp_t *av_dsp_init(config_t *cfg) {
 
     d->ev_burst = scheduler_new_event_type(cfg->scheduler, d, "burst", &av_dsp_burst_event);
 
-    d->object = object_attach_new(machine_object(), &av_dsp_class, d, "dsp", "DSP3210", OBJ_ORDER_DSP);
+    d->object = object_claim(node, &av_dsp_class, d, "dsp", machine_object());
+    object_set_label(d->object, "DSP3210");
+    object_set_order(d->object, OBJ_ORDER_DSP);
 
     LOG_OBJ(d->object, 2, "DSP3210 init (%u/%u instructions per cycle)", d->step_num, d->step_den);
     return d;

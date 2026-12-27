@@ -6,12 +6,17 @@
 
 #include "image_qcow2.h"
 #include "common.h"
+#include "format_registry.h"
+#include "image_chunkmap.h"
+#include "log.h"
 
 #include "codec.h"
 
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CLASS(image);
 
 #define QCOW2_V2_HEADER 72u // version 2's whole header; version 3's prefix
 #define QCOW2_V3_HEADER 104u // version 3's minimum header_length
@@ -147,3 +152,193 @@ int qcow2_decode_cluster(const uint8_t *src, size_t src_len, uint32_t cluster_bi
     }
     return rc;
 }
+
+// ============================================================================
+// The guest disk as a chunk-mapped source
+// ============================================================================
+
+// A QCOW2 cluster: it must decode to the whole cluster; the cluster bits
+// ride in `type`, and the last cluster may be cut short.
+static int qcow2_decode_run(const cm_run_t *r, const uint8_t *in, uint8_t *buf, size_t cap) {
+    return r->out_len <= cap ? qcow2_decode_cluster(in, (size_t)r->in_len, r->type, buf, (size_t)r->out_len) : -EINVAL;
+}
+
+bool qcow2_source_detect(const uint8_t *head, size_t len) {
+    return qcow2_detect(head, len);
+}
+
+// Largest L1 table read (QEMU's own limit), and the most runs a map may
+// hold: one per run of contiguous host clusters, so only a badly
+// fragmented, very large image comes near it.
+#define QCOW2_MAX_L1   (32u * 1024u * 1024u)
+#define QCOW2_MAX_RUNS (4u * 1024u * 1024u)
+
+// Add a run, extending the previous one when it continues it: QEMU
+// allocates host clusters in guest order as the guest writes, so most
+// adjacent raw clusters are adjacent in the file too.
+static int qcow2_add(cm_src_t *m, cm_run_t r) {
+    if (r.kind == CM_RUN_RAW && m->n_runs) {
+        cm_run_t *p = &m->runs[m->n_runs - 1];
+        if (p->kind == CM_RUN_RAW && p->out_off + p->out_len == r.out_off && p->in_off + p->in_len == r.in_off) {
+            p->out_len += r.out_len;
+            p->in_len += r.in_len;
+            return 0;
+        }
+    }
+    if (m->n_runs >= QCOW2_MAX_RUNS)
+        return -EFBIG;
+    return cm_add(m, r);
+}
+
+// A raw run of `len` guest bytes at `out` from host offset `host`.  Bytes
+// past the end of the file read as zeros (as QEMU reads them), so the run
+// is cut there and the rest left to the gap.
+static int qcow2_add_raw(cm_src_t *m, uint64_t out, uint64_t host, uint64_t len, uint64_t dsize) {
+    if (host >= dsize)
+        return 0;
+    if (len > dsize - host)
+        len = dsize - host;
+    return qcow2_add(m, (cm_run_t){.out_off = out, .out_len = len, .in_off = host, .in_len = len, .kind = CM_RUN_RAW});
+}
+
+// Map the guest clusters one L2 table describes.  `first` is the guest
+// offset of its first entry.
+static int qcow2_map_l2(cm_src_t *m, const qcow2_header_t *h, const uint8_t *l2, uint64_t first, uint64_t dsize) {
+    uint64_t cluster = (uint64_t)1 << h->cluster_bits;
+    bool ext = (h->incompat & QCOW2_INCOMPAT_EXTL2) != 0;
+    uint64_t n = qcow2_l2_entries(h);
+    for (uint64_t i = 0; i < n; i++) {
+        uint64_t out = first + i * cluster;
+        if (out >= h->size)
+            break;
+        uint64_t span = h->size - out < cluster ? h->size - out : cluster; // the last cluster may be cut
+        uint64_t e = RD_BE64(l2 + i * (ext ? 16u : 8u));
+        if (e & QCOW2_L2_COMPRESSED) {
+            if (h->compression_type != QCOW2_COMPRESSION_DEFLATE) {
+                LOG(1, "QCOW2 '%s': zstd-compressed clusters are not supported", source_key(m->data));
+                return -ENOTSUP;
+            }
+            uint64_t off, len;
+            qcow2_compressed_extent(e, h->cluster_bits, &off, &len);
+            if (off >= dsize)
+                return -EINVAL;
+            if (len > dsize - off)
+                len = dsize - off; // the last sector of the file may be short
+            int rc = qcow2_add(m, (cm_run_t){.out_off = out,
+                                             .out_len = span,
+                                             .in_off = off,
+                                             .in_len = len,
+                                             .kind = CM_RUN_CODED,
+                                             .type = h->cluster_bits});
+            if (rc)
+                return rc;
+            continue;
+        }
+        uint64_t host = e & QCOW2_OFFSET_MASK;
+        if (host & (cluster - 1))
+            return -EINVAL; // a standard cluster's host offset is cluster-aligned
+        if (!ext) {
+            // Zero flag (v3), or unallocated with no backing file: zeros, the gap.
+            if ((h->version >= 3 && (e & QCOW2_L2_ZERO)) || host == 0)
+                continue;
+            int rc = qcow2_add_raw(m, out, host, span, dsize);
+            if (rc)
+                return rc;
+            continue;
+        }
+        // Extended entry: 32 subclusters, each allocated, zero or neither.
+        uint64_t bitmap = RD_BE64(l2 + i * 16u + 8u);
+        uint64_t sub = cluster / QCOW2_SUBCLUSTERS;
+        for (uint32_t s = 0; s < QCOW2_SUBCLUSTERS; s++) {
+            uint64_t so = out + s * sub;
+            if (so >= h->size)
+                break;
+            bool zero = (bitmap >> (32 + s)) & 1, alloc = (bitmap >> s) & 1;
+            if (zero || !alloc)
+                continue;
+            if (host == 0)
+                return -EINVAL; // an allocated subcluster needs a host cluster
+            uint64_t slen = h->size - so < sub ? h->size - so : sub;
+            int rc = qcow2_add_raw(m, so, host + s * sub, slen, dsize);
+            if (rc)
+                return rc;
+        }
+    }
+    return 0;
+}
+
+source_t *qcow2_source_open(source_t *data, int *err) {
+    int e = 0;
+    if (!err)
+        err = &e;
+    *err = -EINVAL;
+    uint64_t dsize = source_size(data);
+    uint8_t hdr[QCOW2_HEADER_READ] = {0};
+    size_t hlen = dsize < sizeof(hdr) ? (size_t)dsize : sizeof(hdr);
+    if (source_read_exact(data, 0, hdr, hlen) != 0)
+        return NULL;
+    qcow2_header_t h;
+    const char *why = NULL;
+    int rc = qcow2_parse_header(hdr, hlen, &h, &why);
+    if (rc != 0) {
+        LOG(0, "QCOW2 '%s': %s", source_key(data), why ? why : "unreadable header");
+        *err = rc;
+        return NULL;
+    }
+    if (h.incompat & QCOW2_INCOMPAT_CORRUPT)
+        LOG(1, "QCOW2 '%s' is marked corrupt; reading it anyway", source_key(data));
+    uint64_t cluster = (uint64_t)1 << h.cluster_bits;
+    uint64_t l1n = qcow2_l1_needed(&h);
+    if (l1n * 8u > QCOW2_MAX_L1 || h.l1_offset > dsize || l1n * 8u > dsize - h.l1_offset) {
+        LOG(0, "QCOW2 '%s': L1 table out of range", source_key(data));
+        return NULL;
+    }
+    uint8_t *l1 = malloc(l1n ? (size_t)l1n * 8u : 1);
+    uint8_t *l2 = malloc((size_t)cluster);
+    cm_src_t *m = cm_new(data, "qcow2", "QCOW2", qcow2_decode_run);
+    rc = (l1 && l2 && m) ? 0 : -ENOMEM;
+    if (rc == 0)
+        m->size = h.size;
+    if (rc == 0 && l1n)
+        rc = source_read_exact(data, h.l1_offset, l1, (size_t)l1n * 8u);
+    uint64_t l2_span = qcow2_l2_entries(&h) << h.cluster_bits;
+    for (uint64_t i = 0; i < l1n && rc == 0; i++) {
+        uint64_t l2_off = RD_BE64(l1 + i * 8u) & QCOW2_OFFSET_MASK;
+        if (l2_off == 0)
+            continue; // the whole table's span is unallocated
+        if ((l2_off & (cluster - 1)) || l2_off > dsize || cluster > dsize - l2_off) {
+            rc = -EINVAL;
+            break;
+        }
+        rc = source_read_exact(data, l2_off, l2, (size_t)cluster);
+        if (rc == 0)
+            rc = qcow2_map_l2(m, &h, l2, i * l2_span, dsize);
+    }
+    free(l1);
+    free(l2);
+    return cm_publish(m, rc, "cluster map", data, err);
+}
+
+// ---- The format registry's row ----
+
+static bool qcow2_detect_probe(const format_probe_t *p) {
+    return qcow2_source_detect(p->p.head, p->p.head_len);
+}
+
+static int qcow2_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
+    int err = 0;
+    *data = qcow2_source_open(p->data, &err);
+    *rsrc = NULL;
+    return *data ? 0 : (err ? err : -EINVAL);
+}
+
+// Why a QCOW2 image would not open in place.
+static const char *qcow2_why(int rc) {
+    return rc == -ENOTSUP ? "it uses a backing file, encryption, an external data file or zstd compression"
+           : rc == -EFBIG ? "its cluster map is too fragmented"
+                          : NULL;
+}
+
+const format_t qcow2_format = {"qcow2",      GS_FMT_WRAPPER, "QEMU QCOW2 disk image", qcow2_detect_probe,
+                               qcow2_unwrap, NULL,           GS_FMT_FAILURE_IS_FATAL, "QCOW2",
+                               qcow2_why};

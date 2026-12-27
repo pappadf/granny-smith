@@ -51,6 +51,37 @@ const char *script_bracket_close(const char *open, const char *end) {
     return NULL;
 }
 
+const char *script_brace_close(const char *open, const char *end) {
+    script_quote_t q = {0};
+    int depth = 0;
+    for (const char *r = open; r < end; r++) {
+        if (!q.quote && !q.esc) {
+            if (*r == '{')
+                depth++;
+            else if (*r == '}' && --depth == 0)
+                return r;
+        }
+        script_quote_step(&q, *r);
+    }
+    return NULL;
+}
+
+int script_args(const char *text, const char *end, script_span_t *out, int max) {
+    int n = 0;
+    const char *p = skip_ws(text, end);
+    while (p < end) {
+        bool open = false;
+        const char *e = script_arg_end(p, end, &open);
+        if (e == p)
+            e = p + 1; // never stall on a byte no rule takes
+        if (out && n < max)
+            out[n] = (script_span_t){.start = p, .end = e, .open = open};
+        n++;
+        p = skip_ws(e, end);
+    }
+    return n;
+}
+
 const char *script_path_end(const char *p, const char *end) {
     const char *q = p;
     if (q < end && *q == '$')
@@ -93,11 +124,21 @@ const char *script_arg_end(const char *p, const char *end, bool *open) {
         return p;
     char c = *p;
     if (c == '"' || c == '\'') {
-        // A double-quoted string takes every escape; a raw one only `\'`.
+        // A double-quoted string takes every escape, and a `${...}` inside it
+        // is skipped whole (its expression may hold quotes); a raw one takes
+        // only `\'`.
         const char *q = p + 1;
         while (q < end && *q != c) {
             if (*q == '\\' && q + 1 < end && (c == '"' || q[1] == '\''))
                 q++;
+            else if (c == '"' && *q == '$' && q + 1 < end && q[1] == '{') {
+                const char *close = script_brace_close(q + 1, end);
+                if (!close) {
+                    q = end; // open: reported below
+                    break;
+                }
+                q = close;
+            }
             q++;
         }
         if (q >= end) {
@@ -117,6 +158,16 @@ const char *script_arg_end(const char *p, const char *end, bool *open) {
             return end;
         }
         return q + 3;
+    }
+    if (c == '{') {
+        // A `{name=value, ...}` map literal: to the matching `}`
+        const char *close = script_brace_close(p, end);
+        if (!close) {
+            if (open)
+                *open = true;
+            return end;
+        }
+        return close + 1;
     }
     if (c == '(') {
         // A parenthesised expression: to the matching `)`, quote-aware.
@@ -156,10 +207,12 @@ const char *script_arg_end(const char *p, const char *end, bool *open) {
 
 const char *script_comment_start(const char *line, const char *end) {
     script_quote_t q = {0};
+    bool after_break = true; // at the start, or after a blank no backslash escaped
     for (const char *p = line; p < end; p++) {
-        if (!q.quote && !q.esc && (*p == '#' || (*p == '-' && p + 1 < end && p[1] == '-')) &&
-            (p == line || blank(p[-1])))
+        bool escaped = q.esc;
+        if (!q.quote && !escaped && after_break && (*p == '#' || (*p == '-' && p + 1 < end && p[1] == '-')))
             return p;
+        after_break = !q.quote && !escaped && blank(*p);
         script_quote_step(&q, *p);
     }
     return NULL;

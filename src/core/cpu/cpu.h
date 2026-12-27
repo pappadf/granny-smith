@@ -11,7 +11,6 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "debug.h" // cpu_debug_if_t (the main-CPU debug seam)
-#include "platform.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -74,10 +73,11 @@ typedef struct cpu cpu_t;
 // Create a CPU of the given CPU_MODEL_* and bind its `machine.cpu` object node.
 cpu_t *cpu_init(int cpu_model);
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // cpu_init with the FPU's presence stated: `fpu` false builds the model
 // without its floating-point unit (the 68LC040), so every FPU instruction
 // takes the F-line trap and the OS falls back to software floating point.
-cpu_t *cpu_init_fpu(int cpu_model, bool fpu);
+cpu_t *cpu_init_fpu(struct object *node, int cpu_model, bool fpu);
 
 // The main CPU as the build engine makes it (machine_build.h): the class of
 // a CPU of `model`, with the model, whether its FPU is fitted and whether
@@ -201,5 +201,19 @@ cpu_debug_if_t cpu_debug_if(cpu_t *cpu);
 // The CPU's node in the machine's tree (its checkpoint block is keyed by
 // the node's path, checkpoint_blocks.h).
 struct object *cpu_object(cpu_t *self);
+
+// === The 68K register snapshot at a latched MMU fault ===
+//
+// The memory slow path that latches a deferred bus error (memory.h) copies
+// the running CPU's register file here; the CPU's bus-error retry restores
+// what the instruction changed after the fault from it.
+// The 68K register file (d[8] then a[8]) of the PMMU CPU running the current
+// sprint (set by cpu_run_sprint, NULL for the 68000), and a copy of it taken
+// when the instruction's first MMU fault is latched.  exception_bus_error_retry
+// restores from the copy what the op body changed after the fault (see there).
+extern uint32_t *g_bus_fault_regfile;
+extern uint32_t g_bus_fault_regs[16];
+extern bool g_bus_fault_regs_valid;
+extern unsigned g_bus_fault_size; // bytes of the access that faulted (with the copy)
 
 #endif // CPU_H

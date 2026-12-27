@@ -17,7 +17,7 @@ TEST_DESC := Descend into an ISO 9660 disc (Joliet names), through a floppy imag
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 
-TEST_SETUP := python3 image-iso9660/make-fixture.py "$(WORK_DIR)/disc.iso" "Read Me.txt=image-iso9660/config.mk" "Disk Images/System 6.0.8.dsk=$(TEST_DATA)/systems/System_6_0_8.dsk" && python3 lib/make-hfs-volume.py "$(WORK_DIR)/hybrid-hfs.img" 1024 "Hello.txt=image-iso9660/config.mk" && python3 image-iso9660/make-fixture.py --finder "Read Me.txt=TEXT/ttxt" --finder-out "Read Me.txt=$(WORK_DIR)/readme.finf" --hybrid-hfs "$(WORK_DIR)/hybrid-hfs.img" "$(WORK_DIR)/hybrid.iso" "Read Me.txt=image-iso9660/config.mk"
+TEST_SETUP := python3 image-iso9660/make-fixture.py "$(WORK_DIR)/disc.iso" "Read Me.txt=image-iso9660/config.mk" "Disk Images/System 6.0.5.dsk=$(TEST_DATA)/systems/System_6_0_5.dsk" && python3 lib/make-hfs-volume.py "$(WORK_DIR)/hybrid-hfs.img" 1024 "Hello.txt=image-iso9660/config.mk" && python3 image-iso9660/make-fixture.py --finder "Read Me.txt=TEXT/ttxt" --finder-out "Read Me.txt=$(WORK_DIR)/readme.finf" --hybrid-hfs "$(WORK_DIR)/hybrid-hfs.img" "$(WORK_DIR)/hybrid.iso" "Read Me.txt=image-iso9660/config.mk"
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

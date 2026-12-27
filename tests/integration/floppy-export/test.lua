@@ -1,5 +1,5 @@
 -- Integration test: machine.floppy.drive[N].image.export on a Plus.
--- fd0 holds a raw 800K System 6.0.8 disk.  A raw export reproduces it; a
+-- fd0 holds a raw 800K System 6.0.5 disk.  A raw export reproduces it; a
 -- DiskCopy 4.2 export adds the header and one 12-byte tag per sector:
 -- 84 + 1600 x 512 + 1600 x 12 = 838484 bytes; a MOOF export reads back to
 -- the same sectors.  The runner cd's into this
@@ -9,7 +9,7 @@ machine.scheduler.run(50000)
 assert(machine.floppy.drive[0].present, "disk not inserted")
 
 assert(machine.floppy.drive[0].image.export(F"${vars.WORK_DIR}/disk.img"), "raw export returned false")
-assert(files.path_compare("../../data/systems/System_6_0_8.dsk", F"${vars.WORK_DIR}/disk.img") == -1, "raw export differs from the source")
+assert(files.path_compare("../../data/systems/System_6_0_5.dsk", F"${vars.WORK_DIR}/disk.img") == -1, "raw export differs from the source")
 
 assert(machine.floppy.drive[0].image.export(F"${vars.WORK_DIR}/disk.dc42"), "DiskCopy export returned false")
 assert(files.path_size(F"${vars.WORK_DIR}/disk.dc42") == 838484, "DiskCopy export has the wrong size")
@@ -34,5 +34,5 @@ machine.floppy.drive[0].eject()
 machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/disk.moof")
 assert(machine.floppy.drive[0].format == "gcr800", "MOOF export did not mount as 800K")
 assert(machine.floppy.drive[0].image.export(F"${vars.WORK_DIR}/disk-from-moof.img"), "raw export of the MOOF returned false")
-assert(files.path_compare("../../data/systems/System_6_0_8.dsk", F"${vars.WORK_DIR}/disk-from-moof.img") == -1, "MOOF round trip differs from the source")
+assert(files.path_compare("../../data/systems/System_6_0_5.dsk", F"${vars.WORK_DIR}/disk-from-moof.img") == -1, "MOOF round trip differs from the source")
 quit()

@@ -90,17 +90,23 @@ peel_source_release(src);
   method 15's from the CRC-32 in its own stream; Compact Pro's per-file CRC
   by the fork that ends its coverage). A stored fork (a zip member stored
   without compression, a StuffIt method 0 fork) is a view of the archive and
-  is not checked. The buffer API drains the same decoders for StuffIt,
-  Compact Pro and BinHex; zip, gzip and MacBinary have their own buffer
-  paths. A plain gzip stream
+  is not checked: random access is its price.  `peel_open_fork_verified`
+  opens one through the format's decoder instead, so the archive's checksum
+  of it is checked once it has been read through; `files.archive.import`
+  copies an image that way, and browsing keeps the views. The buffer API drains the same decoders for every format.
+  A plain gzip stream
   states no reliable size -- its tail ISIZE names only the last member,
   modulo 4 GiB -- so the listing shows that as a hint (as `gzip -l` does)
   and the fork's source earns its true size with one decoding pass; the
   sink is then created with `PEEL_SIZE_UNKNOWN`.
 - **Buffer API** — `peel()`, `peel_path()` and the per-format
   `peel_hqx`/`peel_bin`/`peel_sit`/`peel_cpt`/`peel_zip`/`peel_gz`/`peel_tar`
-  remain, as sugar over the structure-first API, for callers that want
-  every file decoded into memory at once.
+  remain, as a thin layer over the structure-first API, for callers that
+  want every file decoded into memory at once: `peel()`'s wrapper loop is
+  `peel_innermost_source` (the data fork first, then the resource fork, so
+  a `.sea.bin` with the archive in either is unpacked), and its result holds
+  every entry -- empty files, and folders (`meta.is_dir`) so that an
+  extraction writes empty folders too.
 
 Errors are `peel_err_t *` objects (`NULL` means success;
 `peel_err_msg`, `peel_err_free`).
@@ -178,7 +184,7 @@ I/O-job leaves (`MM_IO`), so decoding and writing a large archive never
 blocks the emulator thread.
 
 The wrapper lives at
-[`src/core/storage/archive.c`](../../src/core/storage/archive.c) and
+[`src/core/vfs/archive.c`](../../src/core/vfs/archive.c) and
 attaches under `files` from `archive_init`.
 
 ## Usage

@@ -10,7 +10,7 @@
 #include "codec.h"
 #include "gcr.h"
 #include "gs_assert.h"
-#include "image_capture.h"
+#include "image_moof.h"
 #include "log.h"
 #include "memory.h"
 
@@ -147,12 +147,33 @@ bool floppy_media_from_image(image_t *img, floppy_media_t *out) {
 bool floppy_media_current(struct floppy *floppy, unsigned drive, floppy_media_t *out) {
     if (!floppy_media_from_image(floppy_drive_image(floppy, drive), out))
         return false;
-    // The image gives the class and a starting guess at the format; the drive
-    // overrides the format once something has actually written one.
+    // The image gives the class and a starting guess at the format; the
+    // medium's laid-down format overrides it once something has written one.
     int known = floppy_drive_format(floppy, drive);
     if (known >= 0)
         floppy_media_apply_format(out, (floppy_format_t)known);
     return true;
+}
+
+uint64_t floppy_format_bytes(floppy_format_t format) {
+    switch (format) {
+    case FLOPPY_FMT_GCR_400K:
+        return 400u * 1024u;
+    case FLOPPY_FMT_GCR_800K:
+        return 800u * 1024u;
+    case FLOPPY_FMT_MFM_720K:
+        return 720u * 1024u;
+    case FLOPPY_FMT_MFM_1440K:
+    default:
+        return 1440u * 1024u;
+    }
+}
+
+bool floppy_media_can_carry(image_t *img, floppy_format_t format) {
+    floppy_media_t m;
+    if (!floppy_media_from_image(img, &m))
+        return false;
+    return (format == FLOPPY_FMT_MFM_1440K) == m.hd && disk_size(img) >= floppy_format_bytes(format);
 }
 
 int floppy_media_spt(const floppy_media_t *m, int track) {

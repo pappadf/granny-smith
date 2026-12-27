@@ -301,6 +301,109 @@ function gs.mem(addr, width)
   error("gs.mem: width is 1, 2 or 4", 2)
 end
 
+-- --- The Lisa's cursor: absolute positioning from the command line ----------
+--
+-- A Lisa's mouse is relative and its COPS a chip model, so nothing in the
+-- hardware knows where the cursor is: that is a fact of the guest's
+-- software.  These read it where the running system keeps it and steer it
+-- there with relative moves (machine.input.mouse.move dx dy).
+--
+--   Office System  words at $CC00F0 (x) and $CC00F2 (y), its cursor tracker's,
+--                  supervisor context; it moves 3/2 pixel per count in x
+--   MacWorks       the Macintosh low-memory global Mouse ($830 v, $832 h),
+--                  in the flat map MacWorks sets up in context 0
+--
+-- Under any other system (Xenix) there is no probe: gs.lisa.cursor returns
+-- nil and a reason, and gs.lisa.mouse_to fails with it.
+
+gs.lisa = {}
+
+-- A word or long of context 0 (the supervisor's), or nil when it is unmapped
+local function lisa_peek(addr, size)
+  local ok, v = pcall(machine.board.mmu.peek, addr, size, "logical", 0)
+  return ok and v or nil
+end
+
+-- Whether MacWorks runs: ROMBase ($2AE) points at the Macintosh ROM image it
+-- loads above $400000 in RAM, and the line-A vector ($28) leads into it
+local function lisa_macworks()
+  local rom, line_a = lisa_peek(0x2AE, 4), lisa_peek(0x28, 4)
+  if not rom or not line_a then return false end
+  rom, line_a = rom & 0xFFFFFF, line_a & 0xFFFFFF
+  return rom >= 0x400000 and rom < 0xF00000 and line_a >= rom and line_a - rom < 0x80000
+end
+
+-- A signed 16-bit word
+local function s16(v)
+  return v >= 0x8000 and v - 0x10000 or v
+end
+
+-- gs.lisa.cursor(): the guest cursor's x, y and the system that reported it
+-- ("los" or "macworks"); nil and the reason when no probe applies.
+function gs.lisa.cursor()
+  -- A tree path that does not exist is an error, not nil
+  local ok, cops = pcall(function() return machine.cops end)
+  if not ok or cops == nil then
+    return nil, "gs.lisa.cursor: this machine is not a Lisa"
+  end
+  local x, y, os
+  if lisa_macworks() then
+    local v, h = lisa_peek(0x830, 2), lisa_peek(0x832, 2)
+    if v and h then x, y, os = s16(h), s16(v), "macworks" end
+  else
+    local cx, cy = lisa_peek(0xCC00F0, 2), lisa_peek(0xCC00F2, 2)
+    if cx and cy then x, y, os = s16(cx), s16(cy), "los" end
+  end
+  -- A plausible screen position, or the globals mean something else here
+  if not x or x < -64 or x > 1023 or y < -64 or y > 511 then
+    return nil, "gs.lisa.cursor: no cursor probe applies (the Office System or MacWorks is not running)"
+  end
+  return x, y, os
+end
+
+-- Guest cycles between looks at the cursor while it moves: about 4 ms on
+-- the Lisa's 5 MHz CPU, one COPS mouse report interval at its shortest
+local LISA_STEP_CYCLES = 20000
+
+-- gs.lisa.mouse_to(x, y): steer the guest's cursor to screen pixel (x, y)
+-- (within 3), running the machine while it moves; returns where it ended.
+-- A closed loop: read the cursor, move by the remaining distance (in counts,
+-- at most 120 a move so a report carries it whole), wait for the guest to
+-- take it, again.  Fails when no probe applies or the guest does not move
+-- its cursor (mouse reports off).
+function gs.lisa.mouse_to(x, y)
+  local cx, cy = gs.lisa.cursor()
+  if not cx then error(cy, 2) end
+  local function clamp(v) return v > 120 and 120 or (v < -120 and -120 or v) end
+  for _ = 1, 120 do
+    local ex, ey = x - cx, y - cy
+    if ex >= -3 and ex <= 3 and ey >= -3 and ey <= 3 then return cx, cy end
+    -- Counts for the remaining distance: the Office System moves 3/2 pixel a
+    -- count in x (and MacWorks' cursor is driven the same way), rounded
+    -- toward zero; the loop corrects whatever the rounding leaves, a lone
+    -- count at a time once that rounds to nothing
+    local q = ex * 2 / 3
+    local dx = clamp(q >= 0 and math.floor(q) or math.ceil(q))
+    local dy = clamp(ey)
+    if dx == 0 and ex > 3 then dx = 1 elseif dx == 0 and ex < -3 then dx = -1 end
+    machine.input.mouse.move(dx, dy)
+    -- Run until the cursor has moved and come to rest
+    local moved = false
+    for _ = 1, 50 do
+      machine.scheduler.run(LISA_STEP_CYCLES)
+      local nx, ny = gs.lisa.cursor()
+      if not nx then error("gs.lisa.mouse_to: the cursor probe stopped applying", 2) end
+      if nx ~= cx or ny ~= cy then
+        cx, cy, moved = nx, ny, true
+      elseif moved then
+        break
+      end
+    end
+    if not moved then error("gs.lisa.mouse_to: the cursor did not move (are mouse reports on?)", 2) end
+  end
+  error(string.format("gs.lisa.mouse_to: did not reach (%d, %d); the cursor is at (%d, %d)", x, y, cx, cy), 2)
+end
+
 -- gs.is_none(v): true for nil and for the gs.none a list carries in place
 -- of a VK_NONE item.
 function gs.is_none(v)
@@ -728,23 +831,27 @@ function arg_value(s, i, raw, in_map)
   return word, j
 end
 
--- Run `path`'s method with the argument-mode text `rest`.
+-- Run `path`'s method with the argument-mode text `rest`.  Where each word
+-- begins and ends is the one lexer's (gs._args, syntax.h): this only reads
+-- each word it is given, and a word it would read past is an error.
 local function run_command(path, rest)
   local pos, n, named, any_named = {}, 0, {}, false
-  local i = 1
-  while true do
-    i = rest:find("%S", i)
-    if not i then break end
-    local name = rest:match("^([%a_][%w_]*)=", i)
-    if name and rest:sub(i + #name + 1, i + #name + 1) == "=" then name = nil end
+  for _, span in ipairs(gs._args(rest)) do
+    local word = rest:sub(span[1], span[2])
+    local i = 1
+    local name = word:match("^([%a_][%w_]*)=")
+    if name and word:sub(#name + 2, #name + 2) == "=" then name = nil end
     if name then
-      i = i + #name + 1
-      if i > #rest or rest:sub(i, i):match("%s") then
+      i = #name + 2
+      if i > #word then
         error("empty value for argument '" .. name .. "' (omit the argument instead)", 0)
       end
     end
     local v
-    v, i = arg_value(rest, i, gs._template_slot(path, not name and n or nil, name))
+    v, i = arg_value(word, i, gs._template_slot(path, not name and n or nil, name))
+    if i <= #word then
+      error("unexpected '" .. word:sub(i) .. "' after an argument", 0)
+    end
     if name then
       named[name] = v
       any_named = true
@@ -800,21 +907,13 @@ local function run_lua(line)
   f()
 end
 
--- A command line without its trailing comment: `#` or `--` after a blank,
--- outside quotes (`files.ls /tmp  # where`).
+-- A command line without its trailing comment: `#` or `--` at the start or
+-- after a blank, outside quotes, a backslash escaping the next byte
+-- (`files.ls /tmp  # where`) -- the one lexer's rule (gs._lex, syntax.h).
 local function strip_comment(line)
-  local i, n, q = 1, #line, nil
-  while i <= n do
-    local c = line:sub(i, i)
-    if q then
-      if c == "\\" then i = i + 1 elseif c == q then q = nil end
-    elseif c == '"' or c == "'" then q = c
-    elseif (c == "#" or line:sub(i, i + 1) == "--") and (i == 1 or line:sub(i - 1, i - 1):match("%s")) then
-      return trim(line:sub(1, i - 1))
-    end
-    i = i + 1
-  end
-  return line
+  local c = gs._lex(line).comment
+  if not c then return line end
+  return trim(line:sub(1, c - 1))
 end
 
 -- gs.classify(line): "command" or "lua" (nothing evaluated).

@@ -145,6 +145,16 @@ fpu_state_t *fpu_init(void);
 // Free FPU state
 void fpu_free(fpu_state_t *fpu);
 
+// The machine.cpu.fpu inspector class: FP0-FP7 as raw bytes, FPCR, FPSR and
+// FPIAR (instance_data is the fpu_state_t; cpu_init binds it).
+struct class_desc;
+extern const struct class_desc fpu_class;
+
+// The register file for debug.frame: fp0-fp7 as the raw 80-bit value in hex
+// plus a decimal rendering, and FPCR/FPSR/FPIAR, into `fb`.  Side-effect-free.
+struct value_map_builder;
+bool fpu_debug_registers(const fpu_state_t *fpu, struct value_map_builder *fb);
+
 // General FPU operation (type=0): arithmetic, FMOVE, FMOVEM, FMOVECR.
 // Decodes ext_word, reads source operand, executes op, writes result.
 void fpu_general_op(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16_t ext_word);

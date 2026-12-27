@@ -1,12 +1,12 @@
 #!/bin/bash
-# Snapshot the System 6.0.8 Finder's CODE 1 disasm and CODE 0 jump table
+# Snapshot the System 6.0.5 Finder's CODE 1 disasm and CODE 0 jump table
 # and diff against the checked-in goldens.  The goldens capture only the
 # first 20 lines so future minor cpu_disasm changes that affect deeper
 # bytes don't trigger a churn-y test failure — drift in the prologue is
 # rare and meaningful when it happens.
 set -euo pipefail
 
-IMG="$TEST_DATA/systems/System_6_0_8.dsk"
+IMG="$TEST_DATA/systems/System_6_0_5.dsk"
 FINDER="$IMG/partition1/System Folder/Finder"
 
 EXTRACT="$WORK_DIR/extract"

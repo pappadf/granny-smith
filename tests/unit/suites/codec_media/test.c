@@ -11,6 +11,7 @@
 
 #include "codec.h"
 #include "codec_flac.h"
+#include "codec_png.h"
 #include "codec_zmbv.h"
 #include "test_assert.h"
 
@@ -673,6 +674,138 @@ TEST(flac_streaminfo) {
     codec_flac_enc_free(e);
 }
 
+// === PNG ====================================================================
+
+// A w x h RGBA test picture with every channel varying
+static uint8_t *png_test_picture(uint32_t w, uint32_t h) {
+    uint8_t *px = malloc((size_t)w * h * 4);
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t *p = px + ((size_t)y * w + x) * 4;
+            p[0] = (uint8_t)(x * 7 + y);
+            p[1] = (uint8_t)(y * 13);
+            p[2] = (uint8_t)(x ^ y);
+            p[3] = (uint8_t)(255 - x);
+        }
+    return px;
+}
+
+// Append a chunk (length, type, body, CRC) to `out` at *o
+static void png_put(uint8_t *out, size_t *o, const char *type, const uint8_t *body, uint32_t len) {
+    uint8_t *p = out + *o;
+    p[0] = (uint8_t)(len >> 24), p[1] = (uint8_t)(len >> 16), p[2] = (uint8_t)(len >> 8), p[3] = (uint8_t)len;
+    memcpy(p + 4, type, 4);
+    if (len)
+        memcpy(p + 8, body, len);
+    uint32_t crc = codec_crc32(0, p + 4, 4 + (size_t)len);
+    p[8 + len] = (uint8_t)(crc >> 24), p[9 + len] = (uint8_t)(crc >> 16), p[10 + len] = (uint8_t)(crc >> 8);
+    p[11 + len] = (uint8_t)crc;
+    *o += 12 + len;
+}
+
+// Filter one scanline of `bpp`-byte pixels with filter type `ft` (PNG §9)
+static void png_filter_row(uint8_t ft, const uint8_t *cur, const uint8_t *up, size_t n, size_t bpp, uint8_t *out) {
+    for (size_t i = 0; i < n; i++) {
+        int a = i >= bpp ? cur[i - bpp] : 0, b = up ? up[i] : 0, c = (up && i >= bpp) ? up[i - bpp] : 0;
+        int pred = 0;
+        if (ft == 1)
+            pred = a;
+        else if (ft == 2)
+            pred = b;
+        else if (ft == 3)
+            pred = (a + b) / 2;
+        else if (ft == 4) {
+            int pp = a + b - c, pa = abs(pp - a), pb = abs(pp - b), pc = abs(pp - c);
+            pred = (pa <= pb && pa <= pc) ? a : pb <= pc ? b : c;
+        }
+        out[i] = (uint8_t)(cur[i] - pred);
+    }
+}
+
+// A PNG of `rgb` (w x h, 3 bytes a pixel) written the way other tools do: RGB,
+// row y filtered with type y % 5, the IDAT split in two, an ancillary chunk
+// before it.  `interlace` sets the IHDR's interlace byte.
+static uint8_t *png_foreign(const uint8_t *rgb, uint32_t w, uint32_t h, uint8_t interlace, size_t *len) {
+    size_t row = 1 + (size_t)w * 3, raw_len = row * h;
+    uint8_t *raw = malloc(raw_len);
+    for (uint32_t y = 0; y < h; y++) {
+        raw[y * row] = (uint8_t)(y % 5);
+        png_filter_row((uint8_t)(y % 5), rgb + (size_t)y * w * 3, y ? rgb + (size_t)(y - 1) * w * 3 : NULL,
+                       (size_t)w * 3, 3, raw + y * row + 1);
+    }
+    size_t zcap = codec_enc_bound(CODEC_ZLIB, raw_len);
+    uint8_t *z = malloc(zcap);
+    int64_t zn = codec_encode(CODEC_ZLIB, 6, raw, raw_len, z, zcap);
+    ASSERT_TRUE(zn > 2);
+    uint8_t *out = malloc(8 + 25 + 12 + 4 + 2 * 12 + (size_t)zn + 12);
+    size_t o = 0;
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    memcpy(out, sig, 8);
+    o = 8;
+    uint8_t ihdr[13] = {0};
+    ihdr[0] = (uint8_t)(w >> 24), ihdr[1] = (uint8_t)(w >> 16), ihdr[2] = (uint8_t)(w >> 8), ihdr[3] = (uint8_t)w;
+    ihdr[4] = (uint8_t)(h >> 24), ihdr[5] = (uint8_t)(h >> 16), ihdr[6] = (uint8_t)(h >> 8), ihdr[7] = (uint8_t)h;
+    ihdr[8] = 8;
+    ihdr[9] = 2; // RGB
+    ihdr[12] = interlace;
+    png_put(out, &o, "IHDR", ihdr, 13);
+    png_put(out, &o, "gAMA", (const uint8_t *)"\0\0\xb1\x8f", 4);
+    uint32_t half = (uint32_t)zn / 2;
+    png_put(out, &o, "IDAT", z, half);
+    png_put(out, &o, "IDAT", z + half, (uint32_t)zn - half);
+    png_put(out, &o, "IEND", NULL, 0);
+    free(z);
+    free(raw);
+    *len = o;
+    return out;
+}
+
+// Encode, then decode: the same pixels at the same size
+TEST(png_round_trips) {
+    uint32_t w = 37, h = 23;
+    uint8_t *px = png_test_picture(w, h);
+    uint8_t *file = NULL, *back = NULL;
+    size_t len = 0;
+    ASSERT_EQ_INT(0, codec_png_encode_rgba(px, w, h, &file, &len));
+    uint32_t bw = 0, bh = 0;
+    ASSERT_EQ_INT(0, codec_png_decode_rgba(file, len, &bw, &bh, &back));
+    ASSERT_TRUE(bw == w && bh == h && memcmp(px, back, (size_t)w * h * 4) == 0);
+    free(back);
+    free(file);
+    free(px);
+}
+
+// Every row filter, RGB without alpha, a split IDAT and an ancillary chunk;
+// an interlaced or truncated file is refused
+TEST(png_decodes_foreign_files) {
+    uint32_t w = 19, h = 11;
+    uint8_t *rgba = png_test_picture(w, h);
+    uint8_t *rgb = malloc((size_t)w * h * 3);
+    for (size_t i = 0; i < (size_t)w * h; i++)
+        memcpy(rgb + i * 3, rgba + i * 4, 3);
+    size_t len = 0;
+    uint8_t *file = png_foreign(rgb, w, h, 0, &len);
+    uint8_t *back = NULL;
+    uint32_t bw = 0, bh = 0;
+    ASSERT_EQ_INT(0, codec_png_decode_rgba(file, len, &bw, &bh, &back));
+    ASSERT_TRUE(bw == w && bh == h);
+    for (size_t i = 0; i < (size_t)w * h; i++)
+        ASSERT_TRUE(memcmp(back + i * 4, rgb + i * 3, 3) == 0 && back[i * 4 + 3] == 255);
+    free(back);
+    // Cut short anywhere: an error, never a read past the end
+    for (size_t cut = 0; cut < len; cut += 7) {
+        back = NULL;
+        ASSERT_TRUE(codec_png_decode_rgba(file, cut, &bw, &bh, &back) < 0 && !back);
+    }
+    free(file);
+    // An interlaced image is a form this decoder does not read
+    file = png_foreign(rgb, w, h, 1, &len);
+    ASSERT_EQ_INT(CODEC_ERR_UNSUPPORTED, codec_png_decode_rgba(file, len, &bw, &bh, &back));
+    free(file);
+    free(rgb);
+    free(rgba);
+}
+
 int main(void) {
     RUN(zstream_chunks_inflate);
     RUN(zstream_overflow_reset_and_truncation);
@@ -684,6 +817,8 @@ int main(void) {
     RUN(flac_mono_round_trips);
     RUN(flac_stereo_round_trips);
     RUN(flac_streaminfo);
+    RUN(png_round_trips);
+    RUN(png_decodes_foreign_files);
     fprintf(stderr, "codec_media: all tests passed\n");
     return 0;
 }

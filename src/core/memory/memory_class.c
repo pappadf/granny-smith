@@ -14,10 +14,9 @@
 #include "addr_format.h"
 #include "cpu.h"
 #include "debug.h"
-#include "lisa_mmu.h"
+#include "debug_cpu.h" // debug_cpu_is_supervisor: the privilege a debug translation uses
 #include "log.h"
 #include "memory.h"
-#include "mmu.h"
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
@@ -212,18 +211,19 @@ static const char *page_backing(const page_entry_t *pe) {
 static DEF_METHOD(method_mem_translate) {
     uint32_t addr = (uint32_t)argv[0].u & g_address_mask;
     char buf[256];
-    // No 68K PMMU/040 state, but the CPU translates by other means (the
-    // PowerPC MMU, the Lisa's segment MMU): ask it, through the debug
-    // interface.  This used to report "mmu=off" and the address itself.
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    if (!g_mmu && dif && dif->translate && (g_lisa_mmu || dif->translate_mac)) {
-        bool ok = false;
-        uint32_t pa = dif->translate(dif->ctx, addr, &ok);
+    // An MMU that always translates, with no paging switch (the PowerPC MMU,
+    // the Lisa's segment MMU): its answer in the CPU's current state.  This
+    // used to report "mmu=off" and the address itself.
+    const mem_translate_if_t *xif = memory_translate_if();
+    if (xif && !xif->paging_on) {
+        uint32_t pa = addr;
+        bool ok = memory_translate(addr, debug_cpu_is_supervisor(), false, &pa, NULL);
+        const cpu_debug_if_t *dif = system_cpu_debug_if();
         snprintf(buf, sizeof(buf), "mmu=%s phys=0x%08x %s (machine.cpu.mmu.translate gives the typed form)",
-                 dif->arch ? dif->arch : "cpu", pa, ok ? "valid" : "INVALID");
+                 dif && dif->arch ? dif->arch : "cpu", pa, ok ? "valid" : "INVALID");
         return val_str(buf);
     }
-    if (!g_mmu || !g_mmu->enabled) {
+    if (!memory_paging_on()) {
         uint32_t page = addr >> MEM_PAGE_SHIFT;
         const char *backing = "unmapped";
         backing = page_backing(memory_phys_page(page));
@@ -231,8 +231,8 @@ static DEF_METHOD(method_mem_translate) {
         return val_str(buf);
     }
     uint32_t pa_s = 0, pa_u = 0;
-    bool ok_s = mmu_translate_checked(g_mmu, addr, true, &pa_s);
-    bool ok_u = mmu_translate_checked(g_mmu, addr, false, &pa_u);
+    bool ok_s = memory_translate(addr, true, false, &pa_s, NULL);
+    bool ok_u = memory_translate(addr, false, false, &pa_u, NULL);
     const char *backing_s = "unmapped";
     uint32_t page_s = pa_s >> MEM_PAGE_SHIFT;
     if (ok_s)
@@ -367,9 +367,8 @@ static const object_life_t memory_life = {
 // Built by the engine (machine_build.h): the machine's address space, its RAM
 // and ROM, the infrastructure every later construct reaches through cfg.
 static void *memory_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const memory_params_t *p = params;
-    memory_map_t *m = memory_map_init(p->address_bits, p->ram_size, p->rom_size, p->bus_err, p->rom);
+    memory_map_t *m = memory_map_init(self, p->address_bits, p->ram_size, p->rom_size, p->bus_err, p->rom);
     cfg->memory_map = m;
     return m;
 }
@@ -424,13 +423,11 @@ static uint32_t peek_read_sized(uint32_t addr, unsigned size) {
                        : memory_debug_read_uint32(addr);
 }
 
-// A PowerPC machine: no 68K or Lisa MMU, and a debug interface that
-// translates (translate_mac is the PowerPC's mark; see peek_byte_in_space).
-static const cpu_debug_if_t *ppc_debug_if_or_null(void) {
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    if (!g_mmu && !g_lisa_mmu && dif && dif->translate_mac && dif->translate)
-        return dif;
-    return NULL;
+// Whether a logical debug read must translate first: the machine's MMU
+// leaves memory_debug_read_* physical (the PowerPC's).
+static bool debug_reads_physical(void) {
+    const mem_translate_if_t *xif = memory_translate_if();
+    return xif && (xif->flags & MEM_XLATE_DEBUG_READS_PHYSICAL);
 }
 
 static value_t mem_peek_sized(const char *name, int argc, const value_t *argv, unsigned size) {
@@ -440,7 +437,7 @@ static value_t mem_peek_sized(const char *name, int argc, const value_t *argv, u
     if (!debug_parse_space(argc, argv, 1, &physical))
         return val_err("memory.peek.%s: space must be \"logical\" or \"physical\"", name);
     uint32_t v;
-    const cpu_debug_if_t *dif = ppc_debug_if_or_null();
+    bool translate_first = debug_reads_physical();
     if (!have_space) {
         v = peek_read_sized(addr, size);
     } else if (physical) {
@@ -448,20 +445,21 @@ static value_t mem_peek_sized(const char *name, int argc, const value_t *argv, u
         v = memory_debug_read_phys(addr, size, &ok);
         if (!ok)
             v = size == 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1u; // nothing there: all ones
-    } else if (dif) {
+    } else if (translate_first) {
         // PowerPC logical: within one 4 KB page one translation covers every
         // byte and the read is made at full width (a device register answers
         // at its own width); a read that straddles a page goes byte by byte.
-        bool ok;
+        bool supervisor = debug_cpu_is_supervisor();
+        uint32_t pa;
         if ((addr & 0xFFFu) <= 0x1000u - size) {
-            uint32_t pa = dif->translate(dif->ctx, addr, &ok);
+            bool ok = memory_translate(addr, supervisor, false, &pa, NULL);
             if (!ok)
                 return val_err("memory.peek.%s: no translation for $%08X", name, addr);
             v = peek_read_sized(pa, size);
         } else {
             v = 0;
             for (unsigned i = 0; i < size; i++) {
-                uint32_t pa = dif->translate(dif->ctx, addr + i, &ok);
+                bool ok = memory_translate(addr + i, supervisor, false, &pa, NULL);
                 if (!ok)
                     return val_err("memory.peek.%s: no translation for $%08X", name, addr + i);
                 v = (v << 8) | memory_debug_read_uint8(pa);
@@ -501,10 +499,9 @@ static uint8_t peek_byte_in_space(uint32_t addr, bool physical) {
         uint32_t v = memory_debug_read_phys(addr, 1, &ok);
         return ok ? (uint8_t)v : 0xFF;
     }
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    if (!g_mmu && !g_lisa_mmu && dif && dif->translate_mac && dif->translate) { // PowerPC
-        bool ok;
-        uint32_t pa = dif->translate(dif->ctx, addr, &ok);
+    if (debug_reads_physical()) { // the PowerPC
+        uint32_t pa;
+        bool ok = memory_translate(addr, debug_cpu_is_supervisor(), false, &pa, NULL);
         return ok ? memory_debug_read_uint8(pa) : 0xFF;
     }
     return memory_debug_read_uint8(addr);
@@ -613,22 +610,57 @@ static const class_desc_t mem_peek_class = {
 // caller-supplied address. Pairs with memory.peek, replacing the legacy
 // `set <addr>.<size> <value>` shell form.
 
-static DEF_METHOD(method_mem_poke_b) {
-    memory_debug_write_uint8((uint32_t)argv[0].u, (uint8_t)argv[1].u);
-    return val_none();
-}
-static DEF_METHOD(method_mem_poke_w) {
-    memory_debug_write_uint16((uint32_t)argv[0].u, (uint16_t)argv[1].u);
-    return val_none();
-}
-static DEF_METHOD(method_mem_poke_l) {
-    memory_debug_write_uint32((uint32_t)argv[0].u, (uint32_t)argv[1].u);
+// `space` as for memory.peek: omitted, the historical write (through the
+// 68K or Lisa MMU; physical on a PowerPC machine); "physical" the physical
+// page table, past any translation, the way a card register is reached
+// whatever the MMU maps at its address; "logical" what the running code
+// sees at that address.
+static value_t mem_poke_sized(const char *name, int argc, const value_t *argv, unsigned size) {
+    uint32_t addr = (uint32_t)argv[0].u;
+    uint32_t v = (uint32_t)argv[1].u;
+    bool have_space = argc >= 3 && argv[2].kind != VK_NONE;
+    bool physical;
+    if (!debug_parse_space(argc, argv, 2, &physical))
+        return val_err("memory.poke.%s: space must be \"logical\" or \"physical\"", name);
+    if (have_space && physical) {
+        memory_debug_write_phys(addr, size, v);
+        return val_none();
+    }
+    if (have_space && debug_reads_physical()) { // PowerPC logical: translate first
+        uint32_t pa;
+        if (!memory_translate(addr, debug_cpu_is_supervisor(), false, &pa, NULL))
+            return val_err("memory.poke.%s: no translation for $%08X", name, addr);
+        memory_debug_write_phys(pa, size, v);
+        return val_none();
+    }
+    if (size == 1)
+        memory_debug_write_uint8(addr, (uint8_t)v);
+    else if (size == 2)
+        memory_debug_write_uint16(addr, (uint16_t)v);
+    else
+        memory_debug_write_uint32(addr, v);
     return val_none();
 }
 
+static DEF_METHOD(method_mem_poke_b) {
+    return mem_poke_sized("b", argc, argv, 1);
+}
+static DEF_METHOD(method_mem_poke_w) {
+    return mem_poke_sized("w", argc, argv, 2);
+}
+static DEF_METHOD(method_mem_poke_l) {
+    return mem_poke_sized("l", argc, argv, 4);
+}
+
 static const arg_decl_t mem_poke_args[] = {
-    {.name = "addr",  .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "guest memory address"},
-    {.name = "value", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "value to write"      },
+    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "guest memory address"},
+    {.name = "value", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "value to write"},
+    {.name = "space",
+     .kind = VK_ENUM,
+     .enum_values = debug_space_values,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "\"logical\" (what the running code sees: through the CPU's translation) or \"physical\"",
+     .default_doc = "68K logical, PowerPC physical"},
 };
 
 static const member_t mem_poke_members[] = {
@@ -636,17 +668,17 @@ static const member_t mem_poke_members[] = {
      .name = "b",
      .examples = EXAMPLES("machine.memory.poke.b 0x12f 0"),
      .doc = "Write 1 byte at addr",
-     .method = {.args = mem_poke_args, .nargs = 2, .result = VK_NONE, .fn = method_mem_poke_b}},
+     .method = {.args = mem_poke_args, .nargs = 3, .result = VK_NONE, .fn = method_mem_poke_b}},
     {.kind = MK_METHOD,
      .name = "w",
      .examples = EXAMPLES("machine.memory.poke.w 0x28e 0x3fff"),
      .doc = "Write 2 bytes (big-endian word) at addr",
-     .method = {.args = mem_poke_args, .nargs = 2, .result = VK_NONE, .fn = method_mem_poke_w}},
+     .method = {.args = mem_poke_args, .nargs = 3, .result = VK_NONE, .fn = method_mem_poke_w}},
     {.kind = MK_METHOD,
      .name = "l",
      .examples = EXAMPLES("machine.memory.poke.l 0x16a 0"),
      .doc = "Write 4 bytes (big-endian long) at addr",
-     .method = {.args = mem_poke_args, .nargs = 2, .result = VK_NONE, .fn = method_mem_poke_l}},
+     .method = {.args = mem_poke_args, .nargs = 3, .result = VK_NONE, .fn = method_mem_poke_l}},
 };
 
 static const class_desc_t mem_poke_class = {
@@ -656,9 +688,10 @@ static const class_desc_t mem_poke_class = {
     .n_members = sizeof(mem_poke_members) / sizeof(mem_poke_members[0]),
 };
 
-struct object *memory_object_new(memory_map_t *mem, struct object **peek_out, struct object **poke_out) {
+struct object *memory_object_new(struct object *node, memory_map_t *mem, struct object **peek_out,
+                                 struct object **poke_out) {
     *peek_out = *poke_out = NULL;
-    struct object *obj = object_claim(&memory_class, mem, "memory", machine_object());
+    struct object *obj = object_claim(node, &memory_class, mem, "memory", machine_object());
     if (!obj)
         return NULL;
     object_set_label(obj, "Memory");

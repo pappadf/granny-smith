@@ -91,7 +91,8 @@ static inline uint8_t via_freq_factor_for_clock(uint32_t cpu_hz) {
     return (uint8_t)f;
 }
 
-via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+via_t *via_init(struct object *node, struct scheduler *scheduler, uint8_t freq_factor, const char *name);
 
 // Load a saved VIA over one as built (via_checkpoint's block).
 void via_load(via_t *via, checkpoint_t *checkpoint);
@@ -150,6 +151,11 @@ static inline uint8_t via_setclr(uint8_t reg, uint8_t value, uint8_t mask) {
 port8_t *via_port(via_t *via, unsigned port);
 line_t *via_irq(via_t *via);
 pulse_t *via_sr_out(via_t *via);
+// CB2 in SR mode 4 (shift out free-running at the T2 rate): each bit (0 or
+// 1) as it goes out, a pulse to the device CB1 clocks (the Lisa's CVSD),
+// and VIA_SR_CB2_STOP when the ACR leaves the mode and the clock stops.
+#define VIA_SR_CB2_STOP 2u
+pulse_t *via_sr_cb2(via_t *via);
 via_strobed_port_t *via_strobed_port(via_t *via);
 void *via_pin(via_t *via, int port, int pin);
 void *via_ctl(via_t *via, int port, int c);

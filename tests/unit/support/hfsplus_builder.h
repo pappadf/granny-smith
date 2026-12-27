@@ -7,7 +7,7 @@
 // its root folder, each with a data fork and optionally a resource fork, in
 // 4 KiB allocation blocks: volume header, a two-node catalog (header node +
 // one leaf holding the root thread, the root folder and one record per file),
-// then each file's forks.  Enough for image_hfs and image_vfs to mount it,
+// then each file's forks.  Enough for fs_hfs and image_vfs to mount it,
 // list it and read every fork -- not a general mkfs.
 //
 // rforkb_build writes a resource fork holding one resource.
