@@ -16,13 +16,12 @@
 TEST_NAME    := floppy
 TEST_SRCS    := test.c
 TEST_HARNESS := isolated
-EXTRA_SRCS   := gcr_stubs.c ../../../../src/core/storage/gcr.c
+EXTRA_SRCS   := gcr_stubs.c
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/core/peripherals -I$(EMU_ROOT)/core/storage
 
-# The real image_t accessors; the rest of the image layer is faked here
-EXTRA_SRCS += ../../../../src/core/storage/image_access.c
 # The SWIM, for its ISM write capture: driven through its register interface
 EXTRA_SRCS += ../../../../src/core/peripherals/floppy_swim.c
 # Its CRC and the MFM layout's: codec_crc16_xmodem
-EXTRA_SRCS += ../../../../src/codec/lib/checksum.c
+STUBS        := fake_disk
+USE_IMAGE_LAYER := 1
 include ../../common.mk

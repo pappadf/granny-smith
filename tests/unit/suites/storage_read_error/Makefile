@@ -20,27 +20,12 @@ EXTRA_SRCS   := $(S)/job/seam.c \
                 $(S)/peripherals/scsi_msgsession.c \
                 $(S)/event/event.c \
                 $(S)/peripherals/scsi_cdrom.c \
-                $(S)/storage/image.c \
-                $(S)/storage/image_medium.c \
-                $(S)/storage/image_wrap_sniff.c \
-                $(S)/storage/image_apm.c \
-                $(S)/storage/storage.c \
-                ../../../../src/peeler/lib/appledouble.c \
-                $(S)/storage/image_access.c \
-                $(S)/storage/image_class.c \
-                $(S)/object/object.c \
-                $(S)/object/parse.c \
-                $(S)/object/value.c \
-                $(S)/object/meta.c \
-                $(S)/object/api.c \
-                $(S)/object/json_value.c \
-                $(S)/object/value_format.c $(S)/vbuf.c \
-                $(S)/peripherals/drive_catalog.c
-USE_SOURCE_LAYER := 1
+                $(S)/storage/image_class.c
 
 SANITIZE := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 EXTRA_CFLAGS := $(SANITIZE)
 LDFLAGS += $(SANITIZE)
 
 # The drive-to-image checkpoint reference the media controllers write
+USE_IMAGE_LAYER := 1
 include ../../common.mk

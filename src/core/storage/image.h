@@ -104,6 +104,20 @@ const char *image_open_error(void);
 typedef struct peel_source source_t; // source.h's byte source, without peeler.h
 image_t *image_open_readonly_source(const char *name, source_t *data, source_t *rsrc);
 
+// The decoded bytes of the image at `path`, for a conversion that reads it
+// once from start to end.  A UDIF -- bare or inside any wrapper (gzip,
+// MacBinary, ...) -- is read with chunks bounded only by
+// NDIF_MAX_CHUNK_BYTES, not by the in-place bound (so an image with chunks
+// too large to read in place gets re-chunked), through the image cache;
+// anything else through the image layer, *img the image opened for it (the
+// caller closes it after the source).  NULL with the reason in `err`.
+source_t *image_open_decoded(const char *path, image_t **img, char *err, size_t cap);
+
+// Why `path` would not open, as a sentence into `err`: "'<path>' is <the
+// reason image_open_error gives>", or "cannot open '<path>' as a disk
+// image" when it gives none.
+void image_open_error_text(char *err, size_t cap, const char *path);
+
 // Create a new writable image instance.  The image subsystem mints an opaque
 // 16-hex-char id internally and creates two files at <delta_dir>/<id>.delta
 // and <delta_dir>/<id>.journal.  If `delta_dir` is NULL, the scratch root is
@@ -250,7 +264,7 @@ void image_checkpoint(const image_t *image, checkpoint_t *checkpoint);
 // machine's description lists every medium's parameters, probed before a
 // restore, and each writable image's storage is its bay's image object's
 // block): the parameters (image_medium_value, as one JSON blob) and the
-// storage.  image_checkpoint and its header are image_medium.c's.
+// storage.
 void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint);
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint);
 

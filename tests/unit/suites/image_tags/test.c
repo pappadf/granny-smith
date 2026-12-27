@@ -146,13 +146,6 @@ const char *checkpoint_machine_dir(void) {
     return g_dir;
 }
 
-// Never reached: no image here is attached through the volume wrapper.
-int image_wrap_apply(image_t *img, const image_wrap_params_t *params) {
-    (void)img;
-    (void)params;
-    return -1;
-}
-
 // ============================================================
 // Media
 // ============================================================

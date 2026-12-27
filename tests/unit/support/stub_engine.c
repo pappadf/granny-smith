@@ -13,6 +13,7 @@
 // archive peeler) links none of the modules these serve.
 #if __has_include("object.h") && __has_include("dma_mem.h")
 #include "dma_mem.h"
+#include "image_wrap.h"
 #include "object.h"
 #include "io/io_leaf.h"
 
@@ -106,5 +107,22 @@ __attribute__((weak)) value_t io_leaf_dispatch(io_leaf_t *j) {
     int rc = j->work(j);
     io_leaf_free(j);
     return (value_t){.kind = VK_BOOL, .b = rc == 0};
+}
+// The image layer's two links outward.  The bare-volume wrapper embeds the
+// generated GSDisk driver (image_wrap.c, built by the m68k assembler), which
+// unit suites do not link: an image here is never wrapped.  And a writable
+// image keeps its delta beside the machine's checkpoints when there is a
+// machine (checkpoint_machine_dir); a suite has none, so deltas go to the
+// scratch root.
+__attribute__((weak)) int image_wrap_volume(image_t *image) {
+    (void)image;
+    return IMAGE_WRAP_NONE;
+}
+__attribute__((weak)) int image_wrap_apply(image_t *image, const image_wrap_params_t *params) {
+    (void)image, (void)params;
+    return -1;
+}
+__attribute__((weak)) const char *checkpoint_machine_dir(void) {
+    return NULL;
 }
 #endif

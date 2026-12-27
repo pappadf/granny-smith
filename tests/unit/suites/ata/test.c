@@ -8,8 +8,8 @@
 
 #include "ata.h"
 #include "checkpoint.h"
+#include "fake_disk.h"
 #include "image.h"
-#include "image_internal.h"
 #include "scheduler.h"
 #include "scsi.h"
 #include "scsi_internal.h"
@@ -35,57 +35,18 @@ sprint_io_t g_sprint_io;
 // The media: two in-memory images
 // ============================================================
 
-static image_t s_hd_img, s_cd_img;
+// The real image layer over the two media (fake_disk.h): the buffers are the
+// bases, and a write lands in the image's delta.
+static image_t *s_hd_img, *s_cd_img;
 static uint8_t s_hd[HD_SECTORS * 512u];
 static uint8_t s_cd[CD_BLOCKS * 2048u];
 
-static uint8_t *medium(image_t *img, size_t *size) {
-    if (img == &s_hd_img) {
-        *size = sizeof s_hd;
-        return s_hd;
-    }
-    if (img == &s_cd_img) {
-        *size = sizeof s_cd;
-        return s_cd;
-    }
-    *size = 0;
-    return NULL;
-}
-
-// A disk sector the image cannot read (a corrupt chunk, a host I/O error),
-// or -1 for none: a read touching it comes back short, as image.c returns it.
-static long s_bad_sector = -1;
-
-size_t disk_read_data(image_t *img, uint64_t off, uint8_t *buf, size_t len) {
-    size_t size;
-    uint8_t *m = medium(img, &size);
-    if (!m || off > size || len > size - off)
-        return 0;
-    if (img == &s_hd_img && s_bad_sector >= 0 && off <= (size_t)s_bad_sector * 512u &&
-        off + len > (size_t)s_bad_sector * 512u)
-        return 0;
-    memcpy(buf, m + off, len);
-    return len;
-}
-size_t disk_write_data(image_t *img, uint64_t off, uint8_t *buf, size_t len) {
-    size_t size;
-    uint8_t *m = medium(img, &size);
-    if (!m || off > size || len > size - off)
-        return 0;
-    memcpy(m + off, buf, len);
-    return len;
-}
-uint64_t disk_size(image_t *img) {
-    size_t size;
-    (void)medium(img, &size);
-    return size;
-}
-uint32_t disk_block_size(image_t *img) {
-    (void)img;
-    return 512;
-}
-const char *image_get_filename(const image_t *img) {
-    return img == &s_hd_img ? "hd.img" : img == &s_cd_img ? "cd.iso" : NULL;
+// The hard disk as the guest has it now, at byte `off`.
+static const uint8_t *hd_now(uint64_t off, size_t n) {
+    static uint8_t b[4096];
+    ASSERT_TRUE(n <= sizeof b);
+    ASSERT_EQ_INT(0, fake_disk_read(s_hd_img, off, b, n));
+    return b;
 }
 
 static bool s_cp_error; // a restore flagged the stream
@@ -100,6 +61,13 @@ void checkpoint_set_error(checkpoint_t *checkpoint) {
 bool checkpoint_has_error(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return s_cp_error;
+}
+
+// A stream's kind, which the image layer asks before writing an image's
+// storage; no stream here holds one.
+checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
+    (void)checkpoint;
+    return CHECKPOINT_KIND_CONSOLIDATED;
 }
 
 // ============================================================
@@ -217,55 +185,6 @@ void scheduler_forget_source(struct scheduler *sch, void *source) {
     (void)sch;
     (void)source;
 }
-const char *image_path(const image_t *img) {
-    return image_get_filename(img);
-}
-image_t *image_open_readonly(const char *path) {
-    (void)path;
-    return NULL;
-}
-void image_close(image_t *img) {
-    (void)img;
-}
-int image_export_to(image_t *img, const char *path) {
-    (void)img, (void)path;
-    return -1;
-}
-int image_export_to_codec(image_t *img, const char *path, const char *codec) {
-    (void)img, (void)path, (void)codec;
-    return -1;
-}
-// The image node's export (image_class.c), which this suite never runs.
-bool image_path_is_open_writable(const char *path) {
-    (void)path;
-    return false;
-}
-image_export_t *image_export_begin(image_t *img, const char *dest, char *err, size_t cap) {
-    (void)img, (void)dest, (void)err, (void)cap;
-    return NULL;
-}
-int image_export_set_codec(image_export_t *e, const char *codec, char *err, size_t cap) {
-    (void)e, (void)codec, (void)err, (void)cap;
-    return -1;
-}
-int image_export_run(image_export_t *e, char *err, size_t cap) {
-    (void)e, (void)err, (void)cap;
-    return -1;
-}
-void image_export_end(image_export_t *e) {
-    (void)e;
-}
-int drive_catalog_count(void) {
-    return 0;
-}
-const struct drive_model *drive_catalog_get(int i) {
-    (void)i;
-    return NULL;
-}
-const struct drive_model *drive_catalog_find_closest(size_t bytes) {
-    (void)bytes;
-    return NULL;
-}
 struct cpu *system_cpu(void) {
     return NULL;
 }
@@ -298,17 +217,17 @@ static void setup(void) {
         s_hd[i] = (uint8_t)(i * 7u + (i >> 9));
     for (size_t i = 0; i < sizeof s_cd; i++)
         s_cd[i] = (uint8_t)(i * 13u + (i >> 11));
-    s_cd_img.kind = IMAGE_KIND_CD;
-    s_cd_img.raw_size = sizeof s_cd; // what the bus model's range check reads
-    s_hd_img.raw_size = sizeof s_hd;
+    s_hd_img = fake_disk_open("hd.img", s_hd, sizeof s_hd, IMAGE_KIND_HD, true);
+    s_cd_img = fake_disk_open("cd.iso", s_cd, sizeof s_cd, IMAGE_KIND_CD, false);
+    ASSERT_TRUE(s_hd_img && s_cd_img);
     s_bus = scsi_init_named(NULL, "atapi");
     ASSERT_TRUE(s_bus != NULL);
-    scsi_add_device(s_bus, CD_ID, "GS", "CD-ROM", "1.0", &s_cd_img, scsi_dev_cdrom, 2048, true);
+    scsi_add_device(s_bus, CD_ID, "GS", "CD-ROM", "1.0", s_cd_img, scsi_dev_cdrom, 2048, true);
     ata_channel_init(&s_ch, 0);
     line_connect(ata_irq(&s_ch), on_irq, NULL, NULL);
     pulse_connect(ata_dma_kick(&s_ch), on_kick, NULL);
     ata_set_atapi_bus(&s_ch, s_bus);
-    ASSERT_TRUE(ata_attach_hd(&s_ch, 0, &s_hd_img));
+    ASSERT_TRUE(ata_attach_hd(&s_ch, 0, s_hd_img));
     ASSERT_TRUE(ata_attach_atapi(&s_ch, 1, CD_ID));
     ata_set_enabled(&s_ch, true);
     ata_hard_reset(&s_ch);
@@ -318,6 +237,9 @@ static void teardown(void) {
     ata_channel_free(&s_ch);
     scsi_delete(s_bus);
     s_bus = NULL;
+    fake_disk_close(s_hd_img);
+    fake_disk_close(s_cd_img);
+    s_hd_img = s_cd_img = NULL;
 }
 
 static uint8_t rd(int reg) {
@@ -459,7 +381,7 @@ TEST(pio_write_lands_on_the_medium) {
     ASSERT_TRUE(ata_read_altstatus(&s_ch) & ATA_ST_DRQ);
     pio_out(b, 512);
     ASSERT_EQ_INT(s_line, 1);
-    ASSERT_TRUE(memcmp(s_hd + 100 * 512, b, 512) == 0);
+    ASSERT_TRUE(memcmp(hd_now(100 * 512, 512), b, 512) == 0);
     teardown();
 }
 
@@ -511,7 +433,7 @@ TEST(dma_write_lands_on_the_medium) {
     wr(ATA_REG_STATUS, 0xCA);
     ASSERT_EQ_INT(ata_dma_out(&s_ch, b, 1024), 1024);
     ASSERT_EQ_INT(s_line, 1);
-    ASSERT_TRUE(memcmp(s_hd + 40 * 512, b, 1024) == 0);
+    ASSERT_TRUE(memcmp(hd_now(40 * 512, 1024), b, 1024) == 0);
     teardown();
 }
 
@@ -530,7 +452,7 @@ TEST(a_sector_past_the_end_is_an_id_not_found) {
 // that failed; on the PIO and the DMA paths alike.
 TEST(an_unreadable_sector_is_an_uncorrectable_data_error) {
     setup();
-    s_bad_sector = 30;
+    fake_disk_fail_sector(s_hd_img, 30);
     lba(30, 1, 0);
     wr(ATA_REG_STATUS, 0x20);
     uint8_t st = rd(ATA_REG_STATUS), er = rd(ATA_REG_ERROR), sector = rd(ATA_REG_SECTOR);
@@ -554,7 +476,6 @@ TEST(an_unreadable_sector_is_an_uncorrectable_data_error) {
     uint8_t b[512];
     pio_in(b, 512);
     ASSERT_TRUE(memcmp(b, s_hd + 31 * 512, 512) == 0);
-    s_bad_sector = -1;
     teardown();
 }
 
@@ -712,7 +633,7 @@ TEST(a_checkpoint_mid_read_resumes_the_stream) {
     ata_channel_init(&s_ch, 0);
     line_connect(ata_irq(&s_ch), on_irq, NULL, NULL);
     ata_set_atapi_bus(&s_ch, s_bus);
-    s_ch.img[0] = &s_hd_img; // the disk a restore hands the unit (its image node's)
+    s_ch.img[0] = s_hd_img; // the disk a restore hands the unit (its image node's)
     ata_checkpoint_restore(&s_ch, NULL);
     pio_in(b + 256, 1024 - 256);
     ASSERT_TRUE(memcmp(b, s_hd + 30 * 512, sizeof b) == 0);
@@ -733,7 +654,7 @@ static void restore_fresh_holding(image_t *disk) {
     ata_checkpoint_restore(&s_ch, NULL);
 }
 static void restore_fresh(void) {
-    restore_fresh_holding(&s_hd_img);
+    restore_fresh_holding(s_hd_img);
 }
 
 // A unit's disk is not in the cell's block: the restore hands it over (the
@@ -748,7 +669,7 @@ TEST(a_unit_keeps_the_disk_it_was_handed) {
                   (int)(offsetof(ata_channel_t, buf) + ATA_BUF_SIZE + sizeof(uint32_t) + sizeof(uint8_t)));
     restore_fresh();
     ASSERT_TRUE(!s_cp_error);
-    ASSERT_TRUE(s_ch.img[0] == &s_hd_img && s_ch.dev[0].kind == ATA_DEV_HD);
+    ASSERT_TRUE(s_ch.img[0] == s_hd_img && s_ch.dev[0].kind == ATA_DEV_HD);
     teardown();
 }
 

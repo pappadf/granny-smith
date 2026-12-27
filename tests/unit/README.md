@@ -105,6 +105,21 @@ mocks: the `rtc` suite, for instance, links `rtc.c` and the object model, and
 Prefer a two-line stub over dragging in a subsystem. List a real module in
 `EXTRA_SRCS` only when its logic is what the test is about.
 
+## Layers
+
+A suite that links the storage stack names a layer rather than its files,
+so a file moving between modules edits `common.mk`, not every suite:
+
+| Flag | Links |
+|---|---|
+| `USE_SOURCE_LAYER := 1` | the byte sources, the chunk and image caches, the format registry and every container format (`SOURCE_LAYER_SRCS`), with the peeler and codec libraries |
+| `USE_IMAGE_LAYER := 1` | the source layer, plus the delta engine, the image and its kinds, and the value code an image's parameters are written with (`IMAGE_LAYER_SRCS`) |
+| `USE_NAMESPACE_LAYER := 1` | the source layer, plus the VFS namespaces: the disk namespace and its filesystem readers, and the archive namespace (`NAMESPACE_LAYER_SRCS`) |
+
+A drive suite's medium is the real image layer over memory
+(`STUBS := fake_disk`, `support/fake_disk.h`), never a fake of
+`disk_read_data`.
+
 ## Stubs
 
 All in `support/`. The harnessed modes link the defaults listed above; any
@@ -117,9 +132,10 @@ suite can add one with `STUBS` or drop one with `OMIT_STUBS`.
 | `stub_checkpoint.c` | isolated, cpu | No-op checkpoint read/write (`system_read_checkpoint_data_loc()`, `checkpoint_has_error()`, ...) |
 | `stub_checkpoint_strings.c` | isolated, cpu | `checkpoint_read_count()` and the length-prefixed string readers of `checkpoint.c`, over whatever block I/O the suite links, so string and image-reference round-trips use the real format |
 | `stub_cpu.c` | | `cpu_set_an()`, `cpu_set_pc()` |
+| `stub_fake_disk.c` | | A drive suite's medium: the real image layer over bytes in memory (`fake_disk.h`: open, fail a sector, read the disk as the guest has it), for suites with `USE_IMAGE_LAYER` |
 | `stub_debugger.c` | isolated, cpu | No-op debugger hooks (`debugger_init()`, `debug_break_and_trace()`, ...) |
 | `stub_display_class.c` | | `display_attach_video_node()` / `display_detach_video_node()`, for a device linked without the framebuffer object |
-| `stub_engine.c` | all | Weak fallbacks for the build engine's and the machine's lookups, so a suite that builds a device on its own links without the engine |
+| `stub_engine.c` | all | Weak fallbacks for the build engine's and the machine's lookups, so a suite that builds a device on its own links without the engine; and for the image layer's links outward (the I/O-job leaf, the bare-volume wrapper, the machine's checkpoint directory) |
 | `stub_lisa_mmu.c` | cpu | The Lisa segment-MMU entry points the real `memory.c` slow path calls |
 | `stub_machine_object.c` | | `machine_object()` alone, for `none` suites that do not link `stub_system.c` |
 | `stub_memory.c` | isolated | No-op memory access, for tests that do not use real memory |

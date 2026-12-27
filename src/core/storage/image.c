@@ -19,6 +19,7 @@
 #include "image_dc42.h"
 #include "image_internal.h"
 #include "image_moof.h"
+#include "image_ndif.h"
 #include "image_udif.h"
 #include "image_wrap.h"
 #include "log.h"
@@ -26,6 +27,7 @@
 #include "source.h"
 #include "status.h"
 #include "udif_writer.h"
+#include "value_format.h"
 #include "vbuf.h"
 
 #include <errno.h>
@@ -1238,6 +1240,103 @@ source_t *image_source(image_t *img) {
     return img ? source_new(&img_src_ops, img, NULL) : NULL;
 }
 
+void image_open_error_text(char *err, size_t cap, const char *path) {
+    const char *why = image_open_error();
+    if (*why)
+        snprintf(err, cap, "'%s' is %s", path, why);
+    else
+        snprintf(err, cap, "cannot open '%s' as a disk image", path);
+}
+
+// The decoded bytes of an image the core can open, for a conversion.  A
+// UDIF -- bare or inside any wrapper (gzip, MacBinary, ...) -- is opened
+// with chunks bounded only by NDIF_MAX_CHUNK_BYTES, not by the in-place
+// read's bound: a conversion passes every chunk once, which is how an image
+// with chunks too large to read in place gets re-chunked.  Anything else
+// goes through the image layer.
+source_t *image_open_decoded(const char *path, image_t **img, char *err, size_t cap) {
+    *img = NULL;
+    int e = 0;
+    source_t *data = source_open_path(path, GS_FORK_DATA, &e);
+    if (!data) {
+        snprintf(err, cap, "cannot open '%s': %s", path, strerror(e ? -e : ENOENT));
+        return NULL;
+    }
+    format_unwrapped_t u;
+    format_unwrap_opts(data, NULL, &(format_unwrap_opts_t){.udif_max_chunk = NDIF_MAX_CHUNK_BYTES}, &u);
+    source_release(data);
+    if (u.failed == &udif_format) {
+        snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
+                 u.failed_rc == -ENOTSUP ? "unsupported compression" : strerror(-u.failed_rc));
+        format_unwrapped_free(&u);
+        return NULL;
+    }
+    if (u.last == &udif_format) {
+        // Through the image cache, so a chunk larger than the writer's read
+        // is decoded once, not once per read
+        source_t *s = source_cached(u.data);
+        format_unwrapped_free(&u);
+        return s;
+    }
+    format_unwrapped_free(&u);
+    *img = image_open_readonly(path);
+    if (!*img) {
+        image_open_error_text(err, cap, path);
+        return NULL;
+    }
+    return image_source(*img);
+}
+
+// ============================================================================
+// Accessors (image.h)
+// ============================================================================
+
+// The accessors below are NULL-safe: a NULL image reads as empty.
+image_kind_t image_get_kind(const image_t *image) {
+    return image ? image->kind : IMAGE_KIND_NONE;
+}
+image_layout_t image_layout(const image_t *image) {
+    return image ? image_layout_of_size(image->raw_size) : IMAGE_LAYOUT_NONE;
+}
+bool image_is_writable(const image_t *image) {
+    return image && image->writable;
+}
+uint64_t image_get_raw_size(const image_t *image) {
+    return image ? image->raw_size : 0;
+}
+uint64_t image_wrap_prefix_bytes(const image_t *image) {
+    return image ? (uint64_t)image->wrap_blocks * image->block_size : 0;
+}
+const char *image_get_format(const image_t *image) {
+    return image ? image->format : NULL;
+}
+const char *image_get_source_key(const image_t *image) {
+    return image ? image->source_key : NULL;
+}
+const char *image_get_delta_path(const image_t *image) {
+    return image ? image->delta_path : NULL;
+}
+const char *image_get_journal_path(const image_t *image) {
+    return image ? image->journal_path : NULL;
+}
+storage_t *image_get_storage(const image_t *image) {
+    return image ? image->storage : NULL;
+}
+uint64_t image_get_reads(const image_t *image) {
+    return image ? image->reads : 0;
+}
+uint64_t image_get_writes(const image_t *image) {
+    return image ? image->writes : 0;
+}
+
+uint64_t image_get_read_errors(const image_t *image) {
+    return image ? image->read_errors : 0;
+}
+
+uint32_t image_get_tag_bytes(const image_t *image) {
+    return image ? image->tag_bytes : 0;
+}
+
 // ============================================================================
 // The bit-level capture behind an image (image_moof.h)
 // ============================================================================
@@ -1755,4 +1854,35 @@ void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint) {
             checkpoint_set_error(checkpoint);
         }
     }
+}
+
+// The parameters, as one JSON blob, half of image_checkpoint
+void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint) {
+    if (!image || !checkpoint)
+        return;
+    image_medium_t m;
+    value_t v = image_medium_of(image, &m) ? image_medium_value(&m) : val_none();
+    image_medium_clear(&m);
+    vbuf_t b = {0};
+    if (v.kind == VK_MAP)
+        value_format(&v, VFMT_JSON, &b);
+    value_free(&v);
+    if (!b.len || b.oom || b.len > UINT32_MAX) {
+        vbuf_free(&b);
+        checkpoint_set_error(checkpoint);
+        return;
+    }
+    checkpoint_write_blob(checkpoint, b.p, (uint32_t)b.len, "image_medium");
+    vbuf_free(&b);
+}
+
+// An image's parameters, then its storage
+void image_checkpoint(const image_t *image, checkpoint_t *checkpoint) {
+    // A quick checkpoint commits first, so the parameters name the commit
+    // the storage's own record does.
+    if (image && image_is_writable(image) && checkpoint && checkpoint_get_kind(checkpoint) == CHECKPOINT_KIND_QUICK &&
+        storage_clear_rollback(image_get_storage(image)) != STATUS_OK)
+        checkpoint_set_error(checkpoint);
+    image_checkpoint_header(image, checkpoint);
+    image_checkpoint_storage(image, checkpoint);
 }

@@ -8,25 +8,6 @@
 TEST_NAME    := image_sidecars
 TEST_SRCS    := test.c
 TEST_HARNESS := isolated
-EXTRA_SRCS   := ../../../../src/core/job/seam.c \
-                ../../../../src/core/storage/image.c \
-                ../../../../src/core/storage/image_wrap_sniff.c \
-                ../../../../src/core/storage/image_apm.c \
-                ../../../../src/core/host_file.c \
-                ../../../../src/core/storage/storage.c \
-                ../../../../src/peeler/lib/appledouble.c \
-                ../../../../src/core/storage/image_ndif.c \
-                $(wildcard ../../../../src/codec/lib/*.c) \
-                ../../../../src/core/storage/image_udif.c \
-                ../../../../src/core/storage/resource_fork.c \
-                ../../../../src/core/macroman.c \
-                ../../../../src/core/object/object.c \
-                ../../../../src/core/object/parse.c \
-                ../../../../src/core/object/value.c \
-                ../../../../src/core/object/meta.c \
-                ../../../../src/core/object/api.c \
-                ../../../../src/core/object/json_value.c \
-                ../../../../src/core/object/value_format.c ../../../../src/core/vbuf.c \
-                ../../../../src/core/peripherals/drive_catalog.c
-USE_SOURCE_LAYER := 1
+EXTRA_SRCS   := ../../../../src/core/job/seam.c
+USE_IMAGE_LAYER := 1
 include ../../common.mk

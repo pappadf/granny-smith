@@ -1076,55 +1076,6 @@ static int work_udif_abort(io_leaf_t *j) {
     return 0;
 }
 
-// Why `path` did not open as a disk image, into `err`: the image layer's
-// reason ("'x' is a UDIF image that ..."), or a plain "cannot open".
-static void open_error_into(char *err, size_t cap, const char *path) {
-    const char *why = image_open_error();
-    if (*why)
-        snprintf(err, cap, "'%s' is %s", path, why);
-    else
-        snprintf(err, cap, "cannot open '%s' as a disk image", path);
-}
-
-// The decoded bytes of an image the core can open, for a conversion.  A
-// UDIF -- bare or inside any wrapper (gzip, MacBinary, ...) -- is opened
-// with chunks bounded only by NDIF_MAX_CHUNK_BYTES, not by the in-place
-// read's bound: a conversion passes every chunk once, which is how an image
-// with chunks too large to read in place gets re-chunked.  Anything else
-// goes through the image layer.
-static source_t *open_decoded(const char *path, image_t **img, char *err, size_t cap) {
-    *img = NULL;
-    int e = 0;
-    source_t *data = source_open_path(path, GS_FORK_DATA, &e);
-    if (!data) {
-        snprintf(err, cap, "cannot open '%s': %s", path, strerror(e ? -e : ENOENT));
-        return NULL;
-    }
-    format_unwrapped_t u;
-    format_unwrap_opts(data, NULL, &(format_unwrap_opts_t){.udif_max_chunk = NDIF_MAX_CHUNK_BYTES}, &u);
-    source_release(data);
-    if (u.failed == &udif_format) {
-        snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
-                 u.failed_rc == -ENOTSUP ? "unsupported compression" : strerror(-u.failed_rc));
-        format_unwrapped_free(&u);
-        return NULL;
-    }
-    if (u.last == &udif_format) {
-        // Through the image cache, so a chunk larger than the writer's read
-        // is decoded once, not once per read
-        source_t *s = source_cached(u.data);
-        format_unwrapped_free(&u);
-        return s;
-    }
-    format_unwrapped_free(&u);
-    *img = image_open_readonly(path);
-    if (!*img) {
-        open_error_into(err, cap, path);
-        return NULL;
-    }
-    return image_source(*img);
-}
-
 #define CONVERT_STEP (1u << 20)
 
 // files.convert to a MOOF: the image opened as a floppy (so its GCR tags
@@ -1134,7 +1085,7 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
 static int work_convert_moof(io_leaf_t *j, udif_job_t *u) {
     image_t *img = image_open_readonly_with_geometry(j->a, (image_geometry_t){.gcr_tags = true});
     if (!img) {
-        open_error_into(j->err, sizeof j->err, j->a);
+        image_open_error_text(j->err, sizeof j->err, j->a);
         return -EINVAL;
     }
     mkdir_parents(j->b);
@@ -1157,7 +1108,7 @@ static int work_convert(io_leaf_t *j) {
     if (u->moof)
         return work_convert_moof(j, u);
     image_t *img = NULL;
-    source_t *src = open_decoded(j->a, &img, j->err, sizeof j->err);
+    source_t *src = image_open_decoded(j->a, &img, j->err, sizeof j->err);
     if (!src) {
         image_close(img);
         return -EINVAL;
@@ -1351,7 +1302,7 @@ static int work_xfer_read_disk_locked(io_leaf_t *j) {
     }
     if (!g_rd_path || strcmp(g_rd_path, j->a) != 0 || x->offset == 0) {
         read_disk_close();
-        g_rd_src = open_decoded(j->a, &g_rd_img, j->err, sizeof j->err);
+        g_rd_src = image_open_decoded(j->a, &g_rd_img, j->err, sizeof j->err);
         if (!g_rd_src) {
             read_disk_close();
             return -EINVAL;

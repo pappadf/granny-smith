@@ -17,6 +17,7 @@
 // floppy_gcr.c is #included so the tests can reach its static track codec.
 // Deterministic; no emulator, ROM, MMU or scheduler.
 
+#include "fake_disk.h"
 #include "gs_assert.h"
 #include "image_internal.h"
 #include "test_assert.h"
@@ -355,22 +356,17 @@ TEST(test_write_through_detects_sector_boundary) {
     ASSERT_TRUE(completion_at > 700);
 }
 
-extern size_t stub_disk_size;
-extern int stub_write_count;
-extern size_t stub_last_write_offset;
-
 // Write a whole GCR sector with header side `hdr_side` through the data
-// register onto a 400K (single-sided) medium; returns the image writes made.
-static int write_through_side(int hdr_side) {
+// register onto a 400K (single-sided) medium -- the real image layer over
+// memory (fake_disk.h); returns the sectors written, and in *written the
+// first of them (-1: none).
+static int write_through_side(int hdr_side, int *written) {
     static floppy_drive_t drive;
+    static uint8_t disk[400 * 1024];
     memset(&drive, 0, sizeof drive);
     drive.write_hdr_start = -1;
-    image_t img;
-    memset(&img, 0, sizeof img);
-    img.raw_size = 400 * 1024;
-    img.writable = true;
-    stub_disk_size = 400 * 1024;
-    stub_write_count = 0;
+    image_t *img = fake_disk_open("400k", disk, sizeof disk, IMAGE_KIND_FLOPPY, true);
+    ASSERT_TRUE(img != NULL);
 
     uint8_t data[512] = {0}, tag[12] = {0};
     floppy_track_t *t = &drive.tracks[0][0];
@@ -382,42 +378,50 @@ static int write_through_side(int hdr_side) {
     int len = (int)(end - t->data);
     for (int pos = 1; pos <= len; pos++) {
         drive.offset = pos;
-        iwm_write_through(&drive, &img, 0, 0);
+        iwm_write_through(&drive, img, 0, 0);
     }
     free(t->data);
-    return stub_write_count;
+    int writes = 0;
+    *written = -1;
+    for (int b = 0; b < 800; b++) {
+        if (image_block_in_delta(img, (uint64_t)b)) {
+            writes++;
+            if (*written < 0)
+                *written = b;
+        }
+    }
+    fake_disk_close(img);
+    return writes;
 }
 
 // A side-1 header has no home on single-sided media.  iwm_disk_image_offset
 // ignores the side there, so accepting it overwrote side 0 of the same track.
 TEST(test_write_through_rejects_side_beyond_medium) {
-    ASSERT_EQ_INT(write_through_side(0), 1);
-    ASSERT_EQ_INT((int)stub_last_write_offset, 3 * 512);
-    ASSERT_EQ_INT(write_through_side(1), 0);
+    int written;
+    ASSERT_EQ_INT(write_through_side(0, &written), 1);
+    ASSERT_EQ_INT(written, 3);
+    ASSERT_EQ_INT(write_through_side(1, &written), 0);
 }
 
 // ---------------------------------------------------------------------------
 // SWIM ISM write capture
 // ---------------------------------------------------------------------------
 
-extern uint8_t *stub_disk_buf;
 extern image_t *stub_drive_image;
 
 // ISM register indices (writes): data, mark, CRC, setup, mode 0s, mode 1s.
 enum { W_DATA = 0, W_MARK = 1, W_CRC = 2, W_SETUP = 5, W_ZEROS = 6, W_ONES = 7 };
 
-// A SWIM in ISM mode with a 1440K medium in drive 0, head on `track`, side 0,
-// and the sector latch left at `cur_sector` as a previous read would leave it.
-static void swim_ism_rig(floppy_t *f, image_t *img, uint8_t *disk, int track, int cur_sector) {
+// A SWIM in ISM mode with a 1440K medium in drive 0 (the real image layer
+// over a blank buffer, fake_disk.h), head on `track`, side 0, and the sector
+// latch left at `cur_sector` as a previous read would leave it.  The medium
+// is closed by swim_ism_done.
+static image_t *swim_ism_rig(floppy_t *f, int track, int cur_sector) {
+    static uint8_t disk[1440 * 1024];
     memset(f, 0, sizeof *f);
-    memset(img, 0, sizeof *img);
-    img->raw_size = 1440 * 1024;
-    img->writable = true;
-    stub_disk_size = 1440 * 1024;
-    stub_disk_buf = disk;
+    image_t *img = fake_disk_open("1440k", disk, sizeof disk, IMAGE_KIND_FLOPPY, true);
+    ASSERT_TRUE(img != NULL);
     stub_drive_image = img;
-    stub_write_count = 0;
-    memset(disk, 0, stub_disk_size);
     f->type = FLOPPY_TYPE_SWIM;
     f->n_drives = 1; // one cabled drive: a select past n_drives reaches no drive
     f->in_ism_mode = true;
@@ -426,6 +430,13 @@ static void swim_ism_rig(floppy_t *f, image_t *img, uint8_t *disk, int track, in
     f->drives[0].track = track;
     f->mfm_cur_sector = (uint8_t)cur_sector;
     floppy_swim_write(f, W_SETUP, 0x00); // MFM framing
+    return img;
+}
+
+// Close the rig's medium.
+static void swim_ism_done(image_t *img) {
+    stub_drive_image = NULL;
+    fake_disk_close(img);
 }
 
 // Writes `n` copies of `byte` through the data register.
@@ -459,8 +470,10 @@ static void swim_put_data(floppy_t *f, int seed) {
 }
 
 // True when image block (track, side 0, 1-based sector) holds seed's payload.
-static bool swim_block_holds(const uint8_t *disk, int track, int sector, int seed) {
-    const uint8_t *b = disk + ((size_t)(track * 2) * 18 + (size_t)(sector - 1)) * 512;
+static bool swim_block_holds(image_t *img, int track, int sector, int seed) {
+    uint8_t b[512];
+    if (fake_disk_read(img, ((uint64_t)(track * 2) * 18 + (uint64_t)(sector - 1)) * 512, b, sizeof b) != 0)
+        return false;
     for (int i = 0; i < 512; i++)
         if (b[i] != (uint8_t)(seed * 37 + i))
             return false;
@@ -474,42 +487,39 @@ static bool swim_block_holds(const uint8_t *disk, int track, int sector, int see
 // format never shows.
 TEST(test_swim_write_addressed_by_id_field) {
     static floppy_t f;
-    static uint8_t disk[1440 * 1024];
-    image_t img;
     const int order[3] = {3, 1, 2};
 
-    swim_ism_rig(&f, &img, disk, 5, 1);
+    image_t *img = swim_ism_rig(&f, 5, 1);
     floppy_swim_write(&f, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
     for (int i = 0; i < 3; i++) {
         swim_put_id(&f, 5, 0, order[i]);
         swim_put_data(&f, order[i]);
     }
     floppy_swim_write(&f, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
-    ASSERT_EQ_INT(stub_write_count, 3);
+    ASSERT_EQ_INT((int)image_get_writes(img), 3);
     for (int s = 1; s <= 3; s++)
-        ASSERT_TRUE(swim_block_holds(disk, 5, s, s));
+        ASSERT_TRUE(swim_block_holds(img, 5, s, s));
+    swim_ism_done(img);
 
     // An ID field naming a sector the medium does not have drops its data
     // field rather than landing it on the latched block.
-    swim_ism_rig(&f, &img, disk, 5, 4);
+    img = swim_ism_rig(&f, 5, 4);
     floppy_swim_write(&f, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
     swim_put_id(&f, 5, 0, 19);
     swim_put_data(&f, 9);
     floppy_swim_write(&f, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
-    ASSERT_EQ_INT(stub_write_count, 0);
+    ASSERT_EQ_INT((int)image_get_writes(img), 0);
+    swim_ism_done(img);
 
     // With no ID field in the ACTION -- rewriting the sector whose header a
     // read just found -- the latched sector is still the target.
-    swim_ism_rig(&f, &img, disk, 5, 7);
+    img = swim_ism_rig(&f, 5, 7);
     floppy_swim_write(&f, W_ONES, ISM_MODE_WRITE | ISM_MODE_ACTION);
     swim_put_data(&f, 7);
     floppy_swim_write(&f, W_ZEROS, ISM_MODE_WRITE | ISM_MODE_ACTION);
-    ASSERT_EQ_INT(stub_write_count, 1);
-    ASSERT_TRUE(swim_block_holds(disk, 5, 7, 7));
-
-    stub_disk_buf = NULL;
-    stub_drive_image = NULL;
-    stub_disk_size = 0;
+    ASSERT_EQ_INT((int)image_get_writes(img), 1);
+    ASSERT_TRUE(swim_block_holds(img, 5, 7, 7));
+    swim_ism_done(img);
 }
 
 // A drive's /ENBL follows the ISM mode register's MotorOn and Drive bits, and
@@ -528,10 +538,8 @@ static void record_enbl(struct floppy *f) {
 }
 TEST(test_swim_reports_enable_changes) {
     static floppy_t f;
-    static uint8_t disk[1440 * 1024];
-    image_t img;
 
-    swim_ism_rig(&f, &img, disk, 0, 1);
+    image_t *img = swim_ism_rig(&f, 0, 1);
     stub_enbl_hook = record_enbl;
     stub_enbl_updates = 0;
     floppy_swim_write(&f, W_ONES, ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1);
@@ -555,9 +563,7 @@ TEST(test_swim_reports_enable_changes) {
     ASSERT_TRUE(stub_enbl_last_ism);
 
     stub_enbl_hook = NULL;
-    stub_disk_buf = NULL;
-    stub_drive_image = NULL;
-    stub_disk_size = 0;
+    swim_ism_done(img);
 }
 
 // ---------------------------------------------------------------------------
