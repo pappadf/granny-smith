@@ -118,9 +118,9 @@ field — bits 3:2 of `$50F32008` must stick, the ROM's AMIC-revision probe
 depends on it; SCSI FLUSH self-clears; RST loads the floppy channel's
 address with the full physical address, window base + `$15000`, which the
 `.Sony` driver's track-cache pointer is derived from; Enet Tx SET0/SET1 read 1 = "buffer free").  The
-transfer engines live with their devices — the SCSI DMA pump in this file
-(`amic.c`), the floppy in its own
-files, the SCC serial engines below.
+transfer engines live with their devices — the SCSI DMA pump is the 53C96's
+shared bus-master pump (`scsi_53c96_dma_pump`) with the AMIC channel as its
+memory side, the floppy in its own files, the SCC serial engines below.
 
 ## SCC serial DMA engines
 
