@@ -268,7 +268,7 @@ static void build_described_one(const char *path, void *ud) {
     config_t *cfg = ud;
     if (s_failed)
         return;
-    image_params_t p;
+    image_params_t p = {0}; // a restore: no image to adopt
     snprintf(p.path, sizeof p.path, "%s", path);
     char bay[DESC_PATH_MAX];
     snprintf(bay, sizeof bay, "%s", path);
@@ -291,7 +291,7 @@ struct describe_described {
 };
 static void describe_described_one(const char *path, void *ud) {
     struct describe_described *d = ud;
-    image_params_t p;
+    image_params_t p = {0};
     snprintf(p.path, sizeof p.path, "%s", path);
     d->fn(d->ud, path, &image_class, image_class.build, image_class.life, &p, false);
 }
