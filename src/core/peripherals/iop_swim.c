@@ -63,7 +63,7 @@
 // Each trigger executes the corresponding firmware code paths translated
 // into C, on the mailboxes in iop->ram[] and the model's state in iop->swim.
 //
-// ADB transactions go to the machine's ADB bus (adb_iop_transact): a device
+// ADB transactions go to the machine's ADB bus (adb_transact): a device
 // that answers returns its data, and an address nobody answers produces the
 // "NoReply" response that lets the host's ADBMgr advance through its device
 // table scan.
@@ -94,11 +94,12 @@
 #include "iop_internal.h"
 
 #include "adb.h"
+#include "adb_mcu_link.h"
 
 #include "floppy.h"
 #include "floppy_geometry.h"
 #include "image.h"
-#include "image_capture.h"
+#include "image_moof.h"
 #include "log.h"
 #include "memory.h"
 #include "mmu.h"
@@ -333,7 +334,7 @@ static inline int swim_drvnum_to_floppy(uint8_t drvnum) {
 // RcvMsg[2] slot is still in flight (state != Idle) so we don't trample
 // a pending event the host hasn't consumed yet.
 static void swim_drive_poll_scan(iop_t *iop) {
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     if (!floppy)
         return;
     if (iop->ram[IOPRcvMsgBase + IOPMsgState(SWIM_SLOT)] != MsgIdle)
@@ -396,7 +397,7 @@ static void iop_swim_on_run_start(iop_t *iop) {
     iop->swim.devmap[1] = 0;
     iop->swim.hfs_tag_addr = 0;
     // The firmware's init writes $F030 := $03: BYPASS on.  This model drives
-    // the floppy through bypass_device directly, so the flag only governs
+    // the drives through iop->drives directly, so the flag only governs
     // the host's window.
     iop_set_bypass(iop, true);
 
@@ -485,7 +486,7 @@ static void swim_handle_xmt_slot(iop_t *iop, int slot) {
         // command these are the bytes the device should latch (e.g.
         // Listen R3 for SetPollEnables uses 2 bytes).  We stash them in
         // our scratch area so swim_adb_response() can pass them to
-        // adb_iop_transact() when it fires, since the OS may overwrite
+        // adb_transact() when it fires, since the OS may overwrite
         // XmtMsg[3] before the scheduler tick lands.
         if (count > 8)
             count = 8;
@@ -529,12 +530,12 @@ static void swim_slot2_complete(iop_t *iop, int16_t error) {
 }
 
 // Fills SwimIopMsg.DriveKinds[0..3] (offset 4..7) with the kinds of the
-// drives currently wired through bypass_device.  We model two physical
+// drives behind the SWIM (iop_swim_attach_drives).  We model two physical
 // drives (internal HD floppy, external HD floppy); slots beyond that
 // report DRIVE_KIND_NONE.
 static void swim_handle_initialize(iop_t *iop) {
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     (void)floppy; // present-or-not at this stage doesn't change the kind
 
     // Zero the AdditionalParam union area first so stale bytes from
@@ -618,30 +619,46 @@ static bool swim_validate_drive(iop_t *iop, int *out_floppy_idx, uint8_t *out_dr
     return true;
 }
 
-// CurrentFormat / FormatsAllowed for the medium in the drive (NULL = empty).
+// The ERS's format bit of a floppy format.
+static unsigned swim_fmt_bit(floppy_format_t f) {
+    switch (f) {
+    case FLOPPY_FMT_GCR_400K:
+        return SWIM_FMT_BIT_400K;
+    case FLOPPY_FMT_GCR_800K:
+        return SWIM_FMT_BIT_800K;
+    case FLOPPY_FMT_MFM_720K:
+        return SWIM_FMT_BIT_720K;
+    case FLOPPY_FMT_MFM_1440K:
+    default:
+        return SWIM_FMT_BIT_1440K;
+    }
+}
+
+// CurrentFormat / FormatsAllowed for the medium in drive `idx` (none: empty).
 // Bit numbering is the ERS's, not IM:VI's -- see SWIM_FMT_BIT_* above.
 //
-// Capacity belongs to the image -- storage_t is built on a fixed
-// block_count -- so a present disk can be formatted only to the capacity it
-// already has: FormatsAllowed is CurrentFormat.  Offering the other
-// capacities its media could take on hardware (400K on an 800K disk, 800K on
-// a 1.44 MB one) let the guest format to a size the image cannot hold and be
-// told it had succeeded.  An empty SuperDrive accepts the whole floppy family.
-// A geometry this driver cannot present reports no formats at all.
-static void swim_format_masks(const image_t *img, uint16_t *current, uint16_t *allowed) {
-    uint16_t cur = 0;
-    uint16_t all = SWIM_FMT_MASK(SWIM_FMT_BIT_400K) | SWIM_FMT_MASK(SWIM_FMT_BIT_800K) |
-                   SWIM_FMT_MASK(SWIM_FMT_BIT_720K) | SWIM_FMT_MASK(SWIM_FMT_BIT_1440K);
-    if (img) {
-        if (image_layout(img) == IMAGE_LAYOUT_GCR400)
-            cur = SWIM_FMT_MASK(SWIM_FMT_BIT_400K);
-        else if (image_layout(img) == IMAGE_LAYOUT_GCR800)
-            cur = SWIM_FMT_MASK(SWIM_FMT_BIT_800K);
-        else if (image_layout(img) == IMAGE_LAYOUT_MFM720)
-            cur = SWIM_FMT_MASK(SWIM_FMT_BIT_720K);
-        else if (image_layout(img) == IMAGE_LAYOUT_MFM1440)
-            cur = SWIM_FMT_MASK(SWIM_FMT_BIT_1440K);
-        all = cur; // a present disk keeps its capacity; 0 for an unknown geometry
+// CurrentFormat is the format the medium carries now (floppy_media_current:
+// the one last laid down on it, else the one its size implies).
+// FormatsAllowed is every format of the medium's class the image can hold
+// (floppy_media_can_carry): the image is the medium and its size is fixed,
+// so a DD disk sized for 800K takes 400K, 800K or 720K, and a format the
+// image cannot hold is never offered (and refused if asked for).  An empty
+// SuperDrive accepts the whole floppy family.  A geometry this driver
+// cannot present reports no formats at all.
+static void swim_format_masks(floppy_t *drives, int idx, uint16_t *current, uint16_t *allowed) {
+    static const floppy_format_t all_formats[] = {FLOPPY_FMT_GCR_400K, FLOPPY_FMT_GCR_800K, FLOPPY_FMT_MFM_720K,
+                                                  FLOPPY_FMT_MFM_1440K};
+    image_t *img = (drives && idx >= 0) ? floppy_drive_image(drives, (unsigned)idx) : NULL;
+    uint16_t cur = 0, all = 0;
+    floppy_media_t m;
+    if (!img) {
+        for (size_t i = 0; i < sizeof all_formats / sizeof all_formats[0]; i++)
+            all |= SWIM_FMT_MASK(swim_fmt_bit(all_formats[i]));
+    } else if (floppy_media_current(drives, (unsigned)idx, &m)) {
+        cur = SWIM_FMT_MASK(swim_fmt_bit(m.format));
+        for (size_t i = 0; i < sizeof all_formats / sizeof all_formats[0]; i++)
+            if (floppy_media_can_carry(img, all_formats[i]))
+                all |= SWIM_FMT_MASK(swim_fmt_bit(all_formats[i]));
     }
     if (current)
         *current = cur;
@@ -656,16 +673,19 @@ static void swim_format_masks(const image_t *img, uint16_t *current, uint16_t *a
 // 1-based drive number by swim_validate_drive).
 static void swim_fill_drive_status(iop_t *iop, int floppy_idx) {
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
     bool present = img != NULL;
     bool writable = present && image_is_writable(img);
     // MfmDrive/MfmDisk ask "is this MFM media"; MfmFormat asks "is it 1440K"
     // ($FF = 1440K, $00 = 720K -- IOP SWIM Driver ERS).  One flag used to
     // drive both, so a 720K disk could never have been reported correctly.
-    bool is_mfm = present && image_layout_is_mfm(image_layout(img));
-    bool is_1440 = present && image_layout(img) == IMAGE_LAYOUT_MFM1440;
-    bool is_ds = present && image_layout(img) != IMAGE_LAYOUT_GCR400;
+    // The format the medium carries now, not the one its size implies
+    floppy_media_t m;
+    bool known = present && floppy_media_current(floppy, (unsigned)floppy_idx, &m);
+    bool is_mfm = known && m.mfm;
+    bool is_1440 = known && m.format == FLOPPY_FMT_MFM_1440K;
+    bool is_ds = known && m.sides == 2;
 
     int track = (floppy && floppy_idx >= 0) ? floppy_drive_track(floppy, (unsigned)floppy_idx) : 0;
     if (track < 0)
@@ -683,7 +703,7 @@ static void swim_fill_drive_status(iop_t *iop, int floppy_idx) {
     iop->ram[pl + SIM_MFM_FORMAT] = (uint8_t)(is_1440 ? 0xFF : 0x00);
     iop->ram[pl + SIM_DISK_CONTROLLER] = 0xFF; // is a SWIM, not IWM
     uint16_t current, allowed;
-    swim_format_masks(img, &current, &allowed);
+    swim_format_masks(floppy, floppy_idx, &current, &allowed);
     swim_ram_write_be16(iop, pl + SIM_CURRENT_FORMAT, current);
     swim_ram_write_be16(iop, pl + SIM_FORMATS_ALLOWED, allowed);
 }
@@ -710,7 +730,7 @@ static void swim_handle_eject(iop_t *iop) {
         swim_slot2_complete(iop, err);
         return;
     }
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     if (floppy && idx >= 0)
         (void)floppy_drive_eject(floppy, (unsigned)idx);
     if (idx >= 0)
@@ -780,7 +800,7 @@ static bool swim_block_range(image_t *img, uint32_t block, uint32_t count, size_
 // Returns a MacOS-level error code (0 on success, offLinErr/paramErr on
 // failure).
 static int16_t swim_read_blocks(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count, uint32_t host_addr) {
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
     if (!img)
         return MAC_ERR_OFFLINE;
@@ -807,7 +827,7 @@ static int16_t swim_read_blocks(iop_t *iop, int floppy_idx, uint32_t block_numbe
 
 static int16_t swim_write_blocks(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count,
                                  uint32_t host_addr) {
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
     if (!img)
         return MAC_ERR_OFFLINE;
@@ -836,7 +856,7 @@ static int16_t swim_write_blocks(iop_t *iop, int floppy_idx, uint32_t block_numb
 // no tags leaves zeros, as a disk without a tag area reads.
 static void swim_tags_after_read(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count) {
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
     uint8_t tags[SWIM_TAG_BYTES];
     memset(tags, 0, sizeof tags);
@@ -852,7 +872,7 @@ static void swim_tags_after_read(iop_t *iop, int floppy_idx, uint32_t block_numb
 // it for each successive disk block").  An image with no tag area takes none.
 static void swim_tags_for_write(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count) {
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
     uint8_t tags[SWIM_TAG_BYTES];
     memcpy(tags, &iop->ram[pl + SIM_MFS_TAG_DATA], sizeof tags);
@@ -884,7 +904,7 @@ static void swim_handle_read(iop_t *iop, bool verify_only) {
     if (verify_only) {
         // Verify mode: read but don't store.  We have no on-disk error
         // model, so just confirm the range is valid.
-        floppy_t *floppy = (floppy_t *)iop->bypass_device;
+        floppy_t *floppy = iop->drives;
         image_t *img = (floppy && idx >= 0) ? floppy_drive_image(floppy, (unsigned)idx) : NULL;
         if (!img)
             rc = MAC_ERR_OFFLINE;
@@ -942,7 +962,7 @@ static int16_t swim_do_format(iop_t *iop, floppy_t *floppy, int idx, image_t *im
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
     uint16_t kind = swim_ram_read_be16(iop, pl + SIM_FMT_KIND);
     uint16_t allowed = 0;
-    swim_format_masks(img, NULL, &allowed);
+    swim_format_masks(floppy, idx, NULL, &allowed);
     if (kind > 15u || !((allowed >> kind) & 1u)) {
         LOG_OBJ(iop->object, 1, "SWIM IOP: Format kind %u not among allowed formats $%04X", kind, allowed);
         return MAC_ERR_PARAM;
@@ -981,8 +1001,15 @@ static int16_t swim_do_format(iop_t *iop, floppy_t *floppy, int idx, image_t *im
             disk_write_tag(img, (size_t)(off / 512), tags, sizeof tags);
     }
 
-    // The medium was rewritten behind the controller's back, so the GCR track
-    // cache must not go on serving pre-format nibbles.
+    // The medium carries the format from now on (it goes with the disk), and
+    // was rewritten behind the controller's back, so the GCR track cache must
+    // not go on serving pre-format nibbles.
+    static const floppy_format_t by_bit[] = {[SWIM_FMT_BIT_400K] = FLOPPY_FMT_GCR_400K,
+                                             [SWIM_FMT_BIT_800K] = FLOPPY_FMT_GCR_800K,
+                                             [SWIM_FMT_BIT_720K] = FLOPPY_FMT_MFM_720K,
+                                             [SWIM_FMT_BIT_1440K] = FLOPPY_FMT_MFM_1440K};
+    if (rc == MAC_ERR_NO_ERR && kind >= SWIM_FMT_BIT_400K && kind <= SWIM_FMT_BIT_1440K)
+        floppy_media_set_format(floppy, (unsigned)idx, by_bit[kind]);
     floppy_drive_drop_tracks(floppy, (unsigned)idx);
     return rc;
 }
@@ -998,7 +1025,7 @@ static void swim_handle_format(iop_t *iop, bool verify_only) {
         swim_slot2_complete(iop, err);
         return;
     }
-    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    floppy_t *floppy = iop->drives;
     image_t *img = (floppy && idx >= 0) ? floppy_drive_image(floppy, (unsigned)idx) : NULL;
     if (!img) {
         swim_slot2_complete(iop, MAC_ERR_OFFLINE);
@@ -1157,7 +1184,7 @@ static void swim_adb_post_explicit(iop_t *iop) {
 
     uint8_t out_data[8] = {0};
     int out_data_len = 0;
-    bool has_reply = iop->adb && adb_iop_transact(iop->adb, cmd, in_data, in_count, out_data, &out_data_len);
+    bool has_reply = iop->adb && adb_transact(iop->adb, cmd, in_data, in_count, out_data, &out_data_len);
 
     uint8_t reply_flags = req_flags;
     if (!has_reply)
@@ -1211,7 +1238,7 @@ static void swim_adb_service(iop_t *iop) {
     }
     if (iop->swim.adb_busy || !iop->swim.adb_autopoll || iop->swim.talk_pending || !swim_adb_slot_free(iop))
         return;
-    uint64_t talk_ns = adb_autopoll_talk_ns(iop->adb, swim_adb_devmap(iop));
+    uint64_t talk_ns = adb_autopoll_talk_ns(iop->adb, swim_adb_devmap(iop), iop->swim.adb_mru);
     if (!talk_ns)
         return; // no device has data
     double now = scheduler_time_ns(iop->scheduler);
@@ -1237,7 +1264,7 @@ static void swim_adb_talk_event(void *source, uint64_t data) {
     uint8_t talk_r0 = 0;
     uint8_t buf[8] = {0};
     int n = 0;
-    if (!adb_autopoll_next(iop->adb, swim_adb_devmap(iop), &talk_r0, buf, &n))
+    if (!adb_autopoll_next(iop->adb, swim_adb_devmap(iop), &iop->swim.adb_mru, &talk_r0, buf, &n))
         return;
 
     uint32_t pl = IOPMsgPayload(IOPRcvMsgBase, ADB_SLOT);
@@ -1262,6 +1289,11 @@ static void swim_adb_update_autopoll(iop_t *iop, uint8_t flags) {
 void iop_swim_adb_data_in(void *rx, uint32_t word) {
     (void)word;
     swim_adb_service((iop_t *)rx);
+}
+
+void iop_swim_attach_drives(iop_t *iop, struct floppy *drives) {
+    if (iop)
+        iop->drives = drives;
 }
 
 void iop_swim_attach_adb(iop_t *iop, struct adb *adb) {

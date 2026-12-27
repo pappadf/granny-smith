@@ -104,7 +104,7 @@ These are wired generically: the cops class has the role
 `input_controller`, and its `host_input_ops_t` (`host_input.h`, the class's
 role operations: `key`, `key_raw`, `mouse_move`, `mouse_button`) let the
 standard `keyboard` / `mouse` object methods (`keyboard.press`, `mouse.move`,
-`mouse.click`) route to the Lisa COPS (via `system_input_*` in `system.c`)
+`mouse.click`) route to the Lisa COPS (via `system_input_*` in `host_input.c`)
 instead of the default Mac ADB/Toolbox path — which is untouched, so Mac
 machines are unaffected.
 Those objects sit at `machine.input.keyboard` / `machine.input.mouse`, the path

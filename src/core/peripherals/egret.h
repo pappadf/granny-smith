@@ -20,8 +20,8 @@
 //
 // The machine wires Egret to VIA1 with lines and pulses (see Connections
 // below): the host's port B and shift-register output in, xcvrSes (PB3) and
-// each shifted byte back out.  ADB transactions are delegated to adb.c
-// (adb_iop_transact), and clock/PRAM to rtc.c.
+// each shifted byte back out.  ADB transactions run on the bus (adb.c,
+// adb_transact) through the shared engine (adb_mcu_link.c), clock/PRAM in rtc.c.
 //
 // The host side of the protocol is the Egret Manager's (EgretInit /
 // SendEgretCmd / EgretDispatch / ShiftRegIRQ).
@@ -90,7 +90,7 @@ void egret_via1_pb_input(egret_t *eg, uint8_t port_b);
 
 struct object;
 // The companion as the build engine makes it (machine_build.h): a node of
-// this class, built by machine_companion_build_ops (machine_checkpoint.h).
+// this class, built by machine_companion_build_ops (chip_classes.h).
 struct class_desc;
 extern const struct class_desc egret_object_class;
 
@@ -99,6 +99,6 @@ struct adb *egret_adb(egret_t *eg);
 
 // Put the companion in the machine's tree as `egret` under `parent`; its
 // checkpoint part is keyed by the node's path.
-struct object *egret_attach_object(egret_t *self, struct object *parent);
+struct object *egret_attach_object(struct object *node, egret_t *self, struct object *parent);
 
 #endif // EGRET_H

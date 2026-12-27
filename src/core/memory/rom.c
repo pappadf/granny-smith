@@ -13,16 +13,20 @@
 // source of truth.
 
 #include "rom.h"
+#include "codec.h"
+#include "description.h"
+#include "host_file.h" // file_write_atomic
 #include "out.h"
 #include "source.h"
-#include "storage_util.h" // file_write_atomic
 
 #include "machine_profile.h"
 #include "memory.h"
 #include "object.h"
 #include "object_order.h"
 #include "system.h"
+#include "system_internal.h"
 #include "value.h"
+#include "vfs.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -558,4 +562,46 @@ void rom_init(void) {
         object_set_order(s_rom_object, OBJ_ORDER_ROM);
         object_attach(machine_object(), s_rom_object);
     }
+}
+
+// === The ROM in the machine's description ====================================
+
+// Name `rom` by its content in the description's root (see the header).
+void system_describe_rom(machine_desc_t *d, const rom_image_t *rom) {
+    uint64_t crc = codec_crc64(0, rom->data, rom->size);
+    char cid[ROM_CONTENT_ID_MAX], hex[17];
+    rom_content_id(cid, sizeof cid, rom->size, crc);
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)crc);
+    rom_identity_t id;
+    rom_identify_data(rom->data, (uint32_t)rom->size, &id);
+    value_map_builder_t *b = val_map_new();
+    val_map_put(b, "id", val_str(cid));
+    val_map_put(b, "size", val_int((int64_t)rom->size));
+    val_map_put(b, "crc64", val_str(hex));
+    val_map_put(b, "checksum", val_str(id.id));
+    val_map_put(b, "path", val_str(rom->path ? rom->path : ""));
+    val_map_put(b, "path2", val_str(rom->path2 ? rom->path2 : ""));
+    desc_set(desc_root(d), "rom", val_map_finish(b));
+}
+
+// Whether the running machine's ROM was read from `path` or under it (see the header).
+bool system_path_holds_rom(const char *path) {
+    config_t *cfg = system_config();
+    if (!cfg || !cfg->desc || !path || !*path)
+        return false;
+    const value_t *rom = desc_get(desc_root(cfg->desc), "rom");
+    static const char *const keys[] = {"path", "path2"};
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/')
+        n--; // a folder named with a trailing slash holds what it holds without one
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        const value_t *v = value_map_get(rom, keys[i]);
+        char abs[VFS_PATH_MAX];
+        if (!v || v->kind != VK_STRING || !v->s || !v->s[0] || vfs_normalise_path(v->s, abs, sizeof abs) < 0)
+            continue;
+        // The file itself, or a folder above it.
+        if (strncmp(abs, path, n) == 0 && (abs[n] == '\0' || abs[n] == '/' || (n == 1 && path[0] == '/')))
+            return true;
+    }
+    return false;
 }

@@ -74,12 +74,38 @@ include $(WORKSPACE_ROOT)/src/sources.mk
 # the NDIF/UDIF/QCOW2/MOOF adapters -- and the peeler and codec libraries
 # it is built on.  A suite linking storage.c or image.c sets
 # USE_SOURCE_LAYER := 1 before including this file.
-SOURCE_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,source.c source_cache.c chunk_cache.c format_registry.c \
-                       image_chunkmap.c image_ndif.c image_qcow2.c image_udif.c image_moof.c image_capture.c image_scratch.c \
-                       udif_writer.c image_volume.c gcr.c resource_fork.c \
-                       macroman.c storage_util.c) \
+SOURCE_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,source.c source_cache.c format_registry.c \
+                       image_chunkmap.c image_ndif.c image_qcow2.c image_udif.c image_moof.c image_dc42.c \
+                       udif_writer.c image_volume.c image_apm.c gcr.c resource_fork.c) \
+                     $(CORE_DIR)/macroman.c \
+                     $(CORE_DIR)/host_file.c \
                      $(CORE_DIR)/vbuf.c \
                      $(PEELER_SRC) $(CODEC_SRC)
+
+# The image layer (src/core/storage/image.h) over the source layer: the
+# delta engine, the image and its kinds, and the value code an image's
+# parameters are written with.  A suite linking image.c sets
+# USE_IMAGE_LAYER := 1 (which brings the source layer too).
+IMAGE_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,storage.c image.c image_kind.c) \
+                    $(CORE_DIR)/platform_hooks.c \
+                    $(addprefix $(CORE_DIR)/object/,object.c parse.c meta.c api.c value.c value_format.c json_value.c)
+
+# The media layer over the image layer: the image node and its bays, and a
+# machine's media record (src/core/storage/media.h) with the description it
+# lives in.  A suite linking image_class.c or media.c sets
+# USE_MEDIA_LAYER := 1 (which brings the image and source layers too); the
+# drives and bays media.c reaches beyond it have weak fallbacks
+# (support/stub_media.c).
+MEDIA_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,image_class.c media.c) \
+                    $(UNIT_ROOT)/support/stub_media.c \
+                    $(CORE_DIR)/description.c
+
+# The VFS namespaces over the source layer (src/core/vfs/namespace.h): the
+# disk namespace and its filesystem readers (fs_*.c), and the archive
+# namespace.  A suite linking any of them sets USE_NAMESPACE_LAYER := 1
+# (which brings the source layer too).
+NAMESPACE_LAYER_SRCS := $(addprefix $(CORE_DIR)/vfs/,namespace.c ns_disk.c ns_archive.c \
+                          fs_hfs.c fs_mfs.c fs_ufs.c fs_iso9660.c)
 
 INCLUDE_FLAGS ?= -I$(UNIT_ROOT)/support \
                  $(CORE_INCLUDES) \
@@ -191,6 +217,18 @@ COMMON_SRCS += $(if $(filter $(UNIT_ROOT)/support/stub_assert.c,$(COMMON_SRCS)),
 # Each file once, in first-listed order: a suite's own list and a shared
 # one (SOURCE_LAYER_SRCS) may both name a file.
 uniq = $(if $1,$(firstword $1) $(call uniq,$(filter-out $(firstword $1),$1)))
+ifeq ($(USE_MEDIA_LAYER),1)
+EXTRA_SRCS += $(MEDIA_LAYER_SRCS)
+USE_IMAGE_LAYER := 1
+endif
+ifeq ($(USE_IMAGE_LAYER),1)
+EXTRA_SRCS += $(IMAGE_LAYER_SRCS)
+USE_SOURCE_LAYER := 1
+endif
+ifeq ($(USE_NAMESPACE_LAYER),1)
+EXTRA_SRCS += $(NAMESPACE_LAYER_SRCS)
+USE_SOURCE_LAYER := 1
+endif
 ifeq ($(USE_SOURCE_LAYER),1)
 EXTRA_SRCS += $(SOURCE_LAYER_SRCS)
 endif

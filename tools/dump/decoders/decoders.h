@@ -16,7 +16,7 @@
 // The decoders read their big-endian fields with RD_BE*
 #include "common.h"
 // The decoders write their string fields with json_fputs
-#include "storage_util.h"
+#include "vbuf.h"
 
 #include <stdbool.h>
 #include <stddef.h>

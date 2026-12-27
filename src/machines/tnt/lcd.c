@@ -137,42 +137,24 @@ static void lcd_data(tnt_lcd_t *l, uint8_t ch) {
 }
 
 // ============================================================
-// Register interface (GBUS device 3)
+// Register interface (GBUS device 3's LCD registers)
 // ============================================================
 
+// The command (R) and data (S) registers, offset & $30 = $00 / $10 (the GBUS
+// decodes device 3 and hands these here: gbus.c).
 void tnt_lcd_write8(tnt_lcd_t *l, uint32_t offset, uint8_t value) {
-    switch (offset & 0x30u) {
-    case ANS_LCD_CMD:
+    if ((offset & 0x30u) == ANS_LCD_CMD)
         lcd_command(l, value);
-        return;
-    case ANS_LCD_DATA:
+    else
         lcd_data(l, value);
-        return;
-    case ANS_LCD_TBEN:
-        // The register is a halfword; the guest may reach it a byte at a
-        // time, so merge into the shadow rather than replacing it.
-        tnt_gbus_tben_write(l->gbus, (uint16_t)((tnt_gbus_tben_read(l->gbus) & (offset & 1u ? 0xFF00u : 0x00FFu)) |
-                                                ((uint16_t)value << (offset & 1u ? 0 : 8))));
-        return;
-    default: // ANS_LCD_MISC
-        tnt_gbus_misc_write(l->gbus, (uint16_t)((tnt_gbus_misc_read(l->gbus) & (offset & 1u ? 0xFF00u : 0x00FFu)) |
-                                                ((uint16_t)value << (offset & 1u ? 0 : 8))));
-        return;
-    }
 }
 
+// Both are WRITE ONLY (§4.2.3).  Expecting readback would invent state the
+// hardware does not have, so this reads zero and says so.
 uint8_t tnt_lcd_read8(tnt_lcd_t *l, uint32_t offset) {
-    switch (offset & 0x30u) {
-    case ANS_LCD_TBEN:
-        return (uint8_t)(tnt_gbus_tben_read(l->gbus) >> (offset & 1u ? 0 : 8));
-    case ANS_LCD_MISC:
-        return (uint8_t)(tnt_gbus_misc_read(l->gbus) >> (offset & 1u ? 0 : 8));
-    default:
-        // WRITE ONLY (§4.2.3).  Expecting readback would invent state the
-        // hardware does not have, so this reads zero and says so.
-        LOG(1, "read of the WRITE-ONLY LCD +$%02X -> 0", offset & 0x3Fu);
-        return 0;
-    }
+    (void)l;
+    LOG(1, "read of the WRITE-ONLY LCD +$%02X -> 0", offset & 0x3Fu);
+    return 0;
 }
 
 // ============================================================

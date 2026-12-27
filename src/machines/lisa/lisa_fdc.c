@@ -18,7 +18,7 @@
 #include "floppy_geometry.h" // Sony zone geometry (public API, not the controller internals)
 #include "image.h"
 #include "log.h"
-#include "media_ejected.h"
+#include "media.h"
 #include "system.h" // system_cpu — current CPU for the floppy command trace
 
 #include <limits.h>
@@ -528,7 +528,7 @@ void lisa_fdc_write32(lisa_fdc_t *fdc, uint32_t offset, uint32_t value) {
 // checkpoint restore, where the disk was already in the drive.  A diskette
 // ejected with writes and inserted again comes back with them as every
 // drive's does: the eject records it in the machine's ejected list and the
-// open of the same file continues its delta (media_ejected.h) -- which is
+// open of the same file continues its delta (media.h) -- which is
 // what the OS overmount protocol needs (it stamps the boot diskette as it
 // unmounts it and checks the stamp when it goes back in, LisaOS
 // SOURCE-FSINIT2 rbd / boot_remount).

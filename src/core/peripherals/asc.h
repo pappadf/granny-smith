@@ -2,9 +2,9 @@
 // Copyright (c) pappadf
 
 // asc.h
-// Public interface for Apple Sound Chip (ASC) emulation: the discrete ASC and
-// the integrated chipsets' FIFO-only block.  The Quadras' EASC is not
-// modelled; they run this discrete ASC.
+// Public interface for Apple Sound Chip (ASC) emulation: the discrete ASC, the
+// integrated chipsets' FIFO-only block, and the Enhanced ASC (EASC, 343S1036)
+// of the Quadra 700/900/950.
 
 #ifndef ASC_H
 #define ASC_H
@@ -39,8 +39,9 @@ typedef enum asc_mix {
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // Creates and initialises an ASC instance (the board maps its register port)
-asc_t *asc_init(scheduler_t *scheduler);
+asc_t *asc_init(struct object *node, scheduler_t *scheduler);
 // Load a saved asc over one as built.
 void asc_load(asc_t *asc, checkpoint_t *checkpoint);
 
@@ -75,11 +76,13 @@ void asc_set_mix(asc_t *asc, asc_mix_t mix);
 // The sound block as the build engine makes it (machine_build.h): `sound`,
 // a node of the shared `asc` sound class, with these parameters -- the
 // board's speaker fold, and the variant a board carries (0: the ASC's own
-// version byte; fifo_only: no wavetable, always draining, the V8's).
+// version byte; fifo_only: no wavetable, always draining, the V8's; easc:
+// the Enhanced ASC, which sets its own version byte).
 typedef struct asc_params {
     asc_mix_t mix;
     uint8_t version;
     bool fifo_only;
+    bool easc;
 } asc_params_t;
 
 // Sets the chip's read-only VERSION byte ($800): $00 for the discrete ASC,
@@ -94,6 +97,13 @@ void asc_set_version(asc_t *asc, uint8_t version);
 // the Color Classic's ROM plays its boot sound without ever writing the mode
 // register).  Call right after asc_init.
 void asc_set_fifo_only(asc_t *asc);
+
+// Makes this the Enhanced ASC (343S1036): VERSION $B0, no wavetable mode, a
+// fixed 44.1 kHz output with per-channel sample-rate conversion, CD-XA
+// decompression and left/right scale factors, level-sensitive maskable
+// "less than half full" interrupts, read-only FIFO status, and a record mode
+// on channel A.  Call right after asc_init.
+void asc_set_easc(asc_t *asc);
 
 // === Operations ===
 

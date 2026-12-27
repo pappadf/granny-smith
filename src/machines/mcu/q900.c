@@ -16,7 +16,9 @@
 //     $F402/$F502 (OrwellDecoderTable); INTs wire-OR onto VIA2 CB2
 //   * five NuBus '90 slots A-E on VIA2 PA1-PA5
 
-#include "machine_checkpoint.h"
+#include "chip_classes.h"
+#include "machine_build.h"
+#include "machine_irq.h"
 #include "mcu.h"
 #include "q900_internal.h"
 
@@ -27,7 +29,6 @@
 #include "adb.h"
 #include "asc.h"
 #include "checkpoint.h"
-#include "checkpoint_machine.h"
 #include "cpu.h"
 #include "cpu_internal.h" // cpu->mmu — the CPU-owned 040 MMU register file
 #include "dafb.h"
@@ -132,6 +133,7 @@ void q900_wire(mcu_board_state_t *st) {
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->q.core.scc);
     line_connect(iop_irq(st->swim_iop), q900_swim_iop_irq, st, NULL);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->q.floppy);
+    iop_swim_attach_drives(st->swim_iop, st->q.floppy); // the media its block requests reach
 }
 
 // ============================================================

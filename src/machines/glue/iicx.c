@@ -117,8 +117,9 @@ void iicx_via1_pb(void *context, uint8_t output, uint8_t changed) {
     m68k_board_via1_adb_rtc(st->adb, st->core.rtc, output);
 }
 
-// (VBL is the default GLUE NuBus VBL of the GLUE family (glue_vbl) — CA1 heartbeat +
-// nubus_tick_vbl; the per-card on_vbl handler raises slot IRQs.  No override.)
+// (VBL is the default GLUE VBL of the GLUE family (glue_vbl) — the CA1
+// heartbeat; each card's own frame event (nubus.c) runs its on_vbl, which
+// raises its slot IRQ.  No override.)
 
 // ============================================================
 // Slot table

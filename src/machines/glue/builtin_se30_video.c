@@ -91,6 +91,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     if (!p)
         return -1;
     p->vram = calloc(1, SE30_VRAM_SIZE);
+    p->display.cpu_mem = p->vram; // CPU stores into it are tracked (display.h)
+    p->display.cpu_mem_size = SE30_VRAM_SIZE;
     if (!p->vram) {
         free(p);
         return -1;
@@ -114,7 +116,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->display.clut = NULL;
     p->display.clut_len = 0;
     p->display.shape_dirty = true;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 
     card->priv = p;
     return 0;
@@ -130,7 +132,7 @@ static void card_power_on(nubus_card_t *card, config_t *cfg) {
         return;
     memset(p->vram, 0, SE30_VRAM_SIZE);
     blank_both_rasters(p);
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 static void card_teardown(nubus_card_t *card, config_t *cfg) {
@@ -269,7 +271,7 @@ void builtin_se30_video_select_buffer(nubus_card_t *card, bool main_buf) {
         return;
     p->main_buf = main_buf;
     p->display.bits = p->vram + (main_buf ? SE30_FB_PRIMARY_OFFSET : SE30_FB_ALTERNATE_OFFSET);
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
 }
 
 uint8_t *builtin_se30_video_vram(nubus_card_t *card) {

@@ -42,7 +42,6 @@
 
 // === Type Definitions ===
 struct mmu_state;
-struct lisa_mmu;
 
 // A device's bus interface.  `read_*` is the guest's access and may have the
 // hardware's read side effects (a status toggle, a RAMDAC phase step, a FIFO
@@ -233,6 +232,7 @@ typedef struct memory_bus_err_window {
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // Initialise a memory map with parameterised address space and RAM/ROM sizes.
 // address_bits: 24 for Plus (16 MB), 32 for SE/30 (4 GB)
 // ram_size: RAM size in bytes (e.g. 0x400000 for Plus)
@@ -242,8 +242,8 @@ typedef struct memory_bus_err_window {
 //      zero); a restore passes the ROM its description resolved
 // RAM is left uncleared: exactly one of memory_map_power_on (a new machine, a
 // power cycle) and memory_map_load (a restore) fills it.
-memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_size, memory_bus_err_window_t bus_err,
-                              const rom_image_t *rom);
+memory_map_t *memory_map_init(struct object *node, int address_bits, uint32_t ram_size, uint32_t rom_size,
+                              memory_bus_err_window_t bus_err, const rom_image_t *rom);
 // Power-on: DRAM reads zeros (deterministic, where real DRAM comes up
 // indeterminate), and the code cached from the old contents goes.  NULL-safe.
 void memory_map_power_on(memory_map_t *mem);
@@ -253,7 +253,7 @@ void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 void memory_map_delete(memory_map_t *mem);
 
 // The fast-path globals (g_page_table, the SoA arrays, the logpoint counts,
-// g_address_mask, the CPU hooks, g_mmu / g_lisa_mmu, the bus-error window)
+// g_address_mask, the CPU hooks, g_mmu, the translation, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
 // memory_map_init selects the map it creates, so the machine under
 // construction builds into its own map; the install step selects the active
@@ -265,12 +265,12 @@ void memory_map_select(memory_map_t *mem);
 // g_user_soa_reserved, g_mem_map_changed and g_mem_logical_xlate below.
 typedef struct memory_cpu_hooks {
     bool user_soa_reserved;
-    void (*map_changed)(void);
+    void (*map_changed)(void *ctx);
     uint32_t (*logical_xlate)(void *ctx, uint32_t addr, bool *ok);
     // The map was selected: the CPU's process-wide translation caches describe
     // whichever map was selected before, so they start over.
     void (*selected)(void *ctx);
-    void *ctx; // passed to logical_xlate and selected
+    void *ctx; // passed to map_changed, logical_xlate, selected and decode_changed
     // Plant device entries in the physical (real-mode) view as well as in the
     // CPU's logical fills (g_mem_dev_entries_phys).
     bool dev_entries_phys;
@@ -281,10 +281,97 @@ typedef struct memory_cpu_hooks {
 } memory_cpu_hooks_t;
 void memory_map_set_cpu_hooks(memory_map_t *mem, const memory_cpu_hooks_t *hooks);
 
-// The machine's 68030 PMMU (g_mmu) and the Lisa's MMU (g_lisa_mmu): state of
-// the map, aliased while it is selected.
+// The machine's 68K PMMU state (g_mmu: the 68030's, the MC68851's, or the
+// one over the 68040's register file), which the fast and slow paths below
+// drive directly: state of the map, aliased while it is selected.  What the
+// rest of the core asks of an MMU goes through mem_translate_if_t instead.
 void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu);
-void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu);
+
+// === Address translation: one interface for every MMU kind ===
+//
+// Whoever owns the machine's MMU installs its translation on the memory map:
+// the 68K PMMUs and the 68040's MMU (mmu.c), the Lisa's segment MMU
+// (lisa_mmu.c), the PowerPC MMU (ppc.c).  The debugger, the memory
+// inspector and the CPU cores ask the interface (memory_translate_if) rather
+// than test which MMU global is set.  A map with none installed translates
+// nothing: logical is physical.
+
+// An MMU that owns the bus: it translates, routes and raises the bus errors
+// of every access the fast path misses (the Lisa's segment MMU, whose
+// fast-path arrays stay empty), and answers the debugger's side-effect-free
+// reads and writes itself.  `size` is 1, 2 or 4.
+typedef struct mem_bus_owner {
+    uint32_t (*read)(void *ctx, uint32_t addr, unsigned size, bool supervisor);
+    void (*write)(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value);
+    uint32_t (*debug_read)(void *ctx, uint32_t addr, unsigned size, bool supervisor);
+    bool (*debug_write)(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value);
+    uint32_t (*debug_read_phys)(void *ctx, uint32_t phys, unsigned size, bool *ok);
+} mem_bus_owner_t;
+
+// What an MMU answers.  Every member but `translate` may be NULL / 0.
+typedef struct mem_translate_if {
+    void *ctx;
+    // Side-effect-free: the physical address `logical` reaches for an access
+    // by `supervisor`, on the instruction side when `fetch` (the 68040's ITT
+    // registers, the PowerPC's IBATs).  True with *phys on a valid
+    // translation (identity while the MMU is off).  *space (may be NULL) is
+    // NULL for main memory, or names the MMU's other physical space ("io",
+    // "rom", "special" on the Lisa), which has no physical address here.  An
+    // MMU whose translation follows its own context rather than a privilege
+    // bit (the PowerPC's MSR) ignores `supervisor`.
+    bool (*translate)(void *ctx, uint32_t logical, bool supervisor, bool fetch, uint32_t *phys, const char **space);
+    // Whether a paged translation the guest switches on and off is on now
+    // (an enabled 68K PMMU or 68040 MMU): the debugger then shows logical and
+    // physical addresses side by side, and watches the physical pages behind
+    // a logical logpoint.  NULL: never (the Lisa's segments, the PowerPC).
+    bool (*paging_on)(void *ctx);
+    // Optional: the mapping of the guest's Macintosh world whatever context
+    // the CPU is in now (the PowerPC: the user data context its 68K emulator
+    // runs in).  NULL: the MMU has no such second view.
+    bool (*translate_world)(void *ctx, uint32_t logical, uint32_t *phys);
+    // Optional, for an MMU with contexts (the Lisa's): set the view the
+    // debugger's reads go through -- MEM_VIEW_CPU, MEM_VIEW_PHYSICAL or a
+    // context number from 0 -- returning the previous one.
+    int (*debug_view)(void *ctx, int view);
+    // Optional, for an MMU whose machine has a Macintosh world only part of
+    // the time (the Lisa's: under MacWorks): whether it has one now.  NULL:
+    // the machine is a Macintosh.
+    bool (*mac_world)(void *ctx);
+    // Optional: the map was selected (true) or another one was (false).
+    void (*selected)(void *ctx, bool selected);
+    // Optional: the MMU owns the bus (above).
+    const mem_bus_owner_t *bus;
+    uint32_t flags; // MEM_XLATE_*
+} mem_translate_if_t;
+
+// memory_debug_read_* reads physical memory, not through this translation:
+// a logical debug read translates first (the PowerPC).  Clear: the debug
+// reads are logical already (the 68K MMUs, the Lisa's).
+#define MEM_XLATE_DEBUG_READS_PHYSICAL (1u << 0)
+// The views mem_translate_if_t.debug_view takes besides a context number.
+#define MEM_VIEW_CPU      (-1) // what the CPU sees now (the default)
+#define MEM_VIEW_PHYSICAL (-2) // main memory by physical address
+
+// The 68000's predecoded executor must not run under this MMU (one that owns
+// the bus: every access must reach its slow path).
+#define MEM_XLATE_NO_PREDECODE (1u << 1)
+
+// Install (a copy of) `xif` as `mem`'s translation; NULL removes it.
+void memory_map_set_translate(memory_map_t *mem, const mem_translate_if_t *xif);
+
+// The selected map's translation, or NULL when it has none.
+const mem_translate_if_t *memory_translate_if(void);
+
+// The selected map's answer for `logical` (mem_translate_if_t.translate);
+// identity, valid, main memory, when the map has no translation.
+bool memory_translate(uint32_t logical, bool supervisor, bool fetch, uint32_t *phys, const char **space);
+
+// Whether the selected map's MMU has paging switched on (paging_on).
+bool memory_paging_on(void);
+
+// Whether the 68000's predecoded executor may run under the selected map's
+// MMU (not one flagged MEM_XLATE_NO_PREDECODE).
+bool memory_predecode_ok(void);
 
 void memory_map_checkpoint(memory_map_t *restrict mem, checkpoint_t *checkpoint);
 
@@ -551,139 +638,7 @@ extern bool g_bus_error_rw; // true=read, false=write
 extern uint32_t g_bus_error_fc; // FC of the faulting access (1=user-data, 5=super-data)
 extern bool g_bus_error_is_pmmu; // true=PMMU descriptor fault (retry), false=bus timeout (skip)
 extern bool g_bus_error_is_address; // 68000 only: odd-address word/long operand access (vector 3, I/N clear)
-// The 68K register file (d[8] then a[8]) of the PMMU CPU running the current
-// sprint (set by cpu_run_sprint, NULL for the 68000), and a copy of it taken
-// when the instruction's first MMU fault is latched.  exception_bus_error_retry
-// restores from the copy what the op body changed after the fault (see there).
-extern uint32_t *g_bus_fault_regfile;
-extern uint32_t g_bus_fault_regs[16];
-extern bool g_bus_fault_regs_valid;
-extern unsigned g_bus_fault_size; // bytes of the access that faulted (with the copy)
 extern uint32_t *g_bus_error_instr_ptr; // points to decoder's instruction counter
-
-// The running sprint's state shared with the slow paths: the one channel
-// between the scheduler, which owns its contents -- it sets them up at each
-// sprint's start and harvests them at its end -- and the memory slow paths
-// and CPU exception paths that charge the sprint from inside it.  Nothing
-// outside a sprint may rely on it (burndown is NULL there).  The storage is
-// in memory.c.
-//
-// I/O cycle penalty: tracks extra bus wait-state cycles for I/O accesses.
-// Penalty cycles are converted to phantom instructions that burn sprint burndown,
-// causing I/O-heavy sprints to end sooner and keeping event timing accurate.
-// The CPI is the scheduler's *effective* CPI in x256 fixed point (cpi << 8
-// unless accelerated mode lowered it), so penalties convert at the same rate
-// the sprint accounts cycles. cpi_x256 == 0 disables the mechanism.
-typedef struct sprint_io {
-    uint32_t *burndown; // points to the scheduler's sprint_burndown during a sprint, else NULL
-    uint32_t cpi_x256; // effective CPI for conversion, x256 (0 = disabled)
-    uint32_t penalty_remainder; // sprint-time alias of the scheduler's io_penalty_remainder (x256 cycles)
-    uint32_t phantom_instructions; // phantom instructions consumed this sprint
-    uint32_t stall_owed; // sprint-time alias of the scheduler's io_stall_slots
-    // Slots the running sprint planned but will not spend: something ended it
-    // at this instruction boundary (an exception, a STOP, a trace step).  The
-    // scheduler takes them off the sprint, so neither the clock nor the
-    // instruction count advances for them -- time the CPU did not run.
-    uint32_t unrun_slots;
-    // E-sync timebase (see "VIA E-clock synchronization" below)
-    uint64_t base_cycles; // scheduler cpu_cycles at sprint start
-    uint32_t frac_x256; // sub-cycle remainder at sprint start (x256)
-    uint32_t total_slots; // sprint slot budget at sprint start
-    uint32_t esync_period_x256; // E period in CPU cycles x256 (0 = unset)
-} sprint_io_t;
-
-extern sprint_io_t g_sprint_io;
-
-// End the running sprint at the current instruction boundary.  Always this,
-// never a bare `*instructions = 0`: the bare store left the slots in the
-// sprint's plan, so the scheduler advanced the clock and counted instructions
-// all the way to the next event while the CPU did nothing -- a stall as long
-// as the gap to whatever event came next.
-static inline void memory_end_sprint(uint32_t *instructions) {
-    if (instructions) {
-        g_sprint_io.unrun_slots += *instructions;
-        *instructions = 0;
-    }
-}
-
-// --- VIA E-clock synchronization --------------------------------------------
-//
-// 6522 VIA accesses are synchronized to the 783.360 kHz E clock on real
-// hardware: an access completes at the next E boundary, so back-to-back
-// polling loops (`TST.B (VIA); DBF`) lock to one access per E period
-// (1.2766 us) independent of CPU speed — the ROMs' pre-calibration timebase
-// (1-E "pipelined" model, settled against a real IIsi chime recording).
-// Ranges flagged `esync` charge this phase-accurate penalty instead of a
-// fixed cycle count.  The timebase it needs is in g_sprint_io (base_cycles,
-// frac_x256, total_slots, esync_period_x256).
-
-// Pure math: cycles from `now_cycles` to the next E boundary, in (0, E].
-// Fixed-point x256 grid keeps the boundary sequence exact for non-integer
-// cycles-per-E machines (25 MHz -> 31.91 cycles). Rounds UP to whole cycles
-// so an access always lands on/just past its boundary — never before it
-// (round-to-nearest could yield 0 and let two accesses share a boundary);
-// the overshoot self-corrects because every access re-aims at the absolute
-// grid, keeping the long-run rate exact. Deterministic.
-static inline uint32_t memory_esync_penalty_cycles(uint64_t now_cycles, uint32_t period_x256) {
-    uint32_t phase_x256 = (uint32_t)((now_cycles << 8) % period_x256);
-    uint32_t pen_x256 = period_x256 - phase_x256; // (0, period]
-    return (pen_x256 + 255) >> 8; // ceil to whole cycles
-}
-
-// Largest penalty one access may charge, in cycles (see memory_io_penalty).
-#define MEMORY_IO_PENALTY_MAX ((UINT32_MAX >> 8) - 0x10000u)
-
-// Apply an I/O bus cycle penalty (extra_cycles beyond the CPI baseline).
-// Called from machine I/O dispatchers (e.g. SE/30) in the slow path only.
-// The remainder accumulates x256 cycles so fractional effective CPIs
-// (accelerated mode) convert without losing sub-slot penalty time.
-static inline void memory_io_penalty(uint32_t extra_cycles) {
-    if (__builtin_expect(g_sprint_io.cpi_x256 == 0, 0))
-        return; // penalties disabled
-    if (__builtin_expect(g_sprint_io.burndown == NULL, 0))
-        return; // outside a sprint (an inspection access): never touches guest timing
-    // Saturate so the x256 shift and the add stay inside 32 bits (the
-    // remainder is already under one CPI, < 2^16).  Real penalties are tens
-    // of cycles; the cap is ~16M.
-    if (__builtin_expect(extra_cycles > MEMORY_IO_PENALTY_MAX, 0))
-        extra_cycles = MEMORY_IO_PENALTY_MAX;
-    g_sprint_io.penalty_remainder += extra_cycles << 8; // whole cycles onto the x256 grid
-    uint32_t burn = g_sprint_io.penalty_remainder / g_sprint_io.cpi_x256;
-    if (__builtin_expect(burn > 0, 1)) {
-        g_sprint_io.penalty_remainder -= burn * g_sprint_io.cpi_x256;
-        uint32_t *bp = g_sprint_io.burndown;
-        // A stall longer than what is left of the sprint runs on past the
-        // sprint's end (the event there fires on time, the CPU is still
-        // stalled): the slots past it are owed to the next sprint, not lost.
-        uint32_t take = (*bp > burn) ? burn : *bp;
-        g_sprint_io.phantom_instructions += take;
-        g_sprint_io.stall_owed += burn - take;
-        *bp -= take;
-    }
-}
-
-// Charge an E-synchronized access: stall until the next E boundary.
-// "Now" is reconstructed from sprint progress (slots consumed x effective CPI
-// plus the sprint's carried sub-cycle fraction, on top of the base cycles —
-// mirroring the scheduler's current_cpu_cycles); earlier penalties in the
-// same sprint have already burned slots, so consecutive E-synced accesses see
-// advancing time and lock to the boundary grid. Sub-CPI phase jitter (< one
-// CPI slot) is inherent to the slot quantization and irrelevant against the
-// >=20-cycle E period; the long-run rate is exact.
-static inline void memory_io_esync_penalty(void) {
-    if (__builtin_expect(g_sprint_io.cpi_x256 == 0, 0) || g_sprint_io.esync_period_x256 == 0)
-        return; // penalties disabled / E grid not configured
-    uint64_t now = g_sprint_io.base_cycles;
-    uint32_t *bp = g_sprint_io.burndown;
-    if (bp) {
-        // Slots given back by an early sprint end are not time (as in
-        // current_cpu_cycles)
-        uint32_t used = g_sprint_io.total_slots - *bp;
-        used -= g_sprint_io.unrun_slots < used ? g_sprint_io.unrun_slots : used;
-        now += ((uint64_t)used * g_sprint_io.cpi_x256 + g_sprint_io.frac_x256) >> 8;
-    }
-    memory_io_penalty(memory_esync_penalty_cycles(now, g_sprint_io.esync_period_x256));
-}
 
 // Bus cycles a 68040 read of a cache-inhibited RAM page costs beyond the CPI
 // (0 = not priced: such pages read on the fast path like any other).  The
@@ -691,55 +646,10 @@ static inline void memory_io_esync_penalty(void) {
 // keeps those pages off the read fast path while it is non-zero.
 extern uint32_t g_uncached_read_cycles;
 
-// === Data-cache lines held over device pages ===
-// The CPUs here have no data cache: RAM is always current, and a device sees
-// each store as it is made.  The exception is a line the cache allocates
-// without reading it -- a PowerPC dcbz on a cacheable (W=0, I=0) mapping of a
-// device.  The hardware then holds the zeroed line in the cache, the guest's
-// stores fill it there, and the device sees the whole line at a dcbst or
-// dcbf, or when it is evicted.  ATI's Rage Pro driver streams host data this
-// way: one dcbz of a HOST_DATA line, then stmw and dcbst for every line of
-// the transfer (a dcbst leaves the line valid), so the card takes each as a
-// 32-byte burst.  Written straight through, the zeros would reach the card
-// as data.
-//
-// The CPU owns a small fully-associative set of such lines (its storage, so
-// a checkpoint carries it); g_mem_lines points at it while any is held.
-// Device accesses that fall in a held line are served from it, and a store
-// makes it dirty; a dirty line reaches its device as one write_line.  The
-// cache holds 1024 lines; MEM_LINES is what any fill pattern holds over
-// devices at once, and past it the least recently used line is evicted.
+// The size of a data-cache line, the unit of a device's write_line
+// (memory_interface_t): what a PowerPC holds over a device page after a dcbz
+// (ppc.h, "Data-cache lines held over device pages").
 #define MEM_LINE_SIZE 32u
-#define MEM_LINES     8u
-typedef struct mem_line {
-    uint32_t phys; // line-aligned physical address
-    uint32_t ea; // the effective address the CPU allocated it at (dcbst/dcbf/dcbi match it)
-    uint32_t held;
-    uint32_t dirty; // stored to since it last went out
-    uint32_t aged; // a sprint ended with the line idle (memory_lines_age)
-    uint32_t used; // the set's clock at its last use (LRU)
-    uint8_t bytes[MEM_LINE_SIZE]; // the line's contents, in address order
-} mem_line_t;
-typedef struct mem_lines {
-    uint32_t count; // lines held
-    uint32_t clock;
-    mem_line_t line[MEM_LINES];
-} mem_lines_t;
-extern mem_lines_t *g_mem_lines;
-// dcbz: hold the zeroed (dirty) line at `phys`, allocated at `ea`, in `set`.
-void memory_line_hold(mem_lines_t *set, uint32_t phys, uint32_t ea);
-// dcbst: write the line held at `ea` to its device if dirty; it stays held.
-void memory_line_clean(uint32_t ea);
-// dcbf: write it if dirty and release it.
-void memory_line_flush(uint32_t ea);
-// dcbi: release it without writing.
-void memory_line_drop(uint32_t ea);
-// Release every line, writing none (a reset).
-void memory_lines_drop_all(mem_lines_t *set);
-// A sprint ended: a line left idle through two sprint ends is flushed,
-// standing in for the eviction that eventually writes back a line the guest
-// never flushes.  A store into the line or a dcbst of it counts as use.
-void memory_lines_age(void);
 
 // Slow-path diagnostics (memory.slowpath_count / .slowpath_hist): accesses
 // taken through the slow path since process start, and a histogram of them by
@@ -778,6 +688,10 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len);
 // Side-effect-free writes for memory.poke: write host RAM (if writable) or
 // dispatch the device write; drop ROM/unmapped silently; never fault or latch
 // g_bus_error_pending.  Returns true if the value landed.
+// The same at a PHYSICAL address, past any translation (memory.poke's
+// "physical" space; memory_debug_read_phys's twin): host RAM or a device,
+// ROM and unmapped space dropped.  True when it landed.
+bool memory_debug_write_phys(uint32_t phys, unsigned size, uint32_t value);
 bool memory_debug_write_uint8(uint32_t addr, uint8_t value);
 bool memory_debug_write_uint16(uint32_t addr, uint16_t value);
 bool memory_debug_write_uint32(uint32_t addr, uint32_t value);
@@ -844,12 +758,14 @@ extern bool g_user_soa_reserved;
 // bypass the slow path.  NULL when no CPU registered one.
 // Fired whenever the PHYSICAL MAP changes shape: a device window claimed or
 // released, a host region registered, or a logpoint installed or removed.
-// CPU-side fetch caches (g_ftlb, g_ppc_fetch) hold raw HOST POINTERS that
-// bypass the SoA arrays, so zeroing an SoA entry is not enough to evict them.
+// CPU-side fetch caches (g_ftlb, the PowerPC core's fetch window) hold raw
+// HOST POINTERS that bypass the SoA arrays, so zeroing an SoA entry is not
+// enough to evict them.
 // It used to be named g_mem_fastpath_changed and was fired only from the four
 // logpoint sites, which left those caches holding pointers into a window that
-// had since been remapped.
-extern void (*g_mem_map_changed)(void);
+// had since been remapped.  Called with g_mem_logical_xlate_ctx (the hooks'
+// ctx, the CPU).
+extern void (*g_mem_map_changed)(void *ctx);
 
 // Current-context logical→physical translation for machines whose data
 // translation lives outside g_mmu (the PPC 601 front end).  Used by the
@@ -889,7 +805,7 @@ void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page);
 // A host byte range that may carry code pages: region 0 is the flat
 // RAM+ROM image of the current memory map; unit tests register their own
 // buffers.  Marks are one byte per 4 KB page of the region.
-#define MEM_CODE_REGIONS_MAX 4
+#define MEM_CODE_REGIONS_MAX 12
 typedef struct mem_code_region {
     uint8_t *base; // host base of the region
     uintptr_t size; // bytes
@@ -992,6 +908,23 @@ int memory_code_region_register(uint8_t *base, uintptr_t size);
 // a code page while either holds it; each drops only its own.
 #define MEM_CODE_PREDECODE 1u
 #define MEM_CODE_JIT       2u
+// The same write-watch, held for a display instead of cached code: a page of
+// a frame the renderer showed (display.c's frame tracking).  The first guest
+// store into it after the frame was shown takes the slow path, reaches
+// g_mem_fb_written_hook, and the display drops the mark until the next frame.
+#define MEM_CODE_FB     4u
+#define MEM_CODE_CACHED (MEM_CODE_PREDECODE | MEM_CODE_JIT) // the owners that cache code
+
+// Called with the host range a guest store or a host-side writer is about to
+// change, when the page carries MEM_CODE_FB.  NULL = no display tracks pages.
+extern void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len);
+
+// True when `owner` holds the mark of the host page holding `host`.
+static inline bool memory_code_page_marked(const uint8_t *host, uint8_t owner) {
+    uint32_t page;
+    int r = memory_code_region_of(host, &page);
+    return r >= 0 && (g_mem_code_regions[r].marks[page] & owner) != 0;
+}
 
 // Mark the host page as a code page for `owner`: sets the owner's bit and,
 // on the page's first mark, zeroes every write SoA entry (supervisor and

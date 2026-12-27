@@ -2,7 +2,8 @@
 #
 # Links the real core/peripherals/new_age.c and the shared geometry and
 # rotation helpers (floppy_gcr.c) against a fake drive (the floppy.h
-# accessors), a fake image and a fake scheduler, and checks the
+# accessors), a 1.44 MB medium on the real image layer over memory
+# (support/fake_disk.h) and a fake scheduler, and checks the
 # contracts the shipped AV driver depends on: the three-phase handshake and
 # its MSR bits, invalid-command and nothing-pending ST0 = $80, ST3 for a
 # present and a missing drive, background seeks reported through Sense
@@ -13,12 +14,9 @@
 TEST_NAME    := new_age
 TEST_SRCS    := test.c
 TEST_HARNESS := none
-STUBS        := assert
+STUBS        := assert checkpoint fake_disk
 EXTRA_SRCS   := ../../../../src/core/peripherals/new_age.c \
-                ../../../../src/core/peripherals/floppy_gcr.c \
-                ../../../../src/core/storage/gcr.c \
-                ../../../../src/codec/lib/checksum.c
+                ../../../../src/core/peripherals/floppy_gcr.c
 EXTRA_LDFLAGS := -lm
-# The real image_t accessors; the rest of the image layer is faked here
-EXTRA_SRCS += ../../../../src/core/storage/image_access.c
+USE_IMAGE_LAYER := 1
 include ../../common.mk

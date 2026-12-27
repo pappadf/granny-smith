@@ -20,7 +20,7 @@
 //
 // The capture: the format registry also hands the MOOF source itself to the
 // image (format_unwrapped_t.capture), which keeps it and parses it on
-// demand (image_capture.h).  The IWM / SWIM GCR read path serves each
+// demand (the capture store, below).  The IWM / SWIM GCR read path serves each
 // track's captured nibbles from it while the image's sectors still hold
 // what the capture decodes to, so what lies between and around the sectors
 // -- non-standard marks, fields that are not sectors, exact sync counts --
@@ -41,11 +41,13 @@
 #ifndef GS_IMAGE_MOOF_H
 #define GS_IMAGE_MOOF_H
 
+#include "gcr.h"
 #include "source.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define MOOF_HEADER_SIZE 12 // "MOOF" FF 0A 0D 0A + CRC32
 #define MOOF_TAG_BYTES   12 // tag bytes per GCR sector
@@ -184,5 +186,143 @@ source_t *moof_source_open(source_t *file, int *err);
 // original disk's tab was closed.  Reads only the first chunk (INFO is
 // always first); false for anything that is not a MOOF.
 bool moof_source_write_protected(source_t *file);
+
+// === The capture store =======================================================
+//
+// A MOOF opens as a sector image (above): the delta, the VFS, probes,
+// block exports and the sector-level controllers see 512-byte sectors and
+// their tags.  The format registry also hands the MOOF source itself to the
+// image (format_unwrapped_t.capture), which holds the reference for its
+// lifetime and parses it here on first use -- the IWM / SWIM track builder
+// asking for a track, a controller asking whether a sector was readable, a
+// .moof export.  A VFS mount, a probe or an image that never reaches a GCR
+// drive holds only the reference and pays nothing.
+//
+// Once built the store is immutable: the file's bytes, its index, every
+// flux track already converted to bits, what the capture held for each
+// sector (moof_scan_track: decoded, missing, or a bad data checksum), and
+// each track's weak runs -- the stretches with no flux transition long
+// enough that a real drive reads noise there (gcr.h, "Weak bits").  It is
+// built on the emulator thread (image_capture); a .moof export takes a
+// reference there and reads it on the I/O worker.
+
+typedef struct image_capture image_capture_t;
+
+// Read and index the capture `src` (a MOOF file), convert its flux tracks,
+// and record what every sector held: a store with one reference.  NULL
+// (logged) when it cannot be read.  The image builds its own on first use
+// (image_capture, image.h).
+image_capture_t *image_capture_build(source_t *src);
+
+// What the capture held for a sector.
+typedef enum {
+    IMAGE_SECTOR_OK = MOOF_SECTOR_OK, // decoded, checksum good (or the image has no capture)
+    IMAGE_SECTOR_MISSING = MOOF_SECTOR_MISSING, // no data field that decodes: the sector view holds zeros
+    IMAGE_SECTOR_BAD = MOOF_SECTOR_BAD, // the data checksum failed: the sector view holds it as read
+} image_sector_status_t;
+
+// The capture behind an open image (defined in image.c, which owns the
+// image's layout).
+struct image;
+
+// True when the image was opened from a bit-level capture (and the capture
+// has not failed to parse).  Builds nothing.
+bool image_has_capture(const struct image *img);
+
+// The image's capture store, built on the first call; NULL for an image
+// with none (or out of memory, logged once, after which the image is served
+// as a plain sector image).  Emulator thread only.
+image_capture_t *image_capture(struct image *img);
+
+// What the capture held for a block (a sector, in image order).
+// IMAGE_SECTOR_OK for any image with no capture.
+image_sector_status_t image_sector_status(struct image *img, uint64_t block);
+
+// What the capture held for a block (a sector, in image order);
+// IMAGE_SECTOR_OK for no store.
+image_sector_status_t image_capture_sector_status(const image_capture_t *cap, uint64_t block);
+
+// The bits of (track, side), a flux track's as converted when the store was
+// built.  False for a track the capture does not hold.
+bool image_capture_bits(const image_capture_t *cap, int track, int side, const uint8_t **bits, uint32_t *nbits);
+
+// Sides the captured disk has: 1 (400K) or 2 (800K).
+int image_capture_sides(const image_capture_t *cap);
+
+// The capture's index (its file's chunks), for an export that copies
+// tracks through.  Valid while the store is.
+const moof_index_t *image_capture_index(const image_capture_t *cap);
+
+// A fingerprint of the capture file: its header CRC-32 (MOOF bytes 8-11),
+// or the CRC-32 computed over the file when the header leaves it 0.  What a
+// checkpoint records, to know it reopened the same capture.
+uint32_t image_capture_crc(const image_capture_t *cap);
+
+// The most disk bytes a captured track can frame to: INFO's Largest Track
+// (in 512-byte blocks of bits) as bytes, or the longest track's when INFO
+// leaves it 0.  One disk byte takes at least eight cells, so a revolution
+// never frames to more.
+size_t image_capture_max_track_bytes(const image_capture_t *cap);
+
+// One steady-state revolution of (track, side), malloc'd into *nib, and the
+// sector fields on it (moof_scan_track).  The byte count; 0 with *nib NULL
+// for a track the capture does not hold (every sector then MISSING, with no
+// address field).
+size_t image_capture_track(const image_capture_t *cap, int track, int side, uint8_t **nib,
+                           moof_sector_t sec[MOOF_MAX_SECTORS]);
+
+// The shortest zero run (cells with no flux transition) a track's bits must
+// hold for the GCR read path to read it as weak: noise, freshly drawn on
+// every revolution.  Every standard capture at hand has short runs -- up to
+// six cells, and one of ten -- on tracks that read correctly as captured;
+// deliberate weak areas run 16 cells and more.  12 leaves the first alone
+// and catches the second, each with margin.
+#define IMAGE_WEAK_MIN_RUN 12
+
+// The weak runs of (track, side): its zero runs of at least
+// IMAGE_WEAK_MIN_RUN cells (gcr_zero_runs), found once when the store is
+// built.  False, with *n 0, for a track with none -- almost every track of
+// almost every capture -- and one the capture does not hold.
+bool image_capture_weak_runs(const image_capture_t *cap, int track, int side, const gcr_weak_run_t **runs, size_t *n);
+
+// Draw `draw` of a weak track: one steady-state revolution of (track,
+// side) with its weak runs filled with noise (gcr_frame_revolution_noisy),
+// malloc'd into *nib, the revolution before it pre-rolled from draw - 1.
+// The noise is a pure function of the capture (image_capture_crc), the
+// track, the side and `draw`, so the same draw is the same bytes in any
+// process.  The byte count; 0 with *nib NULL for a track with no weak runs
+// or no memory.
+size_t image_capture_weak_track(const image_capture_t *cap, int track, int side, uint32_t draw, uint8_t **nib);
+
+// Which of a captured track's `nsec` sectors the image no longer holds as
+// the capture does: bit k set for sector k.  `data` / `tags` are the
+// image's sectors of the track (nsec x 512 and nsec x 12 bytes), `in_delta`
+// has bit k set for each sector in the image's delta.  A sector that
+// decoded differs when its data or tag does; one the capture could not
+// read (missing, bad) differs when the image no longer holds what the
+// importer gave it (zeros; the bytes as read) or the guest has written it:
+// on the real disk such a write leaves a readable sector, whatever its
+// contents.
+uint32_t image_capture_track_diff(const moof_sector_t sec[MOOF_MAX_SECTORS], int nsec, const uint8_t *data,
+                                  const uint8_t *tags, uint32_t in_delta);
+
+// A second reference to a store (an export reading it off the emulator
+// thread), and its release.  The image holds the first.
+image_capture_t *image_capture_retain(image_capture_t *cap);
+void image_capture_release(image_capture_t *cap);
+
+// Write a MOOF export of a disk's `sectors` sectors (`data`, and `tags`
+// 12 per sector or NULL for zeros) to `f`, laid down as GCR bitstreams --
+// except, with a capture `cap` of the same sides and `in_delta` (a bit per
+// sector in the image's delta), every track whose sectors the disk still
+// holds as the capture does (image_capture_track_diff), which keeps its
+// captured bits (moof_encode_with).  0 or a negative errno.
+int moof_write(FILE *f, const uint8_t *data, uint32_t sectors, const uint8_t *tags, uint8_t format_byte,
+               const image_capture_t *cap, const uint8_t *in_delta);
+
+// The format registry's row (format_registry.h): a MOOF decoded to a
+// DiskCopy 4.2 image, its input kept as the image's capture.
+struct format;
+extern const struct format moof_format;
 
 #endif // GS_IMAGE_MOOF_H

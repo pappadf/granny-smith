@@ -89,33 +89,29 @@ void pram_defaults_apply(uint8_t pram[256], const pram_defaults_t *d);
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// `extended` selects the chip variant: true for the 256-byte XPRAM RTC used
-// by the Plus, SE, SE/30 and the whole Mac II family; false only for the
-// 20-byte RTC of the 128K and 512K (Apple part 343-0040).  Note the 512K
-// *enhanced* already carries the 256-byte part — Guide to the Macintosh Family
-// Hardware 2e p.2270: "The RTC in the Macintosh 128K and 512K computers also
-// contains 20 bytes of RAM ... The RTC in the 512K enhanced and later
-// Macintosh computers contains 256 bytes."  So this is "128K/512K only", not
-// "pre-Plus".
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+// `extended` selects the chip variant: true for the 256-byte RTC of the
+// Macintosh 512K enhanced and every later 68k Macintosh (the Plus, the SE,
+// the SE/30, the Mac II family); false for the 20-byte RTC of the 128K and
+// 512K.  Guide to the Macintosh Family Hardware 2e: "The RTC in the
+// Macintosh 128K and 512K computers also contains 20 bytes of RAM ... The
+// RTC in the 512K enhanced and later Macintosh computers contains 256
+// bytes."
 //
-// It changes how the legacy one-byte PRAM commands map onto physical PRAM
-// bytes so the XPRAM 'NuMc' signature ($0C..$0F) doesn't collide with the
-// SysParam block.
-//
-// NO MACHINE SELECTS false TODAY — all four call sites pass true.  Kept
-// because it is the only record in the code of the 512Ke transition, which
-// both primary sources document and a future compact machine will need.  Note
-// the flag is also only HALF honoured: legacy_pram_addr() consults it, but the
-// extended-command path (read_ext/write_ext) indexes all 256 bytes regardless,
-// so a 20-byte machine would still have working extended commands it must not
-// have.  Fix that before wiring one up.
+// The variant decides two things.  The legacy one-byte PRAM commands reach
+// different physical bytes (the 256-byte chip moves SysParam up so the
+// XPRAM 'NuMc' signature at $0C..$0F does not collide with it), and only
+// the 256-byte chip has the two-byte extended commands: to the 20-byte one
+// they are unknown one-byte commands.  The defaults and a seed are given in
+// the 256-byte layout either way; the 20-byte chip keeps their SysParam.
 //
 // `defaults` is the PRAM the machine powers up with (NULL: all zero -- the
 // Open Firmware machines, whose Mac OS keeps its PRAM in their NVRAM
 // instead, of_nvram.h); a checkpoint restores over it.
 // `seconds` is the clock's power-on value, a parameter: the description's
 // `clock`, which the resolver took from the host (rtc_host_local_seconds).
-rtc_t *rtc_init(struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults, uint32_t seconds);
+rtc_t *rtc_init(struct object *node, struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults,
+                uint32_t seconds);
 
 // The host's current local time as Mac seconds: what a resolver seeds a new
 // machine's clock with.  The Mac RTC holds local time, not UTC: the OS shows
@@ -148,6 +144,9 @@ typedef struct rtc_store {
     void *peer;
 } rtc_store_t;
 extern const rtc_store_ops_t rtc_store_ops;
+// The unconnected store a holder starts with: the clock reads zero, PRAM
+// reads zero, writes are dropped.
+extern const rtc_store_ops_t rtc_store_none;
 
 // The RTC's outputs, connected by the board: the serial data pin it drives
 // (VIA1 PB0 on the transceiver-RTC machines; every bit it shifts out is

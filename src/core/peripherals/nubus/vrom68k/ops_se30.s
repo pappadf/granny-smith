@@ -27,6 +27,7 @@
                                         | is not displayed -- which is what the
                                         | SetPage / BaseAddr ops below do.
 .equ GS_FIRSTDIRECT,   8               | no direct modes
+.equ GS_SISTER24,     0               | no f32BitMode family, so no 24-bit sister
 .equ GS_DEFER_SPID,    0               | no deferred family
 
 .equ SE30_FB_OFFSET,   0xE08040        | primary framebuffer, 0xFE000000 base

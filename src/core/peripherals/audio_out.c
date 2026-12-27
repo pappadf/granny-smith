@@ -5,15 +5,17 @@
 // Single host-facing audio output stream + deterministic capture sink.
 // See audio_out.h for the design contract. Producers push int16 frames at
 // guest rate; this module forwards them to the platform sink and, while a
-// capture is active, records them pre-volume for golden-WAV test matching.
+// capture is active, records them (as the speaker plays them, the guest's
+// volume applied) for golden-WAV test matching.
 
 #include "audio_out.h"
 #include "common.h"
+#include "host_file.h"
 #include "log.h"
 #include "object.h"
 #include "out.h"
 #include "platform.h"
-#include "storage_util.h"
+#include "platform_hooks.h"
 #include "value.h"
 
 #include <stdio.h>
@@ -109,7 +111,7 @@ void audio_out_set_rate(uint32_t src_rate_hz) {
 }
 
 // Pushes interleaved int16 frames: record into the capture, forward to host
-void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
+void audio_out_push(const int16_t *frames, int nframes) {
     if (!frames || nframes <= 0)
         return;
 
@@ -138,11 +140,11 @@ void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
         }
     }
 
-    // The recorder places the push on its own timeline, volume and all
+    // The recorder places the push on its own timeline
     if (s_record_sink)
-        s_record_sink(frames, nframes, s.channels ? s.channels : 1, s.rate, vol_0_7);
+        s_record_sink(frames, nframes, s.channels ? s.channels : 1, s.rate);
 
-    platform_audio_push(frames, nframes, vol_0_7);
+    platform_audio_push(frames, nframes);
 }
 
 uint32_t audio_out_rate(void) {

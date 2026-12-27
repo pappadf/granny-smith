@@ -37,6 +37,7 @@
 #include "platform.h" // host_time_ms
 
 #include "display.h" // display_expand5/6 -- the shared channel expansion
+#include "gpu_link.h"
 #include "log.h"
 #include "platform_hooks.h"
 #include "system.h"
@@ -53,6 +54,12 @@
 #include <time.h>
 
 LOG_USE_CLASS(voodoo2);
+
+// The protocol's control words are the shared transport's (gpu_link.h).
+_Static_assert(V2GPU_C_HEAD == GPU_LINK_C_HEAD && V2GPU_C_TAIL == GPU_LINK_C_TAIL && V2GPU_C_ACK == GPU_LINK_C_ACK &&
+                   V2GPU_C_STATUS == GPU_LINK_C_STATUS && V2GPU_STATUS_ATTACHED == GPU_LINK_STATUS_ATTACHED &&
+                   V2GPU_STATUS_LOST == GPU_LINK_STATUS_LOST,
+               "the Voodoo2 protocol's control words are gpu_link's");
 
 #define V2GPU_MAX_TARGETS     8
 #define V2GPU_MAX_TEX         1024
@@ -104,12 +111,11 @@ struct v2_gpu {
     // The shared region and its views.
     uint8_t *region;
     uint32_t region_bytes;
-    volatile uint32_t *ctrl;
-    mbx_ring_t ring; // the op ring (mailbox_ring.h): HEAD/TAIL in ctrl
+    gpu_link_t link; // the op ring and control words, and the waits on the worker (gpu_link.h)
     uint8_t *rb;
     uint32_t rb_size;
     uint32_t seq; // last sync sequence requested
-    bool attached, lost, warned_lost;
+    bool attached;
     // Mode.
     _Atomic int engaged;
     bool want; // the card drives the monitor
@@ -158,7 +164,7 @@ struct v2_gpu {
     uint32_t bands_this_frame, quiet_frames;
     double window_t0; // host time the storm window opened (a present, or a timeout)
     // Statistics.
-    uint64_t n_engage, n_disengage, n_storm, n_lost;
+    uint64_t n_engage, n_disengage, n_storm;
     uint64_t n_tris, n_draws, n_fills, n_lfb_runs, n_lfb_pipe, n_presents;
     uint64_t n_readback_bands, n_readback_rows;
     uint64_t n_tex_create, n_tex_upload, n_tex_upload_bytes, n_tex_evict;
@@ -178,22 +184,19 @@ struct v2_gpu {
 // ============================================================
 
 static inline uint32_t v2gpu_load(v2_gpu_t *g, int word) {
-    return mbx_load(g->ctrl, word);
+    return gpu_link_load(&g->link, word);
 }
 
 static inline void v2gpu_store(v2_gpu_t *g, int word, uint32_t v) {
-    mbx_store(g->ctrl, word, v);
+    gpu_link_store(&g->link, word, v);
 }
 
 // The worker reported the device gone (or stopped answering): drop to
-// walker mode for good.  Logged once.
-static void v2gpu_mark_lost(v2_gpu_t *g, const char *why) {
-    if (!g->warned_lost) {
-        g->warned_lost = true;
+// walker mode for good (gpu_link_t.on_lost).  Logged once.
+static void v2gpu_on_lost(void *card, const char *why, bool first) {
+    v2_gpu_t *g = card;
+    if (first)
         LOG(0, "webgpu: %s — the walker draws from here on (the shadow may be stale)", why);
-    }
-    g->lost = true;
-    g->n_lost++;
     atomic_store(&g->engaged, 0);
     for (int i = 0; i < V2GPU_MAX_TARGETS; i++)
         g->targets[i].id = 0;
@@ -204,83 +207,20 @@ static void v2gpu_mark_lost(v2_gpu_t *g, const char *why) {
     g->run_open = false;
 }
 
-static bool v2gpu_worker_lost(v2_gpu_t *g) {
-    if (g->lost)
-        return true;
-    uint32_t st = v2gpu_load(g, V2GPU_C_STATUS);
-    if (st != V2GPU_STATUS_ATTACHED) {
-        v2gpu_mark_lost(g, st == V2GPU_STATUS_LOST ? "the GPU device was lost" : "the GPU worker detached");
-        return true;
-    }
-    return false;
+static inline void v2gpu_publish(v2_gpu_t *g) {
+    gpu_link_publish(&g->link);
 }
-
-// Publish everything written so far.
-static void v2gpu_publish(v2_gpu_t *g) {
-    if (!mbx_unpublished(&g->ring))
-        return;
-    mbx_publish(&g->ring);
-    platform_wake(&g->ctrl[V2GPU_C_HEAD]);
+static inline uint32_t v2gpu_reserve(v2_gpu_t *g, uint32_t kind, uint32_t len) {
+    return gpu_link_reserve(&g->link, kind, len);
 }
-
-// Reserve a record of `len` bytes (header included; the ring rounds it
-// up to 8) that does not wrap, waiting for the worker to free room when
-// the ring is full (the GPU policy: block with a deadline, then lost).
-// Returns its ring offset or UINT32_MAX when lost.
-static uint32_t v2gpu_reserve(v2_gpu_t *g, uint32_t kind, uint32_t len) {
-    // The wait loops here and below bound real elapsed TIME (host_time_ms),
-    // not wakeups -- a worker draining a backlog acks continuously, and every
-    // notify ends a 20 ms wait early (counted as 20 ms, a 5 s budget once
-    // expired in well under a second on a busy software adapter).
-    double t0 = host_time_ms();
-    for (;;) {
-        uint32_t tail = v2gpu_load(g, V2GPU_C_TAIL);
-        uint32_t at = mbx_reserve(&g->ring, kind, len);
-        if (at != UINT32_MAX)
-            return at;
-        if (v2gpu_worker_lost(g))
-            return UINT32_MAX;
-        v2gpu_publish(g); // the worker can only free what it can see
-        platform_wait(&g->ctrl[V2GPU_C_TAIL], tail, 20);
-        platform_gpu_keepalive(); // the page's stall watch: busy, not dead
-        if (host_time_ms() - t0 > (double)V2GPU_ACK_MS) {
-            v2gpu_mark_lost(g, "the GPU worker stopped consuming the op ring");
-            return UINT32_MAX;
-        }
-    }
-}
-
-// Payload pointer of a record reserved at `at`.
 static inline uint8_t *v2gpu_payload(v2_gpu_t *g, uint32_t at) {
-    return mbx_payload(&g->ring, at);
+    return gpu_link_payload(&g->link, at);
 }
-
-// Emit a fixed-size record from `words`.
-static bool v2gpu_emit(v2_gpu_t *g, uint32_t kind, const uint32_t *words, uint32_t n_words) {
-    uint32_t at = v2gpu_reserve(g, kind, 8u + 4u * n_words);
-    if (at == UINT32_MAX)
-        return false;
-    memcpy(v2gpu_payload(g, at), words, 4u * n_words);
-    return true;
+static inline bool v2gpu_emit(v2_gpu_t *g, uint32_t kind, const uint32_t *words, uint32_t n_words) {
+    return gpu_link_emit(&g->link, kind, words, n_words);
 }
-
-// Publish and wait until the worker has acknowledged `seq`.
-static bool v2gpu_wait_ack(v2_gpu_t *g, uint32_t seq) {
-    v2gpu_publish(g);
-    double t0 = host_time_ms();
-    for (;;) {
-        uint32_t ack = v2gpu_load(g, V2GPU_C_ACK);
-        if ((int32_t)(ack - seq) >= 0)
-            return true;
-        if (v2gpu_worker_lost(g))
-            return false;
-        platform_wait(&g->ctrl[V2GPU_C_ACK], ack, 20);
-        platform_gpu_keepalive(); // the page's stall watch: busy, not dead
-        if (host_time_ms() - t0 > (double)V2GPU_ACK_MS) {
-            v2gpu_mark_lost(g, "the GPU worker stopped answering");
-            return false;
-        }
-    }
+static inline bool v2gpu_wait_ack(v2_gpu_t *g, uint32_t seq) {
+    return gpu_link_wait_ack(&g->link, seq);
 }
 
 // ============================================================
@@ -296,7 +236,7 @@ static void v2gpu_close_draw(v2_gpu_t *g) {
     memcpy(v2gpu_payload(g, g->draw_off), &g->draw_hdr, sizeof(g->draw_hdr));
     // The open record is always the last reserved (every other reserve
     // closes it first): give the unused reservation back.
-    mbx_shrink_last(&g->ring, len);
+    mbx_shrink_last(&g->link.ring, len);
     g->n_draws++;
 }
 
@@ -313,7 +253,7 @@ static void v2gpu_close_run(v2_gpu_t *g) {
     p[2] = g->run_y;
     p[3] = g->run_n;
     p[4] = 1;
-    mbx_shrink_last(&g->ring, len); // the open run is always the last reserved
+    mbx_shrink_last(&g->link.ring, len); // the open run is always the last reserved
     g->n_lfb_runs++;
 }
 
@@ -533,7 +473,7 @@ static void v2gpu_engage(v2_gpu_t *g, const v2_draw_state_t *st) {
     v2gpu_engage_ex(g, st, true);
 }
 static void v2gpu_engage_ex(v2_gpu_t *g, const v2_draw_state_t *st, bool announce) {
-    if (g->lost || atomic_load(&g->engaged))
+    if (g->link.lost || atomic_load(&g->engaged))
         return;
     g->geom_stride = st->stride;
     g->geom_h = st->screen_h;
@@ -544,7 +484,7 @@ static void v2gpu_engage_ex(v2_gpu_t *g, const v2_draw_state_t *st, bool announc
     v2gpu_target_t *front = v2gpu_target_for_buffer(g, st, 0);
     v2gpu_target_for_buffer(g, st, 1);
     v2gpu_target_for_buffer(g, st, 3);
-    if (!front || g->lost) {
+    if (!front || g->link.lost) {
         atomic_store(&g->engaged, 0);
         return;
     }
@@ -574,13 +514,13 @@ static void v2gpu_disengage_ex(v2_gpu_t *g, bool discard, bool announce) {
     if (!atomic_load(&g->engaged))
         return;
     v2gpu_close_all(g);
-    if (!discard && !g->lost) {
+    if (!discard && !g->link.lost) {
         for (int i = 0; i < V2GPU_MAX_TARGETS; i++) {
             if (g->targets[i].id)
                 v2gpu_readback_rows(g, &g->targets[i], 0, g->targets[i].h);
         }
     }
-    if (!g->lost) {
+    if (!g->link.lost) {
         for (int i = 0; i < V2GPU_MAX_TARGETS; i++) {
             if (g->targets[i].id) {
                 uint32_t w = g->targets[i].id;
@@ -1264,7 +1204,7 @@ static void v2gpu_triangle(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *
             if (st->tmu[t].send_config)
                 continue; // the chain echoes a configuration word, no texels
             tex_id[t] = v2gpu_tex_resolve(g, st, t, &base_level[t]);
-            if (!tex_id[t] && g->lost)
+            if (!tex_id[t] && g->link.lost)
                 return;
             bound[t] = tex_id[t] != 0;
         }
@@ -1541,7 +1481,7 @@ static void v2gpu_present(v2_gpu_t *g, const v2_draw_state_t *st, uint32_t fb_ba
     g->bands_this_frame = 0;
     g->window_t0 = host_time_ms();
     if (!atomic_load(&g->engaged)) {
-        if (g->want && !g->lost && ++g->quiet_frames >= V2GPU_QUIET_FRAMES) {
+        if (g->want && !g->link.lost && ++g->quiet_frames >= V2GPU_QUIET_FRAMES) {
             g->quiet_frames = 0;
             v2gpu_engage(g, st);
         }
@@ -1639,7 +1579,7 @@ void v2_gpu_execute(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *tgt, co
     case V2_CMD_TRIANGLE:
         if (on && v2gpu_check_geometry(g, st)) {
             v2gpu_triangle(g, st, tgt, cmd);
-            if (g->lost)
+            if (g->link.lost)
                 v2_raster_execute(st, tgt, cmd);
         } else {
             v2_raster_execute(st, tgt, cmd);
@@ -1648,7 +1588,7 @@ void v2_gpu_execute(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *tgt, co
     case V2_CMD_FASTFILL:
         if (on && v2gpu_check_geometry(g, st)) {
             v2gpu_fastfill(g, st);
-            if (g->lost)
+            if (g->link.lost)
                 v2_raster_execute(st, tgt, cmd);
         } else {
             v2_raster_execute(st, tgt, cmd);
@@ -1665,7 +1605,7 @@ void v2_gpu_execute(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *tgt, co
     case V2_CMD_LFB_PIXEL:
         if (on && v2gpu_check_geometry(g, st)) {
             v2gpu_lfb_pixel(g, st, tgt, cmd);
-            if (g->lost) // (a bypass store replays idempotently)
+            if (g->link.lost) // (a bypass store replays idempotently)
                 v2_raster_execute(st, tgt, cmd);
         } else {
             v2_raster_execute(st, tgt, cmd);
@@ -1698,7 +1638,7 @@ void v2_gpu_execute(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *tgt, co
         return;
     case V2_CMD_GPU_ENGAGE:
         g->want = cmd->u.gpu.flags & 1u;
-        if (g->want && !on && !g->lost)
+        if (g->want && !on && !g->link.lost)
             v2gpu_engage(g, st);
         else if (!g->want && on)
             v2gpu_disengage(g, !(cmd->u.gpu.flags & 2u));
@@ -1744,18 +1684,19 @@ const char *v2_gpu_stats(v2_gpu_t *g, char *buf, size_t n) {
         "gpu_flushes=%u gpu_pipelines=%u gpu_readbacks=%u resolves=%llu resolve_memo=%llu "
         "resolve_steps=%llu resolve_miss=%llu resolve_pages=%llu uniform_build=%llu uniform_cmp=%llu uniform_eq=%llu "
         "tex_live=%u",
-        atomic_load(&g->engaged), g->lost ? 1 : 0, (unsigned long long)g->n_engage, (unsigned long long)g->n_disengage,
-        (unsigned long long)g->n_storm, (unsigned long long)g->n_resync, (unsigned long long)g->n_tris,
-        (unsigned long long)g->n_draws, (unsigned long long)g->n_fills, (unsigned long long)g->n_lfb_runs,
-        (unsigned long long)g->n_lfb_pipe, (unsigned long long)g->n_presents, (unsigned long long)g->n_readback_bands,
-        (unsigned long long)g->n_readback_rows, (unsigned long long)g->n_tex_create,
-        (unsigned long long)g->n_tex_upload, (unsigned long long)g->n_tex_upload_bytes,
-        (unsigned long long)g->n_tex_evict, (unsigned long long)g->tex_bytes,
+        atomic_load(&g->engaged), g->link.lost ? 1 : 0, (unsigned long long)g->n_engage,
+        (unsigned long long)g->n_disengage, (unsigned long long)g->n_storm, (unsigned long long)g->n_resync,
+        (unsigned long long)g->n_tris, (unsigned long long)g->n_draws, (unsigned long long)g->n_fills,
+        (unsigned long long)g->n_lfb_runs, (unsigned long long)g->n_lfb_pipe, (unsigned long long)g->n_presents,
+        (unsigned long long)g->n_readback_bands, (unsigned long long)g->n_readback_rows,
+        (unsigned long long)g->n_tex_create, (unsigned long long)g->n_tex_upload,
+        (unsigned long long)g->n_tex_upload_bytes, (unsigned long long)g->n_tex_evict, (unsigned long long)g->tex_bytes,
         (unsigned long long)g->n_fallback[V2GPU_FB_STIPPLE], (unsigned long long)g->n_fallback[V2GPU_FB_DSTFOG],
-        (unsigned long long)g->n_fallback[V2GPU_FB_ZACMP], g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_FRAMES) : 0u,
-        g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_DRAWS) : 0u, g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_FLUSHES) : 0u,
-        g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_PIPELINES) : 0u, g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_READBACKS) : 0u,
-        (unsigned long long)g->n_resolve, (unsigned long long)g->n_resolve_memo, (unsigned long long)g->n_resolve_steps,
+        (unsigned long long)g->n_fallback[V2GPU_FB_ZACMP], g->link.ctrl ? v2gpu_load(g, V2GPU_C_STAT_FRAMES) : 0u,
+        g->link.ctrl ? v2gpu_load(g, V2GPU_C_STAT_DRAWS) : 0u, g->link.ctrl ? v2gpu_load(g, V2GPU_C_STAT_FLUSHES) : 0u,
+        g->link.ctrl ? v2gpu_load(g, V2GPU_C_STAT_PIPELINES) : 0u,
+        g->link.ctrl ? v2gpu_load(g, V2GPU_C_STAT_READBACKS) : 0u, (unsigned long long)g->n_resolve,
+        (unsigned long long)g->n_resolve_memo, (unsigned long long)g->n_resolve_steps,
         (unsigned long long)g->n_resolve_miss, (unsigned long long)g->n_resolve_pages,
         (unsigned long long)g->n_uniform_build, (unsigned long long)g->n_uniform_cmp,
         (unsigned long long)g->n_uniform_eq, live);
@@ -1790,19 +1731,22 @@ v2_gpu_t *v2_gpu_create(v2_target_t *tgt) {
     }
     // 64-byte align the control block inside the allocation.
     uintptr_t base = ((uintptr_t)g->region + 63u) & ~(uintptr_t)63u;
-    g->ctrl = (volatile uint32_t *)base;
-    mbx_ring_init(&g->ring, g->ctrl, V2GPU_C_HEAD, V2GPU_C_TAIL, (uint8_t *)(base + ctrl_bytes), ring_size);
-    g->rb = g->ring.buf + ring_size;
+    g->link.ctrl = (volatile uint32_t *)base;
+    mbx_ring_init(&g->link.ring, g->link.ctrl, V2GPU_C_HEAD, V2GPU_C_TAIL, (uint8_t *)(base + ctrl_bytes), ring_size);
+    g->link.ack_ms = V2GPU_ACK_MS;
+    g->link.on_lost = v2gpu_on_lost;
+    g->link.card = g;
+    g->rb = g->link.ring.buf + ring_size;
     for (int i = 0; i < V2GPU_CTRL_WORDS; i++)
-        g->ctrl[i] = 0;
-    g->ctrl[V2GPU_C_MAGIC] = V2GPU_MAGIC;
-    g->ctrl[V2GPU_C_VERSION] = V2GPU_PROTOCOL_VERSION;
-    g->ctrl[V2GPU_C_RING_OFF] = ctrl_bytes;
-    g->ctrl[V2GPU_C_RING_SIZE] = ring_size;
-    g->ctrl[V2GPU_C_RB_OFF] = ctrl_bytes + ring_size;
-    g->ctrl[V2GPU_C_RB_SIZE] = g->rb_size;
+        g->link.ctrl[i] = 0;
+    g->link.ctrl[V2GPU_C_MAGIC] = V2GPU_MAGIC;
+    g->link.ctrl[V2GPU_C_VERSION] = V2GPU_PROTOCOL_VERSION;
+    g->link.ctrl[V2GPU_C_RING_OFF] = ctrl_bytes;
+    g->link.ctrl[V2GPU_C_RING_SIZE] = ring_size;
+    g->link.ctrl[V2GPU_C_RB_OFF] = ctrl_bytes + ring_size;
+    g->link.ctrl[V2GPU_C_RB_SIZE] = g->rb_size;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (!platform_gpu_attach((void *)g->ctrl, ctrl_bytes + ring_size + g->rb_size)) {
+    if (!platform_gpu_attach((void *)g->link.ctrl, ctrl_bytes + ring_size + g->rb_size)) {
         LOG(0, "raster=webgpu: the host refused to attach a GPU worker — using the thread backend");
         v2_gpu_destroy(g);
         return NULL;
@@ -1812,22 +1756,22 @@ v2_gpu_t *v2_gpu_create(v2_target_t *tgt) {
         if (host_time_ms() - t0 >= (double)V2GPU_ATTACH_MS) {
             LOG(0, "raster=webgpu: the GPU worker did not attach within %u ms — using the thread backend",
                 V2GPU_ATTACH_MS);
-            platform_gpu_detach((void *)g->ctrl);
+            platform_gpu_detach((void *)g->link.ctrl);
             v2_gpu_destroy(g);
             return NULL;
         }
-        platform_wait(&g->ctrl[V2GPU_C_STATUS], V2GPU_STATUS_DETACHED, 20);
+        platform_wait(&g->link.ctrl[V2GPU_C_STATUS], V2GPU_STATUS_DETACHED, 20);
         platform_gpu_keepalive(); // the page's stall watch: busy, not dead
     }
     g->attached = true;
-    LOG(2, "raster=webgpu: GPU worker attached (op ring %u KB)", g->ring.size >> 10);
+    LOG(2, "raster=webgpu: GPU worker attached (op ring %u KB)", g->link.ring.size >> 10);
     return g;
 }
 
 void v2_gpu_destroy(v2_gpu_t *g) {
     if (!g)
         return;
-    if (g->attached && !g->lost) {
+    if (g->attached && !g->link.lost) {
         v2gpu_close_all(g);
         uint32_t seq = ++g->seq;
         v2gpu_store(g, V2GPU_C_REQ, seq);
@@ -1835,7 +1779,7 @@ void v2_gpu_destroy(v2_gpu_t *g) {
         v2gpu_wait_ack(g, seq);
     }
     if (g->attached)
-        platform_gpu_detach((void *)g->ctrl);
+        platform_gpu_detach((void *)g->link.ctrl);
     free(g->region);
     free(g->tex);
     for (int t = 0; t < V2_RASTER_TMUS; t++)

@@ -48,6 +48,7 @@ typedef struct ppc ppc_t;
 
 // === Lifecycle ===
 
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
 // Create a core of `cpu_model` (CPU_MODEL_PPC601 / 604 / 750) in the
 // hard-reset state: 601 per 601UM Table 5-8 (MSR = $00001040 (ME + EP),
 // PVR = $00010001, HID0 = $80010080); 604 per 604UM §8.8.4 (MSR = $00000040
@@ -55,7 +56,7 @@ typedef struct ppc ppc_t;
 // 2-19 (MSR = $00000040, PVR = $00080202, HID0 = L2CR = 0).
 // Registers the `machine.cpu` object node and `$` register aliases (the
 // main-CPU privilege per docs/internals/core/cpu/cores.md).
-ppc_t *ppc_init(int cpu_model);
+ppc_t *ppc_init(struct object *node, int cpu_model);
 
 // The core as the build engine makes it (machine_build.h): a node of
 // ppc_class_for(model), named "cpu", with these parameters.
@@ -149,5 +150,54 @@ uint32_t ppc_get_gpr(ppc_t *restrict p, int n);
 // The link register (a logpoint's call span reads the return address there)
 uint32_t ppc_get_lr(ppc_t *restrict p);
 void ppc_set_msr(ppc_t *restrict p, uint32_t value);
+
+// === Data-cache lines held over device pages ===
+// The CPUs here have no data cache: RAM is always current, and a device sees
+// each store as it is made.  The exception is a line the cache allocates
+// without reading it -- a PowerPC dcbz on a cacheable (W=0, I=0) mapping of a
+// device.  The hardware then holds the zeroed line in the cache, the guest's
+// stores fill it there, and the device sees the whole line at a dcbst or
+// dcbf, or when it is evicted.  ATI's Rage Pro driver streams host data this
+// way: one dcbz of a HOST_DATA line, then stmw and dcbst for every line of
+// the transfer (a dcbst leaves the line valid), so the card takes each as a
+// 32-byte burst.  Written straight through, the zeros would reach the card
+// as data.
+//
+// The CPU owns a small fully-associative set of such lines (its storage, so
+// a checkpoint carries it); g_mem_lines points at it while any is held.
+// Device accesses that fall in a held line are served from it, and a store
+// makes it dirty; a dirty line reaches its device as one write_line.  The
+// cache holds 1024 lines; MEM_LINES is what any fill pattern holds over
+// devices at once, and past it the least recently used line is evicted.
+#define MEM_LINES 8u
+typedef struct mem_line {
+    uint32_t phys; // line-aligned physical address
+    uint32_t ea; // the effective address the CPU allocated it at (dcbst/dcbf/dcbi match it)
+    uint32_t held;
+    uint32_t dirty; // stored to since it last went out
+    uint32_t aged; // a sprint ended with the line idle (memory_lines_age)
+    uint32_t used; // the set's clock at its last use (LRU)
+    uint8_t bytes[MEM_LINE_SIZE]; // the line's contents, in address order
+} mem_line_t;
+typedef struct mem_lines {
+    uint32_t count; // lines held
+    uint32_t clock;
+    mem_line_t line[MEM_LINES];
+} mem_lines_t;
+extern mem_lines_t *g_mem_lines;
+// dcbz: hold the zeroed (dirty) line at `phys`, allocated at `ea`, in `set`.
+void memory_line_hold(mem_lines_t *set, uint32_t phys, uint32_t ea);
+// dcbst: write the line held at `ea` to its device if dirty; it stays held.
+void memory_line_clean(uint32_t ea);
+// dcbf: write it if dirty and release it.
+void memory_line_flush(uint32_t ea);
+// dcbi: release it without writing.
+void memory_line_drop(uint32_t ea);
+// Release every line, writing none (a reset).
+void memory_lines_drop_all(mem_lines_t *set);
+// A sprint ended: a line left idle through two sprint ends is flushed,
+// standing in for the eviction that eventually writes back a line the guest
+// never flushes.  A store into the line or a dcbst of it counts as use.
+void memory_lines_age(void);
 
 #endif // GS_CPU_PPC_H

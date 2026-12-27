@@ -4,7 +4,14 @@ Third-party 3D-only **pass-through** PCI accelerator (not an Apple
 product; the Mac boards — TechWorks Power3D II, Micro Conversions Game
 Wizard — were the PC reference design with Mac drivers and a monitor
 pass-through cable). Modelled in
-[`src/core/peripherals/pci/cards/voodoo2.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2.c).
+[`src/core/peripherals/pci/cards/voodoo2.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2.c) (the register
+file, triangle setup, the BAR faces, the object model and the card kind),
+[`voodoo2_lfb.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2_lfb.c) (LFB and texture-memory addressing),
+[`voodoo2_fifo.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2_fifo.c) (the CMDFIFO engine) and
+[`voodoo2_display.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2_display.c) (the ICS5342 DAC and PLLs,
+pass-through, gamma, scanout and the VBL), sharing the card's state through
+[`voodoo2_priv.h`](../../../../../../src/core/peripherals/pci/cards/voodoo2_priv.h); the raster executor is
+`voodoo2_raster.c` and the WebGPU translator `voodoo2_gpu.c`.
 The card's hardware reference page is
 [`voodoo2.md`](../../../../../reference/hardware/pci/cards/voodoo2.md)
 (section 2 for the register file, section 3 for behaviour); this page
@@ -156,7 +163,7 @@ had no such format (1/2/4/8 indexed, 1-5-5-5, 32-bpp XRGB). Rather than
 have the card convert to a neighbouring format — which would throw away
 one bit of green on every pixel and make every golden a lossy record —
 `PIXEL_16BPP_565` was added to
-[`display.h`](../../../../../../src/core/peripherals/nubus/display.h):
+[`display.h`](../../../../../../src/core/peripherals/display.h):
 
 - big-endian byte order, matching `PIXEL_16BPP_555` (the display layer's
   convention; a card owns any byte-order conversion at its own edge);
@@ -477,7 +484,16 @@ divergence 12) and the alpha blend; everything else in
 the p.15 pipe — texture chain, chroma key, colour/alpha combine, fog,
 alpha test, dither — is the fragment shader
 ([`voodoo2.wgsl.ts`](../../../../../../app/web2/src/gpu/voodoo2.wgsl.ts)),
-written in `u32` arithmetic beside the C, stage for stage.  Pipeline
+written in `u32` arithmetic beside the C, stage for stage.  The two are
+held to one table: `tests/unit/suites/voodoo2_stages/vectors.txt` gives
+inputs and outputs of the integer stages (`combine`, the 5-6-5 pack and
+dither, the RGBA/Z/W iterators' clamp and wrap, `wfloat`, `blend_mul`,
+`tex_coord`); the unit suite runs the C stages over it, and
+`make -C tests/unit/suites/voodoo2_stages wgsl` runs the shader's own
+functions over it as compute entry points on headless Chromium's WebGPU
+(SwiftShader), in CI beside the prod smoke.  The texel fetch, the texture
+chain and the full pixel pipe need textures and the draw state, and are
+not in the table.  Pipeline
 permutations are uniform branches; the pipeline cache holds only the
 blend/depth/write-mask combinations WebGPU bakes in (five for Quake).
 Every draw binds *both* attachments, whatever its write masks: the

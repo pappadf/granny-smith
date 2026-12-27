@@ -234,7 +234,7 @@ CtlReset:
 	bsr	GrayFill
 	move.w	#0x80,csMode(a2)
 	clr.w	csPage(a2)
-	bsr	DRBaseAddr
+	bsr	BaseForMode
 	move.l	d0,csBaseAddr(a2)
 	moveq	#0,d0
 	rts
@@ -265,7 +265,7 @@ CtlSetMode:
 	move.w	d2,pvMode(a5)
 	bsr	ApplyMode
 	.endif
-	bsr	DRBaseAddr
+	bsr	BaseForMode
 	move.l	d0,csBaseAddr(a2)
 	moveq	#0,d0
 	rts
@@ -515,7 +515,7 @@ StGetMode:
 	.else
 	clr.w	csPage(a2)
 	.endif
-	bsr	DRBaseAddr
+	bsr	BaseForMode
 	move.l	d0,csBaseAddr(a2)
 	moveq	#0,d0
 	rts
@@ -590,7 +590,7 @@ StGetBase:
 	tst.w	csPage(a2)
 	bne	StParamBad
 	.endif
-	bsr	DRBaseAddr
+	bsr	BaseForMode
 	move.l	d0,csBaseAddr(a2)
 	moveq	#0,d0
 	rts
@@ -736,6 +736,32 @@ GrayLong:
 	eor.l	d5,d1                   | invert between rows (indexed only)
 	dbf	d3,GrayRow
 	bsr	SwapBack
+	rts
+
+| The personality's csBaseAddr in the form the caller's addressing mode
+| reaches: in 24-bit mode a standard-slot address $Fs0xxxxx is the 24-bit
+| address $0xxxxx (low RAM), and the slot's 1 MB is $Fssxxxxx, which the
+| ROM's tables fold back to $Fs0xxxxx on the bus.  So a base in that 1 MB
+| gets the slot number in bits 23-20 while MMU32Bit is clear (the device
+| base the Slot Manager gives an f32BitMode sResource is the 32-bit form).
+| A base already in the $Fss form, or outside standard slot space (the GC's
+| super-slot DRAM), is left as it is.
+BaseForMode:
+	bsr	DRBaseAddr
+	tst.b	MMU32Bit                | 0 = 24-bit addressing
+	bne.s	BaseForModeDone
+	move.l	d1,-(sp)
+	move.l	d0,d1
+	and.l	#0xF0F00000,d1
+	cmp.l	#0xF0000000,d1          | $Fs0xxxxx: standard slot, first MB
+	bne.s	BaseForModeKeep
+	move.l	d0,d1
+	and.l	#0x0F000000,d1
+	lsr.l	#4,d1
+	or.l	d1,d0                   | -> $Fssxxxxx
+BaseForModeKeep:
+	move.l	(sp)+,d1
+BaseForModeDone:
 	rts
 
 | Rebuild the identity gamma LUT.

@@ -50,87 +50,139 @@ enum {
 #define PD_D6P_SLOTS 12
 #define PD_D6S_SLOTS 6
 
-// The family list: X(name, slots).  Order is the id order; keep the
+// Property kinds: the flag-liveness facts (§5.1) of every id in a family,
+// declared on the family itself so a family cannot be added without them.
+//   MOVE_R  MOVE to Dn: pairs, an overwriter; can fault on a memory source
+//   MOVE_M  MOVE to memory: pairs, an overwriter that always reaches memory
+//   S7P     ea,Dn op (and TST, CMPA, MULU/MULS): pairs, an overwriter; can
+//           fault on a memory source
+//   D6P     Dn,ea / #imm,ea op (and CLR, ADDQ/SUBQ): pairs, an overwriter;
+//           can fault on a memory destination
+//   CMPM    (Ay)+,(Ax)+: pairs, an overwriter that always reaches memory
+//   BIT     BTST/BCHG/BCLR/BSET on Dn: pairs, writes Z only (no overwriter)
+//   P1      register-only op (NEG/NOT/EXT/SWAP/MOVEQ/shifts): pairs, an
+//           overwriter, never faults
+//   S7      MOVEA/ADDA/SUBA: singles, no flag result; can fault on a
+//           memory source
+//   FAULT   singles with no flag result to elide that can reach memory,
+//           raise or trap (DIV, BSR/JSR/RTS/RTD, LINK/UNLK, PEA, MOVEM, traps)
+//   NONE    singles with no flag result that never fault (branches, LEA,
+//           EXG, ABCD/SBCD, Scc, ADDQ/SUBQ to An, NOP)
+// A family whose kind is missing or misspelled does not compile, and one
+// whose slot count does not match its kind's shape list fails an assert.
+enum {
+    PD_K_MOVE_R,
+    PD_K_MOVE_M,
+    PD_K_S7P,
+    PD_K_D6P,
+    PD_K_CMPM,
+    PD_K_BIT,
+    PD_K_P1,
+    PD_K_S7,
+    PD_K_FAULT,
+    PD_K_NONE,
+};
+
+// The slot count each kind's shape list implies (0: any).
+#define PD_K_SLOTS_MOVE_R PD_S7P_SLOTS
+#define PD_K_SLOTS_MOVE_M PD_S7P_SLOTS
+#define PD_K_SLOTS_S7P    PD_S7P_SLOTS
+#define PD_K_SLOTS_D6P    PD_D6P_SLOTS
+#define PD_K_SLOTS_CMPM   2
+#define PD_K_SLOTS_BIT    2
+#define PD_K_SLOTS_P1     2
+#define PD_K_SLOTS_S7     PD_S7S_SLOTS
+#define PD_K_SLOTS_FAULT  0
+#define PD_K_SLOTS_NONE   0
+
+// The family list: X(name, slots, kind).  Order is the id order; keep the
 // executor's stamping in sync (cpu_pd_run.h uses the same names).
 // clang-format off
 #define PD_FAMILIES(X) \
     /* MOVE.sz src→dst: one family per destination shape (14 source slots each) */ \
-    X(MOVE_B_D, PD_S7P_SLOTS) X(MOVE_B_IND, PD_S7P_SLOTS) X(MOVE_B_INC, PD_S7P_SLOTS) \
-    X(MOVE_B_DEC, PD_S7P_SLOTS) X(MOVE_B_D16, PD_S7P_SLOTS) X(MOVE_B_ABS, PD_S7P_SLOTS) \
-    X(MOVE_W_D, PD_S7P_SLOTS) X(MOVE_W_IND, PD_S7P_SLOTS) X(MOVE_W_INC, PD_S7P_SLOTS) \
-    X(MOVE_W_DEC, PD_S7P_SLOTS) X(MOVE_W_D16, PD_S7P_SLOTS) X(MOVE_W_ABS, PD_S7P_SLOTS) \
-    X(MOVE_L_D, PD_S7P_SLOTS) X(MOVE_L_IND, PD_S7P_SLOTS) X(MOVE_L_INC, PD_S7P_SLOTS) \
-    X(MOVE_L_DEC, PD_S7P_SLOTS) X(MOVE_L_D16, PD_S7P_SLOTS) X(MOVE_L_ABS, PD_S7P_SLOTS) \
+    X(MOVE_B_D, PD_S7P_SLOTS, MOVE_R) X(MOVE_B_IND, PD_S7P_SLOTS, MOVE_M) X(MOVE_B_INC, PD_S7P_SLOTS, MOVE_M) \
+    X(MOVE_B_DEC, PD_S7P_SLOTS, MOVE_M) X(MOVE_B_D16, PD_S7P_SLOTS, MOVE_M) X(MOVE_B_ABS, PD_S7P_SLOTS, MOVE_M) \
+    X(MOVE_W_D, PD_S7P_SLOTS, MOVE_R) X(MOVE_W_IND, PD_S7P_SLOTS, MOVE_M) X(MOVE_W_INC, PD_S7P_SLOTS, MOVE_M) \
+    X(MOVE_W_DEC, PD_S7P_SLOTS, MOVE_M) X(MOVE_W_D16, PD_S7P_SLOTS, MOVE_M) X(MOVE_W_ABS, PD_S7P_SLOTS, MOVE_M) \
+    X(MOVE_L_D, PD_S7P_SLOTS, MOVE_R) X(MOVE_L_IND, PD_S7P_SLOTS, MOVE_M) X(MOVE_L_INC, PD_S7P_SLOTS, MOVE_M) \
+    X(MOVE_L_DEC, PD_S7P_SLOTS, MOVE_M) X(MOVE_L_D16, PD_S7P_SLOTS, MOVE_M) X(MOVE_L_ABS, PD_S7P_SLOTS, MOVE_M) \
     /* MOVEA.W/L src→An */ \
-    X(MOVEA_W, PD_S7S_SLOTS) X(MOVEA_L, PD_S7S_SLOTS) \
+    X(MOVEA_W, PD_S7S_SLOTS, S7) X(MOVEA_L, PD_S7S_SLOTS, S7) \
     /* ea,Dn arithmetic/logic/compare (pairs) */ \
-    X(ADD_B_EA_DN, PD_S7P_SLOTS) X(ADD_W_EA_DN, PD_S7P_SLOTS) X(ADD_L_EA_DN, PD_S7P_SLOTS) \
-    X(SUB_B_EA_DN, PD_S7P_SLOTS) X(SUB_W_EA_DN, PD_S7P_SLOTS) X(SUB_L_EA_DN, PD_S7P_SLOTS) \
-    X(AND_B_EA_DN, PD_S7P_SLOTS) X(AND_W_EA_DN, PD_S7P_SLOTS) X(AND_L_EA_DN, PD_S7P_SLOTS) \
-    X(OR_B_EA_DN, PD_S7P_SLOTS)  X(OR_W_EA_DN, PD_S7P_SLOTS)  X(OR_L_EA_DN, PD_S7P_SLOTS) \
-    X(CMP_B_EA_DN, PD_S7P_SLOTS) X(CMP_W_EA_DN, PD_S7P_SLOTS) X(CMP_L_EA_DN, PD_S7P_SLOTS) \
+    X(ADD_B_EA_DN, PD_S7P_SLOTS, S7P) X(ADD_W_EA_DN, PD_S7P_SLOTS, S7P) X(ADD_L_EA_DN, PD_S7P_SLOTS, S7P) \
+    X(SUB_B_EA_DN, PD_S7P_SLOTS, S7P) X(SUB_W_EA_DN, PD_S7P_SLOTS, S7P) X(SUB_L_EA_DN, PD_S7P_SLOTS, S7P) \
+    X(AND_B_EA_DN, PD_S7P_SLOTS, S7P) X(AND_W_EA_DN, PD_S7P_SLOTS, S7P) X(AND_L_EA_DN, PD_S7P_SLOTS, S7P) \
+    X(OR_B_EA_DN, PD_S7P_SLOTS, S7P)  X(OR_W_EA_DN, PD_S7P_SLOTS, S7P)  X(OR_L_EA_DN, PD_S7P_SLOTS, S7P) \
+    X(CMP_B_EA_DN, PD_S7P_SLOTS, S7P) X(CMP_W_EA_DN, PD_S7P_SLOTS, S7P) X(CMP_L_EA_DN, PD_S7P_SLOTS, S7P) \
     /* Dn,ea read-modify-write (pairs; shape D is EOR Dn,Dn) */ \
-    X(ADD_B_DN_EA, PD_D6P_SLOTS) X(ADD_W_DN_EA, PD_D6P_SLOTS) X(ADD_L_DN_EA, PD_D6P_SLOTS) \
-    X(SUB_B_DN_EA, PD_D6P_SLOTS) X(SUB_W_DN_EA, PD_D6P_SLOTS) X(SUB_L_DN_EA, PD_D6P_SLOTS) \
-    X(AND_B_DN_EA, PD_D6P_SLOTS) X(AND_W_DN_EA, PD_D6P_SLOTS) X(AND_L_DN_EA, PD_D6P_SLOTS) \
-    X(OR_B_DN_EA, PD_D6P_SLOTS)  X(OR_W_DN_EA, PD_D6P_SLOTS)  X(OR_L_DN_EA, PD_D6P_SLOTS) \
-    X(EOR_B_DN_EA, PD_D6P_SLOTS) X(EOR_W_DN_EA, PD_D6P_SLOTS) X(EOR_L_DN_EA, PD_D6P_SLOTS) \
+    X(ADD_B_DN_EA, PD_D6P_SLOTS, D6P) X(ADD_W_DN_EA, PD_D6P_SLOTS, D6P) X(ADD_L_DN_EA, PD_D6P_SLOTS, D6P) \
+    X(SUB_B_DN_EA, PD_D6P_SLOTS, D6P) X(SUB_W_DN_EA, PD_D6P_SLOTS, D6P) X(SUB_L_DN_EA, PD_D6P_SLOTS, D6P) \
+    X(AND_B_DN_EA, PD_D6P_SLOTS, D6P) X(AND_W_DN_EA, PD_D6P_SLOTS, D6P) X(AND_L_DN_EA, PD_D6P_SLOTS, D6P) \
+    X(OR_B_DN_EA, PD_D6P_SLOTS, D6P)  X(OR_W_DN_EA, PD_D6P_SLOTS, D6P)  X(OR_L_DN_EA, PD_D6P_SLOTS, D6P) \
+    X(EOR_B_DN_EA, PD_D6P_SLOTS, D6P) X(EOR_W_DN_EA, PD_D6P_SLOTS, D6P) X(EOR_L_DN_EA, PD_D6P_SLOTS, D6P) \
     /* #imm,ea (pairs) */ \
-    X(ADDI_B, PD_D6P_SLOTS) X(ADDI_W, PD_D6P_SLOTS) X(ADDI_L, PD_D6P_SLOTS) \
-    X(SUBI_B, PD_D6P_SLOTS) X(SUBI_W, PD_D6P_SLOTS) X(SUBI_L, PD_D6P_SLOTS) \
-    X(ANDI_B, PD_D6P_SLOTS) X(ANDI_W, PD_D6P_SLOTS) X(ANDI_L, PD_D6P_SLOTS) \
-    X(ORI_B, PD_D6P_SLOTS)  X(ORI_W, PD_D6P_SLOTS)  X(ORI_L, PD_D6P_SLOTS) \
-    X(EORI_B, PD_D6P_SLOTS) X(EORI_W, PD_D6P_SLOTS) X(EORI_L, PD_D6P_SLOTS) \
-    X(CMPI_B, PD_D6P_SLOTS) X(CMPI_W, PD_D6P_SLOTS) X(CMPI_L, PD_D6P_SLOTS) \
+    X(ADDI_B, PD_D6P_SLOTS, D6P) X(ADDI_W, PD_D6P_SLOTS, D6P) X(ADDI_L, PD_D6P_SLOTS, D6P) \
+    X(SUBI_B, PD_D6P_SLOTS, D6P) X(SUBI_W, PD_D6P_SLOTS, D6P) X(SUBI_L, PD_D6P_SLOTS, D6P) \
+    X(ANDI_B, PD_D6P_SLOTS, D6P) X(ANDI_W, PD_D6P_SLOTS, D6P) X(ANDI_L, PD_D6P_SLOTS, D6P) \
+    X(ORI_B, PD_D6P_SLOTS, D6P)  X(ORI_W, PD_D6P_SLOTS, D6P)  X(ORI_L, PD_D6P_SLOTS, D6P) \
+    X(EORI_B, PD_D6P_SLOTS, D6P) X(EORI_W, PD_D6P_SLOTS, D6P) X(EORI_L, PD_D6P_SLOTS, D6P) \
+    X(CMPI_B, PD_D6P_SLOTS, D6P) X(CMPI_W, PD_D6P_SLOTS, D6P) X(CMPI_L, PD_D6P_SLOTS, D6P) \
     /* ADDQ/SUBQ #q,ea (pairs) and #q,An (singles, no flags) */ \
-    X(ADDQ_B, PD_D6P_SLOTS) X(ADDQ_W, PD_D6P_SLOTS) X(ADDQ_L, PD_D6P_SLOTS) \
-    X(SUBQ_B, PD_D6P_SLOTS) X(SUBQ_W, PD_D6P_SLOTS) X(SUBQ_L, PD_D6P_SLOTS) \
-    X(ADDQ_AN, 1) X(SUBQ_AN, 1) \
+    X(ADDQ_B, PD_D6P_SLOTS, D6P) X(ADDQ_W, PD_D6P_SLOTS, D6P) X(ADDQ_L, PD_D6P_SLOTS, D6P) \
+    X(SUBQ_B, PD_D6P_SLOTS, D6P) X(SUBQ_W, PD_D6P_SLOTS, D6P) X(SUBQ_L, PD_D6P_SLOTS, D6P) \
+    X(ADDQ_AN, 1, NONE) X(SUBQ_AN, 1, NONE) \
     /* ADDA/SUBA (singles) and CMPA (pairs) */ \
-    X(ADDA_W, PD_S7S_SLOTS) X(ADDA_L, PD_S7S_SLOTS) X(SUBA_W, PD_S7S_SLOTS) X(SUBA_L, PD_S7S_SLOTS) \
-    X(CMPA_W, PD_S7P_SLOTS) X(CMPA_L, PD_S7P_SLOTS) \
+    X(ADDA_W, PD_S7S_SLOTS, S7) X(ADDA_L, PD_S7S_SLOTS, S7) X(SUBA_W, PD_S7S_SLOTS, S7) X(SUBA_L, PD_S7S_SLOTS, S7) \
+    X(CMPA_W, PD_S7P_SLOTS, S7P) X(CMPA_L, PD_S7P_SLOTS, S7P) \
     /* TST (pairs, pure flag), CLR (pairs) */ \
-    X(TST_B, PD_S7P_SLOTS) X(TST_W, PD_S7P_SLOTS) X(TST_L, PD_S7P_SLOTS) \
-    X(CLR_B, PD_D6P_SLOTS) X(CLR_W, PD_D6P_SLOTS) X(CLR_L, PD_D6P_SLOTS) \
+    X(TST_B, PD_S7P_SLOTS, S7P) X(TST_W, PD_S7P_SLOTS, S7P) X(TST_L, PD_S7P_SLOTS, S7P) \
+    X(CLR_B, PD_D6P_SLOTS, D6P) X(CLR_W, PD_D6P_SLOTS, D6P) X(CLR_L, PD_D6P_SLOTS, D6P) \
     /* register-only unaries (pairs) */ \
-    X(NEG_B_D, 2) X(NEG_W_D, 2) X(NEG_L_D, 2) X(NOT_B_D, 2) X(NOT_W_D, 2) X(NOT_L_D, 2) \
-    X(EXT_W, 2) X(EXT_L, 2) X(EXTB_L, 2) X(SWAP, 2) X(MOVEQ, 2) \
+    X(NEG_B_D, 2, P1) X(NEG_W_D, 2, P1) X(NEG_L_D, 2, P1) X(NOT_B_D, 2, P1) X(NOT_W_D, 2, P1) X(NOT_L_D, 2, P1) \
+    X(EXT_W, 2, P1) X(EXT_L, 2, P1) X(EXTB_L, 2, P1) X(SWAP, 2, P1) X(MOVEQ, 2, P1) \
     /* shifts and rotates by immediate (pairs) and by register (pairs) */ \
-    X(ASL_B_I, 2) X(ASL_W_I, 2) X(ASL_L_I, 2) X(ASR_B_I, 2) X(ASR_W_I, 2) X(ASR_L_I, 2) \
-    X(LSL_B_I, 2) X(LSL_W_I, 2) X(LSL_L_I, 2) X(LSR_B_I, 2) X(LSR_W_I, 2) X(LSR_L_I, 2) \
-    X(ROL_B_I, 2) X(ROL_W_I, 2) X(ROL_L_I, 2) X(ROR_B_I, 2) X(ROR_W_I, 2) X(ROR_L_I, 2) \
-    X(ASL_B_R, 2) X(ASL_W_R, 2) X(ASL_L_R, 2) X(ASR_B_R, 2) X(ASR_W_R, 2) X(ASR_L_R, 2) \
-    X(LSL_B_R, 2) X(LSL_W_R, 2) X(LSL_L_R, 2) X(LSR_B_R, 2) X(LSR_W_R, 2) X(LSR_L_R, 2) \
-    X(ROL_B_R, 2) X(ROL_W_R, 2) X(ROL_L_R, 2) X(ROR_B_R, 2) X(ROR_W_R, 2) X(ROR_L_R, 2) \
+    X(ASL_B_I, 2, P1) X(ASL_W_I, 2, P1) X(ASL_L_I, 2, P1) X(ASR_B_I, 2, P1) X(ASR_W_I, 2, P1) X(ASR_L_I, 2, P1) \
+    X(LSL_B_I, 2, P1) X(LSL_W_I, 2, P1) X(LSL_L_I, 2, P1) X(LSR_B_I, 2, P1) X(LSR_W_I, 2, P1) X(LSR_L_I, 2, P1) \
+    X(ROL_B_I, 2, P1) X(ROL_W_I, 2, P1) X(ROL_L_I, 2, P1) X(ROR_B_I, 2, P1) X(ROR_W_I, 2, P1) X(ROR_L_I, 2, P1) \
+    X(ASL_B_R, 2, P1) X(ASL_W_R, 2, P1) X(ASL_L_R, 2, P1) X(ASR_B_R, 2, P1) X(ASR_W_R, 2, P1) X(ASR_L_R, 2, P1) \
+    X(LSL_B_R, 2, P1) X(LSL_W_R, 2, P1) X(LSL_L_R, 2, P1) X(LSR_B_R, 2, P1) X(LSR_W_R, 2, P1) X(LSR_L_R, 2, P1) \
+    X(ROL_B_R, 2, P1) X(ROL_W_R, 2, P1) X(ROL_L_R, 2, P1) X(ROR_B_R, 2, P1) X(ROR_W_R, 2, P1) X(ROR_L_R, 2, P1) \
     /* multiply (pairs) and divide (singles) */ \
-    X(MULU_W, PD_S7P_SLOTS) X(MULS_W, PD_S7P_SLOTS) X(DIVU_W, PD_S7S_SLOTS) X(DIVS_W, PD_S7S_SLOTS) \
+    X(MULU_W, PD_S7P_SLOTS, S7P) X(MULS_W, PD_S7P_SLOTS, S7P) X(DIVU_W, PD_S7S_SLOTS, FAULT) X(DIVS_W, PD_S7S_SLOTS, FAULT) \
     /* bit operations on Dn (pairs) */ \
-    X(BTST_I_D, 2) X(BCHG_I_D, 2) X(BCLR_I_D, 2) X(BSET_I_D, 2) \
-    X(BTST_D_D, 2) X(BCHG_D_D, 2) X(BCLR_D_D, 2) X(BSET_D_D, 2) \
+    X(BTST_I_D, 2, BIT) X(BCHG_I_D, 2, BIT) X(BCLR_I_D, 2, BIT) X(BSET_I_D, 2, BIT) \
+    X(BTST_D_D, 2, BIT) X(BCHG_D_D, 2, BIT) X(BCLR_D_D, 2, BIT) X(BSET_D_D, 2, BIT) \
     /* CMPM (pairs), EXG / ABCD / SBCD (singles) */ \
-    X(CMPM_B, 2) X(CMPM_W, 2) X(CMPM_L, 2) X(EXG_DD, 1) X(EXG_AA, 1) X(EXG_DA, 1) X(ABCD_DD, 1) X(SBCD_DD, 1) \
+    X(CMPM_B, 2, CMPM) X(CMPM_W, 2, CMPM) X(CMPM_L, 2, CMPM) X(EXG_DD, 1, NONE) X(EXG_AA, 1, NONE) X(EXG_DA, 1, NONE) X(ABCD_DD, 1, NONE) X(SBCD_DD, 1, NONE) \
     /* branches: Bcc.B/W by condition (0 = BRA; 2..15), each _IN and _OUT */ \
-    X(BCC_B_IN, 16) X(BCC_B_OUT, 16) X(BCC_W_IN, 16) X(BCC_W_OUT, 16) \
-    X(BSR_B_IN, 1) X(BSR_B_OUT, 1) X(BSR_W_IN, 1) X(BSR_W_OUT, 1) \
-    X(DBF_IN, 1) X(DBF_OUT, 1) X(DBCC_IN, 1) X(DBCC_OUT, 1) \
-    X(JMP_IND, 1) X(JMP_D16, 1) X(JMP_ABS, 1) X(JSR_IND, 1) X(JSR_D16, 1) X(JSR_ABS, 1) \
-    X(RTS, 1) X(RTD, 1) X(NOP, 1) X(UNLK, 1) X(LINK_W, 1) X(LINK_L, 1) \
-    X(PEA_IND, 1) X(PEA_D16, 1) X(PEA_ABS, 1) X(LEA_IND, 1) X(LEA_D16, 1) X(LEA_ABS, 1) \
+    X(BCC_B_IN, 16, NONE) X(BCC_B_OUT, 16, NONE) X(BCC_W_IN, 16, NONE) X(BCC_W_OUT, 16, NONE) \
+    X(BSR_B_IN, 1, FAULT) X(BSR_B_OUT, 1, FAULT) X(BSR_W_IN, 1, FAULT) X(BSR_W_OUT, 1, FAULT) \
+    X(DBF_IN, 1, NONE) X(DBF_OUT, 1, NONE) X(DBCC_IN, 1, NONE) X(DBCC_OUT, 1, NONE) \
+    X(JMP_IND, 1, NONE) X(JMP_D16, 1, NONE) X(JMP_ABS, 1, NONE) X(JSR_IND, 1, FAULT) X(JSR_D16, 1, FAULT) X(JSR_ABS, 1, FAULT) \
+    X(RTS, 1, FAULT) X(RTD, 1, FAULT) X(NOP, 1, NONE) X(UNLK, 1, FAULT) X(LINK_W, 1, FAULT) X(LINK_L, 1, FAULT) \
+    X(PEA_IND, 1, FAULT) X(PEA_D16, 1, FAULT) X(PEA_ABS, 1, FAULT) X(LEA_IND, 1, NONE) X(LEA_D16, 1, NONE) X(LEA_ABS, 1, NONE) \
     /* MOVEM.W/L: registers→memory (predec, (An), (d16,An)) and memory→registers (postinc, (An), (d16,An)) */ \
-    X(MOVEM_W_R_DEC, 1) X(MOVEM_W_R_IND, 1) X(MOVEM_W_R_D16, 1) X(MOVEM_W_INC_R, 1) X(MOVEM_W_IND_R, 1) X(MOVEM_W_D16_R, 1) \
-    X(MOVEM_L_R_DEC, 1) X(MOVEM_L_R_IND, 1) X(MOVEM_L_R_D16, 1) X(MOVEM_L_INC_R, 1) X(MOVEM_L_IND_R, 1) X(MOVEM_L_D16_R, 1) \
+    X(MOVEM_W_R_DEC, 1, FAULT) X(MOVEM_W_R_IND, 1, FAULT) X(MOVEM_W_R_D16, 1, FAULT) X(MOVEM_W_INC_R, 1, FAULT) X(MOVEM_W_IND_R, 1, FAULT) X(MOVEM_W_D16_R, 1, FAULT) \
+    X(MOVEM_L_R_DEC, 1, FAULT) X(MOVEM_L_R_IND, 1, FAULT) X(MOVEM_L_R_D16, 1, FAULT) X(MOVEM_L_INC_R, 1, FAULT) X(MOVEM_L_IND_R, 1, FAULT) X(MOVEM_L_D16_R, 1, FAULT) \
     /* Scc Dn (condition in b), A-line trap, TRAP #n */ \
-    X(SCC_D, 1) X(ATRAP, 1) X(TRAP, 1)
+    X(SCC_D, 1, NONE) X(ATRAP, 1, FAULT) X(TRAP, 1, FAULT)
 // clang-format on
 
 // The id enum: PDF_<family> is the family's first id; PDF_<family>_END its last.
 enum {
     PD_T0_FIRST = T1_END - 1, // so the first family starts at T1_END
-#define X(name, slots) PDF_##name, PDF_##name##_END = PDF_##name + (slots) - 1,
+#define X(name, slots, kind) PDF_##name, PDF_##name##_END = PDF_##name + (slots) - 1,
     PD_FAMILIES(X)
 #undef X
         PD_ID_END, // one past the last id
 };
+
+// Every family's slot count matches the shape list its kind implies.
+#define X(name, slots, kind)                                                                                           \
+    _Static_assert(PD_K_SLOTS_##kind == 0 || PD_K_SLOTS_##kind == (slots),                                             \
+                   #name ": slot count does not match kind " #kind);
+PD_FAMILIES(X)
+#undef X
 
 _Static_assert(PD_ID_END < 65536, "68K predecode id space overflow");
 #define PD_ID_COUNT ((uint32_t)PD_ID_END)
@@ -141,8 +193,8 @@ _Static_assert(PD_ID_END < 65536, "68K predecode id space overflow");
 #define PD_ID_S7S(fam, shape) ((uint16_t)(PDF_##fam + (shape)))
 
 // === Per-id properties (the elision pass, §5.1) ===
-// Declared next to the handlers by kind (cpu.c builds the table from the
-// family list); T1 and control ids carry the conservative bits.
+// Declared per family by its kind in PD_FAMILIES (cpu.c expands the list
+// into the table); T1 and control ids carry the conservative bits.
 enum {
     PD_P_WNZVC = 1 << 0, // writes N,Z,V,C unconditionally and reads none of them (an overwriter)
     PD_P_CANFAULT = 1 << 1, // may reach memory, raise or trap before its flags are written

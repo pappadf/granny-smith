@@ -70,16 +70,17 @@ ASP_EV(asp_ev_attention, "attention", LOG_INSTANT, "An attention to the workstat
 
 // Logs a command's reply, held until the frames that carry it are through
 // (atalk_log_end): the command's span ends with its answer on the wire
-static void asp_log_reply(uint32_t span, uint8_t func, uint8_t sess, uint8_t node, unsigned seq, uint32_t result) {
-    atalk_log_end(&asp_ev_reply, atalk_asp_object(), span, 0, (unsigned)atalk_log_pkt(), 1u, (unsigned)ATALK_HOST_NODE,
-                  (unsigned)node, (unsigned)sess, seq, (unsigned)func, (unsigned)result);
+static void asp_log_reply(struct atalk_conn *conn, uint32_t span, uint8_t func, uint8_t sess, uint8_t node,
+                          unsigned seq, uint32_t result) {
+    atalk_log_end(conn, &asp_ev_reply, atalk_asp_object(), span, 0, (unsigned)atalk_log_pkt(conn), 1u,
+                  (unsigned)ATALK_HOST_NODE, (unsigned)node, (unsigned)sess, seq, (unsigned)func, (unsigned)result);
 }
 
 // Logs an ASP event of session `s` (or `sess` on `node` when it has none)
-static uint32_t asp_log(log_event_t *ev, uint32_t span, uint32_t parent, int dir, uint8_t func, uint8_t sess,
-                        uint8_t node, unsigned seq, uint32_t result) {
+static uint32_t asp_log(struct atalk_conn *conn, log_event_t *ev, uint32_t span, uint32_t parent, int dir, uint8_t func,
+                        uint8_t sess, uint8_t node, unsigned seq, uint32_t result) {
     unsigned src = dir == 0 ? node : ATALK_HOST_NODE, dst = dir == 0 ? ATALK_HOST_NODE : node;
-    return log_event_span(ev, atalk_asp_object(), span, parent, (unsigned)atalk_log_pkt(), (unsigned)dir, src, dst,
+    return log_event_span(ev, atalk_asp_object(), span, parent, (unsigned)atalk_log_pkt(conn), (unsigned)dir, src, dst,
                           (unsigned)sess, seq, (unsigned)func, (unsigned)result);
 }
 
@@ -135,6 +136,7 @@ struct asp_session {
     uint64_t last_tickle_ns; // guest time of the last Tickle sent to it
     asp_write_t *write; // an SPWrite waiting for its WriteContinue
     asp_service_t *service; // the server the session was opened with
+    asp_link_t *link; // the connection's sessions it is one of
 };
 
 #define MAX_ASP_SESS ATALK_ASP_MAX_SESSIONS
@@ -156,6 +158,13 @@ typedef struct {
 } asp_deferred_t;
 
 struct asp_link {
+    struct atalk_conn *conn; // the connection the sessions are on
+    asp_server_t *server; // the network's ASP, whose services the sessions use
+    asp_link_t *next; // the server's other links
+    // Commands are being run (a deferred replay asked for meanwhile waits for
+    // the outermost to be answered).
+    int running;
+    bool retry_wanted;
     asp_session_t sessions[MAX_ASP_SESS];
     uint32_t next_sess_ref; // atalk_id_alloc cursors
     uint32_t next_sess_id;
@@ -165,11 +174,9 @@ struct asp_link {
     uint8_t reply_buf[ATP_MAX_RESPONSE_FRAGMENTS * ATP_MAX_ATP_PAYLOAD];
 };
 
-// The link of the connection plugged into the network, NULL while none is.
-static asp_link_t *g_asp;
-
 static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx);
-static void asp_arm_session_sweep(void);
+static void asp_arm_session_sweep(asp_link_t *link);
+static void asp_link_retry_deferred(asp_link_t *link);
 static void asp_sweep_cb(void *source, uint64_t data);
 
 // === The clients ==============================================================
@@ -185,34 +192,17 @@ struct asp_service {
 
 // ASP's part of the network: the servers whose sessions it carries.
 struct asp_server {
+    atalk_network_t *net; // whose ATP sockets the services take
     asp_service_t services[ASP_MAX_SERVICES];
+    asp_link_t *links; // every connection's part (asp_link_new), each serving its sessions
 };
 
 // The network's, set by asp_init.
 static asp_server_t *g_asp_server;
 
-// Commands are being run (a deferred replay asked for meanwhile waits for
-// the outermost to be answered).
-static int g_asp_running;
-static bool g_asp_retry_wanted;
-
 void asp_set_client(const asp_client_t *client, void *ctx) {
     g_asp_server->services[0].client = client;
     g_asp_server->services[0].client_ctx = client ? ctx : NULL;
-}
-
-// The workstation node of the command running now (0: none)
-static uint8_t g_asp_cmd_node;
-
-uint8_t asp_command_node(void) {
-    return g_asp_cmd_node;
-}
-
-// The span id the running command's call opens with (0: none)
-static uint32_t g_asp_call_span;
-
-uint32_t asp_command_call_span(void) {
-    return g_asp_call_span;
 }
 
 // A span id for the call a command of `svc` will run, when its client logs calls
@@ -225,46 +215,48 @@ static uint32_t asp_client_call_span(const asp_service_t *svc) {
 // Opens a command's span: `span` is the id ATP's treq already names as
 // parent (0: take one), inside the call `call` (0: the span open now)
 static uint32_t asp_open_command(asp_session_t *s, const atp_packet_t *atp, uint8_t func, uint32_t call) {
-    return asp_log(&asp_ev_cmd, atp->parent, call ? call : atalk_log_parent(), 0, func, s->sess_id, s->client_node,
-                   RD_BE16(&atp->user[2]), 0);
+    struct atalk_conn *conn = s->link->conn;
+    return asp_log(conn, &asp_ev_cmd, atp->parent, call ? call : atalk_log_parent(conn), 0, func, s->sess_id,
+                   s->client_node, RD_BE16(&atp->user[2]), 0);
 }
 
-// Runs one command of a session with workstation `node` through the
-// service's client: inside the command's span, its call opening with `call`
-static uint32_t asp_client_command(asp_service_t *svc, uint16_t session_ref, uint8_t node, uint8_t opcode,
-                                   const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len,
-                                   uint32_t span, uint32_t call) {
+// The session's context for its client: its connection and workstation
+static asp_call_t asp_session_call(const asp_session_t *s, uint32_t call_span) {
+    return (asp_call_t){.conn = s->link->conn, .node = s->client_node, .call_span = call_span};
+}
+
+// Runs one command of session `s` through its service's client: inside the
+// command's span, its call opening with `call`
+static uint32_t asp_client_command(asp_session_t *s, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
+                                   int out_max, int *out_len, uint32_t span, uint32_t call) {
     *out_len = 0;
+    asp_service_t *svc = s->service;
     if (!svc->client || !svc->client->on_command)
         return AFPERR_CallNotSupported; // nothing serves commands
-    g_asp_running++;
-    uint32_t prev = atalk_log_set_parent(span); // requests the call starts are the command's
-    uint8_t prev_node = g_asp_cmd_node; // a replay may nest inside another command
-    uint32_t prev_call = g_asp_call_span;
-    g_asp_cmd_node = node;
-    g_asp_call_span = call;
-    uint32_t r = svc->client->on_command(svc->client_ctx, session_ref, opcode, in, in_len, out, out_max, out_len);
-    g_asp_call_span = prev_call;
-    g_asp_cmd_node = prev_node;
-    atalk_log_set_parent(prev);
-    g_asp_running--;
+    asp_link_t *link = s->link;
+    link->running++;
+    uint32_t prev = atalk_log_set_parent(link->conn, span); // requests the call starts are the command's
+    asp_call_t ctx = asp_session_call(s, call);
+    uint32_t r = svc->client->on_command(svc->client_ctx, &ctx, s->sess_ref, opcode, in, in_len, out, out_max, out_len);
+    atalk_log_set_parent(link->conn, prev);
+    link->running--;
     return r;
 }
 
 // === Sessions ===================================================================
 
 static bool sess_ref_in_use(uint32_t ref, const void *ctx) {
-    (void)ctx;
+    const asp_link_t *link = ctx;
     for (int i = 0; i < MAX_ASP_SESS; i++)
-        if (g_asp->sessions[i].in_use && g_asp->sessions[i].sess_ref == ref)
+        if (link->sessions[i].in_use && link->sessions[i].sess_ref == ref)
             return true;
     return false;
 }
 
 static bool sess_id_in_use(uint32_t id, const void *ctx) {
-    (void)ctx;
+    const asp_link_t *link = ctx;
     for (int i = 0; i < MAX_ASP_SESS; i++)
-        if (g_asp->sessions[i].in_use && g_asp->sessions[i].sess_id == id)
+        if (link->sessions[i].in_use && link->sessions[i].sess_id == id)
             return true;
     return false;
 }
@@ -275,21 +267,21 @@ static bool sess_id_in_use(uint32_t id, const void *ctx) {
 // session.  It used to be the low byte of a 16-bit counter, so two live
 // sessions 256 opens apart shared it, and any node could drive any session by
 // guessing one byte.
-static asp_session_t *asp_find(uint8_t sess_id, const ddp_header_t *ddp) {
+static asp_session_t *asp_find(asp_link_t *link, uint8_t sess_id, const ddp_header_t *ddp) {
+    if (!link)
+        return NULL;
     for (int i = 0; i < MAX_ASP_SESS; i++) {
-        asp_session_t *s = &g_asp->sessions[i];
+        asp_session_t *s = &link->sessions[i];
         if (s->in_use && s->sess_id == sess_id && s->client_node == ddp->llap.src)
             return s;
     }
     return NULL;
 }
 
-static asp_session_t *asp_by_ref(uint16_t ref) {
-    if (!g_asp)
-        return NULL;
+static asp_session_t *asp_by_ref(asp_link_t *link, uint16_t ref) {
     for (int i = 0; i < MAX_ASP_SESS; i++)
-        if (g_asp->sessions[i].in_use && g_asp->sessions[i].sess_ref == ref)
-            return &g_asp->sessions[i];
+        if (link->sessions[i].in_use && link->sessions[i].sess_ref == ref)
+            return &link->sessions[i];
     return NULL;
 }
 
@@ -302,7 +294,8 @@ static void asp_session_release(asp_session_t *s) {
         return;
     uint16_t ref = s->sess_ref;
     asp_write_t *w = s->write;
-    asp_log(&asp_ev_close, 0, 0, 1, ASP_CLOSE_SESS, s->sess_id, s->client_node, 0, 0);
+    asp_link_t *link = s->link;
+    asp_log(link->conn, &asp_ev_close, 0, 0, 1, ASP_CLOSE_SESS, s->sess_id, s->client_node, 0, 0);
     s->write = NULL;
     s->in_use = false;
     if (w) {
@@ -310,11 +303,13 @@ static void asp_session_release(asp_session_t *s) {
         atp_request_cancel(w->request); // completes it; asp_wc_on_complete frees it
     }
     for (int i = 0; i < ASP_MAX_DEFERRED; i++) // its deferred commands are nobody's now
-        if (g_asp->deferred[i].in_use && g_asp->deferred[i].sess_ref == ref)
-            g_asp->deferred[i].in_use = false;
+        if (link->deferred[i].in_use && link->deferred[i].sess_ref == ref)
+            link->deferred[i].in_use = false;
     asp_service_t *svc = s->service;
-    if (svc && svc->client && svc->client->on_close)
-        svc->client->on_close(svc->client_ctx, ref);
+    if (svc && svc->client && svc->client->on_close) {
+        asp_call_t ctx = asp_session_call(s, 0);
+        svc->client->on_close(svc->client_ctx, &ctx, ref);
+    }
 }
 
 // Session numbering travels in the connection's checkpoint block.
@@ -336,14 +331,17 @@ int atalk_asp_session_max(void) {
     return MAX_ASP_SESS;
 }
 
-bool atalk_asp_session_in_use(int index) {
-    return g_asp && index >= 0 && index < MAX_ASP_SESS && g_asp->sessions[index].in_use;
+// The sessions of `conn` (none for a connection that has no ASP part)
+bool atalk_asp_session_in_use(const struct atalk_conn *conn, int index) {
+    const asp_link_t *link = conn ? atalk_conn_asp(conn) : NULL;
+    return link && index >= 0 && index < MAX_ASP_SESS && link->sessions[index].in_use;
 }
 
-bool atalk_asp_session_info(int index, atalk_session_info_t *out) {
-    if (!atalk_asp_session_in_use(index) || !out)
+bool atalk_asp_session_info(const struct atalk_conn *conn, int index, atalk_session_info_t *out) {
+    if (!atalk_asp_session_in_use(conn, index) || !out)
         return false;
-    const asp_session_t *s = &g_asp->sessions[index];
+    const asp_session_t *s = &atalk_conn_asp(conn)->sessions[index];
+    asp_call_t ctx = asp_session_call(s, 0);
     memset(out, 0, sizeof(*out));
     out->session_ref = s->sess_ref;
     out->client_node = s->client_node;
@@ -351,12 +349,13 @@ bool atalk_asp_session_info(int index, atalk_session_info_t *out) {
     const asp_service_t *svc = s->service;
     out->server_socket = svc ? svc->socket : 0;
     const char *ver = (svc && svc->client && svc->client->session_version)
-                          ? svc->client->session_version(svc->client_ctx, s->sess_ref)
+                          ? svc->client->session_version(svc->client_ctx, &ctx, s->sess_ref)
                           : NULL;
     snprintf(out->afp_version, sizeof(out->afp_version), "%s", ver ? ver : "");
-    out->open_forks =
-        (svc && svc->client && svc->client->open_forks) ? svc->client->open_forks(svc->client_ctx, s->sess_ref) : 0;
-    uint64_t now = atalk_now_ns();
+    out->open_forks = (svc && svc->client && svc->client->open_forks)
+                          ? svc->client->open_forks(svc->client_ctx, &ctx, s->sess_ref)
+                          : 0;
+    uint64_t now = atalk_now_ns(conn);
     out->idle_ns = (now > s->last_activity_ns) ? (now - s->last_activity_ns) : 0;
     return true;
 }
@@ -379,57 +378,51 @@ static int asp_send_to_workstation(asp_session_t *s, const uint8_t user[4], int 
         .retry_limit = retry_limit,
         .one_way = one_way,
     };
-    return atp_request_submit(&params, NULL, NULL) ? 0 : -1;
+    return atp_request_submit(s->link->conn, &params, NULL, NULL) ? 0 : -1;
 }
 
 // Send an ASP Attention to one session.  The code travels in the ATP user
 // bytes (AFP_21_22 Table 1-7 for the code values).
-int atalk_asp_send_attention(uint16_t session_ref, uint16_t code) {
-    asp_session_t *s = asp_by_ref(session_ref);
-    if (!s)
-        return -1;
+static int asp_send_attention(asp_session_t *s, uint16_t code) {
     const uint8_t user[4] = {ASP_ATTENTION, s->sess_id, (uint8_t)(code >> 8), (uint8_t)code};
     LOG(4, "ASP Attention: session=0x%02X code=0x%04X → node=%u socket=%u", s->sess_id, code, s->client_node, s->wss);
     int rc = asp_send_to_workstation(s, user, 2, false);
-    asp_log(&asp_ev_attention, 0, 0, 1, ASP_ATTENTION, s->sess_id, s->client_node, 0, code);
+    asp_log(s->link->conn, &asp_ev_attention, 0, 0, 1, ASP_ATTENTION, s->sess_id, s->client_node, 0, code);
     return rc;
 }
 
-void atalk_asp_broadcast_attention(uint16_t code) {
-    if (!g_asp)
+void atalk_asp_close_all_sessions(asp_link_t *link) {
+    if (!link)
         return;
     for (int i = 0; i < MAX_ASP_SESS; i++)
-        if (g_asp->sessions[i].in_use)
-            atalk_asp_send_attention(g_asp->sessions[i].sess_ref, code);
+        asp_session_release(&link->sessions[i]);
 }
 
-void atalk_asp_close_all_sessions(void) {
-    if (!g_asp)
-        return;
-    for (int i = 0; i < MAX_ASP_SESS; i++)
-        asp_session_release(&g_asp->sessions[i]);
-}
-
+// A service's sessions are on every connection the server serves
 void asp_service_broadcast_attention(int service, uint16_t code) {
-    if (!g_asp || service < 0 || service >= ASP_MAX_SERVICES)
+    if (service < 0 || service >= ASP_MAX_SERVICES)
         return;
-    for (int i = 0; i < MAX_ASP_SESS; i++)
-        if (g_asp->sessions[i].in_use && g_asp->sessions[i].service == &g_asp_server->services[service])
-            atalk_asp_send_attention(g_asp->sessions[i].sess_ref, code);
+    const asp_service_t *svc = &g_asp_server->services[service];
+    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+        for (int i = 0; i < MAX_ASP_SESS; i++)
+            if (link->sessions[i].in_use && link->sessions[i].service == svc)
+                asp_send_attention(&link->sessions[i], code);
 }
 
 void asp_service_close_sessions(int service) {
-    if (!g_asp || service < 0 || service >= ASP_MAX_SERVICES)
+    if (service < 0 || service >= ASP_MAX_SERVICES)
         return;
-    for (int i = 0; i < MAX_ASP_SESS; i++)
-        if (g_asp->sessions[i].service == &g_asp_server->services[service])
-            asp_session_release(&g_asp->sessions[i]);
+    const asp_service_t *svc = &g_asp_server->services[service];
+    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+        for (int i = 0; i < MAX_ASP_SESS; i++)
+            if (link->sessions[i].service == svc)
+                asp_session_release(&link->sessions[i]);
 }
 
 // Whether a command of the session is deferred: the server owes it an answer.
 static bool asp_session_waiting(const asp_session_t *s) {
     for (int i = 0; i < ASP_MAX_DEFERRED; i++)
-        if (g_asp->deferred[i].in_use && g_asp->deferred[i].sess_ref == s->sess_ref)
+        if (s->link->deferred[i].in_use && s->link->deferred[i].sess_ref == s->sess_ref)
             return true;
     return false;
 }
@@ -440,10 +433,10 @@ static bool asp_session_waiting(const asp_session_t *s) {
 // retrying the command, but the retries are ATP duplicates the XO cache
 // takes, and the workstation's own tickles can be far apart.  This closed
 // sessions whose folder listing or file took two minutes to come.
-static void asp_expire_sessions(void) {
-    uint64_t now = atalk_now_ns();
+static void asp_expire_sessions(asp_link_t *link) {
+    uint64_t now = atalk_now_ns(link->conn);
     for (int i = 0; i < MAX_ASP_SESS; i++) {
-        asp_session_t *s = &g_asp->sessions[i];
+        asp_session_t *s = &link->sessions[i];
         if (s->in_use && asp_session_waiting(s))
             s->last_activity_ns = now;
         if (!s->in_use || now < s->last_activity_ns + ASP_SESSION_TIMEOUT_NS)
@@ -459,16 +452,16 @@ static void asp_expire_sessions(void) {
 // and a workstation that hears nothing for two minutes closes the session
 // ("the file server's connection has unexpectedly closed down").  A Tickle
 // gets no response; one try each time is enough.
-static void asp_tickle_sessions(void) {
-    uint64_t now = atalk_now_ns();
+static void asp_tickle_sessions(asp_link_t *link) {
+    uint64_t now = atalk_now_ns(link->conn);
     for (int i = 0; i < MAX_ASP_SESS; i++) {
-        asp_session_t *s = &g_asp->sessions[i];
+        asp_session_t *s = &link->sessions[i];
         if (!s->in_use || now < s->last_tickle_ns + ASP_TICKLE_NS)
             continue;
         const uint8_t user[4] = {ASP_TICKLE, s->sess_id, 0, 0};
         LOG(6, "ASP Tickle: session=0x%02X → node=%u socket=%u", s->sess_id, s->client_node, s->wss);
         asp_send_to_workstation(s, user, 0, true); // nothing answers a Tickle
-        asp_log(&asp_ev_tickle, 0, 0, 1, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
+        asp_log(link->conn, &asp_ev_tickle, 0, 0, 1, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
         s->last_tickle_ns = now;
     }
 }
@@ -476,20 +469,20 @@ static void asp_tickle_sessions(void) {
 // Scheduler callback: expire stale sessions, tickle the rest, and re-arm
 // while any remain.
 static void asp_sweep_cb(void *source, uint64_t data) {
-    (void)source; // the plugged link's timer: only its timers are registered
     (void)data;
-    asp_expire_sessions();
-    asp_tickle_sessions();
-    asp_arm_session_sweep();
+    asp_link_t *link = (asp_link_t *)(void *)((char *)source - offsetof(asp_link_t, sweep_timer));
+    asp_expire_sessions(link);
+    asp_tickle_sessions(link);
+    asp_arm_session_sweep(link);
 }
 
-static void asp_arm_session_sweep(void) {
+static void asp_arm_session_sweep(asp_link_t *link) {
     bool any = false;
     for (int i = 0; i < MAX_ASP_SESS; i++)
-        any |= g_asp->sessions[i].in_use;
+        any |= link->sessions[i].in_use;
     if (!any)
         return; // nothing to watch; the next OpenSess re-arms
-    atalk_timer_arm(&g_asp->sweep_timer, 0, ASP_SESSION_SWEEP_NS);
+    atalk_timer_arm(&link->sweep_timer, 0, ASP_SESSION_SWEEP_NS);
 }
 
 // === Replies =====================================================================
@@ -581,8 +574,9 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         return;
     }
     s->write = NULL;
+    asp_link_t *link = s->link;
     // The write's call and reply end when the answer to the Write is through
-    uint32_t answering = atalk_log_answering(w->orig_atp.span);
+    uint32_t answering = atalk_log_answering(link->conn, w->orig_atp.span);
 
     uint32_t afp_result;
     uint8_t afp_out[ATP_MAX_ATP_PAYLOAD];
@@ -603,9 +597,8 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         } else {
             memcpy(combined, w->afp_params, (size_t)w->afp_params_len);
             memcpy(combined + w->afp_params_len, w->write_buf, (size_t)w->write_len);
-            afp_result =
-                asp_client_command(s->service, s->sess_ref, s->client_node, w->afp_opcode, combined, (int)combined_len,
-                                   afp_out, (int)sizeof(afp_out), &afp_len, w->span, w->call_span);
+            afp_result = asp_client_command(s, w->afp_opcode, combined, (int)combined_len, afp_out,
+                                            (int)sizeof(afp_out), &afp_len, w->span, w->call_span);
             free(combined);
             // A write is not replayed (its data is gone): one the client cannot
             // finish now fails.
@@ -616,11 +609,12 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
     LOG(6, "ASP Write complete: opcode=0x%02X result=0x%08X replyLen=%d dataLen=%d", w->afp_opcode, afp_result, afp_len,
         w->write_len);
     asp_reply_result(&w->orig_ddp, &w->orig_atp, afp_result, afp_out, afp_len);
-    asp_log_reply(w->span, ASP_WRITE, s->sess_id, s->client_node, RD_BE16(&w->orig_atp.user[2]), afp_result);
-    atalk_log_answered(answering);
+    asp_log_reply(link->conn, w->span, ASP_WRITE, s->sess_id, s->client_node, RD_BE16(&w->orig_atp.user[2]),
+                  afp_result);
+    atalk_log_answered(link->conn, answering);
     free(w);
-    if (g_asp_retry_wanted && !g_asp_running)
-        asp_retry_deferred();
+    if (link->retry_wanted && !link->running)
+        asp_link_retry_deferred(link);
 }
 
 static const atp_request_callbacks_t g_asp_wc_callbacks = {
@@ -687,9 +681,10 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
     };
     LOG(6, "ASP WriteContinue: node=%u wss=%u bufSize=%u", s->client_node, s->wss, ASP_WRITE_QUANTUM);
     s->write = w;
-    uint32_t prev = atalk_log_set_parent(span); // the WriteContinue is the write's
-    w->request = atp_request_submit(&wc_params, &g_asp_wc_callbacks, w);
-    atalk_log_set_parent(prev);
+    struct atalk_conn *conn = s->link->conn;
+    uint32_t prev = atalk_log_set_parent(conn, span); // the WriteContinue is the write's
+    w->request = atp_request_submit(conn, &wc_params, &g_asp_wc_callbacks, w);
+    atalk_log_set_parent(conn, prev);
     if (!w->request) {
         LOG(2, "ASP WriteContinue: failed to submit ATP request");
         s->write = NULL;
@@ -727,7 +722,7 @@ static void asp_get_status(asp_service_t *svc, const ddp_header_t *ddp, const at
 // a version other than 1.0, ServerBusy when the table is full or the client
 // will not take the session (the AFP server is disabled).  A full table used
 // to answer "1", no ASP code at all.
-static void asp_open_session(asp_service_t *svc, const ddp_header_t *ddp, const atp_packet_t *atp) {
+static void asp_open_session(asp_link_t *link, asp_service_t *svc, const ddp_header_t *ddp, const atp_packet_t *atp) {
     uint8_t wss = atp->user[1];
     uint16_t version = RD_BE16(&atp->user[2]);
     uint16_t err = 0;
@@ -737,13 +732,14 @@ static void asp_open_session(asp_service_t *svc, const ddp_header_t *ddp, const 
         err = ASP_ERR_BAD_VERS_NUM;
     } else {
         for (int i = 0; i < MAX_ASP_SESS && !s; i++)
-            if (!g_asp->sessions[i].in_use)
-                s = &g_asp->sessions[i];
-        if (!s || !atalk_id_alloc(&g_asp->next_sess_ref, 1, 0xFFFF, sess_ref_in_use, NULL, &ref) ||
-            !atalk_id_alloc(&g_asp->next_sess_id, 1, 255, sess_id_in_use, NULL, &id)) {
+            if (!link->sessions[i].in_use)
+                s = &link->sessions[i];
+        asp_call_t ctx = {.conn = link->conn, .node = ddp->llap.src};
+        if (!s || !atalk_id_alloc(&link->next_sess_ref, 1, 0xFFFF, sess_ref_in_use, link, &ref) ||
+            !atalk_id_alloc(&link->next_sess_id, 1, 255, sess_id_in_use, link, &id)) {
             err = ASP_ERR_SERVER_BUSY;
             s = NULL;
-        } else if (svc->client && svc->client->on_open && !svc->client->on_open(svc->client_ctx, (uint16_t)ref)) {
+        } else if (svc->client && svc->client->on_open && !svc->client->on_open(svc->client_ctx, &ctx, (uint16_t)ref)) {
             err = ASP_ERR_SERVER_BUSY;
             s = NULL;
         }
@@ -752,14 +748,15 @@ static void asp_open_session(asp_service_t *svc, const ddp_header_t *ddp, const 
     if (s) {
         memset(s, 0, sizeof(*s));
         s->in_use = true;
+        s->link = link;
         s->sess_ref = (uint16_t)ref;
         s->sess_id = (uint8_t)id;
         s->wss = wss;
         s->client_node = ddp->llap.src;
-        s->last_activity_ns = atalk_now_ns();
+        s->last_activity_ns = atalk_now_ns(link->conn);
         s->last_tickle_ns = s->last_activity_ns;
         s->service = svc;
-        asp_arm_session_sweep();
+        asp_arm_session_sweep(link);
         user[0] = svc->socket; // the session's server socket (SSS)
         user[1] = s->sess_id;
         LOG(4, "ASP OpenSess: id=0x%02X ref=0x%04X node=%u wss=%u", s->sess_id, s->sess_ref, s->client_node, wss);
@@ -769,7 +766,7 @@ static void asp_open_session(asp_service_t *svc, const ddp_header_t *ddp, const 
             err == ASP_ERR_BAD_VERS_NUM ? "unknown ASP version" : "server busy");
     }
     atp_responder_send_simple(ddp, atp, user, NULL, 0, false);
-    asp_log(&asp_ev_open, 0, atp->span, 1, ASP_OPEN_SESS, s ? s->sess_id : 0, ddp->llap.src, 0, err);
+    asp_log(link->conn, &asp_ev_open, 0, atp->span, 1, ASP_OPEN_SESS, s ? s->sess_id : 0, ddp->llap.src, 0, err);
 }
 
 // Keep a command its client deferred, to be run again by asp_retry_deferred.
@@ -777,7 +774,7 @@ static void asp_open_session(asp_service_t *svc, const ddp_header_t *ddp, const 
 static bool asp_defer(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp, uint32_t span,
                       uint32_t call) {
     for (int i = 0; i < ASP_MAX_DEFERRED; i++) {
-        asp_deferred_t *d = &g_asp->deferred[i];
+        asp_deferred_t *d = &s->link->deferred[i];
         if (d->in_use)
             continue;
         d->in_use = true;
@@ -799,9 +796,9 @@ static bool asp_defer(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
 // True when `atp` from `ddp` is a retransmission of a command already
 // deferred: the workstation retries while it waits, and the answer goes to
 // the original when it is ready.
-static bool asp_is_deferred(const ddp_header_t *ddp, const atp_packet_t *atp) {
+static bool asp_is_deferred(const asp_link_t *link, const ddp_header_t *ddp, const atp_packet_t *atp) {
     for (int i = 0; i < ASP_MAX_DEFERRED; i++) {
-        const asp_deferred_t *d = &g_asp->deferred[i];
+        const asp_deferred_t *d = &link->deferred[i];
         if (d->in_use && d->atp.tid == atp->tid && d->ddp.llap.src == ddp->llap.src &&
             d->ddp.src_socket == ddp->src_socket)
             return true;
@@ -820,48 +817,46 @@ static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp
     int max_packets = asp_bitmap_packets(atp->bitmap);
     // The reply is built in the link's buffer, not a 4.6 KB stack array:
     // commands run one at a time, to completion, on the worker thread.
-    uint8_t *afp_out = g_asp->reply_buf;
+    asp_link_t *link = s->link;
+    uint8_t *afp_out = link->reply_buf;
     int afp_len = 0;
     // The call and the reply end when the answer is through (a replay runs
     // outside the request's own dispatch)
-    uint32_t answering = atalk_log_answering(atp->span);
-    uint32_t result = asp_client_command(s->service, s->sess_ref, s->client_node, opcode,
-                                         (cmd_len > 0) ? (cmd + 1) : NULL, (cmd_len > 0) ? (cmd_len - 1) : 0, afp_out,
-                                         max_packets * ATP_MAX_ATP_PAYLOAD, &afp_len, span, call);
+    uint32_t answering = atalk_log_answering(link->conn, atp->span);
+    uint32_t result = asp_client_command(s, opcode, (cmd_len > 0) ? (cmd + 1) : NULL, (cmd_len > 0) ? (cmd_len - 1) : 0,
+                                         afp_out, max_packets * ATP_MAX_ATP_PAYLOAD, &afp_len, span, call);
     LOG(6, "ASP Command result: opcode=0x%02X result=0x%08X replyLen=%d", opcode, result, afp_len);
     if (result == ASP_RESULT_DEFERRED) {
-        atalk_log_answered(answering);
+        atalk_log_answered(link->conn, answering);
         if (replay)
             return false; // still waiting; the caller keeps the entry
         if (asp_defer(s, ddp, atp, span, call)) {
             LOG(3, "ASP Command deferred: session=0x%02X opcode=0x%02X", s->sess_id, opcode);
             return false;
         }
-        answering = atalk_log_answering(atp->span);
+        answering = atalk_log_answering(link->conn, atp->span);
         LOG(1, "ASP: no room to defer command 0x%02X", opcode);
         result = AFPERR_MiscErr;
         afp_len = 0;
     }
     asp_reply_result(ddp, atp, result, afp_out, afp_len);
-    asp_log_reply(span, ASP_COMMAND, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), result);
-    atalk_log_answered(answering);
+    asp_log_reply(link->conn, span, ASP_COMMAND, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), result);
+    atalk_log_answered(link->conn, answering);
     return true;
 }
 
-void asp_retry_deferred(void) {
-    if (!g_asp)
-        return;
-    if (g_asp_running) {
-        g_asp_retry_wanted = true; // run once the command in progress is answered
+static void asp_link_retry_deferred(asp_link_t *link) {
+    if (link->running) {
+        link->retry_wanted = true; // run once the command in progress is answered
         return;
     }
     do {
-        g_asp_retry_wanted = false;
+        link->retry_wanted = false;
         for (int i = 0; i < ASP_MAX_DEFERRED; i++) {
-            asp_deferred_t *d = &g_asp->deferred[i];
+            asp_deferred_t *d = &link->deferred[i];
             if (!d->in_use)
                 continue;
-            asp_session_t *s = asp_by_ref(d->sess_ref);
+            asp_session_t *s = asp_by_ref(link, d->sess_ref);
             if (!s) {
                 d->in_use = false;
                 continue;
@@ -873,12 +868,23 @@ void asp_retry_deferred(void) {
             if (asp_run_command(s, &copy.ddp, &copy.atp, true, copy.span, copy.call_span))
                 d->in_use = false;
         }
-    } while (g_asp_retry_wanted); // more data arrived during the replay
+    } while (link->retry_wanted); // more data arrived during the replay
+}
+
+// The client's data is in: every connection's deferred commands run again
+void asp_retry_deferred(void) {
+    if (!g_asp_server)
+        return;
+    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+        asp_link_retry_deferred(link);
 }
 
 static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
     asp_service_t *svc = (asp_service_t *)ctx;
     if (!ddp || !atp || !svc || !svc->in_use)
+        return;
+    asp_link_t *link = atalk_conn_asp(ddp->conn); // the connection the request came in on
+    if (!link)
         return;
     uint8_t func = atp->user[0];
     if (func == ASP_GET_STAT) {
@@ -886,12 +892,12 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
         return;
     }
     if (func == ASP_OPEN_SESS) {
-        asp_open_session(svc, ddp, atp);
+        asp_open_session(link, svc, ddp, atp);
         return;
     }
 
     static const uint8_t zero[4] = {0, 0, 0, 0};
-    asp_session_t *s = asp_find(atp->user[1], ddp);
+    asp_session_t *s = asp_find(link, atp->user[1], ddp);
     if (!s) {
         switch (func) {
         case ASP_COMMAND:
@@ -910,13 +916,13 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
             return;
         }
     }
-    s->last_activity_ns = atalk_now_ns(); // any traffic is liveness
+    s->last_activity_ns = atalk_now_ns(link->conn); // any traffic is liveness
 
     switch (func) {
     case ASP_TICKLE:
         // One-way keepalive (no response).  It is what keeps a session
         // alive; a client that stops tickling is expired by the sweep.
-        asp_log(&asp_ev_tickle, 0, atp->span, 0, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
+        asp_log(link->conn, &asp_ev_tickle, 0, atp->span, 0, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
         atp_log_one_way(ddp, atp);
         return;
     case ASP_CLOSE_SESS:
@@ -935,13 +941,13 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
             return; // a session is addressed on its own server's socket
         LOG(6, "ASP Command: session=0x%02X seq=0x%04X opcode=0x%02X len=%d", s->sess_id,
             (unsigned)RD_BE16(&atp->user[2]), atp->data_len > 0 ? atp->data[0] : 0, atp->data_len);
-        if (asp_is_deferred(ddp, atp))
+        if (asp_is_deferred(link, ddp, atp))
             return; // a retransmission of one still waiting for its data
         uint32_t call = asp_client_call_span(svc);
         uint32_t span = asp_open_command(s, atp, ASP_COMMAND, call);
         asp_run_command(s, ddp, atp, false, span, call);
-        if (g_asp_retry_wanted)
-            asp_retry_deferred();
+        if (link->retry_wanted)
+            asp_link_retry_deferred(link);
         return;
     }
     case ASP_WRITE:
@@ -973,29 +979,31 @@ static void asp_reset(asp_link_t *link) {
 // server that is not a deferred one's retransmission, and a Write on it.
 static uint32_t asp_log_parent(const ddp_header_t *ddp, const atp_packet_t *atp, void *ctx) {
     asp_service_t *svc = (asp_service_t *)ctx;
-    if (!g_asp || !svc || !svc->in_use || !log_event_on(&asp_ev_cmd))
+    asp_link_t *link = ddp ? atalk_conn_asp(ddp->conn) : NULL;
+    if (!link || !svc || !svc->in_use || !log_event_on(&asp_ev_cmd))
         return 0;
     uint8_t func = atp->user[0];
     if (func != ASP_COMMAND && func != ASP_WRITE)
         return 0;
-    asp_session_t *s = asp_find(atp->user[1], ddp);
-    if (!s || s->service != svc || (func == ASP_COMMAND && asp_is_deferred(ddp, atp)))
+    asp_session_t *s = asp_find(link, atp->user[1], ddp);
+    if (!s || s->service != svc || (func == ASP_COMMAND && asp_is_deferred(link, ddp, atp)))
         return 0;
     return log_span_new();
 }
 
 static const atp_socket_handler_t k_asp_handler = {.handle_request = asp_in, .log_parent = asp_log_parent};
 
-asp_server_t *asp_init(void) {
+asp_server_t *asp_init(atalk_network_t *net) {
     asp_server_t *server = calloc(1, sizeof(*server));
     if (!server)
         return NULL;
     g_asp_server = server;
+    server->net = net;
     asp_service_t *svc = &server->services[0];
     svc->in_use = true;
     svc->socket = ATALK_HOST_AFP_SOCKET;
-    atp_register_socket_handler(ATALK_HOST_AFP_SOCKET, &k_asp_handler, svc);
-    atp_register_socket_handler(ATALK_HOST_AFP_COMPAT_SOCKET, &k_asp_handler, svc);
+    atp_register_socket_handler(net, ATALK_HOST_AFP_SOCKET, &k_asp_handler, svc);
+    atp_register_socket_handler(net, ATALK_HOST_AFP_COMPAT_SOCKET, &k_asp_handler, svc);
     return server;
 }
 
@@ -1004,7 +1012,8 @@ int asp_add_service(uint8_t socket, const asp_client_t *client, void *ctx) {
         asp_service_t *svc = &g_asp_server->services[i];
         if (svc->in_use)
             continue;
-        if (atp_socket_handler_in_use(socket) || atp_register_socket_handler(socket, &k_asp_handler, svc) != 0)
+        if (atp_socket_handler_in_use(g_asp_server->net, socket) ||
+            atp_register_socket_handler(g_asp_server->net, socket, &k_asp_handler, svc) != 0)
             return -1; // the socket is someone else's
         svc->in_use = true;
         svc->socket = socket;
@@ -1020,14 +1029,20 @@ void asp_remove_service(int service) {
         return;
     asp_service_close_sessions(service);
     asp_service_t *svc = &g_asp_server->services[service];
-    atp_unregister_socket_handler(svc->socket);
+    atp_unregister_socket_handler(g_asp_server->net, svc->socket);
     memset(svc, 0, sizeof(*svc));
 }
 
-asp_link_t *asp_link_new(void) {
+asp_link_t *asp_link_new(struct atalk_conn *conn, asp_server_t *server) {
     asp_link_t *link = calloc(1, sizeof(*link));
     if (!link)
         return NULL;
+    link->conn = conn;
+    link->server = server;
+    if (server) {
+        link->next = server->links;
+        server->links = link;
+    }
     link->next_sess_ref = 0x0021;
     link->next_sess_id = 1;
     return link;
@@ -1036,17 +1051,16 @@ asp_link_t *asp_link_new(void) {
 void asp_link_free(asp_link_t *link) {
     if (!link)
         return;
-    GS_ASSERT(link != g_asp);
     asp_reset(link);
+    if (link->server)
+        for (asp_link_t **pp = &link->server->links; *pp; pp = &(*pp)->next)
+            if (*pp == link) {
+                *pp = link->next;
+                break;
+            }
     free(link);
 }
 
 void asp_link_register_timers(struct atalk_conn *conn, asp_link_t *link) {
     atalk_timer_init(conn, &link->sweep_timer, "asp.session_sweep", &asp_sweep_cb);
-}
-
-void asp_plug(asp_link_t *link) {
-    if (g_asp && !link)
-        asp_reset(g_asp);
-    g_asp = link;
 }

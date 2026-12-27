@@ -25,7 +25,8 @@ typedef struct sound sound_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-sound_t *sound_init(memory_map_t *map, struct scheduler *scheduler);
+struct object; // `node`: the one the build engine made, or NULL (object_claim)
+sound_t *sound_init(struct object *node, memory_map_t *map, struct scheduler *scheduler);
 // Load a saved sound over one as built.
 void sound_load(sound_t *sound, checkpoint_t *checkpoint);
 

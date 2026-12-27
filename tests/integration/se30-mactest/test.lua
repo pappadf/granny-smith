@@ -46,7 +46,10 @@ machine.input.mouse.click(true)
 machine.scheduler.run(5000000)
 machine.input.mouse.click(false)
 
-machine.scheduler.run(250000000)
+-- The 800K test runs to about 280 M since the drive reports /READY only with a
+-- disk in place and its motor up to speed (the Sony drive model shared by
+-- every controller); it ran to about 250 M before.
+machine.scheduler.run(300000000)
 
 -- The test now asks us to insert a 1.4MB floppy
 machine.screen.match("insert-1.4mb-floppy.png")

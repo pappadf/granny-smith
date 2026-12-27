@@ -12,6 +12,11 @@
 void nubus_deassert_irq(nubus_card_t *card) {
     (void)card;
 }
+// The raster (nubus.c): this rig runs no frames, so never in a blank.
+bool nubus_card_beam(nubus_card_t *card, uint32_t vactive, uint32_t vtotal, uint32_t *line) {
+    (void)card, (void)vactive, (void)vtotal, (void)line;
+    return false;
+}
 
 static jmfb_regs_t s_r;
 static jmfb_bind_t s_b;

@@ -26,7 +26,7 @@ byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardwar
 | **Slot** | `$9` **default** video card on IIcx, IIx, IIfx |
 | **VRAM** | 2 MB (`defMinorLengthB`) |
 | **decl-ROM** | 32 KB chip → 128 KB bus footprint (byteLanes `$78`), at slot `0xFE0000` |
-| **Depths** | 1/2/4/8 bpp offered as boot modes; 24 bpp ("Millions", stored as 32-bit XRGB) reached at run time |
+| **Depths** | 1/2/4/8 bpp on every monitor, and 24 bpp ("Millions", stored as 32-bit XRGB) on the 13" and 12" RGB, on every machine; the substitute ROM offers 1/2/4/8 |
 | **Accelerator** | none (contrast the [24AC](display_card_24ac.md)) |
 
 ## 1. What is modelled
@@ -106,7 +106,7 @@ Four blocks live in a `0x400`-byte window based at slot offset `0x200000`
 |---|---|---|
 | `0x3C` | `SWICReg` | bit 0 soft reset; bit 1 VBL interrupt **mask** (active high: clear = interrupt on every VBL) |
 | `0x48` | `SWClrVInt` | clear pending VBL interrupt (any write) |
-| `0xC0` | `SWStatusReg` | Stopwatch status (VBL toggle state, bit 2 of the low half) |
+| `0xC0` | `SWStatusReg` | Stopwatch status: bit 2 of the low half is vertical blanking, from the raster (`nubus_card_beam`) |
 
 **CLUT block** (base `0x200200`):
 
@@ -118,7 +118,12 @@ Four blocks live in a `0x400`-byte window based at slot offset `0x200000`
 
 VBL: clearing `SWICReg` bit 1 makes the card raise a slot IRQ on every VBL;
 setting it masks the VBL IRQ (the driver's install writes `$5`, its remove
-`$7`).
+`$7`).  The VBL runs at the sensed monitor's refresh (66.67 Hz on the 13" RGB,
+75 Hz on the Portrait and the 21", 60.15 Hz on the 12"), on the card's own
+frame event (`nubus_card_start_frames`), not the machine's 60.15 Hz tick.  The
+blanking bit at `SWStatusReg` follows the same frame: it is set for the
+vertical blanking lines of the monitor's total (`display_timing.h`), so a
+driver that waits for the next blank waits as long as it does on hardware.
 
 Every register is 16 bits in the low half of a long slot (`+2`); the high half
 reads zero and discards writes.  The **Endeavor** block (base `0x200300`: PLL
@@ -129,7 +134,11 @@ unanswered.
 32-bit XRGB. The mode lives in the `$Ax` sister sResources (`$A6` for the 13"
 RGB): a boot reaches it on a ROM with 32-bit QuickDraw (a IIci boots a saved
 32 bpp mode) but not on the IIcx, whose boot falls back to 1 bpp; at run time
-`cscSetMode` reaches it on both. The offered boot modes stop at 8 bpp.
+`cscSetMode` reaches it on both. The card offers it as a mode (`13in_rgb_32bpp`,
+`12in_rgb_32bpp`) on every machine, since modes are the card's and the
+monitor's; where the machine's ROM falls back, so does the boot, as on
+hardware. The substitute ROM's driver programs only the indexed depths, so its
+seats offer 1/2/4/8 (`gsvrom_tables_check` refuses a direct depth on it).
 
 ## 3. No acceleration engine
 

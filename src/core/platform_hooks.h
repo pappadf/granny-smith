@@ -144,10 +144,11 @@ void platform_audio_in_injected(const char *path);
 
 // Host audio (em_audio.c; the weak defaults model "no host audio").
 // One parameterized stream for all machines: open sets the source rate and
-// channel count, push feeds interleaved int16 frames (vol_0_7 is the guest's
-// 3-bit volume), set_rate restarts the stream at a new source rate.
+// channel count, push feeds interleaved int16 frames (the guest's volume
+// already applied: audio_out.h), set_rate restarts the stream at a new
+// source rate.
 void platform_audio_open(uint32_t src_rate_hz, int channels);
-void platform_audio_push(const int16_t *frames, int nframes, int vol_0_7);
+void platform_audio_push(const int16_t *frames, int nframes);
 void platform_audio_set_rate(uint32_t src_rate_hz);
 // The host ring's fill against its target depth (0.0 empty, 1.0 at target),
 // or < 0 when there is no fresh signal (no stream, no host audio) -- optional

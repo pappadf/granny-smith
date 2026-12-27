@@ -6,5 +6,5 @@ TEST_HARNESS := isolated
 EXTRA_SRCS := ../../../../src/core/network/appletalk_imagewriter.c \
               ../../../../src/core/network/appletalk_nbp_service.c \
               ../../../../src/core/network/pap_server.c \
-              ../../../../src/core/storage/macroman.c
+              ../../../../src/core/macroman.c
 include ../../common.mk

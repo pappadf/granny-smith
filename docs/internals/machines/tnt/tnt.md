@@ -11,7 +11,10 @@ device tree on our CPU core.
 
 Models (ten profiles): `pm7500` (7500/100, 100 MHz 601, one Bandit, no
 L2), `pm8500` (8500/120, 120 MHz 604, one Bandit, 256 KB L2), `pm9500`
-(9500/132, 132 MHz 604, two Bandits, 512 KB L2); the 1997 boards `pm7300`,
+(the 9500 Technote 1062 documents: a 150 MHz 604 on a 50 MHz bus, two
+Bandits, 512 KB L2, strapped so Open Firmware publishes `AAPL,cpu-id`
+`3900A69D` — Hammerhead `+$20` `$50`, `+$30` `$60`, BoxID bits 15–11
+`11101`); the 1997 boards `pm7300`,
 `pm7600`, `pm8600` and `pm9600` (see "The 1997 machines" below); the
 Network Servers `ans500` and `ans700` (see "The Apple Network Servers"
 below); and `pm7200`.  The 1995 Macintosh models share
@@ -143,7 +146,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   both ESCC apertures (`+$12000` legacy / `+$13000` native, one shared
   Z8530 core; only `+$00`–`+$3F` of the native aperture reach the cell,
   the decode and the ESCC's DBDMA ports being the ones Heathrow uses,
-  `runtime/escc_dbdma.c`), BoxID (`+$1A000`), the banked NVRAM (`+$1D000` bank
+  `ppc/escc_dbdma.c`), BoxID (`+$1A000`), the banked NVRAM (`+$1D000` bank
   port / `+$1F000` data window on `$10` centres, 8 KB), and the eleven
   DBDMA channel windows (`+$8000+n*$100`).  The byte-wide cells decode
   through a range table (`gc_io_ranges`) on the shared I/O engine
@@ -254,8 +257,12 @@ The board model is the chipset skeleton plus the DMA architecture:
   `$18` = the 64 MB VRAM aperture, both landing in the `$90000000` VCI
   memory space, which this model now claims and dispatches — unclaimed
   addresses keep the recoverable-fault semantics).  32 little-endian
-  registers on `$10` centres (the controlfb map), 4 MB VRAM as two 2 MB
-  banks with the mode-dependent aperture views the sizing probe expects
+  registers on `$10` centres (the controlfb map), VRAM as two 2 MB banks
+  (the board's `vram_kb`, 4 MB; the machine's `vram` option fits only the
+  first, as the 7500/7600/8500/8600 shipped; an unfitted bank reads nothing
+  back.  With one bank the 8500's driver scans from the second bank's
+  window, attribute bit 3, and its screen is black: which bank the shipped
+  SIMMs fill is not established) with the mode-dependent aperture views the sizing probe expects
   (bank 2 shows through at `+$600000`; the framebuffer lives in the
   `+$800000` half with pixel 0 at +16), the RaDACal byte cells at GC
   `+$1B000` (index/cursor/misc/CLUT on `$10` centres; misc `$20` bits 3:2
@@ -267,6 +274,10 @@ The board model is the chipset skeleton plus the DMA architecture:
   document's `monitor=` (`hires`, the default: line C grounded — extended
   sense `$2B`, the head of the ROM's own mode table; `twopage` grounds all
   three and Open Firmware programs 1152x870; `portrait`, `rubik`, `none`;
+  the multiple-scan displays `multiscan_15`/`_17`/`_20`, the Hi-Res's code 6
+  with their scan band's extended answer `$03`/`$0B`/`$23`, which the sense
+  read gives while the ROM drives one line low (`sense_ext.h`); the ROM
+  starts them at 640x480, 832x624 and 1152x870;
   the pick survives `machine.restart` and a checkpoint, #146),
   and VBL as Grand Central interrupt **26** while `intr_ena` is
   set (an earlier map guessed 30; the shipping video driver toggles
@@ -314,12 +325,13 @@ The board model is the chipset skeleton plus the DMA architecture:
 §2.2 for the interrupt block; [tnt.md](../../../reference/machines/tnt/tnt.md)
 §5.1 for the collector and its external numbering.)
 
-Four little-endian registers at `+$20` Events (edge-latched) / `+$24`
-Mask / `+$28` Clear / `+$2C` Levels (live), with **two clear modes**
-selected by Clear-write bit 31:
+Four little-endian registers at `+$20` Events (edge-latched; writes
+change nothing) / `+$24` Mask / `+$28` Clear / `+$2C` Levels (live), with
+**two clear modes** selected by Clear-write bit 31 — the controller
+Heathrow has twice, one shared model (`ppc/macio.c`):
 
 - **Mode 0** (power-on; the MkLinux scheme): the CPU line follows the
-  edge-latched Events, `events & mask`; Events clear by explicit W1C,
+  edge-latched Events, `events & mask`; Events clear by explicit W1C to Clear,
   which drops the line even while the source's level stays up.  Rhapsody
   DR2 acknowledges the 53C94's interrupt this way and services the chip
   later from its driver thread; a line that also followed Levels
@@ -621,7 +633,7 @@ shared unchanged.
 | Where | Hammerhead boards | Catalyst board |
 |---|---|---|
 | `$F8000000` window (the controller object's own) | `hammerhead.c` (`hh_read8`/`hh_write8`) | `platinum.c` (`tnt_plat_read`/`tnt_plat_write`) |
-| DRAM decode (the controller's RAM claim) | `hh_resolve` (26 bank pairs, interleave) | `plat_resolve`, `tnt_plat_remap` (8 bank bases, linear) |
+| DRAM decode (the controller's RAM claim) | `tnt_hh_decode_changed` (26 bank pairs, interleave) | `tnt_plat_remap` (8 bank bases, linear); both windows of the shared banked-RAM decode, `runtime/ram_banks.c` |
 | `$F0000000` / `$F1000000` (`bandit.c`, `tnt.c`; `has_chaos`) | the Chaos bridge and its window | no Chaos; `$F1000000` is Platinum's VRAM aperture |
 | GC `+$1B000` (`grand_central.c` → `tnt_gc_t.dac`, `tnt_dac_ops_t`) | RaDACal (`control.c`, `tnt_control_dac`) | DACula (`platinum.c`, `tnt_platinum_dac`) |
 | SCSI (`tnt.c`; `has_mesh`) | 53C94 on `gc.scsi[0]`, MESH on `gc.scsi[1]` | 53C94 on `gc.scsi[0]`; no `scsi[1]` |
@@ -889,7 +901,7 @@ inherits nothing it was not given). Nothing holds a store across a
 teardown (#112).
 
 **What a new part holds.** A new Macintosh board's part is not blank: it
-holds the store its own firmware formats (`src/machines/runtime/of_nvram.c`).
+holds the store its own firmware formats (`src/machines/ppc/of_nvram.c`).
 The map is fixed, with no partition headers (Apple, *Designing PCI Cards and
 Drivers for Power Macintosh Computers*, 1999, Table 12-1): POST's log at
 `$1000`, Mac OS's parameter RAM at `$1300`, Name Registry properties at
@@ -1020,10 +1032,10 @@ The SWIM3 at Grand Central `+$15000` is the same chip the 6100/7100/8100
 carry, so it is the same model: `src/core/peripherals/swim3.c` /
 `swim3_xfer.c` (documented in
 [docs/internals/core/peripherals/swim3.md](../../core/peripherals/swim3.md)),
-promoted out of the PDM tree for this board.  What this family adds is in
-`tnt/swim3.c`: the registers on `$10` centres (index = offset >> 4), the
-IRQ pin on Grand Central interrupt 19, and the data path on **DBDMA
-channel 1**.  The engine and the DMA engine meet in the middle — the
+promoted out of the PDM tree for this board.  The mac-io core Grand Central shares with Heathrow (`ppc/macio.c`) is
+the controller's cell (`macio_fdc_class`): the registers on `$10` centres
+(index = offset >> 4), the IRQ pin on Grand Central interrupt 19, and the
+data path on **DBDMA channel 1**.  The engine and the DMA engine meet in the middle — the
 SWIM3 engine *pushes* decoded bytes as a sector passes under the head,
 a DBDMA INPUT command *pulls* up to N bytes from the device port — so a
 4 KB byte ring (`swim3_dbdma_ring_t`, saved in the floppy controller's
@@ -1031,7 +1043,7 @@ block, `….gc.floppy.fdc`) sits
 between them: reads fill the ring and kick the channel, writes drain it.
 The ring and the DBDMA device port over it are shared with Gossamer's
 Heathrow, which feeds its SWIM3 the same way:
-`src/machines/runtime/swim3_dbdma.c`.
+`src/machines/ppc/swim3_dbdma.c`.
 The ring is emptied when the driver stops the channel (the DBDMA port's
 `stop` hook): a write's OUTPUT command is larger than the sector, so the
 channel tops the ring up past the one stream the chip consumes, and that

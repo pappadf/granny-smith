@@ -7,7 +7,7 @@
 function bench_boot()
     machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = F"${vars.TEST_DATA}/roms/iix-iicx-se30-97221136.rom"}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(F"${vars.TEST_DATA}/apps/marathon_8_24gc.img", 0)
+    machine.attach_hd(F"${vars.TEST_DATA}/apps/marathon_8_24gc.img", 0)
     machine.scheduler.run(200000000)
     -- Double-click Marathon in the folder window the image opens with.
     machine.input.mouse.move(237, 157, "global")

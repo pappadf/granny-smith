@@ -126,25 +126,26 @@ for the device-info block), with
   `tests/integration/lisa-los-profile` integration test (boots LOS 3.1 and
   pixel-matches
   the menu on the way to the full install).
-- **MOUSE-DRIVEN BUTTON CLICKS WORK (session 15).** `mouse.move x y "global"` now
-  warps the cursor to an exact screen pixel and `mouse.click` activates the button
-  under it: clicking **Install** drives the installer to its disk-selection step
-  (covered by the `tests/integration/lisa-los-profile` install test). The fix was the
-  cursor-globals address + the OS's mouse scaling: the live on-screen cursor is at
-  OS globals **`$CC00F0` = X, `$CC00F2` = Y** (supervisor context, re-asserted every
-  VBL — *not* the `$486`/`$488` globals some references cite, which are a stale copy
-  in our model and never move), and the OS scales COPS mouse deltas to pixels by a fixed **X ×3/2**
-  (the 720×364 pixel aspect), **Y ×1**. The COPS "warp" is a closed loop: each mouse
-  report it reads `$CC00F0/$CC00F2` and injects a scale-corrected delta (`dx = errX×2/3`,
-  `dy = errY`) toward the target, converging to the exact pixel in a few reports. See
-  [reference lisa.md](../../../reference/machines/lisa/lisa.md) §11.4 and `src/machines/lisa/cops.c` (`cops_set_warp` /
-  `cops_mouse_tick`). NB: the OS does **not** draw the cursor sprite on the idle menu,
-  so a menu screenshot looks cursor-less; the click still hit-tests against the tracked
-  position, and the cursor becomes visible once a dialog appears.
-  Under MacWorks the loop reads the Macintosh cursor instead, the low-memory
-  global `Mouse` (`$830`, v then h, context 0), since the LOS globals mean
-  nothing there (`lisa_mmu_get_cursor`, which asks `lisa_mmu_runs_macworks`);
-  the same corrective deltas converge on it.
+- **Mouse-driven button clicks.** `gs.lisa.mouse_to(x, y)` (the command
+  line's Lua library, `src/core/lua/gs_lua_lib.lua`) places the cursor on an
+  exact screen pixel and `mouse.click` activates the button under it: clicking
+  **Install** drives the installer to its disk-selection step (covered by the
+  `tests/integration/lisa-los-profile` install test). The live on-screen cursor
+  is at OS globals **`$CC00F0` = X, `$CC00F2` = Y** (supervisor context,
+  re-asserted every VBL — *not* the `$486`/`$488` globals some references cite,
+  which are a stale copy and never move), and the OS scales COPS mouse deltas to
+  pixels by a fixed **X ×3/2** (the 720×364 pixel aspect), **Y ×1**.
+  `gs.lisa.mouse_to` is a closed loop: it reads `$CC00F0/$CC00F2`, moves by a
+  scale-corrected relative delta (`dx = errX×2/3`, `dy = errY`, through
+  `machine.input.mouse.move`), lets the guest take it and reads again,
+  converging to the pixel in a few moves. The COPS itself is a chip model and
+  takes no absolute position: `mouse.move … "global"` is refused on a Lisa. NB:
+  the OS does **not** draw the cursor sprite on the idle menu, so a menu
+  screenshot looks cursor-less; the click still hit-tests against the tracked
+  position, and the cursor becomes visible once a dialog appears. Under
+  MacWorks the loop reads the Macintosh cursor instead, the low-memory global
+  `Mouse` (`$830`, v then h, context 0), since the LOS globals mean nothing
+  there; under Xenix no probe applies and `gs.lisa.mouse_to` fails saying so.
 - **INSTALLER NOW DETECTS THE ProFile (session 16) — root-caused from the LisaOS
   source + floppy-I/O analysis.** Clicking Install with a ProFile attached now
   reaches *"Do you want to use the disk attached to the parallel connector?"*
@@ -203,7 +204,7 @@ layer decides which by content, never by name:
   Hard-Disk Images"). It is read for compatibility only, so that the many
   existing images made with LisaEm attach as they are; nothing in the model <!-- lint-allow: LisaEm -->
   follows LisaEm's emulation. The format registry's `lisaem` wrapper <!-- lint-allow: LisaEm -->
-  (`src/core/storage/format_registry.c`) serves it as the raw shape: drive
+  (`src/core/storage/image_dc42.c`) serves it as the raw shape: drive
   block `k` is logical block `16(k/16) + (13k mod 16)`
   (`lisaem_logical_block()`), the inverse of the OS driver's 5:1 <!-- lint-allow: LisaEm -->
   interleave. It is a read-only view; writes go to the image's delta, as

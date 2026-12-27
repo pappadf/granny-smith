@@ -17,6 +17,7 @@
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
 #include "memory.h"
+#include "ram_banks.h"
 #include "rbv_board.h"
 #include "system_internal.h"
 #include "v8.h"
@@ -87,6 +88,7 @@ typedef struct v8_state {
     // first overlay drop, then the size bits as of the last decode.  Derived,
     // not saved: a restore re-decodes when it drops the overlay.
     bool ram_decoded;
+    ram_banks_t ram; // the RAM space's decode (ram_banks.h), from ram_decoded_exp
     uint8_t ram_decoded_exp;
 
     v8_video_t video;
@@ -110,6 +112,9 @@ typedef struct v8_chip_ops {
     m68k_board_desc_t desc; // ROM window, I/O table, bus-error window
     int (*ram_layout)(struct v8_state *st); // split the RAM and lay out the host buffer
     void (*map_ram_decode)(struct v8_state *st, uint8_t reg); // the RAM space as the decode register sets it
+    // The windows the decoded register (ram_decoded_exp) gives the RAM space
+    // (ram_banks.h), at most RAM_BANKS_WINDOWS; returns how many.
+    int (*ram_windows)(const struct v8_state *st, ram_window_t *w);
     void (*memory_layout_init)(struct v8_state *st); // the memory map, the overlay armed
     void (*bus_reset)(struct v8_state *st); // the decoder's own /RESET half (before the RBV's); optional
     void (*checkpoint)(struct v8_state *st, checkpoint_t *cp); // the decoder's own block, or NULL
@@ -126,6 +131,10 @@ typedef struct v8_chip_ops {
     // the V8's 10 MB is a separate mapping).
     uint32_t ram_space;
 } v8_chip_ops_t;
+
+// Decode the RAM space again from the board's decode state (ram_decoded,
+// ram_decoded_exp): the chip's windows, or nothing before the first decode.
+void v8_ram_apply(struct v8_state *st);
 
 extern const v8_chip_ops_t v8_chip_ops;
 extern const v8_chip_ops_t sonora_chip_ops; // sonora.c
@@ -148,7 +157,6 @@ void v8_video_teardown(v8_state_t *st);
 // The descriptor system_display() presents (NULL with no monitor).
 display_t *v8_video_display(v8_state_t *st);
 // Once per VBL: the guest may have drawn.
-void v8_video_vbl(v8_state_t *st);
 // The V8 MonP depth field changed (rbv mode callback).
 void v8_video_set_depth(v8_state_t *st, int depth_code);
 // The video switched off (blank raster) or back on (rbv blank callback,

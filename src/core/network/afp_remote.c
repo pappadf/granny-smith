@@ -27,9 +27,10 @@
 #include "afp_remote.h"
 #include "afp_wire.h"
 #include "appletalk_asp.h"
+#include "host_file.h"
 #include "log.h"
 #include "shell.h"
-#include "storage_util.h"
+#include "vbuf.h"
 #include "event/event.h"
 #include "io/io_worker.h"
 
@@ -1045,10 +1046,7 @@ int afp_remote_volume_remove(const char *server, const char *name, char *err, si
         snprintf(err, err_len, "no server named '%s'", server ? server : "");
         return -1;
     }
-    afp_server_t *prev = afp_use_server(srv);
-    int rc = atalk_afp_volume_remove(name, err, err_len);
-    afp_use_server(prev);
-    return rc;
+    return afp_server_volume_remove(srv, name, err, err_len);
 }
 
 // ============================================================================
@@ -1164,8 +1162,7 @@ int afp_remote_volume_add(const char *server, const char *name, const char *uri,
         snprintf(err, err_len, "cannot create the cache folder '%s'", cache_dir ? cache_dir : "");
         return -1;
     }
-    afp_server_t *prev = afp_use_server(srv);
-    int slot = atalk_afp_volume_add(name, cache_dir, err, err_len);
+    int slot = afp_server_volume_add(srv, name, cache_dir, err, err_len);
     if (slot >= 0) {
         vol_t *v = &srv->vols[slot];
         v->read_only = true;
@@ -1178,7 +1175,6 @@ int afp_remote_volume_add(const char *server, const char *name, const char *uri,
         } else
             LOG(1, "AFP: remote volume '%s' on '%s' -> %s (cache %s)", name, server, uri, v->root);
     }
-    afp_use_server(prev);
     return slot;
 }
 

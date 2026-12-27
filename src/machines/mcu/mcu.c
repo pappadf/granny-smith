@@ -14,9 +14,10 @@
 
 #include "mmu040.h"
 
-#include "adb.h"
+#include "adb_transceiver.h"
 #include "asc.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "cpu.h"
 #include "dafb.h"
 #include "debug.h"
@@ -27,7 +28,7 @@
 #include "iop.h" // tower SCC/SWIM Apple PIC/IOPs (IIfx-compatible host aperture)
 #include "log.h"
 #include "machine_build.h"
-#include "machine_checkpoint.h"
+#include "machine_irq.h"
 #include "memory.h"
 #include "mmu.h"
 #include "nubus.h"
@@ -140,11 +141,14 @@ static void mcu_bank_layout(mcu_board_state_t *st) {
 // it walks down from the top of the window and finds where the image repeats.
 static void mcu_map_ram(quadra040_t *q) {
     mcu_board_state_t *st = (mcu_board_state_t *)q;
-    m68k_board_bank_t banks[ORWELL_MAX_BANKS];
+    uint8_t *image = ram_native_pointer(q->cfg->memory_map, 0);
+    ram_bank_t banks[ORWELL_MAX_BANKS];
     for (int b = 0; b < ORWELL_MAX_BANKS; b++)
         banks[b] =
-            (m68k_board_bank_t){st->bank_start[b], b < st->bank_count ? st->bank_size[b] : 0, st->bank_image_off[b]};
-    m68k_board_map_banks(banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, cpu_mmu(q->cfg->cpu));
+            (ram_bank_t){st->bank_start[b], b < st->bank_count ? st->bank_size[b] : 0, image + st->bank_image_off[b]};
+    ram_banks_place(&st->ram, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0);
+    if (cpu_mmu(q->cfg->cpu))
+        mmu_invalidate_tlb(cpu_mmu(q->cfg->cpu)); // the 040's ATC caches host pages
 }
 
 // Commit the staged bank fields (OrLoadBanks, +$0A0) and re-map if a bank
@@ -383,7 +387,7 @@ static void *mcu_board_construct(struct object *self, const void *params, config
     mcu_bank_layout(st);
     // The banks' reach is the Orwell's claim; it decodes RAM from the first
     // overlay drop on.
-    m68k_board_ram_claim(cfg, &st->ram, MCU_RAM_REACH, "Orwell RAM");
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, MCU_RAM_REACH, "Orwell RAM");
     // The I/O island at $50000000 and the armed ROM-aperture trip-wire
     quadra040_board_init(&st->q, cfg, &st->board->desc->common, mcu_mac_prom, mcu_map_ram, "MCU");
     board_io_bind_port(&st->q.io, QUADRA040_DEV_MEMCTL, st, &mcu_reg_port);
@@ -423,6 +427,7 @@ static void mcu_children(const void *params, struct object_emit *e) {
     // beside the keyswitch, bus-lock and soft-power senses, which idle high.
     const quadra040_spec_t spec = {
         .sonic = true,
+        .easc = true, // the Quadra 700/900/950 carry the EASC (343S1036)
         .video = {.vram_size = desc->dafb_vram_size, .version = desc->dafb_version, .ac842a = desc->has_ac842a},
         .bridge = "YANCC",
         .scsi_indexed = true,

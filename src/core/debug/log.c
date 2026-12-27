@@ -14,6 +14,7 @@
 // duration of one call and goes to its sinks.
 
 #include <errno.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -698,13 +699,13 @@ size_t log_json_escape(char *out, const char *s, size_t n) {
     // The project's one escape set (json_escape.h), here in a two-pass form:
     // measure with out == NULL, then write
     size_t o = 0;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0, used; i < n; i += used) {
         char esc[JSON_ESCAPE_MAX];
-        size_t k = json_escape_char((unsigned char)s[i], esc);
+        size_t k = json_escape_next((const unsigned char *)s + i, n - i, &used, esc);
         if (!k) {
             if (out)
-                out[o] = s[i];
-            o++;
+                memcpy(out + o, s + i, used);
+            o += used;
             continue;
         }
         if (out)
@@ -748,7 +749,11 @@ static void lb_field(line_buf_t *b, const log_field_t *f, const log_fval_t *v, b
         lb_i64(b, v->i);
         break;
     case LOG_FT_F64:
-        lb_appendf(b, "%.17g", v->f);
+        // JSON has no inf/nan: a non-finite value is null there
+        if (json && !isfinite(v->f))
+            lb_puts(b, "null");
+        else
+            lb_appendf(b, "%.17g", v->f);
         break;
     case LOG_FT_BOOL:
         lb_puts(b, v->u ? "true" : "false");
@@ -977,15 +982,13 @@ static void stamp(log_record_t *r) {
 
 // True when a text sink wants this record's line
 static bool wants_text(const log_gate_t *g) {
-    return g->to_stdout || (g->file_fp && !g->jsonl) || (s_hooks && s_hooks->observing && s_hooks->observing()) ||
-           (s_rec_sink && s_rec_sink->wants_text);
+    return g->to_stdout || (g->file_fp && !g->jsonl) || (s_rec_sink && s_rec_sink->wants_text);
 }
 
 // Hands a stamped record (text rendered when wanted) to every sink
 static void dispatch(log_record_t *r) {
     log_gate_t *g = r->gate;
-    bool line_wanted =
-        g->to_stdout || (g->file_fp && !g->jsonl) || (s_hooks && s_hooks->observing && s_hooks->observing());
+    bool line_wanted = g->to_stdout || (g->file_fp && !g->jsonl);
     if (line_wanted) {
         char stack[768];
         line_buf_t b = LB_INIT(stack);
@@ -1003,8 +1006,6 @@ static void dispatch(log_record_t *r) {
         }
         if (g->file_fp && !g->jsonl)
             file_write(g->file_fp, b.p, b.len);
-        if (s_hooks && s_hooks->observing && s_hooks->observing() && s_hooks->observe_line)
-            s_hooks->observe_line(b.p);
         lb_free(&b);
     }
     if (g->file_fp && g->jsonl) {
@@ -1235,19 +1236,11 @@ unsigned long log_alert_total(void) {
 // The banner's rule line
 #define LOG_ALERT_RULE "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
 
-// An ungated record of the `log` class, for the Logs view and the debug trace
+// An ungated record of the `log` class, for the Logs view
 // (not the console: the caller prints its own form there)
 static void emit_ungated(log_site_t *site, const char *text, size_t len) {
     log_record_t r = {.gate = &log_gate_log, .site = site, .level = 0, .text = text, .text_len = len};
     stamp(&r);
-    if (s_hooks && s_hooks->observing && s_hooks->observing() && s_hooks->observe_line) {
-        char stack[768];
-        line_buf_t b = LB_INIT(stack);
-        stack[0] = '\0';
-        render_line(&b, &r);
-        s_hooks->observe_line(b.p);
-        lb_free(&b);
-    }
     if (s_rec_sink && s_rec_sink->record)
         s_rec_sink->record(&r, site_id(&r), 0, s_rec_user);
 }

@@ -77,6 +77,19 @@ construction, in two halves:
   every offset is a backward self-relative reference) and computes the
   Format-Block CRC in C — the job the old `crc.py` did at build time.
 
+- **Two sisters per monitor where the family declares `f32BitMode`** (the
+  8•24, 24AC and GC personalities): the functional sResource at the row's
+  spID, with `f32BitMode`, and a 24-bit sister at the spID with bit 4 set
+  (`$A6` / `$B6`), the same modes without it.  The Slot Manager gives an
+  `f32BitMode` sResource its device base in the 32-bit form (`$Fs000000`),
+  which a 24-bit system's code reaches as low RAM; the sister's base is the
+  `$Fss00000` form.  `PrimaryInit` keeps the 24-bit sister on a machine
+  whose ROM has no 32-bit QuickDraw (ROM version below `$067C`: the II,
+  IIx, IIcx, SE/30), and the `f32BitMode` family otherwise (`GS_SISTER24`),
+  and records the family's own spID in slot PRAM, as Apple's 8•24 ROM boots
+  its `$Bx` family on a IIcx while PRAM names `$A6`.  The driver's
+  `csBaseAddr` gives a 24-bit caller the `$Fss` form too.
+
 - The **68K code blocks** — `PrimaryInit`, the `DRVR`, and the GC's
   `SecondaryInit` — are per-personality fragments under
   `src/core/peripherals/nubus/vrom68k/`, assembled by the core build (see
@@ -86,7 +99,16 @@ construction, in two halves:
   at them. What the fragments still carry beyond code is *logic-only*
   data: the sense-probe strategy, the per-depth gray-fill patterns, and a
   bare list of the personality's top-level video spIDs (the sister ids the
-  emulator seeds into PRAM) that `PrimaryInit`'s prune walks. Mode
+  emulator seeds into PRAM) that `PrimaryInit`'s prune walks, with the
+  personality's sense map (`SenseMap`, by raw code) or extended-sense map
+  (`ExtMap`). These tables are written by hand beside the code, so
+  `gsvrom_generate` checks them first (`gsvrom_tables_check`) and refuses
+  an image whose tables disagree with `monitors[]`: every row's spID is in
+  `SpidTab` and nothing else is, every row's sense or extended code selects
+  its own spID, and every depth a row offers is one the personality's driver
+  programs (only the 24AC's drives direct depths). The build finds the
+  tables through the assembler's symbols (`build/vrom68k/gsvrom_tables.h`,
+  written by `vrom68k.mk`). Mode
   geometry is **not** in the fragments — `PrimaryInit` and the `DRVR` read
   the boot mode's `vpRowBytes`/bounds back out of the generated records
   through the Slot Manager (`sRsrcInfo` → `sFindStruct` → `sReadStruct`),

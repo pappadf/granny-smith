@@ -121,7 +121,7 @@ void cuda_set_firmware_240(cuda_t *cuda);
 
 struct object;
 // The companion as the build engine makes it (machine_build.h): a node of
-// this class, built by machine_companion_build_ops (machine_checkpoint.h).
+// this class, built by machine_companion_build_ops (chip_classes.h).
 struct class_desc;
 extern const struct class_desc cuda_object_class;
 
@@ -130,7 +130,7 @@ struct adb *cuda_adb(cuda_t *cuda);
 
 // Put the companion in the machine's tree as `cuda` under `parent`; its
 // checkpoint part is keyed by the node's path.
-struct object *cuda_attach_object(cuda_t *self, struct object *parent);
+struct object *cuda_attach_object(struct object *node, cuda_t *self, struct object *parent);
 // Its node, or NULL before it is attached.
 struct object *cuda_object(cuda_t *self);
 

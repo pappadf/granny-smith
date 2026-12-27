@@ -1,12 +1,11 @@
 -- Print from the Lisa Office System on Serial A: first into a host file
 -- (machine.serial.a.output), then to the virtual ImageWriter.  See config.mk.
--- Screen coordinates are the Office System's 720x364 desktop; mouse.move
--- "global" steers the OS cursor there through the COPS warp
--- (docs/machines/lisa/cops.md).
+-- Screen coordinates are the Office System's 720x364 desktop; gs.lisa.mouse_to
+-- steers the OS cursor there by relative moves (gs_lua_lib.lua).
 
 -- Click at (x, y): place the cursor, press, release.
 local function lclick(x, y)
-    machine.input.mouse.move(x, y, "global")
+    gs.lisa.mouse_to(x, y)
     machine.scheduler.run(3000000)
     machine.input.mouse.click(true)
     machine.scheduler.run(800000)
@@ -16,11 +15,11 @@ end
 
 -- Pull down the menu at title x `mx` and release on the item at (ix, iy).
 local function menu_pick(mx, ix, iy)
-    machine.input.mouse.move(mx, 8, "global")
+    gs.lisa.mouse_to(mx, 8)
     machine.scheduler.run(3000000)
     machine.input.mouse.click(true)
     machine.scheduler.run(3000000)
-    machine.input.mouse.move(ix, iy, "global")
+    gs.lisa.mouse_to(ix, iy)
     machine.scheduler.run(3000000)
     machine.input.mouse.click(false)
 end
@@ -56,11 +55,11 @@ machine.scheduler.run(80000000)
 -- Customize -> "Show Tape", then select the tape by dragging across it
 menu_pick(310, 318, 83)
 machine.scheduler.run(30000000)
-machine.input.mouse.move(198, 44, "global")
+gs.lisa.mouse_to(198, 44)
 machine.scheduler.run(3000000)
 machine.input.mouse.click(true)
 machine.scheduler.run(1000000)
-machine.input.mouse.move(340, 60, "global")
+gs.lisa.mouse_to(340, 60)
 machine.scheduler.run(4000000)
 machine.input.mouse.click(false)
 machine.scheduler.run(5000000)

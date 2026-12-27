@@ -31,6 +31,7 @@
 // ISTAT/DSTAT lands later, the driver's first `while (running)` loop spins
 // forever with nothing to diagnose.
 
+#include "check_facts.h"
 #include "sym53c8xx.h"
 
 #include "checkpoint.h"

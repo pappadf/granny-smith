@@ -1,9 +1,8 @@
-# The drive-activity lights: I/O counter sums in, light edges out
-# (src/core/storage/drive_activity.c).  See test.c.
+# The drive-activity lights (drive_activity_update, src/core/storage/media.c).
+# See test.c.
 
 TEST_NAME    := drive_activity
 TEST_SRCS    := test.c
-TEST_HARNESS := none
-STUBS        := assert
-EXTRA_SRCS   := ../../../../src/core/storage/drive_activity.c
+TEST_HARNESS := isolated
+USE_MEDIA_LAYER := 1
 include ../../common.mk

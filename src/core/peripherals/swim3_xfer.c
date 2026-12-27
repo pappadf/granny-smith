@@ -48,12 +48,7 @@
 #include <math.h>
 #include <string.h>
 
-// One shared gate for the whole subsystem -- drive mechanics AND every
-// controller -- so `log.set role=floppy_controller level=4` turns on the
-// register trace, stepping, motor, /TKO, /TACH, GCR encode/flush, eject and
-// the SWIM3's DBDMA ring alike.  Each record is of its controller's class
-// (LOG_OBJ).  Levels: 2 state changes, 3 per operation, 4+ per register or
-// byte.
+// The floppy subsystem's one shared log gate (floppy.c)
 LOG_USE_SHARED(floppy);
 
 // The internal drive is always drive 1; PDM has no second drive.
@@ -80,10 +75,15 @@ LOG_USE_SHARED(floppy);
 // was right, so it was promoted rather than deleted.
 typedef floppy_media_t swim3_media_t;
 
-// Fill *m from the disk currently in the drive; false when the drive is empty
-// or holds something that is not a floppy geometry we can present.
+// Fill *m from the disk currently in the drive, in the format it carries now
+// (floppy_media_current); false when the drive is empty or holds something
+// that is not a floppy geometry we can present.
 static bool swim3_media(swim3_t *sw, swim3_media_t *m) {
-    return floppy_media_from_image(sw->fd ? floppy_drive_image(sw->fd, FD) : NULL, m);
+    if (!sw->fd || !floppy_drive_image(sw->fd, FD)) {
+        memset(m, 0, sizeof *m);
+        return false;
+    }
+    return floppy_media_current(sw->fd, FD, m);
 }
 
 static int swim3_spt(const swim3_media_t *m, int track) {
@@ -508,6 +508,24 @@ static bool encoding_matches(const swim3_t *sw, const swim3_media_t *m) {
     return gcr_framing != m->mfm;
 }
 
+// A format is how an encoding gets laid down, so the framing test applies to
+// reads and writes only: a format framing another encoding than the medium
+// carries lays the new one down -- GCR framing a GCR format (800K, or 400K
+// where the image holds no more), MFM framing the medium class's (1440K on
+// HD media, 720K on DD).  False when the medium cannot carry it: the format
+// then finds nothing under the head, and the driver's timeout decides.
+static bool swim3_lay_format(swim3_t *sw, swim3_media_t *m) {
+    floppy_format_t f;
+    if (sw->setup & SWIM3_S_GCR)
+        f = floppy_media_can_carry(m->img, FLOPPY_FMT_GCR_800K) ? FLOPPY_FMT_GCR_800K : FLOPPY_FMT_GCR_400K;
+    else
+        f = m->hd ? FLOPPY_FMT_MFM_1440K : FLOPPY_FMT_MFM_720K;
+    if (!floppy_media_can_carry(m->img, f))
+        return false;
+    floppy_media_set_format(sw->fd, FD, f);
+    return swim3_media(sw, m);
+}
+
 // A sector transaction failed (unreadable sector, or the DMA channel would
 // not move a byte).  The ERS is explicit about all three consequences:
 //
@@ -633,7 +651,7 @@ static void swim3_engine_event(void *source, uint64_t data) {
     // Seek: the pulses have been paced, so the head lands and stepIntNum
     // fires.  GoStep and GO are never set together by the driver.
     if (sw->mode & SWIM3_M_GOSTEP) {
-        floppy_mech_step(sw->fd, FD, sw->step_dir != 0, sw->step);
+        floppy_mech_step(sw->fd, FD, floppy_drive_dirtn(sw->fd, FD), sw->step); // the drive's direction latch
         sw->step = 0;
         swim3_raise(sw, SWIM3_INT_STEP);
         return;
@@ -645,7 +663,11 @@ static void swim3_engine_event(void *source, uint64_t data) {
     // nothing.  Keep the slot alive so the operation resumes if the disk
     // arrives, and let the driver's own timeout decide.
     swim3_media_t m;
-    if (!swim3_media(sw, &m) || !floppy_drive_motor_on(sw->fd, FD) || !encoding_matches(sw, &m)) {
+    bool have = swim3_media(sw, &m);
+    bool formatting = (sw->mode & SWIM3_M_FORMAT) && !(sw->setup & SWIM3_S_COPYPROT);
+    if (have && formatting && !encoding_matches(sw, &m))
+        have = swim3_lay_format(sw, &m);
+    if (!have || !floppy_drive_motor_on(sw->fd, FD) || !encoding_matches(sw, &m)) {
         swim3_arm(sw, 5.0e6);
         return;
     }

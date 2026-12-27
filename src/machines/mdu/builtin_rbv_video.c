@@ -55,6 +55,7 @@ typedef struct {
     // its scalar head is checkpointed separately as a display_head_t.
     display_t display;
     rbv_t *rbv; // RBV chip — set post-init by the machine (slot-0 IRQ)
+    const display_timing_t *timing; // the decoded monitor's raster (NULL: halted)
     uint8_t *fb; // framebuffer: main RAM from physical 0 (Bank A), the machine's
     // RvMonP's RvVIDOff bit, and the black raster presented while it is set.
     // A separate buffer because the framebuffer is LIVE GUEST MEMORY on the
@@ -175,6 +176,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     uint8_t sense = opts ? opts->sense : MACHINE_SENSE_NONE;
     const display_timing_t *t = rbv_decode_sense(card->kind, sense);
     p->halted = (t == NULL);
+    p->timing = t;
     if (!t)
         t = display_timing_for_sense(RBV_HALTED_SENSE);
     p->width = t->width;
@@ -257,14 +259,18 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
     // VBL surfaces as a single pulse.
     if (p->rbv)
         rbv_assert_slot_irq(p->rbv, 0);
-    // Mark the framebuffer dirty every VBL so the renderer re-uploads ongoing
-    // Mac OS drawing (CPU writes to the framebuffer bypass the renderer).
-    p->display.fb_dirty = true;
 }
 
 static display_t *card_display(nubus_card_t *card) {
     rbv_video_priv_t *p = card->priv;
     return p ? &p->display : NULL;
+}
+
+// The decoded monitor's frame period: the built-in video's VBL rate (66.67 Hz
+// on the 13" RGB, 75 Hz on the Portrait, 60.15 Hz on the 12").
+static uint64_t card_frame_ns(nubus_card_t *card) {
+    rbv_video_priv_t *p = card->priv;
+    return p && p->timing && p->timing->refresh_mhz ? 1000000000000ull / p->timing->refresh_mhz : 0;
 }
 
 // The guest physical address of the first displayed byte: the raster is
@@ -325,6 +331,7 @@ static const nubus_card_ops_t builtin_rbv_video_ops = {
     .init = card_init,
     .teardown = card_teardown,
     .on_vbl = card_on_vbl,
+    .frame_ns = card_frame_ns,
     .display = card_display,
     .fb_base = card_fb_base,
     .checkpoint_save = card_checkpoint_save,
@@ -349,7 +356,7 @@ void builtin_rbv_video_set_blank(nubus_card_t *card, bool video_off) {
     p->video_off = video_off;
     rbv_video_apply_scanout(p);
     p->display.shape_dirty = true;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
     LOG_OBJ(card->object, 2, "RBV video: video %s", video_off ? "off (blanked)" : "on");
 }
 
@@ -375,7 +382,7 @@ void builtin_rbv_video_set_depth(nubus_card_t *card, int depth_code) {
         display_blank_raster(&p->display);
     rbv_video_apply_clut_window(p);
     p->display.shape_dirty = true;
-    p->display.fb_dirty = true;
+    display_mark_dirty(&p->display);
     LOG_OBJ(card->object, 2, "RBV video: depth -> %u bpp (stride %u)", display_bpp(f), p->display.stride);
 }
 

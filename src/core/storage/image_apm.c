@@ -7,13 +7,14 @@
 // fields on disk are big-endian; we do the byte swaps here rather than
 // rely on host-specific htonl macros.
 
-// This file contains the pure parser (no image_t dependency).  The
-// image-backed entry point image_apm_parse lives in image_apm_io.c so
-// unit tests can link against image_apm.c without the storage stack.
+// The parser reads a byte source (source.h); an open image's is
+// image_source(img).  No image_t dependency, so unit tests link it with the
+// source layer alone.
 
 #include "image_apm.h"
 #include "common.h"
 #include "mac_disk_layout.h"
+#include "source.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -162,4 +163,55 @@ void image_apm_free(apm_table_t *table) {
         return;
     free(table->partitions);
     free(table);
+}
+
+// The cheap APM sniff: "PM" and a plausible map length in block 1
+bool image_apm_probe_magic(const uint8_t *block1) {
+    if (!block1)
+        return false;
+    // Signature "PM" must be present.
+    if (RD_BE16(block1 + APM_OFF_SIG) != APM_SIG_PM)
+        return false;
+    // pmMapBlkCnt must be plausible: non-zero and not absurdly large.
+    uint32_t map_blocks = RD_BE32(block1 + APM_OFF_MAP_BLKCNT);
+    if (map_blocks == 0 || map_blocks > APM_MAX_PARTITIONS)
+        return false;
+    return true;
+}
+
+// Parse the map from the first blocks of a disk source
+apm_table_t *image_apm_parse_source(source_t *src, const char **errmsg) {
+    if (!src) {
+        if (errmsg)
+            *errmsg = image_apm_err_nil;
+        return NULL;
+    }
+    // Read enough blocks to cover any plausible APM.  257 blocks = ~128KB
+    // accommodates the largest partition map we will accept (256 entries
+    // + block 0).  Cap to the image size so small fixtures work, in whole
+    // blocks.
+    uint64_t size = source_size(src);
+    size_t scan_bytes = (size_t)(256 + 1) * APM_BLOCK_SIZE;
+    if (scan_bytes > size)
+        scan_bytes = (size_t)(size - size % APM_BLOCK_SIZE);
+    if (scan_bytes < 2 * APM_BLOCK_SIZE) {
+        if (errmsg)
+            *errmsg = image_apm_err_read;
+        return NULL;
+    }
+    uint8_t *buf = malloc(scan_bytes);
+    if (!buf) {
+        if (errmsg)
+            *errmsg = image_apm_err_alloc;
+        return NULL;
+    }
+    if (source_read_exact(src, 0, buf, scan_bytes) != 0) {
+        free(buf);
+        if (errmsg)
+            *errmsg = image_apm_err_read;
+        return NULL;
+    }
+    apm_table_t *table = image_apm_parse_buffer(buf, scan_bytes, errmsg);
+    free(buf);
+    return table;
 }

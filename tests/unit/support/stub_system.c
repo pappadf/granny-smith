@@ -5,6 +5,7 @@
 
 #include "display.h"
 #include "harness.h"
+#include "scheduler.h"
 #include "stub_event_type.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -214,7 +215,7 @@ const rom_info_t *rom_identify_data(const uint8_t *data, size_t size, struct rom
     return NULL;
 }
 
-// An eject closes the image the bay held (ejected_release, media_ejected.c).
+// An eject closes the image the bay held (ejected_release, media.c).
 // The harness has no machine: the suite that made the image closes it.
 struct config;
 struct image;
@@ -225,3 +226,7 @@ __attribute__((weak)) void ejected_release(struct config *cfg, struct image *ima
     (void)cfg;
     (void)image;
 }
+
+// The sprint channel's storage is scheduler.c's (scheduler.h); a suite that
+// links the memory slow paths and the CPU without the scheduler gets this one.
+__attribute__((weak)) sprint_io_t g_sprint_io;

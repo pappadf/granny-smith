@@ -11,9 +11,11 @@
 
 #include "mmu040.h"
 
+#include "debug_mmu.h"
 #include "log.h"
 #include "memory.h"
 #include "mmu.h"
+#include "object.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -525,3 +527,135 @@ void mmu040_ptest(mmu040_state_t *mmu, uint32_t addr, bool write, uint32_t fc) {
     m040_walk_result_t r = m040_walk(mmu, mmu->bus, addr, write, supervisor, true, NULL, NULL);
     mmu->mmusr = r.valid ? r.mmusr : 0; // R clear on nonresident
 }
+
+// ============================================================================
+// The machine.cpu.mmu inspector (class mmu040)
+// ============================================================================
+//
+// The 040 MMU is on-chip (register file in mmu040_state_t, owned by the CPU;
+// registers reached via MOVEC, no PMOVE).  Expose TC, the four transparent-
+// translation registers, both root pointers, and MMUSR as cpu.mmu.*
+// attributes -- the PMMU-shaped classes (mmu.c) would misread this state --
+// and the methods every 68K MMU node shares (MMU68K_METHODS).  instance_data
+// on the node is the mmu040_state_t itself; cpu_init binds it.
+
+// descriptor formats: the 040's three table levels (the level decides how a
+// 4-byte descriptor reads).
+static const char *const mmu040_desc_formats[] = {"root", "pointer", "page", NULL};
+
+// descriptor(addr, [count], [format]) on the 68040: decode 4-byte root,
+// pointer or page descriptors at a physical address.
+static DEF_METHOD(mmu040_method_descriptor) {
+    if (!g_mmu || !g_mmu->m040)
+        return val_err("mmu not present");
+    uint32_t addr = (uint32_t)argv[0].u;
+    uint32_t count = debug_mmu_desc_count(argc, argv);
+    int fmt = mmu68k_desc_format(argc, argv, mmu040_desc_formats, 2);
+    bool page8k = (g_mmu->m040->tc & TC040_P) != 0;
+    value_t *items = NULL;
+    size_t len = 0, cap = 0;
+    for (uint32_t i = 0; i < count; i++, addr += 4) {
+        uint32_t d = memory_phys_read32(addr);
+        uint32_t dt = d & 3;
+        value_map_builder_t *b = val_map_new();
+        debug_mmu_put_hex(b, "addr", addr);
+        debug_mmu_put_hex(b, "desc", d);
+        val_map_put(b, "dt", val_uint(4, dt));
+        if (fmt != 2) {
+            // Root / pointer level: UDT 2 or 3 is resident, pointing at the next table.
+            bool resident = dt >= 2;
+            val_map_put(b, "type", val_str(resident ? "table" : "invalid"));
+            if (resident) {
+                debug_mmu_put_bool(b, "wp", (d >> 2) & 1);
+                debug_mmu_put_bool(b, "u", (d >> 3) & 1);
+                uint32_t mask = fmt == 0 ? 0xFFFFFE00u : page8k ? 0xFFFFFF80u : 0xFFFFFF00u;
+                debug_mmu_put_hex(b, "next", d & mask);
+            }
+        } else if (dt == 2) {
+            // Page level, PDT 2: an indirect pointer to the real page descriptor.
+            val_map_put(b, "type", val_str("indirect"));
+            debug_mmu_put_hex(b, "next", d & 0xFFFFFFFCu);
+        } else {
+            val_map_put(b, "type", val_str(dt == 0 ? "invalid" : "page"));
+            if (dt != 0) {
+                debug_mmu_put_bool(b, "wp", (d >> 2) & 1);
+                debug_mmu_put_bool(b, "u", (d >> 3) & 1);
+                debug_mmu_put_bool(b, "m", (d >> 4) & 1);
+                debug_mmu_put_bool(b, "s", (d >> 7) & 1);
+                debug_mmu_put_bool(b, "g", (d >> 10) & 1);
+                val_map_put(b, "cm", val_uint(4, (d >> 5) & 3));
+                debug_mmu_put_hex(b, "phys", d & (page8k ? 0xFFFFE000u : 0xFFFFF000u));
+            }
+        }
+        val_list_push(&items, &len, &cap, val_map_finish(b));
+    }
+    return val_list(items, len);
+}
+
+// descriptor's arguments on the 040.
+static const arg_decl_t mmu040_desc_args[] = MMU68K_DESC_ARGS(
+    mmu040_desc_formats, "the table level the descriptors sit at: \"root\", \"pointer\" or \"page\"", "page");
+
+static const member_t mmu040_members[] = {
+    {.kind = MK_ATTR,
+     .name = "tc",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Translation control: enable bit and page size (4K or 8K); the 68040 has no configurable table split",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, tc), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "itt0",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Instruction transparent translation register 0 — an instruction-fetch range that bypasses the tables",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, itt0), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "itt1",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Instruction transparent translation register 1",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, itt1), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "dtt0",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Data transparent translation register 0 — a data-access range that bypasses the tables",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, dtt0), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "dtt1",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Data transparent translation register 1",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, dtt1), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "urp",
+     .flags = M_CAT_ADVANCED,
+     .doc = "User root pointer — physical address of the root table used in user mode",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, urp), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "srp",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Supervisor root pointer — physical address of the root table used in supervisor mode",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, srp), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "mmusr",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Status of the last PTEST: physical address plus the resident, write-protected and transparent bits",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu040_state_t, mmusr), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "enabled",
+     .doc = "Nonzero when TC's enable bit is set and translation is actually in effect",
+     .attr = {.type = VK_UINT, OBJ_U8_GET(mmu040_state_t, enabled), .set = NULL}},
+    MMU68K_METHODS,
+    {.kind = MK_METHOD,
+     .name = "descriptor",
+     .examples = EXAMPLES("machine.cpu.mmu.descriptor 0x3000 4 root", "machine.cpu.mmu.descriptor 0x3400 8"),
+     .doc = "Decode raw 68040 table descriptors at a physical address",
+     .method = {.result_doc = "[{addr, desc, dt, type, ...}]",
+                .args = mmu040_desc_args,
+                .nargs = 3,
+                .result = VK_LIST,
+                .fn = mmu040_method_descriptor}},
+};
+
+const class_desc_t mmu040_class = {
+    .name = "mmu040",
+    .doc = "The 68040 MMU: translation registers; translate, walk, map, descriptor and peek",
+    .members = mmu040_members,
+    .n_members = sizeof(mmu040_members) / sizeof(mmu040_members[0]),
+};

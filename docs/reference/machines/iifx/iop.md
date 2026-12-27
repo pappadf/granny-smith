@@ -1237,7 +1237,7 @@ rules below are what it runs on *each* autonomous cycle:
    address found becomes the new `AutoPollAddr` and is Talk-R0'd.
 3. Issues `Talk-Reg-0` (`(addr << 4) | $0C`) to that address.
 
-**What the model implements**, in `adb_autopoll_next` (`adb.c`), shared
+**What the model implements**, in `adb_autopoll_next` (`adb_mcu_link.c`), shared
 with Egret and Cuda so that all three transports select devices the same
 way: the three ERS clauses above, with the per-address chain collapsed to
 "start at `AutoPollAddr` and walk the sixteen addresses in order". The

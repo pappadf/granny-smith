@@ -40,9 +40,6 @@ static bool shell_initialized = false;
 
 // === Value printing (the REPL formatting surface) ==========================
 
-// What the REPL prints in place of a VFLAG_SENSITIVE value
-#define SHELL_SENSITIVE_TEXT "<sensitive>"
-
 // Print one scalar value inline (no trailing newline). Used as the
 // rhs in the object-attribute table dump and inside list expansion.
 // Mirrors the per-kind formatting in format_value_print but without
@@ -50,11 +47,6 @@ static bool shell_initialized = false;
 static void format_scalar_inline(const value_t *v) {
     if (!v)
         return;
-    // A sensitive value (VFLAG_SENSITIVE: a password, a key) never prints
-    if (v->flags & VFLAG_SENSITIVE) {
-        out_puts(SHELL_SENSITIVE_TEXT);
-        return;
-    }
     vbuf_t b = {0};
     value_format(v, VFMT_INLINE, &b);
     if (b.p)
@@ -134,10 +126,6 @@ static void format_object_table(struct object *o) {
 // Render one cell of the object-list table into buf. Scalar kinds only;
 // structured kinds render as compact placeholders.
 static void format_cell(const value_t *v, char *buf, size_t buf_size) {
-    if (v->flags & VFLAG_SENSITIVE) {
-        snprintf(buf, buf_size, "%s", SHELL_SENSITIVE_TEXT);
-        return;
-    }
     value_format_into(v, VFMT_CELL, buf, buf_size);
 }
 
@@ -321,10 +309,6 @@ static void format_value_print(const value_t *v) {
         break;
 
     default: {
-        if (v->flags & VFLAG_SENSITIVE) {
-            out_puts(SHELL_SENSITIVE_TEXT "\n");
-            break;
-        }
         vbuf_t b = {0};
         value_format(v, VFMT_REPL, &b);
         if (b.p)
@@ -388,39 +372,14 @@ void shell_build_prompt(char *buf, size_t buf_size) {
         snprintf(buf, buf_size, "gs %s @%08X> ", model, dif->get_pc(dif->ctx));
 }
 
-// Provider wired into the Meta class so `meta.complete(line, cursor)`
-// runs the shell's full tab-completion engine. The Meta layer treats a
-// missing provider as "completion service not available" (empty list);
-// shell_init registers this wrapper so the bridge has the engine wired
-// once the worker is ready.
-static value_t shell_meta_complete_provider(const char *line, int cursor) {
-    struct completion comp;
-    memset(&comp, 0, sizeof(comp));
-    shell_complete(line ? line : "", cursor, &comp);
-    if (comp.count <= 0) {
-        completion_free(&comp);
-        return val_list(NULL, 0);
-    }
-    value_t *items = (value_t *)calloc((size_t)comp.count, sizeof(value_t));
-    if (!items) {
-        completion_free(&comp);
-        return val_err("meta.complete: out of memory");
-    }
-    for (int i = 0; i < comp.count; i++)
-        items[i] = val_str(comp.items[i] ? comp.items[i] : "");
-    int n = comp.count;
-    completion_free(&comp); // the strings were copied by val_str
-    return val_list(items, (size_t)n);
-}
-
 // The usage layer's reading of a word that is no path: a command.
 static usage_word_t usage_word(const char *word, char *target, size_t target_size) {
     return shell_command_lookup(word, NULL, target, target_size) ? USAGE_WORD_COMMAND : USAGE_WORD_NONE;
 }
 
 /* --- shell init ---------------------------------------------------------- */
-// The shell's own setup: the script engine's reporter and the completion
-// provider.
+// The shell's own setup: the script engine's reporter and the usage layer's
+// word resolver.
 // Process bootstrap (logging, the job layer, the object root and its
 // singletons) is core_init's (core_init.c), which calls this.
 int shell_init(void) {
@@ -430,9 +389,6 @@ int shell_init(void) {
     // A failed script reports to its job's stream (report.h).
     gs_lua_set_reporter(script_report_error);
 
-    // Wire the Meta class's `complete(line, cursor)` method to the
-    // shell's tab-completion engine.
-    meta_complete_register(shell_meta_complete_provider);
     object_usage_set_word_resolver(usage_word);
 
     shell_initialized = true;

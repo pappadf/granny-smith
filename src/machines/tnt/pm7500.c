@@ -21,6 +21,7 @@ static const uint32_t pm7500_ram_options_kb[] = {8192, TNT_RAM_TOTALS_KB, 0};
 // 53C94 carries the CD-ROM drive and the external chain (gc.scsi[0]).
 
 static const tnt_board_desc_t pm7500_board = {
+    .vram_kb = 4096u, // Control's VRAM: both banks (the "vram" option fits one, as shipped)
     TNT_MAC_BOARD_COMMON,
     // BoxID: MESH, bit 13 SET (Open Firmware's 7500 pick), bit 11 CLEAR
     // (not the 68k routine's 8500), the idle-high straps (tnt.h).
@@ -41,7 +42,8 @@ const hw_profile_t machine_pm7500 = {
     .freq = 100000000, // 100 MHz
 
     .ram_default = 0x2000000, // 32 MB (a typical well-equipped machine)
-    .ram_max = 0x40000000, // 1 GB
+    .ram_max =
+        0x20000000, // 512 MB: the largest total offered (TNT_RAM_TOTALS_KB); the board takes more, past the carve
 
     .ram_options = pm7500_ram_options_kb,
     // Factory configuration: an internal CD-ROM drive at SCSI ID 3, "Most
@@ -61,5 +63,6 @@ const hw_profile_t machine_pm7500 = {
 
     .builtin_video = &tnt_builtin_video,
 
+    .options = tnt_control_vram_options,
     .board = &pm7500_board,
 };

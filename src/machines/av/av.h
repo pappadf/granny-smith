@@ -39,6 +39,7 @@
 #include "m68k_board_io.h" // the shared I/O dispatch engine, board-descriptor face
 #include "m68k_board_overlay.h"
 #include "memory.h"
+#include "ram_banks.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -78,8 +79,9 @@ struct scsi_53c96;
 
 // MUNI register block ($50F30000): only two registers are used by
 // the boot ROM — IntCntrl (+$00, written) and Control (+$08, read/written).
-#define AV_MUNI_INTCNTRL 0x00
-#define AV_MUNI_CONTROL  0x08
+#define AV_MUNI_INTCNTRL  0x00
+#define AV_MUNI_CONTROL   0x08
+#define AV_MUNI_BLKATTMPT 0x0C // block-attempt enables: written bit n = slot n+1, read back bit n = slot n
 
 // IRQ source bits driven into the interrupt router (one per 68k IPL).
 #define AV_IRQ_VIA1 (1 << 0) // IPL 1: VIA1 (60 Hz tick, Cuda SR, one-second)
@@ -109,6 +111,9 @@ typedef struct av_board_desc {
     // The RTM's DSP boot handshake polls such a page in a counted loop; see
     // docs/internals/machines/av/dsp.md.
     uint8_t uncached_read_cycles;
+    // The VRAM fitted (CIVIC's frame buffer): 1 MB on the 660AV, which cannot
+    // take 2 MB (its developer note), 2 MB on the 840AV (civic.h).
+    uint32_t vram_size;
 } av_board_desc_t;
 
 // The .common block both AV boards share: YMCA+PSC, the 2 MB ROM window at
@@ -159,9 +164,10 @@ typedef struct av_board_state {
     uint8_t ymca_regs[AV_YMCA_REG_COUNT];
     uint32_t bank_size[AV_YMCA_BANK_COUNT]; // installed bytes (0 = empty)
     uint32_t bank_image_off[AV_YMCA_BANK_COUNT]; // offset in the flat RAM image
-    m68k_board_ram_t ram; // the YMCA's RAM decode claim (m68k_board.h)
+    ram_banks_t ram; // the YMCA's RAM decode claim (ram_banks.h)
     uint32_t muni_intcntrl;
     uint32_t muni_control;
+    uint32_t muni_blkattmpt; // as written (bit n = slot n+1)
     memory_interface_t io_interface; // registered at the $50F00000 island
     cpuid_page_t cpuid; // $5FFFFFFC CPU-ID register page
 } av_board_state_t;

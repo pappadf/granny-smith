@@ -33,6 +33,14 @@ typedef struct image image_t;
 image_kind_t image_get_kind(const image_t *image);
 // The floppy layout its size implies (IMAGE_LAYOUT_NONE: not floppy-sized)
 image_layout_t image_layout(const image_t *image);
+// The format a drive last laid down on the medium, in the drive's own terms
+// (a floppy_format_t), or -1 when none has been since the image was made:
+// its size-implied layout stands.  The size cannot say it -- an 800K-sized
+// disk may carry 720K of MFM -- so the image keeps it and its parameters
+// record it (image_medium_t.laid_format): it survives an eject, a re-insert
+// of the ejected disk and a checkpoint, and every controller reads it.
+int image_laid_format(const image_t *image);
+void image_set_laid_format(image_t *image, int format);
 // True when the caller opened the image for writing
 bool image_is_writable(const image_t *image);
 // Logical size in bytes (a synthesised wrapper prefix included)
@@ -50,7 +58,7 @@ const char *image_get_delta_path(const image_t *image);
 const char *image_get_journal_path(const image_t *image);
 // The backing storage engine instance
 storage_t *image_get_storage(const image_t *image);
-// disk_read_data / disk_write_data calls since open (drive_activity.h)
+// disk_read_data / disk_write_data calls since open (media.h)
 uint64_t image_get_reads(const image_t *image);
 uint64_t image_get_writes(const image_t *image);
 // Reads the backing store could not serve (each a guest read error)
@@ -87,6 +95,20 @@ const char *image_open_error(void);
 // `name` is what image_get_filename reports.
 typedef struct peel_source source_t; // source.h's byte source, without peeler.h
 image_t *image_open_readonly_source(const char *name, source_t *data, source_t *rsrc);
+
+// The decoded bytes of the image at `path`, for a conversion that reads it
+// once from start to end.  A UDIF -- bare or inside any wrapper (gzip,
+// MacBinary, ...) -- is read with chunks bounded only by
+// NDIF_MAX_CHUNK_BYTES, not by the in-place bound (so an image with chunks
+// too large to read in place gets re-chunked), through the image cache;
+// anything else through the image layer, *img the image opened for it (the
+// caller closes it after the source).  NULL with the reason in `err`.
+source_t *image_open_decoded(const char *path, image_t **img, char *err, size_t cap);
+
+// Why `path` would not open, as a sentence into `err`: "'<path>' is <the
+// reason image_open_error gives>", or "cannot open '<path>' as a disk
+// image" when it gives none.
+void image_open_error_text(char *err, size_t cap, const char *path);
 
 // Create a new writable image instance.  The image subsystem mints an opaque
 // 16-hex-char id internally and creates two files at <delta_dir>/<id>.delta
@@ -164,7 +186,7 @@ typedef struct image_wrap_params {
 
 // A medium's parameters: what a checkpoint's description records of an
 // image, and what a disk ejected with its writes is kept as
-// (media_ejected.h).  Enough to build the image again: its source (the
+// (media.h).  Enough to build the image again: its source (the
 // base's source key, and the path it was opened from as a hint; no key for
 // a medium with no base), whether its delta holds the whole disk (so it
 // opens without its base, though the key still names the source it
@@ -190,6 +212,7 @@ typedef struct image_medium {
     char *instance; // the delta+journal stem (NULL: none, a read-only base)
     uint64_t generation; // the delta's commit generation when recorded
     uint32_t capture_crc;
+    int laid_format; // the format a drive last laid down (image_laid_format), -1: none
 } image_medium_t;
 
 // The parameters of an open image (strings copied).  False out of memory.
@@ -234,7 +257,7 @@ void image_checkpoint(const image_t *image, checkpoint_t *checkpoint);
 // machine's description lists every medium's parameters, probed before a
 // restore, and each writable image's storage is its bay's image object's
 // block): the parameters (image_medium_value, as one JSON blob) and the
-// storage.  image_checkpoint and its header are image_medium.c's.
+// storage.
 void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint);
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint);
 
@@ -277,6 +300,16 @@ uint64_t disk_size(image_t *disk);
 // GCR floppy, 532 for a ProFile).  disk_read_units moves whole ones.
 uint32_t disk_block_size(image_t *disk);
 
+// Read n bytes at byte offset `off` of the image, bouncing through a block
+// buffer where the range is not block-aligned.  0, -EIO on a short read, or
+// -EINVAL for an image whose blocks are not 512 bytes (a Lisa ProFile).
+int image_read_bytes(image_t *img, uint64_t off, void *buf, size_t n);
+
+// An open image as a byte source (reads go through disk_read_data, so they
+// see the delta and any wrapper prefix).  Does not own `img`: the caller
+// keeps it open for as long as the source lives.
+source_t *image_source(image_t *img);
+
 // Returns the full path+name used to open the image
 const char *image_get_filename(const image_t *image);
 
@@ -318,6 +351,10 @@ typedef struct image_export image_export_t;
 image_export_t *image_export_begin(image_t *image, const char *dest_path, char *err, size_t err_cap);
 // Between begin and run: the codec of a .dmg export (as image_export_to_codec
 // takes it).  0, or -1 with the reason in `err`.
+// Between begin and run: the hook the stream reports its progress to and
+// that may stop it (common.h; an I/O job's is io_leaf_report_progress).  None by
+// default: the export runs to the end unreported.
+void image_export_set_progress(image_export_t *e, progress_fn progress, void *ctx);
 int image_export_set_codec(image_export_t *e, const char *codec, char *err, size_t err_cap);
 int image_export_run(image_export_t *e, char *err, size_t err_cap);
 void image_export_end(image_export_t *e);

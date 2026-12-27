@@ -5,6 +5,7 @@
 // Machine profile registry plus the machine.* object-model surface.
 
 #include "machine.h"
+#include "checkpoint_machine.h"
 #include "core_singletons.h" // machine_init, catalog_init
 #include "drive_catalog.h"
 #include "machine_config.h"
@@ -14,12 +15,13 @@
 #include "image_class.h"
 #include "json_value.h"
 #include "log.h"
-#include "media_ejected.h"
+#include "media.h"
 #include "nubus.h"
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
 #include "platform.h"
+#include "platform_hooks.h"
 #include "prom.h"
 #include "rom.h"
 #include "rtc.h"
@@ -201,8 +203,8 @@ int machine_floppy_count(const struct config *cfg) {
     return (int)desc_int(desc_root(cfg->desc), "floppies", 0);
 }
 
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node) {
-    scsi_t *bus = own_node ? scsi_init_bus(cfg->scheduler) : scsi_init_named(cfg->scheduler, name);
+struct scsi *machine_scsi_bus_init(struct object *node, struct config *cfg, const char *name, bool own_node) {
+    scsi_t *bus = own_node ? scsi_init_bus(node, cfg->scheduler) : scsi_init_named(node, cfg->scheduler, name);
     if (!bus || !scsi_bus_object(bus))
         return bus;
     // The bus is named by its path: a bay of the configuration on it is
@@ -384,7 +386,7 @@ static DEF_GETTER(attr_machine_config) {
     return desc_value(cfg->desc);
 }
 
-// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
+// The ejected media (media.h): {source, kind} for each, oldest first.
 static DEF_GETTER(attr_machine_ejected) {
     value_t err;
     config_t *cfg = active_cfg_or_error("ejected", &err);
@@ -431,7 +433,7 @@ static DEF_GETTER(attr_machine_ram) {
 }
 
 // `machine.ipl` — the level the CPU is actually seeing.  The sources it is
-// resolved from are the interrupt router's `pending` (machine_checkpoint.c).
+// resolved from are the interrupt router's `pending` (machine_irq.c).
 static DEF_GETTER(attr_machine_ipl) {
     value_t err;
     config_t *cfg = active_cfg_or_error("ipl", &err);
@@ -801,6 +803,21 @@ static DEF_METHOD(machine_method_reset) {
     return val_none();
 }
 
+// machine.interrupt_switch — the programmer's interrupt switch, held down
+// while `down` (the guest's debugger sees a level-7 interrupt).  Only where
+// the model drives one (hw_profile_t.interrupt_switch).
+static DEF_METHOD(machine_method_interrupt_switch) {
+    value_t err;
+    config_t *cfg = active_cfg_or_error("interrupt_switch", &err);
+    if (!cfg)
+        return err;
+    if (!cfg->machine->interrupt_switch)
+        return val_err("interrupt_switch: %s drives no interrupt switch", cfg->machine->id);
+    bool down = !(argc >= 1 && argv[0].kind == VK_BOOL && !argv[0].b);
+    cfg->machine->interrupt_switch(cfg, down);
+    return val_none();
+}
+
 // machine.restart — level 3, a power cycle: the same complete reset as
 // machine.reset, with the RAM cold.  The machine is NOT torn down: switching a
 // real machine off and on does not replace its chips, so the PRAM/NVRAM, the
@@ -1023,6 +1040,15 @@ static const arg_decl_t machine_attach_hd_args[] = {
      .doc = "Which of the default configuration's hard disks (0 is the startup disk)"},
 };
 
+static const value_t k_down = {.kind = VK_BOOL, .b = true};
+static const arg_decl_t machine_interrupt_switch_args[] = {
+    {.name = "down",
+     .kind = VK_BOOL,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .default_value = &k_down,
+     .doc = "Hold the switch down (true) or let it go (false)"},
+};
+
 static const arg_decl_t machine_attach_cdrom_args[] = {
     {.name = "path",
      .kind = VK_STRING,
@@ -1060,7 +1086,7 @@ static const member_t machine_members[] = {
     {.kind = MK_ATTR,
      .name = "ipl",
      .doc = "CPU interrupt level asserted now (0 on a PowerPC machine, which has a single pin)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = attr_machine_ipl, .set = NULL}},
+     .attr = {.type = VK_UINT, .get = attr_machine_ipl, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "created",
      .doc = "True if a machine has been booted",
@@ -1068,7 +1094,7 @@ static const member_t machine_members[] = {
     {.kind = MK_ATTR,
      .name = "powered_off",
      .doc = "True once the guest has switched the machine off (Shut Down on a soft-power model); machine.restart "
-            "switches it on", .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = attr_machine_powered_off, .set = NULL}},
+            "switches it on", .attr = {.type = VK_BOOL, .get = attr_machine_powered_off, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "boot",
      .examples = EXAMPLES("machine.boot model=plus rom=\"roms/plus.rom\"",
@@ -1088,6 +1114,12 @@ static const member_t machine_members[] = {
      .examples = EXAMPLES("machine.restart"),
      .doc = "Power-cycle the running machine: a reset with the RAM cold; nothing is rebuilt, so PRAM/NVRAM, "
             "the clock and media survive", .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = machine_method_restart}},
+    {.kind = MK_METHOD,
+     .name = "interrupt_switch",
+     .examples = EXAMPLES("machine.interrupt_switch", "machine.interrupt_switch false"),
+     .doc = "Hold the programmer's interrupt switch down, or let it go (where the model drives one)",
+     .method =
+         {.args = machine_interrupt_switch_args, .nargs = 1, .result = VK_NONE, .fn = machine_method_interrupt_switch}},
     {.kind = MK_METHOD,
      .name = "shutdown",
      .examples = EXAMPLES("machine.shutdown"),

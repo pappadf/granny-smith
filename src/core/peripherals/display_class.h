@@ -79,4 +79,40 @@ struct object *display_attach_video_node(display_fb_node_t *node, const char *la
 // Tear down what display_attach_video_node built.
 void display_detach_video_node(struct object *video);
 
+// === machine.screen ===
+
+// machine.screen, the display the user sees: per machine, made by
+// system_create once the machine is built and deleted with it.  Its methods
+// read the machine's selected display; its `source` names it.
+struct config;
+typedef struct screen screen_t;
+screen_t *screen_init(struct config *cfg);
+void screen_delete(screen_t *sc);
+
+// Counts a completed frame-unit and emits the screen's `frame` event
+// (scheduler_run_frame calls it, beside its frame hook)
+void screen_frame_done(void);
+
+// === Framebuffer images ===
+
+// Each takes a const display_t * so the helper can read `bits`, `width`,
+// `height`, `stride`, `format`, and, for the indexed formats, `clut`.
+uint32_t framebuffer_checksum(const display_t *d);
+uint32_t framebuffer_region_checksum(const display_t *d, int top, int left, int bottom, int right);
+
+// Compare the framebuffer against a reference PNG: 0 on a match, 1 on a
+// mismatch, -1 on an error (printed).  `exclude_rects` points to `n_rects`
+// {top, left, bottom, right} quads (half-open) whose pixels are masked out
+// of the comparison in both images (blinking carets and other incidental,
+// phase-dependent pixels); NULL compares the whole screen.
+int match_framebuffer_with_png(const display_t *d, const char *filename, const int *exclude_rects, int n_rects);
+
+// Save the framebuffer as an 8-bit RGBA PNG.  Returns 0 / -1 (printed).
+int save_framebuffer_as_png(const display_t *d, const char *filename);
+
+// Decode the PNG file `filename`, which must be width x height, into a
+// caller-owned RGBA8888 buffer (width*height*4 bytes).  Returns 0 / -1, the
+// reason printed (machine.videoin.load's path, and the screen compares').
+int display_png_load(const char *filename, int width, int height, uint8_t *out_rgba);
+
 #endif // DISPLAY_CLASS_H

@@ -51,6 +51,12 @@ typedef struct nubus_monitor {
     uint8_t ext_sense;
     // The monitor answers DDC with an EDID, which a VGA-cable card publishes.
     bool ddc;
+    // The raster's vertical refresh in millihertz and its total lines, where
+    // its sense code's standard timing (display_timing.h) does not give them:
+    // an extended-sense monitor.  0: the sense code's (card_monitor_frame_ns,
+    // card_monitor_vtotal).
+    uint32_t refresh_mhz;
+    uint32_t vtotal;
     // CRT response curve (physical phosphor / gamma response) that the
     // monitor on the far end of the cable would apply.  Mac System 7's
     // video driver gamma-pre-corrects CLUT writes for THIS specific

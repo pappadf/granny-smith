@@ -382,14 +382,16 @@ one is running, is stopped. `REQ_MODE_STOP {id, client, owner}` stops a
 running mode by owner (0: any); both answer `true` / `false`.
 
 **I/O jobs.** A leaf whose cost is the size of a file rather than of the
-machine — `files.cp`, `files.import`, `files.export_raw`,
-`files.create`, `files.xfer_write`
+machine — `files.cp`, `files.mv`, `files.rm`, `files.import`,
+`files.export_raw`, `files.create`, `files.xfer_write`
 / `xfer_read`, `files.archive.extract`, every drive's `image.export`
 (floppy, SCSI, ATA, the Lisa's diskette and ProFile alike),
 `files.download`, and the quick checkpoint's publish — runs on
 the **I/O worker** (`src/core/io/io_worker.h`), a second thread created
 at boot. `meta.method_info` reports such a method with `io: true`
-(`MM_IO`). The leaf takes its request off the drain's answer path
+(`MM_IO`), as it does the few that may take long but answer when done
+(`files.identify`, `files.path_compare`, `files.find_media`,
+`files.partmap`, `files.download`). The leaf takes its request off the drain's answer path
 (`mailbox_result_defer`) and returns at once; the worker does the work in
 1 MB chunks (`GS_IO_CHUNK_KB`), yielding between them and reporting
 progress (`io_progress` → `EVT_PROGRESS {id, done, total}`; `gsEvalWithProgress`
@@ -554,7 +556,7 @@ The Svelte app is organised under
   the image (`<bay>.image.reads` / `.writes`), the worker tick sums
   them per kind and emits a `drive_activity` event only when
   a light changes, holding each on at least 100 ms
-  ([`drive_activity.c`](../../src/core/storage/drive_activity.c)). A model
+  ([`media.c`](../../src/core/storage/media.c)). A model
   shows only the lights its profile has drives for.
 - **Common** ([`common/`](../../app/web2/src/components/common/)) —
   CollapsibleSection, Tree, Table, PaneSplit, Modal, Toast, ContextMenu,
@@ -943,7 +945,7 @@ typed-dispatch and introspection surface.
   has no real OPFS dates, so the Filesystem tab reads those from OPFS itself).
   The tree shows both as its Size and Date modified columns. `expandable`
   marks a file the core can open as a tree; the Filesystem tree expands
-  exactly those; see [`target-filesystems.md`](../internals/core/storage/target-filesystems.md).
+  exactly those; see [`target-filesystems.md`](../internals/core/vfs/target-filesystems.md).
 - **`files.cp(src, dst, [recursive])`** — copy, including *out of* an image into
   OPFS (backs copy-out and Save to computer…). **`files.rm(path)`** /
   **`files.mv(src, dst)`** — recursive remove / move, run worker-side so

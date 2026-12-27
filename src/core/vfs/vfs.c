@@ -16,7 +16,7 @@
 #include "image_vfs.h"
 #include "namespace.h"
 #include "source.h"
-#include "storage_util.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -585,14 +585,22 @@ static unsigned expand_slot(const char *key) {
 // Whether `data` (owned: released here) is a disk image or an archive the
 // VFS can descend into; `open_rsrc` opens its resource fork if asked (its
 // format may need it), from `ctx`/`path`.
-static bool probe_expandable(source_t *data, source_t *(*open_rsrc)(void *ctx, const char *path), void *ctx,
-                             const char *path) {
+// Whether `data` (consumed) is a file the registry opens as a tree: 1 yes,
+// 0 no.  With `lazy`, a file that only a decode can answer for (a
+// compressed archive member) is not decoded: VFS_EXPANDABLE_UNKNOWN, unless
+// an earlier probe's verdict is cached.
+static int probe_expandable(source_t *data, source_t *(*open_rsrc)(void *ctx, const char *path), void *ctx,
+                            const char *path, bool lazy) {
     const char *key = source_key(data);
     unsigned slot = key ? expand_slot(key) : 0;
     if (key && s_expand_cache[slot].key && strcmp(s_expand_cache[slot].key, key) == 0) {
         bool yes = s_expand_cache[slot].expandable;
         source_release(data);
         return yes;
+    }
+    if (lazy && source_tier(data) > GS_TIER_INDEXED) {
+        source_release(data);
+        return VFS_EXPANDABLE_UNKNOWN; // probed when the user opens it (files.expandable)
     }
     // A file whose head and tail are cheap to read now is probed as it is.
     // A compressed member is decoded to find out, up to the cap: the decode
@@ -633,7 +641,7 @@ static bool vfs_is_expandable_unlocked(const char *path) {
     source_t *data = vfs_open_source(path, GS_FORK_DATA, &err);
     if (!data)
         return false;
-    return probe_expandable(data, open_rsrc_by_path, NULL, path);
+    return probe_expandable(data, open_rsrc_by_path, NULL, path, false) == 1;
 }
 
 int vfs_listing_init(vfs_listing_t *l, const char *dir) {
@@ -650,23 +658,24 @@ int vfs_listing_init(vfs_listing_t *l, const char *dir) {
     return rc;
 }
 
-bool vfs_listing_expandable(const vfs_listing_t *l, const char *name) {
+int vfs_listing_expandable(const vfs_listing_t *l, const char *name) {
     char p[VFS_PATH_MAX];
     if (l->be != vfs_image_backend()) {
-        // A host directory: resolving a host path is cheap.
+        // A host directory: resolving a host path is cheap, and a host file
+        // is read at no cost (no decode).
         if (snprintf(p, sizeof(p), "%s/%s", l->dir, name) >= (int)sizeof(p))
-            return false;
-        return vfs_is_expandable(p);
+            return 0;
+        return vfs_is_expandable(p) ? 1 : 0;
     }
     // Inside a mount: the member by its path there, with no re-resolution of
     // the absolute path (each a walk of every prefix) per entry.
     const char *sep = (l->tail[0] && l->tail[strlen(l->tail) - 1] == '/') ? "" : "/";
     if (snprintf(p, sizeof(p), "%s%s%s", l->tail, sep, name) >= (int)sizeof(p))
-        return false;
+        return 0;
     vfs_lock();
     int err = 0;
     source_t *data = image_vfs_open_source((image_mount_t *)l->ctx, p, GS_FORK_DATA, &err);
-    bool yes = data && probe_expandable(data, open_rsrc_in_mount, l->ctx, p);
+    int yes = data ? probe_expandable(data, open_rsrc_in_mount, l->ctx, p, true) : 0;
     vfs_unlock();
     return yes;
 }

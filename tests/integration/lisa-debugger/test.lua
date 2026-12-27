@@ -123,7 +123,7 @@ machine.scheduler.run(10000000)
 -- breakpoint there must fire when the instruction runs, not before the
 -- fetch faults (as it did).
 local function lclick(x, y)
-    machine.input.mouse.move(x, y, "global")
+    gs.lisa.mouse_to(x, y)
     machine.scheduler.run(3000000)
     machine.input.mouse.click(true)
     machine.scheduler.run(800000)
@@ -131,11 +131,11 @@ local function lclick(x, y)
     machine.scheduler.run(800000)
 end
 local function menu_pick(mx, ix, iy)
-    machine.input.mouse.move(mx, 8, "global")
+    gs.lisa.mouse_to(mx, 8)
     machine.scheduler.run(3000000)
     machine.input.mouse.click(true)
     machine.scheduler.run(3000000)
-    machine.input.mouse.move(ix, iy, "global")
+    gs.lisa.mouse_to(ix, iy)
     machine.scheduler.run(3000000)
     machine.input.mouse.click(false)
 end
@@ -180,20 +180,26 @@ machine.debug.logpoints.clear()
 
 -- ---- The absolute mouse move after a checkpoint save and load ---------------
 -- Reported to do nothing until one relative move; it must steer the cursor
--- (the OS's globals $CC00F0/$CC00F2, context 0) straight away.
+-- (the OS's globals $CC00F0/$CC00F2, context 0) straight away.  The COPS takes
+-- no absolute position (it is a chip model): "global" is refused, and the
+-- command line's gs.lisa.mouse_to places the cursor.
+assert(not gs.ok(function() machine.input.mouse.move(150, 40, "global") end),
+       "the COPS took a global mouse move")
+local lx, ly, los = gs.lisa.cursor()
+assert(lx and los == "los", "gs.lisa.cursor found no Office System cursor")
 local function cursor_at(x, y)
     local cx = machine.board.mmu.peek(0xCC00F0, 2, "logical", 0)
     local cy = machine.board.mmu.peek(0xCC00F2, 2, "logical", 0)
     return cx + 3 >= x and cx <= x + 3 and cy + 3 >= y and cy <= y + 3
 end
 assert(checkpoint.save(F"${vars.WORK_DIR}/mouse.gscp"), "checkpoint.save failed")
-machine.input.mouse.move(150, 40, "global")
+gs.lisa.mouse_to(150, 40)
 machine.scheduler.run(3000000)
-assert(cursor_at(150, 40), "the global move after a save did not reach (150, 40)")
+assert(cursor_at(150, 40), "the absolute move after a save did not reach (150, 40)")
 assert(checkpoint.load(F"${vars.WORK_DIR}/mouse.gscp"), "checkpoint.load failed")
-machine.input.mouse.move(500, 250, "global")
+gs.lisa.mouse_to(500, 250)
 machine.scheduler.run(3000000)
-assert(cursor_at(500, 250), "the global move after a load did not reach (500, 250)")
+assert(cursor_at(500, 250), "the absolute move after a load did not reach (500, 250)")
 
 -- ---- Soft power-off, and on again -------------------------------------------
 -- The OS puts everything away and tells the COPS to switch the supply off.

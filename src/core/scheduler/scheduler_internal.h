@@ -123,6 +123,11 @@ struct scheduler {
     // restore step may post or cancel an event, because the queue is the
     // scheduler's own block, loaded into the empty queue the build left.
     bool queue_frozen;
+    // While an event's callback runs (process_event_queue): the cycle it was
+    // due at, which a handler re-arms from (scheduler_event_deadline) instead
+    // of the dispatch time, which a sprint may have overshot.
+    bool dispatching;
+    uint64_t dispatch_deadline;
 
     double vbl_acc_error; // accumulated VBL timing error (seconds)
     double host_secs_per_vbl; // smoothed host seconds per VBL
@@ -221,7 +226,7 @@ extern uint64_t g_sched_events_fired;
 
 // Create the `scheduler` node for `s` (machine.scheduler)
 // (scheduler_class.c); NULL if the object could not be made.
-struct object *scheduler_object_new(struct scheduler *s);
+struct object *scheduler_object_new(struct object *node, struct scheduler *s);
 // Detach and free a node made by scheduler_object_new (NULL is a no-op).
 void scheduler_object_delete(struct object *obj);
 

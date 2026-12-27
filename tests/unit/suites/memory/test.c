@@ -28,7 +28,7 @@ static void cleanup(memory_map_t *mem) {
 
 // Verify 24-bit init produces correct address mask and page count
 TEST(test_24bit_init) {
-    memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_EQ_INT((int)0x00FFFFFFUL, (int)g_address_mask);
@@ -39,7 +39,7 @@ TEST(test_24bit_init) {
 
 // Verify 32-bit init produces correct address mask and page count
 TEST(test_32bit_init) {
-    memory_map_t *mem = memory_map_init(32, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_EQ_INT((int)0xFFFFFFFFUL, (int)g_address_mask);
@@ -51,7 +51,7 @@ TEST(test_32bit_init) {
 
 // Verify RAM pages are writable and point into the flat buffer
 TEST(test_24bit_ram_pages) {
-    memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
 
@@ -78,7 +78,7 @@ TEST(test_24bit_ram_pages) {
 
 // Verify ROM pages are read-only and correctly mirrored in the page table
 TEST(test_24bit_rom_pages) {
-    memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
 
@@ -110,7 +110,7 @@ TEST(test_24bit_rom_pages) {
 
 // Verify delete clears globals
 TEST(test_delete_clears_globals) {
-    memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_TRUE(memory_phys_page(0) != NULL);
@@ -125,7 +125,7 @@ TEST(test_delete_clears_globals) {
 // without a watchdog built after one with a window must float, not fault.
 TEST(test_bus_err_window_is_the_maps) {
     const memory_bus_err_window_t nubus = {.lo = 0xF1000000u, .hi = 0xFFFFFFFFu};
-    memory_map_t *mem = memory_map_init(32, 0x400000, 0x020000, nubus, NULL);
+    memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x020000, nubus, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_TRUE(memory_addr_faults_when_unmapped(0xF9000000u));
@@ -133,7 +133,7 @@ TEST(test_bus_err_window_is_the_maps) {
     memory_map_delete(mem);
     ASSERT_TRUE(!memory_addr_faults_when_unmapped(0xF9000000u));
 
-    mem = memory_map_init(32, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    mem = memory_map_init(NULL, 32, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_TRUE(!memory_addr_faults_when_unmapped(0xF9000000u));
@@ -192,7 +192,7 @@ static void toy_resolve_dev(void *owner, uint32_t page, decode_side_t *rd, decod
 // Build the toy board's map and claims
 static void toy_build(toy_board_t *b) {
     memset(b, 0, sizeof *b);
-    b->mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    b->mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(b->mem); // RAM comes up uncleared
     ASSERT_TRUE(b->mem != NULL);
     memory_claim(b->mem,
@@ -271,7 +271,7 @@ static void toy_resolve_none(void *owner, uint32_t page, decode_side_t *rd, deco
 }
 TEST(claims_cpu_decode) {
     memory_map_t *mem =
-        memory_map_init(24, 0x400000, 0x020000, (memory_bus_err_window_t){.lo = 0xF00000, .hi = 0xFFFFFF}, NULL);
+        memory_map_init(NULL, 24, 0x400000, 0x020000, (memory_bus_err_window_t){.lo = 0xF00000, .hi = 0xFFFFFF}, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     s_narrow = true;
@@ -344,6 +344,127 @@ TEST(map_add_survives_a_decode_change) {
     cleanup(b.mem);
 }
 
+// ============================================================================
+// The translation interface (mem_translate_if_t)
+// ============================================================================
+
+// A toy MMU: logical + 0x100000, its own context counter for `selected`, and
+// a bus that answers every slow-path access itself.
+typedef struct toy_mmu {
+    int selected; // +1 per selection, -1 per deselection
+    int bus_reads, bus_writes;
+    uint32_t last_write;
+} toy_mmu_t;
+
+static bool toy_translate(void *ctx, uint32_t logical, bool supervisor, bool fetch, uint32_t *phys,
+                          const char **space) {
+    (void)ctx, (void)supervisor;
+    *phys = logical + (fetch ? 0x200000u : 0x100000u);
+    if (space)
+        *space = logical >= 0xF00000u ? "io" : NULL;
+    return logical < 0xF80000u;
+}
+static void toy_selected(void *ctx, bool selected) {
+    ((toy_mmu_t *)ctx)->selected += selected ? 1 : -1;
+}
+static uint32_t toy_bus_read(void *ctx, uint32_t addr, unsigned size, bool supervisor) {
+    (void)supervisor, (void)size;
+    ((toy_mmu_t *)ctx)->bus_reads++;
+    return addr & 0xFF;
+}
+static void toy_bus_write(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value) {
+    (void)addr, (void)size, (void)supervisor;
+    ((toy_mmu_t *)ctx)->bus_writes++;
+    ((toy_mmu_t *)ctx)->last_write = value;
+}
+static uint32_t toy_bus_debug_read(void *ctx, uint32_t addr, unsigned size, bool supervisor) {
+    (void)ctx, (void)size, (void)supervisor;
+    return 0xA5000000u | addr;
+}
+static bool toy_bus_debug_write(void *ctx, uint32_t addr, unsigned size, bool supervisor, uint32_t value) {
+    (void)ctx, (void)addr, (void)size, (void)supervisor, (void)value;
+    return true;
+}
+static uint32_t toy_bus_debug_read_phys(void *ctx, uint32_t phys, unsigned size, bool *ok) {
+    (void)ctx, (void)size;
+    if (ok)
+        *ok = true;
+    return phys ^ 0xFFu;
+}
+static const mem_bus_owner_t toy_bus = {.read = toy_bus_read,
+                                        .write = toy_bus_write,
+                                        .debug_read = toy_bus_debug_read,
+                                        .debug_write = toy_bus_debug_write,
+                                        .debug_read_phys = toy_bus_debug_read_phys};
+
+// Without a translation a map is identity: valid, main memory, no paging
+TEST(translate_none_is_identity) {
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    ASSERT_TRUE(memory_translate_if() == NULL);
+    uint32_t phys = 0;
+    const char *space = "x";
+    ASSERT_TRUE(memory_translate(0x1234, true, false, &phys, &space));
+    ASSERT_EQ_INT(0x1234, (int)phys);
+    ASSERT_TRUE(space == NULL);
+    ASSERT_TRUE(!memory_paging_on());
+    ASSERT_TRUE(memory_predecode_ok());
+    cleanup(mem);
+}
+
+// An installed translation answers for the selected map, follows selection,
+// and is removed again; its flags and capabilities reach the asking core.
+TEST(translate_installed_follows_the_selected_map) {
+    toy_mmu_t toy = {0};
+    memory_map_t *a = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    mem_translate_if_t xif = {
+        .ctx = &toy, .translate = toy_translate, .selected = toy_selected, .flags = MEM_XLATE_NO_PREDECODE};
+    memory_map_set_translate(a, &xif);
+    ASSERT_EQ_INT(1, toy.selected); // installed on the selected map: selected at once
+    uint32_t phys = 0;
+    const char *space = NULL;
+    ASSERT_TRUE(memory_translate(0x1000, false, false, &phys, &space));
+    ASSERT_EQ_INT(0x101000, (int)phys);
+    ASSERT_TRUE(memory_translate(0x1000, false, true, &phys, NULL));
+    ASSERT_EQ_INT(0x201000, (int)phys); // the instruction side
+    ASSERT_TRUE(memory_translate(0xF00010, true, false, &phys, &space));
+    ASSERT_TRUE(space != NULL && strcmp(space, "io") == 0);
+    ASSERT_TRUE(!memory_translate(0xFF0000, true, false, &phys, NULL));
+    ASSERT_TRUE(!memory_paging_on()); // no paging_on member: no paging switch
+    ASSERT_TRUE(!memory_predecode_ok());
+    // Another map selected: the first one's MMU is deselected, none answers
+    memory_map_t *b = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    ASSERT_EQ_INT(0, toy.selected);
+    ASSERT_TRUE(memory_translate_if() == NULL);
+    memory_map_select(a);
+    ASSERT_EQ_INT(1, toy.selected);
+    ASSERT_TRUE(memory_translate_if() != NULL && memory_translate_if()->ctx == &toy);
+    memory_map_set_translate(a, NULL);
+    ASSERT_EQ_INT(0, toy.selected);
+    ASSERT_TRUE(memory_translate_if() == NULL);
+    cleanup(b);
+    cleanup(a);
+}
+
+// An MMU that owns the bus takes every slow-path access and the debugger's
+// side-effect-free reads and writes.
+TEST(translate_bus_owner_takes_the_slow_path) {
+    toy_mmu_t toy = {0};
+    memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    mem_translate_if_t xif = {.ctx = &toy, .translate = toy_translate, .bus = &toy_bus};
+    memory_map_set_translate(mem, &xif);
+    ASSERT_EQ_INT(0x34, (int)memory_read_uint8(0x001234)); // no fast-path entry: the slow path
+    ASSERT_EQ_INT(1, toy.bus_reads);
+    memory_write_uint16(0x002000, 0xBEEF);
+    ASSERT_EQ_INT(1, toy.bus_writes);
+    ASSERT_EQ_INT(0xBEEF, (int)toy.last_write);
+    ASSERT_EQ_INT((int)(0xA5000000u | 0x10u), (int)memory_debug_read_uint32(0x10));
+    bool ok = false;
+    ASSERT_EQ_INT(0x00, (int)memory_debug_read_phys(0xFF, 1, &ok));
+    ASSERT_TRUE(ok);
+    memory_map_set_translate(mem, NULL);
+    cleanup(mem);
+}
+
 int main(void) {
     RUN(test_24bit_init);
     RUN(test_32bit_init);
@@ -357,6 +478,9 @@ int main(void) {
     RUN(claims_change_marks_only_its_range);
     RUN(claims_cpu_decode);
     RUN(map_add_survives_a_decode_change);
+    RUN(translate_none_is_identity);
+    RUN(translate_installed_follows_the_selected_map);
+    RUN(translate_bus_owner_takes_the_slow_path);
     printf("[PASS] All memory tests passed\n");
     return 0;
 }

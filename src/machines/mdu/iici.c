@@ -120,13 +120,12 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
     uint32_t bank_a_size, bank_b_size;
     iici_split_ram_banks(ram_size, &bank_a_size, &bank_b_size);
 
-    uint8_t *bank_b = ram_base + bank_a_size;
-    if (bank_a_size >= MEM_PAGE_SIZE)
-        memory_claim_host(cfg->memory_map, 0, IICI_BANK_B_PHYS, ram_base, bank_a_size & ~(uint32_t)MEM_PAGE_MASK, true,
-                          1, "RAM bank A");
-    if (bank_b_size >= MEM_PAGE_SIZE)
-        memory_claim_host(cfg->memory_map, IICI_BANK_B_PHYS, IICI_BANK_WINDOW, bank_b,
-                          bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
+    const ram_window_t w[2] = {
+        {0,                IICI_BANK_B_PHYS, ram_base,               bank_a_size & ~(uint32_t)MEM_PAGE_MASK},
+        {IICI_BANK_B_PHYS, IICI_BANK_WINDOW, ram_base + bank_a_size, bank_b_size & ~(uint32_t)MEM_PAGE_MASK},
+    };
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, IICI_BANK_B_PHYS + IICI_BANK_WINDOW, "RAM");
+    ram_banks_decode(&st->ram, w, 2); // the strapped decode, once (an empty bank decodes nothing)
 
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IICI_IO_BASE, IICI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
@@ -219,9 +218,8 @@ static const m68k_board_desc_t iici_board_desc = {
 // the RTC on VIA1 (classic transceiver path; connected in rbv_board_connect).
 static void iici_memory_layout(iici_state_t *st, struct nubus_decode *slots) {
     config_t *cfg = st->cfg;
-    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iici_board_desc.rom_base, 0);
-    // No TT1 preset (the GLUE machines identity-map NuBus $F0-$FF with one).
-    // Reset leaves TT0/TT1 disabled and this ROM never loads them, so its
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iici_board_desc.rom_base);
+    // No TT1 preset.  Reset leaves TT0/TT1 disabled and this ROM never loads them, so its
     // tables govern slot space -- and they map the built-in video's screen
     // base $FBB08000 to Bank A, which an identity TT1 would bypass.
 

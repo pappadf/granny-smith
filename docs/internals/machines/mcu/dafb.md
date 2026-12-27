@@ -1,8 +1,8 @@
 # DAFB — Direct Access Frame Buffer (Quadra built-in video)
 
 The **DAFB** is the Quadra family's stand-alone video controller,
-implemented in [src/machines/mcu/dafb.c](../../../../src/machines/mcu/dafb.c) /
-[dafb.h](../../../../src/machines/mcu/dafb.h). One chip page, four
+implemented in [src/machines/runtime/dafb.c](../../../../src/machines/runtime/dafb.c) /
+[dafb.h](../../../../src/machines/runtime/dafb.h). One chip page, four
 sub-blocks, two fixed CPU apertures:
 
 | Aperture | Address | Size |
@@ -53,7 +53,7 @@ A plain 13-inch monitor is code 6; the cross-drive tuples produce the
 (Reference: [dafb.md](../../../reference/machines/mcu/dafb.md) §2.4.)
 
 The palette port (`$200` index, `$210` data) is the shared RAMDAC sequencer
-(`src/core/peripherals/nubus/display_ramdac.h`): R, G, B are latched and the
+(`src/core/peripherals/display_ramdac.h`): R, G, B are latched and the
 entry is stored on blue, and a run-read walks entries the same way — the index
 advances after each blue read, as after each blue write.
 

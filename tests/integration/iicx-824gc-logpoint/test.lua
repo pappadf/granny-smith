@@ -35,7 +35,13 @@ local function case(logpoint)
   end
   machine.cpu.sr = 0x2700
   machine.cpu.pc = 0x10000
-  machine.debug.step(6)
+  -- Six instructions, stepped one at a time to the `bra.s *`.  A step can
+  -- run none: the CPU first pays a bus stall the ROM's last I/O access left
+  -- owing (scheduler.c, io_stall_slots), so the count of steps is not fixed.
+  for _ = 1, 12 do
+    if machine.cpu.pc == 0x10038 then break end
+    machine.debug.step(1)
+  end
 
   local tag = logpoint and "with logpoint" or "plain"
   local gc = machine.nubus.slot[9].card.gc

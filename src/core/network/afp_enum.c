@@ -83,12 +83,13 @@ typedef struct {
 #define AFP_MAX_ENUM_ENTRIES 65535u
 #endif
 struct afp_enum_table {
+    afp_enum_table_t *next; // every connection's table
     enum_snapshot_t snapshots[AFP_MAX_ENUM_SNAPSHOTS];
     uint64_t clock;
 };
 
-// The table of the connection plugged into the network, NULL while none is.
-static afp_enum_table_t *g_enum;
+// Every connection's table: a volume going away drops its snapshots in all
+static afp_enum_table_t *s_enum_tables;
 
 static void enum_snapshot_free(enum_snapshot_t *s) {
     free(s->entries);
@@ -96,30 +97,43 @@ static void enum_snapshot_free(enum_snapshot_t *s) {
 }
 
 afp_enum_table_t *enum_table_new(void) {
-    return calloc(1, sizeof(afp_enum_table_t));
+    afp_enum_table_t *t = calloc(1, sizeof(afp_enum_table_t));
+    if (t) {
+        t->next = s_enum_tables;
+        s_enum_tables = t;
+    }
+    return t;
 }
 
 void enum_table_free(afp_enum_table_t *table) {
     if (!table)
         return;
+    for (afp_enum_table_t **pp = &s_enum_tables; *pp; pp = &(*pp)->next)
+        if (*pp == table) {
+            *pp = table->next;
+            break;
+        }
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++)
         enum_snapshot_free(&table->snapshots[i]);
     free(table);
 }
 
-void enum_table_plug(afp_enum_table_t *table) {
-    g_enum = table;
-}
-
-void enum_snapshots_drop(uint32_t session_id, uint32_t vol_id) {
-    if (!g_enum)
-        return;
+static void enum_table_drop(afp_enum_table_t *t, uint32_t session_id, uint32_t vol_id) {
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++) {
-        enum_snapshot_t *s = &g_enum->snapshots[i];
+        enum_snapshot_t *s = &t->snapshots[i];
         if (s->in_use && (session_id == ENUM_ANY || s->session_id == session_id) &&
             (vol_id == ENUM_ANY || s->vol_id == vol_id))
             enum_snapshot_free(s);
     }
+}
+
+void enum_snapshots_drop(afp_enum_table_t *t, uint32_t session_id, uint32_t vol_id) {
+    if (t) {
+        enum_table_drop(t, session_id, vol_id);
+        return;
+    }
+    for (t = s_enum_tables; t; t = t->next)
+        enum_table_drop(t, session_id, vol_id);
 }
 
 // Name order for a stable listing: by Mac name, folded as AFP compares names,
@@ -135,11 +149,11 @@ static int enum_entry_cmp(const void *a, const void *b) {
 
 // The least recently used of the snapshots `session` holds (any session's
 // when ENUM_ANY), or NULL when it holds none.
-static enum_snapshot_t *enum_snapshot_lru(uint32_t session_id, int *held) {
+static enum_snapshot_t *enum_snapshot_lru(afp_enum_table_t *t, uint32_t session_id, int *held) {
     enum_snapshot_t *lru = NULL;
     *held = 0;
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++) {
-        enum_snapshot_t *s = &g_enum->snapshots[i];
+        enum_snapshot_t *s = &t->snapshots[i];
         if (!s->in_use || (session_id != ENUM_ANY && s->session_id != session_id))
             continue;
         (*held)++;
@@ -153,20 +167,21 @@ static enum_snapshot_t *enum_snapshot_lru(uint32_t session_id, int *held) {
 // already has; the session's oldest when it holds its share; a free one; or
 // the oldest of all.  Slot 0 used to be evicted, whoever held it -- the
 // session's own listing from a moment before included.
-static enum_snapshot_t *enum_snapshot_slot(uint16_t session_id, uint16_t vol_id, uint32_t dir_cnid) {
+static enum_snapshot_t *enum_snapshot_slot(afp_enum_table_t *t, uint16_t session_id, uint16_t vol_id,
+                                           uint32_t dir_cnid) {
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++) {
-        enum_snapshot_t *s = &g_enum->snapshots[i];
+        enum_snapshot_t *s = &t->snapshots[i];
         if (s->in_use && s->session_id == session_id && s->vol_id == vol_id && s->dir_cnid == dir_cnid)
             return s;
     }
     int held = 0;
-    enum_snapshot_t *own = enum_snapshot_lru(session_id, &held);
+    enum_snapshot_t *own = enum_snapshot_lru(t, session_id, &held);
     if (held >= AFP_ENUM_SNAPSHOTS_PER_SESSION)
         return own;
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++)
-        if (!g_enum->snapshots[i].in_use)
-            return &g_enum->snapshots[i];
-    return enum_snapshot_lru(ENUM_ANY, &held);
+        if (!t->snapshots[i].in_use)
+            return &t->snapshots[i];
+    return enum_snapshot_lru(t, ENUM_ANY, &held);
 }
 
 // Capture a directory listing into a snapshot slot.  NULL when it cannot be
@@ -174,7 +189,8 @@ static enum_snapshot_t *enum_snapshot_slot(uint16_t session_id, uint16_t vol_id,
 // AFP_MAX_ENUM_ENTRIES, or memory runs out -- a listing silently cut short
 // would be worse than none.
 static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t dir_cnid, const char *dir_rel) {
-    enum_snapshot_t *slot = enum_snapshot_slot(ctx->session_id, vol->vol_id, dir_cnid);
+    afp_enum_table_t *t = ctx->enums;
+    enum_snapshot_t *slot = enum_snapshot_slot(t, ctx->session_id, vol->vol_id, dir_cnid);
     enum_snapshot_free(slot);
 
     char full_dir[PATH_MAX];
@@ -247,7 +263,7 @@ static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t
     slot->vol_id = vol->vol_id;
     slot->dir_cnid = dir_cnid;
     snprintf(slot->dir_rel, sizeof(slot->dir_rel), "%s", dir_rel);
-    slot->last_used = ++g_enum->clock;
+    slot->last_used = ++t->clock;
     slot->generation = afp_catalog_generation(vol->catalog);
     slot->mutations = vol->mutations;
     slot->entries = entries;
@@ -257,15 +273,16 @@ static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t
 
 // Find a still-valid snapshot for this (session, volume, directory), or NULL.
 static enum_snapshot_t *enum_snapshot_find(afp_ctx_t *ctx, vol_t *vol, uint32_t dir_cnid) {
+    afp_enum_table_t *t = ctx->enums;
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++) {
-        enum_snapshot_t *s = &g_enum->snapshots[i];
+        enum_snapshot_t *s = &t->snapshots[i];
         if (!s->in_use || s->session_id != ctx->session_id || s->vol_id != vol->vol_id || s->dir_cnid != dir_cnid)
             continue;
         if (s->generation != afp_catalog_generation(vol->catalog) || s->mutations != vol->mutations) {
             enum_snapshot_free(s);
             return NULL;
         }
-        s->last_used = ++g_enum->clock;
+        s->last_used = ++t->clock;
         return s;
     }
     return NULL;
@@ -276,7 +293,7 @@ static enum_snapshot_t *enum_snapshot_find(afp_ctx_t *ctx, vol_t *vol, uint32_t 
 // ============================================================================
 
 uint32_t afp_cmd_enumerate(afp_req_t *r) {
-    if (!g_enum)
+    if (!r->ctx->enums)
         return AFPERR_MiscErr; // no connection, so no session to list for
     if (r->in_len < 18)
         return AFPERR_ParamErr;

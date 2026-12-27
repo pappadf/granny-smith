@@ -17,6 +17,7 @@
 #include "log.h"
 #include "machine_profile.h"
 #include "memory.h"
+#include "scheduler.h"
 #include "system_internal.h"
 #include "vrom.h"
 
@@ -351,14 +352,7 @@ static bool slot_entry_check_thunk(const void *slots, const char *model, const s
 }
 
 bool nubus_slot_seat_valid(const nubus_slot_decl_t *slots, const char *model, slot_opts_t *seat) {
-    char why[256];
-    if (card_slot_entry_valid(seat, seat->slot, slot_entry_check_thunk, slots, model, why, sizeof why))
-        return true;
-    if (!why[0])
-        LOG(0, "Error: the checkpoint's NuBus slot $%X entry is malformed", seat->slot);
-    else
-        LOG(0, "Error: the checkpoint's NuBus slot $%X: %s", seat->slot, why);
-    return false;
+    return card_slot_seat_valid(seat, slot_entry_check_thunk, slots, model, "NuBus", true);
 }
 
 int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_slots *o, nubus_slot_plan_t *out, int max) {
@@ -675,12 +669,53 @@ void nubus_decode_free(nubus_decode_t *d) {
     free(d);
 }
 
-void nubus_tick_vbl(config_t *cfg) {
-    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
-        nubus_card_t *card = nubus_slot_card(cfg, i);
-        if (card && card->ops && card->ops->on_vbl)
-            card->ops->on_vbl(card, cfg);
+// === The cards' frames ======================================================
+
+uint64_t nubus_card_frame_ns(nubus_card_t *card) {
+    uint64_t ns = card && card->ops && card->ops->frame_ns ? card->ops->frame_ns(card) : 0;
+    return ns ? ns : MAC_VBL_PERIOD_NS;
+}
+
+// The card's frame period in CPU cycles (at least one).
+static uint64_t frame_cycles(nubus_card_t *card) {
+    uint64_t cycles = nubus_card_frame_ns(card) * scheduler_frequency(card->cfg->scheduler) / 1000000000ull;
+    return cycles ? cycles : 1;
+}
+
+// One frame: the card's VBL, and the next one a period after the cycle this
+// one was due at.
+static void card_frame(void *source, uint64_t data) {
+    (void)data;
+    nubus_card_t *card = source;
+    struct scheduler *s = card->cfg->scheduler;
+    uint64_t due = scheduler_event_deadline(s);
+    scheduler_new_cpu_event_at(s, card->ev_frame, 0, due + frame_cycles(card));
+    card->ops->on_vbl(card, card->cfg);
+}
+
+void nubus_card_attach_frames(nubus_card_t *card) {
+    if (card && card->ops && card->ops->on_vbl && card->cfg && card->cfg->scheduler)
+        card->ev_frame = scheduler_new_event_type(card->cfg->scheduler, card, "frame", card_frame);
+}
+
+void nubus_card_start_frames(nubus_card_t *card) {
+    if (!card || !card->ev_frame || has_event(card->cfg->scheduler, card->ev_frame))
+        return;
+    scheduler_new_cpu_event(card->cfg->scheduler, card->ev_frame, 0, frame_cycles(card), 0);
+}
+
+bool nubus_card_beam(nubus_card_t *card, uint32_t vactive, uint32_t vtotal, uint32_t *line) {
+    uint64_t next = 0;
+    if (!card || !card->ev_frame || !scheduler_event_due(card->cfg->scheduler, card->ev_frame, &next)) {
+        if (line)
+            *line = 0;
+        return false; // no frames: the raster is not running
     }
+    uint64_t period = frame_cycles(card);
+    uint64_t now = scheduler_cpu_cycles(card->cfg->scheduler);
+    // The frame began (vertical blanking began) one period before the next
+    uint64_t start = next > period ? next - period : 0;
+    return display_beam(now > start ? now - start : 0, period, vactive, vtotal, line);
 }
 
 // The NuBus /RESET line: every seated card to its power-on state, exactly as

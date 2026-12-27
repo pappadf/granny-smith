@@ -2,10 +2,10 @@
 // Copyright (c) pappadf
 // HFS Plus catalog-walker unit tests.
 //
-// image_hfs.c reads an image_t through image_source(), whose only storage
-// entry points are disk_read_data() and disk_size(), so we back them with an in-memory buffer holding a
-// hand-built HFS+ volume (per Apple TN1150) and drive the public API
-// directly — no real image/storage layer required.  The fixture is a
+// fs_hfs.c reads a byte source, so the fixture is an in-memory source
+// (source_memory) over a buffer holding a hand-built HFS+ volume (per Apple
+// TN1150), and the tests drive the public API directly -- no image or
+// storage layer.  The fixture is a
 // minimal but spec-faithful volume:
 //
 //   Volume "TestVol"  (blockSize = nodeSize = 4096)
@@ -19,9 +19,9 @@
 //   block 2  catalog B-tree node 1 (leaf node)
 //   block 3  "Hello" data fork
 
-#include "image_hfs.h"
-#include "image_part.h"
+#include "fs_hfs.h"
 #include "macroman.h"
+#include "source.h"
 #include "test_assert.h"
 
 #include <errno.h>
@@ -35,27 +35,6 @@
 #define IMG_SIZE (32u * BLK) // room for the fragmented-fork and classic HFS fixtures
 
 static uint8_t g_img[IMG_SIZE];
-
-// Stub the one storage entry point image_hfs.c uses.  disk_read_data wants a
-// 512-aligned offset+length; our fixture only ever issues such reads.
-size_t disk_read_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size) {
-    (void)disk;
-    if (offset + size > IMG_SIZE)
-        return 0; // short read
-    memcpy(buf, g_img + offset, size);
-    return size;
-}
-
-// The image's size: the whole fixture.
-uint64_t disk_size(image_t *disk) {
-    (void)disk;
-    return IMG_SIZE;
-}
-
-uint32_t disk_block_size(image_t *disk) {
-    (void)disk;
-    return 512;
-}
 
 // ---- Big-endian writers ----------------------------------------------------
 
@@ -219,12 +198,14 @@ static void build_volume(uint16_t sig) {
 
 // ---- Tests ----------------------------------------------------------------
 
-// A non-NULL dummy image handle; disk_read_data ignores it.
-static image_t *const DUMMY = (image_t *)1;
+// The fixture as a byte source (not owned: the buffer is static).
+static source_t *fixture_source(void) {
+    return source_memory(g_img, IMG_SIZE, false, "hfsplus-fixture");
+}
 
-// Open the fixture through the image's byte source, as storage_class does.
+// Open the fixture through its byte source, as the disk namespace does.
 static hfs_volume_t *open_fixture(void) {
-    source_t *src = image_source(DUMMY);
+    source_t *src = fixture_source();
     hfs_volume_t *vol = hfs_open_source(src, 0, IMG_SIZE);
     source_release(src); // the volume holds its own reference
     return vol;
@@ -362,25 +343,17 @@ TEST(test_clean_volume_has_no_malformed_records) {
     hfs_close(vol);
 }
 
-// ---- The shared partition reader (image_part.c) ---------------------------
-
-// A byte range that straddles a block boundary comes back exactly.
-TEST(test_read_bytes_unaligned) {
-    for (size_t i = 0; i < 1024; i++)
-        g_img[i] = (uint8_t)(i * 7);
-    uint8_t out[100];
-    ASSERT_EQ_INT(0, image_read_bytes(DUMMY, 470, out, sizeof(out)));
-    for (size_t i = 0; i < sizeof(out); i++)
-        ASSERT_EQ_INT((uint8_t)((470 + i) * 7), out[i]);
-}
+// ---- The partition reader (source_read_partition) ---------------------------
 
 // A range whose end wraps past 2^64 is outside the partition.  HFS's copy
 // checked off + n > size, which the wrap slips past; UFS's did not.
 TEST(test_read_partition_refuses_a_wrapping_range) {
     uint8_t out[100];
-    ASSERT_EQ_INT(-EIO, image_read_partition(DUMMY, 0, IMG_SIZE, UINT64_MAX - 9, out, sizeof(out)));
-    ASSERT_EQ_INT(-EIO, image_read_partition(DUMMY, 0, IMG_SIZE, IMG_SIZE - 99, out, sizeof(out)));
-    ASSERT_EQ_INT(0, image_read_partition(DUMMY, 0, IMG_SIZE, IMG_SIZE - 100, out, sizeof(out)));
+    source_t *src = fixture_source();
+    ASSERT_EQ_INT(-EIO, source_read_partition(src, 0, IMG_SIZE, UINT64_MAX - 9, out, sizeof(out)));
+    ASSERT_EQ_INT(-EIO, source_read_partition(src, 0, IMG_SIZE, IMG_SIZE - 99, out, sizeof(out)));
+    ASSERT_EQ_INT(0, source_read_partition(src, 0, IMG_SIZE, IMG_SIZE - 100, out, sizeof(out)));
+    source_release(src);
 }
 
 // ---- Fragmented forks (STOR-001) ------------------------------------------
@@ -644,7 +617,6 @@ int main(void) {
     RUN(test_bad_signature_rejected);
     RUN(test_malformed_catalog_record_is_counted);
     RUN(test_clean_volume_has_no_malformed_records);
-    RUN(test_read_bytes_unaligned);
     RUN(test_read_partition_refuses_a_wrapping_range);
     RUN(test_read_fork_at_offsets_past_overflow_records);
     RUN(test_classic_catalog_past_its_inline_extents);

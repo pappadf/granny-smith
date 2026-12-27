@@ -191,5 +191,14 @@ mac.check("gray-desktop.png")
 -- downstream of OF's sizing — and gets its own direct row when a
 -- Hammerhead access log is fitted.  T12-T13 (SCSI, Finder) are suite-tnt's.
 
+-- The programmer's interrupt switch: source 20 (the NanoKernel's IPL-7 bit)
+-- held while the switch is down, and let go with it.
+local gc = machine.board.pci_bridge[0].gc
+machine.interrupt_switch()
+assert((gc.source_levels >> 20) & 1 == 1, "interrupt switch: Grand Central source 20 not asserted")
+assert((gc.events >> 20) & 1 == 1, "interrupt switch: no event latched on source 20")
+machine.interrupt_switch(false)
+assert((gc.source_levels >> 20) & 1 == 0, "interrupt switch: source 20 still up after the release")
+
 echo(F"tnt-rom-ladder: high-water rung T11 reached (pc=${machine.cpu.pc:08x} sdr1=${machine.cpu.sdr1:08x} ticks=${machine.debug.mac.globals.read(\"Ticks\")} sound=${machine.board.pci_bridge[0].gc.sound.frames}f/${machine.board.pci_bridge[0].gc.sound.peak}pk scrn=${machine.debug.mac.globals.read(\"ScrnBase\"):08x})")
 quit()

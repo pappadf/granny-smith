@@ -5,7 +5,7 @@
 // See Makefile.
 
 #include "image.h"
-#include "image_scratch.h"
+#include "source.h"
 #include "test_assert.h"
 
 #include <dirent.h>

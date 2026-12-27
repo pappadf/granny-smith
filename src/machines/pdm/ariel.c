@@ -183,7 +183,7 @@ void pdm_video_update(pdm_video_t *v) {
 
     pdm_video_refresh_clut(v); // no palette at 16 bpp
     v->display.shape_dirty = true;
-    v->display.fb_dirty = true;
+    display_mark_dirty(&v->display);
     v->display.clut_dirty = true;
 }
 
@@ -280,13 +280,6 @@ display_t *pdm_video_display(pdm_video_t *v) {
     if (v->sense == PDM_SENSE_NONE)
         return NULL;
     return &v->display;
-}
-
-// Every VBL the framebuffer may have been drawn into by the guest (CPU
-// writes bypass the renderer), so mark it for re-upload.
-void pdm_video_vbl(pdm_video_t *v) {
-    if (v->blank)
-        v->display.fb_dirty = true;
 }
 
 // ============================================================

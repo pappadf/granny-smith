@@ -4,8 +4,8 @@ The **RBV** ("RAM-Based Video", Apple part 343S1019) is the combined
 video-control + interrupt-aggregation ASIC used by the Macintosh IIci and
 the IIsi (the LC family's V8 is a different part). In Granny Smith it is
 implemented as a flat peripheral module:
-[src/machines/mdu/rbv.c](../../../../src/machines/mdu/rbv.c) /
-[rbv.h](../../../../src/machines/mdu/rbv.h). Hardware reference:
+[src/machines/runtime/rbv.c](../../../../src/machines/runtime/rbv.c) /
+[rbv.h](../../../../src/machines/runtime/rbv.h). Hardware reference:
 [rbv.md](../../../reference/machines/mdu/rbv.md) (register file §2,
 the IIsi and the V8 §1.5).
 

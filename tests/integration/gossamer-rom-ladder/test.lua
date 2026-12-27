@@ -164,6 +164,14 @@ assert(machine.board.grackle.display.monitor.id == "none", F"G13: the unplugged 
 -- The two ROMs share the boot program byte for byte; the Open Firmware
 -- above it differs (2.0f1 names the machine AAPL,Gossamer, and its boot
 -- program leaves the FCR's upper bits set).
+-- The programmer's interrupt switch (Rev C, the machine just built): source
+-- 20 held while the switch is down, and let go with it.
+local hr = machine.board.grackle.heathrow
+machine.interrupt_switch()
+assert((hr.source_levels >> 20) & 1 == 1, "interrupt switch: Heathrow source 20 not asserted")
+machine.interrupt_switch(false)
+assert((hr.source_levels >> 20) & 1 == 0, "interrupt switch: source 20 still up after the release")
+
 vars.ROM = F"${vars.TEST_DATA}/roms/pmg3dt-pmg3mt-reva-79d68d63.rom"
 machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
 ladder("Rev A", "AAPL,Gossamer", 0x61BEFFFA)

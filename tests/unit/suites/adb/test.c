@@ -15,8 +15,8 @@
 // (se30.c, iicx.c, iici.c, q700.c), with the explanation in exactly one of
 // them.  None of the four shadows was checkpointed: all three initialisers
 // set $30 at machine init and a restore got $30 back regardless of the
-// VIA's actual port-B output.  It is one field in adb_t now, inside the
-// checkpointed block.
+// VIA's actual port-B output.  It is one field of the transceiver
+// (adb_transceiver.c) now, inside its checkpointed block.
 //
 // There was no ADB unit suite at all before this, which is why a filter
 // could be copied four times and explained once.
@@ -26,8 +26,8 @@
 // for the VIA's shift-complete callback, same BUG-004).  A filtered write
 // reads nothing.
 //
-// The suite also covers adb_autopoll_next, the one auto-poll engine that
-// Egret, Cuda and the SWIM IOP now share.  Four copies of that loop disagreed
+// The suite also covers adb_autopoll_next (adb_mcu_link.c), the one
+// auto-poll engine that Egret, Cuda and the SWIM IOP share.  Four copies of that loop disagreed
 // four ways; the IIfx's two walked addresses 1..15 numerically, so ADDRESS 0
 // WAS NEVER POLLED, while the DevMap test three lines away was already
 // bit-per-address over 0..15.  The IOP ADB Driver ERS defines the
@@ -35,6 +35,8 @@
 // polls every address ignoring the mask while SRQ persists.
 
 #include "adb.h"
+#include "adb_mcu_link.h"
+#include "adb_transceiver.h"
 
 #include "checkpoint.h"
 #include "scheduler.h"
@@ -94,6 +96,16 @@ sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const cha
 void scheduler_forget_source(struct scheduler *s, void *source) {
     (void)s, (void)source;
 }
+bool has_event(struct scheduler *restrict s, sched_event_t ev) {
+    (void)s, (void)ev;
+    return false;
+}
+void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object) {
+    (void)s, (void)source, (void)object;
+}
+// adb_mcu_link.c's engine starts with the RTC's unconnected store
+const rtc_store_ops_t rtc_store_none = {0};
+
 double scheduler_time_ns(struct scheduler *restrict s) {
     (void)s;
     return 0.0;
@@ -145,13 +157,29 @@ static void link_cancel_shift(void *peer) {
 static const via_sr_link_ops_t test_link = {
     .shift_in = link_shift_in, .read_sr = link_read_sr, .cancel_shift = link_cancel_shift};
 
+// The VIA-side transceiver on the bus under test, and the auto-poll's MRU
+// address (the microcontroller transports keep it)
+static adb_xcvr_t *s_x;
+static uint8_t s_mru;
+
 static adb_t *setup(void) {
     s_sr_reads = 0;
     s_sr_value = 0x2C; // Talk R0 to address 2 (the keyboard)
+    s_mru = 0;
     adb_t *adb = adb_init((struct scheduler *)1);
     ASSERT_TRUE(adb != NULL);
-    *adb_host_link(adb) = (via_sr_link_t){.ops = &test_link, .peer = (void *)1};
+    s_x = adb_xcvr_init(adb, (struct scheduler *)1);
+    ASSERT_TRUE(s_x != NULL);
+    *adb_xcvr_host_link(s_x) = (via_sr_link_t){.ops = &test_link, .peer = (void *)1};
+    pulse_connect(adb_data(adb), adb_xcvr_data_in, s_x); // as the board wires it
     return adb;
+}
+
+// Free the transceiver and its bus
+static void teardown(adb_t *adb) {
+    adb_xcvr_delete(s_x);
+    s_x = NULL;
+    adb_delete(adb);
 }
 
 // ============================================================
@@ -164,19 +192,19 @@ TEST(test_rtc_bit_banging_is_not_an_adb_transition) {
     adb_t *adb = setup();
 
     // Get into CMD once, legitimately.
-    adb_port_b_output(adb, ST_CMD);
+    adb_xcvr_port_b_output(s_x, ST_CMD);
     ASSERT_EQ_INT(1, s_sr_reads);
 
     // Now bit-bang the RTC underneath it: eight clock edges with data, the
     // shape of one byte to the RTC.  ST never moves.
     for (int i = 0; i < 8; i++) {
-        adb_port_b_output(adb, ST_CMD | 0x01); // data
-        adb_port_b_output(adb, ST_CMD | 0x03); // clock high
-        adb_port_b_output(adb, ST_CMD | 0x01); // clock low
+        adb_xcvr_port_b_output(s_x, ST_CMD | 0x01); // data
+        adb_xcvr_port_b_output(s_x, ST_CMD | 0x03); // clock high
+        adb_xcvr_port_b_output(s_x, ST_CMD | 0x01); // clock low
     }
     ASSERT_EQ_INT(1, s_sr_reads); // still one: none of that was ADB
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // ...and a write that DOES move ST is an event, even when the RTC lines
@@ -184,16 +212,16 @@ TEST(test_rtc_bit_banging_is_not_an_adb_transition) {
 TEST(test_an_st_change_still_lands_under_rtc_traffic) {
     adb_t *adb = setup();
 
-    adb_port_b_output(adb, ST_CMD | RTC_BITS);
+    adb_xcvr_port_b_output(s_x, ST_CMD | RTC_BITS);
     ASSERT_EQ_INT(1, s_sr_reads);
 
     // CMD -> IDLE -> CMD, with the RTC lines flapping throughout.
-    adb_port_b_output(adb, ST_IDLE);
-    adb_port_b_output(adb, ST_IDLE | 0x05);
-    adb_port_b_output(adb, ST_CMD | 0x02);
+    adb_xcvr_port_b_output(s_x, ST_IDLE);
+    adb_xcvr_port_b_output(s_x, ST_IDLE | 0x05);
+    adb_xcvr_port_b_output(s_x, ST_CMD | 0x02);
     ASSERT_EQ_INT(2, s_sr_reads);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // The shadow starts at idle, so the ROM's first write -- which on every one
@@ -204,15 +232,15 @@ TEST(test_the_shadow_starts_idle) {
 
     // Two idle writes, differing only below ST: nothing should happen, and
     // in particular the first one must not be treated as a transition.
-    adb_port_b_output(adb, ST_IDLE);
-    adb_port_b_output(adb, ST_IDLE | RTC_BITS);
+    adb_xcvr_port_b_output(s_x, ST_IDLE);
+    adb_xcvr_port_b_output(s_x, ST_IDLE | RTC_BITS);
     ASSERT_EQ_INT(0, s_sr_reads);
 
     // The first real transition is the one after it.
-    adb_port_b_output(adb, ST_CMD);
+    adb_xcvr_port_b_output(s_x, ST_CMD);
     ASSERT_EQ_INT(1, s_sr_reads);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // === Auto-poll ==============================================================
@@ -226,13 +254,13 @@ static void move_device(adb_t *adb, uint8_t from, uint8_t to) {
     uint8_t data[2] = {to, 0xFE};
     uint8_t out[8];
     int n = 0;
-    adb_iop_transact(adb, (uint8_t)((from << 4) | 0x0B), data, 2, out, &n);
+    adb_transact(adb, (uint8_t)((from << 4) | 0x0B), data, 2, out, &n);
 }
 
 static bool poll(adb_t *adb, uint16_t mask, uint8_t *cmd) {
     uint8_t out[8];
     int n = 0;
-    return adb_autopoll_next(adb, mask, cmd, out, &n);
+    return adb_autopoll_next(adb, mask, &s_mru, cmd, out, &n);
 }
 
 // Address 0 is a legal ADB address and the IIfx's walk could never reach it.
@@ -249,7 +277,7 @@ TEST(test_address_zero_is_polled) {
     ASSERT_TRUE(poll(adb, 0, &cmd));
     ASSERT_EQ_INT(TALK_R0(0), cmd);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // keyboard.type holds its next transition while the keyboard has one the
@@ -262,12 +290,12 @@ TEST(test_a_report_carries_two_transitions_and_then_nothing_waits) {
     int n = 0;
     adb_keyboard_event(adb, key_down, 0x38); // Shift down, read on its own
     ASSERT_TRUE(adb_keyboard_report_waiting(adb));
-    ASSERT_TRUE(adb_iop_transact(adb, TALK_R0(2), NULL, 0, out, &n));
+    ASSERT_TRUE(adb_transact(adb, TALK_R0(2), NULL, 0, out, &n));
     ASSERT_EQ_INT(0x38, out[0]);
     adb_keyboard_event(adb, key_up, 0x38); // Shift up
     ASSERT_TRUE(adb_keyboard_report_waiting(adb));
     adb_keyboard_event(adb, key_down, 0x0E); // e down
-    ASSERT_TRUE(adb_iop_transact(adb, TALK_R0(2), NULL, 0, out, &n));
+    ASSERT_TRUE(adb_transact(adb, TALK_R0(2), NULL, 0, out, &n));
     ASSERT_EQ_INT(2, n);
     ASSERT_EQ_INT(0xB8, out[0]); // bit 7 set: up
     ASSERT_EQ_INT(0x0E, out[1]);
@@ -275,11 +303,11 @@ TEST(test_a_report_carries_two_transitions_and_then_nothing_waits) {
     // One transition: the second byte is the $FF pad
     adb_keyboard_event(adb, key_down, 0x00);
     ASSERT_TRUE(adb_keyboard_report_waiting(adb));
-    ASSERT_TRUE(adb_iop_transact(adb, TALK_R0(2), NULL, 0, out, &n));
+    ASSERT_TRUE(adb_transact(adb, TALK_R0(2), NULL, 0, out, &n));
     ASSERT_EQ_INT(0x00, out[0]);
     ASSERT_EQ_INT(0xFF, out[1]);
     ASSERT_TRUE(!adb_keyboard_report_waiting(adb));
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // ERS clause 1: "poll the most recently used device ... until it receives
@@ -297,7 +325,7 @@ TEST(test_the_most_recently_used_device_is_polled_again) {
     ASSERT_TRUE(poll(adb, 0, &cmd));
     ASSERT_EQ_INT(TALK_R0(3), cmd);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // ERS clause 2: "or until another device asserts Service Request".  There
@@ -320,7 +348,7 @@ TEST(test_another_device_with_data_interrupts_the_re_poll) {
     ASSERT_TRUE(poll(adb, 0, &cmd));
     ASSERT_EQ_INT(TALK_R0(2), cmd); // the keyboard, not the mouse again
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // The enable mask excludes an address, so the first scan skips it...
@@ -337,7 +365,7 @@ TEST(test_the_enable_mask_is_honoured) {
     ASSERT_TRUE(poll(adb, 1 << 3, &cmd));
     ASSERT_EQ_INT(TALK_R0(3), cmd);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // ...and ERS clause 3: "If after polling all of the enabled devices, SRQ is
@@ -355,7 +383,7 @@ TEST(test_the_fallback_ignores_the_mask) {
     ASSERT_TRUE(poll(adb, 1 << 2, &cmd));
     ASSERT_EQ_INT(TALK_R0(3), cmd);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // A quiet bus answers nothing, and says so, on both passes.
@@ -366,7 +394,7 @@ TEST(test_a_quiet_bus_returns_false) {
     ASSERT_TRUE(!poll(adb, 0, &cmd));
     ASSERT_TRUE(!poll(adb, 1 << 2, &cmd));
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // === Register 3 ============================================================
@@ -385,7 +413,7 @@ TEST(test_a_quiet_bus_returns_false) {
 // respond to a Talk Register 3 command."
 static void talk_r3(adb_t *adb, uint8_t addr, uint8_t *out) {
     int n = 0;
-    ASSERT_TRUE(adb_iop_transact(adb, (uint8_t)((addr << 4) | 0x0F), NULL, 0, out, &n));
+    ASSERT_TRUE(adb_transact(adb, (uint8_t)((addr << 4) | 0x0F), NULL, 0, out, &n));
     ASSERT_EQ_INT(2, n);
 }
 
@@ -407,7 +435,7 @@ TEST(test_register_three_reports_its_upper_bits) {
     talk_r3(adb, 9, r3);
     ASSERT_EQ_INT(0x69, r3[0]);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // :7810-7812: "To disable a device's ability to send a Service Request
@@ -423,24 +451,24 @@ TEST(test_listen_r3_carries_the_srq_bit) {
     // Listen R3, handler $00, bit 13 clear: same address, SRQ off.  This is
     // the form the Guide names, and the only one that touches the bit.
     uint8_t off[2] = {0x02, 0x00}; // bits 13/14 clear, address 2
-    adb_iop_transact(adb, (uint8_t)((2 << 4) | 0x0B), off, 2, out, &n);
+    adb_transact(adb, (uint8_t)((2 << 4) | 0x0B), off, 2, out, &n);
     talk_r3(adb, 2, r3);
     ASSERT_EQ_INT(0x42, r3[0]); // bit 13 gone, bit 14 still set
 
     // ...and back on.
     uint8_t on[2] = {0x22, 0x00};
-    adb_iop_transact(adb, (uint8_t)((2 << 4) | 0x0B), on, 2, out, &n);
+    adb_transact(adb, (uint8_t)((2 << 4) | 0x0B), on, 2, out, &n);
     talk_r3(adb, 2, r3);
     ASSERT_EQ_INT(0x62, r3[0]);
 
     // ...and the $FE move does not touch it, in either direction.
     uint8_t off2[2] = {0x02, 0x00};
-    adb_iop_transact(adb, (uint8_t)((2 << 4) | 0x0B), off2, 2, out, &n);
+    adb_transact(adb, (uint8_t)((2 << 4) | 0x0B), off2, 2, out, &n);
     move_device(adb, 2, 2); // $FE, bit 13 clear in the written value
     talk_r3(adb, 2, r3);
     ASSERT_EQ_INT(0x42, r3[0]); // still off, not re-enabled by the move
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // The bit is real state, so it changes behaviour: a device told not to
@@ -454,7 +482,7 @@ TEST(test_a_device_with_srq_off_does_not_interrupt_the_poll) {
 
     // Keyboard: SRQ off, address unchanged.
     uint8_t off[2] = {0x02, 0x00};
-    adb_iop_transact(adb, (uint8_t)((2 << 4) | 0x0B), off, 2, out, &n);
+    adb_transact(adb, (uint8_t)((2 << 4) | 0x0B), off, 2, out, &n);
 
     adb_mouse_event(adb, false, 4, 0);
     ASSERT_TRUE(poll(adb, 0, &cmd));
@@ -473,7 +501,7 @@ TEST(test_a_device_with_srq_off_does_not_interrupt_the_poll) {
     ASSERT_TRUE(poll(adb, 0, &cmd));
     ASSERT_EQ_INT(TALK_R0(2), cmd);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // A device adopts only the handler IDs it implements: $01, $02 and the
@@ -485,17 +513,17 @@ TEST(test_the_mouse_refuses_a_handler_it_does_not_implement) {
     int n = 0;
 
     uint8_t unknown[2] = {0x63, 0x05};
-    adb_iop_transact(adb, (uint8_t)((3 << 4) | 0x0B), unknown, 2, out, &n);
+    adb_transact(adb, (uint8_t)((3 << 4) | 0x0B), unknown, 2, out, &n);
     talk_r3(adb, 3, r3);
     ASSERT_EQ_INT(0x01, r3[1]); // still the classic mouse
 
     // The 200 cpi variant of the same report format is implemented.
     uint8_t cpi200[2] = {0x63, 0x02};
-    adb_iop_transact(adb, (uint8_t)((3 << 4) | 0x0B), cpi200, 2, out, &n);
+    adb_transact(adb, (uint8_t)((3 << 4) | 0x0B), cpi200, 2, out, &n);
     talk_r3(adb, 3, r3);
     ASSERT_EQ_INT(0x02, r3[1]);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // === Mouse Register 0 ======================================================
@@ -508,7 +536,7 @@ TEST(test_the_mouse_refuses_a_handler_it_does_not_implement) {
 // Talk R0 to `addr` through the IOP transport; true if the device answered.
 static bool talk_r0(adb_t *adb, uint8_t addr, uint8_t *out) {
     int n = 0;
-    bool replied = adb_iop_transact(adb, TALK_R0(addr), NULL, 0, out, &n);
+    bool replied = adb_transact(adb, TALK_R0(addr), NULL, 0, out, &n);
     ASSERT_EQ_INT(replied ? 2 : 0, n);
     return replied;
 }
@@ -543,7 +571,7 @@ TEST(test_a_held_button_is_reported_once) {
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
     ASSERT_TRUE(!poll(adb, 0, &cmd));
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // A click quicker than the poll: press and release before any Talk.  The
@@ -565,7 +593,7 @@ TEST(test_a_click_between_polls_is_two_reports) {
     ASSERT_TRUE(!adb_mouse_input_pending(adb));
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // Motion that follows a queued release travels with the release, and a
@@ -591,7 +619,7 @@ TEST(test_queued_events_keep_their_order_and_motion) {
     ASSERT_EQ_INT(0x80, r0[0]);
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // A Flush drops the queued input but the switch ends where the last queued
@@ -604,7 +632,7 @@ TEST(test_a_flush_keeps_the_last_queued_level) {
 
     adb_mouse_event(adb, true, 0, 0);
     adb_mouse_event(adb, false, 0, 0);
-    adb_iop_transact(adb, (uint8_t)((3 << 4) | 0x01), NULL, 0, out, &n); // Flush, mouse
+    adb_transact(adb, (uint8_t)((3 << 4) | 0x01), NULL, 0, out, &n); // Flush, mouse
     ASSERT_TRUE(!adb_mouse_input_pending(adb));
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
     adb_mouse_event(adb, false, 1, 0);
@@ -612,15 +640,16 @@ TEST(test_a_flush_keeps_the_last_queued_level) {
     ASSERT_EQ_INT(0x80, r0[0]);
     ASSERT_EQ_INT(0x81, r0[1]);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // Run one Talk on the VIA shift-register path and abort it the way the ROM's
 // SRQ scan does: CMD, then straight back to IDLE without fetching a byte.
 static void aborted_via_talk(adb_t *adb, uint8_t cmd) {
+    (void)adb; // the transceiver on it is s_x
     s_sr_value = cmd;
-    adb_port_b_output(adb, ST_CMD);
-    adb_port_b_output(adb, ST_IDLE);
+    adb_xcvr_port_b_output(s_x, ST_CMD);
+    adb_xcvr_port_b_output(s_x, ST_IDLE);
 }
 
 // An aborted Talk R3 consumed nothing, so nothing is restored -- in
@@ -634,7 +663,7 @@ TEST(test_an_aborted_register_talk_does_not_make_the_mouse_answer) {
     aborted_via_talk(adb, (uint8_t)((2 << 4) | 0x0F)); // Talk R3, keyboard
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // An aborted Talk of a queued click's press puts the press back in front
@@ -652,7 +681,7 @@ TEST(test_an_aborted_talk_keeps_a_queued_click_in_order) {
     ASSERT_EQ_INT(0x80, r0[0]);
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // An aborted Talk R0 to the mouse is the one whose data IS put back: the
@@ -667,7 +696,7 @@ TEST(test_an_aborted_mouse_talk_re_presents_its_report) {
     ASSERT_EQ_INT(0x7D, r0[0]); // button down, dy -3
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // === Extended mouse (handler $04) ==========================================
@@ -682,13 +711,13 @@ static void select_extended(adb_t *adb) {
     uint8_t data[2] = {0x63, 0x04};
     uint8_t out[8];
     int n = 0;
-    adb_iop_transact(adb, (uint8_t)((3 << 4) | 0x0B), data, 2, out, &n);
+    adb_transact(adb, (uint8_t)((3 << 4) | 0x0B), data, 2, out, &n);
 }
 
 // Talk R0 to the mouse; returns the reply length.
 static int talk_mouse(adb_t *adb, uint8_t *out) {
     int n = 0;
-    adb_iop_transact(adb, TALK_R0(3), NULL, 0, out, &n);
+    adb_transact(adb, TALK_R0(3), NULL, 0, out, &n);
     return n;
 }
 
@@ -720,7 +749,7 @@ TEST(test_the_extended_mouse_sends_four_bytes) {
     ASSERT_EQ_INT(20, dx);
     ASSERT_EQ_INT(-10, dy);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 TEST(test_wide_deltas_wait_for_register_one) {
@@ -742,7 +771,7 @@ TEST(test_wide_deltas_wait_for_register_one) {
     ASSERT_EQ_INT(-200 + 64, pdy);
 
     // Register 1: the 8-byte device record, class mouse, one button.
-    ASSERT_TRUE(adb_iop_transact(adb, (uint8_t)((3 << 4) | 0x0D), NULL, 0, out, &n));
+    ASSERT_TRUE(adb_transact(adb, (uint8_t)((3 << 4) | 0x0D), NULL, 0, out, &n));
     ASSERT_EQ_INT(8, n);
     ASSERT_EQ_INT(72, (out[4] << 8) | out[5]); // counts per inch
     ASSERT_EQ_INT(1, out[6]); // classMouse
@@ -764,7 +793,7 @@ TEST(test_wide_deltas_wait_for_register_one) {
     decode_extended(out, &dx, &dy);
     ASSERT_EQ_INT(63, dx);
 
-    adb_delete(adb);
+    teardown(adb);
 }
 
 // The classic mouse has no Register 1.
@@ -772,8 +801,8 @@ TEST(test_register_one_needs_the_extended_handler) {
     adb_t *adb = setup();
     uint8_t out[8];
     int n = 0;
-    ASSERT_TRUE(!adb_iop_transact(adb, (uint8_t)((3 << 4) | 0x0D), NULL, 0, out, &n));
-    adb_delete(adb);
+    ASSERT_TRUE(!adb_transact(adb, (uint8_t)((3 << 4) | 0x0D), NULL, 0, out, &n));
+    teardown(adb);
 }
 
 // New data is announced to the transceiver (Cuda, Egret poll on data).
@@ -796,7 +825,7 @@ TEST(test_new_mouse_data_calls_the_data_hook) {
     pulse_connect(adb_data(adb), NULL, NULL);
     adb_mouse_move(adb, 3, 0);
     ASSERT_EQ_INT(1, s_hook_calls);
-    adb_delete(adb);
+    teardown(adb);
 }
 
 int main(void) {

@@ -479,12 +479,15 @@ void mailbox_result_complete_error(uint32_t token, const char *message) {
     size_t o = (size_t)snprintf(buf, sizeof buf, "{\"error\":\"");
     // A long message is cut, never the document: room is kept for an
     // escape and the closing "}
-    for (const char *c = message ? message : "failed"; *c && o + JSON_ESCAPE_MAX + 3 < sizeof buf; c++) {
-        size_t k = json_escape_char((unsigned char)*c, buf + o);
-        if (k)
-            o += k;
-        else
-            buf[o++] = *c;
+    const unsigned char *c = (const unsigned char *)(message ? message : "failed");
+    size_t left = strlen((const char *)c);
+    for (size_t used; left && o + JSON_ESCAPE_MAX + 3 < sizeof buf; c += used, left -= used) {
+        size_t k = json_escape_next(c, left, &used, buf + o);
+        if (!k) {
+            memcpy(buf + o, c, used);
+            k = used;
+        }
+        o += k;
     }
     snprintf(buf + o, sizeof buf - o, "\"}");
     mailbox_result_complete(token, false, buf);

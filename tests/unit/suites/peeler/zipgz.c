@@ -716,20 +716,76 @@ TEST(test_zip_round_trip) {
     peel_err_t *err = NULL;
     peel_file_list_t list = peel(zip, zn, &err);
     ASSERT_TRUE(err == NULL);
-    ASSERT_EQ_INT(3, list.count); // the empty file is not a file of the result
+    // Every member, the empty file included, and the two folders
+    ASSERT_EQ_INT(6, list.count);
+    int files = 0, folders = 0;
     for (int i = 0; i < list.count; i++) {
         const peel_file_t *f = &list.files[i];
+        if (f->meta.is_dir) {
+            ASSERT_TRUE(strcmp(f->meta.name, "data") == 0 || strcmp(f->meta.name, "data/deep") == 0);
+            ASSERT_EQ_INT(0, (int)f->data_fork.size);
+            folders++;
+            continue;
+        }
+        files++;
         const zt_member_t *want = NULL;
         for (int j = 0; j < 4; j++)
             if (strcmp(m[j].name, f->meta.name) == 0)
                 want = &m[j];
         ASSERT_TRUE(want != NULL);
         ASSERT_EQ_INT((int)want->len, (int)f->data_fork.size);
-        ASSERT_TRUE(memcmp(want->data, f->data_fork.data, want->len) == 0);
+        ASSERT_TRUE(want->len == 0 || memcmp(want->data, f->data_fork.data, want->len) == 0);
     }
+    ASSERT_EQ_INT(4, files);
+    ASSERT_EQ_INT(2, folders);
     peel_file_list_free(&list);
     free(zip);
     free(p);
+}
+
+// A stored member opened through peel_open_fork is a view, with no check;
+// through peel_open_fork_verified it is copied through the decoder, which
+// checks the member's CRC-32 when it has been read through (LIB-007, what
+// files.archive.import copies an image through).
+TEST(test_verified_open_checks_a_stored_member) {
+    static const uint8_t text[] = "a stored member, read through and checked";
+    zt_member_t m[] = {
+        {"stored.txt", text, sizeof text, 0, 0},
+    };
+    size_t zn;
+    uint8_t *zip = zt_zip(m, 1, 0, 0, &zn);
+    peel_source_t *src;
+    peel_archive_t *a = zt_open(zip, zn, &src);
+    int k = peel_lookup(a, "stored.txt");
+    ASSERT_TRUE(k >= 0);
+    // Intact: the verified open reads the same bytes, as an earned source
+    peel_err_t *err = NULL;
+    peel_source_t *v = peel_open_fork_verified(a, k, PEEL_FORK_DATA, &err);
+    ASSERT_TRUE(v != NULL && err == NULL);
+    ASSERT_EQ_INT(PEEL_TIER_EARNED, peel_source_tier(v));
+    uint8_t got[sizeof text];
+    ASSERT_EQ_INT(0, peel_source_read_exact(v, 0, got, sizeof got));
+    ASSERT_TRUE(memcmp(got, text, sizeof text) == 0);
+    peel_source_release(v);
+    peel_close(a);
+    peel_source_release(src);
+    // One byte of the stored data changed: the view serves it unchecked,
+    // the verified open fails the read
+    uint8_t *at = memmem(zip, zn, text, sizeof text - 1);
+    ASSERT_TRUE(at != NULL);
+    at[3] ^= 0x20;
+    a = zt_open(zip, zn, &src);
+    peel_source_t *view = peel_open_fork(a, k, PEEL_FORK_DATA, &err);
+    ASSERT_TRUE(view != NULL && err == NULL);
+    ASSERT_EQ_INT(0, peel_source_read_exact(view, 0, got, sizeof got));
+    peel_source_release(view);
+    v = peel_open_fork_verified(a, k, PEEL_FORK_DATA, &err);
+    ASSERT_TRUE(v != NULL && err == NULL);
+    ASSERT_TRUE(peel_source_read_exact(v, 0, got, sizeof got) != 0);
+    peel_source_release(v);
+    peel_close(a);
+    peel_source_release(src);
+    free(zip);
 }
 
 // Paths longer than 255 bytes come out of peel() whole: two that share
@@ -749,9 +805,18 @@ TEST(test_peel_keeps_long_paths_whole) {
     peel_err_t *err = NULL;
     peel_file_list_t list = peel(zip, zn, &err);
     ASSERT_TRUE(err == NULL);
-    ASSERT_EQ_INT(2, list.count);
-    ASSERT_TRUE(strcmp(list.files[0].meta.name, a) == 0 || strcmp(list.files[1].meta.name, a) == 0);
-    ASSERT_TRUE(strcmp(list.files[0].meta.name, b) == 0 || strcmp(list.files[1].meta.name, b) == 0);
+    // The two files, and the folder above them (peel() lists folders)
+    ASSERT_EQ_INT(3, list.count);
+    int files = 0, found_a = 0, found_b = 0;
+    for (int i = 0; i < list.count; i++) {
+        if (list.files[i].meta.is_dir)
+            continue;
+        files++;
+        found_a += strcmp(list.files[i].meta.name, a) == 0;
+        found_b += strcmp(list.files[i].meta.name, b) == 0;
+    }
+    ASSERT_EQ_INT(2, files);
+    ASSERT_TRUE(found_a == 1 && found_b == 1);
     peel_file_list_free(&list);
     free(zip);
 }
@@ -1458,6 +1523,7 @@ void zipgz_tests(void) {
     RUN(test_inflate_oversubscribed_code_is_refused);
     RUN(test_zlib_wrapper_checks_its_trailer);
     RUN(test_zip_round_trip);
+    RUN(test_verified_open_checks_a_stored_member);
     RUN(test_peel_keeps_long_paths_whole);
     RUN(test_zip_prefixed_stub_is_skipped);
     RUN(test_zip64_records_are_read);

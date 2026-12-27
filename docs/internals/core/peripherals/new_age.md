@@ -10,7 +10,7 @@ model is board-independent; the AV supplies a small backend:
 |---|---|---|
 | chip | `src/core/peripherals/new_age.c` | the three-phase host protocol, the Apple-mode command set, the drive command latches (enable, motor, GCR/MFM mode), the sector-level transfer engine, the /CSTIN poller |
 | drive and media | `src/core/peripherals/floppy.c` (`FLOPPY_TYPE_NEW_AGE`) | head position, motor, the disk image, `machine.floppy.*` |
-| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 (the format a medium currently carries is kept per drive in `floppy.c`, `floppy_media_set_format`) |
+| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 (the format a medium currently carries is the medium's, `floppy_media_set_format`, see [floppy.md](floppy.md)) |
 | board backend | `src/machines/av/new_age.c` | the `$50F2A000` decode, the PSC channel-3 byte movers with terminal count, the PSC-VIA2 bit-5 interrupt |
 
 The hardware is described in the reference page
@@ -167,9 +167,16 @@ from the guest — Put Away, or dragging the disk to the Trash.
   this.
 - **ST0 bit 1** is /CSTIN in Apple mode (set when the drive holds no
   medium), in every ST0, not the standard-mode drive bit.
-- **MSR D0I/D1I** follow the specification's flowchart reading (set for a
-  drive that is not installed); its register text reads the other way.  The
-  driver does not read them.
+- **MSR D0I/D1I** are set for a drive that is installed (the idle MSR of a
+  one-drive AV is $84), as the specification's register description reads;
+  a note on its Chapter 6 flowchart reads the other way ("If drive is not
+  installed, set DxI").  Nothing the machine runs tells the two apart: the
+  driver names the bits "drive installed" and learns which drives exist
+  from Sense Drive Status (ST3 $FF for none), and traced through System 7.1
+  on the 840AV -- a hard-disk boot and a 1.44 MB mount -- and through
+  MacTest Pro's floppy test, every MSR read is the ROM driver's and tests
+  RQM, DIO, CB or the two busy bits, never D0I or D1I.  The model follows
+  the register description, the normative text.
 - **GCR EOT** is the last sector number, 0-based, as the driver sends it
   (`11` for a whole zone-0 track); the specification's "8H to CH" range
   fits neither reading for the 8-sector zone.

@@ -7,6 +7,7 @@
 
 #include "card_view.h"
 #include "checkpoint.h"
+#include "display.h" // display_blank_raster
 #include "log.h"
 #include "machine_profile.h"
 #include "nubus.h" // nubus_slot_decl_t: a NuBus machine's slots that take no card
@@ -14,6 +15,8 @@
 #include "value.h"
 
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // The class-table diagnostic fires while a machine is built, before any card
@@ -119,6 +122,25 @@ const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *
     return c;
 }
 
+bool card_slot_seat_valid(slot_opts_t *seat, card_entry_check_fn check, const void *slots, const char *model,
+                          const char *bus, bool hex) {
+    char why[256];
+    if (card_slot_entry_valid(seat, seat->slot, check, slots, model, why, sizeof why))
+        return true;
+    char name[48];
+    snprintf(name, sizeof name, hex ? "%s slot $%X" : "%s slot %d", bus, seat->slot);
+    if (!why[0])
+        LOG(0, "Error: the checkpoint's %s entry is malformed", name);
+    else
+        LOG(0, "Error: the checkpoint's %s: %s", name, why);
+    return false;
+}
+
+void card_slot_destroy(void *state, struct config *cfg) {
+    card_slot_unregister(cfg, state);
+    free(state);
+}
+
 // The slot record a slot node carries.
 static const card_slot_t *slot_rec(struct object *self) {
     return (const card_slot_t *)object_data(self);
@@ -193,10 +215,27 @@ struct display *card_slots_display(struct config *cfg) {
     return s ? s->ops->display(s) : NULL;
 }
 
+// One card's power cycle (see the header).
+static void card_slot_power_cycle(card_slot_t *s) {
+    const card_slot_ops_t *ops = s->ops;
+    if (ops->power_on && ops->power_on(s))
+        return;
+    uint8_t *vram = NULL;
+    size_t size = ops->vram ? ops->vram(s, &vram) : 0;
+    if (!size || !vram)
+        return; // nothing the power held
+    // Registers first: the blank below paints the power-on raster
+    if (ops->reset)
+        ops->reset(s);
+    memset(vram, 0, size);
+    if (ops->display)
+        display_blank_raster(ops->display(s));
+}
+
 void card_slots_power_cycle(struct config *cfg) {
     for (int i = 1; cfg && i < MACHINE_SLOTS_MAX; i++) {
         card_slot_t *s = cfg->card_slot[i];
-        if (s && s->card && s->ops && s->ops->power_cycle)
-            s->ops->power_cycle(s);
+        if (s && s->card && s->ops)
+            card_slot_power_cycle(s);
     }
 }

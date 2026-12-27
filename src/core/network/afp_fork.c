@@ -45,6 +45,7 @@ typedef struct afp_backing {
 // One open instance.
 struct afp_fork {
     struct afp_fork *next;
+    afp_fork_table_t *ft; // the table (the connection's) holding it
     afp_backing_t *backing;
     uint16_t ref;
     uint16_t vol_id;
@@ -54,18 +55,29 @@ struct afp_fork {
     size_t n_locks, cap_locks;
 };
 
-// The table of the connection plugged into the network.  While none is, this
-// points at an empty table nothing can add to: no session can open a fork.
-static afp_fork_table_t g_no_forks;
-static afp_fork_table_t *g_ft = &g_no_forks;
+// Every connection's table: a question about a host file (is it open, how
+// long is it now, close what a volume holds) asks all of them.
+static afp_fork_table_t *s_tables;
+
+// Every open fork of every connection
+#define FOR_EACH_OPEN_FORK(fk)                                                                                         \
+    for (afp_fork_table_t *ft_ = s_tables; ft_; ft_ = ft_->next_table)                                                 \
+        for (afp_fork_t *fk = ft_->forks; fk; fk = fk->next)
 
 void afp_fork_table_init(afp_fork_table_t *table) {
     memset(table, 0, sizeof(*table));
     table->next_ref = 0x0042;
+    table->next_table = s_tables;
+    s_tables = table;
 }
 
-void afp_fork_plug(afp_fork_table_t *table) {
-    g_ft = table ? table : &g_no_forks;
+void afp_fork_table_fini(afp_fork_table_t *table) {
+    afp_fork_close_session_all(table);
+    for (afp_fork_table_t **pp = &s_tables; *pp; pp = &(*pp)->next_table)
+        if (*pp == table) {
+            *pp = table->next_table;
+            break;
+        }
 }
 
 // A server can hold this many forks open at once; past it FPOpenFork answers
@@ -106,8 +118,8 @@ static void persist_backing(afp_backing_t *b) {
 }
 
 // Find the backing for one (path, fork), or NULL.
-static afp_backing_t *backing_find(const char *host_path, bool is_resource) {
-    for (afp_backing_t *b = g_ft->backings; b; b = b->next)
+static afp_backing_t *backing_find(afp_fork_table_t *ft, const char *host_path, bool is_resource) {
+    for (afp_backing_t *b = ft->backings; b; b = b->next)
         if (b->is_resource == is_resource && strcmp(b->host_path, host_path) == 0)
             return b;
     return NULL;
@@ -116,9 +128,9 @@ static afp_backing_t *backing_find(const char *host_path, bool is_resource) {
 // Acquire (creating if needed) the backing for one (path, fork).  `want_write`
 // upgrades a read-only data-fork handle in place so a later writer shares the
 // same object rather than opening a second one.
-static afp_backing_t *backing_acquire(uint16_t vol_id, const char *host_path, const char *rel_path, bool is_resource,
-                                      bool want_write) {
-    afp_backing_t *b = backing_find(host_path, is_resource);
+static afp_backing_t *backing_acquire(afp_fork_table_t *ft, uint16_t vol_id, const char *host_path,
+                                      const char *rel_path, bool is_resource, bool want_write) {
+    afp_backing_t *b = backing_find(ft, host_path, is_resource);
     if (b) {
         if (want_write && !b->writable && !b->is_resource) {
             FILE *up = fopen(host_path, "r+b");
@@ -154,13 +166,13 @@ static afp_backing_t *backing_acquire(uint16_t vol_id, const char *host_path, co
         return NULL;
     }
     b->refs = 1;
-    b->next = g_ft->backings;
-    g_ft->backings = b;
+    b->next = ft->backings;
+    ft->backings = b;
     return b;
 }
 
 // Drop one reference, persisting and freeing at zero.
-static void backing_release(afp_backing_t *b) {
+static void backing_release(afp_fork_table_t *ft, afp_backing_t *b) {
     if (!b)
         return;
     if (--b->refs > 0)
@@ -168,7 +180,7 @@ static void backing_release(afp_backing_t *b) {
     persist_backing(b);
     if (b->f)
         fclose(b->f);
-    for (afp_backing_t **pp = &g_ft->backings; *pp; pp = &(*pp)->next) {
+    for (afp_backing_t **pp = &ft->backings; *pp; pp = &(*pp)->next) {
         if (*pp == b) {
             *pp = b->next;
             break;
@@ -180,10 +192,10 @@ static void backing_release(afp_backing_t *b) {
 // --- deny-mode evaluation --------------------------------------------------
 
 // Cumulative access and deny modes of every handle already on this backing.
-static void cumulative_modes(const afp_backing_t *b, uint16_t *cam, uint16_t *cdm) {
+static void cumulative_modes(const afp_fork_table_t *ft, const afp_backing_t *b, uint16_t *cam, uint16_t *cdm) {
     *cam = 0;
     *cdm = 0;
-    for (afp_fork_t *fk = g_ft->forks; fk; fk = fk->next) {
+    for (afp_fork_t *fk = ft->forks; fk; fk = fk->next) {
         if (fk->backing != b)
             continue;
         *cam |= (uint16_t)(fk->access_mode & (AFP_ACCESS_READ | AFP_ACCESS_WRITE));
@@ -205,8 +217,8 @@ static uint16_t deny_to_access(uint16_t deny) {
 // --- open / close ----------------------------------------------------------
 
 // The open fork holding a refnum, whichever session opened it.
-static afp_fork_t *fork_by_ref(uint16_t ref) {
-    for (afp_fork_t *fk = g_ft->forks; fk; fk = fk->next)
+static afp_fork_t *fork_by_ref(const afp_fork_table_t *ft, uint16_t ref) {
+    for (afp_fork_t *fk = ft->forks; fk; fk = fk->next)
         if (fk->ref == ref)
             return fk;
     return NULL;
@@ -214,27 +226,26 @@ static afp_fork_t *fork_by_ref(uint16_t ref) {
 
 // A refnum is taken while an open fork holds it.
 static bool fork_ref_in_use(uint32_t ref, const void *ctx) {
-    (void)ctx;
-    return fork_by_ref((uint16_t)ref) != NULL;
+    return fork_by_ref(ctx, (uint16_t)ref) != NULL;
 }
 
-afp_fork_status_t afp_fork_open(uint16_t vol_id, uint16_t session_id, const char *host_path, const char *rel_path,
-                                bool is_resource, uint16_t access_mode, afp_fork_t **out) {
+afp_fork_status_t afp_fork_open(afp_fork_table_t *ft, uint16_t vol_id, uint16_t session_id, const char *host_path,
+                                const char *rel_path, bool is_resource, uint16_t access_mode, afp_fork_t **out) {
     if (out)
         *out = NULL;
-    if (!host_path || g_ft == &g_no_forks)
+    if (!host_path || !ft)
         return AFP_FORK_IO_ERR; // no path, or no connection to hold the fork
-    if (g_ft->open_count >= AFP_MAX_OPEN_FORKS)
+    if (ft->open_count >= AFP_MAX_OPEN_FORKS)
         return AFP_FORK_TOO_MANY;
 
     // An open with neither Read nor Write is "none" access, which AFP allows.
     uint16_t want_access = (uint16_t)(access_mode & (AFP_ACCESS_READ | AFP_ACCESS_WRITE));
     uint16_t want_deny = (uint16_t)(access_mode & (AFP_DENY_READ | AFP_DENY_WRITE));
 
-    afp_backing_t *existing = backing_find(host_path, is_resource);
+    afp_backing_t *existing = backing_find(ft, host_path, is_resource);
     if (existing) {
         uint16_t cam = 0, cdm = 0;
-        cumulative_modes(existing, &cam, &cdm);
+        cumulative_modes(ft, existing, &cam, &cdm);
         // Fail if what we want to do is already denied, or if what we want to
         // deny is already being done.
         if (want_access & deny_to_access(cdm))
@@ -243,33 +254,35 @@ afp_fork_status_t afp_fork_open(uint16_t vol_id, uint16_t session_id, const char
             return AFP_FORK_DENY_CONFLICT;
     }
 
-    afp_backing_t *b = backing_acquire(vol_id, host_path, rel_path, is_resource, (want_access & AFP_ACCESS_WRITE) != 0);
+    afp_backing_t *b =
+        backing_acquire(ft, vol_id, host_path, rel_path, is_resource, (want_access & AFP_ACCESS_WRITE) != 0);
     if (!b)
         return AFP_FORK_IO_ERR;
     if ((want_access & AFP_ACCESS_WRITE) && !b->writable) {
-        backing_release(b);
+        backing_release(ft, b);
         return AFP_FORK_ACCESS_DENIED; // host file is read-only
     }
 
     afp_fork_t *fk = (afp_fork_t *)calloc(1, sizeof(*fk));
     if (!fk) {
-        backing_release(b);
+        backing_release(ft, b);
         return AFP_FORK_IO_ERR;
     }
     fk->backing = b;
     uint32_t ref = 0;
-    if (!atalk_id_alloc(&g_ft->next_ref, 1, 0xFFFF, fork_ref_in_use, NULL, &ref)) {
+    if (!atalk_id_alloc(&ft->next_ref, 1, 0xFFFF, fork_ref_in_use, ft, &ref)) {
         free(fk); // cannot happen: at most AFP_MAX_OPEN_FORKS of 65,535 are held
-        backing_release(b);
+        backing_release(ft, b);
         return AFP_FORK_TOO_MANY;
     }
     fk->ref = (uint16_t)ref;
     fk->vol_id = vol_id;
     fk->session_id = session_id;
     fk->access_mode = access_mode;
-    fk->next = g_ft->forks;
-    g_ft->forks = fk;
-    g_ft->open_count++;
+    fk->ft = ft;
+    fk->next = ft->forks;
+    ft->forks = fk;
+    ft->open_count++;
     LOG(7, "AFP fork open: ref=0x%04X vol=%u %s mode=0x%04X path='%s'", fk->ref, vol_id, is_resource ? "rsrc" : "data",
         access_mode, rel_path ? rel_path : "");
     if (out)
@@ -277,8 +290,8 @@ afp_fork_status_t afp_fork_open(uint16_t vol_id, uint16_t session_id, const char
     return AFP_FORK_OK;
 }
 
-afp_fork_t *afp_fork_find(uint16_t ref, uint16_t session_id) {
-    afp_fork_t *fk = fork_by_ref(ref);
+afp_fork_t *afp_fork_find(afp_fork_table_t *ft, uint16_t ref, uint16_t session_id) {
+    afp_fork_t *fk = ft ? fork_by_ref(ft, ref) : NULL;
     return (fk && fk->session_id == session_id) ? fk : NULL;
 }
 
@@ -302,34 +315,39 @@ uint16_t afp_fork_access_mode(const afp_fork_t *fk) {
 }
 
 void afp_fork_close(afp_fork_t *fk) {
+    afp_fork_table_t *ft = fk->ft;
     if (!fk)
         return;
     LOG(7, "AFP fork close: ref=0x%04X path='%s'", fk->ref, afp_fork_rel_path(fk));
-    for (afp_fork_t **pp = &g_ft->forks; *pp; pp = &(*pp)->next) {
+    for (afp_fork_t **pp = &ft->forks; *pp; pp = &(*pp)->next) {
         if (*pp == fk) {
             *pp = fk->next;
             break;
         }
     }
-    if (g_ft->open_count)
-        g_ft->open_count--;
-    backing_release(fk->backing); // persists on the last reference
+    if (ft->open_count)
+        ft->open_count--;
+    backing_release(ft, fk->backing); // persists on the last reference
     free(fk->locks);
     free(fk);
 }
 
 void afp_fork_close_volume(uint16_t vol_id) {
-    afp_fork_t *fk = g_ft->forks;
-    while (fk) {
-        afp_fork_t *next = fk->next;
-        if (fk->vol_id == vol_id)
-            afp_fork_close(fk);
-        fk = next;
+    for (afp_fork_table_t *ft = s_tables; ft; ft = ft->next_table) {
+        afp_fork_t *fk = ft->forks;
+        while (fk) {
+            afp_fork_t *next = fk->next;
+            if (fk->vol_id == vol_id)
+                afp_fork_close(fk);
+            fk = next;
+        }
     }
 }
 
-void afp_fork_close_session(uint16_t session_id) {
-    afp_fork_t *fk = g_ft->forks;
+void afp_fork_close_session(afp_fork_table_t *ft, uint16_t session_id) {
+    if (!ft)
+        return;
+    afp_fork_t *fk = ft->forks;
     while (fk) {
         afp_fork_t *next = fk->next;
         if (fk->session_id == session_id)
@@ -338,37 +356,42 @@ void afp_fork_close_session(uint16_t session_id) {
     }
 }
 
-void afp_fork_close_all(void) {
-    while (g_ft->forks)
-        afp_fork_close(g_ft->forks);
+void afp_fork_close_session_all(afp_fork_table_t *ft) {
+    while (ft->forks)
+        afp_fork_close(ft->forks);
 }
 
 uint32_t afp_fork_count_volume(uint16_t vol_id) {
     uint32_t n = 0;
-    for (afp_fork_t *fk = g_ft->forks; fk; fk = fk->next)
-        if (fk->vol_id == vol_id)
-            n++;
+    FOR_EACH_OPEN_FORK(fk)
+    if (fk->vol_id == vol_id)
+        n++;
     return n;
 }
 
-uint32_t afp_fork_count_session(uint16_t session_id) {
+uint32_t afp_fork_count_session(const afp_fork_table_t *ft, uint16_t session_id) {
+    if (!ft)
+        return 0;
     uint32_t n = 0;
-    for (afp_fork_t *fk = g_ft->forks; fk; fk = fk->next)
+    for (afp_fork_t *fk = ft->forks; fk; fk = fk->next)
         if (fk->session_id == session_id)
             n++;
     return n;
 }
 
 uint32_t afp_fork_count_total(void) {
-    return g_ft->open_count;
+    uint32_t n = 0;
+    for (const afp_fork_table_t *ft = s_tables; ft; ft = ft->next_table)
+        n += ft->open_count;
+    return n;
 }
 
 bool afp_fork_path_busy(const char *host_path) {
     if (!host_path)
         return false;
-    for (afp_fork_t *fk = g_ft->forks; fk; fk = fk->next)
-        if (fk->backing && strcmp(fk->backing->host_path, host_path) == 0)
-            return true;
+    FOR_EACH_OPEN_FORK(fk)
+    if (fk->backing && strcmp(fk->backing->host_path, host_path) == 0)
+        return true;
     return false;
 }
 
@@ -376,7 +399,7 @@ uint16_t afp_fork_open_attrs(const char *host_path) {
     uint16_t attrs = 0;
     if (!host_path)
         return 0;
-    for (afp_fork_t *fk = g_ft->forks; fk; fk = fk->next) {
+    FOR_EACH_OPEN_FORK(fk) {
         if (!fk->backing || strcmp(fk->backing->host_path, host_path) != 0)
             continue;
         attrs |= fk->backing->is_resource ? AFP_ATTR_RALREADYOPEN : AFP_ATTR_DALREADYOPEN;
@@ -385,14 +408,16 @@ uint16_t afp_fork_open_attrs(const char *host_path) {
 }
 
 void afp_fork_repoint(const char *old_host_path, const char *new_host_path, const char *new_rel_path) {
-    if (!old_host_path || !new_host_path)
-        return;
-    for (afp_backing_t *b = g_ft->backings; b; b = b->next) {
-        if (strcmp(b->host_path, old_host_path) != 0)
-            continue;
-        snprintf(b->host_path, sizeof(b->host_path), "%s", new_host_path);
-        if (new_rel_path)
-            snprintf(b->rel_path, sizeof(b->rel_path), "%s", new_rel_path);
+    for (afp_fork_table_t *ft = s_tables; ft; ft = ft->next_table) {
+        if (!old_host_path || !new_host_path)
+            return;
+        for (afp_backing_t *b = ft->backings; b; b = b->next) {
+            if (strcmp(b->host_path, old_host_path) != 0)
+                continue;
+            snprintf(b->host_path, sizeof(b->host_path), "%s", new_host_path);
+            if (new_rel_path)
+                snprintf(b->rel_path, sizeof(b->rel_path), "%s", new_rel_path);
+        }
     }
 }
 
@@ -414,7 +439,8 @@ static bool ranges_overlap(uint32_t a_start, uint32_t a_end, const lock_range_t 
 // True when a range is locked by some handle other than `self` on the same
 // backing — the check FPRead/FPWrite make.
 static bool foreign_lock_covers(const afp_fork_t *self, uint32_t start, uint32_t end) {
-    for (afp_fork_t *fk = g_ft->forks; fk; fk = fk->next) {
+    const afp_fork_table_t *ft = self->ft;
+    for (afp_fork_t *fk = ft->forks; fk; fk = fk->next) {
         if (fk == self || fk->backing != self->backing)
             continue;
         for (size_t i = 0; i < fk->n_locks; i++)
@@ -485,7 +511,9 @@ uint32_t afp_fork_length(afp_fork_t *fk) {
 }
 
 bool afp_fork_live_length(const char *host_path, bool is_resource, uint32_t *out) {
-    afp_backing_t *b = host_path ? backing_find(host_path, is_resource) : NULL;
+    afp_backing_t *b = NULL;
+    for (afp_fork_table_t *ft = s_tables; ft && host_path && !b; ft = ft->next_table)
+        b = backing_find(ft, host_path, is_resource);
     if (!b || !b->f)
         return false;
     *out = backing_length(b);
@@ -572,11 +600,13 @@ void afp_fork_flush(afp_fork_t *fk) {
 }
 
 void afp_fork_flush_volume(uint16_t vol_id) {
-    for (afp_backing_t *b = g_ft->backings; b; b = b->next) {
-        if (b->vol_id != vol_id)
-            continue;
-        if (b->f)
-            fflush(b->f);
-        persist_backing(b);
+    for (afp_fork_table_t *ft = s_tables; ft; ft = ft->next_table) {
+        for (afp_backing_t *b = ft->backings; b; b = b->next) {
+            if (b->vol_id != vol_id)
+                continue;
+            if (b->f)
+                fflush(b->f);
+            persist_backing(b);
+        }
     }
 }

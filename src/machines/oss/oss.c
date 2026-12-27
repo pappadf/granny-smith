@@ -297,23 +297,22 @@ static DEF_GETTER(oss_attr_counter) {
 }
 
 static const member_t oss_members[] = {
-    IRQ_CONTROLLER_MEMBERS(&oss_irq_ops){
-                                         .kind = MK_ATTR,
+    IRQ_CONTROLLER_MEMBERS(&oss_irq_ops){.kind = MK_ATTR,
                                          .name = "source_levels",
                                          .doc = "Programmed CPU level per OSS source, source order (0 = disabled)",
-                                         .attr = {.type = VK_LIST, .presentation_flags = VFLAG_VOLATILE, .get = oss_attr_source_levels, .set = NULL}},
+                                         .attr = {.type = VK_LIST, .get = oss_attr_source_levels, .set = NULL}                               },
     {.kind = MK_ATTR,
                                          .name = "rom_ctrl",
                                          .doc = "ROM control register ($204)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_rom_ctrl, .set = NULL}          },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_rom_ctrl, .set = NULL}   },
     {.kind = MK_ATTR,
                                          .name = "counter_ctl",
                                          .doc = "Free-running counter control ($205)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_counter_ctl, .set = NULL}       },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_counter_ctl, .set = NULL}},
     {.kind = MK_ATTR,
                                          .name = "counter",
                                          .doc = "Free-running counter, derived from emulated time",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = oss_attr_counter, .set = NULL}      },
+                                         .attr = {.type = VK_UINT, .get = oss_attr_counter, .set = NULL}                                     },
 };
 
 // The OSS's lifecycle: its prefix, which holds the interrupt state it
@@ -333,9 +332,8 @@ static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_l
 // Built by the engine (machine_build.h): the chip, its interrupt and control
 // outputs connected by its board (oss_changed, oss_control).
 static void *oss_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     (void)params;
-    return oss_init(cfg->scheduler);
+    return oss_init(self, cfg->scheduler);
 }
 static void oss_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
@@ -353,9 +351,9 @@ const class_desc_t oss_class = {
     .n_members = sizeof(oss_members) / sizeof(oss_members[0]),
 };
 
-static void oss_attach_object(oss_t *oss) {
-    oss->object = object_attach_new(machine_object(), &oss_class, oss, "oss", NULL,
-                                    OBJ_ORDER_IO_CONTROLLER); // between the VIAs and the RTC
+static void oss_attach_object(struct object *node, oss_t *oss) {
+    oss->object = object_claim(node, &oss_class, oss, "oss", machine_object());
+    object_set_order(oss->object, OBJ_ORDER_IO_CONTROLLER); // between the VIAs and the RTC
 }
 
 // The register state oss_init constructs -- shared with oss_power_on, so a
@@ -380,7 +378,7 @@ pulse_t *oss_control(oss_t *oss) {
 }
 
 // Creates an OSS instance in its power-on state.
-oss_t *oss_init(struct scheduler *scheduler) {
+oss_t *oss_init(struct object *node, struct scheduler *scheduler) {
     oss_t *oss = calloc(1, sizeof(*oss));
     if (!oss)
         return NULL;
@@ -388,7 +386,7 @@ oss_t *oss_init(struct scheduler *scheduler) {
     oss->scheduler = scheduler;
     oss_set_power_on_defaults(oss);
 
-    oss_attach_object(oss);
+    oss_attach_object(node, oss);
     return oss;
 }
 

@@ -358,9 +358,16 @@ static void daemon_run_statement(char *stmt) {
 // sooner.
 #define DAEMON_IDLE_CLOSE_MS 500
 
+// The pump's runner for a daemon client (stmt_pump_t.run)
+static int daemon_pump_run(void *ctx, const char *stmt) {
+    (void)ctx;
+    daemon_run_statement((char *)stmt);
+    return 0; // a statement's failure is its output, not the stream's
+}
+
 // Serve one client: run its statements as they complete, while reading on.
 // Supports any number of newline-delimited statements, in any number of
-// sends, of any size up to STMT_MAX.
+// sends, of any size up to STMT_MAX (the shared stream reader, headless.h).
 static void daemon_handle_client(int client_fd) {
     if (!daemon_redirect_output(client_fd)) {
         close(client_fd);
@@ -369,51 +376,30 @@ static void daemon_handle_client(int client_fd) {
     g_client_fd = client_fd;
     g_client_lost = false;
 
-    stmt_asm_t stmt = {0};
-    char *pending = NULL; // bytes of a line not yet ended by a newline
-    size_t pending_len = 0, pending_cap = 0;
-    bool skipping = false; // dropping the rest of a line past STMT_MAX
-    bool eof = false;
+    line_reader_t rd = {.fd = client_fd};
+    stmt_pump_t pump = {.run = daemon_pump_run};
     double idle_since = host_time_ms();
-    char chunk[65536];
 
     while (g_running && !g_quit_requested && !g_client_lost) {
         // Run every statement the input already completes.
-        char *nl;
-        while (g_running && !g_quit_requested && !g_client_lost && pending_len &&
-               (nl = memchr(pending, '\n', pending_len)) != NULL) {
-            size_t line_len = (size_t)(nl - pending);
-            if (!skipping) {
-                int r = stmt_feed_line(&stmt, pending, line_len);
-                if (r < 0)
-                    printf("error: statement too long (over %u bytes); discarded\n", STMT_MAX);
-                else if (r > 0) {
-                    daemon_run_statement(stmt.buf);
-                    stmt_reset(&stmt);
-                }
-            }
-            skipping = false;
-            memmove(pending, nl + 1, pending_len - line_len - 1);
-            pending_len -= line_len + 1;
+        const char *line;
+        size_t len;
+        int r;
+        while (g_running && !g_quit_requested && !g_client_lost && (r = line_reader_next(&rd, &line, &len)) != 0) {
+            if (r < 0)
+                stmt_pump_too_long(&pump);
+            else
+                stmt_pump_line(&pump, line, len);
             idle_since = host_time_ms();
         }
         if (!g_running || g_quit_requested || g_client_lost)
             break;
-
-        if (eof) {
-            // The last line may lack its newline; it is still a line.
-            if (pending_len && !skipping) {
-                int r = stmt_feed_line(&stmt, pending, pending_len);
-                pending_len = 0;
-                if (r < 0)
-                    printf("error: statement too long (over %u bytes); discarded\n", STMT_MAX);
-                else if (r > 0) {
-                    daemon_run_statement(stmt.buf);
-                    stmt_reset(&stmt);
-                }
-            }
+        if (rd.lost) {
+            g_client_lost = true;
             break;
         }
+        if (rd.eof)
+            break; // no more input -- not "client gone" (see daemon_client_gone)
 
         // Wait for more, until the client has been idle long enough.
         double idle = host_time_ms() - idle_since;
@@ -421,76 +407,23 @@ static void daemon_handle_client(int client_fd) {
             break;
         // The machine runs on between statements: a frame, then a look
         // at the socket, instead of one long poll.
-        struct pollfd pfd = {.fd = client_fd, .events = POLLIN, .revents = 0};
         bool busy = hl_pump_once();
-        int ready = poll(&pfd, 1, busy ? 0 : 5);
-        if (ready < 0 && errno != EINTR)
-            break;
-        if (ready <= 0)
-            continue;
-        ssize_t n = recv(client_fd, chunk, sizeof(chunk), 0);
-        if (n == 0) {
-            eof = true; // no more input -- not "client gone" (see daemon_client_gone)
-            continue;
-        }
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN)
-                continue;
-            g_client_lost = true;
-            break;
-        }
-        idle_since = host_time_ms();
-        if (skipping && !pending_len) {
-            // Still inside a line already reported as too long: drop up to
-            // its end, without reporting it again or buffering it
-            char *end = memchr(chunk, '\n', (size_t)n);
-            if (!end)
-                continue;
-            size_t rest = (size_t)n - (size_t)(end - chunk);
-            memmove(chunk, end, rest);
-            n = (ssize_t)rest;
-        } else if (pending_len + (size_t)n > STMT_MAX) {
-            // A line longer than any statement may be: drop it up to its end.
-            printf("error: statement too long (over %u bytes); discarded\n", STMT_MAX);
-            stmt_reset(&stmt);
-            char *end = memchr(chunk, '\n', (size_t)n);
-            pending_len = 0;
-            if (!end) {
-                skipping = true;
-                continue;
-            }
-            skipping = true;
-            size_t rest = (size_t)n - (size_t)(end - chunk);
-            memmove(chunk, end, rest);
-            n = (ssize_t)rest;
-        }
-        if (pending_len + (size_t)n > pending_cap) {
-            size_t cap = pending_cap ? pending_cap : 65536;
-            while (cap < pending_len + (size_t)n)
-                cap *= 2;
-            char *grown = realloc(pending, cap);
-            if (!grown) {
-                printf("error: out of memory reading the request\n");
-                break;
-            }
-            pending = grown;
-            pending_cap = cap;
-        }
-        memcpy(pending + pending_len, chunk, (size_t)n);
-        pending_len += (size_t)n;
+        if (line_reader_fill(&rd, busy ? 0 : 5))
+            idle_since = host_time_ms();
     }
 
     // An open block at the end of input is reported, never dropped.
-    if (!g_client_lost && (stmt.len || (pending_len && !skipping)))
-        printf("error: incomplete chunk at end of input; not run\n");
-    stmt_free(&stmt);
-    free(pending);
+    if (!g_client_lost)
+        stmt_pump_end(&pump);
+    stmt_pump_free(&pump);
+    line_reader_free(&rd);
 
     daemon_restore_output();
     // Drain what the client still sends before closing: closing a socket with
     // unread input sends an RST, which can destroy output the client has not
     // read yet.
     shutdown(client_fd, SHUT_WR);
+    char chunk[4096];
     for (int i = 0; i < 50; i++) {
         struct pollfd pfd = {.fd = client_fd, .events = POLLIN, .revents = 0};
         if (poll(&pfd, 1, 10) <= 0 || recv(client_fd, chunk, sizeof(chunk), 0) <= 0)

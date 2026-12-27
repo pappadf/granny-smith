@@ -36,6 +36,21 @@ GSPrimaryInit:
 	| sResource spID directly (sense strategy is personality-private)
 	bsr	PIReadSense
 	move.b	d0,d6                   | D6.b = chosen spID (0 = none)
+	.if	GS_SISTER24
+	| A machine whose ROM has no 32-bit QuickDraw boots the monitor's 24-bit
+	| sister (spID ^ GS_SISTER24, no f32BitMode): its device base is the
+	| $Fss00000 form the ROM's 24-bit QuickDraw reaches, as Apple's 8*24 ROM
+	| boots its $Bx family there.  A ROM with 32-bit QuickDraw (version
+	| $067C on: the IIci, IIfx, IIsi and later) keeps the f32BitMode family,
+	| whose 32-bit device base that QuickDraw takes.
+	tst.b	d6
+	beq.s	PISisterKept
+	movea.l	ROMBase,a0
+	cmp.w	#0x067C,8(a0)
+	bhs.s	PISisterKept            | 32-bit QuickDraw in ROM
+	eor.b	#GS_SISTER24,d6
+PISisterKept:
+	.endif
 
 	| prune: delete every top-level video sResource except the sensed
 	| monitor's (and the deferred 32-bit family, when the personality has
@@ -51,6 +66,17 @@ GSPrimaryInit:
 PIPruneLoop:
 	move.w	(a3),d0
 	beq.s	PIPruned                | table terminator
+	bsr.s	PIPruneOne
+	.if	GS_SISTER24
+	move.w	(a3),d0
+	eor.b	#GS_SISTER24,d0
+	bsr.s	PIPruneOne              | and its other-mode sister
+	.endif
+	addq.w	#2,a3
+	bra.s	PIPruneLoop
+| D0.B = a top-level video spID: delete it unless it is the one chosen (or
+| the deferred 32-bit family).
+PIPruneOne:
 	cmp.b	d0,d6
 	beq.s	PIPruneKeep             | the chosen monitor stays
 	.if	GS_DEFER_SPID
@@ -66,8 +92,7 @@ PIPruneLoop:
 	dc.w	_SlotManager
 	adda.w	#spBlockSize,sp
 PIPruneKeep:
-	addq.w	#2,a3
-	bra.s	PIPruneLoop
+	rts
 PIPruned:
 	tst.b	d6
 	beq	PIDone                  | no monitor: slot goes quietly dark
@@ -150,10 +175,14 @@ PIFillLong:
 PIFixMode:
 	move.b	#0x80,2(a1)             | boot depth: 1 bpp
 PIModeOk:
-	cmp.b	3(a1),d6                | sister must name the chosen monitor
+	move.b	d6,d0                   | the chosen monitor's family id: the
+	.if	GS_SISTER24             | f32BitMode one, whichever sister booted
+	and.b	#~GS_SISTER24,d0        | (Apple's 8*24 keeps $A6 in PRAM while
+	.endif                          | its 24-bit $B6 runs)
+	cmp.b	3(a1),d0                | sister must name the chosen monitor
 	beq.s	PIPramOk
-	move.b	d6,3(a1)                | savedSRsrcID
-	move.b	d6,4(a1)                | savedRawSRsrcID
+	move.b	d0,3(a1)                | savedSRsrcID
+	move.b	d0,4(a1)                | savedRawSRsrcID
 	move.l	a1,spsPointer(a3)
 	movea.l	a3,a0
 	moveq	#sPutPRAMRec,d0

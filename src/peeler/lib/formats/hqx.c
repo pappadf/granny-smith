@@ -253,43 +253,6 @@ bool hqx_detect(const uint8_t *src, size_t len) {
 // Operations (Public API) — Wrapper Peel
 // ============================================================================
 
-// Decode a BinHex 4.0 file and return both forks plus metadata.
-// hqx.md § 2.1 — the full decoding pipeline is reversed: strip text
-// envelope, decode 6-bit ASCII, expand RLE, parse binary stream.
-peel_file_t peel_hqx_file(const uint8_t *src, size_t len, peel_err_t **err) {
-    *err = NULL;
-    hqx_layout_t L;
-    if (hqx_layout(src, len, &L, err) != 0)
-        return (peel_file_t){0};
-    peel_file_t file = {0};
-    for (int fork = PEEL_FORK_DATA; fork <= PEEL_FORK_RSRC; fork++) {
-        codec_dec_t *d = hqx_fork_decoder(&L, fork, src, len, NULL, err);
-        peel_buf_t b = d ? hqx_read_fork(d, &L, fork, err) : (peel_buf_t){0};
-        if (*err) {
-            peel_free(&file.data_fork);
-            return (peel_file_t){0};
-        }
-        if (fork == PEEL_FORK_RSRC)
-            file.resource_fork = b;
-        else
-            file.data_fork = b;
-    }
-    size_t np = 0; // one sanitised component (peel_append_segment)
-    peel_append_segment(file.meta.name, sizeof(file.meta.name), &np, (const uint8_t *)L.name, L.name_len);
-    file.meta.mac_type = L.mac_type;
-    file.meta.mac_creator = L.mac_creator;
-    // hqx.md § 8.2 — clear Finder flag bits that should not persist on decode
-    file.meta.finder_flags = L.finder_flags & (uint16_t)~FINDER_CLEAR_MASK;
-    return file;
-}
-
-// Decode a BinHex 4.0 file and return the data fork as a flat buffer.
-peel_buf_t peel_hqx(const uint8_t *src, size_t len, peel_err_t **err) {
-    peel_file_t f = peel_hqx_file(src, len, err);
-    peel_free(&f.resource_fork);
-    return f.data_fork;
-}
-
 // ============================================================================
 // Structure-first access (peeler.h: peel_open)
 // ============================================================================

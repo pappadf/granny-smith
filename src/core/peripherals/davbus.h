@@ -56,6 +56,9 @@ typedef struct davbus {
 
 // The wiring the family supplies (not checkpointed; rebuilt at init).
 typedef struct davbus_host {
+    // The sound node the build engine made for the family's sound object
+    // (its construct's `self`), which davbus_init claims; NULL: a new node
+    struct object *node;
     davbus_t *regs; // the family's checkpointed register block
     struct scheduler *sched;
     struct event_type *ev_tick; // its event types (scheduler handles)
@@ -83,7 +86,7 @@ typedef struct davbus_host {
 // The event type (registered at construction).
 void davbus_register_events(davbus_host_t *h);
 // The cell's own half: the staging buffer, the host stream and machine.sound
-// (in a device construct the sound node claims the node being built).
+// (claiming h->node, the node being built, when a construct set it).
 void davbus_init(davbus_host_t *h);
 // The wiring half, once h->dbdma is reachable: the output (and input)
 // channel's port.

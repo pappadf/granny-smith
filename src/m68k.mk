@@ -8,6 +8,7 @@
 
 M68K_AS      ?= m68k-linux-gnu-as
 M68K_OBJCOPY ?= m68k-linux-gnu-objcopy
+M68K_NM      ?= m68k-linux-gnu-nm
 
 # The recipe body, for a target `$@`: $(1) is the assembler's arguments
 # (flags and source), $(2) the object's path without its .o.  Assemble,

@@ -219,9 +219,15 @@ typedef struct machine_build_params {
 // description) as the node's parameters.  0, or -1 when a construct failed
 // (out of memory, a resource gone): the machine is then partly built, and
 // machine_build_destroy takes down what exists.  A new machine is powered on
-// once it is built; a restore's (`restoring`) is left as built, for
-// machine_load_blocks.  No checkpoint reaches construction.
-int machine_build(struct config *cfg, bool restoring, const struct object_build_ops *family, const void *params);
+// once it is built; a restore's (`restore`, its checkpoint; NULL for a boot)
+// is left as built, for machine_load_blocks.
+int machine_build(struct config *cfg, checkpoint_t *restore, const struct object_build_ops *family, const void *params);
+
+// The checkpoint the build in progress restores (NULL: a boot, or no build).
+// One thing reads it during construction: a bay's medium, which a restore
+// opens from what the checkpoint carries (media.h); every other object's
+// state is its block, loaded after the build.
+checkpoint_t *machine_build_restore(void);
 
 // The lifecycle of the machine's object `o` and what it is called with
 // (*self): its build operations' where they carry one (a shared class's
@@ -445,6 +451,10 @@ typedef struct hw_profile {
     // the Network Servers, whose store starts blank.
     const char *(*of_nvram_check)(int n, const char *packed, const char **bad);
 
+    // The programmer's interrupt switch (machine.interrupt_switch): held down
+    // while `down`.  NULL: the model drives no interrupt switch.
+    void (*interrupt_switch)(struct config *cfg, bool down);
+
     // How the machine is built (machine_build.h): the family's children and
     // connect, run on the machine node with the machine's description as
     // parameters (machine_build_params_t).  Machines of the same chipset
@@ -527,7 +537,7 @@ int machine_floppy_count(const struct config *cfg);
 // device records over them, scsi_load).  `own_node`: the bus is its own node,
 // `<controller>.bus` (scsi_init_bus), else a controller node with the bus
 // under it.
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node);
+struct scsi *machine_scsi_bus_init(struct object *node, struct config *cfg, const char *name, bool own_node);
 
 // A SCSI bus as the build engine makes it (machine_build.h): emitted with
 // these operations as a scsi_class node; `ncr5380` seats a 5380 on it.  With

@@ -14,9 +14,9 @@
 #include "debug_cpu.h" // debug_format_machine_pc
 #include "debug_data.h" // mac_global_addr
 #include "display.h" // display_t
-#include "drive_activity.h" // DRIVE_KIND_*
 #include "log.h"
 #include "mac_mem.h" // mac_read8/16/32
+#include "media.h" // DRIVE_KIND_*
 #include "memory.h" // memory_debug_read_*
 #include "platform_clock.h" // host_time_ms
 #include "platform_hooks.h" // platform_checkpoint_auto_get

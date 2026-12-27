@@ -40,7 +40,8 @@ const hw_profile_t machine_pm9600 = {
     .freq = 200000000, // 200 MHz
 
     .ram_default = 0x4000000, // 64 MB
-    .ram_max = 0x60000000, // 1.5 GB (twelve DIMM slots, as on the 9500)
+    .ram_max =
+        0x20000000, // 512 MB: the largest total offered (TNT_RAM_TOTALS_KB); the board takes more, past the carve
 
     .ram_options = tnt_ram_options_kb,
     .storage = tnt_storage_8500,

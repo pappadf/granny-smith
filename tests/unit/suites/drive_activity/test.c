@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// Unit tests for drive_activity.c: counter sums in, light edges out.
+// Unit tests for the drive-activity lights (media.c): counter sums in, light
+// edges out.
 
-#include "drive_activity.h"
+#include "media.h"
 #include "test_assert.h"
 
 static uint64_t R[DRIVE_KIND_COUNT], W[DRIVE_KIND_COUNT];

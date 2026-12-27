@@ -172,12 +172,6 @@ static void enet_irq(void *ctx, bool level) {
 
 // The wire: what the MACE transmits reaches the AppleTalk network's
 // Ethernet port.
-static void enet_wire_tx(void *ctx, const uint8_t *frame, int len) {
-    av_enet_t *e = (av_enet_t *)ctx;
-    if (e->atalk)
-        atalk_conn_ether_input(e->atalk, frame, (size_t)len);
-}
-
 static void enet_rx_ready(void *ctx) {
     av_enet_t *e = (av_enet_t *)ctx;
     int len = mace_rx_pending(e->mace);
@@ -192,11 +186,6 @@ static void enet_tx_ready(void *ctx) {
 }
 
 // The network's frames for this machine come in through the receiver.
-static void enet_wire_rx(void *ctx, const uint8_t *frame, size_t len) {
-    av_enet_t *e = (av_enet_t *)ctx;
-    mace_wire_rx(e->mace, frame, (int)len);
-}
-
 // ============================================================
 // I/O island handlers
 // ============================================================
@@ -253,14 +242,19 @@ av_enet_t *av_enet_init(config_t *cfg) {
 void av_enet_connect(av_enet_t *e, av_psc_t *psc, atalk_conn_t *atalk) {
     e->psc = psc;
     // The MACE's host side: the cable, and this object's DMA pumps
-    static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
+    static const mace_ops_t ops = {.rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
     mace_connect(e->mace, &ops, e);
     // The MACE's interrupt reaches the PSC's level 3 through this object
     line_connect(mace_irq(e->mace), enet_irq, e, NULL);
     pulse_connect(av_psc_enet_touch(psc), av_enet_dma_touch, e);
     e->atalk = atalk;
-    if (atalk)
-        atalk_conn_attach_ether(atalk, enet_wire_rx, e);
+    // The AAUI port's cable: the MACE transmits into the network, and the
+    // network delivers into the MACE's receiver (ether_common.h)
+    if (atalk) {
+        ether_link_t to_net = atalk_conn_ether_link(atalk), to_nic = mace_rx_link(e->mace);
+        mace_attach_wire(e->mace, &to_net);
+        atalk_conn_attach_ether(atalk, &to_nic);
+    }
 }
 
 mace_t *av_enet_mace(av_enet_t *e) {
@@ -271,7 +265,7 @@ void av_enet_delete(av_enet_t *e) {
     if (!e)
         return;
     if (e->atalk)
-        atalk_conn_attach_ether(e->atalk, NULL, NULL);
+        atalk_conn_attach_ether(e->atalk, NULL);
     if (e->cfg->scheduler)
         scheduler_forget_source(e->cfg->scheduler, e);
     mace_delete(e->mace);

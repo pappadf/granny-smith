@@ -13,10 +13,10 @@ and the stand-alone DAFB video controller ([dafb.md](dafb.md)).
 The devices and plumbing this generation shares with the MEMC family
 (Centris/Quadra 610/650/800, LC 475/575, Quadra 605 —
 [../memc/memc.md](../memc/memc.md)) live in
-[quadra040.c](../../../../src/machines/mcu/quadra040.c) /
-[quadra040.h](../../../../src/machines/mcu/quadra040.h), and the YANCC
-register file in [yancc.c](../../../../src/machines/mcu/yancc.c) /
-[yancc.h](../../../../src/machines/mcu/yancc.h) (see "Shared 040 Quadra
+[quadra040.c](../../../../src/machines/runtime/quadra040.c) /
+[quadra040.h](../../../../src/machines/runtime/quadra040.h), and the YANCC
+register file in [yancc.c](../../../../src/machines/runtime/yancc.c) /
+[yancc.h](../../../../src/machines/runtime/yancc.h) (see "Shared 040 Quadra
 block" below).
 
 Machine pages: [q700.md](q700.md), [q900.md](q900.md), [q950.md](q950.md).
@@ -107,9 +107,9 @@ keeps no state of its own: the board is an object of its own class
 descriptor `.common` block both families use (`MCU_BOARD_COMMON(io)` is
 it with `"MCU+DAFB"`).
 
-RAM banks are decoded by the shared `m68k_board_map_banks`
-(`runtime/m68k_board.c`) as windows of the board's RAM claim
-(`m68k_board_ram_claim`, over the Orwell's 316 MB reach): each populated
+RAM banks are decoded by the banked-RAM decode every memory controller
+shares, `ram_banks_place` (`runtime/ram_banks.c`), as windows of the
+board's RAM claim (`ram_banks_claim`, over the Orwell's 316 MB reach): each populated
 bank mirrors from its start to the next bank above it or its 64 MB window.
 A remap re-decodes the claim's whole reach (`memory_decode_changed`), so a
 bank the ROM moves while sizing leaves no stale image, and the bus MMU's
@@ -145,6 +145,6 @@ in a fresh process, must finish booting to the pixel-exact desktop.
 
 - YANCC register semantics remain accept-and-log [U]; annotating the
   captured access logs against the ROM listing would harden them.
-- EASC is still the plain ASC-compatible core (boot chime works; the
-  recording path and EASC FIFO extensions are deferred).
+- The EASC's record mode has no ADC behind it: FIFO A records mid-scale
+  ([sound.md](../../core/peripherals/sound.md), "The ASC producer").
 - The DAFB block-write engine register is a latch only [U].

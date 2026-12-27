@@ -11,7 +11,7 @@ module — see "Why not one expansion-bus abstraction" below.
 | `pci_card.h` | `pci_device_t` / `pci_device_ops_t` / `pci_card_kind_t` — the only header a card driver under `cards/` needs |
 | `config_space.h` / `config_space.c` | the generic type-0 header: IDs, class, command/status, BAR latch + sizing, expansion-ROM BAR, interrupt line |
 | `pci_class.c` | the slot and card objects the build engine makes (`machine.board.pci_bridge[b].slot[N]` and its `card` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
-| `cards/` | pluggable card drivers: `mach64gx.c`; the Rage 128 family (`rage128.c`, `rage128_2d.c`, `rage128_cce.c`, `rage128_raster.c`, `rage128_gpu.c`); `voodoo2.c` with `voodoo2_raster.c` / `voodoo2_gpu.c`; the QuickDraw 3D card (`qd3d.c`, `qd3d_raster.c`); `scripts53c8xx.c` / `sym53c825.c`; `cirrus54m30.c`; and the 3D rasterisers' shared `raster_queue.c` (command ring and worker) and `raster_float.h` (defined float conversions). Per-card pages: [`pci/cards/`](pci/cards/) |
+| `cards/` | pluggable card drivers: the mach64 family (`mach64gx.c`, the core and the GX card; `mach64_engine.c`, the draw engine; `rgb514.c`, the GX's IBM RGB514 RAMDAC; `ragepro.c`, the 3D Rage Pro personality; `mach64_priv.h` between them); the Rage 128 family (`rage128.c`, `rage128_2d.c`, `rage128_cce.c`, `rage128_raster.c`, `rage128_gpu.c`); `voodoo2.c` with `voodoo2_lfb.c`, `voodoo2_fifo.c`, `voodoo2_display.c` (`voodoo2_priv.h`) and `voodoo2_raster.c` / `voodoo2_gpu.c`; the QuickDraw 3D card (`qd3d.c`, `qd3d_raster.c`); `scripts53c8xx.c` / `sym53c825.c`; `cirrus54m30.c`; the 3D rasterisers' shared `raster_queue.c` (command ring and worker) and `raster_float.h` (defined float conversions); and `gpu_link.c`, the emulator's side of the WebGPU worker transport both GPU-backed cards use (the op ring, the control words, the deadline-bounded waits and the lost-worker path; each card keeps its op encoders and its `on_lost` cleanup). Per-card pages: [`pci/cards/`](pci/cards/) |
 
 Host **bridges** are chipset, so they live with their family
 (`machines/tnt/bandit.c`). The core never includes a machine header; the
@@ -89,18 +89,68 @@ as the single transition point). This is the region-registration helper
 NuBus never had — no card repeats `base + offset` arithmetic against
 `cfg->memory_map`.
 
-v1 offers **one** backing kind: the device's own `memory_interface_t`,
-dispatched by the owning bridge window, whose decode is cached per page
-(`window_resolve_page`), so every access is a device call but finds its
-device without a search. It buys correct fault semantics for free, no memory-map churn
-(so goldens and determinism are safe), and support for non-linear
+The backing is the device's own `memory_interface_t`, dispatched by the
+owning bridge window, whose decode is cached per page
+(`window_resolve_page`), so a handled access finds its device without a
+search. It buys correct fault semantics and support for non-linear
 apertures — Control's banked VRAM view has a *hole* between its banks that
 the sizing probe depends on, which no flat host mapping can express.
 
-A host-overlay fast path for a framebuffer is **not** implemented: a
-*movable* host-backed BAR needs the bus window to become a claim whose
-resolve reads the BAR (`memory_decode_changed` over the old and new range
-on a move), which lands with the first card that wants the fast path.
+### Host-backed frame-buffer pages
+
+A frame-buffer aperture adds `pci_bar_backing_host(dev, bar, host_page)`.
+The bridge window is a memory claim (`memory_claim`), and its `resolve`
+asks, page by page: when one BAR decodes the whole page linearly, the BAR
+has a `host_page`, and the bridge's byte lanes are straight, the page is
+the host bytes `host_page` returns (`DECODE_HOST`), and the CPU's loads
+and stores run on the memory fast path. Every other page stays on the
+window's handlers. `host_page` answers only for a page the device shows as
+its memory byte for byte, in PCI byte order, in its current mode:
+
+| Card | Host pages | Handler pages, and why |
+|---|---|---|
+| Control (`tnt/control.c`) | both banks, and the 4 MB linear layout | the hole between the banks (decodes nothing) |
+| Mach64 GX | the aperture's VRAM | the register block in its last page; past the fitted VRAM |
+| Rage Pro | the big-endian aperture; the little-endian one while `MEM_PIX_WIDTH` swaps nothing | the register blocks; the little-endian view at 16/32 bpp (it swaps within each pixel) |
+| Rage 128 | an aperture half whose `CONFIG_CNTL` swap is off | a swapping half; every page while the WebGPU copy must see each access (`r128_vram_access`) |
+| Cirrus 54M30 | the fitted DRAM | the legacy window and the BLT registers; all of it while a system-to-screen BLT takes every write as its source |
+| Voodoo2 | none | its linear frame buffer converts pixel formats and feeds the pipeline: no aperture byte is a stored byte |
+
+Why lanes matter: Bandit and Grackle reverse the eight byte lanes for a
+little-endian client (CPU byte *a* is PCI byte *a* ^ 7, `pci_bus_lane_reverse`).
+A host page holds bytes in the CPU's order, so the composition of the lane
+map and the card's aperture map must be the identity, byte for byte: with
+straight lanes it is exactly the cards' no-swap modes above; with reversed
+lanes no card's mode makes it so (none swaps within eight bytes), and every
+page stays on the handlers.
+
+What `host_page` answers depends on the header (the BAR, the command
+register) and on the card's registers, so it is resolved again whenever
+either changes: `pci_device_regions_changed` and a lane change resolve a
+window again (only if it mapped a host page since), and the card calls
+`pci_bar_host_changed(dev)` when a mode `host_page` reads changes (it
+resolves only the device's own host BARs). A host-mapped page is outside
+the card's sight, so the frame's dirty rows come from the memory layer's
+write watch (`display.h`), and the handler paths report their own stores
+(`display_host_written`).
+
+### The beam
+
+A slot card's `on_vbl` runs from the machine's VBL (`pci_tick_vbl`), and
+its register-visible raster is framed by that same VBL: the bus stamps
+each card with the scheduler cycle of its last VBL and the period between
+the last two (`pci_device_t.vbl_at`, `vbl_period`, saved with the card's
+header as `pci.frame`), and `pci_card_frame_pos` gives the cycles since
+then. Each card maps it onto its own timing: the Mach64 and Rage 128
+current-line and vertical-blank bits through `display_beam` (the blank
+first, from the VBL, then the active lines; the same model as the NuBus
+cards' `nubus_card_beam`), the Voodoo2's line count from its vertical sync
+and its in-line phase, and the Cirrus 54M30's Input Status 1 from a
+640 × 480 raster, display enable going inactive in every line's horizontal
+blank as well as the vertical one. A guest that takes the VBL interrupt and
+reads the beam finds it at the start of the blank, at any refresh the VBL
+keeps. A device no VBL drives (the G3's built-in Rage Pro) keeps a raster
+that runs freely from cycle zero at the machine's 60 Hz.
 
 ## Topology, attachment, and computed fit
 
@@ -394,7 +444,7 @@ Rage 128 GL (`cards/rage128.c`,
 to use all three (its CCE masters the bus), and the first with a BAR its FCode leaves out of `reg`
 yet needs assigned: it probes through its I/O BAR.
 
-Not done, with reasons: the host-overlay BAR fast path (above); PCI-PCI
+Not done, with reasons: PCI-PCI
 bridges (type-1 cycles keep returning all-ones — no subordinate buses
 exist on these machines).
 

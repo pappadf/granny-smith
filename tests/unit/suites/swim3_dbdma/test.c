@@ -3,7 +3,7 @@
 //
 // SWIM3-over-DBDMA port unit test.
 //
-// Drives the shared machines/runtime/swim3_dbdma.c through the real
+// Drives the shared machines/ppc/swim3_dbdma.c through the real
 // core/peripherals/dbdma.c, with the SWIM3 chip reduced to the backend it
 // is handed (swim3_bind is stubbed below: the test plays the chip by
 // calling that backend directly).  Pinned:

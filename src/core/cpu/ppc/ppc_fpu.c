@@ -6,7 +6,8 @@
 // conversions, compares, the FPSCR-instruction semantics, and the arithmetic
 // surface — thin wrappers over the integer-only kernel in ppc_softfp.c (values,
 // rounding, and every status bit computed in integer code; see ppc_softfp.h for
-// the determinism rationale).
+// the determinism rationale) — and the `machine.cpu.fpu` node over the FPR file
+// and FPSCR.
 //
 // Determinism rule: NaN bit patterns never pass through host floating-point
 // arithmetic — WASM does not guarantee NaN payload/sign propagation, and
@@ -18,6 +19,9 @@
 #include "ppc_ops.h"
 
 #include "ppc_softfp.h"
+
+#include "object.h"
+#include "value.h"
 
 #include <string.h>
 
@@ -266,3 +270,69 @@ void ppc_do_mtfsb(ppc_t *p, uint32_t iw, bool set) {
         ppc_set_cr_field(p, 1, p->fpscr >> 28);
     ppc_fp_trap_check(p);
 }
+
+// An FPSCR poke (machine.cpu.fpscr, machine.cpu.fpu.fpscr): the bits the
+// model has no storage for stay clear and FEX/VX are re-derived, so the
+// trap check never trusts a summary inconsistent with its conditions.
+void ppc_poke_fpscr(ppc_t *p, uint32_t v) {
+    p->fpscr = ppc_fpscr_derive(v & ~(ppc_fpscr_nowrite(p) & ~PPC_FPSCR_UNWRITABLE));
+}
+
+// === machine.cpu.fpu — the FPR file and FPSCR ===============================
+// Registered alongside the arithmetic datapath; its existence is
+// also what flips the capability probe's `fpu` bit for the PDM machines.
+
+static DEF_GETTER(attr_fpr_get) {
+    ppc_t *p = (ppc_t *)object_data(self);
+    if (!p)
+        return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a machine not yet run shows the registers it will start with
+    int idx = (int)(uintptr_t)m->attr.user_data;
+    value_t v = (idx == 32) ? val_uint(4, p->fpscr) : val_uint(8, p->fpr[idx]);
+    v.flags |= VFLAG_HEX;
+    return v;
+}
+
+static DEF_SETTER(attr_fpr_set) {
+    ppc_t *p = (ppc_t *)object_data(self);
+    if (!p)
+        return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a write to a machine not yet run: take its reset first
+    int idx = (int)(uintptr_t)m->attr.user_data;
+    if (idx == 32)
+        ppc_poke_fpscr(p, (uint32_t)in.u); // FEX/VX stay derived
+    else
+        p->fpr[idx] = in.u;
+    return val_none();
+}
+
+#define PPC_FPR_ATTR(name_, id_, doc_)                                                                                 \
+    {                                                                                                                  \
+        .kind = MK_ATTR, .name = name_, .doc = doc_, .attr = {                                                         \
+            .type = VK_UINT,                                                                                           \
+            .presentation_flags = VFLAG_HEX,                                                                           \
+            .get = attr_fpr_get,                                                                                       \
+            .set = attr_fpr_set,                                                                                       \
+            .user_data = (const void *)(uintptr_t)(id_)                                                                \
+        }                                                                                                              \
+    }
+#define PPC_FPR(N) PPC_FPR_ATTR("fpr" #N, (N), "Floating-point register fpr" #N " — the raw 64-bit double")
+
+// clang-format off
+static const member_t ppc_fpu_members[] = {
+    PPC_FPR_ATTR("fpscr", 32, "Floating-point status and control register, as the FPU node sees it"),
+    PPC_FPR(0),  PPC_FPR(1),  PPC_FPR(2),  PPC_FPR(3),  PPC_FPR(4),  PPC_FPR(5),  PPC_FPR(6),  PPC_FPR(7),
+    PPC_FPR(8),  PPC_FPR(9),  PPC_FPR(10), PPC_FPR(11), PPC_FPR(12), PPC_FPR(13), PPC_FPR(14), PPC_FPR(15),
+    PPC_FPR(16), PPC_FPR(17), PPC_FPR(18), PPC_FPR(19), PPC_FPR(20), PPC_FPR(21), PPC_FPR(22), PPC_FPR(23),
+    PPC_FPR(24), PPC_FPR(25), PPC_FPR(26), PPC_FPR(27), PPC_FPR(28), PPC_FPR(29), PPC_FPR(30), PPC_FPR(31),
+};
+// clang-format on
+
+const class_desc_t ppc_fpu_class = {
+    .name = "ppc_fpu",
+    .doc = "The PowerPC floating-point registers and FPSCR",
+    .members = ppc_fpu_members,
+    .n_members = sizeof(ppc_fpu_members) / sizeof(ppc_fpu_members[0]),
+};

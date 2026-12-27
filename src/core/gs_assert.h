@@ -3,7 +3,8 @@
 
 // gs_assert.h
 // Project-wide assertions (GS_ASSERT / GS_ASSERTF) and the unimplemented-
-// feature fault (GS_UNIMPLEMENTED).  The handlers live in debug/debug.c.
+// feature fault (GS_UNIMPLEMENTED).  The emulator's handlers live in
+// gs_assert.c; the tools and unit tests link src/platform/gs_assert_abort.c.
 //
 // Named gs_assert.h, not assert.h: src/core is on the include path, so a
 // core/assert.h would shadow libc <assert.h> for every TU (and for libc's
@@ -72,6 +73,16 @@ void unimplemented_fail(const char *file, int line, const char *func, const char
     ;
 
 #define GS_UNIMPLEMENTED(fmt, ...) unimplemented_fail(__FILE__, __LINE__, __func__, (fmt), ##__VA_ARGS__)
+
+// Called after every GS_ASSERT failure and every GS_UNIMPLEMENTED report, once
+// the diagnostics are printed and the machine is stopped.  `kind` is
+// "assertion" or "unimplemented function"; `expr` is the failed condition,
+// or NULL.  One hook per process, set by the platform at startup -- not per
+// machine, so a failure while a machine is being built (a checkpoint restore)
+// reaches it too.  NULL for none.
+typedef void (*gs_assert_failure_hook_fn)(const char *kind, const char *expr, const char *file, int line,
+                                          const char *func);
+void gs_assert_set_failure_hook(gs_assert_failure_hook_fn fn);
 
 #ifdef __cplusplus
 }

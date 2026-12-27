@@ -197,6 +197,22 @@ static inline int quick_data(uint16_t op) {
 #define UPDATE_C_SHIFT_L(data, count)      CC_C = count && (count <= BITS(data)) && (data & 1u << (BITS(data) - count))
 #define UPDATE_C_SHIFT_R(data, count, res) CC_C = count && (count > BITS(data) ? res : data & 1u << (count - 1))
 
+// ASL's V: the MSB changed at some point during the shift.  The sign bit of
+// data smeared over the top count+1 bits, XORed with data, keeps every bit
+// that differs from the sign; any of them that survives the final shift sets
+// V.  Both shift counts are masked to the operand width: a count >= bits is
+// reachable (Dx & $3F yields 0-63, ASL.B #8 yields 8), which makes the inner
+// >> count and the then-negative (bits - count - 1) undefined.  The ||
+// short-circuits whenever data != 0, so the unmasked form was only reached
+// with data == 0, where its accidental answer happened to be right.  Masking
+// is a no-op for every count below the width.  One macro for the switch core
+// (ASHIFT_LEFT) and the predecoded executor (PD_B_ASL).
+#define UPDATE_V_ASL(bits, data, count, res)                                                                           \
+    CC_V =                                                                                                             \
+        (!(res) && (data)) ||                                                                                          \
+        (UINT(bits))((UINT(bits))((INT(bits))((1u << ((bits) - 1)) & (data)) >> ((count) & ((bits) - 1))) ^ (data)) >> \
+            (((bits) - (count) - 1) & ((bits) - 1))
+
 // Generic SUB.  The UPDATE_V/N/Z steps never touch C, so SUB/ADD can copy
 // the finished C into X last (CC_X = CC_C) -- keep it that way.
 #define GENERIC_SUB(dst, src, res)                                                                                     \
@@ -206,21 +222,58 @@ static inline int quick_data(uint16_t op) {
     UPDATE_N(res);                                                                                                     \
     UPDATE_Z(res);
 
-#define SUB(bits, dst, src, res)                                                                                       \
-    UINT(bits) res;                                                                                                    \
-    GENERIC_SUB(dst, src, res);                                                                                        \
-    CC_X = CC_C;
+// The two-operand ALU bodies shared with the predecoded executor: D and S
+// the destination and source values, STORE(bits, v) where the result goes
+// (STORE_EA, a data register by field, or the predecoded executor's operand
+// by offset), FL whether the condition codes are wanted (constant 1 in the
+// switch core).  The store comes last, after the flags, which may re-read D.
+// ADD and SUB keep X in a no-flags twin; X is the carry out either way.
+#define SUB_BODY(bits, D, S, FL, STORE)                                                                                \
+    UINT(bits) res = (UINT(bits))((D) - (S));                                                                          \
+    if (FL) {                                                                                                          \
+        UPDATE_C_SUB(D, S, res);                                                                                       \
+        UPDATE_V_SUB(D, S, res);                                                                                       \
+        UPDATE_N(res);                                                                                                 \
+        UPDATE_Z(res);                                                                                                 \
+        CC_X = CC_C;                                                                                                   \
+    } else {                                                                                                           \
+        CC_X = res > (D);                                                                                              \
+    }                                                                                                                  \
+    STORE(bits, res)
+#define ADD_BODY(bits, D, S, FL, STORE)                                                                                \
+    UINT(bits) res = (UINT(bits))((D) + (S));                                                                          \
+    if (FL) {                                                                                                          \
+        UPDATE_C_ADD(D, S, res);                                                                                       \
+        UPDATE_V_ADD(D, S, res);                                                                                       \
+        UPDATE_N(res);                                                                                                 \
+        UPDATE_Z(res);                                                                                                 \
+        CC_X = CC_C;                                                                                                   \
+    } else {                                                                                                           \
+        CC_X = res < (D);                                                                                              \
+    }                                                                                                                  \
+    STORE(bits, res)
+// AND, OR, EOR: `op` the operator.
+#define LOGIC_BODY(bits, D, S, op, FL, STORE)                                                                          \
+    UINT(bits) res = (UINT(bits))((D)op(S));                                                                           \
+    if (FL) {                                                                                                          \
+        UPDATE_NZ_CLEAR_CV(res);                                                                                       \
+    }                                                                                                                  \
+    STORE(bits, res)
+// CMP, CMPI, CMPA, CMPM: the flags of D - S, and nothing stored.
+#define CMP_BODY(bits, D, S, FL)                                                                                       \
+    if (FL) {                                                                                                          \
+        UINT(bits) res;                                                                                                \
+        GENERIC_SUB(D, S, res);                                                                                        \
+    }
 
 #define SUB_EA_DN(bits, mode)                                                                                          \
     VALID_EA(mode);                                                                                                    \
     LOAD_EA_WITH_UPDATE(bits, src);                                                                                    \
-    SUB(bits, (UINT(bits))DN, src, res);                                                                               \
-    STORE_DN(bits, opcode >> 9 & 7, res);
+    SUB_BODY(bits, (UINT(bits))DN, src, 1, STORE_DX_REG);
 
 #define SUB_DN_EA(bits)                                                                                                \
     LOAD_EA(bits, dst, (ea_memory & ea_alterable));                                                                    \
-    SUB(bits, dst, (UINT(bits))DN, res);                                                                               \
-    STORE_EA(bits, res);
+    SUB_BODY(bits, dst, (UINT(bits))DN, 1, STORE_EA);
 
 // The immediate forms validate the EA before fetching the immediate, so an
 // illegal mode raises its exception without touching the instruction stream
@@ -229,25 +282,21 @@ static inline int quick_data(uint16_t op) {
     VALID_EA((ea_data & ea_alterable));                                                                                \
     LOAD_IMM(bits, src);                                                                                               \
     LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    SUB(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
+    SUB_BODY(bits, dst, src, 1, STORE_EA);
 
 // ORI/ANDI/EORI.[BWL] #<data>,<ea>
 #define IMM_LOGICAL(bits, op)                                                                                          \
     VALID_EA((ea_data & ea_alterable));                                                                                \
     LOAD_IMM(bits, src);                                                                                               \
     LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    UINT(bits) res = dst op src;                                                                                       \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    STORE_EA(bits, res);
+    LOGIC_BODY(bits, dst, src, op, 1, STORE_EA);
 
 // ADDI.[BWL] #<data>,<ea>
 #define ADDI(bits)                                                                                                     \
     VALID_EA((ea_data & ea_alterable));                                                                                \
     LOAD_IMM(bits, src);                                                                                               \
     LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
+    ADD_BODY(bits, dst, src, 1, STORE_EA);
 
 // CMPI.[BWL] #<data>,<ea>: PC-relative destinations are 68020+ (M68000PRM CMPI)
 #ifdef CPU_DECODER_IS_68030
@@ -259,15 +308,13 @@ static inline int quick_data(uint16_t op) {
     VALID_EA(CMPI_MODES);                                                                                              \
     LOAD_IMM(bits, src);                                                                                               \
     LOAD_EA_WITH_UPDATE(bits, dst);                                                                                    \
-    uint##bits##_t res;                                                                                                \
-    GENERIC_SUB(dst, src, res);
+    CMP_BODY(bits, dst, src, 1);
 
 // SUBQ.[BWL] #<data>,<ea>
 #define SUBQ(bits)                                                                                                     \
     UINT(bits) src = DATA;                                                                                             \
     LOAD_EA(bits, dst, ea_alterable - ea_an);                                                                          \
-    SUB(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
+    SUB_BODY(bits, dst, src, 1, STORE_EA);
 
 #define SUBX(dst, src, res)                                                                                            \
     res = dst - src - (CC_X ? 1 : 0);                                                                                  \
@@ -302,14 +349,12 @@ static inline int quick_data(uint16_t op) {
 #define CMP_EA_DN(bits, mode)                                                                                          \
     VALID_EA(mode);                                                                                                    \
     LOAD_EA_WITH_UPDATE(bits, src);                                                                                    \
-    UINT(bits) res;                                                                                                    \
-    GENERIC_SUB(((UINT(bits))DN), src, res);
+    CMP_BODY(bits, ((UINT(bits))DN), src, 1);
 
 #define CMPA_EA_AN(bits)                                                                                               \
     VALID_EA(ea_any);                                                                                                  \
     LOAD_EA_WITH_UPDATE(bits, src);                                                                                    \
-    UINT(32) res;                                                                                                      \
-    GENERIC_SUB(AN, (uint32_t)(int32_t)(INT(bits))src, res);
+    CMP_BODY(32, AN, (uint32_t)(int32_t)(INT(bits))src, 1);
 
 // CMPM (Ay)+,(Ax)+: both reads post-increment their An, so a fault on either
 // access leaks the increment(s) into the Format-$B retry.  Snapshot both Ay
@@ -323,8 +368,7 @@ static inline int quick_data(uint16_t op) {
         cpu->a[EA_REG] = cmpm_ay_save_;                                                                                \
         cpu->a[(opcode >> 9) & 7] = cmpm_ax_save_;                                                                     \
     }                                                                                                                  \
-    UINT(bits) res;                                                                                                    \
-    GENERIC_SUB(dst, src, res);
+    CMP_BODY(bits, dst, src, 1);
 
 // ANDI/ORI/EORI.B #<data>,CCR
 #define TO_CCR(operand)                                                                                                \
@@ -334,40 +378,24 @@ static inline int quick_data(uint16_t op) {
 // ANDI/ORI/EORI.W #<data>,SR
 #define TO_SR(operand) SUPER(LOAD_IMM(16, src); SET_SR(GET_SR() operand src))
 
-// Generic ADD
-#define GENERIC_ADD(dst, src, res)                                                                                     \
-    res = dst + src;                                                                                                   \
-    UPDATE_C_ADD(dst, src, res);                                                                                       \
-    UPDATE_V_ADD(dst, src, res);                                                                                       \
-    UPDATE_N(res);                                                                                                     \
-    UPDATE_Z(res);
-
-#define ADD(bits, dst, src, res)                                                                                       \
-    UINT(bits) res;                                                                                                    \
-    GENERIC_ADD(dst, src, res);                                                                                        \
-    CC_X = CC_C;
-
 // ADD.[BWL] <ea>,Dn
 #define ADD_EA_DN(bits, mode)                                                                                          \
     UINT(bits) dst = DN;                                                                                               \
     VALID_EA(mode);                                                                                                    \
     LOAD_EA_WITH_UPDATE(bits, src);                                                                                    \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_DN(bits, opcode >> 9 & 7, res);
+    ADD_BODY(bits, dst, src, 1, STORE_DX_REG);
 
 // ADD.[BWL] Dn,<ea>
 #define ADD_DN_EA(bits)                                                                                                \
     LOAD_EA(bits, dst, (ea_memory & ea_alterable));                                                                    \
     UINT(bits) src = DN;                                                                                               \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
+    ADD_BODY(bits, dst, src, 1, STORE_EA);
 
 // ADDQ.[BWL] #<data>,<ea>
 #define ADDQ(bits)                                                                                                     \
     UINT(bits) src = DATA;                                                                                             \
     LOAD_EA(bits, dst, ea_alterable - ea_an);                                                                          \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
+    ADD_BODY(bits, dst, src, 1, STORE_EA);
 
 #define ADDX(dst, src, res)                                                                                            \
     res = dst + src + (CC_X ? 1 : 0);                                                                                  \
@@ -395,6 +423,58 @@ static inline int quick_data(uint16_t op) {
         cpu->a[(opcode >> 9) & 7] = addx_ax_save_;                                                                     \
     }
 
+// The one-operand bodies shared with the predecoded executor: D is the
+// operand's value, STORE(bits, v) stores the result (STORE_EA here, the
+// register by offset there), FL whether the condition codes are wanted
+// (constant 1 in the switch core).  NEG's no-flags twin still writes X.
+#define NEG_BODY(bits, D, STORE, FL)                                                                                   \
+    UINT(bits) neg_d_ = (D);                                                                                           \
+    UINT(bits) res = (UINT(bits))(0 - neg_d_);                                                                         \
+    STORE(bits, res);                                                                                                  \
+    if (FL) {                                                                                                          \
+        UPDATE_Z(res);                                                                                                 \
+        UPDATE_N(res);                                                                                                 \
+        CC_C = CC_X = (neg_d_ > 0);                                                                                    \
+        CC_V = (neg_d_ & res) >> (bits - 1) & 1;                                                                       \
+    } else {                                                                                                           \
+        CC_X = (neg_d_ > 0);                                                                                           \
+    }
+#define NOT_BODY(bits, D, STORE, FL)                                                                                   \
+    UINT(bits) not_r_ = (UINT(bits)) ~(D);                                                                             \
+    if (FL) {                                                                                                          \
+        UPDATE_NZ_CLEAR_CV(not_r_);                                                                                    \
+    }                                                                                                                  \
+    STORE(bits, not_r_)
+// EXT.W, EXT.L, EXTB.L and MOVEQ: VAL is the extended value, stored whole
+// at `bits`, then N and Z from it.
+#define EXT_BODY(bits, VAL, STORE, FL)                                                                                 \
+    UINT(bits) ext_r_ = (UINT(bits))(VAL);                                                                             \
+    STORE(bits, ext_r_);                                                                                               \
+    if (FL) {                                                                                                          \
+        UPDATE_NZ_CLEAR_CV(ext_r_);                                                                                    \
+    }
+// SWAP Dn: REG the register (an lvalue).
+#define SWAP_BODY(REG, FL)                                                                                             \
+    (REG) = ((REG) >> 16) | ((REG) << 16);                                                                             \
+    if (FL) {                                                                                                          \
+        UPDATE_NZ_CLEAR_CV(REG);                                                                                       \
+    }
+// TST: V the operand's value.
+#define TST_BODY(V, FL)                                                                                                \
+    if (FL) {                                                                                                          \
+        UPDATE_NZ_CLEAR_CV(V);                                                                                         \
+    }
+// MULU.W / MULS.W (type uint / int): SRC the 16-bit source, DREG the
+// destination data register (an lvalue: its low word in, the product out).
+#define MUL_W_BODY(type, SRC, DREG, FL)                                                                                \
+    type##16_t mul_s_ = (type##16_t)(SRC);                                                                             \
+    type##16_t mul_d_ = (type##16_t)(DREG);                                                                            \
+    type##32_t res = (type##32_t)mul_s_ * (type##32_t)mul_d_;                                                          \
+    if (FL) {                                                                                                          \
+        UPDATE_NZ_CLEAR_CV(res);                                                                                       \
+    }                                                                                                                  \
+    (DREG) = (uint32_t)res
+
 #define NEGX(bits)                                                                                                     \
     LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
     UINT(bits) res = 0 - dst - (CC_X ? 1 : 0);                                                                         \
@@ -406,12 +486,7 @@ static inline int quick_data(uint16_t op) {
 
 #define NEG(bits)                                                                                                      \
     LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    UINT(bits) res = 0 - dst;                                                                                          \
-    STORE_EA(bits, res);                                                                                               \
-    UPDATE_Z(res);                                                                                                     \
-    UPDATE_N(res);                                                                                                     \
-    CC_C = CC_X = (dst > 0);                                                                                           \
-    CC_V = (dst & res) >> (bits - 1) & 1;
+    NEG_BODY(bits, dst, STORE_EA, 1);
 
 // ABCD/SBCD -(Ay),-(Ax): same restart-safety concern as SUBX_AX_AY — both
 // predec reads and the final store can fault, leaking An decrements into the
@@ -435,24 +510,17 @@ static inline int quick_data(uint16_t op) {
     UINT(bits) dst = DN;                                                                                               \
     VALID_EA(modes);                                                                                                   \
     LOAD_EA_WITH_UPDATE(bits, src);                                                                                    \
-    UINT(bits) res = dst op src;                                                                                       \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    STORE_DN(bits, opcode >> 9 & 7, res)
+    LOGIC_BODY(bits, dst, src, op, 1, STORE_DX_REG)
 
 #define LOGICAL_DN_EA(bits, op, modes)                                                                                 \
     LOAD_EA(bits, dst, modes);                                                                                         \
     UINT(bits) src = DN;                                                                                               \
-    UINT(bits) res = dst op src;                                                                                       \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    STORE_EA(bits, res)
+    LOGIC_BODY(bits, dst, src, op, 1, STORE_EA)
 
 #define MUL_W(type)                                                                                                    \
     VALID_EA(ea_data);                                                                                                 \
     LOAD_EA_WITH_UPDATE(16, src);                                                                                      \
-    type##16_t dst = DX;                                                                                               \
-    type##32_t res = (type##32_t)(type##16_t)src * (type##32_t)dst;                                                    \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    DX = res;
+    MUL_W_BODY(type, src, DX, 1);
 
 #define EXG(rx, ry)                                                                                                    \
     uint32_t tmp = rx;                                                                                                 \
@@ -473,62 +541,86 @@ static inline int quick_data(uint16_t op) {
     SHIFT_EA(op);                                                                                                      \
     CC_C = ea >> 15;
 
-// Common shift operation structure: load data, compute result, store
-#define SHIFT_COMMON(bits, data, count, op)                                                                            \
-    UINT(bits) d = data;                                                                                               \
-    UINT(bits) c = count;                                                                                              \
-    UINT(bits) r = op;                                                                                                 \
-    STORE_DN(bits, EA_REG, r);
+// The register shift and rotate bodies, one per operation for both
+// executors.  D is the operand, STORE(bits, v) stores the result, CNT is the
+// count and OPX the result over d and c (the per-size spelling of the shift);
+// FL says whether the condition codes are wanted.  The switch core expands
+// them with FL = 1; the predecoded executor's no-flags twin (FL = 0) still
+// computes X, which the shifts write and a following ADDX or ROXL may read.
+#define SHIFT_R_BODY(bits, D, STORE, CNT, OPX, FL)                                                                     \
+    UINT(bits) d = (D);                                                                                                \
+    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
+    UINT(bits) r = (UINT(bits))(OPX);                                                                                  \
+    STORE(bits, r);                                                                                                    \
+    if (FL) {                                                                                                          \
+        UPDATE_C_SHIFT_R(d, c, r);                                                                                     \
+        UPDATE_X_SHIFT(c);                                                                                             \
+        UPDATE_NZ_CLEAR_V(r);                                                                                          \
+    } else {                                                                                                           \
+        uint32_t shift_cx_ = c && (c > BITS(d) ? r : d & 1u << (c - 1));                                               \
+        CC_X = (c && shift_cx_) || (!c && CC_X);                                                                       \
+    }
 
-#define SHIFT_RIGHT(bits, data, count, op)                                                                             \
-    SHIFT_COMMON(bits, data, count, op);                                                                               \
-    UPDATE_C_SHIFT_R(d, c, r);                                                                                         \
-    UPDATE_X_SHIFT(c);                                                                                                 \
-    UPDATE_NZ_CLEAR_V(r);
+// Arithmetic shift left; V by UPDATE_V_ASL.
+#define ASL_BODY(bits, D, STORE, CNT, OPX, FL)                                                                         \
+    UINT(bits) d = (D);                                                                                                \
+    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
+    UINT(bits) r = (UINT(bits))(OPX);                                                                                  \
+    STORE(bits, r);                                                                                                    \
+    if (FL) {                                                                                                          \
+        UPDATE_C_SHIFT_L(d, c);                                                                                        \
+        UPDATE_X_SHIFT(c);                                                                                             \
+        UPDATE_N(r);                                                                                                   \
+        UPDATE_Z(r);                                                                                                   \
+        UPDATE_V_ASL(bits, d, c, r);                                                                                   \
+    } else {                                                                                                           \
+        uint32_t shift_cx_ = c && (c <= BITS(d)) && (d & 1u << (BITS(d) - c));                                         \
+        CC_X = (c && shift_cx_) || (!c && CC_X);                                                                       \
+    }
 
-// Arithmetic shift left.  Both shift counts in the V term are masked to the
-// operand width: a count >= bits is reachable (DX & $3F yields 0-63, and
-// ASL.B #8 yields 8), which makes the inner >> c and the then-negative
-// (bits - c - 1) undefined.  The || short-circuits whenever d != 0, so the
-// UB is only reached with d == 0, where the accidental answer happens to be
-// correct -- latent rather than wrong.  Masking is a no-op for every count
-// below the width, so defined inputs are unaffected.
-#define ASHIFT_LEFT(bits, data, count, op)                                                                             \
-    SHIFT_COMMON(bits, data, count, op);                                                                               \
-    UPDATE_C_SHIFT_L(d, c);                                                                                            \
-    UPDATE_X_SHIFT(c);                                                                                                 \
-    UPDATE_N(r);                                                                                                       \
-    UPDATE_Z(r);                                                                                                       \
-    /* V: the MSB changed at some point during the shift.  asl_sign_ is d's */                                         \
-    /* sign bit smeared over the top c+1 bits; any of those bits of d that */                                          \
-    /* differ from it survive the final shift and make asl_flip_ non-zero. */                                          \
-    UINT(bits) asl_sign_ = (UINT(bits))((INT(bits))((1u << (bits - 1)) & d) >> (c & (bits - 1)));                      \
-    UINT(bits) asl_flip_ = (UINT(bits))((asl_sign_ ^ d) >> ((bits - c - 1) & (bits - 1)));                             \
-    CC_V = (!r && d) || asl_flip_;
+// Logical shift left.
+#define LSL_BODY(bits, D, STORE, CNT, OPX, FL)                                                                         \
+    UINT(bits) d = (D);                                                                                                \
+    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
+    UINT(bits) r = (UINT(bits))(OPX);                                                                                  \
+    STORE(bits, r);                                                                                                    \
+    if (FL) {                                                                                                          \
+        UPDATE_C_SHIFT_L(d, c);                                                                                        \
+        UPDATE_X_SHIFT(c);                                                                                             \
+        UPDATE_NZ_CLEAR_V(r);                                                                                          \
+    } else {                                                                                                           \
+        uint32_t shift_cx_ = c && (c <= BITS(d)) && (d & 1u << (BITS(d) - c));                                         \
+        CC_X = (c && shift_cx_) || (!c && CC_X);                                                                       \
+    }
 
-#define LSHIFT_LEFT(bits, data, count, op)                                                                             \
-    SHIFT_COMMON(bits, data, count, op);                                                                               \
-    UPDATE_C_SHIFT_L(d, c);                                                                                            \
-    UPDATE_X_SHIFT(c);                                                                                                 \
-    UPDATE_NZ_CLEAR_V(r);
-
-// Common rotate structure: compute shift amount, rotate, update flags
-#define ROTATE_COMMON(bits, data, count, shift_expr, carry_expr)                                                       \
-    UINT(bits) d = (data);                                                                                             \
-    UINT(bits) c = (count);                                                                                            \
+// Rotate (ROL/ROR, not through X): SHIFT_EXPR over d and s (the count modulo
+// the width), CARRY_EXPR the last bit rotated, over r.  X is untouched.
+#define ROTATE_BODY(bits, D, STORE, CNT, SHIFT_EXPR, CARRY_EXPR, FL)                                                   \
+    UINT(bits) d = (D);                                                                                                \
+    UINT(bits) c = (UINT(bits))(CNT);                                                                                  \
     UINT(bits) s = c & ((bits) - 1);                                                                                   \
-    UINT(bits) r = shift_expr;                                                                                         \
-    STORE_DN(bits, EA_REG, r);                                                                                         \
-    CC_C = c ? carry_expr : 0;                                                                                         \
-    UPDATE_NZ_CLEAR_V(r)
+    UINT(bits) r = (UINT(bits))(SHIFT_EXPR);                                                                           \
+    (void)s;                                                                                                           \
+    STORE(bits, r);                                                                                                    \
+    if (FL) {                                                                                                          \
+        CC_C = c ? (CARRY_EXPR) : 0;                                                                                   \
+        UPDATE_NZ_CLEAR_V(r);                                                                                          \
+    }
 
-/* rotate right by 'count' in an unsigned <bits>-wide value */
-#define ROTATE_RIGHT(bits, data, count)                                                                                \
-    ROTATE_COMMON(bits, data, count, (d >> s) | (d << ((bits - s) & ((bits) - 1))), (r >> ((bits) - 1)) & 1)
+// The rotate expressions, as both executors spell them.
+#define ROR_EXPR(bits)  ((d >> s) | (d << ((bits - s) & ((bits) - 1))))
+#define ROL_EXPR(bits)  ((d << s) | (d >> ((bits - s) & ((bits) - 1))))
+#define ROR_CARRY(bits) ((r >> ((bits) - 1)) & 1)
+#define ROL_CARRY(bits) (r & 1)
 
-/* rotate left by 'count' in an unsigned <bits>-wide value */
-#define ROTATE_LEFT(bits, data, count)                                                                                 \
-    ROTATE_COMMON(bits, data, count, (d << s) | (d >> ((bits - s) & ((bits) - 1))), r & 1)
+// The switch core's register shifts: Dy by the opcode's register field.
+#define STORE_DX_REG(bits, v)              STORE_DN(bits, opcode >> 9 & 7, v)
+#define STORE_DY_REG(bits, v)              STORE_DN(bits, EA_REG, v)
+#define SHIFT_RIGHT(bits, data, count, op) SHIFT_R_BODY(bits, data, STORE_DY_REG, count, op, 1)
+#define ASHIFT_LEFT(bits, data, count, op) ASL_BODY(bits, data, STORE_DY_REG, count, op, 1)
+#define LSHIFT_LEFT(bits, data, count, op) LSL_BODY(bits, data, STORE_DY_REG, count, op, 1)
+#define ROTATE_RIGHT(bits, data, count)    ROTATE_BODY(bits, data, STORE_DY_REG, count, ROR_EXPR(bits), ROR_CARRY(bits), 1)
+#define ROTATE_LEFT(bits, data, count)     ROTATE_BODY(bits, data, STORE_DY_REG, count, ROL_EXPR(bits), ROL_CARRY(bits), 1)
 
 #define ROXR(bits, data, count)                                                                                        \
     UINT(bits) d = data;                                                                                               \
@@ -548,64 +640,94 @@ static inline int quick_data(uint16_t op) {
     UPDATE_NZ_CLEAR_V(r);                                                                                              \
     CC_C = CC_X = c ? d & (1u << (bits - c)) : CC_X;
 
-#define DIV16U                                                                                                         \
-    VALID_EA(ea_data);                                                                                                 \
-    LOAD_EA_WITH_UPDATE(16, divisor);                                                                                  \
-    UINT(32) dividend = DN;                                                                                            \
-    if (!divisor) {                                                                                                    \
-        EXC_DIVIDE_BY_ZERO(); /* trap before the CCR is touched */                                                     \
+// DIVU.W and DIVS.W, one body each for both executors: DIVISOR is the
+// 16-bit source, DREG the destination data register (an lvalue: the 32-bit
+// dividend in, remainder:quotient out), ON_ZERO the statement that takes the
+// divide-by-zero trap -- before the CCR is touched -- in the executor's own
+// way.  Neither divide has a flags-free form, so there is no FL.
+#define DIVU_W_BODY(DIVISOR, DREG, ON_ZERO)                                                                            \
+    uint16_t div_divisor_ = (DIVISOR);                                                                                 \
+    uint32_t div_dividend_ = (DREG);                                                                                   \
+    if (!div_divisor_) {                                                                                               \
+        ON_ZERO;                                                                                                       \
     } else {                                                                                                           \
         CLEAR_NZVC();                                                                                                  \
-        uint32_t quotient = dividend / (uint16_t)divisor;                                                              \
+        uint32_t quotient = div_dividend_ / div_divisor_;                                                              \
         if (quotient > UINT16_MAX) {                                                                                   \
             CC_V = CC_N = 1;                                                                                           \
         } else {                                                                                                       \
-            uint32_t remainder = dividend % (uint16_t)divisor;                                                         \
-            DX = (remainder << 16) | (quotient & 0xFFFF);                                                              \
+            uint32_t remainder = div_dividend_ % div_divisor_;                                                         \
+            (DREG) = (remainder << 16) | (quotient & 0xFFFF);                                                          \
             CC_N = quotient & 0x8000;                                                                                  \
             CC_Z = (quotient == 0);                                                                                    \
         }                                                                                                              \
     }
 
-#define DIV16S                                                                                                         \
-    VALID_EA(ea_data);                                                                                                 \
-    LOAD_EA_WITH_UPDATE(16, divisor);                                                                                  \
-    INT(32) dividend = (INT(32))DN;                                                                                    \
-    if (!divisor) {                                                                                                    \
-        EXC_DIVIDE_BY_ZERO(); /* trap before the CCR is touched */                                                     \
-    } else if ((int16_t)divisor == -1 && dividend == INT32_MIN) {                                                      \
-        /* INT32_MIN / -1 has no representable quotient.  The C division is UB,                                        \
-         * and the shipping wasm build's i32.div_s traps on it by specification,                                       \
-         * so the test has to precede the divide rather than inspect its result. */                                    \
+// INT32_MIN / -1 has no representable quotient.  The C division is UB, and
+// the shipping wasm build's i32.div_s traps on it by specification, so the
+// test has to precede the divide rather than inspect its result.
+#define DIVS_W_BODY(DIVISOR, DREG, ON_ZERO)                                                                            \
+    uint16_t div_divisor_ = (DIVISOR);                                                                                 \
+    int32_t div_dividend_ = (int32_t)(DREG);                                                                           \
+    if (!div_divisor_) {                                                                                               \
+        ON_ZERO;                                                                                                       \
+    } else if ((int16_t)div_divisor_ == -1 && div_dividend_ == INT32_MIN) {                                            \
         CLEAR_NZVC();                                                                                                  \
         CC_V = CC_N = 1;                                                                                               \
     } else {                                                                                                           \
         CLEAR_NZVC();                                                                                                  \
-        int32_t q = dividend / (int16_t)divisor;                                                                       \
+        int32_t q = div_dividend_ / (int16_t)div_divisor_;                                                             \
         if (q > INT16_MAX || q < INT16_MIN) {                                                                          \
             CC_V = CC_N = 1;                                                                                           \
         } else {                                                                                                       \
-            int32_t remainder = dividend % (int16_t)divisor;                                                           \
-            DX = ((uint32_t)remainder << 16) | ((uint32_t)q & 0xFFFF);                                                 \
+            int32_t remainder = div_dividend_ % (int16_t)div_divisor_;                                                 \
+            (DREG) = ((uint32_t)remainder << 16) | ((uint32_t)q & 0xFFFF);                                             \
             CC_N = q & 0x8000;                                                                                         \
             CC_Z = (q == 0);                                                                                           \
         }                                                                                                              \
     }
 
-// Generic bit operation helpers - all bit manipulation instructions follow the same pattern
-// with different operations (XOR, AND-NOT, OR) and optional write-back
+#define DIV16U                                                                                                         \
+    VALID_EA(ea_data);                                                                                                 \
+    LOAD_EA_WITH_UPDATE(16, divisor);                                                                                  \
+    DIVU_W_BODY(divisor, DN, EXC_DIVIDE_BY_ZERO())
+
+#define DIV16S                                                                                                         \
+    VALID_EA(ea_data);                                                                                                 \
+    LOAD_EA_WITH_UPDATE(16, divisor);                                                                                  \
+    DIVS_W_BODY(divisor, DN, EXC_DIVIDE_BY_ZERO())
+
+// The bit operations' bodies, shared with the predecoded executor: MASK is
+// the bit's mask (computed by the caller, before any extension word of the
+// <ea> is fetched), D the operand's value, OPX the new value over `dst` and
+// `mask` (BCHG: dst ^ mask, BCLR: dst & ~mask, BSET: dst | mask), STORE where
+// it goes; FL whether Z is wanted (constant 1 in the switch core).
+#define BIT_BODY(bits, MASK, D, OPX, STORE, FL)                                                                        \
+    UINT(bits) dst = (D);                                                                                              \
+    if (FL) {                                                                                                          \
+        CC_Z = !(dst & (MASK));                                                                                        \
+    }                                                                                                                  \
+    STORE(bits, OPX)
+#define BTST_BODY(bits, MASK, D, FL)                                                                                   \
+    UINT(bits) dst = (D);                                                                                              \
+    (void)dst;                                                                                                         \
+    if (FL) {                                                                                                          \
+        CC_Z = !(dst & (MASK));                                                                                        \
+    }
+
+// The switch core's bit operations: the bit number first (a #imm one is
+// fetched before the <ea>'s extension words), reduced modulo the width.
 #define BIT_OP_WRITE(size, bit, operation)                                                                             \
     VALID_EA((ea_data & ea_alterable));                                                                                \
     UINT(size) mask = 1u << ((bit) & ((size) - 1)); /* bit < size even if a caller forgets to mask */                  \
-    LOAD_EA(size, dst, (ea_data & ea_alterable));                                                                      \
-    CC_Z = !(dst & mask);                                                                                              \
-    STORE_EA(size, operation);
+    LOAD_EA(size, bit_src_, (ea_data & ea_alterable));                                                                 \
+    BIT_BODY(size, mask, bit_src_, operation, STORE_EA, 1);
 
 #define BIT_OP_TEST(size, bit, mode)                                                                                   \
     VALID_EA(mode);                                                                                                    \
     UINT(size) mask = 1u << ((bit) & ((size) - 1)); /* bit < size even if a caller forgets to mask */                  \
-    LOAD_EA_WITH_UPDATE(size, dst);                                                                                    \
-    CC_Z = !(dst & mask);
+    LOAD_EA_WITH_UPDATE(size, bit_src_);                                                                               \
+    BTST_BODY(size, mask, bit_src_, 1);
 
 // MOVE src,dst: snapshot source An and roll back on any bus error so the
 // Format-$B RTE retry restarts with pre-instruction An values.  Without this,
@@ -642,9 +764,7 @@ static inline int quick_data(uint16_t op) {
 
 #define NOT(size)                                                                                                      \
     LOAD_EA(size, dst, (ea_data & ea_alterable));                                                                      \
-    dst = ~dst;                                                                                                        \
-    UPDATE_NZ_CLEAR_CV(dst);                                                                                           \
-    STORE_EA(size, dst);
+    NOT_BODY(size, dst, STORE_EA, 1);
 
 #define GET_EA       CALCULATE_EA(4, EA_MODE, EA_REG, true)
 #define EA_D16_AN(x) uint32_t x = CALCULATE_EA(2, 5, EA_REG, true)
@@ -712,7 +832,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_NOT_B_EA         OP(NOT(8))
 #define OP_NOT_W_EA         OP(NOT(16))
 #define OP_NOT_L_EA         OP(NOT(32))
-#define OP_SWAP_DN          OP(DY = (DY >> 16) | (DY << 16); UPDATE_NZ_CLEAR_CV(DY))
+#define OP_SWAP_DN          OP(SWAP_BODY(DY, 1))
 #define OP_JSR_EA           OP(VALID_EA(ea_control); uint32_t ea = GET_EA; PUSH(PC); PC = ea)
 #define OP_JMP_EA           OP(VALID_EA(ea_control); PC = GET_EA)
 #define OP_MOVEP_W_DX_D16AY OP(EA_D16_AN(ea); WRITE2x8(ea, DX))
@@ -757,8 +877,8 @@ static inline int quick_data(uint16_t op) {
 #define OP_NEG_L_EA         OP(NEG(32))
 #define OP_MOVE_B_EA_CCR    OP(VALID_EA(ea_data); LOAD_EA_WITH_UPDATE(16, src); WRITE_CCR(src))
 #define OP_NBCD_B_EA        OP(LOAD_EA(8, src, (ea_data & ea_alterable)); STORE_EA(8, SBCD(0, src)))
-#define OP_EXT_W_DN         OP(UINT(16) r = S_EXT_8TO16(DY); STORE_DN(16, EA_REG, r); UPDATE_NZ_CLEAR_CV(r))
-#define OP_EXT_L_DN         OP(UINT(32) r = S_EXT_16TO32(DY); DY = r; UPDATE_NZ_CLEAR_CV(r))
+#define OP_EXT_W_DN         OP(EXT_BODY(16, S_EXT_8TO16(DY), STORE_DY_REG, 1))
+#define OP_EXT_L_DN         OP(EXT_BODY(32, S_EXT_16TO32(DY), STORE_DY_REG, 1))
 #define OP_ILLEGAL          OP_UNDEFINED
 #define OP_TAS_B_EA         OP(LOAD_EA(8, ea, (ea_data & ea_alterable)); UPDATE_NZ_CLEAR_CV(ea); ea |= 0x80; STORE_EA(8, ea))
 #define OP_MOVEM_W_EA_LIST  OP(VALID_EA(ea_control + ea_an_plus); MOVEM_TO_REGISTER(opcode, 16))
@@ -800,30 +920,41 @@ static inline int quick_data(uint16_t op) {
 #define OP_RTS   OP(POP32(PC))
 #define OP_TRAPV OP(if (CC_V) EXC_TRAPV())
 #define OP_RTR   OP(uint16_t ccr; POP16(ccr); WRITE_CCR(ccr); POP32(PC))
+// LINK's body, shared with the predecoded executor (PDF_LINK_W/L): push An,
+// then An <- SP, then SP += disp (M68000PRM §8.1), the register updates
+// committed only if the push did not fault, so a Format-$B retry re-runs the
+// instruction from intact registers.  AN and SPR are the two register
+// lvalues (the same one for LINK A7), DISP the sign-extended displacement.
+#define LINK_BODY(AN, SPR, DISP)                                                                                       \
+    do {                                                                                                               \
+        uint32_t link_an_ = (AN);                                                                                      \
+        WRITE32((SPR) - 4, link_an_);                                                                                  \
+        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
+            (SPR) -= 4;                                                                                                \
+            (AN) = (SPR);                                                                                              \
+            (SPR) += (DISP);                                                                                           \
+        }                                                                                                              \
+    } while (0)
+// UNLK's body, shared with the predecoded executor (PDF_UNLK): read the saved
+// An through An and commit SP/An only if the read did not fault, so a
+// Format-$B retry re-runs UNLK from intact registers.
+#define UNLK_BODY(AN, SPR)                                                                                             \
+    do {                                                                                                               \
+        uint32_t unlk_v_ = READ32(AN);                                                                                 \
+        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
+            (SPR) = (AN) + 4;                                                                                          \
+            (AN) = unlk_v_;                                                                                            \
+        }                                                                                                              \
+    } while (0)
 // LINK: fetch the displacement word *before* mutating any register, so a
 // page-cross fault on the immediate restarts the instruction cleanly (the
-// pre-PUSH/AY-update state is untouched). M68000PRM §8.1: An is pushed,
-// then An <- SP, then SP += disp.
+// pre-PUSH/AY-update state is untouched).
 #define OP_LINK                                                                                                        \
     OP({                                                                                                               \
         int32_t disp_ = (int32_t)(int16_t)FETCH16();                                                                   \
-        uint32_t ay_ = AY;                                                                                             \
-        PUSH(ay_);                                                                                                     \
-        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
-            AY = SP;                                                                                                   \
-            SP += disp_;                                                                                               \
-        }                                                                                                              \
+        LINK_BODY(AY, SP, disp_);                                                                                      \
     })
-// Read the saved An through AY and commit SP/An only if the read did not
-// fault, so a Format-$B retry re-runs UNLK from intact registers.
-#define OP_UNLK                                                                                                        \
-    OP({                                                                                                               \
-        uint32_t a_ = READ32(AY);                                                                                      \
-        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
-            SP = AY + 4;                                                                                               \
-            AY = a_;                                                                                                   \
-        }                                                                                                              \
-    })
+#define OP_UNLK               OP(UNLK_BODY(AY, SP))
 #define OP_NOP                OP(/* no-op */)
 #define OP_MOVE_AN_USP        OP(SUPER(SET_USP(A(EA_REG))))
 #define OP_MOVE_USP_AN        OP(SUPER(A(EA_REG) = GET_USP()))
@@ -842,7 +973,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_BCC_L_DISPLACEMENT OP(PC += CC ? (int32_t)FETCH32_NO_INC() : 4)
 #define OP_BCC_W_DISPLACEMENT OP(PC += CC ? (int32_t)(int16_t)FETCH16_NO_INC() : 2)
 #define OP_BCC_B_DISPLACEMENT OP(PC += CC ? (int32_t)(int8_t)(opcode & 0xFF) : 0)
-#define OP_MOVEQ_L_DATA_DN    OP(uint32_t res = (int32_t)(int8_t)opcode; DX = res; UPDATE_NZ_CLEAR_CV(res))
+#define OP_MOVEQ_L_DATA_DN    OP(EXT_BODY(32, (int32_t)(int8_t)opcode, STORE_DX_REG, 1))
 #define OP_SBCD_DX_DY         OP(XBCD_DY_DX(SBCD))
 #define OP_SBCD_AX_AY         OP(XBCD_AY_AX(SBCD))
 #define OP_OR_B_EA_DN         OP(LOGICAL_EA_DN(8, |, ea_data))
@@ -1314,9 +1445,9 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_MOVE_W_SR_EA OP(VALID_EA(ea_data &ea_alterable); SUPER(STORE_EA(16, GET_SR())))
 
 // TST: 68030 expanded address modes (all EA).
-#define OP_TST_B_EA OP(VALID_EA(ea_any - ea_an); LOAD_EA_WITH_UPDATE(8, ea); UPDATE_NZ_CLEAR_CV(ea))
-#define OP_TST_W_EA OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(16, ea); UPDATE_NZ_CLEAR_CV(ea))
-#define OP_TST_L_EA OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(32, ea); UPDATE_NZ_CLEAR_CV(ea))
+#define OP_TST_B_EA OP(VALID_EA(ea_any - ea_an); LOAD_EA_WITH_UPDATE(8, ea); TST_BODY(ea, 1))
+#define OP_TST_W_EA OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(16, ea); TST_BODY(ea, 1))
+#define OP_TST_L_EA OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(32, ea); TST_BODY(ea, 1))
 
 // --- MULS.L / DIVS.L: 32x32->64 multiply, 64/32 divide ---
 // MULS.L <ea>,Dh:Dl  (or MULU.L)
@@ -1439,68 +1570,81 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 // --- RTE: Return from Exception (68030 format word parsing) ---
 #define OP_RTE                                                                                                         \
     OP(SUPER({                                                                                                         \
-        /* Read SR, PC, format from stack without advancing SP */                                                      \
-        uint16_t sr_ = memory_read_uint16(SP);                                                                         \
-        uint32_t pc_ = memory_read_uint32(SP + 2);                                                                     \
-        uint16_t fmt_ = memory_read_uint16(SP + 6);                                                                    \
-        int format_ = (fmt_ >> 12) & 0xF;                                                                              \
-        int offset_ = 8; /* base frame size: SR(2) + PC(4) + fmt/vec(2) */                                             \
-        int fmterr_ = 0;                                                                                               \
-        switch (format_) {                                                                                             \
-        case 0x0:                                                                                                      \
-            break; /* 4-word frame, no extra data */                                                                   \
-        case 0x2:                                                                                                      \
-            offset_ += 4;                                                                                              \
-            break; /* 6-word frame: +instruction address */                                                            \
-        case 0x3: /* 68040 FP post-instruction frame: +effective address */                                            \
-            if (CPU_IS_68040(cpu))                                                                                     \
+        for (;;) {                                                                                                     \
+            /* Read SR, PC, format from stack without advancing SP */                                                  \
+            uint16_t sr_ = memory_read_uint16(SP);                                                                     \
+            uint32_t pc_ = memory_read_uint32(SP + 2);                                                                 \
+            uint16_t fmt_ = memory_read_uint16(SP + 6);                                                                \
+            int format_ = (fmt_ >> 12) & 0xF;                                                                          \
+            int offset_ = 8; /* base frame size: SR(2) + PC(4) + fmt/vec(2) */                                         \
+            int fmterr_ = 0;                                                                                           \
+            if (format_ == 0x1) {                                                                                      \
+                /* Throwaway four-word frame (an interrupt taken with M set): */                                       \
+                /* pop it, take its SR -- which selects the stack the next   */                                        \
+                /* frame is on -- and start over (MC68030UM 8.1.11).  The SR */                                        \
+                /* write is the state half only: no interrupt is taken and   */                                        \
+                /* nothing is armed until the RTE ends.                      */                                        \
+                SP += 8;                                                                                               \
+                write_sr_state(cpu, sr_);                                                                              \
+                continue;                                                                                              \
+            }                                                                                                          \
+            switch (format_) {                                                                                         \
+            case 0x0:                                                                                                  \
+                break; /* 4-word frame, no extra data */                                                               \
+            case 0x2:                                                                                                  \
                 offset_ += 4;                                                                                          \
-            else                                                                                                       \
+                break; /* 6-word frame: +instruction address */                                                        \
+            case 0x3: /* 68040 FP post-instruction frame: +effective address */                                        \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    offset_ += 4;                                                                                      \
+                else                                                                                                   \
+                    fmterr_ = 1;                                                                                       \
+                break;                                                                                                 \
+            case 0x7:                                                                                                  \
+                /* MC68040 access error (30-word) frame.  Writebacks are never  */                                     \
+                /* pending in this functional model, so the WBxS fields the     */                                     \
+                /* handler may have completed are simply discarded.             */                                     \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    offset_ += 52;                                                                                     \
+                else                                                                                                   \
+                    fmterr_ = 1;                                                                                       \
+                break;                                                                                                 \
+            /* $9/$A/$B are 68020/030 frames; the 68040 defines only $0-$4 and */                                      \
+            /* $7 (MC68040UM §8.4) and takes a format error on anything else.  */                                     \
+            case 0x9: /* coprocessor mid-instruction (+12) */                                                          \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    fmterr_ = 1;                                                                                       \
+                else                                                                                                   \
+                    offset_ += 12;                                                                                     \
+                break;                                                                                                 \
+            case 0xA: /* short bus fault (+24) */                                                                      \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    fmterr_ = 1;                                                                                       \
+                else                                                                                                   \
+                    offset_ += 24;                                                                                     \
+                break;                                                                                                 \
+            case 0xB: /* long bus fault (+84) */                                                                       \
+                if (CPU_IS_68040(cpu))                                                                                 \
+                    fmterr_ = 1;                                                                                       \
+                else                                                                                                   \
+                    offset_ += 84;                                                                                     \
+                break;                                                                                                 \
+            default:                                                                                                   \
                 fmterr_ = 1;                                                                                           \
+                break;                                                                                                 \
+            }                                                                                                          \
+            if (fmterr_) {                                                                                             \
+                /* Invalid format: clear trace bits, format error (vector 14) */                                       \
+                /* SP is NOT advanced; stacked SR is the current (pre-RTE) SR */                                       \
+                cpu->trace = 0;                                                                                        \
+                exception(cpu, M68K_VEC_FORMAT, cpu->instruction_pc, GET_SR());                                        \
+            } else {                                                                                                   \
+                /* Valid format: advance SP past entire frame, apply new SR and PC */                                  \
+                SP += offset_;                                                                                         \
+                PC = pc_;                                                                                              \
+                SET_SR(sr_);                                                                                           \
+            }                                                                                                          \
             break;                                                                                                     \
-        case 0x7:                                                                                                      \
-            /* MC68040 access error (30-word) frame.  Writebacks are never  */                                         \
-            /* pending in this functional model, so the WBxS fields the     */                                         \
-            /* handler may have completed are simply discarded.             */                                         \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                offset_ += 52;                                                                                         \
-            else                                                                                                       \
-                fmterr_ = 1;                                                                                           \
-            break;                                                                                                     \
-        /* $9/$A/$B are 68020/030 frames; the 68040 defines only $0-$4 and */                                          \
-        /* $7 (MC68040UM §8.4) and takes a format error on anything else.  */                                         \
-        case 0x9: /* coprocessor mid-instruction (+12) */                                                              \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                fmterr_ = 1;                                                                                           \
-            else                                                                                                       \
-                offset_ += 12;                                                                                         \
-            break;                                                                                                     \
-        case 0xA: /* short bus fault (+24) */                                                                          \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                fmterr_ = 1;                                                                                           \
-            else                                                                                                       \
-                offset_ += 24;                                                                                         \
-            break;                                                                                                     \
-        case 0xB: /* long bus fault (+84) */                                                                           \
-            if (CPU_IS_68040(cpu))                                                                                     \
-                fmterr_ = 1;                                                                                           \
-            else                                                                                                       \
-                offset_ += 84;                                                                                         \
-            break;                                                                                                     \
-        default:                                                                                                       \
-            fmterr_ = 1;                                                                                               \
-            break;                                                                                                     \
-        }                                                                                                              \
-        if (fmterr_) {                                                                                                 \
-            /* Invalid format: clear trace bits, format error (vector 14) */                                           \
-            /* SP is NOT advanced; stacked SR is the current (pre-RTE) SR */                                           \
-            cpu->trace = 0;                                                                                            \
-            exception(cpu, M68K_VEC_FORMAT, cpu->instruction_pc, GET_SR());                                            \
-        } else {                                                                                                       \
-            /* Valid format: advance SP past entire frame, apply new SR and PC */                                      \
-            SP += offset_;                                                                                             \
-            PC = pc_;                                                                                                  \
-            SET_SR(sr_);                                                                                               \
         }                                                                                                              \
     }))
 
@@ -1510,11 +1654,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 // For other An slots with EA mode == 0 (Dn), fall through to VALID_EA -> ILLEGAL.
 #define OP_LEA_EA_AN                                                                                                   \
     OP(                                                                                                                \
-        if (EA_MODE == 0 && ((opcode >> 9) & 7) == 4) {                                                                \
-            uint32_t r_ = (uint32_t)(int32_t)(int8_t)DY;                                                               \
-            DY = r_;                                                                                                   \
-            UPDATE_NZ_CLEAR_CV(r_);                                                                                    \
-        } else {                                                                                                       \
+        if (EA_MODE == 0 && ((opcode >> 9) & 7) == 4) { EXT_BODY(32, (int32_t)(int8_t)DY, STORE_DY_REG, 1); } else {   \
             VALID_EA(ea_control);                                                                                      \
             AX = GET_EA;                                                                                               \
         })
@@ -1744,12 +1884,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_LINK_L_AN_DISP                                                                                              \
     OP({                                                                                                               \
         int32_t disp_ = (int32_t)FETCH32();                                                                            \
-        uint32_t a_ = AY;                                                                                              \
-        PUSH(a_);                                                                                                      \
-        if (__builtin_expect(!g_bus_error_pending, 1)) {                                                               \
-            AY = SP;                                                                                                   \
-            SP += disp_;                                                                                               \
-        }                                                                                                              \
+        LINK_BODY(AY, SP, disp_);                                                                                      \
     })
 
 // --- PBcc, PSAVE, PRESTORE: MC68851 instructions the MC68030 does not have ---
@@ -2021,9 +2156,9 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_MOVE_W_SR_EA        OP(VALID_EA((ea_data & ea_alterable)); STORE_EA(16, GET_SR()))
 
 // TST: 68000 restricted to data-alterable
-#define OP_TST_B_EA            OP(VALID_EA((ea_data & ea_alterable)); LOAD_EA_WITH_UPDATE(8, ea); UPDATE_NZ_CLEAR_CV(ea))
-#define OP_TST_W_EA            OP(VALID_EA((ea_data & ea_alterable)); LOAD_EA_WITH_UPDATE(16, ea); UPDATE_NZ_CLEAR_CV(ea))
-#define OP_TST_L_EA            OP(VALID_EA((ea_data & ea_alterable)); LOAD_EA_WITH_UPDATE(32, ea); UPDATE_NZ_CLEAR_CV(ea))
+#define OP_TST_B_EA            OP(VALID_EA((ea_data & ea_alterable)); LOAD_EA_WITH_UPDATE(8, ea); TST_BODY(ea, 1))
+#define OP_TST_W_EA            OP(VALID_EA((ea_data & ea_alterable)); LOAD_EA_WITH_UPDATE(16, ea); TST_BODY(ea, 1))
+#define OP_TST_L_EA            OP(VALID_EA((ea_data & ea_alterable)); LOAD_EA_WITH_UPDATE(32, ea); TST_BODY(ea, 1))
 
 // MULS.L/DIVS.L: undefined on 68000
 #define OP_MULS_L_EA_DH_DL     OP_UNDEFINED

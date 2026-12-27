@@ -72,6 +72,8 @@
 #include "system_internal.h"
 #include "value.h"
 
+#include "mach64_priv.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,392 +83,6 @@ LOG_SHARED(mach64, .role = "display", .classes = {"mach64_gx", "ati_rage_pro"});
 // The card's little-endian register domain.  The ONE sanctioned swap point
 // in this file; see the endianness note above.
 #define MACH64_LE32(x) __builtin_bswap32((uint32_t)(x))
-
-// ============================================================
-// Identity and geometry
-// ============================================================
-
-#define MACH64_VENDOR_ID 0x1002u
-#define MACH64_DEVICE_ID 0x4758u // 'GX'
-// GX-2.  Not cosmetic: DAC_MON_ID_STATE / _DIR exist on the GX-2 and later
-// rows of the manual's bit chart and NOT on GX-0/GX-1, so a card reporting
-// an earlier revision sends the FCode down a path where it never senses a
-// monitor.  Apple's own dump reports `revision-id 00000002`.
-#define MACH64_REVISION 0x02u
-#define MACH64_CLASS    0x030000u // display / VGA-compatible / no prog-if
-
-// The Rage Pro as soldered to the beige Power Macintosh G3 (Rev B/C boards):
-// PCI $1002:$4750, revision $7C.  CONFIG_CHIP_ID repeats the device ID and
-// revision; CONFIG_STAT0 = $0080001D (SGRAM, type 5) and CONFIG_CNTL =
-// $2042 (a 2 x 8 MB aperture, its location fixed by the BAR) are the
-// values a real Rev C machine reports.
-#define RAGEPRO_DEVICE_ID    0x4750u
-#define RAGEPRO_REVISION     0x7Cu
-#define RAGEPRO_CHIP_ID      ((uint32_t)RAGEPRO_REVISION << 24 | RAGEPRO_DEVICE_ID)
-#define RAGEPRO_CONFIG_STAT0 0x0080001Du
-#define RAGEPRO_CONFIG_CNTL  0x00002042u
-#define GUI_STAT_FIFO_FREE   32u // GUI_STAT FIFO_CNT with the command FIFO empty
-#define RAGEPRO_BAR_IO       1 // config $14 — 256 B of block-decoded I/O
-#define RAGEPRO_BAR_AUX      2 // config $18 — the 4 KB register aperture
-#define RAGEPRO_IO_SIZE      0x100u
-#define RAGEPRO_AUX_SIZE     0x1000u
-#define RAGEPRO_BLOCK1_OFF   0x7FF800u // block 1 in the little-endian aperture
-
-#define MACH64_BAR_APER  0 // config $10 — the 16 MB aperture BAR
-#define MACH64_APER_SIZE 0x1000000u // 16 MB, what the card's `reg` declares
-#define MACH64_ROM_SIZE  0x8000u // the physical 32 KB chip
-
-// The aperture the FCode selects: 8 MB placed at the assigned BAR0 base,
-// with the 1 KB memory-mapped register alias in its last kilobyte.
-#define MACH64_APER_8MB       0x800000u
-#define MACH64_APER_4MB       0x400000u
-#define MACH64_MMIO_OFF_8MB   0x7FFC00u
-#define MACH64_MMIO_OFF_4MB   0x3FFC00u
-#define MACH64_MMIO_BLOCK_LEN 0x400u
-
-// VRAM: 2 MB soldered (what Apple shipped), 4 MB with the 109-31600-00
-// expansion module.
-#define MACH64_VRAM_2MB 0x200000u
-#define MACH64_VRAM_4MB 0x400000u
-#define RAGEPRO_VRAM    0x600000u // the beige G3: 2 MB on board + a 4 MB SO-DIMM
-
-// Sparse I/O decode (RRG ch. 1).  The register file is selected by the top
-// six bits of a 16-bit I/O address; the bottom ten are the strapped base.
-// The match mask is $3FC, not $3FF: each selected register is 32 bits wide,
-// so base+0..base+3 are byte lanes of the same register — and the card's
-// own FCode uses them, driving CONFIG_CNTL's upper halfword at $6AEE and
-// reading the monitor-sense byte at DAC_CNTL+3 = $62EF.
-#define MACH64_IO_BASE_DEFAULT 0x2ECu
-#define MACH64_IO_MATCH_MASK   0x3FCu
-#define MACH64_IO_SPAN         0x10000u
-
-// ============================================================
-// The register file — dword offsets (RRG ch. 2 cross-reference)
-// ============================================================
-// The memory alias indexes these directly; the I/O face maps its select
-// through io_select_to_dword[] below.
-
-#define DW_CRTC_H_TOTAL_DISP     0x00
-#define DW_CRTC_H_SYNC_STRT_WID  0x01
-#define DW_CRTC_V_TOTAL_DISP     0x02
-#define DW_CRTC_V_SYNC_STRT_WID  0x03
-#define DW_CRTC_VLINE_CRNT_VLINE 0x04
-#define DW_CRTC_OFF_PITCH        0x05
-#define DW_CRTC_INT_CNTL         0x06
-#define DW_CRTC_GEN_CNTL         0x07
-#define DW_OVR_CLR               0x10
-#define DW_OVR_WID_LEFT_RIGHT    0x11
-#define DW_OVR_WID_TOP_BOTTOM    0x12
-// Hardware cursor (PRG, "Hardware Cursor"; RRG pp. 3-27..3-30, 3-57).
-// A 64 x 64 block of 2-bit pixels in VRAM: 00 = colour 0, 01 = colour 1,
-// 10 = transparent, 11 = complement the pixel underneath.  The pitch is
-// ALWAYS 64 pixels — 16 bytes a line — whatever the cursor's real width,
-// and the pixels are in Intel order, so the leftmost is the LOW two bits
-// of the low byte.  CUR_HORZ_VERT_OFF says where inside that block the
-// visible part starts ("offset = 64 - size"), which is also how a cursor
-// whose hot spot has gone off the top or left edge is clipped.
-#define CUR_POSN_H(v)         ((v) & 0x7FFu) // CUR_HORZ_VERT_POSN bits 10:0
-#define CUR_POSN_V(v)         (((v) >> 16) & 0x7FFu) // ...and 26:16
-#define CUR_OFF_H(v)          ((v) & 0x3Fu) // CUR_HORZ_VERT_OFF bits 5:0
-#define CUR_OFF_V(v)          (((v) >> 16) & 0x3Fu) // ...and 21:16
-#define CUR_BASE(v)           (((v) & 0xFFFFFu) * 8u) // CUR_OFFSET: 64-bit words
-#define CUR_SIZE              64u
-#define CUR_LINE_BYTES        16u
-#define GEN_CUR_EN            0x80u // GEN_TEST_CNTL bit 7 (RRG p. 3-57)
-#define GEN_GUI_EN            0x100u // GEN_TEST_CNTL bit 8: 0 resets the draw engine (RRG p. 3-57)
-#define DW_CUR_CLR0           0x18
-#define DW_CUR_CLR1           0x19
-#define DW_CUR_OFFSET         0x1A
-#define DW_CUR_HORZ_VERT_POSN 0x1B
-#define DW_CUR_HORZ_VERT_OFF  0x1C
-#define DW_SCRATCH_REG0       0x20
-#define DW_SCRATCH_REG1       0x21
-#define DW_CLOCK_CNTL         0x24
-#define DW_BUS_CNTL           0x28
-#define DW_MEM_CNTL           0x2C
-#define DW_MEM_VGA_WP_SEL     0x2D
-#define DW_MEM_VGA_RP_SEL     0x2E
-#define DW_DAC_REGS           0x30
-#define DW_DAC_CNTL           0x31
-#define DW_GEN_TEST_CNTL      0x34
-#define DW_CONFIG_CHIP_ID     0x38
-#define DW_CONFIG_STAT0       0x39
-#define DW_CONFIG_STAT1       0x3A
-#define DW_FIFO_STAT          0xC4
-#define DW_GUI_STAT           0xCE
-
-// --- the Rage Pro (mach64 GP) differences in block 0 -----------------------
-// The CT-generation parts integrate the DAC and the clock synthesizer and
-// move CONFIG_CNTL into the memory-mapped file (ATI, *3D RAGE PRO Register
-// Reference* ch. 3; the GX has it on the I/O face only, see DW_CONFIG_CNTL).
-#define DW_DSP_CONFIG     0x08
-#define DW_DSP_ON_OFF     0x09
-#define DW_GP_IO          0x1E
-#define DW_GP_IO_CNTL     0x1F
-#define DW_EXT_MEM_CNTL   0x2B
-#define DW_CONFIG_CNTL_GP 0x37
-
-// BUS_CNTL (RRG p. 36; PRG p. 140).
-#define BUS_APER_REG_DIS 0x00000010u // block 0 no longer aliased at the top of BAR0
-#define BUS_EXT_REG_EN   0x08000000u // block 1 decoded at BAR0 + 8 MB - 2 KB
-
-// CLOCK_CNTL: the indirect port to the PLL register file.  Byte 1 carries
-// PLL_WR_EN (bit 9) and PLL_ADDR (bits 15:10), byte 2 the data.
-#define CLOCK_PLL_WR_EN      0x00000200u
-#define CLOCK_PLL_ADDR(v)    (((v) >> 10) & 0x3Fu)
-#define CLOCK_PLL_DATA_SHIFT 16
-
-// GP_IO: Apple wires the three monitor-sense lines to data bits 13, 12 and
-// 8 (A, B, C), with their direction bits 16 higher (1 = output).
-#define GPIO_SENSE_A    0x2000u
-#define GPIO_SENSE_B    0x1000u
-#define GPIO_SENSE_C    0x0100u
-#define GPIO_SENSE_MASK (GPIO_SENSE_A | GPIO_SENSE_B | GPIO_SENSE_C)
-#define GPIO_DIR_SHIFT  16
-
-// The draw engine occupies dwords $40 and up; its WRITES pass a 16-entry
-// command FIFO while everything below $40 is unFIFOed and reads never are
-// (PRG, "The Command FIFO").  That documented split is why the model can
-// treat < $40 as ordinary registers.
-#define DW_DRAW_ENGINE_FIRST 0x40
-
-// --- the draw engine (RRG ch. 2; behaviour per PRG chapters 3-5) -----------
-#define DW_DST_OFF_PITCH      0x40
-#define DW_DST_X              0x41
-#define DW_DST_Y              0x42
-#define DW_DST_Y_X            0x43
-#define DW_DST_WIDTH          0x44
-#define DW_DST_HEIGHT         0x45
-#define DW_DST_HEIGHT_WIDTH   0x46
-#define DW_DST_X_WIDTH        0x47
-#define DW_DST_BRES_LNTH      0x48
-#define DW_DST_BRES_ERR       0x49
-#define DW_DST_BRES_INC       0x4A
-#define DW_DST_BRES_DEC       0x4B
-#define DW_DST_CNTL           0x4C
-#define DW_SRC_OFF_PITCH      0x60
-#define DW_SRC_X              0x61
-#define DW_SRC_Y              0x62
-#define DW_SRC_Y_X            0x63
-#define DW_SRC_WIDTH1         0x64
-#define DW_SRC_HEIGHT1        0x65
-#define DW_SRC_HEIGHT1_WIDTH1 0x66
-#define DW_SRC_X_START        0x67
-#define DW_SRC_Y_START        0x68
-#define DW_SRC_Y_X_START      0x69
-#define DW_SRC_WIDTH2         0x6A
-#define DW_SRC_HEIGHT2        0x6B
-#define DW_SRC_HEIGHT2_WIDTH2 0x6C
-#define DW_SRC_CNTL           0x6D
-#define DW_HOST_DATA0         0x80
-#define DW_HOST_DATA_LAST     0x8F
-#define DW_HOST_CNTL          0x90
-#define DW_SC_LEFT            0xA8
-#define DW_SC_RIGHT           0xA9
-#define DW_SC_LEFT_RIGHT      0xAA
-#define DW_SC_TOP             0xAB
-#define DW_SC_BOTTOM          0xAC
-#define DW_SC_TOP_BOTTOM      0xAD
-#define DW_DP_BKGD_CLR        0xB0
-#define DW_DP_FRGD_CLR        0xB1
-#define DW_DP_WRITE_MSK       0xB2
-#define DW_DP_PIX_WIDTH       0xB4
-#define DW_DP_MIX             0xB5
-#define DW_DP_SRC             0xB6
-#define DW_CONTEXT_LOAD_CNTL  0xCB
-
-// DP_SRC: which generator feeds each of the three muxes in the pixel data
-// path (RRG p. 3-40).  Every draw operation colour-expands a MONOCHROME
-// source into two colour sources: where the mono bit is 1 the foreground
-// colour source and foreground mix are used, where it is 0 the background
-// pair is (PRG, "Logical Pixel Data Path").
-#define DP_BKGD_SRC(v) ((v) & 7u)
-#define DP_FRGD_SRC(v) (((v) >> 8) & 7u)
-#define DP_MONO_SRC(v) (((v) >> 16) & 3u)
-
-// Colour-source encodings, shared by DP_BKGD_SRC and DP_FRGD_SRC.
-#define DP_SRC_BKGD_CLR 0u
-#define DP_SRC_FRGD_CLR 1u
-#define DP_SRC_HOST     2u
-#define DP_SRC_BLIT     3u
-#define DP_SRC_PATTERN  4u
-
-// Monochrome-source encodings (a DIFFERENT table — 1 is the pattern here,
-// not the foreground colour).
-#define DP_MONO_ALWAYS_1 0u
-#define DP_MONO_PATTERN  1u
-#define DP_MONO_HOST     2u
-#define DP_MONO_BLIT     3u
-
-// HOST_CNTL (dword $90): bit 0 byte-aligns 1 bpp host data per row; bit 1
-// byte-swaps colour host data for a big-endian host.
-#define HOST_CNTL_BIG_ENDIAN_EN 0x2u
-
-// PAT_REG0/PAT_REG1 hold an 8 x 8 monochrome pattern, one bit per pixel.
-#define DW_PAT_REG0 0xA0
-#define DW_PAT_REG1 0xA1
-#define DW_PAT_CNTL 0xA2
-// DP_MIX: the raster op the pixel ALU applies, foreground in bits 20:16 and
-// background in bits 4:0.  The function table is ATI's own (PRG, "Source
-// and Destination Mixing Logic") and is implemented in full by
-// mach64_mix() — reading it off the manual mattered, because the driver
-// uses function 0 ("not D", an invert) heavily and treating everything as
-// "source" painted solid blocks of foreground colour over the desktop.
-#define DP_FRGD_MIX(v) (((v) >> 16) & 0x1Fu)
-#define DP_BKGD_MIX(v) ((v) & 0x1Fu)
-#define DP_MIX_SRC     7u
-#define DP_MIX_AVERAGE 0x17u // (D+S) >> 1, with DP_CHAIN_MSK breaking carries
-
-// CLR_CMP_CNTL: a per-pixel comparison that can veto the write.  "If the
-// result of the comparison is FALSE, the result of the ALU is written to
-// the destination; otherwise the destination data is written" (PRG), so a
-// TRUE comparison leaves the pixel alone — which is how a transparent blit
-// is expressed.
-#define DW_CLR_CMP_CLR   0xC0
-#define DW_CLR_CMP_MSK   0xC1
-#define DW_CLR_CMP_CNTL  0xC2
-#define DW_CONTEXT_MASK  0xC8
-#define DW_GUI_TRAJ_CNTL 0xCC
-
-// CONTEXT_LOAD_CNTL fields.  The names and values are ATI's own, from the
-// SDK's DEFINES.H (CONTEXT_LOAD $10000, CONTEXT_LOAD_AND_DO_FILL $20000,
-// CONTEXT_LOAD_AND_DO_LINE $30000, CONTEXT_CMD_DISABLE $80000000), which
-// agrees with the RRG's bit chart on p. 3-15: DIS at 31, CMD at 17:16,
-// PTR at 14:0.
-#define CTX_CMD(v)       (((v) >> 16) & 3u)
-#define CTX_PTR(v)       ((v) & 0x7FFFu)
-#define CTX_DISABLE      0x80000000u
-#define CTX_CMD_NONE     0u
-#define CTX_CMD_LOAD     1u
-#define CTX_CMD_FILL     2u
-#define CTX_CMD_LINE     3u
-#define CTX_BLOCK_DWORDS 64u
-#define CLR_CMP_FN(v)    ((v) & 7u)
-#define CLR_CMP_FALSE    0u // never veto
-#define CLR_CMP_TRUE     1u // always veto
-#define CLR_CMP_NE       4u // veto where the pixel differs from CLR_CMP_CLR
-#define CLR_CMP_EQ       5u // veto where it matches — the transparent blit
-#define CLR_CMP_SRC(v)   (((v) >> 24) & 3u) // 0 = compare the destination
-// DST_CNTL / GUI_TRAJ_CNTL trajectory bits.  GUI_TRAJ_CNTL is the combined
-// register (RRG p. 3-82) whose low bits ARE DST_CNTL's, which matters
-// because a context block carries GUI_TRAJ_CNTL (DWORD $1B) and no
-// DST_CNTL entry.  Values are ATI's own, from the SDK's DEFINES.H.
-#define DST_X_DIR     0x01u // 1 = left-to-right
-#define DST_Y_DIR     0x02u // 1 = top-to-bottom
-#define DST_Y_MAJOR   0x04u // Bresenham major axis: 1 = Y
-#define DST_LAST_PEL  0x20u // draw the final pixel of a line
-#define DST_BRES_SIGN 0x800u // 1 = an error term of 0 counts as negative
-
-// Source-control bits.  They live at bit 0 upward in SRC_CNTL (the SDK's
-// SRC_PATTERN_ENABLE etc.) and at bit 16 upward in the combined
-// GUI_TRAJ_CNTL, which is the copy a context block carries.
-#define SRC_PATT_EN        0x01u
-#define SRC_PATT_ROT_EN    0x02u
-#define SRC_LINEAR_EN      0x04u
-#define GUI_TRAJ_SRC_SHIFT 16
-
-// The four source trajectories, selected by those three bits exactly as
-// RRG p. 3-86 tabulates them:
-//
-//   LINEAR  ROT  PATT   trajectory
-//     1      0    0     strictly linear
-//     0      0    0     unbounded Y      — the source advances 1:1
-//     0      0    1     general pattern  — it wraps every WIDTH1/HEIGHT1
-//     0      1    1     general pattern with rotation
-typedef enum mach64_traj {
-    SRC_TRAJ_UNBOUNDED = 0,
-    SRC_TRAJ_LINEAR,
-    SRC_TRAJ_PATTERN,
-    SRC_TRAJ_PATTERN_ROT,
-} mach64_traj_t;
-
-static mach64_traj_t mach64_src_traj(uint32_t src_cntl) {
-    if (src_cntl & SRC_LINEAR_EN)
-        return SRC_TRAJ_LINEAR;
-    if (src_cntl & SRC_PATT_ROT_EN)
-        return SRC_TRAJ_PATTERN_ROT;
-    if (src_cntl & SRC_PATT_EN)
-        return SRC_TRAJ_PATTERN;
-    return SRC_TRAJ_UNBOUNDED;
-}
-
-static const char *mach64_traj_name(mach64_traj_t t) {
-    switch (t) {
-    case SRC_TRAJ_LINEAR:
-        return "linear";
-    case SRC_TRAJ_PATTERN:
-        return "pattern";
-    case SRC_TRAJ_PATTERN_ROT:
-        return "pattern-rot";
-    default:
-        return "unbounded";
-    }
-}
-
-// CONFIG_CNTL has NO memory-mapped alias, so it has no natural dword
-// index.  It lives one slot above the 256-dword alias window, which the
-// memory face masks to $00-$FF and therefore can never reach.
-#define DW_CONFIG_CNTL  0x100
-#define MACH64_NUM_REGS 0x101
-
-// --- CONFIG_CHIP_ID (RRG p. 3-8) -------------------------------------------
-// CFG_CHIP_TYPE 15:0 = 'GX' = $00D7, CFG_CHIP_CLASS 23:16 = 0,
-// CFG_CHIP_REV 31:24 = 2 (GX-2, the revision with the monitor-ID pins).
-// The largest frame mach64_update presents (2048 x 1536 at 32 bpp): what
-// the black blank has to cover, however much VRAM the card has.
-#define MACH64_BLANK_MAX (2048u * 1536u * 4u)
-#define MACH64_CHIP_ID   0x020000D7u
-
-// --- CONFIG_CNTL (RRG p. 3-9) ----------------------------------------------
-#define CFG_MEM_AP_SIZE   0x0003u // 0 = disabled, 1 = 4 MB, 2 = 8 MB
-#define CFG_MEM_VGA_AP_EN 0x0004u
-#define CFG_MEM_AP_LOC    0x3FF0u // aperture location, 4 MB units, at bit 4
-#define CFG_VGA_DIS       0x80000u
-
-// --- DAC_CNTL (RRG p. 3-31) ------------------------------------------------
-#define DAC_EXT_SEL         0x0003u // RS[2] for the RAMDAC cell select
-#define DAC_8BIT_EN         0x0100u
-#define DAC_TYPE_SHIFT      16
-#define DAC_MON_ID_STATE_SH 24 // bits 26:24 — monitor ID pin state
-#define DAC_MON_ID_DIR_SH   27 // bits 29:27 — which pin is an output
-
-// --- MEM_CNTL: MEM_SIZE (bits 2:0) -----------------------------------------
-#define MEM_SIZE_512K 0u
-#define MEM_SIZE_1M   1u
-#define MEM_SIZE_2M   2u
-#define MEM_SIZE_4M   3u
-
-// --- CRTC_GEN_CNTL ---------------------------------------------------------
-#define CRTC_PIX_WIDTH_SH 8 // bits 10:8
-#define CRTC_EXT_DISP_EN  0x01000000u
-#define CRTC_EN           0x02000000u
-#define CRTC_DISPLAY_DIS  0x00000040u
-
-// CRTC_PIX_WIDTH encodings (RRG p. 3-24).
-#define CRTC_PIX_4BPP  1u
-#define CRTC_PIX_8BPP  2u
-#define CRTC_PIX_15BPP 3u // 5,5,5 — the Mac "thousands of colours" mode
-#define CRTC_PIX_16BPP 4u // 5,6,5
-#define CRTC_PIX_24BPP 5u
-#define CRTC_PIX_32BPP 6u
-
-// --- CRTC_INT_CNTL (RRG p. 3-21) -------------------------------------------
-// Bit 0 is the live blank state; bits 2 and 4 read as the pending latch and
-// write as the acknowledge (write-1-to-clear).
-#define CRTC_VBLANK        0x01u
-#define CRTC_VBLANK_INT_EN 0x02u
-#define CRTC_VBLANK_INT    0x04u
-#define CRTC_VLINE_INT_EN  0x08u
-#define CRTC_VLINE_INT     0x10u
-#define CRTC_INT_ACK_BITS  (CRTC_VBLANK_INT | CRTC_VLINE_INT)
-#define CRTC_INT_RO_BITS   0x60u // bits 5 CRTC_VLINE_SYNC and 6 CRTC_FRAME: read-only (not modelled, read 0)
-
-// Is either interrupt both enabled and pending?  The slot line follows this.
-#define CRTC_INT_ENABLE_FOR(v)                                                                                         \
-    (((((v) & CRTC_VBLANK_INT_EN) && ((v) & CRTC_VBLANK_INT)) ||                                                       \
-      (((v) & CRTC_VLINE_INT_EN) && ((v) & CRTC_VLINE_INT)))                                                           \
-         ? true                                                                                                        \
-         : false)
 
 // ============================================================
 // Monitors
@@ -504,7 +120,7 @@ static const int depths_8_16[] = {8, 16, 0};
 // beige G3's logic board), by catalogue id.  The first is the default: the
 // 14" AppleColor (catalogue 13in_rgb), whose primary code of 6 can never trip
 // the FCode's "No monitor" bail.
-static const struct nubus_monitor mach64_monitors[] = {
+const struct nubus_monitor mach64_monitors[] = {
     // 14" AppleColor / 12" monochrome — no tie resistors; extended = $2B.
     {.id = "13in_rgb", .monitor = "13in_rgb", .width = 640, .height = 480, .depths = depths_8_16_24, .sense_code = 6},
     // The multiple-scan displays answer the extended probe with Apple's
@@ -536,90 +152,6 @@ static const struct nubus_monitor mach64_monitors[] = {
     {.id = "21in_rgb", .monitor = "21in_rgb", .width = 1152, .height = 870, .depths = depths_8_16, .sense_code = 0},
     {.id = NULL},
 };
-
-// ============================================================
-// Device state
-// ============================================================
-
-typedef struct mach64 {
-    pci_device_t *dev;
-    config_t *cfg;
-
-    uint32_t reg[MACH64_NUM_REGS]; // the register file, little-endian values
-    uint32_t io_base; // strapped sparse-I/O base ($2EC default)
-
-    // The Rage Pro variant (the beige G3's on-board chip): integrated DAC
-    // and PLL, register block 1, the BAR2 register aperture and the
-    // big-endian framebuffer view.  Everything below the flag is GP-only.
-    bool gp;
-    uint32_t reg1[256]; // register block 1 (overlay, scaler, 3D setup): latches
-    uint8_t pll[64]; // the PLL register file behind CLOCK_CNTL
-
-    uint8_t *vram;
-    uint32_t vram_size;
-
-    const struct nubus_monitor *mon; // the strapped monitor; NULL: no cable
-    uint8_t mon_primary; // its primary sense code, pins (2,1,0) tri-stated
-    uint8_t mon_ext; // its 6-bit extended code (card_monitor_ext_sense)
-    uint8_t mon_id_dir; // DAC_CNTL 29:27, latched from the last write
-    uint8_t mon_id_out; // DAC_CNTL 26:24 as WRITTEN (the driven levels)
-    bool sense_seen; // the guest has exercised the sense engine
-    uint8_t sense_primary; // what it read with all pins input
-    uint8_t sense_ext; // the assembled 6-bit extended code
-
-    // IBM RGB514 (see §"The RAMDAC" below)
-    uint16_t dac_index; // the 16-bit indexed-register pointer
-    uint8_t dac_index_lo; // index-low cell, awaiting its high half
-    uint8_t dac_indexed[0x500]; // indexed file + the 1 KB cursor array
-    uint8_t dac_pixel_mask; // RS 010
-    uint8_t clut[256][3];
-    ramdac_seq_t pal; // palette address (RS 000 write / 011 read) and R/G/B phase
-
-    // Scanout.  The descriptor is rebuilt from the CRTC registers whenever
-    // one of them moves; `blank` is the black stub shown while the raster
-    // is disabled, and `compose` carries the hardware-cursor composite.
-    display_t display;
-    rgba8_t clut_view[256];
-    uint8_t *blank;
-    size_t blank_size; // the largest frame mach64_update presents, or the VRAM if less
-    uint8_t *compose;
-    // The cursor registers as the last frame latched them, and whether
-    // `compose` still has to be built from them (mach64_compose)
-    uint32_t cur_latch[5]; // CUR_HORZ_VERT_POSN, _OFF, CUR_OFFSET, CUR_CLR0, _CLR1
-    bool compose_stale;
-    uint32_t scan_base; // VRAM byte offset the CRTC is scanning
-    bool scan_blanked; // ...or nothing, because the raster is off
-    bool clut_dirty; // palette changed since the last scanout refresh
-    bool irq_active; // the slot line this card is currently driving
-    bool aperture_warned; // the "guest touched the BAR0 slack" log is once-only
-    bool pix_width_warned; // the unsupported-depth log is once-only
-    bool host_blit_warned; // the host-data-blit log is once-only
-    bool mix_warned; // the unsupported-raster-op log is once-only
-    bool bres_warned; // the Bresenham-line log is once-only
-    bool in_context; // the operation in flight came from a context load
-    uint64_t blits; // operations the engine has executed (diagnostics)
-    // Per-operation tallies of every way a pixel can fail to reach the
-    // framebuffer.  Each of those paths is a silent `return` in the pixel
-    // loop, and a blit that draws nothing at all looks exactly like a blit
-    // that was never issued — so the counts are logged beside the op.
-    struct {
-        uint32_t scissor; // clipped away
-        uint32_t off_dst; // destination outside VRAM
-        uint32_t off_src; // blit source outside VRAM
-        uint32_t vetoed; // the colour compare said "leave it"
-        uint32_t drawn; // reached mach64_put_pixel
-    } tally;
-    // A host-data operation in flight.  Host data is a STREAM: the
-    // trajectory is set up, then pixels arrive one HOST_DATA write at a
-    // time until the rectangle is full (PRG, "Monochrome Expansion
-    // Bitblit").
-    struct {
-        bool active;
-        uint32_t x0, y0, w, h;
-        uint32_t col, row;
-        uint32_t pixel; // the colour host source's current pixel
-    } host_op;
-} mach64_t;
 
 // ============================================================
 // The register file — two faces, one file
@@ -676,25 +208,12 @@ static int io_dword_for_select(uint32_t sel) {
 
 // Forward declarations for the behaviour the register file dispatches into;
 // each is defined in its own section below.
-static void mach64_sense_step(mach64_t *m);
 static uint8_t mach64_mon_id_state(const mach64_t *m);
-static uint8_t mach64_mon_id_state_dir(const mach64_t *m, uint8_t dir);
 static uint32_t mach64_current_vline(const mach64_t *m);
-static uint32_t mach64_dac_read(mach64_t *m, bool peek);
-static void mach64_dac_write(mach64_t *m, uint32_t value);
 static void mach64_aperture_changed(mach64_t *m);
-static uint32_t mach64_mem_size_code(const mach64_t *m);
 static uint32_t mach64_aperture_size(const mach64_t *m);
-static void mach64_clut_changed(mach64_t *m);
-static uint32_t mach64_reg_read(mach64_t *m, int dw, bool peek);
-static void mach64_reg_write(mach64_t *m, int dw, uint32_t value);
 static void mach64_update(mach64_t *m);
 static bool mach64_in_vblank(const mach64_t *m);
-static bool mach64_engine_write(mach64_t *m, int dw, uint32_t value);
-static void mach64_host_feed(mach64_t *m, uint32_t value);
-static void mach64_engine_run(mach64_t *m);
-static void mach64_engine_line(mach64_t *m);
-static uint32_t mach64_bytes_per_pixel(const mach64_t *m);
 static void mach64_irq_sync(mach64_t *m);
 
 // --- lane access -----------------------------------------------------------
@@ -707,20 +226,17 @@ static void mach64_irq_sync(mach64_t *m);
 // and corrupt the CLUT, so the byte and halfword paths route it lane-wise
 // instead of through the dword.
 
-static uint8_t mach64_dac_read_lane(mach64_t *m, uint32_t lane, bool peek);
-static void mach64_dac_write_lane(mach64_t *m, uint32_t lane, uint8_t value);
-
 // Every register read takes `peek`: false for the guest's read, true for an
 // inspection (memory_interface_t.peek_*), which returns the same value and
 // leaves the palette cursor, the GP_IO sense direction and the once-only
 // aperture log where they are.
-static uint8_t mach64_reg_read_lane(mach64_t *m, int dw, uint32_t lane, bool peek) {
+uint8_t mach64_reg_read_lane(mach64_t *m, int dw, uint32_t lane, bool peek) {
     if (dw == DW_DAC_REGS)
         return mach64_dac_read_lane(m, lane, peek);
     return le_lane8(mach64_reg_read(m, dw, peek), lane);
 }
 
-static void mach64_reg_write_lane(mach64_t *m, int dw, uint32_t lane, uint8_t value) {
+void mach64_reg_write_lane(mach64_t *m, int dw, uint32_t lane, uint8_t value) {
     if (dw == DW_DAC_REGS) {
         mach64_dac_write_lane(m, lane, value);
         return;
@@ -732,11 +248,8 @@ static void mach64_reg_write_lane(mach64_t *m, int dw, uint32_t lane, uint8_t va
 
 // --- reads -----------------------------------------------------------------
 
-static bool gp_reg_read(mach64_t *m, int dw, uint32_t *out, bool peek);
-static bool gp_reg_write(mach64_t *m, int dw, uint32_t value);
-
 // Registers whose value is not simply what was last written.
-static uint32_t mach64_reg_read(mach64_t *m, int dw, bool peek) {
+uint32_t mach64_reg_read(mach64_t *m, int dw, bool peek) {
     uint32_t gpv;
     if (m->gp && gp_reg_read(m, dw, &gpv, peek))
         return gpv;
@@ -795,7 +308,19 @@ static uint32_t mach64_reg_read(mach64_t *m, int dw, bool peek) {
 
 // --- writes ----------------------------------------------------------------
 
-static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
+static void mach64_reg_store(mach64_t *m, int dw, uint32_t value);
+
+// A register write, and the aperture's host pages resolved again when it
+// changed what they are (mach64_aper_host_page: the aperture size, the register
+// blocks it shows, the little-endian view's swap).
+void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
+    uint32_t cfg = m->reg[DW_CONFIG_CNTL], bus = m->reg[DW_BUS_CNTL], mem = m->reg[DW_MEM_CNTL];
+    mach64_reg_store(m, dw, value);
+    if (cfg != m->reg[DW_CONFIG_CNTL] || bus != m->reg[DW_BUS_CNTL] || mem != m->reg[DW_MEM_CNTL])
+        pci_bar_host_changed(m->dev);
+}
+
+static void mach64_reg_store(mach64_t *m, int dw, uint32_t value) {
     if (m->gp && gp_reg_write(m, dw, value))
         return;
     switch (dw) {
@@ -911,7 +436,7 @@ static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
 // cable attached.  Any real Apple sense code passes.
 
 // What the three pins read back with `dir` selecting the driven pin.
-static uint8_t mach64_mon_id_state_dir(const mach64_t *m, uint8_t dir) {
+uint8_t mach64_mon_id_state_dir(const mach64_t *m, uint8_t dir) {
     switch (dir) {
     case 0: // all three tri-stated: the primary code
     case 1: // one pin driven: the other two give a step of the extended code
@@ -936,7 +461,7 @@ static uint8_t mach64_mon_id_state(const mach64_t *m) {
 // rather than leaving them to be guessed at.  Which raster each code
 // selects is a driver decision we have not measured; this is the
 // instrument that will settle it.
-static void mach64_sense_step(mach64_t *m) {
+void mach64_sense_step(mach64_t *m) {
     uint8_t state = mach64_mon_id_state(m);
     if (m->mon_id_dir == 0) {
         // The card's FCode tri-states the pins BETWEEN every step, not just
@@ -968,311 +493,11 @@ static void mach64_sense_step(mach64_t *m) {
 }
 
 // ============================================================
-// The RAMDAC — an IBM RGB514
-// ============================================================
-//
-// The DAC presents eight cells selected by RS[2:0] (datasheet table 9).
-// The mach64 reaches all eight through DAC_REGS' four byte cells crossed
-// with DAC_CNTL's DAC_EXT_SEL, which supplies RS[2]:
-//
-//   RS 000 palette address (write mode)   RS 100 index low
-//   RS 001 palette data                   RS 101 index high
-//   RS 010 pixel mask                     RS 110 index data
-//   RS 011 palette address (read mode)    RS 111 index control
-//
-// The card's FCode writes nine indexed registers at bring-up and sets the
-// pixel mask to $FF; the ndrv adds the palette.  The PLL's actual
-// frequency is deliberately not modelled — nothing in this pipeline
-// consumes a pixel clock, the raster is produced at the host frame rate —
-// so the F0-F15 M/N registers latch and read back for the debugger's
-// benefit and no more.
-
-// Which of the eight cells a DAC_REGS byte lane currently selects.
-static uint32_t mach64_dac_rs(const mach64_t *m, uint32_t lane) {
-    uint32_t ext = (m->reg[DW_DAC_CNTL] & DAC_EXT_SEL) ? 4u : 0u;
-    return ext | (lane & 3u);
-}
-
-// The indexed register file, including the 64x64 2-bpp cursor array the
-// datasheet maps at $0100-$04FF.
-static uint8_t mach64_dac_indexed_read(mach64_t *m) {
-    uint16_t idx = m->dac_index;
-    if (idx >= sizeof(m->dac_indexed)) {
-        LOG_OBJ(m->dev->object, 1, "Mach64: RGB514 indexed read past the file: $%04X", idx);
-        return 0;
-    }
-    switch (idx) {
-    case 0x00:
-        return 0x00; // Revision (read-only)
-    case 0x01:
-        return 0x01; // ID (read-only, reset $01)
-    case 0x82:
-        // DAC Sense: a genuine read-only comparator.  The monitor detection
-        // that matters here runs through the mach64's own pins (above), not
-        // this, so return a stable value and log anyone who looks.
-        LOG_OBJ(m->dev->object, 4, "Mach64: RGB514 DAC Sense read");
-        return 0x00;
-    default:
-        return m->dac_indexed[idx];
-    }
-}
-
-static void mach64_dac_indexed_write(mach64_t *m, uint8_t value) {
-    uint16_t idx = m->dac_index;
-    if (idx >= sizeof(m->dac_indexed)) {
-        LOG_OBJ(m->dev->object, 1, "Mach64: RGB514 indexed write past the file: $%04X = $%02X", idx, value);
-        return;
-    }
-    m->dac_indexed[idx] = value;
-    LOG_OBJ(m->dev->object, 4, "Mach64: RGB514[$%04X] = $%02X", idx, value);
-}
-
-// DAC_REGS is one 32-bit register whose four BYTE lanes are separate DAC
-// cells, so it is read and written a lane at a time; the dword paths below
-// assemble and dissect around these.
-static uint8_t gp_dac_read_lane(mach64_t *m, uint32_t lane, bool peek);
-static void gp_dac_write_lane(mach64_t *m, uint32_t lane, uint8_t value);
-
-// The palette data cell: the current entry's R, G or B byte; the guest's read
-// (`peek` false) then steps the cursor, and after B moves to the next entry.
-static uint8_t dac_palette_data_read(mach64_t *m, bool peek) {
-    uint8_t comp;
-    uint8_t idx = ramdac_seq_read(&m->pal, peek, &comp);
-    return m->clut[idx][comp];
-}
-
-// The palette data cell written: R, G, B latch, and the entry is stored on B
-// (display_ramdac.h) before the index moves on.  Both DACs' cell.
-static void dac_palette_data_write(mach64_t *m, uint8_t value) {
-    uint8_t idx;
-    if (!ramdac_seq_write(&m->pal, value, &idx))
-        return;
-    memcpy(m->clut[idx], m->pal.pending, 3);
-    LOG_OBJ(m->dev->object, 5, "Mach64: CLUT[$%02X] = %02X %02X %02X", idx, m->clut[idx][0], m->clut[idx][1],
-            m->clut[idx][2]);
-    mach64_clut_changed(m);
-}
-
-static uint8_t mach64_dac_read_lane(mach64_t *m, uint32_t lane, bool peek) {
-    if (m->gp)
-        return gp_dac_read_lane(m, lane, peek);
-    switch (mach64_dac_rs(m, lane)) {
-    case 0: // palette address (write mode)
-    case 3: // palette address (read mode)
-        return ramdac_seq_addr(&m->pal);
-    case 1: // palette data — R, G, B, then the entry auto-advances
-        return dac_palette_data_read(m, peek);
-    case 2:
-        return m->dac_pixel_mask;
-    case 4:
-        return (uint8_t)(m->dac_index & 0xFFu);
-    case 5:
-        return (uint8_t)(m->dac_index >> 8);
-    case 6:
-        return mach64_dac_indexed_read(m);
-    default: // RS 111 — index control (auto-increment)
-        return m->dac_indexed[0x07];
-    }
-}
-
-static void mach64_dac_write_lane(mach64_t *m, uint32_t lane, uint8_t value) {
-    if (m->gp) {
-        gp_dac_write_lane(m, lane, value);
-        return;
-    }
-    LOG_OBJ(m->dev->object, 5, "Mach64: DAC cell RS=%u (lane %u) = $%02X", mach64_dac_rs(m, lane), lane, value);
-    switch (mach64_dac_rs(m, lane)) {
-    case 0:
-    case 3:
-        ramdac_seq_set_waddr(&m->pal, value);
-        return;
-    case 1:
-        dac_palette_data_write(m, value);
-        return;
-    case 2:
-        // The card's FCode sets this to $FF (no masking) at bring-up.
-        m->dac_pixel_mask = value;
-        return;
-    case 4:
-        m->dac_index_lo = value;
-        m->dac_index = (uint16_t)((m->dac_index & 0xFF00u) | value);
-        return;
-    case 5:
-        m->dac_index = (uint16_t)(((uint16_t)value << 8) | m->dac_index_lo);
-        return;
-    case 6:
-        mach64_dac_indexed_write(m, value);
-        return;
-    default:
-        m->dac_indexed[0x07] = value;
-        return;
-    }
-}
-
-// The four cells in lane order.  The guest's read steps the palette cursor
-// at lane 1 (palette data) before lane 3 reads it back (the read-mode
-// address, RS 011, or the Rage Pro's read index), so a peek, which leaves
-// the cursor alone, reports lane 3 as that read would: one entry on when the
-// data read finishes an entry.
-static uint32_t mach64_dac_read(mach64_t *m, bool peek) {
-    uint32_t v = 0;
-    for (uint32_t lane = 0; lane < 4; lane++)
-        v |= (uint32_t)mach64_dac_read_lane(m, lane, peek) << (8u * lane);
-    bool data_at_1 = m->gp || mach64_dac_rs(m, 1) == 1;
-    bool addr_at_3 = m->gp || mach64_dac_rs(m, 3) == 3;
-    if (peek && data_at_1 && addr_at_3 && m->pal.phase == 2)
-        v = (v & 0x00FFFFFFu) | ((uint32_t)(uint8_t)(ramdac_seq_addr(&m->pal) + 1u) << 24);
-    return v;
-}
-
-static void mach64_dac_write(mach64_t *m, uint32_t value) {
-    for (uint32_t lane = 0; lane < 4; lane++)
-        mach64_dac_write_lane(m, lane, (uint8_t)(value >> (8u * lane)));
-}
-
-// ============================================================
-// The Rage Pro's own block-0 behaviour
-// ============================================================
-
-// The three Apple sense lines as the chip reads them back through GP_IO.
-// A line whose direction bit is set is an output and reads what is driven
-// on it; an input reads the monitor's strap, with the other lines' drive
-// applied exactly as the GX's DAC_MON_ID pins (mach64_mon_id_state) —
-// Apple's sense circuit is the same three wires whichever chip reads them.
-// The guest's read (`peek` false) also latches the driven-pin set as the
-// sense direction; a peek computes the same pin levels without latching it.
-static uint32_t gp_gpio_read(mach64_t *m, bool peek) {
-    uint32_t v = m->reg[DW_GP_IO];
-    uint32_t dir = (v >> GPIO_DIR_SHIFT) & GPIO_SENSE_MASK;
-    uint8_t pins_driven = (uint8_t)(((dir & GPIO_SENSE_A) ? 4u : 0u) | ((dir & GPIO_SENSE_B) ? 2u : 0u) |
-                                    ((dir & GPIO_SENSE_C) ? 1u : 0u));
-    uint8_t state = 7u;
-    if (pins_driven == 0 || pins_driven == 1 || pins_driven == 2 || pins_driven == 4) {
-        if (!peek)
-            m->mon_id_dir = pins_driven;
-        state = mach64_mon_id_state_dir(m, pins_driven);
-    }
-    uint32_t in =
-        ((state & 4u) ? GPIO_SENSE_A : 0u) | ((state & 2u) ? GPIO_SENSE_B : 0u) | ((state & 1u) ? GPIO_SENSE_C : 0u);
-    uint32_t data = (v & dir) | (in & ~dir & GPIO_SENSE_MASK);
-    return (v & ~GPIO_SENSE_MASK) | data;
-}
-
-static bool gp_reg_read(mach64_t *m, int dw, uint32_t *out, bool peek) {
-    switch (dw) {
-    case DW_CONFIG_CHIP_ID:
-        *out = RAGEPRO_CHIP_ID;
-        return true;
-    case DW_CONFIG_CNTL_GP:
-        // The aperture arrangement is fixed on PCI: "always 2x8 MB", its
-        // location "fixed by the PCI configuration space" (RRG p. 44).
-        *out = RAGEPRO_CONFIG_CNTL;
-        return true;
-    case DW_DAC_CNTL:
-        // No monitor-ID pins here (they moved to GP_IO): a plain latch.
-        *out = m->reg[DW_DAC_CNTL];
-        return true;
-    case DW_GP_IO:
-        *out = gp_gpio_read(m, peek);
-        return true;
-    case DW_GUI_STAT:
-        // Engine idle, and FIFO_CNT (bits 25:16) — the number of empty
-        // command-FIFO entries, "less than or equal to 32" on the 3D RAGE
-        // family (RRG 3D RAGE p. 4-106) — says the whole FIFO is free.
-        // ATI's Mac accelerator waits on this count, not on FIFO_STAT:
-        // `while (((GUI_STAT >> 16) & $3FF) < n);` hangs on a 0 here.
-        *out = GUI_STAT_FIFO_FREE << 16;
-        return true;
-    case DW_CLOCK_CNTL:
-        *out = (m->reg[DW_CLOCK_CNTL] & ~(0xFFu << CLOCK_PLL_DATA_SHIFT)) |
-               ((uint32_t)m->pll[CLOCK_PLL_ADDR(m->reg[DW_CLOCK_CNTL])] << CLOCK_PLL_DATA_SHIFT);
-        return true;
-    default:
-        return false;
-    }
-}
-
-static bool gp_reg_write(mach64_t *m, int dw, uint32_t value) {
-    switch (dw) {
-    case DW_CONFIG_CHIP_ID:
-    case DW_CONFIG_STAT0:
-    case DW_CONFIG_CNTL_GP:
-        LOG_OBJ(m->dev->object, 1, "Rage Pro: write to read-only register (dword $%02X) = $%08X — ignored", dw, value);
-        return true;
-    case DW_DAC_CNTL:
-        m->reg[DW_DAC_CNTL] = value;
-        mach64_clut_changed(m); // DAC_8BIT_EN rescales the palette
-        return true;
-    case DW_GP_IO: {
-        m->reg[DW_GP_IO] = value;
-        uint32_t dir = (value >> GPIO_DIR_SHIFT) & GPIO_SENSE_MASK;
-        uint8_t driven = (uint8_t)(((dir & GPIO_SENSE_A) ? 4u : 0u) | ((dir & GPIO_SENSE_B) ? 2u : 0u) |
-                                   ((dir & GPIO_SENSE_C) ? 1u : 0u));
-        if (driven == 0 || driven == 1 || driven == 2 || driven == 4) {
-            m->mon_id_dir = driven;
-            mach64_sense_step(m);
-        }
-        return true;
-    }
-    case DW_CLOCK_CNTL:
-        // A write with PLL_WR_EN set stores byte 2 into the PLL register
-        // PLL_ADDR names.  Drivers set the address (byte 1) and then the
-        // data (byte 2) with two byte stores; the first carries the old
-        // data byte, which the second then overwrites.
-        m->reg[DW_CLOCK_CNTL] = value;
-        if (value & CLOCK_PLL_WR_EN) {
-            uint32_t a = CLOCK_PLL_ADDR(value);
-            m->pll[a] = (uint8_t)(value >> CLOCK_PLL_DATA_SHIFT);
-            LOG_OBJ(m->dev->object, 4, "Rage Pro: PLL[%u] = $%02X", a, m->pll[a]);
-        }
-        return true;
-    case DW_MEM_CNTL:
-        if ((value & 0xFu) != mach64_mem_size_code(m))
-            LOG_OBJ(m->dev->object, 1, "Rage Pro: MEM_CNTL wrote MEM_SIZE=%u; this chip has %u MB — keeping %u",
-                    value & 0xFu, m->vram_size >> 20, mach64_mem_size_code(m));
-        m->reg[DW_MEM_CNTL] = (value & ~0xFu) | mach64_mem_size_code(m);
-        return true;
-    default:
-        return false;
-    }
-}
-
-// The integrated palette DAC (RRG p. 67; PRG p. 30): DAC_REGS' four byte
-// lanes are the write index, the data port (R, G, B, then the entry
-// auto-advances), the pixel mask and the read index.
-static uint8_t gp_dac_read_lane(mach64_t *m, uint32_t lane, bool peek) {
-    switch (lane & 3u) {
-    case 0:
-    case 3:
-        return ramdac_seq_addr(&m->pal);
-    case 1:
-        return dac_palette_data_read(m, peek);
-    default:
-        return m->dac_pixel_mask;
-    }
-}
-
-static void gp_dac_write_lane(mach64_t *m, uint32_t lane, uint8_t value) {
-    switch (lane & 3u) {
-    case 0:
-    case 3:
-        ramdac_seq_set_waddr(&m->pal, value);
-        return;
-    case 1:
-        dac_palette_data_write(m, value);
-        return;
-    default:
-        m->dac_pixel_mask = value;
-        return;
-    }
-}
-
-// ============================================================
 // The aperture
 // ============================================================
 
 // MEM_CNTL's MEM_SIZE encoding for the buffer this card actually has.
-static uint32_t mach64_mem_size_code(const mach64_t *m) {
+uint32_t mach64_mem_size_code(const mach64_t *m) {
     if (m->gp) {
         // The 4-bit field of the DSP-era parts: n < 8 is (n+1) x 512 KB,
         // 8..11 is (n-3) MB, 12 and up (n-7) x 2 MB — so 2 MB = 3,
@@ -1320,1077 +545,6 @@ static void mach64_aperture_changed(mach64_t *m) {
     }
     LOG_OBJ(m->dev->object, 2, "Mach64: aperture %s: %u MB at BAR0 base $%08X, register alias at +$%06X",
             size ? "enabled" : "DISABLED", size >> 20, bar0, mach64_mmio_offset(m));
-}
-
-// ============================================================
-// The draw engine
-// ============================================================
-//
-// The first design reasoned this could stay store-and-readback: classic
-// Mac OS draws through QuickDraw into the framebuffer, and the accelerated
-// paths were expected to come from the separately installed ATI Graphics
-// Accelerator extension, with the in-ROM ndrv being a display driver only.
-//
-// The first System 7.6 boot disproved that.  The ndrv issues a steady
-// stream of engine operations — 3 467 register writes in a 200 M
-// instruction window, overwhelmingly solid rectangle fills — and with the
-// engine inert the desktop came up with the startup splash still painted
-// over it, because the regions the driver clears through the blitter never
-// cleared.  So the engine is modelled, from the register traffic the
-// driver actually produces:
-//
-//   DP_FRGD_CLR / DP_BKGD_CLR   the colours
-//   DP_SRC                      which generator feeds the foreground
-//   DP_MIX                      the raster op (7 = source, plain overwrite)
-//   DST_OFF_PITCH               destination base and pitch — the SAME
-//                               $14100040 the CRTC uses, which independently
-//                               confirms the field split in mach64_update()
-//   DST_Y_X, DST_HEIGHT_WIDTH   the trajectory
-//
-// The TRIGGER is whichever write supplies DST_WIDTH.  That is not a guess:
-// the trace shows both shapes, `DST_Y_X` then `DST_HEIGHT_WIDTH` for a
-// rectangle, and `DST_HEIGHT` once then `DST_Y_X`/`DST_WIDTH` repeatedly
-// for a run of single-pixel-tall lines.  Treating DST_Y_X as the trigger
-// would fire every operation twice, once with a stale size.
-
-// A destination or source surface, decoded from an OFF_PITCH register.
-// Same layout as CRTC_OFF_PITCH: pitch in bits 31:22 (pixels / 8), offset
-// in bits 19:0 (units of 8 bytes).
-typedef struct mach64_surface {
-    uint32_t base; // byte offset into VRAM
-    uint32_t pitch; // bytes per row
-} mach64_surface_t;
-
-static mach64_surface_t mach64_surface(const mach64_t *m, int off_pitch_dw, uint32_t bpp) {
-    uint32_t v = m->reg[off_pitch_dw];
-    mach64_surface_t s;
-    s.base = (v & 0xFFFFFu) * 8u;
-    s.pitch = ((v >> 22) & 0x3FFu) * 8u * bpp;
-    return s;
-}
-
-// Byte address of a pixel, or -1 when it falls outside VRAM.
-static int64_t mach64_pixel_at(const mach64_t *m, const mach64_surface_t *s, uint32_t x, uint32_t y, uint32_t bpp) {
-    uint64_t off = (uint64_t)s->base + (uint64_t)y * s->pitch + (uint64_t)x * bpp;
-    if (off + bpp > m->vram_size)
-        return -1;
-    return (int64_t)off;
-}
-
-// The pixel ALU (PRG, "Source and Destination Mixing Logic").  Every
-// function in ATI's table, so nothing has to be approximated by "source".
-static uint32_t mach64_mix(uint32_t fn, uint32_t s, uint32_t d, uint32_t bpp) {
-    switch (fn) {
-    case 0x0:
-        return ~d;
-    case 0x1:
-        return 0u;
-    case 0x2:
-        return ~0u;
-    case 0x3:
-        return d;
-    case 0x4:
-        return ~s;
-    case 0x5:
-        return d ^ s;
-    case 0x6:
-        return (~d) ^ s;
-    case 0x7:
-        return s;
-    case 0x8:
-        return (~d) | (~s);
-    case 0x9:
-        return d | (~s);
-    case 0xA:
-        return (~d) | s;
-    case 0xB:
-        return d | s;
-    case 0xC:
-        return d & s;
-    case 0xD:
-        return (~d) & s;
-    case 0xE:
-        return d & (~s);
-    case 0xF:
-        return (~d) & (~s);
-    case DP_MIX_AVERAGE: {
-        // (D+S) >> 1 with DP_CHAIN_MSK breaking the carry chain.  At every
-        // depth this model renders, the documented mask value breaks it at
-        // byte boundaries, so a per-byte average IS the specified result.
-        uint32_t out = 0;
-        for (uint32_t i = 0; i < bpp; i++) {
-            uint32_t sh = 8u * i;
-            uint32_t avg = ((((s >> sh) & 0xFFu) + ((d >> sh) & 0xFFu)) >> 1) & 0xFFu;
-            out |= avg << sh;
-        }
-        return out;
-    }
-    default:
-        return s;
-    }
-}
-
-// Read one pixel out of VRAM (big-endian bytes) as a value.
-static uint32_t mach64_get_pixel(const mach64_t *m, int64_t at, uint32_t bpp) {
-    uint32_t v = 0;
-    for (uint32_t i = 0; i < bpp; i++)
-        v = (v << 8) | m->vram[at + i];
-    return v;
-}
-
-static void mach64_put_pixel(mach64_t *m, int64_t at, uint32_t colour, uint32_t bpp, uint32_t mask) {
-    for (uint32_t i = 0; i < bpp; i++) {
-        // The framebuffer is big-endian bytes; the colour registers hold the
-        // pixel value little-endian-wise, so byte i of an n-byte pixel is
-        // value bits 8*(n-1-i).
-        uint32_t shift = 8u * (bpp - 1u - i);
-        uint8_t mbyte = (uint8_t)(mask >> shift);
-        if (!mbyte)
-            continue;
-        uint8_t *dst = &m->vram[at + i];
-        *dst = (uint8_t)((*dst & ~mbyte) | ((colour >> shift) & mbyte));
-    }
-}
-
-// One axis of the source trajectory.  Both axes are walked the same way;
-// only which registers feed them differs.
-//
-// General pattern (trajectory 3): the source restarts at `start` every
-// `len1` steps, so a small block tiles across a larger destination.
-//
-// General pattern with rotation (trajectory 4): the pattern block is
-// `len2` wide/tall and begins at `rot` (SRC_X_START / SRC_Y_START, "pattern
-// source X start for pattern rotation", RRG p. 3-96/3-98).  `len1` is NOT
-// the block's size here — it is "the horizontal distance (in pixels) from
-// DST_X to the right edge of a pattern block" (SRC_WIDTH1, RRG p. 3-93; the
-// same wording for SRC_HEIGHT1 and DST_Y on p. 3-88).  So the first `len1`
-// steps consume the tail of the block starting at `start`, and from then on
-// the source cycles over the whole block with period `len2`.  That is what
-// lets QuickDraw's desktop pattern keep its phase: the driver rotates the
-// tile instead of moving the destination.
-//
-// (For every operation this driver issues the two regions are contiguous —
-// start + len1 == rot + len2 — so the alternative reading, in which the
-// pair repeats as a unit, produces exactly the same walk.  This one is
-// chosen because it matches the RRG's description of len1 as a one-off
-// distance and needs only a counter and a comparator in hardware.)
-typedef struct mach64_axis {
-    uint32_t start; // SRC_X / SRC_Y
-    uint32_t len1; // SRC_WIDTH1 / SRC_HEIGHT1
-    uint32_t rot; // SRC_X_START / SRC_Y_START
-    uint32_t len2; // SRC_WIDTH2 / SRC_HEIGHT2
-    bool rotate;
-    bool reverse; // the destination walks this axis backwards, so we do too
-} mach64_axis_t;
-
-// The source trajectory's DIRECTION is not its own: for a rectangular
-// destination "SRC_X_DIR and SRC_Y_DIR track DST_X_DIR@DST_CNTL and
-// DST_Y_DIR@DST_CNTL" (PRG, Source Trajectories 2, 3 and 4 — the sentence
-// is repeated verbatim for each).  Both coordinates then name the FAR edge
-// of their rectangle and count inward.
-//
-// Getting this wrong is invisible until something overlaps.  A driver
-// scrolling a window DOWN copies upward-to-the-left and can walk forwards;
-// scrolling BACK UP it must copy in the opposite order or it overwrites
-// rows it has not read yet — so it clears the direction bits, and a model
-// that walks the source forwards regardless reads from entirely the wrong
-// place.  One pixel comes out right, the one at the starting corner where
-// n == 0, which is why the first scroll of a fresh window looks fine.
-static uint32_t mach64_axis_at(const mach64_axis_t *a, uint32_t n) {
-    uint32_t base, step;
-    if (a->rotate && a->len2) {
-        base = (n < a->len1) ? a->start : a->rot;
-        step = (n < a->len1) ? n : ((n - a->len1) % a->len2);
-    } else {
-        base = a->start;
-        step = a->len1 ? (n % a->len1) : n;
-    }
-    return a->reverse ? base - step : base + step;
-}
-
-// Everything the pixel loop needs, gathered once per operation.  The
-// streamed host-data path re-gathers it per HOST_DATA write, which is
-// correct: a driver does not change the data path mid-stream, and reading
-// it fresh means the two paths cannot drift apart.
-typedef struct mach64_op {
-    uint32_t bpp;
-    mach64_surface_t dst, src;
-    uint32_t frgd_sel, bkgd_sel, mono_sel;
-    uint32_t frgd_mix, bkgd_mix;
-    uint32_t sc_left, sc_right, sc_top, sc_bottom;
-    uint32_t mask;
-    mach64_traj_t traj;
-    mach64_axis_t sx_axis, sy_axis;
-    uint32_t cmp_fn, cmp_clr, cmp_msk;
-    bool cmp_on_src;
-} mach64_op_t;
-
-static void mach64_op_gather(mach64_t *m, mach64_op_t *op) {
-    // At packed 24 bpp the engine draws in 8 bpp (with its own rotations,
-    // not modelled): a byte a pixel.
-    op->bpp = mach64_bytes_per_pixel(m);
-    if (op->bpp == 3)
-        op->bpp = 1;
-    op->dst = mach64_surface(m, DW_DST_OFF_PITCH, op->bpp);
-    op->src = mach64_surface(m, DW_SRC_OFF_PITCH, op->bpp);
-    op->frgd_sel = DP_FRGD_SRC(m->reg[DW_DP_SRC]);
-    op->bkgd_sel = DP_BKGD_SRC(m->reg[DW_DP_SRC]);
-    op->mono_sel = DP_MONO_SRC(m->reg[DW_DP_SRC]);
-    op->frgd_mix = DP_FRGD_MIX(m->reg[DW_DP_MIX]);
-    op->bkgd_mix = DP_BKGD_MIX(m->reg[DW_DP_MIX]);
-    op->sc_left = m->reg[DW_SC_LEFT] & 0xFFFFu;
-    op->sc_right = m->reg[DW_SC_RIGHT] & 0xFFFFu;
-    op->sc_top = m->reg[DW_SC_TOP] & 0xFFFFu;
-    op->sc_bottom = m->reg[DW_SC_BOTTOM] & 0xFFFFu;
-    op->mask = m->reg[DW_DP_WRITE_MSK];
-    // Which source trajectory is in force decides whether the source
-    // window wraps at all, and what it wraps to.  Reading SRC_CNTL as a
-    // single "does it wrap" bit is not enough: a plain screen-to-screen
-    // blit would then tile whatever SRC_WIDTH1/SRC_HEIGHT1 happened to
-    // hold from an earlier pattern operation, and a rotated pattern would
-    // lose its phase after the first block.
-    op->traj = mach64_src_traj(m->reg[DW_SRC_CNTL]);
-    bool wraps = op->traj == SRC_TRAJ_PATTERN || op->traj == SRC_TRAJ_PATTERN_ROT;
-    op->sx_axis.start = m->reg[DW_SRC_X] & 0xFFFFu;
-    op->sy_axis.start = m->reg[DW_SRC_Y] & 0xFFFFu;
-    op->sx_axis.len1 = wraps ? m->reg[DW_SRC_WIDTH1] & 0xFFFFu : 0u;
-    op->sy_axis.len1 = wraps ? m->reg[DW_SRC_HEIGHT1] & 0xFFFFu : 0u;
-    op->sx_axis.rot = m->reg[DW_SRC_X_START] & 0xFFFFu;
-    op->sy_axis.rot = m->reg[DW_SRC_Y_START] & 0xFFFFu;
-    op->sx_axis.len2 = m->reg[DW_SRC_WIDTH2] & 0xFFFFu;
-    op->sy_axis.len2 = m->reg[DW_SRC_HEIGHT2] & 0xFFFFu;
-    op->sx_axis.rotate = op->sy_axis.rotate = op->traj == SRC_TRAJ_PATTERN_ROT;
-    // Direction is the destination's (see mach64_axis_at).  DST_CNTL is
-    // authoritative here because GUI_TRAJ_CNTL writes now split into it.
-    op->sx_axis.reverse = (m->reg[DW_DST_CNTL] & DST_X_DIR) == 0;
-    op->sy_axis.reverse = (m->reg[DW_DST_CNTL] & DST_Y_DIR) == 0;
-    op->cmp_fn = CLR_CMP_FN(m->reg[DW_CLR_CMP_CNTL]);
-    op->cmp_clr = m->reg[DW_CLR_CMP_CLR];
-    op->cmp_msk = m->reg[DW_CLR_CMP_MSK];
-    op->cmp_on_src = CLR_CMP_SRC(m->reg[DW_CLR_CMP_CNTL]) != 0;
-}
-
-// The monochrome mux: one bit per pixel, deciding which colour source and
-// which mix this pixel gets (RRG p. 3-40, PRG "Logical Pixel Data Path").
-static bool mach64_mono_bit(mach64_t *m, const mach64_op_t *op, uint32_t x, uint32_t y, uint32_t col, uint32_t row) {
-    switch (op->mono_sel) {
-    case DP_MONO_ALWAYS_1:
-        return true;
-    case DP_MONO_PATTERN: {
-        // An 8 x 8 bit pattern held in PAT_REG0 (rows 0-3) and PAT_REG1
-        // (rows 4-7), addressed by the DESTINATION coordinates — which is
-        // what makes a dithered fill line up across separate operations.
-        uint32_t r = y & 7u;
-        uint32_t word = (r < 4u) ? m->reg[DW_PAT_REG0] : m->reg[DW_PAT_REG1];
-        uint32_t byte = le_lane8(word, r);
-        return ((byte >> (7u - (x & 7u))) & 1u) != 0;
-    }
-    case DP_MONO_BLIT: {
-        // The blit source area read as one bit per pixel — off the source
-        // trajectory, the same walk the colour path uses.
-        int64_t from =
-            mach64_pixel_at(m, &op->src, mach64_axis_at(&op->sx_axis, col), mach64_axis_at(&op->sy_axis, row), op->bpp);
-        return from >= 0 && mach64_get_pixel(m, from, op->bpp) != 0;
-    }
-    default:
-        return true;
-    }
-}
-
-// One pixel through the whole data path: mono mux -> colour mux -> ALU ->
-// colour compare -> write mask.  `mono` is supplied by the caller because
-// the two paths source it differently (pattern/blit versus a host stream).
-static void mach64_emit(mach64_t *m, const mach64_op_t *op, uint32_t x, uint32_t y, uint32_t col, uint32_t row,
-                        bool mono) {
-    if (x < op->sc_left || x > op->sc_right || y < op->sc_top || y > op->sc_bottom) {
-        m->tally.scissor++;
-        return;
-    }
-    int64_t at = mach64_pixel_at(m, &op->dst, x, y, op->bpp);
-    if (at < 0) {
-        m->tally.off_dst++;
-        return;
-    }
-
-    uint32_t colour_sel = mono ? op->frgd_sel : op->bkgd_sel;
-    uint32_t mix = mono ? op->frgd_mix : op->bkgd_mix;
-    uint32_t source;
-    switch (colour_sel) {
-    case DP_SRC_BKGD_CLR:
-        source = m->reg[DW_DP_BKGD_CLR];
-        break;
-    case DP_SRC_BLIT: {
-        uint32_t sx = mach64_axis_at(&op->sx_axis, col);
-        uint32_t sy = mach64_axis_at(&op->sy_axis, row);
-        int64_t from = mach64_pixel_at(m, &op->src, sx, sy, op->bpp);
-        if (from < 0) {
-            m->tally.off_src++;
-            return;
-        }
-        source = mach64_get_pixel(m, from, op->bpp);
-        break;
-    }
-    case DP_SRC_HOST:
-        source = m->host_op.pixel; // colour host data (mach64_host_feed_colour)
-        break;
-    case DP_SRC_FRGD_CLR:
-    case DP_SRC_PATTERN:
-    default:
-        source = m->reg[DW_DP_FRGD_CLR];
-        break;
-    }
-
-    uint32_t dest = mach64_get_pixel(m, at, op->bpp);
-    // A TRUE comparison leaves the destination as it is.
-    if (op->cmp_fn == CLR_CMP_NE || op->cmp_fn == CLR_CMP_EQ) {
-        uint32_t probe = (op->cmp_on_src ? source : dest) & op->cmp_msk;
-        bool equal = probe == (op->cmp_clr & op->cmp_msk);
-        if ((op->cmp_fn == CLR_CMP_EQ) == equal) {
-            m->tally.vetoed++;
-            return;
-        }
-    } else if (op->cmp_fn == CLR_CMP_TRUE) {
-        m->tally.vetoed++;
-        return;
-    }
-    m->tally.drawn++;
-    mach64_put_pixel(m, at, mach64_mix(mix, source, dest, op->bpp), op->bpp, op->mask);
-}
-
-// Render the per-operation tally for the log.  Anything other than "all
-// drawn" is worth seeing: a blit that was issued and drew nothing is the
-// failure mode that is hardest to spot from a screenshot.
-static const char *mach64_tally(const mach64_t *m) {
-    static char buf[96];
-    int n = snprintf(buf, sizeof buf, "drew=%u", m->tally.drawn);
-    if (m->tally.scissor)
-        n += snprintf(buf + n, sizeof buf - (size_t)n, " clipped=%u", m->tally.scissor);
-    if (m->tally.off_dst)
-        n += snprintf(buf + n, sizeof buf - (size_t)n, " off-dst=%u", m->tally.off_dst);
-    if (m->tally.off_src)
-        n += snprintf(buf + n, sizeof buf - (size_t)n, " off-src=%u", m->tally.off_src);
-    if (m->tally.vetoed)
-        snprintf(buf + n, sizeof buf - (size_t)n, " vetoed=%u", m->tally.vetoed);
-    return buf;
-}
-
-// Run one trajectory.  `width`/`height` come from whichever register wrote
-// last; everything else is the standing data-path state.
-static void mach64_engine_run(mach64_t *m) {
-    uint32_t width = m->reg[DW_DST_WIDTH] & 0xFFFFu;
-    uint32_t height = m->reg[DW_DST_HEIGHT] & 0xFFFFu;
-    if (!width || !height)
-        return;
-
-    mach64_op_t op;
-    mach64_op_gather(m, &op);
-    memset(&m->tally, 0, sizeof m->tally);
-    if ((op.frgd_mix > 0xFu && op.frgd_mix != DP_MIX_AVERAGE) && !m->mix_warned) {
-        m->mix_warned = true;
-        LOG_OBJ(m->dev->object, 0,
-                "draw engine: DP_MIX foreground function $%02X is not in ATI's table — treating it as "
-                "plain source, which will draw the wrong thing wherever it is used",
-                op.frgd_mix);
-    }
-
-    uint32_t dst_x = m->reg[DW_DST_X] & 0xFFFFu;
-    uint32_t dst_y = m->reg[DW_DST_Y] & 0xFFFFu;
-
-    // A host-fed operation does not draw now: its pixels arrive later, one
-    // HOST_DATA write at a time.  Arm the cursor and return.
-    if (op.mono_sel == DP_MONO_HOST || op.frgd_sel == DP_SRC_HOST || op.bkgd_sel == DP_SRC_HOST) {
-        m->host_op.active = true;
-        m->host_op.x0 = dst_x;
-        m->host_op.y0 = dst_y;
-        m->host_op.w = width;
-        m->host_op.h = height;
-        m->host_op.col = 0;
-        m->host_op.row = 0;
-        LOG_OBJ(m->dev->object, 3, "Mach64: host-data operation armed: %ux%u at (%u,%u)", width, height, dst_x, dst_y);
-        return;
-    }
-
-    uint32_t cntl = m->reg[DW_DST_CNTL];
-    bool x_inc = (cntl & DST_X_DIR) != 0;
-    bool y_inc = (cntl & DST_Y_DIR) != 0;
-    // One DST_WIDTH write can start a 65535 x 65535 trajectory.  Iterate only
-    // the pixels mach64_emit would not reject outright -- inside the scissor,
-    // inside VRAM -- so a large operation clipped down to the screen costs the
-    // screen.  The per-pixel path is unchanged; the rejects are skipped and
-    // counted in bulk.  A surface whose pitch is smaller than its row can
-    // still overdraw the same VRAM without end, so the emitted pixels are also
-    // capped, at twice the pixels VRAM can hold.
-    uint64_t budget = 2u * ((uint64_t)m->vram_size / op.bpp);
-    for (uint32_t row = 0; row < height && budget; row++) {
-        uint32_t y = y_inc ? dst_y + row : dst_y - row;
-        // Columns [c0, c1) whose x lies in [sc_left, sc_right] and whose pixel
-        // is inside VRAM (the offset rises with x, so that is x < xlim).  The
-        // scissor is 16-bit, so a y or x that wrapped below 0 never passes.
-        uint64_t row_off = (uint64_t)op.dst.base + (uint64_t)y * op.dst.pitch;
-        uint64_t xlim = row_off + op.bpp <= m->vram_size ? (m->vram_size - op.bpp - row_off) / op.bpp + 1 : 0;
-        uint64_t lo = op.sc_left, hi = (uint64_t)op.sc_right + 1; // x range [lo, hi)
-        if (hi > xlim)
-            hi = xlim;
-        int64_t c0 = 0, c1 = 0;
-        if (y >= op.sc_top && y <= op.sc_bottom && lo < hi) {
-            if (x_inc) { // x = dst_x + col
-                c0 = (int64_t)lo - dst_x;
-                c1 = (int64_t)hi - dst_x;
-            } else { // x = dst_x - col
-                c0 = (int64_t)dst_x - (int64_t)hi + 1;
-                c1 = (int64_t)dst_x - (int64_t)lo + 1;
-            }
-            if (c0 < 0)
-                c0 = 0;
-            if (c1 > (int64_t)width)
-                c1 = width;
-        }
-        if (c1 < c0)
-            c1 = c0;
-        m->tally.scissor += width - (uint32_t)(c1 - c0); // off-VRAM folded in
-        for (uint32_t col = (uint32_t)c0; col < (uint32_t)c1 && budget; col++, budget--) {
-            uint32_t x = x_inc ? dst_x + col : dst_x - col;
-            bool mono = mach64_mono_bit(m, &op, x, y, col, row);
-            mach64_emit(m, &op, x, y, col, row, mono);
-        }
-    }
-    if (!budget)
-        LOG_OBJ(m->dev->object, 0, "Mach64: %ux%u operation overdraws VRAM past its pixel budget; the rest is dropped",
-                width, height);
-    m->blits++;
-    m->display.fb_dirty = true;
-    if (op.frgd_sel == DP_SRC_BLIT || op.bkgd_sel == DP_SRC_BLIT || op.mono_sel == DP_MONO_BLIT)
-        LOG_OBJ(m->dev->object, 3,
-                "op #%llu %s %ux%u at (%u,%u) dst=$%X/%u BLIT src=(%u,%u) srcsurf=$%X/%u traj=%s "
-                "w1/h1=%ux%u rot=(%u,%u) w2/h2=%ux%u mono=%u frgd=%u/%X bkgd=%u/%X sc=[%u..%u,%u..%u] "
-                "wmask=$%08X cmp=%u/$%08X/$%08X %s",
-                (unsigned long long)m->blits, m->in_context ? "CTX" : "DIR", width, height, dst_x, dst_y, op.dst.base,
-                op.dst.pitch, op.sx_axis.start, op.sy_axis.start, op.src.base, op.src.pitch, mach64_traj_name(op.traj),
-                op.sx_axis.len1, op.sy_axis.len1, op.sx_axis.rot, op.sy_axis.rot, op.sx_axis.len2, op.sy_axis.len2,
-                op.mono_sel, op.frgd_sel, op.frgd_mix, op.bkgd_sel, op.bkgd_mix, op.sc_left, op.sc_right, op.sc_top,
-                op.sc_bottom, op.mask, op.cmp_fn, op.cmp_clr, op.cmp_msk, mach64_tally(m));
-    else
-        LOG_OBJ(
-            m->dev->object, 3,
-            "Mach64: op #%llu %s %ux%u at (%u,%u) dst=$%X/%u mono=%u frgd=%u/%X bkgd=%u/%X clr=$%08X/$%08X wmask=$%08X "
-            "%s",
-            (unsigned long long)m->blits, m->in_context ? "CTX" : "DIR", width, height, dst_x, dst_y, op.dst.base,
-            op.dst.pitch, op.mono_sel, op.frgd_sel, op.frgd_mix, op.bkgd_sel, op.bkgd_mix, m->reg[DW_DP_FRGD_CLR],
-            m->reg[DW_DP_BKGD_CLR], op.mask, mach64_tally(m));
-}
-
-// Feed one dword of host data into the operation in flight.
-//
-// Bit order: DP_BYTE_PIX_ORDER (DP_PIX_WIDTH bit 31) selects MSBit-first
-// (0, the value the driver programs) or LSBit-first within each byte, and
-// bytes are consumed low-address first — which for this little-endian
-// register domain is the dword's low byte first.
-//
-// HOST_CNTL's HOST_BYTE_ALIGN makes consumption jump to the next byte
-// boundary whenever the trajectory steps in Y, so a glyph whose width is
-// not a multiple of 8 still starts each row on a fresh byte.
-// Colour host data: the stream carries pixels, packed at DP_HOST_PIX_WIDTH
-// (DP_PIX_WIDTH bits 18:16, the destination-width encoding), the first
-// pixel in the dword's low-order bytes.  HOST_BIG_ENDIAN_EN (HOST_CNTL bit
-// 1) byte-swaps each 16-bit pixel at 15/16 bpp and the whole dword at 32
-// bpp, so a big-endian host can store its own pixels unconverted (3D RAGE
-// LT PRO Register Reference pp. 5-33, 5-34).  The Mac accelerator draws
-// every alert, button and offscreen copy this way.
-static void mach64_host_feed_colour(mach64_t *m, const mach64_op_t *op, uint32_t host_w, uint32_t value) {
-    uint32_t bytes = host_w == 2u ? 1u : (host_w == 3u || host_w == 4u) ? 2u : host_w == 6u ? 4u : 0u;
-    if (!bytes) {
-        LOG_OBJ(m->dev->object, 1, "Mach64: colour host data at DP_HOST_PIX_WIDTH %u is not modelled — dropped",
-                host_w);
-        return;
-    }
-    if (m->reg[DW_HOST_CNTL] & HOST_CNTL_BIG_ENDIAN_EN) {
-        if (bytes == 2u)
-            value = ((value & 0x00FF00FFu) << 8) | ((value >> 8) & 0x00FF00FFu);
-        else if (bytes == 4u)
-            value = __builtin_bswap32(value);
-    }
-    uint32_t mask = bytes == 4u ? 0xFFFFFFFFu : (1u << (8u * bytes)) - 1u;
-    for (uint32_t i = 0; i < 4u / bytes && m->host_op.active; i++) {
-        m->host_op.pixel = (value >> (8u * bytes * i)) & mask;
-        uint32_t x = m->host_op.x0 + m->host_op.col;
-        uint32_t y = m->host_op.y0 + m->host_op.row;
-        bool mono = op->mono_sel == DP_MONO_ALWAYS_1 || mach64_mono_bit(m, op, x, y, m->host_op.col, m->host_op.row);
-        mach64_emit(m, op, x, y, m->host_op.col, m->host_op.row, mono);
-        if (++m->host_op.col >= m->host_op.w) {
-            m->host_op.col = 0;
-            if (++m->host_op.row >= m->host_op.h) {
-                m->host_op.active = false;
-                m->blits++;
-                m->display.fb_dirty = true;
-                LOG_OBJ(m->dev->object, 3, "Mach64: op #%llu HOST colour %ux%u at (%u,%u) dst=$%X/%u",
-                        (unsigned long long)m->blits, m->host_op.w, m->host_op.h, m->host_op.x0, m->host_op.y0,
-                        op->dst.base, op->dst.pitch);
-            }
-        }
-    }
-}
-
-// One dword into the operation in flight, `op` its gathered state.
-static void mach64_host_feed_op(mach64_t *m, const mach64_op_t *op, uint32_t value) {
-    uint32_t host_w = (m->reg[DW_DP_PIX_WIDTH] >> 16) & 7u;
-    if (host_w && op->mono_sel != DP_MONO_HOST) {
-        mach64_host_feed_colour(m, op, host_w, value);
-        return;
-    }
-    bool lsb_first = (m->reg[DW_DP_PIX_WIDTH] & 0x80000000u) != 0;
-    bool byte_align = (m->reg[DW_HOST_CNTL] & 0x1u) != 0;
-
-    for (uint32_t bit = 0; bit < 32u && m->host_op.active; bit++) {
-        uint32_t byte = bit >> 3;
-        uint32_t within = bit & 7u;
-        uint32_t shift = 8u * byte + (lsb_first ? within : (7u - within));
-        bool mono = ((value >> shift) & 1u) != 0;
-
-        uint32_t x = m->host_op.x0 + m->host_op.col;
-        uint32_t y = m->host_op.y0 + m->host_op.row;
-        mach64_emit(m, op, x, y, m->host_op.col, m->host_op.row, mono);
-
-        if (++m->host_op.col >= m->host_op.w) {
-            m->host_op.col = 0;
-            if (++m->host_op.row >= m->host_op.h) {
-                m->host_op.active = false;
-                m->blits++;
-                m->display.fb_dirty = true;
-                LOG_OBJ(m->dev->object, 3, "Mach64: op #%llu HOST %ux%u at (%u,%u) dst=$%X/%u",
-                        (unsigned long long)m->blits, m->host_op.w, m->host_op.h, m->host_op.x0, m->host_op.y0,
-                        op->dst.base, op->dst.pitch);
-                return;
-            }
-            if (byte_align)
-                bit = ((bit >> 3) + 1u) * 8u - 1u; // resume on a byte boundary
-        }
-    }
-}
-
-static void mach64_host_feed(mach64_t *m, uint32_t value) {
-    if (!m->host_op.active)
-        return;
-    mach64_op_t op;
-    mach64_op_gather(m, &op);
-    mach64_host_feed_op(m, &op, value);
-}
-
-// Several dwords of host data at once -- a cache line's worth through
-// aux_write_line -- with the operation's state gathered once.  Host data
-// moves nothing that mach64_op_gather reads, so it is the same for each.
-static void mach64_host_feed_n(mach64_t *m, const uint32_t *values, uint32_t n) {
-    if (!m->host_op.active)
-        return;
-    mach64_op_t op;
-    mach64_op_gather(m, &op);
-    for (uint32_t i = 0; i < n && m->host_op.active; i++)
-        mach64_host_feed_op(m, &op, values[i]);
-}
-
-// ============================================================
-// Draw-engine contexts
-// ============================================================
-//
-// The mach64 can reload its whole draw-engine state from a 64-DWORD block
-// in video memory with a single register write, optionally initiating a
-// draw in the same operation (PRG, "Draw Engine Contexts").  System 7.6's
-// ATI accelerator uses this almost exclusively: one boot issues 941
-// CONTEXT_LOAD_CNTL writes against just 8 DP_SRC and 4 DP_MIX writes — and
-// those twelve are all at init, in a write-pattern / write-zero register
-// test that ENDS ON ZERO.  So without this, the data-path selectors sit at
-// zero for the whole session and every operation runs as "background
-// colour, mix 0 = not D" — an invert.  The desktop erase is one of them,
-// which is why the startup splash used to survive on screen.
-//
-// Every part of this is from a primary source rather than inferred:
-//   * the field layout — RRG p. 3-15, and ATI's own SDK constants;
-//   * the block layout — the PRG's DWORD-offset table, reproduced below;
-//   * the mask rule — "bit N inhibits DWORD N, except CONTEXT_MASK and
-//     CONTEXT_LOAD_CNTL which are always loaded" (PRG);
-//   * the address arithmetic — "64 DWORD chunks in reverse order from top
-//     of memory", verified against two blocks found in live VRAM: pointer
-//     $4008 lands on $1FF700 and $4028 on $1FD700, both of which hold
-//     DP_MIX = $00070007 at DWORD $16, the value the driver programmed at
-//     init and never wrote again.
-
-// Apply one context DWORD to the register file.  This deliberately does
-// NOT go through mach64_engine_write: a context load sets the trajectory
-// registers, it does not trigger a draw — the COMMAND does that.
-static void mach64_context_apply(mach64_t *m, uint32_t index, uint32_t v) {
-    switch (index) {
-    case 0x02:
-        m->reg[DW_DST_OFF_PITCH] = v;
-        break;
-    case 0x03:
-        m->reg[DW_DST_X] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_DST_Y] = v & 0xFFFFu;
-        break;
-    case 0x04:
-        m->reg[DW_DST_WIDTH] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_DST_HEIGHT] = v & 0xFFFFu;
-        break;
-    case 0x08:
-        m->reg[DW_SRC_OFF_PITCH] = v;
-        break;
-    case 0x09:
-        m->reg[DW_SRC_X] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_Y] = v & 0xFFFFu;
-        break;
-    case 0x0A:
-        m->reg[DW_SRC_WIDTH1] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_HEIGHT1] = v & 0xFFFFu;
-        break;
-    case 0x0B:
-        m->reg[DW_SRC_X_START] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_Y_START] = v & 0xFFFFu;
-        break;
-    case 0x0C:
-        m->reg[DW_SRC_WIDTH2] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_HEIGHT2] = v & 0xFFFFu;
-        break;
-    case 0x0D:
-        m->reg[DW_PAT_REG0] = v;
-        break;
-    case 0x0E:
-        m->reg[DW_PAT_REG1] = v;
-        break;
-    case 0x0F:
-        m->reg[DW_SC_RIGHT] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_SC_LEFT] = v & 0xFFFFu;
-        break;
-    case 0x10:
-        m->reg[DW_SC_BOTTOM] = (v >> 16) & 0xFFFFu;
-        m->reg[DW_SC_TOP] = v & 0xFFFFu;
-        break;
-    case 0x11:
-        m->reg[DW_DP_BKGD_CLR] = v;
-        break;
-    case 0x12:
-        m->reg[DW_DP_FRGD_CLR] = v;
-        break;
-    case 0x13:
-        m->reg[DW_DP_WRITE_MSK] = v;
-        break;
-    case 0x15:
-        m->reg[DW_DP_PIX_WIDTH] = v;
-        break;
-    case 0x16:
-        m->reg[DW_DP_MIX] = v;
-        break;
-    case 0x17:
-        m->reg[DW_DP_SRC] = v;
-        break;
-    case 0x18:
-        m->reg[DW_CLR_CMP_CLR] = v;
-        break;
-    case 0x19:
-        m->reg[DW_CLR_CMP_MSK] = v;
-        break;
-    case 0x1A:
-        m->reg[DW_CLR_CMP_CNTL] = v;
-        break;
-    case 0x1B:
-        m->reg[DW_GUI_TRAJ_CNTL] = v;
-        m->reg[DW_DST_CNTL] = v & 0xFFFFu;
-        m->reg[DW_SRC_CNTL] = (v >> GUI_TRAJ_SRC_SHIFT) & 0x1Fu;
-        break;
-    default:
-        break; // Bresenham terms, chain mask, reserved
-    }
-}
-
-// The byte swap between the two views of VRAM: the XOR that turns an
-// offset in the big-endian view (the one m->vram holds) into the same byte
-// in the chip's own little-endian order, per MEM_PIX_WIDTH (0 at 8 bpp, 1
-// at 15/16 bpp, 3 at 24/32 bpp).  Both the GX's and the Rage Pro's drivers
-// program MEM_PIX_WIDTH alongside CRTC_PIX_WIDTH on every mode set.
-static uint32_t mach64_aper_swap(const mach64_t *m) {
-    switch ((m->reg[DW_MEM_CNTL] >> 24) & 7u) { // MEM_PIX_WIDTH
-    case CRTC_PIX_15BPP:
-    case CRTC_PIX_16BPP:
-        return 1;
-    case CRTC_PIX_24BPP:
-    case CRTC_PIX_32BPP:
-        return 3;
-    default:
-        return 0;
-    }
-}
-
-// A context DWORD out of VRAM.  The blocks are register images, so the
-// chip reads them LITTLE-endian out of its own byte order — confirmed by
-// DWORD $16 reading back as the $00070007 the driver wrote to DP_MIX.
-// m->vram holds the big-endian view the Mac driver writes through, which
-// is the chip's order swapped within each pixel of MEM_PIX_WIDTH, so the
-// swap is undone first.  At 8 bpp the two orders are the same; at 15/16
-// and 32 bpp, reading the bytes as they lie made every context load
-// garbage ($08C80000 read as $C8080000) and the desktop broke the moment
-// the depth went past 256 colours.
-static uint32_t mach64_context_dword(const mach64_t *m, uint32_t base, uint32_t index) {
-    uint32_t at = base + index * 4u;
-    if (at + 4u > m->vram_size)
-        return 0;
-    uint32_t swap = mach64_aper_swap(m); // within a dword, so `at ^ swap` stays inside it
-    uint32_t v = 0;
-    for (uint32_t i = 0; i < 4; i++)
-        v |= (uint32_t)m->vram[(at + i) ^ swap] << (8u * i); // byte i of the chip's order
-    return v;
-}
-
-static void mach64_context_load(mach64_t *m, uint32_t value) {
-    // Contexts may be CHAINED: each loaded block carries its own
-    // CONTEXT_LOAD_CNTL entry, and the chain runs until one is a no-op.
-    // Bound the walk so a corrupt block cannot hang the emulator.
-    for (int hop = 0; hop < 64; hop++) {
-        if (value & CTX_DISABLE)
-            return;
-        uint32_t cmd = CTX_CMD(value);
-        if (cmd == CTX_CMD_NONE)
-            return;
-        // "64 DWORD chunks in reverse order from top of memory", wrapping
-        // within video memory.
-        uint32_t ptr = CTX_PTR(value);
-        uint32_t base = (m->vram_size - ((ptr + 1u) * CTX_BLOCK_DWORDS * 4u)) % m->vram_size;
-        base &= ~0xFFu;
-
-        uint32_t mask = mach64_context_dword(m, base, 0);
-        for (uint32_t i = 2; i < 0x1Cu; i++) {
-            if (!(mask & (1u << i)))
-                continue; // the block's own mask inhibits this DWORD
-            mach64_context_apply(m, i, mach64_context_dword(m, base, i));
-        }
-        LOG_OBJ(m->dev->object, 3,
-                "Mach64: context load: ptr $%04X -> VRAM +$%06X mask $%08X cmd %u (DP_MIX $%08X DP_SRC $%08X)", ptr,
-                base, mask, cmd, m->reg[DW_DP_MIX], m->reg[DW_DP_SRC]);
-
-        // A context command only draws if the BLOCK supplies the operands
-        // that draw needs — the trajectory for a fill, the Bresenham terms
-        // for a line.  This is not a licence taken with ATI's encoding; it
-        // is what the driver's own context masks force.  System 7.6's
-        // accelerator uses exactly two blocks:
-        //
-        //   $08C80000 (920x)  DP_WRITE_MASK, DP_MIX, DP_SRC, GUI_TRAJ_CNTL
-        //   $00018000  (21x)  SC_LEFT_RIGHT, SC_TOP_BOTTOM
-        //
-        // Neither carries DST_Y_X, DST_HEIGHT_WIDTH or DST_BRES_ERR/INC/DEC,
-        // and the driver never writes the Bresenham registers directly
-        // either.  A "load and initiate line" with no start point and no
-        // error terms would scribble on real silicon exactly as it does
-        // here — drawing them produced diagonal streaks across the whole
-        // desktop — so these are state loads whose command field this model
-        // does not fully understand.  Loading and not drawing is what the
-        // hardware visibly does; guessing new meanings for the command bits
-        // to justify it would be worse.
-        bool has_fill_traj = (mask & (1u << 4)) != 0;
-        bool has_line_terms = (mask & (7u << 5)) != 0;
-        if (cmd == CTX_CMD_FILL && has_fill_traj) {
-            m->in_context = true;
-            mach64_engine_run(m);
-            m->in_context = false;
-        } else if (cmd == CTX_CMD_LINE && has_line_terms) {
-            m->in_context = true;
-            mach64_engine_line(m);
-            m->in_context = false;
-        } else if (cmd != CTX_CMD_LOAD && !m->bres_warned) {
-            m->bres_warned = true;
-            LOG_OBJ(m->dev->object, 1,
-                    "context load: command %u asks for a draw but the block's mask $%08X supplies no "
-                    "trajectory, so it is loaded without drawing",
-                    cmd, mask);
-        }
-        // The CONTEXT_LOAD_CNTL entry continues or halts the chain.
-        value = mach64_context_dword(m, base, 0x1C);
-    }
-    LOG_OBJ(m->dev->object, 1, "Mach64: context chain exceeded 64 hops — stopping");
-}
-
-// ============================================================
-// Bresenham lines
-// ============================================================
-//
-// Every one of the 941 context loads System 7.6's accelerator issues in a
-// boot is CONTEXT_LOAD_AND_DO_LINE — not one is a fill — so with lines
-// unimplemented the whole of that traffic drew nothing.
-//
-// The algorithm is ATI's, from the PRG's "Line Draw" section:
-//
-//     DST_BRES_ERR = 2 * min(|dx|,|dy|) - max(|dx|,|dy|)
-//     DST_BRES_INC = 2 * min(|dx|,|dy|)
-//     DST_BRES_DEC = 2 * [min(|dx|,|dy|) - max(|dx|,|dy|)]
-//     DST_BRES_LNTH = pixel count          (aliased to DST_WIDTH)
-//
-// with the direction and major-axis bits in DST_CNTL / GUI_TRAJ_CNTL.  The
-// terms are 18-bit and signed, and ATI's own sample writes DEC as
-// `0x3ffff - 2*(large-small)` — a ONE'S complement, so a sign-extended
-// read is one less than the true negative term.  That one-pixel bias is
-// invisible for the axis-aligned lines this driver actually draws (a
-// horizontal line has min = 0, so INC = 0 and the error never turns over),
-// and it is ATI's own encoding rather than something to second-guess.
-
-// Sign-extend one of the 18-bit Bresenham terms.
-static int32_t mach64_bres18(uint32_t v) {
-    v &= 0x3FFFFu;
-    return (v & 0x20000u) ? (int32_t)(v | 0xFFFC0000u) : (int32_t)v;
-}
-
-static void mach64_engine_line(mach64_t *m) {
-    uint32_t lnth = m->reg[DW_DST_WIDTH] & 0xFFFFu; // DST_BRES_LNTH aliases DST_WIDTH
-    if (!lnth)
-        return;
-
-    mach64_op_t op;
-    mach64_op_gather(m, &op);
-    if (op.mono_sel == DP_MONO_HOST || op.frgd_sel == DP_SRC_HOST || op.bkgd_sel == DP_SRC_HOST)
-        return; // a host-fed line would need the streaming cursor; not seen
-
-    uint32_t cntl = m->reg[DW_GUI_TRAJ_CNTL] | m->reg[DW_DST_CNTL];
-    int32_t xstep = (cntl & DST_X_DIR) ? 1 : -1;
-    int32_t ystep = (cntl & DST_Y_DIR) ? 1 : -1;
-    bool y_major = (cntl & DST_Y_MAJOR) != 0;
-    bool zero_is_negative = (cntl & DST_BRES_SIGN) != 0;
-
-    int32_t err = mach64_bres18(m->reg[DW_DST_BRES_ERR]);
-    int32_t inc = mach64_bres18(m->reg[DW_DST_BRES_INC]);
-    int32_t dec = mach64_bres18(m->reg[DW_DST_BRES_DEC]);
-    int32_t x = (int32_t)(m->reg[DW_DST_X] & 0xFFFFu);
-    int32_t y = (int32_t)(m->reg[DW_DST_Y] & 0xFFFFu);
-
-    // DST_LAST_PEL decides only whether the final pixel is drawn; the
-    // trajectory is the same either way (PRG).
-    uint32_t drawn = (cntl & DST_LAST_PEL) ? lnth : lnth - 1u;
-    for (uint32_t i = 0; i < lnth; i++) {
-        if (i < drawn && x >= 0 && y >= 0) {
-            bool mono = mach64_mono_bit(m, &op, (uint32_t)x, (uint32_t)y, i, 0);
-            mach64_emit(m, &op, (uint32_t)x, (uint32_t)y, i, 0, mono);
-        }
-        bool turn = zero_is_negative ? (err > 0) : (err >= 0);
-        if (turn) {
-            if (y_major)
-                x += xstep;
-            else
-                y += ystep;
-            err += dec;
-        } else {
-            err += inc;
-        }
-        if (y_major)
-            y += ystep;
-        else
-            x += xstep;
-    }
-    // The engine leaves the trajectory at the far end of the line.
-    m->reg[DW_DST_X] = (uint32_t)(x & 0xFFFF);
-    m->reg[DW_DST_Y] = (uint32_t)(y & 0xFFFF);
-    m->blits++;
-    m->display.fb_dirty = true;
-    LOG_OBJ(m->dev->object, 3, "Mach64: line #%llu %u px from (%d,%d) %s-major dir(%+d,%+d)",
-            (unsigned long long)m->blits, lnth, (int)(m->reg[DW_DST_X]), (int)(m->reg[DW_DST_Y]), y_major ? "Y" : "X",
-            xstep, ystep);
-}
-
-// The engine's register writes.  Returns true when the write was the
-// engine's business, so the generic store below is skipped.
-// ---- The Rage Pro's set-up shortcuts --------------------------------------
-//
-// The 3D RAGE family adds write-only registers that load several draw-engine
-// fields from one dword.  ATI's Mac accelerator programs every fill and blit
-// through DP_SET_GUI_ENGINE2 ($BE) and never writes DP_SRC or DP_MIX, so
-// without it every operation inherits whatever DP_SRC last held — a host
-// source after a glyph — and waits for HOST_DATA that never comes.
-//
-// Field layout and side effects: 3D RAGE LT PRO Register Reference
-// (RRG-G03300, 1998), DP_SET_GUI_ENGINE2 p. 5-56/5-57, the SET_DST_PITCH
-// table under DP_SET_GUI_ENGINE p. 5-53, USR_DST_PITCH p. 5-52.
-#define DW_USR_DST_PITCH      0xBC
-#define DW_DP_SET_GUI_ENGINE2 0xBE
-#define GUI_TRAJ_PAT_MONO_EN  0x01000000u // GUI_TRAJ_CNTL bit 24
-#define SRC_CNTL_PATT_ROT_EN  0x02u
-
-// The same family's DST_X_Y ($BA) and DST_WIDTH_HEIGHT ($BB, which starts
-// the operation): DST_Y_X and DST_HEIGHT_WIDTH with the halves the other way
-// round, by the field-order rule below.  ATI's Mac accelerator starts its
-// screen-to-screen blits -- a window's scroll -- through them; ignored, the
-// scroll copied nothing and only the newly exposed strip was redrawn.  The
-// field order is the trace's: $0044000D / $004100D1 for the 209 x 65 content
-// of a window at (13,68).
-#define DW_DST_X_Y          0xBA
-#define DW_DST_WIDTH_HEIGHT 0xBB
-
-// SET_DST_PITCH: 0 = USR_DST_PITCH, otherwise a pitch in pixels.
-static const uint16_t gp_set_dst_pitch[16] = {0,    320,  352,  384, 640, 800,  896, 512,
-                                              1024, 1152, 1280, 400, 832, 1600, 448, 2048};
-
-static void gp_set_gui_engine2(mach64_t *m, uint32_t v) {
-    uint32_t r = m->reg[DW_DP_MIX] & ~((0x1Fu << 16) | 0x1Fu);
-    m->reg[DW_DP_MIX] = r | (((v >> 4) & 0xFu) << 16) | (v & 0xFu);
-    r = m->reg[DW_DP_SRC] & ~((3u << 16) | (7u << 8) | 7u);
-    m->reg[DW_DP_SRC] = r | (((v >> 14) & 3u) << 16) | (((v >> 11) & 7u) << 8) | ((v >> 8) & 7u);
-
-    uint32_t dst_cntl = m->reg[DW_DST_CNTL] & ~(DST_X_DIR | DST_Y_DIR);
-    dst_cntl |= ((v >> 16) & 1u) ? DST_X_DIR : 0u;
-    dst_cntl |= ((v >> 17) & 1u) ? DST_Y_DIR : 0u;
-    uint32_t src_cntl = (m->reg[DW_SRC_CNTL] & ~SRC_CNTL_PATT_ROT_EN) | (((v >> 19) & 1u) ? SRC_CNTL_PATT_ROT_EN : 0u);
-    uint32_t traj = (m->reg[DW_GUI_TRAJ_CNTL] & ~GUI_TRAJ_PAT_MONO_EN) | (((v >> 18) & 1u) ? GUI_TRAJ_PAT_MONO_EN : 0u);
-    m->reg[DW_GUI_TRAJ_CNTL] = traj;
-    mach64_engine_write(m, DW_DST_CNTL, dst_cntl);
-    mach64_engine_write(m, DW_SRC_CNTL, src_cntl);
-
-    if ((v >> 22) & 1u)
-        m->reg[DW_DP_WRITE_MSK] = 0xFFFFFFFFu;
-
-    // DP_PIX_WIDTH: the destination depth, the source the same or mono, and
-    // the host width and byte order cleared (Table 5-13).
-    uint32_t dst_pw = (v >> 23) & 7u;
-    uint32_t src_pw = ((v >> 26) & 1u) ? dst_pw : 0u;
-    r = m->reg[DW_DP_PIX_WIDTH] & ~(0x80000000u | (7u << 16) | (7u << 8) | 7u);
-    m->reg[DW_DP_PIX_WIDTH] = r | (src_pw << 8) | dst_pw;
-
-    // DST_OFF_PITCH's pitch (bits 31:22, in 8-pixel units); the offset stays.
-    uint32_t sel = (v >> 27) & 0xFu;
-    uint32_t pitch_px = sel ? gp_set_dst_pitch[sel] : m->reg[DW_USR_DST_PITCH];
-    uint32_t pitch_field = sel ? (pitch_px / 8u) : (pitch_px & 0x3FFu);
-    m->reg[DW_DST_OFF_PITCH] = (m->reg[DW_DST_OFF_PITCH] & 0x003FFFFFu) | ((pitch_field & 0x3FFu) << 22);
-    m->reg[DW_SRC_OFF_PITCH] = ((v >> 31) & 1u) ? m->reg[DW_DST_OFF_PITCH] : 0u;
-
-    // The registers the write presets (Table 5-13).
-    mach64_engine_write(m, DW_DST_Y_X, 0);
-    m->reg[DW_DST_HEIGHT_WIDTH] = 0;
-    m->reg[DW_DST_WIDTH] = 0;
-    m->reg[DW_DST_HEIGHT] = 0;
-    mach64_engine_write(m, DW_SRC_Y_X, 0);
-    m->reg[DW_CLR_CMP_CNTL] = 0;
-    m->reg[DW_DP_SET_GUI_ENGINE2] = v;
-    LOG_OBJ(m->dev->object, 5,
-            "Rage Pro: DP_SET_GUI_ENGINE2 $%08X -> DP_MIX $%08X DP_SRC $%08X DP_PIX_WIDTH $%08X DST_OFF_PITCH $%08X", v,
-            m->reg[DW_DP_MIX], m->reg[DW_DP_SRC], m->reg[DW_DP_PIX_WIDTH], m->reg[DW_DST_OFF_PITCH]);
-}
-
-static bool mach64_engine_write(mach64_t *m, int dw, uint32_t value) {
-    switch (dw) {
-    case DW_DP_SET_GUI_ENGINE2:
-        if (!m->gp)
-            return false;
-        gp_set_gui_engine2(m, value);
-        return true;
-    case DW_DST_X_Y:
-        if (!m->gp)
-            return false;
-        m->reg[DW_DST_X] = value & 0xFFFFu;
-        m->reg[DW_DST_Y] = (value >> 16) & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    case DW_DST_WIDTH_HEIGHT: // and GO
-        if (!m->gp)
-            return false;
-        m->reg[DW_DST_WIDTH] = value & 0xFFFFu;
-        m->reg[DW_DST_HEIGHT] = (value >> 16) & 0xFFFFu;
-        m->reg[dw] = value;
-        mach64_engine_run(m);
-        return true;
-    // FIELD ORDER.  In ATI's combined `A_B` register names the FIRST-named
-    // field is the LOW halfword and the second is the HIGH halfword, so
-    // DST_Y_X is (X << 16) | Y and DST_HEIGHT_WIDTH is (WIDTH << 16) |
-    // HEIGHT.  Reading them the other way round is self-consistent for
-    // most traffic — a scrollbar drawn as four lines looks equally
-    // plausible transposed — which is exactly why it survived until
-    // something GEOMETRICALLY IMPOSSIBLE turned up: the desktop erase,
-    // $00140000/$028001C7, which transposed reads as a 640-pixel-tall
-    // rectangle on a 480-line screen.  Read correctly it is 640 x 455 at
-    // (0,20) — the desktop below the menu bar — followed by 638x2, 636x1,
-    // 634x1 and 630x1 at y = 475..479, the desktop's rounded bottom
-    // corners.  The SC_LEFT_RIGHT decode below always used this order and
-    // was corroborated independently ($027F0000 = left 0, right 639).
-    case DW_DST_Y_X:
-        m->reg[DW_DST_X] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_DST_Y] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    case DW_DST_HEIGHT_WIDTH: // and GO
-        m->reg[DW_DST_WIDTH] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_DST_HEIGHT] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        mach64_engine_run(m);
-        return true;
-    case DW_DST_X_WIDTH: // and GO
-        m->reg[DW_DST_WIDTH] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_DST_X] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        mach64_engine_run(m);
-        return true;
-    case DW_DST_WIDTH: // supplies the width on its own — and GO
-        m->reg[dw] = value;
-        mach64_engine_run(m);
-        return true;
-    case DW_DST_BRES_LNTH: // aliased to DST_WIDTH, and starts a LINE
-        m->reg[DW_DST_WIDTH] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        mach64_engine_line(m);
-        return true;
-    case DW_SRC_Y_X:
-        m->reg[DW_SRC_X] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_Y] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    case DW_SRC_HEIGHT1_WIDTH1:
-        m->reg[DW_SRC_WIDTH1] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_HEIGHT1] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    case DW_SRC_Y_X_START:
-        m->reg[DW_SRC_X_START] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_Y_START] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    case DW_SRC_HEIGHT2_WIDTH2:
-        m->reg[DW_SRC_WIDTH2] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_SRC_HEIGHT2] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    // The combined scissor registers: high halfword is the far edge.
-    case DW_SC_LEFT_RIGHT:
-        m->reg[DW_SC_RIGHT] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_SC_LEFT] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    case DW_SC_TOP_BOTTOM:
-        m->reg[DW_SC_BOTTOM] = (value >> 16) & 0xFFFFu;
-        m->reg[DW_SC_TOP] = value & 0xFFFFu;
-        m->reg[dw] = value;
-        return true;
-    // GUI_TRAJ_CNTL is not a register of its own: its low 16 bits ARE
-    // DST_CNTL and bits 20:16 ARE SRC_CNTL (RRG p. 3-62).  The accelerator
-    // writes only the combined register — DST_CNTL never appears in the
-    // trace at all — so a model that reads DST_CNTL directly sees whatever
-    // it held at reset.  With DST_X_DIR and DST_Y_DIR clear that is
-    // right-to-left, bottom-to-top: every trajectory walks off the left
-    // edge of its own rectangle and is clipped away.  The desktop erase
-    // drew 21 pixels of 291,200 that way.
-    case DW_GUI_TRAJ_CNTL:
-        m->reg[DW_DST_CNTL] = value & 0xFFFFu;
-        m->reg[DW_SRC_CNTL] = (value >> GUI_TRAJ_SRC_SHIFT) & 0x1Fu;
-        m->reg[dw] = value;
-        return true;
-    case DW_DST_CNTL:
-        m->reg[DW_GUI_TRAJ_CNTL] = (m->reg[DW_GUI_TRAJ_CNTL] & ~0xFFFFu) | (value & 0xFFFFu);
-        m->reg[dw] = value;
-        return true;
-    case DW_SRC_CNTL:
-        m->reg[DW_GUI_TRAJ_CNTL] =
-            (m->reg[DW_GUI_TRAJ_CNTL] & ~(0x1Fu << GUI_TRAJ_SRC_SHIFT)) | ((value & 0x1Fu) << GUI_TRAJ_SRC_SHIFT);
-        m->reg[dw] = value;
-        return true;
-    case DW_CONTEXT_LOAD_CNTL:
-        m->reg[dw] = value;
-        mach64_context_load(m, value);
-        return true;
-    default:
-        if (dw >= DW_HOST_DATA0 && dw <= DW_HOST_DATA_LAST) {
-            m->reg[dw] = value;
-            mach64_host_feed(m, value);
-            return true;
-        }
-        return false;
-    }
 }
 
 // ============================================================
@@ -2580,6 +734,37 @@ static void aper_repeat_note(mach64_t *m, uint32_t offset, bool peek) {
             offset, mach64_aperture_size(m) >> 20);
 }
 
+// The aperture page at `offset` as host bytes (pci_bar_backing_host): the
+// VRAM it decodes when the whole page is VRAM in the view's own byte order
+// -- the GX's aperture and the Rage Pro's big-endian one; the Rage Pro's
+// little-endian view only while it swaps nothing -- and no register block
+// shows in it.
+uint8_t *mach64_aper_host_page(void *ctx, uint32_t offset) {
+    mach64_t *m = (mach64_t *)ctx;
+    uint32_t regs; // where the register blocks start in this view
+    if (m->gp) {
+        if (offset >= MACH64_APER_8MB) {
+            offset -= MACH64_APER_8MB;
+            regs = MACH64_APER_8MB;
+        } else {
+            if (mach64_aper_swap(m))
+                return NULL;
+            regs = (m->reg[DW_BUS_CNTL] & BUS_EXT_REG_EN)      ? RAGEPRO_BLOCK1_OFF
+                   : !(m->reg[DW_BUS_CNTL] & BUS_APER_REG_DIS) ? MACH64_MMIO_OFF_8MB
+                                                               : MACH64_APER_8MB;
+        }
+    } else {
+        uint32_t size = mach64_aperture_size(m);
+        if (!size)
+            return NULL;
+        offset %= size;
+        regs = mach64_mmio_offset(m);
+    }
+    if (offset + MEM_PAGE_SIZE > regs || offset + MEM_PAGE_SIZE > m->vram_size)
+        return NULL;
+    return m->vram + offset;
+}
+
 static uint8_t aper_rd8(void *ctx, uint32_t offset, bool peek) {
     mach64_t *m = (mach64_t *)ctx;
     int64_t at = aper_map(m, offset, peek);
@@ -2606,6 +791,7 @@ static void aper_write8(void *ctx, uint32_t offset, uint8_t value) {
         return;
     }
     m->vram[at] = value;
+    display_host_written(&m->display, m->vram + at, 1);
 }
 
 static uint16_t aper_rd16(void *ctx, uint32_t offset, bool peek) {
@@ -2627,6 +813,7 @@ static void aper_write16(void *ctx, uint32_t offset, uint16_t value) {
     if (at >= 0 && !(m->gp && offset < MACH64_APER_8MB)) {
         m->vram[at] = (uint8_t)(value >> 8);
         m->vram[vram_wrap(m, at + 1)] = (uint8_t)value;
+        display_host_written(&m->display, m->vram + at, 2);
         return;
     }
     aper_write8(ctx, offset, (uint8_t)(value >> 8));
@@ -2676,120 +863,7 @@ static void aper_write32(void *ctx, uint32_t offset, uint32_t value) {
     m->vram[vram_wrap(m, at + 1)] = (uint8_t)(value >> 16);
     m->vram[vram_wrap(m, at + 2)] = (uint8_t)(value >> 8);
     m->vram[vram_wrap(m, at + 3)] = (uint8_t)value;
-}
-
-// ============================================================
-// Rage Pro: BAR2 (the register aperture) and BAR1 (block-decoded I/O)
-// ============================================================
-// BAR2 maps both 1 KB blocks with no framebuffer around them — block 1 at
-// +$000, block 0 at +$400 — which is how drivers reach the registers once
-// BUS_APER_REG_DIS has taken them out of BAR0.  The BAR is 4 KB and the two
-// blocks repeat in its upper half: ATI's Mac OS accelerator streams colour
-// host data with stmw to +$E00 (block 0's HOST_DATA through the upper copy)
-// with HOST_BIG_ENDIAN_EN set — pixel order comes out right only if that
-// copy is the same little-endian face (a byte-swapping copy would swap
-// twice), and with the upper half unmapped every alert drew without its
-// text.  BAR1 is the classic block-decoded I/O file: dword = offset / 4,
-// block 0 dwords $00-$3F.  Both are little-endian register faces, like the
-// BAR0 alias.
-#define RAGEPRO_BAR2_DECODE 0x7FFu // the 2 KB of blocks, repeated through 4 KB
-
-static uint8_t aux_rd8(void *ctx, uint32_t offset, bool peek) {
-    mach64_t *m = (mach64_t *)ctx;
-    offset &= RAGEPRO_BAR2_DECODE;
-    if (offset < 0x400u)
-        return le_lane8(m->reg1[offset >> 2], offset);
-    return mach64_reg_read_lane(m, (int)((offset & 0x3FFu) >> 2), offset & 3u, peek);
-}
-
-static void aux_write8(void *ctx, uint32_t offset, uint8_t value) {
-    mach64_t *m = (mach64_t *)ctx;
-    offset &= RAGEPRO_BAR2_DECODE;
-    if (offset < 0x400u) {
-        le_lane8_set(&m->reg1[offset >> 2], offset, value);
-    } else {
-        mach64_reg_write_lane(m, (int)((offset & 0x3FFu) >> 2), offset & 3u, value);
-    }
-}
-
-static uint16_t aux_rd16(void *ctx, uint32_t offset, bool peek) {
-    return (uint16_t)((aux_rd8(ctx, offset, peek) << 8) | aux_rd8(ctx, offset + 1, peek));
-}
-
-static void aux_write16(void *ctx, uint32_t offset, uint16_t value) {
-    aux_write8(ctx, offset, (uint8_t)(value >> 8));
-    aux_write8(ctx, offset + 1, (uint8_t)value);
-}
-
-static uint32_t aux_rd32(void *ctx, uint32_t offset, bool peek) {
-    mach64_t *m = (mach64_t *)ctx;
-    offset &= RAGEPRO_BAR2_DECODE;
-    if (offset < 0x400u) {
-        LOG_OBJ(m->dev->object, 5, "Rage Pro: block-1 dword $%02X read (BAR2)", (unsigned)(offset >> 2));
-        return MACH64_LE32(m->reg1[offset >> 2]);
-    }
-    return MACH64_LE32(mach64_reg_read(m, (int)((offset & 0x3FFu) >> 2), peek));
-}
-MEMORY_READ_FACE(aux)
-
-static void aux_write32(void *ctx, uint32_t offset, uint32_t value) {
-    mach64_t *m = (mach64_t *)ctx;
-    offset &= RAGEPRO_BAR2_DECODE;
-    if (offset < 0x400u) {
-        m->reg1[offset >> 2] = MACH64_LE32(value);
-        LOG_OBJ(m->dev->object, 5, "Rage Pro: block-1 dword $%02X = $%08X (BAR2)", (unsigned)(offset >> 2),
-                MACH64_LE32(value));
-    } else {
-        mach64_reg_write(m, (int)((offset & 0x3FFu) >> 2), MACH64_LE32(value));
-    }
-}
-
-// A cache line through BAR2 (memory.h, write_line): ATI's driver streams
-// host data as lines of block 0's HOST_DATA.  Such a line feeds the
-// operation in one go, as the eight register writes would; any other line is
-// its eight word writes.
-static void aux_write_line(void *ctx, uint32_t offset, const uint8_t *bytes) {
-    mach64_t *m = (mach64_t *)ctx;
-    uint32_t o = offset & RAGEPRO_BAR2_DECODE;
-    int dw0 = (int)((o & 0x3FFu) >> 2);
-    if (o >= 0x400u && dw0 >= DW_HOST_DATA0 && dw0 + 7 <= DW_HOST_DATA_LAST) {
-        uint32_t v[MEM_LINE_SIZE / 4];
-        for (uint32_t i = 0; i < MEM_LINE_SIZE / 4; i++) {
-            const uint8_t *b = bytes + 4u * i;
-            v[i] = RD_LE32(b);
-            m->reg[dw0 + (int)i] = v[i];
-        }
-        mach64_host_feed_n(m, v, MEM_LINE_SIZE / 4);
-        return;
-    }
-    for (uint32_t i = 0; i < MEM_LINE_SIZE; i += 4)
-        aux_write32(ctx, offset + i, RD_BE32(&bytes[i]));
-}
-
-static uint8_t bio_rd8(void *ctx, uint32_t offset, bool peek) {
-    return mach64_reg_read_lane((mach64_t *)ctx, (int)((offset & 0xFFu) >> 2), offset & 3u, peek);
-}
-
-static void bio_write8(void *ctx, uint32_t offset, uint8_t value) {
-    mach64_reg_write_lane((mach64_t *)ctx, (int)((offset & 0xFFu) >> 2), offset & 3u, value);
-}
-
-static uint16_t bio_rd16(void *ctx, uint32_t offset, bool peek) {
-    return (uint16_t)((bio_rd8(ctx, offset, peek) << 8) | bio_rd8(ctx, offset + 1, peek));
-}
-
-static void bio_write16(void *ctx, uint32_t offset, uint16_t value) {
-    bio_write8(ctx, offset, (uint8_t)(value >> 8));
-    bio_write8(ctx, offset + 1, (uint8_t)value);
-}
-
-static uint32_t bio_rd32(void *ctx, uint32_t offset, bool peek) {
-    return MACH64_LE32(mach64_reg_read((mach64_t *)ctx, (int)((offset & 0xFFu) >> 2), peek));
-}
-MEMORY_READ_FACE(bio)
-
-static void bio_write32(void *ctx, uint32_t offset, uint32_t value) {
-    mach64_reg_write((mach64_t *)ctx, (int)((offset & 0xFFu) >> 2), MACH64_LE32(value));
+    display_host_written(&m->display, m->vram + at, 4);
 }
 
 // ============================================================
@@ -2804,17 +878,22 @@ static void bio_write32(void *ctx, uint32_t offset, uint32_t value) {
 // against the programmed vertical total.  Only monotonic-within-frame
 // matters: nothing here consumes a pixel clock, the raster is produced at
 // the host frame rate.
-static uint32_t mach64_scanline(const mach64_t *m, uint32_t *out_vtotal) {
+// The CRTC's current line, framed by the VBL that runs on_vbl
+// (pci_card_frame_pos): the blank begins at the VBL, then the active lines.
+static uint32_t mach64_scanline(const mach64_t *m, bool *in_vblank) {
     uint32_t vtotal = (m->reg[DW_CRTC_V_TOTAL_DISP] & 0x7FFu) + 1u;
     if (vtotal < 2u || vtotal > 4096u)
         vtotal = 525u;
-    if (out_vtotal)
-        *out_vtotal = vtotal;
-    uint64_t frame = m->cfg->machine->freq / 60u;
-    if (!frame)
-        return 0;
-    uint64_t pos = scheduler_cpu_cycles(m->cfg->scheduler) % frame;
-    return (uint32_t)(pos * vtotal / frame);
+    uint32_t v_disp = ((m->reg[DW_CRTC_V_TOTAL_DISP] >> 16) & 0x7FFu) + 1u;
+    if (v_disp == 0 || v_disp >= vtotal)
+        v_disp = vtotal - (vtotal / 16u); // unprogrammed: a plausible blank
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(m->dev, m->cfg, &period);
+    uint32_t line;
+    bool blank = display_beam(at, period, v_disp, vtotal, &line);
+    if (in_vblank)
+        *in_vblank = blank;
+    return line;
 }
 
 static uint32_t mach64_current_vline(const mach64_t *m) {
@@ -2841,12 +920,9 @@ static uint32_t mach64_current_vline(const mach64_t *m) {
 // that never changes is the same trap as a CRTC_VLINE_CRNT_VLINE that never
 // advances.
 static bool mach64_in_vblank(const mach64_t *m) {
-    uint32_t vtotal = 0;
-    uint32_t line = mach64_scanline(m, &vtotal);
-    uint32_t v_disp = ((m->reg[DW_CRTC_V_TOTAL_DISP] >> 16) & 0x7FFu) + 1u;
-    if (v_disp == 0 || v_disp >= vtotal)
-        v_disp = vtotal - (vtotal / 16u); // unprogrammed: a plausible blank
-    return line >= v_disp;
+    bool blank;
+    mach64_scanline(m, &blank);
+    return blank;
 }
 
 // ============================================================
@@ -2877,7 +953,7 @@ static uint32_t mach64_pix_width(const mach64_t *m) {
     return (m->reg[DW_CRTC_GEN_CNTL] >> CRTC_PIX_WIDTH_SH) & 7u;
 }
 
-static uint32_t mach64_bytes_per_pixel(const mach64_t *m) {
+uint32_t mach64_bytes_per_pixel(const mach64_t *m) {
     switch (mach64_pix_width(m)) {
     case CRTC_PIX_15BPP:
     case CRTC_PIX_16BPP:
@@ -2917,7 +993,7 @@ static void mach64_refresh_clut(mach64_t *m) {
     m->display.clut_dirty = true;
 }
 
-static void mach64_clut_changed(mach64_t *m) {
+void mach64_clut_changed(mach64_t *m) {
     m->clut_dirty = true;
     if (mach64_pix_width(m) == CRTC_PIX_8BPP)
         mach64_refresh_clut(m);
@@ -3155,7 +1231,7 @@ static void mach64_update(mach64_t *m) {
         m->display.clut_len = 0;
     }
     m->display.shape_dirty = true;
-    m->display.fb_dirty = true;
+    display_mark_dirty(&m->display);
     LOG_OBJ(m->dev->object, 2, "Mach64: mode: %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u,
             m->display.stride, base, blanked ? " BLANKED" : "");
 }
@@ -3183,7 +1259,7 @@ static uint64_t mach64_fb_base(pci_device_t *dev) {
     return aper + m->scan_base;
 }
 
-// The VRAM a power cycle loses (the bus default, the PCI slot's power_cycle).
+// The VRAM a power cycle loses (the bus default, card_slots_power_cycle).
 static size_t mach64_vram(pci_device_t *dev, uint8_t **base) {
     mach64_t *m = (mach64_t *)dev->priv;
     *base = m ? m->vram : NULL;
@@ -3219,12 +1295,14 @@ static void mach64_on_vbl(pci_device_t *dev, config_t *cfg) {
     mach64_t *m = (mach64_t *)dev->priv;
     if (!m || !m->blank)
         return;
-    // Guest CPU writes into VRAM bypass the renderer, so every host frame
-    // has to be re-uploaded regardless of whether the card raised anything.
-    m->display.fb_dirty = true;
     // The cursor moves by a register write with no CRTC involvement, so the
     // composite has to be rebuilt per frame rather than only on a mode set.
+    // Guest stores into live VRAM shown are tracked (display.h); a new
+    // scanout pointer or a composite (rebuilt) is a changed frame.
+    const uint8_t *was = m->display.bits;
     mach64_present(m);
+    if (m->display.bits != was || m->display.bits == m->compose)
+        display_mark_dirty(&m->display);
     if (m->clut_dirty) {
         m->clut_dirty = false;
         if (mach64_pix_width(m) == CRTC_PIX_8BPP)
@@ -3274,7 +1352,7 @@ static const char *mach64_name(const pci_device_t *dev) {
 // chip's FCode and ndrv are in the Mac ROM.  Status: medium DEVSEL and
 // fast back-to-back capable, which Open Firmware publishes as
 // `devsel-speed 1` and `fast-back-to-back`.
-static const pci_config_decl_t ragepro_decl = {
+const pci_config_decl_t ragepro_decl = {
     .vendor_id = MACH64_VENDOR_ID,
     .device_id = RAGEPRO_DEVICE_ID,
     .revision = RAGEPRO_REVISION,
@@ -3292,7 +1370,7 @@ static const pci_config_decl_t ragepro_decl = {
 
 // PCI RST#: the chip returns to its power-on straps.  VRAM survives, as
 // real DRAM does across a warm restart.
-static void mach64_reset(pci_device_t *dev, config_t *cfg) {
+void mach64_reset(pci_device_t *dev, config_t *cfg) {
     (void)cfg;
     mach64_t *m = (mach64_t *)dev->priv;
     memset(m->reg, 0, sizeof(m->reg));
@@ -3453,7 +1531,7 @@ static const pci_device_ops_t mach64_ops = {
     .checkpoint_restore = mach64_checkpoint_restore,
 };
 
-static const pci_device_ops_t ragepro_ops = {
+const pci_device_ops_t ragepro_ops = {
     .teardown = mach64_teardown,
     .reset = mach64_reset,
     .name = mach64_name,
@@ -3684,7 +1762,7 @@ static const card_view_t mach64_gx_views[] = {
     {.name = "dac", .cls = &mach64_dac_class, .label = "RAMDAC (IBM RGB514)", .order = 40, .advanced = true},
     {0},
 };
-static const card_view_t ragepro_views[] = {
+const card_view_t ragepro_views[] = {
     {.name = "monitor", .cls = &mach64_monitor_class, .label = "Monitor", .order = 20},
     {.name = "regs", .cls = &mach64_regs_class, .label = "Registers", .order = 30, .advanced = true},
     {.name = "dac", .cls = &mach64_dac_class, .label = "Palette DAC (integrated)", .order = 40, .advanced = true},
@@ -3698,15 +1776,11 @@ static const card_view_t ragepro_views[] = {
 // The card's register faces.  One table each serves every instance: the
 // card is passed beside it at every mapping.
 MEMORY_IFACE(io); // the sparse I/O face
-MEMORY_IFACE(aper); // BAR0: framebuffer + the register alias
-MEMORY_IFACE(bio); // Rage Pro BAR1: block-decoded I/O, dword = offset / 4
-
-// Rage Pro BAR2: block 1 at +0, block 0 at +$400; takes castouts whole
-static const memory_interface_t aux_iface = {MEMORY_IFACE_FIELDS(aux), .write_line = aux_write_line};
+const memory_interface_t mach64_aper_iface = {MEMORY_IFACE_FIELDS(aper)}; // BAR0: framebuffer + the register alias
 
 // Strap the monitor the slot entry plugs in (the bus made it definite; ""
 // is the first row, as for a bare card): its primary and extended codes.
-static void mach64_strap_monitor(mach64_t *m, const slot_opts_t *opts) {
+void mach64_strap_monitor(mach64_t *m, const slot_opts_t *opts) {
     m->mon = card_monitor_row(mach64_monitors, opts ? opts->monitor : "");
     m->mon_primary = m->mon ? m->mon->sense_code : 7u;
     m->mon_ext = card_monitor_ext_sense(m->mon);
@@ -3726,6 +1800,8 @@ static int mach64_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
 
     m->vram_size = pci_card_option_payload(mach64_options, opts, "vram", MACH64_VRAM_2MB);
     m->vram = (uint8_t *)calloc(1, m->vram_size);
+    m->display.cpu_mem = m->vram; // CPU stores into it are tracked (display.h)
+    m->display.cpu_mem_size = m->vram_size;
     m->blank_size = m->vram_size < MACH64_BLANK_MAX ? m->vram_size : MACH64_BLANK_MAX;
     m->blank = (uint8_t *)calloc(1, m->blank_size);
     m->compose = (uint8_t *)calloc(1, m->vram_size);
@@ -3740,7 +1816,8 @@ static int mach64_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
 
     mach64_reset(dev, cfg);
 
-    pci_bar_backing_iface(dev, MACH64_BAR_APER, &aper_iface, m);
+    pci_bar_backing_iface(dev, MACH64_BAR_APER, &mach64_aper_iface, m);
+    pci_bar_backing_host(dev, MACH64_BAR_APER, mach64_aper_host_page);
     // The sparse I/O register file: not a BAR, a strapped decode.  Only
     // addresses congruent to the strapped base modulo 1024 are ours.
     pci_device_add_fixed_region(dev, PCI_SPACE_IO, 0, MACH64_IO_SPAN, MACH64_IO_MATCH_MASK, m->io_base, &io_iface, m);
@@ -3767,69 +1844,3 @@ const pci_card_kind_t mach64_gx_kind = {
 };
 
 // ============================================================
-// The Rage Pro — the beige Power Macintosh G3's on-board video
-// ============================================================
-//
-// The same mach64 register file, CRTC, palette path and draw engine as the
-// GX above, with the CT-generation differences switched on by `gp`: the
-// integrated DAC and PLL, GP_IO monitor sense, register block 1, the BAR2
-// register aperture and the big-endian framebuffer view.  It is soldered
-// to the logic board (a builtin, not a card), carries no expansion ROM —
-// Open Firmware runs the ATI FCode stored in the Mac ROM for device $4750
-// and Mac OS loads the ROM's `ATY,RAGEIII` ndrv — and has 2 MB of SGRAM,
-// the shipping configuration.
-//
-// The monitor is the one the configuration plugs into the machine's built-in
-// video port: one of the GX's own monitor rows (the 14" RGB by default, a
-// 640 x 480 display whose code every Mac driver knows, or one of the
-// multiple-scan displays or the 21"), or "none" -- every sense line floats
-// high, which the chip's FCode reads as "nothing attached" -- how a G3 runs
-// with its display on a PCI card instead.
-
-// The bus has allocated `dev` and its mach64_t and reset the header.
-static int ragepro_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
-    (void)rom;
-    mach64_t *m = (mach64_t *)dev->priv;
-    m->dev = dev;
-    m->cfg = cfg;
-    m->gp = true;
-    // The board's 2 MB of SGRAM plus Apple's 4 MB SO-DIMM -- the largest
-    // configuration sold, and a superset of every other: the only modes it
-    // adds are deeper ones (millions at 1024 x 768 and 1152 x 870, 32-bit
-    // at 1280 x 1024; developer note Table 3-2), and nothing in a guest
-    // depends on having less.
-    m->vram_size = RAGEPRO_VRAM;
-    m->vram = (uint8_t *)calloc(1, m->vram_size);
-    m->blank_size = m->vram_size < MACH64_BLANK_MAX ? m->vram_size : MACH64_BLANK_MAX;
-    m->blank = (uint8_t *)calloc(1, m->blank_size);
-    m->compose = (uint8_t *)calloc(1, m->vram_size);
-    if (!m->vram || !m->blank || !m->compose) {
-        free(m->vram);
-        free(m->blank);
-        free(m->compose);
-        return -1;
-    }
-    mach64_strap_monitor(m, opts);
-    mach64_reset(dev, cfg);
-
-    pci_bar_backing_iface(dev, MACH64_BAR_APER, &aper_iface, m);
-    pci_bar_backing_iface(dev, RAGEPRO_BAR_IO, &bio_iface, m);
-    pci_bar_backing_iface(dev, RAGEPRO_BAR_AUX, &aux_iface, m);
-
-    LOG_OBJ(dev->object, 2, "Rage Pro: seated at slot %d: %u MB SGRAM, monitor '%s' (primary sense %u)",
-            dev->slot_index, m->vram_size >> 20, m->mon ? m->mon->id : MONITOR_NONE, m->mon_primary);
-    return 0;
-}
-
-const pci_card_kind_t ati_rage_pro_kind = {
-    .id = "ati_rage_pro",
-    .display_name = "Built-in video",
-    .attach = PCI_ATTACH_BUILTIN,
-    .card_class = "display",
-    .monitors = mach64_monitors,
-    .ops = &ragepro_ops,
-    .decl = &ragepro_decl,
-    .priv_size = sizeof(mach64_t),
-    .init = ragepro_init,
-    .views = ragepro_views,
-};

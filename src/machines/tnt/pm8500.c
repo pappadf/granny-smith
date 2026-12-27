@@ -16,6 +16,7 @@
 // 53C94 carries the CD-ROM drive and the external chain (gc.scsi[0]).
 
 static const tnt_board_desc_t pm8500_board = {
+    .vram_kb = 4096u, // Control's VRAM: both banks (the "vram" option fits one, as shipped)
     TNT_MAC_BOARD_COMMON,
     // BoxID: bit 11 SET (the 68k routine's 8500), bit 13 CLEAR (Open
     // Firmware's 8500), MESH, the idle-high straps (tnt.h).
@@ -37,7 +38,8 @@ const hw_profile_t machine_pm8500 = {
     .freq = 120000000, // 120 MHz
 
     .ram_default = 0x2000000, // 32 MB (a typical well-equipped machine)
-    .ram_max = 0x40000000, // 1 GB
+    .ram_max =
+        0x20000000, // 512 MB: the largest total offered (TNT_RAM_TOTALS_KB); the board takes more, past the carve
 
     // 168-pin DIMMs in 8 slots, interleaved in pairs (tnt.c)
     .ram_options = tnt_ram_options_kb,
@@ -50,5 +52,6 @@ const hw_profile_t machine_pm8500 = {
 
     .builtin_video = &tnt_builtin_video,
 
+    .options = tnt_control_vram_options,
     .board = &pm8500_board,
 };

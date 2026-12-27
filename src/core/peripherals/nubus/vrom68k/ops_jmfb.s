@@ -21,6 +21,7 @@
                                         | no page code at all and needs no
                                         | SetPage op -- see gsvrom_drvr.s
 .equ GS_FIRSTDIRECT,   8               | no direct-RGB depth codes on this card
+.equ GS_SISTER24,     0x10            | the 24-bit sister of each monitor: $Ax -> $Bx
 .equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
 
 | DRVR name — "." + the functional sResource name the builder generates
@@ -53,7 +54,8 @@
 	dc.w	0x00A6,0x00A2,0x00A1,0x00A7
 	dc.w	0                       | terminator
 | Raw 3-bit sense -> functional sResource spID (0 = no usable monitor).
-| Mapping mirrors jmfb.c::monitor_for_sense (JMFBPrimaryInit.a's table).
+| Each monitor row's sense code must select its spID: the generator
+| checks this table against the card's monitors[] (gsvrom_tables_check).
 \pfx&SenseMap:
 	dc.b	0xA7                    | 000 RGB Workstation (Kong 21")
 	dc.b	0xA1                    | 001 B&W Portrait

@@ -13,6 +13,7 @@
 #ifndef NUBUS_GSVROM_H
 #define NUBUS_GSVROM_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -49,5 +50,12 @@ const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t 
 // declrom_install_builtin, then declrom_builder_free), or NULL on
 // failure.
 struct declrom_builder *gsvrom_generate(gsvrom_personality_t p, const struct nubus_monitor *monitors);
+
+// The check gsvrom_generate makes first: the tables the personality's
+// PrimaryInit carries by hand (the spIDs it prunes to, its sense and
+// extended-sense maps) agree with `monitors`, and every depth a row offers is
+// one the personality's driver programs.  False with the first disagreement
+// in `why`.
+bool gsvrom_tables_check(gsvrom_personality_t p, const struct nubus_monitor *monitors, char *why, size_t why_len);
 
 #endif // NUBUS_GSVROM_H

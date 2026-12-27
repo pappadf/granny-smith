@@ -81,6 +81,24 @@ uint64_t scheduler_cpu_cycles(scheduler_t *sch) {
     (void)sch;
     return s_cycles;
 }
+event_t *scheduler_new_cpu_event_at(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t when) {
+    (void)sch;
+    (void)data;
+    (void)when;
+    s_armed_cb = stub_ev_callback(ev_);
+    s_armed_src = stub_ev_source(ev_);
+    return NULL;
+}
+uint64_t scheduler_event_deadline(scheduler_t *sch) {
+    (void)sch;
+    return s_cycles;
+}
+bool scheduler_event_due(const scheduler_t *sch, sched_event_t ev, uint64_t *when) {
+    (void)sch;
+    (void)ev;
+    (void)when;
+    return false;
+}
 struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
     (void)cls;
     (void)instance_data;
@@ -100,7 +118,9 @@ void object_attach(struct object *parent, struct object *child) {
 }
 // A device's constructor claims its node (object_claim): no engine here, so
 // it makes one as object_new does.
-struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+struct object *object_claim(struct object *node, const class_desc_t *cls, void *instance_data, const char *name,
+                            struct object *parent) {
+    (void)node; // no engine here: always a new node
     struct object *o = object_new(cls, instance_data, name);
     if (o && parent)
         object_attach(parent, o);
@@ -165,7 +185,7 @@ static void pb_sink(void *ctx, uint8_t level, uint8_t changed) {
 
 // A VIA with its ports, shift register and interrupt connected to the sinks
 static via_t *new_via(const char *name) {
-    via_t *via = via_init(NULL, 1, name);
+    via_t *via = via_init(NULL, NULL, 1, name);
     if (!via)
         return NULL;
     port8_connect(via_port(via, 0), pa_sink, NULL, 0);

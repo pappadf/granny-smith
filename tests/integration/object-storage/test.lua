@@ -31,4 +31,15 @@ echo(F"${files.import(\"../../data/roms/plus-v3-4d1f8172.rom\", \"/tmp/imported_
 assert(files.path_exists("/tmp/imported_rom.bin"), "files.import did not copy")
 assert(not gs.truthy(function() return files.import("../../data/roms/plus-v3-4d1f8172.rom", "") end), "files.import without a destination must fail")
 
+-- A move and a removal run as I/O jobs, as a copy does; the methods that
+-- cost a file but answer here and now are marked as taking long too.
+for _, n in ipairs({"cp", "mv", "rm", "identify", "path_compare", "find_media", "partmap"}) do
+    assert(files.meta.method_info(n).io == true, F"files.${n} is marked io")
+end
+files.cp("/tmp/imported_rom.bin", "/tmp/moved_rom.bin")
+files.mv("/tmp/moved_rom.bin", "/tmp/moved_rom2.bin")
+assert(files.path_exists("/tmp/moved_rom2.bin") and not files.path_exists("/tmp/moved_rom.bin"), "files.mv moved the file")
+files.rm("/tmp/moved_rom2.bin")
+assert(not files.path_exists("/tmp/moved_rom2.bin"), "files.rm removed the file")
+
 quit()

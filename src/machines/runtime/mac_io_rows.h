@@ -43,7 +43,10 @@
 #define MAC_IO_ROW_ASC                                                                                                 \
     {0x14000, 0x16000, BOARD_DEV_ASC, MAC_IO_DEV_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF}
 // The floppy chip (SWIM, SWIM2 on Sonora), the colour DAC (Bt450 / Ariel)
-// and the RBV register file.
+// and the RBV register file.  The SWIM's own access time on these boards is
+// not established; its row takes the generic device penalty.  A floppy model
+// that paces reads by the CPU's register polling (the IWM's rHandshake loop)
+// needs the real figure first.
 #define MAC_IO_ROW_SWIM(name)                                                                                          \
     {0x16000, 0x18000, BOARD_DEV_FLOPPY, MAC_IO_DEV_PENALTY, BOARD_IO_REG, NULL, NULL, (name), .reg_shift = 9,         \
      .reg_mask = 15}

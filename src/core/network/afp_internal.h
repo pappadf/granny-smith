@@ -116,9 +116,15 @@ typedef struct {
 } vol_t;
 
 // What every handler knows about the session it is answering for: its
-// identity, to attribute forks and enumeration snapshots to it.
+// identity, to attribute forks and enumeration snapshots to it, the server it
+// is with, and its connection's fork table and enumeration snapshots.
+struct afp_fork_table;
+typedef struct afp_enum_table afp_enum_table_t;
 typedef struct {
     uint16_t session_id;
+    afp_server_t *srv;
+    struct afp_fork_table *forks;
+    afp_enum_table_t *enums;
 } afp_ctx_t;
 
 // One command as its handler sees it: the session, the request (in[0] is the
@@ -140,8 +146,8 @@ typedef struct {
 
 // The file server's part of the network: its shares, its identity and its
 // counters.  atalk_server_init makes it when the network comes up, the
-// network owns it (atalk_network_t), and the AFP modules reach it through
-// g_afp.  No machine's lifecycle touches it.
+// network owns it (atalk_network_t), and a command reaches it through its
+// context (afp_ctx_t.srv).  No machine's lifecycle touches it.
 struct afp_server {
     uint8_t socket; // its ASP server socket, which NBP advertises
     int asp_service; // its ASP service (0: the AFP sockets 8 and 54)
@@ -155,27 +161,28 @@ struct afp_server {
     uint64_t err_tally[AFP_ERR_TALLY_COUNT]; // per error code, by (0 - code - 5000)
     uint64_t ok_tally[256]; // successes per opcode, so a test can ask whether one call worked
 };
-extern afp_server_t *g_afp;
 
 // The network can carry several file servers, each its own Chooser entry
 // with its own volumes ("Shared Folders" is the first, made with the
-// network).  g_afp is the one a command, a session callback or an
-// object-model call is about: the ASP callbacks select their server for the
-// call and restore the previous one after.  Volume IDs are unique across
-// every server, so the fork table, keyed by volume ID, needs no server.
+// network, and the one the atalk_afp_* accessors describe).  Each ASP
+// callback is handed its server (the service's context) and passes it on.
+// Volume IDs are unique across every server, so the fork table, keyed by
+// volume ID, needs no server.
 #define AFP_MAX_SERVERS 4
 extern afp_server_t *g_afp_servers[AFP_MAX_SERVERS];
-// Select `srv` as g_afp; returns the one it replaces.
-afp_server_t *afp_use_server(afp_server_t *srv);
+// Add or remove a share of server `srv` (atalk_afp_volume_add/remove for the
+// first server).
+int afp_server_volume_add(afp_server_t *srv, const char *name, const char *path, char *err, size_t err_len);
+int afp_server_volume_remove(afp_server_t *srv, const char *name, char *err, size_t err_len);
 
 void session_set_add(afp_session_set_t *set, uint16_t session);
 void session_set_remove(afp_session_set_t *set, uint16_t session);
 bool session_set_has(const afp_session_set_t *set, uint16_t session);
 vol_t *afp_session_vol(const afp_ctx_t *ctx, uint16_t vol_id);
 void vol_record_store(const vol_t *v);
-vol_t *find_vol_by_name(const char *name);
-vol_t *find_vol_by_id(uint16_t id);
-void afp_count_result(uint8_t opcode, uint32_t result);
+vol_t *find_vol_by_name(afp_server_t *srv, const char *name);
+vol_t *find_vol_by_id(afp_server_t *srv, uint16_t id);
+void afp_count_result(afp_server_t *srv, uint8_t opcode, uint32_t result);
 uint64_t afp_ok_count(uint8_t opcode);
 
 // The server at `index` (0..AFP_MAX_SERVERS-1), or NULL.
@@ -282,15 +289,14 @@ uint32_t afp_cmd_enumerate(afp_req_t *r);
 // either matches every one.  A volume's go when it is withdrawn -- or a later
 // volume given its ID would serve its listing.
 #define ENUM_ANY UINT32_MAX
-void enum_snapshots_drop(uint32_t session_id, uint32_t vol_id);
+// In table `t`, or in every connection's when it is NULL
+void enum_snapshots_drop(afp_enum_table_t *t, uint32_t session_id, uint32_t vol_id);
 
 // The FPEnumerate snapshots of one connection's sessions (part of its
 // afp_link_t).  FPEnumerate serves the plugged-in connection's table; with
 // none plugged in there are no snapshots.
-typedef struct afp_enum_table afp_enum_table_t;
 afp_enum_table_t *enum_table_new(void);
 void enum_table_free(afp_enum_table_t *table);
-void enum_table_plug(afp_enum_table_t *table);
 
 // --- Handlers and dispatch (appletalk_server.c) --------------------------------
 

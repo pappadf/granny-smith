@@ -52,7 +52,8 @@ bool keyboard_input_pending(keyboard_t *keyboard);
 // Put the keyboard in the machine's tree as `name` under `parent` (class
 // m0110_keyboard); its checkpoint part is keyed by the node's path.
 struct object;
-struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *parent, const char *name);
+struct object *keyboard_attach_object(struct object *node, keyboard_t *keyboard, struct object *parent,
+                                      const char *name);
 
 // The keyboard as the build engine makes it (machine_build.h); the board
 // connects its output.

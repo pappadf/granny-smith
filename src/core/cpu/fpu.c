@@ -9,10 +9,13 @@
 #include "cpu_internal.h"
 #include "fpu_internal.h"
 #include "memory.h"
+#include "object.h"
+#include "value.h"
 
 #include "log.h"
 LOG_CLASS(fpu);
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -2590,4 +2593,121 @@ void fpu_general_op(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16_t ext_
     // defer exceptions to pre-instruction check of the NEXT FPU instruction.
     if (top3 == 3)
         fpu_check_exceptions(cpu, fpu);
+}
+
+// ============================================================================
+// The machine.cpu.fpu inspector and the debugger's view of the registers
+// ============================================================================
+//
+// instance_data on the fpu node is the fpu_state_t* itself; lifetime
+// is tied to cpu_init / cpu_delete (the parent cpu owns the fpu).
+
+static fpu_state_t *fpu_from(struct object *self) {
+    return (fpu_state_t *)object_data(self);
+}
+
+// FP0..FP7: 80-bit extended precision. Expose the raw register bytes
+// as VK_BYTES (10 bytes) so the formatter can hex-dump it and tests
+// can compare bit-for-bit. Conversion to a host double is lossy and
+// belongs in a future helper; this keeps the raw payload visible.
+static DEF_GETTER(attr_fpu_fpN) {
+    fpu_state_t *fpu = fpu_from(self);
+    if (!fpu)
+        return val_err("fpu not present");
+    int n = (int)(uintptr_t)m->attr.user_data;
+    if (n < 0 || n > 7)
+        return val_err("invalid fp register index %d", n);
+    return val_bytes(&fpu->fp[n], sizeof(fpu->fp[n]));
+}
+
+#define FP_REG(idx)                                                                                                    \
+    {                                                                                                                  \
+        .kind = MK_ATTR, .name = "fp" #idx,                                                                            \
+        .doc = "Floating-point data register FP" #idx " — 80-bit extended precision, as raw bytes", .attr = {          \
+            .type = VK_BYTES,                                                                                          \
+            .get = attr_fpu_fpN,                                                                                       \
+            .set = NULL,                                                                                               \
+            .user_data = (const void *)(uintptr_t)idx                                                                  \
+        }                                                                                                              \
+    }
+
+static const member_t fpu_members[] = {
+    FP_REG(0),
+    FP_REG(1),
+    FP_REG(2),
+    FP_REG(3),
+    FP_REG(4),
+    FP_REG(5),
+    FP_REG(6),
+    FP_REG(7),
+    {.kind = MK_ATTR,
+         .name = "fpcr",
+         .flags = M_CAT_ADVANCED,
+         .doc = "Floating-point control register: rounding mode, rounding precision, and the exception enables",
+         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(fpu_state_t, fpcr), .set = NULL}                                                                                                                   },
+    {.kind = MK_ATTR,
+         .name = "fpsr",
+         .flags = M_CAT_ADVANCED,
+         .doc = "Floating-point status register: condition codes, quotient byte, and the accrued/current exception bytes",
+         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(fpu_state_t, fpsr), .set = NULL}                                                                                                                   },
+    {.kind = MK_ATTR,
+         .name = "fpiar",
+         .flags = M_CAT_ADVANCED,
+         .doc =
+         "Address of the last floating-point instruction that could take an exception — where a trap handler resumes",   .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(fpu_state_t, fpiar), .set = NULL}},
+};
+
+const class_desc_t fpu_class = {
+    .name = "fpu",
+    .doc = "The 68881/68882 floating-point unit registers",
+    .members = fpu_members,
+    .n_members = sizeof(fpu_members) / sizeof(fpu_members[0]),
+};
+
+// Side-effect-free conversion of an 80-bit extended-precision register to
+// a host double for display: the FPU's own fpu_to_double (which normalizes
+// unnormals and rounds), run on a zeroed scratch state so it rounds to
+// nearest whatever the live FPCR says, and the inexact / SNaN bits it sets
+// land in the scratch FPSR, not the observed one.
+static double fp80_to_display_double(float80_reg_t f) {
+    fpu_state_t scratch = {0};
+    uint64_t bits = fpu_to_double(&scratch, f);
+    double result;
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+// The 68881/68882/68040 register file for debug.frame: fp0-fp7 as the raw
+// 80-bit value in hex plus a decimal rendering, and FPCR/FPSR/FPIAR.
+bool fpu_debug_registers(const fpu_state_t *fpu, struct value_map_builder *fb) {
+    value_t *fps = NULL;
+    size_t n_fps = 0, cap_fps = 0;
+    char hexbuf[24];
+    char valbuf[40];
+    for (int i = 0; i < 8; i++) {
+        value_map_builder_t *fpb = val_map_new();
+        // 4 hex digits of exponent (with sign bit) + underscore + 16 hex
+        // digits of mantissa. Underscore makes scanning easier.
+        snprintf(hexbuf, sizeof(hexbuf), "%04X_%016llX", fpu->fp[i].exponent, (unsigned long long)fpu->fp[i].mantissa);
+        val_map_put(fpb, "hex", val_str(hexbuf));
+        // Decimal display — handle special values explicitly and keep the
+        // value a string (Inf/NaN aren't legal JSON numbers).
+        uint16_t e = fp80_exp(fpu->fp[i]);
+        int sign = fp80_sign(fpu->fp[i]);
+        if (e == 0 && fpu->fp[i].mantissa == 0)
+            snprintf(valbuf, sizeof(valbuf), sign ? "-0" : "0");
+        else if (e == 0x7FFF)
+            snprintf(valbuf, sizeof(valbuf), "%s",
+                     (fpu->fp[i].mantissa == 0 || (fpu->fp[i].mantissa & ~(1ULL << 63)) == 0) ? (sign ? "-Inf" : "Inf")
+                                                                                              : "NaN");
+        else
+            snprintf(valbuf, sizeof(valbuf), "%.17g", fp80_to_display_double(fpu->fp[i]));
+        val_map_put(fpb, "val", val_str(valbuf));
+        val_list_push(&fps, &n_fps, &cap_fps, val_map_finish(fpb));
+    }
+    val_map_put(fb, "fp", val_list(fps, n_fps));
+    val_map_put(fb, "fpcr", val_int((int64_t)fpu->fpcr));
+    val_map_put(fb, "fpsr", val_int((int64_t)fpu->fpsr));
+    val_map_put(fb, "fpiar", val_int((int64_t)fpu->fpiar));
+    return true;
 }

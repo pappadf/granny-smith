@@ -61,7 +61,7 @@ def write_tree(root, files):
 
 
 # A test case directory: the input and the md5 of every file peeler should
-# write for it.  Empty files are not written by the CLI (as for every format).
+# write for it, empty files included (the CLI writes them).
 def case(name, data, expected):
     d = os.path.join(OUT, name)
     shutil.rmtree(d, ignore_errors=True)
@@ -72,9 +72,6 @@ def case(name, data, expected):
         for path in sorted(expected):
             f.write(f"{md5(expected[path])}  {path}\n")
 
-
-def nonempty(files):
-    return {p: b for p, b in files.items() if b}
 
 
 # AppleDouble (RFC 1740 / Apple's AppleSingle/AppleDouble spec), version 2:
@@ -131,14 +128,14 @@ def main():
 
         # 1. Info-ZIP, the usual mix: tiny and incompressible files stored by
         #    zip's own choice, text deflated, a folder tree.
-        case("zip_infozip.zip", zip_cli(src, ["-r"], members), nonempty(SOURCES))
+        case("zip_infozip.zip", zip_cli(src, ["-r"], members), dict(SOURCES))
 
         # 2. Every member stored (method 0): each is a view of the archive.
-        case("zip_stored.zip", zip_cli(src, ["-0"], members), nonempty(SOURCES))
+        case("zip_stored.zip", zip_cli(src, ["-0"], members), dict(SOURCES))
 
         # 3. Zip64: Info-ZIP's -fz writes Zip64 extra fields and the Zip64
         #    end-of-central-directory record and locator.
-        case("zip_zip64.zip", zip_cli(src, ["-fz"], members), nonempty(SOURCES))
+        case("zip_zip64.zip", zip_cli(src, ["-fz"], members), dict(SOURCES))
 
         # 4. Zip64 from a second writer: Python's per-entry force_zip64.
         buf = os.path.join(tmp, "py64.zip")
@@ -149,14 +146,14 @@ def main():
                 with z.open(info, "w", force_zip64=True) as w:
                     w.write(SOURCES[p])
         with open(buf, "rb") as f:
-            case("zip_py64.zip", f.read(), nonempty(SOURCES))
+            case("zip_py64.zip", f.read(), dict(SOURCES))
 
         # 4b. Data descriptors (general-purpose flag bit 3): a writer that
         #     cannot seek back leaves the local header's CRC and sizes zero
         #     and writes them after the data.  Info-ZIP writing to a pipe...
         piped = subprocess.run(["sh", "-c", 'zip -q -X - "$@" | cat', "zip"] + members, cwd=src, check=True,
                                capture_output=True).stdout
-        case("zip_descriptor.zip", piped, nonempty(SOURCES))
+        case("zip_descriptor.zip", piped, dict(SOURCES))
 
         # ...and Python's zipfile on an unseekable stream: stored and deflated
         #    members, every one with a Zip64 (8-byte-size) data descriptor.
@@ -168,20 +165,20 @@ def main():
                 with z.open(info, "w", force_zip64=True) as w:
                     w.write(SOURCES[p])
         assert all(i.flag_bits & 0x08 for i in zipfile.ZipFile(io.BytesIO(sink.data)).infolist())
-        case("zip_py64_descriptor.zip", bytes(sink.data), nonempty(SOURCES))
+        case("zip_py64_descriptor.zip", bytes(sink.data), dict(SOURCES))
 
         # 5. Self-extracting: an executable stub in front.  zip -A adjusts the
         #    offsets to the whole file; the plain concatenation leaves them
         #    relative to the zip, and a reader must find the delta itself.
         plain = zip_cli(src, [], members)
         stub = b"MZ" + noise(8190, 2)
-        case("zip_sfx.zip", stub + plain, nonempty(SOURCES))
+        case("zip_sfx.zip", stub + plain, dict(SOURCES))
         sfx = os.path.join(tmp, "sfx.zip")
         with open(sfx, "wb") as f:
             f.write(stub + plain)
         subprocess.run(["zip", "-q", "-A", sfx], check=True)
         with open(sfx, "rb") as f:
-            case("zip_sfx_adjusted.zip", f.read(), nonempty(SOURCES))
+            case("zip_sfx_adjusted.zip", f.read(), dict(SOURCES))
 
         # 6. A Mac file zipped by the Finder: its resource fork and Finder
         #    info ride in a "__MACOSX/._<name>" AppleDouble member, which a
@@ -195,7 +192,7 @@ def main():
         mac["__MACOSX/notes/._long.txt"] = appledouble([(9, finder_info(b"TEXT", b"ttxt", 0))])
         msrc = os.path.join(tmp, "mac")
         write_tree(msrc, mac)
-        expected = nonempty(SOURCES)
+        expected = dict(SOURCES)
         expected["._readme.txt"] = appledouble([(9, fi), (2, rsrc)])
         expected["notes/._long.txt"] = appledouble([(9, finder_info(b"TEXT", b"ttxt", 0))])
         case("zip_macosx.zip", zip_cli(msrc, ["-r"], sorted(mac)), expected)
@@ -246,7 +243,7 @@ def tar_cases(tmp, src, members):
     subprocess.run(["tar", "--format=gnu", "--sort=name", "--owner=0", "--group=0", "-cf", out] + sorted(long_files),
                    cwd=lsrc, check=True)
     with open(out, "rb") as f:
-        case("tar_gnu.tar", f.read(), nonempty(long_files))
+        case("tar_gnu.tar", f.read(), dict(long_files))
 
     # A hard link: a second name for the same bytes.
     os.link(os.path.join(lsrc, "readme.txt"), os.path.join(lsrc, "readme-link.txt"))
@@ -271,7 +268,7 @@ def tar_cases(tmp, src, members):
                 ti.size = len(files[p])
                 ti.mtime = 981173106
                 t.addfile(ti, io.BytesIO(files[p]))
-        case(name, buf.getvalue(), nonempty(files))
+        case(name, buf.getvalue(), dict(files))
 
     # A tar inside gzip: x.tgz holds x.tar.
     buf = io.BytesIO()
@@ -281,7 +278,7 @@ def tar_cases(tmp, src, members):
             ti.size = len(SOURCES[p])
             ti.mtime = 981173106
             t.addfile(ti, io.BytesIO(SOURCES[p]))
-    case("tar_gz.tgz", gzip.compress(buf.getvalue(), mtime=0), nonempty(SOURCES))
+    case("tar_gz.tgz", gzip.compress(buf.getvalue(), mtime=0), dict(SOURCES))
 
     # macOS tar: "._<name>" AppleDouble beside each file with Mac metadata.
     rsrc = noise(2000, 4)

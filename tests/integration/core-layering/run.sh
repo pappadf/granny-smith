@@ -26,6 +26,11 @@ if [ "$fail" -ne 0 ]; then
 fi
 echo "core-layering: OK — src/core/ includes no machine-implementation headers"
 
+# The directory edges inside src/core: each must be in allowed-edges.txt, so a
+# new dependency between two areas (memory -> peripherals, object -> cpu, ...)
+# is a deliberate edit of that list (scripts/check-layering.py).
+python3 "$ROOT/scripts/check-layering.py" || exit 1
+
 # Core may open a path it was handed, but must never FABRICATE one.  Two
 # greps keep the boundary honest:
 #   1. no environment path literal ("/opfs/…", "tests/data…") in the vROM
@@ -75,24 +80,31 @@ echo "core-layering: OK — no path fabrication in the ROM/vROM loader areas"
 # imported by every family that builds one (adb_transceiver_class through
 # via_class below), and a dry run (machine_describe) names the nodes a
 # construct or the machine makes itself (host_input_class, scsi_device_class).
+# The CPU binds its children's classes, which live with their state: the
+# FPU's (fpu.c) and the MMUs' (pmmu030_class, pmmu851_class in mmu.c,
+# mmu040_class in mmu040.c), named by cpu.c.
 ALLOWED_EXTERNAL_CLASSES="
 adb_transceiver_class
 atalk_link_class
+av_civic_class
 av_dsp_class
 av_new_age_class
 av_psc_class
 av_videoin_class
 cuda_object_class
+dafb_node_class
 dbdma_class
 display_fb_class
 egret_object_class
 find_class
+fpu_class
 gos_ata_class
 gos_bmac_class
 gos_grackle_class
 gos_heathrow_class
 host_input_class
 i2c_bus_class
+iifx_scsi_dma_class
 image_class
 iop_scc_class
 iop_swim_class
@@ -102,8 +114,10 @@ iw_printer_class
 keyboard_object_class
 lisa_mmu_class
 mace_class
+macio_fdc_class
 memory_class
 mesh_class
+mmu040_class
 mouse_object_class
 ncr53c96_class
 nubus_class
@@ -114,6 +128,10 @@ pdm_bart_class
 pdm_hmc_class
 pdm_swim3_class
 pdm_video_class
+pmmu030_class
+pmmu851_class
+ppc_fpu_class
+ppc_mmu_class
 rbv_class
 rtc_class
 scc_class
@@ -124,13 +142,13 @@ scsi_device_class
 shell_alias_class
 shell_class
 shell_command_class
-tnt_fdc_class
 tnt_gbus_class
 tnt_gc_class
 tnt_hammerhead_class
 tnt_lcd_class
 tnt_platinum_class
 via_class
+yancc_class
 "
 
 fail=0

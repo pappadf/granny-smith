@@ -18,12 +18,12 @@ EXTRA_SRCS := ../../../../src/core/network/appletalk_server.c \
               ../../../../src/core/network/afp_enum.c \
               ../../../../src/core/network/afp_remote.c \
               $(wildcard ../../../../src/codec/lib/*.c) \
-              ../../../../src/core/storage/storage_util.c \
+              ../../../../src/core/host_file.c ../../../../src/core/vbuf.c \
               ../../../../src/core/network/afp_applog.c \
               ../../../../src/core/network/afp_catalog.c \
               ../../../../src/core/network/afp_desktop.c \
               ../../../../src/core/network/afp_fork.c \
               ../../../../src/core/network/afp_meta.c \
-              ../../../../src/core/storage/macroman.c \
+              ../../../../src/core/macroman.c \
               ../../../../src/peeler/lib/appledouble.c
 include ../../common.mk
