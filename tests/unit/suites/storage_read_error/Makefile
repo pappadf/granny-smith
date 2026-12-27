@@ -26,7 +26,6 @@ EXTRA_SRCS   := $(S)/job/seam.c \
                 $(S)/storage/image_apm.c \
                 $(S)/storage/storage.c \
                 ../../../../src/peeler/lib/appledouble.c \
-                $(S)/storage/image_part.c \
                 $(S)/storage/image_iso9660.c \
                 $(S)/storage/image_access.c \
                 $(S)/storage/image_class.c \

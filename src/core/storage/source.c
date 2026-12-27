@@ -272,6 +272,13 @@ int source_read_exact(source_t *s, uint64_t off, void *buf, size_t len) {
     return peel_source_read_exact(s, off, buf, len); // the peeler's codes are negative errno already
 }
 
+// [off, off + n) within a partition of `src`, bounds-checked
+int source_read_partition(source_t *src, uint64_t part_off, uint64_t part_size, uint64_t off, void *buf, size_t n) {
+    if (!source_range_fits(off, n, part_size))
+        return -EIO;
+    return source_read_exact(src, part_off + off, buf, n) == 0 ? 0 : -EIO;
+}
+
 int source_read_all(source_t *s, size_t max, uint8_t **out, size_t *out_len) {
     *out = NULL;
     *out_len = 0;

@@ -277,6 +277,16 @@ uint64_t disk_size(image_t *disk);
 // GCR floppy, 532 for a ProFile).  disk_read_units moves whole ones.
 uint32_t disk_block_size(image_t *disk);
 
+// Read n bytes at byte offset `off` of the image, bouncing through a block
+// buffer where the range is not block-aligned.  0, -EIO on a short read, or
+// -EINVAL for an image whose blocks are not 512 bytes (a Lisa ProFile).
+int image_read_bytes(image_t *img, uint64_t off, void *buf, size_t n);
+
+// An open image as a byte source (reads go through disk_read_data, so they
+// see the delta and any wrapper prefix).  Does not own `img`: the caller
+// keeps it open for as long as the source lives.
+source_t *image_source(image_t *img);
+
 // Returns the full path+name used to open the image
 const char *image_get_filename(const image_t *image);
 

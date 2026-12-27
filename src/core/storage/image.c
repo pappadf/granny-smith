@@ -1188,6 +1188,80 @@ static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, 
     return size;
 }
 
+// Read n bytes at byte offset `off` of the image, bouncing through a block
+// buffer where the range is not block-aligned
+int image_read_bytes(image_t *img, uint64_t off, void *buf, size_t n) {
+    // The bounce buffer is one 512-byte block, and disk_read_data reads whole
+    // blocks of the image's own size; refuse any other geometry here rather
+    // than trip disk_read_data's alignment assert.
+    if (disk_block_size(img) != STORAGE_BLOCK_SIZE)
+        return -EINVAL;
+    uint8_t *dst = buf;
+    size_t done = 0;
+    uint8_t blk[STORAGE_BLOCK_SIZE];
+    while (done < n) {
+        uint64_t abs = off + done;
+        uint64_t block_off = abs & ~(uint64_t)(STORAGE_BLOCK_SIZE - 1);
+        size_t in_block = (size_t)(abs - block_off);
+        size_t take = STORAGE_BLOCK_SIZE - in_block;
+        if (take > n - done)
+            take = n - done;
+        if (in_block == 0 && take == STORAGE_BLOCK_SIZE) {
+            // Fast path: every whole aligned block from here goes straight
+            // into dst in one read, so the storage reads its file in large
+            // pieces rather than a block at a time.
+            take = (n - done) & ~(size_t)(STORAGE_BLOCK_SIZE - 1);
+            if (disk_read_data(img, block_off, dst + done, take) != take)
+                return -EIO;
+        } else {
+            if (disk_read_data(img, block_off, blk, STORAGE_BLOCK_SIZE) != STORAGE_BLOCK_SIZE)
+                return -EIO;
+            memcpy(dst + done, blk + in_block, take);
+        }
+        done += take;
+    }
+    return 0;
+}
+
+// --- The image as a source ---
+
+// Bytes of the image through disk_read_data
+static int64_t img_src_read(source_t *s, uint64_t off, void *buf, size_t len) {
+    image_t *img = s->ctx;
+    uint64_t size = disk_size(img);
+    if (off >= size)
+        return 0;
+    if (len > size - off)
+        len = (size_t)(size - off);
+    int rc = image_read_bytes(img, off, buf, len);
+    return rc < 0 ? rc : (int64_t)len;
+}
+
+static uint64_t img_src_size(source_t *s) {
+    return disk_size(s->ctx);
+}
+
+static const char *img_src_key(source_t *s) {
+    image_t *img = s->ctx;
+    return img->source_key ? img->source_key : (img->filename ? img->filename : "image");
+}
+
+static source_tier_t img_src_tier(source_t *s) {
+    (void)s;
+    return GS_TIER_RANDOM;
+}
+
+static void img_src_close(source_t *s) {
+    (void)s; // the image is the caller's
+}
+
+static const source_ops_t img_src_ops = {img_src_read, img_src_size, img_src_key, img_src_tier, img_src_close};
+
+// An open image as a byte source that does not own the image
+source_t *image_source(image_t *img) {
+    return img ? source_new(&img_src_ops, img, NULL) : NULL;
+}
+
 // ============================================================================
 // Image save / export
 // ============================================================================

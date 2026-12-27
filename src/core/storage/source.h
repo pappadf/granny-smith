@@ -139,6 +139,17 @@ static inline int source_chunk(source_t *s, uint64_t off, uint64_t *start, uint6
 // 0, or a negative errno (-EIO when short).
 int source_read_exact(source_t *s, uint64_t off, void *buf, size_t len);
 
+// True when [off, off + n) lies within [0, size).  Written so a hostile
+// off + n cannot wrap past the check.
+static inline bool source_range_fits(uint64_t off, uint64_t n, uint64_t size) {
+    return n <= size && off <= size - n;
+}
+
+// Read n bytes at `off` within the partition of `part_size` bytes at
+// `part_off` of `src`.  -EIO if the range leaves the partition or the read
+// fails.
+int source_read_partition(source_t *src, uint64_t part_off, uint64_t part_size, uint64_t off, void *buf, size_t n);
+
 // The whole source into a malloc'd buffer of at most `max` bytes.  0 or a
 // negative errno (-EFBIG over `max`).  An empty source gives *out NULL.
 int source_read_all(source_t *s, size_t max, uint8_t **out, size_t *out_len);

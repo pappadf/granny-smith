@@ -33,7 +33,6 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/core/object/json_value.c \
         ../../../../src/core/object/value_format.c ../../../../src/core/vbuf.c \
                 ../../../../src/core/peripherals/drive_catalog.c
-EXTRA_SRCS += ../../../../src/core/storage/image_part.c
 USE_SOURCE_LAYER := 1
 EXTRA_SRCS += ../../../../src/core/storage/image_iso9660.c
 # The image_t accessors (image.h)

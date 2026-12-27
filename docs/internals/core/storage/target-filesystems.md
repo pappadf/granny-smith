@@ -81,9 +81,9 @@ primary entry points for shell commands.
 
 ## 2. Partition tables — Apple Partition Map (APM)
 
-**Source:** `src/core/storage/image_apm.{c,h}` (pure parser) and
-`image_apm_io.c` (image-backed entry point, split out so unit tests can link the
-parser without the storage stack).
+**Source:** `src/core/storage/image_apm.{c,h}`, a parser over a byte source
+(an open image's is `image_source(img)`), so unit tests link it with the
+source layer alone.
 
 APM media uses **512-byte logical blocks** (`APM_BLOCK_SIZE`). The on-disk
 layout the parser understands:
@@ -133,8 +133,8 @@ kind; no partition map entry classifies as either.)
   the **partial** table rather than rejecting the whole map.
 - `image_apm_parse_source` reads up to **257 blocks (~128 KB)** in a single
   read, capped to the source size so small fixtures still work.
-  `image_apm_parse(img)` refuses an image whose geometry is not 512-byte blocks
-  (a Lisa ProFile's 532) and otherwise runs the same scan over `image_source(img)`.
+  Over `image_source(img)`, an image whose geometry is not 512-byte blocks
+  (a Lisa ProFile's 532) has no map: `image_read_bytes` refuses the read.
 
 **Key types** (`image_apm.h`):
 
@@ -629,7 +629,6 @@ The web frontend runs these through the **Terminal console**
 | `src/core/storage/image_apm.{c,h}` | Pure APM parser |
 | `src/core/storage/image_volume.{c,h}` | `volume_sniff`: the one APM / HFS / HFS+ / HFSX / MFS / UFS / ISO 9660 classifier (registry detector, VFS open, `files.identify`, wrapper sniff, UDIF table name) |
 | `src/core/storage/mac_disk_layout.h` | DDM, APM entry and volume-header field offsets and signatures, shared by the parser, the wrapper and the classifier |
-| `src/core/storage/image_apm_io.c` | Image-backed APM entry point |
 | `src/core/storage/image_hfs.{c,h}` | HFS catalog + Extents Overflow walker, fork reader |
 | `src/core/storage/image_ufs.{c,h}` | UFS-1 superblock + inode walker, file reader |
 | `src/core/storage/image_mfs.{c,h}` | MFS directory + allocation-map reader, fork reader |

@@ -25,9 +25,7 @@ EXTRA_SRCS := $(S)/vfs/image_vfs.c \
               $(S)/storage/image_ufs.c \
               $(S)/storage/image_mfs.c \
               $(S)/storage/image_iso9660.c \
-              $(S)/storage/image_part.c \
               $(S)/storage/image_apm.c \
-              $(S)/storage/image_apm_io.c \
               ../../support/hfsplus_builder.c
 USE_SOURCE_LAYER := 1
 

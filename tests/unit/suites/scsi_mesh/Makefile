@@ -30,7 +30,6 @@ EXTRA_SRCS   := ../../../../src/core/job/seam.c \
                 ../../../../src/core/object/api.c \
                 ../../../../src/core/object/json_value.c \
                 ../../../../src/core/object/value_format.c ../../../../src/core/vbuf.c
-EXTRA_SRCS += ../../../../src/core/storage/image_part.c
 USE_SOURCE_LAYER := 1
 EXTRA_SRCS += ../../../../src/core/storage/image_iso9660.c
 # The real image_t accessors; the rest of the image layer is faked here

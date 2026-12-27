@@ -19,19 +19,6 @@
 // The 512-byte block a Mac volume header occupies.
 #define HEADER_BLOCK 512u
 
-bool image_apm_probe_magic(const uint8_t *block1) {
-    if (!block1)
-        return false;
-    // Signature "PM" must be present.
-    if (RD_BE16(block1 + APM_OFF_SIG) != APM_SIG_PM)
-        return false;
-    // pmMapBlkCnt must be plausible: non-zero and not absurdly large.
-    uint32_t map_blocks = RD_BE32(block1 + APM_OFF_MAP_BLKCNT);
-    if (map_blocks == 0 || map_blocks > APM_MAX_PARTITIONS)
-        return false;
-    return true;
-}
-
 // The signature word of the volume header at 1024, or 0 when the volume is
 // too small to hold the 512-byte block it starts (the HFS and MFS openers'
 // own minimum) or the head does not reach it.

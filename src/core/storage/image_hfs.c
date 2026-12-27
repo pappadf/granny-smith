@@ -20,10 +20,10 @@
 
 #include "image_hfs.h"
 #include "common.h"
-#include "image_part.h"
 #include "log.h"
 #include "mac_disk_layout.h"
 #include "macroman.h"
+#include "source.h"
 #include "vbuf.h"
 
 #include <errno.h>
@@ -696,7 +696,7 @@ static hfs_volume_t *open_classic(source_t *src, uint64_t partition_byte_offset,
     uint64_t first_len = cat_fork.logical_size < vol->alloc_block_size ? cat_fork.logical_size : vol->alloc_block_size;
     uint8_t *cat = NULL;
     size_t cat_size = 0;
-    if (cat_fork.extents[0].num_ablocks == 0 || !image_range_fits(first_ext, first_len, vol->partition_size) ||
+    if (cat_fork.extents[0].num_ablocks == 0 || !source_range_fits(first_ext, first_len, vol->partition_size) ||
         read_fork_to_buffer(vol, &cat_fork, 64u * 1024 * 1024, &cat, &cat_size) < 0) {
         hfs_close(vol);
         return NULL;
@@ -1094,7 +1094,7 @@ static int fork_read_extent(fork_read_t *fr, uint32_t start, uint32_t count) {
         if (take > fr->n - fr->done)
             take = fr->n - fr->done;
         uint64_t at = vol->alloc_block0_byte_off + (uint64_t)start * vol->alloc_block_size + rel;
-        if (image_range_fits(at, take, vol->partition_size)) {
+        if (source_range_fits(at, take, vol->partition_size)) {
             int rc = read_partition(vol, at, fr->dst + fr->done, (size_t)take);
             if (rc < 0)
                 return rc;

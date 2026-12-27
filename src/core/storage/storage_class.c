@@ -30,7 +30,6 @@
 #include "image_iso9660.h"
 #include "image_kind.h"
 #include "image_ndif.h"
-#include "image_part.h"
 #include "image_udif.h"
 #include "image_vfs.h"
 #include "image_volume.h"
@@ -456,12 +455,14 @@ static DEF_METHOD(files_method_partmap) {
     if (!img)
         return val_err("files.partmap: cannot open image '%s'", path);
     const char *errmsg = NULL;
-    apm_table_t *table = image_apm_parse(img, &errmsg);
+    source_t *isrc = image_source(img);
+    apm_table_t *table = image_apm_parse_source(isrc, &errmsg);
+    source_release(isrc);
     if (!table) {
         image_close(img);
         return val_err("files.partmap: not an APM image: %s", errmsg ? errmsg : "unknown error");
     }
-    // disk_size is whole 512-byte blocks: image_apm_parse refuses any other geometry.
+    // disk_size is whole 512-byte blocks: image_read_bytes refuses any other geometry.
     out_printf("format: APM (%uB blocks, %llu total)\n", (unsigned)APM_BLOCK_SIZE,
                (unsigned long long)(disk_size(img) / APM_BLOCK_SIZE));
     // The index column is as wide as the largest index (at least 2), so a
@@ -513,8 +514,8 @@ static value_t identify_volumes(image_t *img) {
     if (image_wrap_volume(img) < 0)
         return val_list(NULL, 0);
     uint64_t size = disk_size(img);
-    apm_table_t *table = image_apm_parse(img, NULL);
-    source_t *src = table ? image_source(img) : NULL;
+    source_t *src = image_source(img);
+    apm_table_t *table = image_apm_parse_source(src, NULL);
     for (uint32_t i = 0; table && i < table->n_partitions; i++) {
         const apm_partition_t *p = &table->partitions[i];
         if (p->fs_kind != APM_FS_HFS)

@@ -235,6 +235,26 @@ int image_export_to_codec(image_t *img, const char *path, const char *codec) {
     (void)img, (void)path, (void)codec;
     return -1;
 }
+// The image node's export (image_class.c), which this suite never runs.
+bool image_path_is_open_writable(const char *path) {
+    (void)path;
+    return false;
+}
+image_export_t *image_export_begin(image_t *img, const char *dest, char *err, size_t cap) {
+    (void)img, (void)dest, (void)err, (void)cap;
+    return NULL;
+}
+int image_export_set_codec(image_export_t *e, const char *codec, char *err, size_t cap) {
+    (void)e, (void)codec, (void)err, (void)cap;
+    return -1;
+}
+int image_export_run(image_export_t *e, char *err, size_t cap) {
+    (void)e, (void)err, (void)cap;
+    return -1;
+}
+void image_export_end(image_export_t *e) {
+    (void)e;
+}
 int drive_catalog_count(void) {
     return 0;
 }

@@ -12,7 +12,7 @@
 
 #include "image_ufs.h"
 #include "common.h"
-#include "image_part.h"
+#include "source.h"
 
 #include <errno.h>
 #include <stdint.h>
