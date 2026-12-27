@@ -12,9 +12,10 @@
 TEST_NAME     := cirrus54m30
 TEST_SRCS     := test.c
 TEST_HARNESS  := none
-STUBS         := assert
+STUBS         := assert code_marks
 EXTRA_SRCS    := ../../../../src/core/peripherals/pci/cards/cirrus54m30.c \
-                 ../../../../src/core/peripherals/pci/config_space.c
+                 ../../../../src/core/peripherals/pci/config_space.c \
+                 ../../../../src/core/peripherals/display.c
 SANITIZE      := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 RUN_ENV       := ASAN_OPTIONS=detect_leaks=1
 include ../../common.mk

@@ -1303,6 +1303,10 @@ void memory_claim(memory_map_t *mem, const decode_claim_t *claim) {
     g_claim = *claim;
 }
 void memory_dev_entries_flush(void) {}
+uint64_t scheduler_cpu_cycles(struct scheduler *s) {
+    (void)s;
+    return 0;
+}
 static int g_redecodes; // memory_decode_changed calls
 void memory_decode_changed(memory_map_t *mem, uint32_t base, uint32_t size) {
     (void)mem;

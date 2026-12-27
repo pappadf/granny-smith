@@ -878,17 +878,22 @@ static void aper_write32(void *ctx, uint32_t offset, uint32_t value) {
 // against the programmed vertical total.  Only monotonic-within-frame
 // matters: nothing here consumes a pixel clock, the raster is produced at
 // the host frame rate.
-static uint32_t mach64_scanline(const mach64_t *m, uint32_t *out_vtotal) {
+// The CRTC's current line, framed by the VBL that runs on_vbl
+// (pci_card_frame_pos): the blank begins at the VBL, then the active lines.
+static uint32_t mach64_scanline(const mach64_t *m, bool *in_vblank) {
     uint32_t vtotal = (m->reg[DW_CRTC_V_TOTAL_DISP] & 0x7FFu) + 1u;
     if (vtotal < 2u || vtotal > 4096u)
         vtotal = 525u;
-    if (out_vtotal)
-        *out_vtotal = vtotal;
-    uint64_t frame = m->cfg->machine->freq / 60u;
-    if (!frame)
-        return 0;
-    uint64_t pos = scheduler_cpu_cycles(m->cfg->scheduler) % frame;
-    return (uint32_t)(pos * vtotal / frame);
+    uint32_t v_disp = ((m->reg[DW_CRTC_V_TOTAL_DISP] >> 16) & 0x7FFu) + 1u;
+    if (v_disp == 0 || v_disp >= vtotal)
+        v_disp = vtotal - (vtotal / 16u); // unprogrammed: a plausible blank
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(m->dev, m->cfg, &period);
+    uint32_t line;
+    bool blank = display_beam(at, period, v_disp, vtotal, &line);
+    if (in_vblank)
+        *in_vblank = blank;
+    return line;
 }
 
 static uint32_t mach64_current_vline(const mach64_t *m) {

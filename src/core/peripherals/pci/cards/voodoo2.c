@@ -110,15 +110,16 @@ static uint32_t v2_vtotal(const voodoo2_t *v) {
     return total;
 }
 
+// The current line: the frame starts with vertical sync at the VBL that
+// runs on_vbl (pci_card_frame_pos), and line 0 is the first of it.
 static uint32_t v2_scanline(const voodoo2_t *v, uint32_t *out_vtotal) {
     uint32_t vtotal = v2_vtotal(v);
     if (out_vtotal)
         *out_vtotal = vtotal;
-    uint64_t frame = v->cfg->machine->freq / 60u;
-    if (!frame)
-        return 0;
-    uint64_t pos = scheduler_cpu_cycles(v->cfg->scheduler) % frame;
-    return (uint32_t)(pos * vtotal / frame);
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(v->dev, v->cfg, &period);
+    at %= period;
+    return (uint32_t)(at * vtotal / period);
 }
 
 // The beam's position within the current line, scaled to `htotal`
@@ -127,12 +128,11 @@ static uint32_t v2_scanline(const voodoo2_t *v, uint32_t *out_vtotal) {
 static uint32_t v2_line_phase(const voodoo2_t *v, uint32_t htotal) {
     if (htotal < 2u)
         htotal = 800u;
-    uint64_t frame = v->cfg->machine->freq / 60u;
-    if (!frame)
-        return 0;
-    uint64_t pos = scheduler_cpu_cycles(v->cfg->scheduler) % frame;
-    uint64_t in_line = (pos * v2_vtotal(v)) % frame; // remainder of the line division
-    return (uint32_t)(in_line * htotal / frame);
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(v->dev, v->cfg, &period);
+    at %= period;
+    uint64_t in_line = (at * v2_vtotal(v)) % period; // remainder of the line division
+    return (uint32_t)(in_line * htotal / period);
 }
 
 // Vertical retrace is ACTIVE while the beam is inside vSyncOn lines at

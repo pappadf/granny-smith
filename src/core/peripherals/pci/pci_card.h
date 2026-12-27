@@ -168,6 +168,9 @@ struct pci_device {
     // RST# puts back (pci_class.c card_reset): the firmware here never writes
     // it, so the slot table is the register's only source.  0 = none.
     uint8_t interrupt_line_seed;
+    // The card's raster frame (pci_card_frame_pos): the scheduler cycle of the
+    // VBL that last ran its on_vbl, and the period between the last two.
+    uint64_t vbl_at, vbl_period;
     void *priv;
     uint8_t *rom; // expansion-ROM image (FCode), or NULL; the device owns it
     size_t rom_size;

@@ -207,6 +207,15 @@ void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t 
 void pci_bar_backing_host(pci_device_t *dev, int bar, uint8_t *(*host_page)(void *ctx, uint32_t off));
 void pci_bar_host_changed(pci_device_t *dev);
 
+// === The raster =============================================================
+//
+// A card's beam registers (the current line, the blank and sync bits) read
+// the raster as of the VBL that runs its on_vbl (pci_tick_vbl): this is the
+// cycles since that VBL, with the frame period the VBLs keep in *period (the
+// machine's 60 Hz before a card has seen two).  A guest that takes the VBL
+// interrupt and reads the beam finds it at the start of the blank.
+uint64_t pci_card_frame_pos(const pci_device_t *dev, config_t *cfg, uint64_t *period);
+
 // Declare a region this device decodes WITHOUT a BAR — a legacy or
 // strapped decode, as on parts that predate BAR-based I/O.  See
 // pci_fixed_region_t (card.h) for the match semantics; in short, the

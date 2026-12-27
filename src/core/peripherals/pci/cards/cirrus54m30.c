@@ -888,21 +888,27 @@ static void fb_write32(void *ctx, uint32_t offset, uint32_t value) {
 #define C54M30_STATUS1_COLOUR 0xDAu // $3DA
 #define C54M30_STAT_DE        0x01u // display enable INACTIVE (blanking)
 #define C54M30_STAT_VR        0x08u // vertical retrace in progress
-#define C54M30_FRAME_HZ       60u
+#define C54M30_RASTER_VTOTAL  525u
+#define C54M30_RASTER_VACTIVE 480u
+#define C54M30_RASTER_HTOTAL  800u
+#define C54M30_RASTER_HACTIVE 640u
 
 static uint8_t status1_value(c54m30_t *c) {
-    if (!c->cfg || !c->cfg->scheduler)
+    if (!c->cfg || !c->cfg->scheduler || !c->dev)
         return 0;
-    uint64_t freq = c->cfg->machine ? c->cfg->machine->freq : 0;
-    if (!freq)
-        return 0;
-    uint64_t frame = freq / C54M30_FRAME_HZ;
-    uint64_t pos = scheduler_cpu_cycles(c->cfg->scheduler) % (frame ? frame : 1u);
-    // A ~7% vertical blanking interval, which is close enough to a real
-    // 640x480 timing for an edge-waiting loop and is not pretending to be
-    // a pixel-accurate raster.
-    bool vr = pos >= (frame - frame / 14u);
-    return (uint8_t)((vr ? (C54M30_STAT_VR | C54M30_STAT_DE) : 0u));
+    // The raster of a 640 x 480 timing (525 lines, 480 shown; 800 dots a
+    // line, 640 shown), framed by the VBL that runs on_vbl
+    // (pci_card_frame_pos): retrace begins there.  Display enable goes
+    // inactive in every line's horizontal blank as well as in the vertical
+    // one, so a wait for the horizontal blank sees it each line.
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(c->dev, c->cfg, &period);
+    at %= period;
+    uint32_t line;
+    bool vr = display_beam(at, period, C54M30_RASTER_VACTIVE, C54M30_RASTER_VTOTAL, &line);
+    uint64_t in_line = (at * C54M30_RASTER_VTOTAL) % period; // the beam's place in its line
+    bool hblank = in_line * C54M30_RASTER_HTOTAL >= (uint64_t)C54M30_RASTER_HACTIVE * period;
+    return (uint8_t)((vr ? C54M30_STAT_VR : 0u) | (vr || hblank ? C54M30_STAT_DE : 0u));
 }
 
 // The VGA port map, as low bytes of the legacy block.

@@ -147,26 +147,28 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
 // precedent).  The phase of a nominal 60 Hz frame against the programmed
 // vertical total is enough.
 
-static uint32_t r128_scanline(const rage128_t *r, uint32_t *out_vtotal) {
+// The CRTC's current line, framed by the VBL that runs on_vbl
+// (pci_card_frame_pos): the blank begins at the VBL, then the active lines.
+static uint32_t r128_scanline(const rage128_t *r, bool *in_vblank) {
     uint32_t vtotal = (r->reg[R_CRTC_V_TOTAL_DISP / 4] & 0x7FFu) + 1u;
     if (vtotal < 2u || vtotal > 4096u)
         vtotal = 525u;
-    if (out_vtotal)
-        *out_vtotal = vtotal;
-    uint64_t frame = r->cfg->machine->freq / 60u;
-    if (!frame)
-        return 0;
-    uint64_t pos = scheduler_cpu_cycles(r->cfg->scheduler) % frame;
-    return (uint32_t)(pos * vtotal / frame);
-}
-
-static bool r128_in_vblank(const rage128_t *r) {
-    uint32_t vtotal = 0;
-    uint32_t line = r128_scanline(r, &vtotal);
     uint32_t v_disp = ((r->reg[R_CRTC_V_TOTAL_DISP / 4] >> 16) & 0x7FFu) + 1u;
     if (v_disp >= vtotal)
         v_disp = vtotal - vtotal / 16u; // unprogrammed: a plausible blank
-    return line >= v_disp;
+    uint64_t period;
+    uint64_t at = pci_card_frame_pos(r->dev, r->cfg, &period);
+    uint32_t line;
+    bool blank = display_beam(at, period, v_disp, vtotal, &line);
+    if (in_vblank)
+        *in_vblank = blank;
+    return line;
+}
+
+static bool r128_in_vblank(const rage128_t *r) {
+    bool blank;
+    r128_scanline(r, &blank);
+    return blank;
 }
 
 // ============================================================

@@ -134,6 +134,24 @@ the card's sight, so the frame's dirty rows come from the memory layer's
 write watch (`display.h`), and the handler paths report their own stores
 (`display_host_written`).
 
+### The beam
+
+A slot card's `on_vbl` runs from the machine's VBL (`pci_tick_vbl`), and
+its register-visible raster is framed by that same VBL: the bus stamps
+each card with the scheduler cycle of its last VBL and the period between
+the last two (`pci_device_t.vbl_at`, `vbl_period`, saved with the card's
+header as `pci.frame`), and `pci_card_frame_pos` gives the cycles since
+then. Each card maps it onto its own timing: the Mach64 and Rage 128
+current-line and vertical-blank bits through `display_beam` (the blank
+first, from the VBL, then the active lines; the same model as the NuBus
+cards' `nubus_card_beam`), the Voodoo2's line count from its vertical sync
+and its in-line phase, and the Cirrus 54M30's Input Status 1 from a
+640 × 480 raster, display enable going inactive in every line's horizontal
+blank as well as the vertical one. A guest that takes the VBL interrupt and
+reads the beam finds it at the start of the blank, at any refresh the VBL
+keeps. A device no VBL drives (the G3's built-in Rage Pro) keeps a raster
+that runs freely from cycle zero at the machine's 60 Hz.
+
 ## Topology, attachment, and computed fit
 
 The same three-party split NuBus uses:

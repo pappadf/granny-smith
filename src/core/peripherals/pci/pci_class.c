@@ -305,6 +305,8 @@ static void card_save(void *self, checkpoint_t *cp) {
     pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
     system_write_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
     card_slot_save_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
+    uint64_t frame[2] = {dev->vbl_at, dev->vbl_period}; // the raster's frame (pci_card_frame_pos)
+    system_write_checkpoint_data(cp, frame, sizeof frame, "pci.frame");
     if (dev->ops && dev->ops->checkpoint_save)
         dev->ops->checkpoint_save(dev, cp);
 }
@@ -316,6 +318,10 @@ static void card_load(void *self, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
     pci_device_regions_changed(dev);
     card_slot_load_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
+    uint64_t frame[2];
+    system_read_checkpoint_data(cp, frame, sizeof frame, "pci.frame");
+    dev->vbl_at = frame[0];
+    dev->vbl_period = frame[1];
     if (dev->ops && dev->ops->checkpoint_restore)
         dev->ops->checkpoint_restore(dev, cp);
 }
@@ -344,6 +350,11 @@ static bool kind_check(const pci_card_kind_t *kind, checkpoint_t *cp, const char
     system_read_checkpoint_data(cp, &hdr, sizeof hdr, "pci.cfg");
     if (!card_slot_check_irq(cp, path))
         return false;
+    uint64_t size_frame = 0;
+    if (!checkpoint_peek_record_size(cp, &size_frame) || size_frame != 2 * sizeof(uint64_t))
+        return false;
+    uint64_t frame[2];
+    system_read_checkpoint_data(cp, frame, sizeof frame, "pci.frame");
     const pci_card_kind_t *base = kind ? pci_card_base(kind) : NULL;
     const pci_device_ops_t *ops = base ? base->ops : NULL;
     if (ops && ops->checkpoint_check)

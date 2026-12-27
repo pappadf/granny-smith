@@ -28,6 +28,7 @@
 #include "log.h"
 #include "machine_profile.h"
 #include "prom.h"
+#include "scheduler.h"
 #include "system_internal.h"
 
 #include <stdarg.h>
@@ -1089,10 +1090,25 @@ void pci_bus_reset(pci_bus_t *bus) {
 void pci_tick_vbl(config_t *cfg) {
     pci_device_t *devs[MACHINE_SLOTS_MAX];
     int n = slot_cards(cfg, devs, MACHINE_SLOTS_MAX);
+    uint64_t now = scheduler_cpu_cycles(cfg->scheduler);
     for (int i = 0; i < n; i++) {
-        if (devs[i]->ops && devs[i]->ops->on_vbl)
-            devs[i]->ops->on_vbl(devs[i], cfg);
+        pci_device_t *d = devs[i];
+        if (d->vbl_at && now > d->vbl_at)
+            d->vbl_period = now - d->vbl_at;
+        d->vbl_at = now;
+        if (d->ops && d->ops->on_vbl)
+            d->ops->on_vbl(d, cfg);
     }
+}
+
+uint64_t pci_card_frame_pos(const pci_device_t *dev, config_t *cfg, uint64_t *period) {
+    uint64_t p = dev->vbl_period;
+    if (!p)
+        p = cfg->machine && cfg->machine->freq >= 60u ? cfg->machine->freq / 60u : 1u;
+    *period = p;
+    uint64_t now = scheduler_cpu_cycles(cfg->scheduler);
+    // Never ticked (a device no VBL drives): the raster free-runs from zero.
+    return dev->vbl_at && now >= dev->vbl_at ? now - dev->vbl_at : now;
 }
 
 // === Slot interrupts ========================================================
