@@ -389,7 +389,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
 
     init_power_on_state(p, monitor, mon_w, mon_h, substitute);
 
-    // A cold start is a power cycle (nubus_class.c slot_power_cycle): the
+    // A cold start is a power cycle (card_slots.c, card_slots_power_cycle): the
     // chip out of /RESET, sync off and the blank scanned, VRAM zero.  The
     // guest can read VRAM, so the two must leave the same bytes there.
     reset_registers(p);
@@ -472,7 +472,7 @@ static uint64_t card_fb_base(nubus_card_t *card) {
     return p ? display_guest_addr(&p->display, p->vram, JMFB_VRAM_SIZE, p->slot_base) : 0;
 }
 
-// The VRAM a power cycle loses (the bus default, the NuBus slot's power_cycle).
+// The VRAM a power cycle loses (the bus default, card_slots_power_cycle).
 static size_t card_vram(nubus_card_t *card, uint8_t **base) {
     jmfb_priv_t *p = card->priv;
     *base = p ? p->vram : NULL;

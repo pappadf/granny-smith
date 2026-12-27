@@ -24,6 +24,7 @@
 
 // === Includes ===
 
+#include "card_registry.h" // card_entry_check_fn
 #include "line.h"
 #include "machine_params.h" // slot_opts_t
 #include "object.h"
@@ -39,7 +40,10 @@ struct display;
 
 struct card_slot;
 
-// What a bus's slot answers about its card.  Every hook is optional.
+// What a bus's slot answers about its card: each bus's card hooks, reached
+// through one signature, so the policies built on them (a power cycle, the
+// display the monitor shows) are written once, here.  Every hook is
+// optional.
 typedef struct card_slot_ops {
     // The display the card produces now, or NULL (none, or not producing).
     struct display *(*display)(struct card_slot *s);
@@ -49,8 +53,13 @@ typedef struct card_slot_ops {
     // The ROM chip image the card runs, for the checkpoint to carry: false for
     // no card, or a ROM the build makes again.
     bool (*rom)(const struct card_slot *s, const uint8_t **data, size_t *size, const char **path);
-    // A power cycle (machine.restart): the card loses what power loses.
-    void (*power_cycle)(struct card_slot *s);
+    // The card's /RESET (NuBus) or RST# (PCI): its registers to power-on.
+    void (*reset)(struct card_slot *s);
+    // The card's own power-on (machine.restart), when it overrides the
+    // default card_slots_power_cycle applies.  NULL: the default.
+    bool (*power_on)(struct card_slot *s);
+    // The card's own VRAM: its size, with the buffer in *base; 0 for none.
+    size_t (*vram)(struct card_slot *s, uint8_t **base);
 } card_slot_ops_t;
 
 // One slot's record: the slot node's instance data.
@@ -119,6 +128,25 @@ void card_slots_connect_irq(struct config *cfg, void (*fn)(void *rx, int slot, b
 const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role,
                                           const event_decl_t *events);
 
+// A restored seat holds as a boot's entry would, bar the ROM file (the
+// card's comes with the description): true, else false with the reason
+// logged.  `check` is the bus's entry check over `slots`; `bus` names the
+// slot in the log ("NuBus", "PCI"), its number in hex when `hex`.
+bool card_slot_seat_valid(slot_opts_t *seat, card_entry_check_fn check, const void *slots, const char *model,
+                          const char *bus, bool hex);
+
+// A slot node's destroy: takes its record out of the machine's list and
+// frees the node's state, whose first member is the record.
+void card_slot_destroy(void *state, struct config *cfg);
+
+// The fields every bus's slot entry carries, for its build ops: what it
+// seats and whether a restore's description named it.  `type` is the bus's
+// slot-params struct, with a `plan.seat` (slot_opts_t) and a `definite`.
+#define CARD_SLOT_PARAM_FIELDS(type)                                                                                   \
+    PARAM_FIELD(type, plan.seat.card, PARAM_STR, "seat_card"),                                                         \
+        PARAM_FIELD(type, plan.seat.empty, PARAM_BOOL, "seat_empty"),                                                  \
+        PARAM_FIELD(type, definite, PARAM_BOOL, "definite")
+
 // The slot node's `number` and `empty` attributes, for each bus's slot class.
 value_t card_slot_attr_number(struct object *self, const struct member *m);
 value_t card_slot_attr_empty(struct object *self, const struct member *m);
@@ -137,7 +165,10 @@ bool card_slots_rom(struct config *cfg, int slot, const uint8_t **data, size_t *
 // configuration connected it to (its seat's `connected`), else NULL.
 struct display *card_slots_display(struct config *cfg);
 
-// A power cycle: every card's power_cycle, in slot order.
+// A power cycle, every card in slot order: its own power_on, or the
+// default -- a card with VRAM comes up as a cold one does (power-on
+// registers, VRAM lost, the raster black) rather than showing the last
+// session's picture until its ROM redraws.
 void card_slots_power_cycle(struct config *cfg);
 
 #endif // CARD_SLOTS_H

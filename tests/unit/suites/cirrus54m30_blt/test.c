@@ -119,6 +119,13 @@ void card_slot_restore_irq(struct config *cfg, int number, bool level) {
     (void)level;
 }
 
+// A restored seat's check (card_slots.c): no restore in this rig.
+bool card_slot_seat_valid(slot_opts_t *seat, card_entry_check_fn check, const void *slots, const char *model,
+                          const char *bus, bool hex) {
+    (void)seat, (void)check, (void)slots, (void)model, (void)bus, (void)hex;
+    return true;
+}
+
 // The card reads the scheduler only for Input Status 1, and only when cfg->scheduler is set;
 // this suite leaves it NULL, so this exists purely to satisfy the linker.
 uint64_t scheduler_cpu_cycles(scheduler_t *s) {

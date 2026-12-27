@@ -838,14 +838,7 @@ static bool slot_entry_check_thunk(const void *slots, const char *model, const s
 }
 
 bool pci_slot_seat_valid(const pci_slot_decl_t *slots, const char *model, slot_opts_t *entry) {
-    char why[256];
-    if (card_slot_entry_valid(entry, entry->slot, slot_entry_check_thunk, slots, model, why, sizeof why))
-        return true;
-    if (!why[0])
-        LOG(0, "Error: the checkpoint's PCI slot %d entry is malformed", entry->slot);
-    else
-        LOG(0, "Error: the checkpoint's PCI slot %d: %s", entry->slot, why);
-    return false;
+    return card_slot_seat_valid(entry, slot_entry_check_thunk, slots, model, "PCI", false);
 }
 
 // A stand-in that seats takes the place of the display card it stands in for:

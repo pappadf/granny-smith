@@ -351,14 +351,7 @@ static bool slot_entry_check_thunk(const void *slots, const char *model, const s
 }
 
 bool nubus_slot_seat_valid(const nubus_slot_decl_t *slots, const char *model, slot_opts_t *seat) {
-    char why[256];
-    if (card_slot_entry_valid(seat, seat->slot, slot_entry_check_thunk, slots, model, why, sizeof why))
-        return true;
-    if (!why[0])
-        LOG(0, "Error: the checkpoint's NuBus slot $%X entry is malformed", seat->slot);
-    else
-        LOG(0, "Error: the checkpoint's NuBus slot $%X: %s", seat->slot, why);
-    return false;
+    return card_slot_seat_valid(seat, slot_entry_check_thunk, slots, model, "NuBus", true);
 }
 
 int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_slots *o, nubus_slot_plan_t *out, int max) {

@@ -221,6 +221,13 @@ void card_slot_restore_irq(struct config *cfg, int number, bool level) {
     (void)level;
 }
 
+// A restored seat's check (card_slots.c): no restore in this rig.
+bool card_slot_seat_valid(slot_opts_t *seat, card_entry_check_fn check, const void *slots, const char *model,
+                          const char *bus, bool hex) {
+    (void)seat, (void)check, (void)slots, (void)model, (void)bus, (void)hex;
+    return true;
+}
+
 // A machine just real enough for pci.c: a profile.
 static hw_profile_t g_profile;
 static config_t g_cfg;

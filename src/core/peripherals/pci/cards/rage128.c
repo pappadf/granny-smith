@@ -1151,7 +1151,7 @@ static uint64_t r128_fb_base(pci_device_t *dev) {
     return (uint64_t)pci_cfg_bar_base(dev, R128_BAR_APER) + r->scan_base;
 }
 
-// The VRAM a power cycle loses (the bus default, the PCI slot's power_cycle).
+// The VRAM a power cycle loses (the bus default, card_slots_power_cycle).
 static size_t r128_vram(pci_device_t *dev, uint8_t **base) {
     rage128_t *r = (rage128_t *)dev->priv;
     *base = r ? r->vram : NULL;

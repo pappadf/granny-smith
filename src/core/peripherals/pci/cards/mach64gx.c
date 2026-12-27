@@ -3183,7 +3183,7 @@ static uint64_t mach64_fb_base(pci_device_t *dev) {
     return aper + m->scan_base;
 }
 
-// The VRAM a power cycle loses (the bus default, the PCI slot's power_cycle).
+// The VRAM a power cycle loses (the bus default, card_slots_power_cycle).
 static size_t mach64_vram(pci_device_t *dev, uint8_t **base) {
     mach64_t *m = (mach64_t *)dev->priv;
     *base = m ? m->vram : NULL;
