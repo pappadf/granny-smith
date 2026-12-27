@@ -129,6 +129,7 @@ typedef struct {
 
 // One transaction this host originated.
 struct atp_request_handle {
+    struct atalk_conn *conn; // the connection the request was submitted on (its slot pool's owner)
     bool in_use;
     bool xo;
     bool infinite_retries;
@@ -1737,6 +1738,7 @@ int atalk_ddp_send_to(const atalk_socket_addr_t *dest, uint8_t src_socket, uint8
 
 // Process an incoming DDP packet and dispatch to appropriate protocol handler
 static void ddp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_t len) {
+    ddp->conn = c; // the request's context: its handler answers on this connection
     c->stats.ddp_in++;
     switch (ddp->type) {
 
@@ -3131,6 +3133,7 @@ atp_request_handle_t *atp_request_submit(const atp_request_params_t *params, con
     if (!req)
         return NULL;
 
+    req->conn = c;
     req->src_socket = params->src_socket;
     req->dest = params->dest;
     req->initial_bitmap = params->bitmap;
@@ -3169,11 +3172,11 @@ atp_request_handle_t *atp_request_submit(const atp_request_params_t *params, con
 }
 
 void atp_request_cancel(atp_request_handle_t *handle) {
-    // A live request belongs to the plugged connection: unplugging one
-    // drops its requests.
-    atalk_conn_t *c = g_net.plugged;
-    if (!c || !handle || !handle->in_use)
+    // A live request belongs to the connection it was submitted on (an
+    // unplugged connection has dropped its requests: not in use)
+    if (!handle || !handle->in_use || !handle->conn)
         return;
+    atalk_conn_t *c = handle->conn;
     LOG_ATP(3, "ATP: cancel request tid=0x%04X", handle->tid);
     atp_request_complete(c, handle, ATP_REQUEST_RESULT_ABORTED);
 }
@@ -3329,7 +3332,9 @@ static void atp_xo_send_cached(atalk_conn_t *c, atp_xo_entry_t *entry, const ddp
 // Outgoing response helpers -------------------------------------------------
 int atp_responder_send_packets(const ddp_header_t *request_ddp, const atp_packet_t *request_atp,
                                const atp_response_packet_desc_t *packets, size_t packet_count) {
-    atalk_conn_t *c = g_net.plugged;
+    // The connection the request came in on, while it is still on the cable
+    // (a request held past an unplug answers nobody)
+    atalk_conn_t *c = request_ddp && request_ddp->conn == g_net.plugged ? request_ddp->conn : NULL;
     if (!c || !request_ddp || !request_atp || !packets || packet_count == 0)
         return -1;
     if (packet_count > ATP_MAX_RESPONSE_FRAGMENTS)
@@ -3546,7 +3551,9 @@ static void atp_dispatch_registered_request(atalk_conn_t *c, const ddp_header_t 
 }
 
 void atp_xo_forget(const ddp_header_t *request_ddp, const atp_packet_t *request_atp) {
-    atalk_conn_t *c = g_net.plugged;
+    // The connection the request came in on, while it is still on the cable
+    // (a request held past an unplug answers nobody)
+    atalk_conn_t *c = request_ddp && request_ddp->conn == g_net.plugged ? request_ddp->conn : NULL;
     if (!c || !request_ddp || !request_atp || !(request_atp->ctl & ATP_CONTROL_XO))
         return;
     int idx = atp_xo_find(c, request_atp->tid, request_ddp->llap.src, request_ddp->src_socket, request_ddp->dst_socket);
@@ -3672,7 +3679,8 @@ static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf,
 }
 
 void atp_log_one_way(const ddp_header_t *ddp, const atp_packet_t *atp) {
-    atalk_conn_t *c = g_net.plugged;
+    // The connection the request came in on, while it is still on the cable
+    atalk_conn_t *c = ddp && ddp->conn == g_net.plugged ? ddp->conn : NULL;
     if (!ddp || !atp || !atp->span || !log_event_on(&atp_ev_tclose))
         return;
     uint8_t hdr[8] = {atp->ctl, atp->bitmap, (uint8_t)(atp->tid >> 8), (uint8_t)atp->tid};

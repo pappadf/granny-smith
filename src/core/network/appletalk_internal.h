@@ -149,6 +149,7 @@ typedef struct {
 #define ATALK_PORT_ETHER     1 // the machine's Ethernet port: ELAP, extended headers
 
 typedef struct {
+    struct atalk_conn *conn; // the connection an inbound datagram arrived on (ddp_in); a reply goes out on it
     llap_header_t llap; // on EtherTalk: dst/src carry the extended header's node numbers
     uint8_t port; // ATALK_PORT_*
     uint8_t hop;
