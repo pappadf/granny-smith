@@ -34,7 +34,9 @@ struct atalk_conn *atalk_plugged_conn(void);
 // A connection's parts of the layers above, for a layer that has the
 // connection (a request's ddp_header_t.conn) and wants its own part
 struct asp_link;
+struct afp_link;
 struct asp_link *atalk_conn_asp(const struct atalk_conn *conn);
+struct afp_link *atalk_conn_afp(const struct atalk_conn *conn);
 
 // True while `conn` is on the cable and attached to the link: what the layers
 // above may send on.

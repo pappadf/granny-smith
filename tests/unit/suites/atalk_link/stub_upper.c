@@ -106,7 +106,7 @@ afp_link_t *afp_link_new(struct atalk_conn *conn) {
 void afp_link_free(afp_link_t *link) {
     (void)link;
 }
-void afp_plug(afp_link_t *link) {
+void afp_link_unplug(afp_link_t *link) {
     (void)link;
 }
 adsp_link_t *atalk_adsp_link_new(struct atalk_conn *conn) {

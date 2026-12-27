@@ -95,6 +95,13 @@ int __wrap_rename(const char *from, const char *to) {
 
 const asp_client_t *stub_service_client[ASP_MAX_SERVICES];
 void *stub_service_ctx[ASP_MAX_SERVICES];
+// The connection's AFP part a session callback finds (afp_call_link)
+struct afp_link *stub_afp_link;
+struct afp_link *atalk_conn_afp(const struct atalk_conn *conn) {
+    (void)conn;
+    return stub_afp_link;
+}
+
 int stub_retries; // asp_retry_deferred calls
 char stub_last_event[2048]; // the last event the core emitted
 

@@ -419,6 +419,10 @@ asp_link_t *atalk_conn_asp(const atalk_conn_t *c) {
     return c ? c->asp : NULL;
 }
 
+afp_link_t *atalk_conn_afp(const atalk_conn_t *c) {
+    return c ? c->afp : NULL;
+}
+
 atalk_conn_t *atalk_plugged_conn(void) {
     return g_net.plugged;
 }
@@ -1520,7 +1524,6 @@ static void atalk_conn_plug_in(atalk_conn_t *c) {
     atalk_capture_epoch("a machine took the cable: guest time starts over");
     if (c->scc)
         scc_set_frame_sink(c->scc, llap_receive, c);
-    afp_plug(c->afp);
     atalk_adsp_plug(c->adsp);
     atalk_ppc_plug(c->ppc);
     atalk_aevt_plug(c->aevt);
@@ -1556,7 +1559,7 @@ static void atalk_conn_unplug(atalk_conn_t *c) {
     atalk_adsp_plug(NULL);
     atalk_printer_plug(NULL);
     atalk_imagewriter_unplug();
-    afp_plug(NULL);
+    afp_link_unplug(c->afp);
 
     // Then the transport: nothing above can call into it any more, so
     // requests are dropped without completing.

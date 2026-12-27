@@ -179,45 +179,47 @@ struct afp_link {
     afp_enum_table_t *enums;
 };
 
-// The link of the connection plugged into the network, NULL while none is.
-static afp_link_t *g_afp_link;
-
-static afp_session_t *afp_session(uint16_t ref) {
-    if (!g_afp_link)
+static afp_session_t *afp_session(afp_link_t *link, uint16_t ref) {
+    if (!link)
         return NULL;
     for (int i = 0; i < AFP_MAX_SESSIONS; i++)
-        if (g_afp_link->sessions[i].in_use && g_afp_link->sessions[i].ref == ref)
-            return &g_afp_link->sessions[i];
+        if (link->sessions[i].in_use && link->sessions[i].ref == ref)
+            return &link->sessions[i];
     return NULL;
 }
 
-static void afp_session_release(uint16_t session_id);
+// The link a handler's session is on: its sessions are in it, as its forks are
+static afp_link_t *afp_ctx_link(const afp_ctx_t *ctx) {
+    return ctx && ctx->forks ? (afp_link_t *)(void *)((char *)ctx->forks - offsetof(afp_link_t, forks)) : NULL;
+}
 
-bool afp_session_opened(uint16_t session_ref) {
-    if (!g_afp->enabled || !g_afp_link)
+static void afp_session_release(afp_link_t *link, uint16_t session_id);
+
+bool afp_session_opened(afp_server_t *srv, afp_link_t *link, uint16_t session_ref) {
+    if (!srv || !srv->enabled || !link)
         return false; // a disabled server takes no new sessions
-    if (afp_session(session_ref))
+    if (afp_session(link, session_ref))
         return true;
     for (int i = 0; i < AFP_MAX_SESSIONS; i++)
-        if (!g_afp_link->sessions[i].in_use) {
-            memset(&g_afp_link->sessions[i], 0, sizeof(g_afp_link->sessions[i]));
-            g_afp_link->sessions[i].in_use = true;
-            g_afp_link->sessions[i].ref = session_ref;
-            g_afp_link->sessions[i].state = AFP_SESS_OPEN;
+        if (!link->sessions[i].in_use) {
+            memset(&link->sessions[i], 0, sizeof(link->sessions[i]));
+            link->sessions[i].in_use = true;
+            link->sessions[i].ref = session_ref;
+            link->sessions[i].state = AFP_SESS_OPEN;
             return true;
         }
     return false;
 }
 
-const char *afp_session_version(uint16_t session_ref) {
-    afp_session_t *s = afp_session(session_ref);
+const char *afp_session_version(afp_link_t *link, uint16_t session_ref) {
+    afp_session_t *s = afp_session(link, session_ref);
     return s ? s->version : NULL;
 }
 
 // True when this session negotiated AFP 2.1, which is what gates the 2.1
 // capability advertising as well as the 2.1 commands themselves.
 static bool afp_session_is_21(const afp_ctx_t *ctx) {
-    afp_session_t *s = ctx ? afp_session(ctx->session_id) : NULL;
+    afp_session_t *s = ctx ? afp_session(afp_ctx_link(ctx), ctx->session_id) : NULL;
     return s && s->state == AFP_SESS_LOGGED_IN && strcmp(s->version, "AFPVersion 2.1") == 0;
 }
 
@@ -302,7 +304,7 @@ static uint32_t afp_fork_status_to_err(afp_fork_status_t st) {
 static uint32_t afp_fork_from_req(const afp_req_t *r, uint16_t need_access, afp_fork_t **out) {
     if (r->in_len < 3)
         return AFPERR_ParamErr;
-    afp_fork_t *fk = afp_fork_find(RD_BE16(r->in + 1), r->ctx->session_id);
+    afp_fork_t *fk = afp_fork_find(r->ctx->forks, RD_BE16(r->in + 1), r->ctx->session_id);
     if (!fk)
         return AFPERR_ParamErr;
     if ((afp_fork_access_mode(fk) & need_access) != need_access)
@@ -328,7 +330,7 @@ static bool afp_inhibited(const char *host_path, uint16_t bit) {
 static uint32_t afp_cmd_get_srvr_parms(afp_req_t *r) {
     int count = 0;
     for (int i = 0; i < AFP_MAX_VOLUMES; i++)
-        if (g_afp->vols[i].in_use)
+        if (r->ctx->srv->vols[i].in_use)
             count++;
 
     WR_BE32(r->out, afp_unix_time_to_afp(time(NULL)));
@@ -336,12 +338,12 @@ static uint32_t afp_cmd_get_srvr_parms(afp_req_t *r) {
     int count_at = pos++;
     int listed = 0;
     for (int i = 0; i < AFP_MAX_VOLUMES; i++) {
-        if (!g_afp->vols[i].in_use)
+        if (!r->ctx->srv->vols[i].in_use)
             continue;
         // The name is listed whole: atalk_afp_volume_add holds it to
         // AFP_VOL_NAME_MAX, so FPOpenVol finds it under the same name.
         uint8_t name[255];
-        size_t n = (size_t)afp_mac_name(g_afp->vols[i].name, name, sizeof(name));
+        size_t n = (size_t)afp_mac_name(r->ctx->srv->vols[i].name, name, sizeof(name));
         if (pos + 2 + (int)n > r->out_max)
             break;
         r->out[pos++] = 0x00; // flags: no volume password, not configured
@@ -387,7 +389,7 @@ static uint32_t afp_cmd_open_vol(afp_req_t *r) {
     if (!macroman_name_to_host((const uint8_t *)mac_name, strlen(mac_name), vol_name, sizeof(vol_name)))
         return AFPERR_ObjectNotFound;
 
-    vol_t *v = find_vol_by_name(vol_name);
+    vol_t *v = find_vol_by_name(r->ctx->srv, vol_name);
     if (!v)
         return AFPERR_ObjectNotFound;
     // The client must get the volume ID back to address anything on it.
@@ -412,7 +414,7 @@ static uint32_t afp_cmd_close_vol(afp_req_t *r) {
     if (!v)
         return AFPERR_ParamErr;
     session_set_remove(&v->open_by, r->ctx->session_id);
-    enum_snapshots_drop(r->ctx->session_id, v->vol_id); // this volume's only
+    enum_snapshots_drop(r->ctx->enums, r->ctx->session_id, v->vol_id); // this volume's only
     LOG(10, "AFP FPCloseVol: volId=0x%04X", vol_id);
     return AFPERR_NoErr;
 }
@@ -468,7 +470,7 @@ static uint32_t afp_cmd_login(afp_req_t *r) {
         return AFPERR_BadUAM;
     }
     LOG(2, "AFP login: session 0x%04X version '%s' as guest", r->ctx->session_id, ver);
-    afp_session_t *s = afp_session(r->ctx->session_id);
+    afp_session_t *s = afp_session(afp_ctx_link(r->ctx), r->ctx->session_id);
     if (s) {
         s->state = AFP_SESS_LOGGED_IN;
         snprintf(s->version, sizeof(s->version), "%.*s", (int)sizeof(s->version) - 1, ver);
@@ -487,10 +489,10 @@ static uint32_t afp_cmd_login_cont(afp_req_t *r) {
 
 // FPLogout (0x14) — drop everything this session held.
 static uint32_t afp_cmd_logout(afp_req_t *r) {
-    afp_session_release(r->ctx->session_id);
+    afp_session_release(afp_ctx_link(r->ctx), r->ctx->session_id);
     // Logged out: the session stays open, but serves nothing until it logs in
     // again.  It used to keep its version and go on working.
-    afp_session_t *s = afp_session(r->ctx->session_id);
+    afp_session_t *s = afp_session(afp_ctx_link(r->ctx), r->ctx->session_id);
     if (s) {
         s->state = AFP_SESS_OPEN;
         s->version[0] = '\0';
@@ -564,7 +566,7 @@ static uint32_t afp_cmd_get_srvr_msg(afp_req_t *r) {
         return AFPERR_ParamErr;
 
     uint8_t msg[AFP_META_COMMENT_MAX];
-    size_t len = (size_t)afp_mac_text(g_afp->message, msg, sizeof(msg));
+    size_t len = (size_t)afp_mac_text(r->ctx->srv->message, msg, sizeof(msg));
     WR_BE16(r->out + 0, msg_type);
     WR_BE16(r->out + 2, bitmap);
     r->out[4] = (uint8_t)len;
@@ -830,7 +832,7 @@ static uint32_t afp_cmd_open_fork(afp_req_t *r) {
 
     afp_fork_t *fk = NULL;
     afp_fork_status_t st_open =
-        afp_fork_open(vol_id, r->ctx->session_id, full, target_rel, is_resource, access_mode, &fk);
+        afp_fork_open(r->ctx->forks, vol_id, r->ctx->session_id, full, target_rel, is_resource, access_mode, &fk);
     // On DenyConflict the client still gets the file parameters, so it can
     // work out whether it is the holder (Inside AppleTalk ch. 13, FPOpenFork).
     if (st_open != AFP_FORK_OK && st_open != AFP_FORK_DENY_CONFLICT)
@@ -909,7 +911,7 @@ static uint32_t afp_cmd_read(afp_req_t *r) {
             }
         }
     }
-    g_afp->stats.bytes_read += got;
+    r->ctx->srv->stats.bytes_read += got;
     r->out_len = (int)got;
     LOG(2, "AFP FPRead: ref=0x%04X off=%u req=%u got=%u", afp_fork_ref(fk), offset, req_count, got);
     if (got < req_count && offset + got >= fork_len)
@@ -955,7 +957,7 @@ static uint32_t afp_cmd_write(afp_req_t *r) {
     afp_fork_status_t st = afp_fork_write(fk, start, payload, to_write, &written);
     if (st != AFP_FORK_OK)
         return afp_fork_status_to_err(st);
-    g_afp->stats.bytes_written += written;
+    r->ctx->srv->stats.bytes_written += written;
     WR_BE32(r->out, start + written);
     r->out_len = 4;
     LOG(2, "AFP FPWrite: ref=0x%04X off=%u req=%u wrote=%u", afp_fork_ref(fk), start, req_count, written);
@@ -971,7 +973,7 @@ static uint32_t afp_cmd_get_fork_parms(afp_req_t *r) {
     uint32_t rc = afp_fork_from_req(r, 0, &fk);
     if (rc != AFPERR_NoErr)
         return rc;
-    vol_t *vol = find_vol_by_id(afp_fork_vol_id(fk));
+    vol_t *vol = find_vol_by_id(r->ctx->srv, afp_fork_vol_id(fk));
     if (!vol)
         return AFPERR_ParamErr;
     struct stat st;
@@ -1592,7 +1594,7 @@ static uint32_t afp_cmd_copy_file(afp_req_t *r) {
     // The source is held for reading with writers denied for the duration of
     // the copy (Inside AppleTalk ch. 13, FPCopyFile: "Read, DenyWrite").
     afp_fork_t *guard = NULL;
-    afp_fork_status_t gs = afp_fork_open(src_vol_id, r->ctx->session_id, src_full, src_rel, false,
+    afp_fork_status_t gs = afp_fork_open(r->ctx->forks, src_vol_id, r->ctx->session_id, src_full, src_rel, false,
                                          AFP_ACCESS_READ | AFP_DENY_WRITE, &guard);
     if (gs == AFP_FORK_DENY_CONFLICT)
         return AFPERR_DenyConflict;
@@ -1637,7 +1639,7 @@ static uint16_t afp_dt_ref(const vol_t *v) {
 // Resolve a client's DTRefNum to its volume, if this session opened it
 // (FPOpenDT); ParamErr for another session's refnum, as for a fork's.
 static vol_t *find_vol_by_dt_ref(const afp_ctx_t *ctx, uint16_t dt_ref) {
-    vol_t *v = find_vol_by_id(dt_ref);
+    vol_t *v = find_vol_by_id(ctx->srv, dt_ref);
     return (v && session_set_has(&v->dt_open_by, ctx->session_id)) ? v : NULL;
 }
 
@@ -2697,30 +2699,30 @@ int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_coun
 // Runs one command (afp_handle_command, which logs it as a call).  The 2.1
 // calls are only legal once the session has negotiated 2.1; before that the
 // client must use its 2.0 fallbacks (AFP_21_22 result codes).
-static uint32_t afp_run_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
-                                int out_max, int *out_len) {
+static uint32_t afp_run_command(afp_server_t *srv, afp_link_t *link, uint16_t session_id, uint8_t opcode,
+                                const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len) {
     // Handlers write their fixed-size replies without checking the room: the
     // reply buffer is never smaller than one ATP packet.  They used to check
     // it one by one, some only after acting -- FPOpenFork after opening the
     // fork, FPLogin after recording the version.
     if (!out || out_max < AFP_MIN_REPLY) {
         LOG(1, "AFP: command 0x%02X refused — reply buffer of %d bytes", opcode, out_max);
-        afp_count_result(opcode, AFPERR_ParamErr);
+        afp_count_result(srv, opcode, AFPERR_ParamErr);
         return AFPERR_ParamErr;
     }
-    if (!g_afp->enabled) {
+    if (!srv->enabled) {
         LOG(2, "AFP: command 0x%02X refused — the server is disabled", opcode);
         return AFPERR_ServerGoingDown;
     }
     const afp_command_handler_t *handler = afp_find_handler(opcode);
     if (!handler) {
         LOG(1, "AFP unknown opcode 0x%02X (len=%d)", opcode, in_len);
-        afp_count_result(opcode, AFPERR_CallNotSupported);
+        afp_count_result(srv, opcode, AFPERR_CallNotSupported);
         return AFPERR_CallNotSupported;
     }
     // The gate: every command needs an open session, and all but FPLogin and
     // FPLoginCont a logged-in one; the 2.1 calls need a 2.1 login.
-    afp_session_t *sess = afp_session(session_id);
+    afp_session_t *sess = afp_session(link, session_id);
     uint32_t refused = AFPERR_NoErr;
     if (!sess)
         refused = AFPERR_SessClosed;
@@ -2730,14 +2732,14 @@ static uint32_t afp_run_command(uint16_t session_id, uint8_t opcode, const uint8
         refused = AFPERR_CallNotSupported;
     if (refused != AFPERR_NoErr) {
         LOG(2, "AFP %s from session 0x%04X refused (0x%08X)", handler->name, session_id, refused);
-        afp_count_result(opcode, refused);
+        afp_count_result(srv, opcode, refused);
         return refused;
     }
-    afp_ctx_t ctx = {.session_id = session_id};
+    afp_ctx_t ctx = {.session_id = session_id, .srv = srv, .forks = &link->forks, .enums = link->enums};
     refused = afp_read_only_gate(&ctx, opcode, in, in_len);
     if (refused != AFPERR_NoErr) {
         LOG(3, "AFP %s refused: read-only volume", handler->name);
-        afp_count_result(opcode, refused);
+        afp_count_result(srv, opcode, refused);
         return refused;
     }
     afp_req_t req = {.ctx = &ctx, .in = in, .in_len = in_len, .out = out, .out_max = out_max};
@@ -2754,7 +2756,7 @@ static uint32_t afp_run_command(uint16_t session_id, uint8_t opcode, const uint8
         result = AFPERR_MiscErr;
         req.out_len = 0;
     }
-    afp_count_result(opcode, result);
+    afp_count_result(srv, opcode, result);
     *out_len = req.out_len;
     return result;
 }
@@ -2763,8 +2765,8 @@ uint32_t afp_log_call_span(void) {
     return log_event_on(&afp_ev_call) ? log_span_new() : 0;
 }
 
-uint32_t afp_handle_command(const asp_call_t *call, uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len,
-                            uint8_t *out, int out_max, int *out_len) {
+uint32_t afp_handle_command(afp_server_t *srv, afp_link_t *link, const asp_call_t *call, uint16_t session_id,
+                            uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len) {
     // The server's tables are unlocked globals: single worker thread only
     EMU_THREAD_CHECK("afp_handle_command");
     // The call travels from the workstation's node to the server's, and is
@@ -2778,7 +2780,7 @@ uint32_t afp_handle_command(const asp_call_t *call, uint16_t session_id, uint8_t
         log_event_span(&afp_ev_call, atalk_afp_object(), pre, pre ? 0 : atalk_log_parent(conn), (unsigned)session_id,
                        (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
     int reply_len = 0;
-    uint32_t result = afp_run_command(session_id, opcode, in, in_len, out, out_max, &reply_len);
+    uint32_t result = afp_run_command(srv, link, session_id, opcode, in, in_len, out, out_max, &reply_len);
     if (out_len)
         *out_len = reply_len;
     // Held, when the call answers a request, until the answer is through
@@ -2791,9 +2793,11 @@ uint32_t afp_handle_command(const asp_call_t *call, uint16_t session_id, uint8_t
 // CloseSess and on tickle expiry.
 // Release what a session holds: its forks, snapshots, and volume and desktop
 // references.
-static void afp_session_release(uint16_t session_id) {
-    afp_fork_close_session(session_id);
-    enum_snapshots_drop(session_id, ENUM_ANY);
+static void afp_session_release(afp_link_t *link, uint16_t session_id) {
+    if (!link)
+        return;
+    afp_fork_close_session(&link->forks, session_id);
+    enum_snapshots_drop(link->enums, session_id, ENUM_ANY);
     for (int s = 0; s < AFP_MAX_SERVERS; s++) {
         afp_server_t *srv = afp_server_at(s);
         for (int i = 0; srv && i < AFP_MAX_VOLUMES; i++) {
@@ -2805,15 +2809,15 @@ static void afp_session_release(uint16_t session_id) {
     }
 }
 
-void afp_session_closed(uint16_t session_id) {
-    afp_session_release(session_id);
-    afp_session_t *s = afp_session(session_id);
+void afp_session_closed(afp_link_t *link, uint16_t session_id) {
+    afp_session_release(link, session_id);
+    afp_session_t *s = afp_session(link, session_id);
     if (s)
         memset(s, 0, sizeof(*s));
 }
 
-uint32_t afp_session_open_forks(uint16_t session_id) {
-    return afp_fork_count_session(session_id);
+uint32_t afp_session_open_forks(afp_link_t *link, uint16_t session_id) {
+    return link ? afp_fork_count_session(&link->forks, session_id) : 0;
 }
 
 // === The connection's AFP state ================================================
@@ -2835,29 +2839,30 @@ afp_link_t *afp_link_new(struct atalk_conn *conn) {
 void afp_link_free(afp_link_t *link) {
     if (!link)
         return;
-    GS_ASSERT(link != g_afp_link);
+    afp_fork_table_fini(&link->forks);
     enum_table_free(link->enums);
     free(link);
 }
 
-void afp_plug(afp_link_t *link) {
-    if (g_afp_link && !link) {
-        // The Mac is gone: what its sessions held goes with it.  ASP closed
-        // the sessions first, so this is what a session left behind.
-        for (int i = 0; i < AFP_MAX_SESSIONS; i++)
-            if (g_afp_link->sessions[i].in_use)
-                afp_session_closed(g_afp_link->sessions[i].ref);
-        afp_fork_close_all();
-        enum_snapshots_drop(ENUM_ANY, ENUM_ANY);
-        for (int s = 0; s < AFP_MAX_SERVERS; s++) {
-            afp_server_t *srv = afp_server_at(s);
-            for (int i = 0; srv && i < AFP_MAX_VOLUMES; i++) {
-                srv->vols[i].open_by.n = 0;
-                srv->vols[i].dt_open_by.n = 0;
-            }
+afp_fork_table_t *afp_link_forks(afp_link_t *link) {
+    return link ? &link->forks : NULL;
+}
+
+void afp_link_unplug(afp_link_t *link) {
+    if (!link)
+        return;
+    // The Mac is gone: what its sessions held goes with it.  ASP closed the
+    // sessions first, so this is what a session left behind.
+    for (int i = 0; i < AFP_MAX_SESSIONS; i++)
+        if (link->sessions[i].in_use)
+            afp_session_closed(link, link->sessions[i].ref);
+    afp_fork_close_session_all(&link->forks);
+    enum_snapshots_drop(link->enums, ENUM_ANY, ENUM_ANY);
+    for (int s = 0; s < AFP_MAX_SERVERS; s++) {
+        afp_server_t *srv = afp_server_at(s);
+        for (int i = 0; srv && i < AFP_MAX_VOLUMES; i++) {
+            srv->vols[i].open_by.n = 0;
+            srv->vols[i].dt_open_by.n = 0;
         }
     }
-    g_afp_link = link;
-    afp_fork_plug(link ? &link->forks : NULL);
-    enum_table_plug(link ? link->enums : NULL);
 }

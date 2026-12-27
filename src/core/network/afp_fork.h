@@ -66,6 +66,7 @@ typedef enum {
 // serves the plugged-in connection's table; with none plugged in there are no
 // forks.
 typedef struct afp_fork_table {
+    struct afp_fork_table *next_table; // every connection's table (afp_fork.c)
     struct afp_backing *backings;
     struct afp_fork *forks;
     uint32_t next_ref; // atalk_id_alloc cursor
@@ -73,22 +74,23 @@ typedef struct afp_fork_table {
 } afp_fork_table_t;
 
 void afp_fork_table_init(afp_fork_table_t *table);
-void afp_fork_plug(afp_fork_table_t *table);
+// Take the table out of the registry, closing what it holds
+void afp_fork_table_fini(afp_fork_table_t *table);
 
-// Release every backing and handle of the plugged-in table: the server was
-// disabled, or the connection is being unplugged.
-void afp_fork_close_all(void);
+// Release every backing and handle of one connection's table: the connection
+// is being unplugged.
+void afp_fork_close_session_all(afp_fork_table_t *ft);
 
 // Open a fork.  `host_path` is the data file's host path (the sidecar path is
 // derived for resource forks) and `rel_path` its volume-relative path, kept
 // for logging and for re-pointing after a rename.  On success `*out` holds the
 // new handle.
-afp_fork_status_t afp_fork_open(uint16_t vol_id, uint16_t session_id, const char *host_path, const char *rel_path,
-                                bool is_resource, uint16_t access_mode, afp_fork_t **out);
+afp_fork_status_t afp_fork_open(afp_fork_table_t *ft, uint16_t vol_id, uint16_t session_id, const char *host_path,
+                                const char *rel_path, bool is_resource, uint16_t access_mode, afp_fork_t **out);
 
 // Look up an open handle by its wire reference number, for the session that
 // opened it: another session's refnum is not found (ParamErr, ch. 13).
-afp_fork_t *afp_fork_find(uint16_t ref, uint16_t session_id);
+afp_fork_t *afp_fork_find(afp_fork_table_t *ft, uint16_t ref, uint16_t session_id);
 
 // Handle accessors.
 uint16_t afp_fork_ref(const afp_fork_t *fk);
@@ -105,11 +107,11 @@ void afp_fork_close(afp_fork_t *fk);
 // Close every handle belonging to a volume / to a session.  Used by share
 // removal, FPLogout, and session expiry.
 void afp_fork_close_volume(uint16_t vol_id);
-void afp_fork_close_session(uint16_t session_id);
+void afp_fork_close_session(afp_fork_table_t *ft, uint16_t session_id);
 
 // Live counters for the object model.
 uint32_t afp_fork_count_volume(uint16_t vol_id);
-uint32_t afp_fork_count_session(uint16_t session_id);
+uint32_t afp_fork_count_session(const afp_fork_table_t *ft, uint16_t session_id);
 uint32_t afp_fork_count_total(void);
 
 // True when any handle is open on `host_path` (either fork) — FPDelete and
