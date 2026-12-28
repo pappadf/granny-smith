@@ -1,6 +1,6 @@
 # The Lisa floppy controller
 
-`src/machines/lisa/lisa_fdc.c` and `lisa_fdc.h` model the Lisa's intelligent floppy controller (a 6504A coprocessor with 1 KB of shared RAM) at physical `$00C001`. Hardware reference: [fdc.md](../../../reference/machines/lisa/fdc.md) (§2 the register file, §3 the behaviour, §4.5 the loader's block geometry) and [lisa.md](../../../reference/machines/lisa/lisa.md) §13.
+`src/machines/lisa/lisa_fdc.c` and `lisa_fdc.h` model the Lisa's intelligent floppy controller (a 6504A coprocessor with 1 KB of shared RAM) at physical `$00C001`. Hardware reference: [fdc.md](../../../reference/machines/lisa/fdc.md) (§2 the register file, §3 the behaviour, §4.5 the loader's block geometry) and [lisa.md](../../../reference/machines/lisa/lisa.md) §12.
 
 ## 1. Responsibilities & design
 
@@ -45,7 +45,7 @@ instead of to an IWM/SWIM floppy object.
 
 ### 3.2 Completion: IPL 1, deferred
 
-Completion raises **FDIR**, which goes to **two** places ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.1/§13):
+Completion raises **FDIR**, which goes to **two** places ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §6.1/§12):
 
 1. **VIA1 PB4** — a pollable level the boot ROM watches (`CHKFIN`). The ROM runs
    with IPL ≥ 1, so it polls PB4 rather than taking the interrupt.
@@ -107,7 +107,7 @@ that is not enabled with `$08`; both still complete through the completion event
 > Note: a faithful `STOP` instruction is a prerequisite for the deferred model to
 > matter — the OS scheduler's idle `Pause` is `STOP #$2000`, and the CPU must
 > actually halt there until the floppy IPL-1 interrupt arrives. See docs/reference/machines/lisa/lisa.md
-> §7.1 and the CPU core's `STOP` handling.
+> §6.1 and the CPU core's `STOP` handling.
 
 ### 3.4 The disk-type byte (byte 10)
 
@@ -140,13 +140,13 @@ presence flag, not a one-shot event.
 Controller RAM **byte 24** (`$FCC031`, `idx = (offset>>1)`) is the disk-controller
 ROM id the boot ROM (`SETTYPE`) and Lisa OS (`SOURCE-STARTUP`, `adr_ioboard`) read
 to detect the machine and choose the **Twiggy vs Sony floppy driver** (see
-[reference lisa.md](../../../reference/machines/lisa/lisa.md) §16.2 for the full byte→model table). It is **not** a command-block
+[reference lisa.md](../../../reference/machines/lisa/lisa.md) §15.2 for the full byte→model table). It is **not** a command-block
 field. A `calloc`-zeroed value reads as a Lisa 1 ⇒ the OS installs the Twiggy
 driver on our Sony hardware and OS startup strands. `machine_lisa` therefore sets
 it to `$A0` (`iob_sony`, Lisa 2/5) as the controller's `diskrom` parameter (`lisa_fd_params_t`);
 `machine_macxl` leaves it `0` (MacWorks XL's loader-eject only matches SYSTYPE 0).
 Parameter memory (boot volume, contrast, etc.) also lives in this shared RAM at
-`$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §13.4).
+`$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §12.4).
 
 ### 3.7 Boot-block tags (DiskCopy 4.2)
 
@@ -185,7 +185,7 @@ system disk, and verify the Finder desktop renders (608×431, [reference lisa.md
 
 Two FDC behaviours this relies on: the `$C05F` status byte holds **latched
 interrupt events** that `CLRSTAT` ($85) drains (not live state — see
-[reference lisa.md](../../../reference/machines/lisa/lisa.md) §13.3); and controller byte 10 reports the **Sony disk type** so
+[reference lisa.md](../../../reference/machines/lisa/lisa.md) §12.3); and controller byte 10 reports the **Sony disk type** so
 the loader picks the right block→(track,sector) geometry (see above).
 
 **Saving an ejected diskette.** An eject, the guest's `unclamp` or the

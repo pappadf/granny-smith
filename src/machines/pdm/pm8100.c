@@ -6,8 +6,9 @@
 // PDM flagship.  Machine-ID register $A55A3013; 40 MHz bus (2:1); eight
 // fixed-window SIMM banks; three NuBus slots ($B/$C/$D) behind BART + the
 // PDS video slot $E (no PDS card is modeled: that window reads empty); a
-// second, discrete 53CF96 on a fast internal SCSI bus (modeled with no
-// devices attached — media land on the standard Curio bus).
+// second, discrete 53CF96 on the fast internal SCSI bus, which carries the
+// internal hard disk, while the Curio bus carries the CD-ROM drive and the
+// external connector.
 
 #include "pdm.h"
 #include "slot_tables.h"
@@ -26,8 +27,34 @@ const uint32_t pm8100_ram_options_kb[] = {
     131072, 139264, 141312, 143360, 145408, 147456, 149504, 151552, 155648, 157696, 159744, 163840, 172032, 174080,
     176128, 180224, 188416, 204800, 206848, 208896, 212992, 221184, 237568, 270336, 0};
 
-// Media attach to the standard Curio bus (SCSI Manager bus 1 on this
-// model); the fast 53CF96 bus scans empty.
+// The two SCSI buses (shared with the Workgroup Server 9150, pdm.h): the
+// fast internal bus behind the discrete 53CF96 (SCSI Manager bus 0) with
+// the internal hard disk bay, and the Curio's 53C94 bus (bus 1) with the
+// CD-ROM bay and the external connector -- each its own SCSI ID space.
+// The 8100 developer note gives the fast bus its own internal header; the
+// ROM's 8100 decoder table names the 53CF96 at $50F11000 the first
+// (internal) controller and the Curio's at $50F10000 the second
+// (external), which is the SCSI Manager's bus order.
+static const storage_bay_decl_t pm8100_bays_fast[] = {
+    {.unit = 0, .label = "Internal hard disk bay"},
+    {0},
+};
+static const storage_bay_decl_t pm8100_bays_curio[] = {
+    {.unit = 3, .label = "CD-ROM bay"},
+    {0},
+};
+const storage_bus_decl_t pm8100_storage[] = {
+    MAC_SCSI_BUS("machine.board.amic.scsi[1].bus", "Internal fast SCSI", pm8100_bays_fast, false),
+    MAC_SCSI_BUS("machine.board.amic.scsi[0].bus", "SCSI", pm8100_bays_curio, true),
+    {0},
+};
+// A hard disk in the internal bay, the factory CD-ROM drive at ID 3 on the
+// Curio bus.
+const storage_device_decl_t pm8100_default_storage[] = {
+    {.bus = 0, .unit = 0, .type = STORAGE_DEV_HD},
+    {.bus = 1, .unit = 3, .type = STORAGE_DEV_CD},
+    {0},
+};
 
 static const pdm_board_desc_t pm8100_board = {
     PDM_8100_BOARD_COMMON, // 2:1 bus; the discrete 53CF96
@@ -36,9 +63,16 @@ static const pdm_board_desc_t pm8100_board = {
     .first_nubus_slot = 0xB, // connectors $B-$D behind BART; $E is the PDS pseudo-slot
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm8100_roms[] = {
+    {"9feb69b3-dedc602cfc3b9221", 2}, // Power Macintosh 6100/7100/8100 ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm8100 = {
     .name = "Power Macintosh 8100",
     .id = "pm8100",
+    .roms = pm8100_roms,
     .menu_family = "Power Macintosh (NuBus)",
     .menu_order = 3,
 

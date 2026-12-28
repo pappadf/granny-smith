@@ -739,21 +739,29 @@ case ID: {
 - **Read-modify-write** shapes (`PD_RMW_<SH>`) read without updating An;
   the store does the update.
 - **MOVE source roll-back:** for `(An)+` / `-(An)` sources, MOVE snapshots
-  An and restores it if any fault is pending after the store
-  (`PD_SAVE_SRC_*` / `PD_RESTORE_SRC_*`), matching the switch core's MOVE
-  restart rule.
+  An and restores it if any fault is pending after the store.  The rule is
+  `MOVE_BODY`'s, so the two executors share it; the T0 case says by
+  `PD_MOVES_<SH>` whether its source shape steps An.
 - **Operation bodies** are the switch core's (`cpu_ops.h`): `ADD_BODY`,
   `SUB_BODY`, `LOGIC_BODY`, `CMP_BODY` (ALU, immediate and quick forms),
   `SHIFT_R_BODY`, `ASL_BODY`, `LSL_BODY`, `ROTATE_BODY` (register shifts and
   rotates), `NEG_BODY`, `NOT_BODY`, `EXT_BODY` (EXT, EXTB, MOVEQ),
   `SWAP_BODY`, `TST_BODY`, `MUL_W_BODY`, `DIVU_W_BODY` / `DIVS_W_BODY`,
-  `BIT_BODY` / `BTST_BODY`, `LINK_BODY` / `UNLK_BODY`.  Each takes the
-  operand values, a `STORE(bits, v)` and `FL`; the T0 case binds them to its
-  entry fields, the switch core to its effective-address accessors with
-  `FL = 1`.  The raw flag words are therefore bit-identical, which
+  `BIT_BODY` / `BTST_BODY`, `LINK_BODY` / `UNLK_BODY`, `MOVE_BODY`,
+  `CLR_BODY`, `MOVEA_BODY` / `ADDA_BODY` / `SUBA_BODY`, `PEA_BODY` /
+  `LEA_BODY`, `EXG_BODY`, `XBCD_BODY` (ABCD/SBCD Dy,Dx), `SCC_BODY`.  Each
+  takes the operand values, a `STORE(bits, v)` and `FL`; the T0 case binds
+  them to its entry fields, the switch core to its effective-address
+  accessors with `FL = 1`.  The raw flag words are therefore bit-identical, which
   checkpoint equality requires.
-- **The stack** (`PD_PUSH32`) uses `cpu_ops.h`'s write-first order: write
-  at `SP - 4`, then update SP only if no fault is pending.
+- **The stack** (`PD_PUSH32`) is `cpu_ops.h`'s `PUSH32_BODY`, the
+  write-first order: write at `SP - 4`, then update SP only if no fault is
+  pending.
+- **Program flow** is `cpu_ops.h`'s too: `BCC_BODY`, `DBCC_BODY`,
+  `CALL_BODY` (BSR, JSR), `JMP_BODY` and `RET_BODY` (RTS, RTD) take the
+  two ways on, or the transfer, as parameters: a PC update in the switch
+  core, `PD_JUMP_IN` / `PD_JUMP_PC` / `PD_NEXT` in a T0 case.  A-line and
+  TRAP call the same exception entries (`a_trap`, `trap`) in both.
 - **MOVEM** uses the switch core's staged, restart-safe transfers of
   `cpu_internal.h` (`movem_load`, `movem_store`, `movem_store_predec`) with
   the entry's mask and address (`pd_movem_to_regs` adds the `(An)+` step).
@@ -856,9 +864,9 @@ each case:
 
 The write-only forms (MOVE, CLR) normally set the flags *before* the store.
 For a guard-armed twin the flags must instead be computed *after* the
-store, once it is known whether a slow path ran.  `PD_FL_FULL(FL)` (true
-only for the literal 1) selects the first order and `PD_FL_GUARD(FL)` (a
-runtime `FL`) the second.  An earlier `(FL) == 1` test let a guard that had
+store, once it is known whether a slow path ran.  `FL_FULL(FL)` (true
+only for the literal 1, `cpu_ops.h`) selects the first order and
+`FL_GUARD(FL)` (a runtime `FL`) the second.  An earlier `(FL) == 1` test let a guard that had
 fired (`PD_FLM` is 1 then) pass for the constant and skip both; the
 `__builtin_constant_p` split fixes that.
 
@@ -1091,7 +1099,7 @@ from.  The memory layer guarantees that without a check on any fast path
      supervisor-translated write table through `g_mem_extra_write`.
 
    To find the logical aliases, the reverse scan walks only the 256-page
-   chunks flagged in `g_mem_soa_chunk` (chunks where a write entry was
+   chunks flagged in `g_mem_active.soa_chunk` (chunks where a write entry was
    ever planted), not the whole 1M-entry tables.
 2. **One planter.** Every site that plants a write entry goes through
    `memory_write_fill(page, host, adjusted, tables)`.  It flags the chunk

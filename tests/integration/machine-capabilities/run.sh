@@ -198,9 +198,14 @@ for m in pm6100 pm7100 pm8100; do
     assert_contains "$m" '"fpu":true' "$m FPU capability on"
     assert_contains "$m" '"address_bits":32' "$m is 32-bit"
     assert_contains "$m" '"label":"ID 3 · CD-ROM bay","short":"ID 3"}' "$m has the Curio-bus CD-ROM bay"
-    assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[0].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 and the CD-ROM drive at ID 3"
+    if [ "$m" = pm8100 ]; then
+        assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[1].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 on the fast bus and the CD-ROM drive at ID 3 on the Curio bus"
+        assert_contains "$m" '{"path":"machine.board.amic.scsi[1].bus","label":"Internal fast SCSI","kind":"scsi"' "$m has the fast internal bus"
+    else
+        assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[0].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 and the CD-ROM drive at ID 3"
+    fi
     assert_contains "$m" '"floppies":[{"path":"machine.board.amic.floppy.drive[0]","label":"Internal floppy drive","types":[{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"hd"}]' "$m offers the one internal SuperDrive"
-    assert_contains "$m" '{"path":"machine.board.amic.scsi[0].bus","label":"SCSI","kind":"scsi"' "$m has the one Curio SCSI bus"
+    assert_contains "$m" '{"path":"machine.board.amic.scsi[0].bus","label":"SCSI","kind":"scsi"' "$m has the Curio SCSI bus"
 done
 # NuBus splits the family in two, and that split is the point of these
 # rows.  The 7100 and 8100 carry BART and three connectors on the logic
@@ -298,7 +303,7 @@ for m in wgs9150 wgs9150_120; do
     assert_contains "$m" '{"id":"nubus_a","label":"NuBus slot A","detail":"Slot ID $A"' "$m declares socket \$A"
     assert_contains "$m" '{"id":"nubus_b","label":"NuBus slot B","detail":"Slot ID $B"' "$m declares socket \$B"
     assert_absent "$m" '"id":"nubus_e"' "$m must not offer \$E"
-    assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[0].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 and the CD-ROM drive at ID 3"
+    assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[1].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 on the fast bus and the CD-ROM drive at ID 3 on the Curio bus"
 done
 assert_contains wgs9150 '"freq":80000000' "wgs9150 runs at 80 MHz"
 assert_contains wgs9150_120 '"freq":120000000' "wgs9150_120 runs at 120 MHz"
@@ -376,14 +381,20 @@ done
 for m in plus se30 iicx iix iifx iici iisi lisa macxl; do
     assert_contains "$m" '"video_in":false' "$m has no video digitizer"
 done
-# The 840AV's three NuBus sockets (MUNI); the 660AV has none without its
-# adapter, so it offers no card.
+# The 840AV's three NuBus sockets (MUNI).  The 660AV's one slot, $E, is on
+# its optional NuBus adapter card (with MUNI): the machine itself declares
+# none, and the tree lists the adapter's slot with the option value it
+# needs, so the cards it takes are offered for it.
 assert_contains q840av '"nubus":true' "q840av declares its NuBus sockets"
 assert_contains q840av '"id":"824gc"' "q840av offers a NuBus display card"
-assert_contains q660av '"nubus":false' "q660av declares no NuBus sockets"
+assert_contains q660av '"nubus":false' "q660av declares no NuBus sockets of its own"
+assert_contains q660av '{"id":"nubus_adapter","label":"NuBus adapter card"' "q660av has the NuBus adapter option"
+assert_contains q660av '"default":"none"' "q660av ships without the adapter"
+assert_contains q660av '{"id":"nubus_e","label":"NuBus slot (adapter card)","detail":"Slot ID $E","bus":"nubus","kind":"socket","excludes":[],"fill_order":1,"requires":{"option":"nubus_adapter","value":"installed"}}' "q660av's adapter slot needs the adapter"
 for card in mdc_8_24 display_card_24ac 824gc; do
-    assert_absent q660av "\"id\":\"$card\"" "q660av has no socket for $card"
+    assert_contains q660av "\"id\":\"$card\"" "q660av offers $card for the adapter's slot"
 done
+assert_contains q660av '"cards":[]' "q660av opens with no card"
 
 # The three MCU Quadras.  The profile states their CPU, clocks, sockets and
 # media; it does not carry an IOP flag or a DAFB monitor list, so those are

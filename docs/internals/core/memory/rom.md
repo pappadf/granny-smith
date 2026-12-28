@@ -9,8 +9,8 @@ checksums are [mac-rom.md](../../../reference/formats/mac-rom.md).
 ## 1. Responsibilities & design
 
 A ROM is identified by content, never by name: by the checksum fields it
-carries. The ROM table lists every model a ROM boots, and the caller picks
-the model; the machine straps that tell models apart are driven by the
+carries. The machine profiles say which models a ROM boots, and the caller
+picks the model; the machine straps that tell models apart are driven by the
 machine code (`src/machines/glue/iix.c`, `iicx.c`, `se30.c` for the
 IIx/IIcx/SE/30 ROM).
 
@@ -37,7 +37,7 @@ filesystem and decides which files core sees.
 
 | Kind | Identity | Gates before the identity is trusted | Catalog |
 |---|---|---|---|
-| CPU ROM | The ROM's own **stored checksum field(s)**, read verbatim (§3.1.1) | None beyond reading the file. The self-check (`intact`) is reported, and gates naming: a damaged dump keeps its id but is never stored by it (`rom_identify_data`, `src/core/memory/rom.c`) | `rom_table` (`src/core/memory/rom_table.c`): id → family name, compatible models, size, per-row exceptions |
+| CPU ROM | The ROM's own **stored checksum field(s)**, read verbatim (§3.1.1) | None beyond reading the file. The self-check (`intact`) is reported, and gates naming: a damaged dump keeps its id but is never stored by it (`rom_identify_data`, `src/core/memory/rom.c`) | `rom_table` (`src/core/memory/rom_table.c`): id → family name, size, per-row exceptions; the compatible models are the profiles that name the id (`hw_profile_t.roms`) |
 | vROM (NuBus declaration ROM) | The Format Block **CRC**, read from the last 12 bytes of the chip image ([declaration-rom.md §2](../../../reference/hardware/nubus/declaration-rom.md)) | Size 32 KB or 64 KB, and the `$5A932BC7` TestPattern (`vrom_identify_core`, `src/core/memory/vrom.c`) | `VROM_CATALOG` (`vrom.c`): CRC → card-kind id, plus a `preferred` bit |
 | PROM (PCI expansion ROM) | The **PCIR vendor and device ids plus the FCode header's own checksum**, `vvvv-dddd-cccc` | Power-of-two size between 2 KB and 256 KB, `$55AA`, a `PCIR` structure, Open Firmware code type, an FCode start token and in-image program length; recognised only when the FCode checksum verifies ([prom.md](prom.md#32-the-gates)) | `PROM_CATALOG` (`src/core/memory/prom.c`): identity → card-kind id, plus `preferred` |
 
@@ -84,13 +84,20 @@ is verified).
 
 `rom_table.c` lists every CPU ROM the emulator knows about — about 135,
 from images verified here, a published list of ROM checksum fields, and
-published checksum values alone — each with the emulated models it boots.
-An empty model list marks a real ROM for a machine that is not emulated:
-`rom.identify` reports it `recognised` but not `supported`, `machine.boot`
-and headless refuse it by name, and the browser refuses the upload by
-name. Adding a machine model means adding its id to the compatible lists
-of the ROMs it runs. The supported ROMs (the rows of `rom_table.c` with a
-model list; the first model is the default the browser offers):
+published checksum values alone — with its name, size and checksum
+exceptions. Which models a ROM boots is the machine profiles' data: each
+profile names the ROMs it boots by content id (`hw_profile_t.roms`), with
+its rank among each ROM's models, and `rom_models` (`rom.c`) collects the
+profiles that name a ROM, by rank. Rank 0 is the model a caller that names
+none gets. A ROM no profile names is a real ROM for a machine that is not
+emulated: `rom.identify` reports it `recognised` but not `supported`,
+`machine.boot` and headless refuse it by name, and the browser refuses the
+upload by name. Adding a machine model means listing its ROMs in its
+profile; `rom_table.c` changes only for a ROM it does not have yet. At
+start `rom_models_check` checks the profiles' claims: every id is a row of
+the model's ROM size, each ROM's ranks run 0, 1, 2, … without a repeat,
+and two ROMs of one model carry distinct variant labels. The supported
+ROMs (the first model is the default the browser offers):
 
 | Id | ROM | Compatible models |
 |---|---|---|
@@ -156,8 +163,8 @@ or looks it up in a registry. A relative path resolves against the
 process's working directory. The ROM is a construction argument: before
 the running machine is touched, the file — or, in the two-chip Lisa form
 (`rom2=`), the two chips interleaved — is read and must identify through
-`rom_table`, must boot at least one emulated model, must list the
-requested model as compatible, and must be exactly the model's ROM size;
+`rom_table`, must boot at least one emulated model, must be one of the
+ROMs the requested model's profile names, and must be exactly the model's ROM size;
 anything else rejects the boot (`boot_rom_read`, `src/machines/machine.c`).
 The machine's description names the ROM by its content (`rom-<size>-<crc64>`,
 with the file as a hint); the bytes travel beside it

@@ -166,9 +166,16 @@ static const glue_board_t maciifdhd_board = {
     .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .pram = &pram_defaults_mac_ii,                                      \
     .family = &glue_family /* the GLUE family */
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t iix_roms[] = {
+    {"97221136", 2}, // Universal IIx/IIcx/SE/30 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_iix = {
     .name = "Macintosh IIx",
     .id = "iix",
+    .roms = iix_roms,
     .menu_family = "Macintosh II",
     .menu_order = 3,
 
@@ -189,11 +196,19 @@ const hw_profile_t machine_iix = {
 // Two internal 800K drives (the second optional), on the IWM.
 static const floppy_slot_t macii_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K, "Second internal floppy drive", true);
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t macii_roms[] = {
+    {"9779d2c4", 0}, // MacII (800k v2) ROM
+    {"97851db6", 0}, // MacII (800k v1) ROM
+    {NULL,       0},
+};
+
 // The Macintosh II (1987): MC68020 and MC68881 (modelled as the 68882), the
 // AMU in the PMMU socket.  Its ROMs are the 256 KB 800K ROMs, v1 and v2.
 const hw_profile_t machine_macii = {
     .name = "Macintosh II",
     .id = "macii",
+    .roms = macii_roms,
     .menu_family = "Macintosh II",
     .menu_order = 1,
 
@@ -206,12 +221,20 @@ const hw_profile_t machine_macii = {
     .board = &macii_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t macii_pmmu_roms[] = {
+    {"9779d2c4", 1}, // MacII (800k v2) ROM
+    {"97851db6", 1}, // MacII (800k v1) ROM
+    {NULL,       0},
+};
+
 // The Macintosh II with the optional MC68851 PMMU in place of the AMU: the
 // configuration A/UX and System 7's virtual memory need.  The ROM finds the
 // 851 and programs it for the 24-bit map itself.
 const hw_profile_t machine_macii_pmmu = {
     .name = "Macintosh II (68851 PMMU)",
     .id = "macii_pmmu",
+    .roms = macii_pmmu_roms,
     .menu_family = "Macintosh II",
     .menu_order = 2,
 
@@ -224,11 +247,18 @@ const hw_profile_t machine_macii_pmmu = {
     .board = &macii_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t maciifdhd_roms[] = {
+    {"97221136", 3}, // Universal IIx/IIcx/SE/30 ROM
+    {NULL,       0},
+};
+
 // The Macintosh II FDHD: a Macintosh II with the FDHD upgrade -- the SWIM,
 // SuperDrives and the universal ROM (the IIx's).
 const hw_profile_t machine_maciifdhd = {
     .name = "Macintosh II FDHD",
     .id = "maciifdhd",
+    .roms = maciifdhd_roms,
     .menu_family = "Macintosh II",
     .menu_order = 4,
 

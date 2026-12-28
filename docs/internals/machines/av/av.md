@@ -124,7 +124,10 @@ and the block-attempt enables (+`$0C`, `BlkAttmpt`) the Slot Manager and
 `_SlotBlockXferCtl` read-modify-write for a card that can be a block-transfer
 slave: written bit n enables slot n+1, and a read returns the mask shifted
 left by one (bit n = slot n). The 840AV's slots C, D and E are declared
-(`machine.nubus`; their `/NMRQ` lines reach the PSC's SInt bits 3–5).
+(`machine.nubus`; their `/NMRQ` lines reach the PSC's SInt bits 3–5), and
+so is the 660AV's one slot, `$E`, when its NuBus adapter option is installed
+([q660av.md](q660av.md) §2). Whether MUNI is present is the board
+descriptor's `muni_present`, which the 660AV's adapter option sets.
 The load-bearing behavior is the **absence** case: a 660AV without the NuBus
 adapter has no MUNI at all, so reads *and* writes of the whole MUNI window
 (`$50F30000`–`$50F303FF`) raise a bus error. That is what makes the ROM's `TestForMUNI` clear `MUNIExists`;
@@ -182,9 +185,7 @@ own blocks.
 Not modelled: GeoPort serial receive DMA (transmit DMA is, for LocalTalk:
 [psc.md](psc.md)); Ethernet beyond the emulator's AppleTalk network (the
 cable carries EtherTalk to the built-in AppleTalk servers only); the
-660AV's NuBus adapter slot, because a profile's slot table is static and
-the adapter's presence (`muni_present`) would need a per-option slot table;
-the DSP's external-memory wait states ([dsp.md](dsp.md) §3.1).
+DSP's external-memory wait states ([dsp.md](dsp.md) §3.1).
 
 ## 8. See also
 

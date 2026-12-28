@@ -13,7 +13,9 @@
 -- instruction count), so quake-ingame-restored.png is this row's own.  It
 -- was captured on the THREAD backend from the restored launch, and the
 -- walker must reproduce it byte for byte: the equivalence claim, from one
--- starting state.  Recapture it the same way, never on the walker:
+-- starting state.  (The current pair coincide byte for byte: both counts
+-- land inside the same map load, where the screen holds still.)
+-- Recapture it the same way, never on the walker:
 --
 --   make test-tnt-voodoo2-glide-sw TEST_VARS="REGEN=1 RASTER=thread"
 

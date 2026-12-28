@@ -257,6 +257,14 @@ const hw_profile_t *const *machine_list(size_t *out_count) {
     return builtin_machines;
 }
 
+static const char *desc_option(const void *ctx, const char *id) {
+    return machine_desc_option((const machine_desc_t *)ctx, id);
+}
+
+const hw_profile_t *machine_profile_configured(const hw_profile_t *p, const machine_desc_t *desc, hw_profile_t *buf) {
+    return machine_profile_configure(p, desc ? desc_option : NULL, desc, buf);
+}
+
 // === Object-model class descriptor =========================================
 //
 // machine is a process-singleton namespace: registered once by core_init
@@ -568,14 +576,7 @@ static value_t boot_rom_read(const boot_config_t *doc, const hw_profile_t *profi
         err = val_err("machine.boot: rom '%s' is the %s, for a machine Granny Smith does not emulate", doc->rom,
                       info->family_name);
     } else {
-        bool ok = false;
-        for (const char *const *p = info->compatible; *p; p++) {
-            if (strcmp(*p, profile->id) == 0) {
-                ok = true;
-                break;
-            }
-        }
-        if (!ok)
+        if (!rom_boots_model(info, profile->id))
             err = val_err("machine.boot: rom '%s' (%s) is not compatible with model '%s'", doc->rom, info->family_name,
                           profile->id);
         else if (size != profile->rom_size)

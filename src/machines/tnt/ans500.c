@@ -304,9 +304,20 @@ static const tnt_board_desc_t ans500_board = {
     .l2_kb = 512u, // 512 KB cache DIMM (8500-compatible slot)
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t ans500_roms[] = {
+    {"49b2be8f-5f2aeeb25507b2cb", 0}, // Apple Network Server 500/700 ROM (2.0 prototype, Mac OS)
+    {"962f6c13-50348b3d0126096b", 0}, // Apple Network Server 500/700 ROM (Open Firmware 2.26NT, Windows NT)
+    {"962f6c13-c60da96de537f08a", 0}, // Apple Network Server 500/700 ROM (Open Firmware 1.1.20.1)
+    {"962f6c13-d540b3dd5bcf9caa", 0}, // Apple Network Server 500/700 ROM (Open Firmware 1.1.22)
+    {"9630c68b-a71fb907dd180b8a", 0}, // Apple Network Server 500/700 ROM (Open Firmware 2.26B6)
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_ans500 = {
     .name = "Apple Network Server 500",
     .id = "ans500",
+    .roms = ans500_roms,
     .menu_family = "Servers",
     .menu_order = 3,
     .freq = 132000000, // 132 MHz 604 processor card

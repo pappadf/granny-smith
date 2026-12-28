@@ -37,6 +37,10 @@
 #include "sound_surface.h"
 #include "via.h"
 
+#include "appletalk.h"
+#include "mace.h"
+#include "platform_hooks.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,6 +77,7 @@ static void pdm_scc_tx_arm(pdm_amic_t *a, int idx); // SCC transmit engine (belo
 static void pdm_scc_rx_arm(pdm_amic_t *a, int idx); // SCC receive engine (below)
 static void pdm_scc_rx_a_event(void *source, uint64_t data);
 static void pdm_scc_rx_b_event(void *source, uint64_t data);
+static void pdm_enet_kick(pdm_amic_t *a); // Ethernet DMA pacing (below)
 
 // ============================================================
 // Interrupt fabric
@@ -182,8 +187,7 @@ static uint8_t dma_irq_summary(pdm_amic_t *a) {
                      ((a->scc[2].ctrl & DMA_IF) && (a->scc[2].ctrl & DMA_IE) ? 0x02u : 0) |
                      ((a->scc[1].ctrl & DMA_IF) && (a->scc[1].ctrl & DMA_IE) ? 0x04u : 0) |
                      ((a->scc[0].ctrl & DMA_IF) && (a->scc[0].ctrl & DMA_IE) ? 0x08u : 0) |
-                     ((a->enet_rx.ctrl & DMA_IF) && (a->enet_rx.ctrl & DMA_IE) ? 0x10u : 0) |
-                     ((a->enet_tx.ctrl & DMA_IF) && (a->enet_tx.ctrl & DMA_IE) ? 0x20u : 0) |
+                     amic_enet_irq_bits(&a->enet_dma) |
                      ((a->floppy.ctrl & DMA_IF) && (a->floppy.ctrl & DMA_IE) ? 0x40u : 0));
 }
 
@@ -323,8 +327,8 @@ static void dma_ctrl_write(pdm_amic_t *a, pdm_dma_ch_t *ch, uint8_t value, uint8
 
 // A SCSI DMA channel's control byte ($1008 chip 0, $1009 chip 1).  The bus
 // speed bits 3:2 share the register and must stick (the ROM's AMIC-2
-// probe); DIR survives RST; FLUSH self-clears.  Only chip 0 has a bus, so
-// only its RUN arms the pump.
+// probe); DIR survives RST; FLUSH self-clears.  Either chip's RUN arms the
+// pump.
 static void scsi_ctrl_write(pdm_amic_t *a, int chip, uint8_t value) {
     pdm_dma_ch_t *ch = &a->scsi[chip];
     if (value & DMA_RST) {
@@ -333,7 +337,7 @@ static void scsi_ctrl_write(pdm_amic_t *a, int chip, uint8_t value) {
     }
     LOG(4, "scsi dma %c ctrl=$%02X addr=$%08X", chip ? 'B' : 'A', value, ch->addr);
     ch->ctrl = value & (uint8_t) ~(DMA_RST | 0x10u);
-    if (chip == 0 && (value & DMA_RUN))
+    if (value & DMA_RUN)
         pdm_scsi_pump_arm(a);
 }
 
@@ -346,16 +350,15 @@ uint32_t pdm_dma_window_base(const pdm_amic_t *a) {
 
 // Byte lane helpers for the 32-bit address registers (MSB at +0)
 
-static uint8_t dma_read(pdm_amic_t *a, uint32_t off) {
+static uint8_t dma_read(pdm_amic_t *a, uint32_t off, bool peek) {
+    if (amic_enet_decodes(off))
+        return amic_enet_read(&a->enet_dma, off, peek);
     switch (off) {
     case 0x0000:
     case 0x0001:
     case 0x0002:
     case 0x0003:
         return a->dma_base[off];
-    case 0x0C20:
-        // Enet Tx SET0/SET1 read 1 = "buffer empty/available"
-        return a->enet_tx.ctrl | 0x60u;
     case 0x1000:
     case 0x1001:
     case 0x1002:
@@ -380,20 +383,6 @@ static uint8_t dma_read(pdm_amic_t *a, uint32_t off) {
     case 0x1016:
     case 0x1017:
         return be_lane8(a->scsi[1].addr, off & 3);
-    case 0x1028:
-        return a->enet_rx.ctrl;
-    case 0x1030:
-        return a->enet_rx_head;
-    case 0x1034:
-        return a->enet_rx_tail;
-    case 0x1044:
-        return (uint8_t)(a->enet_tx_count[0] >> 8);
-    case 0x1045:
-        return (uint8_t)a->enet_tx_count[0];
-    case 0x1054:
-        return (uint8_t)(a->enet_tx_count[1] >> 8);
-    case 0x1055:
-        return (uint8_t)a->enet_tx_count[1];
     case 0x1060:
     case 0x1061:
     case 0x1062:
@@ -435,15 +424,18 @@ static uint8_t dma_read(pdm_amic_t *a, uint32_t off) {
 }
 
 static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
+    if (amic_enet_decodes(off)) {
+        amic_enet_write(&a->enet_dma, off, value);
+        pdm_enet_kick(a);
+        pdm_amic_recompute(a);
+        return;
+    }
     switch (off) {
     case 0x0000:
     case 0x0001:
     case 0x0002:
     case 0x0003:
         a->dma_base[off] = value;
-        return;
-    case 0x0C20:
-        dma_ctrl_write(a, &a->enet_tx, value, 0);
         return;
     case 0x1000:
     case 0x1001:
@@ -460,27 +452,6 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
     case 0x1008:
     case 0x1009:
         scsi_ctrl_write(a, (int)(off - 0x1008u), value);
-        return;
-    case 0x1028:
-        dma_ctrl_write(a, &a->enet_rx, value, 0);
-        return;
-    case 0x1030:
-        a->enet_rx_head = value;
-        return;
-    case 0x1034:
-        a->enet_rx_tail = value;
-        return;
-    case 0x1044:
-        a->enet_tx_count[0] = (uint16_t)((a->enet_tx_count[0] & 0x00FFu) | ((value & 0x0Fu) << 8));
-        return;
-    case 0x1045:
-        a->enet_tx_count[0] = (uint16_t)((a->enet_tx_count[0] & 0xFF00u) | value);
-        return;
-    case 0x1054:
-        a->enet_tx_count[1] = (uint16_t)((a->enet_tx_count[1] & 0x00FFu) | ((value & 0x0Fu) << 8));
-        return;
-    case 0x1055:
-        a->enet_tx_count[1] = (uint16_t)((a->enet_tx_count[1] & 0xFF00u) | value);
         return;
     case 0x1060:
     case 0x1061:
@@ -636,27 +607,31 @@ static bool pdm_scsi_sink_get(void *ctx, uint8_t *byte) {
 static const scsi_53c96_dma_sink_t pdm_scsi_sink = {
     .dir = pdm_scsi_sink_dir, .ready = pdm_scsi_sink_ready, .put = pdm_scsi_sink_put, .get = pdm_scsi_sink_get};
 
-// One pump pass on channel 0.  Channel 1 (the 8100/9150 fast 53CF96) has no
-// bus behind it, so its DREQ never asserts: a RUN on it is never work, and
-// must not keep the event alive (sprint length is capped by the next event).
+// One pump pass on each running channel: 0 the Curio's 53C94, 1 the
+// 8100/9150 fast 53CF96.  The event keeps itself alive while either channel
+// has RUN set.
 static void pdm_scsi_pump_event(void *source, uint64_t data) {
     (void)data;
     pdm_amic_t *a = source;
-    pdm_dma_ch_t *ch = &a->scsi[0];
-    scsi_53c96_t *c96 = a->scsi96[0];
-    if (!c96 || !(ch->ctrl & DMA_RUN))
-        return;
-    int moved = scsi_53c96_dma_pump(c96, &pdm_scsi_sink, ch);
-    if (moved) {
-        LOG(4, "pump moved %d, addr now $%08X dreq=%d phase=%d", moved, ch->addr, scsi_53c96_dreq(c96),
-            scsi_get_bus_phase(a->scsi_bus));
-        pdm_amic_recompute(a);
+    bool running = false;
+    for (int chip = 0; chip < 2; chip++) {
+        pdm_dma_ch_t *ch = &a->scsi[chip];
+        scsi_53c96_t *c96 = a->scsi96[chip];
+        if (!c96 || !(ch->ctrl & DMA_RUN))
+            continue;
+        running = true;
+        int moved = scsi_53c96_dma_pump(c96, &pdm_scsi_sink, ch);
+        if (moved) {
+            LOG(4, "pump %c moved %d, addr now $%08X dreq=%d", chip ? 'B' : 'A', moved, ch->addr, scsi_53c96_dreq(c96));
+            pdm_amic_recompute(a);
+        }
     }
-    scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
+    if (running)
+        scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }
 
 // Arm the pump when a SCSI channel starts running (ctrl-write hook; the
-// event keeps itself alive while channel 0 has RUN set).  Idempotent: an
+// event keeps itself alive while a channel has RUN set).  Idempotent: an
 // already-scheduled pump keeps its cadence, as on the AV board (av.c) --
 // re-adding it would restart its phase on every RUN write.
 static void pdm_scsi_pump_arm(pdm_amic_t *a) {
@@ -889,6 +864,159 @@ bool pdm_amic_fd_dma_put(pdm_amic_t *a, uint8_t value) {
 }
 
 // ============================================================
+// Ethernet: the MACE in Curio, the AMIC's Ethernet DMA, the ID PROM
+// ============================================================
+// The datapath is amic_enet.c; what the AMIC adds is the pacing (nothing
+// completes inside the register write that started it), the MACE's INTR on
+// ICR source 3 (68k level 3), the channels' flags in the DMA summary (level
+// 4), and the AAUI port's cable to the emulator's AppleTalk network.
+//
+// Pacing: a transmit set moves PDM_ENET_TX_NS after it is armed, and the
+// received frames reach the ring one per wire time (10 Mb/s plus the
+// inter-frame gap), as on the AV boards.
+#define PDM_ENET_TX_NS      20000u // arm-to-transfer delay of a transmit set
+#define PDM_ENET_NS_PER_BYT 800u // 10 Mb/s
+#define PDM_ENET_IFG_NS     9600u // inter-frame gap
+
+// The station address PROM (32 x 8, one byte per 16-byte slot of
+// $50F08000; the driver reads the bytes at $x1).  Bytes 0-5 are the station
+// address, each bit-reversed (the driver's NormAddr undoes it), and the XOR
+// of bytes 0-7 must be $FF or .ENET fails its open.  Locally administered
+// 02:00:00:09:07:04 -> 40 00 00 90 E0 20; byte 6 zero; byte 7 closes the
+// XOR: $10 ^ $EF = $FF.
+static const uint8_t pdm_enet_prom[8] = {0x40, 0x00, 0x00, 0x90, 0xE0, 0x20, 0x00, 0xEF};
+
+// Wire time of a `len`-byte frame
+static uint64_t pdm_enet_wire_ns(int len) {
+    return (uint64_t)len * PDM_ENET_NS_PER_BYT + PDM_ENET_IFG_NS;
+}
+
+// Arm whichever channel has work, unless its event is already pending (a
+// pending transfer keeps its time).
+static void pdm_enet_kick(pdm_amic_t *a) {
+    if (!a->mace)
+        return;
+    if (amic_enet_rx_wanted(&a->enet_dma) && !has_event(a->sched, a->ev_enet_rx))
+        scheduler_new_cpu_event(a->sched, a->ev_enet_rx, 0, 0, pdm_enet_wire_ns(mace_rx_pending(a->mace)));
+    if (amic_enet_tx_wanted(&a->enet_dma) && !has_event(a->sched, a->ev_enet_tx))
+        scheduler_new_cpu_event(a->sched, a->ev_enet_tx, 0, 0, PDM_ENET_TX_NS);
+}
+
+static void pdm_enet_rx_event(void *source, uint64_t data) {
+    (void)data;
+    pdm_amic_t *a = source;
+    amic_enet_rx_step(&a->enet_dma, pdm_dma_window_base(a));
+    pdm_amic_recompute(a); // a frame stored, or the ring overran
+    pdm_enet_kick(a);
+}
+
+static void pdm_enet_tx_event(void *source, uint64_t data) {
+    (void)data;
+    pdm_amic_t *a = source;
+    if (amic_enet_tx_step(&a->enet_dma, pdm_dma_window_base(a)))
+        pdm_amic_recompute(a);
+    pdm_enet_kick(a);
+}
+
+// The MACE's requests: a frame waits in its receive FIFO, or its transmitter
+// takes another frame
+static void pdm_enet_ready(void *ctx) {
+    pdm_enet_kick(ctx);
+}
+
+// The MACE's INTR -> ICR source 3
+static void pdm_amic_enet_irq(void *amic, bool active) {
+    pdm_amic_set_source(amic, PDM_ICR_ENET, active);
+}
+
+// The DMA window as the Ethernet engine reaches it: physical DRAM through
+// the page table, as the AMIC's other channels do
+static void pdm_enet_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    for (uint32_t i = 0; i < len; i++) {
+        const uint8_t *host = pdm_dma_host_ptr(phys + i, false);
+        buf[i] = host ? *host : 0;
+    }
+}
+static void pdm_enet_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t *host = pdm_dma_host_ptr(phys + i, true);
+        if (host) {
+            memory_host_written(host, 1); // DMA byte over cached code
+            *host = buf[i];
+        }
+    }
+}
+
+// The MACE's registers, one per 16-byte slot (address bits 8:4 reach
+// Curio; the whole slot answers)
+static uint8_t amic_mace_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return mace_read(((pdm_amic_t *)owner)->mace, (win_off >> 4) & 0x1Fu);
+}
+static uint8_t amic_mace_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return mace_peek(((pdm_amic_t *)owner)->mace, (win_off >> 4) & 0x1Fu);
+}
+static void amic_mace_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)addr;
+    pdm_amic_t *a = owner;
+    mace_write(a->mace, (win_off >> 4) & 0x1Fu, value);
+    pdm_enet_kick(a);
+}
+
+// The ID PROM: address bits 8:4 reach its five address pins, so each byte
+// answers its whole 16-byte slot and the 32 bytes repeat through the window
+static uint8_t amic_prom_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)owner, (void)addr;
+    unsigned n = (win_off >> 4) & 0x1Fu;
+    return n < sizeof pdm_enet_prom ? pdm_enet_prom[n] : 0;
+}
+static void amic_prom_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)owner, (void)win_off;
+    LOG(1, "write of the Ethernet ID PROM at island $%05X = $%02X ignored", addr, value);
+}
+
+// The MACE (a mace_class object, its data the core).  The AMIC wires it in
+// its connect; the destroy unplugs the cable first, so the network never
+// delivers into a freed core (the network is built before the machine).
+static void *pdm_mace_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params, (void)cfg;
+    object_set_label(self, "MACE Ethernet");
+    object_set_order(self, OBJ_ORDER_ETHERNET);
+    return mace_init();
+}
+static void pdm_mace_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    atalk_conn_t *atalk = state ? machine_find_role("appletalk", 0) : NULL;
+    if (atalk)
+        atalk_conn_attach_ether(atalk, NULL);
+    mace_delete(state);
+}
+static const object_build_ops_t pdm_mace_build = {.construct = pdm_mace_construct, .destroy = pdm_mace_destroy};
+
+// The MACE's host side, its interrupt and the AAUI port's cable: what the
+// MACE transmits reaches the AppleTalk network's EtherTalk port, and the
+// network's frames come in through the MACE's address filter.
+static void pdm_enet_connect(pdm_amic_t *a) {
+    static const mace_ops_t ops = {.rx_ready = pdm_enet_ready, .tx_ready = pdm_enet_ready};
+    a->enet_dma = (amic_enet_t){
+        .r = &a->enet,
+        .mace = a->mace,
+        .mem = {.read_block = pdm_enet_mem_read, .write_block = pdm_enet_mem_write},
+    };
+    mace_connect(a->mace, &ops, a);
+    line_connect(mace_irq(a->mace), pdm_amic_enet_irq, a, NULL);
+    atalk_conn_t *atalk = machine_find_role("appletalk", 0);
+    if (atalk) {
+        ether_link_t to_net = atalk_conn_ether_link(atalk), to_nic = mace_rx_link(a->mace);
+        mace_attach_wire(a->mace, &to_net);
+        atalk_conn_attach_ether(atalk, &to_nic);
+    }
+}
+
+// ============================================================
 // VBL — AMIC's video timing core
 // ============================================================
 
@@ -926,6 +1054,8 @@ static void pdm_amic_register_events(pdm_amic_t *a) {
     a->ev_scc_tx_b = scheduler_new_event_type(a->sched, a, "scc_tx_b", pdm_scc_tx_b_event);
     a->ev_scc_rx_a = scheduler_new_event_type(a->sched, a, "scc_rx_a", pdm_scc_rx_a_event);
     a->ev_scc_rx_b = scheduler_new_event_type(a->sched, a, "scc_rx_b", pdm_scc_rx_b_event);
+    a->ev_enet_rx = scheduler_new_event_type(a->sched, a, "enet_rx", pdm_enet_rx_event);
+    a->ev_enet_tx = scheduler_new_event_type(a->sched, a, "enet_tx", pdm_enet_tx_event);
 }
 
 // ============================================================
@@ -1052,7 +1182,18 @@ BOARD_IO_AT_READ(amic_video_read, pdm_amic_t, pdm_video_ctl_read)
 BOARD_IO_AT_WRITE(amic_video_write, pdm_amic_t, pdm_video_ctl_write)
 BOARD_IO_AT_READ(amic_icr_read, pdm_amic_t, icr_read)
 BOARD_IO_AT_WRITE(amic_icr_write, pdm_amic_t, icr_write)
-BOARD_IO_AT_READ(amic_dma_read, pdm_amic_t, dma_read)
+static uint8_t amic_dma_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    pdm_amic_t *a = owner;
+    uint8_t v = dma_read(a, win_off, false);
+    if (win_off == AMIC_ENET_TX_CTRL)
+        pdm_amic_recompute(a); // the read cleared the transmit flag
+    return v;
+}
+static uint8_t amic_dma_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return dma_read(owner, win_off, true);
+}
 BOARD_IO_AT_WRITE(amic_dma_write, pdm_amic_t, dma_write)
 BOARD_IO_AT_WRITE(amic_via2_write, pdm_amic_t, via2_write)
 
@@ -1103,30 +1244,6 @@ static void amic_diag_write(void *owner, uint32_t win_off, uint32_t addr, uint8_
     (void)owner, (void)win_off, (void)addr, (void)value;
 }
 
-// The Ethernet ID PROM and MACE blocks: declared in the decode, nothing
-// behind them yet.  The two defines stay (Grand Central's OFF_EPROM is the
-// candidate IPI doorbell for multi-processor work, and MACE is a stub until a
-// real model lands); the obvious alternative to reading 0 is to float them to
-// $FF the way io_unmapped_read does on the five 68k II/Quadra families.
-//
-// THE CORPUS SAYS OTHERWISE, and it was measured: these windows are live
-// traffic, not dead decode -- the EPROM read once and MACE read 10 times and
-// written 40 times per suite-pdm run.  Floating them high passes suite-pdm but
-// breaks mklinux-boot's pm7100 row, which then does not reach the login screen:
-// MkLinux probes for Ethernet here and an all-ones ID PROM is a different
-// answer from an empty one.  So they read 0, deliberately, until better
-// evidence about the PDM address map says otherwise.
-static uint8_t amic_empty_read(void *owner, uint32_t win_off, uint32_t addr) {
-    (void)owner, (void)win_off, (void)addr;
-    return 0;
-}
-
-// A write to a declared-but-empty block: nothing latches it.
-static void amic_empty_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)owner, (void)win_off;
-    LOG(1, "write of unwired island offset $%05X = $%02X", addr, value);
-}
-
 // AMIC's island map.  No bus penalty on any row (the island is untimed).  The
 // ESCC in Curio is +0 bCtl / +2 aCtl / +4 bData / +6 aData: the low offset
 // bits carry the chip's A/B and D/C pins directly, so the SCC row is a plain
@@ -1137,10 +1254,10 @@ static const board_io_range_t amic_io_ranges[] = {
     {OFF_VIA1, OFF_VIA1 + 0x2000, BOARD_DEV_VIA1, 0, BOARD_IO_REG, NULL, NULL, "via1", .reg_shift = 9, .reg_mask = 15,
      .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
     {OFF_SCC, OFF_SCC + 0x1000, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1, .reg_mask = 3},
-    {OFF_EPROM, OFF_EPROM + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "eprom", .read_at = amic_empty_read,
-     .write_at = amic_empty_write},
-    {OFF_MACE, OFF_MACE + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mace", .read_at = amic_empty_read,
-     .write_at = amic_empty_write},
+    {OFF_EPROM, OFF_EPROM + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "eprom", .read_at = amic_prom_read,
+     .write_at = amic_prom_write},
+    {OFF_MACE, OFF_MACE + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mace", .read_at = amic_mace_read,
+     .write_at = amic_mace_write, .peek_at = amic_mace_peek},
     {OFF_SCSIA, OFF_SCSIA + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "scsi_a", .read_at = amic_scsia_read,
      .write_at = amic_scsia_write, .peek_at = amic_scsia_peek},
     {OFF_SCSIB, OFF_SCSIB + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "scsi_b", .read_at = amic_scsib_read,
@@ -1160,7 +1277,7 @@ static const board_io_range_t amic_io_ranges[] = {
     {OFF_DIAG, OFF_DIAG + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "diag", .read_at = amic_diag_read,
      .write_at = amic_diag_write},
     {OFF_DMA, OFF_DMA + 0x2000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "dma", .read_at = amic_dma_read,
-     .write_at = amic_dma_write},
+     .write_at = amic_dma_write, .peek_at = amic_dma_peek},
     {0}, // sentinel: end == 0
 };
 
@@ -1202,6 +1319,7 @@ static void amic_children(const void *params, struct object_emit *e) {
     const pdm_board_desc_t *bd = (const pdm_board_desc_t *)p->profile->board;
     object_emit_child(e, "display", &pdm_video_class, &p->slots->builtin_sense);
     object_emit_with(e, "sound", sound_class_named("amic_sound"), &pdm_awacs_build_ops, 0, NULL);
+    object_emit_with(e, "ethernet", &mace_class, &pdm_mace_build, 0, NULL);
     // The internal SuperDrive behind SWIM3.  No memory map: PDM decodes the
     // controller through the AMIC island, not through a floppy region of its
     // own, so the shared module only carries the drive and media.
@@ -1213,11 +1331,11 @@ static void amic_children(const void *params, struct object_emit *e) {
     object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                            &(machine_scsi_params_t){.ncr53c96_hz = 20000000, .bus_master = true});
     if (bd->has_fast_scsi)
-        // The 8100's discrete 53CF96 (40 MHz) on an empty bus of its own
-        // (scsi[1], no bays): every select times out, the empty-bus
-        // presentation
+        // The 8100's discrete 53CF96 (40 MHz) on the fast internal bus
+        // (scsi[1]): the internal hard disk's (the profile's storage), a bus
+        // master on the AMIC's channel B
         object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                               &(machine_scsi_params_t){.ncr53c96_hz = 40000000});
+                               &(machine_scsi_params_t){.ncr53c96_hz = 40000000, .bus_master = true});
 }
 
 // Built by the engine (machine_build.h): the register file at its /RESET
@@ -1234,6 +1352,7 @@ static void *amic_build_construct(struct object *self, const void *params, confi
     pdm_amic_reset(a);
     a->video = machine_built_child(cfg, self, "display");
     a->awacs = machine_built_child(cfg, self, "sound");
+    a->mace = machine_built_child(cfg, self, "ethernet");
     a->fd = machine_built_child(cfg, self, "floppy");
     a->swim3 = machine_built_child(cfg, self, "fdc");
     a->scsi_bus = machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 0));
@@ -1243,7 +1362,7 @@ static void *amic_build_construct(struct object *self, const void *params, confi
     pdm_awacs_register_events(a);
     // The island decode: the table now, the VIA and SCC rows once the root
     // hands the cells over (pdm_amic_take_core).  Undecoded island space reads
-    // 0, as it always has here (see the EPROM note).
+    // 0.
     board_io_install_table(&a->io, cfg, amic_io_ranges, PDM_AMIC_ISLAND_SIZE - 1u, 0);
     board_io_set_owner(&a->io, a);
     board_io_mark_untimed(&a->io);
@@ -1260,6 +1379,7 @@ static void amic_build_connect(struct object *self, config_t *cfg) {
     if (a->scsi96[1])
         line_connect(scsi_53c96_irq_line(a->scsi96[1]), pdm_amic_scsi1_irq, a, NULL);
     pdm_swim3_bind(a);
+    pdm_enet_connect(a);
     a->video->amic = a;
     a->awacs->amic = a;
     consistency_add_check(cfg, pdm_amic_irq_consistent, a, "AMIC -> CPU external interrupt");
@@ -1273,11 +1393,14 @@ static const object_build_ops_t amic_build = {.children = amic_children,
 
 // The DMA engines' pumps, the sound output and the VBL clock (each saved)
 static const event_decl_t pdm_amic_events[] = {
+    {"enet_rx",   true },
+    {"enet_tx",   true },
     {"scc_rx_a",  true },
     {"scc_rx_b",  true },
     {"scc_tx_a",  true },
     {"scc_tx_b",  true },
     {"scsi_pump", true },
+    {"sndin",     true },
     {"sndout",    true },
     {"vbl",       true },
     {NULL,        false}
@@ -1310,7 +1433,14 @@ void pdm_amic_reset(pdm_amic_t *a) {
     remove_event(a->sched, a->ev_scc_rx_a);
     remove_event(a->sched, a->ev_scc_rx_b);
     remove_event(a->sched, a->ev_sndout);
+    remove_event(a->sched, a->ev_sndin);
+    remove_event(a->sched, a->ev_enet_rx);
+    remove_event(a->sched, a->ev_enet_tx);
+    if (a->snd[0x11] & 0x80u)
+        platform_audio_in_state(false); // the guest's recording gate closed
     memset(a, 0, PDM_AMIC_SAVED);
+    if (a->mace)
+        mace_reset(a->mace); // Curio's reset pin
     a->via2.slot_ifr = 0x7Fu; // active-low: nothing asserted, unused bits high
     a->vid_mode = 0x9Fu; // blanked + invalid mode code
     a->floppy.addr = 0x15000u; // floppy DMA address reset value

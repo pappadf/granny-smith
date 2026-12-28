@@ -412,9 +412,20 @@ dither, the RGBA/Z/W iterators' clamp and wrap, `wfloat`, `blend_mul`,
 `tex_coord`); the unit suite runs the C stages over it, and
 `make -C tests/unit/suites/voodoo2_stages wgsl` runs the shader's own
 functions over it as compute entry points on headless Chromium's WebGPU
-(SwiftShader), in CI beside the prod smoke.  The texel fetch, the texture
-chain and the full pixel pipe need textures and the draw state, and are
-not in the table.  Pipeline
+(SwiftShader), in CI beside the prod smoke.  The table also holds the
+texel fetch (`v2_tmu_sample` / `tmu_sample`), the texture chain
+(`v2_texture_chain_full` / `texture_chain`) and the whole pixel pipe, from
+the walker's iterators to the stored colour and depth (the walker's
+per-pixel steps and `v2_pixel_pipe` / `pixel_pipe`, the fragment entry's
+body): one texture per TMU, as texture RAM holds it and as the translator
+uploads it (`v2gpu_level_rgba`), and 24 draw states of random register
+bits through the producer's decode (`v2_tmu_decode`,
+`v2_state_decode_paths`) and the translator's uniform block
+(`v2gpu_build_uniform`).  The states keep to what the GPU path draws
+itself (no Y flip, no zaColor depth compare, pattern stipple only, no
+blend; the depth test always passes), and the sample points and LOD steps
+are exact in an `f32` and off the LOD boundaries, so both sides read the
+same inputs.  Pipeline
 permutations are uniform branches; the pipeline cache holds only the
 blend/depth/write-mask combinations WebGPU bakes in (five for Quake).
 Every draw binds *both* attachments, whatever its write masks: the

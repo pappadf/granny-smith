@@ -679,6 +679,17 @@ behavior pointers:
   machine is a new profile + board descriptor and one registry line — no new
   lifecycle code.
 
+The profile also names the ROMs the model boots (`.roms`, by content id, with
+the model's rank among each ROM's models): the core's ROM table holds only
+what each ROM is, and the models a ROM boots are the profiles that name it.
+Hardware an option adds is data too: `.option_tables` gives, per option
+value, the NuBus slot table and board descriptor that replace the profile's
+own (the Centris 660AV's NuBus adapter card: one slot, and MUNI on the
+board). The machine is built from the profile as its configuration's
+options make it (`machine_profile_configure`), and keeps that as
+`cfg->machine`; `catalog.profile` lists an option's slot with the option
+value it `requires`.
+
 **Layout rule:** a chip lives with the narrowest scope that uses it — generic,
 or shared by several families → `core/peripherals/` (`egret`, `cuda`, `iop*`,
 `mace`, `new_age`), or `machines/runtime/` when it is a board chip that needs

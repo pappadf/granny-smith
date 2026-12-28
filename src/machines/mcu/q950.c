@@ -39,6 +39,12 @@ static const mcu_board_t q950_board = {
     .scsi96_irq = q900_scsi96_irq,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q950_roms[] = {
+    {"3dc27823", 0}, // Quadra 950 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q950 = {
     .name = "Macintosh Quadra 950",
     .id = "q950",
@@ -53,6 +59,7 @@ const hw_profile_t machine_q950 = {
     .ram_default = 0x1000000, // 16 MB (a typical well-equipped machine)
     .ram_max = 0x10000000, // 256 MB (same Eclipse board as the Q900)
     .rom_size = 0x100000, // 1 MB (3DC27823)
+    .roms = q950_roms,
 
     .ram_options = q900_ram_options_kb, // same Eclipse board
     .floppy_slots = mac_floppy_slots_1hd,

@@ -29,6 +29,12 @@ static const pdm_board_desc_t pm6100_board = {
     .first_nubus_slot = 0xB, // slot $B decoded (the PDS adapter's window), never a connector
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm6100_roms[] = {
+    {"9feb69b3-dedc602cfc3b9221", 0}, // Power Macintosh 6100/7100/8100 ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm6100 = {
     .name = "Power Macintosh 6100",
     .id = "pm6100",
@@ -43,6 +49,7 @@ const hw_profile_t machine_pm6100 = {
     .ram_default = 0x1000000, // 16 MB (a typical well-equipped machine)
     .ram_max = 0x4800000, // 72 MB
     .rom_size = 0x400000, // 4 MB ($9FEB69B3, shared with 7100/8100)
+    .roms = pm6100_roms,
 
     .ram_options = pm6100_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,

@@ -200,7 +200,9 @@ and System 7.5 and later need no enabler.
 Power Macs always run in 32-bit mode. The 7300/7600/8600/9600 are the
 7500/8500/9500 with a faster processor (they run as a 604, not a 604e, and
 the 9600 as a single-processor machine). The Workgroup Server 9150 is the
-8100 with a fourth NuBus slot. The 7200 is the 7500's entry-level sibling:
+8100 with a fourth NuBus slot. On the 8100 and the 9150 the hard disk bay
+is on the fast internal SCSI bus, and the CD-ROM drive (ID 3) and the
+external connector on the other bus. The 7200 is the 7500's entry-level sibling:
 a 90 MHz 601, built-in video with 1 MB of video memory (thousands of colours
 at 640×480), and a single SCSI bus for the hard disk, the CD-ROM drive and
 the external connector. The 7500, 8500 and 9500 (and their 1997 successors) have their

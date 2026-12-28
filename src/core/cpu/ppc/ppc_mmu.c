@@ -860,15 +860,15 @@ static void soa_fill(const soa_set_t *s, ppc_t *p, uint32_t ea, uint32_t pa, boo
     const page_entry_t *pe = memory_phys_page(ppage);
     if (!pe->dev && !pe->host_rd)
         return; // neither host memory nor a device
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[lpage])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[lpage])
         return; // logical logpoint: stay slow
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppage])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[ppage])
         return; // physical logpoint: stay slow
     // Index-collision guard: dxlate_slow hands back PHYSICAL addresses that
     // then index these (logically-filled) arrays.  A fill at an index that
     // doubles as a watched physical page would swallow those accesses on
     // the fast path — through the WRONG host mapping — so keep it empty.
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[lpage])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[lpage])
         return;
     if (!s->user && !sv_soa_ready(p))
         return; // the supervisor arrays could not be had
@@ -972,8 +972,8 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
     // Logically-watched page (memory logpoint): skip the xtlb so the
     // access keeps its LOGICAL address through the memory slow path — the
     // logpoint must fire with the address the guest used, and the slow
-    // path resolves the physical backing via g_mem_logical_xlate.
-    bool lp_watched = g_mem_logpoint_page_count && g_mem_logpoint_page_count[ea >> MEM_PAGE_SHIFT];
+    // path resolves the physical backing via g_mem_active.logical_xlate.
+    bool lp_watched = g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[ea >> MEM_PAGE_SHIFT];
 
     // Translation TLB (serves supervisor accesses and user pages that
     // could not be SoA-filled).
@@ -1100,7 +1100,7 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
 // walk -- return the host bytes, as that path would reach them, with its
 // side effect on the user write array.  NULL otherwise.
 uint8_t *ppc_mmu_user_store_host(ppc_t *p, uint32_t ea) {
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[ea >> MEM_PAGE_SHIFT])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[ea >> MEM_PAGE_SHIFT])
         return NULL;
     uint32_t tag = (ea & 0xFFFFF000u) | 2u | 1u;
     const xtlb_entry_t *te = &p->mmu_cache->xtlb[(ea >> MEM_PAGE_SHIFT) & (XTLB_SIZE - 1)];
@@ -1113,7 +1113,7 @@ uint8_t *ppc_mmu_user_store_host(ppc_t *p, uint32_t ea) {
     const page_entry_t *pe = memory_phys_page(ppage);
     if (!pe->host_wr || pe->dev)
         return NULL;
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppage])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[ppage])
         return NULL;
     soa_phys_fallback(&p->mmu_cache->user, pa, true);
     return pe->host_wr + (pa & MEM_PAGE_MASK);
@@ -1313,8 +1313,9 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
         }
         pa = out.pa;
         uint8_t *host = phys_host(pa & ~(uint32_t)MEM_PAGE_MASK);
-        bool watched = (g_mem_logpoint_page_count && g_mem_logpoint_page_count[page >> MEM_PAGE_SHIFT]) ||
-                       (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[pa >> MEM_PAGE_SHIFT]);
+        bool watched =
+            (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[page >> MEM_PAGE_SHIFT]) ||
+            (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[pa >> MEM_PAGE_SHIFT]);
         if (host && !watched) {
             uintptr_t adj = (uintptr_t)host - page;
             fe->tag = tag;
@@ -1331,8 +1332,8 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     } else {
         uint32_t ppg = pa >> MEM_PAGE_SHIFT;
         uint8_t *host = phys_host(pa & ~(uint32_t)MEM_PAGE_MASK);
-        bool watched = (g_mem_logpoint_page_count && g_mem_logpoint_page_count[ppg]) ||
-                       (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppg]);
+        bool watched = (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[ppg]) ||
+                       (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[ppg]);
         if (host && !watched) {
             g_ppc_fetch.lo = page;
             g_ppc_fetch.span = MEM_PAGE_SIZE;

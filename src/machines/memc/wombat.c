@@ -77,9 +77,17 @@ static const memc_board_desc_t q800_board = WOMBAT_BOARD(0x12); // Frigidaire pa
     .default_storage = mac_default_storage_hd0_cd3, .appletalk = true, .builtin_video = &memc_builtin_video,           \
     .cdrom_drive = &scsi_cd_drive_applecd_300i, .pram = &pram_defaults_iifx, .family = &memc_family
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t c610_roms[] = {
+    {"f1a6f343", 1}, // Centris 610,650 ROM
+    {"f1acad13", 4}, // Quadra 610,650,800 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_c610 = {
     .name = "Macintosh Centris 610",
     .id = "c610",
+    .roms = c610_roms,
     .menu_family = "Quadra and Centris",
     .menu_order = 4,
     MEMC_PROFILE_COMMON,
@@ -92,9 +100,17 @@ const hw_profile_t machine_c610 = {
     .board = &c610_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q610_roms[] = {
+    {"f1a6f343", 3}, // Centris 610,650 ROM
+    {"f1acad13", 2}, // Quadra 610,650,800 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q610 = {
     .name = "Macintosh Quadra 610",
     .id = "q610",
+    .roms = q610_roms,
     .menu_family = "Quadra and Centris",
     .menu_order = 10,
     MEMC_PROFILE_COMMON,
@@ -106,9 +122,17 @@ const hw_profile_t machine_q610 = {
     .board = &q610_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t c650_roms[] = {
+    {"f1a6f343", 0}, // Centris 610,650 ROM
+    {"f1acad13", 3}, // Quadra 610,650,800 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_c650 = {
     .name = "Macintosh Centris 650",
     .id = "c650",
+    .roms = c650_roms,
     .menu_family = "Quadra and Centris",
     .menu_order = 5,
     MEMC_PROFILE_COMMON,
@@ -120,9 +144,17 @@ const hw_profile_t machine_c650 = {
     .board = &c650_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q650_roms[] = {
+    {"f1a6f343", 4}, // Centris 610,650 ROM
+    {"f1acad13", 1}, // Quadra 610,650,800 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q650 = {
     .name = "Macintosh Quadra 650",
     .id = "q650",
+    .roms = q650_roms,
     .menu_family = "Quadra and Centris",
     .menu_order = 11,
     MEMC_PROFILE_COMMON,
@@ -134,9 +166,17 @@ const hw_profile_t machine_q650 = {
     .board = &q650_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q800_roms[] = {
+    {"f1a6f343", 2}, // Centris 610,650 ROM
+    {"f1acad13", 0}, // Quadra 610,650,800 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q800 = {
     .name = "Macintosh Quadra 800",
     .id = "q800",
+    .roms = q800_roms,
     .menu_family = "Quadra and Centris",
     .menu_order = 6,
     MEMC_PROFILE_COMMON,

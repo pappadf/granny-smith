@@ -7,7 +7,9 @@
 // ASCO codec shadows (core/peripherals/awacs.c) behind the NEWECMD
 // command port, and the output datapath — a DBDMA channel pulling a
 // descriptor program into the shared host audio stream at the selected
-// sample rate.  The input channel stays unattached until an input phase.
+// sample rate; and the input datapath, the record channel filled from the
+// shared audio-in source (audio_in.h) through the codec's input mux and A/D
+// gain.
 // Written for Grand Central (TNT) and moved here, unchanged in behaviour,
 // when Heathrow's Screamer face (the beige G3) became the second user.
 //
@@ -35,10 +37,12 @@
 
 #include "davbus.h"
 
+#include "audio_in.h"
 #include "audio_out.h"
 #include "dbdma.h"
 #include "log.h"
 #include "object.h"
+#include "platform_hooks.h"
 #include "scheduler.h"
 #include "sound_surface.h"
 #include "value.h"
@@ -196,6 +200,11 @@ static void awacs_tick_event(void *source, uint64_t data) {
         in_live = dbdma_active(h->dbdma, h->in_chan);
         if (!in_live)
             w->in_credit = 0;
+        // The host microphone follows the guest's record channel
+        if (in_live != h->in_live) {
+            h->in_live = in_live;
+            platform_audio_in_state(in_live);
+        }
     }
     // Keep ticking while a program runs; an idle channel forfeits its
     // remaining credit (playback restarts from a clean gate).
@@ -205,13 +214,54 @@ static void awacs_tick_event(void *source, uint64_t data) {
         awacs_arm(h);
 }
 
-// The input channel's device port: the record path, delivering silence
-// (no host input source) at the frame rate under the same credit gate as
-// output.  The guest's input program completes its descriptors in emulated
+// The input channel's device port: the record path, delivering the audio-in
+// source's frames at the frame rate under the same credit gate as output --
+// the microphone when the codec's mux (register 0 bits 11:9) selects it,
+// silence on the inputs nothing drives (CD, line), through the A/D gain
+// (register 0's nibbles: bits 7:4 left, 3:0 right), 16-bit stereo in the
+// cell's byte order.  The guest's input program completes its descriptors in emulated
 // time — which is what its stop protocol depends on: the beige G3 sound
 // driver halts recording by setting the channel's S0 bit and waiting for
 // the program's own conditional branch to reach STOP, which happens only
 // when a descriptor completes.
+// Input frames per pull (the staging chunk)
+#define DAVBUS_IN_CHUNK 1024u
+// Codec register 0's microphone select (the mux is one-hot in bits 11:9)
+#define AWACS_R0_MUX_MIC 0x0400u
+
+// `n` bytes of the record stream into `buf`: whole frames from the source, a
+// sub-frame tail as silence.
+static void davbus_fill_input(davbus_host_t *h, uint8_t *buf, int n) {
+    davbus_t *w = h->regs;
+    uint32_t frames = (uint32_t)n / 4u;
+    memset(buf + frames * 4u, 0, (size_t)n - frames * 4u);
+    if (!h->ain || !h->in_stage) {
+        memset(buf, 0, (size_t)frames * 4u);
+        return;
+    }
+    uint32_t rate = awacs_rate(w);
+    uint16_t r0 = w->codec[0];
+    uint32_t gl = audio_in_adgain_x65536[(r0 >> 4) & 15u];
+    uint32_t gr = audio_in_adgain_x65536[r0 & 15u];
+    bool le = (w->byte_swap & 1u) != 0;
+    for (uint32_t done = 0; done < frames;) {
+        uint32_t k = frames - done < DAVBUS_IN_CHUNK ? frames - done : DAVBUS_IN_CHUNK;
+        audio_in_source_pull(h->ain, h->in_stage, k, rate);
+        if (!(r0 & AWACS_R0_MUX_MIC))
+            memset(h->in_stage, 0, (size_t)k * 2 * sizeof(int16_t));
+        audio_in_source_tap(h->ain, h->in_stage, k, rate, gl);
+        audio_in_apply_gain(h->in_stage, k, gl, gr);
+        audio_in_source_meter(h->ain, h->in_stage, k, rate);
+        uint8_t *p = buf + done * 4u;
+        for (uint32_t i = 0; i < k * 2; i++) {
+            uint16_t v = (uint16_t)h->in_stage[i];
+            p[i * 2] = (uint8_t)(le ? v : v >> 8);
+            p[i * 2 + 1] = (uint8_t)(le ? v >> 8 : v);
+        }
+        done += k;
+    }
+}
+
 static int awacs_port_in(void *ctx, uint8_t *buf, int len) {
     davbus_host_t *h = (davbus_host_t *)ctx;
     davbus_t *w = h->regs;
@@ -225,7 +275,7 @@ static int awacs_port_in(void *ctx, uint8_t *buf, int len) {
     } else {
         w->in_credit -= frames;
     }
-    memset(buf, 0, (size_t)n);
+    davbus_fill_input(h, buf, n);
     if (n < len)
         awacs_arm(h); // stalled on credit: the tick resumes the channel
     return n;
@@ -326,8 +376,7 @@ void davbus_write32(davbus_host_t *h, uint32_t offset, uint32_t value) {
 // now reported: the volume as the live output's left attenuation code (C,
 // or A when C is muted), the mute as what the render path applies.
 //
-// in_enabled reports the record channel running.  It records silence: there
-// is no host input source behind the codec's ADC yet.
+// in_enabled reports the record channel running.
 
 static davbus_t *snd_awacs_ctx(void *ctx) {
     davbus_host_t *h = (davbus_host_t *)ctx;
@@ -357,6 +406,10 @@ static bool davbus_snd_muted(void *ctx) {
 static bool davbus_snd_out_enabled(void *ctx) {
     davbus_host_t *h = (davbus_host_t *)ctx;
     return h && h->dbdma && dbdma_active(h->dbdma, h->out_chan);
+}
+
+static uint32_t davbus_codec_rate(void *ctx) {
+    return awacs_rate(((davbus_host_t *)ctx)->regs);
 }
 
 static bool davbus_snd_in_enabled(void *ctx) {
@@ -442,9 +495,21 @@ void davbus_init(davbus_host_t *h) {
         .ctx = h,
     };
     h->snd_object = sound_object_new_as(h->node, &surface, "davbus");
+    if (h->input) {
+        // The microphone source under the sound node
+        const audio_in_codec_t codec = {.rate = davbus_codec_rate, .listening = davbus_snd_in_enabled, .ctx = h};
+        h->in_stage = calloc(DAVBUS_IN_CHUNK, 2 * sizeof(int16_t));
+        h->ain = audio_in_source_new(h->snd_object, &codec);
+        if (!h->in_stage || !h->ain)
+            LOG(0, "Error: out of memory building the sound input; this machine records silence");
+    }
 }
 
 void davbus_teardown(davbus_host_t *h) {
+    audio_in_source_delete(h->ain); // its nodes first, then the sound node's
+    h->ain = NULL;
+    free(h->in_stage);
+    h->in_stage = NULL;
     if (h->snd_object) {
         // sound_object_delete(), not a hand-rolled detach-and-delete: the node
         // owns a malloc'd sound_surface_t copy AND an attached detail child,

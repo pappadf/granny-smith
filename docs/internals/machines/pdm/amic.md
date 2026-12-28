@@ -9,9 +9,8 @@ hardware-init writes.  Hardware reference:
 [amic.md](../../../reference/machines/pdm/amic.md), cited by section
 below.  The sound block dispatches to `awacs.c` (`awacs.md`), video
 control and the Ariel CLUT to `ariel.c` (`video.md`); of the remaining DMA
-datapaths the SCSI (Curio/53CF96) channels, the floppy channel and the
-SCC serial engines below are modelled; the MACE aperture and the Ethernet
-DMA have nothing behind them.
+datapaths the SCSI (Curio/53CF96) channels, the floppy channel, the
+SCC serial engines and the Ethernet DMA (`amic_enet.c`) below are modelled.
 
 ## 1. Responsibilities & design
 
@@ -21,7 +20,8 @@ AMIC is the PDM's whole I/O side: the `$50Fxxxxx` decode, a pseudo-VIA1 (a real 
 
 | Name | What it is |
 |---|---|
-| `amic.c` | the decode, the interrupt model, the DMA register file, the SCC DMA engines |
+| `amic.c` | the decode, the interrupt model, the DMA register file, the SCC DMA engines, the Ethernet's pacing, MACE cell and ID PROM |
+| `amic_enet.c` | the Ethernet DMA datapath: the receive page ring and the two transmit sets (`amic_enet_t`) |
 | `pdm_amic_set_slot_irq` | a NuBus slot's /NMRQ into the slot bank |
 | `awacs.c`, `runtime/ariel.c`, `swim3.c` | the datapaths ([awacs.md](awacs.md), [video.md](video.md), [swim3.md](swim3.md)) |
 
@@ -130,10 +130,11 @@ The register surface stores and reads back with the documented semantics
 field — bits 3:2 of `$50F32008` must stick, the ROM's AMIC-revision probe
 depends on it; SCSI FLUSH self-clears; RST loads the floppy channel's
 address with the full physical address, window base + `$15000`, which the
-`.Sony` driver's track-cache pointer is derived from; Enet Tx SET0/SET1 read 1 = "buffer free").  The
+`.Sony` driver's track-cache pointer is derived from).  The
 transfer engines live with their devices — the SCSI DMA pump is the 53C96's
 shared bus-master pump (`scsi_53c96_dma_pump`) with the AMIC channel as its
-memory side, the floppy in its own files, the SCC serial engines below.
+memory side (channel A for the Curio's 53C94, channel B for the 8100's
+53CF96; one pump event serves whichever has RUN set), the floppy in its own files, the SCC serial and Ethernet engines below.
 
 ### 3.5 SCC serial DMA engines
 
@@ -169,21 +170,61 @@ each of those stalls is ~20 ms with VIA1 interrupt service starved: `Ticks`
 stop, and a Cuda autopoll packet landing inside the blackout desynchronizes
 the ADB byte stream and wedges the guest (#124).
 
+### 3.6 Ethernet
+
+(Reference: [amic.md](../../../reference/machines/pdm/amic.md) §3.7 for
+the channels, [mace.md](../../../reference/hardware/mace.md) for the chip.)
+
+The MACE in Curio is the shared core (`core/peripherals/mace.c`), a child
+of the AMIC (`machine.board.amic.ethernet`): its registers on a `$10`
+stride at `$50F0A000` (the whole slot answers), its INTR on ICR source 3
+(68k level 3).  The ID PROM at `$50F08000` answers one byte per 16-byte
+slot: the station address 02:00:00:09:07:04, each byte bit-reversed, and
+bytes 6-7 closing the XOR to `$FF` that `.ENET`'s open checks.  The AAUI
+port is cabled to the AppleTalk network's EtherTalk port (`ether_common.h`),
+as on the AV and G3 boards; the cable is unplugged before the MACE is freed.
+
+`amic_enet.c` is the DMA between them, unit-tested on its own:
+
+- **Receive**: a ring of 192 pages of 256 bytes at window `+$0000`.  A
+  frame (FCS included) goes to the head page + 8, then its status
+  `RFS1 RFS0 RFS3 RFS2` to + 0, then the head moves past the frame's pages
+  and IF sets — the AMIC4 order, so the driver's early-AMIC workaround is
+  not needed.  A frame that would run the head into the tail sets OVRRUN
+  and IF and stops the channel; the frame waits in the MACE until the
+  driver frees pages and writes `$4A`.  RST stops the channel and clears
+  its flags; the head and tail stay (the driver's recovery resets with a
+  non-zero tail and carries on).
+- **Transmit**: two sets, each a 12-bit count with a fixed 2 KB buffer
+  (`+$14000`, `+$14800`).  A set with a non-zero count is loaded; SET0/SET1
+  (bits 5/6 of `$50F31C20`) read 1 while their set is empty.  While RUN is
+  set the engine hands each loaded set to the MACE's transmit FIFO with an
+  EOF, zeroes the count and sets IF — once the MACE takes a frame (Curio's
+  one-deep transmit status: the next set waits for the driver's XMTFS
+  read).  A read of the control register clears IF (MkLinux acks that way;
+  Apple's handler writes `$80`).
+
+The AMIC paces both: a transmit set moves 20 µs after it is armed, and
+received frames reach the ring one wire time apart (10 Mb/s plus the
+inter-frame gap); the channels' IF & IE are bits 4/5 of the DMA summary
+(level 4).
+
 ## 4. Object-model / shell surface
 
 `machine.board.amic`, with the interrupt controller's attributes.
 
 ## 5. Checkpointing
 
-AMIC's block holds its decode state, the interrupt registers, the DMA register file and the SCC engines' state; the pseudo-VIA1 is a 6522 with its own block.
+AMIC's block holds its decode state, the interrupt registers, the DMA register file (the Ethernet channels' registers included) and the SCC engines' state; the pseudo-VIA1 is a 6522 with its own block, the MACE its own (`mace_class`).
 
 ## 6. Testing
 
-`pdm-rom-ladder` and `suite-pdm` (every row runs through AMIC's interrupt model and DMA).
+`pdm-rom-ladder` and `suite-pdm` (every row runs through AMIC's interrupt model and DMA).  The unit suite `amic_enet` drives the Ethernet DMA in front of the real MACE core as the PDM driver does (the loopback self-test frame, the ring's layout, wrap and overrun, the flags, RST, the one-deep transmit status).  `pdm-ethertalk-afp` switches Mac OS 8.1 to EtherTalk and copies a file off the emulated AppleShare server through the ring; `mklinux-boot` checks the Mach kernel brought the interface up.
 
 ## 7. Known debts
 
-- The MACE aperture and the Ethernet DMA have nothing behind them.
+- The AMIC1-3 receive-head erratum (the head moving before the frame is
+  written) is not modelled; the model is an AMIC4.
 
 ## 8. See also
 

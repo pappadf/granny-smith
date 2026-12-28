@@ -41,8 +41,8 @@ register by register.)
 | `+$08/+$09` | half-buffer length in frames (system software always writes `$0400` = 1024). |
 | `+$0C…+$0E` | 24-bit output position: window offset of the current fetch pointer, 64-byte granularity, advancing in real time while RUN is set; **0 when stopped** (the boot beep drains by polling `(value & $3FFC0) == 0`). |
 | `+$10` | bit 0 = output RUN; bits 2:1 = the codec rate for both directions (`%10` = 44 100, else 22 050 — exactly the drivers' read-back predicate). |
-| `+$11` | input control (RUN bit 7, subframe select bits 5:2) — register storage only; the input datapath is a later phase. |
-| `+$14` | input flags/enables (mirror layout of `+$18`); storage only. |
+| `+$11` | input control: bit 7 = input RUN (starts and stops the input engine, §3.4); subframe select bits 5:2 stored. |
+| `+$14` | input flags/enables: bit 6 = half 0 (`window+$C000`) filled, bit 7 = half 1 (`+$E000`), W1C; enables in bits 3:2 gate them into the DMA summary (`$50F2A00A` bit 0). |
 | `+$18` | output flags (W1C, never read-to-clear): bit 6 = half 0 (`window+$10000`) complete, bit 7 = half 1 (`+$12000`), bit 5 = underrun/stopped; enables in bits 3:1 gate flags 7:5 with a shift of 4. |
 
 ### 3.2 Codec registers (behind the command port)
@@ -76,25 +76,44 @@ Everything is deterministic (a pure function of guest RAM and the event
 cadence), so `pdm-rom-ladder` matches the whole boot chime against a
 golden WAV sample-exactly.
 
+### 3.4 The input datapath
+
+(Reference: [awacs.md](../../../reference/machines/pdm/awacs.md) §4.4 for
+the driver's sequences.)
+
+The input engine is the output's mirror over the `+$C000`/`+$E000` halves,
+with the shared length (`+$08/+$09`) and rate (`+$10`).  While input RUN
+(`+$11` bit 7) is set, an event fires per half-buffer period and **fills
+the half that just finished recording**: the audio-in source's frames
+([audio_in.md](../../core/peripherals/audio_in.md)) when codec register 0's
+mux selects the microphone (bit 10; nothing drives the CD and telecom
+inputs, which read silence), the A/D gain from register 0's nibbles (the
+ASCO ladder, `audio_in_adgain_x65536`), written 16-bit big-endian stereo
+into the window; then it raises the half's flag in `+$14` and flips.  RUN's
+edges drive the host microphone's gate (`platform_audio_in_state`).
+
 ## 4. Object-model / shell surface
 
 `machine.board.amic.sound`: `sample_rate`, `out_enabled`, `frames` (sample frames
-rendered), `peak` (loudest |sample| since power-on), `match` (golden-WAV
-compare) — plus the shared `machine.board.amic.sound.capture` sink.  The host stream
+rendered), `peak` (loudest |sample| since power-on), `in_enabled` (input
+RUN), `match` (golden-WAV compare) — plus the shared
+`machine.board.amic.sound.capture` sink and the microphone,
+`machine.board.amic.sound.audioin` ([audio_in.md](../../core/peripherals/audio_in.md)).  The host stream
 opens at 44 100 Hz (the AWACS master-clock family rate), so a capture
 armed before the chime stays valid for golden matching.
 
 ## 5. Checkpointing
 
-The sound block holds the register file, the codec registers and the engine's position; host audio is outside checkpoint scope.
+The AMIC's block holds the register file, the codec registers and the engines' positions; the sound node's block is the audio-in source's state and loaded WAV; host audio is outside checkpoint scope.
 
 ## 6. Testing
 
-`pdm-rom-ladder` (the boot chime against a golden WAV) and `suite-pdm`.
+`pdm-rom-ladder` (the boot chime against a golden WAV) and `suite-pdm` (its `pdm-sound-in-device` row drives the input engine as `.AppleSoundInput` programs it).
 
 ## 7. Known debts
 
-- Sound input is not modelled.
+- Play-through (codec register 1 bit 6) does not route the input to the
+  speaker.
 
 ## 8. See also
 

@@ -37,11 +37,23 @@ import sys
 # Tables
 # ---------------------------------------------------------------------------
 
-LUA_KEYWORDS = {
-    "and", "break", "do", "else", "elseif", "end", "false", "for",
-    "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat",
-    "return", "then", "true", "until", "while",
-}
+def _lua_keywords():
+    """Lua's reserved words, read from the one table the emulator keeps
+    (`KEYWORDS` in src/core/object/parse.c), less `none`, which is a command
+    line's literal and no Lua word."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "core", "object", "parse.c")
+    with open(src, encoding="utf-8") as f:
+        text = f.read()
+    body = re.search(r"\} KEYWORDS\[\] = \{(.*?)\n\};", text, re.S)
+    if not body:
+        sys.exit("script-to-lua: no KEYWORDS table in " + src)
+    words = set(re.findall(r'^\s*\{"(\w+)",', body.group(1), re.M)) - {"none"}
+    if "function" not in words or "until" not in words:
+        sys.exit("script-to-lua: KEYWORDS table in " + src + " not understood")
+    return words
+
+
+LUA_KEYWORDS = _lua_keywords()
 
 # Root children of the object tree (globals in Lua) and the root builtins.
 # Globals a script calls or reads by name; a binding of the same name is

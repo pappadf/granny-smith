@@ -198,6 +198,12 @@ static const mdu_board_t iisi_board = {
     .memory_layout = iisi_memory_layout,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t iisi_roms[] = {
+    {"36b7fb6c", 0}, // Macintosh IIsi ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_iisi = {
     .name = "Macintosh IIsi",
     .id = "iisi",
@@ -212,6 +218,7 @@ const hw_profile_t machine_iisi = {
     .ram_default = 0x900000, // 9 MB (a typical well-equipped machine)
     .ram_max = 0x4100000, // 65 MB: 1 MB soldered Bank A + the 64 MB Bank B window
     .rom_size = 0x80000, // 512 KB
+    .roms = iisi_roms,
 
     .ram_options = iisi_ram_options_kb,
     .floppy_slots = mac_floppy_slots_ext,

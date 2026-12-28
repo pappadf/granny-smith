@@ -56,9 +56,16 @@ static const pdm_board_desc_t wgs9150_120_board = {
 // (pdm.h) with the fourth connector.
 #define WGS9150_PROFILE_COMMON PDM_8100_PROFILE_COMMON, .nubus_slots = wgs9150_nubus_slots
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t wgs9150_roms[] = {
+    {"9c7c98f7-e9220fe5992ffdf2", 0}, // Workgroup Server 9150-80 ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_wgs9150 = {
     .name = "Workgroup Server 9150/80",
     .id = "wgs9150",
+    .roms = wgs9150_roms,
     .menu_family = "Servers",
     .menu_order = 1,
     WGS9150_PROFILE_COMMON, // the ROM: $9C7C98F7
@@ -66,9 +73,16 @@ const hw_profile_t machine_wgs9150 = {
     .board = &wgs9150_80_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t wgs9150_120_roms[] = {
+    {"9b037f6f-d20052bd25d88bd6", 0}, // Workgroup Server 9150-120 ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_wgs9150_120 = {
     .name = "Workgroup Server 9150/120",
     .id = "wgs9150_120",
+    .roms = wgs9150_120_roms,
     .menu_family = "Servers",
     .menu_order = 2,
     WGS9150_PROFILE_COMMON, // the ROM: $9B037F6F

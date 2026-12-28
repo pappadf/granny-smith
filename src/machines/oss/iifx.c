@@ -830,6 +830,12 @@ static const object_build_ops_t iifx_family = {.children = iifx_children, .conne
 // Machine descriptor data.
 static const uint32_t iifx_ram_options_kb[] = {4096, 8192, 16384, 32768, 65536, 131072, 0};
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t iifx_roms[] = {
+    {"4147dd77", 0}, // Macintosh IIfx ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_iifx = {
     .name = "Macintosh IIfx",
     .id = "iifx",
@@ -844,6 +850,7 @@ const hw_profile_t machine_iifx = {
     .ram_default = 0x800000,
     .ram_max = 0x8000000,
     .rom_size = 0x080000,
+    .roms = iifx_roms,
 
     .ram_options = iifx_ram_options_kb,
     .floppy_slots = mac_floppy_slots_2int,

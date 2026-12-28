@@ -6,6 +6,20 @@
 
 Two profiles, `lisa` and `macxl`, on one board model; they differ in where RAM sits and in the I/O board identity. The machine aggregates the Lisa's level-1 interrupt sources, derives the Status Register's retrace bit from emulated time, and wires the serial port, the speaker and the chips on their own pages.
 
+Three of the Lisa's chips have no counterpart on any Macintosh: the segment MMU, the COPS and the parallel hard-disk interface. Their models are the Lisa's own, and so is the floppy controller's front end over the shared disk image; the rest reuses the shared models with Lisa wiring:
+
+| Subsystem | Hardware reference | Model |
+|---|---|---|
+| Segment MMU | [lisa.md](../../../reference/machines/lisa/lisa.md) §4 | **own**: 512-byte pages, four contexts, a route per access, START mode ([mmu.md](mmu.md)) |
+| COPS | [lisa.md](../../../reference/machines/lisa/lisa.md) §10 | **own**: the command/response byte protocol on VIA1 port A ([cops.md](cops.md)) |
+| Parallel hard disk | [lisa.md](../../../reference/machines/lisa/lisa.md) §13 | **own**: the VIA2 handshake, 6-byte commands, 532-byte blocks ([profile.md](profile.md)) |
+| Floppy controller, 6504A | [lisa.md](../../../reference/machines/lisa/lisa.md) §12 | **own** front end at the command-block level, no GCR cells; the media is the shared disk image's blocks ([fdc.md](fdc.md)) |
+| Video | [lisa.md](../../../reference/machines/lisa/lisa.md) §7 | the 1-bpp framebuffer in RAM, its base from the `$E800` latch (`lisa.c`) |
+| Processor-board control and status | [lisa.md](../../../reference/machines/lisa/lisa.md) §5, §6 | the strobe latches and the status and error registers ([mmu.md](mmu.md) §3.4–§3.5) |
+| Two 6522 VIAs | [lisa.md](../../../reference/machines/lisa/lisa.md) §9 | the shared VIA (`via.c`); Lisa wiring only |
+| Z8530 SCC | [lisa.md](../../../reference/machines/lisa/lisa.md) §14 | the shared SCC (`scc.c`); Lisa addresses and clocks only |
+| 68000 | [lisa.md](../../../reference/machines/lisa/lisa.md) §2 | the shared 68000 core, fed fixed-level interrupts and the MMU's bus errors |
+
 ## 2. Key types & files
 
 | File | Holds |
@@ -100,8 +114,26 @@ the decoder rests. The record side (ENC, PB0) is not modelled.
 ### 3.7 I/O board identity
 
 `machine_lisa` presents disk-controller ROM id `$A0` (`iob_sony`, a Lisa
-2/5) with its VIAs at the slow-timer rate ÷ 10 ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §10);
+2/5) with its VIAs at the slow-timer rate ÷ 10 ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §9);
 `machine_macxl` leaves it at 0 for MacWorks XL compatibility.
+
+### 3.8 VIA2's window
+
+VIA2's chip select ignores A8 ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §9.2), and
+the Office System's ProFile driver uses the `$D8xx` half. `machine_lisa` maps
+the whole `$D800`–`$D9FF` window to VIA2 (`via2_base`, `via2_len` in
+`lisa.c`); a `$D9xx`-only mapping drops the driver's register writes and
+the installer never finds the ProFile. `machine_macxl` maps only the `$D9xx`
+alias, which is all MacWorks XL uses.
+
+### 3.9 The 24-bit program counter
+
+The Lisa OS jumps through jump-table entries with a tag in the pointer's high
+byte and relies on the 68000's 24-bit bus to drop it
+([reference lisa.md](../../../reference/machines/lisa/lisa.md) §2). The 68000 core keeps `cpu->pc` masked
+to 24 bits on every instruction (`cpu_68000.c`), so the fetch, the fault
+address and the instruction PC the bus-error path compares are all 24-bit; a
+32-bit PC there mis-delivers a demand-segment fault as a line-F trap.
 
 ## 4. Object-model / shell surface
 

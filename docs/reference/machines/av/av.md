@@ -56,7 +56,7 @@ YMCA in §2.3–§2.7, the MUNI in §5.4.
 | Machine | Board | CPU / BClk | DSP CKI | Enclosure | NuBus slots | RAM max | VRAM |
 |---|---|---|---|---|---|---|---|
 | Macintosh Quadra 840AV | Cyclone (40 MHz build) | 68040 / 40 MHz | 66.6667 MHz | minitower, Quadra 800 form [1] p. 3 | three ($C/$D/$E) [1] p. 39 | 128 MB [1] p. 3 | 1 MB, expandable to 2 MB [1] p. 6 |
-| Macintosh Centris 660AV (later Quadra 660AV) | Tempest (25 MHz build) | 68040 / 25 MHz | 55.5000 MHz | low-profile desktop, Centris 610 form [1] p. 3 | one short card ($C per the note; the ROM's slot records say $E — [q660av.md](q660av.md) §6 item 1), via the adapter card that carries the MUNI [1] pp. 3, 39–40 | 68 MB [1] p. 3 | 1 MB, fixed [1] p. 6 |
+| Macintosh Centris 660AV (later Quadra 660AV) | Tempest (25 MHz build) | 68040 / 25 MHz | 55.5000 MHz | low-profile desktop, Centris 610 form [1] p. 3 | one short card, slot $E ([q660av.md](q660av.md) §4.1), via the adapter card that carries the MUNI [1] pp. 3, 39–40 | 68 MB [1] p. 3 | 1 MB, fixed [1] p. 6 |
 
 The boot ROM carries a third and fourth variant as well: the shipped software set includes product records for
 a 33 MHz Cyclone and a 33 MHz Tempest, alongside the two shipping grades [3] (*observed* in the ROM's machine
@@ -624,8 +624,8 @@ connector [1] p. 40. The MUNI's documented capabilities [1] p. 14:
 - "provides first-in, first-out (FIFO) buffering of data between the CPU bus and accessory cards"
 
 The interface follows the NuBus '90 specification (ANSI/IEEE Std 1196-1990); slot geography is fixed: "Each of
-the three Macintosh Quadra 840AV slots has a 4-bit geographic address. The addresses are $C, $D, and $E … The
-Macintosh Centris 660AV slot is address $C" [1] p. 39 — though the ROM's slot records for the 660AV name $E, a conflict [q660av.md](q660av.md) §6 item 1 records. Slot space itself — standard ($Fs000000, 16 MB) and
+the three Macintosh Quadra 840AV slots has a 4-bit geographic address. The addresses are $C, $D, and $E" [1] p. 39.
+The 660AV's one slot is $E; the note's sentence placing it at $C is an error ([q660av.md](q660av.md) §4.1). Slot space itself — standard ($Fs000000, 16 MB) and
 super ($s0000000, 256 MB) windows, declaration ROMs, arbitration — is [NuBus](../../hardware/nubus/nubus.md)'s
 and [Designing Cards and Drivers][5]'s subject; the MUNI-specific behaviors are:
 

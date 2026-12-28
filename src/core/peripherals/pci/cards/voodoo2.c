@@ -245,19 +245,11 @@ static void v2_build_state(void *ctx, v2_draw_state_t *st) {
         st->buf_base[b] = v2_buffer_addr(v, b, 0u, 0u);
     st->stride = v2_tiles_in_x(v) * 32u * 2u;
     st->tex_on = ((fcp >> 27) & 1u) && !(v->reg[R_FBIINIT3] & FBIINIT3_TEXMAP_DIS);
-    // Does the pipeline read the texture chain's output at all?
-    // c_other[1:0]=1, a_other[3:2]=1, the alpha-bit local override [7],
-    // cc_mselect 4/5, ca_mselect 4 — the only consumers of tex_argb.
-    uint32_t cc_msel = (fcp >> 10) & 7u, ca_msel = (fcp >> 19) & 7u;
-    st->uses_tex = (fcp & 3u) == 1u || ((fcp >> 2) & 3u) == 1u || ((fcp >> 7) & 1u) || cc_msel == 4u || cc_msel == 5u ||
-                   ca_msel == 4u;
     for (int t = 0; t < V2_NUM_TMUS; t++) {
         v2_tmu_state_t *tm = &st->tmu[t];
         uint32_t mode = v2_tmu_r(v, t, R_TEXTUREMODE);
         uint32_t tlod = v2_tmu_r(v, t, R_TLOD);
-        tm->mode = mode;
-        tm->tlod = tlod;
-        tm->trex1 = v2_tmu_r(v, t, R_TREXINIT1);
+        v2_tmu_decode(tm, mode, tlod, v2_tmu_r(v, t, R_TREXINIT1));
         tm->texbase = v2_tmu_r(v, t, R_TEXBASE);
         tm->mask = v2_tmu_addressable(v, t) - 1u;
         for (int lod = 0; lod < V2_RASTER_LODS; lod++) {
@@ -267,37 +259,8 @@ static void v2_build_state(void *ctx, v2_draw_state_t *st) {
             tm->lod_w[lod] = (uint16_t)w;
             tm->lod_h[lod] = (uint16_t)h;
         }
-        tm->fmt = (uint8_t)((mode >> 8) & 0xFu);
-        tm->ncc_table = (uint8_t)((mode >> 5) & 1u);
-        tm->is8 = tm->fmt < 8u;
-        tm->clamp_s = (mode >> 6) & 1u;
-        tm->clamp_t = (mode >> 7) & 1u;
-        tm->persp = mode & 1u;
-        tm->tclampw = (mode >> 3) & 1u;
-        tm->bilin_min = (mode >> 1) & 1u;
-        tm->bilin_mag = (mode >> 2) & 1u;
-        tm->send_config = (tm->trex1 >> 18) & 1u;
-        tm->tsplit = (tlod >> 19) & 1u;
-        tm->lod_odd = (tlod >> 18) & 1u;
-        tm->lodmin = (int32_t)(tlod & 0x3Fu);
-        tm->lodmax = (int32_t)((tlod >> 6) & 0x3Fu);
-        if (tm->lodmax > 32)
-            tm->lodmax = 32;
-        tm->lodbias = ((int32_t)((tlod >> 12) & 0x3Fu) << 26) >> 26; // 4.2 signed
-        tm->lod_pinned = tm->lodmin == tm->lodmax && tm->bilin_min == tm->bilin_mag;
-        tm->tc_ctl = ((mode >> 12) & 3u) | (((mode >> 17) & 1u) << 2) | (((mode >> 20) & 1u) << 3);
-        tm->tca_ctl = ((mode >> 21) & 3u) | (((mode >> 26) & 1u) << 2) | (((mode >> 29) & 1u) << 3);
-        tm->tc_msel = (mode >> 14) & 7u;
-        tm->tca_msel = (mode >> 23) & 7u;
-        tm->tc_add = ((mode >> 19) & 1u) ? 2u : (((mode >> 18) & 1u) ? 1u : 0u);
-        tm->tca_add = ((mode >> 28) & 1u) || ((mode >> 27) & 1u);
-        // The combine consumes nothing from its chain input when both
-        // zero_other bits are set and neither mselect picks a_other — and
-        // it is not echoing config words.
-        tm->ignores_other =
-            (tm->tc_ctl & 1u) && (tm->tca_ctl & 1u) && tm->tc_msel != 2u && tm->tca_msel != 2u && !tm->send_config;
     }
-    st->skip_tmu1 = st->tmu[0].ignores_other;
+    v2_state_decode_paths(st);
 }
 
 // Make the executor's guest-visible state readable: retire every

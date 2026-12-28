@@ -56,6 +56,13 @@ value_t parse_literal_whole_string(const char *s, const char *const *enum_table,
 // or VK_INT.  Returns VK_ERROR if the cursor is not on an integer literal.
 value_t parse_integer_literal(const char **p);
 
+// The end of the number literal at p, read as parse_literal_whole_string
+// reads one (sign, `0x`/`0b`/`0o`/`0d`/`$` prefix, `_` separators, `u`/`i`
+// suffix, float forms, `:N` bytes suffix), or p when p starts none.  The
+// literal may stop before a character that would make the word malformed:
+// a word is one number only when this reaches its end.
+const char *parse_number_end(const char *p);
+
 // === Identifiers =============================================================
 
 // Longest identifier (alias, command or member name) the readers accept:
