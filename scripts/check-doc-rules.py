@@ -18,7 +18,8 @@ Checked:
    boards and projects).
 
 2. Stub consistency — every placeholder stub carries both the banner and
-   the machine-readable marker, and its R5 structure holds: exactly one H1,
+   the machine-readable marker (a `partial` page likewise carries both of
+   its own), and its R5 structure holds: exactly one H1,
    `##` sections numbered (`## 3. Title`), `## References` as the last
    section.  R5 layout for the tree at large is not linted yet: it lands
    doc-by-doc as existing pages are normalized (docs/README.md).
@@ -46,6 +47,10 @@ import repo  # the tracked-file listing
 
 BANNER = re.compile(r"^> 🚧 \*\*Placeholder\*\*", re.M)
 MARKER = re.compile(r"^<!-- gs-doc-status: stub -->\s*$", re.M)
+# A partial page: sourced content that does not yet meet R6 (docs/README.md,
+# "Placeholder stubs").  Marker and banner go together, as for a stub.
+PARTIAL_BANNER = re.compile(r"^> \*\*Partial\*\*", re.M)
+PARTIAL_MARKER = re.compile(r"^<!-- gs-doc-status: partial -->\s*$", re.M)
 ALLOW = re.compile(r"<!--\s*lint-allow:\s*([^>]+?)\s*-->")
 
 # Terms never allowed in docs prose (rule R1: standalone work; rule R2: no
@@ -260,6 +265,14 @@ def stub_violations(path):
         yield f"{path}: stub banner without the machine-readable marker"
     if has_marker and not has_banner:
         yield f"{path}: stub marker without the banner"
+    has_pbanner = bool(PARTIAL_BANNER.search(text))
+    has_pmarker = bool(PARTIAL_MARKER.search(text))
+    if has_pbanner and not has_pmarker:
+        yield f"{path}: partial banner without the machine-readable marker"
+    if has_pmarker and not has_pbanner:
+        yield f"{path}: partial marker without the banner"
+    if has_marker and has_pmarker:
+        yield f"{path}: a page is a stub or partial, not both"
     if not has_marker:
         return
     lines = text.splitlines()

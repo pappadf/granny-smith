@@ -533,8 +533,8 @@ broken by which bus actually seated something.  See the TNT doc for the
 
 - `docs/internals/core/peripherals/pci/cards/` — per-card documents (the NuBus
   `cards/` convention, adopted for PCI with the Voodoo2)
-- `docs/internals/machines/tnt/tnt.md` — the bridge adapter, slot tables and the
-  interrupt map
+- `docs/internals/machines/tnt/bandit.md` — the bridge adapter;
+  `docs/internals/machines/tnt/tnt.md` — the slot tables and the interrupt map
 - `docs/reference/hardware/pci/pci.md` — the PCI bus hardware reference:
   the address spaces, the config header, cycle types and the Open Firmware
   programming model

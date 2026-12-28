@@ -4,8 +4,8 @@ The Apple Network Server's soldered-down display controller: a discrete PCI
 SVGA part on Bandit 1 at IDSEL 15, with a standard VGA connector, rather than
 a framebuffer hung off the memory controller. Modelled in
 [`src/core/peripherals/pci/cards/cirrus54m30.c`](../../../../../../src/core/peripherals/pci/cards/cirrus54m30.c);
-the machine side (the boot path, what Open Firmware programs, the legacy I/O
-decode) is in [`docs/internals/machines/tnt/tnt.md`](../../../../machines/tnt/tnt.md).
+the machine side (the boot path and the console) is in
+[`docs/internals/machines/tnt/ans500.md`](../../../../machines/tnt/ans500.md).
 The part's hardware reference page is
 [`cirrus-54m30.md`](../../../../../reference/hardware/pci/cards/cirrus-54m30.md).
 

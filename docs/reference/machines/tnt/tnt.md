@@ -524,13 +524,13 @@ file and behaviour. Every part number in this table comes from the ROM's device 
 | Bandit 1 — PCI host bridge | 343S1126 | `bandit@F2000000`, alias `pci1` | $F2000000 | [bandit.md](bandit.md) |
 | Bandit 2 — PCI host bridge (9500 only) | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
 | Chaos — display-bus (VCI) bridge | 343S1155 | `chaos@F0000000`, alias `vci0` | $F0000000 | [bandit.md](bandit.md) §3.10 |
-| Control — display controller | 343S1154 | `control` | VCI device 11; BARs assigned by firmware (registers `$94000000`, VRAM `$90000000`) | [bandit.md](bandit.md) §3.10 |
-| RaDACal — RAMDAC / video timing | — | in the Control node | Grand Central `+$1B000` (`$F301B000`) | [grand-central.md](grand-central.md) §2.5; [bandit.md](bandit.md) §3.10 |
+| Control — display controller | 343S1154 | `control` | VCI device 11; BARs assigned by firmware (registers `$94000000`, VRAM `$90000000`) | [control.md](control.md) |
+| RaDACal — RAMDAC / video timing | — | in the Control node | Grand Central `+$1B000` (`$F301B000`) | [control.md](control.md) §2.2 |
 | Plan B — video-input DBDMA engine | 343S1138 | `planb`, `device_type "video-in"` | — | [dbdma.md](dbdma.md) §1.2 |
 | Sixty6 — RGB-to-YUV convolver | 343S1168 | `sixty6` | Grand Central +$1C000 | — (AV, §6.2) |
 | Grand Central — I/O controller, interrupt collector, DBDMA host | 343S1125 | `gc`, `device_type "dbdma"` | $F3000000 | [grand-central.md](grand-central.md) |
 | Curio — MACE Ethernet + 53C94 SCSI + ESCC serial | — | `mace`, `53c94`, `escc` | Grand Central +$11000/+$10000/+$13000 | [grand-central.md](grand-central.md) §2.5 |
-| MESH — fast internal SCSI | 343S1146 | `mesh`, alias `scsi-int` | Grand Central +$18000 | [grand-central.md](grand-central.md) §2.5 |
+| MESH — fast internal SCSI | 343S1146 | `mesh`, alias `scsi-int` | Grand Central +$18000 | [mesh.md](../../hardware/scsi/mesh.md) (stub); [grand-central.md](grand-central.md) §2.5 |
 | AWACS — audio codec and control registers | — | `awacs` | Grand Central +$14000 | [grand-central.md](grand-central.md) §2.5; codec law: [AWACS](../pdm/awacs.md) |
 | SWIM III — floppy controller | — | `swim3` | Grand Central +$15000 | [grand-central.md](grand-central.md) §2.5 |
 | Cuda — microcontroller (ADB, PRAM, RTC, soft power) | — | `via-cuda` | Grand Central +$16000 (VIA1 transport) | [grand-central.md](grand-central.md) §2.5 |

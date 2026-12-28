@@ -191,9 +191,23 @@ real specimen · 5. Open questions · Appendix A (optional) · References.
 5. Checkpointing · 6. Testing · 7. Known debts · 8. See also. Hardware
 facts are cited from `reference/`, not restated.
 
-**Machine-family docs** (`internals/machines/`) come in three shapes — family
-family, machine leaf, chip model — see the existing pages under
-[internals/machines/](internals/machines) for the pattern.
+**Machine-family docs** (`internals/machines/`) come in three shapes:
+
+- **Family page** (`<family>/<family>.md`) and **chip-model page**
+  (`<family>/<chip>.md`, also `ppc/` and `runtime/` pages): first paragraph
+  names the owning `src/` files and the reference pages; then the
+  subsystem design doc's eight sections, by those titles: 1. Responsibilities
+  & design · 2. Key types & files · 3. Behaviour/algorithms ·
+  4. Object-model / shell surface · 5. Checkpointing · 6. Testing · 7. Known
+  debts · 8. See also. A section with nothing to say keeps its heading and
+  says so in one line, so section numbers stay stable.
+- **Machine leaf** (`<family>/<machine>.md`, one machine profile): first
+  paragraph names the profile file and the reference pages; then
+  1. Profile · 2. Deltas from the family model · 3. Testing · 4. See also.
+  A leaf holds only what differs from its family page.
+
+Hardware facts are cited from `reference/`, not restated. A References
+section is optional; when present it is the unnumbered last section.
 
 **User guide** (`user/`): task-oriented, numbered steps over prose,
 imperative mood; must stay true with no source checkout present — the
@@ -220,8 +234,14 @@ carries:
 
 Stubs are exempt from R6 (they claim nothing) but pass R1/R2/R5. The stub
 marker is removed only in the PR that fills the page — which is where the
-R6 audit happens; if the bar is not genuinely met yet, the page stays a
-partial stub and says so.
+R6 audit happens.
+
+A page with sourced content that does not yet meet R6 is **partial**: it
+carries, as its first body line, a banner starting `> **Partial** —` that
+says what is missing, then the marker `<!-- gs-doc-status: partial -->`; its sections
+hold sourced content under R1–R5, and its Open questions list the gaps.
+The lint keys off the marker as it does for stubs. The marker is removed
+when the page meets R6.
 
 ## Contributing a document
 

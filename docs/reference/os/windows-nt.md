@@ -157,7 +157,7 @@ Every stage down to the menu is *observed* in the recorded bring-up [1]; the fin
 mechanics (HAL choice and import binding) are read off the loader's behaviour, not witnessed
 past the choice [1] [6]. AIX, for contrast, needs none of this: the production ROM boots it
 itself, through `bootapple` and the compressed `bosboot` image
-([ans.md §2.7](../machines/ans/ans.md), [ans500.md §5.4](../machines/ans/ans500.md)). Whether the
+([ans.md §2.7](../machines/ans/ans.md), [ans500.md](../machines/ans/ans500.md) §5.4). Whether the
 2.26NT ROM carries an automatic NT boot path — a boot-device integration that would load the
 veneer without the command line — is not established ([§6](#6-open-questions), item 5); only the
 hand-loaded path is evidenced.
@@ -189,7 +189,7 @@ The platform's endianness seam sits below this: the Network Server, like the who
 is big-endian on the processor bus and little-endian on PCI, with Bandit performing the
 translation — "All register accesses will be default swapped by Bandit" [9] §2.2; the family-level
 statement is [tnt.md](../machines/tnt/tnt.md) §2.5 and the conversion rules are
-[bandit.md §3.5](../machines/tnt/bandit.md). A little-endian client moves the seam onto the
+[bandit.md](../machines/tnt/bandit.md) §3.5. A little-endian client moves the seam onto the
 processor itself; the one peripheral that already matches the client's byte order is the on-board
 Cirrus 54M30 frame buffer, "only a little-endian window into the packed-pixel frame buffer"
 [9] §2.8 ([ans.md §2.5](../machines/ans/ans.md)).
@@ -395,7 +395,7 @@ The endianness layout of the recorded boot, layer by layer:
 | NT loader stack (veneer, SETUPLDR, kernel image) | little-endian, MSR[LE] = 1 | [1] (*observed*); [8] Table 4-3 |
 | Firmware command interpreter, after client configuration | little-endian (byte patches at program addresses) | [1] [3] (*observed*) |
 | Processor bus / RAM / ROM | big-endian (the platform's rule) | [tnt.md](../machines/tnt/tnt.md) §2.5; [9] §2.2 |
-| PCI, behind Bandit | little-endian, register accesses "default swapped by Bandit" | [9] §2.2; [bandit.md §3.5](../machines/tnt/bandit.md) |
+| PCI, behind Bandit | little-endian, register accesses "default swapped by Bandit" | [9] §2.2; [bandit.md](../machines/tnt/bandit.md) §3.5 |
 | 53C825A register file | endian-selected by its BIG_LIT/ pin, dual register offsets | [sym53c8xx.md §1.6](../hardware/scsi/sym53c8xx.md) |
 | 54M30 frame buffer | little-endian window ("Big Endian operating systems are limited to 8 bits per pixel") | [9] §2.8; [ans.md §2.5](../machines/ans/ans.md) |
 
@@ -404,7 +404,7 @@ INF parser without a fault is the recorded observation [1]; the 604's little-end
 (alignment exceptions for non-natural accesses, `lmw`/`stmw`/string instructions) [8] Table 1-2
 were not hit at any recorded point. What is *not* established is the byte-lane arithmetic of a
 little-endian client's PCI register accesses through Bandit — the platform's documented conversion
-rules ([bandit.md §3.5](../machines/tnt/bandit.md)) are stated for the big-endian host, and whether
+rules ([bandit.md](../machines/tnt/bandit.md) §3.5) are stated for the big-endian host, and whether
 they are symmetric for a little-endian one is unverified ([§6](#6-open-questions), item 10).
 
 ### 3.3 The console
@@ -416,7 +416,7 @@ stream). Whether the veneer or SETUPLDR writes the 54M30 frame buffer as well �
 Setup has a usable screen on this machine at all — is not established
 ([§6](#6-open-questions), item 7). The machine's other boot consoles belong to other software: the
 front LCD is POST and Open Firmware territory ([ans.md §2.7](../machines/ans/ans.md)), and AIX
-takes it over for its three-digit startup codes ([ans500.md §5.4](../machines/ans/ans500.md));
+takes it over for its three-digit startup codes ([ans500.md](../machines/ans/ans500.md) §5.4);
 nothing in evidence says NT could use it.
 
 ### 3.4 What an Apple Network Server HAL would face
@@ -449,7 +449,7 @@ that installs and runs NT.
 
 | Item | Value | Evidence |
 |---|---|---|
-| Machine | Apple Network Server 500/132 ([ans500.md §1](../machines/ans/ans500.md)) | [1] |
+| Machine | Apple Network Server 500/132 ([ans500.md](../machines/ans/ans500.md) §1) | [1] |
 | RAM | 64 MB | [1] (*observed*) |
 | Firmware | the 2.26NT NT-capable prototype Open Firmware ROM (§1.3) | [1] [2] [3] |
 | NT 4.0 OEM CD | target 0 of the first SCSI controller, `/bandit/53c825@11/sd@0,0` | [1] |
@@ -567,7 +567,7 @@ demonstration.
 - SETUPLDR is a six-section relocatable image; the veneer relocates it and jumps to it [1].
 - The computer-type menu offers uniprocessor **and** multiprocessor variants of the Powerized
   HALs [1] — on a machine family whose top configuration is a dual-604 ANS 700/200SMP
-  ([ans700.md §1.1](../machines/ans/ans700.md)); no evidence connects the two.
+  ([ans700.md](../machines/ans/ans700.md) §1.1); no evidence connects the two.
 - The Setup banner's file-load line names the "Windows NT Executive" — the kernel image being
   read is the loaded-but-inert `NTKRNLMP.EXE` of §5.5 [1].
 
@@ -598,7 +598,7 @@ demonstration.
 9. **The `iso-9660-files` root pseudo-file.** The 428-byte size and the `seek`/`read` clamps are
    observed on this CD; the package's general contract is not documented in the corpus (§2.5).
 10. **Bandit under a little-endian client.** The platform's byte-lane conversion rules are stated
-    for a big-endian host ([bandit.md §3.5](../machines/tnt/bandit.md)); their symmetry for a
+    for a big-endian host ([bandit.md](../machines/tnt/bandit.md) §3.5); their symmetry for a
     little-endian client is unverified (§3.2).
 11. *(Closed.)* **A 53C8xx driver for NT.** The recorded installation runs both 53C825A SCRIPTS
     engines under a driver that is not Apple's (§4.4) [11].

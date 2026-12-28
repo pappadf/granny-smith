@@ -387,7 +387,7 @@ precedent).  The deltas, each keyed on `cpu_model`:
   (`little-endian? true` after the pe-loader's forced reboot; hardware
   reference: [ans.md](../../../reference/machines/ans/ans.md)), which
   pair-swaps and byte-reverses its own dictionary in place before flipping
-  MSR[LE], then loads the PowerPC-LE `VENEER.EXE` (docs/internals/machines/tnt/tnt.md).
+  MSR[LE], then loads the PowerPC-LE `VENEER.EXE` ([bandit.md](../../machines/tnt/bandit.md) §3.3).
   On that machine the *bridge* carries the other half of the trick: Bandit
   reverses its byte lanes for everything downstream (its `$50` mode-select
   endian bit), so the CPU's address munge and the bridge's lane reversal
