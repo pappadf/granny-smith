@@ -519,8 +519,7 @@ TEST(test_sit5_round_trip_with_resource_fork) {
 // LZW (method 2): a stream of 9-bit literal codes, packed least significant bit
 // first, decodes to exactly those bytes -- each code after the first adds a
 // dictionary entry, but under 255 codes the width stays 9.  Covers the LZW bit
-// reader, which was changed from a memcpy into a host-order word to explicit
-// little-endian composition.
+// reader's explicit little-endian composition (not a host-order word).
 TEST(test_sit5_lzw_literals_round_trip) {
     static const char text[] = "Hello, LZW!";
     size_t n = sizeof(text) - 1;
@@ -552,8 +551,8 @@ TEST(test_sit5_lzw_literals_round_trip) {
 }
 
 // StuffIt 5, method 2: the first code after a reset must be a literal -- the
-// dictionary is empty.  A stream opening with code 300 then 'A' used to emit
-// "A" through a never-built entry 300; it is now refused as corrupt.
+// dictionary is empty.  A stream opening with code 300 then 'A' is refused
+// as corrupt, not decoded through a never-built entry 300.
 TEST(test_sit5_lzw_first_code_must_be_a_literal) {
     static const unsigned codes[] = {300, 'A'};
     uint8_t packed[8] = {0};
@@ -744,8 +743,8 @@ TEST(test_hqx_clears_only_placement_finder_flags) {
 }
 
 // The data fork decodes and is complete, then the resource fork's CRC is wrong.
-// The abort used to leak the finished data fork; under LeakSanitizer that fails
-// the suite.
+// The abort must not leak the finished data fork; under LeakSanitizer a leak
+// fails the suite.
 TEST(test_hqx_resource_fork_failure_frees_the_data_fork) {
     char *txt = make_hqx("Hi", "data!", "RSRC", true);
     peel_err_t *err = NULL;
@@ -1012,10 +1011,9 @@ TEST(test_hqx_slash_in_a_name_cannot_escape) {
     free(txt);
 }
 
-// Classic StuffIt: a folder name of 64 bytes or more skipped the copy into
-// the folder stack but still pushed it, leaving that slot uninitialised stack
-// for the path builder to strlen.  It is now clamped to the 63 bytes the
-// 112-byte entry header can hold.  (Layout per stuffit.md §4: a 22-byte archive
+// Classic StuffIt: a folder name of 64 bytes or more is clamped to the 63
+// bytes the 112-byte entry header can hold, so the folder stack never holds
+// an uninitialised slot.  (Layout per stuffit.md §4: a 22-byte archive
 // header, then 112-byte entry headers, each ending in the CRC-16 of its
 // first 110 bytes.)
 TEST(test_sit_classic_long_folder_name_is_clamped) {
@@ -1075,9 +1073,8 @@ TEST(test_sit_classic_short_entry_count_lists_what_is_there) {
     peel_err_free(err);
 }
 
-// StuffIt 5: a file under more nested folders than the old fixed 32-entry
-// folder map held keeps its full path; the map used to drop the deeper
-// folders, and the file surfaced at the top level.  Each folder (flags bit 6)
+// StuffIt 5: a file under more than 32 nested folders keeps its full path
+// rather than surfacing at the top level.  Each folder (flags bit 6)
 // names the previous one as its parent (header 1, byte 26).
 TEST(test_sit5_deep_folder_paths_resolve) {
     enum { N = 40 };
@@ -1371,8 +1368,7 @@ void zipgz_tests(void);
 // A Compact Pro self-extractor travels as a .sea.bin: the archive in the
 // MacBinary file's data fork, the extractor code in its resource fork.
 // peel() looks for the archive in the data fork first, as the structure
-// API (and the emulator) does -- it used to take the resource fork unless
-// the data fork was StuffIt, and left the archive packed (LIB-009).
+// API (and the emulator) does, so the archive does not stay packed.
 TEST(test_peel_finds_cpt_in_a_macbinary_data_fork) {
     static const uint8_t payload[] = {'h', 'e', 'l', 'l', 'o', ' ', 'c', 'p', 't'};
     size_t clen;

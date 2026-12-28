@@ -173,7 +173,7 @@ TEST(test_early_termination_unaligned_frame) {
 // sets the M bit in the corresponding page descriptor before a write operation
 // to a page for which the M bit is zero ... The MC68030 never clears this bit."
 //
-// The walker used to read both and write neither, so a guest's VM saw every
+// A walker that read both and wrote neither would show a guest's VM every
 // dirty page as clean.  PTEST must NOT touch them (M68000PRM PTEST: it "alters
 // neither the used or modified bits of the translation tables nor the address
 // translation cache") -- the opposite of the 68040, whose PTEST does update
@@ -419,8 +419,8 @@ TEST(test_two_level_translation) {
 // ============================================================================
 // Test: mmu_translate_with_crp walks the supplied root, leaving mmu->crp alone
 // ============================================================================
-// It used to swap the supplied root into mmu->crp for the walk and back out;
-// now it walks from the root directly.  Two address spaces map logical
+// It walks from the root directly, never swapping it into mmu->crp.  Two
+// address spaces map logical
 // $1000 to different frames; asking through the second must answer from it
 // and leave the MMU's own CRP exactly as it was.
 
@@ -463,8 +463,8 @@ TEST(test_translate_with_crp_leaves_crp_untouched) {
 // Test: multi-byte physical writes are all-or-nothing
 // ============================================================================
 // A 16/32-bit physical write that runs off the end of RAM into unmapped space
-// must write nothing: it used to store the leading bytes and then fail,
-// leaving a half-written value behind a `false` return.
+// must write nothing, not store the leading bytes and then fail, leaving a
+// half-written value behind a `false` return.
 
 TEST(test_write_physical_is_all_or_nothing) {
     memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
@@ -496,13 +496,13 @@ TEST(test_write_physical_is_all_or_nothing) {
 // ============================================================================
 // Test: Short-format table descriptor with WP bit set
 // ============================================================================
-// Regression test for a mask-off-by-one bug: short-format table descriptors
-// carry WP in bit 2 and U in bit 3.  If the table-address mask is 0xFFFFFFFC
+// Short-format table descriptors carry WP in bit 2 and U in bit 3.  If the
+// table-address mask is 0xFFFFFFFC
 // (masking only bits 1:0 for DT) instead of 0xFFFFFFF0, a descriptor with
 // WP=1 will shift the table base by 4 bytes — one entry — silently
 // producing wrong physical addresses for every lookup through that table.
-// Observed in the wild: A/UX 3.0.1 retail kernel's level-B descriptor has
-// WP=1, causing all level-C lookups to pick up entry N+1 instead of N.
+// A/UX 3.0.1 retail kernel's level-B descriptor has WP=1, where a wrong mask
+// makes all level-C lookups pick up entry N+1 instead of N.
 
 TEST(test_short_table_descriptor_with_wp_bit) {
     memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
@@ -543,7 +543,7 @@ TEST(test_short_table_descriptor_with_wp_bit) {
     ASSERT_TRUE((mmusr & MMUSR_I) == 0);
 
     // Use mmu_translate_debug to verify the resolved physical address —
-    // the bug manifests as a 0x10000 jump in the physical address.
+    // a wrong mask shows as a 0x10000 jump in the physical address.
     uint32_t phys = mmu_translate_debug(mmu, 0x00000000, true);
     ASSERT_EQ_INT(0x00080000, (int)phys);
 
@@ -555,8 +555,8 @@ TEST(test_short_table_descriptor_with_wp_bit) {
     // reached through it, even though both level-B page descriptors have WP
     // clear.  MC68030UM 9.5.5.4: "When a table search encounters a WP bit set in
     // ANY table or page descriptor ... an ATC descriptor ... is created with the
-    // WP bit set."  The walker used to report only the leaf's bit, so a
-    // write-protected pointer table was silently bypassed.
+    // WP bit set."  Reporting only the leaf's bit would silently bypass a
+    // write-protected pointer table.
     uint16_t mmusr_wp = mmu_test_address(mmu, 0x00000000, false, true, NULL);
     ASSERT_TRUE((mmusr_wp & MMUSR_W) != 0);
     // And the neighbouring page through the same protected table.

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// SCC inputs that used to abort the emulator.
+// SCC inputs that must not abort the emulator.
 //
-// Four raw asserts in scc.c sat on conditions the chip's own users can
-// break.  `assert` aborts in a debug build and is compiled out entirely by
-// the release profile (-DGS_FAST -DNDEBUG), so each one was either a crash
-// or nothing -- never a check.  This suite drives each condition and pins
-// that the model now answers instead.
+// These are conditions the chip's own users can break, so an `assert` on
+// them -- a crash in a debug build, nothing at all under the release
+// profile (-DGS_FAST -DNDEBUG) -- is never a check.  This suite drives each
+// condition and pins that the model answers instead.
 //
 //   rr8 `ch->index == 1`      SDLC receive modelled on channel B only.
 //                             Channel A in SDLC is legal (Z8530 UM §1,
@@ -163,11 +162,11 @@ static scc_t *make(void) {
 // Tests
 // ============================================================
 
-// The four writes that used to abort, in order: internal loopback on, a byte
+// The four writes, in order: internal loopback on, a byte
 // through the transmit buffer (which loops straight back into this channel's
 // receive buffer), loopback off, SDLC on.  Then read RR8.  The byte is an
 // ordinary async byte -- there is no frame around it -- so reading it as async
-// is the honest answer, and that is what rr8 does now instead of asserting the
+// is the honest answer, and that is what rr8 does rather than asserting the
 // channel index.
 TEST(test_sdlc_receive_on_channel_a_reads_the_byte) {
     scc_t *scc = make();
@@ -190,8 +189,8 @@ TEST(test_sdlc_receive_on_channel_a_reads_the_byte) {
 
 // Channel B's own SDLC receive must be unaffected by the condition change:
 // the guard is `SDLC_MODE && index != 1`, so B in SDLC still takes the
-// frame path and does NOT fall into the async read.  Without this, the fix
-// could have been "always read async", which would break LocalTalk.
+// frame path and does NOT fall into the async read ("always read async"
+// would break LocalTalk).
 TEST(test_channel_b_still_takes_the_sdlc_path) {
     scc_t *scc = make();
 
@@ -253,8 +252,8 @@ TEST(test_sdlc_send_refuses_an_oversized_frame) {
 }
 
 // A maximum-length frame plus its 2-byte CRC trailer must fit the receive
-// buffer: the trailer used to be read from past the buffer's end, so the
-// driver popped stale bytes (here the frame's own fill) as the "CRC".
+// buffer, so the driver never pops stale bytes (here the frame's own fill)
+// from past the buffer's end as the "CRC".
 TEST(test_max_frame_trailer_fits_the_rx_buffer) {
     scc_t *scc = make();
     wr(scc, CH_B_CTL, 4, WR4_SDLC);
@@ -275,12 +274,10 @@ TEST(test_max_frame_trailer_fits_the_rx_buffer) {
 
 // --- The LocalTalk frame sink ----------------------------------------------
 //
-// The SCC used to hand every flushed transmit buffer to a global
-// process_packet(), whatever the channel or mode: async console bytes on
-// either port reached the AppleTalk stack as if they were LLAP frames, and
-// on a machine with no stack (Lisa) they reached one left over from the
-// previous machine.  Now only an SDLC frame on channel B -- the LocalTalk
-// port -- is delivered, and only to the sink the machine's stack installed.
+// Only an SDLC frame on channel B -- the LocalTalk port -- is delivered, and
+// only to the sink the machine's stack installed: async console bytes on
+// either port are not LLAP frames, and a machine with no stack (Lisa) has
+// no sink.
 
 static uint8_t g_frame[64];
 static size_t g_frame_len;

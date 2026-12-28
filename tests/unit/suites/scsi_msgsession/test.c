@@ -155,9 +155,8 @@ TEST(wdtr_is_agreed_by_a_wide_part) {
     ASSERT_EQ_INT(reply[3], 1);
 }
 
-// MESH used to have no WDTR case at all, so a wide offer fell through and was
-// dropped without a word — the initiator then waited for a reply that was
-// never coming. A narrow part must answer 8-bit.
+// A wide offer dropped without a word would leave the initiator waiting for
+// a reply that never comes. A narrow part must answer 8-bit.
 TEST(wdtr_to_a_narrow_part_is_answered_eight_bit_not_dropped) {
     scsi_msgsession_t s;
     scsi_msg_reset(&s);
@@ -176,8 +175,8 @@ TEST(wdtr_to_a_narrow_part_is_answered_eight_bit_not_dropped) {
 
 // ---- messages we do not implement ------------------------------------------
 
-// SCSI-2 6.6.2: an unsupported extended message is REJECTED. Both chips used
-// to walk past it silently.
+// SCSI-2 6.6.2: an unsupported extended message is REJECTED, not walked past
+// silently.
 TEST(unknown_extended_message_is_rejected) {
     scsi_msgsession_t s;
     scsi_msg_reset(&s);
@@ -245,9 +244,9 @@ TEST(a_length_byte_past_the_end_does_not_read_out_of_bounds) {
     ASSERT_EQ_INT(s.out_len, 3);
 }
 
-// A zero length leaves no room for the code byte.  It used to pass both bounds
-// checks and read out[i + 2], one past what arrived; it is now malformed and
-// rejected, and the rest of the stream still parses.
+// A zero length leaves no room for the code byte, so it is malformed and
+// rejected (never a read of out[i + 2], one past what arrived), and the rest
+// of the stream still parses.
 TEST(a_zero_length_extended_message_is_rejected) {
     scsi_msgsession_t s;
     scsi_msg_reset(&s);

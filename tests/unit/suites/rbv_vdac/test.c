@@ -66,8 +66,7 @@ static void load(nubus_card_t *card, uint8_t idx, const uint8_t *v, int n) {
 // === Tests ===================================================================
 
 // A run-read walks consecutive entries, advancing after each blue, as a
-// run-write does.  The read port used to step only the phase, returning the
-// first entry over and over.
+// run-write does, rather than returning the first entry over and over.
 TEST(vdac_run_read_advances) {
     nubus_card_t card = make_card();
     static const uint8_t rgb[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};

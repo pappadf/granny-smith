@@ -196,7 +196,7 @@ TEST(test_decline_aborts) {
 
 // One handshake the way MacWorks XL's boot block does it: the state byte read
 // and the reply written through the handshaked register, not the no-handshake
-// one.  Both registers drive the same port-A pins (issue #210).
+// one.  Both registers drive the same port-A pins.
 static uint8_t handshake_strobed(lisa_profile_t *pf, uint8_t reply) {
     lisa_profile_portb(pf, CMD_ASSERT);
     uint8_t state = lisa_profile_porta_read(pf, true);

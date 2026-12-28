@@ -479,7 +479,7 @@ TEST(test_orb_access_respects_cb2_independent_mode) {
 // R6522 "Port A and Port B Operation": "With input latching disabled, IRA will
 // always reflect the levels on the PA pins.  With input latching enabled, IRA
 // will reflect the levels on the PA pins at the time the latching occurred
-// (via CA1)."  ACR bits 0/1 used to be stored and ignored.
+// (via CA1)."  ACR bits 0/1 select it.
 TEST(test_acr_input_latching_holds_the_sampled_level) {
     via_t *via = make_via(CA2_INPUT_NEG);
     wr(via, REG_DDRA, 0x00); // all of port A is input
@@ -532,9 +532,9 @@ TEST(test_latching_does_not_cover_output_pins) {
 // Timer accessors report live values; arming at cycle 0 works
 // ============================================================================
 
-// via_timer_counter() is declared as an object-model view.  It used to return
-// timers[].counter, which arm_timer sets to the START value and never updates,
-// so it reported the reload value rather than the count.
+// via_timer_counter() is declared as an object-model view.  It reports the
+// count, not timers[].counter, which arm_timer sets to the START value and
+// never updates (the reload value).
 TEST(test_via_timer_counter_is_live) {
     via_t *via = make_via(CA2_INPUT_NEG);
 
@@ -551,8 +551,8 @@ TEST(test_via_timer_counter_is_live) {
     via_delete(via);
 }
 
-// A timer armed on CPU cycle 0 must read as running.  read_timer used to infer
-// "never armed" from `start_timestamp == 0`, which is also a legal arm time.
+// A timer armed on CPU cycle 0 must read as running: `start_timestamp == 0`
+// is a legal arm time, not "never armed".
 TEST(test_timer_armed_at_cycle_zero_still_counts) {
     via_t *via = make_via(CA2_INPUT_NEG);
     s_cycles = 0; // arm on the very first cycle
@@ -593,7 +593,7 @@ TEST(test_t1_timing_n_plus_1_5_and_n_plus_2) {
 }
 
 // A free-run reload is dated from the time-out the event was due at, not
-// from when the dispatch ran (CORE-005): an event fired some cycles late (a
+// from when the dispatch ran: an event fired some cycles late (a
 // sprint's overshoot) leaves the period at exactly N + 2, and the counter
 // reads as if the reload had happened on time.
 TEST(test_t1_free_run_reloads_from_deadline) {
@@ -692,8 +692,8 @@ TEST(test_ier_bit7_is_a_selector_not_storage) {
 // interrupt flag will be set... At this time the counter will continue to
 // decrement at system clock rate.  This allows the system processor to read
 // the contents of the counter to determine the time since interrupt."
-// T1 used to freeze at 0xFFFF, which returned that constant forever and so
-// defeated the one use the datasheet names.
+// A T1 frozen at 0xFFFF would return that constant forever and so defeat the
+// one use the datasheet names.
 TEST(test_t1_one_shot_counter_runs_on_after_timeout) {
     via_t *via = make_via(CA2_INPUT_NEG);
 
@@ -825,8 +825,7 @@ TEST(test_t1_one_shot_does_not_refire) {
     via_delete(via);
 }
 
-// Free-run (ACR 7:6 = 01) must still rearm — the fix must not flatten the two
-// modes into one.
+// Free-run (ACR 7:6 = 01) must still rearm — the two modes are not one.
 TEST(test_t1_free_run_rearms) {
     via_t *via = make_via(CA2_INPUT_NEG);
 

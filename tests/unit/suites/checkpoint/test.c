@@ -55,12 +55,9 @@
 
 // === Stubs for everything past checkpoint.c's module boundary ================
 //
-// Note what this list is evidence of: linking the checkpoint module alone still
-// drags in system.c's checkpoint entry points, because the typed methods call
-// them.  They replaced what used to be here -- cmd_load_checkpoint and
-// cmd_save_checkpoint, the retired argc/argv handlers the methods reached by
-// building a fake argv[] -- so these are now ordinary typed functions
-// rather than a command layer wearing a costume.
+// Linking the checkpoint module alone drags in system.c's checkpoint entry
+// points, because the typed methods call them; they are ordinary typed
+// functions.
 
 static char g_build_id[BUILD_ID_LEN + 1] = "unit-test-build-0001";
 
@@ -343,11 +340,9 @@ TEST(block_size_divergence_is_caught) {
 // === A failed read zeroes its destination ===================================
 //
 // Every restore reads a block into a local and then decides whether to apply
-// it.  The reader used to return early without touching the destination, so a
-// failed or mismatched block left the local holding whatever the stack held:
-// the AppleTalk restore tested a magic in such a local and applied the rest,
-// strings included.  The reader now zero-fills on any failure -- the block it
-// was asked for, and every later read from a stream already in error.
+// it.  The reader zero-fills on any failure -- the block it was asked for, and
+// every later read from a stream already in error -- so a failed or
+// mismatched block never leaves the local holding whatever the stack held.
 
 static void failed_reads_zero(checkpoint_kind_t kind) {
     write_valid(kind);
@@ -411,8 +406,8 @@ TEST(rle_length_guard_wraps_on_32bit_targets) {
     ASSERT_EQ_INT(guard_as_written_32(op, count, out_size), 0); // ADMITS it
     ASSERT_EQ_INT(guard_fixed_32(op, count, out_size), 1); // rejects it
 
-    // And the fixed form still accepts everything legitimate, so a fix cannot
-    // "fix" this by rejecting all input.
+    // And the fixed form still accepts everything legitimate, so the guard
+    // cannot pass by rejecting all input.
     ASSERT_EQ_INT(guard_fixed_32(16, 48, 64), 0); // exactly fills
     ASSERT_EQ_INT(guard_fixed_32(16, 49, 64), 1); // one past
     ASSERT_EQ_INT(guard_fixed_32(0, 64, 64), 0);
@@ -452,8 +447,8 @@ TEST(corrupt_quick_payload_is_refused) {
 }
 
 // A block larger than one RLE piece (4 MB) is encoded piece by piece and
-// decoded straight from the file (S1018-05: a 768 MB machine's RAM block used
-// to cost a second RAM-sized buffer each way).  The content mixes literals
+// decoded straight from the file (a 768 MB machine's RAM block costs no
+// second RAM-sized buffer either way).  The content mixes literals
 // with a run that spans the piece boundary, and a block written after it
 // must still be read in step.
 TEST(large_block_round_trips_across_rle_pieces) {
@@ -911,15 +906,14 @@ TEST(a_missing_or_repeated_part_is_an_error) {
 // The description and the files come before the first part, are found by
 // the header and by content id, and are bounded like everything else off
 // disk.
-// === The reader's seeks (E4-03) ==============================================
+// === The reader's seeks ======================================================
 //
 // A consolidated checkpoint carries a disk as one record per 512-byte block,
 // and the load walks every record twice (checkpoint_validate_records, then
-// the restore).  The reader used to fseeko over each record's payload; musl
-// (the wasm build's libc) drops the 1 MiB stdio buffer on every fseeko, so
-// each record cost a megabyte refilled from OPFS and a 20 MB disk took
-// minutes to load.  glibc keeps the buffer, so here only the seek count can
-// show it: it must not grow with the number of records.
+// the restore).  musl (the wasm build's libc) drops the 1 MiB stdio buffer on
+// every fseeko, so a seek over each record's payload would cost a megabyte
+// refilled from OPFS per record.  glibc keeps the buffer, so here only the
+// seek count can show it: it must not grow with the number of records.
 
 static unsigned g_heartbeats;
 

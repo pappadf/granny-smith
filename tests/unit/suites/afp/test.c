@@ -1956,8 +1956,8 @@ TEST(appl_mapping_is_cnid_keyed_and_survives_a_rename) {
     ASSERT_EQ_INT((int)ERR_OK, (int)call(OP_GET_APPL));
     ASSERT_EQ_INT((int)0x00000042u, (int)rd32(g_reply + 2));
 
-    // Renaming the application through AFP must not orphan the mapping — the
-    // old path-keyed store lost it here.
+    // Renaming the application through AFP must not orphan the mapping (a
+    // path-keyed store would lose it here).
     req_reset();
     put8(0);
     put16(g_vol_id);
@@ -2576,9 +2576,8 @@ static void req_delete(const char *name) {
     req_vol_dir_path(g_vol_id, CNID_ROOT, name);
 }
 
-// A command is served only to a session that is open and logged in.  Every
-// 2.0 command used to be served to any session id -- one that never opened,
-// or one that had logged out -- including FPDelete.
+// A command is served only to a session that is open and logged in -- not to
+// one that never opened, or one that has logged out -- FPDelete included.
 TEST(commands_need_an_open_logged_in_session) {
     fixture_up("gate");
     write_file("keep.txt", "K");
@@ -2602,7 +2601,7 @@ TEST(commands_need_an_open_logged_in_session) {
     put_pstr("No User Authent");
     ASSERT_EQ_INT((int)ERR_OK, (int)call_as(other, OP_LOGIN));
 
-    // Logged out: refused again (it used to keep working).
+    // Logged out: refused again.
     req_reset();
     ASSERT_EQ_INT((int)ERR_OK, (int)call_as(other, OP_LOGOUT));
     req_delete("keep.txt");
@@ -2830,9 +2829,9 @@ TEST(path_type_and_length_are_checked) {
 }
 
 // Names are MacRoman on the wire and UTF-8 on the host, with a Mac '/' as a
-// host ':' -- the convention fs_hfs.c already used.
-// They went across as raw bytes: "Résumé" became an invalid UTF-8 host name,
-// "café.txt" reached the Mac as mojibake, and "a/b" was split into a path.
+// host ':' -- the convention fs_hfs.c uses.  As raw bytes, "Résumé" would be
+// an invalid UTF-8 host name, "café.txt" would reach the Mac as mojibake,
+// and "a/b" would be split into a path.
 TEST(names_are_macroman_on_the_wire_and_utf8_on_the_host) {
     fixture_up("names");
     char p[512];
@@ -3908,9 +3907,9 @@ static void set_backup_date(uint32_t date) {
 }
 
 // A metadata update and a backup date are written to a new file renamed over
-// the old -- a new inode each time -- so a crash mid-write leaves the old one.
-// Both were rewritten in place: a crash lost the file's Finder Info, dates and
-// comment, or the volume's backup date.
+// the old -- a new inode each time -- so a crash mid-write leaves the old one
+// (rewritten in place, a crash would lose the file's Finder Info, dates and
+// comment, or the volume's backup date).
 TEST(sidecars_and_the_volume_record_are_replaced_whole) {
     fixture_up("atomic");
     ASSERT_EQ_INT((int)ERR_OK, (int)create_file("Doc"));

@@ -20,7 +20,7 @@ TEST_HARNESS := none
 # The assert stub: the engine's save asserts no SCRIPT is running.
 STUBS        := assert
 # sym53c825.c comes along for the register file.  The engine addresses
-# registers by 7-bit number and now goes through the same accessors the host
+# registers by 7-bit number and goes through the same accessors the host
 # BAR windows use, so the read-to-clear and side-effect semantics are exercised
 # rather than stubbed.  Its PCI surface stays out
 # of the way behind the pci_* stubs the test already supplies.

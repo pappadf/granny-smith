@@ -356,7 +356,7 @@ TEST(test_read_partition_refuses_a_wrapping_range) {
     source_release(src);
 }
 
-// ---- Fragmented forks (STOR-001) ------------------------------------------
+// ---- Fragmented forks -----------------------------------------------------
 //
 // File 99's data fork is 24 allocation blocks, each filled with its fork
 // block number + 10: blocks 0-7 in the 8 inline extents (volume blocks
@@ -448,7 +448,7 @@ TEST(test_read_fork_at_offsets_past_overflow_records) {
     hfs_close(vol);
 }
 
-// ---- Classic HFS (STOR-006, STORG-013) ------------------------------------
+// ---- Classic HFS ----------------------------------------------------------
 //
 // A classic HFS volume, 512-byte allocation blocks starting at volume block
 // 0 (drAlBlSt = 0), 512-byte B-tree nodes:

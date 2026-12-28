@@ -3,9 +3,8 @@
 
 // Unit tests for the shared bus-master memory port.
 //
-// Four engines used to declare their own hook typedefs in two different
-// shapes -- `(phys, value, width)` for SONIC and the PSC, `(phys, buf, len)`
-// for DBDMA.  One type carries both now, and the point of these tests is the
+// The port has two shapes -- `(phys, value, width)` for SONIC and the PSC,
+// `(phys, buf, len)` for DBDMA -- in one type, and the point of these tests is the
 // bridge between them: an engine calls whichever shape its command makes
 // natural, whatever shape the machine's port happens to implement.  Without
 // the bridge, "one type" would just be two typedefs in one struct.

@@ -5,10 +5,9 @@
 # and BinHex; DropStuff 6 at both settings -- and zip, gzip and tar archives
 # made by independent writers (Info-ZIP, GNU gzip and tar, Python; see
 # make_archive_fixtures.py), each with the md5sums of what it extracts to,
-# and src/peeler/test/run_tests.sh checks them through the peeler CLI.  Until this suite, nothing ran it.  One round of fixes passed every
-# synthetic test in suites/peeler and broke three of these archives: synthetic
-# fixtures show a fix refuses bad input; only real archives show it still
-# accepts good input.
+# and src/peeler/test/run_tests.sh checks them through the peeler CLI.
+# Synthetic fixtures (suites/peeler) show a decoder refuses bad input; only
+# real archives show it still accepts good input.
 #
 # The CLI is built with peeler's own Makefile, so its flags --
 # -std=c99 -Wpedantic -Werror -- are enforced here too.

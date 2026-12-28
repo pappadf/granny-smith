@@ -8,14 +8,14 @@
 // each command.  Only a media-access command (EXEC/RWTS) can fail with a disk
 // error; every control command — CLRSTAT, ENBLDRV, SEEK, … — completes OK.
 //
-// Regression for the spurious LOS "micro diskette is not in the standard Lisa
-// Office System format" alert seen when booting from the ProFile with no floppy
-// inserted: the boot ROM probes the empty built-in drive (EXEC -> DRVERR $07),
-// then the OS Sony driver runs INITDISK (CLRSTAT + ENBLDRV) and reads the status
-// byte to confirm the drive initialised.  When the stale $07 leaked through the
-// control commands, the driver concluded init had failed and raised the alert —
-// although it never read any media.  These tests pin the per-command status
-// reset so the leak cannot return.  Deterministic; no emulator/ROM/MMU/scheduler.
+// Booting from the ProFile with no floppy inserted, the boot ROM probes the
+// empty built-in drive (EXEC -> DRVERR $07), then the OS Sony driver runs
+// INITDISK (CLRSTAT + ENBLDRV) and reads the status byte to confirm the drive
+// initialised.  A stale $07 leaking through the control commands would make
+// the driver conclude init had failed and raise LOS's "micro diskette is not
+// in the standard Lisa Office System format" alert, although it never read
+// any media.  These tests pin the per-command status reset.  Deterministic;
+// no emulator/ROM/MMU/scheduler.
 
 #include "image.h"
 #include "image_internal.h"

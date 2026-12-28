@@ -124,8 +124,7 @@ TEST(test_sector_round_trip) {
                 ASSERT_EQ_INT(d_side, side);
                 ASSERT_EQ_INT(d_sector, sector);
                 ASSERT_TRUE(memcmp(out, data, 512) == 0);
-                // Tags round-trip too: the GCR path used to synthesise zeros
-                // on encode and discard them on decode.
+                // Tags round-trip too, on encode and on decode.
                 ASSERT_TRUE(memcmp(out_tag, tag, 12) == 0);
             }
         }
@@ -305,9 +304,9 @@ TEST(test_mfm_sector_layout) {
 // Per-sector write-through
 // ---------------------------------------------------------------------------
 
-// The GCR path used to hold guest writes in the heap track buffer until EJECT,
-// while the ISM path and SWIM3 both wrote each sector through as it completed.
-// The detector must fire exactly once, on the byte that completes the sector,
+// The GCR path writes each sector through as it completes, as the ISM path
+// and SWIM3 do, rather than holding guest writes in the heap track buffer
+// until EJECT.  The detector must fire exactly once, on the byte that completes the sector,
 // and must refuse anything partial -- matching the ISM path, which will not
 // flush a sector of fewer than 512 bytes.
 TEST(test_write_through_detects_sector_boundary) {
@@ -622,8 +621,8 @@ TEST(test_register_strides) {
         ASSERT_TRUE(off >= 0x20u && off <= 0x3Fu);
         ASSERT_EQ_INT((int)(((off - 0x20u) >> 1) & 0x0Fu), (int)reg);
     }
-    // The bug: the SE/30 stride applied to a bypass offset yields index 0 for
-    // every register.  Pinned so the collapse cannot come back unnoticed.
+    // The SE/30 stride applied to a bypass offset would yield index 0 for
+    // every register.
     for (unsigned off = 0x20u; off <= 0x3Fu; off++)
         ASSERT_EQ_INT((int)((off >> 9) & 0x0F), 0);
 }
@@ -758,10 +757,8 @@ TEST(test_decode_sector_rejects_illegal_data_codeword) {
 // ---------------------------------------------------------------------------
 
 // The four Macintosh floppy capacities, each pinning an encoding, a side count
-// and a sector layout.  720K is the one that used to be missing: it classified
-// as a hard disk, so the GCR path encoded MFM-laid-out bytes as if they were an
-// 800K disk, the media senses reported DD GCR, and files.identify said "not a
-// floppy".
+// and a sector layout, 720K included (an MFM DD disk, not GCR and not a hard
+// disk).
 TEST(test_media_descriptor) {
     struct {
         uint64_t size;
@@ -804,8 +801,8 @@ TEST(test_media_descriptor) {
 // The medium's CLASS and its FORMAT are different facts.  An 800K image and a
 // 720K image are one kind of media -- double density -- carrying two different
 // formats, and a DD disk moves between them every time it is reformatted.  The
-// model used to derive both from the file's byte size, which can only ever say
-// the first; that is why a framing predicate on the media could not be applied.
+// file's byte size can only ever say the first, and a framing predicate on
+// the media needs the second.
 TEST(test_media_class_vs_format) {
     image_t img;
     memset(&img, 0, sizeof img);

@@ -11,9 +11,8 @@
 //  1. A write's leftover: an OUTPUT command larger than the sector tops the
 //     ring up past what the chip consumes; when the driver stops the
 //     channel those bytes are dropped, so the next write starts with its
-//     own data (MacTest Pro's floppy seek test, which once failed with
-//     every sector carrying the previous one's data -- on Gossamer, whose
-//     port had no stop hook, until the two copies were merged).
+//     own data (MacTest Pro's floppy seek test fails with every sector
+//     carrying the previous one's data otherwise).
 //  2. The read path: bytes the chip offers land in memory through INPUT.
 //  3. No program, no transfer: put is refused and get underruns.
 //  4. The IRQ pin reaches the board's sink with its context.

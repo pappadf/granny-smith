@@ -394,8 +394,7 @@ TEST(test_reserved_control_code_rejected) {
     pump();
 }
 
-// A packet shorter than the 13-byte header is dropped and counted (it used to
-// leave no trace but a log line).
+// A packet shorter than the 13-byte header is dropped and counted.
 TEST(test_runt_packet_is_counted) {
     setup();
     uint8_t pkt[ADSP_HEADER_SIZE - 1] = {0};

@@ -409,7 +409,7 @@ TEST(test_huge_resource_length_rejected) {
 }
 
 // The .info sidecar holds the worst-case name: 63 control characters, each
-// escaped to six bytes, still fit (the escape buffer used to be 256 bytes).
+// escaped to six bytes, still fit.
 TEST(test_info_format_worst_case_name) {
     char name[64];
     memset(name, 0x01, 63);
@@ -751,9 +751,8 @@ TEST(test_dcmp_size_bound_is_exact) {
 
 // ---- MacRoman round trip ---------------------------------------------------
 
-// Every MacRoman byte survives MacRoman -> UTF-8 -> MacRoman.  The inverse
-// used to be a 128-entry copy of the forward table in resource_fork.c,
-// which nothing checked against the original.
+// Every MacRoman byte survives MacRoman -> UTF-8 -> MacRoman, so the inverse
+// is checked against the forward table.
 TEST(test_macroman_round_trips_every_byte) {
     for (int c = 1; c < 256; c++) { // 0 would end the UTF-8 string
         uint8_t in = (uint8_t)c, back[4] = {0};
@@ -809,8 +808,7 @@ TEST(test_compressed_resource_inflates_on_lookup) {
 
 // Parsing inflates nothing, and a fork holds at most RFORK_INFLATE_BUDGET
 // (64 MiB) inflated.  Five resources that each inflate to 16 MiB: the first
-// four fill the budget, the fifth comes back raw.  At parse time every one
-// used to be inflated, however many the map declared.
+// four fill the budget, the fifth comes back raw.
 TEST(test_inflation_is_budgeted_per_fork) {
     uint8_t hdr[19];
     dcmp0_zeros(hdr, 16u * 1024u * 1024u);

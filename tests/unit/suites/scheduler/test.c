@@ -791,12 +791,12 @@ TEST(test_cpi_mode_independent) {
 // --- Accelerated mode (fixed multiplier via fractional effective CPI) --------
 
 // A frame-unit cut short is RESUMED, not restarted: the VBL line pulses once
-// per VBL period of emulated time however finely the caller steps.  Regression
-// guard for the headless debug path — `scheduler.run N` with a small N (and a
-// breakpoint, and a daemon client sending mid-run) stops the frame early, and
-// re-pulsing on the next call used to hand the guest one 60 Hz tick per call.
-// Measured on a live pm6100: 10 M instructions run as 10,000 x 1000 advanced
-// the guest's Ticks by 6385 instead of 11.
+// per VBL period of emulated time however finely the caller steps.  The
+// headless debug path -- `scheduler.run N` with a small N (and a breakpoint,
+// and a daemon client sending mid-run) -- stops the frame early, and
+// re-pulsing on the next call would hand the guest one 60 Hz tick per call
+// (10 M instructions run as 10,000 x 1000 would advance a pm6100's Ticks by
+// thousands instead of 11).
 TEST(test_short_runs_dont_multiply_vbls) {
     const int frames = 20;
 
@@ -1475,13 +1475,11 @@ TEST(test_ns_delay_conversion_does_not_overflow) {
 
 // One call drops every queued event for an object whatever its callback, plus
 // the event-type rows.  remove_event() matches on callback AND source, so a
-// device with N callbacks needs N calls and 27 of 38 destructors got that
-// wrong; this cannot be half-done.
+// device with N callbacks needs N calls; this cannot be half-done.
 // When is the last event for this callback due?  keyboard.type asks, so that
 // a line typed in pieces continues after whatever a previous call left in
-// flight instead of interleaving with it.  That instant used to be a shadow
-// field in adb_t -- one that only an ADB Mac had, which is part of why
-// keyboard.type only worked on one.
+// flight instead of interleaving with it -- on every machine, since the
+// queue, not an ADB-only field, answers.
 TEST(test_last_event_ns_reports_the_furthest_pending) {
     scheduler_t *s = fresh_scheduler(false);
     int src = 0;
@@ -1539,7 +1537,7 @@ static void delay_cb(void *src, uint64_t data) {
 // A handler that re-arms from its deadline (scheduler_event_deadline +
 // scheduler_new_cpu_event_at) keeps an exact period although each event is
 // dispatched when the sprint that reaches it ends, up to an instruction late;
-// one that re-arms from "now" adds that overshoot to every period (CORE-005).
+// one that re-arms from "now" adds that overshoot to every period.
 static scheduler_t *g_chain_sched;
 static uint64_t g_chain_deadlines[64];
 static uint64_t g_chain_fired_at[64];
@@ -1672,16 +1670,15 @@ TEST(test_forget_source_drops_events_and_types) {
 
 // A checkpoint must carry no host wall-clock state.
 //
-// The scheduler's plain-data prefix used to run past `cpu_cycles` and over
+// The scheduler's plain-data prefix stops at `cpu_cycles`, before
 // `previous_time`, `vbl_acc_error`, `host_secs_per_vbl` and
 // `host_secs_per_loop` -- the pacing governor's smoothing, all derived from
-// host_time_ms().  The restore overwrote all four immediately, so nothing
-// consumed them, but they still went into every save file and made two
-// processes saving identical guest state produce different bytes.
+// host_time_ms() -- so two processes saving identical guest state produce
+// the same bytes.
 //
 // Save -> restore -> save, with the host clock moved on in between: the two
-// streams must be identical.  With the fields back inside the prefix they are
-// not, because the second instance re-derives them from the NEW host time.
+// streams must be identical.  With the fields inside the prefix they would
+// not be, because the second instance re-derives them from the NEW host time.
 TEST(test_checkpoint_carries_no_host_timing) {
     g_cp_w[0] = g_cp_w[1] = g_cp_r = 0;
 
@@ -1726,17 +1723,17 @@ TEST(test_checkpoint_carries_no_host_timing) {
 // a user-supplied file, and the build-ID gate is no defence because the ID
 // lives in the file and copies from any legitimate one.
 //
-// These three fields were guarded by GS_ASSERT / GS_ASSERTF, which is not a
-// guard at all -- gs_assert_fail() prints, pauses and RETURNS, so execution
-// continued into the guarded operation even in a debug build, and GS_FAST (the
-// wasm release profile) compiles it out entirely.
+// GS_ASSERT / GS_ASSERTF is not a guard for these three fields --
+// gs_assert_fail() prints, pauses and RETURNS, so execution continues into
+// the guarded operation even in a debug build, and GS_FAST (the wasm release
+// profile) compiles it out entirely.  The restore refuses them.
 //
 // Each test below writes a VALID stream, damages exactly one field, and
-// restores.  All three fail with the fix reverted -- verified by reverting it.
+// restores.
 //
-// How test_restore_refuses_zero_cpi fails is worth stating exactly, because
-// this suite and the shipping build differ.  HERE it aborts at the old
-// GS_ASSERT, because support/stub_assert.c's gs_assert_fail() calls abort().
+// How an unguarded zero CPI would fail is worth stating exactly, because
+// this suite and the shipping build differ.  HERE a GS_ASSERT would abort,
+// because support/stub_assert.c's gs_assert_fail() calls abort().
 // The REAL gs_assert_fail() does not: it prints, pauses the scheduler and
 // returns, and under GS_FAST (the wasm release profile) it is not called at
 // all.  So in the build that ships, control reaches the next statement --
@@ -1792,8 +1789,8 @@ TEST(test_restore_refuses_zero_cpi) {
     cp_poke_u32(cp_find_unique_u32(173), 0);
 
     g_cp_errors = 0;
-    // Without the fix this does not return: cpu_cycles / 0 raises SIGFPE here
-    // and traps on wasm.
+    // Unrefused, this would not return: cpu_cycles / 0 raises SIGFPE here and
+    // traps on wasm.
     scheduler_t *b = test_scheduler_new();
     scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_load(b, (checkpoint_t *)1);
@@ -2215,13 +2212,13 @@ static void bp_event(void *source, uint64_t data) {
 // A breakpoint that stops on the instruction which ran past a due event must
 // not leave that event queued behind the clock.  The debugger single-steps, and
 // a sprint rounds up to one whole instruction, so with CPI 10 and an event due
-// in 8 cycles the step ends 2 cycles past it.  The probe used to break before
-// the queue was serviced: the run ended with the head event in the past (the
-// strict check at the end of scheduler_run_instructions), and resuming tripped
-// the entry check, the sprint clamp check and -- one instruction later -- the
-// one-instruction overshoot check.  On a Lisa, a breakpoint at the boot ROM's
-// JMP (A2) into the boot block met the COPS pump event this way.  The event
-// fires before the stop now, so the stopped machine is consistent.
+// in 8 cycles the step ends 2 cycles past it.  The event fires before the
+// stop, so the stopped machine is consistent: breaking before the queue is
+// serviced would end the run with the head event in the past, and resuming
+// would trip the entry check, the sprint clamp check and -- one instruction
+// later -- the one-instruction overshoot check (on a Lisa, a breakpoint at
+// the boot ROM's JMP (A2) into the boot block meets the COPS pump event this
+// way).
 TEST(test_a_breakpoint_stop_leaves_no_overdue_event) {
     scheduler_t *s = fresh_scheduler(false);
     scheduler_set_cpi(s, 10);

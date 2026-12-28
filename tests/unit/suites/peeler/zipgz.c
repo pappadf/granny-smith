@@ -745,7 +745,7 @@ TEST(test_zip_round_trip) {
 
 // A stored member opened through peel_open_fork is a view, with no check;
 // through peel_open_fork_verified it is copied through the decoder, which
-// checks the member's CRC-32 when it has been read through (LIB-007, what
+// checks the member's CRC-32 when it has been read through (what
 // files.archive.import copies an image through).
 TEST(test_verified_open_checks_a_stored_member) {
     static const uint8_t text[] = "a stored member, read through and checked";

@@ -177,7 +177,7 @@ static keyboard_t *setup(void) {
 // Tests
 // ============================================================
 
-// The whole sequence, and the assertion that used to abort here.
+// The whole sequence: the stale timeout is cancelled, not asserted on.
 TEST(test_instant_after_inquiry_cancels_the_stale_timeout) {
     keyboard_t *kbd = setup();
 
@@ -221,8 +221,8 @@ TEST(test_a_waiting_inquiry_keeps_its_timeout) {
 }
 
 // A key arriving while the INQUIRY waits is sent at once and cancels the
-// timeout on its own path -- unchanged by this fix, pinned so that the new
-// cancellation cannot be mistaken for the only one.
+// timeout on its own path -- pinned so that the cancellation above cannot be
+// mistaken for the only one.
 TEST(test_a_key_answers_the_inquiry_and_cancels_the_timeout) {
     keyboard_t *kbd = setup();
 

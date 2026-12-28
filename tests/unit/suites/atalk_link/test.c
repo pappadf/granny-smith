@@ -1010,8 +1010,7 @@ TEST(session_ids_stay_unique_across_many_opens) {
 }
 
 // A session answers only the node that opened it, and a command for a session
-// that is not open is answered SessClosed and never reaches the client -- it
-// used to run as "session 0", with no login.
+// that is not open is answered SessClosed and never reaches the client.
 TEST(commands_reach_only_their_own_session) {
     link_boot();
     uint8_t sid = asp_open_session(GUEST_NODE, 100, 0x1001);
@@ -1034,9 +1033,8 @@ TEST(commands_reach_only_their_own_session) {
     link_delete();
 }
 
-// GetStatus returns the status block and runs nothing, whatever it carries.
-// With data it used to be a second command channel: the first data byte was
-// dispatched as an AFP opcode from session 0.
+// GetStatus returns the status block and runs nothing, whatever it carries:
+// with data it is not a second command channel.
 TEST(get_status_runs_no_command) {
     link_boot();
     g_afp_calls = 0;
@@ -1071,9 +1069,9 @@ TEST(the_server_tickles_each_session) {
 // A session whose command waits for its data (a remote volume's folder or
 // file on its way) is not idle, however long the wait.  System 6's AppleShare
 // retries the command a while and then waits in silence, with a tickle now
-// and then at most, and the session used to expire under the waiting command
-// after two minutes.  The server tickles it meanwhile, and answers when the
-// data is in.
+// and then at most, so the server tickles it meanwhile (the session would
+// otherwise expire under the waiting command after two minutes), and answers
+// when the data is in.
 TEST(a_session_waiting_on_a_deferred_command_stays_open) {
     link_boot();
     g_asp_closes = 0;

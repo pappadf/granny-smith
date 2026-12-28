@@ -258,7 +258,7 @@ TEST(test_quit_and_interactive) {
 }
 
 // A table that contains itself is refused, not recursed into until the C
-// stack overflows (DBG-004); deep but finite nesting under the cap converts
+// stack overflows; deep but finite nesting under the cap converts
 TEST(test_cyclic_table_is_refused) {
     ASSERT_EQ_INT(0, run("local t = {}; t[1] = t; local ok, e = pcall(probe.echo_list, t); assert(not ok); "
                          "assert(tostring(e):find('nested too deeply'), tostring(e))"));
@@ -266,7 +266,7 @@ TEST(test_cyclic_table_is_refused) {
     ASSERT_EQ_INT(0, run("local t = {1}; for i = 1, 20 do t = {t} end; assert(probe.echo_list(t) == 1)"));
 }
 
-// A brace inside a string literal in ${...} does not close it (DBG-033);
+// A brace inside a string literal in ${...} does not close it;
 // distinct templates built in a loop stay bounded by the cache cap
 TEST(test_template_braces_and_cache) {
     ASSERT_EQ_INT(0, run("assert(F'a${ \"}\" }b' == 'a}b')"));

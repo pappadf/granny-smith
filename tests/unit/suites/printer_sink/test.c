@@ -22,7 +22,7 @@ static const title_vector_t k_titles[] = {
     {"Print",                "Print"       },
     {"Macintosh HD",         "Macintosh_HD"},
     // A run of characters outside [A-Za-z0-9.-] is one '_', not one per byte
-    // (the browser's ImageWriter used to write "My__Doc")
+    // ("My_Doc", not "My__Doc")
     {"My  Doc",              "My_Doc"      },
     {"a/b\\c:d",             "a_b_c_d"     },
     {"  leading",            "leading"     },

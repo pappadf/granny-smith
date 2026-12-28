@@ -4,10 +4,9 @@
 // Unit tests for byte_fifo.h, the shared ring behind the NCR 53C96's and Apple
 // MESH's SCSI FIFOs.
 //
-// The point of these is the wrap.  Both chips previously carried their own copy
-// of `(rd + n) % depth`, and both were only ever exercised through their
-// register interfaces -- which cannot tell a correct ring from one whose index
-// errors cancel out across a whole transfer.  So the tests below drive the ring
+// The point of these is the wrap.  The chips' register interfaces cannot tell
+// a correct ring from one whose index errors cancel out across a whole
+// transfer.  So the tests below drive the ring
 // past its wrap point repeatedly and check byte IDENTITY and ORDER, not just
 // counts.
 

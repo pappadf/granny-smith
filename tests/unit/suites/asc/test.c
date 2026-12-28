@@ -819,10 +819,10 @@ TEST(test_idle_batch_ignores_the_host_batch_after_restore) {
     asc_delete(restored);
 }
 
-// F-719: a running chip's pending fifo_drain event is saved in the
-// scheduler's event queue and re-inserted by scheduler_restore_events.
-// asc_init used to schedule another one when it restored a running chip, so
-// two drain chains ran and the producer went at twice the sample rate.
+// A running chip's pending fifo_drain event is saved in the scheduler's
+// event queue and re-inserted by scheduler_restore_events, so asc_init must
+// not schedule another one when it restores a running chip (two drain chains
+// would run the producer at twice the sample rate).
 TEST(test_restore_running_chip_schedules_no_drain) {
     fresh();
     wr(R_MODE, 1); // FIFO mode: the producer runs

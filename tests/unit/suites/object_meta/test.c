@@ -11,9 +11,9 @@
 //     Meta class's own attribute names
 //   - cached Meta nodes survive across multiple lookups (same pointer)
 //   - class registration rejects "meta" as a user-defined member name
-//   - the retired `meta.complete`, `meta.member`, `meta.member_category`
-//     and `meta.member_label` no longer resolve (meta.members and
-//     shell.complete replace them)
+//   - `meta.complete`, `meta.member`, `meta.member_category` and
+//     `meta.member_label` do not resolve (meta.members and shell.complete
+//     are the surface)
 
 #include "lint.h"
 #include "meta.h"

@@ -416,8 +416,8 @@ TEST(test_mac_loopback_two_fragments_and_rde) {
 
 // A packet that does not fit in what is left of the RBA (datasheet 3.4.7):
 // buffered only up to the RBA's end, no RDA set up, RBAE raised and the next
-// resource fetched.  It used to be written whole, past the RBA the driver
-// sized, into whatever guest memory followed.
+// resource fetched -- never written whole, past the RBA the driver sized,
+// into whatever guest memory follows.
 TEST(test_loopback_packet_larger_than_the_rba_raises_rbae) {
     sonic_t *s = fresh();
     lb_setup(s);
@@ -538,8 +538,8 @@ TEST(test_rx_descriptor_ownership_follows_eol) {
 // Checkpoint and power-on defaults
 // ============================================================
 
-// A recording checkpoint stream.  This suite used to link the no-op stub; what
-// goes INTO the stream is precisely what it tests, so it needs to see it.
+// A recording checkpoint stream, not the no-op stub: what goes INTO the
+// stream is precisely what this suite tests, so it needs to see it.
 static uint8_t cp_buf[8192];
 static size_t cp_w, cp_r;
 

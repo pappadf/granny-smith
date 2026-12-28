@@ -84,7 +84,7 @@ TEST(test_int_suffix) {
 }
 
 // A digit invalid for the base, or any trailing letter, is an error rather
-// than the end of a shorter literal (`0b12` used to read as 1).
+// than the end of a shorter literal (`0b12` is not 1).
 TEST(test_int_trailing_alnum_rejected) {
     const char *bad[] = {"0b12", "0o18", "12abc", "100u32", "0x1fg"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -185,7 +185,7 @@ TEST(test_bytes_int_suffix) {
     value_free(&v);
 }
 
-// Literal edge cases that used to be silently reinterpreted (DBG-014)
+// Literal edge cases that must not be silently reinterpreted
 TEST(test_literal_edge_cases_are_errors) {
     const char *bad[] = {"-5u", "1e", "1e+", "2.5e-", "0x12345:1", "256:1", "0x1_0000:2", "-129:1"};
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {

@@ -94,16 +94,16 @@ TEST(test_cache_dir_takes_the_sidecars) {
     rmdir(cache);
 }
 
-// The case that used to drop them beside the base: no cache, no machine dir
-// (a headless daemon or script run by hand).
+// No cache and no machine dir (a headless daemon or script run by hand):
+// still nothing beside the base.
 TEST(test_no_cache_uses_the_scratch_root) {
     unsetenv("GS_STORAGE_CACHE");
     mount_and_check(image_scratch_dir());
 }
 
 // A read-only image is write-protected and puts nothing on disk: its scratch
-// pair is never created (a probe or a mount used to create and delete two
-// files), and a write is refused rather than kept in a scratch delta.
+// pair is never created (not even for a probe or a mount), and a write is
+// refused rather than kept in a scratch delta.
 TEST(test_read_only_image_creates_nothing_and_refuses_writes) {
     char cache[64];
     strcpy(cache, "/tmp/gs-image-sidecars-ro-XXXXXX");

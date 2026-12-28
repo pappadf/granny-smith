@@ -910,7 +910,7 @@ TEST(a_deferred_leaf_answers_when_completed_not_when_served) {
 
 // A deferred result's limit is a drain's: GS_MBX_RESULT_MAX - 1 bytes is the
 // largest, held whole when the ring has no room; one byte more is an error
-// naming its size.  It used to be cut to fit with the full length recorded.
+// naming its size, never a result cut to fit.
 TEST(a_deferred_result_at_the_limit_is_kept_and_one_over_is_an_error) {
     fresh();
     g_m.eval = deferring_eval;

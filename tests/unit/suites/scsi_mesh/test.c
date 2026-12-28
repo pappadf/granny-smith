@@ -260,13 +260,12 @@ static void wr(int reg, uint8_t v) {
 // Tests
 // ============================================================
 
-// The move's own regression, pinned -- in BOTH directions, because one
-// direction alone does not distinguish the bug.
+// Pinned in BOTH directions, because one direction alone does not tell the
+// right nesting from a wrong one.
 //
 // A DATA IN sequence WITHOUT the DMA-mode bit must pump the FIFO itself; only
-// the DMA form defers to the channel-10 port.  A mechanical rewrite turned the
-// braced pair into `if (dma) if (m->dbdma_kick) ... else pump_in(m);` -- a
-// dangling else that bound pump_in to the INNER if.
+// the DMA form defers to the channel-10 port (`if (dma) if (m->dbdma_kick)
+// ... else pump_in(m);` would bind pump_in to the INNER if).
 //
 // The discriminator is what pump_in does when the target has no data: it
 // reports a short transfer as a phase mismatch and clears the active command.
@@ -291,9 +290,9 @@ TEST(datain_without_dma_pumps_the_fifo) {
 // The programmed-I/O DATA OUT path checks the target's phase byte by byte,
 // as the DMA path does: a target that is not (or no longer) in DATA OUT ends
 // the sequence in a phase mismatch with the bytes left in the FIFO.  Pushing
-// them anyway once put them on the bus in the wrong phase and overran the
-// target's staging buffer -- an assertion, i.e. the guest aborting the
-// emulator (a second CD-ROM on a Power Macintosh 8500's MESH bus did it).
+// them anyway would put them on the bus in the wrong phase and overrun the
+// target's staging buffer (a second CD-ROM on a Power Macintosh 8500's MESH
+// bus does this).
 TEST(dataout_without_dma_stops_when_the_target_leaves_data_out) {
     setup();
     wr(R_DEST_ID, TARGET);
@@ -396,10 +395,10 @@ static int mode_select_by_pio(uint32_t block_len) {
 }
 
 // The sequencer holds a FIFO byte until the target asks for it.  Loaded while
-// the target is still settling into DATA OUT (REQ low), the bytes used to be
-// counted as sent and lost: the target still wanted its parameter list, and
-// Mac OS 9's driver padded it with $EE -- a "block length" of $EEEEEE that
-// stopped the emulator at the G3's Restart at an accelerated speed (E7-01).
+// the target is still settling into DATA OUT (REQ low), the bytes are not
+// counted as sent: the target still wants its parameter list (lost bytes
+// would have Mac OS 9's driver pad it with $EE -- a "block length" of
+// $EEEEEE).
 TEST(dataout_by_pio_waits_out_the_targets_settle) {
     setup_settling();
     ASSERT_EQ_INT(mode_select_by_pio(BLK), 0x00); // GOOD: the 512 the disk serves

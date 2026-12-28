@@ -260,7 +260,7 @@ TEST(test_map_copy) {
     value_free(&cpy);
 }
 
-// value_dup keeps the display flags for every kind (DBG-034): a duplicated
+// value_dup keeps the display flags for every kind: a duplicated
 // path string must stay a path
 TEST(test_value_dup_keeps_flags) {
     value_t s = val_str("/tmp/disk.img");
@@ -318,9 +318,8 @@ TEST(test_parse_bool_is_case_sensitive_and_rejects_junk) {
 }
 
 // val_bytes holds `p != NULL whenever n > 0`, including when the allocation
-// fails.  value_copy's VK_BYTES arm used to leave `n` at the source length
-// with `p` NULL, and the next reader -- format_value_default, same_kind_equal
-// -- dereferenced NULL with a non-zero length.
+// fails, so no reader -- format_value_default, same_kind_equal -- sees NULL
+// with a non-zero length.
 TEST(test_bytes_invariant_holds) {
     value_t a = val_bytes("abc", 3);
     ASSERT_EQ_INT((int)a.bytes.n, 3);
