@@ -124,13 +124,11 @@ eight byte-wide registers plus the interrupt steering around them.
 
 ### 1.5 The V8 variant and the wider family
 
-The stub of this page called the IIsi/LC parts the "V8 variant"; the printed record draws the line
-slightly differently, and this section is the precise version. Apple's published documents name the
+Apple's published documents name the
 **IIsi's** part simply RBV — "the architecture of the Macintosh IIsi is based on the Memory Decode
 Unit (MDU) and RAM-Based Video (RBV) chips" [2] ch. 1 — and give it the same VIA2 duties [2] ch. 5;
-it is a main-RAM-framebuffer design like the IIci's [2] ch. 3. The video-lineage survey attributes
-the codename "Erickson" to the IIsi variant and notes the Apple IIe Card's video hooks are present in
-the RBV driver as well.
+it is a main-RAM-framebuffer design like the IIci's [2] ch. 3. A codename for the IIsi's part, and
+whether the RBV driver carries the Apple IIe Card's video hooks, are open (§6 item 15).
 
 The **V8** is the LC's part and is a genuinely different, though register-compatible, design: "The
 Macintosh LC and subsequent low-end machines … use a more sophisticated built-in video scheme"; the
@@ -824,6 +822,10 @@ write is required is an open question (§6.10).
     printed record.
 14. **The 3.672 MHz and 15.6672 MHz clock outputs' board distribution** — the two clocks are the
     RBV's to generate [3] p. 116, but no printed schematic-level source shows their loads.
+15. **The IIsi part's codename and the IIe Card hooks.** Whether the codename "Erickson"
+    belongs to the IIsi's RBV variant is not established by any source in this page's
+    references; nor is whether the RBV video driver carries
+    the Apple IIe Card's video hooks.
 
 ## References
 
