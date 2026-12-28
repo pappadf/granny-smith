@@ -18,7 +18,7 @@ The three models differ from the IIx, and from each other, only in data:
 | `mmu_kind` | `MMU_NONE` (the AMU) | `MMU_68851` | `MMU_NONE` (the AMU) |
 | `glue_board_t.iwm` | true | true | false (SWIM) |
 | floppy positions | two 800K | two 800K | two SuperDrives |
-| ROMs (rom_table.c) | `MACII`: v1, v2 | `MACII`: v1, v2 | `UNIVERSAL` |
+| ROMs (`roms`) | the 800K ROMs v1, v2 | the 800K ROMs v1, v2 | the universal ROM |
 | slot $9 default | `mac_ii_video_card` | `mac_ii_video_card` | `mac_ii_video_card` |
 
 Clock, RAM banks, storage, PRAM and the family are the IIx's

@@ -1,6 +1,6 @@
 # The Lisa COPS — keyboard, mouse, clock and soft power
 
-`src/machines/lisa/cops.c` and `cops.h` model the Lisa's COPS, a National COP421-class microcontroller that serves the keyboard, mouse, real-time clock and soft power behind VIA1. Hardware reference: [cops.md](../../../reference/machines/lisa/cops.md) (§2.2 the command byte, §2.3–§2.7 the response streams, §3.5 the clock, §3.6 soft power) and [lisa.md](../../../reference/machines/lisa/lisa.md) §11. The host-side protocol below is verified against the rev-H boot ROM.
+`src/machines/lisa/cops.c` and `cops.h` model the Lisa's COPS, a National COP421-class microcontroller that serves the keyboard, mouse, real-time clock and soft power behind VIA1. Hardware reference: [cops.md](../../../reference/machines/lisa/cops.md) (§2.2 the command byte, §2.3–§2.7 the response streams, §3.5 the clock, §3.6 soft power) and [lisa.md](../../../reference/machines/lisa/lisa.md) §10. The host-side protocol below is verified against the rev-H boot ROM.
 
 ## 1. Responsibilities & design
 
@@ -86,7 +86,7 @@ The **real-time clock is modelled**: `$02` reads it, and `$2C` +
 sixteen `$1n` nibbles + `$25` sets it, with the eleven clock digits taken from
 digit 5 onward — the first five are the alarm. It powers up at 1 January 1984
 rather than seeding from the host wall clock, because four bits of year reach
-only 1995. See `lisa.md` §11.5 for the field layout and its derivation from
+only 1995. See [reference lisa.md](../../../reference/machines/lisa/lisa.md) §10.5 for the field layout and its derivation from
 the boot ROM, and `tests/unit/suites/cops_clock` for the round-trip.
 
 The alarm itself is not modelled — those five digits are accepted and
@@ -122,7 +122,7 @@ time when the host reads it (`cops_crdy_level`, half-period
 `COPS_CRDY_HALF_CYCLES`), well under the senders' ~10 ms timeout, rather
 than deriving it from `DDRA`: a static level would satisfy the boot ROM but
 hang MacWorks, which waits for an edge before driving the bus. See
-[reference lisa.md](../../../reference/machines/lisa/lisa.md) §11.
+[reference lisa.md](../../../reference/machines/lisa/lisa.md) §10.
 
 ## 4. Object-model / shell surface
 

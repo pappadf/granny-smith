@@ -766,7 +766,7 @@
         {#each machineOptions as o (o.id)}
           <Field class="form-row" label={o.label} for={`cfg-opt-${o.id}`} help={o.detail}>
             {@render optionSelect(o, `cfg-opt-${o.id}`, optionRowValue(o), (v) =>
-              edit((_, d) => mc.setOption(d, o.id, v)),
+              edit((p, d) => mc.setOption(p, d, o.id, v)),
             )}
           </Field>
         {/each}

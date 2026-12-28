@@ -95,6 +95,9 @@ export interface Slot {
   kind: string;
   excludes: string[];
   fill_order: number;
+  // A slot an option's value adds (the Centris 660AV's NuBus adapter): it
+  // exists only while that option has that value.
+  requires?: { option: string; value: string };
 }
 
 export interface Card {

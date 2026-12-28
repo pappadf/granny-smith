@@ -80,9 +80,16 @@ static const builtin_video_desc_t lc575_builtin_video = {
     .ram_default = 0x00800000u, .ram_max = MEMCJR_RAM_MAX, .ram_options = mac_ram_options_4mb_72pin_kb,                \
     .cdrom_drive = &scsi_cd_drive_applecd_300i, .pram = &pram_defaults_iifx, .family = &memc_family
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t lc475_roms[] = {
+    {"ff7439ee", 1}, // Quadra 605 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_lc475 = {
     .name = "Macintosh LC 475",
     .id = "lc475",
+    .roms = lc475_roms,
     .menu_family = "Macintosh LC",
     .menu_order = 6,
     MEMCJR_PROFILE_COMMON,
@@ -93,9 +100,16 @@ const hw_profile_t machine_lc475 = {
     .board = &lc475_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q605_roms[] = {
+    {"ff7439ee", 0}, // Quadra 605 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q605 = {
     .name = "Macintosh Quadra 605",
     .id = "q605",
+    .roms = q605_roms,
     .menu_family = "Quadra and Centris",
     .menu_order = 9,
     MEMCJR_PROFILE_COMMON,
@@ -106,9 +120,16 @@ const hw_profile_t machine_q605 = {
     .board = &q605_board,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t lc575_roms[] = {
+    {"ff7439ee", 2}, // Quadra 605 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_lc575 = {
     .name = "Macintosh LC 575",
     .id = "lc575",
+    .roms = lc575_roms,
     .menu_family = "Macintosh LC",
     .menu_order = 8,
     MEMCJR_PROFILE_COMMON,

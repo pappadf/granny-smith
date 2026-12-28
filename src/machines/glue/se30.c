@@ -322,6 +322,12 @@ static const builtin_video_desc_t se30_builtin_video = {
     .slot_monitors = true,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t se30_roms[] = {
+    {"97221136", 0}, // Universal IIx/IIcx/SE/30 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_se30 = {
     .name = "Macintosh SE/30",
     .id = "se30",
@@ -338,6 +344,7 @@ const hw_profile_t machine_se30 = {
     .ram_default = GLUE_RAM_DEFAULT, // 8 MB (matches dialog RAM default)
     .ram_max = GLUE_RAM_MAX, // 128 MB
     .rom_size = 0x040000, // 256 KB
+    .roms = se30_roms,
 
     // Configuration-dialog shape
     .ram_options = se30_ram_options_kb,

@@ -53,6 +53,12 @@ static const struct aux_cpu_slot q840av_aux_cpus[] = {
     {NULL,  NULL,      0        },
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q840av_roms[] = {
+    {"5bf10fd1", 0}, // Quadra 840AV/660AV ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q840av = {
     .name = "Macintosh Quadra 840AV",
     .id = "q840av",
@@ -67,6 +73,7 @@ const hw_profile_t machine_q840av = {
     .ram_default = 0x1000000, // 16 MB (typical shipping configuration)
     .ram_max = 0x8000000, // 128 MB (8 banks x 16 MB)
     .rom_size = 0x200000, // 2 MB ($5BF10FD1, shared with the 660AV)
+    .roms = q840av_roms,
 
     .ram_options = q840av_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd, // the internal SuperDrive behind New Age

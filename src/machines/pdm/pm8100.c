@@ -36,9 +36,16 @@ static const pdm_board_desc_t pm8100_board = {
     .first_nubus_slot = 0xB, // connectors $B-$D behind BART; $E is the PDS pseudo-slot
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm8100_roms[] = {
+    {"9feb69b3-dedc602cfc3b9221", 2}, // Power Macintosh 6100/7100/8100 ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm8100 = {
     .name = "Power Macintosh 8100",
     .id = "pm8100",
+    .roms = pm8100_roms,
     .menu_family = "Power Macintosh (NuBus)",
     .menu_order = 3,
 

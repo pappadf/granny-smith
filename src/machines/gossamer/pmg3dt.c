@@ -28,9 +28,17 @@ static const gossamer_board_desc_t pmg3dt_board = {
     .perch_eeprom = gossamer_whisper_eeprom,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pmg3dt_roms[] = {
+    {"78f57389-7b8375af2e19914d", 0}, // Power Macintosh G3 ROM (Rev C, 077D.45F2, Open Firmware 2.4)
+    {"79d68d63-32d284c61fd4f342", 0}, // Power Macintosh G3 ROM (Rev A, 077D.40F2, Open Firmware 2.0f1)
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pmg3dt = {
     .name = "Power Macintosh G3 Desktop",
     .id = "pmg3dt",
+    .roms = pmg3dt_roms,
     .menu_family = "Power Macintosh G3",
     .menu_order = 1,
     .freq = 267280000, // bus x 4

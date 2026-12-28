@@ -42,9 +42,17 @@ static const tnt_board_desc_t pm9500_board = {
     .l2_kb = 512u, // the 512 KB L2 cache (9500 Developer Note)
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm9500_roms[] = {
+    {"9630c68b-4db4a42fea3b53b3", 2}, // Power Macintosh 7500/8500/9500 ROM (v2)
+    {"96cd923d-c241cd82bf90797a", 2}, // Power Macintosh 7500/8500/9500 ROM (v1)
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm9500 = {
     .name = "Power Macintosh 9500",
     .id = "pm9500",
+    .roms = pm9500_roms,
     .menu_family = "Power Macintosh (PCI)",
     .menu_order = 1,
 

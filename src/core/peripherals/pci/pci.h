@@ -114,8 +114,11 @@ const pci_slot_decl_t *pci_slot_decl_find(const pci_slot_decl_t *slots, int slot
 
 // One bus per host bridge, owned by the bridge's object.  `index` is the
 // family's own bus numbering and is what a slot declaration's `.bus` field
-// names.  pci_bus_delete takes the bus's devices off it (their owners free
-// them: a slot card its object, a family device its family).
+// names.  A device's owner takes it off the bus (pci_bus_remove_device)
+// before freeing it: the owners -- a slot card's object, a family device's
+// object -- are the bridge's children, destroyed before it, so the bus must
+// not be left naming freed memory.  pci_bus_delete then clears only the
+// devices still seated (the bridge's own header, in the bridge's block).
 pci_bus_t *pci_bus_create(config_t *cfg, const char *name, int index);
 void pci_bus_delete(pci_bus_t *bus);
 

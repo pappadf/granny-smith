@@ -79,7 +79,7 @@ typedef struct lisa_state {
     struct lisa_speaker *speaker; // the CVSD and speaker on VIA1 (machine.sound)
     bool via1_pb7; // last VIA1 PB7 (CRES/) level, for edge-detecting ProFile reset
     // Level 1 is shared by VIA2 (parallel/floppy demux) and the video VBL
-    // (docs/reference/machines/lisa/lisa.md §7.1/§12).  Track each sub-source so deasserting one does
+    // (docs/reference/machines/lisa/lisa.md §6.1/§11).  Track each sub-source so deasserting one does
     // not clear the other when recomputing the CPU IPL.
     bool l1_via2; // VIA2 IRQ line currently asserted
     bool l1_vbl; // video vertical-retrace interrupt currently asserted
@@ -99,7 +99,7 @@ typedef struct lisa_state {
     // same.  Host-side state, so not checkpointed.
 } lisa_state_t;
 
-// Video geometry, 1 bpp MSB-first (docs/reference/machines/lisa/lisa.md §8).  The unmodified Lisa 2 has
+// Video geometry, 1 bpp MSB-first (docs/reference/machines/lisa/lisa.md §7).  The unmodified Lisa 2 has
 // a 720x364 rectangular-pixel raster; the Macintosh XL screen modification that
 // MacWorks XL targets is a 608x431 square-pixel raster.  Same framebuffer (~32
 // KB at the $E800 video latch base) — only the scan geometry differs.
@@ -228,7 +228,7 @@ typedef struct lisa_video_params {
 } lisa_video_params_t;
 
 // Point the display at the current framebuffer, which the Video Address Latch
-// relocates anywhere in RAM (docs/reference/machines/lisa/lisa.md §8).  Re-read each frame so a latch
+// relocates anywhere in RAM (docs/reference/machines/lisa/lisa.md §7).  Re-read each frame so a latch
 // write (the ROM moves the screen during sizing) takes effect.  Marks the
 // framebuffer dirty only when the base actually moves.
 static void lisa_video_refresh(lisa_video_t *v) {
@@ -309,7 +309,7 @@ static const class_desc_t lisa_video_class = {
 };
 
 // ============================================================
-// Interrupt routing (fixed 68000 IPL levels — docs/reference/machines/lisa/lisa.md §7.1)
+// Interrupt routing (fixed 68000 IPL levels — docs/reference/machines/lisa/lisa.md §6.1)
 // ============================================================
 
 // Set the CPU IPL from the per-level interrupt bitmask.  Lisa sources sit on
@@ -703,7 +703,7 @@ static void lisa_profile_update_lines(lisa_state_t *ls) {
 }
 // keyboard.press / down / up -> the Lisa COPS, by ADB keycode.
 //
-// lisa.md §11.3 documents the COPS byte as `d rrr nnnn` with d=1 down / d=0
+// lisa.md §10.3 documents the COPS byte as `d rrr nnnn` with d=1 down / d=0
 // up, and the boot ROM's ReadKey does `TST.B D0 / BPL.S ReadKey` to SKIP up
 // transitions -- which only makes sense because they arrive.  So the up leg
 // sends one, and a chord can hold a modifier.
@@ -793,7 +793,7 @@ static const memory_interface_t lisa_fdc_iface = {
 };
 
 // FDIR (drive interrupt request) → VIA1 PB4, which the boot ROM polls (CHKFIN),
-// AND a level-1 interrupt (docs/reference/machines/lisa/lisa.md §7.1/§13: the floppy shares IPL 1 with
+// AND a level-1 interrupt (docs/reference/machines/lisa/lisa.md §6.1/§12: the floppy shares IPL 1 with
 // VIA2/video; it fires on RWTS completion, disk insertion, and eject).  The boot
 // ROM masks IPL 1 and polls PB4; the OS Sony driver (SOURCE-SONYASM, WAIT_INT)
 // blocks and is woken by this interrupt — without it the OS reader hangs forever
@@ -1643,7 +1643,7 @@ static void lisa_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     // freq_factor is the board's: 10 = 68000/10 ~ 509 kHz on the Lisa 2/5, 4 =
     // 68000/4 ~ 1.27 MHz on the Macintosh XL's Pepsi board
-    // (docs/reference/machines/lisa/lisa.md §10).  Deliberately NOT
+    // (docs/reference/machines/lisa/lisa.md §9).  Deliberately NOT
     // via_freq_factor_for_clock(): that helper divides by the 783.36 kHz phi2
     // every Macintosh 6522 runs at; the Lisa's VIAs are clocked from the CPU
     // by a board-specific divider, a different quantity.
@@ -1707,7 +1707,7 @@ static void lisa_setup(struct object *self, config_t *cfg) {
     // Register each VIA at its Lisa physical I/O base through the stride
     // adapter.  16 registers: VIA1 spans 16*2=32 bytes from $DD81, VIA2 uses an
     // 8-byte register stride.  The canonical VIA2 base is $D901 (docs/reference/machines/lisa/lisa.md
-    // §10.2, the boot ROM VIA2BASE), but the chip-select ignores address bit 8,
+    // §9.2, the boot ROM VIA2BASE), but the chip-select ignores address bit 8,
     // so the whole range $D800–$D9FF decodes to VIA2 (register = (addr>>3)&15).
     // The boot ROM and the OS clock use the $D9xx alias, but the LisaOS parallel
     // hard-disk driver (SYSTEM.CD_PROFILE, PROF_INIT) addresses its VIA2 registers
@@ -1744,7 +1744,7 @@ static void lisa_setup(struct object *self, config_t *cfg) {
     // starts CRDY ready and toggling.
 
     // Intelligent floppy controller: 6504 + 1 KB shared RAM on the ODD bus
-    // bytes of physical $00C000-$00C7FF (docs/reference/machines/lisa/lisa.md §13).  Mapped from the
+    // bytes of physical $00C000-$00C7FF (docs/reference/machines/lisa/lisa.md §12).  Mapped from the
     // even base $00C000 so word/long accesses at the even base (used by Xenix's
     // boot loader) reach the controller; the iface models the odd-byte RAM.
     // FDIR completion is signalled on VIA1 PB4 (connected in lisa_connect),
@@ -1772,7 +1772,7 @@ static void lisa_setup(struct object *self, config_t *cfg) {
     // Fig. 2-5), and only A1 (A/B) and A2 (D/C) reach the chip, so every
     // 8-byte mirror is the same four registers: the boot ROM uses
     // $00D241/43/45/47, the OS's RS-232 driver $00D201/03/05/07
-    // (docs/reference/machines/lisa/lisa.md §15).  Its clocks are its
+    // (docs/reference/machines/lisa/lisa.md §14).  Its clocks are its
     // parameters (lisa_children).  Autovectored at IPL 6.
     ls->scc_decode = (board_io_row_dev_t){.rows = lisa_scc_rows,
                                           .mirror = ~0u,
@@ -1873,7 +1873,7 @@ static void lisa_vbl_off(void *source, uint64_t data) {
     lisa_update_l1(ls);
 }
 
-// ~90 µs retrace window (docs/reference/machines/lisa/lisa.md §8) at 5.09375 MHz ≈ 458 cycles.  Holding
+// ~90 µs retrace window (docs/reference/machines/lisa/lisa.md §7) at 5.09375 MHz ≈ 458 cycles.  Holding
 // the Status Register VBL bit this long lets the ROM's video self-test (VIDTST)
 // observe the low→high retrace edge instead of timing out (boot error 42).
 #define LISA_VBL_HOLD_CYCLES 458
@@ -1894,7 +1894,7 @@ static void lisa_vbl_ack(void *source, uint32_t word) {
 static void lisa_vbl(void *rx, uint32_t word) {
     (void)word;
     lisa_state_t *ls = rx;
-    // VBL is an IPL-1 interrupt source (docs/reference/machines/lisa/lisa.md §8) gated by the VTMSK
+    // VBL is an IPL-1 interrupt source (docs/reference/machines/lisa/lisa.md §7) gated by the VTMSK
     // latch ($E01A on / $E018 off).  Real hardware FIREs the video
     // IRQ at the retrace edge and LATCHes it until the CPU services it, so a
     // kernel that is interrupt-masked through the retrace window still sees the
@@ -1927,11 +1927,11 @@ static const uint32_t lisa_ram_options_kb[] = {512, 1024, 1536, 2048, 0};
 // serves and readers derive the rest (machine_profile.h), and this one serves
 // both.  lisa_fdc_insert sizes the media itself -- num_sides = 2 above
 // 500000 bytes -- and reports the geometry the boot loader reads from the
-// controller's disk-type byte, which has an encoding for each: docs/internals/machines/
-// lisa/lisa.md 13.2 records $FCC015 as "bit 0 set = Sony 400 KB single-sided
-// (800 blocks); bit 0 clear = Sony 800 KB double-sided (1600 blocks)".  So
-// 800 KB media is something the machine's own firmware protocol contemplates,
-// not something the model invented.
+// controller's disk-type byte, which has an encoding for each:
+// docs/reference/machines/lisa/fdc.md §2.2 records $FCC015 (DRVTYPE) as
+// 1 = single-sided Sony, 2 = double-sided Sony.  So 800 KB media is something
+// the machine's own firmware protocol contemplates, not something the model
+// invented.
 //
 // Untested, though: every Lisa image in the tree is 400 KB, so the two-sided
 // branch has never run under a test.  Declaring 400K was the stronger claim
@@ -1988,6 +1988,12 @@ static const builtin_video_desc_t lisa_builtin_video = {
     .default_monitor = "lisa_12in",
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t lisa_roms[] = {
+    {"3f7b", 0}, // Apple Lisa 2 Boot ROM (rev H)
+    {NULL,   0},
+};
+
 const hw_profile_t machine_lisa = {
     .name = "Lisa 2",
     .id = "lisa",
@@ -2003,6 +2009,7 @@ const hw_profile_t machine_lisa = {
     .ram_default = 0x100000, // 1 MB
     .ram_max = 0x200000, // 2 MB
     .rom_size = 0x004000, // 16 KB interleaved boot ROM
+    .roms = lisa_roms,
 
     .ram_options = lisa_ram_options_kb,
     .floppy_slots = lisa_floppy_slots,
@@ -2014,6 +2021,12 @@ const hw_profile_t machine_lisa = {
 
     .board = &lisa_board,
     .family = &lisa_family,
+};
+
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t macxl_roms[] = {
+    {"d905", 0}, // Macintosh XL Boot ROM ("3A")
+    {NULL,   0},
 };
 
 // Macintosh XL: the same Lisa 2 hardware sold with the "3A" boot ROM and the
@@ -2035,6 +2048,7 @@ const hw_profile_t machine_macxl = {
     .ram_default = 0x100000, // 1 MB
     .ram_max = 0x200000, // 2 MB
     .rom_size = 0x004000, // 16 KB interleaved "3A" boot ROM
+    .roms = macxl_roms,
 
     .ram_options = lisa_ram_options_kb,
     .floppy_slots = lisa_floppy_slots,

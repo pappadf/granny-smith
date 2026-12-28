@@ -739,7 +739,10 @@ typed-dispatch and introspection surface.
   `name`, `options[]` (memory among them), `floppies[]` (each position by
   its drive's `path`, `machine.floppy.drive[0]`), `storage[]` (each bus by
   its `path`, `machine.scsi.bus`, with its `units[]`, each naming its
-  `bay`, `machine.scsi.bus.device[0]`), `slots[]`, `cards[]`, `displays`,
+  `bay`, `machine.scsi.bus.device[0]`), `slots[]` (a slot an option's
+  value adds, such as the Centris 660AV's NuBus adapter slot, carries
+  `requires: {option, value}`, and the dialog offers it, and keeps a card
+  in it, only while the document has that value), `cards[]`, `displays`,
   `monitors[]`, `capabilities` (MMU kind, FPU, `video_in`, `audio_in`,
   `aux_cpus`) and `defaults`, the default configuration document, which
   names every drive by its bay's path -- drives the New Machine dialog,

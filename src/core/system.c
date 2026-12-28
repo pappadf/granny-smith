@@ -333,6 +333,8 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
         return NULL;
     }
     memset(cfg, 0, sizeof(config_t));
+    // The profile with the tables the configuration's options bring
+    profile = machine_profile_configured(profile, desc, &cfg->configured);
     cfg->machine = profile;
     // What the machine is -- the model, the RAM, the storage, the slots --
     // is its description, on a restore as on a boot
@@ -955,7 +957,9 @@ int system_checkpoint_load(const char *filename) {
     bool valid = slots && machine_desc_slots(desc, &res, slots) && checkpoint_validate_records(checkpoint) &&
                  media_probe(checkpoint, desc);
     if (valid) {
-        machine_build_params_t params = build_params(profile, desc, &res, slots);
+        hw_profile_t configured;
+        machine_build_params_t params =
+            build_params(machine_profile_configured(profile, desc, &configured), desc, &res, slots);
         valid = machine_validate(checkpoint, profile->family, &params, desc);
     }
     free(slots);

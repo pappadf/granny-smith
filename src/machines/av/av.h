@@ -99,7 +99,7 @@ typedef struct av_board_desc {
     // Embedded, not repeated: one definition, one place to document it.
     m68k_board_desc_t common;
     uint8_t strap_nibble; // YMCA machine-ID straps ($F 840AV, $B 660AV)
-    bool muni_present; // false → bus-error on MUNI_Control (660AV default)
+    bool muni_present; // false → the MUNI window bus-errors (a 660AV without its NuBus adapter)
     // The memory the board carries: RAM soldered on as YMCA bank 0 (0 =
     // none), and its 72-pin SIMM slots, slot k wired to banks
     // simm_first_bank + 2k and + 2k + 1.

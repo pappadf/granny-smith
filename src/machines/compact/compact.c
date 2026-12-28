@@ -1144,6 +1144,14 @@ static const storage_bus_decl_t plus_storage[] = {
 // keeps one, as it always has, and the user may remove it.
 static const floppy_slot_t plus_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K, "External floppy drive", false);
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t plus_roms[] = {
+    {"4d1eeae1", 0}, // Macintosh Plus (Rev 2, Lonely Heifers)
+    {"4d1eeee1", 0}, // Macintosh Plus (Rev 1, Lonely Hearts)
+    {"4d1f8172", 0}, // Macintosh Plus (Rev 3, Loud Harmonicas)
+    {NULL,       0},
+};
+
 const hw_profile_t machine_plus = {
     .name = "Macintosh Plus",
     .id = "plus",
@@ -1153,6 +1161,7 @@ const hw_profile_t machine_plus = {
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000, // 4 MB max
     .rom_size = 0x020000, // 128 KB
+    .roms = plus_roms,
     .ram_options = compact_ram_options_simm_kb,
     .floppy_slots = plus_floppy_slots,
     .storage = plus_storage,
@@ -1169,6 +1178,13 @@ static const uint32_t mac512k_ram_options_kb[] = {512, 0};
 // The single-sided 400K drive inside, and the optional external one.
 static const floppy_slot_t mac400k_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_400K, "External floppy drive", true);
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t mac128k_roms[] = {
+    {"28ba4e50", 1}, // Macintosh-512k ROM
+    {"28ba61ce", 0}, // Macintosh-128k ROM
+    {NULL,       0},
+};
+
 // No SCSI on the 128K, 512K and 512K enhanced: no storage bus, no CD-ROM drive
 const hw_profile_t machine_mac128k = {
     .name = "Macintosh 128K",
@@ -1179,9 +1195,17 @@ const hw_profile_t machine_mac128k = {
     .ram_default = 0x020000, // 128 KB
     .ram_max = 0x020000,
     .rom_size = 0x010000, // 64 KB
+    .roms = mac128k_roms,
     .ram_options = mac128k_ram_options_kb,
     .floppy_slots = mac400k_floppy_slots,
     .board = &compact_board_pal,
+};
+
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t mac512k_roms[] = {
+    {"28ba4e50", 0}, // Macintosh-512k ROM
+    {"28ba61ce", 1}, // Macintosh-128k ROM
+    {NULL,       0},
 };
 
 const hw_profile_t machine_mac512k = {
@@ -1193,6 +1217,7 @@ const hw_profile_t machine_mac512k = {
     .ram_default = 0x080000, // 512 KB
     .ram_max = 0x080000,
     .rom_size = 0x010000, // 64 KB
+    .roms = mac512k_roms,
     .ram_options = mac512k_ram_options_kb,
     .floppy_slots = mac400k_floppy_slots,
     .board = &compact_board_pal,
@@ -1205,6 +1230,14 @@ const hw_profile_t machine_mac512k = {
 // Unlike the Plus's, the external position ships empty.
 static const floppy_slot_t mac512ke_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K, "External floppy drive", true);
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t mac512ke_roms[] = {
+    {"4d1eeae1", 1}, // Macintosh Plus (Rev 2, Lonely Heifers)
+    {"4d1eeee1", 1}, // Macintosh Plus (Rev 1, Lonely Hearts)
+    {"4d1f8172", 1}, // Macintosh Plus (Rev 3, Loud Harmonicas)
+    {NULL,       0},
+};
+
 const hw_profile_t machine_mac512ke = {
     .name = "Macintosh 512K enhanced",
     .id = "mac512ke",
@@ -1214,6 +1247,7 @@ const hw_profile_t machine_mac512ke = {
     .ram_default = 0x080000, // 512 KB
     .ram_max = 0x080000,
     .rom_size = 0x020000, // 128 KB, the Plus ROM
+    .roms = mac512ke_roms,
     .ram_options = mac512k_ram_options_kb,
     .floppy_slots = mac512ke_floppy_slots,
     .board = &compact_board_512ke,
@@ -1229,6 +1263,12 @@ static const floppy_slot_t se_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K, "Sec
 // this table with the second bay shipping empty, as on the IIx and IIfx.)
 static const floppy_slot_t sefdhd_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_HD, "Second internal floppy drive", false);
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t se_roms[] = {
+    {"b2e362a8", 0}, // Mac SE ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_se = {
     .name = "Macintosh SE",
     .id = "se",
@@ -1238,11 +1278,18 @@ const hw_profile_t machine_se = {
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000,
     .rom_size = 0x040000, // 256 KB
+    .roms = se_roms,
     .ram_options = compact_ram_options_simm_kb,
     .floppy_slots = se_floppy_slots,
     .storage = mac_storage_scsi_hd_bay,
     COMPACT_SCSI_COMMON,
     .board = &compact_board_se,
+};
+
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t sefdhd_roms[] = {
+    {"b306e171", 0}, // Mac SE FDHD ROM
+    {NULL,       0},
 };
 
 const hw_profile_t machine_sefdhd = {
@@ -1254,11 +1301,18 @@ const hw_profile_t machine_sefdhd = {
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000,
     .rom_size = 0x040000, // 256 KB
+    .roms = sefdhd_roms,
     .ram_options = compact_ram_options_simm_kb,
     .floppy_slots = sefdhd_floppy_slots,
     .storage = mac_storage_scsi_hd_bay,
     COMPACT_SCSI_COMMON,
     .board = &compact_board_sefdhd,
+};
+
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t classic_roms[] = {
+    {"a49f9914", 0}, // Macintosh Classic ROM
+    {NULL,       0},
 };
 
 const hw_profile_t machine_classic = {
@@ -1270,6 +1324,7 @@ const hw_profile_t machine_classic = {
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000,
     .rom_size = 0x080000, // 512 KB, the ROM disk in its upper half
+    .roms = classic_roms,
     .ram_options = compact_ram_options_simm_kb,
     .floppy_slots = mac_floppy_slots_ext,
     .storage = mac_storage_scsi_hd_bay,

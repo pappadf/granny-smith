@@ -125,6 +125,23 @@ static DEF_METHOD(probe_map_keys) {
     return val_str(buf);
 }
 
+static const arg_decl_t probe_any_args[] = {
+    {.name = "v", .kind = VK_ANY, .doc = "any value"},
+};
+
+// The kind of the last value `kind` received, and its text when a string
+static char g_kind[16];
+static char g_kind_text[64];
+
+// kind(v): remembers what the runner passed
+static DEF_METHOD(probe_kind) {
+    (void)self;
+    (void)argc;
+    snprintf(g_kind, sizeof g_kind, "%s", value_kind_name(argv[0].kind));
+    snprintf(g_kind_text, sizeof g_kind_text, "%s", argv[0].kind == VK_STRING ? argv[0].s : "");
+    return val_none();
+}
+
 static const member_t probe_members[] = {
     {.kind = MK_ATTR,   .name = "n",     .doc = "n",     .attr = {.type = VK_INT, .get = probe_get_n, .set = probe_set_n}   },
     {.kind = MK_ATTR,   .name = "s",     .doc = "s",     .attr = {.type = VK_STRING, .get = probe_get_s, .set = probe_set_s}},
@@ -148,6 +165,10 @@ static const member_t probe_members[] = {
      .name = "map_keys",
      .doc = "map_keys",
      .method = {.args = probe_map_args, .nargs = 1, .result = VK_STRING, .fn = probe_map_keys}                              },
+    {.kind = MK_METHOD,
+     .name = "kind",
+     .doc = "kind",
+     .method = {.args = probe_any_args, .nargs = 1, .result = VK_NONE, .fn = probe_kind}                                    },
 };
 
 static const class_desc_t probe_class = {
@@ -308,6 +329,25 @@ TEST(test_runner_uses_the_one_lexer) {
     ASSERT_EQ_INT(0, run("pv = 5; assert(not gs.ok(function() gs.shell_line('probe.add $pv+1 2') end))"));
 }
 
+// The shared number words (shell_corpus.h) as an argument: the runner passes
+// a number exactly for the words the highlighter colours as one, and the
+// word's own text otherwise
+TEST(test_runner_number_words) {
+    for (int i = 0; i < SHELL_NUMBERS_N; i++) {
+        const shell_corpus_number_t *c = &k_shell_numbers[i];
+        g_kind[0] = '\0';
+        gs_lua_var_set("WORD", c->word);
+        ASSERT_EQ_INT(0, run("gs.shell_line('probe.kind ' .. vars.WORD)"));
+        bool number = !(strcmp(g_kind, "string") == 0 && strcmp(g_kind_text, c->word) == 0);
+        if (number != c->number)
+            fprintf(stderr, "  word %s: kind %s, want %s\n", c->word, g_kind, c->number ? "a number" : "the text");
+        ASSERT_TRUE(number == c->number);
+    }
+    // `$1F` is hex 0x1F; on an assignment's right-hand side too
+    ASSERT_EQ_INT(0, run("gs.shell_line('probe.add $1F 1'); gs.shell_line('probe.n = 0o17'); assert(probe.n == 15)"));
+    ASSERT_EQ_INT(0, run("gs.shell_line('probe.n = $1F'); assert(probe.n == 31)"));
+}
+
 int main(void) {
     RUN(test_read_and_write_attribute);
     RUN(test_string_enum_bytes);
@@ -324,6 +364,7 @@ int main(void) {
     RUN(test_template_braces_and_cache);
     RUN(test_interrupt_unwinds);
     RUN(test_runner_uses_the_one_lexer);
+    RUN(test_runner_number_words);
     gs_lua_shutdown();
     return 0;
 }

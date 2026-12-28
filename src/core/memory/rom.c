@@ -15,6 +15,7 @@
 #include "rom.h"
 #include "codec.h"
 #include "description.h"
+#include "gs_assert.h"
 #include "host_file.h" // file_write_atomic
 #include "out.h"
 #include "source.h"
@@ -198,8 +199,103 @@ const rom_info_t *rom_identify_data(const uint8_t *data, size_t size, rom_identi
     return info;
 }
 
+// One model a ROM boots: its rank, and its place in the registry, which
+// orders models of equal rank.
+typedef struct {
+    const char *id;
+    int rank;
+    size_t at;
+} rom_model_t;
+
+// The models naming the ROM `id`, sorted by rank then registry order.
+static size_t models_of(const char *id, rom_model_t *out, size_t max) {
+    size_t count = 0, n = 0;
+    const hw_profile_t *const *list = machine_list(&count);
+    for (size_t i = 0; id && i < count; i++) {
+        for (const profile_rom_t *r = list[i]->roms; r && r->id; r++) {
+            if (strcmp(r->id, id) != 0)
+                continue;
+            if (n < max) {
+                size_t j = n++;
+                // insertion sort: a handful of models per ROM
+                while (j > 0 && out[j - 1].rank > r->rank) {
+                    out[j] = out[j - 1];
+                    j--;
+                }
+                out[j] = (rom_model_t){.id = list[i]->id, .rank = r->rank, .at = i};
+            }
+            break;
+        }
+    }
+    return n;
+}
+
+size_t rom_models(const rom_info_t *info, const char **out, size_t max) {
+    rom_model_t m[ROM_MODELS_MAX];
+    size_t n = info ? models_of(info->id, m, ROM_MODELS_MAX) : 0;
+    for (size_t i = 0; out && i < n && i < max; i++)
+        out[i] = m[i].id;
+    if (out && n < max)
+        out[n] = NULL;
+    return n;
+}
+
+bool rom_boots_model(const rom_info_t *info, const char *model_id) {
+    const char *ids[ROM_MODELS_MAX + 1];
+    size_t n = rom_models(info, ids, ROM_MODELS_MAX + 1);
+    for (size_t i = 0; model_id && i < n; i++)
+        if (strcmp(ids[i], model_id) == 0)
+            return true;
+    return false;
+}
+
 bool rom_is_supported(const rom_info_t *info) {
-    return info && info->compatible && info->compatible[0];
+    return rom_models(info, NULL, 0) > 0;
+}
+
+bool rom_models_check(char *why, size_t why_len) {
+    size_t count = 0;
+    const hw_profile_t *const *list = machine_list(&count);
+    for (size_t i = 0; i < count; i++) {
+        for (const profile_rom_t *r = list[i]->roms; r && r->id; r++) {
+            const rom_info_t *info = NULL;
+            for (size_t k = 0; k < rom_table_count && !info; k++)
+                if (strcmp(rom_table[k].id, r->id) == 0)
+                    info = &rom_table[k];
+            if (!info) {
+                snprintf(why, why_len, "%s names ROM %s, which is not in the table", list[i]->id, r->id);
+                return false;
+            }
+            if (info->rom_size != list[i]->rom_size) {
+                snprintf(why, why_len, "%s names ROM %s, which is not its ROM size", list[i]->id, r->id);
+                return false;
+            }
+            rom_model_t m[ROM_MODELS_MAX + 1];
+            size_t n = models_of(r->id, m, ROM_MODELS_MAX + 1);
+            if (n > ROM_MODELS_MAX) {
+                snprintf(why, why_len, "ROM %s boots more than %d models", r->id, ROM_MODELS_MAX);
+                return false;
+            }
+            for (size_t j = 0; j < n; j++) {
+                if (m[j].rank != (int)j) {
+                    snprintf(why, why_len, "ROM %s: the ranks of its models are not 0..%zu", r->id, n - 1);
+                    return false;
+                }
+            }
+            // Two ROMs of one model are told apart by their variant labels,
+            // so every model/ROM pair reads differently in a menu.
+            for (const profile_rom_t *o = r + 1; o->id; o++) {
+                const rom_info_t *other = rom_lookup(o->id, list[i]->rom_size);
+                if (!info->variant || !info->variant[0] || !other || !other->variant ||
+                    strcmp(info->variant, other->variant) == 0) {
+                    snprintf(why, why_len, "%s boots ROMs %s and %s, which no distinct variant labels tell apart",
+                             list[i]->id, r->id, o->id);
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 const char *rom_kind_name(rom_kind_t kind) {
@@ -280,7 +376,7 @@ int rom_probe_file(const char *path, rom_file_info_t *out) {
 
 // Interleave two 8 KB byte-slice chips into a 16-bit-wide ROM image:
 // even bytes ← high-byte chip (D8–D15), odd bytes ← low-byte chip (D0–D7).
-// `out` must hold 2 * min(hi_size, lo_size) bytes. (docs/reference/machines/lisa/lisa.md §16)
+// `out` must hold 2 * min(hi_size, lo_size) bytes. (docs/reference/machines/lisa/lisa.md §15)
 void rom_interleave_pair(const uint8_t *hi, size_t hi_size, const uint8_t *lo, size_t lo_size, uint8_t *out) {
     size_t n = hi_size < lo_size ? hi_size : lo_size;
     for (size_t i = 0; i < n; i++) {
@@ -454,10 +550,10 @@ static DEF_METHOD(rom_method_identify) {
     val_map_put(b, "supported", val_bool(rom_is_supported(fi.info)));
     value_t *compat = NULL;
     size_t n_compat = 0, cap_compat = 0;
-    if (fi.info && fi.info->compatible) {
-        for (const char *const *p = fi.info->compatible; *p; p++)
-            val_list_push(&compat, &n_compat, &cap_compat, val_str(*p));
-    }
+    const char *models[ROM_MODELS_MAX + 1];
+    size_t n_models = rom_models(fi.info, models, ROM_MODELS_MAX + 1);
+    for (size_t i = 0; i < n_models; i++)
+        val_list_push(&compat, &n_compat, &cap_compat, val_str(models[i]));
     val_map_put(b, "compatible", val_list(compat, n_compat));
     val_map_put(b, "name", val_str(fi.info ? fi.info->family_name : ""));
     // What tells this ROM apart from the other ROMs of its models; "" when
@@ -556,6 +652,12 @@ static struct object *s_rom_object = NULL;
 void rom_init(void) {
     if (s_rom_object)
         return;
+    // The profiles' ROM claims are static data: a broken one is a build
+    // defect, said once at start.
+    char why[160] = "";
+    bool ok = rom_models_check(why, sizeof why);
+    GS_ASSERTF(ok, "machine profile ROM table: %s", why);
+    (void)ok;
     s_rom_object = object_new(&rom_class, NULL, "rom");
     if (s_rom_object) {
         object_set_label(s_rom_object, "ROM");

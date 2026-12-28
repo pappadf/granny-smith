@@ -28,8 +28,10 @@
 #include "commands.h"
 #include "gs_lua.h"
 #include "object.h"
+#include "parse.h"
 #include "syntax.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -115,38 +117,49 @@ static bool curly_close(const char *p) {
 
 // === Literals =================================================================
 
-// A number at p (0x…, 0b…, decimal, float with fraction / exponent); the
-// end, or p when there is none.  `1..5` stops before the `..` (Lua's
-// concatenation).
-static const char *number_end(const char *p) {
+// A Lua numeral at p: decimal or `0x` hex, with a fraction and an exponent
+// (`p` for hex).  Lua chunks, and the shell's expressions, which run as Lua,
+// read numbers this way.  The end, or p when there is none.  `1..5` stops
+// before the `..` (Lua's concatenation).
+static const char *lua_number_end(const char *p) {
     const char *q = p;
-    if (q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) {
+    bool hex = q[0] == '0' && (q[1] == 'x' || q[1] == 'X');
+    if (hex)
         q += 2;
-        while (digit(*q) || (*q >= 'a' && *q <= 'f') || (*q >= 'A' && *q <= 'F') || *q == '_')
-            q++;
-        return q;
+    bool any = false;
+    while (hex ? isxdigit((unsigned char)*q) : digit(*q)) {
+        q++;
+        any = true;
     }
-    if (q[0] == '0' && (q[1] == 'b' || q[1] == 'B') && (q[2] == '0' || q[2] == '1')) {
-        q += 2;
-        while (*q == '0' || *q == '1' || *q == '_')
+    if (*q == '.' && (hex ? isxdigit((unsigned char)q[1]) : digit(q[1]))) {
+        q++;
+        while (hex ? isxdigit((unsigned char)*q) : digit(*q)) {
             q++;
-        return q;
+            any = true;
+        }
     }
-    if (!digit(*q))
+    if (!any)
         return p;
-    while (digit(*q) || *q == '_')
-        q++;
-    if (*q == '.' && digit(q[1])) {
-        q++;
-        while (digit(*q))
-            q++;
-    }
-    if ((*q == 'e' || *q == 'E') && (digit(q[1]) || ((q[1] == '+' || q[1] == '-') && digit(q[2])))) {
-        q += 2;
-        while (digit(*q))
-            q++;
+    if (*q == (hex ? 'p' : 'e') || *q == (hex ? 'P' : 'E')) {
+        const char *r = q + 1;
+        if (*r == '+' || *r == '-')
+            r++;
+        if (digit(*r)) {
+            while (digit(*r))
+                r++;
+            q = r;
+        }
     }
     return q;
+}
+
+// A command-line word [s, e) that is one number: it starts with a sign, a
+// digit, or `$` and a digit (a `$` before a name is a binding), and the
+// literal reader takes all of it -- the rule the runner applies to an
+// argument word (gs._literal, parse_number_end).
+static bool shell_number(const char *s, const char *e) {
+    bool starts = digit(*s) || *s == '+' || *s == '-' || (*s == '$' && digit(s[1]));
+    return starts && e > s && parse_number_end(s) == e;
 }
 
 static const char *expr_until(hl_t *h, const char *p, char close);
@@ -355,7 +368,7 @@ static bool literal_index(const char *s, const char *e) {
         }
         return true;
     }
-    return digit(*s) && number_end(s) == e;
+    return digit(*s) && lua_number_end(s) == e;
 }
 
 // The continuation of a path at p (`.seg`, `[index]`, `["key"]`), with
@@ -482,7 +495,7 @@ static const char *expr_body(hl_t *h, const char *p, char close) {
         } else if (curly_open(p)) {
             p = dq_string(h, p, true);
         } else if (digit(c)) {
-            const char *e = number_end(p);
+            const char *e = lua_number_end(p);
             emit(h, p, e, "number");
             p = e;
         } else if (c == '$') {
@@ -554,7 +567,7 @@ static const char *arg_value(hl_t *h, const char *p, const arg_decl_t *decl) {
         return sq_string(h, p);
     if (curly_open(p))
         return dq_string(h, p, true);
-    if (c == '$')
+    if (c == '$' && !digit(p[1]))
         return binding(h, p);
     if (c == '(') {
         emit(h, p, p + 1, "operator");
@@ -566,7 +579,7 @@ static const char *arg_value(hl_t *h, const char *p, const arg_decl_t *decl) {
         return q;
     }
     const char *e = script_arg_end(p, h->limit, NULL);
-    if (number_end(p) == e && e > p)
+    if (shell_number(p, e))
         emit(h, p, e, "number");
     else if (word_is(p, e, "true") || word_is(p, e, "false") || word_is(p, e, "none"))
         emit(h, p, e, "keyword");
@@ -610,9 +623,18 @@ static bool attr_enum(node_t n, const char *s, const char *e) {
 }
 
 // The right-hand side of an assignment: an enum attribute's bare value
-// word is an enum, anything else an expression.
+// word is an enum, a number the literal reader takes whole is a number (the
+// runner reads one when Lua cannot: `0o17`, `17u`, `$1F`), anything else an
+// expression.
 static void rhs(hl_t *h, const char *p, node_t target) {
     p = skip_ws(h, p);
+    if (digit(*p) || (*p == '$' && digit(p[1]))) {
+        const char *e = parse_number_end(p);
+        if (e > p && at_end(h, skip_ws(h, e))) {
+            emit(h, p, e, "number");
+            return;
+        }
+    }
     if (script_ident_start(*p)) {
         const char *e = ident_end(p);
         if (attr_enum(target, p, e) && at_end(h, skip_ws(h, e))) {
@@ -656,7 +678,7 @@ static void statement(hl_t *h, const script_stmt_t *c) {
         if (*c->head == '$') {
             binding(h, c->head);
             emit(h, c->eq, c->eq + 1, "operator");
-            expr_until(h, c->rest, '\0');
+            rhs(h, c->rest, (node_t){0});
         } else {
             node_t n = {0};
             path(h, c->head, &n);
@@ -781,7 +803,7 @@ static void lua_code(hl_t *h, const char *p) {
             e = long_end(p, long_level(p));
             emit(h, p, e, "string");
         } else if (digit(c) || (c == '.' && digit(p[1]))) {
-            e = number_end(p);
+            e = lua_number_end(p);
             if (e == p)
                 e = p + 1;
             emit(h, p, e, "number");

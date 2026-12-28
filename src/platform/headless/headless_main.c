@@ -1485,29 +1485,21 @@ int main(int argc, char *argv[]) {
         goto out;
     }
 
-    // Resolve target machine: model= overrides; else use the first entry in
-    // the ROM's compatible list (the family default, e.g. SE/30 for Universal).
+    // Resolve target machine: model= overrides; else the ROM's first model
+    // (its rank-0 model, e.g. SE/30 for Universal).
+    const char *models[ROM_MODELS_MAX + 1];
+    size_t n_models = rom_models(rom_fi.info, models, ROM_MODELS_MAX + 1);
     const char *target_model = a.model_override;
     if (!target_model) {
-        target_model = rom_fi.info->compatible[0];
-    } else {
-        // Validate that the override is in the compatibility list.
-        bool ok = false;
-        for (const char *const *p = rom_fi.info->compatible; *p; p++) {
-            if (strcmp(*p, target_model) == 0) {
-                ok = true;
-                break;
-            }
-        }
-        if (!ok) {
-            fprintf(stderr, "Error: model=%s is not compatible with this ROM (%s).\n", target_model,
-                    rom_fi.info->family_name);
-            fprintf(stderr, "Compatible models:");
-            for (const char *const *p = rom_fi.info->compatible; *p; p++)
-                fprintf(stderr, " %s", *p);
-            fprintf(stderr, "\n");
-            goto out;
-        }
+        target_model = models[0];
+    } else if (!rom_boots_model(rom_fi.info, target_model)) {
+        fprintf(stderr, "Error: model=%s is not compatible with this ROM (%s).\n", target_model,
+                rom_fi.info->family_name);
+        fprintf(stderr, "Compatible models:");
+        for (size_t i = 0; i < n_models; i++)
+            fprintf(stderr, " %s", models[i]);
+        fprintf(stderr, "\n");
+        goto out;
     }
 
     const hw_profile_t *profile = machine_find(target_model);

@@ -7,7 +7,7 @@ through `via_strobed_port` (`src/core/peripherals/via.c`). Hardware
 reference: [profile.md](../../../reference/machines/lisa/profile.md) (§2 the
 connector and 6522 wiring, §3 the handshake and block I/O, §3.3 the
 device-info block) and [lisa.md](../../../reference/machines/lisa/lisa.md)
-§10 and §14. The protocol below is verified against the rev-H boot ROM's
+§9 and §13. The protocol below is verified against the rev-H boot ROM's
 driver (`PROINIT`, `FINDD2`, `WFBSY`/`WFNBSY`, `SENDRSP`, `STRTRD`/`STAT01`,
 `READIT`, `DOCRES`) and the Lisa OS's ProFile driver.
 

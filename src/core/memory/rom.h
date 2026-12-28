@@ -30,9 +30,10 @@ struct object;
 //           64-bit sum (4 MiB Old World images)     64-bit sum over the whole image
 //   LISA    %04x of the check word at $3FFE         the boot ROM's rotating sum
 //
-// One table (rom_table.c) lists every ROM we know about.  A row's
-// `compatible` list names the emulated models it boots; an empty list is a
-// real ROM for a machine Granny Smith does not emulate.
+// One table (rom_table.c) lists every ROM we know about.  The emulated
+// models a ROM boots are the machine profiles that name its id
+// (hw_profile_t.roms), in the order their ranks give (rom_models); a ROM no
+// profile names is a real ROM for a machine Granny Smith does not emulate.
 
 // Which checksum layout an image carries (a content rule, not a table lookup).
 typedef enum {
@@ -52,7 +53,6 @@ typedef enum {
 // One ROM we know about.
 typedef struct rom_info {
     const char *family_name; // Human-readable ("Universal IIx/IIcx/SE/30 ROM")
-    const char *const *compatible; // NULL-terminated emulated model_ids; empty = not emulated
     const char *id; // Content id, lowercase hex (see above)
     // Sizes here are of the FILE (host bytes), so size_t like every other
     // host buffer size in this header; sizes on the guest bus (the memory
@@ -96,8 +96,24 @@ const rom_info_t *rom_lookup_other_size(const char *id, size_t size);
 // `out` may be NULL.  Returns the row, or NULL if the ROM is not known.
 const rom_info_t *rom_identify_data(const uint8_t *data, size_t size, rom_identity_t *out);
 
+// The most emulated models one ROM boots.
+#define ROM_MODELS_MAX 8
+
+// The ids of the emulated models `info` boots, by rank (profile_rom_t): the
+// first is the model a caller that names none gets.  Writes up to `max` into
+// `out` (NULL-terminated when room is left) and returns how many there are.
+size_t rom_models(const rom_info_t *info, const char **out, size_t max);
+
+// True when `model_id` is one of the models `info` boots.
+bool rom_boots_model(const rom_info_t *info, const char *model_id);
+
 // True when a known ROM boots at least one emulated model.
 bool rom_is_supported(const rom_info_t *info);
+
+// Check the profiles' ROM claims against the table: every id a profile names
+// is a row, and each ROM's ranks run 0, 1, 2, ... without a repeat.  True
+// when they hold; else false with the first failure in `why`.
+bool rom_models_check(char *why, size_t why_len);
 
 // Short name of a kind: "mac68k", "ppc", "lisa", or "" for ROM_KIND_NONE.
 const char *rom_kind_name(rom_kind_t kind);

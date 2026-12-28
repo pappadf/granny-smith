@@ -156,8 +156,11 @@ once (`gs.classify`, nothing evaluated):
    `"..."` with `${expr}` filled from the globals (a template slot, like a
    logpoint's `message`, keeps its text raw), `'raw'`, `(lua expr)`,
    `$alias` (with a path continuation), and bare words -- `true`, `false`,
-   `none`, numbers (`0x10`, `-3`, `1.5`), else strings; a `{name=value,
-   ...}` map is one word.  A `#` or `--` at the start or after a blank,
+   `none`, numbers (`0x10`, `-3`, `1.5`, `0o17`, `17u`, `$1F`: the literal
+   parser's grammar, `src/core/object/parse.c`), else strings; a
+   `{name=value, ...}` map is one word.  A `$` before a digit is a hex
+   number, before a name an alias or binding.  On an assignment's
+   right-hand side the literal parser reads what Lua cannot (`= 0o17`).  A `#` or `--` at the start or after a blank,
    outside quotes, starts a comment; a backslash escapes the next byte,
    inside quotes or not.
 
@@ -166,8 +169,10 @@ once (`gs.classify`, nothing evaluated):
    `gs.shell_line` asks it (`gs._lex`, `gs._args`) and only evaluates the
    words it is given, and the highlighter and completion read lines with
    the same functions, so a line colours and completes as it runs.  The
-   shared corpus `tests/unit/support/shell_corpus.h` pins the split; both
-   the C suite (`shell_highlight`) and the runner's (`lua_bridge`) check it.
+   shared corpus `tests/unit/support/shell_corpus.h` pins the split and
+   which words are numbers (`parse_number_end`, the literal parser's own
+   span); both the C suite (`shell_highlight`) and the runner's
+   (`lua_bridge`) check it.
 2. Anything else is **Lua**: tried as `return <line>` first, so an
    expression prints its results (`machine.cpu.pc + 4`), then as a
    statement.  `$name` in a Lua line reads the alias of that name (`$pc`),
