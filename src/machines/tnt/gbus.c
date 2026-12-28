@@ -407,11 +407,6 @@ static DEF_GETTER(board_attr_breg2) {
     return val_uint(2, breg2_value((tnt_gbus_t *)object_data(self)));
 }
 
-static DEF_GETTER(board_attr_two_supplies) {
-    const tnt_gbus_t *g = object_data(self);
-    return val_bool(g->two_supplies);
-}
-
 static DEF_GETTER(board_attr_parity) {
     return val_bool(((const tnt_gbus_t *)object_data(self))->desc->has_parity);
 }
@@ -422,11 +417,6 @@ static DEF_GETTER(board_attr_l2_kb) {
 
 static DEF_GETTER(board_attr_bus_hz) {
     return val_uint(4, ((const tnt_gbus_t *)object_data(self))->desc->bus_hz);
-}
-
-static DEF_GETTER(board_attr_doorbell) {
-    tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
-    return val_uint(4, g->doorbell);
 }
 
 #define BOARD_ENV_MEMBER(attr_name, fn, attr_doc)                                                                      \
@@ -489,7 +479,7 @@ static const member_t tnt_gbus_members[] = {
     {.kind = MK_ATTR,
      .name = "two_supplies",
      .doc = "TwoSuppliesH — redundant power supplies fitted (the 700)",
-     .attr = {.type = VK_BOOL, .get = board_attr_two_supplies, .set = NULL}                  },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(tnt_gbus_t, two_supplies), .set = NULL}          },
     {.kind = MK_ATTR,
      .name = "parity",
      .doc = "Parity DRAM fitted (selects 60 ns rather than 70 ns timing)",
@@ -513,7 +503,7 @@ static const member_t tnt_gbus_members[] = {
     {.kind = MK_ATTR,
      .name = "doorbell",
      .doc = "Accesses to the Ethernet PROM space — the SecToPri_Int doorbell",
-     .attr = {.type = VK_UINT, .get = board_attr_doorbell, .set = NULL}                      },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(tnt_gbus_t, doorbell), .set = NULL}               },
 };
 
 // The GBUS island's block.

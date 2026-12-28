@@ -1583,10 +1583,6 @@ static DEF_METHOD(regs_method_pll) {
         return val_err("regs.pll: index must be 0..$3F");
     return val_uint(4, c->pll[idx]);
 }
-static DEF_GETTER(regs_attr_vram) {
-    rage128_t *c = node_card(self);
-    return val_uint(4, c ? c->vram_size : 0);
-}
 static DEF_GETTER(regs_attr_crtc_gen) {
     rage128_t *c = node_card(self);
     return val_uint(4, c ? c->reg[R_CRTC_GEN_CNTL / 4] : 0);
@@ -1600,19 +1596,6 @@ static DEF_GETTER(regs_attr_microcode) {
     rage128_t *c = node_card(self);
     return val_str(c ? r128_cce_microcode_name(c) : "none");
 }
-static DEF_GETTER(regs_attr_prims3d) {
-    rage128_t *c = node_card(self);
-    return val_uint(8, c ? c->prims3d : 0);
-}
-static DEF_GETTER(regs_attr_flips) {
-    rage128_t *c = node_card(self);
-    return val_uint(8, c ? c->diag.flips : 0);
-}
-static DEF_GETTER(regs_attr_cce_packets) {
-    rage128_t *c = node_card(self);
-    return val_uint(8, c ? c->cce.packets : 0);
-}
-
 static DEF_GETTER(regs_attr_raster) {
     rage128_t *c = node_card(self);
     return val_str(c && c->gpu ? "webgpu" : "sw");
@@ -1620,10 +1603,6 @@ static DEF_GETTER(regs_attr_raster) {
 static DEF_GETTER(regs_attr_gpu_engaged) {
     rage128_t *c = node_card(self);
     return val_bool(c && r128_gpu_engaged(c->gpu));
-}
-static DEF_GETTER(regs_attr_gpu_presenting) {
-    rage128_t *c = node_card(self);
-    return val_bool(c && c->display.presented_externally);
 }
 static DEF_GETTER(regs_attr_gpu_stats) {
     rage128_t *c = node_card(self);
@@ -1642,7 +1621,7 @@ static const member_t regs_members[] = {
     {.kind = MK_ATTR,
      .name = "vram_size",
      .doc = "Bytes of video memory on this card",
-     .attr = {.type = VK_UINT, .get = regs_attr_vram}                                        },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(rage128_t, vram_size)}                            },
     {.kind = MK_ATTR,
      .name = "crtc_gen_cntl",
      .doc = "CRTC_GEN_CNTL: pixel width, extended display and CRTC enables",
@@ -1658,15 +1637,15 @@ static const member_t regs_members[] = {
     {.kind = MK_ATTR,
      .name = "cce_packets",
      .doc = "CCE command packets executed since reset",
-     .attr = {.type = VK_UINT, .get = regs_attr_cce_packets}                                 },
+     .attr = {.type = VK_UINT, OBJ_U64_GET(rage128_t, cce.packets)}                          },
     {.kind = MK_ATTR,
      .name = "prims3d",
      .doc = "3D primitives the engine has rasterised since reset",
-     .attr = {.type = VK_UINT, .get = regs_attr_prims3d}                                     },
+     .attr = {.type = VK_UINT, OBJ_U64_GET(rage128_t, prims3d)}                              },
     {.kind = MK_ATTR,
      .name = "flips",
      .doc = "Page flips: CRTC_OFFSET changes that took effect (a double-buffered game's frames)",
-     .attr = {.type = VK_UINT, .get = regs_attr_flips}                                       },
+     .attr = {.type = VK_UINT, OBJ_U64_GET(rage128_t, diag.flips)}                           },
     {.kind = MK_ATTR,
      .name = "raster",
      .doc = "The 3D rasteriser in use: sw (exact) or webgpu (the host GPU; pci_option \"raster=...\")",
@@ -1678,7 +1657,7 @@ static const member_t regs_members[] = {
     {.kind = MK_ATTR,
      .name = "gpu_presenting",
      .doc = "True while the WebGPU takeover shows the frames itself (the scanout is a GPU surface)",
-     .attr = {.type = VK_BOOL, .get = regs_attr_gpu_presenting}                              },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(rage128_t, display.presented_externally)}        },
     {.kind = MK_ATTR,
      .name = "gpu_stats",
      .doc = "The WebGPU takeover's counters, one line",

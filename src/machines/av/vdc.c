@@ -458,16 +458,6 @@ static DEF_GETTER(videoin_attr_connected) {
     return val_bool(vdc ? av_vdc_connected(vdc) : false);
 }
 
-static DEF_GETTER(videoin_attr_capturing) {
-    av_vdc_t *vdc = vdc_self(self);
-    return val_bool(vdc && vdc->clock_on);
-}
-
-static DEF_GETTER(videoin_attr_fields) {
-    av_vdc_t *vdc = vdc_self(self);
-    return val_uint(8, vdc ? vdc->fields : 0);
-}
-
 static DEF_METHOD(videoin_method_pattern) {
     av_vdc_t *vdc = vdc_self(self);
     if (!vdc)
@@ -515,11 +505,11 @@ static const member_t videoin_members[] = {
      .name = "capturing",
      .flags = M_CAT_ADVANCED,
      .doc = "True while the guest runs the capture clock: the host camera is attached only then",
-     .attr = {.type = VK_BOOL, .get = videoin_attr_capturing, .set = NULL}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_vdc_t, clock_on), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fields",
      .doc = "Fields the capture engine has written since power-on",
-     .attr = {.type = VK_UINT, .get = videoin_attr_fields, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U64_GET(av_vdc_t, fields), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "pattern",
      .doc = "Select the built-in deterministic test pattern as the source",

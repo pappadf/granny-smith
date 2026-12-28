@@ -204,26 +204,6 @@ static DEF_GETTER(lcd_attr_text) {
     return val_str(buf);
 }
 
-static DEF_GETTER(lcd_attr_cursor) {
-    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
-    return val_uint(1, l ? l->addr : 0);
-}
-
-static DEF_GETTER(lcd_attr_writes) {
-    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
-    return val_uint(4, l ? l->writes : 0);
-}
-
-static DEF_GETTER(lcd_attr_commands) {
-    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
-    return val_uint(4, l ? l->commands : 0);
-}
-
-static DEF_GETTER(lcd_attr_on) {
-    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
-    return val_bool(l && l->display_on);
-}
-
 static DEF_METHOD(lcd_method_line) {
     const tnt_lcd_t *l = object_data(self);
     if (argc < 1)
@@ -249,19 +229,19 @@ static const member_t tnt_lcd_members[] = {
     {.kind = MK_ATTR,
      .name = "cursor",
      .doc = "The controller's address counter (DDRAM address)",
-     .attr = {.type = VK_UINT, .get = lcd_attr_cursor, .set = NULL}                           },
+     .attr = {.type = VK_UINT, OBJ_U8_GET(tnt_lcd_t, addr), .set = NULL}                      },
     {.kind = MK_ATTR,
      .name = "writes",
      .doc = "Character writes to the data register since power-on",
-     .attr = {.type = VK_UINT, .get = lcd_attr_writes, .set = NULL}                           },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(tnt_lcd_t, writes), .set = NULL}                   },
     {.kind = MK_ATTR,
      .name = "commands",
      .doc = "Command-register writes since power-on",
-     .attr = {.type = VK_UINT, .get = lcd_attr_commands, .set = NULL}                         },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(tnt_lcd_t, commands), .set = NULL}                 },
     {.kind = MK_ATTR,
      .name = "on",
      .doc = "Display enabled (HD44780 display on/off control)",
-     .attr = {.type = VK_BOOL, .get = lcd_attr_on, .set = NULL}                               },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(tnt_lcd_t, display_on), .set = NULL}              },
     {.kind = MK_METHOD,
      .name = "line",
      .doc = "One display line as a string (0 = top)",

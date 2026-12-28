@@ -768,6 +768,22 @@ value_t obj_u64_field_get(struct object *self, const member_t *m);
     }
 #define OBJ_U64_FIELD(block_type, field, doc_text) OBJ_U64_FIELD_WITH(block_type, field, doc_text, obj_u64_field_get)
 
+// The offset of an unsigned `w`-byte field, checked at compile time: its
+// width, and that it is unsigned (a bool or an unsigned integer), since the
+// getters read it zero-extended.  OBJ_FIELD_OFFSET_SIGNED is the same for a
+// signed field, which OBJ_INT_GET reads sign-extended.
+#define OBJ_FIELD_CHECK_(block_type, field, w, is_signed)                                                              \
+    (0 *                                                                                                               \
+     sizeof(                                                                                                           \
+         char[(sizeof(((block_type *)0)->field) == (w) &&                                                              \
+               (((__typeof__(((block_type *)0)->field))-1 > (__typeof__(((block_type *)0)->field))0) != (is_signed)))  \
+                  ? 1                                                                                                  \
+                  : -1]))
+#define OBJ_FIELD_OFFSET_W(block_type, field, w)                                                                       \
+    (offsetof(block_type, field) + OBJ_FIELD_CHECK_(block_type, field, w, 0))
+#define OBJ_FIELD_OFFSET_SIGNED(block_type, field, w)                                                                  \
+    (offsetof(block_type, field) + OBJ_FIELD_CHECK_(block_type, field, w, 1))
+
 // The same for a uint32_t field (a register file): a 4-byte VK_UINT read at
 // the member's offset, 0 when the object has no block.  OBJ_U32_GET is the
 // .attr fragment, for a member table that spells out its other fields;
@@ -776,8 +792,7 @@ value_t obj_u64_field_get(struct object *self, const member_t *m);
 value_t obj_u32_at(const void *block, const member_t *m);
 value_t obj_u32_field_get(struct object *self, const member_t *m);
 
-#define OBJ_U32_OFFSET(block_type, field)                                                                              \
-    (offsetof(block_type, field) + 0 * sizeof(char[sizeof(((block_type *)0)->field) == 4 ? 1 : -1]))
+#define OBJ_U32_OFFSET(block_type, field) OBJ_FIELD_OFFSET_W(block_type, field, 4)
 #define OBJ_U32_GET(block_type, field)                                                                                 \
     .get = obj_u32_field_get, .user_data = (const void *)(uintptr_t)OBJ_U32_OFFSET(block_type, field)
 #define OBJ_U32_FIELD(block_type, field, doc_text, pflags)                                                             \
@@ -795,17 +810,60 @@ value_t obj_u32_field_get(struct object *self, const member_t *m);
 value_t obj_u16_field_get(struct object *self, const member_t *m);
 value_t obj_u8_field_get(struct object *self, const member_t *m);
 
-#define OBJ_FIELD_OFFSET_W(block_type, field, w)                                                                       \
-    (offsetof(block_type, field) + 0 * sizeof(char[sizeof(((block_type *)0)->field) == (w) ? 1 : -1]))
 #define OBJ_U16_GET(block_type, field)                                                                                 \
     .get = obj_u16_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 2)
 #define OBJ_U8_GET(block_type, field)                                                                                  \
     .get = obj_u8_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 1)
 
-// A `bool` field, read as VK_BOOL (OBJ_BOOL_GET); its width is checked as 1.
+// A `bool` (or one-byte flag) field, read as VK_BOOL, true when not zero
+// (OBJ_BOOL_GET); its width is checked as 1.
 value_t obj_bool_field_get(struct object *self, const member_t *m);
 #define OBJ_BOOL_GET(block_type, field)                                                                                \
     .get = obj_bool_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 1)
+
+// The .attr fragment over a uint64_t field (a counter outside a counter
+// block): an 8-byte VK_UINT, as OBJ_U64_FIELD reads one.
+#define OBJ_U64_GET(block_type, field)                                                                                 \
+    .get = obj_u64_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 8)
+
+// The .attr fragment over an `int` field (an id, a signed level): VK_INT,
+// read sign-extended, 0 when the object has no block.
+value_t obj_int_field_get(struct object *self, const member_t *m);
+#define OBJ_INT_GET(block_type, field)                                                                                 \
+    .get = obj_int_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_SIGNED(block_type, field, 4)
+
+// Any integer field read at a value width of its own (a byte counter shown as
+// a 4-byte value, a size_t as 4 bytes) or as a flag: the field's offset, width
+// and signedness described once, in a descriptor the member points at.
+// OBJ_UINT_GET_W reads it as VK_UINT of `w` bytes, converted as C converts it
+// to uint64_t; OBJ_FLAG_GET as VK_BOOL, true when not zero.  Both read 0 when
+// the object has no block.  The field must be 1, 2, 4 or 8 bytes wide.
+typedef struct obj_field {
+    uint32_t offset; // in the object's block
+    uint8_t size; // the field's width in bytes
+    uint8_t width; // the value's width (OBJ_UINT_GET_W)
+    bool is_signed; // read sign-extended
+} obj_field_t;
+value_t obj_field_uint_get(struct object *self, const member_t *m);
+value_t obj_field_flag_get(struct object *self, const member_t *m);
+
+#define OBJ_FIELD_SIZE_(block_type, field) sizeof(((block_type *)0)->field)
+#define OBJ_FIELD_DESC_(block_type, field)                                                                             \
+    .offset = offsetof(block_type, field),                                                                             \
+    .size = OBJ_FIELD_SIZE_(block_type, field) +                                                                       \
+            0 * sizeof(char[(OBJ_FIELD_SIZE_(block_type, field) & (OBJ_FIELD_SIZE_(block_type, field) - 1)) == 0 &&    \
+                                    OBJ_FIELD_SIZE_(block_type, field) <= 8                                            \
+                                ? 1                                                                                    \
+                                : -1]),                                                                                \
+    .is_signed = !((__typeof__(((block_type *)0)->field))-1 > (__typeof__(((block_type *)0)->field))0)
+#define OBJ_UINT_GET_W(block_type, field, w)                                                                           \
+    .get = obj_field_uint_get, .user_data = &(const obj_field_t) {                                                     \
+        OBJ_FIELD_DESC_(block_type, field), .width = (w)                                                               \
+    }
+#define OBJ_FLAG_GET(block_type, field)                                                                                \
+    .get = obj_field_flag_get, .user_data = &(const obj_field_t) {                                                     \
+        OBJ_FIELD_DESC_(block_type, field)                                                                             \
+    }
 
 // Whole read-only members over a 16-bit, an 8-bit and a bool field, named
 // after the field, as OBJ_U32_FIELD is for a 32-bit one: the trivial getter

@@ -1442,12 +1442,6 @@ static DEF_GETTER(ppc_attr_instr_count) {
     return val_uint(8, cpu_instr_count());
 }
 
-// `cpu.reset_pending` -- a power-on's reset not yet taken (ppc_t).
-static DEF_GETTER(ppc_attr_reset_pending) {
-    ppc_t *p = object_data(self);
-    return val_bool(p && p->reset_pending);
-}
-
 // `machine.cpu.frame([addr], [count], [before])` -- this CPU's debug frame,
 // the contract every CPU-like object shares (debug_frame_build; debug.frame
 // is the same call).
@@ -1499,7 +1493,7 @@ static const member_t ppc_members[] = {
      .attr = {.type = VK_UINT, .get = ppc_attr_instr_count}},
     {.kind = MK_ATTR, .name = "reset_pending", .flags = M_CAT_ADVANCED,
      .doc = "True from a power-on until the core next runs and takes its reset",
-     .attr = {.type = VK_BOOL, .get = ppc_attr_reset_pending}},
+     .attr = {.type = VK_BOOL, OBJ_FLAG_GET(ppc_t, reset_pending)}},
     {.kind = MK_METHOD, .name = "frame", .examples = EXAMPLES("machine.cpu.frame", "machine.cpu.frame 0xfff00100 16"),
      .doc = "The CPU's debug frame: registers, a disassembly window and per-row translation",
      .method = {.result_doc = "{arch, pc, regs, rows, fpu?}", .args = debug_frame_args, .nargs = DEBUG_FRAME_NARGS, .result = VK_MAP, .fn = ppc_method_frame}},

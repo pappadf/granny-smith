@@ -846,25 +846,19 @@ static DEF_GETTER(psc_attr_level_ier) {
     return val_list(items, 4);
 }
 
-static DEF_GETTER(psc_attr_sint_active) {
-    value_t v = val_uint(1, ((const av_psc_t *)object_data(self))->sint_active);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
 static const member_t psc_members[] = {
     IRQ_CONTROLLER_MEMBERS(&psc_irq_ops){.kind = MK_ATTR,
                                          .name = "level_pending",
                                          .doc = "L3-L6 source registers, unmasked, index 0 = L3",
-                                         .attr = {.type = VK_LIST, .get = psc_attr_level_pending, .set = NULL}                               },
+                                         .attr = {.type = VK_LIST, .get = psc_attr_level_pending, .set = NULL}                                     },
     {.kind = MK_ATTR,
                                          .name = "level_ier",
                                          .doc = "L3-L6 enable registers, index 0 = L3",
-                                         .attr = {.type = VK_LIST, .get = psc_attr_level_ier, .set = NULL}                                   },
+                                         .attr = {.type = VK_LIST, .get = psc_attr_level_ier, .set = NULL}                                         },
     {.kind = MK_ATTR,
                                          .name = "sint_active",
                                          .doc = "SInt slot sources currently asserting (aggregated onto VIA2 CA1)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = psc_attr_sint_active, .set = NULL}},
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(av_psc_t, sint_active), .set = NULL}},
 };
 
 // Power-on: its sound engine's frame clock runs (a power cycle leaves it

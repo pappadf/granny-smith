@@ -500,13 +500,64 @@ DEF_GETTER(obj_u8_field_get) {
     return val_uint(1, v);
 }
 
-// A bool field of the object's block (OBJ_BOOL_GET)
+// A bool (or one-byte flag) field of the object's block (OBJ_BOOL_GET):
+// true when it is not zero
 DEF_GETTER(obj_bool_field_get) {
     const void *block = object_data(self);
-    bool v = false;
+    uint8_t v = 0;
     if (block)
         memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
-    return val_bool(v);
+    return val_bool(v != 0);
+}
+
+// An int field of the object's block (OBJ_INT_GET)
+DEF_GETTER(obj_int_field_get) {
+    const void *block = object_data(self);
+    int32_t v = 0;
+    if (block)
+        memcpy(&v, (const uint8_t *)block + (size_t)(uintptr_t)m->attr.user_data, sizeof(v));
+    return val_int(v);
+}
+
+// The field an obj_field_t describes, as C converts it to a 64-bit value:
+// sign-extended when the field is signed.  0 when there is no block.
+static uint64_t obj_field_read(const void *block, const obj_field_t *f) {
+    if (!block)
+        return 0;
+    const uint8_t *p = (const uint8_t *)block + f->offset;
+    switch (f->size) {
+    case 1: {
+        uint8_t v;
+        memcpy(&v, p, 1);
+        return f->is_signed ? (uint64_t)(int64_t)(int8_t)v : v;
+    }
+    case 2: {
+        uint16_t v;
+        memcpy(&v, p, 2);
+        return f->is_signed ? (uint64_t)(int64_t)(int16_t)v : v;
+    }
+    case 4: {
+        uint32_t v;
+        memcpy(&v, p, 4);
+        return f->is_signed ? (uint64_t)(int64_t)(int32_t)v : v;
+    }
+    default: {
+        uint64_t v;
+        memcpy(&v, p, 8);
+        return v;
+    }
+    }
+}
+
+// A field at a value width of its own (OBJ_UINT_GET_W)
+DEF_GETTER(obj_field_uint_get) {
+    const obj_field_t *f = m->attr.user_data;
+    return val_uint(f->width, obj_field_read(object_data(self), f));
+}
+
+// A field as a flag (OBJ_FLAG_GET)
+DEF_GETTER(obj_field_flag_get) {
+    return val_bool(obj_field_read(object_data(self), m->attr.user_data) != 0);
 }
 
 struct object *object_parent(struct object *o) {

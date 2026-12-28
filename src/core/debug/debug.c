@@ -1844,16 +1844,6 @@ static DEF_SETTER(bp_attr_enabled_set) {
     return val_none();
 }
 
-static DEF_GETTER(bp_attr_hit_count) {
-    breakpoint_t *bp = bp_from(self);
-    return val_uint(4, bp->hit_count);
-}
-
-static DEF_GETTER(bp_attr_id) {
-    breakpoint_t *bp = bp_from(self);
-    return val_int(bp->id);
-}
-
 static DEF_METHOD(bp_method_remove) {
     breakpoint_t *bp = bp_from(self);
     if (!bp)
@@ -1889,11 +1879,11 @@ static const member_t bp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "hit_count",
      .doc = "Times this breakpoint has fired since it was added",
-     .attr = {.type = VK_UINT, .get = bp_attr_hit_count, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(breakpoint_t, hit_count), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "id",
      .doc = "Stable identifier; survives the removal of other breakpoints (indices do not)",
-     .attr = {.type = VK_INT, .get = bp_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(breakpoint_t, id), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "remove",
      .doc = "Remove this breakpoint",
@@ -1980,10 +1970,6 @@ static DEF_GETTER(lpe_attr_record_kind) {
     int idx = lp->ev_kind == LOG_STATE ? 1 : lp->ev_kind == LOG_COUNTER ? 2 : 0;
     return val_enum(idx, lp_kind_values, 3);
 }
-static DEF_GETTER(lpe_attr_level) {
-    logpoint_t *lp = lp_from(self);
-    return val_int(lp->level);
-}
 static DEF_GETTER(lpe_attr_name) {
     logpoint_t *lp = lp_from(self);
     return val_str(lp->name ? lp->name : "logpoint");
@@ -1992,14 +1978,6 @@ static DEF_GETTER(lpe_attr_message) {
     logpoint_t *lp = lp_from(self);
     const char *s = lp->message;
     return val_str(s ? s : "");
-}
-static DEF_GETTER(lpe_attr_hit_count) {
-    logpoint_t *lp = lp_from(self);
-    return val_uint(4, lp->hit_count);
-}
-static DEF_GETTER(lpe_attr_id) {
-    logpoint_t *lp = lp_from(self);
-    return val_int(lp->id);
 }
 static DEF_METHOD(lpe_method_remove) {
     logpoint_t *lp = lp_from(self);
@@ -2034,7 +2012,7 @@ static const member_t lp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "Log level each fire is emitted at",
-     .attr = {.type = VK_INT, .get = lpe_attr_level, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(logpoint_t, level), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "name",
      .doc = "The records' event name (name=); \"logpoint\" when not given",
@@ -2046,11 +2024,11 @@ static const member_t lp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "hit_count",
      .doc = "Times this logpoint has fired since it was added",
-     .attr = {.type = VK_UINT, .get = lpe_attr_hit_count, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(logpoint_t, hit_count), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "id",
      .doc = "Stable identifier; survives the removal of other logpoints (indices do not)",
-     .attr = {.type = VK_INT, .get = lpe_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(logpoint_t, id), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "remove",
      .doc = "Remove this logpoint",
@@ -2117,11 +2095,11 @@ static const member_t wp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "hit_count",
      .doc = "Times this watchpoint has fired since it was added",
-     .attr = {.type = VK_UINT, .get = lpe_attr_hit_count, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(logpoint_t, hit_count), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "id",
      .doc = "Stable identifier; survives the removal of other watchpoints (indices do not)",
-     .attr = {.type = VK_INT, .get = lpe_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(logpoint_t, id), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "remove",
      .doc = "Remove this watchpoint",

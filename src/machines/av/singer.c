@@ -867,16 +867,6 @@ static DEF_SETTER(ain_attr_gain_set) {
     return val_none();
 }
 
-static DEF_GETTER(ain_attr_samples) {
-    av_singer_t *s = singer_self(self);
-    return val_uint(8, s ? s->ain_samples : 0);
-}
-
-static DEF_GETTER(ain_attr_position) {
-    av_singer_t *s = singer_self(self);
-    return val_uint(4, s ? s->wav_pos : 0);
-}
-
 static DEF_METHOD(ain_method_load) {
     av_singer_t *s = singer_self(self);
     if (!s || argc < 1)
@@ -909,11 +899,6 @@ static DEF_METHOD(ain_method_inject) {
     return val_uint(4, s->wav_frames);
 }
 
-static DEF_GETTER(ain_attr_advise_get) {
-    av_singer_t *s = singer_self(self);
-    return val_bool(s && s->ain_advise);
-}
-
 static DEF_SETTER(ain_attr_advise_set) {
     av_singer_t *s = singer_self(self);
     if (!s) {
@@ -928,11 +913,6 @@ static DEF_SETTER(ain_attr_advise_set) {
     return val_none();
 }
 
-static DEF_GETTER(ain_attr_monitor_get) {
-    av_singer_t *s = singer_self(self);
-    return val_bool(s && s->ain_monitor);
-}
-
 static DEF_SETTER(ain_attr_monitor_set) {
     av_singer_t *s = singer_self(self);
     if (!s)
@@ -940,16 +920,6 @@ static DEF_SETTER(ain_attr_monitor_set) {
     s->ain_monitor = in.b ? 1 : 0;
     value_free(&in);
     return val_none();
-}
-
-static DEF_GETTER(ain_attr_level) {
-    av_singer_t *s = singer_self(self);
-    return val_int(s ? s->ain_level : 0);
-}
-
-static DEF_GETTER(ain_attr_peak) {
-    av_singer_t *s = singer_self(self);
-    return val_int(s ? s->ain_peak : 0);
 }
 
 static const arg_decl_t ain_load_args[] = {
@@ -975,11 +945,11 @@ static const member_t av_audioin_members[] = {
     {.kind = MK_ATTR,
      .name = "advise",
      .doc = "Judge the incoming audio ~1/s (level, clipping, spectrum); needs log.set class=av_audio_in level=3",
-     .attr = {.type = VK_BOOL, .get = ain_attr_advise_get, .set = ain_attr_advise_set}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_singer_t, ain_advise), .set = ain_attr_advise_set}},
     {.kind = MK_ATTR,
      .name = "monitor",
      .doc = "Log the input level ~4/s; needs log.set class=av_audio_in level=3",
-     .attr = {.type = VK_BOOL, .get = ain_attr_monitor_get, .set = ain_attr_monitor_set}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_singer_t, ain_monitor), .set = ain_attr_monitor_set}},
     {.kind = MK_ATTR,
      .name = "listening",
      .flags = M_CAT_ADVANCED,
@@ -988,19 +958,19 @@ static const member_t av_audioin_members[] = {
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "RMS of the last quarter second of input, in int16 counts (the codec's dither floor is ~1)",
-     .attr = {.type = VK_INT, .get = ain_attr_level, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(av_singer_t, ain_level), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "peak",
      .doc = "Peak |sample| of the last quarter second of input, in int16 counts",
-     .attr = {.type = VK_INT, .get = ain_attr_peak, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(av_singer_t, ain_peak), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "samples",
      .doc = "Sample frames pulled from the source since power-on",
-     .attr = {.type = VK_UINT, .get = ain_attr_samples, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U64_GET(av_singer_t, ain_samples), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "position",
      .doc = "Playback position in the loaded WAV (frames)",
-     .attr = {.type = VK_UINT, .get = ain_attr_position, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(av_singer_t, wav_pos), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "load",
      .doc = "Inject a PCM16 WAV as the microphone: selects the wav source and feeds it "

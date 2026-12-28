@@ -128,10 +128,6 @@ static uint64_t nubus_fb_base(void *owner) {
 }
 
 // --- declrom node -----------------------------------------------------------
-static DEF_GETTER(declrom_attr_size) {
-    nubus_card_t *c = node_card(self);
-    return val_uint(4, c ? (uint64_t)c->declrom_size : 0);
-}
 static DEF_GETTER(declrom_attr_present) {
     nubus_card_t *c = node_card(self);
     return val_bool(c && c->declrom && c->declrom_size > 0);
@@ -140,27 +136,23 @@ static DEF_GETTER(declrom_attr_path) {
     nubus_card_t *c = node_card(self);
     return val_str(c && c->rom_path ? c->rom_path : "");
 }
-static DEF_GETTER(declrom_attr_crc) {
-    nubus_card_t *c = node_card(self);
-    return val_uint(4, c ? c->rom_crc : 0);
-}
 static const member_t declrom_members[] = {
     {.kind = MK_ATTR,
      .name = "path",
      .doc = "The file the declaration ROM was loaded from; \"builtin:<card>\" for a generated one",
-     .attr = {.type = VK_STRING, .get = declrom_attr_path}                              },
+     .attr = {.type = VK_STRING, .get = declrom_attr_path}                                         },
     {.kind = MK_ATTR,
      .name = "crc",
      .doc = "The declaration ROM's Format-Block CRC: which revision the card runs",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = declrom_attr_crc}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(nubus_card_t, rom_crc)}},
     {.kind = MK_ATTR,
      .name = "size",
      .doc = "Declaration ROM size in bytes (bus-space, byte-lane expanded)",
-     .attr = {.type = VK_UINT, .get = declrom_attr_size}                                },
+     .attr = {.type = VK_UINT, OBJ_UINT_GET_W(nubus_card_t, declrom_size, 4)}                      },
     {.kind = MK_ATTR,
      .name = "present",
      .doc = "True if a declaration ROM is loaded",
-     .attr = {.type = VK_BOOL, .get = declrom_attr_present}                             },
+     .attr = {.type = VK_BOOL, .get = declrom_attr_present}                                        },
 };
 static const class_desc_t nubus_declrom_class = {.name = "nubus_declrom",
                                                  .members = declrom_members,
@@ -236,10 +228,6 @@ static DEF_GETTER(card_attr_name) {
     card_label(node_card(self), name, sizeof name);
     return val_str(name);
 }
-static DEF_GETTER(card_attr_substitute) {
-    nubus_card_t *c = node_card(self);
-    return val_bool(c && c->substitute);
-}
 static DEF_GETTER(card_attr_monitor) {
     nubus_card_obj_t *o = node_obj(self);
     return val_str(o ? o->seat.monitor : "");
@@ -265,7 +253,7 @@ static const member_t card_members[] = {
     {.kind = MK_ATTR,
      .name = "substitute",
      .doc = "Runs the emulator's substitute declaration ROM instead of Apple's",
-     .attr = {.type = VK_BOOL, .get = card_attr_substitute}                                                                                },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(nubus_card_t, substitute)}                                                                     },
     {.kind = MK_ATTR,
      .name = "monitor",
      .doc = "The monitor on the card's connector: one of its monitor rows, or \"none\"",
