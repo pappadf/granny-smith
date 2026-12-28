@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// The 8*24 GC's VidComm mode change goes through display_set_scanout.  The
+// The 8*24 GC's two ways to a depth: the VidComm record and the RAMDAC's PCBR0.
+// The VidComm mode change goes through display_set_scanout.  The
 // request is guest-written geometry in the card's DRAM, so a raster that
 // decodes but does not fit the 2 MB DRAM must not reach the renderer (or the
 // card's own drawing engine).  The handler is static: the card source is
@@ -76,6 +77,10 @@ bool nubus_monitor_mode_lookup(const nubus_monitor_t *list, const char *id, cons
                                int *out_depth_bpp) {
     (void)list, (void)id, (void)out_monitor, (void)out_depth_bpp;
     return false;
+}
+const nubus_monitor_t *nubus_kind_monitors(const nubus_card_kind_t *k, bool substitute) {
+    (void)k, (void)substitute;
+    return NULL;
 }
 const nubus_monitor_t *nubus_entry_monitor(const nubus_card_kind_t *k, const slot_opts_t *e) {
     (void)k, (void)e;
@@ -227,9 +232,54 @@ TEST(an_undecodable_depth_is_refused) {
     free_card(p);
 }
 
+// The video driver's depth programming without the GC OS (loadCRTCandCLUT):
+// select PCBR0 through the address port, then the depth word's high byte.
+static void pcbr(display_card_824gc_priv_t *p, uint8_t reg, uint8_t v) {
+    gc_write(p, GC824_REG_ACDC_ADDR, reg, 4);
+    gc_write(p, GC824_REG_ACDC_PCBR, (uint32_t)v << 24, 4);
+}
+
+TEST(the_ramdac_depth_is_scanned) {
+    display_card_824gc_priv_t *p = make_card();
+    p->regs = calloc(GC824_REG_PAGES, sizeof *p->regs);
+    p->config = &gc_configs[6]; // the 13" RGB
+    p->fb_offset = p->config->fb_offset;
+    // The first word of each depth's parameter block, and its row bytes
+    static const struct {
+        uint8_t pcbr0;
+        pixel_format_t format;
+        uint32_t stride;
+    } modes[] = {
+        {0x98, PIXEL_8BPP,       640 },
+        {0x80, PIXEL_1BPP_MSB,   128 },
+        {0x88, PIXEL_2BPP_MSB,   256 },
+        {0x90, PIXEL_4BPP_MSB,   320 },
+        {0x9E, PIXEL_16BPP_555,  1280},
+        {0x9C, PIXEL_32BPP_XRGB, 2560},
+        {0xC1, PIXEL_1BPP_MSB,   128 }, // the clock bits do not matter
+    };
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        pcbr(p, 0, modes[i].pcbr0);
+        ASSERT_TRUE(p->display.format == modes[i].format);
+        ASSERT_EQ_INT((int)p->display.stride, (int)modes[i].stride);
+        ASSERT_TRUE(p->display.bits == p->dram + 0x10000);
+        ASSERT_EQ_INT((int)p->display.width, 640);
+        ASSERT_EQ_INT((int)p->display.height, 480);
+        assert_backed(p);
+    }
+    pcbr(p, 1, 0x98); // PCBR1: not the depth
+    ASSERT_TRUE(p->display.format == PIXEL_1BPP_MSB);
+    pcbr(p, 0, 0x06); // PrimaryInit's ACDC probe: no depth
+    ASSERT_TRUE(p->display.format == PIXEL_1BPP_MSB);
+    regs_free(p);
+    free(p->regs);
+    free_card(p);
+}
+
 int main(void) {
     RUN(a_legal_direct_mode_is_scanned_from_dram);
     RUN(a_raster_past_the_dram_is_refused);
     RUN(an_undecodable_depth_is_refused);
+    RUN(the_ramdac_depth_is_scanned);
     return 0;
 }
