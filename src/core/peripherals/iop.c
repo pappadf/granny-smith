@@ -126,7 +126,7 @@ void iop_complete_xmt(iop_t *iop, int slot) {
 //
 // FNV-1a 32-bit hash of the 64 KB image after RUN-bit 0→1.  Compared
 // against the behaviour table's expected_fnv1a; mismatches are logged.
-// Used to detect "wrong ROM" or "we accidentally model an image that
+// It detects "wrong ROM" or "we accidentally model an image that
 // doesn't match what the host is loading" situations early.
 // ============================================================================
 

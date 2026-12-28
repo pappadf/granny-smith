@@ -1212,12 +1212,11 @@ static void mach64_update(mach64_t *m) {
         !on || (m->reg[DW_CRTC_GEN_CNTL] & CRTC_DISPLAY_DIS) || stride == 0 || mach64_pix_width(m) == CRTC_PIX_24BPP;
 
     // A scan that runs off the end of VRAM blanks too -- and the geometry and
-    // the buffer are settled TOGETHER, which is the part this used to get
-    // wrong.  CRTC_PITCH reaches 32,736 and height reaches 1,536, so the
-    // advertised span reaches ~50 MB; the old code noticed, set `blanked`,
-    // clamped the MEMSET to vram_size, and then left display.stride x height at
-    // the large value over a vram_size buffer -- so every consumer still read
-    // what the producer advertised.  display_set_scanout decides both, and
+    // the buffer are settled TOGETHER.  CRTC_PITCH reaches 32,736 and height
+    // reaches 1,536, so the advertised span reaches ~50 MB; clamping only the
+    // MEMSET to vram_size would leave display.stride x height at the large
+    // value over a vram_size buffer, and every consumer would still read what
+    // the producer advertised.  display_set_scanout decides both, and
     // a refused descriptor falls back to a raster the blank buffer can
     // actually serve.
     display_set_scanout(&m->display, blanked ? NULL : m->vram, m->vram_size, base, stride ? stride : width * bpp, width,

@@ -107,12 +107,10 @@ struct via {
         uint16_t latch;
         uint16_t counter;
         // True once the timer has been armed, i.e. start_timestamp holds a
-        // real arm time.  read_timer used to infer this from
-        // `start_timestamp == 0`, which is also a legal arm time: a timer
-        // armed on CPU cycle 0 read as "never armed" for good.  This replaces
-        // a dead `expired` flag that was written in three places and read
-        // nowhere -- what actually stops a one-shot re-firing is that its
-        // callback schedules no follow-up event.
+        // real arm time.  `start_timestamp == 0` cannot say this: it is also
+        // a legal arm time, and a timer armed on CPU cycle 0 would read as
+        // "never armed" for good.  (What stops a one-shot re-firing is that
+        // its callback schedules no follow-up event.)
         // Layout note: this struct is checkpointed as raw bytes (everything
         // before `scheduler`, see via_checkpoint), so the bool's position and
         // the padding after it are part of the checkpoint format -- add
@@ -318,8 +316,8 @@ static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_ev
     // A free-run reload counts from the time-out itself, `due` (the cycle the
     // timer's event was due at), not from when the sprint that reached it
     // ended: a real 6522's free-run period is exactly N + 2 cycles, and
-    // dating each reload from the dispatch added the overshoot to every
-    // period (CORE-005).
+    // dating each reload from the dispatch would add the overshoot to every
+    // period.
     uint64_t base = how == ARM_RELOAD ? due : scheduler_cpu_cycles(via->scheduler);
     via->timers[timer].start_value = counter;
     via->timers[timer].counter = counter;
@@ -401,10 +399,10 @@ static void t1_expire(via_t *via, uint64_t due) {
         // since interrupt."  So leave start_timestamp standing and let
         // read_timer keep deriving the wrapped value -- exactly what T2 does
         // below.  Scheduling no follow-up event is what stops the flag being
-        // set a second time, as the same passage requires.  This used to zero
-        // start_timestamp and freeze counter at 0xFFFF, which short-circuited
-        // read_timer and returned that constant forever, defeating the one use
-        // the datasheet names for the running counter.
+        // set a second time, as the same passage requires.  Zeroing
+        // start_timestamp and freezing the counter at 0xFFFF would return that
+        // constant forever, defeating the one use the datasheet names for the
+        // running counter.
         break;
     case 1: // Free‑run
         arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD, due);
@@ -460,8 +458,8 @@ static void t2_callback(void *source, uint64_t data) {
 // been set first.  The LOS ProFile driver kills Timer 2 by loading 0 and then
 // clearing its IFR bit, counting on the zeroed one-shot to have expired
 // before the (E-synchronized, two E later) clearing write; delivered after
-// the write, the expiry left a flag nothing cleared.  So each access first
-// runs every time-out already due, dated from its own due cycle (CORE-005).
+// the write, the expiry would leave a flag nothing clears.  So each access
+// first runs every time-out already due, dated from its own due cycle.
 static void catch_up_timers(via_t *via) {
     uint64_t now = scheduler_cpu_cycles(via->scheduler);
     uint64_t due;
@@ -766,13 +764,13 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
             // that owns CB1 completes it through via_input_sr() -- on the
             // VIA-transceiver ADB machines (SE/30, IIcx, IIci, Q700) that is
             // adb.c's shift_complete event, timed from the port-B CMD write.
-            // The fallback timer used to be scheduled here as well and relied
-            // on adb.c cancelling it at that CMD write; but the ROM writes SR
-            // ~120 CPU cycles before port B, and 8 VIA cycles is ~160, so on
-            // the wrong E-clock phase the timer fired first, IFR_SR was set
-            // before the command was even started, and the ROM took the
-            // command byte's echo as the reply's first data byte (issue #122:
-            // a $3C "Talk R0" byte read as button-down).  A machine with a
+            // No fallback timer is scheduled here for adb.c to cancel at that
+            // CMD write: the ROM writes SR ~120 CPU cycles before port B, and
+            // 8 VIA cycles is ~160, so on the wrong E-clock phase the timer
+            // would fire first, IFR_SR would be set before the command was
+            // even started, and the ROM would take the command byte's echo as
+            // the reply's first data byte (a $3C "Talk R0" byte read as
+            // button-down).  A machine with a
             // device on the shift-out side (the Plus keyboard, Egret, Cuda)
             // keeps the timer: for those the timer IS the external clock.
             if (((via->acr >> 2) & 7) == 7 && !pulse_connected(&via->sr_out))
@@ -954,9 +952,9 @@ void via_reset(via_t *restrict via) {
     // Publishing 0 would tell the board every line went LOW, and most of
     // these are active-low: VIA2 port A carries the NuBus slot /NMRQ lines on
     // the II family, so a reset would assert every slot interrupt at once.
-    // (Measured: doing it breaks suite-iicx.  It is the mirror of the bug
-    // via_init's comment describes, where the control lines came up at 0 and
-    // an active-low input read that as ASSERTED.)
+    // (Measured: doing it breaks suite-iicx.  It is the mirror of the case
+    // via_init's comment describes, where control lines coming up at 0 would
+    // read as ASSERTED on an active-low input.)
     //
     // Leaving the board's picture alone until the guest programs the VIA
     // again is the least-wrong model available, and matches the pull-ups:
@@ -1008,25 +1006,18 @@ via_t *via_init(struct object *node, struct scheduler *scheduler, uint8_t freq_f
 
     // Both ports idle high, and so do all four control lines.  This is the
     // 6522 at power-on with the pull-ups every Macintosh board fits: nothing
-    // is asserting.  It used to be 0xF7 on port A -- the Plus's SCC W/REQ line
-    // held low before the SCC leaves reset -- which made one machine's boot
-    // condition the family default, and every II-family machine then had to
-    // raise VIA2 PA3 back up because there the same pin is a NuBus slot
-    // /NMRQ: leaving it low meant slot $C asserted an interrupt forever.
-    // compact.c now drives its own W/REQ line.
+    // is asserting.  One machine's boot condition (the Plus's SCC W/REQ line
+    // held low before the SCC leaves reset) is not the family default: on the
+    // II family the same pin is VIA2 PA3, a NuBus slot /NMRQ, and low there
+    // asserts slot $C's interrupt forever.  compact.c drives its own W/REQ line.
     //
-    // The four CONTROL lines had the mirror-image bug: they came up at 0,
-    // which for an active-low input reads as ASSERTED, so the SE/30, IIcx, IIx
-    // and AV each parked CA1/CA2/CB2 high by hand at init.  They idle high on
-    // the pull-ups and the first assertion is a falling edge, so starting them
-    // high is the faithful model and deletes all four workarounds.
-    //
-    // It is a behaviour change: the first falling edge now lands where it
-    // should instead of one transition late, which moves two capture windows
-    // -- suite-iicx/iicx-gc-beep 5427 -> 5423 frames and suite-plus/plus-beep
-    // 15432 -> 15116.  Both goldens were re-cut, having been listened to
-    // against the originals first: the waveform is the same beep, earlier in
-    // the window.
+    // The four CONTROL lines likewise: at 0 an active-low input reads as
+    // ASSERTED.  They idle high on the pull-ups and the first assertion is a
+    // falling edge, so starting them high is the faithful model, and no
+    // machine parks CA1/CA2/CB2 high by hand at init.  The first falling edge
+    // then lands where it should, not one transition late (the beep capture
+    // windows of suite-iicx/iicx-gc-beep and suite-plus/plus-beep depend on
+    // it).
     via->ports[0].input = 0xFF;
     via->ports[1].input = 0xFF;
     via->ports[0].ctrl[0] = 1; // CA1
@@ -1108,9 +1099,9 @@ uint8_t via_port_input(const via_t *via, unsigned which) {
 uint8_t via_port_direction(const via_t *via, unsigned which) {
     return (via && which < 2) ? via->ports[which].direction : 0;
 }
-// Live timer counter, for the object model.  These used to return
-// timers[].counter, which arm_timer sets to the START value and never updates
-// while the timer runs -- so a caller saw the reload value, not the count.
+// Live timer counter, for the object model.  Not timers[].counter, which
+// arm_timer sets to the START value and never updates while the timer runs
+// -- a caller would see the reload value, not the count.
 uint16_t via_timer_counter(const via_t *via, unsigned which) {
     return (via && which < 2) ? read_timer(via, (int)which) : 0;
 }

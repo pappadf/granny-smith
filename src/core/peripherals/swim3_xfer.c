@@ -70,9 +70,7 @@ LOG_USE_SHARED(floppy);
 // === Media geometry =========================================================
 
 // The medium in the drive, as floppy_geometry.h derives it once for every
-// controller.  This file used to carry its own exact-size switch and its own
-// copies of the zone helpers; the classifier was the only one of the four that
-// was right, so it was promoted rather than deleted.
+// controller.
 typedef floppy_media_t swim3_media_t;
 
 // Fill *m from the disk currently in the drive, in the format it carries now
@@ -537,8 +535,8 @@ static bool swim3_lay_format(swim3_t *sw, swim3_media_t *m) {
 // So: do NOT decrement SectorsToXfer -- a driver reads it after an error to
 // learn how far it got; DO raise sectors_done, because that is when the
 // driver is expected to look at the error register; and stop the engine,
-// rather than walking on to the next header as this used to.  The error bit
-// itself was already set by the failing call.
+// rather than walking on to the next header.  The error bit itself was
+// already set by the failing call.
 //
 // Deliberately not modelled (no on-disk error behaviour exists for headers,
 // so no header read can fail): the ERS's address-mark CRC rules -- a CRC

@@ -594,7 +594,7 @@ void mach64_host_feed_n(mach64_t *m, const uint32_t *values, uint32_t n) {
 // test that ENDS ON ZERO.  So without this, the data-path selectors sit at
 // zero for the whole session and every operation runs as "background
 // colour, mix 0 = not D" — an invert.  The desktop erase is one of them,
-// which is why the startup splash used to survive on screen.
+// so the startup splash would survive on screen.
 //
 // Every part of this is from a primary source rather than inferred:
 //   * the field layout — RRG p. 3-15, and ATI's own SDK constants;

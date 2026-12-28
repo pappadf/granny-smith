@@ -491,8 +491,8 @@ void cuda_via1_shift_input(cuda_t *cuda, uint8_t byte) {
             // an unsolicited packet to the host: the packet goes back to
             // the head of the queue and is sent once the command is done
             // (cuda_adb_service, after its idle acknowledge), and the byte
-            // is the start of the host's command.  Dropping the byte instead
-            // left the host waiting for a reply to a command Cuda never
+            // is the start of the host's command.  Dropping the byte would
+            // leave the host waiting for a reply to a command Cuda never
             // saw -- Copland's boot with a latched Caps Lock
             // (pm7100-copland-boot).
             LOG_OBJ(cuda->object, 3, "collision: host command over an auto-poll packet — yielding it");
@@ -681,10 +681,9 @@ static bool cuda_bus_idle(cuda_t *cuda) {
     // listening (that is why the packet was reaped), so the gate stalls all
     // unsolicited traffic for as long as the guest stays away — and Copland's
     // boot, which leans on the tick, crawls to a halt (pm7100-copland-boot).
-    // Reaps that pile up like that were a symptom of the AMIC receive DMA
-    // charging a frame's wire time twice, starving VIA1 service for 20 ms at
-    // a stretch; that is fixed in amic.c, and the 8.1 AFP copy now runs with
-    // zero packets reaped.
+    // Reaps that pile up are a symptom of something starving VIA1 service
+    // (a DMA charging a frame's wire time twice, say); the 8.1 AFP copy runs
+    // with zero packets reaped.
     return cuda->mcu.state == ADB_MCU_IDLE && !cuda->push_pending && (cuda->last_pb & PB_TIP) != 0;
 }
 
@@ -693,12 +692,10 @@ static bool cuda_bus_idle(cuda_t *cuda) {
 static void cuda_reset_event(void *source, uint64_t data) {
     (void)source;
     (void)data;
-    // Level 2: the bus AND the CPU.  This used to call the bus half alone,
-    // which on the AV families left the 68040 executing from wherever it was
-    // while the ROM overlay came back under it -- RAM yanked out from beneath
-    // $00000000 with the machine still running.  It
-    // survived on PDM and TNT only because their board reset handlers called
-    // ppc_reset() from inside the bus half, which is now where it is not.
+    // Level 2: the bus AND the CPU.  The bus half alone would leave the CPU
+    // executing from wherever it was while the ROM overlay came back under
+    // it -- RAM yanked out from beneath $00000000 with the machine still
+    // running.  The board reset handlers do not reset the CPU themselves.
     system_machine_reset();
 }
 

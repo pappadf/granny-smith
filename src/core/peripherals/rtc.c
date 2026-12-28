@@ -88,8 +88,7 @@ static const class_desc_t rtc_pram_class;
 // the region whose token is missing.  `rtc.pram.validate()` stamps the XPRAM
 // one ($0C..$0F) so seeded XPRAM survives.  It does NOT stamp the low-PRAM
 // one: that is the SysParam validity byte, which on the extended RTC lives at
-// physical $10 (legacy_pram_addr), not $00 -- where validate used to write it,
-// into a reserved XPRAM byte.  SysParam is left for each ROM to
+// physical $10 (legacy_pram_addr), not $00 (a reserved XPRAM byte).  SysParam is left for each ROM to
 // initialise with its own defaults.
 #define RTC_PRAM_VALIDITY_XPRAM_OFFSET 0x0C // 4 bytes BE
 #define RTC_PRAM_TOKEN_NUMC            0x4E754D63u // 'NuMc'
@@ -106,7 +105,7 @@ static void pram_store(rtc_t *rtc, uint8_t addr, uint8_t value);
 //   group "B" (z1aaaa01, 16 bytes) -> $10..$1F (256-byte) / $00..$0F (20-byte)
 // On the extended chip this leaves physical $0C..$0F free for the XPRAM
 // 'NuMc' validity signature (reached only by the two-byte extended command),
-// so stamping 'NuMc' no longer collides with SysParam bytes such as SPKbd
+// so stamping 'NuMc' does not collide with SysParam bytes such as SPKbd
 // (auto-key, physical $1E) or SPClikCaret (caret/double-click, physical $08).
 static int legacy_pram_addr(const rtc_t *rtc, uint8_t cmd) {
     if ((cmd & 0x70) == 0x20) // group "A": z010aa01 (4 bytes)
@@ -232,7 +231,7 @@ static void write_cmd(rtc_t *rtc, uint8_t cmd, uint8_t pram) {
         return;
 
     case CMD_TEST:
-        // Test register is write-only and used to clear test mode during initialization
+        // Test register is write-only; the ROM writes it to clear test mode during initialization
         LOG_OBJ(rtc->object, 3, "Write to TEST register: value=0x%02X", pram);
         // In real hardware, this clears test mode. In emulation, no action needed.
         return;
@@ -300,11 +299,11 @@ static void write_ext(rtc_t *rtc, uint8_t cmd1, uint8_t cmd2, uint8_t value) {
     // address' mode.  Twenty bytes of RAM can also be directly accessed in
     // order to provide compatibility with an older version of the RTC").
     //
-    // Before this check the model enforced protection on $08..$1F and ignored
-    // it on all 256 bytes of the same array — self-inconsistent regardless of
-    // what the real 343-0042 does, which no document we hold states.  The Mac
-    // ROM's _WriteXPRam disables protection first, so no corpus guest reaches
-    // this path; the fix is right by inspection, not by a failing test.
+    // Protection applies to the whole array, as it does to $08..$1F through
+    // the legacy commands: anything else is self-inconsistent, whatever the
+    // real 343-0042 does (no document we hold states it).  The Mac ROM's
+    // _WriteXPRam disables protection first, so no corpus guest reaches this
+    // path.
     if (rtc->read_only) {
         LOG_OBJ(rtc->object, 1, "Extended write refused while write-protected: addr=0x%02X value=0x%02X", address,
                 value);
@@ -351,7 +350,7 @@ void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data) {
     }
 
     // Allow valid state transitions where both may be 0 momentarily, or at least one is active
-    // A true invariant now that rtc_init seeds rx_bits: the chip is always
+    // A true invariant, since rtc_init seeds rx_bits: the chip is always
     // either receiving or transmitting, never neither.
     GS_ASSERT((rtc->rx_bits >= 0 && rtc->tx_bits >= 0) && (rtc->rx_bits > 0 || rtc->tx_bits > 0));
 
@@ -840,7 +839,7 @@ static bool rtc_pram_store_write(struct object *self, size_t off, uint8_t v) {
 
 // peek/poke/dump/snapshot/restore: the shared byte-store methods (byte_store.h).
 // The whole-PRAM restore is used by integration tests that want to seed PRAM
-// with a previously-snapshotted state (typically dumped via `snapshot`
+// with a state snapshotted earlier (typically dumped via `snapshot`
 // after a cold boot, then replayed across `machine.boot` cycles to
 // preserve the boot ROM's validity tokens and slot-PRAM init data —
 // individually replaying 256 `poke` calls is slow).  Honours the
@@ -876,9 +875,8 @@ static DEF_METHOD(rtc_pram_method_validate) {
 // `rtc.pram.boot_device` — the Start Manager's default startup device
 // (PRAMInitTbl $77..$7B, pram.md §4.2) as the SCSI id it names: $77 = the
 // default OS (Macintosh), $78..$7B = the SCSI driver refnum -(33 + id).  The
-// formula lives here so no caller spells PRAM bytes (the web front end used
-// to write them itself, always for id 0).  Reads back -1 when the bytes name
-// no SCSI driver.
+// formula lives here so no caller spells PRAM bytes (the web front end
+// included).  Reads back -1 when the bytes name no SCSI driver.
 #define PRAM_DEFAULT_OS   0x77
 #define PRAM_BOOT_REFNUM  0x78
 #define PRAM_OS_MACINTOSH 0x01

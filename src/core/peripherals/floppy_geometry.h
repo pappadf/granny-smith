@@ -4,12 +4,9 @@
 // floppy_geometry.h
 // The Sony/SuperDrive media geometry, as one public answer.
 //
-// Four different rules for "what disk is this" used to live across the
-// subsystem: image_t::type in floppy_gcr.c and floppy.c, `disk_size(img) >
-// 1000000` in three places in floppy_swim.c, an exact-size switch in
-// swim3_xfer.c, and a format-bitmask derivation in iop_swim.c.  They disagreed
-// -- only the third handled 720K -- and adding a geometry meant editing five
-// places.
+// Every controller asks "what disk is this" here, so there is one rule for
+// it: separate rules per controller disagree (on 720K, say), and adding a
+// geometry would mean editing each of them.
 //
 // This header is PUBLIC on purpose.  lisa_fdc.c already reached into
 // floppy_internal.h for the zone helpers in violation of that header's own
@@ -45,8 +42,8 @@ size_t floppy_zone_image_offset(int track, int side, int num_sides);
 // medium's physical class (DD or HD, the `hd` field below), which is a property
 // of the disk itself and cannot change.
 //
-// These are two different facts and the model used to derive both from the
-// image's byte size, which can only ever tell you the first.  An 800K image and
+// These are two different facts, and the image's byte size can only ever
+// tell you the first.  An 800K image and
 // a 720K image are not two kinds of media: they are ONE kind -- double density
 // -- carrying two different formats, and a DD disk moves between them every
 // time it is reformatted.  Conflating them is why the ISM's framing check (see
@@ -144,8 +141,7 @@ int floppy_media_track(const floppy_media_t *m, int track, int side, uint8_t **o
 // sector by sector, and two of their drivers' behaviours observe rotation:
 // per-sector timeouts, and walks over the headers that pass the head.  The
 // head therefore sees one sector "slot" per revolution / sectors-per-track,
-// with slot boundaries fixed in emulated time.  These used to be written
-// out in each controller.
+// with slot boundaries fixed in emulated time, the same for every controller.
 
 // The spindle speed is a property of the drive, the SuperDrive, whatever
 // controller drives it: 1.44 MB at 300 rpm, and 720 KB at 600 rpm, which the

@@ -126,8 +126,8 @@ struct display_card_24ac_priv {
     uint32_t engine_pat_pos; // where the next fill byte is in the pattern
     uint32_t engine_copy_src; // block-copy handshake: the source pointer (latched, then stepped)
     // Engine activity counters (diagnostic; see engine.fill_ops/copy_ops object
-    // attrs).  Count hardware fills vs copies + total bytes the engine touched —
-    // used to measure which QuickDraw ops actually offload to the accelerator.
+    // attrs).  Count hardware fills vs copies + total bytes the engine touched,
+    // to measure which QuickDraw ops actually offload to the accelerator.
     uint64_t fill_ops; // engine_fill_run invocations
     uint64_t fill_bytes; // total bytes filled by the engine
     uint64_t copy_ops; // engine_store_long execute invocations (copy/ROP)
@@ -730,12 +730,9 @@ static uint8_t savedmode_for_bpp(int bpp) {
 // the caller; a warm reset keeps the power-on default because the mode is
 // re-selected from the (battery-backed, un-reset) PRAM as the ROM re-boots.
 // `cold` is true only for card_init.  A warm /RESET must leave VRAM alone --
-// see the paragraph above, and card.h's contract -- but this function used to
-// call display_blank_raster() unconditionally, which memsets stride * height
-// bytes OF VRAM, so every 68k RESET wiped the visible raster (307,200 bytes at
-// the default 640x480x8) in flat contradiction of both.  The two sibling cards
-// say the same thing in their own words: control.c and mach64gx.c both note the
-// previous frame survives a warm reset, and leave their buffers alone.
+// see the paragraph above, and card.h's contract -- so display_blank_raster(),
+// which memsets stride * height bytes OF VRAM, runs only when cold; control.c
+// and mach64gx.c likewise keep the previous frame across a warm reset.
 static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     // VIDCTL power-on default: low 3 bits = 2.  PrimaryInit's monitor-sense
     // path reads VIDCTL ($D00403) at vrom chip 0x176 and, if its low 3 bits
@@ -1053,9 +1050,9 @@ static const nubus_card_ops_t display_card_24ac_ops = {
 // programs the guest's GDevice from the sensed monitor while the card scans
 // out at the geometry named here, so a mislabelled row shreds the picture.
 //
-// (An "800 × 600" row used to sit at sister 0x6C.  The vrom does carry 800×600
-// sResources, but no sense code on this board reaches them — 0x6C is the 16"
-// 832×624 monitor.  Nothing referenced the mode id.)
+// (There is no "800 × 600" row.  The vrom does carry 800×600 sResources, but
+// no sense code on this board reaches them — sister 0x6C is the 16" 832×624
+// monitor.)
 //
 // Deliberately three rows, not more.  The card's primary-sense-7 monitors were
 // measured too ($2D → 832×624, $17 → 640×480, $3A → 1024×768 on the real

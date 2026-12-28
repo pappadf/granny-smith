@@ -505,7 +505,7 @@ void scsi_cdrom_request_sense(scsi_t *scsi) {
     // supporting BOTH formats selects between them.  Four bytes of our extended
     // ($70) block would be a truncated header, not that format.  The CDU-541
     // manual S4.2.6, which governs the drive we advertise, has no exception at
-    // all.  This used to substitute 18.
+    // all.  No default is substituted.
     int len = scsi_data_in_alloc(scsi, 18, alloc_len);
     if (len == 0)
         return;
@@ -623,8 +623,7 @@ void scsi_cdrom_read_toc(scsi_t *scsi) {
     // MSF: X3.131-1994 Table 260 puts it at byte 1 bit 1, and CDU-541 S5.2.24
     // agrees -- "the format of the CD Address is determined by the MSF bit in
     // the CDB".  Byte 2 is Reserved in BOTH; there is no format field here.
-    // (A commented-out `format = data[2] & 0x0F` used to sit on this line.
-    // Format codes and Format 1 session info are MMC, a later standard than
+    // (Format codes and Format 1 session info are MMC, a later standard than
     // either authority for this drive, which reports ANSI version 0x01.)
     bool msf = (scsi->buf.data[1] & 0x02) != 0;
 
@@ -744,10 +743,10 @@ static void put_bcd_msf(uint8_t *dst, uint32_t frame) {
 //        [ADR/control][M][S][F]; entries past the last track repeat it
 //   11b  reserved
 // The driver asks 00b, then 01b, then 10b from the first track it was told
-// and classifies each track by its control nibble.  This used to answer
-// every request with a header and 6-byte descriptors, whatever bits 7-6 said:
+// and classifies each track by its control nibble.  Answering every request
+// with a header and 6-byte descriptors, whatever bits 7-6 said, would have
 // the driver read the header as the track range and a zero as track 1's
-// control -- an audio track -- so a plain ISO 9660 disc mounted as
+// control -- an audio track -- so a plain ISO 9660 disc would mount as
 // "Audio CD 1".
 void scsi_cdrom_read_toc_sony(scsi_t *scsi) {
     int target = scsi->bus.target & 7;
@@ -844,9 +843,8 @@ void scsi_cdrom_start_stop_unit(scsi_t *scsi) {
         // CDU-541 manual S5.2.33: "a request to eject the disc will be
         // terminated with a CHECK CONDITION status.  The sense key will be set
         // to ILLEGAL REQUEST, and the additional sense code set to PREVENT BIT
-        // SET".  This used to report 0x3A MEDIUM NOT PRESENT, which tells the
-        // driver the drive is empty -- the opposite of the truth, and a reason
-        // to stop retrying.
+        // SET".  0x3A MEDIUM NOT PRESENT would tell the driver the drive is
+        // empty -- the opposite of the truth, and a reason to stop retrying.
         //
         // That is the Sony vocabulary; a SCSI-2 tray drive reports 53h/02h
         // MEDIUM REMOVAL PREVENTED instead, so the code is the drive family's.

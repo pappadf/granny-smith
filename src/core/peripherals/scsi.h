@@ -183,9 +183,8 @@ void scsi_reset_pin(scsi_t *scsi);
 // 53C94/95/96 data manual, the LSI53C825A technical manual or ANSI X3.131-1986
 // says a target behaves differently according to who asserted it.  So there is
 // one implementation, in the bus, and each chip model calls it and then resets
-// its OWN registers -- two different jobs that used to be tangled together in
-// scsi_reset_pin() (which resets a 5380, and which the 53C825 engine was
-// calling on machines that have no 5380).
+// its OWN registers -- two different jobs (scsi_reset_pin() resets a 5380, and
+// only a 5380).
 //
 // Per ANSI X3.131-1986 S5.2.2.1 and S6.1.3 this clears uncompleted commands,
 // returns operating modes (MODE SELECT block size, PREVENT/ALLOW MEDIUM
@@ -414,7 +413,7 @@ int scsi_get_bus_phase_peek(const scsi_t *scsi);
 // This is a property of the WIRE, so it lives here and every controller maps it
 // into its own register layout: the 5380 shifts it into CSR bits 4:2, the 53C96
 // reports it directly in STATREG bits 2:0, the 53C825 in SSTAT1/SBCL, MESH in
-// bus_status0.  All four used to carry their own copy of this table.
+// bus_status0, all from this one table.
 //
 // Non-transfer phases return 000, because that is what the deasserted lines
 // read as -- see the definition for the two manuals that say so in as many

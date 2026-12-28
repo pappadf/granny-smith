@@ -2427,7 +2427,7 @@ static const pci_option_default_t v2_webgpu_defaults[] = {
 
 // The rasteriser is the one option a user is offered: the emulator's own
 // (software) or the host GPU's, where the host has one.  WebGPU is a way of
-// drawing the same card, not a second card (it used to be listed as one).
+// drawing the same card, not a second card.
 static const char *const v2_raster_values[] = {V2_DEFAULT_RASTER, "webgpu", NULL};
 static const char *const v2_raster_labels[] = {"Software", "WebGPU", NULL};
 

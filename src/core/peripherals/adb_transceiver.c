@@ -30,7 +30,7 @@ LOG_CLASS(adb_transceiver);
 // 8 bits at ~38 µs each (~300 µs total).  We use a generous 800 µs to match the
 // approximate ADB attention-plus-command duration, ensuring the ROM's VBL handler
 // (which enables nested interrupts) has time to finish setting up ADB state
-// machine callback pointers before the completion interrupt fires (BUG-003).
+// machine callback pointers before the completion interrupt fires.
 #define ADB_SHIFT_DELAY ((uint64_t)800 * 1000)
 
 // Delay (nanoseconds) before delivering the next reply byte via the VIA shift
@@ -241,7 +241,7 @@ static void adb_deliver_next_byte(adb_xcvr_t *x) {
 // On real hardware the ADB transceiver takes ~200 µs to clock 8 bits via CB1.
 // Deferring the delivery ensures the current interrupt handler has time to finish
 // and RTE before the next SR interrupt fires; without this delay the ROM's ADB
-// state machine sees uninitialised callback pointers (BUG-003).
+// state machine sees uninitialised callback pointers.
 static void adb_deliver_next_byte_deferred(void *source, uint64_t data) {
     (void)data;
     adb_xcvr_t *x = (adb_xcvr_t *)source;
@@ -276,9 +276,9 @@ static void adb_shift_complete_deferred(void *source, uint64_t data) {
 // interrupt comes when that Talk would have finished on the bus.  A quiet bus
 // runs nothing.
 //
-// (A fixed 11 ms poll used to stand in for this, and since the ROM goes idle
-// after each Talk it issues to resume polling, it delayed every report by a
-// full poll, and the first report after an SRQ scan by two: ~29 ms.)
+// (A fixed poll period would not do: the ROM goes idle after each Talk it
+// issues to resume polling, so an 11 ms poll delays every report by a full
+// poll, and the first report after an SRQ scan by two: ~29 ms.)
 static void xcvr_idle_talk(adb_xcvr_t *x) {
     if (!via_sr_link_connected(&x->host) || x->state != ADB_STATE_IDLE || x->idle_talk_pending || !adb_has_data(x->adb))
         return;
@@ -417,14 +417,13 @@ static void adb_transceiver_reset(adb_xcvr_t *x) {
 // VIA's internal sr_shift_complete callback (which fires for every SR write,
 // even spurious ones during interrupt handling), we read VIA SR directly at
 // each CMD and Listen-data transition.  This matches real hardware where the
-// ADB transceiver controls shift timing via CB1 (BUG-004).
+// ADB transceiver controls shift timing via CB1.
 void adb_xcvr_port_b_output(adb_xcvr_t *x, uint8_t value) {
     // ST-transition filter.  The ROM bit-bangs the RTC on PB0-PB2 without
     // intending to touch ST1:ST0 on PB5:PB4, and on real hardware the
     // transceiver ignores writes where the ST lines do not change
-    // electrically (BUG-004).  Four machines each carried this test in their
-    // VIA1 port-B callback; only se30.c carried the reason.  It belongs
-    // here, where the ST lines are what the module is about.
+    // electrically.  The test lives here, not in each machine's VIA1
+    // port-B callback, because the ST lines are what this module is about.
     const uint8_t st_mask = 0x30; // PB5:PB4 = ST1:ST0
     bool st_changed = ((value ^ x->last_port_b) & st_mask) != 0;
     x->last_port_b = value;
@@ -445,7 +444,7 @@ void adb_xcvr_port_b_output(adb_xcvr_t *x, uint8_t value) {
         // the byte is already available.  We read it here instead of relying
         // on the VIA's sr_shift_complete callback, because the ROM sometimes
         // writes SR while ACR is still in mode 7 during interrupt handling,
-        // which would cause spurious sr_shift_complete firings (BUG-004).
+        // which would cause spurious sr_shift_complete firings.
         x->listen_active = false;
         x->listen_index = 0;
         // Cancel the VIA's generic shift-complete timer; ADB reads SR directly
@@ -456,7 +455,7 @@ void adb_xcvr_port_b_output(adb_xcvr_t *x, uint8_t value) {
         // LOW to signal end-of-transfer; the ROM checks bit 3 during the CMD
         // completion interrupt and takes different paths depending on its state.
         // On real hardware the ADB transceiver deasserts vADBInt when it sees
-        // a new attention pulse from the host (BUG-004).
+        // a new attention pulse from the host.
         set_adb_int(x, true);
         xcvr_decode_command(x, x->host.ops->read_sr(x->host.peer));
         // Cancel any stale reply delivery or auto-poll from a previous
@@ -489,7 +488,7 @@ void adb_xcvr_port_b_output(adb_xcvr_t *x, uint8_t value) {
             // realistic ADB bus delay.  The delivery is deferred so the current
             // SR interrupt handler can finish and RTE before the next IFR_SR
             // fires.  Without this delay the ROM's ADB state machine reads
-            // uninitialised callback pointers (BUG-003).
+            // uninitialised callback pointers.
             remove_event(x->scheduler, x->ev_deliver);
             scheduler_new_cpu_event(x->scheduler, x->ev_deliver, 0, 0, ADB_BYTE_DELAY);
         }

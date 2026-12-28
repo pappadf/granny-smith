@@ -8,9 +8,8 @@
 // phase the moment selection succeeds.  It has no MESSAGE OUT for the IDENTIFY
 // and no notion of a negotiation, because only a real initiator chip needs one.
 // So the two chips that DO need one -- Apple's MESH and the Symbios 53C8xx
-// SCRIPTS engine -- each synthesised the whole conversation: collect the bytes
-// the driver sends, parse them, and present a virtual MESSAGE IN carrying the
-// reply.  They wrote the same parse loop twice, and it drifted.
+// SCRIPTS engine -- share this one conversation: collect the bytes the driver
+// sends, parse them, and present a virtual MESSAGE IN carrying the reply.
 //
 // What is shared is the CONVERSATION.  What each chip keeps is its own phase
 // overlay (`msgout_pending`, `msgin_taken`), because those feed register and
@@ -18,8 +17,9 @@
 //
 // The NCR 5380 uses it too, from the other side of the same seam: there the
 // register file drives the bus's phase machine directly, and the 5380's
-// MESSAGE OUT used to be decoded one byte at a time (scsi.c write_icr), so an
-// extended message ended the command after its first byte.
+// MESSAGE OUT goes through the session rather than being decoded one byte at
+// a time (scsi.c write_icr), so an extended message does not end the command
+// after its first byte.
 //
 // Capability limits are per chip and come from the parts, not from each other:
 //
@@ -34,10 +34,8 @@
 //            MO4-MO0 table (data manual, register 05) tops out at exactly 16,
 //            and the part does Fast SCSI, so 100 ns is its floor too.
 //
-// The 53C825 used to echo whatever the initiator offered, unclamped.  AIX asks
-// it for period 25 / offset 16, which is precisely the part's maximum, so the
-// echo was right by luck; an initiator asking for more would have been told
-// yes.  Clamping is the same rule for both chips now, with different numbers.
+// Clamping is the same rule for both chips, with different numbers.  (AIX
+// asks the 53C825 for period 25 / offset 16, precisely the part's maximum.)
 
 #ifndef SCSI_MSGSESSION_H
 #define SCSI_MSGSESSION_H

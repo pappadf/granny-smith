@@ -433,13 +433,11 @@ static void iwm_mode_write(iwm_t *iwm, uint32_t offset, uint8_t byte) {
             return;
         }
 
-        // Bound before the store and wrap with >=, matching the read path.
-        // This used to store unchecked and then wrap with `==`, so any path
-        // leaving offset > trk_len turned the write into an unbounded walk off
-        // the end of the heap track buffer -- the equality could never fire
-        // again.  offset is checkpointed plain data, so a corrupt checkpoint
-        // could supply one directly too; a load refuses an out-of-range
-        // one.
+        // Bound before the store and wrap with >=, matching the read path:
+        // with `==`, any path leaving offset > trk_len would turn the write
+        // into an unbounded walk off the end of the heap track buffer.
+        // offset is checkpointed plain data, so a corrupt checkpoint could
+        // supply one directly too; a load refuses an out-of-range one.
         size_t trk_len_w = floppy_track_len(drive, iwm->fd->sel, drive->track);
         if (drive->offset < 0 || (size_t)drive->offset >= trk_len_w)
             drive->offset = 0;
@@ -667,9 +665,8 @@ static void mfm_build_sector(iwm_t *iwm) {
                 sector);
     }
 
-    // Fill the sector buffer from the one MFM layout (floppy_geometry.h).
-    // This used to be ~70 lines laying the fields down by hand, a second
-    // description of the same format as swim3_xfer.c's.
+    // Fill the sector buffer from the one MFM layout (floppy_geometry.h),
+    // shared with swim3_xfer.c.
     mfm_buf_sink_t sink = {iwm->mfm_sector_buf, iwm->mfm_sector_mark, 0};
     memset(sink.marks, 0, MFM_SECTOR_BUF_SIZE);
     int gap3 = (sectors_per_track == 18) ? 101 : 80;
@@ -1199,18 +1196,18 @@ static uint8_t swim_ism_read(iwm_t *iwm, uint32_t offset, bool peek) {
         // sector and perform a disk_read_data.  That is wrong -- SWIM3, which
         // is scheduler-driven, keeps its register reads pure.
         //
-        // TRIED AND REVERTED (2026-09-11).  Making it pure -- reporting
-        // availability without performing the refill, and having wData/wMark
-        // hand each byte to the shifter instead of the drain -- builds, passes
-        // every unit test, and BREAKS THE MACHINE: se30-format-hd,
-        // se30-mactest, se30-cdrom, iicx-mactest and iici-aux3-8bpp all stop
-        // reaching their goldens, because the SE/30 ROM's transfer loop relies
+        // Making it pure -- reporting availability without performing the
+        // refill, and having wData/wMark hand each byte to the shifter
+        // instead of the drain -- passes every unit test and BREAKS THE
+        // MACHINE: se30-format-hd, se30-mactest, se30-cdrom, iicx-mactest and
+        // iici-aux3-8bpp all stop reaching their goldens, because the SE/30
+        // ROM's transfer loop relies
         // on the handshake read to pump the transfer and rData's own refill is
         // not enough in the sequence the ROM actually uses.
         //
-        // The scheduler-paced service slot at the data rate (16 us/byte at
-        // 500 kbit/s) now exists (swim_service_callback), and with it the
-        // pure register works on System 7 boots -- at the disk's rate, about
+        // With the scheduler-paced service slot at the data rate (16 us/byte
+        // at 500 kbit/s, swim_service_callback), the pure register works on
+        // System 7 boots -- at the disk's rate, about
         // twice the instructions to a 7.0.1 floppy desktop.  It is still not
         // pure, because System 6.0.8's driver on a IIci then cannot mount a
         // 1.4 MB disk ("This disk is unreadable"): after an address mark it
@@ -1422,12 +1419,10 @@ static void swim_ism_write(iwm_t *iwm, uint32_t offset, uint8_t byte) {
             // on the disk.  Since the status bit moves through the FIFO, the
             // CRC bytes will shift out after the last bit of data is written."
             //
-            // It is a token, not two data bytes.  The old code pushed the two
-            // bytes literally AND discarded both push return values -- unlike
-            // every other push site, which checks and sets an error -- so with
-            // a byte already in a two-entry FIFO the CRC low byte, or both,
-            // vanished with no error flag and the field reached the disk with
-            // no CRC.  Modelling it as a token makes the capacity question
+            // It is a token, not two data bytes: pushing the two bytes
+            // literally into a two-entry FIFO that already holds a byte has
+            // nowhere to put the CRC low byte, or both.  Modelling it as a
+            // token makes the capacity question
             // disappear: the token rides with the entry rather than occupying
             // one.
             // The token rides the FIFO and the CRC bytes shift out after the

@@ -737,12 +737,10 @@ void nubus_reset_cards(config_t *cfg) {
 // It also owns HOW the line reaches the CPU, including converting the slot
 // number into whatever its controller numbers sources by.
 //
-// No aggregate of which slots are asserting is kept here, deliberately.  It
-// used to be: a `slot_irq_mask` here computed an `umbrella_edge` passed down
-// to the chipset.  That was wrong, because only the chipset can see the
-// non-NuBus contributors to /SLOTIRQ -- the SE/30's built-in video, the MCU's
-// DAFB on PA6 and SONIC on PA0 -- so a bus-side OR was always a partial one.
-// Do not bring it back as an edge source: the chipset owns the OR.
+// No aggregate of which slots are asserting is kept here, deliberately: only
+// the chipset can see the non-NuBus contributors to /SLOTIRQ -- the SE/30's
+// built-in video, the MCU's DAFB on PA6 and SONIC on PA0 -- so a bus-side OR
+// would always be a partial one.  The chipset owns the OR.
 void nubus_assert_irq(nubus_card_t *card) {
     if (!card)
         return;

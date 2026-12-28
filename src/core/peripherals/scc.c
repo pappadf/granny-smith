@@ -831,8 +831,8 @@ static uint8_t rr8(scc_channel_t *ch) {
     // full-duplex channels" -- and a bare guest can put bytes in channel A's
     // receive buffer in four register writes: WR14 |= $10 for internal
     // loopback, write WR8 (the byte lands in ch[0].rx.buf), WR14 &= ~$10,
-    // then WR4 to select SDLC.  A script's scc.a.receive() does the same.
-    // This used to be `assert(ch->index == 1)` below.
+    // then WR4 to select SDLC.  A script's scc.a.receive() does the same, so
+    // channel A here is not an assertion.
     //
     // Whatever is in that buffer arrived as plain bytes, so reading it as
     // async is the right answer for it; only the framing is missing.  That
@@ -2104,15 +2104,9 @@ void scc_checkpoint(scc_t *restrict scc, checkpoint_t *checkpoint) {
 // The root object's instance_data is the scc_t* (lifetime is tied to
 // scc_init / scc_delete).  Each CHANNEL object's instance_data is its own
 // `&scc->ch[i]`, which carries both `index` and a back-pointer to the chip,
-// so one shared member table serves both children.
-//
-// It used to be two tables, one per channel, with the index encoded in each
-// member's `user_data` -- and a comment saying a shared table "would need
-// per-instance member data, which the substrate intentionally avoids".  That
-// reasoning was wrong, and worth correcting rather than deleting, because it
-// would have taught the next multi-instance object the same thing:
-// per-OBJECT instance_data has always existed -- it is the second argument
-// to object_new -- and it is the right place for "which instance am I".
+// so one shared member table serves both children: per-OBJECT instance_data
+// -- the second argument to object_new -- is the right place for "which
+// instance am I", not a per-member `user_data` and a table per instance.
 // `user_data` is per-MEMBER, which is why using it forced a second table and
 // a pair of thunks per method, and why the two tables could silently drift
 // apart.
@@ -2291,7 +2285,7 @@ static DEF_METHOD(scc_ch_method_receive) {
 
 // Drain this channel's transmit capture and return it as text — the mirror of
 // `receive`, and the reason it exists: a guest serial console (MkLinux's
-// `console=ttya`, Copland's loader) could previously only be read by turning on
+// `console=ttya`, Copland's loader) is otherwise readable only by turning on
 // the `z8530` class's log and reassembling hex bytes by eye.  A drain hands the
 // same text to the script, so serial output becomes an assertion.
 //

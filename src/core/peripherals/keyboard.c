@@ -238,15 +238,14 @@ static unsigned int key_sequence(keyboard_t *keyboard, key_event_t event, int ho
     // One rule and one exception table, rather than 270 lines of switch.
     //
     // THE RULE (Guide 2e p.282): every main-keyboard key's Plus raw code is
-    // `(adb << 1) | 1`.  Verified against all 56 entries of the switch this
-    // replaces -- zero exceptions.  The Keyboard Driver inverts it by
+    // `(adb << 1) | 1`, with no exceptions among the 56 main-keyboard keys.
+    // The Keyboard Driver inverts it by
     // stripping bit 7 and shifting right, which is why the round trip works.
     //
     // THE EXCEPTIONS are the 22 keys that are physically on the separate
     // keypad, where the raw code is SHARED with a main-keyboard key and a
     // prefix selects the keypad meaning.  Those cannot be derived; they are
-    // Figure 7-6, transcribed.  The prefix column is the part that was wrong
-    // until 2026-09-21 -- see the enum above.
+    // Figure 7-6, transcribed; the enum above explains the prefix column.
     //
     // THE GAPS below $3B are deliberate: $36 is Control, which the M0110A
     // does not have; $0A is the ISO section/plus-minus key, a real (small)
@@ -394,8 +393,8 @@ static void reset(keyboard_t *keyboard) {
 // state, so a switch still closed is a fresh key-down on the next scan --
 // as on ADB (adb.c, kbd_rereport_held).  The ROM's keyboard start-up sends
 // Model Number, which resets the keyboard; without the re-report a key held
-// from power-on (a start-up key such as Shift) never reached the guest, and
-// its eventual release was dropped as spurious.
+// from power-on (a start-up key such as Shift) would never reach the guest,
+// and its eventual release would be dropped as spurious.
 static void kbd_rereport_held(keyboard_t *keyboard) {
     bool sent[128] = {false};
     for (;;) {

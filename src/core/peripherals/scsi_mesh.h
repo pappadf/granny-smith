@@ -6,10 +6,8 @@
 //
 // A peer of the NCR 5380, the NCR 53C96 and the Symbios 53C825 SCRIPTS engine:
 // it drives the shared bus in core/peripherals/scsi.h and nothing else.  It
-// used to live under machines/tnt/ with no handle of its own, taking config_t*
-// everywhere and reaching its state through tnt_st(cfg)->mesh, which meant it
-// could not be constructed outside a whole Power Macintosh and so could not be
-// unit-tested at all.
+// has a handle of its own and takes no config_t*, so it can be constructed
+// outside a whole Power Macintosh and unit-tested.
 //
 // The shape here is deliberately the 53C96's, because they are peers and one
 // shape is easier to hold in your head than four.

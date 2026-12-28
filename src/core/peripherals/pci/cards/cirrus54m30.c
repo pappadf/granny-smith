@@ -1363,8 +1363,8 @@ static void c54m30_reset(pci_device_t *dev, config_t *cfg) {
     ramdac_seq_init(&c->dac_seq, RAMDAC_SPLIT_INDEX);
     // The hidden DAC register is part of that register file, and it powers up at zero: six-bit
     // palette data, and the $3C6 door shut.  Carrying an eight-bit selection across a reset
-    // makes every VGA palette write afterwards four times too dark -- which is what a guest
-    // rebooting out of a session where its Cirrus driver ran in eight-bit mode used to get.
+    // makes every VGA palette write afterwards four times too dark for a guest rebooting out
+    // of a session where its Cirrus driver ran in eight-bit mode.
     c->hidden_dac = 0;
     c->dac_8bit = false;
     c->pelmask_reads = 0;

@@ -90,12 +90,11 @@ static void floppy_speed_settle_callback(void *source, uint64_t data) {
 // the byte and bit position come from emulated time.  GCR flux timing:
 // ~16.3 us/byte at 489.6 kbit/s, ~2 us/cell.
 //
-// Everything is computed in uint64: the side-0 copy of this was fixed for
-// `(int)` truncation once emulated time passes ~2.1 s, and the side-1 copy --
-// the same four lines, pasted -- was not.  After ~35 s `now_ns / 2040.0`
-// exceeds INT_MAX and casting the out-of-range double is undefined behaviour,
-// so the side-1 sense line returned a constant and any software polling RDDATA1
-// for a double-sided read stalled.  Extracted so there is one copy to fix.
+// Everything is computed in uint64: an `(int)` cast overflows once emulated
+// time passes ~2.1 s, and after ~35 s `now_ns / 2040.0` exceeds INT_MAX, where
+// casting the out-of-range double is undefined behaviour (a sense line stuck
+// at a constant stalls any software polling RDDATA).  Both sides share this
+// one copy.
 //
 // An inspection (`peek`) sees the track through iwm_track_data_peek, so it
 // encodes and caches nothing.
@@ -403,7 +402,7 @@ void floppy_set_sel_signal(floppy_t *floppy, bool sel) {
 
 // Inserts a disk image into the specified drive
 // A drive's disk came or went: the page clears or sets its badge on this
-// (it used to poll the drives every tick), and refreshes what it shows at
+// (rather than polling the drives every tick), and refreshes what it shows at
 // `path`, the controller's node, wherever the model puts it.
 static void floppy_notify_present(floppy_t *floppy, int drive, bool present) {
     char path[OBJ_PATH_MAX];
@@ -443,8 +442,8 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     floppy_notify_present(floppy, drive, true);
 
     // The drive being loaded, not whichever the IWM SELECT line happens to
-    // point at: this used to leave a stale offset on the freshly loaded drive
-    // and clobber the other drive's in-progress read position.
+    // point at: the other drive would keep a stale offset and lose its
+    // in-progress read position.
     floppy->drives[drive].offset = 0;
     const char *name = disk ? image_get_filename(disk) : NULL;
     LOG_OBJ(floppy->object, 2, "Drive %d: Inserted disk '%s' (writable=%d)", drive, name ? name : "<unnamed>",
@@ -685,8 +684,7 @@ floppy_t *floppy_init(struct object *node, floppy_type_t type, struct scheduler 
         // the controller model drives this drive state directly.  No
         // motor_spinup event type is registered: nothing on the SWIM3 path
         // consults motor_spinning_up -- swim3.c reads the motor LATCH through
-        // floppy_drive_motor_on -- so the type used to be registered and never
-        // armed.  New Age (the PSC island on the AV) is the same shape: its
+        // floppy_drive_motor_on.  New Age (the PSC island on the AV) is the same shape: its
         // own model times the /Ready handshake (core/peripherals/new_age.c).
     } else {
         // The IWM or the SWIM: the chip that drives these drives is beside them

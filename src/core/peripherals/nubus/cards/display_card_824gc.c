@@ -415,9 +415,9 @@ static bool gc_vidcomm_depth_ok(uint32_t bpp) {
 // decode rather than tearing the display.  Decoding is not enough: the
 // raster must also FIT the 2 MB DRAM, which is display_set_scanout's call --
 // a 1152x870 monitor at 32 bpp is 4608 x 870 ~ 4 MB, a legitimate-looking
-// request the DRAM cannot back.  This path used to set bits and stride
-// directly, and the renderer (and this card's own drawing engine) read and
-// wrote past the DRAM.
+// request the DRAM cannot back; setting bits and stride directly would let
+// the renderer (and this card's own drawing engine) read and write past the
+// DRAM.
 //
 // Before the GC OS has booted, the record's page still holds downloaded
 // firmware bytes (stored, never run), so a GO pattern there that does not

@@ -134,7 +134,7 @@ static const asc_rate_t easc_rate = {44100u, 1u, 44100u};
 // reaches a whole one, so the mean period is exact.  Each event is dated from
 // the cycle the previous one was due at (scheduler_event_deadline), not from
 // when the sprint that reached it ended, so neither the sprint's overshoot
-// nor a per-hop ns-to-cycles floor adds to the period (CORE-005).
+// nor a per-hop ns-to-cycles floor adds to the period.
 
 // While the chip runs with nothing to play -- both FIFOs empty and no
 // half-empty latch armed -- every sample repeats the last one and no status
@@ -233,7 +233,7 @@ struct asc {
     uint16_t fifo_rptr[2]; // read position within channel's 1024-byte FIFO
     uint16_t fifo_count[2]; // number of bytes currently in each FIFO
 
-    // Tracks whether each channel was previously above the half-empty threshold,
+    // Tracks whether each channel was above the half-empty threshold last time,
     // so the IRQ only fires on the downward crossing (latch-on-transition)
     bool fifo_above_half[2];
 

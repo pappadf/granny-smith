@@ -7,8 +7,7 @@
 // This header is NOT part of the public API; include it only from those.
 //
 // The Sony zone geometry that machine files legitimately need lives in the
-// public floppy_geometry.h instead -- lisa_fdc.c used to include THIS header
-// for it, in violation of the rule above.
+// public floppy_geometry.h instead.
 
 #ifndef FLOPPY_INTERNAL_H
 #define FLOPPY_INTERNAL_H

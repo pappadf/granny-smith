@@ -188,9 +188,8 @@ typedef struct {
     uint32_t fb_offset;
     // mPageCnt: how many framebuffers this personality's card has, as a
     // counting number (Designing Cards and Drivers 3ed, p.242).  The SE/30 has
-    // two, selected by VIA1 PA6, and the hand-built fallback ROM has always
-    // declared them -- make_mode used to hard-code 1, so the GENERATED ROM
-    // (which is the SE/30 profile's default) under-declared the hardware.  This
+    // two, selected by VIA1 PA6, and both the hand-built fallback ROM and the
+    // GENERATED ROM (the SE/30 profile's default) declare them.  This
     // must agree with the driver's GS_NPAGES: the declaration and the DRVR are
     // two halves of one claim, and the DRVR's cscSetMode / GetPages /
     // GetBaseAddr serve exactly this many pages.
