@@ -24,8 +24,7 @@ microcontroller. Its firmware has been extracted via die imaging by the
 reverse-engineering community.
 
 This two-chip arrangement is the design of the SE/30/IIx/IIcx generation — the
-SE/30's wiring is given in [se30.md](../machines/glue/se30.md) §"ADB Subsystem
-Wiring". Later machines folded the transceiver into a single system-management
+family's wiring is given in [glue.md](../machines/glue/glue.md) §4.2. Later machines folded the transceiver into a single system-management
 microcontroller with its own CPU-visible interface: Egret on the MDU-family
 machines ([egret.md](egret.md) §1) and Cuda on the AV machines
 and later ([cuda.md](cuda.md) §1).
