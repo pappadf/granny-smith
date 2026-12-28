@@ -388,67 +388,97 @@ export async function stepInto(n = 1): Promise<void> {
   bumpDebugRefresh();
 }
 
-// An instruction Step Over runs over rather than into: a subroutine call
-// (JSR, BSR), an A-line trap (a Toolbox or OS call: "_GetResource", or
-// LINEA where the traps are not Macintosh ones) or a TRAP #n.
-const STEP_OVER_CALL = /^(jsr|bsr(\.[bswl])?|trap|linea|_)/i;
-export function isStepOverCall(mnem: string): boolean {
-  return STEP_OVER_CALL.test(mnem.trim());
+// An instruction Step Over runs over rather than into.  68K: a subroutine
+// call (JSR, BSR), an A-line trap (a Toolbox or OS call: "_GetResource", or
+// LINEA where the traps are not Macintosh ones) or a TRAP #n.  PowerPC: a
+// branch that sets the link register (bl, bctrl, blrl, bnel+, ...; not ble
+// or blr) or a system call.
+const STEP_OVER_CALL: Record<string, RegExp> = {
+  m68k: /^(jsr|bsr(\.[bswl])?|trap|linea|_)/i,
+  ppc: /^(sc|b(lt|gt|eq|so|ge|le|ne|ns|dnz|dz|c)?(lr|ctr)?la?[+-]?)$/i,
+};
+export function isStepOverCall(mnem: string, arch = 'm68k'): boolean {
+  return STEP_OVER_CALL[arch]?.test(mnem.trim()) ?? false;
 }
+
+// The register each architecture keeps its stack pointer in.
+const STACK_REG: Record<string, string> = { m68k: 'a7', ppc: 'r1' };
 
 // The condition of Step Over's temporary breakpoint: the call has returned
 // when the stack is back at (or, with its arguments popped, above) where
 // it was -- not on a recursive call reaching the same address deeper down.
-export function stepOverCondition(sp: number): string {
-  return `machine.cpu.a7 >= 0x${(sp >>> 0).toString(16)}`;
+export function stepOverCondition(sp: number, arch = 'm68k'): string {
+  return `machine.cpu.${STACK_REG[arch]} >= 0x${(sp >>> 0).toString(16)}`;
 }
 
-// Removes breakpoint `id` when the run that is about to start ends,
-// however it ends (this breakpoint, another one, Pause).
-function removeWhenRunEnds(id: number): void {
+// Calls `undo` when the run that is about to start ends, however it ends
+// (Step Over's breakpoint, another one, Pause).
+function whenRunEnds(undo: () => Promise<unknown>): void {
   let started = false;
   const off = onCoreEvent((ev) => {
     if (ev.kind !== 'state') return;
     if (ev.event === 'mode_started') started = true;
     else if (ev.event === 'mode_ended' && started) {
       off();
-      // The Breakpoints list and the Disassembly markers drop it too
-      void removeBreakpoint(id).then(() => bumpBreakpoints());
+      // The Breakpoints list and the Disassembly markers follow
+      void undo().then(() => bumpBreakpoints());
     }
   });
 }
 
-// Step Over (68K): on a call, run until the instruction after it, through
-// a temporary breakpoint there that goes when the run stops; anything
-// else, and a core that is not a 68K, is one Step Into.  The run stops
-// earlier at any other breakpoint the call reaches.
+// Makes the next run stop at `addr` once `returned` holds, and puts the
+// breakpoints back when that run ends.  True, or why it could not.
+async function armReturnStop(addr: number, returned: string): Promise<true | string> {
+  const present = (await listBreakpoints()).find((b) => b.addr === addr);
+  if (!present) {
+    const added = await addBreakpoint(addr, returned);
+    if (added !== true) return added;
+    const temp = (await listBreakpoints()).find((b) => b.addr === addr);
+    if (temp) whenRunEnds(() => removeBreakpoint(temp.id));
+    return true;
+  }
+  // One that always stops does the job by itself, and stays.
+  if (present.enabled && !present.condition) return true;
+  // The core keeps one breakpoint per address, so a disabled or conditional
+  // one there stops for this run too, then gets its own settings back.
+  const base = `machine.debug.breakpoints.entries[${present.id}]`;
+  const condition = present.enabled ? `(${present.condition}) or (${returned})` : returned;
+  const set = await gsEval(`${base}.condition`, [condition]);
+  if (!gsOk(set)) return gsErrorText(set);
+  await gsEval(`${base}.enabled`, [true]);
+  whenRunEnds(async () => {
+    await gsEval(`${base}.condition`, [present.condition ?? '']);
+    await gsEval(`${base}.enabled`, [present.enabled]);
+  });
+  return true;
+}
+
+// Step Over: on a call, run until the instruction after it, through a
+// temporary breakpoint there that goes when the run stops; anything else is
+// one Step Into.  The run stops earlier at any other breakpoint the call
+// reaches.
 export async function stepOver(): Promise<void> {
   if (!isModuleReady()) return;
   const frame = await loadDebugFrame(undefined, 2);
   const [here, next] = frame?.rows ?? [];
+  const sp = frame?.rawRegs[STACK_REG[frame.arch]];
   if (
-    !frame?.regs ||
-    frame.arch !== 'm68k' ||
+    !frame ||
+    sp === undefined ||
     !here ||
     !next ||
     here.addr !== frame.pc ||
-    !isStepOverCall(here.mnem)
+    !isStepOverCall(here.mnem, frame.arch)
   ) {
     await stepInto(1);
     return;
   }
-  // A breakpoint already there stops the run by itself, and stays.
-  const present = (await listBreakpoints()).some((b) => b.addr === next.addr);
-  if (!present) {
-    const added = await addBreakpoint(next.addr, stepOverCondition(frame.regs.a[7]));
-    if (added !== true) {
-      showNotification(`Step Over failed: ${added}`, 'error');
-      return;
-    }
-    const temp = (await listBreakpoints()).find((b) => b.addr === next.addr);
-    if (temp) removeWhenRunEnds(temp.id);
-    bumpBreakpoints();
+  const armed = await armReturnStop(next.addr, stepOverCondition(sp, frame.arch));
+  if (armed !== true) {
+    showNotification(`Step Over failed: ${armed}`, 'error');
+    return;
   }
+  bumpBreakpoints();
   await continueExec();
 }
 

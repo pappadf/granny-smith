@@ -110,6 +110,24 @@ test('descend image, ctrl-multi-select, copy out, delete, copy again', async ({ 
   await expect(row(page, FILE_B)).toHaveCount(1);
 });
 
+// A Mac file inside an image opens to its resource fork: the types, each
+// opening to its resources, and the raw fork at its full size.
+test('a file inside an image opens to its resources', async ({ page }) => {
+  await stageOpfsFile(page, FD, IMAGE_HOST);
+  await openFilesystemTab(page);
+  await descendIntoImage(page);
+  await expand(page, 'System Folder', 'Finder');
+  await expand(page, 'Finder', 'CODE');
+  // The Finder is all resource fork: its size is the raw fork's
+  const size = await row(page, 'Finder').locator('.tree-col-0').textContent();
+  expect(size).toMatch(/KB$/);
+  await expect(row(page, '_raw').locator('.tree-col-0')).toHaveText(size!);
+  await expand(page, 'CODE', '1');
+  await expect(row(page, '1').locator('.tree-col-0')).toHaveText(/\d+ (B|KB)$/);
+  await collapse(page, 'Finder');
+  await expect(row(page, 'CODE')).toHaveCount(0);
+});
+
 // A branch's arrow turns into a spinner while its listing loads and back when
 // it ends. A press that began on one glyph and ended on the other lost its
 // click (the pressed element was gone), so a collapse clicked just as a reload

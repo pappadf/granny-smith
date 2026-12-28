@@ -179,8 +179,10 @@
           // at any depth: expanding it lists its partitions or members via
           // the VFS.  One it left unknown (a compressed archive member) is
           // offered too, and expanding it asks the core first (listDir).
-          const expandableImage =
-            e.kind === 'file' && (e.expandable === true || e.expandable === null);
+          // A file inside one with a resource fork opens to its resources.
+          const expandableFile =
+            e.kind === 'file' &&
+            (e.expandable === true || e.expandable === null || (e.rsrcSize ?? 0) > 0);
           // A Mac file's size counts its resource fork too
           const sizeCell =
             e.kind === 'file' && e.size !== undefined ? fileSizeCell(e.size, e.rsrcSize) : null;
@@ -188,8 +190,8 @@
             id: e.path,
             label: e.name,
             icon: iconForFsEntry(e),
-            leaf: e.kind === 'file' && !expandableImage,
-            // Keep the true kind: `leaf` is repurposed for expandable images, so
+            leaf: e.kind === 'file' && !expandableFile,
+            // Keep the true kind: `leaf` is repurposed for expandable files, so
             // it can't tell us whether a node is downloadable / needs -r.
             kind: e.kind,
             // Every entry is draggable. An OPFS node moves; a node inside a
