@@ -503,7 +503,11 @@ static inline int quick_data(uint16_t op) {
         cpu->a[(opcode >> 9) & 7] = xbcd_ax_save_;                                                                     \
     }
 
-#define XBCD_DY_DX(op) STORE_DN(8, opcode >> 9 & 7, op(DX, DY));
+// ABCD / SBCD Dy,Dx, shared with the predecoded executor: OP the BCD
+// operation (ABCD / SBCD), DST and SRC the registers, STORE(bits, v) the
+// destination's byte.
+#define XBCD_BODY(OP, DST, SRC, STORE) STORE(8, OP((uint8_t)(DST), (uint8_t)(SRC)))
+#define XBCD_DY_DX(op)                 XBCD_BODY(op, DX, DY, STORE_DX_REG);
 
 // Shared helpers for logical instructions that combine Dn with an effective address
 #define LOGICAL_EA_DN(bits, op, modes)                                                                                 \

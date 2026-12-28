@@ -872,8 +872,8 @@ top:
             PD_CASE(PDF_EXG_DD, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
             PD_CASE(PDF_EXG_AA, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
             PD_CASE(PDF_EXG_DA, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
-            PD_CASE(PDF_ABCD_DD, 0, 1, 8, PD_STD8(e.a, abcd(cpu, (uint8_t)PD_R(e.a), (uint8_t)PD_R(e.b))))
-            PD_CASE(PDF_SBCD_DD, 0, 1, 8, PD_STD8(e.a, sbcd(cpu, (uint8_t)PD_R(e.a), (uint8_t)PD_R(e.b))))
+            PD_CASE(PDF_ABCD_DD, 0, 1, 8, XBCD_BODY(ABCD, PD_R(e.a), PD_R(e.b), PD_STORE_A))
+            PD_CASE(PDF_SBCD_DD, 0, 1, 8, XBCD_BODY(SBCD, PD_R(e.a), PD_R(e.b), PD_STORE_A))
 
             // ---- T0: branches ----
             PD_BCC_ALL(B)
