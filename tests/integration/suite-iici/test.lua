@@ -4,6 +4,8 @@
 --
 --   iici-chime      iici-boot-chime: sample-exact chime WAV (ROM-only row,
 --                   8 MB — see the row for why not 1 MB)
+--   iici-chime-recorded  the chime in a screen recording: found in its
+--                   sound, and silence (no offset) once the chip is off
 --   iici-701-fd     iici-boot: RBV built-in video, 7.0.1 floppy boot,
 --                   Finder + About This Macintosh (8 MB)
 --   iici-75-hd      **IIci x 7.5**: prepared 7.5 image over the MDU's
@@ -78,6 +80,26 @@ local function row_iici_chime()
     assert(machine.board.rbv.active == machine.board.rbv.pending & machine.board.rbv.enabled, "iici-chime: RBV active != pending & enabled")
     machine.sound.match("goldens/iici-chime.wav")
     mac.report_perf("suite-iici/iici-chime", machine.scheduler.instr_count)
+end
+
+-- ---- iici-chime-recorded ----------------------------------------------------
+-- The chime ends with the chip switched off far from mid-scale, where its
+-- output repeats the last sample.  The recorder takes the sound behind the
+-- AC-coupled output stage, so that level is silence in the file, and the
+-- chime itself is still found sample for sample.
+local function row_iici_chime_recorded()
+    machine.boot{model = "iici", ram = 8192, video_card = "builtin_rbv_video", rom = vars.ROM}
+    recorder.start(F"${vars.WORK_DIR}/chime.mkv")
+    machine.scheduler.run(50000000)
+    local path = recorder.stop()[1]
+    -- Before the chime the chip has pushed nothing, and the recording holds 0
+    local at = recorder.find(path, "goldens/iici-chime.wav")
+    assert(at >= 3000, F"iici-chime-recorded: the chime is at sample ${at} of the recording")
+    local before, after = F"${vars.WORK_DIR}/before.wav", F"${vars.WORK_DIR}/after.wav"
+    recorder.extract(path, before, 0, 3000)
+    recorder.extract(path, after, recorder.inspect(path).audio_frames - 3000, 3000)
+    local diff = files.path_compare(before, after)
+    assert(diff == -1, F"iici-chime-recorded: the sound after the chime is not silence (byte ${diff})")
 end
 
 -- ---- iici-701-fd ------------------------------------------------------------
@@ -546,6 +568,7 @@ end
 -- ---- row dispatch -----------------------------------------------------------
 
 mac.row("iici-chime", row_iici_chime)
+mac.row("iici-chime-recorded", row_iici_chime_recorded)
 mac.row("iici-701-fd", row_iici_701_fd)
 mac.row("iici-701-depths", row_iici_701_depths)
 if mac.row_on("iici-75-hd") then

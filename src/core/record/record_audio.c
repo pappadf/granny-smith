@@ -260,3 +260,74 @@ size_t rec_tl_read(rec_timeline_t *t, int16_t *out, size_t n) {
     t->emitted += n;
     return n;
 }
+
+// ============================================================================
+// The output stage's AC coupling
+// ============================================================================
+
+#define AC_R_ONE        16777216ll // 1.0 in r's Q24
+#define AC_Y_ONE        65536ll // 1.0 in y's Q16
+#define AC_2PI_20HZ_Q24 2108287141ll // 2 pi * 20 in Q24
+
+void rec_ac_init(rec_ac_t *a, uint32_t rate, int channels) {
+    memset(a, 0, sizeof(*a));
+    a->channels = channels;
+    a->r = AC_R_ONE - AC_2PI_20HZ_Q24 / (int64_t)rate;
+    if (a->r < 0)
+        a->r = 0; // a rate below the corner passes only the steps
+}
+
+void rec_ac_apply(rec_ac_t *a, int16_t *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        for (int c = 0; c < a->channels; c++, s++) {
+            int64_t step = a->charged ? (int64_t)*s - a->x[c] : 0;
+            // The division truncates toward zero, so a level decays to 0 exactly
+            a->y[c] = a->y[c] * a->r / AC_R_ONE + step * AC_Y_ONE;
+            a->x[c] = *s;
+            int64_t y = (a->y[c] + (a->y[c] >= 0 ? AC_Y_ONE / 2 : -AC_Y_ONE / 2)) / AC_Y_ONE;
+            // A step away from a level held long can pass full scale
+            *s = (int16_t)(y > INT16_MAX ? INT16_MAX : y < INT16_MIN ? INT16_MIN : y);
+        }
+        a->charged = true;
+    }
+}
+
+// Whether the recording's step into frame `i` of `ref` is `ref`'s own.
+static bool ac_step_matches(const rec_ac_t *a, const int16_t *rec, const int16_t *ref, size_t i) {
+    for (int c = 0; c < a->channels; c++) {
+        size_t now = i * (size_t)a->channels + (size_t)c, prev = now - (size_t)a->channels;
+        int64_t y1 = rec[now], y0 = rec[prev];
+        // A sample cut at full scale does not give its step
+        if (y1 == INT16_MAX || y1 == INT16_MIN || y0 == INT16_MAX || y0 == INT16_MIN)
+            continue;
+        int64_t e = y1 * AC_R_ONE - y0 * a->r - ((int64_t)ref[now] - ref[prev]) * AC_R_ONE;
+        // Two samples rounded by at most a half each
+        if (e > AC_R_ONE + AC_R_ONE / 256 || e < -AC_R_ONE - AC_R_ONE / 256)
+            return false;
+    }
+    return true;
+}
+
+size_t rec_ac_hint(const rec_ac_t *a, const int16_t *ref, size_t frames) {
+    size_t best = 0;
+    int32_t most = -1;
+    for (size_t i = (size_t)a->channels; i < frames * (size_t)a->channels; i++) {
+        int32_t d = (int32_t)ref[i] - ref[i - (size_t)a->channels];
+        d = d < 0 ? -d : d;
+        if (d > most) {
+            most = d;
+            best = i / (size_t)a->channels;
+        }
+    }
+    return best;
+}
+
+bool rec_ac_match(const rec_ac_t *a, const int16_t *rec, size_t at, const int16_t *ref, size_t frames, size_t hint) {
+    rec += at * (size_t)a->channels;
+    if (hint > 0 && hint < frames && !ac_step_matches(a, rec, ref, hint))
+        return false;
+    for (size_t i = 1; i < frames; i++)
+        if (!ac_step_matches(a, rec, ref, i))
+            return false;
+    return true;
+}

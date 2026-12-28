@@ -190,7 +190,22 @@ across segments the surplus carries into the next file. On the way in,
 each push goes to the segment's channel count (mono to both sides, stereo
 averaged) and, when the stream's rate is not the segment's, through a
 linear-interpolation resampler. A machine with no stream (rate 0) or `recorder.audio = false`
-records no audio track. The FLAC STREAMINFO is fixed before any audio
+records no audio track.
+
+What leaves the timeline goes through the output stage's AC coupling
+(`rec_ac_t`): a one-pole high-pass per channel, *y*ₙ = *x*ₙ − *x*ₙ₋₁ +
+(1 − 2π·20 Hz / *rate*) *y*ₙ₋₁, in integers. A sound chip's output can rest on
+any level — an offset-binary DAC with an unused voice at its rail, or a chip
+switched off mid-sound, which repeats its last value (an ASC after the boot
+chime) — and a hold repeats it for as long as the machine is silent. No
+speaker or jack passes a level, so the file has none: silence is 0 and a
+sound swings about 0. The corner is the browser's live path's
+([sound.md](../peripherals/sound.md), "DC blocker"). The coupling starts
+charged to the segment stream's first sample and carries on across
+segments; a step away from a level held long can pass full scale and is
+cut there. `sound.capture` is taken before it: the chip's own samples.
+
+The FLAC STREAMINFO is fixed before any audio
 exists (block size 4,096, unknown frame sizes, length and MD5).
 
 ### 3.5 Segments and new machines
@@ -375,7 +390,7 @@ registered by `core_init`.
 | `external` | attr, ro, advanced | True while the screen is presented by the GPU: taken at half rate at most (§3.1) |
 | `inspect(path)` | method, advanced | A recording read end to end: frames, keyframes, size, bits, frame period, video and audio bytes, audio rate, channels and sample frames, decode errors, truncation, the file's size and CRC-32 |
 | `extract(path, out, [index], [count])` | method, advanced | A frame (`.png`; `index` counts from the end when negative, default the last) or the sound (`.wav`, from sample `index`, `count` of them) decoded in tree |
-| `find(path, wav, [volume])` | method, advanced | The sample frame at which a WAV's samples appear exactly in a recording's sound, or -1; `volume` (0..7) scales the WAV first, *v* / 7 rounded half away from zero, to find a sound taken at full volume where the guest played it quieter |
+| `find(path, wav, [volume])` | method, advanced | The sample frame at which a WAV's samples (a `sound.capture`'s) appear one for one in a recording's sound, or -1; the coupling (§3.4) is undone for the comparison, so each sample's step from the one before is what must agree; `volume` (0..7) scales the WAV first, *v* / 7 rounded half away from zero, to find a sound taken at full volume where the guest played it quieter |
 | `snapshot(path)` | method, advanced | The screen now as a recording shows it: `screen.save`'s pixels through the monitor's curve, computed per pixel apart from the recorder |
 
 `machine.screen.save` and `machine.sound.capture` are unchanged.
@@ -409,7 +424,9 @@ load during a recording is a cut (§3.5).
   and XOR; sub-byte widening, 16 bpp swapping, the composite table through
   the palette and per pixel; records through the ring, inline and threaded
   with blocking, give byte-identical files that decode to what went in
-  (palette, border, the curve arriving, held silence); segments; a 32 bpp
+  (palette, border, the curve arriving, a held level as silence); the AC
+  coupling (a level gone, a tone its size, found by `rec_ac_match` at its
+  place alone); segments; a 32 bpp
   table change is a keyframe; a full ring refuses a record under the drop
   policy; a CLOSE leaves a whole file once `rec_worker_sync` returns, and
   the next SEGMENT continues on a keyframe; a file-size limit hit
@@ -428,6 +445,9 @@ load during a recording is a cut (§3.5).
   boot; the file's CRC-32 is a golden, its sound covers its frames, its
   last decoded frame matches the screen, the same boot coded inline is the
   same bytes, and the boot beep lands at the sample its frame-unit puts it.
+- `tests/integration/suite-iici`, row `iici-chime-recorded`: the boot chime
+  is found in the recording, and the sound after it, with the ASC off on a
+  level far from mid-scale, is silence.
 - `tests/integration/recorder-pause` (unit tier): odd run sizes with stops
   and host waits, at all three rates: frames = frame-units ÷ divisor
   exactly, and the files' frame periods.
