@@ -17,6 +17,9 @@
 --                   ceiling (4 / 128 / 256 MB), the one range both share
 --   q700-dafb-senses The DAFB's whole monitor-sense range, ROM-only: the
 --                   passive codes AND the extended (tie-matrix) ones
+--   dafb-modes      The two modes the ROMs program unlike the others: the 12"
+--                   RGB at 1 bpp (Q700, Q900, Q950) and the 16" at 32 bpp
+--                   (Q700, Q900), at the ROM's "?" disk, pixels included
 --   q700-75-monitors **Q700 x 7.5 x 832x624 and x 1152x870**: the two new
 --                   built-in-video rasters, booted to the Finder
 --   q900-76-fd      **Q900 × 7.6**: Disk Tools 1 through the SWIM IOP
@@ -218,11 +221,7 @@ local function row_q700_dafb_senses()
     sense_is(1, 640, 870, "portrait")
     sense_is(5, 640, 870, "RGB full-page")
     sense_is(10, 832, 624, "16in, extended sense $2D")
-    -- The 12" RGB is the one monitor whose CRTC programming and declared mode
-    -- disagree: the ROM programs 385 active lines for a 512x384 display (its
-    -- own GDevice bounds say 384). Asserted literally rather than trimmed —
-    -- see the note in dafb.c's reconfigure().
-    sense_is(2, 512, 385, "12in RGB")
+    sense_is(2, 512, 384, "12in RGB")
     -- No timing entry in this 1991 ROM -> the driver falls back to 640x480.
     -- Asserted so an unsupported monitor stays distinguishable from a broken one.
     sense_is(7, 640, 480, "no connect")
@@ -232,6 +231,33 @@ local function row_q700_dafb_senses()
     sense_is(11, 640, 480, "19in (extended $3A)")
     sense_is(14, 640, 480, "multiscan band 3 (extended $23)")
     mac.report_perf("suite-quadra/q700-dafb-senses", machine.scheduler.instr_count)
+end
+
+-- ---- dafb-modes ------------------------------------------------------------
+-- The 12" RGB at 1 bpp: the ROM programs a line and half a row more than the
+-- picture, for a line fetch that lags half a line (dafb.c,
+-- fetch_lags_half_line).  The 16" at 32 bpp: its horizontal counts are dots,
+-- where the other depths' are ticks of two (pixel_multiplier).
+local function dafb_mode_is(model, rom, monitor, mode, golden)
+    local what = F"dafb-modes: ${model} ${monitor} ${mode}"
+    local config = F'{"displays":{"builtin":{"monitor":"${monitor}","mode":"${mode}"}}}'
+    machine.boot{model = model, ram = 8192, rom = rom, config = config}
+    machine.scheduler.run(420000000)
+    local s = machine.screen.source
+    assert(F"${s.width}x${s.height}x${s.depth}" == mode, F"${what}: shows ${s.width}x${s.height}x${s.depth}")
+    -- The scan starts where the guest draws
+    assert(machine.memory.peek.l(0x824) == machine.video.framebuffer.base, F"${what}: the scan is not at ScrnBase")
+    mac.check(golden)
+end
+
+local function row_dafb_modes()
+    for _, m in ipairs({{"q700", quadra_rom}, {"q900", quadra_rom}, {"q950", q950_rom}}) do
+        dafb_mode_is(m[1], m[2], "12in_rgb", "512x384x1", F"goldens/${m[1]}-rom-512x384x1.png")
+    end
+    dafb_mode_is("q700", quadra_rom, "12in_rgb", "512x384x8", "goldens/q700-rom-512x384x8.png")
+    dafb_mode_is("q700", quadra_rom, "16in_rgb", "832x624x32", "goldens/q700-rom-832x624x32.png")
+    dafb_mode_is("q900", quadra_rom, "16in_rgb", "832x624x32", "goldens/q900-rom-832x624x32.png")
+    mac.report_perf("suite-quadra/dafb-modes", machine.scheduler.instr_count)
 end
 
 -- ---- q700-75-monitors -------------------------------------------------------
@@ -473,6 +499,7 @@ if mac.row_on("q700-75-monitors") then
     end
 end
 mac.row("q700-dafb-senses", row_q700_dafb_senses)
+mac.row("dafb-modes", row_dafb_modes)
 
 mac.suite_done()
 quit()

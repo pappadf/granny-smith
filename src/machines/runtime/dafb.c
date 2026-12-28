@@ -47,7 +47,7 @@ LOG_CLASS(dafb, .role = "display");
 #define DAFB_FB_BASE_HI   0x000u // base bits 20:9
 #define DAFB_FB_BASE_LO   0x004u // base bits 8:5
 #define DAFB_STRIDE       0x008u // row stride in 32-bit words
-#define DAFB_TIMING_CTL   0x00Cu // stored
+#define DAFB_TIMING_CTL   0x00Cu // bits 10:9 zero: the Swatch counts dots (pixel_multiplier)
 #define DAFB_CONFIG       0x010u // bit 2 interlace, bit 3 convolution
 #define DAFB_SENSE        0x01Cu // monitor sense drive/read
 #define DAFB_TEST_VERSION 0x02Cu // version bits from 9 up
@@ -64,6 +64,7 @@ LOG_CLASS(dafb, .role = "display");
 #define SWATCH_VAL          0x15Cu // vertical active start (half-lines)
 #define SWATCH_VFP          0x160u // vertical active end (half-lines)
 #define SWATCH_VFPEQ        0x164u // vertical total (half-lines)
+#define SWATCH_FETCH        0x168u // horizontal tick at which a line's VRAM fetch starts
 // AC842 RAMDAC (+$200)
 #define AC842_ADDR  0x200u
 #define AC842_DATA  0x210u
@@ -90,6 +91,7 @@ struct dafb {
     // Out of /RESET the Swatch has sync off: nothing is scanned out of VRAM
     // until the guest programs a complete mode (reconfigure).  Checkpointed.
     bool blanked;
+    bool fetch_lags; // the shape in use has the lagging fetch; derived by reconfigure
     struct scheduler *sched;
     sched_event_t ev_swatch_frame; // its event types (scheduler handles)
 
@@ -180,8 +182,51 @@ static void update_irq(dafb_t *dafb) {
 //   sense 1  portrait     HFP-HAL = 320  mult 2  ->  640 px
 //   sense 0  21" 2-page   HFP-HAL = 288  mult 4  -> 1152 px
 //   sense 2  12" RGB      HFP-HAL = 512  mult 1  ->  512 px
+//
+// The exception is 32 bpp on the monitors too fast for one longword per dot.
+// The RAMDAC then takes two pixels per VidClk (PCBR0 = $3C), but the ROMs
+// program the horizontal counts in whole dots, with the timing control at 0
+// where every other mode has at least one of its bits 10:9 set:
+//
+//   16" 832x624   8 bpp   TIMING_CTL $600  HFP-HAL = 416  HPIX+2 =  576
+//                16 bpp              $6FF            416            576  (Q950)
+//                32 bpp              $000            832           1152
+//   SVGA 800x600  8 bpp              $600            400            512
+//                32 bpp              $000            800           1024
+//
+// The monitor's line is the same length at every depth, so the tick there is
+// one dot.  That those two bits select it is inferred from the ROM tables; no
+// source decodes the register.
+#define DAFB_TIMING_VIDCLK 0x600u // TIMING_CTL bits 10:9
+
 static uint32_t pixel_multiplier(const dafb_t *dafb) {
+    if (!(dafb->regs[DAFB_TIMING_CTL >> 2] & DAFB_TIMING_VIDCLK))
+        return 1; // the Swatch counts dots
     return 1u << ((dafb->pcbr0 & 0x60u) >> 5);
+}
+
+// The vertical counters run in half-lines, and so does the row address: it
+// gains half a stride per half-line.  A line's fetch normally starts well
+// into the line's first half; one that starts at the very beginning of the
+// line comes before that half-line is counted, and still sees the last one.
+// The ROMs program that for one mode, the 12" RGB at 1 bpp, whose short line
+// leaves no room for the 1 bpp fetch lead.  They compensate in two registers:
+//
+//                      FETCH   VAL   base      active half-lines
+//   12" 1 bpp           $0A    $28   $E00             770
+//   12" 2, 4, 8 bpp  $3A-$5E   $2A   $1000            768
+//
+// with ScrnBase $1000 and 384 rows in both.  With the row address a half-line
+// behind, line 0 falls before the active span and shows nothing, and line 1
+// reads $E00 + $200 = $1000: the two rows describe the same picture.  The
+// MEMC ROM ends with that fetch start at $2A and drops both compensations.
+// The threshold lies between $0A and the earliest start used without them
+// ($1A, the Q950's portrait at 1 bpp); the rule itself is inferred from the
+// ROM tables, not documented.
+#define SWATCH_FETCH_EARLY 0x10u
+
+static bool fetch_lags_half_line(const dafb_t *dafb) {
+    return (dafb->regs[SWATCH_FETCH >> 2] & 0xFFFu) < SWATCH_FETCH_EARLY;
 }
 
 // Map the PCBR0 depth field to a display format.  Direct color
@@ -245,8 +290,9 @@ static void dafb_apply_response(dafb_t *dafb) {
 }
 
 // Recompute the scanout shape + frame period from the programmed state.
-// Runs on Swatch mode/PCBR0/DP8531-commit/base/stride writes; incomplete
-// programming (zeros mid-mode-set) leaves the previous shape.
+// Runs on Swatch mode/PCBR0/DP8531-commit/base/stride writes, and when the
+// fetch start crosses SWATCH_FETCH_EARLY; incomplete programming (zeros
+// mid-mode-set) leaves the previous shape.
 // The black raster's geometry (dafb_present_blanked; the blank buffer).
 #define DAFB_BLANK_STRIDE 1024u
 #define DAFB_BLANK_HEIGHT 480u
@@ -275,13 +321,9 @@ static void reconfigure(dafb_t *dafb) {
     //
     //   13" RGB 640x480    960/2 = 480 ✓      21" 2-page 1152x870  1740/2 = 870 ✓
     //   portrait 640x870  1740/2 = 870 ✓      16"       832x624    1248/2 = 624 ✓
-    //   12" RGB  512x384   770/2 = 385  <-- the ROM programs one active line
-    //                                        MORE than the mode it declares
-    //                                        (its own GDevice bounds say 384)
+    //   12" RGB  512x384   768/2 = 384 ✓
     //
-    // The 12" is left literal rather than special-cased: the one rule that
-    // would trim it (VFPEQ odd => one half-line short) also trims the 16",
-    // whose VFPEQ is odd too and whose 624 is already exact.
+    // The 12" at 1 bpp programs 770, one line more: fetch_lags_half_line.
     uint32_t mult = pixel_multiplier(dafb);
     uint32_t hactive = hfp - hal;
     uint32_t width = hactive * mult;
@@ -293,6 +335,14 @@ static void reconfigure(dafb_t *dafb) {
         ((dafb->regs[DAFB_FB_BASE_HI >> 2] & 0xFFFu) << 9) | ((dafb->regs[DAFB_FB_BASE_LO >> 2] & 0xFu) << 5);
     fb_base &= 0x001FFFE0u;
     uint32_t stride = (dafb->regs[DAFB_STRIDE >> 2] & 0xFFFu) << 2;
+
+    // The row address a half-line behind: line 0 shows nothing, and the
+    // picture starts half a stride past the base.
+    dafb->fetch_lags = fetch_lags_half_line(dafb);
+    if (dafb->fetch_lags) {
+        fb_base += stride / 2u;
+        height--;
+    }
 
     // Host safety: a raster the registers cannot describe is not a mode.
     if (width == 0 || width > 2048 || height == 0 || height > 2048 || stride == 0)
@@ -531,6 +581,12 @@ static void reg_write_effects(dafb_t *dafb, uint32_t off, uint32_t value) {
     case DAFB_CONFIG:
     case SWATCH_MODE:
         reconfigure(dafb);
+        break;
+    case SWATCH_FETCH:
+        // The MEMC ROM moves it after the mode is up.  Most writes come in the
+        // middle of a mode set, whose half-programmed shape is not a mode.
+        if (fetch_lags_half_line(dafb) != dafb->fetch_lags)
+            reconfigure(dafb);
         break;
     case SWATCH_INTR_ENABLE:
         update_irq(dafb);
