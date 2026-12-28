@@ -376,14 +376,20 @@ done
 for m in plus se30 iicx iix iifx iici iisi lisa macxl; do
     assert_contains "$m" '"video_in":false' "$m has no video digitizer"
 done
-# The 840AV's three NuBus sockets (MUNI); the 660AV has none without its
-# adapter, so it offers no card.
+# The 840AV's three NuBus sockets (MUNI).  The 660AV's one slot, $E, is on
+# its optional NuBus adapter card (with MUNI): the machine itself declares
+# none, and the tree lists the adapter's slot with the option value it
+# needs, so the cards it takes are offered for it.
 assert_contains q840av '"nubus":true' "q840av declares its NuBus sockets"
 assert_contains q840av '"id":"824gc"' "q840av offers a NuBus display card"
-assert_contains q660av '"nubus":false' "q660av declares no NuBus sockets"
+assert_contains q660av '"nubus":false' "q660av declares no NuBus sockets of its own"
+assert_contains q660av '{"id":"nubus_adapter","label":"NuBus adapter card"' "q660av has the NuBus adapter option"
+assert_contains q660av '"default":"none"' "q660av ships without the adapter"
+assert_contains q660av '{"id":"nubus_e","label":"NuBus slot (adapter card)","detail":"Slot ID $E","bus":"nubus","kind":"socket","excludes":[],"fill_order":1,"requires":{"option":"nubus_adapter","value":"installed"}}' "q660av's adapter slot needs the adapter"
 for card in mdc_8_24 display_card_24ac 824gc; do
-    assert_absent q660av "\"id\":\"$card\"" "q660av has no socket for $card"
+    assert_contains q660av "\"id\":\"$card\"" "q660av offers $card for the adapter's slot"
 done
+assert_contains q660av '"cards":[]' "q660av opens with no card"
 
 # The three MCU Quadras.  The profile states their CPU, clocks, sockets and
 # media; it does not carry an IOP flag or a DAFB monitor list, so those are

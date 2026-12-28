@@ -8,8 +8,10 @@
 // (the q950.c pattern):
 //   * 25 MHz full 68040 (not LC)
 //   * YMCA strap nibble $B (Tempest25), BoxFlag 54, Gestalt 60
-//   * MUNI optional and absent by default — MUNI_Control bus-errors so the
-//     ROM's TestForMUNI clears MUNIExists
+//   * NuBus is an option: the NuBus adapter card in the PDS connector
+//     carries MUNI and one slot (developer note, "NuBus Interface").
+//     Without it there is no MUNI -- its window bus-errors, so the ROM's
+//     TestForMUNI clears MUNIExists -- and no slot.
 
 #include "av.h"
 
@@ -27,19 +29,61 @@
 static const uint32_t q660av_ram_options_kb[] = {4096,  8192,  12288, 16384, 20480, 24576, 28672,
                                                  36864, 40960, 45056, 53248, 69632, 0};
 
-static const av_board_desc_t q660av_board_desc = {
-    .common = AV_BOARD_COMMON,
-    .strap_nibble = 0xB, // Tempest25 straps %1011
-    .muni_present = false, // no NuBus adapter: MUNI_Control bus-errors
-    .ram_onboard = 0x400000, // 4 MB soldered, YMCA bank 0
-    .simm_slots = 2, // banks 2/3 and 4/5
-    .simm_first_bank = 2,
-    .uncached_read_cycles = 4, // single read at 25 MHz
-    .vram_size = 0x100000, // 1 MB: the most the board takes
-};
+// The board, with MUNI or without: MUNI is on the NuBus adapter card.
+// Tempest25 straps %1011; 4 MB soldered as YMCA bank 0, and two SIMM slots
+// as banks 2/3 and 4/5; a single read takes 4 cycles at 25 MHz; 1 MB of
+// VRAM, the most the board takes.
+#define Q660AV_BOARD_DESC(muni)                                                                                        \
+    {.common = AV_BOARD_COMMON,                                                                                        \
+     .strap_nibble = 0xB,                                                                                              \
+     .muni_present = (muni),                                                                                           \
+     .ram_onboard = 0x400000,                                                                                          \
+     .simm_slots = 2,                                                                                                  \
+     .simm_first_bank = 2,                                                                                             \
+     .uncached_read_cycles = 4,                                                                                        \
+     .vram_size = 0x100000}
 
+static const av_board_desc_t q660av_board_desc = Q660AV_BOARD_DESC(false);
 static const av_board_t q660av_board = {
     .desc = &q660av_board_desc,
+};
+
+// With the NuBus adapter card installed.
+static const av_board_desc_t q660av_adapter_board_desc = Q660AV_BOARD_DESC(true);
+static const av_board_t q660av_adapter_board = {
+    .desc = &q660av_adapter_board_desc,
+};
+
+// The adapter's one NuBus slot, a short card parallel to the logic board.
+// Its geographic address is $E: the ROM's own records for this machine
+// declare slot $E as its one connector (slot-PRAM defaults and decoder
+// record), and the PDS pin that carries the card's interrupt is /NMRQ(6),
+// "NuBus slot $E interrupt" (developer note, Table 3-23).  One sentence of
+// the note's prose says $C; the pin table and the ROM agree on $E.  The
+// interrupt reaches the PSC's SInt bit 5, as the 840AV's slot E does.
+static const nubus_slot_decl_t q660av_adapter_nubus_slots[] = {
+    {.slot = 0xE, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot (adapter card)", .fill_order = 1},
+    {0},
+};
+
+static const config_value_decl_t q660av_adapter_values[] = {
+    {.id = "none", .label = "None"},
+    {.id = "installed", .label = "Installed", .detail = "MUNI and one NuBus slot, $E"},
+    {.id = NULL},
+};
+
+static const config_option_decl_t q660av_options[] = {
+    {.id = "nubus_adapter", .label = "NuBus adapter card", .values = q660av_adapter_values, .default_value = "none"},
+    {.id = NULL},
+};
+
+// What the adapter brings: its slot, and MUNI on the board.
+static const profile_option_tables_t q660av_option_tables[] = {
+    {.option = "nubus_adapter",
+     .value = "installed",
+     .nubus_slots = q660av_adapter_nubus_slots,
+     .board = &q660av_adapter_board},
+    {.option = NULL},
 };
 
 // The DSP3210 aux core (55.5 MHz).
@@ -81,7 +125,9 @@ const hw_profile_t machine_q660av = {
     .has_audio_in = true, // Singer codec microphone input (singer.md)
     .aux_cpus = q660av_aux_cpus, // the DSP3210 (machine.dsp)
 
-    .nubus_slots = NULL,
+    .nubus_slots = NULL, // the adapter's slot is an option (q660av_option_tables)
+    .options = q660av_options,
+    .option_tables = q660av_option_tables,
 
     .pram = &pram_defaults_av,
     .family = &av_family,
