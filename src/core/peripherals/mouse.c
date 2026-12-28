@@ -80,7 +80,7 @@ struct mouse {
 
 // The shortest a button level lasts.  The ROM samples PB3 once per VBL and
 // commits a change only once it has held for 3 ticks (its debounce against
-// MBTicks, mouse_control.md §13), so a level is held 4 VBL periods and a
+// MBTicks, mouse_control.md §3.10), so a level is held 4 VBL periods and a
 // millisecond: the debounce completes inside it at any phase.
 #define MOUSE_BUTTON_HOLD_NS (4 * MAC_VBL_PERIOD_NS + 1000000ULL)
 
