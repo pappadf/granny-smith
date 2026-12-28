@@ -892,7 +892,16 @@ static void gc_build_connect(struct object *self, config_t *cfg) {
     }
 }
 
-OBJECT_DESTROY_WITH(gc_build_destroy, void, free)
+// Its config presence goes off Bandit 1's bus before the block that holds it
+// is freed: the bridge is Grand Central's parent, destroyed after it, and its
+// bus would otherwise still name a device in freed memory.
+static void gc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    tnt_gc_t *gc = state;
+    if (gc->dev.bus)
+        pci_bus_remove_device(gc->dev.bus, &gc->dev);
+    free(gc);
+}
 
 static const object_build_ops_t gc_build = {.children = gc_build_children,
                                             .construct = gc_build_construct,
