@@ -45,8 +45,13 @@ other compilers.
   `AK_*` (`alias_kind_t`).  Flag bits get their own,
   distinct prefix (`VFLAG_*` for the value display flags), so a kind and a
   flag on the same struct never read alike.
-- Global variables: `g_` for an object shared across translation units
-  (declared `extern` in a header), `s_` for a file-scope `static`.
+- Global variables: `g_` for a variable shared across translation units
+  (defined without `static`, declared `extern` in a header), and only for
+  that: a file-scope or function-local `static` never takes `g_`, and is
+  named `s_` instead.  Constant tables and descriptors are not variables
+  and take neither prefix.  Objects that a declaring macro defines
+  (`LOG_GATE`'s `log_gate_<id>`, `LOG_EVENT`'s descriptors) are named by
+  the macro.  `scripts/check-global-names.py` enforces the `g_` half.
 - No identifier starts with an underscore.  A macro-local temporary that
   must not capture a caller's name takes a trailing underscore instead
   (`ea_` in `cpu_ops.h`).

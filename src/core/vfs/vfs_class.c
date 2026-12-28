@@ -1084,31 +1084,31 @@ static const arg_decl_t files_xfer_args[] = {
 // ends a download it abandons) -- or files.rm, mv, cp or xfer_write touch
 // the file, which OPFS would otherwise refuse while it is open.  The lock
 // covers those, which run on the emulator thread.
-static source_t *g_rd_src;
-static image_t *g_rd_img;
-static char *g_rd_path;
-static pthread_mutex_t g_rd_mu = PTHREAD_MUTEX_INITIALIZER;
+static source_t *s_rd_src;
+static image_t *s_rd_img;
+static char *s_rd_path;
+static pthread_mutex_t s_rd_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void read_disk_close(void) {
-    source_release(g_rd_src);
-    image_close(g_rd_img);
-    free(g_rd_path);
-    g_rd_src = NULL;
-    g_rd_img = NULL;
-    g_rd_path = NULL;
+    source_release(s_rd_src);
+    image_close(s_rd_img);
+    free(s_rd_path);
+    s_rd_src = NULL;
+    s_rd_img = NULL;
+    s_rd_path = NULL;
 }
 
 // Close the cached download source when it is `path` or lies under it.
 static void read_disk_release(const char *path) {
     if (!path || !*path)
         return;
-    pthread_mutex_lock(&g_rd_mu);
+    pthread_mutex_lock(&s_rd_mu);
     size_t n = strlen(path);
     while (n > 1 && path[n - 1] == '/')
         n--;
-    if (g_rd_path && strncmp(g_rd_path, path, n) == 0 && (g_rd_path[n] == '\0' || g_rd_path[n] == '/'))
+    if (s_rd_path && strncmp(s_rd_path, path, n) == 0 && (s_rd_path[n] == '\0' || s_rd_path[n] == '/'))
         read_disk_close();
-    pthread_mutex_unlock(&g_rd_mu);
+    pthread_mutex_unlock(&s_rd_mu);
 }
 
 static int work_xfer_read_disk_locked(io_leaf_t *j) {
@@ -1118,22 +1118,22 @@ static int work_xfer_read_disk_locked(io_leaf_t *j) {
         read_disk_close(); // the page is done with it
         return 0;
     }
-    if (!g_rd_path || strcmp(g_rd_path, j->a) != 0 || x->offset == 0) {
+    if (!s_rd_path || strcmp(s_rd_path, j->a) != 0 || x->offset == 0) {
         read_disk_close();
-        g_rd_src = image_open_decoded(j->a, &g_rd_img, j->err, sizeof j->err);
-        if (!g_rd_src) {
+        s_rd_src = image_open_decoded(j->a, &s_rd_img, j->err, sizeof j->err);
+        if (!s_rd_src) {
             read_disk_close();
             return -EINVAL;
         }
-        g_rd_path = gs_strdup(j->a);
+        s_rd_path = gs_strdup(j->a);
     }
-    uint64_t size = source_size(g_rd_src);
+    uint64_t size = source_size(s_rd_src);
     if (x->offset >= size) {
         read_disk_close(); // done with it
         return 0;
     }
     size_t n = size - x->offset < x->len ? (size_t)(size - x->offset) : (size_t)x->len;
-    if (source_read_exact(g_rd_src, x->offset, files_xfer_window(), n) != 0) {
+    if (source_read_exact(s_rd_src, x->offset, files_xfer_window(), n) != 0) {
         snprintf(j->err, sizeof j->err, "read of '%s' at %llu failed", j->a, (unsigned long long)x->offset);
         read_disk_close();
         return -EIO;
@@ -1143,9 +1143,9 @@ static int work_xfer_read_disk_locked(io_leaf_t *j) {
 }
 
 static int work_xfer_read_disk(io_leaf_t *j) {
-    pthread_mutex_lock(&g_rd_mu);
+    pthread_mutex_lock(&s_rd_mu);
     int rc = work_xfer_read_disk_locked(j);
-    pthread_mutex_unlock(&g_rd_mu);
+    pthread_mutex_unlock(&s_rd_mu);
     return rc;
 }
 
@@ -1475,7 +1475,7 @@ static const class_desc_t files_class = {
 // freed entry fires its invalidators, so a held reference goes stale rather
 // than dangling.
 
-static struct object *g_files_object = NULL;
+static struct object *s_files_object = NULL;
 
 // The serial an entry object stands for.
 static int mount_entry_serial(struct object *self) {
@@ -1572,7 +1572,7 @@ static const class_desc_t files_mount_class = {
 
 // The mount entry objects, by serial: made when a serial is first handed
 // out and freed once its mount is gone.
-static object_cache_t g_mounts = OBJECT_CACHE(&files_mount_class, NULL);
+static object_cache_t s_mounts = OBJECT_CACHE(&files_mount_class, NULL);
 
 // Whether an entry's mount is still there.
 static bool mount_entry_live(struct object *entry, void *ud) {
@@ -1584,17 +1584,17 @@ static struct object *files_mounts_get(struct object *self, int index) {
     (void)self;
     if (index < 0 || !image_vfs_mount_info(index, NULL))
         return NULL;
-    struct object *o = object_cache_find(&g_mounts, index);
+    struct object *o = object_cache_find(&s_mounts, index);
     if (o)
         return o;
-    object_cache_sweep(&g_mounts, mount_entry_live, NULL);
-    return object_cache_at(&g_mounts, index, NULL);
+    object_cache_sweep(&s_mounts, mount_entry_live, NULL);
+    return object_cache_at(&s_mounts, index, NULL);
 }
 
 static int files_mounts_next(struct object *self, int prev_index) {
     (void)self;
     if (prev_index < 0)
-        object_cache_sweep(&g_mounts, mount_entry_live, NULL);
+        object_cache_sweep(&s_mounts, mount_entry_live, NULL);
     return image_vfs_next_serial(prev_index);
 }
 
@@ -1633,22 +1633,22 @@ static const collection_desc_t files_mounts = {
 // the mounts collection and the archive child live as long as the process.
 // The images a machine holds are its bays' (find role=image).
 void files_init(void) {
-    if (g_files_object)
+    if (s_files_object)
         return;
-    g_files_object = object_new(&files_class, NULL, "files");
-    if (!g_files_object)
+    s_files_object = object_new(&files_class, NULL, "files");
+    if (!s_files_object)
         return;
-    object_set_label(g_files_object, "Files");
-    object_set_order(g_files_object, OBJ_ORDER_FILES);
-    object_attach(object_root(), g_files_object);
+    object_set_label(s_files_object, "Files");
+    object_set_order(s_files_object, OBJ_ORDER_FILES);
+    object_attach(object_root(), s_files_object);
     struct object *mounts = object_collection_new(&files_mounts, NULL, "mounts");
     if (mounts) {
         object_set_label(mounts, "Mounts");
         object_set_order(mounts, 20);
-        object_attach(g_files_object, mounts);
-        object_cache_set_parent(&g_mounts, mounts);
+        object_attach(s_files_object, mounts);
+        object_cache_set_parent(&s_mounts, mounts);
     }
-    archive_init(g_files_object);
-    files_cache_attach(g_files_object);
+    archive_init(s_files_object);
+    files_cache_attach(s_files_object);
     vfs_init(); // namespace formats, and the VFS as the path opener
 }

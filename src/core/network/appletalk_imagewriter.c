@@ -53,14 +53,14 @@ static struct {
     char object[ATALK_NBP_TEXT_CAP]; // UTF-8; at most 32 MacRoman characters
     atalk_nbp_entry_t *nbp;
     iw_link_t *links; // every connection's (atalk_imagewriter_link_new)
-} g_iw = {.object = IW_PAP_OBJECT_DEFAULT};
+} s_iw = {.object = IW_PAP_OBJECT_DEFAULT};
 
 // The ImageWriter's part of a machine's connection (atalk_conn_t): the
 // session with that Mac's workstation (one at a time), its timers with it.
 struct iw_link {
     pap_session_t s;
     bool eof; // the SendData in flight carried the EOF
-    iw_link_t *next; // in g_iw.links
+    iw_link_t *next; // in s_iw.links
 };
 
 #define IW_OF(session) ((iw_link_t *)(void *)((char *)(session) - offsetof(iw_link_t, s)))
@@ -176,7 +176,7 @@ static void handle_open(iw_link_t *iw, const ddp_header_t *ddp, atp_packet_t *at
     uint8_t conn_id = atp->user[0];
     uint16_t result = PAP_RESULT_OK;
     iw_printer_t *p = iw_printer_localtalk();
-    if (!pap_open_answerable(p && g_iw.published, atp)) {
+    if (!pap_open_answerable(p && s_iw.published, atp)) {
         LOG(2, "imagewriter pap: OpenConn conn=%u while withdrawn or malformed: no answer", (unsigned)conn_id);
         return;
     }
@@ -246,11 +246,11 @@ static void handle_request(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx
 }
 
 void atalk_imagewriter_register(atalk_network_t *net) {
-    if (g_iw.registered)
+    if (s_iw.registered)
         return;
     static const atp_socket_handler_t handler = {.handle_request = handle_request};
     atp_register_socket_handler(net, ATALK_HOST_IW_PAP_SOCKET, &handler, NULL);
-    g_iw.registered = true;
+    s_iw.registered = true;
 }
 
 iw_link_t *atalk_imagewriter_link_new(struct atalk_conn *conn) {
@@ -258,15 +258,15 @@ iw_link_t *atalk_imagewriter_link_new(struct atalk_conn *conn) {
     if (!iw)
         return NULL;
     pap_session_init(&iw->s, conn, ATALK_HOST_IW_PAP_SOCKET, &k_iw_ops);
-    iw->next = g_iw.links;
-    g_iw.links = iw;
+    iw->next = s_iw.links;
+    s_iw.links = iw;
     return iw;
 }
 
 void atalk_imagewriter_link_free(iw_link_t *iw) {
     if (!iw)
         return;
-    for (iw_link_t **pp = &g_iw.links; *pp; pp = &(*pp)->next) {
+    for (iw_link_t **pp = &s_iw.links; *pp; pp = &(*pp)->next) {
         if (*pp == iw) {
             *pp = iw->next;
             break;
@@ -288,38 +288,38 @@ void atalk_imagewriter_link_unplug(iw_link_t *iw) {
 }
 
 int atalk_imagewriter_publish(bool on) {
-    if (on == g_iw.published)
+    if (on == s_iw.published)
         return 0;
     if (!on) {
-        for (iw_link_t *iw = g_iw.links; iw; iw = iw->next)
+        for (iw_link_t *iw = s_iw.links; iw; iw = iw->next)
             iw_pap_close(iw, true);
-        atalk_nbp_withdraw(&g_iw.nbp);
-        g_iw.published = false;
+        atalk_nbp_withdraw(&s_iw.nbp);
+        s_iw.published = false;
         LOG(2, "imagewriter pap: withdrawn");
         return 0;
     }
     if (!appletalk_network())
         return -1;
     atalk_imagewriter_register(appletalk_network());
-    if (atalk_nbp_publish_host(&g_iw.nbp, g_iw.object, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET) != 0) {
-        LOG(1, "imagewriter pap: cannot publish '%s'", g_iw.object);
+    if (atalk_nbp_publish_host(&s_iw.nbp, s_iw.object, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET) != 0) {
+        LOG(1, "imagewriter pap: cannot publish '%s'", s_iw.object);
         return -1;
     }
-    g_iw.published = true;
-    LOG(2, "imagewriter pap: published as '%s:%s@*'", g_iw.object, IW_PAP_TYPE);
+    s_iw.published = true;
+    LOG(2, "imagewriter pap: published as '%s:%s@*'", s_iw.object, IW_PAP_TYPE);
     return 0;
 }
 
 const char *atalk_imagewriter_name(void) {
-    return g_iw.object;
+    return s_iw.object;
 }
 
 int atalk_imagewriter_set_name(const char *name, char *err, size_t err_len) {
     // NBP's rule, and re-published under the new name first; on failure the
     // old one stays
-    if (atalk_nbp_rename(&g_iw.nbp, "printer name", name, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET, g_iw.published, err,
+    if (atalk_nbp_rename(&s_iw.nbp, "printer name", name, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET, s_iw.published, err,
                          err_len) != 0)
         return -1;
-    snprintf(g_iw.object, sizeof(g_iw.object), "%s", name);
+    snprintf(s_iw.object, sizeof(s_iw.object), "%s", name);
     return 0;
 }

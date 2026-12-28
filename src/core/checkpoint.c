@@ -96,8 +96,8 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 // it back -- grown, if buf_append had to -- at close, so its capacity is
 // what the largest save so far needed: a machine larger than 8 MB pays one
 // regrow on its first save, not on every save.
-static uint8_t *g_quick_write_buf = NULL;
-static size_t g_quick_write_cap = 0;
+static uint8_t *s_quick_write_buf = NULL;
+static size_t s_quick_write_cap = 0;
 
 // stdio buffer for a checkpoint FILE.  A checkpoint is a stream of small
 // records -- a disk is one per 512-byte block -- and with stdio's default
@@ -112,8 +112,8 @@ static size_t g_quick_write_cap = 0;
 // The quick save in flight on the worker: while it is, the buffer is the
 // worker's and a save that comes due is skipped.  Its completion goes to
 // the callback its handle named (checkpoint_set_publish).
-static bool g_quick_in_flight = false;
-static checkpoint_published_fn g_quick_published;
+static bool s_quick_in_flight = false;
+static checkpoint_published_fn s_quick_published;
 
 // One index entry, in memory.
 typedef struct {
@@ -133,7 +133,7 @@ struct checkpoint {
     // running when the checkpoint was saved (the header's flag byte).
     bool was_running;
     // Write side, quick: the accumulation buffer (borrowed from
-    // g_quick_write_buf; the header is laid down at its front at close).
+    // s_quick_write_buf; the header is laid down at its front at close).
     uint8_t *buf;
     size_t buf_cap;
     size_t buf_used;
@@ -325,10 +325,10 @@ static void cp_ensure_write_part(checkpoint_t *cp) {
 
 // How many times a reader moved its FILE with a seek (process-wide; see
 // checkpoint_read_seek_count).
-static uint64_t g_read_seeks = 0;
+static uint64_t s_read_seeks = 0;
 
 uint64_t checkpoint_read_seek_count(void) {
-    return g_read_seeks;
+    return s_read_seeks;
 }
 
 // Bring the FILE to the read position.
@@ -347,7 +347,7 @@ static bool cp_sync(checkpoint_t *cp) {
         if (cp->fpos == cp->pos)
             return true;
     }
-    g_read_seeks++;
+    s_read_seeks++;
     if (fseeko(cp->file, (off_t)cp->pos, SEEK_SET) != 0) {
         LOG(0, "Error: cannot seek to offset %llu in checkpoint", (unsigned long long)cp->pos);
         cp->error = true;
@@ -1327,10 +1327,10 @@ checkpoint_t *checkpoint_open_read(const char *filename) {
     // The idle quick-save buffer is RAM-sized on a large machine, and the
     // restore is about to build one more machine's worth of memory on the
     // 2 GB wasm heap.  Give it back; the next save regrows it.
-    if (!g_quick_in_flight && g_quick_write_cap > QUICK_BUF_CAPACITY) {
-        free(g_quick_write_buf);
-        g_quick_write_buf = NULL;
-        g_quick_write_cap = 0;
+    if (!s_quick_in_flight && s_quick_write_cap > QUICK_BUF_CAPACITY) {
+        free(s_quick_write_buf);
+        s_quick_write_buf = NULL;
+        s_quick_write_cap = 0;
     }
     checkpoint_t *cp = cp_alloc(CHECKPOINT_STDIO_BUFFER_BYTES);
     if (!cp)
@@ -1352,7 +1352,7 @@ checkpoint_t *checkpoint_open_read(const char *filename) {
 }
 
 size_t checkpoint_quick_buffer_capacity(void) {
-    return g_quick_write_cap;
+    return s_quick_write_cap;
 }
 
 // Open a checkpoint for writing: into the quick buffer, or streamed to a
@@ -1414,18 +1414,18 @@ static checkpoint_t *open_write(const char *filename, checkpoint_kind_t kind, bo
         }
         // Accumulate into the persistent buffer, behind a header-sized gap
         // filled in at close
-        if (!g_quick_write_buf) {
-            g_quick_write_buf = (uint8_t *)malloc(QUICK_BUF_CAPACITY);
-            if (!g_quick_write_buf) {
+        if (!s_quick_write_buf) {
+            s_quick_write_buf = (uint8_t *)malloc(QUICK_BUF_CAPACITY);
+            if (!s_quick_write_buf) {
                 LOG(0, "Error: Failed to allocate quick checkpoint buffer (%d bytes)", QUICK_BUF_CAPACITY);
                 free(cp->tmp_path);
                 free(cp);
                 return NULL;
             }
-            g_quick_write_cap = QUICK_BUF_CAPACITY;
+            s_quick_write_cap = QUICK_BUF_CAPACITY;
         }
-        cp->buf = g_quick_write_buf;
-        cp->buf_cap = g_quick_write_cap;
+        cp->buf = s_quick_write_buf;
+        cp->buf_cap = s_quick_write_cap;
         cp->buf_used = CP_HDR_LEN;
         cp->pos = CP_HDR_LEN;
     }
@@ -1463,9 +1463,9 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
 // again; the caller that named the publish hears about it.
 static void quick_written(bool ok, double ms, const char *error, void *ud) {
     (void)ud;
-    g_quick_in_flight = false;
-    checkpoint_published_fn done = g_quick_published;
-    g_quick_published = NULL;
+    s_quick_in_flight = false;
+    checkpoint_published_fn done = s_quick_published;
+    s_quick_published = NULL;
     if (done)
         done(ok, ms, error);
 }
@@ -1479,11 +1479,11 @@ void checkpoint_set_publish(checkpoint_t *cp, const char *final_path, checkpoint
 }
 
 bool checkpoint_quick_in_flight(void) {
-    return g_quick_in_flight;
+    return s_quick_in_flight;
 }
 
 void checkpoint_quick_wait(void) {
-    while (g_quick_in_flight)
+    while (s_quick_in_flight)
         io_worker_wait_idle();
 }
 
@@ -1527,9 +1527,9 @@ static void finish_write(checkpoint_t *cp) {
 // buffer is its until the completion lands), else here.
 static void publish_quick(checkpoint_t *cp) {
     const char *final = cp->final_path ? cp->final_path : cp->tmp_path;
-    g_quick_published = cp->published;
+    s_quick_published = cp->published;
     if (cp->final_path && io_submit_publish(cp->buf, cp->buf_used, cp->tmp_path, final, quick_written, NULL)) {
-        g_quick_in_flight = true;
+        s_quick_in_flight = true;
     } else {
         char err[160];
         double t0 = host_time_ms();
@@ -1551,8 +1551,8 @@ bool checkpoint_close(checkpoint_t *checkpoint) {
         if (!checkpoint->error)
             publish_quick(checkpoint);
         // Hand the borrowed quick buffer back, with whatever capacity it grew to
-        g_quick_write_buf = checkpoint->buf;
-        g_quick_write_cap = checkpoint->buf_cap;
+        s_quick_write_buf = checkpoint->buf;
+        s_quick_write_cap = checkpoint->buf_cap;
     }
 
     bool ok = !checkpoint->error;

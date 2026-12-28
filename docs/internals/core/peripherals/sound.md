@@ -129,7 +129,7 @@ pwm_scan event chain (sound_scan_batch)          (C)
   -> audio_out_push(frames, n)                  (C, core — capture-sink tap)
     -> platform_audio_push()                    (C, platform boundary, emulation thread)
         - Detects silence (all samples equal)
-        - memcpy of the int16 frames into the shared ring (g_aring)
+        - memcpy of the int16 frames into the shared ring (s_aring)
         - Release-store of write_idx; counts silent_frames;
           bumps push_seq
 
@@ -154,7 +154,7 @@ executes per render quantum (~128 frames @ output rate):
 
 Ring buffer semantics:
 * Capacity: 65,536 frames (power-of-two), interleaved int16, in static storage
-  in the wasm heap (`g_aring`, `em_audio.c`), behind a control block whose
+  in the wasm heap (`s_aring`, `em_audio.c`), behind a control block whose
   layout `em_shm_layout.h` fixes for both sides.
 * Indices are free-running frame counts; depth (source domain):
   `(write_idx - read_idx)`, the slot an index names is `idx & mask`.

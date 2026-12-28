@@ -49,9 +49,9 @@ static const class_desc_t atalk_printer_stats_class;
 
 // The tree's collection entries, made on first use by their caches and
 // handed out by the collections' get() callbacks.
-static object_cache_t g_nbp_objects;
-static object_cache_t g_volume_objects;
-static object_cache_t g_session_objects;
+static object_cache_t s_nbp_objects;
+static object_cache_t s_volume_objects;
+static object_cache_t s_session_objects;
 
 // The object tree: `appletalk` at the root, attached once and never taken
 // down -- it lives as long as the process.  instance_data is unused (NULL)
@@ -59,17 +59,17 @@ static object_cache_t g_session_objects;
 // answer for whatever connection is plugged in.  Collection entries carry
 // their slot index.
 // The `appletalk` node, once installed
-static struct object *g_atalk_object;
+static struct object *s_atalk_object;
 
 struct object *atalk_object(void) {
-    return g_atalk_object;
+    return s_atalk_object;
 }
 
 // The protocol objects that log (log.h): process-level like nbp and afp,
 // holding no state of their own -- what they log is the plugged connection's
-static struct object *g_llap_object, *g_atp_object, *g_asp_object;
+static struct object *s_llap_object, *s_atp_object, *s_asp_object;
 // The objects whose classes log: the name binding, the file server, the printer
-static struct object *g_nbp_object, *g_afp_object, *g_printer_object;
+static struct object *s_nbp_object, *s_afp_object, *s_printer_object;
 
 static const class_desc_t atalk_llap_class = {
     .name = "atalk_llap",
@@ -85,27 +85,27 @@ static const class_desc_t atalk_asp_class = {
 };
 
 struct object *atalk_llap_object(void) {
-    return g_llap_object;
+    return s_llap_object;
 }
 
 struct object *atalk_atp_object(void) {
-    return g_atp_object;
+    return s_atp_object;
 }
 
 struct object *atalk_asp_object(void) {
-    return g_asp_object;
+    return s_asp_object;
 }
 
 struct object *atalk_nbp_object(void) {
-    return g_nbp_object;
+    return s_nbp_object;
 }
 
 struct object *atalk_afp_object(void) {
-    return g_afp_object;
+    return s_afp_object;
 }
 
 struct object *atalk_printer_object(void) {
-    return g_printer_object;
+    return s_printer_object;
 }
 
 // Makes one of the protocol objects under `atalk`
@@ -124,7 +124,7 @@ void atalk_install_objects(void) {
     struct object *atalk = object_new(&atalk_class, NULL, "appletalk");
     if (!atalk)
         return;
-    g_atalk_object = atalk;
+    s_atalk_object = atalk;
     object_set_order(atalk, OBJ_ORDER_APPLETALK);
     object_set_domain(atalk, OBJ_DOMAIN_NETWORK);
     object_attach(object_root(), atalk);
@@ -139,13 +139,13 @@ void atalk_install_objects(void) {
         object_set_category(nbp, M_CAT_ADVANCED);
         object_attach(atalk, nbp);
     }
-    g_nbp_object = nbp;
-    g_llap_object = install_protocol(atalk, &atalk_llap_class, "llap", "Link (LLAP/ELAP)");
-    g_atp_object = install_protocol(atalk, &atalk_atp_class, "atp", "Transactions (ATP)");
-    g_asp_object = install_protocol(atalk, &atalk_asp_class, "asp", "Sessions (ASP)");
+    s_nbp_object = nbp;
+    s_llap_object = install_protocol(atalk, &atalk_llap_class, "llap", "Link (LLAP/ELAP)");
+    s_atp_object = install_protocol(atalk, &atalk_atp_class, "atp", "Transactions (ATP)");
+    s_asp_object = install_protocol(atalk, &atalk_asp_class, "asp", "Sessions (ASP)");
     struct object *volumes = NULL, *sessions = NULL;
     struct object *afp = object_new(&atalk_afp_class, NULL, "afp");
-    g_afp_object = afp;
+    s_afp_object = afp;
     if (afp) {
         object_set_label(afp, "File Server");
         object_attach(atalk, afp);
@@ -164,7 +164,7 @@ void atalk_install_objects(void) {
         }
     }
     struct object *printer = object_new(&atalk_printer_class, NULL, "printer");
-    g_printer_object = printer;
+    s_printer_object = printer;
     if (printer) {
         object_attach(atalk, printer);
         struct object *printer_stats =
@@ -185,12 +185,12 @@ void atalk_install_objects(void) {
 
     // Collection entry objects are made on first use by their caches and
     // handed out by the get() callbacks; they are never attached.
-    g_volume_objects = (object_cache_t)OBJECT_CACHE(&atalk_volume_class, NULL);
-    g_nbp_objects = (object_cache_t)OBJECT_CACHE(&atalk_nbp_entry_class, NULL);
-    g_session_objects = (object_cache_t)OBJECT_CACHE(&atalk_session_class, NULL);
-    object_cache_set_parent(&g_volume_objects, volumes);
-    object_cache_set_parent(&g_nbp_objects, nbp);
-    object_cache_set_parent(&g_session_objects, sessions);
+    s_volume_objects = (object_cache_t)OBJECT_CACHE(&atalk_volume_class, NULL);
+    s_nbp_objects = (object_cache_t)OBJECT_CACHE(&atalk_nbp_entry_class, NULL);
+    s_session_objects = (object_cache_t)OBJECT_CACHE(&atalk_session_class, NULL);
+    object_cache_set_parent(&s_volume_objects, volumes);
+    object_cache_set_parent(&s_nbp_objects, nbp);
+    object_cache_set_parent(&s_session_objects, sessions);
 }
 
 // === Object-model class descriptors =========================================
@@ -308,7 +308,7 @@ static struct object *atalk_nbp_get(struct object *self, int index) {
     (void)self;
     if (index < 0 || index >= ATALK_NBP_MAX_ENTRIES || !atalk_nbp_entry_in_use(index))
         return NULL;
-    return object_cache_at(&g_nbp_objects, index, NULL);
+    return object_cache_at(&s_nbp_objects, index, NULL);
 }
 // Named lookup so `appletalk.nbp["Shared Folders"]` resolves.
 static struct object *atalk_nbp_entry_lookup(struct object *self, const char *name) {
@@ -316,7 +316,7 @@ static struct object *atalk_nbp_entry_lookup(struct object *self, const char *na
     for (int i = 0; i < ATALK_NBP_MAX_ENTRIES && i < atalk_nbp_entry_max(); i++) {
         atalk_nbp_info_t info;
         if (atalk_nbp_entry_info(i, &info) && strcmp(info.object, name) == 0)
-            return object_cache_at(&g_nbp_objects, i, NULL);
+            return object_cache_at(&s_nbp_objects, i, NULL);
     }
     return NULL;
 }
@@ -424,7 +424,7 @@ static struct object *atalk_volumes_get(struct object *self, int index) {
     (void)self;
     if (index < 0 || index >= ATALK_AFP_MAX_VOLUMES || !atalk_afp_volume_in_use(index))
         return NULL;
-    return object_cache_at(&g_volume_objects, index, NULL);
+    return object_cache_at(&s_volume_objects, index, NULL);
 }
 // Name lookup, so `appletalk.afp.volumes["Shared"].cnid_count` reads naturally.
 static struct object *atalk_volumes_lookup(struct object *self, const char *name) {
@@ -432,7 +432,7 @@ static struct object *atalk_volumes_lookup(struct object *self, const char *name
     int slot = atalk_afp_volume_find(name);
     if (slot < 0 || slot >= ATALK_AFP_MAX_VOLUMES)
         return NULL;
-    return object_cache_at(&g_volume_objects, slot, NULL);
+    return object_cache_at(&s_volume_objects, slot, NULL);
 }
 
 // Constructive methods return the object they made, so a script can chain
@@ -442,9 +442,9 @@ static DEF_METHOD(atalk_volumes_method_add) {
     int slot = atalk_afp_volume_add(argv[0].s, argv[1].s, err, sizeof(err));
     if (slot < 0)
         return atalk_err("cannot add the volume", err);
-    if (slot >= ATALK_AFP_MAX_VOLUMES || !object_cache_at(&g_volume_objects, slot, NULL))
+    if (slot >= ATALK_AFP_MAX_VOLUMES || !object_cache_at(&s_volume_objects, slot, NULL))
         return val_none();
-    return val_obj(object_cache_at(&g_volume_objects, slot, NULL));
+    return val_obj(object_cache_at(&s_volume_objects, slot, NULL));
 }
 
 static DEF_METHOD(atalk_volumes_method_remove) {
@@ -567,7 +567,7 @@ static struct object *atalk_sessions_get(struct object *self, int index) {
     (void)self;
     if (index < 0 || index >= ATALK_ASP_MAX_SESSIONS || !atalk_asp_session_in_use(atalk_plugged_conn(), index))
         return NULL;
-    return object_cache_at(&g_session_objects, index, NULL);
+    return object_cache_at(&s_session_objects, index, NULL);
 }
 
 static const collection_desc_t atalk_sessions_collection_entries = {

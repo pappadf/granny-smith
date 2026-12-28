@@ -39,25 +39,25 @@
 // level=2` turns all of it up (it once logged under three names).
 LOG_USE_CLASS(checkpoint);
 
-static char *g_machine_id = NULL;
-static char *g_machine_created = NULL;
-static char *g_machine_dir = NULL;
-static char *g_machine_root = NULL; // defaults to "/opfs/checkpoints"
+static char *s_machine_id = NULL;
+static char *s_machine_created = NULL;
+static char *s_machine_dir = NULL;
+static char *s_machine_root = NULL; // defaults to "/opfs/checkpoints"
 
 static const char *machine_root(void) {
-    return g_machine_root ? g_machine_root : "/opfs/checkpoints";
+    return s_machine_root ? s_machine_root : "/opfs/checkpoints";
 }
 
 int checkpoint_machine_set_root(const char *root) {
     // Once the identity is set, its directory exists and writable images may
     // already keep their deltas in it: moving the root then would split the
     // machine's state between two trees.  Set the root first.
-    if (g_machine_id) {
-        LOG(1, "checkpoint_machine_set_root: refused, the machine directory %s is in use", g_machine_dir);
+    if (s_machine_id) {
+        LOG(1, "checkpoint_machine_set_root: refused, the machine directory %s is in use", s_machine_dir);
         return -1;
     }
-    free(g_machine_root);
-    g_machine_root = root ? gs_strdup(root) : NULL;
+    free(s_machine_root);
+    s_machine_root = root ? gs_strdup(root) : NULL;
     return 0;
 }
 
@@ -65,30 +65,30 @@ int checkpoint_machine_set_root(const char *root) {
 // back the directory that was in place before it (a verbatim
 // checkpoint_machine_set_dir, or none).
 static void checkpoint_machine_forget_identity(char *prev_dir) {
-    free(g_machine_id);
-    free(g_machine_created);
-    free(g_machine_dir);
-    g_machine_id = NULL;
-    g_machine_created = NULL;
-    g_machine_dir = prev_dir;
+    free(s_machine_id);
+    free(s_machine_created);
+    free(s_machine_dir);
+    s_machine_id = NULL;
+    s_machine_created = NULL;
+    s_machine_dir = prev_dir;
 }
 
 int checkpoint_machine_set(const char *machine_id, const char *created) {
     if (!machine_id || !*machine_id || !created || !*created)
         return -1;
-    if (g_machine_id) {
+    if (s_machine_id) {
         // Already set — second call is a programming error.  Tolerate
         // exact-match repeat (idempotent for tests that re-init).
-        if (strcmp(g_machine_id, machine_id) == 0 && strcmp(g_machine_created, created) == 0)
+        if (strcmp(s_machine_id, machine_id) == 0 && strcmp(s_machine_created, created) == 0)
             return 0;
-        LOG(1, "checkpoint_machine_set: refusing to rotate id mid-process (had %s-%s, asked %s-%s)", g_machine_id,
-            g_machine_created, machine_id, created);
+        LOG(1, "checkpoint_machine_set: refusing to rotate id mid-process (had %s-%s, asked %s-%s)", s_machine_id,
+            s_machine_created, machine_id, created);
         return -1;
     }
     // Every failure below rolls the identity back.
     //
     // It used to assign the globals FIRST and then return -1 from four later
-    // points with them populated and g_machine_dir unset -- after which the
+    // points with them populated and s_machine_dir unset -- after which the
     // "at most once per process" guard above rejected every subsequent call.
     // So a transient OPFS mkdir failure left the process with no machine
     // directory and no way to establish one: quick checkpoints and image
@@ -98,11 +98,11 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
     // A directory set verbatim (checkpoint_machine_set_dir, headless
     // --checkpoint-dir) is replaced by the identity's own; it was overwritten
     // without being freed.  Keep it until the new one exists.
-    char *prev_dir = g_machine_dir;
-    g_machine_dir = NULL;
-    g_machine_id = gs_strdup(machine_id);
-    g_machine_created = gs_strdup(created);
-    if (!g_machine_id || !g_machine_created) {
+    char *prev_dir = s_machine_dir;
+    s_machine_dir = NULL;
+    s_machine_id = gs_strdup(machine_id);
+    s_machine_created = gs_strdup(created);
+    if (!s_machine_id || !s_machine_created) {
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
@@ -112,13 +112,13 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
-    g_machine_dir = str_printf("%s/%s-%s", machine_root(), machine_id, created);
-    if (!g_machine_dir) {
+    s_machine_dir = str_printf("%s/%s-%s", machine_root(), machine_id, created);
+    if (!s_machine_dir) {
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
-    if (mkdir_p(g_machine_dir) != 0) {
-        LOG(0, "checkpoint_machine_set: cannot create machine dir %s", g_machine_dir);
+    if (mkdir_p(s_machine_dir) != 0) {
+        LOG(0, "checkpoint_machine_set: cannot create machine dir %s", s_machine_dir);
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
@@ -127,7 +127,7 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
 }
 
 const char *checkpoint_machine_dir(void) {
-    return g_machine_dir;
+    return s_machine_dir;
 }
 
 int checkpoint_machine_set_dir(const char *dir) {
@@ -140,8 +140,8 @@ int checkpoint_machine_set_dir(const char *dir) {
         free(nd);
         return -1;
     }
-    free(g_machine_dir);
-    g_machine_dir = nd;
+    free(s_machine_dir);
+    s_machine_dir = nd;
     return 0;
 }
 
@@ -174,7 +174,7 @@ static void manifest_image(struct object *node, image_t *img, void *ud) {
 }
 
 int checkpoint_machine_write_manifest(const config_t *cfg) {
-    if (!g_machine_dir)
+    if (!s_machine_dir)
         return -1;
     // A shallow, stable schema, built in one buffer: the machine's identity
     // and build, its model, and the images its bays hold.  An allocation
@@ -188,9 +188,9 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
     }
     vbuf_t b = {0};
     vbuf_append_str(&b, "{\n  \"schema\": 1,\n  \"machine_id\": ");
-    put_json_string(&b, g_machine_id);
+    put_json_string(&b, s_machine_id);
     vbuf_append_str(&b, ",\n  \"created\": ");
-    put_json_string(&b, g_machine_created);
+    put_json_string(&b, s_machine_created);
     vbuf_append_str(&b, ",\n  \"build\": { \"id\": ");
     put_json_string(&b, build_id_get());
     vbuf_append_str(&b, " },\n  \"machine\": { \"model\": ");
@@ -200,7 +200,7 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
     if (cfg)
         image_nodes_each(machine_object(), manifest_image, &m);
     vbuf_appendf(&b, "%s]\n}\n", m.index ? "\n  " : "");
-    char *path = str_printf("%s/manifest.json", g_machine_dir);
+    char *path = str_printf("%s/manifest.json", s_machine_dir);
     char *body = b.oom ? NULL : vbuf_take(&b);
     vbuf_free(&b);
     if (!path || !body) {
@@ -229,10 +229,10 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
 
 static void system_quick_checkpoint_written(bool ok, double ms, const char *error);
 
-static double g_last_quick_checkpoint_ms = 0.0;
-static bool g_quick_verbose = false;
-static bool g_quick_write_reported = false; // the write callback reported a failure itself
-static char g_quick_final_path[QUICK_CHECKPOINT_PATH_MAX];
+static double s_last_quick_checkpoint_ms = 0.0;
+static bool s_quick_verbose = false;
+static bool s_quick_write_reported = false; // the write callback reported a failure itself
+static char s_quick_final_path[QUICK_CHECKPOINT_PATH_MAX];
 
 // Build "<machine_dir>/state.checkpoint" into out_path.  STATUS_E_NOENT
 // when no machine dir is set, STATUS_E_RANGE when the path does not fit.
@@ -303,8 +303,8 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
     }
 
     double now = host_time_ms();
-    if (rate_limit && g_last_quick_checkpoint_ms > 0.0) {
-        double delta = now - g_last_quick_checkpoint_ms;
+    if (rate_limit && s_last_quick_checkpoint_ms > 0.0) {
+        double delta = now - s_last_quick_checkpoint_ms;
         if (delta >= 0.0 && delta < QUICK_CHECKPOINT_MIN_INTERVAL_MS)
             return STATUS_OK;
     }
@@ -334,11 +334,11 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
     // rename over final_path run on the I/O worker, which reports through
     // system_quick_checkpoint_written -- or, without a worker, inline and
     // before system_checkpoint returns.
-    g_quick_verbose = verbose;
-    g_quick_write_reported = false;
-    snprintf(g_quick_final_path, sizeof g_quick_final_path, "%s", final_path);
+    s_quick_verbose = verbose;
+    s_quick_write_reported = false;
+    snprintf(s_quick_final_path, sizeof s_quick_final_path, "%s", final_path);
     rc = system_checkpoint_publish(tmp_path, final_path, system_quick_checkpoint_written);
-    if (rc != STATUS_OK && g_quick_write_reported) {
+    if (rc != STATUS_OK && s_quick_write_reported) {
         // The inline publish failed and its callback has already said so
         // (system_quick_checkpoint_written): report it once.
         unlink(tmp_path);
@@ -355,26 +355,26 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
             quick_checkpoint_failed_event(quick_checkpoint_status_text(rc));
         return rc;
     }
-    g_last_quick_checkpoint_ms = now;
+    s_last_quick_checkpoint_ms = now;
     return STATUS_OK;
 }
 
 // Whether the last quick checkpoint's publish failed (the write runs after
 // system_quick_checkpoint returned; system_background_checkpoint answers
 // with it).
-static bool g_quick_publish_failed = false;
+static bool s_quick_publish_failed = false;
 
 // The quick save's publish ended (emulator thread; checkpoint_set_publish's
 // callback): the checkpoint_saved event goes out here.
 static void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
-    g_quick_publish_failed = !ok;
+    s_quick_publish_failed = !ok;
     if (ok) {
         event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"checkpoint_saved\",\"elapsed_ms\":%.2f}", ms);
-        if (g_quick_verbose)
-            out_printf("Checkpoint saved to %s (%.2f ms)\n", g_quick_final_path, ms);
+        if (s_quick_verbose)
+            out_printf("Checkpoint saved to %s (%.2f ms)\n", s_quick_final_path, ms);
     } else {
-        g_quick_write_reported = true;
-        LOG_ALERT("checkpoint write failed: %s (%s)", error ? error : "?", g_quick_final_path);
+        s_quick_write_reported = true;
+        LOG_ALERT("checkpoint write failed: %s (%s)", error ? error : "?", s_quick_final_path);
         out_printf("[checkpoint] quick checkpoint write failed: %s\n", error ? error : "?");
         // The write runs after the caller had its answer: say it, always.
         quick_checkpoint_failed_event(error ? error : "the file could not be written");
@@ -385,12 +385,12 @@ int system_background_checkpoint(const char *reason) {
     // A snapshot promises a complete file when it returns: let a publish in
     // flight land first, save, and wait for this one's publish too.
     checkpoint_quick_wait();
-    g_quick_publish_failed = false;
+    s_quick_publish_failed = false;
     status_t rc = system_quick_checkpoint(reason ? reason : "manual", true, false);
     checkpoint_quick_wait();
     // The file is complete only if its publish worked too: a write that
     // failed on the I/O worker is no snapshot.
-    return rc == STATUS_OK && !g_quick_publish_failed ? 0 : -1;
+    return rc == STATUS_OK && !s_quick_publish_failed ? 0 : -1;
 }
 
 // Clear checkpoint files inside the current machine directory: drops

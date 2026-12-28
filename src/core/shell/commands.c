@@ -42,8 +42,8 @@ typedef struct {
     char *target;
 } user_cmd_t;
 
-static user_cmd_t *g_user;
-static size_t g_user_count, g_user_cap;
+static user_cmd_t *s_user;
+static size_t s_user_count, s_user_cap;
 
 // Longest target path, NUL included.
 #define TARGET_MAX 256
@@ -56,8 +56,8 @@ static int builtin_index(const char *name) {
 }
 
 static int user_index(const char *name) {
-    for (size_t i = 0; i < g_user_count; i++)
-        if (strcmp(g_user[i].name, name) == 0)
+    for (size_t i = 0; i < s_user_count; i++)
+        if (strcmp(s_user[i].name, name) == 0)
             return (int)i;
     return -1;
 }
@@ -109,24 +109,24 @@ int shell_command_define(const char *name, const char *target, char *err, size_t
     }
     int i = user_index(name);
     if (i >= 0) {
-        free(g_user[i].name);
-        free(g_user[i].target);
-        g_user[i] = (user_cmd_t){nm, tg};
+        free(s_user[i].name);
+        free(s_user[i].target);
+        s_user[i] = (user_cmd_t){nm, tg};
         return 0;
     }
-    if (g_user_count == g_user_cap) {
-        size_t cap = g_user_cap ? g_user_cap * 2 : 8;
-        user_cmd_t *grown = (user_cmd_t *)realloc(g_user, cap * sizeof(*grown));
+    if (s_user_count == s_user_cap) {
+        size_t cap = s_user_cap ? s_user_cap * 2 : 8;
+        user_cmd_t *grown = (user_cmd_t *)realloc(s_user, cap * sizeof(*grown));
         if (!grown) {
             free(nm);
             free(tg);
             snprintf(err, err_size, "out of memory");
             return -1;
         }
-        g_user = grown;
-        g_user_cap = cap;
+        s_user = grown;
+        s_user_cap = cap;
     }
-    g_user[g_user_count++] = (user_cmd_t){nm, tg};
+    s_user[s_user_count++] = (user_cmd_t){nm, tg};
     return 0;
 }
 
@@ -140,10 +140,10 @@ int shell_command_remove(const char *name, char *err, size_t err_size) {
         snprintf(err, err_size, "no command '%s'", name);
         return -1;
     }
-    free(g_user[i].name);
-    free(g_user[i].target);
-    memmove(&g_user[i], &g_user[i + 1], (g_user_count - (size_t)i - 1) * sizeof(*g_user));
-    g_user_count--;
+    free(s_user[i].name);
+    free(s_user[i].target);
+    memmove(&s_user[i], &s_user[i + 1], (s_user_count - (size_t)i - 1) * sizeof(*s_user));
+    s_user_count--;
     return 0;
 }
 
@@ -157,7 +157,7 @@ bool shell_command_lookup(const char *word, node_t *out, char *target, size_t ta
     } else {
         int i = user_index(word);
         if (i >= 0)
-            snprintf(path, sizeof(path), "%s", g_user[i].target);
+            snprintf(path, sizeof(path), "%s", s_user[i].target);
         if (i < 0)
             return false;
     }
@@ -199,10 +199,10 @@ void shell_command_each(shell_command_fn fn, void *ud) {
         if (!fn(k_builtin[i].name, k_builtin[i].target, true, ud))
             return;
     // Iterate a copy: the callback may add or remove commands.
-    size_t n = g_user_count;
+    size_t n = s_user_count;
     user_cmd_t *copy = n ? (user_cmd_t *)calloc(n, sizeof(*copy)) : NULL;
     for (size_t i = 0; copy && i < n; i++)
-        copy[i] = (user_cmd_t){strdup(g_user[i].name), strdup(g_user[i].target)};
+        copy[i] = (user_cmd_t){strdup(s_user[i].name), strdup(s_user[i].target)};
     bool go = true;
     for (size_t i = 0; copy && i < n; i++) {
         if (go && copy[i].name && copy[i].target)
@@ -214,11 +214,11 @@ void shell_command_each(shell_command_fn fn, void *ud) {
 }
 
 void shell_command_clear_user(void) {
-    for (size_t i = 0; i < g_user_count; i++) {
-        free(g_user[i].name);
-        free(g_user[i].target);
+    for (size_t i = 0; i < s_user_count; i++) {
+        free(s_user[i].name);
+        free(s_user[i].target);
     }
-    g_user_count = 0;
+    s_user_count = 0;
 }
 
 // === shell.command ============================================================

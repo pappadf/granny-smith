@@ -137,20 +137,20 @@ uint16_t jit_classify_word(uint32_t iw, uint32_t ipc, uint32_t page_lo, bool is6
 
 // === 1. WebAssembly byte writer =============================================
 
-static uint8_t *g_buf;
-static uint32_t g_len, g_cap;
+static uint8_t *s_buf;
+static uint32_t s_len, s_cap;
 
 static void put(uint8_t b) {
-    if (g_len == g_cap) {
-        g_cap = g_cap ? g_cap * 2 : (256u << 10);
-        uint8_t *nb = realloc(g_buf, g_cap);
+    if (s_len == s_cap) {
+        s_cap = s_cap ? s_cap * 2 : (256u << 10);
+        uint8_t *nb = realloc(s_buf, s_cap);
         if (!nb) {
             fprintf(stderr, "ppcjit: out of memory\n");
             abort();
         }
-        g_buf = nb;
+        s_buf = nb;
     }
-    g_buf[g_len++] = b;
+    s_buf[s_len++] = b;
 }
 static void uleb(uint32_t v) {
     do {
@@ -238,16 +238,16 @@ static uint32_t addr_of(const void *p) {
 // Sections are written with a fixed 5-byte size, patched when closed
 static uint32_t open_section(uint8_t id) {
     put(id);
-    uint32_t at = g_len;
+    uint32_t at = s_len;
     for (int i = 0; i < 5; i++)
         put(0);
     return at;
 }
 static void close_sized(uint32_t at) {
-    uint32_t size = g_len - at - 5;
+    uint32_t size = s_len - at - 5;
     for (int i = 0; i < 5; i++) {
         uint8_t b = (size >> (7 * i)) & 0x7F;
-        g_buf[at + i] = (i < 4) ? (b | 0x80) : b;
+        s_buf[at + i] = (i < 4) ? (b | 0x80) : b;
     }
 }
 static void put_name(const char *s) {
@@ -333,25 +333,25 @@ static bool jit_unit_is601(void) {
 }
 
 // Translation state of the block being emitted
-static uint32_t g_nblocks, g_cur_block, g_depth;
-static uint32_t g_cur_page; // index in U.pages
-static uint32_t g_cur_addr; // the instruction being emitted
-static uint32_t g_left_slots; // budget slots of the block from this instruction on
-static uint32_t g_left_folds; // the block's folds (branches) after this instruction
-static uint32_t g_gb_slots, g_gb_folds; // what a branch leaving the block here gives back (emit_giveback)
-static uint32_t g_cur_ord; // its position in the block
-static bool g_inline_next; // it is a direct branch the block runs through: the code at its target follows
+static uint32_t s_nblocks, s_cur_block, s_depth;
+static uint32_t s_cur_page; // index in U.pages
+static uint32_t s_cur_addr; // the instruction being emitted
+static uint32_t s_left_slots; // budget slots of the block from this instruction on
+static uint32_t s_left_folds; // the block's folds (branches) after this instruction
+static uint32_t s_gb_slots, s_gb_folds; // what a branch leaving the block here gives back (emit_giveback)
+static uint32_t s_cur_ord; // its position in the block
+static bool s_inline_next; // it is a direct branch the block runs through: the code at its target follows
 // A block's stretches of consecutive words (one, or more with jit.inline)
 typedef struct jt_seg {
     uint16_t page, start, len;
 } jt_seg_t;
-static jt_seg_t *g_segs;
-static uint32_t g_nsegs, g_segs_cap;
+static jt_seg_t *s_segs;
+static uint32_t s_nsegs, s_segs_cap;
 
 // Depth of $loop, $chain and $out from the current point (blocks
 // b+1..n-1 are open)
 static uint32_t depth_loop(void) {
-    return g_nblocks - 1 - g_cur_block + g_depth;
+    return s_nblocks - 1 - s_cur_block + s_depth;
 }
 static uint32_t depth_chain(void) {
     return depth_loop() + 1;
@@ -359,9 +359,9 @@ static uint32_t depth_chain(void) {
 static uint32_t depth_out(void) {
     return depth_loop() + 2;
 }
-// Structured control inside a block: these own g_depth, the number of
+// Structured control inside a block: these own s_depth, the number of
 // labels open since the block's start, which every depth-relative br is
-// computed from (g_depth - a captured depth, depth_loop()...).  A construct
+// computed from (s_depth - a captured depth, depth_loop()...).  A construct
 // that nothing inside branches out of by depth counts all the same, so the
 // question "does this one count" cannot be answered wrongly.  (The
 // function-level labels -- $out, $chain, $loop and the per-block labels
@@ -370,28 +370,28 @@ static uint32_t depth_out(void) {
 static void emit_block(uint8_t bt) {
     op(W_BLOCK);
     put(bt);
-    g_depth++;
+    s_depth++;
 }
 static void emit_if(uint8_t bt) {
     op(W_IF);
     put(bt);
-    g_depth++;
+    s_depth++;
 }
 static void emit_else(void) {
     op(W_ELSE);
 }
 static void emit_end(void) {
     op(W_END);
-    g_depth--;
+    s_depth--;
 }
-static uint32_t g_deopt_depth; // g_depth inside the block's $deopt
-static uint32_t g_tail_n; // the instructions of the block whose deopt tail is being emitted
+static uint32_t s_deopt_depth; // s_depth inside the block's $deopt
+static uint32_t s_tail_n; // the instructions of the block whose deopt tail is being emitted
 
 // The GPRs a block names live in their locals from the block's start (it
 // loads them after its guard) to every way out of it, where they are
 // stored back: short live ranges for the engine's register allocator, and
 // an entry or exit costs only the registers of the block it passes through.
-static uint32_t g_block_mask, g_block_defs; // the registers it loads; the ones it may write
+static uint32_t s_block_mask, s_block_defs; // the registers it loads; the ones it may write
 // jit.regs = 1: the GPRs live in their locals for the whole function instead
 // (loaded by the prologue, stored at $out and before a chain)
 uint32_t g_fn_regs;
@@ -400,7 +400,7 @@ uint32_t g_fn_regs;
 // block's code) instead of a trip through the dispatcher's br_table; 0
 // sends every branch through the dispatcher, as before
 uint32_t g_direct = 1;
-static uint32_t g_fn_mask, g_fn_defs;
+static uint32_t s_fn_mask, s_fn_defs;
 static void emit_store_regs(uint32_t defs) {
     for (uint32_t r = 0; r < 32; r++) {
         if (!(defs & (1u << r)))
@@ -412,18 +412,18 @@ static void emit_store_regs(uint32_t defs) {
 }
 // jit.trace = 5: the bytes generated, by what they are for (cumulative)
 enum { JB_PROLOGUE, JB_GUARD, JB_LOADS, JB_BODY, JB_FLUSH, JB_WAYOUT, JB_DEOPT, JB_N };
-static uint64_t g_jb[JB_N];
+static uint64_t s_jb[JB_N];
 // record/compare, other; [bytes, count]
 static void emit_flush(void) {
-    uint32_t len0 = g_len;
+    uint32_t len0 = s_len;
     for (uint32_t r = 0; r < 32; r++) {
-        if (!(g_block_defs & (1u << r)))
+        if (!(s_block_defs & (1u << r)))
             continue;
         lget(L_P);
         lget(GPR(r));
         mem(W_STORE, 2, offsetof(ppc_t, gpr) + 4u * r);
     }
-    g_jb[JB_FLUSH] += g_len - len0; // (counted again inside whichever section emitted it)
+    s_jb[JB_FLUSH] += s_len - len0; // (counted again inside whichever section emitted it)
 }
 
 // Leave to `npc` (the block's registers stored)
@@ -601,7 +601,7 @@ static void emit_chain_stub(void) {
         op(W_BR_IF);
         uleb(0);
     }
-    emit_store_regs(g_fn_defs); // (function-wide registers only: 0 otherwise)
+    emit_store_regs(s_fn_defs); // (function-wide registers only: 0 otherwise)
     static const struct {
         uint32_t local, off;
     } spr[4] = {
@@ -630,15 +630,15 @@ static void emit_chain_stub(void) {
 // A branch that leaves a block before its end gives back the slots and
 // folds the block's guard took for the instructions after it
 static void emit_giveback(void) {
-    if (g_gb_slots) {
+    if (s_gb_slots) {
         lget(L_BUDGET);
-        iconst(g_gb_slots);
+        iconst(s_gb_slots);
         op(W_ADD);
         lset(L_BUDGET);
     }
-    if (g_gb_folds) {
+    if (s_gb_folds) {
         lget(L_FOLDS);
-        iconst(g_gb_folds);
+        iconst(s_gb_folds);
         op(W_ADD);
         lset(L_FOLDS);
     }
@@ -655,7 +655,7 @@ static void emit_chain(void) {
 static void emit_goto(uint32_t target) {
     int k = -1;
     uint16_t b = block_at(target, &k);
-    if (b != NONE16 && (uint32_t)k != g_cur_page)
+    if (b != NONE16 && (uint32_t)k != s_cur_page)
         emit_fetch_check(target, U.pages[k].host_adjust); // (leaving there gives back too)
     emit_giveback();
     if (b == NONE16) {
@@ -668,11 +668,11 @@ static void emit_goto(uint32_t target) {
         return;
     }
     emit_flush();
-    if (g_direct && b > g_cur_block) {
+    if (g_direct && b > s_cur_block) {
         // blocks b+1..n-1's labels are open, innermost first: block b's
         // ends right before its code, where the dispatcher would land too
         op(W_BR);
-        uleb(b - g_cur_block - 1 + g_depth);
+        uleb(b - s_cur_block - 1 + s_depth);
         return;
     }
     iconst(b);
@@ -715,7 +715,7 @@ static void emit_goto_npc(void) {
         lget(L_NPC);
         iconst(~(uint32_t)MEM_PAGE_MASK);
         op(W_AND);
-        iconst(U.pages[g_cur_page].lpage);
+        iconst(U.pages[s_cur_page].lpage);
         op(W_NE);
         emit_if(BT_VOID);
         emit_ftlb_mismatch(L_T3, L_T1, offsetof(jt_ref_t, host_adjust)); // the ref's mapping
@@ -750,10 +750,10 @@ static void emit_goto_npc(void) {
 // state before this instruction.
 static void emit_deopt(void) {
     // the block's deopt tail does it, from the instruction's index
-    iconst(g_cur_ord);
+    iconst(s_cur_ord);
     lset(L_IDX);
     op(W_BR);
-    uleb(g_depth - g_deopt_depth);
+    uleb(s_depth - s_deopt_depth);
 }
 
 // The block's deopt tail, after its $deopt: L_IDX is the index of the
@@ -774,7 +774,7 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
         lset(L_FOLDS);
     }
     for (uint32_t j = 0; j < nbr; j++) {
-        if (brpos[j] + 1u >= g_tail_n)
+        if (brpos[j] + 1u >= s_tail_n)
             continue; // the block's last instruction: nothing leaves after it
         lget(L_IDX);
         iconst(brpos[j]);
@@ -943,7 +943,7 @@ static void emit_helper(uint32_t h) {
     bool le = h == JH_ST32LE;
     uint32_t size = (h == JH_ST32 || le) ? 4 : h == JH_ST16 ? 2 : 1;
     enum { ea, val, tab, amask, t0, t1, t2 };
-    uint32_t at = g_len;
+    uint32_t at = s_len;
     for (int i = 0; i < 5; i++)
         put(0);
     uleb(1);
@@ -1045,16 +1045,16 @@ static void emit_load(uint32_t size, bool sign) {
 // block's slots after it and its fold
 static void emit_exit_after(void) {
     lget(L_BUDGET);
-    iconst(g_left_slots - 1);
+    iconst(s_left_slots - 1);
     op(W_ADD);
     lset(L_BUDGET);
-    if (g_left_folds) {
+    if (s_left_folds) {
         lget(L_FOLDS);
-        iconst(g_left_folds);
+        iconst(s_left_folds);
         op(W_ADD);
         lset(L_FOLDS);
     }
-    exit_const(g_cur_addr + 4);
+    exit_const(s_cur_addr + 4);
 }
 
 // Store: EA on the stack, value in L_T3.  On the 604 and 750 through the
@@ -1088,11 +1088,11 @@ static void emit_store_ex(uint32_t size, int upd_reg, bool raw) {
             emit_end();
         }
         lget(L_T2);
-        iconst(g_cur_ord - 1);
+        iconst(s_cur_ord - 1);
         op(W_ADD);
         lset(L_IDX);
         op(W_BR);
-        uleb(g_depth - g_deopt_depth);
+        uleb(s_depth - s_deopt_depth);
         emit_end();
         return;
     }
@@ -1306,10 +1306,10 @@ static void emit_stfd(void) {
     lget(L_T3);
     op(W_OR); // 2: leave after the instruction, through the deopt tail
     emit_if(BT_VOID);
-    iconst(g_cur_ord + 1u);
+    iconst(s_cur_ord + 1u);
     lset(L_IDX);
     op(W_BR);
-    uleb(g_depth - g_deopt_depth);
+    uleb(s_depth - s_deopt_depth);
     emit_end();
 }
 
@@ -1328,7 +1328,7 @@ static void emit_stfd(void) {
 // Any check that fails takes the helper (ppc_jit_fp), which runs the C
 // kernel: the result and FPSCR are the same either way.
 
-static uint32_t g_fp_slow; // the depth of the inline path's $slow block
+static uint32_t s_fp_slow; // the depth of the inline path's $slow block
 
 // The `fp` slot of a fast-path FP kind (sf_op), or -1 (the helper only):
 // a JX_FP kind (ppc_jit_classify.h) that is an arithmetic op other than a
@@ -1339,7 +1339,7 @@ int jit_fp_inline_op(uint32_t kind) {
 
 static void br_slow_if(void) {
     op(W_BR_IF);
-    uleb(g_depth - g_fp_slow);
+    uleb(s_depth - s_fp_slow);
 }
 
 static void f64const(double d) {
@@ -1426,7 +1426,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         emit_fp_check(iw, 2);
     emit_block(BT_VOID); // $done
     emit_block(BT_VOID); // $slow
-    g_fp_slow = g_depth;
+    s_fp_slow = s_depth;
     // MSR[FP] set and FE0/FE1 clear; round to nearest and XE clear
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, msr));
@@ -1655,7 +1655,7 @@ static bool emit_fp_move_inline(uint32_t kind, uint32_t iw) {
         return false;
     emit_block(BT_VOID); // $done
     emit_block(BT_VOID); // $slow
-    g_fp_slow = g_depth;
+    s_fp_slow = s_depth;
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, msr));
     iconst(PPC_MSR_FP);
@@ -1716,7 +1716,7 @@ static bool emit_fctiwz_inline(uint32_t kind, uint32_t iw) {
         return false;
     emit_block(BT_VOID); // $done
     emit_block(BT_VOID); // $slow
-    g_fp_slow = g_depth;
+    s_fp_slow = s_depth;
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, msr));
     iconst(PPC_MSR_FP | PPC_MSR_FE0 | PPC_MSR_FE1);
@@ -2496,12 +2496,12 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             iconst(ipc + 4);
             lset(L_LR);
         }
-        if (g_inline_next) {
+        if (s_inline_next) {
             // The block goes on with the code at the target (jit.inline):
             // nothing to do but check the fetch mapping of another page
             uint32_t t = branch_target(id, iw, ipc);
             int k = U.slot[(t - U.lbase) >> MEM_PAGE_SHIFT];
-            if ((uint32_t)k != g_cur_page)
+            if ((uint32_t)k != s_cur_page)
                 emit_fetch_check(t, U.pages[k].host_adjust);
             return;
         }
@@ -2630,7 +2630,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
     }
     case JX_MFTB: // ppc_do_mftb, with the scheduler's burndown brought up to this instruction
         lget(L_BUDGET);
-        iconst(g_left_slots);
+        iconst(s_left_slots);
         op(W_ADD);
         iconst(c);
         iconst(0);
@@ -3127,7 +3127,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         // operand takes the helper (VXSNAN / VXVC).
         emit_block(BT_VOID); // $done
         emit_block(BT_VOID); // $slow
-        g_fp_slow = g_depth;
+        s_fp_slow = s_depth;
         lget(L_P);
         mem(W_LOAD, 2, offsetof(ppc_t, msr));
         iconst(PPC_MSR_FP | PPC_MSR_FE0 | PPC_MSR_FE1);
@@ -3212,27 +3212,27 @@ typedef struct jt_block {
     uint16_t start; // first instruction
     uint16_t n; // instructions
     uint8_t nbr; // branches among them (each takes a fold, not a slot)
-    uint8_t nseg; // its stretches (g_segs from seg0)
+    uint8_t nseg; // its stretches (s_segs from seg0)
     uint32_t seg0;
 } jt_block_t;
 
-static jt_block_t *g_blocks;
-static uint32_t g_blocks_cap;
+static jt_block_t *s_blocks;
+static uint32_t s_blocks_cap;
 
-// Translate the unit in U into a module in g_buf.  Returns the number of
+// Translate the unit in U into a module in s_buf.  Returns the number of
 // blocks (0: nothing translatable; no module).
 static uint32_t translate(void) {
     // Classify every leader-reachable word, find the blocks
     uint32_t words = U.n * JIT_PAGE_INSNS;
-    if (words + 1 > g_blocks_cap) {
-        jt_block_t *nbl = realloc(g_blocks, (words + 1) * sizeof *g_blocks);
+    if (words + 1 > s_blocks_cap) {
+        jt_block_t *nbl = realloc(s_blocks, (words + 1) * sizeof *s_blocks);
         if (!nbl)
             return 0; // out of memory: nothing translated
-        g_blocks = nbl;
-        g_blocks_cap = words + 1;
+        s_blocks = nbl;
+        s_blocks_cap = words + 1;
     }
     uint32_t nb = 0;
-    g_nsegs = 0;
+    s_nsegs = 0;
     for (uint32_t k = 0; k < U.n; k++) {
         jt_page_t *pg = &U.pages[k];
         if (!pg->map)
@@ -3267,16 +3267,16 @@ static uint32_t translate(void) {
             pg->map[i] = (uint16_t)nb;
             for (uint32_t j = i; j < i + n; j++)
                 pg->cov[j] = (uint16_t)nb;
-            if (g_nsegs + JIT_INL_SEGS + 1 > g_segs_cap) {
-                uint32_t cap = g_segs_cap ? 2 * g_segs_cap : 4096;
-                jt_seg_t *ns = realloc(g_segs, cap * sizeof *g_segs);
+            if (s_nsegs + JIT_INL_SEGS + 1 > s_segs_cap) {
+                uint32_t cap = s_segs_cap ? 2 * s_segs_cap : 4096;
+                jt_seg_t *ns = realloc(s_segs, cap * sizeof *s_segs);
                 if (!ns)
                     return 0; // out of memory: nothing translated
-                g_segs = ns;
-                g_segs_cap = cap;
+                s_segs = ns;
+                s_segs_cap = cap;
             }
-            uint32_t seg0 = g_nsegs, nseg = 1;
-            g_segs[g_nsegs++] = (jt_seg_t){(uint16_t)k, (uint16_t)i, (uint16_t)n};
+            uint32_t seg0 = s_nsegs, nseg = 1;
+            s_segs[s_nsegs++] = (jt_seg_t){(uint16_t)k, (uint16_t)i, (uint16_t)n};
             // jit.inline: a block ending in an unconditional direct branch
             // goes on with a copy of the code at its target -- words some
             // chunk of the region translates, up to their next branch -- and
@@ -3315,31 +3315,31 @@ static uint32_t translate(void) {
                     break;
                 for (uint32_t j = ti; j < ti + len; j++)
                     jit_note_dep(tk, j);
-                g_segs[g_nsegs++] = (jt_seg_t){(uint16_t)tk, (uint16_t)ti, (uint16_t)len};
+                s_segs[s_nsegs++] = (jt_seg_t){(uint16_t)tk, (uint16_t)ti, (uint16_t)len};
                 nseg++;
                 n += len;
                 lk = tk, lj = ti + len - 1;
             }
-            g_blocks[nb++] = (jt_block_t){(uint16_t)k, (uint16_t)i, (uint16_t)n, (uint8_t)nbr, (uint8_t)nseg, seg0};
+            s_blocks[nb++] = (jt_block_t){(uint16_t)k, (uint16_t)i, (uint16_t)n, (uint8_t)nbr, (uint8_t)nseg, seg0};
         }
     }
-    g_nblocks = nb;
+    s_nblocks = nb;
     if (!nb)
         return 0;
-    g_fn_mask = g_fn_defs = 0;
+    s_fn_mask = s_fn_defs = 0;
     if (g_fn_regs)
         for (uint32_t bi = 0; bi < nb; bi++)
-            for (uint32_t sj = 0; sj < g_blocks[bi].nseg; sj++) {
-                const jt_seg_t *sg = &g_segs[g_blocks[bi].seg0 + sj];
+            for (uint32_t sj = 0; sj < s_blocks[bi].nseg; sj++) {
+                const jt_seg_t *sg = &s_segs[s_blocks[bi].seg0 + sj];
                 for (uint32_t i = 0; i < sg->len; i++) {
-                    g_fn_mask |=
+                    s_fn_mask |=
                         entry_regs(U.pages[sg->page].ids[sg->start + i], &U.pages[sg->page].ents[sg->start + i]);
-                    g_fn_defs |=
+                    s_fn_defs |=
                         entry_defs(U.pages[sg->page].ids[sg->start + i], &U.pages[sg->page].ents[sg->start + i]);
                 }
             }
 
-    g_len = 0;
+    s_len = 0;
     static const uint8_t hdr[8] = {0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00};
     for (int i = 0; i < 8; i++)
         put(hdr[i]);
@@ -3416,7 +3416,7 @@ static uint32_t translate(void) {
     close_sized(s);
     s = open_section(10);
     uleb(1 + nhelpers);
-    uint32_t body = g_len;
+    uint32_t body = s_len;
     for (int i = 0; i < 5; i++)
         put(0);
     uleb(3);
@@ -3430,7 +3430,7 @@ static uint32_t translate(void) {
     // Prologue: the registers the region names, CR/XER/LR/CTR, the memory
     // system's tables, the fold allowance
     for (uint32_t r = 0; r < 32; r++) {
-        if (!(g_fn_mask & (1u << r)))
+        if (!(s_fn_mask & (1u << r)))
             continue;
         lget(L_P);
         mem(W_LOAD, 2, offsetof(ppc_t, gpr) + 4u * r);
@@ -3488,19 +3488,19 @@ static uint32_t translate(void) {
     for (uint32_t b = 0; b < nb; b++)
         uleb(b);
     uleb(nb + 2); // default: $out (never taken)
-    g_jb[JB_PROLOGUE] += g_len - body;
+    s_jb[JB_PROLOGUE] += s_len - body;
     for (uint32_t b = 0; b < nb; b++) {
-        uint32_t len0 = g_len;
+        uint32_t len0 = s_len;
         op(W_END); // closes $b: block b's code follows
-        g_cur_block = b;
-        g_depth = 0;
-        const jt_block_t *bl = &g_blocks[b];
+        s_cur_block = b;
+        s_depth = 0;
+        const jt_block_t *bl = &s_blocks[b];
         jt_page_t *pg = &U.pages[bl->page];
-        g_cur_page = bl->page;
+        s_cur_page = bl->page;
         uint32_t addr0 = pg->lpage + 4u * bl->start;
         uint32_t slots = bl->n - bl->nbr;
         // Its instructions in order, through its stretches: page and word
-        const jt_seg_t *seg = &g_segs[bl->seg0];
+        const jt_seg_t *seg = &s_segs[bl->seg0];
         // (a block with no branch may be a whole page long)
         static uint16_t opage[JIT_PAGE_INSNS + JIT_INL_LEN], oword[JIT_PAGE_INSNS + JIT_INL_LEN];
         static bool
@@ -3523,7 +3523,7 @@ static uint32_t translate(void) {
                 brpos[nbr++] = (uint16_t)i;
         // Guard: still valid, the budget leaves a slot to spare, a fold
         // left for the branch; otherwise leave at the block's start
-        g_block_mask = g_block_defs = 0; // (nothing loaded yet: nothing to store)
+        s_block_mask = s_block_defs = 0; // (nothing loaded yet: nothing to store)
         if (U.guarded) { // (a chunk never written stops as a whole instead: §3.7)
             iconst(addr_of(&U.bvalid[b]));
             mem(W_LOAD8U, 0, 0);
@@ -3553,13 +3553,13 @@ static uint32_t translate(void) {
             op(W_SUB);
             lset(L_FOLDS);
         }
-        g_jb[JB_GUARD] += g_len - len0, len0 = g_len;
+        s_jb[JB_GUARD] += s_len - len0, len0 = s_len;
         // The block's registers into their locals
         bool access = false; // a load or store: it may deopt
         for (uint32_t i = 0; i < bl->n; i++) {
             if (!g_fn_regs) {
-                g_block_mask |= entry_regs(OID(i), OENT(i));
-                g_block_defs |= entry_defs(OID(i), OENT(i));
+                s_block_mask |= entry_regs(OID(i), OENT(i));
+                s_block_defs |= entry_defs(OID(i), OENT(i));
             }
             uint16_t id = OID(i);
             access |= (id >= PPD_LWZ && id <= PPD_STHU) || (id >= JX_LWZX && id <= JX_STBUX) || id == JX_LMW ||
@@ -3567,71 +3567,71 @@ static uint32_t translate(void) {
                       (id >= JX_LFS && id <= JX_FCMP) || id == JX_DCBZ;
         }
         for (uint32_t r = 0; r < 32; r++) {
-            if (!(g_block_mask & (1u << r)))
+            if (!(s_block_mask & (1u << r)))
                 continue;
             lget(L_P);
             mem(W_LOAD, 2, offsetof(ppc_t, gpr) + 4u * r);
             lset(GPR(r));
         }
-        g_jb[JB_LOADS] += g_len - len0, len0 = g_len;
+        s_jb[JB_LOADS] += s_len - len0, len0 = s_len;
         // The body, inside $end (its way on) and $deopt (its accesses
         // that miss the fast path leave through the block's deopt tail)
         if (access) {
             emit_block(BT_VOID); // $end
             emit_block(BT_VOID); // $deopt
-            g_deopt_depth = g_depth; // (2: the block's own labels are the only ones open)
+            s_deopt_depth = s_depth; // (2: the block's own labels are the only ones open)
         }
         for (uint32_t i = 0; i < bl->n; i++) {
-            g_cur_page = opage[i];
-            g_cur_ord = i;
-            g_inline_next = oinl[i];
-            g_cur_addr = U.pages[opage[i]].lpage + 4u * oword[i];
+            s_cur_page = opage[i];
+            s_cur_ord = i;
+            s_inline_next = oinl[i];
+            s_cur_addr = U.pages[opage[i]].lpage + 4u * oword[i];
             // What the guard took for the instructions from here on: a slot
             // each, a fold for a branch
             uint32_t before = 0; // branches before this instruction
             while (before < nbr && brpos[before] < i)
                 before++;
             bool is_br = before < nbr && brpos[before] == i;
-            g_left_slots = slots - (i - before);
-            g_left_folds = nbr - before - (is_br ? 1u : 0u);
-            g_gb_slots = is_br ? g_left_slots : 0;
-            g_gb_folds = is_br ? g_left_folds : 0;
-            emit_insn(OID(i), OENT(i), U.pages[opage[i]].words[oword[i]], g_cur_addr);
+            s_left_slots = slots - (i - before);
+            s_left_folds = nbr - before - (is_br ? 1u : 0u);
+            s_gb_slots = is_br ? s_left_slots : 0;
+            s_gb_folds = is_br ? s_left_folds : 0;
+            emit_insn(OID(i), OENT(i), U.pages[opage[i]].words[oword[i]], s_cur_addr);
         }
-        g_gb_slots = g_gb_folds = 0;
-        g_inline_next = false;
-        g_jb[JB_BODY] += g_len - len0, len0 = g_len;
+        s_gb_slots = s_gb_folds = 0;
+        s_inline_next = false;
+        s_jb[JB_BODY] += s_len - len0, len0 = s_len;
         // Fall into the next block when it starts right here; otherwise
         // go there (a block of the region, or leave)
         const jt_seg_t *ls = &seg[bl->nseg - 1]; // (the last stretch: where it runs off)
         uint32_t next = U.pages[ls->page].lpage + 4u * (ls->start + ls->len);
-        bool here = b + 1 < nb && g_blocks[b + 1].page == ls->page && g_blocks[b + 1].start == ls->start + ls->len;
+        bool here = b + 1 < nb && s_blocks[b + 1].page == ls->page && s_blocks[b + 1].start == ls->start + ls->len;
         if (!here)
             emit_goto(next);
         else if (access) {
             op(W_BR);
             uleb(1); // $end
         }
-        g_jb[JB_WAYOUT] += g_len - len0, len0 = g_len;
+        s_jb[JB_WAYOUT] += s_len - len0, len0 = s_len;
         if (access) {
             emit_end(); // $deopt
-            g_tail_n = bl->n;
+            s_tail_n = bl->n;
             emit_deopt_tail(slots, nbr, brpos, seg, bl->nseg);
             emit_end(); // $end
         }
-        g_jb[JB_DEOPT] += g_len - len0, len0 = g_len;
+        s_jb[JB_DEOPT] += s_len - len0, len0 = s_len;
         if (here)
             emit_flush(); // and fall into the next block
 #undef OID
 #undef OENT
-        g_jb[JB_WAYOUT] += g_len - len0;
+        s_jb[JB_WAYOUT] += s_len - len0;
     }
-    uint32_t len_end = g_len;
+    uint32_t len_end = s_len;
     op(W_END); // $loop
     op(W_END); // $chain: perhaps another chunk's
     emit_chain_stub();
     op(W_END); // $out: L_NPC is the next pc
-    emit_store_regs(g_fn_defs);
+    emit_store_regs(s_fn_defs);
     lget(L_P);
     lget(L_CR);
     mem(W_STORE, 2, offsetof(ppc_t, cr));
@@ -3652,21 +3652,21 @@ static uint32_t translate(void) {
     mem(W_STORE, 2, 0);
     lget(L_BUDGET);
     op(W_END);
-    g_jb[JB_PROLOGUE] += g_len - len_end;
+    s_jb[JB_PROLOGUE] += s_len - len_end;
     close_sized(body);
-    uint32_t len_h = g_len;
+    uint32_t len_h = s_len;
     for (uint32_t h = 0; h < nhelpers; h++)
         emit_helper(h);
-    g_jb[JB_PROLOGUE] += g_len - len_h;
+    s_jb[JB_PROLOGUE] += s_len - len_h;
     close_sized(s);
     // The name section: the translation is named after its first block's
     // address, so a CPU profile tells the translations apart
     char fname[16];
-    snprintf(fname, sizeof fname, "ppc_%08x", U.pages[g_blocks[0].page].lpage + 4u * g_blocks[0].start);
+    snprintf(fname, sizeof fname, "ppc_%08x", U.pages[s_blocks[0].page].lpage + 4u * s_blocks[0].start);
     s = open_section(0);
     put_name("name");
     put(1); // function names
-    uint32_t sub = g_len;
+    uint32_t sub = s_len;
     for (int i = 0; i < 5; i++)
         put(0);
     uleb(1);
@@ -3863,16 +3863,16 @@ jit_region_t *g_regions[JIT_HASH];
 // drops every function first.
 static jit_region_t *g_rdirect[4][1u << (32 - JIT_REGION_SHIFT)];
 jit_slot_t *g_by_host[JIT_HOST_HASH];
-static uint32_t g_mapgen; // the memory map the translations belong to
-static uint32_t g_decodegen; // the physical decode they were made under (ppc_t.decode_gen)
-static const ppc_t *g_jit_cpu; // the core they were made for (its decode_gen and model)
-static uint32_t g_model = ~0u; // the CPU model they were made for
-static bool g_inited;
+static uint32_t s_mapgen; // the memory map the translations belong to
+static uint32_t s_decodegen; // the physical decode they were made under (ppc_t.decode_gen)
+static const ppc_t *s_jit_cpu; // the core they were made for (its decode_gen and model)
+static uint32_t s_model = ~0u; // the CPU model they were made for
+static bool s_inited;
 // The region lookup's cache, and the page whose heat the next entry settles
 #define JIT_RCACHE 64
-static jit_region_t *g_rcache[JIT_RCACHE];
-static jit_region_t *g_hot_R; // the declined page g_ppc_jit_cold describes
-static uint32_t g_hot_k;
+static jit_region_t *s_rcache[JIT_RCACHE];
+static jit_region_t *s_hot_R; // the declined page g_ppc_jit_cold describes
+static uint32_t s_hot_k;
 ppc_jit_cold_t g_ppc_jit_cold;
 uint32_t g_ppc_jit_skip[PPC_JIT_SKIP];
 
@@ -3882,8 +3882,8 @@ static struct {
     uint32_t token, msr;
     jit_region_t *R;
     uint32_t ci;
-} g_pending[JIT_PENDING];
-static uint32_t g_token;
+} s_pending[JIT_PENDING];
+static uint32_t s_token;
 uint32_t g_async; // jit.async: 1 = compile off the core thread
 bool g_async_set; // jit.async was set explicitly
 static void skip_word(uint32_t pc, uint32_t msr) {
@@ -3920,21 +3920,21 @@ void ppc_jit_status(ppc_jit_status_t *out) {
                               .bytes = g_st.bytes};
 }
 
-static uint32_t *g_free_slots;
-static uint32_t g_nfree, g_free_cap;
+static uint32_t *s_free_slots;
+static uint32_t s_nfree, s_free_cap;
 static void release_fn(uint32_t fn) {
     if (!fn)
         return;
     jit_release_slot(fn);
-    if (g_nfree == g_free_cap) {
-        uint32_t cap = g_free_cap ? 2 * g_free_cap : 64;
-        uint32_t *nf = realloc(g_free_slots, cap * sizeof *g_free_slots);
+    if (s_nfree == s_free_cap) {
+        uint32_t cap = s_free_cap ? 2 * s_free_cap : 64;
+        uint32_t *nf = realloc(s_free_slots, cap * sizeof *s_free_slots);
         if (!nf)
             return; // out of memory: the slot is not reused
-        g_free_slots = nf;
-        g_free_cap = cap;
+        s_free_slots = nf;
+        s_free_cap = cap;
     }
-    g_free_slots[g_nfree++] = fn;
+    s_free_slots[s_nfree++] = fn;
 }
 
 uint32_t jit_host_hash(const uint8_t *host) {
@@ -4020,13 +4020,13 @@ void ppc_jit_reset(void) {
         }
         g_regions[h] = NULL;
     }
-    memset(g_rcache, 0, sizeof g_rcache);
+    memset(s_rcache, 0, sizeof s_rcache);
     memset(g_rdirect, 0, sizeof g_rdirect);
-    memset(g_pending, 0, sizeof g_pending); // (compiles in flight are dropped when they land)
-    g_hot_R = NULL;
+    memset(s_pending, 0, sizeof s_pending); // (compiles in flight are dropped when they land)
+    s_hot_R = NULL;
     g_ppc_jit_cold.key = 0;
     memset(g_ppc_jit_skip, 0, sizeof g_ppc_jit_skip);
-    g_mapgen = g_mem_map_generation;
+    s_mapgen = g_mem_map_generation;
 }
 
 // The region key of a pc in the fetch mode of msr: logical megabyte |
@@ -4072,7 +4072,7 @@ static jit_region_t *region_get(uint32_t key) {
 // points seen so far, in chunks.  A branch to an unreached address leaves;
 // its next entry makes it an entry point.
 // A function slot of the table (grown 64 at a time), filled with the module
-// just translated (token 0: g_buf, compiled now) or the asynchronous
+// just translated (token 0: s_buf, compiled now) or the asynchronous
 // compile `token` has finished; then the lazy-compile mitigation (Phase 0):
 // one call with a zero budget has the engine compile the function now, not
 // at its first real entry (every block's guard leaves at once on a scratch
@@ -4080,16 +4080,16 @@ static jit_region_t *region_get(uint32_t key) {
 // The engine refused this many modules: the tier turns itself off (an
 // engine without a feature the modules use, or an emitter bug)
 #define JIT_FAILURES_MAX 8u
-static uint32_t g_failures;
+static uint32_t s_failures;
 static void install_failed(void) {
-    if (++g_failures == JIT_FAILURES_MAX) {
+    if (++s_failures == JIT_FAILURES_MAX) {
         g_ppc_jit_on = false;
-        LOG_OBJ(NULL, 1, "jit: the engine refused %u translations; the translation tier is off", g_failures);
+        LOG_OBJ(NULL, 1, "jit: the engine refused %u translations; the translation tier is off", s_failures);
     }
 }
 
 static uint32_t install_fn(uint32_t token, uint32_t msr) {
-    if (!g_nfree) {
+    if (!s_nfree) {
         uint32_t base = jit_table_grow(64);
         if (base == UINT32_MAX) {
             install_failed();
@@ -4097,14 +4097,14 @@ static uint32_t install_fn(uint32_t token, uint32_t msr) {
         }
         for (uint32_t t = 64; t-- > 0;)
             release_fn(base + t);
-        if (!g_nfree)
+        if (!s_nfree)
             return 0; // (out of memory for the free list)
     }
-    uint32_t slot = g_free_slots[--g_nfree];
+    uint32_t slot = s_free_slots[--s_nfree];
     double t0 = emscripten_get_now();
-    uint32_t fn = token ? jit_install_async(token, slot) : jit_instantiate(g_buf, g_len, slot);
+    uint32_t fn = token ? jit_install_async(token, slot) : jit_instantiate(s_buf, s_len, slot);
     if (!fn) {
-        g_free_slots[g_nfree++] = slot;
+        s_free_slots[s_nfree++] = slot;
         install_failed();
         return 0;
     }
@@ -4123,19 +4123,19 @@ static void pending_add(uint32_t token, jit_region_t *R, uint32_t ci, uint32_t m
     // A slot reused before its compile lands drops that one: its chunk
     // waits for it no longer and is translated again at the region's next
     // compile (the landing finds the token gone and counts it dropped)
-    if (g_pending[i].token) {
-        jit_region_t *oR = g_pending[i].R;
-        jit_chunk_t *och = &oR->chunk[g_pending[i].ci];
-        if (och->pending == g_pending[i].token) {
+    if (s_pending[i].token) {
+        jit_region_t *oR = s_pending[i].R;
+        jit_chunk_t *och = &oR->chunk[s_pending[i].ci];
+        if (och->pending == s_pending[i].token) {
             och->pending = 0;
             och->sig = 0;
             oR->want = true;
         }
     }
-    g_pending[i].token = token;
-    g_pending[i].R = R;
-    g_pending[i].ci = ci;
-    g_pending[i].msr = msr;
+    s_pending[i].token = token;
+    s_pending[i].R = R;
+    s_pending[i].ci = ci;
+    s_pending[i].msr = msr;
 }
 
 // An asynchronous compile landed (on the core thread, between ticks):
@@ -4144,13 +4144,13 @@ EMSCRIPTEN_KEEPALIVE void ppc_jit_ready(uint32_t token);
 void ppc_jit_ready(uint32_t token) {
     uint32_t i = token % JIT_PENDING;
     crumb_set(CRUMB_JIT_PENDING, (uint32_t)(g_st.async_issued - g_st.async_landed - g_st.async_dropped - 1));
-    if (g_pending[i].token != token) {
+    if (s_pending[i].token != token) {
         g_st.async_dropped++;
         jit_drop_async(token);
         return;
     }
-    g_pending[i].token = 0;
-    jit_chunk_t *ch = &g_pending[i].R->chunk[g_pending[i].ci];
+    s_pending[i].token = 0;
+    jit_chunk_t *ch = &s_pending[i].R->chunk[s_pending[i].ci];
     if (ch->pending != token) {
         g_st.async_dropped++;
         jit_drop_async(token);
@@ -4159,10 +4159,10 @@ void ppc_jit_ready(uint32_t token) {
     crumb_phase_t outer = crumb_enter(CRUMB_JIT_INSTALL);
     double t0 = emscripten_get_now();
     ch->pending = 0;
-    ch->fn = install_fn(token, g_pending[i].msr);
+    ch->fn = install_fn(token, s_pending[i].msr);
     if (!ch->fn) { // refused: translated again at the region's next compile
         ch->sig = 0;
-        g_pending[i].R->want = true;
+        s_pending[i].R->want = true;
     }
     if (ch->dead) { // written while it compiled: not entered until it is retranslated
         ch->fn_dead = ch->fn;
@@ -4174,13 +4174,13 @@ void ppc_jit_ready(uint32_t token) {
     crumb_leave(outer);
 }
 
-static double g_t_start; // when translation began (the governor's clock)
-static double g_prof[6]; // jit.trace = 7: where compile_region's time goes
-static uint32_t g_regen, g_regen_new; // jit.trace = 6
+static double s_t_start; // when translation began (the governor's clock)
+static double s_prof[6]; // jit.trace = 7: where compile_region's time goes
+static uint32_t s_regen, s_regen_new; // jit.trace = 6
 static void compile_region(jit_region_t *R, ppc_t *p) {
     uint64_t bytes0 = g_st.bytes;
     memset(g_ppc_jit_skip, 0, sizeof g_ppc_jit_skip); // new blocks, new entries
-    g_regen = g_regen_new = 0;
+    s_regen = s_regen_new = 0;
     static jt_page_t pages[JIT_REGION_PAGES];
     static uint32_t slot_page[JIT_REGION_PAGES]; // unit index -> region page
     // The work arrays (3.6 MB together) are allocated at the first compile,
@@ -4297,7 +4297,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         n++;
     }
     double tp = emscripten_get_now();
-    g_prof[0] += tp - t0;
+    s_prof[0] += tp - t0;
     // Reachability from the entry points over the direct control flow:
     // every entry point, branch target and fall-through leads a block
     uint32_t sp = 0;
@@ -4366,7 +4366,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     if (g_trace == 7)
         printf("jit: reach %.1f ms, %llu pushes, %llu steps, n=%u\n", emscripten_get_now() - tp,
                (unsigned long long)dbg_pushes, (unsigned long long)dbg_steps, n);
-    g_prof[1] += emscripten_get_now() - tp, tp = emscripten_get_now();
+    s_prof[1] += emscripten_get_now() - tp, tp = emscripten_get_now();
     // Chunks: a reached word keeps its chunk from one translation to the
     // next, so code that did not change keeps its function; code reached
     // for the first time goes into new chunks, whole blocks in address
@@ -4470,7 +4470,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         if (used[ci] || (ci < R->nchunks && (R->chunk[ci].fn || R->chunk[ci].fn_dead)) || R->chunk[ci].pending)
             nchunks = ci + 1;
     R->nchunks = nchunks;
-    g_prof[2] += emscripten_get_now() - tp, tp = emscripten_get_now();
+    s_prof[2] += emscripten_get_now() - tp, tp = emscripten_get_now();
     // What each chunk translates, in one pass: its words, leaders and
     // mappings (a word reached for the first time is never one its blocks
     // ran into: they reached every word they cover), and its pages
@@ -4555,8 +4555,8 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         ch->sigw = sigws[ci];
         ch->regens++;
         ch->last_regen = R->ncompiles;
-        g_regen++;
-        g_regen_new += !ch->fn && !ch->fn_dead && !ch->pending;
+        s_regen++;
+        s_regen_new += !ch->fn && !ch->fn_dead && !ch->pending;
         release_fn(ch->fn);
         release_fn(ch->fn_dead);
         ch->fn = ch->fn_dead = 0;
@@ -4614,9 +4614,9 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         U.guarded = ch->guarded;
         U.R = R;
         U.ci = ci;
-        g_prof[3] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[3] += emscripten_get_now() - tp, tp = emscripten_get_now();
         uint32_t nb = translate();
-        g_prof[4] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[4] += emscripten_get_now() - tp, tp = emscripten_get_now();
         for (uint32_t u = 0; u < n; u++) {
             if (!pages[u].map)
                 continue;
@@ -4633,39 +4633,39 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         if (g_trace == 5) { // the size per translated instruction (debugging)
             uint32_t ni = 0;
             for (uint32_t bi = 0; bi < nb; bi++)
-                ni += g_blocks[bi].n;
+                ni += s_blocks[bi].n;
             static uint64_t tot_ni, tot_nb;
             tot_ni += ni, tot_nb += nb;
             printf("jit: chunk %08x/%u: %u blocks, %u instructions, %u bytes (%.1f per instruction)\n", lbase, ci, nb,
-                   ni, g_len, (double)g_len / (ni ? ni : 1));
+                   ni, s_len, (double)s_len / (ni ? ni : 1));
             printf("jit:   so far per instruction (%llu in %llu blocks): prologue+epilogue %.1f, block guards %.1f, "
                    "register loads %.1f, bodies %.1f, ways out %.1f, deopt tails %.1f; register stores %.1f of those\n",
-                   (unsigned long long)tot_ni, (unsigned long long)tot_nb, (double)g_jb[JB_PROLOGUE] / tot_ni,
-                   (double)g_jb[JB_GUARD] / tot_ni, (double)g_jb[JB_LOADS] / tot_ni, (double)g_jb[JB_BODY] / tot_ni,
-                   (double)g_jb[JB_WAYOUT] / tot_ni, (double)g_jb[JB_DEOPT] / tot_ni, (double)g_jb[JB_FLUSH] / tot_ni);
+                   (unsigned long long)tot_ni, (unsigned long long)tot_nb, (double)s_jb[JB_PROLOGUE] / tot_ni,
+                   (double)s_jb[JB_GUARD] / tot_ni, (double)s_jb[JB_LOADS] / tot_ni, (double)s_jb[JB_BODY] / tot_ni,
+                   (double)s_jb[JB_WAYOUT] / tot_ni, (double)s_jb[JB_DEOPT] / tot_ni, (double)s_jb[JB_FLUSH] / tot_ni);
         }
         if (g_trace == 4) { // keep the module for inspection (debugging)
             char name[64];
             snprintf(name, sizeof name, "jit-%08x-%u-%llu.wasm", lbase, ci, (unsigned long long)g_st.functions);
             FILE *f = fopen(name, "wb");
             if (f) {
-                fwrite(g_buf, 1, g_len, f);
+                fwrite(s_buf, 1, s_len, f);
                 fclose(f);
             }
         }
-        g_prof[3] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[3] += emscripten_get_now() - tp, tp = emscripten_get_now();
         if (g_async) {
-            ch->pending = ++g_token ? g_token : ++g_token;
+            ch->pending = ++s_token ? s_token : ++s_token;
             pending_add(ch->pending, R, ci, p->msr);
             g_st.async_issued++;
             crumb_set(CRUMB_JIT_PENDING, (uint32_t)(g_st.async_issued - g_st.async_landed - g_st.async_dropped));
-            jit_compile_async(g_buf, g_len, ch->pending);
+            jit_compile_async(s_buf, s_len, ch->pending);
         } else {
             ch->fn = install_fn(0, p->msr);
         }
-        g_prof[5] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[5] += emscripten_get_now() - tp, tp = emscripten_get_now();
         g_st.functions++;
-        g_st.bytes += g_len;
+        g_st.bytes += s_len;
         for (uint32_t u = 0; u < n; u++) {
             uint32_t k = slot_page[u];
             if (!pages[u].map)
@@ -4674,15 +4674,15 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
             ch->refs[k].host_adjust = R->slot[k]->host_adjust;
         }
     }
-    g_prof[3] += emscripten_get_now() - tp;
+    s_prof[3] += emscripten_get_now() - tp;
     if (g_trace == 6)
-        printf("jit:   -> %u chunks regenerated (%u new), %llu bytes\n", g_regen, g_regen_new,
+        printf("jit:   -> %u chunks regenerated (%u new), %llu bytes\n", s_regen, s_regen_new,
                (unsigned long long)(g_st.bytes - bytes0));
     g_st.compiles++;
     if (g_trace == 7)
         printf("jit: compile split ms: prep %.0f reach %.0f assign %.0f chunks %.0f translate %.0f instantiate %.0f "
                "(n=%u)\n",
-               g_prof[0], g_prof[1], g_prof[2], g_prof[3], g_prof[4], g_prof[5], n);
+               s_prof[0], s_prof[1], s_prof[2], s_prof[3], s_prof[4], s_prof[5], n);
     g_st.compile_ms += emscripten_get_now() - t0;
 }
 
@@ -4756,43 +4756,43 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     uint32_t budget = *instructions;
     // The page the last entry declined: what the predecoded loop ran there
     // since (within the sprint) is its heat
-    if (g_hot_R) {
+    if (s_hot_R) {
         if (budget < g_ppc_jit_cold.budget)
             g_ppc_jit_cold.heat += g_ppc_jit_cold.budget - budget;
-        g_hot_R->heat[g_hot_k] = g_ppc_jit_cold.heat;
-        g_hot_R = NULL;
+        s_hot_R->heat[s_hot_k] = g_ppc_jit_cold.heat;
+        s_hot_R = NULL;
         g_ppc_jit_cold.key = 0;
     }
     if (budget < 3)
         return false;
-    if (!g_inited) {
-        g_inited = true;
+    if (!s_inited) {
+        s_inited = true;
         if (!jit_engine_ok()) { // no tail calls: the generated code cannot run here
             g_ppc_jit_on = false;
             LOG_OBJ(p->wire.cpu_object, 1, "jit: this engine lacks wasm tail calls; the translation tier is off");
             return false;
         }
-        g_mapgen = g_mem_map_generation;
-        g_decodegen = p->decode_gen;
-        g_jit_cpu = p;
+        s_mapgen = g_mem_map_generation;
+        s_decodegen = p->decode_gen;
+        s_jit_cpu = p;
         if (!g_async_set) // a script under Node never returns to the event loop
             g_async = !jit_host_is_node();
     }
-    if (g_jit_cpu != p || g_mapgen != g_mem_map_generation || g_decodegen != p->decode_gen ||
-        g_model != (uint32_t)p->wire.cpu_model) {
+    if (s_jit_cpu != p || s_mapgen != g_mem_map_generation || s_decodegen != p->decode_gen ||
+        s_model != (uint32_t)p->wire.cpu_model) {
         ppc_jit_reset(); // real-mode translations follow the memory map and its decode; ids follow the model
-        g_jit_cpu = p;
-        g_decodegen = p->decode_gen;
-        g_model = (uint32_t)p->wire.cpu_model;
+        s_jit_cpu = p;
+        s_decodegen = p->decode_gen;
+        s_model = (uint32_t)p->wire.cpu_model;
     }
     uint32_t pc = p->pc;
     uint32_t key = jit_region_key(pc, msr);
-    jit_region_t *R = g_rcache[jit_rcache_slot(key)];
+    jit_region_t *R = s_rcache[jit_rcache_slot(key)];
     if (!R || R->key != key) {
         R = region_get(key);
         if (!R)
             return false;
-        g_rcache[jit_rcache_slot(key)] = R;
+        s_rcache[jit_rcache_slot(key)] = R;
     }
     uint32_t k = (pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1);
     uint32_t idx = (pc & MEM_PAGE_MASK) >> 2;
@@ -4820,7 +4820,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         // Not translated here (yet): count it, and translate when the page
         // is hot and the region has not just been compiled
         if (!member && R->heat[k] < g_threshold) {
-            g_hot_R = R, g_hot_k = k;
+            s_hot_R = R, s_hot_k = k;
             g_ppc_jit_cold =
                 (ppc_jit_cold_t){(pc & ~(uint32_t)MEM_PAGE_MASK) | 4u | (key & 3u), budget, R->heat[k], g_threshold};
             return false;
@@ -4861,9 +4861,9 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         // the time since translation began (plus a start allowance), so
         // code that keeps changing (a boot) cannot cost more than that
         double now = emscripten_get_now();
-        if (!g_t_start)
-            g_t_start = now;
-        if (g_budget_pct < 100 && g_st.compile_ms > JIT_BUDGET_START_MS + (now - g_t_start) * g_budget_pct / 100.0) {
+        if (!s_t_start)
+            s_t_start = now;
+        if (g_budget_pct < 100 && g_st.compile_ms > JIT_BUDGET_START_MS + (now - s_t_start) * g_budget_pct / 100.0) {
             g_st.deferred++;
             R->since = 0; // ask again after another cooldown
             return false;
@@ -4916,7 +4916,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
 // Returns 1 when it did nothing (the translation leaves at the store), 2
 // when it completed and invalidated translated code (it leaves after the
 // store), 0 when it completed.
-static bool g_jit_wrote; // ppc_jit_code_written invalidated a block
+static bool s_jit_wrote; // ppc_jit_code_written invalidated a block
 int g_wa_src; // 1 while ppc_jit_code_store writes (jit.trace = 11)
 // mftb from translated code: the time base at the instruction, whose
 // budget (the predecoded loop's count before it retires) the scheduler
@@ -4999,13 +4999,13 @@ int32_t ppc_jit_code_store(uint32_t ea, uint32_t value, uint32_t size) {
         host = MEM_ENTRY_HOST(rd, ea);
     if (!memory_host_is_code(host))
         return why[4]++, 1; // unmarked since: the slow path brings the write entry back
-    g_jit_wrote = false;
+    s_jit_wrote = false;
     g_wa_src = 1;
     memory_host_written(host, size);
     g_wa_src = 0;
     for (uint32_t i = 0; i < size; i++)
         host[i] = (uint8_t)(value >> (8 * (size - 1 - i)));
-    return g_jit_wrote ? 2 : 0;
+    return s_jit_wrote ? 2 : 0;
 }
 
 // The coherence hook: invalidate the blocks that translated the written words
@@ -5062,7 +5062,7 @@ void ppc_jit_code_written(const uint8_t *host, uint32_t len) {
             }
         }
         if (hit) {
-            g_jit_wrote = true;
+            s_jit_wrote = true;
             s->hits++;
             R->since = 0; // retranslate only once the writes have quieted down
         }
@@ -5138,8 +5138,8 @@ uint32_t ppc_jit_test_translate(ppc_t *p, uint32_t lpage, const uint32_t *words,
     T.nb = translate();
     T.refs[k].map = addr_of(T.map);
     T.refs[k].host_adjust = host_adjust;
-    *module = T.nb ? g_buf : NULL;
-    *len = T.nb ? g_len : 0;
+    *module = T.nb ? s_buf : NULL;
+    *len = T.nb ? s_len : 0;
     return T.nb;
 }
 

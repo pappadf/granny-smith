@@ -29,9 +29,9 @@ typedef struct {
     alias_kind_t kind;
 } alias_entry_t;
 
-static alias_entry_t *g_table = NULL;
-static size_t g_count = 0;
-static size_t g_capacity = 0;
+static alias_entry_t *s_table = NULL;
+static size_t s_count = 0;
+static size_t s_capacity = 0;
 
 static void set_err(char *err_buf, size_t err_size, const char *fmt, ...) {
     if (!err_buf || !err_size)
@@ -42,31 +42,31 @@ static void set_err(char *err_buf, size_t err_size, const char *fmt, ...) {
     va_end(ap);
 }
 
-// Linear lookup. Returns the index in g_table or -1 if not found.
+// Linear lookup. Returns the index in s_table or -1 if not found.
 // Case-sensitive — member names (and so aliases) are
 // pure identifiers in [A-Za-z_][A-Za-z0-9_]* with case-sensitive match.
 static int find_index(const char *name) {
     if (!name)
         return -1;
-    for (size_t i = 0; i < g_count; i++) {
-        if (g_table[i].name && strcmp(g_table[i].name, name) == 0)
+    for (size_t i = 0; i < s_count; i++) {
+        if (s_table[i].name && strcmp(s_table[i].name, name) == 0)
             return (int)i;
     }
     return -1;
 }
 
 static int grow(size_t need) {
-    if (need <= g_capacity)
+    if (need <= s_capacity)
         return 0;
-    size_t cap = g_capacity ? g_capacity * 2 : 64;
+    size_t cap = s_capacity ? s_capacity * 2 : 64;
     while (cap < need)
         cap *= 2;
-    alias_entry_t *t = (alias_entry_t *)realloc(g_table, cap * sizeof(alias_entry_t));
+    alias_entry_t *t = (alias_entry_t *)realloc(s_table, cap * sizeof(alias_entry_t));
     if (!t)
         return -1;
-    memset(t + g_capacity, 0, (cap - g_capacity) * sizeof(alias_entry_t));
-    g_table = t;
-    g_capacity = cap;
+    memset(t + s_capacity, 0, (cap - s_capacity) * sizeof(alias_entry_t));
+    s_table = t;
+    s_capacity = cap;
     return 0;
 }
 
@@ -90,7 +90,7 @@ status_t alias_register_builtin(const char *name, const char *path, char *err_bu
 
     int idx = find_index(name);
     if (idx >= 0) {
-        alias_entry_t *e = &g_table[idx];
+        alias_entry_t *e = &s_table[idx];
         if (e->kind == AK_BUILTIN && e->path && strcmp(e->path, path) == 0)
             return STATUS_OK; // idempotent re-registration with same target
         if (e->kind == AK_BUILTIN) {
@@ -110,11 +110,11 @@ status_t alias_register_builtin(const char *name, const char *path, char *err_bu
         return STATUS_OK;
     }
 
-    if (grow(g_count + 1) < 0) {
+    if (grow(s_count + 1) < 0) {
         set_err(err_buf, err_size, "out of memory");
         return STATUS_E_NOMEM;
     }
-    alias_entry_t *e = &g_table[g_count++];
+    alias_entry_t *e = &s_table[s_count++];
     e->name = strdup(name);
     e->path = strdup(path);
     e->kind = AK_BUILTIN;
@@ -132,7 +132,7 @@ status_t alias_add_user(const char *name, const char *path, char *err_buf, size_
 
     int idx = find_index(name);
     if (idx >= 0) {
-        alias_entry_t *e = &g_table[idx];
+        alias_entry_t *e = &s_table[idx];
         if (e->kind == AK_BUILTIN) {
             set_err(err_buf, err_size, "'%s' is a built-in alias", name);
             return STATUS_E_INVAL;
@@ -143,11 +143,11 @@ status_t alias_add_user(const char *name, const char *path, char *err_buf, size_
         return STATUS_OK;
     }
 
-    if (grow(g_count + 1) < 0) {
+    if (grow(s_count + 1) < 0) {
         set_err(err_buf, err_size, "out of memory");
         return STATUS_E_NOMEM;
     }
-    alias_entry_t *e = &g_table[g_count++];
+    alias_entry_t *e = &s_table[s_count++];
     e->name = strdup(name);
     e->path = strdup(path);
     e->kind = AK_USER;
@@ -160,16 +160,16 @@ status_t alias_remove_user(const char *name, char *err_buf, size_t err_size) {
         set_err(err_buf, err_size, "no such alias '%s'", name ? name : "(null)");
         return STATUS_E_NOENT;
     }
-    if (g_table[idx].kind == AK_BUILTIN) {
+    if (s_table[idx].kind == AK_BUILTIN) {
         set_err(err_buf, err_size, "'%s' is a built-in alias and cannot be removed", name);
         return STATUS_E_INVAL;
     }
-    free_entry(&g_table[idx]);
+    free_entry(&s_table[idx]);
     // Close the gap by shifting the tail down one slot, keeping the
     // registration order alias_each promises (removal is a cold path).
-    memmove(&g_table[idx], &g_table[idx + 1], (g_count - 1 - (size_t)idx) * sizeof(alias_entry_t));
-    memset(&g_table[g_count - 1], 0, sizeof(alias_entry_t));
-    g_count--;
+    memmove(&s_table[idx], &s_table[idx + 1], (s_count - 1 - (size_t)idx) * sizeof(alias_entry_t));
+    memset(&s_table[s_count - 1], 0, sizeof(alias_entry_t));
+    s_count--;
     return STATUS_OK;
 }
 
@@ -178,48 +178,48 @@ const char *alias_lookup(const char *name, alias_kind_t *kind_out) {
     if (idx < 0)
         return NULL;
     if (kind_out)
-        *kind_out = g_table[idx].kind;
-    return g_table[idx].path;
+        *kind_out = s_table[idx].kind;
+    return s_table[idx].path;
 }
 
 void alias_each(alias_iter_fn fn, void *ud) {
     if (!fn)
         return;
-    for (size_t i = 0; i < g_count; i++) {
-        if (!fn(g_table[i].name, g_table[i].path, g_table[i].kind, ud))
+    for (size_t i = 0; i < s_count; i++) {
+        if (!fn(s_table[i].name, s_table[i].path, s_table[i].kind, ud))
             return;
     }
 }
 
 size_t alias_count(void) {
-    return g_count;
+    return s_count;
 }
 
 void alias_reset(void) {
-    for (size_t i = 0; i < g_count; i++)
-        free_entry(&g_table[i]);
-    free(g_table);
-    g_table = NULL;
-    g_count = 0;
-    g_capacity = 0;
+    for (size_t i = 0; i < s_count; i++)
+        free_entry(&s_table[i]);
+    free(s_table);
+    s_table = NULL;
+    s_count = 0;
+    s_capacity = 0;
 }
 
 void alias_clear_user(void) {
     // Compact in place: copy survivors forward.
     size_t w = 0;
-    for (size_t r = 0; r < g_count; r++) {
-        if (g_table[r].kind == AK_BUILTIN) {
+    for (size_t r = 0; r < s_count; r++) {
+        if (s_table[r].kind == AK_BUILTIN) {
             if (w != r)
-                g_table[w] = g_table[r];
+                s_table[w] = s_table[r];
             w++;
         } else {
-            free_entry(&g_table[r]);
+            free_entry(&s_table[r]);
         }
     }
     // Zero the tail so we don't double-free if the table grows again.
-    for (size_t i = w; i < g_count; i++)
-        memset(&g_table[i], 0, sizeof(alias_entry_t));
-    g_count = w;
+    for (size_t i = w; i < s_count; i++)
+        memset(&s_table[i], 0, sizeof(alias_entry_t));
+    s_count = w;
 }
 
 // === Conveniences =============================================================

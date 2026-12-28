@@ -396,10 +396,10 @@ run generic.  Pages are **region-relative**: the image is not 4 KB-aligned
 on the host, so "host page" always means "4 KB page of a region".
 
 The per-region tables are created lazily, sized to the region:
-- **`g_pd_slots[r][page]`**: page → block;
-- **`g_pd_demoted[r][page]`**: the lookup count until which the page is
+- **`s_pd_slots[r][page]`**: page → block;
+- **`s_pd_demoted[r][page]`**: the lookup count until which the page is
   held on the generic tier;
-- **`g_pd_demote_count[r][page]`**: how many times the page has been
+- **`s_pd_demote_count[r][page]`**: how many times the page has been
   demoted (the hold backs off with it).
 
 Lookup, in order:

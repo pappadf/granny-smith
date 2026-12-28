@@ -1281,12 +1281,12 @@ struct adsp_host {
 };
 
 // The network's, set by atalk_adsp_init.
-static adsp_host_t *g_host;
+static adsp_host_t *s_host;
 
 adsp_host_t *atalk_adsp_init(void) {
     adsp_host_t *host = calloc(1, sizeof(*host));
     if (host)
-        g_host = host;
+        s_host = host;
     return host;
 }
 
@@ -1409,7 +1409,7 @@ static struct object *adsp_conns_get(struct object *self, int index) {
     (void)self;
     if (index < 0 || index >= ADSP_MAX_CONNECTIONS || !adsp_conn_at(atalk_adsp_stack(atalk_plugged_conn()), index))
         return NULL;
-    return object_cache_at(&g_host->conn_entries, index, NULL);
+    return object_cache_at(&s_host->conn_entries, index, NULL);
 }
 
 static const collection_desc_t adsp_conns_entries = {
@@ -1493,6 +1493,6 @@ void atalk_adsp_install_objects(struct object *parent) {
 
     // Entry objects are handed out by the collection callbacks and never
     // attached; like the subtree, they live as long as the process.
-    g_host->conn_entries = (object_cache_t)OBJECT_CACHE(&adsp_conn_class, NULL);
-    object_cache_set_parent(&g_host->conn_entries, conns);
+    s_host->conn_entries = (object_cache_t)OBJECT_CACHE(&adsp_conn_class, NULL);
+    object_cache_set_parent(&s_host->conn_entries, conns);
 }

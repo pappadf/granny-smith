@@ -238,15 +238,15 @@ static uint64_t env_mib(const char *name, uint64_t dflt) {
     return (end && *end == '\0') ? (uint64_t)n << 20 : dflt;
 }
 
-static chunk_cache_t *g_images;
+static chunk_cache_t *s_images;
 #define IMAGE_DEFAULT_MB 128 // the default budget: a boot's working set, raw images included
 #define IMAGE_REF_CHUNK  (64u << 10) // the chunk size the image budget is sized for
 #define IMAGE_FLOOR_CAP  (256ull << 20) // the most the chunk-count floor raises it to
-static pthread_once_t g_images_once = PTHREAD_ONCE_INIT;
+static pthread_once_t s_images_once = PTHREAD_ONCE_INIT;
 
 static void images_init(void) {
-    g_images = chunk_cache_new(0);
-    chunk_cache_images_set_budget(g_images, (size_t)env_mib("GS_IMAGE_CACHE_MB", (uint64_t)IMAGE_DEFAULT_MB << 20));
+    s_images = chunk_cache_new(0);
+    chunk_cache_images_set_budget(s_images, (size_t)env_mib("GS_IMAGE_CACHE_MB", (uint64_t)IMAGE_DEFAULT_MB << 20));
 }
 
 void chunk_cache_images_set_budget(chunk_cache_t *c, size_t mem_budget) {
@@ -260,8 +260,8 @@ void chunk_cache_images_set_budget(chunk_cache_t *c, size_t mem_budget) {
 }
 
 chunk_cache_t *chunk_cache_images(void) {
-    pthread_once(&g_images_once, images_init);
-    return g_images;
+    pthread_once(&s_images_once, images_init);
+    return s_images;
 }
 
 // ============================================================================
@@ -405,7 +405,7 @@ typedef struct {
     pthread_mutex_t mu; // serialises reads of src
 } cached_src_t;
 
-static uint64_t g_direct_bytes; // source_cache_direct_bytes
+static uint64_t s_direct_bytes; // source_cache_direct_bytes
 
 // Keys some cached source holds now, so a new one over a key nobody holds
 // starts cold: a host file's key (path, size, mtime to the second) cannot
@@ -415,21 +415,21 @@ typedef struct live_key {
     int n;
     struct live_key *next;
 } live_key_t;
-static live_key_t *g_live_keys;
-static pthread_mutex_t g_live_mu = PTHREAD_MUTEX_INITIALIZER;
+static live_key_t *s_live_keys;
+static pthread_mutex_t s_live_mu = PTHREAD_MUTEX_INITIALIZER;
 
 // Count a holder of `key`; true when it is the first.
 static bool live_key_add(const char *key) {
-    pthread_mutex_lock(&g_live_mu);
-    live_key_t *k = g_live_keys;
+    pthread_mutex_lock(&s_live_mu);
+    live_key_t *k = s_live_keys;
     while (k && strcmp(k->key, key) != 0)
         k = k->next;
     bool first = !k;
     if (!k && (k = calloc(1, sizeof(*k))) != NULL) {
         k->key = gs_strdup(key);
         if (k->key) {
-            k->next = g_live_keys;
-            g_live_keys = k;
+            k->next = s_live_keys;
+            s_live_keys = k;
         } else {
             free(k);
             k = NULL; // (uncounted: the next one starts cold too, which is only slower)
@@ -437,13 +437,13 @@ static bool live_key_add(const char *key) {
     }
     if (k)
         k->n++;
-    pthread_mutex_unlock(&g_live_mu);
+    pthread_mutex_unlock(&s_live_mu);
     return first;
 }
 
 static void live_key_drop(const char *key) {
-    pthread_mutex_lock(&g_live_mu);
-    for (live_key_t **pp = &g_live_keys; *pp; pp = &(*pp)->next) {
+    pthread_mutex_lock(&s_live_mu);
+    for (live_key_t **pp = &s_live_keys; *pp; pp = &(*pp)->next) {
         if (strcmp((*pp)->key, key) == 0) {
             live_key_t *k = *pp;
             if (--k->n == 0) {
@@ -454,7 +454,7 @@ static void live_key_drop(const char *key) {
             break;
         }
     }
-    pthread_mutex_unlock(&g_live_mu);
+    pthread_mutex_unlock(&s_live_mu);
 }
 
 // The unit holding `off`: the source's own, else a SOURCE_CACHE_CHUNK-aligned
@@ -521,7 +521,7 @@ static int64_t cached_read(source_t *s, uint64_t off, void *buf, size_t len) {
             int rc = cached_read_direct(c, at, out + done, run);
             if (rc != 0)
                 return done ? (int64_t)done : rc;
-            __atomic_fetch_add(&g_direct_bytes, run, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&s_direct_bytes, run, __ATOMIC_RELAXED);
             n = run;
         } else {
             int64_t got = chunk_cache_get(chunk_cache_images(), c->key, start, (size_t)ulen, at - start, out + done, n,
@@ -605,7 +605,7 @@ source_t *source_cached(source_t *src) {
 }
 
 uint64_t source_cache_direct_bytes(void) {
-    return __atomic_load_n(&g_direct_bytes, __ATOMIC_RELAXED);
+    return __atomic_load_n(&s_direct_bytes, __ATOMIC_RELAXED);
 }
 
 // ============================================================================
@@ -794,8 +794,8 @@ static void sink_commit(source_t *sink) {
         peel_heap_sink()->commit(sink);
 }
 
-static const peel_sink_ops_t g_scratch_sink = {sink_create, sink_write, sink_commit};
+static const peel_sink_ops_t s_scratch_sink = {sink_create, sink_write, sink_commit};
 
 const peel_sink_ops_t *source_scratch_sink(void) {
-    return &g_scratch_sink;
+    return &s_scratch_sink;
 }

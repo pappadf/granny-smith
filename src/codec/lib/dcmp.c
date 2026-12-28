@@ -74,7 +74,7 @@
 
 #include <stdlib.h>
 
-static const uint16_t g_const_words[179] = {
+static const uint16_t s_const_words[179] = {
     0x0000, 0x4EBA, 0x0008, 0x4E75, 0x000C, 0x4EAD, 0x2053, 0x2F0B, // 0x4B..0x52
     0x6100, 0x0010, 0x7000, 0x2F00, 0x486E, 0x2050, 0x206E, 0x2F2E, // 0x53..0x5A
     0xFFFC, 0x48E7, 0x3F3C, 0x0004, 0xFFF8, 0x2F0C, 0x2006, 0x4EED, // 0x5B..0x62
@@ -586,7 +586,7 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
 
         if (op <= 0xFD) {
             // Constant-word emit: output one fixed 16-bit word
-            uint16_t w = g_const_words[op - 0x4B];
+            uint16_t w = s_const_words[op - 0x4B];
             if (oc_put_u16_be(oc, w) < 0)
                 return -1;
             continue;
@@ -629,7 +629,7 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
 // produces one 16-bit big-endian output word; the table holds the most
 // common 16-bit values in 68k code (small constants,
 // frequent 68k opcodes, common A-line traps).
-static const uint16_t g_greggy_static[256] = {
+static const uint16_t s_greggy_static[256] = {
     0x0000, 0x0008, 0x4EBA, 0x206E, 0x4E75, 0x000C, 0x0004, 0x7000, // 0x00..0x07
     0x0010, 0x0002, 0x486E, 0xFFFC, 0x6000, 0x0001, 0x48E7, 0x2F2E, // 0x08..0x0F
     0x4E56, 0x0006, 0x4E5E, 0x2F00, 0x6100, 0xFFF8, 0x2F0B, 0xFFFF, // 0x10..0x17
@@ -706,7 +706,7 @@ static inline int dcmp2_run(ic_t *ic, oc_t *oc, const uint16_t *table, uint8_t b
 static int dcmp2_decompress(ic_t *icp, oc_t *ocp, size_t actual_size, uint8_t byte_table_size_field,
                             uint8_t compress_flags) {
     // Decide which table to read indices through.
-    const uint16_t *table = g_greggy_static;
+    const uint16_t *table = s_greggy_static;
     uint16_t dyn_table[256];
     ic_t ic = *icp;
     if (compress_flags & GREGGY_BYTE_TABLE_SAVED) {

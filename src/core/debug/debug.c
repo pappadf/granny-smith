@@ -1556,17 +1556,17 @@ bool debug_active(debug_t *debug) {
 // Process-wide (one prompt setting for every shell connection), written by
 // the platform's CLI parsing and read by whichever thread renders a prompt,
 // so it is accessed atomically.
-static bool g_prompt_enabled = true;
+static bool s_prompt_enabled = true;
 
 // Check if prompt/status line is enabled
 bool debug_prompt_enabled(void) {
-    return __atomic_load_n(&g_prompt_enabled, __ATOMIC_RELAXED);
+    return __atomic_load_n(&s_prompt_enabled, __ATOMIC_RELAXED);
 }
 
 // Set prompt default at startup (e.g. from --no-prompt CLI flag).
 // Persists across all subsequent client connections.
 void debug_set_prompt_default(bool enabled) {
-    __atomic_store_n(&g_prompt_enabled, enabled, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_prompt_enabled, enabled, __ATOMIC_RELAXED);
 }
 
 // ============================================================================

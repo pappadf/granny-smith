@@ -21,19 +21,19 @@
 // checksummed first header, Compact Pro's header), and last StuffIt's scan
 // for an archive embedded further in (a self-extractor): a zip or tar whose
 // first member is a .sit is the zip or tar, not that .sit (fmt_for_probe).
-static const peel_fmt_t *const g_fmts[] = {
+static const peel_fmt_t *const s_fmts[] = {
     &peel_fmt_hqx, &peel_fmt_bin, &peel_fmt_gz, &peel_fmt_sit, &peel_fmt_zip, &peel_fmt_tar, &peel_fmt_cpt,
 };
-#define N_FMTS ((int)(sizeof(g_fmts) / sizeof(g_fmts[0])))
+#define N_FMTS ((int)(sizeof(s_fmts) / sizeof(s_fmts[0])))
 
-static peel_format_desc_t g_descs[N_FMTS];
+static peel_format_desc_t s_descs[N_FMTS];
 
 const peel_format_desc_t *peel_formats(int *count) {
     for (int i = 0; i < N_FMTS; i++)
-        g_descs[i] = g_fmts[i]->desc;
+        s_descs[i] = s_fmts[i]->desc;
     if (count)
         *count = N_FMTS;
-    return g_descs;
+    return s_descs;
 }
 
 // The vtable whose detect() accepts `p`, or NULL.
@@ -41,11 +41,11 @@ const peel_format_desc_t *peel_formats(int *count) {
 // runs after every other format has declined.
 static const peel_fmt_t *fmt_for_probe(const peel_probe_t *p) {
     for (int i = 0; i < N_FMTS; i++) {
-        if (g_fmts[i] == &peel_fmt_sit) {
+        if (s_fmts[i] == &peel_fmt_sit) {
             if (sit_detect_at_start(p->head, p->head_len))
-                return g_fmts[i];
-        } else if (g_fmts[i]->desc.detect(p))
-            return g_fmts[i];
+                return s_fmts[i];
+        } else if (s_fmts[i]->desc.detect(p))
+            return s_fmts[i];
     }
     return peel_fmt_sit.desc.detect(p) ? &peel_fmt_sit : NULL;
 }
@@ -57,7 +57,7 @@ const peel_format_desc_t *peel_identify(const peel_probe_t *p) {
     int n = 0;
     const peel_format_desc_t *d = peel_formats(&n);
     for (int i = 0; i < n; i++)
-        if (g_fmts[i] == f)
+        if (s_fmts[i] == f)
             return &d[i];
     return NULL;
 }
@@ -109,8 +109,8 @@ peel_archive_t *peel_open_as(const char *format, peel_source_t *src, const peel_
     *err = NULL;
     const peel_fmt_t *fmt = NULL;
     for (int i = 0; i < N_FMTS && !fmt; i++)
-        if (strcmp(g_fmts[i]->desc.name, format) == 0)
-            fmt = g_fmts[i];
+        if (strcmp(s_fmts[i]->desc.name, format) == 0)
+            fmt = s_fmts[i];
     if (!fmt) {
         *err = make_err("unknown format '%s'", format);
         return NULL;

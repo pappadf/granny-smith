@@ -58,7 +58,7 @@ _Static_assert(offsetof(camera_shm_t, connected) == GS_CAM_W_CONNECTED * 4, "cam
 _Static_assert(offsetof(camera_shm_t, active) == GS_CAM_W_ACTIVE * 4, "camera layout");
 _Static_assert(offsetof(camera_shm_t, seq) == GS_CAM_W_SEQ * 4, "camera layout");
 
-static camera_shm_t g_camera = {
+static camera_shm_t s_camera = {
     .magic = GS_CAM_MAGIC,
     .version = GS_CAM_VERSION,
     .slot_off = offsetof(camera_shm_t, slot),
@@ -74,7 +74,7 @@ void em_camera_init(void) {
     // clang-format off
     MAIN_THREAD_ASYNC_EM_ASM(
         { if (typeof Module.onVideoInReady === 'function') Module.onVideoInReady($0); },
-        (uint32_t)(uintptr_t)&g_camera);
+        (uint32_t)(uintptr_t)&s_camera);
     // clang-format on
 }
 
@@ -83,7 +83,7 @@ void em_camera_init(void) {
 // True while the browser camera is attached and delivering frames — the
 // guest-visible "signal present" (DMSD HLCK) answer.
 bool platform_video_in_connected(void) {
-    return atomic_load_explicit(&g_camera.connected, memory_order_relaxed) != 0;
+    return atomic_load_explicit(&s_camera.connected, memory_order_relaxed) != 0;
 }
 
 // Copy the newest complete camera frame into the digitizer's staging
@@ -99,13 +99,13 @@ int platform_video_in_frame(uint8_t *rgba) {
     if (!platform_video_in_connected())
         return -1;
     for (int attempt = 0; attempt < 3; attempt++) {
-        uint32_t seq = atomic_load_explicit(&g_camera.seq, memory_order_acquire);
-        int32_t active = atomic_load_explicit(&g_camera.active, memory_order_acquire);
+        uint32_t seq = atomic_load_explicit(&s_camera.seq, memory_order_acquire);
+        int32_t active = atomic_load_explicit(&s_camera.active, memory_order_acquire);
         if (active < 0 || active > 1)
             return -1;
-        memcpy(rgba, g_camera.slot[active], GS_CAM_BYTES);
+        memcpy(rgba, s_camera.slot[active], GS_CAM_BYTES);
         atomic_thread_fence(memory_order_acquire);
-        if (atomic_load_explicit(&g_camera.seq, memory_order_relaxed) == seq)
+        if (atomic_load_explicit(&s_camera.seq, memory_order_relaxed) == seq)
             return 0;
     }
     return 1; // three copies raced the writer: the last stands, maybe torn

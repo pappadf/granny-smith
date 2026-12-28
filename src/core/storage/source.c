@@ -316,14 +316,14 @@ int source_read_path(const char *path, size_t max, uint8_t **out, size_t *out_le
 // Opening a path
 // ============================================================================
 
-static source_path_opener_t g_opener;
+static source_path_opener_t s_opener;
 
 void source_set_path_opener(source_path_opener_t opener) {
-    g_opener = opener;
+    s_opener = opener;
 }
 
 source_t *source_open_path(const char *path, source_fork_t fork, int *err) {
-    return (g_opener ? g_opener : source_open_host_path)(path, fork, err);
+    return (s_opener ? s_opener : source_open_host_path)(path, fork, err);
 }
 
 // "<dir>/<prefix><name>" for `path`.

@@ -1020,11 +1020,11 @@ void lisa_mmu_write32(uint32_t addr, bool supervisor, uint32_t value) {
 
 // The debugger's current view (lisa_mmu.h); LISA_VIEW_CPU unless a method
 // that takes a context or a space is inside its reads.
-static int g_lisa_debug_view = LISA_VIEW_CPU;
+static int s_lisa_debug_view = LISA_VIEW_CPU;
 
 int lisa_mmu_debug_view_set(int view) {
-    int prev = g_lisa_debug_view;
-    g_lisa_debug_view = view;
+    int prev = s_lisa_debug_view;
+    s_lisa_debug_view = view;
     return prev;
 }
 
@@ -1061,9 +1061,9 @@ uint32_t lisa_mmu_debug_read(uint32_t addr, unsigned size, bool supervisor) {
     lisa_mmu_t *m = g_lisa_mmu;
     if (!m)
         return 0xFFFFFFFFu >> ((4 - size) * 8);
-    if (g_lisa_debug_view == LISA_VIEW_PHYSICAL)
+    if (s_lisa_debug_view == LISA_VIEW_PHYSICAL)
         return lisa_mmu_debug_read_phys(addr & 0x00FFFFFFu, size, NULL);
-    lisa_resolved_t r = lisa_resolve_ctx(m, addr, supervisor, false, g_lisa_debug_view);
+    lisa_resolved_t r = lisa_resolve_ctx(m, addr, supervisor, false, s_lisa_debug_view);
     switch (r.route) {
     case L_RAM:
         return lisa_mmu_debug_read_phys(r.phys, size, NULL);

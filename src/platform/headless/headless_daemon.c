@@ -38,11 +38,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static int g_listen_fd = -1;
-static int g_client_fd = -1;
-static bool g_client_lost = false; // a write to the client failed: stop serving it
-static int g_saved_stdout = -1;
-static int g_saved_stderr = -1;
+static int s_listen_fd = -1;
+static int s_client_fd = -1;
+static bool s_client_lost = false; // a write to the client failed: stop serving it
+static int s_saved_stdout = -1;
+static int s_saved_stderr = -1;
 
 // ============================================================================
 // PID file: /tmp/gs-headless-<port>.pid, locked for the daemon's lifetime
@@ -56,8 +56,8 @@ static int g_saved_stderr = -1;
 // own regular file, so a planted symlink or another user's file in /tmp is
 // refused rather than written through.
 
-static char g_pid_path[256];
-static int g_pid_fd = -1;
+static char s_pid_path[256];
+static int s_pid_fd = -1;
 
 // Build the PID file path for the given port
 static void pid_file_path(int port, char *buf, size_t len) {
@@ -67,8 +67,8 @@ static void pid_file_path(int port, char *buf, size_t len) {
 // Create, lock and fill the PID file.  Failure is reported, not fatal: the
 // daemon serves without a PID file.
 static void write_pid_file(int port) {
-    pid_file_path(port, g_pid_path, sizeof(g_pid_path));
-    int fd = open(g_pid_path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    pid_file_path(port, s_pid_path, sizeof(s_pid_path));
+    int fd = open(s_pid_path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
     struct stat st;
     const char *why = NULL;
     if (fd < 0)
@@ -78,27 +78,27 @@ static void write_pid_file(int port) {
     else if (flock(fd, LOCK_EX | LOCK_NB) != 0)
         why = "locked by another daemon";
     if (why) {
-        fprintf(stderr, "daemon: no PID file %s: %s\n", g_pid_path, why);
+        fprintf(stderr, "daemon: no PID file %s: %s\n", s_pid_path, why);
         if (fd >= 0)
             close(fd);
-        g_pid_path[0] = '\0';
+        s_pid_path[0] = '\0';
         return;
     }
     // Ours and locked: replace the contents with our PID
     char line[32];
     int n = snprintf(line, sizeof(line), "%d\n", (int)getpid());
     if (ftruncate(fd, 0) != 0 || pwrite(fd, line, (size_t)n, 0) != n)
-        fprintf(stderr, "daemon: cannot write PID file %s: %s\n", g_pid_path, strerror(errno));
-    g_pid_fd = fd; // kept open: the lock lives as long as the descriptor
+        fprintf(stderr, "daemon: cannot write PID file %s: %s\n", s_pid_path, strerror(errno));
+    s_pid_fd = fd; // kept open: the lock lives as long as the descriptor
 }
 
 // Remove the PID file on exit (only one this process created and locked)
 static void remove_pid_file(void) {
-    if (g_pid_fd < 0)
+    if (s_pid_fd < 0)
         return;
-    unlink(g_pid_path);
-    close(g_pid_fd);
-    g_pid_fd = -1;
+    unlink(s_pid_path);
+    close(s_pid_fd);
+    s_pid_fd = -1;
 }
 
 // Whether the lock on `fd` is free (the daemon that held it has exited)
@@ -159,17 +159,17 @@ static int kill_existing_daemon(int port) {
 static void daemon_restore_output(void) {
     fflush(stdout);
     fflush(stderr);
-    if (g_saved_stdout >= 0) {
-        if (dup2(g_saved_stdout, STDOUT_FILENO) < 0)
+    if (s_saved_stdout >= 0) {
+        if (dup2(s_saved_stdout, STDOUT_FILENO) < 0)
             perror("daemon: restoring stdout");
-        close(g_saved_stdout);
-        g_saved_stdout = -1;
+        close(s_saved_stdout);
+        s_saved_stdout = -1;
     }
-    if (g_saved_stderr >= 0) {
-        if (dup2(g_saved_stderr, STDERR_FILENO) < 0)
+    if (s_saved_stderr >= 0) {
+        if (dup2(s_saved_stderr, STDERR_FILENO) < 0)
             perror("daemon: restoring stderr");
-        close(g_saved_stderr);
-        g_saved_stderr = -1;
+        close(s_saved_stderr);
+        s_saved_stderr = -1;
     }
 }
 
@@ -181,9 +181,9 @@ static void daemon_restore_output(void) {
 static bool daemon_redirect_output(int client_fd) {
     fflush(stdout);
     fflush(stderr);
-    g_saved_stdout = dup(STDOUT_FILENO);
-    g_saved_stderr = dup(STDERR_FILENO);
-    if (g_saved_stdout < 0 || g_saved_stderr < 0 || dup2(client_fd, STDOUT_FILENO) < 0 ||
+    s_saved_stdout = dup(STDOUT_FILENO);
+    s_saved_stderr = dup(STDERR_FILENO);
+    if (s_saved_stdout < 0 || s_saved_stderr < 0 || dup2(client_fd, STDOUT_FILENO) < 0 ||
         dup2(client_fd, STDERR_FILENO) < 0) {
         int err = errno;
         daemon_restore_output();
@@ -254,10 +254,10 @@ static bool daemon_client_gone(int client_fd) {
 // the run is stoppable from it, and anything else is refused with a note
 // rather than executed, since the shell is busy with the first client.
 static void daemon_serve_control_connection(void) {
-    struct pollfd pfd = {.fd = g_listen_fd, .events = POLLIN, .revents = 0};
-    if (g_listen_fd < 0 || poll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLIN))
+    struct pollfd pfd = {.fd = s_listen_fd, .events = POLLIN, .revents = 0};
+    if (s_listen_fd < 0 || poll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLIN))
         return;
-    int fd = accept(g_listen_fd, NULL, NULL);
+    int fd = accept(s_listen_fd, NULL, NULL);
     if (fd < 0)
         return;
 
@@ -310,12 +310,12 @@ static void daemon_serve_control_connection(void) {
 }
 
 void daemon_watch_statement(uint32_t client, bool running) {
-    if (g_client_fd < 0 || g_client_lost)
+    if (s_client_fd < 0 || s_client_lost)
         return;
-    if (daemon_client_gone(g_client_fd)) {
+    if (daemon_client_gone(s_client_fd)) {
         // Nobody left to read the result: this client's run and script end
         // here; nothing else is touched.
-        g_client_lost = true;
+        s_client_lost = true;
         job_cancel_client(client);
         job_glue_stop_modes(client);
     } else if (running) {
@@ -342,7 +342,7 @@ void daemon_watch_statement(uint32_t client, bool running) {
 // framed); the daemon's exit status does not carry it.
 static void daemon_run_statement(char *stmt) {
     hl_run_statement(HL_CLIENT_DAEMON, stmt);
-    if (!g_client_lost && system_is_initialized() && debug_prompt_enabled()) {
+    if (!s_client_lost && system_is_initialized() && debug_prompt_enabled()) {
         char disasm_buf[160];
         debugger_disasm_pc(disasm_buf, sizeof(disasm_buf));
         if (disasm_buf[0] != '\0')
@@ -373,29 +373,29 @@ static void daemon_handle_client(int client_fd) {
         close(client_fd);
         return;
     }
-    g_client_fd = client_fd;
-    g_client_lost = false;
+    s_client_fd = client_fd;
+    s_client_lost = false;
 
     line_reader_t rd = {.fd = client_fd};
     stmt_pump_t pump = {.run = daemon_pump_run};
     double idle_since = host_time_ms();
 
-    while (g_running && !g_quit_requested && !g_client_lost) {
+    while (g_running && !g_quit_requested && !s_client_lost) {
         // Run every statement the input already completes.
         const char *line;
         size_t len;
         int r;
-        while (g_running && !g_quit_requested && !g_client_lost && (r = line_reader_next(&rd, &line, &len)) != 0) {
+        while (g_running && !g_quit_requested && !s_client_lost && (r = line_reader_next(&rd, &line, &len)) != 0) {
             if (r < 0)
                 stmt_pump_too_long(&pump);
             else
                 stmt_pump_line(&pump, line, len);
             idle_since = host_time_ms();
         }
-        if (!g_running || g_quit_requested || g_client_lost)
+        if (!g_running || g_quit_requested || s_client_lost)
             break;
         if (rd.lost) {
-            g_client_lost = true;
+            s_client_lost = true;
             break;
         }
         if (rd.eof)
@@ -413,7 +413,7 @@ static void daemon_handle_client(int client_fd) {
     }
 
     // An open block at the end of input is reported, never dropped.
-    if (!g_client_lost)
+    if (!s_client_lost)
         stmt_pump_end(&pump);
     stmt_pump_free(&pump);
     line_reader_free(&rd);
@@ -430,7 +430,7 @@ static void daemon_handle_client(int client_fd) {
             break;
     }
     close(client_fd);
-    g_client_fd = -1;
+    s_client_fd = -1;
 }
 
 // Accept connections and handle them one at a time
@@ -448,7 +448,7 @@ static void daemon_loop(int port) {
         // A frame if the machine runs (a `scheduler.run` left it going),
         // then the listener: no long wait while there is work.
         bool busy = hl_pump_once();
-        struct pollfd pfd = {.fd = g_listen_fd, .events = POLLIN, .revents = 0};
+        struct pollfd pfd = {.fd = s_listen_fd, .events = POLLIN, .revents = 0};
         int ready = poll(&pfd, 1, busy ? 0 : 10);
         if (ready < 0) {
             if (errno == EINTR)
@@ -460,7 +460,7 @@ static void daemon_loop(int port) {
             continue; // timeout, check g_running again
 
         // Accept client connection
-        int client_fd = accept(g_listen_fd, NULL, NULL);
+        int client_fd = accept(s_listen_fd, NULL, NULL);
         if (client_fd < 0) {
             if (errno == EINTR)
                 continue;
@@ -471,16 +471,16 @@ static void daemon_loop(int port) {
         daemon_handle_client(client_fd);
     }
 
-    close(g_listen_fd);
-    g_listen_fd = -1;
+    close(s_listen_fd);
+    s_listen_fd = -1;
 }
 
 int daemon_run(int port, bool kill_existing) {
     if (kill_existing)
         kill_existing_daemon(port);
 
-    g_listen_fd = daemon_create_listener(port);
-    if (g_listen_fd < 0) {
+    s_listen_fd = daemon_create_listener(port);
+    if (s_listen_fd < 0) {
         fprintf(stderr, "Error: Failed to create daemon listener on port %d\n", port);
         return 1;
     }

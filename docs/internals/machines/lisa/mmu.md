@@ -19,7 +19,7 @@ by context (`debug_view`), whether MacWorks runs (`mac_world`), and — the
 Lisa's alone — the **bus**: a `mem_bus_owner_t` whose read, write and three
 side-effect-free debug paths take every access the fast path misses. Each
 `memory.c` slow-path function begins with a predicted-not-taken
-`if (g_mem_bus) return g_mem_bus->...` delegate, and the flag
+`if (s_mem_bus) return s_mem_bus->...` delegate, and the flag
 `MEM_XLATE_NO_PREDECODE` keeps the 68000 on its switch core. For every
 Macintosh the map's translation owns no bus and the behaviour is unchanged.
 The module's own functions find the selected map's MMU through `g_lisa_mmu`,

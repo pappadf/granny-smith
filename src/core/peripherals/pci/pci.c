@@ -77,7 +77,7 @@ typedef struct pci_window {
 // Bumped wherever what a window decodes can change: a header write or load,
 // a region declared, a device seated.  Every window's decode table rebuilds
 // on its next access after a bump, from the devices' headers.
-static uint32_t g_pci_decode_gen = 1;
+static uint32_t s_pci_decode_gen = 1;
 
 struct pci_bus {
     config_t *cfg;
@@ -118,7 +118,7 @@ extern const pci_card_kind_t rage128_kind; // peripherals/pci/cards/rage128.c
 extern const pci_card_kind_t rage128_webgpu_kind; // ...the same card, its 3D drawn by the host GPU
 extern const pci_card_kind_t qd3d_kind; // peripherals/pci/cards/qd3d.c
 
-static const pci_card_kind_t *const g_card_registry[] = {
+static const pci_card_kind_t *const s_card_registry[] = {
     &tnt_control_kind,
     &mach64_gx_kind,
     &cirrus_54m30_kind,
@@ -135,15 +135,15 @@ static const pci_card_kind_t *const g_card_registry[] = {
 };
 
 const pci_card_kind_t *const *pci_card_registry(void) {
-    return g_card_registry;
+    return s_card_registry;
 }
 
 const pci_card_kind_t *pci_card_find(const char *id) {
-    return card_registry_find((const void *const *)g_card_registry, id);
+    return card_registry_find((const void *const *)s_card_registry, id);
 }
 
 const char *pci_card_suggest(const char *id) {
-    return card_registry_suggest((const void *const *)g_card_registry, id);
+    return card_registry_suggest((const void *const *)s_card_registry, id);
 }
 
 const pci_card_kind_t *pci_card_base(const pci_card_kind_t *k) {
@@ -294,14 +294,14 @@ static void window_ranges_build(pci_window_t *w) {
         }
     }
     w->range_count = n;
-    w->range_gen = g_pci_decode_gen;
+    w->range_gen = s_pci_decode_gen;
 }
 
 // Locate whatever decodes `pci_addr` in `w`'s space.  False when nothing
 // does — which is the fault path, and the whole BART contract.
 static bool window_locate(const pci_window_t *cw, uint32_t pci_addr, pci_decode_t *out) {
     pci_window_t *w = (pci_window_t *)cw; // the decode table is a cache of the bus state
-    if (__builtin_expect(w->range_gen != g_pci_decode_gen, 0))
+    if (__builtin_expect(w->range_gen != s_pci_decode_gen, 0))
         window_ranges_build(w);
     for (int i = 0; i < w->range_count; i++) {
         const pci_range_t *r = &w->range[i];
@@ -592,7 +592,7 @@ void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t 
     if (!dev || bar < 0 || bar >= PCI_BAR_SLOTS)
         return;
     pci_bar_backing_t *bk = &dev->backing[bar];
-    g_pci_decode_gen++;
+    s_pci_decode_gen++;
     bk->kind = iface ? PCI_BACKING_IFACE : PCI_BACKING_NONE;
     bk->iface = iface;
     bk->ctx = ctx;
@@ -604,7 +604,7 @@ void pci_bar_backing_host(pci_device_t *dev, int bar, uint8_t *(*host_page)(void
     if (!dev || bar < 0 || bar >= PCI_BAR_SLOTS)
         return;
     dev->backing[bar].host_page = host_page;
-    g_pci_decode_gen++;
+    s_pci_decode_gen++;
     bus_host_pages_changed(dev->bus);
 }
 
@@ -649,7 +649,7 @@ void pci_device_add_fixed_region(pci_device_t *dev, pci_space_t space, uint32_t 
         fr->span = span;
         fr->match_mask = match_mask;
         fr->match_value = match_value;
-        g_pci_decode_gen++;
+        s_pci_decode_gen++;
         return;
     }
     LOG(0, "%s: no free fixed-region slot (PCI_FIXED_REGIONS = %d)",
@@ -661,7 +661,7 @@ void pci_device_add_fixed_region(pci_device_t *dev, pci_space_t space, uint32_t 
 // next access decodes from the header as it is now.
 void pci_device_regions_changed(pci_device_t *dev) {
     memory_dev_entries_flush(); // resolved window pages may have moved
-    g_pci_decode_gen++; // and the windows' decode tables
+    s_pci_decode_gen++; // and the windows' decode tables
     if (dev)
         bus_host_pages_changed(dev->bus); // and the host pages
 }
@@ -690,7 +690,7 @@ void pci_bus_delete(pci_bus_t *bus) {
     for (int d = 0; d < PCI_MAX_DEVICES; d++)
         if (bus->dev[d])
             bus->dev[d]->bus = NULL; // its owner frees it
-    g_pci_decode_gen++;
+    s_pci_decode_gen++;
     free(bus);
 }
 

@@ -25,13 +25,13 @@
 
 // === Switches and tunables ===
 
-static bool g_pd_enabled = true; // the predecoded executors (predecode.enabled=0: the switch cores)
-static int g_pd_elide = 2; // flag-liveness elision level (68K): E2
-static uint32_t g_pd_pool_cap = 2048; // blocks (16 KB of 68K entries + 4 KB shadow each)
-static uint32_t g_pd_thrash_limit = 32; // stores into one page within the window before the ratio rule applies
-static uint32_t g_pd_thrash_window = 4096; // the window, in pool lookups (page transitions)
-static uint32_t g_pd_demote_hold = 65536; // pool lookups (page transitions) a demoted page stays on the generic tier
-static uint32_t g_pd_thrash_ratio = 64; // stores × ratio > instructions retired from the page → demote (68K)
+static bool s_pd_enabled = true; // the predecoded executors (predecode.enabled=0: the switch cores)
+static int s_pd_elide = 2; // flag-liveness elision level (68K): E2
+static uint32_t s_pd_pool_cap = 2048; // blocks (16 KB of 68K entries + 4 KB shadow each)
+static uint32_t s_pd_thrash_limit = 32; // stores into one page within the window before the ratio rule applies
+static uint32_t s_pd_thrash_window = 4096; // the window, in pool lookups (page transitions)
+static uint32_t s_pd_demote_hold = 65536; // pool lookups (page transitions) a demoted page stays on the generic tier
+static uint32_t s_pd_thrash_ratio = 64; // stores × ratio > instructions retired from the page → demote (68K)
 // PowerPC pages are never demoted (ratio 0).  The code a Mac writes and runs
 // on PowerPC is the DR 68K emulator's translation cache: bursts of stores,
 // then many executions.  Demoted, a page's executions go uncounted, so it is
@@ -39,7 +39,7 @@ static uint32_t g_pd_thrash_ratio = 64; // stores × ratio > instructions retire
 // System 7.6 desktop the whole cache ended up generic (53 % of all
 // instructions).  Without demotion that machine runs 20 % faster and no
 // PowerPC bench row is slower (predecode.md section 3.13).
-static uint32_t g_pd_thrash_ratio_ppc = 0;
+static uint32_t s_pd_thrash_ratio_ppc = 0;
 pd_block_t *g_pd_current = NULL;
 
 // === Pool state ===
@@ -51,40 +51,40 @@ uint16_t g_pd_t0_first[2];
 
 // Decodes per id and architecture (256 KB each; the histogram behind the
 // specialization order of the T0 shapes).
-static uint32_t *g_pd_hist[2];
+static uint32_t *s_pd_hist[2];
 
 void predecode_count_decode(pd_arch_t arch, uint16_t id) {
-    if (!g_pd_hist[arch])
-        g_pd_hist[arch] = (uint32_t *)calloc(65536, sizeof(uint32_t));
-    if (g_pd_hist[arch])
-        g_pd_hist[arch][id]++;
+    if (!s_pd_hist[arch])
+        s_pd_hist[arch] = (uint32_t *)calloc(65536, sizeof(uint32_t));
+    if (s_pd_hist[arch])
+        s_pd_hist[arch][id]++;
     g_pd_stats.decodes++;
 }
 
-static pd_block_t **g_pd_pool = NULL; // every block ever allocated, up to the cap
-static uint32_t g_pd_pool_count = 0;
-static uint32_t g_pd_pool_next = 0; // round-robin recycle cursor
-static uint32_t g_pd_seq = 0; // allocation sequence
+static pd_block_t **s_pd_pool = NULL; // every block ever allocated, up to the cap
+static uint32_t s_pd_pool_count = 0;
+static uint32_t s_pd_pool_next = 0; // round-robin recycle cursor
+static uint32_t s_pd_seq = 0; // allocation sequence
 
 // Per code region: page → block slot, and the demotion stamp per page: the
 // lookup count at which the page's hold expires (0 = never demoted). It is a
 // full 64-bit lookup count, compared without truncation, so a page that was
 // never demoted is never "held" however long the machine runs.
-static pd_block_t **g_pd_slots[MEM_CODE_REGIONS_MAX];
-static uint64_t *g_pd_demoted[MEM_CODE_REGIONS_MAX];
-static uint8_t *g_pd_demote_count[MEM_CODE_REGIONS_MAX]; // demotions so far per page: the hold backs off
-static uint32_t g_pd_slot_pages[MEM_CODE_REGIONS_MAX];
+static pd_block_t **s_pd_slots[MEM_CODE_REGIONS_MAX];
+static uint64_t *s_pd_demoted[MEM_CODE_REGIONS_MAX];
+static uint8_t *s_pd_demote_count[MEM_CODE_REGIONS_MAX]; // demotions so far per page: the hold backs off
+static uint32_t s_pd_slot_pages[MEM_CODE_REGIONS_MAX];
 uint32_t g_pd_generation = 0; // g_mem_map_generation the slots belong to
 pd_block_t *g_pd_tcache[PD_TCACHE_SIZE]; // predecode_find's page-transition cache
 void (*g_pd_pool_freed_hook)(void *ctx) = NULL; // predecode_set_pool_cap freed the blocks
 void *g_pd_pool_freed_ctx = NULL; // the hook's argument
 
 bool predecode_enabled(void) {
-    return g_pd_enabled;
+    return s_pd_enabled;
 }
 
 void predecode_set_enabled(bool on) {
-    g_pd_enabled = on;
+    s_pd_enabled = on;
     // A disabled pool hands out no blocks and holds none: detaching them also
     // unmarks their code pages, so stores there stop taking the invalidation
     // path while the switch core runs (an honest A/B comparison).
@@ -94,55 +94,55 @@ void predecode_set_enabled(bool on) {
 }
 
 int predecode_elide_level(void) {
-    return g_pd_elide;
+    return s_pd_elide;
 }
 
 void predecode_set_elide(int level) {
-    g_pd_elide = level < 0 ? 0 : level > 2 ? 2 : level;
+    s_pd_elide = level < 0 ? 0 : level > 2 ? 2 : level;
 }
 
 void predecode_set_thrash(uint32_t limit, uint32_t window_lookups, uint32_t demote_hold_lookups) {
-    g_pd_thrash_limit = limit;
-    g_pd_thrash_window = window_lookups;
-    g_pd_demote_hold = demote_hold_lookups;
+    s_pd_thrash_limit = limit;
+    s_pd_thrash_window = window_lookups;
+    s_pd_demote_hold = demote_hold_lookups;
 }
 
 void predecode_set_thrash_ratio(uint32_t ratio) {
-    g_pd_thrash_ratio = ratio;
-    g_pd_thrash_ratio_ppc = ratio;
+    s_pd_thrash_ratio = ratio;
+    s_pd_thrash_ratio_ppc = ratio;
 }
 
 // Forget the per-region slot tables (the regions they index are gone).
 static void slots_reset(void) {
     for (int r = 0; r < MEM_CODE_REGIONS_MAX; r++) {
-        free(g_pd_slots[r]);
-        free(g_pd_demoted[r]);
-        free(g_pd_demote_count[r]);
-        g_pd_slots[r] = NULL;
-        g_pd_demoted[r] = NULL;
-        g_pd_demote_count[r] = NULL;
-        g_pd_slot_pages[r] = 0;
+        free(s_pd_slots[r]);
+        free(s_pd_demoted[r]);
+        free(s_pd_demote_count[r]);
+        s_pd_slots[r] = NULL;
+        s_pd_demoted[r] = NULL;
+        s_pd_demote_count[r] = NULL;
+        s_pd_slot_pages[r] = 0;
     }
 }
 
 // Make sure region r has a slot table sized to the region.
 static bool slots_ensure(int r) {
-    if (g_pd_slots[r])
+    if (s_pd_slots[r])
         return true;
     uint32_t pages = (uint32_t)((g_mem_code_regions[r].size + MEM_PAGE_SIZE - 1) >> MEM_PAGE_SHIFT);
-    g_pd_slots[r] = (pd_block_t **)calloc(pages, sizeof(pd_block_t *));
-    g_pd_demoted[r] = (uint64_t *)calloc(pages, sizeof(uint64_t));
-    g_pd_demote_count[r] = (uint8_t *)calloc(pages, sizeof(uint8_t));
-    if (!g_pd_slots[r] || !g_pd_demoted[r] || !g_pd_demote_count[r]) {
-        free(g_pd_slots[r]);
-        free(g_pd_demoted[r]);
-        free(g_pd_demote_count[r]);
-        g_pd_slots[r] = NULL;
-        g_pd_demoted[r] = NULL;
-        g_pd_demote_count[r] = NULL;
+    s_pd_slots[r] = (pd_block_t **)calloc(pages, sizeof(pd_block_t *));
+    s_pd_demoted[r] = (uint64_t *)calloc(pages, sizeof(uint64_t));
+    s_pd_demote_count[r] = (uint8_t *)calloc(pages, sizeof(uint8_t));
+    if (!s_pd_slots[r] || !s_pd_demoted[r] || !s_pd_demote_count[r]) {
+        free(s_pd_slots[r]);
+        free(s_pd_demoted[r]);
+        free(s_pd_demote_count[r]);
+        s_pd_slots[r] = NULL;
+        s_pd_demoted[r] = NULL;
+        s_pd_demote_count[r] = NULL;
         return false;
     }
-    g_pd_slot_pages[r] = pages;
+    s_pd_slot_pages[r] = pages;
     return true;
 }
 
@@ -150,9 +150,9 @@ static bool slots_ensure(int r) {
 static void block_detach(pd_block_t *blk) {
     if (!blk->host)
         return;
-    if (blk->region < MEM_CODE_REGIONS_MAX && g_pd_slots[blk->region] && blk->page < g_pd_slot_pages[blk->region] &&
-        g_pd_slots[blk->region][blk->page] == blk)
-        g_pd_slots[blk->region][blk->page] = NULL;
+    if (blk->region < MEM_CODE_REGIONS_MAX && s_pd_slots[blk->region] && blk->page < s_pd_slot_pages[blk->region] &&
+        s_pd_slots[blk->region][blk->page] == blk)
+        s_pd_slots[blk->region][blk->page] = NULL;
     memory_code_page_unmark(blk->host);
     blk->host = NULL;
     blk->thrashed = false;
@@ -168,17 +168,17 @@ void (*g_pd_tier_reset_hook)(void);
 void predecode_reset(void) {
     if (g_pd_tier_reset_hook)
         g_pd_tier_reset_hook();
-    for (uint32_t i = 0; i < g_pd_pool_count; i++)
-        block_detach(g_pd_pool[i]);
+    for (uint32_t i = 0; i < s_pd_pool_count; i++)
+        block_detach(s_pd_pool[i]);
     slots_reset();
-    g_pd_pool_next = 0;
+    s_pd_pool_next = 0;
     g_pd_blocks_live = 0;
     g_pd_current = NULL;
     memset(g_pd_tcache, 0, sizeof(g_pd_tcache));
     memset(&g_pd_stats, 0, sizeof(g_pd_stats));
     for (int a = 0; a < 2; a++)
-        if (g_pd_hist[a])
-            memset(g_pd_hist[a], 0, 65536 * sizeof(uint32_t));
+        if (s_pd_hist[a])
+            memset(s_pd_hist[a], 0, 65536 * sizeof(uint32_t));
     g_pd_generation = g_mem_map_generation;
 }
 
@@ -186,12 +186,12 @@ void predecode_set_pool_cap(uint32_t blocks) {
     if (blocks < 4)
         blocks = 4;
     predecode_reset(); // detach every block, then free the pool itself
-    for (uint32_t i = 0; i < g_pd_pool_count; i++)
-        free(g_pd_pool[i]);
-    free(g_pd_pool);
-    g_pd_pool = NULL;
-    g_pd_pool_count = 0;
-    g_pd_pool_cap = blocks;
+    for (uint32_t i = 0; i < s_pd_pool_count; i++)
+        free(s_pd_pool[i]);
+    free(s_pd_pool);
+    s_pd_pool = NULL;
+    s_pd_pool_count = 0;
+    s_pd_pool_cap = blocks;
     if (g_pd_pool_freed_hook)
         g_pd_pool_freed_hook(g_pd_pool_freed_ctx);
 }
@@ -200,22 +200,22 @@ void predecode_set_pool_cap(uint32_t blocks) {
 // round-robin victim (evicted from its page first).
 static pd_block_t *block_take(void) {
     pd_block_t *blk;
-    if (g_pd_pool_count < g_pd_pool_cap) {
-        if (!g_pd_pool) {
-            g_pd_pool = (pd_block_t **)calloc(g_pd_pool_cap, sizeof(pd_block_t *));
-            if (!g_pd_pool)
+    if (s_pd_pool_count < s_pd_pool_cap) {
+        if (!s_pd_pool) {
+            s_pd_pool = (pd_block_t **)calloc(s_pd_pool_cap, sizeof(pd_block_t *));
+            if (!s_pd_pool)
                 return NULL;
         }
         blk = (pd_block_t *)calloc(1, sizeof(pd_block_t));
         if (!blk)
             return NULL;
-        g_pd_pool[g_pd_pool_count++] = blk;
+        s_pd_pool[s_pd_pool_count++] = blk;
         return blk;
     }
     // Round-robin over the whole pool: the least recently ALLOCATED page
     // goes (hot code pages allocate once and stay).
-    blk = g_pd_pool[g_pd_pool_next];
-    g_pd_pool_next = (g_pd_pool_next + 1) % g_pd_pool_count;
+    blk = s_pd_pool[s_pd_pool_next];
+    s_pd_pool_next = (s_pd_pool_next + 1) % s_pd_pool_count;
     if (blk->host) {
         block_detach(blk);
         g_pd_stats.evictions++;
@@ -224,7 +224,7 @@ static pd_block_t *block_take(void) {
 }
 
 pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t arch) {
-    if (!g_pd_enabled)
+    if (!s_pd_enabled)
         return NULL;
     if (__builtin_expect(g_mem_code_written_hook == NULL, 0))
         g_mem_code_written_hook = predecode_invalidate_host; // first use without the object node (unit tests)
@@ -237,21 +237,21 @@ pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t ar
         g_pd_stats.lookup_noregion++;
         return NULL; // device window, card VRAM, declaration ROM: generic tier
     }
-    if (!g_pd_slots[r] && !slots_ensure(r))
+    if (!s_pd_slots[r] && !slots_ensure(r))
         return NULL;
-    if (page >= g_pd_slot_pages[r])
+    if (page >= s_pd_slot_pages[r])
         return NULL;
-    pd_block_t *blk = g_pd_slots[r][page];
+    pd_block_t *blk = s_pd_slots[r][page];
     if (blk) {
         if (__builtin_expect(blk->thrashed, 0)) {
             // Demote: the page mixes hot stores with code — back to the
             // generic tier (today's speed) until the hold expires.
             // The hold doubles with every demotion of the same page (a page
             // that keeps coming back and thrashing is a data page).
-            uint8_t n = g_pd_demote_count[r] ? g_pd_demote_count[r][page] : 0;
-            g_pd_demoted[r][page] = g_pd_stats.lookups + ((uint64_t)g_pd_demote_hold << (n < 8 ? n : 8));
-            if (g_pd_demote_count[r] && n < 255)
-                g_pd_demote_count[r][page] = n + 1;
+            uint8_t n = s_pd_demote_count[r] ? s_pd_demote_count[r][page] : 0;
+            s_pd_demoted[r][page] = g_pd_stats.lookups + ((uint64_t)s_pd_demote_hold << (n < 8 ? n : 8));
+            if (s_pd_demote_count[r] && n < 255)
+                s_pd_demote_count[r][page] = n + 1;
             block_detach(blk);
             g_pd_stats.demotions++;
             return NULL;
@@ -268,7 +268,7 @@ pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t ar
         g_pd_tcache[predecode_tcache_slot(host_page)] = blk;
         return blk;
     }
-    if (g_pd_stats.lookups < g_pd_demoted[r][page]) {
+    if (g_pd_stats.lookups < s_pd_demoted[r][page]) {
         g_pd_stats.lookup_held++;
         return NULL; // still held on the generic tier (hold expiry ahead of the lookup count)
     }
@@ -279,7 +279,7 @@ pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t ar
     blk->guest_lo = guest_lo;
     blk->region = (uint32_t)r;
     blk->page = page;
-    blk->seq = ++g_pd_seq;
+    blk->seq = ++s_pd_seq;
     blk->writes = 0;
     blk->write_window = (uint32_t)g_pd_stats.lookups;
     blk->execs = 0;
@@ -291,7 +291,7 @@ pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t ar
     // off the page (an entry there would index the shadow out of bounds).
     memset(blk->e, 0, sizeof(blk->e));
     blk->e[arch == PD_ARCH_PPC ? PD_ENTRIES_PPC : PD_ENTRIES_68K].id = PD_PAGE_END;
-    g_pd_slots[r][page] = blk;
+    s_pd_slots[r][page] = blk;
     memory_code_page_mark(host_page); // suppress the page's write entries
     g_pd_stats.allocs++;
     g_pd_blocks_live++;
@@ -546,9 +546,9 @@ void predecode_invalidate_host(const uint8_t *host, uint32_t len) {
 #endif
     uint32_t page;
     int r = memory_code_region_of(host, &page);
-    if (r < 0 || !g_pd_slots[r] || page >= g_pd_slot_pages[r])
+    if (r < 0 || !s_pd_slots[r] || page >= s_pd_slot_pages[r])
         return;
-    pd_block_t *blk = g_pd_slots[r][page];
+    pd_block_t *blk = s_pd_slots[r][page];
     if (!blk)
         return;
     uint32_t off = (uint32_t)((uintptr_t)host - (uintptr_t)blk->host);
@@ -599,7 +599,7 @@ void predecode_invalidate_host(const uint8_t *host, uint32_t len) {
     // and dangles once the sprint returns (a DMA or debug write between
     // sprints must not read it).
     uint32_t budget = (blk == g_pd_current && g_bus_error_instr_ptr) ? *g_bus_error_instr_ptr : 0;
-    if (now - blk->write_window > g_pd_thrash_window) {
+    if (now - blk->write_window > s_pd_thrash_window) {
         blk->write_window = now; // a fresh window starts at this store
         blk->writes = 0;
         blk->execs = 0;
@@ -611,8 +611,8 @@ void predecode_invalidate_host(const uint8_t *host, uint32_t len) {
     uint32_t execs = blk->execs;
     if (blk == g_pd_current)
         execs += blk->enter_budget - budget;
-    uint32_t ratio = blk->arch == PD_ARCH_PPC ? g_pd_thrash_ratio_ppc : g_pd_thrash_ratio;
-    if (++blk->writes > g_pd_thrash_limit && (uint64_t)blk->writes * ratio > execs)
+    uint32_t ratio = blk->arch == PD_ARCH_PPC ? s_pd_thrash_ratio_ppc : s_pd_thrash_ratio;
+    if (++blk->writes > s_pd_thrash_limit && (uint64_t)blk->writes * ratio > execs)
         blk->thrashed = true;
     // A PowerPC page that takes stores and retires nothing in the window is
     // data beside a stale decode (memory that held code, reused for data):
@@ -621,7 +621,7 @@ void predecode_invalidate_host(const uint8_t *host, uint32_t len) {
     // not demoted: no hold, and the next execution there decodes it afresh.
     // (On Quake III's demo 487 M stores reached the coherence hooks, nearly
     // all into a dozen such pages, from translated code.)
-    if (blk->arch == PD_ARCH_PPC && blk != g_pd_current && blk->writes > g_pd_thrash_limit && execs == 0) {
+    if (blk->arch == PD_ARCH_PPC && blk != g_pd_current && blk->writes > s_pd_thrash_limit && execs == 0) {
         block_detach(blk);
         g_pd_stats.data_releases++;
     }
@@ -650,7 +650,7 @@ void predecode_audit_fail(const pd_block_t *blk, uint32_t idx, uint32_t words) {
 static value_t pd_attr_enabled(struct object *self, const member_t *m) {
     (void)self;
     (void)m;
-    return val_uint(1, g_pd_enabled ? 1 : 0);
+    return val_uint(1, s_pd_enabled ? 1 : 0);
 }
 
 static value_t pd_set_enabled(struct object *self, const member_t *m, value_t in) {
@@ -663,7 +663,7 @@ static value_t pd_set_enabled(struct object *self, const member_t *m, value_t in
 static value_t pd_attr_elide(struct object *self, const member_t *m) {
     (void)self;
     (void)m;
-    return val_uint(1, (uint64_t)g_pd_elide);
+    return val_uint(1, (uint64_t)s_pd_elide);
 }
 
 static value_t pd_set_elide(struct object *self, const member_t *m, value_t in) {
@@ -706,13 +706,13 @@ static value_t pd_attr_get(struct object *self, const member_t *m) {
     (void)self;
     switch ((int)(uintptr_t)m->attr.user_data) {
     case PDA_POOL_CAP:
-        return val_uint(4, g_pd_pool_cap);
+        return val_uint(4, s_pd_pool_cap);
     case PDA_THRASH_LIMIT:
-        return val_uint(4, g_pd_thrash_limit);
+        return val_uint(4, s_pd_thrash_limit);
     case PDA_THRASH_WINDOW:
-        return val_uint(4, g_pd_thrash_window);
+        return val_uint(4, s_pd_thrash_window);
     case PDA_DEMOTE_HOLD:
-        return val_uint(4, g_pd_demote_hold);
+        return val_uint(4, s_pd_demote_hold);
     case PDA_BLOCKS:
         return val_uint(4, g_pd_blocks_live);
     case PDA_LOOKUPS:
@@ -734,9 +734,9 @@ static value_t pd_attr_get(struct object *self, const member_t *m) {
     case PDA_SUPPRESSED_WRITES:
         return val_uint(8, g_mem_code_write_count);
     case PDA_THRASH_RATIO:
-        return val_uint(4, g_pd_thrash_ratio);
+        return val_uint(4, s_pd_thrash_ratio);
     case PDA_THRASH_RATIO_PPC:
-        return val_uint(4, g_pd_thrash_ratio_ppc);
+        return val_uint(4, s_pd_thrash_ratio_ppc);
     case PDA_REALIASES:
         return val_uint(8, g_pd_stats.realiases);
     case PDA_GENERIC_STEPS:
@@ -767,19 +767,19 @@ static value_t pd_attr_set(struct object *self, const member_t *m, value_t in) {
         predecode_set_pool_cap((uint32_t)in.u);
         return val_none();
     case PDA_THRASH_LIMIT:
-        g_pd_thrash_limit = (uint32_t)in.u;
+        s_pd_thrash_limit = (uint32_t)in.u;
         return val_none();
     case PDA_THRASH_WINDOW:
-        g_pd_thrash_window = (uint32_t)in.u;
+        s_pd_thrash_window = (uint32_t)in.u;
         return val_none();
     case PDA_DEMOTE_HOLD:
-        g_pd_demote_hold = (uint32_t)in.u;
+        s_pd_demote_hold = (uint32_t)in.u;
         return val_none();
     case PDA_THRASH_RATIO:
-        g_pd_thrash_ratio = (uint32_t)in.u;
+        s_pd_thrash_ratio = (uint32_t)in.u;
         return val_none();
     case PDA_THRASH_RATIO_PPC:
-        g_pd_thrash_ratio_ppc = (uint32_t)in.u;
+        s_pd_thrash_ratio_ppc = (uint32_t)in.u;
         return val_none();
     default:
         return val_err("read-only predecode attribute");
@@ -793,26 +793,26 @@ static value_t pd_method_hist(struct object *self, const member_t *m, int argc, 
     (void)m;
     uint32_t top = (argc >= 1 && argv[0].u > 0) ? (uint32_t)argv[0].u : 40u;
     for (int a = 0; a < 2; a++) {
-        if (!g_pd_hist[a])
+        if (!s_pd_hist[a])
             continue;
         uint64_t total = 0;
         for (uint32_t i = 0; i < 65536; i++)
-            total += g_pd_hist[a][i];
+            total += s_pd_hist[a][i];
         if (!total)
             continue;
         printf("%s: %llu decoded entries\n", a == PD_ARCH_PPC ? "ppc" : "68k", (unsigned long long)total);
         for (uint32_t n = 0; n < top; n++) {
             uint32_t best = 0, best_i = 0;
             for (uint32_t i = 0; i < 65536; i++)
-                if (g_pd_hist[a][i] > best) {
-                    best = g_pd_hist[a][i];
+                if (s_pd_hist[a][i] > best) {
+                    best = s_pd_hist[a][i];
                     best_i = i;
                 }
             if (!best)
                 break;
             const char *name = g_pd_id_name[a] ? g_pd_id_name[a]((uint16_t)best_i) : NULL;
             printf("  %5.1f%% %9u  %-5u %s\n", 100.0 * best / (double)total, best, best_i, name ? name : "?");
-            g_pd_hist[a][best_i] = 0; // consumed; the histogram is a diagnostic snapshot
+            s_pd_hist[a][best_i] = 0; // consumed; the histogram is a diagnostic snapshot
         }
     }
     return val_none();

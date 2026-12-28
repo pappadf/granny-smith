@@ -252,7 +252,7 @@ void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 
 void memory_map_delete(memory_map_t *mem);
 
-// The fast-path globals (g_page_table, the SoA arrays, the logpoint counts,
+// The fast-path globals (s_page_table, the SoA arrays, the logpoint counts,
 // g_address_mask, the CPU hooks, g_mmu, the translation, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
 // memory_map_init selects the map it creates, so the machine under

@@ -170,15 +170,15 @@ struct storage_t {
 
 // Every storage alive, so a view's end can tell whether the storage it
 // locked still exists.
-static storage_t *g_live_storages;
+static storage_t *s_live_storages;
 
 static void live_add(storage_t *s) {
-    s->live_next = g_live_storages;
-    g_live_storages = s;
+    s->live_next = s_live_storages;
+    s_live_storages = s;
 }
 
 static void live_remove(storage_t *s) {
-    for (storage_t **pp = &g_live_storages; *pp; pp = &(*pp)->live_next) {
+    for (storage_t **pp = &s_live_storages; *pp; pp = &(*pp)->live_next) {
         if (*pp == s) {
             *pp = s->live_next;
             return;
@@ -187,7 +187,7 @@ static void live_remove(storage_t *s) {
 }
 
 static bool live_has(const storage_t *s) {
-    for (storage_t *p = g_live_storages; p; p = p->live_next)
+    for (storage_t *p = s_live_storages; p; p = p->live_next)
         if (p == s)
             return true;
     return false;

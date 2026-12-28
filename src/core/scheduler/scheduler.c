@@ -79,7 +79,7 @@ LOG_CLASS(scheduler);
 #define TURBO_HOST_HEADROOM 0.7
 
 // scheduler_set_turbo_slice: 0 = the TURBO_HOST_HEADROOM rule above.
-static double g_turbo_slice_secs = 0.0;
+static double s_turbo_slice_secs = 0.0;
 
 // The frame-unit hook (scheduler_set_frame_hook): NULL when nothing watches.
 static scheduler_frame_hook_t s_frame_hook = NULL;
@@ -89,7 +89,7 @@ void scheduler_set_frame_hook(scheduler_frame_hook_t hook) {
 }
 
 void scheduler_set_turbo_slice(double secs) {
-    g_turbo_slice_secs = (isnan(secs) || secs < 0.0) ? 0.0 : secs;
+    s_turbo_slice_secs = (isnan(secs) || secs < 0.0) ? 0.0 : secs;
 }
 
 // Host-timing estimators (paced main loop): weight of the newest sample in
@@ -411,15 +411,15 @@ static void validate_cpu_events(struct scheduler *s) {
 // no per-scheduler state) and bounded; the live queue stays ~5 entries deep,
 // so the cap covers any realistic burst.
 #define EVENT_POOL_MAX 64
-static event_t *g_event_pool = NULL; // LIFO free list, linked via ->next
-static int g_event_pool_count = 0; // entries currently pooled
+static event_t *s_event_pool = NULL; // LIFO free list, linked via ->next
+static int s_event_pool_count = 0; // entries currently pooled
 
 // Pop a recycled event (zeroed, like calloc) or fall back to the allocator.
 static event_t *event_alloc(void) {
-    event_t *e = g_event_pool;
+    event_t *e = s_event_pool;
     if (e != NULL) {
-        g_event_pool = e->next;
-        g_event_pool_count--;
+        s_event_pool = e->next;
+        s_event_pool_count--;
         memset(e, 0, sizeof(*e));
         return e;
     }
@@ -428,10 +428,10 @@ static event_t *event_alloc(void) {
 
 // Return an event to the pool (or to the allocator once the pool is full).
 static void event_free(event_t *e) {
-    if (g_event_pool_count < EVENT_POOL_MAX) {
-        e->next = g_event_pool;
-        g_event_pool = e;
-        g_event_pool_count++;
+    if (s_event_pool_count < EVENT_POOL_MAX) {
+        e->next = s_event_pool;
+        s_event_pool = e;
+        s_event_pool_count++;
         return;
     }
     free(e);
@@ -2033,8 +2033,8 @@ static tick_budget_t turbo_tick_budget(const struct scheduler *s) {
     tick_budget_t b = {1, false};
     if (isnan(s->host_secs_per_vbl) || s->host_secs_per_vbl <= 0.0)
         b.vbls = 1;
-    else if (g_turbo_slice_secs > 0.0)
-        b.vbls = (int)(g_turbo_slice_secs / s->host_secs_per_vbl);
+    else if (s_turbo_slice_secs > 0.0)
+        b.vbls = (int)(s_turbo_slice_secs / s->host_secs_per_vbl);
     else
         b.vbls = (int)(s->host_secs_per_loop * TURBO_HOST_HEADROOM / s->host_secs_per_vbl);
     if (b.vbls < 1)

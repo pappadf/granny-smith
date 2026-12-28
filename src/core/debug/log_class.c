@@ -34,7 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static struct object *g_log_object = NULL;
+static struct object *s_log_object = NULL;
 
 // === Helpers ===================================================================
 
@@ -685,12 +685,12 @@ static const class_desc_t log_class = {
 };
 
 void log_class_init(void) {
-    if (g_log_object)
+    if (s_log_object)
         return;
-    g_log_object = object_new(&log_class, NULL, "log");
-    if (!g_log_object)
+    s_log_object = object_new(&log_class, NULL, "log");
+    if (!s_log_object)
         return;
-    object_set_label(g_log_object, "Logs");
-    object_set_order(g_log_object, OBJ_ORDER_LOG);
-    object_attach(object_root(), g_log_object);
+    object_set_label(s_log_object, "Logs");
+    object_set_order(s_log_object, OBJ_ORDER_LOG);
+    object_attach(object_root(), s_log_object);
 }

@@ -125,7 +125,7 @@ typedef struct {
     uint32_t printer_counter; // the last printer id handed out; ids never repeat
 } laserwriter_state_t;
 
-static laserwriter_state_t g_lw;
+static laserwriter_state_t s_lw;
 
 // ============================================================================
 // Forward Declarations
@@ -139,7 +139,7 @@ static void lw_poll_cb(void *source, uint64_t data);
 
 // True while the transport owes an answer.
 static bool lw_outstanding(void) {
-    return g_lw.state == JOB_OPENING || g_lw.state == JOB_FEEDING || g_lw.state == JOB_FINISHING;
+    return s_lw.state == JOB_OPENING || s_lw.state == JOB_FEEDING || s_lw.state == JOB_FINISHING;
 }
 
 // Host milliseconds (monotonic): the clock the interpreter's work runs on.
@@ -151,70 +151,70 @@ static double lw_host_ms(void) {
 
 // Tells the PAP layer.
 static void lw_notify(laserwriter_event_t event, const char *detail) {
-    if (g_lw.listener)
-        g_lw.listener(event, detail ? detail : "", g_lw.listener_ctx);
+    if (s_lw.listener)
+        s_lw.listener(event, detail ? detail : "", s_lw.listener_ctx);
 }
 
 // Arms the transport poll tick for one period; re-armed from the tick
 // while a request is outstanding.
 static void lw_poll_arm(void) {
-    atalk_timer_arm(atalk_peer_timer(g_lw.conn, ATALK_PEER_LW_POLL), 0, LASERWRITER_POLL_NS);
+    atalk_timer_arm(atalk_peer_timer(s_lw.conn, ATALK_PEER_LW_POLL), 0, LASERWRITER_POLL_NS);
 }
 
 // Cancels the poll tick.
 static void lw_poll_disarm(void) {
-    atalk_timer_cancel_all(atalk_peer_timer(g_lw.conn, ATALK_PEER_LW_POLL));
+    atalk_timer_cancel_all(atalk_peer_timer(s_lw.conn, ATALK_PEER_LW_POLL));
 }
 
 // The current printer's id, taking a new one when there is none (the
 // transport creates the interpreter on the first open for it).
 static uint32_t lw_printer_id(void) {
-    if (g_lw.printer_id == 0) {
-        if (++g_lw.printer_counter == 0)
-            g_lw.printer_counter = 1;
-        g_lw.printer_id = g_lw.printer_counter;
-        g_lw.printer_jobs = 0;
-        g_lw.printer_permanent_jobs = 0;
-        LOG(2, "laserwriter: printer %u in service", (unsigned)g_lw.printer_id);
+    if (s_lw.printer_id == 0) {
+        if (++s_lw.printer_counter == 0)
+            s_lw.printer_counter = 1;
+        s_lw.printer_id = s_lw.printer_counter;
+        s_lw.printer_jobs = 0;
+        s_lw.printer_permanent_jobs = 0;
+        LOG(2, "laserwriter: printer %u in service", (unsigned)s_lw.printer_id);
     }
-    return g_lw.printer_id;
+    return s_lw.printer_id;
 }
 
 // Watches the reply stream for exitserver's acknowledgement; the line may
 // span replies.  Counted once per job.
 static void lw_scan_ack(const uint8_t *bytes, size_t len) {
-    for (size_t i = 0; i < len && !g_lw.ack_seen; i++) {
-        if (g_lw.ack_fill == LASERWRITER_ACK_LEN) {
-            memmove(g_lw.ack_window, g_lw.ack_window + 1, LASERWRITER_ACK_LEN - 1);
-            g_lw.ack_fill--;
+    for (size_t i = 0; i < len && !s_lw.ack_seen; i++) {
+        if (s_lw.ack_fill == LASERWRITER_ACK_LEN) {
+            memmove(s_lw.ack_window, s_lw.ack_window + 1, LASERWRITER_ACK_LEN - 1);
+            s_lw.ack_fill--;
         }
-        g_lw.ack_window[g_lw.ack_fill++] = (char)bytes[i];
-        if (g_lw.ack_fill == LASERWRITER_ACK_LEN &&
-            memcmp(g_lw.ack_window, k_exitserver_ack, LASERWRITER_ACK_LEN) == 0) {
-            g_lw.ack_seen = true;
-            g_lw.printer_permanent_jobs++;
-            LOG(2, "laserwriter: job %u made its changes permanent (exitserver) on printer %u", (unsigned)g_lw.job_id,
-                (unsigned)g_lw.printer_id);
+        s_lw.ack_window[s_lw.ack_fill++] = (char)bytes[i];
+        if (s_lw.ack_fill == LASERWRITER_ACK_LEN &&
+            memcmp(s_lw.ack_window, k_exitserver_ack, LASERWRITER_ACK_LEN) == 0) {
+            s_lw.ack_seen = true;
+            s_lw.printer_permanent_jobs++;
+            LOG(2, "laserwriter: job %u made its changes permanent (exitserver) on printer %u", (unsigned)s_lw.job_id,
+                (unsigned)s_lw.printer_id);
         }
     }
 }
 
 // Appends `len` bytes to the unread-output buffer, dropping past the cap.
 static void lw_output_append(const uint8_t *bytes, size_t len) {
-    if (bytes && len && !byteq_append(&g_lw.output, bytes, len, LASERWRITER_OUTPUT_MAX))
-        g_lw.output_dropped += len;
+    if (bytes && len && !byteq_append(&s_lw.output, bytes, len, LASERWRITER_OUTPUT_MAX))
+        s_lw.output_dropped += len;
 }
 
 // Queues what a feed or a finish produced: the reply channel first, then
 // the error reports, as the library ordered them.
 static void lw_take_output(const uint8_t *reply, size_t reply_len, const uint8_t *errors, size_t errors_len) {
     if (reply_len) {
-        LOG(3, "laserwriter: job %u reply %zu bytes", (unsigned)g_lw.job_id, reply_len);
+        LOG(3, "laserwriter: job %u reply %zu bytes", (unsigned)s_lw.job_id, reply_len);
         lw_scan_ack(reply, reply_len);
     }
     lw_output_append(reply, reply_len);
     if (errors_len) {
-        LOG(2, "laserwriter: job %u error report: %.*s", (unsigned)g_lw.job_id,
+        LOG(2, "laserwriter: job %u error report: %.*s", (unsigned)s_lw.job_id,
             (int)(errors_len > 200 ? 200 : errors_len), errors);
         lw_output_append(errors, errors_len);
     }
@@ -225,83 +225,83 @@ static void lw_take_output(const uint8_t *reply, size_t reply_len, const uint8_t
 static void lw_scan_title(const uint8_t *data, size_t len) {
     static const char pattern[] = "%%Title:";
     const size_t pattern_len = sizeof(pattern) - 1;
-    if (g_lw.title_state == TITLE_DONE)
+    if (s_lw.title_state == TITLE_DONE)
         return; // found in an earlier feed
-    for (size_t i = 0; i < len && g_lw.title_state != TITLE_DONE; i++) {
+    for (size_t i = 0; i < len && s_lw.title_state != TITLE_DONE; i++) {
         char c = (char)data[i];
-        if (g_lw.title_state == TITLE_SEARCHING) {
+        if (s_lw.title_state == TITLE_SEARCHING) {
             // Byte-at-a-time prefix match; a mismatch restarts on the same byte
-            if (c == pattern[g_lw.title_window_len]) {
-                if (++g_lw.title_window_len == pattern_len)
-                    g_lw.title_state = TITLE_COLLECTING;
+            if (c == pattern[s_lw.title_window_len]) {
+                if (++s_lw.title_window_len == pattern_len)
+                    s_lw.title_state = TITLE_COLLECTING;
             } else {
-                g_lw.title_window_len = (c == pattern[0]) ? 1 : 0;
+                s_lw.title_window_len = (c == pattern[0]) ? 1 : 0;
             }
             continue;
         }
         if (c == '\r' || c == '\n') {
-            g_lw.title_state = TITLE_DONE;
+            s_lw.title_state = TITLE_DONE;
             break;
         }
-        size_t n = strlen(g_lw.title);
+        size_t n = strlen(s_lw.title);
         // Leading blanks and the driver's optional quoting are not part of the name
         if (n == 0 && (c == ' ' || c == '\t' || c == '(' || c == '"'))
             continue;
         if (n < LASERWRITER_TITLE_MAX) {
-            g_lw.title[n] = c;
-            g_lw.title[n + 1] = '\0';
+            s_lw.title[n] = c;
+            s_lw.title[n + 1] = '\0';
         }
     }
-    if (g_lw.title_state == TITLE_DONE) {
+    if (s_lw.title_state == TITLE_DONE) {
         // Strip a closing quote or parenthesis and trailing blanks
-        size_t n = strlen(g_lw.title);
-        while (n > 0 && (g_lw.title[n - 1] == ' ' || g_lw.title[n - 1] == ')' || g_lw.title[n - 1] == '"'))
-            g_lw.title[--n] = '\0';
+        size_t n = strlen(s_lw.title);
+        while (n > 0 && (s_lw.title[n - 1] == ' ' || s_lw.title[n - 1] == ')' || s_lw.title[n - 1] == '"'))
+            s_lw.title[--n] = '\0';
         // The driver writes the comment in MacRoman: converted once, for
         // everything that is not the Mac (the log, the sink, the page)
-        macroman_to_utf8((const uint8_t *)g_lw.title, n, g_lw.title_utf8, sizeof(g_lw.title_utf8));
-        LOG(2, "laserwriter: job %u title '%s'", (unsigned)g_lw.job_id, g_lw.title_utf8);
+        macroman_to_utf8((const uint8_t *)s_lw.title, n, s_lw.title_utf8, sizeof(s_lw.title_utf8));
+        LOG(2, "laserwriter: job %u title '%s'", (unsigned)s_lw.job_id, s_lw.title_utf8);
     }
 }
 
 // Forgets the job's per-job fields; output stays readable.
 static void lw_release(void) {
     // A job that failed before OPENED never logged its begin: no end either
-    if (g_lw.span)
-        log_event_end(&lw_ev_job_end, atalk_printer_object(), g_lw.span, (unsigned)g_lw.job_id, (unsigned)g_lw.pages,
-                      (unsigned long long)g_lw.bytes, (const char *)g_lw.title_utf8, (const char *)g_lw.last_outcome);
-    g_lw.span = 0;
-    g_lw.bytes = 0;
+    if (s_lw.span)
+        log_event_end(&lw_ev_job_end, atalk_printer_object(), s_lw.span, (unsigned)s_lw.job_id, (unsigned)s_lw.pages,
+                      (unsigned long long)s_lw.bytes, (const char *)s_lw.title_utf8, (const char *)s_lw.last_outcome);
+    s_lw.span = 0;
+    s_lw.bytes = 0;
     lw_poll_disarm();
-    g_lw.state = JOB_IDLE;
-    g_lw.pages = 0;
-    g_lw.ended_early = false;
-    g_lw.title[0] = '\0';
-    g_lw.title_utf8[0] = '\0';
-    g_lw.title_state = TITLE_SEARCHING;
-    g_lw.title_window_len = 0;
+    s_lw.state = JOB_IDLE;
+    s_lw.pages = 0;
+    s_lw.ended_early = false;
+    s_lw.title[0] = '\0';
+    s_lw.title_utf8[0] = '\0';
+    s_lw.title_state = TITLE_SEARCHING;
+    s_lw.title_window_len = 0;
 }
 
 // The job is unusable: drop it, and tell the PAP layer why from the next
 // poll tick -- never from inside a begin, feed or finish call, which may be
 // what failed (laserwriter_job.h).
 static void lw_fail(const char *why) {
-    uint32_t job_id = g_lw.job_id;
+    uint32_t job_id = s_lw.job_id;
     LOG(1, "laserwriter: job %u failed: %s", (unsigned)job_id, why);
     laserwriter_transport_abandon(job_id);
-    snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "failed: %s", why);
+    snprintf(s_lw.last_outcome, sizeof(s_lw.last_outcome), "failed: %s", why);
     lw_release();
-    g_lw.fail_pending = true;
-    snprintf(g_lw.fail_why, sizeof(g_lw.fail_why), "%s", why);
+    s_lw.fail_pending = true;
+    snprintf(s_lw.fail_why, sizeof(s_lw.fail_why), "%s", why);
     lw_poll_arm();
 }
 
 // True when a transport answer names the job we hold.
 static bool lw_is_ours(uint32_t job_id, const char *what) {
-    if (g_lw.state != JOB_IDLE && job_id == g_lw.job_id)
+    if (s_lw.state != JOB_IDLE && job_id == s_lw.job_id)
         return true;
     LOG(3, "laserwriter: %s for job %u ignored (holding job %u)", what, (unsigned)job_id,
-        g_lw.state == JOB_IDLE ? 0u : (unsigned)g_lw.job_id);
+        s_lw.state == JOB_IDLE ? 0u : (unsigned)s_lw.job_id);
     return false;
 }
 
@@ -310,18 +310,18 @@ static bool lw_is_ours(uint32_t job_id, const char *what) {
 static void lw_poll_cb(void *source, uint64_t data) {
     (void)source;
     (void)data;
-    if (g_lw.fail_pending) {
-        g_lw.fail_pending = false;
-        lw_notify(LASERWRITER_EVENT_FAILED, g_lw.fail_why);
+    if (s_lw.fail_pending) {
+        s_lw.fail_pending = false;
+        lw_notify(LASERWRITER_EVENT_FAILED, s_lw.fail_why);
         return; // the job is gone; nothing is outstanding
     }
     laserwriter_transport_poll();
-    if (g_lw.fail_pending) {
+    if (s_lw.fail_pending) {
         lw_poll_arm(); // told on the next tick
         return;
     }
-    if (lw_outstanding() && lw_host_ms() >= g_lw.deadline_ms) {
-        lw_fail(g_lw.state == JOB_OPENING ? "the interpreter did not start" : "the interpreter stopped answering");
+    if (lw_outstanding() && lw_host_ms() >= s_lw.deadline_ms) {
+        lw_fail(s_lw.state == JOB_OPENING ? "the interpreter did not start" : "the interpreter stopped answering");
         return;
     }
     if (lw_outstanding())
@@ -335,20 +335,20 @@ static void lw_poll_cb(void *source, uint64_t data) {
 // OPENED: the job takes data.
 static void lw_on_opened(uint32_t job_id, bool printer_restarted, void *ctx) {
     (void)ctx;
-    if (!lw_is_ours(job_id, "OPENED") || g_lw.state != JOB_OPENING)
+    if (!lw_is_ours(job_id, "OPENED") || s_lw.state != JOB_OPENING)
         return;
     if (printer_restarted) {
         // A device restart: what earlier jobs downloaded is gone
         LOG(1, "laserwriter: printer %u was wedged by an earlier job; restarted (downloads lost)",
-            (unsigned)g_lw.printer_id);
-        g_lw.printer_jobs = 0;
-        g_lw.printer_permanent_jobs = 0;
+            (unsigned)s_lw.printer_id);
+        s_lw.printer_jobs = 0;
+        s_lw.printer_permanent_jobs = 0;
     }
-    g_lw.printer_jobs++;
-    g_lw.state = JOB_READY;
-    g_lw.bytes = 0;
-    g_lw.span = log_event(&lw_ev_job_begin, atalk_printer_object(), (unsigned)job_id);
-    LOG(2, "laserwriter: job %u started on printer %u (%s)", (unsigned)job_id, (unsigned)g_lw.printer_id,
+    s_lw.printer_jobs++;
+    s_lw.state = JOB_READY;
+    s_lw.bytes = 0;
+    s_lw.span = log_event(&lw_ev_job_begin, atalk_printer_object(), (unsigned)job_id);
+    LOG(2, "laserwriter: job %u started on printer %u (%s)", (unsigned)job_id, (unsigned)s_lw.printer_id,
         laserwriter_transport_name());
     lw_notify(LASERWRITER_EVENT_OPENED, NULL);
 }
@@ -366,12 +366,12 @@ static void lw_on_fed(uint32_t job_id, uint32_t sequence, laserwriter_feed_statu
                       const uint8_t *reply, size_t reply_len, const uint8_t *errors, size_t errors_len, bool truncated,
                       void *ctx) {
     (void)ctx;
-    if (!lw_is_ours(job_id, "FED") || g_lw.state != JOB_FEEDING)
+    if (!lw_is_ours(job_id, "FED") || s_lw.state != JOB_FEEDING)
         return;
-    if (sequence != g_lw.feed_seq) {
+    if (sequence != s_lw.feed_seq) {
         // One feed is outstanding at a time, so this is a sequencing fault
         LOG(1, "laserwriter: job %u: FED answers feed %u, %u is outstanding", (unsigned)job_id, (unsigned)sequence,
-            (unsigned)g_lw.feed_seq);
+            (unsigned)s_lw.feed_seq);
         lw_fail("the interpreter answered another feed");
         return;
     }
@@ -381,12 +381,12 @@ static void lw_on_fed(uint32_t job_id, uint32_t sequence, laserwriter_feed_statu
     }
     if (truncated)
         LOG(1, "laserwriter: job %u: output truncated by the transport", (unsigned)job_id);
-    if (status == LASERWRITER_FEED_ENDED && !g_lw.ended_early) {
+    if (status == LASERWRITER_FEED_ENDED && !s_lw.ended_early) {
         LOG(3, "laserwriter: job %u ended before its data did; later data is discarded", (unsigned)job_id);
-        g_lw.ended_early = true;
+        s_lw.ended_early = true;
     }
-    g_lw.pages = pages;
-    g_lw.state = JOB_READY;
+    s_lw.pages = pages;
+    s_lw.state = JOB_READY;
     lw_take_output(reply, reply_len, errors, errors_len);
     lw_notify(LASERWRITER_EVENT_FED, NULL);
 }
@@ -394,13 +394,13 @@ static void lw_on_fed(uint32_t job_id, uint32_t sequence, laserwriter_feed_statu
 // FINISHED: the document is counted and handed to the sink; the job is over.
 static void lw_on_finished(uint32_t job_id, const laserwriter_finish_result_t *res, void *ctx) {
     (void)ctx;
-    if (!lw_is_ours(job_id, "FINISHED") || g_lw.state != JOB_FINISHING)
+    if (!lw_is_ours(job_id, "FINISHED") || s_lw.state != JOB_FINISHING)
         return;
     lw_take_output(res->reply, res->reply_len, res->errors, res->errors_len);
-    if (g_lw.output_dropped) {
+    if (s_lw.output_dropped) {
         LOG(1, "laserwriter: job %u: %zu output bytes dropped (unread output over %u bytes)", (unsigned)job_id,
-            g_lw.output_dropped, LASERWRITER_OUTPUT_MAX);
-        g_lw.output_dropped = 0;
+            s_lw.output_dropped, LASERWRITER_OUTPUT_MAX);
+        s_lw.output_dropped = 0;
     }
     const char *error_name = res->error_name ? res->error_name : "";
     const char *offending = res->offending ? res->offending : "";
@@ -409,14 +409,14 @@ static void lw_on_finished(uint32_t job_id, const laserwriter_finish_result_t *r
                               .printer = "LaserWriter",
                               .slug = NULL, // its files carry no printer prefix
                               .job_id = job_id,
-                              .title = g_lw.title_utf8,
+                              .title = s_lw.title_utf8,
                               .pdf = res->pdf,
                               .pdf_len = res->pdf_len,
                               .pages = res->pages,
                               .ok = res->outcome == LASERWRITER_OUTCOME_OK,
                               .detail = ""};
-    g_lw.last_pages = doc.pages;
-    g_lw.pages = doc.pages;
+    s_lw.last_pages = doc.pages;
+    s_lw.pages = doc.pages;
     if (res->outcome == LASERWRITER_OUTCOME_FAILED) {
         // The document could not be closed or the worker is gone: the job
         // failed (FAILED, not FINISHED -- PAP must not count it as printed)
@@ -426,30 +426,30 @@ static void lw_on_finished(uint32_t job_id, const laserwriter_finish_result_t *r
         return;
     } else if (budget_exceeded) {
         LOG(1, "laserwriter: job %u '%s' stopped by the execution budget after %u pages", (unsigned)job_id,
-            g_lw.title_utf8, (unsigned)doc.pages);
-        snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "budget");
+            s_lw.title_utf8, (unsigned)doc.pages);
+        snprintf(s_lw.last_outcome, sizeof(s_lw.last_outcome), "budget");
     } else if (!doc.ok) {
-        LOG(1, "laserwriter: job %u '%s' error: %s in %s (%u pages kept)", (unsigned)job_id, g_lw.title_utf8,
+        LOG(1, "laserwriter: job %u '%s' error: %s in %s (%u pages kept)", (unsigned)job_id, s_lw.title_utf8,
             error_name, offending, (unsigned)doc.pages);
-        snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "error: %s in %s", error_name, offending);
+        snprintf(s_lw.last_outcome, sizeof(s_lw.last_outcome), "error: %s in %s", error_name, offending);
     } else {
-        LOG(2, "laserwriter: job %u '%s' complete: %u pages, %zu bytes", (unsigned)job_id, g_lw.title_utf8,
+        LOG(2, "laserwriter: job %u '%s' complete: %u pages, %zu bytes", (unsigned)job_id, s_lw.title_utf8,
             (unsigned)doc.pages, doc.pdf_len);
-        snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "ok");
+        snprintf(s_lw.last_outcome, sizeof(s_lw.last_outcome), "ok");
     }
     // A job that shows no page and ends cleanly is a query or a placeholder:
     // a LaserWriter prints nothing for it.  An error keeps its document.
     // The ring transport has no bytes here (the worker posted the PDF to
     // the page); the count still moves.
     if (doc.pages > 0 || !doc.ok) {
-        g_lw.documents++;
+        s_lw.documents++;
         if (doc.pdf) {
             // What went wrong, for the sink's report: last_outcome's words
-            char detail[sizeof(g_lw.last_outcome) + 16];
+            char detail[sizeof(s_lw.last_outcome) + 16];
             if (budget_exceeded)
                 snprintf(detail, sizeof detail, "execution budget spent");
             else
-                snprintf(detail, sizeof detail, "%s", doc.ok ? "" : g_lw.last_outcome);
+                snprintf(detail, sizeof detail, "%s", doc.ok ? "" : s_lw.last_outcome);
             doc.detail = detail;
             printer_sink_document(&doc);
         }
@@ -478,26 +478,26 @@ void laserwriter_job_set_listener(laserwriter_listener_t fn, void *ctx) {
         .on_fed = lw_on_fed,
         .on_finished = lw_on_finished,
     };
-    g_lw.listener = fn;
-    g_lw.listener_ctx = ctx;
+    s_lw.listener = fn;
+    s_lw.listener_ctx = ctx;
     laserwriter_transport_set_callbacks(&callbacks, NULL);
 }
 
 struct atalk_conn *laserwriter_job_conn(void) {
-    return g_lw.conn;
+    return s_lw.conn;
 }
 
 void laserwriter_job_unplug(struct atalk_conn *conn) {
-    if (g_lw.conn == conn) {
+    if (s_lw.conn == conn) {
         lw_poll_disarm();
-        g_lw.conn = NULL;
+        s_lw.conn = NULL;
     }
 }
 
 bool laserwriter_job_begin(struct atalk_conn *conn, uint32_t job_id) {
-    if (g_lw.state != JOB_IDLE)
+    if (s_lw.state != JOB_IDLE)
         laserwriter_job_abort();
-    g_lw.conn = conn;
+    s_lw.conn = conn;
     // The three identity values are the ones systemdict must agree with
     static const laserwriter_identity_t identity[] = {
         {"product",  "(" LASERWRITER_PRODUCT ")"},
@@ -513,110 +513,110 @@ bool laserwriter_job_begin(struct atalk_conn *conn, uint32_t job_id) {
     cfg.compress = true;
     cfg.embed_all_fonts = false; // the driver downloads what it needs; resident faces stay references
     cfg.step_budget = LASERWRITER_STEP_BUDGET;
-    g_lw.fail_pending = false; // an old job's failure is no news to a new one
-    g_lw.job_id = job_id;
-    g_lw.title[0] = '\0';
-    g_lw.title_utf8[0] = '\0';
-    g_lw.title_state = TITLE_SEARCHING;
-    g_lw.title_window_len = 0;
-    g_lw.pages = 0;
-    g_lw.ended_early = false;
-    g_lw.ack_fill = 0;
-    g_lw.ack_seen = false;
+    s_lw.fail_pending = false; // an old job's failure is no news to a new one
+    s_lw.job_id = job_id;
+    s_lw.title[0] = '\0';
+    s_lw.title_utf8[0] = '\0';
+    s_lw.title_state = TITLE_SEARCHING;
+    s_lw.title_window_len = 0;
+    s_lw.pages = 0;
+    s_lw.ended_early = false;
+    s_lw.ack_fill = 0;
+    s_lw.ack_seen = false;
     if (!laserwriter_transport_open(lw_printer_id(), job_id, &cfg)) {
         LOG(1, "laserwriter: job %u: the transport refused the open", (unsigned)job_id);
-        g_lw.job_id = 0;
+        s_lw.job_id = 0;
         return false;
     }
-    g_lw.state = JOB_OPENING;
-    g_lw.deadline_ms = lw_host_ms() + LASERWRITER_OPEN_TIMEOUT_MS;
+    s_lw.state = JOB_OPENING;
+    s_lw.deadline_ms = lw_host_ms() + LASERWRITER_OPEN_TIMEOUT_MS;
     lw_poll_arm();
     LOG(2, "laserwriter: job %u opening", (unsigned)job_id);
     return true;
 }
 
 bool laserwriter_job_active(void) {
-    return g_lw.state != JOB_IDLE;
+    return s_lw.state != JOB_IDLE;
 }
 
 bool laserwriter_job_ready(void) {
-    return g_lw.state == JOB_READY;
+    return s_lw.state == JOB_READY;
 }
 
 bool laserwriter_job_finishing(void) {
-    return g_lw.state == JOB_FINISHING;
+    return s_lw.state == JOB_FINISHING;
 }
 
 bool laserwriter_job_feed(uint32_t sequence, const uint8_t *data, size_t len) {
-    if (g_lw.state != JOB_READY) {
-        LOG(1, "laserwriter: job %u: feed while not ready (state %d)", (unsigned)g_lw.job_id, (int)g_lw.state);
+    if (s_lw.state != JOB_READY) {
+        LOG(1, "laserwriter: job %u: feed while not ready (state %d)", (unsigned)s_lw.job_id, (int)s_lw.state);
         return false;
     }
     if (data && len)
         lw_scan_title(data, len);
-    g_lw.bytes += len;
-    if (!laserwriter_transport_feed(g_lw.job_id, sequence, data, len)) {
+    s_lw.bytes += len;
+    if (!laserwriter_transport_feed(s_lw.job_id, sequence, data, len)) {
         lw_fail("the transport refused the feed");
         return false;
     }
-    g_lw.state = JOB_FEEDING;
-    g_lw.feed_seq = sequence;
-    g_lw.deadline_ms = lw_host_ms() + LASERWRITER_REQUEST_TIMEOUT_MS;
+    s_lw.state = JOB_FEEDING;
+    s_lw.feed_seq = sequence;
+    s_lw.deadline_ms = lw_host_ms() + LASERWRITER_REQUEST_TIMEOUT_MS;
     lw_poll_arm();
     return true;
 }
 
 size_t laserwriter_job_read_output(uint8_t *buf, size_t cap) {
-    return buf ? byteq_read(&g_lw.output, buf, cap) : 0;
+    return buf ? byteq_read(&s_lw.output, buf, cap) : 0;
 }
 
 void laserwriter_job_discard_output(void) {
-    byteq_clear(&g_lw.output);
-    g_lw.output_dropped = 0;
+    byteq_clear(&s_lw.output);
+    s_lw.output_dropped = 0;
 }
 
 bool laserwriter_job_finish(void) {
-    if (g_lw.state != JOB_READY) {
-        LOG(1, "laserwriter: job %u: finish while not ready (state %d)", (unsigned)g_lw.job_id, (int)g_lw.state);
+    if (s_lw.state != JOB_READY) {
+        LOG(1, "laserwriter: job %u: finish while not ready (state %d)", (unsigned)s_lw.job_id, (int)s_lw.state);
         return false;
     }
-    if (!laserwriter_transport_finish(g_lw.job_id, g_lw.title_utf8)) {
+    if (!laserwriter_transport_finish(s_lw.job_id, s_lw.title_utf8)) {
         lw_fail("the transport refused the finish");
         return false;
     }
-    g_lw.state = JOB_FINISHING;
-    g_lw.deadline_ms = lw_host_ms() + LASERWRITER_REQUEST_TIMEOUT_MS;
+    s_lw.state = JOB_FINISHING;
+    s_lw.deadline_ms = lw_host_ms() + LASERWRITER_REQUEST_TIMEOUT_MS;
     lw_poll_arm();
     return true;
 }
 
 void laserwriter_job_abort(void) {
-    if (g_lw.state == JOB_IDLE)
+    if (s_lw.state == JOB_IDLE)
         return;
-    LOG(2, "laserwriter: job %u '%s' abandoned mid-job", (unsigned)g_lw.job_id, g_lw.title_utf8);
-    snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "abandoned");
-    laserwriter_transport_abandon(g_lw.job_id);
+    LOG(2, "laserwriter: job %u '%s' abandoned mid-job", (unsigned)s_lw.job_id, s_lw.title_utf8);
+    snprintf(s_lw.last_outcome, sizeof(s_lw.last_outcome), "abandoned");
+    laserwriter_transport_abandon(s_lw.job_id);
     lw_release();
     // Output of an abandoned job has no reader
-    byteq_clear(&g_lw.output);
-    g_lw.output_dropped = 0;
+    byteq_clear(&s_lw.output);
+    s_lw.output_dropped = 0;
 }
 
 void laserwriter_job_status(char *out, size_t cap) {
     if (!out || cap == 0)
         return;
-    if (g_lw.state == JOB_IDLE) {
+    if (s_lw.state == JOB_IDLE) {
         snprintf(out, cap, "status: idle");
         return;
     }
-    if (g_lw.state == JOB_OPENING) {
+    if (s_lw.state == JOB_OPENING) {
         snprintf(out, cap, "status: starting up");
         return;
     }
-    uint32_t pages = g_lw.pages;
+    uint32_t pages = s_lw.pages;
     const char *state = pages > 0 ? "printing" : "busy";
-    if (g_lw.title[0])
-        snprintf(out, cap, "status: %s; source: AppleTalk; job: %s", state, g_lw.title);
+    if (s_lw.title[0])
+        snprintf(out, cap, "status: %s; source: AppleTalk; job: %s", state, s_lw.title);
     else
         snprintf(out, cap, "status: %s; source: AppleTalk", state);
     if (pages > 0) {
@@ -627,19 +627,19 @@ void laserwriter_job_status(char *out, size_t cap) {
 }
 
 uint32_t laserwriter_job_pages(void) {
-    return g_lw.state == JOB_IDLE ? 0 : g_lw.pages;
+    return s_lw.state == JOB_IDLE ? 0 : s_lw.pages;
 }
 
 uint32_t laserwriter_job_documents(void) {
-    return g_lw.documents;
+    return s_lw.documents;
 }
 
 uint32_t laserwriter_job_last_pages(void) {
-    return g_lw.last_pages;
+    return s_lw.last_pages;
 }
 
 const char *laserwriter_job_last_outcome(void) {
-    return g_lw.last_outcome;
+    return s_lw.last_outcome;
 }
 
 // ============================================================================
@@ -648,21 +648,21 @@ const char *laserwriter_job_last_outcome(void) {
 
 void laserwriter_printer_retire(void) {
     laserwriter_job_abort();
-    if (g_lw.printer_id) {
-        LOG(2, "laserwriter: printer %u retired after %u jobs", (unsigned)g_lw.printer_id, (unsigned)g_lw.printer_jobs);
-        laserwriter_transport_printer_free(g_lw.printer_id);
+    if (s_lw.printer_id) {
+        LOG(2, "laserwriter: printer %u retired after %u jobs", (unsigned)s_lw.printer_id, (unsigned)s_lw.printer_jobs);
+        laserwriter_transport_printer_free(s_lw.printer_id);
     }
-    g_lw.printer_id = 0;
-    g_lw.printer_jobs = 0;
-    g_lw.printer_permanent_jobs = 0;
+    s_lw.printer_id = 0;
+    s_lw.printer_jobs = 0;
+    s_lw.printer_permanent_jobs = 0;
 }
 
 uint32_t laserwriter_printer_jobs(void) {
-    return g_lw.printer_jobs;
+    return s_lw.printer_jobs;
 }
 
 uint32_t laserwriter_printer_permanent_jobs(void) {
-    return g_lw.printer_permanent_jobs;
+    return s_lw.printer_permanent_jobs;
 }
 
 #else // !GS_PLATEN
@@ -757,32 +757,32 @@ typedef struct {
     char last_outcome[32];
 } spool_state_data_t;
 
-static spool_state_data_t g_spool;
+static spool_state_data_t s_spool;
 
 // Tells the PAP layer.
 static void spool_notify(laserwriter_event_t event) {
-    if (g_spool.listener)
-        g_spool.listener(event, "", g_spool.listener_ctx);
+    if (s_spool.listener)
+        s_spool.listener(event, "", s_spool.listener_ctx);
 }
 
 // The next event goes out from the poll tick, a moment from now.
 static void spool_arm(void) {
-    atalk_timer_arm(atalk_peer_timer(g_spool.conn, ATALK_PEER_LW_POLL), 0, SPOOL_EVENT_NS);
+    atalk_timer_arm(atalk_peer_timer(s_spool.conn, ATALK_PEER_LW_POLL), 0, SPOOL_EVENT_NS);
 }
 
 static void spool_disarm(void) {
-    atalk_timer_cancel_all(atalk_peer_timer(g_spool.conn, ATALK_PEER_LW_POLL));
+    atalk_timer_cancel_all(atalk_peer_timer(s_spool.conn, ATALK_PEER_LW_POLL));
 }
 
 // Queues `len` bytes of output, dropping past the cap as the interpreter's does.
 static void spool_output(const char *text, size_t len) {
-    if (len && !byteq_append(&g_spool.output, (const uint8_t *)text, len, LASERWRITER_OUTPUT_MAX))
-        LOG(1, "laserwriter: job %u: dropping %zu reply bytes", (unsigned)g_spool.job_id, len);
+    if (len && !byteq_append(&s_spool.output, (const uint8_t *)text, len, LASERWRITER_OUTPUT_MAX))
+        LOG(1, "laserwriter: job %u: dropping %zu reply bytes", (unsigned)s_spool.job_id, len);
 }
 
 // Adds text to the open query's answer.
 static void spool_answer(const char *text) {
-    byteq_append(&g_spool.answer, (const uint8_t *)text, strlen(text), LASERWRITER_OUTPUT_MAX);
+    byteq_append(&s_spool.answer, (const uint8_t *)text, strlen(text), LASERWRITER_OUTPUT_MAX);
 }
 
 // True when line `l` begins with `prefix`.
@@ -830,15 +830,15 @@ static void spool_font_names(const char *names) {
 
 // True when a job on this printer installed procset `name`.
 static bool spool_procset_installed(const char *name) {
-    for (unsigned i = 0; i < g_spool.procset_count; i++)
-        if (strcmp(g_spool.procsets[i], name) == 0)
+    for (unsigned i = 0; i < s_spool.procset_count; i++)
+        if (strcmp(s_spool.procsets[i], name) == 0)
             return true;
     return false;
 }
 
 // A query's %%?End comment: its answer becomes the job's output.
 static void spool_end_query(const char *l) {
-    switch (g_spool.query) {
+    switch (s_spool.query) {
     case SQ_FONT_LIST:
         for (size_t i = 0; i < sizeof(k_spool_fonts) / sizeof(k_spool_fonts[0]); i++) {
             spool_answer(k_spool_fonts[i]);
@@ -850,7 +850,7 @@ static void spool_end_query(const char *l) {
         spool_answer("*\n");
         break;
     case SQ_PROCSET:
-        spool_answer(spool_procset_installed(g_spool.query_procset) ? "1\n" : "0\n");
+        spool_answer(spool_procset_installed(s_spool.query_procset) ? "1\n" : "0\n");
         break;
     case SQ_GENERIC:
         spool_answer(spool_value(l));
@@ -859,70 +859,70 @@ static void spool_end_query(const char *l) {
     case SQ_NONE:
         return;
     }
-    size_t n = byteq_len(&g_spool.answer);
-    LOG(2, "laserwriter: job %u: query answered (%zu bytes, no interpreter)", (unsigned)g_spool.job_id, n);
-    spool_output((const char *)byteq_data(&g_spool.answer), n);
-    byteq_clear(&g_spool.answer);
-    g_spool.query = SQ_NONE;
+    size_t n = byteq_len(&s_spool.answer);
+    LOG(2, "laserwriter: job %u: query answered (%zu bytes, no interpreter)", (unsigned)s_spool.job_id, n);
+    spool_output((const char *)byteq_data(&s_spool.answer), n);
+    byteq_clear(&s_spool.answer);
+    s_spool.query = SQ_NONE;
 }
 
 // One whole line of the job.
 static void spool_line(const char *l) {
     if (spool_starts(l, "%%?Begin")) {
-        byteq_clear(&g_spool.answer);
+        byteq_clear(&s_spool.answer);
         if (spool_starts(l, "%%?BeginFontListQuery"))
-            g_spool.query = SQ_FONT_LIST;
+            s_spool.query = SQ_FONT_LIST;
         else if (spool_starts(l, "%%?BeginFontQuery")) {
-            g_spool.query = SQ_FONT;
+            s_spool.query = SQ_FONT;
             spool_font_names(spool_value(l));
         } else if (spool_starts(l, "%%?BeginProcSetQuery")) {
-            g_spool.query = SQ_PROCSET;
-            snprintf(g_spool.query_procset, sizeof g_spool.query_procset, "%s", spool_value(l));
+            s_spool.query = SQ_PROCSET;
+            snprintf(s_spool.query_procset, sizeof s_spool.query_procset, "%s", spool_value(l));
         } else
-            g_spool.query = SQ_GENERIC;
+            s_spool.query = SQ_GENERIC;
         return;
     }
     if (spool_starts(l, "%%?End")) {
         spool_end_query(l);
         return;
     }
-    if (g_spool.query == SQ_FONT && spool_starts(l, "%%+")) {
+    if (s_spool.query == SQ_FONT && spool_starts(l, "%%+")) {
         spool_font_names(l + 3);
         return;
     }
-    if (g_spool.query != SQ_NONE)
+    if (s_spool.query != SQ_NONE)
         return; // the query's own program
     if (spool_starts(l, "%%BeginExitServer")) {
-        g_spool.in_exitserver = true;
+        s_spool.in_exitserver = true;
     } else if (spool_starts(l, "%%EndExitServer")) {
-        if (g_spool.in_exitserver && !g_spool.exitserver) {
-            g_spool.exitserver = true;
+        if (s_spool.in_exitserver && !s_spool.exitserver) {
+            s_spool.exitserver = true;
             spool_output(SPOOL_EXITSERVER_ACK, strlen(SPOOL_EXITSERVER_ACK));
         }
-        g_spool.in_exitserver = false;
+        s_spool.in_exitserver = false;
     } else if (spool_starts(l, "%%BeginProcSet:")) {
-        if (g_spool.job_procset_count < SPOOL_PROCSETS_MAX)
-            snprintf(g_spool.job_procsets[g_spool.job_procset_count++], SPOOL_PROCSET_NAME, "%s", spool_value(l));
+        if (s_spool.job_procset_count < SPOOL_PROCSETS_MAX)
+            snprintf(s_spool.job_procsets[s_spool.job_procset_count++], SPOOL_PROCSET_NAME, "%s", spool_value(l));
     } else if (spool_starts(l, "%%Page:")) {
-        g_spool.pages++;
+        s_spool.pages++;
     } else if (spool_starts(l, "%!")) {
         // DSC: the header's keyword names what the file is; queries and
         // exitserver jobs print nothing
         const char *kw = strchr(l, ' ');
         bool special = kw && (spool_starts(kw + 1, "Query") || spool_starts(kw + 1, "ExitServer"));
-        g_spool.header_seen = true;
+        s_spool.header_seen = true;
         if (!special)
-            g_spool.header_document = true;
-    } else if (l[0] != '%' && l[0] != '\0' && !g_spool.in_exitserver) {
-        g_spool.content_seen = true;
+            s_spool.header_document = true;
+    } else if (l[0] != '%' && l[0] != '\0' && !s_spool.in_exitserver) {
+        s_spool.content_seen = true;
     }
 }
 
 // Ends the line being read.
 static void spool_end_line(void) {
-    g_spool.line[g_spool.line_len] = '\0';
-    spool_line(g_spool.line);
-    g_spool.line_len = 0;
+    s_spool.line[s_spool.line_len] = '\0';
+    spool_line(s_spool.line);
+    s_spool.line_len = 0;
 }
 
 // Reads the job's bytes line by line (CR, LF or both end a line).
@@ -933,60 +933,60 @@ static void spool_scan(const uint8_t *data, size_t len) {
             spool_end_line();
             continue;
         }
-        if (g_spool.line_len < SPOOL_LINE_MAX - 1)
-            g_spool.line[g_spool.line_len++] = c;
+        if (s_spool.line_len < SPOOL_LINE_MAX - 1)
+            s_spool.line[s_spool.line_len++] = c;
     }
 }
 
 // Forgets the job's scan; the output stays readable.
 static void spool_release(void) {
     spool_disarm();
-    g_spool.state = SPOOL_IDLE;
-    g_spool.line_len = 0;
-    g_spool.query = SQ_NONE;
-    byteq_clear(&g_spool.answer);
-    g_spool.in_exitserver = false;
-    g_spool.exitserver = false;
-    g_spool.job_procset_count = 0;
-    g_spool.header_seen = false;
-    g_spool.header_document = false;
-    g_spool.content_seen = false;
-    g_spool.pages = 0;
+    s_spool.state = SPOOL_IDLE;
+    s_spool.line_len = 0;
+    s_spool.query = SQ_NONE;
+    byteq_clear(&s_spool.answer);
+    s_spool.in_exitserver = false;
+    s_spool.exitserver = false;
+    s_spool.job_procset_count = 0;
+    s_spool.header_seen = false;
+    s_spool.header_document = false;
+    s_spool.content_seen = false;
+    s_spool.pages = 0;
 }
 
 // The poll tick: the outstanding request's event.
 static void spool_poll_cb(void *source, uint64_t data) {
     (void)source;
     (void)data;
-    switch (g_spool.state) {
+    switch (s_spool.state) {
     case SPOOL_OPENING:
-        g_spool.state = SPOOL_READY;
-        LOG(2, "laserwriter: job %u started (spool only)", (unsigned)g_spool.job_id);
+        s_spool.state = SPOOL_READY;
+        LOG(2, "laserwriter: job %u started (spool only)", (unsigned)s_spool.job_id);
         spool_notify(LASERWRITER_EVENT_OPENED);
         break;
     case SPOOL_FEEDING:
-        g_spool.state = SPOOL_READY;
+        s_spool.state = SPOOL_READY;
         spool_notify(LASERWRITER_EVENT_FED);
         break;
     case SPOOL_FINISHING: {
-        if (g_spool.line_len)
+        if (s_spool.line_len)
             spool_end_line(); // a last line without its newline
-        bool document = g_spool.header_document || (!g_spool.header_seen && g_spool.content_seen);
-        if (g_spool.exitserver) {
+        bool document = s_spool.header_document || (!s_spool.header_seen && s_spool.content_seen);
+        if (s_spool.exitserver) {
             // What the job defined stays with the printer
-            for (unsigned i = 0; i < g_spool.job_procset_count && g_spool.procset_count < SPOOL_PROCSETS_MAX; i++)
-                if (!spool_procset_installed(g_spool.job_procsets[i]))
-                    snprintf(g_spool.procsets[g_spool.procset_count++], SPOOL_PROCSET_NAME, "%s",
-                             g_spool.job_procsets[i]);
+            for (unsigned i = 0; i < s_spool.job_procset_count && s_spool.procset_count < SPOOL_PROCSETS_MAX; i++)
+                if (!spool_procset_installed(s_spool.job_procsets[i]))
+                    snprintf(s_spool.procsets[s_spool.procset_count++], SPOOL_PROCSET_NAME, "%s",
+                             s_spool.job_procsets[i]);
             document = false;
         }
         if (document) {
-            g_spool.documents++;
-            g_spool.last_pages = g_spool.pages;
+            s_spool.documents++;
+            s_spool.last_pages = s_spool.pages;
         }
-        snprintf(g_spool.last_outcome, sizeof g_spool.last_outcome, "ok");
-        LOG(2, "laserwriter: job %u complete (spool only: %s, %u pages)", (unsigned)g_spool.job_id,
-            document ? "a document" : "no document", (unsigned)g_spool.pages);
+        snprintf(s_spool.last_outcome, sizeof s_spool.last_outcome, "ok");
+        LOG(2, "laserwriter: job %u complete (spool only: %s, %u pages)", (unsigned)s_spool.job_id,
+            document ? "a document" : "no document", (unsigned)s_spool.pages);
         spool_release();
         spool_notify(LASERWRITER_EVENT_FINISHED);
         break;
@@ -1006,87 +1006,87 @@ void laserwriter_job_register_timers(struct atalk_conn *conn) {
 }
 
 void laserwriter_job_set_listener(laserwriter_listener_t fn, void *ctx) {
-    g_spool.listener = fn;
-    g_spool.listener_ctx = ctx;
+    s_spool.listener = fn;
+    s_spool.listener_ctx = ctx;
 }
 
 bool laserwriter_job_begin(struct atalk_conn *conn, uint32_t job_id) {
-    if (g_spool.state != SPOOL_IDLE)
+    if (s_spool.state != SPOOL_IDLE)
         laserwriter_job_abort();
     spool_release();
-    g_spool.conn = conn;
-    g_spool.job_id = job_id;
-    g_spool.state = SPOOL_OPENING;
+    s_spool.conn = conn;
+    s_spool.job_id = job_id;
+    s_spool.state = SPOOL_OPENING;
     spool_arm();
     return true;
 }
 
 struct atalk_conn *laserwriter_job_conn(void) {
-    return g_spool.conn;
+    return s_spool.conn;
 }
 
 void laserwriter_job_unplug(struct atalk_conn *conn) {
-    if (g_spool.conn == conn) {
+    if (s_spool.conn == conn) {
         spool_disarm();
-        g_spool.conn = NULL;
+        s_spool.conn = NULL;
     }
 }
 
 bool laserwriter_job_active(void) {
-    return g_spool.state != SPOOL_IDLE;
+    return s_spool.state != SPOOL_IDLE;
 }
 
 bool laserwriter_job_ready(void) {
-    return g_spool.state == SPOOL_READY;
+    return s_spool.state == SPOOL_READY;
 }
 
 bool laserwriter_job_finishing(void) {
-    return g_spool.state == SPOOL_FINISHING;
+    return s_spool.state == SPOOL_FINISHING;
 }
 
 bool laserwriter_job_feed(uint32_t sequence, const uint8_t *data, size_t len) {
     (void)sequence;
-    if (g_spool.state != SPOOL_READY) {
-        LOG(1, "laserwriter: job %u: feed while not ready (state %d)", (unsigned)g_spool.job_id, (int)g_spool.state);
+    if (s_spool.state != SPOOL_READY) {
+        LOG(1, "laserwriter: job %u: feed while not ready (state %d)", (unsigned)s_spool.job_id, (int)s_spool.state);
         return false;
     }
     if (data && len)
         spool_scan(data, len);
-    g_spool.state = SPOOL_FEEDING;
+    s_spool.state = SPOOL_FEEDING;
     spool_arm();
     return true;
 }
 
 size_t laserwriter_job_read_output(uint8_t *buf, size_t cap) {
-    return buf ? byteq_read(&g_spool.output, buf, cap) : 0;
+    return buf ? byteq_read(&s_spool.output, buf, cap) : 0;
 }
 
 void laserwriter_job_discard_output(void) {
-    byteq_clear(&g_spool.output);
+    byteq_clear(&s_spool.output);
 }
 
 bool laserwriter_job_finish(void) {
-    if (g_spool.state != SPOOL_READY) {
-        LOG(1, "laserwriter: job %u: finish while not ready (state %d)", (unsigned)g_spool.job_id, (int)g_spool.state);
+    if (s_spool.state != SPOOL_READY) {
+        LOG(1, "laserwriter: job %u: finish while not ready (state %d)", (unsigned)s_spool.job_id, (int)s_spool.state);
         return false;
     }
-    g_spool.state = SPOOL_FINISHING;
+    s_spool.state = SPOOL_FINISHING;
     spool_arm();
     return true;
 }
 
 void laserwriter_job_abort(void) {
-    if (g_spool.state == SPOOL_IDLE)
+    if (s_spool.state == SPOOL_IDLE)
         return;
-    LOG(2, "laserwriter: job %u abandoned mid-job", (unsigned)g_spool.job_id);
-    snprintf(g_spool.last_outcome, sizeof g_spool.last_outcome, "abandoned");
+    LOG(2, "laserwriter: job %u abandoned mid-job", (unsigned)s_spool.job_id);
+    snprintf(s_spool.last_outcome, sizeof s_spool.last_outcome, "abandoned");
     spool_release();
-    byteq_clear(&g_spool.output); // no reader
+    byteq_clear(&s_spool.output); // no reader
 }
 
 void laserwriter_job_status(char *out, size_t cap) {
     if (out && cap)
-        snprintf(out, cap, "%s", g_spool.state == SPOOL_IDLE ? "status: idle" : SPOOL_STATUS_BUSY);
+        snprintf(out, cap, "%s", s_spool.state == SPOOL_IDLE ? "status: idle" : SPOOL_STATUS_BUSY);
 }
 
 uint32_t laserwriter_job_pages(void) {
@@ -1094,21 +1094,21 @@ uint32_t laserwriter_job_pages(void) {
 }
 
 uint32_t laserwriter_job_documents(void) {
-    return g_spool.documents;
+    return s_spool.documents;
 }
 
 uint32_t laserwriter_job_last_pages(void) {
-    return g_spool.last_pages;
+    return s_spool.last_pages;
 }
 
 const char *laserwriter_job_last_outcome(void) {
-    return g_spool.last_outcome;
+    return s_spool.last_outcome;
 }
 
 // A new printer: nothing stays installed.
 void laserwriter_printer_retire(void) {
     laserwriter_job_abort();
-    g_spool.procset_count = 0;
+    s_spool.procset_count = 0;
 }
 
 // The interpreter's counters: a spooler has none.

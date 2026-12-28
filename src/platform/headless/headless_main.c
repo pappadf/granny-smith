@@ -60,11 +60,11 @@
 // startup from --shared-dir or $GS_SHARED_DIR.  The path literal lives here in
 // the platform layer, never in src/core (PR #69): core only ever executes the
 // tree operation it is handed.  Empty means "no default volume".
-static char g_shared_dir[PATH_MAX];
+static char s_shared_dir[PATH_MAX];
 
 // Where the LaserWriter's documents land, from --print-dir or $GS_PRINT_DIR.
 // Empty means "no directory": a finished job is logged and dropped.
-static char g_print_dir[PATH_MAX];
+static char s_print_dir[PATH_MAX];
 
 // The console name of a printer: its file-name slug, else its display name
 // in lower case ("laserwriter").
@@ -81,11 +81,11 @@ static void hl_print_who(char *out, size_t cap, const char *printer, const char 
 // the path written in `path`, or false with the reason printed.
 static bool hl_print_write(const char *who, const char *name, const void *data, size_t len, char *path,
                            size_t path_cap) {
-    if (mkdir(g_print_dir, 0755) != 0 && errno != EEXIST) {
-        printf("%s: cannot create print directory %s: %s\n", who, g_print_dir, strerror(errno));
+    if (mkdir(s_print_dir, 0755) != 0 && errno != EEXIST) {
+        printf("%s: cannot create print directory %s: %s\n", who, s_print_dir, strerror(errno));
         return false;
     }
-    snprintf(path, path_cap, "%s/%s", g_print_dir, name);
+    snprintf(path, path_cap, "%s/%s", s_print_dir, name);
     FILE *f = fopen(path, "wb");
     if (!f) {
         printf("%s: cannot write %s: %s\n", who, path, strerror(errno));
@@ -104,7 +104,7 @@ static bool hl_print_write(const char *who, const char *name, const void *data, 
 void printer_sink_document(const printer_document_t *doc) {
     char who[64];
     hl_print_who(who, sizeof who, doc->printer, doc->slug);
-    if (!g_print_dir[0]) {
+    if (!s_print_dir[0]) {
         printf("%s: job %u '%s' (%u pages) discarded: no --print-dir\n", who, (unsigned)doc->job_id, doc->title,
                (unsigned)doc->pages);
         return;
@@ -125,7 +125,7 @@ void printer_sink_document(const printer_document_t *doc) {
 void printer_sink_capture(const printer_capture_t *cap) {
     char who[64];
     hl_print_who(who, sizeof who, cap->printer, cap->slug);
-    if (!g_print_dir[0]) {
+    if (!s_print_dir[0]) {
         printf("%s: job %u input (%zu bytes) discarded: no --print-dir\n", who, (unsigned)cap->job_id, cap->len);
         return;
     }
@@ -177,22 +177,22 @@ static void install_signal(int sig, void (*handler)(int)) {
 // diagnostics and pauses the machine (debug.c diagnose_and_halt) so it can be
 // examined on the spot; it does not stop a script, which would otherwise run
 // on and pass.  So the run's exit status carries it.
-static unsigned g_assert_failures;
+static unsigned s_assert_failures;
 
 static void headless_failure_hook(const char *kind, const char *expr, const char *file, int line, const char *func) {
     (void)expr, (void)func;
     if (strcmp(kind, "assertion") != 0)
         return; // GS_UNIMPLEMENTED: a gap in the model, reported, not a failed invariant
-    g_assert_failures++;
-    fprintf(stderr, "headless: assertion %u failed at %s:%d -- this run will exit non-zero\n", g_assert_failures,
+    s_assert_failures++;
+    fprintf(stderr, "headless: assertion %u failed at %s:%d -- this run will exit non-zero\n", s_assert_failures,
             file ? file : "<unknown>", line);
 }
 
 // The exit status: the scripts' own (`script_rc`, from script= and
 // --script-stdin), or 3 if any assertion failed.
 static int headless_exit_code(int script_rc) {
-    if (g_assert_failures) {
-        fprintf(stderr, "headless: %u assertion failure(s) this run\n", g_assert_failures);
+    if (s_assert_failures) {
+        fprintf(stderr, "headless: %u assertion failure(s) this run\n", s_assert_failures);
         if (script_rc == 0)
             return 3;
     }
@@ -227,34 +227,34 @@ int platform_quit(void) {
 #define HL_DRIVE_ARG_MAX 512 // the longest drive= argument (bay:type:image)
 #define HL_MBX_RING      (64u << 10)
 
-static mailbox_t g_mbx;
-static uint8_t g_mbx_region[GS_MBX_ALIGN + GS_MBX_CTRL_WORDS * 4u + 2 * HL_MBX_RING];
-static mailbox_client_t g_cli;
-static int g_framed = 0; // --framed: @event / @end lines on stdout
-static int g_io_sync = 0; // --io=sync: no I/O worker
-static uint32_t g_foreground_job = 0; // the statement in flight (its request id)
-static uint32_t g_foreground_client = 0;
+static mailbox_t s_mbx;
+static uint8_t s_mbx_region[GS_MBX_ALIGN + GS_MBX_CTRL_WORDS * 4u + 2 * HL_MBX_RING];
+static mailbox_client_t s_cli;
+static int s_framed = 0; // --framed: @event / @end lines on stdout
+static int s_io_sync = 0; // --io=sync: no I/O worker
+static uint32_t s_foreground_job = 0; // the statement in flight (its request id)
+static uint32_t s_foreground_client = 0;
 
 // Core events (event.h): with --framed each one is a line a client can
 // parse; otherwise they are silent here (the REPL prints its own state).
 void event_emit(event_kind_t kind, const char *json) {
-    if (!g_framed)
+    if (!s_framed)
         return;
     printf("@event %u %s\n", (unsigned)kind, json);
     fflush(stdout);
 }
 
 uint32_t platform_current_client(void) {
-    return mailbox_current_client(&g_mbx);
+    return mailbox_current_client(&s_mbx);
 }
 
 static void hl_mailbox_init(void) {
-    if (!mailbox_init(&g_mbx, g_mbx_region, HL_MBX_RING, HL_MBX_RING, object_eval)) {
+    if (!mailbox_init(&s_mbx, s_mbx_region, HL_MBX_RING, HL_MBX_RING, object_eval)) {
         fprintf(stderr, "headless: mailbox init failed\n");
         exit(1);
     }
-    mailbox_client_init(&g_cli, &g_mbx);
-    mailbox_set_ready(&g_mbx);
+    mailbox_client_init(&s_cli, &s_mbx);
+    mailbox_set_ready(&s_mbx);
 }
 
 // The daemon's pacing (--speed=, scheduler.mode / speed / max_speed): host
@@ -335,7 +335,7 @@ bool hl_pump_once(void) {
     }
     bool did = hl_run_frame();
     log_files_poll(); // a log file's buffer reaches the file, running or not
-    if (mailbox_drain(&g_mbx, 0, NULL) > 0)
+    if (mailbox_drain(&s_mbx, 0, NULL) > 0)
         did = true;
     if (job_layer_has_work())
         did = true;
@@ -360,7 +360,7 @@ static void hl_print_log_record(const char *json) {
         value_free(&rec);
         return;
     }
-    if (g_framed) {
+    if (s_framed) {
         bool forward = strcmp(event, "output") == 0;
         for (size_t i = 0; !forward && i < GS_ARRAY_LEN(annotations); i++)
             forward = strcmp(event, annotations[i]) == 0;
@@ -399,13 +399,13 @@ static bool hl_take_events(uint32_t id, int *rc) {
     static uint8_t buf[128u << 10];
     uint32_t len, kind;
     bool got = false;
-    while ((kind = mailbox_client_take(&g_cli, buf, sizeof buf, &len)) != 0) {
+    while ((kind = mailbox_client_take(&s_cli, buf, sizeof buf, &len)) != 0) {
         if (kind == GS_MBX_EVT_RESULT) {
             if (id && RD_LE32(buf + 4 * GS_MBX_RESULT_ID) == id) {
                 *rc = RD_LE32(buf + 4 * GS_MBX_RESULT_OK) ? 0 : -1;
                 got = true;
             }
-        } else if (kind == GS_MBX_EVT_PROGRESS && g_framed && len < sizeof buf) {
+        } else if (kind == GS_MBX_EVT_PROGRESS && s_framed && len < sizeof buf) {
             uint32_t n = RD_LE32(buf + 4 * GS_MBX_EVENT_JSON_LEN);
             char *json = (char *)buf + 4 * GS_MBX_EVENT_WORDS;
             if (4 * GS_MBX_EVENT_WORDS + n < sizeof buf) {
@@ -431,8 +431,8 @@ static bool hl_take_events(uint32_t id, int *rc) {
 // boot) is the user's to stop too.
 static void hl_interrupt(uint32_t client) {
     scheduler_t *s = system_scheduler();
-    if (g_foreground_job && g_foreground_client == client) {
-        job_cancel(client, g_foreground_job);
+    if (s_foreground_job && s_foreground_client == client) {
+        job_cancel(client, s_foreground_job);
         return;
     }
     if (s && !scheduler_stop_owned(s, client))
@@ -453,13 +453,13 @@ static void hl_honour_sigterm(void) {
 
 // Runs one statement as a job and waits for its result (headless.h).
 int hl_run_statement(uint32_t client, const char *src) {
-    uint32_t id = mailbox_client_script(&g_cli, client, src, strlen(src));
+    uint32_t id = mailbox_client_script(&s_cli, client, src, strlen(src));
     if (!id) {
         printf("error: statement too long for the mailbox\n");
         return -1;
     }
-    g_foreground_job = id;
-    g_foreground_client = client;
+    s_foreground_job = id;
+    s_foreground_client = client;
     double last_heartbeat = host_time_ms();
     uint64_t start_instr = cpu_instr_count();
     bool cancelled_for_quit = false; // `quit` or SIGTERM: the job was cancelled
@@ -498,8 +498,8 @@ int hl_run_statement(uint32_t client, const char *src) {
         if (!did && !running)
             usleep(1000);
     }
-    g_foreground_job = 0;
-    if (g_framed) {
+    s_foreground_job = 0;
+    if (s_framed) {
         printf("@end %s\n", rc == 0 ? "ok" : "error");
         fflush(stdout);
     }
@@ -891,8 +891,8 @@ static void print_prompt(void) {
 // the other two sit in stdio's buffer, where poll() on the descriptor cannot
 // see them -- they ran only when more input arrived.  Here the buffer is
 // ours, so a complete line in it is taken before the descriptor is waited on.
-static line_reader_t g_stdin_rd = {.fd = STDIN_FILENO};
-static stmt_pump_t g_repl = {.flags = STMT_PROMPT, .run = run_stdin_statement};
+static line_reader_t s_stdin_rd = {.fd = STDIN_FILENO};
+static stmt_pump_t s_repl = {.flags = STMT_PROMPT, .run = run_stdin_statement};
 
 // Poll for shell input (called from the main loop, which passes how long it
 // may wait): one line through the stream reader, with the continuation
@@ -900,22 +900,22 @@ static stmt_pump_t g_repl = {.flags = STMT_PROMPT, .run = run_stdin_statement};
 static bool repl_poll(int timeout_ms) {
     const char *line;
     size_t len;
-    int r = line_reader_next(&g_stdin_rd, &line, &len);
+    int r = line_reader_next(&s_stdin_rd, &line, &len);
     if (r == 0) {
-        bool ended = g_stdin_rd.eof || g_stdin_rd.lost;
+        bool ended = s_stdin_rd.eof || s_stdin_rd.lost;
         if (!ended)
-            line_reader_fill(&g_stdin_rd, timeout_ms);
+            line_reader_fill(&s_stdin_rd, timeout_ms);
         else if (timeout_ms > 0)
             usleep((useconds_t)timeout_ms * 1000); // no input will come: the caller's idle wait
-        r = line_reader_next(&g_stdin_rd, &line, &len);
+        r = line_reader_next(&s_stdin_rd, &line, &len);
         // The end of input closes any statement still open
-        if (r == 0 && !ended && (g_stdin_rd.eof || g_stdin_rd.lost))
-            stmt_pump_end(&g_repl);
+        if (r == 0 && !ended && (s_stdin_rd.eof || s_stdin_rd.lost))
+            stmt_pump_end(&s_repl);
     }
     if (r < 0)
-        stmt_pump_too_long(&g_repl);
+        stmt_pump_too_long(&s_repl);
     else if (r > 0)
-        stmt_pump_line(&g_repl, line, len);
+        stmt_pump_line(&s_repl, line, len);
     return r != 0;
 }
 
@@ -1303,12 +1303,12 @@ int main(int argc, char *argv[]) {
         return hl_calibrate();
     if (a.daemon_mode)
         a.quiet = 1; // suppress banner in daemon mode
-    g_io_sync = a.io_sync; // no I/O worker: writes run inline, byte-identical (a bisecting aid)
-    g_framed = a.framed; // core events as `@event` lines, `@end` after each statement
+    s_io_sync = a.io_sync; // no I/O worker: writes run inline, byte-identical (a bisecting aid)
+    s_framed = a.framed; // core events as `@event` lines, `@end` after each statement
     if (a.shared_dir)
-        snprintf(g_shared_dir, sizeof(g_shared_dir), "%s", a.shared_dir);
+        snprintf(s_shared_dir, sizeof(s_shared_dir), "%s", a.shared_dir);
     if (a.print_dir)
-        snprintf(g_print_dir, sizeof(g_print_dir), "%s", a.print_dir);
+        snprintf(s_print_dir, sizeof(s_print_dir), "%s", a.print_dir);
     if (a.cycles_text)
         s_max_cycles = strtoull(a.cycles_text, NULL, 10);
     uint32_t ram_kb = a.ram_text ? (uint32_t)strtoul(a.ram_text, NULL, 10) : 0;
@@ -1403,7 +1403,7 @@ int main(int argc, char *argv[]) {
     // output is a function of the guest alone); a recording needs a path
     recorder_set_platform_defaults(true, NULL);
     recorder_settings()->threaded = !a.recorder_inline;
-    if (!g_io_sync && !io_worker_start(256u << 10))
+    if (!s_io_sync && !io_worker_start(256u << 10))
         fprintf(stderr, "headless: I/O worker could not be started; writes run inline\n");
 
     // Apply --var definitions (after core_init): `vars.NAME` in a script.
@@ -1441,21 +1441,21 @@ int main(int argc, char *argv[]) {
 
     // $GS_SHARED_DIR is the fallback for --shared-dir, so a CI job can turn the
     // default volume on without touching every invocation.
-    if (!g_shared_dir[0]) {
+    if (!s_shared_dir[0]) {
         const char *env_dir = getenv("GS_SHARED_DIR");
         if (env_dir && *env_dir)
-            snprintf(g_shared_dir, sizeof(g_shared_dir), "%s", env_dir);
+            snprintf(s_shared_dir, sizeof(s_shared_dir), "%s", env_dir);
     }
-    system_set_default_share(g_shared_dir); // the network publishes it now, for every machine
+    system_set_default_share(s_shared_dir); // the network publishes it now, for every machine
 
     // $GS_PRINT_DIR is the fallback for --print-dir.  A directory without the
     // interpreter linked would never receive anything; say so up front.
-    if (!g_print_dir[0]) {
+    if (!s_print_dir[0]) {
         const char *env_dir = getenv("GS_PRINT_DIR");
         if (env_dir && *env_dir)
-            snprintf(g_print_dir, sizeof(g_print_dir), "%s", env_dir);
+            snprintf(s_print_dir, sizeof(s_print_dir), "%s", env_dir);
     }
-    if (g_print_dir[0] && !atalk_printer_has_interpreter())
+    if (s_print_dir[0] && !atalk_printer_has_interpreter())
         fprintf(stderr,
                 "warning: --print-dir set but this build has no PostScript interpreter (build with PLATEN=1)\n");
 
