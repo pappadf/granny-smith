@@ -9,9 +9,18 @@ keyboard; the keyboards themselves are
 [adb.md](../../reference/hardware/adb.md) and the Lisa's COPS
 ([cops.md](../../reference/machines/lisa/cops.md)).
 
-## 1. Responsibilities and design
+## 1. Responsibilities & design
+
+`host_input.c` is the machine's one entry for host input. It owns the
+`machine.input.keyboard` object and the pacing of typed keys, which run as
+saved scheduler events; it logs key and pointer input; and it routes host
+key and mouse updates (`system_keyboard_update`, `system_mouse_update`,
+`system_mouse_move`) to whichever keyboard and mouse the machine has, ADB
+or not. Mouse automation and the debugger's mouse trace are `host_mouse.c`
+([mouse_control.md](peripherals/mouse_control.md)).
 
 ### 1.1 ADB raw key codes
+
 They equal the *Inside Macintosh* Vol V virtual key codes for every key except
 the arrows (raw `$3B`–`$3E` left/right/down/up, virtual `$7B`–`$7E`) and the
 right-hand modifiers (raw `$7B`–`$7D`); names resolve to the raw codes, so
@@ -21,46 +30,17 @@ The Plus keyboard (`keyboard_update()`) accepts ADB key codes (the arrows by
 either code) and translates them to Mac Plus raw transition bytes. The Plus
 has no Escape key: it sends `$6B` for `$35` as a convenience.
 
-## 2. Object-model surface
+## 2. Key types & files
 
-### 2.1 `machine.input.keyboard`
-
-`machine.input.keyboard` is a **per-machine object** (`src/core/host_input.c`),
-built by `system_create` and torn down with the machine. It has to be: `type`
-paces its key transitions as scheduler events, and a scheduler source must be
-constructed with the machine, registered as an event type at construction
-so a checkpoint with typing in flight can restore, and
-forgotten in the machine's teardown. It works the same on every machine:
-ADB Macs, the Plus and the Lisa.
-
-It exposes five methods:
-
-| Method | What it takes |
+| File | Holds |
 |---|---|
-| `press(key)` | one tap (down + up) |
-| `down(key)` / `up(key)` | the two halves, for chords that hold a modifier |
-| `type(text)` | a short line of text on a US layout |
-| `raw(byte)` | one byte in the machine's own keyboard encoding |
+| `src/core/host_input.c`, `host_input.h` | `host_input_t`, the `machine.input` nodes, typed-key pacing, the input log, the routing to the machine's keyboard and mouse |
+| `src/core/host_keys.c`, `host_keys.h` | the key-name, DOM-code and character tables |
+| `src/core/host_mouse.c` | host mouse automation and the mouse trace |
 
-`key` is either a **name** — `"return"`, `"tab"`, `"space"`, `"escape"`,
-`"delete"`, `"up"`/`"down"`/`"left"`/`"right"`, `"command"`, `"shift"`,
-`"option"`, `"control"`, `"capslock"`, `"forwarddelete"`, `"help"` — any
-DOM `KeyboardEvent.code` matched case-insensitively (`"f8"`, `"pagedown"`,
-`"home"`, `"numpad5"`), or an **ADB keycode integer** (`0x2E` for `m`), and a
-single character (`"m"`, `"7"`, `";"`) resolves to its key. `"delete"` is
-the Mac's Delete key (Backspace, `$33`), not the DOM's forward Delete. The
-names, the DOM codes and the typed characters all come from one table in
-`src/core/host_keys.c` (`host_keymap_name_to_adb()`), so any key the web UI
-can press, a script can name.
+## 3. Behaviour
 
-An integer means **the same key on every machine**: key identity across the
-model is the ADB raw keycode (`system_input_key`), names
-are resolved once above the machine, and each machine translates from
-there — the Plus to M0110A wire codes, the Lisa to COPS keycodes
-(`lisa_keymap.c`). A key this keyboard has not got is an error rather than a
-substitution, so pressing `"control"` on a Lisa says so.
-
-### 2.2 The browser host
+### 3.1 The browser host
 
 The web build's keyboard takes the same path on every machine
 (`src/core/host_keys.c`): DOM `KeyboardEvent.code` → ADB raw keycode →
@@ -127,13 +107,66 @@ has landed after roughly 8·*n* ms of guest time.
 A guest may not agree with the ADB keycode a name resolves to; when it
 disagrees, press the keycode.
 
-## 3. Checkpointing
+## 4. Object-model / shell surface
+
+### 4.1 `machine.input.keyboard`
+
+`machine.input.keyboard` is a **per-machine object** (`src/core/host_input.c`),
+built by `system_create` and torn down with the machine. It has to be: `type`
+paces its key transitions as scheduler events, and a scheduler source must be
+constructed with the machine, registered as an event type at construction
+so a checkpoint with typing in flight can restore, and
+forgotten in the machine's teardown. It works the same on every machine:
+ADB Macs, the Plus and the Lisa.
+
+It exposes five methods:
+
+| Method | What it takes |
+|---|---|
+| `press(key)` | one tap (down + up) |
+| `down(key)` / `up(key)` | the two halves, for chords that hold a modifier |
+| `type(text)` | a short line of text on a US layout |
+| `raw(byte)` | one byte in the machine's own keyboard encoding |
+
+`key` is either a **name** — `"return"`, `"tab"`, `"space"`, `"escape"`,
+`"delete"`, `"up"`/`"down"`/`"left"`/`"right"`, `"command"`, `"shift"`,
+`"option"`, `"control"`, `"capslock"`, `"forwarddelete"`, `"help"` — any
+DOM `KeyboardEvent.code` matched case-insensitively (`"f8"`, `"pagedown"`,
+`"home"`, `"numpad5"`), or an **ADB keycode integer** (`0x2E` for `m`), and a
+single character (`"m"`, `"7"`, `";"`) resolves to its key. `"delete"` is
+the Mac's Delete key (Backspace, `$33`), not the DOM's forward Delete. The
+names, the DOM codes and the typed characters all come from one table in
+`src/core/host_keys.c` (`host_keymap_name_to_adb()`), so any key the web UI
+can press, a script can name.
+
+An integer means **the same key on every machine**: key identity across the
+model is the ADB raw keycode (`system_input_key`), names
+are resolved once above the machine, and each machine translates from
+there — the Plus to M0110A wire codes, the Lisa to COPS keycodes
+(`lisa_keymap.c`). A key this keyboard has not got is an error rather than a
+substitution, so pressing `"control"` on a Lisa says so.
+
+## 5. Checkpointing
 
 Typing in flight is scheduler events, restored with the machine's
 scheduler; the pacing reads the last pending instant off the scheduler
 (`scheduler_last_event_ns`), so nothing else needs saving.
 
-## 4. See also
+The input object's `typed` event is saved; the debugger's mouse `trace`
+event is not.
+
+## 6. Testing
+
+- `tests/unit/suites/host_keys` checks the tables; `keyboard`,
+  `lisa_keymap` and `mouse_button` the machines' devices behind them.
+- `keyboard-arrows`, `input-node-label` and `mouse-trace` drive the
+  object surface on running machines.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
 
 - [mouse_control.md](peripherals/mouse_control.md) — host mouse input.
 - [adb.md](peripherals/adb.md) — the ADB devices the keys reach.
