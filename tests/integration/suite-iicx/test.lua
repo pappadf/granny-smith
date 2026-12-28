@@ -444,6 +444,7 @@ local function row_iicx_24ac_32bit()
     machine.scheduler.run(600000000)
     assert(machine.memory.peek.b(0xCB2) == 1, "iicx-24ac-32bit: not in 32-bit addressing")
     assert(machine.memory.peek.l(0x824) == 0xF9000000, F"iicx-24ac-32bit: ScrnBase ${machine.memory.peek.l(0x824):08x}")
+    -- golden-collision-ok: iicx-7.1-640x480x8-24ac-32bit-finder.png iicx-7.1-640x480x8-24ac-finder-640x480-8bpp.png — the desktop is the same in either addressing mode; MMU32Bit and ScrnBase above tell the rows apart
     mac.check("goldens/iicx-7.1-640x480x8-24ac-32bit-finder.png")
     mac.report_perf("suite-iicx/iicx-24ac-32bit", machine.scheduler.instr_count)
 end
