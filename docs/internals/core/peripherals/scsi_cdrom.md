@@ -308,12 +308,12 @@ generic SCSI-2 table, which differs on the last row:
 Page control `1 1` returns default values: Sony, *CDU-541 CD-ROM Drive
 SCSI Interface Manual* (March 1990), Table 5-5. Saved values are not
 rejected. ANSI X3.131-1986 (SCSI-1) has no page control field at all; ANSI
-X3.131-1994 (SCSI-2) §3.8.2.10.4 requires a rejection when saved values are
+X3.131-1994 (SCSI-2) §8.2.10.4 requires a rejection when saved values are
 unimplemented (SAVING PARAMETERS NOT SUPPORTED), but that does not apply to
 the SONY SCSI-1 family this drive belongs to, whose INQUIRY reports ANSI
 version `0x01` (the SCSI-2 families report `0x02`, §3.1.1).
 
-**Changeable values (PC=1)**, §3.5.2.3.2 verbatim: "The page requested will be
+**Changeable values (PC=1)**, §5.2.3.2 verbatim: "The page requested will be
 returned with the bits that are allowed to be changed set to one. Parameters
 that are not changeable will be set to zero. If any part of a field is
 changeable all bits in that field are set to one. The page descriptor as
@@ -322,7 +322,7 @@ changeable within the page."
 
 So a page with nothing changeable is **returned with a zero body**, not omitted.
 
-**Block descriptor and PC**, §3.5.2.3: "The default block length is 2048 and is
+**Block descriptor and PC**, §5.2.3: "The default block length is 2048 and is
 returned if default values are requested. The current block length is returned
 if current values are requested. A block length of `FFh FFh FFh` is returned if
 changeable values are requested." Block length *is* changeable on this drive
@@ -509,7 +509,7 @@ with the first track on the medium". We take the lenient reading: a starting tra
 as it does in an Apple `0xC1` request.
 
 **TOC data length** is the length *available*, not the length transferred
-(X3.131-1994 Table 261; CDU-541 §3.5.2.24). It does not shrink when the allocation
+(X3.131-1994 Table 261; CDU-541 §5.2.24). It does not shrink when the allocation
 length truncates the response — that is how the initiator learns there is more
 to ask for — but it does follow the request: `0xAA` yields one descriptor, so 10
 rather than 18.
@@ -601,7 +601,7 @@ The CDU-8002 supports five standard mode pages plus the Apple vendor page. All p
 | 3 | Read Retry Count | `0x00` |
 | 4-7 | Reserved | `0x00` |
 
-The read retry count is the drive's default, zero: §3.5.3.1.1, in prose
+The read retry count is the drive's default, zero: §5.3.1.1, in prose
 because Table 5-33 is a scanned image: "The read retry count field
 specifies the number of times that the controller will attempt its read
 recovery algorithm. **The default value is zero.**"
@@ -639,13 +639,13 @@ Return all zeros — the emulator does not disconnect/reconnect.
 | 3 | Verify Retry Count | `0x00` |
 | 4-7 | Reserved | `0x00` |
 
-Same structure as page 0x01 but for VERIFY command error handling — §3.5.3.1.3:
+Same structure as page 0x01 but for VERIFY command error handling — §5.3.1.3:
 "The implementation of error recovery procedures for verification operations is
 the same as for read operations on CD-ROM devices."
 
 > **Inferred, not read.** Table 5-41 is a scanned image in the OCR, so the field
 > layout above comes from that sentence plus page 0x01's table, not from the
-> page 0x07 table itself. ANSI X3.131-1994 (SCSI-2) §3.9.3.3.8 gives page 07h a
+> page 0x07 table itself. ANSI X3.131-1994 (SCSI-2) §9.3.3.8 gives page 07h a
 > parameter length of `0Ah` rather than the `06h` used here; this drive declares
 > ANSI version `0x01` (SCSI-1) in INQUIRY and predates that standard by four
 > years, so the manual's structure is followed.
@@ -727,7 +727,7 @@ This page is the **primary authentication gate** for the Apple CD-ROM driver. Be
 
 When page code `0x3F` is requested, concatenate all supported pages (0x01, 0x02,
 0x07, 0x08, 0x09, 0x30) in ascending order after the mode parameter header and
-block descriptor. §3.5.2.3: "If the page code is 3Fh, all implemented pages are
+block descriptor. §5.2.3: "If the page code is 3Fh, all implemented pages are
 requested to be returned by the controller. The pages are returned in ascending
 order."
 
@@ -736,7 +736,7 @@ The drive's own list is **Table 5-47**: `01h, 02h, 07h, 08h, 09h, 3Fh`. Page
 implemented here (see §3.5.1), and "all implemented pages" includes it. Ascending
 order puts it last.
 
-**An unimplemented page code is an error, not an empty answer.** §3.5.2.3: "If the
+**An unimplemented page code is an error, not an empty answer.** §5.2.3: "If the
 page code specified is not implemented the command will be terminated with a
 CHECK CONDITION status. The sense key will be set to ILLEGAL REQUEST and the
 additional sense code set to ILLEGAL VALUE IN CDB." Page code `0x00` is the
@@ -777,7 +777,7 @@ A/UX sends MODE SELECT with the Page Format bit cleared (byte 1 bit 4 = 0) durin
 
 A/UX does not set the DBD (Disable Block Descriptors) bit in MODE SENSE requests and expects the 8-byte block descriptor to be present in the response. The SCSI-2 spec allows targets to omit the block descriptor when DBD=1, but A/UX never sets it.
 
-**Implementation:** MODE SENSE honours DBD (SCSI-2 §3.8.2.10), so A/UX, which never sets it, always gets the descriptor.
+**Implementation:** MODE SENSE honours DBD (SCSI-2 §8.2.10), so A/UX, which never sets it, always gets the descriptor.
 
 #### 3.5.5 Truncated MODE SELECT Accepted
 
@@ -902,7 +902,7 @@ READY TO READY TRANSITION in X3.131-1994 as well):
 4. **MODE SELECT from another initiator:** ASC/ASCQ `0x2A/0x00`
 
 **Media removal is NOT a unit attention condition.** It appears in neither
-§3.4.1.3's list of causes nor the drive's UNIT ATTENTION (6h) sense-code table,
+§4.1.3's list of causes nor the drive's UNIT ATTENTION (6h) sense-code table,
 which holds only `0x28`, `0x29` and `0x2A`. An empty bay is a *persistent*
 NOT READY (2h) state — the CDU-541 reports vendor code `0xB0`, "Caddy not
 inserted in drive"; `0x3A` MEDIUM NOT PRESENT does not appear anywhere in this
@@ -916,7 +916,7 @@ lets the *second* command after an eject succeed against an empty drive.
 - If any other command is received, CHECK CONDITION is returned and the condition is cleared
 - **INQUIRY does not clear UNIT ATTENTION** — it executes normally with the condition still pending
 - **START/STOP UNIT with LoEj=1** does not clear UNIT ATTENTION — it executes
-  normally (§3.4.1.3). This is a Sony extension: ANSI X3.131-1986 §3.6.1.3 exempts
+  normally (§4.1.3). This is a Sony extension: ANSI X3.131-1986 §6.1.3 exempts
   only INQUIRY and REQUEST SENSE, and says any other command "shall not be
   performed". Without the carve-out, ejecting a disc that was only just
   inserted fails, swallowed by the insert's own pending attention.

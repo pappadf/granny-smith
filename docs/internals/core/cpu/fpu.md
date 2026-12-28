@@ -229,7 +229,7 @@ The top-level entry point for type 0 instructions:
 
 1. Pre-instruction exception check (MC68882UM §6.1.4)
 2. An undefined command word takes the F-line exception before anything
-   else is touched (MC68881/MC68882UM §4.7.1.7, §3.1.1.11): an opmode
+   else is touched (MC68881/MC68882UM §4.7.1.7, §6.1.11): an opmode
    outside the defined set (`fpu_opmode_defined`; on a 68881/68882 this
    includes the 68040's FSxxx/FDxxx), and the unused class `001`
 3. Clear per-operation exception status bits in FPSR

@@ -292,10 +292,10 @@ The SE/30 routes both 5380 interrupt outputs into VIA2:
 * **IRQ** → VIA2 **CB2** (active-low).  Fires on a phase mismatch
   during DMA, the end of DMA, and a bus reset (parity is not modelled).
   The chip's /IRQ is a latch set on edges — a mismatch when REQ goes true
-  with MR.DMA set (design manual §8.5), END OF DMA becoming true (§3.7.2),
+  with MR.DMA set (design manual §8.5), END OF DMA becoming true (§8.2),
   RST — and cleared only by reading the Reset Parity/Interrupt register
-  (§3.6.9) or a chip reset; clearing MR.DMA clears the BSR's END OF DMA bit
-  (§3.6.7), not the latch.  MR.DMA itself cannot be set while BSY is false
+  (§6.9) or a chip reset; clearing MR.DMA clears the BSR's END OF DMA bit
+  (§6.7), not the latch.  MR.DMA itself cannot be set while BSY is false
   (§3.6.3).  VIA2 raises the
   SCSI bit of its IFR; the SE/30's IPL glue promotes that to IPL 2
   (plus IPL 1 from the VIA itself → level 2 effective).
@@ -522,14 +522,14 @@ by the chip emulation.
 **How the emulator drops it: the handshake, and nothing else.**
 
 A byte is transferred only when the target is asking for one.
-X3.131-1986 §3.5.1.5.1, DATA OUT: "the target shall request information by
+X3.131-1986 §5.1.5.1, DATA OUT: "the target shall request information by
 asserting REQ.  The initiator shall drive DB(7-0,P) … and assert ACK."
 REQ leads.  An initiator that drives data before it is not handshaking,
 and nothing moves.
 
-The target reaches that point in two steps, not one.  §3.5.1.5: the C/D,
+The target reaches that point in two steps, not one.  §5.1.5: the C/D,
 I/O and MSG lines "are valid for a **bus settle delay** before the
-assertion of REQ of the first handshake" — 400 ns per §3.4.7.6.  So
+assertion of REQ of the first handshake" — 400 ns per §4.7.6.  So
 `scsi_phase_data_out()` makes the phase visible immediately (an initiator
 arming a transfer must see DATA OUT) and leaves REQ false for
 `SCSI_DATA_OUT_SETTLE_CYCLES`.  The primer arrives inside that window
@@ -633,7 +633,7 @@ Modern emulation abstracts away CHS addressing in favour of LBA.
 #### 3.7.2 Command Descriptor Blocks (CDBs)
 
 The top three bits of the opcode are its *group code*, and the group code fixes
-the CDB's length. ANSI X3.131-1986 (SCSI-1) §3.6.2.1 defines groups 0, 1 and 5 and
+the CDB's length. ANSI X3.131-1986 (SCSI-1) §6.2.1 defines groups 0, 1 and 5 and
 leaves 2, 3 and 4 reserved; the Am53C94 datasheet (STATREG bit 3, "Group Code
 Valid") records how a target of this era sizes the rest. `scsi_cmd_size()` in
 `scsi_bus.c` implements the combined table:
@@ -836,7 +836,7 @@ page table:
 
 Page `0x00` returns the header and block descriptor only, `0x3F` every page
 in table order, and a page the device does not have is refused with CHECK
-CONDITION, ILLEGAL REQUEST, INVALID FIELD IN CDB (SCSI-2 §3.7.2.10).  DBD
+CONDITION, ILLEGAL REQUEST, INVALID FIELD IN CDB (SCSI-2 §8.2.10).  DBD
 suppresses the block descriptor, whose 24-bit block count saturates at
 `FFFFFFh`.  Page `0x30` is Apple HD SC Setup's "APPLE COMPUTER, INC." drive
 identification — the emulator returns it to pass Setup's identity check.
@@ -844,7 +844,7 @@ identification — the emulator returns it to pass Setup's identity check.
 ###### What MODE SELECT actually honours
 
 The **page data is discarded** on both device types.  With `PF = 0` that
-is what it is — X3.131-1994 §3.7.2.8: *"all parameters after the block
+is what it is — X3.131-1994 §8.2.8: *"all parameters after the block
 descriptors are vendor-specific"* — and no mode page in this model is
 writable.  MODE SENSE with `PC = 1` says so: every page answers a
 zero changeable mask.
@@ -858,11 +858,11 @@ because the drives do:
 | hard disk | `00 00 00` — not changeable | 512 only |
 
 That is a consistent pair, not an oversight.  The CDU-541 lists six
-block lengths (§3.5.2.2 Table 5-4: 256, 512, 1024, 2048, 2336, 2340) and
+block lengths (§5.2.2 Table 5-4: 256, 512, 1024, 2048, 2336, 2340) and
 A/UX really does switch its install disc to 512.  A hard disk's block
 length is fixed here because the medium is a flat image with no
 geometry, and on real hardware a new block length is not activated by
-MODE SELECT at all — §3.8.1.2 makes **FORMAT UNIT** the command that
+MODE SELECT at all — §9.1.2 makes **FORMAT UNIT** the command that
 re-maps the medium.
 
 Three outcomes, and the difference between them is the point:
@@ -877,7 +877,7 @@ Three outcomes, and the difference between them is the point:
   the driver.
 * **A length the drive never had** — CHECK CONDITION / ILLEGAL REQUEST /
   INVALID FIELD IN PARAMETER LIST (`0x26`), which is what the CDU-541
-  §3.5.2.2 requires: *"Any other value will be considered an error."*
+  §5.2.2 requires: *"Any other value will be considered an error."*
 
 A block length of **zero** is "not specified" and changes nothing.
 Strictly the manual's "any other value" covers it — zero is not in Table
@@ -914,9 +914,9 @@ range check regardless.  (This is reachable with the medium genuinely
 present: a 1536-byte file attaches as a CD-ROM, and 1536 / 2048 is 0.)
 
 **PMI is accepted and ignored**, and byte 2–5 with it.  X3.131-1994
-§3.8.2.7 requires CHECK CONDITION / ILLEGAL FIELD IN CDB when PMI is
+§9.2.7 requires CHECK CONDITION / ILLEGAL FIELD IN CDB when PMI is
 zero and that address is not — but that rule is SCSI-2's.  X3.131-1986
-§3.7.2.1 states the same constraint on the *initiator* and prescribes no
+§8.2.1 states the same constraint on the *initiator* and prescribes no
 penalty, and these drives report ANSI version `0x01`.  Enforcing it
 would describe a drive we are not emulating.
 
@@ -971,7 +971,7 @@ No head to move, so the seek itself is a no-op — but the address is
 bounds-checked as **one block**, not as a zero-length range: a seek
 addresses the block it lands on, and a zero-length test would admit the
 one address exactly past the end.  Out of range is ILLEGAL REQUEST /
-LBA OUT OF RANGE, per CDU-541 §3.5.2.30.
+LBA OUT OF RANGE, per CDU-541 §5.2.30.
 
 SEEK(6) carries the address in bytes 1–3 (low five bits of byte 1 only;
 the rest is the LUN); SEEK(10) in bytes 2–5.

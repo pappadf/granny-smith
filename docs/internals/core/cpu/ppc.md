@@ -166,16 +166,16 @@ rows.)  IABR and DABR are stored only.
 - **Order**: the segment's T bit decides first — a T=1 segment PREVAILS
   over any matching BAT (Table 6-10, opposite of the later architecture) —
   then the 4 unified 601-format BATs, then the hashed page table.
-- **T=1 segments translate data accesses even with MSR[DT]=0** (§3.6.5.2) —
+- **T=1 segments translate data accesses even with MSR[DT]=0** (§6.5.2) —
   how HWInit reaches RAM and I/O "untranslated", and why the SR5-toggle
   flash-probe aliasing works.  A per-CPU `sr_t_mask` keeps that check off
   the translation-off fast path.  BUID $07F is memory-forced
   (PA = SR[28-31] ‖ EA[4-31], protection bypassed); other BUIDs model the
   failed bus reply as the 601-only $00A00 exception (SRR0 = following
   instruction, DSISR unchanged), with atomics taking a DSI (DSISR bit 5)
-  and FP load/stores the alignment exception per §3.6.10.
-- **HTAB search** per §3.6.9/Figure 6-19: 19-bit hash, primary + secondary
-  PTEG, 8 PTEs each.  R is set even on protection violations (§3.6.8.4);
+  and FP load/stores the alignment exception per §6.10.
+- **HTAB search** per §6.9/Figure 6-19: 19-bit hash, primary + secondary
+  PTEG, 8 PTEs each.  R is set even on protection violations (§6.8.4);
   C only on permitted stores — and both are written back to the in-RAM
   PTE, which the PDM nanokernel depends on (it harvests C bits from
   evicted PTEs to maintain the 68k page-descriptor Modified flags).
@@ -201,7 +201,7 @@ rows.)  IABR and DABR are stored only.
   ([memory.md](../memory/memory.md), "Cache lines held over devices").
   With no cache to act on, `dcbst`, `dcbf`, `dcbi` and the 604's `icbi`
   still translate their address and check protection, `dcbi` as a store
-  and the rest as loads (PEM Table 4-32, §3.5.3.3; 604UM §3.8), so an
+  and the rest as loads (PEM Table 4-32, §5.3.3; 604UM §3.8), so an
   unmapped address is a DSI as it is on the hardware; a direct-store
   segment makes them no-ops.  The 601's `icbi` is a no-op without even
   the translation (601UM, `icbi`).
@@ -261,7 +261,7 @@ rows.)  IABR and DABR are stored only.
 - Exception model: vectors, SRR0/SRR1 per the chapter-5 register-settings
   tables, MSR mutation (EE/PR/FP/FE0/SE/FE1/IT/DT cleared; ME/EP kept),
   `rfi`, `sc`, program (illegal/privileged/trap), FP-unavailable,
-  level-sensitive external interrupt, alignment per §3.5.4.6 (page-crossing
+  level-sensitive external interrupt, alignment per §5.4.6 (page-crossing
   rules under MSR[DT], 256 MB rules otherwise, string/multiple and lwarx
   cases) with the Table 5-13 DSISR encoding.
 - SPR file with the 601 asymmetries: RTC read SPR 4/5 vs write 20/21,
@@ -290,10 +290,10 @@ Shape: `sf_unpack` → exact significand arithmetic (`sf_add`/`sf_mul`/
 `sf_div`/`sf_madd` — the madd family carries the architecture's full
 106-bit fused intermediate, 601UM §2.5.1.1) → `sf_round_pack`, which owns
 denormalization, tininess-before-rounding, the per-mode disabled-overflow
-results, and the ±1536/±192 trap-enabled exponent wraps (§3.5.4.7.4/5).
+results, and the ±1536/±192 trap-enabled exponent wraps (§5.4.7.4/5).
 Alignment uses the Berkeley jamming discipline (≥10 guard bits under the
 round position make the jam bit provably harmless).  The instruction
-surface applies the §3.5.4.7 action lists: NaN selection frA→frB→frC with
+surface applies the §5.4.7 action lists: NaN selection frA→frB→frC with
 high-bit quieting, VE/ZE suppression (frD and FPRF untouched, FR/FI
 cleared), FX only on 0→1 transitions, FEX/VX always derived and never
 writable, and the FEX & MSR[FE0|FE1] program exception delivered

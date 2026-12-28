@@ -399,7 +399,7 @@ There are three pacing modes (`schedule_paced`, `schedule_unthrottled`,
 per host frame. The cycles-per-instruction (CPI) ratio is a per-machine
 constant, so at a speed of 1x the guest's execution timeline is identical in
 every mode and on both targets; accelerated mode and the governor change the
-effective CPI ([scheduler.md](../internals/core/scheduler/scheduler.md) §2.2).
+effective CPI ([scheduler.md](../internals/core/scheduler/scheduler.md) §3.1.2).
 
 Both targets run the **same** model — a sequence of *VBL frame-units*
 (`scheduler_run_frame`: pulse VBL, then run one VBL period) — and differ only
@@ -412,7 +412,7 @@ in **pacing**:
   rhythm. Result: paced to the user's display refresh. The guest sequence is the
   same as headless; only how many frame-units a host tick batches differs.
 
-See `docs/internals/core/scheduler/scheduler.md` §10 for the full design.
+See `docs/internals/core/scheduler/scheduler.md` §3.8 for the full design.
 
 ## 5. Checkpointing
 

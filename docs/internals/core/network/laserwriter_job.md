@@ -291,7 +291,7 @@ What the emulated printer does with the PostScript it receives depends on the bu
   [`laserwriter_job.md`](laserwriter_job.md)): the driver's bytes are fed
   in as they arrive, a query is answered by the program's own output, and
   the finished document goes to the platform (headless writes a `.pdf`,
-  the browser downloads one — §3.4.5). The placeholder query answers are gone
+  the browser downloads one — §5.5). The placeholder query answers are gone
   — a query is just a job whose program prints its answer.
 
 `PLATEN` defaults to **1 for the browser build** (`Makefile`) and **0 for
@@ -344,7 +344,7 @@ threaded module and the archive's Rust standard library is not, so there
 the interpreter runs in its own Web Worker with its own module, and the
 main module compiles only a shared-memory ring transport — the main link
 names no archive. The Emscripten archive is what `make platen-module`
-builds that worker module from (§3.4.5).
+builds that worker module from (§5.5).
 
 Two rules follow from how the archives are built. The Emscripten archive
 links only with the SDK version in its name, so `PLATEN_EMSDK` follows

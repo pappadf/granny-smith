@@ -23,7 +23,7 @@ Gossamer glue.
 | File | Holds |
 |---|---|
 | `src/core/peripherals/bmac.c`, `bmac.h` | `bmac_t`: the register file, the EEPROM, transmit assembly, receive, the filter, loopback, checkpoint |
-| `src/core/peripherals/dbdma.c`, `dbdma.h` | the DBDMA engine and its `dbdma_port_t`, with the two frame hooks of §3.3.2 |
+| `src/core/peripherals/dbdma.c`, `dbdma.h` | the DBDMA engine and its `dbdma_port_t`, with the two frame hooks of §3.2 |
 | `src/core/peripherals/ether_common.h` | `ether_link_t`, the cable between a MAC and the network |
 | `src/machines/gossamer/gossamer_bmac.c` | the Heathrow bus edge, interrupt and FCR wiring, the `ethernet` object node |
 

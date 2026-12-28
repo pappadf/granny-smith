@@ -7,14 +7,14 @@ in scheduler.md, and only there:
 
 | Topic | scheduler.md |
 |---|---|
-| Cycles as the time base; CPI per machine | §3.5, §3.5.1 |
-| Effective CPI, accelerated mode, the governor | §3.5.2, §3.5.3 |
-| Sprint model, live "now", reconciling counters | §8, §6 |
-| Instruction atomicity and event overshoot | §8 |
-| Event structure, scheduling and removal | §3.2, §5 |
-| Modes and per-target pacing | §9, §10 |
-| Invariants (and how they are checked) | §12 |
-| Checkpoints | §11 |
+| Cycles as the time base; CPI per machine | §3.1, §3.1.1 |
+| Effective CPI, accelerated mode, the governor | §3.1.2, §3.1.3 |
+| Sprint model, live "now", reconciling counters | §3.2, §3.4 |
+| Instruction atomicity and event overshoot | §3.6 |
+| Event structure, scheduling and removal | §2.2, §3.3 |
+| Modes and per-target pacing | §3.7, §3.8 |
+| Invariants (and how they are checked) | §3.9 |
+| Checkpoints | §5 |
 
 In short: emulated time is measured in CPU clock cycles; instructions are not
 timed individually but cost an average cycles-per-instruction (CPI) value; and

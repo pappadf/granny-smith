@@ -320,5 +320,5 @@ None recorded.
 
 1. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed.
    (1990), chapter 3 ("The Real-Time Clock") and Table 14-2.
-2. Apple Computer, *Network Server Hardware Developer Notes*, §3.1.7
+2. Apple Computer, *Network Server Hardware Developer Notes*, §2.7
    ("NVRAM").

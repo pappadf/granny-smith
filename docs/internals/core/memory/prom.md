@@ -56,7 +56,7 @@ filename ever enters the comparison:
 - the PCI Data Structure's **vendor and device ids** say which card the ROM
   is for;
 - the IEEE 1275 **FCode header's own checksum** (the 16-bit sum of the
-  program bytes after the 8-byte header, §6.2.2.4) says which programming
+  program bytes after the 8-byte header, §5.2.2.4) says which programming
   of that card's ROM it is. The two catalogued Mach64 GX dumps share the
   card (`1002`/`4758`) and even the PCIR code revision (0); only the FCode
   checksum tells them apart.

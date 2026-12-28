@@ -31,7 +31,7 @@ if (!aux_is_idle(core)) re-arm at +quantum; else park (zero cost)
 
 Bursts live on the one event queue, so the guest timeline stays a pure
 function of the frame-unit count — byte-determinism by construction
-(scheduler.md §12).  Burst atomicity (the aux core runs its whole budget
+(scheduler.md §3.9).  Burst atomicity (the aux core runs its whole budget
 while the main CPU is between sprints) is safe for every protocol in
 scope: they are polled mailboxes and frame-cadence buffers with ≥10 ms
 deadlines.  If a protocol ever needs finer interleaving, shrink that
@@ -114,7 +114,7 @@ counter reaching zero. Anything that wants the loop to stop says so by
 **zeroing `*instructions` through `memory_end_sprint()`**, which also books
 the slots it did not run (`g_sprint_io.unrun_slots`; a bare
 `*instructions = 0` makes the scheduler charge for instructions that never
-ran, `scheduler.md` §6.4), and then does its work either in the
+ran, `scheduler.md` §3.4.4), and then does its work either in the
 instruction that triggered it or in the epilogue, which runs once per sprint
 after the loop closes. No `break`, no second exit test, and above all **no
 per-instruction inspection of state that only a rare path ever sets**.

@@ -621,7 +621,7 @@ rest in `src/core/vfs/vfs_class.c`):
 | Command | Effect |
 |---------|--------|
 | `files.partmap <path>` | Parse and print the partition map as a text table. |
-| `files.identify <path>` | What the file is, without descending, by the classifier the VFS mounts with (`volume_sniff`): its partition map (`map`), whether it is an ISO 9660 + APM or bare HFS-family hybrid (`hybrid`), its Mac OS volumes as the attached disk numbers them (`volumes`), which kinds of drive take it (`fits`), and more (see `image_kind.md` §3.4). |
+| `files.identify <path>` | What the file is, without descending, by the classifier the VFS mounts with (`volume_sniff`): its partition map (`map`), whether it is an ISO 9660 + APM or bare HFS-family hybrid (`hybrid`), its Mac OS volumes as the attached disk numbers them (`volumes`), which kinds of drive take it (`fits`), and more (see `image_kind.md` §4). |
 | `files.mounts[n]` | The currently-cached auto-mounts, indexed by a never-reused mount serial: `path`, `format`, `partitions`, `refcount`, `busy`, `stale`. |
 | `files.mounts.find <path>` | The serial `n` of the mount caching `path`, or -1. |
 | `files.mounts[n].unmount` | Force-close a cached auto-mount. |
