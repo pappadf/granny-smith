@@ -138,7 +138,11 @@ ones (§3.2).
 double-rate block transfers *between cards* (double-rate transfers *"to or from the main memory"*
 are explicitly not supported [1] §"NuBus slots" p. 23), the /TM2 transfer-mode line, and terminated
 -but-undriven serial-bus and cache-coherency signal pins (§5.5, and
-[sonic.md](../../hardware/sonic.md) §1.3 for the bus context).
+[sonic.md](../../hardware/sonic.md) §1.3 for the bus context). Apple's warning holds on every
+member: *"The eight lines that were connected to the -5.2-volt supply in the original NuBus
+specification are now used for new features. Many older NuBus cards connect those eight lines
+together; the presence of such a card … will disable the new features that use those lines"*
+[1] §"NuBus slots" p. 23, [2] pp. 26–27.
 
 ### 2.2 JDB and Relayer — the I/O adapter
 

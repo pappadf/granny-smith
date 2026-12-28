@@ -415,14 +415,11 @@ only:
 
 ### 3.6 Power, reset and the supply
 
-The soft-power design is the family's trickle-capacitor scheme (mdu.md §2.5), and the IIci is the
-documented instance of it: "The capacitor in the Macintosh II and Macintosh IIx is kept charged
-by two 3-volt lithium batteries; in the Macintosh IIcx and Macintosh IIci, it is kept charged by
-a trickle current from the power supply" — so the IIci keeps its soft power with no batteries,
-through the supply's +5V.TRKL pin [2] p. 244. Pressing the keyboard power key (or the rear
-switch) switches the supply on within 2 seconds [2] p. 244. Shutdown is software-driven: the OS
-completes all pending activity, then the RBV asserts /POWEROFF ([rbv.md](rbv.md) §3.9) and "This
-signal causes the power supply to switch off after 2 ms" [2] p. 245. The lockable rear switch is
+The soft-power design — the trickle-charged switching capacitor, the keyboard power-on path, the
+software power-off that drops the supply 2 ms after the control bit — is the family's (mdu.md
+§2.5); on the IIci the capacitor charges through the supply's +5V.TRKL pin [2] p. 244, the
+keyboard power key (or the rear switch) switches the supply on within 2 seconds [2] p. 244, and
+the control bit is the RBV's /POWEROFF ([rbv.md](rbv.md) §3.9). The lockable rear switch is
 the file-server feature: locked on, the machine "will turn itself back on after a power
 interruption", and a Shut Down from the Finder then causes a *restart* rather than power-off [2]
 p. 245. The dev note adds that "Slot access to power control allows power to be controlled by
