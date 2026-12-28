@@ -15,10 +15,10 @@ implements it.
 
 The server publishes host directories as AFP volumes on the emulated
 AppleTalk network, so an unmodified Macintosh client (AppleShare in System 6,
-the AFP 2.1 client in System 7.5) mounts them. It is guest-only (§6). Each
+the AFP 2.1 client in System 7.5) mounts them. It is guest-only (§7.1). Each
 volume is a host directory; Macintosh metadata that the host filesystem cannot
 hold lives in AppleDouble sidecars and in per-volume stores in a `.gs-afp`
-control directory (§5). The server negotiates AFP 2.0 or 2.1 per session and
+control directory (§3.10). The server negotiates AFP 2.0 or 2.1 per session and
 dispatches the 2.1 calls only for a 2.1 session.
 
 ## 2. Key types and files
@@ -31,12 +31,12 @@ dispatches the 2.1 calls only for a 2.1 session.
 | `afp_enum.c` | FPEnumerate and the snapshots that keep its paging consistent |
 | `afp_fork.c` | shared fork backing store, deny modes, byte-range locks |
 | `afp_meta.c` | AppleDouble sidecar metadata |
-| `afp_catalog.c` | the per-volume CNID catalog (§5.1) |
-| `afp_desktop.c` | the per-volume desktop database (§5.2, §5.3) |
+| `afp_catalog.c` | the per-volume CNID catalog (§3.10.1) |
+| `afp_desktop.c` | the per-volume desktop database (§3.10.2, §3.10.3) |
 | `afp_applog.c` | the append log the two stores share |
 | `appletalk_asp.c` | ASP: sessions, tickling, the session sweep |
 
-## 3. Per-call behaviour
+## 3. Behaviour: per call, and what persists
 
 The wire layout and the protocol semantics of each call are in
 [afp.md](../../../reference/protocols/afp.md) §4. This section records what the
@@ -98,7 +98,7 @@ clear.
   the File Number `FPGetFileDirParms` reports. The call therefore does not allocate an
   ID so much as record that a thread exists for one.
 - IDs are unique per volume, stable across rename and move, and never reused —
-  see §5.1.
+  see §3.10.1.
 
 ### 3.8 FPExchangeFiles ([afp.md](../../../reference/protocols/afp.md) §4.52)
 
@@ -118,7 +118,7 @@ clear.
   data-fork length / offspring count and resource-fork length (as ranges).
 - The cursor is `{valid word, generation, last CNID}`: the walk is in
   ascending CNID order, so resuming means "continue after this ID", and a
-  generation change (a removal or a tombstone sweep -- §5.1; a compaction
+  generation change (a removal or a tombstone sweep -- §3.10.1; a compaction
   leaves it alone) invalidates it.
 - A search that starts fresh first reconciles the catalog against the host
   tree, so files deleted behind the server's back cannot surface as matches,
@@ -127,102 +127,7 @@ clear.
   catalog, so without this a folder the client never opened was never
   searched.
 
-## 4. Object-model surface
-
-Everything the server holds is reachable — and, where it is state rather than
-an operation, settable — through the object tree.  `appletalk` is the
-network, one per process: created at startup, never torn down or
-checkpointed by a machine (`appletalk.h`, "Lifecycle").  Only `enabled`,
-`node_id` and `stats` describe the plugged-in machine's link (detached,
-zero and zero while none is plugged in); with the session numbering they
-are all a checkpoint keeps.  The rest is the network's nodes: the shares,
-the server's identity and the printer's configuration outlive machines,
-while their sessions -- `afp.sessions`, and ADSP's, PPC's and the Apple-event
-layer's -- are the servers' own and never checkpointed.  A change of machine
-(`machine.boot`, a checkpoint load) is a restart of every node to the Mac
-that is plugged in: the servers have no sessions with it, and the LaserWriter
-restarts, so no print job runs on from one machine into the next.
-
-```
-appletalk                        the network
-  enabled          rw  bool      attach/detach from the SCC link and the
-                                 Ethernet port (default true)
-  node_id          ro  uint      current LLAP node ID (0 while detached)
-  capture(path)                  record the cable's frames (LocalTalk,
-                                 EtherTalk) to a pcapng file; no path stops
-  capturing        ro  bool      a capture is running
-  llap, atp, asp                 the protocol layers' objects, the sources
-                                 of their structured-log events
-  stats            ro  child     llap_rx/tx, elap_rx/tx (EtherTalk frames,
-                                 DDP and AARP), malformed, unhandled,
-                                 tx_dropped, ddp_in/out,
-                                 atp_requests/retries, nbp_packets
-  nbp              ro  collection every advertised entity: object / type /
-                                 zone / socket / node; `nbp["name"]` resolves.
-                                 Names are UTF-8 here and MacRoman on the
-                                 wire (at most 32 MacRoman characters); a
-                                 name MacRoman cannot hold is refused by the
-                                 setter (atalk_nbp_name_check), and lookups
-                                 fold case by Inside AppleTalk Table D-2
-  afp                            the file server
-    enabled        rw  bool      serve + advertise (default true)
-    name           rw  string    NBP object name; the setter re-registers
-    message        rw  string    FPGetSrvrMsg text; setting it raises the
-                                 "server message available" attention
-    versions       ro  list      the AFP versions actually implemented
-    volumes                      collection; `volumes["name"]` resolves
-      add(name, path) -> object  returns the volume it created
-      remove(name)
-      [i].name / .path / .vol_id            ro
-      [i].open_forks / .sessions_using      ro  live usage
-      [i].catalog_generation / .cnid_count  ro  §5.1
-      [i].remove()
-    sessions       ro  collection session_ref, client_node, afp_version,
-                                 open_forks, idle_ns, server_socket (the
-                                 server the session is with)
-    stats          ro  child     commands_served, bytes_read, bytes_written,
-                                 errors, open_forks, errors_by_code (a map
-                                 keyed by result code), ok_by_command (a map
-                                 keyed by command name: its NoErr results)
-  remote                         further file servers and their
-                                 read-only remote volumes:
-                                 afp_remote.md §4
-  printer
-    enabled        rw  bool
-    name           rw  string    NBP entity name; the setter re-registers
-    status         ro  string    the status string SendStatus answers with
-    interpreter    ro  bool      the PostScript interpreter is linked in
-    capture        rw  bool      hand each job's PostScript to the platform
-    documents / last_pages / last_outcome           ro  the last jobs
-    interpreter_jobs / interpreter_permanent_jobs   ro  the interpreter's
-    restart()                    switch the printer off and on
-    stats          ro  child     jobs, aborts, bytes, captures, last_capture
-```
-
-Two conventions worth stating, because tests depend on them:
-
-- **Constructive methods return the object they made**, so
-  `appletalk.afp.volumes.add("Shared", "/opfs/shared").vol_id` is one
-  statement rather than an add followed by a search of the collection.
-- **Failures carry their reason.** `volumes.add` reports "volume name max 27
-  chars", "path '…' is not a directory", "volume table full" and so on as the
-  error value itself; nothing is hidden behind "failed (see log)".
-
-The default volume is configuration, not server code: the platform layer
-names its directory once, at startup (`system_set_default_share`), and the
-network publishes it with the ordinary `volumes.add` then — `/opfs/shared`
-under wasm, `--shared-dir` (or `$GS_SHARED_DIR`) on the headless build. Like
-every share it stays for every machine that plugs in. No path literal lives
-in `src/core`.
-
-The network can carry further file servers beside this one, each its own
-Chooser entry with its own volumes, and a volume can be a read-only cache of
-a remote tree that commands wait on while it is filled in:
-[afp_remote.md](afp_remote.md).
-
----
-
-## 5. Persistence formats
+### 3.10 Persistence formats
 
 Everything a real AppleShare server keeps in its own catalog, this server
 keeps on the host filesystem, inside the share it is publishing. Two kinds of
@@ -230,7 +135,7 @@ state, two homes:
 
 - **Per-file truth** — resource fork, Finder Info, the create/modify/backup
   dates, the locked and inhibit bits, and the Finder comment — lives in the
-  file's AppleDouble sidecar (§5.4). It moves and copies with the file, and it
+  file's AppleDouble sidecar (§3.10.4). It moves and copies with the file, and it
   interoperates with the shell's `cp`, with macOS and with Netatalk.
 - **Volume-scoped truth** with no per-file home lives in a control directory
   the server owns:
@@ -238,11 +143,11 @@ state, two homes:
 ```
 <share root>/
   .gs-afp/                     control directory, invisible to AFP clients
-    catalog.gsc                CNID catalog (§5.1)
-    desktop.icons              desktop-database icon store (§5.2)
-    desktop.appl               desktop-database APPL mappings (§5.3)
-    volume                     volume record: backup and creation dates (§5.5)
-  <dir>/._<name>               AppleDouble sidecars (§5.4)
+    catalog.gsc                CNID catalog (§3.10.1)
+    desktop.icons              desktop-database icon store (§3.10.2)
+    desktop.appl               desktop-database APPL mappings (§3.10.3)
+    volume                     volume record: backup and creation dates (§3.10.5)
+  <dir>/._<name>               AppleDouble sidecars (§3.10.4)
   <dir>/<name>                 plain data forks, unchanged
 ```
 
@@ -311,7 +216,7 @@ record:  u8 op | u16 len | payload[len] | u32 crc32 (over op, len, payload)
   checked on every append and at close.
 - A missing log, or one with another magic, starts afresh.
 
-### 5.1 catalog.gsc — the CNID catalog
+#### 3.10.1 catalog.gsc — the CNID catalog
 
 AFP requires catalog node IDs that are unique per volume, stable across
 rename, move and server restart, never reused, and defined for files as well
@@ -350,7 +255,7 @@ name running to the end of the payload; op 7 carries the catalog's state.
 - An unreadable log is not fatal: the catalog starts empty with the generation
   bumped, and rebuilds by adoption. Aliases break; files do not.
 
-### 5.2 desktop.icons — the icon store
+#### 3.10.2 desktop.icons — the icon store
 
 Magic `'GSI2'`; each record's payload is
 
@@ -363,7 +268,7 @@ for a `(creator, type, icon type)` triple wins. The 1 KB bitmap ceiling is
 `kLarge8BitIcon`, the largest icon AFP defines (`Files.p`); the store holds at
 most 4096 icons (`AFP_MAX_ICONS`).
 
-### 5.3 desktop.appl — the APPL mappings
+#### 3.10.3 desktop.appl — the APPL mappings
 
 Magic `'GSA2'`; each record's payload is
 
@@ -377,7 +282,7 @@ zero CNID removes every mapping for that creator. `FPGetAPPL` resolves the
 CNID through the catalog at call time and reports `ItemNotFound` when the
 application has since gone away.
 
-### 5.4 The AppleDouble sidecar entry map
+#### 3.10.4 The AppleDouble sidecar entry map
 
 `._<name>` is an AppleDouble v2 header file (`src/peeler/include/appledouble.h`).
 Metadata entries are written first and the fork last, so the server can read
@@ -406,7 +311,7 @@ Notes:
   is created on the first metadata write and removed again when the last piece
   of metadata goes away, so plain data files stay clean single streams.
 
-### 5.5 volume — the volume record
+#### 3.10.5 volume — the volume record
 
 A twelve-byte file: `'GSV2'` magic, the volume's backup date and its
 creation date, both AFP timestamps. The backup date is the one volume
@@ -420,7 +325,102 @@ An older eight-byte `'GSV1'` record holds only the backup date, counted from
 1904; it is converted (0 and `$80000000` stay "never") and rewritten as
 `'GSV2'` when the volume is next added.
 
-### 5.6 What is deliberately not persisted
+## 4. Object-model surface
+
+Everything the server holds is reachable — and, where it is state rather than
+an operation, settable — through the object tree.  `appletalk` is the
+network, one per process: created at startup, never torn down or
+checkpointed by a machine (`appletalk.h`, "Lifecycle").  Only `enabled`,
+`node_id` and `stats` describe the plugged-in machine's link (detached,
+zero and zero while none is plugged in); with the session numbering they
+are all a checkpoint keeps.  The rest is the network's nodes: the shares,
+the server's identity and the printer's configuration outlive machines,
+while their sessions -- `afp.sessions`, and ADSP's, PPC's and the Apple-event
+layer's -- are the servers' own and never checkpointed.  A change of machine
+(`machine.boot`, a checkpoint load) is a restart of every node to the Mac
+that is plugged in: the servers have no sessions with it, and the LaserWriter
+restarts, so no print job runs on from one machine into the next.
+
+```
+appletalk                        the network
+  enabled          rw  bool      attach/detach from the SCC link and the
+                                 Ethernet port (default true)
+  node_id          ro  uint      current LLAP node ID (0 while detached)
+  capture(path)                  record the cable's frames (LocalTalk,
+                                 EtherTalk) to a pcapng file; no path stops
+  capturing        ro  bool      a capture is running
+  llap, atp, asp                 the protocol layers' objects, the sources
+                                 of their structured-log events
+  stats            ro  child     llap_rx/tx, elap_rx/tx (EtherTalk frames,
+                                 DDP and AARP), malformed, unhandled,
+                                 tx_dropped, ddp_in/out,
+                                 atp_requests/retries, nbp_packets
+  nbp              ro  collection every advertised entity: object / type /
+                                 zone / socket / node; `nbp["name"]` resolves.
+                                 Names are UTF-8 here and MacRoman on the
+                                 wire (at most 32 MacRoman characters); a
+                                 name MacRoman cannot hold is refused by the
+                                 setter (atalk_nbp_name_check), and lookups
+                                 fold case by Inside AppleTalk Table D-2
+  afp                            the file server
+    enabled        rw  bool      serve + advertise (default true)
+    name           rw  string    NBP object name; the setter re-registers
+    message        rw  string    FPGetSrvrMsg text; setting it raises the
+                                 "server message available" attention
+    versions       ro  list      the AFP versions actually implemented
+    volumes                      collection; `volumes["name"]` resolves
+      add(name, path) -> object  returns the volume it created
+      remove(name)
+      [i].name / .path / .vol_id            ro
+      [i].open_forks / .sessions_using      ro  live usage
+      [i].catalog_generation / .cnid_count  ro  §3.10.1
+      [i].remove()
+    sessions       ro  collection session_ref, client_node, afp_version,
+                                 open_forks, idle_ns, server_socket (the
+                                 server the session is with)
+    stats          ro  child     commands_served, bytes_read, bytes_written,
+                                 errors, open_forks, errors_by_code (a map
+                                 keyed by result code), ok_by_command (a map
+                                 keyed by command name: its NoErr results)
+  remote                         further file servers and their
+                                 read-only remote volumes:
+                                 afp_remote.md §4
+  printer
+    enabled        rw  bool
+    name           rw  string    NBP entity name; the setter re-registers
+    status         ro  string    the status string SendStatus answers with
+    interpreter    ro  bool      the PostScript interpreter is linked in
+    capture        rw  bool      hand each job's PostScript to the platform
+    documents / last_pages / last_outcome           ro  the last jobs
+    interpreter_jobs / interpreter_permanent_jobs   ro  the interpreter's
+    restart()                    switch the printer off and on
+    stats          ro  child     jobs, aborts, bytes, captures, last_capture
+```
+
+Two conventions worth stating, because tests depend on them:
+
+- **Constructive methods return the object they made**, so
+  `appletalk.afp.volumes.add("Shared", "/opfs/shared").vol_id` is one
+  statement rather than an add followed by a search of the collection.
+- **Failures carry their reason.** `volumes.add` reports "volume name max 27
+  chars", "path '…' is not a directory", "volume table full" and so on as the
+  error value itself; nothing is hidden behind "failed (see log)".
+
+The default volume is configuration, not server code: the platform layer
+names its directory once, at startup (`system_set_default_share`), and the
+network publishes it with the ordinary `volumes.add` then — `/opfs/shared`
+under wasm, `--shared-dir` (or `$GS_SHARED_DIR`) on the headless build. Like
+every share it stays for every machine that plugs in. No path literal lives
+in `src/core`.
+
+The network can carry further file servers beside this one, each its own
+Chooser entry with its own volumes, and a volume can be a read-only cache of
+a remote tree that commands wait on while it is filled in:
+[afp_remote.md](afp_remote.md).
+
+---
+
+## 5. Checkpointing
 
 ASP sessions, open forks, byte-range locks, desktop-database refnums and
 FPEnumerate snapshots are client-session state: they belong to the machine's
@@ -442,7 +442,7 @@ restored numbering keeps a new session from being given the old one's id,
 so the stale session stays refused rather than aliased. Volume IDs are not
 carried: they name a volume only inside the session that opened it, and a
 reconnecting client opens the volume again. What must outlive a restart --
-the CNIDs aliases store -- lives in each share's catalog on the host (§5.1).
+the CNIDs aliases store -- lives in each share's catalog on the host (§3.10.1).
 
 A load first validates the checkpoint with the running machine untouched;
 a load refused there changes nothing, and the running machine's sessions
@@ -453,9 +453,21 @@ becomes the active one (`system_install`). A failure after the destroy (the
 host out of memory, a file gone between the check and the open) leaves no
 machine, and nothing on the cable.
 
----
+## 6. Testing
 
-## 6. Deferred: authentication and access control
+- Unit: `tests/unit/suites/afp/` (with an ASan build, `afp_asan`) drives the
+  handlers directly; `tests/unit/suites/atalk_link/` covers the link layer
+  the server sits on.
+- Integration: the `appletalk-afp*` rows mount a share from System 6 and
+  System 7 guests and copy, rename and unmount through the Finder
+  (`appletalk-afp-checkpoint` across a checkpoint, `appletalk-afp-remote` a
+  remote volume); `av-appletalk-afp`, `av-ethertalk-afp`,
+  `gossamer-appletalk-afp` and `iifx-appletalk-afp` repeat the mount on
+  other machines and links.
+
+## 7. Known debts
+
+### 7.1 Deferred: authentication and access control
 
 **Sessions and login.** Guest-only is not "no session": a command is served
 only to a session ASP has opened and that has logged in with FPLogin
@@ -492,18 +504,6 @@ The extension points, should that stance ever change:
 - **Volume passwords** would set the `HasPassword` bit in the FPGetSrvrParms
   volume flags and the `HasVolumePassword` bit in the Volume Attributes word,
   both of which are currently always clear.
-
-## 7. Testing
-
-- Unit: `tests/unit/suites/afp/` (with an ASan build, `afp_asan`) drives the
-  handlers directly; `tests/unit/suites/atalk_link/` covers the link layer
-  the server sits on.
-- Integration: the `appletalk-afp*` rows mount a share from System 6 and
-  System 7 guests and copy, rename and unmount through the Finder
-  (`appletalk-afp-checkpoint` across a checkpoint, `appletalk-afp-remote` a
-  remote volume); `av-appletalk-afp`, `av-ethertalk-afp`,
-  `gossamer-appletalk-afp` and `iifx-appletalk-afp` repeat the mount on
-  other machines and links.
 
 ## 8. See also
 

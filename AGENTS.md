@@ -287,7 +287,7 @@ simulated network are its siblings at the root:
   `machine.floppy.drive[N].image`, `machine.scsi.bus.device[N].image` (each
   drive is named by its bay's path; one
   `image` node under every bay, the medium in it:
-  `docs/internals/core/storage/image_kind.md` §3; every bay -- a floppy
+  `docs/internals/core/storage/image_kind.md` §4; every bay -- a floppy
   drive, a SCSI or ATA device, the Lisa's `machine.disk` -- is an object
   whether or not a medium is in it, with `label`, `position`, `unit`,
   `type`, `present`, `insert` and `eject`, found by
