@@ -204,7 +204,7 @@ transports, installed at module construction:
   an ImageWriter's item opens `machine.printer` in the SYSTEM tab.  The protocol is
   [`laserwriter_ring_protocol.h`](../../src/core/network/laserwriter_ring_protocol.h)
   / `printer/platenProtocol.ts`; the whole path is
-  [`docs/reference/protocols/laserwriter-session.md`](../reference/protocols/laserwriter-session.md) §5.5.
+  [`laserwriter_job.md`](../internals/core/network/laserwriter_job.md), "The browser path".
 
 Two inputs ride the module config the other way: **`gsAudioWorkletUrl`**,
 the bundled audio-out worklet, which `em_audio.c` loads when sound
