@@ -463,10 +463,10 @@ TEST(test_translate_with_crp_leaves_crp_untouched) {
 // Test: mmu_translate_with_crp answers as the process's own access would
 // ============================================================================
 // A write through another process's root must meet that process's write
-// protection.  It used to translate regardless, so the A/UX mouse route
-// stored the pointer position into the write-protected text page a Unix
-// program has at the Toolbox globals' addresses (MTemp $0828), and the
-// program then died of an illegal instruction or a memory fault.
+// protection.  Otherwise the A/UX mouse route would store the pointer
+// position into the write-protected text page a Unix program has at the
+// Toolbox globals' addresses (MTemp $0828), and the program would die of an
+// illegal instruction or a memory fault.
 
 TEST(test_translate_with_crp_honours_write_protection) {
     memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);

@@ -217,8 +217,8 @@ TEST(test_debug_write_reports) {
 }
 
 // The physical write path (a bus master, the A/UX mouse route) reports too,
-// at every width: the 16- and 32-bit forms used to store without a report,
-// so code patched through them kept running from its stale decoded form.
+// at every width: without a report from the 16- and 32-bit forms, code
+// patched through them would keep running from its stale decoded form.
 TEST(test_phys_write_reports) {
     memory_map_t *mem = make_plus();
     reset_hook();
