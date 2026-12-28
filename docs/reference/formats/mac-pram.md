@@ -179,22 +179,25 @@ its startup-drive wait.
 
 The default values:
 
-| Offset | Bytes      | Field                           | Default value                       |
-| ------ | ---------- | ------------------------------- | ----------------------------------- |
-| $00    | 1          | Old-PRAM validity byte          | `$A8`                               |
-| $01    | 1          | AppleTalk node hint, modem port | `$00`                               |
-| $02    | 1          | AppleTalk node hint, printer port | `$00`                             |
-| $03    | 1          | Serial port use flags           | `(0<<4) | (0<<0)` = neither port in use |
-| $04..$05 | 2 (word) | Port A config                   | 2 stop, no parity, 8 data, 9600 baud |
-| $06..$07 | 2 (word) | Port B config                   | 2 stop, no parity, 8 data, 9600 baud |
-| $08..$0B | 4 (long) | Alarm time                      | `$00000000` (midnight, 1 Jan 1904)   |
-| $0C..$0D | 2 (word) | Application font number − 1     | `Geneva − 1` = 2                     |
-| $0E    | 1          | Auto-key threshold / rate       | high nibble = 24/4, low = 6/2        |
-| $0F    | 1          | Printer connection              | `$00` (printer port)                 |
-| $10    | 1          | Alarm enable / mouse track / volume | bit 7 = 0, bits 5..3 = 3, bits 2..0 = 3 |
-| $11    | 1          | Double-click / caret blink ticks | high nibble = 32/4, low = 32/4      |
-| $12    | 1          | Disk-cache size in 32 KB blocks | `3` (= 96 KB)                        |
-| $13    | 1          | Misc bits (color desktop, mouse scaling, cache active, preferred boot, menu blink) | `(1<<7)|(1<<6)|(0<<5)|(0<<4)|(3<<2)` |
+| Offset | Bytes      | Low-memory global | Field                           | Default value                       |
+| ------ | ---------- | ----------------- | ------------------------------- | ----------------------------------- |
+| $00    | 1          | SPValid `$1F8`    | Old-PRAM validity byte          | `$A8`                               |
+| $01    | 1          | SPATalkA `$1F9`   | AppleTalk node hint, modem port | `$00`                               |
+| $02    | 1          | SPATalkB `$1FA`   | AppleTalk node hint, printer port | `$00`                             |
+| $03    | 1          | SPConfig `$1FB`   | Serial port use flags           | `(0<<4) | (0<<0)` = neither port in use |
+| $04..$05 | 2 (word) | SPPortA `$1FC`    | Port A config                   | 2 stop, no parity, 8 data, 9600 baud |
+| $06..$07 | 2 (word) | SPPortB `$1FE`    | Port B config                   | 2 stop, no parity, 8 data, 9600 baud |
+| $08..$0B | 4 (long) | SPAlarm `$200`    | Alarm time                      | `$00000000` (midnight, 1 Jan 1904)   |
+| $0C..$0D | 2 (word) | SPFont `$204`     | Application font number − 1     | `Geneva − 1` = 2                     |
+| $0E    | 1          | SPKbd `$206`      | Auto-key threshold / rate       | high nibble = 24/4, low = 6/2        |
+| $0F    | 1          | SPPrint `$207`    | Printer connection              | `$00` (printer port)                 |
+| $10    | 1          | SPVolCtl `$208`   | Alarm enable / mouse track / volume | bit 7 = 0, bits 5..3 = 3, bits 2..0 = 3 |
+| $11    | 1          | SPClikCaret `$209` | Double-click / caret blink ticks | high nibble = 32/4, low = 32/4      |
+| $12    | 1          | SPMisc1 `$20A`    | Disk-cache size in 32 KB blocks | `3` (= 96 KB)                        |
+| $13    | 1          | SPMisc2 `$20B`    | Misc bits (color desktop, mouse scaling, cache active, preferred boot, menu blink) | `(1<<7)|(1<<6)|(0<<5)|(0<<4)|(3<<2)` |
+
+The system copies the 20 bytes to the low-memory record SysParam at `$1F8`, so logical offset n is
+the global at `$1F8` + n; the global names are *Inside Macintosh*'s [4] Appendix D.
 
 The last four bytes are the ones the ROMs disagree on.  Measured by booting
 each ROM from a blank store and reading SysParam back after its low-PRAM reset
@@ -614,3 +617,5 @@ and what it leaves to the ROM is
    Addison-Wesley, 1994, "Parameter RAM".
 3. SE/30 ROM disassembly (checksum `$97221136`): `INIT_PRAM` at
    `$40800478`, `SCSI_MGR_INIT` at `$40826636`.
+4. Apple Computer, Inc., *Inside Macintosh*, Volume III, Addison-Wesley, 1985, Appendix D
+   "Global Variables" (SysParam and the SP* globals at `$1F8`–`$20B`).

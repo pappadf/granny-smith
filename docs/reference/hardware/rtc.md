@@ -272,33 +272,10 @@ Manager defaults and the slot records — is specified in
 protocol.
 
 
-The original RTC chip provides 20 bytes of traditional PRAM (4 at 0x08–0x0B
-plus 16 at 0x10–0x1F), while extended addressing allows access to the full 256
-bytes. These 20 bytes are copied to low memory at addresses **$1F8–$20B** during
-boot as the `SysParmType` record.
-
-#### Standard PRAM (0x00-0x13)
-
-| Address | Size | Use         | Description                                             |
-| ------- | ---- | ----------- | ------------------------------------------------------- |
-| 0x00    | 1    | SPValid     | Validity byte (must read $A8)                          |
-| 0x01    | 1    | SPATalkA    | AppleTalk node ID hint for modem port (SCC Port A)      |
-| 0x02    | 1    | SPATalkB    | AppleTalk node ID hint for printer port (SCC Port B)    |
-| 0x03    | 1    | SPConfig    | Serial port configuration bits                          |
-| 0x04    | 2    | SPPortA     | SCC modem port configuration (word)                     |
-| 0x06    | 2    | SPPortB     | SCC printer port configuration (word)                   |
-| 0x08    | 4    | SPAlarm     | Alarm time (Mac-epoch seconds)                          |
-| 0x0C    | 2    | SPFont      | Default application font number minus 1 (word)         |
-| 0x0E    | 1    | SPKbd       | Auto-key threshold and repeat rate (2 four-bit values)  |
-| 0x0F    | 1    | SPPrint     | Printer connection port                                 |
-| 0x10    | 1    | SPVolCtl    | Alarm enable, mouse tracking, speaker volume             |
-| 0x11    | 1    | SPClikCaret | Caret blink time, double-click time (2 four-bit values) |
-| 0x12    | 1    |             | Disk-cache size in 32 KB blocks                          |
-| 0x13    | 1    | SPMisc2     | Mouse scaling, startup disk, menu blink values          |
-
-The logical layout above is [mac-pram.md](../formats/mac-pram.md) §4.1's; note
-that on the extended chip the physical bytes differ (see the note on the
-register map below).
+The original RTC chip provides 20 bytes of traditional PRAM (4 at physical 0x08–0x0B plus 16 at
+0x10–0x1F, §7.1), while extended addressing reaches the full 256 bytes. The 20 bytes are the
+SysParam record the system copies to low memory at `$1F8`; its fields, their low-memory names and
+their defaults are [mac-pram.md](../formats/mac-pram.md) §4.1's.
 
 **Note:** Time is stored in separate dedicated registers (not in PRAM). Due to
 the "don't care" bit 4 in the command pattern, each register can be accessed
@@ -306,28 +283,6 @@ with two command variants:
 
 - **Write:** 0x01/0x11, 0x05/0x15, 0x09/0x19, 0x0D/0x1D (bit 4 clear/set)
 - **Read:** 0x81/0x91, 0x85/0x95, 0x89/0x99, 0x8D/0x9D (bit 4 clear/set)
-
-#### Low Memory Global Variable Mapping
-
-PRAM contents are also accessible through low memory global variables at the
-following addresses:
-
-| Variable    | Address | Size | Description                                         |
-| ----------- | ------- | ---- | --------------------------------------------------- |
-| SPValid     | 0x1F8   | 1    | Validation field (byte)                             |
-| SPATalkA    | 0x1F9   | 1    | AppleTalk node number hint for port A               |
-| SPATalkB    | 0x1FA   | 1    | AppleTalk node number hint for port B               |
-| SPConfig    | 0x1FB   | 1    | Configuration bits: 4-7 A, 0-3 B                    |
-| SPPortA     | 0x1FC   | 2    | SCC port A configuration (word)                     |
-| SPPortB     | 0x1FE   | 2    | SCC port B configuration (word)                     |
-| SPAlarm     | 0x200   | 4    | Alarm time (long)                                   |
-| SPFont      | 0x204   | 2    | Default application font number minus 1 (word)      |
-| SPKbd       | 0x206   | 1    | Keyboard repeat threshold in 4/60ths (2 four-bit)   |
-| SPPrint     | 0x207   | 1    | Print stuff (byte)                                  |
-| SPVolCtl    | 0x208   | 1    | Volume control (byte)                               |
-| SPClikCaret | 0x209   | 1    | Double-click/caret time in 4/60ths (2 four-bit)     |
-| SPMisc1     | 0x20A   | 1    | Miscellaneous (1 byte)                              |
-| SPMisc2     | 0x20B   | 1    | Mouse scaling, sys startup disk, menu blink (1 byte)|
 
 #### Extended PRAM (xPRAM, 0x14-0xFF)
 
@@ -427,14 +382,8 @@ both read and write alike (bit 7 carries the read/write flag):
 
 ### 11.3 Default PRAM Values
 
-On first boot or PRAM reset, initialize with these defaults (from the ROM's
-`PRAMInit` table; the full default set is tabulated in
-[mac-pram.md](../formats/mac-pram.md) §4):
-
-- Validity byte (0x00): 0xA8
-- Volume (0x10): bits 2-0 = 3 (medium volume)
-- Double-click time: reasonable default
-- Other system parameters as per System 7 defaults
+The values the ROM writes when PRAM fails its validity checks, per ROM family, are
+[mac-pram.md](../formats/mac-pram.md) §3–§4's.
 
 ### 11.4 Common Pitfalls
 
