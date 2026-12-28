@@ -558,4 +558,4 @@ loudly.
 
 - [`rage-128.md`](../../../../../reference/hardware/pci/cards/rage-128.md) — the chip.
 - [`pci.md`](../../pci.md) — the bus, config header, bus mastering.
-- [`expansion-rom.md`](../../../../../reference/hardware/pci/expansion-rom.md) — PROM identity and the catalogue.
+- [`prom.md`](../../../memory/prom.md) — PROM identity and the catalogue.

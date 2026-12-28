@@ -411,7 +411,7 @@ Control as a registered BUILTIN card kind, Grand Central's config presence
 at device 16), slot topology for all three TNT models, the object model,
 per-slot configuration and the profile surface — and now the PCI I/O window
 on both Bandits, non-BAR region decode, expansion-ROM provisioning
-(`docs/reference/hardware/pci/expansion-rom.md`), and the first pluggable card kind,
+([prom.md](../memory/prom.md)), and the first pluggable card kind,
 the Apple Accelerated PCI Graphics Card
 (`src/core/peripherals/pci/cards/mach64gx.c`), which boots System 7.6 to a
 desktop on a Power Macintosh 9500.
@@ -538,7 +538,7 @@ broken by which bus actually seated something.  See the TNT doc for the
 - `docs/reference/hardware/pci/pci.md` — the PCI bus hardware reference:
   the address spaces, the config header, cycle types and the Open Firmware
   programming model
-- `docs/reference/hardware/pci/expansion-rom.md` — expansion-ROM identity and
+- [prom.md](../memory/prom.md) — expansion-ROM identity and
   provisioning, the FCode path's half of the story
 - `docs/reference/hardware/nubus/declaration-rom.md` — the declaration-ROM sibling the
   PROM path mirrors
