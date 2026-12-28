@@ -1,7 +1,6 @@
-# The MCU family (Quadra 700 / 900 / 950)
+# The MCU family — Quadra 700, 900 and 950
 
-The **MCU/Orwell generation** — the 68040 Quadras — is Granny Smith's first
-68040 family. The shared family lives in
+The **MCU/Orwell generation** is the first 68040 Quadras. The shared family lives in
 [src/machines/mcu/mcu.c](../../../../src/machines/mcu/mcu.c) /
 [mcu.h](../../../../src/machines/mcu/mcu.h); the machines bind it through an
 `mcu_board_t` (per-machine hooks) + `mcu_board_desc_t` (per-machine data),
@@ -25,11 +24,10 @@ Hardware reference: [mcu.md](../../../reference/machines/mcu/mcu.md) (family),
 [q900.md](../../../reference/machines/mcu/q900.md),
 [q950.md](../../../reference/machines/mcu/q950.md) (machines),
 [dafb.md](../../../reference/machines/mcu/dafb.md) — cited by section below.
-Evidence labels below follow the DAFB-family implementation reference:
-**[A]** Apple-documented, **[R]** reverse-engineered, **[U]** unresolved,
-**[I]** inferred, **[D]** datasheet.
+Evidence labels: **[A]** Apple-documented, **[R]** reverse-engineered,
+**[U]** unresolved, **[I]** inferred, **[D]** datasheet.
 
-## Family traits
+## 1. Responsibilities & design
 
 - **Access-triggered ROM overlay [A].** Out of reset the 1 MiB boot ROM is
   mapped at `$00000000`. The **first access to the normal ROM aperture**
@@ -68,19 +66,33 @@ Evidence labels below follow the DAFB-family implementation reference:
   it with `mmu_attach_mmu040`; the board straps it (`quadra040_connect`), so
   table walks and physical DMA (SONIC) resolve through one place.
 
-## /SLOTIRQ aggregate
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `mcu/mcu.c` / `mcu.h` | the family: the Orwell register file, `mcu_board_t` hooks and `mcu_board_desc_t` data, the board object (`mcu_board`) |
+| `mcu/q700.c`, `q900.c`, `q950.c` | the machines ([q700.md](q700.md), [q900.md](q900.md), [q950.md](q950.md)) |
+| `runtime/quadra040.c` / `.h` | what the MCU and MEMC families share (§3.2) |
+| `runtime/yancc.c` / `.h` | the YANCC (and MEMC's Kiwi) register file |
+| `runtime/dafb.c` / `.h` | DAFB ([dafb.md](dafb.md)) |
+| `runtime/slot_irq.c` / `.h` | the /SLOTIRQ aggregate (§3.1) |
+| `runtime/ram_banks.c` / `.h` | the banked-RAM decode |
+
+## 3. Behaviour/algorithms
+
+### 3.1 /SLOTIRQ aggregate
 
 VIA2 port A carries the slot-level interrupt requests, all active-low:
 PA0 Ethernet (SONIC), PA1–PA5 NuBus slots $A–$E, PA6 built-in video
-(DAFB). `quadra040_slot_irq_source` maintains the `slot_pa_mask` aggregate:
-each source drives its PA input line, and CA1 (/SLOTIRQ) follows the OR
-of all sources. The board drives those eight lines (`slot_pin[]`,
-`slot_irq`), joined to VIA2 in the family's connect; a load takes their
-levels from the loaded mask. A NuBus card's /NMRQ is its slot's `irq` line,
-which the family's connect joins to the aggregate (`card_slots_connect_irq`;
-slot $A → PA1 … $E → PA5).
+(DAFB). The aggregate is the shared `slot_irq_t` (`runtime/slot_irq.c`, used
+by the GLUE boards too): `quadra040_slot_irq_source` sets a source's bit in
+the mask, its PA line follows, and CA1 (/SLOTIRQ) follows the OR of all
+sources. The mask is the board's checkpointed state and the lines follow it
+on a load. A NuBus card's /NMRQ is its slot's `irq` line, which the
+family's connect joins to the aggregate (`card_slots_connect_irq`; slot $A →
+PA1 … $E → PA5).
 
-## Shared 040 Quadra block
+### 3.2 The shared 040 Quadra block
 
 `quadra040_t` is the first member of the board object's state
 (`machine.board`: `mcu_board_state_t`, and the MEMC family's
@@ -100,8 +112,9 @@ overlay) and the family connect's share (`quadra040_connect`: the peers,
 the CPU MMU's strap, the island's devices, the interrupts), the video
 mapping (VRAM repeating through the 2 MB aperture), the shared half of
 `/RESET`, the board's load, the VBL and display hooks, the IRQ receivers,
-the PROM / SONIC / YANCC island rows (register ports bound to the board)
-and the DAFB monitor table (`quadra040_monitor_*`). The family's root
+the PROM / SONIC / YANCC island rows (register ports bound to the board).
+The DAFB monitor table is DAFB's (`dafb.c`; `quadra040_monitor_*` are
+aliases of `dafb_monitor_*`). The family's root
 keeps no state of its own: the board is an object of its own class
 (`mcu_board`, `memc_board`) built by the engine. `M68K040_BOARD_COMMON(chipset, io)` is the
 descriptor `.common` block both families use (`MCU_BOARD_COMMON(io)` is
@@ -115,7 +128,16 @@ A remap re-decodes the claim's whole reach (`memory_decode_changed`), so a
 bank the ROM moves while sizing leaves no stale image, and the bus MMU's
 TLB is flushed.
 
-## Checkpoint / save-state
+## 4. Object-model / shell surface
+
+- `log.set class=mcu_board level=3` — the machine/board glue;
+  `log.set class=dafb`, `class=ncr53c96`, `class=sonic` — per chip, or by
+  role (`role=display`, `role=scsi_controller`, `role=ethernet`) to name the
+  same part on any model; level 4 logs every register access.
+- `machine.cpu.mmu` — the 040 MMU inspector
+  ([mmu040.md](../../core/memory/mmu040.md)).
+
+## 5. Checkpointing
 
 Each object the build makes has its own block, keyed by its path
 ([checkpointing.md](../../core/checkpointing.md)): the CPU (with the 040
@@ -129,22 +151,20 @@ each receiver's level is in its own block.  The `q900-checkpoint` integration te
 a mid-boot save (IOP mailboxes, Caboose, and both 53C96s live), restored
 in a fresh process, must finish booting to the pixel-exact desktop.
 
-## Debug surfaces
+## 6. Testing
 
-- `log.set class=mcu_board level=3` — the machine/board glue;
-  `log.set class=dafb`, `class=ncr53c96`, `class=sonic` — per chip, or by
-  role (`role=display`, `role=scsi_controller`, `role=ethernet`) to name the
-  same part on any model; level 4 logs every register access.
-- `machine.cpu.mmu` — the 040 MMU inspector
-  ([mmu040.md](../../core/memory/mmu040.md)).
-- RE artifacts from bring-up (boot-time MCU and DAFB access logs) are
-  archived outside the repo tree; regenerate with the log settings
-  above.
+The machine pages list their rows; `q900-checkpoint` holds the checkpoint set (§5).
 
-## Known debts
+## 7. Known debts
 
 - YANCC register semantics remain accept-and-log [U]; annotating the
   captured access logs against the ROM listing would harden them.
 - The EASC's record mode has no ADC behind it: FIFO A records mid-scale
   ([sound.md](../../core/peripherals/sound.md), "The ASC producer").
 - The DAFB block-write engine register is a latch only [U].
+
+## 8. See also
+
+- [memc.md](../memc/memc.md) — the other family on `quadra040.c`
+- [dafb.md](dafb.md), [core/memory/mmu040.md](../../core/memory/mmu040.md)
+- [core/peripherals/sound.md](../../core/peripherals/sound.md) — the EASC
