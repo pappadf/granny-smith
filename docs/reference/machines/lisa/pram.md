@@ -270,7 +270,7 @@ error 10738 is about. Whatever the OS does after that is not covered here.
    `WRTSUM`, `SAV2PM`, `BOOTCHK`/`DVCECHK`, the boot-device id equates, `PMSTRT` =
    `$FCC181`, `DVCCODE` = `$FCC189`, `MEMCODE` = `$FCC18D` (`EXMEM` = bit 6), `PMWRDS` = 32,
    `BOOTDVCE` = `$01B3`; names used as names.
-3. Observed: the PRAM of an emulated Lisa 2 with a ProFile, read before and after a Lisa
+3. Observed: the PRAM of a Lisa 2 with a ProFile, read before and after a Lisa
    Office System installation to the ProFile, and after each of the installer's two
    "Finished" choices.
 4. Apple Computer, *Apple Lisa Computer: Hardware Manual*, April 1983 — §2.5.1 "Floppy Disk
