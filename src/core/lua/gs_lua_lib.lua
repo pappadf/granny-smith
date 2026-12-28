@@ -309,7 +309,10 @@ end
 -- there with relative moves (machine.input.mouse.move dx dy).
 --
 --   Office System  words at $CC00F0 (x) and $CC00F2 (y), its cursor tracker's,
---                  supervisor context; it moves 3/2 pixel per count in x
+--                  supervisor context; a report of more than its threshold
+--                  (8 counts, |dx| + |dy|) moves 3/2 pixel per count in x and
+--                  1 in y, one at or below it 1 in x and 5/8 (rounded) in
+--                  y (Lisa OS source, LIBHW MOUSE.TEXT, MouseMovement)
 --   MacWorks       the Macintosh low-memory global Mouse ($830 v, $832 h),
 --                  in the flat map MacWorks sets up in context 0
 --
@@ -365,41 +368,60 @@ end
 -- the Lisa's 5 MHz CPU, one COPS mouse report interval at its shortest
 local LISA_STEP_CYCLES = 20000
 
--- gs.lisa.mouse_to(x, y): steer the guest's cursor to screen pixel (x, y)
--- (within 3), running the machine while it moves; returns where it ended.
--- A closed loop: read the cursor, move by the remaining distance (in counts,
--- at most 120 a move so a report carries it whole), wait for the guest to
--- take it, again.  Fails when no probe applies or the guest does not move
--- its cursor (mouse reports off).
+-- Move the Lisa's mouse by (dx, dy) counts from a cursor at (cx, cy) and run
+-- until the cursor has moved and come to rest; returns where it is.
+local function lisa_mouse_step(cx, cy, dx, dy)
+  machine.input.mouse.move(dx, dy)
+  local moved = false
+  for _ = 1, 50 do
+    machine.scheduler.run(LISA_STEP_CYCLES)
+    local nx, ny = gs.lisa.cursor()
+    if not nx then error("gs.lisa.mouse_to: the cursor probe stopped applying", 3) end
+    if nx ~= cx or ny ~= cy then
+      cx, cy, moved = nx, ny, true
+    elseif moved then
+      return cx, cy
+    end
+  end
+  if not moved then
+    error("gs.lisa.mouse_to: the cursor did not move (are mouse reports on, and the target on the screen?)", 3)
+  end
+  return cx, cy
+end
+
+-- gs.lisa.mouse_to(x, y): steer the guest's cursor to screen pixel (x, y),
+-- running the machine while it moves; returns where it ended, (x, y).
+-- A closed loop: read the cursor, move by the remaining distance, wait for
+-- the guest to take it, again.  Far off, a move is the distance in counts (at
+-- most 120, so a report carries it whole); within 3 pixels it is a lone
+-- count on one axis, which moves the cursor one pixel.  Fails when no probe
+-- applies or the guest does not move its cursor (mouse reports off).
 function gs.lisa.mouse_to(x, y)
   local cx, cy = gs.lisa.cursor()
   if not cx then error(cy, 2) end
   local function clamp(v) return v > 120 and 120 or (v < -120 and -120 or v) end
+  local function sign(v) return v > 0 and 1 or (v < 0 and -1 or 0) end
+  -- Whether a lone count moves two pixels in x: a guest whose threshold is
+  -- set to 0 scales every report by 3/2, rounded away from zero
+  local coarse = false
   for _ = 1, 120 do
     local ex, ey = x - cx, y - cy
-    if ex >= -3 and ex <= 3 and ey >= -3 and ey <= 3 then return cx, cy end
-    -- Counts for the remaining distance: the Office System moves 3/2 pixel a
-    -- count in x (and MacWorks' cursor is driven the same way), rounded
-    -- toward zero; the loop corrects whatever the rounding leaves, a lone
-    -- count at a time once that rounds to nothing
-    local q = ex * 2 / 3
-    local dx = clamp(q >= 0 and math.floor(q) or math.ceil(q))
-    local dy = clamp(ey)
-    if dx == 0 and ex > 3 then dx = 1 elseif dx == 0 and ex < -3 then dx = -1 end
-    machine.input.mouse.move(dx, dy)
-    -- Run until the cursor has moved and come to rest
-    local moved = false
-    for _ = 1, 50 do
-      machine.scheduler.run(LISA_STEP_CYCLES)
-      local nx, ny = gs.lisa.cursor()
-      if not nx then error("gs.lisa.mouse_to: the cursor probe stopped applying", 2) end
-      if nx ~= cx or ny ~= cy then
-        cx, cy, moved = nx, ny, true
-      elseif moved then
-        break
-      end
+    if ex == 0 and ey == 0 then return cx, cy end
+    local dx, dy
+    if ex >= -3 and ex <= 3 and ey >= -3 and ey <= 3 then
+      dx, dy = sign(ex), ex == 0 and sign(ey) or 0
+      -- One pixel in steps of two and three: three past it, then two back
+      if coarse and (ex == 1 or ex == -1) then dx = 2 * dx end
+    else
+      -- Counts for the remaining distance at 3/2 pixel a count in x, rounded
+      -- toward zero; the loop corrects whatever the rounding leaves
+      local q = ex * 2 / 3
+      dx = clamp(q >= 0 and math.floor(q) or math.ceil(q))
+      dy = clamp(ey)
     end
-    if not moved then error("gs.lisa.mouse_to: the cursor did not move (are mouse reports on?)", 2) end
+    local nx, ny = lisa_mouse_step(cx, cy, dx, dy)
+    if dy == 0 and (dx == 1 or dx == -1) then coarse = math.abs(nx - cx) == 2 end
+    cx, cy = nx, ny
   end
   error(string.format("gs.lisa.mouse_to: did not reach (%d, %d); the cursor is at (%d, %d)", x, y, cx, cy), 2)
 end
