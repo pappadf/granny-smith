@@ -425,10 +425,7 @@ static void mcu_children(const void *params, struct object_emit *e) {
     const quadra040_spec_t spec = {
         .sonic = true,
         .easc = true, // the Quadra 700/900/950 carry the EASC (343S1036)
-        .video = {.vram_size = desc->dafb_vram_size,
-                  .version = desc->dafb_version,
-                  .ac842a = desc->has_ac842a,
-                  .page_white = desc->dafb_page_white},
+        .video = {.vram_size = desc->dafb_vram_size, .version = desc->dafb_version, .ac842a = desc->has_ac842a},
         .bridge = "YANCC",
         .scsi_indexed = true,
         .via1_strap_low = {(uint8_t) ~(desc->via1_pa_model | 1u), 0},

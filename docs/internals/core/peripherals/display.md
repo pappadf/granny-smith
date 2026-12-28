@@ -37,6 +37,7 @@ name (§4).
 | `src/core/peripherals/display.h` | `display_t`; `pixel_format_t` and the format helpers; the dirty calls `display_mark_dirty`, `display_mark_rows`, `display_host_written`, `display_mark_all_dirty`; `display_head_t` |
 | `src/core/peripherals/display.c` | `display_frame_shown` and the page watch behind it; `display_head_save`/`display_head_restore`; `display_cursor_overlay` |
 | `src/core/peripherals/display_class.c` | `machine.screen`: geometry, captures and matching, the dirty audit |
+| `src/core/peripherals/monitor_catalog.c`, `crt_response.c` | the monitors every display device names, and each one's response; `display_set_monitor` |
 | `src/core/memory/memory.h` | the write marks the page watch uses: owner `MEM_CODE_FB`, `g_mem_fb_written_hook` |
 | `src/platform/wasm/em_video.c` | the browser renderer, which trusts the flags |
 
@@ -49,6 +50,7 @@ The fields of `display_t` that carry the contract:
 | `dirty_y0`, `dirty_y1` | while `fb_dirty`: the rows `[dirty_y0, dirty_y1)` that may have changed (`dirty_y1` may exceed `height`) |
 | `shape_dirty` | geometry or format changed; implies new pixels too |
 | `clut_dirty`, `response_dirty` | the palette, or the CRT response / DAC table, changed |
+| `crt_response` | the connected monitor's response curve (§3.4), set by `display_set_monitor` and read with `display_response` |
 | `cpu_mem`, `cpu_mem_size` | the host buffer `bits` lies in when the CPU maps it page for page (a card's VRAM); NULL when the producer reports every change itself |
 | `presented_externally`, `sync_pixels` | someone else presents the frame (the Voodoo2 under the WebGPU takeover); `display_sync_pixels` brings `bits` current before a read |
 
@@ -98,6 +100,46 @@ display is remembered with the memory map's generation it was armed in, so
 a display of a machine that is gone is never touched. Headless arms no
 watch unless the audit takes frames, so its cost there is nil.
 
+### 3.4 The monitor's response
+
+What a monitor makes of the DAC's output is a property of the monitor alone.
+Each entry of the monitor catalogue (`monitor_catalog.c`) carries its response,
+a 3 × 256-byte curve or none (the identity). Every device that builds its
+display tells it which catalogue monitor is on its connector
+(`display_set_monitor`), and neither the machine nor the card nor the ROM has a
+say in the curve. The consumers that show the picture apply it behind the
+card's own tables: the browser renderer, the recorder and `recorder.snapshot`,
+and the Rage 128's WebGPU present. Captures (`machine.screen.save`, `match`)
+do not: they hold the DAC's bytes.
+
+**The curves are inferred, not measured.** No measurement of these monitors is
+known. What is known is the gamma table Apple's drivers load for each
+([monitor-gamma.md](../../../reference/hardware/monitor-gamma.md)). The model
+assumes that Apple meant that table to give a neutral picture, and takes the
+monitor's response as its inverse:
+
+- **Neutral** is what the 13" RGB shows with `Mac Std Gamma`, its own default
+  table and that of most monitors. The response of all of these is the identity.
+- **16" and 21" RGB**: the inverse of `Page-White Gamma`
+  (`crt_response_page_white`). ROMs that load `Mac Std Gamma` for them (the
+  Quadra 950, the Centris/Quadra 610–800, the Display Card 24AC, the PCI
+  machines and cards) therefore show these two bluish until Page-White is
+  chosen. The curve saturates above Page-White's own white, so full white
+  stays white and the tint is in the grays and colours below it.
+- **Built-in 10" colour screen**: the inverse of `Mac RGB Gamma`
+  (`crt_response_mac_rgb`).
+- **12" RGB, 15" Portrait and 21" monochrome**: Apple's ROMs disagree about the
+  default table, no reference is chosen, and the response is the identity.
+- **Televisions**: the AV and Power Macintosh ROMs' default is `Mac Std Gamma`;
+  the identity.
+
+`display_response` gives the curve only for a picture that went through a DAC
+table (`clut` or `dac_lut`), since that is where the driver's correction is.
+Several devices' models send the direct-colour depths past the table; those
+pictures are shown as they are. The one-bit screens of the compact Macintoshes
+and the Lisa have no table either. The Voodoo2 passes the 2D card's signal
+through and names no monitor.
+
 ## 4. Object-model / shell surface
 
 `machine.screen` is the display the machine's monitor is on. Besides its
@@ -129,6 +171,10 @@ arms it.
   with the audit on: each must change the screen and miss nothing.
 - Any integration row can run with `GS_DISPLAY_AUDIT=1` to check the
   producers it exercises.
+- `tests/unit/suites/monitor_catalog` checks each response against Apple's
+  tables, and the formats it applies to; `tests/integration/monitor-response`
+  boots the same monitors on machines and cards that load different tables and
+  compares the picture on each.
 - `tests/unit/suites/display_dac` and `display_ramdac` cover the DAC and
   RAMDAC tables the descriptor points at.
 

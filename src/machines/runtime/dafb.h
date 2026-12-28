@@ -77,9 +77,10 @@ line_t *dafb_irq(dafb_t *dafb);
 // The monitor strapped to the chip (dafb_init).
 uint8_t dafb_monitor(const dafb_t *dafb);
 
-// The strapped monitor is monochrome (the monitor catalog's `grays`): it
-// shows the blue gun, where the driver loads its grays, as luminance.
-void dafb_set_mono(dafb_t *dafb, bool mono);
+// Name the strapped monitor, a catalogue id (NULL: none known): the display
+// takes its response, and a monochrome one (the catalogue's `grays`) shows the
+// blue gun, where the driver loads its grays, as luminance.
+void dafb_set_monitor(dafb_t *dafb, const char *id);
 
 // Board revision facts.  `version` is served in DAFB_Test bits
 // 11:9 (Q700/Q900 = 0, Q950 "DAFB 3" = 3 — the driver's
@@ -94,11 +95,6 @@ void dafb_set_ac842a(dafb_t *dafb, bool ac842a);
 // whose PCBR1 mfg/rev nibble reads non-zero -- the driver's test for a
 // linear 16 bpp CLUT.
 void dafb_set_antelope(dafb_t *dafb, bool antelope);
-// The ROM's video driver pre-corrects the 16" and 21" RGB with Apple's
-// "Page-White Gamma": on those two the display carries the inverse
-// (crt_response.h).  Set at construction, after the monitor.
-void dafb_set_page_white(dafb_t *dafb, bool page_white);
-
 // TurboSCSI DRQ observation: channel `chan` (0/1) control register reads
 // present the controller's live DRQ in bit 9.  The slot for that
 // controller's DREQ line (scsi_53c96_dreq_line); unconnected, it reads low.
@@ -133,7 +129,6 @@ typedef struct dafb_video {
     uint8_t version; // DAFB_Test bits 11:9 (3 on the Quadra 950's DAFB 3)
     bool ac842a; // AC842a-compatible RAMDAC (PCBR1, x555 16-bit mode)
     bool antelope; // the Antelope CLUT/DAC: PCBR1's mfg/rev nibble reads non-zero
-    bool page_white; // the ROM's driver corrects the 16" and 21" RGB with "Page-White Gamma"
 } dafb_video_t;
 
 // The display object's parameters: the board's DAFB and the monitor

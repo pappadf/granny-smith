@@ -156,10 +156,11 @@ publishes it as `display_t.dac_lut`, which the renderer and captures both
 apply, as for Control's RaDACal. Mac OS's `SetGamma` lands here — Quake III's
 overbright doubling — and so does the ramp ATI's ndrv loads at boot (a power
 of about 0.70, identical on System 7.6 and Mac OS 9.2.1), so captures in the
-direct depths carry that pre-correction, as the bus does. The card's
-`crt_response` is that ramp's inverse: the renderer shows the picture as the
-CRT would have, neutral, at every depth (the 8 bpp CLUT carries the same
-pre-correction).
+direct depths carry that pre-correction, as the bus does. The ramp is Apple's
+"Mac Std Gamma" to within one step
+([monitor-gamma.md](../../../../../reference/hardware/monitor-gamma.md) §2), so
+the card shows a monitor as the other display devices do: the response is the
+connected monitor's, from the catalogue ([display.md](../../display.md) §3.4).
 
 **Hardware cursor.** A 64 × 64 map at `CUR_OFFSET`, each line eight bytes
 of AND bits then eight of XOR bits, leftmost pixel in bit 7 (SDK §4.4):

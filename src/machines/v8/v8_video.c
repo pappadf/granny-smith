@@ -167,6 +167,7 @@ int v8_video_init(v8_state_t *st, uint8_t sense) {
     v8_video_t *v = &st->video;
 
     v8_video_set_sense(st, sense);
+    display_set_monitor(&v->display, builtin_video_monitor(cfg->machine->builtin_video, v->sense));
     if (b->fb_source == V8_FB_VRAM) {
         v->vram_size = v8_video_vram_size(cfg);
         v->vram = calloc(1, v->vram_size);
@@ -185,7 +186,6 @@ int v8_video_init(v8_state_t *st, uint8_t sense) {
         v->ariel.clut[i][0] = v->ariel.clut[i][1] = v->ariel.clut[i][2] = (uint8_t)(255 - i);
     v8_video_update(st);
     display_blank_raster(&v->display);
-    v->display.response_dirty = true;
     LOG(2, "%s video: %ux%u, sense %u, %s", v8_ops(cfg)->desc.chipset, v->width, v->height, v->sense,
         b->fb_source == V8_FB_VRAM ? "VRAM" : "DRAM");
     v->fb_node = (display_fb_node_t){.owner = st, .resolve = v8_fb_resolve, .base = v8_fb_base};

@@ -190,10 +190,8 @@ static const char *FS_1BPP = FS_HEAD("mediump", "")
 // CLUT texture is 256x1 RGBA8.  Sample the byte, scale to [0,1], lookup
 // in the CLUT, then route each component through the per-channel CRT
 // response LUT.  The response LUT models the monitor's physical gamma
-// response — see display_t::crt_response.  For monitors with near-identity
-// gamma (12"/13" RGB, Portrait), the LUT is filled with identity so this
-// pass is a no-op; for Kong it un-does Apple's gamma pre-correction and
-// yields a neutral image.
+// response (display_response); for a monitor with none (the 13" RGB and most
+// others) it is the identity and this pass is a no-op.
 static const char *FS_8BPP = FS_HEAD("mediump", FS_CLUT FS_RESPONSE)
     "    vec2 tc      = vec2((x + 0.5) / u_stride,\n"
     "                        (y + 0.5) / u_fb_size.y);\n"
@@ -827,12 +825,13 @@ static void publish(display_t *d, bool full, bool hide) {
     }
     if (response) {
         // The card's direct-colour DAC table (dac_lut) followed by the
-        // monitor's CRT response (crt_response), composed into one 3x256
+        // monitor's CRT response (display_response), composed into one 3x256
         // table; with neither, the identity.
+        const uint8_t(*crt)[256] = display_response(d);
         for (int c = 0; c < 3; c++)
             for (int v = 0; v < 256; v++) {
                 int in = d->dac_lut ? d->dac_lut[c][v] : v;
-                s_slot.response[c * 256 + v] = d->crt_response ? d->crt_response[c][in] : (uint8_t)in;
+                s_slot.response[c * 256 + v] = crt ? crt[c][in] : (uint8_t)in;
             }
         s_slot.response_changed = true;
     }

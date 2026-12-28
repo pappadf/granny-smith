@@ -57,18 +57,6 @@ typedef struct nubus_monitor {
     // card_monitor_vtotal).
     uint32_t refresh_mhz;
     uint32_t vtotal;
-    // CRT response curve (physical phosphor / gamma response) that the
-    // monitor on the far end of the cable would apply.  Mac System 7's
-    // video driver gamma-pre-corrects CLUT writes for THIS specific
-    // monitor; on real hardware the CRT's response cancels the
-    // pre-correction, so the user sees a neutral image.  In software
-    // we apply the response ourselves at display time.  NULL means
-    // "identity" (display the card's CLUT output directly — fine for
-    // monitors whose gamma table happens to be near-identity, like
-    // the 13" and 12" RGB Apple-Color displays).  Non-NULL is a
-    // pointer to a 3 × 256 byte table, R/G/B order; see display_t::
-    // crt_response for the on-display contract.
-    const uint8_t (*crt_response)[256];
 } card_monitor_t;
 
 #endif // CARD_MONITOR_H

@@ -11,6 +11,7 @@ STUBS        := code_marks
 EXTRA_SRCS   := ../../../../src/machines/mdu/builtin_rbv_video.c
 # The display head checkpoint block the card saves
 EXTRA_SRCS += ../../../../src/core/peripherals/display.c
-# The monitor catalog: a monochrome monitor's grays (card_init)
-EXTRA_SRCS += ../../../../src/core/peripherals/monitor_catalog.c
+# The monitor catalog: a monochrome monitor's grays, and its response (card_init)
+EXTRA_SRCS += ../../../../src/core/peripherals/monitor_catalog.c \
+              ../../../../src/core/peripherals/crt_response.c
 include ../../common.mk

@@ -18,4 +18,7 @@ EXTRA_SRCS    := ../../../../src/core/peripherals/pci/cards/cirrus54m30.c \
                  ../../../../src/core/peripherals/display.c
 SANITIZE      := $(if $(filter emcc%,$(notdir $(firstword $(CC)))),,-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 RUN_ENV       := ASAN_OPTIONS=detect_leaks=1
+# The monitor on the connector and its response (display_set_monitor)
+EXTRA_SRCS   += ../../../../src/core/peripherals/monitor_catalog.c \
+                ../../../../src/core/peripherals/crt_response.c
 include ../../common.mk

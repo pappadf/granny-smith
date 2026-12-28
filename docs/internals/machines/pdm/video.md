@@ -99,7 +99,7 @@ the CLUT.  A monochrome monitor (the 15" Portrait) has one video input:
 the ROM's Sonora driver loads its grays into the blue channel only
 (measured), so the palette shows the blue component on all three channels
 (the V8 family's one-gun Classic II CRT shows green: `v8/v8.md` §7).  Gamma is software-side (the driver pre-corrects CLUT writes);
-no monitor response curve is modeled.
+the response is the monitor's, from the catalogue ([display.md](../../core/peripherals/display.md) §3.4).
 
 Everything here is derived presentation state, rebuilt from the register
 file on init, reset, and checkpoint restore — the framebuffer bytes are

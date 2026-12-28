@@ -43,6 +43,7 @@
 #include "log.h"
 #include "memory.h"
 #include "memory_iface_sized.h"
+#include "monitor_catalog.h"
 #include "nubus.h"
 #include "object.h"
 #include "system.h"
@@ -781,7 +782,6 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
         display_blank_raster(&p->display);
     p->display.clut = p->clut;
     p->display.clut_len = 256;
-    p->display.crt_response = NULL; // identity until a monitor needs gamma
     display_mark_all_dirty(&p->display);
 
     // Initial CLUT — grayscale ramp so the canvas isn't blank before the OS
@@ -872,6 +872,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->mon_height = 480;
     p->mon_sense_ext = 0x3F;
     p->monitor = monitor;
+    display_set_monitor(&p->display, monitor ? monitor->monitor : NULL);
     if (monitor) {
         p->mon_width = (uint16_t)monitor->width;
         p->mon_height = (uint16_t)monitor->height;
@@ -1183,8 +1184,7 @@ const nubus_card_kind_t display_card_24ac_kind = {
     .display_name = "Macintosh Display Card 24AC",
     .attach = CARD_ATTACH_NUBUS,
     .requires_vrom = true,
-    // The substitute ROM drives the same monitors: the 24AC rows carry no
-    // crt_response and the GS ROM ships identity gamma.
+    // The substitute ROM drives the same monitors.
     .substitute = true,
     .monitors = display_card_24ac_monitors,
     .declrom_bus_size = DISPLAY_CARD_24AC_DECLROM_BUS_SIZE,

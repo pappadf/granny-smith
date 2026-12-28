@@ -80,31 +80,6 @@ LOG_CLASS(rage128, .role = "display");
 
 static const int depths_8_16_32[] = {8, 16, 32, 0};
 
-// The display's response curve (display_t::crt_response): the inverse of
-// the gamma ramp ATI's ndrv loads into the palette at boot — the same table
-// at every depth and for every monitor in our runs, a power of about 0.70,
-// pre-correcting for a CRT's own gamma.  The palette is in the DAC path at
-// every depth (the CLUT at 8 bpp, dac_lut above it), so captures carry the
-// pre-correction, as the bus does; the renderer applies this to show the
-// picture as the CRT would have, neutral.  Transcribed from the palette
-// System 7.6 and 9.2.1 load, inverted (gaps interpolated).
-#define R128_RESPONSE                                                                                                  \
-    {                                                                                                                  \
-        0,   0,   0,   1,   1,   1,   1,   2,   2,   2,   2,   3,   3,   4,   4,   4,   5,   5,   6,   6,   6,   7,    \
-        8,   8,   8,   9,   10,  10,  10,  11,  12,  12,  13,  14,  14,  14,  15,  16,  16,  17,  18,  18,  19,  20,   \
-        20,  21,  22,  22,  23,  24,  24,  25,  26,  26,  27,  28,  29,  30,  30,  31,  32,  32,  33,  34,  35,  36,   \
-        36,  37,  38,  39,  40,  40,  41,  42,  43,  44,  44,  45,  46,  47,  48,  49,  50,  50,  51,  52,  53,  54,   \
-        55,  56,  57,  58,  59,  60,  60,  61,  62,  63,  64,  65,  66,  67,  68,  69,  70,  71,  72,  73,  74,  75,   \
-        76,  77,  78,  79,  80,  81,  82,  83,  84,  85,  86,  87,  88,  89,  90,  91,  92,  93,  94,  95,  97,  98,   \
-        99,  100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 119, 120, 121, 122,  \
-        123, 124, 126, 127, 128, 129, 130, 131, 133, 134, 135, 136, 137, 139, 140, 141, 142, 143, 145, 146, 147, 148,  \
-        149, 151, 152, 153, 154, 156, 157, 158, 159, 161, 162, 163, 164, 166, 167, 168, 169, 171, 172, 173, 175, 176,  \
-        177, 178, 180, 181, 182, 184, 185, 186, 188, 189, 190, 192, 193, 194, 196, 197, 198, 200, 201, 202, 204, 205,  \
-        206, 208, 209, 210, 212, 213, 215, 216, 217, 219, 220, 221, 223, 224, 226, 227, 228, 230, 231, 233, 234, 235,  \
-        237, 238, 240, 241, 243, 244, 245, 247, 248, 250, 251, 253, 254, 255,                                          \
-    }
-static const uint8_t r128_crt_response[3][256] = {R128_RESPONSE, R128_RESPONSE, R128_RESPONSE};
-
 // The monitors the card drives, by catalogue id.  A VGA cable (sense code 7:
 // nothing tied, no VSYNC loopback) or an Apple-sense one (any other code: the
 // lines tied to the monitor's strap, which has no tie resistors, so its
@@ -1096,7 +1071,6 @@ static void r128_update(rage128_t *r) {
     r->display.format = format;
     r->display.par_w = 0;
     r->display.par_h = 0;
-    r->display.crt_response = r128_crt_response;
     display_set_scanout(&r->display, blanked ? NULL : r->vram, r->vram_size, base, stride ? stride : width * bpp, width,
                         height, r->blank, r->blank_size);
     r->scan_blanked = r->display.bits == r->blank;
@@ -1734,6 +1708,7 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
     // the first row, as for a bare card), or none: no cable.
     r->mon = card_monitor_row(r128_monitors, opts->monitor);
     r->mon_ext = card_monitor_ext_sense(r->mon);
+    display_set_monitor(&r->display, r->mon ? r->mon->monitor : NULL);
     r128_build_edid(r);
 
     r128_reset(dev, cfg);

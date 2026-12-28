@@ -644,15 +644,16 @@ static DEF_METHOD(rec_method_snapshot) {
     uint8_t *rgb = malloc((size_t)d->width * d->height * 3);
     if (!rgb)
         return val_err("recorder.snapshot: out of memory");
+    const uint8_t(*crt)[256] = display_response(d);
     for (uint32_t y = 0; y < d->height; y++) {
         const uint8_t *row = d->bits + (size_t)y * d->stride;
         for (uint32_t x = 0; x < d->width; x++) {
             // The bus's colour (CLUT and DAC table), then the monitor's curve
             uint8_t *px = rgb + ((size_t)y * d->width + x) * 3;
             display_pixel_rgb(d, row, x, px);
-            if (d->crt_response)
+            if (crt)
                 for (int c = 0; c < 3; c++)
-                    px[c] = d->crt_response[c][px[c]];
+                    px[c] = crt[c][px[c]];
         }
     }
     int rc = write_rgb_png(rgb, d->width, d->height, out);

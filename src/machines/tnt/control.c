@@ -58,6 +58,7 @@
 #include "display.h"
 #include "log.h"
 #include "machine_build.h"
+#include "monitor_catalog.h"
 #include "of_nvram.h"
 #include "pci.h"
 #include "ppc.h"
@@ -206,7 +207,6 @@ static void tnt_control_update(tnt_control_t *c) {
     c->fb.display.format = tnt_fb_format(c->rad_ctrl);
     c->fb.display.par_w = 0;
     c->fb.display.par_h = 0;
-    c->fb.display.crt_response = NULL;
     uint32_t stride = (pitch != 0) ? pitch : width * (bpp / 8u);
     uint32_t base = control_scan_base(c);
 
@@ -669,6 +669,7 @@ static int control_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom
     // The monitor's extended answer: its row's (or its strap's), and every
     // line floating with no cable
     const card_monitor_t *row = card_monitor_row(control_monitors, opts->monitor);
+    display_set_monitor(&((tnt_control_t *)dev->priv)->fb.display, row ? row->monitor : NULL);
     return tnt_control_start(dev->priv, dev, cfg, opts->sense, card_monitor_ext_sense(row));
 }
 
