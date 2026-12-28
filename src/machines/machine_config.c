@@ -791,6 +791,10 @@ typedef struct {
     int fill_order;
     int excludes; // a slot number, 0 = none
     const char *default_card;
+    const nubus_slot_decl_t *decl; // a NuBus socket's declaration
+    // A socket an option's value adds (profile_option_tables_t): the
+    // option and the value it needs; NULL for the profile's own.
+    const char *requires_option, *requires_value;
 } socket_t;
 
 #define SOCKETS_MAX 16
@@ -802,7 +806,7 @@ static int model_sockets(const hw_profile_t *p, socket_t *out, int max) {
         if (d->kind != NUBUS_SLOT_SOCKET)
             continue;
         socket_t *s = &out[n++];
-        *s = (socket_t){.pci = false, .slot = d->slot, .fill_order = d->fill_order, .excludes = d->excludes};
+        *s = (socket_t){.pci = false, .slot = d->slot, .fill_order = d->fill_order, .excludes = d->excludes, .decl = d};
         machine_slot_id(false, d->slot, s->id, sizeof s->id);
         s->label = d->label;
         snprintf(s->detail, sizeof s->detail, "Slot ID $%X", d->slot);
@@ -817,6 +821,33 @@ static int model_sockets(const hw_profile_t *p, socket_t *out, int max) {
         s->label = d->label;
         snprintf(s->detail, sizeof s->detail, "%s", d->detail ? d->detail : "");
         s->default_card = d->default_card;
+    }
+    return n;
+}
+
+// Every socket catalog.profile lists: the model's own (its profile as its
+// options' defaults make it), then each socket an option's value adds, with
+// that option and value.
+static int catalog_sockets(const hw_profile_t *p, socket_t *out, int max) {
+    hw_profile_t buf;
+    const hw_profile_t *def = machine_profile_configure(p, NULL, NULL, &buf);
+    int n = model_sockets(def, out, max);
+    for (const profile_option_tables_t *t = p->option_tables; t && t->option; t++) {
+        hw_profile_t with = *p;
+        with.nubus_slots = t->nubus_slots;
+        socket_t add[SOCKETS_MAX];
+        int na = t->nubus_slots ? model_sockets(&with, add, SOCKETS_MAX) : 0;
+        for (int i = 0; i < na && n < max; i++) {
+            bool known = false;
+            for (int k = 0; k < n && !known; k++)
+                known = !out[k].pci && out[k].slot == add[i].slot;
+            if (known)
+                continue;
+            out[n] = add[i];
+            out[n].requires_option = t->option;
+            out[n].requires_value = t->value;
+            n++;
+        }
     }
     return n;
 }
@@ -992,10 +1023,7 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
         for (int i = 0; i < ns; i++) {
             if (socks[i].pci)
                 continue;
-            const nubus_slot_decl_t *d = NULL;
-            for (const nubus_slot_decl_t *x = p->nubus_slots; x->slot; x++)
-                if (x->slot == socks[i].slot)
-                    d = x;
+            const nubus_slot_decl_t *d = socks[i].decl;
             if (d && nubus_card_fits_socket(d, *k))
                 vl_push(&fits, val_str(socks[i].id));
         }
@@ -1096,6 +1124,13 @@ static value_t slots_value(const socket_t *socks, int ns) {
         val_map_put(b, "excludes", vl_finish(&ex));
         // Apple's order first, then declaration order.
         val_map_put(b, "fill_order", val_int(socks[i].fill_order ? socks[i].fill_order : 100 + i));
+        // A socket an option's value adds exists only with that value
+        if (socks[i].requires_option) {
+            value_map_builder_t *r = val_map_new();
+            val_map_put(r, "option", val_str(socks[i].requires_option));
+            val_map_put(r, "value", val_str(socks[i].requires_value));
+            val_map_put(b, "requires", val_map_finish(r));
+        }
         vl_push(&l, val_map_finish(b));
     }
     return vl_finish(&l);
@@ -1368,6 +1403,9 @@ static void displays_from_cards(const hw_profile_t *p, doc_t *d);
 // The model's defaults.
 static void doc_defaults(const hw_profile_t *p, doc_t *d) {
     memset(d, 0, sizeof *d);
+    // The profile as its options' defaults make it
+    hw_profile_t buf;
+    p = machine_profile_configure(p, NULL, NULL, &buf);
     d->ram_kb = p->ram_default / 1024u;
     const config_option_decl_t *opts[MACHINE_OPTIONS_MAX];
     int no = scalar_options(p, opts, MACHINE_OPTIONS_MAX);
@@ -1524,7 +1562,7 @@ void machine_config_put_tree(const hw_profile_t *p, value_map_builder_t *b) {
     val_map_put(b, "storage", vl_finish(&buses));
 
     socket_t socks[SOCKETS_MAX];
-    int ns = model_sockets(p, socks, SOCKETS_MAX);
+    int ns = catalog_sockets(p, socks, SOCKETS_MAX);
     val_map_put(b, "slots", slots_value(socks, ns));
     val_map_put(b, "cards", cards_value(p, socks, ns));
     val_map_put(b, "displays", displays_value(p));
@@ -1636,6 +1674,15 @@ static value_t check_requires(const hw_profile_t *p, const doc_t *d) {
         }
     }
     return val_none();
+}
+
+// The document's value of option `id` (machine_profile_configure).
+static const char *doc_option(const void *ctx, const char *id) {
+    const doc_t *d = ctx;
+    for (int i = 0; i < d->n_options; i++)
+        if (strcmp(d->options[i].id, id) == 0)
+            return d->options[i].value;
+    return NULL;
 }
 
 // floppies (V2).
@@ -2471,6 +2518,10 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
         goto done;
     if ((err = check_requires(p, d), val_is_error(&err)))
         goto done;
+    // From here on the profile is the one the options make: a value that
+    // brings hardware (the 660AV's NuBus adapter) brings its slots
+    hw_profile_t configured;
+    p = machine_profile_configure(p, doc_option, d, &configured);
     // Floppies (V2).
     if (v_flop && (err = read_floppies(p, v_flop, d), val_is_error(&err)))
         goto done;

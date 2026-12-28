@@ -23,6 +23,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h> // strcmp (machine_profile_configure)
 
 // Forward declarations
 struct config;
@@ -527,12 +528,32 @@ const hw_profile_t *machine_find(const char *id);
 // The profile as a configuration has it: `p` with the tables of each option
 // value the configuration chooses (option_tables) put in place of its own.
 // `option(ctx, id)` is the configuration's value of option `id`, NULL for the
-// option's default.  Returns `p` itself when no chosen value brings a table,
-// else `buf`, filled.  The machine is built from the configured profile and
-// keeps it as cfg->machine; catalog.profile describes the unconfigured one.
-const hw_profile_t *machine_profile_configure(const hw_profile_t *p,
-                                              const char *(*option)(const void *ctx, const char *id), const void *ctx,
-                                              hw_profile_t *buf);
+// option's default (a NULL `option`: every option at its default).  Returns
+// `p` itself when no chosen value brings a table, else `buf`, filled.  The
+// machine is built from the configured profile and keeps it as cfg->machine;
+// catalog.profile describes the unconfigured one.
+static inline const hw_profile_t *machine_profile_configure(const hw_profile_t *p,
+                                                            const char *(*option)(const void *ctx, const char *id),
+                                                            const void *ctx, hw_profile_t *buf) {
+    const hw_profile_t *out = p;
+    for (const profile_option_tables_t *t = p ? p->option_tables : NULL; t && t->option; t++) {
+        const char *v = option ? option(ctx, t->option) : NULL;
+        for (const config_option_decl_t *o = p->options; !v && o && o->id; o++)
+            if (strcmp(o->id, t->option) == 0)
+                v = o->default_value;
+        if (!v || strcmp(v, t->value) != 0)
+            continue;
+        if (out == p) {
+            *buf = *p;
+            out = buf;
+        }
+        if (t->nubus_slots)
+            buf->nubus_slots = t->nubus_slots;
+        if (t->board)
+            buf->board = t->board;
+    }
+    return out;
+}
 // machine_profile_configure with the options a machine description names.
 const hw_profile_t *machine_profile_configured(const hw_profile_t *p, const machine_desc_t *desc, hw_profile_t *buf);
 

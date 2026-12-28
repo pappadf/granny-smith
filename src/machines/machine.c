@@ -257,38 +257,6 @@ const hw_profile_t *const *machine_list(size_t *out_count) {
     return builtin_machines;
 }
 
-// The value option `id` has: the configuration's, else the option's default.
-static const char *configured_value(const hw_profile_t *p, const char *(*option)(const void *, const char *),
-                                    const void *ctx, const char *id) {
-    const char *v = option ? option(ctx, id) : NULL;
-    if (v)
-        return v;
-    for (const config_option_decl_t *o = p->options; o && o->id; o++)
-        if (strcmp(o->id, id) == 0)
-            return o->default_value;
-    return NULL;
-}
-
-const hw_profile_t *machine_profile_configure(const hw_profile_t *p,
-                                              const char *(*option)(const void *ctx, const char *id), const void *ctx,
-                                              hw_profile_t *buf) {
-    const hw_profile_t *out = p;
-    for (const profile_option_tables_t *t = p ? p->option_tables : NULL; t && t->option; t++) {
-        const char *v = configured_value(p, option, ctx, t->option);
-        if (!v || strcmp(v, t->value) != 0)
-            continue;
-        if (out == p) {
-            *buf = *p;
-            out = buf;
-        }
-        if (t->nubus_slots)
-            buf->nubus_slots = t->nubus_slots;
-        if (t->board)
-            buf->board = t->board;
-    }
-    return out;
-}
-
 static const char *desc_option(const void *ctx, const char *id) {
     return machine_desc_option((const machine_desc_t *)ctx, id);
 }
