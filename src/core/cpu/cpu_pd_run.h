@@ -346,9 +346,10 @@ PD_DEF_ST_INC_DEC(32)
 #define PD_STORE_A(bits, v)      PD_STD(bits, e.a, v)
 
 // --- S7S singles ---
-#define PD_B_MOVEA(bits, SRC) PD_R(e.a) = (uint32_t)(int32_t)(INT(bits))(SRC)
-#define PD_B_ADDA(bits, SRC)  PD_R(e.a) += (uint32_t)(int32_t)(INT(bits))(SRC)
-#define PD_B_SUBA(bits, SRC)  PD_R(e.a) -= (uint32_t)(int32_t)(INT(bits))(SRC)
+// MOVEA / ADDA / SUBA: cpu_ops.h's bodies, An by offset.
+#define PD_B_MOVEA(bits, SRC) MOVEA_BODY(bits, SRC, PD_R(e.a))
+#define PD_B_ADDA(bits, SRC)  ADDA_BODY(bits, SRC, PD_R(e.a))
+#define PD_B_SUBA(bits, SRC)  SUBA_BODY(bits, SRC, PD_R(e.a))
 // Division: cpu_ops.h's DIVU_W_BODY / DIVS_W_BODY, the divide-by-zero trap
 // with PC materialized first.  The ids are never elided and count as
 // faulting for their predecessor.

@@ -775,10 +775,24 @@ static inline int quick_data(uint16_t op) {
     VALID_EA(src_modes);                                                                                               \
     MOVE_BODY(size, (EA_MODE == 3 || EA_MODE == 4), cpu->a[EA_REG], READ_EA(size, opcode, true), MOVE_STORE_EA, 1)
 
-#define MOVEA(size)                                                                                                    \
+// MOVEA, ADDA, SUBA, shared with the predecoded executor: SRC the source
+// value, sign-extended to 32 bits and taken before AN is read (the source's
+// (An)+ / -(An) step lands first when both name the same register), AN the
+// destination register.  No flags.
+#define MOVEA_BODY(bits, SRC, AN)                                                                                      \
+    uint32_t _src_a = (uint32_t)(int32_t)(INT(bits))(SRC);                                                             \
+    AN = _src_a
+#define ADDA_BODY(bits, SRC, AN)                                                                                       \
+    uint32_t _src_a = (uint32_t)(int32_t)(INT(bits))(SRC);                                                             \
+    AN += _src_a
+#define SUBA_BODY(bits, SRC, AN)                                                                                       \
+    uint32_t _src_a = (uint32_t)(int32_t)(INT(bits))(SRC);                                                             \
+    AN -= _src_a
+#define XA_EA_AN(bits, BODY)                                                                                           \
     VALID_EA(ea_any);                                                                                                  \
-    LOAD_EA_WITH_UPDATE(size, src);                                                                                    \
-    AN = (int32_t)(int##size##_t)src;
+    LOAD_EA_WITH_UPDATE(bits, src);                                                                                    \
+    BODY(bits, src, AN);
+#define MOVEA(size) XA_EA_AN(size, MOVEA_BODY)
 
 #define CLR(size) CLR_BODY(size, STORE_EA, 1)
 
@@ -1014,8 +1028,8 @@ static inline int quick_data(uint16_t op) {
 #define OP_OR_L_DN_EA         OP(LOGICAL_DN_EA(32, |, (ea_memory & ea_alterable)))
 #define OP_DIVU_W_EA_DN       OP(DIV16U)
 #define OP_DIVS_W_EA_DN       OP(DIV16S)
-#define OP_SUBA_W_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(16, src); AN -= (int32_t)(int16_t)src)
-#define OP_SUBA_L_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(32, src); AN -= src)
+#define OP_SUBA_W_EA_AN       OP(XA_EA_AN(16, SUBA_BODY))
+#define OP_SUBA_L_EA_AN       OP(XA_EA_AN(32, SUBA_BODY))
 #define OP_SUBX_B_DX_DY       OP(SUBX_DX_DY(8))
 #define OP_SUBX_W_DX_DY       OP(SUBX_DX_DY(16))
 #define OP_SUBX_L_DX_DY       OP(SUBX_DX_DY(32))
@@ -1056,7 +1070,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_ADD_B_EA_DN        OP(ADD_EA_DN(8, ea_any - ea_an))
 #define OP_ADD_W_EA_DN        OP(ADD_EA_DN(16, ea_any))
 #define OP_ADD_L_EA_DN        OP(ADD_EA_DN(32, ea_any))
-#define OP_ADDA_W_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(16, src); AN += (int32_t)(int16_t)src)
+#define OP_ADDA_W_EA_AN       OP(XA_EA_AN(16, ADDA_BODY))
 #define OP_ADDX_B_DY_DX       OP(ADDX_DX_DY(8))
 #define OP_ADDX_B_AY_AX       OP(ADDX_AX_AY(8))
 #define OP_ADD_B_DN_EA        OP(ADD_DN_EA(8))
@@ -1066,7 +1080,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_ADDX_L_DY_DX       OP(ADDX_DX_DY(32))
 #define OP_ADDX_L_AY_AX       OP(ADDX_AX_AY(32))
 #define OP_ADD_L_DN_EA        OP(ADD_DN_EA(32))
-#define OP_ADDA_L_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(32, src); AN += src)
+#define OP_ADDA_L_EA_AN       OP(XA_EA_AN(32, ADDA_BODY))
 #define OP_ASR_B_DATA_DY      OP(SHIFT_RIGHT(8, DY, DATA, (int8_t)d >> MIN(c, 7)))
 #define OP_LSR_B_DATA_DY      OP(SHIFT_RIGHT(8, DY, DATA, c > 7 ? 0 : d >> c))
 #define OP_ROXR_B_DATA_DY     OP(ROXR(8, DY, DATA))
