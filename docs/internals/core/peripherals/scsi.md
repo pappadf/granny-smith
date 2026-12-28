@@ -1173,6 +1173,131 @@ its own.
 CDR pipeline), re-asserts `BSR.INT`, and calls `scsi_update_irq` and
 `scsi_update_drq` so the host's glue sees the edges.
 
+### 3.9 The loopback test card
+
+MacTest's SCSI loopback subtests need the Apple SCSI Loopback Test Card on
+the bus ([loopback-card.md](../../../reference/hardware/scsi/loopback-card.md)).
+The model fits the card to the 5380's bus in `scsi.c`.
+
+#### 3.9.1 Activation
+
+Loopback mode is the attribute `machine.scsi.bus.loopback` (set it to `true`
+or `false`; read it to query). The integration tests set it at the top of the
+script, before the machine runs (`tests/integration/se30-mactest/test.lua`,
+`tests/integration/iicx-mactest/test.lua`).
+
+#### 3.9.2 The wiring as the model applies it
+
+`compute_loopback_cdr()` computes the bus state the CDR would read:
+
+- **ODR contribution:** if ICR DB bit is set or chip is in target mode, the ODR
+  value is OR'd into the result.
+- **ICR contribution:** ATN→`$40`, ACK→`$20`, BSY→`$04`, SEL→`$10` — per the
+  loopback card wiring table.
+- **TCR contribution (target mode only):** I/O→`$80`, C/D→`$02`, MSG→`$08`,
+  REQ→`$01` — per the loopback card wiring table.
+
+#### 3.9.3 The two-write CDR delay
+
+The card's wiring and a combinational bus cannot give MacTest's subtests
+1–3 the three different CDR values they expect after the same final write
+([loopback-card.md](../../../reference/hardware/scsi/loopback-card.md)
+§5.1). The model makes them fit with a delay the real
+5380 does not have: its CDR reads the active bus, and it has no clock to
+count register writes with. The delay is an inferred fit, not a property
+of the chip or the card.
+
+When the CPU writes to an NCR 5380 register, the CDR does not immediately
+reflect the new bus state.  Instead, the CDR continues to return the bus state
+from *before* the second-to-last register write.  In other words, there is a
+2-write pipeline delay.
+
+**Example:** If three writes occur in sequence:
+
+| Write # | Action            | Bus state after write | CDR returns        |
+|---------|-------------------|-----------------------|--------------------|
+| 1       | ICR = `$02` (ATN) | ATN asserted → DB6    | `$00` (pre-write1) |
+| 2       | ICR = `$06`       | ATN+SEL → DB6+DB4     | `$00` (pre-write1) |
+| 3       | ICR = `$0C`       | BSY+SEL → DB2+DB4     | `$40` (post-write1)|
+
+A CDR read after write 3 returns the bus state that existed after write 1 but
+before write 2.
+
+The emulator models this as a 3-element circular buffer (`cdr_pipeline[3]`) with
+an index (`cdr_idx`).  On every register write in loopback mode:
+
+1. Capture the current bus state (via `compute_loopback_cdr()`) into
+   `cdr_pipeline[cdr_idx]` — this records the bus state *before* the write
+   takes effect.
+2. Advance `cdr_idx = (cdr_idx + 1) % 3`.
+3. Apply the register write.
+
+On a CDR read, the emulator returns:
+
+```c
+cdr_pipeline[(cdr_idx + 1) % 3]
+```
+
+This is the oldest entry in the ring buffer — the bus state from 2 writes ago.
+
+**Worked example: subtest 1 (ATN)**, counting the writes from its reset:
+
+- The reset itself (from step 1) flushes the pipeline and resets `cdr_idx=0`.
+- Write 1: ICR=`$02` — capture pre-write state into pipeline[0], advance to 1.
+  Pre-write: `$00` (nothing asserted yet).  Pipeline: `[$00, $00, $00]`, idx=1.
+- Write 2: ICR=`$06` — capture into pipeline[1].
+  Pre-write: ATN asserted → CDR=`$40`.  Pipeline: `[$00, $40, $00]`, idx=2.
+- Write 3: ICR=`$0C` — capture into pipeline[2].
+  Pre-write: ATN+SEL → CDR=`$50`.  Pipeline: `[$00, $40, $50]`, idx=0.
+- CDR read returns pipeline[(0+1)%3] = pipeline[1] = `$40`.
+
+#### 3.9.4 Write and read paths
+
+In loopback mode, every register write follows this procedure:
+
+1. **Capture pre-write bus state** into the CDR pipeline ring buffer via
+   `compute_loopback_cdr()`.
+2. **Advance the pipeline index** (`cdr_idx`).
+3. **Store the register value** — ICR, MR, TCR, ODR, etc. are stored normally.
+4. **ICR-specific:** RST assertion triggers `scsi_reset()`.  RST deassertion
+   triggers `scsi_reset()` followed by clearing ICR to `$00`.
+5. **MR-specific:** In loopback mode, MR writes skip arbitration and DMA logic.
+
+| Register | Loopback behavior                                                |
+|----------|------------------------------------------------------------------|
+| CDR      | Returns `cdr_pipeline[(cdr_idx + 1) % 3]` — 2-write delay       |
+| ICR      | Returns stored ICR value                                         |
+| MR       | Returns stored MR value                                          |
+| TCR      | Returns stored TCR value                                         |
+| CSR      | Dynamically computed from ICR (BSY/SEL/RST) and TCR in target mode (I/O/C\/D/MSG/REQ) |
+| BSR      | Dynamically computed: ICR ACK→BSR ACK, ICR ATN→BSR ATN, plus Phase Match |
+| RESET    | Returns `$FF`; side-effect clears BSR bits 5, 4, 2              |
+
+The state is three members of `struct scsi`:
+
+```c
+struct scsi {
+    ...
+    bool loopback;           // loopback mode active
+    uint8_t cdr_pipeline[3]; // 3-element ring buffer for CDR delay
+    int cdr_idx;             // current write position in ring buffer
+    ...
+};
+```
+
+#### 3.9.5 Reset
+
+Clears all registers to zero (CSR, BSR, MR, TCR, ODR, CDR), flushes the CDR
+pipeline, resets `cdr_idx` to 0, clears the DMA buffer, and sets BSR INT (reset
+interrupt).  Updates DRQ and IRQ output lines.
+
+RST deassertion runs the same reset and then clears ICR, which is what
+subtest 0 expects (ICR reads `$00` after `$80, $84, $0C`); the CDR pipeline
+is flushed with the rest. The chip reset procedure clears both ODR and CDR to zero.  If ODR retained a
+stale value across reset, subsequent CDR reads in target mode or with DB
+asserted would incorrectly include any leftover ODR bits.  Clearing ODR during
+reset ensures a clean starting state.
+
 ## 4. Object-model / shell surface
 
 - The bus, `machine.scsi.bus` on the 68k machines: `phase`, `target`,
@@ -1215,5 +1340,6 @@ None recorded.
 ## 8. See also
 
 - [ncr-5380.md](../../../reference/hardware/scsi/ncr-5380.md) (reference): the chip.
+- [loopback-card.md](../../../reference/hardware/scsi/loopback-card.md) (reference): the MacTest loopback card.
 - [scsi_cdrom.md](scsi_cdrom.md), [scsi_53c96.md](scsi_53c96.md), [scripts53c8xx.md](pci/cards/scripts53c8xx.md): the CD-ROM device and the other controllers.
 - [bare-volume-wrapper.md](../storage/bare-volume-wrapper.md): bare volumes on a SCSI hard disk.
