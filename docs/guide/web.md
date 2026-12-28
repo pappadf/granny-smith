@@ -4,7 +4,7 @@ The Granny Smith web frontend lives in `app/web2/` (Svelte 5 + Vite +
 TypeScript) — that's what `make run` serves. It talks to the emulator
 through the Emscripten / bridge / OPFS contract documented below.
 
-## Architecture: Pthreads + WasmFS + OPFS
+## 1. Architecture: Pthreads + WasmFS + OPFS
 
 The emulator uses Emscripten's `PROXY_TO_PTHREAD` mode. The C `main()`
 runs on a dedicated worker thread; the browser main thread handles DOM,
@@ -88,15 +88,11 @@ before a page with a live machine unloads. Calling into the core from the main t
 races the worker for scheduler, machine and device state, uses WasmFS/OPFS
 handles from a thread that did not open them, and can deadlock or stall on
 the runtime's mutexes. So every JS→C request goes through the mailbox, and
-the Makefile no longer exports `ccall`/`cwrap`.
+the Makefile does not export `ccall`/`cwrap`.
 
-The rule was learned the hard way (a regression, 2026-05-02):
-`Module.ccall('em_gs_eval', ...)` carried the typed object-model bridge
-(`gsEval` / `gsInspect`) and ran `shell_dispatch()` on the main thread.
-E2E tests saving and loading checkpoints through `gsEval` saw 60–90 s per
-call, a post-load `run` that did not advance the emulator, and "browser
-closed" crashes; `pthread_self()` probed inside `shell_poll` and inside
-`em_gs_eval` showed two different threads.
+A direct call into the emulator would run on the browser's main thread, not
+the worker's: a checkpoint save or load made that way takes 60–90 s, leaves
+the emulator not advancing after the load, and can crash the browser.
 
 Every JS→C request is a `REQ_EVAL` record (`object_eval`) carrying an id.
 Introspection rides on `<path>.meta.*`; free-form shell lines and tab
@@ -208,7 +204,7 @@ transports, installed at module construction:
   an ImageWriter's item opens `machine.printer` in the SYSTEM tab.  The protocol is
   [`laserwriter_ring_protocol.h`](../../src/core/network/laserwriter_ring_protocol.h)
   / `printer/platenProtocol.ts`; the whole path is
-  [`docs/reference/protocols/laserwriter-session.md`](../reference/protocols/laserwriter-session.md) §5.5.
+  [`laserwriter_job.md`](../internals/core/network/laserwriter_job.md), "The browser path".
 
 Two inputs ride the module config the other way: **`gsAudioWorkletUrl`**,
 the bundled audio-out worklet, which `em_audio.c` loads when sound
@@ -223,7 +219,7 @@ event ring (`event_emit`, "Events from the core" below), not a new
 `Module.on*` callback: an event never blocks the emulator thread, is
 ordered with the results, and reaches headless clients the same way.
 
-## The Mailbox
+## 2. The Mailbox
 
 Every JS↔C request travels through the mailbox: a control block and two
 record rings in the wasm heap (`src/core/mailbox/mailbox.h`, mirrored in
@@ -234,7 +230,7 @@ core's own events, job output, progress and log records. Its record formats,
 limits, transfer buffers, jobs, wake-ups and liveness are
 [internals/core/mailbox/mailbox.md](../internals/core/mailbox/mailbox.md).
 
-## Module Bootstrapping
+## 3. Module Bootstrapping
 
 Entry point: [`app/web2/src/main.ts`](../../app/web2/src/main.ts).
 
@@ -309,7 +305,7 @@ block, verifies its MAGIC and VERSION, waits for `READY`, then
 `await gsEval('machine.register', …)` to activate the per-machine
 checkpoint directory.
 
-## Major UI Surfaces
+## 4. Major UI Surfaces
 
 The Svelte app is organised under
 [`app/web2/src/components/`](../../app/web2/src/components/):
@@ -367,7 +363,7 @@ layer at [`app/web2/src/bus/`](../../app/web2/src/bus/) wraps every
 `app/web2/eslint.config.js`) refuses a `gsEval` or `gsEvalWithProgress`
 import under `components/`.
 
-### Screen recording
+### 4.1 Screen recording
 
 The display toolbar's record button drives the core's `recorder` object
 ([docs/internals/core/record/record.md](../internals/core/record/record.md)):
@@ -440,7 +436,7 @@ The pipeline itself is in
   dialog with its reason. The file a recording is writing now (not a
   suspended one) is refused with a notice: it is not finished.
 
-## SYSTEM tab
+## 5. SYSTEM tab
 
 [`SystemView.svelte`](../../app/web2/src/components/panel-views/machine/SystemView.svelte)
 shows the model's state and edits it. Its rows come from
@@ -537,7 +533,7 @@ by path.
 **Revealing a node.** Ctrl/Cmd-click on a console object link opens SYSTEM
 at that node (`revealInSystem`).
 
-## Upload Pipeline
+## 6. Upload Pipeline
 
 Four deliberate ways to get a media image into OPFS, all routing
 through [`app/web2/src/bus/upload.ts`](../../app/web2/src/bus/upload.ts).
@@ -697,7 +693,7 @@ its reason (`checkpoint.load`) is called through `gsEvalOutput`, and the
 notice gives the printed `Error:` line (`printedError`), or points at the
 Terminal when there is none -- never "the operation reported failure".
 
-## C-side surfaces the UI consumes
+## 7. C-side surfaces the UI consumes
 
 Highlights — see [object-model.md](../internals/core/object/object-model.md) for the
 typed-dispatch and introspection surface.
@@ -812,7 +808,7 @@ typed-dispatch and introspection surface.
   device at any SCSI id on one bus.
 - **`checkpoint.save(path)` / `checkpoint.load(path)`**
 
-## Filesystem Layout
+## 8. Filesystem Layout
 
 ```
 /                              Memory (default WasmFS root)
@@ -853,7 +849,7 @@ recorded in checkpoints still resolves after a reload. A volatile path
 any checkpoint's reference to it do not survive a reload. Copy it under
 `/opfs/` first (`files.import <src> <dst>`) to keep it.
 
-## URL Parameters
+## 9. URL Parameters
 
 Handled in [`bus/urlMedia.ts`](../../app/web2/src/bus/urlMedia.ts) (the
 addressing rules are in [`lib/mediaUrl.ts`](../../app/web2/src/lib/mediaUrl.ts))
@@ -951,7 +947,7 @@ same chunked writer as uploads (`bus/upload.ts::streamToOpfs`), so an
 image is never held whole in memory, a zip container included: the core
 unpacks it from the scratch file.
 
-## Startup Flow
+## 10. Startup Flow
 
 The same sequence as Module Bootstrapping above, end to end:
 
@@ -1003,7 +999,7 @@ entry whose ROM or image is no longer in OPFS (checked with
 `opfs.list`) is disabled with a "missing: <file>" note. Checkpoint loads
 (restores, kept by the Checkpoints panel) are not recorded.
 
-## Terminal console
+## 11. Terminal console
 
 The Terminal tab's left pane is a console: DOM-rendered output entries and
 a CodeMirror 6 input, in
@@ -1123,7 +1119,7 @@ Cmd+C on macOS is the browser's copy.
 method's signature (`shell.usage`) with the current argument underlined
 (`arg_spans[context.arg_index]`, also for a `name=value` argument).
 
-### Command browser ↔ console
+### 11.1 Command browser ↔ console
 
 The command browser
 ([`CommandBrowser.svelte`](../../app/web2/src/components/panel-views/terminal/CommandBrowser.svelte),
@@ -1200,7 +1196,7 @@ console's entries and input, the completion popup and the command browser's
 usage blocks. They are CSS variables, so a theme switch restyles everything
 already shown.
 
-## Audio
+## 12. Audio
 
 Browsers gate WebAudio behind a user gesture. The audio worklet init
 runs lazily after the first pointer/key/click/touch event; the
@@ -1219,7 +1215,7 @@ resyncs when it has been lapped; a new stream is a `reset_gen` bump the
 consumer carries out, and only the worklet whose id is in `owner`
 consumes, so a replaced node cannot race its successor.
 
-## Shared-heap transports
+## 13. Shared-heap transports
 
 Several transports move data through the wasm heap instead of the
 mailbox: the camera, the microphone, audio out, the Voodoo2 and printer
@@ -1233,7 +1229,7 @@ it does not recognise. The word indices live in
 mirrored in [`bus/shmLayout.ts`](../../app/web2/src/bus/shmLayout.ts); a
 unit test compares every mirrored header with its TS twin.
 
-## Camera (AV video input)
+## 14. Camera (AV video input)
 
 The AV machines' video digitizer can take its frames from the host
 webcam. `em_camera.c` owns a static double-buffered frame slot pair
@@ -1258,7 +1254,7 @@ device is attached only while that toggle *and* the guest's capture
 engine are both on — see `Module.onVideoInState` above and
 [../machines/av/vdc.md](../internals/machines/av/vdc.md).
 
-## COOP/COEP Headers
+## 15. COOP/COEP Headers
 
 `SharedArrayBuffer` (required for pthreads + Atomics) needs Cross-
 Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers. The dev
@@ -1266,7 +1262,7 @@ server [`scripts/dev-server.py`](../../scripts/dev-server.py) sends both
 unconditionally; serving `index.html` directly (no redirect) keeps the
 headers intact through Codespaces' port-forwarding proxy.
 
-### Self-hosting a release
+### 15.1 Self-hosting a release
 
 Each GitHub release carries the web build as `granny-smith-web-<tag>.zip`
 (packaged by [`scripts/package-web.py`](../../scripts/package-web.py) in
@@ -1293,7 +1289,7 @@ pins a version can check what it downloads (`sha256sum -c --ignore-missing
 SHA256SUMS`). The build jobs only read the repository; the one job that
 writes to the release (`release-assets`) runs no build code.
 
-## Styling and skins
+## 16. Styling and skins
 
 Every visual value is a design token, a `--gs-*` CSS custom property, and
 [`styles/contract.ts`](../../app/web2/src/styles/contract.ts) lists them all
@@ -1351,7 +1347,7 @@ The **UI gallery** (`?gallery` on the dev server) renders every primitive
 in every state, and `make ui2-gallery` screenshots it in every skin
 ([`tests/e2e/README.md`](../../tests/e2e/README.md), "UI screenshots").
 
-## Extending the Frontend
+## 17. Extending the Frontend
 
 - Wire new features through the object model
   (`bus/emulator.ts::gsEval(path, args)`). The bridge contract is

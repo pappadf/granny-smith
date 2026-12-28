@@ -2,23 +2,23 @@
 
 This document describes the hardware interface and software handling of the non-ADB mouse used in the Macintosh Plus (and earlier Macintosh 128K/512K/512Ke). This is distinct from the ADB (Apple Desktop Bus) mouse used in later Macintosh models starting with the Macintosh SE.
 
-## Table of Contents
+## Contents
 
-1. [Hardware Overview](#hardware-overview)
-2. [Quadrature Encoding](#quadrature-encoding)
-3. [Hardware Connections](#hardware-connections)
-4. [Interrupt Mechanism](#interrupt-mechanism)
-5. [Low-Memory Global Variables](#low-memory-global-variables)
-6. [Interrupt Dispatch Tables](#interrupt-dispatch-tables)
-7. [Interrupt Handler Operation](#interrupt-handler-operation)
-8. [Cursor Task and Mouse Acceleration](#cursor-task-and-mouse-acceleration)
-9. [Mouse Button Handling](#mouse-button-handling)
-10. [Timing Considerations](#timing-considerations)
-11. [Register Access Patterns](#register-access-patterns)
+1. [Hardware Overview](#1-hardware-overview)
+2. [Quadrature Encoding](#2-quadrature-encoding)
+3. [Hardware Connections](#3-hardware-connections)
+4. [Interrupt Mechanism](#4-interrupt-mechanism)
+5. [Low-Memory Global Variables](#5-low-memory-global-variables)
+6. [Interrupt Dispatch Tables](#6-interrupt-dispatch-tables)
+7. [Interrupt Handler Operation](#7-interrupt-handler-operation)
+8. [Cursor Task and Mouse Acceleration](#8-cursor-task-and-mouse-acceleration)
+9. [Mouse Button Handling](#9-mouse-button-handling)
+10. [Timing Considerations](#10-timing-considerations)
+11. [Register Access Patterns](#11-register-access-patterns)
 
 ---
 
-## Hardware Overview
+## 1. Hardware Overview
 
 The Macintosh Plus mouse is an electromechanical pointing device containing:
 
@@ -31,11 +31,11 @@ Motion along the X axis rotates one wheel; motion along the Y axis rotates the o
 
 ---
 
-## Quadrature Encoding
+## 2. Quadrature Encoding
 
 The mouse uses **quadrature encoding** to detect both speed and direction of motion along each axis.
 
-### Signal Generation
+### 2.1 Signal Generation
 
 For each axis, there are two signals:
 - **Interrupt signal** (X1 or Y1): Connected to SCC DCD inputs
@@ -43,7 +43,7 @@ For each axis, there are two signals:
 
 The two phototransistor detectors per axis are offset so that as the wheel turns, they produce two square-wave signals **90 degrees out of phase**.
 
-### Direction Detection
+### 2.2 Direction Detection
 
 When the SCC generates an interrupt on a DCD transition, the interrupt handler reads the corresponding quadrature signal from the VIA to determine direction:
 
@@ -58,9 +58,9 @@ The logic is: **XOR the edge polarity with the quadrature level** to determine d
 
 ---
 
-## Hardware Connections
+## 3. Hardware Connections
 
-### SCC (Zilog 8530 Serial Communications Controller)
+### 3.1 SCC (Zilog 8530 Serial Communications Controller)
 
 The mouse interrupt signals are connected to the SCC's **DCD (Data Carrier Detect)** pins:
 
@@ -87,7 +87,7 @@ Channel A Data Read:      SCCRBase + 6 = $9FFFFE
 Channel A Data Write:     SCCWBase + 6 = $BFFFFF
 ```
 
-### VIA (6522 Versatile Interface Adapter)
+### 3.2 VIA (6522 Versatile Interface Adapter)
 
 The mouse quadrature signals and button are connected to **VIA Data Register B**:
 
@@ -130,9 +130,9 @@ Bit 7 (vSndEnb):  Output (1)  - Sound enable
 
 ---
 
-## Interrupt Mechanism
+## 4. Interrupt Mechanism
 
-### Interrupt Priority Levels
+### 4.1 Interrupt Priority Levels
 
 On the Macintosh Plus, interrupts are organized by autovector levels:
 
@@ -147,7 +147,7 @@ of the compact family are tabulated in
 [compact.md](../machines/compact/compact.md) §5.1; on the II-generation
 machines the SCC moves to level 4 instead.)
 
-### SCC Interrupt Vector Selection
+### 4.2 SCC Interrupt Vector Selection
 
 When an SCC interrupt occurs, the 8530 provides a **modified interrupt vector** that indicates which of the 8 possible interrupt sources is active:
 
@@ -164,7 +164,7 @@ When an SCC interrupt occurs, the 8530 provides a **modified interrupt vector** 
 
 The **external/status** interrupts (vectors 2 and A) handle mouse movement. The DCD (Data Carrier Detect) transition triggers an external/status interrupt.
 
-### SCC Register Configuration
+### 4.3 SCC Register Configuration
 
 For mouse interrupts, **Write Register 15** controls which external/status conditions generate interrupts:
 
@@ -178,25 +178,25 @@ When DCD interrupts are enabled and a DCD transition occurs (mouse movement), th
 
 ---
 
-## Low-Memory Global Variables
+## 5. Low-Memory Global Variables
 
 The following low-memory locations are used by the mouse subsystem:
 
-### Interrupt Dispatch Tables
+### 5.1 Interrupt Dispatch Tables
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
 | $01B2 | Lvl2DT / SccDT | 32 bytes | Level 2 (SCC) interrupt dispatch table |
 | $02BE | ExtStsDT | 16 bytes | External/status secondary dispatch table |
 
-### SCC Status Storage
+### 5.2 SCC Status Storage
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
 | $02CE | SCCASts | 1 byte | Last SCC RR0 status for channel A |
 | $02CF | SCCBSts | 1 byte | Last SCC RR0 status for channel B |
 
-### Hardware Base Addresses
+### 5.3 Hardware Base Addresses
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
@@ -204,7 +204,7 @@ The following low-memory locations are used by the mouse subsystem:
 | $01D8 | SCCRd | 4 bytes | SCC read base address pointer |
 | $01DC | SCCWr | 4 bytes | SCC write base address pointer |
 
-### Mouse Position Variables
+### 5.4 Mouse Position Variables
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
@@ -215,7 +215,7 @@ The following low-memory locations are used by the mouse subsystem:
 
 **Note:** Mouse coordinates are stored as Point structures: vertical (Y) in high word, horizontal (X) in low word.
 
-### Cursor Control Variables
+### 5.5 Cursor Control Variables
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
@@ -230,23 +230,23 @@ The following low-memory locations are used by the mouse subsystem:
 | $08EC | CrsrThresh | 2 bytes | Delta threshold for mouse scaling |
 | $08EE | JCrsrTask | 4 bytes | Address of cursor VBL task |
 
-### Mouse Button Variables
+### 5.6 Mouse Button Variables
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
 | $016E | MBTicks | 4 bytes | Tick count at last mouse button change |
 | $0172 | MBState | 1 byte | Current mouse button state (bit 7: 0=down, 1=up) |
 
-### Mouse Acceleration
+### 5.7 Mouse Acceleration
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
 
 ---
 
-## Interrupt Dispatch Tables
+## 6. Interrupt Dispatch Tables
 
-### SccDT (Lvl2DT) - Primary SCC Dispatch Table
+### 6.1 SccDT (Lvl2DT) - Primary SCC Dispatch Table
 
 Located at $01B2, this 32-byte table contains 8 long-word vectors:
 
@@ -261,7 +261,7 @@ Located at $01B2, this 32-byte table contains 8 long-word vectors:
 | +$18 | SccDT+24 | Channel A receive character |
 | +$1C | SccDT+28 | Channel A special receive |
 
-### ExtStsDT - External/Status Secondary Dispatch
+### 6.2 ExtStsDT - External/Status Secondary Dispatch
 
 Located at $02BE, this 16-byte table provides secondary dispatch for external/status interrupts:
 
@@ -274,16 +274,16 @@ Located at $02BE, this 16-byte table provides secondary dispatch for external/st
 
 ---
 
-## Interrupt Handler Operation
+## 7. Interrupt Handler Operation
 
-### Primary SCC interrupt dispatcher
+### 7.1 Primary SCC interrupt dispatcher
 
 An SCC interrupt arrives at level 2 (the level-2 autovector handler). The dispatcher reads the SCC
 once to synchronise it, selects read register 2 of channel B to fetch the *modified* interrupt
 vector, masks it with `$0E` (vector bits 1–3), and uses the result to index the SCC dispatch table:
 values 8 and above are channel A's sources, whose register addresses are 2 bytes above channel B's.
 
-### External/status interrupt handler
+### 7.2 External/status interrupt handler
 
 For mouse interrupts (DCD transitions) the external/status handler reads RR0, compares it with
 the previous RR0 value it saved for that channel to find the changed bits, masks them with the
@@ -291,7 +291,7 @@ enabled external/status sources, issues "Reset Ext/Status Interrupts" (`$10` to 
 dispatches through a secondary table to the mouse handler, with the current RR0 and the changed
 bits as its inputs. Channel A carries the horizontal axis, channel B the vertical.
 
-### Mouse Interrupt Handler (Decoding Direction)
+### 7.3 Mouse Interrupt Handler (Decoding Direction)
 
 The mouse interrupt handler determines direction by:
 
@@ -306,9 +306,9 @@ vertical — and sets `CrsrNew` from `CrsrCouple` when the cursor is coupled to 
 
 ---
 
-## Cursor Task and Mouse Acceleration
+## 8. Cursor Task and Mouse Acceleration
 
-### JCrsrTask
+### 8.1 JCrsrTask
 
 The **JCrsrTask** vector ($08EE) points to the routine called during vertical blanking to process
 mouse movement. The Plus ROM's cursor task is at `$401E86` (*observed*): if `CrsrNew` is set,
@@ -324,13 +324,13 @@ not of the Plus ROM.
 
 ---
 
-## Mouse Button Handling
+## 9. Mouse Button Handling
 
 The mouse button is **not** interrupt-driven on the Macintosh Plus. Instead, it is polled during:
 - Vertical blanking interrupt (VBL)
 - GetNextEvent / WaitNextEvent calls
 
-### Reading the Button State
+### 9.1 Reading the Button State
 
 ```assembly
     MOVE.L  VIA,A0              ; Get VIA base
@@ -346,7 +346,7 @@ Or using the absolute address:
     BTST    #vSW,D0             ; Test bit 3
 ```
 
-### Button Debouncing
+### 9.2 Button Debouncing
 
 The button is naturally debounced by the polling interval (approximately 1/60th second at each VBL). The system also implements additional debounce logic:
 
@@ -354,15 +354,15 @@ A press that comes within 2 ticks of the last button change (`Ticks` − `MBTick
 
 ---
 
-## Timing Considerations
+## 10. Timing Considerations
 
-### Interrupt Latency
+### 10.1 Interrupt Latency
 
 - Mouse interrupts occur on **every edge** of the X1/Y1 signals
 - At high mouse velocities, interrupts can occur at rates of several hundred per second
 - Each interrupt must be serviced before the next edge, or counts will be lost
 
-### Critical Timing
+### 10.2 Critical Timing
 
 1. **SCC Access Timing**: The SCC requires specific timing between register accesses. A dummy read is performed to synchronize the chip.
 
@@ -370,7 +370,7 @@ A press that comes within 2 ticks of the last button change (`Ticks` − `MBTick
 
 3. **Cursor Task Timing**: The cursor task runs at VBL time (approximately 60.15 Hz) and must complete before the next VBL.
 
-### Later machines' globals
+### 10.3 Later machines' globals
 
 On a Plus, `$0CEA` and `$0D6A` lie inside the Toolbox trap dispatch table at `$0C00`–`$13FF`,
 which the ROM fills at `$400516`–`$40055E` (*observed*); the `TimeVIADB` and `MickeyBytes`
@@ -378,9 +378,9 @@ globals later machines keep at those addresses do not exist there.
 
 ---
 
-## Register Access Patterns
+## 11. Register Access Patterns
 
-### Reading Mouse Signals
+### 11.1 Reading Mouse Signals
 
 **SCC Status (RR0):**
 ```assembly
@@ -398,7 +398,7 @@ globals later machines keep at those addresses do not exist there.
     MOVE.B  AVBufB,D0           ; $EFE1FE
 ```
 
-### Clearing SCC External/Status Interrupt
+### 11.2 Clearing SCC External/Status Interrupt
 
 After reading the status, the interrupt must be cleared:
 
@@ -409,7 +409,7 @@ After reading the status, the interrupt must be cleared:
     MOVE.B  #$10,2(A1)          ; Channel A: Reset ext/sts interrupt
 ```
 
-### SCC Register Access Sequence
+### 11.3 SCC Register Access Sequence
 
 ```assembly
 ; To read SCC status register:
@@ -431,7 +431,7 @@ After reading the status, the interrupt must be cleared:
 
 ---
 
-## DB-9 Mouse Connector Pinout
+## 12. DB-9 Mouse Connector Pinout
 
 The mouse connects to the Macintosh via a DE-9 (DB-9) connector:
 
@@ -449,7 +449,7 @@ The mouse connects to the Macintosh via a DE-9 (DB-9) connector:
 
 ---
 
-## Summary
+## 13. Summary
 
 
 The Macintosh Plus mouse is a sophisticated input device that relies on the coordination of three major system components:
@@ -462,7 +462,17 @@ The design elegantly reuses the serial communications controller's DCD interrupt
 
 ---
 
-## Automating the mouse in Granny Smith
+## 14. Automating the mouse in Granny Smith
 
 The emulator's mouse automation is described in
 [internals mouse_control.md](../../internals/core/peripherals/mouse_control.md).
+
+## 15. Open questions
+
+- The quadrature mouse's maximum pulse rate is not recorded.
+
+## References
+
+1. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Mouse chapter.
+2. Zilog, *Z8530 Serial Communications Controller User's Manual* (the DCD inputs the Plus mouse drives).
+3. Macintosh Plus and SE/30 ROM disassembly, at the addresses given in the text (*observed*).

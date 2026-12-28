@@ -13,7 +13,7 @@
    keyboard and mouse through COPS; the parallel hard-disk driver; exceptions and the group-0 frame;
    the console
 4. [Installation & bring-up](#4-installation--bring-up) — the retail media set; bring-up requirements;
-   the documented six-step installation; the 2.3-to-3.0 upgrade path; what the recorded bring-up
+   the documented six-step installation; the 2.3-to-3.0 upgrade path; what the observed boot
    exercised
 5. [Observed behaviour & quirks](#5-observed-behaviour--quirks)
 6. [Open questions](#6-open-questions)
@@ -41,7 +41,7 @@ Unix makes XENIX the machine's only multiuser Unix; that claim is *inferred from
 software catalogue*, not from any document in the corpus.
 
 This page documents XENIX 3.0 for the Lisa 2, the version the primary-evidence corpus covers: the
-1984 SCO/Microsoft installation guide [1], the recorded bring-up investigation of the 3.0 boot on a
+1984 SCO/Microsoft installation guide [1], the observed 3.0 boot on an emulated
 Lisa 2/5 — the reverse-engineered boot program, the verified kernel load, the kernel-startup
 observations and the `hdinit`/`mkfs` analysis [2] — and the retail distribution media set [3].
 Claims are marked *observed* (with the evidence class) or *inferred — unverified*; what the corpus
@@ -453,7 +453,7 @@ differs from the plain Boot disk's (§5.5).
 | Power-on order | disks first: "Turn on the power to each hard disk", wait for the "ready" light to "glow a steady red", then the computer | [1] §1.5.1, §1.5.4 |
 | Recorded configuration | Lisa 2/5, 2 MB, revision "H" boot ROM, blank 5 MB ProFile (9728 blocks) on the built-in port | [2] (*observed*) |
 
-The recorded bring-up proves the 2 MB / 5 MB ProFile end of the envelope; the guide's 512 KB
+The observed boot proves the 2 MB / 5 MB ProFile end of the envelope; the guide's 512 KB
 minimum and the Lisa 2/10's internal disk are documented but not recorded ([§6](#6-open-questions),
 items 8 and 15).
 
@@ -485,7 +485,7 @@ The guide's procedure [1] §1.5, condensed to its milestones:
    be at least 5 characters long" [1] §1.5.5.
 6. **First user account** — `mkuser`, creating the `guest` account [1] §1.5.6.
 
-The recorded bring-up exercises steps 1 and 2 end-to-end [2] (*observed*): the `hdinit` prompts
+The observed boot exercises steps 1 and 2 end-to-end [2] (*observed*): the `hdinit` prompts
 accept `y` and `5` from the keyboard, the 249 ProFile transactions of §3.3 run, the file system
 is made and checked — "/dev/root ** Phase 1–5 ... 54 files 609 blocks 6890 free" — the
 hard-disk boot program is installed, and the run ends at "Disk initialization complete." with
@@ -542,7 +542,7 @@ at the corresponding image offset the bytes read `$001D001D` [2] (*observed*). A
 the boot program's low-memory state is destroyed by design, and a post-copy bus error whose
 recovery path re-reads the clobbered slot jumps to `$001D001D` — an odd address in an unmapped
 segment — and the machine loops in its bus/address-error handler [2] (*observed*, as the
-recorded investigation's diagnostic path). The re-implementation lesson is the structural fact:
+observed boot's diagnostic path). The re-implementation lesson is the structural fact:
 the loader's recovery-PC indirection and the kernel's load address share memory, and only the
 load's ordering makes the combination work.
 
@@ -556,7 +556,7 @@ downward, with the length adder's carry-in inverted for stacks
 ([mmu](../machines/lisa/mmu.md) §3.2, §2.3.2) — is what makes page `$FF` valid at length
 `$00`. An implementation that applies the normal-segment convention (`$00` = maximum length,
 window from the bottom) instead faults the relocated fetch, and the boot stops before the
-kernel loads [2] (*observed*, as the recorded investigation's diagnostic path). The XENIX boot
+kernel loads [2] (*observed*, as the observed boot's diagnostic path). The XENIX boot
 program is, in effect, a test of that one bit of MMU semantics.
 
 ### 5.4 The group-0 frame's saved PC and the $4A2F probe
@@ -662,8 +662,9 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
    hard-disk boot and `pf(0,0)xenix`; §1.5.4 `firsttime`, the ordered floppy copy, `/usr` on
    the second ProFile, CONTROL-d; §1.5.5–§1.5.6 `passwd root` and `mkuser`; §1.6 `/etc/haltsys`;
    §1.7 the 2.3-to-3.0 upgrade, `/etc/passwd.SAVE`, `/secondtime`, `diskutil`.
-2. Recorded bring-up investigation of the SCO XENIX 3.0 boot on the Apple Lisa 2/5, 2026 (2 MB
-   machine, revision "H" boot ROM, 5 MB ProFile) — the reverse-engineered XENIX boot program
+2. The SCO XENIX 3.0 boot on an emulated Apple Lisa 2/5 (2 MB machine, revision "H" boot ROM,
+   5 MB ProFile; the `lisa-xenix-install` row), observed, with the disassembly of the boot
+   program on the "Xenix 3.0 Boot" disk [3], 2026 — the XENIX boot program
    (prompt poll loop, COPS byte decoder and ASCII table, command handler, RAM-sizing probe,
    START-mode MMU trampoline, segment-122 self-relocation), the 394-sector kernel-load trace
    verified byte-exact against the media, the kernel-startup observations (segment-0 execution,
@@ -674,7 +675,7 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
    kernel trap-dispatch chain, resolver `$14DC`, and the group-0 frame's saved-PC dependence).
 3. SCO XENIX 3.0 distribution media set for the Lisa 2 (release 1.0) — 17 single-sided 400 KB
    disks: "Xenix 3.0 Boot", "Xenix 3.0 Boot XProFile Patch", "Xenix 3.0" 1–7, "Development
-   System" 1–4, "Text Processing System" 1–4 — on-media structures and recorded read behaviour.
+   System" 1–4, "Text Processing System" 1–4 — on-media structures and read behaviour.
 4. Apple Computer, Inc., *Apple Lisa Operating System* source release (released via the
    Computer History Museum, 2023) — cited for boot-path context where XENIX parallels the
    resident OS: the OS boot loader's device read-in (source-LDPROF.TEXT with source-LDEQU.TEXT),

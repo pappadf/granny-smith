@@ -736,7 +736,7 @@ Tomes.
    set. The container measurements of §1–§2 (header, directory, stream
    headers, entry arithmetic) and the fork parameters of §4 are direct
    measurements of this file.
-3. Recorded token-level decompression trace — a log of the Installer
+3. Token-level decompression trace, observed under emulation — the Installer
    decoding the "English Dialect" fork of [2] during a Mac OS 7.6 install
    session on a Macintosh IIfx: 25,683 tokens observed at the driver's
    per-token merge point (`exfn241+$1AFA`), with per-token

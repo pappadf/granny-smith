@@ -21,8 +21,19 @@ Checked:
    the machine-readable marker (a `partial` page likewise carries both of
    its own), and its R5 structure holds: exactly one H1,
    `##` sections numbered (`## 3. Title`), `## References` as the last
-   section.  R5 layout for the tree at large is not linted yet: it lands
-   doc-by-doc as existing pages are normalized (docs/README.md).
+   section.
+
+4. R5 layout, every page (docs/notes/ excepted: dated logs, frozen) —
+   exactly one H1; every `##` heading numbered (`## 3. Title`), lettered
+   (`## Appendix A. Title`), `## Contents` or `## References`; every `###`
+   compound-numbered under its section (`### 3.2 Title` under `## 3.`,
+   `### A.1 Title` under an appendix); `## References`, when present, the
+   last `##` section.  A directory index (`README.md`) needs only the one
+   H1.  Under docs/reference/ the template's two fixed sections are
+   required too: a numbered `Open questions` section and `## References`.
+   Fenced code is skipped.  Pages not yet normalized are listed in
+   LAYOUT_BASELINE; the PR that normalizes one removes its entry, and an
+   entry for a page that passes is itself an error.
 
 3. R2 Apple-source pointers — a doc or a code comment never points the
    reader at Apple source files: no source-file names (`HardwarePrivateEqu.a`,
@@ -64,6 +75,7 @@ DENYLIST = [
     ("QEMU", r"QEMU"),
     ("PearPC", r"PearPC"),
     ("LisaEm", r"LisaEm"),
+    ("DOSBox", r"DOSBox"),
     ("PCE", r"PCE"),
     ("other emulator", r"other\semulators?"),
     ("leaked", r"leaked"),
@@ -82,7 +94,6 @@ BASELINE = {
     # bandit.md's phrase cites officially released source (the Lisa sources,
     # Darwin), which R2 allows, and stays.  The code-comment entries are the
     # source-file names the comment sweep removes.
-    ("docs/internals/core/network/appletalk_server.md", "Apple source file"): 1,
     ("docs/reference/machines/compact/plus.md", "Apple source file"): 3,
     ("docs/reference/machines/lisa/profile.md", "Apple source phrase"): 1,
     ("docs/reference/machines/tnt/bandit.md", "Apple source phrase"): 1,
@@ -94,6 +105,14 @@ BASELINE = {
 }
 
 ROOT_DOCS = ["README.md", "CONTRIBUTING.md", "USAGE.md", "AGENTS.md"]
+
+# Rule 4: pages whose R5 layout is not normalized yet.  May only shrink.
+LAYOUT_BASELINE = {
+    "docs/reference/machines/glue/iicx.md",
+    "docs/reference/machines/glue/se30.md",
+    "docs/reference/machines/iifx/iop.md",
+    "docs/reference/machines/lisa/lisa.md",
+}
 
 # Rule 3: pointers at Apple source.  Labels are what BASELINE keys on.
 # A capitalised name ending in .a (assembly) or .r (Rez) is an Apple source
@@ -293,6 +312,59 @@ def stub_violations(path):
             yield f"{path}: ## References must be the final section"
 
 
+H3 = re.compile(r"^###\s")
+H2_OK = re.compile(r"^##\s+(?:(\d+)\.\s+\S|Appendix\s+([A-Z])\.\s+\S|Contents\s*$|References\s*$)")
+H3_OK = re.compile(r"^###\s+(\d+|[A-Z])\.(\d+)\s+\S")
+OPEN_Q = re.compile(r"^##\s+\d+\.\s+Open questions\s*$", re.I)
+
+
+def layout_problems(path):
+    """Rule 4: the R5 layout of one page, as a list of problems."""
+    if path.startswith("docs/notes/") or not path.startswith("docs/"):
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    out, in_fence, h1, h2s, parent = [], False, 0, [], None
+    index = os.path.basename(path) == "README.md"
+    for n, line in enumerate(lines, 1):
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if H1.match(line):
+            h1 += 1
+        elif H2_ANY.match(line):
+            h2s.append(line.strip())
+            m = H2_OK.match(line)
+            parent = (m.group(1) or m.group(2)) if m else None
+            if not m and not index:
+                out.append(f"{path}:{n}: unnumbered ## section: {line.strip()!r}")
+        elif H3.match(line) and not index:
+            m = H3_OK.match(line)
+            if not m or (parent is not None and m.group(1) != parent):
+                out.append(f"{path}:{n}: ### not numbered under its section: {line.strip()!r}")
+    if h1 != 1:
+        out.append(f"{path}: {h1} H1 headings, R5 wants exactly one")
+    if "## References" in h2s and h2s[-1] != "## References":
+        out.append(f"{path}: ## References is not the last ## section")
+    if path.startswith("docs/reference/") and not index:
+        if "## References" not in h2s:
+            out.append(f"{path}: reference page without ## References")
+        if not any(OPEN_Q.match(h) for h in h2s):
+            out.append(f"{path}: reference page without a numbered Open questions section")
+    return out
+
+
+def layout_violations(path):
+    problems = layout_problems(path)
+    if path in LAYOUT_BASELINE:
+        if not problems:
+            yield f"{path}: passes the R5 layout check; remove it from LAYOUT_BASELINE"
+        return
+    yield from problems
+
+
 def main():
     bad = 0
     for path in scanned():
@@ -300,6 +372,9 @@ def main():
             print(v)
             bad += 1
         for v in stub_violations(path):
+            print(v)
+            bad += 1
+        for v in layout_violations(path):
             print(v)
             bad += 1
     for path in scanned_code():

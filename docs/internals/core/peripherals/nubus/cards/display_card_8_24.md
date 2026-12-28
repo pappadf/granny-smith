@@ -7,7 +7,7 @@ Implemented in
 over the JMFB chip model in
 [`jmfb_family.c`](../../../../../../src/core/peripherals/nubus/cards/jmfb_family.c),
 which the 8•24 GC shares (the source keeps the ASIC codename `JMFB`, per
-Apple's own engineering naming). Catalogued in [`video.md`](../../../../../reference/hardware/video-overview.md) §2.2; the card's
+Apple's own engineering naming). Indexed in [`video-overview.md`](../../../../../reference/hardware/video-overview.md) §3; the card's
 hardware reference page is [`display-card-8-24.md`](../../../../../reference/hardware/nubus/cards/display-card-8-24.md)
 (section 1.4 for the family and variants); vROM
 byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardware/nubus/declaration-rom.md).
@@ -169,5 +169,5 @@ returns `card_id = "mdc_8_24"` with `compatible = [...]`. See
 
 ## 6. Provenance
 
-Design contract: `jmfb_family.h` (the chip) and `jmfb.h` (the card). Historical
-survey and the Toby→JMFB→DAFB lineage: [`video.md`](../../../../../reference/hardware/video-overview.md) §2.
+Design contract: `jmfb_family.h` (the chip) and `jmfb.h` (the card). Machine ↔
+video index: [`video-overview.md`](../../../../../reference/hardware/video-overview.md).

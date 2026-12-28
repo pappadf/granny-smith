@@ -1,4 +1,4 @@
-## Volume Wrapper and the GSDisk Driver
+# Volume Wrapper and the GSDisk Driver
 
 A **bare volume** is an HFS (or HFS+) volume image with nothing in front of
 it: block 0 holds the volume's boot blocks (`LK`), the Master Directory Block
@@ -35,7 +35,7 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
 (the driver), [`gsdisk/gsdisk.mk`](../../../../src/core/storage/gsdisk/gsdisk.mk)
 (its build).
 
-### What is wrapped, and what is not
+## 1. What is wrapped, and what is not
 
 `image_wrap_volume()` wraps an image in two cases:
 
@@ -60,10 +60,10 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
   driverless whatever its DDM and driver partitions say, and its one
   `Apple_HFS` partition is wrapped. A bare HFS disc is a bare volume
   already. Row `iici-cd-as-hd` boots a IIci from the MacTest Pro 68k disc
-  attached as its SCSI hard disk (decision 30 of the 2026-12-24 review).
+  attached as its SCSI hard disk.
 
 It is called on the SCSI hard-disk attach path (`system_media_open` in
-`system.c`), and by `files.identify` on its own private copy of the image (to
+`media.c`), and by `files.identify` on its own private copy of the image (to
 number the volumes as an attached machine would see them):
 
 - **CD-ROM attaches are not wrapped.** The Apple CD-ROM driver reads bare HFS
@@ -78,7 +78,7 @@ number the volumes as an attached machine would see them):
   and any other partitions (`Apple_Free`, `Apple_Void`, …) are hidden behind
   the synthesised map. The file keeps them.
 
-### Trimmed volumes
+## 2. Trimmed volumes
 
 Some archive.org images are cut short of the volume they hold: someone dropped
 the free allocation blocks at the end, and the alternate MDB with them. The
@@ -110,7 +110,7 @@ it sizes the storage (`image_open_source` in `image.c`):
 A delta created before this change records the file's shorter length, so
 reopening it fails the storage's geometry check.
 
-### Layout the guest sees
+## 3. Layout the guest sees
 
 All blocks are 512 bytes. The prefix is a fixed 96 blocks
 (`IMAGE_WRAP_PREFIX_BLOCKS`), whatever the driver's size, so a wrapped disk's
@@ -137,7 +137,7 @@ and Open Firmware's `mac-parts` loads it from there
 partition, and the wrapped partition is the same volume, so they stay valid
 behind the new map.
 
-### How the prefix is served
+## 4. How the prefix is served
 
 The prefix lives in memory (`image_t.wrap_prefix`, `wrap_blocks`). Only
 `disk_read_data` / `disk_write_data` know about it: offsets below the prefix
@@ -172,7 +172,7 @@ disk rebuilt from its geometry. Parameters that do not fit the image fail
 the restore. The `checkpoint-wrapped-volume` and `checkpoint-media-params`
 integration tests cover the missing-file case.
 
-### The ROM's side of the contract
+## 5. The ROM's side of the contract
 
 Read from the ROMs' `SCSILoad` (the Plus v3 ROM at `$407D62`, the
 IIci/Quadra 700 ROMs at `$40807224`; the SE/30 ROM has the IIci's code):
@@ -202,7 +202,7 @@ After `SCSILoad`, the Start Manager walks the drive queue, `_Read`s each
 drive's first 1024 bytes through its driver looking for `LK` boot blocks, and
 `_MountVol`s the one it boots from.
 
-### The driver
+## 6. The driver
 
 `gsdisk_drvr.s`: a fresh implementation against the published Device Manager
 contract (*Inside Macintosh: Devices*) and the ROM behaviour above — no Apple
@@ -292,7 +292,7 @@ row).
 bytes; `image_wrap_build_prefix` writes the emulator's build id there before
 computing the checksum, so a guest's disk names the driver that ran.
 
-### Build
+## 7. Build
 
 `gsdisk.mk` is included by both `Makefile` (wasm) and `Makefile.headless`,
 like `vrom68k.mk`: `m68k-linux-gnu-as -m68000` → `objcopy -O binary` →
@@ -303,7 +303,7 @@ the volume classifier in `image_volume.c`, which does not need the driver,
 so the image layer (which calls `image_wrap_extended_blocks`) links without
 it.
 
-### Tests
+## 8. Tests
 
 - `tests/unit/suites/image_wrap` — the DDM, the three map entries (parsed by
   `image_apm_parse_buffer`), the ROM's driver-partition checks and checksum,
@@ -337,7 +337,7 @@ it.
 - `tests/e2e/web2-specs/url-archive-boot.spec.ts` — the web UI's archive.org
   URL booting the same volume.
 
-### Limits
+## 9. Limits
 
 - The PDM ROM needs a default startup device in PRAM before it boots from
   any SCSI disk (Apple-formatted ones too); the web UI and the test rows set

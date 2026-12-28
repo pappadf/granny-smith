@@ -7,7 +7,7 @@ Implementation: [src/core/peripherals/cuda.c](../../../../src/core/peripherals/c
 [cuda.h](../../../../src/core/peripherals/cuda.h). Hardware reference:
 [cuda.md](../../../reference/hardware/cuda.md), cited by section below.
 
-## Behavioral, not a core — and why that is a stronger position here
+## 1. Behavioral, not a core — and why that is a stronger position here
 
 The model reproduces the host-visible wire protocol rather than executing the
 68HC05. The usual argument applies (the boot-time surface is small, a core
@@ -38,7 +38,7 @@ type. The engine also holds the microcontrollers' device selection
 (`adb_autopoll_next`, the IOP ADB Driver ERS's rule), which the IIfx's SWIM
 IOP uses too.
 
-## Transport
+## 2. Transport
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §2.3 for the
 port-B bit map, §3.2 for the line states.)
@@ -56,7 +56,7 @@ The differences from Egret that matter: BYTEACK is a toggle rather than a
 pulse, TIP is active-low where `sysSes` was active-high, and Cuda runs a
 **sync cycle** at init that Egret has no analogue for.
 
-## The three flows
+## 3. The three flows
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.3–§3.5 for
 the three flows, §3.6 for the packet formats.)
@@ -79,7 +79,7 @@ and, after a delay, clocks the idle acknowledge. The cycle's documented
 purpose is to silence every asynchronous source (autopoll, RTC, power), so the
 model disables them here.
 
-### The delay is load-bearing
+### 3.1 The delay is load-bearing
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.5 and §5 —
 the idle acknowledge is a real byte that must arrive late.)
@@ -105,7 +105,7 @@ before the Cuda Manager exists) legitimately consumes an in-flight byte as its
 idle acknowledge and moves straight on. Any new bus activity — a shift-out, or
 starting a fresh response — therefore cancels whatever push is pending.
 
-## Command surface
+## 4. Command surface
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.6 for the
 packet formats, §3.7 for the pseudo-command set, §2.5 for the PRAM.)
@@ -139,7 +139,7 @@ list comes from.
 error code 4 — again from the firmware, which builds its access stub in RAM
 and range-checks the page.
 
-## Interrupt masking
+## 5. Interrupt masking
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §4.6.)
 
@@ -148,7 +148,7 @@ MIDI interrupts that live above it. Nothing in the emulator masks on Cuda's
 behalf, so this is satisfied by construction — recorded here because it is the
 kind of thing a future "optimization" would break.
 
-## The I²C bus — pseudo-command `$22`
+## 6. The I²C bus — pseudo-command `$22`
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.10.)
 
@@ -178,7 +178,7 @@ answer at `$41`/`$4F`/`$80`/`$C1`. When every probe was acknowledged, a 7500
 claimed a video decoder, and the `'jbtv'` digitizer then bus-errored at
 startup.
 
-## The auto-poll packet queue
+## 7. The auto-poll packet queue
 
 An auto-poll packet carries key transitions already taken from the
 device, so it is never thrown away short of a sync or reset. While one is
@@ -186,13 +186,12 @@ on its way to the host the next Talk may already have built another
 (`adb_mcu_autopoll_t.pkt`). If the host then leaves the first unclaimed
 (the send watchdog reaps it) or starts a command over it (a collision),
 it goes back to the head of the queue and the newer one waits behind it
-(`adb_mcu_autopoll_requeue`; Egret does the same). Until 2026-12-25 the
-returning packet was copied over the waiting one: with `keyboard.type`
-running ahead of the polls on the beige G3, Quake III's console lost a
-`[B8 0E]` report (Shift up, `e` down) that way, leaving Shift down and the
-`e` gone.
+(`adb_mcu_autopoll_requeue`; Egret does the same). Copying the returning
+packet over the waiting one instead would lose a report: with
+`keyboard.type` running ahead of the polls, a `[B8 0E]` report (Shift up,
+`e` down) would vanish, leaving Shift down and the `e` gone.
 
-## Not modelled
+## 8. Not modelled
 
 Autopoll uses
 the shared ADB device model rather than reproducing the firmware's polling

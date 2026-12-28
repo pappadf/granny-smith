@@ -68,8 +68,7 @@ Two designs that never shipped in this form belong to the family's history. Appl
 machine-comparison table of February 1991 lists a **"Buccaneer"** project — a 40 MHz 68030 with the
 same MDU/RBV/NuChip30/Egret chip set and RBV as its VIA2 — as then unreleased [4] Table 1.5, and the
 same table groups the IIci with **"Tim"**, the fixed-display ASIC family of the Classic II class, in
-its interrupt-priority figure [4] Figure 2-1 p. 16 (see [video-overview.md](../../hardware/video-overview.md) §3.4
-for Tim's video role). Neither Buccaneer's shipped fate nor its relation to any production board is
+its interrupt-priority figure [4] Figure 2-1 p. 16. Neither Buccaneer's shipped fate nor its relation to any production board is
 established from the printed record (§7). The wider RBV register lineage — the LC's V8 part and the
 Power Macintosh AMIC's pseudo-VIA2 — is RBV history, not MDU-family membership, and is covered on the
 RBV page ([rbv.md](rbv.md) §1.3, §1.5, §5).
@@ -656,8 +655,7 @@ shipped IIfx-class machines and the 68040 projects [4] Table 1.5. Whether any pr
 that project is not established by the printed record (§7). On the family's other edges: the LC's V8
 is a register-compatible but genuinely different design (VRAM-based video, a VIA cell, integrated
 sound) — [rbv.md](rbv.md) §1.5; the interrupt-priority figure groups the IIci with "Tim", the
-fixed-display designs of the Classic II class [4] Figure 2-1 p. 16, whose video role is
-[video-overview.md](../../hardware/video-overview.md) §3.4's subject; and the RBV's register layout
+fixed-display designs of the Classic II class [4] Figure 2-1 p. 16; and the RBV's register layout
 outlives the chip into the Power Macintosh AMIC ([rbv.md](rbv.md) §5).
 
 ## 7. Open questions

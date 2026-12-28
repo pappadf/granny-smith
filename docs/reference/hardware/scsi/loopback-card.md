@@ -518,3 +518,12 @@ an established property of the chip or the card.
 **Wrong.**  RST deassertion triggers a final chip reset that clears ICR to `$00`.
 The emulator was initially not modeling this, causing subtest 0 to fail because
 ICR read back as `$0C` instead of `$00`.
+
+## 9. Open questions
+
+- The card's wiring (§2) and the CDR delay (§3) are inferred from MacTest's expected values, not read from a card or a schematic.
+
+## References
+
+1. MacTest SE/30, the SCSI loopback subtests, run against the card's expected values (`$26244`; *observed*).
+2. NCR Corporation, *NCR 5380/53C80 SCSI Interface Chip Design Manual*.

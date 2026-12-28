@@ -189,10 +189,10 @@ the request, bytes 7-8 hold the allocation length, and every field is a
 
 The driver asks `00`, `01`, and then `10` with an allocation of `0x3C`, as
 the traces show.
-Until 2026-10-20 every request got a header followed by 6-byte descriptors,
-the CDU-541's layout. The driver read the header as the track range and a
-zero as track 1's control nibble, which marks an audio track, so a plain ISO
-9660 disc mounted as "Audio CD 1".
+Answering every request with a header followed by 6-byte descriptors, the
+CDU-541's layout, would not do: the driver reads the header as the track
+range and a zero as track 1's control nibble, which marks an audio track, so
+a plain ISO 9660 disc would mount as "Audio CD 1".
 
 ---
 
@@ -280,21 +280,13 @@ generic SCSI-2 table, which differs on the last row:
 | 1 | 0 | `0x02` | Default values |
 | 1 | 1 | `0x03` | **Default values** |
 
-> **Corrected 2026-09-14.** This list previously said `0x03` was "Saved values
-> (not supported — return CHECK CONDITION, ILLEGAL REQUEST)". That is neither
-> this drive's behaviour nor, as written, any standard's: Sony, *CDU-541
-> CD-ROM Drive SCSI Interface Manual* (March 1990), Table 5-5 maps page control
-> `1 1` to Default Values.
->
-> The two standards bracket it and neither rescues the old text. ANSI
-> X3.131-1986 (SCSI-1) has no page control field at all — mode pages and PC are
-> SCSI-2 additions. ANSI X3.131-1994 (SCSI-2) §8.2.10.4 does require a
-> rejection when saved values are unimplemented, but with additional sense code
-> **SAVING PARAMETERS NOT SUPPORTED**, not ILLEGAL VALUE IN CDB — and it does
-> not apply here, because this behaviour is the SONY SCSI-1 family's, whose
-> INQUIRY reports ANSI version `0x01` (the SCSI-2 families report `0x02`, §1.1).
->
-> Implementing the rejection would make the model less faithful, not more.
+Page control `1 1` returns default values: Sony, *CDU-541 CD-ROM Drive
+SCSI Interface Manual* (March 1990), Table 5-5. Saved values are not
+rejected. ANSI X3.131-1986 (SCSI-1) has no page control field at all; ANSI
+X3.131-1994 (SCSI-2) §8.2.10.4 requires a rejection when saved values are
+unimplemented (SAVING PARAMETERS NOT SUPPORTED), but that does not apply to
+the SONY SCSI-1 family this drive belongs to, whose INQUIRY reports ANSI
+version `0x01` (the SCSI-2 families report `0x02`, §1.1).
 
 **Changeable values (PC=1)**, §5.2.3.2 verbatim: "The page requested will be
 returned with the bits that are allowed to be changed set to one. Parameters
@@ -422,23 +414,17 @@ Store the prevent state per-device. When prevent=1, eject operations (START/STOP
 | 7-8 | Allocation Length (big-endian) |
 | 9 | Control; bits 7-6 the format when byte 2's is zero (SFF-8020i) |
 
-> **Corrected 2026-09-14.** This row used to read "Format (bits 7-6 of byte 2 in
-> some implementations, or byte 9 bits 5-0)", and the code carried a
-> commented-out `format = data[2] & 0x0F` to match. **There is no format field
-> in this command.** ANSI X3.131-1994 Table 260 makes bytes 2-5 Reserved and
-> byte 9 the Control byte, and the Sony CDU-541 manual §5.2.24 agrees. Format
-> codes — and the Format 1 session info described below — are **MMC**, a later
-> standard than either authority for this drive, which reports ANSI version
-> `0x01` (SCSI-1) in INQUIRY.
->
-> **Amended 2026-10-14.** The same model is the ATAPI CD-ROM's back end
-> ([ata.md](ata.md)), and SFF-8020i r2.6 §10.8.19 Table 125 *does* define a
-> format: byte 2 bits 3-0, else byte 9 bits 7-6. Both are zero from every
-> SCSI-2 driver, so the SCSI path still gets format 0; a non-zero one selects
-> formats 1 and 2 below, and 3 is refused (ILLEGAL REQUEST / INVALID FIELD IN
-> CDB). Mac OS X's CD driver asks for format 2 (`43 02 … 14 80`); answered in
-> format 0's layout it published no medium and the install CD's boot waited for
-> its root device.
+On the SCSI path there is no format field in this command: ANSI
+X3.131-1994 Table 260 makes bytes 2-5 Reserved and byte 9 the Control byte,
+and the Sony CDU-541 manual §5.2.24 agrees. Format codes are **MMC**, a later
+standard than either authority for this drive, which reports ANSI version
+`0x01` (SCSI-1) in INQUIRY. The same model is the ATAPI CD-ROM's back end
+([ata.md](ata.md)), and SFF-8020i r2.6 §10.8.19 Table 125 does define a
+format: byte 2 bits 3-0, else byte 9 bits 7-6. Both are zero from every
+SCSI-2 driver, so the SCSI path gets format 0; a non-zero one selects
+formats 1 and 2 below, and 3 is refused (ILLEGAL REQUEST / INVALID FIELD IN
+CDB). Mac OS X's CD driver asks for format 2 (`43 02 … 14 80`); answered in
+format 0's layout it would publish no medium.
 
 **Format 0 — TOC (default):**
 
@@ -590,12 +576,10 @@ The CDU-8002 supports five standard mode pages plus the Apple vendor page. All p
 | 3 | Read Retry Count | `0x00` |
 | 4-7 | Reserved | `0x00` |
 
-> **Corrected 2026-09-14.** This said `0x03`, and the code emitted `0x01`.
-> Neither is the drive's. §5.3.1.1, in prose because Table 5-33 is a scanned
-> image: "The read retry count field specifies the number of times that the
-> controller will attempt its read recovery algorithm. **The default value is
-> zero.**" Changing the code to match the `3` here would have replaced one
-> wrong value with another.
+The read retry count is the drive's default, zero: §5.3.1.1, in prose
+because Table 5-33 is a scanned image: "The read retry count field
+specifies the number of times that the controller will attempt its read
+recovery algorithm. **The default value is zero.**"
 
 The error recovery parameter byte encodes a combination of TB, RC, PER, DTE, and DCR bits per the Sony CDU-541 manual. For emulation, the default (`0x00`) means maximum error recovery with only uncorrectable errors reported.
 
@@ -1071,9 +1055,7 @@ Requirements for a bootable CD: HFS filesystem, Apple boot driver on disc, compa
 
 ## 10. Object-model commands
 
-The retired legacy `cdrom` shell command family (`cdrom validate/attach/
-eject/info`) was removed with the typed object model; the same operations
-now live on `machine.scsi`:
+The CD-ROM's operations are on `files` and on the SCSI bus's device nodes:
 
 ### 10.1 `files.identify(path)`
 

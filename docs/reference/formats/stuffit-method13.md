@@ -1,10 +1,9 @@
 # SIT Method 13 ("LZSS + Huffman") — Format Specification
 
-> **What peeler implements.** All of this specification, as the codec library's `src/codec/lib/sit13.c`; its predefined tables are the ones in §7.3.
 
-## 1  Introduction
+## 1. Introduction
 
-### 1.1  What is Method 13?
+### 1.1 What is Method 13?
 
 StuffIt archives (`.sit`) support multiple compression methods, identified by
 number.  Method 13 is an **LZSS + Huffman** compression scheme that combines a
@@ -20,7 +19,7 @@ Huffman coding assigns short bit sequences to frequently occurring symbols and
 longer ones to rare symbols, achieving near-optimal compression without the
 overhead of arithmetic coding.
 
-### 1.2  Purpose and Scope
+### 1.2 Purpose and Scope
 
 This document is a complete, self-contained *format specification*.  It
 describes the on-wire bit-level format and every algorithm needed to build a
@@ -29,9 +28,9 @@ any particular implementation.
 
 ---
 
-## 2  Compression Overview
+## 2. Compression Overview
 
-### 2.1  The Big Picture
+### 2.1 The Big Picture
 
 Method 13 compresses data using a dictionary-based approach.  The compressor
 scans the input and either emits a *literal* byte (when no useful match is
@@ -61,7 +60,7 @@ Decompression reverses the process: read Huffman-coded symbols from the
 bitstream, interpret them as literals or match references, and reconstruct
 the original data into a sliding window buffer.
 
-### 2.2  Key Design Features
+### 2.2 Key Design Features
 
 Several features distinguish Method 13 from other LZSS + Huffman formats:
 
@@ -88,7 +87,7 @@ bytes, supplied by the StuffIt container metadata.
 (serialized in the bitstream using a meta-code) or one of five *predefined*
 tree sets built into the format.
 
-### 2.3  Comparison with DEFLATE
+### 2.3 Comparison with DEFLATE
 
 | Aspect | DEFLATE | Method 13 |
 |--------|---------|-----------|
@@ -102,9 +101,9 @@ tree sets built into the format.
 
 ---
 
-## 3  Bit-Level Conventions
+## 3. Bit-Level Conventions
 
-### 3.1  Bit Order
+### 3.1 Bit Order
 
 Bits are consumed **least-significant bit first** within each byte.  That is,
 bit 0 (the lowest-order bit) of each byte is read first, then bit 1, and so
@@ -115,7 +114,7 @@ distance low-order bits — are assembled in the same LSB-first manner.  When
 reading an *n*-bit value, the first bit read occupies bit position 0 (the
 least-significant position), the second bit occupies position 1, and so on.
 
-### 3.2  Bitstream Reader
+### 3.2 Bitstream Reader
 
 A practical implementation maintains a **bit accumulator** — a 32-bit integer
 that holds pre-fetched bits in its low-order end.  Bytes are loaded one at a
@@ -133,7 +132,7 @@ and subtract *n* from the valid count.
 **Single-bit read:** A special case of the above for *n* = 1.  Useful for
 walking Huffman trees one bit at a time.
 
-### 3.3  Alignment
+### 3.3 Alignment
 
 The bitstream is never force-aligned after the header or between symbols.
 Decoding proceeds bit-continuously from the first bit of the header byte
@@ -141,12 +140,12 @@ through the last match or literal of the block.
 
 ---
 
-## 4  Block Header
+## 4. Block Header
 
 Each Method 13 compressed block begins with a single **header byte**.  This
 byte controls which Huffman trees are used and how they are obtained.
 
-### 4.1  Header Byte Layout
+### 4.1 Header Byte Layout
 
 ```
  Bit:  7  6  5  4    3      2  1  0
@@ -168,7 +167,7 @@ least-significant bits.
 
 ---
 
-## 5  Huffman Trees
+## 5. Huffman Trees
 
 Method 13 uses three Huffman trees for decoding:
 
@@ -179,7 +178,7 @@ Method 13 uses three Huffman trees for decoding:
 Both literal/length trees cover the same 321-symbol alphabet (§5.1).  The
 distance tree covers a variable-size alphabet (§5.2).
 
-### 5.1  Literal/Length Symbol Alphabet
+### 5.1 Literal/Length Symbol Alphabet
 
 The literal/length trees have 321 symbol slots, numbered 0 through 320:
 
@@ -194,7 +193,7 @@ The literal/length trees have 321 symbol slots, numbered 0 through 320:
 The maximum possible match length is therefore 32,832 bytes (symbol 319 with
 all 15 extra bits set to 1: `32767 + 65 = 32832`).
 
-### 5.2  Distance Symbol Alphabet
+### 5.2 Distance Symbol Alphabet
 
 The distance tree has a variable number of symbols.  In dynamic mode, the
 count is `10 + K` (where K is from the header byte), giving 10–17 symbols.
@@ -214,7 +213,7 @@ This encoding covers distances from 1 through 65,536 (the full 64 KiB window).
 **Example:** Distance symbol *d* = 5 means: read 4 extra bits (*x*).  The
 distance is `(1 << 4) + x + 1 = 17 + x`, covering the range 17–32.
 
-### 5.3  Canonical Huffman Code Construction
+### 5.3 Canonical Huffman Code Construction
 
 All trees (except the meta-code tree, §6.2) are built from a list of
 **code lengths** using the canonical Huffman construction:
@@ -239,7 +238,7 @@ consumes a code value in step 2, so it changes the codes of every symbol
 after it; a decoder that skips absent symbols when assigning codes builds
 the wrong tree for real dynamic-mode streams.
 
-### 5.4  Single-Symbol Tree Edge Case
+### 5.4 Single-Symbol Tree Edge Case
 
 If a tree has only one symbol (all other symbols have code length 0), the root
 node itself *is* the leaf.  When decoding from such a tree, return the symbol
@@ -247,7 +246,7 @@ immediately **without consuming any bits** from the bitstream.  This is
 critical for correctness — attempting to read a bit from a single-symbol tree
 would produce incorrect results.
 
-### 5.5  Maximum Code Length
+### 5.5 Maximum Code Length
 
 Code lengths range from −1 (absent, §5.3) to 31: meta-code command 30 sets
 *L* = 31 (§6.3).  Implementations must support lengths up to 31.  The
@@ -255,7 +254,7 @@ predefined tables (§7.3) stay within 18.
 
 ---
 
-## 6  Tree Serialization (Dynamic Mode)
+## 6. Tree Serialization (Dynamic Mode)
 
 When the header byte's SET field is 0, all three Huffman trees are serialized
 in the bitstream.  The trees are encoded as lists of code lengths, which are
@@ -269,7 +268,7 @@ The serialization order is:
    (tree sharing), in which case the second tree is an exact copy of the first.
 3. Distance tree (`10 + K` code lengths).
 
-### 6.1  Tree Sharing
+### 6.1 Tree Sharing
 
 When the S flag (header bit 3) is set to 1, only the first literal/length tree
 is serialized.  The second tree is a direct alias — it uses the identical
@@ -279,7 +278,7 @@ properties of post-literal and post-match contexts are similar.
 When S = 0, both literal/length trees are serialized independently, each with
 its own 321-entry code-length list.
 
-### 6.2  The Meta-Code
+### 6.2 The Meta-Code
 
 The meta-code is a fixed 37-symbol Huffman code used to compress the
 code-length lists of the three main trees.  It is defined by 37 explicit
@@ -336,7 +335,7 @@ Each codeword is inserted into the binary tree MSB-first (highest bit of the
 codeword first).  During decoding, individual bits are read from the bitstream
 LSB-first and used to walk the tree.
 
-### 6.3  Meta-Code Symbols and Code-Length RLE
+### 6.3 Meta-Code Symbols and Code-Length RLE
 
 The 37 meta-code symbols are interpreted as commands that build up a list of
 code lengths.  The decoder maintains a **current length** variable `L`,
@@ -369,13 +368,13 @@ produced for the current tree.
 
 ---
 
-## 7  Predefined Trees (Sets 1–5)
+## 7. Predefined Trees (Sets 1–5)
 
 When the header byte's SET field is 1–5, no trees are serialized in the
 bitstream.  Instead, all three trees are constructed from built-in code-length
 tables that are part of the format specification.
 
-### 7.1  Predefined Mode Behavior
+### 7.1 Predefined Mode Behavior
 
 In predefined mode, the S (tree-sharing) flag from the header byte is
 **ignored**.  Both the first and second literal/length trees are always built
@@ -383,7 +382,7 @@ independently from their respective predefined code-length arrays — even when
 S = 1.  The K field (bits 2–0) is also unused in predefined mode, since
 distance tree sizes are fixed per set.
 
-### 7.2  Distance Tree Sizes
+### 7.2 Distance Tree Sizes
 
 Each predefined set specifies its own distance tree symbol count:
 
@@ -395,12 +394,12 @@ Each predefined set specifies its own distance tree symbol count:
 | 4 | 11 |
 | 5 | 11 |
 
-### 7.3  Code-Length Tables
+### 7.3 Code-Length Tables
 
 The following tables are normative.  Every conformant encoder and decoder must
 use these exact values.
 
-#### 7.3.1  First Literal/Length Tree Code Lengths
+#### 7.3.1 First Literal/Length Tree Code Lengths
 
 321 entries per set, defining the code length for symbols 0–320.
 
@@ -474,7 +473,7 @@ static const int8_t first_tree_lengths[5][321] = {
 };
 ```
 
-#### 7.3.2  Second Literal/Length Tree Code Lengths
+#### 7.3.2 Second Literal/Length Tree Code Lengths
 
 321 entries per set.
 
@@ -561,7 +560,7 @@ static const int8_t second_tree_lengths[5][321] = {
 };
 ```
 
-#### 7.3.3  Distance Tree Code Lengths
+#### 7.3.3 Distance Tree Code Lengths
 
 Variable number of entries per set.
 
@@ -577,19 +576,19 @@ static const int8_t offset_tree_lengths[5][14] = {
 
 ---
 
-## 8  Sliding Window
+## 8. Sliding Window
 
 Method 13 uses a 64 KiB (65,536-byte) circular sliding window for LZ-style
 dictionary matching.
 
-### 8.1  Initialization
+### 8.1 Initialization
 
 Before decoding the first symbol of a block, the entire window is initialized
 to **zero bytes**.  This means that a match reference pointing to the "past"
 before any output has been produced will copy zero bytes, which is a valid
 (if unusual) encoding of zero-filled data.
 
-### 8.2  Window Operations
+### 8.2 Window Operations
 
 Every output byte — whether from a literal or from a match copy — is written
 into the window at the current position, and the position advances by 1.  The
@@ -602,11 +601,11 @@ recent byte repeatedly).
 
 ---
 
-## 9  Decompression Procedure
+## 9. Decompression Procedure
 
 This section describes the main decode loop — the heart of the decompressor.
 
-### 9.1  State
+### 9.1 State
 
 The decoder maintains the following state:
 
@@ -617,7 +616,7 @@ The decoder maintains the following state:
 | Window buffer | All zeros | 64 KiB circular buffer. |
 | Window position | 0 | Current write position in the window. |
 
-### 9.2  Main Loop
+### 9.2 Main Loop
 
 The decoder loops until the required number of uncompressed bytes (supplied by
 the StuffIt archive container) has been produced:
@@ -650,7 +649,7 @@ the StuffIt archive container) has been produced:
 
 4. **If the symbol is 320 or higher:** treat as a fatal error.
 
-### 9.3  Context-Switching Rationale
+### 9.3 Context-Switching Rationale
 
 The alternation between first and second trees is the key distinguishing
 feature of Method 13.  The intuition is:
@@ -668,7 +667,7 @@ slightly increased complexity.
 
 ---
 
-## 10  Termination
+## 10. Termination
 
 There is **no in-band termination marker** in the Method 13 format.
 Decompression must stop exactly after producing the number of uncompressed
@@ -680,7 +679,7 @@ treated as a fatal error.
 
 ---
 
-## 11  Error Conditions
+## 11. Error Conditions
 
 A conforming decompressor must treat the following as fatal errors:
 
@@ -695,20 +694,15 @@ A conforming decompressor must treat the following as fatal errors:
 
 ---
 
-## 12  Implementation Guidance
+## 12. Implementation Guidance
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures lessons learned from existing
 implementations.
 
-In this tree the implementation is the codec library's `src/codec/lib/sit13.c` (the `codec_sit13_dec` ops table). Its decoders are pull-based
-`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
-no `setjmp`/`longjmp`), and archives are read through a byte source with
-forks opened as views, not slurped into one buffer.  Entry-point names and
-structures below that the code does not have describe the original
-stand-alone design.
+Function and structure names in this section are illustrative.
 
-### 12.1  Bit Reader Design
+### 12.1 Bit Reader Design
 
 Because bits are consumed LSB-first, a simple accumulator-based reader that
 loads bytes into the *low* bits works naturally.  A 32-bit accumulator is
@@ -717,7 +711,7 @@ field).  Refilling whenever the accumulator drops to 24 or fewer bits
 guarantees that any single field can be read without running out of bits
 mid-read.
 
-### 12.2  Tree Construction — Don't Reverse Codes
+### 12.2 Tree Construction — Don't Reverse Codes
 
 The combination of LSB-first bitstream reading and MSB-first tree insertion
 may seem contradictory, but it works because the canonical code assignment
@@ -729,7 +723,7 @@ The critical rule is: **do not reverse the canonical Huffman codes**.  Build
 the tree MSB-first from the assigned codes, and drive the tree walk with
 individual LSB-first bit reads from the stream.
 
-### 12.3  Pool-Based Node Allocation
+### 12.3 Pool-Based Node Allocation
 
 All Huffman tree nodes (meta-code tree + up to three main trees) can share a
 single contiguous node pool.  A pool of 2,048 nodes is sufficient for all
@@ -738,7 +732,7 @@ meta-code tree) requires approximately 1,392 nodes.  This avoids per-node
 `malloc` overhead and simplifies cleanup — the entire pool is freed in one
 shot.
 
-### 12.4  Streaming Interface
+### 12.4 Streaming Interface
 
 An implementation may output bytes incrementally rather than all at once.  For
 large matches exceeding the application's buffer size, maintain `match_left`
@@ -762,7 +756,7 @@ bytes produced, or 0 on error.
 
 ---
 
-## 13  Limits and Ranges Summary
+## 13. Limits and Ranges Summary
 
 | Parameter | Value |
 |-----------|-------|
@@ -782,7 +776,11 @@ bytes produced, or 0 on error.
 
 ---
 
-## Appendix A: Complete Decompression Walkthrough
+## 14. Open questions
+
+- How StuffIt's compressor chooses between the five predefined tree sets and a dynamic tree is not known; only decoding is specified.
+
+## Appendix A. Complete Decompression Walkthrough
 
 This appendix traces the full decompression of a single Method 13 block from
 start to finish.
@@ -811,7 +809,7 @@ start to finish.
 5. **Return output.**  The decompressed data is the sequence of bytes written
    to the output buffer.
 
-## Appendix B: Reference Pseudocode
+## Appendix B. Reference Pseudocode
 
 ```
 init_window_zero()
@@ -864,3 +862,13 @@ while output_count < target_size:
 
     active = second
 ```
+
+## Appendix C. Granny Smith implementation notes
+
+peeler implements all of this specification, as the codec library's
+`src/codec/lib/sit13.c` (the `codec_sit13_dec` ops table); its predefined
+tables are the ones in §7.3.
+
+## References
+
+1. StuffIt has no published specification. *The Unarchiver* project's wiki, StuffIt format notes.

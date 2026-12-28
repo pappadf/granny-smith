@@ -4,7 +4,7 @@ How CI measures the emulator's speed, and how to read and run it. The
 integration suite checks that the emulator *behaves* the same; this checks
 that it is not getting *slower*.
 
-## The problem
+## 1. The problem
 
 A change of 1–3 % in the interpreter's cost per guest instruction is routine
 and matters, and wall-clock timing on shared cloud machines cannot see it: the
@@ -18,7 +18,7 @@ stored number. They measure three things, from strongest to weakest:
 | **B** paired wall-clock ratio, PR vs merge base on one runner | real speed, caches and branch prediction included | the runner cancels out; a few % residual | **warn** on PRs |
 | **C** MIPS per calibration score | absolute speed over time | per-CPU-model trend lines | **trend**, nightly on main |
 
-## The rows
+## 2. The rows
 
 Each row is a CPU-bound guest state, reached by a deterministic boot, with a
 guard that it is still the workload it claims to be. They live in
@@ -63,7 +63,7 @@ state (`scripts/bench/ckptdiff.py`, line numbers and host pointers masked): a
 difference means the PR changed guest behaviour or timing, which the report
 says, while A stays valid per guest instruction.
 
-## Metric A: host instructions per guest instruction
+## 3. Metric A: host instructions per guest instruction
 
 ```
 A = (Ir(N2) − Ir(N1)) / (G(N2) − G(N1))
@@ -104,7 +104,7 @@ What A cannot see: a change that keeps the instruction count but adds cache
 misses, a dependent load chain or mispredicts. A2 narrows that gap; B closes
 it for PRs.
 
-## Metric B: paired wall-clock ratio
+## 4. Metric B: paired wall-clock ratio
 
 For each row and executor, head and base each load their checkpoint, run a
 warm-up and time a window with `machine.scheduler.host_user_ns` (process CPU time),
@@ -144,7 +144,7 @@ CPU code is identical differed by up to 4 % on single rows (the PowerPC rows
 2 % slower on every runner; `iici-aux` 4–7 % on the EPYC 7763 alone), which
 is code placement, not code. A B warning is a prompt to look, never a verdict.
 
-## Metric C: normalized MIPS
+## 5. Metric C: normalized MIPS
 
 C answers "is main faster than it was in June?", which B cannot: neither the
 June base nor the June runner exists today. It divides head's MIPS by a
@@ -168,7 +168,7 @@ runner's CPU model (`/proc/cpuinfo`) and the calibration version: one trend
 line per model. Within a model the score absorbs instance and neighbour
 differences; across models it is a best effort.
 
-## Validation (November 2026, the first seven rows)
+## 6. Validation (November 2026, the first seven rows)
 
 The thresholds (`tests/bench/rows.json`, `"thresholds"`) and the pairing mode
 come from eleven runs of the bench on GitHub-hosted runners on a change that
@@ -194,7 +194,7 @@ the levels disagree widely (the Zen 5 9V45 runs the `interp` kernel three
 times faster than the 9V74 and the emulator no faster), so the trend stays
 one line per CPU model, as the C section says.
 
-## Running it locally
+## 7. Running it locally
 
 ```bash
 make -f Makefile.headless -j$(nproc)                              # head
@@ -218,7 +218,7 @@ python3 scripts/bench/compare.py tmp/bench/raw.jsonl --json tmp/bench/bench.json
   itself); a current binary accepts and ignores it, its scripts always
   running on the emulator thread.
 
-## In CI (`.github/workflows/bench.yml`)
+## 8. In CI (`.github/workflows/bench.yml`)
 
 | Trigger | Runs |
 |---|---|
@@ -233,7 +233,7 @@ Without the test data (forks) the job is skipped, as the integration tiers
 are. Only the `history` job, which runs nothing from a PR, has
 `contents: write`.
 
-### Reading the table
+### 8.1 Reading the table
 
 - **A, Verdict** — `ok`, `improved`, `FAIL` (over 1.5 %), `accepted`
   (over, with the label), `invalid` (a guard tripped: the row no longer
@@ -244,7 +244,7 @@ are. Only the `history` job, which runs nothing from a PR, has
 - **Guest state at the checkpoints** — "differs" is expected when a PR changes
   guest timing; it is otherwise worth a look.
 
-## The browser variant
+## 9. The browser variant
 
 `tests/e2e/web2-specs/perf-headbase.spec.ts` runs two WASM builds — the
 checkout's and a base build's `dist/` (`PERF_BASE_DIST`, served on a second
@@ -260,7 +260,7 @@ cd tests/e2e && PERF_BASE_DIST=$PWD/../../tmp/bench-base-dist \
   npx playwright test --config=playwright.web2.config.ts --project=serial perf-headbase.spec.ts
 ```
 
-## The WebAssembly engine without a browser
+## 10. The WebAssembly engine without a browser
 
 `make -f Makefile.headless TARGET=node` builds the same headless program
 with emcc into `build/headless[-fast]-node/`: a `gs-headless.js` run by
@@ -279,7 +279,7 @@ python3 scripts/bench/run.py --head build/headless-fast-node/gs-headless \
     --metrics B --pairing alternate
 ```
 
-## Interactive scenarios
+## 11. Interactive scenarios
 
 The rows above are CPU-bound windows.  Interactive use is not: a menu
 opening or a window's genie into the Dock is a burst of work between idle
@@ -362,7 +362,7 @@ each carry 120–160 M instructions of work.  Node's compiles are
 synchronous, so the cold round charges the translation tier for compiling
 in a way the browser, which compiles on other threads, does not.
 
-## Page heat
+## 12. Page heat
 
 A build with `EXTRA_CFLAGS=-DPD_PROFILE` gains `predecode.profile_reset()`
 and `predecode.profile(path)`: per code page, the instructions retired on
@@ -382,7 +382,7 @@ make -f Makefile.headless MODE=fast BUILD_DIR=build/headless-prof \
 python3 scripts/bench/page-heat.py --bin build/headless-prof/gs-headless
 ```
 
-## Adding a row
+## 13. Adding a row
 
 1. Write `tests/bench/<row>.lua` with `bench_boot()` and `bench_guard()`;
    pin the RTC after `machine.boot`, use only scripted input.

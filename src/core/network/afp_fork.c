@@ -477,7 +477,7 @@ afp_fork_status_t afp_fork_range_lock(afp_fork_t *fk, bool unlock, bool end_rela
     }
 
     // Our own overlapping lock is a range-overlap error; someone else's is a
-    // plain lock error (appletalk_server.md, FPByteRangeLock result codes).
+    // plain lock error (afp.md §4.1, result codes).
     for (size_t i = 0; i < fk->n_locks; i++)
         if (ranges_overlap(want.start, want_end, &fk->locks[i]))
             return AFP_FORK_RANGE_OVERLAP;

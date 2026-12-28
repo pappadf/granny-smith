@@ -130,7 +130,7 @@ slightly differently, and this section is the precise version. Apple's published
 Unit (MDU) and RAM-Based Video (RBV) chips" [2] ch. 1 — and give it the same VIA2 duties [2] ch. 5;
 it is a main-RAM-framebuffer design like the IIci's [2] ch. 3. The video-lineage survey attributes
 the codename "Erickson" to the IIsi variant and notes the Apple IIe Card's video hooks are present in
-the RBV driver as well ([video-overview.md](../../hardware/video-overview.md) §3.1, §3.3).
+the RBV driver as well.
 
 The **V8** is the LC's part and is a genuinely different, though register-compatible, design: "The
 Macintosh LC and subsequent low-end machines … use a more sophisticated built-in video scheme"; the
@@ -349,8 +349,7 @@ The bit fielding used by the ROM video driver — depth in bits 0–2 with the e
 001 = 2, 010 = 4, 011 = 8; the latched sense value in bits 3–5; video-off in bit 6; and an
 all-outputs-tri-state bit 7 — is *inferred — unverified*: it is consistent with every printed fact
 above but no Apple document states it (§6.5). The V8's version of this register carries additional
-mode fields (an Apple-II 560 × 384 mode and a VRAM-vs-DRAM refresh select exist on the LC [4] p. 37,
-[video-overview.md](../../hardware/video-overview.md) §3.3) whose bit positions are likewise
+mode fields (an Apple-II 560 × 384 mode and a VRAM-vs-DRAM refresh select exist on the LC [4] p. 37) whose bit positions are likewise
 unprinted (§6.12).
 
 ### 2.9 Chip-test (+$011) and expansion (+$001) registers
@@ -518,8 +517,7 @@ The three-line scheme is the whole connector's allowance, and Apple extended it 
 the reader pulls each sense line low in turn and reads the other two ("If any bit is zero, this is a
 conventional ID code. Stop. If all bits are 1, then, for each ID line, pull down the ID line and
 record the value on the other ID lines") [4] pp. 40–41. The IIci/IIsi RBV uses the conventional
-3-bit codes only; the extended scheme matters for later monitors ([4] Table 6.1, and
-[video-overview.md](../../hardware/video-overview.md) §5). The V8's sense handling has two printed
+3-bit codes only; the extended scheme matters for later monitors ([4] Table 6.1). The V8's sense handling has two printed
 quirks: it "ignores monitor ID bit 1" (so monitors that differ only in that bit cannot be used with
 it) and it "interprets monitor ID = 011 as a VGA monitor" [4] Table 6.1 footnotes, pp. 39–41.
 
@@ -785,8 +783,7 @@ write is required is an open question (§6.10).
   [amic.md](../pdm/amic.md) §2.3. Compatibility code written against the RBV survived
   into the PowerPC era.
 - **Marginal interrupt latency.** The RBV's interrupt path is known to be slow enough to have
-  required a driver workaround on the 20 MHz IIsi — see
-  [video-overview.md](../../hardware/video-overview.md) §3.1 for the lineage note.
+  required a driver workaround on the 20 MHz IIsi.
 
 ## 6. Open questions
 

@@ -20,7 +20,7 @@ itself defines lives in
 
 The PDM uses only `awacs.c`; its register file and DMA are its own.
 
-## Registers
+## 1. Registers
 
 `davbus_read32` / `davbus_write32` decode the block by `offset & $FF0`:
 
@@ -36,7 +36,7 @@ The PDM uses only `awacs.c`; its register file and DMA are its own.
 - **Codec status**, **clip count**: read-only.
 - **Byte swap** (`+$40`): bit 0 says the sample data is little-endian.
 
-## The codec (`awacs.c`)
+## 2. The codec (`awacs.c`)
 
 The shadow registers this model interprets are register 1 (the speaker and
 headphone mutes), register 2 (output A, "volume A": headphones and line) and
@@ -48,7 +48,7 @@ unmuted, otherwise A, which is the only one some machines drive (the beige
 G3's driver keeps C muted and feeds its speaker through A) — and
 `awacs_output_atten` its left code, which `machine.sound.volume` reports.
 
-## Output pacing
+## 3. Output pacing
 
 The DBDMA engine moves whatever the device port accepts, so the output port
 is a **frame-credit gate**. A pacing tick converts the scheduler cycles
@@ -67,7 +67,7 @@ the guest observes — completion interrupts, `resCount`, ring progress —
 advances in emulated time at the codec rate. The input channel, where the
 family attaches it, gets the same grants and delivers silence.
 
-## Host stream and state
+## 4. Host stream and state
 
 The cell opens the shared host stream stereo at the codec's reset rate; a
 capture with no samples yet takes the rate the guest then programs, so a

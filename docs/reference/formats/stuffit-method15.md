@@ -1,10 +1,9 @@
 # SIT Method 15 ("Arsenic") — Format Specification
 
-> **What peeler implements.** All of this specification, as the codec library's `src/codec/lib/sit15.c`.
 
-## 1  Introduction
+## 1. Introduction
 
-### 1.1  What is Arsenic?
+### 1.1 What is Arsenic?
 
 StuffIt archives (`.sit`) support multiple compression methods, identified by
 number.  Method 15, internally named **"Arsenic"**, is a block-based
@@ -18,7 +17,7 @@ Understanding the relationship with bzip2 is useful because anyone already
 familiar with bzip2 will recognize most of the algorithmic building blocks.
 The differences are called out explicitly throughout this document.
 
-### 1.2  Purpose and Scope
+### 1.2 Purpose and Scope
 
 This document is a complete, self-contained *format specification*.  It
 describes the on-wire bit-level format and every algorithm needed to build a
@@ -27,9 +26,9 @@ any particular implementation.
 
 ---
 
-## 2  Compression Pipeline Overview
+## 2. Compression Pipeline Overview
 
-### 2.1  The Big Picture
+### 2.1 The Big Picture
 
 To understand Arsenic, it helps to first understand *why* the pipeline looks
 the way it does.  The goal is to compress arbitrary byte data as compactly as
@@ -87,7 +86,7 @@ and working backwards through the stages.  The decompression order is:
 The rest of this document describes each stage in decompression order, since
 that is what an implementer of a decompressor needs.
 
-### 2.2  Why This Pipeline Works
+### 2.2 Why This Pipeline Works
 
 Each stage has a clear purpose:
 
@@ -125,7 +124,7 @@ probabilities on the fly.  This avoids the need to transmit Huffman tables
 but requires both encoder and decoder to maintain synchronized probability
 models.
 
-### 2.3  Comparison with bzip2
+### 2.3 Comparison with bzip2
 
 | Aspect | bzip2 | Arsenic |
 |--------|-------|---------|
@@ -147,12 +146,12 @@ The encoding is: at bit position *p*, token *t* ∈ {0, 1} contributes
 
 ---
 
-## 3  Bit-Level Conventions
+## 3. Bit-Level Conventions
 
 Two distinct bit-ordering conventions coexist in the same compressed stream.
 Keeping them straight is essential for a correct implementation.
 
-### 3.1  Byte-to-Bit Extraction (Raw Bitstream)
+### 3.1 Byte-to-Bit Extraction (Raw Bitstream)
 
 Compressed input bytes are consumed sequentially.  Within each byte, bits are
 extracted **most-significant bit first** (MSB-first).  All "raw" bit reads —
@@ -178,7 +177,7 @@ insufficient after refill, the stream is truncated — treat as a fatal error.
 This is needed for the 26-bit arithmetic-coder bootstrap (§4.2) and any
 other field wider than 25 bits.
 
-### 3.2  Arithmetic-Coded Multi-Bit Fields (LSB-First Assembly)
+### 3.2 Arithmetic-Coded Multi-Bit Fields (LSB-First Assembly)
 
 Several header fields (signature bytes, block-size parameter, BWT index, CRC)
 are not read as raw bits but are instead decoded as sequences of individually
@@ -203,7 +202,7 @@ conflated.**
 
 ---
 
-## 4  Adaptive Arithmetic Coder
+## 4. Adaptive Arithmetic Coder
 
 Arsenic's entropy coding layer is an adaptive arithmetic coder.  Unlike
 Huffman coding (where the code table is built once and transmitted), an
@@ -212,7 +211,7 @@ symbol.  Both encoder and decoder keep identical copies of the model, so no
 side information needs to be transmitted — the model is implicitly
 synchronized.
 
-### 4.1  Probability Model
+### 4.1 Probability Model
 
 A probability model tracks *N* symbols, each with an integer frequency.
 
@@ -250,7 +249,7 @@ the adaptation rate: a larger `increment` makes the model respond faster to
 recent symbols; a lower `limit` forces more frequent rescaling, keeping the
 total frequency small (which improves arithmetic coder precision).
 
-### 4.2  Decoder State
+### 4.2 Decoder State
 
 The arithmetic decoder maintains a `range` and a `code` register:
 
@@ -270,7 +269,7 @@ The arithmetic decoder maintains a `range` and a `code` register:
 Note that bootstrapping the decoder requires reading 26 raw bits, which
 exceeds the 25-bit single-read limit; use the "read-long" path from §3.1.
 
-### 4.3  Decoding One Symbol
+### 4.3 Decoding One Symbol
 
 Given a probability model *M*, decode one symbol as follows:
 
@@ -307,7 +306,7 @@ distribution (`sym_hi == total_frequency`) avoids a precision loss that would
 occur if we computed `freq[k] × scale` — the last symbol's range extends to
 the top of the interval, so we compute it as the remainder.
 
-### 4.4  Decoding a Multi-Bit Field
+### 4.4 Decoding a Multi-Bit Field
 
 To decode an *n*-bit integer from a binary model *M* (one with only symbols
 0 and 1), decode *n* individual binary symbols and reassemble in LSB-first
@@ -315,12 +314,12 @@ order (see §3.2 for the assembly formula).
 
 ---
 
-## 5  Stream Layout
+## 5. Stream Layout
 
 An Arsenic compressed stream consists of a **header** followed by zero or more
 **blocks**.  Each block contains a chunk of independently decompressible data.
 
-### 5.1  Stream Header
+### 5.1 Stream Header
 
 All header fields are decoded through the **primary model**, a binary
 probability model (symbols {0, 1}) with increment = 1 and limit = 256.
@@ -341,7 +340,7 @@ which provides a small compression benefit for the metadata fields.
 bytes (B = 15).  Compared to bzip2's fixed increments of 100,000 bytes
 (100k to 900k), Arsenic supports both far smaller and far larger blocks.
 
-### 5.2  Block Structure
+### 5.2 Block Structure
 
 Blocks are decoded sequentially.  Each block consists of three parts:
 
@@ -355,7 +354,7 @@ Blocks are decoded sequentially.  Each block consists of three parts:
 └─────────────────┘
 ```
 
-#### 5.2.1  Block Header
+#### 5.2.1 Block Header
 
 The block header is decoded using the **primary model** (same one from §5.1):
 
@@ -364,7 +363,7 @@ The block header is decoded using the **primary model** (same one from §5.1):
 | Randomization flag | 1 symbol | 1 = randomization is enabled for this block (see §9). |
 | BWT primary index | (B + 9)-bit field (§4.4) | Starting index for the inverse BWT.  Must be < decoded block length for non-empty blocks. |
 
-#### 5.2.2  Block Data
+#### 5.2.2 Block Data
 
 At the start of each block's data section, the following **per-block** models
 are freshly initialized:
@@ -392,7 +391,7 @@ indices, the coder adapts faster where it matters most.
 The data section is a sequence of selector-coded symbols decoded in a loop
 until the end-of-block marker is reached.  This process is detailed in §6.
 
-#### 5.2.3  Block Footer
+#### 5.2.3 Block Footer
 
 Immediately after the end-of-block marker (selector = 10), the **selector
 model** and all seven **MTF group models** are reset to their initial state
@@ -403,20 +402,20 @@ Then, from the **primary model**:
 | Field | Width | Description |
 |-------|-------|-------------|
 | End-of-stream flag | 1 symbol | If 1, this was the final block. |
-| CRC (conditional) | 32-bit field (§4.4) | Present **only** when end-of-stream = 1.  The CRC-32 of the whole decoded fork: the zlib CRC-32 (polynomial `04C11DB7` reflected, initial value and final XOR `FFFFFFFF`).  peeler verifies it once the fork's last byte has been produced. |
+| CRC (conditional) | 32-bit field (§4.4) | Present **only** when end-of-stream = 1.  The CRC-32 of the whole decoded fork: the zlib CRC-32 (polynomial `04C11DB7` reflected, initial value and final XOR `FFFFFFFF`).  A decoder verifies it once the fork's last byte has been produced. |
 
 If the end-of-stream flag is 0, the decoder proceeds to the next block
 (back to §5.2.1).
 
 ---
 
-## 6  Block Data Decoding
+## 6. Block Data Decoding
 
 The block data section fills a byte buffer of up to `block_size` bytes.  This
 section interleaves three conceptual stages: selector decoding, zero run-length
 expansion, and Move-To-Front inversion.
 
-### 6.1  The Selector
+### 6.1 The Selector
 
 The selector model (symbol range 0 … 10) is the "dispatch" mechanism.  Each
 decoded selector symbol determines what happens next:
@@ -448,7 +447,7 @@ while sel ≠ 10:
         sel = decode_symbol(selector_model)
 ```
 
-### 6.2  Zero Run-Length Decoding
+### 6.2 Zero Run-Length Decoding
 
 When a selector value of 0 or 1 is encountered, a zero-run sub-loop begins.
 This encodes a run of repeated copies of whichever byte is currently at
@@ -523,7 +522,7 @@ Consider this sequence of selectors: 1, 0, 1, 3, ...
 The run length is 12.  The byte at MTF position 0 is written 12 times, then
 selector 3 is processed as a group-coded symbol.
 
-### 6.3  Move-To-Front Decode
+### 6.3 Move-To-Front Decode
 
 A 256-entry table *T* is initialized to the identity permutation: `T[i] = i`.
 
@@ -541,12 +540,12 @@ stays at the front).
 
 ---
 
-## 7  Inverse Burrows–Wheeler Transform
+## 7. Inverse Burrows–Wheeler Transform
 
 After the entire block data section has been decoded into a byte buffer of
 length *L*, the inverse BWT reconstructs the original (pre-BWT) data.
 
-### 7.1  Background
+### 7.1 Background
 
 The Burrows–Wheeler Transform works by forming all cyclic rotations of the
 input block, sorting them lexicographically, and taking the last column of the
@@ -559,7 +558,7 @@ one-to-one mapping between positions in the last column and positions in the
 first column (the "LF-mapping").  By following this mapping starting from the
 primary index, we can reconstruct the original data one byte at a time.
 
-### 7.2  Build the LF-Mapping Table
+### 7.2 Build the LF-Mapping Table
 
 Given the decoded block buffer of length *L*:
 
@@ -577,7 +576,7 @@ Given the decoded block buffer of length *L*:
 
 This produces a permutation table *T* of *L* entries.
 
-### 7.3  Reconstruct Original Bytes
+### 7.3 Reconstruct Original Bytes
 
 Starting index `idx` = BWT primary index (from the block header, §5.2.1).
 
@@ -593,13 +592,13 @@ of the original uncompressed block, and so on.
 
 ---
 
-## 8  Final Run-Length Expansion
+## 8. Final Run-Length Expansion
 
 The encoder applied a byte-stuffing RLE as the **first** compression step
 (before BWT).  Decompression therefore applies this expansion **last**, after
 all other stages.
 
-### 8.1  Encoding Rule (for reference)
+### 8.1 Encoding Rule (for reference)
 
 Any run of 4 or more identical bytes *B* is encoded as exactly 4 literal
 copies of *B* followed by a count byte *K* (0 ≤ K ≤ 255).  The total run
@@ -609,7 +608,7 @@ stored literally (no count byte follows).
 This is identical to bzip2's "run-length encoding #1" — the same scheme, the
 same threshold of 4, the same maximum extension of 255 additional copies.
 
-### 8.2  Decoder State
+### 8.2 Decoder State
 
 Reset at each block boundary:
 
@@ -618,7 +617,7 @@ Reset at each block boundary:
   (0 through 4).
 * `pending = 0` — remaining repeat bytes to emit from an extension count.
 
-### 8.3  Decoder Algorithm
+### 8.3 Decoder Algorithm
 
 For each output byte requested:
 
@@ -649,13 +648,13 @@ loop back to fetch a fresh upstream byte.
 
 ---
 
-## 9  Randomization
+## 9. Randomization
 
 This stage is only active when the block header's **randomization flag** is
 set (§5.2.1).  It applies a deterministic XOR pattern to break up pathological
 BWT inputs.
 
-### 9.1  Background
+### 9.1 Background
 
 The BWT's worst-case behavior occurs on certain repetitive inputs.  To
 mitigate this, the encoder can optionally flip specific bits in the pre-BWT
@@ -665,7 +664,7 @@ flips.
 This is exactly the same mechanism used by bzip2 (though bzip2 deprecated it
 in later versions).  The randomization table values are identical.
 
-### 9.2  Algorithm
+### 9.2 Algorithm
 
 **Per-block state** (reset at each block boundary):
 
@@ -683,7 +682,7 @@ the output of the inverse BWT):
 This stage is applied **after** the inverse BWT (§7) and **before** the final
 RLE expansion (§8).
 
-### 9.3  Randomization Table
+### 9.3 Randomization Table
 
 256 entries of unsigned 16-bit integers, identical to the bzip2 randomization
 table:
@@ -725,7 +724,7 @@ table:
 
 ---
 
-## 10  Error Conditions
+## 10. Error Conditions
 
 A conforming decompressor must treat the following as **fatal errors**:
 
@@ -744,27 +743,22 @@ All of these conditions are non-recoverable.
 
 ---
 
-## 11  Implementation Guidance
+## 11. Implementation Guidance
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures lessons learned from existing
 implementations.
 
-In this tree the implementation is the codec library's `src/codec/lib/sit15.c` (the `codec_sit15_dec` ops table). Its decoders are pull-based
-`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
-no `setjmp`/`longjmp`), and archives are read through a byte source with
-forks opened as views, not slurped into one buffer.  Entry-point names and
-structures below that the code does not have describe the original
-stand-alone design.
+Function and structure names in this section are illustrative.
 
-### 11.1  Error Recovery
+### 11.1 Error Recovery
 
 An error can be detected deep inside nested calls (arithmetic decoder →
 bitstream refill → underflow).  Propagate it as an ordinary return value up
 to the decoder's entry point; the codec library does this through
 `codec_fail`.
 
-### 11.2  Memory Allocation
+### 11.2 Memory Allocation
 
 Each decoded block requires two buffers:
 
@@ -783,7 +777,7 @@ their integer type before allocating.
 Since blocks are decoded sequentially, a single pair of buffers can be reused
 for every block without reallocation.
 
-### 11.3  Demand-Driven (Pull-Based) Block Decoding
+### 11.3 Demand-Driven (Pull-Based) Block Decoding
 
 Blocks should be decoded lazily — a new block is decoded only when the
 previous block's output is fully consumed.  The output loop follows this
@@ -800,7 +794,7 @@ This pull-based pattern means block buffers can be reused across blocks
 without reallocation, and the caller controls how many output bytes are
 produced per call.
 
-### 11.4  Public Decoder API
+### 11.4 Public Decoder API
 
 Two API styles are practical:
 
@@ -822,7 +816,7 @@ on any error.
 
 Both APIs return any internal error (§10, §11.1) to the caller.
 
-### 11.5  Additional Notes
+### 11.5 Additional Notes
 
 * **K = 0 in final RLE (§8):** When the extension count is zero, the run was
   exactly four bytes and those four were already emitted one-by-one.  The
@@ -832,7 +826,11 @@ Both APIs return any internal error (§10, §11.1) to the caller.
 
 ---
 
-## Appendix A: Complete Decompression Walkthrough
+## 12. Open questions
+
+- How StuffIt's compressor chooses the block size and whether to randomize a block is not known; only decoding is specified.
+
+## Appendix A. Complete Decompression Walkthrough
 
 This appendix traces the full decompression of a single block, tying together
 all the stages described above.
@@ -866,3 +864,13 @@ all the stages described above.
    the CRC-32 of the decoded fork once the fork is complete.
 
 8. If not end-of-stream, go to step 2 for the next block.
+
+## Appendix B. Granny Smith implementation notes
+
+peeler implements all of this specification, as the codec library's
+`src/codec/lib/sit15.c` (the `codec_sit15_dec` ops table).
+
+## References
+
+1. Matthew T. Russotto, *Arsenic compression notes*.
+2. Julian Seward, *bzip2 and libbzip2* documentation, for the Burrows–Wheeler transform and the randomization table.

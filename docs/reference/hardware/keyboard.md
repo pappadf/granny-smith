@@ -10,134 +10,6 @@ shift-register behavior** and the **classic Mac OS keyboard-driver
 expectations**, so emulator authors can implement both the electrical/protocol
 layer and the OS-visible results.
 
-## Emulator API: ADB Raw Key Codes
-
-This emulator uses **ADB raw key codes** — what an ADB keyboard transmits — as
-the standard API between platform frontends and the keyboard emulation core.
-They equal the *Inside Macintosh* Vol V virtual key codes for every key except
-the arrows (raw `$3B`–`$3E` left/right/down/up, virtual `$7B`–`$7E`) and the
-right-hand modifiers (raw `$7B`–`$7D`); names resolve to the raw codes, so
-`"left"` is `$3B` (it was `$7B`, which pressed Right Shift on ADB Macs).
-This design allows easy future support for ADB-based Macintosh models (SE, II,
-etc.) while maintaining compatibility with the Mac Plus VIA-based protocol.
-
-The `keyboard_update()` function accepts ADB key codes (the arrows by either
-code) and translates them internally to Mac Plus raw transition bytes.
-
-### The shell surface
-
-`machine.input.keyboard` is a **per-machine object** (`src/core/host_input.c`),
-built by `system_create` and torn down with the machine. It has to be: `type`
-paces its key transitions as scheduler events, and a scheduler source must be
-constructed with the machine, registered as an event type at construction
-so a checkpoint with typing in flight can restore, and
-forgotten in the machine's teardown. It used to be a process-lifetime facade
-with no such anchor, which is why `type` reached past the machine into
-`adb_t` and so worked *only* on ADB Macs — the Plus and the Lisa answered
-"the machine has no keyboard".
-
-It exposes five methods:
-
-| Method | What it takes |
-|---|---|
-| `press(key)` | one tap (down + up) |
-| `down(key)` / `up(key)` | the two halves, for chords that hold a modifier |
-| `type(text)` | a short line of text on a US layout |
-| `raw(byte)` | one byte in the machine's own keyboard encoding |
-
-`key` is either a **name** — `"return"`, `"tab"`, `"space"`, `"escape"`,
-`"delete"`, `"up"`/`"down"`/`"left"`/`"right"`, `"command"`, `"shift"`,
-`"option"`, `"control"`, `"capslock"`, `"forwarddelete"`, `"help"` — any
-DOM `KeyboardEvent.code` matched case-insensitively (`"f8"`, `"pagedown"`,
-`"home"`, `"numpad5"`), or an **ADB keycode integer** (`0x2E` for `m`), and a
-single character (`"m"`, `"7"`, `";"`) resolves to its key. `"delete"` is
-the Mac's Delete key (Backspace, `$33`), not the DOM's forward Delete. The
-names, the DOM codes and the typed characters all come from one table in
-`src/core/host_keys.c` (`host_keymap_name_to_adb()`), so any key the web UI
-can press, a script can name.
-
-An integer means **the same key on every machine**: key identity across the
-model is the ADB raw keycode (`system_input_key`), names
-are resolved once above the machine, and each machine translates from
-there — the Plus to M0110A wire codes, the Lisa to COPS keycodes
-(`lisa_keymap.c`). A key this keyboard has not got is an error rather than a
-substitution, so pressing `"control"` on a Lisa says so.
-
-### The browser host
-
-The web build's keyboard takes the same path on every machine
-(`src/core/host_keys.c`): DOM `KeyboardEvent.code` → ADB raw keycode →
-`system_input_key` → the machine's own keyboard.  It keeps the set of keys
-the host holds, so every down gets its up even when focus or the pointer
-lock moved meanwhile; losing either releases everything held except Caps
-Lock, which the web frontend owns.  A machine that refuses Control gets
-Command instead — the Lisa, whose SCO Xenix reads Apple-D as Control-D.
-The mouse moves through `mouse.move`'s `"relative"` mode, which every
-machine implements as hardware deltas.
-
-`raw(byte)` is the exception and deliberately not portable: it hands one byte
-to the machine's own keyboard encoding, direction bit and all, for rows that
-are testing a keyboard wire rather than pressing a key. Only the Lisa
-implements it. Until 2026-09-21 this lived on `press`, so
-`keyboard.press 0xC8` meant an ADB keycode on a Mac and a COPS wire byte on a
-Lisa.
-
-`type(text)` walks a US-layout ASCII→keycode table
-(`host_keymap_ascii_to_adb()`, the same table), holding Shift for the characters that need it;
-a newline in the string types Return and a tab types Tab, so a whole command
-line ends itself. The transitions are **paced in guest time**, 4 ms apart
-(`KEY_TYPE_SPACING`), continuing after whatever a previous call left in
-flight: a real keyboard packs two key transitions into one Talk R0 report
-only when both happened inside a poll interval, and a typist's Shift-down
-and the key it shifts never do — queued back to back they did, and a guest
-that takes one transition per report (the Network Server Diagnostic Utility)
-saw Shift go down and never come up, so every key after a `*` arrived
-shifted.
-
-4 ms is still inside one ADB poll period (11 ms by default under Cuda,
-Egret and the transceivers' auto-poll), so on an ADB machine the spacing
-alone let a report carry two typed transitions, and the line ran ahead of
-the polls (three transitions per poll, two per report), so which pairs
-shared a report depended on the poll phase. Mac OS takes both transitions
-of a report, in either order, and so does Quake III on Mac OS 9; Windows
-NT's ADB path and the Network Server Diagnostic Utility act on the first
-only. So a typed transition that comes due while the keyboard still holds
-one the host has not read — queued, or in a prepared Talk R0 reply not yet
-fetched (`adb_keyboard_report_waiting`) — waits, and the rest of the line
-waits with it (`scheduler_delay_events`, rechecked every 1 ms,
-`KEY_TYPE_RECHECK`). Each typed transition gets a report of its own
-whatever the poll rate, as a typist's would; a typed character costs about
-two poll periods (four when shifted). The Plus's M0110A and the Lisa's COPS
-send one byte per transition and are not held.
-`press(key)` is a tap paced the same way: the key goes down at once (behind
-any typing still in flight), and its up follows one spacing later and, on
-ADB, only once the host has read the report carrying the down, so the two
-are separate reports, as a person's tap is. `down` and `up` act at once and
-are not paced.
-
-"Whatever a previous call left in flight" is read off the scheduler
-(`scheduler_last_event_ns`) rather than remembered in a field, so there is
-nothing to go stale and the answer survives a checkpoint restore for free —
-the events are restored, so the instant is too.
-
-A call **refuses** a line longer than the machine's keyboard queue can hold,
-rather than letting the queue's overflow policy eat part of it (both queues
-keep releases and refuse presses when full, so a long line would lose
-characters).
-The budget is **per machine**, declared by its input controller as
-`key_queue_bytes` (`host_input_ops_t`; 0 for the default): the ADB ring and
-the Plus's M0110A queue are both 128 bytes and a character costs two of
-them (four when shifted), so 96; the Lisa's COPS takes the default too,
-since the OS drains its 32-byte FIFO as the paced transitions arrive. It was one
-constant sized for ADB, which was harmless only while `type` could not reach
-a Lisa. Type a line at a time and let the guest run; a line of *n* characters
-has landed after roughly 8·*n* ms of guest time.
-
-A guest may not agree with the ADB keycode a name resolves to; when it
-disagrees, press the keycode.
-
----
-
 ## 1. Hardware overview
 
 ### 1.1 Keyboard internals (high level)
@@ -392,13 +264,12 @@ virtual_keycode = (raw_response & 0x7E) >> 1
 
 > Note: The "virtual" codes derived from Mac Plus raw codes happen to match the
 > **ADB virtual key codes** defined in *Inside Macintosh* Vol V for most keys.
-> This emulator uses ADB virtual codes as the standard API.
 
 ### 6.4 Key code table
 
 Each physical key has a fixed raw code for key-down; key-up is the same code
-with bit 7 set. The **ADB Virtual** column shows the standard ADB key code used
-as the emulator API. The following sections provide complete tables of raw key
+with bit 7 set. The **ADB Virtual** column shows the standard ADB key code
+for the same key. The following sections provide complete tables of raw key
 codes for the Macintosh Plus keyboard.
 
 #### 6.4.1 Main keyboard keys
@@ -458,7 +329,7 @@ codes for the Macintosh Plus keyboard.
 | \`       | `$32`       | `$65`    | `$E5`  | \` / ~              |
 | Delete   | `$33`       | `$67`    | `$E7`  | `$08` (Backspace)   |
 | Enter (128K/512K keyboard only; Guide 2e Fig. 7-7 p. 285) | — (no API code) | `$69` | `$E9` | Enter |
-| (no Escape key on either keyboard; the emulator sends `$6B` for API `$35` as a convenience) | `$35` | `$6B` | `$EB` | — |
+| (no Escape key on either keyboard) | `$35` | `$6B` | `$EB` | — |
 | Control  | `$36`       | `$6D`    | `$ED`  | Modifier (no such key on the Plus keyboard; formula value) |
 | Command  | `$37`       | `$6F`    | `$EF`  | Modifier            |
 | Shift    | `$38`       | `$71`    | `$F1`  | Modifier            |
@@ -490,10 +361,8 @@ the protocol that can distinguish them.  On release the Shift byte becomes
 `$F1` by the ordinary bit-7 rule — *inferred*, since the Guide specifies only
 the key-down direction.
 
-Before 2026-09-21 this table (and the code) omitted all four, and marked
-Keypad Clear as needing no prefix at all — so Clear typed `X`, and `+ * / =`
-arrived as Left, Right, Up and Down.  See §7.1, which had the rule right all
-along:
+Without the prefix, Clear would type `X`, and `+ * / =` would arrive as
+Left, Right, Up and Down (§7.1):
 
 | Key          | ADB Virtual | Raw Down         | Raw Up           | Shared With |
 | ------------ | ----------- | ---------------- | ---------------- | ----------- |
@@ -837,3 +706,13 @@ understanding Apple's input device evolution.
    behaviors if you emulate them).
 7. Emulate VIA SR behavior closely enough that SR-done interrupts occur at the
    right time and direction switching is not premature.
+
+## 13. Open questions
+
+- The M0110A keyboard's internal matrix scan rate is not recorded; only the wire timings are.
+
+## References
+
+1. Apple Computer, *Inside Macintosh*, Volume I, Addison-Wesley, 1985, "The Keyboard and Keypad".
+2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986 (virtual key codes).
+3. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Keyboard chapter.

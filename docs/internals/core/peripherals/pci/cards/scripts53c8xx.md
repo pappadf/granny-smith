@@ -22,7 +22,7 @@ v3.1 (2001), chapters 4–6. The part's hardware reference page is
 (section 3.1 for the SCRIPTS processor, section 5 for the quirks this
 document pins); this page covers the emulator's engine.
 
-## Why two translation units
+## 1. Why two translation units
 
 `scripts53c8xx.c` holds the engine and the chip lifecycle; `sym53c825.c`
 holds the PCI face and the parts of the register file that are not plain
@@ -33,7 +33,7 @@ mock bus with no PCI, no machine and no SCSI devices underneath it — the
 only affordable way to cover five instruction classes and their negative
 cases.
 
-## The instruction set
+## 2. The instruction set
 
 Five classes, dispatched on the top two or three bits of the first dword.
 Every instruction is two dwords; Memory Move is the one exception at three.
@@ -96,7 +96,7 @@ buffer address from a structure at `DSA + a 24-bit signed offset`, which is
 what lets SCRIPTS execute an operating system's own I/O data structures
 directly.
 
-## The interrupt discipline
+## 3. The interrupt discipline
 
 Three registers, each with a different law, and a driver spins on all of
 them:
@@ -132,7 +132,7 @@ START DMA bit) and immediately polls; if the engine's effect on
 `ISTAT`/`DSTAT` lands later, the driver's first `while (running)` loop spins
 forever with nothing to diagnose.
 
-## How a command actually ends — the non-obvious part
+## 4. How a command actually ends — the non-obvious part
 
 Nothing in the instruction set says this, and it is not what you would
 guess. The Network Server ROM's own driver loop is:
@@ -161,7 +161,7 @@ it resets the bus and retries forever. `disconnect_deferred()` exists for
 exactly this: the bus is released when the script clears ACK on the last
 MESSAGE IN byte, and the cause is raised once the engine halts.
 
-## Endianness — a pin, and this board does not assert it
+## 5. Endianness — a pin, and this board does not assert it
 
 The chip's `BIG_LIT/` pin selects byte ordering, and Apple's Network Server
 developer note describes what the big-endian setting does, which reads like
@@ -185,7 +185,7 @@ parameter rather than a constant because it is a wiring fact: the
 `SYM53C825AJ` variant is little-endian *only* (its `BIG_LIT` pin is replaced
 by a JTAG signal), and a socketed 53C8xx on another board may differ.
 (The `sym53c825` socket card -- the same model on its own SCSI bus, see
-[`pci.md`](../../pci.md#a-card-that-brings-its-own-scsi-bus) -- is a PC card
+[`pci.md`](../../pci.md#16-card-that-brings-its-own-scsi-bus) -- is a PC card
 and keeps `false`.)
 
 Two consequences:
@@ -201,7 +201,7 @@ Two consequences:
 goes to address 0" in both modes, so a Block Move's data is a straight byte
 copy either way.
 
-## GPIO0 is a presence strap on this board
+## 6. GPIO0 is a presence strap on this board
 
 `GPIO[3:0]` are input pins at power-up with an internal pull-down, so an
 unwired part reads `GPREG` as zero — and on the Network Server that is
@@ -216,7 +216,7 @@ fatal. Open Firmware's own word is:
 `status "disabled"`, and every later `open` of it fails with `Can't open
 SCSI host adapter`. The board pulls `GPIO0` high, so `gpio_strap` does too.
 
-## What the model does not do
+## 7. What the model does not do
 
 * **Reselection.** There are no competing initiators and no disconnecting
   targets on the shared bus model, so a reselection never arrives and
@@ -291,7 +291,7 @@ SCSI host adapter`. The board pulls `GPIO0` high, so `gpio_strap` does too.
   arbitrating for a target which will never answer. The bus is left
   alone — an abort is not a reset.
 
-## Time is part of the model
+## 8. Time is part of the model
 
 Three things this engine does take time on the real part, and modelling
 any of them as instantaneous breaks a driver that is doing nothing wrong.
@@ -381,7 +381,7 @@ any of them as instantaneous breaks a driver that is doing nothing wrong.
 None of this is about speed. It is the difference between a machine that
 is slow and a machine that has stopped.
 
-## Runaway protection
+## 9. Runaway protection
 
 One `sym53c8xx_start()` runs until the script stops itself or
 `SYM825_INSN_BUDGET` (200 000 instructions) runs out.  The budget is also the

@@ -8,7 +8,7 @@ the Gossamer family wires it in
 [gossamer_bmac.c](../../../../src/machines/gossamer/gossamer_bmac.c). The
 hardware page is [bmac.md](../../../reference/machines/g3/bmac.md).
 
-## Scope
+## 1. Scope
 
 - The 16-bit register file on 16-byte centres, `$000`–`$770`. Everything
   is a read/write latch except the registers below.
@@ -51,7 +51,7 @@ hardware page is [bmac.md](../../../reference/machines/g3/bmac.md).
   `last_tx`, and `machine.board.grackle.heathrow.ethernet.receive(hex)`
   offers a frame as if from the cable.
 
-## The DBDMA frame hooks
+## 2. The DBDMA frame hooks
 
 DBDMA's device port moves a byte stream. Ethernet needs the frame edges,
 so two optional hooks were added to `dbdma_port_t`; no other port sets
@@ -66,7 +66,7 @@ them.
 descriptor's last byte therefore ends that descriptor only, and the next
 one waits for the next frame.
 
-## Machine wiring (Gossamer)
+## 3. Machine wiring (Gossamer)
 
 **The bus edge.** Heathrow's `+$11000` window, registers little-endian:
 
@@ -92,7 +92,7 @@ the same on every run.
   `last_tx`.
 - Method: `receive(hex)`.
 
-## Tests
+## 4. Tests
 
 - `tests/unit/suites/bmac`:
   - the EEPROM read, edge for edge, as Apple's driver clocks it;
@@ -111,7 +111,7 @@ the same on every run.
   - loopback set from Forth;
   - the BOOTP request `boot enet` broadcasts.
 
-## Debts
+## 5. Debts
 
 - **No host network.**
 - **Mac OS 9 networking is unexercised.** No row opens Apple Enet or Open

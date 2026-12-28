@@ -2,7 +2,7 @@
 
 This document describes the proprietary test data required to run the full Granny Smith test suite, and how contributors can obtain or provide their own copies.
 
-## Overview
+## 1. Overview
 
 Granny Smith is a Macintosh emulator. To fully test the emulation, we need:
 
@@ -12,7 +12,7 @@ Granny Smith is a Macintosh emulator. To fully test the emulation, we need:
 
 These files are copyrighted and cannot be redistributed with this open source project.
 
-## Test Coverage Without Proprietary Data
+## 2. Test Coverage Without Proprietary Data
 
 Even without proprietary test data, you can still:
 
@@ -26,7 +26,7 @@ The CPU tests use open corpora included as submodules:
 
 ---
 
-## Required Files
+## 3. Required Files
 
 Everything below lives under `tests/data/`, which is `.gitignored` and
 synced from the private `gs-test-data` repository by
@@ -40,7 +40,7 @@ Large images are stored compressed as `<name>.7z` (for example
 tests see `<name>`. A contributor providing their own copies may supply
 either form; the `.7z` form needs `7z` installed.
 
-### ROM images (`tests/data/roms/`)
+### 3.1 ROM images (`tests/data/roms/`)
 
 The table lists the main ROMs; the directory holds more (`scripts/test-matrix.py
 --tests` names every one a test uses).
@@ -82,7 +82,7 @@ runtime-generated generic GS vROM instead; `iicx-gsvrom` covers that path.
 (the Rage 128 Pro ROMs, a PC VGA BIOS) — kept out of the flat directory
 whose every file `rom-catalog` requires recognised.
 
-### Prepared hard-disk images (`tests/data/systems/`)
+### 3.2 Prepared hard-disk images (`tests/data/systems/`)
 
 These are the workhorses: full installs that boot on any supported
 machine, so a test can pick its host freely. Naming grammar:
@@ -115,7 +115,7 @@ shape: `debian_3_1_512mb_iici.dmg` (sarge, ext2, IIci with an 8•24) and
 `debian_12_2gb_q950_xfce.dmg` (Debian 12-era m68k with XFCE, ext4, Quadra 950),
 each an Apple partition map whose second partition is the root filesystem.
 
-## Data revision pinning
+## 4. Data revision pinning
 
 Goldens are byte-exact, so a test only means something against the media it was
 captured from. `tests/data` is a copy of the private `gs-test-data` repo, so
@@ -159,7 +159,7 @@ coverage check reports those cells as media-gated rather than failing
 System Folder is a strict superset, so every consumer was re-pointed and
 the suite's last `TEST_SETUP` unzip went away with it.
 
-### System floppies (`tests/data/systems/`)
+### 4.1 System floppies (`tests/data/systems/`)
 
 Single-disk system images (`System_<ver>.dsk`, 400K/800K raw — exactly
 409,600 or 819,200 bytes) plus the multi-disk installer sets
@@ -178,7 +178,7 @@ Deliberately unused as a result: `System_7_1_0.dsk` and the SSW-7.0 set.
 Real 7.1 comes from the 1.4 M `SSW-7.1-1.4M/Disk Tools.img` or the
 prepared 7.1 HD images.
 
-### Other media
+### 4.2 Other media
 
 | Path | Contents |
 |---|---|
@@ -190,7 +190,7 @@ prepared 7.1 HD images.
 
 ---
 
-## Directory Structure
+## 5. Directory Structure
 
 ```
 tests/data/
@@ -205,9 +205,9 @@ tests/data/
 
 ---
 
-## For Maintainers
+## 6. For Maintainers
 
-### Setting Up the Private Repository
+### 6.1 Setting Up the Private Repository
 
 The test data is stored in a private GitHub repository. To set this up:
 
@@ -249,7 +249,7 @@ The test data is stored in a private GitHub repository. To set this up:
      - Value: (paste the token)
      - Repository access: Select your public repository
 
-### Token Rotation
+### 6.2 Token Rotation
 
 Fine-grained tokens expire. Set a calendar reminder to rotate before expiration:
 
@@ -260,7 +260,7 @@ Fine-grained tokens expire. Set a calendar reminder to rotate before expiration:
 
 ---
 
-## Security Considerations
+## 7. Security Considerations
 
 The `fetch-test-data.sh` script is designed to prevent token leakage:
 
@@ -276,9 +276,9 @@ The `fetch-test-data.sh` script is designed to prevent token leakage:
 
 ---
 
-## Troubleshooting
+## 8. Troubleshooting
 
-### "Test data not available" error
+### 8.1 "Test data not available" error
 
 This means the `tests/data/` directory doesn't have the required files.
 
@@ -299,11 +299,11 @@ fi
 **If you're a contributor:**
 You need to provide your own test data or run only the CPU unit tests.
 
-### "Permission denied" when fetching
+### 8.2 "Permission denied" when fetching
 
 Your token may have expired or lack the required permissions. Generate a new token with `contents:read` access to the private repository.
 
-### Tests fail with "missing file" errors
+### 8.3 Tests fail with "missing file" errors
 
 Check that all required files are present:
 ```bash

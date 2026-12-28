@@ -1306,7 +1306,7 @@ either host's habits, so one mechanism serves both. An explicit message
 starts one transaction, answered on `RcvMsg[3]`. An implicit message only
 sets `PollEnable` and, with `SetPollEnables`, the `DevMap`; it is not
 answered until a device has data. The polling itself is modelled as every
-ADB transceiver is (adb.md, "Emulator Auto-Poll"): there is no poll clock.
+ADB transceiver is ([adb.md](../../../internals/core/peripherals/adb.md) §1.2): there is no poll clock.
 The ADB device model tells the IOP when a device gets data
 (`iop_swim_attach_adb`), and the IOP then runs one Talk (`swim_adb_talk_event`,
 timed from the bus timing, no sooner than a poll period after the last) and

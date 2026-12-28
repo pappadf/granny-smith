@@ -3,7 +3,7 @@
 
 // afp_applog.h
 // The append log the AFP server's persistent stores share: the CNID catalog
-// and the desktop database's icon and APPL stores (appletalk_server.md §4).
+// and the desktop database's icon and APPL stores (appletalk_server.md §5).
 //
 //   file    magic(4), then records
 //   record  op(1) | len(2) | payload[len] | crc32(4) over op, len, payload

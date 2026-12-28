@@ -355,10 +355,10 @@ interrupt needs as much as a level model would.  Two hosts bound it:
   every READ CAPACITY ("Disk c0d0s0 Error: SCSI timeout"); with EDMA or
   DRQ left set it reported "Protocol Error Processing SCSI request".
 * **A/UX 1.1's kernel** sets TCR to STATUS and arms a DMA receive for the
-  status byte, then polls for its DRQ.  An earlier version of the deferral
-  that ignored TCR dropped that DRQ when the kernel was slow; the kernel's
-  watchdog fired, and the REQUEST SENSE recovery that followed corrupted
-  page-ins during the floppy install.
+  status byte, then polls for its DRQ.  The deferral honours TCR, so that
+  DRQ is kept however slow the kernel is; dropping it fires the kernel's
+  watchdog, and the REQUEST SENSE recovery that follows corrupts page-ins
+  during the floppy install.
 
 ### 5.3 Apple HD SC Setup bus scan
 
@@ -523,8 +523,7 @@ System 7's SCSI Manager writes its payload blind, `MOVE.L (A2)+,(A0)` to
 the pseudo-DMA window with no poll, and its first bytes used to be dropped
 there; the target then still wanted bytes at the end, the ROM padded with
 `$EE`, every block went to disk shifted, and the Manager retried each write
-(Finder error 41 on the IIci, -127 on the SE/30, A/UX never launching;
-E3-08, E4-09, E6-04, E6-12 of the 2026-12-24 review).  A real 5380 in DMA
+(Finder error 41 on the IIci, -127 on the SE/30, A/UX never launching).  A real 5380 in DMA
 send mode does not lose such a byte: it latches it and completes the
 handshake when the target asserts REQ (design manual §6.8.1).  So
 `ncr5380_dack_write()` -- a /DACK write with Start DMA Send armed and the
@@ -554,24 +553,11 @@ then aborted with "unable to mount volume" (guarded by `iici-format-hd`,
 which drives the 5380 through the MDU). Those writes follow a poll, so
 they land after the settle and are transferred.
 
-> **Corrected 2026-09-14.** This section used to describe a
-> **PC-discriminated primer slot** — hold the first `data_out` write,
-> discard it if it was `$00` and the next write came from a different CPU
-> program counter — and called it "the one remaining non-hardware-faithful
-> element".  A 5380 cannot see the program counter.  It is gone, with
-> `primer_held`/`primer_byte`/`primer_pc`, the `apply_primer_gate`
-> parameter, and the `SCSI_BLIND_SEL` decode bit (`0x400`) that selected
-> the window it applied to — which also aliased a real Macintosh Plus
-> address bit, since *Guide to the Macintosh Family Hardware* ch. 3 lists
-> A10 as having "no significance for the SCSI".
->
-> The replacement it proposed — reproduce the ODR→bus clock so "a byte
-> written before the target's first REQ is overwritten by the next write
-> before it is clocked" — is the datasheet's mechanism for how real
-> hardware tolerates the write, but the measurements above rule it out as
-> the explanation here: 1196 cycles is ~75 µs at 16 MHz, and a target that
-> had entered DATA OUT would have asserted REQ long before that.  What
-> saves the primer is that the target has not entered the phase yet.
+No program-counter test decides whether a write reaches the bus: a 5380
+cannot see the program counter. Nor does the ODR→bus clock explain the
+primer: 1196 cycles is ~75 µs at 16 MHz, and a target that had entered DATA
+OUT would have asserted REQ long before that. What saves the primer is that
+the target has not entered the phase yet.
 
 Visible symptom the primer handling fixes: A/UX 3.0.1 Easy Install
 dialog shows `(SCSI device 0 on bus 1) Untitled` instead of `☐Untitled`
@@ -914,20 +900,14 @@ would describe a drive we are not emulating.
 Whether a device has a medium is whether its slot holds an image
 (`device_images[n]`, `scsi_device_medium_present`),
 and every command that needs one is failed before it can reach for the
-absent image.  This applies to **all** device types.  Before
-2026-09-14 the check tested for a CD-ROM specifically, and any other
-device walked past it: a hard disk emptied through its bay's `eject()`
-(`machine.scsi.bus.device[N].eject`) answered TEST UNIT READY with GOOD
-and READ CAPACITY with `0xFFFFFFFF` — four billion blocks — also with
-GOOD.
+absent image.  This applies to **all** device types: a hard disk emptied
+through its bay's `eject()` (`machine.scsi.bus.device[N].eject`) answers
+TEST UNIT READY and READ CAPACITY with CHECK CONDITION, never GOOD.
 
-A device with no medium still answers selection, on every front-end.
-The NCR 5380 path used to answer only for an ID holding an image. An empty
-CD-ROM drive was then absent from the bus: the ROM scan and System 7's
-Apple CD-ROM driver never saw it, and a disc inserted later never mounted.
-The 53C96 and MESH front-ends, which select through
-`scsi_external_select`, already answered. Both now ask
-`scsi_device_present`.
+A device with no medium still answers selection, on every front-end (the
+5380 path and `scsi_external_select` both ask `scsi_device_present`): an
+empty CD-ROM drive is on the bus, so the ROM scan and System 7's Apple
+CD-ROM driver see it, and a disc inserted later mounts.
 
 #### START STOP UNIT — `0x1B`
 
@@ -959,9 +939,6 @@ bytes 7–8.  Byte 1 bit 1 is **BytChk**.
 > This is the most-issued command in a format: Apple HD SC Setup 7.3.5
 > sweeps the whole disk with it after formatting, 512 blocks at a time,
 > and its last chunk ends on the medium's final block.
-
-Before 2026-09-14 this returned GOOD without decoding the CDB at all,
-and this section claimed a bounds check that was not there.
 
 #### SEEK(6) — `0x0B` / SEEK(10) — `0x2B`
 
@@ -1118,3 +1095,56 @@ tag's parameter byte and answers nothing; the command runs untagged.
 | `0x2F` |   10    | VERIFY(10)                                |
 | `0xA8` |   12    | READ(12) (optional)                       |
 | `0xAA` |   12    | WRITE(12) (optional)                      |
+
+## 9. The NCR 5380 model
+
+The chip is [ncr-5380.md](../../../reference/hardware/scsi/ncr-5380.md); this
+section is how `scsi.c` models it.
+
+### 9.1 Registers and phases
+
+Register codes (`scsi_internal.h`): `CDR=0`, `ODR=0`, `ICR=1`, `MR=2`,
+`TCR=3`, `CSR=4`, `SER=4`, `BSR=5`, `DMA=5` (Start DMA Send), `IDR=6`,
+`TDMA=6` (Start DMA Target Receive), `IDMA=7` (Start DMA Initiator Receive),
+`RESET=7` (Reset Parity/Interrupt).
+
+The bus phase is an explicit `scsi_phase_t` (`scsi_bus_free`,
+`scsi_arbitration`, `scsi_selection`, `scsi_command`, `scsi_data_in`,
+`scsi_data_out`, `scsi_status`, `scsi_message_in`, `scsi_message_out`); CSR
+is updated whenever it changes, by the `phase_*()` helpers. The falling edge
+of ACK advances the phase (command → data, data_in → status on exhaustion,
+status → message_in, message_in → bus_free): `write_icr`,
+`bits_cleared & ICR_ACK`. PM is recomputed on every BSR read
+(`scsi_phase_match()`), and `write_mr` asserts `BSR_DR` only when the phase
+matches. Arbitration always wins and captures ODR's host ID; a selection
+with no arbitration (`write_icr`'s "BSY cleared during selection" branch)
+takes host ID 7.
+
+### 9.2 DMA arming and the primer
+
+`dma_write_armed` (cleared on the `MR.DMA` rising edge, set on a Start DMA
+Send write) drops ODR-alias writes that arrive before Start DMA Send. After
+it, a byte moves only when the target asserts REQ, which is what makes the
+A/UX primer write vanish (ncr-5380.md §3.8). With `MR.DMA=0`, ODR-alias
+writes during `command`/`data_out` are consumed unconditionally, the host's
+ICR.ACK handshake gating each byte.
+
+### 9.3 Interrupts
+
+One helper, `scsi_update_irq()`, recomputes the aggregate condition and
+drives the IRQ pin into the host's glue. Three of the manual's six sources
+are raised: phase mismatch, end of DMA, and bus reset (`rst_irq`, outside the
+`MR` test). Selection/reselection is not (no target here disconnects: every
+command completes inline, and no guest grants disconnection), nor parity
+(the bus carries none) nor loss of BSY (no guest sets `MR.MONITOR BUSY`).
+Reading Reset Parity/Interrupt also clears `end_of_dma` and `rst_irq`.
+`phase_data_in()` and `phase_data_out()` do not call `scsi_update_irq` at the
+first REQ, deferring the phase-mismatch interrupt until the host notices on
+its own.
+
+### 9.4 Reset
+
+`scsi_reset()` clears all the chip's state (registers, buffer, EOP flag,
+CDR pipeline), re-asserts `BSR.INT`, and calls `scsi_update_irq` and
+`scsi_update_drq` so the host's glue sees the edges.
+

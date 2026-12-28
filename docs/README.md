@@ -19,7 +19,7 @@ lives under [`user/`](user/).
 | `reference/hardware/` | reference (A) | cross-machine chips and buses |
 | `reference/machines/` | reference (A/B) | one subtree per machine family: family doc, machine docs, device docs |
 | `reference/protocols/` | reference (B) | wire protocols: AppleTalk, PAP, LaserWriter, AFP |
-| `reference/formats/` | reference (B) | file and image formats: DiskCopy 4.2, NDIF, UDIF, QCOW2, MOOF, Mac ROM, Mac PRAM; the recorder's ZMBV, FLAC and Matroska |
+| `reference/formats/` | reference (B) | file and image formats: DiskCopy 4.2, NDIF, UDIF, QCOW2, MOOF, Mac ROM, Mac PRAM, AppleSingle/AppleDouble, InstaCompOne; the archive formats peeler reads (StuffIt and its methods, Compact Pro, BinHex, MacBinary); the recorder's ZMBV, FLAC and Matroska |
 | `reference/os/` | reference (B) | guest operating systems: A/UX, BeOS, Copland, MkLinux, Windows NT, Xenix |
 | `articles/` | long-form | curated publication-quality write-ups |
 | `notes/` | logs | dated investigation logs, frozen once written |
@@ -93,6 +93,9 @@ omitted when there is nothing to cite); R6 does not apply.
   with it attach as they are, the format is named after that emulator (the
   LisaEm ProFile image is the case today). Say that compatibility is the only <!-- lint-allow: LisaEm -->
   reason it is named, and mark each line with a `lint-allow` annotation.
+  *Exception — codecs:* a codec page may name, in one sentence marked
+  `lint-allow`, the program a format comes from (ZMBV and DOSBox are the <!-- lint-allow: DOSBox -->
+  case today), but never points into that program's source tree.
 - **R2 — Never name or reference leaked Apple source code.** It may inform <!-- lint-allow: leaked -->
   reverse engineering, but a doc must never point a reader at it, quote it,
   or use its internal identifiers as citations. Cite observable evidence:
@@ -148,8 +151,14 @@ Enforcement: R1/R2 have a denylist lint in CI
 ([`scripts/check-doc-rules.py`](../scripts/check-doc-rules.py)) that fails
 on new violations — for R2 it also refuses Apple source-file names and
 phrasing that points at Apple source, in docs and in C/assembly comments; no
-`lint-allow` can suppress those; R5's cheap structure is linted on stubs today and rides
-doc-by-doc as existing pages are normalized; R6 is a review-time bar.
+`lint-allow` can suppress those. R5's structure is linted on every page
+outside `notes/`, by the same script: one H1; every `##` numbered, lettered
+(`## Appendix A.`), `## Contents` or `## References`; every `###`
+compound-numbered under its section; `## References` last; and, under
+`reference/`, a numbered Open questions section and `## References`. A
+directory's `README.md` index needs only the H1. Pages not yet normalized
+are listed in the script's baseline, which only shrinks. R6 is a
+review-time bar.
 
 ## Document templates
 

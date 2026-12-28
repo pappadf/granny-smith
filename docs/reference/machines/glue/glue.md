@@ -542,7 +542,7 @@ Apple No. 338S6523" [3] p. 59).
 | Real-time clock | Apple custom RTC + battery | via VIA1 port B | [rtc.md](../../hardware/rtc.md) |
 | ADB transceiver | Apple custom, with its own microprocessor | via VIA1 CB1/CB2 + shift register | [adb.md](../../hardware/adb.md) |
 | NuBus controller | NuChip (IIx) / NuChip30 (IIcx) | slot space | [nubus.md](../../hardware/nubus/nubus.md) §1.4 |
-| Video (SE/30) | video PALs + 64 KB VRAM + 8 KB video ROM | $FExxxxxx | [se30.md](se30.md), [video-overview.md](../../hardware/video-overview.md) §3 |
+| Video (SE/30) | video PALs + 64 KB VRAM + 8 KB video ROM | $FExxxxxx | [se30.md](se30.md), [video-overview.md](../../hardware/video-overview.md) §2 |
 | Keyboard, mouse | ADB devices | — | [keyboard.md](../../hardware/keyboard.md), [mouse.md](../../hardware/mouse.md) |
 
 The SCSI part number is printed as "5380" in the Guide's component lists ([1] pp. 23, 28, 29) and "53C80"

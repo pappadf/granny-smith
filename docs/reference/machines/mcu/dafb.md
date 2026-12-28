@@ -85,8 +85,8 @@ SONIC Ethernet — described per machine in [1] and [2]. See the family page
 ([mcu.md](mcu.md)) for the shared board architecture, and the per-machine pages
 ([q700.md](q700.md), [q900.md](q900.md), [q950.md](q950.md)) for each machine's wiring. DAFB's
 video lineage — on-board successor to the JMFB/Elmer cards, the first Apple on-board part to drive
-the multiple-scan displays — is summarized in
-[video-overview.md](../../hardware/video-overview.md) §3.2.
+the multiple-scan displays; the machine ↔ video index is
+[video-overview.md](../../hardware/video-overview.md) §2.
 
 ### 1.4 Clocking
 

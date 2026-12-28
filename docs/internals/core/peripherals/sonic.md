@@ -12,7 +12,7 @@ The chip's hardware reference page is
 register file, section 3 for behaviour); this document covers the
 emulator's model.
 
-## v1 scope
+## 1. v1 scope
 
 - Full 16-bit register file with the quirks the self-tests pin — e.g.
   TPS reads back inverted, TFS reads back width-shifted, register
@@ -35,7 +35,7 @@ emulator's model.
   ([mace.md](mace.md), "The cable"). The Quadra 700/900/950 cable it to
   the AppleTalk network.
 
-## Bus mastering
+## 2. Bus mastering
 
 SONIC DMAs descriptors and packet data to/from **guest-physical** memory
 (no IOMMU on this family — the CPU MMU is not in the path). The board
@@ -44,7 +44,7 @@ gives it a DMA memory port (`sonic_set_memory_port`) — the shared
 (`memory_phys_read*` / `memory_phys_write*`); unit tests install a mock
 port over a flat buffer.
 
-## Machine wiring (Quadras)
+## 3. Machine wiring (Quadras)
 
 - Register window in the I/O island at `$A000`: the 16-bit register
   value rides the **low half of each 4-byte slot**; byte writes commit on
@@ -57,7 +57,7 @@ port over a flat buffer.
   presentation: each byte is the bit-reversed MAC address byte, and the
   XOR of all 8 bytes is `$FF` (what the driver checks before it uses the address).
 
-## Power-on values
+## 4. Power-on values
 
 Beyond the datasheet's usual zeros, two registers come up non-zero at a
 hardware reset and the model sets both: `TCR` gets `NCRS | BCM` (§4.3.4)
@@ -67,7 +67,7 @@ the receiver stops treating what is left of the RBA as usable; at zero the
 power-on value would fill past the end of the buffer area instead of
 switching.
 
-## Debts
+## 5. Debts
 
 - The System's `.enet` driver / EtherTalk end-to-end is unexercised (the
   test images carry no Network software).
@@ -85,6 +85,5 @@ The byte-write latch that the machine wiring note above describes belongs
 to the **board**, not the chip: Apple's register window puts the 16-bit
 value in the low half of a 4-byte slot, so a byte write must be
 reassembled before it reaches the DP83932, which has no byte-write latch of
-its own. `struct sonic` carried a `byte2_latch` field that nothing ever
-read; it is gone. A second board wiring SONIC with different spacing would
+its own. A second board wiring SONIC with different spacing would
 need its own latch, which is exactly why it cannot live in the chip.

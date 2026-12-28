@@ -25,7 +25,7 @@ The part is a GD5430/5440-family Alpine die; the register semantics below are
 the VGA ones plus the Alpine extensions (Cirrus Logic, *Alpine VGA Family
 CL-GD543X/4X Technical Reference Manual*, 4th ed., sections 4.14-4.20).
 
-## Registers the model decodes
+## 1. Registers the model decodes
 
 Both I/O windows (BAR1, indexed by the port's low byte, and the legacy block)
 reach one register file (`io_read8` / `io_write8`):
@@ -49,7 +49,7 @@ reach one register file (`io_read8` / `io_write8`):
 
 Every other port stores the byte and reads it back.
 
-## How the mode is derived
+## 2. How the mode is derived
 
 The card has no mode register. `c54m30_update` runs after every
 sequencer, CRTC or graphics data write and computes:
@@ -88,7 +88,7 @@ the hidden DAC register with its `$3C6` read count), the palette and all of disp
 scanout from them (`c54m30_checkpoint_restore`). The framebuffer node's base is BAR0's base plus the
 byte offset the scanout actually starts at, after the fall-back above.
 
-## What it does not implement
+## 3. What it does not implement
 
 - **No expansion ROM.** The Open Firmware node is built by `54m30-config` in
   the main ROM, so `rom_size` is 0 and the ROM BAR reads zero (`c54m30_decl`).
@@ -108,7 +108,7 @@ source and the system-memory BLT, plus the memory-mapped register block at
 finished by the time the write that set the start bit returns, and a driver
 polling the busy bit sees completion on its first read.
 
-## Tests
+## 4. Tests
 
 [`tests/unit/suites/cirrus54m30/`](../../../../../../tests/unit/suites/cirrus54m30/test.c)
 (`make -C tests/unit test-cirrus54m30`) links the card and the real

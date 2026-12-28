@@ -27,13 +27,13 @@
 #include <stdio.h>
 
 // AFP date-time values are signed seconds from 2000-01-01 GMT (Inside
-// AppleTalk 13-21; appletalk_server.md §1.7), as is AppleDouble's DATES
+// AppleTalk 13-21; afp.md §2.3), as is AppleDouble's DATES
 // entry.  The client corrects for the server's clock, read with
 // FPGetSrvrParms, so every date the server sends must use the same epoch.
 #define AFP_EPOCH_UNIX_OFFSET 946684800 // 2000-01-01 in Unix seconds
 
 // "Never" in an AFP date field — what a real server reports for a backup date
-// that has never been set (appletalk_server.md, FPCreateFile details).
+// that has never been set (afp.md §4.7).
 #define AFP_DATE_NEVER 0x80000000u
 
 // Finder Info is 16 B FInfo + 16 B FXInfo, the payload of AD entry 9.
@@ -43,7 +43,7 @@
 // p. 55 "a Str199"); the desktop-database calls carry it as a Pascal string.
 #define AFP_META_COMMENT_MAX 199
 
-// AFP file/directory attribute bits (appletalk_server.md, File Attributes).
+// AFP file/directory attribute bits (afp.md §4.32, File Attributes).
 #define AFP_ATTR_INVISIBLE     (1u << 0)
 #define AFP_ATTR_MULTIUSER     (1u << 1)
 #define AFP_ATTR_SYSTEM        (1u << 2)
@@ -58,7 +58,7 @@
 
 // The attribute bits this server persists.  DAlreadyOpen/RAlreadyOpen are
 // derived from the live fork table and CopyProtect is not settable, so
-// FPSet*Parms may not write either (appletalk_server.md FPSetFileParms).
+// FPSet*Parms may not write either (afp.md §4.28).
 #define AFP_ATTR_PERSISTED                                                                                             \
     (AFP_ATTR_INVISIBLE | AFP_ATTR_MULTIUSER | AFP_ATTR_SYSTEM | AFP_ATTR_WRITEINHIBIT | AFP_ATTR_BACKUPNEEDED |       \
      AFP_ATTR_RENAMEINHIBIT | AFP_ATTR_DELETEINHIBIT)
