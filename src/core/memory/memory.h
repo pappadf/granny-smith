@@ -261,7 +261,7 @@ void memory_map_delete(memory_map_t *mem);
 void memory_map_select(memory_map_t *mem);
 
 // What the main CPU hangs on its map (the PowerPC front end): see
-// g_user_soa_reserved, g_mem_map_changed and g_mem_logical_xlate below.
+// g_mem_active.user_soa_reserved, g_mem_active.map_changed and g_mem_active.logical_xlate below.
 typedef struct memory_cpu_hooks {
     bool user_soa_reserved;
     void (*map_changed)(void *ctx);
@@ -271,7 +271,7 @@ typedef struct memory_cpu_hooks {
     void (*selected)(void *ctx);
     void *ctx; // passed to map_changed, logical_xlate, selected and decode_changed
     // Plant device entries in the physical (real-mode) view as well as in the
-    // CPU's logical fills (g_mem_dev_entries_phys).
+    // CPU's logical fills (g_mem_active.dev_entries_phys).
     bool dev_entries_phys;
     // The physical decode changed (memory_decode_changed): drop the CPU's own
     // translation caches that may describe it.  NULL: the CPU keeps none the
@@ -593,7 +593,7 @@ bool memory_phys_write8(uint32_t phys, uint8_t value);
 bool memory_phys_write16(uint32_t phys, uint16_t value);
 bool memory_phys_write32(uint32_t phys, uint32_t value);
 
-// Global address mask and page count (set by memory_map_init).  The page
+// Global address mask and page count (set by memory_map_select).  The page
 // table itself is private to memory.c: memory_phys_page reads it.
 extern uint32_t g_address_mask; // 0x00FFFFFF for 24-bit, 0xFFFFFFFF for 32-bit
 extern uint32_t g_page_count; // total number of pages in the current page table
@@ -606,6 +606,71 @@ extern uintptr_t *g_supervisor_read; // supervisor-mode read mapping
 extern uintptr_t *g_supervisor_write; // supervisor-mode write mapping (RAM only)
 extern uintptr_t *g_user_read; // user-mode read mapping
 extern uintptr_t *g_user_write; // user-mode write mapping
+
+// The selected map's state, in one struct: memory_map_select assigns it
+// whole from the map, so a field cannot be left behind when the selection
+// changes.  The aliases the fast path reads on every access (the address
+// mask, the page count, the four SoA tables and the active pair) are plain
+// globals instead: in the struct, the CPU loops keep its address in a
+// register and spill for it (the 68K switch core +1.9 % host instructions
+// per guest instruction, the PowerPC predecoded executor +0.3 %).
+typedef struct mem_active {
+    // Per-page memory-logpoint reference count.  Non-zero entries indicate pages
+    // whose SoA fast-path must stay at 0 (force slow path). Allocated alongside the
+    // page tables in memory_map_init.
+    uint16_t *logpoint_page_count;
+    // Per-physical-page memory-logpoint reference count.  Non-zero entries mean
+    // "any logical alias mapping to this physical page must stay on the slow
+    // path so the logpoint fires regardless of which alias the CPU uses."
+    // Indexed by physical page number.  mmu_fill_soa_entry consults both arrays.
+    uint16_t *logpoint_phys_page_count;
+    // Per 256-page chunk of the logical address space: nonzero once any write
+    // SoA entry was ever planted in that chunk.  Lets memory_code_page_mark
+    // find the logical aliases of a host page by scanning only populated
+    // chunks instead of the whole (1M-entry) arrays.
+    uint8_t *soa_chunk;
+    // When true, the user SoA arrays are owned by an architecture MMU front
+    // end that fills them with LOGICAL (translated) mappings — the generic
+    // identity-restore paths (rebuild_soa_page, logpoint uninstall) must not
+    // plant identity entries in them.  Set by machines whose main CPU keeps
+    // translated fills in the user arrays (the PPC 601); 68K machines leave
+    // it false and keep the classic all-four-arrays behavior.
+    bool user_soa_reserved;
+    // True while the selected map plants device entries in its physical
+    // (real-mode) view too (the PowerPC front end: memory_cpu_hooks_t).
+    bool dev_entries_phys;
+    // Optional notification that the SoA fast-path shape changed outside the
+    // owning CPU's control (memory logpoint install/uninstall): CPU-side
+    // translation caches (fetch windows, TLBs) must drop entries that could
+    // bypass the slow path.  NULL when no CPU registered one.
+    // Fired whenever the PHYSICAL MAP changes shape: a device window claimed or
+    // released, a host region registered, or a logpoint installed or removed.
+    // CPU-side fetch caches (g_ftlb, the PowerPC core's fetch window) hold raw
+    // HOST POINTERS that bypass the SoA arrays, so zeroing an SoA entry is not
+    // enough to evict them; firing on logpoint changes alone would leave those
+    // caches holding pointers into a window that has since been remapped.
+    // Called with g_mem_active.logical_xlate_ctx (the hooks' ctx, the CPU).
+    void (*map_changed)(void *ctx);
+    // Current-context logical→physical translation for machines whose data
+    // translation lives outside g_mmu (the PPC 601 front end).  Used by the
+    // logpoint slow path to resolve the backing of a logically-watched page
+    // that arrives with its LOGICAL address (ppc_dxlate_slow keeps the EA for
+    // watched plain-RAM pages instead of rewriting it to physical).  Must be
+    // side-effect-free; *ok=false → treat as identity.  NULL on 68K machines.
+    // Called with g_mem_active.logical_xlate_ctx.  Alias of the selected map's hooks.
+    uint32_t (*logical_xlate)(void *ctx, uint32_t addr, bool *ok);
+    void *logical_xlate_ctx;
+} mem_active_t;
+extern mem_active_t g_mem_active;
+
+// Active pointers switched per sprint based on SR.S bit.  The pair is the
+// function code of the access in flight, not just the CPU's mode: MOVES
+// points it at the SFC/DFC's arrays for the duration of its one access
+// (cpu_ops.h).  That is why the slow paths take "supervisor" from which pair
+// is active rather than from SR.S -- it is the access's own FC.
+extern uintptr_t *g_active_read;
+extern uintptr_t *g_active_write;
+
 // A CPU-private logical write table outside the four SoA arrays (the
 // PowerPC MMU's supervisor-translated fills), NULL when there is none: a
 // code-page mark strips its entries for the page like theirs.
@@ -618,14 +683,6 @@ extern uintptr_t *g_mem_extra_write;
 // those entries, or all four arrays when the list outgrew its capacity.
 void tlb_track_page(uint32_t page_index);
 void memory_soa_invalidate(void);
-
-// Active pointers switched per sprint based on SR.S bit.  The pair is the
-// function code of the access in flight, not just the CPU's mode: MOVES
-// points it at the SFC/DFC's arrays for the duration of its one access
-// (cpu_ops.h).  That is why the slow paths take "supervisor" from which pair
-// is active rather than from SR.S -- it is the access's own FC.
-extern uintptr_t *g_active_read;
-extern uintptr_t *g_active_write;
 
 // Deferred bus error: slow paths signal unmapped MMU accesses by setting
 // the pending flag AND zeroing *g_bus_error_instr_ptr, which forces the
@@ -702,17 +759,6 @@ bool memory_debug_write_uint32(uint32_t addr, uint32_t value);
 // is unchanged — no comparisons or branches added — so this feature has zero
 // cost when no memory logpoints are set.
 
-// Per-page memory-logpoint reference count.  Non-zero entries indicate pages
-// whose SoA fast-path must stay at 0 (force slow path). Allocated alongside the
-// page tables in memory_map_init.
-extern uint16_t *g_mem_logpoint_page_count;
-
-// Per-physical-page memory-logpoint reference count.  Non-zero entries mean
-// "any logical alias mapping to this physical page must stay on the slow
-// path so the logpoint fires regardless of which alias the CPU uses."
-// Indexed by physical page number.  mmu_fill_soa_entry consults both arrays.
-extern uint16_t *g_mem_logpoint_phys_page_count;
-
 // The rule above for every writer of a direct (identity) fast-path entry:
 // called after the writer fills page `p`, it puts the page's SoA entries
 // back to 0 when a memory logpoint watches it -- logically or, the fill
@@ -732,8 +778,8 @@ static inline void memory_soa_clear_page(uint32_t p) {
 }
 
 static inline void memory_logpoint_guard_page(uint32_t p) {
-    if (!((g_mem_logpoint_page_count && g_mem_logpoint_page_count[p]) ||
-          (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[p])))
+    if (!((g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[p]) ||
+          (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[p])))
         return;
     memory_soa_clear_page(p);
 }
@@ -742,37 +788,6 @@ static inline void memory_logpoint_guard_page(uint32_t p) {
 // Installed by debug.c.  NULL means no hook (skip check).
 typedef void (*memory_logpoint_hook_t)(uint32_t addr, unsigned size, uint32_t value, bool is_write);
 extern memory_logpoint_hook_t g_mem_logpoint_hook;
-
-// When true, the user SoA arrays are owned by an architecture MMU front
-// end that fills them with LOGICAL (translated) mappings — the generic
-// identity-restore paths (rebuild_soa_page, logpoint uninstall) must not
-// plant identity entries in them.  Set by machines whose main CPU keeps
-// translated fills in the user arrays (the PPC 601); 68K machines leave
-// it false and keep the classic all-four-arrays behavior.
-extern bool g_user_soa_reserved;
-
-// Optional notification that the SoA fast-path shape changed outside the
-// owning CPU's control (memory logpoint install/uninstall): CPU-side
-// translation caches (fetch windows, TLBs) must drop entries that could
-// bypass the slow path.  NULL when no CPU registered one.
-// Fired whenever the PHYSICAL MAP changes shape: a device window claimed or
-// released, a host region registered, or a logpoint installed or removed.
-// CPU-side fetch caches (g_ftlb, the PowerPC core's fetch window) hold raw
-// HOST POINTERS that bypass the SoA arrays, so zeroing an SoA entry is not
-// enough to evict them; firing on logpoint changes alone would leave those
-// caches holding pointers into a window that has since been remapped.
-// Called with g_mem_logical_xlate_ctx (the hooks' ctx, the CPU).
-extern void (*g_mem_map_changed)(void *ctx);
-
-// Current-context logical→physical translation for machines whose data
-// translation lives outside g_mmu (the PPC 601 front end).  Used by the
-// logpoint slow path to resolve the backing of a logically-watched page
-// that arrives with its LOGICAL address (ppc_dxlate_slow keeps the EA for
-// watched plain-RAM pages instead of rewriting it to physical).  Must be
-// side-effect-free; *ok=false → treat as identity.  NULL on 68K machines.
-// Called with g_mem_logical_xlate_ctx.  Alias of the selected map's hooks.
-extern uint32_t (*g_mem_logical_xlate)(void *ctx, uint32_t addr, bool *ok);
-extern void *g_mem_logical_xlate_ctx;
 
 // Force/unforce the slow path for a page range (caller in debug.c).
 // Each page in [start_page, end_page] (inclusive) has its reference count
@@ -820,12 +835,6 @@ extern int g_mem_code_region_count;
 // Bumped by every memory_map_init: derived caches keyed by host pointers
 // (the predecode pool) compare it and reset themselves.
 extern uint32_t g_mem_map_generation;
-
-// Per 256-page chunk of the logical address space: nonzero once any write
-// SoA entry was ever planted in that chunk.  Lets memory_code_page_mark
-// find the logical aliases of a host page by scanning only populated
-// chunks instead of the whole (1M-entry) arrays.
-extern uint8_t *g_mem_soa_chunk;
 
 // Count of guest stores that hit a code page (took the slow path and
 // invalidated), for predecode.stats.
@@ -888,8 +897,8 @@ bool memory_write_refused(uint32_t page_index, bool supervisor);
 // page being mapped.
 static inline uintptr_t memory_write_fill(uint32_t page_index, const uint8_t *host, uintptr_t adjusted,
                                           unsigned tables) {
-    if (g_mem_soa_chunk)
-        g_mem_soa_chunk[page_index >> 8] = 1;
+    if (g_mem_active.soa_chunk)
+        g_mem_active.soa_chunk[page_index >> 8] = 1;
     memory_write_alias_note(page_index, host, tables);
     if (__builtin_expect(memory_host_is_code(host), 0)) {
         memory_write_refused_set(page_index, tables);
@@ -994,9 +1003,6 @@ void memory_dev_page_changed(uint32_t ppage);
 // Drop the install records for `table` without writing to it (the table is
 // about to be freed).
 void memory_dev_entries_forget(const uintptr_t *table);
-// True while the selected map plants device entries in its physical
-// (real-mode) view too (the PowerPC front end: memory_cpu_hooks_t).
-extern bool g_mem_dev_entries_phys;
 
 // === Inline Accessors (SoA fast-path with adjusted-base trick) ===
 // Odd entry in g_active_read/write = adjusted host address | 1.

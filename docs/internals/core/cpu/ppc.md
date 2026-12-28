@@ -59,7 +59,7 @@ at that physical page index cleared first (`soa_phys_fallback`, over the
 user or the supervisor-translated set -- the logical arrays are indexed by
 the physical page number on that path).  A code-page mark strips the supervisor-translated
 write entries through `g_mem_extra_write` (memory.h), like the SoA arrays'.
-`g_user_soa_reserved` (memory.h) tells the generic identity-restore paths
+`g_mem_active.user_soa_reserved` (memory.h) tells the generic identity-restore paths
 in memory.c to keep their hands off the user arrays.
 
 ## 2. Key types & files

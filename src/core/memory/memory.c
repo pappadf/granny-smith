@@ -81,19 +81,19 @@ static inline page_entry_t *pt(uint32_t page) {
         resolve_page(page);
     return &s_page_table[page];
 }
-uint32_t g_address_mask = 0; // set by memory_map_init; 0 here means "pre-init, do not use"
-uint32_t g_page_count = 0; // number of pages in current page table
-
-// SoA fast-path arrays (RAM: adjusted base | 1; device page: its descriptor; zero = slow path)
+// The selected map's fast-path state (memory.h).  All zero while no map is
+// selected: an address mask of 0 means "pre-init, do not use"; SoA entries are
+// RAM (adjusted base | 1), a device page's descriptor, or zero (slow path).
+mem_active_t g_mem_active;
+uint32_t g_address_mask = 0;
+uint32_t g_page_count = 0;
 uintptr_t *g_supervisor_read = NULL;
 uintptr_t *g_supervisor_write = NULL;
 uintptr_t *g_user_read = NULL;
 uintptr_t *g_user_write = NULL;
-uintptr_t *g_mem_extra_write = NULL;
-
-// Active pointers (switched per sprint based on SR.S bit)
-uintptr_t *g_active_read = NULL;
+uintptr_t *g_active_read = NULL; // the pair the CPU accesses through (memory.h)
 uintptr_t *g_active_write = NULL;
+uintptr_t *g_mem_extra_write = NULL;
 
 // Deferred bus error signal: set by slow paths on unmapped MMU accesses.
 // Zeroing *g_bus_error_instr_ptr forces the decoder loop to exit early.
@@ -130,7 +130,8 @@ uint32_t *g_bus_error_instr_ptr = NULL;
 
 // Memory logpoint support: non-zero entries force the page through the slow
 // path even when the underlying page is plain RAM/ROM.  See memory.h.
-// Per-page logpoint refcounts.  uint16_t, not uint8_t: the install side
+// Per-page logpoint refcounts (g_mem_active.logpoint_page_count and
+// logpoint_phys_page_count).  uint16_t, not uint8_t: the install side
 // saturated at 255 while the uninstall side decremented unconditionally, so
 // the counter stopped being a refcount the moment it saturated.  With 300
 // logpoints on one page, installs 256..300 did not increment, removing 255 of
@@ -140,8 +141,7 @@ uint32_t *g_bus_error_instr_ptr = NULL;
 // An extreme configuration, but a silent wrong answer in a debugger is the
 // worst failure mode a debugging tool has -- it makes you conclude the guest
 // never touched the address.  One extra byte per 4 KB of address space.
-uint16_t *g_mem_logpoint_page_count = NULL;
-uint16_t *g_mem_logpoint_phys_page_count = NULL;
+
 // Alias of the installed map's armed-logpoint count (memory_map_t's
 // logpoints_active, install calls minus uninstall calls).  Zero lets every
 // slow-path access skip logpoint_lookup with one load — the arrays above are
@@ -151,10 +151,6 @@ static uint32_t s_mem_logpoints_active = 0;
 // The map whose state the aliases above currently mirror (NULL: none).
 static memory_map_t *s_installed_map = NULL;
 memory_logpoint_hook_t g_mem_logpoint_hook = NULL;
-bool g_user_soa_reserved = false;
-void (*g_mem_map_changed)(void *ctx) = NULL;
-uint32_t (*g_mem_logical_xlate)(void *ctx, uint32_t addr, bool *ok) = NULL;
-void *g_mem_logical_xlate_ctx = NULL;
 // The selected map's translation (NULL: none), and the bus its MMU owns, if
 // it owns one (mem_translate_if_t.bus), for the slow paths' one-load test.
 static const mem_translate_if_t *s_mem_xlate = NULL;
@@ -182,7 +178,6 @@ uint64_t g_mem_slowpath_hist[32] = {0};
 mem_code_region_t g_mem_code_regions[MEM_CODE_REGIONS_MAX];
 int g_mem_code_region_count = 0;
 uint32_t g_mem_map_generation = 0;
-uint8_t *g_mem_soa_chunk = NULL;
 uint64_t g_mem_code_write_count = 0;
 void (*g_mem_code_written_hook)(const uint8_t *host, uint32_t len) = NULL;
 void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len) = NULL;
@@ -245,7 +240,7 @@ typedef struct memory {
     uint32_t cpu_address_mask;
     uintptr_t *supervisor_read, *supervisor_write, *user_read, *user_write;
     uint16_t *logpoint_page_count, *logpoint_phys_page_count;
-    uint8_t *soa_chunk; // write-entry occupancy per 256-page chunk (g_mem_soa_chunk)
+    uint8_t *soa_chunk; // write-entry occupancy per 256-page chunk (g_mem_active.soa_chunk)
     // The refused-write record (memory.h): MEM_WT_* bits per page, allocated
     // on the first refusal; the pages set since the last reset, for a cheap
     // clear (overflow: clear the whole array).
@@ -338,7 +333,7 @@ static inline bool can_lazy_install(uint32_t page, const page_entry_t *pe) {
         return false;
     if (!pe->host_rd || pe->dev)
         return false;
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[page])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[page])
         return false;
     return true;
 }
@@ -354,19 +349,19 @@ static inline bool can_lazy_install(uint32_t page, const page_entry_t *pe) {
 // PDM boot under callgrind).
 static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out, bool *writable_out) {
     uint32_t page = addr >> MEM_PAGE_SHIFT;
-    bool logical_watched = g_mem_logpoint_page_count && g_mem_logpoint_page_count[page];
+    bool logical_watched = g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[page];
     bool phys_watched = false;
     uint32_t phys_addr = addr;
 
     if (g_mmu && g_mmu->enabled) {
         bool supervisor = (g_active_write == g_supervisor_write);
         phys_addr = mmu_translate_debug(g_mmu, addr, supervisor);
-    } else if (logical_watched && g_mem_logical_xlate) {
+    } else if (logical_watched && g_mem_active.logical_xlate) {
         // A logically-watched page reaches here with its LOGICAL address
         // (ppc_dxlate_slow keeps the EA for watched pages); resolve the
         // physical backing through the CPU's current data context.
         bool ok;
-        uint32_t pa = g_mem_logical_xlate(g_mem_logical_xlate_ctx, addr, &ok);
+        uint32_t pa = g_mem_active.logical_xlate(g_mem_active.logical_xlate_ctx, addr, &ok);
         if (ok)
             phys_addr = pa;
     }
@@ -374,8 +369,8 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
     // MMU-translated, PPC-translated, or the address itself (which IS
     // physical when a PPC slow translation already rewrote it, and equals
     // logical on MMU-less machines).
-    if (g_mem_logpoint_phys_page_count && (phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_page_count &&
-        g_mem_logpoint_phys_page_count[phys_addr >> MEM_PAGE_SHIFT])
+    if (g_mem_active.logpoint_phys_page_count && (phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_page_count &&
+        g_mem_active.logpoint_phys_page_count[phys_addr >> MEM_PAGE_SHIFT])
         phys_watched = true;
 
     if (!logical_watched && !phys_watched)
@@ -616,8 +611,6 @@ extern struct pd_block *g_pd_current;
 // fills (logical tables: mmu_fill_soa_page) and, on PowerPC machines, by the
 // slow path for the real-mode view.  The selected map owns the descriptors and the record of
 // every installed entry, so a flush is O(installed entries).
-
-bool g_mem_dev_entries_phys;
 
 // Descriptor allocation: 16-byte aligned so the pointer is even.
 #define DEV_DESC_ALLOC (((sizeof(mem_dev_desc_t)) + 15u) & ~(size_t)15u)
@@ -1258,9 +1251,9 @@ void memory_lines_age(void) {
 // identity view there, so a resolved device page can be planted at its own
 // index (both directions: device pages carry no write protection).
 static inline void dev_phys_install(uint32_t page) {
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[page])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[page])
         return;
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[page])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[page])
         return;
     const mem_dev_desc_t *d = memory_dev_desc_for_page(page);
     if (!d)
@@ -1322,7 +1315,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     // With the MMU on, the logical page's device means nothing until the
     // walk below says where the access goes.
     if (pe->dev && in_page && !(g_mmu && g_mmu->enabled)) {
-        if (g_mem_dev_entries_phys && supervisor && !g_mmu)
+        if (g_mem_active.dev_entries_phys && supervisor && !g_mmu)
             dev_phys_install(page); // the next access dispatches from the table
         return dev_read_n(pe, addr, addr - pe->base_addr, size);
     }
@@ -1776,7 +1769,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
 
     // MMU off (or none): logical == physical (see read_slow_n).
     if (pe->dev && in_page && !(g_mmu && g_mmu->enabled)) {
-        if (g_mem_dev_entries_phys && supervisor && !g_mmu)
+        if (g_mem_active.dev_entries_phys && supervisor && !g_mmu)
             dev_phys_install(page); // the next access dispatches from the table
         dev_write_n(pe, addr, addr - pe->base_addr, value, size);
         return;
@@ -1991,25 +1984,26 @@ static void rebuild_soa_page(uint32_t p) {
         return;
     if (!pe->host_rd || pe->dev)
         return; // device/unmapped: leave SoA at 0 so the slow path takes over
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[p])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[p])
         return; // logpoint: must keep SoA = 0 to fire the hook on every access
     // Identity fill: logical page == physical page, so the physical
     // logpoint count applies directly too.
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[p])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[p])
         return;
     uint32_t guest_base = p << MEM_PAGE_SHIFT;
     uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_rd - guest_base);
     if (g_supervisor_read)
         g_supervisor_read[p] = adjusted;
-    if (g_user_read && !g_user_soa_reserved)
+    if (g_user_read && !g_mem_active.user_soa_reserved)
         g_user_read[p] = adjusted;
     if (pe->host_wr) {
         uintptr_t wadjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_wr - guest_base);
-        uintptr_t wadj = memory_write_fill(p, pe->host_wr, wadjusted,
-                                           MEM_WT_SUPER | (g_user_soa_reserved ? 0u : MEM_WT_USER)); // 0 on a code page
+        uintptr_t wadj =
+            memory_write_fill(p, pe->host_wr, wadjusted,
+                              MEM_WT_SUPER | (g_mem_active.user_soa_reserved ? 0u : MEM_WT_USER)); // 0 on a code page
         if (g_supervisor_write)
             g_supervisor_write[p] = wadj;
-        if (g_user_write && !g_user_soa_reserved)
+        if (g_user_write && !g_mem_active.user_soa_reserved)
             g_user_write[p] = wadj;
     }
     tlb_track_page(p); // ensure the next mmu_invalidate_tlb zeroes this entry
@@ -2093,42 +2087,42 @@ static void logpoints_active_adjust(int delta) {
 }
 
 void memory_logpoint_install(uint32_t start_page, uint32_t end_page) {
-    if (!g_mem_logpoint_page_count)
+    if (!g_mem_active.logpoint_page_count)
         return;
     logpoints_active_adjust(+1);
     for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
-        if (g_mem_logpoint_page_count[p] < 0xFFFF)
-            g_mem_logpoint_page_count[p]++;
+        if (g_mem_active.logpoint_page_count[p] < 0xFFFF)
+            g_mem_active.logpoint_page_count[p]++;
         else
             GS_ASSERTF(false, "logpoint refcount saturated on page %u", p);
         // Zero the SoA entries to force slow path for this page
         memory_soa_clear_page(p);
     }
-    if (g_mem_map_changed)
-        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
+    if (g_mem_active.map_changed)
+        g_mem_active.map_changed(g_mem_active.logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_uninstall(uint32_t start_page, uint32_t end_page) {
-    if (!g_mem_logpoint_page_count)
+    if (!g_mem_active.logpoint_page_count)
         return;
     logpoints_active_adjust(-1);
     for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
-        if (g_mem_logpoint_page_count[p])
-            g_mem_logpoint_page_count[p]--;
-        if (g_mem_logpoint_page_count[p] == 0)
+        if (g_mem_active.logpoint_page_count[p])
+            g_mem_active.logpoint_page_count[p]--;
+        if (g_mem_active.logpoint_page_count[p] == 0)
             rebuild_soa_page(p);
     }
-    if (g_mem_map_changed)
-        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
+    if (g_mem_active.map_changed)
+        g_mem_active.map_changed(g_mem_active.logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_install_phys(uint32_t start_page, uint32_t end_page) {
-    if (!g_mem_logpoint_phys_page_count)
+    if (!g_mem_active.logpoint_phys_page_count)
         return;
     logpoints_active_adjust(+1);
     for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
-        if (g_mem_logpoint_phys_page_count[p] < 0xFFFF)
-            g_mem_logpoint_phys_page_count[p]++;
+        if (g_mem_active.logpoint_phys_page_count[p] < 0xFFFF)
+            g_mem_active.logpoint_phys_page_count[p]++;
         else
             GS_ASSERTF(false, "logpoint phys refcount saturated on page %u", p);
     }
@@ -2142,21 +2136,21 @@ void memory_logpoint_install_phys(uint32_t start_page, uint32_t end_page) {
     // Every entry is zero now, so the population list starts over exact.
     if (s_installed_map)
         tlb_track_reset(s_installed_map);
-    if (g_mem_map_changed)
-        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
+    if (g_mem_active.map_changed)
+        g_mem_active.map_changed(g_mem_active.logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page) {
-    if (!g_mem_logpoint_phys_page_count)
+    if (!g_mem_active.logpoint_phys_page_count)
         return;
     logpoints_active_adjust(-1);
     for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
-        if (g_mem_logpoint_phys_page_count[p])
-            g_mem_logpoint_phys_page_count[p]--;
+        if (g_mem_active.logpoint_phys_page_count[p])
+            g_mem_active.logpoint_phys_page_count[p]--;
     }
     // No need to rebuild SoA entries; they refill lazily on next access.
-    if (g_mem_map_changed)
-        g_mem_map_changed(g_mem_logical_xlate_ctx); // CPU-side caches must drop bypassing entries
+    if (g_mem_active.map_changed)
+        g_mem_active.map_changed(g_mem_active.logical_xlate_ctx); // CPU-side caches must drop bypassing entries
 }
 
 // ============================================================================
@@ -2306,7 +2300,7 @@ static void alias_add(mem_code_region_t *g, uint32_t page, uint32_t page_index, 
 // `g` (entries planted before its slots existed, e.g. before the region was
 // registered), scanning only the chunks that ever held a write entry.
 static void alias_populate(mem_code_region_t *g) {
-    if (!g_mem_soa_chunk)
+    if (!g_mem_active.soa_chunk)
         return;
     uint32_t chunks = (g_page_count + 255) / 256;
     for (unsigned bit = MEM_WT_SUPER; bit <= MEM_WT_EXTRA; bit <<= 1) {
@@ -2314,7 +2308,7 @@ static void alias_populate(mem_code_region_t *g) {
         if (!arr)
             continue;
         for (uint32_t c = 0; c < chunks; c++) {
-            if (!g_mem_soa_chunk[c])
+            if (!g_mem_active.soa_chunk[c])
                 continue;
             uint32_t p0 = c << 8, p1 = p0 + 256;
             if (p1 > g_page_count)
@@ -2357,11 +2351,11 @@ void memory_write_alias_note(uint32_t page_index, const uint8_t *host, unsigned 
 // scanning only the chunks that ever held a write entry; each zeroed entry is
 // noted for `table` in the refused-write record.
 static void zero_write_aliases(uintptr_t *arr, unsigned table, const uint8_t *host_page) {
-    if (!arr || !g_mem_soa_chunk)
+    if (!arr || !g_mem_active.soa_chunk)
         return;
     uint32_t chunks = (g_page_count + 255) / 256;
     for (uint32_t c = 0; c < chunks; c++) {
-        if (!g_mem_soa_chunk[c])
+        if (!g_mem_active.soa_chunk[c])
             continue;
         uint32_t p0 = c << 8, p1 = p0 + 256;
         if (p1 > g_page_count)
@@ -2595,13 +2589,29 @@ void memory_cpu_decode_changed(memory_map_t *mem) {
     s_bus_err_hi = bus_err.hi;
 }
 
+// The fast-path state of `mem` as its selection installs it.
+static mem_active_t mem_active_of(const memory_map_t *mem) {
+    return (mem_active_t){
+        .logpoint_page_count = mem->logpoint_page_count,
+        .logpoint_phys_page_count = mem->logpoint_phys_page_count,
+        .soa_chunk = mem->soa_chunk,
+        .user_soa_reserved = mem->cpu_hooks.user_soa_reserved,
+        .dev_entries_phys = mem->cpu_hooks.dev_entries_phys,
+        .map_changed = mem->cpu_hooks.map_changed,
+        .logical_xlate = mem->cpu_hooks.logical_xlate,
+        .logical_xlate_ctx = mem->cpu_hooks.ctx,
+    };
+}
+
 void memory_map_select(memory_map_t *mem) {
     memory_map_t *prev = s_installed_map;
     s_installed_map = mem;
     s_page_table = mem ? mem->page_table : NULL;
     s_unres_chunk = mem ? mem->unres_chunk : NULL;
-    g_page_count = mem ? (uint32_t)mem->page_count : 0;
+    s_mem_logpoints_active = mem ? mem->logpoints_active : 0;
+    g_mem_active = mem ? mem_active_of(mem) : (mem_active_t){0};
     g_address_mask = mem ? mem->cpu_address_mask : 0;
+    g_page_count = mem ? (uint32_t)mem->page_count : 0;
     g_supervisor_read = mem ? mem->supervisor_read : NULL;
     g_supervisor_write = mem ? mem->supervisor_write : NULL;
     g_user_read = mem ? mem->user_read : NULL;
@@ -2610,10 +2620,6 @@ void memory_map_select(memory_map_t *mem) {
     // sprint, the PowerPC through its selected hook below.
     g_active_read = g_supervisor_read;
     g_active_write = g_supervisor_write;
-    g_mem_logpoint_page_count = mem ? mem->logpoint_page_count : NULL;
-    g_mem_logpoint_phys_page_count = mem ? mem->logpoint_phys_page_count : NULL;
-    s_mem_logpoints_active = mem ? mem->logpoints_active : 0;
-    g_mem_soa_chunk = mem ? mem->soa_chunk : NULL;
     // Code-page coherence: the selected map's image is code region 0 (unit
     // tests register theirs after it).  Another map is other host bytes:
     // its regions and marks go, and the generation bump makes the predecode
@@ -2626,11 +2632,6 @@ void memory_map_select(memory_map_t *mem) {
     }
     s_bus_err_lo = mem ? mem->bus_err.lo : MEMORY_BUS_ERR_NONE.lo;
     s_bus_err_hi = mem ? mem->bus_err.hi : MEMORY_BUS_ERR_NONE.hi;
-    g_user_soa_reserved = mem ? mem->cpu_hooks.user_soa_reserved : false;
-    g_mem_dev_entries_phys = mem ? mem->cpu_hooks.dev_entries_phys : false;
-    g_mem_map_changed = mem ? mem->cpu_hooks.map_changed : NULL;
-    g_mem_logical_xlate = mem ? mem->cpu_hooks.logical_xlate : NULL;
-    g_mem_logical_xlate_ctx = mem ? mem->cpu_hooks.ctx : NULL;
     g_mmu = mem ? mem->pmmu : NULL;
     // The translation: the previous map's MMU is no longer the selected one
     if (prev && prev != mem && prev->xlate.selected)

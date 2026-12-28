@@ -348,11 +348,27 @@ line of HOST_DATA to the draw engine with its state gathered once.
 
 #### 3.2.9 Per-Instance Ownership
 
-One map is active at a time, by design: the fast path reads the `g_*`
-globals rather than taking a `memory_map_t *`, because threading a context
-pointer through every guest access would cost the hot path for a use — two
-maps live at once — that nothing needs.  Each map owns its arrays and the
-globals alias the selected one (`memory_map_select`).
+One map is active at a time, by design: the fast path reads globals rather
+than taking a `memory_map_t *`, because threading a context pointer through
+every guest access would cost the hot path for a use — two maps live at
+once — that nothing needs.  Each map owns its arrays, and
+`memory_map_select` points the globals at the selected one:
+
+- The aliases every access reads are plain globals: `g_address_mask`,
+  `g_page_count`, the four SoA tables (`g_supervisor_read`,
+  `g_supervisor_write`, `g_user_read`, `g_user_write`) and the active pair
+  (`g_active_read`, `g_active_write`).  The CPU decode rewrites the mask
+  while the map stays selected, and the CPU picks the active pair.
+- `g_mem_active` (a `mem_active_t`) holds the rest: the logpoint counts,
+  the chunk table and the CPU hooks' fields.  `memory_map_select` assigns
+  it whole from the map (`mem_active_of`), so a selection cannot leave one
+  of them behind.
+
+The hot aliases stay outside the struct for speed.  With them inside, GCC
+keeps the struct's address in a register across the CPU loops and spills
+for it: +1.6 to +1.9 % host instructions per guest instruction on the
+68030 and 68040 rows of the CPU benchmark (switch core), +0.3 % on the
+PowerPC rows (predecoded executor).
 
 Each `memory_map_t` instance stores its own `page_table` and `page_count`.
 There is one machine at a time, so there is one map: a boot or a restore
@@ -477,7 +493,7 @@ that records every access to a range without halting execution;
 the accessing instruction (a watchpoint). The implementation must not slow
 down unrelated accesses, so the design is:
 
-- A per-page reference-count array `g_mem_logpoint_page_count[]` (one 16-bit
+- A per-page reference-count array `g_mem_active.logpoint_page_count[]` (one 16-bit
   counter per 4 KB page) tracks how many memory logpoints currently cover each page.
   Allocated alongside the SoA arrays; zeroed when no memory logpoints are set.
 - When a logpoint is installed, every page it covers has its reference count
@@ -488,7 +504,7 @@ down unrelated accesses, so the design is:
   checks the same refcount and skips the fill, so the page stays slow-path even
   after the MMU re-walks.
 - **Physical-space logpoints** (`memory_logpoint_install_phys`) count the
-  physical pages they cover in `g_mem_logpoint_phys_page_count[]`; a fill whose
+  physical pages they cover in `g_mem_active.logpoint_phys_page_count[]`; a fill whose
   physical page is counted is skipped the same way, so a physical watch fires
   whichever logical address (or MMU context) reaches the page.
 - The slow-path functions detect this case (the page has host memory and the
@@ -532,7 +548,7 @@ breakpoint or a PC logpoint on every machine; a disabled entry costs
 nothing.
 
 Hooks and helpers:
-- `g_mem_logpoint_page_count` — per-page refcount (in `memory.h`)
+- `g_mem_active.logpoint_page_count` — per-page refcount (in `memory.h`)
 - `g_mem_logpoint_hook` — function pointer set by debug.c (`debug_memory_logpoint_hook`)
 - `memory_logpoint_install(start_page, end_page)` / `..._uninstall(...)` — page refcount helpers
 - `dev_read8/16/32`, `dev_write8/16/32` (memory.c) — device dispatch + hook notify
@@ -550,7 +566,7 @@ without a check on the fast path.
   another) and zeroes the
   page's write entries in every SoA table it has aliases in.  Aliases are
   found by a reverse scan over the 256-page chunks flagged in
-  `g_mem_soa_chunk` (the selected map's chunk table), and in the CPU's
+  `g_mem_active.soa_chunk` (the selected map's chunk table), and in the CPU's
   extra logical write table when it has one (`g_mem_extra_write`, the
   PowerPC MMU's supervisor-translated fills).  `memory_code_page_unmark` clears the mark; the
   entries come back on the next refill.

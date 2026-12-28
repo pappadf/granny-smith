@@ -895,7 +895,7 @@ static void ppc_fastpath_changed(void *ctx) {
     ppc_mmu_logpoints_changed((ppc_t *)ctx);
 }
 
-// g_mem_logical_xlate: current-data-context logical→physical for the
+// g_mem_active.logical_xlate: current-data-context logical→physical for the
 // memory slow path's logpoint resolution.  Side-effect-free.
 static uint32_t ppc_hook_logical_xlate(void *ctx, uint32_t addr, bool *ok) {
     return ppc_mmu_translate_debug((ppc_t *)ctx, addr, true, ok);
