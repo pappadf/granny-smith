@@ -41,7 +41,7 @@ The descriptor RAM is the only writable state in the part. The MMU has no interr
 timer, and no software-visible status; everything the software sees is either a descriptor value
 or a translation result. The context and START latches (§2.6, §3.4) live in the processor board's
 control register, not inside the MMU proper, but they are part of the MMU's programming surface and
-are documented here ([1] §4.7.2 p. 4-36; [lisa.md](lisa.md) §6.1).
+are documented here ([1] §4.7.2 p. 4-36; [lisa.md](lisa.md) §5.1).
 
 ### 1.2 The three physical address spaces
 
@@ -64,7 +64,7 @@ bits and generate the cycle-type signals the rest of the board consumes (§3.3).
 
 Every Lisa processor board carries the same MMU: the original Lisa 1, the Lisa 2 variants, and the
 Macintosh XL, which is a Lisa 2/10 with the square-pixel screen kit and the "3A" boot ROM
-([lisa.md](lisa.md) §1.1, §17). The 1983 Hardware Manual documents the part across the Lisa 2 and
+([lisa.md](lisa.md) §1.1, §16). The 1983 Hardware Manual documents the part across the Lisa 2 and
 Macintosh XL population [1]. The descriptor RAM geometry, the access codes and the START-mode
 switch are identical on all of them; what differs per software load is only the map that gets
 programmed into the descriptor RAM (§4).
@@ -72,11 +72,11 @@ programmed into the descriptor RAM (§4).
 ### 1.4 What belongs to this page
 
 The MMU's neighbours on the processor board are documented at family level and cited here rather
-than restated: the control-strobe latches that hold SEG1/SEG2 and START ([lisa.md](lisa.md) §6.1),
+than restated: the control-strobe latches that hold SEG1/SEG2 and START ([lisa.md](lisa.md) §5.1),
 the Memory Error Address latch and Status Register that the OS reads when classifying an MMU fault
-([lisa.md](lisa.md) §6.3, §7.4), and the bus time-out logic that turns an unacknowledged device
+([lisa.md](lisa.md) §5.3, §6.4), and the bus time-out logic that turns an unacknowledged device
 access into a bus error ([1] §2.7 p. 2-28; §4.7.5 p. 4-38). The interrupt architecture the
-supervisor-mode switch participates in is [lisa.md](lisa.md) §7. This page owns the descriptor RAM,
+supervisor-mode switch participates in is [lisa.md](lisa.md) §6. This page owns the descriptor RAM,
 the translation and check logic, START mode, and the software contract built on top of them.
 
 ## 2. Register file
@@ -274,7 +274,7 @@ writes (§4.3).
 
 The video refresh path does *not* go through the MMU: the video address counter is loaded from the
 Video Address Latch, which holds a physical address ([1] §2.5.5 pp. 2-25 – 2-26; [lisa.md](lisa.md)
-§6.2, §8). Only CPU cycles translate.
+§5.2, §7). Only CPU cycles translate.
 
 ### 3.2 The limit check and ACCK
 
@@ -350,7 +350,7 @@ latch context just as live.
 The context bits are board latches, not MMU registers: they are set and reset by *strobing* — any
 access, read or write, the data value ignored — addresses in the processor-board control block
 ([1] §2.3.4 p. 2-9; Figure 2-17 p. 2-26): `$00E008`/`$00E00A` reset/set SEG1 and
-`$00E00C`/`$00E00E` reset/set SEG2, documented at family level in [lisa.md](lisa.md) §6.1. The
+`$00E00C`/`$00E00E` reset/set SEG2, documented at family level in [lisa.md](lisa.md) §5.1. The
 boot ROM equates them `SEG1OFF = $00FCE008`, `SEG1ON = $00FCE00A`, `SEG2OFF = $00FCE00C`,
 `SEG2ON = $00FCE00E` and the Lisa OS calls the same four `$FCE008`–`$FCE00E` "the memory
 locations to change mmu domain" ([2]; [3] source-starasm1.TEXT `SET_DOMAIN`).
@@ -399,7 +399,7 @@ hardware solves this with the START (setup) mode [1] §2.3.3 p. 2-8:
    begins (§4.1).
 
 START is set and cleared by the SETUP strobes `$00E010`/`$00E012` in the processor-board control
-block ([1] Figure 2-17 p. 2-26; §4.7.2 p. 4-36; [lisa.md](lisa.md) §6.1). The boot ROM's equates
+block ([1] Figure 2-17 p. 2-26; §4.7.2 p. 4-36; [lisa.md](lisa.md) §5.1). The boot ROM's equates
 name them explicitly: `SETUPON = $00FCE010` — "ADDRESS TO TURN SETUP ON", and `SETUP = $00FCE012` —
 "ADDRESS TO TURN SETUP BIT OFF" ([2]; usage in `START CLR.B SETUP ; TURN
 OFF SETUP TO ENTER MAP LAND`). See §5 for the polarity confusion this strobe pair carries.
@@ -449,12 +449,12 @@ Three conditions terminate a cycle as a fault ([1] §4.4.3 p. 4-24; §2.3.1 p. 2
 
 In every case CAS is suppressed — "the access is terminated and an error condition is presented to
 the CPU" [1] p. 2-5a — and the CPU takes the **bus error** exception, vector `$000008` ([1] §2.6
-Figure 2-18 p. 2-27; [lisa.md](lisa.md) §7.2). How the terminated cycle becomes the BERR the CPU
+Figure 2-18 p. 2-27; [lisa.md](lisa.md) §6.2). How the terminated cycle becomes the BERR the CPU
 sees — a dedicated error term versus the board's 30–300 µs bus time-out ([1] §2.7 p. 2-28) — is not
 stated in the manual and is listed under §6.1; what is pinned is the software contract: the Lisa OS
 treats an MMU fault exactly like a time-out bus error, reads the Status Register and the Memory
 Error Address latch to classify it, and its demand-loading depends on the fault being delivered for
-data accesses as well as instruction fetches (§4.6; [lisa.md](lisa.md) §4.8, §7.4).
+data accesses as well as instruction fetches (§4.6; [lisa.md](lisa.md) §4.8, §6.4).
 
 ## 4. Programming model
 
@@ -759,7 +759,7 @@ SMT/demand-load machinery of §4.3–§4.6 (*observed*, LOS 3.1 ProFile install)
     source-LDASM.TEXT), but no source states what an interrupt taken with setup on does to the
     interrupted context's descriptor programming loop beyond that caution.
 15. **MMU behavior with a parity/ECC memory error during the SOR read.** The memory-error path
-    latches a physical address ([lisa.md](lisa.md) §6.3) but no document covers the interaction of
+    latches a physical address ([lisa.md](lisa.md) §5.3) but no document covers the interaction of
     a hard memory error with the MMU's own descriptor fetches.
 
 ## References

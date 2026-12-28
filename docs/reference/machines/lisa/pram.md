@@ -6,7 +6,7 @@ packed, and how the validity checksum is computed — enough to **synthesize** a
 PRAM image by hand (e.g. to make the OS boot from a ProFile hard disk).
 
 The layout is the Lisa Office System's [1] and the boot ROM's [2]; §6 decodes
-two observed images [3]. See [lisa.md](lisa.md) §13.4 for the surrounding
+two observed images [3]. See [lisa.md](lisa.md) §12.4 for the surrounding
 controller-RAM context and [profile.md](profile.md) for the ProFile device.
 
 > **Why this matters.** On a cold boot the OS reads the PRAM to find the boot

@@ -121,7 +121,7 @@ omitted when there is nothing to cite); R6 does not apply.
   unnumbered final section, after appendices; a hand-written TOC for docs
   over ~400 lines; register/field/packet maps as tables with semantics in
   prose beneath. Cross-references use section numbers — `§3.2`,
-  `lisa.md §6.1`, `[3] §4.2` — which makes **section numbers a stable API**:
+  `lisa.md §5.1`, `[3] §4.2` — which makes **section numbers a stable API**:
   renumbering is a breaking change and the editor fixes inbound
   §-references in the same PR.
 - **R6 — reference documentation is exhaustive: the re-implementation

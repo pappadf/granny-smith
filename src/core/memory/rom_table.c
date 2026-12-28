@@ -79,7 +79,7 @@ static const char *const TNT97_V2[] = {"pm8600", "pm9600", NULL};
 // emulated yet); the revision is an image property, not a model one.
 static const char *const G3[] = {"pmg3dt", "pmg3mt", NULL};
 // Apple Lisa 2 (rev H) and Macintosh XL ("3A") interleaved boot ROMs
-// (docs/reference/machines/lisa/lisa.md §16), each two 8 KB byte-slice chips.
+// (docs/reference/machines/lisa/lisa.md §15), each two 8 KB byte-slice chips.
 static const char *const LISA[] = {"lisa", NULL};
 static const char *const MACXL[] = {"macxl", NULL};
 // The V8-family 512 KB ROMs, one model each.
