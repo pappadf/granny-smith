@@ -1,9 +1,9 @@
 # Macintosh LC
 
-> 🚧 **Placeholder** — this page is planned but not yet written.
-<!-- gs-doc-status: stub -->
+> **Partial** — the sections marked **TODO** are not written yet; the rest is sourced.
+<!-- gs-doc-status: partial -->
 
-The first V8 board (1990): a 68020 at 15.6672 MHz with no PMMU and no FPU, 2 MB of RAM soldered, two SIMM sockets, a VRAM SIMM socket, an external monitor port and one processor-direct slot [1] ch. 1. The family-level facts are in [v8.md](v8.md). This page is a partial stub: the facts below are sourced; the sections marked TODO are not yet written.
+The first V8 board (1990): a 68020 at 15.6672 MHz with no PMMU and no FPU, 2 MB of RAM soldered, two SIMM sockets, a VRAM SIMM socket, an external monitor port and one processor-direct slot [1] ch. 1. The family-level facts are in [v8.md](v8.md).
 
 ## 1. Identity
 
