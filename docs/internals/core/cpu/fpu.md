@@ -13,6 +13,14 @@ System 7 probes for the FPU at boot via `FBcc`/`FSAVE` instructions and crashes 
 - Full instruction coverage: all arithmetic, transcendental, data movement, and control flow operations
 - Correct exception model with pre- and post-instruction exception checks
 
+The same datapath serves the 68040's on-chip FPU, with the 040-only
+single- and double-rounded opcodes (FSxxx, FDxxx) remapped. The
+instructions and operand types the 68040 leaves to software are computed
+in-line rather than trapping to the guest's FPSP — a deliberate divergence
+from the chip, described with its consequences in
+[cpu_68040.md](cpu_68040.md) (the unimplemented FP instructions and data
+types item).
+
 ## File Layout
 
 | File | Responsibility |
