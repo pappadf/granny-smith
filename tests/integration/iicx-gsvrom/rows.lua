@@ -1,12 +1,9 @@
 local mac = dofile("../lib/mac.lua") -- NOTE: no direct mac.lua include (this file is included by another); the library runs once per chunk
--- Row bodies for iicx-gsvrom, transcribed BY SCRIPT from the four
--- directories this suite absorbed (iicx-gsvrom-video-modes, -24ac,
--- -824gc, -custom-mode). Mechanical edits only: the media insert that
--- used to come from each config's fd= now follows every machine.boot,
--- screen.match became the library's check()/check_ex() so REGEN works,
--- and a report_perf call was appended. The sweep's 10 cells and their
--- sense/PRAM seeding are byte-preserved — every row already names its
--- card and mode, so none of them can inherit staging from a row above.
+-- Row bodies for iicx-gsvrom: the video-mode sweep, the 24AC, the 8*24 GC
+-- and the custom mode. The media insert follows every machine.boot, the
+-- matches go through the library's check()/check_ex() so REGEN works, and
+-- each row reports its perf. Every row names its card and mode, so none of
+-- them can inherit staging from a row above.
 
 function row_gsvrom_sweep()
     -- Integration test: IIcx Video Modes — the 8•24's substitute ROM

@@ -76,7 +76,7 @@ try:
     got = [l for l in out.splitlines() if l.startswith("after-run=")]
     check(bool(got) and int(got[0].split("=")[1]) >= 5000000, "a pipelined read runs after the run finishes")
 
-    # A half-closing client's run completes (EOF used to cancel it).
+    # A half-closing client's run completes (EOF does not cancel it).
     out = session(port, ['machine.scheduler.run 20000000\nc = machine.cpu.instr_count\nprint(F"half-closed=${c}")\n'])
     check("half-closed=" in out, "a half-closing client's machine.scheduler.run completes")
 

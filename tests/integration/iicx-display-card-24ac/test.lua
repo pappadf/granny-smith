@@ -195,8 +195,7 @@ assert(machine.screen.source.depth == 8, "object model: screen.source → frameb
 -- and the Trash in colour; we match that frame pixel-exact.
 --
 -- Boot budget: 121.5M, straight to the stable Finder window (the machine's
--- PRAM skips the boot-drive discovery wait that a $017A Cmd-Shift-Power poke
--- used to short-circuit here).
+-- PRAM skips the boot-drive discovery wait).
 -- =====================================================================
 machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", video_mode = "rgb_640x480_8bpp", rom = vars.ROM}
 machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")

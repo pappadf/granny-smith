@@ -3,8 +3,8 @@
 # configured for 13" RGB at 8 bpp, and verifies that MacTest's hardware-
 # identification panel correctly probes the IIfx logic board (System type
 # "Macintosh IIfx", 68030 CPU, 68882 FPU, 512 KB ROM, 16 MB RAM) in 256-colour
-# mode.  Also a regression guard for the 24-bit master-pointer addressing fix
-# in src/core/memory/memory.c (dispatch_device_at_logical) — see test.lua.
+# mode.  Also covers 24-bit master-pointer addressing in
+# src/core/memory/memory.c (dispatch_device_at_logical) — see test.lua.
 # Complements tests/integration/iifx-boot (which boots IIfx to the System 7.0.1
 # Finder) and mirrors tests/integration/iicx-mactest (the IIcx/IIci MacTest
 # suite); the 8 bpp setup follows tests/integration/iicx-video-modes.

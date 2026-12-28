@@ -1,8 +1,7 @@
-# Media: system_6_0_8_20mb_8_24gc.img, not hd1.zip. Verified 2026-07-27:
-# hd1 is the same System 6.0.8 at the same 21,411,840-byte ST225N geometry,
-# and the GC image's System Folder is a strict superset (AppleShare
-# included), so every geometry/catalog assert holds unchanged — and this
-# removes the suite's last TEST_SETUP unzip.
+# Media: system_6_0_8_20mb_8_24gc.img, not hd1.zip: hd1 is the same System
+# 6.0.8 at the same 21,411,840-byte ST225N geometry, and the GC image's
+# System Folder is a strict superset (AppleShare included), so every
+# geometry/catalog assert holds, with no TEST_SETUP unzip.
 # Integration test configuration: AppleTalk AFP shared-volume mount
 #
 # The guest-level AFP flow, ported from the legacy web UI's e2e

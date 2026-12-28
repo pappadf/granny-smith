@@ -1,5 +1,5 @@
--- Smoke-test every method and attribute on `shell` so a regression in
--- the class registration or the dispatcher wrapper shows up at make
+-- Smoke-test every method and attribute on `shell` so a break in the
+-- class registration or the dispatcher wrapper shows up at make
 -- integration-test time.
 
 -- === Attributes ===========================================================
@@ -28,9 +28,7 @@ assert(shell.expand("hello") == "hello", "expand pass-through")
 -- {candidates, span:{start,end}}; candidates is asserted via the
 -- expression layer's VK_LIST == VK_STRING comparison (a list compares equal
 -- to its canonical "[a, b]" formatting), span via its int fields. One
--- case per branch — previously these lived in the legacy web UI's
--- tab-complete e2e (window.tabComplete was a thin wrapper over this same
--- shell.complete engine).
+-- case per branch.
 --
 -- Line-start: a prefix narrows root children / root methods. Objects
 -- complete to "name." (bash's directory-slash idiom) so the terminal
@@ -41,7 +39,7 @@ assert(gs.str(shell.complete("qu", 2).candidates) == "[quit]", "line-start metho
 -- Mid-path: members of the resolved object, composed with the head so the
 -- terminal performs one full-token replace — span covers the whole word.
 assert(gs.str(shell.complete("machine.cp", 10).candidates) == "[machine.cpu.]", "mid-path object gets a dot")
--- ("machine.cpu.p" alone is no longer single: machine.cpu.predecode joined pc.)
+-- ("machine.cpu.p" alone is not single: machine.cpu.predecode and pc.)
 assert(gs.str(shell.complete("machine.cpu.pc", 14).candidates) == "[machine.cpu.pc]", "mid-path single match")
 assert(shell.complete("machine.cpu.pc", 14).span.start == 0, "mid-path span start")
 assert(shell.complete("machine.cpu.pc", 14).span["end"] == 14, "mid-path span end")

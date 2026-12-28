@@ -1,11 +1,10 @@
 # Integration test: a breakpoint condition and a PC logpoint run once per
-# execution of their instruction, however long the access before it stalls
-# (#476).
+# execution of their instruction, however long the access before it stalls.
 #
 # The debugger single-steps the machine, and a stall longer than the one-slot
-# sprint is owed to the sprints after it, which run no instruction.  Each of
-# those used to probe the instruction at the PC again: its condition ran, and
-# its PC logpoints fired, once more per stall slot.  The SE/30 ROM's VIA
+# sprint is owed to the sprints after it, which run no instruction and so
+# must not probe the instruction at the PC again (its condition would run,
+# and its PC logpoints fire, once more per stall slot).  The SE/30 ROM's VIA
 # accesses (E-clock synchronized) stall for several slots from its first
 # instructions; the PDM ROM's bus-ratio measurement loop pays a wait-state
 # penalty on every load.

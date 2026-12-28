@@ -1,9 +1,9 @@
 -- Integration test: a disk the running machine has attached is browsed
--- read-only, as the guest has written it (#465).
+-- read-only, as the guest has written it.
 --
--- The VFS used to refuse every path inside it ("Resource busy"): the guest's
--- writes land in the image's delta, which a mount of the file cannot see.
--- It now mounts the disk's live view (base + delta, image_live_source).
+-- The guest's writes land in the image's delta, which a mount of the file
+-- cannot see, so the VFS mounts the disk's live view (base + delta,
+-- image_live_source) rather than refusing ("Resource busy").
 -- base.img is a second copy of the same disk the machine never touches.
 -- The runner cd's into tests/integration/; WORK_DIR is absolute.
 

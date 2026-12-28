@@ -4,8 +4,7 @@
 --
 --   pm7500-76-hd     pm7500 (601) x 7.6 on the internal MESH bus: the
 --                    complete boot chain to the Finder desktop.
---   pm8500-76-hd     pm8500 (604): the same chain on the machine the 604
---                    boot wall used to kill.
+--   pm8500-76-hd     pm8500 (604): the same chain on the 604.
 --   pm9500-76-mach64 pm9500, which has no onboard video: the same chain,
 --                    every pixel drawn by an ATI Mach64 GX in PCI socket A1.
 --   pm9500-76-rage128 pm9500 on an ATI Rage 128 GL in A1: the card's own
@@ -68,8 +67,8 @@ local function tnt_hd_boot(model, card, budget)
 
     -- The boot-driver selection matched and the volume mounted: BootDrive
     -- carries the boot drive number instead of the scan's $FFFF.  ($23, not
-    -- $03: the .Sony driver owns the floppy drive and its drive numbers now
-    -- that the SWIM3 is wired, and the SCSI volume lands after it.)
+    -- $03: the .Sony driver owns the floppy drive and its drive numbers, the
+    -- SWIM3 being wired, and the SCSI volume lands after it.)
     assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, F"${model}: BootDrive ${machine.debug.mac.globals.read(\"BootDrive\"):04x}, not set (driver match / mount failed)")
 
     -- Startup completed without a system error: DSErrCode was explicitly
@@ -107,12 +106,11 @@ local function row_pm7500_76_hd()
 end
 
 -- ---- pm8500-76-hd -----------------------------------------------------------
--- The same chain on the 604 machine that the boot wall used to kill: the 604
--- model's hardware-split path for misaligned page-crossing stores dropped
--- the update-form rA writeback, shearing the 68k emulator's A7 during the
--- boot-time Name-Registry import (pinned FE03 workspace at $3FF040,
--- clobbered return address, runaway into zeroed RAM).  This row holds the
--- fix: the same disk image boots to the Finder on the 604.
+-- The same chain on the 604 machine: the 604 model's hardware-split path for
+-- misaligned page-crossing stores keeps the update-form rA writeback, which
+-- the 68k emulator's A7 depends on during the boot-time Name-Registry import
+-- (pinned FE03 workspace at $3FF040).  The same disk image boots to the
+-- Finder on the 604.
 local function row_pm8500_76_hd()
     tnt_hd_boot("pm8500", "", 2500000000)
     mac.check_ex("goldens/pm8500-7.6-640x480x32-finder.png", 0, 500, 20, 640)
@@ -441,14 +439,12 @@ local function row_tnt_voodoo2_display()
 end
 
 -- ---- pm7500-76-8bpp-restart -------------------------------------------------
--- The 256-colour restart (#115) — which was never about the colours.  A
--- boot on a store that already carries POST's "RobG" log (every boot but
--- the first on a formatted store) has POST test BoxID bit 8, and with the
--- factory-test strap modelled clear it parked in the ROM's Serial Test
--- Manager before Open Firmware ran: no device tree, no BARs, a black
--- screen.  Choosing 256 Colours was simply what made the reporter restart
--- (docs/internals/machines/tnt/tnt.md, "Machine identity").  This row is the
--- regression hold for that law AND the depth lever the issue asked for:
+-- The 256-colour restart.  A boot on a store that already carries POST's
+-- "RobG" log (every boot but the first on a formatted store) has POST test
+-- BoxID bit 8, and with the factory-test strap clear it would park in the
+-- ROM's Serial Test Manager before Open Firmware ran: no device tree, no
+-- BARs, a black screen (docs/internals/machines/tnt/tnt.md §3.4, "Machine
+-- identity").  This row holds that, and exercises the depth lever:
 -- the Monitors depth lives neither on the disk nor in the Cuda PRAM but in
 -- Grand Central's NVRAM, in the Control driver's persistent `gprf` Name
 -- Registry record (the offsets below were found by diffing `machine.board.pci_bridge[0].gc.nvram`

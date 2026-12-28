@@ -224,17 +224,15 @@ end
 
 -- ---- iix-jmfb-sweep ---------------------------------------------------------
 -- The 8-of-16 JMFB sweep re-host. iicx-video-modes drove all four monitor
--- senses at four depths on one host; the 15" portrait (sense $1) and 21" RGB
--- (sense $0) halves live here now, so the same 16 cells span two machines. The
--- JMFB seats in slot 9 on both, so the sPRAMRec address and the whole seeding
--- recipe carry over unchanged (verified: the card in slot 9 here reports
--- "Macintosh Display Card 8*24").
+-- senses at four depths; the 15" portrait (sense $1) and 21" RGB (sense $0)
+-- halves live here, so the 16 cells span two machines. The JMFB seats in
+-- slot 9 on both, so the sPRAMRec address and the whole seeding recipe are
+-- the same (the card in slot 9 here reports "Macintosh Display Card 8*24").
 --
 -- Each cell is a cold boot: seed the slot's sPRAMRec so the Slot Manager's
 -- GET_SLOT_DEPTH picks the wanted sResource at boot, and run into the Welcome
--- splash (the machine's PRAM already skips the startup-drive wait, which used
--- to be short-circuited here by synthesising Cmd-Shift-Power in KeyMap
--- $017A). The frame is the Welcome splash, and the DEPTH is proven by
+-- splash (the machine's PRAM already skips the startup-drive wait). The
+-- frame is the Welcome splash, and the DEPTH is proven by
 -- savedMode, not by the pixels: the splash is black-and-white, so it scans out
 -- identically at 1 and 2 bpp (see the golden-collision waivers).
 local function sweep_cell(sense, sister, spid, w, h, settle, golden)
@@ -301,23 +299,21 @@ end
 -- ---- iix-75-hd --------------------------------------------------------------
 -- NEW CELL IIx x 7.5.
 --
--- The original idea was to take this cell by splitting the re-hosted sweep's
--- media 4/4 between 7.0.1 and 7.5. That is not buildable, and the reason is
--- worth recording: a depth cell has to seed slot PRAM, which requires
+-- Splitting the sweep's media 4/4 between 7.0.1 and 7.5 is not buildable: a
+-- depth cell has to seed slot PRAM, which requires
 -- rtc.pram.validate to stamp the validity tokens — and stamping them suppresses
 -- the boot ROM's own default PRAM init, which is what populates the startup
 -- device. On a floppy boot that costs nothing (the drive is found by scanning),
 -- but a SCSI boot then finds no startup device and parks on the blinking "?"
--- floppy. Measured 2026-07-28: the sweep recipe against the 7.5 HD image gives
+-- floppy. The sweep recipe against the 7.5 HD image gives
 -- the right geometry (1152x870) and a "?" floppy; restoring the documented
 -- default boot device ($78..$7B = $FFFFFFDF) does not rescue it, so more of the
 -- suppressed init matters than that one field. The same interaction is recorded
 -- from the other direction in iici-aux3-8bpp/config.mk.
 --
 -- So the sweep stays entirely on 7.0.1 floppy media, and IIx x 7.5 is taken by
--- this plain boot-to-desktop row instead. The cell is what was wanted; only the
--- mechanism differs. Verified the image is host-portable first: IIx and IIcx
--- settle on the byte-identical frame from this image with no seeding.
+-- this plain boot-to-desktop row instead. The image is host-portable: IIx and
+-- IIcx settle on the byte-identical frame from this image with no seeding.
 local function row_iix_75_hd()
     -- video_sense named too: the sweep above leaves sense $0 (21" RGB, 1152
     -- wide) staged, and this row is a 640x480 cell.
@@ -350,7 +346,7 @@ end
 --
 -- This is the integration row that covers display_set_scanout for every card
 -- that routes through it; under the nightly valgrind tier it is also the thing
--- that would catch a regression as an invalid read rather than as a wrong
+-- that would catch an overrun as an invalid read rather than as a wrong
 -- picture.
 local function row_iix_jmfb_refuse()
     machine.boot{model = "iix", ram = 8192, rom = vars.ROM}

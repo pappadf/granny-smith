@@ -148,13 +148,13 @@ assert(machine.memory.peek.l(0xF301A000) == 0x00E10000, "BoxID presence pins mus
 -- `... cdata xb@ 0fe and cdata xb!`, whose munged BYTE access lands on
 -- config byte 3) makes Bandit 1 reverse its eight byte lanes for everything
 -- it drives -- so the same BoxID longword, read straight above as
--- $00E10000, now comes back byte-reversed.  The bridge's OWN config ports
+-- $00E10000, comes back byte-reversed.  The bridge's OWN config ports
 -- reverse too (bandit.c, port_offset): the firmware's `set-caddr` stores a
 -- natural one-hot address with `xl!`, which is the byte-flipping variant
 -- only in big-endian mode, so in little-endian mode the flip has to come
 -- from the bridge.  Seen from this big-endian script, a reversed 32-bit
 -- access therefore reads and writes the little-endian config dword AS-IS:
--- mode-select is now $00000040 (coherency on, endian bit clear), and
+-- mode-select reads $00000040 (coherency on, endian bit clear), and
 -- restoring the endian bit means writing $01000040, not $40000001.
 machine.memory.poke.l(0xF2800000, 0x50080000)
 machine.memory.poke.l(0xF2C00000, 0x40000000) -- straight write: byte 3 = $00, endian bit CLEARED

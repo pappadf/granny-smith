@@ -1,8 +1,8 @@
 -- Integration test: files.create and the drive models
 -- Exercises files.create(path, kind, size): a hard disk with model-aware size
 -- parsing, a floppy and a ProFile of their sizes, and the refusals.
--- Each create asserts success so a regression in size parsing fails
--- fast instead of being silently masked by a later passing call.
+-- Each create asserts success so a size-parsing failure fails fast instead
+-- of being silently masked by a later passing call.
 
 -- Test: hd models lists known drive models
 local _ = catalog.hd_models

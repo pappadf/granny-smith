@@ -1,8 +1,8 @@
 -- Integration test: IIcx ADB no-reply Talk must not post a button event
--- (issue #122).  The click sequence is the first half of iicx-mactest
--- (Options > Test Selections, two checkboxes, OK), which is where the
--- stale button-down surfaced: MBState ($0172) flipped to $00 tens of
--- millions of instructions after a release with no mouse report behind it.
+-- The click sequence is the first half of iicx-mactest (Options > Test
+-- Selections, two checkboxes, OK), where a stale button-down would show as
+-- MBState ($0172) flipping to $00 tens of millions of instructions after a
+-- release with no mouse report behind it.
 -- Every release here is followed by a 100 M-instruction window in which
 -- MBState must read $80 at both ends; the window covers the ~12 ms poll
 -- cadence many times over, so a single bad no-reply Talk shows up.

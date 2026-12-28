@@ -114,7 +114,7 @@ local tracked = #find{role = "image"}
 assert(machine.scsi.bus.device[0].eject(), "ejecting the boot HD failed")
 assert(machine.scsi.bus.device[0].present == false, "HD still reports a medium after eject")
 -- The eject hands the image back: it is closed and leaves its bay, so the
--- file is free at once.  It used to stay open until the machine went away.
+-- file is free at once, not when the machine goes away.
 -- The bay stays: the configuration declares it.
 assert(#find{role = "image"} == tracked - 1, "the ejected HD's image is still open")
 assert(machine.scsi.bus.device[0].type == "hd", "the empty bay is still the hard disk's")

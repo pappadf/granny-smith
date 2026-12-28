@@ -49,9 +49,8 @@ machine.scheduler.run(8000000)
 
 -- PROREAD returned cleanly to the menu loop.  (D0 is not checked here: by the
 -- time the menu reaches the poll at $FE2DC6 its own code has reused D0 -- it
--- holds $0A on the first arrival.  This used to read 0 only because the
--- breakpoint's resume skip stayed armed and the run stopped on the SECOND
--- arrival.  The block's contents below are what show the read succeeded.)
+-- holds $0A on the first arrival.  The block's contents below are what show
+-- the read succeeded.)
 assert(machine.cpu.pc == 0x00FE2DC6, "PROREAD did not return cleanly to the boot menu")
 
 -- The device-info header buffer at $400 holds the controller's identity:

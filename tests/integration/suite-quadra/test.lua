@@ -60,9 +60,8 @@ local q950_rom = "../../data/roms/q950-3dc27823.rom"
 -- output runs at a fixed 44.1 kHz (the boot chime is CD-XA 4:1 data through
 -- the sample-rate converter), so the capture has one rate throughout and is
 -- matched sample for sample against a golden.  The window is frame-exact:
--- the budget is load-bearing, not padding.  185,205 frames since the
--- producer re-arms from each sample's deadline (CORE-005): the window's
--- samples are the ones before, 97 fewer of them in the 120 M instructions.
+-- the budget is load-bearing, not padding: 185,205 frames, the producer
+-- re-arming from each sample's deadline.
 local function row_q700_chime()
     machine.boot{model = "q700", ram = 8192, rom = quadra_rom}
     machine.sound.capture.start()
@@ -103,8 +102,8 @@ end
 
 -- ---- q700-75-hd -------------------------------------------------------------
 -- NEW CELL Q700 × 7.5: the prepared universal 7.5 image over the 53C96
--- (SCSI-boot coverage formerly q700-boot-hd's; About proves Gestalt
--- machine identity end-to-end). System 7.5 puts a clock in the menu
+-- (SCSI-boot coverage; About proves Gestalt machine identity end-to-end).
+-- System 7.5 puts a clock in the menu
 -- bar, so desktop/About goldens exclude the menu-bar right corner and
 -- the RTC is pinned for determinism.
 local function row_q700_75_hd()
@@ -140,16 +139,13 @@ end
 --   36 MB  A + four 8 MB SIMMs   — unofficial, but real and widely used
 --   68 MB  A + four 16 MB SIMMs  — ditto
 --
--- 20 and 36 MB are the ones that used to fail, and they are the interesting
--- ones: they are the totals that are NOT a power-of-two multiple of the bank
--- size, which is exactly what the ROM's sizing maths cannot express until the
--- two banks are decoded separately.
---
--- This was a milestone row guarding the bank-sizing stall (MemTop stayed 0 and
--- POST spun at $4084BBF8 forever). Fixed 2026-07-29 by implementing the Orwell
--- memory controller's bank-start registers, so the banks decode in their own
+-- 20 and 36 MB are the interesting ones: they are the totals that are NOT a
+-- power-of-two multiple of the bank size, which the ROM's sizing maths cannot
+-- express unless the two banks are decoded separately.  The Orwell memory
+-- controller's bank-start registers do that: the banks decode in their own
 -- 64 MB windows while the ROM probes them and then merge contiguous when it
--- latches the computed starts. Promoted to enforced.
+-- latches the computed starts (otherwise MemTop stays 0 and POST spins at
+-- $4084BBF8).
 local function row_q700_20m()
     for _, kb in ipairs({4096, 8192, 20480, 36864, 69632}) do
         machine.boot{model = "q700", ram = kb, rom = quadra_rom}
@@ -198,14 +194,11 @@ end
 -- numbering (DepVideoEqu.a): 0..7 is the passive 3-bit code, 8..14 name the
 -- monitors that answer the EXTENDED tie-matrix probe instead.
 --
--- This was a milestone row guarding a defect where only sense 6 produced a real
--- monitor's raster — the others came up 72x870, 160x870 and 512x385. The width
--- figures were the tell: the SWATCH horizontal counts are in CHARACTER ticks,
--- not dots, and the RAMDAC's PixClk/1,/2,/4 tap says how many dots each tick
--- carries. The code divided by that factor instead of multiplying, so exactly
--- the modes that run the CRTC below the dot clock — every monitor wider or
--- taller than 640x480 — came out 1/4 or 1/2 size. Fixed 2026-07-30; promoted to
--- enforced.
+-- The SWATCH horizontal counts are in CHARACTER ticks, not dots, and the
+-- RAMDAC's PixClk/1,/2,/4 tap says how many dots each tick carries, so the
+-- modes that run the CRTC below the dot clock — every monitor wider or
+-- taller than 640x480 — multiply by it (dividing would make them 1/4 or 1/2
+-- size).
 --
 -- The table below is measured, not aspirational. Codes 4, 8, 9 and 11-14 are
 -- real Apple monitors with no timing entry in THIS 1991 ROM, so the driver
@@ -248,9 +241,8 @@ end
 --
 -- 832x624 comes from the Apple 16" display, which is an EXTENDED-sense monitor
 -- (raw code $2D, "GoldFish"): the pins read as no-connect and the ROM then runs
--- the three-drive tie-matrix probe. That probe had no model at all at first,
--- and modelling it is the second half of the fix — the geometry fix alone gets
--- you the passive monitors, but not this one.
+-- the three-drive tie-matrix probe, which the model answers too — the
+-- passive monitors need only the geometry.
 --
 -- Both boot at 1 bpp, which is what this ROM + media give on the built-in video
 -- (so does the existing 640x480 row). The excluded strip is the menu-bar clock,
@@ -305,17 +297,14 @@ local function row_q900_75_hd()
     machine.boot{model = "q900", ram = 16384, rom = quadra_rom}
     machine.rtc.time = 3000000000
     scsi_bus().attach_hd(hd_75, 0)
-    -- The Q900 is the only 68k machine with two SCSI buses, and both used to
-    -- mount as `machine.scsi`.  object_attach head-pushes and the lookup takes
-    -- the first match, so `machine.scsi` silently addressed the *external*
-    -- chain: the disk this row just attached went on the empty bus, while a
-    -- `hd=` disk went on the internal one and was unreachable from the object
-    -- tree entirely.  Both boot -- the ROM probes both 53C96s -- which is
-    -- exactly why nothing caught it.  Pin the two buses as distinct and
-    -- correctly addressed.
+    -- The Q900 is the only 68k machine with two SCSI buses.  object_attach
+    -- head-pushes and the lookup takes the first match, so two buses under
+    -- one name would silently address the *external* chain; and both boot --
+    -- the ROM probes both 53C96s -- so nothing else would notice.  Pin the
+    -- two buses as distinct and correctly addressed.
     assert(machine.scsi[0].bus.device[0].unit == 0, "q900-75-hd: boot disk not on machine.scsi[0]")
     -- `machine.scsi[1]` must resolve as its own node -- that it is reachable at
-    -- all is the proof the second bus no longer shares the first one's name.
+    -- all is the proof the second bus does not share the first one's name.
     -- (Its device slots are deliberately not asserted: the external chain is
     -- empty, and an empty slot does not resolve.)
     local _ = machine.scsi[1]
@@ -375,9 +364,8 @@ end
 -- and on the IIfx).  AppleTalk comes up with the desktop: the System's IOP
 -- LocalTalk driver runs in the SCC IOP, and when nothing answers its node
 -- probes it keeps the first node it tries, as a real Q950 with nothing
--- plugged in does.  (Until the SCC IOP modelled that driver every probe read
--- as "taken", and 7.6 put up "AppleTalk cannot be used because no AppleTalk
--- address is available" -- which this row used to dismiss.)
+-- plugged in does (a probe that read as "taken" would have 7.6 put up
+-- "AppleTalk cannot be used because no AppleTalk address is available").
 local function row_q950_76_hd()
     machine.boot{model = "q950", ram = 32768, rom = q950_rom}
     machine.rtc.time = 3000000000
@@ -395,8 +383,8 @@ local function row_q950_76_hd()
 end
 
 -- ---- q700-checkpoint --------------------------------------------------------
--- Checkpoint round-trip on the MCU family (previously only exercised via
--- q900-checkpoint's two-process flow). Save the booted Finder state, wipe it
+-- Checkpoint round-trip on the MCU family, in-process (q900-checkpoint is
+-- the two-process flow). Save the booted Finder state, wipe it
 -- with a fresh machine.boot, load it back, and re-match the same golden
 -- in-process.
 local function row_q700_checkpoint()
@@ -410,10 +398,8 @@ local function row_q700_checkpoint()
 end
 
 -- ---- q700-sense-checkpoint --------------------------------------------------
--- Regression for the boot/restore asymmetry in the monitor sense: a Quadra
--- booted with a non-default video_sense once came back from a restore
--- reporting the hardcoded default (6) on its sense pins, because the restore
--- path handed the sense to the JMFB and not the DAFB.  The strap is a
+-- A Quadra booted with a non-default video_sense comes back from a restore
+-- with that sense on its pins, not the default (6).  The strap is a
 -- construction argument of the DAFB: a boot takes it from the document, a
 -- restore from the DAFB's own part of the checkpoint -- sense pins are
 -- passive, so the guest cannot change them.
@@ -421,7 +407,7 @@ end
 -- ROM-only, so it costs a few million instructions. Reading the sense register
 -- ($F9800000 + $1C) needs the drive bits released first ($7 = tristate);
 -- the register then presents the monitor code INVERTED, so sense 1 reads as
--- ~1 & 7 = 6. Before the fix the second read returned ~6 & 7 = 1 (measured).
+-- ~1 & 7 = 6 (the default would read ~6 & 7 = 1).
 local function row_q700_sense_checkpoint()
     machine.boot{model = "q700", ram = 4096, rom = quadra_rom, video_sense = 1}
     machine.scheduler.run(5000000)

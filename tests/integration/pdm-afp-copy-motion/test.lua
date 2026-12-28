@@ -1,4 +1,4 @@
--- pm6100 + Mac OS 8.1: an AFP copy while the mouse moves (issue #124).
+-- pm6100 + Mac OS 8.1: an AFP copy while the mouse moves.
 --
 --   1. Boot 8.1 from the prepared image to the Finder; dismiss the image's
 --      dirty-shutdown notice and the Energy Saver first-boot message (both

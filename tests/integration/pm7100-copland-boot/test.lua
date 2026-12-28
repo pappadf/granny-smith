@@ -16,10 +16,10 @@
 --     jmp    (a0)
 --
 -- So the gate is KeyMap, not ADB Register 2 — this ROM issues zero Talk R2
--- commands across an entire boot.  That settles the open question, and it
--- is why the fix that makes this work lives in adb_reset/flush_device: a
--- mechanically locking Caps Lock has to be re-reported on Register 0 after the
--- ROM's ADB init clears the keyboard, or KeyMap never learns about it.
+-- commands across an entire boot.  That is why the re-report lives in
+-- adb_reset/flush_device: a mechanically locking Caps Lock has to be
+-- re-reported on Register 0 after the ROM's ADB init clears the keyboard, or
+-- KeyMap never learns about it.
 
 local mac = dofile("../lib/mac.lua")
 
@@ -38,8 +38,8 @@ local function boot_image(image, latch)
     -- whose entries are newer than "now" — the ValidCatalogEntry check behind
     -- the app-launch hang — so a pre-install clock freezes the boot at
     -- kVolumeMount and the Finder never comes up. A real machine always boots
-    -- with its clock later than its files; 0xE0800000 models that, and now
-    -- that rtc.time survives machine.boot on the PDM it is the deterministic
+    -- with its clock later than its files; 0xE0800000 models that, and since
+    -- rtc.time survives machine.boot on the PDM it is the deterministic
     -- simulated-time seed for the whole run.
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
     machine.board.amic.rtc.time = 0xE0800000
@@ -63,10 +63,10 @@ local function row_control_75()
     mac.check_ex("control-75-desktop.png", 0, 440, 20, 640)
 end
 
--- THE MECHANISM.  Assert the emulator fix at the exact place the boot blocks
+-- THE MECHANISM.  Assert the re-report at the exact place the boot blocks
 -- read: KeyMap's bit for key 0x39.  Measured, KeyMap holds the latch from
 -- ~230 M (after the ADB init that would have thrown it away) until the boot
--- acts on it at ~330 M -- the machine no longer waits for drives in between --
+-- acts on it at ~330 M -- the machine does not wait for drives in between --
 -- so 280 M is between the two.
 local function row_keymap_latch()
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
@@ -91,9 +91,9 @@ local function row_capslock_diverts()
     assert(not gs.ok(function() return machine.cpu.mmu.peek(0x17B, 1) end), "still in the 68k address space — the Caps Lock latch did not divert the boot")
 end
 
--- REGRESSION.  A latched Caps Lock must not disturb an ordinary boot of a
+-- CONTROL.  A latched Caps Lock must not disturb an ordinary boot of a
 -- volume that has no Copland on it: the re-report is a real key-down, and a
--- System that acts on it would be a regression for every other suite.
+-- System that acted on it would break every other suite.
 local function row_plain_75_with_latch()
     boot_image(plain_75, true)
     mac.wait_stable(900000000)
@@ -103,17 +103,14 @@ local function row_plain_75_with_latch()
     mac.check_ex("plain-75-capslock.png", 0, 440, 20, 640)
 end
 
--- MILESTONE 3-4, now enforced: the verbose boot console over the Mac OS logo.
+-- MILESTONE 3-4, enforced: the verbose boot console over the Mac OS logo.
 -- The microkernel is up by here — the console's own words are "Microkernel
 -- initialization starting...complete." — and the golden is the frame
 -- wait_stable settles on once the servers start reporting in: "ProcessServer:
 -- Launching System Process", "TrueTypeServer: TrueType is Listening" and "Type
--- 1 Scaler (OFA 2): Type 1 is Listening".  That third line joined the golden
--- when the CD bay went on the bus from power-on: the bay's SCSI traffic moves
--- the timeline enough that the console holds still one line later than it used
--- to.  (The same shift is what exposed the Cuda sync/autopoll defect fixed in
--- cuda.c — a boot that once stalled right at the microkernel line now runs
--- through to the Finder.)
+-- 1 Scaler (OFA 2): Type 1 is Listening" (the CD bay on the bus from
+-- power-on moves the timeline enough that the console holds still on that
+-- third line).
 local function row_copland_logo()
     boot_image(img, true)
     mac.wait_stable(900000000)
@@ -128,8 +125,8 @@ end
 
 -- MILESTONE 5, the finish line: the Copland Finder desktop — menu bar, volume
 -- icon, Trash, arrow cursor.  Copland relocates the framebuffer to physical
--- $100000 by clearing HMC config bit 33, so this golden is also the regression
--- test for the moved scan base (ariel.c). The Finder is idle by ~8.5 G
+-- $100000 by clearing HMC config bit 33, so this golden also tests the moved
+-- scan base (ariel.c). The Finder is idle by ~8.5 G
 -- instructions; wait_stable settles the frame.
 local function row_copland_desktop()
     boot_image(img, true)

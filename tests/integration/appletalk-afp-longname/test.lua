@@ -5,13 +5,12 @@
 -- appletalk-afp does, lists it by name and copies the long-named file to the
 -- local disk.
 --
--- Measured first (2026-09-24): with names sent whole, the Finder listed the
--- 40-character name, then the copy stopped with "The file ... couldn't be
--- written and was skipped (unknown error)" -- HFS cannot create the name --
--- while the 31-character control copied.  So the server now sends a longer
--- name as its first bytes and "#<CNID>", 31 in all, and maps that back; this
--- row pins that the copy goes through.  System 7 was not measured here: no row
--- mounts AFP from it.
+-- With names sent whole, the Finder lists the 40-character name, then the
+-- copy stops with "The file ... couldn't be written and was skipped (unknown
+-- error)" -- HFS cannot create the name -- while the 31-character control
+-- copies.  So the server sends a longer name as its first bytes and
+-- "#<CNID>", 31 in all, and maps that back; this row pins that the copy goes
+-- through.  System 7 is not measured here: no row mounts AFP from it.
 --
 -- Mouse coordinates are Mac global (512x342); budgets are instruction-exact.
 

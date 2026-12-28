@@ -153,8 +153,8 @@ machine.scheduler.run(50000000)
 -- --- 3. Repeated discovery -------------------------------------------------
 
 -- Three browses back to back.  Each one is an NBP lookup plus a full ADSP
--- connection per machine, opened and closed — the churn that used to wedge
--- the SCC receive queue after the first exchange.
+-- connection per machine, opened and closed — churn that must not wedge the
+-- SCC receive queue after the first exchange.
 for round = 0, 2 do
 appletalk.ppc.browse()
 machine.scheduler.run(30000000)

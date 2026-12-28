@@ -63,8 +63,8 @@ mac.wait_mouse_taken(100000000)
 machine.scheduler.run(40000000)
 
 -- Faster.  The status, polled through the job, goes from idle to printing
--- once and back to idle once (E5-03: the driver's status query used to read
--- as a job printing, then idle, then the real job printing again).
+-- once and back to idle once (the driver's status query is not a job
+-- printing).
 print_directory(227)
 local states, last = {}, nil
 for _ = 1, 200 do

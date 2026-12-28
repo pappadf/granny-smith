@@ -102,7 +102,7 @@ local c0 = machine.scheduler.cycles
 local hz = machine.scheduler.frequency
 
 -- Run until the PDF exists, for at most 90 s of guest time -- long enough for
--- the slow path to finish too, so a regression reports its time, not a hang.
+-- the slow path to finish too, so a slow print reports its time, not a hang.
 local n = 0
 while appletalk.printer.documents == 0 and (machine.scheduler.cycles - c0) < 90 * hz do
     machine.scheduler.run(2000000)

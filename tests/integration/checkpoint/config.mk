@@ -19,11 +19,10 @@ TEST_ROM := roms/plus-v3-4d1f8172.rom
 # Two-step custom runner (save process + restore process).
 TEST_RUNNER := run.sh
 
-# Media: system_6_0_8_20mb_8_24gc.img, not hd1.zip. Verified 2026-07-27:
-# hd1 is the same System 6.0.8 at the same 21,411,840-byte ST225N geometry,
-# and the GC image's System Folder is a strict superset (AppleShare
-# included), so every geometry/catalog assert holds unchanged — and this
-# removes the suite's last TEST_SETUP unzip.
+# Media: system_6_0_8_20mb_8_24gc.img, not hd1.zip: hd1 is the same System
+# 6.0.8 at the same 21,411,840-byte ST225N geometry, and the GC image's
+# System Folder is a strict superset (AppleShare included), so every
+# geometry/catalog assert holds, with no TEST_SETUP unzip.
 # Copy the SCSI HD image and the floppy into the results directory:
 # both stay out of tests/data so the originals are never touched.
 TEST_SETUP := cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(TEST_RESULTS_DIR)/hd.img" && cp $(TEST_DATA)/systems/System_6_0_5.dsk $(TEST_RESULTS_DIR)/System_6_0_5.dsk

@@ -167,9 +167,8 @@ machine.restart()
 assert(machine.disk.pram_init(2, true, true), "pram_init failed")
 
 -- Boot to the clean Office System desktop (menu bar + Preferences / Wastebasket /
--- Clipboard / Disk icons).  This used to arrive at a "clock not set" note that the
--- row dismissed by warping onto OK and clicking; the COPS clock powers up at
--- 1 January 1984 now and the note does not appear.
+-- Clipboard / Disk icons).  The COPS clock powers up at 1 January 1984, so
+-- no "clock not set" note appears.
 mac.run_until_match("expected_desktop.png", 112000000, 5000000)
 mac.check("expected_desktop.png")
 

@@ -38,9 +38,8 @@ python3 "$ROOT/scripts/check-layering.py" || exit 1
 #      and offers files; core only content-matches among the offers.  (The
 #      "/opfs/" *persistence* heuristics in src/core/storage et al. are a
 #      separate is-this-path-durable concern, out of scope here.)
-#   2. no catalog-name→path joining anywhere in src/ — vrom_catalog_name was
-#      removed with the search; a reappearance means the name column leaked
-#      back into core.
+#   2. no catalog-name→path joining anywhere in src/ (vrom_catalog_name):
+#      the name column stays out of core.
 hits=$(grep -rnE '"(/opfs/|tests/data)' \
     "$ROOT/src/core/peripherals/nubus" "$ROOT/src/core/memory" "$ROOT/src/machines" 2>/dev/null || true)
 if [ -n "$hits" ]; then

@@ -133,9 +133,9 @@ assert(machine.cpu.mmu.translate(0x61000000).phys == 0x1780000, "L18: DMA window
 -- Cuda/PRAM/ADB init and the tick chain were proven live above; L17 pins
 -- the RATE: with the exact-rational 783.36 kHz VIA scaling, Ticks must
 -- advance at 60.15 Hz of emulated time over the ~2 s window below (the
--- ±10-tick band allows interrupt-service jitter, not clock error — the
--- old rounded divisor sat 0.5% off and a real regression lands far
--- outside), and the tick handler's Time accumulation follows.  The Cuda
+-- ±10-tick band allows interrupt-service jitter, not clock error — a
+-- rounded divisor 0.5% off lands far outside), and the tick handler's Time
+-- accumulation follows.  The Cuda
 -- RDTIME sync itself happens post-SCSI-scan; Time counts from 0 until
 -- then.  machine.debug.mac reads are stop-context-free (the user-view translate
 -- hook), so no re-park is needed after the run.

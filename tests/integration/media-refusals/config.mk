@@ -1,10 +1,9 @@
 # Integration test: media a machine cannot use are refused (decisions 8, 9).
 #
-# A 1.4 MB disk is refused by a Plus's 800K drive with the reason (it used to
-# go in, and the Mac ejected it: E1-11); the running machine's ROM cannot be
-# deleted or moved (E4-01); a hard disk comes out of its bay while the
-# machine is being configured, and is refused once the machine has run
-# (E4-07: unmounting the startup disk under the Mac crashed it).
+# A 1.4 MB disk is refused by a Plus's 800K drive with the reason; the
+# running machine's ROM cannot be deleted or moved; a hard disk comes out of
+# its bay while the machine is being configured, and is refused once the
+# machine has run (unmounting the startup disk under the Mac crashes it).
 
 TEST_NAME := Media refusals
 TEST_DESC := 1.4 MB disk refused by an 800K drive; the running ROM is not deleted or moved; a hard disk stays in once the machine has run

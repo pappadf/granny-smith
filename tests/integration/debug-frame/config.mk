@@ -1,7 +1,7 @@
 # Integration test: machine.debug.frame on every CPU architecture,
 # and the same frame on machine.cpu and the AV DSP3210.
-# The web Debug view renders from machine.debug.frame; it used to read the 68K
-# cpu_t and failed on every PowerPC machine.  This row boots one machine per
+# The web Debug view renders from machine.debug.frame, so it must work on
+# every architecture, not just the 68K's cpu_t.  This row boots one machine per
 # CPU family and checks the frame's contract on each.
 
 TEST_NAME := machine.debug.frame on every CPU family

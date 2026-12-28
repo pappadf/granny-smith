@@ -10,8 +10,7 @@
 # and the next row starts a stride further on.  The sources: the Quadra
 # 700's DAFB (machine.video), the SE/30's built-in video (a NuBus pseudo-card
 # in slot $E) and the 7500's Control (machine.video and its PCI slot node).
-# The Mach64 GX, a card whose base used to be a VRAM byte offset, is pinned
-# the same way in tnt-pci-mach64.
+# The Mach64 GX is pinned the same way in tnt-pci-mach64.
 
 TEST_NAME := Framebuffer base meaning
 TEST_DESC := framebuffer.base is the guest physical address of the first displayed byte on DAFB, SE/30 video and Control

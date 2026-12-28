@@ -44,7 +44,7 @@ assert(machine.debug.breakpoints[3].addr == 0x400400)
 assert(machine.debug.breakpoints[3].condition == "machine.cpu.d0 == 0")
 
 -- A condition that does not parse is refused, with the parser's reason, and
--- nothing is added (it used to be stored and read as true at every hit).
+-- nothing is added (stored, it would read as true at every hit).
 assert(not gs.ok(function() return machine.debug.breakpoints.add(0x400500, "((( nonsense") end), "an invalid condition must be refused")
 assert(#machine.debug.breakpoints.entries == 3, "a refused add added a breakpoint")
 -- Checking a condition evaluates nothing: this one would clear the list.
@@ -55,11 +55,10 @@ assert(#machine.debug.breakpoints.entries == 3, "adding the condition evaluated 
 echo(F"${machine.debug.breakpoints.clear()}")
 echo(F"${#machine.debug.breakpoints.entries} breakpoints")
 
--- --- Run-past-breakpoint (regression: "not stuck after hitting one") --------
--- The legacy web UI's debug.spec.ts pinned that after a breakpoint is hit,
--- a subsequent run advances PAST it instead of re-triggering on the same PC
--- and stalling. That command layer is gone; this reproduces the guard on the
--- object model. Two early-ROM addresses the Plus reaches deterministically.
+-- --- Run-past-breakpoint ("not stuck after hitting one") ------------------
+-- After a breakpoint is hit, a subsequent run advances PAST it instead of
+-- re-triggering on the same PC and stalling. Two early-ROM addresses the
+-- Plus reaches deterministically.
 echo(F"${machine.debug.breakpoints.add(0x4007ba)}")
 machine.scheduler.run()
 assert(machine.cpu.pc == 0x4007ba, "run did not stop at the first breakpoint")
@@ -72,9 +71,9 @@ echo(F"${machine.debug.breakpoints.clear()}")
 -- A breakpoint set at the PC the machine is stopped on is stepped over, as a
 -- debugger resumes past one: the run stops at its next arrival.  Each later
 -- run resumes past it and stops at the very next arrival -- a PC logpoint at
--- the same address counts the arrivals, one per run.  The resume skip used
--- to linger until the next arrival, so the breakpoint fired only every other
--- time round a loop (two arrivals per run).
+-- the same address counts the arrivals, one per run (a resume skip that
+-- lingered until the next arrival would fire the breakpoint only every other
+-- time round a loop).
 machine.scheduler.run(3000000)
 local here = machine.cpu.pc
 local bp = machine.debug.breakpoints.add(here)

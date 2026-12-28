@@ -284,20 +284,11 @@ machine.screen.save(F"${vars.WORK_DIR}/post-floppy-state.png")
 -- SE/30 version of this floppy through the full sequence with
 -- machine.scheduler.run 7B.
 --
--- IIcx note (resolved 2026-05-14): an earlier session believed the
--- auto-reboot path "did not fire on IIcx" — the CPU sat in the ROM's
--- SCC error-dispatch loop at $40802EC0-$40803304, never updating
--- past "Testing RAM1...".  That was never a reset-path problem; it
--- was the emulator re-pinning MTemp/RawMouse/Mouse every millisecond
--- after a "global" move (a mechanism since removed), whose writes
--- overwrote the RAM-test verify patterns and tripped ROM POST's
--- pattern-mismatch error path.  A second, independent bug
--- had the ASC IRQ line wired to VIA2 CB1 without initialising CB1's
--- stored level, so its zero-init LOW meant the first ASC assertion
--- (active-low) produced no edge and MacTest reported a logic-board
--- failure; asc.c now drives CB1 to its idle HIGH in asc_set_via.
--- With both fixes the destructive phase completes, GLU resets the
--- machine, and MacTest re-boots to the "All selected tests have
+-- The destructive phase needs the RAM untouched by the host (no mouse
+-- globals re-pinned during the RAM test, whose verify patterns they would
+-- overwrite) and the ASC's VIA2 CB1 line at its idle HIGH (so the first
+-- ASC assertion, active-low, is an edge).  Then it completes, GLU resets
+-- the machine, and MacTest re-boots to the "All selected tests have
 -- passed" success screen.
 machine.scheduler.run(4000000000)
 machine.screen.save(F"${vars.WORK_DIR}/ram-running.png")

@@ -30,8 +30,7 @@ assert(machine.nubus.slot[10].empty == true, "socket $A is empty")
 assert(not gs.ok(function() return machine.nubus.slot[10].card.id end), "an empty socket has no card node")
 
 -- --- A log line written while a machine is built carries the running
--- machine's PC and instruction count; it used to reach for the machine
--- under construction and stop on the construction assert. ---
+-- machine's PC and instruction count, not the machine under construction. ---
 log.set{class = "machine", level = 2, ts = true, pc = true}
 log.set{class = "nubus_slot", level = 1, ts = true, pc = true}
 assert(machine.boot{model = "iicx", rom = vars.ROM}, "a boot with decorated construction logs")
@@ -56,7 +55,7 @@ assert(machine.id == "iicx", "a rejected ROM left the running machine alone")
 assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.ROM, vrom = "../../data/roms/plus-v3-4d1f8172.rom"} end), "non-vROM vrom= must be rejected")
 assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.ROM, video_card = "nonesuch"} end), "unknown card id must be rejected")
 -- A real card that fits no slot of this model (the IIci's built-in RBV video
--- on a IIcx) is rejected too: seated nowhere, it used to boot the default
+-- on a IIcx) is rejected too: seated nowhere, it would boot the default
 -- display and leave the row that named it testing something else.
 assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.ROM, video_card = "builtin_rbv_video"} end), "a card that fits no slot must be rejected")
 -- A built-in slot takes its own card, never just any on-board video: another
@@ -197,12 +196,12 @@ assert(machine.screen.source.width == 640, "default strap: the built-in 640x480"
 assert(checkpoint.load(F"${vars.WORK_DIR}/monitor.checkpoint"), "checkpoint load (pm7100)")
 assert(machine.screen.source == nil, "restored machine has no built-in screen")
 
--- --- A model change carries nothing (the v0.8.0 staging regression). ---
+-- --- A model change carries nothing. ---
 -- video_card / video_mode / video_sense / vrom name a card in a slot, so
--- they describe the model they were captured on and no other.  Under the
--- old inheritance rule they followed the user onto a machine that could not
--- host them: booting an SE/30 (or IIcx) and then a 660AV in one session
--- failed with "model 'q660av' has no NuBus slots for video_card 'se30'".
+-- they describe the model they were captured on and no other: carried over,
+-- they would follow the user onto a machine that cannot host them (an
+-- SE/30, then a 660AV, in one session: "model 'q660av' has no NuBus slots
+-- for video_card 'se30'").
 -- The AV machines declare no NuBus slots at all, so they are the strict case.
 machine.boot{model = "iicx", rom = vars.ROM, video_card = "824gc"}
 assert(machine.nubus.slot[9].card.id == "824gc", "precondition: the machine has the card")

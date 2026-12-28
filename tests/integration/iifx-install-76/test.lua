@@ -43,11 +43,11 @@
 -- is the one system variant whose transitive closure excludes it, which is why
 -- this test selects it and leaves every other category unchecked.
 --
--- The swap after "Install 1" is the regression point for the SWIM IOP 24-bit
--- DMA-address strip (swim_host_dma_ptr in src/core/peripherals/iop_swim.c): before
--- it, the Installer's read of a locked-handle buffer ($80xxxxxx master pointer)
--- came back paramErr and the guest gave up with "An error occurred while trying
--- to complete the installation."
+-- The swap after "Install 1" exercises the SWIM IOP 24-bit DMA-address strip
+-- (swim_host_dma_ptr in src/core/peripherals/iop_swim.c): the Installer reads
+-- into a locked-handle buffer ($80xxxxxx master pointer), and without the
+-- strip the read would come back paramErr and the guest would give up with
+-- "An error occurred while trying to complete the installation."
 --
 -- Mouse geometry is in screen ("global") pixels at 640x480.
 
@@ -277,10 +277,9 @@ end
 -- raises a modal "… is the wrong disk" alert instead of being read — and every
 -- step is pinned here by its own reference screenshot.
 --
--- "Install 2" is the read that used to fail: the Installer's buffer is a locked
--- handle ($80xxxxxx master pointer) and the IOP DMA path must strip the flag
--- byte in 24-bit mode.  Before the strip the read came back paramErr, the
--- Installer asked for "Install 1" again and then gave up.
+-- "Install 2" is the read that needs the strip: the Installer's buffer is a
+-- locked handle ($80xxxxxx master pointer) and the IOP DMA path must strip
+-- the flag byte in 24-bit mode.
 hand_over(2)
 -- Disks 2-5 carry the System file's pieces ("System Orts", "System Morsels",
 -- "System Tidbits", "More System Tidbits"); 6 upwards are Installation Tomes.
@@ -297,8 +296,7 @@ hand_over(17)
 hand_over(18)
 hand_over(19)
 -- Finally the Installer asks for its own disk back to write "Install 1:System"
--- ("Updating disk…").  Handing back a volume it previously ejected is the step
--- the old Easy Install run never reached.
+-- ("Updating disk…"), a volume it ejected earlier.
 hand_over(1)
 
 -- --- Part 4: the Installer reports success, and the result boots -------------

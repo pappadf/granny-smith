@@ -108,8 +108,8 @@ end
 -- That pairing is unusually good evidence, and it is the whole reason this
 -- row exists.  Two entirely unrelated software stacks exercise one hardware
 -- model: anything the model gets wrong that both stacks tolerate is genuinely
--- invisible, and anything only one of them tolerates shows up here rather
--- than in a bug report.  It is also the fallback when AIX misbehaves and
+-- invisible, and anything only one of them tolerates shows up here.  It is
+-- also the fallback when AIX misbehaves and
 -- there is no source to disassemble: a device can be cross-examined through a
 -- stack we do understand.
 --
@@ -168,7 +168,7 @@ end
 -- (sense on Handshake bit 3, head select without a sense read, whole-track
 -- continuous transfers), so this is the row that pins the shared SWIM3
 -- model's behaviour under a second driver — see
--- docs/internals/core/peripherals/swim3.md and docs/internals/machines/tnt/tnt.md.
+-- docs/internals/core/peripherals/swim3.md and docs/internals/machines/tnt/ans500.md §2.
 local function row_ans500_diag_floppy()
     -- Two cold boots, like the AIX rows' two: POST caches the DIMM sizes it
     -- found in NVRAM ($1048 + 8k), but Open Firmware wipes that area when it
@@ -229,7 +229,8 @@ local function row_ans500_diag_floppy()
     -- (PIO and DBDMA loopbacks) and the 54M30 -- and "4" lists what failed.
     -- The one line it lists is the SDLC DMA loopback, whose last byte the
     -- real chip delivers as $28 where the model delivers the data byte
-    -- (docs/internals/machines/tnt/tnt.md, "The diagnostic utility"); everything else
+    -- (docs/internals/machines/tnt/ans500.md §2, "The diagnostic utility";
+    -- grand_central.md §7); everything else
     -- passes.
     -- The test takes ~6 G instructions and ends on its own result screen: a
     -- golden of that screen (captured after the full budget and a settle) is

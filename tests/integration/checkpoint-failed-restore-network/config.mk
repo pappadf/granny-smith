@@ -1,12 +1,11 @@
 # Integration test: a restore that fails validation leaves the running
 # machine's network presence untouched.
 #
-# A restore used to build the new machine beside the running one: the
-# network ImageWriter claimed the process-wide LocalTalk publication from its
-# constructor, and when the build then failed its teardown withdrew the
-# running machine's NBP name, so the guest could no longer find the printer.
-# A restore now validates first, and destroys the running machine only once
-# the checkpoint has passed.
+# A restore validates first, and destroys the running machine only once the
+# checkpoint has passed: a new machine built beside the running one would
+# claim the process-wide LocalTalk publication (the network ImageWriter's
+# constructor), and a failed build's teardown would withdraw the running
+# machine's NBP name, so the guest could no longer find the printer.
 
 TEST_NAME := A failed restore keeps the AppleTalk ImageWriter published
 TEST_DESC := Plus: a checkpoint cut short fails to load; Virtual ImageWriter must still be in NBP

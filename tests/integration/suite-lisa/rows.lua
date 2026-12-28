@@ -33,12 +33,7 @@ function row_lisa_los31_profile()
     -- Seed the parameter memory before the ROM reads it at startup, IN THE
     -- MODEL -- BootVol=2 (the parallel-port ProFile) and a deliberately
     -- non-verifying checksum, i.e. a machine whose battery was just replaced.
-    --
-    -- This used to load a 64-byte file that tests/integration/suite-lisa/
-    -- seed_pram.py synthesised at make time: 90 lines of Python outside the
-    -- emulator that reimplemented the ROM's own VFYCHKSM checksum and packed the
-    -- device-configuration table by hand.  The store is now synthesised by the
-    -- device model that owns it.
+    -- The store is synthesised by the device model that owns it.
     assert(machine.disk.pram_init(2, false), "pram_init failed")
 
     -- The ROM reads PRAM -> BootVol=2 -> PROBOOT the ProFile -> loader -> SYSTEM.OS;
@@ -47,13 +42,8 @@ function row_lisa_los31_profile()
     -- to the clean Office System desktop: the menu bar (Desk / File-Print / Edit /
     -- Housekeeping) with the Preferences / Wastebasket / Clipboard / Disk icons.
     --
-    -- Until 2026-09-21 it booted to a "Lisa clock/calendar is not set properly" note
-    -- instead, because the COPS clock read all zeros -- not merely unset but impossible,
-    -- since day-of-year is 1-based and year 0 is 1980, below the Office System's floor.
-    -- This row dismissed it by warping the cursor onto the OK button and clicking.  The
-    -- COPS clock powers up at 1 January 1984 now, so there is no note and nothing to
-    -- dismiss; the golden is the same desktop, differing only in where the cursor is
-    -- parked.
+    -- The COPS clock powers up at 1 January 1984, so there is no "Lisa
+    -- clock/calendar is not set properly" note to dismiss.
     mac.run_until_match("goldens/lisa-los3.1-720x364x1-office.png", 112000000, 5000000)
     mac.check("goldens/lisa-los3.1-720x364x1-office.png")
     -- Not Mac OS: no MMU32Bit global to report (report_row_foreign); the
@@ -149,12 +139,7 @@ function row_lisa_xenix_hdinit()
 
     -- (§1.5.2) Type "hdinit" + RETURN.
     --
-    -- One call, and it is the end-to-end proof for two changes at once.
-    -- This used to be twelve lines of hand-assembled COPS bytes, because
-    -- lisa_input_key took only "0xNN" and dropped the key-up leg; then six
-    -- keyboard.press calls by name; and now keyboard.type, which until
-    -- 2026-09-21 answered "the machine has no keyboard" anywhere but an ADB
-    -- Mac.  Each step was drift, not hardware.
+    -- One call: keyboard.type works on the Lisa as on an ADB Mac.
     --
     -- What it exercises: ASCII resolves to ADB keycodes, those translate to
     -- COPS keycodes through the boot ROM's own key table, and the transitions
@@ -163,11 +148,10 @@ function row_lisa_xenix_hdinit()
     -- characters = 14 bytes, inside the keyboard.type budget.
     machine.input.keyboard.type("hdinit\n")
     machine.scheduler.run(34000000)
-    -- A line over the budget is refused rather than half-typed.  The Lisa
-    -- used to have a 24-byte budget of its own, sized as if a whole line sat
-    -- in the 32-byte COPS FIFO at once; the transitions are paced 4 ms apart
-    -- and the OS drains each byte as it arrives, so it takes the default 96
-    -- bytes now (lisa.c).  49 characters is 98 bytes: refused.
+    -- A line over the budget is refused rather than half-typed.  The
+    -- transitions are paced 4 ms apart and the OS drains each byte as it
+    -- arrives, so the Lisa takes the default 96 bytes (lisa.c), not a budget
+    -- sized to the 32-byte COPS FIFO.  49 characters is 98 bytes: refused.
     assert(not gs.ok(function() return machine.input.keyboard.type("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw") end), "the Lisa accepted a line over the keyboard.type budget")
     -- "WARNING: ... Do you want to continue <y/n>?"
     mac.check("goldens/lisa-xenix3.0-720x364x1-hdinit-continue.png")
@@ -379,7 +363,7 @@ function row_xl_macworks_boot()
     assert(machine.debug.mac.atrap(0xA022) == "_NewHandle", "no Macintosh trap names under MacWorks")
     assert(machine.debug.mac.os, "MacWorks runs Mac OS, but machine.debug.mac.os is false")
     -- The absolute mouse move steers the Macintosh cursor (the Mouse global,
-    -- v then h) under MacWorks; it used to read the LOS cursor and do nothing.
+    -- v then h) under MacWorks, not the LOS cursor.
     gs.lisa.mouse_to(300, 200)
     machine.scheduler.run(10000000)
     local mw_mouse = machine.debug.mac.globals.read("Mouse")
@@ -429,17 +413,14 @@ function row_xl_no_media()
 end
 
 -- ---- lisa-checkpoint --------------------------------------------------------
--- The Lisa/XL family had no checkpoint round-trip anywhere in the tree.  Neither
--- did the IIfx, and the IIfx's turned out to be broken -- its save wrote
--- asc -> adb -> floppy while its init restored asc -> floppy -> adb, and the
--- stream is positional with no per-block tag, so the blocks cross-loaded.
--- Nothing existed to catch it.  This row is the Lisa's guard against the same
--- class of mistake: the family serialises a segment MMU, COPS, its own FDC and
--- the ProFile parallel port, none of which was ever save/restore tested.
+-- The checkpoint stream is positional with no per-block tag, so save and
+-- restore must take the blocks in the same order.  This row is the Lisa's
+-- guard against that class of mistake: the family serialises a segment MMU,
+-- COPS, its own FDC and the ProFile parallel port.
 --
 -- Deliberately lean, and no golden.  A positional-stream mismatch fails at
 -- LOAD with a size error naming both sites -- it does not need a booted OS to
--- surface, which is exactly how the IIfx bug was found.  Booting LOS here would
+-- surface.  Booting LOS here would
 -- mean duplicating the ProFile + PRAM setup lisa-los31-profile carries, for a
 -- stronger raster oracle than this row's purpose needs.  If the Lisa ever grows
 -- a state bug that only a running OS reveals, that is the row to extend.
@@ -453,12 +434,10 @@ function row_lisa_checkpoint()
     -- passed against a checkpoint that was a literal no-op on both sides.
     -- Saving from a mapped state is what makes the round trip observable.
     machine.scheduler.run(60000000)
-    -- Put COPS state in the machine BEFORE saving.  Until 2026-09-21
-    -- cops_checkpoint was a no-op, so a restored Lisa came up with an empty
-    -- response FIFO and the mouse disabled --
-    -- and this row could not see it, because it saved a COPS that had never
-    -- been touched.  A keypress and a mouse delta are enough to make the FIFO
-    -- and the accumulated deltas non-empty at save time.
+    -- Put COPS state in the machine BEFORE saving, so the row sees whether
+    -- the response FIFO and the mouse survive (a COPS never touched would
+    -- look the same either way).  A keypress and a mouse delta are enough to
+    -- make the FIFO and the accumulated deltas non-empty at save time.
     machine.input.keyboard.raw(0xEB)
     machine.input.mouse.move(40, 24)
     machine.scheduler.run(2000000)

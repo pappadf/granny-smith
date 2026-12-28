@@ -5,13 +5,11 @@
 -- and initializes the blank drive — verifying the guest OS reports the format
 -- succeeded.
 --
--- Regression guard for the NCR 5380 BLIND-vs-DRQ primer-gate fix: HD SC Setup's
--- HFS volume-init writes zero-filled bitmap / B-tree blocks whose first byte is
--- $00 via Mac OS's DRQ pseudo-DMA. Before the fix the primer-slot gate (meant
--- only for A/UX's BLIND-window CLR.B primer) dropped that leading $00, corrupted
--- every such block, and the format aborted with "unable to mount volume". Here
--- the 5380 is reached through the MDU rather than GLUE, so the same guard covers
--- a second bus path.
+-- HD SC Setup's HFS volume-init writes zero-filled bitmap / B-tree blocks
+-- whose first byte is $00 via Mac OS's DRQ pseudo-DMA; a dropped leading $00
+-- (A/UX's BLIND-window CLR.B primer is not that) would corrupt every such
+-- block, and the format would abort with "unable to mount volume". Here the
+-- 5380 is reached through the MDU rather than GLUE, a second bus path.
 --
 -- EVERY WAIT IS A CONDITION. The IIcx original ran this flow on fixed
 -- instruction budgets tuned to that host; re-hosted unchanged, its first budget

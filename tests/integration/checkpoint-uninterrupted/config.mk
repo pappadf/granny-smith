@@ -11,7 +11,7 @@
 # difference is state the checkpoint does not carry.  R3 and R4 must be
 # identical.  Both runs save at the same points with consolidated saves.
 #
-# On today's structure several models differ.  expected-differences lists
+# Several models differ.  expected-differences lists
 # them, one "<model> <N>" per line, and "roundtrip <model> <N>" for an
 # unstable round trip; the list must shrink to nothing.  A
 # model that differs and is not listed fails the test, and so does a listed

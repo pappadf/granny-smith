@@ -180,9 +180,8 @@ end
 -- Frames are asserted BEFORE the compare so a window-length change reports
 -- as such instead of as an opaque waveform mismatch — but only on the verify
 -- path. REGEN echoes the count it captured rather than asserting it, because
--- the whole reason to REGEN a re-hosted row is that the old count no longer
--- holds. Existing chime rows still stop/assert/match by hand; they can adopt
--- this as they are touched.
+-- a re-hosted row is REGENerated precisely because the count changes. Some
+-- chime rows stop/assert/match by hand instead.
 function M.check_sound(ref, want_frames)
   if M.REGEN_MODE == "1" then
     M.role('sound').capture.stop(ref)
@@ -574,8 +573,8 @@ function M.double_click(x, y)
   M.wait_mouse_taken(100000000)
 end
 
--- The fixed-tick click and double click click() and double_click() used to
--- be (20 ticks after the move, 4 held, 6 after), for rows whose capture is
+-- A fixed-tick click and double click (20 ticks after the move, 4 held, 6
+-- after), for rows whose capture is
 -- pinned to the boot's exact timeline -- the speech-recognition rows, where
 -- which take the recognizer lands moves with any change to it.
 function M.click_fixed(x, y)
@@ -604,8 +603,7 @@ end
 -- a stability wait, deliberately: the About box's memory figures
 -- update live when another heap is active (e.g. a control panel DA
 -- open), so the screen may never settle — determinism makes the fixed
--- instant phase-exact instead. Byte-identical dance previously pasted
--- into the three Quadra HD tests.
+-- instant phase-exact instead. Shared by the three Quadra HD tests.
 function M.about_box()
   -- The first warp after a boot is swallowed, so step on a neutral spot
   -- before aiming at the menu title. Tick counts are deliberately
@@ -626,8 +624,8 @@ function M.about_box()
 end
 
 -- Same choreography for machines with a QUADRATURE mouse (Plus, and any
--- pre-ADB model): the moves must NOT use "global". Measured 2026-07-28 —
--- with a global warp the Menu Manager highlights the item but the release
+-- pre-ADB model): the moves must NOT use "global": with a global warp the
+-- Menu Manager highlights the item but the release
 -- never commits the selection, so the About window never opens; plain
 -- positional moves work. Rows on ADB machines use about_box() above.
 function M.about_box_quad()
@@ -667,7 +665,7 @@ function M.assert_addr(want32)
   local m = machine.debug.mac.globals.read("MMU32Bit")
   -- A value outside {0,1} means the guest never wrote the global — in
   -- practice the machine did not finish booting, and the byte is
-  -- uninitialised memory. (Measured 2026-07-28: a IIci at 5 MB reads
+  -- uninitialised memory. (A IIci at 5 MB reads
   -- $6D here, which is a byte of the $DB6DB6DB uninitialised pattern
   -- MemTop shows too; the machine never completes POST below 8 MB.)
   -- Fail with the raw byte rather than silently reading garbage as an

@@ -2,11 +2,10 @@
 # headless.
 #
 # Registering a machine, the quick checkpoint, clearing it and finding media
-# in a directory are file work in core, the same on every platform.  They
-# used to exist only in the wasm platform, behind weak stubs that told
-# headless "only supported in the WASM build", so nothing could test them
-# outside a browser.  What really is browser-only -- handing a file to the
-# browser as a download -- now says "not supported on this platform".
+# in a directory are file work in core, the same on every platform, so they
+# are tested here outside a browser.  What really is browser-only -- handing
+# a file to the browser as a download -- says "not supported on this
+# platform".
 
 TEST_NAME := Checkpoint platform seam
 TEST_DESC := machine.register, checkpoint.snapshot/probe/clear and files.find_media work headless; clear drops stale image deltas and keeps live ones; download says it is not supported

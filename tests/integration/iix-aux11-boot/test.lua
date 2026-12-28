@@ -29,8 +29,8 @@ local function row_iix_aux11()
     -- sash's Standalone Shell window: measured at under 0.3 G instructions.
     -- The text caret after the prompt blinks, and which phase a 50 M step
     -- lands on moves with any change in boot timing (the Start Manager's
-    -- startup-drive wait, which now runs with the disk in the startup bay,
-    -- moved it to "on" at every poll), so the caret's cell is left out.
+    -- startup-drive wait, with the disk in the startup bay, puts it "on" at
+    -- every poll), so the caret's cell is left out.
     mac.run_until_match_ex("sash.png", 90, 100, 106, 116, 1500000000, 50000000)
     mac.check_ex("sash.png", 90, 100, 106, 116)
 
