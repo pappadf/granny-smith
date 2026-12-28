@@ -28,7 +28,17 @@ CL-GD543X/4X Technical Reference Manual*, 4th ed., sections 4.14-4.20).
 ## 1. Registers the model decodes
 
 Both I/O windows (BAR1, indexed by the port's low byte, and the legacy block)
-reach one register file (`io_read8` / `io_write8`):
+reach one register file (`io_read8` / `io_write8`).
+
+The legacy block `$3B0`-`$3DF` is a strapped decode
+(`pci_device_add_fixed_region`), not a BAR. The Alpine enables relocatable
+I/O only when a pull-down is fitted on MD51 ("Enable Offset", TRM §4.19),
+and this board fits none, so the part answers the fixed VGA ports. Open
+Firmware still sizes and assigns BAR1 (it lands at `$00010000`, above the 16
+bits a Bandit drives), but every real access goes to the fixed addresses.
+Without the fixed decode the firmware's write to `$3C4` takes a recoverable
+transfer error, and the machine check that follows stops device
+installation.
 
 - **Sequencer** `$3C4`/`$3C5`, **CRTC** `$3D4`/`$3D5`, **graphics** `$3CE`/`$3CF`:
   index/data pairs, store and read back. A data write re-derives the mode.
@@ -46,6 +56,23 @@ reach one register file (`io_read8` / `io_write8`):
   1/60 s frame of emulated time, from the scheduler's cycle count
   (`status1_value`), so a wait-for-retrace loop ends and a run stays
   deterministic.
+
+- **Miscellaneous Output**: written at `$3C2`, read back at `$3CC`. Bit 0
+  selects the colour (`$3D4`/`$3D5`) or monochrome (`$3B4`/`$3B5`) CRTC pair,
+  and a driver reads `$3CC` to learn which pair to use. The model folds the
+  monochrome pair onto the colour one whatever bit 0 says, so software that
+  never writes `$3C2` (and so reads zero from `$3CC` and goes to the
+  monochrome addresses) still reaches the CRTC.
+
+Three registers do not behave like storage, and a driver that has to *find*
+the chip reads them (Windows NT's `cirrus.sys` does, and `SR15`, before it
+claims the adapter):
+
+| Register | Behaviour | Why a driver cares |
+|---|---|---|
+| `SR06` | writing `$12` unlocks the extensions and reads back `$12`; any other value locks them and reads back `$0F` | the round trip is the presence test |
+| `CR27` | read-only `$A0`: bits 7:2 the device (CL-GD5430, agreeing with the `$00A0` PCI device ID), bits 1:0 the revision (0); a write is ignored | the chip ID, and which mode tables apply |
+| `SR15` | plain storage, reset 0: "Scratch Pad 3" (TRM §9.11), where a PC's video BIOS records the display memory in bits 3:0 (`2` = 1 MB) | `cirrus.sys` sizes its mode list from it and rejects every mode that does not fit; with no PC BIOS the register reads 0 until the OS writes it (powermac-nt-hal's mode-set writes 2) |
 
 Every other port stores the byte and reads it back.
 
