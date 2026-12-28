@@ -28,6 +28,7 @@
 
 import type { BlankDisk } from '@/bus/profile';
 import { sanitizeName } from './fileName';
+import { floppyFitRefusal } from './media';
 
 // `blank:` / `blank!:` (any case), then the spec.
 const BLANK_PREFIX = /^blank(!?):/i;
@@ -88,25 +89,30 @@ function specProblem(spec: string): string | null {
   return null;
 }
 
-// The floppy sizes, by what a link may spell them as.
-const FLOPPY_SIZES: Array<[string[], string]> = [
-  [['400k', '400kb'], '400K'],
-  [['800k', '800kb'], '800K'],
-  [['720k', '720kb'], '720K'],
-  [['1440k', '1440kb', '1.44mb', '1.4mb'], '1440K'],
+// The floppy sizes, by what a link may spell them as: files.create's size,
+// and the layout the disk will have (files.identify's `floppy`).
+const FLOPPY_SIZES: Array<{ names: string[]; size: string; layout: string }> = [
+  { names: ['400k', '400kb'], size: '400K', layout: 'gcr400' },
+  { names: ['800k', '800kb'], size: '800K', layout: 'gcr800' },
+  { names: ['720k', '720kb'], size: '720K', layout: 'mfm720' },
+  { names: ['1440k', '1440kb', '1.44mb', '1.4mb'], size: '1440K', layout: 'mfm1440' },
 ];
 
-// The plan for a blank floppy: one of the four floppy sizes.
-export function floppyBlankPlan(spec: string): BlankPlan {
+// The plan for a blank floppy: one of the four floppy sizes, and one a drive
+// of type `drive` ("400k", "800k", "hd"; empty when no drive is known) reads.
+export function floppyBlankPlan(spec: string, drive = ''): BlankPlan {
   const problem = specProblem(spec);
   if (problem) return { ok: false, reason: problem };
   const s = spec.toLowerCase().replace(/\s+/g, '');
-  const hit = FLOPPY_SIZES.find(([names]) => names.includes(s));
-  if (hit) return { ok: true, kind: 'floppy', size: hit[1], ext: '.dsk' };
-  return {
-    ok: false,
-    reason: `"${spec}" is not a floppy size; blank floppies are 400k, 800k, 720k or 1440k`,
-  };
+  const hit = FLOPPY_SIZES.find(({ names }) => names.includes(s));
+  if (!hit)
+    return {
+      ok: false,
+      reason: `"${spec}" is not a floppy size; blank floppies are 400k, 800k, 720k or 1440k`,
+    };
+  const unfit = floppyFitRefusal(hit.layout, drive);
+  if (unfit) return { ok: false, reason: `"${spec}" ${unfit}` };
+  return { ok: true, kind: 'floppy', size: hit.size, ext: '.dsk' };
 }
 
 // The ProFile size an entry of the bus's blank disks is (its name stem

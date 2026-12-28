@@ -15,6 +15,7 @@ import {
   identifyFile,
   identifyRom,
   identifyCardRom,
+  floppyDriveType,
   floppyFitRefusal,
   type MediaTypeId,
   type RomIdentity,
@@ -179,7 +180,7 @@ export async function noDriveFor(category: MediaTypeId, path: string): Promise<s
     const profile = layout ? await getActiveProfile().catch(() => null) : null;
     let why: string | null = null;
     for (let d = 0; d < count; d++) {
-      const type = profile?.floppies[d]?.types.find((t) => t.id !== 'none')?.id ?? '';
+      const type = floppyDriveType(profile, d);
       why = floppyFitRefusal(layout, type);
       if (!why) return null;
     }
@@ -223,7 +224,7 @@ export async function insertFloppy(
   const layout = await identifyFloppy(path).catch(() => '');
   const profile = layout ? await getActiveProfile().catch(() => null) : null;
   const unfit = (d: number): string | null => {
-    const type = profile?.floppies[d]?.types.find((t) => t.id !== 'none')?.id ?? '';
+    const type = floppyDriveType(profile, d);
     const why = floppyFitRefusal(layout, type);
     return why ? `${path.split('/').pop()} ${why}` : null;
   };

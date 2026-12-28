@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { pressHidesTooltip } from '@/lib/pressHidesTooltip';
 
   // A row of controls (role=toolbar).  `bar` is a full-width strip with its
   // own fill and bottom rule (the display toolbar); `inline` is a group
   // inside another header (the debug actions).  ←/→ (↑/↓ when vertical),
   // Home and End move focus between its enabled controls; Tab still
-  // reaches each of them.  `class` carries legacy hooks.
+  // reaches each of them.  A pressed control's tooltip hides until the
+  // pointer leaves it.  `class` carries legacy hooks.
   interface Props {
     label: string;
     variant?: 'bar' | 'inline';
@@ -54,6 +56,7 @@
   aria-label={label}
   aria-orientation={orientation}
   onkeydown={onKey}
+  {@attach pressHidesTooltip}
 >
   {@render children()}
 </div>
