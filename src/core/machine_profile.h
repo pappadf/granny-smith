@@ -301,6 +301,31 @@ void machine_build_destroy(struct config *cfg);
 // the family that builds it.
 struct pram_defaults; // rtc.h
 
+// One ROM a model boots, named by the ROM's content id (rom.h; the row in
+// rom_table.c), and the model's place among the models that ROM boots:
+// rank 0 is the model a caller gets when it names none (the headless rom=
+// alone), and rom.identify lists the ROM's models by rank.  The ranks of one
+// ROM's models are 0, 1, 2, ... with no gaps (the rom unit suite checks it).
+typedef struct profile_rom {
+    const char *id; // NULL ends an array
+    int rank;
+} profile_rom_t;
+
+// What one value of a scalar option (hw_profile_t.options) changes in the
+// profile: while option `option` has the value `value`, the machine's NuBus
+// slot table is `nubus_slots` and its board descriptor is `board`, in place
+// of the profile's own (NULL: the profile's own).  The table is the whole
+// slot table with that value -- the profile's slots and the ones the value
+// adds -- so the hardware an option brings (the Centris 660AV's NuBus
+// adapter card: a slot, and MUNI on the board) is data here, and every
+// reader of the configured profile (machine_profile_configure) sees it.
+typedef struct profile_option_tables {
+    const char *option; // an option id; NULL ends an array
+    const char *value; // one of its values
+    const struct nubus_slot_decl *nubus_slots;
+    const void *board;
+} profile_option_tables_t;
+
 typedef struct hw_profile {
     // Identity
     const char *name; // Human-readable, e.g. "Macintosh Plus"
@@ -329,6 +354,10 @@ typedef struct hw_profile {
     uint32_t ram_default; // Bytes
     uint32_t ram_max; // Bytes
     uint32_t rom_size;
+    // The ROMs the model boots, by content id: what rom.identify reports as
+    // the ROM's compatible models, and what machine.boot accepts.  Sentinel-
+    // terminated (id == NULL).
+    const profile_rom_t *roms;
 
     // RAM size choices for the configuration dialog, in KB.
     // Zero-terminated array; the last valid entry is followed by 0.
@@ -420,6 +449,9 @@ typedef struct hw_profile {
     // terminated; NULL for none.  Memory (from ram_options) and AppleTalk
     // (on every machine that seeds it into parameter memory) are added by the registry.
     const config_option_decl_t *options;
+    // The tables an option's value replaces (see profile_option_tables_t),
+    // NULL-option terminated; NULL for none.
+    const profile_option_tables_t *option_tables;
     // The storage buses (machine_config_decl.h), NULL-id terminated, and the
     // devices the default configuration puts on them.  The first hard disk
     // there is the default startup device.
@@ -491,6 +523,18 @@ typedef struct hw_profile {
 
 // Registry: find a machine profile by id (NULL if unknown).
 const hw_profile_t *machine_find(const char *id);
+
+// The profile as a configuration has it: `p` with the tables of each option
+// value the configuration chooses (option_tables) put in place of its own.
+// `option(ctx, id)` is the configuration's value of option `id`, NULL for the
+// option's default.  Returns `p` itself when no chosen value brings a table,
+// else `buf`, filled.  The machine is built from the configured profile and
+// keeps it as cfg->machine; catalog.profile describes the unconfigured one.
+const hw_profile_t *machine_profile_configure(const hw_profile_t *p,
+                                              const char *(*option)(const void *ctx, const char *id), const void *ctx,
+                                              hw_profile_t *buf);
+// machine_profile_configure with the options a machine description names.
+const hw_profile_t *machine_profile_configured(const hw_profile_t *p, const machine_desc_t *desc, hw_profile_t *buf);
 
 // True if `kb` is one of the RAM sizes the profile offers (ram_options).  The
 // one check a boot document's ram= and a restored checkpoint's size both pass.
