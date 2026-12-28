@@ -19,18 +19,26 @@ whole family.
 Sources beyond the shared page's: the Power Macintosh 8100 schematic set
 (051-0333 rev A, sheets 12 and 20).
 
-## Why the chip must exist even with no floppy
+## 1. Responsibilities & design
 
-Worth stating before anything else, because it cost a debugging session
-during the family's bring-up: **SWIM3 is load-bearing for any System boot,
-including a SCSI boot with no floppy media at all.**  With `$50F16000`
+**SWIM3 is load-bearing for any System boot, including a SCSI boot with no
+floppy media at all.**  With `$50F16000`
 unwired, the ROM `.Sony` driver's open fails its presence probe, tears
 down, and leaves `SonyVars` (`$134`) = −1 — and System 7.5 later
 dereferences `SonyVars−$C` unconditionally, producing a wild jump and a
 bomb a long way from the cause.  (The same is true of the TNT family and
-the Network Servers, which is why the shared model exists.)
+the Network Servers, which share the model.)
 
-## Decoding
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `pdm/swim3.c` | the PDM side: the AMIC decode and the AMIC floppy DMA channel |
+| `core/peripherals/swim3.c`, `swim3_xfer.c` | the shared chip and transfer engine ([swim3.md](../../core/peripherals/swim3.md)) |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Decoding
 
 (Reference: [swim3.md](../../../reference/hardware/swim3.md) §2.1 —
 the chip decodes only A0–A3, so the stride is board decode.)
@@ -53,7 +61,7 @@ The interrupt line is **pseudo-VIA2 device bit 5**, dispatched at 68k
 level 2 — *not* the AMIC DMA interrupt.  Which of the two paths a
 transfer ends on matters (below).
 
-## AMIC DMA
+### 3.2 AMIC DMA
 
 (Reference: [amic.md](../../../reference/machines/pdm/amic.md) §3.6 for
 the floppy channel, §3.3 for the DMA window.)
@@ -93,7 +101,7 @@ The three movers the shared engine is bound to (`pdm_amic_fd_dma_running`
 either direction; the channel does the address advance, the count and the
 completion interrupt.
 
-## What the driver does that the shared page describes generically
+### 3.3 What the driver does
 
 (Reference: [swim3.md](../../../reference/hardware/swim3.md) §4.1 for
 the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
@@ -116,7 +124,7 @@ the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
   answers on bit 3 for the drivers that read it there.
 - It never touches the Timer (it uses the Time Manager).
 
-## Machine seams
+### 3.4 Machine seams
 
 The AMIC's build makes the floppy object (`machine.board.amic.floppy`, of
 `floppy_class_for(FLOPPY_TYPE_SWIM3)`), cabling the profile's one drive — it
@@ -134,9 +142,26 @@ drive, the scheduler and the AMIC's floppy DMA once (`pdm_swim3_bind`); a
 restore loads the block over the chip as built and binds nothing.  The
 disk in the drive is the drive's image node's block ([checkpointing.md](../../core/checkpointing.md)).
 
-## Known gaps
+## 4. Object-model / shell surface
+
+The floppy is `machine.floppy`, with the drive's media verbs.
+
+## 5. Checkpointing
+
+The chip and the drive save their own blocks ([swim3.md](../../core/peripherals/swim3.md)).
+
+## 6. Testing
+
+`suite-pdm`'s floppy rows (mount, GCR 800K media, write and eject, format).
+
+## 7. Known debts
 
 - The AMIC floppy channel's "flush" bit (control bit 4) is a latch; its
   floppy-side behaviour is undocumented and the driver does not use it.
 - The shared page's gaps (precompensation, flux-timed copy protection,
   sense-change interrupts) apply here too.
+
+## 8. See also
+
+- [core/peripherals/swim3.md](../../core/peripherals/swim3.md)
+- [amic.md](amic.md), [macio.md](../ppc/macio.md) — the mac-io machines' SWIM3

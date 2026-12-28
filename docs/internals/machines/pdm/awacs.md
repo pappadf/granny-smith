@@ -15,7 +15,19 @@ below (§1.5 for the codec-family lineage).  The AV family's Singer
 (`av/singer.c`, `singer.md`) is the non-expanded face of the same codec
 spec and the structural template for the engine.
 
-## Register file (byte registers, offsets from `$50F14000`)
+## 1. Responsibilities & design
+
+`awacs.c` is the PDM's sound path behind AMIC: the codec's command port and the double-buffered output DMA engine, rendering into the shared host audio stream.
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `awacs.c` | the register file, the codec command port, the output engine |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Register file (byte registers, offsets from `$50F14000`)
 
 (Reference: [awacs.md](../../../reference/machines/pdm/awacs.md) §2.1–§2.9,
 register by register.)
@@ -33,7 +45,7 @@ register by register.)
 | `+$14` | input flags/enables (mirror layout of `+$18`); storage only. |
 | `+$18` | output flags (W1C, never read-to-clear): bit 6 = half 0 (`window+$10000`) complete, bit 7 = half 1 (`+$12000`), bit 5 = underrun/stopped; enables in bits 3:1 gate flags 7:5 with a shift of 4. |
 
-## Codec registers (behind the command port)
+### 3.2 Codec registers (behind the command port)
 
 (Reference: [awacs.md](../../../reference/machines/pdm/awacs.md) §2.10.)
 
@@ -42,7 +54,7 @@ bit 7 speaker mute honored), headphone attenuation (2), speaker
 attenuation (4 — bits 9:6 left, 3:0 right, 0 = loudest, −1.5 dB/step, the
 same ladder as Singer's; the chime volume law `(7−vol)×2` rides on it).
 
-## The output datapath
+### 3.3 The output datapath
 
 (Reference: [awacs.md](../../../reference/machines/pdm/awacs.md) §2.9 for
 the DMA window and buffer map, §3.3 for the engine, §4.2 for the boot
@@ -64,10 +76,27 @@ Everything is deterministic (a pure function of guest RAM and the event
 cadence), so `pdm-rom-ladder` matches the whole boot chime against a
 golden WAV sample-exactly.
 
-## Object surface
+## 4. Object-model / shell surface
 
 `machine.board.amic.sound`: `sample_rate`, `out_enabled`, `frames` (sample frames
 rendered), `peak` (loudest |sample| since power-on), `match` (golden-WAV
 compare) — plus the shared `machine.board.amic.sound.capture` sink.  The host stream
 opens at 44 100 Hz (the AWACS master-clock family rate), so a capture
 armed before the chime stays valid for golden matching.
+
+## 5. Checkpointing
+
+The sound block holds the register file, the codec registers and the engine's position; host audio is outside checkpoint scope.
+
+## 6. Testing
+
+`pdm-rom-ladder` (the boot chime against a golden WAV) and `suite-pdm`.
+
+## 7. Known debts
+
+- Sound input is not modelled.
+
+## 8. See also
+
+- [amic.md](amic.md), [pdm.md](pdm.md)
+- [davbus.md](../../core/peripherals/davbus.md) — the mac-io machines' AWACS face

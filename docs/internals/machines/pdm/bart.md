@@ -15,7 +15,21 @@ and `_HWPriv` selector 12 are the behavioral oracle.  Hardware reference:
 [bart.md](../../../reference/machines/pdm/bart.md), cited by section
 below.
 
-## Topology — the slots are `$B`/`$C`/`$D`
+## 1. Responsibilities & design
+
+BART is the 7100 and 8100's NuBus bridge (the 9150 adds slot `$A`): its `$F0000000` register file, the standard and super slot windows, and the recoverable faults an empty slot answers a Slot Manager probe with. The 6100's bridge is on a PDS adapter that is not modelled, so that machine has no bridge.
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `bart.c` | the register file and the slot windows (`PDM_BART_WINDOWS`) |
+| `first_nubus_slot` (`pdm.h`) | the board's first decoded slot |
+| `core/peripherals/nubus/` | the shared slots and cards |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Topology: slots `$B`/`$C`/`$D`
 
 (Reference: [bart.md](../../../reference/machines/pdm/bart.md) §1.4 for
 the slot numbering.)
@@ -34,12 +48,12 @@ any other empty slot.
 none.  Which cards fit a socket is computed from the card registry, not
 listed per machine (`nubus_card_fits_socket`).
 
-## What software sees
+### 3.2 What software sees
 
 (Reference: [bart.md](../../../reference/machines/pdm/bart.md) §2.1–§2.6
 for the registers, §3.1 and §3.4 for the decode and the windows.)
 
-### Registers (`$F0000000`, byte-wide)
+**Registers (`$F0000000`, byte-wide)**
 
 | Offset | Name | Behavior |
 |---|---|---|
@@ -52,7 +66,7 @@ for the registers, §3.1 and §3.4 for the decode and the windows.)
 Offsets from `$88` up fault: the chip's decode granularity above `$87` is
 unknown, so the window is kept minimal.
 
-### Windows
+**Windows**
 
 | Range | Meaning |
 |---|---|
@@ -67,7 +81,7 @@ beneath the slots' claims (`nubus_decode_claim`, the bridge object's), so a
 card's regions answer the pages they cover and everything left over faults,
 whatever order the two are registered in.
 
-## Faults are the contract
+### 3.3 Faults are the contract
 
 (Reference: [bart.md](../../../reference/machines/pdm/bart.md) §3.5 for
 the fault and timeout behaviour, §4.1 for the presence probe, §4.3 for the
@@ -101,7 +115,7 @@ by nobody; AMIC's 40 µs error there is documented as unrecoverable
 faulting: nothing in the ROM depends on that path, and a recoverable fault
 would be the wrong kind of failure.
 
-## Interrupts belong to AMIC, not BART
+### 3.4 Interrupts belong to AMIC, not BART
 
 (Reference: [bart.md](../../../reference/machines/pdm/bart.md) §3.6; the
 AMIC-side bank in
@@ -138,10 +152,27 @@ nanokernel reflects the interrupt into the 68k emulator, the level-2 RBV
 dispatch runs the card's driver, and the driver's acknowledgement drops the
 line — once per frame, all boot long.
 
-## Not modeled
+## 4. Object-model / shell surface
+
+`machine.nubus` (the slots and their cards).
+
+## 5. Checkpointing
+
+BART's block holds its register file; the cards save their own.
+
+## 6. Testing
+
+`suite-pdm`: `8100-75-24ac`, `8100-75-24ac-slot-b`, `pdm-nubus-empty`, `pdm-nubus-checkpoint`; `suite-wgs9150` (slot `$A`).
+
+## 7. Known debts
 
 Card DMA (a NuBus master reaching main memory through BART), BART 21's
 burst reads, the `_HWPriv` per-slot cacheability selectors, the 6100 PDS
 adapter, and any PDS video card in slot `$E`.  Every one of those faults or
 no-ops exactly as it does without the feature; no guest path this family
 runs depends on them.
+
+## 8. See also
+
+- [amic.md](amic.md), [pdm.md](pdm.md)
+- [core/peripherals/nubus/](../../core/peripherals/nubus)

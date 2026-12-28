@@ -12,7 +12,21 @@ shipping ROM's Sonora driver/PrimaryInit access idioms.  Hardware
 reference: [ariel.md](../../../reference/machines/pdm/ariel.md), cited by
 section below (§1.4 for the "Sonora with no VRAM" model).
 
-## Monitor sense
+## 1. Responsibilities & design
+
+The PDM's onboard video is AMIC's timing and the Ariel II CLUT/DAC over a framebuffer in main DRAM. `runtime/ariel.c` holds the Sonora-model control registers, the Ariel and the scanout; AMIC supplies the VBL.
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `runtime/ariel.c` / `ariel.h` | the control registers, the Ariel CLUT/DAC, the scanout |
+| `amic.c` | the VBL raster ([amic.md](amic.md)) |
+| HMC configuration bit 33 | the scan base: physical 0 or `$100000` ([hmc.md](hmc.md) §3.1) |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Monitor sense
 
 (Reference: [ariel.md](../../../reference/machines/pdm/ariel.md) §3.5 for
 the HDI-45 sense lines and the wired-AND readback.)
@@ -35,7 +49,7 @@ Verified against the ROM's own arithmetic: MemTop is 618,496 bytes (604 KB)
 higher with the port unconnected — exactly the framebuffer that was never
 allocated.
 
-## Registers
+### 3.2 Registers
 
 (Reference: [ariel.md](../../../reference/machines/pdm/ariel.md) §2.2 for
 the Ariel II cell, §2.4 for the AMIC video-control registers.)
@@ -56,7 +70,7 @@ the Ariel II cell, §2.4 for the AMIC video-control registers.)
   560-wide set, selects no timing; a one-gun monitor shows the blue
   component).
 
-## Scanout model
+### 3.3 Scanout model
 
 (Reference: [ariel.md](../../../reference/machines/pdm/ariel.md) §3.1–§3.2
 for the fetch pipeline and the framebuffer's three addresses, §3.4 for the
@@ -94,3 +108,24 @@ guest RAM and ride the RAM image.
 `pdm-rom-ladder` L20 matches the boot's gray desktop (640×480×8, the
 `$00`/`$FF` checker dither through the driver's gamma-corrected CLUT)
 as a screen golden.
+
+## 4. Object-model / shell surface
+
+The built-in port's monitor choice; the display is `machine.screen`.
+
+## 5. Checkpointing
+
+The video block holds the control registers and the CLUT; the framebuffer is main RAM.
+
+## 6. Testing
+
+`pdm-rom-ladder` (the gray desktop against a screen golden), `suite-pdm` (the Finder desktops).
+
+## 7. Known debts
+
+None.
+
+## 8. See also
+
+- [amic.md](amic.md), [pdm.md](pdm.md)
+- [reference/machines/pdm/ariel.md](../../../reference/machines/pdm/ariel.md)
