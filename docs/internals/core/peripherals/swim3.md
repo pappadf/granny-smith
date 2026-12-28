@@ -5,15 +5,8 @@ Macintosh 6100/7100/8100, the 7500/8500/9500 family, the Network
 Servers and the beige G3 carry one, always driving a single internal manual-inject
 SuperDrive.  The chip is the same part everywhere; what differs per board
 is how it is decoded, which DMA engine feeds it and where its interrupt
-lands.  So the chip lives here, once, and each board supplies a small
-backend:
-
-| Part | File | What it owns |
-|---|---|---|
-| register file + drive protocol | `src/core/peripherals/swim3.c` | the 16 registers, their readback / read-to-clear semantics, the interrupt contract, the Sony drive-register sense/strobe protocol, head routing |
-| transfer engine | `src/core/peripherals/swim3_xfer.c` | header hunt, sector read and write, whole-track format, raw capture, the GCR nibble stream (the codec, shared with the IWM/SWIM track codec and the MOOF reader, is `src/core/storage/gcr.c`), the rotational model |
-| drive and media | `src/core/peripherals/floppy.c` | head position, motor, the disk image, the drive's bay (`<controller>.drive[0]`, e.g. `machine.board.amic.floppy.drive[0]`) |
-| board backend | `src/machines/pdm/swim3.c`, and the mac-io cell Grand Central and Heathrow share, `src/machines/ppc/macio.c`, over the DBDMA byte ring `src/machines/ppc/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
+lands.  So the chip lives once, in `src/core/peripherals/swim3.c` and
+`swim3_xfer.c`, and each board supplies a small backend (§2).
 
 Sources: Apple SWIM3 ERS v1.2 (3/24/93); the ISM ASIC specification rev
 4.1 and SWIM2 ERS rev 3.1 for lineage; Apple, *Power Macintosh Computers*
@@ -25,7 +18,27 @@ reference page is [swim3.md](../../../reference/hardware/swim3.md)
 (section 2 for the register file, section 3 for behaviour); this document
 covers the emulator model.
 
-## 1. The backend contract (`swim3_backend_t`)
+## 1. Responsibilities & design
+
+The chip is modelled once and works at the sector level, not the flux level
+(§3.4.1), with the disk's rotation modelled so that headers and sectors
+pass under the head at the rate the guest expects. It owns no bus, no DMA
+and no interrupt line: a board supplies those through a backend
+(`swim3_backend_t`, §3.1). The drive and the medium are the shared floppy
+drive model of [floppy.md](floppy.md).
+
+## 2. Key types & files
+
+| Part | File | What it owns |
+|---|---|---|
+| register file + drive protocol | `src/core/peripherals/swim3.c` | the 16 registers, their readback / read-to-clear semantics, the interrupt contract, the Sony drive-register sense/strobe protocol, head routing |
+| transfer engine | `src/core/peripherals/swim3_xfer.c` | header hunt, sector read and write, whole-track format, raw capture, the GCR nibble stream (the codec, shared with the IWM/SWIM track codec and the MOOF reader, is `src/core/storage/gcr.c`), the rotational model |
+| drive and media | `src/core/peripherals/floppy.c` | head position, motor, the disk image, the drive's bay (`<controller>.drive[0]`, e.g. `machine.board.amic.floppy.drive[0]`) |
+| board backend | `src/machines/pdm/swim3.c`, and the mac-io cell Grand Central and Heathrow share, `src/machines/ppc/macio.c`, over the DBDMA byte ring `src/machines/ppc/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
+
+## 3. Behaviour
+
+### 3.1 The backend contract (`swim3_backend_t`)
 
 ```c
 bool (*dma_running)(void *ctx);            // a channel is open for the transfer
@@ -48,7 +61,7 @@ drive, scheduler and backend pointers, which the board binds once with
 `swim3_bind()` in its connect (directly on the PDM, through
 `swim3_dbdma_bind` behind DBDMA).  A restore binds nothing.
 
-## 2. Registers
+### 3.2 Registers
 
 Sixteen byte-wide registers, addressed here by **index**; the board
 decodes its own stride (`$200` on the PDM, index = offset >> 9; `$10`
@@ -94,13 +107,13 @@ Readback properties a driver will not get past without:
 There is no IWM mode and no ISM compatibility: no four-write entry
 sequence, no `Q6L/Q7H` addressing.
 
-### 2.1 Mode bits (`Zeroes` / `Ones` / `Mode`)
+#### 3.2.1 Mode bits (`Zeroes` / `Ones` / `Mode`)
 
 `$01` EnableInts · `$02` Drive1Enabled · `$04` Drive2Enabled · `$08`
 StartAction (GO) · `$10` WriteMode · `$20` HeadSelect (the drive SEL line)
 · `$40` FormatMode · `$80` GoStep.
 
-### 2.2 Setup bits
+#### 3.2.2 Setup bits
 
 `$02` CopyProtMode (raw) · `$04` GCRMode · `$08` ClockDiv2 · `$10`
 DisGCRConv · `$20` IBMDrive · `$40` GCRWrites · `$80` SoftReset.  The
@@ -108,7 +121,7 @@ Mac OS driver's per-format values are `$4C` for every GCR format and `$28`
 for MFM 720K/1440K (Open Firmware uses `$28` too), which is how the
 engine knows which framing the chip is in.
 
-### 2.3 Interrupts
+#### 3.2.3 Interrupts
 
 One flag each for the timer (`$01`), step complete (`$02`), an address
 header read (`$04`), a transfer done (`$08`) and a Sense-line transition
@@ -118,7 +131,7 @@ clears every flag and drops the line.  Where the line goes is the
 board's: pseudo-VIA2 device bit 5 on the PDM, Grand Central interrupt 19
 on the TNT boards, Heathrow's SWIM3 source on the beige G3.
 
-## 3. The drive
+### 3.3 The drive
 
 Sixteen 1-bit status registers and eight strobe registers, addressed by
 `{SEL, CA2, CA1, CA0}` where SEL is Mode bit 5 and CA0–2 are Phase bits
@@ -156,9 +169,9 @@ transfer, and a model that routed only on the read gave side 0 for every
 side-1 block.  During a GCR format the driver uses addresses 1 and 15 for
 the same purpose (they read back as 1 while it writes from the index).
 
-## 4. The transfer engine
+### 3.4 The transfer engine
 
-### 4.1 Sector level, not flux
+#### 3.4.1 Sector level, not flux
 
 The engine models the disk at the **sector** level and reads and writes
 the image directly.  SWIM3 does header parsing, sector matching, CRC and
@@ -176,7 +189,7 @@ that depend on flux timing or non-standard sector layouts do not work,
 and a damaged image reads as a clean error.  The same trade the IIfx's
 `iop_swim.c` and the SE/30's `iwm.c` make.
 
-### 4.2 Rotation is modelled
+#### 3.4.2 Rotation is modelled
 
 The head sees one sector's worth of track per (revolution ÷
 sectors-per-track): 300 rpm for 1.44 MB and 600 rpm for 720 KB in MFM, the
@@ -212,7 +225,7 @@ SuperDrive's, so both controllers see the same rotation: 720 KB at 600 rpm
 (the µPD72070 specification; at the 500 kbit/s data rate both MFM densities
 use, a 720 KB track holds half the bits of a 1.44 MB one).
 
-### 4.3 Format detection falls out of the geometry
+#### 3.4.3 Format detection falls out of the geometry
 
 The Mac OS driver's search order is MFM1440K, MFM720K, GCR800K, GCR400K,
 GCRonHD, and every wrong-mode attempt has to fail: the engine presents
@@ -236,7 +249,7 @@ is the one the image's size implies:
 Sector numbers on the media are 1-based in MFM and 0-based in GCR; the
 hardware compares `FirstSector` against the raw header value.
 
-### 4.4 Writes and formats are the same parser
+#### 3.4.4 Writes and formats are the same parser
 
 Both put a driver-built byte stream on the DMA channel in which `$99`
 introduces a command: `99 0F` pass the next 512 bytes literally, `99 04`
@@ -248,15 +261,48 @@ parses one data field at the sector whose header matched; a format parses
 a whole track image and takes each data field's sector number from the
 address field that preceded it.
 
-### 4.5 Raw / copy-protect capture
+#### 3.4.5 Raw / copy-protect capture
 
 With CopyProtMode set the chip streams two bytes per disk byte — a flag
 (`$00`, or `$80` for a mark byte) then the data byte — from the next mark
 byte until GO drops or the DMA count exhausts.  The engine synthesises
 that stream from the sector model.
 
-## 5. Known gaps
+## 4. Object-model / shell surface
+
+The controller is the board's floppy controller node (on the PDM
+`machine.board.amic.floppy`), the shared floppy-controller class of
+[floppy.md](floppy.md) with `type` = `"swim3"`. Its one drive is
+`<controller>.drive[0]`, with the shared drive and media surface. The chip
+has no members of its own.
+
+## 5. Checkpointing
+
+`swim3_checkpoint`/`swim3_restore` save and load the plain-data prefix of
+`swim3_t` up to its first host pointer (`CHECKPOINT_PREFIX(swim3_t, fd)`):
+registers, the transfer state and the rotational position. The board
+saves the prefix as part of its own block; the drive and medium are saved
+by the floppy drive model.
+
+## 6. Testing
+
+- `tests/unit/suites/swim3_dbdma` runs the chip over the DBDMA byte ring.
+- `tests/unit/suites/tnt_gc` covers the Grand Central wiring, and
+  `tests/unit/suites/floppy` the shared drive model and its zone table.
+- `suite-pdm` mounts, launches from, writes, ejects and formats floppies on
+  the 6100/7100/8100; `suite-pm7200`, `suite-tnt-1997` and `suite-ans`
+  run the Grand Central and Network Server boards' drives;
+  `object-floppy` checks the object surface; `ans-device-tree` and
+  `gossamer-device-tree` check the `swim3` Open Firmware nodes.
+
+## 7. Known debts
 
 - Write precompensation (`ParamData`) is accepted and ignored.
 - Copy-protected media that check flux timing do not work, by design.
 - Sense-change interrupts (`$10`) are never raised.
+
+## 8. See also
+
+- [swim3.md](../../../reference/hardware/swim3.md) (reference): the chip (section 2 for the register file, section 3 for behaviour).
+- [floppy.md](floppy.md): the shared drive and media model.
+- [new_age.md](new_age.md): the PowerBook floppy controller.
