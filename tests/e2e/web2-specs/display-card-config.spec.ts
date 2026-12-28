@@ -3,13 +3,12 @@
 
 // web2 e2e: the card-driven video configuration in the New Machine dialog.
 //
-// Regression guard for two coupled bugs:
-//   1. Video ROMs were listed by raw filename, so the dialog couldn't speak in
-//      cards. Now the dialog probes each vROM (catalog.vroms.identify → card_id)
-//      and offers the *card* by its name, never a ".vrom" filename.
-//   2. The dialog never set machine.nubus.video_card, so the slot's default
-//      card (the IIcx's 8•24) always booted — even when the user picked the
-//      24AC. Now selecting the 24AC card actually instantiates it.
+// Two coupled properties:
+//   1. The dialog speaks in cards: it probes each vROM
+//      (catalog.vroms.identify → card_id) and offers the *card* by its name,
+//      never a ".vrom" filename.
+//   2. The dialog sets machine.nubus.video_card, so selecting the 24AC card
+//      instantiates it rather than the slot's default card (the IIcx's 8•24).
 //
 // Driven entirely through the shipped UI + OPFS. Both IIcx video-card vROMs are
 // staged so the card picker has a real choice; we assert it offers the cards by

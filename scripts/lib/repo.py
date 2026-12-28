@@ -4,9 +4,8 @@
 """repo.py -- the repository root and its tracked files, for the lint scripts.
 
 The doc and hygiene linters (check-doc-inventories, check-doc-rules,
-check-external-refs, check-links, check-spdx) each wrapped `git ls-files`,
-some splitting its output on whitespace, which breaks on a path with a
-space.  tracked() reads it NUL-separated.
+check-external-refs, check-links, check-spdx) list files through tracked(),
+which reads `git ls-files` NUL-separated, so a path with a space survives.
 """
 
 import pathlib

@@ -3,10 +3,9 @@
 
 // web2 e2e: configuring a machine whose display comes ONLY from a PCI slot.
 //
-// Regression guard for four bugs that all shipped, and that the component
-// tests could not have caught — every one of them lived in a seam the unit
-// mocks replace (real OPFS, the real worker, the real wasm startup, and the
-// real machine.boot validation):
+// Four properties the component tests cannot check — each lives in a seam
+// the unit mocks replace (real OPFS, the real worker, the real wasm startup,
+// and the real machine.boot validation):
 //
 //   1. The Display Card picker offered "Control / Chaos on-board video" — a
 //      soldered stand-in that the core refuses to stage into a socket, and

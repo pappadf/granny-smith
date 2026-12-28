@@ -4,13 +4,12 @@
 // web2 e2e: the AV microphone control and the browser mic → sound-in path
 // (C side: src/platform/wasm/em_audio_in.c).
 //
-// This spec exists because the bug it now guards could not be seen from
-// outside. The guest's recorder gains up hard, so it amplifies the codec's
-// own ~1 LSB dither into full-scale white noise — meaning a capture path
-// delivering NOTHING sounds exactly like one delivering garbage. Three
-// separate fixes were aimed at the wrong layer before anyone ran the thing
-// in a browser. Nothing short of a real getUserMedia + AudioWorklet +
-// shared-heap round trip can tell those two apart, so that is what this does.
+// A broken capture path cannot be seen from outside. The guest's recorder
+// gains up hard, so it amplifies the codec's own ~1 LSB dither into
+// full-scale white noise — meaning a capture path delivering NOTHING sounds
+// exactly like one delivering garbage. Nothing short of a real getUserMedia +
+// AudioWorklet + shared-heap round trip can tell those two apart, so that is
+// what this does.
 //
 // Runs against Chromium's fake capture device (--use-fake-device-for-media-
 // stream synthesises a tone; --use-fake-ui-for-media-stream auto-grants the
@@ -58,7 +57,7 @@ test("AV microphone control delivers browser audio into guest RAM", async ({
 }) => {
   test.setTimeout(240_000);
   // Surface what the page says: a silent failure in the capture graph is
-  // exactly what made this bug invisible from the outside.
+  // exactly what is invisible from the outside.
   page.on("console", (m) => console.log(`  [page:${m.type()}] ${m.text()}`));
   page.on("pageerror", (e) => console.log(`  [pageerror] ${e.message}`));
   await gotoWeb2(page);
@@ -184,7 +183,7 @@ test("AV microphone control delivers browser audio into guest RAM", async ({
   // routinely not the user's microphone — an empty headset jack on a dock is
   // live, well-behaved, and delivers its own ~-80 dBFS dither forever, which
   // from inside the ring is indistinguishable from a broken capture path.
-  // Being able to pick the device is the fix, so the menu has to be there.
+  // Being able to pick the device is the remedy, so the menu has to be there.
   await micBtn.click();
   const menu = page.locator('[role="menu"]');
   await expect(menu).toBeVisible();

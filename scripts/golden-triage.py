@@ -43,7 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import png  # noqa: E402
 
-# Confirmed legitimate by review (2026-07-28) — genuinely near-empty screens,
+# Confirmed legitimate by review — genuinely near-empty screens,
 # listed so a later pass does not re-litigate them. Anything else near the top
 # of the ranking has not been looked at yet.
 REVIEWED_SPARSE = {

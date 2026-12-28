@@ -15,7 +15,7 @@
 //      CheckpointResumePrompt modal → Resume loads the checkpoint and the
 //      machine comes back live; Start fresh clears it (and a second reload
 //      must NOT re-prompt — checkpoint.clear really cleared).
-//   3. The SE/30 profile regression (legacy state test 10): restoring after a
+//   3. The SE/30 profile: restoring after a
 //      reload must recreate the machine from the checkpoint's own profile,
 //      not a default-model fallback. A Plus-layout restore of SE/30 state
 //      (68030, dual VIA, VRAM) corrupts or fails outright, so we assert the

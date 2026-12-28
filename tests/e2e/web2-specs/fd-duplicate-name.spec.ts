@@ -4,14 +4,12 @@
 // web2 e2e: the New Machine dialog survives a floppy filename that exists in
 // both /opfs/images/fd/ and the legacy /opfs/images/fdhd/.
 //
-// Regression guard. BrowserOpfs.scanImages('fd') folds the fdhd migration
-// directory into the fd listing, so one name can arrive twice. The dialog's
-// floppy dropdown keyed its <option>s by that name, and the repeat threw
-// Svelte's each_key_duplicate *during the render flush* — which aborted the
-// flush wholesale and left the dialog frozen on "Scanning ROMs…" even though
-// the ROM scan itself had completed. The failure therefore pointed at
-// /opfs/images/rom while the cause sat in /opfs/images/fd; copying disk images
-// into fd out of a browsed CD-ROM was enough to trigger it.
+// BrowserOpfs.scanImages('fd') folds the fdhd migration directory into the
+// fd listing, so one name can arrive twice. Keyed by that name, the floppy
+// dropdown's <option>s would throw Svelte's each_key_duplicate *during the
+// render flush* — aborting the flush wholesale and leaving the dialog frozen
+// on "Scanning ROMs…" even though the ROM scan itself had completed (copying
+// disk images into fd out of a browsed CD-ROM is enough to trigger it).
 //
 // Staging writes the two files straight to OPFS (the fixture), then the ROM
 // upload runs through the shipped UI so its image-revision bump drives the

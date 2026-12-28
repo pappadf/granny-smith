@@ -139,9 +139,7 @@ test('drop an archive: the floppy inside is stored and inserted, nothing unpacke
 // Several files in one drop: each runs the single-file flow on its own and
 // the drop ends with one summary.  The ROM -- the drop's only one -- boots a
 // machine and the first floppy goes into its empty drive; the text file is
-// rejected with its reason; nothing is left in the scratch area.  (A drop of
-// several files used to stage them all, report "N files uploaded" and store
-// none of them.)
+// rejected with its reason; nothing is left in the scratch area.
 test('drop several files: each is stored or rejected, with one summary', async ({ page }) => {
   test.setTimeout(240_000);
   await gotoWeb2(page);

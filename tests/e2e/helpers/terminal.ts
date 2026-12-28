@@ -3,8 +3,7 @@
 
 // Drive the Terminal panel's console the way a user does: focus its input,
 // type a line, press Enter.  What is typed while a command runs is queued
-// and run after it rather than lost.  One copy of what used to live in
-// every spec.
+// and run after it rather than lost.  Shared by every spec.
 
 import { type Page } from "@playwright/test";
 
