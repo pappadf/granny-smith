@@ -176,7 +176,7 @@ static const audio_in_codec_t k_codec = {.rate = codec_rate, .listening = codec_
 // A member of `o`'s class by name
 static const member_t *member(struct object *o, const char *name) {
     const class_desc_t *c = object_class(o);
-    for (int i = 0; i < c->n_members; i++)
+    for (size_t i = 0; i < c->n_members; i++)
         if (strcmp(c->members[i].name, name) == 0)
             return &c->members[i];
     ASSERT_TRUE(0);
