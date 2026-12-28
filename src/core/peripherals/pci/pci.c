@@ -1039,7 +1039,9 @@ int pci_plan_slots(const pci_slot_decl_t *slots, const machine_slots_t *o, pci_s
     return n;
 }
 
-// Every slot card the machine was built with, in slot order.
+// Every slot card the machine was built with, in slot order: the cards in
+// its sockets and the soldered functions it names (a function's node
+// registers a slot record as a socket's does, pci_class.c).
 static int slot_cards(config_t *cfg, pci_device_t **out, int max) {
     int n = 0;
     for (int i = 1; i < MACHINE_SLOTS_MAX && n < max; i++) {

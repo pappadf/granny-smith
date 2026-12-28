@@ -167,8 +167,11 @@ and its in-line phase, and the Cirrus 54M30's Input Status 1 from a
 640 × 480 raster, display enable going inactive in every line's horizontal
 blank as well as the vertical one. A guest that takes the VBL interrupt and
 reads the beam finds it at the start of the blank, at any refresh the VBL
-keeps. A device no VBL drives (the G3's built-in Rage Pro) keeps a raster
-that runs freely from cycle zero at the machine's 60 Hz.
+keeps. A soldered function the machine names (the G3's built-in Rage Pro,
+the TNT's Control) is seated as a slot record too, so the same VBL ticks
+it and frames its beam (`tests/integration/g3-ragepro-beam`). A device no
+VBL ticks would read a raster that runs freely from cycle zero at the
+machine's 60 Hz.
 
 ### 3.3 Topology, attachment, and computed fit
 
@@ -537,6 +540,8 @@ the image the checkpoint carries ([prom.md](../memory/prom.md) §5).
   topology and plan; `tnt-pci-mach64`, `tnt-pci-rage128`, `tnt-pci-voodoo2`,
   `tnt-qd3d` and `tnt-pci-scsi-card` seat each card kind; the per-card
   pages list their own rows.
+- `g3-ragepro-beam` checks that the VBL ticks the G3's soldered Rage Pro and
+  that its current line reads the blank's first line when the VBL latches.
 
 ## 7. Known debts
 
