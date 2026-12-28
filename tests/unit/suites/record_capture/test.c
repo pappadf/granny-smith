@@ -225,24 +225,24 @@ TEST(output_ac_coupling) {
     static int16_t in[RATE], out[RATE];
     rec_ac_t a;
     rec_ac_init(&a, RATE, 1);
-    for (int i = 0; i < RATE; i++)
+    for (int i = 0; i < (int)RATE; i++)
         out[i] = -7022;
     rec_ac_apply(&a, out, RATE);
-    for (int i = 0; i < RATE; i++)
+    for (int i = 0; i < (int)RATE; i++)
         ASSERT_EQ_INT(0, out[i]);
 
     // A 500 Hz square wave of +-4,000 on a level of -7,022, from half way:
     // the level is gone and the wave has its size
-    int half = RATE / 1000;
-    for (int i = 0; i < RATE; i++)
-        in[i] = (int16_t)(i < RATE / 2 ? -7022 : -7022 + ((i / half) % 2 ? 4000 : -4000));
+    int half = (int)RATE / 1000;
+    for (int i = 0; i < (int)RATE; i++)
+        in[i] = (int16_t)(i < (int)RATE / 2 ? -7022 : -7022 + ((i / half) % 2 ? 4000 : -4000));
     memcpy(out, in, sizeof out);
     rec_ac_init(&a, RATE, 1);
     rec_ac_apply(&a, out, RATE / 3); // the state carries over any split
     rec_ac_apply(&a, out + RATE / 3, RATE - RATE / 3);
     int64_t sum = 0;
     int lo = 0, hi = 0, periods = 2 * half * 100;
-    for (int i = RATE - periods; i < RATE; i++) {
+    for (int i = (int)RATE - periods; i < (int)RATE; i++) {
         sum += out[i];
         lo = out[i] < lo ? out[i] : lo;
         hi = out[i] > hi ? out[i] : hi;
@@ -259,7 +259,7 @@ TEST(output_ac_coupling) {
 
     // A level that ends decays to zero exactly, from either side, per channel
     static int16_t st[2 * RATE];
-    for (int i = 0; i < RATE; i++) {
+    for (int i = 0; i < (int)RATE; i++) {
         st[2 * i] = (int16_t)(i < 10 ? 0 : 20000);
         st[2 * i + 1] = (int16_t)(i < 10 ? 0 : -20000);
     }
