@@ -315,9 +315,9 @@ void gc_draw_text(display_card_824gc_priv_t *p, uint32_t off) {
     p->qd.draw.pen_hfrac = (uint16_t)(accEnd & 0xFFFF);
 }
 
-// Reset the interpreter's per-cycle state to QuickDraw defaults at the start of
-// a drawing cycle (a fresh queue buffer / a new accepted port).  State opcodes
-// in the stream then set the live values; clip only ever narrows from full.
+// Reset the interpreter's state to QuickDraw defaults for a newly accepted port
+// (func $2D).  State opcodes in the stream then set the live values; clip only
+// ever narrows from full.
 void gc824_reset_draw_state(display_card_824gc_priv_t *p) {
     p->qd.draw.align_x = 0;
     p->qd.draw.align_y = 0;

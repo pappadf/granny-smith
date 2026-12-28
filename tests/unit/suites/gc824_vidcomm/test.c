@@ -8,6 +8,7 @@
 // card's own drawing engine).  The handler is static: the card source is
 // included here to reach it.
 
+#include "display_card_824gc_qd.h"
 #include "../../../../src/core/peripherals/nubus/cards/display_card_824gc.c"
 
 #include "test_assert.h"
@@ -276,10 +277,39 @@ TEST(the_ramdac_depth_is_scanned) {
     free_card(p);
 }
 
+// A same-depth blit source: black draws and white leaves the destination alone
+// at every depth, though black is all ones as an index and 0 as a direct pixel.
+TEST(a_blit_sources_black_is_its_ink) {
+    display_card_824gc_priv_t *p = make_card();
+    static const struct {
+        pixel_format_t format;
+        uint32_t black, white, dst, inverted;
+    } depths[] = {
+        {PIXEL_8BPP,       0xFF,   0x00,     0x35,     0xCA    },
+        {PIXEL_16BPP_555,  0x0000, 0x7FFF,   0x1234,   0x6DCB  },
+        {PIXEL_32BPP_XRGB, 0,      0xFFFFFF, 0x123456, 0xEDCBA9},
+    };
+    for (size_t i = 0; i < sizeof depths / sizeof depths[0]; i++) {
+        uint32_t black = depths[i].black, white = depths[i].white, dst = depths[i].dst;
+        p->display.format = depths[i].format;
+        uint32_t m = gc_colour_mask(p);
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 0, dst, black) & m), (int)black); // srcCopy
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 0, dst, white) & m), (int)white);
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 1, dst, black) & m), (int)black); // srcOr
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 1, dst, white) & m), (int)dst);
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 2, dst, black) & m), (int)depths[i].inverted); // srcXor
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 2, dst, white) & m), (int)dst);
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 3, dst, black) & m), (int)white); // srcBic
+        ASSERT_EQ_INT((int)(gc_bool_src(p, 3, dst, white) & m), (int)dst);
+    }
+    free_card(p);
+}
+
 int main(void) {
     RUN(a_legal_direct_mode_is_scanned_from_dram);
     RUN(a_raster_past_the_dram_is_refused);
     RUN(an_undecodable_depth_is_refused);
     RUN(the_ramdac_depth_is_scanned);
+    RUN(a_blit_sources_black_is_its_ink);
     return 0;
 }

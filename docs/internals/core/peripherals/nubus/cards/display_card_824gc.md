@@ -151,6 +151,15 @@ pattern over a fully drawable run take a fast path (`gc_span_fast`): the row
 is eight pixel values repeated, a `memset` for a solid colour at 8 bpp.
 Font and region records are fetched from guest memory in blocks.
 
+Accepting a port starts the engine's drawing state afresh
+(`gc824_reset_draw_state`). The staged port record carries the port's pattern
+alignment at +$40; the host queues an op `$75` only when it changes after that.
+The Boolean transfer modes follow a source pixel's *ink* (Inside Macintosh:
+Imaging With QuickDraw, table 4-1): black draws, white leaves the destination
+alone. A one-bit source takes the foreground and background colours through
+`gc_bool_ink`; for a same-depth source `gc_bool_src` complements at 16 and
+32 bpp, where black is 0 and not all ones.
+
 The engine's state is its own `gc824_qd_t` (`_priv.h`), apart from the
 card's, in one part per piece of the engine: `draw` (what the state opcodes
 set: patterns, transfer mode, colours, pen), `port` (the accepted port and
@@ -194,9 +203,10 @@ interrupt line rides the card's block (`card_slot_save_irq`).
 | `tests/integration/iicx-824gc` | boot, accelerator bring-up, pixel-exact drawing |
 | `tests/integration/iicx-824gc-16bpp`, `iicx-824gc-arith8` | the direct depth and the arithmetic modes |
 | `tests/integration/iicx-824gc-sysinfo` | System Info's display benchmark, accelerated and declined |
+| `tests/integration/iicx-824gc-millions` | the card's pictures equal QuickDraw's (`force_decline`) at 32, 16 and 8 bpp |
 | `tests/integration/iicx-824gc-monitors` | every monitor configuration: sense, geometry, the Finder |
 | `tests/integration/iicx-824gc-restart` | the picture after a checkpoint load, Special > Restart, and a boot that falls back to 1 bpp |
-| `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM; the RAMDAC's depth register |
+| `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM; the RAMDAC's depth register; the source transfer modes at each depth |
 
 ## 7. Known debts
 

@@ -204,8 +204,6 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
         // authoritative byteCount here in case the last append wasn't published.
         uint32_t cnt = dram_be32(p, GC824_DRAM_CB + GC824_CB_ARGSAREA + 4);
         if (p->qd.port.accepted && cnt > p->queue_ack) {
-            if (p->queue_ack == 0)
-                gc824_reset_draw_state(p);
             gc824_interp(p, p->queue_base + p->queue_ack, cnt - p->queue_ack);
             p->queue_bytes += cnt - p->queue_ack;
             p->queue_ack = cnt;
@@ -289,6 +287,14 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
             p->qd.port.org_y = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x14));
             p->qd.port.org_x = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x16));
             p->qd.port.ptr = dram_be32(p, GC824_DRAM_CB + 0x170);
+            // Accepting a port starts its state afresh.  This, and not the
+            // start of the queue, is the epoch's first moment: GCQD publishes
+            // a leading op $6F before it sends func $2D.  patAlign comes with
+            // the port (+$40): GCQD takes its own cached copy of it here too,
+            // and queues an op $75 only for a later change.
+            gc824_reset_draw_state(p);
+            p->qd.draw.align_y = (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x40);
+            p->qd.draw.align_x = (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x42);
         }
         p->qd.port.accepted = (result != 0); // gate the interpreter on port acceptance
         LOG_OBJ(p->card->object, 3, "8*24 GC: func $2D SetPort %s (org %d,%d)", result ? "accepted" : "declined",
@@ -374,9 +380,9 @@ static void gc_rpc(display_card_824gc_priv_t *p) {
 // happens INCREMENTALLY as the host publishes bytes — not batched at the
 // func-$26 submit — so accelerated geometry lands in the FB in the same
 // temporal order as the ROM-declined ops (text, CopyBits) the Finder draws
-// between publishes; a later batch would paint over that ROM output.  The host
-// resets the buffer (CB+$1C0 drops) after a func-$26 submit; we detect that as
-// the start of a new drawing cycle and reset the interpreter state.
+// between publishes; a later batch would paint over that ROM output.  Records
+// published before a port is accepted are passed over; the interpreter's state
+// starts afresh with each accepted port (func $2D).
 static void gc_drain_queue(display_card_824gc_priv_t *p) {
     uint32_t pub = dram_be32(p, GC824_DRAM_CB + GC824_CB_QUEUE_PUB);
     // A publish value BELOW the high-water mark is NOT a buffer reset: GCQD's
@@ -392,11 +398,8 @@ static void gc_drain_queue(display_card_824gc_priv_t *p) {
     if (pub == p->queue_ack)
         return;
     uint32_t n = pub - p->queue_ack;
-    if (p->qd.port.accepted) {
-        if (p->queue_ack == 0)
-            gc824_reset_draw_state(p); // start of a cycle: QuickDraw defaults
+    if (p->qd.port.accepted)
         gc824_interp(p, p->queue_base + p->queue_ack, n);
-    }
     p->queue_bytes += n;
     p->queue_ack = pub;
     // Publish drain progress as a gcp-window POINTER (buffer base + consumed),

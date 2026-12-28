@@ -314,29 +314,22 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
             int sx = sRl + (dx - dRl) - srcBnL;
             if (maskBase && !gc_bmp_pixel(p, maskBase, my, mRl + (dx - dRl) - maskBnL, maskRB))
                 continue; // outside the CopyMask 1-bit mask → leave the dst
-            if (depth == 1) {
-                // 1-bit dst: the source's ink bit, colorized fg/bk.
-                gc_bool_ink(p, x, y, mode, gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv, fg != 0, bk != 0);
+            if (srcPS == 1) {
+                // A 1-bit source: its ink bit, colorized fg/bk, at any depth.
+                gc_bool_ink(p, x, y, mode, gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv, (uint32_t)fg, (uint32_t)bk);
                 continue;
             }
-            // 8/16/32-bpp dst: a same-depth source is index or colour math on
-            // the pixel values (classic boolean cores, colorize-NOP
-            // guaranteed by the envelope); a 1-bit source expands 1 → fg
-            // pixel, 0 → bk pixel first.
-            uint32_t sv;
-            if (srcPS == depth) {
-                unsigned bytes = (unsigned)depth / 8u;
-                uint32_t off = (uint32_t)sy * (uint32_t)srcRB + (uint32_t)sx * bytes;
-                sv = 0;
-                for (unsigned k = 0; k < bytes; k++)
-                    sv = (sv << 8) | gc_src_read8(p, srcBase, off + k);
-                if (inv)
-                    sv = ~sv;
-            } else {
-                int b1 = gc_bmp_pixel(p, srcBase, sy, sx, srcRB) ^ inv;
-                sv = (uint32_t)(b1 ? fg : bk);
-            }
-            gc_put(p, x, y, gc_bool_val(mode, gc_get(p, x, y), sv) & gc_colour_mask(p));
+            // A same-depth 8/16/32-bpp source is index or colour math on the
+            // pixel values (classic boolean cores, colorize-NOP guaranteed by
+            // the envelope).
+            unsigned bytes = (unsigned)depth / 8u;
+            uint32_t off = (uint32_t)sy * (uint32_t)srcRB + (uint32_t)sx * bytes;
+            uint32_t sv = 0;
+            for (unsigned k = 0; k < bytes; k++)
+                sv = (sv << 8) | gc_src_read8(p, srcBase, off + k);
+            if (inv)
+                sv = ~sv;
+            gc_put(p, x, y, gc_bool_src(p, mode, gc_get(p, x, y), sv) & gc_colour_mask(p));
         }
     }
     p->qd.draw_count++;
