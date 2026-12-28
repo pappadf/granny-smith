@@ -8,6 +8,7 @@
 
 #include "json_value.h"
 #include "value_format.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,12 +60,10 @@ static void node_free(desc_node_t *n) {
 
 static bool node_add(desc_node_t *parent, desc_node_t *kid) {
     if (parent->n_kids == parent->cap_kids) {
-        int cap = parent->cap_kids ? parent->cap_kids * 2 : 4;
-        desc_node_t **p = realloc(parent->kids, (size_t)cap * sizeof *p);
+        desc_node_t **p = gs_grow(parent->kids, &parent->cap_kids, (size_t)parent->n_kids + 1, sizeof *p, 4);
         if (!p)
             return false;
         parent->kids = p;
-        parent->cap_kids = cap;
     }
     parent->kids[parent->n_kids++] = kid;
     return true;

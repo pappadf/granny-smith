@@ -9,6 +9,7 @@
 
 #include "status.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,8 +116,7 @@ int shell_command_define(const char *name, const char *target, char *err, size_t
         return 0;
     }
     if (s_user_count == s_user_cap) {
-        size_t cap = s_user_cap ? s_user_cap * 2 : 8;
-        user_cmd_t *grown = (user_cmd_t *)realloc(s_user, cap * sizeof(*grown));
+        user_cmd_t *grown = (user_cmd_t *)gs_grow(s_user, &s_user_cap, s_user_count + 1, sizeof(*grown), 8);
         if (!grown) {
             free(nm);
             free(tg);
@@ -124,7 +124,6 @@ int shell_command_define(const char *name, const char *target, char *err, size_t
             return -1;
         }
         s_user = grown;
-        s_user_cap = cap;
     }
     s_user[s_user_count++] = (user_cmd_t){nm, tg};
     return 0;

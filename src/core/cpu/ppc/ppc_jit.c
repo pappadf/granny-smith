@@ -117,6 +117,7 @@ LOG_USE_SHARED(ppc_cpu);
 // The translator's classifier: the predecoded tier's T0 shapes plus the
 // translator's own, from the decode tree (ppc_jit_classify.h)
 #include "ppc_jit_classify.h"
+#include "vbuf.h"
 
 static bool jit_unit_is601(void); // the unit being translated runs on a 601 (U)
 
@@ -142,8 +143,7 @@ static uint32_t s_len, s_cap;
 
 static void put(uint8_t b) {
     if (s_len == s_cap) {
-        s_cap = s_cap ? s_cap * 2 : (256u << 10);
-        uint8_t *nb = realloc(s_buf, s_cap);
+        uint8_t *nb = gs_grow(s_buf, &s_cap, (size_t)s_len + 1, 1, 256u << 10);
         if (!nb) {
             fprintf(stderr, "ppcjit: out of memory\n");
             abort();
@@ -3268,12 +3268,10 @@ static uint32_t translate(void) {
             for (uint32_t j = i; j < i + n; j++)
                 pg->cov[j] = (uint16_t)nb;
             if (s_nsegs + JIT_INL_SEGS + 1 > s_segs_cap) {
-                uint32_t cap = s_segs_cap ? 2 * s_segs_cap : 4096;
-                jt_seg_t *ns = realloc(s_segs, cap * sizeof *s_segs);
+                jt_seg_t *ns = gs_grow(s_segs, &s_segs_cap, (size_t)s_nsegs + JIT_INL_SEGS + 1, sizeof *s_segs, 4096);
                 if (!ns)
                     return 0; // out of memory: nothing translated
                 s_segs = ns;
-                s_segs_cap = cap;
             }
             uint32_t seg0 = s_nsegs, nseg = 1;
             s_segs[s_nsegs++] = (jt_seg_t){(uint16_t)k, (uint16_t)i, (uint16_t)n};
@@ -3927,12 +3925,10 @@ static void release_fn(uint32_t fn) {
         return;
     jit_release_slot(fn);
     if (s_nfree == s_free_cap) {
-        uint32_t cap = s_free_cap ? 2 * s_free_cap : 64;
-        uint32_t *nf = realloc(s_free_slots, cap * sizeof *s_free_slots);
+        uint32_t *nf = gs_grow(s_free_slots, &s_free_cap, (size_t)s_nfree + 1, sizeof *s_free_slots, 64);
         if (!nf)
             return; // out of memory: the slot is not reused
         s_free_slots = nf;
-        s_free_cap = cap;
     }
     s_free_slots[s_nfree++] = fn;
 }

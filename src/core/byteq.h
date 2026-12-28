@@ -23,6 +23,8 @@
 #ifndef GS_BYTEQ_H
 #define GS_BYTEQ_H
 
+#include "vbuf.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -54,14 +56,10 @@ static inline bool byteq_append(byteq_t *q, const void *data, size_t n, size_t m
         return false;
     size_t end = q->head + q->len + n;
     if (end > q->cap) {
-        size_t cap = q->cap ? q->cap : 4096;
-        while (cap < end)
-            cap *= 2;
-        uint8_t *grown = (uint8_t *)realloc(q->bytes, cap);
+        uint8_t *grown = (uint8_t *)gs_grow(q->bytes, &q->cap, end, 1, 4096);
         if (!grown)
             return false;
         q->bytes = grown;
-        q->cap = cap;
     }
     memcpy(q->bytes + q->head + q->len, data, n);
     q->len += n;

@@ -883,8 +883,7 @@ static char *tx_string(tx_t *t) {
         if (c == '\\' && t->s[t->pos])
             c = t->s[t->pos++];
         if (len + 1 >= cap) {
-            cap *= 2;
-            char *grown = (char *)realloc(buf, cap);
+            char *grown = (char *)gs_grow(buf, &cap, len + 2, 1, 32);
             if (!grown) {
                 free(buf);
                 tx_fail(t, "out of memory");

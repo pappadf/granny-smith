@@ -20,6 +20,7 @@
 #include "log.h"
 #include "object.h" // object_validate_name
 #include "status.h"
+#include "vbuf.h"
 
 LOG_CLASS(alias);
 
@@ -58,15 +59,12 @@ static int find_index(const char *name) {
 static int grow(size_t need) {
     if (need <= s_capacity)
         return 0;
-    size_t cap = s_capacity ? s_capacity * 2 : 64;
-    while (cap < need)
-        cap *= 2;
-    alias_entry_t *t = (alias_entry_t *)realloc(s_table, cap * sizeof(alias_entry_t));
+    size_t old = s_capacity;
+    alias_entry_t *t = (alias_entry_t *)gs_grow(s_table, &s_capacity, need, sizeof(alias_entry_t), 64);
     if (!t)
         return -1;
-    memset(t + s_capacity, 0, (cap - s_capacity) * sizeof(alias_entry_t));
+    memset(t + old, 0, (s_capacity - old) * sizeof(alias_entry_t));
     s_table = t;
-    s_capacity = cap;
     return 0;
 }
 

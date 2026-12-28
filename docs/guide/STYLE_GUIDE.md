@@ -223,6 +223,12 @@ Example implementation section comment:
   same values; a library with its own codes translates at a named bridge
   (`codec_errno`).  A sentinel that is not an error gets a named constant of
   its own.  An error-text out-parameter is `char *err, size_t err_len`.
+- An array that grows by doubling its capacity calls `gs_grow`
+  (`vbuf.h`), which holds the overflow checks; the capacity may be a
+  `size_t`, an `unsigned` (`uint32_t`) or an `int`.  A growth that is not
+  plain doubling (clamped, linear past a size, parallel arrays sharing one
+  capacity) is written out and says why with `// lint-ok: grow: <reason>`;
+  `scripts/check-grow.py` enforces this.
 - Use `bool`, `true`, `false` from `<stdbool.h>`.
 - Free all allocated memory; avoid leaks.
 

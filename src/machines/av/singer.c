@@ -37,6 +37,7 @@
 #include "sound_surface.h"
 #include "system.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -504,17 +505,13 @@ static void singer_ain_capture(av_singer_t *s, uint32_t nframes) {
         return;
     }
     if (s->ain_cap_n + want > s->ain_cap_max) {
-        size_t grow = s->ain_cap_max ? s->ain_cap_max * 2 : (size_t)48000 * 2 * 4;
-        while (grow < s->ain_cap_n + want)
-            grow *= 2;
-        int16_t *p = realloc(s->ain_cap, grow * sizeof(int16_t));
+        int16_t *p = gs_grow(s->ain_cap, &s->ain_cap_max, s->ain_cap_n + want, sizeof(int16_t), (size_t)48000 * 2 * 4);
         if (!p) {
             LOG_OBJ(s->ain_object, 0, "audioin capture: out of memory at %zu samples, stopping", s->ain_cap_n);
             s->ain_cap_active = 0;
             return;
         }
         s->ain_cap = p;
-        s->ain_cap_max = grow;
     }
     memcpy(s->ain_cap + s->ain_cap_n, s->stage, want * sizeof(int16_t));
     s->ain_cap_n += want;

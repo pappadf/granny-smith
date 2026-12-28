@@ -5,6 +5,7 @@
 // A small recursive-descent JSON reader producing value_t trees.
 
 #include "json_value.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <math.h>
@@ -44,12 +45,10 @@ static void skip_ws(json_reader_t *r) {
 // Append one byte to a growable buffer.
 static bool buf_put(char **buf, size_t *len, size_t *cap, char c) {
     if (*len + 1 >= *cap) {
-        size_t ncap = *cap ? *cap * 2 : 32;
-        char *nb = (char *)realloc(*buf, ncap);
+        char *nb = (char *)gs_grow(*buf, cap, *len + 2, 1, 32);
         if (!nb)
             return false;
         *buf = nb;
-        *cap = ncap;
     }
     (*buf)[(*len)++] = c;
     return true;

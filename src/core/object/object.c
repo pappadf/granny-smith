@@ -21,6 +21,7 @@
 #include "gs_assert.h"
 #include "meta.h"
 #include "status.h"
+#include "vbuf.h"
 
 // === Object representation ==================================================
 //
@@ -1381,12 +1382,10 @@ static const member_t *param_member(const char *name, value_kind_t kind) {
         if (s_members[i]->attr.type == kind && strcmp(s_members[i]->name, name) == 0)
             return s_members[i];
     if (s_n == s_cap) {
-        size_t cap = s_cap ? s_cap * 2 : 32;
-        member_t **p = realloc(s_members, cap * sizeof *p);
+        member_t **p = gs_grow(s_members, &s_cap, s_n + 1, sizeof *p, 32);
         if (!p)
             return NULL;
         s_members = p;
-        s_cap = cap;
     }
     member_t *m = calloc(1, sizeof *m);
     char *n = strdup(name);
@@ -1507,13 +1506,11 @@ static void cache_link(const object_cache_t *c, const struct object_cache_slot *
 // Make a new entry and record it.
 static struct object *cache_add(object_cache_t *c, int index, const char *key, void *data) {
     if (c->n == c->cap) {
-        int cap = c->cap ? c->cap * 2 : 8;
-        struct object_cache_slot *t =
-            (struct object_cache_slot *)realloc(c->slots, (size_t)cap * sizeof(struct object_cache_slot));
+        struct object_cache_slot *t = (struct object_cache_slot *)gs_grow(c->slots, &c->cap, (size_t)c->n + 1,
+                                                                          sizeof(struct object_cache_slot), 8);
         if (!t)
             return NULL;
         c->slots = t;
-        c->cap = cap;
     }
     char *k = key ? strdup(key) : NULL;
     if (key && !k)

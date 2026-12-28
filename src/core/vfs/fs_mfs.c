@@ -12,6 +12,7 @@
 #include "mac_disk_layout.h"
 #include "macroman.h"
 #include "source.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -99,8 +100,7 @@ static int mfs_read_dir(mfs_volume_t *v, uint16_t start, uint16_t blocks, uint16
             if (v->n_files == MFS_MAX_FILES)
                 return -1;
             if (v->n_files == cap) {
-                cap *= 2;
-                mfs_dirent_t *nf = realloc(v->files, (size_t)cap * sizeof(*nf));
+                mfs_dirent_t *nf = gs_grow(v->files, &cap, (size_t)v->n_files + 1, sizeof(*nf), 16);
                 if (!nf)
                     return -1;
                 v->files = nf;

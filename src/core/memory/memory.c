@@ -27,6 +27,7 @@
 #include "system.h"
 #include "system_internal.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -701,12 +702,10 @@ void memory_dev_entry_install(uintptr_t *table, uint32_t page, const mem_dev_des
     if (m->dev_inst_n == m->dev_inst_cap) {
         dev_inst_compact(m); // refills after TLB invalidations leave dead records
         if (m->dev_inst_n > m->dev_inst_cap / 2 || m->dev_inst_cap == 0) {
-            uint32_t cap = m->dev_inst_cap ? m->dev_inst_cap * 2 : 1024;
-            mem_dev_install_t *n = realloc(m->dev_inst, cap * sizeof *n);
+            mem_dev_install_t *n = gs_grow(m->dev_inst, &m->dev_inst_cap, (size_t)m->dev_inst_cap + 1, sizeof *n, 1024);
             if (!n)
                 return; // not recorded: not installed either
             m->dev_inst = n;
-            m->dev_inst_cap = cap;
         }
     }
     m->dev_inst[m->dev_inst_n++] = (mem_dev_install_t){table, page};
@@ -937,11 +936,9 @@ void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
         (void)ofirst, (void)oend; // the assertion's alone
     }
     if (m->n_claims == m->cap_claims) {
-        int cap = m->cap_claims ? m->cap_claims * 2 : 16;
-        decode_claim_t *n = realloc(m->claims, (size_t)cap * sizeof *n);
+        decode_claim_t *n = gs_grow(m->claims, &m->cap_claims, (size_t)m->n_claims + 1, sizeof *n, 16);
         GS_ASSERTF(n != NULL, "out of memory registering claim '%s'", claim->name ? claim->name : "?");
         m->claims = n;
-        m->cap_claims = cap;
     }
     m->claims[m->n_claims++] = *claim;
     if (claim->cpu_decode) {
@@ -2060,6 +2057,7 @@ void tlb_track_page(uint32_t page_index) {
         return; // no map, or already in zero-everything mode
     if (m->track_count >= m->track_cap) {
         uint32_t cap = m->track_cap ? m->track_cap * 2 : TLB_TRACK_INITIAL;
+        // lint-ok: grow: doubling capped at TLB_TRACK_LIMIT, past which the tracker switches to zero-everything
         uint32_t *grown = cap <= TLB_TRACK_LIMIT ? realloc(m->track_page, (size_t)cap * sizeof(uint32_t)) : NULL;
         if (!grown) {
             m->track_overflow = true; // past the limit (or out of memory): zero everything next time

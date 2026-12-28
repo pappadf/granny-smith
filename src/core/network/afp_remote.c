@@ -386,8 +386,7 @@ static bool listing_names_build(listing_names_t *ln, const char *listing) {
             continue;
         *end = '\0';
         if (ln->count == cap) {
-            cap = cap ? cap * 2 : 64;
-            const char **grown = realloc(ln->names, cap * sizeof *grown);
+            const char **grown = gs_grow(ln->names, &cap, ln->count + 1, sizeof *grown, 64);
             if (!grown)
                 return false;
             ln->names = grown;

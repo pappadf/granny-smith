@@ -27,6 +27,7 @@
 #include "shell.h"
 #include "system.h"
 #include "value.h"
+#include "vbuf.h"
 #include "event/event.h"
 
 LOG_CLASS(scheduler);
@@ -865,15 +866,14 @@ void scheduler_set_source_object(struct scheduler *s, const void *source, struct
             return;
         }
     if (s->n_source_objects == s->cap_source_objects) {
-        int cap = s->cap_source_objects ? s->cap_source_objects * 2 : 32;
-        struct sched_source_object *n = realloc(s->source_objects, (size_t)cap * sizeof *n);
+        struct sched_source_object *n =
+            gs_grow(s->source_objects, &s->cap_source_objects, (size_t)s->n_source_objects + 1, sizeof *n, 32);
         if (!n) {
             // Logged in every build: its events would not checkpoint
             LOG_OBJ(s->object, 0, "Error: out of memory naming an event source by object");
             return;
         }
         s->source_objects = n;
-        s->cap_source_objects = cap;
     }
     s->source_objects[s->n_source_objects++] = (struct sched_source_object){.source = source, .object = object};
 }
@@ -1145,14 +1145,12 @@ static sched_event_t new_event_type(struct scheduler *s, void *source, const cha
         GS_ASSERTF(s->event_types[i]->source != source || strcmp(s->event_types[i]->event_name, event_name) != 0,
                    "one source has two event types named %s", event_name);
     if (s->num_event_types == s->cap_event_types) {
-        int cap = s->cap_event_types ? s->cap_event_types * 2 : 64;
-        event_type_t **n = realloc(s->event_types, (size_t)cap * sizeof *n);
+        event_type_t **n = gs_grow(s->event_types, &s->cap_event_types, (size_t)s->num_event_types + 1, sizeof *n, 64);
         if (!n) {
             LOG_OBJ(s->object, 0, "Error: out of memory registering event type %s", event_name);
             return NULL;
         }
         s->event_types = n;
-        s->cap_event_types = cap;
     }
     event_type_t *et = (event_type_t *)calloc(1, sizeof(*et));
     if (!et) {

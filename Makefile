@@ -204,7 +204,7 @@ RECDEC_MODULE_JS   := $(BUILD_DIR)/recdec.js
 RECDEC_OBJ_DIR     := $(BUILD_DIR)/recdec-obj
 RECDEC_SRC         := $(PLATFORM_DIR)/recdec_main.c $(CORE_DIR)/record/mkv_read.c $(CODEC_SRC)
 RECDEC_OBJ         := $(patsubst %.c,$(RECDEC_OBJ_DIR)/%.o,$(RECDEC_SRC))
-RECDEC_CFLAGS      := -MMD -MP -O2 $(WARN_CFLAGS) $(CODEC_INCLUDES) -I$(CORE_DIR)/record $(EXTRA_CFLAGS)
+RECDEC_CFLAGS      := -MMD -MP -O2 $(WARN_CFLAGS) $(CODEC_INCLUDES) -I$(CORE_DIR)/record -I$(CORE_DIR) $(EXTRA_CFLAGS)
 RECDEC_MODULE_EXPORTS := _recdec_open,_recdec_last_error,_recdec_width,_recdec_height,_recdec_display_width,_recdec_display_height,_recdec_period_ns,_recdec_frames_total,_recdec_truncated,_recdec_audio_rate,_recdec_audio_channels,_recdec_audio_packets,_recdec_next,_recdec_frame_changed,_recdec_rgba,_recdec_pcm,_recdec_pcm_frames,_recdec_message,_recdec_close,_malloc,_free
 RECDEC_MODULE_LDFLAGS := -O2 \
            --no-entry \

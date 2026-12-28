@@ -28,6 +28,7 @@
 #include "host_file.h"
 #include "out.h"
 #include "shell.h"
+#include "vbuf.h"
 #include "vfs.h"
 #include "io/io_worker.h"
 
@@ -87,7 +88,7 @@ static int read_vfs_file_all(const char *path, uint8_t **out, size_t *out_len) {
                 rc = -EFBIG;
                 break;
             }
-            uint8_t *nb = realloc(buf, ncap);
+            uint8_t *nb = realloc(buf, ncap); // lint-ok: grow: doubling clamped at FORK_READ_CAP
             if (!nb) {
                 rc = -ENOMEM;
                 break;
@@ -354,12 +355,10 @@ static int copy_file(const char *src, const char *dst, struct cp_stats *s) {
 // slots); false on OOM.  Each entry is its own allocation, sized to the name.
 static bool name_list_push(char ***names, size_t *n, size_t *cap, const char *name) {
     if (*n == *cap) {
-        size_t ncap = *cap ? *cap * 2 : 32;
-        char **nb = (char **)realloc(*names, ncap * sizeof(*nb));
+        char **nb = (char **)gs_grow(*names, cap, *n + 1, sizeof(*nb), 32);
         if (!nb)
             return false;
         *names = nb;
-        *cap = ncap;
     }
     char *copy = strdup(name);
     if (!copy)

@@ -28,6 +28,7 @@
 
 #include "build_id.h"
 #include "platform.h" // host_time_ms
+#include "vbuf.h"
 #include "debug/log.h"
 #include "io/io_worker.h"
 
@@ -215,6 +216,7 @@ static bool buf_append(checkpoint_t *cp, const void *data, size_t len) {
             new_cap = needed + needed / 16;
         if (new_cap < needed)
             new_cap = needed;
+        // lint-ok: grow: doubling turns linear past QUICK_BUF_LINEAR_GROWTH (the wasm heap)
         uint8_t *new_buf = (uint8_t *)realloc(cp->buf, new_cap);
         if (!new_buf) {
             LOG(0, "Error: Quick checkpoint buffer realloc failed (%zu bytes)", new_cap);
@@ -252,15 +254,13 @@ static bool cp_out(checkpoint_t *cp, const void *data, size_t len) {
 // Grow the parts list by one entry named `name`, at the write position.
 static bool cp_parts_push(checkpoint_t *cp, const char *name) {
     if (cp->n_parts == cp->cap_parts) {
-        uint32_t cap = cp->cap_parts ? cp->cap_parts * 2 : 64;
-        cp_part_t *p = realloc(cp->parts, (size_t)cap * sizeof(*p));
+        cp_part_t *p = gs_grow(cp->parts, &cp->cap_parts, (size_t)cp->n_parts + 1, sizeof(*p), 64);
         if (!p) {
             LOG(0, "Error: out of memory indexing checkpoint part '%s'", name);
             cp->error = true;
             return false;
         }
         cp->parts = p;
-        cp->cap_parts = cap;
     }
     cp_part_t *e = &cp->parts[cp->n_parts];
     memset(e, 0, sizeof *e);

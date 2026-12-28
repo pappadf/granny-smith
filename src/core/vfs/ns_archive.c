@@ -179,22 +179,18 @@ static bool arc_hash_add(arc_ns_t *an, int n) {
 // `parent` (-1 for the root).  Its index, or -1 when out of memory.
 static int arc_node_new(arc_ns_t *an, char *key, const char *name, size_t name_len, int parent) {
     if (an->nnodes == an->capnodes) {
-        int ncap = an->capnodes ? an->capnodes * 2 : 64;
-        arc_node_t *nn = realloc(an->nodes, (size_t)ncap * sizeof(*nn));
+        arc_node_t *nn = gs_grow(an->nodes, &an->capnodes, (size_t)an->nnodes + 1, sizeof(*nn), 64);
         if (!nn)
             return -1;
         an->nodes = nn;
-        an->capnodes = ncap;
     }
     if (parent >= 0) {
         arc_node_t *pn = &an->nodes[parent];
         if (pn->nkids == pn->capkids) {
-            int ncap = pn->capkids ? pn->capkids * 2 : 4;
-            int *nk = realloc(pn->kids, (size_t)ncap * sizeof(*nk));
+            int *nk = gs_grow(pn->kids, &pn->capkids, (size_t)pn->nkids + 1, sizeof(*nk), 4);
             if (!nk)
                 return -1;
             pn->kids = nk;
-            pn->capkids = ncap;
         }
         pn->kids[pn->nkids++] = an->nnodes;
     }

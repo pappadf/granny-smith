@@ -15,6 +15,7 @@
 #include "log.h"
 #include "machine_profile.h" // machine_object
 #include "memory.h" // g_uncached_read_cycles
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,12 +86,10 @@ void machine_build_fail(const char *why) {
 static int built_add(config_t *cfg, struct object *o, const class_desc_t *cls, const object_build_ops_t *ops,
                      struct object *emitter) {
     if (cfg->n_built == cfg->cap_built) {
-        int cap = cfg->cap_built ? cfg->cap_built * 2 : 64;
-        struct machine_built *p = realloc(cfg->built, (size_t)cap * sizeof *p);
+        struct machine_built *p = gs_grow(cfg->built, &cfg->cap_built, (size_t)cfg->n_built + 1, sizeof *p, 64);
         if (!p)
             return -1;
         cfg->built = p;
-        cfg->cap_built = cap;
     }
     cfg->built[cfg->n_built] = (struct machine_built){.node = o, .cls = cls, .ops = ops, .emitter = emitter};
     return cfg->n_built++;
@@ -362,10 +361,11 @@ struct path_table {
 static bool path_table_add(struct path_table *t, const char *path, const class_desc_t *cls) {
     if (t->n == t->cap) {
         int cap = t->cap ? t->cap * 2 : 256;
+        // lint-ok: grow: two parallel arrays (paths and classes) share one capacity
         char(*p)[BUILD_PATH_MAX] = realloc(t->paths, (size_t)cap * sizeof *p);
         if (p)
             t->paths = p;
-        const class_desc_t **c = realloc(t->classes, (size_t)cap * sizeof *c);
+        const class_desc_t **c = realloc(t->classes, (size_t)cap * sizeof *c); // lint-ok: grow: parallel array
         if (c)
             t->classes = c;
         if (!p || !c)

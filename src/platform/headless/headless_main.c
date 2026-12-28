@@ -34,6 +34,7 @@
 #include "scsi.h"
 #include "shell.h"
 #include "system.h"
+#include "vbuf.h"
 #include "vrom.h"
 #include "event/event.h"
 #include "io/io_worker.h"
@@ -632,16 +633,12 @@ int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len) {
         return -1;
     }
     if (a->len + len + 2 > a->cap) {
-        size_t cap = a->cap ? a->cap : 4096;
-        while (cap < a->len + len + 2)
-            cap *= 2;
-        char *grown = realloc(a->buf, cap);
+        char *grown = gs_grow(a->buf, &a->cap, a->len + len + 2, 1, 4096);
         if (!grown) {
             stmt_reset(a);
             return -1;
         }
         a->buf = grown;
-        a->cap = cap;
     }
     memcpy(a->buf + a->len, line, len);
     a->len += len;

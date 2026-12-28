@@ -10,6 +10,7 @@
 
 #include "json_escape.h"
 #include "platform_hooks.h"
+#include "vbuf.h"
 #include "io/io_worker.h"
 #include "mailbox/mailbox.h"
 #include "object/json_value.h"
@@ -131,14 +132,10 @@ static bool job_buf_put(job_t *j, const char *text, size_t len) {
     }
     size_t need = j->out_len + len;
     if (need > j->out_cap) {
-        size_t cap = j->out_cap ? j->out_cap : 4096;
-        while (cap < need)
-            cap *= 2;
-        char *n = (char *)realloc(j->out, cap);
+        char *n = (char *)gs_grow(j->out, &j->out_cap, need, 1, 4096);
         if (!n)
             return false;
         j->out = n;
-        j->out_cap = cap;
     }
     memcpy(j->out + j->out_rd + j->out_len, text, len);
     j->out_len += len;

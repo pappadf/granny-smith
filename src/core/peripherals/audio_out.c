@@ -17,6 +17,7 @@
 #include "platform.h"
 #include "platform_hooks.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,14 +120,9 @@ void audio_out_push(const int16_t *frames, int nframes) {
         size_t add = (size_t)nframes * (size_t)s.cap_channels;
         if (s.nsamples + add > s.max_samples) {
             // Grow geometrically; start at ~1s of stereo audio
-            size_t want = s.nsamples + add;
-            size_t cap = s.max_samples ? s.max_samples : 65536;
-            while (cap < want)
-                cap *= 2;
-            int16_t *grown = (int16_t *)realloc(s.samples, cap * sizeof(int16_t));
+            int16_t *grown = (int16_t *)gs_grow(s.samples, &s.max_samples, s.nsamples + add, sizeof(int16_t), 65536);
             if (grown) {
                 s.samples = grown;
-                s.max_samples = cap;
             } else {
                 // Keep what was recorded and the capture usable (stop and
                 // match report the truncation); the live stream goes on

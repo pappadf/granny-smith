@@ -62,3 +62,8 @@ jobs:
       # shared across translation units; a static is never g_.
       - name: Global variable names
         run: python3 scripts/check-global-names.py
+
+      # STYLE_GUIDE.md "Other Conventions": grow-by-doubling goes through
+      # gs_grow (vbuf.h).
+      - name: Grow-by-doubling through gs_grow
+        run: python3 scripts/check-grow.py

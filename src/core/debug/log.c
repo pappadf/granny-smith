@@ -585,6 +585,7 @@ static bool lb_reserve(line_buf_t *b, size_t need) {
     size_t cap = b->cap * 2;
     while (cap < b->len + need + 1)
         cap *= 2;
+    // lint-ok: grow: stack-first, the first growth leaves the stack buffer (malloc and copy), which gs_grow cannot do
     char *np = b->heap ? (char *)realloc(b->p, cap) : (char *)malloc(cap);
     if (!np)
         return false;
