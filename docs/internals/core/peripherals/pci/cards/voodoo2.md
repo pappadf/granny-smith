@@ -353,48 +353,16 @@ aborts on a mismatch):
 | pinned LOD | with `lodmin == lodmax` and equal min/mag filters the estimate (four divides and a `log2` per pixel) is never computed | the clamp pins `lod4` and `magnify` selects nothing |
 | inlining | the per-pixel leaf helpers are `always_inline`; the debug instruments are compiled out of the walker the normal run takes (below) | no semantic content |
 
-Measured on the canonical launch (`scripts/voodoo2/bench.sh`: the
-glide row to its golden — Mac OS 8.1 boot, Finder launch, the attract
-demo to a fixed instruction count — devcontainer, release headless
-build; the row's own golden, counters and assertions passed at every
-step):
-
-| step | glide row, wall | user |
-|---|---|---|
-| before (`main` 9c6f25c) | 12m38s | 11m53s |
-| snapshot refactor | 9m24s | 8m59s |
-| + dither tables, 2×2 fetch, expand cache, inlining | 8m14s | 8m02s |
-| + TMU skip | 7m10s | 7m01s |
-| + incremental iteration | 6m55s | 6m44s |
-| + pinned LOD | **6m39s** | 6m31s |
-| `raster=thread`, same code | 6m38s | 8m36s |
-
-Two findings the numbers carry.  **The thread backend cannot show a
-wall-clock win on this box**: the devcontainer has ONE physical core
-with two SMT threads (`lscpu`), so the producer and the worker share
-one core's execution units.  The decomposition (`log.set voodoo2 1`
-before the card is created, printed at teardown) of that
-run — 2.5 M commands, 2 076 fences of which 265 waited, 512 k
-queue-full waits totalling 179 s, 425 worker sleeps — says the design
-behaves as intended: the fences are rare and the worker is the longer
-pole per frame, which on a true multi-core host puts the row near the
-worker's time alone.  The same switch prints the PRODUCER side: the
-card's aperture handlers took 42% of that run, of which 39% was the
-producer waiting for queue room inside submit — so the card's own
-producer-side work (fifo parsing, setup-engine gradients, LFB and
-texture command building) is about 3.5% of the run, and the rest of
-the producer's time is the PowerPC interpreter running the guest.
-Moving the parser or the setup engine onto the worker could therefore
-save at most a few percent, at the price of a worker-owned register
-file (every register-face read would fence); the worker itself is
-where the remaining time is.  **`raster=null` is not a no-raster floor for this flow**:
+`scripts/voodoo2/bench.sh` times the glide row (Mac OS 8.1 boot, Finder
+launch, the attract demo to a fixed instruction count) for this ladder.
+`log.set voodoo2 1`, set before the card is created, prints the backend's
+decomposition at teardown: commands, fences and how many waited,
+queue-full waits, worker sleeps, and the producer side's share. The
+card's own producer-side work (FIFO parsing, setup-engine gradients, LFB
+and texture command building) is a few percent of a run; the worker is
+where the time is. `raster=null` is not a no-raster floor for this flow:
 with nothing drawn the shipped driver's render-based self-tests fail,
-`grSstQueryHardware` reports no board and Quake never opens the
-screen — the row diverges after ~100 s.  An earlier "68% of host
-CPU is rasterisation" figure was measured that way and therefore
-compared two different programs; the honest figure on this host is
-whatever the ladder removed (at least the 6 minutes it took off) plus
-the unknown remainder.
+`grSstQueryHardware` reports no board and Quake never opens the screen.
 
 ### 3.3 The WebGPU takeover (Rendering: WebGPU)
 
