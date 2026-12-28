@@ -159,7 +159,9 @@ int debug_break_and_trace(void) {
     return 1;
 }
 
-void debug_note_pc(void) {}
+void debug_note_pc(bool ran) {
+    (void)ran;
+}
 
 // No watchpoints here: a sprint never ends on one
 bool debug_take_watch_hit(debug_t *debug) {

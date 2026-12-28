@@ -1122,21 +1122,16 @@ static bool current_access_is_supervisor(void) {
     return g_active_write == g_supervisor_write;
 }
 
-// True when memory logpoints and watchpoints can run inside full-length
-// sprints.  The 68K cores (switch and predecoded) materialise the PC before
-// every instruction that can reach memory, so the hook's `pc` is the same in
-// a long sprint as in a single step, and a watchpoint ends the sprint after
-// the accessing instruction itself (debug_memory_logpoint_hook).  The
-// PowerPC JIT gives no such guarantee, so PowerPC machines keep stepping.
-static bool mem_hook_runs_free(void) {
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    return dif && dif->arch && strcmp(dif->arch, "m68k") == 0;
-}
-
 // Hook invoked from the memory slow path for every access on a logpoint page.
 // Walks the memory-logpoint chain and emits a log line for each one that
 // matches this access.  Cost is O(num memory logpoints) per access on logged
 // pages only — unrelated accesses take the fast path and never reach here.
+//
+// It needs no per-instruction probe: every executor materialises the PC
+// before an instruction that can reach the slow path (the PowerPC JIT leaves
+// such an access to the predecoded loop, its state committed), so the hook
+// reads the same registers in a sprint of any length, and a watchpoint ends
+// the sprint after the accessing instruction itself.
 static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t value, bool is_write) {
     debug_t *debug = system_debug();
     if (!debug)
@@ -1209,11 +1204,9 @@ static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t va
                 out_printf("watchpoint #%d hit: %s $%08X.%c value=$%0*X pc=$%08X\n", lp->id,
                            is_write ? "WRITE" : "READ", addr, access_width_letter(size), (int)(size * 2), value, pc);
                 debug->watch_hit = true;
-                // End the sprint once this instruction completes, so the
-                // scheduler stops there even when it is not single-stepping
-                // (a 68K core counts the instruction off at its fetch)
-                if (mem_hook_runs_free())
-                    memory_end_sprint(g_sprint_io.burndown);
+                // End the sprint once this instruction completes: the
+                // scheduler stops the machine there
+                memory_end_sprint_after(g_sprint_io.burndown, dif ? dif->in_flight_slots : 0);
             }
             continue;
         }
@@ -1384,12 +1377,16 @@ static bool check_breakpoints(debug_t *debug, uint32_t current_pc) {
 }
 
 // Record the PC the next instruction starts at: at the start of a run, and
-// after an interrupt moved the PC before anything executed (scheduler).
-void debug_note_pc(void) {
+// after an interrupt moved the PC (scheduler, ppc_run_probed).  When the
+// instruction at the previous one ran, a resume skip protecting it is spent.
+void debug_note_pc(bool ran) {
     debug_t *debug = system_debug();
     const cpu_debug_if_t *dif = system_cpu_debug_if();
-    if (debug && dif)
-        debug->prev_pc = dif->get_pc(dif->ctx);
+    if (!debug || !dif)
+        return;
+    if (ran && debug->skip_pending && debug->prev_pc == debug->skip_pc)
+        debug->skip_pending = false;
+    debug->prev_pc = dif->get_pc(dif->ctx);
 }
 
 // After a sprint that ran without per-instruction probes: true (and the
@@ -1522,24 +1519,19 @@ static int delete_all_breakpoints(debug_t *debug) {
     return count;
 }
 
-// True when something must be checked after every instruction, so the
-// scheduler single-steps: an enabled breakpoint, a PC logpoint (or a call
-// span awaiting its return), or an enabled watchpoint or memory logpoint.
-// Disabled entries are kept in their lists but never fire, so they do
-// not cost the machine its sprints.  Computed afresh on each call (once per
-// scheduler run, not per instruction), so an enable/disable needs no index.
+// True when something must be checked at every instruction, so the CPU runs
+// probed: an enabled breakpoint, or a PC logpoint (or a call span awaiting
+// its return).  Disabled entries are kept in their lists but never fire, so
+// they cost the machine nothing; memory logpoints and watchpoints fire from
+// the memory hook (debug_memory_logpoint_hook), which needs no probe.
+// Computed afresh on each call (once per scheduler run, not per
+// instruction), so an enable/disable needs no index.
 bool debug_active(debug_t *debug) {
     if (!debug)
         return false;
     bool probe = debug->pc_logpoints != NULL || debug->lp_calls_pending > 0;
     for (breakpoint_t *bp = debug->breakpoints; bp && !probe; bp = bp->next)
         probe = !bp->disabled;
-    // Memory logpoints and watchpoints fire from the memory hook, which needs
-    // no per-instruction probe where the core keeps its PC exact at every
-    // memory access (mem_hook_runs_free); elsewhere they step as before.
-    if (!probe && !mem_hook_runs_free())
-        for (logpoint_t *lp = debug->mem_logpoints; lp && !probe; lp = lp->kind_next)
-            probe = !lp->disabled;
     // Not probing: a pending resume skip has nothing left to protect
     if (!probe)
         debug->skip_pending = false;

@@ -1061,6 +1061,17 @@ static void ppc_if_run_sprint(void *ctx, uint32_t *instructions) {
     memory_lines_age();
 }
 
+// The same sprint with the debugger's probes in it (ppc_run_probed).
+static sched_probe_t ppc_if_run_sprint_probed(void *ctx, uint32_t *instructions) {
+    ppc_t *p = ctx;
+    uint32_t probed_pc = p->pc; // the scheduler probed the instruction here
+    if (p->reset_pending)
+        ppc_reset(p);
+    sched_probe_t probe = ppc_run_probed(p, instructions, probed_pc);
+    memory_lines_age();
+    return probe;
+}
+
 // HID0 power-mode bits (750UM Table 2-4).  Exactly one is meant to be set
 // when software raises MSR[POW]; DOZE and NAP keep the time base and the
 // decrementer running and wake on an external or decrementer interrupt.
@@ -1107,7 +1118,7 @@ static void ppc_if_poll_interrupt(void *ctx) {
 }
 
 sched_cpu_if_t ppc_sched_if(ppc_t *p) {
-    sched_cpu_if_t cif = {p, ppc_if_run_sprint, ppc_if_is_stopped, ppc_if_poll_interrupt};
+    sched_cpu_if_t cif = {p, ppc_if_run_sprint, ppc_if_is_stopped, ppc_if_poll_interrupt, ppc_if_run_sprint_probed};
     return cif;
 }
 
@@ -1217,7 +1228,8 @@ cpu_debug_if_t ppc_debug_if(ppc_t *p) {
                           .regs = ppc_dbgif_regs,
                           .fpu = ppc_dbgif_fpu,
                           .translate_code = ppc_dbgif_translate_code,
-                          .is_supervisor = ppc_dbgif_is_supervisor};
+                          .is_supervisor = ppc_dbgif_is_supervisor,
+                          .in_flight_slots = 1}; // ppc_retire takes the slot, after the access
     return dif;
 }
 

@@ -33,7 +33,7 @@ probe_once("se30", 0x40802A3A, 200000)
 -- PowerPC: the PDM ROM's HWInit times a loop of loads while the DRAM timing
 -- field is zero, and every one pays the board's wait-state penalty; the
 -- instruction at $40303804 follows such a load.  (The breakpoint is set from
--- reset: single-stepping turns off branch folding, which moves the loop.)
+-- reset, where every run starts.)
 machine.boot{model = "pm7100", ram = 24576, rom = F"${vars.TEST_DATA}/roms/pm6100-pm7100-pm8100-9feb69b3.rom"}
 probe_once("pm7100", 0x40303804, 11100000)
 
