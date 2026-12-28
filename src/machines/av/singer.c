@@ -1004,11 +1004,6 @@ static const class_desc_t av_audioin_class = {
 // machine.audioin.capture — record what the source delivered
 // ============================================================
 
-static DEF_GETTER(ain_cap_attr_active) {
-    av_singer_t *s = (av_singer_t *)object_data(self);
-    return val_bool(s && s->ain_cap_active);
-}
-
 static DEF_GETTER(ain_cap_attr_frames) {
     av_singer_t *s = (av_singer_t *)object_data(self);
     return val_uint(8, s ? (uint64_t)(s->ain_cap_n / 2) : 0);
@@ -1061,7 +1056,7 @@ static const member_t ain_capture_members[] = {
     {.kind = MK_ATTR,
      .name = "active",
      .doc = "True while a capture is recording",
-     .attr = {.type = VK_BOOL, .get = ain_cap_attr_active, .set = NULL}                             },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_singer_t, ain_cap_active), .set = NULL}              },
     {.kind = MK_ATTR,
      .name = "frames",
      .doc = "Sample frames accumulated in the current or last capture",

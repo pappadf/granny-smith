@@ -594,7 +594,10 @@ typedef struct {
     uint16_t word;
     uint8_t byte;
     bool flag;
-    int saves, loads, resets, deletes;
+    uint8_t flag_byte;
+    int level;
+    int8_t small;
+    int saves, loads, resets, deletes, powers;
 } gen_dev_t;
 
 static void gen_save(gen_dev_t *d, struct checkpoint *cp) {
@@ -611,20 +614,48 @@ static void gen_reset(gen_dev_t *d) {
 static void gen_delete(gen_dev_t *d) {
     d->deletes++;
 }
+static void gen_power_on(gen_dev_t *d) {
+    d->powers++;
+}
+static bool gen_has_block(void *self) {
+    return self != NULL;
+}
 OBJECT_LIFE(gen_life, gen_dev_t, gen_save, gen_load, gen_reset);
 OBJECT_DESTROY_WITH(gen_destroy, gen_dev_t, gen_delete)
+OBJECT_LIFE_POWER_ON_RESET(gen_life_all, gen_dev_t, gen_save, gen_load, gen_power_on, gen_reset,
+                           .has_block = gen_has_block);
+OBJECT_THUNK(gen_power_thunk, gen_dev_t, gen_power_on)
+OBJ_BLOCK_GETTER(gen_attr_sum, gen_dev_t, d, val_hex(4, d ? (uint32_t)d->word + d->byte : 0u))
 
 static const member_t gen_members[] = {
     OBJ_U16_FIELD(gen_dev_t, word, "a 16-bit field", VFLAG_HEX),
     OBJ_U8_FIELD(gen_dev_t, byte, "an 8-bit field", 0),
     OBJ_BOOL_FIELD(gen_dev_t, flag, "a flag"),
+    {.kind = MK_ATTR, .name = "level", .doc = "an int field", .attr = {.type = VK_INT, OBJ_INT_GET(gen_dev_t, level)}},
+    {.kind = MK_ATTR,
+                                 .name = "wide",
+                                 .doc = "a byte at 4",
+                                 .attr = {.type = VK_UINT, OBJ_UINT_GET_W(gen_dev_t, byte, 4)}                                                   },
+    {.kind = MK_ATTR,
+                                 .name = "neg",
+                                 .doc = "a signed byte",
+                                 .attr = {.type = VK_UINT, OBJ_UINT_GET_W(gen_dev_t, small, 8)}                                                  },
+    {.kind = MK_ATTR,
+                                 .name = "fb",
+                                 .doc = "a byte flag",
+                                 .attr = {.type = VK_BOOL, OBJ_FLAG_GET(gen_dev_t, flag_byte)}                                                   },
+    {.kind = MK_ATTR,
+                                 .name = "fb1",
+                                 .doc = "a byte flag",
+                                 .attr = {.type = VK_BOOL, OBJ_BOOL_GET(gen_dev_t, flag_byte)}                                                   },
+    {.kind = MK_ATTR, .name = "sum",   .doc = "computed",     .attr = {.type = VK_UINT, .get = gen_attr_sum}         },
 };
-static const class_desc_t gen_class = {.name = "Gen", .members = gen_members, .n_members = 3};
+static const class_desc_t gen_class = {.name = "Gen", .members = gen_members, .n_members = 9};
 
 // The generated thunks forward to the typed functions, and the generated
 // members read their field at its width
 TEST(test_generated_class_boilerplate) {
-    gen_dev_t d = {.word = 0xBEEF, .byte = 0x5A, .flag = true};
+    gen_dev_t d = {.word = 0xBEEF, .byte = 0x5A, .flag = true, .flag_byte = 2, .level = -3, .small = -1};
     gen_life.save(&d, NULL);
     gen_life.load(&d, NULL);
     gen_life.reset(&d);
@@ -637,7 +668,36 @@ TEST(test_generated_class_boilerplate) {
     ASSERT_TRUE(b.kind == VK_UINT && b.u == 0x5A && b.width == 1);
     value_t f = object_attr_get(o, &gen_members[2]);
     ASSERT_TRUE(f.kind == VK_BOOL && f.b);
+    value_t l = object_attr_get(o, &gen_members[3]);
+    ASSERT_TRUE(l.kind == VK_INT && l.i == -3);
+    value_t wd = object_attr_get(o, &gen_members[4]);
+    ASSERT_TRUE(wd.kind == VK_UINT && wd.u == 0x5A && wd.width == 4);
+    value_t ng = object_attr_get(o, &gen_members[5]);
+    ASSERT_TRUE(ng.kind == VK_UINT && ng.u == UINT64_MAX && ng.width == 8);
+    value_t fb = object_attr_get(o, &gen_members[6]);
+    ASSERT_TRUE(fb.kind == VK_BOOL && fb.b);
+    value_t fb1 = object_attr_get(o, &gen_members[7]);
+    ASSERT_TRUE(fb1.kind == VK_BOOL && fb1.b);
+    value_t sm = object_attr_get(o, &gen_members[8]);
+    ASSERT_TRUE(sm.kind == VK_UINT && sm.u == 0xBEEF + 0x5A && sm.width == 4 && (sm.flags & VFLAG_HEX));
     object_delete(o);
+
+    // The full table: every slot forwards; the extra initialiser is kept
+    gen_life_all.save(&d, NULL);
+    gen_life_all.load(&d, NULL);
+    gen_life_all.power_on(&d);
+    gen_life_all.reset(&d);
+    gen_power_thunk(&d);
+    ASSERT_TRUE(d.saves == 2 && d.loads == 2 && d.powers == 2 && d.resets == 2);
+    ASSERT_TRUE(gen_life_all.has_block == gen_has_block);
+
+    // No block: the offset getters read 0
+    struct object *e = object_new(&gen_class, NULL, "empty");
+    value_t z = object_attr_get(e, &gen_members[4]);
+    ASSERT_TRUE(z.kind == VK_UINT && z.u == 0);
+    value_t zf = object_attr_get(e, &gen_members[6]);
+    ASSERT_TRUE(zf.kind == VK_BOOL && !zf.b);
+    object_delete(e);
 }
 
 int main(void) {
