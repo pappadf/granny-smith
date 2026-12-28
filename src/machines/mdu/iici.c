@@ -262,6 +262,12 @@ static const mdu_board_t iici_board = {
     .memory_layout = iici_memory_layout,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t iici_roms[] = {
+    {"368cadfe", 0}, // Macintosh IIci ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_iici = {
     .name = "Macintosh IIci",
     .id = "iici",
@@ -276,6 +282,7 @@ const hw_profile_t machine_iici = {
     .ram_default = 0x800000, // 8 MB
     .ram_max = 0x8000000, // 128 MB
     .rom_size = 0x80000, // 512 KB
+    .roms = iici_roms,
 
     .ram_options = iici_ram_options_kb,
     .floppy_slots = mac_floppy_slots_ext,

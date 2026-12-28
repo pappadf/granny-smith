@@ -29,9 +29,17 @@ static const tnt_board_desc_t pm9600_board = {
     .l2_kb = 512u, // "512 KB of fast static RAM on the main logic board" (ibid.)
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm9600_roms[] = {
+    {"960e4be9-949c2c56d07516b7", 3}, // Power Mac 7300 & 7600 & 8600 & 9600 (v1) ROM
+    {"960fc647-013bb98cd4ad16c4", 1}, // Power Mac 8600 & 9600 (v2) ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm9600 = {
     .name = "Power Macintosh 9600",
     .id = "pm9600",
+    .roms = pm9600_roms,
     .menu_family = "Power Macintosh (PCI)",
     .menu_order = 7,
 

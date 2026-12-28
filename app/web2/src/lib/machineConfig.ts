@@ -8,11 +8,11 @@
 
 import type {
   Card,
-  CardEntry,
   Choice,
   ConfigDocument,
   ConfigOption,
   MachineProfile,
+  Slot,
   StartupDevice,
   StorageBus,
   StorageDevice,
@@ -46,9 +46,20 @@ export function optionValue(doc: ConfigDocument, option: ConfigOption): string {
   return doc.options[option.id] ?? option.default;
 }
 
-export function setOption(doc: ConfigDocument, id: string, value: string): ConfigDocument {
-  const next = cloneDocument(doc);
+// Set option `id`.  A card in a slot the new value takes away (a slot an
+// option's value adds, Slot.requires) goes with it.
+export function setOption(
+  profile: MachineProfile,
+  doc: ConfigDocument,
+  id: string,
+  value: string,
+): ConfigDocument {
+  let next = cloneDocument(doc);
   next.options[id] = value;
+  for (const s of profile.slots) {
+    if (!slotPresent(profile, next, s) && next.cards.some((c) => c.slot === s.id))
+      next = removeCard(profile, next, s.id);
+  }
   return next;
 }
 
@@ -327,11 +338,21 @@ export function slotLabel(profile: MachineProfile, id: string): string {
   return profile.slots.find((s) => s.id === id)?.label ?? id;
 }
 
-// Slots no card occupies and no occupied slot excludes.
-function slotIsFree(profile: MachineProfile, cards: CardEntry[], slotId: string): boolean {
+// Whether `slot` exists with the document's options: a slot an option's
+// value adds needs that value.
+function slotPresent(profile: MachineProfile, doc: ConfigDocument, slot: Slot): boolean {
+  if (!slot.requires) return true;
+  const o = profile.options.find((x) => x.id === slot.requires?.option);
+  const v = doc.options[slot.requires.option] ?? o?.default;
+  return v === slot.requires.value;
+}
+
+// Slots that exist, no card occupies and no occupied slot excludes.
+function slotIsFree(profile: MachineProfile, doc: ConfigDocument, slotId: string): boolean {
+  const cards = doc.cards;
   if (cards.some((c) => c.slot === slotId)) return false;
   const slot = profile.slots.find((s) => s.id === slotId);
-  if (!slot) return false;
+  if (!slot || !slotPresent(profile, doc, slot)) return false;
   return !cards.some((c) => slot.excludes.includes(c.slot));
 }
 
@@ -344,7 +365,7 @@ export function freeSlotsFor(
   const c = card(profile, id);
   if (!c) return [];
   return profile.slots
-    .filter((s) => c.fits.includes(s.id) && slotIsFree(profile, doc.cards, s.id))
+    .filter((s) => c.fits.includes(s.id) && slotIsFree(profile, doc, s.id))
     .sort((a, b) => a.fill_order - b.fill_order)
     .map((s) => ({ id: s.id, label: s.label }));
 }

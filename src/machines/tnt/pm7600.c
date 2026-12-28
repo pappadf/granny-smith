@@ -27,9 +27,18 @@ static const tnt_board_desc_t pm7600_board = {
     .l2_kb = 256u, // the 256 KB cache DIMM (ibid., Table 1-4)
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm7600_roms[] = {
+    {"960e4be9-949c2c56d07516b7", 1}, // Power Mac 7300 & 7600 & 8600 & 9600 (v1) ROM
+    {"9630c68b-4db4a42fea3b53b3", 3}, // Power Macintosh 7500/8500/9500 ROM (v2)
+    {"96cd923d-c241cd82bf90797a", 3}, // Power Macintosh 7500/8500/9500 ROM (v1)
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm7600 = {
     .name = "Power Macintosh 7600",
     .id = "pm7600",
+    .roms = pm7600_roms,
     .menu_family = "Power Macintosh (PCI)",
     .menu_order = 5,
 

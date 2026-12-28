@@ -41,7 +41,12 @@ struct irq_router;
 struct ppc;
 
 struct config {
-    const hw_profile_t *machine; // active machine profile (set by system_create)
+    // The active machine's profile as its configuration has it (set by
+    // system_create): the registry's, or `configured` when an option value
+    // the description chooses puts a table of its own in place
+    // (machine_profile_configure).
+    const hw_profile_t *machine;
+    hw_profile_t configured;
     // What the machine is: the description (description.h), every object's
     // construction parameters keyed by its path.  The build read it; it
     // follows the machine from then on (a run-time attach or eject edits

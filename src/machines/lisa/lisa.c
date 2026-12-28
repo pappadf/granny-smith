@@ -1988,6 +1988,12 @@ static const builtin_video_desc_t lisa_builtin_video = {
     .default_monitor = "lisa_12in",
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t lisa_roms[] = {
+    {"3f7b", 0}, // Apple Lisa 2 Boot ROM (rev H)
+    {NULL,   0},
+};
+
 const hw_profile_t machine_lisa = {
     .name = "Lisa 2",
     .id = "lisa",
@@ -2003,6 +2009,7 @@ const hw_profile_t machine_lisa = {
     .ram_default = 0x100000, // 1 MB
     .ram_max = 0x200000, // 2 MB
     .rom_size = 0x004000, // 16 KB interleaved boot ROM
+    .roms = lisa_roms,
 
     .ram_options = lisa_ram_options_kb,
     .floppy_slots = lisa_floppy_slots,
@@ -2014,6 +2021,12 @@ const hw_profile_t machine_lisa = {
 
     .board = &lisa_board,
     .family = &lisa_family,
+};
+
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t macxl_roms[] = {
+    {"d905", 0}, // Macintosh XL Boot ROM ("3A")
+    {NULL,   0},
 };
 
 // Macintosh XL: the same Lisa 2 hardware sold with the "3A" boot ROM and the
@@ -2035,6 +2048,7 @@ const hw_profile_t machine_macxl = {
     .ram_default = 0x100000, // 1 MB
     .ram_max = 0x200000, // 2 MB
     .rom_size = 0x004000, // 16 KB interleaved "3A" boot ROM
+    .roms = macxl_roms,
 
     .ram_options = lisa_ram_options_kb,
     .floppy_slots = lisa_floppy_slots,

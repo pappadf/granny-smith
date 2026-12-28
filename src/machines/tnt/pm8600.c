@@ -27,9 +27,17 @@ static const tnt_board_desc_t pm8600_board = {
     .l2_kb = 256u, // the 256 KB cache DIMM (ibid., Table 1-4)
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm8600_roms[] = {
+    {"960e4be9-949c2c56d07516b7", 2}, // Power Mac 7300 & 7600 & 8600 & 9600 (v1) ROM
+    {"960fc647-013bb98cd4ad16c4", 0}, // Power Mac 8600 & 9600 (v2) ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm8600 = {
     .name = "Power Macintosh 8600",
     .id = "pm8600",
+    .roms = pm8600_roms,
     .menu_family = "Power Macintosh (PCI)",
     .menu_order = 6,
 
