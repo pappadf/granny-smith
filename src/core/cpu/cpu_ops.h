@@ -847,6 +847,8 @@ static inline int quick_data(uint16_t op) {
     uint32_t _ea = (EA);                                                                                               \
     PUSH(_ea)
 #define LEA_BODY(EA, AN) AN = (EA)
+// Scc: COND the condition, STORE(bits, v) the destination byte.
+#define SCC_BODY(COND, STORE) STORE(8, (COND) ? 0xFF : 0)
 // The switch core's transfer and its relative steps.
 #define SET_PC(target) PC = (target)
 #define DBCC_DN_LABEL  DBCC_BODY(CC, DY, STORE_DY_REG, PC += (int32_t)(int16_t)FETCH16_NO_INC(), PC += 2)
@@ -1049,7 +1051,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_NOP                OP(/* no-op */)
 #define OP_MOVE_AN_USP        OP(SUPER(SET_USP(A(EA_REG))))
 #define OP_MOVE_USP_AN        OP(SUPER(A(EA_REG) = GET_USP()))
-#define OP_SCC_EA             OP(VALID_EA((ea_data & ea_alterable)); STORE_EA(8, CC ? 0xFF : 0))
+#define OP_SCC_EA             OP(VALID_EA((ea_data & ea_alterable)); SCC_BODY(CC, STORE_EA))
 #define OP_DBCC_DN_LABEL      OP(DBCC_DN_LABEL)
 #define OP_SUBQ_W_DATA_AN     OP(AY -= DATA)
 #define OP_SUBQ_L_DATA_AN     OP(AY -= DATA)

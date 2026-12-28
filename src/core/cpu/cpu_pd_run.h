@@ -1080,7 +1080,7 @@ top:
             // ---- T0: Scc, traps ----
         case PDF_SCC_D: {
             PD_ENTER(1);
-            PD_STD8(e.a, conditional_test(cpu, e.b) ? 0xFF : 0);
+            SCC_BODY(conditional_test(cpu, e.b), PD_STORE_A);
             PD_NEXT(1);
         }
         case PDF_ATRAP: {
