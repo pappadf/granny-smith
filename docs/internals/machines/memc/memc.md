@@ -40,14 +40,14 @@ five models; the BoxFlag column is what each derives.
 
 The family reuses the Quadra 700's pieces where the hardware is
 software-compatible, through the MCU family's shared 040 Quadra block
-(`mcu/quadra040.c`, [../mcu/mcu.md](../mcu/mcu.md) "Shared 040 Quadra
-block"): the board object's state, `memc_board_state_t`, opens with a
+(`runtime/quadra040.c`, [mcu.md](../mcu/mcu.md) §3.2): the board object's state, `memc_board_state_t`, opens with a
 `quadra040_t`, and the shared children, the board's construct and the
 family connect's share, the video mapping, `/RESET`, IRQ wiring, the
-SONIC / MAC PROM / Kiwi island rows and the monitor table are that file's. The DAFB model (`mcu/dafb.c`) serves the
-built-in video, with `quadra040_video_t.ac842a` and `.antelope` making it
+SONIC / MAC PROM / Kiwi island rows are that file's, and the monitor table
+is DAFB's ([dafb.md](../mcu/dafb.md)). The DAFB model (`runtime/dafb.c`) serves the
+built-in video, with `dafb_set_ac842a` and `dafb_set_antelope` making it
 the Wombat DAFB plus the Antelope CLUT/DAC (PCBR1's mfg/rev nibble reads
-non-zero); the Kiwi is a `yancc_t` (`mcu/yancc.c`) logging as "Kiwi". The
+non-zero); the Kiwi is a `yancc_t` (`runtime/yancc.c`) logging as "Kiwi". The
 shared `board_io` engine runs the I/O island at $50000000
 (`memc_io_ranges`); the rows both islands decode are one
 `MEMC_ISLAND_ROWS` list. The CPU-ID page is the shared
@@ -121,7 +121,7 @@ MEMCjr and PrimeTime timing. A MEMCjr board differs from a MEMC one in:
 | `memc_io_ranges` | `memc.c` | the I/O island decode table |
 | `memcjr_io_ranges` | `memc.c` | the MEMCjr boards' I/O island decode |
 | `iosb_t` | `iosb.h` | the IOSB configuration registers and VIA2's DREQ flag |
-| `quadra040_t` | `../mcu/quadra040.h` | the devices and plumbing shared with the MCU family |
+| `quadra040_t` | `../runtime/quadra040.h` | the devices and plumbing shared with the MCU family |
 
 ## 3. Behaviour/algorithms
 
@@ -146,7 +146,7 @@ possible size before it sizes, and must not bus-error.
 unconditionally on all of them.
 
 **Kiwi.** The NuBus controller's register file is the YANCC's layout (one
-bit per longword, `mcu/yancc.c`); with the write-buffer-error flag and its
+bit per longword, `runtime/yancc.c`); with the write-buffer-error flag and its
 enable both set it requests level 7. `/RESET` clears it and drops the
 request; the memory controller's bank registers and the IOSB's timing
 registers survive `/RESET` (the RAM decode must outlive a RESET
