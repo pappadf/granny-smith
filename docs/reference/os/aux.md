@@ -160,9 +160,9 @@ Macintosh ROM reset and POST
 ```
 
 The Macintosh half of this chain is documented in machine-family terms elsewhere in
-this tree and is cited, not restated, here: the SE/30 ROM phases, boot blocks,
-`'boot'` resource, enabler gate and installer milestones are tabulated in
-[internals se30.md, "The A/UX 3.0.1 retail installer under emulation"](../../internals/machines/glue/se30.md);
+this tree and is cited, not restated, here: the SE/30's boot blocks, `'boot'`
+resource and enabler gate are §2.2 below, and the installer floppy the SE/30 needs is
+[internals se30.md](../../internals/machines/glue/se30.md) §3;
 the IIfx ROM path from reset through POST to the boot-device search is
 [iifx.md](../machines/iifx/iifx.md) §7; the IIx and IIci boot summaries are
 [iix.md §5](../machines/glue/iix.md) and
