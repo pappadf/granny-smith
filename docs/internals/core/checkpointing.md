@@ -5,23 +5,10 @@ A checkpoint is the running machine written to one file: what the machine
 the object's path) and the **state** of each of its objects (one block per
 object, found by the object's path). A restore builds the machine the
 description names, exactly as a boot builds one, and then each object reads
-its own block over itself.
+its own block over itself. The file format is `src/core/checkpoint.c`; the
+other files are in §2.
 
-| File | Role |
-|------|------|
-| `src/core/checkpoint.[ch]` | The file format: header, description, files, blocks, index; block I/O and the bounded readers |
-| `src/core/checkpoint_class.c` | The `checkpoint` object: `save`, `load`, `snapshot`, `probe`, `clear`, `auto` |
-| `src/core/checkpoint_blocks.[ch]` | The walk that saves and loads one block per object, by path |
-| `src/core/description.[ch]` | The description: a tree of (name, class, parameters), its JSON form, parameter field tables |
-| `src/core/machine_params.[ch]` | Typed views of the description: the root's parameters, a slot's seat, a bay, the startup device, the resources it names by content |
-| `src/machines/machine_config.c` | The resolver of a boot: a boot document to a description |
-| `src/machines/runtime/machine_build.[ch]` | The build engine; `machine_save_blocks` / `machine_load_blocks`; the dry run (`machine_describe`) and `machine_validate` |
-| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_publish` (a quick save's write), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`) |
-| `src/core/storage/image_class.[ch]` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
-| `src/core/storage/media.[ch]` | A machine's media: their entries at a save, the ejected media's files, the image probe; the description's list of ejected writable media; the drive-activity lights; the running machine's drives and bays (floppy insert, SCSI attach, `system_media_open`) |
-| `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`), and what lives in it: the quick checkpoint and its policy (`system_quick_checkpoint`, `system_background_checkpoint`), `find_valid_checkpoint_path`, clearing the directory |
-
-## 1. Two kinds: quick and consolidated
+## 1. Responsibilities & design
 
 Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 
@@ -50,7 +37,25 @@ save whose file was not published), is refused, before the running machine
 is touched (the probe reads the generation from the delta's header). A
 consolidated save touches no storage.
 
-## 2. The file
+## 2. Key types & files
+
+| File | Role |
+|------|------|
+| `src/core/checkpoint.[ch]` | The file format: header, description, files, blocks, index; block I/O and the bounded readers |
+| `src/core/checkpoint_class.c` | The `checkpoint` object: `save`, `load`, `snapshot`, `probe`, `clear`, `auto` |
+| `src/core/checkpoint_blocks.[ch]` | The walk that saves and loads one block per object, by path |
+| `src/core/description.[ch]` | The description: a tree of (name, class, parameters), its JSON form, parameter field tables |
+| `src/core/machine_params.[ch]` | Typed views of the description: the root's parameters, a slot's seat, a bay, the startup device, the resources it names by content |
+| `src/machines/machine_config.c` | The resolver of a boot: a boot document to a description |
+| `src/machines/runtime/machine_build.[ch]` | The build engine; `machine_save_blocks` / `machine_load_blocks`; the dry run (`machine_describe`) and `machine_validate` |
+| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_publish` (a quick save's write), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`) |
+| `src/core/storage/image_class.[ch]` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
+| `src/core/storage/media.[ch]` | A machine's media: their entries at a save, the ejected media's files, the image probe; the description's list of ejected writable media; the drive-activity lights; the running machine's drives and bays (floppy insert, SCSI attach, `system_media_open`) |
+| `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`), and what lives in it: the quick checkpoint and its policy (`system_quick_checkpoint`, `system_background_checkpoint`), `find_valid_checkpoint_path`, clearing the directory |
+
+## 3. Behaviour
+
+### 3.1 The file
 
 ```
 header        "GSCHKPT4", build id, kind, offset and size of each section
@@ -128,7 +133,7 @@ index         one entry per part: name (an object path), offset, size, flags
   the buffered one took 1602 MB. A consolidated save already streams and
   costs no RAM-sized buffer either way.
 
-## 3. The description
+### 3.2 The description
 
 The description (`machine_desc_t`, `src/core/description.h`) is what the
 machine **is**: a tree of entries nested as the machine's objects are, each
@@ -231,7 +236,7 @@ is built from what the saved one was built from, never from a default or
 an offer registry. The ROM is saved from the bytes in the machine's memory,
 never re-read from its file.
 
-## 4. Blocks, by object path
+### 3.3 Blocks, by object path
 
 There is no list of parts and no per-machine save function. An object has a
 block when its lifecycle (`object_life_t`, `src/core/object/object.h`) has
@@ -266,7 +271,7 @@ bounded readers (`checkpoint_read_count`, `_string`, `_blob`, `_sparse`) so
 an on-disk length never drives an allocation or a loop bound. Once a
 checkpoint has an error every later read returns zeros and the walk stops.
 
-### 4.1 What a load may do
+#### 3.3.1 What a load may do
 
 A `load` reads its own block over the object as built, and nothing else:
 
@@ -292,7 +297,7 @@ restore is exact, with no fix-up pass.
 Construction facts are never in a block: they are the description, so
 nothing a block holds can change what an object was built as.
 
-### 4.2 `check`: the block before anything is built
+#### 3.3.2 `check`: the block before anything is built
 
 An object's `check` (`object_life_t.check(params, cp, path, facts)`) is a
 pure test of a saved block against the object's parameters -- sizes,
@@ -333,7 +338,7 @@ The debug consistency pass checks the same relation over the live queue
 after a load and after a power-on; the invariant is what refuses a file
 before anything is built.
 
-## 5. Save
+### 3.4 Save
 
 `system_checkpoint(path, kind)`:
 
@@ -348,7 +353,7 @@ before anything is built.
    checkpoint through the I/O worker, a consolidated one by renaming
    `<path>.tmp` over `<path>`).
 
-## 6. Load
+### 3.5 Load
 
 `system_checkpoint_load(path)` validates, then destroys, then builds:
 
@@ -424,7 +429,7 @@ run starts them afresh:
   (`cycle_frac_x256`) is reset on restore: at most one cycle of drift, and
   none at an integer cycles-per-instruction.
 
-## 7. Media
+### 3.6 Media
 
 A medium is a child of its bay, with parameters: the bay's `image` object
 (`image_class.h`), whose description entry `<bay>.image` holds the
@@ -486,7 +491,7 @@ built:
   without its base from its `medium.<id>` file; one over its base reads the
   base. So a consolidated checkpoint restores with every image file gone.
 
-### 7.1 Ejected media
+#### 3.6.1 Ejected media
 
 A writable disk ejected with writes in its delta is closed cleanly and
 listed in the description's root `ejected` list, as its parameters
@@ -522,7 +527,7 @@ from its geometry), fills it from the file, closes it cleanly and records the
 new instance in the entry. Either way this happens after the destroy and
 before the build, and the entry is on the new machine's list.
 
-## 8. The browser: OPFS
+### 3.7 The browser: OPFS
 
 Each machine owns a directory under `/opfs/checkpoints/`:
 
@@ -604,7 +609,7 @@ straight into `/opfs/checkpoints/` (a file that starts with the
 signature), as a self-contained row named after the file; an autosave
 row's name and date are its `state.checkpoint`'s last write.
 
-## 9. Headless
+### 3.8 Headless
 
 There is no machine identity. `--checkpoint-dir=<dir>` makes `<dir>` the
 machine directory (`checkpoint_machine_set_dir`): writable deltas and
@@ -615,3 +620,49 @@ Without it no machine directory is set: a quick checkpoint (and so
 scratch root (`GS_STORAGE_CACHE`, else `/tmp/gs-image-scratch/`).
 `checkpoint.save(path)` and `checkpoint.load(path)` work either way. There
 is no autosave: `checkpoint.auto` reads false and refuses a set.
+
+## 4. Object-model / shell surface
+
+The root `checkpoint` object:
+
+| Member | Meaning |
+|---|---|
+| `save(path)` | write a consolidated checkpoint |
+| `load([path])` | validate, then replace the running machine with the saved one; with no path, the machine directory's quick checkpoint |
+| `snapshot()` | take a quick checkpoint into the machine directory |
+| `probe()` | whether the machine directory holds a valid quick checkpoint |
+| `clear()` | clear the machine directory |
+| `auto` | the background quick checkpoint (the browser; headless reads false and refuses a set) |
+| `was_running` | whether the loaded machine was running when it was saved |
+
+## 5. Checkpointing
+
+The subsystem has no block of its own: it is the walk that saves and loads
+every other object's block (§3.3). Its settings (`auto`, the machine
+directory) are host state.
+
+## 6. Testing
+
+- `tests/unit/suites/checkpoint`, `checkpoint_blocks` and
+  `checkpoint_manifest` cover the file format, the bounded readers, the
+  block walk and the manifest.
+- The `checkpoint-*` integration rows cover the behaviours of §3: the
+  description's facts, the validation of blocks before anything is built,
+  failed restores leaving the running machine alone, portable and carried
+  ROMs, card ROMs, media parameters and wrapped volumes, floppies, large
+  RAM, logpoints and the network; every machine suite takes a checkpoint
+  round trip.
+
+## 7. Known debts
+
+- **A quick checkpoint stalls the emulator thread** for a time that grows
+  with RAM: the whole state is written on the emulator thread at each
+  background checkpoint. Dirty-page tracking, and writing the background
+  checkpoint on a separate thread, are granny-smith issue #548.
+
+## 8. See also
+
+- [object-model.md](object/object-model.md): the build engine and the objects whose blocks a checkpoint holds.
+- [storage.md](storage/storage.md): quick and consolidated storage snapshots.
+- [image_kind.md](storage/image_kind.md): a bay's medium in the description.
+- [web.md](../../guide/web.md): the browser's machine directory and autosave.

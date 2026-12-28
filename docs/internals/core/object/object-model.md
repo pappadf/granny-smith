@@ -780,7 +780,7 @@ parameters a map of plain values.  The description is the one
 authoritative copy: a resolver produces it (from a boot document,
 `machine_config_resolve`, or from a checkpoint, `read_description`), the
 build reads it, a run-time attach or eject edits it, a checkpoint writes it
-([checkpointing.md](../checkpointing.md#3-the-description)).
+([checkpointing.md](../checkpointing.md#32-the-description)).
 
 - **The root's parameters** are the machine's: the model, RAM, the ROM by
   content id, the floppy count, the options, the startup device, the
@@ -926,7 +926,7 @@ it does not have:
 | `reset(self)` | The board's /RESET net: `object_reset_tree` over the machine's tree (`system_reset_devices`), in attach order (the build's, as `object_power_on_tree`; never the SYSTEM tab's display order).  Each object on the net resets itself; a board object resets the decode state it holds (the ROM overlay) and the chips whose reset it fans out, a card its bus's RST#. |
 | `save(self, cp)` / `load(self, cp)` | The object's checkpoint block, keyed by its path: saved by a walk of the tree, loaded over the object as built once the whole machine exists ([checkpointing.md](../checkpointing.md)). |
 | `check(params, cp, path, facts)` | Pure: whether a saved block is one `load` can read, before anything is built.  It may emit named facts about the block (`check_fact_set`), keyed by an object's path. |
-| `invariants` | Conditions across blocks, each a pure function over every fact the checks of a restore emitted (a 53C8xx's pending start and the scheduler's queue): run once per restore, after the checks; a file that violates one is refused ([checkpointing.md](../checkpointing.md#42-check-the-block-before-anything-is-built)). |
+| `invariants` | Conditions across blocks, each a pure function over every fact the checks of a restore emitted (a 53C8xx's pending start and the scheduler's queue): run once per restore, after the checks; a file that violates one is refused ([checkpointing.md](../checkpointing.md#332-check-the-block-before-anything-is-built)). |
 
 Every walk calls an object's build operations' life where they carry one
 (`object_build_ops_t.life`, a class several devices share, called with what
