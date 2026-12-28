@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) pappadf
+
 // Pressing a control hides its tooltip until the pointer leaves it.
 //
 // The browser hides a `title` tooltip on the press itself -- a press the
