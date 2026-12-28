@@ -608,14 +608,7 @@ static value_t boot_rom_read(const boot_config_t *doc, const hw_profile_t *profi
         err = val_err("machine.boot: rom '%s' is the %s, for a machine Granny Smith does not emulate", doc->rom,
                       info->family_name);
     } else {
-        bool ok = false;
-        for (const char *const *p = info->compatible; *p; p++) {
-            if (strcmp(*p, profile->id) == 0) {
-                ok = true;
-                break;
-            }
-        }
-        if (!ok)
+        if (!rom_boots_model(info, profile->id))
             err = val_err("machine.boot: rom '%s' (%s) is not compatible with model '%s'", doc->rom, info->family_name,
                           profile->id);
         else if (size != profile->rom_size)

@@ -48,6 +48,12 @@ static const struct aux_cpu_slot q660av_aux_cpus[] = {
     {NULL,  NULL,      0        },
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q660av_roms[] = {
+    {"5bf10fd1", 1}, // Quadra 840AV/660AV ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q660av = {
     .name = "Macintosh Centris 660AV / Quadra 660AV",
     .id = "q660av",
@@ -62,6 +68,7 @@ const hw_profile_t machine_q660av = {
     .ram_default = 0x1000000, // 16 MB
     .ram_max = 0x4400000, // 68 MB: 4 MB soldered + two 32 MB SIMMs
     .rom_size = 0x200000, // 2 MB ($5BF10FD1, shared with the 840AV)
+    .roms = q660av_roms,
 
     .ram_options = q660av_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd, // the internal SuperDrive behind New Age

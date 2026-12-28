@@ -1029,7 +1029,7 @@ old machine keeps running.
 | Argument | Kind | Default | Meaning and validation |
 |---|---|---|---|
 | `model` | string | **required** | Machine model id (`catalog.profile(id)` describes one). Rejected if missing or not registered (`machine_boot_apply`). |
-| `rom` | string | **required** | Path to the ROM file. It must be readable and identify, by content id, as a known ROM whose compatible list contains `model`, and be the model's ROM size ([rom.md §3](../memory/rom.md#3-behaviour); `boot_rom_read`). |
+| `rom` | string | **required** | Path to the ROM file. It must be readable and identify, by content id, as a known ROM that `model`'s profile names (`hw_profile_t.roms`), and be the model's ROM size ([rom.md §3](../memory/rom.md#3-behaviour); `boot_rom_read`). |
 | `config` | string (JSON) | the model's default configuration | The configuration document ([below](#361-the-configuration-document)): options, floppy drives, storage devices, the startup device, expansion cards and the connected display. |
 | `ram` | uint (KB) | the model's default memory | Sugar for `options.memory`. Must be one of the model's memory sizes (`catalog.profile(id).options`, the `memory` entry); a restored checkpoint's size passes the same check. |
 | `rom2` | string | none | The second chip of a two-chip Lisa/XL ROM. The chips identify only after interleaving, so neither file is identified alone: the interleaved pair is identified and checked as one ROM (`rom_load_lisa_pair`, `boot_rom_read`). |
@@ -1178,7 +1178,7 @@ call `machine_boot_apply` directly (`src/platform/headless/headless_main.c`):
 | CLI | Boot document | Notes |
 |---|---|---|
 | `rom=<file>` | `rom` | Required. The CLI identifies the file itself first and exits if it does not identify (`rom_probe_file`). The directory's `*.vrom` and `*.prom` files are offered before the boot (`offer_sibling_card_roms`). |
-| `model=<id>` | `model` | Defaults to the first entry of the ROM's compatible list (for the Universal ROM, `se30`). An id outside that list is refused with the list printed. |
+| `model=<id>` | `model` | Defaults to the ROM's first compatible model, its rank-0 model (for the Universal ROM, `se30`). An id outside that list is refused with the list printed. |
 | `ram=<kb>` | `ram` | Parsed with `strtoul`. A non-number becomes `0`, which means the model default. |
 | `config=<file or JSON>` | `config` | A file holding the document, or the document itself. |
 | `drive=<bay>:<type>[:<image>]` | `config.storage` | Repeatable: adds a drive, named by its bay's path as `catalog.profile` lists it (`drive=machine.scsi.bus.device[4]:hd:data.img`), to the default configuration's (or `config`'s), with its image attached after the boot. A CD-ROM drive's type may name its model, `cd@applecd600i`. |

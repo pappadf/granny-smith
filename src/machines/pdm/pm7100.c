@@ -44,6 +44,15 @@ static const pdm_board_desc_t pm7100_board = {
     .first_nubus_slot = 0xB, // connectors $B-$D behind BART; $E is the PDS pseudo-slot
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).  The later
+// "Boot PDM 601 1.1" ROM is named here only, until it is known which other
+// models shipped it.
+static const profile_rom_t pm7100_roms[] = {
+    {"9b7a3aad-ed510ac937721e25", 0}, // Power Macintosh 7100 ROM (newer, Boot PDM 601 1.1)
+    {"9feb69b3-dedc602cfc3b9221", 1}, // Power Macintosh 6100/7100/8100 ROM
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm7100 = {
     .name = "Power Macintosh 7100",
     .id = "pm7100",
@@ -58,6 +67,7 @@ const hw_profile_t machine_pm7100 = {
     .ram_default = 0x1800000, // 24 MB (a typical well-equipped machine)
     .ram_max = 0x8800000, // 136 MB
     .rom_size = 0x400000, // 4 MB ($9FEB69B3)
+    .roms = pm7100_roms,
 
     .ram_options = pm7100_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,

@@ -71,9 +71,17 @@ static const tnt_board_desc_t pm7200_board = {
     .vram_kb = 1024u, // the soldered 1 MB
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm7200_roms[] = {
+    {"9630c68b-4db4a42fea3b53b3", 4}, // Power Macintosh 7500/8500/9500 ROM (v2)
+    {"96cd923d-c241cd82bf90797a", 4}, // Power Macintosh 7500/8500/9500 ROM (v1)
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm7200 = {
     .name = "Power Macintosh 7200",
     .id = "pm7200",
+    .roms = pm7200_roms,
     .menu_family = "Power Macintosh (PCI)",
     .menu_order = 4,
 

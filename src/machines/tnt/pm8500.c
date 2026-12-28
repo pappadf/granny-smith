@@ -27,9 +27,17 @@ static const tnt_board_desc_t pm8500_board = {
     .bandit_count = 1, // one Bandit, as on the 7500 (ibid., "Bandit PCI Bridge IC")
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t pm8500_roms[] = {
+    {"9630c68b-4db4a42fea3b53b3", 1}, // Power Macintosh 7500/8500/9500 ROM (v2)
+    {"96cd923d-c241cd82bf90797a", 1}, // Power Macintosh 7500/8500/9500 ROM (v1)
+    {NULL,                        0},
+};
+
 const hw_profile_t machine_pm8500 = {
     .name = "Power Macintosh 8500",
     .id = "pm8500",
+    .roms = pm8500_roms,
     .menu_family = "Power Macintosh (PCI)",
     .menu_order = 3,
 
