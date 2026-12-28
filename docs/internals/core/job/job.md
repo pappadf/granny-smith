@@ -88,7 +88,7 @@ The time slice bounds how long a computing script holds the emulator
 thread between frames (4 ms; the hook reads the clock every 1000
 instructions).
 
-## 4. The emulator-thread latch and thread-affinity guard
+### 3.2 The emulator-thread latch and thread-affinity guard
 
 The PROXY_TO_PTHREAD WASM build runs `main()` -- and therefore the
 scheduler, the devices, the OPFS handles, the object tree and the scripts --
@@ -107,6 +107,13 @@ regression trips a `GS_ASSERTF` inside the gateway.  The first check made
 before the latch latches its caller, so no call goes unchecked; 0 means
 "not latched", and the latch asserts `pthread_self() != 0`.  The check is
 compiled out unless `GS_DEBUG` (`make MODE=debug`, `MODE=sanitize`).
+
+## 4. Object-model / shell surface
+
+The job layer has no node of its own: a job is the script a client runs
+(`shell.run`, `shell.eval`, a terminal statement), and what it calls is the
+tree. Its observable surface is how tree calls behave inside a task
+(§1).
 
 ## 5. Checkpointing
 
