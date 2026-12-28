@@ -202,7 +202,7 @@ static int daemon_create_listener(int port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         perror("daemon: socket");
-        return -1;
+        return -EINVAL;
     }
 
     // Allow port reuse for quick restarts
@@ -218,13 +218,13 @@ static int daemon_create_listener(int port) {
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         fprintf(stderr, "Error: port %d already in use. Use --port=N to specify a different port.\n", port);
         close(fd);
-        return -1;
+        return -EIO;
     }
 
     if (listen(fd, 1) < 0) {
         perror("daemon: listen");
         close(fd);
-        return -1;
+        return -EIO;
     }
 
     return fd;

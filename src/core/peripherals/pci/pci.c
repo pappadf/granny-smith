@@ -165,13 +165,16 @@ static const pci_card_option_t *option_row(const pci_card_option_t *options, con
     return NULL;
 }
 
+// What option_value_index returns when the row has no such value.
+#define PCI_OPTION_NONE (-1)
+
 // The index of `value` among `row`'s values, or -1.
 static int option_value_index(const pci_card_option_t *row, const char *value) {
     for (int i = 0; row && row->values && row->values[i]; i++) {
         if (strcmp(row->values[i], value) == 0)
             return i;
     }
-    return -1;
+    return PCI_OPTION_NONE;
 }
 
 bool pci_card_accepts_option(const pci_card_kind_t *k, const char *key, const char *value) {

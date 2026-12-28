@@ -366,7 +366,7 @@ static int load_directory(ufs_volume_t *vol, uint32_t ino, uint8_t **out_buf, ui
 static int parse_direct(const uint8_t *buf, uint64_t bufsize, uint64_t off, uint32_t *d_ino, uint16_t *d_namlen,
                         const char **name_ptr) {
     if (off + 8 > bufsize)
-        return -1;
+        return -EINVAL;
     uint32_t ino = RD_BE32(buf + off);
     uint16_t reclen = RD_BE16(buf + off + 4);
     // 4.2BSD made bytes 6-7 a 16-bit d_namlen; 4.4BSD split them into d_type
@@ -374,7 +374,7 @@ static int parse_direct(const uint8_t *buf, uint64_t bufsize, uint64_t off, uint
     // low byte is the length in both layouts.
     uint16_t namlen = RD_BE16(buf + off + 6) & 0xFF;
     if (reclen < 8 || reclen > bufsize - off || namlen > reclen - 8)
-        return -1;
+        return -EINVAL;
     *d_ino = ino;
     *d_namlen = namlen;
     *name_ptr = (const char *)(buf + off + 8);

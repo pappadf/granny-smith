@@ -82,12 +82,12 @@ static int cp_push_entry(cp_archive_t *ar, const cp_entry_t *e) {
     // Folder counts that overrun their parent's let three-byte entries
     // multiply into millions, and ncap * sizeof toward a 32-bit size_t's limit.
     if (ar->count >= CP_MAX_ENTRIES)
-        return -1;
+        return -EINVAL;
     if (ar->count >= ar->cap) {
         size_t ncap = ar->cap ? ar->cap * 2 : 16;
         void *tmp = realloc(ar->entries, ncap * sizeof(cp_entry_t));
         if (!tmp)
-            return -1;
+            return -ENOMEM;
         ar->entries = (cp_entry_t *)tmp;
         ar->cap = ncap;
     }
@@ -120,10 +120,10 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
     // folders overflowed the stack.  Paths are joined into
     // 256 bytes, so no real archive nests anywhere near the cap.
     if (depth > PEEL_MAX_DIR_DEPTH)
-        return -1;
+        return -E2BIG;
     while (remaining > 0) {
         if (*cursor >= size)
-            return -1;
+            return -EINVAL;
 
         // cpt.md § 3.2.2 "Directory Entry — Directory" — high bit of
         // name-length byte marks a directory.
@@ -132,7 +132,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
         int is_dir = (nl_flag & CP_DIR_MARKER) != 0;
 
         if (*cursor + 1 + (size_t)nlen > size)
-            return -1;
+            return -EINVAL;
 
         // Extract entry name
         const char *raw_name = (const char *)(data + *cursor + 1);
@@ -149,7 +149,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
         if (is_dir) {
             // cpt.md § 3.2.2 — directory entry has 2-byte subtree count
             if (*cursor + 2 > size)
-                return -1;
+                return -EINVAL;
             uint16_t child_cnt = codec_be16(data + *cursor);
             *cursor += 2;
             // The folder itself is an entry of the listing.
@@ -158,7 +158,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
             snprintf(de.name, sizeof(de.name), "%s", full);
             de.is_dir = true;
             if (cp_push_entry(ar, &de) < 0)
-                return -1;
+                return -ENOSPC;
             int rc = cp_walk_entries(ar, data, size, cursor, (int)child_cnt, full, depth + 1);
             if (rc < 0)
                 return rc;
@@ -172,7 +172,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
         // flags(2), rsrc_uncomp(4), data_uncomp(4), rsrc_comp(4),
         // data_comp(4).
         if (*cursor + 45 > size)
-            return -1;
+            return -EINVAL;
 
         const uint8_t *m = data + *cursor;
         cp_entry_t fe;
@@ -211,7 +211,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
 
         // Add this file entry to the archive's entry list
         if (cp_push_entry(ar, &fe) < 0)
-            return -1;
+            return -EINVAL;
 
         *cursor += 45;
         remaining -= 1;
@@ -221,23 +221,23 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
 
 // Parse the directory at the given offset.
 // cpt.md § 3.2.1 "Second Header" — 4-byte CRC, 2-byte total entry count,
-// 1-byte comment length, then the recursive entry tree.  0, -1 when the
+// 1-byte comment length, then the recursive entry tree.  0, a negative errno when the
 // tree does not parse, or -2 when it does but the directory CRC (cpt.md
 // § 4.2: from the entry count to the end of the tree, IEEE CRC-32 with no
 // final XOR) is not the stated one.
 static int cp_parse_directory(cp_archive_t *ar, const uint8_t *data, size_t size, uint32_t dir_off) {
     if ((size_t)dir_off + 7 > size)
-        return -1;
+        return -EINVAL;
 
     uint32_t stated_crc = codec_be32(data + dir_off);
     uint16_t total = codec_be16(data + dir_off + 4);
     uint8_t comment_len = data[dir_off + 6];
     size_t cursor = (size_t)dir_off + 7 + comment_len;
     if (cursor > size)
-        return -1;
+        return -EINVAL;
 
     if (cp_walk_entries(ar, data, size, &cursor, (int)total, "", 0) < 0)
-        return -1;
+        return -EINVAL;
     // codec_crc32 applies the final XOR; the directory's CRC has none.
     uint32_t crc = ~codec_crc32(0, data + dir_off + 4, cursor - ((size_t)dir_off + 4));
     return crc == stated_crc ? 0 : -2;
@@ -305,47 +305,47 @@ static int cpt_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     const uint8_t *src = p->head;
     if (p->head_len < 8) {
         *err = make_err("CPT: input too short (%llu bytes)", (unsigned long long)p->size);
-        return -1;
+        return -EINVAL;
     }
     if (src[0] != CP_MAGIC || src[1] != CP_VOLUME_SINGLE) {
         *err = make_err("CPT: bad magic (0x%02X 0x%02X)", src[0], src[1]);
-        return -1;
+        return -EINVAL;
     }
     // cpt.md § 3.1 "Initial Archive Header" — directory offset at bytes 4..7
     uint32_t dir_off = codec_be32(src + 4);
     if (dir_off < 8 || dir_off > 0x10000000 || (uint64_t)dir_off >= p->size) {
         *err = make_err("CPT: directory offset out of range (%u)", dir_off);
-        return -1;
+        return -EINVAL;
     }
     cpt_priv_t *priv = calloc(1, sizeof(*priv));
     if (!priv) {
         *err = make_err("CPT: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     a->priv = priv;
     // The directory runs to the end of the archive.
     uint64_t dir_len = p->size - dir_off;
     uint8_t *dir = peel_archive_read(a, dir_off, dir_len, "CPT directory", err);
     if (!dir)
-        return -1;
+        return -EINVAL;
     int rc = cp_parse_directory(&priv->ar, dir, (size_t)dir_len, 0);
     free(dir);
     if (rc < 0) {
         *err = make_err(rc == -2 ? "CPT: directory CRC mismatch" : "CPT: failed to parse directory");
-        return -1;
+        return -EINVAL;
     }
     priv->ar.rsrc_crc = calloc(priv->ar.count ? priv->ar.count : 1, sizeof(uint32_t));
     priv->ar.rsrc_crc_known = calloc(priv->ar.count ? priv->ar.count : 1, sizeof(bool));
     if (!priv->ar.rsrc_crc || !priv->ar.rsrc_crc_known) {
         *err = make_err("CPT: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     for (size_t i = 0; i < priv->ar.count; i++) {
         const cp_entry_t *ce = &priv->ar.entries[i];
         peel_entry_t *e = peel_archive_add(a);
         if (!e) {
             *err = make_err("CPT: out of memory");
-            return -1;
+            return -ENOMEM;
         }
         snprintf(e->path, sizeof(e->path), "%s", ce->name);
         e->is_dir = ce->is_dir;
@@ -372,13 +372,13 @@ static int cpt_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
 static codec_dec_t *cpt_decoder(peel_archive_t *a, int i, int fork, peel_err_t **err);
 
 // The CRC-32 of entry `i`'s decoded resource fork, the per-file CRC's first
-// part (cpt.md § 4.3), computed once by decoding the fork.  0, or -1 + *err.
+// part (cpt.md § 4.3), computed once by decoding the fork.  0, or a negative errno + *err.
 static int cpt_rsrc_crc(peel_archive_t *a, int i, uint32_t *crc, peel_err_t **err) {
     cp_archive_t *ar = &((cpt_priv_t *)a->priv)->ar;
     if (!ar->rsrc_crc_known[i]) {
         codec_dec_t *d = cpt_decoder(a, i, PEEL_FORK_RSRC, err);
         if (!d)
-            return -1;
+            return -EINVAL;
         uint8_t chunk[16384];
         uint32_t c = 0;
         int rc;
@@ -391,7 +391,7 @@ static int cpt_rsrc_crc(peel_archive_t *a, int i, uint32_t *crc, peel_err_t **er
             *err = make_err("CPT: resource fork of '%s': %s", ar->entries[i].name, codec_dec_message(d));
         codec_dec_free(d);
         if (rc < 0)
-            return -1;
+            return -EINVAL;
         ar->rsrc_crc[i] = c;
         ar->rsrc_crc_known[i] = true;
     }

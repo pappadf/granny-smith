@@ -387,7 +387,7 @@ static void r128_build_edid(rage128_t *r) {
 // ============================================================
 
 // Reads that are not simply the stored value.
-// The VRAM byte a CPU address reaches through the memory controller, or -1
+// The VRAM byte a CPU address reaches through the memory controller, or a negative errno
 // for none.  The controller decodes CONFIG_MEMSIZE bytes (never less than
 // is fitted); where that claims more than is fitted, the excess aliases
 // the installed memory (r128_vram_wrap).
@@ -396,7 +396,7 @@ static int64_t vram_map(const rage128_t *r, uint32_t a) {
     if (decoded < r->vram_size)
         decoded = r->vram_size;
     if (a >= decoded)
-        return -1;
+        return -EINVAL;
     return r128_vram_wrap(r, a);
 }
 
@@ -1748,7 +1748,7 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
         free(r->vram);
         free(r->blank);
         free(r->compose);
-        return -1;
+        return -EINVAL;
     }
 
     // The monitor the slot entry plugs in (the bus made it definite; "" is

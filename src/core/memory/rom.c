@@ -259,14 +259,14 @@ uint8_t *rom_read_file(const char *filename, size_t *out_size, bool quiet) {
 
 int rom_probe_file(const char *path, rom_file_info_t *out) {
     if (!out)
-        return -1;
+        return -EINVAL;
     memset(out, 0, sizeof(*out));
     if (!path || !*path)
-        return -1;
+        return -EINVAL;
     size_t file_size = 0;
     uint8_t *data = rom_read_file(path, &file_size, true);
     if (!data)
-        return -1;
+        return -EINVAL;
     out->info = rom_identify_data(data, file_size, &out->identity);
     out->lisa_chip = rom_lisa_chip(data, file_size);
     free(data);

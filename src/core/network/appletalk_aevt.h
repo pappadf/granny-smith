@@ -48,7 +48,7 @@ struct object;
 value_t aevt_decode(const char *class4, const char *id4, const uint8_t *stream, int len);
 
 // Encode an event map back to an AETF stream.  Returns the byte count written
-// to `out`, or -1 with the reason in `err`.  Descriptors we do not decode
+// to `out`, or a negative errno with the reason in `err`.  Descriptors we do not decode
 // round-trip through their `hex` form.  Lists and records are always emitted
 // unfactored (§5.4), so decode→encode of a captured event is byte-exact only
 // when it has no factored list; the content is the same either way.

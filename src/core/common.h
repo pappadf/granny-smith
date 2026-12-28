@@ -97,7 +97,10 @@ static inline uint32_t fourcc_value(const char *s) {
     return v;
 }
 
-// The value of hex digit `c` (either case), or -1 when it is not one.
+// What hex_digit returns for a character that is not a hex digit.
+#define HEX_DIGIT_NONE (-1)
+
+// The value of hex digit `c` (either case), or HEX_DIGIT_NONE when it is not one.
 static inline int hex_digit(int c) {
     if (c >= '0' && c <= '9')
         return c - '0';
@@ -105,7 +108,7 @@ static inline int hex_digit(int c) {
         return c - 'a' + 10;
     if (c >= 'A' && c <= 'F')
         return c - 'A' + 10;
-    return -1;
+    return HEX_DIGIT_NONE;
 }
 
 // `n` bytes as 2n hex digits (upper or lower case) into `out`, which must

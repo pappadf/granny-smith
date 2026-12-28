@@ -1938,12 +1938,12 @@ static DEF_METHOD(scsi_dev_method_eject) {
     if (busy)
         return val_err("device[%u].eject: %s", slot, busy);
     int rc = scsi_eject_device(scsi, (int)slot);
-    if (rc == -1)
+    if (rc == -EINVAL)
         return val_err("device[N].eject: invalid SCSI ID %u", slot);
     // The guest has locked the door.  A real eject button would not work
     // either, so neither does this one -- say so rather than lying about
     // having ejected.
-    if (rc == -2)
+    if (rc == -EBUSY)
         return val_err("device[%u].eject: the guest has locked the drive (PREVENT MEDIUM REMOVAL)", slot);
     if (rc == 0)
         out_printf("device[%u].eject: no medium present\n", slot);

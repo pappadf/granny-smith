@@ -98,7 +98,7 @@ static const class_desc_t rtc_pram_class;
 // is unconditional and where the write-protect check lives instead.
 static void pram_store(rtc_t *rtc, uint8_t addr, uint8_t value);
 
-// Map a legacy one-byte PRAM command to its physical PRAM byte index, or -1
+// Map a legacy one-byte PRAM command to its physical PRAM byte index, or a negative errno
 // if `cmd` is not a PRAM register command.  The classic 20-byte SysParam
 // block is addressed as two register groups whose physical base differs by
 // chip variant (Inside Macintosh Vol. III, "The Real-Time Clock"):
@@ -113,7 +113,7 @@ static int legacy_pram_addr(const rtc_t *rtc, uint8_t cmd) {
         return (rtc->extended ? 0x08 : 0x10) + ((cmd >> 2) & 0x03);
     if ((cmd & 0x40) == 0x40) // group "B": z1aaaa01 (16 bytes)
         return (rtc->extended ? 0x10 : 0x00) + ((cmd >> 2) & 0x0F);
-    return -1;
+    return -EINVAL;
 }
 
 // True if `cmd` opens a two-byte extended (XPRAM) transfer on this chip.

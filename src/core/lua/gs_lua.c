@@ -1676,7 +1676,7 @@ void gs_lua_var_set(const char *name, const char *value) {
 
 // --- Runners ------------------------------------------------------------------------
 
-// Finish a top-level call: 0 ended, 1 quit, -1 failed (reported).
+// Finish a top-level call: 0 ended, 1 quit, a negative errno failed (reported).
 static int finish_call(lua_State *L, int rc) {
     if (rc == LUA_OK)
         return 0;
@@ -1688,23 +1688,23 @@ static int finish_call(lua_State *L, int rc) {
         return 1;
     }
     report_error(L);
-    return -1;
+    return -EINVAL;
 }
 
 int gs_lua_run_file(const char *path) {
     lua_State *L = state();
     if (!L)
-        return -1;
+        return -EINVAL;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     if (luaL_loadfilex(L, path, "t") != LUA_OK) {
         report_error(L);
         lua_settop(L, base);
-        return -1;
+        return -EINVAL;
     }
     if (!push_dir(path)) {
         lua_settop(L, base);
-        return -1;
+        return -EINVAL;
     }
     int rc = lua_pcall(L, 0, 0, base + 1);
     pop_dir();
@@ -1716,13 +1716,13 @@ int gs_lua_run_file(const char *path) {
 int gs_lua_run_source(const char *src) {
     lua_State *L = state();
     if (!L)
-        return -1;
+        return -EINVAL;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     if (luaL_loadbufferx(L, src, strlen(src), "=stdin", "t") != LUA_OK) {
         report_error(L);
         lua_settop(L, base);
-        return -1;
+        return -EINVAL;
     }
     int rc = lua_pcall(L, 0, LUA_MULTRET, base + 1);
     int r = finish_call(L, rc);
@@ -1805,7 +1805,7 @@ static int task_failed(job_task_t *t) {
         lua_pop(co, 1);
     }
     report_error(L);
-    return -1;
+    return -EINVAL;
 }
 
 bool job_glue_task_step(job_task_t *t, int *rc) {
@@ -1968,7 +1968,7 @@ bool gs_lua_needs_continuation(const char *text) {
 static int call_lib_line(const char *fn, const char *text) {
     lua_State *L = state();
     if (!L)
-        return -1;
+        return -EINVAL;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     lua_getglobal(L, "gs");

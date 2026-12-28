@@ -1007,7 +1007,7 @@ static void remote_finish(remote_req_t *q, int status, const char *message) {
 int afp_remote_complete(uint32_t id, int status, const char *message) {
     remote_req_t *q = req_find(id);
     if (!q || req_is_local(q))
-        return -1; // not the page's to answer
+        return -EINVAL; // not the page's to answer
     remote_finish(q, status, message);
     return 0;
 }
@@ -1043,7 +1043,7 @@ int afp_remote_volume_remove(const char *server, const char *name, char *err, si
     afp_server_t *srv = afp_server_at(atalk_afp_server_find(server));
     if (!srv) {
         snprintf(err, err_len, "no server named '%s'", server ? server : "");
-        return -1;
+        return -EINVAL;
     }
     return afp_server_volume_remove(srv, name, err, err_len);
 }
@@ -1151,15 +1151,15 @@ int afp_remote_volume_add(const char *server, const char *name, const char *uri,
     afp_server_t *srv = afp_server_at(idx);
     if (!srv) {
         snprintf(err, err_len, "no server named '%s'", server ? server : "");
-        return -1;
+        return -EINVAL;
     }
     if (!uri || !*uri) {
         snprintf(err, err_len, "a remote volume needs a URI");
-        return -1;
+        return -EINVAL;
     }
     if (!cache_dir || !*cache_dir || mkdir_p(cache_dir) != 0) {
         snprintf(err, err_len, "cannot create the cache folder '%s'", cache_dir ? cache_dir : "");
-        return -1;
+        return -EINVAL;
     }
     int slot = afp_server_volume_add(srv, name, cache_dir, err, err_len);
     if (slot >= 0) {

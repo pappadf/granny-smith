@@ -364,7 +364,7 @@ bool atalk_asp_session_info(const struct atalk_conn *conn, int index, atalk_sess
 // with no data: an Attention or a Tickle (Inside AppleTalk ch. 11).
 static int asp_send_to_workstation(asp_session_t *s, const uint8_t user[4], int retry_limit, bool one_way) {
     if (!s->client_node || !s->wss)
-        return -1;
+        return -EINVAL;
     atp_request_params_t params = {
         .dest = {.net = 0, .node = s->client_node, .socket = s->wss},
         .src_socket = s->service ? s->service->socket : ATALK_HOST_AFP_SOCKET,
@@ -1014,14 +1014,14 @@ int asp_add_service(uint8_t socket, const asp_client_t *client, void *ctx) {
             continue;
         if (atp_socket_handler_in_use(s_asp_server->net, socket) ||
             atp_register_socket_handler(s_asp_server->net, socket, &k_asp_handler, svc) != 0)
-            return -1; // the socket is someone else's
+            return -EINVAL; // the socket is someone else's
         svc->in_use = true;
         svc->socket = socket;
         svc->client = client;
         svc->client_ctx = ctx;
         return i;
     }
-    return -1;
+    return -EINVAL;
 }
 
 void asp_remove_service(int service) {

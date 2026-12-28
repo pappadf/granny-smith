@@ -109,21 +109,24 @@ static bool index_insert(afp_catalog_t *cat, size_t slot) {
     return true;
 }
 
+// What slot_of returns when no slot holds the CNID.
+#define CAT_SLOT_NONE (-1)
+
 // Slot index for a CNID, or -1.  Tombstoned slots are still found here so
 // mutations can resurrect or re-tombstone them.
 static long slot_of(afp_catalog_t *cat, uint32_t cnid) {
     if (!cat->idx_cnid || cat->idx_cap == 0)
-        return -1;
+        return CAT_SLOT_NONE;
     size_t h = (size_t)(cnid * 2654435761u) & (cat->idx_cap - 1);
     for (size_t probe = 0; probe < cat->idx_cap; probe++) {
         uint32_t v = cat->idx_cnid[h];
         if (!v)
-            return -1;
+            return CAT_SLOT_NONE;
         if (cat->slots[v - 1].cnid == cnid)
             return (long)(v - 1);
         h = (h + 1) & (cat->idx_cap - 1);
     }
-    return -1;
+    return CAT_SLOT_NONE;
 }
 
 // --- child index: (parent, name) -> slot ------------------------------------
@@ -179,10 +182,10 @@ static bool child_rebuild(afp_catalog_t *cat, size_t cap) {
 // so one that does not, from a damaged log, is refused.
 static long slot_push(afp_catalog_t *cat, uint32_t cnid, uint32_t parent, bool is_dir, const char *name) {
     if (cat->len && cnid <= cat->slots[cat->len - 1].cnid)
-        return -1;
+        return -EINVAL;
     cat_slot_t *tmp = gs_grow(cat->slots, &cat->cap, cat->len + 1, sizeof(cat_slot_t), 32);
     if (!tmp)
-        return -1;
+        return -ENOMEM;
     cat->slots = tmp;
     cat_slot_t *s = &cat->slots[cat->len];
     memset(s, 0, sizeof(*s));
@@ -193,13 +196,13 @@ static long slot_push(afp_catalog_t *cat, uint32_t cnid, uint32_t parent, bool i
     size_t idx = cat->len++;
     if (!index_insert(cat, idx)) {
         cat->len--;
-        return -1;
+        return -EINVAL;
     }
     if (cat->live + 1 > cat->child_cap) {
         if (!child_rebuild(cat, cat->child_cap ? cat->child_cap * 2 : 64)) { // covers this slot
             cat->len--;
             index_rebuild(cat, cat->idx_cap);
-            return -1;
+            return -EINVAL;
         }
     } else {
         child_link(cat, idx);

@@ -97,12 +97,12 @@ bool platform_video_in_connected(void) {
 // can tell a frame that may be torn from a clean one.
 int platform_video_in_frame(uint8_t *rgba) {
     if (!platform_video_in_connected())
-        return -1;
+        return -ENODEV;
     for (int attempt = 0; attempt < 3; attempt++) {
         uint32_t seq = atomic_load_explicit(&s_camera.seq, memory_order_acquire);
         int32_t active = atomic_load_explicit(&s_camera.active, memory_order_acquire);
         if (active < 0 || active > 1)
-            return -1;
+            return -ENODEV;
         memcpy(rgba, s_camera.slot[active], GS_CAM_BYTES);
         atomic_thread_fence(memory_order_acquire);
         if (atomic_load_explicit(&s_camera.seq, memory_order_relaxed) == seq)

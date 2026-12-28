@@ -50,7 +50,7 @@ typedef struct {
 
 #define CP_EXHAUSTED (-2) // htree_decode: the input ran out inside a code
 
-// Walk a tree to a leaf: its symbol; -1 when a branch leads nowhere, or
+// Walk a tree to a leaf: its symbol; CODEC_ERR_DATA when a branch leads nowhere, or
 // CP_EXHAUSTED when the input runs out inside the code.
 static int htree_decode(const codec_htree_t *t, int root, codec_in_t *in) {
     int node = root;
@@ -62,7 +62,7 @@ static int htree_decode(const codec_htree_t *t, int root, codec_in_t *in) {
             return CP_EXHAUSTED;
         node = codec_htree_child(t, node, (int)msb_get(in, 1));
         if (node < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
 }
 
@@ -71,14 +71,14 @@ static int htree_decode(const codec_htree_t *t, int root, codec_in_t *in) {
 static int read_table(codec_in_t *in, codec_htree_t *t, int sym_count) {
     int8_t lens[CP_LIT_COUNT];
     if (!msb_avail(in, 8))
-        return -1;
+        return CODEC_ERR_DATA;
     unsigned nbytes = msb_get(in, 8);
     if (nbytes * 2u > (unsigned)sym_count)
-        return -1;
+        return CODEC_ERR_DATA;
     memset(lens, 0, (size_t)sym_count);
     for (unsigned i = 0; i < nbytes; i++) {
         if (!msb_avail(in, 8))
-            return -1;
+            return CODEC_ERR_DATA;
         unsigned v = msb_get(in, 8);
         lens[2 * i] = (int8_t)(v >> 4);
         lens[2 * i + 1] = (int8_t)(v & 0x0F);

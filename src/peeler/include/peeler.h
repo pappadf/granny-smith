@@ -331,7 +331,10 @@ const char *peel_format(const peel_archive_t *a); // "zip", "sit", ...
 bool peel_is_wrapper(const peel_archive_t *a); // one entry: hqx, bin, gz
 int peel_count(const peel_archive_t *a);
 const peel_entry_t *peel_entry(const peel_archive_t *a, int i);
-int peel_lookup(const peel_archive_t *a, const char *path); // -1 if absent
+// What peel_lookup returns when no entry has the path.
+#define PEEL_LOOKUP_NONE (-1)
+
+int peel_lookup(const peel_archive_t *a, const char *path); // PEEL_LOOKUP_NONE if absent
 
 // Open one fork of entry `i`.  A stored fork is a view (RANDOM); a
 // compressed one is a decode-through source that fills a sink lazily (its

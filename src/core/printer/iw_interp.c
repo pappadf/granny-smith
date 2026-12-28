@@ -8,6 +8,7 @@
 
 #include "log.h"
 
+#include <errno.h>
 #include <string.h>
 
 LOG_USE_CLASS(imagewriter);
@@ -399,11 +400,11 @@ static void put_graphics(iw_interp_t *in, uint8_t b) {
 // Column `col` as the head position a tab stop keeps: counted from the left
 // margin, in the pitch in force now.  The printer converts a column when the
 // tab is set, so later pitch or margin changes leave the stop where it was.
-// -1 when the column is out of range or off the carriage.
+// A negative errno when the column is out of range or off the carriage.
 static int64_t tab_position(const iw_interp_t *in, uint32_t col) {
     const iw_state_t *st = &in->st;
     if (col > IW_TAB_COLUMN_MAX)
-        return -1;
+        return -EINVAL;
     int64_t pos = (int64_t)st->left_margin + (int64_t)col * pitches[st->pitch].column;
     return pos < right_limit(in) ? pos : -1;
 }

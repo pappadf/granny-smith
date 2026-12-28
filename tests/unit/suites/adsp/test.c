@@ -17,6 +17,7 @@
 #include "appletalk_adsp.h"
 #include "test_assert.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -565,11 +566,11 @@ TEST(test_attention_message) {
 TEST(test_attention_limits) {
     setup();
     adsp_conn_t *ca = open_a_to_b();
-    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0xF001, NULL, 0), -1);
+    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0xF001, NULL, 0), -EINVAL);
     g_partition = true; // the acknowledgment never comes back
     ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0x0002, NULL, 0), 0);
     pump();
-    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0x0003, NULL, 0), -1);
+    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0x0003, NULL, 0), -EINVAL);
 }
 
 // Closing sends the advisory Close Connection packet and frees both ends
@@ -737,7 +738,7 @@ TEST(test_send_queue_backpressure) {
     }
     ASSERT_EQ_INT(accepted, ADSP_SEND_QUEUE);
     ASSERT_EQ_INT(adsp_send_space(ca), 0);
-    ASSERT_EQ_INT(adsp_write(g_a, ca, chunk, 1, false), -1);
+    ASSERT_EQ_INT(adsp_write(g_a, ca, chunk, 1, false), -EINVAL);
     // The peer's advertised window bounds what actually went out (12-8).
     ASSERT_TRUE(adsp_conn_unacked(ca) <= ADSP_RECV_WINDOW);
 }

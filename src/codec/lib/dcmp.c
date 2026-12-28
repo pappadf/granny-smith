@@ -106,7 +106,7 @@ static const uint16_t s_const_words[179] = {
 // needed; `oc_t` writes into the decoder's ring, which holds the whole
 // resource (its window is the resource: dcmp 3 refers back anywhere in it).
 // All bounds checks route through ic_get* / oc_put*, so a malformed stream
-// produces a clean -1 return rather than walking off either buffer.
+// produces a clean CODEC_ERR_DATA return rather than walking off either buffer.
 
 typedef struct {
     codec_in_t *in;
@@ -123,7 +123,7 @@ typedef struct {
 static int ic_get_u8(ic_t *ic, uint8_t *out) {
     int b = codec_in_byte(ic->in);
     if (b < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     *out = (uint8_t)b;
     return 0;
 }
@@ -137,25 +137,25 @@ static int ic_get_n(ic_t *ic, size_t n, const uint8_t **out) {
     if (n > ic->scratch_cap) {
         uint8_t *b = realloc(ic->scratch, n);
         if (!b)
-            return -1;
+            return CODEC_ERR_DATA;
         ic->scratch = b;
         ic->scratch_cap = n;
     }
     if (codec_in_read(ic->in, ic->scratch, n) != n)
-        return -1;
+        return CODEC_ERR_DATA;
     *out = ic->scratch;
     return 0;
 }
 static int oc_put_u8(oc_t *oc, uint8_t b) {
     if (oc->off >= oc->cap)
-        return -1;
+        return CODEC_ERR_DATA;
     ring_put(oc->r, b);
     oc->off++;
     return 0;
 }
 static int oc_put_u16_be(oc_t *oc, uint16_t v) {
     if (oc->off + 2 > oc->cap)
-        return -1;
+        return CODEC_ERR_DATA;
     ring_put(oc->r, (uint8_t)(v >> 8));
     ring_put(oc->r, (uint8_t)v);
     oc->off += 2;
@@ -163,7 +163,7 @@ static int oc_put_u16_be(oc_t *oc, uint16_t v) {
 }
 static int oc_put_n(oc_t *oc, const uint8_t *src, size_t n) {
     if (n > oc->cap - oc->off)
-        return -1;
+        return CODEC_ERR_DATA;
     ring_write(oc->r, src, n);
     oc->off += n;
     return 0;
@@ -180,7 +180,7 @@ static int oc_put_n(oc_t *oc, const uint8_t *src, size_t n) {
 static int get_encoded(ic_t *ic, int32_t *out) {
     uint8_t b0;
     if (ic_get_u8(ic, &b0) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (b0 < 0x80) {
         *out = b0;
         return 0;
@@ -188,14 +188,14 @@ static int get_encoded(ic_t *ic, int32_t *out) {
     if (b0 == 0xFF) {
         const uint8_t *p;
         if (ic_get_n(ic, 4, &p) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         *out = (int32_t)(((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]);
         return 0;
     }
     // 2-byte form: value = signed16 of ((b0 - 0xC0) << 8) | b1
     uint8_t b1;
     if (ic_get_u8(ic, &b1) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     int8_t hi = (int8_t)((int)b0 - 0xC0); // -64..62
     int16_t v = (int16_t)(hi * 256 + b1); // (hi << 8 | b1, without shifting a negative value)
     *out = (int32_t)v;
@@ -236,21 +236,21 @@ static void vt_init(vt_t *vt, uint8_t *buf, size_t size) {
 // RememberData — stuff `len` bytes pointed to by `data` into the var table
 // as a new variable.  The new entry is added to the index list (forward
 // growth) with its data copied to the END of the table (backward growth).
-// Returns 0 on success, -1 on table overflow.
+// Returns 0 on success, CODEC_ERR_DATA on table overflow.
 static int vt_remember(vt_t *vt, const uint8_t *data, size_t len) {
     if (vt->size < 4)
-        return -1;
+        return CODEC_ERR_DATA;
     uint16_t next_idx = codec_be16(vt->buf);
     if ((size_t)next_idx + 2 > vt->size)
-        return -1; // index list would collide with the data area
+        return CODEC_ERR_DATA; // index list would collide with the data area
     // Previous entry's offset = end of the new string.
     uint16_t prev_off = codec_be16(vt->buf + next_idx - 2);
     if (len > prev_off)
-        return -1; // data area exhausted
+        return CODEC_ERR_DATA; // data area exhausted
     uint16_t new_off = (uint16_t)(prev_off - len);
     // Index list and data area must not overlap.
     if (new_off < next_idx + 2)
-        return -1;
+        return CODEC_ERR_DATA;
     // Write the new offset into the index list.
     vt->buf[next_idx] = (uint8_t)(new_off >> 8);
     vt->buf[next_idx + 1] = (uint8_t)new_off;
@@ -264,21 +264,21 @@ static int vt_remember(vt_t *vt, const uint8_t *data, size_t len) {
 }
 
 // FetchData — look up entry `idx` (0-based) and return a pointer into the
-// var-table buffer + the length of that variable.  Returns -1 if the index
+// var-table buffer + the length of that variable.  Returns CODEC_ERR_DATA if the index
 // goes past `next-slot`, indicating a corrupt stream.
 static int vt_fetch(const vt_t *vt, uint32_t idx, const uint8_t **data, size_t *len) {
     if (vt->size < 4)
-        return -1;
+        return CODEC_ERR_DATA;
     uint16_t next_idx = codec_be16(vt->buf);
     // VarsList[idx] is at byte offset 2 + idx*2; VarsList[idx+1] at +2*idx+4.
     size_t a_off = (size_t)2 + (size_t)idx * 2;
     size_t b_off = a_off + 2;
     if (b_off + 2 > next_idx)
-        return -1;
+        return CODEC_ERR_DATA;
     uint16_t a = codec_be16(vt->buf + a_off); // string end
     uint16_t b = codec_be16(vt->buf + b_off); // string start
     if (b > a || a > vt->size)
-        return -1;
+        return CODEC_ERR_DATA;
     *data = vt->buf + b;
     *len = (size_t)(a - b);
     return 0;
@@ -301,39 +301,39 @@ static int vt_fetch(const vt_t *vt, uint32_t idx, const uint8_t **data, size_t *
 static int do_jt_trans(ic_t *ic, oc_t *oc) {
     int32_t seg, count, delta;
     if (get_encoded(ic, &seg) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &count) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     // The assembly initialises `offset` to 6 (bias absorbed by SubQ #6
     // before adding each delta), and emits `count` standard JT entries
     // followed by one trailing partial entry (the "_LoadSeg only" form).
     int32_t offset = 6;
     for (int32_t i = 0; i < count; i++) {
         if (get_encoded(ic, &delta) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         offset += (delta - 6);
         // 8-byte JT entry: 3F3C <seg> A9F0 <offset>
         if (oc_put_u16_be(oc, 0x3F3C) < 0 || oc_put_u16_be(oc, (uint16_t)seg) < 0 || oc_put_u16_be(oc, 0xA9F0) < 0 ||
             oc_put_u16_be(oc, (uint16_t)offset) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     // Trailing partial entry — 3F3C <seg> A9F0, no offset.  Inside
     // Macintosh notes this is how CODE 0 marks the table's tail.
     if (oc_put_u16_be(oc, 0x3F3C) < 0 || oc_put_u16_be(oc, (uint16_t)seg) < 0 || oc_put_u16_be(oc, 0xA9F0) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     return 0;
 }
 
 static int do_entry_vector(ic_t *ic, oc_t *oc) {
     int32_t branch, delta_const, count, off;
     if (get_encoded(ic, &branch) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &delta_const) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &count) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &off) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     // 8-byte entry: 6100 <branch> 4EED <off>; for each subsequent entry,
     // branch decreases by 8 and off either gets the constant delta added
     // or comes from the next encoded value.
@@ -342,7 +342,7 @@ static int do_entry_vector(ic_t *ic, oc_t *oc) {
     for (int32_t i = 0; i <= count; i++) {
         if (oc_put_u16_be(oc, 0x6100) < 0 || oc_put_u16_be(oc, (uint16_t)cur_branch) < 0 ||
             oc_put_u16_be(oc, 0x4EED) < 0 || oc_put_u16_be(oc, (uint16_t)cur_off) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         cur_branch -= 8;
         if (i < count) {
             if (delta_const != 0) {
@@ -350,7 +350,7 @@ static int do_entry_vector(ic_t *ic, oc_t *oc) {
             } else {
                 int32_t next;
                 if (get_encoded(ic, &next) < 0)
-                    return -1;
+                    return CODEC_ERR_DATA;
                 cur_off = next;
             }
         }
@@ -361,42 +361,42 @@ static int do_entry_vector(ic_t *ic, oc_t *oc) {
 static int do_runlen_byte(ic_t *ic, oc_t *oc) {
     int32_t value, count;
     if (get_encoded(ic, &value) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &count) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     for (int32_t i = 0; i <= count; i++)
         if (oc_put_u8(oc, (uint8_t)value) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     return 0;
 }
 
 static int do_runlen_word(ic_t *ic, oc_t *oc) {
     int32_t value, count;
     if (get_encoded(ic, &value) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &count) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     for (int32_t i = 0; i <= count; i++)
         if (oc_put_u16_be(oc, (uint16_t)value) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     return 0;
 }
 
 static int do_diff_word(ic_t *ic, oc_t *oc) {
     int32_t value, count;
     if (get_encoded(ic, &value) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &count) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (oc_put_u16_be(oc, (uint16_t)value) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     for (int32_t i = 0; i < count; i++) {
         uint8_t db;
         if (ic_get_u8(ic, &db) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         value += (int8_t)db; // sign-extend per `Ext.W` in the original
         if (oc_put_u16_be(oc, (uint16_t)value) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     return 0;
 }
@@ -404,18 +404,18 @@ static int do_diff_word(ic_t *ic, oc_t *oc) {
 static int do_diff_enc_word(ic_t *ic, oc_t *oc) {
     int32_t value, count;
     if (get_encoded(ic, &value) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &count) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (oc_put_u16_be(oc, (uint16_t)value) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     for (int32_t i = 0; i < count; i++) {
         int32_t d;
         if (get_encoded(ic, &d) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         value += d;
         if (oc_put_u16_be(oc, (uint16_t)value) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     return 0;
 }
@@ -423,21 +423,21 @@ static int do_diff_enc_word(ic_t *ic, oc_t *oc) {
 static int do_diff_enc_long(ic_t *ic, oc_t *oc) {
     int32_t value, count;
     if (get_encoded(ic, &value) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     if (get_encoded(ic, &count) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     uint32_t v32 = (uint32_t)value;
     if (oc_put_u8(oc, (uint8_t)(v32 >> 24)) < 0 || oc_put_u8(oc, (uint8_t)(v32 >> 16)) < 0 ||
         oc_put_u8(oc, (uint8_t)(v32 >> 8)) < 0 || oc_put_u8(oc, (uint8_t)v32) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     for (int32_t i = 0; i < count; i++) {
         int32_t d;
         if (get_encoded(ic, &d) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         v32 += (uint32_t)d;
         if (oc_put_u8(oc, (uint8_t)(v32 >> 24)) < 0 || oc_put_u8(oc, (uint8_t)(v32 >> 16)) < 0 ||
             oc_put_u8(oc, (uint8_t)(v32 >> 8)) < 0 || oc_put_u8(oc, (uint8_t)v32) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     return 0;
 }
@@ -445,7 +445,7 @@ static int do_diff_enc_long(ic_t *ic, oc_t *oc) {
 static int do_extension(ic_t *ic, oc_t *oc) {
     uint8_t ext;
     if (ic_get_u8(ic, &ext) < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     switch (ext) {
     case 0:
         return do_jt_trans(ic, oc);
@@ -462,7 +462,7 @@ static int do_extension(ic_t *ic, oc_t *oc) {
     case 6:
         return do_diff_enc_long(ic, oc);
     default:
-        return -1;
+        return CODEC_ERR_DATA;
     }
 }
 
@@ -479,7 +479,7 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
     while (1) {
         uint8_t op;
         if (ic_get_u8(ic, &op) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         if (op == 0xFF)
             return 0; // ExitUnpack — clean end of stream
 
@@ -487,19 +487,19 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
             // {Lit,Remember}WithLength: encoded N → 2N literal bytes
             int32_t n_words;
             if (get_encoded(ic, &n_words) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (n_words < 0 || (uint32_t)n_words > 0x100000)
-                return -1;
+                return CODEC_ERR_DATA;
             size_t nbytes = (size_t)n_words * 2;
             const uint8_t *src;
             if (ic_get_n(ic, nbytes, &src) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (op == 0x10) {
                 if (vt_remember(vt, src, nbytes) < 0)
-                    return -1;
+                    return CODEC_ERR_DATA;
             }
             if (oc_put_n(oc, src, nbytes) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
 
@@ -508,9 +508,9 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
             size_t nbytes = (size_t)op * 2;
             const uint8_t *src;
             if (ic_get_n(ic, nbytes, &src) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_n(oc, src, nbytes) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
 
@@ -519,11 +519,11 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
             size_t nbytes = (size_t)(op - 0x10) * 2;
             const uint8_t *src;
             if (ic_get_n(ic, nbytes, &src) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (vt_remember(vt, src, nbytes) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_n(oc, src, nbytes) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
 
@@ -531,44 +531,44 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
             // ReuseByteLength: 1 byte index + 40
             uint8_t b;
             if (ic_get_u8(ic, &b) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             uint32_t idx = (uint32_t)b + MAX_1BYTE_REUSE;
             const uint8_t *d;
             size_t n;
             if (vt_fetch(vt, idx, &d, &n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_n(oc, d, n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
         if (op == 0x21) {
             // ReuseByte2Length: 1 byte index + 40 + 256
             uint8_t b;
             if (ic_get_u8(ic, &b) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             uint32_t idx = (uint32_t)b + MAX_1BYTE_REUSE + 256;
             const uint8_t *d;
             size_t n;
             if (vt_fetch(vt, idx, &d, &n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_n(oc, d, n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
         if (op == 0x22) {
             // ReuseWordLength: 2-byte BE index + 40
             uint8_t hi, lo;
             if (ic_get_u8(ic, &hi) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (ic_get_u8(ic, &lo) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             uint32_t idx = (((uint32_t)hi << 8) | lo) + MAX_1BYTE_REUSE;
             const uint8_t *d;
             size_t n;
             if (vt_fetch(vt, idx, &d, &n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_n(oc, d, n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
 
@@ -578,9 +578,9 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
             const uint8_t *d;
             size_t n;
             if (vt_fetch(vt, idx, &d, &n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_n(oc, d, n) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
 
@@ -588,17 +588,17 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
             // Constant-word emit: output one fixed 16-bit word
             uint16_t w = s_const_words[op - 0x4B];
             if (oc_put_u16_be(oc, w) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
 
         if (op == 0xFE) {
             if (do_extension(ic, oc) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             continue;
         }
         // Unreachable — opcode 0xFF handled above.
-        return -1;
+        return CODEC_ERR_DATA;
     }
 }
 
@@ -678,19 +678,19 @@ static inline int dcmp2_run(ic_t *ic, oc_t *oc, const uint16_t *table, uint8_t b
         if (compressed) {
             uint8_t idx;
             if (ic_get_u8(ic, &idx) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_u16_be(oc, table[idx]) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
         } else {
             uint8_t b0, b1;
             if (ic_get_u8(ic, &b0) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (ic_get_u8(ic, &b1) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_u8(oc, b0) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_u8(oc, b1) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
         }
     }
     return 0;
@@ -721,9 +721,9 @@ static int dcmp2_decompress(ic_t *icp, oc_t *ocp, size_t actual_size, uint8_t by
         for (size_t i = 0; i < nwords; i++) {
             uint8_t hi, lo;
             if (ic_get_u8(&ic, &hi) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (ic_get_u8(&ic, &lo) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             dyn_table[i] = (uint16_t)((hi << 8) | lo);
         }
         table = dyn_table;
@@ -738,16 +738,16 @@ static int dcmp2_decompress(ic_t *icp, oc_t *ocp, size_t actual_size, uint8_t by
         for (size_t w = 0; w < total_words; w++) {
             uint8_t idx;
             if (ic_get_u8(&ic, &idx) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_u16_be(&oc, table[idx]) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
         }
         if (odd_extra) {
             uint8_t b;
             if (ic_get_u8(&ic, &b) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             if (oc_put_u8(&oc, b) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
         }
         return 0;
     }
@@ -760,34 +760,34 @@ static int dcmp2_decompress(ic_t *icp, oc_t *ocp, size_t actual_size, uint8_t by
     for (size_t r = 0; r < full_runs; r++) {
         uint8_t bitmap;
         if (ic_get_u8(&ic, &bitmap) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         if (bitmap == 0) {
             // Fast path: all 8 words are raw 2-byte literals.
             for (int i = 0; i < 16; i++) {
                 uint8_t b;
                 if (ic_get_u8(&ic, &b) < 0)
-                    return -1;
+                    return CODEC_ERR_DATA;
                 if (oc_put_u8(&oc, b) < 0)
-                    return -1;
+                    return CODEC_ERR_DATA;
             }
             continue;
         }
         if (dcmp2_run(&ic, &oc, table, bitmap, 8) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     if (last_run_words > 0) {
         uint8_t bitmap;
         if (ic_get_u8(&ic, &bitmap) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         if (dcmp2_run(&ic, &oc, table, bitmap, last_run_words) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     if (odd_extra) {
         uint8_t b;
         if (ic_get_u8(&ic, &b) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
         if (oc_put_u8(&oc, b) < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     return 0;
 }
@@ -898,7 +898,7 @@ static const dc3_code_t DC3_LIT[] = {
 };
 
 // Decode one symbol from a static table.  Both tables are prefix-free, so
-// matching the shortest candidate first is unambiguous.  Returns -1 if no
+// matching the shortest candidate first is unambiguous.  Returns CODEC_ERR_DATA if no
 // prefix matches (corrupt stream).
 static int32_t dc3_decode(codec_in_t *br, const dc3_code_t *tbl, size_t n) {
     for (unsigned bits = 1; bits <= 11; bits++) {
@@ -910,7 +910,7 @@ static int32_t dc3_decode(codec_in_t *br, const dc3_code_t *tbl, size_t n) {
             }
         }
     }
-    return -1;
+    return CODEC_ERR_DATA;
 }
 
 // Decode a back-reference distance.  `mag` is the number of bytes already
@@ -930,7 +930,7 @@ static int32_t dc3_decode(codec_in_t *br, const dc3_code_t *tbl, size_t n) {
 // form, is the specification.  The last rung of each band has no compare.
 static int64_t dc3_distance(codec_in_t *br, uint32_t mag) {
     if (mag == 0)
-        return -1;
+        return CODEC_ERR_DATA;
 
     uint32_t bandmax = DC3_DISPATCH_LAST;
     for (size_t i = 0; i < sizeof(DC3_DISPATCH) / sizeof(DC3_DISPATCH[0]); i++) {
@@ -947,7 +947,7 @@ static int64_t dc3_distance(codec_in_t *br, uint32_t mag) {
         }
     }
     if (!b)
-        return -1;
+        return CODEC_ERR_DATA;
 
     if (bitr_get(br, 1) == 0)
         return (int64_t)bitr_get(br, b->t0_bits) + b->t0_base;
@@ -972,13 +972,13 @@ static int dcmp3_decompress(codec_in_t *br, codec_ring_t *r, size_t actual_size)
     while (produced < actual_size) {
         int32_t lc = dc3_decode(br, DC3_LEN, sizeof(DC3_LEN) / sizeof(DC3_LEN[0]));
         if (lc < 0 || bitr_overrun(br))
-            return -1;
+            return CODEC_ERR_DATA;
 
         if (lc > 0 || after_literal) {
             size_t mlen = (size_t)lc + 2 + (after_literal ? 1u : 0u);
             int64_t dist = dc3_distance(br, (uint32_t)produced);
             if (dist <= 0 || (uint64_t)dist > produced)
-                return -1;
+                return CODEC_ERR_DATA;
             if (produced + mlen > actual_size)
                 mlen = actual_size - produced; // tolerate a trailing partial match
             // Forward, overlapping as LZ77 does: dist < mlen is legal and
@@ -989,7 +989,7 @@ static int dcmp3_decompress(codec_in_t *br, codec_ring_t *r, size_t actual_size)
         } else {
             int32_t n = dc3_decode(br, DC3_LIT, sizeof(DC3_LIT) / sizeof(DC3_LIT[0]));
             if (n < 1)
-                return -1;
+                return CODEC_ERR_DATA;
             size_t run = (size_t)n;
             if (produced + run > actual_size)
                 run = actual_size - produced;
@@ -1001,7 +1001,7 @@ static int dcmp3_decompress(codec_in_t *br, codec_ring_t *r, size_t actual_size)
             after_literal = (n < 63);
         }
         if (bitr_overrun(br))
-            return -1;
+            return CODEC_ERR_DATA;
     }
     return produced == actual_size ? 0 : -1;
 }

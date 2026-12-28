@@ -199,7 +199,7 @@ void codec_htree_reset(codec_htree_t *p) {
 
 int codec_htree_node(codec_htree_t *p) {
     if (p->used >= CODEC_HTREE_CAP)
-        return -1;
+        return CODEC_ERR_DATA;
     int idx = p->used++;
     p->node[idx].ch[0] = -1;
     p->node[idx].ch[1] = -1;
@@ -209,14 +209,14 @@ int codec_htree_node(codec_htree_t *p) {
 
 int codec_htree_insert(codec_htree_t *p, int root, uint32_t code, int len, int sym) {
     if (len < 1 || len > 31)
-        return -1;
+        return CODEC_ERR_DATA;
     int cur = root;
     for (int bit = len - 1; bit >= 0; bit--) {
         int b = (int)((code >> bit) & 1);
         if (p->node[cur].ch[b] < 0) {
             int n = codec_htree_node(p);
             if (n < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             p->node[cur].ch[b] = (int16_t)n;
         }
         cur = p->node[cur].ch[b];
@@ -229,17 +229,17 @@ int codec_htree_build(codec_htree_t *p, const int8_t *lengths, int nsym, int min
     // 0 is "absent" in every format; anything else must be in range.
     for (int s = 0; s < nsym; s++)
         if (lengths[s] != 0 && (lengths[s] < min_len || lengths[s] > max_len))
-            return -1;
+            return CODEC_ERR_DATA;
     int root = codec_htree_node(p);
     if (root < 0)
-        return -1;
+        return CODEC_ERR_DATA;
     uint32_t code = 0;
     for (int len = min_len; len <= max_len; len++, code <<= 1) {
         for (int s = 0; s < nsym; s++) {
             if (lengths[s] != len)
                 continue;
             if (len > 0 && codec_htree_insert(p, root, code, len, s) < 0)
-                return -1;
+                return CODEC_ERR_DATA;
             code++;
         }
     }

@@ -70,13 +70,13 @@ static bool buf_put_utf8(char **buf, size_t *len, size_t *cap, uint32_t cp) {
            buf_put(buf, len, cap, (char)(0x80 | (cp & 0x3F)));
 }
 
-// Four hex digits of a \u escape; -1 on garbage.
+// Four hex digits of a \u escape; a negative errno on garbage.
 static int32_t hex4(const char *p) {
     int32_t v = 0;
     for (int i = 0; i < 4; i++) {
         int d = hex_digit(p[i]); // also stops at the NUL of a short escape
         if (d < 0)
-            return -1;
+            return -EINVAL;
         v = (v << 4) | d;
     }
     return v;

@@ -1488,7 +1488,7 @@ static int c54m30_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
     c54m30_t *c = (c54m30_t *)dev->priv;
     uint8_t *vram = (uint8_t *)calloc(1, C54M30_VRAM);
     if (!vram)
-        return -1;
+        return -ENOMEM;
     c->dev = dev;
     c->cfg = cfg;
     c->vram = vram;

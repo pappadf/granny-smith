@@ -325,7 +325,7 @@ static int mode_set(rec_coder_t *c, const rec_frame_hdr_t *h) {
     free(c->raw);
     c->raw = calloc(h->height ? h->height : 1, h->row_bytes ? h->row_bytes : 1);
     if (!c->raw)
-        return -1;
+        return -ENOMEM;
     c->mw = h->width;
     c->mh = h->height;
     c->mfmt = h->format;
@@ -783,18 +783,18 @@ int rec_worker_fit(rec_worker_t *w, size_t len) {
     // Room for the record twice over (room_for's allowance for a PAD) and
     // the most any reserve keeps free besides
     if (len > UINT32_MAX / 4)
-        return -1;
+        return -EINVAL;
     if (can_ever_fit(w->ring.size, len, REC_RESERVE_ROOM_MAX))
         return 0;
     uint32_t size = w->ring.size;
     while (!can_ever_fit(size, len, REC_RESERVE_ROOM_MAX)) {
         if (size >= (1u << 30))
-            return -1;
+            return -ENOMEM;
         size *= 2;
     }
     uint8_t *nb = malloc(size);
     if (!nb)
-        return -1;
+        return -ENOMEM;
     // The ring changes only while it is empty: the recorder thread is then
     // idle, waiting under the lock it takes before reading a record
     pthread_mutex_lock(&w->mu);
@@ -808,7 +808,7 @@ int rec_worker_fit(rec_worker_t *w, size_t len) {
     if (w->dead) {
         pthread_mutex_unlock(&w->mu);
         free(nb);
-        return -1;
+        return -EINVAL;
     }
     free(w->buf);
     w->buf = nb;

@@ -933,7 +933,7 @@ static void exec_transfer(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
 // nowhere, as on a bus where nobody claims the cycle.
 static int own_io_register(sym53c8xx_t *s, uint32_t addr) {
     if (!s->dev || !pci_cfg_bar_enabled(s->dev, 0))
-        return -1;
+        return -EINVAL;
     uint32_t base = pci_cfg_bar_base(s->dev, 0);
     uint32_t off = addr - base;
     return off < SYM825_REGS ? (int)off : -1;

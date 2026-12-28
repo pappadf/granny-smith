@@ -330,7 +330,7 @@ int udif_chunk_codec(uint32_t type) {
     case UDIF_CHUNK_LZMA:
         return CODEC_XZ;
     default:
-        return -1;
+        return -EINVAL;
     }
 }
 

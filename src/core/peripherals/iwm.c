@@ -57,6 +57,9 @@ static floppy_drive_t *selected_drive(iwm_t *iwm) {
     return floppy_cabled_drive(iwm->fd, DRIVE_INDEX(iwm));
 }
 
+// What floppy_enabled_drive returns when no drive is enabled.
+#define FLOPPY_DRIVE_NONE (-1)
+
 // The drive whose /ENBL the IWM or the ISM holds low, or -1.  IWM: the
 // Motor-On state bit enables the drive Drive-Sel picks.  ISM: the mode
 // register's MotorOn with its Drive1/Drive2 bits.  A board that steers
@@ -66,10 +69,10 @@ static floppy_drive_t *selected_drive(iwm_t *iwm) {
 static int floppy_enabled_drive(const iwm_t *iwm) {
     if (iwm->swim && iwm->in_ism_mode) {
         if (!(iwm->ism_mode & ISM_MODE_MOTOR_ON) || !(iwm->ism_mode & (ISM_MODE_DRIVE1 | ISM_MODE_DRIVE2)))
-            return -1;
+            return FLOPPY_DRIVE_NONE;
         return ISM_DRIVE_INDEX(iwm);
     }
-    return IWM_ENABLE(iwm) ? DRIVE_INDEX(iwm) : -1;
+    return IWM_ENABLE(iwm) ? DRIVE_INDEX(iwm) : FLOPPY_DRIVE_NONE;
 }
 
 // The motor-off timer: when Motor-On clears with the timer enabled, the chip

@@ -173,12 +173,12 @@ int v8_video_init(v8_state_t *st, uint8_t sense) {
         v->display.cpu_mem = v->vram; // CPU stores into it are tracked (display.h)
         v->display.cpu_mem_size = v->vram_size;
         if (!v->vram)
-            return -1;
+            return -ENOMEM;
     }
     v->blank_size = V8_VIDEO_MAX_BYTES;
     v->blank = calloc(1, v->blank_size);
     if (!v->blank)
-        return -1;
+        return -ENOMEM;
     ramdac_seq_init(&v->ariel.seq, 0);
     display_seed_gray_ramp((rgba8_t *)v->clut_view); // replaced on the first update
     for (int i = 0; i < 256; i++)

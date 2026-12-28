@@ -211,7 +211,7 @@ static int adsp_emit(adsp_stack_t *s, const atalk_socket_addr_t *dest, uint8_t s
                      int body_len) {
     uint8_t pkt[ADSP_HEADER_SIZE + ADSP_MAX_DATA];
     if (body_len < 0 || body_len > ADSP_MAX_DATA)
-        return -1;
+        return -EINVAL;
 
     WR_BE16(&pkt[0], src_cid);
     WR_BE32(&pkt[2], first_seq);
@@ -227,7 +227,7 @@ static int adsp_emit(adsp_stack_t *s, const atalk_socket_addr_t *dest, uint8_t s
         (unsigned)dest->socket, (unsigned)src_socket, (unsigned)src_cid, (unsigned)desc, (unsigned)first_seq,
         (unsigned)next_seq, (unsigned)wdw, body_len);
     if (!s->cfg.send)
-        return -1;
+        return -EINVAL;
     return s->cfg.send(s->cfg.ctx, dest, src_socket, pkt, total);
 }
 
@@ -987,9 +987,9 @@ void adsp_close_all(adsp_stack_t *s, const char *reason) {
 
 int adsp_listen(adsp_stack_t *s, uint8_t socket, const adsp_client_t *client, void *client_ctx) {
     if (!s || socket == 0)
-        return -1;
+        return -EINVAL;
     if (adsp_find_listener(s, socket))
-        return -1;
+        return -EINVAL;
     for (int i = 0; i < ADSP_MAX_LISTENERS; i++) {
         if (s->listeners[i].in_use)
             continue;
@@ -1000,13 +1000,13 @@ int adsp_listen(adsp_stack_t *s, uint8_t socket, const adsp_client_t *client, vo
         LOG(3, "ADSP: listening on socket %u", (unsigned)socket);
         return 0;
     }
-    return -1;
+    return -EINVAL;
 }
 
 int adsp_unlisten(adsp_stack_t *s, uint8_t socket) {
     adsp_listener_t *l = s ? adsp_find_listener(s, socket) : NULL;
     if (!l)
-        return -1;
+        return -EINVAL;
     l->in_use = false;
     return 0;
 }
@@ -1036,12 +1036,12 @@ adsp_conn_t *adsp_open(adsp_stack_t *s, const atalk_socket_addr_t *dest, uint8_t
 
 int adsp_write(adsp_stack_t *s, adsp_conn_t *c, const uint8_t *data, int len, bool eom) {
     if (!s || !c || !c->in_use || len < 0)
-        return -1;
+        return -EINVAL;
     if (c->state != ADSP_STATE_OPEN && c->state != ADSP_STATE_ESTABLISHED)
-        return -1;
+        return -EINVAL;
     int units = len + (eom ? 1 : 0);
     if (c->queued + units > ADSP_SEND_QUEUE)
-        return -1; // the caller must drain before queueing more
+        return -EINVAL; // the caller must drain before queueing more
     if (len > 0 && data) {
         memcpy(&c->data[c->queued], data, (size_t)len);
         memset(&c->eom[c->queued], 0, (size_t)len);
@@ -1065,13 +1065,13 @@ int adsp_send_space(const adsp_conn_t *c) {
 
 int adsp_send_attention(adsp_stack_t *s, adsp_conn_t *c, uint16_t code, const uint8_t *data, int len) {
     if (!s || !c || !c->in_use || c->state != ADSP_STATE_OPEN)
-        return -1;
+        return -EINVAL;
     if (len < 0 || len > ADSP_MAX_ATTN_DATA)
-        return -1;
+        return -EINVAL;
     if (c->attn_pending)
-        return -1; // only one attention message may be outstanding (12-21)
+        return -EINVAL; // only one attention message may be outstanding (12-21)
     if (code >= 0xF000)
-        return -1; // $F000..$FFFF are reserved by ADSP (12-19)
+        return -EINVAL; // $F000..$FFFF are reserved by ADSP (12-19)
     c->attn_code = code;
     c->attn_len = len;
     if (len > 0 && data)
@@ -1085,7 +1085,7 @@ int adsp_send_attention(adsp_stack_t *s, adsp_conn_t *c, uint16_t code, const ui
 
 int adsp_forward_reset(adsp_stack_t *s, adsp_conn_t *c) {
     if (!s || !c || !c->in_use || c->state != ADSP_STATE_OPEN)
-        return -1;
+        return -EINVAL;
     // Flush everything unsent and unacknowledged, then resynchronise (12-10).
     c->queued = 0;
     c->first_rtmt_seq = c->send_seq;

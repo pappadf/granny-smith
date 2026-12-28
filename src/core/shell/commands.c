@@ -49,18 +49,21 @@ static size_t s_user_count, s_user_cap;
 // Longest target path, NUL included.
 #define TARGET_MAX 256
 
+// What builtin_index returns when no command has the name.
+#define CMD_INDEX_NONE (-1)
+
 static int builtin_index(const char *name) {
     for (size_t i = 0; i < N_BUILTIN; i++)
         if (strcmp(k_builtin[i].name, name) == 0)
             return (int)i;
-    return -1;
+    return CMD_INDEX_NONE;
 }
 
 static int user_index(const char *name) {
     for (size_t i = 0; i < s_user_count; i++)
         if (strcmp(s_user[i].name, name) == 0)
             return (int)i;
-    return -1;
+    return CMD_INDEX_NONE;
 }
 
 // The method node `path` names, if it names one.
@@ -75,38 +78,38 @@ static bool method_node(const char *path, node_t *out) {
 
 int shell_command_define(const char *name, const char *target, char *err, size_t err_size) {
     if (object_validate_name(name, err, err_size) != STATUS_OK)
-        return -1;
+        return -EINVAL;
     if (strlen(name) >= SHELL_NAME_MAX) {
         snprintf(err, err_size, "'%s' is longer than %d characters", name, SHELL_NAME_MAX - 1);
-        return -1;
+        return -EINVAL;
     }
     if (strlen(target) >= TARGET_MAX) {
         snprintf(err, err_size, "the target path is longer than %d characters", TARGET_MAX - 1);
-        return -1;
+        return -EINVAL;
     }
     if (builtin_index(name) >= 0) {
         snprintf(err, err_size, "'%s' is a built-in command", name);
-        return -1;
+        return -EINVAL;
     }
     if (node_valid(object_resolve(object_root(), name))) {
         snprintf(err, err_size, "'%s' is already a path at the root", name);
-        return -1;
+        return -EEXIST;
     }
     node_t n = object_resolve(object_root(), target);
     if (!node_valid(n)) {
         snprintf(err, err_size, "'%s' did not resolve", target);
-        return -1;
+        return -EINVAL;
     }
     if (!n.member || n.member->kind != MK_METHOD) {
         snprintf(err, err_size, "'%s' is not a method (a command runs a method; use alias for a value)", target);
-        return -1;
+        return -EINVAL;
     }
     char *nm = strdup(name), *tg = strdup(target);
     if (!nm || !tg) {
         free(nm);
         free(tg);
         snprintf(err, err_size, "out of memory");
-        return -1;
+        return -ENOMEM;
     }
     int i = user_index(name);
     if (i >= 0) {
@@ -121,7 +124,7 @@ int shell_command_define(const char *name, const char *target, char *err, size_t
             free(nm);
             free(tg);
             snprintf(err, err_size, "out of memory");
-            return -1;
+            return -ENOMEM;
         }
         s_user = grown;
     }
@@ -132,12 +135,12 @@ int shell_command_define(const char *name, const char *target, char *err, size_t
 int shell_command_remove(const char *name, char *err, size_t err_size) {
     if (builtin_index(name) >= 0) {
         snprintf(err, err_size, "'%s' is a built-in command", name);
-        return -1;
+        return -EINVAL;
     }
     int i = user_index(name);
     if (i < 0) {
         snprintf(err, err_size, "no command '%s'", name);
-        return -1;
+        return -EINVAL;
     }
     free(s_user[i].name);
     free(s_user[i].target);

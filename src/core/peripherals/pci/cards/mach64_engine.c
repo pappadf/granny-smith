@@ -60,11 +60,14 @@ static mach64_surface_t mach64_surface(const mach64_t *m, int off_pitch_dw, uint
     return s;
 }
 
-// Byte address of a pixel, or -1 when it falls outside VRAM.
+// What mach64_pixel_at returns when the pixel falls outside VRAM.
+#define MACH64_PIXEL_NONE (-1)
+
+// Byte address of a pixel, or MACH64_PIXEL_NONE when it falls outside VRAM.
 static int64_t mach64_pixel_at(const mach64_t *m, const mach64_surface_t *s, uint32_t x, uint32_t y, uint32_t bpp) {
     uint64_t off = (uint64_t)s->base + (uint64_t)y * s->pitch + (uint64_t)x * bpp;
     if (off + bpp > m->vram_size)
-        return -1;
+        return MACH64_PIXEL_NONE;
     return (int64_t)off;
 }
 

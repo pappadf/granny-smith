@@ -564,7 +564,7 @@ const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const 
 struct object *system_bay_insert(struct config *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
                                  size_t errlen);
 // One SCSI target's medium, for a bay class over a SCSI bus (the ATAPI back
-// end): present, eject (0 ejected, -1 nothing there, -2 the guest has locked
+// end): present, eject (0 ejected, -ENOENT nothing there, -EBUSY the guest has locked
 // it) and its image.
 bool system_media_present_scsi_bus(struct scsi *bus, int unit);
 int system_media_eject_scsi_bus(struct scsi *bus, int unit);

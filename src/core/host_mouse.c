@@ -55,7 +55,7 @@ static int set_mouse_global(long x, long y) {
 
     if (!addr_MTemp || !addr_RawMouse || !addr_CrsrNew) {
         out_printf("Error: could not resolve mouse-related globals.\n");
-        return -1;
+        return -EINVAL;
     }
 
     uint16_t v = (uint16_t)(y & 0xFFFF); // vertical in high word
@@ -89,7 +89,7 @@ static int set_mouse_hw(long dx, long dy) {
     bool injected = system_mouse_move((int)dx, (int)dy);
     if (!injected) {
         out_printf("Error: no mouse device available for hardware injection.\n");
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -177,7 +177,7 @@ static int set_mouse_aux(long x, long y) {
 
     if (!addr_MTemp || !addr_RawMouse || !addr_CrsrNew) {
         out_printf("Error: could not resolve mouse-related globals.\n");
-        return -1;
+        return -EINVAL;
     }
     if (!g_mmu || !g_mmu->enabled) {
         out_printf("set-mouse --aux: MMU not enabled; falling back to active-SoA write.\n");
@@ -226,7 +226,7 @@ static int set_mouse_default(long x, long y) {
     uint32_t addr_MTemp = debug_mac_lookup_global_address("MTemp");
     if (!addr_MTemp) {
         out_printf("Error: could not resolve MTemp.\n");
-        return -1;
+        return -EINVAL;
     }
 
     // Read current cursor position from MTemp
@@ -259,13 +259,13 @@ static int set_mouse_default(long x, long y) {
 }
 
 // Set the mouse cursor position via the requested route (mouse_route_t).
-// Returns 0 on success, -1 if memory is unavailable or the route failed.
+// Returns 0 on success, a negative errno if memory is unavailable or the route failed.
 // Coordinates are clamped to int16 for the absolute routes (global / aux /
 // default) since the Mac OS Point type is 16-bit signed; the hardware route
 // passes deltas through unchanged.
 int host_mouse_move_route(long x, long y, mouse_route_t route) {
     if (!system_memory())
-        return -1;
+        return -EINVAL;
     if (route != MOUSE_ROUTE_HW) {
         if (x < INT16_MIN)
             x = INT16_MIN;
@@ -288,7 +288,7 @@ int host_mouse_move_route(long x, long y, mouse_route_t route) {
     case MOUSE_ROUTE_INVALID:
         break;
     }
-    return -1;
+    return -EINVAL;
 }
 
 // ---- trace-mouse implementation ----

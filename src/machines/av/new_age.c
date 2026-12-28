@@ -63,6 +63,9 @@ static void av_fd_set_irq(void *ctx, bool level) {
 // Register handlers
 // ============================================================
 
+// What av_fd_reg returns when nothing answers at the offset.
+#define AV_FD_REG_NONE (-1)
+
 // Apple's decode puts the chip's A0 on byte-offset bit 6 with A2 tied high:
 // $101 is STR/DRR and $141 the data register.  Nothing else answers.
 static int av_fd_reg(uint32_t off) {
@@ -70,7 +73,7 @@ static int av_fd_reg(uint32_t off) {
         return NEW_AGE_REG_STATUS;
     if (off == 0x141)
         return NEW_AGE_REG_DATA;
-    return -1;
+    return AV_FD_REG_NONE;
 }
 
 // The register port: the register is the window offset.

@@ -457,7 +457,7 @@ int hl_run_statement(uint32_t client, const char *src) {
     uint32_t id = mailbox_client_script(&s_cli, client, src, strlen(src));
     if (!id) {
         printf("error: statement too long for the mailbox\n");
-        return -1;
+        return -E2BIG;
     }
     s_foreground_job = id;
     s_foreground_client = client;
@@ -630,13 +630,13 @@ int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len) {
         return 0;
     if (a->len + len + 2 > STMT_MAX) {
         stmt_reset(a);
-        return -1;
+        return -EINVAL;
     }
     if (a->len + len + 2 > a->cap) {
         char *grown = gs_grow(a->buf, &a->cap, a->len + len + 2, 1, 4096);
         if (!grown) {
             stmt_reset(a);
-            return -1;
+            return -ENOMEM;
         }
         a->buf = grown;
     }
@@ -734,7 +734,7 @@ int line_reader_next(line_reader_t *r, const char **line, size_t *len) {
             // No statement may be this long: drop the line, reporting it once
             r->taken = r->len;
             r->skipping = true;
-            return -1;
+            return -1; // lint-ok: return-status: a three-way result (headless.h)
         }
         if ((r->eof || r->lost) && avail) {
             // The last line may lack its newline; it is still a line
@@ -1281,7 +1281,7 @@ static int parse_args(int argc, char *argv[], hl_args_t *a) {
         if (rc)
             return rc;
     }
-    return -1;
+    return -1; // lint-ok: return-status: -1 is main's go-on, not an error
 }
 
 int main(int argc, char *argv[]) {

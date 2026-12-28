@@ -23,6 +23,7 @@
 #include "log.h"
 #include "pap_server.h"
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -299,11 +300,11 @@ int atalk_imagewriter_publish(bool on) {
         return 0;
     }
     if (!appletalk_network())
-        return -1;
+        return -EINVAL;
     atalk_imagewriter_register(appletalk_network());
     if (atalk_nbp_publish_host(&s_iw.nbp, s_iw.object, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET) != 0) {
         LOG(1, "imagewriter pap: cannot publish '%s'", s_iw.object);
-        return -1;
+        return -EINVAL;
     }
     s_iw.published = true;
     LOG(2, "imagewriter pap: published as '%s:%s@*'", s_iw.object, IW_PAP_TYPE);
@@ -319,7 +320,7 @@ int atalk_imagewriter_set_name(const char *name, char *err, size_t err_len) {
     // old one stays
     if (atalk_nbp_rename(&s_iw.nbp, "printer name", name, IW_PAP_TYPE, ATALK_HOST_IW_PAP_SOCKET, s_iw.published, err,
                          err_len) != 0)
-        return -1;
+        return -EINVAL;
     snprintf(s_iw.object, sizeof(s_iw.object), "%s", name);
     return 0;
 }

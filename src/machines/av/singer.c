@@ -730,7 +730,7 @@ static int singer_ain_set_source(av_singer_t *s, const char *name) {
     else if (strcmp(name, "host") == 0)
         s->ain_src = AIN_SRC_HOST;
     else
-        return -1;
+        return -EINVAL;
     return 0;
 }
 
@@ -741,11 +741,11 @@ static int singer_ain_set_source(av_singer_t *s, const char *name) {
 static int singer_load_wav(av_singer_t *s, const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp)
-        return -1;
+        return -EIO;
     uint8_t hdr[12];
     if (fread(hdr, 1, 12, fp) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     uint16_t channels = 0, bits = 0;
     uint32_t rate = 0;
@@ -773,13 +773,13 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
     }
     if (!data_off || bits != 16 || (channels != 1 && channels != 2)) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     uint32_t nframes = data_len / (channels * 2u);
     // Longer than a checkpoint would take back: refuse it here instead
     if (nframes > SINGER_WAV_MAX_FRAMES) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     int16_t *buf = malloc((size_t)nframes * 2 * sizeof(int16_t));
     uint8_t *raw = malloc(data_len);
@@ -787,14 +787,14 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
         free(buf);
         free(raw);
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     fseek(fp, data_off, SEEK_SET);
     if (fread(raw, 1, data_len, fp) != data_len) {
         free(buf);
         free(raw);
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     fclose(fp);
     if (rate != singer_rate(s))

@@ -211,7 +211,7 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
                          uint32_t stride, uint32_t data_off);
 
 // Armed direction of the channel's active set: 1 = device→memory (DIR
-// set), 0 = memory→device, -1 = not armed/paused.  A device pump reads
+// set), 0 = memory→device, a negative errno = not armed/paused.  A device pump reads
 // this before touching its FIFO so probing has no side effects.
 int av_psc_dma_dir(av_psc_t *psc, int chan);
 

@@ -155,6 +155,9 @@ static bool hr_cell_live(const gos_heathrow_t *hr, hr_cell_t c) {
 // ide@20000 `0d 02`, ide@21000 `0e 03`, bmac `2a 20 21`)
 // ============================================================
 
+// What gos_dbdma_source returns when no DBDMA channel serves the source.
+#define DBDMA_SOURCE_NONE (-1)
+
 int gos_dbdma_source(int chan) {
     switch (chan) {
     case GOS_DMA_MESH:
@@ -175,7 +178,7 @@ int gos_dbdma_source(int chan) {
     case GOS_DMA_BMAC_RX:
         return 33;
     default:
-        return -1; // channel 10: no owner, no interrupt
+        return DBDMA_SOURCE_NONE; // channel 10: no owner, no interrupt
     }
 }
 

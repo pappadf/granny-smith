@@ -146,7 +146,7 @@ TEST(test_oversized_chunk_refused) {
     uint32_t rate = 0;
     int ch = 0;
     char err[128];
-    ASSERT_EQ_INT(audio_wav_read(g_path, &got, &ns, &rate, &ch, err, sizeof err), -1);
+    ASSERT_EQ_INT(audio_wav_read(g_path, &got, &ns, &rate, &ch, err, sizeof err), -EIO);
     unlink(g_path);
 }
 

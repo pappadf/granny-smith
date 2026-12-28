@@ -52,11 +52,14 @@ LOG_USE_CLASS(machine);
 // The slot records (sPRAMRec): 8 bytes per NuBus slot from $9, at $46.
 #define SLOT_PRAM_BASE 0x46u
 
-// The configuration's AppleTalk choice, or -1 when it has no such option.
+// What appletalk_choice returns when the configuration has no AppleTalk option.
+#define APPLETALK_CHOICE_NONE (-1)
+
+// The configuration's AppleTalk choice, or APPLETALK_CHOICE_NONE when it has no such option.
 static int appletalk_choice(const machine_desc_t *d) {
     const char *v = machine_desc_option(d, "appletalk");
     if (!v)
-        return -1;
+        return APPLETALK_CHOICE_NONE;
     return strcmp(v, "active") == 0;
 }
 

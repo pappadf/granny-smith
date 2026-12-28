@@ -1462,7 +1462,7 @@ static int split_write_cb(void *ctx, const void *data, size_t size) {
     split_stream_t *sp = (split_stream_t *)ctx;
     image_export_t *e = sp->e;
     if (size != (size_t)e->block_size)
-        return -1; // not a block: the view streams one per call
+        return -EINVAL; // not a block: the view streams one per call
     const uint8_t *block = (const uint8_t *)data;
     if (e->tags && e->tags_seen < e->tag_count)
         memcpy(e->tags + (size_t)e->tags_seen * e->tag_bytes, block, e->tag_bytes);
@@ -1658,7 +1658,7 @@ typedef struct {
 static int mem_write_cb(void *ctx, const void *data, size_t size) {
     mem_stream_t *m = (mem_stream_t *)ctx;
     if (m->len + size > m->cap)
-        return -1; // more than a GCR floppy holds
+        return -EINVAL; // more than a GCR floppy holds
     memcpy(m->buf + m->len, data, size);
     m->len += size;
     return 0;
@@ -1735,12 +1735,12 @@ int image_export_set_codec(image_export_t *e, const char *codec, char *err, size
     if (udif_codec_parse(codec, &c) != 0) {
         if (err)
             snprintf(err, err_cap, "codec '%s' is neither zlib nor xz", codec);
-        return -1;
+        return -EINVAL;
     }
     if (c != UDIF_CODEC_ZLIB && e->format != EXPORT_UDIF) {
         if (err)
             snprintf(err, err_cap, "codec %s applies to a .dmg (UDIF) export only", codec);
-        return -1;
+        return -EINVAL;
     }
     e->udif_codec = c;
     return 0;
@@ -1751,10 +1751,10 @@ int image_export_set_codec(image_export_t *e, const char *codec, char *err, size
 int image_export_to_codec(image_t *image, const char *dest_path, const char *codec) {
     image_export_t *e = image_export_begin(image, dest_path, NULL, 0);
     if (!e)
-        return -1;
-    int rc = image_export_set_codec(e, codec, NULL, 0) == 0 ? image_export_run(e, NULL, 0) : -1;
+        return -EINVAL;
+    int rc = image_export_set_codec(e, codec, NULL, 0) == 0 ? image_export_run(e, NULL, 0) : -EINVAL;
     image_export_end(e);
-    return rc == 0 ? 0 : -1;
+    return rc < 0 ? rc : 0;
 }
 
 int image_export_to(image_t *image, const char *dest_path) {
@@ -1767,14 +1767,14 @@ int image_export_to(image_t *image, const char *dest_path) {
 
 int image_create_empty_udif(const char *filename, uint64_t size) {
     if (!filename || !*filename || size == 0)
-        return -1;
+        return -EINVAL;
     mkdir_parents(filename);
     return udif_create_empty(filename, size) == 0 ? 0 : -1;
 }
 
 int image_create_zeros(const char *filename, uint64_t bytes) {
     if (!filename || !*filename || bytes == 0)
-        return -1;
+        return -EINVAL;
     mkdir_parents(filename);
     FILE *f = create_exclusive(filename);
     if (!f)
@@ -1784,7 +1784,7 @@ int image_create_zeros(const char *filename, uint64_t bytes) {
     if (fd < 0 || ftruncate(fd, (off_t)bytes) != 0) {
         fclose(f);
         remove(filename);
-        return -1;
+        return -EIO;
     }
     fclose(f);
     return 0;

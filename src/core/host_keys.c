@@ -6,6 +6,7 @@
 
 #include "host_keys.h"
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,11 +157,11 @@ static const struct adb_key {
 
 int host_keymap_dom_to_adb(const char *dom_code) {
     if (!dom_code)
-        return -1;
+        return HOST_KEY_NONE;
     for (size_t i = 0; i < N_ADB_KEYS; i++)
         if (strcmp(dom_code, k_adb_keys[i].dom) == 0)
             return k_adb_keys[i].adb;
-    return -1;
+    return HOST_KEY_NONE;
 }
 
 int host_keymap_ascii_to_adb(char c, bool *shift) {
@@ -169,7 +170,7 @@ int host_keymap_ascii_to_adb(char c, bool *shift) {
     if (c == '\r')
         c = '\n'; // either line ending types Return
     if (c == 0)
-        return -1;
+        return HOST_KEY_NONE;
     for (size_t i = 0; i < N_ADB_KEYS; i++) {
         if (k_adb_keys[i].ascii == c)
             return k_adb_keys[i].adb;
@@ -179,7 +180,7 @@ int host_keymap_ascii_to_adb(char c, bool *shift) {
             return k_adb_keys[i].adb;
         }
     }
-    return -1;
+    return HOST_KEY_NONE;
 }
 
 // Key names that are not DOM codes, or that mean another key than the DOM
@@ -223,7 +224,7 @@ static const struct {
 
 int host_keymap_name_to_adb(const char *name) {
     if (!name || !*name)
-        return -1;
+        return HOST_KEY_NONE;
     // The names above, matched case-insensitively
     for (size_t i = 0; i < sizeof(k_key_aliases) / sizeof(k_key_aliases[0]); i++)
         if (!strcasecmp(name, k_key_aliases[i].name))
@@ -245,7 +246,7 @@ int host_keymap_name_to_adb(const char *name) {
     // exists shifted (e.g. "!") resolves to its unshifted key.
     if (name[1] == '\0')
         return host_keymap_ascii_to_adb(name[0], NULL);
-    return -1;
+    return HOST_KEY_NONE;
 }
 
 const char *host_keymap_adb_to_name(int adb_code, char *buf, size_t size) {

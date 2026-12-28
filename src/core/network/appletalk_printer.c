@@ -253,7 +253,7 @@ static void pap_printer_set_status_resting(void) {
 static int pap_build_status_payload(uint8_t socket_id, uint8_t flow_quantum, uint16_t result_code, uint8_t *out,
                                     size_t out_max) {
     if (!out || out_max < (size_t)(5 + s_printer->status_len))
-        return -1;
+        return -EINVAL;
     pap_status_prefix(out, socket_id, flow_quantum, result_code);
     out[4] = s_printer->status_len;
     if (s_printer->status_len > 0)
@@ -1221,7 +1221,7 @@ int atalk_printer_enable(const char *object_name) {
     if (atalk_nbp_rename(&s_printer->nbp_entry, "printer name", name, PRINTER_ENTITY_TYPE, ATALK_HOST_PAP_SOCKET, true,
                          why, sizeof(why)) != 0) {
         LOG(1, "atalk: %s", why);
-        return -1;
+        return -EINVAL;
     }
     if (name != s_printer->object_name)
         snprintf(s_printer->object_name, sizeof(s_printer->object_name), "%s", name);
@@ -1275,7 +1275,7 @@ int atalk_printer_set_name(const char *name, char *err, size_t err_len) {
     // Renamed in place while advertised, or recorded for the next enable
     if (atalk_nbp_rename(&s_printer->nbp_entry, "printer name", name, PRINTER_ENTITY_TYPE, ATALK_HOST_PAP_SOCKET,
                          s_printer->enabled, err, err_len) != 0)
-        return -1;
+        return -EINVAL;
     snprintf(s_printer->object_name, sizeof(s_printer->object_name), "%s", name);
     return 0;
 }
@@ -1328,7 +1328,7 @@ int atalk_printer_restart(char *err, size_t err_len) {
     if (!laserwriter_job_available()) {
         if (err && err_len)
             snprintf(err, err_len, "this build has no PostScript interpreter (PLATEN=0)");
-        return -1;
+        return -EINVAL;
     }
     if (s_printer->client && s_printer->client->s.active)
         pap_session_abort(s_printer->client, "the printer was restarted");

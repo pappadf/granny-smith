@@ -42,10 +42,10 @@ shell_head_t shell_word_resolve(const char *word, size_t len, node_t *out, char 
 // a path shorter than 256 bytes), and the name must be an identifier
 // shorter than SHELL_NAME_MAX that is not a reserved word, a root member or
 // a built-in command.  Redeclaring a user command replaces it.  0 on
-// success, -1 with a one-line message in `err`.
+// success, a negative errno with a one-line message in `err`.
 int shell_command_define(const char *name, const char *target, char *err, size_t err_size);
 
-// Remove a user command.  0 on success, -1 with a message.
+// Remove a user command.  0 on success, a negative errno with a message.
 int shell_command_remove(const char *name, char *err, size_t err_size);
 
 // Resolve `word` as a command whose target is a method right now.  Fills

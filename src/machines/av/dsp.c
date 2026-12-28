@@ -367,7 +367,7 @@ static int dsp_peek_word(av_dsp_t *d, uint32_t addr, uint32_t *out) {
     if (addr - base < 0x10000u)
         return dsp3210_peek(d->core, addr, 4, out);
     if (addr >= 0x40000000u)
-        return -1;
+        return -EINVAL;
     *out = memory_phys_read32(addr & ~3u);
     return 0;
 }

@@ -222,7 +222,13 @@ Example implementation section comment:
   there).  `status_t` (`src/core/status.h`) is the typed spelling of the
   same values; a library with its own codes translates at a named bridge
   (`codec_errno`).  A sentinel that is not an error gets a named constant of
-  its own.  An error-text out-parameter is `char *err, size_t err_len`.
+  its own, defined beside the function (`HEX_DIGIT_NONE`,
+  `IMAGE_MOUNT_NONE`).  `scripts/check-return-status.py` rejects
+  `return -1;` under `src/`.  An error-text out-parameter is
+  `char *err, size_t err_len`.
+- A code lint (`scripts/check-global-names.py`, `check-grow.py`,
+  `check-return-status.py`) is silenced at one site, never wholesale, by
+  `// lint-ok: <check>: <reason>` on the line or alone on the line above.
 - An array that grows by doubling its capacity calls `gs_grow`
   (`vbuf.h`), which holds the overflow checks; the capacity may be a
   `size_t`, an `unsigned` (`uint32_t`) or an `int`.  A growth that is not

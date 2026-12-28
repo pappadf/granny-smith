@@ -82,13 +82,13 @@ void machine_build_fail(const char *why) {
 }
 
 // Remember a built object, in construction order (machine_build_destroy).
-// Its index in the list, or -1 when out of memory.
+// Its index in the list, or a negative errno when out of memory.
 static int built_add(config_t *cfg, struct object *o, const class_desc_t *cls, const object_build_ops_t *ops,
                      struct object *emitter) {
     if (cfg->n_built == cfg->cap_built) {
         struct machine_built *p = gs_grow(cfg->built, &cfg->cap_built, (size_t)cfg->n_built + 1, sizeof *p, 64);
         if (!p)
-            return -1;
+            return -ENOMEM;
         cfg->built = p;
     }
     cfg->built[cfg->n_built] = (struct machine_built){.node = o, .cls = cls, .ops = ops, .emitter = emitter};
@@ -377,12 +377,15 @@ static bool path_table_add(struct path_table *t, const char *path, const class_d
     return true;
 }
 
+// What path_table_find returns when the path is not in the table.
+#define PATH_TABLE_NONE (-1)
+
 // The entry for `path`: its index, or -1.
 static int path_table_find(const struct path_table *t, const char *path) {
     for (int k = 0; k < t->n; k++)
         if (strcmp(t->paths[k], path) == 0)
             return k;
-    return -1;
+    return PATH_TABLE_NONE;
 }
 
 static void path_table_free(struct path_table *t) {

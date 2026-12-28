@@ -931,12 +931,12 @@ static int qd3d_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
     (void)rom;
     qd3d_t *q = (qd3d_t *)dev->priv;
     if (!q3_target_init(&q->tgt, q->tex))
-        return -1;
+        return -EINVAL;
     const char *raster = slot_opts_option(opts, "raster");
     q->raster = q3_raster_create(raster ? raster : GS_QD3D_RASTER_DEFAULT, &q->tgt, build_state, q);
     if (!q->raster) {
         q3_target_free(&q->tgt);
-        return -1;
+        return -EINVAL;
     }
     q->dev = dev;
     q->cfg = cfg;

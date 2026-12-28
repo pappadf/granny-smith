@@ -21,17 +21,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// What host_keymap_dom_to_adb returns when no Apple key matches.
+#define HOST_KEY_NONE (-1)
+
 // The ADB raw keycode for a DOM KeyboardEvent.code ("KeyA", "ArrowLeft",
-// ...), or -1 for a key no Apple keyboard has.
+// ...), or HOST_KEY_NONE for a key no Apple keyboard has.
 int host_keymap_dom_to_adb(const char *dom_code);
 
 // The US-layout ADB raw keycode that types printable ASCII `c`, setting
 // *shift (optional) when the character needs Shift; Tab and newline (either
-// line ending) resolve to their keys.  -1 for a character the layout cannot
+// line ending) resolve to their keys.  HOST_KEY_NONE for a character the layout cannot
 // type.  keyboard.type's resolver.
 int host_keymap_ascii_to_adb(char c, bool *shift);
 
-// The ADB raw keycode a key NAME means, or -1: the named keys ("return",
+// The ADB raw keycode a key NAME means, or HOST_KEY_NONE: the named keys ("return",
 // "esc", "delete" = the Mac's Delete $33, "forwarddelete"/"del", "help",
 // the arrows and modifiers), any DOM code case-insensitively ("f8",
 // "pagedown", "home", "numpad5"), the hex form "0x24", or one character

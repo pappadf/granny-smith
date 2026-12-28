@@ -67,3 +67,8 @@ jobs:
       # gs_grow (vbuf.h).
       - name: Grow-by-doubling through gs_grow
         run: python3 scripts/check-grow.py
+
+      # STYLE_GUIDE.md "Other Conventions": a failure is a named errno (or
+      # the library's own code), a sentinel a named constant; no `return -1`.
+      - name: No return -1
+        run: python3 scripts/check-return-status.py

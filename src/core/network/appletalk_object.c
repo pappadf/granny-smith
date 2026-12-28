@@ -921,7 +921,7 @@ int atalk_set_enabled(bool enabled, char *err, size_t err_len) {
     atalk_conn_t *c = g_net.plugged;
     if (!c) {
         snprintf(err, err_len, "no machine is connected to the network");
-        return -1;
+        return -EINVAL;
     }
     if (enabled == c->enabled)
         return 0;

@@ -193,7 +193,7 @@ static void build_path(char *dst, size_t cap, const char *dir, const char *name)
 // Static Helpers — Fork Decompression (a codec decoder per fork)
 // ============================================================================
 
-// The codec for a method, or -1 (sit.md § 12 "Unsupported Methods").
+// The codec for a method, or a negative errno (sit.md § 12 "Unsupported Methods").
 static int sit_method_codec(int method) {
     switch (method) {
     case 0:
@@ -209,7 +209,7 @@ static int sit_method_codec(int method) {
     case 15:
         return CODEC_SIT15;
     default:
-        return -1;
+        return -EINVAL;
     }
 }
 
@@ -256,12 +256,15 @@ static codec_dec_t *sit_fork_decoder(const sit_fork_info_t *fi, peel_source_t *s
 static const char *classic_sigs[SIT_NUM_SIGS] = {"SIT!", "ST46", "ST50", "ST60", "ST65",
                                                  "STin", "STi2", "STi3", "STi4"};
 
+// What find_classic_magic returns when no archive start was found.
+#define SIT_MAGIC_NONE (-1)
+
 // Scan the input for the classic SIT magic (any of 9 signatures + "rLau").
-// Returns the byte offset of the archive start, or -1 if not found.
+// Returns the byte offset of the archive start, or SIT_MAGIC_NONE if not found.
 // sit.md § 4.1 "Identification" and § 14.2 "Embedded Archive Detection"
 static int64_t find_classic_magic(const uint8_t *src, size_t len) {
     if (len < SIT_CLASSIC_HDR_SIZE)
-        return -1;
+        return SIT_MAGIC_NONE;
     size_t limit = len - 14;
     for (size_t off = 0; off <= limit; ++off) {
         // Check for "rLau" at offset 10–13 first (fast rejection)
@@ -273,7 +276,7 @@ static int64_t find_classic_magic(const uint8_t *src, size_t len) {
                 return (int64_t)off;
         }
     }
-    return -1;
+    return SIT_MAGIC_NONE;
 }
 
 // Parse all file entries from a classic StuffIt archive, reading only the
@@ -433,11 +436,11 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
 // ============================================================================
 
 // Scan the input for the SIT5 magic string.
-// Returns the byte offset of the archive start, or -1 if not found.
+// Returns the byte offset of the archive start, or SIT_MAGIC_NONE if not found.
 // sit.md § 5.1 "Identification"
 static int64_t find_sit5_magic(const uint8_t *src, size_t len) {
     if (len < 80)
-        return -1;
+        return SIT_MAGIC_NONE;
     size_t limit = len - 80;
     for (size_t off = 0; off <= limit; ++off) {
         // sit.md § 5.1 — check two validated substrings; bytes 16–19 (year)
@@ -448,7 +451,7 @@ static int64_t find_sit5_magic(const uint8_t *src, size_t len) {
                                                                      58) == 0)
             return (int64_t)off;
     }
-    return -1;
+    return SIT_MAGIC_NONE;
 }
 
 // Record one SIT5 folder in the directory map, growing it as needed.  Folders
@@ -766,7 +769,7 @@ static int sit_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     sit_priv_t *priv = calloc(1, sizeof(*priv));
     if (!priv) {
         *err = make_err("SIT: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     entry_list_init(&priv->entries);
     a->priv = priv;
@@ -774,7 +777,7 @@ static int sit_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     peel_reader_t rd;
     if (peel_reader_init(&rd, a->src) != 0) {
         *err = make_err("SIT: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     bool ok;
     if (classic_off >= 0 && (sit5_off < 0 || classic_off <= sit5_off)) {
@@ -787,14 +790,14 @@ static int sit_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     }
     peel_reader_free(&rd);
     if (!ok)
-        return -1;
+        return -EINVAL;
 
     for (int i = 0; i < priv->entries.count; i++) {
         const sit_entry_t *se = &priv->entries.items[i];
         peel_entry_t *e = peel_archive_add(a);
         if (!e) {
             *err = make_err("SIT: out of memory");
-            return -1;
+            return -ENOMEM;
         }
         snprintf(e->path, sizeof(e->path), "%s", se->name);
         e->is_dir = se->is_dir;

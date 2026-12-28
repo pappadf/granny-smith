@@ -498,7 +498,7 @@ TEST(host_eject_honours_the_guest_lock) {
     scsi_t *scsi = attach_disc();
 
     ASSERT_EQ_INT(prevent_allow(scsi, true), scsi_status);
-    ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), -2); // refused, not -1 or 1
+    ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), -EBUSY); // refused, not -EINVAL or 1
     ASSERT_TRUE(scsi_device_medium_present(scsi, TARGET));
 
     // And the refusal is the lock, not a broken host path: ALLOW frees it.
@@ -514,9 +514,9 @@ TEST(host_eject_honours_the_guest_lock) {
 TEST(host_eject_return_codes_are_distinct) {
     scsi_t *scsi = attach_disc();
 
-    ASSERT_EQ_INT(scsi_eject_device(scsi, 7), -1); // 7 is the initiator
-    ASSERT_EQ_INT(scsi_eject_device(scsi, -1), -1); // out of range
-    ASSERT_EQ_INT(scsi_eject_device(NULL, TARGET), -1);
+    ASSERT_EQ_INT(scsi_eject_device(scsi, 7), -EINVAL); // 7 is the initiator
+    ASSERT_EQ_INT(scsi_eject_device(scsi, -1), -EINVAL); // out of range
+    ASSERT_EQ_INT(scsi_eject_device(NULL, TARGET), -EINVAL);
     ASSERT_EQ_INT(scsi_eject_device(scsi, 1), 0); // a slot with no device
 
     ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), 1); // the real thing

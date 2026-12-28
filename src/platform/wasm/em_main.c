@@ -937,14 +937,14 @@ static void download_done(bool ok, double ms, const char *error, void *ud) {
 }
 
 // Starts the download job; consumes `d`.  0 when the job runs (the
-// deferral answers), else -1 (no worker: a chunk can never be acked while
+// deferral answers), else a negative errno (no worker: a chunk can never be acked while
 // this thread holds the buffer).
 static int download_start(download_job_t *d) {
     d->buf = (uint8_t *)malloc(GS_DL_CHUNK);
     if (!d->buf) {
         printf("download: out of memory\n");
         download_free(d);
-        return -1;
+        return -ENOMEM;
     }
     d->token = mailbox_result_defer();
     d->req_id = mailbox_result_request_id(d->token);
@@ -968,7 +968,7 @@ static int download_start(download_job_t *d) {
     else
         printf("download: the I/O worker is not running; cannot hand '%s' to the page\n", d->name);
     download_free(d);
-    return -1;
+    return -EINVAL;
 }
 
 // `s` JSON-escaped into `out` (the body of a string literal), or "" when it
@@ -981,17 +981,17 @@ static void json_field(char *out, size_t cap, const char *s) {
 
 // Hand a copy of `len` bytes to the page as the download `name`, with `meta`
 // (JSON members after the name, or "") -- the one path under the printer
-// sinks.  0, or -1 when out of memory or the download could not start.
+// sinks.  0, or a negative errno when out of memory or the download could not start.
 static int download_bytes(const char *name, const char *meta, const void *data, size_t len) {
     download_job_t *d = (download_job_t *)calloc(1, sizeof(*d));
     if (!d)
-        return -1;
+        return -ENOMEM;
     snprintf(d->name, sizeof d->name, "%s", name);
     snprintf(d->meta, sizeof d->meta, "%s", meta ? meta : "");
     d->bytes = (uint8_t *)malloc(len ? len : 1);
     if (!d->bytes) {
         free(d);
-        return -1;
+        return -ENOMEM;
     }
     memcpy(d->bytes, data, len);
     d->bytes_len = len;
@@ -1040,11 +1040,11 @@ void printer_sink_status(const char *printer, const char *status) {
 int platform_download(const char *path) {
     download_job_t *d = (download_job_t *)calloc(1, sizeof(*d));
     if (!d)
-        return -1;
+        return -ENOMEM;
     d->path = strdup(path);
     if (!d->path) {
         free(d);
-        return -1;
+        return -ENOMEM;
     }
     // The download's name is the last path component.  A path ending in '/'
     // leaves it empty, and the page names such a download "download.bin"

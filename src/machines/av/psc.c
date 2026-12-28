@@ -387,7 +387,7 @@ bool av_psc_dma_addr_ok(av_psc_t *psc, int chan) {
 int av_psc_dma_dir(av_psc_t *psc, int chan) {
     av_psc_chan_t *ch = &psc->chan[chan];
     if (!av_psc_dma_ready(psc, chan))
-        return -1;
+        return -EINVAL;
     return (ch->cs[ch->active_set] & PSC_CS_DIR) ? 1 : 0;
 }
 

@@ -101,7 +101,7 @@ static ssize_t stream_read(void *cookie, char *buf, size_t size) {
         want = 1u << 30;
     int n = recdec_js_read(s->source, s->pos, (uint8_t *)buf, (int)want);
     if (n < 0)
-        return -1;
+        return -1; // lint-ok: return-status: a fopencookie hook: POSIX -1 with errno
     s->pos += n;
     return n;
 }
@@ -113,7 +113,7 @@ static int stream_seek(void *cookie, off_t *off, int whence) {
     double to = base + (double)*off;
     if (to < 0) {
         errno = EINVAL;
-        return -1;
+        return -1; // lint-ok: return-status: a fopencookie hook: POSIX -1 with errno
     }
     s->pos = to;
     *off = (off_t)to;
@@ -312,7 +312,7 @@ EMSCRIPTEN_KEEPALIVE int recdec_next(recdec_t *d) {
             if (codec_zmbv_dec_frame(d->zd, p.data, p.len) != 0) {
                 snprintf(d->message, sizeof d->message, "frame %llu: %s", (unsigned long long)d->frames_done,
                          codec_zmbv_dec_message(d->zd));
-                return -1;
+                return -1; // lint-ok: return-status: the JavaScript side reads -1 (recdec.js)
             }
             d->frames_done++;
             // An empty packet repeats the frame before it
@@ -324,14 +324,14 @@ EMSCRIPTEN_KEEPALIVE int recdec_next(recdec_t *d) {
             int64_t n = codec_flac_dec_frame(d->fd, p.data, p.len, d->pcm, CODEC_FLAC_BLOCK, NULL);
             if (n < 0) {
                 snprintf(d->message, sizeof d->message, "audio: %s", codec_flac_dec_message(d->fd));
-                return -1;
+                return -1; // lint-ok: return-status: the JavaScript side reads -1 (recdec.js)
             }
             // The page reads pcm_frames x the track's channels: a frame with
             // other than that many would be read past its end
             if (codec_flac_dec_channels(d->fd) != recdec_audio_channels(d)) {
                 snprintf(d->message, sizeof d->message, "audio: a frame has %d channels, the track %d",
                          codec_flac_dec_channels(d->fd), recdec_audio_channels(d));
-                return -1;
+                return -1; // lint-ok: return-status: the JavaScript side reads -1 (recdec.js)
             }
             d->pcm_frames = (int)n;
             return 2;
@@ -339,7 +339,7 @@ EMSCRIPTEN_KEEPALIVE int recdec_next(recdec_t *d) {
     }
     if (rc < 0) {
         snprintf(d->message, sizeof d->message, "read: %s", strerror(-rc));
-        return -1;
+        return -1; // lint-ok: return-status: the JavaScript side reads -1 (recdec.js)
     }
     return 0;
 }

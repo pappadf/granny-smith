@@ -133,7 +133,7 @@ static int keyboard_arg_keycode(const value_t *arg) {
         long long raw = (arg->kind == VK_INT) ? (long long)arg->i : (long long)arg->u;
         return (raw >= 0 && raw <= 0x7F) ? (int)raw : -1;
     }
-    return -1;
+    return -EINVAL;
 }
 
 // How the key was spelled, for an error message.
@@ -670,7 +670,7 @@ const host_input_ops_t *system_input_controller(void **self) {
 // key/mode, uninitialised memory, no machine).
 int system_input_key(int adb_code, bool down) {
     if (!system_config() || adb_code < 0 || adb_code > 0x7F)
-        return -1;
+        return -EINVAL;
     host_input_log_key(system_config()->host_input, adb_code, down);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
@@ -686,7 +686,7 @@ int system_input_key_raw(uint8_t byte) {
 }
 int system_input_mouse_move(int x, int y, const char *mode) {
     if (!system_config())
-        return -1;
+        return -EINVAL;
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     // x, y are a delta in the relative modes; an input controller (the
@@ -697,12 +697,12 @@ int system_input_mouse_move(int x, int y, const char *mode) {
     if (ops)
         return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
     if (route == MOUSE_ROUTE_INVALID)
-        return -1; // unknown mode
+        return -ENOENT; // unknown mode
     return host_mouse_move_route((long)x, (long)y, route) < 0 ? -1 : 0;
 }
 int system_input_mouse_button(bool down, const char *mode) {
     if (!system_config())
-        return -1;
+        return -EINVAL;
     host_input_log_mouse(system_config()->host_input, down ? HOST_MOUSE_DOWN : HOST_MOUSE_UP, 0, 0, mode, false);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
@@ -710,7 +710,7 @@ int system_input_mouse_button(bool down, const char *mode) {
         return ops->mouse_button ? ops->mouse_button(self, down, mode) : -1;
     mouse_route_t route = input_mouse_mode_parse(mode);
     if (route == MOUSE_ROUTE_INVALID)
-        return -1; // unknown mode
+        return -ENOENT; // unknown mode
     host_mouse_button_route(down, route);
     return 0;
 }

@@ -709,6 +709,9 @@ static void v2_setup_vertex(voodoo2_t *v) {
 // The register file
 // ============================================================
 
+// What v2_alt_to_std returns when the alternate map has no such register.
+#define V2_REG_NONE (-1)
+
 // Alternate triangle mapping [V2 pp.27-29]: with fbiInit3[0]=1 and
 // address bit 21 set, each parameter's start/dX/dY become adjacent.
 // Generated from the same rule voodoo2-regs.py cross-validates: alt
@@ -724,7 +727,7 @@ static int v2_alt_to_std(int idx) {
         return 0x28 + part * 8 + i;
     }
     if (idx == R_INTRCTRL)
-        return -1; // $004 is reserved in the alternate map
+        return V2_REG_NONE; // $004 is reserved in the alternate map
     return idx; // status, vertices, both triangleCMDs, and 0x41+ unchanged
 }
 
@@ -2432,7 +2435,7 @@ static int v2_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, con
         free(v->scanout);
         free(v->tex_ram[0]);
         free(v->tex_ram[1]);
-        return -1;
+        return -EINVAL;
     }
 
     v2_reset(dev, cfg);

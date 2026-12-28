@@ -14,6 +14,7 @@
 #include "test_assert.h"
 #include "value.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -757,7 +758,7 @@ TEST(test_encode_respects_buffer) {
     value_t ev = aevt_parse_text("aevt/odoc{'----':\"a longer document name\"}", err, sizeof(err));
     ASSERT_TRUE(!val_is_error(&ev));
     uint8_t tiny[16];
-    ASSERT_EQ_INT(aevt_encode(&ev, tiny, (int)sizeof(tiny), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(aevt_encode(&ev, tiny, (int)sizeof(tiny), err, sizeof(err)), -EINVAL);
     ASSERT_TRUE(err[0] != '\0');
     value_free(&ev);
 }
@@ -873,7 +874,7 @@ TEST(text_integers_are_decimal_and_checked) {
     ev = aevt_parse_text("aevt/test{'----':2147483648}", err, sizeof(err));
     ASSERT_TRUE(!val_is_error(&ev));
     uint8_t out[64];
-    ASSERT_EQ_INT(-1, aevt_encode(&ev, out, (int)sizeof(out), err, sizeof(err)));
+    ASSERT_EQ_INT(-EINVAL, aevt_encode(&ev, out, (int)sizeof(out), err, sizeof(err)));
     value_free(&ev);
     ev = aevt_parse_text("aevt/test{'----':99999999999999999999}", err, sizeof(err));
     ASSERT_TRUE(val_is_error(&ev));

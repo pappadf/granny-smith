@@ -673,9 +673,9 @@ static bool rx_push(scc_channel_t *ch, uint8_t value) {
 // Enqueue a frame into the pending receive queue
 static int rx_queue_enqueue(scc_channel_t *ch, const uint8_t *buf, size_t len) {
     if (!ch || !buf || len == 0 || len > SDLC_MAX_FRAME)
-        return -1;
+        return -EINVAL;
     if (ch->pending_rx.count >= RX_PENDING_QUEUE_DEPTH)
-        return -1;
+        return -EINVAL;
     int slot = ch->pending_rx.head;
     memcpy(ch->pending_rx.frames[slot].buf, buf, len);
     ch->pending_rx.frames[slot].len = len;
@@ -1616,7 +1616,7 @@ int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len) {
     if (diverted(scc)) {
         if (len < 3 || len > SDLC_MAX_FRAME) {
             LOG_OBJ(scc->object, 1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
-            return -1;
+            return -EINVAL;
         }
         scc->divert->rx_frame(scc->divert_ctx, buf, len);
         return 0;
@@ -1640,16 +1640,16 @@ int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len) {
     if (!SDLC_MODE(ch)) {
         LOG_OBJ(scc->object, 1, "scc_sdlc_send: channel B left SDLC mode before the frame went out; dropping len=%zu",
                 len);
-        return -1;
+        return -EINVAL;
     }
     if (len < 3 || len > SDLC_MAX_FRAME) {
         LOG_OBJ(scc->object, 1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
-        return -1;
+        return -EINVAL;
     }
 
     if (rx_queue_enqueue(ch, buf, len) != 0) {
         LOG_OBJ(scc->object, 1, "scc:rx queue full dropping len=%zu", len);
-        return -1;
+        return -ENOSPC;
     }
 
     if (scc_should_log(3)) {

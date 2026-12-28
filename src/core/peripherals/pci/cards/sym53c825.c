@@ -600,7 +600,7 @@ static int sym825_init_for(pci_device_t *dev, config_t *cfg, int channel) {
     int slot_index = dev->slot_index;
     sym53c8xx_t *s = sym53c8xx_new(cfg, channel);
     if (!s)
-        return -1;
+        return -EINVAL;
     dev->priv = s;
     s->dev = dev;
     // What the device is called: the board's channel, or the slot a card is in.

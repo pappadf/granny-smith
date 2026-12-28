@@ -769,7 +769,7 @@ pci_device_t *tnt_control_card(config_t *cfg);
 // Its card kind (the registry's, pci.c).
 extern const struct pci_card_kind tnt_control_kind;
 // Start the chip on its device (the card's init): VRAM, display and BAR
-// backings, at the sense `sense` its seat gave the port.  0 on success, -1
+// backings, at the sense `sense` its seat gave the port.  0 on success, a negative errno
 // when the VRAM could not be had.  The board's connect resets it once Grand
 // Central, which takes its VBL, is joined.
 int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense, uint8_t ext);
@@ -827,7 +827,7 @@ uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz);
 // false while the machine has no clock.
 bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint64_t origin, uint32_t *line);
 // VRAM, the blank stub and the composite buffer (TNT_VRAM_SIZE each), and the
-// clock the scan line counts against; -1, logged and with nothing held, when
+// clock the scan line counts against; a negative errno, logged and with nothing held, when
 // out of memory (its record from `owner`, the chip's node, or NULL).
 int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip, struct object *owner);
 // machine.video over the chip's descriptor and scan-base reporters (their

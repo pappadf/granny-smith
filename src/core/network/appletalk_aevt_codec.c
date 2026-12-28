@@ -719,7 +719,7 @@ int aevt_encode(const value_t *event, uint8_t *out, int out_max, char *err, size
     if (!event || event->kind != VK_MAP || !out) {
         if (err)
             snprintf(err, err_len, "an event must be a map with class, id and parameters");
-        return -1;
+        return -EINVAL;
     }
     wr_t w = {.out = out, .max = out_max};
     wr_bytes(&w, AEVT_SIGNATURE, 4);
@@ -755,7 +755,7 @@ int aevt_encode(const value_t *event, uint8_t *out, int out_max, char *err, size
     if (w.bad) {
         if (err)
             snprintf(err, err_len, "%s", w.why);
-        return -1;
+        return -EINVAL;
     }
     return w.pos;
 }

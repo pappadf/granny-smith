@@ -7,6 +7,7 @@
 
 #include "gcr.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -152,7 +153,7 @@ int gcr_sector_from_disk(const uint8_t disk[GCR_SECTOR_VALUES], uint8_t tag[GCR_
     for (int i = 0; i < GCR_SECTOR_VALUES; i++) {
         v[i] = gcr_decode6[disk[i]];
         if (v[i] == GCR_BAD_CODEWORD)
-            return -1;
+            return -EINVAL;
     }
     return gcr_sector_denibblize(v, tag, data) ? 1 : 0;
 }

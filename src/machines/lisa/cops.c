@@ -717,7 +717,7 @@ static void cops_restore(cops_t *c, checkpoint_t *cp) {
 
 int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down) {
     if (!c || adb_code < 0 || adb_code >= 128)
-        return -1;
+        return -EINVAL;
     if (c->key_held[adb_code] == down)
         return 0; // no transition: a repeat, or an up without its down
     c->key_held[adb_code] = down;

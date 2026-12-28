@@ -323,10 +323,10 @@ static void ppc_session_release(ppc_session_t *s, const char *reason, bool notif
 // Every session message is one ADSP client message, terminated by EOM (§4.1).
 static int ppc_write_message(ppc_session_t *s, const uint8_t *msg, int len) {
     if (!s || !s->conn)
-        return -1;
+        return -EINVAL;
     if (adsp_write(atalk_adsp_stack(s->link->conn), s->conn, msg, len, true) < 0) {
         LOG(2, "PPC: session %u could not queue a %d-byte message", (unsigned)s->id, len);
-        return -1;
+        return -EINVAL;
     }
     s->bytes_out += (uint64_t)len;
     return 0;
@@ -376,7 +376,7 @@ static int ppc_write_list_request(ppc_session_t *s) {
 }
 
 // Feed the pending outbound block into the ADSP send queue as far as it has
-// room; the EOM goes with the last byte.  -1 if the connection refuses.
+// room; the EOM goes with the last byte.  A negative errno if the connection refuses.
 static int ppc_tx_pump(ppc_session_t *s) {
     if (!s->tx || !s->conn)
         return 0;
@@ -388,7 +388,7 @@ static int ppc_tx_pump(ppc_session_t *s) {
     if (n <= 0 && !last)
         return 0; // wait for an acknowledgement
     if (adsp_write(stack, s->conn, s->tx + s->tx_off, n, last) < 0)
-        return -1;
+        return -EINVAL;
     s->tx_off += n;
     s->bytes_out += (uint64_t)n;
     if (last) {
@@ -403,15 +403,15 @@ static int ppc_tx_pump(ppc_session_t *s) {
 int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint32_t user_data, const uint8_t *payload,
                          int len) {
     if (!s || !s->in_use || s->state != PPC_SESSION_OPEN || s->tx)
-        return -1;
+        return -EINVAL;
     if (len < 0 || len > PPC_MAX_MESSAGE - PPC_BLOCK_HEADER_SIZE)
-        return -1;
+        return -EINVAL;
     // Header and payload are one client message, so they must not be split by
     // an EOM in between (§4.7).  A block larger than the send queue (32 KB
     // against 8 KB) is held and fed in as the far side acknowledges.
     uint8_t *blk = (uint8_t *)malloc((size_t)(PPC_BLOCK_HEADER_SIZE + len));
     if (!blk)
-        return -1;
+        return -ENOMEM;
     WR_BE32(&blk[0], creator);
     WR_BE32(&blk[4], type);
     WR_BE32(&blk[8], user_data);
@@ -424,7 +424,7 @@ int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint
         free(s->tx);
         s->tx = NULL;
         s->tx_len = s->tx_off = 0;
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -508,7 +508,7 @@ static void ppc_on_nbp_reply(void *ctx, const atalk_nbp_info_t *info) {
 int atalk_ppc_browse(ppc_link_t *link, char *err, size_t err_len) {
     if (!link || !atalk_conn_live(link->conn)) {
         snprintf(err, err_len, "the AppleTalk stack is detached from the link");
-        return -1;
+        return -EINVAL;
     }
     link->browse_active = true;
     link->machine_count = 0;
@@ -518,7 +518,7 @@ int atalk_ppc_browse(ppc_link_t *link, char *err, size_t err_len) {
     if (atalk_nbp_lookup(link->conn, "=", PPC_NBP_TYPE, "*", PPC_CLIENT_SOCKET, ppc_on_nbp_reply, link) != 0) {
         link->browse_active = false;
         snprintf(err, err_len, "the NBP lookup could not be sent");
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -545,11 +545,11 @@ bool atalk_ppc_port_info(const ppc_link_t *link, int index, ppc_port_info_t *out
 
 int atalk_ppc_port_find(const ppc_link_t *link, const char *name) {
     if (!link || !name)
-        return -1;
+        return PPC_PORT_NONE;
     for (int i = 0; i < link->port_count; i++)
         if (!strcmp(link->ports[i].name, name))
             return i;
-    return -1;
+    return PPC_PORT_NONE;
 }
 
 // ============================================================================
@@ -998,7 +998,7 @@ bool atalk_ppc_host_port_enabled(void) {
 int atalk_ppc_set_host_port(const char *name, bool enabled, char *err, size_t err_len) {
     const char *port = (name && *name) ? name : s_host->port;
     if (atalk_nbp_name_check("port name", port, err, err_len) != 0)
-        return -1;
+        return -EINVAL;
     if (!enabled) {
         atalk_nbp_withdraw(&s_host->nbp);
         if (port != s_host->port)
@@ -1017,7 +1017,7 @@ int atalk_ppc_set_host_port(const char *name, bool enabled, char *err, size_t er
     // another machine holds leaves the port advertised as it was.  The old
     // advertisement was withdrawn first, so the port vanished.
     if (atalk_nbp_rename(&s_host->nbp, "port name", port, PPC_NBP_TYPE, PPC_HOST_SOCKET, true, err, err_len) != 0)
-        return -1;
+        return -EINVAL;
     if (port != s_host->port)
         snprintf(s_host->port, sizeof(s_host->port), "%s", port);
     if (!s_host->enabled) {
@@ -1029,7 +1029,7 @@ int atalk_ppc_set_host_port(const char *name, bool enabled, char *err, size_t er
                     adsp_unlisten(atalk_adsp_stack(l->conn), PPC_HOST_SOCKET);
                 atalk_nbp_withdraw(&s_host->nbp);
                 snprintf(err, err_len, "the PPC listening socket could not be opened");
-                return -1;
+                return -EINVAL;
             }
         }
         s_host->enabled = true;

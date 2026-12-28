@@ -267,7 +267,7 @@ int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip, struct object *o
         LOG_OBJ(owner, 0, "Error: out of memory allocating %s's three %u-byte framebuffers", chip,
                 (unsigned)TNT_VRAM_SIZE);
         tnt_fb_free(fb);
-        return -1;
+        return -ENOMEM;
     }
     return 0;
 }

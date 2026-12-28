@@ -43,17 +43,20 @@ static void set_err(char *err_buf, size_t err_size, const char *fmt, ...) {
     va_end(ap);
 }
 
-// Linear lookup. Returns the index in s_table or -1 if not found.
+// What find_index returns when no alias has the name.
+#define ALIAS_INDEX_NONE (-1)
+
+// Linear lookup. Returns the index in s_table or ALIAS_INDEX_NONE if not found.
 // Case-sensitive — member names (and so aliases) are
 // pure identifiers in [A-Za-z_][A-Za-z0-9_]* with case-sensitive match.
 static int find_index(const char *name) {
     if (!name)
-        return -1;
+        return ALIAS_INDEX_NONE;
     for (size_t i = 0; i < s_count; i++) {
         if (s_table[i].name && strcmp(s_table[i].name, name) == 0)
             return (int)i;
     }
-    return -1;
+    return ALIAS_INDEX_NONE;
 }
 
 static int grow(size_t need) {
@@ -62,7 +65,7 @@ static int grow(size_t need) {
     size_t old = s_capacity;
     alias_entry_t *t = (alias_entry_t *)gs_grow(s_table, &s_capacity, need, sizeof(alias_entry_t), 64);
     if (!t)
-        return -1;
+        return -ENOMEM;
     memset(t + old, 0, (s_capacity - old) * sizeof(alias_entry_t));
     s_table = t;
     return 0;

@@ -222,7 +222,7 @@ peel_entry_t *peel_archive_add(peel_archive_t *a);
 // Add a folder entry for each ancestor of `path` ("a" and "a/b" for
 // "a/b/c") the archive does not list yet, so a member is never an orphan.
 // `on_add` (optional) runs after each folder is added (zip keeps a slot per
-// entry).  0, or -1 when an addition or `on_add` fails.
+// entry).  0, or a negative errno when an addition or `on_add` fails.
 int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_add)(void *ctx), void *ctx);
 
 // ---- AppleDouble companions (zip's __MACOSX tree, tar's "._" siblings) ----

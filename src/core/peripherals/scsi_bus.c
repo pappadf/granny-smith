@@ -2265,7 +2265,7 @@ void scsi_external_data_in_complete(scsi_t *scsi) {
 
 int scsi_external_status_byte(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_status)
-        return -1;
+        return -EINVAL;
     int status = scsi->bus.data;
     scsi_phase_message_in(scsi, 0x00); // COMMAND COMPLETE
     return status;
@@ -2273,7 +2273,7 @@ int scsi_external_status_byte(scsi_t *scsi) {
 
 int scsi_external_message_byte(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_message_in)
-        return -1;
+        return -EINVAL;
     return scsi->bus.data;
 }
 
@@ -2294,10 +2294,10 @@ void scsi_external_refuse(scsi_t *scsi, int target, uint8_t key, uint8_t asc, ui
 // Eject the medium currently in the SCSI device at `id` (0..6).  Mirrors
 // the START/STOP UNIT eject path: clear the medium pointer, set the
 // medium-not-present unit attention so the host sees a fresh transition.
-// Returns 1 on success, 0 if the slot was already empty, -1 on error.
+// Returns 1 on success, 0 if the slot was already empty, a negative errno on error.
 int scsi_eject_device(scsi_t *scsi, int id) {
     if (!scsi || id < 0 || id > 6)
-        return -1;
+        return -EINVAL;
     if (!scsi->device_images[id])
         return 0;
 
@@ -2317,7 +2317,7 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // inventing a force path is how the two answers diverged in the first
     // place.)
     if (scsi->devices[id].prevent_removal)
-        return -2;
+        return -EBUSY;
 
     image_t *img = scsi->device_images[id];
     scsi->device_images[id] = NULL;

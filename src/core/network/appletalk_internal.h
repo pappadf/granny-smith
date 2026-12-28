@@ -339,7 +339,7 @@ void atp_log_one_way(const ddp_header_t *ddp, const atp_packet_t *request);
 
 // Send one datagram to a remote AppleTalk socket.  The DDP/LLAP headers are
 // built here; `data` is the protocol payload (for ADSP, its 13-byte header
-// plus body).  Returns 0 on success, -1 if the stack is detached or the
+// plus body).  Returns 0 on success, a negative errno if the stack is detached or the
 // payload does not fit a DDP packet.
 int atalk_ddp_send_to(struct atalk_conn *conn, const atalk_socket_addr_t *dest, uint8_t src_socket, uint8_t ddp_type,
                       const uint8_t *data, int len);
@@ -377,7 +377,7 @@ int atalk_nbp_publish_host(struct atalk_nbp_entry **entry, const char *object, c
 // The one rename rule: `name` must pass atalk_nbp_name_check (`what` names
 // it in the message) and, when the service is `published`, is advertised
 // under it first -- "the name '...' is already taken on the network" when
-// another entity holds it.  The caller stores the name only on 0; on -1
+// another entity holds it.  The caller stores the name only on 0; on a negative errno
 // nothing changed and `err` says why.
 int atalk_nbp_rename(struct atalk_nbp_entry **entry, const char *what, const char *name, const char *type,
                      uint8_t socket, bool published, char *err, size_t err_len);

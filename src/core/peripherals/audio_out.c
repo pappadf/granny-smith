@@ -156,7 +156,7 @@ int audio_out_channels(void) {
 // ============================================================================
 
 // Writes an interleaved int16 sample buffer as a canonical 44-byte-header
-// PCM WAV file. Returns 0 on success, -1 on I/O error.
+// PCM WAV file. Returns 0 on success, a negative errno on I/O error.
 //
 // Shared with the INPUT side (singer.c's machine.audioin.capture): both
 // capture paths must produce byte-identical WAVs, because a file written by
@@ -182,7 +182,7 @@ int audio_wav_write(const char *path, const int16_t *samples, size_t nsamples, u
 
     FILE *f = fopen(path, "wb");
     if (!f)
-        return -1;
+        return -EIO;
     // Samples are written per-element via LE conversion so big-endian hosts
     // produce identical files (int16_t in memory is host-endian).
     int ok = fwrite(hdr, 1, sizeof(hdr), f) == sizeof(hdr);
@@ -193,24 +193,24 @@ int audio_wav_write(const char *path, const int16_t *samples, size_t nsamples, u
     }
     if (fclose(f) != 0)
         ok = 0;
-    return ok ? 0 : -1;
+    return ok ? 0 : -EIO;
 }
 
 // Loads a PCM int16 WAV file: walks RIFF chunks for `fmt ` and `data`.
-// Returns 0 on success with malloc'd *samples; -1 on error (message in errbuf).
+// Returns 0 on success with malloc'd *samples; a negative errno on error (message in errbuf).
 int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32_t *rate, int *channels, char *errbuf,
                    size_t errlen) {
     FILE *f = fopen(path, "rb");
     if (!f) {
         snprintf(errbuf, errlen, "cannot open '%s'", path);
-        return -1;
+        return -EIO;
     }
 
     uint8_t riff[12];
     if (fread(riff, 1, 12, f) != 12 || memcmp(riff, "RIFF", 4) != 0 || memcmp(riff + 8, "WAVE", 4) != 0) {
         snprintf(errbuf, errlen, "'%s' is not a RIFF/WAVE file", path);
         fclose(f);
-        return -1;
+        return -EIO;
     }
 
     // The file's length bounds every chunk: a size field is untrusted input,
@@ -218,13 +218,13 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
     if (fseek(f, 0, SEEK_END) != 0) {
         snprintf(errbuf, errlen, "'%s': cannot seek", path);
         fclose(f);
-        return -1;
+        return -EIO;
     }
     long flen = ftell(f);
     if (flen < 12 || fseek(f, 12, SEEK_SET) != 0) {
         snprintf(errbuf, errlen, "'%s': cannot seek", path);
         fclose(f);
-        return -1;
+        return -EIO;
     }
     uint64_t pos = 12; // bytes read so far
 
@@ -245,7 +245,7 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
             snprintf(errbuf, errlen, "'%s': chunk size %u runs past the end of the file", path, size);
             fclose(f);
             free(data);
-            return -1;
+            return -EIO;
         }
         // Chunks are word-aligned: an odd-sized one is followed by a pad byte
         uint64_t skip = (uint64_t)size + (size & 1);
@@ -263,7 +263,7 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
                 snprintf(errbuf, errlen, "'%s': only PCM int16 WAV supported (format=%u bits=%u)", path, format, bits);
                 fclose(f);
                 free(data);
-                return -1;
+                return -EIO;
             }
             have_fmt = true;
             // Skip any fmt-chunk extension bytes and the pad
@@ -276,7 +276,7 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
                 snprintf(errbuf, errlen, "'%s': truncated data chunk", path);
                 fclose(f);
                 free(data);
-                return -1;
+                return -EIO;
             }
             data_bytes = size;
             if (skip > size && fseek(f, (long)(skip - size), SEEK_CUR) != 0)
@@ -295,7 +295,7 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
     if (!have_fmt || !data) {
         snprintf(errbuf, errlen, "'%s': missing %s chunk", path, have_fmt ? "data" : "fmt");
         free(data);
-        return -1;
+        return -ENOENT;
     }
 
     // Convert little-endian file samples to host int16
@@ -304,7 +304,7 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
     if (!out) {
         free(data);
         snprintf(errbuf, errlen, "out of memory");
-        return -1;
+        return -ENOMEM;
     }
     for (size_t i = 0; i < n; i++)
         out[i] = (int16_t)RD_LE16(data + i * 2);
@@ -340,13 +340,13 @@ bool audio_out_capture_start(void) {
 // Stops recording; optionally writes the capture to a WAV file
 int64_t audio_out_capture_stop(const char *wav_path) {
     if (!s.active)
-        return -1;
+        return -EINVAL;
     s.active = false;
     s.have_capture = true;
     LOG(2, "capture stop: %zu frames", s.nsamples / (size_t)s.cap_channels);
     if (wav_path && *wav_path) {
         if (audio_wav_write(wav_path, s.samples, s.nsamples, s.cap_rate, s.cap_channels) < 0)
-            return -1;
+            return -EINVAL;
     }
     return (int64_t)(s.nsamples / (size_t)s.cap_channels);
 }

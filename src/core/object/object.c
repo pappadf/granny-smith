@@ -1310,16 +1310,16 @@ const member_t *class_collection(const class_desc_t *cls) {
 
 int object_child_next(struct object *self, const member_t *m, int prev) {
     if (!member_is_collection(m))
-        return -1;
+        return OBJECT_CHILD_NONE;
     const collection_desc_t *c = m->child.collection;
     if (c->by_index.next)
         return c->by_index.next(self, prev);
     if (!c->by_index.get)
-        return -1;
+        return OBJECT_CHILD_NONE;
     for (int i = prev < 0 ? 0 : prev + 1; i < c->by_index.slots; i++)
         if (c->by_index.get(self, i))
             return i;
-    return -1;
+    return OBJECT_CHILD_NONE;
 }
 
 const char *object_child_next_key(struct object *self, const member_t *m, const char *prev) {

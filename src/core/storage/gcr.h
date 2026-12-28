@@ -41,7 +41,7 @@ void gcr_sector_nibblize(const uint8_t tag[GCR_TAG_BYTES], const uint8_t data[GC
 bool gcr_sector_denibblize(const uint8_t in6[GCR_SECTOR_VALUES], uint8_t tag[GCR_TAG_BYTES],
                            uint8_t data[GCR_DATA_BYTES]);
 
-// 703 disk bytes -> tag and data: -1 when a byte is no codeword (nothing
+// 703 disk bytes -> tag and data: a negative errno when a byte is no codeword (nothing
 // is written), 0 when the checksum does not match, 1 when it does.
 int gcr_sector_from_disk(const uint8_t disk[GCR_SECTOR_VALUES], uint8_t tag[GCR_TAG_BYTES],
                          uint8_t data[GCR_DATA_BYTES]);

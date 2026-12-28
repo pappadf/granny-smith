@@ -277,12 +277,15 @@ static void cp_part_finish(checkpoint_t *cp) {
         cp->parts[cp->cur_part].size = cp->pos - cp->parts[cp->cur_part].off;
 }
 
-// The index of the part named `name`, or -1
+// What cp_find_part returns when no part has the name.
+#define CP_PART_NONE (-1)
+
+// The index of the part named `name`, or CP_PART_NONE
 static int cp_find_part(const checkpoint_t *cp, const char *name) {
     for (uint32_t i = 0; i < cp->n_parts; i++)
         if (strncmp(cp->parts[i].name, name, CP_PART_NAME_MAX) == 0)
             return (int)i;
-    return -1;
+    return CP_PART_NONE;
 }
 
 void checkpoint_part_begin(checkpoint_t *cp, const char *name) {

@@ -2183,13 +2183,13 @@ static void code_regions_reset(void) {
 
 int memory_code_region_register(uint8_t *base, uintptr_t size) {
     if (!base || size == 0 || g_mem_code_region_count >= MEM_CODE_REGIONS_MAX)
-        return -1;
+        return -EINVAL;
     int i = g_mem_code_region_count;
     g_mem_code_regions[i].base = base;
     g_mem_code_regions[i].size = size;
     g_mem_code_regions[i].marks = (uint8_t *)calloc((size + MEM_PAGE_SIZE - 1) >> MEM_PAGE_SHIFT, 1);
     if (!g_mem_code_regions[i].marks)
-        return -1;
+        return -ENOMEM;
     g_mem_code_region_count = i + 1;
     return i;
 }
@@ -2968,6 +2968,9 @@ static void dump_host_name(dump_state_t *s, const uint8_t *p, char *out, size_t 
     snprintf(out, n, "host?");
 }
 
+// What dump_dev_id returns when the id table is full.
+#define DUMP_DEV_NONE (-1)
+
 // A device's id: the order its handlers and context are first met
 static int dump_dev_id(dump_state_t *s, const page_entry_t *pe) {
     dump_dev_t d = {.r8 = (const void *)pe->dev->read_uint8,
@@ -2981,7 +2984,7 @@ static int dump_dev_id(dump_state_t *s, const page_entry_t *pe) {
         s->devs[s->n_devs] = d;
         return s->n_devs++;
     }
-    return -1;
+    return DUMP_DEV_NONE;
 }
 
 // One page's description, with `delta` the part that advances a page per page

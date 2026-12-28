@@ -596,13 +596,16 @@ static void reply_event(void *source, uint64_t data) {
 
 // --- The serial port ----------------------------------------------------------------
 
-// The SCC port its connection puts it on: 0 (A), 1 (B), or -1 (none).
+// What conn_port returns when the connection is on no SCC port.
+#define IW_PORT_NONE (-1)
+
+// The SCC port its connection puts it on: 0 (A), 1 (B), or IW_PORT_NONE (none).
 static int conn_port(const iw_printer_t *p) {
     if (p->set.connection == IW_CONN_SERIAL_A)
         return 0;
     if (p->set.connection == IW_CONN_SERIAL_B)
         return 1;
-    return -1;
+    return IW_PORT_NONE;
 }
 
 // A byte from the guest, inside its write to the SCC on port `ch`: queue it,

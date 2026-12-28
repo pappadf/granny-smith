@@ -838,7 +838,10 @@ extern uint64_t g_mem_code_write_count;
 // range a store or host-side writer is about to change.  NULL = no cache.
 extern void (*g_mem_code_written_hook)(const uint8_t *host, uint32_t len);
 
-// Resolve a host pointer to its code region and page; -1 if outside every
+// What memory_code_region_of returns when outside every code region.
+#define MEM_CODE_REGION_NONE (-1)
+
+// Resolve a host pointer to its code region and page; MEM_CODE_REGION_NONE if outside every
 // region (device windows, card VRAM, declaration ROMs).
 static inline int memory_code_region_of(const uint8_t *host, uint32_t *page_out) {
     for (int i = 0; i < g_mem_code_region_count; i++) {
@@ -848,7 +851,7 @@ static inline int memory_code_region_of(const uint8_t *host, uint32_t *page_out)
             return i;
         }
     }
-    return -1;
+    return MEM_CODE_REGION_NONE;
 }
 
 // True when the host page holding `host` is a marked code page.
@@ -900,7 +903,7 @@ static inline uintptr_t memory_write_fill(uint32_t page_index, const uint8_t *ho
 
 // Register a host buffer as a code region (unit tests; region 0 is the
 // image and is registered by memory_map_init).  Returns the region index
-// or -1 when the table is full.
+// or a negative errno when the table is full.
 int memory_code_region_register(uint8_t *base, uintptr_t size);
 
 // Who holds a code-page mark: the predecode pool (a block decoded from the

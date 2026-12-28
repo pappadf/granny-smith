@@ -85,7 +85,7 @@ void av_vdc_connect(av_vdc_t *vdc, struct cuda *cuda, struct av_civic *civic);
 
 // Select the host video source: "none" | "pattern" | "file" | "host".
 // "file" requires a frame loaded first (machine.videoin.load); returns 0 on
-// success, -1 on an unknown name.
+// success, a negative errno on an unknown name.
 int av_vdc_set_source(av_vdc_t *vdc, const char *name);
 
 // True when the selected source reports a signal (drives DMSD HLCK).

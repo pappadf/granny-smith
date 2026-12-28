@@ -268,7 +268,7 @@ void peel_archive_reindex(peel_archive_t *a) {
 
 int peel_lookup(const peel_archive_t *a, const char *path) {
     if (!a || !path)
-        return -1;
+        return PEEL_LOOKUP_NONE;
     while (*path == '/')
         path++;
     size_t pl = strlen(path);
@@ -278,17 +278,17 @@ int peel_lookup(const peel_archive_t *a, const char *path) {
     peel_archive_t *w = (peel_archive_t *)a;
     if (index_entries(w)) {
         if (!a->hash)
-            return -1; // no entries yet
+            return PEEL_LOOKUP_NONE; // no entries yet
         uint32_t m = (uint32_t)a->hash_cap - 1;
         for (uint32_t k = path_hash(path, pl) & m; a->hash[k]; k = (k + 1) & m)
             if (path_is(a, a->hash[k] - 1, path, pl))
                 return a->hash[k] - 1;
-        return -1;
+        return PEEL_LOOKUP_NONE;
     }
     for (int i = 0; i < a->count; i++) // no memory for the index
         if (path_is(a, i, path, pl))
             return i;
-    return -1;
+    return PEEL_LOOKUP_NONE;
 }
 
 peel_entry_t *peel_archive_add(peel_archive_t *a) {
@@ -322,11 +322,11 @@ int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_ad
         if (peel_lookup(a, buf) < 0) {
             peel_entry_t *d = peel_archive_add(a);
             if (!d)
-                return -1;
+                return -EINVAL;
             snprintf(d->path, sizeof(d->path), "%s", buf);
             d->is_dir = true;
             if (on_add && on_add(ctx) != 0)
-                return -1;
+                return -EINVAL;
         }
         *slash = '/';
     }

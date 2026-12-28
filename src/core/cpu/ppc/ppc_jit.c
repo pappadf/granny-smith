@@ -3735,7 +3735,7 @@ EM_JS(uint32_t, jit_table_grow, (uint32_t n), {
     try {
         return wasmExports['__indirect_function_table'].grow(n);
     } catch (e) {
-        return -1;
+        return -EINVAL;
     }
 });
 // Whether the engine runs what the tier generates: a module whose one
@@ -5145,11 +5145,11 @@ uint16_t ppc_jit_test_block(uint32_t word) {
 
 int32_t ppc_jit_test_run(ppc_t *p, uint32_t block, int32_t budget, int32_t folds, int *exit) {
     if (!T.nb || block >= T.nb)
-        return -1;
+        return -EINVAL;
     if (!T.fn)
         T.fn = install_fn(0, p->msr); // (once per translation: kept for the next run)
     if (!T.fn)
-        return -1; // the engine refused the module (or this build runs none)
+        return -EINVAL; // the engine refused the module (or this build runs none)
     g_wa_p = p;
     g_ppc_jit_exit = PPC_JIT_EXIT_PC;
     g_ppc_jit_folds = folds;

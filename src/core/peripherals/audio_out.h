@@ -32,12 +32,12 @@ struct object;
 // --- Stream (producer-facing wrapper over platform_audio_*) ---------------
 
 // Writes interleaved int16 samples as a canonical PCM WAV. 0 on success,
-// -1 on I/O error. Shared with the input-side capture in singer.c so both
+// a negative errno on I/O error. Shared with the input-side capture in singer.c so both
 // produce byte-identical files (one's output is fed back through the other).
 int audio_wav_write(const char *path, const int16_t *samples, size_t nsamples, uint32_t rate, int channels);
 
 // Reads a PCM int16 WAV (what audio_wav_write writes): 0 with malloc'd
-// interleaved *samples (*nsamples of them), the rate and channel count; -1
+// interleaved *samples (*nsamples of them), the rate and channel count; a negative errno
 // with the reason in errbuf.  Shared with the recorder's reader (record_class.c).
 int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32_t *rate, int *channels, char *errbuf,
                    size_t errlen);
@@ -153,7 +153,7 @@ bool audio_out_capture_start(void);
 
 // Stops recording; optionally writes the capture as PCM int16 WAV to
 // wav_path (NULL = keep in memory only, for a following match). Returns the
-// number of frames captured, or -1 on error (not recording / write failed).
+// number of frames captured, or a negative errno on error (not recording / write failed).
 int64_t audio_out_capture_stop(const char *wav_path);
 
 // True while a capture is recording.

@@ -54,7 +54,7 @@ int checkpoint_machine_set_root(const char *root) {
     // machine's state between two trees.  Set the root first.
     if (s_machine_id) {
         LOG(1, "checkpoint_machine_set_root: refused, the machine directory %s is in use", s_machine_dir);
-        return -1;
+        return -EEXIST;
     }
     free(s_machine_root);
     s_machine_root = root ? gs_strdup(root) : NULL;
@@ -75,7 +75,7 @@ static void checkpoint_machine_forget_identity(char *prev_dir) {
 
 int checkpoint_machine_set(const char *machine_id, const char *created) {
     if (!machine_id || !*machine_id || !created || !*created)
-        return -1;
+        return -EINVAL;
     if (s_machine_id) {
         // Already set — second call is a programming error.  Tolerate
         // exact-match repeat (idempotent for tests that re-init).
@@ -83,7 +83,7 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
             return 0;
         LOG(1, "checkpoint_machine_set: refusing to rotate id mid-process (had %s-%s, asked %s-%s)", s_machine_id,
             s_machine_created, machine_id, created);
-        return -1;
+        return -EINVAL;
     }
     // Every failure below rolls the identity back.
     //
@@ -104,23 +104,23 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
     s_machine_created = gs_strdup(created);
     if (!s_machine_id || !s_machine_created) {
         checkpoint_machine_forget_identity(prev_dir);
-        return -1;
+        return -ENOMEM;
     }
     // Ensure parent + machine dir exist.
     if (mkdir_p(machine_root()) != 0) {
         LOG(0, "checkpoint_machine_set: cannot create root %s", machine_root());
         checkpoint_machine_forget_identity(prev_dir);
-        return -1;
+        return -EINVAL;
     }
     s_machine_dir = str_printf("%s/%s-%s", machine_root(), machine_id, created);
     if (!s_machine_dir) {
         checkpoint_machine_forget_identity(prev_dir);
-        return -1;
+        return -ENOMEM;
     }
     if (mkdir_p(s_machine_dir) != 0) {
         LOG(0, "checkpoint_machine_set: cannot create machine dir %s", s_machine_dir);
         checkpoint_machine_forget_identity(prev_dir);
-        return -1;
+        return -EINVAL;
     }
     free(prev_dir);
     return 0;
@@ -132,13 +132,13 @@ const char *checkpoint_machine_dir(void) {
 
 int checkpoint_machine_set_dir(const char *dir) {
     if (!dir || !*dir)
-        return -1;
+        return -EINVAL;
     // Installed only once it exists: on failure the previous directory stays
     // in force, rather than a name that does not exist.
     char *nd = gs_strdup(dir);
     if (!nd || mkdir_p(nd) != 0) {
         free(nd);
-        return -1;
+        return -ENOMEM;
     }
     free(s_machine_dir);
     s_machine_dir = nd;
@@ -175,7 +175,7 @@ static void manifest_image(struct object *node, image_t *img, void *ud) {
 
 int checkpoint_machine_write_manifest(const config_t *cfg) {
     if (!s_machine_dir)
-        return -1;
+        return -EINVAL;
     // A shallow, stable schema, built in one buffer: the machine's identity
     // and build, its model, and the images its bays hold.  An allocation
     // that fails anywhere marks the buffer (vbuf_t.oom), and then no
@@ -206,7 +206,7 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
     if (!path || !body) {
         free(path);
         free(body);
-        return -1;
+        return -ENOMEM;
     }
 
     int rc = file_write_atomic(path, body, strlen(body));
@@ -447,11 +447,11 @@ int system_checkpoint_clear(void) {
 
 int system_register_machine(const char *machine_id, const char *created) {
     if (!machine_id || !created)
-        return -1;
+        return -EINVAL;
     int rc = checkpoint_machine_set(machine_id, created);
     if (rc != 0)
         out_printf("register_machine: failed to set %s-%s\n", machine_id, created);
-    return rc == 0 ? 0 : -1;
+    return rc;
 }
 
 // True when a valid background checkpoint exists to load.
