@@ -20,7 +20,9 @@
 //   * shape_dirty: rebind the fragment-shader program for the current
 //     format, reallocate the framebuffer texture, resize the canvas,
 //     and re-upload pixels
-//   * fb_dirty (and not shape_dirty): re-upload pixels into the
+//   * fb_dirty (and not shape_dirty): copy the producers' dirty rows
+//     (dirty_y0..dirty_y1) into the slot, and re-upload just those rows,
+//     joined over the publishes the renderer has not taken, into the
 //     existing texture
 //   * clut_dirty: re-upload the CLUT texture (indexed formats only)
 //   * response_dirty: re-upload the per-channel CRT response LUT
@@ -422,8 +424,10 @@ typedef struct frame_slot {
     uint8_t *pixels; // MAX_FB_BYTES; stride * height valid
     uint8_t clut[256 * 4]; // RGBA, unused entries black
     uint8_t response[3 * 256]; // the composed per-channel response LUT
-    // Accumulated changes since the renderer last took the slot
+    // Accumulated changes since the renderer last took the slot: the rows
+    // [dirty_y0, dirty_y1) of `pixels` (empty when y0 >= y1), and the rest
     bool shape, clut_changed, response_changed;
+    uint32_t dirty_y0, dirty_y1;
     bool hide_overlay; // hide the Voodoo2 overlay once the canvas shows this frame
 } frame_slot_t;
 
@@ -469,12 +473,14 @@ static void render_failed(render_failure_t why) {
 
 // ---- render thread: GL uploads -------------------------------------------
 
-static void upload_fb(pixel_format_t format, uint32_t stride, uint32_t height) {
+// The rows [y0, y1) of the frame: the texture keeps the others.
+static void upload_fb(pixel_format_t format, uint32_t stride, uint32_t y0, uint32_t y1) {
     GLenum src_fmt = (format == PIXEL_32BPP_XRGB) ? GL_RGBA : GL_RED;
     uint32_t tex_width = (format == PIXEL_32BPP_XRGB) ? stride / 4 : stride;
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s_fb_tex);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex_width, height, src_fmt, GL_UNSIGNED_BYTE, s_upload_scratch);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, (GLint)y0, tex_width, y1 - y0, src_fmt, GL_UNSIGNED_BYTE,
+                    s_upload_scratch + (size_t)stride * y0);
 }
 
 // Unit 1 / unit 2 explicitly, so these never clobber the framebuffer
@@ -687,14 +693,22 @@ static void render_frame(void) {
     bool blank = s_slot.blank, shape = false, clut_new = false, response_new = false;
     pixel_format_t format = s_slot.format;
     uint32_t width = s_slot.width, height = s_slot.height, stride = s_slot.stride;
+    uint32_t y0 = 0, y1 = 0;
     if (fresh) {
         s_drawn_seq = s_slot.seq;
         shape = s_slot.shape;
         clut_new = s_slot.clut_changed;
         response_new = s_slot.response_changed;
         s_slot.shape = s_slot.clut_changed = s_slot.response_changed = false;
+        // The rows that changed since the last take (all of them for a new
+        // shape, whose texture holds nothing yet); the scratch keeps the rest.
+        y0 = shape ? 0 : s_slot.dirty_y0;
+        y1 = shape ? height : (s_slot.dirty_y1 < height ? s_slot.dirty_y1 : height);
+        s_slot.dirty_y0 = s_slot.dirty_y1 = 0;
         if (!blank) {
-            memcpy(s_upload_scratch, s_slot.pixels, (size_t)stride * height);
+            if (y0 < y1)
+                memcpy(s_upload_scratch + (size_t)stride * y0, s_slot.pixels + (size_t)stride * y0,
+                       (size_t)stride * (y1 - y0));
             if (clut_new)
                 memcpy(clut, s_slot.clut, sizeof clut);
             if (response_new)
@@ -713,7 +727,8 @@ static void render_frame(void) {
             if (shape)
                 s_shape_ok = apply_shape(format, width, height, stride);
             if (s_shape_ok) {
-                upload_fb(format, stride, height);
+                if (y0 < y1)
+                    upload_fb(format, stride, y0, y1);
                 if (clut_new)
                     upload_clut(clut);
                 if (response_new)
@@ -787,8 +802,17 @@ static void publish(display_t *d, bool full, bool hide) {
         y0 = d->fb_dirty ? d->dirty_y0 : d->height;
         y1 = d->fb_dirty && d->dirty_y1 < d->height ? d->dirty_y1 : d->height;
     }
-    if (y0 < y1)
+    if (y0 < y1) {
         memcpy(s_slot.pixels + (size_t)d->stride * y0, d->bits + (size_t)d->stride * y0, (size_t)d->stride * (y1 - y0));
+        // Join the rows the renderer has not taken yet
+        if (s_slot.dirty_y0 >= s_slot.dirty_y1) {
+            s_slot.dirty_y0 = y0;
+            s_slot.dirty_y1 = y1;
+        } else {
+            s_slot.dirty_y0 = y0 < s_slot.dirty_y0 ? y0 : s_slot.dirty_y0;
+            s_slot.dirty_y1 = y1 > s_slot.dirty_y1 ? y1 : s_slot.dirty_y1;
+        }
+    }
     if (clut) {
         // Unused entries black, so an out-of-range index samples no stale colour.
         memset(s_slot.clut, 0, sizeof s_slot.clut);
