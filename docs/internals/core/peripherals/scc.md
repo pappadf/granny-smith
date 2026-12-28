@@ -4,7 +4,7 @@ The Z8530 SCC model is `src/core/peripherals/scc.c` (`scc.h`); the IIfx and
 Quadra 900/950 reach it through the IOP (`iop_scc.c`). The chip is
 [scc.md](../../../reference/hardware/scc.md).
 
-## 1. Responsibilities and design
+## 1. Responsibilities & design
 
 The model follows the chip's register file, interrupt logic and the
 asynchronous and SDLC modes the Macintosh uses; LocalTalk frames leave and
@@ -13,9 +13,16 @@ Appendix A). The interrupt rules of the reference page's "Interrupt request"
 section are the model's (`rr3_enabled`, `tx_ip_armed`, `tx_eom_callback`,
 `rx_special`, `scc_irq_channels`).
 
-## 2. Behaviour
+## 2. Key types & files
 
-### 2.1 Reset values
+| File | Holds |
+|---|---|
+| `src/core/peripherals/scc.c`, `scc.h` | `scc_t` and its two `scc_channel_t`: registers, interrupt logic, async and SDLC paths, the frame sink, the SDLC divert, the host taps, checkpoint |
+| `src/core/peripherals/iop_scc.c` | the IOP front end the IIfx and Quadra 900/950 reach the chip through |
+
+## 3. Behaviour
+
+### 3.1 Reset values
 
 The model applies the reset table of
 [scc.md](../../../reference/hardware/scc.md) except RR0 bit 6: its Tx
@@ -23,7 +30,7 @@ Underrun/EOM latch clears on every transmit-buffer write rather than only on
 WR0 command 3, and setting the bit at reset without that change fails the
 MacTest SE/30 serial loopback test, so the two must change together.
 
-### 2.2 SDLC receive queue
+### 3.2 SDLC receive queue
 
 Each channel owns a pending-frame queue (`RX_PENDING_QUEUE_DEPTH` = 8):
 `scc_sdlc_send()` copies every injected frame into it and logs an overflow
@@ -36,7 +43,7 @@ goes through `check_rx()`, so RR0, RR1, RR3 and the interrupt are as for a
 single frame. The `scc` log class shows queueing at level 7 and delivery at
 level 3.
 
-### 2.3 A front end in place of the chip: the SDLC divert
+### 3.3 A front end in place of the chip: the SDLC divert
 
 On the IIfx and Quadra 900/950 the SCC sits behind an I/O processor whose
 downloaded drivers can run a port themselves: the IOP LocalTalk driver runs
@@ -86,9 +93,10 @@ ImageWriter then wires HSKi to `/CTS`, not asserted when ready
 output while CTS is asserted. Bytes written with only an output file
 attached go out whatever the line says.
 
-## 3. Object-model surface: `machine.serial.a` / `machine.serial.b`
+## 4. Object-model / shell surface
 
-The object model exposes two taps that have no counterpart in the chip. They
+Each channel, `machine.serial.a` and `machine.serial.b`, exposes taps that
+have no counterpart in the chip. They
 exist so a driving script can *be* the terminal on the other end of the cable
 — which is how the emulated machines that talk over serial (Copland's debug
 loader, MkLinux's `console=ttya`) are driven and asserted.
@@ -99,9 +107,9 @@ loader, MkLinux's `console=ttya`) are driven and asserted.
 | `sent()` | method | Drain and return everything the channel has transmitted since the last call. |
 | `sent_pending` | attribute | Bytes waiting in that capture. |
 | `sent_dropped` | attribute | Bytes the capture had to discard because it filled before anyone drained it. |
-| `output` | attribute | The host file the channel's transmitted bytes stream into, or `none`. `machine.serial.a.output = "/path/file"` opens (creating or truncating) the file; `machine.serial.a.output = none` closes it. Unlike the capture it has no size limit and holds the raw bytes. Setting it also stands for a ready device on the cable (§2.3). |
+| `output` | attribute | The host file the channel's transmitted bytes stream into, or `none`. `machine.serial.a.output = "/path/file"` opens (creating or truncating) the file; `machine.serial.a.output = none` closes it. Unlike the capture it has no size limit and holds the raw bytes. Setting it also stands for a ready device on the cable (§3.3). |
 
-### 3.1 What the capture is, and is not
+### 4.1 What the capture is, and is not
 
 Every byte the guest writes to WR8 is copied into a per-channel host-side
 buffer (`SENT_BUF_SIZE`, 64 KB) on its way to the transmitter. It is a *wire
@@ -125,7 +133,29 @@ Raising the SCC's log class (`log.set class=z8530 level=5`) shows the same
 bytes as `wr8 ch=0 value=0x..` lines, which is useful for watching a boot
 live; `sent()` is what turns the text into a script assertion.
 
-## 4. See also
+## 5. Checkpointing
+
+`scc_checkpoint`/`scc_load` write one block per channel — the channel's
+plain data up to its back-pointer, the baud-rate generator and the SDLC
+end-of-frame latch included — then the external loopback cable, a property
+of the two ports together, then what the host side was still sending on
+each port, so a load mid-line goes on sending where the save stopped. The
+transmit capture of §4.1 is a wire tap, not chip state, and is not saved.
+
+## 6. Testing
+
+- `tests/unit/suites/scc_port`, `scc_vector`, `scc_checkpoint` and
+  `scc_bad_input` cover the host ports, the interrupt vector, the save and
+  load, and malformed input.
+- `object-scc` checks the object surface; the LocalTalk rows
+  (`appletalk-print*`, `lisa-appletalk`) run the SDLC path under the
+  System's drivers.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
 
 - [scc.md](../../../reference/hardware/scc.md) — the chip.
 - [iop.md](../../../reference/machines/iifx/iop.md) — the IOP front end.
