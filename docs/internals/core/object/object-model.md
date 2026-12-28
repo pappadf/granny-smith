@@ -1181,7 +1181,7 @@ is refused as such: `storage[]: unknown member 'bus'`.  A CD-ROM drive on a
 SCSI bus may name its drive
 `model` -- `{"bay": "machine.scsi.bus.device[3]", "type": "cd", "model": "applecd600i"}`
 -- one of the Apple drives `docs/internals/core/peripherals/scsi_cdrom.md`
-§1.1 lists; absent, it is the profile's (`hw_profile_t.cdrom_drive`).
+§3.1.1 lists; absent, it is the profile's (`hw_profile_t.cdrom_drive`).
 `startup` may also name a `partition`: the startup
 volume's partition number on that disk as attached (`files.identify`'s `volumes`),
 which a family whose firmware boots a partition seeds (the G3's Open
