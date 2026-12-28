@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tools/dump` decodes dialog item lists correctly** — every `DITL` item after the first was read one byte off (the even-length pad was counted on the length byte too), and edit-text, icon and picture items had the wrong kind numbers; icon, picture and control items now show their resource ID.
 - **The DSP3210 flags every underflow** — a result between 2⁻¹²⁸ and 2⁻¹²⁷, just below the smallest number the Quadra 840AV / 660AV's signal processor can hold, set only the zero flag; it now sets the underflow flag too and takes the exception when that is unmasked, and a negated 2⁻¹²⁷ is no longer dropped from a sum.
 - **The Macintosh's own speech can register with PlainTalk's output-level meter (Quadra 840AV / 660AV)** — the DSP3210 instruction form that meter squares samples with, which AT&T's manual calls "not allowed", was read as an accumulator, so the measured power could never be positive; it now repeats the word its other operand read. The meaning is inferred from Apple's modules, not confirmed on hardware.
+- **A script run through `shell.run` in the browser waits for its runs** — `shell.run("for i = 1, 5 do machine.scheduler.run(2e7) end")` asked for by the page (`gsEval`, not the Terminal, which already waited) started the first run and went straight on, so the five budgets ran as one short burst. `shell.run`, `shell.eval`, `shell.lua` and `shell.script_run` now run as jobs there too, and answer when the script has ended, as headless.
 
 ## [v0.10.1] — 2026-10-24
 

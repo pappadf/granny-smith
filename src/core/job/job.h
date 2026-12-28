@@ -57,6 +57,21 @@ void job_emulator_thread_check(const char *where);
 // memory.
 bool job_submit_script(uint32_t client, uint32_t req_id, const char *src, size_t len);
 
+// How a job's source is run: as one terminal line (gs.shell_line), as the
+// terminal's Lua path (gs.shell_lua), as a plain Lua chunk, or as the path
+// of a Lua file.
+typedef enum { JOB_FORM_LINE = 0, JOB_FORM_LUA, JOB_FORM_CHUNK, JOB_FORM_FILE } job_form_t;
+
+// For a leaf whose work is a script (`shell.run`, `shell.eval`, ...): when a
+// client's request called it directly, queues the script as a job of that
+// client and defers the request's answer to the job's end -- the prompt for
+// JOB_FORM_LINE, null for the others, {"error":<failure>} (a string the
+// caller keeps) when it fails.  True when the answer is taken care of: the
+// leaf returns at once.  False when the leaf must run the script itself, on
+// the calling stack: called from a script, from a template or condition, or
+// outside any request, or too many answers are deferred already.
+bool job_defer_request(job_form_t form, const char *src, const char *failure);
+
 // Cancels the job (client, req_id) / every job of a client: the flag is
 // set, the job's mode and deferred I/O are stopped, and the task unwinds
 // when it next runs.  Returns the number of jobs found.
@@ -150,11 +165,11 @@ bool job_annotate(const char *kind, const struct value *fields, const struct val
 
 // --- Glue the engine-neutral job.c needs from the rest of the core (a unit
 // suite stubs these) ----------------------------------------------------------
-// A task for one job's source (a terminal line or a chunk): NULL when it
+// A task for one job's source, run as `form` says: NULL when it
 // could not be made -- the source does not compile; the error has been
 // reported to the job.  Called during the job's first step.
 typedef struct job_task job_task_t;
-job_task_t *job_glue_task_new(const char *src);
+job_task_t *job_glue_task_new(job_form_t form, const char *src);
 // Runs the task until it ends (true; *rc 0 ok, -1 failed) or suspends
 // (false).
 bool job_glue_task_step(job_task_t *task, int *rc);

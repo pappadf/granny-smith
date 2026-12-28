@@ -45,9 +45,11 @@ Entry points: every `REQ_SCRIPT` -- a terminal or daemon line, a headless
 stdin statement, the headless `script=` file (posted as
 `dofile("path")`) -- runs as a **job** whose task is a coroutine running
 `gs.shell_line(text)` (see "Jobs").  `shell.run(line)`, `shell.eval(text)`,
-`shell.lua(text)` and `shell.script_run(path)` run on the calling stack
-instead, without suspending; the debugger runs conditions and templates
-the same way.  `shell.lua(text)` is the terminal's Lua path without the
+`shell.lua(text)` and `shell.script_run(path)` run as jobs too when a
+client's request asks for them (`gsEval('shell.run', [text])` in the page: the
+promise resolves when the script has ended); called by a script, they run on
+the calling stack instead, without suspending, as the debugger's conditions
+and templates do.  `shell.lua(text)` is the terminal's Lua path without the
 classification (`gs.shell_lua`): an expression's results print exactly as
 they do at the terminal, and `$name` aliases read.  `shell.eval(text)`
 runs a chunk and prints nothing.
@@ -131,7 +133,9 @@ it after a tree call that started a mode the client waits for
 (`machine.scheduler.run(N)`), while a deferred I/O answer is outstanding, and when
 its 4 ms time slice is spent (the count hook, every 1000 instructions);
 the drain resumes it when the wait is over.  So `machine.scheduler.run(n)` returns
-when the run has ended, a deferred leaf's call returns the work's own
+when the run has ended, headless and in the browser alike (a bare
+`machine.scheduler.run()` differs: headless it returns when the machine stops,
+in the browser at once, the machine running on), a deferred leaf's call returns the work's own
 answer, and a computing script leaves the machine running.  Only the
 task's own coroutine suspends for the drain, and only where Lua can yield:
 `dofile` and `pcall` / `gs.try` can, a `require` at load time, a

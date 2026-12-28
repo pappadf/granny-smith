@@ -430,9 +430,11 @@ export function requestTooLarge(path: string, argsJson: string): string | null {
 // a *dead* worker -- a wasm trap or abort, or a heartbeat that stops while
 // requests are pending -- fails every request at once.
 
-// Paths that are legitimately long: the notice waits longer for them.
+// Paths that are legitimately long: the notice waits longer for them, and
+// they have no deadline.  A script runs for as long as it runs: the answer
+// to `shell.run` comes when every machine.scheduler.run(N) in it has ended.
 const LONG_REQUEST =
-  /^(checkpoint\.|machine\.(boot|restart|\S*\.image\.export)|files\.images\[\d+\]\.export|files\.(cp|mv|import|export_raw|create|xfer_|udif_|convert|verify|archive\.|download$|path_compare|ls|list|mkdir|cat))/;
+  /^(shell\.(run|eval|lua|script_run)$|checkpoint\.|machine\.(boot|restart|\S*\.image\.export)|files\.images\[\d+\]\.export|files\.(cp|mv|import|export_raw|create|xfer_|udif_|convert|verify|archive\.|download$|path_compare|ls|list|mkdir|cat))/;
 const BUSY_AFTER_MS = 5_000;
 const BUSY_AFTER_LONG_MS = 30_000;
 // An ordinary request still in flight after this long is not slow, it is
