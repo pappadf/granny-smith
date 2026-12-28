@@ -827,6 +827,17 @@ up against a real-time VIA can pass it: under emulation the IIx calibrates at up
 to 5.5 times its own speed and hangs from 5.75, the IIci calibrates at 3 times
 and hangs at 4 [6] (*observed*).
 
+### 5.9 Mouse tracking in the kernel
+
+The kernel owns the cursor. `mouse_intr` (`$1004585A`) adds each mouse report's
+raw deltas to the frame's movement; `ui_docursor` (`$1005C43A`) takes a speed from
+it (the larger axis plus half the smaller, averaged over up to eight frames),
+looks it up in the threshold table of the Mouse Tracking setting, and moves the
+cursor by the scaled distance, carrying the remainder [1] (*observed* in the
+disassembly and under emulation). One unit per frame moves the cursor one pixel;
+larger movements are scaled, at the installed system's setting to between half
+and four fifths of the distance.
+
 ## 6. Open questions
 
 1. **The official supported-machine matrix of 3.0.1.** No Apple document in the

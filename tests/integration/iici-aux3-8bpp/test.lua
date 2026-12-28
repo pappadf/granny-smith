@@ -35,6 +35,15 @@ local function row_iici_aux3_8bpp()
     mac.check("aux-login-8bpp.png")
     mac.report_row("A/UX 3.0.1", "rbv", "hd-boot login 8bpp")
     mac.report_perf("iici-aux3-8bpp/login", machine.scheduler.instr_count)
+    -- The kernel's own mouse path: walk to the "Guest" button and click it.
+    -- The Name field turns into the fixed text "Guest" and Login is enabled;
+    -- a blinking text cursor's phase is fixed by the instruction budget.
+    mac.walk_cursor(243, 202)
+    machine.input.mouse.click(true, "hw")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(false, "hw")
+    machine.scheduler.run(20000000)
+    mac.check("aux-login-guest.png")
 end
 
 mac.row("iici-aux3-8bpp", row_iici_aux3_8bpp)

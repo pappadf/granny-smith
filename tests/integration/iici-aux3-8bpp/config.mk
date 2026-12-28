@@ -18,7 +18,7 @@
 # the retry bus-error path (A/UX demand-pages /etc/init).
 
 TEST_NAME := IIci A/UX 3.0.1 HD Boot at 8 bpp (reaches graphical login)
-TEST_DESC := Boot IIci (16 MB, built-in RBV at 8 bpp) from the A/UX 3.0.1 HD image; expect the graphical login window, pixel-exact.
+TEST_DESC := Boot IIci (16 MB, built-in RBV at 8 bpp) from the A/UX 3.0.1 HD image; expect the graphical login window, pixel-exact; then choose Guest with relative mouse motion.
 
 # IIci ROM (checksum 0x368CADFE).  Video is the machine's built-in RBV, not a
 # NuBus card, so no declrom is discovered or needed — that is the point of the
