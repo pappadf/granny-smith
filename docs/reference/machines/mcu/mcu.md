@@ -331,10 +331,8 @@ lacked [4] Part I §"NuBus expansion" p. 3; the double-rate (2X clock) form is c
 
 ### 2.9 The boot ROM and the overlay
 
-Every machine in the family boots from 1 MB of ROM: *"The Macintosh Quadra 700 computer uses a
-1 MB ROM. The first half of the ROM is an overpatch of the 512 KB ROM used in other members of
-the Macintosh-II family. The second half of the ROM is new software to support the new features"*
-[1] §Chapter 3 p. 48, [2] §Chapter 3 p. 42; the 950 carries its own image [6]. The overlay that
+Every machine in the family boots from 1 MB of ROM, an overpatch of the IIci-generation ROM plus
+new code (§1.2; [1] §Chapter 3 p. 48, [2] §Chapter 3 p. 42); the 950 carries its own image [6]. The overlay that
 starts the machine is the MCU's, and Apple describes it exactly:
 
 > *"When the computer is reset, the MCU maps ROM addresses into memory beginning at address
@@ -679,10 +677,8 @@ shorter I/O latencies [3] p. 7.
 Reset classes to distinguish: power-on (overlay armed, peripherals at power-on defaults), the
 68040-visible CPU reset (overlay re-armed), and peripheral resets (SCSI bus, SWIM, SCC, NuBus)
 which are not motherboard resets. The MCU overlay is disarmed by the first ROM-aperture access
-and re-arms on reset (§2.9). The towers' power sequencing runs through Caboose — keyswitch,
-*"the computer can be turned on from the keyboard and turned off by choosing the Shut Down menu
-item"*, with the SECURE position disabling ADB and floppy and auto-starting on power application
-[2] §"Keyswitch" p. 26 — and the Q900's supply keeps a trickle rail alive whenever the machine
+and re-arms on reset (§2.9). The towers' power sequencing runs through Caboose and the three-position
+keyswitch, whose positions are documented once, in [q900.md](q900.md) §3.5 — and the Q900's supply keeps a trickle rail alive whenever the machine
 is plugged in: *"+5V TRKL is a trickle supply that is available whenever the computer is plugged
 in. That output provides power for the parameter RAM and the power-on logic, along with standby
 power for the NuBus cards"* [2] §"Power supply" p. 24. The same standby reaches the slots as a

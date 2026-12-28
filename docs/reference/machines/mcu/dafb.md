@@ -767,8 +767,8 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
    and the custom-IC signal wiring.
 5. Apple Computer, Inc., Macintosh Quadra 900 production-validation (PVT) main-logic-board
    schematic — "Eclipse" project title block; dual-SCSI and VIA/interrupt wiring.
-6. Macintosh Quadra 700/900 boot ROM, version $420DBFF3 (October 1991; also shipped in the
-   PowerBook 140/170 family) — boot-time DAFB register access trace (Quadra 700 configuration,
+6. Macintosh Quadra 700/900 boot ROM, version $420DBFF3 (the image described in
+   [mcu.md](mcu.md) §1.2) — boot-time DAFB register access trace (Quadra 700 configuration,
    power-on through the first mode sets; all *observed* sequence data in §3.5, §4.2).
 7. Apple Computer, Inc., *Designing Cards and Drivers for the Macintosh Family*, Developer
    Technical Publications — display connector sense-line codes and the extended-sense protocol.
