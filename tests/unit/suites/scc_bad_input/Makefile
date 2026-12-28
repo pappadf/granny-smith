@@ -1,4 +1,4 @@
-# SCC guest- and host-reachable inputs that used to abort.  See test.c.
+# SCC guest- and host-reachable inputs that must not abort.  See test.c.
 
 TEST_NAME    := scc_bad_input
 TEST_SRCS    := test.c

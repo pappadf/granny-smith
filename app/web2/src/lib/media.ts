@@ -87,7 +87,7 @@ const WRAPPER_LAYERS = new Set(['bin', 'hqx', 'gz']);
 
 // Whether `id` is a disk image inside a single-file wrapper -- a MacBinary
 // NDIF ("bin+ndif"), a BinHexed DiskCopy, a MacBinary of a bare HFS volume
-// -- that a hard-disk or CD-ROM drive takes as it is (#437).  Such a file
+// -- that a hard-disk or CD-ROM drive takes as it is.  Such a file
 // reports an archive too, but it is the disk it holds, not a container of
 // media to search: its encoding names a disk container under the wrapper,
 // or the disk holds a Mac OS volume or ISO 9660.  A wrapper whose data fork
@@ -110,7 +110,7 @@ export function isWrappedDisk(id: FileIdentity | null): boolean {
 async function validateFits(path: string, gsEval: GsEval, kind: string): Promise<ValidateResult> {
   const id = await identifyFile(gsEval, path);
   if (id?.fits.includes(kind)) return { valid: true };
-  // A known ROM is never a disk (S1018-26): say what it is and where it goes.
+  // A known ROM is never a disk: say what it is and where it goes.
   if (id?.rom)
     return { valid: false, reject: `is the ${id.rom}, not a disk: load it with Load ROM…` };
   return { valid: false, reject: id?.refusal ? `is ${id.refusal}` : undefined };
@@ -260,8 +260,8 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
     persistDir: ROMS_DIR,
     async validate(path, gsEval) {
       const info = await parseRomIdentify(gsEval, path);
-      // A known ROM's id at the wrong size: a dump cut short.  It used to fall
-      // through to the permissive hard-disk probe and be stored as a disk.
+      // A known ROM's id at the wrong size: a dump cut short, not a disk for
+      // the permissive hard-disk probe.
       if (!info?.recognised && info?.expected_size && info.size)
         return {
           valid: false,
@@ -325,8 +325,8 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
       if (!parsed?.recognised) {
         // A real PCI expansion ROM the emulator cannot use -- a card it does
         // not emulate, a damaged dump, a PC/x86 option ROM -- is refused with
-        // the reason.  It used to fall through to the permissive hard-disk
-        // probe and be stored as a 128 KB "hard disk".
+        // the reason, not stored as a 128 KB "hard disk" by the permissive
+        // hard-disk probe.
         if (parsed?.id || parsed?.reason?.startsWith('an expansion ROM'))
           return {
             valid: false,
@@ -373,7 +373,7 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
     persistDir: HD_DIR,
     async validate(path, gsEval) {
       // A disk smaller than the smallest floppy is refused (a ROM, a card's
-      // ROM or a cut-short dump, S1018-26).  The core measures the disk, not
+      // ROM or a cut-short dump).  The core measures the disk, not
       // the file: a UDIF or QCOW2 of a mostly empty disk is far smaller than
       // the disk it holds, so the file's size says nothing here.
       return validateFits(path, gsEval, 'hd');
@@ -393,7 +393,7 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
 // Validate the file at `path` as `id` for an upload of no stated kind (a
 // drop, Home's Load ROM): as MEDIA_TYPES[id] does, except that a CD-ROM is
 // only an image holding ISO 9660.  A bare HFS or partitioned image is a hard
-// disk then (S1018-06): the CD-ROM section's own Add, which validates with
+// disk then: the CD-ROM section's own Add, which validates with
 // MEDIA_TYPES.cdrom, still takes one as a disc.
 export async function validateUnstated(
   id: MediaTypeId,

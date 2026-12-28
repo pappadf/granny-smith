@@ -27,6 +27,7 @@
 #include "shell.h"
 #include "system.h"
 #include "value.h"
+#include "vbuf.h"
 #include "event/event.h"
 
 LOG_CLASS(scheduler);
@@ -50,7 +51,7 @@ LOG_CLASS(scheduler);
 // Fallback clock, used only until a machine calls scheduler_set_frequency().
 // Every machine's scheduler is built with hw_profile_t.freq (its build
 // parameters, scheduler_params_t), so no machine's timing
-// depends on this value any more.  It stays for the unit-test harness, which
+// depends on this value.  It is for the unit-test harness, which
 // builds a scheduler with no profile behind it.
 #define MAC_CPU_FREQUENCY 7833600.0
 #define MAX_SANE_EVENTS   10000 // upper bound for event queue length sanity checks
@@ -79,7 +80,7 @@ LOG_CLASS(scheduler);
 #define TURBO_HOST_HEADROOM 0.7
 
 // scheduler_set_turbo_slice: 0 = the TURBO_HOST_HEADROOM rule above.
-static double g_turbo_slice_secs = 0.0;
+static double s_turbo_slice_secs = 0.0;
 
 // The frame-unit hook (scheduler_set_frame_hook): NULL when nothing watches.
 static scheduler_frame_hook_t s_frame_hook = NULL;
@@ -89,7 +90,7 @@ void scheduler_set_frame_hook(scheduler_frame_hook_t hook) {
 }
 
 void scheduler_set_turbo_slice(double secs) {
-    g_turbo_slice_secs = (isnan(secs) || secs < 0.0) ? 0.0 : secs;
+    s_turbo_slice_secs = (isnan(secs) || secs < 0.0) ? 0.0 : secs;
 }
 
 // Host-timing estimators (paced main loop): weight of the newest sample in
@@ -411,15 +412,15 @@ static void validate_cpu_events(struct scheduler *s) {
 // no per-scheduler state) and bounded; the live queue stays ~5 entries deep,
 // so the cap covers any realistic burst.
 #define EVENT_POOL_MAX 64
-static event_t *g_event_pool = NULL; // LIFO free list, linked via ->next
-static int g_event_pool_count = 0; // entries currently pooled
+static event_t *s_event_pool = NULL; // LIFO free list, linked via ->next
+static int s_event_pool_count = 0; // entries currently pooled
 
 // Pop a recycled event (zeroed, like calloc) or fall back to the allocator.
 static event_t *event_alloc(void) {
-    event_t *e = g_event_pool;
+    event_t *e = s_event_pool;
     if (e != NULL) {
-        g_event_pool = e->next;
-        g_event_pool_count--;
+        s_event_pool = e->next;
+        s_event_pool_count--;
         memset(e, 0, sizeof(*e));
         return e;
     }
@@ -428,10 +429,10 @@ static event_t *event_alloc(void) {
 
 // Return an event to the pool (or to the allocator once the pool is full).
 static void event_free(event_t *e) {
-    if (g_event_pool_count < EVENT_POOL_MAX) {
-        e->next = g_event_pool;
-        g_event_pool = e;
-        g_event_pool_count++;
+    if (s_event_pool_count < EVENT_POOL_MAX) {
+        e->next = s_event_pool;
+        s_event_pool = e;
+        s_event_pool_count++;
         return;
     }
     free(e);
@@ -720,7 +721,7 @@ struct scheduler *scheduler_init(struct object *node) {
 
     // Source = the scheduler itself; run_stop_event depends on it.
     s->ev_run_stop = scheduler_new_unsaved_event_type(s, s, "run_stop", run_stop_event);
-    // VBL is no longer a scheduler event: every target injects it imperatively
+    // VBL is not a scheduler event: every target injects it imperatively
     // via scheduler_run_frame() (see scheduler_main_loop / the headless pump),
     // so no 'vbl_tick' event type is registered and none is ever checkpointed.
 
@@ -865,15 +866,14 @@ void scheduler_set_source_object(struct scheduler *s, const void *source, struct
             return;
         }
     if (s->n_source_objects == s->cap_source_objects) {
-        int cap = s->cap_source_objects ? s->cap_source_objects * 2 : 32;
-        struct sched_source_object *n = realloc(s->source_objects, (size_t)cap * sizeof *n);
+        struct sched_source_object *n =
+            gs_grow(s->source_objects, &s->cap_source_objects, (size_t)s->n_source_objects + 1, sizeof *n, 32);
         if (!n) {
             // Logged in every build: its events would not checkpoint
             LOG_OBJ(s->object, 0, "Error: out of memory naming an event source by object");
             return;
         }
         s->source_objects = n;
-        s->cap_source_objects = cap;
     }
     s->source_objects[s->n_source_objects++] = (struct sched_source_object){.source = source, .object = object};
 }
@@ -1145,14 +1145,12 @@ static sched_event_t new_event_type(struct scheduler *s, void *source, const cha
         GS_ASSERTF(s->event_types[i]->source != source || strcmp(s->event_types[i]->event_name, event_name) != 0,
                    "one source has two event types named %s", event_name);
     if (s->num_event_types == s->cap_event_types) {
-        int cap = s->cap_event_types ? s->cap_event_types * 2 : 64;
-        event_type_t **n = realloc(s->event_types, (size_t)cap * sizeof *n);
+        event_type_t **n = gs_grow(s->event_types, &s->cap_event_types, (size_t)s->num_event_types + 1, sizeof *n, 64);
         if (!n) {
             LOG_OBJ(s->object, 0, "Error: out of memory registering event type %s", event_name);
             return NULL;
         }
         s->event_types = n;
-        s->cap_event_types = cap;
     }
     event_type_t *et = (event_type_t *)calloc(1, sizeof(*et));
     if (!et) {
@@ -1446,11 +1444,10 @@ int scheduler_count_events(const struct scheduler *s, sched_event_t ev) {
 // Read-only, and the same walk has_event does.
 //
 // keyboard.type needs it: each call paces its transitions one spacing apart
-// and has to start after whatever a previous call left in flight.  That
-// instant used to be a shadow field in adb_t, which meant the answer lived in
-// two places and only one of them was per-machine.  Asking the queue cannot
-// drift, and it survives a checkpoint restore for free -- the events are
-// restored, so the answer is too.
+// and has to start after whatever a previous call left in flight.  Asking
+// the queue, rather than keeping a shadow field, cannot drift, and it
+// survives a checkpoint restore for free -- the events are restored, so the
+// answer is too.
 double scheduler_last_event_ns(struct scheduler *restrict s, sched_event_t ev) {
     GS_ASSERT(s != NULL);
 
@@ -1488,7 +1485,7 @@ uint64_t scheduler_instr_count(struct scheduler *s) {
     // burndown too.  The sprint's own accounting takes both off at its end,
     // so take them off here as well -- otherwise a count read inside the
     // sprint (an exception-ring entry recorded right after the fault ended
-    // the sprint, a log record) runs ahead of every later read (#480).
+    // the sprint, a log record) runs ahead of every later read.
     if (g_sprint_io.burndown == &s->sprint_burndown) {
         uint32_t not_run = g_sprint_io.phantom_instructions + g_sprint_io.unrun_slots;
         in_sprint = (in_sprint > not_run) ? in_sprint - not_run : 0;
@@ -1620,7 +1617,7 @@ void scheduler_apply_pacing(struct scheduler *restrict s, const host_pacing_t *p
     // already run, staying there rather than starting again at the floor:
     // the floor start is for a fresh boot (the boot chime on a host that
     // cannot keep up), and on a running machine it showed as 0.25x for half
-    // a second after every speed-mode click (E2-03).
+    // a second after every speed-mode click.
     if (scheduler_instr_count(s) > 0)
         governor_reset_running(&s->governor);
     else
@@ -1793,7 +1790,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             // execute.  A pending interrupt is taken at the sprint's entry,
             // so the handler's first instruction executed before any probe
             // saw its address: a breakpoint or PC logpoint there almost
-            // never fired (#173).  Take the interrupt here and, when it
+            // never fired.  Take the interrupt here and, when it
             // moved the PC, probe the handler's entry before it runs.
             const cpu_debug_if_t *dif = system_cpu_debug_if();
             uint32_t pc_before = dif ? dif->get_pc(dif->ctx) : 0;
@@ -1851,7 +1848,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // the next event on the idle path above.  Booking the whole plan
         // instead froze the CPU at the faulting instruction until whatever
         // event came next -- the length of the stall set by how far away
-        // that event happened to be (scheduler.md §6.4).
+        // that event happened to be (scheduler.md §3.4.4).
         uint32_t unrun = min_u32(g_sprint_io.unrun_slots, s->sprint_total);
         g_sprint_io.unrun_slots = 0;
         uint32_t executed_slots = s->sprint_total - unrun;
@@ -1902,7 +1899,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // event the instruction just ran past (one-instruction overshoot,
         // allowed above) would otherwise stay queued behind cpu_cycles --
         // a stopped machine with a head event in the past, which every
-        // strict check below and the next run's entry check reject (#419).
+        // strict check below and the next run's entry check reject.
         // It is also the state the next instruction runs in, so a breakpoint
         // condition or a logpoint message sees what the CPU will see.
         process_event_queue(s, s->saved.cpu_cycles);
@@ -1918,7 +1915,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // have run or the PC moved: an iteration spent burning owed stall
         // slots executed nothing, and probing the instruction at the PC
         // again ran its breakpoint condition and PC logpoints once more per
-        // stall slot (#476).  It was probed before the stall, and runs once
+        // stall slot.  It was probed before the stall, and runs once
         // the stall is over.  Without single-step, a watchpoint that fired
         // inside the sprint (which it ended) still stops the machine here.
         bool debug_stop;
@@ -1963,10 +1960,10 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
 // Pulsing per call is what a run loop naturally does when every frame runs to
 // completion, but `scheduler.run N` (small N), a breakpoint and a daemon
 // client sending mid-run all end a frame early — and re-pulsing then hands the
-// guest a 60 Hz tick it never earned.  Driving the emulator in 1000-instruction
-// steps used to run guest time ~600x fast, which perturbs exactly the timing-
-// sensitive guest code an instruction-stepped debug session is trying to
-// observe.  frame_cycles_left carries the unfinished remainder.
+// guest a 60 Hz tick it never earned (1000-instruction steps would run guest
+// time ~600x fast, perturbing exactly the timing-sensitive guest code an
+// instruction-stepped debug session is trying to observe).
+// frame_cycles_left carries the unfinished remainder.
 void scheduler_run_frame(struct scheduler *restrict s, const host_pacing_t *pacing) {
     GS_ASSERT(s != NULL);
     scheduler_apply_pacing(s, pacing);
@@ -2033,8 +2030,8 @@ static tick_budget_t turbo_tick_budget(const struct scheduler *s) {
     tick_budget_t b = {1, false};
     if (isnan(s->host_secs_per_vbl) || s->host_secs_per_vbl <= 0.0)
         b.vbls = 1;
-    else if (g_turbo_slice_secs > 0.0)
-        b.vbls = (int)(g_turbo_slice_secs / s->host_secs_per_vbl);
+    else if (s_turbo_slice_secs > 0.0)
+        b.vbls = (int)(s_turbo_slice_secs / s->host_secs_per_vbl);
     else
         b.vbls = (int)(s->host_secs_per_loop * TURBO_HOST_HEADROOM / s->host_secs_per_vbl);
     if (b.vbls < 1)

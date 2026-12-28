@@ -3,13 +3,13 @@
 -- The Copland D11E4 installer refuses any target volume under 230 MB, and it
 -- also refuses a disk that Apple's own formatter never touched (its rule 207,
 -- "Check for Secondary Ldr Partn", looks for the driver partition Drive Setup
--- writes).  Before HD500SC existed the catalog topped out at 169 MB, so no
--- emulated drive could satisfy both.  This test pins the fix end to end:
--- Apple's formatter must see the drive, offer Initialize, and complete.
+-- writes), so the drive must be at least 230 MB (HD500SC) and Apple's.  This
+-- test pins that end to end: Apple's formatter must see the drive, offer
+-- Initialize, and complete.
 --
 -- What makes the drive acceptable is MODE SENSE page 0x30 returning
--- "APPLE COMPUTER, INC." (scsi.c) — not the INQUIRY vendor/product ID.  A
--- regression there shows up here as a greyed-out Initialize button.
+-- "APPLE COMPUTER, INC." (scsi.c) — not the INQUIRY vendor/product ID.
+-- Without it, the Initialize button is greyed out.
 --
 -- Mouse timing mirrors se30-format-hd: 5M cycles after a move for VBL
 -- propagation, then 1M-cycle click phases.

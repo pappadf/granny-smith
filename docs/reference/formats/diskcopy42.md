@@ -14,7 +14,7 @@ move a DiskCopy image between machines are
 the image copies are described in [iwm-floppy.md](../hardware/iwm-floppy.md)
 §4 (GCR) and [swim.md](../hardware/swim.md) §§14–15 (GCR and MFM).
 
-## Supported Disk Sizes
+## 1. Supported Disk Sizes
 
 | Format  | Blocks | Data Bytes | Tag Bytes | Encoding     |
 |---------|--------|------------|-----------|--------------|
@@ -26,7 +26,7 @@ the image copies are described in [iwm-floppy.md](../hardware/iwm-floppy.md)
 GCR-encoded disks (400K and 800K) carry 12 bytes of tag data per sector.
 MFM-encoded disks (720K and 1440K) have no tag data.
 
-## File Layout
+## 2. File Layout
 
 A DiskCopy 4.2 file consists of three contiguous regions with no padding
 or alignment gaps between them:
@@ -41,7 +41,7 @@ Offset   Length         Contents
 
 Total file size is always exactly `84 + dataSize + tagSize`.
 
-## Header (84 bytes)
+## 3. Header (84 bytes)
 
 | Offset | Size    | Name         | Description                                                                                      |
 |--------|---------|--------------|--------------------------------------------------------------------------------------------------|
@@ -54,14 +54,14 @@ Total file size is always exactly `84 + dataSize + tagSize`.
 | +81    | 1       | formatByte   | Low-level format identifier (see below).                                                         |
 | +82    | 2       | magic        | Format signature. Must be `0x0100`. If this value is different, the file is not DiskCopy 4.2.    |
 
-### diskName
+### 3.1 diskName
 
 The name field is a classic Pascal string occupying a fixed 64-byte area.
 Byte 0 holds the length (0–63). Bytes 1 through length hold the disk name in
 the original Macintosh character encoding. Remaining bytes through offset 63
 are zero.
 
-### formatByte
+### 3.2 formatByte
 
 This byte echoes the low-level format tag written to the disk media (the
 format byte of each GCR sector's address field):
@@ -82,13 +82,13 @@ ProDOS). The header byte and the media byte of one disk can therefore
 differ: DiskCopy writes `0x12` in the header of a 400K disk whose sectors
 may carry `0x02`.
 
-### magic (private field)
+### 3.3 magic (private field)
 
 The two-byte field at offset +82 must contain `0x0100` (big-endian). This
 serves as the format version signature. Files with a different value here
 are either corrupt or use a different (incompatible) format revision.
 
-## User Data
+## 4. User Data
 
 Starting at file offset 84, this region contains the raw 512-byte blocks of
 the disk in sequential order from block 0 through the last block. The total
@@ -98,7 +98,7 @@ For a bootable Macintosh disk, block 0 begins with the boot block signature
 bytes `0x4C 0x4B` ("LK"), and the HFS Master Directory Block at block 2
 begins with `0x42 0x44` ("BD" — the HFS MDB signature `0x4244`).
 
-## Tag Data
+## 5. Tag Data
 
 Immediately following the user data, this region contains 12 bytes of tag
 (scavenger) data per sector, in sequential sector order. Tag data is a
@@ -124,7 +124,7 @@ entry is:
 Modern tools generally ignore this data but preserve it for round-trip
 fidelity.
 
-## Checksum Algorithm
+## 6. Checksum Algorithm
 
 DiskCopy uses a simple 32-bit checksum computed over the data interpreted as
 a sequence of big-endian 16-bit words. The algorithm is:
@@ -152,7 +152,7 @@ return checksum
 The data checksum (`dataChecksum`) is computed over the entire user data
 region — all `dataSize` bytes, starting from file offset 84.
 
-### Tag Checksum Quirk
+### 6.1 Tag Checksum Quirk
 
 The FTN specification states that the tag checksum covers "all the tag data."
 However, DiskCopy actually **skips the first block's tag** (12 bytes on a
@@ -160,13 +160,13 @@ floppy) when computing the tag checksum. The checksum is calculated over
 bytes 12 through `tagSize - 1` of the tag data region, not from byte 0. This
 is an undocumented implementation detail confirmed by verifying checksums
 against images produced by DiskCopy itself. A ProFile image
-([below](#profile-hard-disk-images)) skips its first block's 20-byte tag the
+([below](#7-profile-hard-disk-images)) skips its first block's 20-byte tag the
 same way: the tag checksum of a real ProFile image matches only with a
 20-byte skip.
 
 If `tagSize` is zero, `tagChecksum` is zero.
 
-## ProFile Hard-Disk Images
+## 7. ProFile Hard-Disk Images
 
 Lisa hard disks (ProFile, Widget) are also kept in this container, though
 DiskCopy itself never wrote them: it is the format LisaEm stores a ProFile <!-- lint-allow: LisaEm -->
@@ -204,7 +204,7 @@ geometry: `tagSize` is exactly `dataSize / 512 × 20` and the block count is
 a whole number of 16-block interleave groups. No floppy image matches, since
 floppy tags are 12 bytes or absent.
 
-## Identifying a DiskCopy 4.2 File
+## 8. Identifying a DiskCopy 4.2 File
 
 A file can be identified as DiskCopy 4.2 by checking:
 
@@ -226,7 +226,7 @@ DiskCopy image in its test corpus is exactly that size.
 Optionally, verify the `dataChecksum` against a freshly computed checksum of
 the user data region.
 
-## Resource Fork
+## 9. Resource Fork
 
 On a Macintosh HFS filesystem, DiskCopy files have type `dImg` and creator
 `dCpy`. The resource fork typically contains `vers` resources listing version
@@ -237,6 +237,10 @@ is in the data fork.
 When transferred to an Apple II via the GS/OS HFS FST, the file receives
 ProDOS file type `$E0` and auxiliary type `$0005`. The binary format of the
 data fork is identical regardless of the host platform.
+
+## 10. Open questions
+
+- Why DiskCopy skips the first block's tag in the tag checksum (§6.1) is not documented; the rule is established only from images DiskCopy produced.
 
 ## References
 

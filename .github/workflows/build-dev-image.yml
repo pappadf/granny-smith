@@ -188,7 +188,7 @@ jobs:
   # without bound. Only the cache package is pruned, and only its untagged
   # versions: the two live cache entries are tagged (amd64/arm64) and survive.
   #
-  # The dev-image package is deliberately NOT pruned. It is now a multi-arch
+  # The dev-image package is deliberately NOT pruned. It is a multi-arch
   # index whose per-architecture children are untagged package versions —
   # exactly the manifests `delete-only-untagged-versions` orphans, which is the
   # usual way this action bites people. Real builds are rare (this workflow is

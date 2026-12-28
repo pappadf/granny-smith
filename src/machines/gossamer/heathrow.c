@@ -155,6 +155,9 @@ static bool hr_cell_live(const gos_heathrow_t *hr, hr_cell_t c) {
 // ide@20000 `0d 02`, ide@21000 `0e 03`, bmac `2a 20 21`)
 // ============================================================
 
+// What gos_dbdma_source returns when no DBDMA channel serves the source.
+#define DBDMA_SOURCE_NONE (-1)
+
 int gos_dbdma_source(int chan) {
     switch (chan) {
     case GOS_DMA_MESH:
@@ -175,7 +178,7 @@ int gos_dbdma_source(int chan) {
     case GOS_DMA_BMAC_RX:
         return 33;
     default:
-        return -1; // channel 10: no owner, no interrupt
+        return DBDMA_SOURCE_NONE; // channel 10: no owner, no interrupt
     }
 }
 
@@ -654,22 +657,17 @@ void gos_heathrow_reset(gos_heathrow_t *hr) {
 
 static const irq_controller_ops_t hr_irq_ops = MACIO_IRQ_OPS("Heathrow");
 
-#define HR_U32_ATTR(NAME, EXPR)                                                                                        \
-    static value_t hr_attr_##NAME(struct object *self, const member_t *m) {                                            \
-        (void)m;                                                                                                       \
-        const gos_heathrow_t *hr = object_data(self);                                                                  \
-        value_t v = val_uint(4, (EXPR));                                                                               \
-        v.flags |= VFLAG_HEX;                                                                                          \
-        return v;                                                                                                      \
-    }
-
-HR_U32_ATTR(fcr, hr->fcr)
-HR_U32_ATTR(mbcr, hr->mbcr)
-
 static const member_t hr_members[] = {
-    MACIO_PIC_MEMBERS(&hr_irq_ops)
-        MACIO_PIC_BANK2_MEMBERS MACIO_RO_ATTR("fcr", hr_attr_fcr, VFLAG_HEX, "Feature Control Register (+$38)")
-            MACIO_RO_ATTR("mbcr", hr_attr_mbcr, VFLAG_HEX, "Media-bay control / ID register (+$34)")};
+    MACIO_PIC_MEMBERS(&hr_irq_ops) MACIO_PIC_BANK2_MEMBERS{
+                                                           .kind = MK_ATTR,
+                                                           .name = "fcr",
+                                                           .doc = "Feature Control Register (+$38)",
+                                                           .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(gos_heathrow_t, fcr)} },
+    {.kind = MK_ATTR,
+                                                           .name = "mbcr",
+                                                           .doc = "Media-bay control / ID register (+$34)",
+                                                           .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(gos_heathrow_t, mbcr)}},
+};
 
 // ============================================================
 // Its cells (machine_build.h)
@@ -780,10 +778,7 @@ static void hr_build_connect(struct object *self, config_t *cfg) {
     gos_bmac_connect(hr);
 }
 
-static void hr_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(hr_build_destroy, void, free)
 
 static const object_build_ops_t hr_build = {.children = hr_build_children,
                                             .construct = hr_build_construct,

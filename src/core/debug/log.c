@@ -294,7 +294,7 @@ static const char *resolve_file(const log_gate_t *g) {
     return NULL;
 }
 
-// Writes the settings into gate `g`'s fields.  -1 with errno when a file
+// Writes the settings into gate `g`'s fields.  A negative errno (errno set too) when a file
 // cannot be opened (the gate keeps its previous file then).
 static int gate_resolve(log_gate_t *g) {
     log_origin_t origin = LOG_ORIGIN_DEFAULT;
@@ -311,7 +311,7 @@ static int gate_resolve(log_gate_t *g) {
         return 0;
     log_file_t *f = NULL;
     if (want && !(f = file_acquire(want, false)))
-        return -1;
+        return -EIO;
     file_release(g->file_path);
     g->file_fp = f ? f->fp : NULL;
     g->file_path = f ? f->path : NULL;
@@ -327,12 +327,12 @@ static int setting_apply(setting_t *s, const log_setting_t *in) {
     if (file_given && strcmp(in->file, "off") != 0 && *in->file) {
         log_file_t *f = file_acquire(in->file, in->truncate > 0);
         if (!f)
-            return -1;
+            return -EIO;
         file = strdup(in->file);
         file_release(in->file); // the gates take their own reference
         if (!file) {
             errno = ENOMEM;
-            return -1;
+            return -ENOMEM;
         }
     }
     if (file_given) {
@@ -369,18 +369,18 @@ static int gates_resolve_all(void) {
 int log_set_class(const char *name, const log_setting_t *in) {
     if (!name || !log_gate_for_class(name)) {
         errno = EINVAL;
-        return -1;
+        return -EINVAL;
     }
     setting_t *s = setting_find(name, false, true);
     if (!s) {
         errno = ENOMEM;
-        return -1;
+        return -ENOMEM;
     }
     if (setting_apply(s, in) != 0) {
         int err = errno;
         settings_prune(); // a setting made for this call and left empty
         errno = err;
-        return -1;
+        return -err;
     }
     return gates_resolve_all();
 }
@@ -388,18 +388,18 @@ int log_set_class(const char *name, const log_setting_t *in) {
 int log_set_role(const char *role, const log_setting_t *in) {
     if (!log_role_known(role)) {
         errno = EINVAL;
-        return -1;
+        return -EINVAL;
     }
     setting_t *s = setting_find(role, true, true);
     if (!s) {
         errno = ENOMEM;
-        return -1;
+        return -ENOMEM;
     }
     if (setting_apply(s, in) != 0) {
         int err = errno;
         settings_prune(); // a setting made for this call and left empty
         errno = err;
-        return -1;
+        return -err;
     }
     return gates_resolve_all();
 }
@@ -585,6 +585,7 @@ static bool lb_reserve(line_buf_t *b, size_t need) {
     size_t cap = b->cap * 2;
     while (cap < b->len + need + 1)
         cap *= 2;
+    // lint-ok: grow: stack-first, the first growth leaves the stack buffer (malloc and copy), which gs_grow cannot do
     char *np = b->heap ? (char *)realloc(b->p, cap) : (char *)malloc(cap);
     if (!np)
         return false;

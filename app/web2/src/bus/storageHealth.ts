@@ -1,8 +1,8 @@
 // Startup check of the core's storage: files.persistent is false when the
 // worker could not open the browser's storage (OPFS) and /opfs fell back to
 // memory.  The page then says so, and keeps saying so (App.svelte's banner),
-// before the user does any work: empty folders there used to look like every
-// stored file had been lost.
+// before the user does any work, so empty folders there do not look like
+// every stored file had been lost.
 
 import { gsEval } from '@/bus/emulator';
 import { storageHealth } from '@/state/storageHealth.svelte';

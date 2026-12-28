@@ -6,10 +6,9 @@
 // end, on ATP.  Sessions, tickle expiry, attentions, and the two-transaction
 // SPWrite; what a command means is the client's business (appletalk_asp.h).
 //
-// This lived inside appletalk.c and called the AFP server by name: the one
-// place in the stack where the transport depended on the application above
-// it.  It now has ADSP's shape -- a client registered by the layer above -- so
-// ASP can be driven, and tested, without AFP.
+// It has ADSP's shape -- a client registered by the layer above -- so the
+// transport does not depend on the application above it, and ASP can be
+// driven, and tested, without AFP.
 //
 // Every packet but GetStatus and OpenSess names its session by the one-byte
 // session id in ATP user byte 1 (Inside AppleTalk Fig. 11-10).  The session is
@@ -198,11 +197,11 @@ struct asp_server {
 };
 
 // The network's, set by asp_init.
-static asp_server_t *g_asp_server;
+static asp_server_t *s_asp_server;
 
 void asp_set_client(const asp_client_t *client, void *ctx) {
-    g_asp_server->services[0].client = client;
-    g_asp_server->services[0].client_ctx = client ? ctx : NULL;
+    s_asp_server->services[0].client = client;
+    s_asp_server->services[0].client_ctx = client ? ctx : NULL;
 }
 
 // A span id for the call a command of `svc` will run, when its client logs calls
@@ -264,9 +263,8 @@ static bool sess_id_in_use(uint32_t id, const void *ctx) {
 // The session a packet from `ddp` names by `sess_id`.  The id is one byte by
 // spec ("a unique (per SLS) 1-byte session ID", 11-24): it is allocated unique
 // among live sessions, and a packet must come from the node that opened the
-// session.  It used to be the low byte of a 16-bit counter, so two live
-// sessions 256 opens apart shared it, and any node could drive any session by
-// guessing one byte.
+// session, so no two live sessions share an id and no node can drive another's
+// session by guessing one byte.
 static asp_session_t *asp_find(asp_link_t *link, uint8_t sess_id, const ddp_header_t *ddp) {
     if (!link)
         return NULL;
@@ -364,7 +362,7 @@ bool atalk_asp_session_info(const struct atalk_conn *conn, int index, atalk_sess
 // with no data: an Attention or a Tickle (Inside AppleTalk ch. 11).
 static int asp_send_to_workstation(asp_session_t *s, const uint8_t user[4], int retry_limit, bool one_way) {
     if (!s->client_node || !s->wss)
-        return -1;
+        return -EINVAL;
     atp_request_params_t params = {
         .dest = {.net = 0, .node = s->client_node, .socket = s->wss},
         .src_socket = s->service ? s->service->socket : ATALK_HOST_AFP_SOCKET,
@@ -402,8 +400,8 @@ void atalk_asp_close_all_sessions(asp_link_t *link) {
 void asp_service_broadcast_attention(int service, uint16_t code) {
     if (service < 0 || service >= ASP_MAX_SERVICES)
         return;
-    const asp_service_t *svc = &g_asp_server->services[service];
-    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+    const asp_service_t *svc = &s_asp_server->services[service];
+    for (asp_link_t *link = s_asp_server->links; link; link = link->next)
         for (int i = 0; i < MAX_ASP_SESS; i++)
             if (link->sessions[i].in_use && link->sessions[i].service == svc)
                 asp_send_attention(&link->sessions[i], code);
@@ -412,8 +410,8 @@ void asp_service_broadcast_attention(int service, uint16_t code) {
 void asp_service_close_sessions(int service) {
     if (service < 0 || service >= ASP_MAX_SERVICES)
         return;
-    const asp_service_t *svc = &g_asp_server->services[service];
-    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+    const asp_service_t *svc = &s_asp_server->services[service];
+    for (asp_link_t *link = s_asp_server->links; link; link = link->next)
         for (int i = 0; i < MAX_ASP_SESS; i++)
             if (link->sessions[i].service == svc)
                 asp_session_release(&link->sessions[i]);
@@ -536,7 +534,7 @@ static void asp_reply(const ddp_header_t *ddp, const atp_packet_t *atp, const ui
 // FPCatSearch's last matches arrive in an EofError reply (AFP_21_22).  It
 // was sent with NoErr only, so the client parsed whatever its reply buffer
 // last held -- System 7.5's Find File took a stale FPGetFileDirParms reply
-// for the search's CatPosition and a match count (#169).  Any other error
+// for the search's CatPosition and a match count.  Any other error
 // carries no data.
 static void asp_reply_result(const ddp_header_t *ddp, const atp_packet_t *atp, uint32_t result, const uint8_t *data,
                              int len) {
@@ -617,16 +615,15 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         asp_link_retry_deferred(link);
 }
 
-static const atp_request_callbacks_t g_asp_wc_callbacks = {
+static const atp_request_callbacks_t s_asp_wc_callbacks = {
     .on_response = asp_wc_on_response,
     .on_complete = asp_wc_on_complete,
 };
 
 // SPWrite: hold the command, fetch the data with a WriteContinue, answer when
 // it is in.  One write per session at a time; a second one while the first
-// waits is answered with an error rather than dropped.  There used to be one
-// pending write for the whole server: a second session's Write got no reply
-// at all, and its XO entry swallowed the retransmissions for 30 s.
+// waits is answered with an error rather than dropped (a dropped Write gets
+// no reply at all, and its XO entry swallows the retransmissions for 30 s).
 static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp) {
     const uint8_t *cmd = atp->data;
     int cmd_len = atp->data_len;
@@ -683,7 +680,7 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
     s->write = w;
     struct atalk_conn *conn = s->link->conn;
     uint32_t prev = atalk_log_set_parent(conn, span); // the WriteContinue is the write's
-    w->request = atp_request_submit(conn, &wc_params, &g_asp_wc_callbacks, w);
+    w->request = atp_request_submit(conn, &wc_params, &s_asp_wc_callbacks, w);
     atalk_log_set_parent(conn, prev);
     if (!w->request) {
         LOG(2, "ASP WriteContinue: failed to submit ATP request");
@@ -696,9 +693,9 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
 
 // === The server socket ===========================================================
 
-// SPGetStatus: the service status block, whatever the request carried.  It
-// used to hand a GetStatus that carried data to the AFP dispatcher as a
-// command from session 0 -- a second, session-free command channel.
+// SPGetStatus: the service status block, whatever the request carried.  A
+// GetStatus that carries data is not an AFP command (that would be a second,
+// session-free command channel).
 static void asp_get_status(asp_service_t *svc, const ddp_header_t *ddp, const atp_packet_t *atp) {
     LOG(3, "ASP GetStatus: request from node=%u socket=%u", ddp->llap.src, ddp->src_socket);
     uint8_t *block = NULL;
@@ -707,8 +704,7 @@ static void asp_get_status(asp_service_t *svc, const ddp_header_t *ddp, const at
         (svc->client && svc->client->get_status) ? svc->client->get_status(svc->client_ctx, &block, &block_len) : -1;
     static const uint8_t zero[4] = {0, 0, 0, 0};
     // A block longer than one packet goes out in as many as the request has
-    // room for (asp_reply logs a block cut short); it used to be clamped to
-    // one packet without a word.
+    // room for (asp_reply logs a block cut short).
     size_t max_len = (size_t)ATP_MAX_RESPONSE_FRAGMENTS * ATP_MAX_ATP_PAYLOAD;
     if (rc == 0 && block && block_len > max_len)
         LOG(1, "ASP GetStatus: status block of %zu bytes cut to %zu", block_len, max_len);
@@ -720,8 +716,7 @@ static void asp_get_status(asp_service_t *svc, const ddp_header_t *ddp, const at
 // OpenSess: user bytes [4, WSS, version]; the reply's are [SSS, SessID, error]
 // (Inside AppleTalk 11-26).  A refusal is by the spec's codes: BadVersNum for
 // a version other than 1.0, ServerBusy when the table is full or the client
-// will not take the session (the AFP server is disabled).  A full table used
-// to answer "1", no ASP code at all.
+// will not take the session (the AFP server is disabled).
 static void asp_open_session(asp_link_t *link, asp_service_t *svc, const ddp_header_t *ddp, const atp_packet_t *atp) {
     uint8_t wss = atp->user[1];
     uint16_t version = RD_BE16(&atp->user[2]);
@@ -873,9 +868,9 @@ static void asp_link_retry_deferred(asp_link_t *link) {
 
 // The client's data is in: every connection's deferred commands run again
 void asp_retry_deferred(void) {
-    if (!g_asp_server)
+    if (!s_asp_server)
         return;
-    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+    for (asp_link_t *link = s_asp_server->links; link; link = link->next)
         asp_link_retry_deferred(link);
 }
 
@@ -902,8 +897,8 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
         switch (func) {
         case ASP_COMMAND:
         case ASP_WRITE:
-            // A command on a session that is not open is answered, not run.
-            // It used to run as "session 0", with no login.
+            // A command on a session that is not open is answered, not run
+            // (as a "session 0" with no login).
             LOG(2, "ASP: function %u for unknown session 0x%02X from node %u", func, atp->user[1], ddp->llap.src);
             asp_reply_result(ddp, atp, AFPERR_SessClosed, NULL, 0);
             return;
@@ -997,7 +992,7 @@ asp_server_t *asp_init(atalk_network_t *net) {
     asp_server_t *server = calloc(1, sizeof(*server));
     if (!server)
         return NULL;
-    g_asp_server = server;
+    s_asp_server = server;
     server->net = net;
     asp_service_t *svc = &server->services[0];
     svc->in_use = true;
@@ -1009,27 +1004,27 @@ asp_server_t *asp_init(atalk_network_t *net) {
 
 int asp_add_service(uint8_t socket, const asp_client_t *client, void *ctx) {
     for (int i = 1; i < ASP_MAX_SERVICES; i++) {
-        asp_service_t *svc = &g_asp_server->services[i];
+        asp_service_t *svc = &s_asp_server->services[i];
         if (svc->in_use)
             continue;
-        if (atp_socket_handler_in_use(g_asp_server->net, socket) ||
-            atp_register_socket_handler(g_asp_server->net, socket, &k_asp_handler, svc) != 0)
-            return -1; // the socket is someone else's
+        if (atp_socket_handler_in_use(s_asp_server->net, socket) ||
+            atp_register_socket_handler(s_asp_server->net, socket, &k_asp_handler, svc) != 0)
+            return -EINVAL; // the socket is someone else's
         svc->in_use = true;
         svc->socket = socket;
         svc->client = client;
         svc->client_ctx = ctx;
         return i;
     }
-    return -1;
+    return -EINVAL;
 }
 
 void asp_remove_service(int service) {
-    if (service <= 0 || service >= ASP_MAX_SERVICES || !g_asp_server->services[service].in_use)
+    if (service <= 0 || service >= ASP_MAX_SERVICES || !s_asp_server->services[service].in_use)
         return;
     asp_service_close_sessions(service);
-    asp_service_t *svc = &g_asp_server->services[service];
-    atp_unregister_socket_handler(g_asp_server->net, svc->socket);
+    asp_service_t *svc = &s_asp_server->services[service];
+    atp_unregister_socket_handler(s_asp_server->net, svc->socket);
     memset(svc, 0, sizeof(*svc));
 }
 

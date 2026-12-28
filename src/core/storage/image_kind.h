@@ -140,7 +140,7 @@ image_kind_t image_kind_by_name(const char *name);
 // any other size from the smallest floppy's to 2 GiB, stored as a UDIF of one
 // zero run when `path` ends in .dmg, else raw; a ProFile a whole number of
 // sectors, stored as raw 532-byte blocks; a CD-ROM is refused (it is
-// read-only).  0, IMAGE_CREATE_EXISTS, or -1 with the reason in `err`.
+// read-only).  0, IMAGE_CREATE_EXISTS, or a negative errno with the reason in `err`.
 int image_create_file_kind(const char *path, image_kind_t kind, uint64_t size, char *err, size_t err_cap);
 
 #endif // IMAGE_KIND_H

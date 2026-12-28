@@ -2,25 +2,25 @@
 
 **Contents:**
 
-1. [Introduction](#introduction) — Purpose, IWM overview, Sony drive,
+1. [Introduction](#1-introduction) — Purpose, IWM overview, Sony drive,
    terminology
-2. [CPU-visible Interface](#macintosh-plus-cpu-visible-interface) — Softswitch
+2. [CPU-visible Interface](#2-macintosh-plus-cpu-visible-interface) — Softswitch
    addresses, drive registers, commands
-3. [IWM Internal Registers](#iwm-internal-registers) — Mode, Status, Handshake,
+3. [IWM Internal Registers](#3-iwm-internal-registers) — Mode, Status, Handshake,
    Data
-4. [Disk Geometry](#disk-geometry) — Zones, track layout, block numbering,
+4. [Disk Geometry](#4-disk-geometry) — Zones, track layout, block numbering,
    interleave
-5. [Sector Format](#sector-format) — Header/data fields, GCR encoding
-6. [Read/Write Algorithms](#readwrite-algorithms) — Practical sequences
-7. [Edge Cases and Quirks](#edge-cases-timing-and-quirks) — Timing, special
+5. [Sector Format](#5-sector-format) — Header/data fields, GCR encoding
+6. [Read/Write Algorithms](#6-readwrite-algorithms) — Practical sequences
+7. [Edge Cases and Quirks](#7-edge-cases-timing-and-quirks) — Timing, special
    behaviors
-8. [Emulator Implementation Notes](#practical-emulator-implementation-notes)
+8. [Emulator Implementation Notes](#9-practical-emulator-implementation-notes)
 
 ---
 
-## Introduction
+## 1. Introduction
 
-### Purpose and Scope
+### 1.1 Purpose and Scope
 
 This document describes the floppy disk subsystem of the Macintosh Plus, with
 the explicit goal of enabling the implementation of a behaviorally exact
@@ -56,7 +56,7 @@ scope; the successors are covered in [swim.md](swim.md) (SWIM/SWIM II) and
 
 ---
 
-### What Is the IWM?
+### 1.2 What Is the IWM?
 
 **IWM** stands for **Integrated Woz Machine**. The name is a direct reference to
 **Steve Wozniak**, who designed the original Apple II Disk II controller. That
@@ -91,7 +91,7 @@ From an emulator perspective, the IWM should be thought of as a
 
 ---
 
-### Why “Sony”?
+### 1.3 Why “Sony”?
 
 The term **“Sony drive”** appears throughout Macintosh documentation, ROM
 symbols, and historical discussions. This is not a generic label—it refers to
@@ -124,7 +124,7 @@ handling—is performed by the IWM and system software.
 
 ---
 
-### A Tight Hardware–Software Co-Design
+### 1.4 Tight Hardware–Software Co-Design
 
 The Macintosh floppy subsystem is best understood as a **co-designed system**
 rather than a clean layering of controller → drive → media.
@@ -151,7 +151,7 @@ As a result, an accurate emulator must model:
 
 ---
 
-### Terminology Used in This Document
+### 1.5 Terminology Used in This Document
 
 To avoid ambiguity, the following conventions are used throughout:
 
@@ -167,7 +167,7 @@ To avoid ambiguity, the following conventions are used throughout:
 
 ---
 
-### Signal Conventions
+### 1.6 Signal Conventions
 
 #### Active-low naming
 
@@ -200,9 +200,9 @@ Drive(RD) ──> IWM(SENSE) ──> StatusRegister.bit7 ──> 68000 reads byt
 
 ---
 
-## Macintosh Plus CPU-visible interface
+## 2. Macintosh Plus CPU-visible interface
 
-### IWM softswitch address map
+### 2.1 IWM softswitch address map
 
 The IWM is on the **lower byte** of the 68000 data bus, so software uses **odd
 addresses** for byte accesses.
@@ -257,7 +257,7 @@ The interface of the individual drive is **6 inputs** (`SEL`, `CA2`, `CA1`,
 `CA0`, `/ENBL`, `LSTRB`) and **one output** (`RD`). `/ENBL` must be low for any
 communication.
 
-### Reading registers
+### 2.2 Reading registers
 
 When `/ENBL` is low, the host reads `RD` by setting `SEL,CA2,CA1,CA0` to choose
 which internal signal is driven onto `RD`:
@@ -278,7 +278,7 @@ which internal signal is driven onto `RD`:
 | 1   | 1   | 1   | 0   | /DRVIN             | = 0 when drive connected       |
 | 1   | 1   | 1   | 1   | NEWINTF            | implements ready handshake?    |
 
-### Writing commands
+### 2.3 Writing commands
 
 The host can send commands to control stepping direction, motor, and eject.
 
@@ -315,7 +315,7 @@ ENABLE on → pulse **LSTRB on → off** (≥1 µs).
 
 EJECT is _unlatched output only_ and "cannot be read" (always reads as 1).
 
-### Semantics of key status/control bits
+### 2.4 Semantics of key status/control bits
 
 Selected definitions from the Sony spec:
 
@@ -335,7 +335,7 @@ Control bits:
 - `/STEP`: falling edge starts step; drive sets it back to 1 when step completes
 - `/MOTORON`: low turns motor on if disk present
 
-### VIA Head Select (SEL)
+### 2.5 VIA Head Select (SEL)
 
 **HEADSEL** (SEL line to drive) is controlled via VIA Port A, bit 5—**not
 through IWM**.
@@ -348,7 +348,7 @@ The SEL line serves dual purposes:
 This means software must manipulate VIA Port A to select heads and access
 certain drive registers.
 
-### ROM Parameter Encoding
+### 2.6 ROM Parameter Encoding
 
 The Macintosh ROM uses a **different bit ordering** for the `AdrDisk` routine
 parameter than the natural CA0/CA1/CA2/SEL order:
@@ -372,7 +372,7 @@ ROM param bits:  ca1-ca0-sel-ca2
 | `$0E`     | CA1, CA0, SEL | 11                             | Tachometer (/TACH)          |
 | `$0F`     | all four      | 15                             | NEWINTF                     |
 
-### Reading Drive Registers: AdrAndSense Routine
+### 2.7 Reading Drive Registers: AdrAndSense Routine
 
 The ROM's `AdrAndSense` routine follows this sequence to read a drive status
 register:
@@ -385,7 +385,7 @@ register:
 6. Set Q6=1, Q7=0 (status read mode)
 7. Read Status register—bit 7 is the drive register value
 
-### Motor Speed Control (/PWM)
+### 2.8 Motor Speed Control (/PWM)
 
 The `/PWM` signal controls disk motor speed:
 
@@ -399,7 +399,7 @@ frequency while increasing resolution.
 
 ---
 
-## IWM Internal Registers
+## 3. IWM Internal Registers
 
 The IWM has four internal registers: Mode, Status, Handshake, and Data. These
 are selected by the combination of ENABLE, Q6, and Q7 lines.
@@ -412,7 +412,7 @@ are selected by the combination of ENABLE, Q6, and Q7 lines.
 | on     | off | on  | R      | **Handshake**                         |
 | off    | on  | on  | W      | **Mode**                              |
 
-### Mode Register
+### 3.1 Mode Register
 
 The Mode register is write-only; its current value is mirrored in the low 5 bits
 of the Status register.
@@ -458,7 +458,7 @@ MHz. The Macintosh uses `$1F` as confirmed by ROM disassembly.
 byte to Q7 on → re-read Status and verify bits 0–4 reflect change (retry on
 failure).
 
-### Status Register
+### 3.2 Status Register
 
 The Status register is read-only and provides both drive state and Mode mirror.
 
@@ -473,7 +473,7 @@ The Status register is read-only and provides both drive state and Mode mirror.
 pick the "register" → ENABLE on → Q6 on → read from **Q7 off** address
 (0xDFFDFF).
 
-### Handshake Register
+### 3.3 Handshake Register
 
 Used only during **writes** to pace the CPU. Read: ENABLE on → Q7 on → read **Q6
 off** (0xDFF9FF).
@@ -487,7 +487,7 @@ off** (0xDFF9FF).
 
 Idle state: Ready=1, Underrun=0.
 
-### Data Register
+### 3.4 Data Register
 
 - **Read path (latched):** With motor running, IWM shifts track bits into an
   internal shifter. **When a byte with MSB=1 forms,** it latches into Data and
@@ -500,7 +500,7 @@ Idle state: Ready=1, Underrun=0.
 
 ---
 
-## Disk Geometry
+## 4. Disk Geometry
 
 The Sony specification defines the disk geometry as follows: there are 80
 tracks, numbered from 0 at the outer edge to 79 at the inner edge of the disk.
@@ -528,7 +528,7 @@ and consistent data rates across all tracks.
   header sync, header, data sync, and data fields. The remaining track capacity
   forms inter-sector gaps filled with sync bytes.
 
-### Track Buffer Structure
+### 4.1 Track Buffer Structure
 
 A track consists of sectors laid out sequentially with inter-sector gaps. The
 total track capacity ("Track Bytes" above) must accommodate all sectors plus
@@ -571,7 +571,7 @@ This disk format provides a total of 800 sectors (blocks), numbered sequentially
 from 0 to 799. Block 0 corresponds to sector 0 on track 0, while block 799 is
 sector 7 on track 79.
 
-### Block Numbering and Cylinder Interleaving
+### 4.2 Block Numbering and Cylinder Interleaving
 
 **Single-sided (400 KB):** Blocks are numbered sequentially by track:
 
@@ -631,7 +631,7 @@ standard 2:1 interleave).
 
 ---
 
-## Sector Format
+## 5. Sector Format
 
 A Macintosh Plus floppy sector is divided into four main sections: the header
 sync field, header field, data sync field, and data field. Together, these
@@ -644,7 +644,7 @@ fields comprise a minimum of 733.5 code bytes per sector.
 | Data Sync Field   | 6.25 bytes | Bit slip pattern for synchronization      |
 | Data Field        | 710 bytes  | Encoded data, checksum, and field markers |
 
-### Header Sync Field
+### 5.1 Header Sync Field
 
 This field provides a recognizable bit pattern to synchronize the hardware state
 machine with the disk data. It is written only during formatting and should be
@@ -657,7 +657,7 @@ as long as possible to accommodate drive speed variations.
 - Contains at least 5 "bit slip" bytes.
 - Buffers expansion of the previous sector's data field due to speed variation.
 
-### Header Field
+### 5.2 Header Field
 
 Identifies the sector and provides essential metadata. The header field is
 structured as follows:
@@ -688,7 +688,7 @@ Standard values: `$02` = single-sided 2:1 interleave, `$22` = double-sided 2:1
 interleave. The ROM uses this byte (not the SIDES drive sense register) to
 determine whether the disk is single-sided or double-sided.
 
-### Data Sync Field
+### 5.3 Data Sync Field
 
 Serves to synchronize the hardware state machine with the start of the data
 field. This sync pattern is written each time the data field is written to disk.
@@ -697,7 +697,7 @@ field. This sync pattern is written each time the data field is written to disk.
 | --------------- | ---------- | ------------------------------------ |
 | Data Sync Field | 6.25 bytes | `FF 3F CF F3 FC FF` (bit slip bytes) |
 
-### Data Field
+### 5.4 Data Field
 
 Contains the actual sector data, encoded for GCR storage.
 
@@ -713,7 +713,7 @@ Contains the actual sector data, encoded for GCR storage.
 Out of 524 data bytes, the first 12 bytes contain the sector "tag", and the
 remaining 512 bytes contain the user data.
 
-### GCR Encoding
+### 5.5 GCR Encoding
 
 Each sector contains 524 user data bytes, followed by a 3-byte checksum. Data is
 encoded using **GCR (Group Code Recording)**, a scheme that eliminates the need
@@ -763,9 +763,9 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
 
 ---
 
-## Read/Write Algorithms
+## 6. Read/Write Algorithms
 
-### Reading a Sector (Plus / 800 KB)
+### 6.1 Reading a Sector (Plus / 800 KB)
 
 1. **Seek & spin:**
    - Use TRACKUP/TRACKDN to set direction; **TRACKSTEP** to target track.
@@ -786,7 +786,7 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
    described above)
 6. **Repeat** if multiple sectors requested; respect gaps/self-sync.
 
-### Writing a Sector
+### 6.2 Writing a Sector
 
 1. Seek/spin as above.
 2. Wait for the target rotational position (software usually watches headers).
@@ -804,7 +804,7 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
 
 ---
 
-## Edge Cases, Timing, and Quirks
+## 7. Edge Cases, Timing, and Quirks
 
 - **Head settle:** Inside Macintosh calls out ~**12 ms** per step before
   **TK0/STEP** stable; empirical notes suggest **up to 30 ms** worst case.
@@ -821,7 +821,7 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
 
 ---
 
-## Media Geometry and Interoperability
+## 8. Media Geometry and Interoperability
 
 - **ZCAV layout** increases sectors/track toward the outer zone (12 max),
   outperforming PC 3.5" double-density (9 s/t fixed). This—and GCR—makes Mac
@@ -831,7 +831,7 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
 
 ---
 
-## Practical Emulator Implementation Notes
+## 9. Practical Emulator Implementation Notes
 
 - **Track Source:** If you emulate at the raw track level, store per-track
   **encoded** byte streams (including prologues, gaps, and self-sync). The Data
@@ -849,3 +849,14 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
 - **ROM driver reliance:** Many protections depend on exact sector headers,
   interleave, and precise prologue/epilogue and gap lengths. Aim to match the
   layout parameters of real formatted media when generating tracks.
+
+## 10. Open questions
+
+- The drive's exact step settle time on each mechanism is given only approximately (Inside Macintosh's ~12 ms).
+
+## References
+
+1. Apple Computer, *IWM Specification*, rev. 19, 1982.
+2. Apple Computer, *IWM Software Control*, 1984.
+3. Apple Computer, *Inside Macintosh*, Volume II, Addison-Wesley, 1985, ch. 7, "The Disk Driver".
+4. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 9, "Floppy Disk Interfaces".

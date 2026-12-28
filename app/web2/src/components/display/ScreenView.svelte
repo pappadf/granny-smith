@@ -28,7 +28,7 @@
   // pixels sharp where each source pixel covers a whole number of device
   // pixels; at any other scale (150 %, a 1.25x display) nearest-neighbour
   // bands fine patterns, so the browser's smooth scaling is used there
-  // (lib/screenScale.ts, #470 A).
+  // (lib/screenScale.ts).
   //
   // Non-square pixels: the core reports a pixel aspect ratio (parW:parH = the
   // display pixel's width:height). Horizontal scale stays at the zoom factor;
@@ -113,12 +113,12 @@
   // user gesture, and Safari honours it only on the main thread, while the
   // click is being handled (or in a message the worker posts while handling
   // the one that carried it -- which Emscripten's batched proxying does not
-  // guarantee).  A request made from the worker's mousedown callback was
+  // guarantee).  A request made from the worker's mousedown callback is
   // refused there, so the click asks here; the core follows the lock through
   // its pointerlockchange callback.  A paused or stopped machine reads no
   // deltas, so it is not grabbed.  Only the primary button grabs: a
   // right-click on the unlocked screen is the browser's (its context menu),
-  // and used to take the pointer as well.
+  // and does not take the pointer.
   function grab(e: MouseEvent): void {
     if (e.button !== 0 || noDisplay) return;
     if (!canvas || machine.status !== 'running' || document.pointerLockElement === canvas) return;
@@ -223,7 +223,7 @@
      The frame is centred by its own auto margins, not by the flex
      container's alignment: centring an oversized child puts half its
      overflow at negative offsets, above and left of the scroll origin,
-     where scrolling never reaches (#279).  Auto margins centre while it
+     where scrolling never reaches.  Auto margins centre while it
      fits and collapse to 0 once it does not. */
   .screen-view {
     position: absolute;

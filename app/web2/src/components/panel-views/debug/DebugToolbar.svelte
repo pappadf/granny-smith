@@ -8,7 +8,7 @@
   const isRunning = $derived(machine.status === 'running');
   const isPaused = $derived(machine.status === 'paused');
   const stepDisabled = $derived(!isPaused);
-  // Continue, Stop and Restart need a machine (S1018-76).
+  // Continue, Stop and Restart need a machine.
   const noMachine = $derived(!isRunning && !isPaused);
 
   async function onContinueOrPause() {

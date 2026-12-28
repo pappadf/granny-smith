@@ -20,8 +20,8 @@
 // dialog, stop the machine, switch the scheduler to turbo, run through the
 // Terminal panel to an absolute instruction count in the middle of the
 // "Welcome to Macintosh" splash plateau, freeze, and screenshot the canvas at
-// 100% zoom. (The machine's PRAM skips the Universal ROM's boot-drive wait,
-// which used to be short-circuited here by poking $017A.) The plateau +
+// 100% zoom. (The machine's PRAM skips the Universal ROM's boot-drive wait.)
+// The plateau +
 // maxDiffPixelRatio 0.01 absorb the wasm VBL pacing drift the legacy spec
 // documents.
 //

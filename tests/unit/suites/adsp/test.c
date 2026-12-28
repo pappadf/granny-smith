@@ -12,11 +12,12 @@
 // Wire expectations are transcribed from Inside AppleTalk, 2nd ed., ch. 12
 // (packet format 12-12, control codes 12-14, data-flow examples 12-15,
 // attention 12-19, open dialog 12-22 ff., closing 12-38), distilled in
-// docs/reference/protocols/appletalk.md §III.3.
+// docs/reference/protocols/appletalk.md §9.
 
 #include "appletalk_adsp.h"
 #include "test_assert.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -393,8 +394,7 @@ TEST(test_reserved_control_code_rejected) {
     pump();
 }
 
-// A packet shorter than the 13-byte header is dropped and counted (it used to
-// leave no trace but a log line).
+// A packet shorter than the 13-byte header is dropped and counted.
 TEST(test_runt_packet_is_counted) {
     setup();
     uint8_t pkt[ADSP_HEADER_SIZE - 1] = {0};
@@ -565,11 +565,11 @@ TEST(test_attention_message) {
 TEST(test_attention_limits) {
     setup();
     adsp_conn_t *ca = open_a_to_b();
-    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0xF001, NULL, 0), -1);
+    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0xF001, NULL, 0), -EINVAL);
     g_partition = true; // the acknowledgment never comes back
     ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0x0002, NULL, 0), 0);
     pump();
-    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0x0003, NULL, 0), -1);
+    ASSERT_EQ_INT(adsp_send_attention(g_a, ca, 0x0003, NULL, 0), -EINVAL);
 }
 
 // Closing sends the advisory Close Connection packet and frees both ends
@@ -737,7 +737,7 @@ TEST(test_send_queue_backpressure) {
     }
     ASSERT_EQ_INT(accepted, ADSP_SEND_QUEUE);
     ASSERT_EQ_INT(adsp_send_space(ca), 0);
-    ASSERT_EQ_INT(adsp_write(g_a, ca, chunk, 1, false), -1);
+    ASSERT_EQ_INT(adsp_write(g_a, ca, chunk, 1, false), -EINVAL);
     // The peer's advertised window bounds what actually went out (12-8).
     ASSERT_TRUE(adsp_conn_unacked(ca) <= ADSP_RECV_WINDOW);
 }

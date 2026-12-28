@@ -11,7 +11,7 @@
    demand paging of code sections; the exception and panic contract; the NuBus probes; the SWIM3
    floppy driver; ADB and Cuda input; the relocated framebuffer; time and file dates; serial
 4. [Installation & bring-up](#4-installation--bring-up) — the DDK media set; the installer rules;
-   Apple's install flow; what the installer writes; the drive gate; the recorded bring-up
+   Apple's install flow; what the installer writes; the drive gate; the observed boot
 5. [Observed behaviour & quirks](#5-observed-behaviour--quirks)
 6. [Open questions](#6-open-questions)
 
@@ -50,11 +50,11 @@ release [2].
 This page documents D11E4 as a guest of the Power Macintosh 7100/66, from four evidence classes:
 Apple's own DDK-era documents [1] [2] [3] [4]; the DDK 0.4 disc specimen [5]; recorded
 installation and boot observations, including a block-by-block installation differential [6],
-a recorded end-to-end bring-up of the loader chain and kernel [7], and recorded reverse
+an observed end-to-end boot of the loader chain and kernel [7], and reverse
 engineering of the floppy driver [8], the ADB/Cuda input stack [9] and the file-date path [10];
 and recovered disassembly material — the tertiary loader with its 345 traceback-recovered
 function names and call sequence [11], the installer's rule resources [12], and the
-Apple-branded-drive investigation [13]. D11E4 is a developer build, and everything it ships
+Apple-branded-drive observations [13]. D11E4 is a developer build, and everything it ships
 carries PowerPC traceback tables, so its functions are legible under their real names [7].
 There is no source code for any of this: the loader chain is Forth plus raw PowerPC, the Open
 Firmware image is stripped XCOFF, and every statement below about internals comes from the
@@ -113,7 +113,7 @@ membership* — see [§6](#6-open-questions), item 6). For the machine hardware 
 evidenced boot, see [pm7100.md](../machines/pdm/pm7100.md) §1 (identity and spec table of the
 7100/66) and [pdm.md](../machines/pdm/pdm.md) §1 (the PDM family).
 
-The recorded bring-up establishes one machine end-to-end (*observed* [7]):
+The observed boot establishes one machine end-to-end (*observed* [7]):
 
 | Machine | CPU | RAM | Path exercised | Recorded end state |
 |---|---|---|---|---|
@@ -125,7 +125,7 @@ installations above roughly 32–40 MB fail with "Kernel: Dispatcher: No kernel 
 available!" [14] (*community-recorded; unverified here* — Apple's own tested matrix includes
 48 MB on a 6100/60 [3], so the ceiling is not established; [§6](#6-open-questions), item 4).
 Apple's list marks every AV variant "no AV functionality" and the DOS card variant "no DOS
-functionality" [1]; the recorded bring-up deliberately ran with empty NuBus slots and onboard
+functionality" [1]; the observed boot deliberately ran with empty NuBus slots and onboard
 video [7], so the boot's interaction with those cards is untraced ([§6](#6-open-questions),
 item 9).
 
@@ -214,7 +214,7 @@ jmp     (a0)
 On the recorded machine every condition except the KeyMap bit already passes (ROM version
 `$077D`, ROM byte `$20`, `($240B) = $2B`) [7] (*observed*). The KeyMap test is the gate.
 
-How the latch reaches `KeyMap` is a property of the ADB keyboard, and the recorded bring-up
+How the latch reaches `KeyMap` is a property of the ADB keyboard, and the observed boot
 established it by measurement and deduction [7]: classic Mac OS builds the `KeyMap` global
 only from Register 0 key-transition events; the ROM's ADB initialization issues a bus reset,
 enumerates by shuffling device addresses, and then **flushes** every device — discarding a
@@ -734,15 +734,14 @@ tool.
 Drive Setup formats only Apple-branded drives, and "Apple-branded" is a property of the
 drive's firmware pages, not of its INQUIRY string: what Apple's formatters key on is MODE
 SENSE page `$30` — Apple's vendor page carrying the ASCII string `APPLE COMPUTER, INC.` —
-which a stock mechanism and its Apple-labelled twin differ in [13] (*recorded
-investigation*; the INQUIRY vendor/product/revision fields and READ CAPACITY do not
-distinguish them). The recorded bring-up used an Apple HD230SC (a Quantum ProDrive LPS
+which a stock mechanism and its Apple-labelled twin differ in [13] (*observed*; the INQUIRY vendor/product/revision fields and READ CAPACITY do not
+distinguish them). The observed boot used an Apple HD230SC (a Quantum ProDrive LPS
 240S, 479,350 blocks of 512 bytes) [7] [13] (*observed*). Apple's own instruction text is
 softer than the tool's gate — "you should be able to install Mac OS 8 on a drive
 initialized by any software" [1] — and whether an Apple-branded drive is strictly required
 in practice is community-unsettled [14]; the recorded success is on an Apple-branded drive.
 
-### 4.6 The recorded bring-up configuration
+### 4.6 The observed boot configuration
 
 The recorded end-to-end bring-up [7] (*observed*):
 
@@ -761,7 +760,7 @@ The volume chain, each stage consuming the previous stage's artifact [7] (*obser
 blank HD230SC → formatted by Drive Setup 2.0d5c2 run from the DDK disc → System 7.5.0
 installed from the seven retail floppy images → "Install Mac OS" run from the DDK disc →
 the bootable Mac OS 8 volume. Apple's tested-configuration matrix for the build spans 16 MB
-to 48 MB across the supported machines [3]; the recorded bring-up ran at 24 MB throughout.
+to 48 MB across the supported machines [3]; the observed boot ran at 24 MB throughout.
 
 ## 5. Observed behaviour & quirks
 
@@ -781,7 +780,7 @@ CLAIM failed
 the tertiary loader after its own catalog walk; `Hello from the Tertiary Loader!` is
 `TertiaryLoaderMain`'s `printf`; `CLAIM failed` is the non-fatal `claimLoadedAreas` failure
 of §2.7, which the loader proceeds past. A log line is a claim to verify, never a
-conclusion: the recorded bring-up established that the loader ignores the failure it just
+conclusion: the observed boot established that the loader ignores the failure it just
 reported, and that the seven debugger-nub entries a boot produces before any fatal one are
 recovered NuBus probes, not crashes [7].
 
@@ -880,7 +879,7 @@ From Apple's own documents, observed to be warned about rather than observed to 
 9. **The AV and DOS cards, and the PowerSurge NVRAM Fixer.** Apple's list marks every AV
    variant "no AV functionality" [1], and the DDK carries a "PowerSurge NVRAM Fixer" for
    the PCI machines [5]; neither the boot's interaction with an AV/DOS card nor the
-   fixer's function is traced (the recorded bring-up ran with empty slots).
+   fixer's function is traced (the observed boot ran with empty slots).
 10. **The 7.5.x interaction.** Community practice removes the "System 7.5 Update" file
     before Caps-Lock booting [14], while rule 210 accepts any 7.5.x [12]; which
     boot-time behaviour differs is not established.
@@ -918,37 +917,39 @@ From Apple's own documents, observed to be warned about rather than observed to 
    theme-rename note.
 5. Mac OS 8 Driver Development Kit v0.4 CD-ROM, disc specimen (June 1996) — on-media
    structure as listed in §4.1; the `'kajr'`/`'kajr'` identity of "Install Mac OS"; the
-   recorded entry-by-entry comparison of the two circulating disc images.
-6. Recorded installation differential of Mac OS 8 D11E4 onto a Drive-Setup-formatted
-   230 MB target volume, 2026 — the block-by-block image comparison before and after the
+   entry-by-entry comparison of the two circulating disc images.
+6. Installation of Mac OS 8 D11E4 onto a Drive-Setup-formatted 230 MB target volume,
+   observed under emulation (the `pm7100-copland-install` row), 2026 — the block-by-block image comparison before and after the
    installer run; the three changed regions; the partition-map entry fields; the patched
    boot-block code and its Caps Lock gate.
-7. Recorded bring-up investigation of the Mac OS 8 D11E4 boot on the Power Macintosh
-   7100/66, 2026 — the loader-chain reverse engineering (boot blocks, `'nkld'`, Open
+7. The Mac OS 8 D11E4 boot on an emulated Power Macintosh 7100/66 (the
+   `pm7100-copland-boot` row), observed, with the disassembly of the loaders on the disc [5],
+   2026 — the loader-chain reverse engineering (boot blocks, `'nkld'`, Open
    Firmware, `BootMacOS`, the SecondaryLoader Forth, the tertiary loader), the measured
    load addresses, the recovered traceback symbols, the kernel exception-ladder and panic
    analysis, the NuBus probe record, the HMC bit-33 measurement, and the observed Finder
    desktop.
-8. Recorded reverse engineering of the Mac OS 8 SWIM3 floppy driver
-   (`Hardware Support/BSFloppyPDM`), 2026 — annotated disassembly (5,953 instructions, 86
+8. The Mac OS 8 SWIM3 floppy driver (`Hardware Support/BSFloppyPDM` on the disc [5]),
+   disassembled, 2026 — annotated disassembly (5,953 instructions, 86
    recovered function names), the TOC anchors and device base, `SwimIIISmallWait`'s timer
    poll, `HALISRHandler`'s register contract, the import-stub glue.
-9. Recorded reverse engineering of the Mac OS 8 ADB/Cuda input stack, 2026 — the
+9. The Mac OS 8 ADB/Cuda input stack on the disc [5], disassembled, 2026 — the
    CudaLib → ADBCudaPlugin → ADBServer → InputDevADBMouse call chain, the per-address
    autopoll ring, the open-address mask, device movement and handler-ID semantics.
-10. Recorded analysis of the Mac OS 8 D11E4 application-launch hang, 2026 — the HFS
+10. The Mac OS 8 D11E4 application-launch hang, observed under emulation (the
+    `pm7100-copland-boot` row), 2026 — the HFS
     catalog date validator, the low-memory `Time` global, and the Cuda one-second tick
     contract.
 11. Annotated disassembly of the `Mac OS Loader` data fork (the tertiary loader) with
     recovered PowerPC traceback symbols, 2026 — 345 function names and the complete
     `TertiaryLoaderMain` call sequence.
-12. Recorded analysis of the `'inrl'` installation-rule resources of the D11E4
+12. The `'inrl'` installation-rule resources of the D11E4
     "Install Mac OS" installer script, 2026 — the rule table of §4.2, its constants and
     error texts, read off the DDK disc's resource fork.
-13. Recorded investigation of Apple-branded SCSI drives and the Drive Setup drive gate,
-    2026 — INQUIRY identity strings, READ CAPACITY block counts, MODE SENSE pages `$04`,
+13. Apple-branded SCSI drives as Drive Setup on the disc [5] gates them, 2026 — the drives'
+    observable answers: INQUIRY identity strings, READ CAPACITY block counts, MODE SENSE pages `$04`,
     `$03` and the Apple vendor page `$30`.
-14. Recorded community and historical research on the Mac OS 8 developer releases, 2026 —
+14. Public community and period sources on the Mac OS 8 developer releases —
     build history (D7E1, D9, D11E4), the cancellation history, the debugger discrepancy,
     real-hardware RAM and CPU constraints, version strings and the disc's circulation;
     cited only where marked, never as sole authority for a technical claim.

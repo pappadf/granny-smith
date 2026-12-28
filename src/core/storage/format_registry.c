@@ -110,17 +110,17 @@ static const format_t gz_format = {"gz",      GS_FMT_WRAPPER, "gzip",        gz_
 // Each container format's row is its own module's (image_udif.c, image_ndif.c,
 // image_qcow2.c, image_moof.c, image_dc42.c); peeler's one-file wrappers
 // are the registry's.
-static const format_t *const g_wrappers[] = {&udif_format, &ndif_format, &qcow2_format, &moof_format, &lisaem_format,
+static const format_t *const s_wrappers[] = {&udif_format, &ndif_format, &qcow2_format, &moof_format, &lisaem_format,
                                              &dc42_format, &hqx_format,  &bin_format,   &gz_format};
-#define N_WRAPPERS (sizeof(g_wrappers) / sizeof(g_wrappers[0]))
+#define N_WRAPPERS (sizeof(s_wrappers) / sizeof(s_wrappers[0]))
 
 #define MAX_FORMATS 32
-static const format_t *g_all[MAX_FORMATS];
-static int g_n_all;
+static const format_t *s_all[MAX_FORMATS];
+static int s_n_all;
 
 static void table_fill(void) {
     for (size_t i = 0; i < N_WRAPPERS; i++)
-        g_all[g_n_all++] = g_wrappers[i];
+        s_all[s_n_all++] = s_wrappers[i];
 }
 
 // The wrappers, once: the emulator thread and an I/O worker may both be the
@@ -133,17 +133,17 @@ static void table_init(void) {
 // Namespace formats register at start-up, before any detection runs.
 void format_register(const format_t *f) {
     table_init();
-    for (int i = 0; i < g_n_all; i++)
-        if (strcmp(g_all[i]->name, f->name) == 0)
+    for (int i = 0; i < s_n_all; i++)
+        if (strcmp(s_all[i]->name, f->name) == 0)
             return;
-    if (g_n_all < MAX_FORMATS)
-        g_all[g_n_all++] = f;
+    if (s_n_all < MAX_FORMATS)
+        s_all[s_n_all++] = f;
 }
 
-static struct ns *(*g_wrapper_ns)(source_t *src, const char *format);
+static struct ns *(*s_wrapper_ns)(source_t *src, const char *format);
 
 void format_set_wrapper_namespace(struct ns *(*open)(source_t *src, const char *format)) {
-    g_wrapper_ns = open;
+    s_wrapper_ns = open;
 }
 
 // ============================================================================
@@ -166,9 +166,9 @@ void format_probe_free(format_probe_t *p) {
 
 const format_t *format_detect(const format_probe_t *p, format_kind_t kind) {
     table_init();
-    for (int i = 0; i < g_n_all; i++)
-        if (g_all[i]->kind == kind && g_all[i]->detect(p))
-            return g_all[i];
+    for (int i = 0; i < s_n_all; i++)
+        if (s_all[i]->kind == kind && s_all[i]->detect(p))
+            return s_all[i];
     return NULL;
 }
 
@@ -262,8 +262,8 @@ struct ns *format_open_namespace(source_t *data, source_t *rsrc, const char **fo
     }
     // A wrapper around a file that is no tree: the wrapper is the tree, its
     // one file inside (an application in a .bin, a document in a .hqx).
-    if (!ns && u.peeler_outer && g_wrapper_ns) {
-        ns = g_wrapper_ns(u.peeler_outer, u.peeler_format);
+    if (!ns && u.peeler_outer && s_wrapper_ns) {
+        ns = s_wrapper_ns(u.peeler_outer, u.peeler_format);
         if (ns && format)
             *format = u.peeler_format;
     }
@@ -283,7 +283,7 @@ bool format_is_namespace(source_t *data, source_t *rsrc) {
     const format_t *w = format_detect(&p, GS_FMT_WRAPPER);
     bool yes = false;
     if (w)
-        yes = is_peeler_wrapper(w) ? g_wrapper_ns != NULL : true;
+        yes = is_peeler_wrapper(w) ? s_wrapper_ns != NULL : true;
     else
         yes = format_detect(&p, GS_FMT_NAMESPACE) != NULL;
     format_probe_free(&p);

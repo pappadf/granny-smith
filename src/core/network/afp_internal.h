@@ -87,9 +87,8 @@ typedef struct {
 } afp_session_set_t;
 
 // One shared directory, published as an AFP volume.  The share table and the
-// server's volume table used to be separate mirrors of each other; they are
-// one structure now, so a volume's identity, its catalog and its desktop
-// database have a single home.
+// server's volume table are this one structure, so a volume's identity, its
+// catalog and its desktop database have a single home.
 typedef struct {
     bool in_use;
     uint16_t vol_id; // stable, monotonically assigned
@@ -219,12 +218,12 @@ bool afp_stat_path(vol_t *vol, const char *rel, struct stat *st);
 // The parameters of one file or directory at `pbase`, as the bitmap selects
 // them: the fixed fields, then the names -- `rel`'s last element, or the
 // volume's name for its root -- padded to an even offset.  The one writer for
-// every reply that carries them.  Returns the end offset, or -1 if it does not
+// every reply that carries them.  Returns the end offset, or a negative errno if it does not
 // fit in `out_max`.
 int afp_emit_params(bool is_dir, vol_t *vol, const char *rel, const struct stat *st, uint16_t bm, uint8_t *out,
                     int pbase, int out_max);
 // One result record of FPEnumerate or FPCatSearch at `w`: StructLength(1),
-// FileDir flag(1), then afp_emit_params.  Returns the offset after it, or -1
+// FileDir flag(1), then afp_emit_params.  Returns the offset after it, or a negative errno
 // if it does not fit -- in `out_max`, or in StructLength's one byte.
 int afp_emit_record(bool is_dir, vol_t *vol, const char *rel, const struct stat *st, uint16_t bm, uint8_t *out, int w,
                     int out_max);
@@ -242,7 +241,7 @@ typedef struct {
     int len;
     uint8_t bytes[255];
 } afp_path_t;
-// Read PathType + pathname at `pos`: the position after it, or -1 (ParamErr)
+// Read PathType + pathname at `pos`: the position after it, or a negative errno (ParamErr)
 // for a path type other than 1 or 2 or a length past the request.
 int afp_read_path(const uint8_t *in, int in_len, int pos, afp_path_t *out);
 // Resolve `path` below `base_rel` into a volume-relative host path.  An element

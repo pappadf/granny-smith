@@ -513,7 +513,7 @@ it by name (§4.4).
    Software, 2000) and manifest; the archived raw disc image
    (`beos-5.0.3-professional-gobe.bin`, 772,302,720 bytes, MD5
    `FFFB618C7A48EA2091CB554E51DCF59D`, verified against the manifest) and cue sheet.
-2. The recorded BeOS release-media survey: the sector-level disc structure (Mode1/2352 raw,
+2. The release disc image [1], read: the sector-level disc structure (Mode1/2352 raw,
    328,360 sectors; the three-track table with start LBAs 0 / 48,658 / 207,528 and frame
    counts 48,658 / 158,870 / 120,832; track 1's hybrid ISO9660+HFS volume `BeOS_Tools` with
    its master directory block at byte offset 1024 of LBA 0 and no Apple partition map; track

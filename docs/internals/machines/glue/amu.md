@@ -8,23 +8,7 @@ this page is how the emulator models it.  The Address Management Unit is
 `src/machines/glue/amu.c`; the three profiles live in
 `src/machines/glue/iix.c` beside the IIx, whose board they share.
 
-## 1. Source layout
-
-| File | Holds |
-|---|---|
-| `src/machines/glue/iix.c` | the IIx and the three Macintosh II profiles (`GLUE_II_PROFILE_COMMON`, the six-slot table `GLUE_SIX_SLOTS`), the `macii_board` / `maciifdhd_board` hooks: VIA2 PB3 to the AMU, the PA6 strap, the memory-layout tail |
-| `src/machines/glue/amu.h`, `amu.c` | the AMU: its 24-bit translation (`amu_translate24`), its claim of the 24-bit window and its `cpu_decode` |
-| `src/machines/glue/glue.c` | the GLUE family every member builds through; it picks the floppy chip from `glue_board_t.iwm`, gives the board its AMU child (`machine.board.amu`, class `glue_amu`) on a 68020 board with no 851 |
-| `src/core/memory/memory.c` | claims and `decode_claim_t.cpu_decode`, the run-time address mask and bus-error window |
-| `src/core/peripherals/nubus/nubus.c` | the slots' decode, and the Mode-24 slot window the AMU answers in 32-bit mode |
-
-Nothing in the CPU knows about the Macintosh II.  The 68020 core and the
-851 are the CPU's ([cpu_68020.md](../../core/cpu/cpu_68020.md)):
-the CPU makes its MMU (`machine.cpu.mmu`) from the profile: a 68020 board
-with `mmu_kind = MMU_NONE` has none, so coprocessor ID 0 answers nothing,
-and `MMU_68851` an 851.
-
-## 2. A model is a profile
+## 1. Responsibilities & design
 
 The three models differ from the IIx, and from each other, only in data:
 
@@ -45,7 +29,25 @@ the machine's checkpoint depends on (the 851's registers follow the 68030's
 in the PMMU's block, `machine.cpu.mmu`, `pmmu_life` in `cpu.c`), and the
 model is what the checkpoint's description names.
 
-## 3. The AMU
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/machines/glue/iix.c` | the IIx and the three Macintosh II profiles (`GLUE_II_PROFILE_COMMON`, the six-slot table `GLUE_SIX_SLOTS`), the `macii_board` / `maciifdhd_board` hooks: VIA2 PB3 to the AMU, the PA6 strap, the memory-layout tail |
+| `src/machines/glue/amu.h`, `amu.c` | the AMU: its 24-bit translation (`amu_translate24`), its claim of the 24-bit window and its `cpu_decode` |
+| `src/machines/glue/glue.c` | the GLUE family every member builds through; it picks the floppy chip from `glue_board_t.iwm`, gives the board its AMU child (`machine.board.amu`, class `glue_amu`) on a 68020 board with no 851 |
+| `src/core/memory/memory.c` | claims and `decode_claim_t.cpu_decode`, the run-time address mask and bus-error window |
+| `src/core/peripherals/nubus/nubus.c` | the slots' decode, and the Mode-24 slot window the AMU answers in 32-bit mode |
+
+Nothing in the CPU knows about the Macintosh II.  The 68020 core and the
+851 are the CPU's ([cpu_68020.md](../../core/cpu/cpu_68020.md)):
+the CPU makes its MMU (`machine.cpu.mmu`) from the profile: a 68020 board
+with `mmu_kind = MMU_NONE` has none, so coprocessor ID 0 answers nothing,
+and `MMU_68851` an 851.
+
+## 3. Behaviour/algorithms
+
+The AMU ([macii.md](../../../reference/machines/glue/macii.md)):
 
 ### 3.1 The mode line
 

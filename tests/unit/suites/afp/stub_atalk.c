@@ -67,7 +67,7 @@ void atalk_nbp_withdraw(atalk_nbp_entry_t **entry) {
 
 // rename() as the server sees it (the suite links with --wrap=rename).  With
 // stub_refuse_dir_rename set, a directory is refused as WasmFS's OPFS backend
-// refuses it, which renames files only (S1018-23).
+// refuses it, which renames files only.
 #include <errno.h>
 #include <sys/stat.h>
 

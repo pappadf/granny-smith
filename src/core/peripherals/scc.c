@@ -673,9 +673,9 @@ static bool rx_push(scc_channel_t *ch, uint8_t value) {
 // Enqueue a frame into the pending receive queue
 static int rx_queue_enqueue(scc_channel_t *ch, const uint8_t *buf, size_t len) {
     if (!ch || !buf || len == 0 || len > SDLC_MAX_FRAME)
-        return -1;
+        return -EINVAL;
     if (ch->pending_rx.count >= RX_PENDING_QUEUE_DEPTH)
-        return -1;
+        return -EINVAL;
     int slot = ch->pending_rx.head;
     memcpy(ch->pending_rx.frames[slot].buf, buf, len);
     ch->pending_rx.frames[slot].len = len;
@@ -831,8 +831,8 @@ static uint8_t rr8(scc_channel_t *ch) {
     // full-duplex channels" -- and a bare guest can put bytes in channel A's
     // receive buffer in four register writes: WR14 |= $10 for internal
     // loopback, write WR8 (the byte lands in ch[0].rx.buf), WR14 &= ~$10,
-    // then WR4 to select SDLC.  A script's scc.a.receive() does the same.
-    // This used to be `assert(ch->index == 1)` below.
+    // then WR4 to select SDLC.  A script's scc.a.receive() does the same, so
+    // channel A here is not an assertion.
     //
     // Whatever is in that buffer arrived as plain bytes, so reading it as
     // async is the right answer for it; only the framing is missing.  That
@@ -1162,7 +1162,7 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     // the only place an emulated serial console's text survives.  A byte sent in
     // local loopback stays on the chip: the IIci ROM's start-up self-test
     // sends 255 bytes that way, and a printer on the port printed them as two
-    // pages of garbage at every boot (S1018-11).
+    // pages of garbage at every boot.
     bool on_line = !(c->wr[14] & 0x10);
     if (on_line && ASYNC_MODE(c))
         port_tx_byte(c->scc, c->index, value);
@@ -1616,7 +1616,7 @@ int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len) {
     if (diverted(scc)) {
         if (len < 3 || len > SDLC_MAX_FRAME) {
             LOG_OBJ(scc->object, 1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
-            return -1;
+            return -EINVAL;
         }
         scc->divert->rx_frame(scc->divert_ctx, buf, len);
         return 0;
@@ -1640,16 +1640,16 @@ int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len) {
     if (!SDLC_MODE(ch)) {
         LOG_OBJ(scc->object, 1, "scc_sdlc_send: channel B left SDLC mode before the frame went out; dropping len=%zu",
                 len);
-        return -1;
+        return -EINVAL;
     }
     if (len < 3 || len > SDLC_MAX_FRAME) {
         LOG_OBJ(scc->object, 1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
-        return -1;
+        return -EINVAL;
     }
 
     if (rx_queue_enqueue(ch, buf, len) != 0) {
         LOG_OBJ(scc->object, 1, "scc:rx queue full dropping len=%zu", len);
-        return -1;
+        return -ENOSPC;
     }
 
     if (scc_should_log(3)) {
@@ -2104,15 +2104,9 @@ void scc_checkpoint(scc_t *restrict scc, checkpoint_t *checkpoint) {
 // The root object's instance_data is the scc_t* (lifetime is tied to
 // scc_init / scc_delete).  Each CHANNEL object's instance_data is its own
 // `&scc->ch[i]`, which carries both `index` and a back-pointer to the chip,
-// so one shared member table serves both children.
-//
-// It used to be two tables, one per channel, with the index encoded in each
-// member's `user_data` -- and a comment saying a shared table "would need
-// per-instance member data, which the substrate intentionally avoids".  That
-// reasoning was wrong, and worth correcting rather than deleting, because it
-// would have taught the next multi-instance object the same thing:
-// per-OBJECT instance_data has always existed -- it is the second argument
-// to object_new -- and it is the right place for "which instance am I".
+// so one shared member table serves both children: per-OBJECT instance_data
+// -- the second argument to object_new -- is the right place for "which
+// instance am I", not a per-member `user_data` and a table per instance.
 // `user_data` is per-MEMBER, which is why using it forced a second table and
 // a pair of thunks per method, and why the two tables could silently drift
 // apart.
@@ -2165,11 +2159,6 @@ static DEF_METHOD(scc_method_reset) {
 // exposed for now — the three things existing code already encapsulates
 // (`scc_channel_*`). Heavier per-channel views (BRG, baud, sync mode) can land
 // later once a real consumer needs them.
-
-static DEF_GETTER(scc_ch_attr_index) {
-    scc_channel_t *c = ch_from(self);
-    return val_int(c ? c->index : 0);
-}
 
 static DEF_GETTER(scc_ch_attr_dcd) {
     scc_channel_t *c = ch_from(self);
@@ -2296,7 +2285,7 @@ static DEF_METHOD(scc_ch_method_receive) {
 
 // Drain this channel's transmit capture and return it as text — the mirror of
 // `receive`, and the reason it exists: a guest serial console (MkLinux's
-// `console=ttya`, Copland's loader) could previously only be read by turning on
+// `console=ttya`, Copland's loader) is otherwise readable only by turning on
 // the `z8530` class's log and reassembling hex bytes by eye.  A drain hands the
 // same text to the script, so serial output becomes an assertion.
 //
@@ -2354,7 +2343,7 @@ static const member_t scc_ch_members[] = {
     {.kind = MK_ATTR,
      .name = "index",
      .doc = "Channel number: 0 = channel A (modem port), 1 = channel B (printer port)",
-     .attr = {.type = VK_INT, .get = scc_ch_attr_index}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(scc_channel_t, index)}},
     {.kind = MK_ATTR,
      .name = "dcd",
      .doc = "State of this channel's DCD input — on a Mac it is wired to the mouse/disk interrupt, not a modem",

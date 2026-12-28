@@ -134,11 +134,9 @@ struct nubus_slot_decl;
 // m68k_board_io_install
 // instead of each carrying its own copy of the same four assignments.
 //
-// Keeping it in one struct also keeps its documentation in one place.  The
-// io_unmapped_read note below is load-bearing and was previously written out
-// here while the other two descriptors said only "unmapped-read value inside
-// the island", so a reader of mcu.h or av.h had no way to know the field
-// mattered.
+// Keeping it in one struct also keeps its documentation in one place (the
+// io_unmapped_read note below is load-bearing for every descriptor that
+// embeds it).
 typedef struct m68k_board_desc {
     const char *chipset; // "GLUE" / "MDU+RBV" / "OSS+FMC" (tracing/diagnostics)
     uint32_t rom_base, rom_end; // MMU ROM window (GLUE $40000000-$50000000; MDU/OSS differ)

@@ -13,10 +13,9 @@
 // the machine free-runs under the real RAF loop (scheduler_main_loop) in the
 // `live` (Real) mode — host-paced VBLs, one frame-unit per vsync. NO
 // scheduler stop, NO fixed budget, NO rtc pin, NO faster speed. Nothing
-// that could paper over a real-time-only failure. 8bpp DID hang here
-// historically while 1bpp didn't (the f_trap demand-page retry mis-detected
-// as a double bus fault under RAF cadence — memory
-// project_iifx_aux_8bpp_scc_iop_hang); the fixed-budget tests masked it.
+// that could paper over a real-time-only failure (an f_trap demand-page
+// retry mis-detected as a double bus fault under RAF cadence hangs 8bpp but
+// not 1bpp, and fixed-budget tests cannot see it).
 //
 // The only "assertion" is: the machine must reach the A/UX login. We detect
 // that with the core's own bitwise framebuffer compare (machine.screen.match)

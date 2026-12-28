@@ -22,7 +22,7 @@
 -- slot: socket A1 is device 13, so bit 13 -> LE $00002000 -> $00200000.
 
 -- --- Expansion-ROM identification, before anything is seated. ---------------
--- Identity is made of standard fields only (#186): the PCI Data Structure's
+-- Identity is made of standard fields only: the PCI Data Structure's
 -- vendor and device ids say which card, the IEEE 1275 FCode header's own
 -- checksum which programming of its ROM -- "vvvv-dddd-cccc".  No filename is
 -- ever inspected.  The two catalogued programmings of this card share the
@@ -177,8 +177,8 @@ assert(machine.screen.source.stride == 640, "linebytes $280 — CRTC_PITCH x 8 x
 assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 8, "screen.source resolves to the card's framebuffer")
 
 -- framebuffer.base is the guest physical address of the first displayed
--- byte -- the aperture's BAR0 base plus CRTC_OFFSET x 8 ($200), not the bare
--- VRAM offset it used to be -- and the byte there IS the top-left pixel:
+-- byte -- the aperture's BAR0 base plus CRTC_OFFSET x 8 ($200), not a bare
+-- VRAM offset -- and the byte there IS the top-left pixel:
 -- replacing it changes that pixel and neither its neighbour nor row 1.
 local FB = machine.board.pci_bridge[0].slot[1].card.framebuffer.base
 assert(FB == machine.board.pci_bridge[0].slot[1].card.config.bar[0].base + 0x200, F"framebuffer.base ${FB:08x} is not BAR0 + the CRTC offset")
@@ -355,10 +355,9 @@ assert((machine.memory.peek.l(0xF300002C) & 0x00008000) == 0, "acknowledging at 
 assert((machine.memory.peek.l(0x817FFC18) & 0x02000000) ~= 0, "and the acknowledge must not clear CRTC_VBLANK_INT_EN")
 
 -- --- 5-6-5 is a real mode (PIXEL_16BPP_565). --------------------------------
--- CRTC_PIX_WIDTH = 4 selects 5,6,5 — a depth this chip supports, Mac OS
--- never selects, and the model used to refuse ("keeping the previous
--- mode").  The Voodoo2's framebuffer is natively 5-6-5, so display.h now
--- has the format and the refusal became a mode.  Program a small raster
+-- CRTC_PIX_WIDTH = 4 selects 5,6,5 — a depth this chip supports and Mac OS
+-- never selects (display.h has the format, which the Voodoo2's framebuffer
+-- uses natively).  Program a small raster
 -- through the register alias, fill it with a synthetic pattern, and pin
 -- the whole path against fixtures make-fixtures.py expands INDEPENDENTLY
 -- from the documented rules: 5 bits replicate their top 3, the 6-bit

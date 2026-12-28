@@ -5,7 +5,7 @@
 #                 image named b"Syst\x8fme.dsk" (0x8F is "è")
 #   utf8.zip   -- a zip whose one member is named "Café" in UTF-8 (Python
 #                 sets the UTF-8 flag)
-# The StuffIt layout is sit.md §5, as archive-confined/make_archive.py and
+# The StuffIt layout is stuffit.md §5, as archive-confined/make_archive.py and
 # tests/unit/suites/peeler (build_sit5) lay it out.
 # Usage: make_fixtures.py <floppy.dsk> <out-dir>
 

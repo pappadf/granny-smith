@@ -6,11 +6,10 @@
 // exercise the same patterns the real `math` object uses
 // (close/abs/min/max), and drive them via node_call.
 //
-// `math2.poly` covers the VK_ANY result slot (issue #106): a method
-// whose result kind follows its argument, the shape
-// debug.mac.globals.read has. These tests only bite in an
-// assertion-enabled build — node_call's return-kind assert is what
-// used to abort the process on the VK_BYTES branch.
+// `math2.poly` covers the VK_ANY result slot: a method whose result kind
+// follows its argument, the shape debug.mac.globals.read has. These tests
+// only bite in an assertion-enabled build, where node_call's return-kind
+// assert would abort the process on a mis-declared slot.
 
 #include "object.h"
 #include "status.h"
@@ -197,7 +196,7 @@ TEST(test_zero_arg_method_call_explicit) {
     object_root_reset();
 }
 
-// === Polymorphic (VK_ANY) result slot — issue #106 =========================
+// === Polymorphic (VK_ANY) result slot ======================================
 
 TEST(test_variant_result_uint_branch) {
     install_math2();
@@ -214,9 +213,8 @@ TEST(test_variant_result_uint_branch) {
 
 TEST(test_variant_result_bytes_branch) {
     install_math2();
-    // The regression: a VK_BYTES result from a slot that also yields
-    // VK_UINT used to trip node_call's return-kind assertion and abort
-    // the process (debug.mac.globals.read "KeyMap").
+    // A VK_BYTES result from a slot that also yields VK_UINT must pass
+    // node_call's return-kind assertion (debug.mac.globals.read "KeyMap").
     node_t n = object_resolve(object_root(), "math2.poly");
     ASSERT_TRUE(node_valid(n));
     value_t sixteen = val_int(16);
@@ -380,7 +378,7 @@ TEST(test_grouped_slot_cannot_be_skipped) {
 
 // A rest slot takes any number of trailing arguments -- up to the
 // validator's scratch capacity (OBJ_VALIDATE_MAX_ARGS, 16).  One more is an
-// error; it used to be written past the end of that stack scratch.
+// error, never written past the end of that stack scratch.
 static value_t rest_count_fn(struct object *self, const member_t *m, int argc, const value_t *argv) {
     (void)self;
     (void)m;

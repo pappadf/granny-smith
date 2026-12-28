@@ -27,14 +27,12 @@
 //    describe the triplet and the advance, not a per-byte store, and Ariel
 //    lists the mid-triplet address write as unestablished (its section 6).
 //    A partial entry followed by an address write is therefore dropped,
-//    never half-stored -- the renderer cannot see a mixed colour.  Several
-//    ports used to store each byte as it arrived (Mac II Video Card,
-//    Mach64, Cirrus, Control, Ariel, CIVIC); a guest that writes whole
-//    entries sees no difference.
+//    never half-stored -- the renderer cannot see a mixed colour.  A guest
+//    that writes whole entries sees no difference from a per-byte store.
 //  - Reads ADVANCE: each data read returns the next component of the entry
 //    at the read index, and after the last component the read index moves
-//    on, exactly as a write run does.  (DAFB and RBV used to step only the
-//    phase, so a run-read returned its first entry over and over.)  Reads
+//    on, exactly as a write run does, so a run-read walks the CLUT rather
+//    than returning its first entry over and over.  Reads
 //    come from the stored entry; a pending write's components are not
 //    readable.  A `peek` reports what the next read returns and moves
 //    nothing.

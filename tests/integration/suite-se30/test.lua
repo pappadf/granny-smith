@@ -16,9 +16,9 @@
 --   se30-75-hd       **SE/30 x 7.5**: prepared 7.5 image over SCSI —
 --                    absorbs se30-scsi's HD-boot coverage (16 MB)
 --   se30-75-hd-accel the 7.5 boot at a pinned accelerated 4x: System 7's
---                    blind 5380 writes at "Faster" (E4-09, E3-08)
+--                    blind 5380 writes at "Faster"
 --   se30-hd-cd-startup the 7.5 disk boots, not the bootable CD beside it:
---                    the startup-drive wait follows the startup bay (E4-09)
+--                    the startup-drive wait follows the startup bay
 --   se30-75-hd-addr32  the same boot in 32-bit mode (MODE32): the frame
 --                    buffer at the slot-$E base $FE000000
 --   se30-71-hd-addr32  7.1 + 32-bit enabler in 32-bit mode: the vSyncEnA
@@ -72,9 +72,8 @@ end
 
 -- ---- se30-608-fd ------------------------------------------------------------
 -- The direct-SWIM transport row (800K GCR straight off the SWIM, no IOP
--- in the path) — moved here from boot-matrix, which keeps only its Plus
--- and IIcx rows. The Universal ROM's ~13 s drive-discovery wait is skipped
--- by the machine's own PRAM (no KeyMap poke any more).
+-- in the path). The Universal ROM's ~13 s drive-discovery wait is skipped
+-- by the machine's own PRAM.
 local function row_se30_608_fd()
     machine.boot{model = "se30", ram = 2048, rom = vars.ROM}
     machine.floppy.drive[0].insert(ssw_608)
@@ -171,10 +170,9 @@ end
 -- ---- se30-75-hd-accel --------------------------------------------------------
 -- The 7.5 boot at a pinned accelerated 4x (the web's "Faster" runs the SE/30
 -- at up to 8x).  System 7 writes through the GLUE's pseudo-DMA window blind,
--- and the 5380 used to drop the bytes that reached it while the target was
--- still settling into DATA OUT -- which, with the CPU accelerated, was the
--- first bytes of every block: the volume was damaged and the boot failed
--- (E4-09, E3-08).  A clean DSErrCode and the Finder are the assertion.
+-- so the 5380 must keep the bytes that reach it while the target is still
+-- settling into DATA OUT -- with the CPU accelerated, the first bytes of
+-- every block.  A clean DSErrCode and the Finder are the assertion.
 local function row_se30_75_hd_accel()
     -- The pacing is the host's and outlives the machine: put it back for the
     -- rows after this one, pass or fail.
@@ -198,7 +196,7 @@ local function row_se30_75_hd_accel()
 end
 
 -- ---- se30-hd-cd-startup ------------------------------------------------------
--- "Start up from" the hard disk with a bootable CD in the drive (E4-09): the
+-- "Start up from" the hard disk with a bootable CD in the drive: the
 -- IIx-family ROM reads block 0 of each SCSI ID once, the power-on UNIT
 -- ATTENTION fails that read on the disk, and only the Start Manager's
 -- startup-drive wait retries it.  The RTC is built with that wait off (PRAM
@@ -225,9 +223,9 @@ end
 -- The 7.5 boot with the configuration's addressing option at 32-bit (MODE32
 -- on the image).  In 32-bit mode the Slot Manager puts the frame buffer at the
 -- slot-$E base -- the video sResource's MinorBaseOS is 0, so ScrnBase is
--- $FE008040, where in 24-bit mode it is $FEE08040.  The VRAM used to decode
--- only at $FEE00000, so the machine booted to a Finder no one could see: a
--- gray screen to the end.
+-- $FE008040, where in 24-bit mode it is $FEE08040, so the VRAM decodes at
+-- both (at $FEE00000 alone, the machine would boot to a Finder no one could
+-- see).
 local function row_se30_75_hd_addr32()
     machine.boot{model = "se30", ram = 16384, rom = vars.ROM, config = "{\"options\":{\"addressing\":\"32\"}}"}
     machine.rtc.time = 3000000000
@@ -245,9 +243,9 @@ end
 -- ---- se30-71-hd-addr32 -----------------------------------------------------
 -- 7.1 with the 32-bit enabler, 32-bit addressing on.  The ROM boots 24-bit;
 -- the enabler closes the video driver (which leaves VIA1 PB6, vSyncEnA, high)
--- and restarts the machine in 32-bit mode.  The slot-$E vSync request used to
--- be raised every VBL whatever PB6 said, so one landing in that window found
--- no handler in SlotQDT: SysError 51 and a Sad Mac 0000000F/00000033.  The
+-- and restarts the machine in 32-bit mode.  The slot-$E vSync request
+-- follows PB6: raised every VBL regardless, one landing in that window would
+-- find no handler in SlotQDT (SysError 51, a Sad Mac 0000000F/00000033).  The
 -- window is timing-sensitive -- any logpoint or breakpoint single-steps the
 -- run and dodges it -- so this row deliberately runs without one.
 local function row_se30_71_hd_addr32()

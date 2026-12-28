@@ -21,7 +21,7 @@ shell.run("ls")
 assert(not gs.ok(function() shell.run(F"cd ${dir}/nosuch") end), "cd refuses a missing directory")
 
 -- cp, mv and rm resolve a relative path against the current directory, as
--- mkdir and ls do, and say when they fail (E8-07).
+-- mkdir and ls do, and say when they fail.
 files.create(dir .. "/a.txt", "floppy", "400K")
 shell.run("cp a.txt b.txt")
 assert(files.path_exists(dir .. "/b.txt"), "cp writes a relative destination in the current directory")
@@ -52,7 +52,7 @@ for _, c in ipairs(shell.command.list()) do
     end
 end
 assert(found, "ll is listed")
--- A list of maps with the same keys prints as a table (E8-08); run.sh
+-- A list of maps with the same keys prints as a table; run.sh
 -- checks the lines between the markers.
 print("=== LIST")
 shell.run("ll")

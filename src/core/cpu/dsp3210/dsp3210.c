@@ -22,6 +22,7 @@
 #include "dsp3210.h"
 #include "dsp3210_fields.h"
 
+#include <errno.h>
 #include <math.h>
 #include <string.h>
 
@@ -376,7 +377,7 @@ static int32_t chip_window_off(const dsp3210_t *s, uint32_t addr) {
     uint32_t off = addr - base;
     if (off < 0x10000u)
         return (int32_t)off;
-    return -1;
+    return -EINVAL;
 }
 
 static uint8_t *mem_ptr(dsp3210_t *s, uint32_t addr) {
@@ -395,12 +396,12 @@ static int raw_access(dsp3210_t *s, uint32_t addr, int size, uint32_t *inout, in
     int big = (s->pcw >> 8) & 1, i;
     uint32_t v = write ? *inout : 0;
     if (addr & (uint32_t)(size - 1))
-        return -1;
+        return -EINVAL;
     for (i = 0; i < size; i++) {
         int shift = 8 * (big ? size - 1 - i : i);
         uint8_t *p = mem_ptr(s, addr + (uint32_t)i);
         if (!p)
-            return -1;
+            return -EINVAL;
         if (write)
             *p = (uint8_t)(v >> shift);
         else
@@ -481,7 +482,7 @@ static int mem_read_raw(dsp3210_t *s, uint32_t addr, int size, uint32_t *out) {
     uint32_t base = (s->pcw & (1u << 10)) ? 0u : 0x50030000u;
     if (addr & (uint32_t)(size - 1)) { /* [IM §7.5, address error] */
         if (take_error(s, DSP3210_VEC_AERR))
-            return -1;
+            return -EINVAL;
         addr &= ~(uint32_t)(size - 1);
     }
     /* the on-chip window decodes inside the core, before any hook
@@ -493,7 +494,7 @@ static int mem_read_raw(dsp3210_t *s, uint32_t addr, int size, uint32_t *out) {
             return 0;
         if (raw_access(s, addr, size, out, 0)) {
             take_error(s, DSP3210_VEC_BUSERR);
-            return -1;
+            return -EINVAL;
         }
         return 0;
     }
@@ -501,13 +502,13 @@ static int mem_read_raw(dsp3210_t *s, uint32_t addr, int size, uint32_t *out) {
         *out = s->read_fn(s->hook_ctx, addr, size, &fault);
         if (fault) {
             take_error(s, DSP3210_VEC_BUSERR);
-            return -1;
+            return -EINVAL;
         }
         return 0;
     }
     if (raw_access(s, addr, size, out, 0)) {
         take_error(s, DSP3210_VEC_BUSERR);
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -517,7 +518,7 @@ static int mem_write(dsp3210_t *s, uint32_t addr, int size, uint32_t val) {
     uint32_t base = (s->pcw & (1u << 10)) ? 0u : 0x50030000u;
     if (addr & (uint32_t)(size - 1)) {
         if (take_error(s, DSP3210_VEC_AERR))
-            return -1;
+            return -EINVAL;
         addr &= ~(uint32_t)(size - 1); /* see mem_read */
     }
     if (chip_window_off(s, addr) >= 0) {
@@ -526,7 +527,7 @@ static int mem_write(dsp3210_t *s, uint32_t addr, int size, uint32_t val) {
             return 0;
         if (raw_access(s, addr, size, &val, 1)) {
             take_error(s, DSP3210_VEC_BUSERR);
-            return -1;
+            return -EINVAL;
         }
         return 0;
     }
@@ -534,13 +535,13 @@ static int mem_write(dsp3210_t *s, uint32_t addr, int size, uint32_t val) {
         s->write_fn(s->hook_ctx, addr, val, size, &fault);
         if (fault) {
             take_error(s, DSP3210_VEC_BUSERR);
-            return -1;
+            return -EINVAL;
         }
         return 0;
     }
     if (raw_access(s, addr, size, &val, 1)) {
         take_error(s, DSP3210_VEC_BUSERR);
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -550,11 +551,11 @@ static int mem_write(dsp3210_t *s, uint32_t addr, int size, uint32_t val) {
  * reference rigs fell through to flat memory; the AV glue has none). */
 static int safe_read(dsp3210_t *s, uint32_t addr, int size, uint32_t *out) {
     if (addr & (uint32_t)(size - 1))
-        return -1;
+        return -EINVAL;
     if (chip_window_off(s, addr) < 0 && s->read_fn) {
         int fault = 0;
         *out = s->read_fn(s->hook_ctx, addr, size, &fault);
-        return fault ? -1 : 0;
+        return fault ? -EFAULT : 0;
     }
     return raw_access(s, addr, size, out, 0);
 }
@@ -1265,7 +1266,7 @@ static int da_read(dsp3210_t *s, unsigned f, int size, da_opnd *o) {
     o->maddr = s->r[p];
     o->preg = p;
     if (mem_read(s, s->r[p], size, &o->raw))
-        return -1;
+        return -EINVAL;
     da_postmod(s, p, i, size);
     return 0;
 }
@@ -1287,7 +1288,7 @@ static int da_store_z_through_y(dsp3210_t *s, unsigned z, int size, uint32_t val
         return 0; /* no memory operand to store through */
     da_store_shadow(s, y->maddr, size);
     if (mem_write(s, y->maddr, size, val))
-        return -1;
+        return -EINVAL;
     da_postmod(s, y->preg, i, size);
     return 0;
 }
@@ -1298,7 +1299,7 @@ static int da_write(dsp3210_t *s, unsigned f, int size, uint32_t val) {
         return 0; /* no write */
     da_store_shadow(s, s->r[p], size);
     if (mem_write(s, s->r[p], size, val))
-        return -1;
+        return -EINVAL;
     da_postmod(s, p, i, size);
     return 0;
 }

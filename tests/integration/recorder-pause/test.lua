@@ -44,7 +44,7 @@ for _, r in ipairs(rates) do
 end
 recorder.rate = "full"
 
--- Where a given path goes (E3-10): a folder that does not exist is an error,
+-- Where a given path goes: a folder that does not exist is an error,
 -- not made on the way; with no default directory (headless) a relative path
 -- starts at the current directory.
 assert(not gs.ok(function() recorder.start(F"${vars.WORK_DIR}/no-such-dir/x.mkv") end), "a missing folder is refused")

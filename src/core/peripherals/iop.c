@@ -126,7 +126,7 @@ void iop_complete_xmt(iop_t *iop, int slot) {
 //
 // FNV-1a 32-bit hash of the 64 KB image after RUN-bit 0→1.  Compared
 // against the behaviour table's expected_fnv1a; mismatches are logged.
-// Used to detect "wrong ROM" or "we accidentally model an image that
+// It detects "wrong ROM" or "we accidentally model an image that
 // doesn't match what the host is loading" situations early.
 // ============================================================================
 
@@ -475,13 +475,7 @@ void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint) {
 // === The IOP as an object ======================================================
 
 // The IOP's lifecycle: its block, saved and loaded over it as built.
-static void iop_life_save(void *self, checkpoint_t *cp) {
-    iop_checkpoint((iop_t *)self, cp);
-}
-static void iop_life_load(void *self, checkpoint_t *cp) {
-    iop_load((iop_t *)self, cp);
-}
-static const object_life_t iop_life = {.save = iop_life_save, .load = iop_life_load};
+OBJECT_LIFE_SAVE_LOAD(iop_life, iop_t, iop_checkpoint, iop_load);
 
 const class_desc_t iop_scc_class = {
     .name = "iop_scc",

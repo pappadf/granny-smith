@@ -3,9 +3,9 @@
 
 // sit15.c
 // StuffIt method 15, "Arsenic" (see codec.h).  Format notes:
-// src/peeler/docs/sit15.md.
+// docs/reference/formats/stuffit-method15.md.
 //
-// The Arsenic format is a block-based pipeline (sit15.md § 2 "Compression
+// The Arsenic format is a block-based pipeline (stuffit-method15.md § 2 "Compression
 // Pipeline Overview"):
 //   Arithmetic decode → Zero-RLE expand → MTF invert → Inverse BWT
 //     → Randomization de-scramble → Final RLE expand
@@ -19,7 +19,7 @@
 #include <stdlib.h>
 
 // ============================================================================
-// Bitstream Reader — sit15.md §3.1 "Byte-to-Bit Extraction"
+// Bitstream Reader — stuffit-method15.md §3.1 "Byte-to-Bit Extraction"
 // ============================================================================
 //
 // MSB-first: the framework's msb_* reader.
@@ -35,7 +35,7 @@ static uint32_t bs_read(arsenic_state *s, int n);
 static uint32_t bs_read_long(arsenic_state *s, int n);
 
 // ============================================================================
-// Adaptive Probability Model — sit15.md §4.1 "Probability Model"
+// Adaptive Probability Model — stuffit-method15.md §4.1 "Probability Model"
 // ============================================================================
 
 #define MODEL_MAX_SYMS 128
@@ -82,7 +82,7 @@ static void model_bump(prob_model *m, int idx) {
 }
 
 // ============================================================================
-// Arithmetic Decoder — sit15.md §4.2 "Decoder State", §4.3 "Decoding One Symbol"
+// Arithmetic Decoder — stuffit-method15.md §4.2 "Decoder State", §4.3 "Decoding One Symbol"
 // ============================================================================
 
 #define AC_PREC 26
@@ -96,7 +96,7 @@ typedef struct {
 } ac_state;
 
 // ============================================================================
-// Move-To-Front Table — sit15.md §6.3 "Move-To-Front Decode"
+// Move-To-Front Table — stuffit-method15.md §6.3 "Move-To-Front Decode"
 // ============================================================================
 
 // MTF table mapping decoder indices back to byte values.
@@ -120,10 +120,10 @@ static uint8_t mtf_decode(mtf_table *m, int idx) {
 }
 
 // ============================================================================
-// Randomization Table — sit15.md §9.3 "Randomization Table"
+// Randomization Table — stuffit-method15.md §9.3 "Randomization Table"
 // ============================================================================
 
-// 256-entry bzip2-lineage randomization table (sit15.md §9.3).
+// 256-entry bzip2-lineage randomization table (stuffit-method15.md §9.3).
 // clang-format off
 static const uint16_t rand_tbl[256] = {
     0xEE,0x56,0xF8,0xC3, 0x9D,0x9F,0xAE,0x2C, 0xAD,0xCD,0x24,0x9D, 0xA6,0x101,0x18,0xB9,
@@ -150,9 +150,9 @@ static const uint16_t rand_tbl[256] = {
 // ============================================================================
 
 // Complete state for one Arsenic decompression session.
-// sit15.md §11.2 "Memory Allocation" — blk_buf (1×cap) + lf_map (4×cap)
+// stuffit-method15.md §11.2 "Memory Allocation" — blk_buf (1×cap) + lf_map (4×cap)
 //   = 5 × block_size bytes, up to 80 MiB at B=15.
-// sit15.md §11.3 "Demand-Driven Block Decoding" — blocks decoded lazily
+// stuffit-method15.md §11.3 "Demand-Driven Block Decoding" — blocks decoded lazily
 //   when out_pos ≥ blk_len; buffers reused without reallocation.
 struct arsenic_state {
     // Error recovery (§10): the first fault's CODEC_ERR_* code, 0 while
@@ -209,7 +209,7 @@ struct arsenic_state {
 // ============================================================================
 
 // Record a fault, as every codec does (codec_fail; the first one stays).
-// sit15.md §10 "Error Conditions" -- all fatal conditions funnel here, deep
+// stuffit-method15.md §10 "Error Conditions" -- all fatal conditions funnel here, deep
 // in the arithmetic decoder; the decoding loops check s->rc and stop.
 static void arsenic_abort(arsenic_state *s, int rc, const char *msg) {
     if (!s->rc)
@@ -220,7 +220,7 @@ static void arsenic_abort(arsenic_state *s, int rc, const char *msg) {
 // Bitstream Implementation
 // ============================================================================
 
-// sit15.md §3.1 "Byte-to-Bit Extraction" — read the top n bits of the
+// stuffit-method15.md §3.1 "Byte-to-Bit Extraction" — read the top n bits of the
 //   shift register (at most 25); bs_read_long splits wider fields (e.g.
 //   the 26-bit AC bootstrap) into two reads.
 static uint32_t bs_read(arsenic_state *s, int n) {
@@ -232,7 +232,7 @@ static uint32_t bs_read(arsenic_state *s, int n) {
     return msb_get(s->in, n);
 }
 
-// sit15.md §3.1 "Byte-to-Bit Extraction" — Read-long: splits reads
+// stuffit-method15.md §3.1 "Byte-to-Bit Extraction" — Read-long: splits reads
 //   wider than 25 bits into (25) + (n−25), assembling (hi << rem) | lo.
 //   Used for the 26-bit AC bootstrap (§4.2).
 static uint32_t bs_read_long(arsenic_state *s, int n) {
@@ -248,7 +248,7 @@ static uint32_t bs_read_long(arsenic_state *s, int n) {
 // ============================================================================
 
 // Decode one arithmetic-coded symbol from the given model.
-// sit15.md §4.3 "Decoding One Symbol" — scale the range, find the
+// stuffit-method15.md §4.3 "Decoding One Symbol" — scale the range, find the
 // symbol via cumulative frequency, narrow interval, renormalize.
 static int ac_decode_sym(arsenic_state *s, prob_model *m) {
     if (s->rc)
@@ -297,7 +297,7 @@ static int ac_decode_sym(arsenic_state *s, prob_model *m) {
 }
 
 // Decode an n-bit integer from a binary model (LSB-first assembly).
-// sit15.md §3.2 "Arithmetic-Coded Multi-Bit Fields" and §4.4
+// stuffit-method15.md §3.2 "Arithmetic-Coded Multi-Bit Fields" and §4.4
 // "Decoding a Multi-Bit Field".
 static uint32_t ac_decode_field(arsenic_state *s, prob_model *m, int n) {
     uint32_t val = 0; // n <= 32: the stream CRC is a 32-bit field
@@ -309,7 +309,7 @@ static uint32_t ac_decode_field(arsenic_state *s, prob_model *m, int n) {
 }
 
 // ============================================================================
-// Inverse BWT — sit15.md §7.2 "Build the LF-Mapping Table"
+// Inverse BWT — stuffit-method15.md §7.2 "Build the LF-Mapping Table"
 // ============================================================================
 
 // Build the LF-mapping permutation table from the decoded block data.
@@ -337,12 +337,12 @@ static void build_lf_map(uint32_t *map, const uint8_t *buf, int len) {
 }
 
 // ============================================================================
-// BWT + Randomization Output — sit15.md §7.3, §9
+// BWT + Randomization Output — stuffit-method15.md §7.3, §9
 // ============================================================================
 
 // Emit one byte from the inverse BWT and apply randomization if active.
-// sit15.md §7.3 "Reconstruct Original Bytes" — chase the LF-mapping.
-// sit15.md §9 "Randomization" — XOR with 1 at positions determined by
+// stuffit-method15.md §7.3 "Reconstruct Original Bytes" — chase the LF-mapping.
+// stuffit-method15.md §9 "Randomization" — XOR with 1 at positions determined by
 // the randomization table.
 static uint8_t emit_bwt_byte(arsenic_state *s) {
     // Follow one step of the LF-mapping chain.
@@ -364,29 +364,27 @@ static uint8_t emit_bwt_byte(arsenic_state *s) {
 }
 
 // ============================================================================
-// Block Decoding — sit15.md §5.2, §6
+// Block Decoding — stuffit-method15.md §5.2, §6
 // ============================================================================
 
 // Per-block model parameters (§5.2.2).
-// sit15.md §5.2.2 "Block Data" — seven group models partition the
+// stuffit-method15.md §5.2.2 "Block Data" — seven group models partition the
 // MTF index space into ranges with different step/ceiling.
 static const int grp_lo[] = {2, 4, 8, 16, 32, 64, 128};
 static const int grp_hi[] = {3, 7, 15, 31, 63, 127, 255};
 static const int grp_step[] = {8, 4, 4, 4, 2, 2, 1};
 
 // Consume a zero-run from the selector stream (§6.2).
-// sit15.md §6.2 "Zero Run-Length Decoding" — bijective positional
+// stuffit-method15.md §6.2 "Zero Run-Length Decoding" — bijective positional
 // accumulation: selector token t at ordinal position p contributes
 // (t + 1) << p to the total.  Returns the accumulated zero count.
 // *out_sel receives the first non-run selector (≥ 2) that ends the sub-loop.
 //
 // The run is bounded by the block it fills, and checked as it grows: every
 // token at position p adds at least 1 << p, so a run that has passed blk_cap
-// (at most 2^24) is rejected by p = 25 -- long before a shift could overflow.
-// This used to accumulate into a plain int with no bound on bit_pos; 32 tokens
-// of 0 summed to 2^31 - 1, the next `1 << 31` wrapped it to exactly -1, the
-// caller's `blk_len + run_len > blk_cap` was false for a negative length, and
-// memset(buf, fill, (size_t)-1) followed.
+// (at most 2^24) is rejected by p = 25 -- long before a shift could overflow
+// (unbounded, 32 tokens of 0 sum to 2^31 - 1, the next `1 << 31` wraps it to
+// -1, and a negative length passes `blk_len + run_len > blk_cap`).
 static int consume_zero_run(arsenic_state *s, int first_tok, int *out_sel) {
     uint64_t total = 0;
     int tok = first_tok;
@@ -459,7 +457,7 @@ static void decode_block(arsenic_state *s) {
     }
 
     // Validate BWT primary index (§10).
-    // sit15.md §10 "Error Conditions" — primary index must be < block length.
+    // stuffit-method15.md §10 "Error Conditions" — primary index must be < block length.
     if (s->rc)
         return;
     if (s->blk_len > 0 && s->bwt_origin >= s->blk_len) {
@@ -495,17 +493,17 @@ static void decode_block(arsenic_state *s) {
 }
 
 // ============================================================================
-// Final RLE Expansion — sit15.md §8 "Final Run-Length Expansion"
+// Final RLE Expansion — stuffit-method15.md §8 "Final Run-Length Expansion"
 // ============================================================================
 
 // Produce one decompressed output byte through the final RLE stage.
-// sit15.md §8 "Final Run-Length Expansion" — after 4 identical bytes
+// stuffit-method15.md §8 "Final Run-Length Expansion" — after 4 identical bytes
 // the next upstream byte K encodes K additional copies (total = 4 + K).
 static uint8_t produce_byte(arsenic_state *s) {
     // Iterative RLE expansion loop (§8).
-    // sit15.md §8 "Final Run-Length Expansion" — after 4 identical bytes
+    // stuffit-method15.md §8 "Final Run-Length Expansion" — after 4 identical bytes
     // the next upstream byte K encodes K additional copies.
-    // sit15.md §11.5 "Additional Notes" — K=0: extension byte consumed
+    // stuffit-method15.md §11.5 "Additional Notes" — K=0: extension byte consumed
     // and discarded, not re-interpreted as data; loop fetches fresh byte.
     for (;;) {
         // 1.  Drain buffered repeats from a prior extension count.
@@ -555,7 +553,7 @@ static uint8_t produce_byte(arsenic_state *s) {
 }
 
 // ============================================================================
-// Stream Header — sit15.md §5.1 "Stream Header"
+// Stream Header — stuffit-method15.md §5.1 "Stream Header"
 // ============================================================================
 
 // Parse the Arsenic stream header: signature, block-size exponent, initial EOS.
@@ -585,7 +583,7 @@ static bool parse_header(arsenic_state *s) {
     s->blk_cap = (int)bsz;
     // A block holds the bytes before the final RLE, which spends at most 5
     // of them on 4 bytes of output (a run of exactly four and its count
-    // byte, sit15.md §8), so no block of a fork of out_len bytes is longer
+    // byte, stuffit-method15.md §8), so no block of a fork of out_len bytes is longer
     // than out_len * 5/4 plus a little: no larger buffer than that, however
     // large a block the header declares.
     uint64_t out_len = s->dec->out_len;

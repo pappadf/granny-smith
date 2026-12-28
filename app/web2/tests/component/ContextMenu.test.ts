@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe('ContextMenu', () => {
-  // E2-04: the button's tooltip popped up over the menu's first entry.
+  // The button's tooltip does not pop up over the menu's first entry.
   it("holds the anchor button's tooltip back while its menu is open", async () => {
     const btn = document.createElement('button');
     btn.title = 'Appearance';
@@ -53,7 +53,7 @@ describe('ContextMenu', () => {
     expect(danger?.textContent?.trim()).toBe('Delete');
   });
 
-  // S1018-51: a select's option marked data-badge (the Add-card list's
+  // A select's option marked data-badge (the Add-card list's
   // "Substitute ROM" / "ROM needed") shows it as a pill in the menu.
   it('draws an item badge as a pill beside its label', async () => {
     openContextMenu(

@@ -40,10 +40,10 @@ export default defineConfig({
   projects: [
     // WebKit is the Safari engine. Its OPFS does not reliably support main-thread
     // FileSystemFileHandle.createWritable() (throws UnknownError) — the exact call
-    // bus/opfs.ts::writeToOPFS uses to stage uploads → FAILS on the bug. NOTE:
+    // a main-thread staging write would use, so uploads must not. NOTE:
     // Playwright's Linux WebKitGTK has NO OPFS at all (navigator.storage.getDirectory
     // is undefined), so the test SKIPS there; run on macOS (real Safari / Playwright's
-    // macOS WebKit) to see it go red.
+    // macOS WebKit) to cover it.
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
 });

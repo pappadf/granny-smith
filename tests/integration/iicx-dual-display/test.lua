@@ -10,14 +10,12 @@
 --     HIGHEST video slot — the ROM paints the gray desktop dither into the
 --     GC's framebuffer in $A (observed contract, same with a 24AC in $A);
 --   * the ROM also grays the SECONDARY screen: InitGDevices runs every
---     card's driver, so the JMFB in $9 carries the 1-bpp dither too.  (The
---     pre-multi-region bus map dropped these writes — the single host-region
---     slot only resolved the last-registered card — so $9 used to read as
---     unpainted; since the host-region list landed, both frame buffers are
---     live and the dither rows are pinned below.)
+--     card's driver, so the JMFB in $9 carries the 1-bpp dither too: both
+--     frame buffers are live host regions, and the dither rows are pinned
+--     below.
 --   * `machine.screen` follows nubus_primary_display — the FIRST video card
---     in declared slot order ($9).  (Multi-display UI selection is future
---     work; the rule is deliberately deterministic.)
+--     in declared slot order ($9).  (There is no multi-display UI
+--     selection; the rule is deliberately deterministic.)
 
 -- The second card goes into socket $A (slot index 10); socket $9 keeps its
 -- declared default (mdc_8_24).

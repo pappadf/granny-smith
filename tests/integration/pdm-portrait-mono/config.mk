@@ -1,4 +1,4 @@
-# Integration test: the PDM built-in video on a monochrome monitor (S1018-58).
+# Integration test: the PDM built-in video on a monochrome monitor.
 #
 # The ROM's Sonora driver loads its grays into Ariel's blue channel only, so
 # the 15" Portrait's picture is that channel as luminance.  Rendering the raw

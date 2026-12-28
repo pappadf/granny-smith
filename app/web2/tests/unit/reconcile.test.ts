@@ -91,7 +91,7 @@ describe('one post-boot reconciliation, every path', () => {
       ...BOOT,
       media: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
-    // Only the model's name is read, for the notice (E1-23).
+    // Only the model's name is read, for the notice.
     expect(bridge.paths().filter((p) => p !== 'catalog.profile')).toEqual(['machine.boot']);
   });
 
@@ -281,7 +281,7 @@ describe('one post-boot reconciliation, every path', () => {
     expect(bridge.calls.find((c) => c.path === 'pacing.mode')?.args).toEqual(['paced']);
   });
 
-  // E5-11: a new machine's status bar offered the previous machine's
+  // A new machine's status bar does not offer the previous machine's
   // printed document.
   it("a new machine drops the previous machine's printed document", async () => {
     se30();
@@ -353,8 +353,8 @@ describe('one post-boot reconciliation, every path', () => {
     expect(machine.status).toBe('paused');
   });
 
-  // Shut down tears the machine down in the core and discards its autosave
-  // (S1018-39, S1018-40): the page then shows no machine, as at a first
+  // Shut down tears the machine down in the core and discards its autosave:
+  // the page then shows no machine, as at a first
   // load.  The log settings are reset on the core's machine_shut_down event
   // (below), not here.
   it('a shut down leaves no machine and discards its checkpoint', async () => {
@@ -386,7 +386,7 @@ describe('one post-boot reconciliation, every path', () => {
     expect(machine.mmuKind).toBe('none');
     expect(machine.drives).toEqual({ hd: false, fd: false, cd: false });
     expect(images.mounted).toEqual({});
-    // The last printed document went with the machine (E5-11)
+    // The last printed document went with the machine
     expect(printer.document).toBeNull();
     expect(toasts.active.map((t) => t.msg)).toContain('Machine shut down');
   });
@@ -461,7 +461,7 @@ describe('every machine-making call site reconciles', () => {
 
 // A machine replaced from the Terminal (machine.boot, checkpoint.load) runs
 // none of the page's flows; the views follow the core's machine_booted event
-// instead (#461: the first machine's model and MMU; #462: its RAM).
+// instead (the first machine's model, MMU and RAM).
 describe('a machine replaced behind the page', () => {
   beforeEach(() => {
     bridge.reset();

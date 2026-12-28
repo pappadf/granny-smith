@@ -70,11 +70,10 @@ export function rotateMachine(): MachineIdentity {
 
 // --- One machine per tab ---------------------------------------------------
 //
-// Every tab of the page shares localStorage, so a second tab used to take
-// the first one's identity: it was offered the first tab's live autosave
-// (and its Resume crashed the module, the disks being held open by the
-// other tab), its Start fresh deleted that autosave, and both tabs wrote one
-// checkpoint directory.  A tab now holds a Web Lock named after the identity
+// Every tab of the page shares localStorage, so a second tab would take the
+// first one's identity: offered the first tab's live autosave (whose disks
+// the other tab holds open), its Start fresh would delete that autosave, and
+// both tabs would write one checkpoint directory.  A tab holds a Web Lock named after the identity
 // it runs under for as long as it lives; a tab that finds the lock taken
 // runs under an identity of its own instead, kept in sessionStorage so a
 // reload of that tab finds its own autosave again.  Which machine a second

@@ -55,8 +55,7 @@ const class_desc_t scsi_device_class;
 // CSR bits 4:2 are MSG, C/D and I/O -- literal SCSI bus lines -- and bits 6:5
 // are BSY and REQ, which are also wire state.  None of it is chip memory, so
 // none of it is kept here: the bus owns the signals and this maps them into the
-// 5380's layout.  The bus used to write this register directly on every phase
-// change, which is how a bus ended up programming a chip.
+// 5380's layout; the bus never writes this register.
 //
 // The remaining bits are SEL and RST.  This initiator is the only one on the
 // bus that drives them, so they are the ICR's ASSERT SEL and ASSERT RST bits as
@@ -258,7 +257,7 @@ void scsi_update_drq(scsi_t *scsi) {
 
 // DRQ "data ready" wake delay, in CPU cycles.  Per the Guide to the Macintosh
 // Family Hardware, the NCR 5380 raises a DRQ interrupt to VIA2 "when the first
-// byte of a block of data is ready to be transferred" — used to drive
+// byte of a block of data is ready to be transferred", which drives
 // interrupt-driven transfers under A/UX.  Our model fills the whole block buffer
 // synchronously, so we re-assert DRQ (a fresh VIA2 CA2 edge) once, from a
 // scheduler event, shortly after the host arms the transfer.  Running from the
@@ -382,9 +381,9 @@ static void scsi_reset(scsi_t *scsi) {
     scsi_5380_of(scsi)->end_of_dma = false;
     scsi_5380_of(scsi)->dma_write_armed = false;
     // RST generates a non-maskable interrupt that survives the reset (S8.3).
-    // The BSR bit alone used to be it, which meant the condition reached the
-    // register and never the pin: scsi_update_irq derived /IRQ purely from
-    // MR-gated sources, and MR had just been cleared two lines above.
+    // The BSR bit alone would reach the register and never the pin:
+    // scsi_update_irq derives /IRQ from MR-gated sources, and MR has just
+    // been cleared two lines above.
     scsi_5380_of(scsi)->reg.bsr |= BSR_INT;
     scsi_5380_of(scsi)->rst_irq = true;
     // Flush the CDR pipeline so post-reset reads return $00
@@ -400,11 +399,8 @@ static void scsi_reset(scsi_t *scsi) {
 // surviving bus-reset NMI latched — a chip reset clears the IRQ latch too, so
 // the rebooting boot ROM sees a clean, idle controller.  Called from
 // system_reset_devices (the modelled /RESET line).
-// Chip /RESET for the 5380 specifically.  This used to be the ONLY bus-level
-// reset the header exposed, so the 53C825 SCRIPTS engine called it to reset a
-// bus on machines that have no 5380 at all -- writing a 5380 status register
-// and running 5380 interrupt logic on a PCI Power Macintosh.  It is 5380-local
-// again; controllers wanting the wire call scsi_bus_reset().
+// Chip /RESET for the 5380 specifically: it writes 5380 registers and runs
+// 5380 interrupt logic.  Controllers wanting the wire call scsi_bus_reset().
 void scsi_reset_pin(scsi_t *scsi) {
     if (!scsi)
         return;
@@ -545,9 +541,9 @@ static const scsi_msg_caps_t SCSI_5380_MSG_CAPS = {.min_period = 0, .max_offset 
 // the target asks for the next byte; once ATN is dropped (before the last
 // byte's ACK, SCSI-2 5.1.9) the message is over and the session parses it.
 //
-// This used to decode each byte on its own -- IDENTIFY, ABORT/BUS DEVICE
-// RESET, "anything else completes with GOOD status" -- so the $01 that opens
-// an extended message ended the command after its first byte.
+// Decoding each byte on its own -- IDENTIFY, ABORT/BUS DEVICE RESET,
+// "anything else completes with GOOD status" -- would end the command at the
+// $01 that opens an extended message.
 static void message_out_ack(scsi_t *scsi) {
     scsi_5380_t *chip = scsi_5380_of(scsi);
     if (!scsi_msg_collect(&chip->msg, chip->reg.odr))
@@ -656,7 +652,7 @@ static void write_icr(scsi_t *scsi, uint8_t val) {
             // ODR will contain the "OR" of target and initiator ID.  With no
             // target bit at all nothing answers the selection: the bus goes
             // free, exactly as for an absent device.  (ntz32 of the empty mask
-            // is 32, and `& 7` used to turn that into target 0, selecting
+            // is 32, and `& 7` would turn that into target 0, selecting
             // whatever was at ID 0.)
             uint32_t target_bits = scsi_5380_of(scsi)->reg.odr & ~(1u << scsi->bus.initiator) & 0xFFu;
             scsi->bus.target = target_bits ? ntz32(target_bits) : 7;
@@ -1144,13 +1140,11 @@ static void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value) {
     // command -- measured at 112 cycles after the last CDB byte -- and then
     // the real payload from a different loop 1196 cycles later.  A real disk
     // has not entered DATA OUT that early and is not asserting REQ, so the
-    // primer goes nowhere.  Our target used to switch phase instantly, so it
-    // landed as payload byte 0 and shifted the whole transfer; see
-    // bus.data_out_pending in scsi_internal.h for the settle that fixes it.
-    //
-    // What used to be here instead was a gate that compared the CPU's program
-    // counter across two writes to guess which byte was a primer.  A 5380
-    // cannot see the program counter.
+    // primer goes nowhere.  A target that switched phase instantly would take
+    // it as payload byte 0 and shift the whole transfer; see
+    // bus.data_out_pending in scsi_internal.h for the settle that prevents it.
+    // (A 5380 cannot see the program counter, so nothing here guesses which
+    // byte is a primer from it.)
     if (!scsi->bus.req)
         return;
 
@@ -1257,14 +1251,13 @@ void ncr5380_reg_write(scsi_t *scsi, unsigned reg, uint8_t value) {
         // For a SEND that means an initiator-out phase and room for the byte --
         // the same condition write_mr already applies when MR.DMA is set, which
         // is the whole point: these are the only two places that raise DRQ and
-        // they used to disagree completely.  This one raised it unconditionally,
-        // so a Start DMA Send issued with no send to do -- in STATUS phase, say
-        // -- asserted DRQ and with it a VIA2 CA2 edge.
+        // they must agree.  Raising it unconditionally would let a Start DMA
+        // Send issued with no send to do -- in STATUS phase, say -- assert DRQ
+        // and with it a VIA2 CA2 edge.
         //
         // Measured across iix-aux3-boot, suite-plus, suite-iici and
         // se30-format-hd-apple230, every one of the 6,321 Start DMA Sends is
-        // already in COMMAND or DATA OUT, so this closes a hole rather than
-        // changing anything observed.
+        // already in COMMAND or DATA OUT.
         //
         // Two things deliberately NOT tested here.  A phase-match test: S6.7
         // bit 6 says "the DRQ signal does not reset when a phase mismatch
@@ -1313,10 +1306,7 @@ CHECKPOINT_PREFIX(scsi_t, buf);
 //
 // Where the chip answers in the address space is the MACHINE's business, not
 // this file's: the boards decode it and call its register port
-// (ncr5380_reg_port).  This function used to take a memory map and register
-// $500000/$100000 in it -- a Macintosh Plus address hard-coded inside
-// src/core, which every other 5380 machine already bypassed by doing its own
-// decode (glue_io.c, mdu_io.c, iifx.c).
+// (ncr5380_reg_port), as glue_io.c, mdu_io.c and iifx.c do.
 scsi_5380_t *scsi_5380_attach(scsi_t *bus) {
     if (!bus)
         return NULL;
@@ -1380,7 +1370,7 @@ static scsi_t *scsi_new(struct scheduler *sched) {
 
     // A bus, and nothing else.  Machines that have an NCR 5380 attach one with
     // scsi_5380_attach(); the Quadras, the AVs, the PowerMacs and the Network
-    // Servers do not, and no longer carry a register file they never touch.
+    // Servers do not, and carry no register file they never touch.
 
     scsi->bus.phase = scsi_bus_free;
     scsi->log.pending_select = -1;
@@ -1605,23 +1595,20 @@ void scsi_signal_eop(scsi_t *scsi) {
     // explicit SG_PANIC — i.e. the driver treats "command complete right after
     // a DMA segment" as a hardware fault.
     //
-    // Therefore we must NOT fabricate a STATUS phase here on a per-segment EOP.
-    // (The earlier code did, which asserted command-complete every segment;
-    // that pushed the driver into re-issuing one overlapping READ_6 per segment
-    // with sg_idx reset to 0, so every segment re-used SG[0] and the data only
-    // landed correctly when the buffer happened to be physically contiguous —
-    // the bug behind `bad dir ino 15360` / the $301a00 overrun, and the reason
-    // the unfaithful kernel-credit "shim" appeared to be needed.)
+    // Therefore we must NOT fabricate a STATUS phase here on a per-segment EOP:
+    // command-complete every segment pushes the driver into re-issuing one
+    // overlapping READ_6 per segment with sg_idx reset to 0, so every segment
+    // re-uses SG[0] and the data lands correctly only when the buffer happens
+    // to be physically contiguous (`bad dir ino 15360`, a $301a00 overrun).
     //
     // READ (data_in): the target releases data-in to STATUS only when its data
     // is exhausted, which scsi_pop_data_in_byte already does when buf.size hits
     // 0 (the final segment).  So on a mid-transfer READ segment we leave the
     // bus in data-in; the end_of_dma latch set above makes scsi_update_irq
     // raise the end-of-DMA interrupt (BSR bit 7 + task[$38] bit 5 armed =
-    // SI_EOP) that drives the driver to re-arm the next SG segment.  This is
-    // the fix that makes the kernel program chip[$100]=SG[sg_idx] per segment
-    // itself (faithful scatter-gather), resolving the `bad dir ino 15360` /
-    // $301a00 overrun without any CDB-decoding shim on the read path.
+    // SI_EOP) that drives the driver to re-arm the next SG segment: the kernel
+    // programs chip[$100]=SG[sg_idx] per segment itself (faithful
+    // scatter-gather), with no CDB-decoding shim on the read path.
     //
     // WRITE (data_out): symmetric to the READ path.  A bus-master write
     // streams its full transfer (tl*blk_sz) into the chip across multiple SG
@@ -1629,21 +1616,18 @@ void scsi_signal_eop(scsi_t *scsi) {
     // self-completes (scsi_command_complete → STATUS, writing buf to disk) only
     // when the buffer is full (buf.size == buf.max, scsi.c ~L1411).  So on a
     // mid-transfer write segment EOP we must NOT force STATUS here: doing so
-    // discarded the segment's bytes (buf.size = 0) and made the driver
-    // re-issue one overlapping WRITE_6 per SG segment with sg_idx reset — the
-    // write-side twin of the old read bug.  The kernel-credit shim then tried
-    // to "fix" each re-issue's source address with a contiguous offset, which
-    // is WRONG for a scattered source buffer: it read the next segment from
-    // (latch + Δlba*blk_sz) instead of the real scattered page and wrote
-    // GARBAGE to disk (e.g. WR lba=188800 sourced from $2e4200 instead of the
-    // true SG page → the inode block read back as garbage → "bad block").
+    // would discard the segment's bytes (buf.size = 0) and make the driver
+    // re-issue one overlapping WRITE_6 per SG segment with sg_idx reset.
+    // Patching each re-issue's source address with a contiguous offset is
+    // WRONG for a scattered source buffer: it reads the next segment from
+    // (latch + Δlba*blk_sz) instead of the real scattered page and writes
+    // GARBAGE to disk.
     //
     // Leaving the bus in data_out (REQ stays asserted in the bus-master path,
     // set by scsi_phase_data_out and never cleared per-byte) lets the driver re-arm
-    // each scattered SG segment itself, exactly as the READ path now does.
+    // each scattered SG segment itself, exactly as the READ path does.
     // scsi_command_complete fires once, when the last segment fills buf, writing
-    // the correctly-sourced bytes to disk.  This removes the write path's
-    // dependence on the kernel-credit shim.
+    // the correctly-sourced bytes to disk.
     scsi_update_irq(scsi);
 }
 
@@ -1767,13 +1751,10 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
     // and the loopback flag.  Everything below `buf` in struct scsi is a
     // pointer or wiring, set when the machine is built.
     //
-    // This used to stop at `devices` and hand-copy eight fields per slot,
-    // because an image_t* sat in the middle of the device record.  Moving
-    // those pointers out to device_images[] is what lets the block be whole --
-    // and what stops fields being forgotten: sense, prevent_removal and
-    // default_block_size were all silently dropped by the old loop, so a
-    // checkpoint taken between a CHECK CONDITION and the driver's REQUEST
-    // SENSE restored as NO SENSE.
+    // The image pointers live apart, in device_images[], so the device
+    // records are plain data and the block is whole: no field can be
+    // forgotten (a lost `sense` would restore a checkpoint taken between a
+    // CHECK CONDITION and the driver's REQUEST SENSE as NO SENSE).
     checkpoint_save_prefix(checkpoint, scsi, scsi_t);
 
     // The medium in each slot is its image node's block, and the
@@ -1938,12 +1919,12 @@ static DEF_METHOD(scsi_dev_method_eject) {
     if (busy)
         return val_err("device[%u].eject: %s", slot, busy);
     int rc = scsi_eject_device(scsi, (int)slot);
-    if (rc == -1)
+    if (rc == -EINVAL)
         return val_err("device[N].eject: invalid SCSI ID %u", slot);
     // The guest has locked the door.  A real eject button would not work
     // either, so neither does this one -- say so rather than lying about
     // having ejected.
-    if (rc == -2)
+    if (rc == -EBUSY)
         return val_err("device[%u].eject: the guest has locked the drive (PREVENT MEDIUM REMOVAL)", slot);
     if (rc == 0)
         out_printf("device[%u].eject: no medium present\n", slot);
@@ -1955,13 +1936,9 @@ static DEF_METHOD(scsi_dev_method_eject) {
 // `insert(path)` — mount an image into this slot, as the kind of device the
 // slot already is.
 //
-// This used to call system_attach_scsi_cdrom() whatever was in the slot, so inserting
-// into a hard disk turned it into a read-only SONY CDU-8002 with 2048-byte
-// blocks -- a running machine's boot disk, mid-session.
-//
 // eject() is deliberately type-agnostic (it doubles as "detach this disk", see
-// scsi_eject_device), which made the asymmetry easy to hit: eject a hard disk,
-// insert the same file back, and it returned as a CD-ROM.  The slot's type
+// scsi_eject_device), so a hard disk ejected and the same file inserted back
+// comes back as a hard disk, not a CD-ROM.  The slot's type
 // survives an eject -- scsi_eject_device clears medium_present and the image
 // pointer and never the type -- so it is still here to be asked.
 static DEF_METHOD(scsi_dev_method_insert) {
@@ -1979,7 +1956,7 @@ static DEF_METHOD(scsi_dev_method_insert) {
     if (slot > 6)
         return val_err("device[%u].insert: %u is the initiator slot, expected 0..6", slot, slot);
 
-    // The attach's own result (it used to answer true whatever happened).
+    // The attach's own result.
     if (scsi_device_type(scsi, slot) == scsi_dev_cdrom)
         return val_bool(system_attach_scsi_cdrom(cfg, scsi, argv[0].s, (int)slot));
     return val_bool(system_hd_attach_on(scsi, argv[0].s, (int)slot) == 0);
@@ -2273,18 +2250,8 @@ static const arg_decl_t scsi_attach_args[] = {
 static const member_t scsi_members[] = {SCSI_ATTACH_MEMBERS};
 
 // The SCSI bus's lifecycle: its block, saved and loaded over it as built.
-static void scsi_class_life_save(void *self, checkpoint_t *cp) {
-    scsi_checkpoint((scsi_t *)self, cp);
-}
-static void scsi_class_life_load(void *self, checkpoint_t *cp) {
-    scsi_load((scsi_t *)self, cp);
-}
 // The board's /RESET net reaches it (object_life_t.reset)
-static void scsi_class_life_reset(void *self) {
-    scsi_reset_pin((scsi_t *)self);
-}
-static const object_life_t scsi_class_life = {
-    .save = scsi_class_life_save, .load = scsi_class_life_load, .reset = scsi_class_life_reset};
+OBJECT_LIFE(scsi_class_life, scsi_t, scsi_checkpoint, scsi_load, scsi_reset_pin);
 
 // The controller's DRQ service, status interrupt and DMA pump, and the
 // selection time-out of the bus a single-bus controller is (each saved)
@@ -2346,8 +2313,8 @@ static void scsi_bus_life_reset(void *self) {
     if (scsi_bus_life_has_block(self))
         scsi_reset_pin((scsi_t *)self);
 }
-static const object_life_t scsi_bus_life = {.save = scsi_class_life_save,
-                                            .load = scsi_class_life_load,
+static const object_life_t scsi_bus_life = {.save = scsi_class_life_save_,
+                                            .load = scsi_class_life_load_,
                                             .reset = scsi_bus_life_reset,
                                             .has_block = scsi_bus_life_has_block};
 

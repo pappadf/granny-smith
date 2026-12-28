@@ -6,19 +6,16 @@
 # 7.1.2, because the two driver versions send materially different
 # PostScript and only this one exercises the paths below.
 #
-# It exists because a field report ("IIcx + System 7.1: offending command,
-# and the PDF will not open") turned out to be two defects that System
-# 6.0.8 never reached:
+# It covers two things System 6.0.8 never reaches:
 #
 #   * The driver probes for `cexec` — a printer extension that runs native
 #     code on the printer's own processor — inside `{eexec}stopped`, and
-#     needs the `undefined` error to discard the code string it pushed.
-#     EfterScript defined `cexec` as `exec`, so the string stayed on the
-#     stack and the `and` after the probe failed with `typecheck`: no page.
-#   * With that fixed, the driver still downloaded a LaserWriter-only path,
-#     because our `product` began with "LaserWriter" and the AppleDict
-#     prologue keys that path off exactly that prefix (`LW`, computed with
-#     `anchorsearch`).  The product no longer claims to be one.
+#     needs the `undefined` error to discard the code string it pushed
+#     (a `cexec` defined as `exec` leaves the string on the stack, and the
+#     `and` after the probe fails with `typecheck`: no page).
+#   * The AppleDict prologue downloads a LaserWriter-only path when the
+#     `product` begins with "LaserWriter" (`LW`, computed with
+#     `anchorsearch`), so the product does not claim to be one.
 #
 # Assertions are the object model's own values, as in appletalk-print.
 #

@@ -4,24 +4,22 @@
 // sound_surface.h
 // The one `machine.sound` contract, shared by every sound engine in the tree.
 //
-// Five engines used to define their own class: the Plus PWM, the ASC, the AV's
-// Singer, and the AWACS on the PDM and TNT.  That looks like five copies of
-// one class.  It is not quite -- the five member lists really do differ -- but
-// the differences turned out to be mostly OUR gaps rather than the hardware's:
+// Five engines present it: the Plus PWM, the ASC, the AV's Singer, and the
+// AWACS on the PDM and TNT.  Their capabilities differ less than it might
+// seem -- where they differ it is mostly the model's gaps, not the hardware's:
 //   * Volume exists on all five, and every engine applies it before the push
 //     (audio_out.h): the Plus and ASC through their 3-bit level, the AWACS
 //     and Singer machines through their attenuation ladder
 //     (awacs_speaker_gains() computes gain and mute on every render).
 //   * Sound input exists on all five.  Only the AV models it.  The TNT's own
 //     register notes document an "Input SubFrame Select" field; the path is
-//     simply not written yet.
+//     not modelled.
 //
 // So the surface declares the WHOLE vocabulary and every machine presents it.
 // A device that does not model something reports the honest value -- input DMA
 // that is not running reads false -- rather than the member being absent.  That
 // is the point: `machine.sound.in_enabled` reading false on a Power Mac is a
-// visible gap that someone can close, where a missing attribute was invisible
-// for years.
+// visible gap that someone can close, where a missing attribute is invisible.
 //
 // Chip-register detail that is genuinely specific to one engine does NOT live
 // here; it hangs off a child object, the way `capture` already does.

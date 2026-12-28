@@ -1,4 +1,4 @@
-## Volume Wrapper and the GSDisk Driver
+# Volume Wrapper and the GSDisk Driver
 
 A **bare volume** is an HFS (or HFS+) volume image with nothing in front of
 it: block 0 holds the volume's boot blocks (`LK`), the Master Directory Block
@@ -35,7 +35,7 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
 (the driver), [`gsdisk/gsdisk.mk`](../../../../src/core/storage/gsdisk/gsdisk.mk)
 (its build).
 
-### What is wrapped, and what is not
+## 1. Responsibilities & design
 
 `image_wrap_volume()` wraps an image in two cases:
 
@@ -60,10 +60,10 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
   driverless whatever its DDM and driver partitions say, and its one
   `Apple_HFS` partition is wrapped. A bare HFS disc is a bare volume
   already. Row `iici-cd-as-hd` boots a IIci from the MacTest Pro 68k disc
-  attached as its SCSI hard disk (decision 30 of the 2026-12-24 review).
+  attached as its SCSI hard disk.
 
 It is called on the SCSI hard-disk attach path (`system_media_open` in
-`system.c`), and by `files.identify` on its own private copy of the image (to
+`media.c`), and by `files.identify` on its own private copy of the image (to
 number the volumes as an attached machine would see them):
 
 - **CD-ROM attaches are not wrapped.** The Apple CD-ROM driver reads bare HFS
@@ -78,7 +78,29 @@ number the volumes as an attached machine would see them):
   and any other partitions (`Apple_Free`, `Apple_Void`, …) are hidden behind
   the synthesised map. The file keeps them.
 
-### Trimmed volumes
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/storage/image_wrap.c`, `image_wrap.h` | `image_wrap_params_t`, `image_wrap_volume` (the sniff at attach), `image_wrap_apply` (the prefix from the parameters), the layout and the driver-partition checksum |
+| `src/core/storage/image_volume.c` | the bare-volume and driverless-disk sniffs and the trimmed-volume sizing, which need no driver |
+| `src/core/storage/gsdisk/gsdisk_drvr.s`, `gsdisk.mk` | the GSDisk driver and its build |
+| `src/core/storage/media.c` | the SCSI hard-disk attach that wraps |
+
+### 2.1 Build
+
+`gsdisk.mk` is included by both `Makefile` (wasm) and `Makefile.headless`,
+like `vrom68k.mk`: `m68k-linux-gnu-as -m68000` → `objcopy -O binary` →
+`build/gsdisk/gsdisk_drvr.bin` → `scripts/bin2c.py` →
+`build/gsdisk/gsdisk_driver.h`, which `image_wrap.c` includes. There is no
+fallback when the assembler is missing. The sniffs and sizing live with
+the volume classifier in `image_volume.c`, which does not need the driver,
+so the image layer (which calls `image_wrap_extended_blocks`) links without
+it.
+
+## 3. Behaviour
+
+### 3.1 Trimmed volumes
 
 Some archive.org images are cut short of the volume they hold: someone dropped
 the free allocation blocks at the end, and the alternate MDB with them. The
@@ -110,7 +132,7 @@ it sizes the storage (`image_open_source` in `image.c`):
 A delta created before this change records the file's shorter length, so
 reopening it fails the storage's geometry check.
 
-### Layout the guest sees
+### 3.2 Layout the guest sees
 
 All blocks are 512 bytes. The prefix is a fixed 96 blocks
 (`IMAGE_WRAP_PREFIX_BLOCKS`), whatever the driver's size, so a wrapped disk's
@@ -137,7 +159,7 @@ and Open Firmware's `mac-parts` loads it from there
 partition, and the wrapped partition is the same volume, so they stay valid
 behind the new map.
 
-### How the prefix is served
+### 3.3 How the prefix is served
 
 The prefix lives in memory (`image_t.wrap_prefix`, `wrap_blocks`). Only
 `disk_read_data` / `disk_write_data` know about it: offsets below the prefix
@@ -157,22 +179,7 @@ starts `wrap_base` bytes into the image's storage (0 for a bare volume, the
   `disk_write_data` refuses one that gets there anyway (logged at level 1).
   Such a write could not persist: the prefix is rebuilt on every open.
 
-**Checkpoints.** The wrapper's parameters are facts the attach recorded:
-`image_wrap_volume` sniffs the disk once, at attach, into an
-`image_wrap_params_t` (the shape, where the volume starts, its length, and
-the volume's own map entry for its boot fields) and builds the prefix from
-it (`image_wrap_apply`). The image keeps the parameters, a checkpoint
-records them with the medium (`image_medium_t.wrap`), and so does an ejected
-disk's entry; the saved geometry is the storage's (`wrap_storage_size`). A
-restore, and a reinsertion of an ejected disk, wrap the image again from
-those parameters (`image_medium_open`) without reading the disk, so the
-SCSI device whose bay holds it sees the same disk whatever the disk holds by
-then -- a consolidated checkpoint restores with its image file gone, onto a
-disk rebuilt from its geometry. Parameters that do not fit the image fail
-the restore. The `checkpoint-wrapped-volume` and `checkpoint-media-params`
-integration tests cover the missing-file case.
-
-### The ROM's side of the contract
+### 3.4 The ROM's side of the contract
 
 Read from the ROMs' `SCSILoad` (the Plus v3 ROM at `$407D62`, the
 IIci/Quadra 700 ROMs at `$40807224`; the SE/30 ROM has the IIci's code):
@@ -202,7 +209,7 @@ After `SCSILoad`, the Start Manager walks the drive queue, `_Read`s each
 drive's first 1024 bytes through its driver looking for `LK` boot blocks, and
 `_MountVol`s the one it boots from.
 
-### The driver
+### 3.5 The driver
 
 `gsdisk_drvr.s`: a fresh implementation against the published Device Manager
 contract (*Inside Macintosh: Devices*) and the ROM behaviour above — no Apple
@@ -292,18 +299,32 @@ row).
 bytes; `image_wrap_build_prefix` writes the emulator's build id there before
 computing the checksum, so a guest's disk names the driver that ran.
 
-### Build
+## 4. Object-model / shell surface
 
-`gsdisk.mk` is included by both `Makefile` (wasm) and `Makefile.headless`,
-like `vrom68k.mk`: `m68k-linux-gnu-as -m68000` → `objcopy -O binary` →
-`build/gsdisk/gsdisk_drvr.bin` → `scripts/bin2c.py` →
-`build/gsdisk/gsdisk_driver.h`, which `image_wrap.c` includes. There is no
-fallback when the assembler is missing. The sniffs and sizing live with
-the volume classifier in `image_volume.c`, which does not need the driver,
-so the image layer (which calls `image_wrap_extended_blocks`) links without
-it.
+No node of its own. The wrapper runs inside every SCSI hard-disk attach —
+a bus's `attach_hd`, a hard-disk bay's `insert`, `machine.attach_hd`, the
+`hd=` argument, the web UI's `?hd0=` — which says on the console that it
+wrapped a bare volume or a driverless disk. The wrapped disk is the bay's
+`image` object ([image_kind.md](image_kind.md)).
 
-### Tests
+## 5. Checkpointing
+
+The wrapper's parameters are facts the attach recorded:
+`image_wrap_volume` sniffs the disk once, at attach, into an
+`image_wrap_params_t` (the shape, where the volume starts, its length, and
+the volume's own map entry for its boot fields) and builds the prefix from
+it (`image_wrap_apply`). The image keeps the parameters, a checkpoint
+records them with the medium (`image_medium_t.wrap`), and so does an ejected
+disk's entry; the saved geometry is the storage's (`wrap_storage_size`). A
+restore, and a reinsertion of an ejected disk, wrap the image again from
+those parameters (`image_medium_open`) without reading the disk, so the
+SCSI device whose bay holds it sees the same disk whatever the disk holds by
+then -- a consolidated checkpoint restores with its image file gone, onto a
+disk rebuilt from its geometry. Parameters that do not fit the image fail
+the restore. The `checkpoint-wrapped-volume` and `checkpoint-media-params`
+integration tests cover the missing-file case.
+
+## 6. Testing
 
 - `tests/unit/suites/image_wrap` — the DDM, the three map entries (parsed by
   `image_apm_parse_buffer`), the ROM's driver-partition checks and checksum,
@@ -337,7 +358,7 @@ it.
 - `tests/e2e/web2-specs/url-archive-boot.spec.ts` — the web UI's archive.org
   URL booting the same volume.
 
-### Limits
+## 7. Known debts
 
 - The PDM ROM needs a default startup device in PRAM before it boots from
   any SCSI disk (Apple-formatted ones too); the web UI and the test rows set
@@ -355,3 +376,9 @@ it.
   wrapped disk, ends in CHECK CONDITION, DATA PROTECT / WRITE PROTECTED
   (tools that rewrite the partition map, such as HD SC Setup's "Update",
   are refused rather than told they succeeded).
+
+## 8. See also
+
+- [image.md](image.md) and [image_kind.md](image_kind.md): the image layer the wrapper sits in.
+- [target-filesystems.md](../vfs/target-filesystems.md): the Apple Partition Map parser and the HFS reader.
+- [scsi.md](../peripherals/scsi.md): the SCSI hard disk that presents the wrapped image.

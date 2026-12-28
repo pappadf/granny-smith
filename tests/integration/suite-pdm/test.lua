@@ -22,12 +22,12 @@ local run_pdm_75
 --   pdm-nubus-empty  pm8100, ROM only, no card in any socket: the three
 --                sockets enumerate as EMPTY and the ROM still reaches its
 --                gray desktop.  Boot-media-free, so it is cheap; it guards
---                the regression that matters most on this bridge (an empty
---                slot that answers $FF instead of faulting looks like a
---                BROKEN card to the Slot Manager, not like an empty one).
+--                what matters most on this bridge (an empty slot that
+--                answers $FF instead of faulting looks like a BROKEN card to
+--                the Slot Manager, not like an empty one).
 --   pdm-nubus-checkpoint  pm8100 + 24AC, ROM only: save/restore keeps the
 --                machine, the card and the picture — the guard on the
---                checkpoint stream's new BART and card-state blocks.
+--                checkpoint stream's BART and card-state blocks.
 --   pdm-cd-device  A CD-ROM plugs into the Curio bus: CD-typed, read-only,
 --                medium present, block size from the disc's own DDM.  This
 --                is what the profile's has_cdrom:true rests on.  Boot-free,
@@ -38,16 +38,15 @@ local run_pdm_75
 --   * machine.board.amic.rtc.time is pinned AFTER machine.boot (boot reseeds the RTC
 --     from the host wall clock, so a pre-boot set is discarded).  Setting it
 --     after boot makes the menu-bar clock byte-deterministic run to run —
---     it now shows a fixed 0xE0000000 time instead of the host's, once the
+--     it shows a fixed 0xE0000000 time instead of the host's, once the
 --     Cuda Mode3Clock tick delivers the RTC to the OS (the clock region is
 --     masked by check_ex regardless, but a deterministic clock is correct).
 --   * No drive-spin-up wait.  On blank PRAM the Start Manager's
 --     WaitForPollDrive polls ITTBOOT every 15 ticks until a 20 s timeout —
 --     and on these single-Curio machines the poll can never succeed, so the
---     wait always ran to expiry.  The rows used to jump physical Ticks past
---     the deadline; now the machine is built with PRAM that disables the
---     wait ($01 bit 7, rtc.h pram_defaults_t), exactly as the web build
---     has always booted, so BootDrive is set by 450 M.  The disk's SCSI id
+--     wait would always run to expiry.  The machine is built with PRAM that
+--     disables the wait ($01 bit 7, rtc.h pram_defaults_t), as the web
+--     build boots, so BootDrive is set by 450 M.  The disk's SCSI id
 --     is named as the startup device through machine.board.amic.rtc.pram.boot_device;
 --     the 7100 row puts its disk at id 2 to keep that honest.
 --   * ~1.1 G more instructions cover boot blocks, CFM init, the

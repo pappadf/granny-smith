@@ -11,7 +11,7 @@
 // `display_t` for system_display().
 //
 // The kind descriptor is registered explicitly in nubus.c's
-// g_card_registry; machines refer to it by id "builtin_se30_video".
+// s_card_registry; machines refer to it by id "builtin_se30_video".
 
 #ifndef NUBUS_CARDS_BUILTIN_SE30_VIDEO_H
 #define NUBUS_CARDS_BUILTIN_SE30_VIDEO_H

@@ -29,9 +29,8 @@
 // for every width, loads and stores; on wasm the only delta is that the
 // alignment hint becomes honest (p2align=0) instead of a false claim of
 // natural alignment.  These are common.h's RD_BE*/WR_BE* under the name that
-// marks a guest-memory access: one family, one expansion.  (They used to
-// route through static inline memory_load_host* helpers; gcc and emcc both
-// inline those at -Og, but the macros need no such reliance.)
+// marks a guest-memory access: one family, one expansion.  (Macros, not
+// static inline helpers, so nothing relies on the compiler inlining at -Og.)
 #define LOAD_BE8(p)  (*(const uint8_t *)(p))
 #define LOAD_BE16(p) RD_BE16(p)
 #define LOAD_BE32(p) RD_BE32(p)
@@ -49,7 +48,7 @@ struct mmu_state;
 // the matching read would return now and changes nothing in the device.  The
 // debugger's reads (memory.peek/.dump, find.*, the Mac-globals and
 // disassembly views) use peek_* and fall back to read_* where it is NULL, so
-// a device whose reads have any side effect MUST implement peek_* (#159).
+// a device whose reads have any side effect MUST implement peek_*.
 // A missing width composes from the narrower peek, as reads do.
 //
 // `write_line` (optional) takes a whole data-cache line, MEM_LINE_SIZE bytes
@@ -252,7 +251,7 @@ void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 
 void memory_map_delete(memory_map_t *mem);
 
-// The fast-path globals (g_page_table, the SoA arrays, the logpoint counts,
+// The fast-path globals (s_page_table, the SoA arrays, the logpoint counts,
 // g_address_mask, the CPU hooks, g_mmu, the translation, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
 // memory_map_init selects the map it creates, so the machine under
@@ -760,11 +759,9 @@ extern bool g_user_soa_reserved;
 // released, a host region registered, or a logpoint installed or removed.
 // CPU-side fetch caches (g_ftlb, the PowerPC core's fetch window) hold raw
 // HOST POINTERS that bypass the SoA arrays, so zeroing an SoA entry is not
-// enough to evict them.
-// It used to be named g_mem_fastpath_changed and was fired only from the four
-// logpoint sites, which left those caches holding pointers into a window that
-// had since been remapped.  Called with g_mem_logical_xlate_ctx (the hooks'
-// ctx, the CPU).
+// enough to evict them; firing on logpoint changes alone would leave those
+// caches holding pointers into a window that has since been remapped.
+// Called with g_mem_logical_xlate_ctx (the hooks' ctx, the CPU).
 extern void (*g_mem_map_changed)(void *ctx);
 
 // Current-context logical→physical translation for machines whose data
@@ -838,7 +835,10 @@ extern uint64_t g_mem_code_write_count;
 // range a store or host-side writer is about to change.  NULL = no cache.
 extern void (*g_mem_code_written_hook)(const uint8_t *host, uint32_t len);
 
-// Resolve a host pointer to its code region and page; -1 if outside every
+// What memory_code_region_of returns when outside every code region.
+#define MEM_CODE_REGION_NONE (-1)
+
+// Resolve a host pointer to its code region and page; MEM_CODE_REGION_NONE if outside every
 // region (device windows, card VRAM, declaration ROMs).
 static inline int memory_code_region_of(const uint8_t *host, uint32_t *page_out) {
     for (int i = 0; i < g_mem_code_region_count; i++) {
@@ -848,7 +848,7 @@ static inline int memory_code_region_of(const uint8_t *host, uint32_t *page_out)
             return i;
         }
     }
-    return -1;
+    return MEM_CODE_REGION_NONE;
 }
 
 // True when the host page holding `host` is a marked code page.
@@ -900,7 +900,7 @@ static inline uintptr_t memory_write_fill(uint32_t page_index, const uint8_t *ho
 
 // Register a host buffer as a code region (unit tests; region 0 is the
 // image and is registered by memory_map_init).  Returns the region index
-// or -1 when the table is full.
+// or a negative errno when the table is full.
 int memory_code_region_register(uint8_t *base, uintptr_t size);
 
 // Who holds a code-page mark: the predecode pool (a block decoded from the

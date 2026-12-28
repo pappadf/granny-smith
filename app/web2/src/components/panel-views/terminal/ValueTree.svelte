@@ -5,7 +5,7 @@
   // as printed), drawn through `label`; nested values show lib/
   // taggedValue's nestedText.  A list or map printed on several lines is
   // summed up by its first line and its size while closed, and by its size
-  // alone while open, so the items below do not repeat it (S1018-79).
+  // alone while open, so the items below do not repeat it.
   import type { Snippet } from 'svelte';
   import { nestedText, valueShape } from '@/lib/taggedValue';
   import ValueTree from './ValueTree.svelte';

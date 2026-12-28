@@ -3,7 +3,7 @@
 
 // rle90.c
 // 0x90-escape run lengths: StuffIt's method 1, and BinHex's expansion
-// (see codec.h).  Format notes: src/peeler/docs/sit.md § 8, hqx.md § 5.
+// (see codec.h).  Format notes: docs/reference/formats/stuffit.md § 8, binhex.md § 5.
 //
 // Every byte is itself, except 0x90, which escapes the byte after it:
 //   0x90 0x00   a literal 0x90
@@ -55,5 +55,5 @@ static int rle90_fill(codec_dec_t *d) {
     return CODEC_MORE;
 }
 
-// prev starts at 0 (sit.md § 8.2).
+// prev starts at 0 (stuffit.md § 8.2).
 const codec_dec_ops_t codec_rle90_dec = {.state_size = sizeof(rle90_t), .burst = RLE90_BURST, .fill = rle90_fill};

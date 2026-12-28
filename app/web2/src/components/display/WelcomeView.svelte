@@ -12,7 +12,7 @@
 
   // On a change of slide, focus goes into the one shown when it was in the
   // one hidden (or nowhere): it stayed on the hidden slide's button, and Tab
-  // walked its invisible controls (E1-15).  The hidden slide is inert.
+  // walked its invisible controls.  The hidden slide is inert.
   let shown = layout.welcomeSlide;
   $effect(() => {
     const slide = layout.welcomeSlide;

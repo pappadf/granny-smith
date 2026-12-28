@@ -30,7 +30,7 @@ local ssw_42 = "../../data/systems/SSW-4.2-800K/System Tools 1.image"
 local ssw_608 = "../../data/systems/SSW-6.08-800K/SSW 6.0.8-800k Disk1of4"
 -- The 7.1 image without the 8•24 GC extension: that INIT is 68020+ code
 -- (BSR.L at $A5388) and a real 68000 takes an address error on it — the
--- 68000 core does too since 2026-09-02 — so the GC variant only boots on the
+-- 68000 core does too — so the GC variant only boots on the
 -- 020+ rows that use it.
 local hd_71 = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
 
@@ -138,17 +138,16 @@ local function row_plus_608_fd()
 end
 
 -- ---- plus-71-hd -------------------------------------------------------------
--- NEW CELL Plus x 7.1: the SCSI HD-boot row (formerly the `scsi` test, on
--- hd1's System 6) re-media'd to the universal 7.1 image — System 7 on a
--- 68000 — and the Plus's only HD-boot path coverage.
+-- NEW CELL Plus x 7.1: the SCSI HD-boot row on the universal 7.1 image —
+-- System 7 on a 68000 — and the Plus's only HD-boot path coverage.
 --
 -- Booting this universal image on a 68000 surfaces a real System 7.1
--- behaviour the row now pins: Apple Photo Access (a QuickTime file-system
+-- behaviour the row pins: Apple Photo Access (a QuickTime file-system
 -- module that needs a 68020+) fails to install, so the System raises "One
 -- of the File System Access modules could not be installed" and waits.
 -- The row matches that dialog, clicks Continue, and only then expects the
--- desktop — so a regression that changed WHICH modules fail, or that lost
--- the dialog entirely, shows up as a golden mismatch.
+-- desktop — so a change in WHICH modules fail, or a lost dialog, shows up
+-- as a golden mismatch.
 local function row_plus_71_hd()
     machine.boot{model = "plus", ram = 4096, rom = vars.ROM}
     machine.rtc.time = 3000000000
@@ -174,10 +173,9 @@ end
 -- ---- plus-keyboard ----------------------------------------------------------
 -- The Plus keypad sends aliased raw codes: every keypad key shares its byte
 -- with a main-keyboard key, and the $79 / $71 prefixes are what make the
--- Keyboard Driver add $40 and produce the keypad key code instead.  Until
--- 2026-09-21 the model omitted the $71 Shift prefix entirely and gave Clear
--- no prefix at all, so five keys delivered the wrong character to the guest:
--- Clear typed X, and + * / = arrived as Left, Right, Up and Down.
+-- Keyboard Driver add $40 and produce the keypad key code instead.  Without
+-- the $71 Shift prefix, and Clear's own prefix, five keys deliver the wrong
+-- character: Clear types X, and + * / = arrive as Left, Right, Up and Down.
 --
 -- The oracle is the ROM's own KeyMap bitmap at $174 (keyboard.md §8.5): 16
 -- bytes, byte = code >> 3, bit = code & 7, LSB-first within the byte.  It is
@@ -201,7 +199,7 @@ local function row_plus_keyboard()
     assert(machine.debug.mac.globals.read("KbdType") ~= 0, "plus-keyboard: keyboard handshake did not complete")
 
     -- Positive control.  Space is $31 -- deliberately NOT X ($07), because X
-    -- is the very bit keypad Clear used to collide with, and a control that
+    -- is the very bit an unprefixed keypad Clear collides with, and a control that
     -- shared the bit under test would mask the defect it is there to catch.
     machine.input.keyboard.down(0x31)
     mac.run_ticks(10)
@@ -237,11 +235,9 @@ local function row_plus_keyboard()
     mac.run_ticks(10)
     assert(keymap_bit(0x38) == 0, "plus-keyboard: Shift latch stuck down after keypad / release")
 
-    -- keyboard.press("a") used to fail on EVERY machine, Mac included --
-    -- debug_mac_resolve_key_name knew fourteen named keys and the hex form and
-    -- nothing else, while adb.c's own argument doc promised
-    -- `Key name ("return"/"esc"/"a"/...)`.  Letters and digits now resolve
-    -- through the layout table that was already there.
+    -- keyboard.press("a") works on every machine: letters and digits resolve
+    -- through the layout table, as adb.c's argument doc promises (`Key name
+    -- ("return"/"esc"/"a"/...)`).
     machine.input.keyboard.down("a")
     mac.run_ticks(10)
     assert(keymap_bit(0x00) == 1, "plus-keyboard: keyboard.press(\"a\") did not resolve")

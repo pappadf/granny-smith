@@ -95,7 +95,7 @@ typedef struct {
     bool truncated; // some of it was dropped (LASERWRITER_OUTPUT_MAX)
 } direct_state_t;
 
-static direct_state_t g_direct;
+static direct_state_t s_direct;
 
 // ============================================================================
 // Forward Declarations
@@ -113,7 +113,7 @@ static void direct_run_pending(void);
 static void direct_buf_append(byteq_t *b, const uint8_t *bytes, size_t len) {
     if (!byteq_append(b, bytes, len, LASERWRITER_OUTPUT_MAX)) {
         LOG(1, "laserwriter: dropping %zu output bytes (past %u, or out of memory)", len, LASERWRITER_OUTPUT_MAX);
-        g_direct.truncated = true; // FED says so, as the ring's does
+        s_direct.truncated = true; // FED says so, as the ring's does
     }
 }
 
@@ -122,42 +122,42 @@ static void direct_buf_append(byteq_t *b, const uint8_t *bytes, size_t len) {
 static void direct_drain(void) {
     uint8_t chunk[LASERWRITER_DRAIN_CHUNK];
     size_t n;
-    g_direct.truncated = false;
-    byteq_clear(&g_direct.reply);
-    byteq_clear(&g_direct.errors);
-    while ((n = platen_job_read_replies(g_direct.job, chunk, sizeof(chunk))) > 0)
-        direct_buf_append(&g_direct.reply, chunk, n);
-    while ((n = platen_job_read_errors(g_direct.job, chunk, sizeof(chunk))) > 0)
-        direct_buf_append(&g_direct.errors, chunk, n);
+    s_direct.truncated = false;
+    byteq_clear(&s_direct.reply);
+    byteq_clear(&s_direct.errors);
+    while ((n = platen_job_read_replies(s_direct.job, chunk, sizeof(chunk))) > 0)
+        direct_buf_append(&s_direct.reply, chunk, n);
+    while ((n = platen_job_read_errors(s_direct.job, chunk, sizeof(chunk))) > 0)
+        direct_buf_append(&s_direct.errors, chunk, n);
 }
 
 // Releases the copied open configuration.
 static void direct_free_config(void) {
     for (size_t i = 0; i < LASERWRITER_IDENTITY_MAX * 2; i++) {
-        free(g_direct.identity_text[i]);
-        g_direct.identity_text[i] = NULL;
+        free(s_direct.identity_text[i]);
+        s_direct.identity_text[i] = NULL;
     }
-    free(g_direct.prelude);
-    g_direct.prelude = NULL;
-    memset(&g_direct.cfg, 0, sizeof(g_direct.cfg));
+    free(s_direct.prelude);
+    s_direct.prelude = NULL;
+    memset(&s_direct.cfg, 0, sizeof(s_direct.cfg));
 }
 
 // Releases the library job (a job freed before its finish is abandoned:
 // the printer reverts it).
 static void direct_free_job(void) {
-    if (g_direct.job) {
-        platen_job_free(g_direct.job);
-        g_direct.job = NULL;
+    if (s_direct.job) {
+        platen_job_free(s_direct.job);
+        s_direct.job = NULL;
     }
-    g_direct.job_id = 0;
-    g_direct.job_printer_id = 0;
+    s_direct.job_id = 0;
+    s_direct.job_printer_id = 0;
 }
 
 // The table slot holding printer `id`, or NULL.
 static direct_printer_t *direct_printer_find(uint32_t id) {
     for (size_t i = 0; i < LASERWRITER_PRINTERS_MAX; i++)
-        if (g_direct.printers[i].id == id && id != 0)
-            return &g_direct.printers[i];
+        if (s_direct.printers[i].id == id && id != 0)
+            return &s_direct.printers[i];
     return NULL;
 }
 
@@ -167,8 +167,8 @@ static direct_printer_t *direct_printer_find(uint32_t id) {
 static direct_printer_t *direct_printer_create(uint32_t id, const platen_config *cfg, const char **why) {
     direct_printer_t *slot = NULL;
     for (size_t i = 0; i < LASERWRITER_PRINTERS_MAX && !slot; i++)
-        if (g_direct.printers[i].id == 0)
-            slot = &g_direct.printers[i];
+        if (s_direct.printers[i].id == 0)
+            slot = &s_direct.printers[i];
     if (!slot) {
         *why = "too many printers";
         return NULL;
@@ -193,10 +193,10 @@ static void direct_printer_destroy(direct_printer_t *slot) {
 
 // Forgets the pending request (its event, its copied bytes).
 static void direct_clear_pending(void) {
-    g_direct.pending = OP_NONE;
-    free(g_direct.pending_bytes);
-    g_direct.pending_bytes = NULL;
-    g_direct.pending_len = 0;
+    s_direct.pending = OP_NONE;
+    free(s_direct.pending_bytes);
+    s_direct.pending_bytes = NULL;
+    s_direct.pending_len = 0;
 }
 
 // Scheduler event: run the pending request now.
@@ -223,33 +223,33 @@ static void direct_disarm(void) {
 
 // Executes OPEN: builds the platen_config from the copy and creates the job.
 static void direct_run_open(void) {
-    uint32_t job_id = g_direct.pending_job_id;
+    uint32_t job_id = s_direct.pending_job_id;
     platen_entry identity[LASERWRITER_IDENTITY_MAX];
-    for (size_t i = 0; i < g_direct.cfg.identity_len; i++) {
-        identity[i].key = g_direct.identity[i].key;
-        identity[i].value = g_direct.identity[i].value;
+    for (size_t i = 0; i < s_direct.cfg.identity_len; i++) {
+        identity[i].key = s_direct.identity[i].key;
+        identity[i].value = s_direct.identity[i].value;
     }
     platen_config cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.abi_version = PLATEN_ABI_VERSION;
     cfg.identity = identity;
-    cfg.identity_len = g_direct.cfg.identity_len;
-    cfg.prelude = g_direct.prelude;
-    cfg.prelude_len = g_direct.cfg.prelude_len;
-    cfg.server_password = g_direct.cfg.server_password;
-    cfg.compress = g_direct.cfg.compress ? 1 : 0;
-    cfg.embed_all_fonts = g_direct.cfg.embed_all_fonts ? 1 : 0;
-    cfg.step_budget = g_direct.cfg.step_budget;
+    cfg.identity_len = s_direct.cfg.identity_len;
+    cfg.prelude = s_direct.prelude;
+    cfg.prelude_len = s_direct.cfg.prelude_len;
+    cfg.server_password = s_direct.cfg.server_password;
+    cfg.compress = s_direct.cfg.compress ? 1 : 0;
+    cfg.embed_all_fonts = s_direct.cfg.embed_all_fonts ? 1 : 0;
+    cfg.step_budget = s_direct.cfg.step_budget;
     direct_free_job();
-    uint32_t printer_id = g_direct.pending_printer_id;
+    uint32_t printer_id = s_direct.pending_printer_id;
     const char *why = "";
     bool restarted = false;
     direct_printer_t *slot = direct_printer_find(printer_id);
     if (!slot)
         slot = direct_printer_create(printer_id, &cfg, &why);
     if (slot) {
-        g_direct.job = platen_printer_job(slot->printer);
-        if (!g_direct.job) {
+        s_direct.job = platen_printer_job(slot->printer);
+        if (!s_direct.job) {
             // The printer holds one job at a time and the bridge one at a
             // time too, so a busy printer is a wedged one: an earlier job
             // kept its interpreter.  Replace it, as a device restart would.
@@ -258,29 +258,29 @@ static void direct_run_open(void) {
             slot = direct_printer_create(printer_id, &cfg, &why);
             if (slot) {
                 restarted = true;
-                g_direct.job = platen_printer_job(slot->printer);
-                if (!g_direct.job)
+                s_direct.job = platen_printer_job(slot->printer);
+                if (!s_direct.job)
                     why = platen_last_error();
             }
         }
     }
     direct_free_config();
-    if (!g_direct.job) {
+    if (!s_direct.job) {
         LOG(1, "laserwriter: job %u: the interpreter refused the job: %s", (unsigned)job_id, why);
-        if (g_direct.cb.on_open_failed)
-            g_direct.cb.on_open_failed(job_id, why, g_direct.cb_ctx);
+        if (s_direct.cb.on_open_failed)
+            s_direct.cb.on_open_failed(job_id, why, s_direct.cb_ctx);
         return;
     }
-    g_direct.job_id = job_id;
-    g_direct.job_printer_id = printer_id;
-    if (g_direct.cb.on_opened)
-        g_direct.cb.on_opened(job_id, restarted, g_direct.cb_ctx);
+    s_direct.job_id = job_id;
+    s_direct.job_printer_id = printer_id;
+    if (s_direct.cb.on_opened)
+        s_direct.cb.on_opened(job_id, restarted, s_direct.cb_ctx);
 }
 
 // Executes FEED: the bytes run, both channels are drained, FED is delivered.
 static void direct_run_feed(uint32_t job_id, uint32_t seq, const uint8_t *bytes, size_t len) {
     laserwriter_feed_status_t status = LASERWRITER_FEED_WAITING;
-    int rc = platen_job_feed(g_direct.job, bytes, len);
+    int rc = platen_job_feed(s_direct.job, bytes, len);
     if (rc < 0) {
         LOG(1, "laserwriter: job %u feed failed (%d): %s", (unsigned)job_id, rc, platen_last_error());
         status = LASERWRITER_FEED_FAILED;
@@ -289,27 +289,27 @@ static void direct_run_feed(uint32_t job_id, uint32_t seq, const uint8_t *bytes,
         status = LASERWRITER_FEED_ENDED;
     }
     direct_drain();
-    if (g_direct.cb.on_fed)
-        g_direct.cb.on_fed(job_id, seq, status, platen_job_pages(g_direct.job), byteq_data(&g_direct.reply),
-                           byteq_len(&g_direct.reply), byteq_data(&g_direct.errors), byteq_len(&g_direct.errors),
-                           g_direct.truncated, g_direct.cb_ctx);
+    if (s_direct.cb.on_fed)
+        s_direct.cb.on_fed(job_id, seq, status, platen_job_pages(s_direct.job), byteq_data(&s_direct.reply),
+                           byteq_len(&s_direct.reply), byteq_data(&s_direct.errors), byteq_len(&s_direct.errors),
+                           s_direct.truncated, s_direct.cb_ctx);
 }
 
 // Executes FINISH: the program runs to completion; FINISHED carries the
 // outcome, the pages, and the document's bytes (valid for the callback).
 static void direct_run_finish(void) {
-    uint32_t job_id = g_direct.pending_job_id;
-    int outcome = platen_job_finish(g_direct.job);
+    uint32_t job_id = s_direct.pending_job_id;
+    int outcome = platen_job_finish(s_direct.job);
     direct_drain();
     laserwriter_finish_result_t res;
     memset(&res, 0, sizeof(res));
-    res.pages = platen_job_pages(g_direct.job);
-    res.error_name = platen_job_error_name(g_direct.job);
-    res.offending = platen_job_offending(g_direct.job);
-    res.reply = byteq_data(&g_direct.reply);
-    res.reply_len = byteq_len(&g_direct.reply);
-    res.errors = byteq_data(&g_direct.errors);
-    res.errors_len = byteq_len(&g_direct.errors);
+    res.pages = platen_job_pages(s_direct.job);
+    res.error_name = platen_job_error_name(s_direct.job);
+    res.offending = platen_job_offending(s_direct.job);
+    res.reply = byteq_data(&s_direct.reply);
+    res.reply_len = byteq_len(&s_direct.reply);
+    res.errors = byteq_data(&s_direct.errors);
+    res.errors_len = byteq_len(&s_direct.errors);
     if (outcome < 0) {
         // The document could not be closed or the job is poisoned: nothing to keep
         LOG(1, "laserwriter: job %u finish failed (%d): %s", (unsigned)job_id, outcome, platen_last_error());
@@ -317,59 +317,59 @@ static void direct_run_finish(void) {
         res.error_name = platen_last_error();
         res.offending = "";
     } else {
-        res.pdf = platen_job_pdf(g_direct.job, &res.pdf_len);
+        res.pdf = platen_job_pdf(s_direct.job, &res.pdf_len);
         res.outcome = outcome == PLATEN_OUTCOME_OK       ? LASERWRITER_OUTCOME_OK
                       : outcome == PLATEN_OUTCOME_BUDGET ? LASERWRITER_OUTCOME_BUDGET
                                                          : LASERWRITER_OUTCOME_ERROR;
     }
-    if (g_direct.cb.on_finished)
-        g_direct.cb.on_finished(job_id, &res, g_direct.cb_ctx);
+    if (s_direct.cb.on_finished)
+        s_direct.cb.on_finished(job_id, &res, s_direct.cb_ctx);
     // The bridge copied what it keeps; the job is over either way
     direct_free_job();
 }
 
 // Runs whatever request is pending and delivers its result.
 static void direct_run_pending(void) {
-    direct_op_t op = g_direct.pending;
+    direct_op_t op = s_direct.pending;
     if (op == OP_NONE)
         return;
     // Cleared first: a callback may issue the next request
     if (op == OP_OPEN) {
-        g_direct.pending = OP_NONE;
+        s_direct.pending = OP_NONE;
         direct_run_open();
         return;
     }
-    if (!g_direct.job || g_direct.job_id != g_direct.pending_job_id) {
+    if (!s_direct.job || s_direct.job_id != s_direct.pending_job_id) {
         // The job went away (abandoned) between the request and its turn
-        LOG(3, "laserwriter: job %u: request dropped, job gone", (unsigned)g_direct.pending_job_id);
+        LOG(3, "laserwriter: job %u: request dropped, job gone", (unsigned)s_direct.pending_job_id);
         direct_clear_pending();
         return;
     }
     if (op == OP_FEED) {
         // Take the bytes out of the slot: the callback may queue the next request
-        uint8_t *bytes = g_direct.pending_bytes;
-        size_t len = g_direct.pending_len;
-        uint32_t job_id = g_direct.pending_job_id;
-        uint32_t seq = g_direct.pending_seq;
-        g_direct.pending_bytes = NULL;
-        g_direct.pending_len = 0;
-        g_direct.pending = OP_NONE;
+        uint8_t *bytes = s_direct.pending_bytes;
+        size_t len = s_direct.pending_len;
+        uint32_t job_id = s_direct.pending_job_id;
+        uint32_t seq = s_direct.pending_seq;
+        s_direct.pending_bytes = NULL;
+        s_direct.pending_len = 0;
+        s_direct.pending = OP_NONE;
         direct_run_feed(job_id, seq, bytes, len);
         free(bytes);
         return;
     }
-    g_direct.pending = OP_NONE;
+    s_direct.pending = OP_NONE;
     direct_run_finish();
 }
 
 // Queues a request and arms its delivery; false when one is already waiting.
 static bool direct_queue(direct_op_t op, uint32_t job_id) {
-    if (g_direct.pending != OP_NONE) {
+    if (s_direct.pending != OP_NONE) {
         LOG(1, "laserwriter: job %u: a request is already outstanding", (unsigned)job_id);
         return false;
     }
-    g_direct.pending = op;
-    g_direct.pending_job_id = job_id;
+    s_direct.pending = op;
+    s_direct.pending_job_id = job_id;
     direct_arm();
     return true;
 }
@@ -384,51 +384,51 @@ void laserwriter_transport_register_timers(struct atalk_conn *conn) {
 
 void laserwriter_transport_set_callbacks(const laserwriter_transport_callbacks_t *callbacks, void *ctx) {
     if (callbacks)
-        g_direct.cb = *callbacks;
+        s_direct.cb = *callbacks;
     else
-        memset(&g_direct.cb, 0, sizeof(g_direct.cb));
-    g_direct.cb_ctx = ctx;
+        memset(&s_direct.cb, 0, sizeof(s_direct.cb));
+    s_direct.cb_ctx = ctx;
 }
 
 bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const laserwriter_job_config_t *cfg) {
     if (!cfg || cfg->identity_len > LASERWRITER_IDENTITY_MAX || printer_id == 0)
         return false;
-    if (g_direct.pending != OP_NONE)
+    if (s_direct.pending != OP_NONE)
         return false;
     direct_free_config();
-    g_direct.cfg = *cfg;
+    s_direct.cfg = *cfg;
     // Copy the strings: the caller's are valid for this call only
     for (size_t i = 0; i < cfg->identity_len; i++) {
-        g_direct.identity_text[2 * i] = strdup(cfg->identity[i].key ? cfg->identity[i].key : "");
-        g_direct.identity_text[2 * i + 1] = strdup(cfg->identity[i].value ? cfg->identity[i].value : "");
-        g_direct.identity[i].key = g_direct.identity_text[2 * i];
-        g_direct.identity[i].value = g_direct.identity_text[2 * i + 1];
-        if (!g_direct.identity[i].key || !g_direct.identity[i].value) {
+        s_direct.identity_text[2 * i] = strdup(cfg->identity[i].key ? cfg->identity[i].key : "");
+        s_direct.identity_text[2 * i + 1] = strdup(cfg->identity[i].value ? cfg->identity[i].value : "");
+        s_direct.identity[i].key = s_direct.identity_text[2 * i];
+        s_direct.identity[i].value = s_direct.identity_text[2 * i + 1];
+        if (!s_direct.identity[i].key || !s_direct.identity[i].value) {
             direct_free_config();
             return false;
         }
     }
-    g_direct.cfg.identity = g_direct.identity;
+    s_direct.cfg.identity = s_direct.identity;
     if (cfg->prelude_len) {
-        g_direct.prelude = malloc(cfg->prelude_len);
-        if (!g_direct.prelude) {
+        s_direct.prelude = malloc(cfg->prelude_len);
+        if (!s_direct.prelude) {
             direct_free_config();
             return false;
         }
-        memcpy(g_direct.prelude, cfg->prelude, cfg->prelude_len);
+        memcpy(s_direct.prelude, cfg->prelude, cfg->prelude_len);
     }
-    g_direct.cfg.prelude = g_direct.prelude;
-    g_direct.pending_printer_id = printer_id;
+    s_direct.cfg.prelude = s_direct.prelude;
+    s_direct.pending_printer_id = printer_id;
     LOG(3, "laserwriter: job %u open queued on printer %u (direct)", (unsigned)job_id, (unsigned)printer_id);
     return direct_queue(OP_OPEN, job_id);
 }
 
 bool laserwriter_transport_feed(uint32_t job_id, uint32_t sequence, const uint8_t *bytes, size_t len) {
-    if (!g_direct.job || g_direct.job_id != job_id) {
+    if (!s_direct.job || s_direct.job_id != job_id) {
         LOG(1, "laserwriter: job %u: feed with no such job", (unsigned)job_id);
         return false;
     }
-    if (g_direct.pending != OP_NONE)
+    if (s_direct.pending != OP_NONE)
         return false;
     uint8_t *copy = NULL;
     if (len) {
@@ -437,15 +437,15 @@ bool laserwriter_transport_feed(uint32_t job_id, uint32_t sequence, const uint8_
             return false;
         memcpy(copy, bytes, len);
     }
-    g_direct.pending_bytes = copy;
-    g_direct.pending_len = len;
-    g_direct.pending_seq = sequence;
+    s_direct.pending_bytes = copy;
+    s_direct.pending_len = len;
+    s_direct.pending_seq = sequence;
     return direct_queue(OP_FEED, job_id);
 }
 
 bool laserwriter_transport_finish(uint32_t job_id, const char *title) {
     (void)title; // the sink gets the bridge's title with the document
-    if (!g_direct.job || g_direct.job_id != job_id) {
+    if (!s_direct.job || s_direct.job_id != job_id) {
         LOG(1, "laserwriter: job %u: finish with no such job", (unsigned)job_id);
         return false;
     }
@@ -453,12 +453,12 @@ bool laserwriter_transport_finish(uint32_t job_id, const char *title) {
 }
 
 void laserwriter_transport_abandon(uint32_t job_id) {
-    if (g_direct.pending != OP_NONE && g_direct.pending_job_id == job_id) {
+    if (s_direct.pending != OP_NONE && s_direct.pending_job_id == job_id) {
         direct_disarm();
         direct_clear_pending();
         direct_free_config();
     }
-    if (g_direct.job && g_direct.job_id == job_id)
+    if (s_direct.job && s_direct.job_id == job_id)
         direct_free_job();
 }
 
@@ -468,10 +468,10 @@ void laserwriter_transport_printer_free(uint32_t printer_id) {
         return;
     // A job still open on it goes first (either order is allowed; this one
     // keeps the job from running on an interpreter that is gone)
-    if (g_direct.pending == OP_OPEN && g_direct.pending_printer_id == printer_id)
-        laserwriter_transport_abandon(g_direct.pending_job_id);
-    if (g_direct.job && g_direct.job_printer_id == printer_id)
-        laserwriter_transport_abandon(g_direct.job_id);
+    if (s_direct.pending == OP_OPEN && s_direct.pending_printer_id == printer_id)
+        laserwriter_transport_abandon(s_direct.pending_job_id);
+    if (s_direct.job && s_direct.job_printer_id == printer_id)
+        laserwriter_transport_abandon(s_direct.job_id);
     LOG(2, "laserwriter: printer %u freed (direct)", (unsigned)printer_id);
     direct_printer_destroy(slot);
 }

@@ -4,7 +4,7 @@
 -- The host side is docs/internals/core/network/ppc_appleevents.md: NBP discovery (§3),
 -- the list-ports browse (§4.6), and the session request/accept dialog with a
 -- guest user name (§4.3, §4.4), all riding the ADSP endpoint of
--- appletalk.md §3.  This test is the interop proof — every layer here is
+-- appletalk.md §9.  This test is the interop proof — every layer here is
 -- talking to System 7's own .MPP/.DSP drivers and PPC Toolbox, not to a
 -- second copy of ourselves (that is tests/unit/suites/adsp's job).
 --
@@ -228,7 +228,7 @@ assert(e.state == "sent" or e.state == "timeout", F"unexpected event state ${e.s
 -- No reply has ever been observed from this guest, even for an event no
 -- handler can claim — where the 7.5 Finder answers the same event with
 -- errAEEventNotHandled within a few tens of millions of instructions.  What
--- differs is not established (ppc_appleevents.md §7.3), so this test asserts
+-- differs is not established (ppc_appleevents.md §3.5.3), so this test asserts
 -- delivery only, and tests/integration/aevt-finder owns the round trip.
 local bogus = appletalk.aevt.send("Finder", "zzzz/zzzz", {tag = "bogus"})
 machine.scheduler.run(40000000)

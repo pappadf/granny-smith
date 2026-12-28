@@ -225,7 +225,7 @@ static int disk_list(ns_t *ns, const char *path, ns_dirent_t *out, int cap, int 
     if (dp.is_root) {
         // The partitions whose file system opens; the others (the map, a
         // driver, free space, A/UX swap, a Linux volume) are left out of the
-        // listing -- they would list as folders that do not open (E4-02).
+        // listing -- they would list as folders that do not open.
         // Opening is the test because a partition type can promise a file
         // system that is not there (A/UX swap is typed Apple_UNIX_SVR2, as
         // its UFS volumes are); an opened volume stays open for the next

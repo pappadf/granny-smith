@@ -2,8 +2,8 @@
 # (the flagship script).
 #
 # System 7.5 on a IIci — the combination this feature exists for.  7.5 brings
-# the Scriptable Finder, and the IIci has the AppleTalk stack now that it is
-# wired into every 68030 family rather than the Plus alone.
+# the Scriptable Finder, and the IIci has the AppleTalk stack, which is
+# wired into every 68030 family.
 #
 # The whole point is that the assertions are values, not pixels: the guest is
 # asked for its Finder's version and its startup disk's name, and the replies

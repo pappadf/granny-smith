@@ -324,8 +324,8 @@ test('ANS 500: GUI-mode Setup draws in the browser', async ({ page }) => {
 
   // New Machine, configured the way the wiki's install guide says.  No CD:
   // wall E28 is the wizard's first screen, which needs nothing off it.  The
-  // bay is left at its default on purpose -- making that default right for the
-  // ANS 500 was part of this work, and overriding it would hide a regression.
+  // bay is left at its default on purpose -- that default must be right for
+  // the ANS 500, and overriding it would hide it if it were not.
   await page.getByRole('button', { name: 'New Machine...' }).click();
   await page.locator('#cfg-model').selectOption('ans500');
   // The ROM dropdown appears only when several ROMs match the model

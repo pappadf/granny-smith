@@ -556,24 +556,15 @@ static uint32_t grk_decoded_bytes(const gos_grackle_t *g) {
     return total;
 }
 
-#define GRK_U32_ATTR(NAME, EXPR)                                                                                       \
-    static value_t grk_attr_##NAME(struct object *self, const member_t *m) {                                           \
-        (void)m;                                                                                                       \
-        const gos_grackle_t *g = grk_obj(self);                                                                        \
-        value_t v = val_uint(4, g ? (EXPR) : 0u);                                                                      \
-        v.flags |= VFLAG_HEX;                                                                                          \
-        return v;                                                                                                      \
-    }
-
-GRK_U32_ATTR(picr1, cfg32(g, G_PICR1))
-GRK_U32_ATTR(picr2, cfg32(g, G_PICR2))
-GRK_U32_ATTR(mccr1, cfg32(g, G_MCCR1))
-GRK_U32_ATTR(mccr2, cfg32(g, G_MCCR2))
-GRK_U32_ATTR(mccr3, cfg32(g, G_MCCR3))
-GRK_U32_ATTR(mccr4, cfg32(g, G_MCCR4))
-GRK_U32_ATTR(bank_enable, g->cfg[G_BANK_EN])
-GRK_U32_ATTR(ram_decoded, grk_decoded_bytes(g))
-GRK_U32_ATTR(config_address, g->cfg_addr)
+OBJ_BLOCK_GETTER(grk_attr_picr1, gos_grackle_t, g, val_hex(4, g ? (cfg32(g, G_PICR1)) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_picr2, gos_grackle_t, g, val_hex(4, g ? (cfg32(g, G_PICR2)) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_mccr1, gos_grackle_t, g, val_hex(4, g ? (cfg32(g, G_MCCR1)) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_mccr2, gos_grackle_t, g, val_hex(4, g ? (cfg32(g, G_MCCR2)) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_mccr3, gos_grackle_t, g, val_hex(4, g ? (cfg32(g, G_MCCR3)) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_mccr4, gos_grackle_t, g, val_hex(4, g ? (cfg32(g, G_MCCR4)) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_bank_enable, gos_grackle_t, g, val_hex(4, g ? (g->cfg[G_BANK_EN]) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_ram_decoded, gos_grackle_t, g, val_hex(4, g ? (grk_decoded_bytes(g)) : 0u))
+OBJ_BLOCK_GETTER(grk_attr_config_address, gos_grackle_t, g, val_hex(4, g ? (g->cfg_addr) : 0u))
 
 static value_t grk_method_config(struct object *self, const member_t *m, int argc, const value_t *argv) {
     (void)m;

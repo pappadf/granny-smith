@@ -27,7 +27,7 @@
 // New entries are buffered and handed to `onFlush` once per frame; at most
 // `cap` entries are kept, the oldest dropped -- and said: the first entry is
 // then a `trimmed` one counting them, so output that scrolled away is never
-// taken for all there was (#416).  After dispose() the model
+// taken for all there was.  After dispose() the model
 // takes nothing more and its scheduled frame is cancelled.
 
 import type { HlSpan } from '@/lib/highlight';

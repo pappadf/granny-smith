@@ -176,8 +176,8 @@ static void iisi_memory_layout(iisi_state_t *st, struct nubus_decode *slots) {
 
 // Real IIsi RAM configs (Developer Note §6.1): fixed 1 MB soldered Bank A plus
 // four equal SIMMs in Bank B (1/2/4/8/16/64 MB) → totals 2/3/5/9/17/65 MB.  The
-// frame buffer lives at the bottom of Bank A (physical 0), so there is no longer
-// a "must reach past the framebuffer" floor: every total is offered, the 1 MB
+// frame buffer lives at the bottom of Bank A (physical 0), so there is no
+// "must reach past the framebuffer" floor: every total is offered, the 1 MB
 // soldered alone included.
 static const uint32_t iisi_ram_options_kb[] = {1024, 2048, 3072, 5120, 9216, 17408, 66560, 0};
 

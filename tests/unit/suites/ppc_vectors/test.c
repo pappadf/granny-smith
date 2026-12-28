@@ -356,7 +356,7 @@ static const char *const skip_604[] = {
     // does not -- which is what ppc_fpscr_nowrite() models.  These vectors
     // carry the 601 answer (their FPSCR representation has no vxsoft/vxsqrt
     // member at all), so on the 604 `mtfsb1 22` correctly sets VXSQRT and
-    // with it FX, and the recorded fx=0 no longer applies.
+    // with it FX, and the recorded fx=0 does not apply.
     "mtfsb1"};
 
 static int skip_under_604(const char *name) {

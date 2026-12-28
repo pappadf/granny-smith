@@ -164,8 +164,8 @@ static const config_value_decl_t k_video_rom_values_generic[] = {
 
 // The built-in video's declaration ROM, on a machine whose built-in video
 // is a NuBus pseudo-slot card that runs either ROM (the SE/30): the real one,
-// offered (and the default) only while its .vrom is, or the generic one
-// (#346).  Slot cards make the same choice by their two entries.
+// offered (and the default) only while its .vrom is, or the generic one.
+// Slot cards make the same choice by their two entries.
 static const config_option_decl_t k_video_rom_option = {
     .id = "video_rom",
     .label = "Video ROM",
@@ -405,18 +405,21 @@ void machine_storage_bay_path(const storage_bus_decl_t *b, int unit, char *buf, 
         snprintf(buf, len, "%s.device[%d]", b->path, unit);
 }
 
+// What machine_bay_unit returns when the path is not in the bay.
+#define BAY_UNIT_NONE (-1)
+
 int machine_bay_unit(const char *bay, const char *bus_path) {
     if (!bay || !bus_path)
-        return -1;
+        return BAY_UNIT_NONE;
     size_t n = strlen(bus_path);
     if (strncmp(bay, bus_path, n) != 0 || strncmp(bay + n, ".device[", 8) != 0)
-        return -1;
+        return BAY_UNIT_NONE;
     const char *s = bay + n + 8;
     if (!isdigit((unsigned char)*s))
-        return -1; // no sign, no blanks
+        return BAY_UNIT_NONE; // no sign, no blanks
     int u = 0, len = 0;
     if (sscanf(s, "%d%n", &u, &len) != 1 || strcmp(s + len, "]") != 0 || (len > 1 && s[0] == '0'))
-        return -1; // and no leading zeros
+        return BAY_UNIT_NONE; // and no leading zeros
     return u;
 }
 
@@ -899,7 +902,7 @@ static card_status_t nubus_status(const nubus_card_kind_t *k) {
 }
 
 // A NuBus card that runs either Apple's declaration ROM or the emulator's
-// generated one is two entries, as in v0.8.0 (#346): "<card> (real video
+// generated one is two entries, as in v0.8.0: "<card> (real video
 // ROM)", the card's own id, listed only while its ROM is offered; and
 // "<card> (generic video ROM)", id + GENERIC_SUFFIX, always.  A document
 // naming the generic one seats the card with rom=substitute.
@@ -1006,7 +1009,7 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
             vl_push(&cards, nubus_card_entry(*k, (*k)->id, (*k)->display_name, NULL, fits_v));
             continue;
         }
-        // A card that runs either ROM is listed once per ROM (#346): on its
+        // A card that runs either ROM is listed once per ROM: on its
         // real declaration ROM only while that is offered, on the generic
         // (generated) one always
         char id[64], label[128];
@@ -1315,12 +1318,15 @@ typedef struct {
     doc_display_t displays[SOCKETS_MAX + 1];
 } doc_t;
 
+// What first_of_type returns when the defaults have no device of the type.
+#define DEVICE_NONE (-1)
+
 // The storage device the model's defaults put first of `type`, or -1.
 static int first_of_type(const doc_t *d, unsigned type) {
     for (int i = 0; i < d->n_storage; i++)
         if (d->storage[i].type == type)
             return i;
-    return -1;
+    return DEVICE_NONE;
 }
 
 // Point the startup device at the first hard disk, else at nothing.

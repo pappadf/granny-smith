@@ -211,12 +211,11 @@ function nt_power_on(rom)
     return fw
 end
 
--- N2: the firmware as the factory left it.  Earlier floppies had a setup.of
--- that stored little-endian? true in NVRAM and reset -- a setting Apple never
--- supported, which has left real machines needing an NVRAM reset.  The
--- floppy now runs as an ordinary big-endian client and switches the machine
--- itself, so a row asserts the opposite of what it used to: the 604 is
--- big-endian at the prompt and little-endian? reads false.
+-- N2: the firmware as the factory left it.  The floppy runs as an ordinary
+-- big-endian client and switches the machine itself (storing little-endian?
+-- true in NVRAM is a setting Apple never supported, and leaves real machines
+-- needing an NVRAM reset), so the 604 is big-endian at the prompt and
+-- little-endian? reads false.
 function nt_factory_endian()
     assert((machine.cpu.msr & 1) == 0, "N2: the firmware is running little-endian at its prompt")
     ans_send("printenv little-endian?")

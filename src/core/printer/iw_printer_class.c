@@ -92,18 +92,10 @@ static DEF_SETTER(attr_connection_set) {
     return val_none();
 }
 
-static DEF_GETTER(attr_dip1) {
-    return val_uint(1, printer_from(self)->set.icfg.dip1);
-}
-
 static DEF_SETTER(attr_dip1_set) {
     iw_printer_t *p = printer_from(self);
     p->set.icfg.dip1 = (uint8_t)in.u;
     return val_none();
-}
-
-static DEF_GETTER(attr_dip2) {
-    return val_uint(1, printer_from(self)->set.icfg.dip2);
 }
 
 static DEF_SETTER(attr_dip2_set) {
@@ -111,10 +103,6 @@ static DEF_SETTER(attr_dip2_set) {
     p->set.icfg.dip2 = (uint8_t)in.u;
     iw_printer_update_ready(p);
     return val_none();
-}
-
-static DEF_GETTER(attr_color_ribbon) {
-    return val_bool(printer_from(self)->set.icfg.color_ribbon);
 }
 
 static DEF_SETTER(attr_color_ribbon_set) {
@@ -126,10 +114,6 @@ static DEF_SETTER(attr_color_ribbon_set) {
     p->set.icfg.color_ribbon = in.b;
     iw_interp_reconfigure(&p->interp);
     return val_none();
-}
-
-static DEF_GETTER(attr_sheet_feeder) {
-    return val_bool(printer_from(self)->set.icfg.sheet_feeder);
 }
 
 static DEF_SETTER(attr_sheet_feeder_set) {
@@ -170,10 +154,6 @@ static DEF_SETTER(attr_paper_mode_set) {
     return val_none();
 }
 
-static DEF_GETTER(attr_idle_timeout) {
-    return val_uint(4, printer_from(self)->set.idle_timeout_ms);
-}
-
 static DEF_SETTER(attr_idle_timeout_set) {
     if (in.u < 10 || in.u > 3600000)
         return val_err("idle_timeout_ms: expected 10 .. 3600000");
@@ -195,10 +175,6 @@ static DEF_SETTER(attr_buffer_model_set) {
     p->set.buffer_model = (uint8_t)idx;
     iw_printer_check_buffer(p);
     return val_none();
-}
-
-static DEF_GETTER(attr_resolution) {
-    return val_uint(2, printer_from(self)->set.icfg.dpi);
 }
 
 static DEF_SETTER(attr_resolution_set) {
@@ -226,10 +202,6 @@ static DEF_SETTER(attr_dot_shape_set) {
     p->set.icfg.dot_shape = (uint8_t)shape;
     iw_interp_reconfigure(&p->interp);
     return val_none();
-}
-
-static DEF_GETTER(attr_tof_offset) {
-    return val_uint(2, (uint64_t)printer_from(self)->set.icfg.tof_offset_144);
 }
 
 static DEF_SETTER(attr_tof_offset_set) {
@@ -272,10 +244,6 @@ static DEF_SETTER(attr_selected_set) {
     return val_none();
 }
 
-static DEF_GETTER(attr_paper_out) {
-    return val_bool(printer_from(self)->set.paper_out);
-}
-
 static DEF_SETTER(attr_paper_out_set) {
     iw_printer_t *p = printer_from(self);
     p->set.paper_out = in.b;
@@ -283,10 +251,6 @@ static DEF_SETTER(attr_paper_out_set) {
     iw_printer_update_status(p);
     iw_printer_resume_input(p);
     return val_none();
-}
-
-static DEF_GETTER(attr_capture) {
-    return val_bool(printer_from(self)->set.capture);
 }
 
 static DEF_SETTER(attr_capture_set) {
@@ -298,60 +262,16 @@ static DEF_GETTER(attr_status) {
     return val_str(printer_from(self)->status);
 }
 
-static DEF_GETTER(attr_jobs) {
-    return val_uint(4, printer_from(self)->job.jobs);
-}
-
-static DEF_GETTER(attr_pages) {
-    return val_uint(4, printer_from(self)->job.pages);
-}
-
 static DEF_GETTER(attr_buffered) {
     return val_uint(4, (uint32_t)byteq_len(&printer_from(self)->input));
-}
-
-static DEF_GETTER(attr_buffer_waits) {
-    return val_uint(4, printer_from(self)->job.buffer_waits);
-}
-
-static DEF_GETTER(attr_buffer_peak) {
-    return val_uint(4, printer_from(self)->job.buffer_peak);
-}
-
-static DEF_GETTER(attr_dropped) {
-    return val_uint(8, printer_from(self)->job.dropped);
-}
-
-static DEF_GETTER(attr_bytes) {
-    return val_uint(8, printer_from(self)->job.bytes);
-}
-
-static DEF_GETTER(attr_busy) {
-    return val_bool(printer_from(self)->job.job_active);
-}
-
-static DEF_GETTER(attr_last_job_pages) {
-    return val_uint(4, printer_from(self)->job.last_job_pages);
 }
 
 static DEF_GETTER(attr_last_outcome) {
     return val_str(printer_from(self)->job.last_outcome);
 }
 
-static DEF_GETTER(attr_last_pdf_crc) {
-    return val_uint(4, printer_from(self)->job.last_pdf_crc);
-}
-
-static DEF_GETTER(attr_last_pdf_bytes) {
-    return val_uint(4, printer_from(self)->job.last_pdf_len);
-}
-
 static DEF_GETTER(attr_pitch) {
     return val_str(iw_pitch_name(printer_from(self)->interp.st.pitch));
-}
-
-static DEF_GETTER(attr_line_spacing) {
-    return val_uint(2, (uint64_t)printer_from(self)->interp.st.line_spacing);
 }
 
 static DEF_GETTER(attr_soft_switches) {
@@ -449,25 +369,33 @@ static const member_t iw_printer_members[] = {
     {.kind = MK_ATTR,
      .name = "busy",
      .doc = "True while a job is in progress",
-     .attr = {.type = VK_BOOL, .get = attr_busy}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(iw_printer_t, job.job_active)}},
     {.kind = MK_ATTR,
      .name = "dip1",
      .flags = M_CAT_ADVANCED,
      .doc = "DIP switch bank 1, bit n-1 = switch 1-n closed (language, form length, perforation skip, pitch, "
-            "LF after CR); read at power-on", .attr = {.type = VK_UINT, .width = 1, .presentation_flags = VFLAG_HEX, .get = attr_dip1, .set = attr_dip1_set}},
+            "LF after CR); read at power-on", .attr = {.type = VK_UINT,
+              .width = 1,
+              .presentation_flags = VFLAG_HEX,
+              OBJ_U8_GET(iw_printer_t, set.icfg.dip1),
+              .set = attr_dip1_set}},
     {.kind = MK_ATTR,
      .name = "dip2",
      .flags = M_CAT_ADVANCED,
      .doc = "DIP switch bank 2, bit n-1 = switch 2-n closed (baud rate, XON/XOFF, option card)",
-     .attr = {.type = VK_UINT, .width = 1, .presentation_flags = VFLAG_HEX, .get = attr_dip2, .set = attr_dip2_set}},
+     .attr = {.type = VK_UINT,
+              .width = 1,
+              .presentation_flags = VFLAG_HEX,
+              OBJ_U8_GET(iw_printer_t, set.icfg.dip2),
+              .set = attr_dip2_set}},
     {.kind = MK_ATTR,
      .name = "color_ribbon",
      .doc = "A colour ribbon is fitted (ImageWriter II)",
-     .attr = {.type = VK_BOOL, .get = attr_color_ribbon, .set = attr_color_ribbon_set}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(iw_printer_t, set.icfg.color_ribbon), .set = attr_color_ribbon_set}},
     {.kind = MK_ATTR,
      .name = "sheet_feeder",
      .doc = "A SheetFeeder is fitted (reported by ESC ? and the AppleTalk status)",
-     .attr = {.type = VK_BOOL, .get = attr_sheet_feeder, .set = attr_sheet_feeder_set}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(iw_printer_t, set.icfg.sheet_feeder), .set = attr_sheet_feeder_set}},
     {.kind = MK_ATTR,
      .name = "paper",
      .doc = "Paper loaded: fanfold-letter, letter, a4, legal or fanfold-15in",
@@ -480,7 +408,7 @@ static const member_t iw_printer_members[] = {
      .name = "idle_timeout_ms",
      .flags = M_CAT_ADVANCED,
      .doc = "Guest time with no input after which a serial job ends",
-     .attr = {.type = VK_UINT, .get = attr_idle_timeout, .set = attr_idle_timeout_set}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(iw_printer_t, set.idle_timeout_ms), .set = attr_idle_timeout_set}},
     {.kind = MK_ATTR,
      .name = "buffer_model",
      .flags = M_CAT_ADVANCED,
@@ -493,7 +421,7 @@ static const member_t iw_printer_members[] = {
      .name = "resolution",
      .flags = M_CAT_ADVANCED,
      .doc = "Raster resolution of the PDF's pages: 288 or 576 dpi",
-     .attr = {.type = VK_UINT, .get = attr_resolution, .set = attr_resolution_set}},
+     .attr = {.type = VK_UINT, OBJ_UINT_GET_W(iw_printer_t, set.icfg.dpi, 2), .set = attr_resolution_set}},
     {.kind = MK_ATTR,
      .name = "dot_shape",
      .flags = M_CAT_ADVANCED,
@@ -503,7 +431,7 @@ static const member_t iw_printer_members[] = {
      .name = "tof_offset",
      .flags = M_CAT_ADVANCED,
      .doc = "How far below the sheet's top edge the print line is at top of form, in 1/144 in (default 80, "
-            "what the drivers assume; the manual recommends 72); applies from the next reset", .attr = {.type = VK_UINT, .get = attr_tof_offset, .set = attr_tof_offset_set}},
+            "what the drivers assume; the manual recommends 72); applies from the next reset", .attr = {.type = VK_UINT, OBJ_UINT_GET_W(iw_printer_t, set.icfg.tof_offset_144, 2), .set = attr_tof_offset_set}},
     {.kind = MK_ATTR,
      .name = "selected",
      .doc = "The front panel's SELECT light: deselected, the printer drops its ready line and stops printing "
@@ -511,17 +439,20 @@ static const member_t iw_printer_members[] = {
     {.kind = MK_ATTR,
      .name = "paper_out",
      .doc = "Simulate running out of paper",
-     .attr = {.type = VK_BOOL, .get = attr_paper_out, .set = attr_paper_out_set}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(iw_printer_t, set.paper_out), .set = attr_paper_out_set}},
     {.kind = MK_ATTR,
      .name = "capture",
      .flags = M_CAT_ADVANCED,
      .doc = "Also hand each job's raw input to the platform (<print-dir>/<printer>-<job>.iw in headless)",
-     .attr = {.type = VK_BOOL, .get = attr_capture, .set = attr_capture_set}},
-    {.kind = MK_ATTR, .name = "jobs", .doc = "Documents printed", .attr = {.type = VK_UINT, .get = attr_jobs}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(iw_printer_t, set.capture), .set = attr_capture_set}},
+    {.kind = MK_ATTR,
+     .name = "jobs",
+     .doc = "Documents printed",
+     .attr = {.type = VK_UINT, OBJ_U32_GET(iw_printer_t, job.jobs)}},
     {.kind = MK_ATTR,
      .name = "pages",
      .doc = "Pages printed, all documents",
-     .attr = {.type = VK_UINT, .get = attr_pages}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(iw_printer_t, job.pages)}},
     {.kind = MK_ATTR,
      .name = "buffered",
      .flags = M_CAT_ADVANCED,
@@ -531,26 +462,26 @@ static const member_t iw_printer_members[] = {
      .name = "buffer_waits",
      .flags = M_CAT_ADVANCED,
      .doc = "Times the simulated buffer (buffer_model) filled and the printer told the host to wait",
-     .attr = {.type = VK_UINT, .get = attr_buffer_waits}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(iw_printer_t, job.buffer_waits)}},
     {.kind = MK_ATTR,
      .name = "buffer_peak",
      .flags = M_CAT_ADVANCED,
      .doc = "The most bytes waiting to be printed at once since the current (or last) job began",
-     .attr = {.type = VK_UINT, .get = attr_buffer_peak}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(iw_printer_t, job.buffer_peak)}},
     {.kind = MK_ATTR,
      .name = "dropped",
      .flags = M_CAT_ADVANCED,
      .doc = "Bytes lost because the host sent them into a full simulated buffer",
-     .attr = {.type = VK_UINT, .get = attr_dropped}},
+     .attr = {.type = VK_UINT, OBJ_U64_GET(iw_printer_t, job.dropped)}},
     {.kind = MK_ATTR,
      .name = "bytes",
      .flags = M_CAT_ADVANCED,
      .doc = "Bytes received",
-     .attr = {.type = VK_UINT, .get = attr_bytes}},
+     .attr = {.type = VK_UINT, OBJ_U64_GET(iw_printer_t, job.bytes)}},
     {.kind = MK_ATTR,
      .name = "last_job_pages",
      .doc = "Pages in the last document",
-     .attr = {.type = VK_UINT, .get = attr_last_job_pages}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(iw_printer_t, job.last_job_pages)}},
     {.kind = MK_ATTR,
      .name = "last_outcome",
      .doc = "How the last job ended: \"\" before any, \"ok\", \"ok (placeholder font)\" or \"failed: <why>\"",
@@ -559,12 +490,12 @@ static const member_t iw_printer_members[] = {
      .name = "last_pdf_crc",
      .flags = M_CAT_ADVANCED,
      .doc = "CRC-32 of the last document's PDF (byte-exact goldens)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_last_pdf_crc}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(iw_printer_t, job.last_pdf_crc)}},
     {.kind = MK_ATTR,
      .name = "last_pdf_bytes",
      .flags = M_CAT_ADVANCED,
      .doc = "Size of the last document's PDF",
-     .attr = {.type = VK_UINT, .get = attr_last_pdf_bytes}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(iw_printer_t, job.last_pdf_len)}},
     {.kind = MK_ATTR,
      .name = "pitch",
      .flags = M_CAT_ADVANCED,
@@ -574,7 +505,7 @@ static const member_t iw_printer_members[] = {
      .name = "line_spacing",
      .flags = M_CAT_ADVANCED,
      .doc = "The line feed distance now, in 1/144 in",
-     .attr = {.type = VK_UINT, .get = attr_line_spacing}},
+     .attr = {.type = VK_UINT, OBJ_UINT_GET_W(iw_printer_t, interp.st.line_spacing, 2)}},
     {.kind = MK_ATTR,
      .name = "soft_switches",
      .flags = M_CAT_ADVANCED,

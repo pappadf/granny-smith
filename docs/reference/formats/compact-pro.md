@@ -1,10 +1,9 @@
 # Compact Pro (.cpt) — Format Specification
 
-> **What peeler implements.** Both stages, LZH and RLE, with an offset field of 0 meaning 8192 and input that ends mid-token taken as the end of the stream (§6.7). Encrypted entries are refused. The per-file data CRC-32 is stored but not checked.
 
-## 1  Introduction
+## 1. Introduction
 
-### 1.1  What is Compact Pro?
+### 1.1 What is Compact Pro?
 
 Compact Pro is a file compression and archiving utility developed by Bill
 Goodman for the Apple Macintosh platform in the early 1990s.  Originally
@@ -20,7 +19,7 @@ Macintosh dual-fork file model: every file may have both a **data fork**
 menus, code segments, etc.), along with Finder metadata (file type, creator
 code, timestamps, Finder flags).
 
-### 1.2  Purpose and Scope
+### 1.2 Purpose and Scope
 
 This document is a complete, self-contained *format specification*.  It
 describes the on-wire byte-level format, the directory structure, the two
@@ -30,9 +29,9 @@ particular implementation.
 
 ---
 
-## 2  Format Overview
+## 2. Format Overview
 
-### 2.1  The Big Picture
+### 2.1 The Big Picture
 
 A Compact Pro archive is a flat binary file with the following high-level
 structure:
@@ -67,7 +66,7 @@ Key design characteristics:
   (LZSS + Huffman followed by RLE).  Per-fork flags in the file entry
   determine which method was used.
 
-### 2.2  Compression Pipeline
+### 2.2 Compression Pipeline
 
 Each fork's compressed data is decoded through one of two pipelines, selected
 by a per-fork flag in the file entry:
@@ -88,7 +87,7 @@ The critical insight is that when a fork is LZH-compressed, the LZH stage does
 **not** produce the final plaintext — it produces an *RLE-encoded* byte stream
 that must then be RLE-decoded.  The RLE decoder is always the final stage.
 
-### 2.3  Why Two Layers?
+### 2.3 Why Two Layers?
 
 RLE is very fast and effective at collapsing runs of identical bytes, but it
 cannot exploit more complex redundancy patterns.  LZSS + Huffman (called "LZH"
@@ -104,9 +103,9 @@ the encoder can skip LZH entirely and use only RLE.
 
 ---
 
-## 3  Archive Structure
+## 3. Archive Structure
 
-### 3.1  Initial Archive Header (8 bytes)
+### 3.1 Initial Archive Header (8 bytes)
 
 Every Compact Pro archive begins with an 8-byte header:
 
@@ -123,13 +122,13 @@ rejected if it exceeds 256 MiB (`0x10000000`), since no legitimate
 single-volume archive approaches this size.  The directory offset must be at
 least 8 (it cannot overlap the initial header).
 
-### 3.2  Directory Section
+### 3.2 Directory Section
 
 The directory begins at the absolute offset given by the initial header.  It
 consists of a **second header** followed by a flat, depth-first serialization
 of all file and directory entries.
 
-#### 3.2.1  Second Header
+#### 3.2.1 Second Header
 
 | Offset | Size | Type | Field | Description |
 |:------:|:----:|:----:|:------|:------------|
@@ -140,7 +139,7 @@ of all file and directory entries.
 
 Immediately after the comment, the entry records begin.
 
-#### 3.2.2  Directory Entry — Directory
+#### 3.2.2 Directory Entry — Directory
 
 The first byte of every entry is a combined name-length / type-flag byte:
 
@@ -156,7 +155,7 @@ A directory entry has this structure:
 | 1 | *N* | bytes | Directory name | Name of this directory. |
 | *N*+1 | 2 | uint16 BE | Subtree entry count *C* | Total number of entries (files and subdirectories) contained within this directory's subtree. |
 
-#### 3.2.3  Directory Entry — File
+#### 3.2.3 Directory Entry — File
 
 A file entry:
 
@@ -190,7 +189,7 @@ The metadata portion after the name is always exactly **45 bytes** (1 + 4 + 4 +
 | 2 | Data fork uses LZH compression (if clear, data fork uses RLE only). |
 | 3–15 | Reserved / unused. |
 
-### 3.3  Directory Hierarchy — Recursive Traversal
+### 3.3 Directory Hierarchy — Recursive Traversal
 
 The entry tree is serialized **depth-first**.  Reconstruction works as
 follows:
@@ -210,7 +209,7 @@ follows:
 3. Full path names are reconstructed by concatenating parent directory names
    and file names with `/` separators (or the host-appropriate separator).
 
-### 3.4  Fork Data Layout
+### 3.4 Fork Data Layout
 
 For each file, the compressed fork data is stored at the **file data offset**
 specified in the file entry.  The forks appear in a fixed order:
@@ -225,12 +224,12 @@ length and occupies no space in the archive.
 
 ---
 
-## 4  Checksums (CRC-32)
+## 4. Checksums (CRC-32)
 
 Compact Pro uses the standard IEEE CRC-32 (reflected polynomial) in two
 places, both stored **without the final XOR**.
 
-### 4.1  Common CRC-32 Parameters
+### 4.1 Common CRC-32 Parameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -242,7 +241,7 @@ places, both stored **without the final XOR**.
 This is the same CRC-32 used by Ethernet, zlib, and countless other formats,
 except that the final XOR is not applied.
 
-### 4.2  Directory CRC-32
+### 4.2 Directory CRC-32
 
 **Finalization:** No final XOR.  The raw accumulator (initialized to
 `0xFFFFFFFF` and fed all the bytes below) is compared directly to the stored
@@ -260,7 +259,7 @@ value.
      - **Directory:** 2 bytes (subtree entry count).
      - **File:** 45 bytes (volume through data fork compressed length).
 
-### 4.3  Per-File Data CRC-32
+### 4.3 Per-File Data CRC-32
 
 **Finalization:** None, as for the directory CRC.  The raw accumulator
 (initialized to `0xFFFFFFFF`) is compared directly with the stored value,
@@ -274,13 +273,13 @@ uncompressed data fork bytes.  If a fork has zero length, it is simply omitted
 
 ---
 
-## 5  RLE — Run-Length Encoding
+## 5. RLE — Run-Length Encoding
 
 Compact Pro uses a stateful RLE scheme with a single escape byte (`0x81`).  It
 is applied as the final decompression stage for every fork, and also as the
 sole decompression stage for forks that are not LZH-compressed.
 
-### 5.1  Overview and Design Rationale
+### 5.1 Overview and Design Rationale
 
 Run-length encoding is the simplest form of lossless compression: consecutive
 identical bytes are replaced with a compact representation.  Compact Pro's
@@ -291,7 +290,7 @@ The escape byte `0x81` was chosen because it is uncommon in typical Macintosh
 data.  When `0x81` does appear literally in the data, it must be escaped — the
 scheme provides several escape sequences to handle this and other edge cases.
 
-### 5.2  Escape Sequences
+### 5.2 Escape Sequences
 
 All control sequences begin with the escape byte `0x81`:
 
@@ -305,7 +304,7 @@ All control sequences begin with the escape byte `0x81`:
 Any byte that is *not* `0x81` is emitted as a literal and becomes the new
 "previously emitted byte" for subsequent RLE runs.
 
-### 5.3  Decoder State
+### 5.3 Decoder State
 
 The decoder maintains exactly three state variables:
 
@@ -315,7 +314,7 @@ The decoder maintains exactly three state variables:
 | `repeat_count` | integer | 0 | Number of additional copies of `saved_byte` still pending. |
 | `half_escaped` | boolean | false | When true, a phantom `0x81` byte is injected at the top of the next decode cycle. |
 
-### 5.4  The Half-Escape Mechanism
+### 5.4 The Half-Escape Mechanism
 
 The double escape (`0x81 0x81`) is the subtlest part of the RLE scheme and
 deserves careful explanation, because getting it wrong causes silent data
@@ -371,7 +370,7 @@ Multiple double escapes can chain.  Consider: `0x81, 0x81, 0x81, 0x82, 0x80`
 
 Total: 129 bytes of `0x81` (1 + 1 + 1 + 126).
 
-### 5.5  The N − 2 Rule
+### 5.5 The N − 2 Rule
 
 For RLE sequences (`0x81 0x82 N` where N > 0), the count byte N does **not**
 directly specify the number of repeated bytes.  Instead:
@@ -398,7 +397,7 @@ leaves N − 2 for the pending queue.
 | `A, 0x81, 0x82, 0x05` | 5 | 1 × A | 3 × A | 5 × A |
 | `A, 0x81, 0x82, 0x02` | 2 | 1 × A | 0 | 2 × A |
 
-### 5.6  Special Cases
+### 5.6 Special Cases
 
 **Zero count** (`0x81 0x82 0x00`): This is *not* an RLE run.  It encodes the
 literal bytes `0x81, 0x82`.  The decoder emits `0x81` immediately, sets
@@ -414,7 +413,7 @@ never generate this sequence.
 escape sequence (after `0x81` but before the operand, or after `0x81 0x82` but
 before the count byte), this is an error condition.
 
-### 5.7  Complete Decoder Algorithm
+### 5.7 Complete Decoder Algorithm
 
 ```
 function rle_decode(input, expected_length):
@@ -482,14 +481,14 @@ The key structural requirement is that the `half_escaped` path sets
 
 ---
 
-## 6  LZH — LZSS + Huffman Compression
+## 6. LZH — LZSS + Huffman Compression
 
 When a fork's LZH flag is set, the compressed data is first decoded through
 the LZH stage before being passed to the RLE decoder (§5).  LZH uses LZSS
 dictionary coding with Huffman-coded symbols, organized into blocks with
 locally-rebuilt code tables.
 
-### 6.1  Overview and Design Rationale
+### 6.1 Overview and Design Rationale
 
 LZSS (Lempel–Ziv–Storer–Szymanski) is a sliding-window dictionary coder that
 replaces repeated substrings with back-references of the form *(offset,
@@ -502,7 +501,7 @@ Huffman code tables (one per alphabet) are built from the compressed stream.
 This allows the code tables to adapt to local data characteristics, improving
 compression compared to a single global table.
 
-### 6.2  Bitstream Conventions
+### 6.2 Bitstream Conventions
 
 The LZH decoder reads bits from the compressed byte stream in **MSB-first**
 (most significant bit first) order.  Within each byte, bit 7 is extracted
@@ -523,7 +522,7 @@ An accumulator-based bit reader is recommended:
   byte enters the accumulator.  This is needed for the end-of-block flush
   (§6.7).
 
-### 6.3  Sliding Window
+### 6.3 Sliding Window
 
 | Parameter | Value |
 |-----------|-------|
@@ -534,7 +533,7 @@ An accumulator-based bit reader is recommended:
 
 The window is circular: all positions are computed modulo 8192.
 
-### 6.4  Huffman Code Tables
+### 6.4 Huffman Code Tables
 
 Each LZH block begins with three Huffman code tables, serialized in this
 order:
@@ -543,7 +542,7 @@ order:
 2. **Length table** — 64 symbols (match lengths 0 … 63).
 3. **Offset table** — 128 symbols (upper 7 bits of 13-bit match offsets).
 
-#### 6.4.1  Table Serialization Format
+#### 6.4.1 Table Serialization Format
 
 Each table is encoded as:
 
@@ -561,7 +560,7 @@ have an implicit code length of 0 (not present in the code).  If
 lengths for symbols 0–5 are: 2, 1, 3, 0, 0, 4.  All remaining symbols have
 length 0.
 
-#### 6.4.2  Canonical Huffman Code Construction
+#### 6.4.2 Canonical Huffman Code Construction
 
 Compact Pro uses **canonical Huffman codes** — all codes of a given length are
 consecutive integers, and shorter codes are numerically smaller.  The maximum
@@ -578,7 +577,7 @@ Construction algorithm:
 4. When transitioning from length *L* to length *L*+1: `code <<= 1`
    (left-shift by 1).
 
-#### 6.4.3  Decoding with a Binary Tree
+#### 6.4.3 Decoding with a Binary Tree
 
 For decoding, the canonical codes are typically stored in a binary tree.
 Codes are inserted MSB-first: for a code of length *L*, bit index 0 is
@@ -593,7 +592,7 @@ A pool-based allocator (e.g., 2048 nodes per tree) avoids per-node memory
 allocation overhead.  Each of the three trees gets its own independent pool,
 which is reset when building tables for a new block.
 
-### 6.5  Block Data — Decoding Literals and Matches
+### 6.5 Block Data — Decoding Literals and Matches
 
 After the three code tables have been built, the block data section begins.
 Each "symbol" is either a literal byte or a match reference, distinguished by
@@ -628,7 +627,7 @@ a 1-bit flag:
      emit it as output.
   6. Add 3 to the block cost counter.
 
-### 6.6  Overlapping Matches
+### 6.6 Overlapping Matches
 
 A match may have `length > offset`, meaning the source and destination
 regions overlap in the sliding window.  This is intentional and commonly used
@@ -653,7 +652,7 @@ incorrect output for overlapping matches, because the temporary buffer would
 contain stale values at positions that should have been updated by earlier
 iterations of the same copy.
 
-### 6.7  Block Size and Termination
+### 6.7 Block Size and Termination
 
 Blocks are measured by **symbol cost**, not by output bytes:
 
@@ -680,7 +679,7 @@ within the block loop.  Real archives do this: in both corpus archives
 (Compact Pro 1.33 and 1.52), 6 of the 8 LZH forks end with the last block's
 trailing pad bits read as the start of a match.
 
-### 6.8  End-of-Block Input Flush
+### 6.8 End-of-Block Input Flush
 
 At the end of each block (when the cost counter reaches `0x1FFF0`), the
 decoder must re-synchronize the bitstream before reading the next block's
@@ -706,18 +705,18 @@ ends.
 
 ---
 
-## 7  Putting It All Together — Decompression Walkthrough
+## 7. Putting It All Together — Decompression Walkthrough
 
 This section ties all the pieces together into a complete extraction workflow.
 
-### 7.1  Archive Loading
+### 7.1 Archive Loading
 
 Since the directory contains absolute byte offsets to fork data scattered
 throughout the archive, the entire archive must be available for random access.
 A practical implementation reads the whole archive into memory (using a
 dynamically-growing buffer, e.g., starting at 128 KiB and doubling as needed).
 
-### 7.2  Header Parsing
+### 7.2 Header Parsing
 
 1. Read the 8-byte initial header.  Verify byte 0 = `0x01`, byte 1 = `0x01`.
    Extract the 4-byte directory offset.
@@ -725,13 +724,13 @@ dynamically-growing buffer, e.g., starting at 128 KiB and doubling as needed).
    count, comment length, and comment.
 3. Optionally verify the directory CRC-32 (§4.2).
 
-### 7.3  Directory Parsing
+### 7.3 Directory Parsing
 
 Parse the entry tree recursively as described in §3.3.  Build a flat list of
 file entries with full path names, fork sizes, compression flags, and data
 offsets.
 
-### 7.4  File Extraction
+### 7.4 File Extraction
 
 For each file entry:
 
@@ -747,7 +746,7 @@ For each file entry:
 5. After both forks are decompressed, optionally verify the per-file CRC-32
    (§4.3) over the concatenation of uncompressed resource fork + data fork.
 
-### 7.5  Fork Iteration Order
+### 7.5 Fork Iteration Order
 
 A decompressor typically iterates forks in the order most useful to the
 consumer.  The archive stores forks in resource-then-data order, but the
@@ -757,7 +756,7 @@ skipped.
 
 ---
 
-## 8  Error Conditions
+## 8. Error Conditions
 
 A conforming decompressor should treat the following as errors:
 
@@ -788,20 +787,15 @@ A conforming decompressor should treat the following as errors:
 
 ---
 
-## 9  Implementation Guidance
+## 9. Implementation Guidance
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures lessons learned from existing
 implementations.
 
-In this tree the implementation is the container parser `src/peeler/lib/formats/cpt.c` and the codec library's `src/codec/lib/cpt.c` (`CODEC_CPT_LZH`, `CODEC_CPT_RLE`). Its decoders are pull-based
-`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
-no `setjmp`/`longjmp`), and archives are read through a byte source with
-forks opened as views, not slurped into one buffer.  Entry-point names and
-structures below that the code does not have describe the original
-stand-alone design.
+Function and structure names in this section are illustrative.
 
-### 9.1  Memory Model
+### 9.1 Memory Model
 
 Because Compact Pro archives use absolute offsets for fork data, the simplest
 approach is to read the entire archive into a single contiguous memory buffer.
@@ -815,7 +809,7 @@ into RLE, a thin adapter function bridges the LZH decoder's output to the
 RLE decoder's input callback, enabling flexible pipeline composition without
 coupling the two decoders.
 
-### 9.2  Streaming Match Handling in LZH
+### 9.2 Streaming Match Handling in LZH
 
 Rather than pre-buffering an entire match into a temporary array (which breaks
 overlapping matches — see §6.6), maintain persistent state for the current
@@ -829,7 +823,7 @@ from `window[match_src & mask]`, write it to the current window position,
 increment both `match_src` and `write_pos`, and decrement `match_rem`.  This
 ensures overlapping matches resolve correctly without any temporary buffer.
 
-### 9.3  Huffman Tree Pool Allocation
+### 9.3 Huffman Tree Pool Allocation
 
 Each of the three Huffman trees (literal, length, offset) benefits from a
 flat-array node pool (e.g., 2048 nodes per tree) rather than per-node
@@ -837,7 +831,7 @@ flat-array node pool (e.g., 2048 nodes per tree) rather than per-node
 each time new block tables are built, so no deallocation is needed between
 blocks.
 
-### 9.4  Bit Reader Byte Counting
+### 9.4 Bit Reader Byte Counting
 
 The end-of-block flush (§6.8) requires knowing how many bytes the block's data
 portion consumed.  The simplest approach is to track a `bytes_read` counter in
@@ -848,7 +842,7 @@ block loop, the difference gives the data-portion byte count.
 The `bytes_read` counter also enables computing the exact byte position in the
 source stream at any point: `effective_position = bytes_read − (fill / 8)`.
 
-### 9.5  Fork Stream Composition
+### 9.5 Fork Stream Composition
 
 A clean implementation uses a "fork stream" abstraction that:
 
@@ -860,21 +854,19 @@ A clean implementation uses a "fork stream" abstraction that:
 The fork stream is re-initialized for each new fork (resource then data)
 within each file entry.
 
-### 9.6  CRC Validation
+### 9.6 CRC Validation
 
-peeler verifies both CRCs: the directory CRC when the archive is opened (a
-mismatch is an error, and detection uses it when the directory is within the
-detection budget), and the per-file CRC once the fork that ends its coverage
-(the data fork, or the resource fork when the data fork is empty) has been
-decoded.
+A decoder can verify the directory CRC when the archive is opened, and the
+per-file CRC once the fork that ends its coverage (the data fork, or the
+resource fork when the data fork is empty) has been decoded.
 
 ---
 
-## 10  Validation Test Cases
+## 10. Validation Test Cases
 
 Any implementation should pass these exact RLE test cases:
 
-### 10.1  Basic RLE
+### 10.1 Basic RLE
 
 ```
 Test 1: Simple 2-byte run
@@ -890,7 +882,7 @@ Input:  [0x41, 0x42, 0x81, 0x82, 0x03]
 Output: [0x41, 0x42, 0x42]
 ```
 
-### 10.2  Escape Sequences
+### 10.2 Escape Sequences
 
 ```
 Test 4: Simple escape
@@ -906,7 +898,7 @@ Input:  [0x81, 0x81, 0x42]
 Output: [0x81, 0x81, 0x42]
 ```
 
-### 10.3  Complex Sequences
+### 10.3 Complex Sequences
 
 ```
 Test 7: Mixed operations
@@ -920,7 +912,13 @@ Output: [0x81, 0x42, 0x42, 0x42]
 
 ---
 
-## Appendix A: LZH Block Decoder Pseudocode
+## 11. Open questions
+
+- Whether a real Compact Pro archive can exhaust the bitstream inside a literal or a match of its final block, or whether the format requires the stream to end on a token boundary (§6.7).
+- The encryption algorithm (flag bit 0) is unknown.
+- The semantics of the cross-volume ID in a multi-volume archive (§3) are unknown.
+
+## Appendix A. LZH Block Decoder Pseudocode
 
 ```
 function lzh_decode(source):
@@ -975,7 +973,7 @@ function lzh_decode(source):
             skip(2 bytes)
 ```
 
-## Appendix B: Complete Implementation Checklist
+## Appendix B. Complete Implementation Checklist
 
 A quick-reference for implementers:
 
@@ -1009,3 +1007,16 @@ A quick-reference for implementers:
       detection.
 - [ ] RLE simple escape: `0x81 X` → emit `0x81`, then X.
 - [ ] `0x81 0x82 0x01` is invalid; never produce it.
+
+## Appendix C. Granny Smith implementation notes
+
+peeler implements both stages, LZH and RLE, with an offset field of 0
+meaning 8192 and input that ends mid-token taken as the end of the stream
+(§6.7). Encrypted entries are refused. The per-file data CRC-32 is stored but
+not checked; the directory CRC is checked when the archive is opened, and
+detection uses it when the directory is within the detection budget. The parser is `src/peeler/lib/formats/cpt.c`; the two stages are
+the codec library's `src/codec/lib/cpt.c` (`CODEC_CPT_LZH`, `CODEC_CPT_RLE`).
+
+## References
+
+1. Compact Pro has no published specification. This page is built from the decoding of real archives; the archives the codec library's tests decode are listed in [codec.md](../../internals/codec/codec.md).

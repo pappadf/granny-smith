@@ -1,5 +1,5 @@
 # Integration test: the IIci's built-in (RBV) video on a monochrome monitor
-# (E2-10; the PDM's is pdm-portrait-mono, S1018-58).
+# (the PDM's is pdm-portrait-mono).
 #
 # The ROM's RBV driver loads its grays into the VDAC's blue component only,
 # so the 15" Portrait's picture is that component as luminance.  Showing the

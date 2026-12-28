@@ -183,7 +183,7 @@ describe('bus/debug against the real object-model paths', () => {
   });
 });
 
-// Step Over (#416 E): a call runs to the next instruction through a
+// Step Over: a call runs to the next instruction through a
 // temporary breakpoint that goes when the run ends; anything else steps.
 describe('stepOver', () => {
   // A 68K frame at `pc` whose first row is `mnem`, the next instruction at `next`

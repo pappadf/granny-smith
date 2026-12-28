@@ -2,9 +2,9 @@
 
 ZMBV is a lossless video codec for computer screens: each frame is either the whole picture or, for every block of
 the picture, a motion vector into the previous frame and the XOR of what remains, and all of it goes through one
-zlib stream that runs from keyframe to keyframe. It was defined by the DOSBox project as its screen-capture codec
-[1]; it is named here only because the bitstream is that program's, and is described so that files in it play in
-existing players. The decoder in FFmpeg's libavcodec [2] reads it, and players built on that library play it. This
+zlib stream that runs from keyframe to keyframe.
+It was defined by the DOSBox project as its screen-capture codec; the program is named only because the format is its own. <!-- lint-allow: DOSBox -->
+The bitstream is described so that files in it play in existing players. The decoder in FFmpeg's libavcodec [1] reads it, and players built on that library play it. This
 page covers the bitstream at 8, 15, 16 and 32 bits per pixel; the 1, 2, 4 and 24 bpp formats are listed but not
 described.
 
@@ -14,7 +14,7 @@ described.
 
 ZMBV has no file format of its own: it is a stream of frames carried in a container that states the picture's size
 and frame rate. In AVI and in Matroska's `V_MS/VFW/FOURCC` mapping the stream is identified by the FourCC `ZMBV`
-in a `BITMAPINFOHEADER` [3][4][5] (see [matroska.md](matroska.md) §2.4). Nothing inside a frame gives the picture's
+in a `BITMAPINFOHEADER` [2][3][4] (see [matroska.md](matroska.md) §2.4). Nothing inside a frame gives the picture's
 width or height; a decoder takes them from the container.
 
 All multi-byte pixel values are **little-endian**.
@@ -22,7 +22,7 @@ All multi-byte pixel values are **little-endian**.
 ### 1.2 Frame identification
 
 The first byte of every frame is its flag byte (§2.1). A keyframe follows it with a six-byte header whose first two
-bytes are the version, 0 and 1 (version 0.1); no other version is defined [1][2].
+bytes are the version, 0 and 1 (version 0.1); no other version is defined [1].
 
 ### 1.3 Sizes
 
@@ -102,11 +102,11 @@ The two bytes of block *b* in the table:
 
 ### 3.1 The zlib stream
 
-With compression 1, a keyframe's data begins a new zlib stream [6] — a two-byte zlib header, then DEFLATE blocks
-[7] — and each inter frame's data is the next piece of the same stream: a decoder resets its inflater at every
+With compression 1, a keyframe's data begins a new zlib stream [5] — a two-byte zlib header, then DEFLATE blocks
+[6] — and each inter frame's data is the next piece of the same stream: a decoder resets its inflater at every
 keyframe and otherwise inflates each frame's bytes where the last frame's stopped, with the history window carried
 over. An encoder therefore ends every frame with a flush that leaves the output on a byte boundary with everything
-so far decodable: zlib's `Z_SYNC_FLUSH`, an empty stored block, the bytes `00 00 FF FF` [6][7]. The stream is never
+so far decodable: zlib's `Z_SYNC_FLUSH`, an empty stored block, the bytes `00 00 FF FF` [5][6]. The stream is never
 finished (no final block, no Adler-32 is read).
 
 Nothing in ZMBV states a frame's decompressed size; a decoder inflates the frame's bytes whole and checks the
@@ -132,7 +132,7 @@ picture = new
 ```
 
 The source of a block is the *previous* frame, never pixels already rebuilt in this one. A vector pointing outside
-the picture reads zero there (FFmpeg's decoder does so [2]); an encoder that never writes such vectors avoids the
+the picture reads zero there (FFmpeg's decoder does so [1]); an encoder that never writes such vectors avoids the
 question. A frame whose palette and pixels did not change is an all-zero table and no deltas.
 
 ### 3.3 Colour
@@ -146,7 +146,7 @@ None. The zlib stream's Adler-32 is never reached, since the stream does not end
 
 ## 4. Worked decode of a real specimen
 
-A 25.5 s recording of a Macintosh Plus booting [8], 512 x 342 at 8 bpp, 1,535 frames, one keyframe. FFmpeg 6.1.1
+A 25.5 s recording of a Macintosh Plus booting [7], 512 x 342 at 8 bpp, 1,535 frames, one keyframe. FFmpeg 6.1.1
 decodes every frame (*observed*: `ffmpeg -f framecrc` lists 1,535 video frames, no error).
 
 The first frame, 204 bytes of ZMBV:
@@ -174,7 +174,7 @@ the system zlib).
 
 ## 5. Open questions
 
-- No written specification exists; the bitstream here is as [1] writes it and [2] reads it. FFmpeg 6.1.1 decodes
+- No written specification exists; the bitstream here is as encoded files carry it and as [1] reads it. FFmpeg 6.1.1 decodes
   streams of 64 x 64 blocks at 8 and 32 bpp without error (*observed*); 15 and 16 bpp, and which block sizes
   other decoders accept, have not been tried here.
 - The 1, 2, 4 and 24 bpp formats are not described: their packing within a byte or word has not been decoded here.
@@ -190,13 +190,11 @@ See `docs/internals/codec/codec.md` and `docs/internals/core/record/record.md`.
 
 ## References
 
-1. DOSBox, `src/libs/zmbv/zmbv.cpp` and `zmbv.h` — the encoder and its frame and header layout, the pixel format
-   numbers, the block table.
-2. FFmpeg, `libavcodec/zmbv.c` — the decoder: version check, compression 0 and 1, the inflater reset at keyframes,
-   palette deltas, block vectors and deltas, out-of-picture sources.
-3. Microsoft, *BITMAPINFOHEADER structure*, Windows GDI documentation.
-4. Microsoft, *AVI RIFF File Reference*, DirectShow documentation.
-5. *Matroska Media Container Codec Specifications*, IETF CELLAR working group — `V_MS/VFW/FOURCC`.
-6. P. Deutsch, J-L. Gailly, *ZLIB Compressed Data Format Specification version 3.3*, RFC 1950, May 1996.
-7. P. Deutsch, *DEFLATE Compressed Data Format Specification version 1.3*, RFC 1951, May 1996.
-8. A Macintosh Plus boot to the floppy prompt, recorded from power-on (specimen) — decoded as in §4.
+1. FFmpeg, libavcodec, the ZMBV decoder — the observable reader: its version check, compression 0 and 1, the
+   inflater reset at keyframes, palette deltas, block vectors and deltas, out-of-picture sources.
+2. Microsoft, *BITMAPINFOHEADER structure*, Windows GDI documentation.
+3. Microsoft, *AVI RIFF File Reference*, DirectShow documentation.
+4. *Matroska Media Container Codec Specifications*, IETF CELLAR working group — `V_MS/VFW/FOURCC`.
+5. P. Deutsch, J-L. Gailly, *ZLIB Compressed Data Format Specification version 3.3*, RFC 1950, May 1996.
+6. P. Deutsch, *DEFLATE Compressed Data Format Specification version 1.3*, RFC 1951, May 1996.
+7. A Macintosh Plus boot to the floppy prompt, recorded from power-on (specimen) — decoded as in §4.

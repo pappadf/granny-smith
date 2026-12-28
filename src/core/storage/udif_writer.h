@@ -52,7 +52,7 @@ typedef enum {
     UDIF_CODEC_XZ, // LZMA chunks, each an xz stream (ULMO)
 } udif_codec_t;
 
-// "zlib" or "xz" (NULL or empty: zlib) as a codec; -1 for any other name.
+// "zlib" or "xz" (NULL or empty: zlib) as a codec; a negative errno for any other name.
 int udif_codec_parse(const char *name, udif_codec_t *out);
 
 typedef struct {

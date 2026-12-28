@@ -364,9 +364,9 @@ TEST(test_sebastian_clut) {
 
 // 7. The row pitch comes from RowWords, not from width*bpp/8.
 //
-// This is the regression guard for a real bug: deriving the stride from the
-// visible width rendered the ROM's 1024-byte rows at a 640-byte pitch and
-// sheared the picture into diagonal bands.  The booted System reports the
+// Deriving the stride from the visible width would render the ROM's
+// 1024-byte rows at a 640-byte pitch and shear the picture into diagonal
+// bands.  The booted System reports the
 // same number in ScreenRow, and PrimaryInit paints `cvpRowWords << 3`
 // LONGWORDS per row — i.e. RowWords * 32 bytes.
 TEST(test_stride_follows_rowwords) {

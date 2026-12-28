@@ -169,7 +169,7 @@ int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const struct m
 
 // Why a hard disk cannot come out of its bay now, or NULL when it can: once
 // the machine has run an instruction its guest may have the disk mounted,
-// and pulling it out from under the Mac crashes it (E4-07).  Before the
+// and pulling it out from under the Mac crashes it.  Before the
 // first instruction (a machine being configured) the bay's eject is the
 // host's detach.  A disc and a floppy are the guest's to eject (and lock).
 const char *system_hd_eject_refusal(void);

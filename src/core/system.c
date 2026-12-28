@@ -7,8 +7,8 @@
 // saving it to and restoring it from a checkpoint (which is a replace: the
 // restored machine is built in place of the running one).  Machine-specific
 // construction lives in the machine's family (src/machines/), reached
-// through the build engine.  What used to live here too is in its own
-// subsystem's file: host input (host_input.c), the display a machine shows
+// through the build engine.  The neighbouring subsystems have their own
+// files: host input (host_input.c), the display a machine shows
 // (display_class.c), its media (storage/media.c), the
 // checkpoint directory's files and quick-save policy
 // (storage/checkpoint_machine.c), process start-up (core_init.c), the ROM's
@@ -92,18 +92,11 @@ static bool s_building;
 // CMD_RESET, a double bus fault.  Bus reset plus the CPU back to its vector,
 // which is the entire difference from level 1.
 //
-// The two callers of the old
-// system_hardware_reset() had incompatible expectations: cpu_hardware_reset()
-// called it and then reset the CPU itself, while cuda_reset_event() called it
-// ALONE.  That was survivable on PDM and TNT only because their board reset
-// handlers happened to call ppc_reset() from inside the bus half.  On the AV
-// families nothing reset the 68040 at all, so a guest Cuda CMD_RESET -- which
-// is how System 7.5 restarts an AV machine -- re-armed the ROM overlay and
-// left the CPU executing from wherever it was: RAM yanked out from under
-// $00000000 with the machine still running.
-//
-// One entry point now does both halves, in the order the hardware imposes:
-// the overlay must be back before the vectors at $0/$4 are read.
+// One entry point does both halves, in the order the hardware imposes: the
+// overlay must be back before the vectors at $0/$4 are read.  The bus half
+// alone would leave the CPU executing from wherever it was (a guest Cuda
+// CMD_RESET is how System 7.5 restarts an AV machine): RAM yanked out from
+// under $00000000 with the machine still running.
 // The CPU to its reset vector: the 68k cores fetch SSP and PC from the ROM,
 // the PowerPC goes to its reset state.  The CPU half of a warm reset (level
 // 2); a power-on's is the CPU's own, taken when it next runs.
@@ -625,7 +618,7 @@ static bool rom_hint_unchanged(const char *path, const struct stat *was) {
 // for a two-chip ROM) hold `rom` now.  A quick checkpoint names the ROM by
 // them instead of carrying it, and a restore that finds them gone or changed
 // has no ROM: a machine restored from a file that carries its ROM keeps the
-// saved machine's paths, which in another browser hold nothing (E4-12).  The
+// saved machine's paths, which in another browser hold nothing.  The
 // files are read and compared once per path and ROM, then only checked to be
 // unchanged, so an autosave every few seconds does not re-read them.
 static bool rom_hint_holds(const char *path, const char *path2, const uint8_t *rom, size_t size) {
@@ -784,7 +777,7 @@ static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, co
 
     double elapsed_ms = host_time_ms() - start_time;
     // Ambient by default — the browser's background auto-saves land here
-    // every ~15 s and used to spam the terminal. `log.set class=checkpoint level=2`
+    // every ~15 s, too often for the terminal. `log.set class=checkpoint level=2`
     // restores the line; the status bar gets its own push (em_main.c).
     LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint saved to %s (%.2f ms)", filename, elapsed_ms);
     return STATUS_OK;
@@ -953,7 +946,7 @@ int system_checkpoint_load(const char *filename) {
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
     if (!checkpoint) {
         LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to open checkpoint file for reading: %s", filename);
-        return -1;
+        return -EINVAL;
     }
     const hw_profile_t *profile = NULL;
     machine_resources_t res;
@@ -973,7 +966,7 @@ int system_checkpoint_load(const char *filename) {
         machine_resources_free_cards(&res);
         desc_free(desc);
         checkpoint_close(checkpoint);
-        return -1;
+        return -EINVAL;
     }
 
     // 2. Destroy the running machine, then bring each ejected medium to the
@@ -1006,7 +999,7 @@ int system_checkpoint_load(const char *filename) {
         checkpoint_close(checkpoint);
         system_destroy(new_config);
         system_replace_failed();
-        return -1;
+        return -EINVAL;
     }
     s_loaded_was_running = checkpoint_was_running(checkpoint);
     checkpoint_close(checkpoint);

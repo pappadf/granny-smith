@@ -1,5 +1,5 @@
 // The Filesystem tree's open folders: closing a folder closes the folders
-// inside it too, so reopening it does not bring them back open (#470 D).
+// inside it too, so reopening it does not bring them back open.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { filesystem, toggleFsExpanded } from '@/state/filesystem.svelte';
 import { pathKey } from '@/lib/treePath';

@@ -10,16 +10,12 @@
 # REAL music signal is present (DC-compensated capture.peak well above the
 # offset-binary silence floor).
 #
-# NOTE: this test was RED from creation until 2026-07-20.  Root cause (full
-# from the Marathon music investigation): at song start QuickTime's
+# The image's system heap is 1 MB, set in its boot blocks (bbSysHeapSize,
+# HFS-partition offset $86, as BootMan did): at song start QuickTime's
 # software synth needs ~380 KB of System 6 system heap (128 KB mixer LUT +
-# instruments); with the image's stock 128 KB boot-block heap floor the
-# instrument fetch failed with a silently swallowed memFullErr — the whole
-# song "played" with zero loaded instruments (deterministic silence, noErr
-# everywhere).  Fixed by growing the image's system heap to 1 MB via the
-# boot blocks (bbSysHeapSize, HFS-partition offset $86 — the period-
-# authentic BootMan-style fix); the image in gs-test-data carries the patch.
-# The emulator was never at fault (core + timing chain fully exonerated).
+# instruments), and with a stock 128 KB boot-block heap floor the instrument
+# fetch fails with a silently swallowed memFullErr — the whole song "plays"
+# with zero loaded instruments (deterministic silence, noErr everywhere).
 
 TEST_NAME := IIcx 8•24 GC — Marathon in-game background music (QuickTime MIDI)
 TEST_DESC := Run through the Marathon gameplay hand-off and assert the QuickTime background music is audible

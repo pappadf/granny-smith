@@ -114,8 +114,11 @@ static inline uint32_t lisaem_logical_block(uint32_t block) {
 // outputs untouched (best-effort).
 uint32_t dc42_identity(source_t *dc42, uint8_t name_field[DC42_NAME_FIELD], uint8_t *format_byte, uint64_t *tags_at);
 
+// What dc42_disk_format returns when the size matches no DiskCopy format.
+#define DC42_FORMAT_NONE (-1)
+
 // DiskCopy 4.2's disk-format code for a floppy of `data_bytes` (0 400K
-// GCR, 1 800K GCR, 2 720K MFM, 3 1440K MFM), or -1 for any other size: a
+// GCR, 1 800K GCR, 2 720K MFM, 3 1440K MFM), or DC42_FORMAT_NONE for any other size: a
 // disk DiskCopy 4.2 cannot hold.
 int dc42_disk_format(uint64_t data_bytes);
 

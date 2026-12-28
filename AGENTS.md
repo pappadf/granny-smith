@@ -260,7 +260,7 @@ after the instruction that makes the access, instead of logging:
 - Use `//` for short, inline comments
 - For each significant statement or calculation, add a concise one-line comment
 - Each function and structure needs a one-line comment above describing its purpose
-- Do not change or remove existing comments unnecessarily
+- Do not change or remove existing comments unnecessarily, except history narration ("used to", "previously", issue and finding IDs, bug-fix stories), which comments never carry: state what the code is and why (STYLE_GUIDE.md §1.4; `scripts/check-comment-history.py`)
 - Refer to `docs/guide/STYLE_GUIDE.md` for conventions when unsure
 
 ## Object model (`object_eval`)
@@ -287,7 +287,7 @@ simulated network are its siblings at the root:
   `machine.floppy.drive[N].image`, `machine.scsi.bus.device[N].image` (each
   drive is named by its bay's path; one
   `image` node under every bay, the medium in it:
-  `docs/internals/core/storage/image_kind.md` §3; every bay -- a floppy
+  `docs/internals/core/storage/image_kind.md` §4; every bay -- a floppy
   drive, a SCSI or ATA device, the Lisa's `machine.disk` -- is an object
   whether or not a medium is in it, with `label`, `position`, `unit`,
   `type`, `present`, `insert` and `eject`, found by

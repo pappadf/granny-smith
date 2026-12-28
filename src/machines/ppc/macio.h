@@ -220,15 +220,7 @@ uint32_t macio_obj_pending(void *ctx);
 uint32_t macio_obj_enabled(void *ctx);
 uint32_t macio_obj_active(void *ctx);
 int macio_obj_ipl(void *ctx);
-value_t macio_attr_events(struct object *self, const member_t *m);
-value_t macio_attr_levels(struct object *self, const member_t *m);
-value_t macio_attr_mask(struct object *self, const member_t *m);
-value_t macio_attr_latch(struct object *self, const member_t *m);
 value_t macio_attr_clear_mode(struct object *self, const member_t *m);
-value_t macio_attr_events2(struct object *self, const member_t *m);
-value_t macio_attr_levels2(struct object *self, const member_t *m);
-value_t macio_attr_mask2(struct object *self, const member_t *m);
-value_t macio_attr_latch2(struct object *self, const member_t *m);
 value_t macio_attr_active2(struct object *self, const member_t *m);
 
 // The irq_controller ops of a chip named CHIP.
@@ -239,32 +231,37 @@ value_t macio_attr_active2(struct object *self, const member_t *m);
      .active = macio_obj_active,                                                                                       \
      .ipl = macio_obj_ipl}
 
+// A read-only member whose .attr getter is GET: `.get = fn`, or an offset
+// fragment over the macio_t at the start of the chip's block (OBJ_U32_GET).
 #define MACIO_RO_ATTR(NAME, GET, FLAGS, DOC)                                                                           \
     {                                                                                                                  \
         .kind = MK_ATTR,                                                                                               \
         .name = (NAME),                                                                                                \
         .doc = (DOC),                                                                                                  \
-        .attr = {.type = VK_UINT, .presentation_flags = (FLAGS), .get = (GET), .set = NULL} \
+        .attr = {.type = VK_UINT, .presentation_flags = (FLAGS), GET, .set = NULL} \
 },
 
 // The controller's members, bank 1 (sources 0-31), for a chip's member table
 // (OPS from MACIO_IRQ_OPS).
 #define MACIO_PIC_MEMBERS(OPS)                                                                                         \
     IRQ_CONTROLLER_MEMBERS(OPS)                                                                                        \
-    MACIO_RO_ATTR("events", macio_attr_events, VFLAG_HEX, "Edge-latched source rising edges (sources 0-31)")           \
-    MACIO_RO_ATTR("source_levels", macio_attr_levels, VFLAG_HEX, "Live source picture, never latched")                 \
-    MACIO_RO_ATTR("mask", macio_attr_mask, VFLAG_HEX, "Per-source enables")                                            \
-    MACIO_RO_ATTR("latch", macio_attr_latch, VFLAG_HEX, "Mode-1 per-source output latch")                              \
-    MACIO_RO_ATTR("clear_mode", macio_attr_clear_mode, 0,                                                              \
+    MACIO_RO_ATTR("events", OBJ_U32_GET(macio_t, pic[0].events), VFLAG_HEX,                                            \
+                  "Edge-latched source rising edges (sources 0-31)")                                                   \
+    MACIO_RO_ATTR("source_levels", OBJ_U32_GET(macio_t, pic[0].levels), VFLAG_HEX,                                     \
+                  "Live source picture, never latched")                                                                \
+    MACIO_RO_ATTR("mask", OBJ_U32_GET(macio_t, pic[0].mask), VFLAG_HEX, "Per-source enables")                          \
+    MACIO_RO_ATTR("latch", OBJ_U32_GET(macio_t, pic[0].latch), VFLAG_HEX, "Mode-1 per-source output latch")            \
+    MACIO_RO_ATTR("clear_mode", .get = macio_attr_clear_mode, 0,                                                       \
                   "0 = power-on (events & mask); 1 = NanoKernel acknowledge (latch & mask)")
 
 // The second bank's (sources 32-63).
 #define MACIO_PIC_BANK2_MEMBERS                                                                                        \
-    MACIO_RO_ATTR("events2", macio_attr_events2, VFLAG_HEX, "Bank 2 edge-latched events (sources 32-63)")              \
-    MACIO_RO_ATTR("levels2", macio_attr_levels2, VFLAG_HEX, "Bank 2 live source picture")                              \
-    MACIO_RO_ATTR("mask2", macio_attr_mask2, VFLAG_HEX, "Bank 2 per-source enables")                                   \
-    MACIO_RO_ATTR("latch2", macio_attr_latch2, VFLAG_HEX, "Bank 2 mode-1 output latch")                                \
-    MACIO_RO_ATTR("active2", macio_attr_active2, VFLAG_HEX,                                                            \
+    MACIO_RO_ATTR("events2", OBJ_U32_GET(macio_t, pic[1].events), VFLAG_HEX,                                           \
+                  "Bank 2 edge-latched events (sources 32-63)")                                                        \
+    MACIO_RO_ATTR("levels2", OBJ_U32_GET(macio_t, pic[1].levels), VFLAG_HEX, "Bank 2 live source picture")             \
+    MACIO_RO_ATTR("mask2", OBJ_U32_GET(macio_t, pic[1].mask), VFLAG_HEX, "Bank 2 per-source enables")                  \
+    MACIO_RO_ATTR("latch2", OBJ_U32_GET(macio_t, pic[1].latch), VFLAG_HEX, "Bank 2 mode-1 output latch")               \
+    MACIO_RO_ATTR("active2", .get = macio_attr_active2, VFLAG_HEX,                                                     \
                   "Bank 2 sources requesting the CPU line (pending/enabled/active cover bank 1; ipl both)")
 
 // === Island =================================================================

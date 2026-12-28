@@ -4,9 +4,7 @@
 // monitor_catalog.h
 // The one catalogue of monitors every display device names its monitors from.
 //
-// Each device used to name monitors its own way -- "13in_rgb", "hires",
-// "rgb_640x480", "gc_640x480", "14in_rgb" for what is one Apple display --
-// with labels in seven formats.  A device's own table keeps its private
+// One Apple display is one entry here, whichever device drives it.  A device's own table keeps its private
 // token (the sense strap, the sister sResource) and points at a catalogue id
 // here; everything a user sees comes from this table, and the ids are shared
 // so a configuration can move a monitor from one device to another.

@@ -593,12 +593,12 @@ static void zlib_header(deflate_bw_t *w) {
 
 static long zlib_deflate(zenc_t *st, const uint8_t *in, size_t len, uint8_t *out, size_t cap, int level) {
     if (cap < 6)
-        return -1;
+        return CODEC_ERR_OVERFLOW;
     zenc_t *own = NULL;
     if (level > 0 && (!st || st->max_len < len)) {
         own = zenc_new(len);
         if (!own)
-            return -1;
+            return CODEC_ERR_NOMEM;
         st = own;
     }
     deflate_bw_t w = {out, cap, 0, 0, 0};
@@ -611,7 +611,7 @@ static long zlib_deflate(zenc_t *st, const uint8_t *in, size_t len, uint8_t *out
     }
     zenc_delete(own);
     if (w.pos + 4 > cap)
-        return -1;
+        return CODEC_ERR_OVERFLOW;
     uint32_t adler = codec_adler32(1, in, len);
     out[w.pos++] = (uint8_t)(adler >> 24);
     out[w.pos++] = (uint8_t)(adler >> 16);

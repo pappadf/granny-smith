@@ -41,8 +41,8 @@ describe('CollapsibleSection', () => {
     expect(onToggle).toHaveBeenCalled();
   });
 
-  // The header used to be role="button" with tabindex -1: no keyboard could
-  // reach it, and the actions (a "+") were nested inside it.
+  // The header is keyboard-reachable (not role="button" with tabindex -1),
+  // and the actions (a "+") are not nested inside it.
   it('toggles through a real, focusable button that reports its state', () => {
     const { container } = render(CollapsibleSection, {
       title: 'ROM',

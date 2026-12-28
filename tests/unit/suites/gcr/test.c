@@ -7,6 +7,7 @@
 #include "gcr.h"
 #include "test_assert.h"
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -95,7 +96,7 @@ TEST(test_sector_from_disk) {
 
     memset(out, 0xEE, sizeof out);
     disk[300] = 0x16; // no codeword
-    ASSERT_EQ_INT(-1, gcr_sector_from_disk(disk, out_tag, out));
+    ASSERT_EQ_INT(-EINVAL, gcr_sector_from_disk(disk, out_tag, out));
     for (int i = 0; i < GCR_DATA_BYTES; i++)
         ASSERT_EQ_INT(0xEE, out[i]);
 }

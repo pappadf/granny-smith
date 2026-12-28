@@ -5,8 +5,7 @@
 // AFP wire constants: opcodes, the server and volume flag words, and the
 // result codes (AFP 2.x, Inside AppleTalk ch. 13 and AFP_21_22).  ASP
 // carries a command's result in the reply's ATP user bytes, and answers a
-// command it cannot deliver with one of these -- which it used to spell as
-// bare hex (0xFFFFEC62, 0xFFFFEC6A).
+// command it cannot deliver with one of these.
 
 #ifndef AFP_WIRE_H
 #define AFP_WIRE_H

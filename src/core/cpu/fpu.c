@@ -583,7 +583,7 @@ static void fpu_null_reset(fpu_state_t *fpu) {
 }
 
 // Read FRESTORE state frame from memory. Returns total frame size in bytes,
-// or -1 for a frame that is not this part's (the caller's format error).
+// or a negative errno for a frame that is not this part's (the caller's format error).
 int fpu_frestore(fpu_state_t *fpu, uint32_t addr) {
     uint32_t header = memory_read_uint32(addr);
     uint32_t version = header >> 24;
@@ -595,7 +595,7 @@ int fpu_frestore(fpu_state_t *fpu, uint32_t addr) {
     // wild card; its size byte is undefined, §6.4.2.1) and this part's own
     // idle frame restore.  -1 tells the caller to raise the format error.
     if (version != 0 && !((version == FSAVE_VERSION || version == FSAVE_VERSION_ALT) && size == FSAVE_IDLE_SIZE))
-        return -1;
+        return -EINVAL;
     if (version == 0) {
         // Null frame: "a restore of the null state performs the reset
         // function" (§6.4.2.1) -- but only from the idle/busy phase.  Once
@@ -646,7 +646,7 @@ int fpu_fsave040(fpu_state_t *fpu, uint32_t addr) {
 
 // MC68040 FRESTORE: a NULL frame resets the FPU; IDLE/UNIMP/BUSY frames
 // are consumed by their size byte (bits 23:16 = $00/$30/$60; total frame
-// is size+4) and re-arm the idle state.  Any other frame returns -1 (the
+// is size+4) and re-arm the idle state.  Any other frame returns a negative errno (the
 // caller's format error).
 int fpu_frestore040(fpu_state_t *fpu, uint32_t addr) {
     uint32_t header = memory_read_uint32(addr);
@@ -657,7 +657,7 @@ int fpu_frestore040(fpu_state_t *fpu, uint32_t addr) {
     // idle ($00), unimplemented ($30) and busy ($60).  Anything else is a
     // format error (-1 to the caller).
     if (version != 0 && !(version == 0x41 && (size == 0x00 || size == 0x30 || size == 0x60)))
-        return -1;
+        return -EINVAL;
     if (version == 0) {
         // Null frame: the reset state, from the idle/busy phase only (same
         // discipline and evidence as the 6888x path above).
@@ -1155,11 +1155,11 @@ static int cmp128(uint64_t a_hi, uint64_t a_lo, uint64_t b_hi, uint64_t b_lo) {
     if (a_hi > b_hi)
         return 1;
     if (a_hi < b_hi)
-        return -1;
+        return -1; // lint-ok: return-status: a three-way comparison
     if (a_lo > b_lo)
         return 1;
     if (a_lo < b_lo)
-        return -1;
+        return -1; // lint-ok: return-status: a three-way comparison
     return 0;
 }
 
@@ -1615,13 +1615,13 @@ bool fpu_pre_instruction_check(cpu_t *cpu, fpu_state_t *fpu, bool conditional) {
 // pre-instruction exception (for a conditional, UNFL fires even without
 // INEX2); FPIAR is set; the predicate is evaluated (bit 5 of the 6-bit field
 // is ignored: $20-$3F act as $00-$1F, as the m68k-test conformance vectors
-// pin), and a BSUN it raises with BSUN enabled replaces the operation.  Returns -1
+// pin), and a BSUN it raises with BSUN enabled replaces the operation.  Returns a negative errno
 // when the instruction ends in one of those exceptions, otherwise the
 // predicate's value (0 or 1).
 int fpu_conditional_begin(cpu_t *cpu, fpu_state_t *fpu, unsigned cond) {
     fpu->initialized = true;
     if (fpu_pre_instruction_check(cpu, fpu, true))
-        return -1;
+        return -EINVAL;
     fpu->fpiar = cpu->instruction_pc;
     bool bsun = (cond & 0x10) && (fpu->fpsr & FPCC_NAN);
     bool cc = fpu_test_condition(fpu, cond);
@@ -1629,7 +1629,7 @@ int fpu_conditional_begin(cpu_t *cpu, fpu_state_t *fpu, unsigned cond) {
         // A stale BSUN bit does not re-trap: only one this predicate raised.
         fpu->fpsr |= FPACC_IOP;
         fpu_check_exceptions(cpu, fpu);
-        return -1;
+        return -EINVAL;
     }
     return cc ? 1 : 0;
 }

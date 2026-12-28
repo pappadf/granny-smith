@@ -1,7 +1,7 @@
 # Lisa intelligent floppy controller unit test.
 # Pins the per-command status-byte contract (a control command reports its own
-# OK status, never a stale media-read error) — the regression for the spurious
-# LOS "not in standard format" alert when booting the ProFile with no floppy.
+# OK status, never a stale media-read error, which LOS reports as "not in
+# standard format" when booting the ProFile with no floppy).
 
 TEST_NAME    := lisa_fdc
 TEST_SRCS    := test.c

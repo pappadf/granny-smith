@@ -21,7 +21,21 @@ Register semantics are ROM-verified against the disassembled
 reference: [vdc.md](../../../reference/machines/av/vdc.md), cited by section
 below.
 
-## The chips are register files plus two status bytes
+## 1. Responsibilities & design
+
+The digitizer chips are I²C register files with two status bytes; a field engine fills the capture buffer in CIVIC's VRAM from the selected host source at the programmed geometry, and raises the field interrupt on CIVIC's line. The guest's video-in driver sees the chips it expects; what is captured comes from the host.
+
+## 2. Key types & files
+
+| Piece | Where |
+|---|---|
+| the DMSD and VDC register files, the field engine, the host sources | `vdc.c` / `vdc.h` |
+| the video-in slots, the overlay composite | `civic.c` ([civic.md](civic.md) §3.7) |
+| the I²C transport | Cuda's `RdWrIIC` pseudo-command ([cuda.md](../../core/peripherals/cuda.md)) |
+
+## 3. Behaviour/algorithms
+
+### 3.1 The chips are register files plus two status bytes
 
 (Reference: [vdc.md](../../../reference/machines/av/vdc.md) §2.3 for the
 DMSD register map, §2.4 for the VDC register map, §2.1 for the bus.)
@@ -42,7 +56,7 @@ Enabler 088 build of the vdig disables its shadow read cache with an
 unconditional branch, so those reads do reach the wire on the software this
 family actually boots.
 
-## The frame engine
+### 3.2 The frame engine
 
 (Reference: [vdc.md](../../../reference/machines/av/vdc.md) §1.5 for the
 capture frame buffer, §3.1–§3.4 for the pipeline end to end, §3.5–§3.6 for
@@ -79,7 +93,7 @@ which the overlay demonstrably works. `FS` = `11` is 8-bit luminance with the
 Field storage follows `OF`: `00` writes both fields onto *alternate* VRAM rows
 (interlaced), `01`/`1x` writes consecutive rows.
 
-## The field interrupt shares CIVIC's VBL line
+### 3.3 The field interrupt shares CIVIC's VBL line
 
 (Reference: [vdc.md](../../../reference/machines/av/vdc.md) §3.9 for the
 field interrupt, §2.5 for CIVIC's video-in control bits.)
@@ -103,7 +117,7 @@ the line when *either* latch is pending, and the two acks are independent:
 `platform_video_in_state`, which the browser turns into attaching or stopping the
 `MediaStreamTrack`, so the camera light is on only while the guest captures.
 
-## Host video sources — `machine.cuda.i2c.digitizer`
+## 4. Object-model / shell surface
 
 | Path | Meaning |
 |---|---|
@@ -130,14 +144,20 @@ camera", and [src/platform/wasm/em_camera.c](../../../../src/platform/wasm/em_ca
 overrides them with a double-buffered frame slot pair in the shared wasm heap
 (the audio-ring pattern inverted; see [../../guide/web.md](../../../guide/web.md)).
 
-## Checkpointing
+## 5. Checkpointing
 
 The two register files, the source selection, the field counter and a loaded
 PNG frame are checkpointed; the captured pixels ride along for free inside
 VRAM. The webcam is host-ephemeral by design — like audio output it is outside
 checkpoint scope, and on restore the frame slots simply repopulate.
 
-## Not modelled
+## 6. Testing
+
+`suite-av`'s `q840av-71-video-in` and `q660av-71-video-in` (the digitizer end to end from the no-signal default; the two machines' different clocks); unit suite `vdc` (the register files and the field engine).
+
+## 7. Known debts
+
+**Not modelled.**
 
 - **The YUV output formats** (`FS` = `01`/`10`) — the `'yuv2'` compressed
   capture path. Fields are dropped with a log line; the shipping driver only
@@ -161,7 +181,7 @@ checkpoint scope, and on restore the frame slots simply repopulate.
   DSP3210 or Singer, and QuickTime movie recording with audio is a separate
   (much larger) project.
 
-## Known open question
+**Known open question.**
 
 **Greyscale polarity.** Apple programs the VDC `MCT` = 1 ("non-inverse
 monochrome") yet `CivicVideoCLUTSet` loads a *descending* 32-entry ramp for
@@ -169,7 +189,12 @@ monochrome") yet `CivicVideoCLUTSet` loads a *descending* 32-entry ramp for
 inverts. The model implements `MCT` literally. The 16-bpp ARGB path — the one
 the shipping driver actually uses — is unaffected.
 
-**VRAM partitioning** on a 1 MB-VRAM configuration is undocumented: the
-video-in buffer sits in the *second* megabyte of the 2 MB aperture, yet the
-driver's table has non-zero 1 MB entries. Our AV machines model 2 MB VRAM, so
-this only bites if a 1 MB option is ever profiled.
+**VRAM partitioning** on a 1 MB board is undocumented: the video-in buffer
+sits in the second megabyte of the 2 MB aperture, yet the driver's table has
+non-zero 1 MB entries. The 660AV's 1 MB model backs video-in's 512 KB budget
+at `$50200000`–`$50280FFF` ([civic.md](civic.md) §3.6); whether the real
+board does the same is not established.
+
+## 8. See also
+
+- [civic.md](civic.md), [av.md](av.md), [singer.md](singer.md)

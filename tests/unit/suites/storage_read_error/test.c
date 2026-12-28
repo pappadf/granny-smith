@@ -282,7 +282,7 @@ TEST(test_export_of_unreadable_disk_fails) {
     close(fd);
     unlink(dest); // export refuses an existing file
     int rc = image_export_to(img, dest);
-    ASSERT_EQ_INT(rc, -1);
+    ASSERT_EQ_INT(rc, -EIO);
     ASSERT_TRUE(access(dest, F_OK) != 0);
     image_close(img);
 }

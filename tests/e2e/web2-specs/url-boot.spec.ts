@@ -90,7 +90,7 @@ test('a URL boot shows download progress and no start-up dialogs', async ({ page
   await expect(view).toBeVisible({ timeout: 60_000 });
   await expect(view.locator('.title')).toHaveText('Granny Smith');
   await expect(view.locator('.headline')).toContainText('Downloading');
-  // Listed under the file's name from the URL (S1018-48).
+  // Listed under the file's name from the URL.
   await expect(view.locator('[data-slot="rom"]')).toContainText('url-held-plus.rom');
   await expect(view.getByRole('progressbar')).toHaveCount(1);
   await expect(page.locator('.welcome-view')).toHaveCount(0);
@@ -136,10 +136,9 @@ test('?fd0= media is persisted to /opfs/images/fd and inserted from there', asyn
 
 // A floppy named inside a Mac archive (…/x.sit.hqx/<member>) is unpacked and
 // stored like any floppy.  Unpacking mounts the archive in the image VFS, and
-// the member is put where the archive was staged: the move into
-// /opfs/images/fd used to fail ("Failed to save", "could not be stored")
-// because the cached mount still held that file open, which OPFS refuses to
-// remove or rename.
+// the member is put where the archive was staged, and the cached mount
+// releases that file before the move into /opfs/images/fd (OPFS refuses to
+// remove or rename an open file: "Failed to save", "could not be stored").
 test('?fd0= naming a floppy inside a Mac archive is stored and inserted', async ({ page }) => {
   test.setTimeout(120_000);
   await routeRom(page, 'url-plus.rom', PLUS_ROM);
@@ -159,8 +158,8 @@ test('?fd0= naming a floppy inside a Mac archive is stored and inserted', async 
 // A download that does not validate as its slot's kind is rejected exactly as
 // the same file dropped on that category is: an 800 KB floppy image is not a
 // hard disk.  The machine boots without it, the page says why, nothing of it
-// is stored, and nothing is left in the scratch area -- it used to be
-// attached from its scratch copy, /opfs/upload/url_hd0.
+// is stored, and nothing is left in the scratch area (no attach from a
+// scratch copy, /opfs/upload/url_hd0).
 test('?hd0= that is not a hard disk is rejected, and the machine boots without it', async ({ page }) => {
   test.setTimeout(120_000);
   await routeRom(page, 'url-plus.rom', PLUS_ROM);

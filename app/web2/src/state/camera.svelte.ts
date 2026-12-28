@@ -247,8 +247,8 @@ async function syncStreamInner(): Promise<void> {
       /* autoplay of a muted camera element does not reject in practice */
     }
     // The toggle may have gone off during play(): stopStream() released this
-    // stream, and there is nothing to pump (the module's videoEl used to be
-    // read here, null by then).
+    // stream, and there is nothing to pump (the module's videoEl is null by
+    // then).
     if (stream !== s) return;
     startPump(video);
     camera.live = true;

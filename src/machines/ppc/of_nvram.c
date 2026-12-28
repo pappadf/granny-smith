@@ -154,11 +154,14 @@ void of_nvram_factory(uint8_t nv[OF_NVRAM_SIZE], const of_nvram_defaults_t *d) {
     }
 }
 
+// What var_slot returns when no variable has the name.
+#define NVRAM_VAR_NONE (-1)
+
 static int var_slot(const char *name) {
     for (size_t i = 0; i < OF_N_VARS; i++)
         if (strcmp(k_var_names[i], name) == 0)
             return (int)i;
-    return -1;
+    return NVRAM_VAR_NONE;
 }
 
 of_var_kind_t of_nvram_getenv(const uint8_t nv[OF_NVRAM_SIZE], const char *name, char *buf, size_t buflen) {
@@ -300,7 +303,7 @@ int of_nvram_startup_scsi(const uint8_t nv[OF_NVRAM_SIZE]) {
         return 0xDF - p[3]; // the 68k form: SCSI driver refnum ~(32 + id)
     if (p[2] == 0 && p[3] == 0 && p[1] <= 1 && p[0] < 7 * 8)
         return p[0] >> 3;
-    return -1;
+    return OF_STARTUP_NONE;
 }
 
 void of_nvram_set_startup_scsi(uint8_t nv[OF_NVRAM_SIZE], int id, const of_nvram_defaults_t *d) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
-// The Voodoo2 pixel pipe's per-stage vectors (B17, V2G-029): the C stages
+// The Voodoo2 pixel pipe's per-stage vectors: the C stages
 // of voodoo2_raster.c run over deterministic inputs and must reproduce
 // vectors.txt, the table app/web2's WGSL stages are run against too
 // (wgsl_check.mjs, `make -C tests/unit/suites/voodoo2_stages wgsl`).  The

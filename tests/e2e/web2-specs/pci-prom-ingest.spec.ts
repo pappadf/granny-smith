@@ -3,10 +3,9 @@
 
 // web2 e2e: configuring a machine whose display comes ONLY from a PCI slot.
 //
-// Regression guard for four bugs that all shipped, and that the component
-// tests could not have caught — every one of them lived in a seam the unit
-// mocks replace (real OPFS, the real worker, the real wasm startup, and the
-// real machine.boot validation):
+// Four properties the component tests cannot check — each lives in a seam
+// the unit mocks replace (real OPFS, the real worker, the real wasm startup,
+// and the real machine.boot validation):
 //
 //   1. The Display Card picker offered "Control / Chaos on-board video" — a
 //      soldered stand-in that the core refuses to stage into a socket, and
@@ -72,7 +71,7 @@ test('a 9500 boots its factory PCI display card once its ROM is uploaded', async
   await expect(page.locator('.config-form')).toContainText('It will start with no screen', {
     timeout: 30_000,
   });
-  // The card is marked "ROM needed" in the Add-card list (S1018-51); chosen,
+  // The card is marked "ROM needed" in the Add-card list; chosen,
   // the form names the ROM it needs.
   await page.getByTestId('cfg-add-card').click({ timeout: 30_000 });
   await page.locator('#cfg-add-card').selectOption('mach64_gx');

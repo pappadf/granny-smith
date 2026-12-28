@@ -659,8 +659,8 @@ TEST(udif_decode_compressed_chunks) {
     // The UDIF codes map to their codecs, and nothing else does.
     ASSERT_EQ_INT(CODEC_ADC, udif_chunk_codec(UDIF_CHUNK_ADC));
     ASSERT_EQ_INT(CODEC_XZ, udif_chunk_codec(UDIF_CHUNK_LZMA));
-    ASSERT_EQ_INT(-1, udif_chunk_codec(UDIF_CHUNK_RAW));
-    ASSERT_EQ_INT(-1, udif_chunk_codec(0x80000009u));
+    ASSERT_EQ_INT(-EINVAL, udif_chunk_codec(UDIF_CHUNK_RAW));
+    ASSERT_EQ_INT(-EINVAL, udif_chunk_codec(0x80000009u));
 
     // A randomised bzip2 block (the bit after the block magic and CRC).
     const vector_t *v = find_vector("sectors/bz9");

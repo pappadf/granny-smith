@@ -218,10 +218,7 @@ static void *glue_amu_construct(struct object *self, const void *params, config_
         LOG(0, "Error: out of memory allocating the AMU for %s", cfg->machine->name);
     return amu;
 }
-static void glue_amu_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    amu_delete(state);
-}
+OBJECT_DESTROY_WITH(glue_amu_destroy, glue_amu_t, amu_delete)
 static const object_build_ops_t glue_amu_build = {.construct = glue_amu_construct, .destroy = glue_amu_destroy};
 
 static const class_desc_t glue_amu_class = {
@@ -258,10 +255,7 @@ static void *glue_board_construct(struct object *self, const void *params, confi
     return st;
 }
 
-static void glue_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(glue_board_destroy, void, free)
 
 static const object_build_ops_t glue_board_build = {
     .children = glue_board_children, .construct = glue_board_construct, .destroy = glue_board_destroy};
@@ -317,7 +311,7 @@ static void glue_setup(struct object *self, config_t *cfg) {
 
     // The CPU's MMU, strapped by the board with its bus-timeout window.  No
     // TT register is preset: reset clears TT0/TT1.E and this ROM never loads
-    // them, so the ROM's tables govern slot space (CORE-003).
+    // them, so the ROM's tables govern slot space.
     m68k_board_strap_mmu(cfg, cfg->machine->ram_max, board->desc->rom_base);
 
     // Slot space is machine.nubus's claim (nubus_decode_claim)
@@ -381,13 +375,11 @@ static void glue_connect(struct object *self, config_t *cfg) {
 
 // One source of the family's /SLOTIRQ aggregate changes state.
 //
-// The chipset keeps the OR, not the bus.  GLUE used to pulse CA1 only when
-// the NuBus controller reported an `umbrella_edge` computed from its own
-// slot bitmap; the MCU ignored that flag and re-drove CA1 from its own
-// mask, and the MCU was right -- its aggregate includes DAFB on PA6 and SONIC
-// on PA0, sources the NuBus controller knows nothing about.  The SE/30's
-// built-in video is the same shape.  A bus that cannot see every contributor
-// cannot compute the edge.  The OR itself is shared with the MCU (slot_irq.h).
+// The chipset keeps the OR, not the bus: the MCU's aggregate includes DAFB
+// on PA6 and SONIC on PA0, sources the NuBus controller knows nothing about,
+// and the SE/30's built-in video is the same shape.  A bus that cannot see
+// every contributor cannot compute the edge.  The OR itself is shared with
+// the MCU (slot_irq.h).
 void glue_slot_irq_source(glue_state_t *st, int pa_bit, bool active) {
     slot_irq_source(&st->slot, pa_bit, active);
 }
@@ -421,10 +413,10 @@ static void glue_vbl(void *rx, uint32_t word) {
     // VIA1 CA1.  The cards' own VBLs run at their monitors' rates, each on
     // its own frame event (nubus.c).
     //
-    // VIA1 ONLY.  This used to pulse VIA2's CA1 too, "as the GLUE chip does"
-    // -- but VIA2 CA1 is /SLOTIRQ, the slot-interrupt aggregate, so every
-    // frame forged a slot interrupt and desynchronised the umbrella level a
-    // real card may be holding.  Guide to the Macintosh Family Hardware 2e,
+    // VIA1 ONLY.  VIA2 CA1 is /SLOTIRQ, the slot-interrupt aggregate, so
+    // pulsing it too would forge a slot interrupt every frame and
+    // desynchronise the umbrella level a real card may be holding.  Guide to
+    // the Macintosh Family Hardware 2e,
     // p.211: the vSync slot interrupt "is distinct from the 60.15 Hz
     // interrupt (VBL) request, WHICH IS SENT BY VIA2 TO VIA1."  Two different
     // interrupts; only one of them lands on a CA1 pin here.

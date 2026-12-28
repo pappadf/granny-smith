@@ -58,7 +58,7 @@ cache presence — is either read out of this chip or programmed into it through
 | Power Macintosh 8100/110 | 36.6667 MHz | $3013 | 8 (4) | 264 MB | 256 KB (new design) |
 
 Bus clocks and cache data from [1] Table 2-2 and [2] Table 1-2 / p. on the 8100/110; SIMM
-sockets and RAM maxima from [2] Table A-1; machine-ID values from [3] (§2.5). All models carry
+sockets and RAM maxima from [2] Table A-1; machine-ID values per [pdm.md](pdm.md) §2.6. All models carry
 8 MB of soldered 80-ns DRAM [1]. AV models carry the same HMC; their video card stores video
 information in a frame buffer separate from main memory [1], so it does not draw on the HMC's
 frame-buffer fetch path. The pin-level facts in this document come from the 8100 schematic [5];
@@ -213,41 +213,30 @@ machine continues on the standing configuration (*observed*, [3] §4.7).
 
 ### 2.5 The machine-ID register ($5FFFFFFC)
 
-Described in [pdm.md](pdm.md) §2.6, the register's owning page: a read-only register at the top of
-I/O space whose low halfword is the model code ($3010/$3012/$3013, Apple's three low bits [1]
-Table 1-5), read by the boot ROM with byte loads before and around HMC configuration [3]
-($FFF0303C–$FFF0305C). Which chip decodes it is not established.
+The register is described in [pdm.md](pdm.md) §2.6, its owning page. What matters to the HMC is
+that the boot ROM reads it with byte loads before and around HMC configuration [3]
+($FFF0303C–$FFF0305C), and that its model code selects the bank placement (§3.2, §4.1 step 7).
 
 ## 3. Behaviour
 
 ### 3.1 Physical address decode
 
 The HMC owns the DRAM and ROM decodes of the 32-bit physical space; the I/O region is decoded
-by the AMIC (which also gates the HMC's own serial port) [1][5]. The physical memory
-allocations [1] Table 2-5:
+by the AMIC (which also gates the HMC's own serial port at $50F40000) [1][5]. The platform's
+physical map — RAM at $00000000 with its aliases at $10000000–$3FFFFFFF, ROM at
+$40000000–$4FFFFFFF and its high alias, I/O at $50000000–$5FFFFFFF, slot space above — is
+[pdm.md](pdm.md) §3.1, and the ROM's aliases and the three that must work are [pdm.md](pdm.md)
+§3.3. What is the HMC's own:
 
-| Range | Used for |
-|---|---|
-| $00000000–$0FFFFFFF | RAM |
-| $10000000–$3FFFFFFF | RAM aliases |
-| $40000000–$4FFFFFFF | ROM |
-| $50000000–$5FFFFFFF | I/O (AMIC; the HMC's serial port at $50F40000 and the ID register at $5FFFFFFC live here) |
-| $60000000–$FEFFFFFF | not assigned |
-| $FF000000–$FFFFFFFF | ROM alias |
+**RAM aliases.** The boot ROM exercises the low 256 MB's alias by addressing physical $20300000
+as an uncached alias of $00300000 in its cache test (§4.6) [3]. How the alias images interact
+with the fixed SIMM bank windows that lie inside that range on the 7100/8100 (§3.2) is not
+established (§6).
 
-**RAM aliases.** The low 256 MB RAM map reappears at $10000000, $20000000 and $30000000 [1];
-the boot ROM exercises this by addressing physical $20300000 as an uncached alias of $00300000
-in its cache test (§4.6) [3]. How the alias images interact with the fixed SIMM bank windows
-that lie inside that range on the 7100/8100 (§3.2) is not established (§6).
-
-**ROM overlay.** The 4 MB, 100-ns ROM image [1] is decoded throughout $40000000–$4FFFFFFF,
-repeating every 4 MB (ROM offset = address & $003FFFFF), and across $FF000000–$FFFFFFFF,
-where it appears at $FFC00000–$FFFFFFFF: the 601's reset vector fetch at $FFF00100, the boot
-ROM's deliberate re-basing of itself to the $40300000 alias, and the OS's canonical ROM base
-$40800000 (which the ROM records as its own base/size in the boot header) all land on the same
-image [3] (*observed*; the 4 MB repetition across $4xxxxxxx is *inferred* from those exercised
-aliases and the Table 2-5 "ROM" range). HMC drives the ROM SIMM's two high address lines and
-its output-enable and write strobes [5] (§3.8).
+**ROM decode.** The HMC decodes the 4 MB, 100-ns ROM image [1] in both ROM ranges (ROM offset =
+address & $003FFFFF; the 4 MB repetition across $4xxxxxxx is *inferred* from the exercised
+aliases, [pdm.md](pdm.md) §3.3) and drives the ROM SIMM's two high address lines and its
+output-enable and write strobes [5] (§3.8).
 
 **Undecoded addresses.** Accesses to addresses the MMU maps but no hardware decodes do not
 fault in the HMC; the AMIC asserts an error signal after 40 µs, a condition not generally

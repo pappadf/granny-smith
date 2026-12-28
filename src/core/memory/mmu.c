@@ -730,10 +730,10 @@ void mmu_invalidate_tlb(mmu_state_t *mmu) {
 
     // When the MMU is disabled, host-backed pages (RAM/ROM/VRAM) are
     // installed lazily on first access by the memory.c slow path via
-    // rebuild_soa_page. The eager repopulate that used to live here did a
-    // linear scan of all g_page_count AoS slots (32 MB for SE/30) to find
-    // ~1500 host-backed pages — that scan dominated SE/30 boot at 37% of
-    // CPU time. See docs/notes/2026-06-23-mmu-tlb-invalidate-perf.md.
+    // rebuild_soa_page. An eager repopulate here would be a linear scan of
+    // all g_page_count AoS slots (32 MB for SE/30) to find ~1500 host-backed
+    // pages, and that scan dominates SE/30 boot (37% of CPU time). See
+    // docs/notes/2026-06-23-mmu-tlb-invalidate-perf.md.
 }
 
 // Shared tail of the fault path: after a fill attempt, if the SoA entry
@@ -1099,7 +1099,7 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
 // Translate against an explicit CRP root (e.g. a snapshot of MAE's CRP), as
 // a user-mode read or write of that address space would be translated.
 // Side-effect-free: a user-mode walk from the supplied root, which leaves the
-// MMU's own CRP untouched (it used to be swapped in and back out).  TT checks are skipped for the page offset only
+// MMU's own CRP untouched.  TT checks are skipped for the page offset only
 // after the walk to keep the result page-faithful to the supplied CRP.
 // A page the process itself could not access that way (supervisor-only, or
 // write-protected for a write: a Unix program's text) does not translate.

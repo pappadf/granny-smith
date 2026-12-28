@@ -1,5 +1,4 @@
-# Integration test: memory logpoints survive a machine re-mapping their page
-# (#234).
+# Integration test: memory logpoints survive a machine re-mapping their page.
 #
 # A memory logpoint keeps its page's SoA fast-path entries at 0, so every
 # access takes the slow path and reaches the hook.  The machines' own direct

@@ -46,7 +46,7 @@
   const choices = $derived(kind === 'enum' && type?.enum?.length ? type.enum : null);
 
   // A toggle shows the value as it is now: one written another way (Enter
-  // on a SYSTEM row, the terminal) arrives as a new `value` (S1018-75).  A
+  // on a SYSTEM row, the terminal) arrives as a new `value`.  A
   // text field keeps what is being typed.
   $effect(() => {
     const v = value;

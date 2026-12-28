@@ -252,12 +252,10 @@
 
   // Save-image flow.
   //
-  // This used to export to /tmp and then hand the file to root.download, and
-  // exporting a hard disk aborted the module outright: /tmp on the WASM build
-  // is a MEMORY-backed filesystem, and WASMFS grows a memory file's buffer by
-  // reallocating it, so the old and the new buffer are both live at every
-  // step and the Emscripten heap never gives the space back.  Writing 512 MB
-  // cost 1.29 GB of heap and aborted.
+  // Not /tmp: on the WASM build it is a MEMORY-backed filesystem, and WASMFS
+  // grows a memory file's buffer by reallocating it, so the old and the new
+  // buffer are both live at every step and the Emscripten heap never gives
+  // the space back (writing 512 MB costs 1.29 GB of heap and aborts).
   //
   // So the export goes to /opfs, which is file-backed and costs no heap at
   // all, and the browser gets the OPFS entry as a lazy File: createObjectURL
@@ -278,7 +276,7 @@
     const ok = await exportImage(target, dest);
     if (ok !== true) {
       // The core's reason (an existing file, a full disk), in the toast:
-      // nothing reaches the console (S1018-77).
+      // nothing reaches the console.
       const why = isGsError(ok) ? gsErrorText(ok) : `${dest} may already exist`;
       showNotification(`Export failed — ${why}`, 'error');
       return;

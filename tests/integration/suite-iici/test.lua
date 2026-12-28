@@ -9,7 +9,7 @@
 --   iici-75-hd      **IIci x 7.5**: prepared 7.5 image over the MDU's
 --                   NCR 5380 (16 MB — see the row comment for why not 5)
 --   iici-75-hd-accel the 7.5 boot at a pinned accelerated 3x and 8x: System
---                   7's blind 5380 writes at "Faster" (E3-08)
+--                   7's blind 5380 writes at "Faster"
 --   iici-76-hd      **IIci x 7.6**: the second 7.6 consumer moved
 --                   here because the IIci is clean-ROM 32-bit; 7.6
 --                   selects 32-bit itself, so this row is also the
@@ -31,7 +31,7 @@
 --                   enforced.
 --   iici-824-substitute  7.1 (32-bit mode) on a Display Card 8•24 running
 --                   the substitute declaration ROM, the built-in port
---                   unplugged: the Finder comes up (S1018-19).
+--                   unplugged: the Finder comes up.
 --   iici-checkpoint **MDU-family checkpoint round-trip**:
 --                   save → reboot into a different machine → load →
 --                   re-match. Was a known defect (restored screen came back
@@ -42,7 +42,7 @@
 --                   machine as a bad logic board); fixed and enforced.
 --   iici-portrait   **RBV monitor sense 001**: the 15" B&W Portrait on the
 --                   built-in port; the ROM drives 640x870 to the no-disk
---                   "?" screen (the raster was pinned at 640x480, #158)
+--                   "?" screen (the raster was pinned at 640x480)
 
 local mac = dofile("../lib/mac.lua")
 
@@ -60,15 +60,9 @@ local mactest_img = "../../data/apps/MacTest-IIcx-IIci.image"
 -- both the assertion.
 --
 -- Boots at the machine's default 8 MB, like every sibling chime row (iicx/iifx
--- 8192, iisi 66560). It used to boot 1024 KB — a size that, until the low-RAM
--- fix landed 2026-07-29, never completed POST. The chime was therefore being
--- captured from a machine stuck in RAM sizing; once POST completed, the Sound
--- Manager reconfigured the ASC inside the capture window and sound.match failed
--- with "sample rate changed mid-capture".
---
--- The golden itself did NOT change: the 8 MB capture matches the committed
--- iici-chime.wav byte-for-byte at the same 13,405 frames. Only the RAM size
--- this row asks for was wrong.
+-- 8192, iisi 66560). At 1024 KB POST completes inside the capture window and
+-- the Sound Manager reconfigures the ASC there ("sample rate changed
+-- mid-capture").
 local function row_iici_chime()
     machine.boot{model = "iici", ram = 8192, video_card = "builtin_rbv_video", rom = vars.ROM}
     machine.sound.capture.start()
@@ -161,10 +155,7 @@ end
 -- ---- iici-75-hd -------------------------------------------------------------
 -- NEW CELL IIci x 7.5 over the MDU's NCR 5380 pseudo-DMA path. 16 MB, not the
 -- 5 MB bank split the RAM axis would have preferred, because a IIci does not
--- boot at all below 8 MB — POST never completes and no lowmem global is ever
--- written (measured 2026-07-28; tracked as an emulator defect, which is also
--- what made an earlier version of this row misread uninitialised memory as an
--- addressing mode). At 16 MB the flag reads a clean 0: 7.5 + MODE32 still boots
+-- boot 7.5 below 8 MB. At 16 MB the flag reads a clean 0: 7.5 + MODE32 still boots
 -- 24-bit under default PRAM, matching the IIcx measurement.
 local function row_iici_75_hd()
     machine.boot{model = "iici", ram = 16384, video_card = "builtin_rbv_video", rom = vars.ROM}
@@ -188,7 +179,7 @@ end
 -- writes then reached the 5380 inside the target's DATA OUT settle window and
 -- lost their first bytes: every block written was shifted and padded with
 -- $EE, the SCSI Manager retried each write 16 times, and the Finder failed to
--- launch with system error 41 (E3-08).  A clean DSErrCode and the Finder at
+-- launch with system error 41.  A clean DSErrCode and the Finder at
 -- both speeds is the assertion.
 local function row_iici_75_hd_accel()
     -- The pacing is the host's and outlives the machine: put it back for the
@@ -283,16 +274,10 @@ local function row_iici_71_cd_insert()
 end
 
 -- ---- iici-71-hd -------------------------------------------------------------
--- NEW CELL IIci x 7.1 on the built-in RBV, and the row that retired a wrong
--- defect record. It said "the IIci hangs at Welcome booting either prepared 7.1
--- image", with a no-card control said to hang identically. The control was not
--- actually card-free: it ran after iici-24ac-dual in the same suite and, with
--- no video_card named, INHERITED that row's 24AC (machine.boot inherits every
--- unspecified staging field from the record it was built from). Name the
--- built-in video explicitly and 7.1 boots straight to the Finder — measured
--- 2026-07-28. The real defect is that a 24AC seated beside the live RBV hangs
--- the boot, which is what the record now says and what iici-24ac-dual now
--- guards.
+-- NEW CELL IIci x 7.1 on the built-in RBV, named explicitly: machine.boot
+-- inherits every unspecified staging field from the record it was built
+-- from, so a row that named no video_card after iici-24ac-dual would get
+-- that row's 24AC.  On the built-in video 7.1 boots straight to the Finder.
 local function row_iici_71_hd()
     machine.boot{model = "iici", ram = 8192, video_card = "builtin_rbv_video", rom = vars.ROM}
     machine.rtc.time = 3000000000
@@ -321,11 +306,9 @@ end
 --
 -- ROM-only, so the whole sweep costs almost nothing.
 --
--- This was a milestone row guarding the low-RAM POST defect (POST never
--- completed below 8 MB — MemTop read back the $DB6DB6DB uninitialised-read
--- pattern, meaning no lowmem global was ever written). Fixed 2026-07-29 by
--- modelling the two physical SIMM banks and their 64 MB mirror windows in
--- iici_memory_layout_init; promoted to enforced here.
+-- POST completes at every size: iici_memory_layout_init models the two
+-- physical SIMM banks and their 64 MB mirror windows (without them MemTop
+-- reads back the $DB6DB6DB uninitialised-read pattern).
 local function row_iici_lowram()
     for _, kb in ipairs({1024, 2048, 4096, 5120}) do
         machine.boot{model = "iici", ram = kb, video_card = "builtin_rbv_video", rom = vars.ROM}
@@ -343,21 +326,11 @@ end
 -- 24AC's engine really runs (the proof of engagement, counters rather than
 -- pixels).
 --
--- This was a milestone row guarding the dual-display hang: with the 24AC seated
--- the machine hung at "Welcome to Macintosh" forever. The hang was a level-7
--- autovector storm — mac030_nubus_slot_irq_via_ipl passed `1 << (slot - 0x9)`
--- as the machine IRQ SOURCE mask, and on this family those bits are
--- VIA1/RBV/SCC/NMI, so a card in slot $C asserted NMI. Fixed 2026-07-30 by
--- routing slot interrupts to the RBV, which aggregates them itself. Promoted to
--- enforced.
---
--- The card IS the trigger, and an earlier version of this comment said the
--- opposite. It claimed a no-card control hung identically "so it is not the
--- 24AC" — but that control was a bare `machine.boot` running after this row,
--- which inherits every staging field it does not name and so inherited the very
--- card it was meant to exclude. Named explicitly, the same 7.1 image boots to
--- the Finder: that is now the iici-71-hd row above. Two arms agreeing on an
--- EXACT checksum was the clue that they were the same arm.
+-- Slot interrupts go to the RBV, which aggregates them itself (as a machine
+-- IRQ SOURCE mask, `1 << (slot - 0x9)` would hit VIA1/RBV/SCC/NMI on this
+-- family, and a card in slot $C would assert NMI: a level-7 autovector storm
+-- at "Welcome to Macintosh").  The card is the trigger; iici-71-hd above is
+-- the same 7.1 image without it.
 local function row_iici_24ac_dual()
     machine.boot{model = "iici", ram = 8192, video_card = "display_card_24ac", video_mode = "rgb_640x480_8bpp", rom = vars.ROM}
     machine.rtc.time = 3000000000
@@ -377,10 +350,8 @@ local function row_iici_24ac_dual()
     -- The proof of engagement: counters, not pixels.
     assert(machine.nubus.slot[12].card.engine.fill_ops > 0, "iici-24ac-dual: 24AC engine did no fills under the OS")
     assert(machine.nubus.slot[12].card.engine.fill_bytes > 0, "iici-24ac-dual: 24AC engine filled no bytes")
-    -- It reaches the Finder with both displays present. As a milestone this row
-    -- could only assert a checksum INEQUALITY against the settled "Welcome to
-    -- Macintosh" frame (-288949432) it used to park on; it now asserts the
-    -- desktop it actually reaches, and claims the cell.
+    -- It reaches the Finder with both displays present, and asserts that
+    -- desktop.
     -- golden-collision-ok: iici-7.1-640x480x1-24ac-dual-finder.png iici-7.1-640x480x1-finder.png
     -- - the PRIMARY display is the built-in RBV at 1 bpp in both rows, showing the
     -- same settled 7.1 desktop, so the frames are legitimately identical; the 24AC
@@ -400,7 +371,7 @@ end
 -- 8•24 ROM carries ($0006), so the screen's GDevice came up without
 -- ext32Device; the Finder then hit memory-full system errors (SysError 25)
 -- over and over and the desktop stayed empty -- menu bar and pattern, no
--- icons, no menus (S1018-19).
+-- icons, no menus.
 local function row_iici_824_substitute()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM, config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24_generic\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"13in_rgb\"}}}"}
     machine.rtc.time = 3000000000
@@ -445,15 +416,10 @@ end
 -- machine is the point — it proves the restore rebuilds RAM size, devices and
 -- display from the checkpoint rather than inheriting them.
 --
--- This was a milestone row guarding the blank-screen restore: the guest state
--- restored but the screen came back BLANK and never repainted, because nothing
--- serialised the display CARD. rbv_checkpoint() covered the RBV chip registers;
--- VRAM, the active depth/stride and the CLUT were not in the save set at all,
--- so a restore re-ran card_init and came up on a zeroed framebuffer at the
--- 1 bpp power-up default.
---
--- Fixed 2026-07-29: the NuBus layer gained a per-card checkpoint pass and the
--- built-in video card implements it. Promoted to enforced here.
+-- The display CARD is in the save set, not only the RBV chip registers: the
+-- NuBus layer's per-card checkpoint pass carries VRAM, the active
+-- depth/stride and the CLUT, so a restore does not come up on a zeroed
+-- framebuffer at the 1 bpp power-up default.
 --
 -- Boots at 8 MB, which is what the 7.0.1 golden was captured on — a 2 MB IIci
 -- never reaches a desktop with 7.0.1 at all, so the smaller RAM config has

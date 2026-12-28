@@ -45,7 +45,7 @@ typedef struct event_type *sched_event_t;
 #define MAC_VBL_PERIOD    (1.0 / MAC_VBL_FREQUENCY) // seconds
 #define MAC_VBL_PERIOD_NS 16625103ULL // = 1e9 / 60.15, truncated
 
-// Three pacing modes (see docs/internals/core/scheduler/scheduler.md §10,
+// Three pacing modes (see docs/internals/core/scheduler/scheduler.md §3.8,
 // docs/internals/core/scheduler/timing.md):
 //   schedule_paced       — wall-clock accumulator; the guest tracks real time
 //                          (web2 default)

@@ -34,7 +34,7 @@
   startPersistEffects();
   startCapsLockSync();
   // Keys the grabbed screen gets do nothing in the browser, and a live
-  // machine asks before the page is reloaded or closed (#352).
+  // machine asks before the page is reloaded or closed.
   startScreenKeyGuard();
 </script>
 

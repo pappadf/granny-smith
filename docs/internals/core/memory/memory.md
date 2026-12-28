@@ -3,9 +3,11 @@
 The memory subsystem provides address decoding and data access for the emulated
 CPU. It maps the guest address space onto host memory (RAM/ROM) and device I/O
 handlers through a page table, delivering fast inline access for the common case
-while supporting device-mapped regions and cross-page accesses.
+while supporting device-mapped regions and cross-page accesses. It is
+`src/core/memory/memory.c` (`memory.h`) and its siblings in
+`src/core/memory/` (§2).
 
-## Page Table Architecture
+## 1. Responsibilities & design
 
 The memory map is organized as a flat array of **page entries**, one per 4 KB
 page of the guest address space. Each page entry records how accesses to that
@@ -36,7 +38,7 @@ landed in the ROM image.
 The page table is private to `memory.c`.  Everything else reads it through
 `memory_phys_page(page)`, which also resolves the entry (below).
 
-### Claims: the page table as a cache
+### 1.1 Claims: the page table as a cache
 
 A board, card or bus owner declares at construction the range it can ever
 decode -- a **claim** (`memory_claim`) -- with a pure `resolve` function that
@@ -72,7 +74,7 @@ overlay are claims.  Nothing writes a page-table entry but the resolution
 of the claims, so a `memory_decode_changed` over any range, however wide,
 leaves every page decoding what its owners say.
 
-### Address Masking
+### 1.2 Address Masking
 
 All memory accesses are masked by `g_address_mask` before page table lookup:
 
@@ -93,9 +95,23 @@ with stays the map's own (`address_mask`); region registration uses it, so
 a region registered while the decode is narrowed still lands at its full
 address.
 
-## Access Paths
+## 2. Key types & files
 
-### Fast Path (Inline)
+| File | Purpose |
+|------|---------|
+| `src/core/memory/memory.h` | Page table types, inline accessors, public API |
+| `src/core/memory/memory.c` | Page table allocation, population, slow-path handlers |
+| `src/core/memory/memory_class.c` | The `machine.memory` object node and its `peek` / `poke` children |
+| `src/core/memory/mmu.h` | 68030 PMMU / MC68851 state struct and API (`mmu.c`), its translation (`mmu_install`) and its `machine.cpu.mmu` classes (`pmmu030`, `pmmu851`) |
+| `src/core/memory/mmu_trace.h` | The debugger's translation answer and walk trace, shared by every MMU kind |
+
+---
+
+## 3. Behaviour
+
+### 3.1 Access Paths
+
+#### 3.1.1 Fast Path (Inline)
 
 The most common case — accessing RAM or ROM within a single page — is handled
 entirely inline in `memory.h` with no function call overhead:
@@ -134,7 +150,7 @@ aligns its prefetch DOWN and never reads past the page (MC68030UM §7.2).
 There is no write-side test on this path: write protection is expressed by
 leaving the page's `g_active_write` entry zero.
 
-### Slow Path
+#### 3.1.2 Slow Path
 
 The slow-path functions (`memory_read_uint16_slow`, etc.) handle two cases:
 
@@ -148,7 +164,7 @@ The slow-path functions (`memory_read_uint16_slow`, etc.) handle two cases:
    memory takes the SoA fast path and only a half that needs the slow path
    re-enters it.
 
-#### The faulting function code
+##### The faulting function code
 
 A slow path that latches a bus error records the function code of the
 access in `g_bus_error_fc` (5 supervisor data, 1 user data) so the exception
@@ -159,7 +175,7 @@ space with `MOVES` (A/UX's `copyin` / `copyout` / `copyinstr`) faults with a
 user-data FC.  Reporting supervisor-data instead makes the kernel's page-fault
 arbiter treat the fault as its own and skip the demand fill.
 
-### Byte Order
+#### 3.1.3 Byte Order
 
 The emulated Motorola 68000 is big-endian. The `LOAD_BE*` and `STORE_BE*`
 macros use `__builtin_bswap*` intrinsics to convert between the host byte order
@@ -167,12 +183,12 @@ macros use `__builtin_bswap*` intrinsics to convert between the host byte order
 They are `common.h`'s `RD_BE*`/`WR_BE*` under a guest-memory name (a
 `__builtin_memcpy` load or store plus a byte swap, so any alignment is fine).
 
-## Page Table Population
+### 3.2 Page Table Population
 
 Nothing writes a page-table entry directly: every entry is what the claims
 resolve the page to (above), filled the first time the page is looked up.
 
-### RAM and ROM
+#### 3.2.1 RAM and ROM
 
 `memory_map_init()` allocates the flat RAM+ROM image (RAM uncleared: a new
 machine's `power_on` clears it and a restore's load reads it into place), the
@@ -185,7 +201,7 @@ layout declares it with `memory_populate_pages()`, as claims
 
 A board with its own decode claims its RAM and ROM windows itself.
 
-### Device Regions
+#### 3.2.2 Device Regions
 
 `memory_map_add()` registers a level-1 claim of the pages a device covers
 (the `mapping_t` it keeps is the claim's owner, and what `memory_map_print`
@@ -197,7 +213,7 @@ lists).  Each page it resolves to has:
 - `base_addr` = the device's base address (subtracted from absolute addresses
   before invoking callbacks)
 
-### Slot Space
+#### 3.2.3 Slot Space
 
 A NuBus card declares what it answers in slot space — its VRAM and
 declaration ROM, mirrors of them, register windows — as regions
@@ -213,7 +229,7 @@ megabyte of slot s's frame buffer above installed RAM) is a level-2 claim
 of the same holder (`nubus_decode_claim_mode24`); on the Macintosh II the
 AMU's claim answers it ([amu.md](../../machines/glue/amu.md)).
 
-### The decode dump
+#### 3.2.4 The decode dump
 
 `machine.memory.decode_dump(path)` (`memory_decode_dump`) writes what every
 physical page decodes to: runs of pages that decode alike, named by what
@@ -226,7 +242,7 @@ one machine, configuration and point in time compare line for line, which
 is how a change to the decode is shown to move nothing (or exactly what it
 says it moves).  Resolving is pure, so a dump changes nothing a guest sees.
 
-### Device-Signalled Bus Errors
+#### 3.2.5 Device-Signalled Bus Errors
 
 A device region can answer an access with a bus error instead of data by
 calling `memory_signal_bus_error()`: the PDM's BART windows use it so an
@@ -237,7 +253,7 @@ section 3.5).  The fault is latched and
 delivered by the CPU seam at the sprint boundary, exactly like the unmapped
 faults the slow paths raise.
 
-### Inspection reads: `peek_*`
+#### 3.2.6 Inspection reads: `peek_*`
 
 `memory_interface_t` carries `peek_uint8/16/32` beside the guest's
 `read_*`.  A peek returns what the matching read would return now and changes
@@ -266,7 +282,7 @@ behind a `memory_interface_t`, the chip's `_peek` sibling function
 board_io engine a handler row's `peek_fn`, set wherever its `read_fn` has a
 side effect, and a register row's port with its `peek` flag.
 
-### Register ports
+#### 3.2.7 Register ports
 
 A chip's register interface is in the chip's own terms (`reg_port.h`): a
 `reg_port8_t` reads and writes a register by the number its datasheet gives
@@ -300,7 +316,7 @@ own wide handlers did.
 is not a guest bus cycle: a transfer error the device answers it with is
 discarded rather than delivered to the guest.
 
-### Cache lines held over devices: `write_line`
+#### 3.2.8 Cache lines held over devices: `write_line`
 
 No CPU here models a data cache: RAM is always current and a device sees each
 store as it is made.  The exception is a line the cache allocates without
@@ -330,7 +346,7 @@ handler without `write_line` gets the eight `write_uint32` calls the stores
 would have made.  The Rage Pro's register aperture implements it, feeding a
 line of HOST_DATA to the draw engine with its state gathered once.
 
-### Per-Instance Ownership
+#### 3.2.9 Per-Instance Ownership
 
 One map is active at a time, by design: the fast path reads the `g_*`
 globals rather than taking a `memory_map_t *`, because threading a context
@@ -346,16 +362,15 @@ construction builds into its own; `system_install` selects it again when the
 machine is installed, and `memory_map_delete()` deselects a map only if it is
 the selected one.
 
-## MMU Integration (IIcx / 68030)
+### 3.3 MMU Integration (IIcx / 68030)
 
 For the Macintosh IIcx, the 68030's built-in PMMU translates logical addresses
 to physical addresses. The page table serves as the translation layer:
 
 - When the guest OS writes to MMU registers via `PMOVE` or executes `PFLUSH`,
   the emulator **invalidates** the affected SoA entries. It does **not** rebuild
-  them: an earlier design walked the guest's tables eagerly on every
-  invalidation and that loop alone cost **37% of an SE/30 boot**
-  (`docs/notes/2026-06-23-mmu-tlb-invalidate-perf.md`). Entries are refilled lazily, one
+  them: walking the guest's tables eagerly on every invalidation would cost
+  about **37% of an SE/30 boot**. Entries are refilled lazily, one
   page per fault. The invalidation zeroes only the entries populated since the
   last one: the memory map, which owns the SoA arrays, keeps that list
   (`tlb_track_page`, `memory_soa_invalidate`), growing it on demand and
@@ -423,7 +438,7 @@ unwalked logical bits (MC68030UM 9.5.3.1). The IIci ROM relies on this — its
 level-A descriptor `$00050019` places logical 0 at physical `$50000`, past
 the RBV's in-RAM screen buffer.
 
-### One translation interface for every MMU kind
+#### 3.3.1 One translation interface for every MMU kind
 
 Whoever owns the machine's MMU installs its translation on the memory map:
 `mmu_install` (`mmu.c`) for the 68030 PMMU, the MC68851 and the 68040's MMU,
@@ -454,7 +469,7 @@ function (`mmu_debug_translate`, `mmu040_debug_translate`,
 (`mmu_trace.h`) from inside the real walker — see
 [debug_mmu.md](../debug/debug_mmu.md).
 
-## Memory Logpoints (Fast-Path-Preserving)
+### 3.4 Memory Logpoints (Fast-Path-Preserving)
 
 The shell command `machine.debug.logpoints.add addr=<addr> mode=read|write` installs a memory logpoint
 that records every access to a range without halting execution;
@@ -522,7 +537,7 @@ Hooks and helpers:
 - `memory_logpoint_install(start_page, end_page)` / `..._uninstall(...)` — page refcount helpers
 - `dev_read8/16/32`, `dev_write8/16/32` (memory.c) — device dispatch + hook notify
 
-## Code-Page Coherence
+### 3.5 Code-Page Coherence
 
 The predecoded executors (`docs/internals/core/cpu/predecode.md`) cache decoded
 instructions per host page; the memory layer keeps those caches coherent
@@ -596,42 +611,36 @@ an attribute of the predecode node), and `g_mem_slowpath_count` (every
 slow-path access; the elision level-2 guard), which `machine.memory` shows
 as `slowpath_count`, beside the per-address-bucket `slowpath_hist`.
 
-## Key Files
+## 4. Object-model / shell surface
 
-| File | Purpose |
-|------|---------|
-| `src/core/memory/memory.h` | Page table types, inline accessors, public API |
-| `src/core/memory/memory.c` | Page table allocation, population, slow-path handlers |
-| `src/core/memory/memory_class.c` | The `machine.memory` object node and its `peek` / `poke` children |
-| `src/core/memory/mmu.h` | 68030 PMMU / MC68851 state struct and API (`mmu.c`), its translation (`mmu_install`) and its `machine.cpu.mmu` classes (`pmmu030`, `pmmu851`) |
-| `src/core/memory/mmu_trace.h` | The debugger's translation answer and walk trace, shared by every MMU kind |
+`machine.memory` (`memory_class.c`): `ram_size`, `rom_size`,
+`slowpath_count` and `slowpath_hist`; the methods `read_cstring`, `dump`,
+`translate` and `decode_dump` (§3.2.4); and the `peek` and `poke` children
+with `b`, `w`, `l` and `bytes`, which take an address space and do not
+disturb the machine (§3.2.6).
 
----
+## 5. Checkpointing
 
-## Hardware Details (Macintosh Plus)
+The memory map's block is the RAM image and nothing else
+(`memory_map_checkpoint`/`memory_map_load`): the page table, the claims and
+the SoA arrays are rebuilt by the build, and the ROM's bytes travel with the
+description ([checkpointing.md](../checkpointing.md)).
 
-The ROM construction and the overlay decode below are carried authoritatively
-by the compact Macintosh reference pages — [compact.md](../../../reference/machines/compact/compact.md)
-section 2.5 (ROM) and section 2.8 (reset and the ROM overlay); see also
-[plus.md](../../../reference/machines/compact/plus.md).
+## 6. Testing
 
-### ROM
+- `tests/unit/suites/memory`, `memory_codepage`, `mmu`, `ram_banks` and
+  `dma_mem` cover the page table, code-page coherence, the PMMU, banked RAM
+  and the DMA ports.
+- `overlay-rom-write`, `mmu-inspect`, `watchpoints`, `debug-peek-inert` and
+  `framebuffer-base` run them on machines.
 
-The Macintosh Plus uses two 512K-bit (64K × 8) ROM chips, providing a total of 128 KB of ROM storage. Each chip has 8 data pins, handling one half of the 16-bit system data bus:
+## 7. Known debts
 
-* The "low" ROM is connected to data lines D0–D7.
-* The "high" ROM is connected to data lines D8–D15.
+None recorded.
 
-Each ROM chip has 16 address pins, which connect to address lines A1 through A16 of the system bus. Since the Macintosh Plus uses a 16-bit data bus, A0 of the system bus is not used in this connection. In addition, address line A17 from the system bus is also wired to the ROM socket.
+## 8. See also
 
-In theory, this design allows the ROM sockets to accommodate chips up to 1M-bit (128K × 8). However, in practice, the Macintosh Plus uses A17 as the **output enable** (/OE) signal for both ROM chips. This means that whenever A17 is high, the ROM chips are disabled and do not drive the bus.
-
-The location of the ROM within the overall memory map is controlled by the /ROMCE signal that is provided by the "CAS" PAL (20L8A). Effectively, the ROM normally occupies the address range **0x00400000–0x004FFFFF**, but is also mapped into **0x00000000–0x000FFFFF** when overlay is enabled. Within this region:
-
-* **0x00000–0x1FFFF**: The standard 128 KB ROM is accessible.
-* **0x20000–0x3FFFF**: This range is blank, as A17 is high and the ROM is disabled.
-* **0x40000–0x5FFFF**: The ROM reappears as an alias of the original, since only A1–A16 are decoded by the ROM chips.
-* This pattern continues, with alternating ROM images and gaps, repeating until **0xFFFFF**.
-
-The bootstrap code actually tests this layout, reading two long words from 0x00420000 and 0x00440000 respectively and comparing them. They should not be the same, as 0x00420000 would be the beginning of a "gap", whereas 0x00440000 is the beginning of a new ROM alias image.
-
+- [compact.md](../../../reference/machines/compact/compact.md) (reference) sections 2.5 and 2.8, and [plus.md](../../../reference/machines/compact/plus.md): the Plus's ROM construction and overlay decode.
+- [mmu040.md](mmu040.md): the 68040 MMU.
+- [debug_mmu.md](../debug/debug_mmu.md): the inspection methods every MMU kind shares.
+- [timing.md](../scheduler/timing.md): the I/O penalties the slow path charges.

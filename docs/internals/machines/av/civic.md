@@ -7,7 +7,22 @@ Clifton/PUMA (660AV) synthesizer supplies the pixel clock. All three live in
 [civic.h](../../../../src/machines/av/civic.h). Hardware reference:
 [civic.md](../../../reference/machines/av/civic.md), cited by section below.
 
-## The register interface is bit-serial
+## 1. Responsibilities & design
+
+CIVIC's registers are one bit per longword, Sebastian's CLUT is written in quads, and the clock synthesiser's values are opaque; the model stores what the hardware stores, computes the few slots that are live (§3.1), and derives the display from Sebastian's depth code and the strapped monitor's raster.
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `civic.c` / `civic.h` | CIVIC, Sebastian and the clock synthesiser; the civic class (`av_civic_class`) |
+| `civic_get` | a multi-bit register assembled from its slots |
+| `av_civic_install_memory` | the VRAM claims |
+| `av_civic_reset`, `av_civic_power_on` | /RESET (registers and VRAM kept, scanout blanked) and power-on (VRAM cleared) |
+
+## 3. Behaviour/algorithms
+
+### 3.1 The register interface is bit-serial
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §2.2 for the
 protocol, §2.4 for the direct-access registers, §2.3 for the slot map.)
@@ -35,7 +50,7 @@ Computed slots, where a plain latch would be wrong:
 | CntTest `$140` | reads are a pure settle delay — **side-effect-free**, returns 0 |
 | CurLine `$6C0` | 0 |
 
-## Monitor sense
+### 3.2 Monitor sense
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §3.4.)
 
@@ -48,7 +63,7 @@ pulls A, `Sense1` = 1 pulls B, `Sense0` = 0 pulls C (the idle pattern has
 `CivicDriveA/B/C` — and yields the indexed code directly from an idle read.
 The same static answer serves the ROM's extended tie-matrix probe.
 
-## VBL
+### 3.3 VBL
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §3.2.)
 
@@ -62,7 +77,7 @@ optional either: without it the level-2 handler never runs, so no VBL tasks
 fire and the cursor never blinks. The ack
 is the driver's `VBLClr` 0-then-1 dance — 0 clears and disarms, 1 re-arms.
 
-## Sebastian
+### 3.4 Sebastian
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §2.6 for the
 register file, §2.8 for the CLUT protocol.)
@@ -80,7 +95,7 @@ entries at the bottom of the bank: they live at `start + i*skip` where
 `skip = 256 / 2^depth` and `start = skip − 1` (so 1 bpp uses `$7F` for white
 and `$FF` for black), and the derived display CLUT gathers them from there.
 
-## Clock synthesizer
+### 3.5 Clock synthesizer
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §1.4.)
 
@@ -90,7 +105,7 @@ and nothing functional depends on them. The
 `IsItPUMA` ID probe reads back all ones (`$FF`), so a 660AV takes the Clifton
 path.
 
-## VRAM and the display
+### 3.6 VRAM and the display
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §2.5; family
 doc §2.10 for the VRAM.)
@@ -118,20 +133,7 @@ writes Enable (`$004`) = 1, which it does just before its gray fill. The
 `blanked` flag sits in the checkpointed plain-data block. A power cycle also
 clears VRAM (`av_civic_power_on`).
 
-## Testing
-
-`tests/unit/suites/civic/` pins the serial codec (with explicit per-slot
-placement checks), the direct-longword access style, the inverted and computed
-slots, the four sense drive patterns, Sebastian's quad protocol with
-auto-increment and bank select, the depth code driving format/stride/clut_len,
-and the VBL ack dance including its PSC line.
-
-The integration suite's `av-video` row proves the whole path end to end from
-the ROM's side: after the slot PrimaryInit runs, the screen is 640×480,
-`ScrnBase` points inside the CIVIC VRAM aperture, and the framebuffer is not
-blank.
-
-## Video input
+### 3.7 Video input
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §3.3 for the
 video-in interrupt, §3.7 for the mixing/overlay; the chips themselves are
@@ -146,7 +148,28 @@ graphics underlay plus the capture buffer inside the window
 descriptor points at while the overlay is on. The digitizer chips and the
 frame engine that fills that buffer are [vdc.md](vdc.md).
 
-## Not modelled
+## 4. Object-model / shell surface
+
+CIVIC is `machine.board.display`; its display operation (`display_role_ops_t`) exposes the scanout. The built-in port's monitor is the description's `builtin_sense`.
+
+## 5. Checkpointing
+
+`machine.board.display`'s block is the plain-data prefix of `av_civic_t` (the slot bits, Sebastian's registers and CLUT banks, the `blanked` flag) followed by the 2 MB VRAM store; the check validates both record sizes.
+
+## 6. Testing
+
+`tests/unit/suites/civic/` pins the serial codec (with explicit per-slot
+placement checks), the direct-longword access style, the inverted and computed
+slots, the four sense drive patterns, Sebastian's quad protocol with
+auto-increment and bank select, the depth code driving format/stride/clut_len,
+and the VBL ack dance including its PSC line.
+
+The integration suite's `av-video` row proves the whole path end to end from
+the ROM's side: after the slot PrimaryInit runs, the screen is 640×480,
+`ScrnBase` points inside the CIVIC VRAM aperture, and the framebuffer is not
+blank.
+
+## 7. Known debts
 
 The convolution/flicker
 filter, TV-out via Mickey, interlaced modes, and depth/mode switching beyond
@@ -154,3 +177,7 @@ what the depth code implies. The per-mode timing values are accepted and
 stored but nothing derives geometry from them: what the hardware counts is
 nowhere explained, so treating them as opaque signatures is the only defensible
 model.
+
+## 8. See also
+
+- [av.md](av.md), [vdc.md](vdc.md), [psc.md](psc.md)

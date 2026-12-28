@@ -365,8 +365,8 @@ static void m13w_dynamic_header(m13_writer *w) {
 
 // A length of -1 is legal: a decrement from the reset value 0 gives it, and
 // m13_build_canonical counts it as absent, like 0.  Real DropStuff 6 streams
-// open their distance-tree list with exactly that -- the fix for the -2 case
-// (below) first refused it, and the real corpus caught it.  Here the distance
+// open their distance-tree list with exactly that, so refusing -2 (below)
+// must not refuse -1.  Here the distance
 // list is a decrement then nine repeats of -1, and the stream must still
 // decode.
 TEST(test_sit13_minus_one_is_an_absent_symbol) {
@@ -429,7 +429,7 @@ TEST(test_sit13_negative_length_is_rejected) {
 // input and not only on hostile input: a two-symbol literal code, 'A' = 0 and
 // 'B' = 1, every other symbol absent, the second tree shared, a 10-symbol
 // distance tree that is never walked.  The lists use each command kind the
-// fix touched -- set (0, 31), conditional repeat (34), short and long repeat
+// length decoder has -- set (0, 31), conditional repeat (34), short and long repeat
 // (35, 36) -- and each must land exactly on its list's end.
 TEST(test_sit13_dynamic_round_trip) {
     m13_writer w = {0};
@@ -592,7 +592,7 @@ TEST(test_huff_canonical_codes) {
     ASSERT_EQ_INT(2, huff_walk(&pool, root, "11"));
     // A length outside the format's range is refused, not skipped.
     const int8_t bad[2] = {1, 16};
-    ASSERT_EQ_INT(-1, codec_htree_build(&pool, bad, 2, 1, 15));
+    ASSERT_EQ_INT(CODEC_ERR_DATA, codec_htree_build(&pool, bad, 2, 1, 15));
 }
 
 // The pool is bounded: trees that do not fit are refused.  sit13 kept its four

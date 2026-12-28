@@ -1,4 +1,4 @@
--- pm6100 + Mac OS 8.1: an AFP copy while the mouse moves (issue #124).
+-- pm6100 + Mac OS 8.1: an AFP copy while the mouse moves.
 --
 --   1. Boot 8.1 from the prepared image to the Finder; dismiss the image's
 --      dirty-shutdown notice and the Energy Saver first-boot message (both
@@ -11,7 +11,7 @@
 --      mode -- Cuda autopoll packets, the half of the trigger "global"
 --      warps do not produce) every 2.5 M instructions, and Ticks must move
 --      between rounds.  A 6100 retires ~1 M instructions per tick, so a
---      5 M round that gains fewer than 2 ticks is the #124 freeze.
+--      5 M round that gains fewer than 2 ticks is the Ticks freeze.
 --
 -- Only the copy's completion is asserted, not a golden: the icon layout
 -- of the copied file is the Finder's business, and the Extensions window

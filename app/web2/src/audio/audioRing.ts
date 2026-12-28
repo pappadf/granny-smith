@@ -14,7 +14,7 @@
 // to notice -- the producer overwrites the oldest frames, and we resync when
 // more than a ring's worth is outstanding. A new stream is requested through
 // RESET_GEN and carried out here. Only the worklet whose id is in OWNER
-// consumes; a retired one stops. READ used to have five writers.
+// consumes; a retired one stops.
 
 import {
   ARING_MAGIC,
@@ -37,8 +37,8 @@ const XFADE_FRAMES = 32;
 // The output level of a full-scale stream, a little below full scale, and the bound
 // every sample is held to.  The DC blocker is a high-pass: a full-scale
 // square wave leaves it with every edge stepping from a level that has
-// drooped toward zero, so the Plus's beep at volume 7 peaked at 1.08
-// (E5-06), past what the output carries (the browser clips it).  The
+// drooped toward zero, so the Plus's beep at volume 7 peaked at 1.08,
+// past what the output carries (the browser clips it).  The
 // headroom keeps a tone like that whole; the clamp bounds the rest (a step
 // after a long offset can reach twice the input).
 const FULL_VOLUME = 0.9;

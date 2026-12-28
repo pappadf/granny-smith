@@ -103,7 +103,7 @@ function startWorker(): Worker | null {
       if (attachedCtrls.length)
         showNotification('WebGPU device lost: Rage 128 3D falls back to software', 'warning');
       setGpuUnavailable();
-      // And on later page loads of this tab (gpu/gpuLost.ts, #438).
+      // And on later page loads of this tab (gpu/gpuLost.ts).
       rememberGpuLost(lostReason);
     } else if (m.type === 'unavailable') {
       console.warn('[rage128-gpu] no WebGPU device for the Rage 128 takeover', m.reason ?? '');

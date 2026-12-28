@@ -1,6 +1,6 @@
-// #438: after the browser lost the WebGPU device, every Resume put the
-// Voodoo2 back on WebGPU and failed the same way.  A loss is remembered for
-// the tab (sessionStorage), and later page loads do not offer the GPU.
+// After the browser loses the WebGPU device, a Resume must not put the
+// Voodoo2 back on WebGPU to fail the same way: a loss is remembered for the
+// tab (sessionStorage), and later page loads do not offer the GPU.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { GPU_LOST_KEY, gpuLostEarlier, offerGpu, rememberGpuLost } from '@/gpu/gpuLost';
 import { toasts, _resetForTests } from '@/state/toasts.svelte';

@@ -75,7 +75,7 @@ end)
 -- PwrDown on the AV Quadras and the Power Macs), but the System they run
 -- here never fires it: it shows its "It is now safe to switch off" box
 -- instead (its Shut Down code does not take these models for soft-power
--- ones under the emulator; not yet found why).
+-- ones under the emulator; why is not known).
 mac.milestone("iix", function()
   machine.boot{model = "iix", ram = 8192, rom = roms .. "iix-iicx-se30-97221136.rom"}
   machine.floppy.drive[0].insert(sys_701)

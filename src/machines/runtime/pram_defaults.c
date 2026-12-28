@@ -3,13 +3,13 @@
 
 // pram_defaults.c
 // See pram_defaults.h.  The values are what each ROM's own `_InitUtil`
-// writes into an invalid XPRAM (pram.md §4), measured per ROM; the store
+// writes into an invalid XPRAM (mac-pram.md §4), measured per ROM; the store
 // then gets what a System that has booted leaves (the no-wait bit in $01
 // everywhere, rtc.h; MMFlags bit 5 on the PDM family).
 
 #include "pram_defaults.h"
 
-// PRAMInitTbl, $76..$89 (pram.md §4.2): default OS Macintosh, default
+// PRAMInitTbl, $76..$89 (mac-pram.md §4.2): default OS Macintosh, default
 // startup device the SCSI driver refnum for id 0 ($FFFFFFDF).
 static const uint8_t k_startmgr_std[PRAM_STARTMGR_LEN] = {
     0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xDF, 0x00, 0x00, 0x00, 0x00,
@@ -17,7 +17,7 @@ static const uint8_t k_startmgr_std[PRAM_STARTMGR_LEN] = {
 };
 
 // The IIci and IIsi ROMs differ in one byte: $81 = $80, the default video
-// device (pram.md §7) -- the built-in video.
+// device (mac-pram.md §7) -- the built-in video.
 static const uint8_t k_startmgr_iici[PRAM_STARTMGR_LEN] = {
     0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xDF, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -55,7 +55,7 @@ const pram_defaults_t pram_defaults_plus = {
     .sysparam = k_sysparam_ii,
 };
 
-// MMFlags $00: measured on every one of these ROMs (pram.md used to say $80).
+// MMFlags $00: measured on every one of these ROMs.
 // Their ROMs are not 32-bit clean: 32-bit addressing needs MODE32.
 const pram_defaults_t pram_defaults_mac_ii = {
     .xpram_token = TOKEN_NUMC,

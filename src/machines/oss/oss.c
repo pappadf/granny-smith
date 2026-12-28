@@ -68,9 +68,7 @@ static void oss_notify(oss_t *oss) {
 
 // Clears pending bits selected by a byte write to the long status register.
 // Write-1-to-clear one byte lane of the 32-bit interrupt-status word.  `lane`
-// is a lane index 0-3 (lane 0 is the MSB on this bus), not an address -- the
-// parameter used to be named `addr` while every caller passed an index, which
-// is how an off-by-$200 gets introduced later.
+// is a lane index 0-3 (lane 0 is the MSB on this bus), not an address.
 static void clear_status_byte(oss_t *oss, uint32_t lane, uint8_t value) {
     lane &= 3u;
     uint32_t mask = (uint32_t)value << ((3u - lane) * 8u);
@@ -82,23 +80,21 @@ static void clear_status_byte(oss_t *oss, uint32_t lane, uint8_t value) {
 
 // Current value of the free-running counter.
 //
-// The counter advances with EMULATED TIME.  It used to be incremented once per
-// byte read -- so reading it as eight byte accesses advanced it eight times, a
-// 32-bit read four times, and its rate was a function of the guest's own
-// access pattern rather than of time.  Every other
-// timer in the tree is scheduler-derived: VIA T1/T2, the RBV and DAFB Swatch,
-// the PSC's sndPhase/UTSC, the PPC decrementer.  The OSS was the outlier.
+// The counter advances with EMULATED TIME, not per read (its rate would be a
+// function of the guest's own access pattern).  Like every other timer in
+// the tree it is scheduler-derived: VIA T1/T2, the RBV and DAFB Swatch, the
+// PSC's sndPhase/UTSC, the PPC decrementer.
 //
 // RATE IS UNATTESTED.  Neither the F19 theory-of-operation volumes nor
 // docs/reference/machines/iifx/iop.md states what clock drives it, so this follows the
 // precedent of psc_utsc(), which is scheduler_time_ns()/1000
 // -- and ticks at 1 MHz.  Nothing in the corpus reads the counter at all
 // (measured across iifx-mactest, iifx-marathon and iifx-install-76: zero
-// reads), so no behaviour depends on the choice today; a source that settles
+// reads), so no behaviour depends on the choice; a source that settles
 // the real rate should change the divisor here and nothing else.
 //
-// Control bit 0 stops the count.  A read is now side-effect-free, which also
-// means a memory.peek of $208-$20F no longer perturbs guest-visible state.
+// Control bit 0 stops the count.  A read is side-effect-free, so a
+// memory.peek of $208-$20F does not perturb guest-visible state.
 static uint64_t oss_counter_value(const oss_t *oss) {
     if (oss->counter_ctl & 1u)
         return oss->counter_base; // stopped: frozen where it was rebased
@@ -280,18 +276,6 @@ static DEF_GETTER(oss_attr_source_levels) {
     return val_list(items, OSS_NUM_SOURCES);
 }
 
-static DEF_GETTER(oss_attr_rom_ctrl) {
-    value_t v = val_uint(1, ((const oss_t *)object_data(self))->rom_ctrl);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
-static DEF_GETTER(oss_attr_counter_ctl) {
-    value_t v = val_uint(1, ((const oss_t *)object_data(self))->counter_ctl);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
 static DEF_GETTER(oss_attr_counter) {
     return val_uint(4, oss_counter_value((const oss_t *)object_data(self)));
 }
@@ -300,34 +284,25 @@ static const member_t oss_members[] = {
     IRQ_CONTROLLER_MEMBERS(&oss_irq_ops){.kind = MK_ATTR,
                                          .name = "source_levels",
                                          .doc = "Programmed CPU level per OSS source, source order (0 = disabled)",
-                                         .attr = {.type = VK_LIST, .get = oss_attr_source_levels, .set = NULL}                               },
+                                         .attr = {.type = VK_LIST, .get = oss_attr_source_levels, .set = NULL}                                  },
     {.kind = MK_ATTR,
                                          .name = "rom_ctrl",
                                          .doc = "ROM control register ($204)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_rom_ctrl, .set = NULL}   },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(oss_t, rom_ctrl), .set = NULL}   },
     {.kind = MK_ATTR,
                                          .name = "counter_ctl",
                                          .doc = "Free-running counter control ($205)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_counter_ctl, .set = NULL}},
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(oss_t, counter_ctl), .set = NULL}},
     {.kind = MK_ATTR,
                                          .name = "counter",
                                          .doc = "Free-running counter, derived from emulated time",
-                                         .attr = {.type = VK_UINT, .get = oss_attr_counter, .set = NULL}                                     },
+                                         .attr = {.type = VK_UINT, .get = oss_attr_counter, .set = NULL}                                        },
 };
 
 // The OSS's lifecycle: its prefix, which holds the interrupt state it
 // routes (the IIfx has no other router).
-static void oss_life_save(void *self, checkpoint_t *cp) {
-    oss_checkpoint((oss_t *)self, cp);
-}
-static void oss_life_load(void *self, checkpoint_t *cp) {
-    oss_load((oss_t *)self, cp);
-}
 // Power-on: the chip powered up into the state its constructor gives it.
-static void oss_life_power_on(void *self) {
-    oss_power_on((oss_t *)self);
-}
-static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load, .power_on = oss_life_power_on};
+OBJECT_LIFE_POWER_ON(oss_life, oss_t, oss_checkpoint, oss_load, oss_power_on);
 
 // Built by the engine (machine_build.h): the chip, its interrupt and control
 // outputs connected by its board (oss_changed, oss_control).
@@ -335,10 +310,7 @@ static void *oss_build_construct(struct object *self, const void *params, struct
     (void)params;
     return oss_init(self, cfg->scheduler);
 }
-static void oss_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    oss_delete(state);
-}
+OBJECT_DESTROY_WITH(oss_build_destroy, oss_t, oss_delete)
 static const object_build_ops_t oss_build = {.construct = oss_build_construct, .destroy = oss_build_destroy};
 
 const class_desc_t oss_class = {
@@ -419,12 +391,8 @@ void oss_delete(oss_t *oss) {
 
 // Saves OSS plain state to a checkpoint.
 // One blob of everything before the first pointer, the idiom via.c, rbv.c,
-// psc.c, new_age.c and civic.c already use and swim3.h:51-53 documents.
-// This was six per-field calls whose order had to be kept in step BY HAND
-// with six more in oss_init -- the most error-prone of the three idioms in
-// the tree, and the one the IOP's lost `host_irq` field lived in.  A field
-// added to the struct prefix is now carried automatically
-// instead of being silently dropped.
+// psc.c, new_age.c and civic.c use and swim3.h documents.  A field added to
+// the struct prefix is carried automatically, never silently dropped.
 void oss_checkpoint(oss_t *oss, checkpoint_t *checkpoint) {
     if (!oss || !checkpoint)
         return;

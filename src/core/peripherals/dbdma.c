@@ -495,11 +495,9 @@ uint32_t dbdma_reg_read(dbdma_t *d, int chan, uint32_t offset) {
     case DBDMA_REG_CONTROL:
         // Apple's DBDMA architecture defines ChannelControl and ChannelStatus
         // as the same 16-bit field; ChannelControl merely adds the mask/value
-        // write semantics on top.  It used to return 0 with a comment calling
-        // it "write-only in effect" and no source, which would make a driver
+        // write semantics on top.  Reading it back as the status lets a driver
         // that does read-modify-write on ChannelControl (rather than using the
-        // mask/value idiom) compute from zero.  No corpus driver does, which
-        // is why this was Low.
+        // mask/value idiom) compute from the real value, not zero.
         return (uint32_t)status16(d, chan);
     case DBDMA_REG_STATUS:
         return (uint32_t)status16(d, chan);

@@ -59,7 +59,7 @@ describe('scanImages/scanRoms hide AppleDouble sidecars', () => {
     }
   }
 
-  // An Unpack inside /opfs/images/hd leaves "<base>_unpacked/" there (E4-06):
+  // An Unpack inside /opfs/images/hd leaves "<base>_unpacked/" there:
   // a folder is no image, and was listed with Mount / Save / Compact.
   it('excludes folders from an image category', async () => {
     const be = new FakeListOpfs();

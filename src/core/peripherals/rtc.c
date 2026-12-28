@@ -88,8 +88,7 @@ static const class_desc_t rtc_pram_class;
 // the region whose token is missing.  `rtc.pram.validate()` stamps the XPRAM
 // one ($0C..$0F) so seeded XPRAM survives.  It does NOT stamp the low-PRAM
 // one: that is the SysParam validity byte, which on the extended RTC lives at
-// physical $10 (legacy_pram_addr), not $00 -- where validate used to write it,
-// into a reserved XPRAM byte.  SysParam is left for each ROM to
+// physical $10 (legacy_pram_addr), not $00 (a reserved XPRAM byte).  SysParam is left for each ROM to
 // initialise with its own defaults.
 #define RTC_PRAM_VALIDITY_XPRAM_OFFSET 0x0C // 4 bytes BE
 #define RTC_PRAM_TOKEN_NUMC            0x4E754D63u // 'NuMc'
@@ -98,7 +97,7 @@ static const class_desc_t rtc_pram_class;
 // is unconditional and where the write-protect check lives instead.
 static void pram_store(rtc_t *rtc, uint8_t addr, uint8_t value);
 
-// Map a legacy one-byte PRAM command to its physical PRAM byte index, or -1
+// Map a legacy one-byte PRAM command to its physical PRAM byte index, or a negative errno
 // if `cmd` is not a PRAM register command.  The classic 20-byte SysParam
 // block is addressed as two register groups whose physical base differs by
 // chip variant (Inside Macintosh Vol. III, "The Real-Time Clock"):
@@ -106,14 +105,14 @@ static void pram_store(rtc_t *rtc, uint8_t addr, uint8_t value);
 //   group "B" (z1aaaa01, 16 bytes) -> $10..$1F (256-byte) / $00..$0F (20-byte)
 // On the extended chip this leaves physical $0C..$0F free for the XPRAM
 // 'NuMc' validity signature (reached only by the two-byte extended command),
-// so stamping 'NuMc' no longer collides with SysParam bytes such as SPKbd
+// so stamping 'NuMc' does not collide with SysParam bytes such as SPKbd
 // (auto-key, physical $1E) or SPClikCaret (caret/double-click, physical $08).
 static int legacy_pram_addr(const rtc_t *rtc, uint8_t cmd) {
     if ((cmd & 0x70) == 0x20) // group "A": z010aa01 (4 bytes)
         return (rtc->extended ? 0x08 : 0x10) + ((cmd >> 2) & 0x03);
     if ((cmd & 0x40) == 0x40) // group "B": z1aaaa01 (16 bytes)
         return (rtc->extended ? 0x10 : 0x00) + ((cmd >> 2) & 0x0F);
-    return -1;
+    return -EINVAL;
 }
 
 // True if `cmd` opens a two-byte extended (XPRAM) transfer on this chip.
@@ -232,7 +231,7 @@ static void write_cmd(rtc_t *rtc, uint8_t cmd, uint8_t pram) {
         return;
 
     case CMD_TEST:
-        // Test register is write-only and used to clear test mode during initialization
+        // Test register is write-only; the ROM writes it to clear test mode during initialization
         LOG_OBJ(rtc->object, 3, "Write to TEST register: value=0x%02X", pram);
         // In real hardware, this clears test mode. In emulation, no action needed.
         return;
@@ -300,11 +299,11 @@ static void write_ext(rtc_t *rtc, uint8_t cmd1, uint8_t cmd2, uint8_t value) {
     // address' mode.  Twenty bytes of RAM can also be directly accessed in
     // order to provide compatibility with an older version of the RTC").
     //
-    // Before this check the model enforced protection on $08..$1F and ignored
-    // it on all 256 bytes of the same array — self-inconsistent regardless of
-    // what the real 343-0042 does, which no document we hold states.  The Mac
-    // ROM's _WriteXPRam disables protection first, so no corpus guest reaches
-    // this path; the fix is right by inspection, not by a failing test.
+    // Protection applies to the whole array, as it does to $08..$1F through
+    // the legacy commands: anything else is self-inconsistent, whatever the
+    // real 343-0042 does (no document we hold states it).  The Mac ROM's
+    // _WriteXPRam disables protection first, so no corpus guest reaches this
+    // path.
     if (rtc->read_only) {
         LOG_OBJ(rtc->object, 1, "Extended write refused while write-protected: addr=0x%02X value=0x%02X", address,
                 value);
@@ -351,7 +350,7 @@ void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data) {
     }
 
     // Allow valid state transitions where both may be 0 momentarily, or at least one is active
-    // A true invariant now that rtc_init seeds rx_bits: the chip is always
+    // A true invariant, since rtc_init seeds rx_bits: the chip is always
     // either receiving or transmitting, never neither.
     GS_ASSERT((rtc->rx_bits >= 0 && rtc->tx_bits >= 0) && (rtc->rx_bits > 0 || rtc->tx_bits > 0));
 
@@ -437,7 +436,7 @@ static void one_second_interrupt(void *source, uint64_t data) {
 static_assert(sizeof(time_t) >= 4, "time_t must hold at least 32 bits for the Mac epoch conversion");
 
 // The host's current local time as Mac seconds (rtc.h): a counter seeded
-// from UTC shows a clock hours off everywhere but Greenwich (#351).
+// from UTC shows a clock hours off everywhere but Greenwich.
 uint32_t rtc_host_local_seconds(void) {
     time_t now = time(NULL);
     // The host's offset from UTC right now, DST included.  Under Emscripten
@@ -754,19 +753,6 @@ static const member_t rtc_members[] = {
      .attr = {.type = VK_BOOL, .get = rtc_attr_read_only, .set = NULL}},
 };
 
-// The RTC's lifecycle: its block, saved and loaded over it as built.
-static void rtc_class_life_save(void *self, checkpoint_t *cp) {
-    rtc_checkpoint((rtc_t *)self, cp);
-}
-static void rtc_class_life_load(void *self, checkpoint_t *cp) {
-    rtc_load((rtc_t *)self, cp);
-}
-// The clock chip is battery-backed and not on /RESET itself, but the reset
-// takes VIA1 off PB2, and with /CE floating high the chip abandons any
-// transfer the guest left half-done and lets go of its data line.
-static void rtc_class_life_reset(void *self) {
-    rtc_deselect((rtc_t *)self);
-}
 // The one-second interrupt runs from power-on, ONCE, periodically: a power
 // cycle leaves the running one alone (a restored machine's is the
 // checkpoint's).
@@ -775,10 +761,11 @@ static void rtc_class_life_power_on(void *self) {
     if (!has_event(rtc->scheduler, rtc->ev_one_second))
         scheduler_new_cpu_event(rtc->scheduler, rtc->ev_one_second, 0, 0, 1000000000ULL, true);
 }
-static const object_life_t rtc_class_life = {.save = rtc_class_life_save,
-                                             .load = rtc_class_life_load,
-                                             .power_on = rtc_class_life_power_on,
-                                             .reset = rtc_class_life_reset};
+// The RTC's lifecycle: its block, saved and loaded over it as built.
+// The clock chip is battery-backed and not on /RESET itself, but the reset
+// takes VIA1 off PB2, and with /CE floating high the chip abandons any
+// transfer the guest left half-done and lets go of its data line.
+OBJECT_LIFE(rtc_class_life, rtc_t, rtc_checkpoint, rtc_load, rtc_deselect, .power_on = rtc_class_life_power_on);
 
 // Built by the engine (machine_build.h)
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {
@@ -795,10 +782,7 @@ static void *rtc_build_construct(struct object *self, const void *params, struct
     }
     return rtc;
 }
-static void rtc_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    rtc_delete(state);
-}
+OBJECT_DESTROY_WITH(rtc_build_destroy, rtc_t, rtc_delete)
 // The clock's entry: its parameter-memory seed and its power-on time (the PRAM defaults table is the model's)
 static const param_field_t rtc_fields[] = {
     PARAM_FIELD(rtc_params_t, extended, PARAM_BOOL, "extended"),
@@ -807,9 +791,7 @@ static const param_field_t rtc_fields[] = {
     PARAM_FIELD(rtc_params_t, seed.set, PARAM_BYTES, "seed_set"),
     PARAM_FIELD(rtc_params_t, seconds, PARAM_UINT, "seconds"),
 };
-static const object_build_ops_t rtc_build = {.fields = rtc_fields,
-                                             .n_fields = sizeof rtc_fields / sizeof rtc_fields[0],
-                                             .construct = rtc_build_construct,
+static const object_build_ops_t rtc_build = {PARAM_FIELDS(rtc_fields), .construct = rtc_build_construct,
                                              .destroy = rtc_build_destroy};
 
 // The one-second tick (saved)
@@ -857,7 +839,7 @@ static bool rtc_pram_store_write(struct object *self, size_t off, uint8_t v) {
 
 // peek/poke/dump/snapshot/restore: the shared byte-store methods (byte_store.h).
 // The whole-PRAM restore is used by integration tests that want to seed PRAM
-// with a previously-snapshotted state (typically dumped via `snapshot`
+// with a state snapshotted earlier (typically dumped via `snapshot`
 // after a cold boot, then replayed across `machine.boot` cycles to
 // preserve the boot ROM's validity tokens and slot-PRAM init data —
 // individually replaying 256 `poke` calls is slow).  Honours the
@@ -893,9 +875,8 @@ static DEF_METHOD(rtc_pram_method_validate) {
 // `rtc.pram.boot_device` — the Start Manager's default startup device
 // (PRAMInitTbl $77..$7B, pram.md §4.2) as the SCSI id it names: $77 = the
 // default OS (Macintosh), $78..$7B = the SCSI driver refnum -(33 + id).  The
-// formula lives here so no caller spells PRAM bytes (the web front end used
-// to write them itself, always for id 0).  Reads back -1 when the bytes name
-// no SCSI driver.
+// formula lives here so no caller spells PRAM bytes (the web front end
+// included).  Reads back -1 when the bytes name no SCSI driver.
 #define PRAM_DEFAULT_OS   0x77
 #define PRAM_BOOT_REFNUM  0x78
 #define PRAM_OS_MACINTOSH 0x01

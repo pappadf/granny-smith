@@ -5,7 +5,7 @@
 // Each ROM family's power-up PRAM (rtc.h pram_defaults_t): what a machine's
 // PRAM holds at construction, before any code runs.  One table per family,
 // from measurement -- each ROM booted from all-zero PRAM with no media, and
-// the bytes its own cold init wrote read back (pram.md §4, "Measured").
+// the bytes its own cold init wrote read back (mac-pram.md §4, "Measured").
 
 #ifndef PRAM_DEFAULTS_H
 #define PRAM_DEFAULTS_H

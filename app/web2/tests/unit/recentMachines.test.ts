@@ -134,7 +134,7 @@ describe('recent machines', () => {
     );
   });
 
-  // E1-22: two Plus machines, one with two more disks, read the same.
+  // Two Plus machines, one with two more disks, read differently.
   it('counts the disks past the first: "+2 more disks"', () => {
     const plus: MachineConfig = {
       model: 'plus',
@@ -189,7 +189,7 @@ describe('recent machines', () => {
     expect(parseRecent([entry(iicx())])[0]).not.toHaveProperty('detail');
   });
 
-  // E1-22, E8-06: a machine started from a link is listed too, with the
+  // A machine started from a link is listed too, with the
   // stored media the page attached.
   it("a link's machine: its document and the media that went in", () => {
     const c = configFromMounts(

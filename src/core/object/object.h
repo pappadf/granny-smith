@@ -378,31 +378,53 @@ typedef struct object_build_ops {
 // the same trade for the memory interface).  A thunk that does real work is
 // still written by hand, which is what makes it stand out.
 
-// The thunks `tbl`_save_ / `tbl`_load_ / `tbl`_reset_ casting `void *self` to
-// `type *` for `save_fn(type *, checkpoint_t *)`, `load_fn(...)` and
-// `reset_fn(type *)`; OBJECT_LIFE then defines the object_life_t `tbl` over
-// all three, OBJECT_LIFE_SAVE_LOAD over the first two (no reset).
-#define OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                     \
-    static void tbl##_save_(void *self, struct checkpoint *cp) {                                                       \
-        save_fn((type *)self, cp);                                                                                     \
+// A cast-only callback: `name(void *self)` calling `fn(type *)`, and
+// `name(void *self, checkpoint_t *cp)` calling `fn(type *, cp)` -- one life
+// slot a table spells out itself (its other slots do real work).
+#define OBJECT_THUNK(name, type, fn)                                                                                   \
+    static void name(void *self) {                                                                                     \
+        fn((type *)self);                                                                                              \
     }
-#define OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                     \
-    static void tbl##_load_(void *self, struct checkpoint *cp) {                                                       \
-        load_fn((type *)self, cp);                                                                                     \
+#define OBJECT_CP_THUNK(name, type, fn)                                                                                \
+    static void name(void *self, struct checkpoint *cp) {                                                              \
+        fn((type *)self, cp);                                                                                          \
     }
-#define OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                   \
-    static void tbl##_reset_(void *self) {                                                                             \
-        reset_fn((type *)self);                                                                                        \
-    }
-#define OBJECT_LIFE(tbl, type, save_fn, load_fn, reset_fn)                                                             \
+
+// The thunks `tbl`_save_ / `tbl`_load_ / `tbl`_power_on_ / `tbl`_reset_
+// casting `void *self` to `type *` for `save_fn(type *, checkpoint_t *)`,
+// `load_fn(...)`, `power_on_fn(type *)` and `reset_fn(type *)`.
+#define OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)    OBJECT_CP_THUNK(tbl##_save_, type, save_fn)
+#define OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)    OBJECT_CP_THUNK(tbl##_load_, type, load_fn)
+#define OBJECT_LIFE_POWER_ON_THUNK(tbl, type, pwr_fn) OBJECT_THUNK(tbl##_power_on_, type, pwr_fn)
+#define OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)  OBJECT_THUNK(tbl##_reset_, type, reset_fn)
+
+// The object_life_t `tbl` over those thunks: OBJECT_LIFE_SAVE_LOAD with save
+// and load, OBJECT_LIFE adds reset, OBJECT_LIFE_POWER_ON adds power_on and
+// OBJECT_LIFE_POWER_ON_RESET both.  Any further arguments are more
+// initialisers of the table, for the slots whose callbacks are written out
+// (`.check = x_check`, `.reset = x_reset`).
+#define OBJECT_LIFE_SAVE_LOAD(tbl, type, save_fn, load_fn, ...)                                                        \
+    OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
+    OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
+    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_, ##__VA_ARGS__}
+#define OBJECT_LIFE(tbl, type, save_fn, load_fn, reset_fn, ...)                                                        \
     OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
     OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
     OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                       \
-    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_, .reset = tbl##_reset_}
-#define OBJECT_LIFE_SAVE_LOAD(tbl, type, save_fn, load_fn)                                                             \
+    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_, .reset = tbl##_reset_, ##__VA_ARGS__}
+#define OBJECT_LIFE_POWER_ON(tbl, type, save_fn, load_fn, power_on_fn, ...)                                            \
     OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
     OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
-    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_}
+    OBJECT_LIFE_POWER_ON_THUNK(tbl, type, power_on_fn)                                                                 \
+    static const object_life_t tbl = {                                                                                 \
+        .save = tbl##_save_, .load = tbl##_load_, .power_on = tbl##_power_on_, ##__VA_ARGS__}
+#define OBJECT_LIFE_POWER_ON_RESET(tbl, type, save_fn, load_fn, power_on_fn, reset_fn, ...)                            \
+    OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
+    OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
+    OBJECT_LIFE_POWER_ON_THUNK(tbl, type, power_on_fn)                                                                 \
+    OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                       \
+    static const object_life_t tbl = {                                                                                 \
+        .save = tbl##_save_, .load = tbl##_load_, .power_on = tbl##_power_on_, .reset = tbl##_reset_, ##__VA_ARGS__}
 
 // An object_build_ops_t.destroy named `name` that frees the state with
 // `delete_fn(type *)` and needs nothing from the machine.
@@ -684,7 +706,10 @@ struct object *object_entry_by_key(struct object *self, const member_t *m, const
 // logical parent as above), else the attached child of that name; or NULL.
 struct object *object_named_child(struct object *self, const member_t *m);
 
-// The next live index after `prev` (-1 to start), or -1: the collection's
+// What object_child_next returns when before the first child, and past the last.
+#define OBJECT_CHILD_NONE (-1)
+
+// The next live index after `prev` (OBJECT_CHILD_NONE to start), or OBJECT_CHILD_NONE: the collection's
 // next(), or a walk of get() over its slots.
 int object_child_next(struct object *self, const member_t *m, int prev);
 
@@ -746,6 +771,22 @@ value_t obj_u64_field_get(struct object *self, const member_t *m);
     }
 #define OBJ_U64_FIELD(block_type, field, doc_text) OBJ_U64_FIELD_WITH(block_type, field, doc_text, obj_u64_field_get)
 
+// The offset of an unsigned `w`-byte field, checked at compile time: its
+// width, and that it is unsigned (a bool or an unsigned integer), since the
+// getters read it zero-extended.  OBJ_FIELD_OFFSET_SIGNED is the same for a
+// signed field, which OBJ_INT_GET reads sign-extended.
+#define OBJ_FIELD_CHECK_(block_type, field, w, is_signed)                                                              \
+    (0 *                                                                                                               \
+     sizeof(                                                                                                           \
+         char[(sizeof(((block_type *)0)->field) == (w) &&                                                              \
+               (((__typeof__(((block_type *)0)->field))-1 > (__typeof__(((block_type *)0)->field))0) != (is_signed)))  \
+                  ? 1                                                                                                  \
+                  : -1]))
+#define OBJ_FIELD_OFFSET_W(block_type, field, w)                                                                       \
+    (offsetof(block_type, field) + OBJ_FIELD_CHECK_(block_type, field, w, 0))
+#define OBJ_FIELD_OFFSET_SIGNED(block_type, field, w)                                                                  \
+    (offsetof(block_type, field) + OBJ_FIELD_CHECK_(block_type, field, w, 1))
+
 // The same for a uint32_t field (a register file): a 4-byte VK_UINT read at
 // the member's offset, 0 when the object has no block.  OBJ_U32_GET is the
 // .attr fragment, for a member table that spells out its other fields;
@@ -754,8 +795,7 @@ value_t obj_u64_field_get(struct object *self, const member_t *m);
 value_t obj_u32_at(const void *block, const member_t *m);
 value_t obj_u32_field_get(struct object *self, const member_t *m);
 
-#define OBJ_U32_OFFSET(block_type, field)                                                                              \
-    (offsetof(block_type, field) + 0 * sizeof(char[sizeof(((block_type *)0)->field) == 4 ? 1 : -1]))
+#define OBJ_U32_OFFSET(block_type, field) OBJ_FIELD_OFFSET_W(block_type, field, 4)
 #define OBJ_U32_GET(block_type, field)                                                                                 \
     .get = obj_u32_field_get, .user_data = (const void *)(uintptr_t)OBJ_U32_OFFSET(block_type, field)
 #define OBJ_U32_FIELD(block_type, field, doc_text, pflags)                                                             \
@@ -773,17 +813,70 @@ value_t obj_u32_field_get(struct object *self, const member_t *m);
 value_t obj_u16_field_get(struct object *self, const member_t *m);
 value_t obj_u8_field_get(struct object *self, const member_t *m);
 
-#define OBJ_FIELD_OFFSET_W(block_type, field, w)                                                                       \
-    (offsetof(block_type, field) + 0 * sizeof(char[sizeof(((block_type *)0)->field) == (w) ? 1 : -1]))
 #define OBJ_U16_GET(block_type, field)                                                                                 \
     .get = obj_u16_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 2)
 #define OBJ_U8_GET(block_type, field)                                                                                  \
     .get = obj_u8_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 1)
 
-// A `bool` field, read as VK_BOOL (OBJ_BOOL_GET); its width is checked as 1.
+// A `bool` (or one-byte flag) field, read as VK_BOOL, true when not zero
+// (OBJ_BOOL_GET); its width is checked as 1.
 value_t obj_bool_field_get(struct object *self, const member_t *m);
 #define OBJ_BOOL_GET(block_type, field)                                                                                \
     .get = obj_bool_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 1)
+
+// The .attr fragment over a uint64_t field (a counter outside a counter
+// block): an 8-byte VK_UINT, as OBJ_U64_FIELD reads one.
+#define OBJ_U64_GET(block_type, field)                                                                                 \
+    .get = obj_u64_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_W(block_type, field, 8)
+
+// The .attr fragment over an `int` field (an id, a signed level): VK_INT,
+// read sign-extended, 0 when the object has no block.
+value_t obj_int_field_get(struct object *self, const member_t *m);
+#define OBJ_INT_GET(block_type, field)                                                                                 \
+    .get = obj_int_field_get, .user_data = (const void *)(uintptr_t)OBJ_FIELD_OFFSET_SIGNED(block_type, field, 4)
+
+// Any integer field read at a value width of its own (a byte counter shown as
+// a 4-byte value, a size_t as 4 bytes) or as a flag: the field's offset, width
+// and signedness described once, in a descriptor the member points at.
+// OBJ_UINT_GET_W reads it as VK_UINT of `w` bytes, converted as C converts it
+// to uint64_t; OBJ_FLAG_GET as VK_BOOL, true when not zero.  Both read 0 when
+// the object has no block.  The field must be 1, 2, 4 or 8 bytes wide.
+typedef struct obj_field {
+    uint32_t offset; // in the object's block
+    uint8_t size; // the field's width in bytes
+    uint8_t width; // the value's width (OBJ_UINT_GET_W)
+    bool is_signed; // read sign-extended
+} obj_field_t;
+value_t obj_field_uint_get(struct object *self, const member_t *m);
+value_t obj_field_flag_get(struct object *self, const member_t *m);
+
+#define OBJ_FIELD_SIZE_(block_type, field) sizeof(((block_type *)0)->field)
+#define OBJ_FIELD_DESC_(block_type, field)                                                                             \
+    .offset = offsetof(block_type, field),                                                                             \
+    .size = OBJ_FIELD_SIZE_(block_type, field) +                                                                       \
+            0 * sizeof(char[(OBJ_FIELD_SIZE_(block_type, field) & (OBJ_FIELD_SIZE_(block_type, field) - 1)) == 0 &&    \
+                                    OBJ_FIELD_SIZE_(block_type, field) <= 8                                            \
+                                ? 1                                                                                    \
+                                : -1]),                                                                                \
+    .is_signed = !((__typeof__(((block_type *)0)->field))-1 > (__typeof__(((block_type *)0)->field))0)
+#define OBJ_UINT_GET_W(block_type, field, w)                                                                           \
+    .get = obj_field_uint_get, .user_data = &(const obj_field_t) {                                                     \
+        OBJ_FIELD_DESC_(block_type, field), .width = (w)                                                               \
+    }
+#define OBJ_FLAG_GET(block_type, field)                                                                                \
+    .get = obj_field_flag_get, .user_data = &(const obj_field_t) {                                                     \
+        OBJ_FIELD_DESC_(block_type, field)                                                                             \
+    }
+
+// A read-only getter `fn` whose value is `expr`, an expression over `var`:
+// the object's block as `const block_type *` (NULL when the object has
+// none).  For a value computed from the block (a register assembled from
+// its fields, a mask test); a plain field is an OBJ_*_GET fragment instead.
+#define OBJ_BLOCK_GETTER(fn, block_type, var, expr)                                                                    \
+    static DEF_GETTER(fn) {                                                                                            \
+        const block_type *var = object_data(self);                                                                     \
+        return (expr);                                                                                                 \
+    }
 
 // Whole read-only members over a 16-bit, an 8-bit and a bool field, named
 // after the field, as OBJ_U32_FIELD is for a 32-bit one: the trivial getter

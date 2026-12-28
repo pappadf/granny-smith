@@ -19,7 +19,7 @@ assert(machine.floppy.drive[0].present, "diskette not inserted")
 machine.scheduler.run(120000000)
 mac.check("desktop.png")
 
--- Checkpoint round trip with the diskette still in the drive (#325).  The
+-- Checkpoint round trip with the diskette still in the drive.  The
 -- restore must reattach the diskette, not re-insert it: an insertion latches a
 -- disk-in event and raises FDIR / level 1 that nothing acknowledges, and the
 -- OS hung on the hourglass.  Straight after the load no interrupt source may

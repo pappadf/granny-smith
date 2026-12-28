@@ -185,7 +185,7 @@ typedef struct sym53c8xx {
     uint8_t script_ram[SYM825_SCRIPTS_RAM];
     // The script parked on Wait Reselect.  Restoring this matters: it is what
     // the SIGP doorbell tests before it will start the engine, so a restore
-    // that lost it left a parked script the driver could no longer ring.
+    // that lost it would leave a parked script the driver could not ring.
     bool waiting_reselect;
     bool connected; // a target is selected and the bus is not free
     uint8_t target; // the selected target's SCSI id
@@ -324,11 +324,10 @@ void sym53c8xx_raise_scsi(sym53c8xx_t *s, uint8_t sist0_bits, uint8_t sist1_bits
 //
 // Every guest-facing access goes through these -- host MMIO through the BAR
 // windows, and the SCRIPTS engine's Read/Write and Load/Store instructions,
-// which address registers by 7-bit number.  The engine used to index s->reg[]
-// directly and so saw none of the side effects the host path implements:
-// read-to-clear on DSTAT/SIST0/SIST1, the computed DIP/SIP in ISTAT, the DMA
-// FIFO behind CTEST1/CTEST6, the strap mixed into GPREG, the revision in
-// CTEST3.  Only CTEST2's SIGP-clear had been hand-copied into the engine.
+// which address registers by 7-bit number.  So both see the same side
+// effects: read-to-clear on DSTAT/SIST0/SIST1, the computed DIP/SIP in ISTAT,
+// the DMA FIFO behind CTEST1/CTEST6, the strap mixed into GPREG, the revision
+// in CTEST3, CTEST2's SIGP-clear.
 //
 // `from_script` says which side is asking.  It changes nothing about what is
 // read or written -- only whether a write is allowed to (re)start the engine.

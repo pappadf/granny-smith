@@ -5,7 +5,7 @@ import { machine } from '@/state/machine.svelte';
 
 // The core's `screen` state event: a display's geometry, or (present: false)
 // that the machine has none, with the reason the boot left a card's seat
-// empty when there is one (E2-14).
+// empty when there is one.
 describe('the screen state event', () => {
   beforeEach(() => {
     machine.screen.width = 640;

@@ -1,214 +1,117 @@
-# PCI expansion ROMs (PROMs)
+# PCI expansion ROMs
 
-`src/core/memory/prom.{c,h}`
+A PCI expansion ROM is the firmware a PCI card carries on board. On a
+Macintosh card it holds an IEEE 1275 **FCode** program that Open Firmware
+runs when it probes the card, building the card's device-tree node, and
+usually a PowerPC native driver (an *ndrv*) that the FCode publishes so Mac
+OS can drive the card with nothing installed from disk [3]. This page covers
+the ROM's layout and how the host finds and runs it. The bus is
+[pci.md](pci.md); the NuBus counterpart is the declaration ROM,
+[declaration-rom.md](../nubus/declaration-rom.md).
 
-A PCI expansion ROM is the firmware a card carries on board: a `$55AA`
-signature, a PCI Data Structure describing the image, and — on a Macintosh
-card — an IEEE 1275 **FCode** program that Open Firmware executes at probe
-time to build the card's device-tree node, plus usually a PowerPC **ndrv**
-published as `driver,AAPL,MacOS,PowerPC` so Mac OS can drive the card with
-nothing installed from disk.
+## 1. Overview
 
-The emulator does not interpret any of it. The card's ROM is served to the
-guest through the expansion-ROM BAR at config `$30`, and the **guest's own
-firmware** runs it. That is the whole point of the FCode path: what the
-device tree says about a card is what the card said about itself.
+Every PCI card may decode an expansion ROM through the **Expansion ROM Base
+Address** register at configuration offset `$30`. The register is sized like
+a memory base register; bit 0 enables the ROM's address decode, which also
+needs the Memory Space bit of the Command register [1]. A ROM may hold
+several images, one per code type, one after another; the Macintosh looks for
+the Open Firmware one [2].
 
-## Why this is a sibling of `vrom.c`, not a generalisation of it
+## 2. Layout
 
-Both modules answer the same question — "which file provides this card?" —
-with the same architecture: **a path is a HANDLE, not a fact.** Core may
-open a path it was handed and identify the bytes; it never fabricates a
-path and never interprets a filename. The platform, which owns the
-filesystem, enumerates candidates and *offers* them; core identifies each
-by content and matches among the offers.
+### 2.1 ROM header
 
-What they do not share is everything else. A vROM is identified by a NuBus
-Format-Block CRC in its **trailing** bytes and comes in two fixed sizes. A
-PROM is identified from a PCI Data Structure near its **head**, comes in the
-eight power-of-two sizes from 2 KB to 256 KB, and has to tell an Open Firmware image apart from an x86 VGA
-BIOS. The validation gates, the size classes and the identity spans
-genuinely differ, so they are written out twice rather than parameterised
-into one thing that serves neither well.
+Each image starts with a header [1] §6.3.1.1:
 
-## Identity
+| Offset | Size | Field |
+| -----: | ---: | ----- |
+| `$00` | 1 | `$55` |
+| `$01` | 1 | `$AA` |
+| `$02` | 22 | processor-architecture data (unused by Open Firmware) |
+| `$18` | 2 | offset of the PCI Data Structure from the image start, little-endian |
 
-The key is made only of fields the standards define — the same kind of
-intrinsic content identity `rom.c` takes from a main ROM's checksum word
-and `vrom.c` from the Format-Block CRC. No emulator-invented hash, and no
-filename ever enters the comparison:
+### 2.2 PCI Data Structure
 
-- the PCI Data Structure's **vendor and device ids** say which card the ROM
-  is for;
-- the IEEE 1275 **FCode header's own checksum** (the 16-bit sum of the
-  program bytes after the 8-byte header, §5.2.2.4) says which programming
-  of that card's ROM it is. The two catalogued Mach64 GX dumps share the
-  card (`1002`/`4758`) and even the PCIR code revision (0); only the FCode
-  checksum tells them apart.
+The PCI Data Structure lies within the first 64 KB of the image and is
+little-endian [1] §6.3.1.2:
 
-Written `vvvv-dddd-cccc` (lowercase hex), e.g. `1002-4758-c6e8`. The
-checksum is also a self-check: `intact` reports whether it verifies, and a
-dump whose identity is catalogued but whose program does not verify is
-reported as damaged and never recognised.
+| Offset | Size | Field |
+| -----: | ---: | ----- |
+| `$00` | 4 | signature `PCIR` |
+| `$04` | 2 | vendor ID |
+| `$06` | 2 | device ID |
+| `$08` | 2 | pointer to vital product data |
+| `$0A` | 2 | length of the PCI Data Structure |
+| `$0C` | 1 | PCI Data Structure revision |
+| `$0D` | 3 | class code |
+| `$10` | 2 | image length, in 512-byte units |
+| `$12` | 2 | revision level of the code or data |
+| `$14` | 1 | code type: `$00` Intel x86 (PC BIOS), `$01` Open Firmware; others reserved |
+| `$15` | 1 | indicator: bit 7 set on the last image in the ROM |
+| `$16` | 2 | reserved |
 
-## The gates
+The vendor and device IDs say which card the image is for. An image with
+code type 0 is a PC option ROM: a Macintosh does not run it.
 
-All of these must pass before the identity is trusted. An unrecognised blob is
-**dropped with a log**, never guessed at:
+### 2.3 FCode program
 
-1. the file is a power of two, 2 KB … 256 KB (a plausible chip);
-2. bytes `$00-$01` are `55 AA`;
-3. the little-endian halfword at `$18` points inside the image at a `PCIR`
-   signature;
-4. the PCI Data Structure's **code type is `$01`** (Open Firmware);
-5. the byte at the FCode offset is a `start0`/`start1`/`start2`/`start4`
-   token (`$F0`–`$F3`), and the program length its header declares lies
-   inside the image;
-6. the identity matches a `PROM_CATALOG` row, and the FCode checksum
-   verifies.
+In an Open Firmware image the FCode program follows the headers. It starts
+with an 8-byte FCode header [4] §5.2.2.4:
 
-Gate 4 is reported separately from "this is not a ROM", because a code-type-0
-x86 option ROM is the **predictable user error** — "I flashed the ROM off a
-PC Mach64" — and deserves to be told what it actually has:
+| Offset | Size | Field |
+| -----: | ---: | ----- |
+| 0 | 1 | start token: `start0` (`$F0`), `start1` (`$F1`), `start2` (`$F2`) or `start4` (`$F3`), giving the token spacing |
+| 1 | 1 | format |
+| 2 | 2 | checksum: the 16-bit sum of the program bytes after the header |
+| 4 | 4 | length of the program, header included |
 
-```
-prom.identify → { "recognised": false,
-                  "reason": "an expansion ROM, but its code type is not Open
-                             Firmware (a PC/x86 option ROM cannot drive a
-                             Macintosh card)", ... }
-```
+## 3. Behaviour: the Open Firmware probe
 
-A structurally valid Open Firmware ROM that simply is not catalogued reports
-its vendor/device ids and its identity, so a future catalog row (or the user)
-can identify it.
+At startup Open Firmware probes each PCI function [3]:
 
-## The catalog
+1. It sizes the Expansion ROM Base Address register. If the register is
+   implemented, it maps a window of that size, programs the register, sets
+   its enable bit and the card's Memory Space bit.
+2. It reads the start of the ROM looking for `$55AA`, then follows the
+   pointer at `$18` to the PCI Data Structure and looks for an Open Firmware
+   image.
+3. It copies the FCode to RAM and runs it. The FCode builds the card's
+   device-tree node and its properties.
+4. It disables the card's memory space and the ROM decode and clears the
+   Expansion ROM Base Address register.
 
-One row per known programming: the identity (vendor, device, FCode checksum),
-the **pci card-kind id** the blob provides, and a `preferred` bit picking the
-default where a card has several dumps. Adding a card ROM is one row.
+## 4. Programming model
 
-```c
-{0x1002, 0x4758, 0xC6E8, "mach64_gx", true },  // 113-32900-104 (and -004)
-{0x1002, 0x4758, 0xD71A, "mach64_gx", false},  // 113-32900-101
-{0x1002, 0x5245, 0xBBB8, "rage128",   true },  // Xclaim VR 128, 113-57406-108
-{0x1002, 0x5245, 0x7935, "rage128",   false},  // Nexus 128, 113-57502-103
-```
+A Macintosh card's FCode publishes its native driver as the property
+`driver,AAPL,MacOS,PowerPC`; Mac OS loads the driver from that property
+during startup [3]. What the device tree says about a card is therefore what
+the card's own ROM said about itself.
 
-### Recognised and refused
+## 5. Open questions
 
-A second, smaller table names genuine Macintosh Open Firmware ROMs for a card
-close enough to a modelled one to be mistaken for it, but whose silicon no
-card kind emulates. Such a ROM is **not** recognised, is never offered and is
-never loaded — and its `reason` says what it is rather than "no catalog row
-claims it", because seating it on the wrong model would boot far enough to
-mislead:
+- Which FCode formats (the format byte of §2.3) shipping Macintosh cards
+  use is not recorded here.
+- How a Macintosh behaves on a ROM holding both an x86 and an Open Firmware
+  image, beyond looking for the Open Firmware one, is not recorded here.
 
-| Identity | What it is |
-|---|---|
-| `1002-5046-8b43` | ATI Rage 128 Pro AGP ROM, 113-63001-110 (FCode 1.70) |
-| `1002-5046-4f8a` | ATI Rage 128 Pro AGP ROM, 113-72701-136 |
+## Appendix A. Granny Smith implementation notes
 
-Only an intact program is named: a refused ROM whose checksum fails is just
-an unknown one.
+The emulator does not interpret the ROM: it serves the card's ROM image
+through the expansion-ROM BAR and the guest's own Open Firmware runs it. How
+ROM files are identified, catalogued and picked is
+[prom.md](../../../internals/core/memory/prom.md).
 
-## Pick order
+## References
 
-`prom_offer_find()` yields candidates in this order, all content-based:
-
-1. catalog rows carrying `preferred`;
-2. the remaining catalog rows, in order.
-
-A slot whose boot-document entry names a file (`slots="N=card,rom=<file>"`,
-or `machine.boot prom=` for every slot whose card the file provides) takes
-that file instead; `prom_load_card(card_id, rom, ...)` is handed it.
-
-## Serving the ROM to the guest
-
-A card factory calls `prom_load_card()`, hangs the buffer on
-`pci_device_t.rom` / `.rom_size`, declares `rom_size` in its
-`pci_config_decl_t`, and registers a backing on `PCI_ROM_BAR_INDEX`:
-
-```c
-pci_bar_backing_iface(dev, PCI_ROM_BAR_INDEX, &priv->rom_if, priv);
-```
-
-`config_space.c` already gates the ROM BAR on both its own enable bit and
-`PCI_CMD_MEM_SPACE`, and `pci_device_regions_changed()` maps it wherever the
-firmware assigns it. The declared `rom_size` is the **physical chip size**,
-which also covers a shorter declared image; reads past the image return
-`$FF`.
-
-The ROM image is deliberately **not checkpointed**: it is provisioned
-content, re-resolved from the offer registry on restore, exactly as vROMs
-are.
-
-## Boot validation
-
-A card kind that sets `requires_prom` and is **explicitly picked** by the
-user fails the boot when nothing resolves, before the running machine is
-touched:
-
-```
-machine.boot: card 'mach64_gx' (PCI slot 1) needs a PCI expansion ROM but no
-offered .prom file provides it
-```
-
-The asymmetry is deliberate and mirrors the vROM rule: only *explicit*
-picks fail. A slot resolving its own declared default degrades to an empty
-slot with a log, so a machine whose default card has no ROM offered still
-boots.
-
-## Where the files come from
-
-* **headless** — `offer_sibling_card_roms()` enumerates the directory of
-  the ROM file it was given and offers every `*.vrom` and `*.prom`. A test script's
-  `rom = vars.ROM` therefore makes the card ROMs discoverable with no path
-  knowledge anywhere in core.
-* **web2** — `/opfs/images/prom/` is created at startup beside the other
-  media stores, and every file already in it is offered then, exactly as
-  the vROM store is: without that pass a `.prom` that persisted in an
-  earlier session is invisible after a reload and its card looks
-  uninstallable. A dropped file is probed against the media types in order
-  (`rom`, `vrom`, `prom`, `fd`, `cdrom`, `hd`; `app/web2/src/bus/upload.ts`),
-  stored under `/opfs/images/prom/` named by its identity, and offered through
-  `prom.offer(path)` — the same hook `vrom.offer` provides, so a file
-  uploaded mid-session is visible to the next boot without a reload.  vROM
-  and PROM cannot claim each other's files even though both are commonly
-  32 KB: a vROM is keyed on a Format-Block CRC in its trailing bytes, a
-  PROM on a PCI Data Structure near its head.
-
-  The New Machine dialog's Display picker unions the machine's built-in
-  video, its NuBus video cards, and every **display-class PCI card** whose
-  expansion ROM is present; picking one sends `pci_card=` and `prom=` in
-  the boot document.  A machine with no built-in video and no NuBus video
-  slots — the Power Macintosh 9500 is the first — says so explicitly
-  ("requires a display card in a PCI slot") when no `.prom` has been
-  uploaded, rather than offering an empty picker.
-
-Fixtures live in `gs-test-data`'s flat `roms/` directory, e.g.
-`mach64-gx-104-437584e0.prom`. The names are labels only: what a file is
-comes from `prom.identify`, and the `rom-catalog` integration row checks
-that every file there is recognised. ROMs kept *because* they must be
-refused (the two Rage 128 Pro ROMs, the PC Rage 128 GL VGA BIOS) live in
-`roms/refused/`, outside that walk; the `rage128-prom` row checks each is
-refused with its own reason.
-
-## Object surface
-
-`catalog.proms` (beside `catalog.vroms`):
-
-| Member | Meaning |
-|---|---|
-| `offer(path)` | register a candidate; `true` iff recognised |
-| `identify(path)` | `{recognised, card_id?, compatible?, vendor_id?, device_id?, id?, intact?, size, reason?}` |
-
-## See also
-
-- `docs/internals/core/peripherals/pci.md` — the bus, the config header, region backing
-- [pci.md](pci.md) — the PCI bus's hardware reference page; the cards'
-  reference pages live in [cards/](cards/) (e.g. [cards/mach64.md](cards/mach64.md),
-  whose Apple Accelerated PCI Graphics Card ROM is the catalog's `mach64_gx`)
-- `docs/reference/hardware/nubus/declaration-rom.md` — the declaration-ROM sibling
-- `scripts/fcode/detok.py` — detokenizes an FCode image, so what a card's ROM
-  *does* can be read before its device model is written
+1. PCI Special Interest Group, *PCI Local Bus Specification*, Revision 2.1,
+   1995, §6.2.5.2 (Expansion ROM Base Address register) and §6.3
+   (expansion ROMs).
+2. Apple Computer, Technote 1044, *Open Firmware, Part III: PCI Expansion
+   ROM*, rev. 1.1, 1996.
+3. Apple Computer, *Designing PCI Cards and Drivers for Power Macintosh
+   Computers*, revised ed., 1999: "Expansion ROM Base" (the probe),
+   ch. 5 "PCI Open Firmware Drivers" and ch. 7 "Finding, Initializing, and
+   Replacing Drivers" (the `driver,AAPL,MacOS,PowerPC` property).
+4. IEEE Std 1275-1994, *IEEE Standard for Boot (Initialization
+   Configuration) Firmware: Core Requirements and Practices*, §5.2.2.4.

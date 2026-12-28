@@ -224,12 +224,10 @@ static uint8_t bart_reg_access(void *ctx, uint32_t offset, bool peek) {
     case BART_REG_ID + 3u:
         // Anything but the first-rev value: the only reader is the
         // prototype-era interrupt-swap hack, which must never fire.  (Its
-        // constants are absent from the shipping ROM entirely.)  This used to
-        // live in bart_reg_read32 alone, so a byte or word read of the ID
-        // returned 0 while a long read returned $BCE7BFFF -- an access-width
-        // inconsistency inside one register, and the byte path is the one a
-        // memory.peek uses.  Answering per lane lets the wide paths compose,
-        // the way hammerhead.c does for its 32-bit register file.
+        // constants are absent from the shipping ROM entirely.)  Answering
+        // per lane lets the wide paths compose, the way hammerhead.c does for
+        // its 32-bit register file, so a byte or word read of the ID (a
+        // memory.peek) agrees with a long read.
         return (uint8_t)((~BART_ID_PROTOTYPE) >> ((3u - (offset - BART_REG_ID)) * 8u));
     default:
         return 0x00;

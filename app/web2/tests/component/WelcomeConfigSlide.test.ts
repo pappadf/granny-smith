@@ -146,7 +146,7 @@ describe('WelcomeConfigSlide: the tree, rendered', () => {
     );
   });
 
-  // E1-01, E7-06: one flat menu in registry order; now grouped by family,
+  // One flat menu in registry order; now grouped by family,
   // oldest first in each.
   it('groups the models by family, in the order the core gives', async () => {
     fake.other = ['lisa', 'iici', 'iix'];
@@ -250,7 +250,7 @@ describe('WelcomeConfigSlide: storage', () => {
     );
   });
 
-  // S1018-27: one image at two SCSI ids is two targets writing one file.
+  // One image at two SCSI ids is two targets writing one file.
   it('a hard-disk image another device has is not offered', async () => {
     const c = await open('plus');
     await fireEvent.click(c.querySelector('[data-testid="cfg-add-device-machine-scsi-bus"]')!);
@@ -266,7 +266,7 @@ describe('WelcomeConfigSlide: storage', () => {
     expect(labels($(c, '#cfg-media-machine-scsi-bus-device-0'))).toContain('hd1.img');
   });
 
-  // E1-21: S1018-27 for floppies.
+  // One image in two drives is two drives writing one file.
   it('a floppy image the other drive has is not offered', async () => {
     const c = await open('plus');
     choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
@@ -274,7 +274,7 @@ describe('WelcomeConfigSlide: storage', () => {
     expect(labels($(c, '#cfg-fd0'))).toContain('Disk_Tools.dsk');
   });
 
-  // E6-09: a MOOF file is larger than the disk it holds.
+  // A MOOF file is larger than the disk it holds.
   it('an 800K drive offers a stored .moof disk, and a 1.4 MB raw one not', async () => {
     const backend = new MockOpfs();
     backend.addFile('/opfs/images/fd/Dark Castle.moof', 1_300_000);
@@ -354,7 +354,7 @@ describe('WelcomeConfigSlide: storage', () => {
     expect(c.querySelector('[data-bus="machine.scsi.bus"]')).toBeNull();
   });
 
-  // S1018-55: with the ProFile empty the boot ROM would stop at error 42
+  // With the ProFile empty the boot ROM would stop at error 42
   // looking for it; the disk is the default again once it has an image.
   it('the Lisa starts up from no default until the ProFile has an image', async () => {
     const c = await open('lisa');
@@ -364,7 +364,7 @@ describe('WelcomeConfigSlide: storage', () => {
     await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('machine.disk'));
   });
 
-  // E4-13: kept as an empty bay, to mount into while the machine runs.
+  // Kept as an empty bay, to mount into while the machine runs.
   it('a hard disk with no image is an empty bay at Start, with a notice; images go to their device', async () => {
     const c = await open('plus');
     choose($(c, '#cfg-media-machine-scsi-bus-device-3')!, 'system7.iso');
@@ -475,7 +475,7 @@ describe('WelcomeConfigSlide: cards and the monitor', () => {
     expect($(c, '#cfg-card-opt-pci_1-raster')).toBeNull();
   });
 
-  // S1018-51: the list marks each such card, instead of a note under it.
+  // The list marks each such card, instead of a note under it.
   it('a card whose ROM is missing is marked in the list; chosen, it says why and cannot be added', async () => {
     fake.patch = (id, t) => {
       if (id !== 'pm9500') return;
@@ -532,7 +532,7 @@ describe('WelcomeConfigSlide: navigation', () => {
     await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
   });
 
-  // E1-19: a double-click on Start built the machine twice.
+  // A double-click on Start builds the machine once.
   it('a second Start while one is under way is ignored', async () => {
     const c = await open('plus');
     const form = c.querySelector('form') as HTMLFormElement;

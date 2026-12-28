@@ -182,8 +182,7 @@ TEST(test_write_in_range_lands) {
 }
 
 // The whole point: a WRITE that runs past the end must be REFUSED, and the
-// medium must be untouched.  Before the fix this returned STATUS GOOD and the
-// in-range part of the transfer was written.
+// medium must be untouched (not STATUS GOOD with the in-range part written).
 TEST(test_write_past_end_is_refused) {
     scsi_t *scsi = attach_disk();
     uint8_t payload[BLK * 4];
@@ -257,11 +256,10 @@ TEST(test_large_lba_does_not_wrap) {
 
 // The 32-bit wrap actually needs READ(10)'s 32-bit LBA.  At 512-byte blocks,
 // lba 0x00800000 scales to 0x1_0000_0000 -- exactly one past what a 32-bit
-// size_t holds, so the old `(size_t)lba * blk_sz` truncated it to 0 and the
-// bounds check passed on a range nowhere near a 32 KB medium.  On a 64-bit host
-// the old code got this right by accident, which is why nothing caught it: the
-// bug only existed in the build that ships.  Computed in uint64_t it is out of
-// range on every host, which is what this pins.
+// size_t holds, so `(size_t)lba * blk_sz` truncates it to 0 and a bounds check
+// passes on a range nowhere near a 32 KB medium -- on wasm32 only; a 64-bit
+// host gets it right by accident.  Computed in uint64_t it is out of range on
+// every host, which is what this pins.
 TEST(test_read10_large_lba_does_not_wrap) {
     scsi_t *scsi = attach_disk();
     const uint32_t lbas[] = {
@@ -370,13 +368,12 @@ TEST(test_zero_allocation_length_transfers_nothing) {
 //
 // phase_data_in calls scsi_buf_ensure, which reallocs the staging buffer to the
 // full requested size -- and the buffer never shrinks.  With the phase change
-// before the range check, a READ(10) of tl=0xFFFF against this 32 KB medium was
-// correctly refused with CHECK CONDITION and still left a 32 MB buffer behind
-// for the life of the machine (134 MB at a CD-ROM's 2048-byte blocks).  Measured
-// before the fix: cap 131072 -> 33553920 from one refused CDB.
+// before the range check, a READ(10) of tl=0xFFFF against this 32 KB medium
+// would be refused with CHECK CONDITION and still leave a 32 MB buffer behind
+// for the life of the machine (134 MB at a CD-ROM's 2048-byte blocks).
 //
-// So the assertion is on buf.cap, the thing that actually leaked, not just on
-// the status byte -- the status was already right.
+// So the assertion is on buf.cap, the thing that would leak, not just on the
+// status byte.
 TEST(test_rejected_read_does_not_grow_buffer) {
     scsi_t *scsi = attach_disk();
     size_t cap_before = scsi->buf.cap;
@@ -417,14 +414,13 @@ TEST(test_valid_read_still_transfers) {
 }
 
 // MODE SENSE and READ CAPACITY describe the same drive, so they have to agree
-// about how big its blocks are.  The HD MODE SENSE path used to divide by a
-// literal 512 and report a literal 512 while READ CAPACITY asked the device, so
-// a drive with any other block size would have been described two ways at once
-// -- and a host that believes the wrong one addresses the wrong blocks.
+// about how big its blocks are: both ask the device, never a literal 512, or
+// a drive with any other block size would be described two ways at once --
+// and a host that believes the wrong one addresses the wrong blocks.
 //
 // 512 is the only size an HD can hold today (every creation path passes it, and
 // unlike the CD-ROM's, the HD's MODE SELECT discards the block descriptor), so
-// this attaches one directly at 1024 to exercise what the literals hid.
+// this attaches one directly at 1024 to exercise it.
 TEST(mode_sense_and_read_capacity_agree_about_block_size) {
     const uint16_t odd_blk = 1024;
     scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
@@ -492,9 +488,9 @@ TEST(mode_sense_and_read_capacity_agree_about_block_size) {
     scsi_delete(scsi);
 }
 
-// MODE SENSE page control.  PC=1 asks "which fields can I change?", and this
-// path used to ignore the field entirely and answer with the CURRENT values --
-// telling the host every field was modifiable.
+// MODE SENSE page control.  PC=1 asks "which fields can I change?", which the
+// CURRENT values do not answer (they would tell the host every field was
+// modifiable).
 //
 // CDU-541 manual S5.2.3.2: "The page requested will be returned with the bits
 // that are allowed to be changed set to one.  Parameters that are not
@@ -583,7 +579,7 @@ TEST(mode_sense_saved_values_are_answered_like_defaults) {
 // ============================================================
 // VERIFY, SEEK and FORMAT UNIT
 // ============================================================
-// All three used to answer GOOD without decoding their CDB.  VERIFY is not a
+// All three decode their CDB.  VERIFY is not a
 // stub nobody reaches: Apple HD SC Setup 7.3.5 sweeps the whole disk with it
 // after a format -- 677 of them in the Mac OS 7.6 install row -- so the bound
 // has to be exactly right in both directions.
@@ -663,7 +659,7 @@ TEST(verify_with_a_high_lba_is_refused_not_wrapped) {
     ASSERT_EQ_INT(key, SENSE_ILLEGAL_REQUEST);
     ASSERT_EQ_INT(asc, ASC_LBA_OUT_OF_RANGE);
 
-    // Every byte set: the CDB that used to land as -1.
+    // Every byte set: a CDB that a signed decode would read as -1.
     ASSERT_EQ_INT(verify10(scsi, 0xFFFFFFFFu, 0xFFFF, false, NULL), STATUS_CHECK_CONDITION);
     scsi_delete(scsi);
 }
@@ -891,10 +887,10 @@ TEST(read_capacity_reports_the_last_block) {
     scsi_delete(scsi);
 }
 
-// Route one: a HARD DISK whose image was detached.  The medium gate used to
-// test `type == scsi_dev_cdrom`, so every other device type walked past it and
-// READ CAPACITY answered GOOD with 0xFFFFFFFF -- four billion blocks.
-// device[N].eject() takes any ID, which is how a disk gets here.
+// Route one: a HARD DISK whose image was detached.  The medium gate applies
+// to every device type, so READ CAPACITY does not answer GOOD with
+// 0xFFFFFFFF -- four billion blocks.  device[N].eject() takes any ID, which
+// is how a disk gets here.
 TEST(an_emptied_hard_disk_is_not_ready) {
     scsi_t *scsi = attach_disk();
     ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), 1);
@@ -914,8 +910,8 @@ TEST(an_emptied_hard_disk_is_not_ready) {
     scsi_delete(scsi);
 }
 
-// ...and the question the command exists to answer must answer it.  This used
-// to report GOOD: asked "are you ready?", a drive with no medium said yes.
+// ...and the question the command exists to answer must answer it: asked
+// "are you ready?", a drive with no medium does not say yes.
 TEST(test_unit_ready_says_no_when_there_is_no_medium) {
     scsi_t *scsi = attach_disk();
     const uint8_t tur[6] = {0x00, 0, 0, 0, 0, 0};

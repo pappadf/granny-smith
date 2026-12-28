@@ -6,6 +6,7 @@
 // (check_facts.h).
 
 #include "check_facts.h"
+#include "vbuf.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -47,12 +48,10 @@ static check_fact_t *fact_make(check_facts_t *f, const char *path, const char *n
     if (e || !f || !path || !name)
         return e;
     if (f->n == f->cap) {
-        int cap = f->cap ? f->cap * 2 : 32;
-        check_fact_t *p = realloc(f->v, (size_t)cap * sizeof *p);
+        check_fact_t *p = gs_grow(f->v, &f->cap, (size_t)f->n + 1, sizeof *p, 32);
         if (!p)
             return NULL;
         f->v = p;
-        f->cap = cap;
     }
     char *pa = strdup(path), *na = strdup(name);
     if (!pa || !na) {

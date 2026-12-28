@@ -13,16 +13,7 @@
 # compact.c: the ROM hardcodes its exception save area at $3FFC80, which on
 # real hardware wraps back into installed RAM through the un-decoded
 # address-bus gap.  Without the mirror the first exception hangs boot at
-# the "Welcome to Macintosh" splash — so these rows are that mirror's
-# regression test.
-#
-# The two IIcx rows boot-matrix used to carry are gone, not moved: the
-# redistribution drops the IIcx 6.0.8 floppy row as transport-redundant
-# (suite-se30's row covers direct-SWIM 800K, and IIcx x 6.0.8 stays lit
-# by the GC accel pair on the 6.0.8 HD image) and retires the "SSW 7.0"
-# row as a media fiction — that 800K set's boot disk actually runs a
-# 6.0.7-class System, so the cell it claimed never existed.  Its 2 bpp
-# JMFB coverage lives in iicx-video-modes' 16-cell sweep.
+# the "Welcome to Macintosh" splash — so these rows test that mirror.
 #
 #   make test-suite-plus
 #   make test-suite-plus TEST_VARS="ROW=plus-beep"   one row only

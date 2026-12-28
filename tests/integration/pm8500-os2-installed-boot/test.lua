@@ -4,9 +4,8 @@
 --
 -- The disk is the one pm8500-os2-install leaves behind, never booted: this
 -- is OS/2's first boot after the install, which also runs its one-time
--- setup (the registry created, the Workplace Shell's objects made).  Until
--- December 2026 that first boot of a fresh install ended in about twenty
--- General Protection Faults; the row holds the fix.
+-- setup (the registry created, the Workplace Shell's objects made), and must
+-- get through it without a General Protection Fault.
 --
 -- The boot is the one powermac-os2's README gives a person: at `0 >`,
 --

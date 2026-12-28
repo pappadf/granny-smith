@@ -12,7 +12,7 @@
 // combinatorial surface the guest-level suites cannot reach (bitmap
 // permutations, deny matrices, lock overlap tables, log replay after a
 // simulated crash) lives here.  Request and reply layouts are transcribed
-// from docs/internals/core/network/appletalk_server.md §2 and, for the AFP 2.1 calls,
+// from docs/reference/protocols/afp.md §4 and, for the AFP 2.1 calls,
 // from Apple's AppleTalk Filing Protocol v2.1/2.2 specification.
 
 #include "afp_catalog.h"
@@ -48,7 +48,7 @@ static const asp_call_t g_call;
 int stub_attention_count(void);
 
 // AFP opcodes and result codes used by the tests (the server's private
-// headers are not exported; these mirror appletalk_server.md §1.5/§1.6).
+// headers are not exported; these mirror afp.md §2.1/§2.2).
 #define OP_BYTE_RANGE_LOCK 0x01
 #define OP_CLOSE_VOL       0x02
 #define OP_CLOSE_FORK      0x04
@@ -438,9 +438,9 @@ TEST(vol_parms_hold_an_afp20_session_below_1_gb) {
     fixture_down();
 }
 
-// E4-10: a host larger than the ceiling with more free space than the
-// ceiling read as "0K in disk" (free and total both clamped to it).  The
-// share keeps its used fraction instead.
+// A host larger than the ceiling with more free space than the ceiling keeps
+// its used fraction (clamping free and total both to it would read as "0K
+// in disk").
 TEST(vol_space_keeps_the_used_fraction_above_the_ceiling) {
     uint32_t free_b, total_b;
     const uint64_t ceiling = 65535u * 16384u;
@@ -699,7 +699,7 @@ TEST(cnid_survives_rename_move_and_is_never_reused) {
 
 // A folder renames, and moves, where the filesystem renames files only:
 // WasmFS's OPFS backend refuses a directory, and every folder rename on the
-// Shared volume failed with "could not be renamed" (S1018-23).  The folder is
+// Shared volume failed with "could not be renamed".  The folder is
 // rebuilt entry by entry -- a nested folder, files and their sidecars --
 // under its new name, keeping its CNID.
 extern int stub_refuse_dir_rename;
@@ -1956,8 +1956,8 @@ TEST(appl_mapping_is_cnid_keyed_and_survives_a_rename) {
     ASSERT_EQ_INT((int)ERR_OK, (int)call(OP_GET_APPL));
     ASSERT_EQ_INT((int)0x00000042u, (int)rd32(g_reply + 2));
 
-    // Renaming the application through AFP must not orphan the mapping — the
-    // old path-keyed store lost it here.
+    // Renaming the application through AFP must not orphan the mapping (a
+    // path-keyed store would lose it here).
     req_reset();
     put8(0);
     put16(g_vol_id);
@@ -2576,9 +2576,8 @@ static void req_delete(const char *name) {
     req_vol_dir_path(g_vol_id, CNID_ROOT, name);
 }
 
-// A command is served only to a session that is open and logged in.  Every
-// 2.0 command used to be served to any session id -- one that never opened,
-// or one that had logged out -- including FPDelete.
+// A command is served only to a session that is open and logged in -- not to
+// one that never opened, or one that has logged out -- FPDelete included.
 TEST(commands_need_an_open_logged_in_session) {
     fixture_up("gate");
     write_file("keep.txt", "K");
@@ -2602,7 +2601,7 @@ TEST(commands_need_an_open_logged_in_session) {
     put_pstr("No User Authent");
     ASSERT_EQ_INT((int)ERR_OK, (int)call_as(other, OP_LOGIN));
 
-    // Logged out: refused again (it used to keep working).
+    // Logged out: refused again.
     req_reset();
     ASSERT_EQ_INT((int)ERR_OK, (int)call_as(other, OP_LOGOUT));
     req_delete("keep.txt");
@@ -2613,7 +2612,7 @@ TEST(commands_need_an_open_logged_in_session) {
     fixture_down();
 }
 
-// FPGetSrvrInfo travels only on ASP GetStatus (appletalk_server.md §1.4); as a
+// FPGetSrvrInfo travels only on ASP GetStatus (afp.md §1.2); as a
 // command it was the payload of a session-free second channel.
 TEST(get_srvr_info_is_not_a_command) {
     fixture_up("srvrinfo");
@@ -2830,9 +2829,9 @@ TEST(path_type_and_length_are_checked) {
 }
 
 // Names are MacRoman on the wire and UTF-8 on the host, with a Mac '/' as a
-// host ':' -- the convention fs_hfs.c already used.
-// They went across as raw bytes: "Résumé" became an invalid UTF-8 host name,
-// "café.txt" reached the Mac as mojibake, and "a/b" was split into a path.
+// host ':' -- the convention fs_hfs.c uses.  As raw bytes, "Résumé" would be
+// an invalid UTF-8 host name, "café.txt" would reach the Mac as mojibake,
+// and "a/b" would be split into a path.
 TEST(names_are_macroman_on_the_wire_and_utf8_on_the_host) {
     fixture_up("names");
     char p[512];
@@ -3908,9 +3907,9 @@ static void set_backup_date(uint32_t date) {
 }
 
 // A metadata update and a backup date are written to a new file renamed over
-// the old -- a new inode each time -- so a crash mid-write leaves the old one.
-// Both were rewritten in place: a crash lost the file's Finder Info, dates and
-// comment, or the volume's backup date.
+// the old -- a new inode each time -- so a crash mid-write leaves the old one
+// (rewritten in place, a crash would lose the file's Finder Info, dates and
+// comment, or the volume's backup date).
 TEST(sidecars_and_the_volume_record_are_replaced_whole) {
     fixture_up("atomic");
     ASSERT_EQ_INT((int)ERR_OK, (int)create_file("Doc"));
@@ -4471,7 +4470,7 @@ TEST(a_second_server_keeps_its_own_volumes) {
     remote_up("servers", NULL);
     char err[192];
     ASSERT_TRUE(atalk_afp_server_add("Archive", err, sizeof err) < 0); // the name is taken
-    ASSERT_EQ_INT(-1, atalk_afp_server_remove("Shared Folders", err, sizeof err)); // the first stays
+    ASSERT_EQ_INT(-EINVAL, atalk_afp_server_remove("Shared Folders", err, sizeof err)); // the first stays
     ASSERT_TRUE(g_rvol != g_vol_id); // volume IDs are unique across servers
 
     // Each server lists only its own volumes.
@@ -4624,7 +4623,7 @@ TEST(a_command_waits_for_the_page_and_runs_again) {
     int retries = stub_retries;
     ASSERT_EQ_INT(0, afp_remote_complete(id, 0, ""));
     ASSERT_EQ_INT(retries + 1, stub_retries);
-    ASSERT_EQ_INT(-1, afp_remote_complete(id, 0, "")); // answered once
+    ASSERT_EQ_INT(-EINVAL, afp_remote_complete(id, 0, "")); // answered once
     ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("", &n));
     ASSERT_EQ_INT(3, (int)n); // doc.txt, Folder, bad-name -- not Host
     uint32_t len = 0;
@@ -4662,7 +4661,7 @@ TEST(a_command_waits_for_the_page_and_runs_again) {
     ASSERT_EQ_INT((int)ASP_RESULT_DEFERRED, (int)renumerate("Folder", &n));
     id = last_request(dest, sizeof dest);
     remote_down();
-    ASSERT_EQ_INT(-1, afp_remote_complete(id + 1000, 0, ""));
+    ASSERT_EQ_INT(-EINVAL, afp_remote_complete(id + 1000, 0, ""));
     ASSERT_EQ_INT(0, afp_remote_complete(id, 0, ""));
     fixture_down();
 }

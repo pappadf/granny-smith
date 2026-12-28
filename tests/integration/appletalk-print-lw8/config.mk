@@ -6,18 +6,17 @@
 # on a IIci with LaserWriter 8.1.1, the driver that asks the printer about
 # itself before every job.
 #
-# It exists because of a performance defect.  LaserWriter 8 opens each job
-# with a query (language level, resolution, binary channel, fonts) and reads
-# the answers from the PAP read channel in order.  The printer used to answer
-# each of the driver's read credits at once with a status line, so the
-# driver took "status: busy" for its first answer, assumed a Level 1 printer
-# without resident fonts, and sent Level 1 procsets plus Helvetica converted
-# from TrueType: 346 KB in two jobs, where the real answers get one 17.5 KB
-# job.  In this row that was 32.6 s of guest time from Print to PDF against
-# 15.4 s (with LaserWriter 8.3.4 on System 7.5.3, 52 s against 14 s).  The
-# read channel now carries only the program's own output.
+# It pins a performance property.  LaserWriter 8 opens each job with a query
+# (language level, resolution, binary channel, fonts) and reads the answers
+# from the PAP read channel in order, so the read channel carries only the
+# program's own output.  A printer that answered each read credit at once
+# with a status line would have the driver take "status: busy" for its first
+# answer, assume a Level 1 printer without resident fonts, and send Level 1
+# procsets plus Helvetica converted from TrueType: 346 KB in two jobs, where
+# the real answers get one 17.5 KB job (in this row, 32.6 s of guest time
+# from Print to PDF against 15.4 s).
 #
-# The assertions are the defect's three symptoms, in guest time, which is
+# The assertions are that slow path's three symptoms, in guest time, which is
 # deterministic: the whole print (Print button to PDF) must take less than
 # 30 s, the driver must send less than 64 KB, and it must send one job (the
 # query and the document together, as it does once it reads the answers).

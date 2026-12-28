@@ -141,17 +141,18 @@ installs) is observed to [5]:
 
 ## 5. Quirks & errata
 
-- **FIFO_CNT is the wait the driver uses.** A model that reports an idle engine through FIFO_STAT
-  alone hangs ATI's driver at its first operation.
-- **HOST_DATA through BAR2's upper half.** A model that decodes only BAR2's lower 2 KB drops
-  every pixel ATI's driver streams. The symptom is alerts, buttons and menu-bar text drawn as
-  blank boxes.
-- **The `dcbz` before a host-data transfer.** On the hardware it only allocates the line in the
-  data cache. A model without a data cache that sends its zeros to HOST_DATA feeds the
-  operation eight extra words at the start: every later pixel lands 32 bytes on, and a window's
-  icons and labels come out 16 pixels to the right at 15 bpp, with a black bar at the left edge.
-- **DST_WIDTH_HEIGHT starts blits.** A model without it drops the copy of every scroll: the old
-  content stays where it was and only the newly exposed strips are drawn, over it.
+- **FIFO_CNT is the wait the driver uses.** ATI's driver waits on
+  FIFO_CNT before each operation, not on FIFO_STAT; both must report the
+  engine's state.
+- **HOST_DATA is reachable through BAR2's upper half.** ATI's driver
+  streams host-data pixels through the upper 2 KB of BAR2, not only the
+  lower; alerts, buttons and menu-bar text arrive that way.
+- **The `dcbz` before a host-data transfer.** The driver issues `dcbz` on
+  the HOST_DATA line before streaming; on the hardware it only allocates
+  the line in the processor's data cache, and no zeros reach the chip. Eight
+  extra words at the start would shift every later pixel 32 bytes.
+- **DST_WIDTH_HEIGHT starts blits.** Writing it starts the operation; a
+  scroll's copy is started this way.
 - **The shortcut registers are write-only and stateful.** Their effects persist in the
   registers they load; DP_SRC read back after a DP_SET_GUI_ENGINE2 write shows the loaded
   sources.

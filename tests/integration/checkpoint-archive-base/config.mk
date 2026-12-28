@@ -1,11 +1,11 @@
 # Integration test: a consolidated checkpoint of a machine whose floppy is a
 # member of a zip archive loads without a false error.
 #
-# A consolidated restore recreates a base image only when it is missing.  It
-# used to ask the host (access()), which has no file inside an archive, so
-# loading such a checkpoint tried to create the floppy inside the zip and
-# printed "cannot recreate the missing base ..." over a restore that then
-# succeeded (S1018-32).  The archive is made at setup with Python's zipfile.
+# A consolidated restore recreates a base image only when it is missing, and
+# asks through the VFS, not the host (access() has no file inside an
+# archive, so it would try to create the floppy inside the zip and print
+# "cannot recreate the missing base ...").  The archive is made at setup
+# with Python's zipfile.
 
 TEST_NAME := Checkpoint archive base
 TEST_DESC := A checkpoint with a floppy read from a zip archive loads with no missing-base error

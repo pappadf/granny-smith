@@ -121,7 +121,7 @@ echo("bp-contract-ok")
 -- The probes ran after each instruction, at the next PC, while a pending
 -- interrupt was taken at the sprint's entry: the handler's first instruction
 -- executed before any probe saw its address, so a breakpoint or PC logpoint
--- there almost never fired (#173).  The Plus ROM's level-1 autovector ($64)
+-- there almost never fired.  The Plus ROM's level-1 autovector ($64)
 -- is its VIA handler, entered at least once per VBL; Ticks counts the VBLs.
 -- The ROM's RAM test runs for the first ~20 M instructions; the vector and
 -- Ticks are live once it idles at the disk icon.
@@ -148,7 +148,7 @@ echo("irq-entry-probe-ok")
 --
 -- A breakpoint hit arms a one-shot skip so resuming runs the instruction it
 -- stopped on.  Moving the PC past that instruction left the skip armed, and
--- it swallowed the next legitimate hit at the address (#474).  The Plus
+-- it swallowed the next legitimate hit at the address.  The Plus
 -- ROM's delay loop at the disk icon is SUBQ.L #1,D0 ($4007BA) / BNE.S
 -- ($4007BC): stop on the SUBQ, step the PC onto the BNE, and the next
 -- iteration must stop on the SUBQ again before it executes (D0 unchanged).
@@ -214,7 +214,7 @@ assert(machine.cpu.a7 == saved_a7 - 4, "writing ssp in supervisor mode moves A7"
 machine.cpu.ssp = saved_a7
 echo("ssp-follows-a7-ok")
 
--- === No ADB on a Plus (#415) ================================================
+-- === No ADB on a Plus ================================================
 
 -- The Plus's keyboard hangs off the VIA and its mouse off the SCC/VIA: the
 -- machine has no ADB transceiver, so no ADB object is in its tree.
@@ -230,7 +230,7 @@ assert(gs.try(function() return machine.memory.peek.bytes(0, 0x10001) end, "refu
        "peek.bytes: over the limit is an error")
 echo("peek-bytes-limit-ok")
 
--- A logpoint template's literal `$` (#416 F): a `$` before neither a name
+-- A logpoint template's literal `$`: a `$` before neither a name
 -- nor `{` is text; `${"$"}` writes one before a name.
 local D = string.char(36) -- written out so the terminal grammar leaves it alone
 assert(gs.expand("entry " .. D .. D .. "{addr:04x}", {addr = 0x1234}) == "entry " .. D .. "1234",

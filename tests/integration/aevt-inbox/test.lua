@@ -322,7 +322,7 @@ mac.wait_mouse_taken(100000000)
 machine.scheduler.run(200000000)
 
 -- "Link to gs-host as:" — choose Guest, since guest links are all we
--- accept (ppc_appleevents.md §4.5), then confirm.
+-- accept (ppc_appleevents.md §3.2.5), then confirm.
 machine.input.mouse.move(207, 152, "global")
 mac.wait_cursor(20)
 machine.input.mouse.click(true)

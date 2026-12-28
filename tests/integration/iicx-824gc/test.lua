@@ -157,15 +157,14 @@ assert(machine.screen.source.width == width, "restore: width changed")
 assert(machine.memory.peek.b(0x9C011400) == 0x3C, "restore: oval row 0 != 3C")
 
 -- --- The 16" (832x624) monitor: power-on takes both axes from the monitor
--- (#153: the width was pinned to 640, giving an impossible 640x624). ---
+-- (the width was pinned to 640, giving an impossible 640x624). ---
 machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_832x624_8bpp", rom = vars.ROM}
 assert(machine.screen.source.width == 832, "832x624 monitor: power-on width != 832")
 assert(machine.screen.source.height == 624, "832x624 monitor: power-on height != 624")
 
--- --- Checkpoint round trip keeps the DRAM scanout (#468): the restore used to
--- re-derive the descriptor from the JMFB registers (ROW_WORDS 20 at 640 px),
--- which at 8 bpp gave an 80x480 raster at stride 80 in the wrong buffer, so
--- screen.checksum refused every rectangle past x=80. ---
+-- --- Checkpoint round trip keeps the DRAM scanout: the descriptor is not
+-- re-derived from the JMFB registers (ROW_WORDS 20 at 640 px would give an
+-- 80x480 raster at stride 80 in the wrong buffer at 8 bpp). ---
 machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = vars.ROM}
 local sum_before = machine.screen.checksum(380, 0, 480, 300)
 assert(checkpoint.save(F"${vars.WORK_DIR}/gc.checkpoint"), "checkpoint save")

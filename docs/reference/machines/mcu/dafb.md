@@ -85,8 +85,8 @@ SONIC Ethernet — described per machine in [1] and [2]. See the family page
 ([mcu.md](mcu.md)) for the shared board architecture, and the per-machine pages
 ([q700.md](q700.md), [q900.md](q900.md), [q950.md](q950.md)) for each machine's wiring. DAFB's
 video lineage — on-board successor to the JMFB/Elmer cards, the first Apple on-board part to drive
-the multiple-scan displays — is summarized in
-[video-overview.md](../../hardware/video-overview.md) §3.2.
+the multiple-scan displays; the machine ↔ video index is
+[video-overview.md](../../hardware/video-overview.md) §2.
 
 ### 1.4 Clocking
 
@@ -769,8 +769,8 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
    and the custom-IC signal wiring.
 5. Apple Computer, Inc., Macintosh Quadra 900 production-validation (PVT) main-logic-board
    schematic — "Eclipse" project title block; dual-SCSI and VIA/interrupt wiring.
-6. Macintosh Quadra 700/900 boot ROM, version $420DBFF3 (October 1991; also shipped in the
-   PowerBook 140/170 family) — boot-time DAFB register access trace (Quadra 700 configuration,
+6. Macintosh Quadra 700/900 boot ROM, version $420DBFF3 (the image described in
+   [mcu.md](mcu.md) §1.2) — boot-time DAFB register access trace (Quadra 700 configuration,
    power-on through the first mode sets; all *observed* sequence data in §3.5, §4.2).
 7. Apple Computer, Inc., *Designing Cards and Drivers for the Macintosh Family*, Developer
    Technical Publications — display connector sense-line codes and the extended-sense protocol.

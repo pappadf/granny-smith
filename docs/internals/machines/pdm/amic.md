@@ -10,10 +10,24 @@ hardware-init writes.  Hardware reference:
 below.  The sound block dispatches to `awacs.c` (`awacs.md`), video
 control and the Ariel CLUT to `ariel.c` (`video.md`); of the remaining DMA
 datapaths the SCSI (Curio/53CF96) channels, the floppy channel and the
-SCC serial engines below are modelled, and Ethernet waits on a real MACE
-model (`amic.c` still stubs that aperture).
+SCC serial engines below are modelled; the MACE aperture and the Ethernet
+DMA have nothing behind them.
 
-## Decode (island offsets from `$50F00000`)
+## 1. Responsibilities & design
+
+AMIC is the PDM's whole I/O side: the `$50Fxxxxx` decode, a pseudo-VIA1 (a real 6522 at stride `$200`), the pseudo-VIA2 slot and device interrupt bank, the interrupt control register that drives the 601's one level-sensitive INT line, the DMA register file and the VBL raster. The sound, video and floppy datapaths behind it have their own modules.
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `amic.c` | the decode, the interrupt model, the DMA register file, the SCC DMA engines |
+| `pdm_amic_set_slot_irq` | a NuBus slot's /NMRQ into the slot bank |
+| `awacs.c`, `runtime/ariel.c`, `swim3.c` | the datapaths ([awacs.md](awacs.md), [video.md](video.md), [swim3.md](swim3.md)) |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Decode (island offsets from `$50F00000`)
 
 (Reference: [amic.md](../../../reference/machines/pdm/amic.md) §2.1.)
 
@@ -36,7 +50,7 @@ read, peek and write side together) walked by the shared I/O engine,
 no row claims read 0 and are logged once per 4 KB under the `board`
 category.
 
-## Interrupt model
+### 3.2 Interrupt model
 
 (Reference: [amic.md](../../../reference/machines/pdm/amic.md) §2.3 for
 the pseudo-VIA banks, §2.4 for the ICR, §3.1 for the CPU interrupt line,
@@ -62,9 +76,9 @@ after **every** flag/enable write:
   "a pure edge model that drops interrupts while masked will hang
   drivers" applies — the 68k handlers loop on the flag registers.
 - Pseudo-VIA2 slot IFR reads **active-low** with unused bits high (reset
-  `$7F`); slot bits are live card levels (`bit = slot - 9`) — bit 2 = the
-  decoded-but-unpopulated `$B`, bits 3/4/5 = the connectors `$C`/`$D`/`$E`
-  (the set a booted OS enables), driven by each slot's `irq` line
+  `$7F`); slot bits are live card levels (`bit = slot - 9`) — bits 2/3/4 =
+  the connectors `$B`/`$C`/`$D`, bit 5 = the PDS video pseudo-slot `$E`
+  ([bart.md](bart.md)), driven by each slot's `irq` line
   (`card_slots_connect_irq`) through `pdm_amic_set_slot_irq` (each
   connector's `/NMRQ` runs to an AMIC pin; the bridge only forwards the
   connection — see bart.md); VBL (bit 6) is the only
@@ -90,7 +104,7 @@ after **every** flag/enable write:
   bit asserts the ICR's DMA source level
   ([amic.md](../../../reference/machines/pdm/amic.md) §2.4).
 
-## Monitor sense
+### 3.3 Monitor sense
 
 (Reference: [amic.md](../../../reference/machines/pdm/amic.md) §3.9.)
 
@@ -106,8 +120,7 @@ so the ROM falls back to the plain Hi-Res configuration — the real
 hardware behaviour for this monitor.  Hi-Res is the default; the monitor
 is selectable (video.md).
 
-
-## DMA register file (subset)
+### 3.4 DMA register file (subset)
 
 (Reference: [amic.md](../../../reference/machines/pdm/amic.md) §2.5, §3.3
 for the DMA buffer window.)
@@ -122,7 +135,7 @@ transfer engines live with their devices — the SCSI DMA pump is the 53C96's
 shared bus-master pump (`scsi_53c96_dma_pump`) with the AMIC channel as its
 memory side, the floppy in its own files, the SCC serial engines below.
 
-## SCC serial DMA engines
+### 3.5 SCC serial DMA engines
 
 (Reference: [amic.md](../../../reference/machines/pdm/amic.md) §3.5 for
 the channels, §4.4 for the driver sequences.)
@@ -155,3 +168,23 @@ LocalTalk driver polls DMAIF from its `CheckDMA` loop **at IPL 1**, so
 each of those stalls is ~20 ms with VIA1 interrupt service starved: `Ticks`
 stop, and a Cuda autopoll packet landing inside the blackout desynchronizes
 the ADB byte stream and wedges the guest (#124).
+
+## 4. Object-model / shell surface
+
+`machine.board.amic`, with the interrupt controller's attributes.
+
+## 5. Checkpointing
+
+AMIC's block holds its decode state, the interrupt registers, the DMA register file and the SCC engines' state; the pseudo-VIA1 is a 6522 with its own block.
+
+## 6. Testing
+
+`pdm-rom-ladder` and `suite-pdm` (every row runs through AMIC's interrupt model and DMA).
+
+## 7. Known debts
+
+- The MACE aperture and the Ethernet DMA have nothing behind them.
+
+## 8. See also
+
+- [pdm.md](pdm.md), [bart.md](bart.md)

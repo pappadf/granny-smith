@@ -1,6 +1,6 @@
-// S1018-42: an import that ran out of browser storage said only "could not
-// store the image".  It names the cause when it had written about all that
-// was free when it started.
+// An import that runs out of browser storage names the cause (not just
+// "could not store the image") when it had written about all that was free
+// when it started.
 import { describe, it, expect } from 'vitest';
 import { storageFullHint } from '@/bus/importImage';
 

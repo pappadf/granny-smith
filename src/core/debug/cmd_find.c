@@ -13,6 +13,7 @@
 #include "object.h"
 #include "shell.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -83,8 +84,7 @@ static value_t scan_memory_list(uint32_t start, uint32_t end_incl, const uint8_t
                 return val_err("find: more than %d matches; narrow the range", FIND_MAX_HITS);
             }
             if (len == cap) {
-                cap *= 2;
-                value_t *t = (value_t *)realloc(items, cap * sizeof(value_t));
+                value_t *t = (value_t *)gs_grow(items, &cap, len + 1, sizeof(value_t), 16);
                 if (!t) {
                     free(items);
                     free(buf);

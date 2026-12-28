@@ -1,4 +1,4 @@
-# Integration test: browsing a disk the running machine is using (#465).
+# Integration test: browsing a disk the running machine is using.
 #
 # A hard disk attached writable keeps the guest's writes in a delta; the
 # VFS reads the file's disk through the image's live view (base + delta),

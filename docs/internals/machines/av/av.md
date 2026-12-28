@@ -1,31 +1,23 @@
-# The AV family (Quadra 840AV / Centris 660AV)
+# The AV family — Quadra 840AV and Centris/Quadra 660AV
 
-The **Cyclone/Tempest generation** — Apple's "AV" Quadras — is one platform on
-two boards. The shared family lives in
-[src/machines/av/av.c](../../../../src/machines/av/av.c) /
-[av.h](../../../../src/machines/av/av.h); the machines bind it through an
-`av_board_t` (per-machine hooks) + `av_board_desc_t` (per-machine data), the
-same pattern the GLUE/MDU/OSS/MCU families use. YMCA is the memory controller
-that defines the generation, but the chip that defines the *character* of the
-platform is the PSC ([psc.md](psc.md)), which absorbs VIA2, the interrupt
-controller and every DMA channel.
-
-Machine pages: [q840av.md](q840av.md), [q660av.md](q660av.md).
-Device pages: [psc.md](psc.md), [civic.md](civic.md), [cuda.md](../../core/peripherals/cuda.md).
-Hardware reference: [av.md](../../../reference/machines/av/av.md) (family),
+`src/machines/av/av.c` and `av.h` hold the AV family ("Cyclone"/"Tempest"):
+the board object, YMCA, MUNI, the I/O island and the interrupt routing.
+The machines bind it through an `av_board_t` (per-machine hooks) and an
+`av_board_desc_t` (per-machine data), in `q840av.c` and `q660av.c`
+([q840av.md](q840av.md), [q660av.md](q660av.md)). The chips have their own
+pages: [psc.md](psc.md), [civic.md](civic.md), [singer.md](singer.md),
+[dsp.md](dsp.md), [vdc.md](vdc.md), [enet.md](enet.md). Hardware reference:
+[av.md](../../../reference/machines/av/av.md) (family),
 [q840av.md](../../../reference/machines/av/q840av.md),
-[q660av.md](../../../reference/machines/av/q660av.md) (machines) — cited by
-section below.
+[q660av.md](../../../reference/machines/av/q660av.md).
 
-These pages document the **implementation**. Every non-obvious decision below
-records the hardware behaviour that forced it, so the reasoning stands on its
-own; the models themselves are the normative reference, and each page names the
-source file that owns the contract.
+## 1. Responsibilities & design
 
-## Family traits
-
-(Reference: [av.md](../../../reference/machines/av/av.md) §1–§5 for all of
-this, family level.)
+YMCA is the memory controller that defines the generation; the PSC
+([psc.md](psc.md)), which absorbs VIA2, the interrupt controller and every
+DMA channel, gives the platform its character. The family's traits, each a
+modelling decision ([av.md](../../../reference/machines/av/av.md) §1–§5 for
+the hardware):
 
 - **One ROM, two machines.** Both boards run the same 2 MB image (checksum
   `$5BF10FD1`) mapped at `$40800000` — the first `rom_size = 0x200000` profile
@@ -66,10 +58,28 @@ this, family level.)
   The family instantiates the shared `machine_irq_update` engine with its
   own routing table ([av.md](../../../reference/machines/av/av.md) §5.1).
 
-## YMCA (memory controller, `$50F30400`)
+## 2. Key types & files
 
-(Hardware reference: family doc §2.3–§2.6 — register model, identification,
-speed programming, bank decode.)
+| Device | Where | Notes |
+|---|---|---|
+| PSC | [psc.c](../../../../src/machines/av/psc.c) | interrupt controller + 7-channel DMA + sound/DSP latches — [psc.md](psc.md) |
+| CIVIC + Sebastian | [civic.c](../../../../src/machines/av/civic.c) | frame buffer, bit-serial registers, RAMDAC — [civic.md](civic.md) |
+| Cuda | [cuda.c](../../../../src/core/peripherals/cuda.c) | ADB/PRAM/RTC behind VIA1's shift register — [cuda.md](../../core/peripherals/cuda.md) |
+| New Age | [new_age.c](../../../../src/machines/av/new_age.c) | µPD72070 FDC: the shared chip model (`core/peripherals`) on PSC DMA channel 3 and VIA2 bit 5, driving one internal SuperDrive — [new_age.md](../../core/peripherals/new_age.md) |
+| Ethernet | [enet.c](../../../../src/machines/av/enet.c) | the shared MACE core (`core/peripherals/mace.c`) on PSC channels 1/2 and level 3, the Apple address PROM, the AAUI port cabled to the AppleTalk network (EtherTalk) — [enet.md](enet.md) |
+| SCSI | 53C96 (`core/peripherals`) | at `$18000`, `$10` stride; real DMA on PSC channel 0, which the HAL polls |
+| SCC | `scc.c` (`core/peripherals`) | single base `$50F04000`, offsets bCtl/aCtl/bData/aData = 0/2/4/6 |
+
+`av_board_desc_t` carries the per-board data: the identity nibble, the
+clock, `muni_present`, the soldered RAM and SIMM wiring, and `vram_size`
+(840AV 2 MB, 660AV 1 MB; [civic.md](civic.md) §3.6).
+
+## 3. Behaviour/algorithms
+
+### 3.1 YMCA (`$50F30400`)
+
+(Hardware reference: [av.md](../../../reference/machines/av/av.md)
+§2.3–§2.6.)
 
 Every YMCA register is **one bit wide, accessed as a longword with the value
 in bit 31** — which is why the ROM writes `0` or `-1` everywhere. `av.c` stores
@@ -101,13 +111,13 @@ the slots are wired to is undocumented; it only decides the order of equal
 banks. The flat RAM image holds the banks in merged order, so after
 `YMCAMerge` the decode is the image at 0 — what the 040 walker, DMA and
 checkpoints address. A total that is no SIMM population of the board is not
-in the profile's list, and the build refuses it. This is why RAM presented as
-one flat block failed on the 660AV: 28 MB flat is banks of 16 + 12, and the
-12 MB bank was switched off.
+in the profile's list, and the build refuses it: RAM presented as one flat
+block would leave banks the ROM switches off (28 MB flat is 16 + 12, and a
+12 MB bank has no size code).
 
-## MUNI (NuBus bridge, `$50F30000`)
+### 3.2 MUNI (`$50F30000`)
 
-(Hardware reference: family doc §5.4 — NuBus and the MUNI.)
+(Hardware reference: [av.md](../../../reference/machines/av/av.md) §5.4.)
 
 Two latches the boot ROM touches: `IntCntrl` (+`$00`) and `Control` (+`$08`),
 and the block-attempt enables (+`$0C`, `BlkAttmpt`) the Slot Manager and
@@ -122,32 +132,29 @@ a model that answers the read instead leaves the flag wrongly set. The
 speed-programming write in `JumpIntoROM` runs under a temporary bus-error
 handler and is skipped harmlessly.
 
-## Interrupt-model note (a real bring-up trap)
+### 3.3 The SCSI interrupt
 
-PSC-VIA2 IFR bit 0 is sometimes described as a "SCSI mirror" of bit 3. Driving it
-as a second interrupt source **breaks the boot**: the ROM's level-2 dispatcher
-is pattern-indexed, and the extra bit produces IFR combinations
-(`$09`/`$29`) it never expects. The SCSI service then runs on a
-mis-classifying table entry, the SCSI Manager's deferred-interrupt bookkeeping
-is left stale, and the next transaction's select is never issued — the boot
-hangs forever inside `SCSIComplete`'s phase wait (whose deadline is
-`Ticks + $FFFFFF`, i.e. effectively never). `av_scsi96_irq` therefore drives
-**only bit 3**. Chased through the SCSI Manager's own last-interrupt ring at
-`$148(A5)`.
+PSC-VIA2 IFR bit 0 is sometimes described as a "SCSI mirror" of bit 3.
+Driving it as a second interrupt source breaks the boot: the ROM's level-2
+dispatcher is pattern-indexed, and the extra bit produces IFR combinations
+(`$09`/`$29`) it never expects; the SCSI service then runs from the wrong
+table entry and the SCSI Manager's next select is never issued.
+`av_scsi96_irq` therefore drives only bit 3.
 
-## Devices
+## 4. Object-model / shell surface
 
-| Device | Where | Notes |
-|---|---|---|
-| PSC | [psc.c](../../../../src/machines/av/psc.c) | interrupt controller + 7-channel DMA + sound/DSP latches — [psc.md](psc.md) |
-| CIVIC + Sebastian | [civic.c](../../../../src/machines/av/civic.c) | frame buffer, bit-serial registers, RAMDAC — [civic.md](civic.md) |
-| Cuda | [cuda.c](../../../../src/core/peripherals/cuda.c) | ADB/PRAM/RTC behind VIA1's shift register — [cuda.md](../../core/peripherals/cuda.md) |
-| New Age | [new_age.c](../../../../src/machines/av/new_age.c) | µPD72070 FDC: the shared chip model (`core/peripherals`) on PSC DMA channel 3 and VIA2 bit 5, driving one internal SuperDrive — [new_age.md](../../core/peripherals/new_age.md) |
-| Ethernet | [enet.c](../../../../src/machines/av/enet.c) | the shared MACE core (`core/peripherals/mace.c`) on PSC channels 1/2 and level 3, the Apple address PROM, the AAUI port cabled to the AppleTalk network (EtherTalk) — [enet.md](enet.md) |
-| SCSI | 53C96 (`core/peripherals`) | at `$18000`, `$10` stride; real DMA on PSC channel 0, which the HAL polls |
-| SCC | `scc.c` (`core/peripherals`) | single base `$50F04000`, offsets bCtl/aCtl/bData/aData = 0/2/4/6 |
+`machine.board` is the AV board (overlay, YMCA, MUNI); its chips are its
+children (`machine.board.psc`, with `psc.sound`; CIVIC; the DSP). The
+840AV's NuBus slots are `machine.nubus`.
 
-## Testing
+## 5. Checkpointing
+
+The board's block is the overlay flag, the YMCA registers and the three MUNI
+latches. Its load marks the overlay's decode stale and, once the overlay has
+dropped, decodes RAM from the loaded bank registers. The chips save their
+own blocks.
+
+## 6. Testing
 
 - `tests/unit/suites/psc/` — the DMA engine against the known-good
   register sequences the shipping drivers issue, the Ethernet channels'
@@ -170,15 +177,19 @@ hangs forever inside `SCSIComplete`'s phase wait (whose deadline is
   7.1 AV hard-disk image are in the project's test corpus, so the
   gating is a stale-checkout guard rather than a pending-data placeholder.
 
-## What is deliberately not modelled
+## 7. Known debts
 
-GeoPort serial receive DMA (transmit DMA is modelled, for LocalTalk: [psc.md](psc.md)), Ethernet
-beyond the emulator's AppleTalk network (no host network bridge: the cable carries EtherTalk to the
-built-in AppleTalk servers only), and the 660AV's NuBus adapter (its slot).  The DSP3210 **is** modelled — a live core
-executing Apple's RTM kernel out of the ROM ([dsp.md](dsp.md)) — as is the
-Singer sound datapath in both directions ([singer.md](singer.md):
-`machine.board.psc.sound` with the golden-WAV capture sink, and `machine.board.psc.sound.audioin`,
-the emulator's first microphone surface).  Video *input* is modelled — the
-digitizer, its capture path and the browser webcam feed are
-[vdc.md](vdc.md).  Sound output is not mute: the boot chime and Singer
-output play through `audio_out`.
+Not modelled: GeoPort serial receive DMA (transmit DMA is, for LocalTalk:
+[psc.md](psc.md)); Ethernet beyond the emulator's AppleTalk network (the
+cable carries EtherTalk to the built-in AppleTalk servers only); the
+660AV's NuBus adapter slot, because a profile's slot table is static and
+the adapter's presence (`muni_present`) would need a per-option slot table;
+the DSP's external-memory wait states ([dsp.md](dsp.md) §3.1).
+
+## 8. See also
+
+- [psc.md](psc.md), [civic.md](civic.md), [singer.md](singer.md),
+  [dsp.md](dsp.md), [vdc.md](vdc.md), [enet.md](enet.md)
+- [core/peripherals/cuda.md](../../core/peripherals/cuda.md),
+  [core/peripherals/new_age.md](../../core/peripherals/new_age.md)
+- [mcu.md](../mcu/mcu.md) — the 040 Quadras before the AV generation

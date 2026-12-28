@@ -229,24 +229,11 @@ int macio_obj_ipl(void *ctx) {
     return pic_line(obj_macio(ctx)) ? 1 : 0;
 }
 
-#define MACIO_U32_ATTR(NAME, EXPR)                                                                                     \
-    value_t macio_attr_##NAME(struct object *self, const member_t *mem) {                                              \
-        (void)mem;                                                                                                     \
-        const macio_t *m = obj_macio(object_data(self));                                                               \
-        value_t v = val_uint(4, (EXPR));                                                                               \
-        v.flags |= VFLAG_HEX;                                                                                          \
-        return v;                                                                                                      \
-    }
-
-MACIO_U32_ATTR(events, m->pic[0].events)
-MACIO_U32_ATTR(levels, m->pic[0].levels)
-MACIO_U32_ATTR(mask, m->pic[0].mask)
-MACIO_U32_ATTR(latch, m->pic[0].latch)
-MACIO_U32_ATTR(events2, m->pic[1].events)
-MACIO_U32_ATTR(levels2, m->pic[1].levels)
-MACIO_U32_ATTR(mask2, m->pic[1].mask)
-MACIO_U32_ATTR(latch2, m->pic[1].latch)
-MACIO_U32_ATTR(active2, macio_pic_request(m, 1))
+// Bank 2's sources requesting the CPU line
+value_t macio_attr_active2(struct object *self, const member_t *mem) {
+    (void)mem;
+    return val_hex(4, macio_pic_request(obj_macio(object_data(self)), 1));
+}
 
 value_t macio_attr_clear_mode(struct object *self, const member_t *mem) {
     (void)mem;
@@ -444,10 +431,7 @@ static void *dbdma_build_construct(struct object *self, const void *params, conf
     (void)cfg;
     return dbdma_init(*(const int *)params);
 }
-static void dbdma_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    dbdma_delete(state);
-}
+OBJECT_DESTROY_WITH(dbdma_build_destroy, dbdma_t, dbdma_delete)
 const object_build_ops_t macio_dbdma_build = {.construct = dbdma_build_construct, .destroy = dbdma_build_destroy};
 
 // --- The SWIM3 cell ----------------------------------------------------------

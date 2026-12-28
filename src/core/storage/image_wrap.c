@@ -153,20 +153,20 @@ static bool sniff(image_t *image, uint64_t offset, uint8_t *buf, size_t size) {
 
 int image_wrap_apply(image_t *image, const image_wrap_params_t *p) {
     if (!image || !p || image->wrap_prefix || image->block_size != BLK)
-        return -1;
+        return -EINVAL;
     if (p->kind != IMAGE_WRAP_BARE && p->kind != IMAGE_WRAP_DRIVERLESS)
-        return -1;
+        return -EINVAL;
     // The parameters must fit the storage they are laid over: a recorded
     // medium's are checked against the image it was built as.
     uint64_t storage_blocks = image->raw_size / BLK;
     if (p->base % BLK || p->volume_blocks < 3 || p->base / BLK > storage_blocks ||
         p->volume_blocks > storage_blocks - p->base / BLK)
-        return -1;
+        return -EINVAL;
     if (p->volume_blocks > IMAGE_WRAP_MAX_VOLUME_BLOCKS)
-        return -1; // the driver could not address it (IMAGE_WRAP_MAX_VOLUME_BLOCKS)
+        return -EINVAL; // the driver could not address it (IMAGE_WRAP_MAX_VOLUME_BLOCKS)
     uint8_t *prefix = (uint8_t *)malloc((size_t)IMAGE_WRAP_PREFIX_BLOCKS * BLK);
     if (!prefix)
-        return -1;
+        return -ENOMEM;
     image_wrap_build_prefix_boot(prefix, p->volume_blocks, build_id_get(), p->has_entry ? p->hfs_entry : NULL);
     image->wrap_params = *p;
     image->wrap_prefix = prefix;
@@ -184,7 +184,7 @@ int image_wrap_volume(image_t *image) {
     size_t head_len = (size_t)(total_blocks < SNIFF_BLOCKS ? total_blocks : SNIFF_BLOCKS) * BLK;
     uint8_t *head = (uint8_t *)malloc(head_len);
     if (!head)
-        return -1;
+        return -ENOMEM;
     image_wrap_params_t p = {.kind = IMAGE_WRAP_NONE};
     uint64_t start = 0, blocks = 0;
     if (sniff(image, 0, head, head_len)) {
@@ -215,12 +215,12 @@ int image_wrap_volume(image_t *image) {
                    image->filename ? image->filename : "?", (unsigned long long)(blocks >> 11));
         LOG(1, "not wrapping %s: %llu blocks, past the driver's 32-bit byte range",
             image->filename ? image->filename : "?", (unsigned long long)blocks);
-        return -1;
+        return -EINVAL;
     }
     p.base = (uint64_t)start * BLK;
     p.volume_blocks = blocks;
     if (image_wrap_apply(image, &p) != 0)
-        return -1;
+        return -EINVAL;
     if (p.kind == IMAGE_WRAP_BARE)
         LOG(2, "wrapped bare volume %s: %u-block partition map + GSDisk driver in front of %llu blocks",
             image->filename ? image->filename : "?", IMAGE_WRAP_PREFIX_BLOCKS, (unsigned long long)blocks);

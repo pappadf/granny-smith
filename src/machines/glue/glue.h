@@ -111,7 +111,7 @@ typedef struct glue_board {
     // the VIA's shift register directly at each port-B ST transition,
     // because in mode 7 the ADB transceiver clocks the shift, not the VIA's
     // internal timer, and the ROM's SR writes during interrupt handling would
-    // fire it spuriously (BUG-004).  VIA2's goes to a receiver that ignores
+    // fire it spuriously.  VIA2's goes to a receiver that ignores
     // it (m68k_board_sr_ignored): with nothing on the far end a mode-7
     // shift-out times differently (via.c).
     void (*via1_pa)(void *context, uint8_t level, uint8_t changed);

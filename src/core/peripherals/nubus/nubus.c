@@ -54,7 +54,7 @@ extern const nubus_card_kind_t display_card_24ac_kind; // cards/display_card_24a
 extern const nubus_card_kind_t display_card_824gc_kind; // cards/display_card_824gc.c
 extern const nubus_card_kind_t mac_ii_video_card_kind; // cards/mac_ii_video_card.c
 
-static const nubus_card_kind_t *const g_card_registry[] = {
+static const nubus_card_kind_t *const s_card_registry[] = {
     &builtin_se30_video_kind, // one kind per line
     &mdc_8_24_kind,
     &builtin_rbv_video_kind,
@@ -66,11 +66,11 @@ static const nubus_card_kind_t *const g_card_registry[] = {
 };
 
 const nubus_card_kind_t *const *nubus_card_registry(void) {
-    return g_card_registry;
+    return s_card_registry;
 }
 
 const nubus_card_kind_t *nubus_card_find(const char *id) {
-    return card_registry_find((const void *const *)g_card_registry, id);
+    return card_registry_find((const void *const *)s_card_registry, id);
 }
 
 // Parse "monitor_Nbpp" against a kind's monitor catalogue -- see card.h.
@@ -118,7 +118,7 @@ bool nubus_monitor_mode_lookup(const nubus_monitor_t *list, const char *id, cons
 }
 
 const char *nubus_card_suggest(const char *id) {
-    return card_registry_suggest((const void *const *)g_card_registry, id);
+    return card_registry_suggest((const void *const *)s_card_registry, id);
 }
 
 // Parse a "WxHxD" custom-mode spec into width/height/depth.  Returns true
@@ -737,12 +737,10 @@ void nubus_reset_cards(config_t *cfg) {
 // It also owns HOW the line reaches the CPU, including converting the slot
 // number into whatever its controller numbers sources by.
 //
-// No aggregate of which slots are asserting is kept here, deliberately.  It
-// used to be: a `slot_irq_mask` here computed an `umbrella_edge` passed down
-// to the chipset.  That was wrong, because only the chipset can see the
-// non-NuBus contributors to /SLOTIRQ -- the SE/30's built-in video, the MCU's
-// DAFB on PA6 and SONIC on PA0 -- so a bus-side OR was always a partial one.
-// Do not bring it back as an edge source: the chipset owns the OR.
+// No aggregate of which slots are asserting is kept here, deliberately: only
+// the chipset can see the non-NuBus contributors to /SLOTIRQ -- the SE/30's
+// built-in video, the MCU's DAFB on PA6 and SONIC on PA0 -- so a bus-side OR
+// would always be a partial one.  The chipset owns the OR.
 void nubus_assert_irq(nubus_card_t *card) {
     if (!card)
         return;

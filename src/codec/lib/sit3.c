@@ -3,7 +3,7 @@
 
 // sit3.c
 // StuffIt method 3: static Huffman (see codec.h).  Format notes:
-// src/peeler/docs/sit3.md.
+// docs/reference/formats/stuffit-method3.md.
 //
 // An MSB-first bit stream that starts with the code tree, serialized in
 // pre-order -- bit 1: a leaf, followed by its 8-bit symbol; bit 0: an inner

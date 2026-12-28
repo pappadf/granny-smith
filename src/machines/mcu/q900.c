@@ -144,7 +144,7 @@ void q900_wire(mcu_board_state_t *st) {
 // its own 64 MB decode window: the totals up to 64 MB Apple documents at
 // launch, then 128 / 192 / 256 MB with 16 MB SIMMs.  The ceiling is the
 // board's (sixteen 16 MB SIMMs), not the launch-era 64 MB figure, and the
-// Q950 shares it -- same Eclipse board (#184).
+// Q950 shares it -- same Eclipse board.
 const uint32_t q900_ram_options_kb[] = {4096,  8192,  12288, 16384, 20480,  24576,  28672,  32768, 36864,
                                         40960, 49152, 53248, 65536, 131072, 196608, 262144, 0};
 

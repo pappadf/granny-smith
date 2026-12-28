@@ -4,7 +4,7 @@ This document describes the test architecture for Granny Smith. The project uses
 three test tiers: native C unit tests, native C integration tests (headless
 emulator), and browser-based end-to-end tests (Playwright).
 
-## Quick Reference
+## 1. Quick Reference
 
 | Tier | Command | In CI | Test data |
 |------|---------|-------|-----------|
@@ -24,7 +24,7 @@ there. Locally, `-j$(nproc)` works for every tier.
 Test data is fetched via `scripts/fetch-test-data.sh` (requires
 `GS_TEST_DATA_TOKEN`). See [TEST_DATA.md](TEST_DATA.md).
 
-## Directory Layout
+## 2. Directory Layout
 
 ```
 tests/
@@ -59,7 +59,7 @@ and [tests/e2e/README.md](../../tests/e2e/README.md) annotates every e2e spec.
 
 ---
 
-## Unit Tests
+## 3. Unit Tests
 
 Each suite under `tests/unit/suites/` is one native binary that compiles only
 the emulator sources it tests and links stubs for everything else. A suite
@@ -88,13 +88,13 @@ switch.
 
 ---
 
-## Integration Tests
+## 4. Integration Tests
 
 Integration tests exercise the full emulator in headless mode (native binary,
 no browser). Each test has a `config.mk` (ROM/disk paths, arguments) and a
 `test.lua` (a Lua script that drives the emulator and asserts).
 
-### Running Integration Tests
+### 4.1 Running Integration Tests
 
 ```bash
 make integration-test               # Build headless + run all
@@ -125,7 +125,7 @@ files there, so nothing ever writes into `tests/data` and independent
 tests can run concurrently. The per-test runner logic lives in
 `scripts/run-integration-test.sh`.
 
-### Tiers
+### 4.2 Tiers
 
 Each `config.mk` declares a `TEST_TIER`: `unit` (zero/near-zero guest
 cycles, seconds for the whole tier), `matrix` (per-machine boot suites —
@@ -144,7 +144,7 @@ the ANS through the unit tier's `ans-pci-slots` and
 `ans-machine-restart`, and PDM and TNT through their own short runs
 (`nightly.yml`).
 
-### Suites and the shared script library
+### 4.3 Suites and the shared script library
 
 Machine families are covered by *suite* directories (`suite-plus`,
 `suite-compact`, `suite-se30`, `suite-iicx`, `suite-iici`, `suite-v8`,
@@ -312,7 +312,7 @@ screen; the absolute value alone would have been merely suggestive.
 Neither script changes how goldens are compared. Matching is byte-exact via
 `machine.screen.match`, with no tolerance and no fuzzy comparison anywhere.
 
-### Checkpoint fixtures
+### 4.4 Checkpoint fixtures
 
 Some tests start where another test has already been: `gossamer-checkpoint`
 restores the 6 G mid-boot point `suite-gossamer`'s g3dt row passes through.
@@ -345,7 +345,7 @@ checkpoint:
   sibling's Quake launch until CI showed exactly that: ~460 + ~260 s on one
   shard set the run's floor.  It now saves and restores the launch itself.)
 
-### What CI runs
+### 4.5 What CI runs
 
 | Trigger | Runs |
 |---|---|
@@ -362,7 +362,7 @@ same fixtures, skip report and summary), and `test-valgrind-<name>` is
 `test-<name>` wrapped; neither appends to `durations.jsonl`, whose times
 feed `test-weights.json`.
 
-### CPU performance benchmarks
+### 4.6 CPU performance benchmarks
 
 The `@@PERF` contract below counts *guest* instructions: it catches the
 emulated machine taking a different path, not the emulator getting slower.
@@ -370,7 +370,7 @@ How much *host* work each guest instruction costs is measured separately, by
 the CPU benchmarks in `tests/bench/` and `scripts/bench/`, described in
 [BENCHMARKS.md](BENCHMARKS.md).
 
-### Coverage and performance contracts
+### 4.7 Coverage and performance contracts
 
 Two committed files gate the suite as a whole, and they have deliberately
 different semantics:
@@ -406,7 +406,7 @@ spend is deterministic per build, so a band violation is a real change,
 not flake — absorb legitimate ones with a reviewed
 `scripts/gen-baselines.py` diff in the PR that caused them.
 
-### Writing a New Integration Test
+### 4.8 Writing a New Integration Test
 
 1. Create `tests/integration/foo/` with `config.mk` and `test.lua`.
 2. `config.mk` sets `TEST_ROM`, `TEST_ARGS`, `TEST_TIER`, and optionally
@@ -423,7 +423,7 @@ not flake — absorb legitimate ones with a reviewed
 
 ---
 
-## End-to-End Tests (Playwright)
+## 5. End-to-End Tests (Playwright)
 
 Browser-based tests that exercise the full WASM emulator through the **web2**
 UI (`app/web2/`) in Chromium. Specs live under `tests/e2e/web2-specs/`; the
@@ -433,7 +433,7 @@ one shared helper is `tests/e2e/helpers/web2-fs.ts`. See
 > The legacy web UI and its `tests/e2e/specs/**` suite were retired; unique
 > coverage moved here or into the headless integration tests above.
 
-### Specs
+### 5.1 Specs
 
 [tests/e2e/README.md](../../tests/e2e/README.md) lists every spec under
 `tests/e2e/web2-specs/` with what it tests; the Hygiene workflow
@@ -444,7 +444,7 @@ smoke, no data) and `playwright.webkit-local.config.ts`, which runs
 `web2-specs/upload.spec.ts` on WebKit (macOS only: Linux WebKitGTK has no
 OPFS).
 
-### Running E2E Tests
+### 5.2 Running E2E Tests
 
 ```bash
 make ui2-e2e                        # Build + run the functional web2 suite (alias: make e2e-test)
@@ -459,7 +459,7 @@ npx --prefix tests/e2e playwright test --config=tests/e2e/playwright.web2.config
 
 The config's `webServer` block builds + serves `app/web2/dist` automatically.
 
-### Prerequisites
+### 5.3 Prerequisites
 
 ```bash
 cd tests/e2e && npm ci
@@ -467,13 +467,13 @@ npx playwright install --with-deps chromium
 ./scripts/fetch-test-data.sh        # functional specs boot real machines
 ```
 
-### Baselines
+### 5.4 Baselines
 
 Playwright `toMatchSnapshot` baselines live in `<spec>.ts-snapshots/` beside
 the spec. Regenerate with `--update-snapshots`. Raw-framebuffer pixel oracles
 live in the headless integration tests, not here.
 
-### Writing a New E2E Spec
+### 5.5 Writing a New E2E Spec
 
 1. Add `tests/e2e/web2-specs/foo.spec.ts`.
 2. Import `test` from `helpers/test.ts` (Playwright's, with every
@@ -494,7 +494,7 @@ live in the headless integration tests, not here.
    see `tests/e2e/README.md`), not by typing into the Terminal.
 4. Run: `npx --prefix tests/e2e playwright test --config=tests/e2e/playwright.web2.config.ts foo`
 
-### Debugging E2E Failures
+### 5.6 Debugging E2E Failures
 
 - Traces: `npx playwright show-trace tests/e2e/test-results/<test>/trace.zip`
 - Screenshots/artifacts land under `tests/e2e/test-results/<test>-<project>/`

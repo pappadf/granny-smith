@@ -445,6 +445,9 @@ static bool autopoll_addr_enabled(uint16_t mask, uint8_t addr) {
     return mask == 0 || (mask & (1u << addr)) != 0;
 }
 
+// What autopoll_first_with_data returns when no address has data.
+#define ADB_ADDR_NONE (-1)
+
 // The first address from `first` round that may be polled under `mask` and
 // has data, or -1.
 static int autopoll_first_with_data(const adb_t *adb, uint16_t mask, uint8_t first) {
@@ -453,7 +456,7 @@ static int autopoll_first_with_data(const adb_t *adb, uint16_t mask, uint8_t fir
         if (autopoll_addr_enabled(mask, addr) && adb_device_has_data(adb, addr))
             return addr;
     }
-    return -1;
+    return ADB_ADDR_NONE;
 }
 
 // Which address an auto-poll would hear from now, or -1.

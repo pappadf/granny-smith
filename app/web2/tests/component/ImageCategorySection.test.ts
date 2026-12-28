@@ -121,7 +121,7 @@ describe('ImageCategorySection — rename and delete', () => {
   const click = (items: HTMLElement[], label: string) =>
     fireEvent.click(items.find((e) => e.textContent?.trim() === label)!);
 
-  // S1018-02: a rename or delete under a running machine made every later
+  // A rename or delete under a running machine would make every later
   // checkpoint, Save State and Resume fail.
   // The items are greyed, with the reason, so the refusal is seen before a
   // click (decision 8).
@@ -143,7 +143,7 @@ describe('ImageCategorySection — rename and delete', () => {
     }
   });
 
-  // S1018-70: a name another image has is refused under the field.
+  // A name another image has is refused under the field.
   it('refuses a name another image already has', async () => {
     await click(await menuFor('Disk_Tools.dsk'), 'Rename');
     await waitFor(() => expect(dialogs.current?.kind).toBe('text'));
@@ -154,8 +154,8 @@ describe('ImageCategorySection — rename and delete', () => {
   });
 });
 
-// S1018-03: Eject of a floppy the Mac is using lost its unsaved writes
-// without a word.  It asks first, and ejects only when confirmed.
+// Eject of a floppy the Mac is using would lose its unsaved writes, so it
+// asks first, and ejects only when confirmed.
 describe('ImageCategorySection — eject of a floppy in use', () => {
   const where = { kind: 'fd', bay: 'machine.floppy.drive[0]', drive: 0 } as const;
   beforeEach(() => {
@@ -190,7 +190,7 @@ describe('ImageCategorySection — eject of a floppy in use', () => {
     }
   });
 
-  // E4-10 #16: the question spoke of the Mac and ⌘E on a Lisa.
+  // The question speaks of the Lisa on a Lisa, not of the Mac and ⌘E.
   it('on a Lisa, speaks of the Lisa, not the Mac and ⌘E', async () => {
     machine.status = 'running';
     machine.mmuKind = 'lisa_segment';
@@ -216,7 +216,7 @@ describe('ImageCategorySection — eject of a floppy in use', () => {
   });
 });
 
-// E4-10 #17: a medium a drive holds from outside the store (a floppy or CD
+// A medium a drive holds from outside the store (a floppy or CD
 // inserted from an archive in /opfs/upload) is listed, to be ejected here.
 describe('ImageCategorySection — media from outside the store', () => {
   it('lists what a drive holds from elsewhere, with Eject only', async () => {
@@ -233,7 +233,7 @@ describe('ImageCategorySection — media from outside the store', () => {
   });
 });
 
-// E4-10 #12: the core's refusal names the bay and a SCSI command.
+// The core's refusal names the bay and a SCSI command.
 describe('ejectRefusalText', () => {
   it('says a locked disc in words', async () => {
     const { ejectRefusalText } = await vi.importActual<typeof import('@/bus/media')>('@/bus/media');

@@ -11,19 +11,15 @@
 #
 # RAM axis (options 4/8/16/32/64/128 MB): the rows spread 8/16/32 MB.
 # 8 MB is deliberately only on the ROM-only chime row and on the
-# iifx-8m MILESTONE row, because booting the IIfx at 8 MB is a known
-# emulator defect — iifx-boot/config.mk used to pin 16 MB with the note
-# "ram=8192 currently regresses the boot (stalls in POST at $40843F96)",
-# tracked by nothing. This suite turns that into a tracked, run-not-fatal
-# row.
+# iifx-8m row, which pins the IIfx's smallest two-bank RAM option.
 #
 # NOT covered here: paired 24-bit/32-bit rows. The addressing mode is
 # PRAM-selected on a clean-ROM machine, but the selector byte is still
-# unidentified — measured 2026-07-28, seeding MMFlags (PRAM $8A, pram.md
-# §4.3) to $80/$00 leaves the IIfx booting 7.0.1 in 24-bit either way,
-# so that byte is ruled out. The declared 32-bit IIfx cell stays in
-# matrix-targets.json marked `blocked` so the debt keeps reporting;
-# 32-bit coverage meanwhile comes from the IIci and Q950 7.6 rows, where
+# unidentified — seeding MMFlags (PRAM $8A, pram.md §4.3) to $80/$00
+# leaves the IIfx booting 7.0.1 in 24-bit either way, so that byte is
+# ruled out. The declared 32-bit IIfx cell is in matrix-targets.json
+# marked `blocked` so the debt keeps reporting; 32-bit coverage comes
+# from the IIci and Q950 7.6 rows, where
 # the System selects it itself.
 #
 #   make test-suite-iifx

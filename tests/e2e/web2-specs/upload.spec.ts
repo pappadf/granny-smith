@@ -1,37 +1,24 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// Upload regression guard, against the local build served with real COOP/COEP
+// Uploads, against the local build served with real COOP/COEP
 // headers (so the engine is cross-origin isolated and the WASM module boots
 // without the coi-serviceworker).  Runs on Chromium in the main suite; on
 // macOS, playwright.webkit-local.config.ts runs it on WebKit, the Safari
 // engine (Linux WebKitGTK has no OPFS, so it skips there).
 //
-// Reported (Safari): the first attempt to upload a ROM/vROM failed with the
-// toast "Upload failed: <name>" and this console error:
+// Staging never uses FileSystemFileHandle.createWritable() on the main
+// thread: Safari's OPFS rejects it ("UnknownError: The operation failed for
+// an unknown transient reason"), and on Chromium the worker cannot see a
+// main-thread write and the file strands in /opfs/upload.  bus/upload.ts::
+// stageUpload streams the file in slices, so nothing buffers the whole
+// thing (any size, including large CD-ROM/HD images), and the page only
+// copies each chunk into the core's transfer window for the emulator thread
+// to write (files.xfer_write, bus/xfer.ts): Module.FS calls on the page's
+// thread would busy-wait for WasmFS's OPFS thread, which WebKit serves
+// through the page's thread — a deadlock.
 //
-//   upload: OPFS write failed
-//   UnknownError: The operation failed for an unknown transient reason
-//                 (e.g. out of memory).
-//
-// Root cause: bus/opfs.ts::writeToOPFS staged the upload with
-// FileSystemFileHandle.createWritable() ON THE MAIN THREAD, then persisted with a
-// worker-side files.cp. Safari's OPFS rejects main-thread createWritable()
-// ("UnknownError"); on Chromium the worker couldn't see the main-thread write
-// and stranded the file in /opfs/upload.
-//
-// Fix: bus/upload.ts::stageUpload streams the staging write through WasmFS,
-// slicing the file so nothing buffers the whole thing (any size, including
-// large CD-ROM/HD images).  A second Safari failure followed: the page hung
-// outright on upload.  The Module.FS calls ran ON the page's thread, which
-// busy-waits for WasmFS's OPFS thread -- and WebKit serves a worker's OPFS
-// request through the page's thread, so they deadlocked.  The page now only
-// copies each chunk into the core's transfer window and the emulator thread
-// writes it (files.xfer_write, bus/xfer.ts).
-//
-// These tests assert uploads succeed, so they FAIL if the bug returns. On
-// Chromium they PASS with the fix (before it, they failed — stranded in
-// /opfs/upload). Playwright's Linux WebKitGTK has NO OPFS
+// These tests assert uploads succeed. Playwright's Linux WebKitGTK has NO OPFS
 // (navigator.storage.getDirectory is undefined), so the webkit project SKIPS
 // here — run on macOS to cover Safari.
 

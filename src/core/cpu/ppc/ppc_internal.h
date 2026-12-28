@@ -704,11 +704,12 @@ static inline void ppc_fe_enable_check(ppc_t *p, uint32_t old_msr) {
 }
 
 // Scalar access gate shared by the CHKA_LD/CHKA_ST macros (ppc_run.c):
-// per-model alignment rules plus translation.  Returns -1 when an
-// exception was raised (abandon), 0 to proceed with a normal access at
+// per-model alignment rules plus translation.  Returns PPC_GATE_EXCEPTION
+// when an exception was raised (abandon), 0 to proceed with a normal access at
 // *addr, +1 when the access was completed byte-wise here — the 604's
 // hardware-split page-crossing case (604UM §4.5.6): loads deliver the raw
 // big-endian value via *val, stores consumed it.
+#define PPC_GATE_EXCEPTION (-1)
 int ppc_scalar_gate(ppc_t *p, uint32_t iw, uint32_t *addr, uint32_t size, bool store, uint64_t *val);
 
 // The gate's common case, inline at every load and store: a naturally
@@ -717,7 +718,7 @@ int ppc_scalar_gate(ppc_t *p, uint32_t iw, uint32_t *addr, uint32_t size, bool s
 // remains (the inline ppc_dxlate).  Everything else takes the full gate.
 static inline int ppc_scalar_gate_inl(ppc_t *p, uint32_t iw, uint32_t *addr, uint32_t size, bool store, uint64_t *val) {
     if (__builtin_expect(((*addr & (size - 1u)) | (p->msr & PPC_MSR_LE)) == 0, 1))
-        return ppc_dxlate(p, iw, addr, store) ? -1 : 0;
+        return ppc_dxlate(p, iw, addr, store) ? PPC_GATE_EXCEPTION : 0;
     return ppc_scalar_gate(p, iw, addr, size, store, val);
 }
 
@@ -734,7 +735,7 @@ static inline int ppc_scalar_gate_int_inl(ppc_t *p, uint32_t iw, uint32_t *addr,
     uint32_t ea = *addr;
     if (__builtin_expect(!(p->msr & PPC_MSR_LE), 1) &&
         __builtin_expect(!(ea & (size - 1u)) || (ppc_is_604(p) && (ea & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size), 1))
-        return ppc_dxlate(p, iw, addr, store) ? -1 : 0;
+        return ppc_dxlate(p, iw, addr, store) ? PPC_GATE_EXCEPTION : 0;
     return ppc_scalar_gate(p, iw, addr, size, store, val);
 }
 

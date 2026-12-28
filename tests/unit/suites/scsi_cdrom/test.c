@@ -3,15 +3,13 @@
 //
 // CD-ROM transfer-size tests for the SCSI target stack.
 //
-// Guards a bug that only a CD-ROM can reach.  READ(6) carries an 8-bit
-// transfer length (0 meaning 256 blocks), and run_cmd used to reject any
-// request whose byte count exceeded BUF_LIMIT (256 * 512) with CHECK
-// CONDITION.  At a hard disk's 512-byte blocks that ceiling is exactly the
-// most a READ(6) can ask for, so no HD access ever reaches it — but a CD-ROM's
-// blocks are 2048 bytes, so the same block count is four times larger and any
-// READ(6) of more than 64 blocks was refused.  Booting System 7.5.3 from a
-// pressed Apple CD died on `lba=2531 tl=124`, a 248 KB read, and the System
-// reported the refused read as "Not enough memory is available".
+// A limit only a CD-ROM can reach.  READ(6) carries an 8-bit transfer length
+// (0 meaning 256 blocks).  BUF_LIMIT (256 * 512) is exactly the most a READ(6)
+// can ask for at a hard disk's 512-byte blocks — but a CD-ROM's blocks are
+// 2048 bytes, so the same block count is four times larger, and a READ(6) of
+// more than 64 blocks must not be refused.  Booting System 7.5.3 from a
+// pressed Apple CD reads `lba=2531 tl=124`, a 248 KB read, and the System
+// reports a refused read as "Not enough memory is available".
 //
 // Every image in gs-test-data is mastered at 512 bytes/block, so no
 // integration row can reach this; hence a unit test.  It drives the real
@@ -162,8 +160,8 @@ static size_t read6(scsi_t *scsi, uint32_t lba, uint8_t tl, uint8_t first[4]) {
     return n;
 }
 
-// 64 blocks * 2048 = 131072 — exactly BUF_LIMIT, the largest read that
-// succeeded even before the fix.  Pins the boundary from below.
+// 64 blocks * 2048 = 131072 — exactly BUF_LIMIT.  Pins the boundary from
+// below.
 // A configuration's CD-ROM drive is built with its bus: the machine's drive
 // model, empty, at its target from power-on -- nothing seats it afterwards.
 TEST(cd_drive_is_built_with_the_bus) {
@@ -189,8 +187,8 @@ TEST(read6_at_buf_limit) {
     scsi_delete(scsi);
 }
 
-// The regression: 124 blocks * 2048 = 253952, just under 2x BUF_LIMIT.  This
-// is the exact request the 7.5.3 CD boot died on.
+// 124 blocks * 2048 = 253952, just under 2x BUF_LIMIT.  This is the exact
+// request the 7.5.3 CD boot makes.
 TEST(read6_over_buf_limit_cdrom) {
     scsi_t *scsi = attach_disc();
     uint8_t first[4] = {0};
@@ -343,10 +341,9 @@ TEST(unit_attention_on_insert_reports_caddy_inserted) {
     scsi_delete(scsi);
 }
 
-// The bug: eject staged UNIT ATTENTION / 0x3A, and the gate then overwrote it
-// with 0x28 -- telling a guest that had just ejected a disc that one had
-// arrived.  Removal now raises no unit attention at all, and the empty bay is
-// reported as the persistent NOT READY condition the drive actually uses.
+// Removal raises no unit attention at all (0x28 would tell a guest that had
+// just ejected a disc that one had arrived), and the empty bay is reported
+// as the persistent NOT READY condition the drive actually uses.
 TEST(eject_reports_not_ready_not_media_arrived) {
     scsi_t *scsi = attach_disc();
 
@@ -446,9 +443,9 @@ TEST(inquiry_does_not_clear_unit_attention) {
 // command has been issued, a request to eject the disc will be terminated with
 // a CHECK CONDITION status.  The sense key will be set to ILLEGAL REQUEST, and
 // the additional sense code set to PREVENT BIT SET", which its ILLEGAL REQUEST
-// (5h) table numbers 0x80.  The old code reported 0x3A MEDIUM NOT PRESENT --
-// "the drive is empty" -- which is the opposite of the truth and a reason for a
-// driver to stop retrying.  SCSI-2's 0x53/0x02 is a different vocabulary and
+// (5h) table numbers 0x80.  0x3A MEDIUM NOT PRESENT -- "the drive is empty" --
+// would be the opposite of the truth and a reason for a driver to stop
+// retrying.  SCSI-2's 0x53/0x02 is a different vocabulary and
 // appears nowhere in this drive's tables.
 
 // PREVENT/ALLOW MEDIUM REMOVAL: CDB byte 4 bit 0 is the prevent bit.
@@ -498,7 +495,7 @@ TEST(host_eject_honours_the_guest_lock) {
     scsi_t *scsi = attach_disc();
 
     ASSERT_EQ_INT(prevent_allow(scsi, true), scsi_status);
-    ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), -2); // refused, not -1 or 1
+    ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), -EBUSY); // refused, not -EINVAL or 1
     ASSERT_TRUE(scsi_device_medium_present(scsi, TARGET));
 
     // And the refusal is the lock, not a broken host path: ALLOW frees it.
@@ -514,9 +511,9 @@ TEST(host_eject_honours_the_guest_lock) {
 TEST(host_eject_return_codes_are_distinct) {
     scsi_t *scsi = attach_disc();
 
-    ASSERT_EQ_INT(scsi_eject_device(scsi, 7), -1); // 7 is the initiator
-    ASSERT_EQ_INT(scsi_eject_device(scsi, -1), -1); // out of range
-    ASSERT_EQ_INT(scsi_eject_device(NULL, TARGET), -1);
+    ASSERT_EQ_INT(scsi_eject_device(scsi, 7), -EINVAL); // 7 is the initiator
+    ASSERT_EQ_INT(scsi_eject_device(scsi, -1), -EINVAL); // out of range
+    ASSERT_EQ_INT(scsi_eject_device(NULL, TARGET), -EINVAL);
     ASSERT_EQ_INT(scsi_eject_device(scsi, 1), 0); // a slot with no device
 
     ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), 1); // the real thing
@@ -545,7 +542,7 @@ TEST(eject_leaves_no_locked_empty_drive) {
 // drive being in the ready condition [the] command will be terminated with a
 // CHECK CONDITION status.  The sense key will be set to NOT READY."  The ready
 // condition is a caddy inserted with its TOC recovered (S4.1.4).  Locking an
-// empty drive used to be accepted, which then made the next inserted disc
+// empty drive is refused: accepted, it would make the next inserted disc
 // unejectable for no reason the guest could see.
 TEST(prevent_on_empty_drive_is_refused) {
     scsi_t *scsi = attach_disc();
@@ -593,13 +590,13 @@ TEST(allow_on_empty_drive_is_accepted) {
 // data shall be transferred.  This condition shall not be considered as an
 // error."
 //
-// Four different behaviours used to share this subsystem: five CD-ROM handlers
-// sent the WHOLE response on zero, REQUEST SENSE substituted 18, INQUIRY
-// substituted 36, and only the HD MODE SENSE path sent nothing.
+// Zero is not the WHOLE response, nor a default (18 for REQUEST SENSE, 36 for
+// INQUIRY).
 //
-// The consequence was not a wrong byte count but a stuck bus.  A handler that
-// armed DATA IN with bytes the initiator never allocated for left the bus
-// there: every exit from DATA IN is guarded by buf.size == 0, so a phase full
+// The consequence would not be a wrong byte count but a stuck bus.  A
+// handler that armed DATA IN with bytes the initiator never allocated for
+// would leave the bus there: every exit from DATA IN is guarded by
+// buf.size == 0, so a phase full
 // of undrained bytes does not leave on its own.  These tests therefore assert
 // the PHASE, not just the length -- a zero-allocation command must land in
 // STATUS with no data phase at all.
@@ -830,9 +827,9 @@ TEST(mode_sense_all_pages_is_exactly_the_buffer_size) {
 }
 
 // Two bytes of the mode parameter header are written by nobody -- medium type
-// and the device-specific parameter -- and used to be zeroed only as a side
-// effect of a 131072-byte memset over the transfer buffer.  A scratch buffer
-// zeroes them instead; this checks they are still zero, and that the block
+// and the device-specific parameter -- and a scratch buffer zeroes them (not
+// a side effect of a memset over the transfer buffer); this checks they are
+// zero, and that the block
 // descriptor length beside them is right.
 TEST(mode_sense_header_reserved_bytes_are_zero) {
     scsi_t *scsi = attach_disc();
@@ -874,9 +871,8 @@ TEST(mode_sense_does_not_leak_a_previous_response) {
 // terminated with a CHECK CONDITION status.  The sense key will be set to
 // ILLEGAL REQUEST and the additional sense code set to ILLEGAL VALUE IN CDB."
 //
-// This used to answer GOOD with a header and no page, under a comment claiming
-// that was "like real hardware".  A host told everything went well then parses
-// whatever its own buffer held.
+// GOOD with a header and no page would tell the host everything went well,
+// and it would parse whatever its own buffer held.
 TEST(mode_sense_unimplemented_page_is_refused) {
     scsi_t *scsi = attach_disc();
     uint8_t r[0xF0];
@@ -937,8 +933,8 @@ static size_t issue_cdb10(scsi_t *scsi, const uint8_t cdb[10], uint8_t *out, siz
 
 // READ TOC's MSF bit (byte 1 bit 1).  CDU-541 S5.2.24: "the format of the CD
 // Address is determined by the MSF bit in the CDB"; X3.131-1994 Table 237 gives
-// the field as reserved / M / S / F.  It used to be ignored, so a driver asking
-// for MSF got an LBA and read it as minutes, seconds and frames.
+// the field as reserved / M / S / F, so a driver asking for MSF does not get
+// an LBA and read it as minutes, seconds and frames.
 //
 // LBA 0 is 00:02:00 -- the Red Book two-second lead-in, 150 frames at 75 fps.
 TEST(read_toc_honours_the_msf_bit) {
@@ -1251,9 +1247,9 @@ TEST(read_toc_msf_counts_frames_not_logical_blocks) {
     scsi_delete(scsi);
 }
 
-// A length the drive has never offered.  This used to be accepted silently --
-// GOOD status, block size unchanged -- which tells the guest the switch
-// happened and then serves it sectors of the old size.
+// A length the drive has never offered is refused: GOOD status with the
+// block size unchanged would tell the guest the switch happened and then
+// serve it sectors of the old size.
 TEST(mode_select_refuses_a_block_length_the_drive_does_not_have) {
     scsi_t *scsi = attach_disc();
     ASSERT_EQ_INT(mode_select_block_len(scsi, 777), STATUS_CHECK_CONDITION);
@@ -1351,8 +1347,7 @@ TEST(every_drive_model_is_found_by_id_and_identity) {
     ASSERT_TRUE(scsi_cd_drive_by_identity("MATSHITA", "CD-ROM CR-8005A ", "4.0i") == &scsi_cd_drive_applecd_600i);
 }
 
-// The AppleCD SC Plus answers exactly as every drive did before models: a
-// SCSI-1 CCS header with byte 7 clear.  Pins the regression.
+// The AppleCD SC Plus answers with a SCSI-1 CCS header with byte 7 clear.
 TEST(sc_plus_inquiry_is_unchanged_scsi1) {
     scsi_t *scsi = seat_model(&scsi_cd_drive_applecd_sc_plus, true);
     uint8_t q[36] = {0};

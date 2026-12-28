@@ -1248,14 +1248,13 @@ TEST(test_checkpoint_roundtrip) {
 // 9. The engine and the host share one register file
 // ============================================================================
 //
-// The engine addresses registers by 7-bit number and used to index s->reg[]
-// straight, so it saw none of the side effects the host BAR windows implement.
-// Both now go through sym53c8xx_reg_read/sym53c8xx_reg_write.
+// The engine addresses registers by 7-bit number, and it and the host BAR
+// windows both go through sym53c8xx_reg_read/sym53c8xx_reg_write, so the
+// engine sees the same side effects.
 
 // A script reading DSTAT must get the latched cause, and the read must CLEAR
-// it -- the same read-to-clear a host read gets.  Before the fix this read a
-// byte nothing in the emulator ever wrote: DSTAT lived in its own field, and
-// the array slot the engine indexed was permanently whatever reset left.
+// it -- the same read-to-clear a host read gets (DSTAT is not a plain array
+// slot).
 TEST(test_script_read_of_a_status_register_sees_the_latch) {
     setup();
     // SIST0[CMP] -- "Function Complete", one of the five non-fatal interrupts.
@@ -1277,10 +1276,9 @@ TEST(test_script_read_of_a_status_register_sees_the_latch) {
     ASSERT_TRUE(!(s_c->reg[SYM825_SIST0] & SYM825_SIST0_CMP)); // and cleared it
 }
 
-// The CTEST2 doorbell, which was the ONE side effect hand-copied into the
-// engine.  It has to keep working now that the copy is gone -- this is the
-// idiom both the AIX and Mac OS dispatchers use, and suite-ans's ans500-proto20-macos row spends it
-// 22 times per run.
+// The CTEST2 doorbell, through the shared accessor -- this is the idiom both
+// the AIX and Mac OS dispatchers use, and suite-ans's ans500-proto20-macos
+// row spends it 22 times per run.
 TEST(test_script_read_of_ctest2_consumes_sigp) {
     setup();
     s_c->reg[SYM825_ISTAT] |= SYM825_ISTAT_SIGP;
@@ -1316,8 +1314,8 @@ TEST(test_store_of_sist0_reads_it_to_clear) {
 }
 
 // Plain storage must stay plain: SCRATCHA has no accessor case, so routing
-// through the accessors must not have changed it.  Guards against a fix that
-// "works" by giving every register a side effect.
+// through the accessors must not change it (not every register has a side
+// effect).
 TEST(test_scratch_registers_are_still_plain) {
     setup();
     put_insn_word(0x1000, RW(7, 0, SYM825_SCRATCHA, 0x5A)); // MOVE 0x5A TO SCRATCHA
@@ -1356,9 +1354,8 @@ TEST(test_script_write_to_dcntl_does_not_restart_the_engine) {
 // execution of instructions."  Serviced means read: the status registers are
 // read-to-clear, and the manual's sample ISR reads them before doing anything.
 //
-// sym53c8xx_run used to open with `s->running = true` unconditionally, so a DSP
-// write or a DCNTL[STD] strobe arriving before the driver read the status
-// resumed from whatever DSP held, cause still latched.
+// So a DSP write or a DCNTL[STD] strobe arriving before the driver reads the
+// status does not resume from whatever DSP holds, cause still latched.
 
 TEST(test_fatal_cause_holds_the_engine) {
     setup();
@@ -1443,9 +1440,8 @@ TEST(test_single_step_needs_clear_then_start) {
 
 // Everything that makes the engine resumable has to come back.
 //
-// The save used to name six members by hand -- reg, script_ram, running,
-// connected, target, phase -- and lost the rest.  Each field below is here
-// because losing it changes what the driver sees on the other side.
+// Each field below is here because losing it changes what the driver sees on
+// the other side.
 TEST(test_checkpoint_keeps_the_whole_engine) {
     setup();
     s_cp_w = s_cp_r = 0;
@@ -1512,8 +1508,8 @@ TEST(test_checkpoint_keeps_the_whole_engine) {
 // construction parameters stay as built (exact restore).  start_pending and select_timeout_armed each say "an event is
 // coming": the event is in the scheduler's block, the same snapshot, so a
 // restored machine resumes the yielded start or the selection in flight.
-// The restore used to normalise both to false (N9) and flip the IRQ pin to
-// re-derive it (N10): a selection in flight then never reported STO/UDC.
+// Normalising both to false on restore would leave a selection in flight
+// that never reports STO/UDC.
 TEST(test_checkpoint_keeps_a_start_and_a_selection_in_flight) {
     setup();
     s_cp_w = s_cp_r = 0;

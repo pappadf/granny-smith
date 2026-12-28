@@ -64,8 +64,8 @@ local function topology(model)
 
     -- --- The interrupt rewiring, which is the boot-critical delta ------------
     -- Apple's table (Hardware Developer Notes §4.2, p. 16) against the 9500's:
-    -- exactly three lines move.  EXT1, previously Reserved, takes BOTH
-    -- Bandits' ganged bus-timeout error interrupt; EXT2 and EXT6, previously
+    -- exactly three lines move.  EXT1, Reserved on the 9500, takes BOTH
+    -- Bandits' ganged bus-timeout error interrupt; EXT2 and EXT6, the 9500's
     -- Ban1_Int and Ban2_Int, take the two fast/wide SCSI controllers.
     --
     -- THE TRAP: slot 3 sits on Bandit 2 but keeps EXT5 (Grand Central 25) —

@@ -159,8 +159,8 @@ void sound_object_delete(struct object *o) {
     (void)o;
 }
 
-// The object model used to be stubbed inert here.  It is the real thing now:
-// rbv.c builds a machine.rbv node at init, and a suite that stubs object_new to
+// The object model is the real thing here, not stubbed inert: rbv.c builds a
+// machine.rbv node at init, and a suite that stubs object_new to
 // return NULL cannot tell a node that works from one that was never built.
 // Only machine_object() stays a stub (support/stub_machine_object.c) -- there
 // is no machine here to parent to, and object_attach(NULL, child) is a no-op.

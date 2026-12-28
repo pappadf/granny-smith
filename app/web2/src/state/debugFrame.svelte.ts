@@ -1,10 +1,8 @@
 // The Debug view's one debug.frame.
 //
-// Registers, FPU, Disassembly and Call Stack each used to fetch their own
-// frame — three or more serialised bridge round-trips per pause, each pane
-// twice on mount and again on the →running edge, the FPU pane even on
-// machines with no FPU.  Now the Debug view fetches once per pause (or step)
-// and every pane reads this slice.  Concurrent refreshes coalesce: a
+// The Debug view fetches once per pause (or step) and every pane —
+// Registers, FPU, Disassembly, Call Stack — reads this slice, rather than
+// each fetching its own frame.  Concurrent refreshes coalesce: a
 // refresh asked for while one is in flight runs once more after it.
 
 import { loadDebugFrame, type DebugFrame } from '@/bus/debug';

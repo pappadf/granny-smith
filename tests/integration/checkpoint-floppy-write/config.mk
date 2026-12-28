@@ -1,5 +1,5 @@
 # Integration test: a checkpoint saved after a guest wrote a 1.4 MB floppy
-# restores (E4-11).
+# restores.
 #
 # A sector write on an MFM floppy is a read ACTION that finds the sector's
 # ID field (the SWIM's sector buffer stops 23 bytes in), then a write

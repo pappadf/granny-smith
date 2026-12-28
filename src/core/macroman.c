@@ -58,7 +58,7 @@ static int macroman_byte(uint32_t cp) {
     for (size_t i = 0; i < 128; i++)
         if (macroman_hi[i] == cp)
             return (int)(0x80 + i);
-    return -1;
+    return -EINVAL;
 }
 
 static int32_t utf8_next(const uint8_t **p);
@@ -107,7 +107,7 @@ bool macroman_name_to_host(const uint8_t *mac, size_t len, char *dst, size_t dst
     return true;
 }
 
-// One code point from UTF-8 at *p, advancing it; -1 on a malformed sequence.
+// One code point from UTF-8 at *p, advancing it; a negative errno on a malformed sequence.
 static int32_t utf8_next(const uint8_t **p) {
     const uint8_t *s = *p;
     if (s[0] < 0x80) {
@@ -121,7 +121,7 @@ static int32_t utf8_next(const uint8_t **p) {
     if ((s[0] & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
         int32_t cp = ((int32_t)(s[0] & 0x0F) << 12) | ((int32_t)(s[1] & 0x3F) << 6) | (s[2] & 0x3F);
         if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF))
-            return -1;
+            return -EINVAL;
         *p = s + 3;
         return cp;
     }
@@ -129,11 +129,11 @@ static int32_t utf8_next(const uint8_t **p) {
         int32_t cp = ((int32_t)(s[0] & 0x07) << 18) | ((int32_t)(s[1] & 0x3F) << 12) | ((int32_t)(s[2] & 0x3F) << 6) |
                      (s[3] & 0x3F);
         if (cp < 0x10000 || cp > 0x10FFFF)
-            return -1;
+            return -EINVAL;
         *p = s + 4;
         return cp;
     }
-    return -1;
+    return -EINVAL;
 }
 
 static bool utf8_valid(const char *s) {
@@ -205,26 +205,29 @@ static const struct {
     {'y', 0x0308, 0x00FF},
 };
 
+// What compose returns when the pair does not compose.
+#define COMPOSE_NONE (-1)
+
 static int32_t compose(int32_t base, int32_t mark) {
     // Every mark in the table is a combining mark in U+0300..U+0327: anything
     // else (the next letter, nearly always) needs no scan of the table.
     if (mark < 0x0300 || mark > 0x0327)
-        return -1;
+        return COMPOSE_NONE;
     for (size_t i = 0; i < sizeof(k_compose) / sizeof(k_compose[0]); i++)
         if (k_compose[i].base == base && k_compose[i].mark == mark)
             return k_compose[i].composed;
-    return -1;
+    return COMPOSE_NONE;
 }
 
 int macroman_name_from_host(const char *host, uint8_t *dst, size_t dst_cap) {
     if (!host || !dst)
-        return -1;
+        return -EINVAL;
     size_t n = 0;
     if (!utf8_valid(host)) {
         // Raw MacRoman, as the server wrote it before it transcoded.
         for (const uint8_t *p = (const uint8_t *)host; *p; p++) {
             if (n == dst_cap)
-                return -1;
+                return -EINVAL;
             dst[n++] = (*p == ':') ? '/' : *p;
         }
         return (int)n;
@@ -245,7 +248,7 @@ int macroman_name_from_host(const char *host, uint8_t *dst, size_t dst_cap) {
             cp = '/';
         int b = (cp >= 0 && cp <= 0xFFFF) ? macroman_byte((uint32_t)cp) : -1;
         if (b <= 0 || n == dst_cap)
-            return -1;
+            return -EINVAL;
         dst[n++] = (uint8_t)b;
     }
     return (int)n;
@@ -332,7 +335,7 @@ bool mac_name_eq(const char *a, const char *b) {
 int macroman_name_key(const char *name, uint8_t *dst, size_t cap) {
     int n = macroman_name_from_host(name, dst, cap);
     if (n < 0)
-        return -1;
+        return -EINVAL;
     for (int i = 0; i < n; i++)
         dst[i] = macroman_fold(dst[i]);
     return n;

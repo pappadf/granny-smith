@@ -148,7 +148,7 @@ describe('bus/mmu against the machine.cpu.mmu methods', () => {
     expect(all.map((t) => t?.phys)).toEqual([undefined, 0x1000, 0x2000, 0x3000]);
   });
 
-  // #464: a breakpoint in a user program reads INVALID while the machine
+  // A breakpoint in a user program reads INVALID while the machine
   // stops in the operating system's context 0; it is translated in the
   // context that maps it (the latch context first) and marked with it.
   it('translates an address the CPU context does not map in the context that does', async () => {

@@ -4,8 +4,8 @@
 # mailboxes, Caboose, dual 53C96, SONIC and DAFB all carry live state) and
 # saves a consolidated checkpoint.  Step 2 restores it in a FRESH process
 # and finishes the boot; the desktop must pixel-match the committed
-# hd-desktop.png golden (this test also keeps the Q900 x 7.1 matrix cell
-# lit now that suite-quadra absorbed q900-boot-hd).  This exercises the
+# hd-desktop.png golden (this test also covers the Q900 x 7.1 matrix
+# cell).  This exercises the
 # whole mcu save set — the tower devices included — and the save/restore
 # stream ordering.
 

@@ -6,24 +6,24 @@ reference** for the two layers, the role
 [appletalk_server.md](appletalk_server.md) plays for AFP: implementation code
 cites section numbers here, not outside sources. What the published
 documentation covers, and what it does not, is summarised in
-[Appendix A](#appendix-a--provenance).*
+[Appendix A](#appendix-a-provenance).*
 
 *The transport below this document is ADSP, specified in
-[appletalk.md §3](../../../reference/protocols/appletalk.md#3-adsp--appletalk-data-stream-protocol).*
+[appletalk.md §9](../../../reference/protocols/appletalk.md#9-adsp--appletalk-data-stream-protocol).*
 
 ---
 
-## 1. What this is
+## 1. Responsibilities & design
 
 System 7's **program linking** lets an application on one Macintosh send
 **Apple events** to an application on another, over AppleTalk. Three layers
 sit on top of DDP:
 
 ```
-  Apple event            AETF byte stream                     §5
-  high-level event       36-byte HighLevelEventMsg header      §4.4
-  PPC session            'SREQ'/'SAPT' dialog, message blocks   §4
-  ADSP                   reliable byte stream, DDP type 7      appletalk.md §3
+  Apple event            AETF byte stream                     §3.3
+  high-level event       36-byte HighLevelEventMsg header      §3.2.4
+  PPC session            'SREQ'/'SAPT' dialog, message blocks   §3.2
+  ADSP                   reliable byte stream, DDP type 7      appletalk.md §9
 ```
 
 We implement the host side of all three, so the emulator can pose as a peer
@@ -38,7 +38,14 @@ Two conventions hold everywhere below:
 * **`Str32` is 33 bytes**: a length byte followed by 32 bytes of storage, all
   of it transmitted whether used or not. Likewise `Str63` is 64 bytes.
 
-## 2. Shared record layouts
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/network/appletalk_ppc.c`, `appletalk_ppc.h` | the PPC Toolbox session layer: ports, discovery, the session state machine, message blocks |
+| `src/core/network/appletalk_aevt.c`, `appletalk_aevt.h` | high-level events and the Apple event stream, the object surface |
+| `src/core/network/appletalk_aevt_codec.c` | the AETF codec and the in-tree representations |
+| `src/core/network/appletalk_adsp.c`, `appletalk_adsp.h` | ADSP, the transport underneath |
 
 These three records appear inside session messages, so their byte sizes are
 load-bearing.
@@ -86,7 +93,7 @@ explicit pads; the selector in front rounds the record to 104.
 
 ### 2.3 `PortInfoRec` — 74 bytes
 
-One entry of a list-ports reply (§4.6).
+One entry of a list-ports reply (§3.2.6).
 
 | Offset | Size | Field |
 | -----: | ---: | ----- |
@@ -94,7 +101,9 @@ One entry of a list-ports reply (§4.6).
 | 1 | 1 | `authRequired` — non-zero if the port refuses guest sessions |
 | 2 | 72 | `PPCPortRec` |
 
-## 3. Discovery: NBP and the browse
+## 3. Behaviour
+
+### 3.1 Discovery: NBP and the browse
 
 A Macintosh with program linking switched on registers **one** NBP entity:
 
@@ -113,38 +122,38 @@ Enumerating a machine's ports is therefore a two-step browse:
 1. NBP `LkUp` for `=:PPCToolBox@*` yields one tuple per program-linking
    machine on the network (node, socket, name).
 2. For each machine, open an ADSP connection to that socket and run the
-   list-ports exchange of §4.6.
+   list-ports exchange of §3.2.6.
 
 Our own host port advertises the same way: object = `appletalk.aevt.port_name`
 (default `gs-host`), type `PPCToolBox`, zone `*`, socket = our ADSP
-connection-listening socket (§7).
+connection-listening socket (§3.5).
 
-## 4. The PPC session layer
+### 3.2 The PPC session layer
 
-### 4.1 Framing rule
+#### 3.2.1 Framing rule
 
 There is **no length prefix anywhere in this layer**. Every session message
 is exactly one ADSP client message: the sender writes the block and marks the
 last byte end-of-message; the receiver reads until EOM and takes the byte
 count from the stream. A receiver posts a read large enough for the biggest
-block it could get (290 bytes, §4.3) and lets EOM cut it short.
+block it could get (290 bytes, §3.2.3) and lets EOM cut it short.
 
 A message longer than 32767 bytes is split into several ADSP writes with EOM
 set only on the last, so one logical block can span chunks.
 
-### 4.2 Message types
+#### 3.2.2 Message types
 
 Every block begins with a four-byte type code:
 
 | Code | Direction | Meaning |
 | ---- | --------- | ------- |
-| `SREQ` | initiator → responder | session request (§4.3) |
+| `SREQ` | initiator → responder | session request (§3.2.3) |
 | `SAPT` | responder → initiator | session accepted |
 | `SREJ` | responder → initiator | session rejected by the PPC Toolbox |
 | `UREJ` | responder → initiator | session rejected by the user or the application |
 | `ACNT` | responder → initiator | continue with authentication (challenge) |
 | `ARSP` | initiator → responder | authentication response |
-| `LPRT` | initiator → responder | list port names (§4.6) |
+| `LPRT` | initiator → responder | list port names (§3.2.6) |
 | `LRSP` | responder → initiator | list-ports response trailer |
 
 Rejection reasons, carried as the second longword of `SREJ`:
@@ -161,7 +170,7 @@ Rejection reasons, carried as the second longword of `SREJ`:
 
 A `UREJ` carries an application-defined value in the same slot.
 
-### 4.3 The session-request block — 290 bytes
+#### 3.2.3 The session-request block — 290 bytes
 
 | Offset | Size | Field |
 | -----: | ---: | ----- |
@@ -180,20 +189,20 @@ carries the rejection reason (`SREJ`/`UREJ`) or is unused (`SAPT`).
 > the sender's shared write buffer held. A conforming receiver ignores it, and
 > so do we.
 
-### 4.4 Session state machine
+#### 3.2.4 Session state machine
 
 **Initiator** (what `appletalk.aevt.send` drives):
 
 1. Find the target port in the port table a prior `ppc.browse()` filled
    (the NBP lookup of `PPCToolBox` entities and their port lists happened
    then); a port not discovered yet cannot be opened.
-2. Open an ADSP connection to it (`ADSP` open dialog, appletalk.md §3.4).
+2. Open an ADSP connection to it (`ADSP` open dialog, appletalk.md §9.4).
 3. Write the session-request block, EOM.
 4. Read one block and dispatch on its first longword:
    * `SAPT` → the session is live; move to data transfer.
-   * `ACNT` → authenticated flow (§4.5) — we do not implement it and fail the
+   * `ACNT` → authenticated flow (§3.2.5) — we do not implement it and fail the
      session with a readable reason.
-   * `SREJ` → map the reason code of §4.2 to a message and tear down.
+   * `SREJ` → map the reason code of §3.2.2 to a message and tear down.
    * `UREJ` → the far side's client refused; report its value.
    * anything else → the peer is not speaking PPC; tear down.
 
@@ -210,7 +219,7 @@ carries the rejection reason (`SREJ`/`UREJ`) or is unused (`SAPT`).
 Teardown has no message of its own: **closing the ADSP connection ends the
 session**. A session also ends when the connection times out.
 
-### 4.5 Authentication (not implemented; extension point)
+#### 3.2.5 Authentication (not implemented; extension point)
 
 Authenticated linking is a challenge/response over the same connection: the
 responder sends `ACNT` plus eight challenge bytes, the initiator DES-encrypts
@@ -222,7 +231,7 @@ carry almost no entropy; and the stored password is obfuscated in the
 Users & Groups file with a trivial keyed XOR, not hashed. We implement
 guest-only linking, matching the AFP server's guest-only stance.
 
-### 4.6 Listing a machine's ports
+#### 3.2.6 Listing a machine's ports
 
 | Block | Size | Layout |
 | ----- | ---: | ------ |
@@ -240,7 +249,7 @@ and otherwise with a trailer counting 0. Port names, here and in session
 requests, are MacRoman on the wire and UTF-8 in the tree. A port whose
 `authRequired` byte is set will not take our guest session.
 
-### 4.7 Data transfer: message blocks
+#### 3.2.7 Data transfer: message blocks
 
 Once a session is live, each logical message is:
 
@@ -256,9 +265,9 @@ and the type is the **event ID** — the same two codes that appear again
 inside the event header, which is what lets a receiver route the message
 before parsing anything.
 
-## 5. High-level events and the Apple event stream
+### 3.3 High-level events and the Apple event stream
 
-### 5.1 `HighLevelEventMsg` — 36 bytes
+#### 3.3.1 `HighLevelEventMsg` — 36 bytes
 
 The payload of a high-level-event message block starts with:
 
@@ -286,7 +295,7 @@ event:
 `jaym` is the message class of a **return receipt**, not of an Apple event;
 an Apple event's class field carries the event's own class.
 
-### 5.2 AETF — the flattened Apple event
+#### 3.3.2 AETF — the flattened Apple event
 
 The bytes counted by "message length" are an *AppleEvent Transport Format*
 stream: a fixed header, then any number of attributes, then a four-byte
@@ -319,7 +328,7 @@ exactly at the end of its last parameter; anything else is corrupt. An empty
 event is the 12-byte header-plus-marker, and a sender may legitimately
 shorten that to a message length of 0.
 
-### 5.3 What is *not* in the stream
+#### 3.3.3 What is *not* in the stream
 
 Several Apple event attributes travel out of band and must be reconstructed
 on receipt:
@@ -336,7 +345,7 @@ Attributes that *do* appear in the meta section, when set: transaction ID
 `tran` (`long`, omitted when zero), timeout `timo` (`long`), reply-requested
 `repq` (type `true`, zero length), and interaction level `inte` (`enum`).
 
-### 5.4 Lists and records
+#### 3.3.4 Lists and records
 
 A `list` or `reco` descriptor's data is itself structured:
 
@@ -362,7 +371,7 @@ malformed descriptor.
 An object specifier (`obj `) is a record with the four keywords `form`,
 `want`, `seld` and `from`.
 
-### 5.5 Replies
+#### 3.3.5 Replies
 
 A reply is an ordinary high-level event travelling the other way, with
 `modifiers` bit 0 set and the **same return ID** in `userRefcon` — that pair
@@ -371,7 +380,7 @@ convention it carries `errn` (`long`, sign-extended `OSErr`) when something
 went wrong, `errs` (`TEXT`) for the message, and `----` for the result.
 `errn == 0`, or the absence of `errn`, means success.
 
-### 5.6 Descriptor types we decode
+#### 3.3.6 Descriptor types we decode
 
 | Code | Decoded as |
 | ---- | ---------- |
@@ -388,7 +397,7 @@ went wrong, `errs` (`TEXT`) for the message, and `----` for the result.
 | anything else | opaque: kept as raw bytes |
 
 An unknown type is never an error — it round-trips as raw bytes. Lists and
-records are always re-encoded unfactored (§5.4), so a captured event comes
+records are always re-encoded unfactored (§3.3.4), so a captured event comes
 back byte for byte unless it holds a factored list, whose content is the
 same but longer.
 
@@ -398,9 +407,9 @@ not four printable ASCII characters is written `$` and eight hex digits
 0x7F is neither cut short nor invalid UTF-8. One event decodes to at most
 16,384 descriptors.
 
-## 6. In-tree representations
+### 3.4 In-tree representations
 
-### 6.1 `VK_MAP` form
+#### 3.4.1 `VK_MAP` form
 
 An event decodes to an ordered map:
 
@@ -421,12 +430,12 @@ An event decodes to an ordered map:
   resolve in a chained path expression.
 * A **leaf** always carries `type`. It then carries exactly one of `data`
   (a decoded string, integer, boolean, list or map) or `hex` (uppercase hex
-  of the raw bytes, for types §5.6 leaves opaque). Zero-length types such as
+  of the raw bytes, for types §3.3.6 leaves opaque). Zero-length types such as
   `true` and `null` carry neither.
 * On a reply the event object also surfaces `errn` as an integer attribute of
   its own, so a script asserts `e.errn == 0` without descending.
 
-### 6.2 Text form
+#### 3.4.2 Text form
 
 The authoring grammar. It is our own definition — inspired by the notation
 Apple's developer tools used, but neither ported from nor bug-compatible with
@@ -439,7 +448,7 @@ key     := fourcc                       # '----' is the direct object
 class,
 id      := fourcc
 fourcc  := IDENT | "'" 4-chars "'"      # quote anything not identifier-safe
-         | "'$" 8-hex-digits "'"        # a code by value (§5.6)
+         | "'$" 8-hex-digits "'"        # a code by value (§3.3.6)
 
 desc    := STRING                       -> TEXT
          | INTEGER                      -> long
@@ -471,11 +480,11 @@ directory IDs that the host cannot synthesise honestly. Use `fss(...)`, which
 the Apple Event Manager coerces to an alias, or `hex('alis', …)` with bytes
 captured from the guest.
 
-## 7. What this stack implements
+### 3.5 What this stack implements
 
 * **Both session roles.** We answer guest-initiated sessions on our host port
   and we open sessions to guest applications.
-* **Guest linking only** (§4.5).
+* **Guest linking only** (§3.2.5).
 * **One host port**, named by `appletalk.aevt.port_name`, registered when
   `appletalk.aevt.enabled` is true.
 * **Deterministic identifiers.** Return IDs count up from 1 per machine
@@ -492,7 +501,7 @@ captured from the guest.
   variant of the session layer), alias-record construction, and any host-side
   AppleScript/OSA runtime.
 
-### 7.1 What has been verified against a real guest
+#### 3.5.1 What has been verified against a real guest
 
 `tests/integration/appletalk-ppc` (System 7.1 on a Plus), `aevt-finder`,
 `aevt-stress` and `aevt-inbox` (System 7.5 on a IIci) drive the whole stack
@@ -516,7 +525,7 @@ appletalk.aevt.send("Finder",
 → errn 0, reply["----"]["data"] == "Macintosh HD" 
 ```
 
-### 7.2 Two things a guest taught us
+#### 3.5.2 Two things a guest taught us
 
 **A session carries one transaction.** An application services the session
 its `PPCInform` accepted, and once it has answered it stops reading — without
@@ -528,14 +537,14 @@ open a session per event and close it when the event settles -- for a
 `no_reply` event, as soon as the guest has acknowledged the block, since
 nothing will answer it. A reply is taken only from the event's own session.
 
-**The reply bit in `modifiers` is not reliable.** §5.1 documents bit 0 as
+**The reply bit in `modifiers` is not reliable.** §3.3.1 documents bit 0 as
 "this message is a reply", and the 7.5 Finder answers with it clear. What
 actually identifies a reply is its **return ID** matching an event we are
 waiting on — the same correlation the Apple Event Manager uses. We treat the
 bit and the `aevt`/`ansr` class as corroboration only; matching on them alone
 misfiles genuine replies into the inbox.
 
-### 7.3 What the guest asks us
+#### 3.5.3 What the guest asks us
 
 An application that links to our port does not necessarily start by sending
 the event its script says. AppleScript asks a port for its **event
@@ -545,7 +554,7 @@ no terminology, so the answer `auto_reply` sends carries none and the guest
 reports that it cannot get the dictionary. Publishing a real `aete` would let
 a guest script us by name; nothing else needs it.
 
-### 7.4 Remaining rough edges
+#### 3.5.4 Remaining rough edges
 
 * **`aevt/oapp` to a running Finder draws no reply**, on either system. The
   event is delivered and the session is accepted; the Open Application
@@ -558,11 +567,11 @@ a guest script us by name; nothing else needs it.
   path, something differs in that older system (or it simply needs far more
   guest time on a 7.8 MHz Plus). Unresolved; `tests/integration/appletalk-ppc`
   therefore asserts delivery only, and `aevt-finder` owns the round trip.
-* **Alias records** are still not constructible host-side (§6.2), so `odoc`
+* **Alias records** are still not constructible host-side (§3.4.2), so `odoc`
   needs `fss(...)` or captured bytes.
-* **Authenticated linking** remains unimplemented (§4.5).
+* **Authenticated linking** remains unimplemented (§3.2.5).
 
-### 7.5 What is scriptable on the System 7.5 test image
+#### 3.5.5 What is scriptable on the System 7.5 test image
 
 Two resources decide whether an application is a usable target, and they are
 independent:
@@ -596,7 +605,7 @@ behind another can exhaust a generous instruction budget and time out. Send
 sequentially when a test needs every answer; use a burst only to prove that
 sessions overlap and are given back.
 
-## 8. Object-model surface
+## 4. Object-model / shell surface
 
 ```
 appletalk
@@ -617,6 +626,13 @@ appletalk
     stats                    sent, replied, errors, received, timeouts,
                              auto_replies, malformed, dropped
 ```
+
+The ADSP layer under the sessions has its own branch:
+
+| Path | Contents |
+| ---- | -------- |
+| `appletalk.adsp.connections[i]` | `state` (`closed`/`listening`/`opening`/`established`/`open`), `role`, `local_socket`, `remote_node`, `remote_socket`, `local_cid`, `remote_cid`, the five sequencing variables, `unacked`, `bytes_in`/`bytes_out`, `retransmits`, and `close()` |
+| `appletalk.adsp.stats` | `packets_in`/`packets_out`, `bytes_in`/`bytes_out`, `opens`, `open_denials`, `retransmits`, `out_of_sequence`, `forward_resets`, `attentions_in`/`attentions_out`, `timeouts` |
 
 `send` is **non-blocking**: replies only arrive while the guest runs, and the
 script owns the scheduler. The idiom is
@@ -660,24 +676,48 @@ none of them -- to the guest, the peer has restarted.
 
 ---
 
-## Appendix A — Provenance
+## 5. Checkpointing
+
+Nothing. PPC sessions and the ADSP connections under them are the
+machine's connection state, which a checkpoint does not carry: a restored
+connection has none, as for AFP ([appletalk_server.md](appletalk_server.md)
+§5), and the guest sees its sessions closed.
+
+## 6. Testing
+
+- `tests/unit/suites/aevt`, `aevt_inbox` and `adsp` cover the codec, the
+  inbox and the transport.
+- `appletalk-ppc`, `aevt-finder`, `aevt-inbox` and `aevt-stress` run the
+  stack against a System 7.5 guest (§3.5.1).
+
+## 7. Known debts
+
+- **No authentication**: only guest sessions (§3.2.5).
+- The rough edges of §3.5.4.
+
+## 8. See also
+
+- [appletalk.md](../../../reference/protocols/appletalk.md) (reference): ADSP and the AppleTalk stack.
+- [appletalk_server.md](appletalk_server.md): the AFP server on the same network.
+
+## Appendix A. Provenance
 
 *Inside Macintosh: Interapplication Communication* (1993), the published
 specification, is the semantic reference for chapters 3, 5, 6 and 11 (event
 anatomy, sending, object specifiers, the PPC Toolbox API), and its chapter 11
-gives the same NBP form as §3. It contains **no** byte-level description of
+gives the same NBP form as §3.1. It contains **no** byte-level description of
 either the session protocol or the flattened event. The layouts and state
-machines of §1–§5 are stated here as facts about System 7's implementation;
+machines of §1–§3.3 are stated here as facts about System 7's implementation;
 the record sizes of
 §2.1–§2.3 follow from the public interface declarations under 68K MPW
-alignment rules. §6, §7 and §8 are our own design.
+alignment rules. §3.4, §3.5 and §4 are our own design.
 
-## Appendix B — Constants
+## Appendix B. Constants
 
 | Name | Value | Meaning |
 | ---- | ----- | ------- |
 | PPC NBP type | `PPCToolBox` | the entity type every linking machine registers |
-| `SREQ`/`SAPT`/`SREJ`/`UREJ`/`ACNT`/`ARSP`/`LPRT`/`LRSP` | — | session message types (§4.2) |
+| `SREQ`/`SAPT`/`SREJ`/`UREJ`/`ACNT`/`ARSP`/`LPRT`/`LRSP` | — | session message types (§3.2.2) |
 | session-request block | 290 | |
 | accept / reject block | 8 | |
 | authentication response | 12 | |

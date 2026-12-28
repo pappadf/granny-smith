@@ -76,7 +76,7 @@ try:
     got = [l for l in out.splitlines() if l.startswith("after-run=")]
     check(bool(got) and int(got[0].split("=")[1]) >= 5000000, "a pipelined read runs after the run finishes")
 
-    # A half-closing client's run completes (EOF used to cancel it).
+    # A half-closing client's run completes (EOF does not cancel it).
     out = session(port, ['machine.scheduler.run 20000000\nc = machine.cpu.instr_count\nprint(F"half-closed=${c}")\n'])
     check("half-closed=" in out, "a half-closing client's machine.scheduler.run completes")
 
@@ -101,11 +101,11 @@ try:
 
     # The cancellation must not leak: the run above was a top-level
     # statement, so nothing consumed the interrupt it raised, and the first
-    # loop on the next connection aborted at once with "interrupted" (#171).
+    # loop on the next connection aborted at once with "interrupted".
     out = session(port, ['n = 0\nwhile n < 3 do\nmachine.scheduler.run(100000)\nn = n + 1\nend\nprint(F"n=${n}")\n'])
     check("n=3" in out and "interrupted" not in out, "a cancelled run does not interrupt the next connection's loop")
 
-    # A reply over 1 MB arrives whole, not cut at 1 MiB with "..." (#477).
+    # A reply over 1 MB arrives whole, not cut at 1 MiB with "...".
     out = session(port, ['echo(string.rep("x", 2000000))\nprint("after-big")\n'], timeout=30.0)
     run = max((len(l) for l in out.splitlines() if l and set(l) == {"x"}), default=0)
     check(run == 2000000 and "truncated" not in out and "after-big" in out,

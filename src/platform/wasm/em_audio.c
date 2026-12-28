@@ -21,11 +21,10 @@
 // with -pthread the wasm heap is a SharedArrayBuffer whose static addresses
 // never move (shared WebAssembly.Memory grows in place, it never replaces
 // the buffer), so the worklet consumes frames directly from a C-side ring
-// via Atomics.  platform_audio_push used to be a synchronous worker→main
-// round trip (~348/s during playback) doing a heap copy, a silence scan and
-// a transfer postMessage — recurring stalls of the emulation thread whose
-// jitter fed the governor's audio back-off.  It is now a local memcpy plus
-// two atomic stores, and the governor's ring-fill query is an atomic load.
+// via Atomics.  platform_audio_push is a local memcpy plus two atomic stores,
+// and the governor's ring-fill query is an atomic load: a synchronous
+// worker→main round trip per push (~348/s during playback) would stall the
+// emulation thread, and its jitter would feed the governor's audio back-off.
 
 // ============================================================================
 // Includes
@@ -63,9 +62,7 @@
 // both free-running.  A full ring is the consumer's to notice -- the producer
 // just keeps writing, and the worklet resyncs when it finds more than a
 // ring's worth outstanding.  A new stream is REQUESTED (reset_gen) and the
-// worklet carries it out.  read_idx used to have five writers: the worklet's
-// publish, its start-gate re-arm and depth trim, a rate-change message, and
-// the producer's overflow CAS and stream reset.
+// worklet carries it out, so read_idx has one writer.
 typedef struct audio_ring {
     uint32_t magic, version;
     uint32_t data_off, frames;
@@ -90,15 +87,15 @@ _Static_assert(offsetof(audio_ring_t, push_seq) == GS_ARING_W_PUSH_SEQ * 4, "aud
 _Static_assert(offsetof(audio_ring_t, reset_gen) == GS_ARING_W_RESET_GEN * 4, "audio ring layout");
 _Static_assert(offsetof(audio_ring_t, owner) == GS_ARING_W_OWNER * 4, "audio ring layout");
 
-static audio_ring_t g_aring = {
+static audio_ring_t s_aring = {
     .magic = GS_ARING_MAGIC,
     .version = GS_ARING_VERSION,
     .data_off = offsetof(audio_ring_t, data),
     .frames = GS_ARING_FRAMES,
     .fill_pm = -1,
 }; // the one shared ring
-static int g_aring_channels = 1; // set by platform_audio_open
-static double g_last_push_time = -1.0; // producer-side freshness for ring_fill (host ms)
+static int s_aring_channels = 1; // set by platform_audio_open
+static double s_last_push_time = -1.0; // producer-side freshness for ring_fill (host ms)
 
 // ============================================================================
 // WebAudio (AudioWorklet) Implementation
@@ -147,9 +144,8 @@ EM_JS(void, audio_init_js, (int fresh), {
     ga.ctx = ga.ctx || new self.AudioContext();
 
     // Autoplay policy: a suspended AudioContext may only resume from a user
-    // gesture.  The data path no longer touches the main thread (SAB ring),
-    // so the old per-push resume nudge is gone — hook input gestures once
-    // instead (resume() on a running context is a no-op).
+    // gesture.  The data path does not touch the main thread (SAB ring), so
+    // hook input gestures once (resume() on a running context is a no-op).
     var resumeOnGesture = function() {
         try {
             if (ga.ctx.state === 'suspended')
@@ -167,8 +163,7 @@ EM_JS(void, audio_init_js, (int fresh), {
     // logic, audioRing.ts, is unit-tested there), bundled by the page and
     // handed over as Module.gsAudioWorkletUrl.  It consumes int16 frames
     // straight from the ring in the wasm heap (a SharedArrayBuffer), reading
-    // the layout from the ring's control block.  It used to be a JS string
-    // in this file, where nothing could test it.
+    // the layout from the ring's control block.
     ga.nextOwner = ga.nextOwner || 0; // kept across a hot reload: owner ids never repeat
 
     // (Re)creates the worklet node for the pending stream parameters
@@ -302,7 +297,7 @@ static void audio_init_on_main(void) {
 // would need a pointer-sized slot (EM_FUNC_SIG_PARAM_P, an i64 there) and a
 // BigInt on the JS side.
 static void audio_open_on_main(int rate, int channels) {
-    uint32_t ring_ptr = (uint32_t)(uintptr_t)&g_aring;
+    uint32_t ring_ptr = (uint32_t)(uintptr_t)&s_aring;
     emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VIIII, audio_open_js, rate, channels, ring_ptr,
                                                GS_ARING_W_OWNER);
 }
@@ -330,13 +325,13 @@ void platform_audio_open(uint32_t src_rate_hz, int channels) {
         channels = 1;
     if (channels > GS_ARING_MAX_CH)
         channels = GS_ARING_MAX_CH;
-    g_aring_channels = channels;
+    s_aring_channels = channels;
     // Fresh stream: ask the worklet to drop what is queued, so stale frames
     // from a previous machine or stream shape can't play into the new one.
     // (Asked, not done: read_idx is the worklet's alone.)
-    atomic_fetch_add_explicit(&g_aring.reset_gen, 1, memory_order_release);
-    atomic_store_explicit(&g_aring.silent_frames, 0, memory_order_relaxed);
-    atomic_store_explicit(&g_aring.fill_pm, -1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&s_aring.reset_gen, 1, memory_order_release);
+    atomic_store_explicit(&s_aring.silent_frames, 0, memory_order_relaxed);
+    atomic_store_explicit(&s_aring.fill_pm, -1, memory_order_relaxed);
     audio_open_on_main((int)src_rate_hz, channels);
 }
 
@@ -346,15 +341,15 @@ void platform_audio_open(uint32_t src_rate_hz, int channels) {
 void platform_audio_push(const int16_t *frames, int nframes) {
     if (!frames || nframes <= 0)
         return;
-    audio_ring_t *ring = &g_aring;
-    int ch = g_aring_channels;
+    audio_ring_t *ring = &s_aring;
+    int ch = s_aring_channels;
     uint32_t n = (uint32_t)nframes;
     uint32_t mask = GS_ARING_FRAMES - 1;
     if (n > mask)
         return; // nonsensical push (larger than the ring)
 
-    // Silence detection (all samples equal — any DC level counts); this scan
-    // used to run on the main thread inside the push proxy.
+    // Silence detection (all samples equal — any DC level counts), here on
+    // the worker rather than on the main thread.
     int total = nframes * ch;
     bool silent = true;
     for (int k = 1; k < total; k++) {
@@ -393,7 +388,7 @@ void platform_audio_push(const int16_t *frames, int nframes) {
         atomic_store_explicit(&ring->silent_frames, 0, memory_order_relaxed);
     }
     atomic_fetch_add_explicit(&ring->push_seq, 1, memory_order_relaxed);
-    g_last_push_time = host_time_ms();
+    s_last_push_time = host_time_ms();
 }
 
 // Change the source sample rate mid-stream
@@ -407,9 +402,9 @@ void platform_audio_set_rate(uint32_t src_rate_hz) {
 // signal" within half a second of the stream idling, matching the governor's
 // contract from the proxy-based implementation.
 double platform_audio_ring_fill(void) {
-    if (g_last_push_time < 0.0 || host_time_ms() - g_last_push_time > 500.0)
+    if (s_last_push_time < 0.0 || host_time_ms() - s_last_push_time > 500.0)
         return -1.0;
-    int32_t pm = atomic_load_explicit(&g_aring.fill_pm, memory_order_relaxed);
+    int32_t pm = atomic_load_explicit(&s_aring.fill_pm, memory_order_relaxed);
     if (pm < 0)
         return -1.0;
     return (double)pm / 1000.0;

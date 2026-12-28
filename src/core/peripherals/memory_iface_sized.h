@@ -5,13 +5,12 @@
 // A memory_interface_t generated from one sized register handler pair.
 //
 // A device whose registers are decoded by one function taking the access
-// width (and, for reads, whether the access is a debugger peek) used to spell
-// out the nine width thunks by hand -- read8/16/32, peek8/16/32,
-// write8/16/32 -- each a one-line cast and forward, identical between cards
-// apart from the context type (the 24AC and the 8*24 GC carried the same 47
-// lines).  MEMORY_IFACE_SIZED emits them and the interface in one line.
+// width (and, for reads, whether the access is a debugger peek) needs nine
+// width thunks -- read8/16/32, peek8/16/32, write8/16/32 -- each a one-line
+// cast and forward, identical between cards apart from the context type.
+// MEMORY_IFACE_SIZED emits them and the interface in one line.
 //
-// The thunks are still one direct call each, as the hand-written ones were:
+// The thunks are one direct call each, as hand-written ones would be:
 // these sit on the 68K MMIO path, so a single function with a width switch
 // behind one pointer would be the slower shape.
 

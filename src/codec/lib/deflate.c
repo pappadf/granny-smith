@@ -138,7 +138,7 @@ static uint32_t sym_entry(int s, table_kind_t kind, uint32_t bits) {
 }
 
 // Build a two-level table for `n` symbols with code lengths `len` (0:
-// unused), primary width `root`, into t[0 .. cap).  0, or -1 for an
+// unused), primary width `root`, into t[0 .. cap).  0, or CODEC_ERR_DATA for an
 // over-subscribed set or one that does not fit.
 static int build_table(uint32_t *t, size_t cap, const uint8_t *len, int n, int root, table_kind_t lit) {
     uint16_t count[16] = {0}, offs[16];
@@ -150,7 +150,7 @@ static int build_table(uint32_t *t, size_t cap, const uint8_t *len, int n, int r
     for (int l = 1; l < 16; l++) {
         left = (left << 1) - count[l];
         if (left < 0)
-            return -1; // over-subscribed (an incomplete code is legal)
+            return CODEC_ERR_DATA; // over-subscribed (an incomplete code is legal)
     }
     offs[1] = 0;
     for (int l = 1; l < 15; l++)
@@ -189,7 +189,7 @@ static int build_table(uint32_t *t, size_t cap, const uint8_t *len, int n, int r
                     room <<= 1;
                 }
                 if (next + ((size_t)1 << w) > cap)
-                    return -1;
+                    return CODEC_ERR_DATA;
                 sub_root = prefix;
                 sub_off = next;
                 sub_bits = w;
@@ -435,7 +435,7 @@ static void sum_update(codec_dec_t *d, inf_t *z) {
     ring_fold(&d->ring, &z->sum_at, z->wrap == W_ZLIB ? codec_adler32 : codec_crc32, &z->sum);
 }
 
-// One header byte, folded into the header CRC.  -1 at the end.
+// One header byte, folded into the header CRC.  CODEC_IN_EOF at the end.
 static int gz_byte(codec_in_t *in, uint32_t *crc) {
     int b = lsb_byte(in);
     if (b >= 0) {

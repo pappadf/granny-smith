@@ -70,13 +70,7 @@ static void sonic_build_destroy(void *state, config_t *cfg) {
     sonic_delete(state);
 }
 static const object_build_ops_t sonic_build = {.construct = sonic_build_construct, .destroy = sonic_build_destroy};
-static void sonic_life_save(void *self, checkpoint_t *cp) {
-    sonic_checkpoint((sonic_t *)self, cp);
-}
-static void sonic_life_load(void *self, checkpoint_t *cp) {
-    sonic_load((sonic_t *)self, cp);
-}
-static const object_life_t sonic_node_life = {.save = sonic_life_save, .load = sonic_life_load};
+OBJECT_LIFE_SAVE_LOAD(sonic_node_life, sonic_t, sonic_checkpoint, sonic_load);
 
 static const class_desc_t sonic_node_class = {
     .build = &sonic_build,

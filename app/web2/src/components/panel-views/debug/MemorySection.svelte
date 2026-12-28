@@ -39,8 +39,7 @@
     try {
       // The space is always explicit: "logical" reads through the CPU's own
       // translation on every architecture (the plain read is physical on a
-      // PowerPC machine), "physical" really is physical (it used to be the
-      // logical read under a physical label).
+      // PowerPC machine), "physical" really is physical.
       // On the Lisa a logical read goes through the chosen MMU context (the
       // MMU section's selector, shared with the one here).
       bytes = await peekBytes(debug.memoryAddress, 128, debug.memoryMode, lisaContext);

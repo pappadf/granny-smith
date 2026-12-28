@@ -33,10 +33,9 @@ peel_err_t *make_err(const char *fmt, ...)
 // Limits -- the one place peeler's size and depth caps live
 // ============================================================================
 
-// Every format declares its output sizes in its own headers, and every
-// decoder used to allocate whatever a header said: a few hundred bytes of
-// .hqx could ask for a 4 GiB fork, and each format bounded it differently or
-// not at all.  These caps bound what an archive may declare, stated once and
+// Every format declares its output sizes in its own headers, and a few
+// hundred bytes of .hqx can ask for a 4 GiB fork.  These caps bound what an
+// archive may declare, stated once and
 // enforced by every format.  They sit far above any classic Mac file -- a
 // CD-ROM image is ~700 MB -- and far below the 4 GiB a 32-bit size_t can
 // address, so no buffer built under them can overflow its own length
@@ -222,7 +221,7 @@ peel_entry_t *peel_archive_add(peel_archive_t *a);
 // Add a folder entry for each ancestor of `path` ("a" and "a/b" for
 // "a/b/c") the archive does not list yet, so a member is never an orphan.
 // `on_add` (optional) runs after each folder is added (zip keeps a slot per
-// entry).  0, or -1 when an addition or `on_add` fails.
+// entry).  0, or a negative errno when an addition or `on_add` fails.
 int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_add)(void *ctx), void *ctx);
 
 // ---- AppleDouble companions (zip's __MACOSX tree, tar's "._" siblings) ----

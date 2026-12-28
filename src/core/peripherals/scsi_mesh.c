@@ -216,14 +216,14 @@ static uint64_t mesh_select_timeout_ns(const mesh_t *m) {
 
 // The period elapsed and nobody answered.
 //
-// This used to run synchronously inside the sequence-register write that
-// issued SELECT.  A Mac OS bus scan selects every target twice -- measured at
-// twelve time-outs per boot on suite-tnt's pm7500-76-hd, all of them for targets that are
-// simply not fitted -- so this is the ordinary path, not the error path, and
-// completing the whole select-fail-report-retry cycle inside the driver's own
-// doorbell write is what docs/internals/machines/tnt/tnt.md warns about: "the interrupt
-// storm that follows never lets the clock tick, so the driver's timers never
-// expire and nothing gives up".
+// It runs from the bus's select_timeout event, not synchronously inside the
+// sequence-register write that issued SELECT.  A Mac OS bus scan selects
+// every target twice -- measured at twelve time-outs per boot on suite-tnt's
+// pm7500-76-hd, all of them for targets that are simply not fitted -- so this
+// is the ordinary path, not the error path.  Completing the whole
+// select-fail-report-retry cycle inside the driver's own doorbell write
+// starts an interrupt storm that never lets the clock tick, so the driver's
+// timers never expire and nothing gives up.
 static void mesh_select_timed_out(void *ctx) {
     mesh_t *m = (mesh_t *)ctx;
     if (!m)
@@ -353,7 +353,7 @@ static void pump_out(mesh_t *m) {
             // that loads the FIFO at once -- Mac OS 9's, at an accelerated
             // speed -- reached that window: the byte was counted as sent
             // and lost, the target still wanted bytes, the driver padded
-            // with $EE (E7-01).  The FIFO absorbs the wait, so the settle
+            // with $EE.  The FIFO absorbs the wait, so the settle
             // ends here and the byte is transferred.
             if (m->active == CMD_DATAOUT)
                 (void)scsi_bus_await_data_out_req(m->bus);
@@ -420,16 +420,13 @@ static void pump_in(mesh_t *m) {
 // (SCSI_53C96_DMA_PUMP_MAX / SCSI_53C96_DMA_PUMP_NS): a 2 KB burst -- one
 // CD sector and change -- every 10 us.
 //
-// Why this exists.  The port used to drain the whole `remaining` count in one
-// call, so a DBDMA data command completed inside the guest's control-register
-// store, in zero emulated time.  Measured over suite-tnt's pm7500-76-hd: up to **61,440
-// bytes moved in a single run_channel call**, 30x the per-firing cap the other
-// two families observe and with no cadence at all.  That looks like DBDMA
-// needing a scheduler-paced pump; the measurement puts it one level down.
-// DBDMA already stalls whenever a port returns short -- 18,310 run_channel
-// calls for 8.3 MB on that same run say so -- and MESH was simply the one port
-// that never returned short.  So the pacing goes where the other two families
-// put it -- a per-firing byte budget and a scheduler cadence on the SCSI side.
+// Why this exists.  A port that drains the whole `remaining` count in one
+// call completes a DBDMA data command inside the guest's control-register
+// store, in zero emulated time (up to 61,440 bytes in a single run_channel
+// call over suite-tnt's pm7500-76-hd, 30x the per-firing cap the other two
+// families observe).  DBDMA itself already stalls whenever a port returns
+// short, so the pacing goes where the other two families put it -- a
+// per-firing byte budget and a scheduler cadence on the SCSI side.
 // The budget is declared on the channel-10 port (dbdma_port_t.burst)
 // because only the engine can count bytes across the 512-byte chunks it
 // already splits a command into; the cadence is the pump below.
@@ -1057,10 +1054,10 @@ void mesh_reset(mesh_t *m) {
     scsi_bus_cancel_select_timeout(m->bus); // no time-out reaches the reset cell
     // The PLAIN-DATA region only -- the same bound the checkpoint uses.
     //
-    // This was sizeof(*m) while the struct had no pointers and lived inside the
-    // machine's own state.  Now that it owns its bus and its callbacks, a full
-    // memset erases the wiring: the chip comes back with no bus, no interrupt
-    // line and no DBDMA kick, and the Power Macintosh never finds a boot drive.
+    // The struct owns its bus and its callbacks, so a full sizeof(*m) memset
+    // would erase the wiring: the chip would come back with no bus, no
+    // interrupt line and no DBDMA kick, and the Power Macintosh would never
+    // find a boot drive.
     memset(m, 0, offsetof(mesh_t, bus));
     m->sync_params = 2; // ASYNC_PARAMS power-on default
     line_set(&m->irq, false);

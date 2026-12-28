@@ -4,12 +4,10 @@
 // web2 e2e: a ROM uploaded from the Welcome page appears in an already-open
 // Filesystem tab.
 //
-// The Filesystem tab caches each directory listing it has shown, and used to
-// drop those caches only for its own mutations.  An upload through the
-// Welcome page's "Load ROM..." stored the ROM (and said "uploaded") while an
-// expanded /opfs/images/rom kept showing its old listing — the ROM looked lost
-// until the tab was switched away and back.  The upload bumps images.revision;
-// the tab now drops its /opfs/images listings when that changes.
+// The Filesystem tab caches each directory listing it has shown, so an
+// upload through the Welcome page's "Load ROM..." bumps images.revision and
+// the tab drops its /opfs/images listings when that changes (otherwise an
+// expanded /opfs/images/rom would keep showing its old listing).
 
 import { test, expect } from '../helpers/test';
 import * as fs from 'node:fs';

@@ -7,7 +7,15 @@ but do not control time.  The first auxiliary core is the AV family's
 DSP3210 (`src/core/cpu/dsp3210/`, wired by `src/machines/av/dsp.c`;
 hardware reference: [dsp3210.md](../../../reference/hardware/dsp3210.md)).
 
-## Time model
+## 1. Responsibilities & design
+
+One rule shapes the module: the main CPU owns emulated time, and every
+other core is a clocked consumer of it, run in bursts by an ordinary
+scheduler event (§1.1). A core is a standard module behind a small
+contract (§3), reached by the scheduler through one seam (§2.1), and a
+device gets a core only when the guest can load code into it (§1.2).
+
+### 1.1 Time model
 
 The main CPU keeps exclusive ownership of emulated time:
 `scheduler.cpu_cycles` advances only through main-CPU sprint accounting.
@@ -23,7 +31,7 @@ if (!aux_is_idle(core)) re-arm at +quantum; else park (zero cost)
 
 Bursts live on the one event queue, so the guest timeline stays a pure
 function of the frame-unit count — byte-determinism by construction
-(scheduler.md §12).  Burst atomicity (the aux core runs its whole budget
+(scheduler.md §3.9).  Burst atomicity (the aux core runs its whole budget
 while the main CPU is between sprints) is safe for every protocol in
 scope: they are polled mailboxes and frame-cadence buffers with ≥10 ms
 deadlines.  If a protocol ever needs finer interleaving, shrink that
@@ -34,7 +42,25 @@ nothing pending — has no scheduled event and costs zero.  Wake-ups (host
 register writes, device interrupts) run through the glue, which re-arms
 the burst at the next cycle and calls `cpu_reschedule()`.
 
-## The main-CPU seam
+### 1.2 When a device earns a core
+
+**A device earns a real core when the guest can load code into it that
+we do not control.**  Fixed-firmware devices (Egret, Cuda, COPS, IOPs,
+the 8•24 GC) keep their verified behavioral models.  The DSP3210's whole
+point is third-party `dspf` modules loaded at runtime — there is no
+protocol surface to model; the protocol *is* "execute my program".
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/cpu/cpu.c`, `cpu.h` | the 68K core object, `cpu_sched_if()` |
+| `src/core/cpu/cpu_68000.c`, `cpu_68020.c`, `cpu_68030.c`, `cpu_68040.c` | the 68K decoder instances ([cpu_68020.md](cpu_68020.md), [cpu_68040.md](cpu_68040.md)) |
+| `src/core/cpu/ppc/` | the PowerPC main CPU, `ppc_sched_if` ([ppc.md](ppc.md)) |
+| `src/core/cpu/dsp3210/` | the DSP3210 auxiliary core |
+| `src/core/scheduler/scheduler.h` | `sched_cpu_if_t`, `scheduler_attach_cpu` |
+
+### 2.1 The main-CPU seam
 
 The scheduler holds a four-entry `sched_cpu_if_t`
 (`ctx`/`run_sprint`/`is_stopped`/`poll_interrupt`) instead of a
@@ -50,31 +76,45 @@ nothing; the core takes the reset (the 68k's vector fetch included) at the
 top of its next `run_sprint` or `poll_interrupt`, and `is_stopped` is false
 while it is pending.
 
-## The core-module contract
+## 3. Behaviour
 
 A CPU core is a standard module (opaque struct, `_init`/`_reset`,
 checkpoint as POD, object class) with these core-specific requirements:
 
 | Requirement | Contract |
 |---|---|
-| Interpreter | big-switch decode **or the predecoded executor** (`docs/internals/core/cpu/predecode.md`: a decode cache keyed by host page, plain C handlers — the switch core stays as the reference and the `predecode.enabled=0` fallback).  **Generated code is allowed above them, for performance:** the PowerPC has a translation tier that turns hot guest pages into WebAssembly at run time, compiled by the browser's engine, in the WebAssembly builds only (`docs/internals/core/cpu/ppc/ppc_jit.md`; `jit.enabled` and `jit.supervisor` are on by default there, and native builds have no tier).  The decision (2026-10-12) relaxes the earlier "plain C, no JIT" rule because the interpreter tiers cannot reach the speed of the PowerPC hardware the emulator models; what the rule protected is kept: the translator itself is portable C, it emits portable, engine-validated WebAssembly rather than host machine code, native builds keep running the interpreter tiers, and the predecoded executor stays the tier every translation is verified against (identical guest state at every sprint boundary) and falls back to.  Not for the 68K cores, which already run faster than the hardware they model.  The shared decoder/disassembler template-macro pattern (the 68K's `cpu_decode.h` / `cpu_ops.h` model) is the house style — one guard-free decode tree included by both the emulator (execution `OP_` overloads) and the disassembler (sprintf `OP_` overloads), so the two cannot drift.  Follow it unless the ISA gives a concrete reason not to; the PPC core (`ppc_decode.h`) is the second instantiation of the pattern |
+| Interpreter | big-switch decode **or the predecoded executor** (`docs/internals/core/cpu/predecode.md`: a decode cache keyed by host page, plain C handlers — the switch core stays as the reference and the `predecode.enabled=0` fallback).  **Generated code is allowed above them, for performance:** the PowerPC has a translation tier that turns hot guest pages into WebAssembly at run time, compiled by the browser's engine, in the WebAssembly builds only (`docs/internals/core/cpu/ppc/ppc_jit.md`; `jit.enabled` and `jit.supervisor` are on by default there, and native builds have no tier).  The tier exists because the interpreter tiers cannot reach the speed of the PowerPC hardware the emulator models, and it keeps what plain C protects: the translator itself is portable C, it emits portable, engine-validated WebAssembly rather than host machine code, native builds keep running the interpreter tiers, and the predecoded executor stays the tier every translation is verified against (identical guest state at every sprint boundary) and falls back to.  Not for the 68K cores, which already run faster than the hardware they model.  The shared decoder/disassembler template-macro pattern (the 68K's `cpu_decode.h` / `cpu_ops.h` model) is the house style — one guard-free decode tree included by both the emulator (execution `OP_` overloads) and the disassembler (sprintf `OP_` overloads), so the two cannot drift.  Follow it unless the ISA gives a concrete reason not to; the PPC core (`ppc_decode.h`) is the second instantiation of the pattern |
 | Execution ABI | `void <arch>_run(<arch>_t *, uint32_t *instructions)` — burn-down counter; returns with it 0 (budget spent) or >0 (went idle) |
 | Idle/reset | `<arch>_is_idle()`, `<arch>_reset(...)`, an interrupt-request entry point for external pins.  When guest code polls a pin's *level* (not just its latched request), the entry point must model both — e.g. `dsp3210_ext_pulse(s, vector, slots)` latches the request and asserts the live pin for `slots` of core time, and the status-register pin bits reflect the level, not the latch |
-| **Bus access** | **injected at init** (the guest-physical hook pattern of `sonic.h`/`psc.h`).  The core never touches `g_active_*`, `g_page_table`, the MMU, or any sprint-timing global.  On-chip resources (internal RAM, MMIO) decode *inside* the core before the hooks are consulted |
+| **Bus access** | **injected at init** (the guest-physical hook pattern of `sonic.h`/`psc.h`).  The core never touches `g_active_*`, `s_page_table`, the MMU, or any sprint-timing global.  On-chip resources (internal RAM, MMIO) decode *inside* the core before the hooks are consulted |
 | State | one POD struct, pointers last; checkpoint boundary before the first pointer; hook pointers re-planted on restore |
 | **Disassembler** | mandatory, dependency-free, raw words + pc in / text out — linkable standalone (`tools/disasm --arch <name>`) |
 | Object class | `machine.<name>` node with register attrs (hex), `instr_count`, `state` (`reset`/`running`/`idle`/`crashed`), methods `step(n)`, `disasm(addr, count)` (prints) and `frame(addr, count, before)` — the `debug_frame_build` map every CPU-like object answers, from a `cpu_debug_if_t` the glue fills in (`arch`, `get_pc`, `disasm`, `regs`, optionally `fpu`), so the web Debug view renders it with no per-core code.  **No `$` aliases** — those stay reserved for the main CPU |
 | Logging | its own class gate, `LOG_CLASS(<class>)` (in the glue; the core itself stays I/O-free) |
 | Tests | unit suite under `tests/unit/suites/<arch>/` against a mock bus |
 
-### The interpreter loop has exactly one exit
+Why injected hooks and not the global fast path: aux cores are physical
+bus masters (the main CPU's translated, mode-switched view would be
+wrong under an MMU), the inline accessors charge I/O penalties against
+the in-flight main sprint, private address spaces come free, and a core
+then links against nothing — unit tests hand it a 16-line mock bus.
+
+The injected-hook rule is an **auxiliary-core** rule.  A core serving as
+the machine's *main* CPU (the 68K, or the PowerPC on the PDM and TNT
+machines) is what the global fast path exists for: it
+reads and writes through the same inline accessors, gets I/O penalties
+charged to its own sprint, and owns the supervisor/user SoA switch.  A
+main CPU likewise registers `machine.cpu` and the `$` register aliases —
+both reserved for whichever core owns emulated time.
+
+### 3.1 The interpreter loop has exactly one exit
 
 **Rule.** A sprint loop is left by one condition and one only — the burn-down
 counter reaching zero. Anything that wants the loop to stop says so by
 **zeroing `*instructions` through `memory_end_sprint()`**, which also books
 the slots it did not run (`g_sprint_io.unrun_slots`; a bare
 `*instructions = 0` makes the scheduler charge for instructions that never
-ran, `scheduler.md` §6.4), and then does its work either in the
+ran, `scheduler.md` §3.4.4), and then does its work either in the
 instruction that triggered it or in the epilogue, which runs once per sprint
 after the loop closes. No `break`, no second exit test, and above all **no
 per-instruction inspection of state that only a rare path ever sets**.
@@ -159,7 +199,7 @@ sprint's entry decides again.  Same semantics, no per-instruction test.
 | `if (!g_bus_error_pending)` guarding the `cpu->ir` / `ir_pc` latch | 68000 (switch core) | **kept**: the alternative, an unconditional latch plus a one-deep shadow f_trap restores, measured worse on the Plus boot (124.50 against 123.52 host instructions per emulated instruction).  The predecoded loop latches from its cached raw word with no test; only its generic step carries the guard |
 | `if (cpu->pc & 1)` before the fetch: `m68k_fetch_address_error` (68000) or `m68k_odd_pc_address_error` (68020/030/040) | every switch core | **kept**: the odd-PC address error.  The architected place is the control transfer that computes the target.  The predecoded loop pays nothing for it: its relookup already tests `pc & 1` before any block lookup, and an odd PC reaches only the generic step, which carries the test |
 
-### The 68K decoder prologue
+### 3.2 The 68K decoder prologue
 
 The four 68K decoders (`cpu_68000.c`, `cpu_68020.c`, `cpu_68030.c`,
 `cpu_68040.c`; the 68020 is [cpu_68020.md](cpu_68020.md)) share
@@ -215,7 +255,7 @@ per-instruction prologue: `m68k_bus_error_latch_settle` decides it where
 user mode can begin (each sprint's entry and `write_sr`), as the "decided
 where it can change" paragraph above describes.
 
-### Deferred bus errors: skip or retry
+### 3.3 Deferred bus errors: skip or retry
 
 The emulator never aborts an instruction mid-execution. When a memory
 access faults (unmapped page, failed MMU walk, device-signalled bus
@@ -288,18 +328,48 @@ instruction and undo its effects op by op.  The per-op staging covers
 exactly the state the restart must not see; anything an op fails to
 stage is a latent wrong-state bug that only a retried fault exposes.
 
-### Known exception: the DSP3210 has two decoders
+## 4. Object-model / shell surface
+
+The main CPU is `machine.cpu`, with the `$` register aliases; an auxiliary
+core is `machine.<name>`, with the members the contract table of §3 lists
+and no `$` aliases.
+
+### 4.1 Machine profile surface
+
+`hw_profile_t.aux_cpus` (sentinel-terminated `struct aux_cpu_slot`
+`{name, arch, freq}`) exports `capabilities.aux_cpus` from
+`catalog.profile` — the frontend and tests assert cores from data, never
+from model names.
+
+## 5. Checkpointing
+
+Each core's state is one plain-data struct, pointers last, saved up to its
+first pointer; the injected bus hooks are re-planted on load, not saved. A
+main CPU's pending reset (`reset_pending`) is saved. An auxiliary core's
+bursts are ordinary scheduler events, so a load resumes them with the event
+queue.
+
+## 6. Testing
+
+- Each core has a unit suite against a mock bus: `cpu`, `cpu020`,
+  `cpu040` and the instruction suites for the 68K; `ppc`, `ppc_750`,
+  `ppc_fpu`, `ppc_mmu` for the PowerPC; `dsp3210` and `dsp3210_disasm`.
+- `m68k_vectors` and `ppc_vectors` run the conformance vectors.
+
+## 7. Known debts
+
+### 7.1 The DSP3210 has two decoders
 
 The AV families' DSP3210 is the one core that does **not** follow the shared
 decode-tree rule above. `dsp3210.c` and `dsp3210_disasm.c` each carry their own
-dispatch, and there is no `dsp3210_decode.h`.
+dispatch; there is no shared DSP3210 decode header.
 
 The duplication is concrete, not notional: `dsp3210_disassemble` and
 `exec_insn` carry **36 `case` labels each, in identical order**, behind the
-same three-step preamble (`op6 = w >> 26`, then `opcode_is_illegal(op6)`, then
-the `w >> 29` DA-class dispatch). `opcode_is_illegal` is **14 byte-identical
-lines** in both. (`bits()`, `sext16()` and the CAU register-code map are
-shared now, in `dsp3210_fields.h`.) Four helper pairs
+same three-step preamble (`op6 = w >> 26`, then `dsp3210_opcode_is_illegal(op6)`, then
+the `w >> 29` DA-class dispatch). `dsp3210_opcode_is_illegal`, `bits()`,
+`sext16()` and the CAU register-code map are shared, in
+`dsp3210_fields.h`. Four helper pairs
 (`dis_da`/`exec_da`, `dis_ca_alu_reg`/`exec_alu_reg`,
 `dis_ca_alu_imm`/`exec_alu_imm`, `dis_ca_move`/`exec_move`) and several operand
 tables are hand-synchronised. Nothing but the `dsp3210_disasm` unit suite stops
@@ -312,31 +382,9 @@ file records none. Until someone examines whether the DA/format encodings
 genuinely resist a shared tree, this is **debt, not a sanctioned exception**, and it is written down here so it
 cannot be mistaken for one.
 
-Why injected hooks and not the global fast path: aux cores are physical
-bus masters (the main CPU's translated, mode-switched view would be
-wrong under an MMU), the inline accessors charge I/O penalties against
-the in-flight main sprint, private address spaces come free, and a core
-then links against nothing — unit tests hand it a 16-line mock bus.
+## 8. See also
 
-The injected-hook rule is an **auxiliary-core** rule.  A core serving as
-the machine's *main* CPU (the 68K, or the PowerPC on the PDM and TNT
-machines) is what the global fast path exists for: it
-reads and writes through the same inline accessors, gets I/O penalties
-charged to its own sprint, and owns the supervisor/user SoA switch.  A
-main CPU likewise registers `machine.cpu` and the `$` register aliases —
-both reserved for whichever core owns emulated time.
-
-## Machine profile surface
-
-`hw_profile_t.aux_cpus` (sentinel-terminated `struct aux_cpu_slot`
-`{name, arch, freq}`) exports `capabilities.aux_cpus` from
-`catalog.profile` — the frontend and tests assert cores from data, never
-from model names.
-
-## When a device earns a core
-
-**A device earns a real core when the guest can load code into it that
-we do not control.**  Fixed-firmware devices (Egret, Cuda, COPS, IOPs,
-the 8•24 GC) keep their verified behavioral models.  The DSP3210's whole
-point is third-party `dspf` modules loaded at runtime — there is no
-protocol surface to model; the protocol *is* "execute my program".
+- [scheduler.md](../scheduler/scheduler.md): emulated time and the sprint loop.
+- [ppc.md](ppc.md), [cpu_68020.md](cpu_68020.md), [cpu_68040.md](cpu_68040.md): the main CPUs.
+- [predecode.md](predecode.md) and [ppc_jit.md](ppc/ppc_jit.md): the faster tiers.
+- [dsp3210.md](../../../reference/hardware/dsp3210.md) (reference): the AV DSP.

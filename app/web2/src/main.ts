@@ -94,7 +94,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('gall
 // The browser's origin-private file system holds every ROM, disk image and
 // checkpoint, and the core mounts it as /opfs: without it nothing can boot.
 // It is missing in some private-browsing modes and when site storage is
-// blocked, where BrowserOpfs used to turn every failure into an empty list.
+// blocked, so probe for it rather than read every failure as an empty list.
 async function probeOpfs(): Promise<string | null> {
   try {
     if (!navigator.storage?.getDirectory) return 'navigator.storage.getDirectory is not available';
@@ -149,8 +149,8 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
     setSchedulerMode(urlMode);
     markSchedulerChosen();
   } else if (mediaParams.speed !== null)
-    // An unknown value (or one of the retired aliases, `max`, `realtime`,
-    // `hardware`) used to be dropped without a word.
+    // An unknown value (`max`, `realtime` and `hardware` included) is
+    // reported, not dropped without a word.
     showNotification(
       `speed=${mediaParams.speed}: speed is one of paced, accelerated, turbo; ignoring it`,
       'warning',
@@ -278,11 +278,10 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
     // saved checkpoint is left as it is, unoffered.
     // A link without a ROM still offers the saved machine; its media then go
     // into whichever machine is running (the resumed one), or are stored and
-    // said to be unused -- Resume used to drop them silently.
+    // said to be unused -- never dropped silently.
     if (!urlBoots) await maybeOfferBackgroundCheckpoint();
 
-    // Any media parameter starts URL processing: ?cd= or ?vrom= alone used to
-    // be ignored.
+    // Any media parameter starts URL processing, ?cd= or ?vrom= alone included.
     if (hasUrlMedia(mediaParams)) await processUrlMedia(urlParams);
     // Otherwise the Welcome view stays up and waits for the user.
   })();

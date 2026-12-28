@@ -19,6 +19,7 @@
 #include "stub_upper.h"
 #include "test_assert.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -613,7 +614,7 @@ TEST(a_lookup_reply_with_eight_tuples_delivers_all_eight) {
     link_delete();
 }
 
-// --- NBP names are MacRoman on the wire (#168) ----------------------------
+// --- NBP names are MacRoman on the wire ----------------------------
 
 // Answer a guest LkUp for `object`:`type`@* (raw MacRoman bytes) once the
 // RTS/CTS handshake is through; the reply frame, or NULL.
@@ -717,7 +718,7 @@ TEST(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8) {
     ASSERT_TRUE(strcmp(g_lookup_object, "N\xc3\xb1nez") == 0);
 
     // A pattern MacRoman cannot hold does not go out at all.
-    ASSERT_EQ_INT(-1,
+    ASSERT_EQ_INT(-EINVAL,
                   atalk_nbp_lookup(link_conn(), "\xf0\x9f\x93\x81", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
     atalk_nbp_lookup_cancel(link_conn());
     link_delete();
@@ -747,7 +748,7 @@ TEST(a_name_macroman_cannot_hold_is_refused) {
     link_boot();
     atalk_nbp_service_desc_t desc = {.object = "\xf0\x9f\x93\x81", .type = "LinkTest", .socket = 200};
     atalk_nbp_entry_t *entry = NULL;
-    ASSERT_EQ_INT(-1, atalk_nbp_publish(&entry, &desc));
+    ASSERT_EQ_INT(-EINVAL, atalk_nbp_publish(&entry, &desc));
     ASSERT_TRUE(entry == NULL);
     link_delete();
 }
@@ -1009,8 +1010,7 @@ TEST(session_ids_stay_unique_across_many_opens) {
 }
 
 // A session answers only the node that opened it, and a command for a session
-// that is not open is answered SessClosed and never reaches the client -- it
-// used to run as "session 0", with no login.
+// that is not open is answered SessClosed and never reaches the client.
 TEST(commands_reach_only_their_own_session) {
     link_boot();
     uint8_t sid = asp_open_session(GUEST_NODE, 100, 0x1001);
@@ -1033,9 +1033,8 @@ TEST(commands_reach_only_their_own_session) {
     link_delete();
 }
 
-// GetStatus returns the status block and runs nothing, whatever it carries.
-// With data it used to be a second command channel: the first data byte was
-// dispatched as an AFP opcode from session 0.
+// GetStatus returns the status block and runs nothing, whatever it carries:
+// with data it is not a second command channel.
 TEST(get_status_runs_no_command) {
     link_boot();
     g_afp_calls = 0;
@@ -1070,9 +1069,9 @@ TEST(the_server_tickles_each_session) {
 // A session whose command waits for its data (a remote volume's folder or
 // file on its way) is not idle, however long the wait.  System 6's AppleShare
 // retries the command a while and then waits in silence, with a tickle now
-// and then at most, and the session used to expire under the waiting command
-// after two minutes.  The server tickles it meanwhile, and answers when the
-// data is in.
+// and then at most, so the server tickles it meanwhile (the session would
+// otherwise expire under the waiting command after two minutes), and answers
+// when the data is in.
 TEST(a_session_waiting_on_a_deferred_command_stays_open) {
     link_boot();
     g_asp_closes = 0;
@@ -1200,7 +1199,7 @@ TEST(a_publish_that_fails_changes_nothing) {
     ASSERT_EQ_INT(0, atalk_nbp_publish(&b, &beta));
     atalk_nbp_entry_t *before = a;
     alpha.object = "Beta"; // taken
-    ASSERT_EQ_INT(-1, atalk_nbp_publish(&a, &alpha));
+    ASSERT_EQ_INT(-EINVAL, atalk_nbp_publish(&a, &alpha));
     ASSERT_TRUE(a == before);
     ASSERT_EQ_INT(1, count_named("Alpha"));
     ASSERT_EQ_INT(1, count_named("Beta"));

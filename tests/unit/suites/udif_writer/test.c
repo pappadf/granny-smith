@@ -642,7 +642,7 @@ TEST(writer_xz_round_trips) {
     udif_codec_t k;
     ASSERT_TRUE(udif_codec_parse("xz", &k) == 0 && k == UDIF_CODEC_XZ);
     ASSERT_TRUE(udif_codec_parse(NULL, &k) == 0 && k == UDIF_CODEC_ZLIB);
-    ASSERT_TRUE(udif_codec_parse("bzip2", &k) == -1);
+    ASSERT_TRUE(udif_codec_parse("bzip2", &k) == -EINVAL);
     free(in);
 }
 

@@ -10,18 +10,15 @@
 // and 3 or in bits 6, 5 and 4."  Figure 5-21 draws D7..D0 as V7..V0 -- plain
 // vector bits, only three of which the chip overwrites.
 //
-// rr2() built channel B's answer out of the status code ALONE and threw the
-// programmed vector away, so a driver that dispatches on RR2B -- which is
-// the documented way to use the chip, and what the A/UX and PDM native
-// LocalTalk paths do -- got a vector with V7, V6, V5, V4 and V0 all zero.
-// The bug is invisible to any guest that programs WR2 = 0, which is most of
-// the corpus, and that is why nothing caught it.
+// So channel B's answer is the programmed vector with the status merged in,
+// not the status code ALONE: a driver that dispatches on RR2B -- the
+// documented way to use the chip, and what the A/UX and PDM native LocalTalk
+// paths do -- needs V7, V6, V5, V4 and V0.  A guest that programs WR2 = 0,
+// most of the corpus, cannot tell the difference.
 //
-// Sitting in rr2() was `assert((scc->ch[0].rr[2] & 0xC0) == 0)`, a leftover
-// from a version that did merge.  WR2 writes land straight in rr[2], so any
-// guest programming a vector in the top of the page -- a perfectly ordinary
-// thing to do -- aborted the emulator.  test_high_vector_is_not_fatal pins
-// that it no longer can.
+// WR2 writes land straight in rr[2], and a guest programming a vector in
+// the top of the page is a perfectly ordinary thing to do;
+// test_high_vector_is_not_fatal pins that it cannot stop the emulator.
 //
 // The suite drives the chip through its memory interface, the way the VIA
 // glue does: write the register number to the control port, then read or
@@ -173,7 +170,7 @@ TEST(test_channel_a_vector_is_unmodified) {
 }
 
 // Channel B, nothing pending: status field = 011 (UM 5.3.3), everything
-// else the guest programmed still there.  The bug returned a bare $06.
+// else the guest programmed still there (not a bare $06).
 TEST(test_channel_b_merges_vector_when_idle) {
     scc_t *scc = make();
     ASSERT_EQ_INT(VEC_KEPT | 0x06, rd(scc, CH_B_CTL, 2));
@@ -181,8 +178,8 @@ TEST(test_channel_b_merges_vector_when_idle) {
 }
 
 // Channel B with channel B's Tx interrupt pending: status 000, and again
-// the vector's own bits survive.  The bug returned a bare $00 -- so a
-// driver's jump table indexed at offset zero no matter what it programmed.
+// the vector's own bits survive (a bare $00 would index a driver's jump
+// table at offset zero no matter what it programmed).
 TEST(test_channel_b_merges_vector_with_tx_status) {
     scc_t *scc = make();
     raise_tx_pending(scc, CH_B_CTL);
@@ -200,8 +197,8 @@ TEST(test_channel_a_tx_status_differs) {
     scc_delete(scc);
 }
 
-// A vector with bits set in D7/D6 used to abort the emulator on the first
-// RR2B read.  Nothing about those bits is special.
+// A vector with bits set in D7/D6 is read back on RR2B like any other.
+// Nothing about those bits is special.
 TEST(test_high_vector_is_not_fatal) {
     scc_t *scc = new_scc(NULL);
     ASSERT_TRUE(scc != NULL);

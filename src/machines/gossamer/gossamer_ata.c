@@ -324,11 +324,11 @@ static image_t *ata_unit_image(gos_ata_t *a, int unit) {
     return system_media_image_scsi_bus(a->atapi, unit);
 }
 
-// Take unit U's medium out: 0 ejected, -1 nothing there, -2 the guest has
+// Take unit U's medium out: 0 ejected, a negative errno nothing there, -2 the guest has
 // locked the drive.
 static int ata_unit_eject(gos_ata_t *a, int unit) {
     if (!unit_ok(unit))
-        return -1;
+        return -EINVAL;
     // A hard disk comes off the bus as a SCSI disk does (the host's detach,
     // not the guest's eject); a disc comes out of its ATAPI drive.  Either
     // way the image is closed (media.h).
@@ -342,20 +342,20 @@ static int ata_unit_eject(gos_ata_t *a, int unit) {
 }
 
 // Open `path` and put it in unit U: a disc in its ATAPI drive (`cdrom`),
-// else a hard disk on the ATA device.  0, or -1 with the reason in `err`.
+// else a hard disk on the ATA device.  0, or a negative errno with the reason in `err`.
 static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path, char *err, size_t errlen) {
     if (!unit_ok(unit)) {
         snprintf(err, errlen, "unit must be 0..3 (cell * 2 + device)");
-        return -1;
+        return -EINVAL;
     }
     if (ata_unit_present(a, unit)) {
         snprintf(err, errlen, "unit %d is occupied; eject it first", unit);
-        return -1;
+        return -EINVAL;
     }
     media_slot_t slot;
     if (!system_media_open(cdrom ? IMAGE_KIND_CD : IMAGE_KIND_HD, path, &slot)) {
         snprintf(err, errlen, "cannot open '%s'", path ? path : "");
-        return -1;
+        return -EINVAL;
     }
     slot.unit = unit;
     bool ok;
@@ -373,7 +373,7 @@ static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path,
     if (!ok) {
         image_close(slot.img);
         snprintf(err, errlen, "unit %d cannot take '%s'", unit, path);
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -422,7 +422,7 @@ static int ata_node_eject(void *dev, unsigned slot) {
     if (!ata_unit_present(dev, (int)slot))
         return IMAGE_EJECT_EMPTY;
     int rc = ata_unit_eject(dev, (int)slot);
-    return rc == 0 ? IMAGE_EJECT_OK : rc == -2 ? IMAGE_EJECT_LOCKED : IMAGE_EJECT_EMPTY;
+    return rc == 0 ? IMAGE_EJECT_OK : rc == -EBUSY ? IMAGE_EJECT_LOCKED : IMAGE_EJECT_EMPTY;
 }
 // What the unit holds itself: a hard disk (a disc is its ATAPI drive's, and
 // saved there).

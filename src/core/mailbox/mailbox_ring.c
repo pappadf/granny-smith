@@ -11,6 +11,7 @@
 #include "gs_assert.h"
 #include "spsc_index.h"
 
+#include <errno.h>
 #include <string.h>
 
 void mbx_ring_init(mbx_ring_t *r, volatile uint32_t *ctrl, int head_word, int tail_word, uint8_t *buf, uint32_t size) {
@@ -69,7 +70,7 @@ int mbx_next(mbx_ring_t *r, uint32_t head, mbx_rec_t *rec) {
     uint32_t kind = RD_LE32(r->buf + at);
     uint32_t len = RD_LE32(r->buf + at + 4);
     if (len < MBX_HDR_BYTES || (len & 7u) || at + len > r->size || spsc_avail(head, r->rd) < len)
-        return -1;
+        return -EIO;
     rec->kind = kind;
     rec->len = len;
     rec->at = at;

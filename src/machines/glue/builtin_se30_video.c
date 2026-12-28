@@ -25,6 +25,7 @@
 #include "gsvrom.h"
 #include "nubus.h"
 
+#include <errno.h>
 #include <stddef.h> // offsetof — the checkpoint range
 #include <stdint.h>
 #include <stdio.h>
@@ -89,13 +90,13 @@ static void blank_both_rasters(se30_priv_t *p) {
 static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     se30_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
-        return -1;
+        return -ENOMEM;
     p->vram = calloc(1, SE30_VRAM_SIZE);
     p->display.cpu_mem = p->vram; // CPU stores into it are tracked (display.h)
     p->display.cpu_mem_size = SE30_VRAM_SIZE;
     if (!p->vram) {
         free(p);
-        return -1;
+        return -EINVAL;
     }
     (void)cfg;
     (void)opts;

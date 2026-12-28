@@ -72,7 +72,7 @@ typedef struct {
     uint32_t outstanding_seq; // FEED: its sequence, for a failure report
 } ring_state_t;
 
-static ring_state_t g_ring;
+static ring_state_t s_ring;
 
 // ============================================================================
 // Platform hooks (weak defaults)
@@ -100,41 +100,41 @@ static inline const char *ring_str(const char *s) {
 }
 
 static inline uint32_t ring_load(int word) {
-    return mbx_load(g_ring.ctrl, word);
+    return mbx_load(s_ring.ctrl, word);
 }
 
 // Publishes a control word (release: our ring writes precede it).
 static inline void ring_store(int word, uint32_t v) {
-    mbx_store(g_ring.ctrl, word, v);
+    mbx_store(s_ring.ctrl, word, v);
 }
 
 // Allocates the region and asks the platform to attach the worker.
 static bool ring_create(void) {
-    if (g_ring.region)
+    if (s_ring.region)
         return true;
     uint32_t ctrl_bytes = LWRING_CTRL_WORDS * 4u;
     uint32_t out_size = LWRING_OUT_BYTES;
     uint32_t in_size = LWRING_IN_BYTES;
     size_t bytes = LWRING_ALIGN + ctrl_bytes + out_size + in_size;
-    g_ring.region = (uint8_t *)calloc(1, bytes);
-    if (!g_ring.region) {
+    s_ring.region = (uint8_t *)calloc(1, bytes);
+    if (!s_ring.region) {
         LOG(1, "laserwriter: cannot allocate the interpreter ring (%zu bytes)", bytes);
         return false;
     }
     // Align the control block inside the allocation
-    uintptr_t base = ((uintptr_t)g_ring.region + (LWRING_ALIGN - 1u)) & ~(uintptr_t)(LWRING_ALIGN - 1u);
-    g_ring.ctrl = (volatile uint32_t *)base;
+    uintptr_t base = ((uintptr_t)s_ring.region + (LWRING_ALIGN - 1u)) & ~(uintptr_t)(LWRING_ALIGN - 1u);
+    s_ring.ctrl = (volatile uint32_t *)base;
     uint8_t *out = (uint8_t *)(base + ctrl_bytes);
-    mbx_ring_init(&g_ring.out, g_ring.ctrl, LWRING_C_OUT_HEAD, LWRING_C_OUT_TAIL, out, out_size);
-    mbx_ring_init(&g_ring.in, g_ring.ctrl, LWRING_C_IN_HEAD, LWRING_C_IN_TAIL, out + out_size, in_size);
+    mbx_ring_init(&s_ring.out, s_ring.ctrl, LWRING_C_OUT_HEAD, LWRING_C_OUT_TAIL, out, out_size);
+    mbx_ring_init(&s_ring.in, s_ring.ctrl, LWRING_C_IN_HEAD, LWRING_C_IN_TAIL, out + out_size, in_size);
     for (int i = 0; i < LWRING_CTRL_WORDS; i++)
-        g_ring.ctrl[i] = 0;
-    g_ring.ctrl[LWRING_C_MAGIC] = LWRING_MAGIC;
-    g_ring.ctrl[LWRING_C_VERSION] = LWRING_PROTOCOL_VERSION;
-    g_ring.ctrl[LWRING_C_OUT_OFF] = ctrl_bytes;
-    g_ring.ctrl[LWRING_C_OUT_SIZE] = out_size;
-    g_ring.ctrl[LWRING_C_IN_OFF] = ctrl_bytes + out_size;
-    g_ring.ctrl[LWRING_C_IN_SIZE] = in_size;
+        s_ring.ctrl[i] = 0;
+    s_ring.ctrl[LWRING_C_MAGIC] = LWRING_MAGIC;
+    s_ring.ctrl[LWRING_C_VERSION] = LWRING_PROTOCOL_VERSION;
+    s_ring.ctrl[LWRING_C_OUT_OFF] = ctrl_bytes;
+    s_ring.ctrl[LWRING_C_OUT_SIZE] = out_size;
+    s_ring.ctrl[LWRING_C_IN_OFF] = ctrl_bytes + out_size;
+    s_ring.ctrl[LWRING_C_IN_SIZE] = in_size;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     LOG(2, "laserwriter: interpreter ring allocated (out %u KB, in %u KB); attach requested", out_size >> 10,
         in_size >> 10);
@@ -147,45 +147,45 @@ static bool ring_create(void) {
 // there is no room (the platen policy: a full ring fails the request).
 // Nothing is published until ring_publish.
 static uint8_t *ring_reserve(uint32_t kind, uint32_t len) {
-    uint32_t at = mbx_reserve(&g_ring.out, kind, len);
-    return at == UINT32_MAX ? NULL : mbx_payload(&g_ring.out, at);
+    uint32_t at = mbx_reserve(&s_ring.out, kind, len);
+    return at == UINT32_MAX ? NULL : mbx_payload(&s_ring.out, at);
 }
 
 // Publishes everything reserved so far and wakes the worker.
 static void ring_publish(void) {
-    mbx_publish(&g_ring.out);
-    platform_wake(&g_ring.ctrl[LWRING_C_OUT_HEAD]);
+    mbx_publish(&s_ring.out);
+    platform_wake(&s_ring.ctrl[LWRING_C_OUT_HEAD]);
 }
 
 // Marks a request of `kind` outstanding (the bridge keeps one at a time).
 static void ring_issue(uint32_t kind, uint32_t seq) {
-    g_ring.outstanding = kind;
-    g_ring.outstanding_seq = seq;
+    s_ring.outstanding = kind;
+    s_ring.outstanding_seq = seq;
 }
 
 // The worker is gone: fail the outstanding request the way its answer
 // would have, so the bridge takes one path for every failure.
 static void ring_fail_outstanding(const char *why) {
-    uint32_t job_id = g_ring.job_id;
-    uint32_t kind = g_ring.outstanding;
-    uint32_t seq = g_ring.outstanding_seq;
-    g_ring.outstanding = 0;
-    g_ring.job_id = 0;
+    uint32_t job_id = s_ring.job_id;
+    uint32_t kind = s_ring.outstanding;
+    uint32_t seq = s_ring.outstanding_seq;
+    s_ring.outstanding = 0;
+    s_ring.job_id = 0;
     LOG(1, "laserwriter: job %u: %s", (unsigned)job_id, why);
     if (kind == LWRING_R_OPEN) {
-        if (g_ring.cb.on_open_failed)
-            g_ring.cb.on_open_failed(job_id, why, g_ring.cb_ctx);
+        if (s_ring.cb.on_open_failed)
+            s_ring.cb.on_open_failed(job_id, why, s_ring.cb_ctx);
     } else if (kind == LWRING_R_FEED) {
-        if (g_ring.cb.on_fed)
-            g_ring.cb.on_fed(job_id, seq, LASERWRITER_FEED_FAILED, 0, NULL, 0, NULL, 0, false, g_ring.cb_ctx);
+        if (s_ring.cb.on_fed)
+            s_ring.cb.on_fed(job_id, seq, LASERWRITER_FEED_FAILED, 0, NULL, 0, NULL, 0, false, s_ring.cb_ctx);
     } else if (kind == LWRING_R_FINISH) {
         laserwriter_finish_result_t res;
         memset(&res, 0, sizeof(res));
         res.outcome = LASERWRITER_OUTCOME_FAILED;
         res.error_name = why;
         res.offending = "";
-        if (g_ring.cb.on_finished)
-            g_ring.cb.on_finished(job_id, &res, g_ring.cb_ctx);
+        if (s_ring.cb.on_finished)
+            s_ring.cb.on_finished(job_id, &res, s_ring.cb_ctx);
     }
 }
 
@@ -209,9 +209,9 @@ static const char *ring_text(const uint8_t *p, uint32_t len, char *scratch, size
 // followed by the text fields).  A record for another job is dropped.
 static void ring_dispatch(uint32_t kind, const uint8_t *p, uint32_t payload_len) {
     uint32_t job_id = payload_len >= 4 ? RD_LE32(p) : 0;
-    if (job_id != g_ring.job_id || g_ring.job_id == 0) {
+    if (job_id != s_ring.job_id || s_ring.job_id == 0) {
         LOG(3, "laserwriter: ring record kind %u for job %u dropped (holding job %u)", (unsigned)kind, (unsigned)job_id,
-            (unsigned)g_ring.job_id);
+            (unsigned)s_ring.job_id);
         return;
     }
     char scratch[256];
@@ -230,9 +230,9 @@ static void ring_dispatch(uint32_t kind, const uint8_t *p, uint32_t payload_len)
     switch (kind) {
     case LWRING_R_OPENED: {
         uint32_t flags = payload_len >= 4 * LWRING_OPENED_WORDS ? RD_LE32(p + 4 * LWRING_OPENED_FLAGS) : 0;
-        g_ring.outstanding = 0;
-        if (g_ring.cb.on_opened)
-            g_ring.cb.on_opened(job_id, (flags & LWRING_OPENED_F_RESTARTED) != 0, g_ring.cb_ctx);
+        s_ring.outstanding = 0;
+        if (s_ring.cb.on_opened)
+            s_ring.cb.on_opened(job_id, (flags & LWRING_OPENED_F_RESTARTED) != 0, s_ring.cb_ctx);
         break;
     }
     case LWRING_R_OPEN_FAILED: {
@@ -240,10 +240,10 @@ static void ring_dispatch(uint32_t kind, const uint8_t *p, uint32_t payload_len)
         const uint8_t *text = p + 4 * LWRING_OPEN_FAILED_WORDS;
         if (text_len > payload_len - 4 * LWRING_OPEN_FAILED_WORDS)
             text_len = payload_len - 4 * LWRING_OPEN_FAILED_WORDS;
-        g_ring.outstanding = 0;
-        g_ring.job_id = 0;
-        if (g_ring.cb.on_open_failed)
-            g_ring.cb.on_open_failed(job_id, ring_text(text, text_len, scratch, sizeof(scratch)), g_ring.cb_ctx);
+        s_ring.outstanding = 0;
+        s_ring.job_id = 0;
+        if (s_ring.cb.on_open_failed)
+            s_ring.cb.on_open_failed(job_id, ring_text(text, text_len, scratch, sizeof(scratch)), s_ring.cb_ctx);
         break;
     }
     case LWRING_R_FED: {
@@ -263,10 +263,10 @@ static void ring_dispatch(uint32_t kind, const uint8_t *p, uint32_t payload_len)
         laserwriter_feed_status_t st = status == LWRING_FEED_WAITING ? LASERWRITER_FEED_WAITING
                                        : status == LWRING_FEED_ENDED ? LASERWRITER_FEED_ENDED
                                                                      : LASERWRITER_FEED_FAILED;
-        g_ring.outstanding = 0;
-        if (g_ring.cb.on_fed)
-            g_ring.cb.on_fed(job_id, seq, st, pages, reply, reply_len, errors, error_len,
-                             (flags & LWRING_FED_F_TRUNCATED) != 0, g_ring.cb_ctx);
+        s_ring.outstanding = 0;
+        if (s_ring.cb.on_fed)
+            s_ring.cb.on_fed(job_id, seq, st, pages, reply, reply_len, errors, error_len,
+                             (flags & LWRING_FED_F_TRUNCATED) != 0, s_ring.cb_ctx);
         break;
     }
     case LWRING_R_FINISHED: {
@@ -302,10 +302,10 @@ static void ring_dispatch(uint32_t kind, const uint8_t *p, uint32_t payload_len)
         res.errors = errors;
         res.errors_len = error_len;
         // No PDF here: the worker posted it to the main thread
-        g_ring.outstanding = 0;
-        g_ring.job_id = 0;
-        if (g_ring.cb.on_finished)
-            g_ring.cb.on_finished(job_id, &res, g_ring.cb_ctx);
+        s_ring.outstanding = 0;
+        s_ring.job_id = 0;
+        if (s_ring.cb.on_finished)
+            s_ring.cb.on_finished(job_id, &res, s_ring.cb_ctx);
         break;
     }
     default:
@@ -325,17 +325,17 @@ void laserwriter_transport_register_timers(struct atalk_conn *conn) {
 
 void laserwriter_transport_set_callbacks(const laserwriter_transport_callbacks_t *callbacks, void *ctx) {
     if (callbacks)
-        g_ring.cb = *callbacks;
+        s_ring.cb = *callbacks;
     else
-        memset(&g_ring.cb, 0, sizeof(g_ring.cb));
-    g_ring.cb_ctx = ctx;
+        memset(&s_ring.cb, 0, sizeof(s_ring.cb));
+    s_ring.cb_ctx = ctx;
 }
 
 bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const laserwriter_job_config_t *cfg) {
     if (!cfg || printer_id == 0 || !ring_create())
         return false;
-    if (g_ring.outstanding || g_ring.job_id) {
-        LOG(1, "laserwriter: job %u: open while job %u is held", (unsigned)job_id, (unsigned)g_ring.job_id);
+    if (s_ring.outstanding || s_ring.job_id) {
+        LOG(1, "laserwriter: job %u: open while job %u is held", (unsigned)job_id, (unsigned)s_ring.job_id);
         return false;
     }
     // Size the identity block: NUL-terminated key/value pairs
@@ -345,7 +345,7 @@ bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const lase
                     (uint32_t)strlen(ring_str(cfg->identity[i].value)) + 1u;
     uint32_t body = 4u * LWRING_OPEN_WORDS + id_bytes + (uint32_t)cfg->prelude_len;
     uint32_t len = LWRING_PAD8(LWRING_HDR_BYTES + body);
-    if (len > g_ring.out.size / 2u) {
+    if (len > s_ring.out.size / 2u) {
         LOG(1, "laserwriter: job %u: open record (%u bytes) too large for the ring", (unsigned)job_id, (unsigned)len);
         return false;
     }
@@ -375,7 +375,7 @@ bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const lase
     }
     if (cfg->prelude_len)
         memcpy(q, cfg->prelude, cfg->prelude_len);
-    g_ring.job_id = job_id;
+    s_ring.job_id = job_id;
     ring_issue(LWRING_R_OPEN, 0);
     ring_publish();
     LOG(3, "laserwriter: job %u open queued on printer %u (ring, %u bytes)", (unsigned)job_id, (unsigned)printer_id,
@@ -384,7 +384,7 @@ bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const lase
 }
 
 bool laserwriter_transport_feed(uint32_t job_id, uint32_t sequence, const uint8_t *bytes, size_t len) {
-    if (!g_ring.region || g_ring.job_id != job_id) {
+    if (!s_ring.region || s_ring.job_id != job_id) {
         LOG(1, "laserwriter: job %u: feed with no such job", (unsigned)job_id);
         return false;
     }
@@ -392,7 +392,7 @@ bool laserwriter_transport_feed(uint32_t job_id, uint32_t sequence, const uint8_
         LOG(1, "laserwriter: job %u: feed of %zu bytes exceeds one flow quantum", (unsigned)job_id, len);
         return false;
     }
-    if (g_ring.outstanding)
+    if (s_ring.outstanding)
         return false;
     uint32_t rec = LWRING_PAD8(LWRING_HDR_BYTES + 4u * LWRING_FEED_WORDS + len);
     uint8_t *p = ring_reserve(LWRING_R_FEED, rec);
@@ -412,11 +412,11 @@ bool laserwriter_transport_feed(uint32_t job_id, uint32_t sequence, const uint8_
 }
 
 bool laserwriter_transport_finish(uint32_t job_id, const char *title) {
-    if (!g_ring.region || g_ring.job_id != job_id) {
+    if (!s_ring.region || s_ring.job_id != job_id) {
         LOG(1, "laserwriter: job %u: finish with no such job", (unsigned)job_id);
         return false;
     }
-    if (g_ring.outstanding)
+    if (s_ring.outstanding)
         return false;
     // The title names the download on the page; cut to the protocol's cap
     uint32_t title_len = title ? (uint32_t)strlen(title) : 0u;
@@ -437,11 +437,11 @@ bool laserwriter_transport_finish(uint32_t job_id, const char *title) {
 }
 
 void laserwriter_transport_abandon(uint32_t job_id) {
-    if (!g_ring.region || g_ring.job_id != job_id)
+    if (!s_ring.region || s_ring.job_id != job_id)
         return;
     // Whatever the worker answers for this job from now on is dropped
-    g_ring.job_id = 0;
-    g_ring.outstanding = 0;
+    s_ring.job_id = 0;
+    s_ring.outstanding = 0;
     uint8_t *p = ring_reserve(LWRING_R_ABANDON, LWRING_HDR_BYTES + 4u * LWRING_ABANDON_WORDS);
     if (!p) {
         // The worker will meet the next OPEN with this job still alive; it frees on its own open
@@ -454,7 +454,7 @@ void laserwriter_transport_abandon(uint32_t job_id) {
 
 void laserwriter_transport_printer_free(uint32_t printer_id) {
     // No region, no worker: no printer was ever created
-    if (!g_ring.region || printer_id == 0)
+    if (!s_ring.region || printer_id == 0)
         return;
     uint8_t *p = ring_reserve(LWRING_R_PRINTER_FREE, LWRING_HDR_BYTES + 4u * LWRING_PRINTER_FREE_WORDS);
     if (!p) {
@@ -468,31 +468,31 @@ void laserwriter_transport_printer_free(uint32_t printer_id) {
 }
 
 void laserwriter_transport_poll(void) {
-    if (!g_ring.region)
+    if (!s_ring.region)
         return;
     bool consumed = false;
     for (;;) {
         uint32_t head = ring_load(LWRING_C_IN_HEAD);
         mbx_rec_t rec;
-        int got = mbx_next(&g_ring.in, head, &rec);
+        int got = mbx_next(&s_ring.in, head, &rec);
         if (got == 0)
             break;
         if (got < 0) {
             // The worker's framing is broken: nothing after this can be trusted
             LOG(1, "laserwriter: inbound ring corrupt; worker lost");
             ring_store(LWRING_C_STATUS, LWRING_STATUS_LOST);
-            mbx_abandon(&g_ring.in, head);
+            mbx_abandon(&s_ring.in, head);
             break;
         }
         if (rec.kind != LWRING_R_PAD)
-            ring_dispatch(rec.kind, mbx_rec_payload(&g_ring.in, &rec), rec.len - LWRING_HDR_BYTES);
-        mbx_consume(&g_ring.in, &rec);
+            ring_dispatch(rec.kind, mbx_rec_payload(&s_ring.in, &rec), rec.len - LWRING_HDR_BYTES);
+        mbx_consume(&s_ring.in, &rec);
         consumed = true;
     }
     if (consumed)
-        platform_wake(&g_ring.ctrl[LWRING_C_IN_TAIL]);
+        platform_wake(&s_ring.ctrl[LWRING_C_IN_TAIL]);
     // A worker that gave up fails whatever is waiting on it
-    if (g_ring.outstanding && ring_load(LWRING_C_STATUS) == LWRING_STATUS_LOST)
+    if (s_ring.outstanding && ring_load(LWRING_C_STATUS) == LWRING_STATUS_LOST)
         ring_fail_outstanding("interpreter worker lost");
 }
 

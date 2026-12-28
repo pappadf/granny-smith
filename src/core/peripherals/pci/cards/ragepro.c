@@ -313,7 +313,7 @@ static int ragepro_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom
         free(m->vram);
         free(m->blank);
         free(m->compose);
-        return -1;
+        return -EINVAL;
     }
     mach64_strap_monitor(m, opts);
     mach64_reset(dev, cfg);

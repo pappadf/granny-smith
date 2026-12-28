@@ -4,14 +4,8 @@ New Age is the floppy controller of the Quadra 840AV and Centris 660AV: an
 NEC µPD72070 strapped into Apple mode, driving one internal SuperDrive. It
 is a 765-family part — a command/result protocol through a status register
 and a data register — and nothing like the IWM/SWIM/SWIM3 lineage. The chip
-model is board-independent; the AV supplies a small backend:
-
-| Part | File | What it owns |
-|---|---|---|
-| chip | `src/core/peripherals/new_age.c` | the three-phase host protocol, the Apple-mode command set, the drive command latches (enable, motor, GCR/MFM mode), the sector-level transfer engine, the /CSTIN poller |
-| drive and media | `src/core/peripherals/floppy.c` (`FLOPPY_TYPE_NEW_AGE`) | head position, motor, the disk image, `machine.floppy.*` |
-| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 (the format a medium currently carries is the medium's, `floppy_media_set_format`, see [floppy.md](floppy.md)) |
-| board backend | `src/machines/av/new_age.c` | the `$50F2A000` decode, the PSC channel-3 byte movers with terminal count, the PSC-VIA2 bit-5 interrupt |
+model, `src/core/peripherals/new_age.c`, is board-independent; the AV
+supplies a small backend (§2).
 
 The hardware is described in the reference page
 [new-age.md](../../../reference/machines/av/new-age.md) (§2 registers, §3
@@ -19,7 +13,28 @@ behaviour, §4 the shipped driver's sequences); this document covers the
 emulator model. Where the shipped driver and the specification disagree,
 the model follows the driver, and says so at the site.
 
-## The backend contract (`new_age_backend_t`)
+## 1. Responsibilities & design
+
+The chip model owns the protocol and the transfer engine and nothing that
+depends on the board: the decode, the DMA byte movers and the interrupt
+come through a backend (`new_age_backend_t`, §3.1). It works at the sector
+level over the shared floppy drive and geometry code, the same layer SWIM3
+uses, so a medium's format and rotation are the drive's, not the
+controller's. Where the shipped driver and the specification disagree, the
+model follows the driver (§3.5).
+
+## 2. Key types & files
+
+| Part | File | What it owns |
+|---|---|---|
+| chip | `src/core/peripherals/new_age.c` | the three-phase host protocol, the Apple-mode command set, the drive command latches (enable, motor, GCR/MFM mode), the sector-level transfer engine, the /CSTIN poller |
+| drive and media | `src/core/peripherals/floppy.c` (`FLOPPY_TYPE_NEW_AGE`) | head position, motor, the disk image, the drive's object surface |
+| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 (the format a medium currently carries is the medium's, `floppy_media_set_format`, see [floppy.md](floppy.md)) |
+| board backend | `src/machines/av/new_age.c` | the `$50F2A000` decode, the PSC channel-3 byte movers with terminal count, the PSC-VIA2 bit-5 interrupt |
+
+## 3. Behaviour
+
+### 3.1 The backend contract (`new_age_backend_t`)
 
 ```c
 int  (*dma_put)(void *ctx, uint8_t value);  // NEW_AGE_DMA_NONE / _OK / _TC
@@ -43,7 +58,7 @@ prefix, up to `fd` — followed by the drive, scheduler and backend pointers,
 bound with `new_age_bind()` when the machine is built (the drive when the
 board connects it).  A restore binds nothing.
 
-## The host protocol
+### 3.2 The host protocol
 
 Two registers: STR (read) / DRR (write) and the data register. The board
 maps them as register 0 and 1 (`NEW_AGE_REG_STATUS`, `NEW_AGE_REG_DATA`).
@@ -76,7 +91,7 @@ interrupt-status routine waits for CB to be **clear** after the flag
 appears, and its result routine waits for CB to be **set** — the idle and
 result-phase values above.
 
-## Drive and media
+### 3.3 Drive and media
 
 ST3 is built from the drive: `$FF` for a drive the machine does not have
 (the driver's drive-absent test at open), and for the SuperDrive bit 3
@@ -115,7 +130,7 @@ every sector number and so writes nothing readable. The format byte (GCR)
 or sector count (MFM) records the medium's new format with
 `floppy_media_set_format()`.
 
-## Media change: the /CSTIN poller
+### 3.4 Media change: the /CSTIN poller
 
 The firmware's idle loop compares each drive's /CSTIN with the level it
 last reported and interrupts with IC = %11 on a change, then holds off
@@ -142,7 +157,7 @@ machine resets). This is the hardware's behaviour (the AV's SuperDrive is
 manual-inject, auto-eject, and the chip cannot poll an enabled drive); eject
 from the guest — Put Away, or dragging the disk to the Trash.
 
-## Deviations from the specification
+### 3.5 Deviations from the specification
 
 - **The result C at EOT.** The specification's ID-update table advances C
   when a MT = 0 transfer ends at EOT. The model does not: the driver keeps
@@ -189,7 +204,22 @@ from the guest — Put Away, or dragging the disk to the Trash.
   is taken as the new rate; the specification leaves it open, and the
   driver rewrites DRR before every rate-dependent command.
 
-## Testing
+## 4. Object-model / shell surface
+
+The controller is the AV board's floppy controller node, the shared
+floppy-controller class of [floppy.md](floppy.md) with `type` =
+`"new_age"`. Its one drive is `<controller>.drive[0]`, with the shared drive
+and media surface. The chip has no members of its own.
+
+## 5. Checkpointing
+
+The wiring — drive, scheduler, backend — is bound once when the machine is
+built (`new_age_bind`); a load restores the plain-data part of `new_age_t`
+only and binds nothing. The /CSTIN poller is a periodic scheduler event, so
+it comes back with the event queue and keeps its phase. The drive and the
+medium are saved by the floppy drive model.
+
+## 6. Testing
 
 `tests/integration/suite-av/`: `av-floppy-mount` (1.44 MB MFM on the
 840AV), `av-floppy-800k` (GCR on the 660AV), `av-floppy-write-eject`,
@@ -197,3 +227,15 @@ from the guest — Put Away, or dragging the disk to the Trash.
 `av-floppy-boot` (the 7.6 install floppy boots the 840AV with no SCSI
 disk). `machine-capabilities` pins the one internal SuperDrive in both
 profiles.
+
+## 7. Known debts
+
+- The model follows the shipped driver where it and the specification
+  disagree (§3.5); a guest that relies on the specified behaviour there is
+  untested.
+
+## 8. See also
+
+- [new-age.md](../../../reference/machines/av/new-age.md) (reference): the chip (§2 registers, §3 behaviour, §4 the shipped driver's sequences).
+- [floppy.md](floppy.md): the shared drive, media and geometry.
+- [swim3.md](swim3.md): the other sector-level controller on the same layer.

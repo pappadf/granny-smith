@@ -575,7 +575,7 @@ void tnt_bandit_claim_memory(tnt_board_t *st) {
     // Claimed for the Network Servers only.  The window is a Bandit fact
     // rather than a board one, so this is arguably a gap on the Macintosh
     // boards too — but claiming it there turns every unclaimed access in
-    // 16 MB of previously-quiet address space into a recoverable transfer
+    // 16 MB of otherwise-quiet address space into a recoverable transfer
     // error on a boot-critical bridge, which is not a change to make
     // without a Macintosh ROM ladder run to prove it.  Widening it is a
     // separate piece of work with its own evidence.

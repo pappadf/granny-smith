@@ -63,12 +63,8 @@ void pdm_swim3_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
 // ============================================================
 
 // The SWIM3's plain-data prefix (the bind wires the tail).
-static void swim3_life_save(void *self, checkpoint_t *cp) {
-    swim3_checkpoint(self, cp);
-}
-static void swim3_life_load(void *self, checkpoint_t *cp) {
-    swim3_restore(self, cp);
-}
+OBJECT_CP_THUNK(swim3_life_save, const swim3_t, swim3_checkpoint)
+OBJECT_CP_THUNK(swim3_life_load, swim3_t, swim3_restore)
 static const object_life_t swim3_life = {.save = swim3_life_save, .load = swim3_life_load};
 
 // The SWIM3 with its events; the AMIC binds it to the drive and its floppy

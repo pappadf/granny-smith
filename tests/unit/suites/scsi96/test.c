@@ -542,12 +542,10 @@ TEST(flush_preserves_paused_select) {
 //     BRA    loop             ; then program the (now even) count and DMA the rest
 //
 // The FIFO is the chip's datapath, not a side buffer, so that byte is the
-// first one on the wire.  We used to leave it sitting in the FIFO and send
-// only the DMA stream: every block lost its leading byte, the FIFO filled
-// after 16 of them and never drained, and every later preload set ST_GE --
-// "the top of the FIFO is overwritten", the manual's gross error.  Measured on
-// suite-quadra: 64 spurious gross errors, 124 status reads that saw the bit,
-// and 75 whole blocks of write traffic the driver retried because of it.
+// first one on the wire.  Left sitting in the FIFO with only the DMA stream
+// sent, every block would lose its leading byte, the FIFO would fill after 16
+// of them and never drain, and every later preload would set ST_GE -- "the
+// top of the FIFO is overwritten", the manual's gross error.
 TEST(dma_data_out_sends_the_byte_preloaded_into_the_fifo) {
     setup();
 
@@ -587,8 +585,9 @@ TEST(dma_data_out_sends_the_byte_preloaded_into_the_fifo) {
         ASSERT_EQ_INT((uint8_t)(i * 3 + 1), mb.data[i]);
 }
 
-// Sixteen preloaded blocks in a row used to be exactly what it took to wedge
-// the FIFO, so the seventeenth raised a gross error the guest could see.
+// Seventeen preloaded blocks in a row: a FIFO that kept each preload would
+// wedge after sixteen, and the seventeenth would raise a gross error the
+// guest could see.
 TEST(repeated_preloads_do_not_wedge_the_fifo) {
     setup();
 
@@ -726,7 +725,7 @@ static uint16_t counter(void) {
 
 // Asynchronous initiator data-in counts on the chip's ACK, as bytes come off
 // the bus into the FIFO, so the counter -- and Terminal Count with it -- runs
-// up to a FIFO's worth ahead of the drain (PSTOR-016).  The ROM's polled read
+// up to a FIFO's worth ahead of the drain.  The ROM's polled read
 // loop moves 16 bytes whenever the FIFO flags show 16, and leaves for its
 // tail drain on INT, TC or a phase change; a 36-byte INQUIRY leaves 4 bytes
 // that only TC gets it to.  Same on a bus-master board: the chip does not know

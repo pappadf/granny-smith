@@ -30,16 +30,15 @@
 
   // Every MMU kind: the 68030 PMMU, the 68040, the PowerPC 601/604 and the
   // Lisa's segment MMU all answer the same translate / walk / map /
-  // descriptor / peek (the section used to show only on a 68030, with
-  // fixtures).
+  // descriptor / peek, so the section shows on every one.
   const visible = $derived(machine.mmuKind !== 'none');
   const isLisa = $derived(machine.mmuKind === 'lisa_segment');
   const running = $derived(machine.status === 'running');
 
   // At each stop the S/U toggle follows the privilege the CPU stopped at, so
-  // the tabs read what the CPU would use now (it used to stay on U, and the
-  // operating system's addresses read INVALID until S was pressed); the
-  // user can still flip it.  The Lisa's "Now" choice is the same idea.
+  // the tabs read what the CPU would use now (on U, the operating system's
+  // addresses would read INVALID); the user can still flip it.  The Lisa's
+  // "Now" choice is the same idea.
   $effect(() => {
     const f = debugFrame.current;
     if (!f) return;

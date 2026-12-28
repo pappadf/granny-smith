@@ -2,36 +2,15 @@
 
 This document is the single authoritative reference for programmatically
 controlling the mouse cursor and simulating clicks in the Granny Smith
-emulator.  It covers **all ADB-era machines** (SE, SE/30, Mac II family)
+emulator (`src/core/host_mouse.c`, over the devices in
+`src/core/peripherals/adb.c` and `mouse.c`).  It covers **all ADB-era machines** (SE, SE/30, Mac II family)
 and the **Mac Plus** (pre-ADB, quadrature mouse).  For Mac Plus hardware
 details (SCC quadrature encoding, VIA signals, connector pinout), see
 [mouse.md](../../../reference/hardware/mouse.md).
 
 ---
 
-## Table of Contents
-
-1. [Executive Summary](#1-executive-summary)
-2. [The Complete Mouse Pipeline: ADB to Cursor](#2-the-complete-mouse-pipeline-adb-to-cursor)
-3. [ADB Bus Protocol](#3-adb-bus-protocol)
-4. [VIA Interrupt and ROM ADB State Machine](#4-via-interrupt-and-rom-adb-state-machine)
-5. [SE/30 ROM Mouse Handler Disassembly](#5-se30-rom-mouse-handler-disassembly)
-6. [Low-Memory Globals Reference](#6-low-memory-globals-reference)
-7. [CrsrVBLTask: The VBL Cursor Task](#7-crsrvbltask-the-vbl-cursor-task)
-8. [Framebuffer Compositing](#8-framebuffer-compositing)
-9. [What Holds a Global Position](#9-what-holds-a-global-position)
-10. [ADB Mouse Reporting](#10-adb-mouse-reporting)
-11. [The mouse object surface](#11-the-mouse-object-surface)
-12. [Click Mechanism: PostEvent and Applications](#12-click-mechanism-postevent-and-applications)
-13. [Mac Plus: MBTicks Hack and Quadrature Mouse](#13-mac-plus-mbticks-hack-and-quadrature-mouse)
-14. [Granny Smith emulator internals](#14-granny-smith-emulator-internals)
-15. [Dead Ends and Debunked Claims](#15-dead-ends-and-debunked-claims)
-16. [End-to-End Timing](#16-end-to-end-timing)
-17. [Quick Reference for Test Authors](#17-quick-reference-for-test-authors)
-
----
-
-## 1. Executive Summary
+## 1. Responsibilities & design
 
 Classic Mac OS provides **no official API for programmatic mouse control** --
 there is no `SetMouse` trap.  Instead, the universal technique is direct
@@ -51,9 +30,9 @@ On the SE/30, the ROM mouse handler at `$408074CE` is remarkably simple:
 Writing MTemp directly via `mouse.move X Y "global"` is therefore correct
 and deterministic, and the position holds by itself: the emulated ADB mouse
 reports only motion or a button change, so nothing adds deltas to MTemp that
-the user did not cause (§9, §10).
+the user did not cause (§1.2, §3.8).
 
-### The Universal Positioning Technique
+### 1.1 The Universal Positioning Technique
 
 The technique:
 
@@ -87,7 +66,82 @@ further modification (e.g., setting the modifier keys field).
 
 ---
 
-## 2. The Complete Mouse Pipeline: ADB to Cursor
+### 1.2 What Holds a Global Position
+
+After `mouse.move X Y "global"` writes MTemp, RawMouse and Mouse, nothing in
+the emulator touches them again.  The position holds because nothing else
+moves it: the ROM mouse handler only adds the deltas of a mouse report, and
+the emulated ADB mouse only reports when it has something new (§3.8).  Two
+things can still change the globals, and both are the guest's doing:
+
+- **A real mouse report.**  A `"hw"`/`"default"` move, or a button change
+  through the hardware path, makes the mouse report; its deltas are added to
+  MTemp as on a real Mac.  A button change carries zero deltas.
+- **Guest code that rewrites the globals.**  The ROM's cursor initialisation
+  does, during a boot: it writes `(0,0)`, `(-1,-1)` or `(15,15)` (measured on
+  the integration tests that use `"global"`).  A `"global"` move made before
+  the ROM has finished initialising the cursor is undone by it, exactly as a
+  VNC-style INIT's write would be on a real Mac.  Move once the ROM has set
+  the cursor up (at the desktop, or at the question-mark screen of a machine
+  with no disk), as the integration tests do.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/host_input.c` | the routing of host mouse updates to the machine's mouse (`system_mouse_update`, `system_mouse_move`) |
+| `src/core/host_mouse.c` | mouse automation (`mouse.move`, `mouse.click`, the `"global"` positioning, `set_mouse_global`) and the mouse trace |
+| `src/core/peripherals/adb.c`, `adb_transceiver.c` | the ADB mouse device, its reply encoding, and the transceiver's idle Talk |
+| `src/core/peripherals/mouse.c` | the Mac Plus quadrature mouse and its button hold |
+
+### 2.1 Granny Smith emulator internals
+
+**A ROM-behaviour fact the injection relies on.** When the ROM's ADB mouse
+handler runs on a Talk R0 packet, it recomputes MTemp from the packet's
+deltas, overwriting anything written to MTemp just before.  An injector that
+writes MTemp and then runs the handler on a zero-delta packet loses its write
+until the next one.  Granny Smith does not call the handler itself: the ROM
+runs it only for a real mouse report, so a one-shot `"global"` write is not
+overwritten.
+
+**ADB transceiver** (`src/core/peripherals/adb_transceiver.c`, on the bus in `adb.c`):
+
+- **Auto-poll:** `adb_idle_talk_event()` is the transceiver's idle Talk: it
+  repeats the last Talk R0 (`last_poll_addr`), signalling SRQ when another
+  device has data.  It runs only when a device has data (new input, or data
+  left when the bus goes idle), no sooner than a poll period after the last
+  Talk, and completes after the Talk's bus time (`adb_talk_ns`).  A device
+  answers only with new data (§3.8).  Egret and Cuda run the same Talks in
+  their shared engine (`adb_mcu_service`, `adb_mcu_link.c`), told of new data through the
+  ADB's `adb_data` pulse, which the board connects when the machine is
+  built ([adb.md](adb.md) §1.2).
+- **Mouse reply:** `prepare_mouse_reply()` clamps deltas to +-63 (7-bit
+  range), encodes into `reply_buf[0..1]`.  Large deltas split across
+  consecutive polls via `remain_dx`/`remain_dy`.  In handler `$04` (the
+  Apple Extended Mouse, adb.md) the report is 4 bytes, and once the host
+  has read Register 1 the deltas run to +-4095, so a frame's motion fits in
+  one report: the Cursor Device Manager spreads a second report in the same
+  frame over later frames.
+- **Byte delivery:** `adb_deliver_next_byte()` feeds reply bytes through
+  `via_input_sr()`.  Dummy byte with bit3=LOW signals end-of-transfer.
+- **Prompt delivery:** `adb_mouse_event()` with motion or a button change
+  asserts SRQ and starts the idle Talk (`device_data_arrived`).
+
+**System wiring** (`src/core/host_input.c`):
+
+- `system_mouse_update(button, dx, dy)` -> `adb_mouse_event()`
+- `system_mouse_move(dx, dy)` -> `adb_mouse_move()` (the default `mouse.move`
+  path uses it once `system_mouse_pending_adb()` has said the machine is ADB)
+
+**Mouse automation** (`src/core/host_mouse.c`):
+
+- `set_mouse_global(x, y)`: writes MTemp, RawMouse, Mouse, CrsrNew
+
+---
+
+## 3. Behaviour
+
+### 3.1 The Complete Mouse Pipeline: ADB to Cursor
 
 The journey from mouse movement to cursor redraw spans six layers:
 
@@ -107,7 +161,7 @@ Mouse or the event `where` field.
 
 ---
 
-## 3. ADB Bus Protocol
+### 3.2 ADB Bus Protocol
 
 The Apple Desktop Bus is a **single-wire, open-collector, self-clocking
 serial bus** pulled up to +5V.  Bit encoding uses a **100μs bit cell**: a '0'
@@ -116,7 +170,7 @@ bit holds the line low for 65μs then high for 35μs; a '1' bit holds low for
 throughput of 100-200 bytes/sec due to protocol overhead.  The host always
 initiates; devices never speak unsolicited.
 
-### Talk Register 0 Transaction
+#### 3.2.1 Talk Register 0 Transaction
 
 Every ADB command begins with an 8-bit command byte `AAAA_CCRR` -- four
 address bits, two command bits, two register bits.  For the standard mouse
@@ -127,7 +181,7 @@ at default address `$3`, Talk R0 is `$3C`.
 3. 140-260us gap (Tlt)
 4. Device responds with 16 bits + stop bit (~1.9ms), or stays silent (no data)
 
-### Mouse Register 0 Data Format
+#### 3.2.2 Mouse Register 0 Data Format
 
 ```
 Byte 0:  [B1] [Y6..Y0]    B1: button 1 (0=pressed, 1=released, active-low)
@@ -143,7 +197,7 @@ responding, the device clears its internal accumulator.
 Handler ID 1 = 100 cpi; handler ID 2 = 200 cpi.  Extended protocol (handler
 ID 4) adds bytes for third/fourth buttons (System 7.5+ Cursor Device Manager).
 
-### Auto-Poll and SRQ
+#### 3.2.3 Auto-Poll and SRQ
 
 The ADB transceiver autonomously polls the "active device" (normally the
 mouse at address `$3`) every ~11ms (~91 polls/second).  Apple TN HW01 claims
@@ -161,16 +215,16 @@ device.
 
 ---
 
-## 4. VIA Interrupt and ROM ADB State Machine
+### 3.3 VIA Interrupt and ROM ADB State Machine
 
-### VIA1 Shift Register Interrupt
+#### 3.3.1 VIA1 Shift Register Interrupt
 
 ADB response bytes transfer through VIA1 SR (external clock mode).  After 8
 bits shift in, VIA sets **IFR bit 2**, asserting a **level-1 autovector**
 interrupt.  The Lvl1DT dispatch table at `$0192` routes IFR bit 2 to the
 ADB handler (`FDBShiftInt`).
 
-### VIA1 IFR Bit Assignments
+#### 3.3.2 VIA1 IFR Bit Assignments
 
 | Bit | Source | Signal |
 |-----|--------|--------|
@@ -183,7 +237,7 @@ ADB handler (`FDBShiftInt`).
 | 6 | T1 | Timer 1 |
 | 7 | IRQ | Composite |
 
-### ROM State Machine
+#### 3.3.3 ROM State Machine
 
 `FDBShiftInt` manages bus state via VIA1 Port B bits 4-5 (ST0/ST1):
 
@@ -197,7 +251,7 @@ ADB handler (`FDBShiftInt`).
 After all reply bytes are received and the end-of-transfer dummy byte signals
 completion (vADBInt = LOW, port B bit 3), the ROM calls `adb_exit_idle`.
 
-### Device Handler Dispatch (`adb_exit_idle` at `$40807376`)
+#### 3.3.4 Device Handler Dispatch (`adb_exit_idle` at `$40807376`)
 
 ```asm
 40807376  MOVEM.L   D0/A0-A3,-(A7)
@@ -229,7 +283,7 @@ restrictions.
 
 ---
 
-## 5. SE/30 ROM Mouse Handler Disassembly
+### 3.4 SE/30 ROM Mouse Handler Disassembly
 
 Full disassembly verified against the headless emulator using breakpoints and
 register inspection.
@@ -301,7 +355,7 @@ register inspection.
 40807538  4E75      RTS
 ```
 
-### Key Findings
+#### 3.4.1 Key Findings
 
 1. **No private accumulator.** The handler never references A2 (data area
    pointer).  Deltas are added directly to MTemp.  MTemp IS the accumulator.
@@ -323,13 +377,13 @@ register inspection.
 5. **Debounce via MBTicks.** At `$408074E4`, the handler subtracts MBTicks
    from current Ticks.  If the difference is < 1 tick, the button event is
    skipped.  On the Mac Plus VIA path, this same mechanism is exploited by the
-   "MBTicks hack" (see [Section 13](#13-mac-plus-mbticks-hack-and-quadrature-mouse)).
+   "MBTicks hack" (see [Section 13](#310-mac-plus-mbticks-hack-and-quadrature-mouse)).
 
 ---
 
-## 6. Low-Memory Globals Reference
+### 3.5 Low-Memory Globals Reference
 
-### Mouse Position Globals
+#### 3.5.1 Mouse Position Globals
 
 All Point-typed globals are 4 bytes: 16-bit vertical in the high word, 16-bit
 horizontal in the low word (big-endian).
@@ -341,7 +395,7 @@ horizontal in the low word (big-endian).
 | `$0830` | **Mouse** | 4 (Point) | Final processed position.  Written only by CrsrVBLTask after clipping to CrsrPin.  What `GetMouse` and `_PostEvent` read. |
 | `$0834` | **CrsrPin** | 8 (Rect) | Cursor bounding rectangle.  Single-monitor: screen bounds.  Multi-monitor: gray region. |
 
-### Cursor Control Globals
+#### 3.5.2 Cursor Control Globals
 
 | Address | Name | Size | Role |
 |---------|------|------|------|
@@ -356,7 +410,7 @@ horizontal in the low word (big-endian).
 | `$08EC` | **CrsrThresh** | word | Acceleration threshold -- **NOT used by SE/30 handler** |
 | `$08EE` | **JCrsrTask** | long | VBL cursor task vector |
 
-### Mouse Button Globals
+#### 3.5.3 Mouse Button Globals
 
 | Address | Name | Size | Role |
 |---------|------|------|------|
@@ -364,7 +418,7 @@ horizontal in the low word (big-endian).
 | `$016E` | **MBTicks** | long | Tick when button last changed; debounce timer |
 | `$0156` | DoubleTime | long | Double-click interval accumulator |
 
-### ADB Globals (offsets from ADBBase at `$0CF8`)
+#### 3.5.4 ADB Globals (offsets from ADBBase at `$0CF8`)
 
 | Offset | Name | Description |
 |--------|------|-------------|
@@ -381,7 +435,7 @@ horizontal in the low word (big-endian).
 
 **ADBBase** is typically `$24B0` on a booted SE/30 with MacTest.
 
-### ADB Device Table Entry (ADBDataBlock, 10 bytes)
+#### 3.5.5 ADB Device Table Entry (ADBDataBlock, 10 bytes)
 
 Each device in the ADB device table is described by a 10-byte `ADBDataBlock`:
 
@@ -396,7 +450,7 @@ A custom handler can be installed via `SetADBInfo` to fully intercept the
 input path -- receiving raw ADB data, processing it, and controlling what
 reaches MBState and the event queue.
 
-### VIA Register Addresses
+#### 3.5.6 VIA Register Addresses
 
 | Machine class | VIA1 base | VIA2 base |
 |---------------|-----------|-----------|
@@ -409,9 +463,9 @@ points to VIA1 base; VIA2Base at `$0CEC` points to VIA2.
 
 ---
 
-## 7. CrsrVBLTask: The VBL Cursor Task
+### 3.6 CrsrVBLTask: The VBL Cursor Task
 
-### How the VBL Fires
+#### 3.6.1 How the VBL Fires
 
 On **compact Macs** (SE, Classic), VBlank from built-in video connects to
 VIA1 CA1 (IFR bit 1) at ~60.15 Hz.  On **NuBus Macs** (II, IIci, etc.), the
@@ -424,7 +478,7 @@ currently contains the cursor.  When the cursor crosses monitors, the system
 migrates the VBL task to the new display's slot.  The global **CrsrDevice**
 (`$089C`) tracks which GDevice handle owns the cursor.
 
-### Cursor Jump Vector Block
+#### 3.6.2 Cursor Jump Vector Block
 
 Cursor routines are accessed through jump vectors in low memory:
 
@@ -445,7 +499,7 @@ others are called by Toolbox routines or application code.  JShieldCursor is
 called by QuickDraw before drawing to screen regions that might overlap the
 cursor -- this prevents cursor "turds".
 
-### CrsrVBLTask Sequence
+#### 3.6.3 CrsrVBLTask Sequence
 
 Invoked through `JCrsrTask` (`$08EE`):
 
@@ -475,9 +529,9 @@ ROM code does so.
 
 ---
 
-## 8. Framebuffer Compositing
+### 3.7 Framebuffer Compositing
 
-### B&W Cursor Drawing
+#### 3.7.1 B&W Cursor Drawing
 
 The classic Mac cursor is a 16x16 pixel image defined by a Cursor record
 (32 bytes image, 32 bytes mask, 4-byte hotspot).  The mask+data compositing
@@ -492,14 +546,14 @@ algorithm:
 
 Erasure restores the save-behind buffer -- no XOR artifacts.
 
-### Color Cursor Drawing
+#### 3.7.2 Color Cursor Drawing
 
 Color Macs use CCrsr records (crsrType `$8000` = B&W, `$8001` = color).
 At depth >2 bpp, pre-expanded color pixel data from crsrXData replaces mask
 pixels directly.  Pre-expansion at SetCCursor time ensures the VBL draw is a
 fast block transfer.
 
-### CrsrBusy Semaphore
+#### 3.7.3 CrsrBusy Semaphore
 
 CrsrBusy (`$08CD`) prevents reentrant corruption.  CrsrVBLTask sets it before
 touching the framebuffer and clears it after.  Any other code (SetCursor,
@@ -507,50 +561,7 @@ HideCursor, spinning cursors) checks CrsrBusy first and defers if set.
 
 ---
 
-## 9. What Holds a Global Position
-
-After `mouse.move X Y "global"` writes MTemp, RawMouse and Mouse, nothing in
-the emulator touches them again.  The position holds because nothing else
-moves it: the ROM mouse handler only adds the deltas of a mouse report, and
-the emulated ADB mouse only reports when it has something new (§10).  Two
-things can still change the globals, and both are the guest's doing:
-
-- **A real mouse report.**  A `"hw"`/`"default"` move, or a button change
-  through the hardware path, makes the mouse report; its deltas are added to
-  MTemp as on a real Mac.  A button change carries zero deltas.
-- **Guest code that rewrites the globals.**  The ROM's cursor initialisation
-  does, during a boot: it writes `(0,0)`, `(-1,-1)` or `(15,15)` (measured on
-  the integration tests that use `"global"`).  A `"global"` move made before
-  the ROM has finished initialising the cursor is undone by it, exactly as a
-  VNC-style INIT's write would be on a real Mac.  Move once the ROM has set
-  the cursor up (at the desktop, or at the question-mark screen of a machine
-  with no disk), as the integration tests do.
-
-### The MTemp guard (removed)
-
-An earlier analysis saw MTemp jump after a global move and blamed **phantom
-ADB data**: the mouse handler re-reading stale keyboard bytes (`$3C $FF`) left
-in the shared response buffer at `ADBBase+$164`/`$165`.  To hide it, a 1 kHz
-scheduler event re-pinned MTemp, RawMouse and Mouse to the last global target
-until the next move in another mode.
-
-A later measurement over every integration test that uses `"global"` found
-that every correction the guard made was the ROM's boot-time cursor
-initialisation, never a phantom delta.  Two departures of the ADB mouse from
-real hardware were then corrected (§10): a held button made the mouse answer
-every poll, and an aborted Talk R3 made it answer one it should have left
-unanswered.  With those in place the guard was removed, and every integration
-test that positions the mouse with `"global"` passes without it; none needed
-it to hold a position.  What moved were timing-phase goldens only (a sound
-capture window, a demo frame, a blink phase): fewer ADB transactions and no
-1 ms event shift exactly when the guest runs what.  The guard was itself a
-source of wrong behaviour: its writes landed in RAM that MacTest's
-destructive RAM test was verifying, so `se30-mactest` and `iicx-mactest` had
-to switch it off first.
-
----
-
-## 10. ADB Mouse Reporting
+### 3.8 ADB Mouse Reporting
 
 A real ADB mouse answers Talk Register 0 only when it has new data: motion
 since its last report, or a change of button state.  Otherwise it does not
@@ -590,123 +601,9 @@ drive the bus, and the host's poll times out.  `adb.c` models exactly that:
 
 ---
 
-## 11. The mouse object surface
+### 3.9 Click Mechanism: PostEvent and Applications
 
-The mouse is `machine.input.mouse` (`src/core/host_mouse.c`); the sections below
-name its members by their short form, `mouse.<member>`.
-
-> **Rewritten 2026-09-21.** This section documented `set-mouse` and
-> `mouse-button`, which **do not exist** — no such commands are registered
-> anywhere in `src/core/shell/`. They were replaced by the object model, and
-> the doc was never updated; the names survive only in stale comments. The
-> `--global`/`--hw` flags map to the `mode` argument below, and a fourth mode,
-> `aux`, was missing from this document entirely. The retired vocabulary still
-> appears in the *analysis* sections above, which are kept as written because
-> they are a record of how the behaviour was measured.
-
-### `mouse.pending`
-
-True while host mouse input waits for the guest: on ADB, motion or a button
-change no report has carried yet, or events queued behind one (§10); on the
-quadrature mouse, motion counts still being played out, or a button level
-still inside its hold (§13).  A script that clicks
-can run until it reads false (`wait_mouse_taken` in
-`tests/integration/lib/mac.lua`) instead of guessing a tick count.
-
-### `mouse.move`
-
-```
-mouse.move X Y [mode]
-```
-
-| `mode` | Behaviour |
-|--------|-----------|
-| `"global"` | Writes MTemp, RawMouse, Mouse to (X, Y).  Sets CrsrNew = CrsrCouple.  Recommended for test scripts. |
-| `"hw"` / `"relative"` | Injects relative deltas (X, Y) through the hardware path — ADB on ADB machines, the quadrature encoder on a Plus. |
-| `"aux"` | A/UX MAE routing: the position is stored in the Toolbox globals of the address space that ran in user mode last, and only if every one of them is user-writable there. A Unix program has write-protected text at those addresses; a move that would land in one is reported as skipped and writes nothing. |
-| `"default"` (or omitted) | Computes the delta from the current MTemp to (X, Y), less any motion still queued at the ADB mouse, and injects it.  Closed-loop: the guest moves the cursor, so the result lands once the guest has consumed the reports. |
-
-**Coordinate convention:** `mouse.move X Y` where X = horizontal (column),
-Y = vertical (row).  Origin (0, 0) = top-left of screen.  The Mac Point struct
-stores (v, h) = (Y, X), but the method uses the more natural (X, Y) order.
-
-**Known MacTest SE/30 button coordinates:**
-- Commencer button: `mouse.move 100 121 "global"`
-- Floppy dialog OK: `mouse.move 370 185 "global"`
-
-### `mouse.click`
-
-```
-mouse.click down [mode]
-```
-
-`down` is a boolean: `true` presses, `false` releases.
-
-| `mode` | Behaviour |
-|--------|-----------|
-| `"global"` | Writes MBState directly.  No event posted.  Only works for code that polls MBState (ModalDialog).  On Mac Plus, also sets MBTicks to a future value (the MBTicks hack). |
-| `"hw"` / `"default"` / `"aux"` | Routes through the hardware path: `adb_mouse_event(button, 0, 0)`.  The ROM handler writes MBState and calls `_PostEvent`, so this works for both ModalDialog and WaitNextEvent code.  (`"aux"` has no MAE-specific button path — it falls through to the same hardware route.) |
-
-On the Lisa, `mouse.click` reaches the COPS and the mode is not consulted —
-the Lisa button is a single COPS key code with no Toolbox-versus-hardware
-distinction to make. `mouse.move` refuses `"global"` there: the COPS takes
-only deltas, and placing the cursor is the command line's `gs.lisa.mouse_to`
-([lua.md](../lua/lua.md)), which reads where the running system keeps its
-cursor and moves by deltas until it arrives.
-
-### post-event (retired)
-
-> **Retired with the object-model rewrite.** `post-event` was a legacy shell
-> command, removed in the same sweep as `set-mouse`/`mouse-button`; it is not
-> registered anywhere in `src/core/shell/` or the object tree. What follows is
-> the behaviour it had.
-
-```
-post-event <what> <message>
-```
-
-Directly injects a Mac OS event into the Event Manager queue.  Finds a free
-`EvQEl` slot in the pre-allocated pool and links it at the tail of
-`EvQHdr` (`$014A`).  Event `where` field is filled from the current Mouse
-global.
-
-Usage example: `post-event 7 1` posts a `diskEvt` (event code 7) with
-message 1 (drive number), used when the .Sony VBL task has stopped polling
-CSTIN.
-
-### mac-state (retired)
-
-> **Retired with the object-model rewrite.** `mac-state` was a legacy shell
-> command, removed in the same sweep; read the globals instead with
-> `machine.debug.mac.globals.read` (e.g. `machine.debug.mac.globals.read("Mouse")`).
-
-```
-mac-state
-```
-
-Prints current Mouse, MTemp, MBState, CrsrNew, CrsrCouple, and Ticks.
-
-Example output:
-```
-Mouse:   pos=(185,370)  button=UP  MBState=$80
-Cursor:  MTemp=(185,370)  CrsrNew=$00  CrsrCouple=$FF
-Ticks:   17077
-```
-
-Note: `mac-state` prints `pos=(v, h)` = `pos=(Y, X)`.
-
-### parse_mode_flag (retired)
-
-A helper that scanned all argv positions for `--global`/`--hw`, removing the
-flag and shifting remaining args.  It existed for the retired shell commands
-and was removed with them; the object-model `mouse.move` / `mouse.click`
-methods take the mode as a typed argument instead.
-
----
-
-## 12. Click Mechanism: PostEvent and Applications
-
-### WaitNextEvent-based Code (Standard Event Loop)
+#### 3.9.1 WaitNextEvent-based Code (Standard Event Loop)
 
 1. `machine.input.mouse.click(true)` → ADB event → ROM handler → `_PostEvent(mouseDown, 0)`
 2. `_PostEvent` reads Mouse (`$0830`) → `event.where` = current position
@@ -717,10 +614,10 @@ methods take the mode as a typed argument instead.
 7. TrackControl reads Mouse in a loop until button release
 8. If Mouse is inside control at release → action fires
 
-Holding the button sends no reports (§10), so after a `"global"` move Mouse
+Holding the button sends no reports (§3.8), so after a `"global"` move Mouse
 stays at the target through step 7 and the release lands inside the control.
 
-### ModalDialog-based Code
+#### 3.9.2 ModalDialog-based Code
 
 ModalDialog runs its own event loop using GetNextEvent internally.  It needs:
 - A mouseDown event in the queue (from PostEvent via ADB path)
@@ -728,20 +625,20 @@ ModalDialog runs its own event loop using GetNextEvent internally.  It needs:
 
 Same mechanism as above.
 
-### Why a "global" Button Alone Is Insufficient
+#### 3.9.3 Why a "global" Button Alone Is Insufficient
 
 A button set in `"global"` mode (`machine.input.mouse.click(true, "global")`)
 writes MBState but does **not** post a mouseDown
 event.  WaitNextEvent-based code never sees a click.  MBState alone only
 works for ModalDialog (which polls MBState directly in tight loops).
 
-### PostEvent's `where` Field
+#### 3.9.4 PostEvent's `where` Field
 
 `_PostEvent` (trap `$A02F`) reads the Mouse global (`$0830`) for the event's
 `where` field.  A `"global"` move writes Mouse directly (alongside MTemp and
 RawMouse), so a click after it carries the target as `where`.
 
-### Event Queue Internals
+#### 3.9.5 Event Queue Internals
 
 The Event Manager queue starts at **EvQHdr** (`$014A`):
 
@@ -764,21 +661,21 @@ Each `EvQEl` is 22 bytes:
 | +20 | 2 | evtQModifiers | Modifier key state |
 
 The Event Manager pre-allocates a fixed pool (typically `evtBufCnt` entries,
-default 20).  The `post-event` debugger command scans this pool for a free
-slot (`qType == 0`) and links it at the tail of EvQHdr.
+default 20).  Posting an event takes a free slot (`qType == 0`) from this
+pool and links it at the tail of EvQHdr.
 
 ---
 
-## 13. Mac Plus: MBTicks Hack and Quadrature Mouse
+### 3.10 Mac Plus: MBTicks Hack and Quadrature Mouse
 
-### The Mac Plus Button Problem
+#### 3.10.1 The Mac Plus Button Problem
 
 On the Mac Plus, the VIA interrupt handler **continuously overwrites MBState**
 with the physical button state every VBL tick.  On ADB-era Macs (SE, II), the
 handler only writes MBState when new ADB data arrives (~11ms), so direct
 writes "stick" between polls.
 
-### The MBTicks Hack
+#### 3.10.2 The MBTicks Hack
 
 Discovered by Marcio Teixeira (MiniVNC) through ROM disassembly.  The VIA
 handler implements a 3-tick debounce: when a button change is detected, it
@@ -804,19 +701,19 @@ PostEvent(mouseUp, 0L);
 
 On ADB-era Macs, this hack is technically unnecessary but harmless.
 
-### The button hold (`mouse.c`)
+#### 3.10.3 The button hold (`mouse.c`)
 
 The same debounce means a level on PB3 that lasts under 3 ticks is never
 committed, so a host press and release quicker than that would be no click
 at all.  The quadrature mouse therefore holds every button level at least 4
 VBL periods and a millisecond (`MOUSE_BUTTON_HOLD_NS`): a change that comes
 sooner waits in a 16-entry queue and applies when the hold ends, so a quick
-click reaches the ROM as a press and then a release, as the ADB queue (§10)
+click reaches the ROM as a press and then a release, as the ADB queue (§3.8)
 does with reports.  A change after the hold applies at once, so input
 slower than that behaves exactly as before.  `tests/unit/suites/mouse_button`
 covers it.
 
-### Mac Plus Mouse Positioning
+#### 3.10.4 Mac Plus Mouse Positioning
 
 On the Mac Plus (non-ADB), the mouse uses SCC DCD interrupts with quadrature
 encoding through VIA port B.  `mouse.move` in default mode on the Plus writes
@@ -838,95 +735,9 @@ would toggle DCD again before the handler had read the last one.
 
 ---
 
-## 14. Granny Smith emulator internals
+### 3.11 End-to-End Timing
 
-**A ROM-behaviour fact the injection relies on.** When the ROM's ADB mouse
-handler runs on a Talk R0 packet, it recomputes MTemp from the packet's
-deltas, overwriting anything written to MTemp just before.  An injector that
-writes MTemp and then runs the handler on a zero-delta packet loses its write
-until the next one.  Granny Smith does not call the handler itself: the ROM
-runs it only for a real mouse report, so a one-shot `"global"` write is not
-overwritten.
-
-
-**ADB transceiver** (`src/core/peripherals/adb_transceiver.c`, on the bus in `adb.c`):
-
-- **Auto-poll:** `adb_idle_talk_event()` is the transceiver's idle Talk: it
-  repeats the last Talk R0 (`last_poll_addr`), signalling SRQ when another
-  device has data.  It runs only when a device has data (new input, or data
-  left when the bus goes idle), no sooner than a poll period after the last
-  Talk, and completes after the Talk's bus time (`adb_talk_ns`).  A device
-  answers only with new data (§10).  Egret and Cuda run the same Talks in
-  their shared engine (`adb_mcu_service`, `adb_mcu_link.c`), told of new data through the
-  ADB's `adb_data` pulse, which the board connects when the machine is
-  built (reference: adb.md, "Emulator Auto-Poll").
-- **Mouse reply:** `prepare_mouse_reply()` clamps deltas to +-63 (7-bit
-  range), encodes into `reply_buf[0..1]`.  Large deltas split across
-  consecutive polls via `remain_dx`/`remain_dy`.  In handler `$04` (the
-  Apple Extended Mouse, adb.md) the report is 4 bytes, and once the host
-  has read Register 1 the deltas run to +-4095, so a frame's motion fits in
-  one report: the Cursor Device Manager spreads a second report in the same
-  frame over later frames.
-- **Byte delivery:** `adb_deliver_next_byte()` feeds reply bytes through
-  `via_input_sr()`.  Dummy byte with bit3=LOW signals end-of-transfer.
-- **Prompt delivery:** `adb_mouse_event()` with motion or a button change
-  asserts SRQ and starts the idle Talk (`device_data_arrived`).
-
-**System wiring** (`src/core/system.c`):
-
-- `system_mouse_update(button, dx, dy)` -> `adb_mouse_event()`
-- `system_mouse_move(dx, dy)` -> `adb_mouse_move()` (the default `mouse.move`
-  path uses it once `system_mouse_pending_adb()` has said the machine is ADB)
-
-**Debug commands** (`src/core/debug/debug_mac.c`):
-
-- `set_mouse_global(x, y)`: writes MTemp, RawMouse, Mouse, CrsrNew
-
----
-
-## 15. Dead Ends and Debunked Claims
-
-### WRONG: "ROM handler maintains a private position accumulator"
-
-The handler never references A2 (data area pointer).  Deltas go directly to
-MTemp.  The observed "overwrite" was guest code rewriting the globals (the
-ROM's cursor initialisation during a boot, §9), not a separate accumulator.  Verified by disassembly: no instructions in
-`$408074CE`-`$40807538` read or write through A2.
-
-### WRONG: "CrsrThresh doubles deltas when |delta| > threshold"
-
-The SE/30 handler never reads CrsrThresh (`$08EC`).  The `ADD.B D0,D0` /
-`ASR.B #1,D0` sequence is 7-bit sign extension, not doubling.  The
-"CrsrThresh trick" (inflating the threshold to disable acceleration) was
-unnecessary.
-
-**Note:** CrsrThresh-based acceleration MAY exist in other ROM versions
-(Mac II, Mac Plus VBL task via MickeyBytes).  The Mac Plus's cursor task
-at JCrsrTask does implement MickeyBytes-based acceleration.  But the SE/30's
-interrupt-time handler does not reference CrsrThresh.
-
-### WRONG: "PostEvent can't be called from the emulator"
-
-The `post-event` debugger command successfully constructs event records and
-links them into the EvQHdr queue via direct memory manipulation.
-
-### Failed approaches (for button simulation)
-
-| Approach | Why it fails |
-|----------|-------------|
-| Patching the `Button` trap | Drag routines (DragGrayRgn, Drag Manager) read MBState directly |
-| jGNEFilter (GetNextEvent filter) | Drag loops never call GetNextEvent |
-| Journaling mechanism | Broken under System 7 -- `journalRef` cleared within seconds |
-
-These dead ends consumed months during MiniVNC's development before the
-MBTicks solution was found.  On ADB-era Macs, direct MBState writes combined
-with PostEvent (via ADB handler or `post-event`) are the correct approach.
-
----
-
-## 16. End-to-End Timing
-
-### Three Latency Components
+#### 3.11.1 Three Latency Components
 
 | Component | Min | Avg | Max |
 |-----------|-----|-----|-----|
@@ -937,7 +748,7 @@ with PostEvent (via ADB handler or `post-event`) are the correct approach.
 
 The ~60 Hz VBL rate is the true bottleneck for perceived cursor responsiveness.
 
-### Interrupt Architecture
+#### 3.11.2 Interrupt Architecture
 
 | Level | Mac II / SE / SE/30 | IIfx (OSS) | Quadra (A/UX map) |
 |-------|---------------------|------------|-------------------|
@@ -954,9 +765,64 @@ latency.
 
 ---
 
-## 17. Quick Reference for Test Authors
+## 4. Object-model / shell surface
 
-### Place cursor at exact coordinates
+The mouse is `machine.input.mouse` (`src/core/host_mouse.c`); the sections below
+name its members by their short form, `mouse.<member>`.
+
+### 4.1 `mouse.pending`
+
+True while host mouse input waits for the guest: on ADB, motion or a button
+change no report has carried yet, or events queued behind one (§3.8); on the
+quadrature mouse, motion counts still being played out, or a button level
+still inside its hold (§3.10).  A script that clicks
+can run until it reads false (`wait_mouse_taken` in
+`tests/integration/lib/mac.lua`) instead of guessing a tick count.
+
+### 4.2 `mouse.move`
+
+```
+mouse.move X Y [mode]
+```
+
+| `mode` | Behaviour |
+|--------|-----------|
+| `"global"` | Writes MTemp, RawMouse, Mouse to (X, Y).  Sets CrsrNew = CrsrCouple.  Recommended for test scripts. |
+| `"hw"` / `"relative"` | Injects relative deltas (X, Y) through the hardware path — ADB on ADB machines, the quadrature encoder on a Plus. |
+| `"aux"` | A/UX MAE routing: the position is stored in the Toolbox globals of the address space that ran in user mode last, and only if every one of them is user-writable there. A Unix program has write-protected text at those addresses; a move that would land in one is reported as skipped and writes nothing. |
+| `"default"` (or omitted) | Computes the delta from the current MTemp to (X, Y), less any motion still queued at the ADB mouse, and injects it.  Closed-loop: the guest moves the cursor, so the result lands once the guest has consumed the reports. |
+
+**Coordinate convention:** `mouse.move X Y` where X = horizontal (column),
+Y = vertical (row).  Origin (0, 0) = top-left of screen.  The Mac Point struct
+stores (v, h) = (Y, X), but the method uses the more natural (X, Y) order.
+
+**Known MacTest SE/30 button coordinates:**
+- Commencer button: `mouse.move 100 121 "global"`
+- Floppy dialog OK: `mouse.move 370 185 "global"`
+
+### 4.3 `mouse.click`
+
+```
+mouse.click down [mode]
+```
+
+`down` is a boolean: `true` presses, `false` releases.
+
+| `mode` | Behaviour |
+|--------|-----------|
+| `"global"` | Writes MBState directly.  No event posted.  Only works for code that polls MBState (ModalDialog).  On Mac Plus, also sets MBTicks to a future value (the MBTicks hack). |
+| `"hw"` / `"default"` / `"aux"` | Routes through the hardware path: `adb_mouse_event(button, 0, 0)`.  The ROM handler writes MBState and calls `_PostEvent`, so this works for both ModalDialog and WaitNextEvent code.  (`"aux"` has no MAE-specific button path — it falls through to the same hardware route.) |
+
+On the Lisa, `mouse.click` reaches the COPS and the mode is not consulted —
+the Lisa button is a single COPS key code with no Toolbox-versus-hardware
+distinction to make. `mouse.move` refuses `"global"` there: the COPS takes
+only deltas, and placing the cursor is the command line's `gs.lisa.mouse_to`
+([lua.md](../lua/lua.md)), which reads where the running system keeps its
+cursor and moves by deltas until it arrives.
+
+### 4.4 Quick Reference for Test Authors
+
+#### 4.4.1 Place cursor at exact coordinates
 
 ```
 machine.input.mouse.move X Y "global"
@@ -965,9 +831,9 @@ machine.cpu.step 5000000   # allow VBL to update cursor image on screen
 
 MTemp, RawMouse, and Mouse are set immediately, and stay until a mouse report
 or guest code moves them.  Do it after the boot has reached the desktop: the
-ROM's cursor initialisation rewrites the globals (§9).
+ROM's cursor initialisation rewrites the globals (§1.2).
 
-### Click a button
+#### 4.4.2 Click a button
 
 ```
 machine.input.mouse.move X Y "global"
@@ -978,7 +844,7 @@ machine.input.mouse.click false   # posts mouseUp event via ADB
 machine.cpu.step 20000000  # app responds
 ```
 
-### Verify cursor position
+#### 4.4.3 Verify cursor position
 
 ```
 machine.debug.mac.globals.read("Mouse")
@@ -988,19 +854,72 @@ The globals read back one at a time: `Mouse`, `MTemp`, `MBState`, `CrsrNew`,
 `CrsrCouple`, `Ticks`.  A `Point` global such as `Mouse` reads as
 `pos=(v, h)` = `pos=(Y, X)`.
 
-### Coordinate system
+#### 4.4.4 Coordinate system
 
 - Origin `(0, 0)` is the top-left pixel of the screen
 - X increases rightward, Y increases downward
 - SE/30 screen: 512 x 342 pixels.  Valid range: X in [0, 511], Y in [0, 341]
 - `mouse.move` takes `(X, Y)` order; the Mac `Point` globals store `(Y, X)` order
 
-### Post a synthetic Mac OS event
+#### 4.4.5 Post a synthetic Mac OS event
 
-There is no command for it: `post-event` was retired (§11) and is not
-registered.  Drive the input devices instead (`machine.input.mouse`,
+There is no command for it.  Drive the input devices instead (`machine.input.mouse`,
 `machine.input.keyboard`), which reach the ROM's own event posting.  (The
 event codes, for reading a trace: 1=mouseDown, 2=mouseUp, 3=keyDown,
-7=diskEvt.)  This mattered when the
-ROM's normal event-posting path is broken (e.g., .Sony VBL task stopped
-polling).
+7=diskEvt.)
+
+## 5. Checkpointing
+
+The mouse's state is its device's: the ADB mouse's deltas, button and
+event queue are in the ADB bus block ([adb.md](adb.md) §5), the Plus
+mouse's in its own. Automation in flight is scheduler events, saved with
+the scheduler; the debugger's mouse trace is not saved
+([host_input.md](../host_input.md) §5).
+
+## 6. Testing
+
+- `tests/unit/suites/mouse_button` and `adb` cover the devices.
+- `mouse-trace` drives the trace; the machine suites use `mouse.move` and
+  `mouse.click` to work the Finder on every family.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
+
+- [mouse.md](../../../reference/hardware/mouse.md) (reference): the Plus mouse hardware.
+- [adb.md](adb.md): the ADB bus and devices.
+- [host_input.md](../host_input.md): host keyboard and mouse input.
+
+## Appendix A. Approaches that do not work
+
+### A.1 WRONG: "ROM handler maintains a private position accumulator"
+
+The handler never references A2 (data area pointer).  Deltas go directly to
+MTemp.  The observed "overwrite" was guest code rewriting the globals (the
+ROM's cursor initialisation during a boot, §1.2), not a separate accumulator.  Verified by disassembly: no instructions in
+`$408074CE`-`$40807538` read or write through A2.
+
+### A.2 WRONG: "CrsrThresh doubles deltas when |delta| > threshold"
+
+The SE/30 handler never reads CrsrThresh (`$08EC`).  The `ADD.B D0,D0` /
+`ASR.B #1,D0` sequence is 7-bit sign extension, not doubling.  The
+"CrsrThresh trick" (inflating the threshold to disable acceleration) was
+unnecessary.
+
+**Note:** CrsrThresh-based acceleration MAY exist in other ROM versions
+(Mac II, Mac Plus VBL task via MickeyBytes).  The Mac Plus's cursor task
+at JCrsrTask does implement MickeyBytes-based acceleration.  But the SE/30's
+interrupt-time handler does not reference CrsrThresh.
+
+### A.3 Failed approaches (for button simulation)
+
+| Approach | Why it fails |
+|----------|-------------|
+| Patching the `Button` trap | Drag routines (DragGrayRgn, Drag Manager) read MBState directly |
+| jGNEFilter (GetNextEvent filter) | Drag loops never call GetNextEvent |
+| Journaling mechanism | Broken under System 7 -- `journalRef` cleared within seconds |
+
+On ADB-era Macs, direct MBState writes combined with PostEvent (via the ADB
+handler) are the approach that works.

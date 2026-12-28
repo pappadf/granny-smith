@@ -132,8 +132,8 @@ static pixel_format_t pdm_depth_format(uint8_t code) {
 // A monochrome monitor (the 15" Portrait) has one video input.  The ROM's
 // Sonora driver loads its grays into the blue channel only, leaving red and
 // green at 0 (measured), so that channel is the one the monitor shows: the
-// picture is blue as luminance, not the RGB triple (which drew pure blue,
-// S1018-58).
+// picture is blue as luminance, not the RGB triple (which would draw pure
+// blue).
 static void pdm_video_refresh_clut(pdm_video_t *v) {
     bool mono = false;
     for (const pdm_monitor_kind_t *m = pdm_monitors; m->id; m++) {
@@ -244,9 +244,7 @@ static void video_destroy(void *state, config_t *cfg) {
 static const param_field_t pdm_video_fields[] = {
     {.name = "sense", .kind = PARAM_UINT, .offset = 0, .size = sizeof(uint8_t)},
 };
-static const object_build_ops_t video_build = {.fields = pdm_video_fields,
-                                               .n_fields = sizeof pdm_video_fields / sizeof pdm_video_fields[0],
-                                               .construct = video_construct,
+static const object_build_ops_t video_build = {PARAM_FIELDS(pdm_video_fields), .construct = video_construct,
                                                .destroy = video_destroy};
 
 // The scanout as the machine's display (display_role_ops_t).

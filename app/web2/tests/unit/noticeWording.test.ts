@@ -1,5 +1,5 @@
-// E1-23: notices that kept the reason back ("the operation reported
-// failure") or used the core's names ("machine.boot: nvram: model 'iici'").
+// Notices give the reason (not "the operation reported failure") in the
+// UI's words (not the core's: "machine.boot: nvram: model 'iici'").
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { printedError, plainCoreError } from '@/lib/gsResult';
 import { orList } from '@/lib/format';

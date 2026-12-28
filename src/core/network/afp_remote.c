@@ -110,13 +110,13 @@ typedef struct {
     char err[256];
 } remote_req_t;
 
-static remote_req_t g_requests[REMOTE_MAX_REQUESTS];
-static uint32_t g_next_request_id = 1;
-static uint32_t g_issued, g_failed;
-static uint64_t g_unpack_limit = 64ull << 20;
+static remote_req_t s_requests[REMOTE_MAX_REQUESTS];
+static uint32_t s_next_request_id = 1;
+static uint32_t s_issued, s_failed;
+static uint64_t s_unpack_limit = 64ull << 20;
 
 // The command being served: what it lacked
-static bool g_cmd_deferred, g_cmd_failed;
+static bool s_cmd_deferred, s_cmd_failed;
 
 // ============================================================================
 // Small helpers
@@ -386,8 +386,7 @@ static bool listing_names_build(listing_names_t *ln, const char *listing) {
             continue;
         *end = '\0';
         if (ln->count == cap) {
-            cap = cap ? cap * 2 : 64;
-            const char **grown = realloc(ln->names, cap * sizeof *grown);
+            const char **grown = gs_grow(ln->names, &cap, ln->count + 1, sizeof *grown, 64);
             if (!grown)
                 return false;
             ln->names = grown;
@@ -487,7 +486,7 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
         uint64_t size = strtoull(f[2], NULL, 10);
         int64_t mtime = strtoll(f[3], NULL, 10);
         uint8_t kind = (uint8_t)f[0][0];
-        if (kind == RN_FILE && is_container_name(name) && size > 0 && size <= g_unpack_limit)
+        if (kind == RN_FILE && is_container_name(name) && size > 0 && size <= s_unpack_limit)
             kind = RN_CONTAINER;
 
         // A container's folder is named without its archive endings, unless
@@ -586,8 +585,8 @@ static remote_node_t *rnode_find(vol_t *v, const char *rel) {
 
 static remote_req_t *req_find(uint32_t id) {
     for (int i = 0; i < REMOTE_MAX_REQUESTS; i++)
-        if (g_requests[i].in_use && g_requests[i].id == id)
-            return &g_requests[i];
+        if (s_requests[i].in_use && s_requests[i].id == id)
+            return &s_requests[i];
     return NULL;
 }
 
@@ -605,7 +604,7 @@ static void rnode_fail(remote_node_t *n, const char *why) {
     n->state = RS_FAILED;
     n->req = 0;
     snprintf(n->err, sizeof n->err, "%s", why ? why : "failed");
-    g_failed++;
+    s_failed++;
     LOG(1, "AFP remote: '%s' failed: %s", n->rel[0] ? n->rel : "<root>", n->err);
 }
 
@@ -737,7 +736,7 @@ static char *unpack_lone_container(const char *dir) {
         struct stat st;
         visible++;
         if ((size_t)snprintf(path, sizeof path, "%s/%s", dir, de->d_name) < sizeof path && stat(path, &st) == 0 &&
-            S_ISREG(st.st_mode) && is_container_name(de->d_name) && (uint64_t)st.st_size <= g_unpack_limit)
+            S_ISREG(st.st_mode) && is_container_name(de->d_name) && (uint64_t)st.st_size <= s_unpack_limit)
             snprintf(found, sizeof found, "%s", path);
     }
     closedir(d);
@@ -877,15 +876,15 @@ static void remote_emit(const remote_req_t *q) {
 static void remote_issue(vol_t *v, remote_node_t *n) {
     remote_req_t *q = NULL;
     for (int i = 0; i < REMOTE_MAX_REQUESTS && !q; i++)
-        if (!g_requests[i].in_use)
-            q = &g_requests[i];
+        if (!s_requests[i].in_use)
+            q = &s_requests[i];
     if (!q)
         return; // every slot busy: asked again when one completes
     memset(q, 0, sizeof(*q));
     q->in_use = true;
-    q->id = g_next_request_id++;
-    if (!g_next_request_id)
-        g_next_request_id = 1;
+    q->id = s_next_request_id++;
+    if (!s_next_request_id)
+        s_next_request_id = 1;
     q->op = n->kind == RN_DIR ? RQ_LIST : n->kind == RN_FILE ? RQ_FETCH : RQ_CONTAINER;
     q->vol_id = v->vol_id;
     snprintf(q->rel, sizeof q->rel, "%s", n->rel);
@@ -901,7 +900,7 @@ static void remote_issue(vol_t *v, remote_node_t *n) {
     n->state = RS_PENDING;
     n->req = q->id;
     n->started_ms = host_time_ms();
-    g_issued++;
+    s_issued++;
     LOG(3, "AFP remote: request %u: %s %s", q->id, q->op == RQ_LIST ? "list" : "fetch", q->uri);
     if (strncmp(q->uri, "dir://", 6) == 0) {
         if (!io_submit_work(dir_work, q, dir_done, q)) {
@@ -1008,7 +1007,7 @@ static void remote_finish(remote_req_t *q, int status, const char *message) {
 int afp_remote_complete(uint32_t id, int status, const char *message) {
     remote_req_t *q = req_find(id);
     if (!q || req_is_local(q))
-        return -1; // not the page's to answer
+        return -EINVAL; // not the page's to answer
     remote_finish(q, status, message);
     return 0;
 }
@@ -1016,7 +1015,7 @@ int afp_remote_complete(uint32_t id, int status, const char *message) {
 bool afp_remote_request_at(int index, uint32_t *id, const char **op, const char **uri, const char **dest) {
     int seen = 0;
     for (int i = 0; i < REMOTE_MAX_REQUESTS; i++) {
-        const remote_req_t *q = &g_requests[i];
+        const remote_req_t *q = &s_requests[i];
         if (!q->in_use || req_is_local(q) || seen++ != index)
             continue;
         *id = q->id;
@@ -1044,7 +1043,7 @@ int afp_remote_volume_remove(const char *server, const char *name, char *err, si
     afp_server_t *srv = afp_server_at(atalk_afp_server_find(server));
     if (!srv) {
         snprintf(err, err_len, "no server named '%s'", server ? server : "");
-        return -1;
+        return -EINVAL;
     }
     return afp_server_volume_remove(srv, name, err, err_len);
 }
@@ -1054,15 +1053,15 @@ int afp_remote_volume_remove(const char *server, const char *name, char *err, si
 // ============================================================================
 
 void afp_remote_command_begin(void) {
-    g_cmd_deferred = g_cmd_failed = false;
+    s_cmd_deferred = s_cmd_failed = false;
 }
 
 bool afp_remote_command_deferred(void) {
-    return g_cmd_deferred;
+    return s_cmd_deferred;
 }
 
 bool afp_remote_command_failed(void) {
-    return g_cmd_failed && !g_cmd_deferred;
+    return s_cmd_failed && !s_cmd_deferred;
 }
 
 // What a node's state means for the command that needs it.
@@ -1080,7 +1079,7 @@ static bool remote_ready(vol_t *v, remote_node_t *n) {
         return true;
     case RS_FAILED:
         // Reported once to the command that meets it; the next one asks again.
-        g_cmd_failed = true;
+        s_cmd_failed = true;
         n->state = RS_NEW;
         return false;
     case RS_NEW:
@@ -1095,14 +1094,14 @@ static bool remote_ready(vol_t *v, remote_node_t *n) {
         if (n->state == RS_DONE)
             return true; // answered at once
         if (n->state == RS_FAILED) {
-            g_cmd_failed = true;
+            s_cmd_failed = true;
             n->state = RS_NEW;
             return false;
         }
-        g_cmd_deferred = true;
+        s_cmd_deferred = true;
         return false;
     default:
-        g_cmd_deferred = true;
+        s_cmd_deferred = true;
         return false;
     }
 }
@@ -1152,15 +1151,15 @@ int afp_remote_volume_add(const char *server, const char *name, const char *uri,
     afp_server_t *srv = afp_server_at(idx);
     if (!srv) {
         snprintf(err, err_len, "no server named '%s'", server ? server : "");
-        return -1;
+        return -EINVAL;
     }
     if (!uri || !*uri) {
         snprintf(err, err_len, "a remote volume needs a URI");
-        return -1;
+        return -EINVAL;
     }
     if (!cache_dir || !*cache_dir || mkdir_p(cache_dir) != 0) {
         snprintf(err, err_len, "cannot create the cache folder '%s'", cache_dir ? cache_dir : "");
-        return -1;
+        return -EINVAL;
     }
     int slot = afp_server_volume_add(srv, name, cache_dir, err, err_len);
     if (slot >= 0) {
@@ -1179,17 +1178,17 @@ int afp_remote_volume_add(const char *server, const char *name, const char *uri,
 }
 
 uint64_t afp_remote_unpack_limit(void) {
-    return g_unpack_limit;
+    return s_unpack_limit;
 }
 
 void afp_remote_set_unpack_limit(uint64_t bytes) {
-    g_unpack_limit = bytes;
+    s_unpack_limit = bytes;
 }
 
 uint32_t afp_remote_requests_issued(void) {
-    return g_issued;
+    return s_issued;
 }
 
 uint32_t afp_remote_requests_failed(void) {
-    return g_failed;
+    return s_failed;
 }

@@ -50,17 +50,10 @@ LOG_CLASS(cops, .role = "input_controller");
 // The interval is when we CHECK for accumulated motion, not a heartbeat: a
 // report goes out only if there is movement to report.  See cops_mouse_tick,
 // which records why (flooding idle reports desynchronises the host's
-// multi-byte decoder and made the keyboard unusable at the Xenix boot-loader
-// prompt).
-//
-// This comment used to claim the opposite — that the COPS reports every
-// interval even when idle and that those reports are "what keeps boot alive"
-// — while the emitter 175 lines below said, at length, that it does not.  The
-// emitter is right; ReadCOPS in the boot ROM (RM248.M.TEXT) is an unbounded
-// spin on VIA1 IFR with no timeout, and every WT4INPUT caller is a menu state
-// machine with nothing to do until input arrives, so nothing needs a
-// heartbeat.  Leaving the wrong half here next to the constant was how a
-// future editor would have reinstated the Xenix bug from inside this file.
+// multi-byte decoder and makes the keyboard unusable at the Xenix boot-loader
+// prompt).  Nothing needs a heartbeat: ReadCOPS in the boot ROM is an
+// unbounded spin on VIA1 IFR with no timeout, and every WT4INPUT caller is a
+// menu state machine with nothing to do until input arrives.
 #define COPS_MOUSE_4MS_CYCLES 20375
 
 // The first byte of a response follows this many CPU cycles after it is
@@ -149,9 +142,7 @@ struct cops {
     // Plain data first so the checkpoint can read/write one contiguous block
     // bounded by offsetof(cops_t, via1) -- the convention the other nine
     // modules in this area follow (STYLE_GUIDE.md, "Device module
-    // conventions").  This struct used to lead with its pointers, which is
-    // the mechanical reason cops_checkpoint stayed a no-op: the obvious
-    // offsetof bound would have written zero bytes.
+    // conventions").
     bool reset_asserted; // last observed PB0 reset state (true = held in reset)
 
     uint8_t fifo[COPS_FIFO]; // pending response bytes
@@ -219,8 +210,6 @@ struct cops {
 // event, it is advanced lazily: on every read, by the whole tenths of
 // emulated time elapsed since clock_epoch_ns.  Emulated time is
 // deterministic, so a given command sequence still reads the same clock.
-// Until 2026-10 the clock never advanced at all, and LOS's GET_TIME stayed
-// at 1 January 1984 00:00:00 for the whole session.
 static int cops_clock_days_in_year(int year_nibble) {
     return (CLK_YEAR_BASE + year_nibble) % 4 == 0 ? 366 : 365;
 }
@@ -589,11 +578,9 @@ static void cops_command(cops_t *c, uint8_t cmd) {
         // exactly that shape and a partial enqueue would leave it waiting
         // mid-sequence.
         //
-        // This used to be five zero bytes, which is not merely unset: day-of-
-        // year is 1-based, so 000 is not a date, and year 0 is 1980, below
-        // the Office System's floor.  LOS opened a "clock/calendar is not set
-        // properly" dialog on every boot and two suites dismissed it by
-        // warping the cursor onto its OK button.
+        // Five zero bytes would not merely be unset: day-of-year is 1-based,
+        // so 000 is not a date, and year 0 is 1980, below the Office System's
+        // floor (LOS opens a "clock/calendar is not set properly" dialog).
         uint8_t reply[7];
         reply[0] = COPS_RSTCODE;
         cops_clock_advance(c);
@@ -717,7 +704,7 @@ static void cops_restore(cops_t *c, checkpoint_t *cp) {
 
 int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down) {
     if (!c || adb_code < 0 || adb_code >= 128)
-        return -1;
+        return -EINVAL;
     if (c->key_held[adb_code] == down)
         return 0; // no transition: a repeat, or an up without its down
     c->key_held[adb_code] = down;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A StuffIt 5 archive holding one stored file, laid out per sit.md §5 --
+# A StuffIt 5 archive holding one stored file, laid out per stuffit.md §5 --
 # the same layout tests/unit/suites/peeler builds in C (build_sit5).
 import struct, sys
 

@@ -1,5 +1,5 @@
 -- IIci A/UX 3.0.1 HD boot at 8 bpp on the built-in RBV — expects the graphical
--- login window, pixel-exact (an enforced row since #183 was fixed; see config.mk).
+-- login window, pixel-exact (an enforced row; see config.mk).
 --
 -- Guest path: Mac OS boot → "A/UX Startup" → kernel → UFS root mount →
 -- exec(/etc/init) → fsck → CommandShell login window.  The HD attaches
@@ -14,8 +14,7 @@
 
 local mac = dofile("../lib/mac.lua")
 
--- RBV-under-A/UX is a video path nothing else exercises.  It ran as a
--- milestone (reported, not fatal) until #183 was fixed; it is enforced now.
+-- RBV-under-A/UX is a video path nothing else exercises.
 local function row_iici_aux3_8bpp()
     machine.boot{model = "iici", ram = 16384, rom = vars.ROM}
     -- The RBV's slot-PRAM record, seeded to 8 bpp as iici-701-depths does:

@@ -3,7 +3,7 @@
 
 // sit2.c
 // StuffIt method 2: LZW (see codec.h).  Format notes:
-// src/peeler/docs/sit.md § 9.
+// docs/reference/formats/stuffit.md § 9.
 //
 // compress(1)-style LZW over an LSB-first bit stream: codes start 9 bits
 // wide and widen by one each time the dictionary reaches a power of two,

@@ -347,14 +347,11 @@ static void civic_update_display(av_civic_t *cv) {
     if (stride < width * bpp / 8u)
         stride = width * bpp / 8u;
     // BaseAddr is NINE slots wide -- the declaration says so, and the write
-    // path decodes nine of them (`slot < SLOT_BASEADDR + 9`).  The `& 0xFFu`
-    // that used to be here threw bit 8 away, capping the scan base at
-    // 255 << 5 = 8,160 instead of 511 << 5 = 16,352, so a driver that
-    // double-buffers by flipping the high bit scanned the wrong half
-    // The width and the mask could not both be right.
-    //
-    // Dropping it is safe because the descriptor is decided against the store
-    // below rather than assumed to fit.
+    // path decodes nine of them (`slot < SLOT_BASEADDR + 9`).  No `& 0xFFu`:
+    // bit 8 takes the scan base to 511 << 5 = 16,352, and a driver that
+    // double-buffers by flipping the high bit needs it.  The full width is
+    // safe because the descriptor is decided against the store below rather
+    // than assumed to fit.
     uint32_t base = civic_get(cv, SLOT_BASEADDR, 9) << 5;
 
     display_t *d = &cv->display;
@@ -851,12 +848,6 @@ display_t *av_civic_display(av_civic_t *cv) {
 // The object (machine_build.h): machine.board.display
 // ============================================================
 
-static void av_civic_life_save(void *self, checkpoint_t *cp) {
-    av_civic_checkpoint((av_civic_t *)self, cp);
-}
-static void av_civic_life_load(void *self, checkpoint_t *cp) {
-    av_civic_load((av_civic_t *)self, cp);
-}
 static bool av_civic_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
     (void)params, (void)facts;
     const uint64_t sizes[] = {av_civic_registers_size(), AV_CIVIC_VRAM_SIZE};
@@ -865,20 +856,10 @@ static bool av_civic_life_check(const void *params, checkpoint_t *cp, const char
 
 // Power-on: VRAM lost and the first picture black (a restore loads real
 // pixels), the frame clock running.
-static void part_power_on_av_civic(void *obj) {
-    av_civic_power_on((av_civic_t *)obj);
-}
-
 // CIVIC + Sebastian video (Hi-Res 640x480 monitor, the board's VRAM).  On /RESET
 // its sync goes off until the ROM re-enables video.
-static void av_civic_life_reset(void *self) {
-    av_civic_reset(self);
-}
-static const object_life_t av_civic_life = {.save = av_civic_life_save,
-                                            .load = av_civic_life_load,
-                                            .check = av_civic_life_check,
-                                            .power_on = part_power_on_av_civic,
-                                            .reset = av_civic_life_reset};
+OBJECT_LIFE_POWER_ON_RESET(av_civic_life, av_civic_t, av_civic_checkpoint, av_civic_load, av_civic_power_on,
+                           av_civic_reset, .check = av_civic_life_check);
 // Its scanout as the machine's display (display_role_ops_t).
 static display_t *av_civic_role_display(void *self) {
     return av_civic_display(self);
@@ -893,10 +874,7 @@ static void *av_civic_construct(struct object *self, const void *params, config_
     return av_civic_init(cfg, (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE),
                          desc->vram_size);
 }
-static void av_civic_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_civic_delete(state);
-}
+OBJECT_DESTROY_WITH(av_civic_destroy, av_civic_t, av_civic_delete)
 static const object_build_ops_t av_civic_build = {.construct = av_civic_construct, .destroy = av_civic_destroy};
 // The frame clock (saved)
 static const event_decl_t av_civic_events[] = {

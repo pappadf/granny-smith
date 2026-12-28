@@ -15,12 +15,37 @@ through a small glue file:
 | TNT | [tnt_mace.c](../../../../src/machines/tnt/tnt_mace.c) | Grand Central DBDMA channels 2 and 3 | Grand Central source 14 | none: frames complete and vanish, nothing arrives |
 | PDM | not wired | (AMIC) | — | — |
 
-The PDM's MACE window is deliberately an empty, zero-reading block in
-`amic.c` (MkLinux's Ethernet probe depends on it); wiring the core there
-needs the AMIC's Ethernet DMA first. The hardware page is
+The hardware page is
 [mace.md](../../../reference/hardware/mace.md).
 
-## Scope
+## 1. Responsibilities & design
+
+The core is the chip and nothing else: registers, the transmit and receive
+FIFOs, the address filter and loopback. It has no timing and no bus of its
+own. A DMA engine drives it through FIFO-direct calls and two hooks, and a
+board cables it to the network through the shared link interface of
+`ether_common.h`, the one SONIC and BMAC use too. Everything that differs
+per machine is in the family glue of the table above.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/mace.c`, `mace.h` | `mace_t`, the register file, transmit, receive, filter, loopback, `MACE_CP_FIELDS` |
+| `src/core/peripherals/ether_common.h` | `ether_link_t` and the shared receive queue `ether_rxq_t` |
+| `src/machines/runtime/chip_classes.c` | `mace_class`, the object every board builds the core as |
+| `src/machines/av/enet.c`, `src/machines/tnt/tnt_mace.c` | the AV and TNT glue |
+
+### 2.1 Hooks (`mace_ops_t`)
+
+| Hook | Called | AV | TNT |
+|---|---|---|---|
+| `rx_ready` | a frame waits in the receive FIFO | schedule the ENetRd pump | unbound (the receive port offers nothing) |
+| `tx_ready` | the transmitter can take another frame | schedule the ENetWr pump | unbound (DBDMA polls s5 = XMTSV) |
+
+## 3. Behaviour
+
+### 3.1 What the core models
 
 - **The register file**: thirty-two byte registers, register *n* at
   offset *n* × `$10` on Curio, with the data manual's reset values
@@ -68,14 +93,7 @@ needs the AMIC's Ethernet DMA first. The hardware page is
 - **No timing.** A frame completes when the DMA engine ends it and arrives
   when the cable offers it; the AV glue adds the wire time.
 
-## Hooks (`mace_ops_t`)
-
-| Hook | Called | AV | TNT |
-|---|---|---|---|
-| `rx_ready` | a frame waits in the receive FIFO | schedule the ENetRd pump | unbound (the receive port offers nothing) |
-| `tx_ready` | the transmitter can take another frame | schedule the ENetWr pump | unbound (DBDMA polls s5 = XMTSV) |
-
-## The cable
+### 3.2 The cable
 
 Every NIC model (MACE, BMAC, SONIC) is cabled the same way
 (`ether_common.h`): one transmit hook, an `ether_link_t {tx, ctx}` the
@@ -102,7 +120,14 @@ cursor). A chip's interrupt level is never saved: a load restores the
 registers and then the level they ask for (`line_restore`), the one
 interrupt-restore rule of the three.
 
-## Checkpoint
+## 4. Object-model / shell surface
+
+The core is a `mace_class` object (`ethernet` under the AV glue and under
+Grand Central), role `ethernet`. It has no attributes or methods; it declares
+the two scheduler events `rx` and `tx` a board paces the engines with, and
+it is the core's checkpoint block (§5).
+
+## 5. Checkpointing
 
 `MACE_CP_FIELDS` in mace.c is the one list for both directions
 (checkpoint.h, "Field lists"): every register, the address RAM and its
@@ -114,7 +139,7 @@ The hooks and the INTR line are connected once when the machine is built;
 `mace_restore` restores INTR's level from the registers silently
 (`line_restore`), without calling the receiver.
 
-## Testing
+## 6. Testing
 
 `tests/unit/suites/mace/` drives the core as Apple's AV driver does: the
 reset values and chip ID, the self-clearing bits, the IAC protocol, the
@@ -123,3 +148,18 @@ the open-time self-test frame in all three loopback modes, the address
 filter and LADRF hash, ASTRPRCV, FIFO overflow into MPC, programmed-I/O
 receive, and a checkpoint round trip. The AV wiring is covered end to end
 by `av-ethertalk-afp`; the register map by `av-mace-regs`.
+
+## 7. Known debts
+
+- **The TNT MACE has no cable.** Frames complete and vanish; nothing
+  arrives.
+- **The PDM's MACE is not wired.** Its window in `amic.c` is an empty block
+  that reads zero, which MkLinux's Ethernet probe depends on; wiring the
+  core there needs the AMIC's Ethernet DMA first.
+- **No timing** in the core: the AV glue adds the wire time.
+
+## 8. See also
+
+- [mace.md](../../../reference/hardware/mace.md) (reference): the chip.
+- [enet.md](../../machines/av/enet.md): the AV glue and its PSC DMA.
+- [bmac.md](bmac.md) and [sonic.md](sonic.md): the other MACs on the same link interface.

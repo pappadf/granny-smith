@@ -18,10 +18,34 @@ Checked:
    boards and projects).
 
 2. Stub consistency — every placeholder stub carries both the banner and
-   the machine-readable marker, and its R5 structure holds: exactly one H1,
+   the machine-readable marker (a `partial` page likewise carries both of
+   its own), and its R5 structure holds: exactly one H1,
    `##` sections numbered (`## 3. Title`), `## References` as the last
-   section.  R5 layout for the tree at large is not linted yet: it lands
-   doc-by-doc as existing pages are normalized (docs/README.md).
+   section.
+
+4. R5 layout, every page (docs/notes/ excepted: dated logs, frozen) —
+   exactly one H1; every `##` heading numbered (`## 3. Title`), lettered
+   (`## Appendix A. Title`), `## Contents` or `## References`; every `###`
+   compound-numbered under its section (`### 3.2 Title` under `## 3.`,
+   `### A.1 Title` under an appendix); `## References`, when present, the
+   last `##` section.  A directory index (`README.md`) needs only the one
+   H1.  Under docs/reference/ the template's two fixed sections are
+   required too: a numbered `Open questions` section and `## References`.
+   Fenced code is skipped.  Pages not yet normalized are listed in
+   LAYOUT_BASELINE; the PR that normalizes one removes its entry, and an
+   entry for a page that passes is itself an error.
+
+5. Subsystem template, docs/internals/core/ and docs/internals/codec/
+   (README.md excepted) — the paragraph before the first `##` names the
+   owning `src/` files, and the numbered `##` sections are exactly the
+   eight of the subsystem design doc template (docs/README.md), in order:
+   1. Responsibilities & design, 2. Key types & files,
+   3. Behaviour (any suffix: "/algorithms"), 4. Object-model / shell
+   surface, 5. Checkpointing, 6. Testing, 7. Known debts, 8. See also.
+   `and` may stand for `&`, and a title may carry a suffix after the
+   keyword.  `## Contents`, appendices and `## References` are allowed
+   around them.  Pages not yet on the template are listed in
+   TEMPLATE_BASELINE, which may only shrink.
 
 3. R2 Apple-source pointers — a doc or a code comment never points the
    reader at Apple source files: no source-file names (`HardwarePrivateEqu.a`,
@@ -46,6 +70,10 @@ import repo  # the tracked-file listing
 
 BANNER = re.compile(r"^> 🚧 \*\*Placeholder\*\*", re.M)
 MARKER = re.compile(r"^<!-- gs-doc-status: stub -->\s*$", re.M)
+# A partial page: sourced content that does not yet meet R6 (docs/README.md,
+# "Placeholder stubs").  Marker and banner go together, as for a stub.
+PARTIAL_BANNER = re.compile(r"^> \*\*Partial\*\*", re.M)
+PARTIAL_MARKER = re.compile(r"^<!-- gs-doc-status: partial -->\s*$", re.M)
 ALLOW = re.compile(r"<!--\s*lint-allow:\s*([^>]+?)\s*-->")
 
 # Terms never allowed in docs prose (rule R1: standalone work; rule R2: no
@@ -59,6 +87,7 @@ DENYLIST = [
     ("QEMU", r"QEMU"),
     ("PearPC", r"PearPC"),
     ("LisaEm", r"LisaEm"),
+    ("DOSBox", r"DOSBox"),
     ("PCE", r"PCE"),
     ("other emulator", r"other\semulators?"),
     ("leaked", r"leaked"),
@@ -77,7 +106,6 @@ BASELINE = {
     # bandit.md's phrase cites officially released source (the Lisa sources,
     # Darwin), which R2 allows, and stays.  The code-comment entries are the
     # source-file names the comment sweep removes.
-    ("docs/internals/core/network/appletalk_server.md", "Apple source file"): 1,
     ("docs/reference/machines/compact/plus.md", "Apple source file"): 3,
     ("docs/reference/machines/lisa/profile.md", "Apple source phrase"): 1,
     ("docs/reference/machines/tnt/bandit.md", "Apple source phrase"): 1,
@@ -89,6 +117,12 @@ BASELINE = {
 }
 
 ROOT_DOCS = ["README.md", "CONTRIBUTING.md", "USAGE.md", "AGENTS.md"]
+
+# Rule 4: pages whose R5 layout is not normalized yet.  May only shrink.
+LAYOUT_BASELINE = set()
+
+# Rule 5: subsystem pages not yet on the 8-section template.  May only shrink.
+TEMPLATE_BASELINE = set()
 
 # Rule 3: pointers at Apple source.  Labels are what BASELINE keys on.
 # A capitalised name ending in .a (assembly) or .r (Rez) is an Apple source
@@ -260,6 +294,14 @@ def stub_violations(path):
         yield f"{path}: stub banner without the machine-readable marker"
     if has_marker and not has_banner:
         yield f"{path}: stub marker without the banner"
+    has_pbanner = bool(PARTIAL_BANNER.search(text))
+    has_pmarker = bool(PARTIAL_MARKER.search(text))
+    if has_pbanner and not has_pmarker:
+        yield f"{path}: partial banner without the machine-readable marker"
+    if has_pmarker and not has_pbanner:
+        yield f"{path}: partial marker without the banner"
+    if has_marker and has_pmarker:
+        yield f"{path}: a page is a stub or partial, not both"
     if not has_marker:
         return
     lines = text.splitlines()
@@ -280,6 +322,108 @@ def stub_violations(path):
             yield f"{path}: ## References must be the final section"
 
 
+H3 = re.compile(r"^###\s")
+H2_OK = re.compile(r"^##\s+(?:(\d+)\.\s+\S|Appendix\s+([A-Z])\.\s+\S|Contents\s*$|References\s*$)")
+H3_OK = re.compile(r"^###\s+(\d+|[A-Z])\.(\d+)\s+\S")
+OPEN_Q = re.compile(r"^##\s+\d+\.\s+Open questions\s*$", re.I)
+
+
+def layout_problems(path):
+    """Rule 4: the R5 layout of one page, as a list of problems."""
+    if path.startswith("docs/notes/") or not path.startswith("docs/"):
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    out, in_fence, h1, h2s, parent = [], False, 0, [], None
+    index = os.path.basename(path) == "README.md"
+    for n, line in enumerate(lines, 1):
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if H1.match(line):
+            h1 += 1
+        elif H2_ANY.match(line):
+            h2s.append(line.strip())
+            m = H2_OK.match(line)
+            parent = (m.group(1) or m.group(2)) if m else None
+            if not m and not index:
+                out.append(f"{path}:{n}: unnumbered ## section: {line.strip()!r}")
+        elif H3.match(line) and not index:
+            m = H3_OK.match(line)
+            if not m or (parent is not None and m.group(1) != parent):
+                out.append(f"{path}:{n}: ### not numbered under its section: {line.strip()!r}")
+    if h1 != 1:
+        out.append(f"{path}: {h1} H1 headings, R5 wants exactly one")
+    if "## References" in h2s and h2s[-1] != "## References":
+        out.append(f"{path}: ## References is not the last ## section")
+    if path.startswith("docs/reference/") and not index:
+        if "## References" not in h2s:
+            out.append(f"{path}: reference page without ## References")
+        if not any(OPEN_Q.match(h) for h in h2s):
+            out.append(f"{path}: reference page without a numbered Open questions section")
+    return out
+
+
+def layout_violations(path):
+    problems = layout_problems(path)
+    if path in LAYOUT_BASELINE:
+        if not problems:
+            yield f"{path}: passes the R5 layout check; remove it from LAYOUT_BASELINE"
+        return
+    yield from problems
+
+
+TEMPLATE_ROOTS = ("docs/internals/core/", "docs/internals/codec/")
+TEMPLATE = [
+    ("Responsibilities & design", re.compile(r"Responsibilities (?:&|and) design\b")),
+    ("Key types & files", re.compile(r"Key types (?:&|and) files\b")),
+    ("Behaviour", re.compile(r"Behaviou?r\b")),
+    ("Object-model / shell surface", re.compile(r"Object[- ]model\b")),
+    ("Checkpointing", re.compile(r"Checkpointing\b")),
+    ("Testing", re.compile(r"Testing\b")),
+    ("Known debts", re.compile(r"Known debts\b")),
+    ("See also", re.compile(r"See also\b")),
+]
+H2_NUMBERED = re.compile(r"^##\s+(\d+)\.\s+(.*\S)\s*$")
+
+
+def template_problems(path):
+    """Rule 5: the subsystem design doc template of one internals page."""
+    if not path.startswith(TEMPLATE_ROOTS) or os.path.basename(path) == "README.md":
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    out, in_fence, titles, intro, seen_h2 = [], False, [], [], False
+    for line in lines:
+        if FENCE.match(line):
+            in_fence = not in_fence
+        elif not in_fence and H2_ANY.match(line):
+            seen_h2 = True
+            m = H2_NUMBERED.match(line)
+            if m:
+                titles.append(m.group(2))
+            continue
+        if not seen_h2:
+            intro.append(line)
+    if "src/" not in "\n".join(intro):
+        out.append(f"{path}: the paragraph before the first ## section does not name the owning src/ files")
+    want = [w for w, _ in TEMPLATE]
+    if len(titles) != len(TEMPLATE) or not all(r.match(t) for t, (_, r) in zip(titles, TEMPLATE)):
+        out.append(f"{path}: numbered sections {titles!r} are not the subsystem template {want!r}")
+    return out
+
+
+def template_violations(path):
+    problems = template_problems(path)
+    if path in TEMPLATE_BASELINE:
+        if not problems:
+            yield f"{path}: follows the subsystem template; remove it from TEMPLATE_BASELINE"
+        return
+    yield from problems
+
+
 def main():
     bad = 0
     for path in scanned():
@@ -287,6 +431,12 @@ def main():
             print(v)
             bad += 1
         for v in stub_violations(path):
+            print(v)
+            bad += 1
+        for v in layout_violations(path):
+            print(v)
+            bad += 1
+        for v in template_violations(path):
             print(v)
             bad += 1
     for path in scanned_code():

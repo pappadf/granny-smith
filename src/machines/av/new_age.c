@@ -63,6 +63,9 @@ static void av_fd_set_irq(void *ctx, bool level) {
 // Register handlers
 // ============================================================
 
+// What av_fd_reg returns when nothing answers at the offset.
+#define AV_FD_REG_NONE (-1)
+
 // Apple's decode puts the chip's A0 on byte-offset bit 6 with A2 tied high:
 // $101 is STR/DRR and $141 the data register.  Nothing else answers.
 static int av_fd_reg(uint32_t off) {
@@ -70,7 +73,7 @@ static int av_fd_reg(uint32_t off) {
         return NEW_AGE_REG_STATUS;
     if (off == 0x141)
         return NEW_AGE_REG_DATA;
-    return -1;
+    return AV_FD_REG_NONE;
 }
 
 // The register port: the register is the window offset.
@@ -142,30 +145,21 @@ void av_new_age_checkpoint(av_new_age_t *fdc, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, &fdc->chip, new_age_t);
 }
 
-// The FDC's block, and the build engine's construction of it
-// (machine_build.h).  Power-on puts it in its reset state, INT driven low,
-// and starts the /CSTIN poller (a power cycle keeps the poller's phase).
-static void fdc_life_save(void *self, checkpoint_t *cp) {
-    av_new_age_checkpoint(self, cp);
-}
-static void fdc_life_load(void *self, checkpoint_t *cp) {
-    av_new_age_load(self, cp);
-}
 static void fdc_life_power_on(void *self) {
     av_new_age_t *fdc = self;
     av_new_age_reset(fdc);
     new_age_start_poll(&fdc->chip);
 }
-static const object_life_t fdc_life = {.save = fdc_life_save, .load = fdc_life_load, .power_on = fdc_life_power_on};
+// The FDC's block, and the build engine's construction of it
+// (machine_build.h).  Power-on puts it in its reset state, INT driven low,
+// and starts the /CSTIN poller (a power cycle keeps the poller's phase).
+OBJECT_LIFE_SAVE_LOAD(fdc_life, av_new_age_t, av_new_age_checkpoint, av_new_age_load, .power_on = fdc_life_power_on);
 static void *fdc_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
     return av_new_age_init(cfg);
 }
-static void fdc_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_new_age_delete(state);
-}
+OBJECT_DESTROY_WITH(fdc_build_destroy, av_new_age_t, av_new_age_delete)
 static const object_build_ops_t fdc_build = {.construct = fdc_build_construct, .destroy = fdc_build_destroy};
 
 // The transfer engine and the drive poll (each saved)

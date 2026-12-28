@@ -4,8 +4,8 @@
 // zmbv.c
 // ZMBV decoder.  See codec_zmbv.h for the bitstream.
 //
-// Decodes what DOSBox's encoder (src/libs/zmbv/zmbv.cpp) and FFmpeg's
-// decoder (libavcodec/zmbv.c) agree on at 8, 15, 16 and 32 bpp: keyframes,
+// Decodes what DOSBox's encoder and FFmpeg's decoder agree on at 8, 15, 16
+// and 32 bpp: keyframes,
 // inter frames with any motion vectors in range, palette deltas, and the
 // uncompressed variant (compression 0).  A keyframe restarts the zlib
 // stream; each inter frame's data is the next sync-flushed chunk of it.

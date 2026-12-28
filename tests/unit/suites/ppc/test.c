@@ -1027,9 +1027,9 @@ static void test_conformance_regressions(void) {
     step1_valid(e_x63(3, 0, 0, 583, 0)); // mffs f3
     CHECK(P->fpr[3] == (0xFFFFFFFF00000000ull | (uint64_t)(PPC_FPSCR_OX | PPC_FPSCR_XX)));
 
-    // fcmpu across signs: +1.0 is GREATER than -1.00390625.  (The bit-
-    // pattern ordering trick this used to use inverted every mixed-sign
-    // compare, and same-sign directed cases could not see it.)
+    // fcmpu across signs: +1.0 is GREATER than -1.00390625.  (A bit-pattern
+    // ordering trick inverts every mixed-sign compare, and same-sign
+    // directed cases cannot see it.)
     fresh();
     P->fpr[3] = 0x3FF0000000000000ull;
     P->fpr[4] = 0xBFF0100000000002ull;

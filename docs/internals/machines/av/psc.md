@@ -1,4 +1,4 @@
-# PSC — Peripheral Subsystem Controller (343S1100)
+# PSC — the AV Peripheral Subsystem Controller
 
 The heart of the AV platform, and the reason this family cannot reuse the
 Quadra family: the PSC absorbs VIA2, the whole system interrupt controller,
@@ -11,7 +11,23 @@ reset latch. Implementation:
 The VIA1 function the PSC *also* implements is not here — it is the generic
 6522 model mapped at island offset 0.
 
-## Interrupt controller
+## 1. Responsibilities & design
+
+The PSC is why the AV family cannot reuse the Quadra family's board: it absorbs VIA2, the system interrupt controller, the DMA channels, the Singer sound engine's register block and the DSP reset latch. The VIA1 function it also implements is the generic 6522 at island offset 0, not this file. `psc.c` knows the channels and registers; the board routes its interrupt outputs (`av_psc_ipl`, five lines) and its sound and DSP pulses.
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `psc.c` / `psc.h` | the interrupt files, the DMA channels, the sound/DSP latches, the UTSC |
+| `av_psc_ipl` | the five interrupt output lines the board routes |
+| `av_psc_dsp` | the `dspOverRun` pulse to the DSP glue |
+| `av_psc_snd_read16/32` | the sound latches as the frame engine reads them |
+| `AV_PSC_CP_FIELDS`, `AV_PSC_CHAN_CP_FIELDS` | the checkpoint field lists |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Interrupt controller
 
 (Reference: [psc.md](../../../reference/machines/av/psc.md) §2.2 for the
 device interrupt registers, §2.8 for the VIA windows, §3.1 for the interrupt
@@ -41,7 +57,7 @@ INT when the host reads the interrupt status, and the driver's handler never
 writes the IFR to acknowledge. A latched model re-enters the level-2 handler
 forever.
 
-## DMA engine
+### 3.2 DMA engine
 
 (Reference: [psc.md](../../../reference/machines/av/psc.md) §2.5–§2.6 for the
 channel registers, §3.2 for the DMA engine, §5 for the quirks behind the table
@@ -120,12 +136,12 @@ programs (`InitRecv`/`PSCInterrupt`/`MaceRecv`; reference
 **Not modelled:** FIFO depth and latency; DMAFLUSH completes at once
 (nothing is ever in flight inside the PSC).
 
-## Sound and DSP
+### 3.3 Sound and DSP
 
 (Reference: [psc.md](../../../reference/machines/av/psc.md) §2.7 for the
 sound/DSP block, §3.5 for the sound DMA engine, §2.3 for the UTSC.)
 
-The sound block is no longer a stub: the Singer frame engine
+The Singer frame engine
 ([singer.md](singer.md)) services the `$200`–`$21B` latches, and a live
 DSP3210 sits behind the reset latch ([dsp.md](dsp.md)).
 
@@ -137,10 +153,10 @@ DSP3210 sits behind the reset latch ([dsp.md](dsp.md)).
   same formula, so play position and frame interrupts cannot drift apart.
   **A word or long read is served from one sample.**  The access reaches the
   model as byte reads with bus time passing between them; sampling each lane
-  afresh tore the value whenever the offset carried between lanes (at
-  1023 → 1024 a long read returned `$00000000`), and `CycloneBeep`, which
-  spins for offset 0 and then chains the next double buffer, chained twice
-  in that pass, skipping chime audio and ending it early.
+  afresh would tear the value whenever the offset carries between lanes (at
+  1023 → 1024 a long read would return `$00000000`), and `CycloneBeep`,
+  which spins for offset 0 and then chains the next double buffer, would
+  chain twice and cut the chime short.
 - **`dspOverRun` (`$50F3121C`)** is a sense-bit latch over
   pdspReset/pdspResetEn/pdspFrameOvr; writes are pulsed to the DSP glue
   (`av_psc_dsp`) — a bit-0 clear write is the RTM's release, and on
@@ -153,7 +169,11 @@ DSP3210 sits behind the reset latch ([dsp.md](dsp.md)).
   is undocumented; the serial HAL only uses bits 16..47 as a multi-millisecond
   timeout reference, so ~1 MHz is a safe choice.
 
-## Checkpoint
+## 4. Object-model / shell surface
+
+`machine.board.psc`, with `psc.sound` ([singer.md](singer.md)) as its child.
+
+## 5. Checkpointing
 
 The PSC saves an explicit field list (`AV_PSC_CP_FIELDS` /
 `AV_PSC_CHAN_CP_FIELDS`, checkpoint.h "Field lists"): the VIA2 window and
@@ -162,7 +182,7 @@ and CmdStat, the active set and the PAUSE/CIE/BERR/SENSE bits. Host
 pointers (the connections, the memory port, the object node) are made when
 the machine is built, never saved.
 
-## Testing
+## 6. Testing
 
 `tests/unit/suites/psc/` replays the known-good client sequences the
 shipping drivers issue: the SCSI HAL's
@@ -173,3 +193,14 @@ automatic set switch, the Ethernet driver's chain-mode receive
 double-buffered transmit (`PrimeXmitRS`) — plus the direction gate, the
 ≥`$40000000` restriction, the Ethernet touch pulse and a checkpoint round
 trip of the field list.
+
+## 7. Known debts
+
+- FIFO depth and latency are not modelled; DMAFLUSH completes at once (§3.2).
+- GeoPort serial receive DMA is not modelled; transmit is, for LocalTalk.
+- The UTSC's real tick source is not documented; it counts at about 1 MHz (§3.3).
+
+## 8. See also
+
+- [av.md](av.md), [singer.md](singer.md), [dsp.md](dsp.md), [enet.md](enet.md)
+- [core/peripherals/new_age.md](../../core/peripherals/new_age.md) — the floppy controller on channel 3

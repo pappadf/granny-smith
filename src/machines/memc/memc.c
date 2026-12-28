@@ -528,10 +528,7 @@ static void *memc_board_construct(struct object *self, const void *params, confi
     cpuid_page_install(&st->cpuid, cfg->memory_map, desc->cpuid ? desc->cpuid : MEMC_CPUID_VALUE);
     return st;
 }
-static void memc_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(memc_board_destroy, void, free)
 static const object_build_ops_t memc_board_build = {.construct = memc_board_construct, .destroy = memc_board_destroy};
 
 static const class_desc_t memc_board_class = {

@@ -21,7 +21,7 @@
     {/if}
     <DisplayContent />
     <!-- Notices sit in the display's corner, never over the panel: on the
-         Terminal they covered the command line and the last output (#416). -->
+         Terminal they covered the command line and the last output. -->
     <ToastStack />
   </section>
   <WorkbenchSash />
@@ -82,8 +82,8 @@
   }
   /* Panel sizing rules apply to a child component with the .gs-panel class.
      The stored size is capped so the display keeps the 120 px a sash drag
-     leaves it (WorkbenchSash MIN_DISPLAY_PX) in a narrower window too: a
-     440 px left panel used to cover a phone-width page, Home and all. */
+     leaves it (WorkbenchSash MIN_DISPLAY_PX) in a narrower window too, so a
+     440 px left panel does not cover a phone-width page, Home and all. */
   .gs-workbench.panel-bottom > :global(.gs-panel) {
     height: var(--gs-panel-size);
     max-height: calc(100% - 120px);

@@ -60,11 +60,14 @@ static mach64_surface_t mach64_surface(const mach64_t *m, int off_pitch_dw, uint
     return s;
 }
 
-// Byte address of a pixel, or -1 when it falls outside VRAM.
+// What mach64_pixel_at returns when the pixel falls outside VRAM.
+#define MACH64_PIXEL_NONE (-1)
+
+// Byte address of a pixel, or MACH64_PIXEL_NONE when it falls outside VRAM.
 static int64_t mach64_pixel_at(const mach64_t *m, const mach64_surface_t *s, uint32_t x, uint32_t y, uint32_t bpp) {
     uint64_t off = (uint64_t)s->base + (uint64_t)y * s->pitch + (uint64_t)x * bpp;
     if (off + bpp > m->vram_size)
-        return -1;
+        return MACH64_PIXEL_NONE;
     return (int64_t)off;
 }
 
@@ -591,7 +594,7 @@ void mach64_host_feed_n(mach64_t *m, const uint32_t *values, uint32_t n) {
 // test that ENDS ON ZERO.  So without this, the data-path selectors sit at
 // zero for the whole session and every operation runs as "background
 // colour, mix 0 = not D" — an invert.  The desktop erase is one of them,
-// which is why the startup splash used to survive on screen.
+// so the startup splash would survive on screen.
 //
 // Every part of this is from a primary source rather than inferred:
 //   * the field layout — RRG p. 3-15, and ATI's own SDK constants;

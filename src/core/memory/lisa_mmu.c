@@ -917,8 +917,7 @@ static void lisa_mmureg_write(lisa_mmu_t *m, const lisa_resolved_t *r, uint16_t 
 // instead, and on the Lisa only main memory has physical addresses: an
 // access that resolved to RAM is checked against its physical page too
 // (`r`), so a physical watch fires whichever context or alias reached it.
-// (This used to look at the logical page alone, so physical logpoints
-// never fired on the Lisa.)  The hook recomputes the physical address
+// The hook recomputes the physical address
 // itself (debug.c, through lisa_mmu_translate).
 static inline void lisa_logpoint_notify(uint32_t addr, unsigned size, uint32_t value, bool is_write,
                                         const lisa_resolved_t *r) {
@@ -1020,11 +1019,11 @@ void lisa_mmu_write32(uint32_t addr, bool supervisor, uint32_t value) {
 
 // The debugger's current view (lisa_mmu.h); LISA_VIEW_CPU unless a method
 // that takes a context or a space is inside its reads.
-static int g_lisa_debug_view = LISA_VIEW_CPU;
+static int s_lisa_debug_view = LISA_VIEW_CPU;
 
 int lisa_mmu_debug_view_set(int view) {
-    int prev = g_lisa_debug_view;
-    g_lisa_debug_view = view;
+    int prev = s_lisa_debug_view;
+    s_lisa_debug_view = view;
     return prev;
 }
 
@@ -1061,9 +1060,9 @@ uint32_t lisa_mmu_debug_read(uint32_t addr, unsigned size, bool supervisor) {
     lisa_mmu_t *m = g_lisa_mmu;
     if (!m)
         return 0xFFFFFFFFu >> ((4 - size) * 8);
-    if (g_lisa_debug_view == LISA_VIEW_PHYSICAL)
+    if (s_lisa_debug_view == LISA_VIEW_PHYSICAL)
         return lisa_mmu_debug_read_phys(addr & 0x00FFFFFFu, size, NULL);
-    lisa_resolved_t r = lisa_resolve_ctx(m, addr, supervisor, false, g_lisa_debug_view);
+    lisa_resolved_t r = lisa_resolve_ctx(m, addr, supervisor, false, s_lisa_debug_view);
     switch (r.route) {
     case L_RAM:
         return lisa_mmu_debug_read_phys(r.phys, size, NULL);
@@ -1438,30 +1437,19 @@ static const member_t lisa_mmu_members[] = {
      .method = {.args = lisa_peek_args, .nargs = DEBUG_MMU_PEEK_NARGS + 1, .result = VK_UINT, .fn = lisa_method_peek}},
 };
 
-// The MMU's block: descriptor RAM and latches, saved and loaded over the MMU
-// as built.
-static void lisa_mmu_life_save(void *self, checkpoint_t *cp) {
-    lisa_mmu_checkpoint((lisa_mmu_t *)self, cp);
-}
-static void lisa_mmu_life_load(void *self, checkpoint_t *cp) {
-    lisa_mmu_checkpoint_restore((lisa_mmu_t *)self, cp);
-}
 static bool lisa_mmu_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
     (void)params, (void)path, (void)facts;
     return lisa_mmu_checkpoint_check(cp);
 }
+// The MMU's block: descriptor RAM and latches, saved and loaded over the MMU
+// as built.
 // Power-on: the START latch comes back set, which is how the 68000's vector
 // fetch reaches the boot ROM, and the descriptor RAM loses its contents --
 // without that the ROM's warm-start check (segment 126 still reading $x901)
 // would take the reset path into the ROM monitor instead of a cold start.  A
 // reset touches neither (Lisa Hardware Reference Manual §2.3.3, §4.7.2).
-static void lisa_mmu_life_power_on(void *self) {
-    lisa_mmu_power_on((lisa_mmu_t *)self);
-}
-static const object_life_t lisa_mmu_life = {.save = lisa_mmu_life_save,
-                                            .load = lisa_mmu_life_load,
-                                            .power_on = lisa_mmu_life_power_on,
-                                            .check = lisa_mmu_life_check};
+OBJECT_LIFE_POWER_ON(lisa_mmu_life, lisa_mmu_t, lisa_mmu_checkpoint, lisa_mmu_checkpoint_restore, lisa_mmu_power_on,
+                     .check = lisa_mmu_life_check);
 
 // Built by the engine (machine_build.h): the MMU over the flat RAM and ROM
 // the memory map allocated (ROM already in place), installed as the memory
@@ -1489,9 +1477,7 @@ static void lisa_mmu_build_destroy(void *state, struct config *cfg) {
 static const param_field_t lisa_mmu_fields[] = {
     PARAM_FIELD(lisa_mmu_params_t, ram_high, PARAM_BOOL, "ram_high"),
 };
-static const object_build_ops_t lisa_mmu_build = {.fields = lisa_mmu_fields,
-                                                  .n_fields = sizeof lisa_mmu_fields / sizeof lisa_mmu_fields[0],
-                                                  .construct = lisa_mmu_build_construct,
+static const object_build_ops_t lisa_mmu_build = {PARAM_FIELDS(lisa_mmu_fields), .construct = lisa_mmu_build_construct,
                                                   .destroy = lisa_mmu_build_destroy};
 
 const class_desc_t lisa_mmu_class = {

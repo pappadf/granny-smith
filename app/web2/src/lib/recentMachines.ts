@@ -118,7 +118,7 @@ function diskPaths(config: MachineConfig): string[] {
 // The row's label: the machine's name, its RAM, its slot cards and the
 // first disk image (a hard disk or CD before a floppy), joined with " · ",
 // and how many more disks it has ("+2 more disks"), so two machines that
-// differ only in their other disks read differently (E1-22).
+// differ only in their other disks read differently.
 export function recentLabel(parts: {
   name: string;
   ram?: string | null;

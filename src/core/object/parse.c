@@ -5,6 +5,7 @@
 // Unified literal parser. See parse.h for the grammar.
 
 #include "parse.h"
+#include "vbuf.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -22,12 +23,10 @@ static void skip_ws(const char **p) {
 // Append c to a heap buffer (*buf, *len, *cap), growing as needed.
 static bool buf_append_char(char **buf, size_t *len, size_t *cap, char c) {
     if (*len + 1 >= *cap) {
-        size_t nc = *cap ? *cap * 2 : 32;
-        char *nb = (char *)realloc(*buf, nc);
+        char *nb = (char *)gs_grow(*buf, cap, *len + 2, 1, 32);
         if (!nb)
             return false;
         *buf = nb;
-        *cap = nc;
     }
     (*buf)[(*len)++] = c;
     (*buf)[*len] = '\0';
@@ -340,8 +339,8 @@ static value_t parse_literal(const char **p, const char *const *enum_table, size
         return parse_string_literal(p);
 
     // Literal keywords (reserved words; cannot be shadowed). `on`/`off`/
-    // `yes`/`no` are no longer global literals — bool-typed slots coerce
-    // those strings in validate_slot instead.
+    // `yes`/`no` are not global literals — bool-typed slots coerce those
+    // strings in validate_slot.
     {
         const char *r;
         if ((r = match_keyword(q, "true"))) {

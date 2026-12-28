@@ -386,18 +386,11 @@ typedef struct hw_profile {
     // NULL for non-NuBus machines (Plus, …).  Every machine builds its slots
     // from THIS pointer (nubus_emit_slots), so the runtime view and the
     // profile view are the same object -- not two initialisers that have to
-    // agree.
-    //
-    // They used to be two.  Eleven machines wrote the table into their board
-    // descriptor as well, and this comment claimed the views were "guaranteed
-    // identical" when the guarantee was really a hand-maintained invariant
-    // nothing checked (they did all agree, as it happens).
-    // The two feed different consumers -- the profile drives the config
-    // dialog and the boot document's slot checks, the slots are built from it
-    // -- so a divergence would have offered a card for a socket that
-    // never gets populated.  Reading the profile directly is what makes the
-    // sentence above true rather than aspirational; the same is already so
-    // for pci_slots, which the TNT reads from here.
+    // agree.  The two feed different consumers -- the profile drives the
+    // config dialog and the boot document's slot checks, the slots are built
+    // from it -- so a divergence would offer a card for a socket that never
+    // gets populated.  The same is so for pci_slots, which the TNT reads
+    // from here.
     const struct nubus_slot_decl *nubus_slots;
 
     // PCI slot declarations — sentinel-terminated array of pci_slot_decl_t
@@ -564,7 +557,7 @@ const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const 
 struct object *system_bay_insert(struct config *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
                                  size_t errlen);
 // One SCSI target's medium, for a bay class over a SCSI bus (the ATAPI back
-// end): present, eject (0 ejected, -1 nothing there, -2 the guest has locked
+// end): present, eject (0 ejected, -ENOENT nothing there, -EBUSY the guest has locked
 // it) and its image.
 bool system_media_present_scsi_bus(struct scsi *bus, int unit);
 int system_media_eject_scsi_bus(struct scsi *bus, int unit);

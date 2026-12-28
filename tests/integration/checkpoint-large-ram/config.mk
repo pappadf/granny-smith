@@ -1,11 +1,9 @@
 # Integration test: a machine with more RAM than CHECKPOINT_LARGE_RAM_BYTES
-# (128 MB) checkpoints both ways (E7-09).
+# (128 MB) checkpoints both ways.
 #
-# A quick checkpoint used to be built whole in one memory buffer before it
-# was written, so a 768 MB G3 needed a second, contiguous, ~860 MB
-# allocation, which the browser's 2 GB heap often could not give: no
-# autosave, and Create Checkpoint (a quick save first) failed.  A large
-# machine's quick checkpoint now streams to its file.  Here a G3 at 768 MB
+# A large machine's quick checkpoint streams to its file: built whole in one
+# memory buffer, a 768 MB G3 would need a second, contiguous, ~860 MB
+# allocation, which the browser's 2 GB heap often cannot give.  Here a G3 at 768 MB
 # takes a quick checkpoint (checkpoint.snapshot) and a consolidated one
 # (checkpoint.save), and each restores the memory as it was, a word near
 # the top of RAM included.

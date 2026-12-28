@@ -33,6 +33,7 @@ family-specific hardware lives under
 | [scsi/ncr-5380.md](scsi/ncr-5380.md) | NCR 5380 | content |
 | [scsi/loopback-card.md](scsi/loopback-card.md) | Apple SCSI loopback card | content |
 | [scsi/ncr-53c96.md](scsi/ncr-53c96.md) | NCR 53C96 | content |
+| [scsi/mesh.md](scsi/mesh.md) | MESH fast SCSI controller (TNT, G3) | stub |
 | [scsi/sym53c8xx.md](scsi/sym53c8xx.md) | Symbios 53C8xx SCRIPTS engine | content |
 
 ## nubus/

@@ -310,11 +310,11 @@ int image_read_bytes(image_t *img, uint64_t off, void *buf, size_t n);
 // keeps it open for as long as the source lives.
 source_t *image_source(image_t *img);
 
-// Returns the full path+name used to open the image
+// Returns the full path+name the image was opened by
 const char *image_get_filename(const image_t *image);
 
 // Write a blank image of `size` zero bytes as UDIF (udif_writer.h): one zero
-// run, a couple of KB whatever the size.  0, or -1 on failure (including an
+// run, a couple of KB whatever the size.  0, or a negative errno on failure (including an
 // existing file).
 int image_create_empty_udif(const char *filename, uint64_t size);
 

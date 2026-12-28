@@ -30,9 +30,8 @@ local mac = dofile("mac.lua") -- NOTE: no direct mac.lua include (this file is i
 --
 --  2. OPEN FIRMWARE'S CONSOLE DROPS CHARACTERS from a burst: its input
 --     loop drains every available byte before it echoes.  The serial line
---     now delivers text one character time apart, as a real terminal does
---     (scc.c, line_in), so a whole command goes in at once (`ans_send`);
---     the rows used to feed seven characters at a time with 20 M between.
+--     delivers text one character time apart, as a real terminal does
+--     (scc.c, line_in), so a whole command goes in at once (`ans_send`).
 
 -- Configured (ttya-console) NVRAM per model, filled by ans_boot_serial.
 ANS_NV_500 = nil
@@ -94,9 +93,8 @@ function ans_boot_serial(model, ram_kb)
     -- `dimm-size-tbl!`), so a 700 booting against a table an ans500 wrote
     -- sizes its 48 MB correctly and then HANGS at `Jumping To RAM Prog.` —
     -- the point where POST relocates into RAM and starts trusting the cached
-    -- configuration.  Every row here runs both profiles; the store used to
-    -- ride a process-wide carry across machines, and a battery pull here was
-    -- what kept the second one from wedging.
+    -- configuration.  Every row here runs both profiles, so the store must
+    -- not carry across machines.
     machine.boot{model = model, ram = ram_kb, rom = vars.ROM}
 
     -- Once a row in this process has taken a model through the typed setup,

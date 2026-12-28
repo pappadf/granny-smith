@@ -13,7 +13,7 @@ assert(#images == 2, F"${#images} images in the bays")
 
 -- The floppy drive comes first in the tree (machine.floppy before
 -- machine.scsi), then the HD attached at boot.  Pin the catalog-driven
--- attrs so a regression in attribute mapping fails fast. raw_size is the
+-- attrs so a wrong attribute mapping fails fast. raw_size is the
 -- hd1.img file size (HD20SC catalog).
 assert(tostring(images[1]) == "machine.floppy.drive[0].image", F"first image ${images[1]}")
 assert(images[1].kind == "floppy")

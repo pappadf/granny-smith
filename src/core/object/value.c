@@ -6,6 +6,7 @@
 
 #include "value.h"
 #include "gs_assert.h"
+#include "vbuf.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -40,6 +41,12 @@ value_t val_uint(uint8_t width, uint64_t u) {
     v.kind = VK_UINT;
     v.width = width; // 0 = unconstrained, kept as given
     v.u = u;
+    return v;
+}
+
+value_t val_hex(uint8_t width, uint64_t u) {
+    value_t v = val_uint(width, u);
+    v.flags |= VFLAG_HEX;
     return v;
 }
 
@@ -157,15 +164,13 @@ void val_map_put(value_map_builder_t *b, const char *key, value_t v) {
         }
     }
     if (b->len + 1 > b->cap) {
-        size_t cap = b->cap ? b->cap * 2 : 8;
-        struct value_entry *e = (struct value_entry *)realloc(b->entries, cap * sizeof(*e));
+        struct value_entry *e = (struct value_entry *)gs_grow(b->entries, &b->cap, b->len + 1, sizeof(*e), 8);
         if (!e) {
             b->err = true;
             value_free(&v);
             return;
         }
         b->entries = e;
-        b->cap = cap;
     }
     char *k = strdup(key ? key : "");
     if (!k) {
@@ -198,14 +203,12 @@ value_t val_map_finish(value_map_builder_t *b) {
 
 bool val_list_push(value_t **items, size_t *len, size_t *cap, value_t v) {
     if (*len + 1 > *cap) {
-        size_t nc = *cap ? *cap * 2 : 8;
-        value_t *ni = (value_t *)realloc(*items, nc * sizeof(value_t));
+        value_t *ni = (value_t *)gs_grow(*items, cap, *len + 1, sizeof(value_t), 8);
         if (!ni) {
             value_free(&v);
             return false;
         }
         *items = ni;
-        *cap = nc;
     }
     (*items)[(*len)++] = v;
     return true;

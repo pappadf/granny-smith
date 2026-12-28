@@ -12,7 +12,7 @@
 --                    mailbox path) and the cell that completes 6.0.8
 --                    across every machine that supports it (32 MB)
 --   iifx-701-fd      iifx-boot: JMFB Finder + About, plus the two lowmem
---                    regression asserts this test exists for (16 MB)
+--                    asserts this test exists for (16 MB)
 --   iifx-71-824gc    **IIfx x 7.1**: iifx-824gc re-media'd from 7.0.1
 --                    — the 8•24 GC seated but declining (no GC
 --                    software on Disk Tools), so the ROM/QuickDraw
@@ -70,10 +70,9 @@ local function row_iifx_608_fd()
     -- Run past the early boot transient BEFORE waiting. The desktop pattern is
     -- painted long before the Finder draws its menu bar and icons, and that bare
     -- grey frame is static for tens of millions of instructions — so both this
-    -- row's REGEN and its verify used to settle on it, self-consistently, and
-    -- the row claimed its coverage cell against a screen with nothing on it.
-    -- Found by scripts/check-goldens.py once it learned to see wait_match
-    -- goldens. The real Finder is up by ~400 M here.
+    -- row's REGEN and its verify would settle on it, self-consistently, and
+    -- claim the coverage cell against a screen with nothing on it.
+    -- The real Finder is up by ~400 M here.
     machine.scheduler.run(300000000)
     local spent = mac.wait_match("goldens/iifx-6.0.8-640x480x1-finder.png", 900000000, 20000000)
     assert(machine.id == "iifx", "iifx-608-fd: machine.id != iifx")
@@ -132,10 +131,9 @@ local function row_iifx_71_824gc()
     -- Run past the early boot transient BEFORE waiting. The desktop pattern is
     -- painted long before the Finder draws its menu bar and icons, and that bare
     -- grey frame is static for tens of millions of instructions — so both this
-    -- row's REGEN and its verify used to settle on it, self-consistently, and
-    -- the row claimed its coverage cell against a screen with nothing on it.
-    -- Found by scripts/check-goldens.py once it learned to see wait_match
-    -- goldens. The real Finder is up by ~400 M here.
+    -- row's REGEN and its verify would settle on it, self-consistently, and
+    -- claim the coverage cell against a screen with nothing on it.
+    -- The real Finder is up by ~400 M here.
     machine.scheduler.run(300000000)
     local spent = mac.wait_match("goldens/iifx-7.1-640x480x1-824gc-finder.png", 900000000, 20000000)
     assert(machine.id == "iifx", "iifx-71-824gc: machine.id != iifx")
@@ -156,7 +154,7 @@ end
 -- screen at the card's default mode.
 local function row_iifx_24ac_seat()
     machine.boot{model = "iifx", ram = 16384, video_card = "display_card_24ac", rom = vars.ROM}
-    -- Power-on blank is no longer all-zero (display sources cold-boot black),
+    -- Power-on blank is not all-zero (display sources cold-boot black),
     -- so compare against this machine's own blank rather than against 0.
     local blank = machine.screen.checksum()
     machine.scheduler.run(100000000)
@@ -195,7 +193,7 @@ local function row_iifx_75_24ac_832()
     -- suite-quadra 7.5/7.6 rows — scaled to this row's 832-wide raster.
     -- It is NOT decoration: machine.boot re-seeds the RTC from host time,
     -- so the `machine.rtc.time =` above it is a no-op and the minute digit
-    -- tracks the wall clock (measured 2026-07-30).
+    -- tracks the wall clock.
     mac.check_ex("goldens/iifx-7.5-832x624x8-24ac-finder.png", 0, 632, 20, 832)
     mac.report_row("7.5", "24ac", "hd-boot 832x624x8")
     mac.report_perf("suite-iifx/iifx-75-24ac-832", machine.scheduler.instr_count)
@@ -224,14 +222,9 @@ end
 -- The IIfx at 8 MB — its smallest two-SIMM-bank RAM option — completes POST,
 -- publishes MemTop, and boots 6.0.8 to the Finder desktop.
 --
--- This was a milestone row guarding the 8 MB POST stall, the oldest known
--- defect: before the test rework, iifx-boot simply pinned 16 MB with the source
--- comment "ram=8192 currently regresses the boot (stalls in POST at $40843F96)"
--- and "tracked separately" — i.e. by nothing. POST never wrote MemTop, which
--- read back the $B6DB6DB6 uninitialised-read pattern. Fixed 2026-07-29 by
--- mirroring installed RAM throughout the IIfx's 64 MB RAM decode window so the
--- ROM's descending sizing probe reads a wrap instead of unmapped $FF; promoted
--- to enforced here.
+-- Installed RAM is mirrored throughout the IIfx's 64 MB RAM decode window, so
+-- the ROM's descending sizing probe reads a wrap instead of unmapped $FF (and
+-- POST writes MemTop, not leaving the $B6DB6DB6 uninitialised-read pattern).
 --
 -- The desktop assertion is what makes this more than a MemTop check: it proves
 -- the sized memory is actually usable, not merely counted.
@@ -251,13 +244,10 @@ local function row_iifx_8m()
 end
 
 -- ---- iifx-checkpoint ---------------------------------------------------------
--- The IIfx had no checkpoint round-trip anywhere in the tree, and it was broken:
--- iifx_checkpoint_save wrote asc -> adb -> floppy while iifx_init restores
--- asc -> floppy -> adb.  The stream is positional with no per-block tag, so the
--- blocks cross-loaded and every load died with
---   "expected 9840 at floppy.c:708 but file contains 336 at adb.c:891".
--- A save/restore pair is the only thing that catches that class of mistake, so
--- the family that had the bug is now the family that tests for it.
+-- The checkpoint stream is positional with no per-block tag, so save and
+-- restore must take the blocks in the same order (a mismatch dies with
+-- "expected 9840 at floppy.c:708 but file contains 336 at adb.c:891").  A
+-- save/restore pair is the only thing that catches that class of mistake.
 --
 -- Modelled on suite-iici's checkpoint row: save a settled desktop, boot a
 -- DIFFERENT configuration so a stale machine cannot pass by accident, load, and

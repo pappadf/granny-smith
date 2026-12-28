@@ -192,8 +192,8 @@ LOG_USE_SHARED(iop);
 
 // Bit numbers within the CurrentFormat / FormatsAllowed masks (IOP SWIM
 // Driver ERS, DriveStatus).  Bit 0 is the HD-20, so the floppy capacities
-// start at bit 1 -- the model previously numbered them from 0, citing
-// IM:VI "GetFormatList", and reported every mask one place too low.
+// start at bit 1 (IM:VI "GetFormatList" numbers them from 0, which would
+// report every mask one place too low).
 #define SWIM_FMT_BIT_HD20  0
 #define SWIM_FMT_BIT_400K  1
 #define SWIM_FMT_BIT_800K  2
@@ -678,8 +678,8 @@ static void swim_fill_drive_status(iop_t *iop, int floppy_idx) {
     bool present = img != NULL;
     bool writable = present && image_is_writable(img);
     // MfmDrive/MfmDisk ask "is this MFM media"; MfmFormat asks "is it 1440K"
-    // ($FF = 1440K, $00 = 720K -- IOP SWIM Driver ERS).  One flag used to
-    // drive both, so a 720K disk could never have been reported correctly.
+    // ($FF = 1440K, $00 = 720K -- IOP SWIM Driver ERS).  They are separate
+    // flags: one flag for both could never report a 720K disk correctly.
     // The format the medium carries now, not the one its size implies
     floppy_media_t m;
     bool known = present && floppy_media_current(floppy, (unsigned)floppy_idx, &m);
@@ -781,8 +781,8 @@ static uint8_t *swim_host_dma_ptr(uint32_t host_addr, size_t byte_count) {
 // the range check still passing.
 //
 // Read, write and verify all go through here so their arithmetic cannot drift
-// apart again — verify previously computed `(size_t)(blk + cnt) * 512`, whose
-// 32-bit addition wrapped before the cast on every platform.
+// apart (`(size_t)(blk + cnt) * 512`, say, wraps its 32-bit addition before
+// the cast on every platform).
 static bool swim_block_range(image_t *img, uint32_t block, uint32_t count, size_t *offset, size_t *bytes) {
     uint64_t off = (uint64_t)block * SWIM_BLOCK_BYTES;
     uint64_t len = (uint64_t)count * SWIM_BLOCK_BYTES;
@@ -944,13 +944,12 @@ static void swim_handle_write(iop_t *iop) {
 // Carries out an xmtReqFormat.  The request has its own +$04 overlay (ERS,
 // "Format"): a format KIND, a sector-header byte, an interleave, and optional
 // host RAM addresses for the sector data and tags to stamp across the disk --
-// the Disk Duplicator's one-pass format-and-write.  None of it was decoded
-// before; the handler zero-filled and reported success whatever was asked for.
+// the Disk Duplicator's one-pass format-and-write.
 //
 // FormatKind is a BIT NUMBER into the FormatsAllowed mask, not a mask.
 // Capacity belongs to the image -- storage_t is built on a fixed block_count --
-// so a kind the medium cannot be is REFUSED rather than honoured; previously
-// the guest was told a 1440K format of an 800K disk had succeeded.
+// so a kind the medium cannot be is REFUSED rather than honoured: the guest
+// is never told a 1440K format of an 800K disk succeeded.
 //
 // HdrFmtKind and FmtInterleave are read but not acted on: this model does not
 // lay down sector headers, so there is nothing for them to change. They are

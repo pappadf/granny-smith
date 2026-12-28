@@ -64,14 +64,14 @@ local function pin_by_poke(label, base, stride, depth)
 end
 
 -- --- Quadra 700: DAFB, a built-in chip with its own VRAM at $F9000000 -------
--- Its base used to be a byte offset into that VRAM.
+-- Its base is a bus address, not a byte offset into that VRAM.
 wait_screen("video", 0, 400000000)
 local B = machine.video.framebuffer.base
 assert(B >= 0xF9000000 and B < 0xF9200000, F"DAFB: base ${B:08x} is not in the VRAM window")
 pin_scanned_bytes("DAFB", B, machine.video.framebuffer.stride, machine.video.framebuffer.depth)
 
 -- --- SE/30: the built-in video, a NuBus pseudo-card in slot $E ----------------
--- Its base used to be the slot base, $FE000000, which holds no pixel: the
+-- Its base is not the slot base, $FE000000, which holds no pixel: the
 -- primary screen starts $8040 into the VRAM, which decodes there (where the
 -- Slot Manager puts the 32-bit ScrnBase) and again at $FEE00000 (where it
 -- forms ScrnBase in 24-bit mode, as this ROM boots).
@@ -83,7 +83,7 @@ assert(machine.screen.source.base == S, "SE/30: screen.source is not the same no
 pin_scanned_bytes("SE/30", S, machine.nubus.slot[14].card.framebuffer.stride, machine.nubus.slot[14].card.framebuffer.depth)
 
 -- --- 7500: Control, a built-in PCI device -------------------------------------
--- Its base used to be a byte offset into the 4 MB store.  The generic PCI
+-- Its base is a bus address, not a byte offset into the 4 MB store.  The generic PCI
 -- layer gives it a framebuffer node of its own (slot 4), the one
 -- machine.screen.source resolves to, reading the same base as machine.video.
 machine.boot{model = "pm7500", ram = 32768, rom = F"${vars.TEST_DATA}/roms/pm7500-pm8500-pm9500-96cd923d.rom"}

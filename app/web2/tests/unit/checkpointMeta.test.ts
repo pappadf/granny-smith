@@ -83,7 +83,7 @@ describe('manifestMachine', () => {
   });
 });
 
-// E3-12: what a checkpoint load removed with the machine it replaced
+// What a checkpoint load removed with the machine it replaced
 describe('droppedPointsText', () => {
   it('is empty when there was nothing', () => {
     expect(droppedPointsText({ breakpoints: 0, watchpoints: 0, logpoints: 0 })).toBe('');

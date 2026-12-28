@@ -282,7 +282,7 @@ TEST(test_dedup_and_bound_on_large_sets) {
 }
 
 // A collection offers its entries as `dev[N]`, the canonical spelling, after
-// `dev.` and inside an open `dev[` (DBGG-006)
+// `dev.` and inside an open `dev[`
 TEST(test_collection_entries_complete_as_brackets) {
     build_tree();
     complete("dev.");
@@ -295,7 +295,6 @@ TEST(test_collection_entries_complete_as_brackets) {
 }
 
 // A VFLAG_PATH argument given by name completes like a positional one
-// (DBGG-007)
 TEST(test_named_path_argument_completes) {
     build_tree();
     complete("tool.load image=");

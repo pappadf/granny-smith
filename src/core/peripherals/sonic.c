@@ -310,8 +310,8 @@ static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len, bool loop
     // is left of the RBA.  The SONIC buffers no further than the RBA's end
     // -- it halts DMA "to prevent writing into unauthorized memory" -- sets
     // up no RDA for the truncated packet, does not reuse the space, reads
-    // the RRA for another RBA and raises RBAE.  Writing it all used to
-    // clobber whatever guest memory followed the RBA the driver had sized.
+    // the RRA for another RBA and raises RBAE.  Writing it all would
+    // clobber whatever guest memory follows the RBA the driver sized.
     if (words > rbwc) {
         uint32_t fit = rbwc * 2u;
         for (uint32_t i = 0; i < fit; i++)

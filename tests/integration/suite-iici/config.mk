@@ -9,12 +9,11 @@
 #
 # An RBV depth sweep (2/4/8 bpp) is deliberately absent: the built-in
 # video is stuck at 1 bpp because it exposes no declaration ROM, so the
-# guest has no depth mode list to choose from (measured 2026-07-28 —
-# slot[11].card.declrom.present is false, and even a VALID slot-PRAM
-# record with BoardID $001F and depth $83 comes back rewritten to $80).
-# Tracked as an emulator defect, with the depth rows to be written once
-# it is fixed — through the Monitors control panel, the pattern
-# suite-quadra's Thousands row proves.
+# guest has no depth mode list to choose from (slot[11].card.declrom.present
+# is false, and even a VALID slot-PRAM record with BoardID $001F and depth
+# $83 comes back rewritten to $80).  An emulator defect; depth rows would go
+# through the Monitors control panel, the pattern suite-quadra's Thousands
+# row uses.
 #
 #   make test-suite-iici
 #   make test-suite-iici TEST_VARS="ROW=iici-chime"   one row only

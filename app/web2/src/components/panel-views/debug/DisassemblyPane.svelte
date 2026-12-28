@@ -22,9 +22,9 @@
   // The PC sits on this (1-indexed) line after a refresh: the shared frame
   // is fetched with ROWS_BEFORE_PC rows ahead of the PC, re-synchronised by
   // the core so a row always lands exactly on it (68K instructions are
-  // variable-length).  Before, this pane chose its window from the PREVIOUS
-  // PC, so after a breakpoint hit or a far jump it showed the old code with
-  // no PC marker, and decoding from pc-16 could step over the PC.
+  // variable-length).  A window chosen from the PREVIOUS PC would show the
+  // code at the old PC with no marker after a breakpoint hit or a far jump, and
+  // decoding from pc-16 could step over the PC.
   const PC_ANCHOR_LINE = ROWS_BEFORE_PC + 1;
 
   const rows = $derived<DebugFrameRow[]>(debugFrame.current?.rows ?? []);
@@ -65,7 +65,7 @@
   });
 
   // While the machine runs, where it is: the PC read a few times a second
-  // for the banner (#416 D); the listing itself waits for a pause.
+  // for the banner; the listing itself waits for a pause.
   const LIVE_PC_MS = 250;
   let livePc = $state<number | null>(null);
   $effect(() => {

@@ -169,7 +169,7 @@ static void rbv_video_apply_clut_window(rbv_video_priv_t *p) {
 static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     rbv_video_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
-        return -1;
+        return -ENOMEM;
 
     // The raster follows the monitor strapped on the sense lines -- the code
     // the RBV latches in RvMonP (the bus seats the same code the chip gets).
@@ -201,13 +201,13 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     if (!decl || !decl->fb_in_ram) {
         LOG_OBJ(card->object, 0, "RBV video: the slot does not put the frame buffer in main RAM");
         free(p);
-        return -1;
+        return -EINVAL;
     }
     p->fb = ram_native_pointer(cfg->memory_map, 0);
     p->blank = calloc(1, p->blank_size);
     if (!p->blank) {
         free(p);
-        return -1;
+        return -ENOMEM;
     }
 
     // Power-up state: 1 bpp, matching the RBV's RvMonP depth default.  The

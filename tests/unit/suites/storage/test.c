@@ -675,9 +675,8 @@ TEST(storage_load_state_runs) {
 
 // A consolidated restore onto the base the state was saved from writes only
 // the blocks that differ from it: the delta stays the size of the changes,
-// not of the disk.  Every block used to be written, so restoring a Save
-// State of a machine with a large disk cost the whole disk in the browser's
-// storage, and a second restore ran out of quota.
+// not of the disk (restoring a Save State of a machine with a large disk
+// must not cost the whole disk in the browser's storage).
 TEST(storage_load_state_writes_only_changes) {
     setup_sandbox();
     const uint64_t blocks = 20000;
@@ -714,7 +713,7 @@ TEST(storage_load_state_writes_only_changes) {
     ASSERT_OK(storage_delete(reloaded));
 
     // A tenth of the disk is generous for five changed blocks (their
-    // clusters plus the header and tables); the old behaviour wrote it all.
+    // clusters plus the header and tables).
     struct stat st;
     ASSERT_TRUE(stat(DELTA2_FILE, &st) == 0);
     ASSERT_TRUE((uint64_t)st.st_size < blocks * STORAGE_BLOCK_SIZE / 10);
@@ -1193,7 +1192,7 @@ TEST(storage_read_blocks_one_base_read_per_run) {
 // a time: one base read per staging chunk, not one per block.  Under
 // WasmFS/OPFS each read is a call to the browser's storage thread, and a
 // read per block made loading a saved checkpoint of a 10 MB disk take most
-// of a minute (S1018-32).
+// of a minute.
 TEST(storage_load_state_one_base_read_per_run) {
     setup_sandbox();
     const uint64_t blocks = 2048;

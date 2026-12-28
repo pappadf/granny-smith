@@ -610,11 +610,8 @@ bool lisa_fdc_pram_save(const lisa_fdc_t *fdc, const char *path) {
 //
 // This store is synthesised HERE, in code, by the device model that owns it:
 // the initialiser writes the signature, the partition headers, the checksums
-// and the defaults, so a cold build is a factory-fresh chip.  Until 2026-09-21
-// it was synthesised by tests/integration/suite-lisa/seed_pram.py -- 90 lines
-// of Python OUTSIDE the emulator that reimplemented the ROM's own checksum --
-// and delivered through a path-taking pram_load, which made it the only
-// file-backed non-volatile store in the tree.
+// and the defaults, so a cold build is a factory-fresh chip, with no
+// file-backed store and no checksum implemented outside the emulator.
 
 // VFYCHKSM / prom_cksum ($FE00BC), pram.md §5: a 16-bit add-then-
 // rotate-left-1 sum over all 32 big-endian words.  PRAM is valid iff the sum
@@ -760,9 +757,7 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler) {
     // on real hardware; with no persisted PRAM the boot ROM still needs a boot-device
     // selection.  A factory-fresh parameter memory with BootVol = 1 (built-in
     // Sony floppy, pram.md §4) and a COMPUTED checksum, so the ROM
-    // auto-boots the floppy.  This used to be three hand-poked bytes with a
-    // precomputed checksum word, which only stayed correct because nothing
-    // else in the region was ever set.
+    // auto-boots the floppy.
     lisa_fdc_pram_init(fdc, 1, true, false); // BootVol = 1 (Sony floppy), valid, factory-fresh
     // The controller's restart clears its variables, so both drives'
     // interrupts start disabled (IMsk 0); the boot ROM and the OS driver
@@ -799,7 +794,7 @@ void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp) {
     fdc->fdir = fdir != 0;
     // Reattach, not insert: the disk was already in the drive, and the
     // restored RAM holds the true event, mask and disk-type state, so nothing
-    // is latched or rewritten here (#325).
+    // is latched or rewritten here.
     fdc->image = disk;
     if (disk) // the export's label, a property of the image (fdc_attach)
         image_set_diskcopy_identity(disk, LISA_DC42_NAME, disk_size(disk) <= 400 * 1024 ? LISA_DC42_FORMAT_400K : 0);

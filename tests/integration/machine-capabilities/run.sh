@@ -108,7 +108,7 @@ assert_contains iicx '"nubus":true'   "iicx has nubus"
 
 # --- Card ROMs: a card names its declaration ROM and whether the emulator
 # can stand in for it; built-in video is a display device, not a card.
-# A card that runs either ROM is listed once per ROM (#346): on its real
+# A card that runs either ROM is listed once per ROM: on its real
 # vROM while that is offered (the harness offers the .vrom files beside the
 # ROM), and on the generic one always.
 assert_contains iicx '"id":"mdc_8_24","label":"Macintosh Display Card 8•24 (real video ROM)","class":"display"' "iicx 8·24 video card"
@@ -178,7 +178,7 @@ for m in q840av q660av; do
     # ONE internal SuperDrive behind the New Age FDC.  This moved from
     # '"floppies":[]' only after 1.44 MB and 800K disks mounted in the 7.1
     # Finder and a 7.6 install floppy booted the 840AV (suite-av's
-    # av-floppy-* rows, #178).
+    # av-floppy-* rows).
     assert_contains "$m" '"floppies":[{"path":"machine.floppy.drive[0]","label":"Internal floppy drive","types":[{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"hd"}]' "$m offers the one internal SuperDrive"
 done
 # --- PDM family (Power Macintosh 6100/7100/8100): the first PowerPC
@@ -388,7 +388,7 @@ done
 # The three MCU Quadras.  The profile states their CPU, clocks, sockets and
 # media; it does not carry an IOP flag or a DAFB monitor list, so those are
 # not asserted here.  The 900 and 950 share the Eclipse board and so one RAM
-# range, 4 MB to 256 MB (sixteen 16 MB SIMMs); they must not drift (#184).
+# range, 4 MB to 256 MB (sixteen 16 MB SIMMs); they must not drift.
 for m in q900 q950; do
     assert_contains "$m" '{"id":"4096","label":"4 MB"},' "$m's RAM opens at one bank of 1 MB SIMMs"
     assert_contains "$m" '{"id":"196608","label":"192 MB"},{"id":"262144","label":"256 MB"}],"default":"16384"' "$m caps RAM at the board's 256 MB"
@@ -403,7 +403,7 @@ for m in q700 q900 q950; do
     assert_contains "$m" '"builtin":{"id":"builtin","label":"Built-in video","detail":"DAFB"' "$m's DAFB is its built-in video"
 done
 # The 700 has one 53C96; the 900/950 towers have two -- the internal cable
-# and the external chain (machine.scsi[1]) -- in one SCSI ID space (#185).
+# and the external chain (machine.scsi[1]) -- in one SCSI ID space.
 assert_contains q700 '"storage":[{"path":"machine.scsi[0].bus","label":"SCSI","kind":"scsi"' "q700 offers one SCSI bus"
 assert_absent q700 '"path":"machine.scsi[1].bus"' "q700 has no second bus"
 for m in q900 q950; do

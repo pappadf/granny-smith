@@ -9,7 +9,7 @@
 # desktop and, once its driver is up, reports the diskette.
 #
 # The row then saves and restores a checkpoint with the diskette still in the
-# drive (#325): the restore must not re-insert it (no interrupt pending after
+# drive: the restore must not re-insert it (no interrupt pending after
 # the load) and the restored desktop must still answer the mouse.
 
 TEST_NAME := Apple Lisa 2 LOS 3.1 with a diskette at power-on

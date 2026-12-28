@@ -112,10 +112,9 @@ local function phase1_host_desktop()
     assert(not gs.ok(function() return files.partmap(target) end), "the target drive already carries a partition map")
 
     -- Still 2048 after the mount: Apple's CD driver works the drive at the
-    -- Mode 1 sector and leaves it there.  This no longer PROVES the disc was
-    -- mounted — it did when the bay attached at the DDM's 512 and the driver
-    -- re-blocked it — but the auto-opened CD window in the golden below does,
-    -- and phase 2 needs that anyway since Drive Setup 2.0d5c2 is read off it.
+    -- Mode 1 sector and leaves it there.  That does not PROVE the disc was
+    -- mounted, but the auto-opened CD window in the golden below does, and
+    -- phase 2 needs that anyway since Drive Setup 2.0d5c2 is read off it.
     assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (the CD driver re-blocked it)")
 
     -- The desktop: `Macintosh HD`, the auto-opened `Mac OS 8 DDK 0.4` CD window

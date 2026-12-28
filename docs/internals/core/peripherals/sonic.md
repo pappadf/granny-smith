@@ -12,7 +12,27 @@ The chip's hardware reference page is
 register file, section 3 for behaviour); this document covers the
 emulator's model.
 
-## v1 scope
+## 1. Responsibilities & design
+
+The chip model is machine-independent: registers, the descriptor lists, the
+CAM, loopback and the address filter are in `sonic.c`, and it reaches guest
+memory only through a DMA memory port the board gives it. The register
+window's byte lanes and its byte-write latch, the interrupt wiring, the MAC
+PROM and the cable belong to the board (§3.3): the DP83932 has no
+byte-write latch of its own, and a board that spaced the registers
+differently would need its own latch.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/sonic.c`, `sonic.h` | `sonic_t`: registers, CAM, RRA/RDA/TDA management, loopback, the filter, checkpoint |
+| `src/core/peripherals/ether_common.h` | `ether_link_t`, the cable shared with MACE and BMAC |
+| `src/machines/runtime/quadra040.c` | the Quadra 700/900/950 wiring: the `ethernet` node, the register port and its latch, the interrupt, the MAC PROM, the cable |
+
+## 3. Behaviour
+
+### 3.1 What the model covers
 
 - Full 16-bit register file with the quirks the self-tests pin — e.g.
   TPS reads back inverted, TFS reads back width-shifted, register
@@ -35,7 +55,7 @@ emulator's model.
   ([mace.md](mace.md), "The cable"). The Quadra 700/900/950 cable it to
   the AppleTalk network.
 
-## Bus mastering
+### 3.2 Bus mastering
 
 SONIC DMAs descriptors and packet data to/from **guest-physical** memory
 (no IOMMU on this family — the CPU MMU is not in the path). The board
@@ -44,7 +64,7 @@ gives it a DMA memory port (`sonic_set_memory_port`) — the shared
 (`memory_phys_read*` / `memory_phys_write*`); unit tests install a mock
 port over a flat buffer.
 
-## Machine wiring (Quadras)
+### 3.3 Machine wiring (Quadras)
 
 - Register window in the I/O island at `$A000`: the 16-bit register
   value rides the **low half of each 4-byte slot**; byte writes commit on
@@ -57,34 +77,47 @@ port over a flat buffer.
   presentation: each byte is the bit-reversed MAC address byte, and the
   XOR of all 8 bytes is `$FF` (what the driver checks before it uses the address).
 
-## Power-on values
+### 3.4 Power-on values
 
 Beyond the datasheet's usual zeros, two registers come up non-zero at a
-hardware reset and the model sets both: `TCR` gets `NCRS | BCM` (§4.3.4)
-and **`EOBC` gets `$02F8`** (§4.3.9). EOBC is the word count below which
+hardware reset and the model sets both: `TCR` gets `NCRS | BCM` (datasheet §4.3.4)
+and **`EOBC` gets `$02F8`** (datasheet §4.3.9). EOBC is the word count below which
 the receiver stops treating what is left of the RBA as usable; at zero the
 "last buffer in the RBA" test never fires, so a driver that relies on the
 power-on value would fill past the end of the buffer area instead of
 switching.
 
-## Debts
+## 4. Object-model / shell surface
+
+The chip is the `ethernet` child (class `sonic`) of a Quadra 700/900/950
+board. It has no attributes or methods; it is a node so that it is built,
+destroyed and checkpointed with the machine.
+
+## 5. Checkpointing
+
+`sonic_checkpoint` saves the plain-data prefix of `sonic_t`, up to its first
+pointer, and `sonic_load` loads it over the chip as built; the IRQ callback,
+its context and the memory port are host pointers and stay out of the save.
+INT is a line the board connects once; a load sets the line's level
+silently, without calling the receiver. The board's byte-write latch is
+saved with the board.
+
+## 6. Testing
+
+`tests/unit/suites/sonic/` runs the behaviour the ROM self-tests expect
+(bit march, CAM DMA, interrupt, loopback) over mock guest memory, plus the
+descriptor-list and filter cases of §3.1. No integration row targets the
+chip.
+
+## 7. Known debts
 
 - The System's `.enet` driver / EtherTalk end-to-end is unexercised (the
   test images carry no Network software).
 - The SONIC watchdog timer is static (ST/STP latch only, no TC rollover
   interrupt).
 
-`sonic_checkpoint` serializes the plain-data prefix, up to the first
-pointer, as every other device in the tree does — this was the last
-whole-struct checkpoint write anywhere, and it put three host addresses
-(the IRQ callback, its context and the memory port's function pointers)
-into every save file. Its INT is a line the board connects once; a restore
-sets the line's level silently, without calling the receiver.
+## 8. See also
 
-The byte-write latch that the machine wiring note above describes belongs
-to the **board**, not the chip: Apple's register window puts the 16-bit
-value in the low half of a 4-byte slot, so a byte write must be
-reassembled before it reaches the DP83932, which has no byte-write latch of
-its own. `struct sonic` carried a `byte2_latch` field that nothing ever
-read; it is gone. A second board wiring SONIC with different spacing would
-need its own latch, which is exactly why it cannot live in the chip.
+- [sonic.md](../../../reference/hardware/sonic.md) (reference): the chip.
+- [mace.md](mace.md): the shared cable (`ether_common.h`).
+- [bmac.md](bmac.md): the G3's MAC on the same link interface.

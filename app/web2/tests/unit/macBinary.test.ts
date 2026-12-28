@@ -1,5 +1,5 @@
-// E4-08: a Mac file kept on a fork-less filesystem (its data fork plus an
-// AppleDouble "._" sidecar) saved as one MacBinary II file with both forks.
+// A Mac file kept on a fork-less filesystem (its data fork plus an
+// AppleDouble "._" sidecar) saves as one MacBinary II file with both forks.
 import { describe, it, expect } from 'vitest';
 import {
   crc16Xmodem,

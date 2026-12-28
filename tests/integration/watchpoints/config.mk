@@ -1,4 +1,4 @@
-# Integration test: watchpoints stop the machine on a data access (#180).
+# Integration test: watchpoints stop the machine on a data access.
 #
 # A watchpoint is a stopping memory logpoint: the same access hook and page
 # refcounts as machine.debug.logpoints, its own collection.  The Plus ROM's VBL

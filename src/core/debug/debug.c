@@ -219,7 +219,7 @@ struct logpoint {
     uint32_t value_filter;
 
     // A watchpoint: a memory logpoint that stops the machine after the
-    // accessing instruction instead of logging (debug.watchpoints, #180).
+    // accessing instruction instead of logging (debug.watchpoints).
     // Listed by its own collection, never by debug.logpoints.
     bool stops;
     // A disabled watchpoint is kept but ignored (the entry's `enabled`).
@@ -494,8 +494,7 @@ static struct object *make_watchpoint_object(logpoint_t *lp);
 static logpoint_t *install_memory_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr, addr_space_t space,
                                            int kind, int level, bool stops) {
     // calloc, so has_phys / has_phys_pages start clear ("no physical
-    // range"), matching set_logpoint.  This used to malloc and then assign
-    // 14 of the 16 fields by hand, leaving the physical range as heap garbage.
+    // range"), matching set_logpoint.
     logpoint_t *lp = calloc(1, sizeof(logpoint_t));
     if (!lp)
         return NULL;
@@ -1259,7 +1258,7 @@ static void split_disasm(const char *buf, char *mnem, size_t mnem_len, char *ops
 
 // The split text's buffers: the longest mnemonic the 68K decoder produces is
 // a 32-character trap name (_CaseAndMarkSensitiveEqualString, measured over
-// every opcode), which a 31-character cap used to truncate.
+// every opcode), which a 31-character cap would truncate.
 #define DISASM_MNEMONIC_MAX 48
 #define DISASM_OPERANDS_MAX 80
 
@@ -1281,10 +1280,8 @@ int debugger_disasm(char *buf, size_t buf_size, uint32_t addr) {
 
     // Format with address prefix.  Use snprintf to bound output: addr_str is
     // up to 39 chars, mnemonic up to 47, operands up to 79 — worst case
-    // ~160 bytes, larger than the 100-byte caller buffers historically used.
-    // dc19792 enlarged the inner operands buffer but missed callers; this
-    // bounds the final write so a complex full-extension-word instruction
-    // can't overflow.
+    // ~160 bytes, larger than a 100-byte caller buffer; this bounds the final
+    // write so a complex full-extension-word instruction can't overflow.
     // The mnemonic is padded to a 9-column field and then always followed by
     // a space, so a longer one (trap names run to 32 characters) pushes the
     // operands right instead of running into them.
@@ -1406,7 +1403,7 @@ bool debug_take_watch_hit(debug_t *debug) {
 
 // The operator moved the PC (machine.cpu.pc = …): a resume skip armed for
 // another address protects nothing now, and left armed it would swallow the
-// next legitimate hit there (#474).
+// next legitimate hit there.
 void debug_pc_written(uint32_t pc) {
     debug_t *debug = system_debug();
     if (debug && debug->skip_pending && pc != debug->skip_pc)
@@ -1423,7 +1420,7 @@ int debug_break_and_trace(void) {
     uint32_t current_pc = dif->get_pc(dif->ctx);
 
     // A watchpoint fired inside the instruction that just executed: stop
-    // here, on the instruction after the access (#180).
+    // here, on the instruction after the access.
     if (debug->watch_hit) {
         debug->watch_hit = false;
         stop = true;
@@ -1550,27 +1547,27 @@ bool debug_active(debug_t *debug) {
 }
 
 // ============================================================================
-// Configurable status line / prompt (IMP-308)
+// Configurable status line / prompt
 // ============================================================================
 
 // Process-wide (one prompt setting for every shell connection), written by
 // the platform's CLI parsing and read by whichever thread renders a prompt,
 // so it is accessed atomically.
-static bool g_prompt_enabled = true;
+static bool s_prompt_enabled = true;
 
 // Check if prompt/status line is enabled
 bool debug_prompt_enabled(void) {
-    return __atomic_load_n(&g_prompt_enabled, __ATOMIC_RELAXED);
+    return __atomic_load_n(&s_prompt_enabled, __ATOMIC_RELAXED);
 }
 
 // Set prompt default at startup (e.g. from --no-prompt CLI flag).
 // Persists across all subsequent client connections.
 void debug_set_prompt_default(bool enabled) {
-    __atomic_store_n(&g_prompt_enabled, enabled, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_prompt_enabled, enabled, __ATOMIC_RELAXED);
 }
 
 // ============================================================================
-// Logpoint management (IMP-604)
+// Logpoint management
 // ============================================================================
 
 // Releases a memory logpoint's page refcounts in the current machine's
@@ -1844,16 +1841,6 @@ static DEF_SETTER(bp_attr_enabled_set) {
     return val_none();
 }
 
-static DEF_GETTER(bp_attr_hit_count) {
-    breakpoint_t *bp = bp_from(self);
-    return val_uint(4, bp->hit_count);
-}
-
-static DEF_GETTER(bp_attr_id) {
-    breakpoint_t *bp = bp_from(self);
-    return val_int(bp->id);
-}
-
 static DEF_METHOD(bp_method_remove) {
     breakpoint_t *bp = bp_from(self);
     if (!bp)
@@ -1889,11 +1876,11 @@ static const member_t bp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "hit_count",
      .doc = "Times this breakpoint has fired since it was added",
-     .attr = {.type = VK_UINT, .get = bp_attr_hit_count, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(breakpoint_t, hit_count), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "id",
      .doc = "Stable identifier; survives the removal of other breakpoints (indices do not)",
-     .attr = {.type = VK_INT, .get = bp_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(breakpoint_t, id), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "remove",
      .doc = "Remove this breakpoint",
@@ -1980,10 +1967,6 @@ static DEF_GETTER(lpe_attr_record_kind) {
     int idx = lp->ev_kind == LOG_STATE ? 1 : lp->ev_kind == LOG_COUNTER ? 2 : 0;
     return val_enum(idx, lp_kind_values, 3);
 }
-static DEF_GETTER(lpe_attr_level) {
-    logpoint_t *lp = lp_from(self);
-    return val_int(lp->level);
-}
 static DEF_GETTER(lpe_attr_name) {
     logpoint_t *lp = lp_from(self);
     return val_str(lp->name ? lp->name : "logpoint");
@@ -1992,14 +1975,6 @@ static DEF_GETTER(lpe_attr_message) {
     logpoint_t *lp = lp_from(self);
     const char *s = lp->message;
     return val_str(s ? s : "");
-}
-static DEF_GETTER(lpe_attr_hit_count) {
-    logpoint_t *lp = lp_from(self);
-    return val_uint(4, lp->hit_count);
-}
-static DEF_GETTER(lpe_attr_id) {
-    logpoint_t *lp = lp_from(self);
-    return val_int(lp->id);
 }
 static DEF_METHOD(lpe_method_remove) {
     logpoint_t *lp = lp_from(self);
@@ -2034,7 +2009,7 @@ static const member_t lp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "Log level each fire is emitted at",
-     .attr = {.type = VK_INT, .get = lpe_attr_level, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(logpoint_t, level), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "name",
      .doc = "The records' event name (name=); \"logpoint\" when not given",
@@ -2046,11 +2021,11 @@ static const member_t lp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "hit_count",
      .doc = "Times this logpoint has fired since it was added",
-     .attr = {.type = VK_UINT, .get = lpe_attr_hit_count, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(logpoint_t, hit_count), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "id",
      .doc = "Stable identifier; survives the removal of other logpoints (indices do not)",
-     .attr = {.type = VK_INT, .get = lpe_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(logpoint_t, id), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "remove",
      .doc = "Remove this logpoint",
@@ -2117,11 +2092,11 @@ static const member_t wp_entry_members[] = {
     {.kind = MK_ATTR,
      .name = "hit_count",
      .doc = "Times this watchpoint has fired since it was added",
-     .attr = {.type = VK_UINT, .get = lpe_attr_hit_count, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(logpoint_t, hit_count), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "id",
      .doc = "Stable identifier; survives the removal of other watchpoints (indices do not)",
-     .attr = {.type = VK_INT, .get = lpe_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(logpoint_t, id), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "remove",
      .doc = "Remove this watchpoint",
@@ -2199,7 +2174,7 @@ static DEF_METHOD(bp_method_add) {
     addr_space_t space =
         (argc >= 3 && argv[2].kind == VK_ENUM && argv[2].enm.idx == 1) ? ADDR_SPACE_PHYSICAL : ADDR_SPACE_LOGICAL;
     // A condition that does not parse is refused before anything is added
-    // (it used to be stored and then read as true at every hit).
+    // (stored, it would read as true at every hit).
     const char *cond = (argc >= 2 && argv[1].kind == VK_STRING && argv[1].s && *argv[1].s) ? argv[1].s : NULL;
     if (cond) {
         value_t err = check_breakpoint_condition(cond);
@@ -2543,7 +2518,7 @@ static const class_desc_t lp_collection_class = {
 
 // --- debug.watchpoints ---------------------------------------------------------
 //
-// A watchpoint is a memory logpoint that stops the machine (#180): the same
+// A watchpoint is a memory logpoint that stops the machine: the same
 // access hook and page refcounts, the same list, its own collection.  Only
 // the stopping entries answer here, and debug.logpoints never lists them.
 
@@ -2692,8 +2667,7 @@ static DEF_METHOD(debug_method_disasm) {
 
     // Either slot may be absent (VK_NONE), so read by kind rather than argc:
     // `disasm(20)` is a count, `disasm(0x400000, 20)` is address + count, and
-    // `disasm(count=20)` -- which used to fail with "missing argument
-    // 'addr_or_count'" -- is a count from the PC.
+    // `disasm(count=20)` is a count from the PC.
     uint32_t addr = dif->get_pc(dif->ctx);
     int64_t count = 16;
     bool have_first = argc >= 1 && argv[0].kind == VK_INT;
@@ -2975,12 +2949,12 @@ static DEF_METHOD(debug_method_step) {
     // Arm the same instruction budget `scheduler.run N` does and drive it
     // through scheduler_run_frame -- the loop the headless pump runs -- so
     // stepped time pulses VBL and consumes frame_cycles_left exactly as
-    // running does.  It used to call scheduler_run_instructions, which
-    // advanced cpu_cycles with the VBL line dead: N stepped instructions did
-    // not match N run ones.  Still synchronous, so `while cond { debug.step 1 }`
-    // works in the browser terminal too, where nothing pumps between
-    // statements; returning at once would need an asynchronous step, which
-    // does not exist yet.
+    // running does (scheduler_run_instructions would advance cpu_cycles with
+    // the VBL line dead, so N stepped instructions would not match N run
+    // ones).  Synchronous, so `while cond { debug.step 1 }` works in the
+    // browser terminal too, where nothing pumps between statements;
+    // returning at once would need an asynchronous step, which does not
+    // exist.
     if (!scheduler_run_with_budget(s, (uint64_t)count))
         return val_err("debug.step: instruction count too large");
     while (scheduler_is_running(s))
@@ -3192,7 +3166,7 @@ static DEF_METHOD(method_mac_globals_read) {
     default: {
         // Wider entries (KeyMap 16, EventQueue 10, FileVars 184, …) come
         // back as a byte buffer; the method's result slot is declared
-        // VK_ANY precisely so this branch is legal (issue #106).
+        // VK_ANY precisely so this branch is legal.
         uint8_t buf[256];
         if (sz <= 0)
             return val_err("debug.mac.globals.read: '%s' is a region marker with no size — "

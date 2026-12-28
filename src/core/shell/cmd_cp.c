@@ -28,6 +28,7 @@
 #include "host_file.h"
 #include "out.h"
 #include "shell.h"
+#include "vbuf.h"
 #include "vfs.h"
 #include "io/io_worker.h"
 
@@ -87,7 +88,7 @@ static int read_vfs_file_all(const char *path, uint8_t **out, size_t *out_len) {
                 rc = -EFBIG;
                 break;
             }
-            uint8_t *nb = realloc(buf, ncap);
+            uint8_t *nb = realloc(buf, ncap); // lint-ok: grow: doubling clamped at FORK_READ_CAP
             if (!nb) {
                 rc = -ENOMEM;
                 break;
@@ -119,8 +120,7 @@ static int read_vfs_file_all(const char *path, uint8_t **out, size_t *out_len) {
 // and Finder Info (if any) as a sibling AppleDouble "._<name>" header file.
 // Sources with neither leave `dst` a clean single stream.  Returns 0 on success
 // (including the no-fork case) or a negative errno; a fork that exists but
-// cannot be preserved is a hard error, since silent loss is the bug being
-// fixed.
+// cannot be preserved is a hard error, never a silent loss.
 static int maybe_write_fork_sidecar(const char *src, const char *dst, struct cp_stats *s) {
     char rsrc_path[VFS_PATH_MAX], finf_path[VFS_PATH_MAX];
     snprintf(rsrc_path, sizeof(rsrc_path), "%s/rsrc/_raw", src);
@@ -354,12 +354,10 @@ static int copy_file(const char *src, const char *dst, struct cp_stats *s) {
 // slots); false on OOM.  Each entry is its own allocation, sized to the name.
 static bool name_list_push(char ***names, size_t *n, size_t *cap, const char *name) {
     if (*n == *cap) {
-        size_t ncap = *cap ? *cap * 2 : 32;
-        char **nb = (char **)realloc(*names, ncap * sizeof(*nb));
+        char **nb = (char **)gs_grow(*names, cap, *n + 1, sizeof(*nb), 32);
         if (!nb)
             return false;
         *names = nb;
-        *cap = ncap;
     }
     char *copy = strdup(name);
     if (!copy)

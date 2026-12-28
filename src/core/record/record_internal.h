@@ -158,7 +158,7 @@ void rec_worker_commit(rec_worker_t *w);
 
 // Make sure a record of `len` bytes can ever fit, with up to
 // REC_RESERVE_ROOM_MAX kept free besides (the ring grows, once the
-// recorder thread has caught up).  0, or -1 when out of memory.
+// recorder thread has caught up).  0, or a negative errno when out of memory.
 int rec_worker_fit(rec_worker_t *w, size_t len);
 
 // Change the full-ring policy.

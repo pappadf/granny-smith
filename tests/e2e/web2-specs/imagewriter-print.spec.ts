@@ -53,7 +53,7 @@ test("an ImageWriter job opens in the print viewer", async ({ page }) => {
   );
   await terminalRun(page, "machine.printer.eject");
 
-  // The finished job is announced, not opened (E5-14): the notice's Open
+  // The finished job is announced, not opened: the notice's Open
   // shows the viewer.
   const notice = page.locator(".toast", { hasText: "Printed: Print" });
   await expect(notice).toBeVisible({ timeout: 60_000 });

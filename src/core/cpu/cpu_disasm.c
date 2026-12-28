@@ -398,8 +398,7 @@ static int ea_words(int mode, int reg, int size, uint16_t first_ext) {
 
 // Reverse a 16-bit MOVEM register mask.  MOVEM's predecrement form numbers its
 // mask the other way round (M68000PRM MOVEM, register list mask), and this is
-// the only caller in the tree -- it used to be defined five times over, once in
-// each target's platform.h, for this one use.
+// the only caller in the tree.
 static inline uint16_t reverse16(uint16_t x) {
     x = (uint16_t)((x & 0x5555) << 1 | (x & 0xAAAA) >> 1);
     x = (uint16_t)((x & 0x3333) << 2 | (x & 0xCCCC) >> 2);

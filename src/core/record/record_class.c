@@ -27,6 +27,7 @@
 #include "object_order.h"
 #include "system.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -405,7 +406,7 @@ static DEF_METHOD(rec_method_inspect) {
 static int write_rgb_png(const uint8_t *rgb, uint32_t w, uint32_t h, const char *out) {
     uint8_t *xrgb = malloc((size_t)w * h * 4);
     if (!xrgb)
-        return -1;
+        return -ENOMEM;
     for (size_t i = 0; i < (size_t)w * h; i++) {
         xrgb[i * 4] = 0;
         xrgb[i * 4 + 1] = rgb[i * 3];
@@ -510,16 +511,12 @@ static const char *decode_audio(const char *path, int16_t **out, size_t *frames,
         }
         size_t add = (size_t)got * (size_t)ch;
         if (n + add > cap_s) {
-            size_t nc = cap_s ? cap_s * 2 : 1u << 20;
-            while (nc < n + add)
-                nc *= 2;
-            int16_t *g = realloc(all, nc * sizeof(int16_t));
+            int16_t *g = gs_grow(all, &cap_s, n + add, sizeof(int16_t), 1u << 20);
             if (!g) {
                 why = "out of memory";
                 break;
             }
             all = g;
-            cap_s = nc;
         }
         memcpy(all + n, pcm, add * sizeof(int16_t));
         n += add;

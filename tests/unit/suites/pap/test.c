@@ -302,8 +302,7 @@ static void setup(void) {
 }
 
 // Three fragments of a job reach the sink as exactly those bytes, marked
-// complete -- and nothing is written under /tmp, where the job used to be
-// spooled.
+// complete -- and nothing is spooled under /tmp.
 TEST(a_job_reaches_the_capture_sink_whole) {
     setup();
     atalk_printer_stats_t before = *atalk_printer_get_stats();

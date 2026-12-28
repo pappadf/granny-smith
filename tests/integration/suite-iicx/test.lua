@@ -48,10 +48,9 @@ end
 --
 -- The accel row also absorbs iicx-824gc-adb-mouse: rather than
 -- re-running the same 200 M-cycle boot to reach a few lowmem asserts, the
--- cursor-tracking checks run after the golden matched. They guard a real
--- regression — an aborted ADB Talk used to lose the delta, so MTemp,
--- RawMouse and Mouse are all asserted, which also proves the slot VBL
--- task is firing.
+-- cursor-tracking checks run after the golden matched. An aborted ADB Talk
+-- must not lose the delta, so MTemp, RawMouse and Mouse are all asserted,
+-- which also proves the slot VBL task is firing.
 local function gc_boot_8bpp()
     machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = vars.ROM}
     machine.rtc.time = 3000000000
@@ -127,7 +126,7 @@ local function row_iicx_gc_beep()
     -- that is load-bearing. Staging the nominally identical
     -- "gc_640x480_1bpp" produces the same two screen goldens but shifts
     -- the beep timing enough that the second capture stops being
-    -- byte-identical to the first (measured 2026-07-28), which would
+    -- byte-identical to the first, which would
     -- destroy this row's whole point. So the row names no mode and boots
     -- at the card's default depth; the depth assert below fails loudly if
     -- that default ever changes.
@@ -189,39 +188,10 @@ local function row_iicx_gc_beep()
     --
     -- The exact count is a CAPTURE-WINDOW measurement, not a property of the
     -- beep, and it moves whenever anything shifts where the guest is when the
-    -- window opens.  It has been 5427 (original), 5423 (after a sound rework)
-    -- and 5427 again since the SCSI bus got a real reset -- whose unit
-    -- attentions move this row by 127 instructions in 380 million.  The
-    -- waveform survived that unchanged: aligned on their shared body the old
-    -- and new captures differ in 25 samples of 5,423, all at the window edges.
-    -- It used to be context-sensitive as well -- the I/O wait-state remainder
-    -- carried from one machine to the next in the same process -- so it had to
-    -- be regenerated from a whole-suite run.  That remainder is the machine's
-    -- own now, and the row captures the same beep alone or in the suite.
-    -- Re-captured 2026-10 when the ADB mouse stopped answering polls it had
-    -- nothing new for and the 1 kHz cursor guard went away (its event alone
-    -- moved this window by 3 frames): same length, one sample (index 4085)
-    -- changed.  Re-captured again when the machine came to be built with its
-    -- parameter RAM valid (the ROM skips its own PRAMInit): 5427 frames.
-    -- Re-captured again when ADB auto-poll stopped running on a clock of its
-    -- own (Talks now start only when a device has data): 5423 frames.
-    -- Re-captured again when the empty CD-ROM drive at ID 3 began answering
-    -- the 5380's selection (the ROM scan and the Sound Manager's start see
-    -- one more device): 5423 frames, the same waveform one sample later.
-    -- Re-captured again when the second floppy select stopped answering for a
-    -- drive the machine does not have (/DRVIN high): 5426 frames.
-    -- Re-captured again when wavetable mono mode summed all four voices
-    -- into both channels and the VIA timers took their N + 1.5 / N + 2
-    -- periods: 5424 frames.
-    -- Re-captured again when the Start Manager's startup-drive wait came to
-    -- run with a disk in the startup bay (PRAM $01 bit 7, config_seed.c): the
-    -- drag lands on the other timing phase, and this beep is now sample for
-    -- sample what the second one was, 5423 frames.
-    -- Re-captured when the ASC's sample pump came to re-arm from each
-    -- sample's deadline (CORE-005; 5424 frames at 22,257 Hz), and again when
-    -- its rate became C16M / 704 exactly -- on this C16M machine an exact
-    -- 704 cycles per sample -- and the capture came to carry the volume (5/7
-    -- here): 5423 frames.
+    -- window opens (a device answering selection, a timer period, ADB
+    -- traffic): a few frames either way, the waveform unchanged but for the
+    -- window edges.  The I/O wait-state remainder is the machine's own, so the
+    -- row captures the same beep alone or in the suite.
     mac.check_sound("goldens/iicx-gc-beep.wav", 5423)
 
     -- Sample-exact compare against the golden (fails the test on any divergence).
@@ -250,33 +220,18 @@ local function row_iicx_gc_beep()
     machine.input.mouse.click(false)
     machine.scheduler.run(40000000)
 
-    -- Re-captured when the Start Manager's startup-drive wait came to run
-    -- with a disk in the startup bay (PRAM $01 bit 7, config_seed.c): 5424
-    -- frames, sample for sample what the first beep was before it.
-    -- Re-captured when the ASC came to re-arm from each sample's deadline
-    -- (CORE-005; 5425 frames at 22,257 Hz), and again when its rate became
-    -- C16M / 704 exactly (22,254.5 Hz) and the capture came to carry the
-    -- volume: 5426 frames.  Re-captured when the cards' VBLs came to run at
-    -- their monitors' refresh and their sync bits to follow the raster
-    -- (M68-004, NUBUS-023): 5427 frames.
     mac.check_sound("goldens/iicx-gc-beep2.wav", 5427)
     -- The waveform is the first beep's scaled from 5/7 to 6/7 (up to the
     -- timing-phase effect below): the Sound Manager re-renders the same table
     -- and no state leaks between beeps.  The second beep is LOUDER through
     -- the volume register, asserted below, and so in the capture.
     --
-    -- "byte-for-byte", as this said until 2026-09-13, overstates it and is not
-    -- asserted anywhere -- the two captures have never been the same length
-    -- (5423/5426 before the SCSI reset, 5427/5426 after).  Aligned on their
-    -- shared body they agreed to ONE sample in ~5,424 either side of that
-    -- change.  That agreement turns out to depend on the instruction phase of
-    -- the drag, not only on Sound Manager state: inserting 100, 5,000 or
-    -- 300,000 instructions before this drag gives 1 to 10 differing samples
-    -- on the same build (measured 2026-10).  After the 2026-10 ADB mouse fixes
-    -- and the cursor guard's removal the unperturbed run lands on a phase
-    -- where 317 samples of the negative half differ by one to three DAC steps
-    -- (the same perturbations then give 1 to 8); both captures stay pinned by
-    -- their goldens.
+    -- Not byte-for-byte: the two captures are not the same length, and
+    -- aligned on their shared body their agreement depends on the instruction
+    -- phase of the drag, not only on Sound Manager state (inserting 100, 5,000
+    -- or 300,000 instructions before this drag gives a handful to a few
+    -- hundred samples differing by one to three DAC steps); both captures are
+    -- pinned by their goldens.
     assert(machine.sound.volume == 6, "ASC volume register != slider level 6")
     mac.report_perf("suite-iicx/iicx-gc-beep", machine.scheduler.instr_count)
 end
@@ -337,13 +292,12 @@ local function row_iicx_24ac()
     -- acceleration engine's run-length fill — the first test that exercises the
     -- engine end-to-end (32-bit mode + the cdev installed).
     --
-    -- Regression guard for the engine fill run-length flag bug (display_card_24ac.c
-    -- engine_fill_run): the live cdev OR-s a command flag (bit 30) into each fill's
-    -- run-length write; before the fix the engine took the whole longword as the
-    -- byte count and each fill ran to end-of-VRAM.  The boot desktop's top-to-bottom
-    -- full-width fills self-corrected, but the Apple menu's narrow bottom-up fills
-    -- smeared the desktop into solid white/black bands.  The baseline below is the
-    -- corrected render: the menu over an intact gray desktop.
+    -- The live cdev OR-s a command flag (bit 30) into each fill's run-length
+    -- write (display_card_24ac.c engine_fill_run); taken as the byte count,
+    -- the whole longword would run each fill to end-of-VRAM, and the Apple
+    -- menu's narrow bottom-up fills would smear the desktop into solid
+    -- white/black bands.  The baseline below is the menu over an intact gray
+    -- desktop.
     machine.input.mouse.move(50, 50, "global")
     mac.wait_cursor(20)
     machine.input.mouse.move(25, 10, "global")
@@ -358,10 +312,9 @@ local function row_iicx_24ac()
     -- vertical scrollbar) and hold the down-arrow.  Each scrolled line is a
     -- VRAM→VRAM ScrollRect the cdev runs as an engine block copy (CONTROL=$7F).
     --
-    -- Regression guard for the engine block-copy bug (engine_store_long): $7F is a
-    -- two-write handshake (no-flag source-latch + bit-30-flagged copy trigger), NOT
-    -- "store the written longword as source pixels".  The old model stored the
-    -- command words as pixels, tearing the scrolled list into garbled rows; the
+    -- $7F is a two-write handshake (engine_store_long: no-flag source-latch +
+    -- bit-30-flagged copy trigger), NOT "store the written longword as source
+    -- pixels", which would tear the scrolled list into garbled rows; the
     -- baseline is the correctly-scrolled list.
     machine.input.mouse.move(320, 350, "global")
     machine.scheduler.run(2000000)
@@ -402,16 +355,13 @@ end
 local function row_iicx_24ac_restart()
     -- Integration test: IIcx + Display Card 24AC — Finder "Restart" reboots cleanly
     --
-    -- Regression guard for the warm-restart hang: on a IIcx with the 24AC card that
-    -- booted the 32-bit SCSI cdev image (systems/system_7_1_20mb_24ac_cd_32bit_gc.img),
-    -- picking Special ▸ Restart in the Finder used to wedge with distorted VRAM.
-    -- The Mac restart runs the ROM warm-boot path (mask IRQs → 68k RESET → set up
-    -- MMU → jump to the boot entry); the RESET instruction is meant to reset the
-    -- external peripherals via the bus /RESET line.  That instruction was a no-op,
-    -- so the SCSI controller and the 24AC card kept stale OS-session state — the
-    -- rebooting ROM painted garbage and then aborted in scsi.c write_mr.  Fixed by
-    -- modelling the /RESET line (OP_RESET → system_reset_devices).  This test drives
-    -- the real Special ▸ Restart and confirms the machine reboots to the desktop.
+    -- On a IIcx with the 24AC card that booted the 32-bit SCSI cdev image
+    -- (systems/system_7_1_20mb_24ac_cd_32bit_gc.img), Special ▸ Restart runs the
+    -- ROM warm-boot path (mask IRQs → 68k RESET → set up MMU → jump to the boot
+    -- entry); the RESET instruction resets the external peripherals via the bus
+    -- /RESET line (OP_RESET → system_reset_devices), so the SCSI controller and
+    -- the 24AC card do not keep stale OS-session state.  This test drives the
+    -- real Special ▸ Restart and confirms the machine reboots to the desktop.
     --
     -- The boot half mirrors iicx-24ac (see that test for the full commentary): the
     -- rgb_640x480_8bpp video_mode pick seeds a COMPLETE valid PRAM ('NuMc' validity
@@ -451,16 +401,14 @@ local function row_iicx_24ac_restart()
     -- boot budget (250M — the cold boot above reaches a stable Finder well inside
     -- 200M).
     --
-    -- BUG (what this test reproduces): instead of rebooting, the machine hangs in
-    -- the ROM's QuickDraw bitBlt inner loop (PC parked around $4081ADE8) with a
-    -- corrupt destination bitmap, so the framebuffer fills with garbage and the
-    -- card is left in the ROM's 1-bpp power-on depth — it never gets back to the
-    -- 8-bpp desktop.  The two assertions below therefore FAIL on the current code
-    -- and PASS once the restart is fixed.
+    -- A restart that went wrong would hang in the ROM's QuickDraw bitBlt inner
+    -- loop with a corrupt destination bitmap, leaving the card in the ROM's
+    -- 1-bpp power-on depth; the assertions below check it gets back to the
+    -- 8-bpp desktop.
     machine.scheduler.run(250000000)
 
     -- Robust signal: after a clean reboot the OS/cdev has re-selected 8-bpp colour.
-    -- The bug left the card in the ROM boot's 1-bpp mode (and then aborted in SCSI).
+    -- A failed restart leaves the card in the ROM boot's 1-bpp mode.
     assert(machine.screen.source.width == 640, "restart: screen width != 640")
     assert(machine.screen.source.height == 480, "restart: screen height != 480")
     assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "restart: did not reboot to 8-bpp desktop (hung in 1-bpp ROM boot)")

@@ -336,13 +336,11 @@ extern struct mmu_state *g_mmu;
 // incompatible with the ROM's bail-out handler for data probes.
 //
 // Returning false here is a BUS TIMEOUT, not a PMMU table-walk fault, so the
-// stack frame must be the skip form ($A) rather than the retry form ($B).
-// Both copies of this function used to return without touching
-// g_bus_error_is_pmmu, leaving whatever the walk had set -- and the common
-// writers set it true -- so an unmapped physical page reached through a valid
-// descriptor produced a Format $B retry frame and the handler RTE'd straight
-// back into the same access.  The 040's transparent-translation path already
-// set the flag false explicitly for exactly this reason.
+// stack frame must be the skip form ($A) rather than the retry form ($B):
+// g_bus_error_is_pmmu is set false, since the walk may have left it true and
+// an unmapped physical page reached through a valid descriptor would then
+// produce a Format $B retry frame that the handler RTEs straight back into
+// the same access.  The 040's transparent-translation path does the same.
 //
 // The fill went to the SoA of the walk's function code (`supervisor`), so that
 // is the array checked -- not the active pair, which differs from it for a

@@ -643,17 +643,16 @@ static void dafb_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Merge `n` big-endian byte lanes into the register file, then run the write
 // side effects ONCE PER REGISTER.
 //
-// dafb_write16 used to be two dafb_write8 calls, and each of those ran
-// log_touch + reg_write_effects on a PARTIALLY ASSEMBLED register.
-// reg_write_effects is not idempotent, so that was not merely noisy:
+// A word write is not two byte writes: running log_touch + reg_write_effects
+// per byte would run them on a PARTIALLY ASSEMBLED register, and
+// reg_write_effects is not idempotent:
 //
 //   - ac842_write(AC842_DATA) does `dac_phase++` unconditionally, so one guest
-//     word write to the CLUT data port consumed TWO palette components -- and
-//     the first of them was the register's stale low byte, because the effect
-//     runs on the longword and only the second call has the real value in it
-//   - dp8531_commit fires on `creg == 15`, so it committed once on a
+//     word write to the CLUT data port would consume TWO palette components,
+//     the first of them the register's stale low byte
+//   - dp8531_commit fires on `creg == 15`, so it would commit on a
 //     half-assembled clock-register set
-//   - reconfigure ran twice, the first time on a half-written mode
+//   - reconfigure would run twice, the first time on a half-written mode
 //
 // Byte lanes that fall in DIFFERENT registers still get one effects call each,
 // which is right -- that is two registers being written, not one written
@@ -702,12 +701,11 @@ static const memory_interface_t dafb_reg_iface = {
 // period, so a capture taken before the ROM's first mode set shows a sane
 // blank raster, plus the identity CLUT ramp the DAC powers up with.
 //
-// Shared by construction and /RESET.  dafb_reset used to zero the register
-// file and stop -- leaving dafb->display holding the PRE-RESET width, height,
-// stride, format and bits, and the CLUT at whatever the guest had programmed.
-// Worse, with regs zeroed the next reconfigure() bails at its mid-mode-set
-// guard (`hfp <= hal`), so the stale mode persisted indefinitely rather than
-// being re-derived.
+// Shared by construction and /RESET.  Zeroing the register file alone would
+// leave dafb->display holding the PRE-RESET width, height, stride, format and
+// bits, and the CLUT at whatever the guest had programmed -- and with regs
+// zeroed the next reconfigure() bails at its mid-mode-set guard (`hfp <=
+// hal`), so the stale mode would persist rather than being re-derived.
 //
 // `cold` follows the same rule as the NuBus cards' set_poweron_defaults: VRAM
 // keeps the previous frame across a warm /RESET, so only a cold build blanks
@@ -1042,12 +1040,6 @@ bool dafb_monitor_sense(const char *id, uint8_t *out) {
 // The object (machine_build.h): machine.board.display
 // ============================================================
 
-static void dafb_life_save(void *self, checkpoint_t *cp) {
-    dafb_checkpoint((dafb_t *)self, cp);
-}
-static void dafb_life_load(void *self, checkpoint_t *cp) {
-    dafb_load((dafb_t *)self, cp);
-}
 // Power-on: VRAM lost and the power-on raster (black), the Swatch's frame
 // clock running (a power cycle leaves it where it is), and the registers at
 // their reset values -- on the MEMC boards too, whose controller is not on
@@ -1079,10 +1071,7 @@ static void *dafb_build_construct(struct object *self, const void *params, confi
     dafb_set_page_white(dafb, p->video.page_white); // the 16" and 21" RGB's response
     return dafb;
 }
-static void dafb_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    dafb_delete(state);
-}
+OBJECT_DESTROY_WITH(dafb_build_destroy, dafb_t, dafb_delete)
 // DAFB's entry
 static const param_field_t dafb_fields[] = {
     PARAM_FIELD(dafb_params_t, video.vram_size, PARAM_UINT, "vram_size"),
@@ -1092,12 +1081,9 @@ static const param_field_t dafb_fields[] = {
     PARAM_FIELD(dafb_params_t, video.page_white, PARAM_BOOL, "page_white"),
     PARAM_FIELD(dafb_params_t, sense, PARAM_UINT, "sense"),
 };
-static const object_build_ops_t dafb_build = {.fields = dafb_fields,
-                                              .n_fields = sizeof dafb_fields / sizeof dafb_fields[0],
-                                              .construct = dafb_build_construct,
+static const object_build_ops_t dafb_build = {PARAM_FIELDS(dafb_fields), .construct = dafb_build_construct,
                                               .destroy = dafb_build_destroy};
-static const object_life_t dafb_node_life = {
-    .save = dafb_life_save, .load = dafb_life_load, .power_on = dafb_life_power_on};
+OBJECT_LIFE_SAVE_LOAD(dafb_node_life, dafb_t, dafb_checkpoint, dafb_load, .power_on = dafb_life_power_on);
 
 // The built-in video's scanout as the machine's display (display_role_ops_t).
 static display_t *dafb_role_display(void *self) {

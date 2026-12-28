@@ -12,8 +12,10 @@ registry and its detection order, forks, keys and the limits -- is
 described in the granny-smith guide, `docs/guide/peeler.md`; this page
 keeps only the conventions every function follows.
 
-The formats themselves are specified beside this page: `sit.md`,
-`sit13.md`, `sit15.md`, `cpt.md`, `hqx.md`, `bin.md`.
+The formats themselves are specified in the granny-smith reference,
+`docs/reference/formats/`: `stuffit.md`, `stuffit-method3.md`,
+`stuffit-method13.md`, `stuffit-method15.md`, `compact-pro.md`,
+`binhex.md`, `macbinary.md`.
 
 ## 1  The buffer API
 

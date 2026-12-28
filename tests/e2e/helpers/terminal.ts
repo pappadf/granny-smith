@@ -3,8 +3,7 @@
 
 // Drive the Terminal panel's console the way a user does: focus its input,
 // type a line, press Enter.  What is typed while a command runs is queued
-// and run after it rather than lost.  One copy of what used to live in
-// every spec.
+// and run after it rather than lost.  Shared by every spec.
 
 import { type Page } from "@playwright/test";
 
@@ -15,7 +14,7 @@ export const CONSOLE_OUTPUT = ".console-output";
 // Focus the console input and WAIT until it really is the active element:
 // a click resolves when it is DISPATCHED, not when focus has moved, and
 // with an AV machine plus a live AudioWorklet on the main thread that gap
-// is wide (CI #636 once lost the first 17 characters of a line that way).
+// is wide (wide enough to lose the first 17 characters of a line).
 export async function focusTerminal(page: Page): Promise<void> {
   const input = page.locator(CONSOLE_INPUT);
   await input.focus();

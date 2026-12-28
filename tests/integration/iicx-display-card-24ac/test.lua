@@ -139,7 +139,7 @@ assert(machine.memory.peek.l(0xF9003004, "physical") == machine.memory.peek.l(0x
 assert(machine.memory.peek.l(0xF900300C, "physical") == machine.memory.peek.l(0xF900304C, "physical"), "oracle: engine fill != CPU fallback (long 3)")
 assert(machine.memory.peek.l(0xF9003000, "physical") == 0xA1B2C3D4, "oracle: engine fill pattern wrong")
 
--- Pattern rows at 16 and 32 bpp (E5-10): the cdev writes CONTROL $03 / $07
+-- Pattern rows at 16 and 32 bpp: the cdev writes CONTROL $03 / $07
 -- (the row's length in longs minus one) and selects a 16- or 32-byte row
 -- (8 pixels).  The phase is the run's: the driver stages the row rotated to
 -- the run's first long, and a run split in two executes continues where
@@ -195,8 +195,7 @@ assert(machine.screen.source.depth == 8, "object model: screen.source → frameb
 -- and the Trash in colour; we match that frame pixel-exact.
 --
 -- Boot budget: 121.5M, straight to the stable Finder window (the machine's
--- PRAM skips the boot-drive discovery wait that a $017A Cmd-Shift-Power poke
--- used to short-circuit here).
+-- PRAM skips the boot-drive discovery wait).
 -- =====================================================================
 machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", video_mode = "rgb_640x480_8bpp", rom = vars.ROM}
 machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
