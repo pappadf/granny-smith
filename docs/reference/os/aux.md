@@ -852,6 +852,13 @@ geometry in, for example, an 8-bit frame buffer: a 640-pixel text row covers 80
 pixels and one and a half scan lines, seen as short coloured fragments at the left
 edge. In 1-bit mode the same text is legible [6] (*observed*).
 
+### 5.11 The startup disk's icon
+
+The icon of the Macintosh partition on the A/UX desktop, an empty box with one dot, is
+the one in the disk's own SCSI driver partition: a 1-bit `ICN#` whose 32 × 11
+outline holds a single activity-light pixel. It is drawn the same at 1 and at 8
+bits per pixel [6] (*observed*).
+
 ## 6. Open questions
 
 1. **The official supported-machine matrix of 3.0.1.** No Apple document in the
