@@ -53,6 +53,22 @@ function row_lisa_los31_profile()
     assert(not machine.debug.mac.os, "machine.debug.mac.os under the Lisa Office System")
     mac.report_row_foreign("LOS 3.1", "builtin", "profile-boot own-pram")
     mac.report_perf("suite-lisa/lisa-los31-profile", machine.scheduler.instr_count)
+
+    -- gs.lisa.mouse_to lands on the pixel it is given, however short the
+    -- move: a glide of many small steps, then single pixels each way.
+    local function place(x, y)
+        gs.lisa.mouse_to(x, y)
+        machine.scheduler.run(100000)
+        local cx, cy = gs.lisa.cursor()
+        assert(cx == x and cy == y, F"gs.lisa.mouse_to(${x}, ${y}): the cursor is at (${cx}, ${cy})")
+    end
+    place(400, 56)
+    for i = 1, 40 do
+        place(400 - 170 * i // 40, 56 + 100 * i // 40)
+    end
+    place(231, 156)
+    place(231, 155)
+    place(229, 158)
 end
 
 -- The Office System must stay responsive once its disk goes quiet.  LOS's
@@ -362,14 +378,14 @@ function row_xl_macworks_boot()
     assert(machine.debug.mac.active, "machine.debug.mac does not apply under MacWorks")
     assert(machine.debug.mac.atrap(0xA022) == "_NewHandle", "no Macintosh trap names under MacWorks")
     assert(machine.debug.mac.os, "MacWorks runs Mac OS, but machine.debug.mac.os is false")
-    -- The absolute mouse move steers the Macintosh cursor (the Mouse global,
+    -- gs.lisa.mouse_to steers the Macintosh cursor (the Mouse global,
     -- v then h) under MacWorks, not the LOS cursor.
     gs.lisa.mouse_to(300, 200)
     machine.scheduler.run(10000000)
     local mw_mouse = machine.debug.mac.globals.read("Mouse")
     local mw_h = mw_mouse & 0xFFFF
     local mw_v = mw_mouse >> 16
-    assert(mw_h >= 297 and mw_h <= 303 and mw_v >= 197 and mw_v <= 203, "gs.lisa.mouse_to missed under MacWorks")
+    assert(mw_h == 300 and mw_v == 200, F"gs.lisa.mouse_to missed under MacWorks: (${mw_h}, ${mw_v})")
     mac.report_row("MacWorks 3.0", "builtin", "fd-boot loader-eject")
     mac.report_perf("suite-lisa/xl-macworks-boot", machine.scheduler.instr_count)
 end

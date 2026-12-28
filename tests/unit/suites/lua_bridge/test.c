@@ -66,6 +66,58 @@ static DEF_GETTER(probe_get_m) {
     return val_map_finish(b);
 }
 
+// Objects a test attaches, deletes and attaches again under the probe
+static struct object *g_parts[2];
+static int64_t g_part_ids[2];
+
+static DEF_GETTER(part_get_id) {
+    return val_int(*(int64_t *)object_data(self));
+}
+
+static const member_t part_members[] = {
+    {.kind = MK_ATTR, .name = "id", .doc = "id", .attr = {.type = VK_INT, .get = part_get_id}},
+};
+
+static const class_desc_t part_class = {
+    .name = "Part",
+    .members = part_members,
+    .n_members = sizeof(part_members) / sizeof(part_members[0]),
+    .doc = "a part that comes and goes",
+};
+
+// parts: a list holding the parts' objects
+static DEF_GETTER(probe_get_parts) {
+    value_t *items = (value_t *)calloc(2, sizeof(value_t));
+    size_t n = 0;
+    for (int i = 0; i < 2; i++)
+        if (g_parts[i])
+            items[n++] = val_obj(g_parts[i]);
+    return val_list(items, n);
+}
+
+// make_parts(id): the machine.boot of these tests -- deletes the parts and
+// attaches new ones, whose ids are id and id + 1
+static DEF_METHOD(probe_make_parts) {
+    (void)self;
+    (void)argc;
+    static const char *const names[2] = {"part0", "part1"};
+    for (int i = 0; i < 2; i++) {
+        if (g_parts[i])
+            object_delete(g_parts[i]);
+        g_parts[i] = NULL;
+    }
+    for (int i = 0; argv[0].i >= 0 && i < 2; i++) {
+        g_part_ids[i] = argv[0].i + i;
+        g_parts[i] = object_new(&part_class, &g_part_ids[i], names[i]);
+        object_attach(object_root(), g_parts[i]);
+    }
+    return val_none();
+}
+
+static const arg_decl_t probe_make_parts_args[] = {
+    {.name = "id", .kind = VK_INT, .doc = "the first id; negative attaches none"},
+};
+
 static const char *const probe_enum[] = {"one", "two", NULL};
 
 static DEF_GETTER(probe_get_e) {
@@ -156,6 +208,11 @@ static const member_t probe_members[] = {
      .name = "add",
      .doc = "add",
      .method = {.args = probe_add_args, .nargs = 3, .result = VK_INT, .fn = probe_add}                                      },
+    {.kind = MK_ATTR,   .name = "parts", .doc = "parts", .attr = {.type = VK_LIST, .get = probe_get_parts}                  },
+    {.kind = MK_METHOD,
+     .name = "make_parts",
+     .doc = "make_parts",
+     .method = {.args = probe_make_parts_args, .nargs = 1, .result = VK_NONE, .fn = probe_make_parts}                       },
     {.kind = MK_METHOD, .name = "fail",  .doc = "fail",  .method = {.result = VK_NONE, .fn = probe_fail}                    },
     {.kind = MK_METHOD,
      .name = "echo_list",
@@ -255,6 +312,39 @@ TEST(test_proxy_identity_and_tostring) {
     ASSERT_EQ_INT(0, run("local a, b = probe, gs.node('probe'); assert(a == b); assert(tostring(a) == 'probe')"));
     ASSERT_EQ_INT(0, run("assert(gs.node('probe.n') == probe.n)"));
     ASSERT_EQ_INT(0, run("assert(gs.fmt('probe.s') == 'hello')"));
+}
+
+// A script's object value is path text, so what it holds across a deletion --
+// in a local, a table, a list the tree returned, a running loop, a condition
+// string -- never reaches the deleted object: it names what is at the path
+// now, or fails.
+TEST(test_held_objects_across_deletion) {
+    ASSERT_EQ_INT(0, run("probe.make_parts(10)\n"
+                         "local p, t, l = part0, {deep = {part1}}, probe.parts\n"
+                         "assert(p.id == 10 and t.deep[1].id == 11 and l[2].id == 11)\n"
+                         "probe.make_parts(20)\n" // others of the same names
+                         "assert(p.id == 20 and t.deep[1].id == 21 and l[1].id == 20)\n"
+                         "probe.make_parts(-1)\n" // none
+                         "for _, h in ipairs{p, t.deep[1], l[1], l[2]} do\n"
+                         "  local ok, e = pcall(function() return h.id end)\n"
+                         "  assert(not ok and tostring(e):find('no such path', 1, true), tostring(e))\n"
+                         "end\n"
+                         "probe.make_parts(30)\n"
+                         "assert(p.id == 30 and l[2].id == 31)"));
+    // Deleted inside a loop over them
+    ASSERT_EQ_INT(0, run("local seen = {}\n"
+                         "for i, h in ipairs(probe.parts) do\n"
+                         "  if i == 1 then probe.make_parts(-1) end\n"
+                         "  seen[i] = pcall(function() return h.id end)\n"
+                         "end\n"
+                         "assert(#seen == 2 and not seen[1] and not seen[2])"));
+    // A condition is text, evaluated against the tree as it is
+    ASSERT_EQ_INT(0, run("probe.make_parts(40)"));
+    ASSERT_TRUE(gs_lua_condition_eval("part0.id == 40"));
+    ASSERT_EQ_INT(0, run("probe.make_parts(50)"));
+    ASSERT_TRUE(!gs_lua_condition_eval("part0.id == 40"));
+    ASSERT_TRUE(gs_lua_condition_eval("part0.id == 50"));
+    ASSERT_EQ_INT(0, run("probe.make_parts(-1)"));
 }
 
 TEST(test_vars_and_library) {
@@ -358,6 +448,7 @@ int main(void) {
     RUN(test_error_is_raised_and_catchable);
     RUN(test_globals_cannot_shadow_the_tree);
     RUN(test_proxy_identity_and_tostring);
+    RUN(test_held_objects_across_deletion);
     RUN(test_vars_and_library);
     RUN(test_quit_and_interactive);
     RUN(test_cyclic_table_is_refused);

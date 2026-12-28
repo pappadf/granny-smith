@@ -29,7 +29,9 @@ triggers:
 
 The `recorder` root object records the guest's screen and sound to a
 Matroska file: ZMBV video (lossless, at the guest's own depth) and FLAC
-audio (lossless, 16-bit, at the guest's sample rate).
+audio (lossless, 16-bit, at the guest's sample rate, without the constant
+offset a sound chip's output can rest on: a 20 Hz high-pass, as the
+machine's AC-coupled output has).
 
 A recording follows the **guest's** clock, not the host's:
 
@@ -85,7 +87,7 @@ see the `headless-debug` skill for the shell.
 | `resume()` | Continue a suspended recording in the next segment; returns its path. |
 | `inspect(path)` | Read a recording end to end; returns a map (see "Checking a recording"). |
 | `extract(path, out, [index], [count])` | `out.png`: decode one frame (`index`, negative counts from the end; default the last). `out.wav`: the sound, or `count` sample frames from `index`. |
-| `find(path, wav, [volume])` | The sample offset at which a WAV's samples appear exactly in the recording's sound (`volume` 0..7 is the guest volume the recording applied). |
+| `find(path, wav, [volume])` | The sample offset at which a capture's samples appear one for one in the recording's sound, or -1 (`volume` 0..7 is the guest volume the recording applied). |
 | `snapshot(png)` | Save the screen as a recording shows it: `machine.screen.save`'s pixels through the monitor's response curve. |
 
 ### Options (read/write)

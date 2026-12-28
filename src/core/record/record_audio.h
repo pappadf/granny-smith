@@ -30,6 +30,12 @@
 // segment's, resampled by linear interpolation.  Its frames already carry
 // the guest's volume (the engines apply it before the push).
 //
+// What leaves the timeline is the chip's output, which can rest on any level:
+// an offset-binary DAC with an unused voice at its rail, or a chip switched
+// off mid-sound that repeats its last value.  No speaker or jack plays that
+// level: the output stage behind the chip is AC-coupled.  rec_ac_t is that
+// coupling, a one-pole high-pass every recorded sample goes through.
+//
 // Pure C over libc: the unit tier drives it with synthetic pushes.
 
 #ifndef RECORD_AUDIO_H
@@ -105,5 +111,35 @@ int64_t rec_tl_lead(const rec_timeline_t *t, uint64_t target);
 // Sample frames per segment-relative frame-unit count: round(units * period
 // * rate / 1e9), exact in 128-bit arithmetic.
 uint64_t rec_tl_target(uint64_t units, uint64_t period_ns, uint32_t rate);
+
+// The output stage's AC coupling: y[n] = x[n] - x[n-1] + r * y[n-1] per
+// channel, r = 1 - 2 pi * 20 Hz / rate -- the 20 Hz corner the browser's
+// live sound uses.  Integer arithmetic, so a recording is the same bytes on
+// every host.
+typedef struct rec_ac {
+    int channels; // 1 or 2
+    int64_t r; // the feedback factor, Q24
+    bool charged; // the coupling holds a level (the first frame's)
+    int16_t x[2]; // the last input frame
+    int64_t y[2]; // the last output frame, Q16
+} rec_ac_t;
+
+// Set up the coupling for `rate` Hz and `channels` (1 or 2).  It charges to
+// the first frame's level: a recording that starts on one opens silent.
+void rec_ac_init(rec_ac_t *a, uint32_t rate, int channels);
+
+// Pass `n` interleaved frames through the coupling, in place.
+void rec_ac_apply(rec_ac_t *a, int16_t *s, size_t n);
+
+// Whether the recorded sound `rec` holds, from its frame `at` on, the
+// `frames` frames of `ref`, a sound taken before the coupling.  Undoing the coupling
+// gives each recorded frame's step from the one before, to the rounding;
+// the steps are what is compared, so the level `ref` starts from is not.
+// `hint` is the frame of `ref` to try first (rec_ac_hint).
+bool rec_ac_match(const rec_ac_t *a, const int16_t *rec, size_t at, const int16_t *ref, size_t frames, size_t hint);
+
+// The frame of `ref` with the largest step from the one before it: the one
+// least likely to match where the rest does not.
+size_t rec_ac_hint(const rec_ac_t *a, const int16_t *ref, size_t frames);
 
 #endif // RECORD_AUDIO_H
