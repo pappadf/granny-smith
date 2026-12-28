@@ -183,6 +183,12 @@ static const glue_board_t iicx_board = {
 // configuration both boards accept (the larger SIMMs must be in bank A).
 const uint32_t iicx_iix_ram_options_kb[] = {1024, 2048, 4096, 5120, 8192, 16384, 32768, 65536, 131072, 0};
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t iicx_roms[] = {
+    {"97221136", 1}, // Universal IIx/IIcx/SE/30 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_iicx = {
     .name = "Macintosh IIcx",
     .id = "iicx",
@@ -197,6 +203,7 @@ const hw_profile_t machine_iicx = {
     .ram_default = GLUE_RAM_DEFAULT,
     .ram_max = GLUE_RAM_MAX,
     .rom_size = 0x040000, // 256 KB
+    .roms = iicx_roms,
 
     .ram_options = iicx_iix_ram_options_kb,
     .floppy_slots = mac_floppy_slots_ext,

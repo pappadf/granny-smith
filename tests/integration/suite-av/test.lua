@@ -31,6 +31,10 @@
 --   av-audio-in-device  The microphone plug contract: machine.board.psc.sound.audioin
 --                   surface, singerStat straps, and the tone source landing
 --                   in the guest input double buffer.  ROM only.
+--   q660av-nubus-adapter  The 660AV's NuBus adapter card is an option: without
+--                   it slot $E does not exist; with it MUNI is on the bus and
+--                   a 24AC seated in slot $E is enumerated by the ROM's Slot
+--                   Manager and driven by its own video driver.  ROM only.
 --   q840av-71-hd-desktop  840AV boots System 7.1 + System Enabler 088 from
 --                   the hard disk to the Finder desktop; hardware truths
 --                   first, then the byte-exact golden.
@@ -107,7 +111,7 @@
 -- this script.  Rows are independent (each one boots its own machine), so
 -- the split changes no assertion; perf rows keep their suite-av/ names.
 -- ROW= picks any row from any of the four; ROW_SET=* runs them all here.
-vars.ROW_SET = (vars.ROW_SET or "av-identity,av-ram-sizing,av-video,av-chime,av-dsp-boot,av-audio-in-device,av-dsp-determinism,av-hd-device,q840av-71-hd-desktop,q660av-71-hd-desktop,av-checkpoint,q840av-71-video-in,q660av-71-video-in")
+vars.ROW_SET = (vars.ROW_SET or "av-identity,av-ram-sizing,av-video,av-chime,av-dsp-boot,av-audio-in-device,av-dsp-determinism,q660av-nubus-adapter,av-hd-device,q840av-71-hd-desktop,q660av-71-hd-desktop,av-checkpoint,q840av-71-video-in,q660av-71-video-in")
 
 local mac = dofile("../lib/mac.lua")
 
@@ -169,6 +173,35 @@ local function row_av_identity()
     -- MUNIExists.  The boot above already ran that probe — reaching here at
     -- all means the fault was taken and handled.
     mac.report_perf("suite-av/av-identity", machine.scheduler.instr_count)
+end
+
+-- ---- q660av-nubus-adapter ---------------------------------------------------
+-- The 660AV's one NuBus slot and MUNI are on an optional adapter card in its
+-- PDS connector: the `nubus_adapter` option.  The slot is $E, as the ROM's
+-- own records for the machine declare it (q660av.c).  Without the adapter no
+-- card can be seated; with it the ROM finds MUNI (its 25 MHz clock setting
+-- lands in MUNI_Control) and the Slot Manager enumerates the card, whose
+-- driver programs its frame buffer.
+local function row_q660av_nubus_adapter()
+    local card = "14=display_card_24ac,rom=substitute"
+    assert(not gs.truthy(function() return machine.boot{model = "q660av", ram = 16384, rom = av_rom, slots = card} end),
+           "q660av-nubus-adapter: a card was seated in slot $E without the adapter")
+    machine.boot{model = "q660av", ram = 16384, rom = av_rom, slots = card,
+                 config = "{\"options\":{\"nubus_adapter\":\"installed\"}}"}
+    local c = machine.nubus.slot[14].card
+    assert(c.name == "Macintosh Display Card 24AC (substitute ROM)", "q660av-nubus-adapter: slot E card != 24AC")
+    assert(c.declrom.present, "q660av-nubus-adapter: slot E declaration ROM not present")
+    machine.scheduler.run(300000000)
+    av_in_rom("660AV + adapter")
+    -- MUNI answered: the ROM's clock setting for the 25 MHz board.
+    assert(machine.memory.peek.l(0x50F30008) == 0x14, F"q660av-nubus-adapter: MUNI_Control ${machine.memory.peek.l(0x50F30008):x}, want 14")
+    assert(machine.debug.mac.globals.read("SInfoPtr") ~= 0, "q660av-nubus-adapter: Slot Manager built no sInfo list")
+    -- The card's own driver set its mode: the frame buffer in slot $E's
+    -- space, at the geometry and depth it chose.
+    assert(c.framebuffer.base == 0xFE000000, F"q660av-nubus-adapter: framebuffer base ${c.framebuffer.base:08x}")
+    assert(c.framebuffer.width == 640 and c.framebuffer.height == 480, "q660av-nubus-adapter: framebuffer is not 640x480")
+    assert(c.framebuffer.depth == 8, F"q660av-nubus-adapter: framebuffer depth ${c.framebuffer.depth} (driver never set the mode)")
+    mac.report_row("rom", "24ac", "nubus adapter slot E")
 end
 
 -- ---- av-ram-sizing ----------------------------------------------------------
@@ -1045,6 +1078,13 @@ if mac.row_on("av-identity") then
         mac.row("av-identity", row_av_identity)
     else
         echo(F"skip: av-identity — ${av_rom} not fetched")
+    end
+end
+if mac.row_on("q660av-nubus-adapter") then
+    if mac.have_media(av_rom) then
+        mac.row("q660av-nubus-adapter", row_q660av_nubus_adapter)
+    else
+        echo(F"skip: q660av-nubus-adapter — ${av_rom} not fetched")
     end
 end
 if mac.row_on("av-ram-sizing") then

@@ -200,7 +200,7 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
         // incrementally (gc_drain_queue on CB+$1C0); catch up to the
         // authoritative byteCount here in case the last append wasn't published.
         uint32_t cnt = dram_be32(p, GC824_DRAM_CB + GC824_CB_ARGSAREA + 4);
-        if (p->gc_accel && cnt > p->queue_ack) {
+        if (p->qd.port.accepted && cnt > p->queue_ack) {
             if (p->queue_ack == 0)
                 gc824_reset_draw_state(p);
             gc824_interp(p, p->queue_base + p->queue_ack, cnt - p->queue_ack);
@@ -226,7 +226,7 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
         // coherent: never interpret another buffer on a stale origin.
         // func $38 is the mid-batch checkpoint — the batch (and port) live on.
         if (func == 0x26)
-            p->gc_accel = false;
+            p->qd.port.accepted = false;
         result = 0;
         break;
     }
@@ -240,9 +240,9 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
         // decline (result 0 → host runs the ROM blit).  Runs synchronously here,
         // so it lands in the framebuffer in RPC order relative to the queued
         // geometry (drawn at the preceding func $26 submits).  NOT gated on
-        // gc_accel: GCQD flushes with func $26 (which ends the port epoch)
+        // the port's acceptance: GCQD flushes with func $26 (which ends the port epoch)
         // immediately BEFORE each blit, and the next $2D only accompanies the
-        // next queued batch — a gc_accel gate here auto-declines every blit.
+        // next queued batch — an acceptance gate here auto-declines every blit.
         // The request block is self-contained (its own dst base/depth/regions),
         // and gc_stretchbits accepts only screen-destination requests.
         result = (!p->force_decline && gc824_stretchbits(p)) ? 1 : 0;
@@ -283,13 +283,13 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
                         p->display.format == PIXEL_16BPP_555 || p->display.format == PIXEL_32BPP_XRGB;
         result = (!p->force_decline && depth_ok && pbase == screen) ? 1 : 0;
         if (result) {
-            p->gc_org_y = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x14));
-            p->gc_org_x = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x16));
-            p->gc_port_ptr = dram_be32(p, GC824_DRAM_CB + 0x170);
+            p->qd.port.org_y = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x14));
+            p->qd.port.org_x = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x16));
+            p->qd.port.ptr = dram_be32(p, GC824_DRAM_CB + 0x170);
         }
-        p->gc_accel = (result != 0); // gate the interpreter on port acceptance
+        p->qd.port.accepted = (result != 0); // gate the interpreter on port acceptance
         LOG_OBJ(p->card->object, 3, "8*24 GC: func $2D SetPort %s (org %d,%d)", result ? "accepted" : "declined",
-                p->gc_org_x, p->gc_org_y);
+                p->qd.port.org_x, p->qd.port.org_y);
         break;
     }
     case 0x0C: // CachePixPat — expand + cache a patType-1 PixPat (type 5).
@@ -389,7 +389,7 @@ static void gc_drain_queue(display_card_824gc_priv_t *p) {
     if (pub == p->queue_ack)
         return;
     uint32_t n = pub - p->queue_ack;
-    if (p->gc_accel) {
+    if (p->qd.port.accepted) {
         if (p->queue_ack == 0)
             gc824_reset_draw_state(p); // start of a cycle: QuickDraw defaults
         gc824_interp(p, p->queue_base + p->queue_ack, n);
@@ -958,8 +958,8 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     p->last_func = 0;
     p->queue_ack = 0;
     p->error = 0;
-    p->gc_accel = false;
-    p->draw_count = 0;
+    p->qd.port.accepted = false;
+    p->qd.draw_count = 0;
 
     display_seed_gray_ramp(p->clut);
     // 1-bpp mono palette (Mac convention: pixel 0 = white, 1 = black).  The GC
@@ -1044,21 +1044,14 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->display.cpu_mem_size = GC824_DRAM_SIZE;
     p->blank = calloc(1, GC824_DRAM_SIZE);
     p->regs = calloc(GC824_REG_PAGES, sizeof *p->regs);
-    p->gc_clipmask = calloc(1, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
-    p->gc_blitmask = calloc(1, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
-    p->gc_cliprgn = calloc(1, GC824_RGN_MAX);
-    p->gc_visrgn = calloc(1, GC824_RGN_MAX);
-    if (!p->vram || !p->sram || !p->dram || !p->blank || !p->regs || !p->gc_clipmask || !p->gc_blitmask ||
-        !p->gc_cliprgn || !p->gc_visrgn) {
+    int qd_err = gc824_qd_init(&p->qd);
+    if (!p->vram || !p->sram || !p->dram || !p->blank || !p->regs || qd_err) {
         free(p->vram);
         free(p->sram);
         free(p->dram);
         free(p->blank);
         free(p->regs);
-        free(p->gc_clipmask);
-        free(p->gc_blitmask);
-        free(p->gc_cliprgn);
-        free(p->gc_visrgn);
+        gc824_qd_free(&p->qd);
         free(p);
         return -EINVAL;
     }
@@ -1116,12 +1109,7 @@ static void card_teardown(nubus_card_t *card, config_t *cfg) {
     free(p->blank);
     regs_free(p);
     free(p->regs);
-    free(p->gc_clipmask);
-    free(p->gc_blitmask);
-    free(p->gc_cliprgn);
-    free(p->gc_visrgn);
-    gc824_font_caches_flush(p);
-    gc824_pixpats_flush(p, 0);
+    gc824_qd_free(&p->qd);
     free(p);
     card->priv = NULL;
 }
@@ -1232,88 +1220,19 @@ static void ckpt_restore_regs(checkpoint_t *cp, display_card_824gc_priv_t *p) {
 #define GC824_REGS_CP_system_write_checkpoint_data(cp, p) ckpt_save_regs((cp), (p))
 #define GC824_REGS_CP_system_read_checkpoint_data(cp, p)  ckpt_restore_regs((cp), (p))
 
-// A host-keyed cache entry: {key, blob}.  Serialised, NOT flushed --
-// see the note in display_card_824gc_priv.h.
-static void ckpt_save_cache(checkpoint_t *cp, uint32_t key, uint32_t size, const uint8_t *data) {
-    system_write_checkpoint_data(cp, &key, sizeof(key));
-    checkpoint_write_blob(cp, data, size, NULL);
-}
-
-// The caches hold copies of data the guest keeps in the card's DRAM, so no
-// entry is larger than it; the cap bounds what the file may ask us to
-// allocate.
-static uint8_t *ckpt_restore_cache(checkpoint_t *cp, uint32_t *key, uint32_t *size, uint8_t *old) {
-    free(old);
-    system_read_checkpoint_data(cp, key, sizeof(*key));
-    uint8_t *d = checkpoint_read_blob(cp, GC824_DRAM_SIZE, size, "8*24 GC cache bytes");
-    if (!d)
-        *key = 0;
-    return d;
-}
-
-// A pattern-cache entry: the tile's w*h pixels while it is keyed.
-static void ckpt_save_pixpat(checkpoint_t *cp, const struct gc_pixpat *pp) {
-    uint32_t bytes = pp->key ? (uint32_t)pp->w * pp->h * 4u : 0u;
-    ckpt_save_cache(cp, pp->key, bytes, (const uint8_t *)pp->pix);
-}
-
-// Read what ckpt_save_pixpat wrote; w/h/fmt come back with the prefix.
-static void ckpt_restore_pixpat(checkpoint_t *cp, struct gc_pixpat *pp) {
-    uint32_t bytes = 0;
-    pp->pix = (uint32_t *)ckpt_restore_cache(cp, &pp->key, &bytes, (uint8_t *)pp->pix);
-}
-
-// A font or width-table cache entry.
-static void ckpt_save_ent(checkpoint_t *cp, const struct gc_cache_ent *e) {
-    ckpt_save_cache(cp, e->key, e->size, e->data);
-}
-
-// Read what ckpt_save_ent wrote.
-static void ckpt_restore_ent(checkpoint_t *cp, struct gc_cache_ent *e) {
-    e->data = ckpt_restore_cache(cp, &e->key, &e->size, e->data);
-}
-
-// The cache entries as entries of GC824_CP_FIELDS: OP picks the direction.
-#define GC824_PIXPAT_CP(OP, cp, pp)                          GC824_PIXPAT_CP_##OP((cp), (pp))
-#define GC824_PIXPAT_CP_system_write_checkpoint_data(cp, pp) ckpt_save_pixpat((cp), (pp))
-#define GC824_PIXPAT_CP_system_read_checkpoint_data(cp, pp)  ckpt_restore_pixpat((cp), (pp))
-#define GC824_ENT_CP(OP, cp, e)                              GC824_ENT_CP_##OP((cp), (e))
-#define GC824_ENT_CP_system_write_checkpoint_data(cp, e)     ckpt_save_ent((cp), (e))
-#define GC824_ENT_CP_system_read_checkpoint_data(cp, e)      ckpt_restore_ent((cp), (e))
-
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(display_card_824gc_priv_t, card);
 
 // The card's checkpoint, one list for save and restore: the prefix, the
-// display head, the memories, the sparse register window, the host-keyed
-// caches, and the clip/vis REGIONS (guest state: ops $6A/$6C replace them;
-// the two masks derive from them and are rebuilt on restore).
+// display head, the memories and the sparse register window.  The drawing
+// engine's state follows (gc824_qd_save).
 #define GC824_CP_FIELDS(OP, cp, p)                                                                                     \
     CP_PREFIX(OP, cp, p, display_card_824gc_priv_t);                                                                   \
     DISPLAY_HEAD_CP(OP, cp, &(p)->display);                                                                            \
     OP((cp), (p)->vram, GC824_VRAM_SIZE);                                                                              \
     OP((cp), (p)->sram, GC824_SRAM_SIZE);                                                                              \
     OP((cp), (p)->dram, GC824_DRAM_SIZE);                                                                              \
-    GC824_REGS_CP(OP, cp, p);                                                                                          \
-    for (int i_ = 0; i_ < 4; i_++)                                                                                     \
-        GC824_PIXPAT_CP(OP, cp, &(p)->gc_pixpats[i_]);                                                                 \
-    for (int i_ = 0; i_ < 8; i_++)                                                                                     \
-        GC824_ENT_CP(OP, cp, &(p)->gc_fonts[i_]);                                                                      \
-    for (int i_ = 0; i_ < 4; i_++)                                                                                     \
-        GC824_ENT_CP(OP, cp, &(p)->gc_wtabs[i_]);                                                                      \
-    OP((cp), (p)->gc_cliprgn, GC824_RGN_MAX);                                                                          \
-    OP((cp), (p)->gc_visrgn, GC824_RGN_MAX)
-
-// What cache_index returns when no cache entry holds the bytes.
-#define GC_CACHE_NONE (-1)
-
-// The index of the cache entry whose bytes `ptr` points at, or -1.
-static int8_t cache_index(const struct gc_cache_ent *ents, int n, const uint8_t *ptr) {
-    for (int i = 0; ptr && i < n; i++)
-        if (ents[i].key && ents[i].data == ptr)
-            return (int8_t)i;
-    return GC_CACHE_NONE;
-}
+    GC824_REGS_CP(OP, cp, p)
 
 static void card_checkpoint_save(nubus_card_t *card, checkpoint_t *cp) {
     display_card_824gc_priv_t *p = card ? card->priv : NULL;
@@ -1331,9 +1250,8 @@ static void card_checkpoint_save(nubus_card_t *card, checkpoint_t *cp) {
         p->scan_store = GC824_SCAN_BLANK;
         p->scan_offset = 0;
     }
-    p->cur_wt_idx = cache_index(p->gc_wtabs, 4, p->gc_cur_wt);
-    p->cur_strike_idx = cache_index(p->gc_fonts, 8, p->gc_cur_strike);
     GC824_CP_FIELDS(system_write_checkpoint_data, cp, p);
+    gc824_qd_save(&p->qd, cp);
 }
 
 static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
@@ -1342,17 +1260,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
         return;
     GC824_CP_FIELDS(system_read_checkpoint_data, cp, p);
 
-    // gc_cur_wt / gc_cur_strike point INTO the caches above, so they are
-    // re-resolved from the entries the save recorded -- the buffers moved.
-    p->gc_cur_wt = NULL;
-    p->gc_cur_strike = NULL;
-    p->gc_cur_strike_size = 0;
-    if (p->cur_wt_idx >= 0 && p->cur_wt_idx < 4 && p->gc_wtabs[p->cur_wt_idx].key)
-        p->gc_cur_wt = p->gc_wtabs[p->cur_wt_idx].data;
-    if (p->cur_strike_idx >= 0 && p->cur_strike_idx < 8 && p->gc_fonts[p->cur_strike_idx].key) {
-        p->gc_cur_strike = p->gc_fonts[p->cur_strike_idx].data;
-        p->gc_cur_strike_size = p->gc_cur_strike ? p->gc_fonts[p->cur_strike_idx].size : 0;
-    }
+    gc824_qd_restore(&p->qd, cp);
 
     // The descriptor's geometry came back with its head; rebind it to the
     // buffer it scanned at save time.  NOT jmfb_apply_scanout: that derives
@@ -1369,7 +1277,6 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     }
     display_set_scanout(&p->display, buf, size, p->scan_offset, p->display.stride, p->display.width, p->display.height,
                         p->blank, GC824_DRAM_SIZE);
-    gc824_clip_rebuild(p); // masks derive from the restored regions
 
     display_mark_all_dirty(&p->display);
 }

@@ -1166,14 +1166,14 @@ static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t va
                     phys_valid = memory_translate(addr, supervisor, false, &phys_addr, &space) && !space;
                 } else if (memory_paging_on()) {
                     memory_translate(addr, supervisor, false, &phys_addr, NULL); // the logical address where none
-                } else if (g_mem_logical_xlate && g_mem_logpoint_page_count &&
-                           g_mem_logpoint_page_count[addr >> MEM_PAGE_SHIFT]) {
+                } else if (g_mem_active.logical_xlate && g_mem_active.logpoint_page_count &&
+                           g_mem_active.logpoint_page_count[addr >> MEM_PAGE_SHIFT]) {
                     // PPC keep-logical route: a logically-watched page
                     // arrives with its logical address — translate it for
                     // the physical compare.  Unwatched pages arrive
                     // already-physical and compare as-is.
                     bool ok;
-                    uint32_t pa = g_mem_logical_xlate(g_mem_logical_xlate_ctx, addr, &ok);
+                    uint32_t pa = g_mem_active.logical_xlate(g_mem_active.logical_xlate_ctx, addr, &ok);
                     if (ok)
                         phys_addr = pa;
                 }

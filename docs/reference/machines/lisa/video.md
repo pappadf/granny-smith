@@ -131,16 +131,16 @@ not even during vertical retrace (§3.1).
 
 All addresses are physical I/O-space addresses, reached by software at the logical `$FCxxxx`
 alias [2] "I/O Space Addresses"; [Lisa](lisa.md) §3.3. The full processor-board control block is
-tabulated in [Lisa](lisa.md) §6; the video-relevant entries are:
+tabulated in [Lisa](lisa.md) §5; the video-relevant entries are:
 
 | Physical | Logical | Access | Function |
 |---|---|---|---|
 | `$00E800` | `$00FCE800` | write-only | **Video Address Latch** — A15–A20 of the framebuffer page (§2.2) |
 | `$00E018` | `$00FCE018` | strobe, reset | **VTIR disable** — clear/inhibit the vertical-retrace interrupt and status bit (§2.3) |
 | `$00E01A` | `$00FCE01A` | strobe, set | **VTIR enable** (§2.3) |
-| `$00F800` | `$00FCF800` | read-only, 16-bit | **Status Register** — video bits 2, 4, 5, 6 (§2.4; full map in [Lisa](lisa.md) §7.4) |
+| `$00F800` | `$00FCF800` | read-only, 16-bit | **Status Register** — video bits 2, 4, 5, 6 (§2.4; full map in [Lisa](lisa.md) §6.4) |
 | `$00F000` | `$00FCF000` | read-only | **Memory Error Address latch** — bit 0 flags a video access (§2.5) |
-| VIA2 port A + port B bit 7 | `$00FCD9xx` | write | **contrast byte and latch strobe** (§2.6; VIA2 wiring in [Lisa](lisa.md) §10.2) |
+| VIA2 port A + port B bit 7 | `$00FCD9xx` | write | **contrast byte and latch strobe** (§2.6; VIA2 wiring in [Lisa](lisa.md) §9.2) |
 
 The strobes are **address-decoded latches, not data registers**: an access to the reset address
 clears the latch, an access to the set address sets it, and the data written is ignored [1]
@@ -191,7 +191,7 @@ The Boot ROM equates them `VTIRDIS`/`VTIRENB` at `$00FCE018`/`$00FCE01A` [3]. Th
 disable strobe clears the Status Register bit is not stated in the manual — it is pinned by the
 Boot ROM's video self-test, which strobes disable then enable and *expects* the status bit to have
 gone inactive even though the ~90 µs retrace window cannot have elapsed (§4.3) [3]
-`VIDTST`; [Lisa](lisa.md) §7.4.
+`VIDTST`; [Lisa](lisa.md) §6.4.
 
 ### 2.4 Status Register, video bits (`$00F800`, read-only)
 
@@ -212,10 +212,10 @@ retrace, but every released reader treats **0 as in-retrace**: the Boot ROM's `V
 the bit to go low, then high [3], and the OS branches on zero as "vertical retrace
 interrupt" [4] LIBHW-DRIVERS.TEXT. The bit is therefore **active-low**: 0 during the ~90 µs
 retrace window and while a retrace is pending acknowledgement, 1 during active scan. [Lisa](lisa.md)
-§7.4 documents the same conclusion; the manual's "set" refers to the underlying condition, not the
+§6.4 documents the same conclusion; the manual's "set" refers to the underlying condition, not the
 logic level (*inferred* from the software's uniform reading of it).
 
-The remaining bits (soft/hard memory error, bus timeout) are covered in [Lisa](lisa.md) §7.4; they
+The remaining bits (soft/hard memory error, bus timeout) are covered in [Lisa](lisa.md) §6.4; they
 are not video.
 
 ### 2.5 Memory Error Address latch, video accesses (`$00F000`, read-only)
@@ -241,7 +241,7 @@ matter to software:
 - **reset blanks the screen**: the contrast node is biased at ~3.5 V and "The RESET signal pulls
   this point to ground, which blanks the screen" [1] §6.7.3 p. 6-55;
 - the latch is written through the same VIA port the parallel-port hard disk uses, so disk I/O
-  and contrast changes must not collide ([Lisa](lisa.md) §14; §4.5 below).
+  and contrast changes must not collide ([Lisa](lisa.md) §13; §4.5 below).
 
 The February-1982-and-later I/O boards latch the byte with a **WCNT** strobe on port B bit 7; the
 September-1981 boards present it directly and take the inverted value [4] libhw-MACHINE.TEXT
@@ -318,7 +318,7 @@ behind the inverse-video option the Boot ROM tests for (§4.4).
 Bit ordering within the word is MSB-first — the leftmost pixel of each 16-pixel group is bit 15.
 The manual does not state it directly; it is pinned by every released painter: the Boot ROM's
 `PAINT_BOX`/`PAINT_V` write whole words and set single bits by `BSET` with bit numbers counting
-from the top of the word [3], and the OS agrees [4]. [Lisa](lisa.md) §8 records the same
+from the top of the word [3], and the OS agrees [4]. [Lisa](lisa.md) §7 records the same
 convention at byte granularity (leftmost pixel = bit 7 of the byte).
 
 ### 3.4 The video state machine
@@ -367,7 +367,7 @@ Two timing facts bound its observable behavior:
   passed (the kernel runs interrupt-masked for whole retrace windows), and it still expects to
   find the VBL pending: a retrace source that de-asserted itself at the end of a fixed window
   would leave the OS's retrace-paced work starved whenever the kernel was masked across it
-  ([Lisa](lisa.md) §8, which records the boot-stalling symptom of modelling it as a fixed-width
+  ([Lisa](lisa.md) §7, which records the boot-stalling symptom of modelling it as a fixed-width
   pulse; *observed* in the Office System boot). Software acknowledges by reading the Status
   Register and strobing VTIR-disable in its level-1 handler (§4.6).
 
@@ -402,7 +402,7 @@ page base: one bit per pixel, MSB-first, 16 pixels per fetched word, 45 words (9
 | Property | Value |
 |---|---|
 | Pixel depth | 1 bit; a stored 1 is black, 0 is white — "The last pixel of each page must be a 1 (one) in order that the retrace is black" [1] §4.2.4 p. 4-19 |
-| Bit order | MSB first — leftmost pixel is bit 15 of its word (bit 7 of its byte) [3]; [Lisa](lisa.md) §8 |
+| Bit order | MSB first — leftmost pixel is bit 15 of its word (bit 7 of its byte) [3]; [Lisa](lisa.md) §7 |
 | Row stride | 90 bytes (45 words) per line, tightly packed, no per-line padding |
 | Page size | 32,768 bytes; base is 32 KB-aligned, from the latch (§2.2) |
 | Displayed bytes | 32,760 (364 × 90) |
@@ -410,7 +410,7 @@ page base: one bit per pixel, MSB-first, 16 pixels per fetched word, 45 words (9
 
 One hardware-forced rule applies to the **last byte of the page**: "The last pixel of each page
 must be a 1 (one) in order that the retrace is black. This is done by having a 'one' in the least
-significant bit of the 32,767th byte displayed" [1] §4.2.4 p. 4-19. [Lisa](lisa.md) §8 records the
+significant bit of the 32,767th byte displayed" [1] §4.2.4 p. 4-19. [Lisa](lisa.md) §7 records the
 same rule as "the last displayed byte's least-significant bit must be 1 so retrace shows black."
 The final bits shifted out feed the CRT while the beam is being blanked into retrace; software
 must leave them at the black level. The Boot ROM maintains this on behalf of inverse-video units
@@ -494,7 +494,7 @@ VIDCHK      MOVEA.L #VTIRDIS,A3     ; $00FCE018
 The load-bearing step is `@2`: after the disable/enable strobe pair the ROM *requires* bit 2 to
 read high immediately, even though the ~90 µs window cannot have elapsed. That pins the hardware
 contract of §2.3 — the disable strobe clears the retrace status latch; it is not a per-read
-toggle and not a pure raster-position wire [3]; [Lisa](lisa.md) §7.4. On failure the ROM
+toggle and not a pure raster-position wire [3]; [Lisa](lisa.md) §6.4. On failure the ROM
 sets the video error indicator and proceeds to the error-message routine [3].
 
 ### 4.4 Boot ROM: inverse video (INVTST)
@@ -540,7 +540,7 @@ The Office System's hardware library (LIBHW) drives the display through a small 
   about a second [4] libhw-MACHINE.TEXT. The write path brackets the transfer with the parallel
   port's disk-enable line — "DEN/ <- 1 to disable disk" around the port-A write — and skips
   entirely "if parallel port busy" (`DiskSemaphore`), because VIA2 port A is shared with the
-  ProFile/Widget hard disk ([Lisa](lisa.md) §10.2, §14); February-1982-and-later boards add the
+  ProFile/Widget hard disk ([Lisa](lisa.md) §9.2, §13); February-1982-and-later boards add the
   **WCNT** strobe on port B bit 7 to latch the byte, and September-1981 boards take the inverted
   value [4] libhw-MACHINE.TEXT `StepContrast`.
 - **The frame counter**: "The screen is redisplayed about 60 times per second. A frame counter
@@ -600,15 +600,15 @@ changes and what does not:
 | Row stride | 90 bytes | **76 bytes** | [Lisa](lisa.md) §1.1 |
 | Nominal Screen-Kit raster | — | 608 × 432 | [Lisa](lisa.md) §1.1 |
 | Framebuffer the Finder actually paints | 720 × 364 in 32 KB | **608 × 431** — 76 × 431 = 32,756 bytes; the 432nd scanline falls past the top of the 32 KB page | [Lisa](lisa.md) §1.1 (*observed*: a MacWorks Finder framebuffer auto-correlates to a 76-byte stride and fills all 431 rows; rendering it at 90 bytes shears the desktop pattern diagonally) |
-| Framebuffer page / base latch / VBL | unchanged | unchanged — same single 32 KB page at the `$00E800` latch; MacWorks programs the base at the top 32 KB-aligned slot (`$F8000` on a 1 MB machine, which under MacWorks keeps RAM based low) | [Lisa](lisa.md) §1.1, §3.1, §8 |
+| Framebuffer page / base latch / VBL | unchanged | unchanged — same single 32 KB page at the `$00E800` latch; MacWorks programs the base at the top 32 KB-aligned slot (`$F8000` on a 1 MB machine, which under MacWorks keeps RAM based low) | [Lisa](lisa.md) §1.1, §3.1, §7 |
 | Boot behavior | ROM self-test icons on the 720-wide screen | the 3A ROM displays the Boot ROM and floppy-ROM version numbers "in the upper right hand corner of the Macintosh XL screen during the self test" [2] "Reading the Boot ROM version number" |
 
 MacWorks XL loads a Macintosh ROM image from disk and remaps the hardware-dependent kernel and
-low-memory globals to Lisa addresses ([Lisa](lisa.md) §17); its VBL re-arm is the same longword
+low-memory globals to Lisa addresses ([Lisa](lisa.md) §16); its VBL re-arm is the same longword
 strobe the OS uses — a `MOVE.L` to `$00FCE018` performing disable-then-enable in one instruction
 (*observed* in a running MacWorks XL boot; the OS source [4] carries the identical idiom, §4.6).
 The exact dot-clock change the kit makes is not part of the programming model: nothing
-guest-visible depends on it beyond the pixel aspect and the 608-wide raster ([Lisa](lisa.md) §8.1;
+guest-visible depends on it beyond the pixel aspect and the 608-wide raster ([Lisa](lisa.md) §7.1;
 the modified clock value itself is §6.6).
 
 ## 5. Quirks & errata
@@ -670,11 +670,11 @@ the modified clock value itself is §6.6).
 5. **The vertical-retrace interrupt's electrical contract.** The manual names VSIR/ and its
    generation [1] §4.5.3 but not its latch depth or clear input; "held until software
    acknowledges" (§3.5) is established by released software's dependence on it and the observed
-   Office-System boot behavior ([Lisa](lisa.md) §8), not by a hardware description.
+   Office-System boot behavior ([Lisa](lisa.md) §7), not by a hardware description.
 6. **The Macintosh XL screen-modification kit's exact timing changes** — the modified dot clock,
    line count of the 608-wide raster, and whether the 3A ROM's VBL/retrace expectations differ
    from the H ROM's. Only the guest-visible geometry (608 wide, 76-byte rows, 608 × 431 painted)
-   is established ([Lisa](lisa.md) §1.1, §8).
+   is established ([Lisa](lisa.md) §1.1, §7).
 7. **Reads of the Video Address Latch.** It is write-only in every released writer; whether the
    address `$00E800`–`$00EFFF` decodes on read (and what it returns) is undocumented. (An
    implementation returning open-bus values on read is consistent with all observed software.)

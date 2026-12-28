@@ -25,13 +25,13 @@ guards, so each block and its guard are written once for reads and writes:
 | `+$00020` | interrupt block | [macio.md](../ppc/macio.md) §3.1 |
 | `+$08000` | DBDMA channels 0–10, `+$100` each | `core/peripherals/dbdma.c` |
 | `+$10000` | 53C94, the external SCSI bus | `scsi_53c96.c`, `gc.scsi[0]` |
-| `+$11000` | MACE Ethernet (Macintosh boards) | [tnt.md](tnt.md) §3.7 |
+| `+$11000` | MACE Ethernet | [tnt.md](tnt.md) §3.7 |
 | `+$12000` / `+$13000` | SCC legacy / ESCC native aperture | `scc.c`, `ppc/escc_dbdma.c` |
 | `+$14000` | AWACS | the mac-io sound cell |
 | `+$15000` | SWIM3 | the mac-io floppy cell, DBDMA channel 1 |
 | `+$16000` | VIA1 and Cuda, 16 registers on `$200` centres | `via.c`, `cuda.c` |
 | `+$18000` | MESH, the internal SCSI bus (Macintosh boards) | `scsi_mesh.c`, `gc.scsi[1]` |
-| `+$19000` | Ethernet address PROM (and the Network Server MP doorbell) | [gbus.md](gbus.md) |
+| `+$19000` | Ethernet address PROM (`tnt_eprom_fill`; through the GBUS, with the MP doorbell, on the Network Servers) | [tnt.md](tnt.md) §3.7, [gbus.md](gbus.md) |
 | `+$1A000` | BoxID | §3.2 |
 | `+$1B000` | the RAMDAC port | Control's RaDACal ([control.md](control.md)) or Platinum's DACula ([platinum.md](platinum.md)) |
 | `+$1C000`, `+$1E000` | the Network Servers' LCD and Board Register 2 | [gbus.md](gbus.md) |

@@ -260,7 +260,7 @@ export function applyUrlConfig(
       warnings.push(`${p.name}=${p.value}: ${option.label} is one of ${values}`);
       continue;
     }
-    doc = mc.setOption(doc, option.id, id);
+    doc = mc.setOption(profile, doc, option.id, id);
     changed = true;
   }
 

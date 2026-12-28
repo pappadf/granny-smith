@@ -11,6 +11,7 @@
 
 #include "checkpoint.h"
 #include "codec.h"
+#include "dbdma.h"
 #include "mace.h"
 #include "test_assert.h"
 
@@ -444,6 +445,102 @@ TEST(test_checkpoint_roundtrip) {
     mace_delete(r);
 }
 
+// ============================================================================
+// The receive stream through a DBDMA channel (the TNT boards' path)
+// ============================================================================
+
+#define DMA_MEM 0x4000
+static uint8_t s_dma_mem[DMA_MEM];
+static void dma_rd(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    ASSERT_TRUE(phys + len <= DMA_MEM);
+    memcpy(buf, s_dma_mem + phys, len);
+}
+static void dma_wr(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    ASSERT_TRUE(phys + len <= DMA_MEM);
+    memcpy(s_dma_mem + phys, buf, len);
+}
+static void le32(uint32_t a, uint32_t v) {
+    for (int i = 0; i < 4; i++)
+        s_dma_mem[a + i] = (uint8_t)(v >> (8 * i));
+}
+static uint32_t rd_le32(uint32_t a) {
+    return (uint32_t)s_dma_mem[a] | (uint32_t)s_dma_mem[a + 1] << 8 | (uint32_t)s_dma_mem[a + 2] << 16 |
+           (uint32_t)s_dma_mem[a + 3] << 24;
+}
+// One DBDMA descriptor: operation word last
+static void dbdma_desc(uint32_t at, uint32_t cmd, uint32_t req, uint32_t addr) {
+    le32(at + 12, 0);
+    le32(at + 8, 0);
+    le32(at + 4, addr);
+    le32(at, (cmd << 28) | (3u << 20) | (req & 0xFFFFu)); // interrupt always
+}
+static int stream_in(void *ctx, uint8_t *buf, int len) {
+    return mace_rx_stream(ctx, buf, len);
+}
+static bool stream_end(void *ctx) {
+    return mace_rx_stream_end(ctx);
+}
+
+// The receive program the Linux and Darwin drivers build: one INPUT_LAST
+// per buffer, larger than any frame.  Each frame ends its command early;
+// the buffer holds the frame (FCS included) and then RFS0-RFS3, and the
+// residual count is the buffer's unused remainder.
+TEST(test_receive_stream_through_dbdma) {
+    mace_t *m = fresh();
+    driver_init(m);
+    mace_write(m, MACE_RCVFC, 0x00); // FCS kept
+    memset(s_dma_mem, 0, sizeof s_dma_mem);
+    dbdma_t *d = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
+    *dbdma_mem(d) = (dma_mem_port_t){.read_block = dma_rd, .write_block = dma_wr};
+    *dbdma_chan_port(d, 3) = (dbdma_port_t){.in = stream_in, .in_end = stream_end, .ctx = m};
+    dbdma_desc(0x100, 3 /* INPUT_LAST */, 0x600, 0x1000);
+    dbdma_desc(0x110, 3, 0x600, 0x1800);
+    dbdma_desc(0x120, 7 /* STOP */, 0, 0);
+    // Nothing waits: the channel runs and waits in its first command
+    dbdma_reg_write(d, 3, DBDMA_REG_CMDPTRLO, 0x100);
+    dbdma_reg_write(d, 3, DBDMA_REG_CONTROL, (DBDMA_RUN << 16) | DBDMA_RUN);
+    ASSERT_EQ_INT((int)rd_le32(0x100 + 12), 0);
+    // Two frames arrive; each kick moves what waits
+    uint8_t f[100], g[200];
+    int fn = make_frame(f, k_mac, k_other, 100 - 14);
+    int gn = make_frame(g, k_mac, k_other, 200 - 14);
+    ASSERT_TRUE(mace_wire_rx(m, f, fn));
+    ASSERT_TRUE(mace_wire_rx(m, g, gn));
+    dbdma_kick(d, 3);
+    // Frame 1: 100 + FCS = 104 bytes, then the status: 108 bytes moved
+    ASSERT_EQ_INT((int)(rd_le32(0x100 + 12) & 0xFFFF), 0x600 - 108);
+    ASSERT_TRUE(memcmp(s_dma_mem + 0x1000, f, 100) == 0);
+    ASSERT_EQ_HEX(s_dma_mem[0x1000 + 104], 104); // RFS0: RCVCNT[7:0]
+    ASSERT_EQ_HEX(s_dma_mem[0x1000 + 105], 0x00); // RFS1: no errors, RCVCNT[11:8]
+    // Frame 2 in the second buffer
+    ASSERT_EQ_INT((int)(rd_le32(0x110 + 12) & 0xFFFF), 0x600 - 208);
+    ASSERT_TRUE(memcmp(s_dma_mem + 0x1800, g, 200) == 0);
+    ASSERT_EQ_HEX(s_dma_mem[0x1800 + 204], 204);
+    ASSERT_EQ_INT(mace_rx_frames(m), 2);
+    ASSERT_EQ_INT(mace_rx_pending(m), 0);
+    ASSERT_EQ_HEX(mace_read(m, MACE_IR) & MACE_IR_RCVINT, MACE_IR_RCVINT);
+    dbdma_delete(d);
+}
+
+// A frame split across a buffer boundary: the stream resumes where the
+// first command filled, and its end comes once.
+TEST(test_receive_stream_resumes) {
+    mace_t *m = fresh();
+    driver_init(m);
+    mace_write(m, MACE_RCVFC, 0x00);
+    uint8_t f[80];
+    ASSERT_TRUE(mace_wire_rx(m, f, make_frame(f, k_mac, k_other, 80 - 14)));
+    uint8_t buf[64];
+    ASSERT_EQ_INT(mace_rx_stream(m, buf, 50), 50);
+    ASSERT_TRUE(!mace_rx_stream_end(m));
+    ASSERT_EQ_INT(mace_rx_stream(m, buf, 64), 84 + 4 - 50);
+    ASSERT_TRUE(mace_rx_stream_end(m));
+    ASSERT_TRUE(!mace_rx_stream_end(m));
+    ASSERT_EQ_INT(mace_rx_stream(m, buf, 64), 0); // nothing waits
+}
+
 int main(void) {
     RUN(test_reset_values_and_chip_id);
     RUN(test_self_clearing_bits);
@@ -457,6 +554,8 @@ int main(void) {
     RUN(test_receive_overflow_counts_missed);
     RUN(test_receive_programmed_io);
     RUN(test_checkpoint_roundtrip);
+    RUN(test_receive_stream_through_dbdma);
+    RUN(test_receive_stream_resumes);
     if (s_m)
         mace_delete(s_m);
     return 0;

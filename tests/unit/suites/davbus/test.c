@@ -16,6 +16,7 @@
 
 #include "davbus.h"
 
+#include "audio_in.h"
 #include "audio_out.h"
 #include "dbdma.h"
 #include "object.h"
@@ -107,6 +108,36 @@ void object_delete(struct object *o) {
 
 static davbus_t g_regs;
 static davbus_host_t g_host;
+
+// The audio-in source the record channel fills from (audio_in.c), as a
+// silent microphone: what the record channel delivers is the codec path's
+// business here, the source's own is the audio_in suite's.
+static struct audio_in_source *const s_ain = (struct audio_in_source *)&s_ain;
+const uint32_t audio_in_adgain_x65536[16] = {65536};
+audio_in_source_t *audio_in_source_new(struct object *parent, const audio_in_codec_t *codec) {
+    (void)parent, (void)codec;
+    return (audio_in_source_t *)s_ain;
+}
+void audio_in_source_delete(audio_in_source_t *src) {
+    (void)src;
+}
+void audio_in_source_pull(audio_in_source_t *src, int16_t *stage, uint32_t nframes, uint32_t rate) {
+    (void)src, (void)rate;
+    memset(stage, 0, (size_t)nframes * 2 * sizeof *stage);
+}
+void audio_in_source_tap(audio_in_source_t *src, const int16_t *stage, uint32_t nframes, uint32_t rate,
+                         uint32_t adgain) {
+    (void)src, (void)stage, (void)nframes, (void)rate, (void)adgain;
+}
+void audio_in_source_meter(audio_in_source_t *src, const int16_t *stage, uint32_t nframes, uint32_t rate) {
+    (void)src, (void)stage, (void)nframes, (void)rate;
+}
+void audio_in_apply_gain(int16_t *stage, uint32_t nframes, uint32_t gl, uint32_t gr) {
+    (void)stage, (void)nframes, (void)gl, (void)gr;
+}
+void platform_audio_in_state(bool active) {
+    (void)active;
+}
 
 static void fresh(void) {
     memset(&g_regs, 0, sizeof g_regs);

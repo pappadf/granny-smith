@@ -4,9 +4,9 @@
 // mace.h
 // The MACE Ethernet core: AMD's Am79C940 as Apple's Curio ASIC embeds it,
 // shared by every machine that carries one -- the AV Quadras (PSC channels
-// 1 and 2 at $50F1C000) and the TNT Power Macs (Grand Central DBDMA
-// channels 2 and 3).  The PDM boards carry the same silicon, but their MACE
-// window is not wired to this core (see the internals page).  Machine-independent like
+// 1 and 2 at $50F1C000), the PDM Power Macs (the AMIC's Ethernet DMA at
+// $50F0A000) and the TNT Power Macs (Grand Central DBDMA channels 2 and 3).
+// Machine-independent like
 // bmac.c: what differs between them is the DMA engine in front of the core
 // and what (if anything) is on the cable, and the machine supplies both
 // through mace_ops_t.
@@ -117,6 +117,8 @@ line_t *mace_irq(mace_t *m); // the interrupt output, active high (line.h)
 // Connect the host side (connect time; `ops` is copied, a NULL hook becoming
 // a no-op).
 void mace_connect(mace_t *m, const mace_ops_t *ops, void *ctx);
+// The context mace_connect bound (its hooks' argument).
+void *mace_host(const mace_t *m);
 
 // Register file: `reg` is the register number (offset >> 4 on Curio).
 uint8_t mace_read(mace_t *m, unsigned reg);
@@ -142,6 +144,17 @@ int mace_rx_pending(const mace_t *m);
 // and its four status bytes RFS0-RFS3 into `rfs`; RCVINT is raised.
 // Returns the frame length, 0 when nothing waits.
 int mace_rx_take(mace_t *m, uint8_t *buf, int max, uint8_t rfs[4]);
+
+// FIFO-direct receive as a byte stream (a DBDMA channel reading the FIFO
+// location): the head frame's bytes from the read cursor, then its four
+// status bytes RFS0-RFS3 -- the status comes through the FIFO after the
+// frame's last word -- at most `len` bytes; RCVINT is raised when the
+// frame's last byte goes.  Returns the bytes moved; 0 while nothing waits,
+// and 0 after a frame's last status byte until mace_rx_stream_end consumes
+// that boundary.
+int mace_rx_stream(mace_t *m, uint8_t *buf, int len);
+// True once when the streamed frame ended (its last status byte went).
+bool mace_rx_stream_end(mace_t *m);
 
 // --- The cable's side ---------------------------------------------------
 

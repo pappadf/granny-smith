@@ -654,6 +654,22 @@ static void v2gpu_tex_trim(v2_gpu_t *g) {
     }
 }
 
+void v2gpu_level_rgba(const v2_tmu_state_t *tm, v2_target_t *tgt, int tmu, uint32_t lod, uint8_t *dst) {
+    uint32_t w = tm->lod_w[lod], h = tm->lod_h[lod];
+    const uint32_t *lut = tm->is8 ? v2_expand_lut(tm, tgt, tmu) : NULL;
+    for (uint32_t t = 0; t < h; t++) {
+        for (uint32_t s = 0; s < w; s++) {
+            uint32_t raw = v2_texel_raw(tm, tgt, tmu, (int)lod, s, t);
+            uint32_t argb = lut ? lut[raw] : v2_texel_expand(tm, tgt, tmu, raw);
+            dst[0] = (uint8_t)(argb >> 16);
+            dst[1] = (uint8_t)(argb >> 8);
+            dst[2] = (uint8_t)argb;
+            dst[3] = (uint8_t)(argb >> 24);
+            dst += 4;
+        }
+    }
+}
+
 // Convert and upload one LOD level from the shadow texture RAM through
 // the normative expansion.
 static bool v2gpu_tex_upload_level(v2_gpu_t *g, const v2_tmu_state_t *tm, int tmu, v2gpu_tex_t *e, uint32_t lod) {
@@ -669,19 +685,7 @@ static bool v2gpu_tex_upload_level(v2_gpu_t *g, const v2_tmu_state_t *tm, int tm
     p[1] = lod - e->base_level;
     p[2] = w;
     p[3] = h;
-    uint8_t *dst = v2gpu_payload(g, at) + 16u;
-    const uint32_t *lut = tm->is8 ? v2_expand_lut(tm, g->tgt, tmu) : NULL;
-    for (uint32_t t = 0; t < h; t++) {
-        for (uint32_t s = 0; s < w; s++) {
-            uint32_t raw = v2_texel_raw(tm, g->tgt, tmu, (int)lod, s, t);
-            uint32_t argb = lut ? lut[raw] : v2_texel_expand(tm, g->tgt, tmu, raw);
-            dst[0] = (uint8_t)(argb >> 16);
-            dst[1] = (uint8_t)(argb >> 8);
-            dst[2] = (uint8_t)argb;
-            dst[3] = (uint8_t)(argb >> 24);
-            dst += 4;
-        }
-    }
+    v2gpu_level_rgba(tm, g->tgt, tmu, lod, v2gpu_payload(g, at) + 16u);
     e->level_ok |= 1u << lod;
     e->level_gen[lod] = g->gen;
     g->n_tex_upload++;
@@ -859,8 +863,8 @@ static inline int32_t v2gpu_flip_h(const v2_draw_state_t *st) {
 }
 
 // Fill the uniform block from the snapshot.
-static void v2gpu_build_uniform(uint32_t *u, const v2_draw_state_t *st, uint32_t flags, uint32_t fill, float tw,
-                                float th, const uint32_t base_level[2], const bool bound[2]) {
+void v2gpu_build_uniform(uint32_t *u, const v2_draw_state_t *st, uint32_t flags, uint32_t fill, float tw, float th,
+                         const uint32_t base_level[2], const bool bound[2]) {
     memset(u, 0, V2GPU_U_BYTES);
     u[V2GPU_U_FBZ] = st->fbz;
     u[V2GPU_U_FCP] = st->fcp;

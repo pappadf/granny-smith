@@ -383,7 +383,7 @@ see [internals/core/printer/iw_printer.md](../../internals/core/printer/iw_print
 1. Apple Computer, *ImageWriter II Technical Reference Manual* (1985): ch. 2–8, App. A (Tables A-1 … A-19), App. C.
 2. Apple Computer, *ImageWriter II Owner's Manual* (1985), App. C.
 3. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed. (1990), ch. 10, Table 10-1.
-4. [lisa.md](../machines/lisa/lisa.md) §15 (serial ports).
+4. [lisa.md](../machines/lisa/lisa.md) §14 (serial ports).
 5. Apple Computer, *ImageWriter User's Manual, Part 1: Reference* (1983).
 6. ImageWriter II firmware ROM (32 KB, uPD7810) and original ImageWriter firmware ROM (16 KB, 8085), character tables: disassembly and table analysis.
 7. Apple Computer, *ImageWriter II/LQ LocalTalk Option User's Guide* (1988).

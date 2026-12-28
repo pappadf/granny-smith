@@ -4,7 +4,7 @@
 segment MMU, the emulator's one non-Motorola memory translator, with the
 Status Register, the control strobes and the I/O dispatch. Hardware facts
 verified against the rev-H boot ROM source are noted where the model
-depends on them; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §4–7 is the hardware reference of
+depends on them; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §4–6 is the hardware reference of
 record at family level, and the dedicated device page
 [docs/reference/machines/lisa/mmu.md](../../../reference/machines/lisa/mmu.md)
 (§2 for the register file, §3 for translation/START, §4 for the software's
@@ -31,6 +31,19 @@ translation's `selected` hook keeps.
 cache, which would perturb the tuned 68030 paths, the Lisa leaves its cache
 arrays empty: every Lisa access misses the fast path and is translated in the
 slow-path delegate (§7).
+
+**Where it differs from the PMMU.** The model takes the place a Motorola PMMU
+takes on the other 68K machines, with three differences the bus owner
+carries. Pages are 512 bytes (above). A translation answers a **route** as
+well as an address (`lisa_resolved_t.route`): `L_RAM` (main memory), `L_IO`
+(the device decoder, `lisa_mmu_map_io`'s ranges), or special-I/O, split into
+`L_ROM` (the boot ROM and the serial-number PROM) and `L_MMUREG` (the
+descriptor RAM); the route comes from the SLR's space code (§3.1). And there
+are four context tables, with supervisor mode forcing context 0 for
+translation, where the PMMU splits supervisor and user (§3.3). The
+descriptor writes, the context and START strobes (§3.2–§3.4) and the
+special-I/O decode all live here; the machine (`lisa.c`) only maps its
+peripherals' physical I/O ranges.
 
 ## 2. Key types & files
 
@@ -125,7 +138,7 @@ mmu.md](../../../reference/machines/lisa/mmu.md) §3.5, §5).
   and cleared during active scan **and by the VTIRDIS strobe (`$E018`)**. This
   matches the real hardware the ROM's VIDTST expects (wait bit 2 = 0 → strobe
   VTIRDIS → bit 2 = 1) and gives the OS a real-time retrace cadence
-  ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.4). The other
+  ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §6.4). The other
   latched bits are active-low too: bit 0 (soft error, not modelled) reads 1;
   bit 1 (hard error) reads 0 from a parity error until the PAROFF strobe; bit 3
   (bus timeout) reads 0 from an empty-slot timeout until the Memory Error

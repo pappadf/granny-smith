@@ -806,7 +806,8 @@ function arg_value(s, i, raw, in_map)
     if not j then error("expected ')' after expression argument", 0) end
     return eval_expr(s:sub(i + 1, j - 1)), j + 1
   end
-  if c == "$" then
+  -- `$` before a name is a binding; before a digit, a hex number (`$1F`)
+  if c == "$" and not s:match("^%$%d", i) then
     local name = s:match("^%$([%a_][%w_]*)", i)
     if not name then error("expected a name after '$'", 0) end
     local cont, j = scan_continuation(s, i + 1 + #name, true)
@@ -824,7 +825,7 @@ function arg_value(s, i, raw, in_map)
   if word == "true" then return true, j end
   if word == "false" then return false, j end
   if word == "none" then return nil, j end
-  if word:match("^[-+%d]") then
+  if word:match("^[-+%d]") or word:match("^%$%d") then
     local n = gs._literal(word)
     if n ~= nil then return n, j end
   end

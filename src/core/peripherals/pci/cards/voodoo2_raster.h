@@ -148,6 +148,56 @@ typedef struct v2_draw_state {
     v2_tmu_state_t tmu[V2_RASTER_TMUS];
 } v2_draw_state_t;
 
+// The per-draw decode of one TMU's textureMode, tLOD and trexInit1 into
+// its snapshot (everything but the texture's place and size in RAM):
+// the producer and the per-stage test vectors decode with this one copy.
+static inline void v2_tmu_decode(v2_tmu_state_t *tm, uint32_t mode, uint32_t tlod, uint32_t trex1) {
+    tm->mode = mode;
+    tm->tlod = tlod;
+    tm->trex1 = trex1;
+    tm->fmt = (uint8_t)((mode >> 8) & 0xFu);
+    tm->ncc_table = (uint8_t)((mode >> 5) & 1u);
+    tm->is8 = tm->fmt < 8u;
+    tm->clamp_s = (mode >> 6) & 1u;
+    tm->clamp_t = (mode >> 7) & 1u;
+    tm->persp = mode & 1u;
+    tm->tclampw = (mode >> 3) & 1u;
+    tm->bilin_min = (mode >> 1) & 1u;
+    tm->bilin_mag = (mode >> 2) & 1u;
+    tm->send_config = (trex1 >> 18) & 1u;
+    tm->tsplit = (tlod >> 19) & 1u;
+    tm->lod_odd = (tlod >> 18) & 1u;
+    tm->lodmin = (int32_t)(tlod & 0x3Fu);
+    tm->lodmax = (int32_t)((tlod >> 6) & 0x3Fu);
+    if (tm->lodmax > 32)
+        tm->lodmax = 32;
+    tm->lodbias = ((int32_t)((tlod >> 12) & 0x3Fu) << 26) >> 26; // 4.2 signed
+    tm->lod_pinned = tm->lodmin == tm->lodmax && tm->bilin_min == tm->bilin_mag;
+    tm->tc_ctl = ((mode >> 12) & 3u) | (((mode >> 17) & 1u) << 2) | (((mode >> 20) & 1u) << 3);
+    tm->tca_ctl = ((mode >> 21) & 3u) | (((mode >> 26) & 1u) << 2) | (((mode >> 29) & 1u) << 3);
+    tm->tc_msel = (mode >> 14) & 7u;
+    tm->tca_msel = (mode >> 23) & 7u;
+    tm->tc_add = ((mode >> 19) & 1u) ? 2u : (((mode >> 18) & 1u) ? 1u : 0u);
+    tm->tca_add = ((mode >> 28) & 1u) || ((mode >> 27) & 1u);
+    // The combine consumes nothing from its chain input when both
+    // zero_other bits are set and neither mselect picks a_other -- and
+    // it is not echoing config words.
+    tm->ignores_other =
+        (tm->tc_ctl & 1u) && (tm->tca_ctl & 1u) && tm->tc_msel != 2u && tm->tca_msel != 2u && !tm->send_config;
+}
+
+// The paths of a snapshot whose fcp and TMUs are decoded: does the pipeline
+// read the texture chain's output at all -- c_other[1:0]=1, a_other[3:2]=1,
+// the alpha-bit local override [7], cc_mselect 4/5, ca_mselect 4, the only
+// consumers of tex_argb -- and is TMU1's sample dead.
+static inline void v2_state_decode_paths(v2_draw_state_t *st) {
+    uint32_t fcp = st->fcp;
+    uint32_t cc_msel = (fcp >> 10) & 7u, ca_msel = (fcp >> 19) & 7u;
+    st->uses_tex = (fcp & 3u) == 1u || ((fcp >> 2) & 3u) == 1u || ((fcp >> 7) & 1u) || cc_msel == 4u || cc_msel == 5u ||
+                   ca_msel == 4u;
+    st->skip_tmu1 = st->tmu[0].ignores_other;
+}
+
 // One pixel of the pixel-provenance watch (<bridge>.slot[N].card.watch):
 // the screen pixel, the entry's id, and the colour-buffer stores it saw.
 #define V2_WATCH_MAX 8

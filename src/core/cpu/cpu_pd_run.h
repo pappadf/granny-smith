@@ -235,25 +235,14 @@ PD_DEF_ST_INC_DEC(32)
 #define PD_MV_DDISP_ABS PD_DISP_LO
 #define PD_MV_DDISP_IMM PD_DISP_HI
 
-// MOVE's source-An restart snapshot (MOVE/MOVEx: rolled back on any fault).
-#define PD_SAVE_SRC_D
-#define PD_SAVE_SRC_IND
-#define PD_SAVE_SRC_INC uint32_t _sv = PD_R(e.b);
-#define PD_SAVE_SRC_DEC uint32_t _sv = PD_R(e.b);
-#define PD_SAVE_SRC_D16
-#define PD_SAVE_SRC_ABS
-#define PD_SAVE_SRC_IMM
-#define PD_RESTORE_SRC_D
-#define PD_RESTORE_SRC_IND
-#define PD_RESTORE_SRC_INC                                                                                             \
-    if (__builtin_expect(g_bus_error_pending, 0))                                                                      \
-        PD_R(e.b) = _sv;
-#define PD_RESTORE_SRC_DEC                                                                                             \
-    if (__builtin_expect(g_bus_error_pending, 0))                                                                      \
-        PD_R(e.b) = _sv;
-#define PD_RESTORE_SRC_D16
-#define PD_RESTORE_SRC_ABS
-#define PD_RESTORE_SRC_IMM
+// Does the source shape step its An (MOVE's roll-back on a fault).
+#define PD_MOVES_D   0
+#define PD_MOVES_IND 0
+#define PD_MOVES_INC 1
+#define PD_MOVES_DEC 1
+#define PD_MOVES_D16 0
+#define PD_MOVES_ABS 0
+#define PD_MOVES_IMM 0
 
 // ============================================================================
 // Handler plumbing
@@ -312,12 +301,6 @@ PD_DEF_ST_INC_DEC(32)
     (void)_sp0
 // The E2 guard: recompute the flags after all if a slow path ran (§5.3 rule 3).
 #define PD_FLM (g_mem_slowpath_count != _sp0)
-// The write-only forms (CLR, MOVE) set the flags before the store when they
-// are live and after it when only the guard asks: the literal 1 is the former,
-// a runtime FL the latter.  (Testing `(FL) == 1` instead let a guard that
-// fired -- PD_FLM is 1 then -- pass for the constant and skip both.)
-#define PD_FL_FULL(FL)  (__builtin_constant_p(FL) && (FL) == 1)
-#define PD_FL_GUARD(FL) (!__builtin_constant_p(FL) && (FL))
 
 // ============================================================================
 // Operation bodies.  Each takes the loaded source and a flag-liveness
@@ -363,9 +346,10 @@ PD_DEF_ST_INC_DEC(32)
 #define PD_STORE_A(bits, v)      PD_STD(bits, e.a, v)
 
 // --- S7S singles ---
-#define PD_B_MOVEA(bits, SRC) PD_R(e.a) = (uint32_t)(int32_t)(INT(bits))(SRC)
-#define PD_B_ADDA(bits, SRC)  PD_R(e.a) += (uint32_t)(int32_t)(INT(bits))(SRC)
-#define PD_B_SUBA(bits, SRC)  PD_R(e.a) -= (uint32_t)(int32_t)(INT(bits))(SRC)
+// MOVEA / ADDA / SUBA: cpu_ops.h's bodies, An by offset.
+#define PD_B_MOVEA(bits, SRC) MOVEA_BODY(bits, SRC, PD_R(e.a))
+#define PD_B_ADDA(bits, SRC)  ADDA_BODY(bits, SRC, PD_R(e.a))
+#define PD_B_SUBA(bits, SRC)  SUBA_BODY(bits, SRC, PD_R(e.a))
 // Division: cpu_ops.h's DIVU_W_BODY / DIVS_W_BODY, the divide-by-zero trap
 // with PC materialized first.  The ids are never elided and count as
 // faulting for their predecessor.
@@ -451,31 +435,17 @@ PD_DEF_ST_INC_DEC(32)
     UINT(bits) _s = (UINT(bits))e.b;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     SUB_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
-// --- CLR ea (D6P) ---
-// Flags before the store when they are live (a faulting store leaves them
-// set, as on the 68000); the E2 twin (FL = PD_FLM) keeps its after-the-fact
-// recompute, which is the only case where FL is not a constant.
-#define PD_B_CLR(bits, DST, FL)                                                                                        \
-    if (PD_FL_FULL(FL)) {                                                                                              \
-        CC_N = CC_V = CC_C = 0;                                                                                        \
-        CC_Z = 1;                                                                                                      \
-    }                                                                                                                  \
-    PD_STORE_DST_##DST(bits, 0);                                                                                       \
-    if (PD_FL_GUARD(FL)) {                                                                                             \
-        CC_N = CC_V = CC_C = 0;                                                                                        \
-        CC_Z = 1;                                                                                                      \
-    }
-
-// --- MOVE (one family per destination shape, 7 source shapes) ---
+// --- CLR ea (D6P) and MOVE: cpu_ops.h's CLR_BODY / MOVE_BODY.  The E2 twin
+//     (FL = PD_FLM) sets the flags after the store, the only case where FL
+//     is not a constant ---
+#define PD_B_CLR(bits, DST, FL) CLR_BODY(bits, PD_STORE_DST_##DST, FL)
+// MOVE: one family per destination shape, 7 source shapes; _disp the
+// destination's (d16,An) displacement (the high half when the source also
+// needed c).
 #define PD_B_MOVE(bits, SRC, DST, FL)                                                                                  \
-    PD_SAVE_SRC_##SRC UINT(bits) _s = PD_LD_##SRC(bits);                                                               \
-    if (PD_FL_FULL(FL)) {                                                                                              \
-        UPDATE_NZ_CLEAR_CV(_s);                                                                                        \
-    }                                                                                                                  \
-    PD_ST_##DST(bits, _s, PD_MV_DDISP_##SRC);                                                                          \
-    PD_RESTORE_SRC_##SRC if (PD_FL_GUARD(FL)) {                                                                        \
-        UPDATE_NZ_CLEAR_CV(_s);                                                                                        \
-    }
+    uint32_t _disp = (uint32_t)(PD_MV_DDISP_##SRC);                                                                    \
+    (void)_disp;                                                                                                       \
+    MOVE_BODY(bits, PD_MOVES_##SRC, PD_R(e.b), PD_LD_##SRC(bits), PD_STORE_DST_##DST, FL)
 
 // ============================================================================
 // Case stamping
@@ -657,27 +627,24 @@ static inline void pd_movem_to_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t
         PD_R((uint8_t)postinc_off) = ok ? ea : ea0;
 }
 
-// PUSH with the write-first ordering of cpu_ops.h.
+// Program flow: cpu_ops.h's PUSH32_BODY, BCC_BODY, DBCC_BODY, CALL_BODY,
+// JMP_BODY and RET_BODY with the entry's targets: an in-page entry index
+// (_IN) or a guest address (_OUT).
 #define PD_PUSH32(v)                                                                                                   \
     do {                                                                                                               \
-        WRITE32(PD_SP - 4, (v));                                                                                       \
-        if (__builtin_expect(!g_bus_error_pending, 1))                                                                 \
-            PD_SP -= 4;                                                                                                \
+        PUSH32_BODY(PD_SP, v)                                                                                          \
     } while (0)
+#define PD_STORE_B(bits, v) PD_STD(bits, e.b, v)
 
 // Bcc by condition: one _IN and one _OUT case each; cond 0 is BRA.
 #define PD_BCC_CASES(SZ, COND)                                                                                         \
     case PDF_BCC_##SZ##_IN + (COND): {                                                                                 \
         PD_ENTER(e.a);                                                                                                 \
-        if (conditional_test(cpu, (COND)))                                                                             \
-            PD_JUMP_IN(e.c);                                                                                           \
-        PD_NEXT(e.a);                                                                                                  \
+        BCC_BODY(conditional_test(cpu, (COND)), PD_JUMP_IN(e.c), PD_NEXT(e.a));                                        \
     }                                                                                                                  \
     case PDF_BCC_##SZ##_OUT + (COND): {                                                                                \
         PD_ENTER(e.a);                                                                                                 \
-        if (conditional_test(cpu, (COND)))                                                                             \
-            PD_JUMP_PC(e.c);                                                                                           \
-        PD_NEXT(e.a);                                                                                                  \
+        BCC_BODY(conditional_test(cpu, (COND)), PD_JUMP_PC(e.c), PD_NEXT(e.a));                                        \
     }
 #define PD_BCC_ALL(SZ)                                                                                                 \
     PD_BCC_CASES(SZ, 0)                                                                                                \
@@ -902,11 +869,11 @@ top:
             PD_CASE(PDF_CMPM_W + 1, 1, 1, 16, PD_B_CMPM(16, PD_FLM))
             PD_CASE(PDF_CMPM_L, 1, 1, 32, PD_B_CMPM(32, 1))
             PD_CASE(PDF_CMPM_L + 1, 1, 1, 32, PD_B_CMPM(32, PD_FLM))
-            PD_CASE(PDF_EXG_DD, 0, 1, 32, uint32_t _t = PD_R(e.a); PD_R(e.a) = PD_R(e.b); PD_R(e.b) = _t)
-            PD_CASE(PDF_EXG_AA, 0, 1, 32, uint32_t _t = PD_R(e.a); PD_R(e.a) = PD_R(e.b); PD_R(e.b) = _t)
-            PD_CASE(PDF_EXG_DA, 0, 1, 32, uint32_t _t = PD_R(e.a); PD_R(e.a) = PD_R(e.b); PD_R(e.b) = _t)
-            PD_CASE(PDF_ABCD_DD, 0, 1, 8, PD_STD8(e.a, abcd(cpu, (uint8_t)PD_R(e.a), (uint8_t)PD_R(e.b))))
-            PD_CASE(PDF_SBCD_DD, 0, 1, 8, PD_STD8(e.a, sbcd(cpu, (uint8_t)PD_R(e.a), (uint8_t)PD_R(e.b))))
+            PD_CASE(PDF_EXG_DD, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
+            PD_CASE(PDF_EXG_AA, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
+            PD_CASE(PDF_EXG_DA, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
+            PD_CASE(PDF_ABCD_DD, 0, 1, 8, XBCD_BODY(ABCD, PD_R(e.a), PD_R(e.b), PD_STORE_A))
+            PD_CASE(PDF_SBCD_DD, 0, 1, 8, XBCD_BODY(SBCD, PD_R(e.a), PD_R(e.b), PD_STORE_A))
 
             // ---- T0: branches ----
             PD_BCC_ALL(B)
@@ -915,98 +882,66 @@ top:
         case PDF_BSR_W_IN: {
             PD_ENTER(e.a);
             PD_MAT(e.a);
-            PD_PUSH32(cpu->pc); // the return address is the materialized PC
-            PD_JUMP_IN(e.c);
+            CALL_BODY(e.c, cpu->pc, PD_PUSH32, PD_JUMP_IN); // the return address is the materialized PC
         }
         case PDF_BSR_B_OUT:
         case PDF_BSR_W_OUT: {
             PD_ENTER(e.a);
             PD_MAT(e.a);
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(e.c);
+            CALL_BODY(e.c, cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_DBF_IN: {
             PD_ENTER(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_IN(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(0, PD_R(e.b), PD_STORE_B, PD_JUMP_IN(e.c), PD_NEXT(2));
         }
         case PDF_DBF_OUT: {
             PD_ENTER(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_PC(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(0, PD_R(e.b), PD_STORE_B, PD_JUMP_PC(e.c), PD_NEXT(2));
         }
         case PDF_DBCC_IN: {
             PD_ENTER(2);
-            if (conditional_test(cpu, e.a))
-                PD_NEXT(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_IN(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(conditional_test(cpu, e.a), PD_R(e.b), PD_STORE_B, PD_JUMP_IN(e.c), PD_NEXT(2));
         }
         case PDF_DBCC_OUT: {
             PD_ENTER(2);
-            if (conditional_test(cpu, e.a))
-                PD_NEXT(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_PC(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(conditional_test(cpu, e.a), PD_R(e.b), PD_STORE_B, PD_JUMP_PC(e.c), PD_NEXT(2));
         }
         case PDF_JMP_IND: {
             PD_ENTER(1);
-            PD_JUMP_PC(PD_R(e.b));
+            JMP_BODY(PD_R(e.b), PD_JUMP_PC);
         }
         case PDF_JMP_D16: {
             PD_ENTER(2);
-            PD_JUMP_PC(PD_R(e.b) + (uint32_t)(int32_t)e.c);
+            JMP_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, PD_JUMP_PC);
         }
         case PDF_JMP_ABS: {
             PD_ENTER(e.b);
-            PD_JUMP_PC(e.c);
+            JMP_BODY(e.c, PD_JUMP_PC);
         }
         case PDF_JSR_IND: {
             PD_ENTER(1);
             PD_MAT(1);
-            uint32_t _ea = PD_R(e.b);
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(_ea);
+            CALL_BODY(PD_R(e.b), cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_JSR_D16: {
             PD_ENTER(2);
             PD_MAT(2);
-            uint32_t _ea = PD_R(e.b) + (uint32_t)(int32_t)e.c;
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(_ea);
+            CALL_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_JSR_ABS: {
             PD_ENTER(e.b);
             PD_MAT(e.b);
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(e.c);
+            CALL_BODY(e.c, cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_RTS: {
             PD_ENTER(1);
             PD_MAT(1);
-            uint32_t _pc = READ32(PD_SP);
-            PD_SP += 4;
-            PD_JUMP_PC(_pc);
+            RET_BODY(PD_SP, 0, PD_JUMP_PC);
         }
         case PDF_RTD: {
             PD_ENTER(2);
             PD_MAT(2);
-            uint32_t _pc = READ32(PD_SP);
-            PD_SP += 4;
-            PD_SP += (uint32_t)(int32_t)e.c;
-            PD_JUMP_PC(_pc);
+            RET_BODY(PD_SP, (uint32_t)(int32_t)e.c, PD_JUMP_PC);
         }
         case PDF_NOP: {
             PD_ENTER(1);
@@ -1033,34 +968,34 @@ top:
         case PDF_PEA_IND: {
             PD_ENTER(1);
             PD_MAT(1);
-            PD_PUSH32(PD_R(e.b));
+            PEA_BODY(PD_R(e.b), PD_PUSH32);
             PD_NEXT(1);
         }
         case PDF_PEA_D16: {
             PD_ENTER(2);
             PD_MAT(2);
-            PD_PUSH32(PD_R(e.b) + (uint32_t)(int32_t)e.c);
+            PEA_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, PD_PUSH32);
             PD_NEXT(2);
         }
         case PDF_PEA_ABS: {
             PD_ENTER(e.b);
             PD_MAT(e.b);
-            PD_PUSH32(e.c);
+            PEA_BODY(e.c, PD_PUSH32);
             PD_NEXT(e.b);
         }
         case PDF_LEA_IND: {
             PD_ENTER(1);
-            PD_R(e.a) = PD_R(e.b);
+            LEA_BODY(PD_R(e.b), PD_R(e.a));
             PD_NEXT(1);
         }
         case PDF_LEA_D16: {
             PD_ENTER(2);
-            PD_R(e.a) = PD_R(e.b) + (uint32_t)(int32_t)e.c;
+            LEA_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, PD_R(e.a));
             PD_NEXT(2);
         }
         case PDF_LEA_ABS: {
             PD_ENTER(e.b);
-            PD_R(e.a) = e.c;
+            LEA_BODY(e.c, PD_R(e.a));
             PD_NEXT(e.b);
         }
 
@@ -1145,7 +1080,7 @@ top:
             // ---- T0: Scc, traps ----
         case PDF_SCC_D: {
             PD_ENTER(1);
-            PD_STD8(e.a, conditional_test(cpu, e.b) ? 0xFF : 0);
+            SCC_BODY(conditional_test(cpu, e.b), PD_STORE_A);
             PD_NEXT(1);
         }
         case PDF_ATRAP: {

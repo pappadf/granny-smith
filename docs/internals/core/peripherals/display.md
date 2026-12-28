@@ -81,7 +81,10 @@ The consumer reads the flags when it draws, uses the dirty rows, then calls
 watched again. Only the renderer and the headless audit call it; nothing
 else clears the flags. The browser renderer copies only the dirty rows of
 the frame into its slot (`em_video.c`), and skips the copy when nothing is
-dirty.
+dirty. The slot keeps the rows changed since its render thread last took
+it, joined over the publishes in between; the render thread copies and
+uploads only those rows into the frame texture (a new shape, and the first
+frame after a blank, go in full).
 
 ### 3.3 Guest stores into a shown frame
 
@@ -131,8 +134,6 @@ arms it.
 
 ## 7. Known debts
 
-- **The texture upload is still whole-frame.** The renderer uses the dirty
-  rows for its slot copy only.
 - **The Lisa marks every frame**, because its MMU routes stores outside the
   write marks.
 

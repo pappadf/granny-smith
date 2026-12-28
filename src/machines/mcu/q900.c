@@ -212,6 +212,12 @@ static const mcu_board_t q900_board = {
     .scsi96_irq = q900_scsi96_irq, // both 53C96 INTs wire-OR onto VIA2 CB2
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q900_roms[] = {
+    {"420dbff3", 1}, // Quadra 700/900 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q900 = {
     .name = "Macintosh Quadra 900",
     .id = "q900",
@@ -226,6 +232,7 @@ const hw_profile_t machine_q900 = {
     .ram_default = 0x1000000, // 16 MB (a typical well-equipped machine)
     .ram_max = 0x10000000, // 256 MB (sixteen 16 MB SIMMs, four 4-SIMM banks)
     .rom_size = 0x100000, // 1 MB (shared 420DBFF3 image)
+    .roms = q900_roms,
 
     .ram_options = q900_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,

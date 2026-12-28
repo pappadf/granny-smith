@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 // ROM content identity unit tests: the per-kind id and self-check rules, the
-// table of known ROMs, and the Lisa / Macintosh XL two-chip interleave.
+// table of known ROMs, the models a ROM boots as the profiles name them, and
+// the Lisa / Macintosh XL two-chip interleave.
 // Hermetic: synthesises images that carry each kind's checksum fields rather
 // than depending on proprietary ROM files.
 
+#include "machine_profile.h"
 #include "rom.h"
 #include "test_assert.h"
 
@@ -20,6 +22,24 @@
 #define PPC_HALF 0x300000u // end of the 68k half
 #define CI_OFF   0xD000u // ConfigInfo offset planted at 0x300080
 #define M68_SIZE (128 * 1024) // a Plus-sized 68k image
+
+// === A registry of test profiles ============================================
+// rom.c reads the profiles' ROM claims through machine_list; the suite links
+// no machine, so each test installs the profiles it needs.
+
+static const hw_profile_t *const *s_profiles;
+static size_t s_profile_count;
+
+const hw_profile_t *const *machine_list(size_t *out_count) {
+    if (out_count)
+        *out_count = s_profile_count;
+    return s_profiles;
+}
+
+static void use_profiles(const hw_profile_t *const *list, size_t n) {
+    s_profiles = list;
+    s_profile_count = n;
+}
 
 // Big-endian stores that plant checksum fields.
 static void wr_be16(uint8_t *p, uint16_t v) {
@@ -147,12 +167,12 @@ TEST(test_lisa_identity) {
     ASSERT_TRUE(id.reason[0] != 0);
 }
 
-// The two Lisa fixtures' ids are in the table for the right models.
+// The two Lisa fixtures' ids are in the table.
 TEST(test_lisa_rows) {
     const rom_info_t *h = rom_lookup("3f7b", FULL);
     const rom_info_t *xl = rom_lookup("d905", FULL);
-    ASSERT_TRUE(h && strcmp(h->compatible[0], "lisa") == 0);
-    ASSERT_TRUE(xl && strcmp(xl->compatible[0], "macxl") == 0);
+    ASSERT_TRUE(h && strstr(h->family_name, "Lisa"));
+    ASSERT_TRUE(xl && strstr(xl->family_name, "Macintosh XL"));
 }
 
 // A 68k image's id is its header sum; damage changes the verdict, not the id.
@@ -247,16 +267,14 @@ static bool is_hex(const char *s, size_t n) {
     return true;
 }
 
-// Every row's id is well-formed for its size; no two rows share (id, size);
-// supported rows have distinct names; flags and spans are where they belong.
+// Every row's id is well-formed for its size; no two rows share an id;
+// flags and spans are where they belong.
 TEST(test_table_integrity) {
     ASSERT_TRUE(rom_table_count > 100);
-    int supported = 0;
     for (size_t i = 0; i < rom_table_count; i++) {
         const rom_info_t *r = &rom_table[i];
         size_t n = strlen(r->id);
         ASSERT_TRUE(r->family_name && r->family_name[0]);
-        ASSERT_TRUE(r->compatible != NULL);
         if (r->rom_size == FULL)
             ASSERT_TRUE(n == 4 && is_hex(r->id, 4));
         else if (r->rom_size == PPC_SIZE)
@@ -267,40 +285,94 @@ TEST(test_table_integrity) {
             ASSERT_TRUE(r->checksum_span < r->rom_size && r->rom_size != PPC_SIZE);
         if (r->flags & ROM_F_NO_SUM64)
             ASSERT_TRUE(r->rom_size == PPC_SIZE);
-        if (rom_is_supported(r))
-            supported++;
-        for (size_t j = i + 1; j < rom_table_count; j++) {
-            const rom_info_t *o = &rom_table[j];
-            ASSERT_TRUE(!(o->rom_size == r->rom_size && strcmp(o->id, r->id) == 0));
-            if (rom_is_supported(r) && rom_is_supported(o))
-                ASSERT_TRUE(strcmp(o->family_name, r->family_name) != 0);
-        }
+        // A profile names a ROM by its id alone
+        for (size_t j = i + 1; j < rom_table_count; j++)
+            ASSERT_TRUE(strcmp(rom_table[j].id, r->id) != 0);
     }
-    ASSERT_TRUE(supported >= 21);
 }
 
-// Does `a` list a model that `b` also lists?
-static bool share_model(const rom_info_t *a, const rom_info_t *b) {
-    for (const char *const *p = a->compatible; *p; p++)
-        for (const char *const *q = b->compatible; *q; q++)
-            if (strcmp(*p, *q) == 0)
-                return true;
-    return false;
+// Test profiles: three models of the universal ROM, ranked out of registry
+// order, and one model of two Plus ROMs.
+static const profile_rom_t univ_first[] = {
+    {"97221136", 0},
+    {NULL,       0}
+};
+static const profile_rom_t univ_second[] = {
+    {"97221136", 1},
+    {NULL,       0}
+};
+static const profile_rom_t univ_third[] = {
+    {"97221136", 2},
+    {NULL,       0}
+};
+static const profile_rom_t plus_roms[] = {
+    {"4d1eeae1", 0},
+    {"4d1eeee1", 0},
+    {NULL,       0}
+};
+static const hw_profile_t p_third = {.id = "third", .rom_size = 256 * 1024, .roms = univ_third};
+static const hw_profile_t p_first = {.id = "first", .rom_size = 256 * 1024, .roms = univ_first};
+static const hw_profile_t p_second = {.id = "second", .rom_size = 256 * 1024, .roms = univ_second};
+static const hw_profile_t p_plus = {.id = "plus", .rom_size = 128 * 1024, .roms = plus_roms};
+static const hw_profile_t *const s_good[] = {&p_third, &p_plus, &p_first, &p_second};
+
+// A ROM's models are the profiles that name it, by rank, whatever the
+// registry's order; a ROM no profile names boots none.
+TEST(test_models_by_rank) {
+    use_profiles(s_good, 4);
+    const rom_info_t *univ = rom_lookup("97221136", 256 * 1024);
+    const char *m[ROM_MODELS_MAX + 1];
+    ASSERT_TRUE(univ && rom_models(univ, m, ROM_MODELS_MAX + 1) == 3);
+    ASSERT_TRUE(strcmp(m[0], "first") == 0 && strcmp(m[1], "second") == 0 && strcmp(m[2], "third") == 0);
+    ASSERT_TRUE(m[3] == NULL);
+    ASSERT_TRUE(rom_boots_model(univ, "second") && !rom_boots_model(univ, "plus"));
+    ASSERT_TRUE(rom_is_supported(univ));
+    // Fewer slots than models: the count is still all of them
+    ASSERT_TRUE(rom_models(univ, m, 1) == 3 && strcmp(m[0], "first") == 0);
+    const rom_info_t *plus2 = rom_lookup("4d1eeae1", 128 * 1024);
+    ASSERT_TRUE(plus2 && rom_models(plus2, m, ROM_MODELS_MAX + 1) == 1 && strcmp(m[0], "plus") == 0);
+    const rom_info_t *pb100 = rom_lookup("96645f9c", 256 * 1024);
+    ASSERT_TRUE(pb100 && !rom_is_supported(pb100) && rom_models(pb100, m, ROM_MODELS_MAX + 1) == 0);
+    char why[160];
+    ASSERT_TRUE(rom_models_check(why, sizeof why));
 }
 
-// Any two known ROMs that boot a common model carry distinct, non-empty
-// variant labels, so a UI can list every model/ROM pair under its own name.
-TEST(test_variants_tell_shared_models_apart) {
-    for (size_t i = 0; i < rom_table_count; i++) {
-        for (size_t j = i + 1; j < rom_table_count; j++) {
-            const rom_info_t *a = &rom_table[i], *b = &rom_table[j];
-            if (!share_model(a, b))
-                continue;
-            ASSERT_TRUE(a->variant && a->variant[0]);
-            ASSERT_TRUE(b->variant && b->variant[0]);
-            ASSERT_TRUE(strcmp(a->variant, b->variant) != 0);
-        }
-    }
+// The check refuses each kind of broken claim, naming it.
+TEST(test_models_check_refuses) {
+    char why[160];
+    // A ROM the table does not have
+    static const profile_rom_t unknown[] = {
+        {"12345678", 0},
+        {NULL,       0}
+    };
+    static const hw_profile_t p_unknown = {.id = "unknown", .rom_size = 256 * 1024, .roms = unknown};
+    static const hw_profile_t *const l1[] = {&p_unknown};
+    use_profiles(l1, 1);
+    ASSERT_TRUE(!rom_models_check(why, sizeof why) && strstr(why, "not in the table"));
+    // A ROM of another size than the model's
+    static const hw_profile_t p_size = {.id = "size", .rom_size = 512 * 1024, .roms = univ_first};
+    static const hw_profile_t *const l2[] = {&p_size};
+    use_profiles(l2, 1);
+    ASSERT_TRUE(!rom_models_check(why, sizeof why) && strstr(why, "ROM size"));
+    // Ranks with a gap, and ranks repeated
+    static const hw_profile_t *const l3[] = {&p_first, &p_third};
+    use_profiles(l3, 2);
+    ASSERT_TRUE(!rom_models_check(why, sizeof why) && strstr(why, "ranks"));
+    static const hw_profile_t p_again = {.id = "again", .rom_size = 256 * 1024, .roms = univ_first};
+    static const hw_profile_t *const l4[] = {&p_first, &p_again};
+    use_profiles(l4, 2);
+    ASSERT_TRUE(!rom_models_check(why, sizeof why) && strstr(why, "ranks"));
+    // Two ROMs of one model without variant labels to tell them apart
+    static const profile_rom_t unlabelled[] = {
+        {"96645f9c", 0},
+        {"96ca3846", 0},
+        {NULL,       0}
+    };
+    static const hw_profile_t p_unlabelled = {.id = "unlabelled", .rom_size = 256 * 1024, .roms = unlabelled};
+    static const hw_profile_t *const l5[] = {&p_unlabelled};
+    use_profiles(l5, 1);
+    ASSERT_TRUE(!rom_models_check(why, sizeof why) && strstr(why, "variant"));
+    use_profiles(NULL, 0);
 }
 
 // rom_load_lisa_pair produces the same correct image whichever file comes
@@ -361,7 +433,8 @@ int main(void) {
     RUN(test_lookup_other_size);
     RUN(test_not_a_rom);
     RUN(test_table_integrity);
-    RUN(test_variants_tell_shared_models_apart);
+    RUN(test_models_by_rank);
+    RUN(test_models_check_refuses);
     RUN(test_load_pair_order_independent);
     RUN(test_lisa_chip);
     printf("[PASS] All ROM identity tests passed\n");

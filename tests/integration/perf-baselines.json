@@ -1163,6 +1163,22 @@
     "suite-v8/lcii-753-hd": {
       "instr": 342578360,
       "tolerance": 0.2
+    },
+    "pdm-ethertalk-afp/copy": {
+      "instr": 6934983600,
+      "tolerance": 0.2
+    },
+    "suite-pdm/pdm-sound-in-device": {
+      "instr": 8500000,
+      "tolerance": 0.2
+    },
+    "suite-tnt/tnt-sound-in-device": {
+      "instr": 6000000,
+      "tolerance": 0.2
+    },
+    "tnt-ethertalk/chooser": {
+      "instr": 5015000000,
+      "tolerance": 0.2
     }
   }
 }

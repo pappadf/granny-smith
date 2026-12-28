@@ -20,6 +20,7 @@
 #ifndef GS_MACHINES_PDM_H
 #define GS_MACHINES_PDM_H
 
+#include "amic_enet.h" // amic_enet_t, the Ethernet DMA
 #include "ariel.h" // ariel_t, the Ariel CLUT/DAC
 #include "board_io.h" // board_io_t, the island decode engine
 #include "cpuid_page.h" // cpuid_page_t, the machine-ID page
@@ -145,12 +146,9 @@ typedef struct pdm_amic {
     // DMA engine registers
     uint8_t dma_base[4]; // $50F31000-3: window base bytes [31:24]..[7:0]
     pdm_dma_ch_t scsi[2]; // $50F32000/4 addr, $50F32008/9 ctrl
-    pdm_dma_ch_t enet_rx; // $50F32028 (+ head/tail)
-    pdm_dma_ch_t enet_tx; // $50F31C20 (+ two count sets)
     pdm_dma_ch_t floppy; // $50F32060/64/68
     pdm_dma_ch_t scc[4]; // $50F32080/90/A0/B0 (TxA RxA TxB RxB)
-    uint8_t enet_rx_head, enet_rx_tail;
-    uint16_t enet_tx_count[2];
+    amic_enet_regs_t enet; // Ethernet receive ring and transmit sets (amic_enet.h)
     uint16_t dma_berr_en, dma_berr_flag; // $50F32100/2 (inert)
     // Sound block $50F14000 (registers; engine + codec model in awacs.c)
     uint8_t snd[0x20];
@@ -161,6 +159,7 @@ typedef struct pdm_amic {
     uint8_t vid_test; // $50F28003
     ariel_t ariel; // the Ariel CLUT/DAC (runtime/ariel.h): sequencer, control, key, table
     uint8_t snd_out_buf; // sound-out ping-pong: next buffer to complete (0/1)
+    uint8_t snd_in_buf; // sound-in ping-pong: next buffer to fill (0/1)
     pdm_via2_t via2;
     // AWACS codec register shadows (write-only on hardware, loaded through
     // the $40/hi/lo/$C0 command-port handshake; awacs.c).  Only 0/1/2/4 are
@@ -177,8 +176,9 @@ typedef struct pdm_amic {
     // The infrastructure it reaches: the scheduler its engines run on, the
     // CPU whose external interrupt it drives, the clock its raster counts.
     struct scheduler *sched;
-    sched_event_t ev_vbl, ev_scsi_pump, ev_scc_tx_a, ev_scc_tx_b, ev_scc_rx_a, ev_scc_rx_b,
-        ev_sndout; // its event types (scheduler handles)
+    sched_event_t ev_vbl, ev_scsi_pump, ev_scc_tx_a, ev_scc_tx_b, ev_scc_rx_a, ev_scc_rx_b, ev_sndout, ev_sndin,
+        ev_enet_rx,
+        ev_enet_tx; // its event types (scheduler handles)
     struct ppc *cpu;
     uint32_t cpu_hz;
     uint8_t slot_irq_bits; // the pseudo-VIA2 slot-bank bits the board's slot lines occupy
@@ -194,6 +194,11 @@ typedef struct pdm_amic {
     swim3_t *swim3;
     struct pdm_video *video;
     struct pdm_awacs *awacs;
+    // The MACE in Curio and the Ethernet DMA between it and the window; the
+    // AppleTalk network its AAUI port is cabled to (NULL: no cable).
+    struct mace *mace;
+    amic_enet_t enet_dma;
+    struct atalk_conn *atalk;
     // Its island decode: the range table bound to its VIA and SCC.  Host
     // pointers, built at construction and in connect, never checkpointed.
     board_io_t io;
@@ -248,6 +253,10 @@ extern const struct nubus_slot_decl pdm_nubus_slots_bcd[];
 // 8 MB soldered + four SIMM pairs, carved into fixed-window banks of
 // {2,8,32} MB: every total the pairs make, up to 264 MB (pm8100.c).
 extern const uint32_t pm8100_ram_options_kb[];
+// Its two SCSI buses: the fast internal bus (the hard disk) and the Curio
+// bus (the CD-ROM drive, the external connector) -- pm8100.c.
+extern const storage_bus_decl_t pm8100_storage[];
+extern const storage_device_decl_t pm8100_default_storage[];
 // The board facts: a 40 MHz bus, eight fixed-window SIMM banks, and the
 // discrete 53CF96 on the fast internal bus (island +$11000, DMA channel B).
 #define PDM_8100_BOARD_COMMON                                                                                          \
@@ -260,10 +269,9 @@ extern const uint32_t pm8100_ram_options_kb[];
 #define PDM_8100_PROFILE_COMMON                                                                                        \
     .cpu_model = CPU_MODEL_PPC601, .mmu_kind = MMU_PPC_601, .address_bits = 32, .ram_default = 0x2000000,              \
     .ram_max = 0x10800000, .rom_size = 0x400000, .ram_options = pm8100_ram_options_kb,                                 \
-    .floppy_slots = mac_floppy_slots_1hd, .floppy_path = "machine.board.amic.floppy",                                  \
-    .storage = pdm_storage_scsi_cd_bay, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,             \
-    .cdrom_drive = &scsi_cd_drive_applecd_300i_plus, .builtin_video = &pdm_builtin_video, .pram = &pram_defaults_pdm,  \
-    .family = &pdm_family.ops
+    .floppy_slots = mac_floppy_slots_1hd, .floppy_path = "machine.board.amic.floppy", .storage = pm8100_storage,       \
+    .default_storage = pm8100_default_storage, .appletalk = true, .cdrom_drive = &scsi_cd_drive_applecd_300i_plus,     \
+    .builtin_video = &pdm_builtin_video, .pram = &pram_defaults_pdm, .family = &pdm_family.ops
 
 // === Video presentation state (ariel.c) =====================================
 // Everything here is DERIVED from the amic register file (vid_mode/vid_depth/
@@ -329,12 +337,15 @@ typedef struct pdm_bart {
 
 // === The board ==============================================================
 
-// The AWACS sound engine's host side (awacs.c): the staging buffer and the
-// machine.board.amic.sound node.  Its registers are the AMIC's, which it
-// reaches through `amic` (joined by the AMIC's connect).
+// The AWACS sound engine's host side (awacs.c): the staging buffers, the
+// machine.board.amic.sound node and its audio-in source.  Its registers are
+// the AMIC's, which it reaches through `amic` (joined by the AMIC's
+// connect).
 typedef struct pdm_awacs {
-    int16_t *stage; // one half-buffer of staged stereo samples
+    int16_t *stage; // one output half-buffer of staged stereo samples
+    int16_t *in_stage; // one input half-buffer
     struct object *object; // the sound node
+    struct audio_in_source *ain; // the microphone source (machine.board.amic.sound.audioin)
     const pdm_amic_t *amic;
 } pdm_awacs_t;
 

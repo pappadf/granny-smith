@@ -223,6 +223,34 @@ describe('cards and displays', () => {
     expect(mc.freeSlotsFor(p, doc, 'mdc_8_24').map((s) => s.id)).toEqual(['nubus_e']);
   });
 
+  it('a slot an option adds exists only with that option, and its card goes with it', () => {
+    // The Centris 660AV's NuBus adapter, modelled on the IIci's tree: slot
+    // $E exists only while the adapter option is installed.
+    const p = profile('iici');
+    p.options = [
+      ...p.options,
+      {
+        id: 'nubus_adapter',
+        label: 'NuBus adapter card',
+        kind: 'choice',
+        values: [
+          { id: 'none', label: 'None' },
+          { id: 'installed', label: 'Installed' },
+        ],
+        default: 'none',
+      },
+    ];
+    p.slots[2].requires = { option: 'nubus_adapter', value: 'installed' };
+    let doc = mc.defaultDocument(p);
+    expect(mc.freeSlotsFor(p, doc, 'mdc_8_24').map((s) => s.id)).toEqual(['nubus_c', 'nubus_d']);
+    doc = mc.setOption(p, doc, 'nubus_adapter', 'installed');
+    doc = mc.addCard(p, doc, 'mdc_8_24', 'nubus_e');
+    expect(doc.cards.map((c) => c.slot)).toEqual(['nubus_e']);
+    doc = mc.setOption(p, doc, 'nubus_adapter', 'none');
+    expect(doc.cards).toEqual([]);
+    expect(doc.displays.nubus_e).toBeUndefined();
+  });
+
   it('removing the connected card moves the monitor to the first remaining device', () => {
     const p = profile('iici');
     let doc = mc.addCard(p, mc.defaultDocument(p), 'mdc_8_24');

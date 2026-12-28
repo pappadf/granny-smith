@@ -184,13 +184,30 @@ its predecessor's straps: the 7300 and 7600 the 7500's, the 8600 the
 
 ### 3.7 Ethernet
 
-The MACE at Grand Central `+$11000` (Macintosh boards only) is the shared
-Curio core ([mace.md](../../core/peripherals/mace.md)), wired by
-`tnt_mace.c` to DBDMA channels 2/3 and Grand Central source 14 with no
-wire behind it: a frame on channel 2 completes as a good transmission and
-goes nowhere, and nothing is received. Drivers that transmit as soon as the
-interface comes up (Open Firmware, MkLinux, Rhapsody) see a working
-interface.
+The MACE at Grand Central `+$11000` is the shared Curio core
+([mace.md](../../core/peripherals/mace.md)), wired by `tnt_mace.c` to DBDMA
+channels 2/3 and Grand Central source 14, its AAUI port cabled to the
+AppleTalk network's EtherTalk port as on the AV, PDM and G3 boards (the
+cable is unplugged before the core is freed).
+
+- **Transmit**: channel 2's bytes are the core's FIFO-direct transmit, the
+  OUTPUT_LAST its EOF; s5 is XMTSV, which Rhapsody DR2's driver waits on.
+- **Receive**: channel 3 reads the FIFO location as a stream
+  (`mace_rx_stream`): the frame (FCS included unless stripped), then its
+  four status bytes RFS0-RFS3, and the frame's end completes the INPUT_LAST
+  early (`in_end`), so the residual count locates the status at the
+  buffer's end, where the Linux and Darwin drivers read the length.  A
+  frame reaches the channel one wire time after it arrives (10 Mb/s plus
+  the gap), through the `rx` event of the MACE's class, never inside the
+  call that queued it (a loopback frame is queued from channel 2's
+  OUTPUT_LAST).  With no descriptor ready the frame waits in the MACE.
+- **The address PROM** at `+$19000` (Grand Central's device 9) holds
+  Apple's layout on every board (`tnt_eprom_fill`): the address, `$AA`, its
+  inverted checksum, the address inverted, `$55`, its checksum.  On the
+  Network Servers the GBUS decodes the window (the MP doorbell shares the
+  chip select); on the Macintosh boards Grand Central does.  Mac OS's
+  Ethernet driver fails its open ("An error occurred attempting to use
+  Ethernet") without it.
 
 ## 4. Object-model / shell surface
 
@@ -231,7 +248,6 @@ the machine, not the process (§3.5 of [grand_central.md](grand_central.md)).
 - The 604e (PVR `$0009`, HID1) and the 9600's second processor are not
   modelled (§3.6).
 - No AV hardware (Plan B video-in, Sixty6).
-- The MACE has no wire (§3.7).
 - Undriven interrupt sources are marked "not modelled" at their definitions
   in `tnt.h` (`TNT_INT_AWACS`, `ANS_INT_ERROR`).
 

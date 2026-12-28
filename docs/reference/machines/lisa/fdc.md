@@ -302,7 +302,7 @@ range-check them: an out-of-range value sends the 6504 astray [4] (`VAR`).
 
 The ROM id at $FCC031 is load-bearing beyond the controller: the boot ROM and
 the OS both read it to identify the I/O board and choose the Twiggy or Sony
-driver — a zeroed byte is read as a Lisa 1 ([lisa.md](lisa.md) §16.2).
+driver — a zeroed byte is read as a Lisa 1 ([lisa.md](lisa.md) §15.2).
 
 ### 2.4 Status block ($C041–$C05F)
 
@@ -488,7 +488,7 @@ does not result in a DTACK/ acknowledgement signal. The access cycle hangs,
 waiting for this signal until the bus timeout on the processor board triggers
 and the BERR/ signal is generated" [1] §6.2.2. (The processor board's AS/-based
 timeout is the Lisa's general 30–300 µs bus watchdog — [lisa.md](lisa.md)
-§7.4.) The firmware asserts DIS as late as possible before a transfer routine
+§6.4.) The firmware asserts DIS as late as possible before a transfer routine
 ("disable address at last possible moment") and deasserts it the moment the
 routine exits, also clearing the busy line for the host [4] (`Rwts7`).
 
@@ -538,7 +538,7 @@ FDIR reaches the 68000 by two parallel paths [1] §6.2.6 p. 6-12:
   at **IPL 1**, shared with the parallel-port hard disk and the video
   vertical-retrace — the level-1 handler must poll the floppy status byte
   $C05F, the parallel VIA's IFR and the Status Register's retrace bit to find
-  the source ([lisa.md](lisa.md) §7.1, §12).
+  the source ([lisa.md](lisa.md) §6.1, §11).
 
 A second housekeeping line, **DSKDIAG** ("the Disk Diagnostic line… indicates
 that the controller is performing disk diagnostics" [1] §6.2.6), is the
@@ -826,7 +826,7 @@ Putting the pieces of §3.4 into the sequence every host performs:
    (~200 µs timeout in the boot ROM, which treats a stuck line as an error)
    [3] (`CLRFDIR`).
 3. **Issue** a command and wait for FDIR to rise — polling PB4 [3] [6] or
-   blocking on the IPL-1 autovector ([lisa.md](lisa.md) §7.1); the boot ROM's
+   blocking on the IPL-1 autovector ([lisa.md](lisa.md) §6.1); the boot ROM's
    timeouts are 15 s for command acceptance, 2 minutes for FDIR, 15 s for
    eject [3] (`CMDTIME`, `FDIRTIME`, `EJCTTIME`).
 4. **Read** ERRSTAT at $FCC011, and the error counters if the error is
@@ -844,7 +844,7 @@ in", with the top drive's nibble reserved ("only one drive") [6]
 
 The Boot ROM's floppy path [3], for a Sony-based machine (SYSTYPE ≠ Lisa 1 —
 the ROM reads the controller ROM id at $FCC031 to decide, [lisa.md](lisa.md)
-§16.2):
+§15.2):
 
 1. **Select the boot device** from parameter memory's device code; the
    default boot is the lower drive (drive $80) [3] (`DVCECHK`, `TWIG2`).
@@ -937,7 +937,7 @@ shipped programs above:
    enters the idle loop [4] (`Restart`).
 2. The 68000 self-test reads the ROM id ($FCC031) and displays the pairing
    (H/88 on a Macintosh XL) [2]; machine type is derived from the same byte
-   [lisa.md](lisa.md) §16.2.
+   [lisa.md](lisa.md) §15.2.
 3. Boot attempt on drive $80: enable → clear → read block 0 → header check →
    jump to $20000 [3].
 4. With no disk: the insert-disk icon, a two-minute FDIR wait; on insertion
@@ -951,7 +951,7 @@ shipped programs above:
    FDIR, the level-1 handler reads IST, echoes the clear mask, decodes the
    bottom-drive nibble, and completes the request; the OS scheduler idles in
    a halted-processor state that the floppy interrupt is one of the wake
-   sources for [6] ([lisa.md](lisa.md) §7.1 records this interplay).
+   sources for [6] ([lisa.md](lisa.md) §6.1 records this interplay).
 7. On eject (software UNCLAMP — the Sony drive has no eject button), the
    controller runs the drive's auto-eject (~750 ms), drops the clamped flag
    and interrupts; the OS field treats it as a disk-removal event [4]

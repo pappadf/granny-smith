@@ -778,7 +778,16 @@ static void hr_build_connect(struct object *self, config_t *cfg) {
     gos_bmac_connect(hr);
 }
 
-OBJECT_DESTROY_WITH(hr_build_destroy, void, free)
+// Its config header goes off Grackle's bus before the block that holds it is
+// freed: Grackle is Heathrow's parent, destroyed after it, and its bus would
+// otherwise still name a device in freed memory.
+static void hr_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    gos_heathrow_t *hr = state;
+    if (hr->dev.bus)
+        pci_bus_remove_device(hr->dev.bus, &hr->dev);
+    free(hr);
+}
 
 static const object_build_ops_t hr_build = {.children = hr_build_children,
                                             .construct = hr_build_construct,

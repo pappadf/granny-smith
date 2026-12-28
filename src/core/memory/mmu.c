@@ -633,9 +633,10 @@ static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bo
     // physical array is sized by the page table like the logical one, so a
     // physical page past it cannot be watched (and must not be indexed).
     uint32_t phys_index = physical_page >> MEM_PAGE_SHIFT;
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[page_index])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[page_index])
         return;
-    if (g_mem_logpoint_phys_page_count && phys_index < g_page_count && g_mem_logpoint_phys_page_count[phys_index])
+    if (g_mem_active.logpoint_phys_page_count && phys_index < g_page_count &&
+        g_mem_active.logpoint_phys_page_count[phys_index])
         return;
 
     bool host_writable;

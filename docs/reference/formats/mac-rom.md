@@ -40,7 +40,7 @@ Apple Network Server ROM carries the same version and release (`$077D`,
 its version.
 
 The Lisa boot ROM does not follow this layout (§5; the machine's own page is
-[lisa.md](../machines/lisa/lisa.md) §16).
+[lisa.md](../machines/lisa/lisa.md) §15).
 
 ## 3. The 68k checksum
 

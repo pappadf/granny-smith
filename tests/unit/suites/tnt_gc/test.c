@@ -42,9 +42,11 @@
 #include "scsi_mesh.h"
 #include "tnt.h"
 
+#include "audio_in.h"
 #include "test_assert.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 // ============================================================================
@@ -78,10 +80,18 @@ pci_device_t *pci_slot_device(config_t *cfg, int slot) {
     (void)slot;
     return NULL;
 }
+// The bus's seats as add/remove leave them (test_destroy_unseats_config_presence)
+static pci_device_t *s_seated[32]; // pci.c's PCI_MAX_DEVICES
 void pci_bus_add_device(pci_bus_t *bus, pci_device_t *dev, int device_num) {
-    (void)bus;
-    (void)dev;
-    (void)device_num;
+    dev->bus = bus;
+    dev->device_num = device_num;
+    s_seated[device_num] = dev;
+}
+void pci_bus_remove_device(pci_bus_t *bus, pci_device_t *dev) {
+    ASSERT_TRUE(dev->bus == bus);
+    ASSERT_TRUE(s_seated[dev->device_num] == dev);
+    s_seated[dev->device_num] = NULL;
+    dev->bus = NULL;
 }
 void pci_device_part(struct config *cfg, checkpoint_t *cp, pci_device_t *dev, const char *name) {
     (void)cfg, (void)cp, (void)dev, (void)name;
@@ -230,6 +240,16 @@ void scheduler_forget_source(struct scheduler *restrict s, void *source) {
 }
 
 // --- MACE (machines/tnt/tnt_mace.c); the island dispatch references it ---
+void tnt_mace_unplug(void) {}
+// The sound cell's audio-in source (macio.c's block): not under test here
+const class_desc_t audio_in_class = {.name = "audio_in"};
+const uint64_t audio_in_source_saved_size = 0;
+void audio_in_source_checkpoint(const struct audio_in_source *src, struct checkpoint *cp) {
+    (void)src, (void)cp;
+}
+void audio_in_source_load(struct audio_in_source *src, struct checkpoint *cp) {
+    (void)src, (void)cp;
+}
 uint8_t tnt_mace_read(tnt_gc_t *gc, uint32_t off) {
     (void)gc;
     (void)off;
@@ -848,6 +868,22 @@ TEST(test_board_guards) {
     s_board.has_gbus = false;
 }
 
+// Grand Central's destroy takes its device-16 config presence off Bandit
+// 1's bus before freeing the block that holds it.  The bridge is its parent
+// and is destroyed after it; a bus still naming the freed device had
+// pci_bus_delete write into freed memory on every TNT reboot and quit,
+// which corrupted the heap ("corrupted size vs. prev_size").
+TEST(test_destroy_unseats_config_presence) {
+    static uint8_t bus_storage[64]; // stands for Bandit 1's bus (opaque here)
+    pci_bus_t *bus = (pci_bus_t *)bus_storage;
+    tnt_gc_t *gc = calloc(1, sizeof(*gc));
+    ASSERT_TRUE(gc != NULL);
+    tnt_gc_pci_attach(gc, bus);
+    ASSERT_TRUE(s_seated[16] == &gc->dev);
+    tnt_gc_class.build->destroy(gc, &s_cfg);
+    ASSERT_TRUE(s_seated[16] == NULL);
+}
+
 int main(void) {
     RUN(test_mklinux_init_and_ack);
     RUN(test_mode0_pulse_w1c);
@@ -860,5 +896,6 @@ int main(void) {
     RUN(test_dbdma_island_routing);
     RUN(test_escc_aperture_decodes_channel_regs_only);
     RUN(test_board_guards);
+    RUN(test_destroy_unseats_config_presence);
     return 0;
 }

@@ -104,6 +104,12 @@ static const mcu_board_t q700_board = {
     .wire = q700_wire,
 };
 
+// The ROMs the model boots: content id, rank (profile_rom_t).
+static const profile_rom_t q700_roms[] = {
+    {"420dbff3", 0}, // Quadra 700/900 ROM
+    {NULL,       0},
+};
+
 const hw_profile_t machine_q700 = {
     .name = "Macintosh Quadra 700",
     .id = "q700",
@@ -118,6 +124,7 @@ const hw_profile_t machine_q700 = {
     .ram_default = 0x1400000, // 20 MB (a typical well-equipped machine)
     .ram_max = 0x4400000, // 68 MB (4 MB soldered + 4x16 MB SIMMs)
     .rom_size = 0x100000, // 1 MB
+    .roms = q700_roms,
 
     .ram_options = q700_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,

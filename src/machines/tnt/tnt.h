@@ -398,6 +398,13 @@ typedef struct tnt_bandit {
 #define TNT_MAX_BRIDGES 3 // Bandit 1, Bandit 2, Chaos
 
 // === Grand Central state (grand_central.c) ==================================
+
+// The Ethernet address PROM, Grand Central's device 9 at +$19000: sixteen
+// cells on $10 centres in Apple's layout -- the address, $AA, its inverted
+// checksum, the address inverted, $55, its checksum.  One fixed address on
+// every board (a guest keys records on it, so it never varies).
+#define TNT_EPROM_CELLS 16
+void tnt_eprom_fill(uint8_t cells[TNT_EPROM_CELLS]);
 // The interrupt block at +$20..$2C (LE), BoxID, and the banked NVRAM.
 #define TNT_NVRAM_SIZE 0x2000u // 8 KB: 256 banks of 32 bytes
 
@@ -420,6 +427,8 @@ typedef struct tnt_gc {
     // and the Network Server's GBUS and LCD.
     struct mace *mace; // the Ethernet controller (every board)
     uint32_t mace_tx_bytes; // bytes of the frame in flight on channel 2 (diagnostic, not saved)
+    sched_event_t mace_ev_rx; // a received frame's arrival (its source the MACE)
+    uint8_t eprom[TNT_EPROM_CELLS]; // the Ethernet address PROM (device 9) on the Macintosh boards
     struct scsi_53c96 *scsi96;
     tnt_gbus_t *gbus; // NULL on the Macintosh boards
     tnt_lcd_t *lcd;
@@ -727,12 +736,13 @@ void tnt_bandit_claim_memory(tnt_board_t *b);
 
 // === tnt_mace.c =============================================================
 // The MACE Ethernet: Grand Central +$11000 on $10 centres, interrupt 14,
-// transmit on DBDMA channel 2 and receive on channel 3, no wire behind it
-// (transmitted frames complete and vanish; nothing is received).  connect
-// wires the core (an object of its own) to its interrupt and attaches the
-// two channel ports.
+// transmit on DBDMA channel 2 and receive on channel 3, the AAUI port cabled
+// to the AppleTalk network.  connect wires the core (an object of its own)
+// to its interrupt, the two channel ports and the cable; the core's destroy
+// (tnt_mace_unplug) unplugs the cable first.
 void tnt_mace_connect(tnt_gc_t *gc);
 void tnt_mace_reset(tnt_gc_t *gc);
+void tnt_mace_unplug(void);
 uint8_t tnt_mace_read(tnt_gc_t *gc, uint32_t off); // off from +$11000
 uint8_t tnt_mace_peek(tnt_gc_t *gc, uint32_t off); // no read-to-clear
 void tnt_mace_write(tnt_gc_t *gc, uint32_t off, uint8_t value);

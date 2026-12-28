@@ -2,14 +2,14 @@
 // Copyright (c) pappadf
 
 // lisa_fdc.c
-// Apple Lisa intelligent floppy controller. See lisa_fdc.h and docs/reference/machines/lisa/lisa.md §13.
+// Apple Lisa intelligent floppy controller. See lisa_fdc.h and docs/reference/machines/lisa/lisa.md §12.
 //
 // Behavioural model: the 6504A coprocessor is represented by its 1 KB shared
 // RAM plus a synchronous command engine.  When the 68000 writes the command-
 // issue register (byte 0), the engine reads the command block, services it with
 // disk_read_data / disk_write_data against the image_t, fills the data buffer,
 // sets the status byte, and raises FDIR.  No GCR cell modelling — the
-// controller returns logical 512-byte sectors (docs/reference/machines/lisa/lisa.md §13).
+// controller returns logical 512-byte sectors (docs/reference/machines/lisa/lisa.md §12).
 
 #include "lisa_fdc.h"
 
@@ -30,7 +30,7 @@ LOG_CLASS(lisa_fdc, .role = "floppy_controller");
 
 #define FDC_RAM_BYTES 1024 // controller RAM addressable by the 68000 (odd bytes)
 
-// Command-block byte indices within the shared RAM (docs/reference/machines/lisa/lisa.md §13.2; offsets
+// Command-block byte indices within the shared RAM (docs/reference/machines/lisa/lisa.md §12.2; offsets
 // in the source are address-space, halved here to RAM byte indices).
 #define FDC_CMDREG   0 // command-issue register
 #define FDC_RWTS     1 // RWTS sub-command (CMD)
@@ -84,7 +84,7 @@ LOG_CLASS(lisa_fdc, .role = "floppy_controller");
 #define LISA_DC42_NAME        "-not a Macintosh disk-"
 #define LISA_DC42_FORMAT_400K 0x02
 
-// Command-issue values (docs/reference/machines/lisa/lisa.md §13.1).
+// Command-issue values (docs/reference/machines/lisa/lisa.md §12.1).
 #define CMD_NULL     0x80 // null / handshake command
 #define CMD_EXEC     0x81 // execute the RWTS command
 #define CMD_SEEK     0x83 // seek
@@ -136,7 +136,7 @@ static const uint8_t rwts_tests[RWTS_MAX + 1] = {
 // interrupt/drain handler reads them, and CLRSTAT ($85) clears them.  (The disk
 // stays physically attached via fdc->image regardless — reads don't depend on
 // these bits.)  MacWorks' startup drains events until ($C05F & $77) == 0, so a
-// persistently-set "present" bit here would loop forever (docs/reference/machines/lisa/lisa.md §13.3).
+// persistently-set "present" bit here would loop forever (docs/reference/machines/lisa/lisa.md §12.3).
 #define DRVSTAT_OR1       0x08 // OR of bits 0-2 (drive 0, the upper drive)
 #define DRVSTAT_DISKIN2   0x10 // drive 80 (the lower; the Lisa 2's Sony) disk-inserted
 #define DRVSTAT_COMPLETE2 0x40 // drive 80 RWTS complete
@@ -582,7 +582,7 @@ image_t *lisa_fdc_image(const lisa_fdc_t *fdc) {
 //
 // The Lisa's parameter memory (boot volume + device-configuration table + UI
 // settings, 64 bytes = 32 words) lives at $FCC181 in the controller's shared
-// RAM and is battery/standby-backed on real hardware (docs/reference/machines/lisa/lisa.md §13.4).  Our
+// RAM and is battery/standby-backed on real hardware (docs/reference/machines/lisa/lisa.md §12.4).  Our
 // fdc->ram is volatile, so the OS's installed configuration (e.g. a ProFile
 // added to the device table at clean shutdown) is lost across launches.  These
 // save/load the 64-byte PM region to a host file, modelling the battery backup

@@ -85,6 +85,7 @@ echo "core-layering: OK — no path fabrication in the ROM/vROM loader areas"
 ALLOWED_EXTERNAL_CLASSES="
 adb_transceiver_class
 atalk_link_class
+audio_in_class
 av_civic_class
 av_dsp_class
 av_new_age_class

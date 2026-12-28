@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // cops.c
-// Apple Lisa COPS microcontroller. See cops.h and docs/reference/machines/lisa/lisa.md §11.
+// Apple Lisa COPS microcontroller. See cops.h and docs/reference/machines/lisa/lisa.md §10.
 //
 // The model is built on the host↔COPS handshake (it acts only on VIA1 pin
 // traffic — port-A jam, CRDY, CA1, PB0 reset) and emits the power-up
@@ -24,12 +24,12 @@
 
 LOG_CLASS(cops, .role = "input_controller");
 
-// VIA1 line assignments (docs/reference/machines/lisa/lisa.md §10.1, §11).
+// VIA1 line assignments (docs/reference/machines/lisa/lisa.md §9.1, §10).
 #define COPS_CRDY_PIN  6 // VIA1 PB6: COPS-driven ready line
 #define COPS_RESET_PIN 0 // VIA1 PB0: host-driven keyboard reset (active low)
 #define IFR_CA1_BIT    0x02 // VIA1 IFR bit 1: port-A data-available (CA1)
 
-// Reset/status response codes (docs/reference/machines/lisa/lisa.md §11.2).
+// Reset/status response codes (docs/reference/machines/lisa/lisa.md §10.2).
 #define COPS_RSTCODE    0x80 // reset lead-in byte
 #define COPS_KBD_ID     0x3F // final-US keyboard layout id (≤ $DF ⇒ "connected")
 #define COPS_PWROFF     0xFB // soft power-off switch pressed (status response)
@@ -40,7 +40,7 @@ LOG_CLASS(cops, .role = "input_controller");
 #define COPS_BTN_UP   0x06
 
 // Accumulated mouse movement clamps to the signed-byte report range
-// (lisa.md §11.4).  This was a function-like macro that evaluated its argument
+// (lisa.md §10.4).  This was a function-like macro that evaluated its argument
 // three times; the shared input_clamp_delta() in host_input.h replaced it.
 #define COPS_DELTA_MAX 127
 
@@ -107,7 +107,7 @@ LOG_CLASS(cops, .role = "input_controller");
 //     byte 5:  s t      second units, tenths
 //
 // year 1 + day 3 + hh 2 + mm 2 + ss 2 + tenths 1 = eleven digits, and
-// lisa.md §11.5 independently says "1/10 second with a 16-year span".
+// lisa.md §10.5 independently says "1/10 second with a 16-year span".
 //
 // THE YEAR NIBBLE IS ANCHORED AT 1980.  Four bits give 1980..1995, and the
 // Office System enforces a floor of 1981, so 1981..1995 is the usable range.
@@ -496,7 +496,7 @@ void cops_soft_power_off(cops_t *c) {
     if (!c)
         return;
     // The soft power-off switch is reported like a reset/status response: the
-    // $80 lead-in byte followed by the $FB code (docs/reference/machines/lisa/lisa.md §11.2).
+    // $80 lead-in byte followed by the $FB code (docs/reference/machines/lisa/lisa.md §10.2).
     const uint8_t pwroff[2] = {COPS_RSTCODE, COPS_PWROFF};
     fifo_push_msg(c, pwroff, 2);
     cops_kick_pump(c);
@@ -563,7 +563,7 @@ static void cops_mode(cops_t *c, uint8_t cmd) {
     }
 }
 
-// Process a command byte jammed by the host (docs/reference/machines/lisa/lisa.md §11.1).
+// Process a command byte jammed by the host (docs/reference/machines/lisa/lisa.md §10.1).
 static void cops_command(cops_t *c, uint8_t cmd) {
     if (cmd == 0x00) {
         c->port_on = true; // turn I/O port on

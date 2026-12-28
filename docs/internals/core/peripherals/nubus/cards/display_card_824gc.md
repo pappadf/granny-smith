@@ -40,7 +40,7 @@ with the 8•24.
 | File | Holds |
 |---|---|
 | `src/core/peripherals/nubus/cards/display_card_824gc.c`, `.h`, `_priv.h` | the card: address map, monitors, bring-up, the RPC transport, the `gc` view, checkpoint |
-| `src/core/peripherals/nubus/cards/display_card_824gc_qd.c`, `_qd.h` | the drawing engine: the DrawMultiObject interpreter, rasterizers, region clip, the pixel cores |
+| `src/core/peripherals/nubus/cards/display_card_824gc_qd.c`, `_qd.h` | the drawing engine: the DrawMultiObject interpreter, rasterizers, region clip, the pixel cores, the engine's life and checkpoint |
 | `src/core/peripherals/nubus/cards/display_card_824gc_blit.c` | func `$15` (StretchBits) |
 | `src/core/peripherals/nubus/cards/display_card_824gc_text.c` | text, func `$30` (ops `$67`/`$06`) |
 | `src/core/peripherals/nubus/cards/jmfb_family.c` | the JMFB display chip |
@@ -134,6 +134,15 @@ pattern over a fully drawable run take a fast path (`gc_span_fast`): the row
 is eight pixel values repeated, a `memset` for a solid colour at 8 bpp.
 Font and region records are fetched from guest memory in blocks.
 
+The engine's state is its own `gc824_qd_t` (`_priv.h`), apart from the
+card's, in one part per piece of the engine: `draw` (what the state opcodes
+set: patterns, transfer mode, colours, pen), `port` (the accepted port and
+its origin), `clip` (the clip and vis regions and the drawable mask built
+from them), `text` (the font and width-table caches and the current font),
+`pixpats` (the PixPat cache) and the blit's mask. The card shell starts and
+frees it (`gc824_qd_init`, `gc824_qd_free`) and checkpoints it through the
+engine (`gc824_qd_save`, `gc824_qd_restore`).
+
 ## 4. Object-model / shell surface
 
 The card is a NuBus card node, `machine.nubus.slot[N].card`. Its kind
@@ -150,12 +159,15 @@ declares one advanced view, `gc` (label "GC Accelerator"):
 
 ## 5. Checkpointing
 
-One plain-data range (field order is the format), the display head, VRAM,
-SRAM, DRAM, the register window's non-zero pages, the font, width-table and
-PixPat caches, and the clip and vis regions. The save records which buffer
-the display scans and at what offset (`scan_store`, `scan_offset`), and which
-cache entries are current (`cur_wt_idx`, `cur_strike_idx`); the restore
-rebinds the descriptor and the current-font pointers from them. The slot's
+The card's plain-data range (field order is the format), the display head,
+VRAM, SRAM, DRAM and the register window's non-zero pages; then the
+engine's: its `draw` and `port` parts, the clip and vis regions, the font,
+width-table and PixPat caches (each PixPat with its tile size and format)
+and the draw count. Every scalar in both has a fixed width. The save
+records which buffer the display scans and at what offset (`scan_store`,
+`scan_offset`), and which cache entries hold the current font and width
+table; the restore rebinds the descriptor and the current-font pointers
+from them, and rebuilds the drawable mask from the regions. The slot's
 interrupt line rides the card's block (`card_slot_save_irq`).
 
 ## 6. Testing

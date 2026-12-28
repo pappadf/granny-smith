@@ -503,7 +503,11 @@ static inline int quick_data(uint16_t op) {
         cpu->a[(opcode >> 9) & 7] = xbcd_ax_save_;                                                                     \
     }
 
-#define XBCD_DY_DX(op) STORE_DN(8, opcode >> 9 & 7, op(DX, DY));
+// ABCD / SBCD Dy,Dx, shared with the predecoded executor: OP the BCD
+// operation (ABCD / SBCD), DST and SRC the registers, STORE(bits, v) the
+// destination's byte.
+#define XBCD_BODY(OP, DST, SRC, STORE) STORE(8, OP((uint8_t)(DST), (uint8_t)(SRC)))
+#define XBCD_DY_DX(op)                 XBCD_BODY(op, DX, DY, STORE_DX_REG);
 
 // Shared helpers for logical instructions that combine Dn with an effective address
 #define LOGICAL_EA_DN(bits, op, modes)                                                                                 \
@@ -522,10 +526,11 @@ static inline int quick_data(uint16_t op) {
     LOAD_EA_WITH_UPDATE(16, src);                                                                                      \
     MUL_W_BODY(type, src, DX, 1);
 
-#define EXG(rx, ry)                                                                                                    \
-    uint32_t tmp = rx;                                                                                                 \
-    rx = ry;                                                                                                           \
-    ry = tmp;
+// EXG, shared with the predecoded executor: RX and RY the two registers.
+#define EXG_BODY(RX, RY)                                                                                               \
+    uint32_t _exg = (RX);                                                                                              \
+    RX = (RY);                                                                                                         \
+    RY = _exg;
 
 #define SHIFT_EA(op)                                                                                                   \
     LOAD_EA(16, ea, (ea_memory & ea_alterable));                                                                       \
@@ -733,34 +738,120 @@ static inline int quick_data(uint16_t op) {
 // Format-$B RTE retry restarts with pre-instruction An values.  Without this,
 // a dest-side page fault on (An)+,(An)+ leaks +size into the source An on
 // retry — seen in A/UX libc1_s memcpy crossing virgin user pages.
+// The write-only forms (CLR, MOVE) set the flags before the store when they
+// are live, so a faulting store leaves them set as on the 68000.  The
+// predecoded executor's E2 twin passes a runtime FL (its slow-path guard) and
+// sets them after the store instead.  FL_FULL is the literal 1, FL_GUARD the
+// runtime FL; testing `(FL) == 1` instead let a guard that fired (it reads 1
+// then) pass for the constant and skip both.
+#define FL_FULL(FL)  (__builtin_constant_p(FL) && (FL) == 1)
+#define FL_GUARD(FL) (!__builtin_constant_p(FL) && (FL))
+
+// MOVE and CLR, shared with the predecoded executor.  MOVE: SRC_MOVES whether
+// the source shape steps its An ((An)+ or -(An)), SRC_AN that register, LOAD
+// the source value (with the step), STORE(bits, v) the destination.  A fault
+// in either access rolls the source An back: the instruction restarts from
+// its first cycle (Format $B), and the retry steps it again.
+#define MOVE_BODY(bits, SRC_MOVES, SRC_AN, LOAD, STORE, FL)                                                            \
+    uint32_t _mv_an = (SRC_MOVES) ? (SRC_AN) : 0;                                                                      \
+    UINT(bits) _mv = (LOAD);                                                                                           \
+    if (FL_FULL(FL)) {                                                                                                 \
+        UPDATE_NZ_CLEAR_CV(_mv);                                                                                       \
+    }                                                                                                                  \
+    STORE(bits, _mv);                                                                                                  \
+    if (__builtin_expect(g_bus_error_pending, 0) && (SRC_MOVES))                                                       \
+        SRC_AN = _mv_an;                                                                                               \
+    if (FL_GUARD(FL)) {                                                                                                \
+        UPDATE_NZ_CLEAR_CV(_mv);                                                                                       \
+    }
+#define CLR_BODY(bits, STORE, FL)                                                                                      \
+    if (FL_FULL(FL)) {                                                                                                 \
+        CC_N = CC_V = CC_C = 0;                                                                                        \
+        CC_Z = 1;                                                                                                      \
+    }                                                                                                                  \
+    STORE(bits, 0);                                                                                                    \
+    if (FL_GUARD(FL)) {                                                                                                \
+        CC_N = CC_V = CC_C = 0;                                                                                        \
+        CC_Z = 1;                                                                                                      \
+    }
+
+#define MOVE_STORE_EA(bits, v) WRITE_EA(bits, opcode >> 6 & 7, opcode >> 9 & 7, v)
 #define MOVE(size, src_modes)                                                                                          \
     VALID_EA(src_modes);                                                                                               \
-    uint32_t move_src_an_save_ = (EA_MODE == 3 || EA_MODE == 4) ? cpu->a[EA_REG] : 0;                                  \
-    LOAD_EA_WITH_UPDATE(size, src);                                                                                    \
-    UPDATE_NZ_CLEAR_CV(src); /* flags from the source, before the store: a faulting store leaves them set */           \
-    WRITE_EA(size, opcode >> 6 & 7, opcode >> 9 & 7, src);                                                             \
-    if (__builtin_expect(g_bus_error_pending, 0) && (EA_MODE == 3 || EA_MODE == 4))                                    \
-        cpu->a[EA_REG] = move_src_an_save_;
+    MOVE_BODY(size, (EA_MODE == 3 || EA_MODE == 4), cpu->a[EA_REG], READ_EA(size, opcode, true), MOVE_STORE_EA, 1)
 
-#define MOVEA(size)                                                                                                    \
+// MOVEA, ADDA, SUBA, shared with the predecoded executor: SRC the source
+// value, sign-extended to 32 bits and taken before AN is read (the source's
+// (An)+ / -(An) step lands first when both name the same register), AN the
+// destination register.  No flags.
+#define MOVEA_BODY(bits, SRC, AN)                                                                                      \
+    uint32_t _src_a = (uint32_t)(int32_t)(INT(bits))(SRC);                                                             \
+    AN = _src_a
+#define ADDA_BODY(bits, SRC, AN)                                                                                       \
+    uint32_t _src_a = (uint32_t)(int32_t)(INT(bits))(SRC);                                                             \
+    AN += _src_a
+#define SUBA_BODY(bits, SRC, AN)                                                                                       \
+    uint32_t _src_a = (uint32_t)(int32_t)(INT(bits))(SRC);                                                             \
+    AN -= _src_a
+#define XA_EA_AN(bits, BODY)                                                                                           \
     VALID_EA(ea_any);                                                                                                  \
-    LOAD_EA_WITH_UPDATE(size, src);                                                                                    \
-    AN = (int32_t)(int##size##_t)src;
+    LOAD_EA_WITH_UPDATE(bits, src);                                                                                    \
+    BODY(bits, src, AN);
+#define MOVEA(size) XA_EA_AN(size, MOVEA_BODY)
 
-#define CLR(size)                                                                                                      \
-    CC_N = CC_V = CC_C = 0; /* flags first: a faulting store leaves them set */                                        \
-    CC_Z = 1;                                                                                                          \
-    STORE_EA(size, 0);
+#define CLR(size) CLR_BODY(size, STORE_EA, 1)
 
-#define DBCC_DN_LABEL                                                                                                  \
-    if (CC)                                                                                                            \
-        PC += 2;                                                                                                       \
-    else {                                                                                                             \
-        /* DBcc counts in the low word of Dn only */                                                                   \
-        int16_t counter = (int16_t)((uint16_t)DY - 1);                                                                 \
-        STORE_DN(16, EA_REG, counter);                                                                                 \
-        PC += counter == -1 ? 2 : (int32_t)(int16_t)FETCH16_NO_INC();                                                  \
+// Program-flow bodies shared with the predecoded executor.  TAKEN and
+// NOT_TAKEN are the two ways on (a PC update in the switch core, an in-page
+// or relookup jump in the predecoded executor), JUMP(target) a transfer,
+// PUSH(v) a longword push.
+//
+// Bcc / BRA: COND the condition (BRA's is always true).
+#define BCC_BODY(COND, TAKEN, NOT_TAKEN)                                                                               \
+    if (COND) {                                                                                                        \
+        TAKEN;                                                                                                         \
+    } else {                                                                                                           \
+        NOT_TAKEN;                                                                                                     \
     }
+// DBcc / DBF: COND the condition (0 for DBF), DREG the counter register, of
+// which only the low word counts, STORE(bits, v) its store.
+#define DBCC_BODY(COND, DREG, STORE, TAKEN, NOT_TAKEN)                                                                 \
+    if (COND) {                                                                                                        \
+        NOT_TAKEN;                                                                                                     \
+    } else {                                                                                                           \
+        int16_t _counter = (int16_t)((uint16_t)(DREG) - 1);                                                            \
+        STORE(16, _counter);                                                                                           \
+        if (_counter != -1) {                                                                                          \
+            TAKEN;                                                                                                     \
+        } else {                                                                                                       \
+            NOT_TAKEN;                                                                                                 \
+        }                                                                                                              \
+    }
+// BSR, JSR: TARGET computed before the push (JSR (An) reads An first), RET
+// the return address.
+#define CALL_BODY(TARGET, RET, PUSH, JUMP)                                                                             \
+    uint32_t _target = (TARGET);                                                                                       \
+    PUSH(RET);                                                                                                         \
+    JUMP(_target)
+// JMP.
+#define JMP_BODY(TARGET, JUMP) JUMP(TARGET)
+// RTS, RTD: pop the return address from SPR, then release ADJ more bytes
+// (RTD's displacement; 0 for RTS).
+#define RET_BODY(SPR, ADJ, JUMP)                                                                                       \
+    uint32_t _ret = READ32(SPR);                                                                                       \
+    SPR += 4;                                                                                                          \
+    SPR += (ADJ);                                                                                                      \
+    JUMP(_ret)
+// PEA, LEA: EA the resolved control address (computed before the push).
+#define PEA_BODY(EA, PUSH)                                                                                             \
+    uint32_t _ea = (EA);                                                                                               \
+    PUSH(_ea)
+#define LEA_BODY(EA, AN) AN = (EA)
+// Scc: COND the condition, STORE(bits, v) the destination byte.
+#define SCC_BODY(COND, STORE) STORE(8, (COND) ? 0xFF : 0)
+// The switch core's transfer and its relative steps.
+#define SET_PC(target) PC = (target)
+#define DBCC_DN_LABEL  DBCC_BODY(CC, DY, STORE_DY_REG, PC += (int32_t)(int16_t)FETCH16_NO_INC(), PC += 2)
 
 #define NOT(size)                                                                                                      \
     LOAD_EA(size, dst, (ea_data & ea_alterable));                                                                      \
@@ -782,10 +873,12 @@ static inline int quick_data(uint16_t op) {
 // Fix: write to (SP-4) first; only commit the SP update if the write didn't
 // raise a deferred bus error.  Sibling of the MOVEM (65d3ff4), write_ea
 // (959728c), and MOVE src-An (82fb501) restart-safety fixes.
-#define PUSH(x)                                                                                                        \
-    WRITE32(SP - 4, (x));                                                                                              \
+// SPR the stack pointer lvalue; PUSH the switch core's (A7).
+#define PUSH32_BODY(SPR, x)                                                                                            \
+    WRITE32((SPR) - 4, (x));                                                                                           \
     if (__builtin_expect(!g_bus_error_pending, 1))                                                                     \
-        SP -= 4;
+        (SPR) -= 4;
+#define PUSH(x) PUSH32_BODY(SP, x)
 
 #define POP16(x)                                                                                                       \
     x = READ16(SP);                                                                                                    \
@@ -833,16 +926,16 @@ static inline int quick_data(uint16_t op) {
 #define OP_NOT_W_EA         OP(NOT(16))
 #define OP_NOT_L_EA         OP(NOT(32))
 #define OP_SWAP_DN          OP(SWAP_BODY(DY, 1))
-#define OP_JSR_EA           OP(VALID_EA(ea_control); uint32_t ea = GET_EA; PUSH(PC); PC = ea)
-#define OP_JMP_EA           OP(VALID_EA(ea_control); PC = GET_EA)
+#define OP_JSR_EA           OP(VALID_EA(ea_control); CALL_BODY(GET_EA, PC, PUSH, SET_PC))
+#define OP_JMP_EA           OP(VALID_EA(ea_control); JMP_BODY(GET_EA, SET_PC))
 #define OP_MOVEP_W_DX_D16AY OP(EA_D16_AN(ea); WRITE2x8(ea, DX))
 #define OP_MOVEP_L_D16AY_DX OP(EA_D16_AN(ea); DX = READ4x8(ea))
 #define OP_MOVEP_W_D16AY_DX OP(EA_D16_AN(ea); STORE_DN(16, opcode >> 9 & 7, READ2x8(ea)))
 #define OP_MOVEP_L_DX_D16AY OP(EA_D16_AN(ea); WRITE4x8(ea, DX))
-#define OP_PEA_EA           OP(VALID_EA(ea_control); uint32_t ea = GET_EA; PUSH(ea))
-#define OP_BSR_B_LABEL      OP(uint32_t p = PC + DISP8(); PUSH(PC); PC = p)
-#define OP_BSR_W_LABEL      OP(uint32_t p = PC + DISP16(); PUSH(PC); PC = p)
-#define OP_BSR_L_LABEL      OP(uint32_t p = PC + DISP32(); PUSH(PC); PC = p)
+#define OP_PEA_EA           OP(VALID_EA(ea_control); PEA_BODY(GET_EA, PUSH))
+#define OP_BSR_B_LABEL      OP(CALL_BODY(PC + DISP8(), PC, PUSH, SET_PC))
+#define OP_BSR_W_LABEL      OP(CALL_BODY(PC + DISP16(), PC, PUSH, SET_PC))
+#define OP_BSR_L_LABEL      OP(CALL_BODY(PC + DISP32(), PC, PUSH, SET_PC))
 #define OP_ORI_B_DATA_CCR   OP(TO_CCR(|))
 #define OP_ORI_W_DATA_SR    OP(TO_SR(|))
 #define OP_ORI_B_DATA_EA    OP(IMM_LOGICAL(8, |))
@@ -917,7 +1010,7 @@ static inline int quick_data(uint16_t op) {
         memory_end_sprint(instructions);                                                                               \
         SET_SR(sr);                                                                                                    \
     }))
-#define OP_RTS   OP(POP32(PC))
+#define OP_RTS   OP(RET_BODY(SP, 0, SET_PC))
 #define OP_TRAPV OP(if (CC_V) EXC_TRAPV())
 #define OP_RTR   OP(uint16_t ccr; POP16(ccr); WRITE_CCR(ccr); POP32(PC))
 // LINK's body, shared with the predecoded executor (PDF_LINK_W/L): push An,
@@ -958,7 +1051,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_NOP                OP(/* no-op */)
 #define OP_MOVE_AN_USP        OP(SUPER(SET_USP(A(EA_REG))))
 #define OP_MOVE_USP_AN        OP(SUPER(A(EA_REG) = GET_USP()))
-#define OP_SCC_EA             OP(VALID_EA((ea_data & ea_alterable)); STORE_EA(8, CC ? 0xFF : 0))
+#define OP_SCC_EA             OP(VALID_EA((ea_data & ea_alterable)); SCC_BODY(CC, STORE_EA))
 #define OP_DBCC_DN_LABEL      OP(DBCC_DN_LABEL)
 #define OP_SUBQ_W_DATA_AN     OP(AY -= DATA)
 #define OP_SUBQ_L_DATA_AN     OP(AY -= DATA)
@@ -970,9 +1063,9 @@ static inline int quick_data(uint16_t op) {
 #define OP_ADDQ_B_DATA_EA     OP(ADDQ(8))
 #define OP_ADDQ_W_DATA_EA     OP(ADDQ(16))
 #define OP_ADDQ_L_DATA_EA     OP(ADDQ(32))
-#define OP_BCC_L_DISPLACEMENT OP(PC += CC ? (int32_t)FETCH32_NO_INC() : 4)
-#define OP_BCC_W_DISPLACEMENT OP(PC += CC ? (int32_t)(int16_t)FETCH16_NO_INC() : 2)
-#define OP_BCC_B_DISPLACEMENT OP(PC += CC ? (int32_t)(int8_t)(opcode & 0xFF) : 0)
+#define OP_BCC_L_DISPLACEMENT OP(BCC_BODY(CC, PC += (int32_t)FETCH32_NO_INC(), PC += 4))
+#define OP_BCC_W_DISPLACEMENT OP(BCC_BODY(CC, PC += (int32_t)(int16_t)FETCH16_NO_INC(), PC += 2))
+#define OP_BCC_B_DISPLACEMENT OP(BCC_BODY(CC, PC += (int32_t)(int8_t)(opcode & 0xFF), (void)0))
 #define OP_MOVEQ_L_DATA_DN    OP(EXT_BODY(32, (int32_t)(int8_t)opcode, STORE_DX_REG, 1))
 #define OP_SBCD_DX_DY         OP(XBCD_DY_DX(SBCD))
 #define OP_SBCD_AX_AY         OP(XBCD_AY_AX(SBCD))
@@ -984,8 +1077,8 @@ static inline int quick_data(uint16_t op) {
 #define OP_OR_L_DN_EA         OP(LOGICAL_DN_EA(32, |, (ea_memory & ea_alterable)))
 #define OP_DIVU_W_EA_DN       OP(DIV16U)
 #define OP_DIVS_W_EA_DN       OP(DIV16S)
-#define OP_SUBA_W_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(16, src); AN -= (int32_t)(int16_t)src)
-#define OP_SUBA_L_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(32, src); AN -= src)
+#define OP_SUBA_W_EA_AN       OP(XA_EA_AN(16, SUBA_BODY))
+#define OP_SUBA_L_EA_AN       OP(XA_EA_AN(32, SUBA_BODY))
 #define OP_SUBX_B_DX_DY       OP(SUBX_DX_DY(8))
 #define OP_SUBX_W_DX_DY       OP(SUBX_DX_DY(16))
 #define OP_SUBX_L_DX_DY       OP(SUBX_DX_DY(32))
@@ -1017,16 +1110,16 @@ static inline int quick_data(uint16_t op) {
 #define OP_ABCD_DY_DX         OP(XBCD_DY_DX(ABCD))
 #define OP_ABCD_AY_AX         OP(XBCD_AY_AX(ABCD))
 #define OP_AND_B_DN_EA        OP(LOGICAL_DN_EA(8, &, (ea_memory & ea_alterable)))
-#define OP_EXG_DX_DY          OP(EXG(DX, DY))
-#define OP_EXG_AX_AY          OP(EXG(AX, AY))
+#define OP_EXG_DX_DY          OP(EXG_BODY(DX, DY))
+#define OP_EXG_AX_AY          OP(EXG_BODY(AX, AY))
 #define OP_AND_W_DN_EA        OP(LOGICAL_DN_EA(16, &, (ea_memory & ea_alterable)))
-#define OP_EXG_DX_AY          OP(EXG(DX, AY))
+#define OP_EXG_DX_AY          OP(EXG_BODY(DX, AY))
 #define OP_AND_L_DN_EA        OP(LOGICAL_DN_EA(32, &, (ea_memory & ea_alterable)))
 #define OP_MULS_W_EA_DN       OP(MUL_W(int))
 #define OP_ADD_B_EA_DN        OP(ADD_EA_DN(8, ea_any - ea_an))
 #define OP_ADD_W_EA_DN        OP(ADD_EA_DN(16, ea_any))
 #define OP_ADD_L_EA_DN        OP(ADD_EA_DN(32, ea_any))
-#define OP_ADDA_W_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(16, src); AN += (int32_t)(int16_t)src)
+#define OP_ADDA_W_EA_AN       OP(XA_EA_AN(16, ADDA_BODY))
 #define OP_ADDX_B_DY_DX       OP(ADDX_DX_DY(8))
 #define OP_ADDX_B_AY_AX       OP(ADDX_AX_AY(8))
 #define OP_ADD_B_DN_EA        OP(ADD_DN_EA(8))
@@ -1036,7 +1129,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_ADDX_L_DY_DX       OP(ADDX_DX_DY(32))
 #define OP_ADDX_L_AY_AX       OP(ADDX_AX_AY(32))
 #define OP_ADD_L_DN_EA        OP(ADD_DN_EA(32))
-#define OP_ADDA_L_EA_AN       OP(VALID_EA(ea_any); LOAD_EA_WITH_UPDATE(32, src); AN += src)
+#define OP_ADDA_L_EA_AN       OP(XA_EA_AN(32, ADDA_BODY))
 #define OP_ASR_B_DATA_DY      OP(SHIFT_RIGHT(8, DY, DATA, (int8_t)d >> MIN(c, 7)))
 #define OP_LSR_B_DATA_DY      OP(SHIFT_RIGHT(8, DY, DATA, c > 7 ? 0 : d >> c))
 #define OP_ROXR_B_DATA_DY     OP(ROXR(8, DY, DATA))
@@ -1557,8 +1650,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_RTD_DISPLACEMENT                                                                                            \
     OP({                                                                                                               \
         int16_t d_ = (int16_t)FETCH16(); /* read displacement before popping return address */                         \
-        POP32(PC);                                                                                                     \
-        SP += (int32_t)d_;                                                                                             \
+        RET_BODY(SP, (int32_t)d_, SET_PC);                                                                             \
     })
 
 // --- MOVEC: Move Control Register ---
@@ -1656,7 +1748,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
     OP(                                                                                                                \
         if (EA_MODE == 0 && ((opcode >> 9) & 7) == 4) { EXT_BODY(32, (int32_t)(int8_t)DY, STORE_DY_REG, 1); } else {   \
             VALID_EA(ea_control);                                                                                      \
-            AX = GET_EA;                                                                                               \
+            LEA_BODY(GET_EA, AX);                                                                                      \
         })
 
 // --- TRAPcc: Trap on Condition ---
@@ -2175,7 +2267,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_RTE                 OP(SUPER(uint16_t sr; POP16(sr); POP32(PC); SET_SR(sr)))
 
 // LEA: 68000 version (no EXTB.L)
-#define OP_LEA_EA_AN           OP(VALID_EA(ea_control); AX = GET_EA)
+#define OP_LEA_EA_AN           OP(VALID_EA(ea_control); LEA_BODY(GET_EA, AX))
 
 // TRAPcc: undefined on 68000
 #define OP_TRAPCC              OP_UNDEFINED
