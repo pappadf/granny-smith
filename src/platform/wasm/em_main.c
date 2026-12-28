@@ -319,7 +319,7 @@ host_pacing_t *platform_pacing(void) {
 // host time the run loop has taken since (run_ms), and the scheduler's sleep
 // meter then: MIPS is instructions per host second the CPU spent awake -- the
 // host's rate, beside the speed figure that says how the machine compares
-// with the original (docs/internals/core/scheduler/scheduler.md §10.6) -- so
+// with the original (docs/internals/core/scheduler/scheduler.md §3.8.6) -- so
 // a guest that dozes most of the window (Mac OS X idling at the desktop)
 // still shows the rate the host runs it at while it runs.
 static uint64_t last_instr = 0;

@@ -2113,7 +2113,7 @@ TEST(test_a_mode_reports_its_owner_and_its_reason) {
     teardown(s);
 }
 
-// --- Ending a sprint early (scheduler.md §6.4) --------------------------------
+// --- Ending a sprint early (scheduler.md §3.4.4) --------------------------------
 
 // A sprint that an exception ends after a few instructions spends only those
 // instructions' time.  The rest of the plan is not run, so neither the clock

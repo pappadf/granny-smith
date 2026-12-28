@@ -1848,7 +1848,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // the next event on the idle path above.  Booking the whole plan
         // instead froze the CPU at the faulting instruction until whatever
         // event came next -- the length of the stall set by how far away
-        // that event happened to be (scheduler.md §6.4).
+        // that event happened to be (scheduler.md §3.4.4).
         uint32_t unrun = min_u32(g_sprint_io.unrun_slots, s->sprint_total);
         g_sprint_io.unrun_slots = 0;
         uint32_t executed_slots = s->sprint_total - unrun;
