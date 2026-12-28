@@ -53,7 +53,8 @@ jobs:
       # The docs content rules that are machine-checkable (docs/README.md):
       # the R1/R2 denylist with a baseline of known not-yet-fixed violations,
       # the structural checks on placeholder stubs, and the R5 layout and
-      # reference-template check on every page.
+      # reference-template check on every page, and the subsystem template on
+      # every internals/core and internals/codec page.
       - name: Docs content rules
         run: python3 scripts/check-doc-rules.py
 
