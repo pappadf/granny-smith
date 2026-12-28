@@ -837,6 +837,11 @@ static inline int quick_data(uint16_t op) {
     SPR += 4;                                                                                                          \
     SPR += (ADJ);                                                                                                      \
     JUMP(_ret)
+// PEA, LEA: EA the resolved control address (computed before the push).
+#define PEA_BODY(EA, PUSH)                                                                                             \
+    uint32_t _ea = (EA);                                                                                               \
+    PUSH(_ea)
+#define LEA_BODY(EA, AN) AN = (EA)
 // The switch core's transfer and its relative steps.
 #define SET_PC(target) PC = (target)
 #define DBCC_DN_LABEL  DBCC_BODY(CC, DY, STORE_DY_REG, PC += (int32_t)(int16_t)FETCH16_NO_INC(), PC += 2)
@@ -920,7 +925,7 @@ static inline int quick_data(uint16_t op) {
 #define OP_MOVEP_L_D16AY_DX OP(EA_D16_AN(ea); DX = READ4x8(ea))
 #define OP_MOVEP_W_D16AY_DX OP(EA_D16_AN(ea); STORE_DN(16, opcode >> 9 & 7, READ2x8(ea)))
 #define OP_MOVEP_L_DX_D16AY OP(EA_D16_AN(ea); WRITE4x8(ea, DX))
-#define OP_PEA_EA           OP(VALID_EA(ea_control); uint32_t ea = GET_EA; PUSH(ea))
+#define OP_PEA_EA           OP(VALID_EA(ea_control); PEA_BODY(GET_EA, PUSH))
 #define OP_BSR_B_LABEL      OP(CALL_BODY(PC + DISP8(), PC, PUSH, SET_PC))
 #define OP_BSR_W_LABEL      OP(CALL_BODY(PC + DISP16(), PC, PUSH, SET_PC))
 #define OP_BSR_L_LABEL      OP(CALL_BODY(PC + DISP32(), PC, PUSH, SET_PC))
@@ -1736,7 +1741,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
     OP(                                                                                                                \
         if (EA_MODE == 0 && ((opcode >> 9) & 7) == 4) { EXT_BODY(32, (int32_t)(int8_t)DY, STORE_DY_REG, 1); } else {   \
             VALID_EA(ea_control);                                                                                      \
-            AX = GET_EA;                                                                                               \
+            LEA_BODY(GET_EA, AX);                                                                                      \
         })
 
 // --- TRAPcc: Trap on Condition ---
@@ -2255,7 +2260,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_RTE                 OP(SUPER(uint16_t sr; POP16(sr); POP32(PC); SET_SR(sr)))
 
 // LEA: 68000 version (no EXTB.L)
-#define OP_LEA_EA_AN           OP(VALID_EA(ea_control); AX = GET_EA)
+#define OP_LEA_EA_AN           OP(VALID_EA(ea_control); LEA_BODY(GET_EA, AX))
 
 // TRAPcc: undefined on 68000
 #define OP_TRAPCC              OP_UNDEFINED

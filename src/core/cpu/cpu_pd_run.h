@@ -968,34 +968,34 @@ top:
         case PDF_PEA_IND: {
             PD_ENTER(1);
             PD_MAT(1);
-            PD_PUSH32(PD_R(e.b));
+            PEA_BODY(PD_R(e.b), PD_PUSH32);
             PD_NEXT(1);
         }
         case PDF_PEA_D16: {
             PD_ENTER(2);
             PD_MAT(2);
-            PD_PUSH32(PD_R(e.b) + (uint32_t)(int32_t)e.c);
+            PEA_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, PD_PUSH32);
             PD_NEXT(2);
         }
         case PDF_PEA_ABS: {
             PD_ENTER(e.b);
             PD_MAT(e.b);
-            PD_PUSH32(e.c);
+            PEA_BODY(e.c, PD_PUSH32);
             PD_NEXT(e.b);
         }
         case PDF_LEA_IND: {
             PD_ENTER(1);
-            PD_R(e.a) = PD_R(e.b);
+            LEA_BODY(PD_R(e.b), PD_R(e.a));
             PD_NEXT(1);
         }
         case PDF_LEA_D16: {
             PD_ENTER(2);
-            PD_R(e.a) = PD_R(e.b) + (uint32_t)(int32_t)e.c;
+            LEA_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, PD_R(e.a));
             PD_NEXT(2);
         }
         case PDF_LEA_ABS: {
             PD_ENTER(e.b);
-            PD_R(e.a) = e.c;
+            LEA_BODY(e.c, PD_R(e.a));
             PD_NEXT(e.b);
         }
 
