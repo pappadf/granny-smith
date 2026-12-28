@@ -9,7 +9,7 @@ documentation covers, and what it does not, is summarised in
 [Appendix A](#appendix-a--provenance).*
 
 *The transport below this document is ADSP, specified in
-[appletalk.md §3](../../../reference/protocols/appletalk.md#3-adsp--appletalk-data-stream-protocol).*
+[appletalk.md §9](../../../reference/protocols/appletalk.md#9-adsp--appletalk-data-stream-protocol).*
 
 ---
 
@@ -23,7 +23,7 @@ sit on top of DDP:
   Apple event            AETF byte stream                     §5
   high-level event       36-byte HighLevelEventMsg header      §4.4
   PPC session            'SREQ'/'SAPT' dialog, message blocks   §4
-  ADSP                   reliable byte stream, DDP type 7      appletalk.md §3
+  ADSP                   reliable byte stream, DDP type 7      appletalk.md §9
 ```
 
 We implement the host side of all three, so the emulator can pose as a peer
@@ -187,7 +187,7 @@ carries the rejection reason (`SREJ`/`UREJ`) or is unused (`SAPT`).
 1. Find the target port in the port table a prior `ppc.browse()` filled
    (the NBP lookup of `PPCToolBox` entities and their port lists happened
    then); a port not discovered yet cannot be opened.
-2. Open an ADSP connection to it (`ADSP` open dialog, appletalk.md §3.4).
+2. Open an ADSP connection to it (`ADSP` open dialog, appletalk.md §9.4).
 3. Write the session-request block, EOM.
 4. Read one block and dispatch on its first longword:
    * `SAPT` → the session is live; move to data transfer.
@@ -617,6 +617,13 @@ appletalk
     stats                    sent, replied, errors, received, timeouts,
                              auto_replies, malformed, dropped
 ```
+
+The ADSP layer under the sessions has its own branch:
+
+| Path | Contents |
+| ---- | -------- |
+| `appletalk.adsp.connections[i]` | `state` (`closed`/`listening`/`opening`/`established`/`open`), `role`, `local_socket`, `remote_node`, `remote_socket`, `local_cid`, `remote_cid`, the five sequencing variables, `unacked`, `bytes_in`/`bytes_out`, `retransmits`, and `close()` |
+| `appletalk.adsp.stats` | `packets_in`/`packets_out`, `bytes_in`/`bytes_out`, `opens`, `open_denials`, `retransmits`, `out_of_sequence`, `forward_resets`, `attentions_in`/`attentions_out`, `timeouts` |
 
 `send` is **non-blocking**: replies only arrive while the guest runs, and the
 script owns the scheduler. The idiom is

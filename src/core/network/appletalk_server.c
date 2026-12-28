@@ -6,7 +6,7 @@
 // their dispatch.  The volume table and server identity are in afp_volume.c,
 // the parameter-area codec in afp_params.c, FPEnumerate in afp_enum.c.
 //
-// The wire reference is docs/internals/core/network/appletalk_server.md; the AFP 2.1
+// The wire reference is docs/reference/protocols/afp.md; the AFP 2.1
 // additions (FPGetSrvrMsg, the file-ID calls, FPExchangeFiles, FPCatSearch)
 // follow Apple's AppleTalk Filing Protocol v2.1/2.2 specification (AppleShare IP
 // 6.3 Developer's Kit, 1999).  Persistent server state lives in three
@@ -508,7 +508,7 @@ static uint32_t afp_cmd_change_password(afp_req_t *r) {
 }
 
 // FPMapID (0x15) / FPMapName (0x16) / FPGetUserInfo (0x25) — a consistent
-// single-user fiction; appletalk_server.md §5 says where a real user database
+// single-user fiction; appletalk_server.md §6 says where a real user database
 // would plug in.
 static uint32_t afp_cmd_map_id(afp_req_t *r) {
     if (r->in_len < 5)
@@ -658,7 +658,7 @@ static uint32_t afp_cmd_get_file_dir_parms(afp_req_t *r) {
 
 // Apply the attributes word from an FPSet*Parms call.  Bit 15 (Set/Clear)
 // selects whether the named bits are set or cleared, and the same bit applies
-// to all of them (appletalk_server.md FPSetFileParms details).
+// to all of them (afp.md §4.28).
 static void afp_apply_attribute_word(afp_meta_t *meta, uint16_t word) {
     bool set = (word & AFP_ATTR_SETCLEAR) != 0;
     uint16_t mask = (uint16_t)(word & AFP_ATTR_PERSISTED);
@@ -936,7 +936,7 @@ static uint32_t afp_cmd_write(afp_req_t *r) {
     uint32_t payload_len = (uint32_t)(r->in_len - 11);
     // A partial write is legal: the transport may split a large write across
     // ASP requests, and the reply's LastWritten is exactly how the client
-    // learns where to resume (appletalk_server.md FPWrite details).  What is
+    // learns where to resume (afp.md §4.31).  What is
     // not legal is a non-zero ReqCount carrying no payload at all — that is a
     // truncated request, and writing nothing while reporting success would
     // stall the client forever.
@@ -1260,7 +1260,7 @@ static uint32_t afp_cmd_create_file(afp_req_t *r) {
     // a file made between the stat and here is neither overwritten nor
     // stripped of its sidecar.  O_NONBLOCK keeps a FIFO at the name from
     // stalling the worker thread.  (A symlink at the name of a hard create is
-    // followed, as every symlink in a share is: appletalk_server.md §4.)
+    // followed, as every symlink in a share is: appletalk_server.md §5.)
     int flags = O_WRONLY | O_NONBLOCK | (exists ? O_CREAT : O_CREAT | O_EXCL);
     int fd = open(full, flags, 0644);
     if (fd < 0)
@@ -1282,7 +1282,7 @@ static uint32_t afp_cmd_create_file(afp_req_t *r) {
     close(fd);
 
     // A newly created file gets its dates from the server clock and a backup
-    // date of "never" (appletalk_server.md FPCreateFile details).
+    // date of "never" (afp.md §4.7).
     afp_meta_t meta;
     memset(&meta, 0, sizeof(meta));
     meta.has_dates = true;
@@ -1695,7 +1695,7 @@ static uint32_t afp_cmd_add_icon(afp_req_t *r) {
     if (icon_size > r->in_len - 19)
         return AFPERR_ParamErr;
     // Replacing an existing icon with one of a different size is an error,
-    // not a silent resize (appletalk_server.md FPAddIcon details).
+    // not a silent resize (afp.md §4.46).
     const afp_icon_t *existing = afp_desktop_get_icon(v->desktop, creator, file_type, icon_type);
     if (existing && existing->size != icon_size)
         return AFPERR_IconTypeError;

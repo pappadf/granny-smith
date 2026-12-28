@@ -4,7 +4,7 @@
 -- The host side is docs/internals/core/network/ppc_appleevents.md: NBP discovery (§3),
 -- the list-ports browse (§4.6), and the session request/accept dialog with a
 -- guest user name (§4.3, §4.4), all riding the ADSP endpoint of
--- appletalk.md §3.  This test is the interop proof — every layer here is
+-- appletalk.md §9.  This test is the interop proof — every layer here is
 -- talking to System 7's own .MPP/.DSP drivers and PPC Toolbox, not to a
 -- second copy of ourselves (that is tests/unit/suites/adsp's job).
 --

@@ -77,7 +77,6 @@ BASELINE = {
     # bandit.md's phrase cites officially released source (the Lisa sources,
     # Darwin), which R2 allows, and stays.  The code-comment entries are the
     # source-file names the comment sweep removes.
-    ("docs/internals/core/network/appletalk_server.md", "Apple source file"): 1,
     ("docs/reference/machines/compact/plus.md", "Apple source file"): 3,
     ("docs/reference/machines/lisa/profile.md", "Apple source phrase"): 1,
     ("docs/reference/machines/tnt/bandit.md", "Apple source phrase"): 1,

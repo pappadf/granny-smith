@@ -39,7 +39,7 @@ and the AAUI port cabled to the emulator's AppleTalk network. Implementation:
   "The cable"). Both ends are joined when the family's connect wires the
   part (`av_enet_connect`) and the network's end is detached when it is
   deleted. The network speaks EtherTalk Phase 2 there
-  ([appletalk.md](../../../reference/protocols/appletalk.md), Part I-B;
+  ([appletalk.md](../../../reference/protocols/appletalk.md) §3;
   `appletalk.h`, "EtherTalk").
 
 ## Timing

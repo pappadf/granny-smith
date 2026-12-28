@@ -129,7 +129,7 @@ completion had propagated, and it answered the new sequence number with the
 buffer it had already sent (see §7): the job's query was ingested twice and
 the driver went silent. The gap is cancelled on session reset. The link
 layer also reserves the wire for the workstation's own frames (see
-`appletalk.md`, implementation notes), so no reply of the printer's is
+[appletalk.md](appletalk.md), Appendix A), so no reply of the printer's is
 lost to a driver that is still transmitting.
 
 A PAPRead call sends an ATP **SendData** request to the peer, equal in size to the read buffer (must equal the local flow quantum). The read buffer provided to PAPRead **must not be smaller** than the negotiated flow quantum; most stacks simply size the buffer exactly to that quantum.

@@ -456,7 +456,7 @@ uint16_t afp_count_offspring(const char *full_path) {
 // full Search/Read/Write in all four right bytes (user, owner, group,
 // everyone).  Mapping host permissions here instead would hand the guest a
 // user-rights byte of 0 and the AppleShare client greys out the volume.
-// Real per-directory rights are deferred (appletalk_server.md §5).
+// Real per-directory rights are deferred (appletalk_server.md §6).
 #define AFP_ACCESS_RIGHTS_ALL 0x07070707u
 
 // The AFP attribute word for one object: the persisted inhibit/visibility
