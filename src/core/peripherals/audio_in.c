@@ -2,18 +2,39 @@
 // Copyright (c) pappadf
 
 // audio_in.c
-// The host microphone's DSP, platform-neutral: the conditioning that makes an
-// arbitrary host microphone behave like the Apple PlainTalk microphone the
-// guest software was written for, and the polyphase resampler from the
-// host's capture rate to the codec's.  The platform keeps the transport (the
-// shared ring the browser fills) and calls these on each block it hands the
-// guest; the unit tier drives them natively.
+// Audio input -- see audio_in.h.  Two halves:
+//
+//   * The host microphone's DSP, platform-neutral: the conditioning that
+//     makes an arbitrary host microphone behave like the Apple PlainTalk
+//     microphone the guest software was written for, and the polyphase
+//     resampler from the host's capture rate to the codec's.  The platform
+//     keeps the transport (the shared ring the browser fills) and calls
+//     these on each block it hands the guest; the unit tier drives them
+//     natively.
+//   * The guest-side source (machine.audioin): what a codec's input engine
+//     deposits -- silence, a tone, a loaded WAV or the host microphone --
+//     with the instruments for judging it.  Every codec with an input engine
+//     owns one (the AV Singer, the PDM AWACS); nothing in it is a codec's.
 
 #include "audio_in.h"
-#include "audio_out.h" // audio_sat16f
+#include "audio_out.h" // audio_sat16f, audio_wav_write
 
+#include "checkpoint.h"
+#include "common.h"
+#include "log.h"
+#include "object.h"
+#include "object_order.h"
+#include "platform_hooks.h"
+#include "value.h"
+#include "vbuf.h" // gs_grow
+
+#include <errno.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+LOG_CLASS(audio_in, .role = "audio_in");
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -464,4 +485,865 @@ void audio_in_process(audio_in_dsp_t *d, int16_t *block, uint32_t need, int16_t 
 void audio_in_reset(audio_in_dsp_t *d) {
     memset(&d->cond, 0, sizeof d->cond);
     memset(d->rs.hist, 0, sizeof d->rs.hist);
+}
+
+// ===========================================================================
+// The audio-in source (machine.audioin)
+// ===========================================================================
+
+// Largest WAV the source loads, in stereo frames (an hour at 48 kHz): the
+// bound a checkpoint restore holds the stored length to.
+#define AIN_WAV_MAX_FRAMES (48000u * 3600u)
+
+// Bytes per loaded WAV frame: interleaved stereo int16
+#define AIN_WAV_FRAME_BYTES (2u * (uint32_t)sizeof(int16_t))
+
+// Two minutes of stereo at the highest codec rate (48 kHz) -- 23 MB.  Long
+// enough for any spoken diagnostic, bounded so a capture left running in a
+// browser tab cannot grow until the tab dies.
+#define AIN_CAP_MAX_SAMPLES ((size_t)48000 * 2 * 120)
+
+// The selection (machine.audioin.source).
+typedef enum {
+    AIN_SRC_NONE = 0, // no microphone (default; input records silence)
+    AIN_SRC_TONE, // deterministic sawtooth, pure function of the sample counter
+    AIN_SRC_WAV, // a WAV loaded via machine.audioin.load (position checkpointed)
+    AIN_SRC_HOST, // the platform microphone through the platform_audio_in seam
+} ain_src_t;
+
+struct audio_in_source {
+    // --- plain data (checkpointed up to `codec`) ---
+    uint8_t src; // ain_src_t
+    uint8_t monitor; // periodic level logging
+    uint16_t gain; // input gain in percent (100 = unity)
+    uint64_t samples; // sample frames pulled since power-on (tone phase, dither)
+    // The codec A/D gain the guest last selected, x65536.  The meter reports
+    // it because the guest's own AGC drives it: a recording that comes back
+    // flat and full-scale is explained by the ladder sitting at its top, and
+    // cannot be told apart from a source problem without seeing where the
+    // guest parked it.
+    uint32_t adgain;
+    // Input level meter (machine.audioin.monitor/level/peak).  Measured on
+    // exactly the samples the DMA is about to deposit -- after the source,
+    // the harness gain, the codec's A/D gain and the dither -- so it reports
+    // what the GUEST actually receives, not what a source intended.  The
+    // guest's recorder gains its input up hard, so a path delivering
+    // nothing comes back as full-scale white noise, indistinguishable by ear
+    // from one delivering rubbish; one number here separates them.
+    int32_t peak; // peak |sample| in the last completed window
+    int32_t level; // RMS in the last completed window
+    double sumsq; // accumulator for the window in progress
+    uint32_t acc_n;
+    int32_t acc_peak;
+    uint32_t wav_pos; // playback position in the loaded WAV (frames)
+    uint32_t wav_frames; // loaded WAV length in frames (0 = none)
+
+    // --- not checkpointed ---
+    audio_in_codec_t codec;
+    int16_t *wav; // loaded WAV, interleaved stereo at the codec rate
+    struct object *object; // machine...audioin
+    struct object *cap_object; // machine...audioin.capture
+
+    // machine.audioin.capture -- the host's ear on what the SOURCE delivered.
+    //
+    // The mirror of machine.sound.capture, and the tool for a class of
+    // failure that is otherwise unreachable: something that only misbehaves
+    // with a real microphone, in a real browser, in front of a real person.
+    // Nobody can hand over their microphone, but they can hand over the
+    // samples it became -- and because this records the source stream (see
+    // ain_capture), the WAV it writes goes straight back in through
+    // machine.audioin.load and reproduces the session headlessly.  A live
+    // capture is a debugging session, not machine state: not checkpointed.
+    int16_t *cap; // interleaved stereo, malloc'd, or NULL
+    size_t cap_n; // int16 samples used
+    size_t cap_max; // int16 samples allocated
+    uint32_t cap_rate; // codec rate latched at start
+    uint8_t cap_active;
+    uint8_t cap_full; // hit the cap; reported once
+
+    // machine.audioin.advise -- a once-a-second verdict on whether the
+    // incoming audio is in the shape PlainTalk's recognizer wants: two
+    // bandpass filters and the per-second accumulators (ain_advise).
+    uint8_t advise;
+    uint32_t adv_rate; // rate the biquads were designed for
+    double adv_lo_b0, adv_lo_b1, adv_lo_b2, adv_lo_a1, adv_lo_a2;
+    double adv_hi_b0, adv_hi_b1, adv_hi_b2, adv_hi_a1, adv_hi_a2;
+    double adv_lo_x1, adv_lo_x2, adv_lo_y1, adv_lo_y2;
+    double adv_hi_x1, adv_hi_x2, adv_hi_y1, adv_hi_y2;
+    double adv_lo_e, adv_hi_e; // band energy, voiced blocks only
+    double adv_sumsq; // voiced RMS accumulator
+    uint32_t adv_voiced_n; // voiced sample count this second
+    uint32_t adv_n; // samples this second
+    int32_t adv_peak; // source peak this second
+    double adv_floor; // running noise-floor estimate (RMS counts)
+};
+
+// The checkpointed plain-data prefix, up to the codec's hooks
+CHECKPOINT_PREFIX(audio_in_source_t, codec);
+const uint64_t audio_in_source_saved_size = audio_in_source_t_cp_prefix;
+
+static const char *ain_src_name(uint8_t mode) {
+    switch (mode) {
+    case AIN_SRC_TONE:
+        return "tone";
+    case AIN_SRC_WAV:
+        return "wav";
+    case AIN_SRC_HOST:
+        return "host";
+    default:
+        return "none";
+    }
+}
+
+static uint32_t ain_rate(const audio_in_source_t *a) {
+    return a->codec.rate ? a->codec.rate(a->codec.ctx) : 0;
+}
+
+// True when the selected source reports a signal: the `connected` attribute.
+static bool ain_connected(const audio_in_source_t *a) {
+    switch (a->src) {
+    case AIN_SRC_TONE:
+        return true;
+    case AIN_SRC_WAV:
+        return a->wav_frames != 0;
+    case AIN_SRC_HOST:
+        return platform_audio_in_connected();
+    default:
+        return false;
+    }
+}
+
+// The converter's noise floor.  A real codec digitises its analogue front
+// end continuously, so the captured stream is never a run of mathematically
+// exact zeros -- there is always about an LSB of converter and thermal noise,
+// on both channels independently.  Modelling it is not cosmetic: Apple's DSP
+// speech front end normalises each frame by its own envelope, and a frame of
+// exact zeros drives that normalisation through a division by zero.  The
+// resulting infinities land in the endpoint detector's running cepstral mean,
+// which saturates and never recovers, so the recognizer stops detecting
+// speech for the rest of the session.
+//
+// Deterministic -- a pure function of the checkpointed sample counter, so
+// captures stay byte-identical across hosts and across checkpoint restore.
+static void ain_dither(audio_in_source_t *a, int16_t *stage, uint32_t nframes) {
+    for (uint32_t i = 0; i < nframes * 2; i++) {
+        uint32_t h = (uint32_t)((a->samples * 2 + i) * 2654435761u);
+        h ^= h >> 13;
+        h *= 1274126177u;
+        h ^= h >> 16;
+        int32_t v = (int32_t)stage[i] + (int32_t)(h % 3u) - 1; // -1, 0, +1
+        stage[i] = audio_sat16(v);
+    }
+}
+
+void audio_in_source_pull(audio_in_source_t *a, int16_t *stage, uint32_t nframes, uint32_t rate) {
+    memset(stage, 0, (size_t)nframes * 2 * sizeof(int16_t));
+    switch (a->src) {
+    case AIN_SRC_TONE: {
+        // 600 Hz sawtooth, +-12000, integer math only (byte-determinism
+        // across hosts -- no libm in the sample path).
+        uint32_t period = rate / 600;
+        if (period == 0)
+            period = 1;
+        for (uint32_t i = 0; i < nframes; i++) {
+            uint32_t ph = (uint32_t)((a->samples + i) % period);
+            int16_t v = (int16_t)((int32_t)ph * 24000 / (int32_t)period - 12000);
+            stage[i * 2] = v;
+            stage[i * 2 + 1] = v;
+        }
+        break;
+    }
+    case AIN_SRC_WAV:
+        for (uint32_t i = 0; i < nframes && a->wav_pos < a->wav_frames; i++, a->wav_pos++) {
+            stage[i * 2] = a->wav[(size_t)a->wav_pos * 2];
+            stage[i * 2 + 1] = a->wav[(size_t)a->wav_pos * 2 + 1];
+        }
+        break;
+    case AIN_SRC_HOST:
+        platform_audio_in_frames(stage, nframes, rate);
+        break;
+    default:
+        break;
+    }
+    if (a->gain != 100) {
+        for (uint32_t i = 0; i < nframes * 2; i++)
+            stage[i] = audio_sat16((int32_t)stage[i] * a->gain / 100);
+    }
+    ain_dither(a, stage, nframes);
+    a->samples += nframes;
+}
+
+// ---------------------------------------------------------------------------
+// machine.audioin.advise -- is this audio in the shape Casper wants?
+// ---------------------------------------------------------------------------
+//
+// A once-a-second verdict on the incoming signal, for the case that is
+// otherwise unanswerable from the outside: the user speaks, the level meter
+// waves, and nothing is ever recognised.  The meter says how LOUD the input
+// is; this says whether it is USABLE, which is a different question and the
+// one people actually have.
+//
+// WHERE THE NUMBERS COME FROM -- read this before trusting a verdict.  They
+// are calibrated against exactly two signals: the synthesized asset that
+// the recognizer does accept (tests/data/speech/sr-open-the-trash.wav, and
+// suite-av's av-sr-command row proves it), and one real user recording that
+// it rejected 12 times out of 12 across two corrections.  That is a sample
+// of two.  The level and clipping tests rest on documented behaviour and
+// are solid; the SPECTRAL test is a heuristic drawn from a single failing
+// example, so treat "tilt" as a hint about microphone technique, never as a
+// specification.  Passing every check here does NOT promise recognition --
+// the same recording passed all of them, spectrum-matched to the asset, and
+// was still rejected.
+//
+//   level    Voiced RMS of the SOURCE, ahead of the codec's A/D gain.  The
+//            PlainTalk contract puts typical voiced speech at 100-200 mVpp
+//            (TIL15884), which is ~1400 counts of voiced RMS here; the
+//            asset that works measures 1143.  Assets 6-12 dB hot were
+//            rejected because the guest's AGC winds the codec gain down in
+//            response, so the window is deliberately tight.
+//   clip     Source peak times the CURRENT A/D gain setting.  This catches
+//            the trap a plain level meter cannot: a source that looks fine
+//            on its own (peak 21145, no railed samples) is hard clipped by
+//            the time it reaches the converter, because the Singer's ladder
+//            multiplies it by 2.37x at the driver's default.
+//   tilt     Energy in 1-3 kHz relative to 200-600 Hz.  REPORTED, NOT
+//            JUDGED, and that is a finding rather than laziness.  Offline,
+//            averaged over a whole utterance, this separated the two
+//            signals cleanly (asset -11 dB, rejected recording -20 dB).
+//            Measured here -- per second, energy-weighted, over voiced
+//            blocks only -- the ranges OVERLAP: the asset reads -7.0 and
+//            -3.5, the rejected recording -5.3 and -9.7.  No threshold
+//            separates them, so no verdict is issued.  The number is still
+//            worth printing (a persistently low figure across many seconds
+//            does indicate proximity effect), but a confident flag here
+//            would be a detector that produces plausible wrong answers.
+#define ADV_LEVEL_LO   500.0 // voiced RMS counts: quieter than this is thin
+#define ADV_LEVEL_HI   2500.0 // ...louder than this is the "hot" band
+#define ADV_LEVEL_WANT 1200.0 // mid-window; the working asset sits at 1143
+#define ADV_CLIP_CEIL  31000 // counts after the A/D gain
+
+// RBJ constant-0-dB-peak bandpass.
+static void adv_bp(double fc, double q, uint32_t rate, double *b0, double *b1, double *b2, double *a1, double *a2) {
+    double w0 = 2.0 * M_PI * fc / (double)rate;
+    double alpha = sin(w0) / (2.0 * q);
+    double a0 = 1.0 + alpha;
+    *b0 = alpha / a0;
+    *b1 = 0.0;
+    *b2 = -alpha / a0;
+    *a1 = (-2.0 * cos(w0)) / a0;
+    *a2 = (1.0 - alpha) / a0;
+}
+
+static void adv_design(audio_in_source_t *a, uint32_t rate) {
+    // 200-600 Hz and 1-3 kHz, as geometric centre + matching Q.
+    adv_bp(346.0, 0.87, rate, &a->adv_lo_b0, &a->adv_lo_b1, &a->adv_lo_b2, &a->adv_lo_a1, &a->adv_lo_a2);
+    adv_bp(1732.0, 0.87, rate, &a->adv_hi_b0, &a->adv_hi_b1, &a->adv_hi_b2, &a->adv_hi_a1, &a->adv_hi_a2);
+    a->adv_rate = rate;
+    a->adv_lo_x1 = a->adv_lo_x2 = a->adv_lo_y1 = a->adv_lo_y2 = 0.0;
+    a->adv_hi_x1 = a->adv_hi_x2 = a->adv_hi_y1 = a->adv_hi_y2 = 0.0;
+}
+
+// Fold one buffer in, and emit a verdict once a second.  On the SOURCE
+// samples, ahead of the A/D gain, because that is the signal the user can
+// actually do something about.
+static void ain_advise(audio_in_source_t *a, const int16_t *stage, uint32_t nframes, uint32_t rate) {
+    if (!a->advise)
+        return;
+    if (a->adv_rate != rate)
+        adv_design(a, rate);
+
+    // This block's RMS decides whether it counts as speech.  Room tone must
+    // not drive the level or the tilt: a quiet room would otherwise read as
+    // "too quiet" forever, and its spectrum is not the speaker's.
+    double sum2 = 0.0;
+    int32_t pk = 0;
+    for (uint32_t i = 0; i < nframes; i++) {
+        double v = (double)stage[i * 2];
+        sum2 += v * v;
+        int32_t m = stage[i * 2] < 0 ? -stage[i * 2] : stage[i * 2];
+        if (m > pk)
+            pk = m;
+    }
+    double rms = sqrt(sum2 / (double)nframes);
+    if (a->adv_floor <= 0.0)
+        a->adv_floor = rms;
+    else if (rms < a->adv_floor)
+        a->adv_floor += (rms - a->adv_floor) * 0.05;
+    else
+        a->adv_floor += (rms - a->adv_floor) * 0.002;
+    if (a->adv_floor < 4.0)
+        a->adv_floor = 4.0;
+    int voiced = rms > a->adv_floor * 6.0;
+
+    if (pk > a->adv_peak)
+        a->adv_peak = pk;
+    a->adv_n += nframes;
+
+    if (voiced) {
+        a->adv_sumsq += sum2;
+        a->adv_voiced_n += nframes;
+        for (uint32_t i = 0; i < nframes; i++) {
+            double x = (double)stage[i * 2];
+            double yl = a->adv_lo_b0 * x + a->adv_lo_b1 * a->adv_lo_x1 + a->adv_lo_b2 * a->adv_lo_x2 -
+                        a->adv_lo_a1 * a->adv_lo_y1 - a->adv_lo_a2 * a->adv_lo_y2;
+            a->adv_lo_x2 = a->adv_lo_x1;
+            a->adv_lo_x1 = x;
+            a->adv_lo_y2 = a->adv_lo_y1;
+            a->adv_lo_y1 = yl;
+            double yh = a->adv_hi_b0 * x + a->adv_hi_b1 * a->adv_hi_x1 + a->adv_hi_b2 * a->adv_hi_x2 -
+                        a->adv_hi_a1 * a->adv_hi_y1 - a->adv_hi_a2 * a->adv_hi_y2;
+            a->adv_hi_x2 = a->adv_hi_x1;
+            a->adv_hi_x1 = x;
+            a->adv_hi_y2 = a->adv_hi_y1;
+            a->adv_hi_y1 = yh;
+            a->adv_lo_e += yl * yl;
+            a->adv_hi_e += yh * yh;
+        }
+    }
+
+    if (a->adv_n < rate)
+        return;
+
+    // A second with little speech in it gets no verdict: "silence" once a
+    // second is noise in the log, none of the tests mean anything without a
+    // voice to measure, and a second holding only the first syllable reads
+    // as "too quiet" when the utterance is fine.
+    if (a->adv_voiced_n >= rate / 5) { // at least 200 ms of speech
+        double vrms = sqrt(a->adv_sumsq / (double)a->adv_voiced_n);
+        double lvl_db = 20.0 * log10(vrms / ADV_LEVEL_WANT);
+        double tilt = (a->adv_lo_e > 0.0 && a->adv_hi_e > 0.0) ? 10.0 * log10(a->adv_hi_e / a->adv_lo_e) : 0.0;
+        int64_t after_gain = ((int64_t)a->adv_peak * (int64_t)a->adgain) >> 16;
+
+        const char *lvl = "ok";
+        if (vrms > ADV_LEVEL_HI)
+            lvl = "HOT";
+        else if (vrms < ADV_LEVEL_LO)
+            lvl = "QUIET";
+        const char *clip = after_gain >= ADV_CLIP_CEIL ? "CLIPS" : "ok";
+
+        const char *advice = " -> in the window the recognizer wants";
+        if (after_gain >= ADV_CLIP_CEIL || vrms > ADV_LEVEL_HI)
+            advice = " -> too loud: move back from the mic, or lower the input level";
+        else if (vrms < ADV_LEVEL_LO)
+            advice = " -> too quiet: move closer, or raise the input level";
+
+        LOG_OBJ(a->object, 3,
+                "audioin advice: level %.0f rms (%+.1f dB vs target, %s)  peak %d x%.2f = %lld (%s)  "
+                "tilt %+.1f dB (fyi)%s",
+                vrms, lvl_db, lvl, a->adv_peak, (double)a->adgain / 65536.0, (long long)after_gain, clip, tilt, advice);
+    }
+
+    a->adv_lo_e = a->adv_hi_e = 0.0;
+    a->adv_sumsq = 0.0;
+    a->adv_voiced_n = 0;
+    a->adv_n = 0;
+    a->adv_peak = 0;
+}
+
+// Append one buffer to the capture.
+//
+// Called BEFORE the codec's A/D gain, which is the whole point: this records
+// what the SOURCE delivered, which is exactly what machine.audioin.load
+// feeds back in.  Capturing after the A/D gain would look more like "what
+// the guest heard", but replaying such a file would apply the gain a second
+// time (2.37x hot at the Singer's default) -- a trap that would quietly
+// invalidate every comparison made with it.  The harness gain and the
+// converter's dither ARE included; both are re-applied on replay, so the
+// dither differs by its +-1 LSB and nothing else does.
+static void ain_capture(audio_in_source_t *a, const int16_t *stage, uint32_t nframes) {
+    if (!a->cap_active)
+        return;
+    size_t want = (size_t)nframes * 2;
+    if (a->cap_n + want > AIN_CAP_MAX_SAMPLES) {
+        if (!a->cap_full) {
+            a->cap_full = 1;
+            LOG_OBJ(a->object, 1, "audioin capture: reached the %zu-second cap, still recording nothing further",
+                    AIN_CAP_MAX_SAMPLES / (2 * 48000));
+        }
+        return;
+    }
+    if (a->cap_n + want > a->cap_max) {
+        int16_t *p = gs_grow(a->cap, &a->cap_max, a->cap_n + want, sizeof(int16_t), (size_t)48000 * 2 * 4);
+        if (!p) {
+            LOG_OBJ(a->object, 0, "audioin capture: out of memory at %zu samples, stopping", a->cap_n);
+            a->cap_active = 0;
+            return;
+        }
+        a->cap = p;
+    }
+    memcpy(a->cap + a->cap_n, stage, want * sizeof(int16_t));
+    a->cap_n += want;
+}
+
+void audio_in_source_tap(audio_in_source_t *a, const int16_t *stage, uint32_t nframes, uint32_t rate,
+                         uint32_t adgain_x65536) {
+    a->adgain = adgain_x65536;
+    ain_capture(a, stage, nframes);
+    ain_advise(a, stage, nframes, rate);
+}
+
+void audio_in_source_meter(audio_in_source_t *a, const int16_t *stage, uint32_t nframes, uint32_t rate) {
+    for (uint32_t i = 0; i < nframes; i++) {
+        int32_t v = stage[i * 2];
+        int32_t m = v < 0 ? -v : v;
+        if (m > a->acc_peak)
+            a->acc_peak = m;
+        a->sumsq += (double)v * (double)v;
+    }
+    a->acc_n += nframes;
+    // A quarter-second window: the attributes stay responsive enough to
+    // watch live, and a full second would not even complete inside a short
+    // scripted run.
+    if (a->acc_n < rate / 4)
+        return;
+    a->peak = a->acc_peak;
+    a->level = (int32_t)(sqrt(a->sumsq / (double)a->acc_n) + 0.5);
+    if (a->monitor) { // one line per quarter-second window
+        // dBFS is the readable form; the raw counts matter because the
+        // converter's own dither floor is +-1, so anything at or under ~2
+        // counts means NO audio is arriving, however loud it sounds later.
+        double pk = a->peak > 0 ? 20.0 * log10((double)a->peak / 32768.0) : -999.0;
+        double rm = a->level > 0 ? 20.0 * log10((double)a->level / 32768.0) : -999.0;
+        // The platform's own view of the capture, when it has one: the
+        // guest-side level says audio is missing, never which side lost it.
+        char host[192];
+        if (!platform_audio_in_debug(host, sizeof host))
+            host[0] = 0;
+        LOG_OBJ(a->object, 3, "audioin[%s]: peak %5d (%6.1f dBFS)  rms %5d (%6.1f dBFS) adgain %.2fx %s %s",
+                ain_src_name(a->src), a->peak, pk, a->level, rm, (double)a->adgain / 65536.0, host,
+                // The dither floor measures 3 counts once a +7.5 dB A/D gain
+                // is applied, so anything at or under that is silence.
+                a->peak <= 4 ? "<- SILENCE: no audio is reaching the guest" : "");
+    }
+    a->sumsq = 0.0;
+    a->acc_n = 0;
+    a->acc_peak = 0;
+}
+
+// ---------------------------------------------------------------------------
+// The selection and the WAV
+// ---------------------------------------------------------------------------
+
+static int ain_set_source(audio_in_source_t *a, const char *name) {
+    if (strcmp(name, "none") == 0)
+        a->src = AIN_SRC_NONE;
+    else if (strcmp(name, "tone") == 0)
+        a->src = AIN_SRC_TONE;
+    else if (strcmp(name, "wav") == 0)
+        a->src = a->wav_frames ? AIN_SRC_WAV : AIN_SRC_NONE;
+    else if (strcmp(name, "host") == 0)
+        a->src = AIN_SRC_HOST;
+    else
+        return -EINVAL;
+    return 0;
+}
+
+// Minimal PCM16 WAV reader: fmt + data chunks, mono or stereo.  The samples
+// are played at the codec rate, so a file at another rate plays at the wrong
+// speed and pitch: say so (assets are prepared at the codec rate --
+// TEST_DATA.md).
+static int ain_load_wav(audio_in_source_t *a, const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp)
+        return -EIO;
+    uint8_t hdr[12];
+    if (fread(hdr, 1, 12, fp) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
+        fclose(fp);
+        return -EIO;
+    }
+    uint16_t channels = 0, bits = 0;
+    uint32_t rate = 0;
+    uint8_t chunk[8];
+    long data_off = 0;
+    uint32_t data_len = 0;
+    while (fread(chunk, 1, 8, fp) == 8) {
+        uint32_t len = RD_LE32(chunk + 4);
+        if (memcmp(chunk, "fmt ", 4) == 0 && len >= 16) {
+            uint8_t fmt[16];
+            if (fread(fmt, 1, 16, fp) != 16)
+                break;
+            channels = RD_LE16(fmt + 2);
+            rate = RD_LE32(fmt + 4);
+            bits = RD_LE16(fmt + 14);
+            if (len > 16)
+                fseek(fp, (long)((len + 1) & ~1u) - 16, SEEK_CUR); // RIFF pads odd chunks to even
+        } else if (memcmp(chunk, "data", 4) == 0) {
+            data_off = ftell(fp);
+            data_len = len;
+            fseek(fp, (long)((len + 1) & ~1u), SEEK_CUR); // padded like every chunk
+        } else {
+            fseek(fp, (long)((len + 1) & ~1u), SEEK_CUR);
+        }
+    }
+    if (!data_off || bits != 16 || (channels != 1 && channels != 2)) {
+        fclose(fp);
+        return -EIO;
+    }
+    uint32_t nframes = data_len / (channels * 2u);
+    // Longer than a checkpoint would take back: refuse it here instead
+    if (nframes > AIN_WAV_MAX_FRAMES) {
+        fclose(fp);
+        return -EIO;
+    }
+    int16_t *buf = malloc((size_t)nframes * 2 * sizeof(int16_t));
+    uint8_t *raw = malloc(data_len);
+    if (!buf || !raw) {
+        free(buf);
+        free(raw);
+        fclose(fp);
+        return -EIO;
+    }
+    fseek(fp, data_off, SEEK_SET);
+    if (fread(raw, 1, data_len, fp) != data_len) {
+        free(buf);
+        free(raw);
+        fclose(fp);
+        return -EIO;
+    }
+    fclose(fp);
+    uint32_t codec_rate = ain_rate(a);
+    if (rate != codec_rate)
+        LOG_OBJ(a->object, 1, "audioin: '%s' is %u Hz but the codec runs at %u Hz: it will play at %.0f%% speed", path,
+                rate, codec_rate, 100.0 * (double)codec_rate / (double)(rate ? rate : 1));
+    for (uint32_t i = 0; i < nframes; i++) {
+        int16_t l = (int16_t)(raw[i * channels * 2] | (raw[i * channels * 2 + 1] << 8));
+        int16_t r = channels == 2 ? (int16_t)(raw[i * channels * 2 + 2] | (raw[i * channels * 2 + 3] << 8)) : l;
+        buf[i * 2] = l;
+        buf[i * 2 + 1] = r;
+    }
+    free(raw);
+    free(a->wav);
+    a->wav = buf;
+    a->wav_frames = nframes;
+    a->wav_pos = 0;
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// The node: machine.audioin
+// ---------------------------------------------------------------------------
+
+static inline audio_in_source_t *ain_self(struct object *self) {
+    return (audio_in_source_t *)object_data(self);
+}
+
+static DEF_GETTER(ain_attr_source_get) {
+    audio_in_source_t *a = ain_self(self);
+    return val_str(a ? ain_src_name(a->src) : "none");
+}
+
+static DEF_SETTER(ain_attr_source_set) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a) {
+        value_free(&in);
+        return val_err("audioin not available");
+    }
+    if (ain_set_source(a, in.s) < 0) {
+        value_t e = val_err("audioin.source: want none|tone|wav|host, got '%s'", in.s);
+        value_free(&in);
+        return e;
+    }
+    value_free(&in);
+    return val_none();
+}
+
+static DEF_GETTER(ain_attr_connected) {
+    audio_in_source_t *a = ain_self(self);
+    return val_bool(a && ain_connected(a));
+}
+
+static DEF_GETTER(ain_attr_listening) {
+    audio_in_source_t *a = ain_self(self);
+    return val_bool(a && a->codec.listening && a->codec.listening(a->codec.ctx));
+}
+
+static DEF_GETTER(ain_attr_gain_get) {
+    audio_in_source_t *a = ain_self(self);
+    return val_uint(2, a ? a->gain : 100);
+}
+
+static DEF_SETTER(ain_attr_gain_set) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a) {
+        value_free(&in);
+        return val_err("audioin not available");
+    }
+    if (in.u > 800) {
+        value_free(&in);
+        return val_err("audioin.gain: percent 0-800");
+    }
+    a->gain = (uint16_t)in.u;
+    value_free(&in);
+    return val_none();
+}
+
+static DEF_METHOD(ain_method_load) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a || argc < 1)
+        return val_err("audioin not available");
+    if (ain_load_wav(a, argv[0].s) < 0)
+        return val_err("audioin.load: cannot load '%s' as a PCM16 WAV", argv[0].s);
+    a->src = AIN_SRC_WAV;
+    return val_uint(4, a->wav_frames);
+}
+
+static DEF_METHOD(ain_method_rewind) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a)
+        return val_err("audioin not available");
+    a->wav_pos = 0;
+    return val_none();
+}
+
+// inject = load, plus the platform monitor hook: in the browser the same
+// file is also played through the host speakers so an audience hears what
+// the guest was just fed.  `load` stays silent -- tests use it.
+static DEF_METHOD(ain_method_inject) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a || argc < 1)
+        return val_err("audioin not available");
+    if (ain_load_wav(a, argv[0].s) < 0)
+        return val_err("audioin.inject: cannot load '%s' as a PCM16 WAV", argv[0].s);
+    a->src = AIN_SRC_WAV;
+    platform_audio_in_injected(argv[0].s);
+    return val_uint(4, a->wav_frames);
+}
+
+static DEF_SETTER(ain_attr_advise_set) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a) {
+        value_free(&in);
+        return val_err("audioin not available");
+    }
+    a->advise = in.b ? 1 : 0;
+    a->adv_n = a->adv_voiced_n = 0;
+    a->adv_peak = 0;
+    a->adv_sumsq = a->adv_lo_e = a->adv_hi_e = a->adv_floor = 0.0;
+    value_free(&in);
+    return val_none();
+}
+
+static DEF_SETTER(ain_attr_monitor_set) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a)
+        return val_err("audioin not available");
+    a->monitor = in.b ? 1 : 0;
+    value_free(&in);
+    return val_none();
+}
+
+static const arg_decl_t ain_load_args[] = {
+    {.name = "path",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .doc = "PCM16 WAV prepared at the codec rate (mono or stereo)"},
+};
+
+static const member_t audio_in_members[] = {
+    {.kind = MK_ATTR,
+     .name = "source",
+     .doc = "Host audio source: none | tone | wav | host (microphone)",
+     .attr = {.type = VK_STRING, .get = ain_attr_source_get, .set = ain_attr_source_set}},
+    {.kind = MK_ATTR,
+     .name = "connected",
+     .doc = "True when the source reports a signal (the mic-present sense)",
+     .attr = {.type = VK_BOOL, .get = ain_attr_connected, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "gain",
+     .doc = "Input gain in percent (100 = unity; bring-up level sweeps)",
+     .attr = {.type = VK_UINT, .get = ain_attr_gain_get, .set = ain_attr_gain_set}},
+    {.kind = MK_ATTR,
+     .name = "advise",
+     .doc = "Judge the incoming audio ~1/s (level, clipping, spectrum); needs log.set class=audio_in level=3",
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(audio_in_source_t, advise), .set = ain_attr_advise_set}},
+    {.kind = MK_ATTR,
+     .name = "monitor",
+     .doc = "Log the input level ~4/s; needs log.set class=audio_in level=3",
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(audio_in_source_t, monitor), .set = ain_attr_monitor_set}},
+    {.kind = MK_ATTR,
+     .name = "listening",
+     .flags = M_CAT_ADVANCED,
+     .doc = "True while the guest has sound input enabled: the host microphone is attached only then",
+     .attr = {.type = VK_BOOL, .get = ain_attr_listening, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "level",
+     .doc = "RMS of the last quarter second of input, in int16 counts (the codec's dither floor is ~1)",
+     .attr = {.type = VK_INT, OBJ_INT_GET(audio_in_source_t, level), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "peak",
+     .doc = "Peak |sample| of the last quarter second of input, in int16 counts",
+     .attr = {.type = VK_INT, OBJ_INT_GET(audio_in_source_t, peak), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "samples",
+     .doc = "Sample frames pulled from the source since power-on",
+     .attr = {.type = VK_UINT, OBJ_U64_GET(audio_in_source_t, samples), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "Playback position in the loaded WAV (frames)",
+     .attr = {.type = VK_UINT, OBJ_U32_GET(audio_in_source_t, wav_pos), .set = NULL}},
+    {.kind = MK_METHOD,
+     .name = "load",
+     .doc = "Inject a PCM16 WAV as the microphone: selects the wav source and feeds it "
+            "from the top to whatever is listening; returns its length in frames", .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_load}},
+    {.kind = MK_METHOD,
+     .name = "rewind",
+     .doc = "Replay the loaded WAV from its start (no reload)",
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = ain_method_rewind}},
+    {.kind = MK_METHOD,
+     .name = "inject",
+     .doc = "Like load, and additionally monitors the file through the host "
+            "speakers (browser) so an audience hears what the guest was fed", .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_inject}},
+};
+
+const class_desc_t audio_in_class = {
+    .name = "audio_in",
+    .role = "audio_in",
+    .doc = "The audio input: a WAV source, gain, level and injection into the guest",
+    .members = audio_in_members,
+    .n_members = sizeof(audio_in_members) / sizeof(audio_in_members[0]),
+};
+
+// ---------------------------------------------------------------------------
+// machine.audioin.capture -- record what the source delivered
+// ---------------------------------------------------------------------------
+
+static DEF_GETTER(ain_cap_attr_frames) {
+    audio_in_source_t *a = ain_self(self);
+    return val_uint(8, a ? (uint64_t)(a->cap_n / 2) : 0);
+}
+
+static DEF_GETTER(ain_cap_attr_seconds) {
+    audio_in_source_t *a = ain_self(self);
+    uint32_t rate = a && a->cap_rate ? a->cap_rate : 24000;
+    return val_float(a ? (double)(a->cap_n / 2) / (double)rate : 0.0);
+}
+
+static DEF_METHOD(ain_cap_method_start) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a)
+        return val_err("audioin not available");
+    a->cap_n = 0;
+    a->cap_full = 0;
+    a->cap_rate = ain_rate(a);
+    a->cap_active = 1;
+    LOG_OBJ(a->object, 2, "audioin capture: start (%u Hz stereo, source %s)", a->cap_rate, ain_src_name(a->src));
+    return val_bool(true);
+}
+
+static DEF_METHOD(ain_cap_method_stop) {
+    audio_in_source_t *a = ain_self(self);
+    if (!a)
+        return val_err("audioin not available");
+    a->cap_active = 0;
+    uint64_t frames = a->cap_n / 2;
+    if (argc >= 1 && argv[0].kind == VK_STRING && argv[0].s && *argv[0].s) {
+        if (!a->cap_n)
+            return val_err("audioin.capture.stop: nothing captured — was a source connected?");
+        if (audio_wav_write(argv[0].s, a->cap, a->cap_n, a->cap_rate, 2) < 0)
+            return val_err("audioin.capture.stop: cannot write '%s'", argv[0].s);
+        LOG_OBJ(a->object, 2, "audioin capture: wrote %llu frames to %s", (unsigned long long)frames, argv[0].s);
+    }
+    return val_uint(8, frames);
+}
+
+static const arg_decl_t ain_cap_stop_args[] = {
+    {.name = "path",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "Write the capture here as a PCM16 WAV (replayable with audioin.load)"},
+};
+
+static const member_t ain_capture_members[] = {
+    {.kind = MK_ATTR,
+     .name = "active",
+     .doc = "True while a capture is recording",
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(audio_in_source_t, cap_active), .set = NULL}            },
+    {.kind = MK_ATTR,
+     .name = "frames",
+     .doc = "Sample frames accumulated in the current or last capture",
+     .attr = {.type = VK_UINT, .get = ain_cap_attr_frames, .set = NULL}                             },
+    {.kind = MK_ATTR,
+     .name = "seconds",
+     .doc = "Length of the current or last capture, in seconds",
+     .attr = {.type = VK_FLOAT, .get = ain_cap_attr_seconds, .set = NULL}                           },
+    {.kind = MK_METHOD,
+     .name = "start",
+     .doc = "Begin recording what the audio-in source delivers",
+     .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = ain_cap_method_start}            },
+    {.kind = MK_METHOD,
+     .name = "stop",
+     .doc = "Stop recording; with a path, write it as a WAV. Returns frames",
+     .method = {.args = ain_cap_stop_args, .nargs = 1, .result = VK_UINT, .fn = ain_cap_method_stop}},
+};
+
+static const class_desc_t audio_in_capture_class = {
+    .name = "audio_in_capture",
+    .doc = "Record what the audio-input source delivered to the guest",
+    .members = ain_capture_members,
+    .n_members = sizeof(ain_capture_members) / sizeof(ain_capture_members[0]),
+};
+
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+audio_in_source_t *audio_in_source_new(struct object *parent, const audio_in_codec_t *codec) {
+    audio_in_source_t *a = calloc(1, sizeof *a);
+    if (!a)
+        return NULL;
+    a->codec = codec ? *codec : (audio_in_codec_t){0};
+    a->gain = 100; // unity on a fresh machine
+    a->object = object_new(&audio_in_class, a, "audioin");
+    if (a->object) {
+        object_set_label(a->object, "Audio In");
+        object_set_order(a->object, OBJ_ORDER_AUDIO_IN);
+        if (parent)
+            object_attach(parent, a->object);
+        a->cap_object = object_new(&audio_in_capture_class, a, "capture");
+        if (a->cap_object) {
+            object_set_label(a->cap_object, "Capture");
+            object_attach(a->object, a->cap_object);
+        }
+    }
+    return a;
+}
+
+void audio_in_source_delete(audio_in_source_t *a) {
+    if (!a)
+        return;
+    object_destroy(&a->cap_object);
+    object_destroy(&a->object);
+    free(a->cap);
+    free(a->wav);
+    free(a);
+}
+
+struct object *audio_in_source_object(audio_in_source_t *a) {
+    return a ? a->object : NULL;
+}
+
+void audio_in_source_checkpoint(const audio_in_source_t *a, checkpoint_t *cp) {
+    checkpoint_save_prefix(cp, a, audio_in_source_t);
+    // The loaded WAV is state (a restore must keep producing the same
+    // samples); the host microphone is checkpoint-ephemeral.
+    checkpoint_write_blob(cp, a->wav, a->wav ? a->wav_frames * AIN_WAV_FRAME_BYTES : 0, "audio_in.wav");
+}
+
+void audio_in_source_load(audio_in_source_t *a, checkpoint_t *cp) {
+    free(a->wav);
+    checkpoint_load_prefix(cp, a, audio_in_source_t);
+    // The WAV's length is the blob's, bounded, not the prefix's word
+    uint32_t bytes = 0;
+    a->wav = (int16_t *)checkpoint_read_blob(cp, AIN_WAV_MAX_FRAMES * AIN_WAV_FRAME_BYTES, &bytes, "audio_in.wav");
+    a->wav_frames = bytes / AIN_WAV_FRAME_BYTES;
+    if (bytes % AIN_WAV_FRAME_BYTES || a->wav_pos > a->wav_frames) {
+        // A torn frame or a cursor past the end is not what the save wrote
+        free(a->wav);
+        a->wav = NULL;
+        a->wav_frames = 0;
+        checkpoint_set_error(cp);
+    }
+    if (!a->gain)
+        a->gain = 100;
 }
