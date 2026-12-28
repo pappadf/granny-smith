@@ -9,7 +9,7 @@ volumes), `afp_remote_object.c` (`appletalk.remote`), the server table in
 providers in `app/web2/src/bus/remoteAfp.ts` and `app/web2/src/lib/remoteAfp.ts`.
 The AFP calls themselves are [appletalk_server.md](appletalk_server.md).
 
-## 1. Several file servers on one network
+## 1. Responsibilities & design
 
 The network has up to four AFP servers (`AFP_MAX_SERVERS`).  The first is
 `appletalk.afp`, "Shared Folders", with the default share; the others are
@@ -35,7 +35,19 @@ the server's own volumes.
 Removing a server (`remove_server`) closes its sessions, withdraws its NBP
 name and frees its volumes.  The first server cannot be removed.
 
-## 2. A remote volume
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/network/afp_remote.c` | remote volumes: listings, containers, the cache, the requests to the page |
+| `src/core/network/afp_remote_object.c` | the `appletalk.remote` node |
+| `src/core/network/afp_volume.c` | the server table |
+| `src/core/network/appletalk_asp.c` | deferred commands |
+| `app/web2/src/bus/remoteAfp.ts`, `app/web2/src/lib/remoteAfp.ts` | the page's providers that answer the requests |
+
+## 3. Behaviour
+
+### 3.1 A remote volume
 
 A remote volume is an ordinary volume over a host directory, the **cache**,
 with a URI for its root and the remote state of every folder and file that
@@ -55,7 +67,7 @@ What is not in the cache yet is asked for when a command needs it:
 Until a folder is listed its parameters say it has one child (so the Finder
 shows it can be opened); a file not yet fetched reports the listed size.
 
-### 2.1 Waiting: deferred commands
+#### 3.1.1 Waiting: deferred commands
 
 The guest's command cannot wait on the emulator thread, and an answer can
 take seconds.  So a handler that finds what it needs is not there yet starts
@@ -86,7 +98,7 @@ was enough to lose the session before both.
 Requests time out after ten minutes of host time; host-side work (a
 `dir://` read, an unpacking) does not.
 
-### 2.2 Listings
+#### 3.1.2 Listings
 
 A listing is a text file, one entry per line, tab-separated:
 
@@ -109,7 +121,7 @@ whose size is at most `unpack_limit` (64 MB by default) is a **container**:
 it is shown as a folder named without its endings ("Game.sit.hqx" ->
 "Game"), unless that name is another entry of the same listing.
 
-### 2.3 Containers
+#### 3.1.3 Containers
 
 The first time a container is entered it is fetched and copied out
 (`shell_cp_contents`, on the I/O worker): the VFS's namespaces open StuffIt,
@@ -123,7 +135,7 @@ out, and a lone folder is collapsed into its parent (twice at most), so
 "Game" holds the game, not "Game/Game Folder/".  A container that does not
 open is shown as the original file inside its folder.
 
-### 2.4 The cache
+#### 3.1.4 The cache
 
 The cache is the volume's directory; remote bookkeeping lives under its
 `.gs-afp/remote/` control directory, which the server never shows:
@@ -138,7 +150,7 @@ A folder listed or a file fetched once is served from the cache from then
 on, after a reload too, and with no network.  Removing the cache directory
 forgets it.
 
-## 3. Who answers requests
+### 3.2 Who answers requests
 
 The core does not know archive.org.  It passes URIs back unread and decides
 nothing by their scheme but one: `dir:///host/path` is a host directory,
@@ -180,9 +192,9 @@ The page's URIs (`lib/remoteAfp.ts`), every component URI-encoded:
 A member fetched from a zip comes without the resource fork macOS keeps for
 it in `__MACOSX`; StuffIt archives, disk images and the other containers
 carry their own, and a whole zip small enough to unpack keeps the merged
-forks (§2.3).
+forks (§3.1.3).
 
-## 4. The object model
+## 4. Object-model / shell surface
 
 ```
 appletalk.remote
@@ -197,8 +209,26 @@ appletalk.remote
 appletalk.afp.sessions[i].server_socket   the server a session is with
 ```
 
-The servers and volumes are network state, like the shares: never in a
-checkpoint, not kept across a reload (the page adds them again).
+
+## 5. Checkpointing
+
+Nothing. The servers and volumes are network state, like the shares: never
+in a checkpoint, and not kept across a reload (the page adds them again).
+
+## 6. Testing
+
+- `appletalk-afp-remote` adds a second server with a remote volume served
+  from a host folder, and walks it from System 6.
+- `tests/unit/suites/afp` covers the server underneath.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
+
+- [appletalk_server.md](appletalk_server.md): the AFP server and its calls.
+- [afp.md](../../../reference/protocols/afp.md) (reference): the protocol.
 
 ## References
 
