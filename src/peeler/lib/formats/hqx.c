@@ -129,7 +129,7 @@ static codec_dec_t *hqx_stream(const uint8_t *text, size_t text_len, peel_source
     return d;
 }
 
-// Exactly `n` decoded bytes into `buf`.  0, or -1 with *err set.
+// Exactly `n` decoded bytes into `buf`.  0, or a negative errno with *err set.
 static int hqx_read_exact(codec_dec_t *d, uint8_t *buf, size_t n, peel_err_t **err) {
     size_t got = 0;
     int rc = codec_dec_run(d, buf, n, &got);
@@ -139,28 +139,28 @@ static int hqx_read_exact(codec_dec_t *d, uint8_t *buf, size_t n, peel_err_t **e
         *err = make_err("BinHex: %s", codec_dec_message(d));
     else
         *err = make_err("BinHex: premature end of stream (needed %zu more bytes)", n - got);
-    return -1;
+    return -EINVAL;
 }
 
 // binhex.md §§ 3, 6.3 — find the payload in `text` and read the header from
-// it, verifying its CRC (binhex.md § 7).  0, or -1 with *err set.
+// it, verifying its CRC (binhex.md § 7).  0, or a negative errno with *err set.
 static int hqx_layout(const uint8_t *text, size_t len, hqx_layout_t *L, peel_err_t **err) {
     memset(L, 0, sizeof(*L));
     size_t after = hqx_find_preamble(text, len);
     if (after == (size_t)-1) {
         *err = make_err("BinHex: preamble not found");
-        return -1;
+        return -ENOENT;
     }
     size_t start = hqx_find_start_colon(text, len, after);
     if (start == (size_t)-1) {
         *err = make_err("BinHex: no starting colon found");
-        return -1;
+        return -EINVAL;
     }
     L->payload = start;
     codec_dec_opts_t o = {.out_len = CODEC_LEN_UNKNOWN};
     codec_dec_t *d = hqx_stream(text + start, len - start, NULL, 0, 0, &o, err);
     if (!d)
-        return -1;
+        return -ENOENT;
     // First byte: the filename length, 1..63 (binhex.md § 9).  Then the name,
     // a NUL, type, creator, flags, the two fork lengths (name_len + 19
     // bytes) and the header's CRC.
@@ -175,12 +175,12 @@ static int hqx_layout(const uint8_t *text, size_t len, hqx_layout_t *L, peel_err
         rc = hqx_read_exact(d, buf + 1, total - 1, err);
     codec_dec_free(d);
     if (rc != 0)
-        return -1;
+        return -EINVAL;
     // binhex.md § 7.2 — the self-checking property: the CRC over the content
     // and the stored CRC is zero.
     if (codec_crc16_xmodem(0, buf, total) != 0) {
         *err = make_err("BinHex: header CRC mismatch");
-        return -1;
+        return -EINVAL;
     }
     L->header_len = (uint32_t)total;
     L->name_len = (uint8_t)n;
@@ -270,17 +270,17 @@ static int hqx_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     hqx_layout_t *L = calloc(1, sizeof(*L));
     if (!L) {
         *err = make_err("BinHex: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     if (hqx_layout(p->head, p->head_len, L, err) != 0) {
         free(L);
-        return -1;
+        return -EINVAL;
     }
     peel_entry_t *e = peel_archive_add(a);
     if (!e) {
         free(L);
         *err = make_err("BinHex: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     a->priv = L;
     size_t np = 0;

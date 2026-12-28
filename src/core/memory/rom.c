@@ -259,14 +259,14 @@ uint8_t *rom_read_file(const char *filename, size_t *out_size, bool quiet) {
 
 int rom_probe_file(const char *path, rom_file_info_t *out) {
     if (!out)
-        return -1;
+        return -EINVAL;
     memset(out, 0, sizeof(*out));
     if (!path || !*path)
-        return -1;
+        return -EINVAL;
     size_t file_size = 0;
     uint8_t *data = rom_read_file(path, &file_size, true);
     if (!data)
-        return -1;
+        return -EINVAL;
     out->info = rom_identify_data(data, file_size, &out->identity);
     out->lisa_chip = rom_lisa_chip(data, file_size);
     free(data);
@@ -380,17 +380,17 @@ static struct {
     uint64_t serial; // the map it describes (memory_map_serial; 0: none)
     const rom_info_t *info;
     rom_identity_t id;
-} g_loaded_ident;
+} s_loaded_ident;
 
 static const rom_info_t *loaded_rom_ident(memory_map_t *mem, rom_identity_t *id) {
     uint64_t serial = memory_map_serial(mem);
-    if (g_loaded_ident.serial != serial) {
-        g_loaded_ident.info = rom_identify_data(memory_rom_bytes(mem), memory_rom_size(mem), &g_loaded_ident.id);
-        g_loaded_ident.serial = serial;
+    if (s_loaded_ident.serial != serial) {
+        s_loaded_ident.info = rom_identify_data(memory_rom_bytes(mem), memory_rom_size(mem), &s_loaded_ident.id);
+        s_loaded_ident.serial = serial;
     }
     if (id)
-        *id = g_loaded_ident.id;
-    return g_loaded_ident.info;
+        *id = s_loaded_ident.id;
+    return s_loaded_ident.info;
 }
 
 // Identity of the loaded ROM's bytes; false when no ROM is loaded.

@@ -326,7 +326,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     (void)opts;
     toby_t *t = calloc(1, sizeof *t);
     if (!t)
-        return -1;
+        return -ENOMEM;
     t->card = card;
     t->slot_base = nubus_slot_base(card->slot);
     t->vram = calloc(1, TOBY_VRAM_SIZE);
@@ -338,7 +338,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         free(t->vram);
         free(t->blank);
         free(t);
-        return -1;
+        return -EINVAL;
     }
     // The declaration ROM is card->declrom, seated by the bus (declrom_seat)
 

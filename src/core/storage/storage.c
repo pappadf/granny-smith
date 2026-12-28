@@ -170,15 +170,15 @@ struct storage_t {
 
 // Every storage alive, so a view's end can tell whether the storage it
 // locked still exists.
-static storage_t *g_live_storages;
+static storage_t *s_live_storages;
 
 static void live_add(storage_t *s) {
-    s->live_next = g_live_storages;
-    g_live_storages = s;
+    s->live_next = s_live_storages;
+    s_live_storages = s;
 }
 
 static void live_remove(storage_t *s) {
-    for (storage_t **pp = &g_live_storages; *pp; pp = &(*pp)->live_next) {
+    for (storage_t **pp = &s_live_storages; *pp; pp = &(*pp)->live_next) {
         if (*pp == s) {
             *pp = s->live_next;
             return;
@@ -187,7 +187,7 @@ static void live_remove(storage_t *s) {
 }
 
 static bool live_has(const storage_t *s) {
-    for (storage_t *p = g_live_storages; p; p = p->live_next)
+    for (storage_t *p = s_live_storages; p; p = p->live_next)
         if (p == s)
             return true;
     return false;
@@ -273,14 +273,17 @@ typedef struct {
     const uint32_t *table; // v2: the cluster table to resolve through
 } delta_layout_t;
 
-// Byte position of block `lba` in the delta, or -1 when its cluster has no
+// What delta_pos returns when the block's cluster has no slot yet.
+#define DELTA_POS_NONE (-1)
+
+// Byte position of block `lba` in the delta, or DELTA_POS_NONE when its cluster has no
 // slot yet (v2 only; a v1 delta has a place for every block).
 static off_t delta_pos(const delta_layout_t *l, uint64_t lba) {
     if (!l->cluster_blocks)
         return block_pos(l->data_offset, lba, l->block_size);
     uint32_t slot = l->table[lba / l->cluster_blocks];
     if (!slot)
-        return -1;
+        return DELTA_POS_NONE;
     uint64_t index = (uint64_t)(slot - 1) * l->cluster_blocks + lba % l->cluster_blocks;
     return block_pos(l->data_offset, index, l->block_size);
 }
@@ -318,7 +321,7 @@ static ssize_t pread_full(int fd, void *buf, size_t len, off_t pos) {
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0)
-            return -1;
+            return -EIO;
         if (n == 0)
             break;
         got += (size_t)n;
@@ -407,10 +410,10 @@ static status_t delta_flush(storage_t *s) {
     return STATUS_OK;
 }
 
-// fseeko on the delta, the held run written first.  0 or -1, as fseeko.
+// fseeko on the delta, the held run written first.  0 or a negative errno, as fseeko.
 static int delta_seek(storage_t *s, off_t pos, int whence) {
     if (delta_flush(s) != STATUS_OK)
-        return -1;
+        return -EINVAL;
     return fseeko(s->delta_fp, pos, whence);
 }
 
@@ -950,7 +953,7 @@ static int base_read_blocks(source_t *base, uint64_t lba, uint64_t n, uint32_t b
 }
 
 // Give block `lba`'s cluster a slot if it has none (v2: the next one at the
-// end of the data area) and return the block's delta position, or -1 when
+// end of the data area) and return the block's delta position, or a negative errno when
 // the slot numbers are exhausted.
 static off_t place_block(storage_t *s, uint32_t lba) {
     delta_layout_t l = layout_of(s);
@@ -958,7 +961,7 @@ static off_t place_block(storage_t *s, uint32_t lba) {
     if (pos >= 0)
         return pos;
     if (s->slots_used >= UINT32_MAX)
-        return -1;
+        return -EINVAL;
     s->table[lba / s->cluster_blocks] = (uint32_t)++s->slots_used;
     s->bitmap_dirty = true;
     return delta_pos(&l, lba);

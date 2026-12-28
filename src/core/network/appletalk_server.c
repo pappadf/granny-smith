@@ -1084,12 +1084,12 @@ static bool afp_sidecar_remove(const char *full) {
 // Move every entry of directory `from` into the existing directory `to`,
 // renaming files and, where a subdirectory will not rename, recreating it
 // and moving its entries the same way.  Sidecars are ordinary files and go
-// with their entries.  0 on success, -1 with errno set when an entry would
+// with their entries.  0 on success, a negative errno with errno set when an entry would
 // not move (what moved before it stays moved).
 int afp_move_entries(const char *from, const char *to) {
     DIR *dir = opendir(from);
     if (!dir)
-        return -1;
+        return -EIO;
     // Collect the names first: renaming entries out of a directory while
     // reading it may skip some
     char **names = NULL;
@@ -1143,11 +1143,11 @@ int afp_move_entries(const char *from, const char *to) {
 
 // Rename a directory on a backend that renames files only (WasmFS's OPFS
 // backend, S1018-23): create `new_full`, move the entries into it and remove
-// `old_full`.  On failure the entries are moved back.  0 on success, -1 with
+// `old_full`.  On failure the entries are moved back.  0 on success, a negative errno with
 // errno set.
 static int afp_rename_dir_by_entries(const char *old_full, const char *new_full) {
     if (mkdir(new_full, 0755) != 0)
-        return -1;
+        return -EIO;
     if (afp_move_entries(old_full, new_full) == 0 && rmdir(old_full) == 0)
         return 0;
     int err = errno;
@@ -1155,11 +1155,11 @@ static int afp_rename_dir_by_entries(const char *old_full, const char *new_full)
         LOG(1, "AFP: moving '%s' to '%s' failed (%s), and moving its contents back failed", old_full, new_full,
             strerror(err));
     errno = err;
-    return -1;
+    return -EIO;
 }
 
 // rename(), and for a directory the filesystem will not rename, the move
-// entry by entry.  0 on success, -1 with errno set.
+// entry by entry.  0 on success, a negative errno with errno set.
 static int afp_rename_path(const char *old_full, const char *new_full) {
     if (rename(old_full, new_full) == 0)
         return 0;
@@ -1167,7 +1167,7 @@ static int afp_rename_path(const char *old_full, const char *new_full) {
     struct stat st;
     if (stat(old_full, &st) != 0 || !S_ISDIR(st.st_mode) || stat(new_full, &st) == 0) {
         errno = err;
-        return -1;
+        return -EIO;
     }
     return afp_rename_dir_by_entries(old_full, new_full);
 }
@@ -2693,7 +2693,7 @@ int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_coun
             *out_count = n;
         return 0;
     }
-    return -1;
+    return -EINVAL;
 }
 
 // Runs one command (afp_handle_command, which logs it as a call).  The 2.1

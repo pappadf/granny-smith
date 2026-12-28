@@ -45,8 +45,13 @@ other compilers.
   `AK_*` (`alias_kind_t`).  Flag bits get their own,
   distinct prefix (`VFLAG_*` for the value display flags), so a kind and a
   flag on the same struct never read alike.
-- Global variables: `g_` for an object shared across translation units
-  (declared `extern` in a header), `s_` for a file-scope `static`.
+- Global variables: `g_` for a variable shared across translation units
+  (defined without `static`, declared `extern` in a header), and only for
+  that: a file-scope or function-local `static` never takes `g_`, and is
+  named `s_` instead.  Constant tables and descriptors are not variables
+  and take neither prefix.  Objects that a declaring macro defines
+  (`LOG_GATE`'s `log_gate_<id>`, `LOG_EVENT`'s descriptors) are named by
+  the macro.  `scripts/check-global-names.py` enforces the `g_` half.
 - No identifier starts with an underscore.  A macro-local temporary that
   must not capture a caller's name takes a trailing underscore instead
   (`ea_` in `cpu_ops.h`).
@@ -217,7 +222,19 @@ Example implementation section comment:
   there).  `status_t` (`src/core/status.h`) is the typed spelling of the
   same values; a library with its own codes translates at a named bridge
   (`codec_errno`).  A sentinel that is not an error gets a named constant of
-  its own.  An error-text out-parameter is `char *err, size_t err_len`.
+  its own, defined beside the function (`HEX_DIGIT_NONE`,
+  `IMAGE_MOUNT_NONE`).  `scripts/check-return-status.py` rejects
+  `return -1;` under `src/`.  An error-text out-parameter is
+  `char *err, size_t err_len`.
+- A code lint (`scripts/check-global-names.py`, `check-grow.py`,
+  `check-return-status.py`) is silenced at one site, never wholesale, by
+  `// lint-ok: <check>: <reason>` on the line or alone on the line above.
+- An array that grows by doubling its capacity calls `gs_grow`
+  (`vbuf.h`), which holds the overflow checks; the capacity may be a
+  `size_t`, an `unsigned` (`uint32_t`) or an `int`.  A growth that is not
+  plain doubling (clamped, linear past a size, parallel arrays sharing one
+  capacity) is written out and says why with `// lint-ok: grow: <reason>`;
+  `scripts/check-grow.py` enforces this.
 - Use `bool`, `true`, `false` from `<stdbool.h>`.
 - Free all allocated memory; avoid leaks.
 

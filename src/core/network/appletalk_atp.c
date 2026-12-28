@@ -116,7 +116,7 @@ static atp_handler_slot_t *atp_find_handler_slot(atalk_network_t *net, uint8_t s
 
 int atp_register_socket_handler(atalk_network_t *net, uint8_t socket, const atp_socket_handler_t *handler, void *ctx) {
     if (!net || !handler || !handler->handle_request)
-        return -1;
+        return -EINVAL;
     atp_handler_slot_t *existing = atp_find_handler_slot(net, socket);
     if (existing) {
         existing->handler = *handler;
@@ -133,7 +133,7 @@ int atp_register_socket_handler(atalk_network_t *net, uint8_t socket, const atp_
         }
     }
     LOG_ATP(1, "ATP: handler table full, cannot register socket %u", (unsigned)socket);
-    return -1;
+    return -ENOSPC;
 }
 
 bool atp_socket_handler_in_use(const atalk_network_t *net, uint8_t socket) {
@@ -342,6 +342,9 @@ void atp_request_cancel(atp_request_handle_t *handle) {
     atp_request_complete(c, handle, ATP_REQUEST_RESULT_ABORTED);
 }
 
+// What atp_xo_find returns when no XO cache entry (found, or free).
+#define ATP_XO_NONE (-1)
+
 // XO cache helpers ---------------------------------------------------------
 static int atp_xo_find(atalk_conn_t *c, uint16_t tid, uint8_t requester_node, uint8_t requester_socket,
                        uint8_t responder_socket) {
@@ -354,7 +357,7 @@ static int atp_xo_find(atalk_conn_t *c, uint16_t tid, uint8_t requester_node, ui
             return i;
         }
     }
-    return -1;
+    return ATP_XO_NONE;
 }
 
 // Forward declaration for atp_xo_alloc
@@ -380,7 +383,7 @@ static int atp_xo_alloc(atalk_conn_t *c, const ddp_header_t *ddp, const atp_pack
         }
     }
     LOG_ATP(2, "ATP: XO cache full (tid=0x%04X node=%u sock=%u)", atp->tid, ddp->llap.src, ddp->src_socket);
-    return -1;
+    return ATP_XO_NONE;
 }
 
 static void atp_xo_free(atalk_conn_t *c, atp_xo_entry_t *entry) {
@@ -497,15 +500,15 @@ int atp_responder_send_packets(const ddp_header_t *request_ddp, const atp_packet
     // (a request held past an unplug answers nobody)
     atalk_conn_t *c = request_ddp && request_ddp->conn == g_net.plugged ? request_ddp->conn : NULL;
     if (!c || !request_ddp || !request_atp || !packets || packet_count == 0)
-        return -1;
+        return -EINVAL;
     if (packet_count > ATP_MAX_RESPONSE_FRAGMENTS)
-        return -1;
+        return -EINVAL;
     // All or nothing: check every packet before the first goes out, so a bad
     // one late in the burst cannot leave the guest half a response (and an
     // XO entry that never becomes ready).
     for (size_t i = 0; i < packet_count; i++) {
         if (packets[i].payload_len < 0 || packets[i].payload_len > (DDP_MAX_DATA_SIZE - 8))
-            return -1;
+            return -EINVAL;
     }
 
     ddp_header_t reply;
@@ -553,7 +556,7 @@ int atp_responder_send_packets(const ddp_header_t *request_ddp, const atp_packet
 int atp_responder_send_simple(const ddp_header_t *request_ddp, const atp_packet_t *request_atp, const uint8_t user[4],
                               const uint8_t *payload, int payload_len, bool sts) {
     if (!request_atp)
-        return -1;
+        return -EINVAL;
     uint8_t fallback_user[4];
     if (!user)
         memcpy(fallback_user, request_atp->user, sizeof(fallback_user));
@@ -564,7 +567,7 @@ int atp_responder_send_simple(const ddp_header_t *request_ddp, const atp_packet_
 
 static int parse_atp(const uint8_t *buf, int len, atp_packet_t *atp) {
     if (!buf || len < 8 || !atp)
-        return -1;
+        return -EINVAL;
     atp->ctl = buf[0];
     atp->bitmap = buf[1];
     atp->tid = RD_BE16(buf + 2);

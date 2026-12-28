@@ -592,7 +592,7 @@ TEST(test_huff_canonical_codes) {
     ASSERT_EQ_INT(2, huff_walk(&pool, root, "11"));
     // A length outside the format's range is refused, not skipped.
     const int8_t bad[2] = {1, 16};
-    ASSERT_EQ_INT(-1, codec_htree_build(&pool, bad, 2, 1, 15));
+    ASSERT_EQ_INT(CODEC_ERR_DATA, codec_htree_build(&pool, bad, 2, 1, 15));
 }
 
 // The pool is bounded: trees that do not fit are refused.  sit13 kept its four

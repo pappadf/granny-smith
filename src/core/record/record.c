@@ -223,12 +223,12 @@ static bool display_tables(const display_t *d) {
 
 // Start a segment for a screen of w x h in `fmt` (tables: one applies) and
 // the audio stream as it is now.  The first one opens the recording.
-// 0, or -1 when the ring would not take it.
+// 0, or a negative errno when the ring would not take it.
 static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, const display_t *d) {
     // Whatever repeats are owed belong to the file before
     flush_repeats(true);
     if (R.npaths >= MAX_SEGMENTS)
-        return -1;
+        return -EINVAL;
     uint32_t index = R.seg_index + 1; // taken once the segment is published
     char path[MAX_PATH_LEN + 32];
     segment_path(index, path, sizeof path);
@@ -257,20 +257,20 @@ static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, cons
         sh.display_h = R.ch * d->par_h;
     }
     if (rec_worker_fit(R.w, frame_record_max(R.ch, rec_pix_row_bytes(REC_PIX_32BPP, R.cw))) < 0)
-        return -1;
+        return -EINVAL;
     // The path's slot and copy first: once the SEGMENT record is committed
     // the coder creates the file, and the segment must be listed.
     char *copy = gs_strdup(path);
     char **np = copy ? realloc(R.paths, (R.npaths + 1) * sizeof(*np)) : NULL;
     if (!np) {
         free(copy);
-        return -1;
+        return -ENOMEM;
     }
     R.paths = np;
     uint8_t *p = rec_worker_reserve(R.w, REC_K_SEGMENT, sizeof sh + sh.path_len, 0, true);
     if (!p) {
         free(copy);
-        return -1;
+        return -EINVAL;
     }
     memcpy(p, &sh, sizeof sh);
     memcpy(p + sizeof sh, path, sh.path_len);
@@ -560,13 +560,13 @@ static int start_error(char *err, size_t err_len, const char *fmt, ...) {
     if (err && err_len)
         vsnprintf(err, err_len, fmt, ap);
     va_end(ap);
-    return -1;
+    return -EINVAL;
 }
 
 // The default file for a recording with no path: <dir>/<machine>-<timestamp>.mkv.
 static int default_path(char *out, size_t cap) {
     if (!s_default_dir)
-        return -1;
+        return -EINVAL;
     const char *model = system_machine_model_id();
     time_t now = time(NULL);
     struct tm tm;

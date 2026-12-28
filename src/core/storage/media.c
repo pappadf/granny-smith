@@ -669,7 +669,7 @@ static bool sys_fd_is_inserted(config_t *cfg, int drive) {
 
 static int sys_fd_insert(config_t *cfg, int drive, image_t *disk) {
     if (drive < 0 || drive >= machine_floppy_count(cfg))
-        return -1;
+        return -EINVAL;
     void *self = NULL;
     const floppy_role_ops_t *ops = fd_controller(&self);
     return ops ? ops->insert(self, drive, disk) : -1;
@@ -693,7 +693,7 @@ static int sys_fd_count(config_t *cfg) {
 }
 
 // The drive to put a disk in: `preferred` when it exists and is free, else
-// with preferred == -1 the first free one.  -1 with the reason printed when
+// with preferred == -1 the first free one.  A negative errno with the reason printed when
 // there is none.  An explicit drive is a request, not a hint: fail rather than
 // silently load the disk into another drive (a caller feeding a guest that
 // is waiting on drive 1 must never have its disk land in drive 0).
@@ -701,12 +701,12 @@ static int sys_fd_pick(config_t *cfg, int preferred, const char *who) {
     int n = sys_fd_count(cfg);
     if (preferred < -1 || preferred >= n) {
         out_printf("%s: no machine.floppy.drive[%d] (this machine has %d).\n", who, preferred, n);
-        return -1;
+        return -EINVAL;
     }
     if (preferred != -1) {
         if (sys_fd_is_inserted(cfg, preferred)) {
             out_printf("%s: machine.floppy.drive[%d] is already occupied.\n", who, preferred);
-            return -1;
+            return -EEXIST;
         }
         return preferred;
     }
@@ -717,7 +717,7 @@ static int sys_fd_pick(config_t *cfg, int preferred, const char *who) {
         out_printf("%s: this machine has no floppy drive.\n", who);
     else
         out_printf("%s: no free floppy drive.\n", who);
-    return -1;
+    return -ENOSPC;
 }
 
 // Why floppy drive `drive` of `cfg` cannot read `disk`, or NULL when it can.
@@ -754,11 +754,11 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
     config_t *config = system_config();
     if (!config) {
         out_printf("fd insert: emulator config not initialized.\n");
-        return -1;
+        return -EINVAL;
     }
     int target = sys_fd_pick(config, preferred, "fd insert");
     if (target < 0)
-        return -1;
+        return -EINVAL;
 
     char err[256];
     // The drive's insert: a disk this machine ejected with its writes
@@ -769,14 +769,14 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         sizeof err);
     if (!disk) {
         out_printf("fd insert: %s\n", err);
-        return -1;
+        return -EINVAL;
     }
     // A disk the drive cannot read is refused, not inserted to be ejected.
     const char *unfit = fd_fit_refusal(config, target, image_layout(disk));
     if (unfit) {
         out_printf("fd insert: %s: %s.\n", path, unfit);
         image_close(disk);
-        return -1;
+        return -EINVAL;
     }
 
     // Register the image only once the drive has taken it.  This ignored the
@@ -785,7 +785,7 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
     if (sys_fd_insert(config, target, disk) != 0) {
         out_printf("fd insert: machine.floppy.drive[%d] refused %s.\n", target, path);
         image_close(disk);
-        return -1;
+        return -EINVAL;
     }
     // The drive by its object path, 0-based like the path: the page's own
     // messages number drives from 1, and a bare "drive 0" read as another one.
@@ -794,16 +794,16 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
 }
 
 // Attach a SCSI hard disk image. Delegates to system_attach_scsi_hd().
-// Returns 0 on success, -1 on error.
+// Returns 0 on success, a negative errno on error.
 static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
     if (scsi_id < 0 || scsi_id > 6) { // 7 is the initiator on every Mac bus
         out_printf("hd attach: invalid SCSI ID %d (expected 0..6)\n", scsi_id);
-        return -1;
+        return -EINVAL;
     }
     config_t *config = system_config();
     if (!config) {
         out_printf("hd attach: emulator not initialized.\n");
-        return -1;
+        return -EINVAL;
     }
     // Report what actually happened.  This returned 0 unconditionally, so
     // `attach_hd` on an unopenable file printed "Failed to open image" and then
@@ -1062,13 +1062,13 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_slot_t *slot) {
     (void)cfg;
     if (!bus)
-        return -1;
+        return -EINVAL;
     // A CD-ROM drive is construction: a hard disk cannot replace one, or the
     // next checkpoint would hold a bus no restore of this machine can rebuild.
     if (slot->scsi_type != scsi_dev_cdrom && slot->unit >= 0 && scsi_device_is_cd_drive(bus, (unsigned)slot->unit)) {
         out_printf("Cannot attach %s at SCSI id %d: that is a CD-ROM drive (insert a CD there instead)\n",
                    slot->img ? image_get_filename(slot->img) : "the image", slot->unit);
-        return -1;
+        return -EINVAL;
     }
     // A disc goes into the drive that is there: a CD-ROM drive seated at power-on
     // keeps its own model (a storage entry's "model" may differ from the
@@ -1101,9 +1101,9 @@ bool system_media_present_scsi_bus(struct scsi *bus, int unit) {
 
 int system_media_eject_scsi_bus(struct scsi *bus, int unit) {
     if (!bus || unit < 0 || unit > 6)
-        return -1;
+        return -EINVAL;
     int rc = scsi_eject_device(bus, unit);
-    return rc == 1 ? 0 : rc == -2 ? -2 : -1;
+    return rc == 1 ? 0 : rc == -EBUSY ? -EBUSY : -ENOENT;
 }
 
 // Call method `name` of the object at `path` with `argc` arguments; the

@@ -22,6 +22,7 @@
 #include "common.h"
 #include "object.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,11 +75,10 @@ static DEF_GETTER(remote_attr_requests) {
     const char *op, *uri, *dest;
     for (int i = 0; afp_remote_request_at(i, &id, &op, &uri, &dest); i++) {
         if (n == cap) {
-            value_t *grown = realloc(items, cap * 2 * sizeof(value_t));
+            value_t *grown = gs_grow(items, &cap, n + 1, sizeof(value_t), 8);
             if (!grown)
                 break;
             items = grown;
-            cap *= 2;
         }
         value_map_builder_t *b = val_map_new();
         val_map_put(b, "id", val_uint(4, id));

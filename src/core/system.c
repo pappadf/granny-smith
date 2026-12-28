@@ -953,7 +953,7 @@ int system_checkpoint_load(const char *filename) {
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
     if (!checkpoint) {
         LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to open checkpoint file for reading: %s", filename);
-        return -1;
+        return -EINVAL;
     }
     const hw_profile_t *profile = NULL;
     machine_resources_t res;
@@ -973,7 +973,7 @@ int system_checkpoint_load(const char *filename) {
         machine_resources_free_cards(&res);
         desc_free(desc);
         checkpoint_close(checkpoint);
-        return -1;
+        return -EINVAL;
     }
 
     // 2. Destroy the running machine, then bring each ejected medium to the
@@ -1006,7 +1006,7 @@ int system_checkpoint_load(const char *filename) {
         checkpoint_close(checkpoint);
         system_destroy(new_config);
         system_replace_failed();
-        return -1;
+        return -EINVAL;
     }
     s_loaded_was_running = checkpoint_was_running(checkpoint);
     checkpoint_close(checkpoint);

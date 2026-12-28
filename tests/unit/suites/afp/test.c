@@ -4471,7 +4471,7 @@ TEST(a_second_server_keeps_its_own_volumes) {
     remote_up("servers", NULL);
     char err[192];
     ASSERT_TRUE(atalk_afp_server_add("Archive", err, sizeof err) < 0); // the name is taken
-    ASSERT_EQ_INT(-1, atalk_afp_server_remove("Shared Folders", err, sizeof err)); // the first stays
+    ASSERT_EQ_INT(-EINVAL, atalk_afp_server_remove("Shared Folders", err, sizeof err)); // the first stays
     ASSERT_TRUE(g_rvol != g_vol_id); // volume IDs are unique across servers
 
     // Each server lists only its own volumes.
@@ -4624,7 +4624,7 @@ TEST(a_command_waits_for_the_page_and_runs_again) {
     int retries = stub_retries;
     ASSERT_EQ_INT(0, afp_remote_complete(id, 0, ""));
     ASSERT_EQ_INT(retries + 1, stub_retries);
-    ASSERT_EQ_INT(-1, afp_remote_complete(id, 0, "")); // answered once
+    ASSERT_EQ_INT(-EINVAL, afp_remote_complete(id, 0, "")); // answered once
     ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("", &n));
     ASSERT_EQ_INT(3, (int)n); // doc.txt, Folder, bad-name -- not Host
     uint32_t len = 0;
@@ -4662,7 +4662,7 @@ TEST(a_command_waits_for_the_page_and_runs_again) {
     ASSERT_EQ_INT((int)ASP_RESULT_DEFERRED, (int)renumerate("Folder", &n));
     id = last_request(dest, sizeof dest);
     remote_down();
-    ASSERT_EQ_INT(-1, afp_remote_complete(id + 1000, 0, ""));
+    ASSERT_EQ_INT(-EINVAL, afp_remote_complete(id + 1000, 0, ""));
     ASSERT_EQ_INT(0, afp_remote_complete(id, 0, ""));
     fixture_down();
 }

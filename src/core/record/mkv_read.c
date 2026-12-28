@@ -19,6 +19,7 @@
 #include "mkv_read.h"
 
 #include "mkv_ids.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -197,12 +198,10 @@ static uint8_t *load(mkv_reader_t *r, uint64_t body, uint64_t size, int *err) {
 // Append to a growing array of `elem`-byte entries.  0 or -ENOMEM.
 static int push(void **arr, size_t *n, size_t *cap, size_t elem, const void *v) {
     if (*n == *cap) {
-        size_t c = *cap ? *cap * 2 : 64;
-        void *a = realloc(*arr, c * elem);
+        void *a = gs_grow(*arr, cap, *n + 1, elem, 64);
         if (!a)
             return -ENOMEM;
         *arr = a;
-        *cap = c;
     }
     memcpy((uint8_t *)*arr + *n * elem, v, elem);
     (*n)++;

@@ -60,7 +60,7 @@ int core_init(void) {
     job_layer_init();
     log_context_install();
     if (shell_init() != 0)
-        return -1;
+        return -EINVAL;
 
     root_init();
 

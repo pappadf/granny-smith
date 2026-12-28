@@ -42,7 +42,7 @@ int macroman_from_utf8(const char *utf8, uint8_t *dst, size_t dst_cap);
 bool macroman_name_to_host(const uint8_t *mac, size_t len, char *dst, size_t dst_cap);
 
 // The Mac name for host name `host`, in at most `dst_cap` bytes (no NUL
-// added); its length, or -1 if it has a character MacRoman cannot hold or does
+// added); its length, or a negative errno if it has a character MacRoman cannot hold or does
 // not fit.  Accents stored decomposed (NFD, as macOS often stores names) are
 // composed first.  A host name that is not valid UTF-8 is taken as raw MacRoman
 // -- how names written before the server transcoded look.
@@ -82,7 +82,7 @@ void mac_name_fold_into(const char *name, size_t len, char *out);
 // a classic HFS or MFS volume: its MacRoman bytes, each upper-cased by
 // macroman_fold -- the File Manager's rule (RelString / UprString: a-z and
 // the 13 accented letters with a capital).  Writes at most `cap` bytes and
-// returns the length, or -1 when MacRoman cannot hold the name.
+// returns the length, or a negative errno when MacRoman cannot hold the name.
 int macroman_name_key(const char *name, uint8_t *dst, size_t cap);
 
 // Whether two UTF-8 VFS names name the same file on a classic HFS or MFS

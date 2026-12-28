@@ -101,7 +101,7 @@ _Static_assert(offsetof(mic_shm_t, js_peak) == GS_MIC_W_JS_PEAK * 4, "mic layout
 _Static_assert(offsetof(mic_shm_t, reset_req) == GS_MIC_W_RESET_REQ * 4, "mic layout");
 _Static_assert(offsetof(mic_shm_t, reset_ack) == GS_MIC_W_RESET_ACK * 4, "mic layout");
 
-static mic_shm_t g_mic = {
+static mic_shm_t s_mic = {
     .magic = GS_MIC_MAGIC,
     .version = GS_MIC_VERSION,
     .ring_off = offsetof(mic_shm_t, ring),
@@ -114,13 +114,13 @@ static mic_shm_t g_mic = {
 // Announce the transport to the main thread once at startup; JS reads the
 // layout from the control block and writes samples through Module.HEAP16.
 // The microphone's conditioning and rate conversion (audio_in.c)
-static audio_in_dsp_t g_dsp;
+static audio_in_dsp_t s_dsp;
 
 void em_audio_in_init(void) {
     // clang-format off
     MAIN_THREAD_ASYNC_EM_ASM(
         { if (typeof Module.onAudioInReady === 'function') Module.onAudioInReady($0); },
-        (uint32_t)(uintptr_t)&g_mic);
+        (uint32_t)(uintptr_t)&s_mic);
     // clang-format on
 }
 
@@ -129,7 +129,7 @@ void em_audio_in_init(void) {
 // ===========================================================================
 
 bool platform_audio_in_connected(void) {
-    return atomic_load_explicit(&g_mic.connected, memory_order_relaxed) != 0;
+    return atomic_load_explicit(&s_mic.connected, memory_order_relaxed) != 0;
 }
 
 // Fill `frames` interleaved stereo pairs at `rate` Hz.  Returns false with
@@ -139,26 +139,26 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
     if (!platform_audio_in_connected() || !frames)
         return false;
 
-    uint32_t producer_rate = (uint32_t)atomic_load_explicit(&g_mic.rate, memory_order_relaxed);
+    uint32_t producer_rate = (uint32_t)atomic_load_explicit(&s_mic.rate, memory_order_relaxed);
     if (!producer_rate)
         producer_rate = GS_MIC_RATE;
 
-    uint32_t rd = atomic_load_explicit(&g_mic.rd, memory_order_relaxed);
-    uint32_t wr = atomic_load_explicit(&g_mic.wr, memory_order_acquire);
+    uint32_t rd = atomic_load_explicit(&s_mic.rd, memory_order_relaxed);
+    uint32_t wr = atomic_load_explicit(&s_mic.wr, memory_order_acquire);
 
     // The producer asked for the backlog to go (its capture graph was
     // rebuilt): carry that out here, where `rd` has its one writer.  The
     // producer used to zero both indices itself, racing this function.
-    uint32_t req = atomic_load_explicit(&g_mic.reset_req, memory_order_acquire);
-    if (req != atomic_load_explicit(&g_mic.reset_ack, memory_order_relaxed)) {
+    uint32_t req = atomic_load_explicit(&s_mic.reset_req, memory_order_acquire);
+    if (req != atomic_load_explicit(&s_mic.reset_ack, memory_order_relaxed)) {
         rd = wr;
         // A new capture graph is a new microphone (or rate): the conditioner
         // re-seeds gain, floor and shelf from its first block (primed is
         // cleared with the filters' states), and the resampler forgets the
         // old device's tail.
-        audio_in_reset(&g_dsp);
-        atomic_store_explicit(&g_mic.rd, rd, memory_order_release);
-        atomic_store_explicit(&g_mic.reset_ack, req, memory_order_release);
+        audio_in_reset(&s_dsp);
+        atomic_store_explicit(&s_mic.rd, rd, memory_order_release);
+        atomic_store_explicit(&s_mic.reset_ack, req, memory_order_release);
     }
 
     // How many producer samples this request consumes: the producer runs at
@@ -175,7 +175,7 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
     // which is what makes the lock-free claim true.  (em_mic_ring.c.)
     mic_take_t take = mic_ring_take(wr, rd, GS_MIC_RING, need);
     if (take.overrun)
-        atomic_fetch_add_explicit(&g_mic.overruns, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_mic.overruns, 1, memory_order_relaxed);
     need = take.need;
     rd = take.start;
 
@@ -184,7 +184,7 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
     // source" rather than emitting a partial buffer of garbage — the caller
     // then presents silence for this frame and tries again on the next.
     if (!take.ok) {
-        atomic_fetch_add_explicit(&g_mic.underruns, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_mic.underruns, 1, memory_order_relaxed);
         return false;
     }
 
@@ -194,10 +194,10 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
     // what the hardware actually presents — not a simplification.
     static int16_t block[GS_MIC_RING / 2];
     for (uint32_t i = 0; i < need; i++)
-        block[i] = g_mic.ring[mic_ring_slot(rd + i, GS_MIC_RING)];
-    atomic_store_explicit(&g_mic.rd, rd + need, memory_order_release);
+        block[i] = s_mic.ring[mic_ring_slot(rd + i, GS_MIC_RING)];
+    atomic_store_explicit(&s_mic.rd, rd + need, memory_order_release);
 
-    audio_in_process(&g_dsp, block, need, lr, frames, producer_rate, rate);
+    audio_in_process(&s_dsp, block, need, lr, frames, producer_rate, rate);
     return true;
 }
 
@@ -206,18 +206,18 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
 // where the conditioner's normaliser has settled.  The guest-side level says
 // only that audio is missing; this says which side lost it.
 bool platform_audio_in_debug(char *buf, size_t buflen) {
-    uint32_t wr = atomic_load_explicit(&g_mic.wr, memory_order_relaxed);
-    uint32_t rd = atomic_load_explicit(&g_mic.rd, memory_order_relaxed);
+    uint32_t wr = atomic_load_explicit(&s_mic.wr, memory_order_relaxed);
+    uint32_t rd = atomic_load_explicit(&s_mic.rd, memory_order_relaxed);
     snprintf(buf, buflen,
              "| host: conn %d in %u out %u lag %u under %u over %u @%dHz gain %.2f floor %.0f "
              "shelf %.2f bal %.2f | JS rms %d peak %d src \"%.48s\"",
-             atomic_load_explicit(&g_mic.connected, memory_order_relaxed) != 0, wr, rd, wr - rd,
-             atomic_load_explicit(&g_mic.underruns, memory_order_relaxed),
-             atomic_load_explicit(&g_mic.overruns, memory_order_relaxed),
-             (int)atomic_load_explicit(&g_mic.rate, memory_order_relaxed), (double)g_dsp.cond.gain,
-             (double)g_dsp.cond.floor_est, (double)g_dsp.cond.shelf, (double)g_dsp.cond.bal_est,
-             (int)atomic_load_explicit(&g_mic.js_rms, memory_order_relaxed),
-             (int)atomic_load_explicit(&g_mic.js_peak, memory_order_relaxed), g_mic.label[0] ? g_mic.label : "?");
+             atomic_load_explicit(&s_mic.connected, memory_order_relaxed) != 0, wr, rd, wr - rd,
+             atomic_load_explicit(&s_mic.underruns, memory_order_relaxed),
+             atomic_load_explicit(&s_mic.overruns, memory_order_relaxed),
+             (int)atomic_load_explicit(&s_mic.rate, memory_order_relaxed), (double)s_dsp.cond.gain,
+             (double)s_dsp.cond.floor_est, (double)s_dsp.cond.shelf, (double)s_dsp.cond.bal_est,
+             (int)atomic_load_explicit(&s_mic.js_rms, memory_order_relaxed),
+             (int)atomic_load_explicit(&s_mic.js_peak, memory_order_relaxed), s_mic.label[0] ? s_mic.label : "?");
     return true;
 }
 

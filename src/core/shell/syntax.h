@@ -125,9 +125,12 @@ typedef struct {
 // Split the line [line, end) (no newline inside).
 void script_line_split(const char *line, const char *end, script_line_t *out);
 
+// What script_arg_slot returns when no argument slot takes the word.
+#define SCRIPT_ARG_NONE (-1)
+
 // The declared argument slot of method `m` a word fills: the argument named
 // `name` (`name_len` bytes) when a name is given, else positional slot `pos`
-// (a rest argument absorbs every slot past it).  -1 when none.
+// (a rest argument absorbs every slot past it).  SCRIPT_ARG_NONE when none.
 int script_arg_slot(const member_t *m, int pos, const char *name, size_t name_len);
 
 #endif // GS_SHELL_SYNTAX_H

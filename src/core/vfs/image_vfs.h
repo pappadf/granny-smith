@@ -105,7 +105,10 @@ int image_vfs_next_serial(int prev);
 // Fill *out for the mount with `serial`; false when there is none.
 bool image_vfs_mount_info(int serial, image_vfs_mount_info_t *out);
 
-// Serial of the mount at `path` (relative or canonical), or -1.
+// What image_vfs_serial_for_path returns when nothing is mounted at the path.
+#define IMAGE_MOUNT_NONE (-1)
+
+// Serial of the mount at `path` (relative or canonical), or IMAGE_MOUNT_NONE.
 int image_vfs_serial_for_path(const char *path);
 
 #endif // IMAGE_VFS_H

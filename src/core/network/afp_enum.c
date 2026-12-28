@@ -20,6 +20,7 @@
 #include "atalk_id.h"
 #include "common.h"
 #include "log.h"
+#include "vbuf.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -225,11 +226,10 @@ static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t
         if (count == AFP_MAX_ENUM_ENTRIES)
             why = "more entries than a listing can page";
         else if (count == cap) {
-            enum_entry_t *tmp = (enum_entry_t *)realloc(entries, cap * 2 * sizeof(enum_entry_t));
-            if (tmp) {
+            enum_entry_t *tmp = (enum_entry_t *)gs_grow(entries, &cap, count + 1, sizeof(enum_entry_t), 64);
+            if (tmp)
                 entries = tmp;
-                cap *= 2;
-            } else
+            else
                 why = "out of memory";
         }
         if (why) {

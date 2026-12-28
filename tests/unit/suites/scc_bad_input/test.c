@@ -220,7 +220,7 @@ TEST(test_sdlc_send_refuses_when_the_channel_left_sdlc) {
     ASSERT_TRUE(!scc_sdlc_ready(scc));
 
     uint8_t frame[] = {0xFF, 0x01, 0x02, 0x03};
-    ASSERT_EQ_INT(-1, scc_sdlc_send(scc, frame, sizeof frame));
+    ASSERT_EQ_INT(-EINVAL, scc_sdlc_send(scc, frame, sizeof frame));
 
     scc_delete(scc);
 }
@@ -231,7 +231,7 @@ TEST(test_sdlc_send_refuses_a_short_frame) {
     wr(scc, CH_B_CTL, 4, WR4_SDLC);
 
     uint8_t frame[] = {0xFF, 0x01};
-    ASSERT_EQ_INT(-1, scc_sdlc_send(scc, frame, sizeof frame));
+    ASSERT_EQ_INT(-EINVAL, scc_sdlc_send(scc, frame, sizeof frame));
 
     scc_delete(scc);
 }
@@ -246,7 +246,7 @@ TEST(test_sdlc_send_refuses_an_oversized_frame) {
     static uint8_t frame[SDLC_MAX_FRAME_PINNED + 1];
     memset(frame, 0xA5, sizeof frame);
 
-    ASSERT_EQ_INT(-1, scc_sdlc_send(scc, frame, SDLC_MAX_FRAME_PINNED + 1));
+    ASSERT_EQ_INT(-EINVAL, scc_sdlc_send(scc, frame, SDLC_MAX_FRAME_PINNED + 1));
     ASSERT_EQ_INT(0, scc_sdlc_send(scc, frame, SDLC_MAX_FRAME_PINNED));
 
     scc_delete(scc);

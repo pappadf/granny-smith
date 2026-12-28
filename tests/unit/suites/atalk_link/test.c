@@ -19,6 +19,7 @@
 #include "stub_upper.h"
 #include "test_assert.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -717,7 +718,7 @@ TEST(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8) {
     ASSERT_TRUE(strcmp(g_lookup_object, "N\xc3\xb1nez") == 0);
 
     // A pattern MacRoman cannot hold does not go out at all.
-    ASSERT_EQ_INT(-1,
+    ASSERT_EQ_INT(-EINVAL,
                   atalk_nbp_lookup(link_conn(), "\xf0\x9f\x93\x81", "PPCToolBox", "*", 252, keep_lookup_object, NULL));
     atalk_nbp_lookup_cancel(link_conn());
     link_delete();
@@ -747,7 +748,7 @@ TEST(a_name_macroman_cannot_hold_is_refused) {
     link_boot();
     atalk_nbp_service_desc_t desc = {.object = "\xf0\x9f\x93\x81", .type = "LinkTest", .socket = 200};
     atalk_nbp_entry_t *entry = NULL;
-    ASSERT_EQ_INT(-1, atalk_nbp_publish(&entry, &desc));
+    ASSERT_EQ_INT(-EINVAL, atalk_nbp_publish(&entry, &desc));
     ASSERT_TRUE(entry == NULL);
     link_delete();
 }
@@ -1200,7 +1201,7 @@ TEST(a_publish_that_fails_changes_nothing) {
     ASSERT_EQ_INT(0, atalk_nbp_publish(&b, &beta));
     atalk_nbp_entry_t *before = a;
     alpha.object = "Beta"; // taken
-    ASSERT_EQ_INT(-1, atalk_nbp_publish(&a, &alpha));
+    ASSERT_EQ_INT(-EINVAL, atalk_nbp_publish(&a, &alpha));
     ASSERT_TRUE(a == before);
     ASSERT_EQ_INT(1, count_named("Alpha"));
     ASSERT_EQ_INT(1, count_named("Beta"));

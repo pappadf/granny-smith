@@ -165,7 +165,7 @@ static void install_probe(void) {
     object_attach(object_root(), object_new(&probe_class, &g_probe, "probe"));
 }
 
-// Run a chunk; 0 ended, 1 quit, -1 failed.
+// Run a chunk; 0 ended, 1 quit, a negative errno failed.
 static int run(const char *src) {
     install_probe();
     return gs_lua_run_source(src);
@@ -214,18 +214,18 @@ TEST(test_list_argument) {
 }
 
 TEST(test_error_is_raised_and_catchable) {
-    ASSERT_EQ_INT(-1, run("probe.fail()"));
+    ASSERT_EQ_INT(-EINVAL, run("probe.fail()"));
     ASSERT_EQ_INT(0, run("local ok, e = pcall(probe.fail); assert(not ok); assert(e.text == 'boom'); "
                          "assert(tostring(e) == 'boom')"));
     ASSERT_EQ_INT(0, run("assert(gs.try(function() return probe.fail() end, 'fb') == 'fb')"));
     ASSERT_EQ_INT(0,
                   run("assert(gs.try(function() return probe.fail() end, function(e) return e.text end) == 'boom')"));
-    ASSERT_EQ_INT(-1, run("local x = probe.nosuch"));
+    ASSERT_EQ_INT(-EINVAL, run("local x = probe.nosuch"));
     ASSERT_EQ_INT(0, run("assert(not gs.ok(function() return probe.nosuch end))"));
 }
 
 TEST(test_globals_cannot_shadow_the_tree) {
-    ASSERT_EQ_INT(-1, run("probe = 1"));
+    ASSERT_EQ_INT(-EINVAL, run("probe = 1"));
     ASSERT_EQ_INT(0, run("assert(gs.is_node(probe)); assert(gs.path(probe) == 'probe')"));
     ASSERT_EQ_INT(0, run("assert(nosuchglobal == nil)"));
 }
@@ -254,7 +254,7 @@ TEST(test_quit_and_interactive) {
     install_probe();
     ASSERT_EQ_INT(0, gs_lua_run_lua("1 + 1"));
     ASSERT_EQ_INT(0, gs_lua_run_lua("local x = 2"));
-    ASSERT_EQ_INT(-1, gs_lua_run_lua("this is not lua"));
+    ASSERT_EQ_INT(-EINVAL, gs_lua_run_lua("this is not lua"));
 }
 
 // A table that contains itself is refused, not recursed into until the C
@@ -278,7 +278,7 @@ TEST(test_template_braces_and_cache) {
 
 TEST(test_interrupt_unwinds) {
     gs_lua_interrupt();
-    ASSERT_EQ_INT(-1, run("while true do end"));
+    ASSERT_EQ_INT(-EINVAL, run("while true do end"));
     ASSERT_EQ_INT(0, run("assert(true)"));
 }
 

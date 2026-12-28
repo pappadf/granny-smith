@@ -115,7 +115,7 @@ int image_create_file_kind(const char *path, image_kind_t kind, uint64_t size, c
     if (why) {
         if (err && err_cap)
             snprintf(err, err_cap, "%s", why);
-        return -1;
+        return -EINVAL;
     }
     int rc;
     if (kind == IMAGE_KIND_HD && path_has_ext(path, ".dmg")) {

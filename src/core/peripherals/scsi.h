@@ -337,10 +337,10 @@ bool scsi_external_select(scsi_t *scsi, int target);
 void scsi_external_data_in_complete(scsi_t *scsi);
 
 // Pop the status byte (STATUS → MESSAGE-IN with COMMAND COMPLETE).
-// Returns -1 if the bus is not in STATUS phase.
+// Returns a negative errno if the bus is not in STATUS phase.
 int scsi_external_status_byte(scsi_t *scsi);
 
-// Read the message byte (stays in MESSAGE-IN).  -1 if not in MESSAGE-IN.
+// Read the message byte (stays in MESSAGE-IN).  A negative errno if not in MESSAGE-IN.
 int scsi_external_message_byte(scsi_t *scsi);
 
 // Message accepted / target disconnect: bus returns to FREE.
@@ -379,10 +379,10 @@ bool scsi_get_loopback(scsi_t *scsi);
 // host's device[N].eject() come through here, because PREVENT MEDIUM REMOVAL
 // inhibits both routes (CDU-541 manual S5.2.14).
 //
-//   1  ejected
-//   0  the slot was already empty
-//  -1  bad arguments
-//  -2  refused: PREVENT MEDIUM REMOVAL is set
+//   1       ejected
+//   0       the slot was already empty
+//  -EINVAL  bad arguments
+//  -EBUSY   refused: PREVENT MEDIUM REMOVAL is set
 //
 // Callers report the refusal in their own terms -- a SCSI initiator gets
 // CHECK CONDITION / ILLEGAL REQUEST / PREVENT BIT SET; the object model gets a

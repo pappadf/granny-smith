@@ -505,9 +505,9 @@ bool image_vfs_mount_info(int serial, image_vfs_mount_info_t *out) {
 
 static int image_vfs_serial_for_path_unlocked(const char *path) {
     if (!path)
-        return -1;
+        return IMAGE_MOUNT_NONE;
     image_mount_t *m = find_mount_by_path(path);
-    return m ? m->serial : -1;
+    return m ? m->serial : IMAGE_MOUNT_NONE;
 }
 
 // image_vfs_serial_for_path, under the VFS lock.

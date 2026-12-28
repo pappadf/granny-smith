@@ -101,12 +101,13 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b);
 // (cuda_connect_i2c) -- the AV video digitizer's DMSD and VDC, the TNT's
 // Control pixel-clock synthesiser, the Gossamer board's SPD and PERCH
 // EEPROMs.  `read` fills `out` with up to `max` bytes from `addr8` (bit 0
-// set; with `has_sub`, from subaddress `sub`) and returns the count, or -1
-// when no slave answers; `write` takes the bytes after `addr8` (bit 0
-// clear), subaddress first, and returns false when no slave answers.  A
+// set; with `has_sub`, from subaddress `sub`) and returns the count, or
+// CUDA_I2C_NAK when no slave answers; `write` takes the bytes after `addr8`
+// (bit 0 clear), subaddress first, and returns false when no slave answers.  A
 // slave that does not answer is a NAK, which Cuda reports with an error
 // packet -- the only way firmware learns a part is absent.  Unconnected (or
 // a NULL hook), every slave NAKs.
+#define CUDA_I2C_NAK (-1)
 typedef struct cuda_i2c_ops {
     int (*read)(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max);
     bool (*write)(void *ctx, uint8_t addr8, const uint8_t *data, int len);

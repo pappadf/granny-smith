@@ -850,7 +850,7 @@ void scsi_cdrom_start_stop_unit(scsi_t *scsi) {
         //
         // That is the Sony vocabulary; a SCSI-2 tray drive reports 53h/02h
         // MEDIUM REMOVAL PREVENTED instead, so the code is the drive family's.
-        if (scsi_eject_device(scsi, target) == -2) {
+        if (scsi_eject_device(scsi, target) == -EBUSY) {
             const scsi_cd_family_t *fam = scsi_cd_family_at(scsi, target);
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, fam->removal_prevented_asc, fam->removal_prevented_ascq);
             return;

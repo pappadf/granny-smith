@@ -167,16 +167,16 @@ static bool bin_detect_probe(const peel_probe_t *p) {
 static int bin_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
     if (p->head_len < MB_BLOCK) {
         *err = make_err("MacBinary: input too short (%zu bytes)", p->head_len);
-        return -1;
+        return -EINVAL;
     }
     if (!bin_validate(p->head)) {
         *err = make_err("MacBinary: invalid header");
-        return -1;
+        return -EINVAL;
     }
     bin_header_t hdr = bin_parse_header(p->head);
     if (hdr.data_len > PEEL_MAX_FORK || hdr.rsrc_len > PEEL_MAX_FORK) {
         *err = make_err("MacBinary: fork length exceeds maximum");
-        return -1;
+        return -E2BIG;
     }
     uint64_t pos = MB_BLOCK;
     if (hdr.sec_hdr_len > 0)
@@ -184,17 +184,17 @@ static int bin_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     uint64_t data_off = pos;
     if (data_off + hdr.data_len > p->size) {
         *err = make_err("MacBinary: data fork truncated");
-        return -1;
+        return -E2BIG;
     }
     uint64_t rsrc_off = data_off + hdr.data_len + pad128(hdr.data_len);
     if (rsrc_off + hdr.rsrc_len > p->size) {
         *err = make_err("MacBinary: resource fork truncated");
-        return -1;
+        return -E2BIG;
     }
     peel_entry_t *e = peel_archive_add(a);
     if (!e) {
         *err = make_err("MacBinary: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     size_t np = 0;
     peel_append_segment(e->path, sizeof(e->path), &np, (const uint8_t *)hdr.name, hdr.name_len);

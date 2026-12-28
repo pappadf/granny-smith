@@ -119,12 +119,12 @@ static int json_parse_args(const char *json, value_t **out_argv, int *out_argc, 
         return 0;
     value_t doc;
     if (!json_value_parse(json, &doc, NULL, 0))
-        return -1;
+        return -EINVAL;
     bool named = doc.kind == VK_MAP;
     size_t n = named ? doc.map.len : doc.kind == VK_LIST ? doc.list.len : 0;
     if (!named && doc.kind != VK_LIST) {
         value_free(&doc);
-        return -1;
+        return -EINVAL;
     }
     value_t *argv = n ? (value_t *)calloc(n, sizeof(value_t)) : NULL;
     char **names = named && n ? (char **)calloc(n, sizeof(char *)) : NULL;
@@ -132,7 +132,7 @@ static int json_parse_args(const char *json, value_t **out_argv, int *out_argc, 
         free(argv);
         free(names);
         value_free(&doc);
-        return -1;
+        return -EINVAL;
     }
     for (size_t i = 0; i < n; i++) {
         value_t *v = named ? &doc.map.entries[i].val : &doc.list.items[i];
@@ -140,7 +140,7 @@ static int json_parse_args(const char *json, value_t **out_argv, int *out_argc, 
             free(argv);
             free(names);
             value_free(&doc);
-            return -1;
+            return -EINVAL;
         }
     }
     // Move the elements out of the document, which then frees empty
@@ -169,7 +169,7 @@ int object_eval(const char *path, const char *args_json, char *out_buf, size_t o
     EMU_THREAD_CHECK("object_eval");
 
     if (!out_buf || out_size == 0)
-        return -1;
+        return -EINVAL;
     out_buf[0] = '\0';
 
     value_t *argv = NULL;

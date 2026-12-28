@@ -119,7 +119,7 @@ typedef struct mbx_rec {
 
 // Reads the next record's header without consuming it.  Returns 1 with
 // `rec` filled (PAD records are returned too; the caller skips them), 0
-// when nothing complete has been published, or -1 when the framing is
+// when nothing complete has been published, or a negative errno when the framing is
 // corrupt -- the writer is broken and nothing after this can be trusted;
 // the caller marks the transport LOST.  `head` is the writer's published
 // count, loaded by the caller (so one load serves a whole drain).

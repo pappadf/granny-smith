@@ -342,10 +342,10 @@ static void finish(vbuf_t *t) {
         t->p[--t->len] = '\0';
 }
 
-static usage_word_t (*g_word_resolver)(const char *word, char *target, size_t target_size);
+static usage_word_t (*s_word_resolver)(const char *word, char *target, size_t target_size);
 
 void object_usage_set_word_resolver(usage_word_t (*resolve)(const char *word, char *target, size_t target_size)) {
-    g_word_resolver = resolve;
+    s_word_resolver = resolve;
 }
 
 static value_t usage_map(const char *sig, value_t spans, const char *text) {
@@ -362,8 +362,8 @@ value_t object_usage(const char *path) {
     // with a closing note).
     char target[256] = "";
     const char *word = path ? path : "";
-    if (!node_valid(n) && g_word_resolver) {
-        usage_word_t w = g_word_resolver(word, target, sizeof(target));
+    if (!node_valid(n) && s_word_resolver) {
+        usage_word_t w = s_word_resolver(word, target, sizeof(target));
         if (w == USAGE_WORD_COMMAND)
             n = object_resolve(object_root(), target);
         else

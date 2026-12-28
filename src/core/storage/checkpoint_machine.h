@@ -32,7 +32,7 @@ const char *checkpoint_machine_dir(void);
 // is "/opfs/checkpoints".  Test harnesses use this to redirect the entire
 // tree to a temp location.  Only before checkpoint_machine_set: once the
 // machine directory exists (and images may keep deltas in it) a new root is
-// refused, -1; else 0.
+// refused, a negative errno; else 0.
 int checkpoint_machine_set_root(const char *root);
 
 // Set the active machine directory explicitly (no <machine_id>-<created>

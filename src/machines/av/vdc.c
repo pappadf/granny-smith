@@ -126,7 +126,7 @@ int av_vdc_set_source(av_vdc_t *vdc, const char *name) {
     else if (strcmp(name, "host") == 0)
         vdc->src_mode = VDC_SRC_HOST;
     else
-        return -1;
+        return -EINVAL;
     return 0;
 }
 
@@ -193,7 +193,7 @@ int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uin
 // av_vdc_t.  Only the DMSD and VDC are on the bus; any other slave NAKs.
 static int vdc_cuda_i2c_read(void *ctx, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int max) {
     if (!av_vdc_i2c_slave_known(slave))
-        return -1;
+        return CUDA_I2C_NAK;
     return av_vdc_i2c_read((av_vdc_t *)ctx, slave, has_sub, sub, out, max);
 }
 

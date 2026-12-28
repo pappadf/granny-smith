@@ -39,17 +39,17 @@ static struct {
     int iface[2]; // per port: its interface id in the current section, -1 before its first frame
     int n_ifaces;
     unsigned long frames;
-} g_cap = {
+} s_cap = {
     .iface = {-1, -1}
 };
 
 // Writes `n` bytes, little-endian words being the host's (pcapng says so
 // in the section header's byte-order magic)
 static void cap_write(const void *p, size_t n) {
-    if (g_cap.f && fwrite(p, 1, n, g_cap.f) != n) {
-        LOG(1, "appletalk capture: write to %s failed: %s; capture stopped", g_cap.path, strerror(errno));
-        fclose(g_cap.f);
-        g_cap.f = NULL;
+    if (s_cap.f && fwrite(p, 1, n, s_cap.f) != n) {
+        LOG(1, "appletalk capture: write to %s failed: %s; capture stopped", s_cap.path, strerror(errno));
+        fclose(s_cap.f);
+        s_cap.f = NULL;
     }
 }
 
@@ -90,8 +90,8 @@ static void cap_section(const char *comment) {
         cap_opt(PCAPNG_OPT_COMMENT, comment, clen);
     cap_u32(PCAPNG_OPT_END);
     cap_u32(len);
-    g_cap.iface[0] = g_cap.iface[1] = -1;
-    g_cap.n_ifaces = 0;
+    s_cap.iface[0] = s_cap.iface[1] = -1;
+    s_cap.n_ifaces = 0;
 }
 
 // Describes port `port`'s interface in the current section
@@ -108,7 +108,7 @@ static void cap_interface(int port) {
     cap_opt(PCAPNG_IF_TSRESOL, &tsresol, 1);
     cap_u32(PCAPNG_OPT_END);
     cap_u32(len);
-    g_cap.iface[port] = g_cap.n_ifaces++;
+    s_cap.iface[port] = s_cap.n_ifaces++;
 }
 
 bool atalk_capture_start(const char *path, char *err, size_t err_cap) {
@@ -122,11 +122,11 @@ bool atalk_capture_start(const char *path, char *err, size_t err_cap) {
         snprintf(err, err_cap, "%s", strerror(errno));
         return false;
     }
-    g_cap.f = f;
-    snprintf(g_cap.path, sizeof g_cap.path, "%s", path);
-    g_cap.frames = 0;
+    s_cap.f = f;
+    snprintf(s_cap.path, sizeof s_cap.path, "%s", path);
+    s_cap.frames = 0;
     cap_section(NULL);
-    if (!g_cap.f) {
+    if (!s_cap.f) {
         // The section header's write failed and closed the stream
         snprintf(err, err_cap, "cannot write the capture file");
         return false;
@@ -136,28 +136,28 @@ bool atalk_capture_start(const char *path, char *err, size_t err_cap) {
 }
 
 void atalk_capture_stop(void) {
-    if (!g_cap.f)
+    if (!s_cap.f)
         return;
-    fclose(g_cap.f);
-    g_cap.f = NULL;
-    LOG(2, "appletalk capture: %s closed after %lu frames", g_cap.path, g_cap.frames);
+    fclose(s_cap.f);
+    s_cap.f = NULL;
+    LOG(2, "appletalk capture: %s closed after %lu frames", s_cap.path, s_cap.frames);
 }
 
 bool atalk_capture_active(void) {
-    return g_cap.f != NULL;
+    return s_cap.f != NULL;
 }
 
 void atalk_capture_frame(int port, const uint8_t *buf, size_t len, double time_ns) {
-    if (!g_cap.f || !buf || port < 0 || port > 1)
+    if (!s_cap.f || !buf || port < 0 || port > 1)
         return;
-    if (g_cap.iface[port] < 0)
+    if (s_cap.iface[port] < 0)
         cap_interface(port);
     uint64_t ts = time_ns > 0 ? (uint64_t)time_ns : 0;
     uint32_t padded = (uint32_t)((len + 3u) & ~(size_t)3u);
     uint32_t block = 32 + padded;
     cap_u32(PCAPNG_EPB);
     cap_u32(block);
-    cap_u32((uint32_t)g_cap.iface[port]);
+    cap_u32((uint32_t)s_cap.iface[port]);
     cap_u32((uint32_t)(ts >> 32));
     cap_u32((uint32_t)ts);
     cap_u32((uint32_t)len);
@@ -166,10 +166,10 @@ void atalk_capture_frame(int port, const uint8_t *buf, size_t len, double time_n
     static const uint8_t zero[4] = {0};
     cap_write(zero, padded - len);
     cap_u32(block);
-    g_cap.frames++;
+    s_cap.frames++;
 }
 
 void atalk_capture_epoch(const char *why) {
-    if (g_cap.f)
+    if (s_cap.f)
         cap_section(why);
 }

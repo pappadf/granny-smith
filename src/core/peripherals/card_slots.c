@@ -100,21 +100,21 @@ void card_views_attach(struct object *card_node, const card_view_t *views, void 
 
 // The card classes named so far (see the header).
 #define CARD_CLASSES_MAX 32
-static class_desc_t g_card_classes[CARD_CLASSES_MAX];
-static int g_n_card_classes;
+static class_desc_t s_card_classes[CARD_CLASSES_MAX];
+static int s_n_card_classes;
 
 const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role,
                                           const event_decl_t *events) {
     if (!name)
         return base;
-    for (int i = 0; i < g_n_card_classes; i++)
-        if (g_card_classes[i].members == base->members && strcmp(g_card_classes[i].name, name) == 0)
-            return &g_card_classes[i];
-    if (g_n_card_classes == CARD_CLASSES_MAX) {
+    for (int i = 0; i < s_n_card_classes; i++)
+        if (s_card_classes[i].members == base->members && strcmp(s_card_classes[i].name, name) == 0)
+            return &s_card_classes[i];
+    if (s_n_card_classes == CARD_CLASSES_MAX) {
         LOG(0, "card class table full (%d): \"%s\" gets the base class \"%s\"", CARD_CLASSES_MAX, name, base->name);
         return base;
     }
-    class_desc_t *c = &g_card_classes[g_n_card_classes++];
+    class_desc_t *c = &s_card_classes[s_n_card_classes++];
     *c = *base;
     c->name = name;
     c->role = role;

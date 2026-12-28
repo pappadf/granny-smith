@@ -314,7 +314,7 @@ source_t *image_source(image_t *img);
 const char *image_get_filename(const image_t *image);
 
 // Write a blank image of `size` zero bytes as UDIF (udif_writer.h): one zero
-// run, a couple of KB whatever the size.  0, or -1 on failure (including an
+// run, a couple of KB whatever the size.  0, or a negative errno on failure (including an
 // existing file).
 int image_create_empty_udif(const char *filename, uint64_t size);
 

@@ -266,13 +266,13 @@ TEST(the_name_rule_is_macroman) {
     ASSERT_EQ_INT(0, atalk_imagewriter_set_name(accented, err, sizeof err));
     ASSERT_EQ_INT(0, strcmp(atalk_imagewriter_name(), accented));
     // A character MacRoman lacks is refused, with NBP's reason.
-    ASSERT_EQ_INT(-1, atalk_imagewriter_set_name("\xE5\x90\x8D", err, sizeof err));
+    ASSERT_EQ_INT(-EINVAL, atalk_imagewriter_set_name("\xE5\x90\x8D", err, sizeof err));
     ASSERT_TRUE(strstr(err, "refused") != NULL);
     ASSERT_EQ_INT(0, strcmp(atalk_imagewriter_name(), accented));
     // A name another entity holds leaves the advertised name as it was.
     ASSERT_EQ_INT(0, atalk_imagewriter_set_name("Office", err, sizeof err));
     ASSERT_EQ_INT(0, atalk_imagewriter_publish(true));
-    ASSERT_EQ_INT(-1, atalk_imagewriter_set_name("Taken", err, sizeof err));
+    ASSERT_EQ_INT(-EINVAL, atalk_imagewriter_set_name("Taken", err, sizeof err));
     ASSERT_TRUE(strstr(err, "already taken") != NULL);
     ASSERT_EQ_INT(0, strcmp(atalk_imagewriter_name(), "Office"));
     ASSERT_EQ_INT(0, strcmp(g_nbp_name, "Office"));

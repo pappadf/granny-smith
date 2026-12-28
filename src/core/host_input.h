@@ -60,7 +60,7 @@ typedef enum mouse_route {
 } mouse_route_t;
 
 // Set a Macintosh's mouse position by the given route (host_mouse.c).
-// Returns 0 on success, -1 if the memory system isn't initialised or the
+// Returns 0 on success, a negative errno if the memory system isn't initialised or the
 // route could not deliver the position (the reason is printed).
 int host_mouse_move_route(long x, long y, mouse_route_t route);
 
@@ -188,9 +188,9 @@ void system_keyboard_update(key_event_t event, int key);
 
 // Host-input dispatch to what carries it on the machine (a Mac's ADB or
 // M0110A by their roles, the Lisa's COPS as its input controller).  Each returns 0 when the machine took the request
-// and -1 when it refused it (a key its keyboard has not got, a bad mouse mode) or no machine is running. `adb_code` is
-// an ADB raw keycode (0x00-0x7F) -- the model's universal key identity, see machine_profile.h.  Resolve names with
-// host_keymap_name_to_adb (host_keys.h) before calling.
+// and a negative errno when it refused it (a key its keyboard has not got, a bad mouse mode) or no machine is running.
+// `adb_code` is an ADB raw keycode (0x00-0x7F) -- the model's universal key identity, see machine_profile.h.  Resolve
+// names with host_keymap_name_to_adb (host_keys.h) before calling.
 int system_input_key(int adb_code, bool down);
 // This machine's own keyboard wire byte; -1 if the machine has no raw form.
 int system_input_key_raw(uint8_t byte);

@@ -16,7 +16,7 @@
 
 // The emulator thread's pthread_self(), as an integer; 0 = not latched yet.
 // Published once and read from every thread that asks, hence atomic.
-static _Atomic uintptr_t g_emu_tid;
+static _Atomic uintptr_t s_emu_tid;
 
 // The calling thread's id as an integer.  pthread_t is opaque; the 0
 // sentinel relies on it never reading as 0 (true on Linux, macOS and
@@ -30,7 +30,7 @@ static uintptr_t current_tid(void) {
 // Latches `me` if nobody has yet; returns the latched thread's id.
 static uintptr_t latch_or_get(uintptr_t me) {
     uintptr_t expected = 0;
-    if (atomic_compare_exchange_strong_explicit(&g_emu_tid, &expected, me, memory_order_acq_rel, memory_order_acquire))
+    if (atomic_compare_exchange_strong_explicit(&s_emu_tid, &expected, me, memory_order_acq_rel, memory_order_acquire))
         return me; // we latched
     return expected; // already latched: the CAS loaded the holder
 }
@@ -48,7 +48,7 @@ void job_layer_init(void) {
 }
 
 bool job_on_emulator_thread(void) {
-    uintptr_t emu = atomic_load_explicit(&g_emu_tid, memory_order_acquire);
+    uintptr_t emu = atomic_load_explicit(&s_emu_tid, memory_order_acquire);
     return emu == 0 || emu == (uintptr_t)pthread_self();
 }
 

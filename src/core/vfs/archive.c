@@ -67,7 +67,7 @@ int archive_extract_file(const char *path, const char *out_dir, char *why, size_
         why = dummy, cap = sizeof dummy;
     why[0] = '\0';
     if (!path)
-        return -1;
+        return -EINVAL;
     const char *dir = (out_dir && *out_dir) ? out_dir : ".";
     // A folder this call makes goes again when nothing could be extracted
     // into it: a failed unpack leaves nothing behind (an empty folder in
@@ -76,7 +76,7 @@ int archive_extract_file(const char *path, const char *out_dir, char *why, size_
     bool made = stat(dir, &before) != 0;
     if (mkdir_p(dir) != 0) {
         snprintf(why, cap, "cannot create output directory '%s': %s", dir, strerror(errno));
-        return -1;
+        return -EIO;
     }
     // The archive is a namespace (namespace.h): extracting it is copying its
     // tree out, the same walk files.cp does out of a disk image -- each file's
@@ -95,7 +95,7 @@ int archive_extract_file(const char *path, const char *out_dir, char *why, size_
             snprintf(why, cap, "extraction of '%s' failed: %s", path, err);
         else
             snprintf(why, cap, "no files extracted from '%s'", path);
-        return -1;
+        return -EINVAL;
     }
     out_printf("Successfully extracted '%s' (%llu file%s)\n", path, (unsigned long long)files, files == 1 ? "" : "s");
     return 0;
@@ -176,15 +176,15 @@ static source_t *isink_create(void *ctx, const char *key, uint64_t expected_len)
 static int64_t isink_write(source_t *s, uint64_t off, const void *buf, size_t len) {
     import_sink_t *k = s->ctx;
     if (off != k->written || k->err)
-        return -1;
+        return -EINVAL;
     if (io_check_cancelled()) {
         k->err = -ECANCELED;
-        return -1;
+        return -EINVAL;
     }
     int rc = udif_writer_append(k->w, buf, len);
     if (rc) {
         k->err = rc;
-        return -1;
+        return -EINVAL;
     }
     // Keep the newest IMPORT_TAIL bytes.
     const uint8_t *p = buf;

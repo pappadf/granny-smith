@@ -782,7 +782,7 @@ void cuda_checkpoint(cuda_t *cuda, checkpoint_t *cp) {
 // The unconnected bus: no slave answers
 static int i2c_no_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max) {
     (void)ctx, (void)addr8, (void)has_sub, (void)sub, (void)out, (void)max;
-    return -1;
+    return -EINVAL;
 }
 static bool i2c_no_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
     (void)ctx, (void)addr8, (void)data, (void)len;

@@ -328,11 +328,11 @@ static void framebuffer_row_to_rgba(const display_t *d, int y, uint8_t *out_rgba
 // Whether display d can be converted to RGBA by framebuffer_row_to_rgba:
 // it has a framebuffer, a pixel format the converter knows and, when
 // indexed, a CLUT.  Prints why not (`verb` names the PNG operation, "match"
-// or "save") and returns -1; 0 when it can.
+// or "save") and returns a negative errno; 0 when it can.
 static int framebuffer_check_exportable(const display_t *d, const char *verb) {
     if (!d || !d->bits) {
         out_printf("Error: No active display.\n");
-        return -1;
+        return -EINVAL;
     }
     switch (d->format) {
     case PIXEL_1BPP_MSB:
@@ -345,12 +345,12 @@ static int framebuffer_check_exportable(const display_t *d, const char *verb) {
         break;
     default:
         out_printf("Error: PNG %s: unsupported pixel format %d.\n", verb, (int)d->format);
-        return -1;
+        return -ENOTSUP;
     }
     if ((d->format == PIXEL_2BPP_MSB || d->format == PIXEL_4BPP_MSB || d->format == PIXEL_8BPP) &&
         (!d->clut || d->clut_len == 0)) {
         out_printf("Error: PNG %s: indexed format with no CLUT.\n", verb);
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -365,7 +365,7 @@ int display_png_load(const char *filename, int expected_width, int expected_heig
     int rc = read_file(filename, PNG_FILE_MAX, &file_data, &file_size);
     if (rc != 0) {
         out_printf("Error: Cannot read '%s': %s.\n", filename, strerror(-rc));
-        return -1;
+        return -EINVAL;
     }
     // The codec decodes; this checks the result fits the screen
     uint32_t width = 0, height = 0;
@@ -374,13 +374,13 @@ int display_png_load(const char *filename, int expected_width, int expected_heig
     free(file_data);
     if (rc < 0) {
         out_printf("Error: Cannot decode PNG '%s': %s.\n", filename, codec_strerror(rc));
-        return -1;
+        return -EINVAL;
     }
     if ((int)width != expected_width || (int)height != expected_height) {
         free(rgba);
         out_printf("Error: PNG dimensions %ux%u don't match screen %dx%d.\n", width, height, expected_width,
                    expected_height);
-        return -1;
+        return -EINVAL;
     }
     memcpy(out_rgba, rgba, (size_t)width * height * 4);
     free(rgba);
@@ -433,7 +433,7 @@ static int load_png_cached(const char *filename, int width, int height, uint8_t 
 }
 
 // Compare current framebuffer with a reference PNG file.
-// Returns 0 if match, 1 if mismatch, -1 on error.
+// Returns 0 if match, 1 if mismatch, a negative errno on error.
 //
 // Compares in RGBA space (8 bits per channel, 4 bytes per pixel) so
 // every pixel format save_framebuffer_as_png supports — 1/2/4/8 bpp
@@ -458,7 +458,7 @@ static int load_png_cached(const char *filename, int width, int height, uint8_t 
 // row exists to make -- sitting between the two.
 int match_framebuffer_with_png(const display_t *d, const char *filename, const int *exclude_rects, int n_rects) {
     if (framebuffer_check_exportable(d, "match") < 0)
-        return -1;
+        return -EINVAL;
 
     const size_t rgba_bytes = (size_t)d->width * (size_t)d->height * 4;
     uint8_t *fb_rgba = malloc(rgba_bytes);
@@ -467,14 +467,14 @@ int match_framebuffer_with_png(const display_t *d, const char *filename, const i
         free(fb_rgba);
         free(ref_rgba);
         out_printf("Error: Out of memory.\n");
-        return -1;
+        return -EINVAL;
     }
     for (uint32_t y = 0; y < d->height; y++)
         framebuffer_row_to_rgba(d, (int)y, fb_rgba + (size_t)y * d->width * 4);
     if (load_png_cached(filename, (int)d->width, (int)d->height, ref_rgba) < 0) {
         free(fb_rgba);
         free(ref_rgba);
-        return -1;
+        return -EINVAL;
     }
     // Mask the excluded region (if any) in both buffers so phase-dependent
     // pixels there don't affect the compare.  Clamp to the framebuffer.
@@ -510,7 +510,7 @@ int match_framebuffer_with_png(const display_t *d, const char *filename, const i
 // indexed formats are decoded through the display's CLUT.
 int save_framebuffer_as_png(const display_t *d, const char *filename) {
     if (framebuffer_check_exportable(d, "save") < 0)
-        return -1;
+        return -EINVAL;
     const int width = (int)d->width;
     const int height = (int)d->height;
 
@@ -519,7 +519,7 @@ int save_framebuffer_as_png(const display_t *d, const char *filename) {
     uint8_t *rgba = malloc((size_t)width * (size_t)height * 4);
     if (!rgba) {
         out_printf("Error: Out of memory.\n");
-        return -1;
+        return -ENOMEM;
     }
     for (int y = 0; y < height; y++)
         framebuffer_row_to_rgba(d, y, rgba + (size_t)y * (size_t)width * 4);
@@ -533,14 +533,14 @@ int save_framebuffer_as_png(const display_t *d, const char *filename) {
     free(rgba);
     if (rc < 0) {
         out_printf("Error: Cannot encode PNG: %s.\n", codec_strerror(rc));
-        return -1;
+        return -EINVAL;
     }
 
     FILE *fp = fopen(filename, "wb");
     if (!fp) {
         free(file);
         out_printf("Error: Cannot open file '%s' for writing.\n", filename);
-        return -1;
+        return -EIO;
     }
     bool ok = fwrite(file, 1, file_len, fp) == file_len;
     free(file);
@@ -549,7 +549,7 @@ int save_framebuffer_as_png(const display_t *d, const char *filename) {
         ok = false;
     if (!ok) {
         out_printf("Error: Failed to write to file '%s'.\n", filename);
-        return -1;
+        return -EIO;
     }
     out_printf("Screenshot saved to '%s' (%dx%d).\n", filename, width, height);
     return 0;
@@ -673,7 +673,7 @@ static int screen_parse_exclude_rects(const char *who, const display_t *d, int a
         *err_out = val_err("%s: expected (reference) or (reference, top, left, bottom, right) with up to %d "
                            "rectangles",
                            who, SCREEN_MAX_EXCLUDE_RECTS);
-        return -1;
+        return -EINVAL;
     }
     int n = (argc - 1) / 4;
     for (int r = 0; r < n; r++) {
@@ -682,7 +682,7 @@ static int screen_parse_exclude_rects(const char *who, const display_t *d, int a
         int bottom = (int)argv[base + 2].i, right = (int)argv[base + 3].i;
         if (top < 0 || left < 0 || bottom <= top || right <= left || bottom > (int)d->height || right > (int)d->width) {
             *err_out = val_err("%s: invalid exclude region %d for (0,0)-(%u,%u)", who, r + 1, d->width, d->height);
-            return -1;
+            return -EINVAL;
         }
         rect[r * 4] = top;
         rect[r * 4 + 1] = left;

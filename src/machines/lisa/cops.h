@@ -84,7 +84,7 @@ void cops_inject_key(cops_t *cops, uint8_t code);
 
 // A host key transition, ADB raw keycode `adb_code` that is the COPS's
 // `code`: injected only when it is one (a repeat, or an up without its
-// down, sends nothing).  0, or -1 for a code out of range.
+// down, sends nothing).  0, or a negative errno for a code out of range.
 int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down);
 
 // Inject host mouse movement: accumulate `dx`/`dy` (reported on the next mouse

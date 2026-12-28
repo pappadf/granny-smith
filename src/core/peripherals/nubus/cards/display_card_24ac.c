@@ -851,7 +851,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     (void)cfg;
     display_card_24ac_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
-        return -1;
+        return -ENOMEM;
     p->card = card;
     p->slot_base = nubus_slot_base(card->slot);
 
@@ -868,7 +868,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->display.cpu_mem_size = DISPLAY_CARD_24AC_VRAM_SIZE;
     if (!p->vram) {
         free(p);
-        return -1;
+        return -EINVAL;
     }
 
     // The monitor on the connector: its seat's row and sense code, or none

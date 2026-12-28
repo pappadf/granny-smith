@@ -58,7 +58,7 @@ TEST(test_image_list_is_well_formed) {
     checkpoint_machine_set_root(root);
     ASSERT_EQ_INT(0, checkpoint_machine_set("m1", "20260923"));
     // The machine directory exists now: moving the root under it is refused.
-    ASSERT_EQ_INT(-1, checkpoint_machine_set_root("/elsewhere"));
+    ASSERT_EQ_INT(-EEXIST, checkpoint_machine_set_root("/elsewhere"));
 
     static image_t imgs[6];
     static char names[6][300];

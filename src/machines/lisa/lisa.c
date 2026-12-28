@@ -712,7 +712,7 @@ static void lisa_profile_update_lines(lisa_state_t *ls) {
 static int cops_input_key(void *self, int adb_code, bool down) {
     uint8_t code = lisa_keycode_for_adb(adb_code);
     if (code == LISA_NO_KEY)
-        return -1; // a key this keyboard does not have
+        return -EINVAL; // a key this keyboard does not have
     return cops_host_key(self, adb_code, code, down);
 }
 
@@ -734,7 +734,7 @@ static int cops_input_key_raw(void *self, uint8_t byte) {
 // keycode, which the OS hit-tests against the cursor it has tracked.
 static int cops_input_mouse_move(void *self, int x, int y, const char *mode) {
     if (mode && strcmp(mode, "global") == 0)
-        return -1;
+        return -EINVAL;
     cops_inject_mouse(self, x, y, -1);
     return 0;
 }
@@ -1071,7 +1071,7 @@ static const object_build_ops_t lisa_fd_build = {PARAM_FIELDS(lisa_fd_fields), .
 // The controller's one Sony drive as core asks it (floppy_role_ops_t).
 static int lisa_fd_role_insert(void *self, int drive, image_t *disk) {
     if (drive != 0)
-        return -1; // one Sony drive
+        return -EINVAL; // one Sony drive
     lisa_floppy_t *fd = self;
     lisa_fdc_insert(fd->fdc, disk);
     // The diskette is the drive's `image` child, as its description entry says

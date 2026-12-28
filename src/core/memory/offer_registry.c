@@ -8,6 +8,7 @@
 #include "offer_registry.h"
 
 #include "log.h"
+#include "vbuf.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -36,12 +37,10 @@ bool offer_registry_add(offer_registry_t *r, const char *path) {
     }
     if (!e) {
         if (r->count == r->cap) {
-            size_t cap = r->cap ? r->cap * 2 : 8;
-            offer_entry_t *grown = realloc(r->entries, cap * sizeof(*grown));
+            offer_entry_t *grown = gs_grow(r->entries, &r->cap, r->count + 1, sizeof(*grown), 8);
             if (!grown)
                 return false;
             r->entries = grown;
-            r->cap = cap;
         }
         e = &r->entries[r->count];
         memset(e, 0, sizeof(*e));

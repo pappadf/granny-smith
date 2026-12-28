@@ -159,7 +159,7 @@ connection closed included -- and what earlier jobs made permanent goes
 with the interpreter. The printer's name, enabled state and capture setting
 are the host's configuration and stay.
 
-The bridge names printers with a process-unique id (`g_lw.printer_id`,
+The bridge names printers with a process-unique id (`s_lw.printer_id`,
 never reused; 0 until the first job) and passes it with every OPEN, so the
 interpreter itself is created on the printer's first job and a printer
 that never prints costs nothing. `laserwriter_printer_retire()` abandons

@@ -12,6 +12,7 @@
 #include "mac_disk_layout.h"
 #include "macroman.h"
 #include "source.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -64,7 +65,7 @@ static int mfs_read_map(mfs_volume_t *v) {
     v->map = calloc((size_t)v->n_alloc + 2, sizeof(*v->map));
     if (!raw || !v->map || (bytes && source_read_exact(v->src, v->off + MFS_MDB_OFF + MFS_MAP_OFF, raw, bytes) != 0)) {
         free(raw);
-        return -1;
+        return -ENOMEM;
     }
     for (uint32_t i = 0; i < v->n_alloc; i++) {
         size_t o = (size_t)i * 3 / 2;
@@ -83,26 +84,25 @@ static int mfs_read_dir(mfs_volume_t *v, uint16_t start, uint16_t blocks, uint16
     int cap = expect > 0 && expect <= MFS_MAX_FILES ? expect : 16;
     v->files = calloc((size_t)cap, sizeof(*v->files));
     if (!v->files)
-        return -1;
+        return -ENOMEM;
     uint8_t blk[MFS_BLOCK];
     for (uint32_t b = 0; b < blocks; b++) {
         uint64_t at = (uint64_t)start + b;
         if ((at + 1) * MFS_BLOCK > v->size || source_read_exact(v->src, v->off + at * MFS_BLOCK, blk, MFS_BLOCK) != 0)
-            return -1;
+            return -EIO;
         size_t p = 0;
         while (p + MFS_DIRENT_MIN <= MFS_BLOCK && (blk[p] & 0x80)) {
             const uint8_t *e = blk + p;
             size_t nlen = e[50];
             size_t len = MFS_DIRENT_MIN + nlen;
             if (p + len > MFS_BLOCK)
-                return -1; // an entry spanning a block: corrupt
+                return -EINVAL; // an entry spanning a block: corrupt
             if (v->n_files == MFS_MAX_FILES)
-                return -1;
+                return -EINVAL;
             if (v->n_files == cap) {
-                cap *= 2;
-                mfs_dirent_t *nf = realloc(v->files, (size_t)cap * sizeof(*nf));
+                mfs_dirent_t *nf = gs_grow(v->files, &cap, (size_t)v->n_files + 1, sizeof(*nf), 16);
                 if (!nf)
-                    return -1;
+                    return -ENOMEM;
                 v->files = nf;
             }
             mfs_dirent_t *f = &v->files[v->n_files++];

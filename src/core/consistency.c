@@ -9,6 +9,7 @@
 #include "gs_assert.h"
 #include "log.h"
 #include "system_internal.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,12 +39,10 @@ static void add(struct config *cfg, struct consistency_entry entry) {
     }
     struct consistency *c = cfg->consistency;
     if (c->n == c->cap) {
-        int cap = c->cap ? c->cap * 2 : 16;
-        struct consistency_entry *p = realloc(c->e, (size_t)cap * sizeof *p);
+        struct consistency_entry *p = gs_grow(c->e, &c->cap, (size_t)c->n + 1, sizeof *p, 16);
         if (!p)
             return; // a check lost to memory pressure, not machine state
         c->e = p;
-        c->cap = cap;
     }
     c->e[c->n++] = entry;
 }

@@ -21,6 +21,7 @@
 #include "gs_assert.h"
 #include "meta.h"
 #include "status.h"
+#include "vbuf.h"
 
 // === Object representation ==================================================
 //
@@ -77,13 +78,13 @@ struct object {
 // Monotonic counter handed out at each object_attach, giving attached
 // children a stable insertion order independent of the head-push storage.
 // Used as the tiebreak in object_each_attached_ordered.
-static int g_attach_seq = 0;
+static int s_attach_seq = 0;
 // Bumped by every change to the tree's shape (attach, detach, delete, a
 // class or name change, a logical parent): object_tree_generation.
-static uint64_t g_tree_gen;
+static uint64_t s_tree_gen;
 
 uint64_t object_tree_generation(void) {
-    return g_tree_gen;
+    return s_tree_gen;
 }
 
 uint32_t *object_log_slot(struct object *o) {
@@ -118,27 +119,27 @@ static const class_desc_t emu_root_class_default = {
     .n_members = 0,
 };
 
-static struct object *g_root = NULL;
+static struct object *s_root = NULL;
 
 struct object *object_root(void) {
-    if (!g_root)
-        g_root = object_new(&emu_root_class_default, NULL, "emu");
-    return g_root;
+    if (!s_root)
+        s_root = object_new(&emu_root_class_default, NULL, "emu");
+    return s_root;
 }
 
 struct object *object_root_create(const class_desc_t *cls) {
-    GS_ASSERTF(!g_root, "object_root_create: the root already exists");
-    g_root = object_new(cls ? cls : &emu_root_class_default, NULL, "emu");
-    return g_root;
+    GS_ASSERTF(!s_root, "object_root_create: the root already exists");
+    s_root = object_new(cls ? cls : &emu_root_class_default, NULL, "emu");
+    return s_root;
 }
 
 void object_root_reset(void) {
-    if (!g_root)
+    if (!s_root)
         return;
     // Detach every child first so children's parent pointers are cleared
     // before we free the root. Callers own the children themselves.
-    while (g_root->first_child)
-        object_detach(g_root->first_child);
+    while (s_root->first_child)
+        object_detach(s_root->first_child);
     // Route through object_delete rather than freeing directly.
     //
     // This path used to detach, release the Meta node and free() -- skipping
@@ -152,8 +153,8 @@ void object_root_reset(void) {
     // Blast radius is small -- tests and process exit are the callers -- but
     // it is the contract, not an optimisation, and a path that opts out of it
     // is how the next holder gets a dangling pointer.
-    struct object *root = g_root;
-    g_root = NULL; // clear first: the destructor must not re-enter through it
+    struct object *root = s_root;
+    s_root = NULL; // clear first: the destructor must not re-enter through it
     object_delete(root);
 }
 
@@ -182,8 +183,8 @@ void object_root_reset(void) {
 // collections make more at run time, so a fixed array (192 once) filled up in
 // a session that boots several models, after which every object_new of an
 // uncached class re-validated it (and re-printed its error).
-static const class_desc_t **g_validated;
-static size_t g_validated_cap, g_validated_count;
+static const class_desc_t **s_validated;
+static size_t s_validated_cap, s_validated_count;
 
 // Slot of `cls` in a table of `cap` (a power of two): its own, or the empty
 // one where it would go
@@ -197,25 +198,25 @@ static size_t validated_slot(const class_desc_t **tab, size_t cap, const class_d
 // Remember `cls` as validated; quietly does nothing when memory runs out
 // (the class is then validated again next time, as before)
 static void validated_add(const class_desc_t *cls) {
-    if (2 * (g_validated_count + 1) > g_validated_cap) {
-        size_t ncap = g_validated_cap ? 2 * g_validated_cap : 512;
+    if (2 * (s_validated_count + 1) > s_validated_cap) {
+        size_t ncap = s_validated_cap ? 2 * s_validated_cap : 512;
         const class_desc_t **ntab = (const class_desc_t **)calloc(ncap, sizeof(*ntab));
         if (!ntab)
             return;
-        for (size_t i = 0; i < g_validated_cap; i++)
-            if (g_validated[i])
-                ntab[validated_slot(ntab, ncap, g_validated[i])] = g_validated[i];
-        free(g_validated);
-        g_validated = ntab;
-        g_validated_cap = ncap;
+        for (size_t i = 0; i < s_validated_cap; i++)
+            if (s_validated[i])
+                ntab[validated_slot(ntab, ncap, s_validated[i])] = s_validated[i];
+        free(s_validated);
+        s_validated = ntab;
+        s_validated_cap = ncap;
     }
-    g_validated[validated_slot(g_validated, g_validated_cap, cls)] = cls;
-    g_validated_count++;
+    s_validated[validated_slot(s_validated, s_validated_cap, cls)] = cls;
+    s_validated_count++;
 }
 
 // Validate `cls` the first time an object of it is made
 static void validate_class_once(const class_desc_t *cls) {
-    if (g_validated_cap && g_validated[validated_slot(g_validated, g_validated_cap, cls)] == cls)
+    if (s_validated_cap && s_validated[validated_slot(s_validated, s_validated_cap, cls)] == cls)
         return;
     char err[200];
     if (object_validate_class(cls, err, sizeof(err)) != STATUS_OK)
@@ -244,7 +245,7 @@ struct object *object_new(const class_desc_t *cls, void *instance_data, const ch
 void object_set_class(struct object *o, const class_desc_t *cls) {
     if (o && cls) {
         o->cls = cls;
-        g_tree_gen++;
+        s_tree_gen++;
     }
 }
 
@@ -260,14 +261,14 @@ bool object_owned_elsewhere(const struct object *o) {
 void object_set_name(struct object *o, const char *name) {
     if (o && name) {
         o->name = name;
-        g_tree_gen++;
+        s_tree_gen++;
     }
 }
 
 void object_delete(struct object *o) {
     if (!o)
         return;
-    g_tree_gen++;
+    s_tree_gen++;
     // Fire invalidators before tearing down — listeners must drop their
     // cached node_t while the object is still inspectable, but they
     // must not dereference it after this returns.
@@ -429,14 +430,14 @@ void object_attach(struct object *parent, struct object *child) {
     parent->first_child = child;
     // Stamp a monotonic sequence so ordered iteration has a stable tiebreak
     // even though storage is head-push (LIFO).
-    child->attach_seq = ++g_attach_seq;
-    g_tree_gen++;
+    child->attach_seq = ++s_attach_seq;
+    s_tree_gen++;
 }
 
 void object_detach(struct object *child) {
     if (!child || !child->parent)
         return;
-    g_tree_gen++;
+    s_tree_gen++;
     struct object *parent = child->parent;
     struct object **link = &parent->first_child;
     while (*link && *link != child)
@@ -577,7 +578,7 @@ static void logical_parent_gone(void *ud) {
 
 void object_set_logical_parent(struct object *obj, struct object *parent, const char *name, int index,
                                const char *key) {
-    g_tree_gen++;
+    s_tree_gen++;
     if (!obj)
         return;
     // Replace any previous link, including its registration on the old parent.
@@ -1360,16 +1361,16 @@ const member_t *class_collection(const class_desc_t *cls) {
 
 int object_child_next(struct object *self, const member_t *m, int prev) {
     if (!member_is_collection(m))
-        return -1;
+        return OBJECT_CHILD_NONE;
     const collection_desc_t *c = m->child.collection;
     if (c->by_index.next)
         return c->by_index.next(self, prev);
     if (!c->by_index.get)
-        return -1;
+        return OBJECT_CHILD_NONE;
     for (int i = prev < 0 ? 0 : prev + 1; i < c->by_index.slots; i++)
         if (c->by_index.get(self, i))
             return i;
-    return -1;
+    return OBJECT_CHILD_NONE;
 }
 
 const char *object_child_next_key(struct object *self, const member_t *m, const char *prev) {
@@ -1432,12 +1433,10 @@ static const member_t *param_member(const char *name, value_kind_t kind) {
         if (s_members[i]->attr.type == kind && strcmp(s_members[i]->name, name) == 0)
             return s_members[i];
     if (s_n == s_cap) {
-        size_t cap = s_cap ? s_cap * 2 : 32;
-        member_t **p = realloc(s_members, cap * sizeof *p);
+        member_t **p = gs_grow(s_members, &s_cap, s_n + 1, sizeof *p, 32);
         if (!p)
             return NULL;
         s_members = p;
-        s_cap = cap;
     }
     member_t *m = calloc(1, sizeof *m);
     char *n = strdup(name);
@@ -1508,10 +1507,10 @@ typedef struct generated_class {
     member_t members[];
 } generated_class_t;
 
-static generated_class_t *g_generated;
+static generated_class_t *s_generated;
 
 static const class_desc_t *collection_class(const collection_desc_t *coll) {
-    for (generated_class_t *g = g_generated; g; g = g->next)
+    for (generated_class_t *g = s_generated; g; g = g->next)
         if (g->coll == coll)
             return &g->cls;
     size_t n = 1 + coll->n_verbs;
@@ -1523,8 +1522,8 @@ static const class_desc_t *collection_class(const collection_desc_t *coll) {
         memcpy(&g->members[1], coll->verbs, coll->n_verbs * sizeof(member_t));
     g->cls = (class_desc_t){.name = coll->name, .members = g->members, .n_members = n, .doc = coll->doc};
     g->coll = coll;
-    g->next = g_generated;
-    g_generated = g;
+    g->next = s_generated;
+    s_generated = g;
     return &g->cls;
 }
 
@@ -1558,13 +1557,11 @@ static void cache_link(const object_cache_t *c, const struct object_cache_slot *
 // Make a new entry and record it.
 static struct object *cache_add(object_cache_t *c, int index, const char *key, void *data) {
     if (c->n == c->cap) {
-        int cap = c->cap ? c->cap * 2 : 8;
-        struct object_cache_slot *t =
-            (struct object_cache_slot *)realloc(c->slots, (size_t)cap * sizeof(struct object_cache_slot));
+        struct object_cache_slot *t = (struct object_cache_slot *)gs_grow(c->slots, &c->cap, (size_t)c->n + 1,
+                                                                          sizeof(struct object_cache_slot), 8);
         if (!t)
             return NULL;
         c->slots = t;
-        c->cap = cap;
     }
     char *k = key ? strdup(key) : NULL;
     if (key && !k)

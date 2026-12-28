@@ -37,6 +37,7 @@
 #include "sound_surface.h"
 #include "system.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -504,17 +505,13 @@ static void singer_ain_capture(av_singer_t *s, uint32_t nframes) {
         return;
     }
     if (s->ain_cap_n + want > s->ain_cap_max) {
-        size_t grow = s->ain_cap_max ? s->ain_cap_max * 2 : (size_t)48000 * 2 * 4;
-        while (grow < s->ain_cap_n + want)
-            grow *= 2;
-        int16_t *p = realloc(s->ain_cap, grow * sizeof(int16_t));
+        int16_t *p = gs_grow(s->ain_cap, &s->ain_cap_max, s->ain_cap_n + want, sizeof(int16_t), (size_t)48000 * 2 * 4);
         if (!p) {
             LOG_OBJ(s->ain_object, 0, "audioin capture: out of memory at %zu samples, stopping", s->ain_cap_n);
             s->ain_cap_active = 0;
             return;
         }
         s->ain_cap = p;
-        s->ain_cap_max = grow;
     }
     memcpy(s->ain_cap + s->ain_cap_n, s->stage, want * sizeof(int16_t));
     s->ain_cap_n += want;
@@ -733,7 +730,7 @@ static int singer_ain_set_source(av_singer_t *s, const char *name) {
     else if (strcmp(name, "host") == 0)
         s->ain_src = AIN_SRC_HOST;
     else
-        return -1;
+        return -EINVAL;
     return 0;
 }
 
@@ -744,11 +741,11 @@ static int singer_ain_set_source(av_singer_t *s, const char *name) {
 static int singer_load_wav(av_singer_t *s, const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp)
-        return -1;
+        return -EIO;
     uint8_t hdr[12];
     if (fread(hdr, 1, 12, fp) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     uint16_t channels = 0, bits = 0;
     uint32_t rate = 0;
@@ -776,13 +773,13 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
     }
     if (!data_off || bits != 16 || (channels != 1 && channels != 2)) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     uint32_t nframes = data_len / (channels * 2u);
     // Longer than a checkpoint would take back: refuse it here instead
     if (nframes > SINGER_WAV_MAX_FRAMES) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     int16_t *buf = malloc((size_t)nframes * 2 * sizeof(int16_t));
     uint8_t *raw = malloc(data_len);
@@ -790,14 +787,14 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
         free(buf);
         free(raw);
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     fseek(fp, data_off, SEEK_SET);
     if (fread(raw, 1, data_len, fp) != data_len) {
         free(buf);
         free(raw);
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     fclose(fp);
     if (rate != singer_rate(s))

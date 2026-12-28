@@ -514,11 +514,11 @@ const size_t mac_global_vars_count = sizeof(mac_global_vars) / sizeof(mac_global
 // index.  Built once, before main, by build_name_index -- the table is
 // constant, so nothing ever invalidates it, and no thread can race the build.
 #define MAC_GLOBAL_MAX 1024
-static uint16_t g_name_index[MAC_GLOBAL_MAX];
+static uint16_t s_name_index[MAC_GLOBAL_MAX];
 _Static_assert(sizeof(mac_global_vars) / sizeof(mac_global_vars[0]) <= MAC_GLOBAL_MAX,
                "grow MAC_GLOBAL_MAX with the globals table");
 
-// qsort order for g_name_index: by name ignoring case (the lookup's rule),
+// qsort order for s_name_index: by name ignoring case (the lookup's rule),
 // ties by table position
 static int name_index_cmp(const void *a, const void *b) {
     uint16_t ia = *(const uint16_t *)a, ib = *(const uint16_t *)b;
@@ -527,32 +527,32 @@ static int name_index_cmp(const void *a, const void *b) {
 }
 
 // Highest address in the table: the reverse lookup's bound
-static uint32_t g_max_address;
+static uint32_t s_max_address;
 
-// Fill and sort g_name_index, and find the highest address, at program load
+// Fill and sort s_name_index, and find the highest address, at program load
 __attribute__((constructor)) static void build_name_index(void) {
     for (size_t i = 0; i < mac_global_vars_count; i++) {
-        g_name_index[i] = (uint16_t)i;
-        if (mac_global_vars[i].address > g_max_address)
-            g_max_address = mac_global_vars[i].address;
+        s_name_index[i] = (uint16_t)i;
+        if (mac_global_vars[i].address > s_max_address)
+            s_max_address = mac_global_vars[i].address;
     }
-    qsort(g_name_index, mac_global_vars_count, sizeof(g_name_index[0]), name_index_cmp);
+    qsort(s_name_index, mac_global_vars_count, sizeof(s_name_index[0]), name_index_cmp);
 }
 
 // The names behind mac_global_id_t, and their addresses (filled at load)
 static const char *const k_global_id_names[MG_COUNT] = {"Ticks",   "CurApName", "DSErrCode",
                                                         "ROMBase", "SysZone",   "ApplZone"};
-static uint32_t g_global_id_addr[MG_COUNT];
+static uint32_t s_global_id_addr[MG_COUNT];
 
 uint32_t mac_global_addr(mac_global_id_t id) {
     // Resolved on first use, after the name index is built
     if ((unsigned)id >= MG_COUNT)
         return 0;
-    if (!g_global_id_addr[id]) {
+    if (!s_global_id_addr[id]) {
         const mac_global_info_t *g = mac_global_find(k_global_id_names[id]);
-        g_global_id_addr[id] = g ? g->address : 0;
+        s_global_id_addr[id] = g ? g->address : 0;
     }
-    return g_global_id_addr[id];
+    return s_global_id_addr[id];
 }
 
 const mac_global_info_t *mac_global_find(const char *name) {
@@ -564,13 +564,13 @@ const mac_global_info_t *mac_global_find(const char *name) {
     size_t lo = 0, hi = mac_global_vars_count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        if (strcasecmp(mac_global_vars[g_name_index[mid]].name, name) < 0)
+        if (strcasecmp(mac_global_vars[s_name_index[mid]].name, name) < 0)
             lo = mid + 1;
         else
             hi = mid;
     }
-    if (lo < mac_global_vars_count && strcasecmp(mac_global_vars[g_name_index[lo]].name, name) == 0)
-        return &mac_global_vars[g_name_index[lo]];
+    if (lo < mac_global_vars_count && strcasecmp(mac_global_vars[s_name_index[lo]].name, name) == 0)
+        return &mac_global_vars[s_name_index[lo]];
     return NULL;
 }
 
@@ -582,7 +582,7 @@ const char *debug_mac_lookup_global_name(uint32_t address) {
     // The table runs from $0008 to its highest address (the Toolbox globals
     // reach past $D00): skip the scan for an operand outside it, so an
     // arbitrary 32-bit value costs one compare per disassembled operand.
-    if (address > g_max_address)
+    if (address > s_max_address)
         return NULL;
     for (size_t i = 0; i < mac_global_vars_count; i++) {
         if (mac_global_vars[i].address == address)

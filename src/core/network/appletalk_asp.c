@@ -198,11 +198,11 @@ struct asp_server {
 };
 
 // The network's, set by asp_init.
-static asp_server_t *g_asp_server;
+static asp_server_t *s_asp_server;
 
 void asp_set_client(const asp_client_t *client, void *ctx) {
-    g_asp_server->services[0].client = client;
-    g_asp_server->services[0].client_ctx = client ? ctx : NULL;
+    s_asp_server->services[0].client = client;
+    s_asp_server->services[0].client_ctx = client ? ctx : NULL;
 }
 
 // A span id for the call a command of `svc` will run, when its client logs calls
@@ -364,7 +364,7 @@ bool atalk_asp_session_info(const struct atalk_conn *conn, int index, atalk_sess
 // with no data: an Attention or a Tickle (Inside AppleTalk ch. 11).
 static int asp_send_to_workstation(asp_session_t *s, const uint8_t user[4], int retry_limit, bool one_way) {
     if (!s->client_node || !s->wss)
-        return -1;
+        return -EINVAL;
     atp_request_params_t params = {
         .dest = {.net = 0, .node = s->client_node, .socket = s->wss},
         .src_socket = s->service ? s->service->socket : ATALK_HOST_AFP_SOCKET,
@@ -402,8 +402,8 @@ void atalk_asp_close_all_sessions(asp_link_t *link) {
 void asp_service_broadcast_attention(int service, uint16_t code) {
     if (service < 0 || service >= ASP_MAX_SERVICES)
         return;
-    const asp_service_t *svc = &g_asp_server->services[service];
-    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+    const asp_service_t *svc = &s_asp_server->services[service];
+    for (asp_link_t *link = s_asp_server->links; link; link = link->next)
         for (int i = 0; i < MAX_ASP_SESS; i++)
             if (link->sessions[i].in_use && link->sessions[i].service == svc)
                 asp_send_attention(&link->sessions[i], code);
@@ -412,8 +412,8 @@ void asp_service_broadcast_attention(int service, uint16_t code) {
 void asp_service_close_sessions(int service) {
     if (service < 0 || service >= ASP_MAX_SERVICES)
         return;
-    const asp_service_t *svc = &g_asp_server->services[service];
-    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+    const asp_service_t *svc = &s_asp_server->services[service];
+    for (asp_link_t *link = s_asp_server->links; link; link = link->next)
         for (int i = 0; i < MAX_ASP_SESS; i++)
             if (link->sessions[i].service == svc)
                 asp_session_release(&link->sessions[i]);
@@ -617,7 +617,7 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         asp_link_retry_deferred(link);
 }
 
-static const atp_request_callbacks_t g_asp_wc_callbacks = {
+static const atp_request_callbacks_t s_asp_wc_callbacks = {
     .on_response = asp_wc_on_response,
     .on_complete = asp_wc_on_complete,
 };
@@ -683,7 +683,7 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
     s->write = w;
     struct atalk_conn *conn = s->link->conn;
     uint32_t prev = atalk_log_set_parent(conn, span); // the WriteContinue is the write's
-    w->request = atp_request_submit(conn, &wc_params, &g_asp_wc_callbacks, w);
+    w->request = atp_request_submit(conn, &wc_params, &s_asp_wc_callbacks, w);
     atalk_log_set_parent(conn, prev);
     if (!w->request) {
         LOG(2, "ASP WriteContinue: failed to submit ATP request");
@@ -873,9 +873,9 @@ static void asp_link_retry_deferred(asp_link_t *link) {
 
 // The client's data is in: every connection's deferred commands run again
 void asp_retry_deferred(void) {
-    if (!g_asp_server)
+    if (!s_asp_server)
         return;
-    for (asp_link_t *link = g_asp_server->links; link; link = link->next)
+    for (asp_link_t *link = s_asp_server->links; link; link = link->next)
         asp_link_retry_deferred(link);
 }
 
@@ -997,7 +997,7 @@ asp_server_t *asp_init(atalk_network_t *net) {
     asp_server_t *server = calloc(1, sizeof(*server));
     if (!server)
         return NULL;
-    g_asp_server = server;
+    s_asp_server = server;
     server->net = net;
     asp_service_t *svc = &server->services[0];
     svc->in_use = true;
@@ -1009,27 +1009,27 @@ asp_server_t *asp_init(atalk_network_t *net) {
 
 int asp_add_service(uint8_t socket, const asp_client_t *client, void *ctx) {
     for (int i = 1; i < ASP_MAX_SERVICES; i++) {
-        asp_service_t *svc = &g_asp_server->services[i];
+        asp_service_t *svc = &s_asp_server->services[i];
         if (svc->in_use)
             continue;
-        if (atp_socket_handler_in_use(g_asp_server->net, socket) ||
-            atp_register_socket_handler(g_asp_server->net, socket, &k_asp_handler, svc) != 0)
-            return -1; // the socket is someone else's
+        if (atp_socket_handler_in_use(s_asp_server->net, socket) ||
+            atp_register_socket_handler(s_asp_server->net, socket, &k_asp_handler, svc) != 0)
+            return -EINVAL; // the socket is someone else's
         svc->in_use = true;
         svc->socket = socket;
         svc->client = client;
         svc->client_ctx = ctx;
         return i;
     }
-    return -1;
+    return -EINVAL;
 }
 
 void asp_remove_service(int service) {
-    if (service <= 0 || service >= ASP_MAX_SERVICES || !g_asp_server->services[service].in_use)
+    if (service <= 0 || service >= ASP_MAX_SERVICES || !s_asp_server->services[service].in_use)
         return;
     asp_service_close_sessions(service);
-    asp_service_t *svc = &g_asp_server->services[service];
-    atp_unregister_socket_handler(g_asp_server->net, svc->socket);
+    asp_service_t *svc = &s_asp_server->services[service];
+    atp_unregister_socket_handler(s_asp_server->net, svc->socket);
     memset(svc, 0, sizeof(*svc));
 }
 

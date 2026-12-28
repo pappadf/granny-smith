@@ -63,3 +63,18 @@ jobs:
       # in docs/internals/README.md.
       - name: Docs mirror src/
         run: python3 scripts/check-doc-mirror.py
+
+      # STYLE_GUIDE.md "Naming Conventions": g_ names exactly the variables
+      # shared across translation units; a static is never g_.
+      - name: Global variable names
+        run: python3 scripts/check-global-names.py
+
+      # STYLE_GUIDE.md "Other Conventions": grow-by-doubling goes through
+      # gs_grow (vbuf.h).
+      - name: Grow-by-doubling through gs_grow
+        run: python3 scripts/check-grow.py
+
+      # STYLE_GUIDE.md "Other Conventions": a failure is a named errno (or
+      # the library's own code), a sentinel a named constant; no `return -1`.
+      - name: No return -1
+        run: python3 scripts/check-return-status.py

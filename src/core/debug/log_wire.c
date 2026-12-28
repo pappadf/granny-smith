@@ -7,6 +7,7 @@
 
 #include "log_wire.h"
 #include "log.h"
+#include "vbuf.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -32,16 +33,12 @@ static bool wb_reserve(wire_buf_t *b, size_t n) {
         return false;
     if (b->len + n <= b->cap)
         return true;
-    size_t cap = b->cap ? b->cap : 1024;
-    while (cap < b->len + n)
-        cap *= 2;
-    uint8_t *p = realloc(b->p, cap);
+    uint8_t *p = gs_grow(b->p, &b->cap, b->len + n, 1, 1024);
     if (!p) {
         b->failed = true;
         return false;
     }
     b->p = p;
-    b->cap = cap;
     return true;
 }
 

@@ -561,7 +561,7 @@ int udif_codec_parse(const char *name, udif_codec_t *out) {
     else if (strcmp(name, "xz") == 0)
         *out = UDIF_CODEC_XZ;
     else
-        return -1;
+        return -EINVAL;
     return 0;
 }
 

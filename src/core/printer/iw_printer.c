@@ -100,10 +100,10 @@ _Static_assert(sizeof(iw_buffer_model_names) / sizeof(iw_buffer_model_names[0]) 
                "one name per buffer model");
 
 // The printer on LocalTalk: the AppleTalk ImageWriter
-static iw_printer_t *g_localtalk;
+static iw_printer_t *s_localtalk;
 // The machine's AppleTalk ImageWriter, once built: what the network pulls
 // when the machine is plugged in (iw_printer_network_plug)
-static iw_printer_t *g_network;
+static iw_printer_t *s_network;
 
 static void process_event(void *source, uint64_t data);
 static void idle_event(void *source, uint64_t data);
@@ -596,13 +596,16 @@ static void reply_event(void *source, uint64_t data) {
 
 // --- The serial port ----------------------------------------------------------------
 
-// The SCC port its connection puts it on: 0 (A), 1 (B), or -1 (none).
+// What conn_port returns when the connection is on no SCC port.
+#define IW_PORT_NONE (-1)
+
+// The SCC port its connection puts it on: 0 (A), 1 (B), or IW_PORT_NONE (none).
 static int conn_port(const iw_printer_t *p) {
     if (p->set.connection == IW_CONN_SERIAL_A)
         return 0;
     if (p->set.connection == IW_CONN_SERIAL_B)
         return 1;
-    return -1;
+    return IW_PORT_NONE;
 }
 
 // A byte from the guest, inside its write to the SCC on port `ch`: queue it,
@@ -694,28 +697,28 @@ void iw_printer_port_attach(iw_printer_t *p, bool attach) {
     } else if (p->set.connection == IW_CONN_LOCALTALK) {
         // The LocalTalk Option card: the printer on the network, by NBP name
         if (attach) {
-            g_localtalk = p;
+            s_localtalk = p;
             if (atalk_imagewriter_publish(true) != 0)
                 LOG_OBJ(p->object, 0, "the LocalTalk Option card could not publish its name");
-        } else if (g_localtalk == p) {
+        } else if (s_localtalk == p) {
             atalk_imagewriter_publish(false);
-            g_localtalk = NULL;
+            s_localtalk = NULL;
         }
     }
 }
 
 iw_printer_t *iw_printer_localtalk(void) {
-    return g_localtalk;
+    return s_localtalk;
 }
 
 void iw_printer_network_plug(void) {
-    if (g_network && g_network != g_localtalk)
-        iw_printer_port_attach(g_network, true);
+    if (s_network && s_network != s_localtalk)
+        iw_printer_port_attach(s_network, true);
     // Carrier lost: the network's sessions are new, so a network job this
     // printer still holds (one restored mid-job) has no session left to end
     // it. It ends with what arrived, as when a workstation vanishes.
-    if (g_localtalk)
-        iw_printer_end_network_job(g_localtalk, true);
+    if (s_localtalk)
+        iw_printer_end_network_job(s_localtalk, true);
 }
 
 // Change the connection: the job in progress ends with the old one.
@@ -833,7 +836,7 @@ iw_printer_t *iw_printer_new(struct object *node, struct scheduler *scheduler, s
     // the AppleTalk ImageWriter publishes nothing from here: the network
     // pulls its name when the machine is plugged in (machine_booted).
     if (network)
-        g_network = p;
+        s_network = p;
     else
         iw_printer_port_attach(p, true);
     iw_printer_update_status(p);
@@ -914,8 +917,8 @@ void iw_printer_delete(iw_printer_t *p) {
     // calling nothing
     if (p->set.connection == IW_CONN_LOCALTALK)
         iw_printer_port_attach(p, false);
-    if (g_network == p)
-        g_network = NULL;
+    if (s_network == p)
+        s_network = NULL;
     object_destroy(&p->object);
     iw_interp_free(&p->interp);
     pdf_writer_free(p->pdf);

@@ -2126,14 +2126,17 @@ static const uint8_t lang_alt[8][10] = {
     {4,    5,    18,   21,   19,   0xFF, 22,   20,   16,   0xFF}, // Spanish
 };
 
-// The glyph index for `code` under `sel`, or -1 when it prints nothing.
+// What glyph_index returns when the code prints nothing.
+#define IW_GLYPH_NONE (-1)
+
+// The glyph index for `code` under `sel`, or IW_GLYPH_NONE when it prints nothing.
 static int glyph_index(const iw_font_sel_t *sel, uint8_t code) {
     // High codes: $C0-$DF are MouseText, the rest print as their low halves
     if (code >= 0xC0 && code <= 0xDF)
         return IW_FONT_MOUSETEXT + (code - 0xC0);
     code &= 0x7F;
     if (code < 0x20 || code == 0x7F)
-        return -1;
+        return IW_GLYPH_NONE;
     if (sel->mousetext && code >= 0x40 && code <= 0x5F)
         return IW_FONT_MOUSETEXT + (code - 0x40);
     for (int i = 0; i < 10; i++)

@@ -44,9 +44,9 @@
 
 // --- State ------------------------------------------------------------------
 
-static lua_State *g_L; // the one state; made on first use
-static gs_lua_reporter_fn g_reporter; // where a failed chunk's report goes
-static volatile int g_interrupt; // gs_lua_interrupt() was called
+static lua_State *s_L; // the one state; made on first use
+static gs_lua_reporter_fn s_reporter; // where a failed chunk's report goes
+static volatile int s_interrupt; // gs_lua_interrupt() was called
 
 // The job layer (job/job.h).  Weak: a unit suite links the bridge without
 // it, and every tree call is then a plain call that never suspends.
@@ -59,8 +59,8 @@ bool job_current_cancelled(void) __attribute__((weak));
 // The coroutine of the job task running now (NULL: none), and when its
 // time slice began.  Only that coroutine suspends: a coroutine a script
 // made itself yields to the script, never to the drain.
-static lua_State *g_task_co;
-static double g_slice_t0;
+static lua_State *s_task_co;
+static double s_slice_t0;
 #define SLICE_MS 4.0
 
 // Registry keys (their addresses): the `none` sentinel, the quit and
@@ -76,8 +76,8 @@ static const char K_NONE, K_QUIT, K_INTERRUPT, K_MAPORDER;
 // The directory of the file each running chunk came from, innermost last:
 // what a relative `require` resolves against.
 #define DIR_STACK_MAX 32
-static char *g_dirs[DIR_STACK_MAX];
-static int g_ndirs;
+static char *s_dirs[DIR_STACK_MAX];
+static int s_ndirs;
 
 // Node proxy: path text, and whether it names a method (callable).
 typedef struct {
@@ -231,7 +231,7 @@ static int push_path(lua_State *L, const char *path) {
 // task's own coroutine and nothing between it and the resume is a C call
 // without a continuation.
 static bool can_suspend(lua_State *L) {
-    return L == g_task_co && lua_isyieldable(L);
+    return L == s_task_co && lua_isyieldable(L);
 }
 
 static job_call_mark_t call_begin(lua_State *L) {
@@ -1088,23 +1088,23 @@ static char *dirname_of(const char *path) {
 }
 
 static bool push_dir(const char *file) {
-    if (g_ndirs >= DIR_STACK_MAX)
+    if (s_ndirs >= DIR_STACK_MAX)
         return false;
-    g_dirs[g_ndirs] = dirname_of(file);
-    if (!g_dirs[g_ndirs])
+    s_dirs[s_ndirs] = dirname_of(file);
+    if (!s_dirs[s_ndirs])
         return false;
-    g_ndirs++;
+    s_ndirs++;
     return true;
 }
 
 static void pop_dir(void) {
-    if (g_ndirs > 0)
-        free(g_dirs[--g_ndirs]);
+    if (s_ndirs > 0)
+        free(s_dirs[--s_ndirs]);
 }
 
 // `rel` resolved against the running chunk's directory when relative.
 static void resolve_path(const char *rel, char *out, size_t cap) {
-    const char *dir = g_ndirs > 0 ? g_dirs[g_ndirs - 1] : "";
+    const char *dir = s_ndirs > 0 ? s_dirs[s_ndirs - 1] : "";
     if (rel[0] == '/' || !dir[0])
         snprintf(out, cap, "%s", rel);
     else
@@ -1215,17 +1215,17 @@ static void raise_interrupt(lua_State *L) {
 static void count_hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
     bool cancelled = job_current_cancelled && job_current_cancelled();
-    if (g_interrupt || cancelled) {
-        g_interrupt = 0;
+    if (s_interrupt || cancelled) {
+        s_interrupt = 0;
         raise_interrupt(L);
         return;
     }
-    if (L == g_task_co && lua_isyieldable(L) && host_time_ms() - g_slice_t0 >= SLICE_MS)
+    if (L == s_task_co && lua_isyieldable(L) && host_time_ms() - s_slice_t0 >= SLICE_MS)
         lua_yield(L, 0);
 }
 
 void gs_lua_interrupt(void) {
-    g_interrupt = 1;
+    s_interrupt = 1;
 }
 
 // --- Reporting ----------------------------------------------------------------------
@@ -1238,7 +1238,7 @@ static void default_reporter(const char *file, int line, const char *msg, const 
 }
 
 void gs_lua_set_reporter(gs_lua_reporter_fn fn) {
-    g_reporter = fn;
+    s_reporter = fn;
 }
 
 // Report the error on top of the stack (and pop it).
@@ -1260,7 +1260,7 @@ static void report_error(lua_State *L) {
             fl = sizeof first - 1;
         memcpy(first, msg, fl);
         first[fl] = '\0';
-        (g_reporter ? g_reporter : default_reporter)("", 0, first, text);
+        (s_reporter ? s_reporter : default_reporter)("", 0, first, text);
         free(text);
     }
     lua_pop(L, 1);
@@ -1650,17 +1650,17 @@ static lua_State *make_state(void) {
 }
 
 static lua_State *state(void) {
-    if (!g_L)
-        g_L = make_state();
-    return g_L;
+    if (!s_L)
+        s_L = make_state();
+    return s_L;
 }
 
 void gs_lua_shutdown(void) {
-    if (g_L) {
-        lua_close(g_L);
-        g_L = NULL;
+    if (s_L) {
+        lua_close(s_L);
+        s_L = NULL;
     }
-    while (g_ndirs > 0)
+    while (s_ndirs > 0)
         pop_dir();
 }
 
@@ -1676,7 +1676,7 @@ void gs_lua_var_set(const char *name, const char *value) {
 
 // --- Runners ------------------------------------------------------------------------
 
-// Finish a top-level call: 0 ended, 1 quit, -1 failed (reported).
+// Finish a top-level call: 0 ended, 1 quit, a negative errno failed (reported).
 static int finish_call(lua_State *L, int rc) {
     if (rc == LUA_OK)
         return 0;
@@ -1688,23 +1688,23 @@ static int finish_call(lua_State *L, int rc) {
         return 1;
     }
     report_error(L);
-    return -1;
+    return -EINVAL;
 }
 
 int gs_lua_run_file(const char *path) {
     lua_State *L = state();
     if (!L)
-        return -1;
+        return -EINVAL;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     if (luaL_loadfilex(L, path, "t") != LUA_OK) {
         report_error(L);
         lua_settop(L, base);
-        return -1;
+        return -EINVAL;
     }
     if (!push_dir(path)) {
         lua_settop(L, base);
-        return -1;
+        return -EINVAL;
     }
     int rc = lua_pcall(L, 0, 0, base + 1);
     pop_dir();
@@ -1716,13 +1716,13 @@ int gs_lua_run_file(const char *path) {
 int gs_lua_run_source(const char *src) {
     lua_State *L = state();
     if (!L)
-        return -1;
+        return -EINVAL;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     if (luaL_loadbufferx(L, src, strlen(src), "=stdin", "t") != LUA_OK) {
         report_error(L);
         lua_settop(L, base);
-        return -1;
+        return -EINVAL;
     }
     int rc = lua_pcall(L, 0, LUA_MULTRET, base + 1);
     int r = finish_call(L, rc);
@@ -1771,7 +1771,7 @@ job_task_t *job_glue_task_new(const char *src) {
         return NULL;
     t->co = lua_newthread(L);
     t->ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    t->ndirs = g_ndirs;
+    t->ndirs = s_ndirs;
     lua_pushcfunction(t->co, task_entry);
     lua_pushstring(t->co, src);
     return t;
@@ -1786,7 +1786,7 @@ static int task_failed(job_task_t *t) {
     lua_pop(co, 1);
     if (quit)
         return 0;
-    lua_State *L = g_L;
+    lua_State *L = s_L;
     lua_rawgetp(co, LUA_REGISTRYINDEX, &K_INTERRUPT);
     bool interrupted = lua_rawequal(co, -1, -2);
     lua_pop(co, 1);
@@ -1805,18 +1805,18 @@ static int task_failed(job_task_t *t) {
         lua_pop(co, 1);
     }
     report_error(L);
-    return -1;
+    return -EINVAL;
 }
 
 bool job_glue_task_step(job_task_t *t, int *rc) {
     lua_State *co = t->co;
-    lua_State *prev = g_task_co;
-    g_task_co = co;
-    g_slice_t0 = host_time_ms();
+    lua_State *prev = s_task_co;
+    s_task_co = co;
+    s_slice_t0 = host_time_ms();
     int nres = 0;
     int nargs = lua_status(co) == LUA_OK ? 1 : 0; // the first resume passes the source
     int st = lua_resume(co, NULL, nargs, &nres);
-    g_task_co = prev;
+    s_task_co = prev;
     if (st == LUA_YIELD) {
         lua_pop(co, nres);
         return false;
@@ -1826,7 +1826,7 @@ bool job_glue_task_step(job_task_t *t, int *rc) {
     } else {
         *rc = task_failed(t);
     }
-    while (g_ndirs > t->ndirs)
+    while (s_ndirs > t->ndirs)
         pop_dir();
     return true;
 }
@@ -1834,11 +1834,11 @@ bool job_glue_task_step(job_task_t *t, int *rc) {
 void job_glue_task_free(job_task_t *t) {
     if (!t)
         return;
-    if (g_L) {
-        lua_closethread(t->co, g_L);
-        luaL_unref(g_L, LUA_REGISTRYINDEX, t->ref);
+    if (s_L) {
+        lua_closethread(t->co, s_L);
+        luaL_unref(s_L, LUA_REGISTRYINDEX, t->ref);
     }
-    while (g_ndirs > t->ndirs)
+    while (s_ndirs > t->ndirs)
         pop_dir();
     free(t);
 }
@@ -1968,7 +1968,7 @@ bool gs_lua_needs_continuation(const char *text) {
 static int call_lib_line(const char *fn, const char *text) {
     lua_State *L = state();
     if (!L)
-        return -1;
+        return -EINVAL;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     lua_getglobal(L, "gs");

@@ -21,26 +21,26 @@ LOG_CLASS(shell); // the shell class's gate (shell_class.c), lower case like its
 
 // The I/O worker's completions wake the emulator thread the way a request
 // does: on REQ_HEAD, where the idle wait parks.
-static volatile uint32_t *g_wake_word;
+static volatile uint32_t *s_wake_word;
 // The mailbox serving a leaf right now (mailbox_result_defer looks here), and
 // the one completions go to (there is one mailbox per process).
-static mailbox_t *g_serving_mailbox;
-static mailbox_t *g_mailbox_for_completion;
+static mailbox_t *s_serving_mailbox;
+static mailbox_t *s_mailbox_for_completion;
 static void wake_on_req_head(void) {
-    if (g_wake_word)
-        platform_wake(g_wake_word);
+    if (s_wake_word)
+        platform_wake(s_wake_word);
 }
 
 // A quarter of the event ring (mailbox_set_record_max); the default holds
 // before any mailbox exists.
-static size_t g_record_max = 16u << 10;
+static size_t s_record_max = 16u << 10;
 
 void mailbox_set_record_max(size_t bytes) {
-    __atomic_store_n(&g_record_max, bytes, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_record_max, bytes, __ATOMIC_RELEASE);
 }
 
 size_t mailbox_record_max(void) {
-    return __atomic_load_n(&g_record_max, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&s_record_max, __ATOMIC_ACQUIRE);
 }
 
 size_t mailbox_region_bytes(uint32_t req_bytes, uint32_t evt_bytes) {
@@ -75,8 +75,8 @@ volatile uint32_t *mailbox_init(mailbox_t *m, void *region, uint32_t req_bytes, 
     m->ctrl[GS_MBX_C_EVT_SIZE] = evt_bytes;
     m->ctrl[GS_MBX_C_STATUS] = GS_MBX_STATUS_ATTACHED;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    g_wake_word = &m->ctrl[GS_MBX_C_REQ_HEAD];
-    g_mailbox_for_completion = m;
+    s_wake_word = &m->ctrl[GS_MBX_C_REQ_HEAD];
+    s_mailbox_for_completion = m;
     job_layer_set_wake_word(&m->ctrl[GS_MBX_C_REQ_HEAD]);
     io_worker_set_waker(wake_on_req_head);
     return m->ctrl;
@@ -93,8 +93,8 @@ void mailbox_free(mailbox_t *m) {
     m->out = NULL;
     m->args = NULL;
     m->outbuf = NULL;
-    if (g_mailbox_for_completion == m)
-        g_mailbox_for_completion = NULL;
+    if (s_mailbox_for_completion == m)
+        s_mailbox_for_completion = NULL;
 }
 
 void mailbox_set_capture_output(mailbox_t *m, bool on) {
@@ -102,12 +102,12 @@ void mailbox_set_capture_output(mailbox_t *m, bool on) {
 }
 
 uint32_t mailbox_serving_client(void) {
-    mailbox_t *m = g_mailbox_for_completion;
+    mailbox_t *m = s_mailbox_for_completion;
     return m ? m->client : 0;
 }
 
 bool mailbox_output_append(const char *text, size_t len) {
-    mailbox_t *m = g_serving_mailbox;
+    mailbox_t *m = s_serving_mailbox;
     if (!m || !m->serving || !m->capture_output)
         return false;
     if (m->outbuf_cut)
@@ -133,19 +133,19 @@ typedef struct {
     uint32_t handle;
     uint32_t io_job;
 } transfer_t;
-static transfer_t g_transfer[GS_MBX_TRANSFER_MAX];
-static uint32_t g_transfer_seq;
+static transfer_t s_transfer[GS_MBX_TRANSFER_MAX];
+static uint32_t s_transfer_seq;
 
 uint32_t mailbox_transfer_publish(uint32_t io_job) {
     for (int i = 0; i < GS_MBX_TRANSFER_MAX; i++) {
-        if (g_transfer[i].handle)
+        if (s_transfer[i].handle)
             continue;
-        g_transfer_seq = (g_transfer_seq + 1) & 0x7fffffffu;
-        if (!g_transfer_seq)
-            g_transfer_seq = 1;
-        g_transfer[i].handle = g_transfer_seq;
-        g_transfer[i].io_job = io_job;
-        return g_transfer_seq;
+        s_transfer_seq = (s_transfer_seq + 1) & 0x7fffffffu;
+        if (!s_transfer_seq)
+            s_transfer_seq = 1;
+        s_transfer[i].handle = s_transfer_seq;
+        s_transfer[i].io_job = io_job;
+        return s_transfer_seq;
     }
     return 0;
 }
@@ -154,9 +154,9 @@ uint32_t mailbox_transfer_publish(uint32_t io_job) {
 // again under the same handle).  False when no buffer has that handle.
 static bool transfer_ack(uint32_t handle) {
     for (int i = 0; i < GS_MBX_TRANSFER_MAX; i++) {
-        if (g_transfer[i].handle != handle || !handle)
+        if (s_transfer[i].handle != handle || !handle)
             continue;
-        io_worker_ack(g_transfer[i].io_job, handle);
+        io_worker_ack(s_transfer[i].io_job, handle);
         return true;
     }
     return false;
@@ -164,9 +164,9 @@ static bool transfer_ack(uint32_t handle) {
 
 void mailbox_transfer_release(uint32_t handle) {
     for (int i = 0; i < GS_MBX_TRANSFER_MAX; i++) {
-        if (g_transfer[i].handle != handle || !handle)
+        if (s_transfer[i].handle != handle || !handle)
             continue;
-        memset(&g_transfer[i], 0, sizeof g_transfer[i]);
+        memset(&s_transfer[i], 0, sizeof s_transfer[i]);
         return;
     }
 }
@@ -304,9 +304,9 @@ static bool serve_eval(mailbox_t *m, const uint8_t *p, uint32_t payload_len) {
     m->deferred = false;
     m->outbuf_len = 0;
     m->outbuf_cut = false;
-    g_serving_mailbox = m;
+    s_serving_mailbox = m;
     int rc = m->eval(m->path, args_len ? m->args : NULL, m->out, GS_MBX_RESULT_OUT);
-    g_serving_mailbox = NULL;
+    s_serving_mailbox = NULL;
     m->serving = false;
     m->client = 0;
     m->out_ok = rc == 0 ? 1 : 0;
@@ -341,7 +341,7 @@ static void defer_row_drop(mailbox_t *m, int i) {
 // The mailbox serving a leaf right now (mailbox_result_defer looks here).
 
 uint32_t mailbox_result_defer(void) {
-    mailbox_t *m = g_serving_mailbox;
+    mailbox_t *m = s_serving_mailbox;
     if (m && m->serving && !m->deferred) {
         if (m->n_defers >= GS_MBX_DEFER_MAX)
             return 0; // too many in flight: the leaf works now
@@ -364,7 +364,7 @@ void mailbox_result_complete(uint32_t token, bool ok, const char *json) {
         job_call_complete(token, ok, json);
         return;
     }
-    mailbox_t *m = g_mailbox_for_completion;
+    mailbox_t *m = s_mailbox_for_completion;
     if (!m)
         return;
     for (int i = 0; i < m->n_defers; i++) {
@@ -433,7 +433,7 @@ void mailbox_result_bind_io(uint32_t token, uint32_t io_job) {
         job_call_bind_io(token, io_job);
         return;
     }
-    mailbox_t *m = g_mailbox_for_completion;
+    mailbox_t *m = s_mailbox_for_completion;
     if (!m)
         return;
     for (int i = 0; i < m->n_defers; i++)
@@ -444,7 +444,7 @@ void mailbox_result_bind_io(uint32_t token, uint32_t io_job) {
 uint32_t mailbox_result_request_id(uint32_t token) {
     if (token & 0x80000000u)
         return job_call_request_id(token);
-    mailbox_t *m = g_mailbox_for_completion;
+    mailbox_t *m = s_mailbox_for_completion;
     if (!m)
         return 0;
     for (int i = 0; i < m->n_defers; i++)
@@ -454,7 +454,7 @@ uint32_t mailbox_result_request_id(uint32_t token) {
 }
 
 void mailbox_result_progress(uint32_t token, uint64_t done, uint64_t total) {
-    mailbox_t *m = g_mailbox_for_completion;
+    mailbox_t *m = s_mailbox_for_completion;
     uint32_t id = mailbox_result_request_id(token);
     if (m && id)
         mailbox_write_progress(m, id, done, total);
@@ -465,7 +465,7 @@ void mailbox_result_progress(uint32_t token, uint64_t done, uint64_t total) {
 static bool cancel_request(uint32_t client, uint32_t target) {
     if (job_cancel(client, target) > 0)
         return true;
-    mailbox_t *m = g_mailbox_for_completion;
+    mailbox_t *m = s_mailbox_for_completion;
     if (!m)
         return false;
     for (int i = 0; i < m->n_defers; i++)

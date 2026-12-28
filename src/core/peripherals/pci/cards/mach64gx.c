@@ -194,16 +194,19 @@ static const int16_t io_select_to_dword[0x40] = {
     [0x1F] = DW_CRTC_H_TOTAL_DISP,
 };
 
+// What io_dword_for_select returns when the select is unassigned.
+#define MACH64_DW_NONE (-1)
+
 // Every entry above is a real assignment; the zero-filled remainder would
 // otherwise read as "CRTC_H_TOTAL_DISP", so an unassigned select has to be
 // told apart from select 0 explicitly.
 static int io_dword_for_select(uint32_t sel) {
     if (sel >= 0x40)
-        return -1;
+        return MACH64_DW_NONE;
     if (sel == 0x00 || sel == 0x1F)
         return DW_CRTC_H_TOTAL_DISP;
     int dw = io_select_to_dword[sel];
-    return dw ? dw : -1;
+    return dw ? dw : MACH64_DW_NONE;
 }
 
 // Forward declarations for the behaviour the register file dispatches into;
@@ -1764,7 +1767,7 @@ static int mach64_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
         free(m->vram);
         free(m->blank);
         free(m->compose);
-        return -1;
+        return -EINVAL;
     }
 
     mach64_strap_monitor(m, opts);

@@ -271,20 +271,20 @@ void script_line_split(const char *line, const char *end, script_line_t *out) {
 
 int script_arg_slot(const member_t *m, int pos, const char *name, size_t name_len) {
     if (!m || m->kind != MK_METHOD || !m->method.args)
-        return -1;
+        return SCRIPT_ARG_NONE;
     int n = m->method.nargs;
     const arg_decl_t *a = m->method.args;
     if (name) {
         for (int i = 0; i < n; i++)
             if (a[i].name && strlen(a[i].name) == name_len && strncmp(a[i].name, name, name_len) == 0)
                 return i;
-        return -1;
+        return SCRIPT_ARG_NONE;
     }
     if (pos < 0)
-        return -1;
+        return SCRIPT_ARG_NONE;
     if (pos < n)
         return pos;
     if (n > 0 && (a[n - 1].validation_flags & OBJ_ARG_REST))
         return n - 1;
-    return -1;
+    return SCRIPT_ARG_NONE;
 }

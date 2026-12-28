@@ -706,7 +706,10 @@ struct object *object_entry_by_key(struct object *self, const member_t *m, const
 // logical parent as above), else the attached child of that name; or NULL.
 struct object *object_named_child(struct object *self, const member_t *m);
 
-// The next live index after `prev` (-1 to start), or -1: the collection's
+// What object_child_next returns when before the first child, and past the last.
+#define OBJECT_CHILD_NONE (-1)
+
+// The next live index after `prev` (OBJECT_CHILD_NONE to start), or OBJECT_CHILD_NONE: the collection's
 // next(), or a walk of get() over its slots.
 int object_child_next(struct object *self, const member_t *m, int prev);
 

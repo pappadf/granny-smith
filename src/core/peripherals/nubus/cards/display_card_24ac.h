@@ -141,7 +141,7 @@
 #define DISPLAY_CARD_24AC_DECLROM_BUS_SIZE   0x020000u // 128 KB bus-space footprint (chip × 4)
 #define DISPLAY_CARD_24AC_DECLROM_BUS_OFFSET 0xFE0000u // slot top minus 128 KB
 
-// Per-card kind descriptor — registered in nubus.c's g_card_registry.  It
+// Per-card kind descriptor — registered in nubus.c's s_card_registry.  It
 // runs Apple's declaration ROM when one is offered, else the emulator's
 // substitute (docs/internals/core/peripherals/nubus_generic_vrom.md).
 extern const nubus_card_kind_t display_card_24ac_kind;

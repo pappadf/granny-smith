@@ -123,10 +123,10 @@ DEF_METHOD(files_method_partmap) {
 
 // The file-transfer window (files.xfer_buffer; vfs_class.c says how the page
 // uses it): here, beside udif_append, which reads it.
-static uint8_t g_xfer[STORAGE_XFER_BYTES];
+static uint8_t s_xfer[STORAGE_XFER_BYTES];
 
 uint8_t *files_xfer_window(void) {
-    return g_xfer;
+    return s_xfer;
 }
 
 // === UDIF: the writer, conversion and verification ==========================
@@ -138,8 +138,8 @@ uint8_t *files_xfer_window(void) {
 // from a file the core can open; `verify` reads a UDIF through once.
 
 #define FILES_UDIF_HANDLES 4
-static udif_writer_t *g_udif[FILES_UDIF_HANDLES];
-static char *g_udif_path[FILES_UDIF_HANDLES];
+static udif_writer_t *s_udif[FILES_UDIF_HANDLES];
+static char *s_udif_path[FILES_UDIF_HANDLES];
 
 typedef struct {
     int handle;
@@ -200,7 +200,7 @@ static int work_udif_open(io_leaf_t *j) {
     udif_job_t *u = (udif_job_t *)j->ud;
     int h = -1;
     for (int i = 0; i < FILES_UDIF_HANDLES; i++)
-        if (!g_udif[i]) {
+        if (!s_udif[i]) {
             h = i;
             break;
         }
@@ -214,32 +214,32 @@ static int work_udif_open(io_leaf_t *j) {
                             .level = u->level,
                             .source_name = u->source_name,
                             .origin = u->origin};
-    g_udif[h] = udif_writer_open(j->a, &o, j->err, sizeof j->err);
-    if (!g_udif[h])
+    s_udif[h] = udif_writer_open(j->a, &o, j->err, sizeof j->err);
+    if (!s_udif[h])
         return -EIO;
-    g_udif_path[h] = gs_strdup(j->a);
+    s_udif_path[h] = gs_strdup(j->a);
     u->handle = h;
     return 0;
 }
 
 static udif_writer_t *udif_handle(io_leaf_t *j, int h) {
-    if (h < 0 || h >= FILES_UDIF_HANDLES || !g_udif[h]) {
+    if (h < 0 || h >= FILES_UDIF_HANDLES || !s_udif[h]) {
         snprintf(j->err, sizeof j->err, "no image is being written under handle %d", h);
         return NULL;
     }
-    return g_udif[h];
+    return s_udif[h];
 }
 
 // The path handle `h` writes, for messages: never NULL, even when copying
 // it ran out of memory at open.
 static const char *udif_path(int h) {
-    return g_udif_path[h] ? g_udif_path[h] : "the image being written";
+    return s_udif_path[h] ? s_udif_path[h] : "the image being written";
 }
 
 static void udif_release(int h) {
-    g_udif[h] = NULL;
-    free(g_udif_path[h]);
-    g_udif_path[h] = NULL;
+    s_udif[h] = NULL;
+    free(s_udif_path[h]);
+    s_udif_path[h] = NULL;
 }
 
 static int work_udif_append(io_leaf_t *j) {
@@ -247,7 +247,7 @@ static int work_udif_append(io_leaf_t *j) {
     udif_writer_t *w = udif_handle(j, u->handle);
     if (!w)
         return -EBADF;
-    int rc = udif_writer_append(w, g_xfer, (size_t)u->len);
+    int rc = udif_writer_append(w, s_xfer, (size_t)u->len);
     if (rc) {
         free(j->a);
         j->a = gs_strdup(udif_path(u->handle));
@@ -277,7 +277,7 @@ static int work_udif_abort(io_leaf_t *j) {
         // Every handle: the recovery for a caller that lost track of its
         // own (a page that went away mid-upload).
         for (int h = 0; h < FILES_UDIF_HANDLES; h++) {
-            udif_writer_t *w = g_udif[h];
+            udif_writer_t *w = s_udif[h];
             if (w) {
                 udif_release(h);
                 udif_writer_abort(w);

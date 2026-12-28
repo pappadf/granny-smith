@@ -78,11 +78,14 @@ typedef struct {
 // Detection
 // ============================================================================
 
+// What find_eocd returns when no end-of-central-directory record was found.
+#define ZIP_EOCD_NONE (-1)
+
 // Position of the EOCD record in `tail` (the last `len` bytes of a source of
 // `size` bytes), or -1.  The record must end exactly where its comment says.
 static int64_t find_eocd(const uint8_t *tail, size_t len, uint64_t size) {
     if (len < ZIP_EOCD_LEN)
-        return -1;
+        return ZIP_EOCD_NONE;
     size_t lo = len > ZIP_EOCD_MAXSCAN ? len - ZIP_EOCD_MAXSCAN : 0;
     for (size_t i = len - ZIP_EOCD_LEN + 1; i-- > lo;) {
         if (codec_le32(tail + i) != ZIP_EOCD_SIG)
@@ -91,7 +94,7 @@ static int64_t find_eocd(const uint8_t *tail, size_t len, uint64_t size) {
         if (i + ZIP_EOCD_LEN + comment == len)
             return (int64_t)(size - len + i);
     }
-    return -1;
+    return ZIP_EOCD_NONE;
 }
 
 bool zip_detect(const uint8_t *src, size_t len) {
@@ -177,18 +180,18 @@ static int zip_read_at(peel_archive_t *a, const peel_probe_t *p, uint64_t off, v
 }
 
 // Locate the central directory: its offset in the source, size and entry
-// count, Zip64 and a prepended stub included.  0 or -1 with *err.
+// count, Zip64 and a prepended stub included.  0 or a negative errno with *err.
 static int zip_locate_cd(peel_archive_t *a, const peel_probe_t *p, uint64_t *cd_off, uint64_t *cd_size, uint64_t *count,
                          int64_t *delta, peel_err_t **err) {
     int64_t eocd = find_eocd(p->tail, p->tail_len, p->size);
     if (eocd < 0) {
         *err = make_err("ZIP: no end of central directory record");
-        return -1;
+        return -EINVAL;
     }
     const uint8_t *r = p->tail + (size_t)((uint64_t)eocd - (p->size - p->tail_len));
     if (codec_le16(r + 4) != 0 || codec_le16(r + 6) != 0) {
         *err = make_err("ZIP: multi-disk archives are not supported");
-        return -1;
+        return -ENOTSUP;
     }
     uint64_t n = codec_le16(r + 10), size = codec_le32(r + 12), off = codec_le32(r + 16);
     uint64_t records_end = (uint64_t)eocd; // where the central directory must end
@@ -199,7 +202,7 @@ static int zip_locate_cd(peel_archive_t *a, const peel_probe_t *p, uint64_t *cd_
             zip_read_at(a, p, (uint64_t)eocd - ZIP64_LOC_LEN, loc, sizeof(loc)) != 0 ||
             codec_le32(loc) != ZIP64_LOC_SIG) {
             *err = make_err("ZIP: Zip64 locator missing");
-            return -1;
+            return -ENOENT;
         }
         uint64_t rec_off = codec_le64(loc + 8);
         // The record sits right before the locator; trust its position over
@@ -210,7 +213,7 @@ static int zip_locate_cd(peel_archive_t *a, const peel_probe_t *p, uint64_t *cd_
             rec_at = rec_off;
             if (zip_read_at(a, p, rec_at, rec, sizeof(rec)) != 0 || codec_le32(rec) != ZIP64_EOCD_SIG) {
                 *err = make_err("ZIP: Zip64 end of central directory record missing");
-                return -1;
+                return -ENOENT;
             }
         }
         n = codec_le64(rec + 32);
@@ -220,7 +223,7 @@ static int zip_locate_cd(peel_archive_t *a, const peel_probe_t *p, uint64_t *cd_
     }
     if (size > records_end) {
         *err = make_err("ZIP: central directory larger than the archive");
-        return -1;
+        return -EINVAL;
     }
     // The central directory ends where the end records begin; anything the
     // stated offset disagrees by was prepended (a self-extractor stub).
@@ -298,16 +301,16 @@ static int zip_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     zip_priv_t *z = calloc(1, sizeof(*z));
     if (!z) {
         *err = make_err("ZIP: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     a->priv = z;
     uint64_t cd_off, cd_size, count;
     int64_t delta;
     if (zip_locate_cd(a, p, &cd_off, &cd_size, &count, &delta, err) != 0)
-        return -1;
+        return -EINVAL;
     if (count > cd_size / ZIP_CEN_LEN) {
         *err = make_err("ZIP: central directory too small for %llu entries", (unsigned long long)count);
-        return -1;
+        return -EINVAL;
     }
     uint8_t *cd;
     if (cd_off >= p->size - p->tail_len && cd_size <= p->size - cd_off) {
@@ -315,33 +318,33 @@ static int zip_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
         cd = malloc(cd_size ? (size_t)cd_size : 1);
         if (!cd) {
             *err = make_err("ZIP: out of memory");
-            return -1;
+            return -ENOMEM;
         }
         memcpy(cd, p->tail + (size_t)(cd_off - (p->size - p->tail_len)), (size_t)cd_size);
     } else {
         cd = peel_archive_read(a, cd_off, cd_size, "ZIP central directory", err);
         if (!cd)
-            return -1;
+            return -EINVAL;
     }
     z->members = calloc(count ? (size_t)count : 1, sizeof(zip_member_t));
     if (!z->members) {
         free(cd);
         *err = make_err("ZIP: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     uint64_t pos = 0;
     for (uint64_t k = 0; k < count; k++) {
         if (cd_size - pos < ZIP_CEN_LEN || codec_le32(cd + pos) != ZIP_CEN_SIG) {
             free(cd);
             *err = make_err("ZIP: corrupt central directory record %llu", (unsigned long long)k);
-            return -1;
+            return -EINVAL;
         }
         const uint8_t *c = cd + pos;
         uint16_t nlen = codec_le16(c + 28), xlen = codec_le16(c + 30), clen = codec_le16(c + 32);
         if ((uint64_t)ZIP_CEN_LEN + nlen + xlen + clen > cd_size - pos) {
             free(cd);
             *err = make_err("ZIP: central directory record %llu overruns", (unsigned long long)k);
-            return -1;
+            return -EINVAL;
         }
         zip_member_t *m = &z->members[z->n_members];
         m->flags = codec_le16(c + 8);
@@ -412,25 +415,25 @@ static int zip_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
 oom:
     free(cd);
     *err = make_err("ZIP: out of memory");
-    return -1;
+    return -ENOMEM;
 }
 
 // ============================================================================
 // Members
 // ============================================================================
 
-// Where member `m`'s data starts, from its local header.  0 or -1 + *err.
+// Where member `m`'s data starts, from its local header.  0 or a negative errno + *err.
 static int zip_data_start(peel_archive_t *a, const zip_member_t *m, uint64_t *out, peel_err_t **err) {
     uint8_t h[ZIP_LOC_LEN];
     if (peel_source_read_exact(a->src, m->local_off, h, sizeof(h)) != 0 || codec_le32(h) != ZIP_LOC_SIG) {
         *err = make_err("ZIP: bad local header at offset %llu", (unsigned long long)m->local_off);
-        return -1;
+        return -EINVAL;
     }
     uint64_t start = m->local_off + ZIP_LOC_LEN + codec_le16(h + 26) + codec_le16(h + 28);
     uint64_t size = peel_source_size(a->src);
     if (start > size || m->csize > size - start) {
         *err = make_err("ZIP: member data extends past archive end");
-        return -1;
+        return -EINVAL;
     }
     *out = start;
     return 0;
@@ -506,10 +509,10 @@ static int zip_prepare(peel_archive_t *a, int i, int fork, peel_err_t **err) {
     const zip_member_t *m = zip_member(a, i, err);
     uint64_t start;
     if (!m || zip_data_start(a, m, &start, err) != 0)
-        return -1;
+        return -EINVAL;
     if (m->csize < m->usize) {
         *err = make_err("ZIP: stored member '%s' is shorter than its size", e->path);
-        return -1;
+        return -EINVAL;
     }
     e->data_off = start;
     return 0;

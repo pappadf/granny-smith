@@ -179,14 +179,14 @@ static const int predefined_dist_nsym[5] = {11, 13, 14, 11, 11};
 // Huffman trees
 // ============================================================================
 
-// Walk a tree from `root`, a bit at a time, to a leaf: its symbol, or -1
+// Walk a tree from `root`, a bit at a time, to a leaf: its symbol, or CODEC_ERR_DATA
 // for a malformed tree.  A root that is a leaf reads no bits.
 static int m13_huff_decode(const codec_htree_t *pool, int root, codec_in_t *in) {
     int cur = root;
     while (codec_htree_sym(pool, cur) == CODEC_HTREE_NOSYM) {
         cur = codec_htree_child(pool, cur, (int)lsb_get(in, 1));
         if (cur < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
     return codec_htree_sym(pool, cur);
 }
@@ -205,7 +205,7 @@ static const int m13_meta_lens[M13_META_SIZE] = {0xB, 0x8, 0x8, 0x8, 0x8, 0x7, 0
                                                  0xC, 0xC, 0xC, 0xC, 0xC, 0x5, 0x2, 0x2, 0x3, 0x4, 0x5};
 
 // Build the meta-code tree from the fixed word/length pairs.
-// Returns the root index in the pool, or -1 if the pool is full.
+// Returns the root index in the pool, or CODEC_ERR_DATA if the pool is full.
 // stuffit-method13.md § 6.2 "The Meta-Code" — 37 symbols with explicit (word, length)
 // pairs.  The meta-code tree uses direct codeword insertion, NOT the
 // canonical code construction procedure.
@@ -229,7 +229,7 @@ static int m13_build_meta_tree(codec_htree_t *pool) {
 // Build a canonical tree from lengths in M13_MIN_CODE_LEN..M13_MAX_CODE_LEN.
 // stuffit-method13.md § 5.3: codes go in ascending length, then ascending symbol, and
 // absent symbols (-1, 0) still consume a code value -- which the shared
-// builder does for any min_len below 1.  Returns the root, or -1.
+// builder does for any min_len below 1.  Returns the root, or CODEC_ERR_DATA.
 static int m13_build_canonical(codec_htree_t *pool, const int8_t *lengths, int nsym) {
     return codec_htree_build(pool, lengths, nsym, M13_MIN_CODE_LEN, M13_MAX_CODE_LEN);
 }
@@ -239,7 +239,7 @@ static int m13_build_canonical(codec_htree_t *pool, const int8_t *lengths, int n
 // 0..30 set the length directly, 31 resets to 0, 32/33 increment/
 // decrement, and 34..36 are various repeat encodings.
 //
-// Returns 0, or -1 on a malformed list.  Two bounds that were missing:
+// Returns 0, or CODEC_ERR_DATA on a malformed list.  Two bounds that were missing:
 //
 //   * Every command's entry count is checked against the space left.  The
 //     loop was bounded by nsym but the repeats inside it were not: command
@@ -276,9 +276,9 @@ static int m13_decode_lengths(const codec_htree_t *pool, int meta_root, codec_in
         }
 
         if (len < M13_MIN_CODE_LEN || len > M13_MAX_CODE_LEN)
-            return -1;
+            return CODEC_ERR_DATA;
         if (emit > nsym - i)
-            return -1;
+            return CODEC_ERR_DATA;
         while (emit-- > 0)
             out[i++] = (int8_t)len;
     }

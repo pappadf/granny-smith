@@ -1023,7 +1023,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     (void)cfg;
     display_card_824gc_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
-        return -1;
+        return -ENOMEM;
     p->card = card;
     p->slot_base = nubus_slot_base(card->slot);
     p->super_base = nubus_super_slot_base(card->slot);
@@ -1060,7 +1060,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         free(p->gc_cliprgn);
         free(p->gc_visrgn);
         free(p);
-        return -1;
+        return -EINVAL;
     }
 
     // Bind the shared JMFB model to what THIS card's registers address.  The
@@ -1304,12 +1304,15 @@ CHECKPOINT_PREFIX(display_card_824gc_priv_t, card);
     OP((cp), (p)->gc_cliprgn, GC824_RGN_MAX);                                                                          \
     OP((cp), (p)->gc_visrgn, GC824_RGN_MAX)
 
+// What cache_index returns when no cache entry holds the bytes.
+#define GC_CACHE_NONE (-1)
+
 // The index of the cache entry whose bytes `ptr` points at, or -1.
 static int8_t cache_index(const struct gc_cache_ent *ents, int n, const uint8_t *ptr) {
     for (int i = 0; ptr && i < n; i++)
         if (ents[i].key && ents[i].data == ptr)
             return (int8_t)i;
-    return -1;
+    return GC_CACHE_NONE;
 }
 
 static void card_checkpoint_save(nubus_card_t *card, checkpoint_t *cp) {

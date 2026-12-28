@@ -419,11 +419,11 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     // even when enabled gs_assert_fail returns and execution continues into
     // the subscript.  Matches floppy_drive_eject below.
     if (!floppy || drive < 0 || drive >= floppy->n_drives)
-        return -1;
+        return -EINVAL;
 
     if (floppy->disk[drive] != NULL) {
         LOG_OBJ(floppy->object, 1, "Drive %d: Insert failed - disk already present", drive);
-        return -1;
+        return -EEXIST;
     }
 
     // Defence in depth: the shell validates sizes too, but the core API must
@@ -433,7 +433,7 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     if (disk && !floppy_media_from_image(disk, &media)) {
         LOG_OBJ(floppy->object, 1, "Drive %d: Insert refused - '%s' is not a floppy-sized image", drive,
                 image_get_filename(disk) ? image_get_filename(disk) : "<unnamed>");
-        return -1;
+        return -EINVAL;
     }
 
     floppy->disk[drive] = disk;
@@ -479,11 +479,11 @@ int floppy_drive_side(const floppy_t *floppy, unsigned drive) {
     return floppy->drives[drive].data_side;
 }
 // The format the medium in this drive carries as one was laid down on it, or
-// -1 when none has been (the image-implied format stands then).  The medium
+// FLOPPY_FORMAT_NONE when none has been (the image-implied format stands then).  The medium
 // keeps it (image_laid_format), so it goes where the disk goes.
 int floppy_drive_format(const floppy_t *floppy, unsigned drive) {
     if (!floppy || drive >= NUM_DRIVES)
-        return -1;
+        return FLOPPY_FORMAT_NONE;
     return image_laid_format(floppy->disk[drive]);
 }
 

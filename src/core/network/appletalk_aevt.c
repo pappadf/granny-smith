@@ -121,7 +121,7 @@ struct aevt_host {
 };
 
 // The network's, set by atalk_aevt_init.
-static aevt_host_t *g_host;
+static aevt_host_t *s_host;
 
 // Counters published as `appletalk.aevt.stats`.
 typedef struct {
@@ -149,7 +149,7 @@ struct aevt_link {
 
 // What the object tree shows while no connection is plugged in: an empty link
 // no event is added to (sends are refused).
-static aevt_link_t g_no_link;
+static aevt_link_t s_no_link;
 
 // The link of the connection a PPC session is on.
 static aevt_link_t *aevt_session_link(const ppc_session_t *s) {
@@ -173,7 +173,7 @@ static aevt_state_t aevt_effective_state(aevt_event_t *ev);
 static aevt_event_t *aevt_alloc_event(aevt_link_t *link) {
     // Events are append-only for the life of the connection so the VK_OBJECT a
     // send returns stays valid while a script holds it (§8).
-    if (!link || link == &g_no_link || link->event_count >= AEVT_MAX_EVENTS)
+    if (!link || link == &s_no_link || link->event_count >= AEVT_MAX_EVENTS)
         return NULL;
     // Expire what has waited past its budget, so an event nobody reads still
     // gives its session back before a new one is opened.
@@ -415,7 +415,7 @@ static void aevt_session_block(void *ctx, ppc_session_t *s, uint32_t creator, ui
                        stream, (int)msg_len);
 }
 
-static const ppc_client_t g_session_client = {
+static const ppc_client_t s_session_client = {
     .on_ready = aevt_session_ready,
     .on_failed = aevt_session_failed,
     .on_block = aevt_session_block,
@@ -434,8 +434,8 @@ static void aevt_send_auto_reply(ppc_session_t *s, uint32_t return_id) {
         return;
     char err[192] = "";
     value_t reply;
-    if (g_host->auto_reply[0]) {
-        reply = aevt_parse_text(g_host->auto_reply, err, sizeof(err));
+    if (s_host->auto_reply[0]) {
+        reply = aevt_parse_text(s_host->auto_reply, err, sizeof(err));
         if (val_is_error(&reply)) {
             LOG(2, "AE: the auto-reply template does not parse — %s", err);
             value_free(&reply);
@@ -556,7 +556,7 @@ void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *
 // 7.5 Finder: the first event on a session is answered, every later one is
 // not, and a fresh session is answered again.
 static ppc_session_t *aevt_session_for(aevt_link_t *link, const char *port, char *err, size_t err_len) {
-    return atalk_ppc_open(atalk_conn_ppc(link->conn), port, &g_session_client, NULL, err, err_len);
+    return atalk_ppc_open(atalk_conn_ppc(link->conn), port, &s_session_client, NULL, err, err_len);
 }
 
 // An event has reached a final state, so its session has done its job.
@@ -635,8 +635,8 @@ aevt_host_t *atalk_aevt_init(void) {
     aevt_host_t *host = calloc(1, sizeof(*host));
     if (!host)
         return NULL;
-    g_host = host;
-    atalk_ppc_set_inbound_client(&g_session_client, NULL);
+    s_host = host;
+    atalk_ppc_set_inbound_client(&s_session_client, NULL);
     char err[192] = "";
     if (atalk_ppc_set_host_port(NULL, true, err, sizeof(err)) != 0)
         LOG(2, "AE: the host port could not be published — %s", err);
@@ -685,7 +685,7 @@ static const class_desc_t aevt_stats_class;
 // none is).
 static aevt_link_t *aevt_obj_link(void) {
     aevt_link_t *link = atalk_conn_aevt(atalk_plugged_conn());
-    return link ? link : &g_no_link;
+    return link ? link : &s_no_link;
 }
 
 static int aevt_obj_slot(struct object *self) {
@@ -809,7 +809,7 @@ static struct object *aevt_events_get(struct object *self, int index) {
     (void)self;
     if (index < 0 || index >= aevt_obj_link()->event_count || !aevt_obj_link()->events[index].in_use)
         return NULL;
-    return object_cache_at(&g_host->event_entries, index, NULL);
+    return object_cache_at(&s_host->event_entries, index, NULL);
 }
 // Name lookup resolves the `tag:` given at send time (§8).
 static struct object *aevt_events_lookup(struct object *self, const char *name) {
@@ -817,7 +817,7 @@ static struct object *aevt_events_lookup(struct object *self, const char *name) 
     for (int i = 0; i < aevt_obj_link()->event_count; i++)
         if (aevt_obj_link()->events[i].in_use && aevt_obj_link()->events[i].tag[0] &&
             !strcmp(aevt_obj_link()->events[i].tag, name))
-            return object_cache_at(&g_host->event_entries, i, NULL);
+            return object_cache_at(&s_host->event_entries, i, NULL);
     return NULL;
 }
 
@@ -907,7 +907,7 @@ static struct object *aevt_inbox_get(struct object *self, int index) {
     (void)self;
     if (index < 0 || index >= aevt_obj_link()->inbox_count || !aevt_obj_link()->inbox[index].in_use)
         return NULL;
-    return object_cache_at(&g_host->inbox_entries, index, NULL);
+    return object_cache_at(&s_host->inbox_entries, index, NULL);
 }
 
 static DEF_METHOD(aevt_inbox_method_clear) {
@@ -987,7 +987,7 @@ static DEF_SETTER(aevt_attr_set_port_name) {
     return val_none();
 }
 static DEF_GETTER(aevt_attr_auto_reply) {
-    return val_str(g_host->auto_reply);
+    return val_str(s_host->auto_reply);
 }
 static DEF_SETTER(aevt_attr_set_auto_reply) {
     const char *text = in.s ? in.s : "";
@@ -1014,7 +1014,7 @@ static DEF_SETTER(aevt_attr_set_auto_reply) {
             return val_err("that reply template does not encode: %s", err[0] ? err : "out of memory");
         }
     }
-    snprintf(g_host->auto_reply, sizeof(g_host->auto_reply), "%s", text);
+    snprintf(s_host->auto_reply, sizeof(s_host->auto_reply), "%s", text);
     value_free(&in);
     return val_none();
 }
@@ -1024,7 +1024,7 @@ static DEF_SETTER(aevt_attr_set_auto_reply) {
 static aevt_event_t *aevt_new_send(const char *target, value_t *err) {
     aevt_event_t *ev = aevt_alloc_event(aevt_obj_link());
     if (!ev) {
-        *err = aevt_obj_link() == &g_no_link
+        *err = aevt_obj_link() == &s_no_link
                    ? val_err("no machine is connected to the network")
                    : val_err("no room for another event on this connection (limit %d)", AEVT_MAX_EVENTS);
         return NULL;
@@ -1037,7 +1037,7 @@ static aevt_event_t *aevt_new_send(const char *target, value_t *err) {
 // Shared tail of send and send_raw: start the event (it waits as queued
 // until its session opens) and hand back its object.
 static value_t aevt_event_obj(aevt_event_t *ev) {
-    struct object *obj = ev->slot < AEVT_MAX_EVENTS ? object_cache_at(&g_host->event_entries, ev->slot, NULL) : NULL;
+    struct object *obj = ev->slot < AEVT_MAX_EVENTS ? object_cache_at(&s_host->event_entries, ev->slot, NULL) : NULL;
     return obj ? val_obj(obj) : val_none();
 }
 
@@ -1251,8 +1251,8 @@ void atalk_aevt_install_objects(struct object *parent) {
     }
 
     // The collection entry objects, made on first use.
-    g_host->event_entries = (object_cache_t)OBJECT_CACHE(&aevt_event_class, NULL);
-    g_host->inbox_entries = (object_cache_t)OBJECT_CACHE(&aevt_inbox_entry_class, NULL);
-    object_cache_set_parent(&g_host->event_entries, events);
-    object_cache_set_parent(&g_host->inbox_entries, inbox);
+    s_host->event_entries = (object_cache_t)OBJECT_CACHE(&aevt_event_class, NULL);
+    s_host->inbox_entries = (object_cache_t)OBJECT_CACHE(&aevt_inbox_entry_class, NULL);
+    object_cache_set_parent(&s_host->event_entries, events);
+    object_cache_set_parent(&s_host->inbox_entries, inbox);
 }

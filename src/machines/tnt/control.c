@@ -493,7 +493,7 @@ static void control_reg_write(tnt_control_t *c, uint32_t offset, uint32_t value)
 // writes and does not read back.  The $40 attribute bit selects the 4 MB
 // linear layout.
 
-// Map an aperture offset to a store offset; -1 = unbacked (probe hole).
+// Map an aperture offset to a store offset; a negative errno = unbacked (probe hole).
 static int64_t vram_map(tnt_control_t *c, uint32_t offset) {
     uint32_t off = offset & 0x7FFFFFu; // 8 MB view, repeated
     uint32_t attr = c->reg[CR_VRAM_ATTR];
@@ -505,7 +505,7 @@ static int64_t vram_map(tnt_control_t *c, uint32_t offset) {
     else if (off >= 0x600000u)
         m = 0x200000u + (off & 0x1FFFFFu); // bank 2 shows through
     else
-        return -1; // the hole between the banks
+        return -EINVAL; // the hole between the banks
     // An unfitted bank: the sizing probe's writes do not read back
     return m < c->vram_fitted ? (int64_t)m : -1;
 }
@@ -935,7 +935,7 @@ int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_
     c->vram_fitted = (kb && kb * 1024u < TNT_VRAM_SIZE) ? kb * 1024u : TNT_VRAM_SIZE;
     if (tnt_fb_alloc(&c->fb, cfg, "Control", control_object(c)) != 0) {
         c->dev = NULL;
-        return -1;
+        return -EINVAL;
     }
 
     // The two BAR-backed regions, handed to the bus: it maps them wherever

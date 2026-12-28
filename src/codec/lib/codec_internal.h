@@ -63,11 +63,14 @@ typedef struct {
 // Get more input into p; false at the end (or on a pull error).
 bool codec_in_refill(codec_in_t *in);
 
-// The next byte, or -1 at the end.  Not for use while the bit accumulator
+// What codec_in_byte (and lsb_byte / msb_byte) return at the end of the input.
+#define CODEC_IN_EOF (-1)
+
+// The next byte, or CODEC_IN_EOF at the end.  Not for use while the bit accumulator
 // holds bytes (align and drain it first: lsb_byte / msb_byte).
 static inline int codec_in_byte(codec_in_t *in) {
     if (in->pos == in->len && !codec_in_refill(in))
-        return -1;
+        return CODEC_IN_EOF;
     return in->p[in->pos++];
 }
 
@@ -145,7 +148,7 @@ static inline void lsb_align(codec_in_t *in) {
 }
 // The next whole byte after lsb_align: from the accumulator while it holds
 // input, then from the input itself (the accumulator emptied -- its
-// look-ahead bits cleared, as they are about to be read directly).  -1 at
+// look-ahead bits cleared, as they are about to be read directly).  CODEC_IN_EOF at
 // the end.
 static inline int lsb_byte(codec_in_t *in) {
     if (in->nbits / 8 > (int)in->over) {
@@ -154,7 +157,7 @@ static inline int lsb_byte(codec_in_t *in) {
         return v;
     }
     if (in->over)
-        return -1;
+        return CODEC_IN_EOF;
     in->bits = 0;
     in->nbits = 0;
     return codec_in_byte(in);
@@ -212,7 +215,7 @@ static inline bool msb_avail(codec_in_t *in, int k) {
 static inline void msb_align(codec_in_t *in) {
     msb_drop(in, in->nbits & 7);
 }
-// The next whole byte after msb_align, as lsb_byte takes it.  -1 at the end.
+// The next whole byte after msb_align, as lsb_byte takes it.  CODEC_IN_EOF at the end.
 static inline int msb_byte(codec_in_t *in) {
     if (in->nbits / 8 > (int)in->over) {
         int v = (int)(in->bits >> 56);
@@ -220,7 +223,7 @@ static inline int msb_byte(codec_in_t *in) {
         return v;
     }
     if (in->over)
-        return -1;
+        return CODEC_IN_EOF;
     in->bits = 0;
     in->nbits = 0;
     return codec_in_byte(in);
@@ -355,7 +358,7 @@ typedef struct {
 
 void codec_htree_reset(codec_htree_t *p);
 
-// A new empty node (a root), or -1 when the pool is full.
+// A new empty node (a root), or CODEC_ERR_DATA when the pool is full.
 int codec_htree_node(codec_htree_t *p);
 
 // Insert `sym` under `root` at the `len`-bit code `code` (MSB first).  0 or -1.

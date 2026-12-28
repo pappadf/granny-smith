@@ -330,7 +330,7 @@ int udif_chunk_codec(uint32_t type) {
     case UDIF_CHUNK_LZMA:
         return CODEC_XZ;
     default:
-        return -1;
+        return -EINVAL;
     }
 }
 
@@ -417,14 +417,14 @@ bool udif_source_detect(const uint8_t *tail, size_t len) {
 
 // Largest decoded chunk a foreign UDIF is read in place with (each miss
 // decodes a whole chunk into the image cache).
-static size_t g_inplace_max = UDIF_INPLACE_MAX_CHUNK_DEFAULT;
+static size_t s_inplace_max = UDIF_INPLACE_MAX_CHUNK_DEFAULT;
 
 size_t udif_inplace_max_chunk(void) {
-    return g_inplace_max;
+    return s_inplace_max;
 }
 
 void udif_set_inplace_max_chunk(size_t bytes) {
-    g_inplace_max = bytes < UDIF_SECTOR_SIZE       ? UDIF_SECTOR_SIZE
+    s_inplace_max = bytes < UDIF_SECTOR_SIZE       ? UDIF_SECTOR_SIZE
                     : bytes > NDIF_MAX_CHUNK_BYTES ? NDIF_MAX_CHUNK_BYTES
                                                    : bytes;
 }
@@ -514,7 +514,7 @@ source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err) {
     // An image this emulator wrote has chunks of its own bounded size; any
     // other is held to the in-place bound.
     if (!max_chunk)
-        max_chunk = udif_xml_is_gs_profile(xml, xml_len) ? NDIF_MAX_CHUNK_BYTES : g_inplace_max;
+        max_chunk = udif_xml_is_gs_profile(xml, xml_len) ? NDIF_MAX_CHUNK_BYTES : s_inplace_max;
     free(xml);
     cm_src_t *m = cm_new(data, "udif", "UDIF", udif_decode_run);
     if (!m) {

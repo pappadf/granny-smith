@@ -613,7 +613,7 @@ static void pdm_scsi_io_write(pdm_amic_t *a, int chip, uint32_t off, uint8_t val
 static int pdm_scsi_sink_dir(void *ctx) {
     const pdm_dma_ch_t *ch = ctx;
     if (!(ch->ctrl & DMA_RUN))
-        return -1;
+        return -EINVAL;
     return (ch->ctrl & 0x40u) ? 0 : 1; // DIR
 }
 // A window that points outside RAM (or at ROM) drops the request

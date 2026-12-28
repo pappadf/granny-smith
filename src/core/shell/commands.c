@@ -9,6 +9,7 @@
 
 #include "status.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,24 +43,27 @@ typedef struct {
     char *target;
 } user_cmd_t;
 
-static user_cmd_t *g_user;
-static size_t g_user_count, g_user_cap;
+static user_cmd_t *s_user;
+static size_t s_user_count, s_user_cap;
 
 // Longest target path, NUL included.
 #define TARGET_MAX 256
+
+// What builtin_index returns when no command has the name.
+#define CMD_INDEX_NONE (-1)
 
 static int builtin_index(const char *name) {
     for (size_t i = 0; i < N_BUILTIN; i++)
         if (strcmp(k_builtin[i].name, name) == 0)
             return (int)i;
-    return -1;
+    return CMD_INDEX_NONE;
 }
 
 static int user_index(const char *name) {
-    for (size_t i = 0; i < g_user_count; i++)
-        if (strcmp(g_user[i].name, name) == 0)
+    for (size_t i = 0; i < s_user_count; i++)
+        if (strcmp(s_user[i].name, name) == 0)
             return (int)i;
-    return -1;
+    return CMD_INDEX_NONE;
 }
 
 // The method node `path` names, if it names one.
@@ -74,76 +78,74 @@ static bool method_node(const char *path, node_t *out) {
 
 int shell_command_define(const char *name, const char *target, char *err, size_t err_size) {
     if (object_validate_name(name, err, err_size) != STATUS_OK)
-        return -1;
+        return -EINVAL;
     if (strlen(name) >= SHELL_NAME_MAX) {
         snprintf(err, err_size, "'%s' is longer than %d characters", name, SHELL_NAME_MAX - 1);
-        return -1;
+        return -EINVAL;
     }
     if (strlen(target) >= TARGET_MAX) {
         snprintf(err, err_size, "the target path is longer than %d characters", TARGET_MAX - 1);
-        return -1;
+        return -EINVAL;
     }
     if (builtin_index(name) >= 0) {
         snprintf(err, err_size, "'%s' is a built-in command", name);
-        return -1;
+        return -EINVAL;
     }
     if (node_valid(object_resolve(object_root(), name))) {
         snprintf(err, err_size, "'%s' is already a path at the root", name);
-        return -1;
+        return -EEXIST;
     }
     node_t n = object_resolve(object_root(), target);
     if (!node_valid(n)) {
         snprintf(err, err_size, "'%s' did not resolve", target);
-        return -1;
+        return -EINVAL;
     }
     if (!n.member || n.member->kind != MK_METHOD) {
         snprintf(err, err_size, "'%s' is not a method (a command runs a method; use alias for a value)", target);
-        return -1;
+        return -EINVAL;
     }
     char *nm = strdup(name), *tg = strdup(target);
     if (!nm || !tg) {
         free(nm);
         free(tg);
         snprintf(err, err_size, "out of memory");
-        return -1;
+        return -ENOMEM;
     }
     int i = user_index(name);
     if (i >= 0) {
-        free(g_user[i].name);
-        free(g_user[i].target);
-        g_user[i] = (user_cmd_t){nm, tg};
+        free(s_user[i].name);
+        free(s_user[i].target);
+        s_user[i] = (user_cmd_t){nm, tg};
         return 0;
     }
-    if (g_user_count == g_user_cap) {
-        size_t cap = g_user_cap ? g_user_cap * 2 : 8;
-        user_cmd_t *grown = (user_cmd_t *)realloc(g_user, cap * sizeof(*grown));
+    if (s_user_count == s_user_cap) {
+        user_cmd_t *grown = (user_cmd_t *)gs_grow(s_user, &s_user_cap, s_user_count + 1, sizeof(*grown), 8);
         if (!grown) {
             free(nm);
             free(tg);
             snprintf(err, err_size, "out of memory");
-            return -1;
+            return -ENOMEM;
         }
-        g_user = grown;
-        g_user_cap = cap;
+        s_user = grown;
     }
-    g_user[g_user_count++] = (user_cmd_t){nm, tg};
+    s_user[s_user_count++] = (user_cmd_t){nm, tg};
     return 0;
 }
 
 int shell_command_remove(const char *name, char *err, size_t err_size) {
     if (builtin_index(name) >= 0) {
         snprintf(err, err_size, "'%s' is a built-in command", name);
-        return -1;
+        return -EINVAL;
     }
     int i = user_index(name);
     if (i < 0) {
         snprintf(err, err_size, "no command '%s'", name);
-        return -1;
+        return -EINVAL;
     }
-    free(g_user[i].name);
-    free(g_user[i].target);
-    memmove(&g_user[i], &g_user[i + 1], (g_user_count - (size_t)i - 1) * sizeof(*g_user));
-    g_user_count--;
+    free(s_user[i].name);
+    free(s_user[i].target);
+    memmove(&s_user[i], &s_user[i + 1], (s_user_count - (size_t)i - 1) * sizeof(*s_user));
+    s_user_count--;
     return 0;
 }
 
@@ -157,7 +159,7 @@ bool shell_command_lookup(const char *word, node_t *out, char *target, size_t ta
     } else {
         int i = user_index(word);
         if (i >= 0)
-            snprintf(path, sizeof(path), "%s", g_user[i].target);
+            snprintf(path, sizeof(path), "%s", s_user[i].target);
         if (i < 0)
             return false;
     }
@@ -199,10 +201,10 @@ void shell_command_each(shell_command_fn fn, void *ud) {
         if (!fn(k_builtin[i].name, k_builtin[i].target, true, ud))
             return;
     // Iterate a copy: the callback may add or remove commands.
-    size_t n = g_user_count;
+    size_t n = s_user_count;
     user_cmd_t *copy = n ? (user_cmd_t *)calloc(n, sizeof(*copy)) : NULL;
     for (size_t i = 0; copy && i < n; i++)
-        copy[i] = (user_cmd_t){strdup(g_user[i].name), strdup(g_user[i].target)};
+        copy[i] = (user_cmd_t){strdup(s_user[i].name), strdup(s_user[i].target)};
     bool go = true;
     for (size_t i = 0; copy && i < n; i++) {
         if (go && copy[i].name && copy[i].target)
@@ -214,11 +216,11 @@ void shell_command_each(shell_command_fn fn, void *ud) {
 }
 
 void shell_command_clear_user(void) {
-    for (size_t i = 0; i < g_user_count; i++) {
-        free(g_user[i].name);
-        free(g_user[i].target);
+    for (size_t i = 0; i < s_user_count; i++) {
+        free(s_user[i].name);
+        free(s_user[i].target);
     }
-    g_user_count = 0;
+    s_user_count = 0;
 }
 
 // === shell.command ============================================================
