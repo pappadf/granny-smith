@@ -360,8 +360,28 @@ struct FOut {
   @builtin(frag_depth) depth: f32,
 };
 
+// One pixel through the pipe: the colour and depth it stores, or keep
+// false where a test rejects it.  The fragment entry supplies the texture
+// coordinates' screen-space steps (the LOD's input), the per-stage test
+// vectors their own.
+struct PipeOut {
+  color: vec4<f32>,
+  depth: f32,
+  keep: bool,
+};
+
 @fragment fn fs_main(in: VOut) -> FOut {
+  let p = pixel_pipe(in, dpdxFine(in.t0), dpdyFine(in.t0), dpdxFine(in.t1), dpdyFine(in.t1));
+  if (!p.keep) { discard; }
   var o: FOut;
+  o.color = p.color;
+  o.depth = p.depth;
+  return o;
+}
+
+fn pixel_pipe(in: VOut, d0x: vec3<f32>, d0y: vec3<f32>, d1x: vec3<f32>, d1y: vec3<f32>) -> PipeOut {
+  var o: PipeOut;
+  o.keep = true;
   let px = u32(in.pos.x);
   let py = u32(in.pos.y);
   let fbz = u.fbz;
@@ -396,13 +416,13 @@ struct FOut {
   // back to the walker: a per-pixel register the GPU cannot honour).
   if ((fbz & 4u) != 0u && (fbz & 0x1000u) != 0u) {
     let row = (u.stipple >> (8u * (py & 3u))) & 0xFFu;
-    if (((row >> (7u - (px & 7u))) & 1u) == 0u) { discard; }
+    if (((row >> (7u - (px & 7u))) & 1u) == 0u) { o.keep = false; return o; }
   }
 
   // The texture chain, only when the pipeline reads it.
   var tex_argb: u32 = 0u;
   if ((u.flags & F_TEX_ON) != 0u && (u.flags & F_USES_TEX) != 0u && (u.flags & F_LFB_PIXEL) == 0u) {
-    tex_argb = texture_chain(in.t0, in.t1, dpdxFine(in.t0), dpdyFine(in.t0), dpdxFine(in.t1), dpdyFine(in.t1), px, py);
+    tex_argb = texture_chain(in.t0, in.t1, d0x, d0y, d1x, d1y, px, py);
   }
 
   // c_other / a_other selection (fbzColorPath[1:0], [3:2]).
@@ -438,7 +458,7 @@ struct FOut {
     } else {
       match_ = ((oc_r << 16u) | (oc_g << 8u) | oc_b) == key;
     }
-    if (match_) { discard; }
+    if (match_) { o.keep = false; return o; }
   }
 
   // c_local / a_local (fbzColorPath[4], [6:5], override [7]).
@@ -550,9 +570,9 @@ struct FOut {
       case 6u: { passed = out_a >= aref; }
       default: { passed = true; }
     }
-    if (!passed) { discard; }
+    if (!passed) { o.keep = false; return o; }
   }
-  if ((fbz & 0x2000u) != 0u && (out_a & 1u) == 0u) { discard; }
+  if ((fbz & 0x2000u) != 0u && (out_a & 1u) == 0u) { o.keep = false; return o; }
 
   // Depth (fbzMode[7:3], [16], [21]): the code the walker would compare
   // and write; the compare itself is the pipeline's depth state.  (The
