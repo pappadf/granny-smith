@@ -14,7 +14,7 @@ For every tracked *.md file:
    slugs included (the -1, -2 … disambiguation suffixes are accepted;
    #L10 source-line anchors are not checked).
 
-3. A section citation — `lisa.md §6.1` in prose, or a link trailed by
+3. A section citation — `lisa.md §5.1` in prose, or a link trailed by
    `§3.2` — must name a section number the target file carries (a `## 3.`
    / `### 3.2` heading).  Section numbers are a stable API (docs/README.md,
    rule R5): renumbering a section without fixing inbound citations fails
@@ -91,7 +91,7 @@ def section_numbers(text):
 
 def resolve_md(name, base):
     # A citation's file: relative to the citing file, else a unique basename
-    # among tracked Markdown (so "lisa.md §6.1" resolves from anywhere).
+    # among tracked Markdown (so "lisa.md §5.1" resolves from anywhere).
     cand = os.path.normpath(os.path.join(base, name))
     if os.path.isfile(cand):
         return cand

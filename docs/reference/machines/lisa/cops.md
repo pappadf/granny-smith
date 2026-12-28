@@ -31,7 +31,7 @@ schematic 050-4008 [1] §6.6.2 p. 6-50; the Hardware Manual's bibliography refer
 *slave* processor: the 68000 never sees the COPS's instruction set, registers or memory. The entire
 software contract is a one-byte **command** path into the COPS and a one-byte **response** stream
 out of it, both carried through the A port of the keyboard 6522 VIA (VIA1, base `$00FCDD81`, port A
-data at `$00FCDD83`; see [Lisa](lisa.md) §10.1 for the VIA wiring and [§3.3](lisa.md) for the I/O
+data at `$00FCDD83`; see [Lisa](lisa.md) §9.1 for the VIA wiring and [§3.3](lisa.md) for the I/O
 address space).
 
 The COPS services exactly four peripherals through that VIA port [1] §2.5.4 p. 2-18:
@@ -68,7 +68,7 @@ locations"; the Hardware Manual's addresses apply to it with the errata's prefix
 ### 1.3 Host interface: the VIA1 port-A channel
 
 Everything the 68000 exchanges with the COPS passes through one byte-wide bidirectional port. The
-addresses and the VIA1 register file are documented in [Lisa](lisa.md) §10.1 and are not restated
+addresses and the VIA1 register file are documented in [Lisa](lisa.md) §9.1 and are not restated
 here beyond what the COPS contract needs:
 
 | Signal | Carrier | Direction (host view) | Function |
@@ -79,14 +79,14 @@ here beyond what the COPS contract needs:
 | Acknowledge | VIA1 CA2, wired to the COPS S1 line [1] §6.6.2 p. 6-50 | out | pulses when the host reads a response byte; tells the COPS the byte was taken |
 | Keyboard reset | VIA1 PB0 [1] §6.6.5 p. 6-52 | out | host-driven reset of the keyboard-side interface (§4.1) |
 
-VIA1 aggregates to processor interrupt priority level **2** ([Lisa](lisa.md) §10.1); every response
+VIA1 aggregates to processor interrupt priority level **2** ([Lisa](lisa.md) §9.1); every response
 byte the COPS has queued raises the level-2 interrupt through CA1, and the interrupt handler drains
 the port (§4.5). The keyboard-reset NMI, by contrast, bypasses the VIA entirely: the COPS's G2 line
 drives the system `NMI/` directly [1] §6.6.2 p. 6-50 (§3.7).
 
 The other port-B lines of the keyboard VIA (speaker volume on PB1–PB3, floppy-disk interrupt on
 PB4, parallel-port reset sense on PB5 and `CRES/` on PB7) belong to the VIA, not to the COPS — see
-[Lisa](lisa.md) §10.1 and [1] §6.6.5 pp. 6-52..6-53.
+[Lisa](lisa.md) §9.1 and [1] §6.6.5 pp. 6-52..6-53.
 
 ### 1.4 Power: why the COPS is always running
 
@@ -228,8 +228,8 @@ to its *edges* (§3.1). A Boot ROM comment defines the polarity used by all the 
 CRDY **low = ready**, high = not-ready [3] (`wait for "ready" (bit 6 = CRDY)`). This line and
 its free-running behavior are the single most implementation-critical fact of the COPS interface: a
 host that waits for a CRDY *level* change that never comes hangs forever, and both the Boot ROM and
-MacWorks XL synchronize to edges ([Lisa](lisa.md) §11, *observed* — the free-running behavior is
-established from the senders' edge-waiting code and recorded in lisa.md §11).
+MacWorks XL synchronize to edges ([Lisa](lisa.md) §10, *observed* — the free-running behavior is
+established from the senders' edge-waiting code and recorded in lisa.md §10).
 
 ## 3. Behaviour
 
@@ -281,7 +281,7 @@ In the response direction the COPS is the master of port A and the host's DDRA s
    latching (`PCR1` bit 0 set, `ACR1` = `$01` [3] `CPSINIT`; the OS sets `PCR = $C9`
    outright [5] LIBHW-DRIVERS.TEXT `DriverInit`), so the byte is captured into IRA on the edge.
 2. The CA1 active edge sets the VIA's CA1 flag (IFR bit 1) and, with IER bit 1 enabled, raises the
-   **level-2 interrupt** ([Lisa](lisa.md) §10.1).
+   **level-2 interrupt** ([Lisa](lisa.md) §9.1).
 3. The interrupt handler reads the byte from the port-A register *with* handshake (offset 1,
    `$00DD83`); that access pulses **CA2** — wired to the COPS's S1 [1] §6.6.2 p. 6-50 — which tells
    the COPS the byte was consumed.
@@ -535,7 +535,7 @@ power-cycling code demonstrates the alarm half: `$2C`, eight nibbles of `SET1` (
 
 **Never-set detection.** The OS's `Clock` treats `ClockHigh = $0FFF` as "clock initialized?" no, and
 `ClockToDate` converts the all-ones pattern to 1980, day 1, 00:00:00.0 [5] libhw-TIMERS.TEXT. A
-consequence, recorded in [Lisa](lisa.md) §11.5: the year nibble anchors 1980–1995, so a present-day
+consequence, recorded in [Lisa](lisa.md) §10.5: the year nibble anchors 1980–1995, so a present-day
 date cannot be represented, and the OS's `PowerCycle` (§4.10) explicitly refuses to schedule a
 reboot when the clock reads never-set [5] libhw-MACHINE.TEXT.
 
@@ -643,7 +643,7 @@ Scaling of the delivered deltas is *host-side*, and both shipped implementations
   OS documents 2/3); above it, **coarse** movement — X at 3/2, Y at 1:1.
 - The horizontal magnification exists "to compensate for the 2/3 aspect ratio of pixels on the
   screen" [5] libhw-MOUSE.TEXT — the Lisa's 720×364 display has non-square pixels ([Lisa](lisa.md)
-  §8).
+  §7).
 - The result is clamped to the screen bounds 0..720, 0..364 [3].
 
 The COPS itself is done once the deltas are delivered; it knows nothing of pixels, thresholds or
@@ -684,10 +684,10 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
 - **The Lisa OS source swaps the VIA names.** In the OS's LIBHW, `VIA2` is the *keyboard* VIA and
   `VIA1` is the hard-disk VIA — the reverse of the Hardware Manual and of this page. When the OS
   reads the COPS from "`VIA2+PORTA2`" it is reading port A of the keyboard VIA. See the warning in
-  [Lisa](lisa.md) §10; keep the swap in mind for every OS source citation in this page.
+  [Lisa](lisa.md) §9; keep the swap in mind for every OS source citation in this page.
 - **CRDY is free-running, not a level.** The COPS toggles it continuously through its scan loop;
   senders synchronize to *edges*, twice per command (§3.1). A static CRDY level hangs every sender
-  ([Lisa](lisa.md) §11, *observed*).
+  ([Lisa](lisa.md) §10, *observed*).
 - **Port A is shared, so sending is a DDRA dance.** The host preloads the command into the ORA
   latch *before* driving the port, jams `DDRA = $FF` only inside the safe window, and releases it
   immediately after the COPS's read phase (§3.1). A sender that leaves DDRA driven loses the

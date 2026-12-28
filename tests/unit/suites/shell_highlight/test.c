@@ -347,8 +347,37 @@ TEST(test_grammar_corpus) {
     ASSERT_EQ_INT(0, failures);
 }
 
+// The shared number words (shell_corpus.h) as an argument: coloured as one
+// number exactly when the runner passes a number; and on an assignment's
+// right-hand side, where the runner reads the literal when Lua cannot
+TEST(test_number_corpus) {
+    build_tree();
+    g_failures = 0;
+    for (int i = 0; i < SHELL_NUMBERS_N; i++) {
+        const shell_corpus_number_t *c = &k_shell_numbers[i];
+        char line[64], want[128];
+        snprintf(line, sizeof line, "util.echo %s", c->word);
+        if (c->number)
+            snprintf(want, sizeof want, "util:object echo:method %s:number", c->word);
+        else
+            snprintf(want, sizeof want, "util:object echo:method");
+        check(line, want);
+        if (c->number && c->word[0] != '-' && c->word[0] != '+') {
+            snprintf(line, sizeof line, "$pc = %s", c->word);
+            snprintf(want, sizeof want, "$pc:alias =:operator %s:number", c->word);
+            check(line, want);
+        }
+    }
+    // A Lua chunk and an expression read Lua's numerals
+    check("x = 0x1p4 + .5 + 1e3", "=:operator 0x1p4:number +:operator .5:number +:operator 1e3:number");
+    check("util.echo (0x10 + 1)", "util:object echo:method (:operator 0x10:number +:operator 1:number ):operator");
+    ASSERT_EQ_INT(0, g_failures);
+    object_root_reset();
+}
+
 int main(void) {
     RUN(test_grammar_corpus);
+    RUN(test_number_corpus);
     RUN(test_command_lines);
     RUN(test_lua_chunks);
     RUN(test_deep_nesting_is_bounded);

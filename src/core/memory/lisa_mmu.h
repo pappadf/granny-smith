@@ -7,7 +7,8 @@
 // A 1K x 12-bit descriptor RAM mapping 128 logical segments x 4 contexts onto
 // three disjoint physical spaces (main RAM / I/O / special-I/O), with 512-byte
 // pages and a power-on START (setup) mode that bypasses translation.  See
-// docs/reference/machines/lisa/lisa.md §4-5 for the model.
+// docs/reference/machines/lisa/lisa.md §4 for the hardware and
+// docs/internals/machines/lisa/mmu.md §1 for how it fits the memory map.
 //
 // Integration seam: the MMU installs itself as the memory map's translation
 // (mem_translate_if_t, memory.h) and owns the bus there, so memory.c's slow
@@ -107,7 +108,7 @@ void lisa_mmu_map_io(lisa_mmu_t *m, uint32_t phys_base, uint32_t size, const mem
 // Current video framebuffer physical base, derived from the Video Address
 // Latch ($00E800): the latch holds A15-A20, i.e. base = latch << 15, masked
 // into installed RAM.  The machine reads this each frame to locate the
-// framebuffer (docs/reference/machines/lisa/lisa.md §8 / §6.2).
+// framebuffer (docs/reference/machines/lisa/lisa.md §7 / §5.2).
 uint32_t lisa_mmu_video_base(const lisa_mmu_t *m);
 
 // True when the vertical-retrace (VBL) interrupt is enabled (VTMSK latch).

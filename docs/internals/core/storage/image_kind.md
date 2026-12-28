@@ -332,6 +332,6 @@ None recorded.
 ## References
 
 1. *Inside Macintosh*, Volume II: The Disk Driver (sector tags; 12 tag bytes per GCR sector); see also [iwm-floppy.md](../../../reference/hardware/iwm-floppy.md), "Sector Format".
-2. Lisa ProFile block layout: [lisa.md](../../../reference/machines/lisa/lisa.md) §14 and [profile.md](../../../reference/machines/lisa/profile.md).
+2. Lisa ProFile block layout: [lisa.md](../../../reference/machines/lisa/lisa.md) §13 and [profile.md](../../../reference/machines/lisa/profile.md).
 3. [diskcopy42.md](../../../reference/formats/diskcopy42.md) (data then tag section; checksums).
 4. [image.md](image.md), [storage.md](storage.md), [source.md](source.md), [bare-volume-wrapper.md](bare-volume-wrapper.md).

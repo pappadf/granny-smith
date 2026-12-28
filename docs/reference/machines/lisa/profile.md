@@ -19,8 +19,8 @@
 
 This page is the device reference for the Lisa family's hard-disk subsystem: the external **Apple ProFile**
 (5 MB and 10 MB) and the internal **Widget** (the Lisa 2/10's Winchester). It expands, and where they differ
-supersedes, the summary in [lisa.md](lisa.md) §14; the host-side VIA wiring is specified in
-[lisa.md](lisa.md) §10 and the level-1 interrupt demux in [lisa.md](lisa.md) §12, which this page cites rather
+supersedes, the summary in [lisa.md](lisa.md) §13; the host-side VIA wiring is specified in
+[lisa.md](lisa.md) §9 and the level-1 interrupt demux in [lisa.md](lisa.md) §11, which this page cites rather
 than restates.
 
 ### 1.1 What the parts are
@@ -36,7 +36,7 @@ call the drive-side controller **"Pippin"** ([3] `FINDDD2`; [4] `PROFASM/RESPOND
 name, used here only as a name.
 
 The interface is **not SCSI** — the Lisa predates it and carries no SCSI hardware — and it is equally not
-the Z8530: the Z8530 SCC serves the two *serial* ports only ([1] §6.4; [lisa.md](lisa.md) §15). The hard-disk
+the Z8530: the Z8530 SCC serves the two *serial* ports only ([1] §6.4; [lisa.md](lisa.md) §14). The hard-disk
 port is a dedicated parallel interface built from the second 6522 VIA plus parity and driver glue ([1] §6.5;
 §2 below). The host never touches a drive signal: it exchanges a handful of state bytes, writes a 6-byte
 command block, and whole 532-byte blocks stream one byte per handshake. Everything below the command
@@ -44,14 +44,14 @@ interface — seek, data separation, media-level CRC, defect sparing — belongs
 
 ### 1.2 Which machines carry them
 
-| Machine | Drive present | Where | Boot ROM's `SYSTYPE` value (low RAM `$2AF`; [lisa.md](lisa.md) §16.2) | Evidence |
+| Machine | Drive present | Where | Boot ROM's `SYSTYPE` value (low RAM `$2AF`; [lisa.md](lisa.md) §15.2) | Evidence |
 |---|---|---|---|---|
 | Lisa 1 (1983) | ProFile 5 MB / 10 MB | built-in parallel port | `0` (Lisa 1) | [3] module header; default boot is "a Profile attached to the builtin parallel port" |
 | Lisa 2/5 | ProFile 5 MB / 10 MB | built-in parallel port | `1` or `2` (Lisa 2, external disk; slow or fast timers) | [3]; [5] p. 1-1 (a 2/5 "must have at least one external 5 megabyte ProFile") |
 | Lisa 2/10 | Widget 10 MB | internal, on the same parallel interface | `3` (Lisa 2, internal disk, fast timers) | [3] module header and `ICONCHK` |
-| Macintosh XL | Widget 10 MB | internal (rebadged 2/10) | `3` | [2]; [lisa.md](lisa.md) §17 |
+| Macintosh XL | Widget 10 MB | internal (rebadged 2/10) | `3` | [2]; [lisa.md](lisa.md) §16 |
 
-The type byte comes from the ROM's power-on machine detection ([lisa.md](lisa.md) §16.2). On a machine with
+The type byte comes from the ROM's power-on machine detection ([lisa.md](lisa.md) §15.2). On a machine with
 the internal drive the ROM *skips* the external-ProFile probe — the boot-menu builder's comment is
 "skip check if internal disk", and it offers only the integral-drive icon — because the built-in parallel
 interface is occupied by the Widget [3] `ICONCHK`. The Widget is therefore not a second port — it is the *same* port, internally cabled
@@ -145,7 +145,7 @@ The 6522 control lines [1] §6.5.2 pp. 6-48 – 6-49:
 | CB1 | (see §6) | the drivers clear and test IFR bit 3 around every parity-checked transfer as the parity-error flag (*observed*, [3] `STAT01`, [4] `PROFASM`) |
 | CB2 | parity status of the interface | "CB2 is used to monitor the parity status of the interface" [1] §6.5.2 p. 6-49; see §6 on the CB1/CB2 tension |
 
-Two drive control signals live on the **keyboard** VIA (VIA1, base `$00DD81`, [lisa.md](lisa.md) §10.1),
+Two drive control signals live on the **keyboard** VIA (VIA1, base `$00DD81`, [lisa.md](lisa.md) §9.1),
 not on VIA2 [1] §6.6.5 p. 6-52a, Figure 2-11 note:
 
 | Line | VIA1 bit | Function |
@@ -156,7 +156,7 @@ not on VIA2 [1] §6.6.5 p. 6-52a, Figure 2-11 note:
 ### 2.3 Addressing and aliases
 
 The full VIA2 register map — 16 registers at stride 8 off base `$00D901`, both `$D8xx` and `$D9xx` aliases,
-and the VIA1 map — is [lisa.md](lisa.md) §10.2 and is not repeated here. What the drive protocol adds:
+and the VIA1 map — is [lisa.md](lisa.md) §9.2 and is not repeated here. What the drive protocol adds:
 
 - Register selection is on address lines **A3–A6** (16 locations), device select on `DSKPT/` + VMA, clocked
   by the 6800-style `E` signal [1] §6.5.1 p. 6-47 — which is why the whole `$00D800`–`$00D9FF` window
@@ -170,7 +170,7 @@ and the VIA1 map — is [lisa.md](lisa.md) §10.2 and is not repeated here. What
   VIA1's ORB/DDRB (register select of the keyboard VIA is on A1–A4 [1] §6.6.1 p. 6-49) — *inferred —
   unverified*: no schematic decode in the evidence set names `$DCxx`, but every field the driver writes or
   reads there (reset, parity reset, BSY mirror) is a keyboard-VIA port-B function per [1] §6.6.5.
-- The keyboard VIA itself is at `$00DD81` (VIA1, [lisa.md](lisa.md) §10.1); the Boot ROM uses exactly that
+- The keyboard VIA itself is at `$00DD81` (VIA1, [lisa.md](lisa.md) §9.1); the Boot ROM uses exactly that
   address for `CRES/` [3] `DOCRES`.
 
 ### 2.4 The control registers as the drivers program them
@@ -189,20 +189,20 @@ Values the released ROM and OS driver write, which together pin the required 652
 | ORB init | `$18`, then clear bit 2 | `DRW` = 1 (read direction), `CMD/` = 0 (no command), then `DEN` = 0 (bus drivers on) | [3] `PROINIT`, [4] `PROF_INIT` |
 | T2 | loaded `$FF`, reloaded per poll tick | response-timeout poll tick (the OS driver re-arms it in the interrupt entry; [4] comment "poll again in .1 sec") | [4] `PROFASM` `S1`/`S200`, `DRIVER` `@30` |
 
-The 6522s are clocked by the `E` signal, the 68000 clock divided by ten ([1] §6.5.1; [lisa.md](lisa.md) §10; quirk 13 depends on it).
+The 6522s are clocked by the `E` signal, the 68000 clock divided by ten ([1] §6.5.1; [lisa.md](lisa.md) §9; quirk 13 depends on it).
 
 ### 2.5 Interrupts
 
 - VIA2 interrupts the 68000 through the `IOIR/` line, **wired-OR with the floppy controller's `FDIR/`**
   [1] §6.5.1 p. 6-47. On the Lisa this aggregates at **IPL 1** and the level-1 handler must demux by polling
-  ([lisa.md](lisa.md) §12): VIA2's IFR for the parallel transition, the floppy status byte, and the video
+  ([lisa.md](lisa.md) §11): VIA2's IFR for the parallel transition, the floppy status byte, and the video
   VBL bit.
 - The OS driver's interrupt entry reads `IFR & $2A` (CA1, CB1, T1), clears what it saw, and treats the CA1
   flag as the I/O-completion event [4] `DRIVER` entry (*observed*).
 - `CHK` does **not** interrupt through VIA2: the line "is encoded by the keyboard interface and produces an
   independent interrupt and key code `D000`₂ `0101`₂, where D is a 1 on a rising edge and a 0 on a falling
   edge" [1] Figure 2-11 note p. 2-17 — a drive fault arrives as a keyboard event through the COPS path
-  ([lisa.md](lisa.md) §11).
+  ([lisa.md](lisa.md) §10).
 - The Boot ROM does not use VIA2 interrupts at all: its read path runs with interrupts disabled and polls
   the `BSY` level in IRB [3] `PROREAD`, `WFBSY`, `WFNBSY`.
 
@@ -291,7 +291,7 @@ A write transaction mirrors it: after the `$03` handshake (write accepted) the h
 then 512 data bytes, then handshakes against state `$06` (data received), then reads the 4 status bytes
 [4] `WRT` state table. The Boot ROM implements only the read path — that is all booting needs [3] `PROREAD`.
 
-Command byte `$02` is described in [lisa.md](lisa.md) §14 as "write-verify"; the released ROM and OS driver
+Command byte `$02` is described in [lisa.md](lisa.md) §13 as "write-verify"; the released ROM and OS driver
 never issue it, and the Widget driver treats command bytes ≥ `$02` as system/non-I/O requests [4] `S50`.
 The write-verify identification is therefore *unverified* (§6).
 
@@ -616,10 +616,10 @@ the protocol facts behind them are [3]/[4] above):
    poking port A changes the screen.
 5. **`BSY` is active-low but named `BSY/` and described inconsistently.** The manual's prose says the
    peripheral "asserts" busy [1] p. 3-22 while its own drivers poll PB1 = 1 as *not* busy (§3.1). [lisa.md](lisa.md)
-   §14.1 calls `BSY` an input without a polarity; this page pins it from both drivers' poll directions.
+   §13.1 calls `BSY` an input without a polarity; this page pins it from both drivers' poll directions.
 6. **VIA1/VIA2 register strides differ** (2 vs 8) and VIA2's chip select ignores bit 8 of the address —
    the `$D8xx`/`$D9xx` alias pair (§2.3). The OS Profile driver is the only released consumer of the
-   `$D801` alias [4]; the ROM and MacWorks XL use `$D901` [3], [lisa.md](lisa.md) §10.2.
+   `$D801` alias [4]; the ROM and MacWorks XL use `$D901` [3], [lisa.md](lisa.md) §9.2.
 7. **The parity-error flag is read from IFR bit 3 (CB1) while the manual says CB2 monitors parity**
    (§2.2). Every released driver clears IFR bit 3 before a parity-gated transfer and tests it after; the
    manual's §6.5.2 assigns parity monitoring to CB2. Which physical pin carries the LS109's latch output

@@ -84,7 +84,7 @@ The output is not checkpointed and does not survive `machine.boot` or a
 checkpoint load, both of which build a new SCC: set it again afterwards.
 
 The Lisa wires port A's ready line to `/SYNC`, asserted
-([lisa.md](../../../reference/machines/lisa/lisa.md) §15), so the Office System prints
+([lisa.md](../../../reference/machines/lisa/lisa.md) §14), so the Office System prints
 through Serial A only while `machine.serial.a.output` is set or a ready device
 is plugged in; with neither, its driver reports the printer not ready. On a
 Macintosh nothing is wired until a printer is plugged in: the virtual

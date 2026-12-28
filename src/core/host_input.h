@@ -153,7 +153,7 @@ mouse_route_t input_mouse_mode_parse(const char *mode);
 //   ADB  Register 0 packs each axis into 7 bits, so -64..+63
 //        (Guide 2e Table 8-4, "ADB transceiver register 0 in the Apple
 //        Standard Mouse" -- bits 14-8 Y, bits 6-0 X, two's complement)
-//   COPS reports a full signed byte, clamped to -127..+127 (lisa.md §11.4)
+//   COPS reports a full signed byte, clamped to -127..+127 (lisa.md §10.4)
 //
 // Before this existed, adb.c carried the remainder and cops.c discarded it,
 // which meant a large synthetic `mouse.move` silently lost distance on the

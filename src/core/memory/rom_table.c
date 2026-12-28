@@ -195,7 +195,7 @@ const rom_info_t rom_table[] = {
     // --- Lisa / Macintosh XL: the check word at $3FFE ---
     // verified from images
     // Interleaved boot ROMs, each two 8 KB byte-slice chips
-    // (docs/reference/machines/lisa/lisa.md §16).
+    // (docs/reference/machines/lisa/lisa.md §15).
     {"Apple Lisa 2 Boot ROM (rev H)", "3f7b", 16 * 1024, 0, 0},
     {"Macintosh XL Boot ROM (\"3A\")", "d905", 16 * 1024, 0, 0},
 };
