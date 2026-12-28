@@ -521,36 +521,40 @@ it) and it "interprets monitor ID = 011 as a VGA monitor" [4] Table 6.1 footnote
 
 ### 3.6 Video timing
 
-The RBV generates the timing; the tables below are the IIci's two supported formats. The 640 × 480
-format is identical on the IIsi [2] ch. 4, Table 4-2.
+The RBV generates the timing; the tables below are its three formats. The 640 × 480 and 640 × 870
+formats are the IIci's and are identical on the IIsi [2] ch. 4, Table 4-2; the 512 × 384 format runs
+only on the IIsi, on sense code `010` (§3.5) [2] ch. 4, Table 4-2 and Figure 4-5.
 
 Horizontal timing [3] Table 12-5 p. 416, [1] Figure 5-3 p. 50:
 
-| Parameter | 640 × 480 | 640 × 870 |
-|---|---|---|
-| Dot clock | 30.24 MHz | 57.28 MHz |
-| Dot time | 33.07 ns | 17.46 ns |
-| Line rate | 35.0 kHz | 68.85 kHz |
-| Line time | 28.57 µs | 14.52 µs |
-| Full line | 864 dots | 832 dots |
-| Visible line | 640 dots | 640 dots |
-| Horizontal blanking | 224 dots | 192 dots |
-| Front porch | 64 dots | 32 dots |
-| Sync pulse | 64 dots | 80 dots |
-| Back porch | 96 dots | 80 dots |
+| Parameter | 640 × 480 | 640 × 870 | 512 × 384 (IIsi) |
+|---|---|---|---|
+| Dot clock | 30.24 MHz | 57.28 MHz | 15.6672 MHz |
+| Dot time | 33.07 ns | 17.46 ns | 63.83 ns |
+| Line rate | 35.0 kHz | 68.85 kHz | 24.48 kHz |
+| Line time | 28.57 µs | 14.52 µs | 40.85 µs |
+| Full line | 864 dots | 832 dots | 640 dots |
+| Visible line | 640 dots | 640 dots | 512 dots |
+| Horizontal blanking | 224 dots | 192 dots | 128 dots |
+| Front porch | 64 dots | 32 dots | 16 dots |
+| Sync pulse | 64 dots | 80 dots | 32 dots |
+| Back porch | 96 dots | 80 dots | 80 dots |
 
 Vertical timing [3] Table 12-6 p. 416, [1] Figures 5-3/5-4 pp. 50–51:
 
-| Parameter | 640 × 480 | 640 × 870 |
-|---|---|---|
-| Frame rate | 66.67 Hz | 75.0 Hz |
-| Frame time | 15.00 ms | 13.33 ms |
-| Full frame | 525 lines | 918 lines |
-| Visible frame | 480 lines | 870 lines |
-| Vertical blanking | 45 lines | 48 lines |
-| Front porch | 3 lines | 3 lines |
-| Sync pulse | 3 lines | 3 lines |
-| Back porch | 39 lines | 42 lines |
+| Parameter | 640 × 480 | 640 × 870 | 512 × 384 (IIsi) |
+|---|---|---|---|
+| Frame rate | 66.67 Hz | 75.0 Hz | 60.15 Hz |
+| Frame time | 15.00 ms | 13.33 ms | 16.626 ms |
+| Full frame | 525 lines | 918 lines | 407 lines |
+| Visible frame | 480 lines | 870 lines | 384 lines |
+| Vertical blanking | 45 lines | 48 lines | 23 lines |
+| Front porch | 3 lines | 3 lines | 1 line |
+| Sync pulse | 3 lines | 3 lines | 3 lines |
+| Back porch | 39 lines | 42 lines | 19 lines |
+
+The IIsi note states every format's tolerance once: "All timings are derived from the dot clock and
+have the same tolerance" [2] ch. 4, Figures 4-3 to 4-5, which give each dot clock as ±0.1 %.
 
 Waveform contracts [1] Figure 5-2 notes, p. 49: all signals change on the rising edge of the dot
 clock; "the width of the pulse on CSYNC~ during VSYNC~ low is the same width as the HSYNC~ pulse";
@@ -584,12 +588,9 @@ guideline is to "put the smaller SIMMs in bank A" [1] p. 22.
 
 The RBV's control byte carries the external cache card's enable and flush strobes (§2.3), and the
 IIci's cache connector receives them as the driven signals /CENABLE and /CFLUSH [5] Table 23-3
-p. 521. The cache itself is entirely the card's business — "The organization of a particular cache
-card's data and tag memory is determined by the card. System software does not make any assumptions
-about the card's organization" [1] p. 33 — and the card asserts the connector's CACHE signal to
-steal a cycle from the MDU: "This active high signal disables the memory controller (MDU), so that it
-will not start a memory cycle and will allow the cache to supply the data instead … CACHE has no
-effect on memory controller cycles for I/O devices" [1] p. 33. RESET disables the cache (§2.10).
+p. 521. Everything else about the card — its organization, the CACHE signal by which it stops the MDU
+starting a cycle, its retry protocol and its memory windows — is the MDU's contract, in
+[mdu.md](mdu.md) §2.4. RESET disables the cache (§2.10).
 
 ### 3.9 Power-off
 
@@ -720,9 +721,8 @@ HWPriv (A098) trap" [1] Table 4-2 p. 33:
 
 Each trap bottoms out in the control byte's cache bits (§2.3), producing the /CENABLE and /CFLUSH
 strobes on the cache connector [5] Table 23-3 p. 521. Diagnostic and test software can also reach
-the card's memories directly: cache data at $5200 0000–$527F FFFF, tags at $5280 0000–$52FF FFFF
-(the card decodes the ranges itself; "no select signal is provided on the connector", and the space
-is invisible to 24-bit mode — test software must switch with SwapMMUMode first) [1] Table 4-1 p. 32.
+the card's data and tag memories directly, through the windows of [mdu.md](mdu.md) §2.4; they are
+invisible to 24-bit mode, so test software switches with SwapMMUMode first [1] Table 4-1 p. 32.
 
 ### 4.7 Shutdown
 

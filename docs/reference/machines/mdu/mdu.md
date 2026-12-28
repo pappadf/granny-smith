@@ -193,7 +193,7 @@ modelled purely on decode-and-acknowledge behaviour matches every documented con
 ### 2.3 MDU timing: RAM, ROM and refresh
 
 The timing contracts, identical in both notes apart from the DRAM speed grades [1] pp. 21, 24–25 and
-Appendix A pp. 63–65, [2] ch. 3, [iisi.md](iisi.md) §6.2:
+Appendix A pp. 63–65, [2] ch. 3:
 
 | Cycle | Duration (CPU clocks) | Notes |
 |---|---|---|

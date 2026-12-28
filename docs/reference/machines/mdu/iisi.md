@@ -185,29 +185,22 @@ The text also states that Bank B can contain four 256 KB, four 1 MB, four 4 MB, 
 
 ### 6.2 RAM performance behavior
 
-- RAM uses `/STERM` synchronous termination.
-- Burst read mode: **5-clock initial access followed by three 2-clock accesses**.
-- Random RAM write: **4-clock minimum access**; may be 5 clocks when delayed by a preceding write cycle.
-- Random RAM read: **5-clock minimum access**; may be 6 clocks when delayed by a preceding write.
-- PDS bus-master RAM access differs from SE/30: bus master cards must observe `/STERM`, not only `/DSACK`.
+The RAM cycle timings — /STERM-terminated bursts of 5 + 2 + 2 + 2 clocks, 5-clock random reads, 4-clock
+random writes — are the family's, and this board's 100 ns DRAM grade is in the same table
+([mdu.md](mdu.md) §2.3; [1] ch. 3). A PDS card mastering RAM must honour /STERM (§14.1; mdu.md §2.4).
 
 ### 6.3 Refresh behavior
 
-- Refresh is performed by the MDU using `/CAS` before `/RAS` cycles.
-- Refresh period: **15.6 microseconds**.
-- Refresh cycles are **six CPU clocks long**.
-- Refresh is initiated at the same time in both banks but continues independently per bank.
-- Refresh does not affect the processor unless the processor is accessing RAM.
+Refresh is the family's: /CAS-before-/RAS, six clocks every 15.6 µs, started together in both banks
+and continued independently ([mdu.md](mdu.md) §2.3; [1] ch. 3).
 
 
 ## 7. ROM subsystem
 
-- Base ROM size: **512 KB**.
-- Early production units use a 512 KB ROM SIMM; later units use a soldered 4-Mbit ROM device.
-- ROM SIMM socket exists for future ROM revision/expansion.
-- ROM access time: **five CPU clock cycles**.
-- The MDU does **not** support burst reads in ROM space.
-- On power-up, ROM is temporarily selected at low memory until the first true ROM-space access.
+The ROM is 512 KB. Early production units carry it on a 512 KB ROM SIMM; later units use a soldered
+4-Mbit device, and the ROM SIMM socket remains for revisions [1] ch. 3. The five-clock access, the
+absence of burst reads in ROM space and the power-up overlay are the family's ([mdu.md](mdu.md) §2.3,
+§2.6).
 
 
 ## 8. On-board video
@@ -219,18 +212,10 @@ timings.
 
 ### 8.1 Supported monitor modes
 
-| Monitor ID bits `ID3 ID2 ID1` | Monitor selected | Active resolution | Max bit depth | Dot clock | Line rate | Frame rate |
-|---|---|---:|---:|---:|---:|---:|
-| `0 0 0` | Unsupported | - | - | - | - | video halted |
-| `0 0 1` | 15-inch B&W Portrait | 640 x 870 | 4 bpp / 16 grays | 57.2832 MHz | 68.850 kHz | 75 Hz |
-| `0 1 0` | 12-inch RGB | 512 x 384 | 8 bpp / 256 colors | 15.6672 MHz | 24.48 kHz | 60.15 Hz |
-| `0 1 1` | Unsupported | - | - | - | - | video halted |
-| `1 0 0` | Unsupported | - | - | - | - | video halted |
-| `1 0 1` | Reserved for Apple | - | - | - | - | reserved |
-| `1 1 0` | Macintosh II 12-inch B&W or 13-inch RGB | 640 x 480 | 8 bpp / 256 colors or grays | 30.2400 MHz | 35.0 kHz | 66.67 Hz |
-| `1 1 1` | No external monitor | - | - | - | - | video halted |
-
-The monitor asserts ID bits by grounding lines for zeroes and leaving lines unconnected for ones. Unknown or absent monitor configurations halt on-board video.
+The monitor-sense decode is the RBV's ([rbv.md](rbv.md) §3.5). On this board code `010` is live and
+selects the 12-inch RGB monitor at 512 × 384, up to 8 bits per pixel; the 640 × 480 (12-inch B&W and
+13-inch RGB) and 640 × 870 (15-inch portrait) codes are as on the IIci, and the remaining codes halt
+on-board video [1] ch. 4, Tables 4-1 and 4-2.
 
 ### 8.2 Video memory organization
 
@@ -241,61 +226,18 @@ The monitor asserts ID bits by grounding lines for zeroes and leaving lines unco
 - The OS maps this physical frame-buffer region into logical NuBus super-slot `$E`, so it behaves like a NuBus video device.
 - The RBV itself does not understand screen addresses or mapping. It requests data bursts; the MDU increments an internal pointer through the frame buffer and resets it to physical `$0000_0000` at the end of a screen.
 
+These are [1] ch. 4's statements; the fetch engine itself is [rbv.md](rbv.md) §3.4.
+
 ### 8.3 Video DMA and CPU contention
 
-- RBV and Bank A share a separate RAM data bus that can be disconnected from the CPU data bus through bus buffers.
-- During active display, RBV requests data as needed.
-- The MDU performs an **eight-longword DMA burst read** from Bank A into the RBV FIFO.
-- If a CPU access to Bank A occurs during a video burst, the CPU access is delayed.
-- The slowdown is worse for larger displays and higher bit depths.
-- Only Bank A CPU accesses are affected. Bank B, ROM, and I/O accesses are not blocked by RBV video fetches.
+The contention rules — the RBV's eight-longword bursts from bank A, the processor delayed on bank A
+only, the cost rising with screen size and depth — are the RBV's ([rbv.md](rbv.md) §3.4, §3.7; [1]
+ch. 4).
 
 ### 8.4 Timing details by monitor
 
-#### 13-inch RGB and 12-inch B&W
-
-- Active video: 640 dots x 480 lines.
-- Full line: 864 dots, 28.57 microseconds.
-- Horizontal blanking: 224 dots.
-- Horizontal back porch: 96 dots.
-- Horizontal sync pulse: 64 dots.
-- Horizontal front porch: 64 dots.
-- Full frame: 525 lines, 15.00 milliseconds.
-- Vertical blanking: 45 lines.
-- Vertical back porch: 39 lines.
-- Vertical sync pulse: 3 lines.
-- Vertical front porch: 3 lines.
-- Dot clock: 30.2400 MHz +/- 0.1%.
-
-#### 15-inch B&W Portrait
-
-- Active video: 640 dots x 870 lines.
-- Full line: 832 dots, 14.52 microseconds.
-- Horizontal blanking: 192 dots.
-- Horizontal back porch: 80 dots.
-- Horizontal sync pulse: 80 dots.
-- Horizontal front porch: 32 dots.
-- Full frame: 918 lines, 13.33 milliseconds.
-- Vertical blanking: 48 lines.
-- Vertical back porch: 42 lines.
-- Vertical sync pulse: 3 lines.
-- Vertical front porch: 3 lines.
-- Dot clock: 57.2832 MHz +/- 0.1%.
-
-#### 12-inch RGB
-
-- Active video: 512 dots x 384 lines.
-- Full line: 640 dots, 40.85 microseconds.
-- Horizontal blanking: 128 dots.
-- Horizontal back porch: 80 dots.
-- Horizontal sync pulse: 32 dots.
-- Horizontal front porch: 16 dots.
-- Full frame: 407 lines, 16.626 milliseconds.
-- Vertical blanking: 23 lines.
-- Vertical back porch: 19 lines.
-- Vertical sync pulse: 3 lines.
-- Vertical front porch: 1 line.
-- Dot clock: 15.6672 MHz +/- 0.1%.
+The horizontal and vertical timing of all three formats, including the IIsi-only 512 × 384, is in
+[rbv.md](rbv.md) §3.6 ([1] ch. 4, Table 4-2, Figures 4-3 to 4-5).
 
 ## 9. VIA, RBV, and interrupts
 

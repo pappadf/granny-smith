@@ -152,10 +152,8 @@ other signals [1] Table 4-3 pp. 34–36. The E clock (783.36 kHz, MDU-generated)
 dot clocks (30.2400 MHz and 57.2832 MHz) are the RBV's, selected by monitor sense
 ([rbv.md](rbv.md) §3.5–§3.6).
 
-The cycle timings the 25 MHz clock paces are the family's (mdu.md §2.3) — 5-clock burst-lead plus
-three 2-clock beats from RAM, 5-clock random read, 4-clock random write, 6-clock refresh every
-15.6 µs, 5-clock ROM access with no burst — and the figures are drawn for this machine's 80 ns
-DRAM [1] Appendix A pp. 63–65. The IIci-specific performance number is the Guide's: burst plus fast
+The cycle timings the 25 MHz clock paces — RAM bursts and random cycles, refresh, ROM — are the
+family's (mdu.md §2.3), drawn for this machine's 80 ns DRAM [1] Appendix A pp. 63–65. The IIci-specific performance number is the Guide's: burst plus fast
 page mode gives "a maximum RAM access rate of 36.36 MB per second", true always for bank B, and for
 bank A only "when using a NuBus video card and not using the built-in video circuits"; with a
 cache card installed the maximum rate rises to 50 MB per second and is "largely unaffected by the
