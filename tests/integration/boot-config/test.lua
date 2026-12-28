@@ -229,4 +229,24 @@ assert(machine.nubus.slot[14].card.substitute == false, "with the SE/30 video RO
 assert(machine.boot{model = "se30", rom = vars.ROM, slots = "14=builtin_se30_video,rom=substitute"}, "a built-in card's substitute ROM on request")
 assert(machine.nubus.slot[14].card.substitute, "the substitute ROM")
 
+-- --- Objects a script holds across a boot ---
+-- A held object is its path: after the boot it names what the new machine
+-- has there, or fails, wherever it is kept -- a local, a list of the tree's,
+-- the loop that is running over it.
+assert(machine.boot{model = "iicx", rom = vars.ROM}, "back to the IIcx")
+local held_cpu, held_card = machine.cpu, machine.nubus.slot[9].card
+local held_slots = find{role = "nubus_slot"}
+assert(#held_slots >= 2, "the IIcx's slots as a list")
+assert(held_card.id == "mdc_8_24", "the held card before the boot")
+for i, slot in ipairs(held_slots) do
+    if i == 1 then
+        machine.boot{model = "plus", rom = "../../data/roms/plus-v3-4d1f8172.rom"}
+    end
+    assert(not gs.ok(function() return slot.empty end), "a held slot must not reach the machine that is gone")
+end
+assert(not gs.ok(function() return held_card.id end), "a held card must not reach the machine that is gone")
+assert(held_cpu.pc == machine.cpu.pc, "the held CPU is the new machine's")
+machine.boot{model = "iicx", rom = vars.ROM}
+assert(held_card.id == "mdc_8_24", "the held card names the new machine's")
+
 quit()
