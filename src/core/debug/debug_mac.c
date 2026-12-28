@@ -143,7 +143,7 @@ void debug_mac_print_target_backtrace(void) {
         // A frame pointer is word-aligned, above the vectors and inside the
         // address space; anything else is not a frame (e.g. A6 used as a
         // scratch register just before a LINK).
-        if (a6 < 0x100 || a6 > g_mem_active.address_mask || (a6 & 1))
+        if (a6 < 0x100 || a6 > g_address_mask || (a6 & 1))
             break;
         for (int i = 0; i < n_visited; i++)
             if (visited[i] == a6)
@@ -152,7 +152,7 @@ void debug_mac_print_target_backtrace(void) {
         // Standard 68K frame: [0]: previous A6, [4]: return address
         uint32_t prev_a6 = mac_read32(a6 + 0);
         uint32_t ret = mac_read32(a6 + 4);
-        if (ret == 0 || ret > g_mem_active.address_mask)
+        if (ret == 0 || ret > g_address_mask)
             break;
         out_printf("#%d  $%08X  (frame $%08X)\n", depth, ret, a6);
         a6 = prev_a6;

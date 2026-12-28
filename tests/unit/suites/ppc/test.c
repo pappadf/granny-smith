@@ -854,14 +854,14 @@ static void test_exceptions(void) {
     identity_segments();
     P->msr |= PPC_MSR_PR;
     ppc_update_active_maps(P);
-    CHECK(g_mem_active.active_read == g_mem_active.supervisor_read); // PR alone: identity view
+    CHECK(g_active_read == g_supervisor_read); // PR alone: identity view
     P->msr |= PPC_MSR_DT;
     ppc_update_active_maps(P);
-    CHECK(g_mem_active.active_read == g_mem_active.user_read); // PR+DT: the MMU's logical maps
+    CHECK(g_active_read == g_user_read); // PR+DT: the MMU's logical maps
     step1(e_x(3, 0, 0, 83, 0)); // mfmsr from user mode
     CHECK_EQ(P->pc, 0x00000700u);
     CHECK(P->srr1 & PPC_SRR1_PROG_PRIV);
-    CHECK(g_mem_active.active_read == g_mem_active.supervisor_read); // exception entry restores
+    CHECK(g_active_read == g_supervisor_read); // exception entry restores
     // FP unavailable
     fresh();
     P->msr &= ~PPC_MSR_FP;
@@ -876,7 +876,7 @@ static void test_exceptions(void) {
     run_at(0x1000, 1);
     CHECK_EQ(P->pc, 0x2000u);
     CHECK_EQ(P->msr, PPC_MSR_ME | PPC_MSR_FP | PPC_MSR_EE | PPC_MSR_PR | PPC_MSR_DT);
-    CHECK(g_mem_active.active_read == g_mem_active.user_read); // PR+DT restored the user maps
+    CHECK(g_active_read == g_user_read); // PR+DT restored the user maps
     // rfi is privileged
     step1((19u << 26) | (50u << 1));
     CHECK_EQ(P->pc, 0x00000700u);

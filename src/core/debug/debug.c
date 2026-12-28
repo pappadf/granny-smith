@@ -1112,14 +1112,14 @@ void debug_exc_trace_dump(int filter) {
 
 // True when the memory access the logpoint hook is servicing runs with
 // supervisor privileges.  The hook runs inside the access (on the memory
-// slow path), and the 68K core repoints g_mem_active.active_read / g_mem_active.active_write at
+// slow path), and the 68K core repoints g_active_read / g_active_write at
 // the supervisor or user SoA tables on every S-bit change (cpu_internal.h),
 // always as a pair, so the active write table identifies the privilege of
 // the access in flight -- for reads as well as writes.  This answers from
 // the memory layer's own view of the access instead of re-reading CPU state
 // through the debug interface (debug_cpu_is_supervisor) from inside it.
 static bool current_access_is_supervisor(void) {
-    return g_mem_active.active_write == g_mem_active.supervisor_write;
+    return g_active_write == g_supervisor_write;
 }
 
 // True when memory logpoints and watchpoints can run inside full-length

@@ -252,7 +252,7 @@ void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 void memory_map_delete(memory_map_t *mem);
 
 // The fast-path globals (s_page_table, the SoA arrays, the logpoint counts,
-// g_mem_active.address_mask, the CPU hooks, g_mmu, the translation, the bus-error window)
+// g_address_mask, the CPU hooks, g_mmu, the translation, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
 // memory_map_init selects the map it creates, so the machine under
 // construction builds into its own map; the install step selects the active
@@ -413,7 +413,7 @@ typedef struct decode_side {
 //
 // `cpu_decode`, optional, is the CPU's address decode as a function of the
 // owner's state: the mask every guest access is reduced by before the
-// page-table lookup (g_mem_active.address_mask) and the bus-error window, each given
+// page-table lookup (g_address_mask) and the bus-error window, each given
 // the board's values (the map's span and the window it was built with) to
 // change or keep.  NULL for every owner but those whose decode a mode line
 // changes (the Macintosh II's AMU in 24-bit mode, the LC's map select).  It
@@ -593,30 +593,28 @@ bool memory_phys_write8(uint32_t phys, uint8_t value);
 bool memory_phys_write16(uint32_t phys, uint16_t value);
 bool memory_phys_write32(uint32_t phys, uint32_t value);
 
-// The selected map's fast-path state, in one struct: memory_map_select
-// assigns it whole from the map, so a field cannot be left behind when the
-// selection changes.  Fields that change while the map stays selected
-// (the CPU decode, the active pair) are written here directly.
+// Global address mask and page count (set by memory_map_select).  The page
+// table itself is private to memory.c: memory_phys_page reads it.
+extern uint32_t g_address_mask; // 0x00FFFFFF for 24-bit, 0xFFFFFFFF for 32-bit
+extern uint32_t g_page_count; // total number of pages in the current page table
+
+// SoA (Struct-of-Arrays) fast-path page tables.
+// Each entry stores an adjusted host address: (uintptr_t)host - page_guest_base
+// so that (uint8_t *)(entry + masked_addr) yields the correct host pointer directly.
+// Zero entry = slow path (device I/O, unmapped, or MMU miss).
+extern uintptr_t *g_supervisor_read; // supervisor-mode read mapping
+extern uintptr_t *g_supervisor_write; // supervisor-mode write mapping (RAM only)
+extern uintptr_t *g_user_read; // user-mode read mapping
+extern uintptr_t *g_user_write; // user-mode write mapping
+
+// The selected map's state, in one struct: memory_map_select assigns it
+// whole from the map, so a field cannot be left behind when the selection
+// changes.  The aliases the fast path reads on every access (the address
+// mask, the page count, the four SoA tables and the active pair) are plain
+// globals instead: in the struct, the CPU loops keep its address in a
+// register and spill for it (the 68K switch core +1.9 % host instructions
+// per guest instruction, the PowerPC predecoded executor +0.3 %).
 typedef struct mem_active {
-    // Address mask and page count.  The page table itself is private to
-    // memory.c: memory_phys_page reads it.
-    uint32_t address_mask; // 0x00FFFFFF for 24-bit, 0xFFFFFFFF for 32-bit
-    uint32_t page_count; // total number of pages in the current page table
-    // SoA (Struct-of-Arrays) fast-path page tables.
-    // Each entry stores an adjusted host address: (uintptr_t)host - page_guest_base
-    // so that (uint8_t *)(entry + masked_addr) yields the correct host pointer directly.
-    // Zero entry = slow path (device I/O, unmapped, or MMU miss).
-    uintptr_t *supervisor_read; // supervisor-mode read mapping
-    uintptr_t *supervisor_write; // supervisor-mode write mapping (RAM only)
-    uintptr_t *user_read; // user-mode read mapping
-    uintptr_t *user_write; // user-mode write mapping
-    // Active pointers switched per sprint based on SR.S bit.  The pair is the
-    // function code of the access in flight, not just the CPU's mode: MOVES
-    // points it at the SFC/DFC's arrays for the duration of its one access
-    // (cpu_ops.h).  That is why the slow paths take "supervisor" from which pair
-    // is active rather than from SR.S -- it is the access's own FC.
-    uintptr_t *active_read;
-    uintptr_t *active_write;
     // Per-page memory-logpoint reference count.  Non-zero entries indicate pages
     // whose SoA fast-path must stay at 0 (force slow path). Allocated alongside the
     // page tables in memory_map_init.
@@ -664,6 +662,14 @@ typedef struct mem_active {
     void *logical_xlate_ctx;
 } mem_active_t;
 extern mem_active_t g_mem_active;
+
+// Active pointers switched per sprint based on SR.S bit.  The pair is the
+// function code of the access in flight, not just the CPU's mode: MOVES
+// points it at the SFC/DFC's arrays for the duration of its one access
+// (cpu_ops.h).  That is why the slow paths take "supervisor" from which pair
+// is active rather than from SR.S -- it is the access's own FC.
+extern uintptr_t *g_active_read;
+extern uintptr_t *g_active_write;
 
 // A CPU-private logical write table outside the four SoA arrays (the
 // PowerPC MMU's supervisor-translated fills), NULL when there is none: a
@@ -761,14 +767,14 @@ bool memory_debug_write_uint32(uint32_t addr, uint32_t value);
 // set-up).  Two loads when nothing is armed.
 // Zero the four fast-path entries of page `p` (each table that exists).
 static inline void memory_soa_clear_page(uint32_t p) {
-    if (g_mem_active.supervisor_read)
-        g_mem_active.supervisor_read[p] = 0;
-    if (g_mem_active.supervisor_write)
-        g_mem_active.supervisor_write[p] = 0;
-    if (g_mem_active.user_read)
-        g_mem_active.user_read[p] = 0;
-    if (g_mem_active.user_write)
-        g_mem_active.user_write[p] = 0;
+    if (g_supervisor_read)
+        g_supervisor_read[p] = 0;
+    if (g_supervisor_write)
+        g_supervisor_write[p] = 0;
+    if (g_user_read)
+        g_user_read[p] = 0;
+    if (g_user_write)
+        g_user_write[p] = 0;
 }
 
 static inline void memory_logpoint_guard_page(uint32_t p) {
@@ -862,8 +868,8 @@ static inline bool memory_host_is_code(const uint8_t *host) {
 }
 
 // Which write table(s) a fill or a refusal concerns (memory_write_fill).
-#define MEM_WT_SUPER 1u // g_mem_active.supervisor_write
-#define MEM_WT_USER  2u // g_mem_active.user_write
+#define MEM_WT_SUPER 1u // g_supervisor_write
+#define MEM_WT_USER  2u // g_user_write
 #define MEM_WT_EXTRA 4u // g_mem_extra_write (a fill with no MEM_WT_* table)
 
 // Record that write table(s) `tables` (MEM_WT_*; 0 = the extra table) may
@@ -999,22 +1005,22 @@ void memory_dev_page_changed(uint32_t ppage);
 void memory_dev_entries_forget(const uintptr_t *table);
 
 // === Inline Accessors (SoA fast-path with adjusted-base trick) ===
-// Odd entry in g_mem_active.active_read/write = adjusted host address | 1.
+// Odd entry in g_active_read/write = adjusted host address | 1.
 // Anything else = slow path (device page descriptor, unmapped, or TLB miss).
 // Always inlined: the interpreter loops are large enough that the compiler
 // otherwise outlines these, turning every guest load and store into a call.
 
 static inline __attribute__((always_inline)) uint8_t memory_read_uint8(uint32_t addr) {
-    uint32_t masked = addr & g_mem_active.address_mask;
-    uintptr_t base = g_mem_active.active_read[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_address_mask;
+    uintptr_t base = g_active_read[masked >> MEM_PAGE_SHIFT];
     if (__builtin_expect(MEM_ENTRY_IS_RAM(base), 1))
         return LOAD_BE8(MEM_ENTRY_HOST(base, masked));
     return memory_read_uint8_slow(masked);
 }
 
 static inline __attribute__((always_inline)) uint16_t memory_read_uint16(uint32_t addr) {
-    uint32_t masked = addr & g_mem_active.address_mask;
-    uintptr_t base = g_mem_active.active_read[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_address_mask;
+    uintptr_t base = g_active_read[masked >> MEM_PAGE_SHIFT];
     // Fast path: non-zero entry and access doesn't cross page boundary
     if (__builtin_expect(MEM_ENTRY_IS_RAM(base) && (masked & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 2, 1))
         return LOAD_BE16(MEM_ENTRY_HOST(base, masked));
@@ -1022,8 +1028,8 @@ static inline __attribute__((always_inline)) uint16_t memory_read_uint16(uint32_
 }
 
 static inline __attribute__((always_inline)) uint32_t memory_read_uint32(uint32_t addr) {
-    uint32_t masked = addr & g_mem_active.address_mask;
-    uintptr_t base = g_mem_active.active_read[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_address_mask;
+    uintptr_t base = g_active_read[masked >> MEM_PAGE_SHIFT];
     // Fast path: non-zero entry and access doesn't cross page boundary
     if (__builtin_expect(MEM_ENTRY_IS_RAM(base) && (masked & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 4, 1)) {
         return LOAD_BE32(MEM_ENTRY_HOST(base, masked));
@@ -1055,8 +1061,8 @@ static inline __attribute__((always_inline)) uint32_t memory_read_uint32(uint32_
 // loop header, but losing the 32-bit load perturbs register allocation across
 // the whole decoder body.
 static inline uint32_t memory_read_prefetch32(uint32_t addr) {
-    uint32_t masked = addr & g_mem_active.address_mask;
-    uintptr_t base = g_mem_active.active_read[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_address_mask;
+    uintptr_t base = g_active_read[masked >> MEM_PAGE_SHIFT];
     if (__builtin_expect(MEM_ENTRY_IS_RAM(base) && (masked & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 4, 1)) {
         return LOAD_BE32(MEM_ENTRY_HOST(base, masked));
     }
@@ -1065,8 +1071,8 @@ static inline uint32_t memory_read_prefetch32(uint32_t addr) {
 }
 
 static inline __attribute__((always_inline)) void memory_write_uint8(uint32_t addr, uint8_t value) {
-    uint32_t masked = addr & g_mem_active.address_mask;
-    uintptr_t base = g_mem_active.active_write[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_address_mask;
+    uintptr_t base = g_active_write[masked >> MEM_PAGE_SHIFT];
     if (__builtin_expect(MEM_ENTRY_IS_RAM(base), 1)) {
         STORE_BE8(MEM_ENTRY_HOST(base, masked), value);
         return;
@@ -1075,8 +1081,8 @@ static inline __attribute__((always_inline)) void memory_write_uint8(uint32_t ad
 }
 
 static inline __attribute__((always_inline)) void memory_write_uint16(uint32_t addr, uint16_t value) {
-    uint32_t masked = addr & g_mem_active.address_mask;
-    uintptr_t base = g_mem_active.active_write[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_address_mask;
+    uintptr_t base = g_active_write[masked >> MEM_PAGE_SHIFT];
     // Fast path: non-zero entry and access doesn't cross page boundary
     if (__builtin_expect(MEM_ENTRY_IS_RAM(base) && (masked & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 2, 1)) {
         STORE_BE16(MEM_ENTRY_HOST(base, masked), value);
@@ -1086,8 +1092,8 @@ static inline __attribute__((always_inline)) void memory_write_uint16(uint32_t a
 }
 
 static inline __attribute__((always_inline)) void memory_write_uint32(uint32_t addr, uint32_t value) {
-    uint32_t masked = addr & g_mem_active.address_mask;
-    uintptr_t base = g_mem_active.active_write[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_address_mask;
+    uintptr_t base = g_active_write[masked >> MEM_PAGE_SHIFT];
     // Fast path: non-zero entry and access doesn't cross page boundary
     if (__builtin_expect(MEM_ENTRY_IS_RAM(base) && (masked & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 4, 1)) {
         STORE_BE32(MEM_ENTRY_HOST(base, masked), value);

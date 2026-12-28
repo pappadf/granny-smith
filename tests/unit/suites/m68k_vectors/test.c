@@ -177,10 +177,10 @@ static bool init_test_memory(void) {
             MEM_RAM_ENTRY((uintptr_t)(g_mem + (p << MEM_PAGE_SHIFT)) - ((uint32_t)p << MEM_PAGE_SHIFT));
         uintptr_t wadj =
             memory_write_fill((uint32_t)p, g_mem + (p << MEM_PAGE_SHIFT), adjusted, MEM_WT_SUPER | MEM_WT_USER);
-        g_mem_active.supervisor_read[p] = adjusted;
-        g_mem_active.supervisor_write[p] = wadj;
-        g_mem_active.user_read[p] = adjusted;
-        g_mem_active.user_write[p] = wadj;
+        g_supervisor_read[p] = adjusted;
+        g_supervisor_write[p] = wadj;
+        g_user_read[p] = adjusted;
+        g_user_write[p] = wadj;
     }
     return true;
 }

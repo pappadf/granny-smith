@@ -664,11 +664,11 @@ prologue, verbatim:
 address:
 
 1. Take the PC (24-bit masked on the 68000) and its bus address
-   `pc & g_mem_active.address_mask`.  The fast-path tables are sized to the mask, so a
+   `pc & g_address_mask`.  The fast-path tables are sized to the mask, so a
    stray PC above the map must not index past them.
 2. **Same page, same mapping:** if the PC is even, still in
    `[page_lo, page_lo + 4K)`, and
-   `g_mem_active.active_read[bus >> 12] + (page_lo & mask) == blk->host`, set
+   `g_active_read[bus >> 12] + (page_lo & mask) == blk->host`, set
    `cur = blk->e + (pc - page_lo)/2` and go to `top`.  No memory access.
 
    The mapping comparison matters on the 030/040.  An `RTE` or a

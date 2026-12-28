@@ -94,18 +94,18 @@ TEST(test_region_and_generation) {
 TEST(test_mark_suppresses_writes) {
     memory_map_t *mem = make_plus();
     uint8_t *host = ram_page(mem, 5);
-    ASSERT_TRUE(g_mem_active.supervisor_write[5] != 0);
-    ASSERT_TRUE(g_mem_active.user_write[5] != 0);
+    ASSERT_TRUE(g_supervisor_write[5] != 0);
+    ASSERT_TRUE(g_user_write[5] != 0);
     memory_code_page_mark(host);
     ASSERT_TRUE(memory_host_is_code(host));
     ASSERT_TRUE(memory_host_is_code(host + 100)); // any pointer into the page
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[5]);
-    ASSERT_EQ_INT(0, (int)g_mem_active.user_write[5]);
-    ASSERT_TRUE(g_mem_active.supervisor_read[5] != 0);
-    ASSERT_TRUE(g_mem_active.user_read[5] != 0);
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[5]);
+    ASSERT_EQ_INT(0, (int)g_user_write[5]);
+    ASSERT_TRUE(g_supervisor_read[5] != 0);
+    ASSERT_TRUE(g_user_read[5] != 0);
     // Neighbours untouched.
-    ASSERT_TRUE(g_mem_active.supervisor_write[4] != 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[6] != 0);
+    ASSERT_TRUE(g_supervisor_write[4] != 0);
+    ASSERT_TRUE(g_supervisor_write[6] != 0);
     memory_map_delete(mem);
 }
 
@@ -142,15 +142,15 @@ TEST(test_guest_store_invalidates) {
     reset_hook();
     uint8_t *host = ram_page(mem, 5);
     memory_code_page_mark(host);
-    g_mem_active.active_read = g_mem_active.supervisor_read;
-    g_mem_active.active_write = g_mem_active.supervisor_write;
+    g_active_read = g_supervisor_read;
+    g_active_write = g_supervisor_write;
     memory_write_uint16(0x5010, 0x4E71);
     ASSERT_EQ_INT(1, hook_calls);
     ASSERT_TRUE(hook_host == host + 0x10);
     ASSERT_EQ_INT(2, (int)hook_len);
     ASSERT_EQ_INT(0x4E71, memory_read_uint16(0x5010)); // the store landed
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[5]); // lazy install refused the write entry
-    ASSERT_TRUE(g_mem_active.supervisor_read[5] != 0);
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[5]); // lazy install refused the write entry
+    ASSERT_TRUE(g_supervisor_read[5] != 0);
     ASSERT_EQ_INT(1, (int)g_mem_code_write_count);
     // Byte and long stores too.
     memory_write_uint8(0x5FFF, 0xAA);
@@ -172,14 +172,14 @@ TEST(test_unmark_refills) {
     reset_hook();
     uint8_t *host = ram_page(mem, 7);
     memory_code_page_mark(host);
-    g_mem_active.active_read = g_mem_active.supervisor_read;
-    g_mem_active.active_write = g_mem_active.supervisor_write;
+    g_active_read = g_supervisor_read;
+    g_active_write = g_supervisor_write;
     memory_code_page_unmark(host);
     ASSERT_TRUE(!memory_host_is_code(host));
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[7]); // still zero until a store
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[7]); // still zero until a store
     memory_write_uint16(0x7000, 1);
     ASSERT_EQ_INT(0, hook_calls); // not a code page any more
-    ASSERT_TRUE(g_mem_active.supervisor_write[7] != 0); // lazily re-planted
+    ASSERT_TRUE(g_supervisor_write[7] != 0); // lazily re-planted
     memory_map_delete(mem);
 }
 
@@ -209,7 +209,7 @@ TEST(test_debug_write_reports) {
     memory_map_t *mem = make_plus();
     reset_hook();
     memory_code_page_mark(ram_page(mem, 2));
-    g_mem_active.active_write = g_mem_active.supervisor_write;
+    g_active_write = g_supervisor_write;
     ASSERT_TRUE(memory_debug_write_uint16(0x2004, 0x1234));
     ASSERT_EQ_INT(1, hook_calls);
     ASSERT_TRUE(hook_host == ram_page(mem, 2) + 4);
@@ -229,18 +229,18 @@ TEST(test_alias_mirror) {
     uint32_t page = 0x30; // $030000
     uint32_t alias = 0x130; // $130000 → same host bytes
     ASSERT_TRUE(memory_phys_page(alias)->host_rd == memory_phys_page(page)->host_rd);
-    ASSERT_TRUE(g_mem_active.supervisor_write[alias] != 0);
+    ASSERT_TRUE(g_supervisor_write[alias] != 0);
     memory_code_page_mark(memory_phys_page(page)->host_rd);
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[page]);
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[alias]);
-    ASSERT_EQ_INT(0, (int)g_mem_active.user_write[alias]);
-    g_mem_active.active_read = g_mem_active.supervisor_read;
-    g_mem_active.active_write = g_mem_active.supervisor_write;
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[page]);
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[alias]);
+    ASSERT_EQ_INT(0, (int)g_user_write[alias]);
+    g_active_read = g_supervisor_read;
+    g_active_write = g_supervisor_write;
     memory_write_uint16(0x130020, 0x6000);
     ASSERT_EQ_INT(1, hook_calls);
     ASSERT_TRUE(hook_host == memory_phys_page(page)->host_rd + 0x20);
     ASSERT_EQ_INT(0x6000, memory_read_uint16(0x030020)); // visible through the primary
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[alias]); // still suppressed
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[alias]); // still suppressed
     memory_map_delete(mem);
 }
 
@@ -258,24 +258,24 @@ TEST(test_refill_sites_honour_mark) {
     // Logical page $1000 → physical page $3 (a plain RAM page).
     memory_code_page_mark(ram + 3 * MEM_PAGE_SIZE);
     mmu_fill_soa_page(mmu, 0x1000000, 0x3000, true, true, true);
-    ASSERT_TRUE(g_mem_active.supervisor_read[0x1000] != 0);
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[0x1000]);
-    ASSERT_TRUE(g_mem_active.user_read[0x1000] != 0);
-    ASSERT_EQ_INT(0, (int)g_mem_active.user_write[0x1000]);
+    ASSERT_TRUE(g_supervisor_read[0x1000] != 0);
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[0x1000]);
+    ASSERT_TRUE(g_user_read[0x1000] != 0);
+    ASSERT_EQ_INT(0, (int)g_user_write[0x1000]);
     // An unmarked physical page fills both.
     mmu_fill_soa_page(mmu, 0x1001000, 0x4000, true, true, true);
-    ASSERT_TRUE(g_mem_active.supervisor_write[0x1001] != 0);
+    ASSERT_TRUE(g_supervisor_write[0x1001] != 0);
     // Unmark → the next fill plants the write entry again.
     memory_code_page_unmark(ram + 3 * MEM_PAGE_SIZE);
     mmu_fill_soa_page(mmu, 0x1000000, 0x3000, true, true, true);
-    ASSERT_TRUE(g_mem_active.supervisor_write[0x1000] != 0);
+    ASSERT_TRUE(g_supervisor_write[0x1000] != 0);
     // Identity rebuild after a logpoint round trip (MMU off) declines too.
     mmu->enabled = false;
     memory_code_page_mark(ram + 9 * MEM_PAGE_SIZE);
     memory_logpoint_install(9, 9);
     memory_logpoint_uninstall(9, 9); // rebuild_soa_page(9)
-    ASSERT_TRUE(g_mem_active.supervisor_read[9] != 0);
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[9]);
+    ASSERT_TRUE(g_supervisor_read[9] != 0);
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[9]);
     g_mmu = NULL;
     mmu_delete(mmu);
     memory_map_delete(mem);
@@ -293,15 +293,15 @@ TEST(test_mmu_slow_write_lands) {
     // Transparent translation of the whole space (TT0: all addresses, any FC).
     mmu->tt0 = 0x00FF8143u; // RWM = 1: both directions
     mmu->enabled = true;
-    g_mem_active.active_read = g_mem_active.supervisor_read;
-    g_mem_active.active_write = g_mem_active.supervisor_write;
+    g_active_read = g_supervisor_read;
+    g_active_write = g_supervisor_write;
     reset_hook();
     memory_code_page_mark(ram + 0x20 * MEM_PAGE_SIZE);
     memory_write_uint32(0x20010, 0xCAFEBABE);
     ASSERT_EQ_INT(1, hook_calls);
     ASSERT_TRUE(hook_host == ram + 0x20 * MEM_PAGE_SIZE + 0x10);
     ASSERT_EQ_INT((int)0xCAFEBABE, (int)LOAD_BE32(ram + 0x20010));
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[0x20]);
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[0x20]);
     mmu->enabled = false;
     g_mmu = NULL;
     mmu_delete(mmu);
@@ -351,15 +351,15 @@ TEST(test_read_only_fill_drops_refused_record) {
     // The overlay maps a ROM page there read-only.
     ov.armed = true;
     memory_decode_changed(mem, 0x20000, MEM_PAGE_SIZE);
-    ASSERT_EQ_INT(0, (int)g_mem_active.supervisor_write[0x20]);
-    ASSERT_EQ_INT(0, (int)g_mem_active.user_write[0x20]);
+    ASSERT_EQ_INT(0, (int)g_supervisor_write[0x20]);
+    ASSERT_EQ_INT(0, (int)g_user_write[0x20]);
     ASSERT_TRUE(!memory_write_refused(0x20, true));
     ASSERT_TRUE(!memory_write_refused(0x20, false));
     // A store under the MMU (transparent translation) leaves the ROM alone.
     mmu->tt0 = 0x00FF8143u; // RWM = 1: both directions
     mmu->enabled = true;
-    g_mem_active.active_read = g_mem_active.supervisor_read;
-    g_mem_active.active_write = g_mem_active.supervisor_write;
+    g_active_read = g_supervisor_read;
+    g_active_write = g_supervisor_write;
     uint32_t rom_word = LOAD_BE32(rom + 0x10);
     memory_write_uint32(0x20010, ~rom_word);
     ASSERT_TRUE(LOAD_BE32(rom + 0x10) == rom_word);

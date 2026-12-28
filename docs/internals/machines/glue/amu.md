@@ -64,7 +64,7 @@ granularity, so it is modelled as the AMU's own decode: a level-2 claim of
 `$800000`–`$FFFFFF` (`amu_claim`, from the memory-layout tail) with a
 `cpu_decode`:
 
-- In 24-bit mode the `cpu_decode` narrows `g_mem_active.address_mask`, which every
+- In 24-bit mode the `cpu_decode` narrows `g_address_mask`, which every
   guest access is reduced by before the page lookup, to `$00FFFFFF` — the
   AMU ignoring LA31–LA24 — and makes the six slot megabytes
   (`$900000`–`$EFFFFF`) the bus-error window, so an empty slot still times
@@ -136,5 +136,5 @@ row reaches the Finder and the About box ("Macintosh II" under 7.1).
 ## 8. See also
 
 - [cpu_68020.md](../../core/cpu/cpu_68020.md) — the 68020 core and the MC68851
-- [memory.md](../../core/memory/memory.md) — the page table, `g_mem_active.address_mask`
+- [memory.md](../../core/memory/memory.md) — the page table, `g_address_mask`
 - [reference/machines/glue/glue.md](../../../reference/machines/glue/glue.md) — the family

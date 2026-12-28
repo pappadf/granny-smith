@@ -626,7 +626,7 @@ void mmu_attach_mmu040(mmu_state_t *mmu, struct mmu040_state *m040) {
 static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bool fill_super, bool fill_user,
                                bool fill_read, bool writable) {
     uint32_t page_index = logical_page >> MEM_PAGE_SHIFT;
-    if (page_index >= g_mem_active.page_count)
+    if (page_index >= g_page_count)
         return;
 
     // Memory logpoints force the slow path (memory.md, Memory logpoints).  The
@@ -635,27 +635,27 @@ static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bo
     uint32_t phys_index = physical_page >> MEM_PAGE_SHIFT;
     if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[page_index])
         return;
-    if (g_mem_active.logpoint_phys_page_count && phys_index < g_mem_active.page_count &&
+    if (g_mem_active.logpoint_phys_page_count && phys_index < g_page_count &&
         g_mem_active.logpoint_phys_page_count[phys_index])
         return;
 
     bool host_writable;
     uint8_t *host_ptr = phys_resolve(physical_page, &host_writable);
     if (!host_ptr) {
-        const mem_dev_desc_t *d = phys_index < g_mem_active.page_count ? memory_dev_desc_for_page(phys_index) : NULL;
+        const mem_dev_desc_t *d = phys_index < g_page_count ? memory_dev_desc_for_page(phys_index) : NULL;
         if (!d)
             return; // unmapped physical address — leave SoA entry as zero
         if (fill_super) {
             if (fill_read)
-                memory_dev_entry_install(g_mem_active.supervisor_read, page_index, d);
+                memory_dev_entry_install(g_supervisor_read, page_index, d);
             if (writable)
-                memory_dev_entry_install(g_mem_active.supervisor_write, page_index, d);
+                memory_dev_entry_install(g_supervisor_write, page_index, d);
         }
         if (fill_user) {
             if (fill_read)
-                memory_dev_entry_install(g_mem_active.user_read, page_index, d);
+                memory_dev_entry_install(g_user_read, page_index, d);
             if (writable)
-                memory_dev_entry_install(g_mem_active.user_write, page_index, d);
+                memory_dev_entry_install(g_user_write, page_index, d);
         }
         tlb_track_page(page_index);
         return;
@@ -669,16 +669,16 @@ static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bo
         host_writable ? ((fill_super ? MEM_WT_SUPER : 0u) | (fill_user ? MEM_WT_USER : 0u)) : 0u); // 0 on a code page
 
     if (fill_super) {
-        if (g_mem_active.supervisor_read && fill_read)
-            g_mem_active.supervisor_read[page_index] = adjusted;
-        if (g_mem_active.supervisor_write && host_writable)
-            g_mem_active.supervisor_write[page_index] = wadj;
+        if (g_supervisor_read && fill_read)
+            g_supervisor_read[page_index] = adjusted;
+        if (g_supervisor_write && host_writable)
+            g_supervisor_write[page_index] = wadj;
     }
     if (fill_user) {
-        if (g_mem_active.user_read && fill_read)
-            g_mem_active.user_read[page_index] = adjusted;
-        if (g_mem_active.user_write && host_writable)
-            g_mem_active.user_write[page_index] = wadj;
+        if (g_user_read && fill_read)
+            g_user_read[page_index] = adjusted;
+        if (g_user_write && host_writable)
+            g_user_write[page_index] = wadj;
     }
     // Track after the stores: the entry is on the list exactly when it is
     // populated, so the next invalidation zeroes it (or, past the tracker's
@@ -732,7 +732,7 @@ void mmu_invalidate_tlb(mmu_state_t *mmu) {
     // When the MMU is disabled, host-backed pages (RAM/ROM/VRAM) are
     // installed lazily on first access by the memory.c slow path via
     // rebuild_soa_page. An eager repopulate here would be a linear scan of
-    // all g_mem_active.page_count AoS slots (32 MB for SE/30) to find ~1500 host-backed
+    // all g_page_count AoS slots (32 MB for SE/30) to find ~1500 host-backed
     // pages, and that scan dominates SE/30 boot (37% of CPU time). See
     // docs/notes/2026-06-23-mmu-tlb-invalidate-perf.md.
 }
@@ -790,8 +790,8 @@ static bool mmu_handle_fault_internal(mmu_state_t *mmu, uint32_t logical_addr, b
         // pseudo-slots like slot $F.  Writes are always silently dropped.
         if (!write) {
             uint32_t page_index = emu_page >> MEM_PAGE_SHIFT;
-            if (page_index < g_mem_active.page_count && g_mem_active.supervisor_read &&
-                g_mem_active.supervisor_read[page_index] == 0 && memory_addr_faults_when_unmapped(logical_addr)) {
+            if (page_index < g_page_count && g_supervisor_read && g_supervisor_read[page_index] == 0 &&
+                memory_addr_faults_when_unmapped(logical_addr)) {
                 // TT + unmapped physical = plain bus timeout; ROM handlers
                 // expect skip semantics (Format $A).
                 g_bus_error_is_pmmu = false;

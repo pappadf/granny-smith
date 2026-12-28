@@ -5,7 +5,7 @@
 // `debug.find.*` memory search: debug.find.str / debug.find.bytes /
 // debug.find.word / debug.find.long return the complete VK_LIST of match addresses
 // (empty list = not found); optional start/end arguments bound the
-// scan, defaulting to the whole address space (g_mem_active.address_mask).
+// scan, defaulting to the whole address space (g_address_mask).
 
 #include "addr_format.h"
 #include "debug.h"
@@ -103,10 +103,10 @@ static value_t scan_memory_list(uint32_t start, uint32_t end_incl, const uint8_t
 
 // Decode the optional start/end argument pair shared by every method:
 // argv[i0] = start (default 0), argv[i0+1] = end inclusive (default
-// g_mem_active.address_mask). A VK_NONE hole means "not given".
+// g_address_mask). A VK_NONE hole means "not given".
 static bool find_range_args(int argc, const value_t *argv, int i0, uint32_t *start_out, uint32_t *end_out) {
     *start_out = 0;
-    *end_out = g_mem_active.address_mask;
+    *end_out = g_address_mask;
     if (argc > i0 && argv[i0].kind != VK_NONE) {
         bool ok = false;
         uint64_t s = val_as_u64(&argv[i0], &ok);

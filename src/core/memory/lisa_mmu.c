@@ -924,10 +924,9 @@ static inline void lisa_logpoint_notify(uint32_t addr, unsigned size, uint32_t v
     if (!g_mem_logpoint_hook)
         return;
     uint32_t page = (addr & 0x00FFFFFFu) >> MEM_PAGE_SHIFT;
-    bool logical =
-        g_mem_active.logpoint_page_count && page < g_mem_active.page_count && g_mem_active.logpoint_page_count[page];
+    bool logical = g_mem_active.logpoint_page_count && page < g_page_count && g_mem_active.logpoint_page_count[page];
     uint32_t ppage = r->phys >> MEM_PAGE_SHIFT;
-    bool physical = r->route == L_RAM && g_mem_active.logpoint_phys_page_count && ppage < g_mem_active.page_count &&
+    bool physical = r->route == L_RAM && g_mem_active.logpoint_phys_page_count && ppage < g_page_count &&
                     g_mem_active.logpoint_phys_page_count[ppage];
     if (logical || physical)
         g_mem_logpoint_hook(addr, size, value, is_write);

@@ -844,8 +844,8 @@ static inline __attribute__((always_inline)) bool conditional_test(cpu_t *restri
 // the decoders re-derive it from cpu->supervisor where state may have moved
 // outside those paths (sprint entry, after delivering a deferred bus error).
 static inline void cpu_select_soa(bool supervisor) {
-    g_mem_active.active_read = supervisor ? g_mem_active.supervisor_read : g_mem_active.user_read;
-    g_mem_active.active_write = supervisor ? g_mem_active.supervisor_write : g_mem_active.user_write;
+    g_active_read = supervisor ? g_supervisor_read : g_user_read;
+    g_active_write = supervisor ? g_supervisor_write : g_user_write;
 }
 
 // Enter supervisor mode for exception processing.  The frame goes on the
@@ -1447,7 +1447,7 @@ static inline void write_sr_state(cpu_t *restrict cpu, uint16_t sr) {
         cpu->trace = ((sr >> 15) & 1) << 1;
         // Repoint the SoA active tables on a supervisor-bit change (e.g. RTE back
         // to user, or MOVE/ANDI to SR).  The Lisa segment MMU keys the active
-        // translation context off whether g_mem_active.active_read is the supervisor table
+        // translation context off whether g_active_read is the supervisor table
         // (supervisor mode forces context 0) or the user table (use the latched
         // process context).  The 68030 path switches these above.  Without the
         // switch, user code resumed after an RTE keeps running through the
@@ -1622,8 +1622,8 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
     // line-F opcode on a page that merely has no SoA fast-path entry (a page
     // covered by a memory logpoint, say) is a real line-F exception.
     uint32_t fetch_page = cpu->instruction_pc >> MEM_PAGE_SHIFT;
-    if (__builtin_expect(opcode == 0xFFFF && g_mem_active.active_read && fetch_page < g_mem_active.page_count &&
-                             !MEM_ENTRY_IS_RAM(g_mem_active.active_read[fetch_page]),
+    if (__builtin_expect(opcode == 0xFFFF && g_active_read && fetch_page < g_page_count &&
+                             !MEM_ENTRY_IS_RAM(g_active_read[fetch_page]),
                          0)) {
         // Instruction page has no RAM entry (none, or a device's) — fetch
         // returned $FF from unmapped physical memory.  Treat as bus error

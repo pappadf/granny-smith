@@ -50,15 +50,15 @@ void mmu040_invalidate_tlb(mmu040_state_t *mmu) {
         return;
     }
     memory_write_refused_reset();
-    size_t sz = (size_t)g_mem_active.page_count * sizeof(uintptr_t);
-    if (g_mem_active.supervisor_read)
-        memset(g_mem_active.supervisor_read, 0, sz);
-    if (g_mem_active.supervisor_write)
-        memset(g_mem_active.supervisor_write, 0, sz);
-    if (g_mem_active.user_read)
-        memset(g_mem_active.user_read, 0, sz);
-    if (g_mem_active.user_write)
-        memset(g_mem_active.user_write, 0, sz);
+    size_t sz = (size_t)g_page_count * sizeof(uintptr_t);
+    if (g_supervisor_read)
+        memset(g_supervisor_read, 0, sz);
+    if (g_supervisor_write)
+        memset(g_supervisor_write, 0, sz);
+    if (g_user_read)
+        memset(g_user_read, 0, sz);
+    if (g_user_write)
+        memset(g_user_write, 0, sz);
 }
 
 // MOVEC to TC: only E (bit 15) and P (bit 14) are implemented bits.  The
@@ -357,12 +357,12 @@ static m040_walk_result_t m040_walk(mmu040_state_t *mmu, struct mmu_state *bus, 
 // stay; only reads are priced.
 static void mmu040_uncached_read_page(uint32_t emu_page, uint32_t phys_page) {
     uint32_t page_index = emu_page >> MEM_PAGE_SHIFT;
-    if (!g_uncached_read_cycles || page_index >= g_mem_active.page_count || !memory_phys_host(phys_page, NULL))
+    if (!g_uncached_read_cycles || page_index >= g_page_count || !memory_phys_host(phys_page, NULL))
         return;
-    if (g_mem_active.supervisor_read)
-        g_mem_active.supervisor_read[page_index] = 0;
-    if (g_mem_active.user_read)
-        g_mem_active.user_read[page_index] = 0;
+    if (g_supervisor_read)
+        g_supervisor_read[page_index] = 0;
+    if (g_user_read)
+        g_user_read[page_index] = 0;
 }
 
 bool mmu040_handle_fault(struct mmu_state *bus, uint32_t logical_addr, bool write, bool supervisor) {
@@ -388,8 +388,8 @@ bool mmu040_handle_fault(struct mmu_state *bus, uint32_t logical_addr, bool writ
         // window on reads; silent otherwise (same policy as the PMMU path).
         if (!write) {
             uint32_t page_index = emu_page >> MEM_PAGE_SHIFT;
-            if (page_index < g_mem_active.page_count && g_mem_active.supervisor_read &&
-                g_mem_active.supervisor_read[page_index] == 0 && memory_addr_faults_when_unmapped(logical_addr)) {
+            if (page_index < g_page_count && g_supervisor_read && g_supervisor_read[page_index] == 0 &&
+                memory_addr_faults_when_unmapped(logical_addr)) {
                 g_bus_error_is_pmmu = false; // bus timeout: skip semantics
                 return false;
             }

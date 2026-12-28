@@ -31,8 +31,8 @@ TEST(test_24bit_init) {
     memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
-    ASSERT_EQ_INT((int)0x00FFFFFFUL, (int)g_mem_active.address_mask);
-    ASSERT_EQ_INT(1 << (24 - 12), g_mem_active.page_count); // 4096 pages
+    ASSERT_EQ_INT((int)0x00FFFFFFUL, (int)g_address_mask);
+    ASSERT_EQ_INT(1 << (24 - 12), g_page_count); // 4096 pages
     ASSERT_TRUE(memory_phys_page(0) != NULL);
     cleanup(mem);
 }
@@ -42,9 +42,9 @@ TEST(test_32bit_init) {
     memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
-    ASSERT_EQ_INT((int)0xFFFFFFFFUL, (int)g_mem_active.address_mask);
+    ASSERT_EQ_INT((int)0xFFFFFFFFUL, (int)g_address_mask);
     // 1M pages for 32-bit space (2^20)
-    ASSERT_EQ_INT(1 << (32 - 12), g_mem_active.page_count);
+    ASSERT_EQ_INT(1 << (32 - 12), g_page_count);
     ASSERT_TRUE(memory_phys_page(0) != NULL);
     cleanup(mem);
 }
@@ -118,7 +118,7 @@ TEST(test_delete_clears_globals) {
     memory_map_delete(mem);
 
     ASSERT_TRUE(memory_phys_page(0) == NULL);
-    ASSERT_EQ_INT(0, g_mem_active.page_count);
+    ASSERT_EQ_INT(0, g_page_count);
 }
 
 // The bus-error window belongs to the map that was built with it: a board
@@ -282,17 +282,17 @@ TEST(claims_cpu_decode) {
                                         .resolve = toy_resolve_none,
                                         .cpu_decode = toy_cpu_decode,
                                         .name = "mode"});
-    ASSERT_EQ_INT(0x000FFFFF, (int)g_mem_active.address_mask); // read at registration
+    ASSERT_EQ_INT(0x000FFFFF, (int)g_address_mask); // read at registration
     ASSERT_TRUE(memory_addr_faults_when_unmapped(0x00090000u));
     ASSERT_TRUE(!memory_addr_faults_when_unmapped(0x00F00000u));
     s_narrow = false;
     memory_cpu_decode_changed(mem);
-    ASSERT_EQ_INT(0x00FFFFFF, (int)g_mem_active.address_mask); // the board's span and window again
+    ASSERT_EQ_INT(0x00FFFFFF, (int)g_address_mask); // the board's span and window again
     ASSERT_TRUE(!memory_addr_faults_when_unmapped(0x00090000u));
     ASSERT_TRUE(memory_addr_faults_when_unmapped(0x00F00000u));
     s_narrow = true;
     memory_decode_changed(mem, 0x800000, 0x1000); // a decode change reads it too
-    ASSERT_EQ_INT(0x000FFFFF, (int)g_mem_active.address_mask);
+    ASSERT_EQ_INT(0x000FFFFF, (int)g_address_mask);
     cleanup(mem);
 }
 

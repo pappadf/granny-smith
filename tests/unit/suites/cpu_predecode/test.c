@@ -68,7 +68,7 @@ static void run(uint32_t n, uint32_t budget) {
 
 // The block for a RAM page, if the pool holds one (NULL otherwise).
 static pd_block_t *block_of(uint32_t page) {
-    uintptr_t base = g_mem_active.supervisor_read[page];
+    uintptr_t base = g_supervisor_read[page];
     if (!base)
         return NULL;
     return predecode_lookup((uint8_t *)(base + (page << MEM_PAGE_SHIFT)), page << MEM_PAGE_SHIFT, PD_ARCH_68K);
@@ -282,7 +282,7 @@ TEST(test_host_written) {
     reset_cpu(0x6000);
     run(10, 10);
     ASSERT_EQ_INT(3, (int)cpu_get_dn(CPU, 0));
-    uint8_t *host = MEM_ENTRY_HOST(g_mem_active.supervisor_read[6], 0x6000);
+    uint8_t *host = MEM_ENTRY_HOST(g_supervisor_read[6], 0x6000);
     uint8_t patch[2] = {0x70, 0x04}; // MOVEQ #4,D0
     memory_host_written(host, 2);
     memcpy(host, patch, 2);

@@ -85,6 +85,14 @@ static inline page_entry_t *pt(uint32_t page) {
 // selected: an address mask of 0 means "pre-init, do not use"; SoA entries are
 // RAM (adjusted base | 1), a device page's descriptor, or zero (slow path).
 mem_active_t g_mem_active;
+uint32_t g_address_mask = 0;
+uint32_t g_page_count = 0;
+uintptr_t *g_supervisor_read = NULL;
+uintptr_t *g_supervisor_write = NULL;
+uintptr_t *g_user_read = NULL;
+uintptr_t *g_user_write = NULL;
+uintptr_t *g_active_read = NULL; // the pair the CPU accesses through (memory.h)
+uintptr_t *g_active_write = NULL;
 uintptr_t *g_mem_extra_write = NULL;
 
 // Deferred bus error signal: set by slow paths on unmapped MMU accesses.
@@ -227,7 +235,7 @@ typedef struct memory {
     page_entry_t *page_table;
     int page_count;
     uint32_t address_mask; // the address space the page table spans (fixed)
-    // The CPU's address decode, aliased by g_mem_active.address_mask while selected:
+    // The CPU's address decode, aliased by g_address_mask while selected:
     // address_mask unless an owner's cpu_decode narrowed it.
     uint32_t cpu_address_mask;
     uintptr_t *supervisor_read, *supervisor_write, *user_read, *user_write;
@@ -303,7 +311,7 @@ typedef struct memory {
 // Page Table Slow Paths
 // ============================================================================
 // The slow path is entered when the SoA fast-path entry is zero.
-// Addresses arriving here are already masked by g_mem_active.address_mask.
+// Addresses arriving here are already masked by g_address_mask.
 // Dispatch order: device I/O (via page_entry_t) → MMU TLB handling via
 // mmu_handle_fault(...) and deferred bus error signaling → unmapped (return $FF).
 
@@ -346,7 +354,7 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
     uint32_t phys_addr = addr;
 
     if (g_mmu && g_mmu->enabled) {
-        bool supervisor = (g_mem_active.active_write == g_mem_active.supervisor_write);
+        bool supervisor = (g_active_write == g_supervisor_write);
         phys_addr = mmu_translate_debug(g_mmu, addr, supervisor);
     } else if (logical_watched && g_mem_active.logical_xlate) {
         // A logically-watched page reaches here with its LOGICAL address
@@ -361,7 +369,7 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
     // MMU-translated, PPC-translated, or the address itself (which IS
     // physical when a PPC slow translation already rewrote it, and equals
     // logical on MMU-less machines).
-    if (g_mem_active.logpoint_phys_page_count && (phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_mem_active.page_count &&
+    if (g_mem_active.logpoint_phys_page_count && (phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_page_count &&
         g_mem_active.logpoint_phys_page_count[phys_addr >> MEM_PAGE_SHIFT])
         phys_watched = true;
 
@@ -379,7 +387,7 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
         uint8_t *base = memory_phys_host(phys_addr & ~(uint32_t)MEM_PAGE_MASK, NULL);
         *host_out = base ? base + (phys_addr & MEM_PAGE_MASK) : NULL;
         *writable_out = base ? memory_phys_writable(phys_addr) : false;
-    } else if ((phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_mem_active.page_count) {
+    } else if ((phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_page_count) {
         // No 68K MMU: phys_addr is the identity address or the PPC
         // translation from above — dispatch on ITS page entry.
         // The side the access takes: a split page reads one host page and
@@ -554,7 +562,7 @@ bool memory_bus_error_latch(uint32_t addr, bool is_read, bool supervisor, unsign
 }
 
 void memory_signal_bus_error(uint32_t addr, bool write) {
-    if (memory_bus_error_latch(addr, !write, g_mem_active.active_read == g_mem_active.supervisor_read, 0))
+    if (memory_bus_error_latch(addr, !write, g_active_read == g_supervisor_read, 0))
         g_bus_error_is_pmmu = false; // a plain bus timeout, not a descriptor fix-up
 }
 
@@ -629,7 +637,7 @@ static bool dev_desc_resolve(uint32_t ppage, mem_dev_desc_t *d) {
 
 const mem_dev_desc_t *memory_dev_desc_for_page(uint32_t ppage) {
     memory_map_t *m = s_installed_map;
-    if (!m || ppage >= g_mem_active.page_count || !s_page_table || !pt(ppage)->dev)
+    if (!m || ppage >= g_page_count || !s_page_table || !pt(ppage)->dev)
         return NULL;
     if (!m->dev_desc) {
         m->dev_desc = calloc(m->page_count, sizeof *m->dev_desc);
@@ -678,7 +686,7 @@ static void dev_inst_compact(memory_map_t *m) {
 
 void memory_dev_entry_install(uintptr_t *table, uint32_t page, const mem_dev_desc_t *d) {
     memory_map_t *m = s_installed_map;
-    if (!m || !table || !d || page >= g_mem_active.page_count)
+    if (!m || !table || !d || page >= g_page_count)
         return;
     GS_ASSERTF(m->dev_desc && d->ppage < (uint32_t)m->page_count && m->dev_desc[d->ppage] == d && d->valid,
                "device entry for page %u is not a live descriptor of the selected map", page);
@@ -792,8 +800,8 @@ static void chunk_expand(uint32_t c) {
     if (!s_unres_chunk || s_unres_chunk[c] != 2)
         return;
     uint32_t first = c << UNRES_CHUNK_SHIFT, end = first + (1u << UNRES_CHUNK_SHIFT);
-    if (end > g_mem_active.page_count)
-        end = g_mem_active.page_count;
+    if (end > g_page_count)
+        end = g_page_count;
     for (uint32_t p = first; p < end; p++) {
         memset(&s_page_table[p], 0, sizeof s_page_table[p]);
         s_page_table[p].unresolved = 1;
@@ -974,7 +982,7 @@ void memory_decode_changed(memory_map_t *m, uint32_t base, uint32_t size) {
 }
 
 page_entry_t *memory_phys_page(uint32_t page) {
-    return (s_page_table && page < g_mem_active.page_count) ? pt(page) : NULL;
+    return (s_page_table && page < g_page_count) ? pt(page) : NULL;
 }
 
 // === Physical host memory through the page table =============================
@@ -1052,7 +1060,7 @@ bool memory_phys_write32(uint32_t phys, uint32_t value) {
 
 // A table's device entry must be a live descriptor of the selected map.
 #define DEV_DESC_ASSERT_LIVE(d, addr)                                                                                  \
-    GS_ASSERTF(s_installed_map && s_installed_map->dev_desc && (d)->ppage < g_mem_active.page_count &&                 \
+    GS_ASSERTF(s_installed_map && s_installed_map->dev_desc && (d)->ppage < g_page_count &&                            \
                    s_installed_map->dev_desc[(d)->ppage] == (d) && (d)->valid && (d)->gen == s_installed_map->dev_gen, \
                "stale device entry at $%08X", (addr))
 
@@ -1114,7 +1122,7 @@ static inline void dev_desc_write(const mem_dev_desc_t *d, uint32_t addr, uint32
 static void line_write(mem_line_t *l) {
     l->dirty = 0;
     uint32_t ppage = l->phys >> MEM_PAGE_SHIFT;
-    if (ppage >= g_mem_active.page_count || !s_page_table)
+    if (ppage >= g_page_count || !s_page_table)
         return;
     const mem_dev_desc_t *d = memory_dev_desc_for_page(ppage);
     page_entry_t pe;
@@ -1250,8 +1258,8 @@ static inline void dev_phys_install(uint32_t page) {
     const mem_dev_desc_t *d = memory_dev_desc_for_page(page);
     if (!d)
         return;
-    memory_dev_entry_install(g_mem_active.supervisor_read, page, d);
-    memory_dev_entry_install(g_mem_active.supervisor_write, page, d);
+    memory_dev_entry_install(g_supervisor_read, page, d);
+    memory_dev_entry_install(g_supervisor_write, page, d);
 }
 
 // A RAM page a memory logpoint keeps on the slow path: the access through
@@ -1268,11 +1276,11 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     PD_PROF_SLOW();
     g_mem_slowpath_hist[MEM_SLOWPATH_BUCKET(addr)]++;
 
-    const bool supervisor = g_mem_active.active_read == g_mem_active.supervisor_read;
+    const bool supervisor = g_active_read == g_supervisor_read;
 
     // A device page planted in the table: dispatch straight to its handler.
-    if (g_mem_active.active_read && (addr >> MEM_PAGE_SHIFT) < g_mem_active.page_count) {
-        uintptr_t e = g_mem_active.active_read[addr >> MEM_PAGE_SHIFT];
+    if (g_active_read && (addr >> MEM_PAGE_SHIFT) < g_page_count) {
+        uintptr_t e = g_active_read[addr >> MEM_PAGE_SHIFT];
         if (e && !MEM_ENTRY_IS_RAM(e) && ((size == 1) || ((addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size)))
             return dev_desc_read((const mem_dev_desc_t *)e, addr, size);
     }
@@ -1329,7 +1337,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
         if (pe->dev && mmu_check_tt(g_mmu, addr, false, supervisor))
             return dev_read_n(pe, addr, addr - pe->base_addr, size);
         if (mmu_handle_fault(g_mmu, addr, false, supervisor)) {
-            uintptr_t base = g_mem_active.active_read[addr >> MEM_PAGE_SHIFT];
+            uintptr_t base = g_active_read[addr >> MEM_PAGE_SHIFT];
             if (MEM_ENTRY_IS_RAM(base))
                 return load_be_n(MEM_ENTRY_HOST(base, addr), size);
             if (base) // the walk planted the physical page's device
@@ -1338,7 +1346,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
             // logpointed.  Translate and dispatch on the PHYSICAL entry.
             uint32_t phys = mmu_translate_debug(g_mmu, addr, supervisor);
             uint32_t phys_page = phys >> MEM_PAGE_SHIFT;
-            if (phys_page < g_mem_active.page_count) {
+            if (phys_page < g_page_count) {
                 page_entry_t *phys_pe = pt(phys_page);
                 if (phys_pe->dev)
                     return dev_read_n(phys_pe, addr, phys - phys_pe->base_addr, size);
@@ -1388,8 +1396,8 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     // Real hardware splits too -- MC68030UM Table 7-6 gives a misaligned long
     // two or more bus cycles -- and each half re-enters here in-page.
     uint32_t hi = size == 2 ? memory_read_uint8(addr) : memory_read_uint16(addr);
-    uint32_t lo = size == 2 ? memory_read_uint8((addr + 1) & g_mem_active.address_mask)
-                            : memory_read_uint16((addr + 2) & g_mem_active.address_mask);
+    uint32_t lo =
+        size == 2 ? memory_read_uint8((addr + 1) & g_address_mask) : memory_read_uint16((addr + 2) & g_address_mask);
     return (hi << (size * 4)) | lo;
 }
 
@@ -1461,8 +1469,8 @@ static inline void debug_dev_write(const page_entry_t *pe, uint32_t phys, unsign
 // thin wrappers.  An access that straddles a page splits into two halves
 // (a long into two words, a word into two bytes), each re-entering here.
 static uint32_t debug_read_n(uint32_t addr, unsigned size) {
-    addr &= g_mem_active.address_mask;
-    bool super = g_mem_active.active_read == g_mem_active.supervisor_read;
+    addr &= g_address_mask;
+    bool super = g_active_read == g_supervisor_read;
     if (__builtin_expect(s_mem_bus != NULL, 0))
         return s_mem_bus->debug_read(s_mem_bus_ctx, addr, size, super);
     uint32_t ones = size == 4 ? 0xFFFFFFFFu : (1u << (size * 8)) - 1; // the unmapped sentinel
@@ -1472,7 +1480,7 @@ static uint32_t debug_read_n(uint32_t addr, unsigned size) {
         if (g_mmu && g_mmu->enabled && !mmu_translate_checked(g_mmu, addr, super, &phys))
             return ones;
         uint32_t page = phys >> MEM_PAGE_SHIFT;
-        if (page < g_mem_active.page_count) {
+        if (page < g_page_count) {
             page_entry_t *pe = pt(page);
             if (pe->host_rd) {
                 const uint8_t *hp = pe->host_rd + (phys & MEM_PAGE_MASK);
@@ -1516,7 +1524,7 @@ uint32_t memory_debug_read_phys(uint32_t phys, unsigned size, bool *ok) {
     for (unsigned i = 0; i < size; i++) { // byte-wise: an access may straddle pages
         uint32_t a = phys + i;
         uint32_t page = a >> MEM_PAGE_SHIFT;
-        if (page >= g_mem_active.page_count)
+        if (page >= g_page_count)
             return 0;
         page_entry_t *pe = pt(page);
         uint8_t b;
@@ -1541,7 +1549,7 @@ uint32_t memory_debug_read_phys(uint32_t phys, unsigned size, bool *ok) {
 // contiguous-RAM case.  Never faults the guest.
 void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len) {
     while (len) {
-        uint32_t a = addr & g_mem_active.address_mask;
+        uint32_t a = addr & g_address_mask;
         uint32_t off = a & MEM_PAGE_MASK;
         uint32_t chunk = MEM_PAGE_SIZE - off; // stay within one page per iteration
         if (chunk > len)
@@ -1552,10 +1560,10 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len) {
         if (__builtin_expect(s_mem_bus == NULL, 1)) {
             uint32_t phys = a;
             bool ok = !(g_mmu && g_mmu->enabled) ||
-                      mmu_translate_checked(g_mmu, a, g_mem_active.active_read == g_mem_active.supervisor_read, &phys);
+                      mmu_translate_checked(g_mmu, a, g_active_read == g_supervisor_read, &phys);
             if (ok) {
                 uint32_t page = phys >> MEM_PAGE_SHIFT;
-                if (page < g_mem_active.page_count) {
+                if (page < g_page_count) {
                     page_entry_t *pe = pt(page);
                     if (pe->host_rd && !pe->dev) {
                         memcpy(dst, pe->host_rd + (phys & MEM_PAGE_MASK), chunk);
@@ -1585,8 +1593,8 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len) {
 // One size-generic body, like debug_read_n; a straddling write splits into
 // two halves and succeeds only if both land.
 static bool debug_write_n(uint32_t addr, unsigned size, uint32_t value) {
-    addr &= g_mem_active.address_mask;
-    bool super = g_mem_active.active_write == g_mem_active.supervisor_write;
+    addr &= g_address_mask;
+    bool super = g_active_write == g_supervisor_write;
     if (__builtin_expect(s_mem_bus != NULL, 0))
         return s_mem_bus->debug_write(s_mem_bus_ctx, addr, size, super, value);
     if ((addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size) {
@@ -1594,7 +1602,7 @@ static bool debug_write_n(uint32_t addr, unsigned size, uint32_t value) {
         if (g_mmu && g_mmu->enabled && !mmu_translate_checked(g_mmu, addr, super, &phys))
             return false;
         uint32_t page = phys >> MEM_PAGE_SHIFT;
-        if (page < g_mem_active.page_count) {
+        if (page < g_page_count) {
             page_entry_t *pe = pt(page);
             if (pe->host_rd || pe->host_wr) {
                 if (!pe->host_wr)
@@ -1640,7 +1648,7 @@ bool memory_debug_write_phys(uint32_t phys, unsigned size, uint32_t value) {
         return a && b;
     }
     uint32_t page = phys >> MEM_PAGE_SHIFT;
-    if (page >= g_mem_active.page_count)
+    if (page >= g_page_count)
         return false;
     page_entry_t *pe = pt(page);
     if (pe->host_rd || pe->host_wr) {
@@ -1717,11 +1725,11 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
     PD_PROF_SLOW();
     g_mem_slowpath_hist[MEM_SLOWPATH_BUCKET(addr)]++;
 
-    const bool supervisor = g_mem_active.active_write == g_mem_active.supervisor_write;
+    const bool supervisor = g_active_write == g_supervisor_write;
 
     // A device page planted in the table: dispatch straight to its handler.
-    if (g_mem_active.active_write && (addr >> MEM_PAGE_SHIFT) < g_mem_active.page_count) {
-        uintptr_t e = g_mem_active.active_write[addr >> MEM_PAGE_SHIFT];
+    if (g_active_write && (addr >> MEM_PAGE_SHIFT) < g_page_count) {
+        uintptr_t e = g_active_write[addr >> MEM_PAGE_SHIFT];
         if (e && !MEM_ENTRY_IS_RAM(e) && ((size == 1) || ((addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size))) {
             dev_desc_write((const mem_dev_desc_t *)e, addr, value, size);
             return;
@@ -1787,14 +1795,14 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
         // or MMUSR change the switch run would not make (A/UX ages its
         // pages by U).  The page's read entry maps the same host bytes.
         if (memory_write_refused(page, supervisor)) {
-            uintptr_t rbase = (supervisor ? g_mem_active.supervisor_read : g_mem_active.user_read)[page];
+            uintptr_t rbase = (supervisor ? g_supervisor_read : g_user_read)[page];
             if (MEM_ENTRY_IS_RAM(rbase)) {
                 uint8_t *host = MEM_ENTRY_HOST(rbase, addr);
                 // The page left the code set since (its block was evicted or
                 // demoted): the entry the switch core holds comes back.
                 if (!memory_host_is_code(host)) {
                     memory_write_alias_note(page, host, supervisor ? MEM_WT_SUPER : MEM_WT_USER);
-                    (supervisor ? g_mem_active.supervisor_write : g_mem_active.user_write)[page] = rbase;
+                    (supervisor ? g_supervisor_write : g_user_write)[page] = rbase;
                     memory_write_refused_clear(page, supervisor ? MEM_WT_SUPER : MEM_WT_USER);
                 }
                 code_write_notify(host, size);
@@ -1803,7 +1811,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
             }
         }
         if (mmu_handle_fault(g_mmu, addr, true, supervisor)) {
-            uintptr_t base = g_mem_active.active_write[addr >> MEM_PAGE_SHIFT];
+            uintptr_t base = g_active_write[addr >> MEM_PAGE_SHIFT];
             if (MEM_ENTRY_IS_RAM(base)) {
                 store_be_n(MEM_ENTRY_HOST(base, addr), value, size);
                 return;
@@ -1816,7 +1824,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
             // by a logpoint.  Translate and dispatch on the PHYSICAL entry.
             uint32_t phys = mmu_translate_debug(g_mmu, addr, supervisor);
             uint32_t phys_page = phys >> MEM_PAGE_SHIFT;
-            if (phys_page < g_mem_active.page_count) {
+            if (phys_page < g_page_count) {
                 page_entry_t *phys_pe = pt(phys_page);
                 if (phys_pe->dev) {
                     dev_write_n(phys_pe, addr, phys - phys_pe->base_addr, value, size);
@@ -1860,10 +1868,10 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
     // Cross-page, or host memory at a page boundary: split into two halves.
     if (size == 2) {
         memory_write_uint8(addr, (uint8_t)(value >> 8));
-        memory_write_uint8((addr + 1) & g_mem_active.address_mask, (uint8_t)value);
+        memory_write_uint8((addr + 1) & g_address_mask, (uint8_t)value);
     } else {
         memory_write_uint16(addr, (uint16_t)(value >> 16));
-        memory_write_uint16((addr + 2) & g_mem_active.address_mask, (uint16_t)value);
+        memory_write_uint16((addr + 2) & g_address_mask, (uint16_t)value);
     }
 }
 
@@ -1887,8 +1895,7 @@ void memory_write_uint32_slow(uint32_t addr, uint32_t value) {
 void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) {
     while (len) {
         uint32_t page = addr >> MEM_PAGE_SHIFT;
-        uintptr_t e =
-            (g_mem_active.active_write && page < g_mem_active.page_count) ? g_mem_active.active_write[page] : 0;
+        uintptr_t e = (g_active_write && page < g_page_count) ? g_active_write[page] : 0;
         if (!e || MEM_ENTRY_IS_RAM(e)) {
             write_slow_n(addr, *bytes, 1);
             addr++;
@@ -1908,10 +1915,10 @@ void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) 
         if (!g_mem_lines && !g_mem_logpoint_hook && d->iface->write_uint8) {
             uint32_t off = addr & MEM_PAGE_MASK;
             // A write that remaps the page ends the run; the rest re-decide.
-            for (; i < chunk && g_mem_active.active_write[page] == e; i++)
+            for (; i < chunk && g_active_write[page] == e; i++)
                 d->iface->write_uint8(d->ctx, d->sub_base + ((off + i) ^ (d->lane_reverse ? 7u : 0u)), bytes[i]);
         } else {
-            for (; i < chunk && g_mem_active.active_write[page] == e; i++)
+            for (; i < chunk && g_active_write[page] == e; i++)
                 dev_desc_write(d, addr + i, bytes[i], 1);
         }
         addr += i;
@@ -1969,7 +1976,7 @@ void memory_write(unsigned int size, uint32_t addr, uint32_t value) {
 // no-ops when the page can't take a direct identity mapping (MMU enabled,
 // device page, unmapped page, or page covered by a memory logpoint).
 static void rebuild_soa_page(uint32_t p) {
-    if (p >= g_mem_active.page_count)
+    if (p >= g_page_count)
         return;
     page_entry_t *pe = pt(p);
     // MMU-mapped pages rebuild themselves via mmu_handle_fault on next access.
@@ -1985,19 +1992,19 @@ static void rebuild_soa_page(uint32_t p) {
         return;
     uint32_t guest_base = p << MEM_PAGE_SHIFT;
     uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_rd - guest_base);
-    if (g_mem_active.supervisor_read)
-        g_mem_active.supervisor_read[p] = adjusted;
-    if (g_mem_active.user_read && !g_mem_active.user_soa_reserved)
-        g_mem_active.user_read[p] = adjusted;
+    if (g_supervisor_read)
+        g_supervisor_read[p] = adjusted;
+    if (g_user_read && !g_mem_active.user_soa_reserved)
+        g_user_read[p] = adjusted;
     if (pe->host_wr) {
         uintptr_t wadjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_wr - guest_base);
         uintptr_t wadj =
             memory_write_fill(p, pe->host_wr, wadjusted,
                               MEM_WT_SUPER | (g_mem_active.user_soa_reserved ? 0u : MEM_WT_USER)); // 0 on a code page
-        if (g_mem_active.supervisor_write)
-            g_mem_active.supervisor_write[p] = wadj;
-        if (g_mem_active.user_write && !g_mem_active.user_soa_reserved)
-            g_mem_active.user_write[p] = wadj;
+        if (g_supervisor_write)
+            g_supervisor_write[p] = wadj;
+        if (g_user_write && !g_mem_active.user_soa_reserved)
+            g_user_write[p] = wadj;
     }
     tlb_track_page(p); // ensure the next mmu_invalidate_tlb zeroes this entry
 }
@@ -2018,15 +2025,15 @@ static void rebuild_soa_page(uint32_t p) {
 
 // Zero all four SoA arrays of the selected map.
 static void soa_zero_all(void) {
-    size_t sz = (size_t)g_mem_active.page_count * sizeof(uintptr_t);
-    if (g_mem_active.supervisor_read)
-        memset(g_mem_active.supervisor_read, 0, sz);
-    if (g_mem_active.supervisor_write)
-        memset(g_mem_active.supervisor_write, 0, sz);
-    if (g_mem_active.user_read)
-        memset(g_mem_active.user_read, 0, sz);
-    if (g_mem_active.user_write)
-        memset(g_mem_active.user_write, 0, sz);
+    size_t sz = (size_t)g_page_count * sizeof(uintptr_t);
+    if (g_supervisor_read)
+        memset(g_supervisor_read, 0, sz);
+    if (g_supervisor_write)
+        memset(g_supervisor_write, 0, sz);
+    if (g_user_read)
+        memset(g_user_read, 0, sz);
+    if (g_user_write)
+        memset(g_user_write, 0, sz);
 }
 
 // Start a fresh (empty, exact) list: every SoA entry is zero right now.
@@ -2060,7 +2067,7 @@ void memory_soa_invalidate(void) {
     } else {
         for (uint32_t i = 0; i < m->track_count; i++) {
             uint32_t p = m->track_page[i];
-            if (p >= g_mem_active.page_count)
+            if (p >= g_page_count)
                 continue;
             memory_soa_clear_page(p);
         }
@@ -2083,7 +2090,7 @@ void memory_logpoint_install(uint32_t start_page, uint32_t end_page) {
     if (!g_mem_active.logpoint_page_count)
         return;
     logpoints_active_adjust(+1);
-    for (uint32_t p = start_page; p <= end_page && p < g_mem_active.page_count; p++) {
+    for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
         if (g_mem_active.logpoint_page_count[p] < 0xFFFF)
             g_mem_active.logpoint_page_count[p]++;
         else
@@ -2099,7 +2106,7 @@ void memory_logpoint_uninstall(uint32_t start_page, uint32_t end_page) {
     if (!g_mem_active.logpoint_page_count)
         return;
     logpoints_active_adjust(-1);
-    for (uint32_t p = start_page; p <= end_page && p < g_mem_active.page_count; p++) {
+    for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
         if (g_mem_active.logpoint_page_count[p])
             g_mem_active.logpoint_page_count[p]--;
         if (g_mem_active.logpoint_page_count[p] == 0)
@@ -2113,7 +2120,7 @@ void memory_logpoint_install_phys(uint32_t start_page, uint32_t end_page) {
     if (!g_mem_active.logpoint_phys_page_count)
         return;
     logpoints_active_adjust(+1);
-    for (uint32_t p = start_page; p <= end_page && p < g_mem_active.page_count; p++) {
+    for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
         if (g_mem_active.logpoint_phys_page_count[p] < 0xFFFF)
             g_mem_active.logpoint_phys_page_count[p]++;
         else
@@ -2137,7 +2144,7 @@ void memory_logpoint_uninstall_phys(uint32_t start_page, uint32_t end_page) {
     if (!g_mem_active.logpoint_phys_page_count)
         return;
     logpoints_active_adjust(-1);
-    for (uint32_t p = start_page; p <= end_page && p < g_mem_active.page_count; p++) {
+    for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
         if (g_mem_active.logpoint_phys_page_count[p])
             g_mem_active.logpoint_phys_page_count[p]--;
     }
@@ -2234,16 +2241,14 @@ bool memory_write_refused(uint32_t page_index, bool supervisor) {
 // The write table a MEM_WT_* bit names, and the refused-write record's
 // bits for it (the extra table has none).
 static uintptr_t *alias_table(unsigned bit) {
-    return bit == MEM_WT_SUPER  ? g_mem_active.supervisor_write
-           : bit == MEM_WT_USER ? g_mem_active.user_write
-                                : g_mem_extra_write;
+    return bit == MEM_WT_SUPER ? g_supervisor_write : bit == MEM_WT_USER ? g_user_write : g_mem_extra_write;
 }
 
 // True when one of record `rec`'s tables still maps its logical page onto
 // `host_page`.
 static bool alias_live(uint32_t rec, const uint8_t *host_page) {
     uint32_t lpage = rec & 0xFFFFFu;
-    if (lpage >= g_mem_active.page_count)
+    if (lpage >= g_page_count)
         return false;
     for (unsigned bit = MEM_WT_SUPER; bit <= MEM_WT_EXTRA; bit <<= 1) {
         uintptr_t *arr = (rec >> 20) & bit ? alias_table(bit) : NULL;
@@ -2297,7 +2302,7 @@ static void alias_add(mem_code_region_t *g, uint32_t page, uint32_t page_index, 
 static void alias_populate(mem_code_region_t *g) {
     if (!g_mem_active.soa_chunk)
         return;
-    uint32_t chunks = (g_mem_active.page_count + 255) / 256;
+    uint32_t chunks = (g_page_count + 255) / 256;
     for (unsigned bit = MEM_WT_SUPER; bit <= MEM_WT_EXTRA; bit <<= 1) {
         uintptr_t *arr = alias_table(bit);
         if (!arr)
@@ -2306,8 +2311,8 @@ static void alias_populate(mem_code_region_t *g) {
             if (!g_mem_active.soa_chunk[c])
                 continue;
             uint32_t p0 = c << 8, p1 = p0 + 256;
-            if (p1 > g_mem_active.page_count)
-                p1 = g_mem_active.page_count;
+            if (p1 > g_page_count)
+                p1 = g_page_count;
             for (uint32_t p = p0; p < p1; p++) {
                 uintptr_t e = arr[p];
                 if (!MEM_ENTRY_IS_RAM(e))
@@ -2348,13 +2353,13 @@ void memory_write_alias_note(uint32_t page_index, const uint8_t *host, unsigned 
 static void zero_write_aliases(uintptr_t *arr, unsigned table, const uint8_t *host_page) {
     if (!arr || !g_mem_active.soa_chunk)
         return;
-    uint32_t chunks = (g_mem_active.page_count + 255) / 256;
+    uint32_t chunks = (g_page_count + 255) / 256;
     for (uint32_t c = 0; c < chunks; c++) {
         if (!g_mem_active.soa_chunk[c])
             continue;
         uint32_t p0 = c << 8, p1 = p0 + 256;
-        if (p1 > g_mem_active.page_count)
-            p1 = g_mem_active.page_count;
+        if (p1 > g_page_count)
+            p1 = g_page_count;
         for (uint32_t p = p0; p < p1; p++) {
             uintptr_t e = arr[p];
             if (MEM_ENTRY_IS_RAM(e) && MEM_ENTRY_HOST(e, (uintptr_t)p << MEM_PAGE_SHIFT) == host_page) {
@@ -2380,15 +2385,15 @@ void memory_code_page_mark_owner(const uint8_t *host_page, uint8_t owner) {
     // page's records name them, unless the page outgrew its slots.
     mem_code_region_t *g = &g_mem_code_regions[r];
     if (!g->alias || g->alias_over[page]) {
-        zero_write_aliases(g_mem_active.supervisor_write, MEM_WT_SUPER, host_page);
-        zero_write_aliases(g_mem_active.user_write, MEM_WT_USER, host_page);
+        zero_write_aliases(g_supervisor_write, MEM_WT_SUPER, host_page);
+        zero_write_aliases(g_user_write, MEM_WT_USER, host_page);
         zero_write_aliases(g_mem_extra_write, 0, host_page);
         return;
     }
     const uint32_t *slot = &g->alias[(size_t)page * MEM_ALIAS_SLOTS];
     for (int i = 0; i < MEM_ALIAS_SLOTS; i++) {
         uint32_t lpage = slot[i] & 0xFFFFFu;
-        if (!slot[i] || lpage >= g_mem_active.page_count)
+        if (!slot[i] || lpage >= g_page_count)
             continue;
         for (unsigned bit = MEM_WT_SUPER; bit <= MEM_WT_EXTRA; bit <<= 1) {
             uintptr_t *arr = (slot[i] >> 20) & bit ? alias_table(bit) : NULL;
@@ -2579,24 +2584,14 @@ void memory_cpu_decode_changed(memory_map_t *mem) {
     mem->bus_err = bus_err;
     if (s_installed_map != mem)
         return; // memory_map_select aliases both when the map is selected
-    g_mem_active.address_mask = mem->cpu_address_mask;
+    g_address_mask = mem->cpu_address_mask;
     s_bus_err_lo = bus_err.lo;
     s_bus_err_hi = bus_err.hi;
 }
 
-// The fast-path state of `mem` as its selection installs it.  The active
-// pair starts at supervisor until the CPU picks it: a 68K at its next
-// sprint, the PowerPC through its selected hook (memory_map_select).
+// The fast-path state of `mem` as its selection installs it.
 static mem_active_t mem_active_of(const memory_map_t *mem) {
     return (mem_active_t){
-        .address_mask = mem->cpu_address_mask,
-        .page_count = (uint32_t)mem->page_count,
-        .supervisor_read = mem->supervisor_read,
-        .supervisor_write = mem->supervisor_write,
-        .user_read = mem->user_read,
-        .user_write = mem->user_write,
-        .active_read = mem->supervisor_read,
-        .active_write = mem->supervisor_write,
         .logpoint_page_count = mem->logpoint_page_count,
         .logpoint_phys_page_count = mem->logpoint_phys_page_count,
         .soa_chunk = mem->soa_chunk,
@@ -2615,6 +2610,16 @@ void memory_map_select(memory_map_t *mem) {
     s_unres_chunk = mem ? mem->unres_chunk : NULL;
     s_mem_logpoints_active = mem ? mem->logpoints_active : 0;
     g_mem_active = mem ? mem_active_of(mem) : (mem_active_t){0};
+    g_address_mask = mem ? mem->cpu_address_mask : 0;
+    g_page_count = mem ? (uint32_t)mem->page_count : 0;
+    g_supervisor_read = mem ? mem->supervisor_read : NULL;
+    g_supervisor_write = mem ? mem->supervisor_write : NULL;
+    g_user_read = mem ? mem->user_read : NULL;
+    g_user_write = mem ? mem->user_write : NULL;
+    // Supervisor until the CPU picks the active pair: a 68K at its next
+    // sprint, the PowerPC through its selected hook below.
+    g_active_read = g_supervisor_read;
+    g_active_write = g_supervisor_write;
     // Code-page coherence: the selected map's image is code region 0 (unit
     // tests register theirs after it).  Another map is other host bytes:
     // its regions and marks go, and the generation bump makes the predecode

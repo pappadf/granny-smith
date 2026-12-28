@@ -121,12 +121,11 @@ static void exit_hist_dump(ppc_t *p) {
                s_xh[j].deopt, why, w);
         if (s_xh[j].deopt) {
             uint32_t ea = s_xh[j].ea;
-            uintptr_t re = g_mem_active.active_read[(ea & g_mem_active.address_mask) >> MEM_PAGE_SHIFT];
+            uintptr_t re = g_active_read[(ea & g_address_mask) >> MEM_PAGE_SHIFT];
             printf(" ea=%08x r=%lx w=%lx%s", ea, (unsigned long)re,
-                   (unsigned long)g_mem_active.active_write[(ea & g_mem_active.address_mask) >> MEM_PAGE_SHIFT],
-                   MEM_ENTRY_IS_RAM(re) && memory_host_is_code(MEM_ENTRY_HOST(re, ea & g_mem_active.address_mask))
-                       ? " code page"
-                       : "");
+                   (unsigned long)g_active_write[(ea & g_address_mask) >> MEM_PAGE_SHIFT],
+                   MEM_ENTRY_IS_RAM(re) && memory_host_is_code(MEM_ENTRY_HOST(re, ea & g_address_mask)) ? " code page"
+                                                                                                        : "");
         }
         printf("\n");
     }

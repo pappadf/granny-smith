@@ -271,7 +271,7 @@ interactions are handled cleanly.
   - The rest of the process-wide state is the hot path's, shared across
     translation units for speed and named `g_` for exactly that reason
     (STYLE_GUIDE.md §1.3, enforced by `scripts/check-global-names.py`): the
-    CPU's memory fast-path tables (`g_mem_active.active_read` / `g_mem_active.active_write`,
+    CPU's memory fast-path tables (`g_active_read` / `g_active_write`,
     `g_supervisor_*`, `g_user_*`), the bus-error latch (`g_bus_error_*`),
     the predecode and PowerPC fetch/JIT state (`g_pd_*`, `g_ppc_fetch`,
     `g_ppc_jit_*`) and the scheduler's sprint I/O (`g_sprint_io`).  They

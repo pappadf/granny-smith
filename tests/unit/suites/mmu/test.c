@@ -237,20 +237,20 @@ TEST(test_soa_identity_mapping) {
     memory_map_t *mem = memory_map_init(NULL, 32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
     memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
-    ASSERT_TRUE(g_mem_active.supervisor_read != NULL);
-    ASSERT_TRUE(g_mem_active.supervisor_write != NULL);
-    ASSERT_TRUE(g_mem_active.user_read != NULL);
-    ASSERT_TRUE(g_mem_active.user_write != NULL);
-    ASSERT_TRUE(g_mem_active.active_read != NULL);
-    ASSERT_TRUE(g_mem_active.active_write != NULL);
+    ASSERT_TRUE(g_supervisor_read != NULL);
+    ASSERT_TRUE(g_supervisor_write != NULL);
+    ASSERT_TRUE(g_user_read != NULL);
+    ASSERT_TRUE(g_user_write != NULL);
+    ASSERT_TRUE(g_active_read != NULL);
+    ASSERT_TRUE(g_active_write != NULL);
 
     // Populate pages: RAM at 0, ROM at 0x40000000
     memory_populate_pages(mem, 0x40000000, 0x40080000);
     uint32_t rom_page = 0x40000000 >> MEM_PAGE_SHIFT;
 
     // Claimed, not filled: the arrays are a cache of the page table
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] == 0);
-    ASSERT_TRUE(g_mem_active.supervisor_read[rom_page] == 0);
+    ASSERT_TRUE(g_supervisor_read[0] == 0);
+    ASSERT_TRUE(g_supervisor_read[rom_page] == 0);
 
     // The first access to a page installs its entries (the slow path)
     (void)memory_read_uint8_slow(0x0000);
@@ -259,29 +259,29 @@ TEST(test_soa_identity_mapping) {
     (void)memory_read_uint8_slow(0x80000000);
 
     // RAM page 0: should have non-zero entries in all 4 SoA arrays
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] != 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[0] != 0);
-    ASSERT_TRUE(g_mem_active.user_read[0] != 0);
-    ASSERT_TRUE(g_mem_active.user_write[0] != 0);
+    ASSERT_TRUE(g_supervisor_read[0] != 0);
+    ASSERT_TRUE(g_supervisor_write[0] != 0);
+    ASSERT_TRUE(g_user_read[0] != 0);
+    ASSERT_TRUE(g_user_write[0] != 0);
 
     // RAM page 1 (0x1000): should also be populated
-    ASSERT_TRUE(g_mem_active.supervisor_read[1] != 0);
+    ASSERT_TRUE(g_supervisor_read[1] != 0);
 
     // ROM page at 0x40000000: read-only (read entries non-zero, write entries zero)
-    ASSERT_TRUE(g_mem_active.supervisor_read[rom_page] != 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[rom_page] == 0); // ROM is read-only
-    ASSERT_TRUE(g_mem_active.user_read[rom_page] != 0);
-    ASSERT_TRUE(g_mem_active.user_write[rom_page] == 0);
+    ASSERT_TRUE(g_supervisor_read[rom_page] != 0);
+    ASSERT_TRUE(g_supervisor_write[rom_page] == 0); // ROM is read-only
+    ASSERT_TRUE(g_user_read[rom_page] != 0);
+    ASSERT_TRUE(g_user_write[rom_page] == 0);
 
     // Unmapped page (e.g., 0x80000000): should have zero entries
     uint32_t unmapped_page = 0x80000000 >> MEM_PAGE_SHIFT;
-    ASSERT_TRUE(g_mem_active.supervisor_read[unmapped_page] == 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[unmapped_page] == 0);
+    ASSERT_TRUE(g_supervisor_read[unmapped_page] == 0);
+    ASSERT_TRUE(g_supervisor_write[unmapped_page] == 0);
 
     // Verify read/write through SoA fast path
     // Active pointers should be set to supervisor arrays by default
-    ASSERT_TRUE(g_mem_active.active_read == g_mem_active.supervisor_read);
-    ASSERT_TRUE(g_mem_active.active_write == g_mem_active.supervisor_write);
+    ASSERT_TRUE(g_active_read == g_supervisor_read);
+    ASSERT_TRUE(g_active_write == g_supervisor_write);
 
     // Write and read back through the fast path
     memory_write_uint8(0x1000, 0x42);
@@ -325,18 +325,18 @@ TEST(test_tlb_invalidation) {
     (void)memory_read_uint8_slow(0); // the first access installs the page's entries
 
     // Verify some entries are non-zero before invalidation
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] != 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[0] != 0);
+    ASSERT_TRUE(g_supervisor_read[0] != 0);
+    ASSERT_TRUE(g_supervisor_write[0] != 0);
 
     mmu_state_t *mmu = test_pmmu(0x8000000, 0);
     mmu->enabled = true; // TLB invalidation only zeroes when MMU is enabled
     mmu_invalidate_tlb(mmu);
 
     // After invalidation, all entries should be zero
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] == 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[0] == 0);
-    ASSERT_TRUE(g_mem_active.user_read[0] == 0);
-    ASSERT_TRUE(g_mem_active.user_write[0] == 0);
+    ASSERT_TRUE(g_supervisor_read[0] == 0);
+    ASSERT_TRUE(g_supervisor_write[0] == 0);
+    ASSERT_TRUE(g_user_read[0] == 0);
+    ASSERT_TRUE(g_user_write[0] == 0);
 
     cleanup(mem, mmu);
 }
@@ -400,7 +400,7 @@ TEST(test_two_level_translation) {
     ASSERT_TRUE(ok);
 
     // Verify SoA entry was populated for page 0
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] != 0);
+    ASSERT_TRUE(g_supervisor_read[0] != 0);
 
     // Test PTEST for logical address 0x00001000
     uint16_t mmusr = mmu_test_address(mmu, 0x00001000, false, true, NULL);
@@ -411,7 +411,7 @@ TEST(test_two_level_translation) {
     ok = mmu_handle_fault(mmu, 0x00001042, false, true);
     ASSERT_TRUE(ok);
     // SoA entry for page at 0x00001000 should be populated
-    ASSERT_TRUE(g_mem_active.supervisor_read[1] != 0);
+    ASSERT_TRUE(g_supervisor_read[1] != 0);
 
     cleanup(mem, mmu);
 }
@@ -646,7 +646,7 @@ TEST(test_transparent_translation) {
     bool ok = mmu_handle_fault(mmu, 0x00001000, false, true);
     ASSERT_TRUE(ok);
     // SoA entry should be populated
-    ASSERT_TRUE(g_mem_active.supervisor_read[1] != 0);
+    ASSERT_TRUE(g_supervisor_read[1] != 0);
 
     // PTEST should report transparent translation
     uint16_t mmusr = mmu_test_address(mmu, 0x00002000, false, true, NULL);
@@ -687,8 +687,8 @@ TEST(test_transparent_translation_rw_qualifier) {
     mmu->tt0 = (1u << 15) | (1u << 9) | 0x7;
     mmu_invalidate_tlb(mmu);
     ASSERT_TRUE(mmu_handle_fault(mmu, 0x00001000, false, true));
-    ASSERT_TRUE(g_mem_active.supervisor_read[1] != 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[1] == 0);
+    ASSERT_TRUE(g_supervisor_read[1] != 0);
+    ASSERT_TRUE(g_supervisor_write[1] == 0);
 
     cleanup(mem, mmu);
 }
@@ -734,31 +734,31 @@ TEST(test_device_page_planted_by_the_walk) {
     s_tdev_reads = s_tdev_writes = 0;
     ASSERT_EQ_INT((0x40 + 0x1010) & 0xFF, (int)memory_read_uint8(0x1010)); // offset $1010 in the device
     ASSERT_EQ_INT(0x1010, (int)s_tdev_off); // the PHYSICAL offset
-    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_mem_active.supervisor_read[1]));
-    ASSERT_TRUE(g_mem_active.supervisor_write[1] == 0); // a read: the page is clean, M not yet set
+    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_supervisor_read[1]));
+    ASSERT_TRUE(g_supervisor_write[1] == 0); // a read: the page is clean, M not yet set
     (void)memory_read_uint8(0x1011);
     ASSERT_EQ_INT(2, s_tdev_reads);
 
     memory_write_uint8(0x1020, 7);
     ASSERT_EQ_INT(1, s_tdev_writes);
     ASSERT_EQ_INT(0x1020, (int)s_tdev_off);
-    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_mem_active.supervisor_write[1]));
+    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_supervisor_write[1]));
 
     // A flush clears the device entries with the rest
     mmu_invalidate_tlb(mmu);
-    ASSERT_TRUE(g_mem_active.supervisor_read[1] == 0 && g_mem_active.supervisor_write[1] == 0);
+    ASSERT_TRUE(g_supervisor_read[1] == 0 && g_supervisor_write[1] == 0);
 
     // Write-protected: reads come from the table, writes fault and never
     // reach the device
     store_be32(ram + level_b + 4, 0x50001000u | DESC_DT_PAGE | (1u << 2));
     mmu_invalidate_tlb(mmu);
     (void)memory_read_uint8(0x1010);
-    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_mem_active.supervisor_read[1]));
+    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_supervisor_read[1]));
     s_tdev_writes = 0;
     memory_write_uint8(0x1020, 7);
     ASSERT_TRUE(g_bus_error_pending);
     ASSERT_EQ_INT(0, s_tdev_writes);
-    ASSERT_TRUE(g_mem_active.supervisor_write[1] == 0);
+    ASSERT_TRUE(g_supervisor_write[1] == 0);
     g_bus_error_pending = false;
 
     cleanup(mem, mmu);
@@ -838,10 +838,10 @@ TEST(test_write_protection) {
     // Read should succeed
     bool ok = mmu_handle_fault(mmu, 0x00000000, false, true);
     ASSERT_TRUE(ok);
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] != 0);
+    ASSERT_TRUE(g_supervisor_read[0] != 0);
 
     // Write array should remain 0 (write-protected)
-    ASSERT_TRUE(g_mem_active.supervisor_write[0] == 0);
+    ASSERT_TRUE(g_supervisor_write[0] == 0);
 
     // Write fault should fail
     mmu_invalidate_tlb(mmu);
@@ -895,10 +895,10 @@ TEST(test_supervisor_only_pages) {
     bool ok = mmu_handle_fault(mmu, 0x00000000, false, true);
     ASSERT_TRUE(ok);
     // Supervisor read should be populated
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] != 0);
+    ASSERT_TRUE(g_supervisor_read[0] != 0);
     // User read should NOT be populated (supervisor-only)
-    ASSERT_TRUE(g_mem_active.user_read[0] == 0);
-    ASSERT_TRUE(g_mem_active.user_write[0] == 0);
+    ASSERT_TRUE(g_user_read[0] == 0);
+    ASSERT_TRUE(g_user_write[0] == 0);
 
     // User access should fail
     mmu_invalidate_tlb(mmu);
@@ -923,13 +923,13 @@ TEST(test_24bit_soa_compatibility) {
     (void)memory_read_uint8_slow(0x400000);
 
     // RAM page 0: all four SoA arrays populated
-    ASSERT_TRUE(g_mem_active.supervisor_read[0] != 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[0] != 0);
-    ASSERT_TRUE(g_mem_active.user_read[0] != 0);
-    ASSERT_TRUE(g_mem_active.user_write[0] != 0);
+    ASSERT_TRUE(g_supervisor_read[0] != 0);
+    ASSERT_TRUE(g_supervisor_write[0] != 0);
+    ASSERT_TRUE(g_user_read[0] != 0);
+    ASSERT_TRUE(g_user_write[0] != 0);
 
     // Active pointers default to supervisor
-    ASSERT_TRUE(g_mem_active.active_read == g_mem_active.supervisor_read);
+    ASSERT_TRUE(g_active_read == g_supervisor_read);
 
     // Write and read through SoA fast path
     memory_write_uint32(0x000100, 0x12345678);
@@ -937,8 +937,8 @@ TEST(test_24bit_soa_compatibility) {
 
     // ROM page: read-only
     uint32_t rom_page_idx = 0x400000 >> MEM_PAGE_SHIFT;
-    ASSERT_TRUE(g_mem_active.supervisor_read[rom_page_idx] != 0);
-    ASSERT_TRUE(g_mem_active.supervisor_write[rom_page_idx] == 0);
+    ASSERT_TRUE(g_supervisor_read[rom_page_idx] != 0);
+    ASSERT_TRUE(g_supervisor_write[rom_page_idx] == 0);
 
     cleanup(mem, NULL);
 }

@@ -3446,13 +3446,13 @@ static uint32_t translate(void) {
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, ctr));
     lset(L_CTR);
-    iconst(addr_of(&g_mem_active.active_read));
+    iconst(addr_of(&g_active_read));
     mem(W_LOAD, 2, 0);
     lset(L_RTAB);
-    iconst(addr_of(&g_mem_active.active_write));
+    iconst(addr_of(&g_active_write));
     mem(W_LOAD, 2, 0);
     lset(L_WTAB);
-    iconst(addr_of(&g_mem_active.address_mask));
+    iconst(addr_of(&g_address_mask));
     mem(W_LOAD, 2, 0);
     lset(L_AMASK);
     // 601 T=1 segments matter with MSR[DT] clear only (ppc_dxlate)
@@ -4745,8 +4745,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     // each function's entry, and leaves at every MSR change that touches
     // them or the fetch mode, and at every segment change.)
     if ((msr & (PPC_MSR_LE | PPC_MSR_SE | PPC_MSR_BE)) ||
-        ((msr & (PPC_MSR_DT | PPC_MSR_PR)) == PPC_MSR_DT &&
-         (!g_supervisor || g_mem_active.active_read == g_mem_active.supervisor_read)))
+        ((msr & (PPC_MSR_DT | PPC_MSR_PR)) == PPC_MSR_DT && (!g_supervisor || g_active_read == g_supervisor_read)))
         return false;
     if (ppc_irq_deliverable(p))
         return false;
@@ -4980,11 +4979,11 @@ int32_t ppc_jit_code_store(uint32_t ea, uint32_t value, uint32_t size) {
     if (g_trace == 10 && (++why[5] & 0xFFFF) == 0)
         printf("jit: code_store declines: tables %u, read %u, wok %u, cross %u, uncode %u\n", why[0], why[1], why[2],
                why[3], why[4]);
-    if (g_mem_active.active_write != g_mem_active.user_write || !p->user_wok || page >= g_mem_active.page_count)
+    if (g_active_write != g_user_write || !p->user_wok || page >= g_page_count)
         return why[0]++, 1;
     if ((ea & MEM_PAGE_MASK) > MEM_PAGE_SIZE - size)
         return why[3]++, 1;
-    uintptr_t rd = g_mem_active.user_read[page];
+    uintptr_t rd = g_user_read[page];
     uint8_t *host;
     if (!rd) { // the entries are gone; the translation TLB may still serve it
         host = ppc_mmu_user_store_host(p, ea);
