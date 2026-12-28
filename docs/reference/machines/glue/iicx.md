@@ -6,7 +6,7 @@ This document describes the IIcx's physical memory map, I/O wiring, VIA configur
 
 ---
 
-## Processor and Bus
+## 1. Processor and Bus
 
 | Parameter | Value |
 |-----------|-------|
@@ -26,7 +26,7 @@ The 68882 FPU is memory-mapped through the 68030's coprocessor bus protocol. The
 
 ---
 
-## Physical Memory Map
+## 2. Physical Memory Map
 
 The IIcx's 4 GB address space is divided into fixed regions by the GLUE ASIC:
 
@@ -47,11 +47,11 @@ The IIcx's 4 GB address space is divided into fixed regions by the GLUE ASIC:
 | `$FB000000`–`$FBFFFFFF` | 16 MB | Slot `$B` standard | Standard slot space for slot `$B`. |
 | `$FC000000`–`$FFFFFFFF` | 64 MB | Standard slots (unused) | Standard slot space for slots `$C`–`$F`. Not physically connected on IIcx. |
 
-### ROM Overlay
+### 2.1 ROM Overlay
 
 On reset, the GLUE maps the system ROM at address `$00000000` so the 68030 can fetch valid boot vectors (initial SSP and PC). VIA1 Port A bit 4 (`vOverlay`) is forced high by hardware at reset. The ROM's early boot code clears this bit, which disables the overlay and exposes RAM at `$00000000`.
 
-### RAM Banking
+### 2.2 RAM Banking
 
 The GLUE's memory controller maps eight SIMM slots into Bank A (4 SIMMs) and Bank B (4 SIMMs). A hardware restriction requires Bank A ≥ Bank B in capacity. The `$0178` ROM sizes all installed RAM (MemTop covers it all) and places the boot-time heap below 8 MB; in 24-bit mode only the first 8 MB is usable, so 32-bit mode (System 7 with 32-bit addressing, or MODE32 under System 6) is needed beyond it (*Guide to the Macintosh Family Hardware*, 2nd ed., p. 192). The GLUE has no register file ([glue.md](glue.md) §1.2, §7.2); MODE32 is software that reconfigures the 68030 PMMU to remap the physically fragmented banks into a contiguous logical block in 32-bit mode.
 
@@ -66,7 +66,7 @@ VIA2 Port A bits 7:6 (`v2RAM1:v2RAM0`) encode the IC density of Bank A, written 
 | 1 | 0 | 4 Mbit |
 | 1 | 1 | 16 Mbit |
 
-### 24-Bit Addressing Mode
+### 2.3 24-Bit Addressing Mode
 
 The `$0178` ROM is "32-bit dirty" — the operating system stores flags in the upper 8 bits of master pointers. The 68030 PMMU is configured to mask the upper byte during 24-bit mode, keeping the effective address space to 16 MB. In 24-bit mode, the logical memory map is:
 
@@ -81,7 +81,7 @@ In 24-bit mode, access to NuBus super-slot space (starting at `$90000000`) is no
 
 ---
 
-## I/O Device Map
+## 3. I/O Device Map
 
 The I/O region begins at `$50000000`. Each device occupies an 8 KB (`$2000`) window. The entire device block mirrors every `$20000` bytes (128 KB) due to the GLUE's incomplete address decoding. The ROM and system software rely on this mirroring.
 
@@ -96,7 +96,7 @@ The I/O region begins at `$50000000`. Each device occupies an 8 KB (`$2000`) win
 | `$14000` | `$50014000` | **ASC** | Apple Sound Chip (344S0063) — FIFO and wavetable synthesis |
 | `$16000` | `$50016000` | **SWIM** | Floppy disk controller (344S0062) — IWM/ISM modes |
 
-### NuBus-to-Motherboard I/O Translation
+### 3.1 NuBus-to-Motherboard I/O Translation
 
 NuBus cards cannot directly access the `$50000000` I/O space. The GLUE provides a translation window at `$F0000000`:
 
@@ -107,38 +107,17 @@ NuBus cards cannot directly access the `$50000000` I/O space. The GLUE provides 
 
 NuBus cards also have direct access to main RAM at `$00000000`–`$3FFFFFFF`.
 
-### VIA Register Addressing
+### 3.2 VIA Register Addressing
 
-Within each VIA's 8 KB window, the 16 registers are spaced at 512-byte (`$200`) intervals because only address lines A9–A12 are decoded:
+Within each VIA's 8 KB window the 16 registers sit on 512-byte (`$200`) centres, because only
+address lines A9–A12 are decoded; the register order is the 6522's
+([via.md](../../hardware/via.md) §2.1, [glue.md](glue.md)). VIA1 registers: `$50000000 + offset`. VIA2 registers: `$50002000 + offset`.
 
-| Offset | Register | Name |
-|--------|----------|------|
-| `$0000` | ORB/IRB | Data Register B |
-| `$0200` | ORA/IRA | Data Register A (with handshake) |
-| `$0400` | DDRB | Data Direction Register B |
-| `$0600` | DDRA | Data Direction Register A |
-| `$0800` | T1CL | Timer 1 Counter Low |
-| `$0A00` | T1CH | Timer 1 Counter High |
-| `$0C00` | T1LL | Timer 1 Latch Low |
-| `$0E00` | T1LH | Timer 1 Latch High |
-| `$1000` | T2CL | Timer 2 Counter Low |
-| `$1200` | T2CH | Timer 2 Counter High |
-| `$1400` | SR | Shift Register |
-| `$1600` | ACR | Auxiliary Control Register |
-| `$1800` | PCR | Peripheral Control Register |
-| `$1A00` | IFR | Interrupt Flag Register |
-| `$1C00` | IER | Interrupt Enable Register |
-| `$1E00` | ORA (no HS) | Data Register A (no handshake) |
-
-VIA1 registers: `$50000000 + offset`. VIA2 registers: `$50002000 + offset`.
-
----
-
-## VIA1 — ADB, RTC, System Control
+## 4. VIA1 — ADB, RTC, System Control
 
 VIA1 (an Apple custom 6523, [glue.md](glue.md) §4.1) handles the machine's timing-sensitive serial peripherals: the ADB transceiver, the real-time clock, floppy head selection, and the ROM overlay toggle.
 
-### VIA1 Port A
+### 4.1 VIA1 Port A
 
 | Bit | Mask | Name | Dir | Function |
 |-----|------|------|-----|----------|
@@ -149,7 +128,7 @@ VIA1 (an Apple custom 6523, [glue.md](glue.md) §4.1) handles the machine's timi
 | 3 | `$08` | vSync | Out | Synchronous modem enable for SCC Port A |
 | 2–0 | | | Out | Reserved (manufacturing burn-in test); bit 0 must read **1** to avoid forced diagnostic boot |
 
-### VIA1 Port B
+### 4.2 VIA1 Port B
 
 | Bit | Mask | Name | Dir | Function |
 |-----|------|------|-----|----------|
@@ -162,7 +141,7 @@ VIA1 (an Apple custom 6523, [glue.md](glue.md) §4.1) handles the machine's timi
 | 1 | `$02` | vRTCClk | Out | RTC serial clock |
 | 0 | `$01` | vRTCData | I/O | RTC serial data (direction set by DDRB bit 0) |
 
-### VIA1 CA1/CA2 and CB1/CB2
+### 4.3 VIA1 CA1/CA2 and CB1/CB2
 
 | Pin | Signal | IFR Bit | Description |
 |-----|--------|---------|-------------|
@@ -172,18 +151,18 @@ VIA1 (an Apple custom 6523, [glue.md](glue.md) §4.1) handles the machine's timi
 | CB2 | ADB data | 3 (`$08`) | Bidirectional ADB data line |
 | SR | ADB byte complete | 2 (`$04`) | Fires when a complete 8-bit ADB byte has shifted in or out |
 
-### VIA1 Timers
+### 4.4 VIA1 Timers
 
 - **Timer 1**: used by system software as a general timer; the 60.15 Hz tick is VIA2's T1 ([glue.md](glue.md) §5.6).
 - **Timer 2**: One-shot mode. Used for ADB communication timing.
 
 ---
 
-## VIA2 — Slot Interrupts, SCSI/ASC Routing, Machine ID, Power Control
+## 5. VIA2 — Slot Interrupts, SCSI/ASC Routing, Machine ID, Power Control
 
 VIA2 (an Apple custom 6523) aggregates interrupt sources from the NuBus expansion slots, SCSI controller, and sound chip. Unlike the IIci's RBV substitute, the IIcx's VIA2 is a real 6522 with fully functional Timer 1 and Timer 2.
 
-### VIA2 Port A
+### 5.1 VIA2 Port A
 
 | Bit | Mask | Name | Dir | Function |
 |-----|------|------|-----|----------|
@@ -198,7 +177,7 @@ VIA2 (an Apple custom 6523) aggregates interrupt sources from the NuBus expansio
 
 Unconnected slot interrupt lines (bits 5–3) float high (inactive) on the IIcx.
 
-### VIA2 Port B
+### 5.2 VIA2 Port B
 
 | Bit | Mask | Name | Dir | Function |
 |-----|------|------|-----|----------|
@@ -211,7 +190,7 @@ Unconnected slot interrupt lines (bits 5–3) float high (inactive) on the IIcx.
 | 1 | `$02` | v2BusLk | Out | NuBus bus lock (0 = NuBus transactions locked out) |
 | 0 | `$01` | v2CDis | Out | Cache disable (0 = disable 68030 instruction and data caches) |
 
-### VIA2 CA1/CA2 and CB1/CB2
+### 5.3 VIA2 CA1/CA2 and CB1/CB2
 
 | Pin | Signal | IFR Bit | Description |
 |-----|--------|---------|-------------|
@@ -220,12 +199,12 @@ Unconnected slot interrupt lines (bits 5–3) float high (inactive) on the IIcx.
 | CB1 | ASC IRQ | 4 (`$10`) | Interrupt from Apple Sound Chip |
 | CB2 | SCSI IRQ | 3 (`$08`) | Interrupt from NCR 5380 SCSI controller |
 
-### VIA2 Timers
+### 5.4 VIA2 Timers
 
 - **Timer 1**: Generates the 60.15 Hz VBL timing pulse on PB7 (`v2VBL`), which is wired to VIA1 CA1.
 - **Timer 2**: Available for general system use.
 
-### NuBus Interrupt Dispatch
+### 5.5 NuBus Interrupt Dispatch
 
 When VIA2 CA1 fires, the CPU reads VIA2 Port A to determine which slot asserted its interrupt. Individual slot interrupts cannot be masked at the VIA level — only the CA1 umbrella interrupt can be enabled/disabled.
 
@@ -233,7 +212,7 @@ The dispatch path: NuBus card asserts `/NMRQ` → GLUE ORs all slot lines → as
 
 ---
 
-## Machine Identification
+## 6. Machine Identification
 
 The `$0178` ROM identifies the hardware by reading two bits early in the boot sequence:
 
@@ -248,7 +227,7 @@ On the IIcx, VIA2 PB3 is hardwired high through a pull-up. VIA1 PA6 reads 1 thro
 
 ---
 
-## Interrupt Architecture
+## 7. Interrupt Architecture
 
 Both VIA `/IRQ` outputs connect independently to the GLUE ASIC, which encodes them onto the 68030's three IPL lines as autovector interrupt levels. **VIA2 does not cascade through VIA1.**
 
@@ -262,7 +241,7 @@ Both VIA `/IRQ` outputs connect independently to the GLUE ASIC, which encodes th
 
 Levels 3 and 5 are unused.
 
-### VBL Generation
+### 7.1 VBL Generation
 
 Unlike the SE/30 which has a built-in video circuit that generates a hardware VSync signal, the IIcx has **no built-in video**. The 60.15 Hz VBL timing pulse is generated entirely by VIA2 Timer 1 running in free-run mode with PB7 output. This pulse is wired to VIA1 CA1, which fires the IPL level 1 VBL interrupt used by the OS for task scheduling.
 
@@ -270,7 +249,7 @@ NuBus video cards may independently generate their own VSync interrupts, which a
 
 ---
 
-## ADB Subsystem Wiring
+## 8. ADB Subsystem Wiring
 
 The IIcx uses the Apple 342S0440 ADB transceiver (a PIC microcontroller derivative) connected through VIA1:
 
@@ -283,7 +262,7 @@ The IIcx uses the Apple 342S0440 ADB transceiver (a PIC microcontroller derivati
 | External clock | CB1 | Clock from transceiver (~330 µs per bit) |
 | Data line | CB2 | Bidirectional ADB data |
 
-### ADB Transaction States (ST1:ST0)
+### 8.1 ADB Transaction States (ST1:ST0)
 
 | State | Bits | Meaning |
 |-------|------|---------|
@@ -296,7 +275,7 @@ The ADB shift register uses an externally-clocked mode: ACR bits 4:2 = `111` for
 
 ---
 
-## RTC Wiring
+## 9. RTC Wiring
 
 The Real-Time Clock (Apple 343-0042) connects through VIA1 Port B using a 3-wire bit-banged serial protocol:
 
@@ -310,7 +289,7 @@ The CPU asserts chip select low, then clocks an 8-bit command followed by data b
 
 ---
 
-## SCC Wiring
+## 10. SCC Wiring
 
 The Zilog Z8530 SCC is mapped at `$50004000` and provides two RS-422 serial ports:
 
@@ -328,7 +307,7 @@ The Zilog Z8530 SCC is mapped at `$50004000` and provides two RS-422 serial port
 
 ---
 
-## SCSI Wiring
+## 11. SCSI Wiring
 
 The NCR 5380 (or compatible Zilog 53C80) SCSI controller is accessed through three address windows:
 
@@ -338,7 +317,7 @@ The NCR 5380 (or compatible Zilog 53C80) SCSI controller is accessed through thr
 | `$50006000` | Pseudo-DMA (handshake) | DRQ-mediated pseudo-DMA; GLUE suspends CPU via `/DSACK` until DRQ asserts |
 | `$50012000` | Pseudo-DMA (blind) | No DRQ check; hardware handshake without waiting for data-ready |
 
-### Pseudo-DMA Mechanism
+### 11.1 Pseudo-DMA Mechanism
 
 When the CPU performs a 32-bit longword read at `$50006000`:
 
@@ -351,7 +330,7 @@ The SCSI controller's interrupt (IRQ) connects to **VIA2 CB2** and its data requ
 
 ---
 
-## ASC Wiring
+## 12. ASC Wiring
 
 The Apple Sound Chip (344S0063) is mapped at `$50014000` and provides 8-bit stereo audio output through dual Sony DAC chips:
 
@@ -368,7 +347,7 @@ VIA1 PB7 (`vSndEnb`) is a legacy sound-enable control (0 = enabled). On the IIcx
 
 ---
 
-## SWIM Wiring
+## 13. SWIM Wiring
 
 The SWIM floppy controller (344S0062) is mapped at `$50016000` and drives a single internal 1.44 MB FDHD (SuperDrive). A DB-19 external floppy connector on the rear panel supports a second drive. VIA1 PA5 (`vHeadSel`) provides the floppy disk head select signal.
 
@@ -376,11 +355,11 @@ The SWIM supports IWM mode (400 KB/800 KB GCR disks) and ISM mode (1.44 MB MFM d
 
 ---
 
-## Video Subsystem
+## 14. Video Subsystem
 
 The Macintosh IIcx has **no built-in video hardware**. It requires a NuBus video card installed in one of its three expansion slots to produce display output. This is the primary architectural difference between the IIcx and the SE/30 (which has integrated 512×342 monochrome video emulating NuBus slot `$E`).
 
-### NuBus Video Card Operation
+### 14.1 NuBus Video Card Operation
 
 A NuBus video card occupies one of the three physical slots (`$9`, `$A`, or `$B`). Its framebuffer and its declaration ROM are reached through the standard slot space (16 MB per slot; super slot space is also the card's to decode):
 
@@ -391,23 +370,23 @@ A NuBus video card occupies one of the three physical slots (`$9`, `$A`, or `$B`
 
 At boot, the Slot Manager probes each slot's standard slot space for a valid declaration ROM. The declaration ROM follows the NuBus `FHeaderRec` format (byte-lane test pattern `$5A932BC7`, sResource directory with board and video resources). The Slot Manager reads the card's `PrimaryInit` code and executes it to initialize the video hardware.
 
-### Video Interrupts
+### 14.2 Video Interrupts
 
 NuBus video cards typically generate their own VSync interrupts, which assert the slot's `/NMRQ` line. This appears in VIA2 Port A at the corresponding bit (bit 0 for slot `$9`, bit 1 for slot `$A`, bit 2 for slot `$B`), causing a VIA2 CA1 interrupt at IPL level 2.
 
 The OS routes these slot-level VBL interrupts to the video driver via the Slot Manager's `SlotQDT` dispatch table. This is separate from the system-wide VBL interrupt generated by VIA2 Timer 1 at IPL level 1.
 
-### No Slot `$E` Video Hardware
+### 14.3 No Slot `$E` Video Hardware
 
 Unlike the SE/30, the IIcx has no VRAM at `$FEE00000` and no VROM at `$FEFF0000`. Accesses to slot `$E` address space will bus-error unless a card is physically present (which is not possible on the IIcx — slots `$C`–`$E` have no physical connectors).
 
 ---
 
-## NuBus Expansion
+## 15. NuBus Expansion
 
 The IIcx provides three 96-pin NuBus expansion slots. The NuBus controller is NuChip30 ([glue.md](glue.md) §6.2, §7.10).
 
-### Slot Geographic IDs
+### 15.1 Slot Geographic IDs
 
 Each slot has a hardcoded 4-bit ID established by grounding or floating the identification pins (`/ID0`–`/ID3`) at the physical connector:
 
@@ -417,12 +396,12 @@ Each slot has a hardcoded 4-bit ID established by grounding or floating the iden
 | Slot 2 (center) | `$A` | `$A0000000`–`$AFFFFFFF` | `$FA000000`–`$FAFFFFFF` |
 | Slot 3 (rightmost) | `$B` | `$B0000000`–`$BFFFFFFF` | `$FB000000`–`$FBFFFFFF` |
 
-### Super Slot vs. Standard Slot Space
+### 15.2 Super Slot vs. Standard Slot Space
 
 - **Super-slot space** (256 MB per slot): Used for large framebuffers, memory expansion, or DSP cards. Available only in 32-bit addressing mode.
 - **Standard slot space** (16 MB per slot): Used for declaration ROMs and small resources. Accessible in both 24-bit and 32-bit modes (via PMMU translation in 24-bit mode).
 
-### NuBus Bus Characteristics
+### 15.3 NuBus Bus Characteristics
 
 | Parameter | Value |
 |-----------|-------|
@@ -433,7 +412,7 @@ Each slot has a hardcoded 4-bit ID established by grounding or floating the iden
 | Bus lock | VIA2 PB1 (`v2BusLk`) — 0 = NuBus transactions locked out |
 | Connector pins A2/C2 | **Grounded** (IIci/IIfx leave these open) |
 
-### NuBus Interrupt Routing
+### 15.4 NuBus Interrupt Routing
 
 Each slot's `/NMRQ` line is routed through the GLUE ASIC, which performs a logical OR of all slot interrupts and drives VIA2 CA1. The CPU reads VIA2 Port A to identify the source slot:
 
@@ -448,7 +427,7 @@ Each slot's `/NMRQ` line is routed through the GLUE ASIC, which performs a logic
 
 ---
 
-## Power Supply
+## 16. Power Supply
 
 The IIcx uses a modular external-style power supply with soft power control:
 
@@ -462,13 +441,13 @@ The IIcx uses a modular external-style power supply with soft power control:
 | Peak (15 sec, 10% duty) | 108 W |
 | Standby | +5V at 1 mA (for soft power-on) |
 
-### Soft Power Control
+### 16.1 Soft Power Control
 
 The IIcx supports soft power-on: the power supply provides a standby +5V rail that keeps VIA2 and the ADB transceiver minimally powered. A keyboard power key or a NuBus card can trigger the power supply to activate. Power-off is controlled by VIA2 PB2 (`v2PowerOff`) — writing 0 to this bit shuts down the power supply.
 
 ---
 
-## Signal Polarity Summary
+## 17. Signal Polarity Summary
 
 Most control and interrupt signals follow active-low conventions:
 
@@ -493,7 +472,7 @@ Most control and interrupt signals follow active-low conventions:
 
 ---
 
-## IIcx vs. SE/30 — Key Differences
+## 18. IIcx vs. SE/30 — Key Differences
 
 Despite sharing the same ROM and most logic, several hardware details differ between the IIcx and SE/30:
 
@@ -515,7 +494,7 @@ Despite sharing the same ROM and most logic, several hardware details differ bet
 
 ---
 
-## Boot Sequence Summary
+## 19. Boot Sequence Summary
 
 1. **Reset**: GLUE asserts ROM overlay (ROM at `$00000000`). CPU fetches SSP and PC from the ROM image.
 2. **ROM overlay disable**: Early ROM code clears VIA1 PA4, exposing RAM at `$00000000`.

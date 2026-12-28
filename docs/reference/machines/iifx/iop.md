@@ -1,6 +1,4 @@
-# Macintosh IIfx
-
-## Introduction
+# The IIfx I/O processors (IOPs)
 
 The Macintosh IIfx (1990) is Apple's high-end 68030 machine: a 40 MHz
 68030 + 68882 FPU paired with a cluster of custom support chips that set
@@ -15,10 +13,6 @@ This page is the IOP device doc of the family set: the machine page is
 [iifx.md](iifx.md), the OSS interrupt controller is [pic.md](pic.md), and
 the SCSI DMA chip is [scsi-dma.md](scsi-dma.md).
 
----
-
-## I/O Processors (IOPs)
-
 The IIfx off-loads serial and floppy/ADB I/O onto two I/O Processors. This
 chapter covers what an IOP is (§1), the host-side register and shared-RAM
 interface plus the mailbox message protocol common to both (§§2–14), and
@@ -26,7 +20,7 @@ then each IOP in turn: the SCC IOP (§15) and the SWIM IOP with its
 SonyIOP-floppy (§§16–17) and ADB (§18) sub-protocols. §19 documents the RPU
 probe that POST interleaves with IOP bring-up.
 
-### 1. What an IOP is
+## 1. What an IOP is
 
 Each IOP is a self-contained microcontroller (Apple part 343S1021)
 sitting between the 68030 and one front-side peripheral. Internally it
@@ -50,7 +44,7 @@ The Apple Sound Chip (ASC) is **not** routed through an IOP on the IIfx
 
 ---
 
-### 2. Host address map
+## 2. Host address map
 
 The IOPs are mapped into the IIfx's I/O space:
 
@@ -69,7 +63,7 @@ and drives the 68030's autovector input.
 
 ---
 
-### 3. The PIC register window
+## 3. The PIC register window
 
 The IOP's host-visible interface is an 8-bit register file laid out
 across one byte lane of the 32-bit bus. Each logical register therefore
@@ -103,7 +97,7 @@ installed IOP in the per-IOP `IOPInfo` block, using the field names
 
 ---
 
-### 4. `iopStatCtl`
+## 4. `iopStatCtl`
 
 The single most important register. The same byte is both read and
 written, but with different semantics per bit:
@@ -119,7 +113,7 @@ written, but with different semantics per bit:
 | 6 | `iopBypassIntReq` | peripheral /INT in bypass mode |
 | 7 | `iopSCCWrReq` | SCC WREQ live signal (0 = active) |
 
-#### 4.1 Per-bit behaviour
+### 4.1 Per-bit behaviour
 
 | Bit | Apple name          | Read meaning                                                                                  | Write meaning                                                                                                          |
 | --- | ------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -142,7 +136,7 @@ Important details:
   positions. To clear, write 1. The host can never set them — only the
   firmware can.
 
-#### 4.2 Composed command bytes
+### 4.2 Composed command bytes
 
 The canonical command bytes the host writes to `iopStatCtl` includes `iopRun`/`iopIncEnable`
 plus the appropriate W1C bits so that the write does not accidentally clear unrelated interrupt-active state:
@@ -161,7 +155,7 @@ These exact constants are the only command bytes that should ever be written to 
 
 ---
 
-### 5. Shared RAM access via `iopRamAddr` / `iopRamData`
+## 5. Shared RAM access via `iopRamAddr` / `iopRamData`
 
 The host reads and writes the IOP's 32 KB shared RAM through the
 register window. The 16-bit shared-RAM pointer is `iopRamAddr` (with
@@ -182,7 +176,7 @@ firmware-side 65C02 sees its `$8000-$FFFF` range as a mirror of
 
 ---
 
-### 6. Shared-RAM layout (Apple's firmware convention)
+## 6. Shared-RAM layout (Apple's firmware convention)
 
 Apple uses a fixed shared-RAM layout common to every `'iopc'` firmware
 image. The host-visible parts are:
@@ -219,7 +213,7 @@ Transmit and receive slots are numbered 1–7, with up to 32 bytes per slot, so 
 packed in the eight-byte block immediately following the base symbol
 (`$0200-$0207` for XmtMsg, `$0300-$0307` for RcvMsg).
 
-#### 6.1 Computing slot addresses
+### 6.1 Computing slot addresses
 
 For a slot number `N` (1..7) and a base symbol `Base` (`$0200` or
 `$0300`):
@@ -231,7 +225,7 @@ For example, `XmtMsg[3].state = $0203` and `XmtMsg[3].msg = $0260`.
 
 ---
 
-### 7. Message states
+## 7. Message states
 
 | State | Name | Meaning |
 |---|---|---|
@@ -247,7 +241,7 @@ never write the same state byte concurrently.
 
 ---
 
-### 8. Alive handshake
+## 8. Alive handshake
 
 The IOP manager polls `IOPAliveAddr` (`$031F`) for non-zero after releasing
 the IOP from reset, with a timeout loop. To get the very first iteration
@@ -274,7 +268,7 @@ guests using polling-with-timeout detect liveness correctly.
 
 ---
 
-### 9. Code load protocol
+## 9. Code load protocol
 
 The IOP firmware ships as a `'iopc'` resource in the IIfx boot ROM,
 indexed by IOP number (`SccIopNum` = 0, `SwimIopNum` = 1). On install,
@@ -314,7 +308,7 @@ After step 6 the IOP is ready to accept mailbox traffic.
 
 ---
 
-### 10. Mailbox protocol — Transmit (host → IOP)
+## 10. Mailbox protocol — Transmit (host → IOP)
 
 The host sends a request via `_IOPMsgRequest` with `irRequestKind =
 irSendXmtMessage`. The end-to-end flow:
@@ -401,7 +395,7 @@ The key invariants:
 
 ---
 
-### 11. Mailbox protocol — Receive (IOP → host)
+## 11. Mailbox protocol — Receive (IOP → host)
 
 The opposite direction is more involved because the host must
 "subscribe" to a receive slot before the IOP fills it. Used for
@@ -444,7 +438,7 @@ events, etc.
 
 ---
 
-### 12. OS Manager API
+## 12. OS Manager API
 
 Three OS traps are exposed by IOPMgr:
 
@@ -480,7 +474,7 @@ images and must not be kicked.
 
 ---
 
-### 13. Interrupt path to the 68030 (OSS)
+## 13. Interrupt path to the 68030 (OSS)
 
 Each IOP's `hint` line goes to a dedicated bit of the OSS pending
 register, with a separate per-source priority byte. The relevant
@@ -514,7 +508,7 @@ clears the OSS pending bit.
 
 ---
 
-### 14. Soft-patch via `PatchReqAddr`
+## 14. Soft-patch via `PatchReqAddr`
 
 `$021F` in shared RAM is reserved for a "host wants to patch IOP
 memory" handshake. It is **not** a soft restart — internal state is not
@@ -555,7 +549,7 @@ sequence.
 
 ---
 
-### 15. SCC IOP (`SccIopNum = 0`)
+## 15. SCC IOP (`SccIopNum = 0`)
 
 | Attribute            | Value                                                          |
 | -------------------- | -------------------------------------------------------------- |
@@ -621,7 +615,7 @@ Bit interactions specific to the SCC IOP:
 - `iopSCCWrReq`: live Z8530 `WREQ`. Active-low; reads 0 when the SCC
   asserts request. Forced 1 outside bypass.
 
-#### 15.1 SCC IOP slot-1 kernel-command protocol
+### 15.1 SCC IOP slot-1 kernel-command protocol
 
 Slot 1 is the *only* mailbox slot the resident firmware uses, and only
 in the host→IOP direction (i.e. `XmtMsg[1]` on the host's side). The
@@ -661,7 +655,7 @@ Negative results in two's-complement byte form:
 | `$FB`       | `NotAlloc`   | Driver not allocated yet.                         |
 | `$FA`       | `BadID`      | Client ID mismatch on bypass-off.                 |
 
-##### 15.1.1 `AllocDvr` (`$01`)
+**15.1.1 `AllocDvr` (`$01`)**
 
 Request:
 
@@ -680,7 +674,7 @@ Reply (overwrites the same buffer):
 | `+$02` | byte | `InitAddrHi`| High byte of the driver's init entry-point — for the resident firmware, `$2D` (driver A) or `$56` (driver B). |
 | `+$03` | byte | `InitAddrLo`| Low byte — `$54` or `$A9` respectively (the pre-init RAM addresses are `$2D55-1` / `$56AA-1`, conforming to an RTS-based jump convention). |
 
-##### 15.1.2 `DeAllocDvr` (`$02`)
+**15.1.2 `DeAllocDvr` (`$02`)**
 
 Request: `+$00 = $02`, `+$01 = Driver`.
 
@@ -689,7 +683,7 @@ performs an indirect JSR through `Close_Vec[Driver]` (preset to
 `$2D58` / `$56AD`), giving the downloaded driver a chance to clean
 up before the slot is released.
 
-##### 15.1.3 `InitDvr` (`$03`)
+**15.1.3 `InitDvr` (`$03`)**
 
 Request: `+$00 = $03`, `+$01 = Driver`.
 
@@ -703,7 +697,7 @@ timeout is the only escape. (The `$031F` alive byte continues to be
 refreshed by the kernel scheduler, so an emulator that watches only
 the alive byte cannot distinguish "init wedged" from "init running".)
 
-##### 15.1.4 `ByPass` (`$04`)
+**15.1.4 `ByPass` (`$04`)**
 
 Request:
 
@@ -732,7 +726,7 @@ is then in a clean state for the downloaded driver to take over —
 but **no driver is auto-attached**; the host must `AllocDvr` +
 `InitDvr` to wire one up before useful traffic flows.
 
-##### 15.1.5 `Versn` (`$05`)
+**15.1.5 `Versn` (`$05`)**
 
 Request: `+$00 = $05`, `+$01 = DriverID` (`$00 = DvrA`, `$01 = DvrB`,
 `$02 = Kern`).
@@ -754,7 +748,7 @@ Note the asymmetry vs. `AllocDvr`: `AllocDvr` returns the address as
 (hi, lo) at `+$02 / +$03`, but `Versn` returns (hi, lo) at
 `+$01 / +$02`. This asymmetry is in the firmware as-written.
 
-##### 15.1.6 `SCCCntl` (`$06`)
+**15.1.6 `SCCCntl` (`$06`)**
 
 Request: `+$00 = $06`, `+$01 = Driver`, `+$02 = GPI` (0 = use 3.6864 MHz
 RTxC pin; non-zero = use GPIA as the RTxC clock source for that channel).
@@ -763,7 +757,7 @@ Reply: `+$00 = NoErr` or `Error` (driver out of range, or not in
 bypass mode). Side effect: toggles either the `RTXCA_GPIA` (`%00011000`)
 or `RTXCB_GPIA` (`%01100000`) bits of `SCC_Cntl` ($F030).
 
-#### 15.2 SCC IOP — interrupts the host actually sees
+### 15.2 SCC IOP — interrupts the host actually sees
 
 `iopInt0Active` is **the only** host IRQ the resident firmware ever
 raises, and only as the completion signal of a slot-1 kernel
@@ -778,7 +772,7 @@ route through the mailbox or through `iopIntNActive`. The Z8530's
 own interrupt vector is the only thing the host's SCC driver
 inspects.
 
-#### 15.3 Enhanced mode — the downloadable serial drivers
+### 15.3 Enhanced mode — the downloadable serial drivers
 
 The resident kernel (§15.1) only allocates, initialises, and bypasses;
 the actual byte-stream serial I/O lives in two **downloadable** drivers —
@@ -842,7 +836,7 @@ head of that buffer.
 bugs) the Mac OS bypass path never hits, so an A/UX-accurate serial model
 would have to account for them.
 
-#### 15.4 The IOP LocalTalk driver
+### 15.4 The IOP LocalTalk driver
 
 AppleTalk's link on the printer port is a downloadable driver too: the
 `'iopc'` resource ("IOP LocalTalk", version 58.0 in System 7.5), which the
@@ -888,7 +882,7 @@ image, whose code is never run.
 
 ---
 
-### 16. SWIM IOP (`SwimIopNum = 1`)
+## 16. SWIM IOP (`SwimIopNum = 1`)
 
 | Attribute            | Value                                                          |
 | -------------------- | -------------------------------------------------------------- |
@@ -924,7 +918,7 @@ Bit interactions specific to the SWIM IOP:
 - `iopBypassIntReq`: not wired; reads 0.
 - `iopSCCWrReq`: not wired; reads 1.
 
-#### 16.1 Slot 1 — BlockCopy (`MoveReqInfo`)
+### 16.1 Slot 1 — BlockCopy (`MoveReqInfo`)
 
 This slot is the *only* way bulk floppy data crosses the host/IOP
 boundary. The IOP has 32 KB of shared RAM but a single floppy I/O
@@ -970,14 +964,14 @@ Sony-slot reply.
 
 ---
 
-### 17. SWIM IOP — slot 2 SonyIOP protocol
+## 17. SWIM IOP — slot 2 SonyIOP protocol
 
 Slot 2 carries the `.Sony` driver's IOP-mediated floppy protocol. The
 on-the-wire layout of the payload is fixed (the `SwimIopMsg` layout). Both directions share the layout — XmtMsg payloads carry a
 `ReqKind` request code, RcvMsg payloads carry an `EvtKind` event code in
 the same byte position.
 
-#### 17.1 Payload layout (`SwimIopMsg`)
+### 17.1 Payload layout (`SwimIopMsg`)
 
 Common header (always present at the start of both XmtMsg and RcvMsg
 payloads):
@@ -1065,7 +1059,7 @@ multi-track read sustains close to floppy bandwidth.
 | `+$14` | byte | `RawHead`          | Head number.                                           |
 | `+$15` | byte | `RawSector`        | Sector number.                                         |
 
-#### 17.2 xmtReq request codes (host → IOP, in `ReqKind`)
+### 17.2 xmtReq request codes (host → IOP, in `ReqKind`)
 
 | Code  | Apple name              | Meaning                                                       |
 | ----- | ----------------------- | ------------------------------------------------------------- |
@@ -1096,7 +1090,7 @@ The IOP services every `ReqKind` it understands by writing the result
 into the same XmtMsg payload, setting `ErrorCode`, advancing
 `XmtMsg[2].state` to `MsgCompleted`, and raising `iopInt0Active`.
 
-#### 17.3 rcvReq event codes (IOP → host, in `ReqKind`)
+### 17.3 rcvReq event codes (IOP → host, in `ReqKind`)
 
 Posted asynchronously through `RcvMsg[2]` with `iopInt1Active`. The
 host must subscribe to slot 2 with `irWaitRcvMessage` at boot.
@@ -1116,7 +1110,7 @@ recurring scheduler event (`swim_drive_poll_tick`, ≈20 ms), gated so it
 re-arms only after the host has drained the previous `RcvMsg[2]` event,
 and quiesced by `xmtReqStopPolling`.
 
-#### 17.4 DriveKinds and the qDrive numbering convention
+### 17.4 DriveKinds and the qDrive numbering convention
 
 The `DriveKinds[]` byte table returned by `xmtReqInitialize` is
 **the** authoritative source of "which drive index is what." The
@@ -1153,7 +1147,7 @@ the first physical drive at index 0 sends the boot block into a
 
 ---
 
-### 18. SWIM IOP — slot 3 ADBMsg protocol
+## 18. SWIM IOP — slot 3 ADBMsg protocol
 
 Slot 3 carries the OS's `ADB Mgr ↔ IOP firmware` packet protocol. The
 payload layout is `ADBMsg`:
@@ -1169,7 +1163,7 @@ payload layout is `ADBMsg`:
 margin, but this byte is firmware-internal and is not part of the
 host-visible payload.)
 
-#### 18.1 `Flags` bit semantics
+### 18.1 `Flags` bit semantics
 
 | Bit | Name              | Meaning                                                                                              |
 | --- | ----------------- | ---------------------------------------------------------------------------------------------------- |
@@ -1203,7 +1197,7 @@ not just `$00` but also `$10`, `$20`, ... etc. produce a Bus Reset.
 This matches the ADB spec but is worth noting because it differs
 from how most Mac OS host code talks about "Reset".
 
-#### 18.2 The two transport paths
+### 18.2 The two transport paths
 
 **A. Explicit command** (`ExplicitCmd = 1`). Host fills `ADBCmd`
 with a specific command byte and `ADBData` with up to 8 outgoing bytes
@@ -1266,7 +1260,7 @@ firmware also reads `ADBData[0..1]` as a big-endian 2-byte DevMap and
 latches it before the autopoll scan. The reply clears
 `SetPollEnables` (one-shot bit).
 
-#### 18.3 Autonomous Auto/SRQ polling
+### 18.3 Autonomous Auto/SRQ polling
 
 This is the single most important ADB behaviour to model correctly, and
 the one most easily mis-read from the host-side software flow alone.
@@ -1330,7 +1324,7 @@ every cycle; and a free-running 11 ms loop delivered A/UX's input, standing
 aside for 16 ticks after any host-driven poll so the two would not take the
 same data.
 
-#### 18.4 Reply Int conventions
+### 18.4 Reply Int conventions
 
 The firmware's own Int usage follows the §10/§11 split:
 
@@ -1362,7 +1356,7 @@ then deadlocks — gate on the Int1-clear instead.
 
 ---
 
-### 19. RPU (RAM Parity Unit) probe at `$50F1E000`
+## 19. RPU (RAM Parity Unit) probe at `$50F1E000`
 
 Not part of the IOP register window proper, but tightly coupled to
 boot-time IOP setup because POST runs the RPU probe between the SCC

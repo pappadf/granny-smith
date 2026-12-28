@@ -529,7 +529,7 @@ published chip documentation distributes one `$100` write across scattered pages
 `at_9600` [5] — the serial console runs over the Zilog SCC at 9600 baud with the
 specimen's `gettydefs` entries. On the IIfx the SCC sits behind an I/O processor: the
 host reaches the 8530 through the SCC IOP's bypass window ([iop.md, "I/O
-Processors"](../machines/iifx/iop.md#io-processors-iops)). The recorded IIfx trace
+Processors"](../machines/iifx/iop.md)). The recorded IIfx trace
 shows the ROM's device-driver initialization poll the SCC through exactly that bypass
 window at interrupt level 7 while the startup application runs [6] (*observed*) —
 the Macintosh-side serial bring-up that must succeed before the launch completes.

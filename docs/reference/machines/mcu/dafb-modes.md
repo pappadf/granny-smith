@@ -13,7 +13,7 @@ The DAFB itself — its register file, pixel formats, scan timing and
 monitor-sense protocol — is [dafb.md](dafb.md); the machine pages are
 [q700.md](q700.md), [q900.md](q900.md) and [q950.md](q950.md).
 
-## Quadra 700 and 900
+## 1. Quadra 700 and 900
 
 Resolutions are given horizontal × vertical, though one Apple table prints some
 of them reversed.
@@ -36,7 +36,7 @@ of them reversed.
 The Quadra 700 shipped with a minimum of **512 KB** VRAM; the Quadra 900's
 minimum configuration was **1 MB**.
 
-## Quadra 950
+## 2. Quadra 950
 
 Shipped with **1 MB of 80 ns VRAM**, expandable to **2 MB** via four 256 KB VRAM
 SIMMs. The revised DAFB adds 16-bit colour (32,768 colours), which mainly
@@ -56,7 +56,7 @@ benefits the larger displays.
 The 950 also supports VGA, 800 × 600 SVGA, NTSC and PAL timings; the cited Apple
 summary does not enumerate every VRAM/depth combination for those.
 
-## The "24-bit" nuance
+## 3. The "24-bit" nuance
 
 On the Quadra 700/900 each 24-bit pixel occupies a full **32-bit longword** in
 VRAM. "24-bit colour" is therefore effectively a **32-bpp framebuffer**, which
