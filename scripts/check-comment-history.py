@@ -39,7 +39,8 @@ CHECK = "comment-history"
 ROOT = str(repo.ROOT)
 
 DIRS = ("src", "tests", "scripts", "app", ".github")
-SKIP = ("third-party/", "tests/data/", "/node_modules/")
+SKIP = ("third-party/", "tests/data/", "/node_modules/",
+        "scripts/check-comment-history.py")  # its own docstring names the phrasings
 
 # File kinds by comment syntax.
 C_LIKE = (".c", ".h", ".ts", ".js", ".mjs", ".cjs", ".css", ".svelte", ".s", ".S")
