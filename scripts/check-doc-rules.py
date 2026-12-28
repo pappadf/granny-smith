@@ -35,6 +35,18 @@ Checked:
    LAYOUT_BASELINE; the PR that normalizes one removes its entry, and an
    entry for a page that passes is itself an error.
 
+5. Subsystem template, docs/internals/core/ and docs/internals/codec/
+   (README.md excepted) — the paragraph before the first `##` names the
+   owning `src/` files, and the numbered `##` sections are exactly the
+   eight of the subsystem design doc template (docs/README.md), in order:
+   1. Responsibilities & design, 2. Key types & files,
+   3. Behaviour (any suffix: "/algorithms"), 4. Object-model / shell
+   surface, 5. Checkpointing, 6. Testing, 7. Known debts, 8. See also.
+   `and` may stand for `&`, and a title may carry a suffix after the
+   keyword.  `## Contents`, appendices and `## References` are allowed
+   around them.  Pages not yet on the template are listed in
+   TEMPLATE_BASELINE, which may only shrink.
+
 3. R2 Apple-source pointers — a doc or a code comment never points the
    reader at Apple source files: no source-file names (`HardwarePrivateEqu.a`,
    `SonoraDeclVideo.r`, `Internal/Asm/...`), and no "Apple's source" / "the
@@ -108,6 +120,9 @@ ROOT_DOCS = ["README.md", "CONTRIBUTING.md", "USAGE.md", "AGENTS.md"]
 
 # Rule 4: pages whose R5 layout is not normalized yet.  May only shrink.
 LAYOUT_BASELINE = set()
+
+# Rule 5: subsystem pages not yet on the 8-section template.  May only shrink.
+TEMPLATE_BASELINE = set()
 
 # Rule 3: pointers at Apple source.  Labels are what BASELINE keys on.
 # A capitalised name ending in .a (assembly) or .r (Rez) is an Apple source
@@ -360,6 +375,55 @@ def layout_violations(path):
     yield from problems
 
 
+TEMPLATE_ROOTS = ("docs/internals/core/", "docs/internals/codec/")
+TEMPLATE = [
+    ("Responsibilities & design", re.compile(r"Responsibilities (?:&|and) design\b")),
+    ("Key types & files", re.compile(r"Key types (?:&|and) files\b")),
+    ("Behaviour", re.compile(r"Behaviou?r\b")),
+    ("Object-model / shell surface", re.compile(r"Object[- ]model\b")),
+    ("Checkpointing", re.compile(r"Checkpointing\b")),
+    ("Testing", re.compile(r"Testing\b")),
+    ("Known debts", re.compile(r"Known debts\b")),
+    ("See also", re.compile(r"See also\b")),
+]
+H2_NUMBERED = re.compile(r"^##\s+(\d+)\.\s+(.*\S)\s*$")
+
+
+def template_problems(path):
+    """Rule 5: the subsystem design doc template of one internals page."""
+    if not path.startswith(TEMPLATE_ROOTS) or os.path.basename(path) == "README.md":
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    out, in_fence, titles, intro, seen_h2 = [], False, [], [], False
+    for line in lines:
+        if FENCE.match(line):
+            in_fence = not in_fence
+        elif not in_fence and H2_ANY.match(line):
+            seen_h2 = True
+            m = H2_NUMBERED.match(line)
+            if m:
+                titles.append(m.group(2))
+            continue
+        if not seen_h2:
+            intro.append(line)
+    if "src/" not in "\n".join(intro):
+        out.append(f"{path}: the paragraph before the first ## section does not name the owning src/ files")
+    want = [w for w, _ in TEMPLATE]
+    if len(titles) != len(TEMPLATE) or not all(r.match(t) for t, (_, r) in zip(titles, TEMPLATE)):
+        out.append(f"{path}: numbered sections {titles!r} are not the subsystem template {want!r}")
+    return out
+
+
+def template_violations(path):
+    problems = template_problems(path)
+    if path in TEMPLATE_BASELINE:
+        if not problems:
+            yield f"{path}: follows the subsystem template; remove it from TEMPLATE_BASELINE"
+        return
+    yield from problems
+
+
 def main():
     bad = 0
     for path in scanned():
@@ -370,6 +434,9 @@ def main():
             print(v)
             bad += 1
         for v in layout_violations(path):
+            print(v)
+            bad += 1
+        for v in template_violations(path):
             print(v)
             bad += 1
     for path in scanned_code():

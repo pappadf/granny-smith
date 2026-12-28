@@ -8,7 +8,28 @@ the Gossamer family wires it in
 [gossamer_bmac.c](../../../../src/machines/gossamer/gossamer_bmac.c). The
 hardware page is [bmac.md](../../../reference/machines/g3/bmac.md).
 
-## 1. Scope
+## 1. Responsibilities & design
+
+The cell is one machine-independent model: register file, serial EEPROM,
+frame assembly and the address filter live in `bmac.c`, and it moves its
+frames over the shared DBDMA engine and the shared link interface
+(`ether_link_t`, the same cable SONIC and MACE use). What depends on the
+board — the Heathrow window and its byte lanes, the interrupt source, the
+FCR reset bit, the station address and the object node — is in the
+Gossamer glue.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/bmac.c`, `bmac.h` | `bmac_t`: the register file, the EEPROM, transmit assembly, receive, the filter, loopback, checkpoint |
+| `src/core/peripherals/dbdma.c`, `dbdma.h` | the DBDMA engine and its `dbdma_port_t`, with the two frame hooks of §3.3.2 |
+| `src/core/peripherals/ether_common.h` | `ether_link_t`, the cable between a MAC and the network |
+| `src/machines/gossamer/gossamer_bmac.c` | the Heathrow bus edge, interrupt and FCR wiring, the `ethernet` object node |
+
+## 3. Behaviour
+
+### 3.1 What the cell models
 
 - The 16-bit register file on 16-byte centres, `$000`–`$770`. Everything
   is a read/write latch except the registers below.
@@ -51,11 +72,10 @@ hardware page is [bmac.md](../../../reference/machines/g3/bmac.md).
   `last_tx`, and `machine.board.grackle.heathrow.ethernet.receive(hex)`
   offers a frame as if from the cable.
 
-## 2. The DBDMA frame hooks
+### 3.2 The DBDMA frame hooks
 
 DBDMA's device port moves a byte stream. Ethernet needs the frame edges,
-so two optional hooks were added to `dbdma_port_t`; no other port sets
-them.
+so `dbdma_port_t` has two optional hooks; no other port sets them.
 
 | Hook | Called | BMAC's use |
 |---|---|---|
@@ -66,7 +86,7 @@ them.
 descriptor's last byte therefore ends that descriptor only, and the next
 one waits for the next frame.
 
-## 3. Machine wiring (Gossamer)
+### 3.3 Machine wiring (Gossamer)
 
 **The bus edge.** Heathrow's `+$11000` window, registers little-endian:
 
@@ -86,13 +106,25 @@ enable) are logged, not gated.
 **Station address.** `00:05:02:47:53:01`: Apple's OUI with a fixed tail,
 the same on every run.
 
-**`machine.board.grackle.heathrow.ethernet`.**
+
+## 4. Object-model / shell surface
+
+`machine.board.grackle.heathrow.ethernet`:
 
 - Attributes: `mac`, `link` (read/write), `tx_frames`, `rx_frames`,
   `last_tx`.
-- Method: `receive(hex)`.
+- Method: `receive(hex)` offers a frame as if from the cable.
 
-## 4. Tests
+## 5. Checkpointing
+
+`bmac_checkpoint`/`bmac_load` save the plain-data prefix of `bmac_t` up to
+its first host pointer (`CHECKPOINT_PREFIX(bmac_t, irq)`): registers,
+EEPROM, the frame being assembled and the receive queue. The load
+restores the interrupt level the consumer last heard, so the next edge is
+filtered exactly as before the save. The node is saved and loaded through
+`OBJECT_LIFE_SAVE_LOAD` in `gossamer_bmac.c`.
+
+## 6. Testing
 
 - `tests/unit/suites/bmac`:
   - the EEPROM read, edge for edge, as Apple's driver clocks it;
@@ -111,7 +143,7 @@ the same on every run.
   - loopback set from Forth;
   - the BOOTP request `boot enet` broadcasts.
 
-## 5. Debts
+## 7. Known debts
 
 - **No host network.**
 - **Mac OS 9 networking is unexercised.** No row opens Apple Enet or Open
@@ -119,3 +151,9 @@ the same on every run.
 - **Not modelled:** the collision and error counters (they never move),
   the MII management frames (no PHY), and the hash filter's exact register
   order. Either of the two orders the drivers write admits a frame.
+
+## 8. See also
+
+- [bmac.md](../../../reference/machines/g3/bmac.md) (reference): the hardware.
+- [mace.md](mace.md) and [sonic.md](sonic.md): the other two MACs on the same link interface.
+- [gossamer.md](../../machines/gossamer/gossamer.md): the board that carries the cell.
