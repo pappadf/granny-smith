@@ -37,6 +37,23 @@ local function row_iici_aux3_8bpp()
     mac.report_perf("iici-aux3-8bpp/login", machine.scheduler.instr_count)
 end
 
+-- The same boot with a Display Card 24AC as the only screen.  The kernel
+-- restarts the Slot Manager, so the card's PrimaryInit runs over the state
+-- the Mac OS driver left, with no /RESET in between.
+local function row_iici_aux3_24ac()
+    machine.boot{model = "iici", ram = 16384, rom = vars.ROM,
+        config = '{"cards":[{"slot":"nubus_c","card":"display_card_24ac"}],"displays":{"builtin":{"monitor":"none"},' ..
+            '"nubus_c":{"monitor":"13in_rgb","mode":"640x480x8"}}}'}
+    machine.scsi.bus.attach_hd("../../data/aux/aux_3.0.1/hd160-with-aux-301.img", 0)
+    machine.rtc.time = "2026-04-26T21:30:36"
+    machine.scheduler.run(600000000)
+    assert(machine.screen.source.depth == 8, F"iici-aux3-24ac: display at ${machine.screen.source.depth} bpp under A/UX, want 8")
+    mac.check("aux-login-24ac.png")
+    mac.report_row("A/UX 3.0.1", "display_card_24ac", "hd-boot login 8bpp")
+    mac.report_perf("iici-aux3-8bpp/24ac", machine.scheduler.instr_count)
+end
+
 mac.row("iici-aux3-8bpp", row_iici_aux3_8bpp)
+mac.row("iici-aux3-24ac", row_iici_aux3_24ac)
 mac.suite_done()
 quit()

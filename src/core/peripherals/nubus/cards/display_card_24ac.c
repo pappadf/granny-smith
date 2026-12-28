@@ -436,7 +436,8 @@ static uint32_t reg_read(display_card_24ac_priv_t *p, uint32_t off, unsigned wid
                           (blank ? DISPLAY_CARD_24AC_STATUS_BUSY : 0u));
     }
     case DISPLAY_CARD_24AC_VIDCTL_OFFSET:
-        return p->vidctl;
+        // The low bits are the card's own, whatever was written there
+        return (uint32_t)((p->vidctl & ~DISPLAY_CARD_24AC_VIDCTL_ID_MASK) | DISPLAY_CARD_24AC_VIDCTL_ID);
     case DISPLAY_CARD_24AC_MODE_REG:
         return p->mode_reg;
     case DISPLAY_CARD_24AC_DEPTH_REG:
@@ -734,14 +735,8 @@ static uint8_t savedmode_for_bpp(int bpp) {
 // which memsets stride * height bytes OF VRAM, runs only when cold; control.c
 // and mach64gx.c likewise keep the previous frame across a warm reset.
 static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
-    // VIDCTL power-on default: low 3 bits = 2.  PrimaryInit's monitor-sense
-    // path reads VIDCTL ($D00403) at vrom chip 0x176 and, if its low 3 bits
-    // are NOT 2, forces the monitor id to the "$47 standard-monitor" marker —
-    // which makes the board self-test (vrom 0x3A2) get skipped, leaving
-    // BOARDCFG[0]=0, which makes the driver's Open routine return openErr(-23)
-    // (vrom 0x1AC6).  Seeding low bits = 2 here lets the sensed monitor stand,
-    // the self-test run, and the driver open.  (Bit 7 = VBL IRQ masked.)
-    p->vidctl = DISPLAY_CARD_24AC_VIDCTL_VBL_MASK | 0x02u;
+    // VIDCTL: the slot VBL IRQ masked
+    p->vidctl = DISPLAY_CARD_24AC_VIDCTL_VBL_MASK;
     p->vbl_enabled = false;
     p->mode_reg = 0x40u; // 8 bpp depth code in bits 7-5 (0x40 = code 2, vrom RE)
     p->depth_reg = 0;
