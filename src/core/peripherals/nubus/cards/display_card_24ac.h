@@ -90,6 +90,16 @@
 #define DISPLAY_CARD_24AC_VIDCTL_VBL_MASK 0x80u // bit 7 — 1 = slot VBL IRQ masked/off
 #define DISPLAY_CARD_24AC_VIDCTL_COMMIT   0x20u // bit 5 — config-commit / load strobe
 #define DISPLAY_CARD_24AC_VIDCTL_DIRECT   0x08u // bit 3 — direct/"magic" mode enable
+// Bits 2-0 are different things written and read.  Written, they carry the depth
+// code (4-7, or 0 for the direct modes).  Read, they must be 2 for PrimaryInit
+// to use the card: on any other value it takes the "$47" monitor, skips the
+// board self-test and leaves the driver unable to open (vrom chip 0x176, 0x3A2,
+// 0x1AC6).  The driver never writes 2 and keeps its own copy of what it wrote,
+// so the 2 comes from the card, not from the latch, and a second PrimaryInit
+// with no /RESET in between (MODE32 restarts the Slot Manager that way) finds
+// it as the first did.
+#define DISPLAY_CARD_24AC_VIDCTL_ID_MASK 0x07u
+#define DISPLAY_CARD_24AC_VIDCTL_ID      0x02u
 
 // CLUT / RAMDAC byte registers (vrom RE).  Two index/data windows feed the
 // same 256-entry palette: an init/clear pair and a runtime pair.  Each

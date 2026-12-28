@@ -66,7 +66,7 @@ All display registers are byte-wide on lane 3. Offsets are slot-relative
 | `0xC80016` | CLUT end-of-load strobe | accept-and-log |
 | `0xC8001A` / `0xC8001E` | CLUT runtime data / index | index write resets the R/G/B sub-counter; 3 data writes load R,G,B |
 | `0xD00402` | **STATUS** (read) | `[2:0]` depth code, `[3]` class, `[4]` vertical blanking, from the raster (`nubus_card_beam`) |
-| `0xD00403` | **VIDCTL** (r/w) | bit 7 VBL mask, bit 5 commit strobe, bit 3 direct/"magic" |
+| `0xD00403` | **VIDCTL** (r/w) | bit 7 VBL mask, bit 5 commit strobe, bit 3 direct/"magic"; bits 2–0 always read 2, which PrimaryInit requires each time it runs |
 | `0xD40402` | **CONFIG** (read) | `[0]` geometry variant |
 | `0xD40403` | **CONTROL** (write) | latches the engine op mode (§3.2) |
 | `0xD80001` | **MODE** | bits 7-5 depth code, bits 4-0 timing (= CRTC[9]) |

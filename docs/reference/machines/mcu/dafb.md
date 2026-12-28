@@ -171,10 +171,12 @@ regardless of the visible width. What the scanout does when `base + row_bytes ×
 installed VRAM is not established (§6).
 
 **Timing control ($00C).** The ROM writes $61E in its first mode set and $60E in its second
-(*observed*, [6]) and clears the register to 0 while switching (*observed*, [6]). No bit of it is
-decoded by any source in evidence. Its placement between the stride and the configuration
-registers suggests VRAM/scan timing, but that is naming-convention inference and it is **not**
-asserted as fact.
+(*observed*, [6]) and clears the register to 0 while switching (*observed*, [6]). No source
+decodes it. In the timing tables of the Quadra 700/900 and Quadra 950 ROMs, bits 10:9 are both
+clear in one kind of mode only: 32 bpp at 832×624 and 800×600, whose whole register is 0
+(*observed*). Those are also the modes whose horizontal counts are dots rather than ticks of
+the divided clock (§2.3), so the two bits are taken to select the Swatch's clock (*inferred —
+unverified*).
 
 **Configuration ($010).** This page assigns bit 2 = interlace and bit 3 = Apple
 convolution. Both assignments are corroborated by the trace: the ROM's second mode set writes $7C
@@ -237,6 +239,7 @@ part that must generate NTSC/PAL-compatible sync.
 | $15C | VAL | R/W | vertical active-display start |
 | $160 | VFP | R/W | vertical active-display end (start of front region) |
 | $164 | VFPEQ | R/W | total vertical half-lines (end equalization point) |
+| $168 | FETCH | R/W | horizontal count at which a line's VRAM fetch starts (*inferred*; it leads HAL by a distance that shrinks as the depth grows) |
 
 The geometry derived from these registers:
 
@@ -260,6 +263,27 @@ or /4 tap that PCBR0's divide field selects, so the DAFB serialises that many pi
 boot ROM's per-monitor programming shows it (*observed*, Quadra 700 ROM): sense 6 (13-inch RGB)
 HFP − HAL = 640 at divide 1 → 640 pixels; sense 1 (portrait) 320 at divide 2 → 640; sense 0
 (21-inch two-page) 288 at divide 4 → 1152; sense 2 (12-inch RGB) 512 at divide 1 → 512.
+
+The exception is 32 bpp on the 16-inch (832×624) and at 800×600. PCBR0 is $3C, divide 2, as at
+the other depths of those monitors, but the counts are whole dots: HFP − HAL = 832 and h_total
+1152 on the 16-inch, against 416 and 576 at 1 to 16 bpp (*observed*, ROM tables). The line time is
+the monitor's and does not change with depth, so a count there is one dot. $00C is 0 in exactly
+those modes (§2.2).
+
+**The 12-inch at 1 bpp** is programmed unlike its other depths (*observed*, ROM tables; ScrnBase
+is $1000 and the GDevice 512×384 at all of them):
+
+| Depth | FETCH ($168) | VAL | Base | (VFP − VAL) / 2 |
+|---|---:|---:|---:|---:|
+| 1 bpp | $0A | $28 | $E00 | 385 |
+| 2, 4, 8 bpp | $3A, $52, $5E | $2A | $1000 | 384 |
+
+Both rows describe the same picture if the row address, like the vertical counters, advances
+half a stride per half-line, and a fetch this early in the line still sees the previous
+half-line: the extra first line falls before the active span, and the second reads
+$E00 + $200 = $1000 (*inferred — unverified*). The MEMC ROM's table has the same $0A but moves
+the register to $2A after the mode set, and programs VAL $2A and base $1000 (*observed*). No
+other mode in these tables starts its fetch before $14.
 
 The interrupt registers are treated in §3.4. The two clear registers ($10C, $114) clear their
 pending bits on **access**; whether a read, a write, or both clear is not settled (§6) — the boot
@@ -703,14 +727,14 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
 - **One machine, one ROM, two video personalities.** The 700 and 900 share a boot ROM image, and
   the 950 has its own [9]; the 950's Thousands capability is selected by machine identity and
   the RAMDAC's presence probe, never by the version register alone (§2.2, §2.4.4).
-- **The 512×384 active-height oddity.** It is reported that the 12-inch 512×384
-  programming as one active line taller than the mode it declares, inconsistent with the other
-  modes' exact arithmetic (*unverified*) — see §6.
+- **The 512×384 active-height oddity.** At 1 bpp the 12-inch programs one active line more than
+  the mode it declares, and a base half a row below ScrnBase. A model that takes both literally
+  scans the wrong half of each 1024-byte row: every pixel is black (§2.3).
 
 ## 6. Open questions
 
 1. **Timing control ($00C) bits.** The ROM's $61E/$60E values are stable per mode but no bit is
-   decoded by any source. VRAM/scan timing is the natural guess and remains a guess.
+   decoded by any source; bits 10:9 as the Swatch's clock selection is an inference (§2.2).
 2. **Block write ($014).** Trigger semantics, source/colour fields, span/stride rules, supported
    depths, completion, and whether any IRQ reports it. Also: whether the boot ROM's $200/$220
    probe sequence (§4.2) is *this* facility's probe or the RAMDAC's (§5).
@@ -743,7 +767,8 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
 13. **The $020 register's bits** — the ROM's 3-7-3-2-0 write sequence around a mode set suggests a
     reset/handshake control; the individual bits are undecoded — and the $018 register's single
     observed write of 1.
-14. **The 12-inch 512×384 one-line discrepancy** in the ROM's active-height arithmetic (§5).
+14. **The early line fetch** of the 12-inch at 1 bpp (§2.3): the half-line rule explains the ROM's
+    numbers but has not been checked on hardware, nor has the exact count below which it applies.
 15. **The 950's silicon identity**: new mask part or reprogrammed stepping of the same part —
     Apple's note says "reprogrammed" [3] p. 6 and nothing more; the Workgroup Server 95's video
     is assumed to be the Q950 board's but is independently verified by nothing in the evidence

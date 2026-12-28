@@ -46,12 +46,14 @@ static void program_640x480(dafb_t *d) {
     w32(d, 0x000, 0x008); // base hi → $1000
     w32(d, 0x004, 0x000);
     w32(d, 0x008, 0x100); // stride 256 words = 1024 bytes
+    w32(d, 0x00C, 0x61E); // timing control
     w32(d, 0x140, 0x088); // HAL
     w32(d, 0x144, 0x308); // HFP → width 640
     w32(d, 0x148, 0x31E); // HPIX → h_total 800
     w32(d, 0x15C, 0x044); // VAL
     w32(d, 0x160, 0x404); // VFP → height 480
     w32(d, 0x164, 0x408); // VFPEQ → v_total 516
+    w32(d, 0x168, 0x02A); // the line's fetch start
     w32(d, 0x100, 0xFF2); // Swatch enable (mode-set commit point)
 }
 
@@ -105,6 +107,61 @@ TEST(depth_matrix_pcbr0) {
     w32(d, 0x220, 0x18 | 0x20);
     ASSERT_EQ_INT(1280, (int)dafb_display(d)->width);
     dafb_delete(d);
+}
+
+// One mode of the ROM's own tables: the registers the geometry comes from.
+typedef struct {
+    uint32_t base_hi, stride, timing_ctl, hal, hfp, hpix, val, vfp, vfpeq, fetch, pcbr0;
+    int width, height, row_bytes; // the picture the ROM's GDevice describes
+    uint32_t screen_base; // its ScrnBase, from the start of VRAM
+} rom_mode_t;
+
+static void check_rom_modes(uint8_t monitor, const rom_mode_t *m, unsigned n) {
+    dafb_t *d = make_dafb_monitor(monitor);
+    for (unsigned i = 0; i < n; i++, m++) {
+        program_640x480(d); // the ROM's gray screen comes first
+        w32(d, 0x000, m->base_hi);
+        w32(d, 0x008, m->stride);
+        w32(d, 0x00C, m->timing_ctl);
+        w32(d, 0x140, m->hal);
+        w32(d, 0x144, m->hfp);
+        w32(d, 0x148, m->hpix);
+        w32(d, 0x15C, m->val);
+        w32(d, 0x160, m->vfp);
+        w32(d, 0x164, m->vfpeq);
+        w32(d, 0x168, m->fetch);
+        w32(d, 0x220, m->pcbr0);
+        const display_t *disp = dafb_display(d);
+        ASSERT_EQ_INT(m->width, (int)disp->width);
+        ASSERT_EQ_INT(m->height, (int)disp->height);
+        ASSERT_EQ_INT(m->row_bytes, (int)disp->stride);
+        ASSERT_TRUE(disp->bits == dafb_vram(d) + m->screen_base);
+    }
+    dafb_delete(d);
+}
+
+// The 12" RGB at 1 bpp starts its line fetch at tick $0A, one half-line behind
+// the row address, and is programmed one line and half a row early to suit;
+// the deeper modes are not.  All show the same 512x384 at $1000.
+TEST(rom_modes_12in) {
+    static const rom_mode_t modes[] = {
+        {0x7, 0x100, 0x61E, 0x68, 0x268, 0x27E, 0x28, 0x32A, 0x32B, 0x0A, 0x80, 512, 384, 1024, 0x1000},
+        {0x8, 0x100, 0x60E, 0x68, 0x268, 0x27E, 0x2A, 0x32A, 0x32B, 0x3A, 0x88, 512, 384, 1024, 0x1000},
+        {0x8, 0x100, 0x602, 0x68, 0x268, 0x27E, 0x2A, 0x32A, 0x32B, 0x5E, 0x98, 512, 384, 1024, 0x1000},
+        {0x8, 0x200, 0x6FF, 0x69, 0x269, 0x27E, 0x2A, 0x32A, 0x32B, 0x69, 0x9C, 512, 384, 2048, 0x1000},
+    };
+    check_rom_modes(2, modes, 4);
+}
+
+// The 16": the indexed depths count ticks of two dots, and 32 bpp whole dots, although
+// the RAMDAC divides its clock by two in all of them.
+TEST(rom_modes_16in) {
+    static const rom_mode_t modes[] = {
+        {0x7, 0x0D0, 0x60E, 0x08B, 0x22B, 0x23E, 0x52, 0x532, 0x533, 0x05D, 0xA0, 832, 624, 832,  0xE00},
+        {0x7, 0x0D0, 0x600, 0x08B, 0x22B, 0x23E, 0x52, 0x532, 0x533, 0x087, 0xB8, 832, 624, 832,  0xE00},
+        {0x7, 0x340, 0x000, 0x119, 0x459, 0x47E, 0x52, 0x532, 0x533, 0x118, 0x3C, 832, 624, 3328, 0xE00},
+    };
+    check_rom_modes(DAFB_SENSE_INDEXED_GF, modes, 3);
 }
 
 TEST(clut_component_phase) {
@@ -317,6 +374,8 @@ TEST(swatch_interrupt_status_is_read_only) {
 int main(void) {
     RUN(geometry_from_rom_mode_set);
     RUN(depth_matrix_pcbr0);
+    RUN(rom_modes_12in);
+    RUN(rom_modes_16in);
     RUN(clut_component_phase);
     RUN(clut_run_read_advances);
     RUN(sense_protocol_13in);

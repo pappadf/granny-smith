@@ -212,7 +212,7 @@ state. The driver and the accelerator read **STATUS** for disjoint bit fields:
 
 | Bits | Meaning | Evidence |
 |---|---|---|
-| [2:0] | **Depth/PBCR field**: the accelerator-facing depth code the init routines compare; **power-on value 2** | the `$47` gate (§3.2) reads it before any write [1] (chip $0176) |
+| [2:0] | **Written**: the depth code (§4.1). **Read**: **2**, whatever was written (*inferred*, §2.7) | written by `cscSetMode` [1] (chip $1EF0–$1F28); read by the `$47` gate (§3.2) [1] (chip $0176) |
 | [3] | **Direct/"magic" mode** enable (the 24/32-bpp direct-pixel path); set/cleared by vendor Control csCode $80 (§4.5) | [1] (chip $2890–$28BC, $2B6, $1F4E) |
 | [5] | **Config-commit strobe**: written low then high to latch a configuration (RAMDAC setup, mode switch, engine fill commit) | [1] (chip $0392–$0398, $2432–$2442, $27C2–$27D2) |
 | [7] | **VBL interrupt mask/acknowledge**: 1 masks the vertical-blank interrupt; the VBL ISR acknowledges by writing bit 7 set then clear | [1] (chip $1A50–$1A60, $1D6E–$1D7A, $1DEE–$1DFA) |
@@ -279,10 +279,14 @@ written it.
 
 ### 2.7 Reset state
 
-Only one reset value is pinned by software: **VIDCTL's low three bits read 2 at power-on**
-(*inferred — the value a healthy card must present*, from the `$47` gate: PrimaryInit
-reads VIDCTL before writing it anywhere and forces the standard-monitor fallback unless the
-low bits are 2, a path that leaves the card unusable, §3.2) [1] (chip $0176). The power-on
+Only one value is pinned by software, and it is not a reset value: **VIDCTL's low three bits
+read 2** (*inferred — the value a healthy card must present*, from the `$47` gate: PrimaryInit
+forces the standard-monitor fallback unless the low bits are 2, a path that leaves the card
+unusable, §3.2) [1] (chip $0176). The driver writes 4–7 or 0 there and never 2, and keeps its own
+shadow instead of reading the field back, so the 2 cannot be the latch. It also has to survive
+those writes: MODE32 on a 32-bit-addressing IIcx, and the A/UX kernel, run PrimaryInit a second
+time with no bus reset in between, and the driver opens again only if the gate still passes
+(*observed*). The power-on
 values of every other register — STATUS, CONFIG, MODE, DEPTH, the CRTC file, CONTROL, the
 engine's latched operand — are never observed before being written, and nothing constrains
 them (§6.11). NuBus /RESET (pulsed by the host at start; [nubus.md](../nubus.md) §3.9) and
@@ -353,7 +357,7 @@ the ROM's monitor timing directory (§4.1), plus one marker outside it: **`$47`*
 
 - **The VIDCTL gate.** After sensing, PrimaryInit reads VIDCTL and masks its low three
   bits; if they are not **2**, the sensed id is thrown away and `$47` is used [1] (chip
-  $0176–$0188). This is why the power-on value of that field is load-bearing (§2.7): a
+  $0176–$0188). This is why the read value of that field is load-bearing (§2.7): a
   card that does not read 2 there is forced down the `$47` path.
 - **The self-test downgrade.** If the board self-test leaves residue 0, the saved monitor
   id is downgraded to `$47` [1] (chip $041E).
@@ -994,8 +998,9 @@ chain back to it when they decline [2].
 
 ## 5. Quirks & errata
 
-- **VIDCTL's low three bits must read 2 at power-on.** It is the least-documented and most
-  consequential reset value on the card: any other value forces the `$47` monitor path,
+- **VIDCTL's low three bits must read 2, always.** It is the least-documented and most
+  consequential read value on the card: any other value, at power-on or after the driver has
+  written its depth code there, forces the `$47` monitor path,
   which skips the self-test, leaves `BOARDCFG[0]` = 0, and makes the driver return
   `openErr` (§2.7, §3.2, §4.4).
 - **One failed self-test deletes the card.** The driver's Open purges sResources `$80`–
@@ -1082,7 +1087,7 @@ chain back to it when they decline [2].
 10. **Gamma block headers.** The three tables' names, sizes and 256×8 ramps are read; the
     exact field alignment between the name and the ramps (one word per table resists the
     standard layout) and how the Monitors panel selects among them are open (§4.1, §4.5).
-11. **Reset state beyond VIDCTL's low bits.** No shipped code reads any register before
+11. **Reset state.** No shipped code reads any register before
     writing it except STATUS/CONFIG/VIDCTL at init and the sense port, so power-on values
     (and any NuBus-reset-versus-power-on distinction) are unconstrained (§2.7).
 12. **Register decode granularity.** Whether the card answers offsets around the named
