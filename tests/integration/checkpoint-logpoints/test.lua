@@ -7,7 +7,7 @@ local before = machine.debug.logpoints.entries[0].hit_count
 assert(before > 0, F"the Ticks write logpoint fires before the checkpoint (${before} hits)")
 
 -- A load rebuilds the machine, and the debug object with it: the previous
--- machine's breakpoints and logpoints do not survive (docs/internals/core/storage/
+-- machine's breakpoints and logpoints do not survive (docs/internals/core/
 -- checkpointing.md).
 checkpoint.save(F"${vars.WORK_DIR}/cp.gscp")
 checkpoint.load(F"${vars.WORK_DIR}/cp.gscp")
