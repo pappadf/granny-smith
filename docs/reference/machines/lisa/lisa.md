@@ -94,9 +94,9 @@ from January 1985 with three changes:
 3. **MacWorks XL software** (loaded from disk) turns the machine into a
    Macintosh-compatible environment (see §16).
 
-For an emulator, the Macintosh XL is the Lisa 2 model with a different ROM
-image, a **608×431 display** (vs the Lisa 2's 720×364), and (by convention) a
-different machine name. The chip models are identical.
+In hardware, the Macintosh XL is a Lisa 2 with a different boot ROM, a
+**608×431 display** (vs the Lisa 2's 720×364) and a different name; its
+chips are the same.
 
 ---
 
@@ -105,25 +105,20 @@ different machine name. The chip models are identical.
 - **CPU:** Motorola **68000**, 16/32-bit, with a 24-bit external address bus
   [1] §1.3, §2.3.1. No FPU. No on-chip MMU — memory management is performed by the external
   segment MMU (§4).
-- **24-bit program counter (emulation-critical).** Because only A0–A23 are
+- **24-bit program counter.** Because only A0–A23 are
   driven, the PC and every pointer are effectively 24-bit; the upper byte
   (A24–A31) is ignored on the bus. The Lisa OS exploits this — its inter-segment
   **jump-table** entries (§4.5) carry tag bits in the high byte of the 32-bit
   code pointer and jump to it directly [4] (`JMP/RTS` through the raw entry), relying
-  on the CPU to truncate. An emulator that keeps a full 32-bit PC **must mask the
-  PC to 24 bits** (`pc &= 0x00FFFFFF`) on every instruction; otherwise a jump
-  through such a tagged entry fetches/faults at the wrong (un-truncated) address
-  and a demand-segment fault is mis-delivered (the faulting-address compare in
-  the fetch-fault path fails — see §4.8). This is a no-op for the Mac Plus / Mac
-  XL, whose code never sets the high byte.
+  on the bus to drop the tag. The fetch and the fault both see the 24-bit
+  address, which the OS's demand-segment fault handler compares (§4.8).
+  Macintosh code run under MacWorks never sets the high byte.
 - **Clock:** the 20.375 MHz dot clock DOTCK divided by 4 gives a CPU clock of [1] §4.2.1
   **5.09375 MHz** (~196 ns/cycle). The Hardware Manual rounds this to "5 MHz,
   200 ns" [1] §1.3.
 - **Bus timing:** the CPU and the video logic interleave memory accesses [1] §1.3, §4.1.1. All
   bus cycles are multiples of 800 ns; instructions longer than 800 ns have wait
-  states inserted so every instruction executes in a multiple of 800 ns. An
-  emulator that models only CPU frequency (not the interleave) is sufficient for
-  functional accuracy.
+  states inserted so every instruction executes in a multiple of 800 ns.
 - **Reset:** the 68000 fetches the initial SSP from logical `$000000` and the
   initial PC from `$000004`. At power-on, however, the MMU is in *setup/START*
   mode (§4.7) and the CPU actually executes the boot ROM out of special-I/O
@@ -212,8 +207,8 @@ The Hardware Manual register tables list **physical** I/O addresses
 Driver and OS source therefore use the `$FCxxxx` / `$FExxxx` *logical* forms;
 the HM register tables use the `$00xxxx` *physical* forms. **They are the same
 registers.** This document uses physical I/O addresses in the device tables and
-the logical form only where software references it. An emulator decodes devices
-in physical I/O space; the MMU's space tag is what routes an access there.
+the logical form only where software references it. Devices decode in physical
+I/O space; the MMU's space tag is what routes an access there.
 
 ### 3.4 Logical address space
 
@@ -284,14 +279,14 @@ the other latches' polarity), logical address bit 14 switches each access
 between the boot ROM in special-I/O space (MMU bypassed) and normal
 translation. See [mmu.md](mmu.md) §3.5 and §4.1.
 
-### 4.8 Violation behavior (emulation)
+### 4.8 Violation behavior
 
 An out-of-limit access, an access to an invalid segment, or a write to a
 read-only segment suppresses CAS and raises a 68000 Bus Error; the OS recovers
-demand-loaded segments through that fault, so the group-0 stack frame's
-instruction register, faulting address and per-opcode saved-PC back-up
-(including the RTS re-execution rule) are load-bearing, and data faults must
-be delivered at instruction completion, not only fetch faults. The full
+demand-loaded segments through that fault, and depends on the group-0 stack
+frame's instruction register, faulting address and per-opcode saved-PC back-up
+(including the RTS re-execution rule), for data faults as well as fetch
+faults. The full
 contract is on [mmu.md](mmu.md) §3.7 and §4.6.
 
 ---
@@ -466,14 +461,13 @@ tick constants are the OS's and the boot ROM's [3], [4]; the dividers are not pr
 in [1], §17.)
 
 > **⚠️ The Lisa OS source SWAPS the VIA1/VIA2 names** relative to the Hardware
-> Manual and this emulator. In `LIBHW/LIBHW-DRIVERS.TEXT`, OS `VIA1` is the
-> *Hard-Disk* VIA (`IOSpace+$D901` — our **via2**, the parallel/ProFile port, IPL 1)
-> and OS `VIA2` is the *Keyboard* VIA (`IOSpace+$DD81` — our **via1**, the COPS, IPL
+> Manual and this page. In `LIBHW/LIBHW-DRIVERS.TEXT`, OS `VIA1` is the
+> *Hard-Disk* VIA (`IOSpace+$D901` — this page's **VIA2**, the parallel/ProFile port, IPL 1)
+> and OS `VIA2` is the *Keyboard* VIA (`IOSpace+$DD81` — this page's **VIA1**, the COPS, IPL
 > 2); the OS uses stride-2 register offsets on both (`PORTA2 .EQU 2` = reg 1 IRA,
 > `IFR2 .EQU 26` = reg 13). So when the OS reads the COPS from "`VIA2+PORTA2`" it is
-> physically reading **our via1** ($DD81) — our wiring (COPS on via1, ProFile on
-> via2) is correct; only the labels differ. Keep this in mind when cross-referencing
-> the OS source against the emulator or this doc (which use the Hardware-Manual
+> physically reading VIA1 ($DD81); only the labels differ. Keep this in mind when
+> cross-referencing the OS source against this page (which uses the Hardware-Manual
 > naming: **VIA1 = COPS, VIA2 = parallel**) [4]. The register addresses below are
 > [2] "Internal VIA locations".
 
@@ -543,10 +537,8 @@ VIA2 aggregates to **IPL 1** (shared with floppy and video).
 > halves are aliases). The boot ROM (`VIA2BASE = $00FCD901`) and the OS clock use
 > the `$D9xx` alias, but **the LisaOS parallel hard-disk driver
 > (`SYSTEM.CD_PROFILE` / `PROF_INIT`) addresses VIA2 off base `$00D801`** (e.g. IER
-> at `$00D871`). The emulator must therefore decode the full `$D800-$D9FF` range;
-> a narrow `$D901`-only mapping silently drops the driver's register writes and the
-> ProFile is never detected by the Office-System installer. (MacWorks XL uses only
-> the `$D9xx` alias.) The driver's `$D801` base is *observed* in [4]; that the
+> at `$00D871`), so the Office System reaches the ProFile only through the
+> `$D8xx` half. (MacWorks XL uses only the `$D9xx` alias.) The driver's `$D801` base is *observed* in [4]; that the
 > chip select ignores A8 is *inferred* from it (§17).
 
 ---
@@ -614,8 +606,8 @@ The power-on/off sequencing is on [cops.md](cops.md) §3.6 and §4.10.
 Because the parallel hard disk (VIA2), the floppy controller, and the video VBL
 all interrupt at IPL 1, the level-1 handler reads, in turn: VIA2's IFR (for the
 `BSY`/parallel transition), the floppy status byte at `$00C05F` (§12), and the
-Status Register VBL bit (§6.4). An emulator must drive all three independently
-and let the handler poll.
+Status Register VBL bit (§6.4). The three sources are independent; the
+level-1 line is their OR, and the handler polls each.
 
 ---
 
@@ -628,9 +620,9 @@ an Apple IWM: the 68000 writes a command block into the shared RAM, strokes a
 single go byte, and the 6504 performs the whole sector-level operation,
 interrupting at **IPL 1** on disk insertion, eject-button press and command
 completion (the interrupt flag must be enabled before the 68000 may access
-the shared RAM, or a bus error results — see [fdc.md](fdc.md) §3.3). An
-emulator therefore models the controller at the **command-block /
-logical-sector** level and never deals with raw GCR cells; the one drive is a
+the shared RAM, or a bus error results — see [fdc.md](fdc.md) §3.3). The
+68000 therefore sees the controller only at the **command-block /
+logical-sector** level, never raw GCR cells; the one drive is a
 Sony 400 KB 3.5″ mechanism on the Lisa 2 / Macintosh XL (the Lisa 1's twin
 Twiggy drives are a different machine and out of scope). The full shared-RAM
 register map, the coprocessor's behaviour (command handshake, interrupts,
@@ -792,9 +784,9 @@ On success the ROM selects a boot device and loads the OS (or MacWorks).
 Both the boot ROM (`SETTYPE`) and Lisa OS (`SOURCE-STARTUP`) identify the machine
 by reading the **disk-controller ROM id byte at `$FCC031`** (the OS calls it
 `adr_ioboard`). This single byte determines whether the system installs the
-**Twiggy** or **Sony** floppy driver, so an emulator of a Sony-based Lisa 2 / Mac
-XL **must** present a non-zero value here — a zeroed byte is read as a Lisa 1 and
-the OS drives the Sony as a Twiggy (a fatal mismatch that strands OS startup).
+**Twiggy** or **Sony** floppy driver. A Sony-based Lisa 2 / Mac XL's controller
+ROM reports a non-zero id here; a zero byte is read as a Lisa 1, and the OS
+then drives the Sony as a Twiggy and its startup stalls.
 
 The boot ROM records its decision in low RAM `SYSTYPE` (`$2AF`): `0` = Lisa 1;
 `1` = Lisa 2, external disk, **slow** timers; `2` = Lisa 2, external disk,
@@ -825,18 +817,17 @@ The facts below are *observed* in MacWorks XL's loader and in its execution [5]:
 - The Lisa boot ROM contains **no operating system** — only diagnostics and
   boot-device selection. MacWorks supplies the Macintosh ROM itself: it loads a
   complete **128 KB-Mac-ROM image as a resource file from disk** and, using the
-  segment MMU, maps it where a Macintosh expects it (the `$00400000` range). **No
-  separate Macintosh ROM image is required** to emulate the Macintosh XL — only
-  the Lisa 3A boot ROM and the MacWorks disk.
+  segment MMU, maps it where a Macintosh expects it (the `$00400000` range). The
+  Macintosh XL has **no Macintosh ROM of its own**: it runs from the Lisa 3A boot
+  ROM and the MacWorks disk.
 - Boot path: the Lisa ROM loads sector 0 to `$00020000` and runs it; a stage-1
   loader then reads the stage-2 loader and the ROM image.
 - Lisa detection by software: `MACW` appears at logical `$00400040` (Mac code
   tests `CMPI.L #'MACW', $00400040`).
-- **Address collision to honor:** a Macintosh Plus's VIA is at `$00EFFFFE`,
+- **Address collision:** a Macintosh Plus's VIA is at `$00EFFFFE`,
   which on the Lisa is the screen-base register. MacWorks rewrites the
-  hardware-dependent kernel and low-memory globals to Lisa addresses; an emulator
-  must reproduce the Lisa hardware faithfully at these addresses so MacWorks's
-  own remapping behaves.
+  hardware-dependent kernel and low-memory globals to Lisa addresses, so its
+  Macintosh code reaches the Lisa hardware at the Lisa's own addresses.
 - The displayed screen MacWorks presents to Macintosh software is the XL's
   608 × 431 square-pixel raster (§1.1, §7.1).
 

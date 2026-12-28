@@ -117,6 +117,24 @@ the decoder rests. The record side (ENC, PB0) is not modelled.
 2/5) with its VIAs at the slow-timer rate ÷ 10 ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §9);
 `machine_macxl` leaves it at 0 for MacWorks XL compatibility.
 
+### 3.8 VIA2's window
+
+VIA2's chip select ignores A8 ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §9.2), and
+the Office System's ProFile driver uses the `$D8xx` half. `machine_lisa` maps
+the whole `$D800`–`$D9FF` window to VIA2 (`via2_base`, `via2_len` in
+`lisa.c`); a `$D9xx`-only mapping drops the driver's register writes and
+the installer never finds the ProFile. `machine_macxl` maps only the `$D9xx`
+alias, which is all MacWorks XL uses.
+
+### 3.9 The 24-bit program counter
+
+The Lisa OS jumps through jump-table entries with a tag in the pointer's high
+byte and relies on the 68000's 24-bit bus to drop it
+([reference lisa.md](../../../reference/machines/lisa/lisa.md) §2). The 68000 core keeps `cpu->pc` masked
+to 24 bits on every instruction (`cpu_68000.c`), so the fetch, the fault
+address and the instruction PC the bus-error path compares are all 24-bit; a
+32-bit PC there mis-delivers a demand-segment fault as a line-F trap.
+
 ## 4. Object-model / shell surface
 
 `machine.sound` (the speaker), `machine.serial.a.output` (a host file as a ready device on Serial A); the chips' nodes are on their pages.
