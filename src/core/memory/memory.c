@@ -387,7 +387,7 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
         // host side is the physical page's own entry, which a device page
         // (a register window over a card's frame-buffer mirror included)
         // has none of, so a device access falls through to its handler and
-        // the logpoint only observes it (#469: a host lookup that still
+        // the logpoint only observes it (a host lookup that still
         // saw the mirror stored the 8*24 GC's doorbell into VRAM).
         uint8_t *base = memory_phys_host(phys_addr & ~(uint32_t)MEM_PAGE_MASK, NULL);
         *host_out = base ? base + (phys_addr & MEM_PAGE_MASK) : NULL;

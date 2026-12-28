@@ -459,7 +459,7 @@ static void detect(config_t *m, double now_ms) {
     // until Ticks moves again.  A poll comes once a second and the ROM's
     // start-up takes less than that at Max speed, so no poll may have seen
     // Mac OS stop; the armed detectors could then take a value the boot
-    // leaves in DSErrCode for a system error ("the guest crashed", #416).
+    // leaves in DSErrCode for a system error ("the guest crashed").
     uint32_t resets = system_reset_count();
     if (resets != s_watch.resets) {
         s_watch.resets = resets;

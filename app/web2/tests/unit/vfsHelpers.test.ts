@@ -101,7 +101,7 @@ describe('rmPath', () => {
   });
 });
 
-// E6-05, E7-07: a stored .dmg records its origin and name, so two imports of
+// A stored .dmg records its origin and name, so two imports of
 // one disk never compare equal byte for byte; they are matched by the disk
 // they decode to (files.udif_info's size and CRC-32).
 describe('findStoredCopy', () => {

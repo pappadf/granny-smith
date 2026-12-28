@@ -247,7 +247,7 @@ end
 -- `${gs.fourcc(value)}`, `${gs.pstr(machine.cpu.a0)}`.  Reads are logical,
 -- through the CPU's translation (memory.peek with space "logical"), so they
 -- see what the running code sees: on a PowerPC machine too, where a plain
--- machine.memory.peek is physical (#506).  An address with no translation
+-- machine.memory.peek is physical.  An address with no translation
 -- is an error naming it.
 
 -- The byte at `addr`

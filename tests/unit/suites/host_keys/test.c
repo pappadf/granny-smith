@@ -216,7 +216,7 @@ TEST(every_key_a_lisa_has_survives) {
 }
 
 // Option is the Final US keyboard's $7C and Backquote its `~ key, $68 -- what
-// MacWorks XL reads them as (lisa_keymap.c, S1018-60); Backslash is that
+// MacWorks XL reads them as (lisa_keymap.c); Backslash is that
 // keyboard's \| key, $42.
 TEST(option_comes_from_alt_and_backslash_is_final_us) {
     host_keys_t keys = {0};

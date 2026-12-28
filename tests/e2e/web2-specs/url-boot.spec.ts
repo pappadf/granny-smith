@@ -90,7 +90,7 @@ test('a URL boot shows download progress and no start-up dialogs', async ({ page
   await expect(view).toBeVisible({ timeout: 60_000 });
   await expect(view.locator('.title')).toHaveText('Granny Smith');
   await expect(view.locator('.headline')).toContainText('Downloading');
-  // Listed under the file's name from the URL (S1018-48).
+  // Listed under the file's name from the URL.
   await expect(view.locator('[data-slot="rom"]')).toContainText('url-held-plus.rom');
   await expect(view.getByRole('progressbar')).toHaveCount(1);
   await expect(page.locator('.welcome-view')).toHaveCount(0);

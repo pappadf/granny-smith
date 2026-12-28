@@ -75,7 +75,7 @@ refused("a copy into the attached disk", function() return files.cp(base, into) 
 refused("rm in the attached disk", function() return files.rm(folder) end, "Read-only file system")
 refused("mv in the attached disk", function() return files.mv(folder, moved) end, "Read-only file system")
 assert(names(vol)["Empty Folder"], "the refused rm removed the folder")
--- ...nor over the image file itself (#459: the guest is using it).
+-- ...nor over the image file itself (the guest is using it).
 refused("a copy over the attached disk", function() return files.cp(base, hd) end, "E_BUSY")
 
 -- The guest goes on using the disk.

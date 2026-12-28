@@ -198,7 +198,7 @@
   const MFM_720K = new Set([737_280, 737_280 + 84]);
   // A MOOF file holds the disk's tracks as bit streams with their timing:
   // its size says nothing of the disk's (an 800K disk is a larger file), so
-  // it is never judged by size (E6-09).
+  // it is never judged by size.
   const BY_TRACKS = /\.moof$/i;
   function floppyChoices(type: string): string[] {
     const max = FLOPPY_MAX[type];
@@ -211,7 +211,7 @@
 
   // The floppy images drive `id`'s menu offers: its type's, less any another
   // drive has (a drive set to none has nothing).  One image in two drives
-  // is two drives writing one file (E1-21; S1018-27 for floppies).
+  // is two drives writing one file.
   function floppyChoicesFor(type: string, id: string): string[] {
     const typeOf = (k: string) =>
       doc?.floppies[k] ?? profile?.floppies.find((p) => p.path === k)?.default ?? 'none';
@@ -228,7 +228,7 @@
   // data size (twice its blocks at 1 KB each) is a generous ceiling.
   // Only images of the bus's kind (mc.diskSuitsBus, from each image's
   // files.identify): no Mac SCSI disk at the ProFile port, no ProFile at a
-  // SCSI ID (E1-20).
+  // SCSI ID.
   function diskChoices(bus: StorageBus): string[] {
     const suits = hdNames.filter((n) =>
       mc.diskSuitsBus(
@@ -317,7 +317,7 @@
 
   // A ROM dropped on this form (bus/upload processDataTransfer): once the
   // scan has it, select it -- the current model when the ROM boots it, else
-  // the ROM's first model.  The form is kept, not booted (E1-18).
+  // the ROM's first model.  The form is kept, not booted.
   $effect(() => {
     const want = layout.configRomPick;
     if (!want) return;
@@ -415,7 +415,7 @@
   // What Start will boot from: a hard disk with no image cannot start the
   // machine, and the startup device moves off it, so "Start up from" offers
   // and shows that document's -- "No default" while the only hard disk (a Lisa's ProFile)
-  // has no image, the disk again once it has one (S1018-55).
+  // has no image, the disk again once it has one.
   let booting = $derived(
     profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages, volumes).doc : null,
   );
@@ -646,7 +646,7 @@
   }
 
   // A Start in progress: a second click (a double-click) built the machine
-  // again (E1-19).  Start is disabled meanwhile.
+  // again.  Start is disabled meanwhile.
   let starting = $state(false);
 
   async function onSubmit(e: Event) {
@@ -885,7 +885,7 @@
             <div class="add-form">
               <Select id="cfg-add-card" bind:value={addCardId} aria-label="Card">
                 <!-- A card on the emulator's substitute ROM, or without the
-                     ROM it needs, is marked in the list (S1018-51). -->
+                     ROM it needs, is marked in the list. -->
                 {#each cardChoices as ch (ch.card.id)}
                   {@const badge =
                     ch.card.status === 'unavailable'

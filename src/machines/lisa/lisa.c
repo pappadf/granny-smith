@@ -1510,7 +1510,7 @@ static void lisa_vbl_off(void *source, uint64_t data); // defined in the VBL sec
 static void lisa_vbl_ack(void *source, uint32_t word); // defined in the VBL section
 
 // The board's block: the input latches it acts on -- VIA1 PB7 (CRES/) for
-// the ProFile reset's edge, and level 1's three sub-sources (#325), so a
+// the ProFile reset's edge, and level 1's three sub-sources, so a
 // load needs nothing re-derived.
 typedef struct {
     uint8_t via1_pb7, l1_via2, l1_vbl, l1_floppy;

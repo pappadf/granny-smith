@@ -219,7 +219,7 @@ struct logpoint {
     uint32_t value_filter;
 
     // A watchpoint: a memory logpoint that stops the machine after the
-    // accessing instruction instead of logging (debug.watchpoints, #180).
+    // accessing instruction instead of logging (debug.watchpoints).
     // Listed by its own collection, never by debug.logpoints.
     bool stops;
     // A disabled watchpoint is kept but ignored (the entry's `enabled`).
@@ -1403,7 +1403,7 @@ bool debug_take_watch_hit(debug_t *debug) {
 
 // The operator moved the PC (machine.cpu.pc = …): a resume skip armed for
 // another address protects nothing now, and left armed it would swallow the
-// next legitimate hit there (#474).
+// next legitimate hit there.
 void debug_pc_written(uint32_t pc) {
     debug_t *debug = system_debug();
     if (debug && debug->skip_pending && pc != debug->skip_pc)
@@ -1420,7 +1420,7 @@ int debug_break_and_trace(void) {
     uint32_t current_pc = dif->get_pc(dif->ctx);
 
     // A watchpoint fired inside the instruction that just executed: stop
-    // here, on the instruction after the access (#180).
+    // here, on the instruction after the access.
     if (debug->watch_hit) {
         debug->watch_hit = false;
         stop = true;
@@ -2518,7 +2518,7 @@ static const class_desc_t lp_collection_class = {
 
 // --- debug.watchpoints ---------------------------------------------------------
 //
-// A watchpoint is a memory logpoint that stops the machine (#180): the same
+// A watchpoint is a memory logpoint that stops the machine: the same
 // access hook and page refcounts, the same list, its own collection.  Only
 // the stopping entries answer here, and debug.logpoints never lists them.
 

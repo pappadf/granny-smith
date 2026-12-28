@@ -1162,7 +1162,7 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     // the only place an emulated serial console's text survives.  A byte sent in
     // local loopback stays on the chip: the IIci ROM's start-up self-test
     // sends 255 bytes that way, and a printer on the port printed them as two
-    // pages of garbage at every boot (S1018-11).
+    // pages of garbage at every boot.
     bool on_line = !(c->wr[14] & 0x10);
     if (on_line && ASYNC_MODE(c))
         port_tx_byte(c->scc, c->index, value);

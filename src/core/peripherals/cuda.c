@@ -359,7 +359,7 @@ static int cuda_pseudo(void *chip, uint8_t cmd, const uint8_t *data, int data_le
         // ROM learns a DIMM slot is empty, and how System 7.5's TV patch
         // (System 'gpch' 750) finds no TV-tuner parts on a 7500 or 6100: with
         // its probes of $41/$4F/$80/$C1 acknowledged it built Gestalt 'tv  '
-        // and the 'jbtv' digitizer's open hit an unmapped address (#245).
+        // and the 'jbtv' digitizer's open hit an unmapped address.
         int got = -1;
         if (slave & 1)
             got = cuda->i2c.read(cuda->i2c_ctx, slave, data_len >= 2, (data_len >= 2) ? data[1] : 0, &cuda->mcu.tx[n],

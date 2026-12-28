@@ -436,7 +436,7 @@ static void one_second_interrupt(void *source, uint64_t data) {
 static_assert(sizeof(time_t) >= 4, "time_t must hold at least 32 bits for the Mac epoch conversion");
 
 // The host's current local time as Mac seconds (rtc.h): a counter seeded
-// from UTC shows a clock hours off everywhere but Greenwich (#351).
+// from UTC shows a clock hours off everywhere but Greenwich.
 uint32_t rtc_host_local_seconds(void) {
     time_t now = time(NULL);
     // The host's offset from UTC right now, DST included.  Under Emscripten

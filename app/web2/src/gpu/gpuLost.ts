@@ -1,5 +1,5 @@
-// A WebGPU device lost in this tab is remembered for the tab's session
-// (#438).  The loss usually means the browser's GPU process crashed or was
+// A WebGPU device lost in this tab is remembered for the tab's session.
+// The loss usually means the browser's GPU process crashed or was
 // reset; a reload restores the machine from its checkpoint, the card picks
 // the WebGPU rasteriser again (raster=webgpu is in the checkpoint), and the
 // same failure follows within seconds -- on every Resume.  So once a device

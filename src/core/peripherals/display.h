@@ -132,7 +132,7 @@ typedef struct rgba8 {
 // lookup per channel, and MkLinux's console relies on it: it programs the
 // Linux palette and draws by replicating the colour index into every pixel
 // byte, letting the DAC expand it.  That table is what the card puts on the
-// bus, the same way the CLUT is at 8 bpp, so capture applies it too (#147).
+// bus, the same way the CLUT is at 8 bpp, so capture applies it too.
 //
 // `crt_response` models the physical response curve of the monitor on the
 // far end of the cable.  Mac System 7's video drivers gamma-pre-correct

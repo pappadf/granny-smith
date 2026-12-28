@@ -181,7 +181,7 @@
           // offered too, and expanding it asks the core first (listDir).
           const expandableImage =
             e.kind === 'file' && (e.expandable === true || e.expandable === null);
-          // A Mac file's size counts its resource fork too (#416)
+          // A Mac file's size counts its resource fork too
           const sizeCell =
             e.kind === 'file' && e.size !== undefined ? fileSizeCell(e.size, e.rsrcSize) : null;
           return {
@@ -575,7 +575,7 @@
     if (!multi && !isFile(path))
       items.push({ label: 'New Folder', action: () => void doNewFolder(path) }, { sep: true });
     // The running machine's ROM (or a folder holding it) is not renamed,
-    // moved or deleted: greyed, with the reason (E4-01).
+    // moved or deleted: greyed, with the reason.
     const romPin = (await romInUseUnder(targets.map((t) => t[t.length - 1])))
       ? { disabled: true, title: ROM_IN_USE_REFUSAL }
       : {};

@@ -137,7 +137,7 @@ LOG_SHARED(control, .role = "display", .classes = {"control", "platinum"});
 // $2B literal sits at the head of the OpenFW timing-table list).  The pick
 // lives in tnt_control_t.mon_grounded (bit mask, lines {A,B,C} = bits
 // {2,1,0}); this was a compile-time constant, pinning every TNT machine to
-// 640x480 whatever the guest asked for (#146).
+// 640x480 whatever the guest asked for.
 
 // The built-in port's monitors are the Control kind's rows (control_monitors,
 // below), as the RBV's are its pseudo-slot card's.

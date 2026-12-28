@@ -131,7 +131,8 @@ describe('urlMediaName', () => {
   });
 });
 
-// S1018-48: URL media were stored and shown as "rom_2026-10-18_05-51-18".
+// URL media are stored and shown by their own names, not as
+// "rom_<date>_<time>".
 describe('urlMediaFileName', () => {
   const at = new Date(2026, 9, 4, 7, 5, 9);
   it("is the file's name from the URL", () => {

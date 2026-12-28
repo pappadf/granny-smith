@@ -60,7 +60,7 @@ describe('Select', () => {
     expect(onchange).toHaveBeenCalled();
   });
 
-  // E1-01: the Model menu's families are <optgroup>s, drawn as headings.
+  // The Model menu's families are <optgroup>s, drawn as headings.
   it("draws an optgroup's label as a heading in its menu", async () => {
     const grouped = createRawSnippet(() => ({
       render: () =>

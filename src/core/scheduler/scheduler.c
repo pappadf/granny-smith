@@ -1485,7 +1485,7 @@ uint64_t scheduler_instr_count(struct scheduler *s) {
     // burndown too.  The sprint's own accounting takes both off at its end,
     // so take them off here as well -- otherwise a count read inside the
     // sprint (an exception-ring entry recorded right after the fault ended
-    // the sprint, a log record) runs ahead of every later read (#480).
+    // the sprint, a log record) runs ahead of every later read.
     if (g_sprint_io.burndown == &s->sprint_burndown) {
         uint32_t not_run = g_sprint_io.phantom_instructions + g_sprint_io.unrun_slots;
         in_sprint = (in_sprint > not_run) ? in_sprint - not_run : 0;
@@ -1617,7 +1617,7 @@ void scheduler_apply_pacing(struct scheduler *restrict s, const host_pacing_t *p
     // already run, staying there rather than starting again at the floor:
     // the floor start is for a fresh boot (the boot chime on a host that
     // cannot keep up), and on a running machine it showed as 0.25x for half
-    // a second after every speed-mode click (E2-03).
+    // a second after every speed-mode click.
     if (scheduler_instr_count(s) > 0)
         governor_reset_running(&s->governor);
     else
@@ -1790,7 +1790,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             // execute.  A pending interrupt is taken at the sprint's entry,
             // so the handler's first instruction executed before any probe
             // saw its address: a breakpoint or PC logpoint there almost
-            // never fired (#173).  Take the interrupt here and, when it
+            // never fired.  Take the interrupt here and, when it
             // moved the PC, probe the handler's entry before it runs.
             const cpu_debug_if_t *dif = system_cpu_debug_if();
             uint32_t pc_before = dif ? dif->get_pc(dif->ctx) : 0;
@@ -1915,7 +1915,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // have run or the PC moved: an iteration spent burning owed stall
         // slots executed nothing, and probing the instruction at the PC
         // again ran its breakpoint condition and PC logpoints once more per
-        // stall slot (#476).  It was probed before the stall, and runs once
+        // stall slot.  It was probed before the stall, and runs once
         // the stall is over.  Without single-step, a watchpoint that fired
         // inside the sprint (which it ended) still stops the machine here.
         bool debug_stop;

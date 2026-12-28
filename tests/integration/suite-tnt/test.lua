@@ -17,7 +17,7 @@
 --                    byte-identical.
 --   pm7500-76-8bpp-restart  pm7500 with the display pinned to 256 colours
 --                    in the Grand Central NVRAM, power-cycled: the second
---                    boot reaches the Finder at 640x480 8 bpp (#115).
+--                    boot reaches the Finder at 640x480 8 bpp.
 --   pm7500-76-cd     pm7500 with a disc in the default configuration's
 --                    CD-ROM drive (ID 3 on the 53C94 bus, machine.board.pci_bridge[0].gc.scsi[0]):
 --                    System 7.6 mounts it beside the startup volume.
@@ -243,7 +243,7 @@ local function row_pm9500_76_rage128()
 end
 
 -- ---- pm9500-mach64-depths ---------------------------------------------------
--- The deep modes of a 4 MB card (S1018-21).  Two faults hid here, and each
+-- The deep modes of a 4 MB card.  Two faults hid here, and each
 -- one broke a depth this row now draws a Finder window in:
 --
 --   * Thousands.  The driver keeps the draw engine's state in context blocks

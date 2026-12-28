@@ -179,9 +179,8 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     expect([...files.keys()].some((p) => p.startsWith('/opfs/images/hd/'))).toBe(false);
   });
 
-  // S1018-31: a gzip body was taken for a zip (its Content-Type has "zip" in
-  // it), and the zip reader's "Can't find end of central directory" was the
-  // row's error.
+  // A gzip body is not a zip, though its Content-Type has "zip" in it (the
+  // zip reader would say "Can't find end of central directory").
   it('a gzipped floppy is unpacked, stored and inserted', async () => {
     served['plus.rom'] = PLUS_ROM;
     served['sys.dsk.gz'] = gzipSync(FLOPPY) as Uint8Array<ArrayBuffer>;
@@ -194,12 +193,12 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     });
     await processUrlMedia(new URLSearchParams('rom=plus.rom&fd0=sys.dsk.gz'));
     const stored = [...files.keys()].find((p) => p.startsWith('/opfs/images/fd/'));
-    // Stored as what it holds, not as the .gz (E1-23).
+    // Stored as what it holds, not as the .gz.
     expect(stored).toBe('/opfs/images/fd/sys.dsk');
     expect(files.get(stored!)?.length).toBe(819200);
     expect(media.insertFloppy).toHaveBeenCalledWith(stored, null, 0);
     expect(scratchLeft()).toEqual([]);
-    // Listed under Recent, to start again from the stored floppy (E1-22).
+    // Listed under Recent, to start again from the stored floppy.
     const { recordRecentBoot } = await import('@/bus/boot');
     expect(recordRecentBoot).toHaveBeenLastCalledWith({
       model: 'plus',
@@ -208,7 +207,7 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     });
   });
 
-  // S1018-44: a file that is not a zip, named as one with a member path.
+  // A file that is not a zip, named as one with a member path.
   it('a member of a file that is not a zip says so', async () => {
     served['plus.rom'] = PLUS_ROM;
     served['disks.zip'] = JUNK;
@@ -223,7 +222,7 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     served['plus.rom'] = PLUS_ROM;
     served['sys.dsk'] = FLOPPY;
     await processUrlMedia(new URLSearchParams('rom=plus.rom&fd0=sys.dsk'));
-    // Stored under the file's name from the URL (S1018-48).
+    // Stored under the file's name from the URL.
     const stored = [...files.keys()].find((p) => p.startsWith('/opfs/images/fd/'));
     expect(stored).toBe('/opfs/images/fd/sys.dsk');
     expect(media.insertFloppy).toHaveBeenCalledWith(stored, null, 0);
@@ -441,8 +440,8 @@ describe('URL media: a disk an earlier download stored is used, not fetched agai
     expect(scratchLeft()).toEqual([]);
   });
 
-  // S1018-48: the row said the compressed file's size ("1.2 MB" for a 20 MB
-  // disk); it says the disk's.
+  // The row says the disk's size, not the compressed file's ("1.2 MB" for a
+  // 20 MB disk).
   it("the row of an image used again says the disk's size, not the file's", async () => {
     const path = storedImage(URL_HD);
     bridge.reply('files.udif_info', (args: unknown) =>
@@ -699,8 +698,8 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
   });
 });
 
-// E1-10: a stalled download left the page on the progress view for good,
-// and the view had no Cancel.
+// A stalled download does not leave the page on the progress view for good,
+// and the view has a Cancel.
 describe('URL media: cancel and stall', () => {
   // A body that sends `first` and then nothing, erroring when the fetch is
   // aborted (as the browser's fetch does).
@@ -765,8 +764,8 @@ describe('URL media: cancel and stall', () => {
   });
 });
 
-// E1-23: notices named models by id ("Booted mac512ke", "model=iici: this
-// ROM boots plus, mac512ke") and passed on the core's raw refusal.
+// Notices name models by name, not id ("Booted mac512ke", "model=iici: this
+// ROM boots plus, mac512ke"), and do not pass on the core's raw refusal.
 describe('URL media: notices in the UI’s words', () => {
   it('a model= the ROM cannot boot is said with model names', async () => {
     served['plus.rom'] = PLUS_ROM;

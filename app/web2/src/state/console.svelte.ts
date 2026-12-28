@@ -113,7 +113,7 @@ export function createConsole(): Console {
         const { text, spans, done } = queue.shift()!;
         state.queued = queue.length;
         // Submitted before the input's colours came back (typed and run at
-        // once, pasted and run): ask for them now (S1018-78).
+        // once, pasted and run): ask for them now.
         const hl = spans ?? (text.trim() === 'clear' ? undefined : await loadHighlight(text));
         if (disposed) return;
         model.command(text, hl);

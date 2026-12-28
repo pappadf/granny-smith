@@ -618,7 +618,7 @@ static bool rom_hint_unchanged(const char *path, const struct stat *was) {
 // for a two-chip ROM) hold `rom` now.  A quick checkpoint names the ROM by
 // them instead of carrying it, and a restore that finds them gone or changed
 // has no ROM: a machine restored from a file that carries its ROM keeps the
-// saved machine's paths, which in another browser hold nothing (E4-12).  The
+// saved machine's paths, which in another browser hold nothing.  The
 // files are read and compared once per path and ROM, then only checked to be
 // unchanged, so an autosave every few seconds does not re-read them.
 static bool rom_hint_holds(const char *path, const char *path2, const uint8_t *rom, size_t size) {

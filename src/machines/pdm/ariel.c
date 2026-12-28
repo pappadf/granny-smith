@@ -132,8 +132,8 @@ static pixel_format_t pdm_depth_format(uint8_t code) {
 // A monochrome monitor (the 15" Portrait) has one video input.  The ROM's
 // Sonora driver loads its grays into the blue channel only, leaving red and
 // green at 0 (measured), so that channel is the one the monitor shows: the
-// picture is blue as luminance, not the RGB triple (which drew pure blue,
-// S1018-58).
+// picture is blue as luminance, not the RGB triple (which would draw pure
+// blue).
 static void pdm_video_refresh_clut(pdm_video_t *v) {
     bool mono = false;
     for (const pdm_monitor_kind_t *m = pdm_monitors; m->id; m++) {

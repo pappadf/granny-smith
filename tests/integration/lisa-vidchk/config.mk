@@ -2,7 +2,7 @@
 # every memory size, at 1x.
 #
 # VIDCHK waits ~20 ms of instruction loop for a vertical retrace and
-# reports CPU error 42 when none comes (S1018-54).  At the Lisa's old 4
+# reports CPU error 42 when none comes.  At the Lisa's old 4
 # cycles per instruction the loop lasted under half a frame, so whether it
 # passed depended on where in the frame it started -- 512 KB failed every
 # time, 1 MB passed by 32 cycles.  The row runs the Lisa 2 and Macintosh

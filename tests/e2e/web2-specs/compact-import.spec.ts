@@ -229,7 +229,7 @@ for (const variant of ["sized", "chunked", "zip"] as const) {
     await page.goto(`/index.html?HD0=${encodeURIComponent(value)}`);
     await waitReady(page);
     // A URL download is stored under the file's name from the URL
-    // ("Big Disk.img" -> Big_Disk.dmg, S1018-48).
+    // ("Big Disk.img" -> Big_Disk.dmg).
     const STORED = /^Big_Disk(?: \d+)?\.dmg$/;
     await expect
       .poll(

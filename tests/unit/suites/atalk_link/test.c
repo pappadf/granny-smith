@@ -614,7 +614,7 @@ TEST(a_lookup_reply_with_eight_tuples_delivers_all_eight) {
     link_delete();
 }
 
-// --- NBP names are MacRoman on the wire (#168) ----------------------------
+// --- NBP names are MacRoman on the wire ----------------------------
 
 // Answer a guest LkUp for `object`:`type`@* (raw MacRoman bytes) once the
 // RTS/CTS handshake is through; the reply frame, or NULL.

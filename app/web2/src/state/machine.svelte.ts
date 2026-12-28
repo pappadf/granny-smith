@@ -196,7 +196,7 @@ export function setZoomFit(): void {
 // The zoom at which a `width` x `height` screen (pixel aspect parH/parW)
 // fits a `boxW` x `boxH` display area: the largest whole multiple, 100 %,
 // 200 % or 300 %, so that every Mac pixel is the same number of screen
-// pixels and a 1-bit dither stays sharp (E2-12) -- or 50 % when even 100 %
+// pixels and a 1-bit dither stays sharp -- or 50 % when even 100 %
 // is too big (a screen still too big for the area at 50 % scrolls).
 export function fitZoomFor(
   width: number,

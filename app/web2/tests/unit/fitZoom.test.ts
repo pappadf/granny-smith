@@ -5,8 +5,7 @@ beforeEach(() => setZoomFit());
 
 // Until the user picks a zoom, the screen is fitted to the display area at
 // the largest whole-number zoom, 100 %, 200 % or 300 %, or 50 % when even
-// 100 % does not fit: a fractional zoom turns a 1-bit dither into moiré
-// (E2-12).
+// 100 % does not fit: a fractional zoom turns a 1-bit dither into moiré.
 describe('fitZoom', () => {
   it('fits a 640x480 screen into a 1380x560 area at 100 %, not 110 %', () => {
     fitZoom(640, 480, 1, 1380, 560);

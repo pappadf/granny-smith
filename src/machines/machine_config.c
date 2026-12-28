@@ -164,8 +164,8 @@ static const config_value_decl_t k_video_rom_values_generic[] = {
 
 // The built-in video's declaration ROM, on a machine whose built-in video
 // is a NuBus pseudo-slot card that runs either ROM (the SE/30): the real one,
-// offered (and the default) only while its .vrom is, or the generic one
-// (#346).  Slot cards make the same choice by their two entries.
+// offered (and the default) only while its .vrom is, or the generic one.
+// Slot cards make the same choice by their two entries.
 static const config_option_decl_t k_video_rom_option = {
     .id = "video_rom",
     .label = "Video ROM",
@@ -902,7 +902,7 @@ static card_status_t nubus_status(const nubus_card_kind_t *k) {
 }
 
 // A NuBus card that runs either Apple's declaration ROM or the emulator's
-// generated one is two entries, as in v0.8.0 (#346): "<card> (real video
+// generated one is two entries, as in v0.8.0: "<card> (real video
 // ROM)", the card's own id, listed only while its ROM is offered; and
 // "<card> (generic video ROM)", id + GENERIC_SUFFIX, always.  A document
 // naming the generic one seats the card with rom=substitute.
@@ -1009,7 +1009,7 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
             vl_push(&cards, nubus_card_entry(*k, (*k)->id, (*k)->display_name, NULL, fits_v));
             continue;
         }
-        // A card that runs either ROM is listed once per ROM (#346): on its
+        // A card that runs either ROM is listed once per ROM: on its
         // real declaration ROM only while that is offered, on the generic
         // (generated) one always
         char id[64], label[128];

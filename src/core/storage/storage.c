@@ -1707,7 +1707,7 @@ static status_t read_exact(storage_read_callback_t read_cb, void *context, void 
 // whose read fails, as when each block was read on its own.  One read per
 // run, not per block: under WasmFS/OPFS every read is a call to the browser's
 // storage thread, and a block at a time made loading a saved checkpoint of a
-// 10 MB disk 20,480 of them (S1018-32).
+// 10 MB disk 20,480 of them.
 static void read_base_run(storage_t *storage, uint64_t first, uint64_t n, uint8_t *buf) {
     const uint32_t bs = storage->block_size;
     if (!storage->base) {

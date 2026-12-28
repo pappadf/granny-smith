@@ -242,8 +242,8 @@ export async function acceptFiles(
     return [];
   }
   const single = files.length === 1;
-  // A drop onto a running machine stores only what it has a drive for
-  // (E1-13): a disk it can never use is refused, with the reason.
+  // A drop onto a running machine stores only what it has a drive for:
+  // a disk it can never use is refused, with the reason.
   const live =
     (opts.autoBootOnRom ?? true) && (machine.status === 'running' || machine.status === 'paused');
   const admit: Admit | undefined = live ? noDriveFor : undefined;
@@ -293,7 +293,7 @@ export async function acceptFiles(
   });
   if (!single) {
     const { msg, severity } = dropSummary(names, outcomes);
-    // Wrapped, so every reason shows (S1018-66); each file that was not
+    // Wrapped, so every reason shows; each file that was not
     // stored, and why, goes to the terminal too, where it stays.
     showNotification(msg, severity, undefined, { wrap: true });
     outcomes.forEach((o, i) => {
@@ -618,7 +618,7 @@ export async function processDataTransfer(dt: DataTransfer): Promise<void> {
     for (const f of dt.files) files.push(f);
   }
   // On the New Machine form a dropped ROM is stored and selected there, not
-  // booted at once with the form thrown away (E1-18); dropped on Home it
+  // booted at once with the form thrown away; dropped on Home it
   // still boots its machine.
   const onForm =
     layout.welcomeSlide === 'configuration' &&
@@ -711,7 +711,7 @@ async function probeStaged(
   // unpacked.  A disk image in a single-file wrapper (a MacBinary NDIF) is
   // no archive of media but the disk itself, which the core reads through
   // the wrapper: it is stored as it is, as a hard disk, as the hard-disk
-  // section's Load image stores it (#437).  Searching its volume for media
+  // section's Load image stores it.  Searching its volume for media
   // inside found none, and took minutes on a large disk.
   const id = await identifyFile(gsEval, path).catch(() => null);
   if (id?.archive && !isWrappedDisk(id))
@@ -768,7 +768,7 @@ async function probeArchive(
     // A refusal names the member it is about.
     if (!outcome.stored) return { ...outcome, reason: `holds '${base}', which ${outcome.reason}` };
     // A ROM set is commonly one archive: every ROM in it is stored, not the
-    // first alone (E1-02).
+    // first alone.
     if (outcome.category === 'rom') {
       const more = await moreRoms(members.slice(i + 1), stated);
       if (more.length) return { ...outcome, member: base, more };
@@ -865,7 +865,7 @@ async function persist(
     // A member copied out of a Mac archive brings its resource fork and
     // Finder info along as an AppleDouble "._" sidecar (files.cp).  Only a
     // disk image can need one (an NDIF's block map is in its resource fork);
-    // beside a ROM or a floppy it is no medium, and is not kept (S1018-51).
+    // beside a ROM or a floppy it is no medium, and is not kept.
     const sidecar = adSidecarPath(finalPath);
     if (
       inArchive &&
@@ -895,7 +895,7 @@ async function persist(
   // "it landed in OPFS". The card's human display name is shown later in the
   // config dialog (sourced from catalog.profile), so we don't duplicate that
   // knowledge here; the id is the identification signal.
-  // Said as what it is, not by the card's internal id (E1-23).
+  // Said as what it is, not by the card's internal id.
   const cardId = info?.cardId as string | undefined;
   const cardFor = descriptor.id === 'prom' ? 'a PCI card ROM' : 'a video card ROM';
   const shown = cardId ? `${originalName} (${cardFor})` : originalName;
@@ -1167,7 +1167,7 @@ async function maybeBootFromRom(romPath: string): Promise<boolean> {
   // and "boot" it.
   const booted = await gsEval('machine.boot', { model, rom: romPath });
   if (booted !== true) {
-    // In the UI's words; the core's text goes to the terminal (E1-23).
+    // In the UI's words; the core's text goes to the terminal.
     const name = await modelName(model);
     routePrintLine(`machine.boot refused: ${gsErrorText(booted)}`);
     showNotification(
@@ -1189,7 +1189,7 @@ async function maybeBootFromRom(romPath: string): Promise<boolean> {
 }
 
 // A checkpoint opened from a file carries its ROM (Save State, Create
-// Checkpoint), so it runs in a browser that holds none (E4-12).  Store that
+// Checkpoint), so it runs in a browser that holds none.  Store that
 // ROM like a loaded one when this browser does not have it, so the Images
 // tab, New Machine and Recent can use it.  Its autosaves carry the ROM
 // whether or not this works.  Returns the ROM's name when it was stored

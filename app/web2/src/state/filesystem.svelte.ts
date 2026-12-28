@@ -31,7 +31,7 @@ export const filesystem: FilesystemState = $state({
 });
 
 // Closing a folder also closes every folder inside it, so reopening it shows
-// its own entries only, not the subfolders that were open before (#470 D).
+// its own entries only, not the subfolders that were open before.
 export function toggleFsExpanded(key: string): void {
   if (!filesystem.expanded[key]) {
     filesystem.expanded[key] = true;

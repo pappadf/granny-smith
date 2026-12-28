@@ -116,7 +116,7 @@ export async function syncMachineIdentity(): Promise<void> {
 // A machine replaced behind the page's back -- `machine.boot` or
 // `checkpoint.load` typed in the Terminal -- goes through none of the
 // page's flows, so nothing reconciled with it: the status bar kept the
-// first machine's name and RAM and the Debug view its MMU (#461, #462).
+// first machine's name and RAM and the Debug view its MMU.
 // The core says when a machine was installed (state:machine_booted, on
 // every boot and restore), so the machine-derived state the views show --
 // the identity and the capabilities -- follows that event, whoever asked.
@@ -163,7 +163,7 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   if (config.config) args.config = JSON.stringify(config.config);
   const ok = await gsEval('machine.boot', args);
   if (ok !== true) {
-    // The notice in the UI's words; the core's text in the terminal (E1-23).
+    // The notice in the UI's words; the core's text in the terminal.
     const name = (await getProfile(config.model).catch(() => null))?.name ?? config.model;
     routePrintLine(`machine.boot refused: ${gsErrorText(ok)}`);
     showNotification(
@@ -261,7 +261,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   // machine's drives (none, if that fails: no badge may claim a drive it
   // cannot name).
   images.fdDriveCount = -1;
-  // The last printed document was the previous machine's (E5-11).
+  // The last printed document was the previous machine's.
   forgetPrinter();
   if (origin === 'restore') {
     clearMounts();

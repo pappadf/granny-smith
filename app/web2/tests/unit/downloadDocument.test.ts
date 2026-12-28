@@ -42,7 +42,7 @@ describe('a printed document from the core', () => {
       ...meta,
     });
     expect(pendingDownloads()).toBe(0);
-    // Announced, not opened (E5-14).
+    // Announced, not opened.
     expect(printer.viewerOpen).toBe(false);
     expect(printer.document?.printer).toBe('ImageWriter II');
     expect(printer.document?.pages).toBe(2);

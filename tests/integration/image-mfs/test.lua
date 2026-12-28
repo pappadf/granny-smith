@@ -11,7 +11,7 @@ assert(names == "|Desktop|Clipboard File|Imagewriter|System|SysVersion|Finder|Fo
 -- Dates: each entry's modification date as the directory stores it (Mac
 -- seconds since 1904, as Unix seconds); a stored date before 1970 -- this
 -- disk's Clipboard File carries 1904-01-25 -- is unknown (0), not wrapped.
--- (E4-10 #11: MacTest Disk's 2038-01-05 is the date that disk stores.)
+-- (MacTest Disk's 2038-01-05 is the date that disk stores.)
 local mtime = {}
 for _, e in ipairs(files.list(F"${d}/partition1")) do
     mtime[e.name] = e.mtime

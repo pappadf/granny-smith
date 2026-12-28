@@ -13,7 +13,7 @@ TEST_DESC := machine.register, checkpoint.snapshot/probe/clear and files.find_me
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 
 # A stale delta and journal in the machine directory, as a discarded
-# previous session leaves them (#149).
+# previous session leaves them.
 TEST_SETUP := mkdir -p "$(WORK_DIR)/cp/0123456789abcdef-20260926T000000Z" "$(WORK_DIR)/media" && cp "$(TEST_DATA)/systems/System_3_2_0.dsk" "$(WORK_DIR)/media/" && printf 'stale' > "$(WORK_DIR)/cp/0123456789abcdef-20260926T000000Z/stale.delta" && printf '' > "$(WORK_DIR)/cp/0123456789abcdef-20260926T000000Z/stale.journal"
 TEST_ARGS := --checkpoint-dir=$(WORK_DIR)/cp
 

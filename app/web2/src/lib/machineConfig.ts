@@ -516,7 +516,7 @@ export function positionKey(d: { bay: string }): string {
 // startup device that moved to a disk names that disk's startup volume, as
 // the one chosen in the dialog does: "Start up from" offers a known disk only
 // by volume, so a bare bay would select nothing, and on a G3 Open Firmware
-// would boot no partition (E7-08: an ATA disk beside the default, imageless
+// would boot no partition (an ATA disk beside the default, imageless
 // SCSI disk).
 export function dropImagelessDisks(
   profile: MachineProfile,
@@ -596,7 +596,7 @@ const PLAIN_DISK_KINDS = new Set(['hd', 'cd', 'floppy']);
 // whose blanks have a layout of their own takes only disks of that layout;
 // any other bus takes disks of no special layout -- a Lisa ProFile image or
 // blank opens as a raw disk too, and was offered at SCSI IDs, while the
-// ProFile port offered Mac SCSI disks (E1-20).  From the profile's data, not
+// ProFile port offered Mac SCSI disks.  From the profile's data, not
 // the bus's kind.  Not known yet (null): offered.
 export function diskSuitsBus(fits: string[] | null | undefined, blankKinds: string[]): boolean {
   if (!fits) return true;

@@ -164,8 +164,8 @@ describe('sidecar pairing on move/delete', () => {
   });
 });
 
-// E4-10 #10: a .moof (no partition map) unpacked into "partition1/" while
-// browsing it shows the files directly.  The lone synthetic partition is
+// A .moof (no partition map) shows its files directly when browsed, so it
+// does not unpack into "partition1/": the lone synthetic partition is
 // unpacked instead; a partitioned disk unpacks as it is.
 describe('unpackArchive', () => {
   it('unpacks the volume of a disk with one synthetic partition', async () => {

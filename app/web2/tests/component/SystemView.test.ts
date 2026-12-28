@@ -352,7 +352,7 @@ describe('SystemView editing', () => {
     expect(echo).not.toHaveBeenCalled();
   });
 
-  // Decision 21 (E3-07): a statement the Terminal refuses shows its error at
+  // Decision 21: a statement the Terminal refuses shows its error at
   // the field too, not only in the Terminal.
   it("shows a refused statement's error under the field", async () => {
     submit.mockReturnValueOnce('machine.cpu.d0 must be uint, got string\nstack traceback:');

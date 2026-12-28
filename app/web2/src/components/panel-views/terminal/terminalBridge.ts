@@ -26,7 +26,7 @@ export function writeToConsole(text: string): boolean {
 }
 
 // Focus the console input: the cursor at the end, or (atEnd false) where
-// it is -- after an insert, so typing goes on from the insert (S1018-74).
+// it is -- after an insert, so typing goes on from the insert.
 export function focusConsole(atEnd = true): boolean {
   if (!input) return false;
   if (atEnd) input.focusEnd();

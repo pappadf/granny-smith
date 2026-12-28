@@ -206,8 +206,8 @@ test.describe('checkpoint save → reload → resume', () => {
     await expect(resumeModal(page)).toHaveCount(0);
   });
 
-  // Shut down tears the machine down and discards its autosave (S1018-39,
-  // S1018-40): no machine is left, and a reload does not offer to resume it.
+  // Shut down tears the machine down and discards its autosave: no machine
+  // is left, and a reload does not offer to resume it.
   test('Shut down leaves no machine and a reload does not offer Resume', async ({ page }) => {
     test.setTimeout(180_000);
     await gotoWeb2(page);

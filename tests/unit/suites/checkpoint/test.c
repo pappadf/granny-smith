@@ -499,7 +499,7 @@ static void note_published(bool ok, double ms, const char *error) {
     s_published_ok = ok;
 }
 
-// E7-09: a large machine's quick checkpoint streams to its file -- the RAM
+// A large machine's quick checkpoint streams to its file -- the RAM
 // block never goes through the quick buffer, so a 768 MB machine needs no
 // second RAM-sized allocation -- and is renamed over the file its publish
 // names, reporting through the same callback a buffered one does.

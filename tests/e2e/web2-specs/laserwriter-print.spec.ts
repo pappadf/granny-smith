@@ -164,7 +164,7 @@ test('a print job from the guest ends as a PDF in the viewer', async ({ page }) 
   expect(text.replace(/\n/g, '')).toContain('permanent=1');
   expect(line).toContain("outcome='ok'");
 
-  // The document is announced with a notice (E5-14); its Open shows the
+  // The document is announced with a notice; its Open shows the
   // viewer: the PDF in a frame, and a download under the job's name.
   const notice = page.locator('.toast', { hasText: 'Printed: ' });
   await expect(notice).toBeVisible({ timeout: 60_000 });

@@ -225,7 +225,7 @@ static void mdu_vbl(void *rx, uint32_t word) {
 // savedMode, the monitor's sResource ($86 for the 13" RGB, $81 for the 15"
 // Portrait) -- and honours a seeded one at 1, 2, 4 and 8 bpp on the 13" RGB
 // and 1, 2 and 4 on the Portrait, which has no 8 bpp mode (measured).  With
-// no Portrait row the New Machine dialog offered no mode for it (S1018-15).
+// no Portrait row the New Machine dialog offered no mode for it.
 #define RBV_STARTUP(board)                                                                                             \
     {                                                                                                                  \
         {.monitor = "13in_rgb",                                                                                        \

@@ -1141,7 +1141,7 @@ int afp_move_entries(const char *from, const char *to) {
 }
 
 // Rename a directory on a backend that renames files only (WasmFS's OPFS
-// backend, S1018-23): create `new_full`, move the entries into it and remove
+// backend): create `new_full`, move the entries into it and remove
 // `old_full`.  On failure the entries are moved back.  0 on success, a negative errno with
 // errno set.
 static int afp_rename_dir_by_entries(const char *old_full, const char *new_full) {
@@ -2020,7 +2020,7 @@ static uint32_t afp_cmd_resolve_id(afp_req_t *r) {
     // afpIDNotFound, as FPDeleteID answers.  System 7.5's Find File resolves
     // ID 0 for every match it holds no ID for, and accepts only that code (or
     // fidNotFound) as "nothing recorded"; afpBadIDErr made it report each
-    // AFP match missing (#169).
+    // AFP match missing.
     const afp_cat_entry_t *entry = afp_catalog_find(vol->catalog, file_id);
     if (entry && entry->is_dir)
         return AFPERR_ObjectTypeErr;

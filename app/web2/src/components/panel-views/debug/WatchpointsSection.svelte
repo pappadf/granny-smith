@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Watchpoints section: debug.watchpoints, a memory logpoint that stops
-  // the machine after the accessing instruction (#180).  A DebugPointList
+  // the machine after the accessing instruction.  A DebugPointList
   // like the Breakpoints section; a row is an address range, its access mode
   // and hits.
   import DebugPointList from './DebugPointList.svelte';

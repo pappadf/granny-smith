@@ -402,7 +402,7 @@ const class_desc_t memory_class = {
 // at that address (on a PowerPC machine, the data-side translation at the
 // live MSR[DR]/MSR[PR], as machine.cpu.mmu.peek reads), "physical" the
 // physical page table.  The gs.mem / gs.pstr / gs.cstr template helpers
-// read "logical" (#506).
+// read "logical".
 
 // One sized debug read of the address as the default view reads it.
 static uint32_t peek_read_sized(uint32_t addr, unsigned size) {

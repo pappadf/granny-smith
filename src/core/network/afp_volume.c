@@ -270,7 +270,7 @@ int afp_server_volume_add(afp_server_t *srv, const char *name, const char *path,
     if (!path || !*path)
         return vol_fail(err, err_len, "volume path is required");
     // Clients see the name in MacRoman, so that is what it is measured in, and
-    // one MacRoman cannot hold is refused rather than sent as UTF-8 (#168).
+    // one MacRoman cannot hold is refused rather than sent as UTF-8.
     uint8_t mac_name[32 * 4];
     int mac_len = macroman_from_utf8(name, mac_name, sizeof(mac_name));
     if (mac_len < 0)

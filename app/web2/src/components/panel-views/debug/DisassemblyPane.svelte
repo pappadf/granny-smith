@@ -65,7 +65,7 @@
   });
 
   // While the machine runs, where it is: the PC read a few times a second
-  // for the banner (#416 D); the listing itself waits for a pause.
+  // for the banner; the listing itself waits for a pause.
   const LIVE_PC_MS = 250;
   let livePc = $state<number | null>(null);
   $effect(() => {

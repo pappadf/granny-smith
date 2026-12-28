@@ -1,4 +1,4 @@
-// E4-05, E4-08, E4-10 #7 / #9: a listing that fails says why once, in place;
+// A listing that fails says why once, in place;
 // a Mac file kept in OPFS warns about its resource fork and can be saved as
 // MacBinary; Delete, F2 and ← work in the tree; the scratch area is hidden.
 import { render, waitFor, fireEvent } from '@testing-library/svelte';

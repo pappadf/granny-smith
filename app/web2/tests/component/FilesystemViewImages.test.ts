@@ -289,7 +289,7 @@ describe('FilesystemView — disk-image descent', () => {
     });
   });
 
-  // S1018-34: an application came out as a 0-byte file with nothing said.
+  // An application comes out whole, not as a 0-byte file with nothing said.
   // (The mock answers every in-image path_size, the resource fork's too.)
   it('says when a download leaves out a resource fork, and removes its sidecar', async () => {
     resetToasts();
@@ -454,8 +454,8 @@ describe('FilesystemView — disk-image descent', () => {
     expect(dt.dropEffect).toBe('move');
   });
 
-  // S1018-02: moving or deleting an image the machine is using left it
-  // writing to a vanished path, and every later checkpoint failed.
+  // Moving or deleting an image the machine is using would leave it
+  // writing to a vanished path, and every later checkpoint would fail.
   it('refuses to move or delete an image the machine is using', async () => {
     resetToasts();
     core.inUse = '/opfs/notes.txt';

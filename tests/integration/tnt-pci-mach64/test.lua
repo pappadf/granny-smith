@@ -22,7 +22,7 @@
 -- slot: socket A1 is device 13, so bit 13 -> LE $00002000 -> $00200000.
 
 -- --- Expansion-ROM identification, before anything is seated. ---------------
--- Identity is made of standard fields only (#186): the PCI Data Structure's
+-- Identity is made of standard fields only: the PCI Data Structure's
 -- vendor and device ids say which card, the IEEE 1275 FCode header's own
 -- checksum which programming of its ROM -- "vvvv-dddd-cccc".  No filename is
 -- ever inspected.  The two catalogued programmings of this card share the

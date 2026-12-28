@@ -1,5 +1,5 @@
-# Integration test: the Quadra 700's built-in (DAFB) video on a monochrome monitor
-# (the mechanism of E2-10 and S1018-58).
+# Integration test: the Quadra 700's built-in (DAFB) video on a monochrome
+# monitor.
 #
 # The ROM's DAFB driver loads its grays into the AC842's blue component only,
 # so the 15" Portrait's picture is that component as luminance.  Showing the

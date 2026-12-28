@@ -549,7 +549,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
 
   await reconcileUiWithMachine('boot');
   // On the Home screen's Recent list like a machine from the dialog: its
-  // boot document and the stored media that went in (E1-22, E8-06).  The
+  // boot document and the stored media that went in.  The
   // URL's vrom= is not part of it: the core finds that ROM among the stored
   // ones, as for any boot.
   await recordRecentBoot(
@@ -964,7 +964,7 @@ async function fetchAndImport(
       'info',
     );
   // The row's size is the disk's: what was received is the compressed
-  // download, and only as of the last progress report (S1018-48).
+  // download, and only as of the last progress report.
   const disk = await diskBytes(out.path);
   updateUrlFile(slot, { name, status: 'done', ...(disk ? { received: disk, total: disk } : {}) });
   return out.path;

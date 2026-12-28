@@ -333,7 +333,7 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     card->slot = p->decl->slot;
     card->substitute = o->seat.substitute;
     // Say so when the card runs the substitute declaration ROM: it can offer
-    // fewer modes and depths than Apple's (S1018-62)
+    // fewer modes and depths than Apple's
     if (card->substitute)
         out_printf("NuBus slot $%X: %s runs Granny Smith's substitute declaration ROM%s\n", card->slot,
                    kind->display_name ? kind->display_name : kind->id, o->seat.custom_mode[0] ? " (custom mode)" : "");

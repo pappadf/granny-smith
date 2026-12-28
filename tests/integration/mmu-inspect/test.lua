@@ -92,7 +92,7 @@ check_descriptor("page")
 machine.boot{model = "pm7100", rom = "../../data/roms/pm6100-pm7100-pm8100-9feb69b3.rom"}
 -- At reset MSR[IR] and MSR[DR] are clear: a logical address IS the physical
 -- one, and the answers say so.  A peek reads what a physical peek reads,
--- unbacked space (all ones) and the ROM alike, never a translation error (#479).
+-- unbacked space (all ones) and the ROM alike, never a translation error.
 assert((machine.cpu.msr & 0x30) == 0, "the 601 comes out of reset with translation off")
 local off = mmu().translate(0xC403FD60)
 assert(off.valid and off.via == "identity" and off.phys == 0xC403FD60, "translation off: logical = physical")
@@ -134,7 +134,7 @@ assert(pte.ea == (machine.cpu.pc & 0xfffff000), "the entry's ea is the PC's page
 assert(mmu().translate(pte.ea).phys == pte.phys, "and translates to its page")
 -- With translation on, the template helpers and memory.peek with space
 -- "logical" read what the CPU sees, as mmu.peek does; a plain memory.peek
--- stays physical (#506).  Take a mapped byte whose logical and physical
+-- stays physical.  Take a mapped byte whose logical and physical
 -- reads differ.
 local diff
 for _, r in ipairs(mmu().map{limit = 256}) do

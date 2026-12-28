@@ -112,7 +112,7 @@ int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_desc_t *
 // one.  But the IIx-family ROM (SE/30, IIx, IIcx) reads block 0 of each SCSI
 // ID once, the power-on UNIT ATTENTION fails that read, and only the wait
 // retries the internal disk: without it a bootable CD at a higher ID is
-// queued first and boots instead of the disk "Start up from" names (E4-09).
+// queued first and boots instead of the disk "Start up from" names.
 // So a medium put in the startup bay before the first instruction clears
 // the bit, as a factory-fresh store has it -- the wait ends as soon as the
 // disk's driver is in the drive queue, so it costs nothing then.  68k only:

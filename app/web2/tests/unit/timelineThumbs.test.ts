@@ -1,5 +1,5 @@
 // The Timeline's image export draws the Screen lane's thumbnails, placed as
-// the live view places them (#508)
+// the live view places them
 
 import { describe, expect, it } from 'vitest';
 import { exportSvg, lightTheme } from '@granny-smith/draw';

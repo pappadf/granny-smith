@@ -192,8 +192,8 @@ async function udifContent(path: string): Promise<{ bytes: number; crc: number }
 // A file in `dir` (not below it) whose content is that of the file at
 // `path`, or null.  A UDIF is matched by its decoded disk (size and CRC-32,
 // files.udif_info): a stored .dmg records where it came from and under what
-// name, so two imports of one disk never compare equal byte for byte (E6-05,
-// E7-07).  Anything else is matched byte for byte against the files of its
+// name, so two imports of one disk never compare equal byte for byte.
+// Anything else is matched byte for byte against the files of its
 // size.  Cheap either way: a UDIF's trailer is read, not its chunks.
 export async function findStoredCopy(dir: string, path: string): Promise<string | null> {
   const entries = await gsEval('files.list', [dir]);

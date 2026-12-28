@@ -25,7 +25,7 @@ assert(machine.serial.b.device == "imagewriter", "the printer port has no printe
 -- No option: unplugged
 machine.boot{model = "plus", rom = PLUS}
 assert(machine.printer.connection == "none", "a printer was plugged in unasked")
--- ...while the AppleTalk ImageWriter is on the network regardless (#345)
+-- ...while the AppleTalk ImageWriter is on the network regardless
 assert(machine.appletalk.printer.connection == "localtalk", "no AppleTalk ImageWriter by default")
 assert(appletalk.nbp["Virtual ImageWriter"].type == "ImageWriter", "the AppleTalk ImageWriter is not published")
 

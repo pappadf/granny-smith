@@ -323,7 +323,7 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
             // Without it a 32-bit-mode System builds the screen's GDevice
             // without ext32Device, and 7.1's Finder on it hits memory-full
             // system errors (SysError 25) over and over and never draws
-            // its desktop (S1018-19).  The Macintosh II Video Card's ROM
+            // its desktop.  The Macintosh II Video Card's ROM
             // (1987) declares no flags, so the default, fOpenAtStart.
             .flags = (uint16_t)(p == GSVROM_SE30 || p == GSVROM_TOBY ? 2 : 2 | 4),
             .use_major = false,

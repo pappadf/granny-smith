@@ -164,7 +164,7 @@ local function row_q700_20m()
 end
 
 -- ---- tower-256m -------------------------------------------------------------
--- The Q900 and Q950 share the Eclipse board, and so one RAM range (#184): four
+-- The Q900 and Q950 share the Eclipse board, and so one RAM range: four
 -- banks of four equal SIMMs, each bank on its own 64 MB window, 4 MB to 256 MB
 -- (sixteen 16 MB SIMMs).  Both towers must size every arrangement to MemTop:
 -- one bank of 1 MB SIMMs, two full banks of 16 MB SIMMs, all four.

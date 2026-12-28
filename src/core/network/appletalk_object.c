@@ -967,7 +967,7 @@ static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .loa
 
 // Built by the engine (machine_build.h): the link, with its AppleTalk
 // ImageWriter beside the network's LaserWriter on every machine with
-// AppleTalk (#345); the machine connects it to its SCC (atalk_conn_set_scc).
+// AppleTalk; the machine connects it to its SCC (atalk_conn_set_scc).
 static void atalk_link_children(const void *params, struct object_emit *e) {
     (void)params;
     object_emit_child(e, "printer", &iw_printer_class, &(iw_printer_params_t){.network = true});

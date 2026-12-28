@@ -794,7 +794,7 @@ void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp) {
     fdc->fdir = fdir != 0;
     // Reattach, not insert: the disk was already in the drive, and the
     // restored RAM holds the true event, mask and disk-type state, so nothing
-    // is latched or rewritten here (#325).
+    // is latched or rewritten here.
     fdc->image = disk;
     if (disk) // the export's label, a property of the image (fdc_attach)
         image_set_diskcopy_identity(disk, LISA_DC42_NAME, disk_size(disk) <= 400 * 1024 ? LISA_DC42_FORMAT_400K : 0);

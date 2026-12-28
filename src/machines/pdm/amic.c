@@ -814,7 +814,7 @@ static void pdm_scc_rx_b_event(void *source, uint64_t data) {
 // the engine for a full frame — and 8.1's LocalTalk driver polls DMAIF from
 // its `CheckDMA` loop at IPL 1, so every one of those stalls is 20 ms with
 // VIA1 interrupt service starved: Ticks stop, and an autopoll packet landing
-// in the blackout desynchronizes the Cuda byte stream (#124).
+// in the blackout desynchronizes the Cuda byte stream.
 static void pdm_scc_rx_arm(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;

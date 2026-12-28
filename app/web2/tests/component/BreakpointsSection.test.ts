@@ -57,7 +57,7 @@ describe('BreakpointsSection', () => {
     });
   });
 
-  // S1018-36: an invalid condition is refused with the core's reason, not
+  // An invalid condition is refused with the core's reason, not
   // added as one that is always true; the form stays open to correct it.
   it('a condition that does not parse is refused with its reason', async () => {
     resetToasts();

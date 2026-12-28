@@ -1,4 +1,4 @@
-// A Lisa / Macintosh XL boot ROM uploaded as its two byte-wide chips (#353):
+// A Lisa / Macintosh XL boot ROM uploaded as its two byte-wide chips:
 // two chips of one drop or pick are interleaved, in whichever order verifies,
 // and stored as one ROM; a chip on its own is refused as the half of a ROM it
 // is, never stored as a tiny "hard disk".  Over a fake core filesystem whose

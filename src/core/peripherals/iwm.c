@@ -599,7 +599,7 @@ static void mfm_buf_emit(void *ctx, uint8_t byte, bool is_mark) {
 
 // Empty the MFM read buffer.  The read position goes with the length: an
 // empty buffer has no position, and floppy_restored_state_valid refuses a
-// checkpoint whose position is past the length (E4-11: a write left 23/0,
+// checkpoint whose position is past the length (a write left 23/0,
 // and every later checkpoint of the machine could not be restored).
 static void mfm_buf_drop(iwm_t *iwm) {
     iwm->mfm_buf_len = 0;

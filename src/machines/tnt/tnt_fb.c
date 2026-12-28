@@ -120,7 +120,7 @@ pixel_format_t tnt_fb_format(uint8_t ctrl) {
 // the pixel indexes; in the direct-colour modes it stays in the DAC path as
 // one lookup per channel (display_t.dac_lut) -- MkLinux's console draws
 // palette indexes into 32 bpp pixels and relies on that expansion, and
-// dropping the table there rendered it near-black (#147).
+// dropping the table there rendered it near-black.
 void tnt_fb_refresh_clut(tnt_fb_t *fb, const tnt_dac_pal_t *pal, uint8_t ctrl) {
     uint32_t bpp = tnt_fb_bpp(ctrl);
     if (bpp > 8) {

@@ -67,7 +67,7 @@ appletalk.afp.name = "Test Server"
 assert(appletalk.afp.name == "Test Server", "server rename")
 assert(appletalk.nbp["Test Server"].type == "AFPServer", "NBP entry followed the rename")
 
--- NBP names are MacRoman on the wire and UTF-8 here (#168): an accented name
+-- NBP names are MacRoman on the wire and UTF-8 here: an accented name
 -- is published (as MacRoman) and reads back unchanged.  One MacRoman cannot
 -- hold is refused by the setter (atalk_link's unit tests pin the refusal).
 appletalk.afp.name = "Café Serveur"

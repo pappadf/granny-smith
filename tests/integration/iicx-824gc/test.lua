@@ -157,7 +157,7 @@ assert(machine.screen.source.width == width, "restore: width changed")
 assert(machine.memory.peek.b(0x9C011400) == 0x3C, "restore: oval row 0 != 3C")
 
 -- --- The 16" (832x624) monitor: power-on takes both axes from the monitor
--- (#153: the width was pinned to 640, giving an impossible 640x624). ---
+-- (the width was pinned to 640, giving an impossible 640x624). ---
 machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_832x624_8bpp", rom = vars.ROM}
 assert(machine.screen.source.width == 832, "832x624 monitor: power-on width != 832")
 assert(machine.screen.source.height == 624, "832x624 monitor: power-on height != 624")

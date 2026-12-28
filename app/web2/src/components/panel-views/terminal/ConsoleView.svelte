@@ -165,7 +165,7 @@
     const selText = outputSelection();
     const touched = selectedEntries();
     // No command among what was selected or clicked (an output line):
-    // nothing to copy as commands, so the item is greyed (S1018-80).
+    // nothing to copy as commands, so the item is greyed.
     const commands = commandsText(touched.length ? touched : clicked ? [clicked] : []);
     // A refused copy is said, not dropped without a word.
     const copy = (text: string) => async () => {

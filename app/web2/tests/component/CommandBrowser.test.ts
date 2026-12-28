@@ -317,7 +317,7 @@ describe('CommandBrowser (structural, model-generated)', () => {
     await fireEvent.click((await row(container, 'step')).querySelector('.cmd-line')!);
     await fireEvent.click(await waitFor(() => getByText('Insert')));
     expect(input.writes).toEqual(['machine.cpu.step ']);
-    // The cursor stays after the insert (S1018-74).
+    // The cursor stays after the insert.
     expect(input.focus).toHaveBeenCalledTimes(1);
     expect(input.focusEnd).not.toHaveBeenCalled();
   });

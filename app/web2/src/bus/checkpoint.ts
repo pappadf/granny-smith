@@ -152,7 +152,7 @@ export async function loadCheckpointFile(file: string): Promise<true | string> {
 // checkpoint.load (the latest checkpoint, or `file`): true, or why not in
 // plain words.  The core answers a failed load with `false` and prints the
 // reason ("Error: the checkpoint's image x.img is gone"): that reason is
-// the notice's, not "the operation reported failure" (E1-23); with none
+// the notice's, not "the operation reported failure"; with none
 // printed, the notice points at the Terminal, where the core's lines are.
 export async function loadCheckpoint(file?: string): Promise<true | string> {
   const { result, output } = await gsEvalOutput(

@@ -28,7 +28,7 @@
   // pixels sharp where each source pixel covers a whole number of device
   // pixels; at any other scale (150 %, a 1.25x display) nearest-neighbour
   // bands fine patterns, so the browser's smooth scaling is used there
-  // (lib/screenScale.ts, #470 A).
+  // (lib/screenScale.ts).
   //
   // Non-square pixels: the core reports a pixel aspect ratio (parW:parH = the
   // display pixel's width:height). Horizontal scale stays at the zoom factor;
@@ -223,7 +223,7 @@
      The frame is centred by its own auto margins, not by the flex
      container's alignment: centring an oversized child puts half its
      overflow at negative offsets, above and left of the scroll origin,
-     where scrolling never reaches (#279).  Auto margins centre while it
+     where scrolling never reaches.  Auto margins centre while it
      fits and collapse to 0 once it does not. */
   .screen-view {
     position: absolute;

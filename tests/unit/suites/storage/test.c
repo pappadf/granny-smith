@@ -1192,7 +1192,7 @@ TEST(storage_read_blocks_one_base_read_per_run) {
 // a time: one base read per staging chunk, not one per block.  Under
 // WasmFS/OPFS each read is a call to the browser's storage thread, and a
 // read per block made loading a saved checkpoint of a 10 MB disk take most
-// of a minute (S1018-32).
+// of a minute.
 TEST(storage_load_state_one_base_read_per_run) {
     setup_sandbox();
     const uint64_t blocks = 2048;

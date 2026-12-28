@@ -199,8 +199,8 @@ describe('AudioRingConsumer', () => {
     expect((r.write() - r.read()) >>> 0).toBeLessThanOrEqual(before);
   });
 
-  // E5-06: a full-scale 1 kHz square (the Plus's beep at volume 7) came
-  // out of the DC blocker at 1.08, past full scale.
+  // A full-scale 1 kHz square (the Plus's beep at volume 7) does not come
+  // out of the DC blocker past full scale (1.08 without the headroom).
   it('keeps a full-scale tone at volume 7 below full scale', () => {
     const r = makeRing();
     const c = r.consumer();

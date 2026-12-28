@@ -19,7 +19,7 @@ vi.mock('@/bus/boot', () => ({
   prepareFreshMachine: vi.fn(async () => {}),
   recordRecentBoot: vi.fn(async () => {}),
 }));
-// The terminal: a drop's rejections are printed there too (S1018-66).
+// The terminal: a drop's rejections are printed there too.
 const printed = vi.hoisted(() => [] as string[]);
 vi.mock('@/bus/logSink', () => ({
   routePrintLine: (line: string) => printed.push(line),
@@ -267,7 +267,7 @@ describe('dropSummary', () => {
   });
 });
 
-// S1018-25: a Filesystem-tab drop keeps the file's name; only what OPFS
+// A Filesystem-tab drop keeps the file's name; only what OPFS
 // cannot hold is replaced, and then the toast says what it was saved as.
 describe('a drop into the Filesystem tab', () => {
   it('keeps spaces and accents, and names a changed name', async () => {
@@ -280,8 +280,8 @@ describe('a drop into the Filesystem tab', () => {
   });
 });
 
-// S1018-73 (IM-09): a drop of several files on one Images section stored the
-// first and ignored the rest.
+// A drop of several files on one Images section stores each of them, not
+// only the first.
 describe('a drop of several files on an Images section', () => {
   it('stores every file, and inserts only the first', async () => {
     machine.status = 'running'; // with no machine the files are only stored
@@ -297,8 +297,8 @@ describe('a drop of several files on an Images section', () => {
   });
 });
 
-// S1018-31: a gzipped floppy was staged as it is and found to hold "no
-// mountable media"; it is unpacked, and what it holds stored.
+// A gzipped floppy is unpacked, and what it holds stored (staged as it is,
+// it would hold "no mountable media").
 describe('a gzipped floppy', () => {
   it('is unpacked and stored as the floppy it holds', async () => {
     const gz = new File([gzipSync(new Uint8Array(819200).fill(0xa5))], 'sys608.dsk.gz');
@@ -310,9 +310,9 @@ describe('a gzipped floppy', () => {
   });
 });
 
-// S1018-28: adding a file stored already copied it over itself, which failed
-// ("could not be stored") once a drive had held it.  It is left as it is; a
-// different file of that name is stored beside it.
+// Adding a file stored already leaves it as it is (copying it over itself
+// fails, "could not be stored", once a drive has held it); a different file
+// of that name is stored beside it.
 describe('adding a file of a name stored already', () => {
   it('leaves the same file as it is, and stores a different one beside it', async () => {
     await acceptFilesIntoCategory([floppy('sys.dsk')], 'fd');
@@ -336,8 +336,8 @@ describe('adding a file of a name stored already', () => {
   });
 });
 
-// S1018-06: a dropped HFS or partitioned hard disk was filed as a CD-ROM, as
-// the CD probe took any HFS/APM signature.  A drop files an image as a CD only
+// A dropped HFS or partitioned hard disk is not a CD-ROM, though it has an
+// HFS/APM signature.  A drop files an image as a CD only
 // when it holds ISO 9660; the CD-ROM section's own Add still takes the disk.
 describe('a dropped disk image', () => {
   // A 2 MB image the fake core finds a disk (HFS: 'H', ISO 9660: 'I').
@@ -361,7 +361,7 @@ describe('a dropped disk image', () => {
   });
 });
 
-// S1018-51: a floppy taken out of a dropped Mac archive was stored with the
+// A floppy taken out of a dropped Mac archive is stored without the
 // AppleDouble "._" sidecar files.cp writes for its Finder info.
 describe('a floppy in a dropped Mac archive', () => {
   it('is stored without its AppleDouble sidecar', async () => {
@@ -399,8 +399,8 @@ describe('a floppy in a dropped Mac archive', () => {
   });
 });
 
-// E4-10 #5 / #14a / #14c (S1018-46): the ways in -- a drop or Load ROM, an
-// Images section's Add -- stored the same file differently.  One rule now:
+// The ways in -- a drop or Load ROM, an
+// Images section's Add -- store the same file the same way.  One rule:
 // a hard disk or CD whose disk is over 16 MB is stored compressed as a .dmg
 // whatever wraps it; an archive or gzip holding a medium gives that medium
 // to a section as it does to a drop.
@@ -507,8 +507,8 @@ describe('one import rule for every way in', () => {
   });
 });
 
-// E4-10 #4: a different file of a name stored already goes in beside it as
-// "name 2"; the message said "name added", the name it does not have.
+// A different file of a name stored already goes in beside it as
+// "name 2", and the message says so (not "name added").
 describe('the name a file is stored under', () => {
   it('is the one the message gives', async () => {
     await acceptFilesIntoCategory([floppy('sys.dsk')], 'fd');
@@ -518,9 +518,8 @@ describe('the name a file is stored under', () => {
   });
 });
 
-// #437: a MacBinary-wrapped NDIF disk image was taken for an archive, its
-// volume searched for media inside, and refused ("has no mountable media
-// inside").  It is the disk it holds: stored as it is, as a hard disk.
+// A MacBinary-wrapped NDIF disk image is the disk it holds, not an archive
+// to search for media inside: stored as it is, as a hard disk.
 describe('a dropped disk image in a MacBinary wrapper', () => {
   const stored = () => [...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort();
   // As files.identify answers for OpenGL_SDK_1.2.img_.bin; `inner` is what
@@ -574,7 +573,7 @@ describe('a dropped disk image in a MacBinary wrapper', () => {
   });
 });
 
-// E6-05 / E7-07: the same disk loaded again, under another name or from
+// The same disk loaded again, under another name or from
 // another place, is the copy stored already -- nothing new is stored, and the
 // user is told so.
 describe('a disk stored already under another name', () => {
@@ -591,7 +590,7 @@ describe('a disk stored already under another name', () => {
   });
 });
 
-// E1-02: a zip of several ROMs stored the first and said nothing of the rest.
+// A zip of several ROMs stores the first and says what it did with the rest.
 describe('an archive of several ROMs', () => {
   it('stores every ROM in it and lists them', async () => {
     const archive = new File([new TextEncoder().encode('PK not really')], 'roms.zip');

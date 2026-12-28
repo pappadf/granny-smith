@@ -1,4 +1,4 @@
-# Integration test: a warm reset blanks VRAM video until the ROM reprograms it (#236).
+# Integration test: a warm reset blanks VRAM video until the ROM reprograms it.
 #
 # machine.reset is a warm /RESET: VRAM survives, as on the hardware, but the
 # video controller comes out of reset with sync off, so a real monitor goes

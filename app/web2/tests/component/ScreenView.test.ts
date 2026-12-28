@@ -44,7 +44,7 @@ describe('ScreenView', () => {
     }
   });
 
-  // E2-14: a machine with no display shows a placeholder, not a black frame
+  // A machine with no display shows a placeholder, not a black frame
   // of the last machine's shape, and a click on it does not grab the pointer.
   it('a running machine with no display shows a placeholder and does not grab', async () => {
     const { container, getByTestId } = render(ScreenView);

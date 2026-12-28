@@ -1,4 +1,4 @@
-# Integration test: debugger reads never perturb the guest (#159).
+# Integration test: debugger reads never perturb the guest.
 #
 # A device register whose read has a side effect -- a VBL toggle, an
 # interrupt flag cleared on read -- answers an inspection through its

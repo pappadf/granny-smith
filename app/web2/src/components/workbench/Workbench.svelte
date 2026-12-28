@@ -21,7 +21,7 @@
     {/if}
     <DisplayContent />
     <!-- Notices sit in the display's corner, never over the panel: on the
-         Terminal they covered the command line and the last output (#416). -->
+         Terminal they covered the command line and the last output. -->
     <ToastStack />
   </section>
   <WorkbenchSash />

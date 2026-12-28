@@ -16,9 +16,9 @@
 --   se30-75-hd       **SE/30 x 7.5**: prepared 7.5 image over SCSI —
 --                    absorbs se30-scsi's HD-boot coverage (16 MB)
 --   se30-75-hd-accel the 7.5 boot at a pinned accelerated 4x: System 7's
---                    blind 5380 writes at "Faster" (E4-09, E3-08)
+--                    blind 5380 writes at "Faster"
 --   se30-hd-cd-startup the 7.5 disk boots, not the bootable CD beside it:
---                    the startup-drive wait follows the startup bay (E4-09)
+--                    the startup-drive wait follows the startup bay
 --   se30-75-hd-addr32  the same boot in 32-bit mode (MODE32): the frame
 --                    buffer at the slot-$E base $FE000000
 --   se30-71-hd-addr32  7.1 + 32-bit enabler in 32-bit mode: the vSyncEnA
@@ -196,7 +196,7 @@ local function row_se30_75_hd_accel()
 end
 
 -- ---- se30-hd-cd-startup ------------------------------------------------------
--- "Start up from" the hard disk with a bootable CD in the drive (E4-09): the
+-- "Start up from" the hard disk with a bootable CD in the drive: the
 -- IIx-family ROM reads block 0 of each SCSI ID once, the power-on UNIT
 -- ATTENTION fails that read on the disk, and only the Start Manager's
 -- startup-drive wait retries it.  The RTC is built with that wait off (PRAM

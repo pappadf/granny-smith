@@ -233,7 +233,7 @@ typedef struct tnt_board_desc {
 //     first on a formatted store -- and CLEAR sends the machine into the
 //     ROM's Serial Test Manager (`>` on ttya, no timeout) before Open
 //     Firmware ever runs: no device tree, no BAR assignment, a black
-//     screen (#115).  The earlier reading of the strap as "set = test
+//     screen.  The earlier reading of the strap as "set = test
 //     monitor" was made on ladder rows that always booted a virgin store,
 //     where POST takes the fresh-log path and never tests the bit.  The
 //     Network Server board (ans500.c) found the same law.

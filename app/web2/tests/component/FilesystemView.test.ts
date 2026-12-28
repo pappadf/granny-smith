@@ -95,7 +95,7 @@ describe('FilesystemView', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
 
-  // S1018-72: the app's own folders are not deleted, moved or renamed.
+  // The app's own folders are not deleted, moved or renamed.
   it('refuses to delete an app folder', async () => {
     const { container } = render(FilesystemView);
     setFsExpanded('/opfs', true);

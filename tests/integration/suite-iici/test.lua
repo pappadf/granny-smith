@@ -9,7 +9,7 @@
 --   iici-75-hd      **IIci x 7.5**: prepared 7.5 image over the MDU's
 --                   NCR 5380 (16 MB — see the row comment for why not 5)
 --   iici-75-hd-accel the 7.5 boot at a pinned accelerated 3x and 8x: System
---                   7's blind 5380 writes at "Faster" (E3-08)
+--                   7's blind 5380 writes at "Faster"
 --   iici-76-hd      **IIci x 7.6**: the second 7.6 consumer moved
 --                   here because the IIci is clean-ROM 32-bit; 7.6
 --                   selects 32-bit itself, so this row is also the
@@ -31,7 +31,7 @@
 --                   enforced.
 --   iici-824-substitute  7.1 (32-bit mode) on a Display Card 8•24 running
 --                   the substitute declaration ROM, the built-in port
---                   unplugged: the Finder comes up (S1018-19).
+--                   unplugged: the Finder comes up.
 --   iici-checkpoint **MDU-family checkpoint round-trip**:
 --                   save → reboot into a different machine → load →
 --                   re-match. Was a known defect (restored screen came back
@@ -42,7 +42,7 @@
 --                   machine as a bad logic board); fixed and enforced.
 --   iici-portrait   **RBV monitor sense 001**: the 15" B&W Portrait on the
 --                   built-in port; the ROM drives 640x870 to the no-disk
---                   "?" screen (the raster was pinned at 640x480, #158)
+--                   "?" screen (the raster was pinned at 640x480)
 
 local mac = dofile("../lib/mac.lua")
 
@@ -179,7 +179,7 @@ end
 -- writes then reached the 5380 inside the target's DATA OUT settle window and
 -- lost their first bytes: every block written was shifted and padded with
 -- $EE, the SCSI Manager retried each write 16 times, and the Finder failed to
--- launch with system error 41 (E3-08).  A clean DSErrCode and the Finder at
+-- launch with system error 41.  A clean DSErrCode and the Finder at
 -- both speeds is the assertion.
 local function row_iici_75_hd_accel()
     -- The pacing is the host's and outlives the machine: put it back for the
@@ -371,7 +371,7 @@ end
 -- 8•24 ROM carries ($0006), so the screen's GDevice came up without
 -- ext32Device; the Finder then hit memory-full system errors (SysError 25)
 -- over and over and the desktop stayed empty -- menu bar and pattern, no
--- icons, no menus (S1018-19).
+-- icons, no menus.
 local function row_iici_824_substitute()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM, config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24_generic\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"13in_rgb\"}}}"}
     machine.rtc.time = 3000000000

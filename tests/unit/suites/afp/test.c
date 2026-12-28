@@ -438,9 +438,9 @@ TEST(vol_parms_hold_an_afp20_session_below_1_gb) {
     fixture_down();
 }
 
-// E4-10: a host larger than the ceiling with more free space than the
-// ceiling read as "0K in disk" (free and total both clamped to it).  The
-// share keeps its used fraction instead.
+// A host larger than the ceiling with more free space than the ceiling keeps
+// its used fraction (clamping free and total both to it would read as "0K
+// in disk").
 TEST(vol_space_keeps_the_used_fraction_above_the_ceiling) {
     uint32_t free_b, total_b;
     const uint64_t ceiling = 65535u * 16384u;
@@ -699,7 +699,7 @@ TEST(cnid_survives_rename_move_and_is_never_reused) {
 
 // A folder renames, and moves, where the filesystem renames files only:
 // WasmFS's OPFS backend refuses a directory, and every folder rename on the
-// Shared volume failed with "could not be renamed" (S1018-23).  The folder is
+// Shared volume failed with "could not be renamed".  The folder is
 // rebuilt entry by entry -- a nested folder, files and their sidecars --
 // under its new name, keeping its CNID.
 extern int stub_refuse_dir_rename;

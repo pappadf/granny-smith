@@ -60,7 +60,7 @@ assert(gs.contains(files.identify(F"${vars.WORK_DIR}/ident-fd.img").fits, "flopp
 assert(files.identify(F"${vars.WORK_DIR}/ident-fd.img").floppy == "gcr800", "the blank floppy is an 800K GCR one")
 local missing = files.identify(F"${vars.WORK_DIR}/does-not-exist.img")
 assert(not missing.opens and #missing.fits == 0, "missing file identified as a disk")
--- A disk smaller than the smallest floppy is no hard disk (S1018-26): a
+-- A disk smaller than the smallest floppy is no hard disk: a
 -- 32 KB PCI card ROM opens and is not floppy-sized, but is refused.
 assert(not gs.truthy(function() return gs.contains(files.identify("../../data/roms/mach64-gx-104-437584e0.prom").fits, "hd") end), "a 32 KB card ROM identified as HD")
 -- The floor is the disk's size, not the file's: the UDIF of the blank 20 MB
@@ -77,7 +77,7 @@ assert(not gs.truthy(function() return gs.contains(files.identify(F"${vars.WORK_
 assert(not gs.truthy(function() return gs.contains(files.identify(F"${vars.WORK_DIR}/ident-fd.img").fits, "cd") end), "floppy wrongly identified as CD-ROM")
 
 -- kind: what an upload of no stated kind (a drop, Load ROM) is filed as.  A
--- CD-ROM only when it holds ISO 9660 (S1018-06): a partitioned or bare HFS
+-- CD-ROM only when it holds ISO 9660: a partitioned or bare HFS
 -- disk fits a CD-ROM drive (the CD-ROM section's own Add takes it as a disc)
 -- but holds no ISO 9660, so a drop files it as a hard disk -- the A/UX disc,
 -- all partition map, too.  The ISO cases are in image-iso9660.
@@ -99,7 +99,7 @@ assert(files.identify(F"${vars.WORK_DIR}/ident-fd.img").kind == "floppy", "the f
 -- `present` and the image pointer, never the type -- so insert() asks it.
 
 -- Once the machine has run, its hard disk stays in: the Mac may have it
--- mounted, and pulling it out from under it crashed it (E4-07).  A machine
+-- mounted, and pulling it out from under it crashed it.  A machine
 -- that has not run yet (being configured) gives it up, so the round trip
 -- runs on a fresh one.
 local ok, err = pcall(function() return machine.scsi.bus.device[0].eject() end)

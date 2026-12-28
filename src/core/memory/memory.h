@@ -48,7 +48,7 @@ struct mmu_state;
 // the matching read would return now and changes nothing in the device.  The
 // debugger's reads (memory.peek/.dump, find.*, the Mac-globals and
 // disassembly views) use peek_* and fall back to read_* where it is NULL, so
-// a device whose reads have any side effect MUST implement peek_* (#159).
+// a device whose reads have any side effect MUST implement peek_*.
 // A missing width composes from the narrower peek, as reads do.
 //
 // `write_line` (optional) takes a whole data-cache line, MEM_LINE_SIZE bytes

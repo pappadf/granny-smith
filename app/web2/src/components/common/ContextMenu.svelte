@@ -56,7 +56,7 @@
     returnFocus?: HTMLElement;
     above?: number;
     // The button the menu drops from: its tooltip is held back while the
-    // menu is open, or it pops up over the menu's first entry (E2-04).
+    // menu is open, or it pops up over the menu's first entry.
     anchor?: HTMLElement;
   }
 

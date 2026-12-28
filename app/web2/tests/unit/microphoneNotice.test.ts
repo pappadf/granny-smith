@@ -1,5 +1,5 @@
 // The "recording, but no microphone" notice (state/microphone.svelte.ts):
-// once at a time, however often the guest switches its input on (E5-08).
+// once at a time, however often the guest switches its input on.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { onAudioInState, microphone } from '@/state/microphone.svelte';

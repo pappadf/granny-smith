@@ -276,7 +276,7 @@
     const ok = await exportImage(target, dest);
     if (ok !== true) {
       // The core's reason (an existing file, a full disk), in the toast:
-      // nothing reaches the console (S1018-77).
+      // nothing reaches the console.
       const why = isGsError(ok) ? gsErrorText(ok) : `${dest} may already exist`;
       showNotification(`Export failed — ${why}`, 'error');
       return;

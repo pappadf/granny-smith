@@ -353,7 +353,7 @@ static void pump_out(mesh_t *m) {
             // that loads the FIFO at once -- Mac OS 9's, at an accelerated
             // speed -- reached that window: the byte was counted as sent
             // and lost, the target still wanted bytes, the driver padded
-            // with $EE (E7-01).  The FIFO absorbs the wait, so the settle
+            // with $EE.  The FIFO absorbs the wait, so the settle
             // ends here and the byte is transferred.
             if (m->active == CMD_DATAOUT)
                 (void)scsi_bus_await_data_out_req(m->bus);

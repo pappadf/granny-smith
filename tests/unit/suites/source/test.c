@@ -542,7 +542,7 @@ TEST(test_chunk_cache_budgets_change_at_run_time) {
 
 // With a chunk-count floor, a budget that would hold only a few large chunks
 // is raised to hold min_chunks of them (up to the cap), so a working set of
-// large chunks is not re-fetched (#377); small chunks keep the plain budget.
+// large chunks is not re-fetched; small chunks keep the plain budget.
 TEST(test_chunk_cache_min_chunks_floor) {
     chunk_cache_t *c = chunk_cache_new(4096); // two 2 KiB chunks by budget alone
     chunk_cache_set_min_chunks(c, 4, 0);

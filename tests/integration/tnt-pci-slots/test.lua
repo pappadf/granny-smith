@@ -140,7 +140,7 @@ assert(machine.memory.peek.l(0xF301A000) == 0x00E10000, "the $F3 window is pass-
 -- --- BoxID slot-presence pins follow live population, not the board. ---------
 -- Bits 0-5 are the sockets' power/present pins; every socket is empty, so
 -- they read 0 while the board's own straps ($E100, bit 8 the factory-test
--- strap that idles high — #115) stand.
+-- strap that idles high) stand.
 assert(machine.memory.peek.l(0xF301A000) == 0x00E10000, "BoxID presence pins must be clear with empty sockets")
 
 -- --- The endian bit reverses the byte lanes, config ports included. -----------

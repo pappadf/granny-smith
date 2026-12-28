@@ -26,7 +26,7 @@ describe('skins', () => {
 
   // A skin's token rules apply to that skin alone.  A bare :root would also
   // match every other skin, and each token another skin leaves undefined
-  // would keep this skin's value instead of the neutral default (#241).
+  // would keep this skin's value instead of the neutral default.
   it('no skin declares its tokens on the bare :root', () => {
     const bad: string[] = [];
     for (const f of folders) {

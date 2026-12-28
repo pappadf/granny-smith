@@ -253,7 +253,7 @@ void chunk_cache_images_set_budget(chunk_cache_t *c, size_t mem_budget) {
     // The budget is sized for 64 KiB chunks: it holds mem_budget / 64 KiB of
     // them.  An image with larger chunks (hdiutil writes 1 MiB) keeps that
     // many chunks too, up to 256 MiB, so a boot's working set is not
-    // re-inflated over and over (#377)
+    // re-inflated over and over
     size_t n = mem_budget / IMAGE_REF_CHUNK;
     chunk_cache_set_budget(c, mem_budget);
     chunk_cache_set_min_chunks(c, (unsigned)(n ? n : 1), IMAGE_FLOOR_CAP);

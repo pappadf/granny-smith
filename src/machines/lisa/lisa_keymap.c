@@ -60,7 +60,7 @@ const unsigned char lisa_rom_ascii_table[96] = {
 // section 4.7), and Option is $7C, a code the ROM's table leaves unnamed.
 // Measured under MacWorks XL: $68 sets the Mac's backquote in KeyMap and $7C
 // its Option; with host Option sent as $68, Option typed "`" and Option-8
-// gave "8" (S1018-60).
+// gave "8".
 //
 // Keys on one side and not the other are left out, and an unmapped code is
 // reported rather than silently substituted.  The Lisa has no Control and no

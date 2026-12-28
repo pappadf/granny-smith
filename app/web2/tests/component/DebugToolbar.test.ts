@@ -69,7 +69,7 @@ describe('DebugToolbar', () => {
   });
 
   // Step Over runs over a call through a temporary breakpoint (bus/debug
-  // stepOver, #416 E); like Step Into it needs a paused machine.
+  // stepOver); like Step Into it needs a paused machine.
   it('offers Step Over, disabled unless paused, and it calls stepOver', async () => {
     machine.status = 'running';
     const r1 = render(DebugToolbar);

@@ -17,7 +17,7 @@
 --   iisi-701-depths **IIsi x 7.0.1 at 2, 4 and 8 bpp** on the V8
 --   iisi-12in-rgb   **V8 monitor sense 010**: the 12" RGB, which only the
 --                   IIsi's V8 decodes; the ROM drives 512x384 to the no-disk
---                   "?" screen (the raster was pinned at 640x480, #158)
+--                   "?" screen (the raster was pinned at 640x480)
 --   iisi-checkpoint **checkpoint round-trip** with the frame buffer in Bank A:
 --                   save → reboot at a different RAM size → load → re-match
 --

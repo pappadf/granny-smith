@@ -1091,7 +1091,7 @@ TEST(test_governor_starts_at_floor_accelerated) {
     starts_at_floor(schedule_accelerated);
 }
 
-// A guest measuring its own CPU clock (the PDM ROM's HWInit, E7-05) holds the
+// A guest measuring its own CPU clock (the PDM ROM's HWInit) holds the
 // governor at 1x for the instructions scheduler_hold_authentic_speed names:
 // the first tick does not drop to the floor, a slow host falls behind instead
 // of slowing the guest, and once the window is past the governor backs off
@@ -1126,7 +1126,7 @@ TEST(test_governor_hold_authentic_speed) {
 
 // A speed-mode change on a machine that has already run restarts the governor
 // at 1x and stays there on a host that keeps up: the floor start is a fresh
-// boot's, not every mode click's (E2-03: 0.25x for half a second after each).
+// boot's, not every mode click's (0.25x for half a second after each).
 // A slow host still backs off, on measured pressure.
 TEST(test_governor_mode_switch_mid_run_stays_at_1x) {
     uint64_t pf1 = authentic_per_frame();
@@ -2132,7 +2132,7 @@ TEST(test_an_early_exit_spends_only_what_ran) {
     scheduler_run_instructions(s, 100000);
     ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), (long long)g_host.cpu_executed);
     // Read inside the sprint, the count leaves out the slots the fault gave
-    // back: an exception entry must not run ahead of a later read (#480)
+    // back: an exception entry must not run ahead of a later read
     ASSERT_TRUE(g_host.mid_reads > 0);
     ASSERT_EQ_INT((long long)g_host.mid_reads_wrong, 0);
     // ... and so does the clock: an event armed from "now" there must not
@@ -2192,13 +2192,13 @@ TEST(test_a_stall_past_an_event_is_carried_not_dropped) {
     ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), 400000);
     ASSERT_EQ_INT((long long)g_host.cpu_executed, 100000 - 200000 / 4); // the stall's slots ran no code
     ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), (long long)g_host.cpu_executed);
-    // Read inside the stalled sprint, the count leaves the stall's slots out (#480)
+    // Read inside the stalled sprint, the count leaves the stall's slots out
     ASSERT_EQ_INT((long long)g_host.mid_reads, 1);
     ASSERT_EQ_INT((long long)g_host.mid_reads_wrong, 0);
     teardown(s);
 }
 
-// --- Breakpoint stops (#419) ---------------------------------------------------
+// --- Breakpoint stops ---------------------------------------------------
 
 static int g_bp_fires; // bp_event firings
 

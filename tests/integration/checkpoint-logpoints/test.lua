@@ -13,7 +13,7 @@ checkpoint.save(F"${vars.WORK_DIR}/cp.gscp")
 checkpoint.load(F"${vars.WORK_DIR}/cp.gscp")
 assert(#machine.debug.logpoints.entries == 0, "a load drops the previous machine's logpoints")
 
--- One added after the load must fire like the first did (#172).
+-- One added after the load must fire like the first did.
 machine.debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", message = "ticks"}
 machine.scheduler.run(2000000)
 local after = machine.debug.logpoints.entries[0].hit_count

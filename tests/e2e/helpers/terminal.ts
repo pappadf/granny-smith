@@ -14,7 +14,7 @@ export const CONSOLE_OUTPUT = ".console-output";
 // Focus the console input and WAIT until it really is the active element:
 // a click resolves when it is DISPATCHED, not when focus has moved, and
 // with an AV machine plus a live AudioWorklet on the main thread that gap
-// is wide (CI #636 once lost the first 17 characters of a line that way).
+// is wide (wide enough to lose the first 17 characters of a line).
 export async function focusTerminal(page: Page): Promise<void> {
   const input = page.locator(CONSOLE_INPUT);
   await input.focus();

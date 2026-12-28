@@ -71,7 +71,7 @@ test('a 9500 boots its factory PCI display card once its ROM is uploaded', async
   await expect(page.locator('.config-form')).toContainText('It will start with no screen', {
     timeout: 30_000,
   });
-  // The card is marked "ROM needed" in the Add-card list (S1018-51); chosen,
+  // The card is marked "ROM needed" in the Add-card list; chosen,
   // the form names the ROM it needs.
   await page.getByTestId('cfg-add-card').click({ timeout: 30_000 });
   await page.locator('#cfg-add-card').selectOption('mach64_gx');

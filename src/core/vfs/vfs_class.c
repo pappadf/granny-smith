@@ -876,7 +876,7 @@ static DEF_METHOD(files_method_path_compare) {
     // Large reads, so a stored image under OPFS costs a few round trips per
     // megabyte rather than one per 8 KB.  The whole compare is one
     // synchronous request: every chunk bumps the heartbeat so the page's
-    // stall watch sees a busy core, not a dead one (E1-09).
+    // stall watch sees a busy core, not a dead one.
     const size_t chunk = PATH_COMPARE_CHUNK;
     uint8_t *buf_a = malloc(chunk);
     uint8_t *buf_b = malloc(chunk);

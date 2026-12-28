@@ -73,7 +73,7 @@ interface DebugState {
   breakpointsGen: number;
   /** The model the section layout was last set up for (persisted with it):
    *  a restore of another model resets the layout, of the same one keeps
-   *  it -- also across a reload (S1018-83). */
+   *  it -- also across a reload. */
   sectionsModel: string | null;
 }
 

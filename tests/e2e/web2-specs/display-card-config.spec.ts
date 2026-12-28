@@ -62,7 +62,7 @@ test('New Machine dialog: pick the 24AC card by name and boot it', async ({ page
   await seated.getByRole('button', { name: /^Remove/ }).click();
   await expect(page.locator('.item-row[data-card]')).toHaveCount(0);
   await page.getByTestId('cfg-add-card').click();
-  // One entry per declaration ROM (#346): every card on its generic ROM,
+  // One entry per declaration ROM: every card on its generic ROM,
   // and the 8•24 and 24AC, whose vROMs are stored, on their real ones too
   // (the 8•24 GC's and the Macintosh II Video Card's are not, so they have
   // no real entry); none is a file.

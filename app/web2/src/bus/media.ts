@@ -170,7 +170,7 @@ export async function attachCdrom(path: string): Promise<MediaResult> {
 // `path`, completing "'<name>' …", or null when it has one (full or not: a
 // full drive is said when the disk does not go in).  What a drop onto a
 // running machine checks before it stores anything: a disk it can never use
-// is not stored (E1-13).
+// is not stored.
 export async function noDriveFor(category: MediaTypeId, path: string): Promise<string | null> {
   if (category === 'fd') {
     const count = await detectFdDriveCount(true);
@@ -218,7 +218,7 @@ export async function insertFloppy(
   writable: boolean | null,
   drive?: number,
 ): Promise<MediaResult> {
-  // A disk the drive cannot read is refused with the reason (E1-11): the
+  // A disk the drive cannot read is refused with the reason: the
   // core refuses it too, but answers only false.
   const layout = await identifyFloppy(path).catch(() => '');
   const profile = layout ? await getActiveProfile().catch(() => null) : null;
@@ -334,7 +334,7 @@ export async function machineRomPaths(): Promise<string[]> {
 
 // The first of `paths` that is, or holds, the running machine's ROM, or
 // null.  Deleting or moving it under the machine left every later
-// checkpoint, Save State and Resume without it (E4-01); the core refuses
+// checkpoint, Save State and Resume without it; the core refuses
 // too (files.rm, files.mv).
 export async function romInUseUnder(paths: string[]): Promise<string | null> {
   const roms = await machineRomPaths().catch(() => []);
@@ -343,7 +343,7 @@ export async function romInUseUnder(paths: string[]): Promise<string | null> {
 }
 
 // Why a running machine's hard disk is not unmounted from the page: the
-// Mac has it mounted, and pulling it out crashes it (E4-07).  The core's
+// Mac has it mounted, and pulling it out crashes it.  The core's
 // bay eject refuses too, once the machine has run.
 export const HD_UNMOUNT_REFUSAL =
   'Shut the machine down first: the Mac may be using this disk, and unmounting it now crashes the Mac';

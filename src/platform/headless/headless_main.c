@@ -946,7 +946,7 @@ static void offer_sibling_card_roms(const char *rom_path) {
 
 // A script's `machine.boot rom=<elsewhere>` gets the same walk the CLI's
 // rom= got at startup; without it a ROM booted from another directory found
-// none of the card ROMs beside it (#187).
+// none of the card ROMs beside it.
 void platform_offer_sibling_card_roms(const char *rom_path) {
     offer_sibling_card_roms(rom_path);
 }

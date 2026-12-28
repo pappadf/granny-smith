@@ -724,7 +724,7 @@ static int sys_fd_pick(config_t *cfg, int preferred, const char *who) {
 // A drive reads its own kind's disks and the smaller ones of its family
 // (machine_profile.h: a 400K drive 400K disks, an 800K drive 400K and 800K
 // GCR ones, a SuperDrive all four): a 1.4 MB disk in a Plus's 800K drive was
-// taken, and the Mac ejected it (E1-11).  Drive N is the profile's position
+// taken, and the Mac ejected it.  Drive N is the profile's position
 // N: positions fill in order (machine_config.c, "needs a drive first").
 static const char *fd_fit_refusal(config_t *cfg, int drive, image_layout_t layout) {
     const floppy_slot_t *slots = cfg && cfg->machine ? cfg->machine->floppy_slots : NULL;

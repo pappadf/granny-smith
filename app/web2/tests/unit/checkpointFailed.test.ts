@@ -10,7 +10,7 @@ import {
 } from '@/state/machine.svelte';
 import { toasts, _resetForTests } from '@/state/toasts.svelte';
 
-// S1018-05: an autosave the core could not write (notify:checkpoint_failed)
+// An autosave the core could not write (notify:checkpoint_failed)
 // is said, once per run of failures, not once per attempt.
 describe('autosave failure toast', () => {
   beforeEach(() => {
@@ -39,7 +39,7 @@ describe('autosave failure toast', () => {
     expect(noteCheckpointFailed('x', 2000)).toBe(true);
   });
 
-  // E7-09: the toast goes; the failure stays on the CP light until a save
+  // The toast goes; the failure stays on the CP light until a save
   // works, and a machine that goes takes its checkpoint state with it.
   it('keeps the failure until a save works, even when the toast is quiet', () => {
     noteCheckpointFailed('out of memory', 1000);
@@ -61,7 +61,7 @@ describe('autosave failure toast', () => {
   });
 });
 
-// E7-09 / C3: a machine with more RAM than the core's limit starts with its
+// A machine with more RAM than the core's limit starts with its
 // automatic checkpoints off; the page says so once, when it starts, and the
 // CP light's tooltip keeps saying so.
 describe('automatic checkpoints off for a large machine', () => {

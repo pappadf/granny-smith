@@ -234,7 +234,7 @@ static EM_BOOL key_down_cb(int type, const EmscriptenKeyboardEvent *e, void *ud)
     // the emulator pthread, so Emscripten never acts on it with
     // preventDefault().  While the screen has the keyboard, the browser's
     // defaults are suppressed on the main thread instead (app/web2
-    // lib/screenKeys.ts, #352), whether the machine took the key or not.
+    // lib/screenKeys.ts), whether the machine took the key or not.
     return host_keys_down(&s_host_keys, k, e->repeat != 0, host_key_sink) ? EM_TRUE : EM_FALSE;
 }
 
@@ -288,7 +288,7 @@ static bool checkpoint_auto_enabled = true; // Can be disabled for tests
 // The running machine has more RAM than CHECKPOINT_LARGE_RAM_BYTES: its
 // automatic checkpoints are off until checkpoint.auto is set true.  Each
 // autosave of such a machine would copy and write all its memory every
-// 15 s (E7-09).  Settled when a machine attaches.
+// 15 s.  Settled when a machine attaches.
 static bool checkpoint_auto_large_off = false;
 
 // Whether automatic checkpoints are on for the running machine.
@@ -452,7 +452,7 @@ static double mailbox_now_us(void) {
 
 // A checkpoint.load or .save of a machine with a disk is one synchronous
 // request that can run for many seconds; the page's stall watchdog would
-// take that for a dead core (#238).  Every block it reads or writes bumps
+// take that for a dead core.  Every block it reads or writes bumps
 // the heartbeat, so a slow but healthy request keeps proving it is alive.
 void checkpoint_busy_heartbeat(void) {
     mailbox_heartbeat(&s_mailbox);
@@ -738,8 +738,8 @@ static bool em_log_wire_write(const void *msg, size_t len, void *user) {
 // The stdout copy of a log line (its category has stdout on), for the
 // Terminal console.  On stdout each line would be one postMessage from this
 // pthread to the page, unbounded: a verbose category at Max speed queued
-// them faster than the page could take them and hung it for good
-// (S1018-04).  The event ring is bounded and drops what the page cannot
+// them faster than the page could take them and hung it for good.
+// The event ring is bounded and drops what the page cannot
 // keep up with -- counted, and said in the console as "N log lines
 // dropped" (mailbox_emit_print), never silently.
 static void js_log_stdout_sink(const char *line, void *user) {
@@ -1063,7 +1063,7 @@ static bool s_background_handlers_installed = false;
 
 // Request background checkpoint (with rate limiting).  Honours checkpoint.auto
 // like the tick loop does: with automatic saving off, hiding the tab must not
-// write a checkpoint either (#148).  Explicit checkpoint.save is unaffected.
+// write a checkpoint either.  Explicit checkpoint.save is unaffected.
 static void maybe_request_background_checkpoint(const char *reason, bool rate_limit) {
     if (!checkpoint_auto_on())
         return;

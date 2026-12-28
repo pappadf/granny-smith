@@ -534,7 +534,7 @@ static void asp_reply(const ddp_header_t *ddp, const atp_packet_t *atp, const ui
 // FPCatSearch's last matches arrive in an EofError reply (AFP_21_22).  It
 // was sent with NoErr only, so the client parsed whatever its reply buffer
 // last held -- System 7.5's Find File took a stale FPGetFileDirParms reply
-// for the search's CatPosition and a match count (#169).  Any other error
+// for the search's CatPosition and a match count.  Any other error
 // carries no data.
 static void asp_reply_result(const ddp_header_t *ddp, const atp_packet_t *atp, uint32_t result, const uint8_t *data,
                              int len) {

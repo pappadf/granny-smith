@@ -1,5 +1,5 @@
 -- Integration test: the image VFS and a file the emulator holds writable.
--- Such a file is browsed read-only through the disk's live view (#465);
+-- Such a file is browsed read-only through the disk's live view;
 -- what writes over it is refused.  The runner cd's into tests/integration/;
 -- WORK_DIR is absolute.  Paths used inside closures are built outside them:
 -- an F"" template sees its own function's locals, not the script's.

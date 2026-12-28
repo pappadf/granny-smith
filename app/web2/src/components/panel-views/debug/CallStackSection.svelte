@@ -27,7 +27,7 @@
   // Reads are of LOGICAL addresses on both (peekLogicalL).  The walk stops
   // at a link that cannot be the caller's frame -- not above this one (the
   // stack grows down) or misaligned -- or at a misaligned return address,
-  // instead of decoding whatever memory follows as frames (S1018-85).
+  // instead of decoding whatever memory follows as frames.
   async function walk(): Promise<Frame[]> {
     const f = debugFrame.current;
     if (!f) return [];

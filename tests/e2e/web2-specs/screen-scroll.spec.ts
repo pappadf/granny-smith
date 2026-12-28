@@ -5,7 +5,7 @@
 //
 // The display centred its oversized screen with flex alignment, which puts
 // half the overflow at negative offsets that scrolling never reaches: the
-// top rows (the menu bar) and the left columns were out of reach (#279).
+// top rows (the menu bar) and the left columns were out of reach.
 // At the scroll origin the screen's top-left corner must be inside the
 // scroll box, and at the far end its bottom-right corner must be.
 

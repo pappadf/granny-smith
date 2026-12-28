@@ -523,7 +523,7 @@ async function importDecoded(
       gathered += win.length;
       // The download's progress while it is gathered (from the first
       // window on): a small disk's row read "0 B of 10 MB" until it had
-      // all arrived (E1-08).
+      // all arrived.
       opts.onProgress?.(reader.read, reader.total, 0);
     }
     if (gathered <= LARGE_IMPORT_BYTES) {
