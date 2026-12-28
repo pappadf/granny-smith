@@ -12,8 +12,7 @@ Every other one — the 5380, the 53C94/96, MESH — works the same way: a
 driver writes a command byte and polls a status register. A 53C8xx does not.
 It **fetches and executes a small instruction set out of host memory**. A
 register-level model that does not run those instructions moves exactly zero
-bytes, which is why the engine is the largest single item in the Network
-Server work and the whole critical path to booting AIX.
+bytes.
 
 Reference: Symbios Logic, *PCI-SCSI I/O Processors Programming Guide*, v2.1;
 LSI Logic, *LSI53C825A/825AE PCI to SCSI I/O Processor Technical Manual*,
@@ -22,7 +21,7 @@ v3.1 (2001), chapters 4–6. The part's hardware reference page is
 (section 3.1 for the SCRIPTS processor, section 5 for the quirks this
 document pins); this page covers the emulator's engine.
 
-## 1. Why two translation units
+## 1. Responsibilities & design
 
 `scripts53c8xx.c` holds the engine and the chip lifecycle; `sym53c825.c`
 holds the PCI face and the parts of the register file that are not plain
@@ -33,7 +32,17 @@ mock bus with no PCI, no machine and no SCSI devices underneath it — the
 only affordable way to cover five instruction classes and their negative
 cases.
 
-## 2. The instruction set
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/pci/cards/sym53c8xx.h` | `sym53c8xx_t`: the register file, SCRIPTS RAM, the stacked interrupt causes, the message session, the sync/wide agreement, the DMA FIFO lanes; the register map |
+| `src/core/peripherals/pci/cards/sym53c825.c` | the chip's PCI face: identity, BARs, the registers that are not plain store-and-readback, the card kind |
+| `src/core/peripherals/pci/cards/scripts53c8xx.c` | the instruction engine, the chip lifecycle, `sym53c8xx_read_block`/`_write_block`, checkpoint |
+
+## 3. Behaviour
+
+### 3.1 The instruction set
 
 Five classes, dispatched on the top two or three bits of the first dword.
 Every instruction is two dwords; Memory Move is the one exception at three.
@@ -96,7 +105,7 @@ buffer address from a structure at `DSA + a 24-bit signed offset`, which is
 what lets SCRIPTS execute an operating system's own I/O data structures
 directly.
 
-## 3. The interrupt discipline
+### 3.2 The interrupt discipline
 
 Three registers, each with a different law, and a driver spins on all of
 them:
@@ -132,7 +141,7 @@ START DMA bit) and immediately polls; if the engine's effect on
 `ISTAT`/`DSTAT` lands later, the driver's first `while (running)` loop spins
 forever with nothing to diagnose.
 
-## 4. How a command actually ends — the non-obvious part
+### 3.3 How a command actually ends — the non-obvious part
 
 Nothing in the instruction set says this, and it is not what you would
 guess. The Network Server ROM's own driver loop is:
@@ -161,7 +170,7 @@ it resets the bus and retries forever. `disconnect_deferred()` exists for
 exactly this: the bus is released when the script clears ACK on the last
 MESSAGE IN byte, and the cause is raised once the engine halts.
 
-## 5. Endianness — a pin, and this board does not assert it
+### 3.4 Endianness — a pin, and this board does not assert it
 
 The chip's `BIG_LIT/` pin selects byte ordering, and Apple's Network Server
 developer note describes what the big-endian setting does, which reads like
@@ -180,13 +189,14 @@ a statement about the board. The ROM says otherwise, three times over:
   is `40020000 00000000 02000006 …` — a Select of target 2 followed by a
   six-byte Command block move.
 
-So `big_endian` is **false** for this board, and it stays a construction
-parameter rather than a constant because it is a wiring fact: the
-`SYM53C825AJ` variant is little-endian *only* (its `BIG_LIT` pin is replaced
-by a JTAG signal), and a socketed 53C8xx on another board may differ.
-(The `sym53c825` socket card -- the same model on its own SCSI bus, see
-[`pci.md`](../../pci.md#16-card-that-brings-its-own-scsi-bus) -- is a PC card
-and keeps `false`.)
+So the model is **little-endian**, as this board straps it. That is a
+wiring fact, not a property of the part: the `SYM53C825AJ` variant is
+little-endian *only* (its `BIG_LIT` pin is replaced by a JTAG signal), and
+a socketed 53C8xx on another board may be strapped the other way. The model
+has no big-endian strap.
+The `sym53c825` socket card — the same model on its own SCSI bus, see
+[`pci.md`](../../pci.md#16-card-that-brings-its-own-scsi-bus) — is a PC card
+and little-endian too.
 
 Two consequences:
 
@@ -201,7 +211,7 @@ Two consequences:
 goes to address 0" in both modes, so a Block Move's data is a straight byte
 copy either way.
 
-## 6. GPIO0 is a presence strap on this board
+### 3.5 GPIO0 is a presence strap on this board
 
 `GPIO[3:0]` are input pins at power-up with an internal pull-down, so an
 unwired part reads `GPREG` as zero — and on the Network Server that is
@@ -216,82 +226,7 @@ fatal. Open Firmware's own word is:
 `status "disabled"`, and every later `open` of it fails with `Can't open
 SCSI host adapter`. The board pulls `GPIO0` high, so `gpio_strap` does too.
 
-## 7. What the model does not do
-
-* **Reselection.** There are no competing initiators and no disconnecting
-  targets on the shared bus model, so a reselection never arrives and
-  `Wait Reselect` parks forever unless the driver rings its doorbell.
-
-  Parking is the behaviour, not a shortcut around it. With `SIGP` clear
-  the part waits; with `SIGP` set it takes the instruction's alternate
-  address and leaves the bit set. "The instructions at the alternate jump
-  address should check the status of SIGP to determine the cause of the
-  jump", and OS/2's script does exactly that with `MOVE CTEST2 TO SFBR;
-  JUMP IF 0x40`. A jump that cleared the bit sent it to its "unexpected
-  interrupt" exit. So the engine stops with DSP pointing *at*
-  the instruction and raises nothing, and a write of `SIGP` re-executes
-  it. Taking the alternate address unconditionally looks like the
-  forgiving choice and is the opposite: a driver's idle script is a short
-  ring that ends in `Wait Reselect` and jumps back to its own start, so
-  the engine runs that ring at host speed until the watchdog stops it and
-  the driver waiting on the interrupt never gets one. That is exactly how
-  the Network Server's own AIX bootstrap hung.
-
-  The doorbell has a second consumer: reading `CTEST2` — from the host or
-  as a SCRIPTS operand — returns `SIGP` in bit 6 and CLEARS it ("Reading
-  this register clears the SIGP bit in the ISTAT register", LSI53C825A
-  Technical Manual v3.1). AIX's dispatcher opens with
-  `MOVE CTEST2 | 0x00 TO CTEST2` for precisely this — IBM's comment reads
-  "clear sigp if it was set, we are going to interrupt the host anyway".
-* **Target mode.** The part supports it; nothing this repository emulates
-  uses it. A target-mode I/O instruction reports an illegal instruction
-  rather than pretending.
-* **The Select instruction's alternate address is NOT where a time-out
-  goes.** It belongs to the other way an arbitration can end: another
-  target — possibly the very one being selected — reselecting the chip
-  first. AIX's driver says so in its own words, in the script it assembles
-  for this instruction: "if during the selection, another target (including
-  the target we were trying to select) reselects the chip, then we jump to
-  the script at the address `failed_selection_hdlr`. This script does a
-  simple interrupt so that the process interrupt handler will see that this
-  script never got started and needs to be restarted at a later time."
-
-  A time-out is the opposite case — the command WAS issued, to a target
-  that is not there — and the chip reports it by latching `SIST1[STO]` and
-  HALTING where it stands. The driver's own handler then clears both FIFOs,
-  fails the command against the tag its NEXUS records, and restarts the
-  engine by writing `DSP` itself. Send a time-out to the alternate address
-  instead and the driver is told that a device it has never seen reselected
-  the bus: it recovers a command it never issued, against a tag nothing
-  allocated, and follows a null command pointer at interrupt level. That is
-  a kernel panic, and it is what the Network Server's AIX did.
-* **Transfer rates.** Synchronous and wide negotiation are *answered* —
-  a fast/wide channel is expected to negotiate and a chip that always
-  rejected would be lying about the part — but the emulated bus has no
-  timing, so what is modelled is the agreement, not the rate it implies.
-* **The DMA FIFO** carries no data: the engine moves bytes straight between
-  the bus model and host memory, and `DFE` reads empty whenever the test
-  path below holds nothing.  What IS modelled is the diagnostic path --
-  CTEST4's `FBL2` + `FBL[1:0]` steer CTEST6 writes and reads to one of four
-  byte lanes, 134 deep (the 536-byte part), CTEST1 reports each lane's
-  bottom-empty (`FMT`) and top-full (`FFL`), CTEST3's `CLF` empties it --
-  because the Network Server Diagnostic Utility fills every lane to the
-  brim, expects CTEST1 = `$0F`, drains it and expects every byte back,
-  with `$AA` and again with `$55`.
-* **`SCNTL1`'s `RST` bit drives the SCSI reset line.** The driver pulses
-  it, and every device on the bus goes back to its power-on state. The
-  chip sees its own `RST/` like any other initiator would, so the
-  assertion reports `SIST0[RST]` — AIX's driver has a handler named for
-  exactly that, `bsc_scsi_reset_received`, and its watchdog escalates
-  through `bsc_command_reset_scsi_bus` to reach it. A reset also forgets
-  the negotiated transfer agreement: a reset target comes back
-  asynchronous and narrow.
-* **`ISTAT`'s `ABRT` bit abandons the operation in flight** and reports
-  `DSTAT[ABRT]`. It is the only thing a driver can do to a chip that is
-  arbitrating for a target which will never answer. The bus is left
-  alone — an abort is not a reset.
-
-## 8. Time is part of the model
+### 3.6 Time is part of the model
 
 Three things this engine does take time on the real part, and modelling
 any of them as instantaneous breaks a driver that is doing nothing wrong.
@@ -381,7 +316,7 @@ any of them as instantaneous breaks a driver that is doing nothing wrong.
 None of this is about speed. It is the difference between a machine that
 is slow and a machine that has stopped.
 
-## 9. Runaway protection
+### 3.7 Runaway protection
 
 One `sym53c8xx_start()` runs until the script stops itself or
 `SYM825_INSN_BUDGET` (200 000 instructions) runs out.  The budget is also the
@@ -393,3 +328,114 @@ instructions per connection, and an AIX boot measured no yields at all.
 Without a scheduler (the unit suite) there is no time to yield into, and
 hitting the budget raises the chip's own watchdog cause (`DSTAT` `WTD`) and
 halts the engine, rather than taking the emulator down with the guest.
+
+## 4. Object-model / shell surface
+
+The chip has no class of its own. On the Network Server it is the two
+soldered SCSI controllers of the slot table; in any other machine it is a
+PCI card that brings its own SCSI bus ([pci.md](../../pci.md)). The
+devices on its bus are the usual SCSI device nodes.
+
+## 5. Checkpointing
+
+Everything up to the first pointer in `sym53c8xx_t` is one plain-data
+block (`checkpoint_save_prefix`): registers, SCRIPTS RAM, the stacked
+interrupt causes, the whole message session, the synchronous/wide
+agreement, the DMA FIFO lanes, the parked-on-reselect flag and the
+instruction counter. A save never sees a script mid-execution: `running` is
+set only inside the engine's run loop, and the save asserts it is clear.
+`sym53c8xx_checkpoint_check` validates a saved block without loading it and
+reports two facts, `53c8xx.start_pending` and
+`53c8xx.select_timeout_armed`.
+
+## 6. Testing
+
+- `tests/unit/suites/scripts53c8xx` drives the engine against the mock bus
+  of §1: every instruction class and its negative cases, the interrupt
+  discipline, the phase checks, the runaway guard.
+- `ans-scsi`, `ans-device-tree` and `ans-pci-slots` run the Network Server's
+  own firmware over the two on-board controllers; `ans-aix-boot` and
+  `ans-nt-install` run the AIX and Windows NT drivers' scripts.
+- `tnt-pci-scsi-card` seats the card in a Power Macintosh 8500.
+
+## 7. Known debts
+
+* **Reselection.** There are no competing initiators and no disconnecting
+  targets on the shared bus model, so a reselection never arrives and
+  `Wait Reselect` parks forever unless the driver rings its doorbell.
+
+  Parking is the behaviour, not a shortcut around it. With `SIGP` clear
+  the part waits; with `SIGP` set it takes the instruction's alternate
+  address and leaves the bit set. "The instructions at the alternate jump
+  address should check the status of SIGP to determine the cause of the
+  jump", and OS/2's script does exactly that with `MOVE CTEST2 TO SFBR;
+  JUMP IF 0x40`. A jump that cleared the bit sent it to its "unexpected
+  interrupt" exit. So the engine stops with DSP pointing *at*
+  the instruction and raises nothing, and a write of `SIGP` re-executes
+  it. Taking the alternate address unconditionally looks like the
+  forgiving choice and is the opposite: a driver's idle script is a short
+  ring that ends in `Wait Reselect` and jumps back to its own start, so
+  the engine runs that ring at host speed until the watchdog stops it and
+  the driver waiting on the interrupt never gets one. That is exactly how
+  the Network Server's own AIX bootstrap hung.
+
+  The doorbell has a second consumer: reading `CTEST2` — from the host or
+  as a SCRIPTS operand — returns `SIGP` in bit 6 and CLEARS it ("Reading
+  this register clears the SIGP bit in the ISTAT register", LSI53C825A
+  Technical Manual v3.1). AIX's dispatcher opens with
+  `MOVE CTEST2 | 0x00 TO CTEST2` for precisely this — IBM's comment reads
+  "clear sigp if it was set, we are going to interrupt the host anyway".
+* **Target mode.** The part supports it; nothing this repository emulates
+  uses it. A target-mode I/O instruction reports an illegal instruction
+  rather than pretending.
+* **The Select instruction's alternate address is NOT where a time-out
+  goes.** It belongs to the other way an arbitration can end: another
+  target — possibly the very one being selected — reselecting the chip
+  first. AIX's driver says so in its own words, in the script it assembles
+  for this instruction: "if during the selection, another target (including
+  the target we were trying to select) reselects the chip, then we jump to
+  the script at the address `failed_selection_hdlr`. This script does a
+  simple interrupt so that the process interrupt handler will see that this
+  script never got started and needs to be restarted at a later time."
+
+  A time-out is the opposite case — the command WAS issued, to a target
+  that is not there — and the chip reports it by latching `SIST1[STO]` and
+  HALTING where it stands. The driver's own handler then clears both FIFOs,
+  fails the command against the tag its NEXUS records, and restarts the
+  engine by writing `DSP` itself. Send a time-out to the alternate address
+  instead and the driver is told that a device it has never seen reselected
+  the bus: it recovers a command it never issued, against a tag nothing
+  allocated, and follows a null command pointer at interrupt level. That is
+  a kernel panic, and it is what the Network Server's AIX did.
+* **Transfer rates.** Synchronous and wide negotiation are *answered* —
+  a fast/wide channel is expected to negotiate and a chip that always
+  rejected would be lying about the part — but the emulated bus has no
+  timing, so what is modelled is the agreement, not the rate it implies.
+* **The DMA FIFO** carries no data: the engine moves bytes straight between
+  the bus model and host memory, and `DFE` reads empty whenever the test
+  path below holds nothing.  What IS modelled is the diagnostic path --
+  CTEST4's `FBL2` + `FBL[1:0]` steer CTEST6 writes and reads to one of four
+  byte lanes, 134 deep (the 536-byte part), CTEST1 reports each lane's
+  bottom-empty (`FMT`) and top-full (`FFL`), CTEST3's `CLF` empties it --
+  because the Network Server Diagnostic Utility fills every lane to the
+  brim, expects CTEST1 = `$0F`, drains it and expects every byte back,
+  with `$AA` and again with `$55`.
+* **`SCNTL1`'s `RST` bit drives the SCSI reset line.** The driver pulses
+  it, and every device on the bus goes back to its power-on state. The
+  chip sees its own `RST/` like any other initiator would, so the
+  assertion reports `SIST0[RST]` — AIX's driver has a handler named for
+  exactly that, `bsc_scsi_reset_received`, and its watchdog escalates
+  through `bsc_command_reset_scsi_bus` to reach it. A reset also forgets
+  the negotiated transfer agreement: a reset target comes back
+  asynchronous and narrow.
+* **`ISTAT`'s `ABRT` bit abandons the operation in flight** and reports
+  `DSTAT[ABRT]`. It is the only thing a driver can do to a chip that is
+  arbitrating for a target which will never answer. The bus is left
+  alone — an abort is not a reset.
+
+## 8. See also
+
+- [sym53c8xx.md](../../../../../reference/hardware/scsi/sym53c8xx.md) (reference): the part.
+- [scsi.md](../../scsi.md): the shared SCSI bus and devices.
+- [pci.md](../../pci.md): the card contract, and cards that bring their own SCSI bus.
+- [ans500.md](../../../../machines/tnt/ans500.md): the Network Server.

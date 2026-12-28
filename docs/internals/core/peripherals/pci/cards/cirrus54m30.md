@@ -25,7 +25,26 @@ The part is a GD5430/5440-family Alpine die; the register semantics below are
 the VGA ones plus the Alpine extensions (Cirrus Logic, *Alpine VGA Family
 CL-GD543X/4X Technical Reference Manual*, 4th ed., sections 4.14-4.20).
 
-## 1. Registers the model decodes
+## 1. Responsibilities & design
+
+The model is one PCI card kind (`cirrus_54m30_kind`) on the shared PCI
+layer: config space, BAR sizing and the slot come from
+[pci.md](../../pci.md); the card adds its register file, the 1 MB of display
+memory, the BitBLT engine and a display that it derives from the CRTC and
+sequencer registers (§3.2) rather than from a mode table. Both I/O windows
+reach one register file. The display memory is host-backed and
+CPU-tracked: CPU stores into it mark the display dirty (`display.h`).
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/pci/cards/cirrus54m30.c` | `c54m30_t` (registers, VRAM, BLT state), the I/O decode, the mode derivation, the BitBLT engine, the card kind and its one monitor, checkpoint |
+| `src/core/peripherals/pci.c`, `pci.h` | the card contract it implements (`pci_card_kind_t`, `pci_device_add_fixed_region`) |
+
+## 3. Behaviour
+
+### 3.1 Registers the model decodes
 
 Both I/O windows (BAR1, indexed by the port's low byte, and the legacy block)
 reach one register file (`io_read8` / `io_write8`).
@@ -76,7 +95,7 @@ claims the adapter):
 
 Every other port stores the byte and reads it back.
 
-## 2. How the mode is derived
+### 3.2 How the mode is derived
 
 The card has no mode register. `c54m30_update` runs after every
 sequencer, CRTC or graphics data write and computes:
@@ -115,7 +134,48 @@ the hidden DAC register with its `$3C6` read count), the palette and all of disp
 scanout from them (`c54m30_checkpoint_restore`). The framebuffer node's base is BAR0's base plus the
 byte offset the scanout actually starts at, after the fall-back above.
 
-## 3. What it does not implement
+### 3.3 The BitBLT engine
+
+The Alpine BitBLT engine
+(GR31 start/status, GR32's sixteen ROPs, colour expansion, the 8×8 pattern
+source and the system-memory BLT, plus the memory-mapped register block at
+`$B8000`) runs synchronously into the passive VRAM model — a screen BLT is
+finished by the time the write that set the start bit returns, and a driver
+polling the busy bit sees completion on its first read.
+
+## 4. Object-model / shell surface
+
+The card has no class of its own: it is a PCI card node of card class
+`display` ([pci.md](../../pci.md)), named "Cirrus Logic 54M30 VGA card",
+with one monitor choice, `vga`. The `displays` configuration of the intro
+table moves the screen to it.
+
+## 5. Checkpointing
+
+`c54m30_checkpoint_save`/`_restore` write the register arrays (sequencer,
+CRTC, graphics, attribute, DAC), the port latches — so a save taken between
+an index write and its data access resumes correctly — the pending DAC
+sequence, the 1 MB of VRAM and the BLT state. The load clears the derived
+display and marks it dirty, so the next frame re-derives the mode from the
+loaded registers.
+
+## 6. Testing
+
+[`tests/unit/suites/cirrus54m30/`](../../../../../../tests/unit/suites/cirrus54m30/test.c)
+(`make -C tests/unit test-cirrus54m30`) links the card and the real
+config-space code and checks the mode derivation above (640x480, 1024x768,
+nine-dot clocks, the start address and its extension, and every "no valid
+mode" case), BAR sizing, the absent ROM and interrupt, the port behaviour and
+a checkpoint round-trip.
+[`tests/unit/suites/cirrus54m30_blt/`](../../../../../../tests/unit/suites/cirrus54m30_blt/test.c)
+covers the BitBLT engine, including the captured Windows NT driver register
+block. The boot-level tests are the Network Server rows of
+`suite-ans`.
+
+## 7. Known debts
+
+The first two items are the part as fitted, not gaps in the model; the
+third is a limit of the display layer.
 
 - **No expansion ROM.** The Open Firmware node is built by `54m30-config` in
   the main ROM, so `rom_size` is 0 and the ROM BAR reads zero (`c54m30_decl`).
@@ -128,22 +188,8 @@ byte offset the scanout actually starts at, after the fall-back above.
   matter, so `PIXEL_8BPP` is correct as it stands; deeper modes would need a
   little-endian framebuffer format in the display layer.
 
-Acceleration, by contrast, **is** implemented: the Alpine BitBLT engine
-(GR31 start/status, GR32's sixteen ROPs, colour expansion, the 8×8 pattern
-source and the system-memory BLT, plus the memory-mapped register block at
-`$B8000`) runs synchronously into the passive VRAM model — a screen BLT is
-finished by the time the write that set the start bit returns, and a driver
-polling the busy bit sees completion on its first read.
+## 8. See also
 
-## 4. Tests
-
-[`tests/unit/suites/cirrus54m30/`](../../../../../../tests/unit/suites/cirrus54m30/test.c)
-(`make -C tests/unit test-cirrus54m30`) links the card and the real
-config-space code and checks the mode derivation above (640x480, 1024x768,
-nine-dot clocks, the start address and its extension, and every "no valid
-mode" case), BAR sizing, the absent ROM and interrupt, the port behaviour and
-a checkpoint round-trip.
-[`tests/unit/suites/cirrus54m30_blt/`](../../../../../../tests/unit/suites/cirrus54m30_blt/test.c)
-covers the BitBLT engine, including the captured Windows NT driver register
-block. The boot-level tests are the Network Server rows of
-`suite-ans`.
+- [cirrus-54m30.md](../../../../../reference/hardware/pci/cards/cirrus-54m30.md) (reference): the part.
+- [ans500.md](../../../../machines/tnt/ans500.md): the Network Server's boot path and console.
+- [pci.md](../../pci.md): the PCI layer and the card contract.
