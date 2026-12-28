@@ -145,7 +145,7 @@ For a deeper overview, see [AGENTS.md](AGENTS.md).
 
 - The documentation classes and their rules live in [`docs/README.md`](docs/README.md) (rules R1–R6).
 - A PR that adds a machine, family or device to `src/` also adds its `docs/reference/` page, at least as a stub, in the same PR.
-- The pre-commit hooks (see Code Style above) run the doc and link linters locally.
+- The pre-commit hooks (see Code Style above) run clang-format and the external-references check. The doc, link and other lints (`scripts/check-*.py`) run in CI's hygiene job; run them locally before you push.
 
 ## Submission Process
 
