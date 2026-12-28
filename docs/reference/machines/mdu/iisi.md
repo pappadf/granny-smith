@@ -443,6 +443,11 @@ Both adaptors include a 20 MHz 68882 FPU.
 - The address mapping difference is transparent to NuBus cards.
 - The NuBus adaptor contains interface logic including NuChip 30 and transceivers in addition to the FPU.
 
+## 15. Open questions
+
+None are listed yet: this page has not had its R6 audit, which is where its gaps get
+recorded.
+
 ## References
 
 1. Apple Computer, Inc., *Macintosh IIsi Developer Note*, Developer Technical Publications, 1990 —

@@ -331,8 +331,8 @@ header, the address port or the special-cycle port is attested.
 
 ### 3.1 Configuration cycles: the two address formats
 
-The bridge generates configuration cycles indirectly, "in an indirect manner, similar to mechanism
-#1 suggested in the PCI specification, using configuration address and configuration data
+The bridge generates configuration cycles indirectly, "in an indirect manner, similar to
+mechanism #1 suggested in the PCI specification, using configuration address and configuration data
 registers to create a single configuration cycle on the PCI bus" [3] p. 42. The address written to
 the address port (§2.2) encodes the target, and there are two encodings.
 

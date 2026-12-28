@@ -205,6 +205,11 @@ entry is guaranteed consistent with that system's `SYSTEM.CDD`.
   required to get past error 10738, but it is upstream of any later OS-init
   issues — necessary, not necessarily sufficient, for a full boot to the desktop.
 
+## 9. Open questions
+
+None are listed yet: this page has not had its R6 audit, which is where its gaps get
+recorded.
+
 ## References
 
 1. Apple Computer, *Apple Lisa Office System source code*, version 3.1 — Lisa source
