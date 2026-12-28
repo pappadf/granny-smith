@@ -235,25 +235,14 @@ PD_DEF_ST_INC_DEC(32)
 #define PD_MV_DDISP_ABS PD_DISP_LO
 #define PD_MV_DDISP_IMM PD_DISP_HI
 
-// MOVE's source-An restart snapshot (MOVE/MOVEx: rolled back on any fault).
-#define PD_SAVE_SRC_D
-#define PD_SAVE_SRC_IND
-#define PD_SAVE_SRC_INC uint32_t _sv = PD_R(e.b);
-#define PD_SAVE_SRC_DEC uint32_t _sv = PD_R(e.b);
-#define PD_SAVE_SRC_D16
-#define PD_SAVE_SRC_ABS
-#define PD_SAVE_SRC_IMM
-#define PD_RESTORE_SRC_D
-#define PD_RESTORE_SRC_IND
-#define PD_RESTORE_SRC_INC                                                                                             \
-    if (__builtin_expect(g_bus_error_pending, 0))                                                                      \
-        PD_R(e.b) = _sv;
-#define PD_RESTORE_SRC_DEC                                                                                             \
-    if (__builtin_expect(g_bus_error_pending, 0))                                                                      \
-        PD_R(e.b) = _sv;
-#define PD_RESTORE_SRC_D16
-#define PD_RESTORE_SRC_ABS
-#define PD_RESTORE_SRC_IMM
+// Does the source shape step its An (MOVE's roll-back on a fault).
+#define PD_MOVES_D   0
+#define PD_MOVES_IND 0
+#define PD_MOVES_INC 1
+#define PD_MOVES_DEC 1
+#define PD_MOVES_D16 0
+#define PD_MOVES_ABS 0
+#define PD_MOVES_IMM 0
 
 // ============================================================================
 // Handler plumbing
@@ -312,12 +301,6 @@ PD_DEF_ST_INC_DEC(32)
     (void)_sp0
 // The E2 guard: recompute the flags after all if a slow path ran (§5.3 rule 3).
 #define PD_FLM (g_mem_slowpath_count != _sp0)
-// The write-only forms (CLR, MOVE) set the flags before the store when they
-// are live and after it when only the guard asks: the literal 1 is the former,
-// a runtime FL the latter.  (Testing `(FL) == 1` instead let a guard that
-// fired -- PD_FLM is 1 then -- pass for the constant and skip both.)
-#define PD_FL_FULL(FL)  (__builtin_constant_p(FL) && (FL) == 1)
-#define PD_FL_GUARD(FL) (!__builtin_constant_p(FL) && (FL))
 
 // ============================================================================
 // Operation bodies.  Each takes the loaded source and a flag-liveness
@@ -451,31 +434,17 @@ PD_DEF_ST_INC_DEC(32)
     UINT(bits) _s = (UINT(bits))e.b;                                                                                   \
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     SUB_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
-// --- CLR ea (D6P) ---
-// Flags before the store when they are live (a faulting store leaves them
-// set, as on the 68000); the E2 twin (FL = PD_FLM) keeps its after-the-fact
-// recompute, which is the only case where FL is not a constant.
-#define PD_B_CLR(bits, DST, FL)                                                                                        \
-    if (PD_FL_FULL(FL)) {                                                                                              \
-        CC_N = CC_V = CC_C = 0;                                                                                        \
-        CC_Z = 1;                                                                                                      \
-    }                                                                                                                  \
-    PD_STORE_DST_##DST(bits, 0);                                                                                       \
-    if (PD_FL_GUARD(FL)) {                                                                                             \
-        CC_N = CC_V = CC_C = 0;                                                                                        \
-        CC_Z = 1;                                                                                                      \
-    }
-
-// --- MOVE (one family per destination shape, 7 source shapes) ---
+// --- CLR ea (D6P) and MOVE: cpu_ops.h's CLR_BODY / MOVE_BODY.  The E2 twin
+//     (FL = PD_FLM) sets the flags after the store, the only case where FL
+//     is not a constant ---
+#define PD_B_CLR(bits, DST, FL) CLR_BODY(bits, PD_STORE_DST_##DST, FL)
+// MOVE: one family per destination shape, 7 source shapes; _disp the
+// destination's (d16,An) displacement (the high half when the source also
+// needed c).
 #define PD_B_MOVE(bits, SRC, DST, FL)                                                                                  \
-    PD_SAVE_SRC_##SRC UINT(bits) _s = PD_LD_##SRC(bits);                                                               \
-    if (PD_FL_FULL(FL)) {                                                                                              \
-        UPDATE_NZ_CLEAR_CV(_s);                                                                                        \
-    }                                                                                                                  \
-    PD_ST_##DST(bits, _s, PD_MV_DDISP_##SRC);                                                                          \
-    PD_RESTORE_SRC_##SRC if (PD_FL_GUARD(FL)) {                                                                        \
-        UPDATE_NZ_CLEAR_CV(_s);                                                                                        \
-    }
+    uint32_t _disp = (uint32_t)(PD_MV_DDISP_##SRC);                                                                    \
+    (void)_disp;                                                                                                       \
+    MOVE_BODY(bits, PD_MOVES_##SRC, PD_R(e.b), PD_LD_##SRC(bits), PD_STORE_DST_##DST, FL)
 
 // ============================================================================
 // Case stamping

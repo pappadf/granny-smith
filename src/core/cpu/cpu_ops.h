@@ -733,24 +733,54 @@ static inline int quick_data(uint16_t op) {
 // Format-$B RTE retry restarts with pre-instruction An values.  Without this,
 // a dest-side page fault on (An)+,(An)+ leaks +size into the source An on
 // retry — seen in A/UX libc1_s memcpy crossing virgin user pages.
+// The write-only forms (CLR, MOVE) set the flags before the store when they
+// are live, so a faulting store leaves them set as on the 68000.  The
+// predecoded executor's E2 twin passes a runtime FL (its slow-path guard) and
+// sets them after the store instead.  FL_FULL is the literal 1, FL_GUARD the
+// runtime FL; testing `(FL) == 1` instead let a guard that fired (it reads 1
+// then) pass for the constant and skip both.
+#define FL_FULL(FL)  (__builtin_constant_p(FL) && (FL) == 1)
+#define FL_GUARD(FL) (!__builtin_constant_p(FL) && (FL))
+
+// MOVE and CLR, shared with the predecoded executor.  MOVE: SRC_MOVES whether
+// the source shape steps its An ((An)+ or -(An)), SRC_AN that register, LOAD
+// the source value (with the step), STORE(bits, v) the destination.  A fault
+// in either access rolls the source An back: the instruction restarts from
+// its first cycle (Format $B), and the retry steps it again.
+#define MOVE_BODY(bits, SRC_MOVES, SRC_AN, LOAD, STORE, FL)                                                            \
+    uint32_t _mv_an = (SRC_MOVES) ? (SRC_AN) : 0;                                                                      \
+    UINT(bits) _mv = (LOAD);                                                                                           \
+    if (FL_FULL(FL)) {                                                                                                 \
+        UPDATE_NZ_CLEAR_CV(_mv);                                                                                       \
+    }                                                                                                                  \
+    STORE(bits, _mv);                                                                                                  \
+    if (__builtin_expect(g_bus_error_pending, 0) && (SRC_MOVES))                                                       \
+        SRC_AN = _mv_an;                                                                                               \
+    if (FL_GUARD(FL)) {                                                                                                \
+        UPDATE_NZ_CLEAR_CV(_mv);                                                                                       \
+    }
+#define CLR_BODY(bits, STORE, FL)                                                                                      \
+    if (FL_FULL(FL)) {                                                                                                 \
+        CC_N = CC_V = CC_C = 0;                                                                                        \
+        CC_Z = 1;                                                                                                      \
+    }                                                                                                                  \
+    STORE(bits, 0);                                                                                                    \
+    if (FL_GUARD(FL)) {                                                                                                \
+        CC_N = CC_V = CC_C = 0;                                                                                        \
+        CC_Z = 1;                                                                                                      \
+    }
+
+#define MOVE_STORE_EA(bits, v) WRITE_EA(bits, opcode >> 6 & 7, opcode >> 9 & 7, v)
 #define MOVE(size, src_modes)                                                                                          \
     VALID_EA(src_modes);                                                                                               \
-    uint32_t move_src_an_save_ = (EA_MODE == 3 || EA_MODE == 4) ? cpu->a[EA_REG] : 0;                                  \
-    LOAD_EA_WITH_UPDATE(size, src);                                                                                    \
-    UPDATE_NZ_CLEAR_CV(src); /* flags from the source, before the store: a faulting store leaves them set */           \
-    WRITE_EA(size, opcode >> 6 & 7, opcode >> 9 & 7, src);                                                             \
-    if (__builtin_expect(g_bus_error_pending, 0) && (EA_MODE == 3 || EA_MODE == 4))                                    \
-        cpu->a[EA_REG] = move_src_an_save_;
+    MOVE_BODY(size, (EA_MODE == 3 || EA_MODE == 4), cpu->a[EA_REG], READ_EA(size, opcode, true), MOVE_STORE_EA, 1)
 
 #define MOVEA(size)                                                                                                    \
     VALID_EA(ea_any);                                                                                                  \
     LOAD_EA_WITH_UPDATE(size, src);                                                                                    \
     AN = (int32_t)(int##size##_t)src;
 
-#define CLR(size)                                                                                                      \
-    CC_N = CC_V = CC_C = 0; /* flags first: a faulting store leaves them set */                                        \
-    CC_Z = 1;                                                                                                          \
-    STORE_EA(size, 0);
+#define CLR(size) CLR_BODY(size, STORE_EA, 1)
 
 #define DBCC_DN_LABEL                                                                                                  \
     if (CC)                                                                                                            \
