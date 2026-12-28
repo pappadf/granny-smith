@@ -219,6 +219,19 @@ Idle devices must timeout so the scan advances to the device with actual data.
   shift-complete fires IFR_SR before IDLE is reached in normal transactions,
   so cancelling on IDLE entry is safe and only catches the orphaned case.
 
+### 3.8 Register 3
+
+- **Listen R3's handler byte is a command** ([adb.md](../../../reference/hardware/adb.md),
+  section 7): `$FE` and `$00` move the device and keep its handler ID, and
+  only a plain ID the device implements is adopted.
+- **Bit 13 is `srq_enabled`** in `adb_device_t`, set at reset and written
+  only by the `$00` form. A device with it clear still answers a poll, but
+  neither the VIA transceiver's idle Talk (`adb_idle_talk_event`) nor the
+  microcontrollers' shared `adb_autopoll_next` counts it as another device
+  asking.
+- **Talk R3 answers `$6X`** for an idle device: bit 14 set, bit 13 the
+  Service Request enable, bits 11–8 the address.
+
 ## 4. Object-model / shell surface
 
 - The bus is an `adb_bus` object (role `adb`), the child `adb` of the

@@ -189,7 +189,7 @@ operating mode.
 The *Guide to the Macintosh Family Hardware* (2nd ed.) states: "The ASC has
 four 512-byte buffers of its own, so computers that use it do not use system
 RAM for storing sound values." The *Macintosh Hardware Overview* describes
-"two 1-kilobyte memory arrays" — the same 2 KB viewed from the FIFO-mode
+"1 Kbyte FIFOs, one per channel" — the same 2 KB viewed from the FIFO-mode
 perspective where four physical 512-byte banks are paired into two 1 KB
 channels.
 
@@ -1054,5 +1054,6 @@ all three machines.
 ## References
 
 1. Apple Computer, *Apple Sound Chip (ASC)* specification, 1986.
-2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Sound chapter.
-3. MacTest SE/30 diagnostic, as run against the chip (*observed*).
+2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 13, "Sound" (the ASC's buffers and its synthesis modes).
+3. Apple Computer, *Macintosh Hardware Overview*, rev. 2.0, February 1991 (the 1 Kbyte FIFOs, wavetable mode's support and use).
+4. MacTest SE/30 diagnostic, as run against the chip (*observed*).
