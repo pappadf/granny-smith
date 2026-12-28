@@ -838,6 +838,20 @@ disassembly and under emulation). One unit per frame moves the cursor one pixel;
 larger movements are scaled, at the installed system's setting to between half
 and four fifths of the distance.
 
+### 5.10 The console after the user interface dies
+
+The boot console draws text with a 1-bit-deep font renderer (`font_char`,
+`$10048320`), whose row length, cell size and base address are set once, at boot.
+The kernel puts a display into its 1-bit mode only through `setDefaultMode`
+(`$10040D4C`), called at boot, from a console `ioctl`, at shutdown and before a
+panic [1] (*observed* in the disassembly). It is not called when the process that
+runs the Macintosh environment (`startmac`) is killed. On a display the Monitors
+control panel or PRAM has set to a deeper mode, the console text written between
+that moment and the restart of the login window therefore lands with 1-bit
+geometry in, for example, an 8-bit frame buffer: a 640-pixel text row covers 80
+pixels and one and a half scan lines, seen as short coloured fragments at the left
+edge. In 1-bit mode the same text is legible [6] (*observed*).
+
 ## 6. Open questions
 
 1. **The official supported-machine matrix of 3.0.1.** No Apple document in the
