@@ -36,6 +36,11 @@ jobs:
       - name: SPDX and copyright headers
         run: python3 scripts/check-spdx.py
 
+      # Object classes use the object.h boilerplate macros (life thunks,
+      # destroys, PARAM_FIELDS, field getters) rather than writing them out.
+      - name: Object-model macros
+        run: python3 scripts/check-object-macros.py
+
       # Docs that inventory a directory name everything in it (the unit
       # stub table, ...); see the script's header for the list.
       - name: Doc inventories

@@ -296,13 +296,7 @@ void mouse_checkpoint(mouse_t *restrict mouse, checkpoint_t *checkpoint) {
 // === Object ===================================================================
 
 // The mouse's lifecycle: its block, saved and loaded over it as built.
-static void mouse_life_save(void *self, checkpoint_t *cp) {
-    mouse_checkpoint((mouse_t *)self, cp);
-}
-static void mouse_life_load(void *self, checkpoint_t *cp) {
-    mouse_load((mouse_t *)self, cp);
-}
-static const object_life_t mouse_life = {.save = mouse_life_save, .load = mouse_life_load};
+OBJECT_LIFE_SAVE_LOAD(mouse_life, mouse_t, mouse_checkpoint, mouse_load);
 
 // Built by the engine (machine_build.h): the board connects it to the SCC
 // and the VIA it signals (mouse_set_ports).
@@ -313,10 +307,7 @@ static void *mouse_build_construct(struct object *self, const void *params, stru
         mouse_attach_object(self, mouse, object_parent(self), object_name(self));
     return mouse;
 }
-static void mouse_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    mouse_delete(state);
-}
+OBJECT_DESTROY_WITH(mouse_build_destroy, mouse_t, mouse_delete)
 static const object_build_ops_t mouse_build = {.construct = mouse_build_construct, .destroy = mouse_build_destroy};
 
 // The button's edge and the quadrature pulse train (each saved)

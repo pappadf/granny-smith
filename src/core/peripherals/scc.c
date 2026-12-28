@@ -2166,11 +2166,6 @@ static DEF_METHOD(scc_method_reset) {
 // (`scc_channel_*`). Heavier per-channel views (BRG, baud, sync mode) can land
 // later once a real consumer needs them.
 
-static DEF_GETTER(scc_ch_attr_index) {
-    scc_channel_t *c = ch_from(self);
-    return val_int(c ? c->index : 0);
-}
-
 static DEF_GETTER(scc_ch_attr_dcd) {
     scc_channel_t *c = ch_from(self);
     if (!c)
@@ -2354,7 +2349,7 @@ static const member_t scc_ch_members[] = {
     {.kind = MK_ATTR,
      .name = "index",
      .doc = "Channel number: 0 = channel A (modem port), 1 = channel B (printer port)",
-     .attr = {.type = VK_INT, .get = scc_ch_attr_index}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(scc_channel_t, index)}},
     {.kind = MK_ATTR,
      .name = "dcd",
      .doc = "State of this channel's DCD input — on a Mac it is wired to the mouse/disk interrupt, not a modem",

@@ -268,10 +268,7 @@ static void tnt_board_connect(struct object *self, config_t *cfg) {
     tnt_bandit_claim_memory(b);
 }
 
-static void tnt_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(tnt_board_destroy, void, free)
 
 static const object_build_ops_t tnt_board_build = {.children = tnt_board_children,
                                                    .construct = tnt_board_construct,

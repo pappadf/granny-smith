@@ -1583,40 +1583,27 @@ static DEF_GETTER(mon_attr_primary) {
     mach64_t *c = node_card(self);
     return val_uint(1, c ? c->mon_primary : 7);
 }
-static DEF_GETTER(mon_attr_sensed_primary) {
-    mach64_t *c = node_card(self);
-    return val_uint(1, c ? c->sense_primary : 0);
-}
-static DEF_GETTER(mon_attr_sensed_ext) {
-    mach64_t *c = node_card(self);
-    return val_uint(1, c ? c->sense_ext : 0);
-}
-static DEF_GETTER(mon_attr_probed) {
-    mach64_t *c = node_card(self);
-    return val_bool(c && c->sense_seen);
-}
-
 static const member_t monitor_members[] = {
     {.kind = MK_ATTR,
      .name = "id",
      .doc = "Strapped monitor id (see catalog.profile for the card's list)",
-     .attr = {.type = VK_STRING, .get = mon_attr_id}                                       },
+     .attr = {.type = VK_STRING, .get = mon_attr_id}                                            },
     {.kind = MK_ATTR,
      .name = "sense_code",
      .doc = "The monitor's 3-bit primary sense code",
-     .attr = {.type = VK_UINT, .get = mon_attr_primary}                                    },
+     .attr = {.type = VK_UINT, .get = mon_attr_primary}                                         },
     {.kind = MK_ATTR,
      .name = "probed",
      .doc = "True once the guest has driven the monitor-ID pins",
-     .attr = {.type = VK_BOOL, .get = mon_attr_probed}                                     },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(mach64_t, sense_seen)}                              },
     {.kind = MK_ATTR,
      .name = "sensed_primary",
      .doc = "The primary code the guest actually read back",
-     .attr = {.type = VK_UINT, .get = mon_attr_sensed_primary}                             },
+     .attr = {.type = VK_UINT, OBJ_U8_GET(mach64_t, sense_primary)}                             },
     {.kind = MK_ATTR,
      .name = "sensed_extended",
      .doc = "The 6-bit extended code the guest's four-step walk assembled",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = mon_attr_sensed_ext}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(mach64_t, sense_ext)}},
 };
 static const class_desc_t mach64_monitor_class = {.name = "mach64_monitor",
                                                   .members = monitor_members,
@@ -1626,25 +1613,9 @@ static DEF_GETTER(regs_attr_chip_id) {
     mach64_t *c = node_card(self);
     return val_uint(4, c && c->gp ? RAGEPRO_CHIP_ID : MACH64_CHIP_ID); // what CONFIG_CHIP_ID reads
 }
-static DEF_GETTER(regs_attr_config_cntl) {
-    mach64_t *c = node_card(self);
-    return val_uint(4, c ? c->reg[DW_CONFIG_CNTL] : 0);
-}
 static DEF_GETTER(regs_attr_aperture) {
     mach64_t *c = node_card(self);
     return val_uint(4, c ? mach64_aperture_size(c) : 0);
-}
-static DEF_GETTER(regs_attr_vram) {
-    mach64_t *c = node_card(self);
-    return val_uint(4, c ? c->vram_size : 0);
-}
-static DEF_GETTER(regs_attr_crtc_gen) {
-    mach64_t *c = node_card(self);
-    return val_uint(4, c ? c->reg[DW_CRTC_GEN_CNTL] : 0);
-}
-static DEF_GETTER(regs_attr_mem_cntl) {
-    mach64_t *c = node_card(self);
-    return val_uint(4, c ? c->reg[DW_MEM_CNTL] : 0);
 }
 static DEF_GETTER(regs_attr_dac_cntl) {
     mach64_t *c = node_card(self);
@@ -1667,55 +1638,39 @@ static const member_t regs_members[] = {
     {.kind = MK_ATTR,
      .name = "chip_id",
      .doc = "CONFIG_CHIP_ID: 'GX', class 0, revision 2 (GX-2)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_chip_id}    },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_chip_id}                    },
     {.kind = MK_ATTR,
      .name = "config_cntl",
      .doc = "CONFIG_CNTL (I/O only): aperture size, location and VGA disable",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_config_cntl}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mach64_t, reg[DW_CONFIG_CNTL])}  },
     {.kind = MK_ATTR,
      .name = "aperture_size",
      .doc = "Bytes of BAR0 the aperture currently covers (0 = disabled)",
-     .attr = {.type = VK_UINT, .get = regs_attr_aperture}                                    },
+     .attr = {.type = VK_UINT, .get = regs_attr_aperture}                                                    },
     {.kind = MK_ATTR,
      .name = "vram_size",
      .doc = "Bytes of video memory on this card",
-     .attr = {.type = VK_UINT, .get = regs_attr_vram}                                        },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(mach64_t, vram_size)}                                             },
     {.kind = MK_ATTR,
      .name = "crtc_gen_cntl",
      .doc = "CRTC_GEN_CNTL: pixel width, extended-display and CRTC enables",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_crtc_gen}   },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mach64_t, reg[DW_CRTC_GEN_CNTL])}},
     {.kind = MK_ATTR,
      .name = "mem_cntl",
      .doc = "MEM_CNTL: MEM_SIZE in bits 2:0",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_mem_cntl}   },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mach64_t, reg[DW_MEM_CNTL])}     },
     {.kind = MK_ATTR,
      .name = "dac_cntl",
      .doc = "DAC_CNTL, monitor-ID pins read live in bits 26:24",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_dac_cntl}   },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_dac_cntl}                   },
     {.kind = MK_METHOD,
      .name = "read",
      .doc = "Read any register by its DWORD offset",
-     .method = {.args = regs_read_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_read}},
+     .method = {.args = regs_read_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_read}                },
 };
 static const class_desc_t mach64_regs_class = {
     .name = "mach64_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
 
-static DEF_GETTER(dac_attr_index) {
-    mach64_t *c = node_card(self);
-    return val_uint(2, c ? c->dac_index : 0);
-}
-static DEF_GETTER(dac_attr_pixel_format) {
-    mach64_t *c = node_card(self);
-    return val_uint(1, c ? c->dac_indexed[0x0A] : 0);
-}
-static DEF_GETTER(dac_attr_misc2) {
-    mach64_t *c = node_card(self);
-    return val_uint(1, c ? c->dac_indexed[0x71] : 0);
-}
-static DEF_GETTER(dac_attr_pixel_mask) {
-    mach64_t *c = node_card(self);
-    return val_uint(1, c ? c->dac_pixel_mask : 0);
-}
 static DEF_METHOD(dac_method_read) {
     mach64_t *c = node_card(self);
     int64_t idx = argv[0].i;
@@ -1732,23 +1687,23 @@ static const member_t dac_members[] = {
     {.kind = MK_ATTR,
      .name = "index",
      .doc = "The RGB514's 16-bit indexed-register pointer",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = dac_attr_index}     },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U16_GET(mach64_t, dac_index)}       },
     {.kind = MK_ATTR,
      .name = "pixel_format",
      .doc = "Indexed $0A Pixel Format (3 = 8 bpp, 4 = 15/16, 5 = 24, 6 = 32)",
-     .attr = {.type = VK_UINT, .get = dac_attr_pixel_format}                               },
+     .attr = {.type = VK_UINT, OBJ_U8_GET(mach64_t, dac_indexed[0x0A])}                                 },
     {.kind = MK_ATTR,
      .name = "misc_control_2",
      .doc = "Indexed $71: pixel-clock select, colour resolution, port select",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = dac_attr_misc2}     },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(mach64_t, dac_indexed[0x71])}},
     {.kind = MK_ATTR,
      .name = "pixel_mask",
      .doc = "The RS 010 pixel mask ($FF = no masking)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = dac_attr_pixel_mask}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(mach64_t, dac_pixel_mask)}   },
     {.kind = MK_METHOD,
      .name = "read",
      .doc = "Read an RGB514 indexed register",
-     .method = {.args = dac_read_arg, .nargs = 1, .result = VK_UINT, .fn = dac_method_read}},
+     .method = {.args = dac_read_arg, .nargs = 1, .result = VK_UINT, .fn = dac_method_read}             },
 };
 static const class_desc_t mach64_dac_class = {
     .name = "dac", .members = dac_members, .n_members = sizeof(dac_members) / sizeof(dac_members[0])};

@@ -769,10 +769,7 @@ static void *tnt_mace_construct(struct object *self, const void *params, config_
     (void)cfg;
     return mace_init();
 }
-static void tnt_mace_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    mace_delete(state);
-}
+OBJECT_DESTROY_WITH(tnt_mace_destroy, mace_t, mace_delete)
 static const object_build_ops_t tnt_mace_build = {.construct = tnt_mace_construct, .destroy = tnt_mace_destroy};
 
 // Its cells, in the order they are built: the store, the DBDMA engine (eleven
@@ -896,10 +893,7 @@ static void gc_build_connect(struct object *self, config_t *cfg) {
     }
 }
 
-static void gc_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(gc_build_destroy, void, free)
 
 static const object_build_ops_t gc_build = {.children = gc_build_children,
                                             .construct = gc_build_construct,

@@ -113,6 +113,8 @@ value_t val_int(int64_t i);
 // width is the value's byte width (1/2/4/8); 0 means unconstrained and is
 // stored as 0, never rewritten to 8.
 value_t val_uint(uint8_t width, uint64_t u);
+// The same, shown in hex whatever the member's presentation (VFLAG_HEX)
+value_t val_hex(uint8_t width, uint64_t u);
 value_t val_float(double f);
 value_t val_str(const char *s);
 // Copies n bytes from p. (NULL, 0) yields an empty buffer; (NULL, n > 0)

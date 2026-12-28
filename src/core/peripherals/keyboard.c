@@ -520,13 +520,7 @@ void keyboard_checkpoint(keyboard_t *restrict keyboard, checkpoint_t *checkpoint
 // === Object ===================================================================
 
 // The keyboard's lifecycle: its block, saved and loaded over it as built.
-static void keyboard_life_save(void *self, checkpoint_t *cp) {
-    keyboard_checkpoint((keyboard_t *)self, cp);
-}
-static void keyboard_life_load(void *self, checkpoint_t *cp) {
-    keyboard_load((keyboard_t *)self, cp);
-}
-static const object_life_t keyboard_life = {.save = keyboard_life_save, .load = keyboard_life_load};
+OBJECT_LIFE_SAVE_LOAD(keyboard_life, keyboard_t, keyboard_checkpoint, keyboard_load);
 
 // Built by the engine (machine_build.h): the board connects it to the SCC
 // and the VIA it signals (keyboard_set_ports).
@@ -537,10 +531,7 @@ static void *keyboard_build_construct(struct object *self, const void *params, s
         keyboard_attach_object(self, keyboard, object_parent(self), object_name(self));
     return keyboard;
 }
-static void keyboard_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    keyboard_delete(state);
-}
+OBJECT_DESTROY_WITH(keyboard_build_destroy, keyboard_t, keyboard_delete)
 static const object_build_ops_t keyboard_build = {.construct = keyboard_build_construct,
                                                   .destroy = keyboard_build_destroy};
 

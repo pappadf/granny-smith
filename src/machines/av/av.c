@@ -567,10 +567,7 @@ static void *av_mace_construct(struct object *self, const void *params, config_t
         object_set_data(self, av_enet_mace(e));
     return e;
 }
-static void av_mace_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_enet_delete(state);
-}
+OBJECT_DESTROY_WITH(av_mace_destroy, av_enet_t, av_enet_delete)
 static const object_build_ops_t av_mace_build = {.construct = av_mace_construct, .destroy = av_mace_destroy};
 
 // ============================================================
@@ -603,9 +600,7 @@ static void av_board_load(void *obj, checkpoint_t *cp) {
 
 // Power-on: the bank registers come up split (what @YMCASplit also
 // programs).
-static void av_board_power_on(void *obj) {
-    av_ymca_split(obj);
-}
+OBJECT_THUNK(av_board_power_on, av_board_state_t, av_ymca_split)
 
 // The board's share of its /RESET net: the overlay re-arms (the 040's own MMU
 // is reset with the CPU), YMCA and MUNI, the floppy CONTROLLER (the drive and its media are
@@ -674,10 +669,7 @@ static void *av_board_construct(struct object *self, const void *params, config_
     m68k_board_overlay_arm(&st->overlay);
     return st;
 }
-static void av_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(av_board_destroy, void, free)
 static const object_build_ops_t av_board_build = {.construct = av_board_construct, .destroy = av_board_destroy};
 
 // The SCSI DMA pump (saved)

@@ -80,9 +80,7 @@ static void part_load_yancc(void *obj, checkpoint_t *cp) {
 }
 // The bridge is on the NuBus /RESET: its register file clears, and an error
 // request pending at reset no longer holds level 7.
-static void yancc_life_reset(void *self) {
-    yancc_reset((yancc_t *)self);
-}
+OBJECT_THUNK(yancc_life_reset, yancc_t, yancc_reset)
 static const object_life_t yancc_life = {.save = part_save_yancc, .load = part_load_yancc, .reset = yancc_life_reset};
 
 // Built by the engine (machine_build.h): the register file at reset, named
@@ -107,9 +105,7 @@ static void yancc_build_destroy(void *state, config_t *cfg) {
 static const param_field_t yancc_fields[] = {
     {.name = "chip", .kind = PARAM_CSTR, .offset = 0, .size = sizeof(const char *)},
 };
-static const object_build_ops_t yancc_build = {.fields = yancc_fields,
-                                               .n_fields = sizeof yancc_fields / sizeof yancc_fields[0],
-                                               .construct = yancc_build_construct,
+static const object_build_ops_t yancc_build = {PARAM_FIELDS(yancc_fields), .construct = yancc_build_construct,
                                                .destroy = yancc_build_destroy};
 
 const class_desc_t yancc_class = {

@@ -371,10 +371,7 @@ static void *hmc_construct(struct object *self, const void *params, config_t *cf
     hmc_remap(h);
     return h;
 }
-static void hmc_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(hmc_destroy, void, free)
 static const object_build_ops_t hmc_build = {.construct = hmc_construct, .destroy = hmc_destroy};
 const class_desc_t pdm_hmc_class = {
     .build = &hmc_build,

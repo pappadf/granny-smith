@@ -280,18 +280,6 @@ static DEF_GETTER(oss_attr_source_levels) {
     return val_list(items, OSS_NUM_SOURCES);
 }
 
-static DEF_GETTER(oss_attr_rom_ctrl) {
-    value_t v = val_uint(1, ((const oss_t *)object_data(self))->rom_ctrl);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
-static DEF_GETTER(oss_attr_counter_ctl) {
-    value_t v = val_uint(1, ((const oss_t *)object_data(self))->counter_ctl);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
 static DEF_GETTER(oss_attr_counter) {
     return val_uint(4, oss_counter_value((const oss_t *)object_data(self)));
 }
@@ -300,34 +288,25 @@ static const member_t oss_members[] = {
     IRQ_CONTROLLER_MEMBERS(&oss_irq_ops){.kind = MK_ATTR,
                                          .name = "source_levels",
                                          .doc = "Programmed CPU level per OSS source, source order (0 = disabled)",
-                                         .attr = {.type = VK_LIST, .get = oss_attr_source_levels, .set = NULL}                               },
+                                         .attr = {.type = VK_LIST, .get = oss_attr_source_levels, .set = NULL}                                  },
     {.kind = MK_ATTR,
                                          .name = "rom_ctrl",
                                          .doc = "ROM control register ($204)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_rom_ctrl, .set = NULL}   },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(oss_t, rom_ctrl), .set = NULL}   },
     {.kind = MK_ATTR,
                                          .name = "counter_ctl",
                                          .doc = "Free-running counter control ($205)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_counter_ctl, .set = NULL}},
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(oss_t, counter_ctl), .set = NULL}},
     {.kind = MK_ATTR,
                                          .name = "counter",
                                          .doc = "Free-running counter, derived from emulated time",
-                                         .attr = {.type = VK_UINT, .get = oss_attr_counter, .set = NULL}                                     },
+                                         .attr = {.type = VK_UINT, .get = oss_attr_counter, .set = NULL}                                        },
 };
 
 // The OSS's lifecycle: its prefix, which holds the interrupt state it
 // routes (the IIfx has no other router).
-static void oss_life_save(void *self, checkpoint_t *cp) {
-    oss_checkpoint((oss_t *)self, cp);
-}
-static void oss_life_load(void *self, checkpoint_t *cp) {
-    oss_load((oss_t *)self, cp);
-}
 // Power-on: the chip powered up into the state its constructor gives it.
-static void oss_life_power_on(void *self) {
-    oss_power_on((oss_t *)self);
-}
-static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load, .power_on = oss_life_power_on};
+OBJECT_LIFE_POWER_ON(oss_life, oss_t, oss_checkpoint, oss_load, oss_power_on);
 
 // Built by the engine (machine_build.h): the chip, its interrupt and control
 // outputs connected by its board (oss_changed, oss_control).
@@ -335,10 +314,7 @@ static void *oss_build_construct(struct object *self, const void *params, struct
     (void)params;
     return oss_init(self, cfg->scheduler);
 }
-static void oss_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    oss_delete(state);
-}
+OBJECT_DESTROY_WITH(oss_build_destroy, oss_t, oss_delete)
 static const object_build_ops_t oss_build = {.construct = oss_build_construct, .destroy = oss_build_destroy};
 
 const class_desc_t oss_class = {

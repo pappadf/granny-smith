@@ -754,19 +754,6 @@ static const member_t rtc_members[] = {
      .attr = {.type = VK_BOOL, .get = rtc_attr_read_only, .set = NULL}},
 };
 
-// The RTC's lifecycle: its block, saved and loaded over it as built.
-static void rtc_class_life_save(void *self, checkpoint_t *cp) {
-    rtc_checkpoint((rtc_t *)self, cp);
-}
-static void rtc_class_life_load(void *self, checkpoint_t *cp) {
-    rtc_load((rtc_t *)self, cp);
-}
-// The clock chip is battery-backed and not on /RESET itself, but the reset
-// takes VIA1 off PB2, and with /CE floating high the chip abandons any
-// transfer the guest left half-done and lets go of its data line.
-static void rtc_class_life_reset(void *self) {
-    rtc_deselect((rtc_t *)self);
-}
 // The one-second interrupt runs from power-on, ONCE, periodically: a power
 // cycle leaves the running one alone (a restored machine's is the
 // checkpoint's).
@@ -775,10 +762,11 @@ static void rtc_class_life_power_on(void *self) {
     if (!has_event(rtc->scheduler, rtc->ev_one_second))
         scheduler_new_cpu_event(rtc->scheduler, rtc->ev_one_second, 0, 0, 1000000000ULL, true);
 }
-static const object_life_t rtc_class_life = {.save = rtc_class_life_save,
-                                             .load = rtc_class_life_load,
-                                             .power_on = rtc_class_life_power_on,
-                                             .reset = rtc_class_life_reset};
+// The RTC's lifecycle: its block, saved and loaded over it as built.
+// The clock chip is battery-backed and not on /RESET itself, but the reset
+// takes VIA1 off PB2, and with /CE floating high the chip abandons any
+// transfer the guest left half-done and lets go of its data line.
+OBJECT_LIFE(rtc_class_life, rtc_t, rtc_checkpoint, rtc_load, rtc_deselect, .power_on = rtc_class_life_power_on);
 
 // Built by the engine (machine_build.h)
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {
@@ -795,10 +783,7 @@ static void *rtc_build_construct(struct object *self, const void *params, struct
     }
     return rtc;
 }
-static void rtc_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    rtc_delete(state);
-}
+OBJECT_DESTROY_WITH(rtc_build_destroy, rtc_t, rtc_delete)
 // The clock's entry: its parameter-memory seed and its power-on time (the PRAM defaults table is the model's)
 static const param_field_t rtc_fields[] = {
     PARAM_FIELD(rtc_params_t, extended, PARAM_BOOL, "extended"),
@@ -807,9 +792,7 @@ static const param_field_t rtc_fields[] = {
     PARAM_FIELD(rtc_params_t, seed.set, PARAM_BYTES, "seed_set"),
     PARAM_FIELD(rtc_params_t, seconds, PARAM_UINT, "seconds"),
 };
-static const object_build_ops_t rtc_build = {.fields = rtc_fields,
-                                             .n_fields = sizeof rtc_fields / sizeof rtc_fields[0],
-                                             .construct = rtc_build_construct,
+static const object_build_ops_t rtc_build = {PARAM_FIELDS(rtc_fields), .construct = rtc_build_construct,
                                              .destroy = rtc_build_destroy};
 
 // The one-second tick (saved)

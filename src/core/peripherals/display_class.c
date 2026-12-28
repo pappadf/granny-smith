@@ -814,11 +814,6 @@ static DEF_GETTER(screen_attr_source) {
     return f.found ? val_obj(f.found) : val_none();
 }
 
-static DEF_GETTER(screen_attr_dirty_audit_get) {
-    const screen_t *sc = object_data(self);
-    return val_bool(sc && sc->audit);
-}
-
 static DEF_SETTER(screen_attr_dirty_audit_set) {
     screen_t *sc = object_data(self);
     if (!sc)
@@ -826,11 +821,6 @@ static DEF_SETTER(screen_attr_dirty_audit_set) {
     sc->audit = in.b;
     sc->prev_d = NULL; // the next frame starts the compare afresh
     return val_none();
-}
-
-static DEF_GETTER(screen_attr_dirty_misses) {
-    const screen_t *sc = object_data(self);
-    return val_uint(8, sc ? sc->misses : 0);
 }
 
 static const arg_decl_t screen_save_args[] = {
@@ -893,12 +883,12 @@ static const member_t screen_members[] = {
      .flags = M_CAT_ADVANCED,
      .doc = "Check the display's dirty flags every frame, as the renderer trusts them: a row that changed outside the "
             "rows the flags name counts in dirty_misses (headless; the environment variable GS_DISPLAY_AUDIT=1 sets it "
-            "at build)", .attr = {.type = VK_BOOL, .get = screen_attr_dirty_audit_get, .set = screen_attr_dirty_audit_set}},
+            "at build)", .attr = {.type = VK_BOOL, OBJ_BOOL_GET(screen_t, audit), .set = screen_attr_dirty_audit_set}},
     {.kind = MK_ATTR,
      .name = "dirty_misses",
      .flags = M_CAT_ADVANCED,
      .doc = "Frames in which the dirty audit found a changed row its dirty flags did not name",
-     .attr = {.type = VK_UINT, .get = screen_attr_dirty_misses, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U64_GET(screen_t, misses), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "save",
      .doc = "Save the current framebuffer to a PNG file",

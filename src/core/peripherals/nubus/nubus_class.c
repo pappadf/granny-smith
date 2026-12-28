@@ -128,10 +128,6 @@ static uint64_t nubus_fb_base(void *owner) {
 }
 
 // --- declrom node -----------------------------------------------------------
-static DEF_GETTER(declrom_attr_size) {
-    nubus_card_t *c = node_card(self);
-    return val_uint(4, c ? (uint64_t)c->declrom_size : 0);
-}
 static DEF_GETTER(declrom_attr_present) {
     nubus_card_t *c = node_card(self);
     return val_bool(c && c->declrom && c->declrom_size > 0);
@@ -140,27 +136,23 @@ static DEF_GETTER(declrom_attr_path) {
     nubus_card_t *c = node_card(self);
     return val_str(c && c->rom_path ? c->rom_path : "");
 }
-static DEF_GETTER(declrom_attr_crc) {
-    nubus_card_t *c = node_card(self);
-    return val_uint(4, c ? c->rom_crc : 0);
-}
 static const member_t declrom_members[] = {
     {.kind = MK_ATTR,
      .name = "path",
      .doc = "The file the declaration ROM was loaded from; \"builtin:<card>\" for a generated one",
-     .attr = {.type = VK_STRING, .get = declrom_attr_path}                              },
+     .attr = {.type = VK_STRING, .get = declrom_attr_path}                                         },
     {.kind = MK_ATTR,
      .name = "crc",
      .doc = "The declaration ROM's Format-Block CRC: which revision the card runs",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = declrom_attr_crc}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(nubus_card_t, rom_crc)}},
     {.kind = MK_ATTR,
      .name = "size",
      .doc = "Declaration ROM size in bytes (bus-space, byte-lane expanded)",
-     .attr = {.type = VK_UINT, .get = declrom_attr_size}                                },
+     .attr = {.type = VK_UINT, OBJ_UINT_GET_W(nubus_card_t, declrom_size, 4)}                      },
     {.kind = MK_ATTR,
      .name = "present",
      .doc = "True if a declaration ROM is loaded",
-     .attr = {.type = VK_BOOL, .get = declrom_attr_present}                             },
+     .attr = {.type = VK_BOOL, .get = declrom_attr_present}                                        },
 };
 static const class_desc_t nubus_declrom_class = {.name = "nubus_declrom",
                                                  .members = declrom_members,
@@ -236,10 +228,6 @@ static DEF_GETTER(card_attr_name) {
     card_label(node_card(self), name, sizeof name);
     return val_str(name);
 }
-static DEF_GETTER(card_attr_substitute) {
-    nubus_card_t *c = node_card(self);
-    return val_bool(c && c->substitute);
-}
 static DEF_GETTER(card_attr_monitor) {
     nubus_card_obj_t *o = node_obj(self);
     return val_str(o ? o->seat.monitor : "");
@@ -265,7 +253,7 @@ static const member_t card_members[] = {
     {.kind = MK_ATTR,
      .name = "substitute",
      .doc = "Runs the emulator's substitute declaration ROM instead of Apple's",
-     .attr = {.type = VK_BOOL, .get = card_attr_substitute}                                                                                },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(nubus_card_t, substitute)}                                                                     },
     {.kind = MK_ATTR,
      .name = "monitor",
      .doc = "The monitor on the card's connector: one of its monitor rows, or \"none\"",
@@ -317,9 +305,7 @@ static bool card_check(const void *params, checkpoint_t *cp, const char *path, c
 }
 
 // Power-on: the card's frames start (a load takes them from the queue).
-static void card_power_on(void *self) {
-    nubus_card_start_frames(self);
-}
+OBJECT_THUNK(card_power_on, nubus_card_t, nubus_card_start_frames)
 
 static const object_life_t nubus_card_life = {
     .save = card_save, .load = card_load, .power_on = card_power_on, .reset = card_reset, .check = card_check};
@@ -402,9 +388,7 @@ static const param_field_t nubus_card_fields[] = {
     PARAM_FIELD(nubus_card_params_t, seat.sense, PARAM_UINT, "seat_sense"),
     PARAM_FIELD(nubus_card_params_t, seat.connected, PARAM_BOOL, "seat_connected"),
 };
-static const object_build_ops_t nubus_card_build = {.fields = nubus_card_fields,
-                                                    .n_fields = sizeof nubus_card_fields / sizeof nubus_card_fields[0],
-                                                    .construct = card_construct,
+static const object_build_ops_t nubus_card_build = {PARAM_FIELDS(nubus_card_fields), .construct = card_construct,
                                                     .destroy = card_destroy};
 
 // The class every card's is named after (card_slot_class_named).
@@ -521,11 +505,8 @@ static void *slot_construct(struct object *self, const void *params, config_t *c
 
 // A slot's entry: what it seats
 static const param_field_t nubus_slot_fields[] = {CARD_SLOT_PARAM_FIELDS(nubus_slot_params_t)};
-static const object_build_ops_t nubus_slot_build = {.fields = nubus_slot_fields,
-                                                    .n_fields = sizeof nubus_slot_fields / sizeof nubus_slot_fields[0],
-                                                    .children = slot_children,
-                                                    .construct = slot_construct,
-                                                    .destroy = card_slot_destroy};
+static const object_build_ops_t nubus_slot_build = {PARAM_FIELDS(nubus_slot_fields), .children = slot_children,
+                                                    .construct = slot_construct, .destroy = card_slot_destroy};
 
 static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
                                               .role = "nubus_slot",
@@ -563,10 +544,7 @@ static void *nubus_construct(struct object *self, const void *params, config_t *
     return nubus_decode_claim(cfg);
 }
 
-static void nubus_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    nubus_decode_free(state);
-}
+OBJECT_DESTROY_WITH(nubus_destroy, nubus_decode_t, nubus_decode_free)
 
 static const object_build_ops_t nubus_build = {
     .children = nubus_children, .construct = nubus_construct, .destroy = nubus_destroy};

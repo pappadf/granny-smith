@@ -87,10 +87,7 @@ static void *mdu_board_construct(struct object *self, const void *params, config
     return st;
 }
 
-static void mdu_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(mdu_board_destroy, void, free)
 
 static const object_build_ops_t mdu_board_build = {.construct = mdu_board_construct, .destroy = mdu_board_destroy};
 

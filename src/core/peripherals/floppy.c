@@ -990,17 +990,6 @@ static const member_t floppy_members[] = {
      .attr = {.type = VK_BOOL, .get = floppy_attr_sel, .set = NULL} },
 };
 
-// The floppy controller's lifecycle: its block, saved and loaded over it as built.
-static void floppy_class_life_save(void *self, checkpoint_t *cp) {
-    floppy_save((floppy_t *)self, cp);
-}
-static void floppy_class_life_load(void *self, checkpoint_t *cp) {
-    floppy_load((floppy_t *)self, cp);
-}
-// The board's /RESET net reaches it (object_life_t.reset)
-static void floppy_class_life_reset(void *self) {
-    floppy_reset((floppy_t *)self);
-}
 // The block checked before a restore tears the running machine down
 // (object_life_t.check): the same test floppy_load applies, on a copy, so a
 // file it would refuse is refused while the running machine is still there.
@@ -1025,10 +1014,9 @@ static bool floppy_class_life_check(const void *params, checkpoint_t *cp, const 
     free(saved);
     return ok;
 }
-static const object_life_t floppy_class_life = {.save = floppy_class_life_save,
-                                                .load = floppy_class_life_load,
-                                                .reset = floppy_class_life_reset,
-                                                .check = floppy_class_life_check};
+// The floppy controller's lifecycle: its block, saved and loaded over it as built.
+// The board's /RESET net reaches it (object_life_t.reset)
+OBJECT_LIFE(floppy_class_life, floppy_t, floppy_save, floppy_load, floppy_reset, .check = floppy_class_life_check);
 
 // One class per controller chip, over the same members: the IWM, the SWIM,
 // and (until their families carry their own controller cells) the drives
@@ -1038,10 +1026,7 @@ static void *floppy_build_construct(struct object *self, const void *params, str
     const floppy_params_t *p = params;
     return floppy_init(self, p->type, cfg->scheduler, p->n_drives);
 }
-static void floppy_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    floppy_delete(state);
-}
+OBJECT_DESTROY_WITH(floppy_build_destroy, floppy_t, floppy_delete)
 // What the controller's construct makes: its controller view and its drives
 static void floppy_build_made(const void *params, struct object_emit *e) {
     (void)params;
@@ -1054,11 +1039,8 @@ static const param_field_t floppy_fields[] = {
     PARAM_FIELD(floppy_params_t, type, PARAM_INT, "type"),
     PARAM_FIELD(floppy_params_t, n_drives, PARAM_INT, "n_drives"),
 };
-static const object_build_ops_t floppy_build = {.fields = floppy_fields,
-                                                .n_fields = sizeof floppy_fields / sizeof floppy_fields[0],
-                                                .construct = floppy_build_construct,
-                                                .destroy = floppy_build_destroy,
-                                                .made = floppy_build_made};
+static const object_build_ops_t floppy_build = {PARAM_FIELDS(floppy_fields), .construct = floppy_build_construct,
+                                                .destroy = floppy_build_destroy, .made = floppy_build_made};
 
 // The controller's drives as core asks them (floppy_role_ops_t).
 static int floppy_role_insert(void *self, int drive, image_t *disk) {

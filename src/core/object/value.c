@@ -43,6 +43,12 @@ value_t val_uint(uint8_t width, uint64_t u) {
     return v;
 }
 
+value_t val_hex(uint8_t width, uint64_t u) {
+    value_t v = val_uint(width, u);
+    v.flags |= VFLAG_HEX;
+    return v;
+}
+
 value_t val_float(double f) {
     value_t v = {0};
     v.kind = VK_FLOAT;

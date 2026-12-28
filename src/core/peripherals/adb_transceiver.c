@@ -624,16 +624,7 @@ line_t *adb_xcvr_int_line(adb_xcvr_t *x) {
 // ============================================================================
 
 // The transceiver's lifecycle: its block, and a fresh machine's transport.
-static void xcvr_life_save(void *self, checkpoint_t *cp) {
-    adb_xcvr_checkpoint((adb_xcvr_t *)self, cp);
-}
-static void xcvr_life_load(void *self, checkpoint_t *cp) {
-    adb_xcvr_load((adb_xcvr_t *)self, cp);
-}
-static void xcvr_life_power_on(void *self) {
-    adb_xcvr_power_on((adb_xcvr_t *)self);
-}
-static const object_life_t xcvr_life = {.save = xcvr_life_save, .load = xcvr_life_load, .power_on = xcvr_life_power_on};
+OBJECT_LIFE_POWER_ON(xcvr_life, adb_xcvr_t, adb_xcvr_checkpoint, adb_xcvr_load, adb_xcvr_power_on);
 
 // Its events: a reply's delivery, the idle auto-poll and a byte's shift (each saved)
 static const event_decl_t xcvr_events[] = {

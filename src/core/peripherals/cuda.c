@@ -807,13 +807,6 @@ void cuda_set_firmware_240(cuda_t *cuda) {
 
 // === The companion as an object ================================================
 
-// The cuda's lifecycle: its block, saved and loaded over it as built.
-static void cuda_life_save(void *self, checkpoint_t *cp) {
-    cuda_checkpoint((cuda_t *)self, cp);
-}
-static void cuda_life_load(void *self, checkpoint_t *cp) {
-    cuda_load((cuda_t *)self, cp);
-}
 // Power-on: the Cuda stays powered from the battery, but the host side of its
 // handshake went down (cuda_host_power_cycle); the self-re-arming tick runs
 // from power-on, and a power cycle leaves the running one alone (a restored
@@ -823,7 +816,8 @@ static void cuda_life_power_on(void *self) {
     cuda_host_power_cycle(cuda);
     adb_mcu_power_on(&cuda->mcu);
 }
-static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load, .power_on = cuda_life_power_on};
+// The cuda's lifecycle: its block, saved and loaded over it as built.
+OBJECT_LIFE_SAVE_LOAD(cuda_life, cuda_t, cuda_checkpoint, cuda_load, .power_on = cuda_life_power_on);
 
 // The microcontroller's timers (each saved; adb_talk, resend, sendto and tick
 // are the engine's, adb_mcu_link.h)

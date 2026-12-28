@@ -555,13 +555,6 @@ static const member_t av_dsp_members[] = {
      .method = {.args = debug_frame_args, .nargs = DEBUG_FRAME_NARGS, .result = VK_MAP, .fn = dsp_method_frame}},
 };
 
-// The DSP3210's block, and the build engine's construction of it (machine_build.h).
-static void dsp_life_save(void *self, checkpoint_t *cp) {
-    av_dsp_checkpoint(self, cp);
-}
-static void dsp_life_load(void *self, checkpoint_t *cp) {
-    av_dsp_load(self, cp);
-}
 // /RESET (and a power cycle): the PSC holds the DSP's reset pin, so the chip
 // goes back to its power-on state -- held until the real-time manager's first
 // release (av_dsp_overrun_write), its burst parked.
@@ -577,16 +570,14 @@ static void dsp_life_reset(void *self) {
     dsp3210_reset(d->core, 0); // processor-mode straps
 }
 static bool dsp_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
-static const object_life_t dsp_life = {
-    .save = dsp_life_save, .load = dsp_life_load, .check = dsp_life_check, .reset = dsp_life_reset};
+// The DSP3210's block, and the build engine's construction of it (machine_build.h).
+OBJECT_LIFE_SAVE_LOAD(dsp_life, av_dsp_t, av_dsp_checkpoint, av_dsp_load, .check = dsp_life_check,
+                      .reset = dsp_life_reset);
 static void *dsp_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     return av_dsp_init(self, cfg);
 }
-static void dsp_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_dsp_delete(state);
-}
+OBJECT_DESTROY_WITH(dsp_build_destroy, av_dsp_t, av_dsp_delete)
 static const object_build_ops_t dsp_build = {.construct = dsp_build_construct, .destroy = dsp_build_destroy};
 
 // The DSP's run burst (saved)

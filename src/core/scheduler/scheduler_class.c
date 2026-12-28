@@ -294,20 +294,14 @@ static const member_t scheduler_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = sched_method_stop}},
 };
 
-// The scheduler's lifecycle: its block, the counters and then the event
-// queue, loaded into the empty queue the build left.
-static void scheduler_life_save(void *self, checkpoint_t *cp) {
-    scheduler_checkpoint((struct scheduler *)self, cp);
-}
-static void scheduler_life_load(void *self, checkpoint_t *cp) {
-    scheduler_load((struct scheduler *)self, cp);
-}
 static bool scheduler_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
     (void)params;
     return scheduler_check_block(cp, path, facts);
 }
-static const object_life_t scheduler_life = {
-    .save = scheduler_life_save, .load = scheduler_life_load, .check = scheduler_life_check};
+// The scheduler's lifecycle: its block, the counters and then the event
+// queue, loaded into the empty queue the build left.
+OBJECT_LIFE_SAVE_LOAD(scheduler_life, struct scheduler, scheduler_checkpoint, scheduler_load,
+                      .check = scheduler_life_check);
 
 // Built by the engine (machine_build.h): the scheduler, at the model's clock
 // and CPI, before the main CPU, which attaches itself to it.  Its construct
@@ -341,10 +335,8 @@ static const param_field_t scheduler_fields[] = {
     PARAM_FIELD(scheduler_params_t, frequency, PARAM_UINT, "frequency"),
     PARAM_FIELD(scheduler_params_t, cpi, PARAM_UINT, "cpi"),
 };
-static const object_build_ops_t scheduler_build = {.fields = scheduler_fields,
-                                                   .n_fields = sizeof scheduler_fields / sizeof scheduler_fields[0],
-                                                   .construct = scheduler_build_construct,
-                                                   .destroy = scheduler_build_destroy};
+static const object_build_ops_t scheduler_build = {
+    PARAM_FIELDS(scheduler_fields), .construct = scheduler_build_construct, .destroy = scheduler_build_destroy};
 
 // The scheduler's own event: a run's stop, which no checkpoint carries
 static const event_decl_t scheduler_events[] = {

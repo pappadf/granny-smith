@@ -1287,13 +1287,25 @@ singleton or cfg-scoped:
    non-emptiness, or enum membership. Bodies still own *semantic*
    checks — value ranges that depend on runtime state ("HD already
    attached at id %d", "frequency must be a power of two") — and
-   discrimination on `VK_ANY`-kind slots.
+   discrimination on `VK_ANY`-kind slots. An attribute that only reads
+   one field of the object's block is no function at all but an
+   `.attr` fragment that reads it by offset (`OBJ_U8_GET`, `OBJ_U16_GET`,
+   `OBJ_U32_GET`, `OBJ_U64_GET`, `OBJ_INT_GET`, `OBJ_BOOL_GET`; a field
+   shown at another width or read as a flag, `OBJ_UINT_GET_W` and
+   `OBJ_FLAG_GET`); one computed from the block is `OBJ_BLOCK_GETTER`.
 3. **Attach the object** at the right lifecycle point — for a machine
    object, give the class build operations (`object_build_ops_t`:
    `construct`, and `children` / `connect` / `destroy` as needed, with a
    `params_size`), a lifecycle (`object_life_t`) if it has state to save,
    power on or reset, and emit it from its parent's `children`
-   ([Building a machine](#8-building-a-machine)); for process-singletons, add
+   ([Building a machine](#8-building-a-machine)). Callbacks that only cast
+   `self` to the device's type and call its function are generated, not
+   written: `OBJECT_LIFE_SAVE_LOAD`, `OBJECT_LIFE`, `OBJECT_LIFE_POWER_ON`
+   and `OBJECT_LIFE_POWER_ON_RESET` stamp the table (further arguments
+   are its other slots), `OBJECT_THUNK` / `OBJECT_CP_THUNK` one slot,
+   `OBJECT_DESTROY_WITH` the destroy, and `PARAM_FIELDS(tbl)` fills
+   `fields` / `n_fields`; `scripts/check-object-macros.py` (the hygiene
+   job) flags a written-out copy. For process-singletons, add
    a small `foo_class_register` and call it from `core_init`. A collection is a `collection_desc_t` plus, when
    its entries are objects of their own, an `object_cache_t`.
 4. **Register any built-in aliases** the class wants to expose
