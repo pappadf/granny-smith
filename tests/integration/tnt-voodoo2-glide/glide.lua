@@ -130,11 +130,15 @@ function glide_play(golden, raster, perf_row)
     assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x25C) > 1000000, "the demo pushed over a million setup-path submissions")
     assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x15C) > 100000, "...rasterised through the pixel pipeline")
     -- The frame itself: a lit, textured, mip-mapped, dithered in-game demo
-    -- frame — inspected by hand at capture (health 82, ammo 60, the full
-    -- status bar).  Deterministic: the whole launch is scripted and the
-    -- scheduler is instruction-exact.  (Played from a restored checkpoint
-    -- the demo is a few frames elsewhere at this count, so the -sw row's
-    -- golden is its own: see that row.)
+    -- frame — inspected by hand at capture (health 83, 11 shells, the full
+    -- status bar, the LOADING plaque of the demo's next map over the last
+    -- frame drawn).  Deterministic: the whole launch is scripted and the
+    -- scheduler is instruction-exact — so the frame moves whenever the
+    -- guest's work before this count does (recaptured when Grand
+    -- Central's Ethernet PROM let Quake's network start-up open the MACE).
+    -- (Played from a restored checkpoint the demo is a few frames
+    -- elsewhere at this count, so the -sw row's golden is its own: see
+    -- that row.)
     -- A mismatch keeps the frame it got, as fail-<golden> in the results
     -- directory (CI uploads it), so a recapture can be reviewed.
     if mac.REGEN_MODE == "1" then
