@@ -776,7 +776,7 @@ overwritten.
   answers only with new data (§10).  Egret and Cuda run the same Talks in
   their shared engine (`adb_mcu_service`, `adb_mcu_link.c`), told of new data through the
   ADB's `adb_data` pulse, which the board connects when the machine is
-  built (reference: adb.md, "Emulator Auto-Poll").
+  built ([adb.md](adb.md) §1.2).
 - **Mouse reply:** `prepare_mouse_reply()` clamps deltas to +-63 (7-bit
   range), encodes into `reply_buf[0..1]`.  Large deltas split across
   consecutive polls via `remain_dx`/`remain_dy`.  In handler `$04` (the
