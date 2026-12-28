@@ -906,7 +906,7 @@ TEST(a_missing_or_repeated_part_is_an_error) {
 // The description and the files come before the first part, are found by
 // the header and by content id, and are bounded like everything else off
 // disk.
-// === The reader's seeks ======================================================
+// === Seeks, reading and writing ===============================================
 //
 // A consolidated checkpoint carries a disk as one record per 512-byte block,
 // and the load walks every record twice (checkpoint_validate_records, then
@@ -914,6 +914,8 @@ TEST(a_missing_or_repeated_part_is_an_error) {
 // every fseeko, so a seek over each record's payload would cost a megabyte
 // refilled from OPFS per record.  glibc keeps the buffer, so here only the
 // seek count can show it: it must not grow with the number of records.
+// The writer likewise must not go back to a record it has written: each
+// patch writes out the stdio buffer twice.
 
 static unsigned g_heartbeats;
 
@@ -929,6 +931,7 @@ TEST(record_walk_does_not_seek_per_record) {
     ASSERT_TRUE(cp != NULL);
     uint8_t blk[BLOCK];
     uint32_t x = 777u;
+    uint64_t patches = checkpoint_write_patch_count();
     checkpoint_part_begin(cp, "ram");
     uint32_t a = BLOCK_A;
     system_write_checkpoint_data(cp, &a, sizeof a, "a");
@@ -943,6 +946,8 @@ TEST(record_walk_does_not_seek_per_record) {
         system_write_checkpoint_data(cp, blk, sizeof blk);
     }
     ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    // every record went out in order: no size was patched in behind it
+    ASSERT_EQ_INT((int)(checkpoint_write_patch_count() - patches), 0);
     ASSERT_TRUE(checkpoint_close(cp));
 
     cp = checkpoint_open_read(CP_PATH);
