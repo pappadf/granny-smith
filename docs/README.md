@@ -151,8 +151,14 @@ Enforcement: R1/R2 have a denylist lint in CI
 ([`scripts/check-doc-rules.py`](../scripts/check-doc-rules.py)) that fails
 on new violations — for R2 it also refuses Apple source-file names and
 phrasing that points at Apple source, in docs and in C/assembly comments; no
-`lint-allow` can suppress those; R5's cheap structure is linted on stubs today and rides
-doc-by-doc as existing pages are normalized; R6 is a review-time bar.
+`lint-allow` can suppress those. R5's structure is linted on every page
+outside `notes/`, by the same script: one H1; every `##` numbered, lettered
+(`## Appendix A.`), `## Contents` or `## References`; every `###`
+compound-numbered under its section; `## References` last; and, under
+`reference/`, a numbered Open questions section and `## References`. A
+directory's `README.md` index needs only the H1. Pages not yet normalized
+are listed in the script's baseline, which only shrinks. R6 is a
+review-time bar.
 
 ## Document templates
 
