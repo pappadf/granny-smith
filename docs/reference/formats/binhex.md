@@ -1,10 +1,9 @@
 # BinHex 4.0 (.hqx) — Format Specification
 
-> **What peeler implements.** Decoding only, with the header CRC and both fork CRCs checked (§7).
 
-## 1  Introduction
+## 1. Introduction
 
-### 1.1  What is BinHex 4.0?
+### 1.1 What is BinHex 4.0?
 
 BinHex 4.0 is a binary-to-text encoding and archival format created for the
 classic Macintosh.  Unlike simpler encoding schemes such as Base64 or
@@ -28,7 +27,7 @@ Decoding reverses the pipeline: strip the text envelope, decode the ASCII
 characters back to bytes, decompress the RLE, then parse the binary stream
 to extract the original file.
 
-### 1.2  Historical Context
+### 1.2 Historical Context
 
 The development of BinHex 4.0 was driven by two concurrent technical
 challenges of the mid-1980s.
@@ -61,7 +60,7 @@ dual-fork container, triple CRC protection, and integrated RLE compression.
 It became the de facto standard for Mac file exchange until the late 1990s,
 when MIME/Base64 combined with MacBinary superseded it.
 
-### 1.3  Purpose and Scope
+### 1.3 Purpose and Scope
 
 This document is a complete, self-contained *format specification*.  It
 describes the text envelope, the three processing layers, and every algorithm
@@ -71,9 +70,9 @@ implementation.
 
 ---
 
-## 2  Processing Pipeline Overview
+## 2. Processing Pipeline Overview
 
-### 2.1  The Big Picture
+### 2.1 The Big Picture
 
 BinHex 4.0 applies three layers during **encoding**:
 
@@ -108,7 +107,7 @@ Macintosh file (data fork + resource fork + metadata)
 The rest of this document describes each layer in **decoding order** (outermost
 first), which is the order an implementer of a decoder encounters them.
 
-### 2.2  Why Each Layer Exists
+### 2.2 Why Each Layer Exists
 
 **Text envelope (§3):**  Provides framing — the preamble string lets software
 identify .hqx files among arbitrary text (email bodies, Usenet posts), and the
@@ -132,12 +131,12 @@ that protect against transmission errors.
 
 ---
 
-## 3  Text Envelope
+## 3. Text Envelope
 
 A `.hqx` file is a plain text file with a specific structure that frames the
 encoded payload.
 
-### 3.1  Preamble and Identification String
+### 3.1 Preamble and Identification String
 
 A `.hqx` file may begin with arbitrary text — email headers, descriptive
 paragraphs, or any other content.  A decoder **must** scan through and ignore
@@ -157,7 +156,7 @@ allows the decoder to handle minor variations in the trailing text (some
 encoders wrote version numbers slightly differently) while still being
 specific enough to avoid false matches.
 
-### 3.2  Colon-Delimited Payload
+### 3.2 Colon-Delimited Payload
 
 The encoded data block is framed by two colon characters (`:`):
 
@@ -177,7 +176,7 @@ bits are never extracted and are harmlessly discarded.  No special-case
 detection or stripping logic is necessary; the normal end-of-stream handling
 takes care of it automatically.
 
-### 3.3  Encoder Formatting Rules
+### 3.3 Encoder Formatting Rules
 
 Encoders must produce a canonical `.hqx` file:
 
@@ -188,7 +187,7 @@ Encoders must produce a canonical `.hqx` file:
 * Use the platform-appropriate line ending: `CR` (0x0D) for classic Mac OS,
   `LF` (0x0A) for Unix, `CR LF` for DOS/Windows.
 
-### 3.4  Decoder Whitespace Tolerance
+### 3.4 Decoder Whitespace Tolerance
 
 Decoders must be **highly tolerant** of whitespace variations.  Files may have
 passed through multiple email gateways that reformatted lines, inserted
@@ -203,13 +202,13 @@ spaces, or converted line endings.
 
 ---
 
-## 4  6-Bit ASCII Encoding
+## 4. 6-Bit ASCII Encoding
 
 This outermost encoding layer converts the binary payload to and from
 printable ASCII characters.  The process is conceptually similar to Base64 but
 uses a different character set and has no explicit padding marker.
 
-### 4.1  The Character Set
+### 4.1 The Character Set
 
 BinHex 4.0 defines a 64-character alphabet.  Each 6-bit value (0–63) maps to
 a specific printable ASCII character.  The alphabet string (reading left to
@@ -228,7 +227,7 @@ adopted by Base64.
 
 A complete character-to-value table is provided in Appendix A.
 
-### 4.2  Bit Reassembly
+### 4.2 Bit Reassembly
 
 The encoding process converts three 8-bit bytes into four 6-bit values:
 
@@ -251,7 +250,7 @@ A practical decoder maintains an integer accumulator and a count of valid
 bits.  Each input character contributes 6 bits (shifted in from the right);
 whenever the accumulator holds ≥ 8 bits, one byte is extracted from the top.
 
-### 4.3  End-of-Stream Handling
+### 4.3 End-of-Stream Handling
 
 BinHex 4.0 does **not** use an explicit padding character (unlike Base64's
 `=`).  The encoding simply terminates when the binary stream is exhausted:
@@ -271,12 +270,12 @@ and any fractional trailing bits in the accumulator are simply discarded.
 
 ---
 
-## 5  Run-Length Expansion (RLE90)
+## 5. Run-Length Expansion (RLE90)
 
 After removing the 6-bit ASCII encoding, the resulting binary stream must
 be decompressed to recover the raw structured data.
 
-### 5.1  Overview
+### 5.1 Overview
 
 BinHex 4.0 uses a simple run-length encoding scheme with `0x90` as the
 escape (marker) byte.  The name "RLE90" comes from this marker value.
@@ -296,7 +295,7 @@ serves as the marker.
 | Single literal 0x90 | `90 00` | The escape sequence. |
 | Run of *N* 0x90 bytes (N ≥ 2) | `90 00 90 N` | First 0x90 escaped (establishes `prev = 0x90`), then a standard `90 N` run marker encodes the total count *N*. The decoder emits *N*−1 additional copies from the run (since one was already output by the escape). See §5.3. |
 
-### 5.2  Decoding Algorithm
+### 5.2 Decoding Algorithm
 
 The decoder maintains a single piece of state: the **last emitted byte**
 (called `prev`).  Additionally, when a run marker is decoded, a **pending
@@ -328,7 +327,7 @@ repeat count** tracks remaining copies.
 
 5. Otherwise (normal byte): set `prev = b`, emit *b*.  Done.
 
-### 5.3  Edge Cases and Examples
+### 5.3 Edge Cases and Examples
 
 The 0x90 marker creates several non-obvious situations that a conforming
 implementation must handle correctly.
@@ -369,19 +368,19 @@ copies for a grand total of *N*.
 
 ---
 
-## 6  Binary Stream Structure
+## 6. Binary Stream Structure
 
 After removing both the ASCII encoding and the RLE compression, the result is
 a raw binary stream containing the file's header, data fork, and resource
 fork, each followed by a 2-byte CRC.
 
-### 6.1  Byte-Order Conventions
+### 6.1 Byte-Order Conventions
 
 All multi-byte integer values in the binary stream are stored in **big-endian**
 (most-significant byte first) order, following the Motorola 68000 convention
 used by the Macintosh.
 
-### 6.2  Master Stream Layout
+### 6.2 Master Stream Layout
 
 The binary stream is a simple concatenation of three sections:
 
@@ -399,7 +398,7 @@ The binary stream is a simple concatenation of three sections:
 └─────────────────────────────────────┘
 ```
 
-### 6.3  Header
+### 6.3 Header
 
 The header has a variable length because the filename is variable-length.
 All offsets below are relative to the start of the header.
@@ -423,7 +422,7 @@ The inclusion of both a length-prefix (Pascal-style) and a null terminator
 sufficient for parsing, but the null byte makes it trivial for C programs to
 treat the filename as a standard null-terminated string.
 
-### 6.4  Data Fork
+### 6.4 Data Fork
 
 Immediately after the header CRC:
 
@@ -434,7 +433,7 @@ Immediately after the header CRC:
 
 The CRC is the CRC-16/XMODEM of the data fork content (see §7.2).
 
-### 6.5  Resource Fork
+### 6.5 Resource Fork
 
 Immediately after the Data Fork CRC:
 
@@ -445,7 +444,7 @@ Immediately after the Data Fork CRC:
 
 The CRC is the CRC-16/XMODEM of the resource fork content (see §7.2).
 
-### 6.6  Zero-Length Forks
+### 6.6 Zero-Length Forks
 
 A file may lack one or both forks.  If a fork has length zero, the
 corresponding length field in the header will be 0x00000000 and no content
@@ -454,13 +453,13 @@ still be present** and must contain `0x0000`.
 
 ---
 
-## 7  Data Integrity: CRC-16-CCITT
+## 7. Data Integrity: CRC-16-CCITT
 
 BinHex 4.0 protects the stream with three independent 16-bit CRCs — one for
 the header, one for the data fork, and one for the resource fork.  This
 "defense in depth" allows a decoder to pinpoint which component is corrupted.
 
-### 7.1  Algorithm Specification
+### 7.1 Algorithm Specification
 
 The CRC algorithm is **CRC-16-CCITT** (also known as CRC-16/XMODEM, CRC-CCITT
 FALSE):
@@ -486,7 +485,7 @@ FALSE):
 Equivalently, a byte-at-a-time lookup table can be used.  See Appendix C for
 the pre-computed table.
 
-### 7.2  Computing and Checking a Section's CRC
+### 7.2 Computing and Checking a Section's CRC
 
 Each section's CRC is the CRC-16/XMODEM of the section's bytes alone, as
 computed by the byte-wise algorithm of §7.1 and Appendix C, stored
@@ -513,7 +512,7 @@ bit-serial, *augmented* formulation of the same CRC, which appends two zero
 bytes to the message.  With the byte-wise algorithm given here, appending
 zeros gives a different, wrong value.
 
-### 7.3  Verification Order
+### 7.3 Verification Order
 
 A decoder should verify CRCs as it processes the stream:
 
@@ -523,7 +522,7 @@ A decoder should verify CRCs as it processes the stream:
 2. **Data Fork CRC** — verified after reading all data fork bytes.
 3. **Resource Fork CRC** — verified after reading all resource fork bytes.
 
-### 7.4  Independent CRC Scopes
+### 7.4 Independent CRC Scopes
 
 Each CRC computation is **independent**.  The CRC register must be
 re-initialized to 0x0000 before computing the CRC for the header, again
@@ -532,9 +531,9 @@ calculations do not share state.
 
 ---
 
-## 8  Macintosh File Metadata
+## 8. Macintosh File Metadata
 
-### 8.1  Filename Handling
+### 8.1 Filename Handling
 
 The filename stored in the header uses the **Mac Roman** character encoding
 and follows classic Mac OS naming conventions (maximum 63 characters, no
@@ -552,7 +551,7 @@ compatible system, certain characters must be translated:
 When extracting to a non-Macintosh system, normal platform-specific filename
 sanitization should be applied.
 
-### 8.2  Finder Flags
+### 8.2 Finder Flags
 
 The 16-bit Finder flags field contains metadata used by the classic Mac OS
 Finder.  A complete reference table is provided in Appendix B.
@@ -573,7 +572,7 @@ file's Finder Info metadata.
 
 ---
 
-## 9  Error Conditions
+## 9. Error Conditions
 
 A conforming decoder must treat the following as errors:
 
@@ -598,20 +597,15 @@ possible.
 
 ---
 
-## 10  Implementation Guidance
+## 10. Implementation Guidance
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures patterns that have proven
 effective.
 
-In this tree the implementation is the container parser `src/peeler/lib/formats/hqx.c` and the codec library's `src/codec/lib/binhex.c`. Its decoders are pull-based
-`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
-no `setjmp`/`longjmp`), and archives are read through a byte source with
-forks opened as views, not slurped into one buffer.  Entry-point names and
-structures below that the code does not have describe the original
-stand-alone design.
+Function and structure names in this section are illustrative.
 
-### 10.1  Layered Decoder Architecture
+### 10.1 Layered Decoder Architecture
 
 A natural implementation mirrors the three processing layers as three
 cooperating modules, each providing a "read next byte" interface:
@@ -647,7 +641,7 @@ six-to-eight converter; the converter pulls characters from the text input.
 This pull-based architecture keeps memory usage minimal — no intermediate
 buffers for the full stream are required.
 
-### 10.2  Six-to-Eight Converter
+### 10.2 Six-to-Eight Converter
 
 Maintain an integer accumulator and a bit count:
 
@@ -667,7 +661,7 @@ function next_raw_byte():
 The `reverse_alphabet` is a 256-entry table mapping each ASCII code to its
 6-bit value (or `INVALID` for characters not in the alphabet).
 
-### 10.3  RLE Expander State Machine
+### 10.3 RLE Expander State Machine
 
 The state machine described in §5.2 can be implemented as a small function
 that loops internally until it can return a decoded byte:
@@ -700,7 +694,7 @@ function next_decoded_byte():
         return b                     // normal byte
 ```
 
-### 10.4  Stream Dispatcher
+### 10.4 Stream Dispatcher
 
 The dispatcher tracks the current "section" (header / data fork / resource
 fork / finished) and the remaining byte count for each fork.  After each
@@ -714,7 +708,11 @@ advance explicitly.
 
 ---
 
-## Appendix A: BinHex 4.0 Character Set
+## 11. Open questions
+
+- The behaviour of BinHex 4.0 encoders on files whose forks exceed 2^31 bytes is not specified here.
+
+## Appendix A. BinHex 4.0 Character Set
 
 ### A.1  Value-to-Character Table
 
@@ -755,12 +753,12 @@ alphabet.
 
 ---
 
-## Appendix B: Finder Flags Reference
+## Appendix B. Finder Flags Reference
 
 The 16-bit Finder flags word (`fdFlags`) as Apple Technical Note TN1150
-defines it.  BinHex (§8.2) and MacBinary (`bin.md` §4.2, §8) carry the same
-word; this is the one table for both.  Flags marked with * are cleared by
-peeler's decoders: † by BinHex only.
+defines it.  BinHex (§8.2) and MacBinary ([macbinary.md](macbinary.md) §4.2, §8) carry the same
+word; this is the one table for both.  Flags marked with * are cleared by a
+decoder on extraction; † by a BinHex decoder only.
 
 | Bit | Hex | Flag Name | Description |
 |----:|:------|:------------------|:----------------------------------------------|
@@ -781,7 +779,7 @@ peeler's decoders: † by BinHex only.
 
 ---
 
-## Appendix C: CRC-16-CCITT Byte-at-a-Time Implementation
+## Appendix C. CRC-16-CCITT Byte-at-a-Time Implementation
 
 ### C.1  Lookup Table
 
@@ -852,3 +850,14 @@ function crc16_ccitt_bitwise(data, length):
             crc = crc AND 0xFFFF
     return crc
 ```
+
+## Appendix D. Granny Smith implementation notes
+
+peeler decodes only, with the header CRC and both fork CRCs checked (§7).
+The parser is `src/peeler/lib/formats/hqx.c`; the 6-bit and RLE90 stages are
+the codec library's `src/codec/lib/binhex.c` and `src/codec/lib/rle90.c`.
+
+## References
+
+1. P. Faltstrom, D. Crocker, E. Fair, *MIME Content Type for BinHex Encoded Files*, RFC 1741, 1994.
+2. Peter N. Lewis, *BinHex 4.0 Definition*, 1991.

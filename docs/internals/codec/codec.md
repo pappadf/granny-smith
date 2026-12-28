@@ -510,5 +510,10 @@ file's blocks, but keeps nothing of its own in one.)
   and the UDIF writer.
 - [`../../guide/peeler.md`](../../guide/peeler.md) — peeler, the archive
   library built on this one.
-- `src/peeler/docs/` — the StuffIt, Compact Pro and BinHex format notes the
-  classic codecs follow.
+- [`stuffit.md`](../../reference/formats/stuffit.md),
+  [`stuffit-method3.md`](../../reference/formats/stuffit-method3.md),
+  [`stuffit-method13.md`](../../reference/formats/stuffit-method13.md),
+  [`stuffit-method15.md`](../../reference/formats/stuffit-method15.md),
+  [`compact-pro.md`](../../reference/formats/compact-pro.md) and
+  [`binhex.md`](../../reference/formats/binhex.md) — the formats the classic
+  codecs decode.

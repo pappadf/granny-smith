@@ -3,7 +3,7 @@
 
 // sit.c — StuffIt (.sit) classic and SIT5 archive peeler.
 //
-// Format spec: docs/sit.md
+// Format spec: docs/reference/formats/stuffit.md
 //
 // StuffIt archives come in two structurally incompatible layouts that share
 // the .sit extension:
@@ -13,14 +13,14 @@
 // Both layouts are parsed by this file and exposed through a single
 // peel_sit() entry point that returns a peel_file_list_t.
 //
-// Supported compression methods (sit.md § 6 "Compression Methods"), each a
+// Supported compression methods (stuffit.md § 6 "Compression Methods"), each a
 // codec of the codec library (src/codec, codec.h):
-//   0  = raw copy                    CODEC_COPY        (sit.md § 7)
-//   1  = RLE90 escape-based RLE      CODEC_RLE90       (sit.md § 8)
-//   2  = LZW (14-bit max, LE bits)   CODEC_SIT2     (sit.md § 9)
-//   3  = static Huffman              CODEC_SIT3 (sit3.md)
-//   13 = LZSS+Huffman                CODEC_SIT13       (sit.md § 10, sit13.md)
-//   15 = Arsenic/BWT                 CODEC_SIT15 (sit.md § 11, sit15.md)
+//   0  = raw copy                    CODEC_COPY        (stuffit.md § 7)
+//   1  = RLE90 escape-based RLE      CODEC_RLE90       (stuffit.md § 8)
+//   2  = LZW (14-bit max, LE bits)   CODEC_SIT2     (stuffit.md § 9)
+//   3  = static Huffman              CODEC_SIT3 (stuffit-method3.md)
+//   13 = LZSS+Huffman                CODEC_SIT13       (stuffit.md § 10, stuffit-method13.md)
+//   15 = Arsenic/BWT                 CODEC_SIT15 (stuffit.md § 11, stuffit-method15.md)
 
 // Ensure strnlen is declared under strict C99 mode.
 #define _POSIX_C_SOURCE 200809L
@@ -31,23 +31,23 @@
 // Constants and Macros
 // ============================================================================
 
-// sit.md § 4.2 "Main Archive Header" — the classic archive header is 22 bytes.
+// stuffit.md § 4.2 "Main Archive Header" — the classic archive header is 22 bytes.
 #define SIT_CLASSIC_HDR_SIZE 22
 
-// sit.md § 4.3 "File / Folder Header" — each entry header is 112 bytes.
+// stuffit.md § 4.3 "File / Folder Header" — each entry header is 112 bytes.
 #define SIT_ENTRY_HDR_SIZE 112
 
-// sit.md § 5.2 "Top Header" — minimum SIT5 archive size is 100 bytes.
+// stuffit.md § 5.2 "Top Header" — minimum SIT5 archive size is 100 bytes.
 #define SIT5_MIN_SIZE 100
 
-// sit.md § 4.4 "Method Byte Encoding" — folder start/end markers.
+// stuffit.md § 4.4 "Method Byte Encoding" — folder start/end markers.
 #define SIT_FOLDER_START 0x20
 #define SIT_FOLDER_END   0x21
 
-// sit.md § 4.7 "Classic Iteration Rules" — max folder nesting depth.
+// stuffit.md § 4.7 "Classic Iteration Rules" — max folder nesting depth.
 #define SIT_MAX_DEPTH 10
 
-// sit.md § 5.3 "Entry Header" — SIT5 entry magic value.
+// stuffit.md § 5.3 "Entry Header" — SIT5 entry magic value.
 #define SIT5_ENTRY_MAGIC 0xA5A5A5A5
 
 // Number of known classic SIT signatures.
@@ -61,7 +61,7 @@
 // ============================================================================
 
 // Per-fork metadata unpacked from an entry header.
-// sit.md § 4.3 "File / Folder Header"
+// stuffit.md § 4.3 "File / Folder Header"
 typedef struct {
     uint32_t raw_len; // Uncompressed length
     uint32_t packed_len; // Compressed length
@@ -90,7 +90,7 @@ typedef struct {
 } sit_entry_list_t;
 
 // SIT5 directory map entry for path construction.
-// sit.md § 5.7 "Iteration Rules"
+// stuffit.md § 5.7 "Iteration Rules"
 typedef struct {
     uint32_t offset; // Byte offset of the folder header
     char path[512]; // Reconstructed full path
@@ -151,7 +151,7 @@ static void entry_list_free(sit_entry_list_t *list) {
 // ============================================================================
 
 // Both StuffIt layouts store a resource fork and then a data fork end to end,
-// starting at archive offset `off` (sit.md § 4.5, § 5.5).  Check both extents
+// starting at archive offset `off` (stuffit.md § 4.5, § 5.5).  Check both extents
 // as offsets, wrap-safe, and return where the data fork starts.
 //
 // This used to form `data_ptr = rsrc_ptr + rclen` from an unvalidated 32-bit
@@ -175,7 +175,7 @@ static bool sit_forks_fit(uint64_t off, uint32_t rsrc_len, uint32_t data_len, ui
 // Build "dir/name" into dst: `dir` is a path this parser already built (so
 // already safe), `name` one raw Mac name, appended as a sanitised component
 // (peel_append_segment).  Either part may be empty.
-// sit.md § 5.7 "Iteration Rules" — paths are built by resolving parent_offset.
+// stuffit.md § 5.7 "Iteration Rules" — paths are built by resolving parent_offset.
 static void build_path(char *dst, size_t cap, const char *dir, const char *name) {
     if (!cap)
         return;
@@ -193,13 +193,13 @@ static void build_path(char *dst, size_t cap, const char *dir, const char *name)
 // Static Helpers — Fork Decompression (a codec decoder per fork)
 // ============================================================================
 
-// The codec for a method, or -1 (sit.md § 12 "Unsupported Methods").
+// The codec for a method, or -1 (stuffit.md § 12 "Unsupported Methods").
 static int sit_method_codec(int method) {
     switch (method) {
     case 0:
         return CODEC_COPY;
     case 1:
-        return CODEC_RLE90; // sit.md § 8.2 "State" -- last_byte starts at 0
+        return CODEC_RLE90; // stuffit.md § 8.2 "State" -- last_byte starts at 0
     case 2:
         return CODEC_SIT2;
     case 3:
@@ -216,7 +216,7 @@ static int sit_method_codec(int method) {
 // A fork's decoder: its method over the packed bytes of `src` at fi->off,
 // pulled as it reads, making exactly the fork's size -- the size wins, as
 // it always has: a stream that decodes past it is cut there -- with the
-// fork's CRC-16 checked over all of it (sit.md § 6.3; method 15's decoder
+// fork's CRC-16 checked over all of it (stuffit.md § 6.3; method 15's decoder
 // checks the CRC-32 in its own stream instead).  NULL + *err when the fork is refused.
 static codec_dec_t *sit_fork_decoder(const sit_fork_info_t *fi, peel_source_t *src, peel_err_t **err) {
     // Bound what the header declares before anything is read or allocated.
@@ -232,7 +232,7 @@ static codec_dec_t *sit_fork_decoder(const sit_fork_info_t *fi, peel_source_t *s
     }
     uint64_t len = fi->packed_len;
     if (id == CODEC_COPY) {
-        // sit.md § 7 "Method 0: None" -- a copy (a view, when it is whole).
+        // stuffit.md § 7 "Method 0: None" -- a copy (a view, when it is whole).
         if (fi->packed_len < fi->raw_len) {
             *err = make_err("SIT: method 0 packed (%u) < raw (%u)", fi->packed_len, fi->raw_len);
             return NULL;
@@ -252,13 +252,13 @@ static codec_dec_t *sit_fork_decoder(const sit_fork_info_t *fi, peel_source_t *s
 // ============================================================================
 
 // The 9 recognized 4-byte signatures for classic StuffIt.
-// sit.md § 4.1 "Identification"
+// stuffit.md § 4.1 "Identification"
 static const char *classic_sigs[SIT_NUM_SIGS] = {"SIT!", "ST46", "ST50", "ST60", "ST65",
                                                  "STin", "STi2", "STi3", "STi4"};
 
 // Scan the input for the classic SIT magic (any of 9 signatures + "rLau").
 // Returns the byte offset of the archive start, or -1 if not found.
-// sit.md § 4.1 "Identification" and § 14.2 "Embedded Archive Detection"
+// stuffit.md § 4.1 "Identification" and § 14.2 "Embedded Archive Detection"
 static int64_t find_classic_magic(const uint8_t *src, size_t len) {
     if (len < SIT_CLASSIC_HDR_SIZE)
         return -1;
@@ -279,7 +279,7 @@ static int64_t find_classic_magic(const uint8_t *src, size_t len) {
 // Parse all file entries from a classic StuffIt archive, reading only the
 // headers through `rd`: each header states its forks' packed lengths, so
 // the next header's offset is computable without touching fork data.
-// sit.md § 4.7 "Classic Iteration Rules" and Appendix B
+// stuffit.md § 4.7 "Classic Iteration Rules" and Appendix B
 static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_list_t *entries, peel_err_t **err) {
     uint64_t blob_len = rd->size;
     const uint8_t *top = peel_reader_at(rd, archive_off, SIT_CLASSIC_HDR_SIZE);
@@ -288,12 +288,12 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
         return false;
     }
 
-    // sit.md § 4.2 "Main Archive Header" — file_count at offset 4
+    // stuffit.md § 4.2 "Main Archive Header" — file_count at offset 4
     uint16_t file_count = codec_be16(top + 4);
     uint64_t cursor = SIT_CLASSIC_HDR_SIZE;
     uint32_t done = 0;
 
-    // sit.md § 4.7 — folder stack of up to 10 nesting levels
+    // stuffit.md § 4.7 — folder stack of up to 10 nesting levels
     char dirs[SIT_MAX_DEPTH][64];
     int depth = 0;
 
@@ -304,7 +304,7 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
         // before it lists the entries it holds, not nothing.
         if (!hdr)
             break;
-        // sit.md § 3.5 — a CRC-16 (ARC) of the header's first 110 bytes is
+        // stuffit.md § 3.5 — a CRC-16 (ARC) of the header's first 110 bytes is
         // stored at 110: a damaged header would derail the walk to the next.
         if (codec_crc16_arc(0, hdr, 110) != codec_be16(hdr + 110)) {
             *err = make_err("SIT classic: entry header CRC mismatch at offset %llu",
@@ -315,8 +315,8 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
         uint8_t rm = hdr[0];
         uint8_t dm = hdr[1];
 
-        // sit.md § 4.4 — folder start marker (0x20)
-        // sit.md § 4.7 — file_count counts top-level entries only; a folder
+        // stuffit.md § 4.4 — folder start marker (0x20)
+        // stuffit.md § 4.7 — file_count counts top-level entries only; a folder
         // (open through close) is one top-level entry regardless of contents.
         // The structural markers themselves do not increment `done`; the
         // outermost folder-end does (when depth pops back to 0).
@@ -348,7 +348,7 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
             continue;
         }
 
-        // sit.md § 4.4 — folder end marker (0x21)
+        // stuffit.md § 4.4 — folder end marker (0x21)
         if (rm == SIT_FOLDER_END || dm == SIT_FOLDER_END) {
             if (depth > 0)
                 depth--;
@@ -358,7 +358,7 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
             continue;
         }
 
-        // sit.md § 4.4 — skip entries with unknown high bits
+        // stuffit.md § 4.4 — skip entries with unknown high bits
         if ((rm & 0xE0) || (dm & 0xE0)) {
             cursor += SIT_ENTRY_HDR_SIZE;
             if (depth == 0)
@@ -367,7 +367,7 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
         }
 
         // ---- Regular file entry ----
-        // sit.md § 4.3 "File / Folder Header (Fixed 112 Bytes)"
+        // stuffit.md § 4.3 "File / Folder Header (Fixed 112 Bytes)"
         uint8_t nlen = hdr[2];
         char fname[64];
         if (nlen >= sizeof(fname))
@@ -382,12 +382,12 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
             peel_append_segment(path, sizeof(path), &p, (const uint8_t *)dirs[d], strlen(dirs[d]));
         peel_append_segment(path, sizeof(path), &p, (const uint8_t *)fname, strlen(fname));
 
-        // sit.md § 4.3 — type at 66, creator at 70, finder flags at 74
+        // stuffit.md § 4.3 — type at 66, creator at 70, finder flags at 74
         uint32_t ftype = codec_be32(hdr + 66);
         uint32_t fcreator = codec_be32(hdr + 70);
         uint16_t fflags = codec_be16(hdr + 74);
 
-        // sit.md § 4.3 — fork lengths and CRCs
+        // stuffit.md § 4.3 — fork lengths and CRCs
         uint32_t rulen = codec_be32(hdr + 84);
         uint32_t dulen = codec_be32(hdr + 88);
         uint32_t rclen = codec_be32(hdr + 92);
@@ -395,7 +395,7 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
         uint16_t rcrc = codec_be16(hdr + 100);
         uint16_t dcrc = codec_be16(hdr + 102);
 
-        // sit.md § 4.5 "Fork Data Layout" — rsrc first, then data
+        // stuffit.md § 4.5 "Fork Data Layout" — rsrc first, then data
         uint64_t rsrc_off = archive_off + cursor + SIT_ENTRY_HDR_SIZE;
         uint64_t data_off;
         if (!sit_forks_fit(rsrc_off, rclen, dclen, blob_len, &data_off)) {
@@ -434,13 +434,13 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
 
 // Scan the input for the SIT5 magic string.
 // Returns the byte offset of the archive start, or -1 if not found.
-// sit.md § 5.1 "Identification"
+// stuffit.md § 5.1 "Identification"
 static int64_t find_sit5_magic(const uint8_t *src, size_t len) {
     if (len < 80)
         return -1;
     size_t limit = len - 80;
     for (size_t off = 0; off <= limit; ++off) {
-        // sit.md § 5.1 — check two validated substrings; bytes 16–19 (year)
+        // stuffit.md § 5.1 — check two validated substrings; bytes 16–19 (year)
         // and bytes 78–79 (CR LF) are NOT validated.
         if (memcmp(src + off, "StuffIt (c)1997-", 16) == 0 && memcmp(src + off + 20,
                                                                      " Aladdin Systems, Inc., "
@@ -473,7 +473,7 @@ static bool dir_map_push(sit5_dir_map_t *m, uint32_t offset, const char *path, p
 // Parse all file entries from a SIT5 archive through `rd`: a linked list of
 // headers with explicit offsets, each read on its own.  `dmap` collects the
 // folders for path resolution; the caller frees it.
-// sit.md § 5.7 "Iteration Rules" and Appendix C
+// stuffit.md § 5.7 "Iteration Rules" and Appendix C
 static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_list_t *entries, sit5_dir_map_t *dmap,
                             peel_err_t **err) {
     uint64_t blob_len = rd->size;
@@ -485,7 +485,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         return false;
     }
 
-    // sit.md § 5.2 "Top Header" — entry count at offset 92, cursor at 94
+    // stuffit.md § 5.2 "Top Header" — entry count at offset 92, cursor at 94
     uint16_t entry_count = codec_be16(top + 92);
     uint32_t cursor = codec_be32(top + 94);
     uint32_t remaining = entry_count;
@@ -497,13 +497,13 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
             return false;
         }
 
-        // sit.md § 5.3 "Entry Header" — validate entry magic
+        // stuffit.md § 5.3 "Entry Header" — validate entry magic
         if (codec_be32(h1) != SIT5_ENTRY_MAGIC) {
             *err = make_err("SIT5: invalid entry magic at offset %u", cursor);
             return false;
         }
 
-        // sit.md § 5.3 — only version 1 is supported
+        // stuffit.md § 5.3 — only version 1 is supported
         if (h1[4] != 1) {
             *err = make_err("SIT5: unsupported entry version %d", h1[4]);
             return false;
@@ -515,7 +515,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
             *err = make_err("SIT5: header1 extends past archive end");
             return false;
         }
-        // sit.md § 5.3 — header 1 is 48 fixed bytes, then the name, then an
+        // stuffit.md § 5.3 — header 1 is 48 fixed bytes, then the name, then an
         // optional comment, and h1_len is its whole extent.  Anything shorter
         // is not a header.  Unchecked, the CRC step below zeroed bytes 32–33
         // of a malloc(h1_len) -- a heap write past the end for h1_len < 34 --
@@ -533,7 +533,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
             return false;
         }
 
-        // sit.md § 3.5 "Where CRCs Are Used" — verify header 1 CRC
+        // stuffit.md § 3.5 "Where CRCs Are Used" — verify header 1 CRC
         // (bytes 32–33 zeroed before computation)
         {
             // Chained over the header with its CRC field read as zeros: no copy
@@ -568,10 +568,10 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
             namebuf[cl] = '\0';
         }
 
-        // sit.md § 5.6 "Special Markers" — 0xFFFFFFFF entries are skipped
+        // stuffit.md § 5.6 "Special Markers" — 0xFFFFFFFF entries are skipped
         // before header 2 parsing, since header 2 may not exist.
         if (d_raw_len == 0xFFFFFFFF) {
-            // sit.md § 5.6 — folder markers: increment remaining by 1
+            // stuffit.md § 5.6 — folder markers: increment remaining by 1
             if (flags & 0x40)
                 remaining++;
             cursor = h2_off;
@@ -579,7 +579,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         }
 
         // Parse header 2
-        // sit.md § 5.4 "Secondary Header (Header 2)"
+        // stuffit.md § 5.4 "Secondary Header (Header 2)"
         const uint8_t *h2 = (uint64_t)h2_off + 32 <= avail ? peel_reader_at(rd, archive_off + h2_off, 32) : NULL;
         if (!h2) {
             *err = make_err("SIT5: header2 extends past archive end");
@@ -590,7 +590,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         uint32_t fcreator = codec_be32(h2 + 8);
         uint16_t fflags = codec_be16(h2 + 12);
 
-        // sit.md § 5.4 — the skip past header 2's prefix: 22 bytes in a
+        // stuffit.md § 5.4 — the skip past header 2's prefix: 22 bytes in a
         // version 1 header, the only version accepted above
         uint32_t skip_extra = 22;
         bool rsrc_present = (flags2 & 0x01) != 0;
@@ -599,7 +599,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         uint64_t after_off = archive_off + h2_off + 14 + skip_extra;
         uint64_t payload_off = after_off;
 
-        // sit.md § 5.4 — resource fork fields (conditional)
+        // stuffit.md § 5.4 — resource fork fields (conditional)
         uint32_t r_raw_len = 0, r_packed_len = 0;
         uint16_t r_crc = 0;
         uint8_t r_algo = 0;
@@ -627,7 +627,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
             }
         }
 
-        // sit.md § 5.3 — folder entries (flags bit 6)
+        // stuffit.md § 5.3 — folder entries (flags bit 6)
         if (flags & 0x40) {
             // Record folder in directory map
             char folder_full[512];
@@ -642,16 +642,16 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
             snprintf(dent->name, sizeof(dent->name), "%s", folder_full);
             dent->is_dir = true;
 
-            // sit.md § 5.7 — add child count, advance into children
+            // stuffit.md § 5.7 — add child count, advance into children
             remaining += child_count;
             cursor = (uint32_t)(payload_off - archive_off);
             continue;
         }
 
         // ---- Regular file entry ----
-        // sit.md § 5.3 — data method at byte 46, password at byte 47
+        // stuffit.md § 5.3 — data method at byte 46, password at byte 47
 
-        // sit.md § 13.2 "Decompression Errors" — reject encrypted entries
+        // stuffit.md § 13.2 "Decompression Errors" — reject encrypted entries
         if ((flags & 0x20) && d_raw_len && d_passlen) {
             *err = make_err("SIT5: encrypted entries are not supported");
             return false;
@@ -660,7 +660,7 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         char full_name[512];
         build_path(full_name, sizeof(full_name), ppath, namebuf);
 
-        // sit.md § 5.5 "Fork Data Layout" — resource fork first, then data
+        // stuffit.md § 5.5 "Fork Data Layout" — resource fork first, then data
         uint64_t d_off;
         if (!sit_forks_fit(payload_off, rsrc_present ? r_packed_len : 0, d_packed_len, blob_len, &d_off)) {
             *err = make_err("SIT5: fork data extends past archive end");
@@ -714,7 +714,7 @@ static bool parse_sit5(peel_reader_t *rd, uint64_t archive_off, sit_entry_list_t
 // Operations (Public API) — Detection
 // ============================================================================
 
-// sit.md § 2.3 "Detection Strategy" — check for classic or SIT5 magic.
+// stuffit.md § 2.3 "Detection Strategy" — check for classic or SIT5 magic.
 bool sit_detect(const uint8_t *src, size_t len) {
     if (find_classic_magic(src, len) >= 0)
         return true;
@@ -759,7 +759,7 @@ static void sit_fill_fork(const sit_fork_info_t *fi, uint64_t *len, uint64_t *pa
 }
 
 static int sit_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
-    // sit.md § 2.3 "Detection Strategy" — prefer the earliest match.
+    // stuffit.md § 2.3 "Detection Strategy" — prefer the earliest match.
     int64_t classic_off = find_classic_magic(p->head, p->head_len);
     int64_t sit5_off = find_sit5_magic(p->head, p->head_len);
 

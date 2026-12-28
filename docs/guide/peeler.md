@@ -289,7 +289,8 @@ git add -A && git commit -m "Sync from granny-smith"
 ## References
 
 - peeler upstream repository: <https://github.com/pappadf/peeler>
-- peeler format notes: `src/peeler/docs/`
+- peeler's formats: [`reference/formats/`](../reference/formats/) (StuffIt,
+  Compact Pro, BinHex, MacBinary)
 - [`source.md`](../internals/core/storage/source.md) — byte sources,
   tiers and the chunk cache.
 - [`namespace.md`](../internals/core/vfs/namespace.md) — namespaces and

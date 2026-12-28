@@ -968,7 +968,7 @@ TEST(test_mac_archive_names_are_utf8) {
 }
 
 // A Compact Pro archive of two folders, "Foo" holding the empty file "a"
-// and "foo" holding the empty file "b" (cpt.md: the 8-byte header, then the
+// and "foo" holding the empty file "b" (compact-pro.md: the 8-byte header, then the
 // directory, its CRC-32 without the final XOR).
 static size_t cpt_two_folders(uint8_t *a, size_t cap) {
     size_t total = 8 + 7 + 2 * (6 + 2 + 45);

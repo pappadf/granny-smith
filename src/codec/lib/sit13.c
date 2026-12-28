@@ -3,14 +3,14 @@
 
 // sit13.c
 // StuffIt method 13: LZSS + Huffman (see codec.h).  Format notes:
-// src/peeler/docs/sit13.md.
+// docs/reference/formats/stuffit-method13.md.
 //
 // A 64 KiB LZSS window (it starts zero-filled: a match may reach before the
 // stream's start and read zeros) with three canonical Huffman codes over an
 // LSB-first bit stream: two literal/length codes, used alternately -- the
 // first after a literal, the second after a match -- and a distance code.
 // The codes are one of five predefined sets, or serialized at the start
-// with a fixed 37-symbol meta-code (sit13.md § 6).  Literal/length symbols
+// with a fixed 37-symbol meta-code (stuffit-method13.md § 6).  Literal/length symbols
 // 0..255 are bytes, 256..317 lengths 3..64, 318 and 319 a 10- or 15-bit
 // length past 64; distance symbol 0 is 1, d is 2^(d-1) + (d - 1 bits) + 1.
 // The container states the decoded size.
@@ -27,14 +27,14 @@
 // Constants
 // ============================================================================
 
-// sit13.md § 5.1 — symbols 0..255 are literals, 256..319 lengths, and 320
+// stuffit-method13.md § 5.1 — symbols 0..255 are literals, 256..319 lengths, and 320
 // is a reserved, invalid sentinel.
 #define M13_SYM_COUNT 321
-#define M13_WIN_SIZE  65536 // sit13.md § 8 "Sliding Window"
+#define M13_WIN_SIZE  65536 // stuffit-method13.md § 8 "Sliding Window"
 #define M13_BURST     (65 + 32767) // the longest match (symbol 319)
 
 // Predefined code-length tables for the 5 built-in Huffman code sets.
-// sit13.md § 7 "Predefined Trees (Sets 1–5)" and § 7.3 "Code-Length Tables"
+// stuffit-method13.md § 7 "Predefined Trees (Sets 1–5)" and § 7.3 "Code-Length Tables"
 // — these tables are part of the format specification; every conformant
 // encoder/decoder uses them verbatim.
 
@@ -192,7 +192,7 @@ static int m13_huff_decode(const codec_htree_t *pool, int root, codec_in_t *in) 
 }
 
 // Fixed 37-symbol meta-Huffman code used to encode dynamic tree lengths.
-// sit13.md § 6.2 "The Meta-Code".
+// stuffit-method13.md § 6.2 "The Meta-Code".
 #define M13_META_SIZE 37
 
 static const uint16_t m13_meta_words[M13_META_SIZE] = {
@@ -206,7 +206,7 @@ static const int m13_meta_lens[M13_META_SIZE] = {0xB, 0x8, 0x8, 0x8, 0x8, 0x7, 0
 
 // Build the meta-code tree from the fixed word/length pairs.
 // Returns the root index in the pool, or -1 if the pool is full.
-// sit13.md § 6.2 "The Meta-Code" — 37 symbols with explicit (word, length)
+// stuffit-method13.md § 6.2 "The Meta-Code" — 37 symbols with explicit (word, length)
 // pairs.  The meta-code tree uses direct codeword insertion, NOT the
 // canonical code construction procedure.
 static int m13_build_meta_tree(codec_htree_t *pool) {
@@ -227,7 +227,7 @@ static int m13_build_meta_tree(codec_htree_t *pool) {
 #define M13_MAX_CODE_LEN 31
 
 // Build a canonical tree from lengths in M13_MIN_CODE_LEN..M13_MAX_CODE_LEN.
-// sit13.md § 5.3: codes go in ascending length, then ascending symbol, and
+// stuffit-method13.md § 5.3: codes go in ascending length, then ascending symbol, and
 // absent symbols (-1, 0) still consume a code value -- which the shared
 // builder does for any min_len below 1.  Returns the root, or -1.
 static int m13_build_canonical(codec_htree_t *pool, const int8_t *lengths, int nsym) {
@@ -235,7 +235,7 @@ static int m13_build_canonical(codec_htree_t *pool, const int8_t *lengths, int n
 }
 
 // Decode a list of code lengths from the bitstream using the meta-code.
-// sit13.md § 6.3 "Meta-Code Symbols and Code-Length RLE" — commands
+// stuffit-method13.md § 6.3 "Meta-Code Symbols and Code-Length RLE" — commands
 // 0..30 set the length directly, 31 resets to 0, 32/33 increment/
 // decrement, and 34..36 are various repeat encodings.
 //
@@ -296,7 +296,7 @@ typedef struct {
     bool ready; // the header has been read
 } m13_t;
 
-// Read the header byte and build (or select) the trees.  sit13.md § 4: the
+// Read the header byte and build (or select) the trees.  stuffit-method13.md § 4: the
 // code set (bits 7..4; 0 = serialized), whether the second tree is the
 // first (bit 3), and the distance tree's symbol count - 10 (bits 2..0).
 static int m13_setup(codec_dec_t *d, m13_t *st) {

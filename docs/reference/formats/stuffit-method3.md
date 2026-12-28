@@ -1,10 +1,9 @@
 # SIT Method 3 ("Static Huffman") — Format Specification
 
-> **What peeler implements.** All of this specification, as the codec library's `src/codec/lib/sit3.c`.
 
-## 1  Introduction
+## 1. Introduction
 
-### 1.1  What is Method 3?
+### 1.1 What is Method 3?
 
 StuffIt archives (`.sit`) support multiple compression methods, identified by
 a one-byte numeric ID stored in each fork's entry header.  Method 3 is the
@@ -24,7 +23,7 @@ adaptive update, and no escape mechanism.  The compressor has 256 leaf
 symbols (one per possible input byte value) and emits exactly one codeword
 per input byte.
 
-### 1.2  Status within the format family
+### 1.2 Status within the format family
 
 Method 3 was the second-introduced compression method (after method 1
 "RLE90") and was the default compression for *uncompressed-looking* data in
@@ -41,7 +40,7 @@ implementation; the format is frozen.  Any archive containing a method-3
 fork can be decoded with the algorithm in this document, regardless of which
 classic-StuffIt version produced it.
 
-### 1.3  Purpose and Scope
+### 1.3 Purpose and Scope
 
 This document is a complete, self-contained *format specification*.  It
 describes the on-wire bit-level format and every algorithm needed to build a
@@ -51,7 +50,7 @@ to any particular implementation.
 The specification covers:
 
 - where method-3 data lives within a classic StuffIt archive (cross-reference
-  to `sit.md`, but with all field offsets repeated for self-containment);
+  to [stuffit.md](stuffit.md), but with all field offsets repeated for self-containment);
 - the bit and byte order conventions used for the compressed stream;
 - the recursive grammar of the serialized Huffman tree;
 - the decoding loop;
@@ -62,14 +61,14 @@ The specification covers:
 
 ---
 
-## 2  Where Method 3 Lives Within a StuffIt Archive
+## 2. Where Method 3 Lives Within a StuffIt Archive
 
 This section is a self-contained restatement of the container framing
 needed to locate a method-3 fork.  The same information appears in
-`sit.md` §4; it is repeated here so that an implementer who needs only
+[stuffit.md](stuffit.md) §4; it is repeated here so that an implementer who needs only
 the method-3 decoder can work from this document alone.
 
-### 2.1  Classic StuffIt Master Header (22 bytes)
+### 2.1 Classic StuffIt Master Header (22 bytes)
 
 The archive begins with a fixed 22-byte master header:
 
@@ -84,10 +83,10 @@ The archive begins with a fixed 22-byte master header:
 
 The master header carries no compression-method information.
 
-### 2.2  Entry Header (112 bytes)
+### 2.2 Entry Header (112 bytes)
 
 Each entry header begins at the offset given by the iteration rules in
-`sit.md` §4.7 (folder context aside, the simplest sequence is "right
+[stuffit.md](stuffit.md) §4.7 (folder context aside, the simplest sequence is "right
 after the master header, then right after each entry's combined fork
 data").  The entry header is fixed at 112 bytes:
 
@@ -127,7 +126,7 @@ sizes (`*_comp_len`) tell the decoder how many bytes of compressed input
 to consume; the uncompressed sizes (`*_uncomp_len`) tell the decoder how
 many output bytes to produce.
 
-### 2.3  Method-Byte Encoding
+### 2.3 Method-Byte Encoding
 
 The 8-bit method byte for each fork is partitioned as:
 
@@ -152,7 +151,7 @@ The 8-bit method byte for each fork is partitioned as:
 A method-3 file fork therefore has `(method_raw & 0x0F) == 3` and
 `(method_raw & 0xF0) == 0` (no encryption, not a folder marker).
 
-### 2.4  Locating Method-3 Fork Data
+### 2.4 Locating Method-3 Fork Data
 
 Given an entry-header start offset `H` and the field values above:
 
@@ -171,19 +170,19 @@ container above this layer.
 
 ---
 
-## 3  Bit and Byte Ordering
+## 3. Bit and Byte Ordering
 
 Method 3 has exactly one bit-ordering convention, applied uniformly to
 every bit read from the compressed stream (both the tree header and the
 codeword stream).
 
-### 3.1  Byte Stream
+### 3.1 Byte Stream
 
 The compressed stream is the contiguous byte range identified in §2.4.
 Bytes are consumed in increasing offset order: byte 0 first, then byte
 1, … up to byte `comp_len − 1`.  No byte is ever revisited.
 
-### 3.2  Bit Order Within a Byte
+### 3.2 Bit Order Within a Byte
 
 Within each byte, bits are consumed **most-significant first**.  Bit 7
 (the `0x80` bit) is the first bit; bit 0 (the `0x01` bit) is the last
@@ -192,7 +191,7 @@ bit.
 Worked example — the byte `0xB6` (`0b10110110`) yields the bit sequence
 **1, 0, 1, 1, 0, 1, 1, 0** when read MSB-first.
 
-### 3.3  Multi-Bit Field Order
+### 3.3 Multi-Bit Field Order
 
 When the format calls for an *n*-bit field (always *n* = 8 in this
 specification, for leaf symbol values), the bits are read in the same
@@ -213,7 +212,7 @@ field value  :  0b00100101 = 0x25
 The next bit read is the bit at position 12 of byte 1 (i.e., the bit
 with weight `0x08` within `0x53`).
 
-### 3.4  No Padding, No Alignment, No End-Marker
+### 3.4 No Padding, No Alignment, No End-Marker
 
 The bit stream is one continuous bit string starting at bit 7 of byte 0
 of the compressed slice.  There is:
@@ -241,13 +240,13 @@ boundary has been used to bound input availability.
 
 ---
 
-## 4  CRC-16/ARC Integrity Check
+## 4. CRC-16/ARC Integrity Check
 
 Every classic StuffIt CRC field uses the same algorithm, identified in
 the literature as **CRC-16/ARC** (also called CRC-16/IBM, CRC-16/LHA,
 or simply "ARC CRC").  This section documents the algorithm completely.
 
-### 4.1  Parameters
+### 4.1 Parameters
 
 | Parameter | Value |
 |---|---|
@@ -266,7 +265,7 @@ bit per step.  The check value `0xBB3D` is a standard self-test:
 running the algorithm over the nine ASCII bytes `0x31 0x32 … 0x39`
 yields `0xBB3D`.
 
-### 4.2  Reference Implementation (Byte-at-a-Time, No Table)
+### 4.2 Reference Implementation (Byte-at-a-Time, No Table)
 
 ```c
 uint16_t crc16_arc(const uint8_t *buf, size_t len) {
@@ -282,7 +281,7 @@ uint16_t crc16_arc(const uint8_t *buf, size_t len) {
 }
 ```
 
-### 4.3  Reference Implementation (256-Entry Table)
+### 4.3 Reference Implementation (256-Entry Table)
 
 A standard speed optimization is a 256-entry lookup table, generated as:
 
@@ -303,10 +302,10 @@ Then for each input byte:
 crc = crc_table[(crc ^ byte) & 0xFF] ^ (crc >> 8);
 ```
 
-The pre-computed table values for all 256 indices appear in `sit.md`
+The pre-computed table values for all 256 indices appear in [stuffit.md](stuffit.md)
 Appendix A and are reproduced verbatim from there for cross-reference.
 
-### 4.4  Where CRCs Apply for Method 3
+### 4.4 Where CRCs Apply for Method 3
 
 Three CRC fields are relevant to a method-3 fork:
 
@@ -321,7 +320,7 @@ incorrect Huffman decoder will produce wrong plaintext, which will fail
 the CRC check at the end of fork decoding.  This is the primary
 correctness signal for an implementation under test.
 
-### 4.5  Tolerance of Zero CRCs
+### 4.5 Tolerance of Zero CRCs
 
 Some very early StuffIt 1.0/1.1 archives left `header_crc` as `0x0000`
 without computing it.  A tolerant decoder may accept `header_crc == 0`
@@ -331,7 +330,7 @@ should treat any mismatch there as an error.
 
 ---
 
-## 5  The Method-3 Compressed Stream
+## 5. The Method-3 Compressed Stream
 
 A method-3 compressed slice has two consecutive parts on the bit-stream
 level (no separator, no length field between them):
@@ -345,7 +344,7 @@ level (no separator, no length field between them):
 +------------------------+--------------------------+
 ```
 
-### 5.1  Serialized Huffman Tree
+### 5.1 Serialized Huffman Tree
 
 The tree is encoded as a **pre-order recursive serialization**.  The
 grammar is exactly two productions:
@@ -361,7 +360,7 @@ leaf occupies exactly 9 bits (1 tag bit + 8 symbol bits).  Each internal
 node occupies exactly 1 tag bit and is followed by the encodings of its
 two children.
 
-#### 5.1.1  Tag-Bit Convention
+#### 5.1.1 Tag-Bit Convention
 
 - A tag bit of **`1` (one)** means *the current node is a leaf*; the next
   8 bits are the symbol value.
@@ -373,7 +372,7 @@ The grammar is unambiguous: the decoder always knows whether the next
 bit it sees is a tag bit (it is, every time it begins reading a node)
 versus a symbol bit (only the 8 bits following a `1` tag).
 
-#### 5.1.2  Code Assignment
+#### 5.1.2 Code Assignment
 
 The Huffman codeword for a given leaf is the sequence of bits on the
 path from the root to that leaf, where each branch contributes one bit:
@@ -386,7 +385,7 @@ one bit, follows the matching child pointer, and emits the symbol when
 it reaches a leaf.  This is the implementation strategy assumed by the
 rest of this document.
 
-#### 5.1.3  Worked Example — Tree Serialization
+#### 5.1.3 Worked Example — Tree Serialization
 
 Consider an input that contains only three distinct byte values, with
 frequencies sufficient to produce the tree:
@@ -445,7 +444,7 @@ byte 3 : 0 0 0 1 1 ? ? ?   = 0x18 | (first 3 codeword bits in low nibble)
 (The trailing `???` bits depend on the codeword stream that follows
 the tree.)
 
-### 5.2  Codeword Stream
+### 5.2 Codeword Stream
 
 Immediately after the tree header (at whatever bit position the tree
 serialization happened to end on, which may be mid-byte) comes the
@@ -462,7 +461,7 @@ codewords**.  The decoder knows when a codeword ends because it has
 reached a leaf in the tree.  The decoder knows when the entire stream
 ends because it has emitted `uncomp_len` output bytes.
 
-#### 5.2.1  Worked Example — Codeword Stream
+#### 5.2.1 Worked Example — Codeword Stream
 
 The tree in §5.1.3 was a *different* shape (a left-leaning tree with
 codes `A=00`, `B=01`, `C=1`); §8 below uses a different example tree
@@ -471,9 +470,9 @@ byte values.  Refer to §8 for the integrated worked example.
 
 ---
 
-## 6  Decoding Procedure
+## 6. Decoding Procedure
 
-### 6.1  Overall Algorithm
+### 6.1 Overall Algorithm
 
 ```
 function decode_method3(compressed_bytes, uncomp_len):
@@ -487,7 +486,7 @@ function decode_method3(compressed_bytes, uncomp_len):
     # discarded.  The decoder does not consume them.
 ```
 
-### 6.2  Tree Reader
+### 6.2 Tree Reader
 
 A recursive descent matching the grammar of §5.1:
 
@@ -511,7 +510,7 @@ tree is depth 255.  An implementation may want to either (a) verify
 maximum recursion depth, or (b) use an iterative tree reader, depending
 on the host environment.
 
-### 6.3  Single-Byte Decode Step
+### 6.3 Single-Byte Decode Step
 
 ```
 function decode_one_byte(bits, root):
@@ -525,7 +524,7 @@ function decode_one_byte(bits, root):
 The walk consumes **one bit per level descended**.  Reaching a leaf
 ends the codeword; the next codeword begins with the next bit read.
 
-### 6.4  Node Pool Sizing
+### 6.4 Node Pool Sizing
 
 A full binary tree with up to 256 leaves has at most 2·256 − 1 = 511
 total nodes.  Implementations typically pre-allocate a fixed pool of
@@ -537,7 +536,7 @@ mathematical limit of 511 nodes for 256 distinct symbols.
 If an implementation reads a tree header that would require more than
 511 nodes, the input is corrupt and decoding must abort.
 
-### 6.5  Stopping Rule
+### 6.5 Stopping Rule
 
 Decoding stops the moment `output` reaches `uncomp_len` bytes.  At this
 point:
@@ -556,13 +555,13 @@ point:
 
 ---
 
-## 7  Edge Cases
+## 7. Edge Cases
 
 This section enumerates every legal-but-unusual input shape that a
 correct decoder must handle.  All of these occur in real-world archives
 and a decoder that ignores any of them will fail on some inputs.
 
-### 7.1  Empty Fork (`uncomp_len == 0`)
+### 7.1 Empty Fork (`uncomp_len == 0`)
 
 When `uncomp_len` is zero, the decoder must emit zero output bytes and
 consume zero bits of input.  In particular:
@@ -577,7 +576,7 @@ consume zero bits of input.  In particular:
 The output is the empty buffer.  CRC over zero bytes is `0x0000`; the
 entry header's `*_crc` field should match.
 
-### 7.2  Single-Leaf Tree (1 distinct symbol)
+### 7.2 Single-Leaf Tree (1 distinct symbol)
 
 If the input consists of `N > 0` copies of a single byte value `S`, the
 encoder may emit a Huffman tree consisting of just one leaf:
@@ -606,7 +605,7 @@ short).  A correct decoder must check whether `node` is already a leaf
 before reading a bit; the algorithm in §6.3 does this naturally because
 the `while` condition is checked first.
 
-### 7.3  Trees Smaller Than 256 Symbols
+### 7.3 Trees Smaller Than 256 Symbols
 
 The serialized tree need not contain all 256 possible byte values.  It
 contains exactly the symbols that appeared in the encoder's input.  An
@@ -614,7 +613,7 @@ input consisting of only printable ASCII will produce a tree with
 roughly 90 leaves, a tree of only the bytes 0x00 and 0xFF will have 2
 leaves, etc.  Decoders must not assume a fixed leaf count.
 
-### 7.4  Very Deep Trees
+### 7.4 Very Deep Trees
 
 Method 3 places no upper bound on Huffman code length.  In principle a
 256-leaf maximally-unbalanced tree (the worst case for an encoder that
@@ -628,7 +627,7 @@ because it does not need to materialize codewords into fixed-width
 registers.  A table-driven decoder that assumes ≤ 16-bit codewords will
 fail on such inputs and is not conformant.
 
-### 7.5  Short Compressed Slice
+### 7.5 Short Compressed Slice
 
 The decoder must detect attempts to read past the end of the compressed
 slice and abort with a clear error rather than reading uninitialized
@@ -643,7 +642,7 @@ Both cases indicate a malformed archive.  The CRC-16/ARC check (§4) is
 not the right defense here — by the time it runs, the decoder has
 already read garbage.
 
-### 7.6  Malformed Tree Pointers
+### 7.6 Malformed Tree Pointers
 
 The tree reader in §6.2 is exhaustive: every recursive call returns
 either a leaf or an internal node with two valid child pointers.  A
@@ -653,7 +652,7 @@ exhaustion bugs in the implementation itself rather than against
 hostile inputs (the format itself cannot produce a null child pointer
 from the grammar in §5.1).
 
-### 7.7  Encrypted Method-3 Forks
+### 7.7 Encrypted Method-3 Forks
 
 A fork whose method byte has bit 4 set (`method_raw == 0x13`) is
 encrypted with the StuffIt DES variant.  The encryption is applied
@@ -664,7 +663,7 @@ Encrypted entries are out of scope for this document.  An
 implementation that does not support StuffIt encryption must refuse to
 extract such entries rather than silently producing garbage.
 
-### 7.8  Mixed-Method Archives
+### 7.8 Mixed-Method Archives
 
 Within a single archive, different entries may use different methods,
 and the two forks of a single entry may use different methods (e.g.,
@@ -674,13 +673,13 @@ method byte independently.
 
 ---
 
-## 8  Worked End-to-End Example
+## 8. Worked End-to-End Example
 
 This section walks through a complete encode-and-decode cycle on a tiny
 input, so an implementer can spot-check their decoder against a known-
 good bit stream.
 
-### 8.1  Input
+### 8.1 Input
 
 The 4-byte input:
 
@@ -690,7 +689,7 @@ The 4-byte input:
 
 `uncomp_len = 4`.
 
-### 8.2  Frequency Counts and Tree Construction
+### 8.2 Frequency Counts and Tree Construction
 
 Frequency table:
 
@@ -732,7 +731,7 @@ Codewords:
 - `B` → `10`
 - `C` → `11`
 
-### 8.3  Tree Serialization
+### 8.3 Tree Serialization
 
 Pre-order, zero-subtree first:
 
@@ -750,11 +749,11 @@ Pre-order, zero-subtree first:
 Tree bits, concatenated: `0 1 01000001 0 1 01000010 1 01000011`
 → `01010000010101000010101000011`  (29 bits).
 
-### 8.4  Codeword Stream
+### 8.4 Codeword Stream
 
 `ACAB` → `0 11 0 10` → `011010` (6 bits).
 
-### 8.5  Full Compressed Bit String
+### 8.5 Full Compressed Bit String
 
 ```
 tree (29 bits)                  codewords (6 bits)
@@ -763,7 +762,7 @@ tree (29 bits)                  codewords (6 bits)
 
 Total = 35 bits.
 
-### 8.6  Packed Bytes (MSB-First, Encoder Pads Final Byte With Zeros)
+### 8.6 Packed Bytes (MSB-First, Encoder Pads Final Byte With Zeros)
 
 Splitting 35 bits into bytes MSB-first, padding the final byte with
 zero bits:
@@ -788,7 +787,7 @@ So the on-wire compressed slice (5 bytes) is:
 `comp_len = 5`.  CRC-16/ARC of the 4 input bytes `"ACAB"` is `0x8955`
 (this is the value the encoder writes into `data_crc`).
 
-### 8.7  Decoding the Slice
+### 8.7 Decoding the Slice
 
 Bit position 0 of the compressed slice is bit 7 of byte 0.  The decoder
 proceeds:
@@ -843,7 +842,7 @@ numbering); the remaining 5 bits of byte 4 are discarded.
 CRC of the output `"ACAB"` is `0x8955`, matching the encoder's
 `data_crc`.  Extraction succeeds.
 
-### 8.8  Property Check
+### 8.8 Property Check
 
 This worked example, while tiny, exercises every required mechanism:
 
@@ -862,14 +861,13 @@ method-3 decoder.
 
 ---
 
-## 9  Implementation Notes
+## 9. Implementation Notes
 
 This section is non-normative; it captures practical advice that helped
-the reference implementation (now the codec library's
-`src/codec/lib/sit3.c`) come out correct and fast, but
-is not a requirement of the format.
+a decoder come out correct and fast, but is not a requirement of the
+format.
 
-### 9.1  Single-Pass Bit Reader
+### 9.1 Single-Pass Bit Reader
 
 A bit reader that buffers one byte at a time and counts a "next bit
 index within that byte" variable is the simplest design and matches the
@@ -900,7 +898,7 @@ optimization.  A more aggressive implementation may load 4 or 8 bytes
 into a register at a time and track a bit-count, at the cost of
 slightly trickier end-of-stream handling.
 
-### 9.2  Indexed vs Pointered Tree Nodes
+### 9.2 Indexed vs Pointered Tree Nodes
 
 Both approaches work; `sit3.c` uses indexed nodes (children are `int16_t`
 indices into a fixed-size array) because it avoids the need for
@@ -909,7 +907,7 @@ zero-allocation after the initial output buffer.  A pointer-based
 design is fine if the host environment doesn't care about per-node
 allocator pressure.
 
-### 9.3  Single-Leaf Tree Optimization
+### 9.3 Single-Leaf Tree Optimization
 
 The decode loop in §6.3 naturally handles single-leaf trees (the
 `while` condition is false on the first iteration), but a `memset`
@@ -925,7 +923,7 @@ if (root_is_leaf) {
 
 The `sit3.c` implementation does this.
 
-### 9.4  CRC Verification Placement
+### 9.4 CRC Verification Placement
 
 `sit.c` (the surrounding container parser) verifies the CRC over the
 decompressed bytes after method-3 decoding completes.  A method-3
@@ -934,7 +932,7 @@ state), but this is not necessary — pushing the check up one layer
 keeps the decoder simple and lets the container handle the all-methods-
 share-the-same-CRC logic uniformly.
 
-### 9.5  Recursive Tree Reader Stack Depth
+### 9.5 Recursive Tree Reader Stack Depth
 
 The tree reader in §6.2 recurses to a depth equal to the tree depth.
 For the worst-case 256-leaf tree (depth ~255), this consumes roughly 4
@@ -944,7 +942,7 @@ targeting deeply-embedded systems may want to use an iterative tree
 reader with an explicit stack.  Real-world StuffIt 1.5 archives rarely
 have trees deeper than ~20 levels.
 
-### 9.6  Performance Profile
+### 9.6 Performance Profile
 
 Method-3 decoding is heavily branch-bound: one branch per bit read,
 two branches per tree walk step.  Throughput on a modern CPU is on the
@@ -954,12 +952,11 @@ for any realistic StuffIt archive.
 
 The encoder side is more complex (frequency counting, priority-queue
 Huffman construction, codeword table assembly, bit packing) but is not
-covered by this document; method 3 is decode-only for the purposes of
-peeler.
+covered by this document.
 
 ---
 
-## 10  Conformance Statement
+## 10. Conformance Statement
 
 A method-3 decoder is conformant if, for every legally-formed input as
 described in this specification, it produces output that is byte-for-
@@ -987,3 +984,15 @@ A decoder that handles all four test cases correctly and produces
 output whose CRC-16/ARC matches the entry-header `data_crc` field for
 arbitrary real-world archives can be considered conformant.
 
+## 11. Open questions
+
+- Which StuffIt 1.x releases chose method 3 by default, and for which data, is stated in §1.2 without a primary source.
+
+## Appendix A. Granny Smith implementation notes
+
+peeler implements all of this specification, as the codec library's
+`src/codec/lib/sit3.c`.
+
+## References
+
+1. StuffIt has no published specification. *The Unarchiver* project's wiki, StuffIt format notes.

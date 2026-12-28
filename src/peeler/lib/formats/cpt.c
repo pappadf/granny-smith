@@ -3,7 +3,7 @@
 
 // cpt.c — Compact Pro (.cpt) archive peeler.
 //
-// Format spec: docs/cpt.md
+// Format spec: docs/reference/formats/compact-pro.md
 
 // Ensure strnlen is declared under strict C99 mode.
 #define _POSIX_C_SOURCE 200809L
@@ -13,9 +13,9 @@
 // ============================================================================
 // Constants and Macros
 //
-// cpt.md § 3.1 "Initial Archive Header" — CP_MAGIC / CP_VOLUME_SINGLE.
-// cpt.md § 3.2.3 "Directory Entry — File" — CP_FLAG_RSRC_LZH / CP_FLAG_DATA_LZH / CP_DIR_MARKER.
-// A fork is RLE-coded (cpt.md § 5), and LZH-coded under that when its flag
+// compact-pro.md § 3.1 "Initial Archive Header" — CP_MAGIC / CP_VOLUME_SINGLE.
+// compact-pro.md § 3.2.3 "Directory Entry — File" — CP_FLAG_RSRC_LZH / CP_FLAG_DATA_LZH / CP_DIR_MARKER.
+// A fork is RLE-coded (compact-pro.md § 5), and LZH-coded under that when its flag
 // says so (§ 6): the codec library's CODEC_CPT_RLE over CODEC_CPT_LZH.
 // ============================================================================
 
@@ -26,16 +26,16 @@
 #define CP_FLAG_DATA_LZH 0x0004
 #define CP_DIR_MARKER    0x80
 
-// The directory's total entry count is 16 bits (cpt.md § 3.2.1), so no
+// The directory's total entry count is 16 bits (compact-pro.md § 3.2.1), so no
 // well-formed archive lists more; folder counts that disagree with it can.
 #define CP_MAX_ENTRIES 65535
 
 // ============================================================================
 // CPT directory entry (file)
 //
-// cpt.md § 3.2.3 "Directory Entry — File" — 45-byte metadata block
+// compact-pro.md § 3.2.3 "Directory Entry — File" — 45-byte metadata block
 // per file after the name.  Fields are big-endian.
-// cpt.md § 4.3 "Per-File Data CRC-32" — data_crc is checked as the forks
+// compact-pro.md § 4.3 "Per-File Data CRC-32" — data_crc is checked as the forks
 // decode (cpt_decoder).
 // ============================================================================
 
@@ -96,7 +96,7 @@ static int cp_push_entry(cp_archive_t *ar, const cp_entry_t *e) {
 }
 
 // Concatenate parent and name into dst (max 256).
-// cpt.md § 3.3 "Directory Hierarchy" — paths are reconstructed by
+// compact-pro.md § 3.3 "Directory Hierarchy" — paths are reconstructed by
 // walking the recursive depth-first entry tree and concatenating segments.
 static void cp_join_path(char dst[256], const char *parent, const char *seg, size_t seg_len) {
     size_t dp = 0;
@@ -110,7 +110,7 @@ static void cp_join_path(char dst[256], const char *parent, const char *seg, siz
 }
 
 // Recursively parse directory entries from in-memory archive data.
-// cpt.md § 3.3 "Directory Hierarchy" — a directory entry with subtree
+// compact-pro.md § 3.3 "Directory Hierarchy" — a directory entry with subtree
 // count C is followed by C depth-first entries.  Consumes C+1 entries
 // from the parent's remaining total.
 static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, size_t *cursor, int remaining,
@@ -125,7 +125,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
         if (*cursor >= size)
             return -1;
 
-        // cpt.md § 3.2.2 "Directory Entry — Directory" — high bit of
+        // compact-pro.md § 3.2.2 "Directory Entry — Directory" — high bit of
         // name-length byte marks a directory.
         uint8_t nl_flag = data[*cursor];
         int nlen = nl_flag & 0x7F;
@@ -147,7 +147,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
         cp_join_path(full, parent, seg, cplen);
 
         if (is_dir) {
-            // cpt.md § 3.2.2 — directory entry has 2-byte subtree count
+            // compact-pro.md § 3.2.2 — directory entry has 2-byte subtree count
             if (*cursor + 2 > size)
                 return -1;
             uint16_t child_cnt = codec_be16(data + *cursor);
@@ -166,7 +166,7 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
             continue;
         }
 
-        // cpt.md § 3.2.3 "Directory Entry — File" — 45 bytes of metadata
+        // compact-pro.md § 3.2.3 "Directory Entry — File" — 45 bytes of metadata
         // after the name: volume(1), file_offset(4), type(4), creator(4),
         // create_date(4), mod_date(4), finder_flags(2), data_crc(4),
         // flags(2), rsrc_uncomp(4), data_uncomp(4), rsrc_comp(4),
@@ -220,9 +220,9 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
 }
 
 // Parse the directory at the given offset.
-// cpt.md § 3.2.1 "Second Header" — 4-byte CRC, 2-byte total entry count,
+// compact-pro.md § 3.2.1 "Second Header" — 4-byte CRC, 2-byte total entry count,
 // 1-byte comment length, then the recursive entry tree.  0, -1 when the
-// tree does not parse, or -2 when it does but the directory CRC (cpt.md
+// tree does not parse, or -2 when it does but the directory CRC (compact-pro.md
 // § 4.2: from the entry count to the end of the tree, IEEE CRC-32 with no
 // final XOR) is not the stated one.
 static int cp_parse_directory(cp_archive_t *ar, const uint8_t *data, size_t size, uint32_t dir_off) {
@@ -256,7 +256,7 @@ static bool cp_directory_is_valid(const uint8_t *dir, size_t len) {
 // Operations (Public API) — Detection
 // ============================================================================
 
-// cpt.md § 3.1 "Initial Archive Header" — byte 0 is CP_MAGIC (0x01),
+// compact-pro.md § 3.1 "Initial Archive Header" — byte 0 is CP_MAGIC (0x01),
 // byte 1 is CP_VOLUME_SINGLE (0x01), and bytes 4..7 hold the directory
 // offset, which must be at least 8, no more than 256 MiB and inside an
 // archive of `size` bytes.  Two magic bytes and an offset are weak, so
@@ -311,7 +311,7 @@ static int cpt_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
         *err = make_err("CPT: bad magic (0x%02X 0x%02X)", src[0], src[1]);
         return -1;
     }
-    // cpt.md § 3.1 "Initial Archive Header" — directory offset at bytes 4..7
+    // compact-pro.md § 3.1 "Initial Archive Header" — directory offset at bytes 4..7
     uint32_t dir_off = codec_be32(src + 4);
     if (dir_off < 8 || dir_off > 0x10000000 || (uint64_t)dir_off >= p->size) {
         *err = make_err("CPT: directory offset out of range (%u)", dir_off);
@@ -372,7 +372,7 @@ static int cpt_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
 static codec_dec_t *cpt_decoder(peel_archive_t *a, int i, int fork, peel_err_t **err);
 
 // The CRC-32 of entry `i`'s decoded resource fork, the per-file CRC's first
-// part (cpt.md § 4.3), computed once by decoding the fork.  0, or -1 + *err.
+// part (compact-pro.md § 4.3), computed once by decoding the fork.  0, or -1 + *err.
 static int cpt_rsrc_crc(peel_archive_t *a, int i, uint32_t *crc, peel_err_t **err) {
     cp_archive_t *ar = &((cpt_priv_t *)a->priv)->ar;
     if (!ar->rsrc_crc_known[i]) {
@@ -406,12 +406,12 @@ static codec_dec_t *cpt_decoder(peel_archive_t *a, int i, int fork, peel_err_t *
     cpt_priv_t *priv = a->priv;
     const cp_entry_t *e = &priv->ar.entries[i];
     uint64_t len = peel_source_size(a->src);
-    // Check for encrypted files (cpt.md § 3.2.3 — flag bit 0)
+    // Check for encrypted files (compact-pro.md § 3.2.3 — flag bit 0)
     if (e->flags & CP_FLAG_ENCRYPT) {
         *err = make_err("CPT: file '%s' is encrypted (unsupported)", e->name);
         return NULL;
     }
-    // cpt.md § 3.4 "Fork Data Layout" — resource fork at file_offset,
+    // compact-pro.md § 3.4 "Fork Data Layout" — resource fork at file_offset,
     // data fork at file_offset + rsrc_comp, each checked wrap-safe.
     uint64_t rsrc_offset = e->file_offset;
     if (rsrc_offset > len || e->rsrc_comp > len - rsrc_offset) {
@@ -432,7 +432,7 @@ static codec_dec_t *cpt_decoder(peel_archive_t *a, int i, int fork, peel_err_t *
     // RLE over the packed range, or RLE over LZH over it.  The fork must
     // decode to exactly its declared length: one that runs dry early is
     // refused.  The per-file CRC covers the resource fork then the data
-    // fork (cpt.md § 4.3), so the last non-empty one checks it, the data
+    // fork (compact-pro.md § 4.3), so the last non-empty one checks it, the data
     // fork carrying on from the resource fork's CRC.
     uint64_t off = rsrc ? rsrc_offset : data_offset, comp = rsrc ? e->rsrc_comp : e->data_comp;
     bool lzh = (e->flags & (rsrc ? CP_FLAG_RSRC_LZH : CP_FLAG_DATA_LZH)) != 0;
