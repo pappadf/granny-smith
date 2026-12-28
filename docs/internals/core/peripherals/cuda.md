@@ -7,7 +7,7 @@ Implementation: [src/core/peripherals/cuda.c](../../../../src/core/peripherals/c
 [cuda.h](../../../../src/core/peripherals/cuda.h). Hardware reference:
 [cuda.md](../../../reference/hardware/cuda.md), cited by section below.
 
-## 1. Behavioral, not a core — and why that is a stronger position here
+## 1. Responsibilities & design
 
 The model reproduces the host-visible wire protocol rather than executing the
 68HC05. The usual argument applies (the boot-time surface is small, a core
@@ -27,9 +27,7 @@ transport state, the response header and the reply to an ADB command packet,
 the two auto-poll packets that may wait (`adb_mcu_autopoll_t`) and the
 auto-poll Talk, the send watchdog and the re-presentation of what it reaped,
 the 1-second tick, and the pseudo-commands both answer alike (RdTime, WrTime,
-Rd6805, RdPram, Wr6805, WrPram, APoll, SetAutoPoll, RdAutoRate, PwrDown). The
-engine's state is its own checkpoint block after the chip's, and its events
-(`tick`, `adb_talk`, `sendto`, `resend`) are saved under the chip's node.
+Rd6805, RdPram, Wr6805, WrPram, APoll, SetAutoPoll, RdAutoRate, PwrDown).
 What stays per chip, through `adb_mcu_ops_t`, is the pin handshake — Cuda's
 ByteAck toggle, sync cycle and idle acknowledge — its own pseudo-commands
 (I2C, RdDevList, Wr1SecMode with Mode3Clock, Reset), its rejection table and
@@ -38,7 +36,17 @@ type. The engine also holds the microcontrollers' device selection
 (`adb_autopoll_next`, the IOP ADB Driver ERS's rule), which the IIfx's SWIM
 IOP uses too.
 
-## 2. Transport
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/cuda.c`, `cuda.h` | `cuda_t`: the pin handshake and sync cycle, Cuda's own pseudo-commands, the rejection table and PRAM-page check, the I²C bus, the object class |
+| `src/core/peripherals/adb_mcu_link.c`, `adb_mcu_link.h` | the transport engine shared with Egret (`adb_mcu_t`, `adb_mcu_ops_t`, `adb_mcu_autopoll_t`) |
+| `src/core/peripherals/rtc.c` | the clock and PRAM store the time and PRAM commands reach |
+
+## 3. Behaviour
+
+### 3.1 Transport
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §2.3 for the
 port-B bit map, §3.2 for the line states.)
@@ -56,7 +64,7 @@ The differences from Egret that matter: BYTEACK is a toggle rather than a
 pulse, TIP is active-low where `sysSes` was active-high, and Cuda runs a
 **sync cycle** at init that Egret has no analogue for.
 
-## 3. The three flows
+### 3.2 The three flows
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.3–§3.5 for
 the three flows, §3.6 for the packet formats.)
@@ -79,7 +87,7 @@ and, after a delay, clocks the idle acknowledge. The cycle's documented
 purpose is to silence every asynchronous source (autopoll, RTC, power), so the
 model disables them here.
 
-### 3.1 The delay is load-bearing
+#### 3.2.1 The delay is load-bearing
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.5 and §5 —
 the idle acknowledge is a real byte that must arrive late.)
@@ -105,7 +113,7 @@ before the Cuda Manager exists) legitimately consumes an in-flight byte as its
 idle acknowledge and moves straight on. Any new bus activity — a shift-out, or
 starting a fresh response — therefore cancels whatever push is pending.
 
-## 4. Command surface
+### 3.3 Command surface
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.6 for the
 packet formats, §3.7 for the pseudo-command set, §2.5 for the PRAM.)
@@ -139,7 +147,7 @@ list comes from.
 error code 4 — again from the firmware, which builds its access stub in RAM
 and range-checks the page.
 
-## 5. Interrupt masking
+### 3.4 Interrupt masking
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §4.6.)
 
@@ -148,7 +156,7 @@ MIDI interrupts that live above it. Nothing in the emulator masks on Cuda's
 behalf, so this is satisfied by construction — recorded here because it is the
 kind of thing a future "optimization" would break.
 
-## 6. The I²C bus — pseudo-command `$22`
+### 3.5 The I²C bus — pseudo-command `$22`
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.10.)
 
@@ -178,7 +186,7 @@ answer at `$41`/`$4F`/`$80`/`$C1`. When every probe was acknowledged, a 7500
 claimed a video decoder, and the `'jbtv'` digitizer then bus-errored at
 startup.
 
-## 7. The auto-poll packet queue
+### 3.6 The auto-poll packet queue
 
 An auto-poll packet carries key transitions already taken from the
 device, so it is never thrown away short of a sync or reset. While one is
@@ -191,8 +199,41 @@ packet over the waiting one instead would lose a report: with
 `keyboard.type` running ahead of the polls, a `[B8 0E]` report (Shift up,
 `e` down) would vanish, leaving Shift down and the `e` gone.
 
-## 8. Not modelled
+## 4. Object-model / shell surface
+
+The chip is a `cuda` object, built by the AV Quadras, the boards that use
+`rbv_board.c` with a Cuda, and every PowerPC board. It has no attributes
+or methods; it declares its timers as scheduler events — `adb_talk`,
+`resend`, `sendto` and `tick` are the shared engine's, `push`, `reset` and
+`treqrel` Cuda's own — so they are saved and shown under its node. The ADB
+devices it polls are the shared ADB device nodes ([adb.md](adb.md)).
+
+## 5. Checkpointing
+
+`cuda_checkpoint`/`cuda_load` save the chip's block, and the engine's state
+is its own block after it. At power-on the host side of the handshake goes
+down (`cuda_host_power_cycle`) while the Cuda, battery-powered, keeps its
+state; the self-re-arming tick runs from power-on, and a power cycle leaves
+the running one alone, so a loaded machine's tick is the checkpoint's.
+
+## 6. Testing
+
+- `tests/unit/suites/egret` and `tests/unit/suites/adb` cover the shared
+  transport engine and its auto-poll queue;
+  `tests/unit/suites/vdc` links the real `cuda.c` for the AV's I²C video-in
+  chips.
+- Every Cuda board's boot rows run it: `suite-av`, `suite-pdm`,
+  `suite-tnt`, `suite-tnt-1997` and `suite-gossamer`; `soft-power-off`
+  checks the power-off output PwrDown pulses.
+
+## 7. Known debts
 
 Autopoll uses
 the shared ADB device model rather than reproducing the firmware's polling
 state machine.
+
+## 8. See also
+
+- [cuda.md](../../../reference/hardware/cuda.md) (reference): the chip, cited by section above.
+- [adb.md](adb.md): the shared ADB bus and devices.
+- [rtc.md](rtc.md): the clock and PRAM store.
