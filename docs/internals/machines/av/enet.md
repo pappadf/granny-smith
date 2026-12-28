@@ -9,7 +9,22 @@ and the AAUI port cabled to the emulator's AppleTalk network. Implementation:
 [mace.md](../../../reference/hardware/mace.md) and
 [psc.md](../../../reference/machines/av/psc.md) §4.6.
 
-## Wiring
+## 1. Responsibilities & design
+
+`enet.c` is board glue: it places the shared MACE core on the island, joins it to the PSC's two Ethernet channels and level 3, supplies the station-address PROM and cables the AAUI port to the emulator's AppleTalk network. The MACE itself is [mace.md](../../core/peripherals/mace.md).
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `enet.c` / `enet.h` | the glue, the PROM, the two pump events |
+| `av_enet_connect` | joins the cable ends when the family connects the part |
+| `av_psc_dma_chain_in` (`psc.c`) | the chain-mode receive the pump deposits frames through |
+| `av_psc_enet_touch` (`psc.c`) | the pulse that wakes the pumps |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Wiring
 
 - **Registers.** Island `$1C000`–`$1C1FF`, register *n* at *n* × `$10`.
 - **INTR** drives PSC level 3, bit 0 (`MaceInterrupt`).
@@ -29,8 +44,7 @@ and the AAUI port cabled to the emulator's AppleTalk network. Implementation:
 - **The address PROM.** Eight bytes at `$x1` of each 16-byte group, the
   station address bit-reversed and read backwards from `$51`, XOR of all
   eight `$FF`. The address is 02:00:00:09:07:02 (locally administered).
-  The checksum is checked by `.ENET`'s open before anything else; the old
-  register stub's PROM failed it, so `.ENET` never reached the MACE.
+  `.ENET`'s open checks the checksum before anything else.
 - **The cable.** The MACE transmits into the AppleTalk network's link
   (`mace_attach_wire` with `atalk_conn_ether_link`), and the network's
   frames for this machine come back through the MACE's receive link
@@ -42,7 +56,7 @@ and the AAUI port cabled to the emulator's AppleTalk network. Implementation:
   ([appletalk.md](../../../reference/protocols/appletalk.md), Part I-B;
   `appletalk.h`, "EtherTalk").
 
-## Timing
+### 3.2 Timing
 
 Coarse, and there only so that nothing completes inside the register write
 that started it (`PrimeXmitRS` toggles its next-set offset after the arming
@@ -55,7 +69,11 @@ only while there is work: by the PSC's Ethernet touch pulse
 (`av_psc_enet_touch`: any write to channel 1's or 2's registers) and by the
 core's `rx_ready`/`tx_ready` hooks.
 
-## Reset and checkpoint
+## 4. Object-model / shell surface
+
+`machine.ethernet` is the MACE object, with the core's attributes ([mace.md](../../core/peripherals/mace.md)).
+
+## 5. Checkpointing
 
 The board reset (`av_board_reset`) resets the core (its RESET pin) and drops
 the pending pump events. The MACE's checkpoint block is the core's field
@@ -64,7 +82,7 @@ The AppleTalk side keeps nothing of the Ethernet across a checkpoint
 beyond what every connection keeps: to the restored Mac the server has
 restarted, and the host relearns the guest's station from its next frame.
 
-## Testing
+## 6. Testing
 
 - `tests/integration/av-ethertalk-afp` — 840AV and 660AV, System 7.1:
   Network control panel → EtherTalk Built In (which opens `.ENET`, whose
@@ -74,3 +92,12 @@ restarted, and the host relearns the guest's station from its next frame.
 - `tests/integration/av-mace-regs` — the register map.
 - Unit: `tests/unit/suites/mace` (the core), `tests/unit/suites/psc` (the
   channels), `tests/unit/suites/atalk_link` (EtherTalk).
+
+## 7. Known debts
+
+No host network bridge: the cable reaches the emulator's AppleTalk servers only.
+
+## 8. See also
+
+- [psc.md](psc.md), [av.md](av.md)
+- [core/peripherals/mace.md](../../core/peripherals/mace.md)

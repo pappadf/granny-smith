@@ -1,13 +1,23 @@
-# AV DSP3210 integration (`src/machines/av/dsp.c`)
+# The AV DSP3210 — board integration
 
-The AT&T DSP3210 — the AV family's floating-point DSP — as a live
-auxiliary core.  The generic core lives in `src/core/cpu/dsp3210/`
-(adapted from a validated reference core, see the header of
-`dsp3210.h`); this file binds it to the board. Hardware reference:
-[dsp3210-board.md](../../../reference/machines/av/dsp3210-board.md), cited by
-section below.
+`src/machines/av/dsp.c` binds the AT&T DSP3210, the AV family's floating-point DSP, to the board as a live auxiliary core; the generic core is `src/core/cpu/dsp3210/` ([cores.md](../../core/cpu/cores.md)). Hardware reference: [dsp3210-board.md](../../../reference/machines/av/dsp3210-board.md).
 
-## Execution
+## 1. Responsibilities & design
+
+The DSP runs Apple's real-time kernel out of the ROM on its own core, paced against the 68040 by burst events, with its bus reaching guest physical memory and its reset, doorbell and frame-tick pins wired to the PSC and Singer. Its load is optimistic: it runs external code faster than the hardware does (§3.1).
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `dsp.c` | the glue: bus hooks, reset, BIO0 doorbell, EXT1 pulse, the burst event, the `machine.dsp` node |
+| `step_num`, `step_den`, `carry` | the rational pacing step and its remainder |
+| `av_dsp_ext1_tick`, `AV_DSP_EXT1_PULSE_SLOTS` | the frame-tick pin pulse |
+| `av_dsp_wire` | the core's host pointers, planted at build and after a load |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Execution
 
 Burst events per the cores.md model, with an exact rational step
 (`step_num / step_den`, the profile's `aux_cpus[0].freq` — 66.6667 MHz
@@ -18,7 +28,22 @@ on-chip timer stopped) has no event; wake paths (`reset release, EXT1
 tick, timer`) re-arm at +1 cycle and `cpu_reschedule()`, and restart the
 budget clock: time spent parked is not granted as budget at the wake.
 
-## Board wiring
+**The load is optimistic.** One DSP instruction is always one 4-CKI slot,
+including instructions that fetch, load or store in external memory. On the
+real board a DSP access to DRAM takes 9 CKI for a single read, 11 for a
+multiple read, and 8 or 11 for writes, and DRAM refresh stops while the DSP
+holds the bus ([dsp3210-board.md](../../../reference/machines/av/dsp3210-board.md)
+§3.1). The DSP keeps its code and data in system DRAM beyond its 8 KB
+on chip, so the model runs external code about twice as fast as the
+hardware. The consequence is a lighter load than the real machine's: the
+real-time manager's timeshare measurements come out low, and a task set the
+real machine would refuse for lack of processing time is admitted. Function
+is not affected, and the boot handshake (§3.3) is tuned at this speed. The
+wait states are left out by decision; charging them would be a per-access
+cost in the bus hooks, with the Table 2-3 values as board data beside
+`uncached_read_cycles`.
+
+### 3.2 Board wiring
 
 (Reference: [dsp3210-board.md](../../../reference/machines/av/dsp3210-board.md)
 §3.1 for the bus mastering, §2.5 for the DSP-side addresses, §3.2–§3.5 for
@@ -36,8 +61,7 @@ reset and the interrupt wiring.)
   `$50040000`: that address is only the kernel's hmem heap ceiling
   (kernel data `+$1A8`/`+$1F8`), all FIFO rings live in host RAM via
   `DSPFIFO` records, and anything that lands there is a runaway
-  pointer that should fault (a since-fixed model bug once
-  made it look like a sound-FIFO window).
+  pointer that should fault.
 - **Reset lifecycle** — the PSC's `dspOverRun` ($21C) pulse (`av_psc_dsp`,
   which the family's connect joins to the DSP glue): a bit-0 CLEAR
   write releases the DSP (the power-on release finds the latch already
@@ -57,15 +81,15 @@ reset and the interrupt wiring.)
   the **live pin level** (1 = negated), which the kernel's boot
   calibration gadget and overrun poll both spin on.  The width is load-bearing in
   both directions — it must outlast the gadget's 2-slot spin but expire
-  before its next check ~9 slots later; a 48-slot pulse reproduces the
-  original "period = 11 ticks" calibration failure.  A write to `emr`
+  before its next check ~9 slots later; a 48-slot pulse makes the
+  calibration measure a period of 11 ticks, and the install then fails.  A write to `emr`
   with bit 0 set drops the *latched* EXT1 request without taking it
   (the kernel's `r=emr; emr=r|1; emr=r` pulse); the pin level is not
   affected.
 - **FRMOVRN** — L5 bit 1 is a level view of the sticky `pdspFrameOvr`
   latch: it re-latches until the host clears the $21C bit itself.
 
-## What boot looks like (verified on the 7.1 AV image)
+### 3.3 Boot
 
 (Reference: [dsp3210-board.md](../../../reference/machines/av/dsp3210-board.md)
 §4.2 for the boot bring-up stages, §4.3 for the steady state.)
@@ -79,11 +103,8 @@ EXT1 pulses (`data+$1D0` ≈ `$288B1` timer ticks), and the install
 (`_DSPDispatch $9A`) admits the standard sound team and registers the
 `sdev/'dsp '/appl` "Built-in" output component.  At rest the DSP stays
 **alive** — kernel idle loop awaiting frame ticks, `emr == $8000` —
-with the sound team resident.  (An earlier belief that the init probe
-parks the DSP was an artifact of the broken pin model: with an 11-tick
-measured period the install failed `$F5C8`/`$F5D0` and its *failure
-cleanup* stopped the DSP.)  There is no `$81` timeout on a healthy
-boot.  `suite-av` rows `av-dsp-boot` and `av-dsp-determinism` assert
+with the sound team resident.  There is no `$81` timeout on a healthy
+boot; a failed install (`$F5C8`/`$F5D0`) stops the DSP in its cleanup.  `suite-av` rows `av-dsp-boot` and `av-dsp-determinism` assert
 all of this.
 
 **Uncached reads and the boot handshake.**  The `boot` selector's stage-3
@@ -102,25 +123,7 @@ RAM pages off the read fast path, and the slow path charges the cycles as an
 I/O penalty.  That gives the loop 144 ms on the 840AV and 189 ms on the 660AV;
 measured headless, the kernel answers after 95 ms and 126 ms.
 
-**Known limit — accelerated boot.**  The DSP's budget is per main-CPU
-*cycle* (the step), so under accelerated pacing the 68040 runs more
-instructions against the same DSP pace, and the RTM init's handshake
-with the kernel is lost: at a pinned 4x or 8x the kernel boots (0.5–1.1 M
-DSP instructions) and the host then gives up on it and holds it in reset
-for the rest of the session — no sound output or input.  Reproducible
-headlessly with `machine.scheduler.mode = "accelerated"; machine.scheduler.speed = 4`
-before the boot, and byte-identically on main's scheduler before the
-adaptive-governor work, so it predates it.  In the browser even 2x loses
-it about one boot in three (the kernel runs to exactly 2,199,920
-instructions and is reset — the install's failure cleanup).  The browser
-AV specs that boot accelerated hold real time until the kernel idles
-(`machine.dsp.state` running, `emr` $8000) and accelerate only then.
-Two candidate fixes, neither done: a host-side timeout counted in 68040
-work, or a DSP whose pace should follow the host's (with the risk that
-the frame period it calibrates in timer ticks at boot goes stale when
-the speed moves later).
-
-## Object node
+## 4. Object-model / shell surface
 
 `machine.dsp`: `state` (`reset`/`running`/`idle`/`crashed`), `pc`, `ps`,
 `emr`, `pcw`, `sp` (r21), `evtp` (r22), `instr_count`; methods `step(n)`,
@@ -131,10 +134,40 @@ before)` — the same `{arch, pc, regs, rows, fpu}` map as
 ps, emr, pcw, dauc and ctr, and the DAU accumulators as `fpu.a`.  The web
 Debug view renders it from `capabilities.aux_cpus`.  No `$` aliases.
 
-## Checkpointing
+## 5. Checkpointing
 
 The DSP object's block (`machine.dsp`): the glue's plain-data prefix and
 the core's plain-data blob (`DSP3210_CHECKPOINT_SIZE`, including the 64 KB
 on-chip window); the burst event is in the scheduler's queue, keyed by the
 DSP's path and `"burst"`.  The load plants the core's host pointers again
 (`av_dsp_wire`), which are its own.
+
+## 6. Testing
+
+`suite-av`: `av-dsp-boot` (the kernel boots, calibrates, admits the sound team and idles alive) and `av-dsp-determinism`; the sound rows ([singer.md](singer.md)).
+
+## 7. Known debts
+
+**Accelerated boot.**  The DSP's budget is per main-CPU
+*cycle* (the step), so under accelerated pacing the 68040 runs more
+instructions against the same DSP pace, and the RTM init's handshake
+with the kernel is lost: at a pinned 4x or 8x the kernel boots (0.5–1.1 M
+DSP instructions) and the host then gives up on it and holds it in reset
+for the rest of the session — no sound output or input.  Reproducible
+headlessly with `machine.scheduler.mode = "accelerated"; machine.scheduler.speed = 4`
+before the boot.  In the browser even 2x loses
+it about one boot in three (the kernel runs to exactly 2,199,920
+instructions and is reset — the install's failure cleanup).  The browser
+AV specs that boot accelerated hold real time until the kernel idles
+(`machine.dsp.state` running, `emr` $8000) and accelerate only then.
+Two candidate fixes, neither done: a host-side timeout counted in 68040
+work, or a DSP whose pace should follow the host's (with the risk that
+the frame period it calibrates in timer ticks at boot goes stale when
+the speed moves later).
+
+**External-memory wait states are not charged.** See §3.1.
+
+## 8. See also
+
+- [av.md](av.md), [psc.md](psc.md), [singer.md](singer.md)
+- [core/cpu/cores.md](../../core/cpu/cores.md) — the auxiliary-core model
