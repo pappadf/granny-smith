@@ -1393,20 +1393,11 @@ void via_input_c(via_t *restrict via, int port, int c, bool value) {
 static via_t *via_instance_from(struct object *self) {
     return (via_t *)object_data(self);
 }
-#define VIA_BYTE_GETTER(NAME, ACC)                                                                                     \
-    static value_t via_attr_##NAME(struct object *self, const member_t *m) {                                           \
-        (void)m;                                                                                                       \
-        via_t *via = via_instance_from(self);                                                                          \
-        value_t v = val_uint(1, ACC(via));                                                                             \
-        v.flags |= VFLAG_HEX;                                                                                          \
-        return v;                                                                                                      \
-    }
-
-VIA_BYTE_GETTER(ifr, via_get_ifr)
-VIA_BYTE_GETTER(ier, via_get_ier)
-VIA_BYTE_GETTER(acr, via_get_acr)
-VIA_BYTE_GETTER(pcr, via_get_pcr)
-VIA_BYTE_GETTER(sr, via_get_sr)
+OBJ_BLOCK_GETTER(via_attr_ifr, via_t, via, val_hex(1, via_get_ifr(via)))
+OBJ_BLOCK_GETTER(via_attr_ier, via_t, via, val_hex(1, via_get_ier(via)))
+OBJ_BLOCK_GETTER(via_attr_acr, via_t, via, val_hex(1, via_get_acr(via)))
+OBJ_BLOCK_GETTER(via_attr_pcr, via_t, via, val_hex(1, via_get_pcr(via)))
+OBJ_BLOCK_GETTER(via_attr_sr, via_t, via, val_hex(1, via_get_sr(via)))
 
 static DEF_GETTER(via_attr_freq_factor) {
     via_t *via = via_instance_from(self);

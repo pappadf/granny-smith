@@ -415,19 +415,6 @@ static const irq_controller_ops_t rbv_irq_ops = {
     .ipl = rbv_obj_ipl,
 };
 
-#define RBV_BYTE_ATTR(FIELD)                                                                                           \
-    static value_t rbv_attr_##FIELD(struct object *self, const member_t *m) {                                          \
-        (void)m;                                                                                                       \
-        value_t v = val_uint(1, ((const rbv_t *)object_data(self))->FIELD);                                            \
-        v.flags |= VFLAG_HEX;                                                                                          \
-        return v;                                                                                                      \
-    }
-
-RBV_BYTE_ATTR(slot_pending)
-RBV_BYTE_ATTR(reg_senb)
-RBV_BYTE_ATTR(reg_monp)
-RBV_BYTE_ATTR(reg_datab)
-
 // The variant's display name.
 static const char *rbv_variant_name(rbv_variant_t v) {
     return v == RBV_VARIANT_V8 ? "V8" : v == RBV_VARIANT_V8_IISI ? "V8/IIsi" : "RBV/IIci";
@@ -441,23 +428,23 @@ static const member_t rbv_members[] = {
     IRQ_CONTROLLER_MEMBERS(&rbv_irq_ops){.kind = MK_ATTR,
                                          .name = "variant",
                                          .doc = "RBV silicon variant",
-                                         .attr = {.type = VK_STRING, .get = rbv_attr_variant, .set = NULL}                                    },
+                                         .attr = {.type = VK_STRING, .get = rbv_attr_variant, .set = NULL}                                       },
     {.kind = MK_ATTR,
                                          .name = "slot_pending",
                                          .doc = "Raw slot IRQ requests, active-high (before RvSEnb)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_slot_pending, .set = NULL}},
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(rbv_t, slot_pending), .set = NULL}},
     {.kind = MK_ATTR,
                                          .name = "slot_enable",
                                          .doc = "RvSEnb: which slots may raise RvAnySlot",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_senb, .set = NULL}    },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(rbv_t, reg_senb), .set = NULL}    },
     {.kind = MK_ATTR,
                                          .name = "monp",
                                          .doc = "RvMonP: depth, monitor sense and video bits",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_monp, .set = NULL}    },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(rbv_t, reg_monp), .set = NULL}    },
     {.kind = MK_ATTR,
                                          .name = "datab",
                                          .doc = "RvDataB: latched control bits (cache, soft power, sound path)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_datab, .set = NULL}   },
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(rbv_t, reg_datab), .set = NULL}   },
 };
 
 // The RBV's lifecycle: its register prefix, saved and loaded over it as built.

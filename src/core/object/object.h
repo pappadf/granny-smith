@@ -865,6 +865,16 @@ value_t obj_field_flag_get(struct object *self, const member_t *m);
         OBJ_FIELD_DESC_(block_type, field)                                                                             \
     }
 
+// A read-only getter `fn` whose value is `expr`, an expression over `var`:
+// the object's block as `const block_type *` (NULL when the object has
+// none).  For a value computed from the block (a register assembled from
+// its fields, a mask test); a plain field is an OBJ_*_GET fragment instead.
+#define OBJ_BLOCK_GETTER(fn, block_type, var, expr)                                                                    \
+    static DEF_GETTER(fn) {                                                                                            \
+        const block_type *var = object_data(self);                                                                     \
+        return (expr);                                                                                                 \
+    }
+
 // Whole read-only members over a 16-bit, an 8-bit and a bool field, named
 // after the field, as OBJ_U32_FIELD is for a 32-bit one: the trivial getter
 // a class would otherwise write out (or stamp with a macro of its own).
