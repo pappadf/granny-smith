@@ -3,11 +3,11 @@
 
 // The WebGPU translator resolves the GPU texture of each TMU for every
 // triangle.  Consecutive triangles almost always sample the texture the
-// previous one did (98 % of resolves over Quake's demo, V2G-028), so the
+// previous one did (98 % of resolves over Quake's demo), so the
 // translator remembers each TMU's last resolve and skips the cache scan
 // and the texture-RAM page check while nothing can have changed.  These
 // tests pin when that shortcut may be taken and when it must not be; and
-// likewise for the uniform block every triangle used to rebuild and
+// likewise for the uniform block a triangle would otherwise rebuild and
 // compare (512 bytes; emscripten's memcmp walks them a byte at a time).
 
 #include "voodoo2_gpu.c" // the static resolve and the counters

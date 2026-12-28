@@ -28,7 +28,7 @@
 // buffer is the bottom of Bank A on both the IIci and the IIsi.
 #define BUILTIN_RBV_VRAM_SIZE 0x00100000UL // 1 MB — covers 640×870×8bpp
 
-// Card-kind descriptors — registered in nubus.c's g_card_registry.  One card,
+// Card-kind descriptors — registered in nubus.c's s_card_registry.  One card,
 // two decodes of the monitor sense: "builtin_rbv_video" is the IIci's RBV,
 // "builtin_rbv_iisi_video" the IIsi's, which also takes the 12" RGB.  Each
 // machine names its own in its built-in slot decl.

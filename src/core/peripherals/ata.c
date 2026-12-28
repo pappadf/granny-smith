@@ -24,6 +24,7 @@
 #include "log.h"
 #include "scsi.h"
 #include "system.h"
+#include "vbuf.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -501,12 +502,10 @@ static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
         uint8_t b;
         while (len < ATAPI_RESP_MAX && scsi_pop_data_in_byte(bus, &b)) {
             if (len == cap) {
-                uint32_t ncap = cap ? cap * 2u : 4096u;
-                uint8_t *nr = (uint8_t *)realloc(resp, ncap);
+                uint8_t *nr = (uint8_t *)gs_grow(resp, &cap, (size_t)len + 1, 1, 4096u);
                 if (!nr)
                     break;
                 resp = nr;
-                cap = ncap;
             }
             resp[len++] = b;
         }

@@ -10,6 +10,7 @@
 #include "appletalk.h"
 #include "appletalk_internal.h"
 
+#include <errno.h>
 #include <stdio.h>
 
 int atalk_nbp_publish_host(atalk_nbp_entry_t **entry, const char *object, const char *type, uint8_t socket) {
@@ -28,12 +29,12 @@ int atalk_nbp_rename(atalk_nbp_entry_t **entry, const char *what, const char *na
     }
     err[0] = '\0';
     if (atalk_nbp_name_check(what, name, err, err_len) != 0)
-        return -1;
+        return -EINVAL;
     // Published under the new name first, stored by the caller after: a name
     // another entity holds leaves the service advertised, and named, as it was.
     if (published && atalk_nbp_publish_host(entry, name, type, socket) != 0) {
         snprintf(err, err_len, "the name '%s' is already taken on the network", name);
-        return -1;
+        return -EEXIST;
     }
     return 0;
 }

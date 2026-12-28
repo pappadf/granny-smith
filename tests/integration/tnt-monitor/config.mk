@@ -1,4 +1,4 @@
-# Integration test: the TNT built-in port takes a monitor= pick (#146).
+# Integration test: the TNT built-in port takes a monitor= pick.
 #
 # Control's monitor sense strap was a compile-time constant (the 13"/14"
 # strap), so the ROM only ever selected 640x480 on the 7500/8500.  The

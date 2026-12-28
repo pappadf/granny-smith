@@ -309,7 +309,7 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   await waitForWorkerReady();
   // A device lost earlier in this tab is not offered again: a resumed
   // checkpoint would put its card back on WebGPU and fail the same way
-  // (gpu/gpuLost.ts, #438).
+  // (gpu/gpuLost.ts).
   mailbox.setGpuAvailable(offerGpu(await whenVoodooGpuReady(GPU_ANSWER_TIMEOUT_MS)));
   moduleReady = true;
   startHeartbeatWatch();

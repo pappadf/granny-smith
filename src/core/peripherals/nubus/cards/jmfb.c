@@ -336,7 +336,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     bool substitute = opts->substitute;
     jmfb_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
-        return -1;
+        return -ENOMEM;
     p->card = card;
     p->slot_base = nubus_slot_base(card->slot);
     // VBL IRQ starts masked — bit 1 is active-high disable.  Mac OS's
@@ -348,7 +348,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->display.cpu_mem_size = JMFB_VRAM_SIZE;
     if (!p->vram) {
         free(p);
-        return -1;
+        return -EINVAL;
     }
 
     // Bind the shared chip model to what THIS card's registers act on.  The

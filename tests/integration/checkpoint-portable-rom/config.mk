@@ -1,5 +1,5 @@
 # Integration test: a saved state opened where its ROM is not stored resumes
-# after a reload (E4-12).
+# after a reload.
 #
 # A consolidated checkpoint (Save State, Create Checkpoint) carries the main
 # ROM and every card ROM, so it opens in a browser that holds none of them.

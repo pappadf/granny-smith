@@ -69,7 +69,7 @@ describe('storage', () => {
     expect(doc.startup).toBeNull();
   });
 
-  // S1018-56: the Plus's ROM boots the highest SCSI ID.
+  // The Plus's ROM boots the highest SCSI ID.
   it('a model with no startup record has no startup device or choices', () => {
     const p = profile('plus');
     const doc = mc.addDevice(p, mc.defaultDocument(p), SCSI, 'hd', 4);
@@ -129,7 +129,7 @@ describe('storage', () => {
   });
 
   it('the startup device that moves off a dropped disk names a volume Start up from offers', () => {
-    // E7-08: a G3 with its default SCSI disk left empty and a disk on the
+    // A G3 with its default SCSI disk left empty and a disk on the
     // ATA bus.  The startup device moves to the ATA disk; with its volumes
     // known it must name one, or the menu selects nothing and Open Firmware
     // boots no partition.
@@ -172,7 +172,7 @@ describe('storage', () => {
     expect(doc.startup).toBeNull();
   });
 
-  // E4-13: the disk left without an image is still a bay of the running
+  // The disk left without an image is still a bay of the running
   // machine, to mount into; only the startup record moves off it.
   it('Start keeps a hard disk with no image as an empty bay, not the startup disk', () => {
     const p = profile('plus');
@@ -335,7 +335,7 @@ describe('a PCI card that brings its own SCSI bus', () => {
   });
 });
 
-// E1-20: a drive menu offers only images of its bus's kind.
+// A drive menu offers only images of its bus's kind.
 describe('diskSuitsBus', () => {
   it('keeps ProFile images at the ProFile port and Mac disks off it', () => {
     // The ProFile port's blanks are 'profile'; a SCSI or ATA bus's are 'hd'.

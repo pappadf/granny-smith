@@ -167,7 +167,7 @@ describe('URL configuration parameters', () => {
     ).toEqual({ bay: 'machine.board.grackle.heathrow.ata.channel[0].device[0]', partition: 3 });
   });
 
-  // S1018-56: the Plus's ROM boots the highest SCSI ID; it has no setting.
+  // The Plus's ROM boots the highest SCSI ID; it has no setting.
   it('startup= on a model with no startup device setting is reported and left out', () => {
     expect(apply('plus', 'startup=machine.scsi.bus.device[0]')).toEqual({
       config: null,

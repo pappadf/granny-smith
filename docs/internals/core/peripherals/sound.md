@@ -7,8 +7,8 @@ emulator's current WebAudio implementation. It focuses on the **AudioWorklet pat
 The platform boundary is a single parameterized stream shared by all machines —
 `platform_audio_open` / `platform_audio_push` / `platform_audio_set_rate`,
 carrying interleaved **int16** frames (mono or stereo) at a runtime-settable
-source rate — fronted core-side by `audio_out.c`, which also hosts the
-deterministic capture sink for golden-WAV tests (§4a). The Plus PWM path
+source rate — fronted core-side by `src/core/peripherals/audio_out.c`, which also hosts the
+deterministic capture sink for golden-WAV tests (§3.5). The Plus PWM path
 described here and the ASC producer (`asc.c`'s sample-rate drain
 event renders FIFO/wavetable frames, batches them, and pushes with the
 board's speaker mix — SE/30 sums both channels, IIx/IIcx/IIci/IIsi take
@@ -21,47 +21,44 @@ RvSndIRQ flag (bit 4), and the IIfx routes it to OSS interrupt
 source 8 (OSSIntSound). So every supported Mac model
 boots with its chime through this one pipeline.
 
-### The ASC producer
 
-- **Rate.** `ascClockRate` 0 is C16M ÷ 704 = 15,667,200 / 704 =
-  22,254.545 Hz exactly; 2 and 3 are 22,050 and 44,100 Hz. Each rate is a
-  ratio *num* / *den*: the drain event waits ⌊*f* · *den* / *num*⌋ CPU
-  cycles for a CPU clock of *f* Hz and carries the remainder
-  (`period_frac`, in 1/*num* cycles, reset on a rate switch), so the mean
-  period is exact. Each event is dated from the cycle the previous one was
-  due at (`scheduler_event_deadline`), so the dispatch's overshoot does not
-  add to the period. The host stream and a WAV header carry the
-  whole-hertz figure (22,255).
-- **Idle batching.** While the chip runs in FIFO mode with both FIFOs empty
-  and no half-empty latch armed (the EASC: both channels starved), every
-  sample repeats the last one and no status changes. The producer then
-  schedules one event for the frames up to the next full push batch instead
-  of one per sample. A guest write inside such a batch first produces the
-  samples whose times have passed and re-arms the next one at its own time
-  (`asc_catch_up`), so the frames pushed, and when, are the per-sample ones;
-  only the number of scheduler events changes.
-- **EASC.** The Quadra 700/900/950 build the chip as the Enhanced ASC
-  (`asc_params_t.easc`, VERSION `$B0`): no wavetable mode (modes 2 and 3 do
-  not run the chip), a fixed 44.1 kHz output, per-channel FIFO control
-  blocks at `$F00`/`$F20` (pointers, SRC time increment, left/right scale
-  factors in 1.7 fixed point, FIFO control, interrupt mask) and CD-XA
-  coefficients at `$F10`/`$F30`. Per output sample each channel reads an
-  input sample — a FIFO byte or a CD-XA 8/4/2-bit decoded one (a parameter
-  byte, then 28 samples, low bits first, shifted by the range and added to
-  the filter's prediction) — directly, or through the SRC (a 12-point
-  Blackman-windowed sinc, Q14 taps at 64 phases, linearly interpolated); a
-  channel whose FIFO is empty repeats its last value. The two channels are
-  summed per side through their scale factors. FIFO status (`$804`) reports
-  levels and is not cleared by a read; the interrupt is level-sensitive:
-  asserted while the chip runs and an unmasked channel is less than half
-  full (channel A recording: more than half full). Record mode fills FIFO A
-  at the ADC clock (1,015 or 2,030 crystal clocks a sample); no ADC is
-  connected, so it records mid-scale. The ROM's boot chime is CD-XA 4:1
-  through the SRC.
 
----
+## 1. Responsibilities & design
 
-## 1. Macintosh Plus Sound Hardware (Summary)
+The emulator streams audio through an AudioWorklet pull model reading an int16 frame ring in the shared wasm heap, which the emulation thread fills directly. Key mechanisms:
+
+* **Fixed latency target** (~83ms, ≈5 Plus VBLs of source frames).
+* **PI micro rate trim** (±2000 ppm) keeps ring depth stable despite emulator speed variations.
+* **Silence-aware depth trim** by the worklet prevents latency accumulation when the emulator runs fast during silence.
+* **Always-write discipline** ensures stream continuity — silent buffers are never skipped at the push point, preventing glitches at silence-to-sound transitions.
+* **Single-writer discipline** — push side owns `write_idx`, worklet owns `read_idx` — eliminates cross-thread races.
+
+Linear interpolation plus a one-pole LPF provide basic quality at low CPU cost.
+
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/audio_out.c`, `audio_out.h` | the core side of the shared host stream: `platform_audio_open`/`_push`/`_set_rate`, the volume helpers, the deterministic capture sink |
+| `src/core/peripherals/sound_surface.c`, `sound_surface.h` | the `machine.sound` surface every engine claims |
+| `src/core/peripherals/sound.c`, `sound.h` | `sound_t`, the Macintosh Plus PWM engine |
+| `src/core/peripherals/asc.c`, `asc.h` | the ASC and the EASC (§3.15) |
+| `app/web2/src/audio/` | the AudioWorklet consumer and the ring |
+
+### 2.1 Glossary
+
+* **VBL (Vertical Blank / Vertical Retrace)**: Interval between screen refreshes; synchronizes sound buffer stepping on the Mac Plus.
+* **Underrun**: No audio scheduled at the time it needs to play, causing a gap.
+* **Drift**: Long-term divergence between emulated sample clock and wall-clock due to mismatched frame rates.
+* **PI Controller**: Proportional-Integral feedback loop used for micro rate trim.
+* **Silence Depth Trim**: Worklet-side mechanism to discard excess silent data from the ring buffer during sustained silence, preventing latency accumulation.
+* **Single-Writer Discipline**: Design principle ensuring each shared state slot is written by only one thread/context.
+
+
+## 3. Behaviour
+
+### 3.1 Macintosh Plus Sound Hardware (Summary)
 
 References: 
 - [1] Guide to the Macintosh Family Hardware (Second Edition)
@@ -92,9 +89,8 @@ Implications for emulation:
 * Each vertical blank (VBL) must yield exactly **370 samples** to maintain the historically accurate rate.
 * If the emulated VBL cadence drifts from the host display / scheduling cadence, long‑term sample *rate* mismatch appears (even if short‑term buffering hides it) and manifests as recurring underruns or time drift.
 
----
 
-## 2. Sample Production in the Emulator
+### 3.2 Sample Production in the Emulator
 
 Functions: `sound_vbl(sound_t* sound)` and the `pwm_scan` event chain (`sound_scan_batch`) in `src/core/peripherals/sound.c`.
 
@@ -114,22 +110,21 @@ Per emulated VBL:
     e03e5bea  30bc  MOVE.W    #$5A,(A0)
     ```
    - Sound data is in big-endian 16-bit words; high (even address) byte contains the sound sample, low (odd address) byte contains disk-speed information.
-2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n)` → `platform_audio_push`; each frame goes through the 3-bit volume first (`audio_volume_apply`, §4a). With sound disabled the event chain is parked: nothing is read or emitted, and no event runs. The hardware's scan keeps moving, and its position is a function of the time since the VBL anchor, so when sound is enabled mid-frame the chain restarts at word `(now − anchor) / 352 + 1` of the frame against the anchored slot; past the frame's last word it waits for the next VBL. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
+2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n)` → `platform_audio_push`; each frame goes through the 3-bit volume first (`audio_volume_apply`, §3.5). With sound disabled the event chain is parked: nothing is read or emitted, and no event runs. The hardware's scan keeps moving, and its position is a function of the time since the VBL anchor, so when sound is enabled mid-frame the chain restarts at word `(now − anchor) / 352 + 1` of the frame against the anchored slot; past the frame's last word it waits for the next VBL. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
 
 Note: On cold boot the emulator initializes the mixer volume to 4 (a reasonable audible level) so the boot chime is audible even before the guest sets the VIA volume register.
 
----
 
-## 3. Data Flow Overview
+### 3.3 Data Flow Overview
 
-### 3.1 Current (AudioWorklet + SharedArrayBuffer ring)
+#### 3.3.1 Current (AudioWorklet + SharedArrayBuffer ring)
 
 ```
 pwm_scan event chain (sound_scan_batch)          (C)
   -> audio_out_push(frames, n)                  (C, core — capture-sink tap)
     -> platform_audio_push()                    (C, platform boundary, emulation thread)
         - Detects silence (all samples equal)
-        - memcpy of the int16 frames into the shared ring (g_aring)
+        - memcpy of the int16 frames into the shared ring (s_aring)
         - Release-store of write_idx; counts silent_frames;
           bumps push_seq
 
@@ -154,7 +149,7 @@ executes per render quantum (~128 frames @ output rate):
 
 Ring buffer semantics:
 * Capacity: 65,536 frames (power-of-two), interleaved int16, in static storage
-  in the wasm heap (`g_aring`, `em_audio.c`), behind a control block whose
+  in the wasm heap (`s_aring`, `em_audio.c`), behind a control block whose
   layout `em_shm_layout.h` fixes for both sides.
 * Indices are free-running frame counts; depth (source domain):
   `(write_idx - read_idx)`, the slot an index names is `idx & mask`.
@@ -171,9 +166,8 @@ Only the worklet whose id is in the ring's `owner` word consumes, so a
 retired worklet cannot touch `read_idx`. Earlier designs where several
 parties wrote the read index caused audible glitches.
 
----
 
-## 4. WebAudio Integration (Current Worklet Implementation)
+### 3.4 WebAudio Integration (Current Worklet Implementation)
 
 Implemented in `src/platform/wasm/em_audio.c` (compiled into `build/main.mjs`); the worklet processor is web2's `app/web2/src/audio/gsAudio.worklet.ts`, a thin shell around `AudioRingConsumer` (`audioRing.ts`, unit-tested there), which the page bundles and hands over as `Module.gsAudioWorkletUrl`. The *control plane* is proxied to the main thread (AudioContext / AudioWorklet are main-thread-only under `PROXY_TO_PTHREAD`); the *data plane* is not:
 
@@ -205,7 +199,7 @@ Implemented in `src/platform/wasm/em_audio.c` (compiled into `build/main.mjs`); 
 
 Autoplay unlock: Modern browsers (especially Safari) start `AudioContext` in a suspended state until a user gesture. The audio code resumes the context on the page's first pointer or key gesture (and opportunistically when it creates the node).
 
-## 4a. Platform Audio API & Deterministic Capture
+### 3.5 Platform Audio API & Deterministic Capture
 
 Every engine pushes through `audio_out_push`, metered by `audio_meter_push`
 (the frame count and peak `machine.sound` reports); the 68K engines (Plus
@@ -217,59 +211,7 @@ codec machines their attenuation ladder — so a capture or a recording gets
 louder or quieter with the guest's volume, and the host plays the frames as
 they come.
 
-### The `machine.sound` surface
-
-`sound_surface.c` makes the one `machine.sound` node every engine presents:
-the engine fills a `sound_surface_t` of callbacks (sample rate, volume, mute,
-output and input enables, frames, peak, overruns, and the setters it
-supports), and `sound_object_new_as` makes the node with the engine's class
-(`pwm_sound`, `asc`, `psc_sound`, `amic_sound`, `davbus`, or the generic
-`sound`), with the capture child (`sound.capture`) and `sound.match`.
-Chip-register detail that only one engine has hangs off a child of its own
-(`machine.sound.asc`), not on the shared node.
-
-
-The platform boundary (`src/platform/*/platform.h`) is three functions, shared
-by every machine:
-
-```c
-void platform_audio_open(uint32_t src_rate_hz, int channels /*1|2*/);
-void platform_audio_push(const int16_t *frames, int nframes);
-void platform_audio_set_rate(uint32_t src_rate_hz);   // e.g. ascClockRate
-```
-
-Producers do not call these directly — they go through `audio_out.c`
-(`audio_out_open/push/set_rate`), a thin core-side front that forwards to the
-platform sink and hosts the **capture sink** for deterministic audio testing
-(the audio analog of the `machine.screen.match` screenshot machinery):
-
-* `machine.sound.capture.start` / `machine.sound.capture.stop [file.wav]` —
-  record the producer output **at guest rate** (pre-resampling, the guest's
-  volume applied)
-  between two points in a test script; bounded by instruction budgets, hence
-  bit-reproducible on every host and in CI.
-* `machine.sound.match <golden>.wav` — sample-exact comparison (PCM int16 WAV;
-  channels + rate must match, zero tolerance on sample data). On mismatch it
-  reports the first divergent sample index (and its timestamp) and writes the
-  capture next to the golden as `<golden>.actual.wav` so it can be auditioned
-  and diffed.
-
-Goldens are regenerated by passing a path to `capture.stop` (then auditioned
-once before committing); see `tests/integration/suite-plus/` (the `plus-beep` row).
-
-In headless builds the `platform_audio_*` functions are no-op stubs — the
-capture sink sits ahead of the platform boundary, so headless tests exercise
-the exact frames the browser worklet would receive.
-
-A second sink sits beside the capture: `audio_out_set_record_sink` installs
-the screen recorder's while a recording runs, and every push reaches it with
-the stream's channel count and rate; the recorder places the samples on
-emulated time
-([record.md](../record/record.md) §3.4).
-
----
-
-## 5. Resampling & Filtering
+### 3.6 Resampling & Filtering
 
 We must convert from source rate ≈ 22,254.5 Hz to the AudioContext output rate (commonly 44,100 or 48,000 Hz). Current method: **linear interpolation**.
 
@@ -297,17 +239,16 @@ Properties (worklet path):
   toward zero), and the Plus's beep at volume 7 peaked at 1.08 before the
   headroom.
 
----
 
-## 6. Buffering & Latency Strategy
+### 3.7 Buffering & Latency Strategy
 
 Policy: **target latency = 5 VBLs ≈ 1850 source samples ≈ 83 ms** by default; the page may set `Module.gsAudioTargetLatency` (0.02–0.25 s), which web2 takes from its `?audio_latency=<ms>` URL parameter.
 
-### 6.1 Start Gate
+#### 3.7.1 Start Gate
 
 The processor outputs silence until ring depth ≥ targetFrames, then flips `started=true`. This prevents early thin playback with insufficient buffering. Two refinements: a stream that has evidently ended short of the target (data pending but no push for 12 quanta, ~32 ms) opens the gate anyway, so sounds shorter than the cushion still play; and when the ring runs dry the gate re-arms, so every sound — not only the first after page load — starts with the cushion.
 
-### 6.2 Micro Rate Trim (PI Controller)
+#### 3.7.2 Micro Rate Trim (PI Controller)
 
 A proportional-integral controller adjusts the resampling step to keep ring depth hovering at the target:
 
@@ -321,7 +262,7 @@ stepAdj = baseStep * (1 + adj)
 
 Parameters: `Kp = 0.005`, `Ki = 0.001`, clamp ±0.002 (±2000 ppm). The wider ±2000 ppm window (vs the earlier ±500 ppm) allows the worklet to compensate for up to ~0.2% speed mismatch between the emulator and real-time, which is common in practice.
 
-### 6.3 Silence-Aware Depth Trim
+#### 3.7.3 Silence-Aware Depth Trim
 
 **Problem**: When the emulator runs faster than real-time, it produces more VBLs (and thus more audio buffers) than real time elapses. During silence, this excess accumulates in the ring buffer. When real sound eventually arrives, it sits behind a wall of silence and plays with noticeable delay.
 
@@ -335,31 +276,28 @@ Parameters: `Kp = 0.005`, `Ki = 0.001`, clamp ±0.002 (±2000 ppm). The wider ±
 
 **Why always write (never skip)**: Earlier designs skipped silent buffers on the push side. This created gaps in the sample stream, causing the worklet's LPF and resampler state to lose continuity. The result was clicks/hiccups at silence-to-sound transitions (e.g., the boot beep).
 
----
 
-## 7. Underrun Detection & Recovery
+### 3.8 Underrun Detection & Recovery
 
 Worklet logic:
 * Underrun condition: `have < 2` source samples available during the output loop.
 * On underrun: increment the consumer's `underruns` counter and output zero for that output frame.
 * All underruns are counted equally — there is no longer a distinction between "silent" and "non-silent" underruns.
 
----
 
-## 8. Drift Between Host VBL and Macintosh VBL
+### 3.9 Drift Between Host VBL and Macintosh VBL
 
 Potential mismatch:
 * Host display timer (e.g. 59.94 Hz, 59 Hz, or 60.00 Hz) vs required 60.147 Hz.
 * If host provides fewer VBL ticks per second than needed, raw sample production runs *slow* relative to real Macintosh time → cumulative deficit.
-* The micro rate trim (§6.2) compensates for up to ±0.2% mismatch. Beyond that, the ring gradually drains or fills.
+* The micro rate trim (§3.7.2) compensates for up to ±0.2% mismatch. Beyond that, the ring gradually drains or fills.
 
 Additional protection:
-* If the emulator runs *fast* during silence: the depth trim (§6.3) prevents unbounded latency growth.
+* If the emulator runs *fast* during silence: the depth trim (§3.7.3) prevents unbounded latency growth.
 * If the emulator runs *fast* during active audio: the ring overfills; the producer overwrites the oldest frames, and the worklet, finding more than a ring's worth outstanding, resyncs to the target depth behind the newest. The rate trim also speeds up consumption, and the worklet's fill report (`fill_pm`) is the accelerated-mode governor's back-pressure signal.
 
----
 
-## 9. Silence Handling
+### 3.10 Silence Handling
 
 * Detection: All samples in a chunk are identical (any DC level) → classified as silent.
 * All chunks (silent or not) are always written to the ring buffer. This maintains continuous sample flow for the worklet's resampler and LPF.
@@ -369,11 +307,10 @@ Additional protection:
   - Read by the worklet to decide whether depth trimming is safe.
 * The worklet trims only when that count is at least the ring's current depth, so the entire ring content is silence before trimming, whatever the push size.
 
----
 
-## 10. Volume Handling
+### 3.11 Volume Handling
 
-* The engines apply the guest's volume before the push (§4a): the Plus PWM
+* The engines apply the guest's volume before the push (§3.5): the Plus PWM
   and the ASC multiply each frame by *v* / 7 (`audio_volume_apply`), the
   codec machines apply their 1.5 dB attenuation ladder. The frames in the
   ring, a capture and a recording all carry it.
@@ -381,9 +318,8 @@ Additional protection:
   the first render quantum of a stream (`gainStep = (target - current) /
   frames`).
 
----
 
-## 11. Logging & Diagnostics
+### 3.12 Logging & Diagnostics
 
 Worklet path currently has minimal logging (can be expanded):
 * Node creation: `[audio] worklet open rate=...Hz ch=... targetLatency=83.0ms (SAB ring)`.
@@ -392,47 +328,8 @@ Worklet path currently has minimal logging (can be expanded):
   the worklet publishes the fill level (`fill_pm`, per mille of the target
   depth) every 32 quanta.
 
----
 
-## 12. Current Limitations
-
-| Area | Current Approach | Limitation |
-|------|------------------|-----------|
-| Resampling | Linear + micro step trim | Modest HF loss vs polyphase |
-| Scheduling | AudioWorklet pull (SharedArrayBuffer ring) | Page needs COOP/COEP (SharedArrayBuffer, pthreads) |
-| Latency | 5 VBL (~83 ms) by default, page-settable | Not dynamically lowered under perfect conditions |
-| Jitter Resilience | Rate trim + silence depth trim | Non-silent starvation still audible gap |
-| Drift Correction | PI rate trim ±2000 ppm | ~0.2% max; larger drifts cause underrun/overflow |
-| Filtering | One-pole LPF @ ~8 kHz | Not brick-wall; still PWM residue |
-| Volume Curve | Linear 0–1 | Not perceptually uniform |
-| Threading | Worklet | Adds complexity vs simple main-thread fallback |
-
----
-
-## 13. Planned / Potential Improvements
-
-1. **Enhanced Diagnostics**: Periodic depth / underrun / ppm adjustment logs.
-2. **Dynamic Target Latency**: tightening the (page-settable) target when the stream is stable.
-3. **Better Resampler**: Polyphase FIR or windowed sinc for cleaner HF; optional toggle.
-4. **Perceptual Volume Curve**: dB-ish mapping (e.g. approximate -30 dB to 0 dB across 0–7).
-5. **Multi-Stage Filtering**: Higher order low-pass or noise shaping to tame PWM spectral edges.
-6. **Fallback Auto-Select**: Detect absence of SAB and transparently revert to a main-thread scheduler.
-
----
-
-## 14. Troubleshooting Quick Reference
-
-| Symptom | Likely Cause | Mitigation |
-|---------|--------------|-----------|
-| No sound at boot | AudioContext suspended (no user gesture) | Click/press key before or during boot |
-| Frequent early underruns then stabilize | Startup before buffer primed | Normal; start gate handles this |
-| Repeating underruns during active sound | Ring draining; host too slow | Rate trim should compensate up to ±0.2% |
-| Sound increasingly delayed over time | Silence accumulating in ring | Verify silence depth trim is active (`silent_frames` counting up during silence) |
-| Click/hiccup at silence-to-sound transitions | Stream discontinuity | Ensure all buffers are written (never skipped) |
-
----
-
-## 15. Security / Cross-Origin Considerations
+### 3.13 Security / Cross-Origin Considerations
 
 The audio data path is a SharedArrayBuffer (the wasm heap under `-pthread`), and the emulator runs with pthreads (`PROXY_TO_PTHREAD`); both require cross-origin isolation (COOP/COEP) for the page as a whole. Use the integrated dev server which sets these headers:
 
@@ -440,22 +337,10 @@ The audio data path is a SharedArrayBuffer (the wasm heap under `-pthread`), and
 
 Autoplay policies: A user gesture is required to start audio in many browsers. Use the Run button or press a key/click inside the page; the UI resumes the `AudioContext` automatically on first gesture.
 
-Testing: headless golden-WAV capture tests (§4a) exercise the producer path deterministically; see `tests/integration/suite-plus/` (the `plus-beep` row).
+Testing: headless golden-WAV capture tests (§3.5) exercise the producer path deterministically; see `tests/integration/suite-plus/` (the `plus-beep` row).
 
----
 
-## 16. Glossary
-
-* **VBL (Vertical Blank / Vertical Retrace)**: Interval between screen refreshes; synchronizes sound buffer stepping on the Mac Plus.
-* **Underrun**: No audio scheduled at the time it needs to play, causing a gap.
-* **Drift**: Long-term divergence between emulated sample clock and wall-clock due to mismatched frame rates.
-* **PI Controller**: Proportional-Integral feedback loop used for micro rate trim.
-* **Silence Depth Trim**: Worklet-side mechanism to discard excess silent data from the ring buffer during sustained silence, preventing latency accumulation.
-* **Single-Writer Discipline**: Design principle ensuring each shared state slot is written by only one thread/context.
-
----
-
-## 17. High-Level Pseudocode (Current Implementation)
+### 3.14 High-Level Pseudocode (Current Implementation)
 
 ```pseudo
 === Push side (platform_audio_push, emulation thread) ===
@@ -502,23 +387,102 @@ Testing: headless golden-WAV capture tests (§4a) exercise the producer path det
   store read_idx = r
 ```
 
----
 
-## 18. Summary
+### 3.15 The ASC producer
 
-The emulator streams audio through an AudioWorklet pull model reading an int16 frame ring in the shared wasm heap, which the emulation thread fills directly. Key mechanisms:
+- **Power-on state.** The model comes up with `ascMode` 0 (off) and
+  `ascClockRate` 0. The 1986 specification gives FIFO mode and, for chip
+  version 0, 44.1 kHz instead; no shipped ROM can tell, since each writes
+  both before reading them ([asc.md](../../../reference/hardware/asc.md)
+  §13.1). A FIFO-only block runs FIFO mode from power-on, and the EASC
+  reads clock rate 3 (44.1 kHz).
+- **Rate.** `ascClockRate` 0 is C16M ÷ 704 = 15,667,200 / 704 =
+  22,254.545 Hz exactly; 2 and 3 are 22,050 and 44,100 Hz. Each rate is a
+  ratio *num* / *den*: the drain event waits ⌊*f* · *den* / *num*⌋ CPU
+  cycles for a CPU clock of *f* Hz and carries the remainder
+  (`period_frac`, in 1/*num* cycles, reset on a rate switch), so the mean
+  period is exact. Each event is dated from the cycle the previous one was
+  due at (`scheduler_event_deadline`), so the dispatch's overshoot does not
+  add to the period. The host stream and a WAV header carry the
+  whole-hertz figure (22,255).
+- **Idle batching.** While the chip runs in FIFO mode with both FIFOs empty
+  and no half-empty latch armed (the EASC: both channels starved), every
+  sample repeats the last one and no status changes. The producer then
+  schedules one event for the frames up to the next full push batch instead
+  of one per sample. A guest write inside such a batch first produces the
+  samples whose times have passed and re-arms the next one at its own time
+  (`asc_catch_up`), so the frames pushed, and when, are the per-sample ones;
+  only the number of scheduler events changes.
+- **EASC.** The Quadra 700/900/950 build the chip as the Enhanced ASC
+  (`asc_params_t.easc`, VERSION `$B0`): no wavetable mode (modes 2 and 3 do
+  not run the chip), a fixed 44.1 kHz output, per-channel FIFO control
+  blocks at `$F00`/`$F20` (pointers, SRC time increment, left/right scale
+  factors in 1.7 fixed point, FIFO control, interrupt mask) and CD-XA
+  coefficients at `$F10`/`$F30`. Per output sample each channel reads an
+  input sample — a FIFO byte or a CD-XA 8/4/2-bit decoded one (a parameter
+  byte, then 28 samples, low bits first, shifted by the range and added to
+  the filter's prediction) — directly, or through the SRC (a 12-point
+  Blackman-windowed sinc, Q14 taps at 64 phases, linearly interpolated); a
+  channel whose FIFO is empty repeats its last value. The two channels are
+  summed per side through their scale factors. FIFO status (`$804`) reports
+  levels and is not cleared by a read; the interrupt is level-sensitive:
+  asserted while the chip runs and an unmasked channel is less than half
+  full (channel A recording: more than half full). Record mode fills FIFO A
+  at the ADC clock (1,015 or 2,030 crystal clocks a sample); no ADC is
+  connected, so it records mid-scale. The ROM's boot chime is CD-XA 4:1
+  through the SRC.
 
-* **Fixed latency target** (~83ms, ≈5 Plus VBLs of source frames).
-* **PI micro rate trim** (±2000 ppm) keeps ring depth stable despite emulator speed variations.
-* **Silence-aware depth trim** by the worklet prevents latency accumulation when the emulator runs fast during silence.
-* **Always-write discipline** ensures stream continuity — silent buffers are never skipped at the push point, preventing glitches at silence-to-sound transitions.
-* **Single-writer discipline** — push side owns `write_idx`, worklet owns `read_idx` — eliminates cross-thread races.
+## 4. Object-model / shell surface
 
-Linear interpolation plus a one-pole LPF provide basic quality at low CPU cost.
+`sound_surface.c` makes the one `machine.sound` node every engine presents:
+the engine fills a `sound_surface_t` of callbacks (sample rate, volume, mute,
+output and input enables, frames, peak, overruns, and the setters it
+supports), and `sound_object_new_as` makes the node with the engine's class
+(`pwm_sound`, `asc`, `psc_sound`, `amic_sound`, `davbus`, or the generic
+`sound`), with the capture child (`sound.capture`) and `sound.match`.
+Chip-register detail that only one engine has hangs off a child of its own
+(`machine.sound.asc`), not on the shared node.
 
----
+The platform boundary (`src/platform/*/platform.h`) is three functions, shared
+by every machine:
 
-## 19. Checkpointing & State Persistence
+```c
+void platform_audio_open(uint32_t src_rate_hz, int channels /*1|2*/);
+void platform_audio_push(const int16_t *frames, int nframes);
+void platform_audio_set_rate(uint32_t src_rate_hz);   // e.g. ascClockRate
+```
+
+Producers do not call these directly — they go through `audio_out.c`
+(`audio_out_open/push/set_rate`), a thin core-side front that forwards to the
+platform sink and hosts the **capture sink** for deterministic audio testing
+(the audio analog of the `machine.screen.match` screenshot machinery):
+
+* `machine.sound.capture.start` / `machine.sound.capture.stop [file.wav]` —
+  record the producer output **at guest rate** (pre-resampling, the guest's
+  volume applied)
+  between two points in a test script; bounded by instruction budgets, hence
+  bit-reproducible on every host and in CI.
+* `machine.sound.match <golden>.wav` — sample-exact comparison (PCM int16 WAV;
+  channels + rate must match, zero tolerance on sample data). On mismatch it
+  reports the first divergent sample index (and its timestamp) and writes the
+  capture next to the golden as `<golden>.actual.wav` so it can be auditioned
+  and diffed.
+
+Goldens are regenerated by passing a path to `capture.stop` (then auditioned
+once before committing); see `tests/integration/suite-plus/` (the `plus-beep` row).
+
+In headless builds the `platform_audio_*` functions are no-op stubs — the
+capture sink sits ahead of the platform boundary, so headless tests exercise
+the exact frames the browser worklet would receive.
+
+A second sink sits beside the capture: `audio_out_set_record_sink` installs
+the screen recorder's while a recording runs, and every push reaches it with
+the stream's channel count and rate; the recorder places the samples on
+emulated time
+([record.md](../record/record.md) §3.4).
+
+
+## 5. Checkpointing
 
 The sound subsystem supports state checkpointing for save/restore functionality:
 
@@ -536,6 +500,57 @@ Design rationale:
 * Buffer contents live in emulated RAM and are handled by `memory_map_checkpoint`.
 * Only sound-specific state (volume/enabled) needs explicit serialization.
 
----
 
 For questions or to propose changes, open an issue or extend this document with new experiments, depth traces, or quality metrics.
+
+## 6. Testing
+
+- `tests/unit/suites/asc` and `audio_wav` cover the ASC and the WAV
+  capture; `audio_in` the input side.
+- The golden-WAV rows capture the producers deterministically: the
+  `plus-beep` row of `suite-plus`, `sound-frames`, `recorder-audio`,
+  `av-sound-roundtrip`, and the boot chimes the suites assert.
+
+## 7. Known debts
+
+### 7.1 Current Limitations
+
+| Area | Current Approach | Limitation |
+|------|------------------|-----------|
+| Resampling | Linear + micro step trim | Modest HF loss vs polyphase |
+| Scheduling | AudioWorklet pull (SharedArrayBuffer ring) | Page needs COOP/COEP (SharedArrayBuffer, pthreads) |
+| Latency | 5 VBL (~83 ms) by default, page-settable | Not dynamically lowered under perfect conditions |
+| Jitter Resilience | Rate trim + silence depth trim | Non-silent starvation still audible gap |
+| Drift Correction | PI rate trim ±2000 ppm | ~0.2% max; larger drifts cause underrun/overflow |
+| Filtering | One-pole LPF @ ~8 kHz | Not brick-wall; still PWM residue |
+| Volume Curve | Linear 0–1 | Not perceptually uniform |
+| Threading | Worklet | Adds complexity vs simple main-thread fallback |
+
+
+### 7.2 Planned / Potential Improvements
+
+1. **Enhanced Diagnostics**: Periodic depth / underrun / ppm adjustment logs.
+2. **Dynamic Target Latency**: tightening the (page-settable) target when the stream is stable.
+3. **Better Resampler**: Polyphase FIR or windowed sinc for cleaner HF; optional toggle.
+4. **Perceptual Volume Curve**: dB-ish mapping (e.g. approximate -30 dB to 0 dB across 0–7).
+5. **Multi-Stage Filtering**: Higher order low-pass or noise shaping to tame PWM spectral edges.
+6. **Fallback Auto-Select**: Detect absence of SAB and transparently revert to a main-thread scheduler.
+
+
+### 7.3 Troubleshooting Quick Reference
+
+| Symptom | Likely Cause | Mitigation |
+|---------|--------------|-----------|
+| No sound at boot | AudioContext suspended (no user gesture) | Click/press key before or during boot |
+| Frequent early underruns then stabilize | Startup before buffer primed | Normal; start gate handles this |
+| Repeating underruns during active sound | Ring draining; host too slow | Rate trim should compensate up to ±0.2% |
+| Sound increasingly delayed over time | Silence accumulating in ring | Verify silence depth trim is active (`silent_frames` counting up during silence) |
+| Click/hiccup at silence-to-sound transitions | Stream discontinuity | Ensure all buffers are written (never skipped) |
+
+
+## 8. See also
+
+- [davbus.md](davbus.md): the TNT and G3 codec engine.
+- [audio_in.md](audio_in.md): host audio input.
+- [asc.md](../../../reference/hardware/asc.md) (reference): the ASC.
+- [record.md](../record/record.md): recording sound with the screen.

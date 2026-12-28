@@ -37,6 +37,7 @@
 #include "sound_surface.h"
 #include "system.h"
 #include "value.h"
+#include "vbuf.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -504,17 +505,13 @@ static void singer_ain_capture(av_singer_t *s, uint32_t nframes) {
         return;
     }
     if (s->ain_cap_n + want > s->ain_cap_max) {
-        size_t grow = s->ain_cap_max ? s->ain_cap_max * 2 : (size_t)48000 * 2 * 4;
-        while (grow < s->ain_cap_n + want)
-            grow *= 2;
-        int16_t *p = realloc(s->ain_cap, grow * sizeof(int16_t));
+        int16_t *p = gs_grow(s->ain_cap, &s->ain_cap_max, s->ain_cap_n + want, sizeof(int16_t), (size_t)48000 * 2 * 4);
         if (!p) {
             LOG_OBJ(s->ain_object, 0, "audioin capture: out of memory at %zu samples, stopping", s->ain_cap_n);
             s->ain_cap_active = 0;
             return;
         }
         s->ain_cap = p;
-        s->ain_cap_max = grow;
     }
     memcpy(s->ain_cap + s->ain_cap_n, s->stage, want * sizeof(int16_t));
     s->ain_cap_n += want;
@@ -733,7 +730,7 @@ static int singer_ain_set_source(av_singer_t *s, const char *name) {
     else if (strcmp(name, "host") == 0)
         s->ain_src = AIN_SRC_HOST;
     else
-        return -1;
+        return -EINVAL;
     return 0;
 }
 
@@ -744,11 +741,11 @@ static int singer_ain_set_source(av_singer_t *s, const char *name) {
 static int singer_load_wav(av_singer_t *s, const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp)
-        return -1;
+        return -EIO;
     uint8_t hdr[12];
     if (fread(hdr, 1, 12, fp) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     uint16_t channels = 0, bits = 0;
     uint32_t rate = 0;
@@ -776,13 +773,13 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
     }
     if (!data_off || bits != 16 || (channels != 1 && channels != 2)) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     uint32_t nframes = data_len / (channels * 2u);
     // Longer than a checkpoint would take back: refuse it here instead
     if (nframes > SINGER_WAV_MAX_FRAMES) {
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     int16_t *buf = malloc((size_t)nframes * 2 * sizeof(int16_t));
     uint8_t *raw = malloc(data_len);
@@ -790,14 +787,14 @@ static int singer_load_wav(av_singer_t *s, const char *path) {
         free(buf);
         free(raw);
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     fseek(fp, data_off, SEEK_SET);
     if (fread(raw, 1, data_len, fp) != data_len) {
         free(buf);
         free(raw);
         fclose(fp);
-        return -1;
+        return -EIO;
     }
     fclose(fp);
     if (rate != singer_rate(s))
@@ -867,16 +864,6 @@ static DEF_SETTER(ain_attr_gain_set) {
     return val_none();
 }
 
-static DEF_GETTER(ain_attr_samples) {
-    av_singer_t *s = singer_self(self);
-    return val_uint(8, s ? s->ain_samples : 0);
-}
-
-static DEF_GETTER(ain_attr_position) {
-    av_singer_t *s = singer_self(self);
-    return val_uint(4, s ? s->wav_pos : 0);
-}
-
 static DEF_METHOD(ain_method_load) {
     av_singer_t *s = singer_self(self);
     if (!s || argc < 1)
@@ -909,11 +896,6 @@ static DEF_METHOD(ain_method_inject) {
     return val_uint(4, s->wav_frames);
 }
 
-static DEF_GETTER(ain_attr_advise_get) {
-    av_singer_t *s = singer_self(self);
-    return val_bool(s && s->ain_advise);
-}
-
 static DEF_SETTER(ain_attr_advise_set) {
     av_singer_t *s = singer_self(self);
     if (!s) {
@@ -928,11 +910,6 @@ static DEF_SETTER(ain_attr_advise_set) {
     return val_none();
 }
 
-static DEF_GETTER(ain_attr_monitor_get) {
-    av_singer_t *s = singer_self(self);
-    return val_bool(s && s->ain_monitor);
-}
-
 static DEF_SETTER(ain_attr_monitor_set) {
     av_singer_t *s = singer_self(self);
     if (!s)
@@ -940,16 +917,6 @@ static DEF_SETTER(ain_attr_monitor_set) {
     s->ain_monitor = in.b ? 1 : 0;
     value_free(&in);
     return val_none();
-}
-
-static DEF_GETTER(ain_attr_level) {
-    av_singer_t *s = singer_self(self);
-    return val_int(s ? s->ain_level : 0);
-}
-
-static DEF_GETTER(ain_attr_peak) {
-    av_singer_t *s = singer_self(self);
-    return val_int(s ? s->ain_peak : 0);
 }
 
 static const arg_decl_t ain_load_args[] = {
@@ -975,11 +942,11 @@ static const member_t av_audioin_members[] = {
     {.kind = MK_ATTR,
      .name = "advise",
      .doc = "Judge the incoming audio ~1/s (level, clipping, spectrum); needs log.set class=av_audio_in level=3",
-     .attr = {.type = VK_BOOL, .get = ain_attr_advise_get, .set = ain_attr_advise_set}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_singer_t, ain_advise), .set = ain_attr_advise_set}},
     {.kind = MK_ATTR,
      .name = "monitor",
      .doc = "Log the input level ~4/s; needs log.set class=av_audio_in level=3",
-     .attr = {.type = VK_BOOL, .get = ain_attr_monitor_get, .set = ain_attr_monitor_set}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_singer_t, ain_monitor), .set = ain_attr_monitor_set}},
     {.kind = MK_ATTR,
      .name = "listening",
      .flags = M_CAT_ADVANCED,
@@ -988,19 +955,19 @@ static const member_t av_audioin_members[] = {
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "RMS of the last quarter second of input, in int16 counts (the codec's dither floor is ~1)",
-     .attr = {.type = VK_INT, .get = ain_attr_level, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(av_singer_t, ain_level), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "peak",
      .doc = "Peak |sample| of the last quarter second of input, in int16 counts",
-     .attr = {.type = VK_INT, .get = ain_attr_peak, .set = NULL}},
+     .attr = {.type = VK_INT, OBJ_INT_GET(av_singer_t, ain_peak), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "samples",
      .doc = "Sample frames pulled from the source since power-on",
-     .attr = {.type = VK_UINT, .get = ain_attr_samples, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U64_GET(av_singer_t, ain_samples), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "position",
      .doc = "Playback position in the loaded WAV (frames)",
-     .attr = {.type = VK_UINT, .get = ain_attr_position, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U32_GET(av_singer_t, wav_pos), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "load",
      .doc = "Inject a PCM16 WAV as the microphone: selects the wav source and feeds it "
@@ -1033,11 +1000,6 @@ static const class_desc_t av_audioin_class = {
 // ============================================================
 // machine.audioin.capture — record what the source delivered
 // ============================================================
-
-static DEF_GETTER(ain_cap_attr_active) {
-    av_singer_t *s = (av_singer_t *)object_data(self);
-    return val_bool(s && s->ain_cap_active);
-}
 
 static DEF_GETTER(ain_cap_attr_frames) {
     av_singer_t *s = (av_singer_t *)object_data(self);
@@ -1091,7 +1053,7 @@ static const member_t ain_capture_members[] = {
     {.kind = MK_ATTR,
      .name = "active",
      .doc = "True while a capture is recording",
-     .attr = {.type = VK_BOOL, .get = ain_cap_attr_active, .set = NULL}                             },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_singer_t, ain_cap_active), .set = NULL}              },
     {.kind = MK_ATTR,
      .name = "frames",
      .doc = "Sample frames accumulated in the current or last capture",
@@ -1282,12 +1244,6 @@ static void *singer_build_construct(struct object *self, const void *params, con
     (void)params;
     return av_singer_init(self, cfg);
 }
-static void singer_life_save(void *self, checkpoint_t *cp) {
-    av_singer_checkpoint((av_singer_t *)self, cp);
-}
-static void singer_life_load(void *self, checkpoint_t *cp) {
-    av_singer_load((av_singer_t *)self, cp);
-}
 // /RESET: the PSC's sound block clears with the PSC (psc.c), so the engine's
 // own edge and overrun state starts over; the frame clock keeps its phase.
 static void singer_life_reset(void *self) {
@@ -1304,12 +1260,9 @@ static bool singer_life_check(const void *params, checkpoint_t *cp, const char *
     const uint64_t sizes[] = {av_singer_t_cp_prefix, sizeof(uint32_t)};
     return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }
-static const object_life_t singer_life = {
-    .save = singer_life_save, .load = singer_life_load, .check = singer_life_check, .reset = singer_life_reset};
-static void singer_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_singer_delete(state);
-}
+OBJECT_LIFE_SAVE_LOAD(singer_life, av_singer_t, av_singer_checkpoint, av_singer_load, .check = singer_life_check,
+                      .reset = singer_life_reset);
+OBJECT_DESTROY_WITH(singer_build_destroy, av_singer_t, av_singer_delete)
 void av_singer_set_psc(av_singer_t *s, av_psc_t *psc) {
     s->psc = psc;
 }

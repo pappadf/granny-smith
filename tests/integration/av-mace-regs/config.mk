@@ -1,12 +1,10 @@
 # Integration test: the AV MACE register file follows the Am79C940 map.
 #
-# The Quadra 840AV's MACE stub (then src/machines/av/mace.c, now the shared
-# core in src/core/peripherals/mace.c) used to number its
-# registers off the data sheet: CHIPID at 24/25 (the missed-packet counter
-# and a reserved slot), BIUCC/FIFOCC/PLSCC one or two slots high.  A driver
-# reading the chip ID at registers 16/17 ($50F1C100/$50F1C110) got latched
-# zero.  docs/reference/hardware/mace.md §2.1 is the map; the TNT model
-# (tnt_mace.c) already used it; both are the one core now.
+# The Quadra 840AV's MACE (the shared core in src/core/peripherals/mace.c,
+# as the TNT's) numbers its registers by docs/reference/hardware/mace.md
+# §2.1: a driver reading the chip ID at registers 16/17
+# ($50F1C100/$50F1C110) gets CHIPID, and BIUCC/FIFOCC/PLSCC sit where the
+# data sheet puts them.
 
 TEST_NAME := AV MACE register map
 TEST_DESC := q840av MACE CHIPID at registers 16/17, MPC (24) reads zero, BIUCC/FIFOCC/PLSCC at 11/12/14 (FIFOCC's update bits self-clear)

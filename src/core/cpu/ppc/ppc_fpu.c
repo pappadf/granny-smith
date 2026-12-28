@@ -252,7 +252,7 @@ void ppc_do_mtfsfi(ppc_t *p, uint32_t iw) {
 // for FR/FI on disabled overflow.)
 //
 // The transition rule is what makes this conditional: ppc_fpscr_raise sets
-// FX only when the bit was previously 0.  And on the 601, VXSOFT and VXSQRT
+// FX only when the bit was 0 before.  And on the 601, VXSOFT and VXSQRT
 // are not implemented at all (ppc_fpscr_nowrite), so mtfsb1 of either is a
 // no-op there and sets nothing — FX included.
 void ppc_do_mtfsb(ppc_t *p, uint32_t iw, bool set) {

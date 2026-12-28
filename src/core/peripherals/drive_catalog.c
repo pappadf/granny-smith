@@ -106,7 +106,7 @@ uint64_t drive_catalog_parse_size(const char *str) {
     if (strcasecmp(end, "mb") == 0 || strcasecmp(end, "gb") == 0) {
         uint64_t target = (uint64_t)val * ((end[0] == 'g' || end[0] == 'G') ? 1000000000ULL : 1000000ULL);
         // find the closest model >= target; past the largest there is none
-        // (it used to answer the largest: blank:3gb made a 1 GB disk)
+        // (answering the largest would make blank:3gb a 1 GB disk)
         if (target > catalog[catalog_count - 1].size)
             return 0;
         const struct drive_model *m = drive_catalog_find_closest(target);

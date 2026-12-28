@@ -20,6 +20,7 @@
 #include "atalk_id.h"
 #include "common.h"
 #include "log.h"
+#include "vbuf.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -165,8 +166,8 @@ static enum_snapshot_t *enum_snapshot_lru(afp_enum_table_t *t, uint32_t session_
 
 // The slot a new listing goes in: the one this (session, volume, directory)
 // already has; the session's oldest when it holds its share; a free one; or
-// the oldest of all.  Slot 0 used to be evicted, whoever held it -- the
-// session's own listing from a moment before included.
+// the oldest of all -- never slot 0 regardless of who holds it, which could
+// be the session's own listing from a moment before.
 static enum_snapshot_t *enum_snapshot_slot(afp_enum_table_t *t, uint16_t session_id, uint16_t vol_id,
                                            uint32_t dir_cnid) {
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++) {
@@ -225,11 +226,10 @@ static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t
         if (count == AFP_MAX_ENUM_ENTRIES)
             why = "more entries than a listing can page";
         else if (count == cap) {
-            enum_entry_t *tmp = (enum_entry_t *)realloc(entries, cap * 2 * sizeof(enum_entry_t));
-            if (tmp) {
+            enum_entry_t *tmp = (enum_entry_t *)gs_grow(entries, &cap, count + 1, sizeof(enum_entry_t), 64);
+            if (tmp)
                 entries = tmp;
-                cap *= 2;
-            } else
+            else
                 why = "out of memory";
         }
         if (why) {

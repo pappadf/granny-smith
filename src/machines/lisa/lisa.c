@@ -289,9 +289,7 @@ static const param_field_t lisa_video_fields[] = {
     PARAM_FIELD(lisa_video_params_t, par_w, PARAM_UINT, "par_w"),
     PARAM_FIELD(lisa_video_params_t, par_h, PARAM_UINT, "par_h"),
 };
-static const object_build_ops_t lisa_video_build = {.fields = lisa_video_fields,
-                                                    .n_fields = sizeof lisa_video_fields / sizeof lisa_video_fields[0],
-                                                    .construct = lisa_video_construct,
+static const object_build_ops_t lisa_video_build = {PARAM_FIELDS(lisa_video_fields), .construct = lisa_video_construct,
                                                     .destroy = lisa_video_destroy};
 
 // The raster as the machine's display (display_role_ops_t): NULL while the
@@ -707,14 +705,12 @@ static void lisa_profile_update_lines(lisa_state_t *ls) {
 //
 // lisa.md §11.3 documents the COPS byte as `d rrr nnnn` with d=1 down / d=0
 // up, and the boot ROM's ReadKey does `TST.B D0 / BPL.S ReadKey` to SKIP up
-// transitions -- which only makes sense because they arrive.  Until
-// 2026-09-21 the up leg was a no-op and only a raw wire byte was accepted, so
-// `keyboard.press("return")` failed with "unknown key" and no chord could
-// hold a modifier.
+// transitions -- which only makes sense because they arrive.  So the up leg
+// sends one, and a chord can hold a modifier.
 static int cops_input_key(void *self, int adb_code, bool down) {
     uint8_t code = lisa_keycode_for_adb(adb_code);
     if (code == LISA_NO_KEY)
-        return -1; // a key this keyboard does not have
+        return -EINVAL; // a key this keyboard does not have
     return cops_host_key(self, adb_code, code, down);
 }
 
@@ -736,7 +732,7 @@ static int cops_input_key_raw(void *self, uint8_t byte) {
 // keycode, which the OS hit-tests against the cursor it has tracked.
 static int cops_input_mouse_move(void *self, int x, int y, const char *mode) {
     if (mode && strcmp(mode, "global") == 0)
-        return -1;
+        return -EINVAL;
     cops_inject_mouse(self, x, y, -1);
     return 0;
 }
@@ -747,9 +743,8 @@ static int cops_input_mouse_button(void *self, bool down, const char *mode) {
 }
 
 // The COPS takes the host's keys and mouse itself (host_input_ops_t).  No
-// key_queue_bytes of its own: keyboard.type takes the default budget.  It
-// used to be 24 bytes (11 unshifted characters), sized as if a whole line
-// landed in the 32-byte COPS response FIFO at once.  It does not:
+// key_queue_bytes of its own: keyboard.type takes the default budget.  A
+// line does not land in the 32-byte COPS response FIFO at once:
 // keyboard.type paces transitions 4 ms apart (host_input.c), and the OS
 // drains each byte within ~100 us of its arrival, so the FIFO only ever holds
 // what the guest has not yet read -- a 20-character mixed-case file name (60
@@ -1066,16 +1061,14 @@ static const param_field_t lisa_fd_fields[] = {
     PARAM_FIELD(lisa_fd_params_t, diskrom, PARAM_UINT, "diskrom"),
     PARAM_FIELD(lisa_fd_params_t, boot_profile, PARAM_BOOL, "boot_profile"),
 };
-static const object_build_ops_t lisa_fd_build = {.fields = lisa_fd_fields,
-                                                 .n_fields = sizeof lisa_fd_fields / sizeof lisa_fd_fields[0],
-                                                 .made = lisa_fd_build_made,
+static const object_build_ops_t lisa_fd_build = {PARAM_FIELDS(lisa_fd_fields), .made = lisa_fd_build_made,
                                                  .construct = lisa_fd_build_construct,
                                                  .destroy = lisa_fd_build_destroy};
 
 // The controller's one Sony drive as core asks it (floppy_role_ops_t).
 static int lisa_fd_role_insert(void *self, int drive, image_t *disk) {
     if (drive != 0)
-        return -1; // one Sony drive
+        return -EINVAL; // one Sony drive
     lisa_floppy_t *fd = self;
     lisa_fdc_insert(fd->fdc, disk);
     // The diskette is the drive's `image` child, as its description entry says
@@ -1132,7 +1125,7 @@ static config_t *lisa_hd_cfg(struct object *self) {
 static DEF_METHOD(lisa_hd_insert) {
     config_t *cfg = lisa_hd_cfg(self);
     lisa_state_t *ls = cfg ? lisa_st(cfg) : NULL;
-    // Read by kind: `path` now has a VK_NONE default so that
+    // Read by kind: `path` has a VK_NONE default so that
     // `hd.insert(writable=false)` -- a blank in-memory disk, mounted
     // read-only -- is expressible at all.
     const char *path = (argc >= 1 && argv[0].kind == VK_STRING) ? argv[0].s : NULL; // NULL = blank in-memory disk
@@ -1499,10 +1492,7 @@ static void *lisa_power_build_construct(struct object *self, const void *params,
     object_set_order(self, OBJ_ORDER_POWER);
     return calloc(1, sizeof(lisa_power_t));
 }
-static void lisa_power_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(lisa_power_build_destroy, void, free)
 static const object_build_ops_t lisa_power_build = {.construct = lisa_power_build_construct,
                                                     .destroy = lisa_power_build_destroy};
 
@@ -1520,7 +1510,7 @@ static void lisa_vbl_off(void *source, uint64_t data); // defined in the VBL sec
 static void lisa_vbl_ack(void *source, uint32_t word); // defined in the VBL section
 
 // The board's block: the input latches it acts on -- VIA1 PB7 (CRES/) for
-// the ProFile reset's edge, and level 1's three sub-sources (#325), so a
+// the ProFile reset's edge, and level 1's three sub-sources, so a
 // load needs nothing re-derived.
 typedef struct {
     uint8_t via1_pb7, l1_via2, l1_vbl, l1_floppy;
@@ -1556,10 +1546,7 @@ static void *lisa_board_build_construct(struct object *self, const void *params,
     ls->ev_nmi_off = scheduler_new_event_type(cfg->scheduler, ls, "nmi_off", &lisa_nmi_off);
     return ls;
 }
-static void lisa_board_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(lisa_board_build_destroy, void, free)
 static const object_build_ops_t lisa_board_build = {.construct = lisa_board_build_construct,
                                                     .destroy = lisa_board_build_destroy};
 
@@ -1578,14 +1565,6 @@ static const class_desc_t lisa_board_class = {
     .life = &lisa_board_life,
 };
 
-// The COPS's block: its response FIFO, clock and command state.  The COPS
-// is on standby power, so a power cycle of the machine leaves it running.
-static void lisa_cops_life_save(void *self, checkpoint_t *cp) {
-    cops_checkpoint((cops_t *)self, cp);
-}
-static void lisa_cops_life_load(void *self, checkpoint_t *cp) {
-    cops_load((cops_t *)self, cp);
-}
 // Power-on: the supply is on again after a soft power-off.
 static void lisa_cops_life_power_on(void *self) {
     cops_t *c = self;
@@ -1593,8 +1572,9 @@ static void lisa_cops_life_power_on(void *self) {
     if (cops_powered_off(c))
         cops_power_restored(c);
 }
-static const object_life_t lisa_cops_life = {
-    .save = lisa_cops_life_save, .load = lisa_cops_life_load, .power_on = lisa_cops_life_power_on};
+// The COPS's block: its response FIFO, clock and command state.  The COPS
+// is on standby power, so a power cycle of the machine leaves it running.
+OBJECT_LIFE_SAVE_LOAD(lisa_cops_life, cops_t, cops_checkpoint, cops_load, .power_on = lisa_cops_life_power_on);
 
 // Built by the engine (machine_build.h): the COPS with its power switch,
 // machine.cops.power.  The board puts it on VIA1 (lisa_setup).
@@ -1610,10 +1590,7 @@ static void *lisa_cops_build_construct(struct object *self, const void *params, 
         pw->cops = c; // the switch is on this COPS
     return c;
 }
-static void lisa_cops_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    cops_delete(state);
-}
+OBJECT_DESTROY_WITH(lisa_cops_build_destroy, cops_t, cops_delete)
 static const object_build_ops_t lisa_cops_build = {
     .children = lisa_cops_build_children, .construct = lisa_cops_build_construct, .destroy = lisa_cops_build_destroy};
 

@@ -372,9 +372,7 @@ static const hfsb_file_t one_file[] = {
 // file refuses with -EBUSY, a handle opened earlier included, and a new
 // acquire mounts the disk's live view instead: what the guest has, read-only.
 // Off the emulator thread the live mount made there serves; once the file is
-// no longer open, a mount of the file serves again.  (The flag this replaced
-// was set on attach and never cleared: the detach notification had no
-// caller.)
+// no longer open, a mount of the file serves again.
 static const hfsb_file_t guest_wrote[] = {
     {.name = "A", .data = (const uint8_t *)"guest!", .data_len = 6},
     {.name = "B", .data = (const uint8_t *)"new",    .data_len = 3},
@@ -458,8 +456,8 @@ TEST(test_open_writable_before_first_mount_reads_the_live_view) {
 }
 
 // An unmount asked for while a handle is open refuses new calls, and the
-// last handle's close completes it.  It used to leave the mount in the table,
-// refusing everything, for the rest of the process.
+// last handle's close completes it, so the mount does not stay in the table
+// refusing everything for the rest of the process.
 TEST(test_pending_unmount_completes_on_last_close) {
     image_mount_t *m = mount_volume(one_file, 1);
     const vfs_backend_t *be = vfs_image_backend();
@@ -590,8 +588,8 @@ TEST(test_nested_volume_mounts_from_its_source) {
 
 // A file literally named "rsrc" or "finf" resolves as itself: those names
 // anchor a fork only after the name of an existing file.  At the volume root
-// the anchor's prefix is the partition, a directory, and the lookup used to
-// stop there with -ENOENT.  The partition name needs its digits: "partition 1"
+// the anchor's prefix is the partition, a directory, and the lookup goes on
+// past it.  The partition name needs its digits: "partition 1"
 // is no partition.
 static const hfsb_file_t named_like_forks[] = {
     {.name = "rsrc", .data = (const uint8_t *)"literal", .data_len = 7},
@@ -635,8 +633,7 @@ static void count_mounts(const char *path, const char *format, uint32_t n_partit
 
 // The image file changes while a handle is open on its mount: the next
 // descent gets a new mount, the old one is marked stale and keeps serving
-// that handle, and the handle's close drops it.  It used to stay in the
-// table, unmarked, until evicted.
+// that handle, and the handle's close drops it.
 TEST(test_changed_file_supersedes_a_held_mount) {
     image_mount_t *m = mount_volume(one_file, 1);
     const vfs_backend_t *be = vfs_image_backend();
@@ -968,7 +965,7 @@ TEST(test_mac_archive_names_are_utf8) {
 }
 
 // A Compact Pro archive of two folders, "Foo" holding the empty file "a"
-// and "foo" holding the empty file "b" (cpt.md: the 8-byte header, then the
+// and "foo" holding the empty file "b" (compact-pro.md: the 8-byte header, then the
 // directory, its CRC-32 without the final XOR).
 static size_t cpt_two_folders(uint8_t *a, size_t cap) {
     size_t total = 8 + 7 + 2 * (6 + 2 + 45);

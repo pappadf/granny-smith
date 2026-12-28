@@ -433,14 +433,14 @@ static const member_t meta_members[] = {
 // Lower-case like every other class name. `meta` is reserved only as a
 // MEMBER name (object_validate_class), not as a class name, and none of the
 // members above is named "meta".
-static const class_desc_t g_meta_class = {
+static const class_desc_t s_meta_class = {
     .name = "meta",
     .members = meta_members,
     .n_members = sizeof(meta_members) / sizeof(meta_members[0]),
 };
 
 const class_desc_t *meta_class(void) {
-    return &g_meta_class;
+    return &s_meta_class;
 }
 
 // === Cached-node management ==============================================
@@ -453,7 +453,7 @@ struct object *meta_node_for(struct object *inspected) {
         return cached;
     // instance_data carries the back-reference to the inspected node so
     // the Meta getters can read its class / path / member tables.
-    struct object *node = object_new(&g_meta_class, inspected, "meta");
+    struct object *node = object_new(&s_meta_class, inspected, "meta");
     if (!node)
         return NULL;
     object_set_meta(inspected, node);

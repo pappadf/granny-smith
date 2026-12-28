@@ -56,7 +56,7 @@ bool afp_host_element(const char *name, size_t len);
 // share itself) becomes a host path under `root`.  Every element must pass
 // afp_host_element, so the result names something inside the share -- or
 // outside it only through a symlink planted on the host, which is followed
-// (appletalk_server.md §4).  False on a bad element or overflow.
+// (appletalk_server.md §3.10).  False on a bad element or overflow.
 bool afp_host_join(const char *root, const char *rel, char *out, size_t cap);
 
 // One catalog entry as handed back to callers.  Each entry has its own

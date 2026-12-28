@@ -458,8 +458,8 @@ static inline uint64_t v2_tsc(void) {
 
 // The scanout raster's allocation: the widest logical line the part
 // reaches, and as many lines.  videoDimensions is guest-programmed (11
-// bits each way), so both screen dimensions are clamped to it -- a height
-// of up to 2047 used to be taken as programmed and the conversion wrote the
+// bits each way), so both screen dimensions are clamped to it: a height
+// of up to 2047 taken as programmed would have the conversion write the
 // rows past 1024 beyond the allocation every frame.
 #define V2_SCANOUT_MAX_W 1024u
 #define V2_SCANOUT_MAX_H 1024u

@@ -69,7 +69,7 @@ uint32_t disk_block_size(image_t *disk) {
 // path its caller named and on its source's key.  image_vfs asks at the
 // point of use rather than being told on attach and detach, so there is no
 // notification for an attach or detach site to forget.
-static image_t *g_open_writable;
+static image_t *s_open_writable;
 
 // Resolve `path` through realpath() so every spelling of the same file — the
 // relative one a script passes to files.identify, the absolute one the VFS
@@ -93,12 +93,12 @@ static void writable_register(image_t *image, const char *base_path) {
     image->source_canon = gs_strdup(canon);
     if (!image->source_canon)
         return;
-    image->next_writable = g_open_writable;
-    g_open_writable = image;
+    image->next_writable = s_open_writable;
+    s_open_writable = image;
 }
 
 static void writable_unregister(image_t *image) {
-    for (image_t **pp = &g_open_writable; *pp; pp = &(*pp)->next_writable) {
+    for (image_t **pp = &s_open_writable; *pp; pp = &(*pp)->next_writable) {
         if (*pp == image) {
             *pp = image->next_writable;
             break;
@@ -112,7 +112,7 @@ bool image_path_is_open_writable(const char *path) {
         return false;
     char canon[PATH_MAX];
     image_canonicalise(path, canon, sizeof(canon));
-    for (const image_t *im = g_open_writable; im; im = im->next_writable)
+    for (const image_t *im = s_open_writable; im; im = im->next_writable)
         if (strcmp(im->source_canon, canon) == 0 || strcmp(im->source_canon, path) == 0)
             return true;
     return false;
@@ -138,7 +138,7 @@ bool image_path_holds_open_files(const char *path) {
     // it wherever it is moved, or after it is removed, natively -- and OPFS
     // refuses to move or remove an open file itself.  Removing an attached
     // base is how a test shows a consolidated checkpoint restores without it.
-    for (const image_t *im = g_open_writable; im; im = im->next_writable) {
+    for (const image_t *im = s_open_writable; im; im = im->next_writable) {
         const char *files[] = {im->delta_path, im->journal_path};
         for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
             if (path_within(files[i], canon) || path_within(files[i], path))
@@ -150,7 +150,7 @@ bool image_path_holds_open_files(const char *path) {
 bool image_key_is_open_writable(const char *key) {
     if (!key || !*key)
         return false;
-    for (const image_t *im = g_open_writable; im; im = im->next_writable)
+    for (const image_t *im = s_open_writable; im; im = im->next_writable)
         if (im->source_key && source_key_within(key, im->source_key))
             return true;
     return false;
@@ -244,7 +244,7 @@ static const source_ops_t live_ops = {live_read, live_size, live_key, live_tier,
 
 // Never reused, so every view has its own key and no cache keyed on one
 // serves another's bytes.
-static uint64_t g_live_serial;
+static uint64_t s_live_serial;
 
 // A new live view of `image`.  NULL when the snapshot cannot be taken.
 static source_t *live_view_new(image_t *image) {
@@ -257,7 +257,7 @@ static source_t *live_view_new(image_t *image) {
     m->blocks = storage_view_block_count(m->view);
     // Not "<source key>..." on purpose: what is inside this view is not
     // inside the writable image as far as image_key_is_open_writable knows.
-    m->key = str_printf("live:%llu:%s", (unsigned long long)++g_live_serial, image->source_key);
+    m->key = str_printf("live:%llu:%s", (unsigned long long)++s_live_serial, image->source_key);
     if (!m->view || !m->key || m->block_size < STORAGE_BLOCK_SIZE + m->tag_bytes) {
         storage_export_view_end(m->view);
         free(m->key);
@@ -270,7 +270,7 @@ static source_t *live_view_new(image_t *image) {
 
 source_t *image_live_source(const char *key, int *err) {
     image_t *im = NULL;
-    for (image_t *p = g_open_writable; p && key; p = p->next_writable)
+    for (image_t *p = s_open_writable; p && key; p = p->next_writable)
         if (p->source_key && strcmp(p->source_key, key) == 0) {
             im = p;
             break;
@@ -1462,7 +1462,7 @@ static int split_write_cb(void *ctx, const void *data, size_t size) {
     split_stream_t *sp = (split_stream_t *)ctx;
     image_export_t *e = sp->e;
     if (size != (size_t)e->block_size)
-        return -1; // not a block: the view streams one per call
+        return -EINVAL; // not a block: the view streams one per call
     const uint8_t *block = (const uint8_t *)data;
     if (e->tags && e->tags_seen < e->tag_count)
         memcpy(e->tags + (size_t)e->tags_seen * e->tag_bytes, block, e->tag_bytes);
@@ -1658,7 +1658,7 @@ typedef struct {
 static int mem_write_cb(void *ctx, const void *data, size_t size) {
     mem_stream_t *m = (mem_stream_t *)ctx;
     if (m->len + size > m->cap)
-        return -1; // more than a GCR floppy holds
+        return -EINVAL; // more than a GCR floppy holds
     memcpy(m->buf + m->len, data, size);
     m->len += size;
     return 0;
@@ -1735,12 +1735,12 @@ int image_export_set_codec(image_export_t *e, const char *codec, char *err, size
     if (udif_codec_parse(codec, &c) != 0) {
         if (err)
             snprintf(err, err_cap, "codec '%s' is neither zlib nor xz", codec);
-        return -1;
+        return -EINVAL;
     }
     if (c != UDIF_CODEC_ZLIB && e->format != EXPORT_UDIF) {
         if (err)
             snprintf(err, err_cap, "codec %s applies to a .dmg (UDIF) export only", codec);
-        return -1;
+        return -EINVAL;
     }
     e->udif_codec = c;
     return 0;
@@ -1751,10 +1751,10 @@ int image_export_set_codec(image_export_t *e, const char *codec, char *err, size
 int image_export_to_codec(image_t *image, const char *dest_path, const char *codec) {
     image_export_t *e = image_export_begin(image, dest_path, NULL, 0);
     if (!e)
-        return -1;
-    int rc = image_export_set_codec(e, codec, NULL, 0) == 0 ? image_export_run(e, NULL, 0) : -1;
+        return -EINVAL;
+    int rc = image_export_set_codec(e, codec, NULL, 0) == 0 ? image_export_run(e, NULL, 0) : -EINVAL;
     image_export_end(e);
-    return rc == 0 ? 0 : -1;
+    return rc < 0 ? rc : 0;
 }
 
 int image_export_to(image_t *image, const char *dest_path) {
@@ -1767,14 +1767,14 @@ int image_export_to(image_t *image, const char *dest_path) {
 
 int image_create_empty_udif(const char *filename, uint64_t size) {
     if (!filename || !*filename || size == 0)
-        return -1;
+        return -EINVAL;
     mkdir_parents(filename);
     return udif_create_empty(filename, size) == 0 ? 0 : -1;
 }
 
 int image_create_zeros(const char *filename, uint64_t bytes) {
     if (!filename || !*filename || bytes == 0)
-        return -1;
+        return -EINVAL;
     mkdir_parents(filename);
     FILE *f = create_exclusive(filename);
     if (!f)
@@ -1784,7 +1784,7 @@ int image_create_zeros(const char *filename, uint64_t bytes) {
     if (fd < 0 || ftruncate(fd, (off_t)bytes) != 0) {
         fclose(f);
         remove(filename);
-        return -1;
+        return -EIO;
     }
     fclose(f);
     return 0;

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// Unit tests for host_keys.c: the one host keyboard path (I4).
+// Unit tests for host_keys.c: the one host keyboard path.
 //
-// The web host used to send a Lisa COPS bytes from its own DOM table and a
-// Mac ADB codes from another.  Now every machine gets ADB raw codes and the
-// Lisa translates them (lisa_keymap.c), so the old Lisa table is the spec:
-// every key it mapped must reach the same COPS key through the ADB path.
+// Every machine gets ADB raw codes and the Lisa translates them
+// (lisa_keymap.c), so the DOM-to-COPS table below is the spec: every key it
+// maps must reach the same COPS key through the ADB path.
 
 #include "host_keys.h"
 #include "lisa_keymap.h"
@@ -217,7 +216,7 @@ TEST(every_key_a_lisa_has_survives) {
 }
 
 // Option is the Final US keyboard's $7C and Backquote its `~ key, $68 -- what
-// MacWorks XL reads them as (lisa_keymap.c, S1018-60); Backslash is that
+// MacWorks XL reads them as (lisa_keymap.c); Backslash is that
 // keyboard's \| key, $42.
 TEST(option_comes_from_alt_and_backslash_is_final_us) {
     host_keys_t keys = {0};

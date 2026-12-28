@@ -44,17 +44,8 @@
 
 // === dbdma ==================================================================
 
-static void dbdma_life_save(void *self, checkpoint_t *cp) {
-    dbdma_checkpoint((dbdma_t *)self, cp);
-}
-static void dbdma_life_load(void *self, checkpoint_t *cp) {
-    dbdma_load((dbdma_t *)self, cp);
-}
 // On its board's /RESET: every channel's registers to power-on.
-static void dbdma_life_reset(void *self) {
-    dbdma_reset((dbdma_t *)self);
-}
-static const object_life_t dbdma_life = {.save = dbdma_life_save, .load = dbdma_life_load, .reset = dbdma_life_reset};
+OBJECT_LIFE(dbdma_life, dbdma_t, dbdma_checkpoint, dbdma_load, dbdma_reset);
 
 const class_desc_t dbdma_class = {
     .life = &dbdma_life,
@@ -64,12 +55,8 @@ const class_desc_t dbdma_class = {
 
 // === mace ===================================================================
 
-static void mace_life_save(void *self, checkpoint_t *cp) {
-    mace_checkpoint((const mace_t *)self, cp);
-}
-static void mace_life_load(void *self, checkpoint_t *cp) {
-    mace_restore((mace_t *)self, cp);
-}
+OBJECT_CP_THUNK(mace_life_save, const mace_t, mace_checkpoint)
+OBJECT_CP_THUNK(mace_life_load, mace_t, mace_restore)
 static const object_life_t mace_life = {.save = mace_life_save, .load = mace_life_load};
 
 // The receive and transmit engines, where the board paces them (each saved)
@@ -287,22 +274,10 @@ static void *asc_build_construct(struct object *self, const void *params, struct
     asc_set_mix(asc, p->mix); // the board's speaker fold (not checkpointed)
     return asc;
 }
-static void asc_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    asc_delete(state);
-}
-static void asc_life_save(void *self, checkpoint_t *cp) {
-    asc_checkpoint((asc_t *)self, cp);
-}
-static void asc_life_load(void *self, checkpoint_t *cp) {
-    asc_load((asc_t *)self, cp);
-}
+OBJECT_DESTROY_WITH(asc_build_destroy, asc_t, asc_delete)
 // Power-on: the chip's Power On Clear (a FIFO-only chip drains from
 // power-on, cancelling first).
-static void asc_life_power_on(void *self) {
-    asc_power_on((asc_t *)self);
-}
-static const object_life_t asc_life = {.save = asc_life_save, .load = asc_life_load, .power_on = asc_life_power_on};
+OBJECT_LIFE_POWER_ON(asc_life, asc_t, asc_checkpoint, asc_load, asc_power_on);
 // The register view the construct makes under the sound node (asc_made)
 static void asc_build_made(const void *params, struct object_emit *e) {
     (void)params;
@@ -404,17 +379,11 @@ static const param_field_t cuda_fields[] = {
     PARAM_FIELD(machine_companion_params_t, mode3_clock, PARAM_BOOL, "mode3_clock"),
     PARAM_FIELD(machine_companion_params_t, fw240, PARAM_BOOL, "fw240"),
 };
-const object_build_ops_t machine_cuda_build_ops = {.fields = cuda_fields,
-                                                   .n_fields = sizeof cuda_fields / sizeof cuda_fields[0],
-                                                   .construct = companion_build_construct,
-                                                   .connect = cuda_build_connect,
-                                                   .destroy = cuda_build_destroy,
+const object_build_ops_t machine_cuda_build_ops = {PARAM_FIELDS(cuda_fields), .construct = companion_build_construct,
+                                                   .connect = cuda_build_connect, .destroy = cuda_build_destroy,
                                                    .made = companion_build_made};
-const object_build_ops_t machine_egret_build_ops = {.fields = cuda_fields,
-                                                    .n_fields = sizeof cuda_fields / sizeof cuda_fields[0],
-                                                    .construct = companion_build_construct,
-                                                    .connect = egret_build_connect,
-                                                    .destroy = egret_build_destroy,
+const object_build_ops_t machine_egret_build_ops = {PARAM_FIELDS(cuda_fields), .construct = companion_build_construct,
+                                                    .connect = egret_build_connect, .destroy = egret_build_destroy,
                                                     .made = companion_build_made};
 
 // Built by the engine (machine_build.h): an IOP, the SWIM IOP with the ADB
@@ -455,11 +424,8 @@ static const param_field_t iop_fields[] = {
     PARAM_FIELD(machine_iop_params_t, kind, PARAM_INT, "kind"),
     PARAM_FIELD(machine_iop_params_t, adb, PARAM_BOOL, "services_adb"),
 };
-const object_build_ops_t machine_iop_build_ops = {.fields = iop_fields,
-                                                  .n_fields = sizeof iop_fields / sizeof iop_fields[0],
-                                                  .construct = iop_build_construct,
-                                                  .connect = iop_build_connect,
-                                                  .destroy = iop_build_destroy,
+const object_build_ops_t machine_iop_build_ops = {PARAM_FIELDS(iop_fields), .construct = iop_build_construct,
+                                                  .connect = iop_build_connect, .destroy = iop_build_destroy,
                                                   .made = iop_build_made};
 
 // Built by the engine (machine_build.h): a bus named by its node, with its
@@ -546,11 +512,8 @@ static const param_field_t scsi_bus_fields[] = {
     PARAM_FIELD(machine_scsi_params_t, mesh, PARAM_BOOL, "mesh"),
     PARAM_FIELD(machine_scsi_params_t, own_node, PARAM_BOOL, "own_node"),
 };
-const object_build_ops_t machine_scsi_build_ops = {.fields = scsi_bus_fields,
-                                                   .n_fields = sizeof scsi_bus_fields / sizeof scsi_bus_fields[0],
-                                                   .construct = scsi_bus_build_construct,
-                                                   .destroy = scsi_bus_build_destroy,
-                                                   .made = scsi_bus_build_made};
+const object_build_ops_t machine_scsi_build_ops = {PARAM_FIELDS(scsi_bus_fields), .construct = scsi_bus_build_construct,
+                                                   .destroy = scsi_bus_build_destroy, .made = scsi_bus_build_made};
 
 // --- Connection recipes (see the header) -------------------------------------
 

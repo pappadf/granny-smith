@@ -231,25 +231,23 @@ struct scsi {
         scsi_phase_t saved_phase; // phase before MESSAGE OUT (scsi_phase_resume returns to it)
         int initiator;
         int target;
-        // REQ and BSY are bus signals, not chip state.  They used to be
-        // stored only inside the 5380's CSR, which is why the bus wrote that
-        // register on every phase change.
+        // REQ and BSY are bus signals, not chip state, so they live here and
+        // not in a controller's register.
         bool req;
         bool bsy;
         // The byte the target is currently presenting on the data lines --
         // the status byte, then the completion message.  Also wire state: the
         // 5380 returns it from CDR, the external-initiator API reads it
-        // directly, and it used to be stored in the 5380's register.
+        // directly.
         uint8_t data;
         uint8_t saved_data; // the status or message byte presented before MESSAGE OUT
         // A target does not turn a WRITE command into a data phase the instant
-        // the last CDB byte lands: it has to prepare.  Our model used to, which
-        // is the whole reason the 5380 grew a primer gate -- A/UX writes a
-        // blind $00 to the pseudo-DMA port immediately after issuing the
-        // command, long before any real disk is ready, and on real hardware
-        // that byte goes nowhere because the target has not entered DATA OUT
-        // and is not asserting REQ.  Here it landed as payload byte 0 and
-        // shifted the transfer.
+        // the last CDB byte lands: it has to prepare.  A/UX writes a blind
+        // $00 to the pseudo-DMA port immediately after issuing the command,
+        // long before any real disk is ready, and on real hardware that byte
+        // goes nowhere because the target has not entered DATA OUT and is not
+        // asserting REQ.  An instant data phase would take it as payload byte
+        // 0 and shift the transfer.
         //
         // So the transition is scheduled instead.  `data_out_pending` is the
         // window between "the CDB is complete" and "the target is ready for
@@ -390,8 +388,8 @@ void scsi_bus_log_select_timeout(scsi_t *bus, int target);
 // ============================================================================
 //
 // A controller attached to a bus, exactly like the 53C96, the 53C825 SCRIPTS
-// engine and MESH.  It used to BE the bus: this register file and all of the
-// pin, DMA and priming state below lived inside struct scsi.
+// engine and MESH: this register file and the pin, DMA and priming state
+// below are the chip's, not the bus's.
 struct scsi_5380 {
     // ---- plain data, saved as one block ----------------------------------
     // Everything up to the first pointer is written in a single
@@ -412,7 +410,7 @@ struct scsi_5380 {
     // Tracked output pin states (active-low: true = asserted = pin driven low)
     bool irq_active;
     bool drq_active;
-    // Buffer size at the last DRQ re-pulse; used to detect the host beginning
+    // Buffer size at the last DRQ re-pulse, to detect the host beginning
     // to drain a block so the re-pulse stops (one wake per block).
     uint32_t drq_pulse_last_size; // fixed width: saved
     // Internal end-of-DMA flag (phase changed while DMA active)
@@ -539,8 +537,8 @@ void scsi_phase_message_in(scsi_t *scsi, uint8_t message);
 //    transferred.  This condition will not be considered as an error."
 //
 // So zero means zero.  It is a legal probe, not a cue to send the whole
-// response (what five CD-ROM handlers used to do) and not a cue to substitute a
-// default (INQUIRY substituted 36, REQUEST SENSE 18).  ANSI's REQUEST SENSE
+// response and not a cue to substitute a default (36 for INQUIRY, 18 for
+// REQUEST SENSE).  ANSI's REQUEST SENSE
 // section is the one place that names a non-zero answer for a zero allocation
 // -- "four bytes of sense data shall be transferred" -- but those four bytes
 // are the NONEXTENDED sense format (Table 7-4), which this model does not

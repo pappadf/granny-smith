@@ -1,19 +1,15 @@
-# STAYS ON THE IIcx. This was once re-hosted to the IIci (the media is
-# "MacTest-IIcx-IIci", so the IIci is the other machine it was written for) and
-# the re-host was REVERTED after measurement: on the emulated IIci, MacTest
-# fails immediately after Start with "SUSPECTED PROBLEM: Logic board", and every
-# checkpoint from the floppy phase onward is that one modal dialog. That is a
-# real defect, guarded by suite-iici's iici-mactest-diag milestone row; it is
-# not something a golden recapture may paper over. The IIcx runs the full flow,
-# so the coverage lives here.
+# ON THE IIcx, not the IIci (the media is "MacTest-IIcx-IIci"): on the
+# emulated IIci, MacTest fails immediately after Start with "SUSPECTED
+# PROBLEM: Logic board", a real defect, tracked by suite-iici's
+# iici-mactest-diag milestone row. The IIcx runs the full flow, so the
+# coverage lives here.
 #
 # Integration test configuration: IIcx MacTest Boot
 # Opens Options > Test Selections first, unchecks the ADB Communication
 # (Keyboard + Mouse) sub-tests so they don't gate the floppy phase on
 # emulated keyboard/mouse hardware we don't fully simulate, then runs
-# the full IIcx MacTest floppy suite.  Also serves as regression for
-# the Options-dialog interaction recorded in
-# tests/integration/iicx-mactest-options.
+# the full IIcx MacTest floppy suite.  Also covers the Options-dialog
+# interaction recorded in tests/integration/iicx-mactest-options.
 
 TEST_NAME := IIcx MacTest Boot
 TEST_DESC := Disables ADB Communication tests via Options > Test Selections, then runs the IIcx MacTest floppy suite

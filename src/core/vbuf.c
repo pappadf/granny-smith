@@ -18,16 +18,12 @@ void vbuf_append(vbuf_t *b, const char *s, size_t n) {
     if (!b || !s || n == 0 || b->oom)
         return;
     if (b->len + n + 1 > b->cap) {
-        size_t want = b->cap ? b->cap * 2 : 64;
-        while (want < b->len + n + 1)
-            want *= 2;
-        char *np = (char *)realloc(b->p, want);
+        char *np = (char *)gs_grow(b->p, &b->cap, b->len + n + 1, 1, 64);
         if (!np) {
             b->oom = true; // out of memory: the buffer stays valid, just short, and says so
             return;
         }
         b->p = np;
-        b->cap = want;
     }
     memcpy(b->p + b->len, s, n);
     b->len += n;

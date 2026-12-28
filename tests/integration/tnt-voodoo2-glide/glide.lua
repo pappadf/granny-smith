@@ -100,7 +100,7 @@ function glide_play(golden, raster, perf_row)
     assert((machine.board.pci_bridge[0].slot[1].card.regs.fbi_init0 & 0x8) ~= 0, "fbiInit0[3]: the PPC driver enabled byte swizzling")
     -- ...enabled LFB reads for its memory probes...
     assert((machine.board.pci_bridge[0].slot[1].card.regs.fbi_init1 & 0x8) ~= 0, "fbiInit1[3]: LFB reads enabled")
-    -- ...detected the ICS5342 and — the query no longer stalls anywhere, so
+    -- ...detected the ICS5342 and — the query does not stall anywhere, so
     -- by this point grSstWinOpen has already run — programmed the FULL
     -- graphics clock (the 16 MHz bring-up clock was an earlier step of the
     -- same guest-driven PLL sequence) — 50 + fbiInit7[7:2] MHz from the

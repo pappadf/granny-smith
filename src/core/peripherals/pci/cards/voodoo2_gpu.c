@@ -170,7 +170,7 @@ struct v2_gpu {
     uint64_t n_tex_create, n_tex_upload, n_tex_upload_bytes, n_tex_evict;
     uint64_t n_fallback[V2GPU_FB_COUNT];
     uint64_t n_resync;
-    // Translator per-command overhead (V2G-028): texture resolves, those
+    // Translator per-command overhead: texture resolves, those
     // the per-TMU memo answered, the cache slots the scans visited, the
     // misses (a new entry), the texture-RAM pages the staleness check
     // visited; uniform blocks built, compared against the open draw, and

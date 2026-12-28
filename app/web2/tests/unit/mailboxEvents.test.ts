@@ -130,7 +130,7 @@ describe('core events on the mailbox', () => {
     let flooding = true;
     let seen = 0;
     // Each event read makes the "core" publish another, so the ring is
-    // never empty while the flood lasts (S1018-04).
+    // never empty while the flood lasts.
     mb.on(() => {
       seen++;
       if (flooding) wr = emit(l, wr, EVT_STATE, '{"event":"flood"}');

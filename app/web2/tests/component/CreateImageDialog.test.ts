@@ -52,7 +52,7 @@ describe('CreateImageDialog', () => {
     expect(cp[1].slice(1)).toEqual(['floppy', '1440K']);
   });
 
-  // S1018-29: an 800K drive was offered a 1.4 MB blank, and then started empty.
+  // An 800K drive is not offered a 1.4 MB blank (it would start empty).
   it('offers no 1.4 MB floppy for a drive that reads none', () => {
     const { container } = render(CreateImageDialog, {
       open: true,

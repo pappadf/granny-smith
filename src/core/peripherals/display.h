@@ -85,12 +85,10 @@ static inline uint32_t display_bpp(pixel_format_t format) {
     }
     // Not a pixel_format_t this build knows.  Answering a plausible number
     // here is how a bad format becomes a wrong stride three layers away,
-    // where it looks like a garbled screen rather than a missing case: the
-    // 5-6-5 arm above was absent until 2026-09-16, and -Wswitch had been
-    // saying so on every build of both targets for as long as the format
-    // existed.  Nothing reached it -- the Mach64 selects 565 and computes its
-    // own stride -- but the point of this function is to route every caller
-    // HERE, which would have turned a latent 8-for-16 into a live one.
+    // where it looks like a garbled screen rather than a missing case.  Every
+    // format needs its arm above (-Wswitch says so when one is missing); the
+    // point of this function is to route every caller HERE, so a missing arm
+    // would turn into a live wrong stride.
     GS_UNIMPLEMENTED("display_bpp: pixel format %d has no bits-per-pixel rule", (int)format);
     return 8;
 }
@@ -113,7 +111,7 @@ typedef struct rgba8 {
 //
 //   * Capture answers "did the emulation produce the right bytes".  It emits
 //     what the card put on the bus, which is byte-stable against the model
-//     alone -- a regression reference that does not move when a monitor's
+//     alone -- a reference that does not move when a monitor's
 //     response table is corrected.
 //   * The renderer answers "does this look like the monitor".  Applying the
 //     response in the fragment shader is the correct place for it.
@@ -134,7 +132,7 @@ typedef struct rgba8 {
 // lookup per channel, and MkLinux's console relies on it: it programs the
 // Linux palette and draws by replicating the colour index into every pixel
 // byte, letting the DAC expand it.  That table is what the card puts on the
-// bus, the same way the CLUT is at 8 bpp, so capture applies it too (#147).
+// bus, the same way the CLUT is at 8 bpp, so capture applies it too.
 //
 // `crt_response` models the physical response curve of the monitor on the
 // far end of the cable.  Mac System 7's video drivers gamma-pre-correct
@@ -227,23 +225,15 @@ typedef struct display {
 // Format authority
 // ============================================================================
 // Everything below is a property of pixel_format_t, not of the card that
-// scans it out, so it lives with the enum.  Before 2026-09-16 each of these
-// existed two to eight times across debug.c, nubus_class.c and the WebGL
-// renderer, and the copies had drifted: display_bpp answered 8 for a 5-6-5
-// format while nubus_class.c's copy answered 16, and the two disagreed about
-// what an unknown format means (8 vs 0).
+// scans it out, so it lives with the enum, once: copies of these drift (a
+// display_bpp answering 8 for a 5-6-5 format where another answers 16, or
+// two answers for what an unknown format means).
 
 // 5-bit and 6-bit channels expanded to 8, by bit replication.  (v << 3) |
 // (v >> 2) maps 31 to 255 and 0 to 0, and is exactly round(v * 255 / 31) at
 // every input -- the WebGL shaders divide instead and land on the same values.
-//
-// These have been described as "three different 5-bit->8-bit expansions,
-// disagreeing by 1 LSB".  Audited 2026-09-16: they do NOT disagree.  Every
-// copy in the tree is this same replication, and the renderer's /31.0 is the
-// identity above, not a rival.  The duplication is real -- it was six copies,
-// counting the Voodoo2's two -- but the divergence is not, and an earlier
-// version of this comment asserted a bare (v << 3) variant that does not
-// exist anywhere.
+// The renderer's /31.0 is the identity above, not a rival expansion: there is
+// one 5-bit->8-bit expansion in the tree, and it is this one.
 static inline uint8_t display_expand5(uint8_t v) {
     return (uint8_t)((v << 3) | (v >> 2));
 }
@@ -341,12 +331,11 @@ static inline const char *display_format_name(pixel_format_t format) {
 // build shifts every field after it, in five files at once -- five
 // producers, not just the RBV.
 //
-// This is LATENT rather than live, and the reason is worth writing down so
-// nobody "fixes" the gate instead: checkpoints carry the build id
-// (`__DATE__ " " __TIME__`, force-recompiled every build), and a stream from a
-// differently-compiled binary is refused before any of these bytes are read.
-// The fix is still worth having: it stops the trap arming itself the day
-// checkpoints become portable between the wasm and native builds.
+// Checkpoints carry the build id (`__DATE__ " " __TIME__`, force-recompiled
+// every build), and a stream from a differently-compiled binary is refused
+// before any of these bytes are read, so an enum here would only bite the day
+// checkpoints become portable between the wasm and native builds.  Fixed
+// widths keep that from arming.
 //
 // Fixed widths throughout, so the layout is the same on every target.  The
 // producers write it through display_head_save / display_head_restore.
@@ -414,9 +403,9 @@ void display_head_restore(struct checkpoint *cp, display_t *d);
 
 // One pixel of a row, as RGB.
 //
-// `clut_len` of zero used to reach `idx % clut_len` and divide by zero; a
-// direct format has no CLUT and an indexed one with an empty CLUT has
-// nothing to look up, so both answer black.
+// A direct format has no CLUT and an indexed one with an empty CLUT has
+// nothing to look up, so both answer black (and `idx % clut_len` never sees
+// a zero `clut_len`).
 static inline void display_pixel_rgb(const display_t *d, const uint8_t *src_row, uint32_t x, uint8_t out[3]) {
     const rgba8_t *clut = d->clut;
     const uint32_t clut_len = d->clut_len;
@@ -589,10 +578,10 @@ static inline void display_blank_raster(display_t *d) {
 //   - the JMFB's power-on stride is hard-coded 640/8 while width can be
 //     512, 640 or 1152
 //
-// Three of them already clamp their memset.  Clamping the FILL was never the
-// problem: the descriptor kept the large geometry, so the consumer still read
-// what the producer advertised.  The fix is that the geometry and the buffer
-// are decided together, here, and cannot disagree afterwards.
+// Clamping the FILL is not enough: the descriptor would keep the large
+// geometry, so the consumer would still read what the producer advertised.
+// The geometry and the buffer are decided together, here, and cannot disagree
+// afterwards.
 //
 // REFUSING, not clamping.  A descriptor that does not fit blanks -- the
 // producer shows black, which is what a misprogrammed guest already gets on the

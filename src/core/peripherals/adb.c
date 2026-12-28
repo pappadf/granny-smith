@@ -566,9 +566,9 @@ static void prepare_mouse_reply(adb_t *adb) {
 //   11-8  device address
 //   7-0   device handler ID
 //
-// So an ordinary idle device answers $6X, and this used to answer $0X --
-// bits 14 and 13 both clear, i.e. "an exceptional event is in progress and
-// I cannot service-request".  The specific value $6X is DERIVED from the
+// So an ordinary idle device answers $6X; $0X -- bits 14 and 13 both clear --
+// would mean "an exceptional event is in progress and I cannot
+// service-request".  The specific value $6X is DERIVED from the
 // table rather than quoted: the Guide has register-0 and register-2 content
 // tables per device (8-4, 8-7, 8-8, 8-10, 8-11) but no register-3 one.
 static void prepare_reg3_reply(adb_t *adb, const adb_device_t *dev) {
@@ -754,11 +754,10 @@ void adb_listen(adb_t *adb, uint8_t cmd, const uint8_t *data, int n) {
                 // keyboard answers as $01 or $02 (it has no separate
                 // right-hand modifier codes, so not $03).  The
                 // mouse is the classic Apple mouse, $01/$02, and an Apple
-                // Extended Mouse, $04.  It used to adopt $04 while still
-                // sending the two-byte report, and MkLinux DR3 -- whose
-                // driver asks for $04 and takes the middle and right buttons
-                // from the extended bytes -- lost its button in X (#144).
-                // In $04 it now sends the extended report.
+                // Extended Mouse, $04.  In $04 it sends the extended report:
+                // MkLinux DR3's driver asks for $04 and takes the middle and
+                // right buttons from the extended bytes, so a two-byte report
+                // there loses its button in X.
                 if (dev == &adb->mouse && cmd_byte != MOUSE_HANDLER_ID && cmd_byte != MOUSE_HANDLER_ID_200CPI &&
                     cmd_byte != MOUSE_HANDLER_ID_EXTENDED) {
                     LOG_OBJ(adb->bus_object, 2,
@@ -1133,16 +1132,7 @@ void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint) {
 // ============================================================================
 
 // The bus's lifecycle: its block, and a fresh machine's devices.
-static void adb_life_save(void *self, checkpoint_t *cp) {
-    adb_checkpoint((adb_t *)self, cp);
-}
-static void adb_life_load(void *self, checkpoint_t *cp) {
-    adb_load((adb_t *)self, cp);
-}
-static void adb_life_power_on(void *self) {
-    adb_power_on((adb_t *)self);
-}
-static const object_life_t adb_bus_life = {.save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
+OBJECT_LIFE_POWER_ON(adb_bus_life, adb_t, adb_checkpoint, adb_load, adb_power_on);
 
 // The bus carries the block: its devices' state and the reply in flight.
 static const class_desc_t adb_bus_class = {

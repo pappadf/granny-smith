@@ -139,9 +139,8 @@ local function aix_boot()
     -- part: the absent-target walks of both wide buses, the second pass,
     -- the ttys — and then the BOS install repaints the screen at `c31`,
     -- which ends the watch.
-    -- 5 M cycles per sample, not 20 M: `723` is on the panel only briefly
-    -- now that the CD-ROM method no longer stalls, and the coarser rate
-    -- sampled straight past it.
+    -- 5 M cycles per sample, not 20 M: `723` is on the panel only briefly,
+    -- and the coarser rate samples straight past it.
     for i = 0, 9799 do
         machine.scheduler.run(5000000)
         if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "868") then

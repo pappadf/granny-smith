@@ -16,9 +16,7 @@
 -- Boot-to-Welcome budget = 49M instructions.  The PRAM a machine is built
 -- with already disables the Start Manager's startup-drive wait (rtc.h
 -- pram_defaults_t), so the ROM goes straight to the floppy; 49M sits in the
--- middle of the stable Welcome window, measured at 45..52M for every cell.  (This used
--- to be 62.5M around a $017A Cmd-Shift-Power poke that short-circuited the
--- ~13 s wait by hand.)
+-- middle of the stable Welcome window, measured at 45..52M for every cell.
 --
 -- Seeded slot-9 sPRAMRec (8 bytes packed as one big-endian literal):
 --
@@ -63,7 +61,7 @@
 -- neutral.  Our headless `screen.save` emits the post-driver,
 -- pre-CRT-response RGB ("what the JMFB put on the bus"), so Kong's
 -- pre-distortion shows through.  That makes the references
--- byte-stable for regression testing but not directly representative
+-- byte-stable for testing but not directly representative
 -- of the user-facing image; the WebGL frontend applies a per-monitor
 -- response LUT in the fragment shader, which is the correct place
 -- for that compensation.

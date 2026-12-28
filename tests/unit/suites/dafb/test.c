@@ -93,10 +93,10 @@ TEST(depth_matrix_pcbr0) {
     ASSERT_EQ_INT((int)PIXEL_32BPP_XRGB, (int)dafb_display(d)->format);
     // PCBR0's VidClk field (bits 6:5) picks the RAMDAC's PixClk/1,/2,/4 tap,
     // which is what SWATCH is clocked from — so each SWATCH horizontal count
-    // carries that many DOTS and the field MULTIPLIES the derived width.  It
-    // used to divide here, which is why every monitor whose CRTC runs below
-    // the dot clock (all of them wider or taller than 640x480) came out 1/2
-    // or 1/4 size.  See dafb.c's pixel_multiplier() for the measured table.
+    // carries that many DOTS and the field MULTIPLIES the derived width
+    // (dividing would make every monitor whose CRTC runs below the dot clock
+    // come out 1/2 or 1/4 size).  See dafb.c's pixel_multiplier() for the
+    // measured table.
     // (A 1280-pixel 8 bpp row needs a 1280-byte stride, or the mode is
     // refused and the width narrowed to what a row holds.)
     w32(d, 0x008, 0x140); // stride 320 words = 1280 bytes
@@ -133,8 +133,8 @@ TEST(clut_component_phase) {
 }
 
 // A run-read walks consecutive entries: after the third (blue) data read the
-// index advances, as a run-write's does.  It used to step only the phase, so a
-// guest reading N entries back in one run got the first entry N times.
+// index advances, as a run-write's does, so a guest reading N entries back in
+// one run gets N entries, not the first one N times.
 TEST(clut_run_read_advances) {
     dafb_t *d = make_dafb();
     w32(d, 0x200, 5);

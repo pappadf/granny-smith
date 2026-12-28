@@ -139,7 +139,7 @@ describe('UrlBootView', () => {
     expect(urlBoot.showProgress).toBe(false);
   });
 
-  // E1-10: the progress view had no Cancel, and a failed boot no retry.
+  // The progress view has a Cancel, and a failed boot a retry.
   it('offers Cancel while downloading: back to Home', async () => {
     beginUrlBoot(null);
     queueUrlFile('rom', 'https://h/rom.img');

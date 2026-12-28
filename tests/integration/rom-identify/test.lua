@@ -25,7 +25,7 @@ assert(machine.rom.identify("../../data/roms/plus-v3-4d1f8172.rom").reason == ""
 -- An Old World PowerPC ROM carries two of Apple's checksums, and its id is
 -- both: the 32-bit header sum, which covers only the 68k half (the first
 -- 3 MB), and the ConfigInfo's 64-bit ROMCheckSum64 over the whole 4 MB.
--- intact means both verify.  No whole-region sum of our own exists (#186):
+-- intact means both verify.  No whole-region sum of our own exists:
 -- on this ROM it would read B2138FBB, which is neither of Apple's.
 local pm7500 = machine.rom.identify("../../data/roms/pm7500-pm8500-pm9500-96cd923d.rom")
 assert(pm7500.kind == "ppc", "pm7500 ROM is a PowerPC ROM")

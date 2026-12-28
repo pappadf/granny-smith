@@ -3,21 +3,21 @@
 // Signed-divide overflow conformance.
 //
 // The three most-negative-dividend divides (DIVS.W, DIVS.L 64/32, and the
-// PowerPC `div`) each computed the quotient FIRST and inspected it afterwards
-// to decide whether the operation overflowed.  For INT_MIN / -1 there is no
+// PowerPC `div`) must decide whether the operation overflows BEFORE computing
+// the quotient.  For INT_MIN / -1 there is no
 // representable quotient, so the C division itself is undefined behaviour --
 // and the shipping build is emcc/WebAssembly, whose i32.div_s and i64.div_s
 // TRAP on that pair by specification (WebAssembly core spec, "Numerics":
-// signed division is undefined when the quotient is unrepresentable).  Two
-// guest instructions could therefore kill the emulator instance in a browser.
+// signed division is undefined when the quotient is unrepresentable), so two
+// guest instructions could kill the emulator instance in a browser.
 //
 // Native aarch64 and x86-64 hide the 68K cases: the host divide returns
-// INT_MIN silently, the after-the-fact test then notices the overflow, and the
-// architectural result comes out right anyway.  That is why the existing
-// single-step vectors pass either way, and why these cases need their own
-// suite: built with MODE=sanitize (-fsanitize=undefined) the OLD code reports
-// "division of <min> by -1 cannot be represented in type ...", the new code is
-// clean, and on wasm the difference is a trap rather than a diagnostic.
+// INT_MIN silently, an after-the-fact test notices the overflow, and the
+// architectural result comes out right anyway.  That is why the single-step
+// vectors cannot tell, and why these cases need their own suite: built with
+// MODE=sanitize (-fsanitize=undefined), a divide-first implementation reports
+// "division of <min> by -1 cannot be represented in type ...", and on wasm
+// it traps.
 //
 // The expected results are the architectural ones, not merely what we happen
 // to produce.  M68000PRM DIVS: on overflow V is set and the OPERANDS ARE

@@ -116,7 +116,7 @@ let source: MediaStreamAudioSourceNode | null = null;
 // --- Module callbacks (attached in bus/emulator.ts) ------------------------
 
 // em_audio_in_init passes a third argument, the codec rate the C side would
-// prefer. It is deliberately NOT used to construct the AudioContext — see
+// prefer. It deliberately does NOT construct the AudioContext — see
 // buildGraph — so it is not taken as a parameter here at all; the rate
 // actually negotiated travels the other way instead, via resetRing.
 export function onAudioInReady(ptr: number): void {
@@ -202,8 +202,8 @@ function setConnected(v: boolean): void {
 
 // Drop anything queued and tell the C side what rate is actually arriving.
 // The drop is REQUESTED: the consumer honours it (rd = wr) where `rd` has its
-// one writer. This used to zero `wr` and `rd` itself, racing a pull on the
-// worker. The producer writes only its own words.
+// one writer (zeroing `wr` and `rd` here would race a pull on the worker).
+// The producer writes only its own words.
 function resetRing(rate: number): void {
   const heap = transport();
   if (!heap) return;
@@ -484,7 +484,7 @@ async function syncStreamInner(): Promise<void> {
     // light the recording indicator), and not if the toggle went off while
     // the permission prompt was up.  An acquire that stops here straight
     // away is the permission prompt under the click's gesture -- the only
-    // one: setMicrophoneEnabled used to prime a second time.
+    // one: setMicrophoneEnabled does not prime a second time.
     if (!(microphone.enabled && microphone.guestActive)) {
       for (const t of s.getTracks()) t.stop();
       return;

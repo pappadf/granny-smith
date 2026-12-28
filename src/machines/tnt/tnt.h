@@ -82,8 +82,8 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 //     02000000 00000000 F3000000  F3000000  00000000 01000000   mem, 16 MB
 //
 // so the bridge base carries PCI I/O and the next 16 MB is pass-through
-// MEMORY — which is how Grand Central is reached.  (This comment used to
-// call $F3000000 "the base of Bandit 1 PCI I/O"; it is the opposite.)
+// MEMORY — which is how Grand Central is reached.  ($F3000000 is not "the
+// base of Bandit 1 PCI I/O"; it is the opposite.)
 #define TNT_CHAOS_BASE     0xF0000000u // Chaos bridge (config ports)
 #define TNT_BANDIT1_BASE   0xF2000000u // Bandit 1 bridge: config ports + PCI I/O
 #define TNT_GC_BASE        0xF3000000u // Grand Central: Bandit 1 pass-through memory
@@ -233,7 +233,7 @@ typedef struct tnt_board_desc {
 //     first on a formatted store -- and CLEAR sends the machine into the
 //     ROM's Serial Test Manager (`>` on ttya, no timeout) before Open
 //     Firmware ever runs: no device tree, no BAR assignment, a black
-//     screen (#115).  The earlier reading of the strap as "set = test
+//     screen.  The earlier reading of the strap as "set = test
 //     monitor" was made on ladder rows that always booted a virgin store,
 //     where POST takes the fresh-log path and never tests the bit.  The
 //     Network Server board (ans500.c) found the same law.
@@ -307,9 +307,8 @@ typedef struct tnt_hammerhead {
 // Control's RaDACal and Platinum's DACula are one design: a 256-entry CLUT
 // behind an R/G/B-phased data port, and an eight-entry hardware-cursor
 // palette behind a port of its own whose phase runs over the shared address
-// register.  Byte-wide throughout (alignment 1), so embedding it where the
-// three fields used to sit leaves both chips' checkpointed layouts as they
-// were.
+// register.  Byte-wide throughout (alignment 1), so embedding it keeps both
+// chips' checkpointed layouts free of padding.
 typedef struct tnt_dac_pal {
     uint8_t clut[256][3];
     uint8_t crsr[8][3];
@@ -527,7 +526,7 @@ extern const builtin_video_desc_t tnt_builtin_video;
 // The register core drives the shared bus/target model through the same
 // scsi_external_* API the 53C96 front-end uses.
 
-// The MESH controller now lives in core/peripherals/scsi_mesh.[ch], with the
+// The MESH controller lives in core/peripherals/scsi_mesh.[ch], with the
 // same shape as the 53C96: an opaque handle, its own lifecycle, its own
 // checkpoint.  tnt.c holds one.
 #include "scsi_mesh.h"
@@ -769,7 +768,7 @@ pci_device_t *tnt_control_card(config_t *cfg);
 // Its card kind (the registry's, pci.c).
 extern const struct pci_card_kind tnt_control_kind;
 // Start the chip on its device (the card's init): VRAM, display and BAR
-// backings, at the sense `sense` its seat gave the port.  0 on success, -1
+// backings, at the sense `sense` its seat gave the port.  0 on success, a negative errno
 // when the VRAM could not be had.  The board's connect resets it once Grand
 // Central, which takes its VBL, is joined.
 int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense, uint8_t ext);
@@ -827,7 +826,7 @@ uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz);
 // false while the machine has no clock.
 bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint64_t origin, uint32_t *line);
 // VRAM, the blank stub and the composite buffer (TNT_VRAM_SIZE each), and the
-// clock the scan line counts against; -1, logged and with nothing held, when
+// clock the scan line counts against; a negative errno, logged and with nothing held, when
 // out of memory (its record from `owner`, the chip's node, or NULL).
 int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip, struct object *owner);
 // machine.video over the chip's descriptor and scan-base reporters (their

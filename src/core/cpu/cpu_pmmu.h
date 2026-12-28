@@ -172,9 +172,9 @@ static void pmove_tc(cpu_t *cpu, mmu_state_t *mmu, uint32_t ea_mode, uint32_t ea
             // the data, and the E bit is cleared."  Leaving
             // enabled set returned a guest probing for a
             // supported configuration from vector 56 with
-            // translation still ON.  The flush must happen too:
-            // the early break used to skip it, stranding ATC
-            // entries built under the old TC.
+            // translation still ON.  The flush must happen too,
+            // or ATC entries built under the old TC would be
+            // stranded.
             mmu->enabled = false;
             mmu_invalidate_tlb(mmu);
             pmmu_post_exception(cpu, M68K_VEC_MMU_CONFIG);

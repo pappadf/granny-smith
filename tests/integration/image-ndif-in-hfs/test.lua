@@ -23,9 +23,9 @@ assert(files.export_raw(ndif, F"${vars.WORK_DIR}/decoded.img"), "export the deco
 assert(files.path_compare(F"${vars.WORK_DIR}/decoded.img", fd) == -1, "NDIF decodes to the original floppy")
 assert(#files.list(F"${ndif}/partition1/System Folder") > 0, "the HFS volume inside the NDIF inside the HFS volume")
 
--- A checkpoint restore reopens the disc as the kind its drive presents.  It
--- used to re-guess the kind from the size, so this floppy-sized disc came back
--- as an 800K floppy (and lit the floppy light).
+-- A checkpoint restore reopens the disc as the kind its drive presents, not
+-- a kind guessed from the size (this floppy-sized disc would come back as an
+-- 800K floppy, and light the floppy light).
 assert(checkpoint.save(F"${vars.WORK_DIR}/cd.checkpoint"), "checkpoint save")
 assert(checkpoint.load(F"${vars.WORK_DIR}/cd.checkpoint"), "checkpoint load")
 assert(machine.scsi.bus.device[3].image.kind == "cd", "restored as a CD-ROM, not re-guessed from its size")

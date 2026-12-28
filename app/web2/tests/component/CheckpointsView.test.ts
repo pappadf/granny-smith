@@ -153,7 +153,7 @@ describe('CheckpointsView', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
 
-  // E4-04: an autosave's date is its latest save, not its directory's stamp
+  // An autosave's date is its latest save, not its directory's stamp
   it('dates a row by its last save when it has one', async () => {
     const { checkpointCreatedToDate, formatLocalStamp } = await import('@/lib/checkpointMeta');
     const stub = new CheckpointStubOpfs();

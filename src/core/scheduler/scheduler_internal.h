@@ -111,13 +111,9 @@ struct scheduler {
     } *source_objects;
     int n_source_objects, cap_source_objects;
 
-    // These four are the pacing governor's wall-clock smoothing.  They used
-    // to be inside the checkpointed block, so every checkpoint carried one
-    // host's timing state -- the restore then overwrote all four from
-    // host_time_ms(), so nothing ever consumed them, but they still made save
-    // files non-reproducible: two processes saving identical guest state
-    // produced files differing in the mantissa of these doubles: host state
-    // leaking into a save file.
+    // These four are the pacing governor's wall-clock smoothing: host state,
+    // kept outside the checkpointed block so two processes saving identical
+    // guest state produce identical files.
     double previous_time; // previous time in seconds
     // While the machine's blocks load (scheduler_freeze_queue): no load and no
     // restore step may post or cancel an event, because the queue is the
@@ -181,7 +177,7 @@ struct scheduler {
     // Set by scheduler_hold_authentic_speed; live state, never checkpointed.
     uint64_t authentic_until;
 
-    // Sprint execution counters (previously file-scope globals)
+    // Sprint execution counters
     uint32_t sprint_total; // instructions planned for current sprint
     uint32_t sprint_burndown; // instructions remaining in current sprint
 

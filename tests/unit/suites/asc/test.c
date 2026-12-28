@@ -267,6 +267,29 @@ value_t val_uint(uint8_t width, uint64_t u) {
     memset(&v, 0, sizeof(v));
     return v;
 }
+
+// The object.h offset getters the class tables point at (never read here)
+value_t obj_bool_field_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
+value_t obj_field_uint_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
+value_t obj_u8_field_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
 value_t val_bool(bool b) {
     (void)b;
     value_t v;
@@ -796,10 +819,10 @@ TEST(test_idle_batch_ignores_the_host_batch_after_restore) {
     asc_delete(restored);
 }
 
-// F-719: a running chip's pending fifo_drain event is saved in the
-// scheduler's event queue and re-inserted by scheduler_restore_events.
-// asc_init used to schedule another one when it restored a running chip, so
-// two drain chains ran and the producer went at twice the sample rate.
+// A running chip's pending fifo_drain event is saved in the scheduler's
+// event queue and re-inserted by scheduler_restore_events, so asc_init must
+// not schedule another one when it restores a running chip (two drain chains
+// would run the producer at twice the sample rate).
 TEST(test_restore_running_chip_schedules_no_drain) {
     fresh();
     wr(R_MODE, 1); // FIFO mode: the producer runs

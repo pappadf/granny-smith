@@ -81,7 +81,7 @@ const atalk_stats_t *atalk_get_stats(void);
 #define ATALK_NBP_NAME_MAX 32 // MacRoman bytes per field
 #define ATALK_NBP_TEXT_CAP (ATALK_NBP_NAME_MAX * 3 + 1) // the same field as UTF-8, NUL included
 
-// Can `name` be published as an NBP field?  0 if so; otherwise -1 with the
+// Can `name` be published as an NBP field?  0 if so; otherwise a negative errno with the
 // reason in `err`, naming the field as `what` ("server name").
 int atalk_nbp_name_check(const char *what, const char *name, char *err, size_t err_len);
 
@@ -128,9 +128,12 @@ unsigned atalk_afp_volume_cnid_count(int slot);
 // The network's first file server is "Shared Folders" (`appletalk.afp`).  More
 // can be added, each its own Chooser entry on its own ASP socket with its own
 // volumes; server 0 is always the first.  Indices are 0..atalk_afp_server_max()-1.
-int atalk_afp_server_add(const char *name, char *err, size_t err_len); // index, or -1
+int atalk_afp_server_add(const char *name, char *err, size_t err_len); // index, or a negative errno
 int atalk_afp_server_remove(const char *name, char *err, size_t err_len);
-int atalk_afp_server_find(const char *name); // index, or -1
+// What atalk_afp_server_find returns when no server has the name.
+#define AFP_SERVER_NONE (-1)
+
+int atalk_afp_server_find(const char *name); // index, or AFP_SERVER_NONE
 int atalk_afp_server_max(void);
 const char *atalk_afp_server_name(int index); // NULL for an empty index
 
@@ -200,7 +203,7 @@ bool atalk_asp_session_info(const struct atalk_conn *conn, int index, atalk_sess
 // `<name>:ImageWriter@*`, a PAP server feeding each job to the printer.
 
 // Publish (true) or withdraw (false) the card's NBP entry; a connection in
-// progress is closed on withdrawal.  -1 when the network is down or the name
+// progress is closed on withdrawal.  A negative errno when the network is down or the name
 // is taken.
 int atalk_imagewriter_publish(bool on);
 
@@ -295,10 +298,9 @@ typedef struct {
 // Advertise `desc` through `*entry`: registered when *entry is NULL, updated in
 // place otherwise.  All or nothing: on failure -- the name is taken, the table
 // is full -- *entry and what it advertises are unchanged, so a service that
-// publishes a new name before storing it keeps the old one whole.  Renames
-// used to store the new name first (AFP, the printer: the tree showed a name
-// nobody could look up) or withdraw first (PPC: the port vanished).  0, or -1
-// with nothing changed.
+// publishes a new name before storing it keeps the old one whole (storing
+// first would show a name nobody can look up; withdrawing first would make
+// the port vanish).  0, or a negative errno with nothing changed.
 int atalk_nbp_publish(atalk_nbp_entry_t **entry, const atalk_nbp_service_desc_t *desc);
 
 // Withdraw *entry, if published, and clear it.

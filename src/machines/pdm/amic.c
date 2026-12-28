@@ -613,7 +613,7 @@ static void pdm_scsi_io_write(pdm_amic_t *a, int chip, uint32_t off, uint8_t val
 static int pdm_scsi_sink_dir(void *ctx) {
     const pdm_dma_ch_t *ch = ctx;
     if (!(ch->ctrl & DMA_RUN))
-        return -1;
+        return -EINVAL;
     return (ch->ctrl & 0x40u) ? 0 : 1; // DIR
 }
 // A window that points outside RAM (or at ROM) drops the request
@@ -814,7 +814,7 @@ static void pdm_scc_rx_b_event(void *source, uint64_t data) {
 // the engine for a full frame — and 8.1's LocalTalk driver polls DMAIF from
 // its `CheckDMA` loop at IPL 1, so every one of those stalls is 20 ms with
 // VIA1 interrupt service starved: Ticks stop, and an autopoll packet landing
-// in the blackout desynchronizes the Cuda byte stream (#124).
+// in the blackout desynchronizes the Cuda byte stream.
 static void pdm_scc_rx_arm(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
@@ -1000,49 +1000,35 @@ static const irq_controller_ops_t amic_irq_ops = {
     .ipl = amic_obj_ipl,
 };
 
-#define AMIC_BYTE_ATTR(NAME, EXPR)                                                                                     \
-    static value_t amic_attr_##NAME(struct object *self, const member_t *m) {                                          \
-        (void)m;                                                                                                       \
-        const pdm_amic_t *a = object_data(self);                                                                       \
-        (void)a;                                                                                                       \
-        value_t v = val_uint(1, (EXPR));                                                                               \
-        v.flags |= VFLAG_HEX;                                                                                          \
-        return v;                                                                                                      \
-    }
-
-AMIC_BYTE_ATTR(mode, a->icr_mode ? 1u : 0u)
-AMIC_BYTE_ATTR(latch, a->icr_latch ? 1u : 0u)
-AMIC_BYTE_ATTR(slot_ifr, a->via2.slot_ifr)
-AMIC_BYTE_ATTR(slot_ier, a->via2.slot_ier)
-AMIC_BYTE_ATTR(dev_levels, a->via2.dev_levels)
-AMIC_BYTE_ATTR(dev_ier, a->via2.dev_ier)
+OBJ_BLOCK_GETTER(amic_attr_mode, pdm_amic_t, a, val_hex(1, a && a->icr_mode ? 1u : 0u))
+OBJ_BLOCK_GETTER(amic_attr_latch, pdm_amic_t, a, val_hex(1, a && a->icr_latch ? 1u : 0u))
 
 static const member_t amic_members[] = {
     IRQ_CONTROLLER_MEMBERS(&amic_irq_ops){
                                           .kind = MK_ATTR,
                                           .name = "mode",
                                           .doc = "INTMODE: 0 = line follows the sources, 1 = line follows the CPUINT latch",
-                                          .attr = {.type = VK_UINT, .get = amic_attr_mode, .set = NULL}                                       },
+                                          .attr = {.type = VK_UINT, .get = amic_attr_mode, .set = NULL}                                                   },
     {.kind = MK_ATTR,
                                           .name = "latch",
                                           .doc = "CPUINT latch (INTMODE 1 only)",
-                                          .attr = {.type = VK_UINT, .get = amic_attr_latch, .set = NULL}                                      },
+                                          .attr = {.type = VK_UINT, .get = amic_attr_latch, .set = NULL}                                                  },
     {.kind = MK_ATTR,
                                           .name = "slot_ifr",
                                           .doc = "Pseudo-VIA2 slot flags, ACTIVE LOW (a clear bit is an asserted /NMRQ)",
-                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_slot_ifr, .set = NULL}  },
+                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(pdm_amic_t, via2.slot_ifr), .set = NULL}  },
     {.kind = MK_ATTR,
                                           .name = "slot_ier",
                                           .doc = "Pseudo-VIA2 slot enables (one per slot line, plus VBL)",
-                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_slot_ier, .set = NULL}  },
+                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(pdm_amic_t, via2.slot_ier), .set = NULL}  },
     {.kind = MK_ATTR,
                                           .name = "dev_levels",
                                           .doc = "Pseudo-VIA2 device sources, active-high internal view",
-                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_dev_levels, .set = NULL}},
+                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(pdm_amic_t, via2.dev_levels), .set = NULL}},
     {.kind = MK_ATTR,
                                           .name = "dev_ier",
                                           .doc = "Pseudo-VIA2 device enables (mask $3B)",
-                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_dev_ier, .set = NULL}   },
+                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(pdm_amic_t, via2.dev_ier), .set = NULL}   },
 };
 
 // ============================================================
@@ -1126,7 +1112,7 @@ static void amic_diag_write(void *owner, uint32_t win_off, uint32_t addr, uint8_
 // THE CORPUS SAYS OTHERWISE, and it was measured: these windows are live
 // traffic, not dead decode -- the EPROM read once and MACE read 10 times and
 // written 40 times per suite-pdm run.  Floating them high passes suite-pdm but
-// breaks mklinux-boot's pm7100 row, which no longer reaches the login screen:
+// breaks mklinux-boot's pm7100 row, which then does not reach the login screen:
 // MkLinux probes for Ethernet here and an all-ones ID PROM is a different
 // answer from an empty one.  So they read 0, deliberately, until better
 // evidence about the PDM address map says otherwise.
@@ -1279,10 +1265,7 @@ static void amic_build_connect(struct object *self, config_t *cfg) {
     consistency_add_check(cfg, pdm_amic_irq_consistent, a, "AMIC -> CPU external interrupt");
 }
 
-static void amic_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(amic_build_destroy, void, free)
 static const object_build_ops_t amic_build = {.children = amic_children,
                                               .construct = amic_build_construct,
                                               .connect = amic_build_connect,

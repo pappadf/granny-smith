@@ -620,7 +620,7 @@ static void iop_scc_on_delete(iop_t *iop) {
 const iop_behavior_t iop_scc_behavior = {
     .name = "SCC IOP",
     .kind = SccIopNum,
-    // FNV-1a32 of iop-scc.bin captured 2026-05-16 from a IIfx ROM boot.
+    // FNV-1a32 of iop-scc.bin as captured from a IIfx ROM boot.
     .expected_fnv1a = 0x752d244au,
     .on_run_start = iop_scc_on_run_start,
     .on_host_kick = iop_scc_on_host_kick,

@@ -16,7 +16,7 @@ assert(machine.disk.present, "and it is attached")
 assert(machine.disk.image.source == F"${vars.WORK_DIR}/pro.img", "and the image in it")
 
 -- An eject hands the image back: it is closed and leaves its bay.  The
--- diskette's does the same (the Lisa FDC used to keep it open for a
+-- diskette's does the same (the Lisa FDC does not keep it open for a
 -- reinsert); one the guest wrote to is listed as ejected and continues its
 -- writes when the same file goes in again.
 local n = #find{role = "image"}
@@ -30,8 +30,8 @@ local m = #find{role = "image"}
 machine.disk.eject()
 assert(#find{role = "image"} == m - 1, "the ejected ProFile's image is still open")
 
--- A blank ProFile is checkpointed and restored like any disk.  It used to
--- vanish: it had no file name to save, so the restore dropped it.
+-- A blank ProFile is checkpointed and restored like any disk, though it has
+-- no file name to save.
 machine.disk.insert()
 assert(machine.disk.present, "a blank ProFile")
 assert(checkpoint.save(F"${vars.WORK_DIR}/blank.checkpoint"), "checkpoint save")

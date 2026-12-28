@@ -143,15 +143,18 @@ static uint32_t arc_hash(const char *k) {
     return h;
 }
 
+// What arc_find returns when no node has the key.
+#define ARC_NODE_NONE (-1)
+
 // The node whose key is `key`, or -1.
 static int arc_find(const arc_ns_t *an, const char *key) {
     if (!an->hash_cap)
-        return -1;
+        return ARC_NODE_NONE;
     uint32_t m = (uint32_t)an->hash_cap - 1;
     for (uint32_t i = arc_hash(key) & m; an->hash[i]; i = (i + 1) & m)
         if (strcmp(an->nodes[an->hash[i] - 1].key, key) == 0)
             return an->hash[i] - 1;
-    return -1;
+    return ARC_NODE_NONE;
 }
 
 // Put node `n` in the hash, growing it to keep it at most half full.
@@ -176,25 +179,21 @@ static bool arc_hash_add(arc_ns_t *an, int n) {
 }
 
 // A new node keyed `key` (owned on success), named by `name`, under
-// `parent` (-1 for the root).  Its index, or -1 when out of memory.
+// `parent` (-1 for the root).  Its index, or a negative errno when out of memory.
 static int arc_node_new(arc_ns_t *an, char *key, const char *name, size_t name_len, int parent) {
     if (an->nnodes == an->capnodes) {
-        int ncap = an->capnodes ? an->capnodes * 2 : 64;
-        arc_node_t *nn = realloc(an->nodes, (size_t)ncap * sizeof(*nn));
+        arc_node_t *nn = gs_grow(an->nodes, &an->capnodes, (size_t)an->nnodes + 1, sizeof(*nn), 64);
         if (!nn)
-            return -1;
+            return -ENOMEM;
         an->nodes = nn;
-        an->capnodes = ncap;
     }
     if (parent >= 0) {
         arc_node_t *pn = &an->nodes[parent];
         if (pn->nkids == pn->capkids) {
-            int ncap = pn->capkids ? pn->capkids * 2 : 4;
-            int *nk = realloc(pn->kids, (size_t)ncap * sizeof(*nk));
+            int *nk = gs_grow(pn->kids, &pn->capkids, (size_t)pn->nkids + 1, sizeof(*nk), 4);
             if (!nk)
-                return -1;
+                return -ENOMEM;
             pn->kids = nk;
-            pn->capkids = ncap;
         }
         pn->kids[pn->nkids++] = an->nnodes;
     }
@@ -205,7 +204,7 @@ static int arc_node_new(arc_ns_t *an, char *key, const char *name, size_t name_l
         an->nnodes--;
         if (parent >= 0)
             an->nodes[parent].nkids--;
-        return -1;
+        return -EINVAL;
     }
     return n;
 }
@@ -261,7 +260,7 @@ static int arc_node(const arc_ns_t *an, const char *p) {
     char key[ARC_PATH_MAX];
     size_t len = strlen(p);
     if (len >= sizeof(key))
-        return -1;
+        return -EINVAL;
     arc_key(an, p, len, key);
     return arc_find(an, key);
 }

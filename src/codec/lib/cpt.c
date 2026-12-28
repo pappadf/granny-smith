@@ -5,9 +5,9 @@
 // Compact Pro's two stages (see codec.h): LZH, an LZSS + Huffman stream,
 // and RLE, run lengths with a 0x81 escape.  A fork is RLE, or LZH then
 // RLE (chain the decoders: codec_dec_pull).  Format notes:
-// src/peeler/docs/cpt.md §§ 5, 6.
+// docs/reference/formats/compact-pro.md §§ 5, 6.
 //
-// LZH (cpt.md § 6): an MSB-first bit stream of blocks, each three canonical
+// LZH (compact-pro.md § 6): an MSB-first bit stream of blocks, each three canonical
 // Huffman codes (literal, length, offset; code lengths packed in nibbles)
 // and then tokens -- a 1 bit and a literal, or a 0 bit, a length, an offset
 // code and 6 more offset bits -- into an 8 KiB window that starts
@@ -17,7 +17,7 @@
 // bytes the block took.  The stream ends with its input, where a block or a
 // token would begin.
 //
-// RLE (cpt.md § 5): bytes are themselves except 0x81:
+// RLE (compact-pro.md § 5): bytes are themselves except 0x81:
 //   0x81 0x82 N   (N > 0) the previous byte N - 1 more times ("N - 2 more"
 //                 after the one emitted with the escape); N = 0: 0x81, 0x82
 //   0x81 0x81     a literal 0x81, and the second 0x81 starts an escape again
@@ -50,7 +50,7 @@ typedef struct {
 
 #define CP_EXHAUSTED (-2) // htree_decode: the input ran out inside a code
 
-// Walk a tree to a leaf: its symbol; -1 when a branch leads nowhere, or
+// Walk a tree to a leaf: its symbol; CODEC_ERR_DATA when a branch leads nowhere, or
 // CP_EXHAUSTED when the input runs out inside the code.
 static int htree_decode(const codec_htree_t *t, int root, codec_in_t *in) {
     int node = root;
@@ -62,23 +62,23 @@ static int htree_decode(const codec_htree_t *t, int root, codec_in_t *in) {
             return CP_EXHAUSTED;
         node = codec_htree_child(t, node, (int)msb_get(in, 1));
         if (node < 0)
-            return -1;
+            return CODEC_ERR_DATA;
     }
 }
 
-// One code-length table (cpt.md § 6.4.1): a byte count, then two 4-bit
+// One code-length table (compact-pro.md § 6.4.1): a byte count, then two 4-bit
 // lengths per byte.  The tree's root, or -1.
 static int read_table(codec_in_t *in, codec_htree_t *t, int sym_count) {
     int8_t lens[CP_LIT_COUNT];
     if (!msb_avail(in, 8))
-        return -1;
+        return CODEC_ERR_DATA;
     unsigned nbytes = msb_get(in, 8);
     if (nbytes * 2u > (unsigned)sym_count)
-        return -1;
+        return CODEC_ERR_DATA;
     memset(lens, 0, (size_t)sym_count);
     for (unsigned i = 0; i < nbytes; i++) {
         if (!msb_avail(in, 8))
-            return -1;
+            return CODEC_ERR_DATA;
         unsigned v = msb_get(in, 8);
         lens[2 * i] = (int8_t)(v >> 4);
         lens[2 * i + 1] = (int8_t)(v & 0x0F);
@@ -114,7 +114,7 @@ static int lzh_fill(codec_dec_t *d) {
         if (!msb_avail(in, 1))
             return CODEC_END; // the end, where a token would begin
         // The format ends mid-token: the last block's trailing pad bits are
-        // read as a token (cpt.md § 6.7), so running out of input inside a
+        // read as a token (compact-pro.md § 6.7), so running out of input inside a
         // literal, a match length, an offset symbol or the 6 raw offset bits
         // is the end of the stream.  An invalid code stays an error.
         if (msb_get(in, 1)) {

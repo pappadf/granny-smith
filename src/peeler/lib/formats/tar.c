@@ -245,7 +245,7 @@ static int tar_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     peel_reader_t rd;
     if (peel_reader_init(&rd, a->src) != 0) {
         *err = make_err("TAR: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     uint64_t size = peel_source_size(a->src), off = 0;
     char longname[TAR_MAX_LONGNAME + 1] = {0};

@@ -366,7 +366,7 @@ TEST(test_device_hears_async_bytes) {
 
 // A byte sent in local loopback (WR14 bit 4) comes back on the channel's own
 // receiver and never reaches the cable: the IIci ROM's self-test sends 255
-// such bytes at every boot, which a plugged-in ImageWriter printed (S1018-11).
+// such bytes at every boot, which a plugged-in ImageWriter printed.
 TEST(test_local_loopback_stays_off_the_line) {
     scc_t *scc = make_async();
     g_dev_n = 0;

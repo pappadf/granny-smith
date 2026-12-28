@@ -152,10 +152,8 @@ other signals [1] Table 4-3 pp. 34–36. The E clock (783.36 kHz, MDU-generated)
 dot clocks (30.2400 MHz and 57.2832 MHz) are the RBV's, selected by monitor sense
 ([rbv.md](rbv.md) §3.5–§3.6).
 
-The cycle timings the 25 MHz clock paces are the family's (mdu.md §2.3) — 5-clock burst-lead plus
-three 2-clock beats from RAM, 5-clock random read, 4-clock random write, 6-clock refresh every
-15.6 µs, 5-clock ROM access with no burst — and the figures are drawn for this machine's 80 ns
-DRAM [1] Appendix A pp. 63–65. The IIci-specific performance number is the Guide's: burst plus fast
+The cycle timings the 25 MHz clock paces — RAM bursts and random cycles, refresh, ROM — are the
+family's (mdu.md §2.3), drawn for this machine's 80 ns DRAM [1] Appendix A pp. 63–65. The IIci-specific performance number is the Guide's: burst plus fast
 page mode gives "a maximum RAM access rate of 36.36 MB per second", true always for bank B, and for
 bank A only "when using a NuBus video card and not using the built-in video circuits"; with a
 cache card installed the maximum rate rises to 50 MB per second and is "largely unaffected by the
@@ -415,14 +413,11 @@ only:
 
 ### 3.6 Power, reset and the supply
 
-The soft-power design is the family's trickle-capacitor scheme (mdu.md §2.5), and the IIci is the
-documented instance of it: "The capacitor in the Macintosh II and Macintosh IIx is kept charged
-by two 3-volt lithium batteries; in the Macintosh IIcx and Macintosh IIci, it is kept charged by
-a trickle current from the power supply" — so the IIci keeps its soft power with no batteries,
-through the supply's +5V.TRKL pin [2] p. 244. Pressing the keyboard power key (or the rear
-switch) switches the supply on within 2 seconds [2] p. 244. Shutdown is software-driven: the OS
-completes all pending activity, then the RBV asserts /POWEROFF ([rbv.md](rbv.md) §3.9) and "This
-signal causes the power supply to switch off after 2 ms" [2] p. 245. The lockable rear switch is
+The soft-power design — the trickle-charged switching capacitor, the keyboard power-on path, the
+software power-off that drops the supply 2 ms after the control bit — is the family's (mdu.md
+§2.5); on the IIci the capacitor charges through the supply's +5V.TRKL pin [2] p. 244, the
+keyboard power key (or the rear switch) switches the supply on within 2 seconds [2] p. 244, and
+the control bit is the RBV's /POWEROFF ([rbv.md](rbv.md) §3.9). The lockable rear switch is
 the file-server feature: locked on, the machine "will turn itself back on after a power
 interruption", and a Shut Down from the Finder then causes a *restart* rather than power-off [2]
 p. 245. The dev note adds that "Slot access to power control allows power to be controlled by

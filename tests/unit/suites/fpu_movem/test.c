@@ -10,10 +10,9 @@
 // emit stack forms (-(An)/(An)+), where the direction is implied by the
 // EA mode — but A/UX cc emits frame-based control-mode forms
 // (FMOVEM.X FP2/FP3,d16(A6)), which must honour the dr bit. A dr
-// inversion in the control-mode path went unnoticed by all Mac-side
-// software and broke every A/UX userland FP callee-save (see the
-// 2026-07-19 iifx-aux3-x11 xclock note): the "restore" leaked libm's
-// scratch FP3 into xclock's sinangle.
+// inversion in the control-mode path goes unnoticed by all Mac-side
+// software and breaks every A/UX userland FP callee-save (the "restore"
+// leaks libm's scratch FP3 into xclock's sinangle).
 //
 // The -(An) form additionally uses a reversed register list
 // (bit i = FPi) versus bit 7 = FP0 everywhere else.

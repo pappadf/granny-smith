@@ -62,7 +62,7 @@
 
   // Each background checkpoint the core reports (machine.checkpoint) can be
   // a new autosave row, or a new size for one: re-scan, as Create
-  // Checkpoint does.  The list used to change only when the tab reopened.
+  // Checkpoint does, without waiting for the tab to reopen.
   $effect(() => {
     if (machine.checkpoint) void refresh();
   });

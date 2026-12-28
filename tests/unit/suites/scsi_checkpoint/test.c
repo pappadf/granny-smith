@@ -3,23 +3,17 @@
 //
 // SCSI checkpoint round-trip.
 //
-// The save was a plain-data prefix that stopped at `devices`, plus a
-// hand-written per-field loop over the eight device records -- and the loop
-// forgot fields.  sense, prevent_removal and default_block_size were all
-// silently dropped.
-//
-// That is not theoretical: instrumenting the save path showed suite-quadra
-// checkpointing its CD-ROM twice with non-zero sense, once as
-// NOT READY / 0xB0 ("caddy not inserted") and once as
-// UNIT ATTENTION / 0x29 ("power on, reset or BUS DEVICE RESET occurred").
-// unit_attention IS saved and the sense explaining it is not, so after a
-// restore the driver asks REQUEST SENSE and is told 0x28 -- "a disc was
+// Every field of the device records must survive, sense included: suite-quadra
+// checkpoints its CD-ROM with non-zero sense (NOT READY / 0xB0, "caddy not
+// inserted", and UNIT ATTENTION / 0x29, "power on, reset or BUS DEVICE RESET
+// occurred"), and unit_attention saved without the sense explaining it would
+// have the driver's REQUEST SENSE after a restore told 0x28 -- "a disc was
 // inserted" -- when the truth was "the bus was reset".
 //
-// The fix moves the image pointers out of the device records into
-// device_images[], so the whole plain-data region saves in ONE write, the way
-// via_t, scc_t and rtc_t do.  This suite exists so the next field added to
-// that region is caught if it does not survive.
+// The image pointers live in device_images[], outside the device records, so
+// the whole plain-data region saves in ONE write, the way via_t, scc_t and
+// rtc_t do.  This suite catches a field added to that region that does not
+// survive.
 
 #include "checkpoint.h"
 #include "scheduler.h"
@@ -226,11 +220,9 @@ TEST(test_device_state_survives_a_round_trip) {
     scsi_delete(a);
 }
 
-// A DATA OUT that has been commanded but not yet settled.  This used to be
-// three fields recording a held "primer" byte and the CPU program counter that
-// wrote it; the chip no longer looks at the program counter, and the state that
-// matters now belongs to the BUS: the target has taken the command and is
-// preparing, with REQ low until it is ready.  A checkpoint taken in that window
+// A DATA OUT that has been commanded but not yet settled.  The state belongs
+// to the BUS: the target has taken the command and is preparing, with REQ
+// low until it is ready.  A checkpoint taken in that window
 // has to come back in it, or the restored machine starts accepting payload the
 // target never asked for.
 TEST(test_a_pending_data_out_settle_survives_a_round_trip) {

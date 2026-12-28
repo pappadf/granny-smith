@@ -310,9 +310,9 @@ TEST(test_mmu_slow_write_lands) {
 
 // A page's decode turning read-only (the ROM overlay going on over a RAM page
 // that holds code) drops the page's refused-write record with its write
-// entries, as memory.h requires.  The GLUE/MDU/MCU/AV fill used to leave the
-// record standing, so with the MMU on the slow path completed a store through
-// the read entry -- straight into the ROM image now mapped there.
+// entries, as memory.h requires: a record left standing would let the slow
+// path, with the MMU on, complete a store through the read entry -- straight
+// into the ROM image now mapped there.
 typedef struct test_overlay {
     bool armed;
     uint8_t *rom;

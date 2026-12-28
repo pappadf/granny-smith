@@ -110,7 +110,7 @@ typedef struct {
 // ============================================================================
 
 // Build the decoder for `n` symbols with lengths `lens` (each 1..20).
-// -1 when the lengths over-subscribe the code space.
+// CODEC_ERR_DATA when the lengths over-subscribe the code space.
 static int huff_build(bz_huff_t *h, const uint8_t *lens, int n) {
     memset(h->count, 0, sizeof(h->count));
     memset(h->fast, 0, sizeof(h->fast));
@@ -128,7 +128,7 @@ static int huff_build(bz_huff_t *h, const uint8_t *lens, int n) {
         code += h->count[l];
         idx = (uint16_t)(idx + h->count[l]);
         if (code > (1u << l))
-            return -1; // more codes of this length than fit
+            return CODEC_ERR_DATA; // more codes of this length than fit
         code <<= 1;
     }
     // Symbols in canonical order (by length, then value); the short codes
@@ -147,7 +147,7 @@ static int huff_build(bz_huff_t *h, const uint8_t *lens, int n) {
     return 0;
 }
 
-// Decode one symbol (the accumulator holds >= 20 bits); -1 for bits that
+// Decode one symbol (the accumulator holds >= 20 bits); CODEC_ERR_DATA for bits that
 // match no code (an incomplete table).
 static inline int huff_decode(const bz_huff_t *h, codec_in_t *in) {
     uint32_t e = h->fast[msb_peek(in, BZ_FAST_BITS)];
@@ -163,7 +163,7 @@ static inline int huff_decode(const bz_huff_t *h, codec_in_t *in) {
             return h->sorted[h->offset[l] + (c - h->first[l])];
         }
     }
-    return -1;
+    return CODEC_ERR_DATA;
 }
 
 // ============================================================================

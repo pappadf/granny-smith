@@ -83,7 +83,7 @@ export function startVoodooGpu(canvas3d: HTMLCanvasElement): Promise<boolean> {
         deviceReady = false;
         setGpuUnavailable();
         // And on later page loads of this tab: Resume would restore the card
-        // on WebGPU again and fail the same way (#438).
+        // on WebGPU again and fail the same way.
         rememberGpuLost(m.reason ?? 'lost');
       }
     };

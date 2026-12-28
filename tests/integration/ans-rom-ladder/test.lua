@@ -74,14 +74,14 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- Line 2 is the CPU/bus banner POST settles on.  The BUS figure is the
     -- board descriptor's `bus_hz` coming back out of the ROM's own
     -- arithmetic — the 700/150's 50 MHz is attested by Apple ("150 MHz 604,
-    -- 50 MHz Bus" on a real machine's own panel), and the 500/132's 44 MHz
-    -- was a fitted constant until this line confirmed it.
+    -- 50 MHz Bus" on a real machine's own panel), and this line confirms
+    -- the 500/132's 44 MHz.
     --
-    -- The CPU figure is currently 066/075 rather than 132/150 because POST
-    -- derives it from the 604's PLL_CFG field in HID1, which the core does
-    -- not yet strap: reading zero decodes as a 1.5:1 multiplier.  Asserting
-    -- what the ROM ACTUALLY prints keeps the row honest and makes the fix
-    -- show up here as a deliberate change rather than a silent one.
+    -- The CPU figure is 066/075 rather than 132/150 because POST derives it
+    -- from the 604's PLL_CFG field in HID1, which the core does not strap:
+    -- reading zero decodes as a 1.5:1 multiplier.  Asserting what the ROM
+    -- ACTUALLY prints keeps the row honest, and a strap would show up here
+    -- as a deliberate change rather than a silent one.
     assert(machine.board.pci_bridge[0].gc.lcd.line(2) == cpu_banner, F"S4: ${model} CPU banner is '${machine.board.pci_bridge[0].gc.lcd.line(2)}'")
 
     -- --- S4: the L2 cache DIMM, present for the first time -------------------

@@ -46,7 +46,7 @@
 LOG_USE_CLASS(atalk_afp);
 
 // The status block's Machine Type: what a real server reports (the hardware
-// it runs on), not the emulator's name, which it used to put on the wire.
+// it runs on), not the emulator's name.
 #define AFP_MACHINE_TYPE "Macintosh"
 
 // AFP versions we speak.  "AFPVersion 2.1" is only advertised because every
@@ -184,13 +184,16 @@ void vol_record_store(const vol_t *v) {
         LOG(1, "AFP: cannot record the dates of volume '%s'", v->name);
 }
 
+// What find_vol_slot_by_name returns when no volume has the name.
+#define VOL_SLOT_NONE (-1)
+
 static int find_vol_slot_by_name(const afp_server_t *srv, const char *name) {
     if (!name)
-        return -1;
+        return VOL_SLOT_NONE;
     for (int i = 0; i < AFP_MAX_VOLUMES; i++)
         if (srv->vols[i].in_use && strcmp(srv->vols[i].name, name) == 0)
             return i;
-    return -1;
+    return VOL_SLOT_NONE;
 }
 
 vol_t *find_vol_by_id(afp_server_t *srv, uint16_t id) {
@@ -238,7 +241,7 @@ static int vol_fail(char *err, size_t err_len, const char *fmt, ...) {
     if (err && err_len)
         snprintf(err, err_len, "%s", buf);
     LOG(2, "AFP volume: %s", buf);
-    return -1;
+    return -EINVAL;
 }
 
 int atalk_afp_volume_max(void) {
@@ -267,7 +270,7 @@ int afp_server_volume_add(afp_server_t *srv, const char *name, const char *path,
     if (!path || !*path)
         return vol_fail(err, err_len, "volume path is required");
     // Clients see the name in MacRoman, so that is what it is measured in, and
-    // one MacRoman cannot hold is refused rather than sent as UTF-8 (#168).
+    // one MacRoman cannot hold is refused rather than sent as UTF-8.
     uint8_t mac_name[32 * 4];
     int mac_len = macroman_from_utf8(name, mac_name, sizeof(mac_name));
     if (mac_len < 0)
@@ -449,7 +452,7 @@ int atalk_afp_error_code_at(int index, int32_t *out_code, uint64_t *out_count) {
             *out_count = srv->err_tally[i];
         return 0;
     }
-    return -1;
+    return -EINVAL;
 }
 
 // Advertise the server as `object` (registering, or renaming in place).  On
@@ -471,7 +474,7 @@ int atalk_afp_set_name(const char *name, char *err, size_t err_len) {
     // holds leaves the server advertised, and named, as it was.
     if (atalk_nbp_rename(&srv->nbp_entry, "server name", name, AFP_ENTITY_TYPE, srv->socket, srv->enabled, err,
                          err_len) != 0)
-        return -1;
+        return -EINVAL;
     snprintf(srv->object, sizeof(srv->object), "%s", name);
     LOG(1, "AFP: server name is now '%s'", srv->object);
     return 0;
@@ -604,7 +607,7 @@ int atalk_afp_server_find(const char *name) {
     for (int i = 0; name && i < AFP_MAX_SERVERS; i++)
         if (g_afp_servers[i] && strcmp(g_afp_servers[i]->object, name) == 0)
             return i;
-    return -1;
+    return AFP_SERVER_NONE;
 }
 
 const char *atalk_afp_server_name(int index) {
@@ -621,7 +624,7 @@ int atalk_afp_server_add(const char *name, char *err, size_t err_len) {
     if (err && err_len)
         err[0] = '\0';
     if (atalk_nbp_name_check("server name", name, err, err_len) != 0)
-        return -1;
+        return -EINVAL;
     if (atalk_afp_server_find(name) >= 0)
         return vol_fail(err, err_len, "a server named '%s' already exists", name);
     int slot = -1;
@@ -693,15 +696,15 @@ static size_t write_pstr(uint8_t *dst, const char *cstr) {
 
 // Flags word we advertise.  Every bit here is backed by an implementation:
 // FPCopyFile is dispatched, FPChangePassword is not, and server messages are
-// live now that FPGetSrvrMsg and ASP Attention exist.
+// live through FPGetSrvrMsg and ASP Attention.
 static uint16_t afp_srvr_flags(void) {
     return (uint16_t)(AFP_SRVR_FLAG_COPYFILE | AFP_SRVR_FLAG_SERVERMESSAGES | AFP_SRVR_FLAG_NOSAVEPWD);
 }
 
-// Build Service Status Block per docs/internals/core/network/appletalk_server.md
+// Build Service Status Block per docs/reference/protocols/afp.md
 int atalk_build_status_block(const char *server_name, const char *machine_type, uint8_t **out_buf, size_t *out_len) {
     if (!out_buf || !out_len)
-        return -1;
+        return -EINVAL;
     *out_buf = NULL;
     *out_len = 0;
 

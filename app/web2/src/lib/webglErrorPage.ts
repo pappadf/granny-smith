@@ -9,7 +9,7 @@ import type { GraphicsDiagnosis, GraphicsFailure } from './gpuDiagnostics';
 // steps to try, most likely fix first.
 type FailureText = { headline: string; blurb: string; steps: string[] };
 
-// The fix for a stuck GPU process; first in every list where it can help.
+// The remedy for a stuck GPU process; first in every list where it can help.
 const RESTART =
   'Quit the browser completely and open it again (on a Mac, use Quit or ⌘Q — closing the window is not enough). A stuck graphics process is the most common cause, and only a restart clears it.';
 const HW_ACCEL =

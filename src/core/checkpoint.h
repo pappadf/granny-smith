@@ -46,7 +46,7 @@ checkpoint_t *checkpoint_open_write_streamed(const char *filename);
 // automatic checkpoints are off by default, and its quick checkpoints
 // stream to their file (checkpoint_open_write_streamed).  A quick save
 // built in memory needs a second, contiguous, RAM-sized allocation, which a
-// 768 MB machine on the 2 GB wasm heap often cannot get (E7-09).
+// 768 MB machine on the 2 GB wasm heap often cannot get.
 #define CHECKPOINT_LARGE_RAM_BYTES (128u * 1024u * 1024u)
 
 // The capacity of the quick checkpoints' memory buffer now (0 before the

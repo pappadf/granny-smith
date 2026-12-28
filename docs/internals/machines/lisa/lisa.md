@@ -1,10 +1,25 @@
-# The Lisa machine (`src/machines/lisa/lisa.c`)
+# The Lisa family — Lisa 2 and Macintosh XL
 
-How `lisa.c` and `lisa_mmu.c` model the Lisa 2 and the Macintosh XL. The
-hardware is [reference lisa.md](../../../reference/machines/lisa/lisa.md);
-this page records the modelling choices behind it.
+`src/machines/lisa/` models the Lisa 2 and the Macintosh XL: `lisa.c` (the machine, its interrupts, serial wiring and speaker), `src/core/memory/lisa_mmu.c` (the MMU and the Status Register, [mmu.md](mmu.md)), `cops.c` (the keyboard/mouse/clock microcontroller, [cops.md](cops.md)), `lisa_fdc.c` (the floppy controller, [fdc.md](fdc.md)), `lisa_profile.c` (the ProFile hard disk, [profile.md](profile.md)) and `lisa_keymap.c`. Hardware reference: [lisa.md](../../../reference/machines/lisa/lisa.md).
 
-## RAM base
+## 1. Responsibilities & design
+
+Two profiles, `lisa` and `macxl`, on one board model; they differ in where RAM sits and in the I/O board identity. The machine aggregates the Lisa's level-1 interrupt sources, derives the Status Register's retrace bit from emulated time, and wires the serial port, the speaker and the chips on their own pages.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `lisa.c` | the machine: profiles, interrupt aggregation (`lisa_update_ipl`), serial DSR wiring, the speaker |
+| `src/core/memory/lisa_mmu.c` | the MMU, the Status Register, the retrace bit ([mmu.md](mmu.md)) |
+| `cops.c` | the COPS ([cops.md](cops.md)) |
+| `lisa_fdc.c` | the floppy controller ([fdc.md](fdc.md)) |
+| `lisa_profile.c` | the ProFile ([profile.md](profile.md)) |
+| `lisa_keymap.c` | the host-key to Lisa-key map |
+
+## 3. Behaviour/algorithms
+
+### 3.1 RAM base
 
 The two profiles differ in where RAM sits.  `lisa_mmu_init` takes a
 `ram_high` flag per board (`lisa_mmu_params_t.ram_high`): **`model=lisa`
@@ -12,17 +27,16 @@ uses the board-based high base** of [reference lisa.md](../../../reference/machi
 `$100000` plus the slot-1 board and starts at `$100000` less the slot-2
 board, worked out from the configured size — while `model=macxl` keeps RAM
 based at 0, because MacWorks XL's framebuffer and boot path live in low
-memory.  With RAM at 0, the Office System placed its kernel stack on a
-non-existent page (wild `RTS`/reset and screen-junk writes), which is what
-forced the high base.
+memory.  With RAM at 0, the Office System places its kernel stack on a
+non-existent page.
 
-## Empty expansion slots
+### 3.2 Empty expansion slots
 
 No expansion cards are modelled, so every slot decode bus-errors as an empty
-slot does.  An earlier decode that read a floating `$FF` there made the OS
-see a card with ID `$FFF` in every slot.
+slot does; a decode that read a floating `$FF` would make the OS see a card
+with ID `$FFF` in every slot.
 
-## Level 1: three sub-sources
+### 3.3 Level 1: three sub-sources
 
 `machine_lisa` aggregates IPL 1 from three tracked sub-sources — the VIA2
 IRQ, the video VBL and `l1_floppy` (FDC completion / disk insert / eject) —
@@ -36,7 +50,7 @@ halt; the scheduler fast-forwards emulated time to the next event.  A no-op
 `STOP` makes the Lisa scheduler spin its idle loop for billions of
 instructions.
 
-## The Status Register's retrace bit
+### 3.4 The Status Register's retrace bit
 
 `lisa_mmu.c` derives bit 2 (vertical retrace, active-low) from the cycle
 counter: a `vertical` latch is set on the rising edge into each frame's
@@ -44,9 +58,8 @@ counter: a `vertical` latch is set on the rising edge into each frame's
 window), and cleared during active scan and by the VTIRDIS strobe
 (`$00E018`); `lisa_mmu_set_clock` supplies the cycle source.  The VTIRDIS
 clear is what lets the ROM's `VIDTST` pass (it waits for 0, strobes VTIRDIS
-and expects 1).  An earlier active-high, toggle-per-read model passed
-`VIDTST` by luck but ran the OS's retrace-paced software clock about 150×
-fast.
+and expects 1); a bit that merely toggled per read would run the OS's
+retrace-paced software clock far too fast.
 
 While a latched VBL interrupt is pending (`vbl_active`, set by `lisa.c`),
 the bit is forced to read 0, so the level-1 handler confirms the VBL even
@@ -54,7 +67,7 @@ when it is serviced past the retrace window; the first Status Register read
 clears `vbl_active` and drops the IRQ.  `VIDTST` runs with VTMSK off, so it
 never sees the override.
 
-## Serial A and the printer
+### 3.5 Serial A and the printer
 
 The machine declares the Lisa's DSR wiring (the SCC's `/SYNC` input, read as
 RR0 bit 4) with `scc_wire_port_ready`, and a host file attached to the port
@@ -64,11 +77,10 @@ file; `machine.serial.a.output = none` lowers it again.  With the Office
 System's device configuration set to "Imagewriter / II DMP" on Serial A
 (the LOS 3.1 install default), File/Print writes the document's ImageWriter
 command stream into the file — `tests/integration/lisa-imagewriter`.  The
-SCC is decoded across the whole `$00D000–$00D3FF` window; an earlier
-eight-byte decode at `$00D240` served the boot ROM and dropped every access
-the OS's serial driver made.
+SCC is decoded across the whole `$00D000–$00D3FF` window: the boot ROM uses
+`$00D240`, the OS's serial driver other addresses in it.
 
-## The speaker
+### 3.6 The speaker
 
 `machine.sound` is the Lisa's speaker circuit (`lisa.c`, "The speaker"):
 VIA1's shift register in SR mode 4 — shift out free-running at the T2
@@ -85,8 +97,30 @@ leaving mode 4 (the VIA's `VIA_SR_CB2_STOP` on CB2), or a gap of more than
 20 ms between bits, ends a tone: the samples up to its last bit go out and
 the decoder rests. The record side (ENC, PB0) is not modelled.
 
-## I/O board identity
+### 3.7 I/O board identity
 
 `machine_lisa` presents disk-controller ROM id `$A0` (`iob_sony`, a Lisa
 2/5) with its VIAs at the slow-timer rate ÷ 10 ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §10);
 `machine_macxl` leaves it at 0 for MacWorks XL compatibility.
+
+## 4. Object-model / shell surface
+
+`machine.sound` (the speaker), `machine.serial.a.output` (a host file as a ready device on Serial A); the chips' nodes are on their pages.
+
+## 5. Checkpointing
+
+Each chip saves its own block; see the chip pages.
+
+## 6. Testing
+
+`suite-lisa`, `lisa-vidchk` (the retrace bit), `lisa-imagewriter` (the Office System printing to Serial A), `lisa-appletalk`, `lisa-debugger`, `media-bays-lisa`; the disk rows are on [profile.md](profile.md) and [fdc.md](fdc.md).
+
+## 7. Known debts
+
+- No expansion cards (§3.2).
+- The speaker's record side (ENC, PB0) is not modelled (§3.6).
+
+## 8. See also
+
+- [mmu.md](mmu.md), [cops.md](cops.md), [fdc.md](fdc.md), [profile.md](profile.md)
+- [reference/os/xenix-lisa.md](../../../reference/os/xenix-lisa.md)

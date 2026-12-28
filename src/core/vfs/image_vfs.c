@@ -505,9 +505,9 @@ bool image_vfs_mount_info(int serial, image_vfs_mount_info_t *out) {
 
 static int image_vfs_serial_for_path_unlocked(const char *path) {
     if (!path)
-        return -1;
+        return IMAGE_MOUNT_NONE;
     image_mount_t *m = find_mount_by_path(path);
-    return m ? m->serial : -1;
+    return m ? m->serial : IMAGE_MOUNT_NONE;
 }
 
 // image_vfs_serial_for_path, under the VFS lock.
@@ -597,7 +597,7 @@ typedef enum {
     SYNTH_NONE = 0, // No synthetic suffix; treat whole path literally.
     SYNTH_FINF, // <file>/finf — 32-byte Finder info blob (existing).
     SYNTH_RSRC_DIR, // <file>/rsrc — directory enumerating resource types.
-    SYNTH_RSRC_RAW, // <file>/rsrc/_raw — raw fork bytes (previously /rsrc).
+    SYNTH_RSRC_RAW, // <file>/rsrc/_raw — raw fork bytes.
     SYNTH_RSRC_TYPE_DIR, // <file>/rsrc/<TYPE> — directory of IDs.
     SYNTH_RSRC_DATA, // <file>/rsrc/<TYPE>/<id> — resource bytes.
     SYNTH_RSRC_INFO, // <file>/rsrc/<TYPE>/<id>.info — JSON sidecar.

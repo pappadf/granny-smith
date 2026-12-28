@@ -266,7 +266,7 @@ int dc42_disk_format(uint64_t data_bytes) {
     case 1474560:
         return 3; // 1440K MFM
     default:
-        return -1;
+        return DC42_FORMAT_NONE;
     }
 }
 

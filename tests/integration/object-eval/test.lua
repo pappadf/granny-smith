@@ -24,9 +24,8 @@ echo(F"${machine.debug.mac.globals.read(\"Ticks\")}")
 echo(F"${machine.debug.mac.globals.read(\"ROMBase\")}")
 
 -- Globals wider than 4 bytes read back as a byte buffer rather than a
--- uint (issue #106): the read method's result slot is polymorphic, and
--- reading one of the 49 wide entries used to abort the process on the
--- object model's return-kind assertion.
+-- uint: the read method's result slot is polymorphic, so reading one of the
+-- 49 wide entries passes the object model's return-kind assertion.
 assert(#machine.debug.mac.globals.read("KeyMap") == 16, "KeyMap should read as a 16-byte buffer")
 assert(#machine.debug.mac.globals.read("EventQueue") == 10, "EventQueue should read as a 10-byte buffer")
 echo(F"${machine.debug.mac.globals.read(\"KeyMap\")}")
@@ -35,7 +34,7 @@ local _ = machine.cpu.sp
 
 -- Setter form — write through node_set, then assert the round-trip.
 -- sound.enabled is a writable VK_BOOL attribute; the assert form is a
--- stronger check than a bare-read whose output used to be eyeballed.
+-- stronger check than a bare read whose output is eyeballed.
 machine.board.sound.enabled = false
 assert(machine.board.sound.enabled == false)
 machine.board.sound.enabled = true

@@ -8,8 +8,8 @@ protocol front-end over the shared bus/target/CD-ROM model in
 [scsi_bus.c](../../../../src/core/peripherals/scsi_bus.c), reached through
 the bus's external-initiator API (`scsi_external_*`) — there is no NCR
 5380 register file on this family, and the 5380 path is untouched.
-(`scsi.c` is now the 5380 itself; the bus it used to contain was split
-out into `scsi_bus.c`, which is the file this chip actually talks to.)
+(`scsi.c` is the 5380; the bus is `scsi_bus.c`, the file this chip talks
+to.)
 
 Ground truth: the NCR 53C94/95/96 Data Manual (register semantics,
 reset/interrupt behaviour) plus the boot ROM's and System 7.1 SCSI
@@ -18,7 +18,26 @@ Manager's observed command flows. The chip's hardware reference page is
 for the register file, section 3.8 for the TurboSCSI aperture); this
 document covers the emulator's model.
 
-## Chip model
+## 1. Responsibilities & design
+
+The chip is a protocol front end and nothing more: it holds the register
+file, the FIFO and the command sequencer, and drives the shared SCSI bus as
+an external initiator. Targets, the bus phases and the CD-ROM model are
+the bus's ([scsi.md](scsi.md)). Board-specific parts — the TurboSCSI
+aperture's decode, the DMA channel behind the pump, the clock and whether
+the board bus-masters — come from the board as parameters and a sink.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/scsi_53c96.c`, `scsi_53c96.h` | `scsi_53c96_t`, the register file and sequencer, the pseudo-DMA aperture, the bus-master DMA pump (`scsi_53c96_dma_pump`, `scsi_53c96_dma_sink_t`), checkpoint |
+| `src/core/peripherals/scsi_bus.c` | the shared bus and its external-initiator API (`scsi_external_*`) |
+| `src/machines/runtime/chip_classes.c` | `ncr53c96_class`: the chip as an object, its reset, save and load |
+
+## 3. Behaviour
+
+### 3.1 Chip model
 
 - Full register file: chip reset, NOP, flush FIFO, SCSI bus reset,
   enable/disable selection, select sequences (with/without ATN, DMA
@@ -73,7 +92,7 @@ document covers the emulator's model.
   whose level is computed from the chip's saved `int_line`: loading the
   chip's block restores it, and nothing is re-driven.
 
-## TurboSCSI pseudo-DMA
+### 3.2 TurboSCSI pseudo-DMA
 
 The pseudo-DMA aperture (island `$F100` / `$F502`) is **not
 bus-mastering**: the CPU moves 16-bit words (or bytes) through the port
@@ -89,10 +108,10 @@ the register window is a `BOARD_IO_REG` row (A3-A0 on A7-A4), and the
 pseudo-DMA aperture a `BOARD_IO_DACK` row, whose /DACK cycles are the port's
 `dack_read` / `dack_write`.
 
-## Behaviours the Mac software pins
+### 3.3 Behaviours the Mac software pins
 
-Four subtleties, each unit-pinned in `tests/unit/suites/scsi96/` and
-found the hard way during the System 7.1 HD-boot bring-up:
+Four subtleties, each unit-pinned in `tests/unit/suites/scsi96/`, that the
+System 7.1 hard-disk boot depends on:
 
 1. **Odd-length FIFO residual.** The chip reserves the trailing byte of
    an odd transfer in its FIFO: the completion interrupt fires when the
@@ -120,18 +139,7 @@ found the hard way during the System 7.1 HD-boot bring-up:
    dropped CDBs and surfaced hundreds of millions of instructions later
    as a CommToolbox null-dispatch crash.
 
-## State
-
-`scsi_53c96_checkpoint` saves the chip's plain-data prefix, up to its
-first host pointer; `scsi_53c96_load` reads it back into the chip as
-built, so the pointers and the board's parameters (the clock,
-`bus_master`) stay as the build made them. Nothing is normalised: a
-transfer in flight — even mid-pseudo-DMA burst — resumes at the next
-aperture access or DMA step from `xfer_mode`, the counter, the FIFO and
-the bus's buffer. Machine wiring: [q700](../../machines/mcu/q700.md)
-one controller, [q900/q950](../../machines/mcu/q900.md) dual.
-
-## The bus-master DMA pump
+### 3.4 The bus-master DMA pump
 
 The boards that drive the chip from their own DMA channel (the PDM's AMIC,
 the AV's PSC) share one pump, `scsi_53c96_dma_pump`.  Each pass moves up to
@@ -145,3 +153,45 @@ channel's direction, whether it can move a byte now, and the byte movers)
 and owns the event that runs a pass every 10 µs (`SCSI_53C96_DMA_PUMP_NS`):
 armed idempotently when the guest touches the channel, re-armed while the
 channel is armed.
+
+## 4. Object-model / shell surface
+
+The chip is an `ncr53c96` object with role `scsi_controller`, built by
+each board that has one; the bus's targets hang under it with the shared
+SCSI device surface ([scsi.md](scsi.md)). The class has no members of its
+own. On /RESET the chip clears its configuration and FIFO, then resets
+the bus it drives.
+
+## 5. Checkpointing
+
+`scsi_53c96_checkpoint` saves the chip's plain-data prefix, up to its
+first host pointer; `scsi_53c96_load` reads it back into the chip as
+built, so the pointers and the board's parameters (the clock,
+`bus_master`) stay as the build made them. Nothing is normalised: a
+transfer in flight — even mid-pseudo-DMA burst — resumes at the next
+aperture access or DMA step from `xfer_mode`, the counter, the FIFO and
+the bus's buffer.
+
+The object's block is the bus it drives (targets and selection) followed
+by the chip, as the 5380's block holds its bus; a chip with no bus saves
+itself alone.
+
+## 6. Testing
+
+- `tests/unit/suites/scsi96` drives the chip against the shared bus: the
+  reset values and the NOP lock, select timeout, READ(6) in single, multi
+  and partial blocks, the FIFO residual, the DMA preload, the short-transfer
+  rule, terminal count, and short-read tails through the aperture and the
+  FIFO register.
+- The Quadra, WGS 9150 and PDM boots (`suite-quadra`, `suite-wgs9150`,
+  `suite-pdm`) run it under the boot ROM and the System's SCSI Manager.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
+
+- [ncr-53c96.md](../../../reference/hardware/scsi/ncr-53c96.md) (reference): the chip (section 2 for the register file, section 3.8 for the TurboSCSI aperture).
+- [scsi.md](scsi.md): the shared bus, targets and the 5380.
+- [q700.md](../../machines/mcu/q700.md) (one controller) and [q900.md](../../machines/mcu/q900.md) (two): the Quadra wiring.

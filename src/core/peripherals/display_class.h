@@ -101,17 +101,17 @@ uint32_t framebuffer_checksum(const display_t *d);
 uint32_t framebuffer_region_checksum(const display_t *d, int top, int left, int bottom, int right);
 
 // Compare the framebuffer against a reference PNG: 0 on a match, 1 on a
-// mismatch, -1 on an error (printed).  `exclude_rects` points to `n_rects`
+// mismatch, a negative errno on an error (printed).  `exclude_rects` points to `n_rects`
 // {top, left, bottom, right} quads (half-open) whose pixels are masked out
 // of the comparison in both images (blinking carets and other incidental,
 // phase-dependent pixels); NULL compares the whole screen.
 int match_framebuffer_with_png(const display_t *d, const char *filename, const int *exclude_rects, int n_rects);
 
-// Save the framebuffer as an 8-bit RGBA PNG.  Returns 0 / -1 (printed).
+// Save the framebuffer as an 8-bit RGBA PNG.  Returns 0 / a negative errno (printed).
 int save_framebuffer_as_png(const display_t *d, const char *filename);
 
 // Decode the PNG file `filename`, which must be width x height, into a
-// caller-owned RGBA8888 buffer (width*height*4 bytes).  Returns 0 / -1, the
+// caller-owned RGBA8888 buffer (width*height*4 bytes).  Returns 0 / a negative errno, the
 // reason printed (machine.videoin.load's path, and the screen compares').
 int display_png_load(const char *filename, int width, int height, uint8_t *out_rgba);
 

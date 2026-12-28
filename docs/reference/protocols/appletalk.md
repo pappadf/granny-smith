@@ -1,191 +1,184 @@
 # AppleTalk Phase 2 over LocalTalk and EtherTalk
 
-**Scope: LocalTalk, and EtherTalk Phase 2 without a router.** The stack is
-entered from the SCC -- LLAP frames arrive on the serial port's channel B in
-SDLC mode and leave the same way (`scc_set_frame_sink`) -- and, on a machine
-whose Ethernet controller is cabled to it (the AV Quadras' MACE,
-[`enet.md`](../../internals/machines/av/enet.md)), from that port: 802.3
-frames carrying ELAP and AARP (Part I-B). SONIC
-([`sonic.md`](../../internals/core/peripherals/sonic.md)), BMAC and the TNT
-boards' MACE have no cable.
+This page specifies the AppleTalk protocol stack from the wire up to the
+session layer, for one LocalTalk or EtherTalk network with no router on it:
+the LocalTalk physical layer and LLAP, EtherTalk's ELAP and AARP, DDP and
+AEP, NBP, the part of ZIP a node without a router meets, ATP, ASP and ADSP.
+The application protocols that ride on it have their own pages: AFP in
+[afp.md](afp.md), PAP in [pap.md](pap.md), and the LaserWriter's
+PostScript session in [laserwriter-session.md](laserwriter-session.md).
+The serial controller that carries LocalTalk is in
+[scc.md](../hardware/scc.md); the Ethernet controllers are in
+[mace.md](../hardware/mace.md) and [sonic.md](../hardware/sonic.md).
 
-# Part I — Physical and Link Layers
+Unless a section says otherwise, page numbers (`11-24`) refer to
+*Inside AppleTalk* [1].
 
----
+## Contents
 
-## 1. LocalTalk Physical Layer (RS-422)
+1. Scope and layering
+2. LocalTalk: physical layer and LLAP
+3. EtherTalk: ELAP and AARP
+4. DDP and AEP
+5. NBP — Name Binding Protocol
+6. ZIP on a network without a router
+7. ATP — AppleTalk Transaction Protocol
+8. ASP — AppleTalk Session Protocol
+9. ADSP — AppleTalk Data Stream Protocol
+10. Open questions
+- Appendix A. Granny Smith implementation notes
+- References
 
-### 1.1 Electrical characteristics
+## 1. Scope and layering
 
-LocalTalk uses the Macintosh RS-422 serial interface at **230.4 kb/s**, half-duplex, differential signaling. (Hardware tolerance varies; not a normative spec value.)
-The line operates with transformer-coupled differential pairs and a shared bus topology of ≤ 300 m total cable length and ≤ 32 nodes per segment.
+| Layer | LocalTalk | EtherTalk | Section |
+| ----- | --------- | --------- | ------- |
+| Link | LLAP over RS-422, FM0 | ELAP (802.3 + 802.2 SNAP), AARP | §2, §3 |
+| Network | DDP, short (5-byte) header | DDP, extended (13-byte) header | §4 |
+| Transport and naming | ATP, NBP, AEP, ZIP | the same | §4–§7 |
+| Session | ASP, ADSP | the same | §8, §9 |
+| Application | AFP, PAP | the same | [afp.md](afp.md), [pap.md](pap.md) |
+
+DDP types and statically assigned sockets ([1] Appendix C):
+
+| Protocol | DDP type | Well-known socket |
+| -------- | -------: | ----------------- |
+| RTMP (response or data) | 1 | 1 (RTMP socket) |
+| NBP | 2 | 2 (Names Information Socket, NIS) |
+| ATP | 3 | — (a client's own socket) |
+| AEP | 4 | 4 (Echoer) |
+| RTMP (request) | 5 | 1 |
+| ZIP | 6 | 6 (Zone Information Socket) |
+| ADSP | 7 | — (a client's own socket) |
+
+ASP's server listening socket (SLS), PAP's listening socket and AFP's
+socket are not statically assigned: a server opens one and advertises it
+through NBP (§5), and a client learns it from the lookup.
+
+## 2. LocalTalk: physical layer and LLAP
+
+### 2.1 Electrical characteristics
+
+LocalTalk uses the Macintosh RS-422 serial interface at **230.4 kb/s**,
+half-duplex, with differential signalling. The line is transformer-coupled
+and shared as a bus.
 
 | Signal | Description                | Notes                                    |
 | ------ | -------------------------- | ---------------------------------------- |
-| TXD ±  | Differential transmit pair | FM0 encoded data from SCC                |
+| TXD ±  | Differential transmit pair | FM0-encoded data from the SCC            |
 | RXD ±  | Differential receive pair  | Monitors bus activity                    |
 | GND    | Shield reference           | Connected through transformer center tap |
 
-Idle line = mark (logical 1).  Logic 0 is represented by a transition within the bit cell (FM0).
+### 2.2 Encoding: FM0
 
-### 1.2 Encoding — FM0
+Each bit time (1 / 230 400 ≈ 4.34 µs) has a transition at its start. A 0
+bit has a second transition in the middle of the cell; a 1 bit has none.
+LLAP frames are SDLC frames: delimited by flag bytes (`$7E`), followed by a
+2-byte frame check sequence (CRC-CCITT, polynomial `$1021`), and aborted by
+12 to 18 consecutive ones ([1] ch. 1).
 
-Each bit time (1 / 230 400 ≈ 4.34 µs) contains at least one transition.
+### 2.3 Node IDs
 
-* **Logical 1** → transition at bit boundary only.
-* **Logical 0** → transition in middle of bit cell.
-  LLAP is HDLC‑like: frames are delimited by flag bytes; the frame trailer carries a 2‑byte FCS (CRC‑CCITT, poly 0x1021); abort is 12–18 ones.
+| Node ID | Meaning |
+| :------ | :------ |
+| 0 (`$00`) | not allowed (unknown) |
+| 1–127 (`$01`–`$7F`) | user (workstation) node IDs |
+| 128–254 (`$80`–`$FE`) | server node IDs |
+| 255 (`$FF`) | broadcast |
 
-### 1.3 Medium access — CSMA/CA
+A destination of 0 is never valid ([1] ch. 1, "Node addressing").
 
-LocalTalk uses **Carrier Sense Multiple Access with Collision Avoidance**:
-
-1. Node monitors RXD for **idle ≥ 200 µs**.
-2. Apply randomized backoff per Appendix B (mask‑based local/global backoff).
-3. Transmit **RTS (0x84)**.
-4. If no **CTS (0x85)** is received, back off and retry (typically with exponential adjustment).
-5. On successful **CTS (0x85)** handshake, send frame.
-
-This scheme minimizes collision bandwidth loss because collisions happen during the short RTS/CTS phase.
-
----
-
-## 2. LLAP — LocalTalk Link Access Protocol
-
-### 2.1 Overview
-
-LLAP is the AppleTalk data-link layer.  It delivers datagrams between nodes on a single LocalTalk segment using the CSMA/CA medium.
-Services provided:
-
-* Dynamic node ID assignment (1–254)
-* Best-effort, error-free frame delivery
-* Directed and broadcast transmission
-* Encapsulation of DDP (short header) and link-management packets
-
-### 2.2 Node ID range
-
-| Value   | Meaning                                    |
-| :------ | :----------------------------------------- |
-| 0       | Link Control (used in Enquiry/Acknowledge) |
-| 1 – 254 | Usable node addresses                      |
-| 255     | Broadcast                                  |
-
-### 2.3 Dynamic Node ID Acquisition
-
-1. Pick random ID (1–254).
-2. Send **ENQ (0x81)** control frame to that address.
-3. Wait **Enquiry Timeout = 200 ms**.
-4. If no **ACK (0x82)** is received, ID is free.
-5. Otherwise, pick another ID and retry up to 20 times.
-
-```text
-[Example]
-Src 00  → Dst 12 : 01
-If node 12 exists, it replies:
-Src 12 → Dst 00 : 02
-```
-
-### 2.4 LLAP Frame Format
+### 2.4 Frame format and LLAP types
 
 ```
-+------------+------------+------------+------------+-----------------+------------+
-| DestNodeID | SrcNodeID  | Type       | Data[0..N]                |  FCS (2B)  |
-|   (1 B)    |   (1 B)    | (1 B)      | variable (≤ 600 B)        |  CRC-CCITT |
-+------------+------------+------------+----------------------------+------------+
++------------+------------+------------+---------------------------+------------+
+| DestNodeID | SrcNodeID  | LLAP type  | Data                      | FCS (2 B)  |
+|   (1 B)    |   (1 B)    |   (1 B)    | 0–600 B                   | CRC-CCITT  |
++------------+------------+------------+---------------------------+------------+
 ```
 
-| Field      | Size  | Description                               |
-| :--------- | :---- | :---------------------------------------- |
-| DestNodeID | 1     | Target node ID (1–254; **255 = broadcast**) |
-| SrcNodeID  | 1     | Sender’s node ID                          |
-| Type       | 1     | Frame type (see below)                    |
-| Data       | ≤ 600 | Encapsulated DDP packet or control info   |
-| FCS        | 2     | CRC-CCITT, 16-bit remainder (poly 0x1021) |
+The 3-byte header and up to 600 data bytes make an LLAP packet of at most
+603 bytes; the FCS brings the frame to 605. Types `$01`–`$7F` are data
+packets whose type names the LLAP client; `$80`–`$FF` are control packets,
+which carry no data ([1] ch. 1, "LLAP packet").
 
-### 2.5 Type Field Values
+| LLAP type | Name | Meaning |
+| --------: | ---- | ------- |
+| `$01` | — | DDP, short header (§4.2) |
+| `$02` | — | DDP, extended header (§4.3) |
+| `$81` | lapENQ | enquiry, used to acquire a node ID (§2.6) |
+| `$82` | lapACK | acknowledgment of a lapENQ |
+| `$84` | lapRTS | request to send |
+| `$85` | lapCTS | clear to send |
 
-Use the canonical LLAP Type code list from Inside AppleTalk Appendix C ("LLAP type field values"). ENQ/CTS are link‑management bytes and are not LLAP header Type values. This document intentionally does not restate numeric codes; consult Appendix C and align any examples accordingly.
+A control packet with any other type is discarded. In a data packet, the
+low 10 bits of the first two data bytes are the length of the data field,
+counting those two bytes; DDP's header begins there.
 
-### 2.6 Frame Example — Directed DDP Delivery
+### 2.5 Medium access: CSMA/CA
 
-```text
-Dest: 07  Src: 0E  Type: [Short DDP]
-DDP (short header)
-  LenLo = 0x2C  LenHi = 0x00
-  DestSocket = 0x02 (NBP)
-  SrcSocket  = dynamic (example: 0xAB)
-  Type       = 0x02 (NBP)
-  Data = <NBP Lookup packet>
-```
+Every exchange on the line is a **dialog**. Dialogs are separated by at
+least the interdialog gap (**IDG, 400 µs**); the frames of one dialog follow
+each other within the maximum interframe gap (**IFG, 200 µs**) ([1] ch. 1,
+"Link access control").
 
-### 2.7 Broadcast Delivery
+A directed dialog ([1] Appendix B, `TransmitLinkMgmt`):
 
-DestNodeID = **0xFF**.
-Used for NBP Lookups and ZIP queries. Nodes that receive the broadcast only deliver the encapsulated DDP up‑stack if the destination socket is open (a listener is present).
+1. The sender waits until the line has been idle for the IDG.
+2. It then waits a random number of 100 µs slots, the number drawn and
+   masked by its local backoff mask (and the global mask), and defers again
+   if the line becomes busy meanwhile.
+3. It sends lapRTS to the destination.
+4. The destination answers lapCTS within the IFG.
+5. The sender starts the data frame within the IFG of the lapCTS.
 
-### 2.8 Error Handling
+If no lapCTS arrives within the IFG, a collision is presumed: the sender
+records it in its collision history, widens its local backoff mask and
+starts again. A broadcast dialog sends lapRTS to 255 and, with no lapCTS to
+wait for, follows it with the data frame within the IFG provided the line
+stays idle.
 
-Frames failing FCS check are silently discarded.  LLAP does not retransmit; upper layers (ATP or ASP) provide reliability.
+| Parameter | Value | Source |
+| --------- | ----- | ------ |
+| Minimum interdialog gap (IDG) | 400 µs | [1] B, `minIDGtime` |
+| Maximum interframe gap (IFG) | 200 µs | [1] B, `maxIFGtime` |
+| Backoff slot | 100 µs | [1] B, `IDGslottime` |
+| Defers or collisions before a packet is dropped | 32 each | [1] B, `maxDefers`, `maxCollsns` |
+| Largest frame, FCS included | 605 B | [1] B, `maxFrameSize` |
 
----
+### 2.6 Dynamic node ID acquisition
 
-## 3. Timing Parameters (Summary)
+([1] ch. 1 and Appendix B, `AcquireAddress`.)
 
-| Parameter              | Symbol          | Typical Value     | Description                                                   |
-| :--------------------- | :-------------- | :---------------- | :------------------------------------------------------------ |
-| Inter-Frame Gap        | IFG             | 200 µs            | Idle before transmission; also max CTS start window (directed) |
-| Randomized Backoff     | —               | —                  | Mask‑based (local/global) per Appendix B                      |
-| Idle Detect Gap        | IDG             | 400 µs            | Broadcast idle detect before RTS‑to‑255                       |
-| Enquiry Timeout        | T<sub>ENQ</sub> | 200 ms            | Node‑ID probe reply wait                                      |
-| Max LLAP packet size   | —               | 603 B             | 3‑byte LLAP header + ≤600 B data; frame trailer adds 2‑byte FCS |
+1. The node picks a tentative ID at random: 1–127 for a workstation,
+   128–254 for a server (or uses a hint, typically the ID it had last).
+2. It sends a lapENQ whose destination and source are both the tentative
+   ID.
+3. A node already holding that ID answers with a lapACK. If one arrives,
+   the node picks a new tentative ID and restarts the count.
+4. After a run of unanswered lapENQs — `wksTries` = 20 for a workstation,
+   six times that for a server — the ID is the node's.
 
----
+A node that later receives a lapENQ for its own ID answers it with lapACK.
 
-Directed vs. broadcast timing: Directed transfers require the destination to begin CTS within 200 µs (the IFG window) after receiving an RTS. For broadcast, sense idle for ≥ 400 µs (IDG), apply randomized backoff (Appendix B), send RTS‑to‑255, then transmit if the line remains idle within ≤ 200 µs (IFG).
+### 2.7 Broadcast delivery
 
-Note: Values above are typical/implementation parameters. For normative names and magnitudes, see Inside AppleTalk Appendix B (algorithms) and Appendix C (parameter tables).
+A frame with DestNodeID 255 is accepted by every node. DDP then delivers it
+to the destination socket if that socket is open in the node, and discards
+it otherwise.
 
-## 4. Example Transmission Dialog
+### 2.8 Error handling
 
-**Directed Data Transfer**
+A frame with a bad FCS, a bad size or an invalid type is discarded. LLAP
+does not retransmit; reliability comes from ATP, ASP and ADSP above.
 
-```
-A → B   : RTS (0x84)
-B → A   : CTS (0x85)
-A → B   : LLAP frame (Type = [per Appendix C])
-```
+## 3. EtherTalk: ELAP and AARP
 
-If A receives no CTS, it backs off randomly before retrying.
+([1] ch. 2, "AppleTalk Address Resolution Protocol"; ch. 3, "EtherTalk and
+TokenTalk Link Access Protocols"; ch. 4 for extended networks and the
+startup range.)
 
----
-
-## 5. Implementation Notes (for emulation)
-
-* Simulate per-node transmit queues and random back-off.
-* Enforce single-talker rule: only one active transmission at a time. The
-  emulator keeps one "wire busy until" time on the scheduler and holds its
-  own lapRTS until then. It is advanced by the emulator's data frames
-  (wire time + IFG) and, since the SCC completes the guest's transmission
-  the instant the driver finishes writing, by every frame received from
-  the guest as well; answering the guest's lapRTS with lapCTS reserves
-  the wire until its data frame arrives (ceiling: one maximal frame).
-  Without the guest's side the emulator opened dialogs while the guest,
-  on a real line, was still sending, and the guest's driver never saw
-  those frames.
-* Maintain NodeID map (1–254) → MAC instance.
-* Treat broadcast (**255**) as multi-cast to all nodes.
-* CRC-CCITT calculated over Dest..Data fields; initial value = 0xFFFF.
-
----
-
-# Part I-B — EtherTalk (ELAP and AARP)
-
-*(Source references: Inside AppleTalk 2nd ed., ch. 2 "AppleTalk Address
-Resolution Protocol", ch. 3 "EtherTalk and TokenTalk Link Access Protocols",
-ch. 4 "Datagram Delivery Protocol" — extended networks and the startup
-range.)*
-
-### I-B.1 Framing
+### 3.1 Framing
 
 ELAP rides IEEE 802.3 with an 802.2 LLC header (DSAP = SSAP = `$AA`,
 control `$03`) and a SNAP protocol discriminator:
@@ -199,25 +192,9 @@ The 802.3 length field counts the 8 LLC/SNAP bytes and the data; a frame
 shorter than 60 bytes is padded, and the padding is outside that length.
 AppleTalk broadcasts and AARP requests and probes go to the multicast
 address `09:00:07:FF:FF:FF`. (Phase 1 EtherTalk used Ethernet II type
-`$809B` instead; the AV driver's own loopback self-test frames have that
-shape, addressed to the machine itself.)
+`$809B` instead.)
 
-### I-B.2 Extended DDP header (13 bytes)
-
-```
-byte 0     hop count (bits 5..2), length[9:8] (bits 1..0)
-byte 1     length[7:0]           -- header + data
-bytes 2-3  checksum (0 = none)
-bytes 4-5  destination network
-bytes 6-7  source network
-byte 8     destination node      -- $FF = broadcast
-byte 9     source node
-byte 10    destination socket
-byte 11    source socket
-byte 12    DDP type
-```
-
-### I-B.3 AARP packet (28 bytes on Ethernet)
+### 3.2 AARP packet (28 bytes on Ethernet)
 
 | Offset | Size | Field |
 |---|---|---|
@@ -236,752 +213,384 @@ at 1/5-second intervals; any node owning that address answers with a
 response, and the prober picks another. Requests resolve a known address to
 its station; every packet heard refreshes the mapping.
 
-### I-B.4 Addressing without a router
+### 3.3 Addressing without a router
 
 A node starting on an extended network takes a provisional address with
 its network number in the **startup range** `$FF00`–`$FFFE` and asks for
-the network's range with a ZIP GetNetInfo. With no router, no reply comes,
-and the provisional address becomes final; only zone `*` is valid in NBP
-lookups. Datagrams to a network in the startup range are delivered on the
-local network.
+the network's range with a ZIP GetNetInfo (§6). With no router, no reply
+comes, and the provisional address becomes final; only zone `*` is valid in
+NBP lookups. Datagrams to a network in the startup range are delivered on
+the local network.
 
-### I-B.5 Implementation notes (for emulation)
+## 4. DDP and AEP
 
-* The emulator's host is node 33 on the guest's own network, learned from
-  the guest's first frame; until then a probe for node 33 on any network is
-  defended. Its station address is `02:00:00:47:53:21`.
-* Requests and probes for the host's address are answered; everything else
-  in AARP only refreshes the address map. No router functions (RTMP, ZIP)
-  are provided, so the guest stays in the startup range.
-* NBP tuples on EtherTalk carry the host's real network number (a
-  LocalTalk tuple's 0, "this network", is not usable on an extended
-  network).
-* A reply leaves on the port its request came in on; traffic the host
-  originates follows the port the guest last sent DDP on.
+([1] ch. 4, "Datagram Delivery Protocol"; ch. 6, "AppleTalk Echo
+Protocol".)
 
----
+### 4.1 Addressing
 
-# Part II — Network and Naming Layers
+DDP delivers datagrams, best effort, between sockets. An internet socket
+address is (network number, node ID, socket number). On a LocalTalk network
+with no router the network number is 0, "this network", and the short
+header (§4.2) does not carry it. Sockets 1–254 are valid: 1–127 are statically
+assigned (1–63 reserved by Apple, §1; 64–127 experimental) and 128–254 are
+assigned dynamically to clients (4-11). A broadcast is a link-level broadcast (LLAP destination 255, or
+the AppleTalk multicast on EtherTalk) delivered to the destination socket of
+every node that has it open.
 
-*(Source references: Inside AppleTalk 2nd Ed., Ch. 4, 7–8 ; Inside Macintosh: Networking 1994)*
-
----
-
-## 1. DDP — Datagram Delivery Protocol
-
-### 1.1 Overview
-
-DDP forms the AppleTalk **network layer**, providing connectionless datagram delivery between sockets on nodes.
-On LocalTalk (non-extended network), DDP uses the **short header format** (5 bytes).
-Routers, network numbers, and extended headers are not used.
-
-| Service                     | Description                                       |
-| :-------------------------- | :------------------------------------------------ |
-| Best-effort packet delivery | Delivers one datagram per LLAP frame              |
-| Socket dispatch             | Each socket ID (1–254) maps to a listener process |
-| Checksum (optional)         | Omitted on LocalTalk short header                 |
-| Broadcast support           | LLAP DestNodeID = 255 → broadcast                 |
-| Encapsulation               | Encapsulated in LLAP (Type per Appendix C)        |
-
----
-
-### 1.2 Addressing
-
-An AppleTalk node address = **(Network Number, Node ID)**.
-In LocalTalk, network number = fixed constant (e.g., 1) and omitted in short header.
-
-| Component | Bits | Description                                           |
-| :-------- | :--- | :---------------------------------------------------- |
-| Node ID   | 8    | Unique 1–254 assigned by LLAP                         |
-| Socket    | 8    | Endpoint within node (1–254; 255 = wildcard reserved) |
-
-Socket 0 is unused. There is no dedicated broadcast socket; broadcast occurs at the link layer (LLAP DestNodeID = 0xFF) and is delivered only to processes with the destination socket open.
-
----
-
-### 1.3 Short DDP Header Format (5 bytes on LocalTalk)
-
-On a single LocalTalk segment (non-extended network), the DDP short header is 5 bytes with no checksum field. The first two bytes encode a 10‑bit length value.
+### 4.2 Short header (LocalTalk, LLAP type 1)
 
 ```
-+-----------------+------------+------------+------------+
-| LenHi(2b)|LenLo | DestSocket | SrcSocket  | Type       |
-+-----------------+------------+------------+------------+
-  byte0 bits 1..0 → Length[9:8]
-  byte1            → Length[7:0]
+byte 0     reserved (bits 7..2) | length[9:8] (bits 1..0)
+byte 1     length[7:0]           -- header + data
+byte 2     destination socket
+byte 3     source socket
+byte 4     DDP type
 ```
 
-Length decoding: length = ((byte0 & 0x03) << 8) | byte1. This is the total DDP size (header + payload).
+The length counts the 5-byte header and the data (at most 586 bytes). The
+short header has no checksum and no network numbers; the node IDs are the
+LLAP header's.
 
-| Field      | Size | Description                                              |
-| :--------- | :--- | :------------------------------------------------------- |
-| Length     | 2    | Total DDP length (5‑byte header + data)                  |
-| DestSocket | 1    | Destination socket ID                                    |
-| SrcSocket  | 1    | Source socket ID                                         |
-| Type       | 1    | DDP protocol type (ATP=0x03, NBP=0x02, AEP=0x04, …)      |
-
-Note: Some references show checksum fields for other media or the 13‑byte extended header. On LocalTalk short DDP, checksum is omitted (treated as zero).
-
----
-
-### 1.4 Socket numbers and DDP Types
-
-Consult Inside AppleTalk Appendix C for authoritative DDP Type values (protocol numbers) and well‑known sockets. Do not conflate DDP Type with socket numbers; listeners must bind to the correct well‑known sockets for each protocol per Appendix C.
-
----
-
-### 1.5 DDP Example (LocalTalk short header)
-
-```text
-00 0D 08 AB 03 ...
-Length=0x000D
-DestSocket=0x08 (ASP listener)
-SrcSocket=0xAB (client ephemeral)
-Type=0x03 (ATP)
-Payload=ATP header (8 bytes), followed by ASP payload (if any)
-```
-
----
-
-### 1.6 Behavior
-
-* Best-effort delivery; no retries or acks.
-* On LocalTalk short DDP, the checksum field is not present.
-* Socket listeners must be registered before receiving.
-* Broadcast (LLAP DestNodeID = **255**) is delivered only to nodes that have the destination socket open.
-
----
-
-### 1.7 AEP — AppleTalk Echo Protocol (DDP Type 0x04)
-
-Clients sometimes probe reachability using AEP. The request is carried directly in a DDP datagram with `Type=0x04` (AEP). Servers simply echo the payload back to the sender (same socket tuple), without interpretation.
-
-Minimal interop:
-
-- Listen for DDP `Type=0x04` on any socket you care about (or broadly),
-- Reply with the exact payload you received, swapping DDP src/dst sockets and nodes.
-
-This is useful for diagnostics and for some system components that verify a peer before initiating higher‑level protocols.
-
----
-
-## 2. NBP — Name Binding Protocol
-
-### 2.1 Purpose
-
-NBP maps human-readable names to AppleTalk addresses (node + socket + network).
-It is used by the Chooser to find services (e.g., “LaserWriter”, “AFPServer”) and by servers to register themselves.
-
-### 2.2 Name Format
-
-A full name is a 3-tuple:
-
-| Element | Example              | Description                  |
-| :------ | :------------------- | :--------------------------- |
-| Object  | “LaserWriter 12/640” | Instance name                |
-| Type    | “LaserWriter”        | Service type                 |
-| Zone    | “*”                  | Zone name (single zone here) |
-
-Tuple is encoded as Pascal-style length-byte followed by string (≤ 32 bytes each).
-
----
-
-### 2.3 Packet Structure
+### 4.3 Extended header (LLAP type 2, and every EtherTalk datagram)
 
 ```
-+------+--------+-----------+-------------+------------------+
-| Func | TupleCnt | NBPID | Tuples[...] | (variable) |
-+------+--------+-----------+-------------+------------------+
+byte 0     hop count (bits 5..2) | length[9:8] (bits 1..0)
+byte 1     length[7:0]           -- header + data
+bytes 2-3  checksum (0 = none)
+bytes 4-5  destination network
+bytes 6-7  source network
+byte 8     destination node      -- $FF = broadcast
+byte 9     source node
+byte 10    destination socket
+byte 11    source socket
+byte 12    DDP type
 ```
 
-| Field    | Size     | Description                          |
-| :------- | :------- | :----------------------------------- |
-| Func     | 1        | Function code (see table)            |
-| TupleCnt | 1        | Number of tuples (1–15)              |
-| NBPID    | 1        | Transaction ID (random)              |
-| Tuples   | variable | One or more object/type/zone records |
+### 4.4 AEP
 
-NBP tuples are themselves structured:
+The Echoer listens on socket 4. It discards a packet whose DDP type is not 4
+or whose data is empty. Otherwise the first data byte is the Echo function:
+1 is an Echo Request, which the Echoer turns into an Echo Reply by setting
+the byte to 2 and sends back to the requester's socket, data otherwise
+unchanged ([1] 6-1). A client may put any pattern in the rest of the data
+to match replies to requests.
 
-```
-+-----------------+-----------------+-----------------+--------------+
-| NetHi | NetLo | Node | Socket | Enumerator | Obj | Type | Zone |
-+-----------------------------------------------------------------+
-```
+## 5. NBP — Name Binding Protocol
 
----
+([1] ch. 7.)
 
-### 2.4 Functions
+### 5.1 Entity names
 
-| Code | Name          | Direction          | Description                     |
-| :--- | :------------ | :----------------- | :------------------------------ |
-| 1    | NBP_Lookup    | Client → broadcast | Find names matching type/object |
-| 2    | NBP_LkUpReply | Server → unicast   | Reply with matching tuple       |
-| 3    | NBP_Brk       | Client → server    | Cancel in-progress lookup       |
-| 4    | NBP_Register  | Server → broadcast | Announce name in use            |
-| 5    | NBP_Delete    | Server → broadcast | Withdraw name                   |
-| 6    | NBP_Confirm   | Client ↔ server    | Confirm name still valid        |
+An entity name is three strings, `object:type@zone`, each at most 32
+characters. On a network with no router there is one zone, written `*`; a
+null zone in a request means the same. In a lookup, `=` as the object or
+type matches anything, and `≈` (`$C5`) within a string matches any run of
+characters.
 
----
-
-### 2.5 Typical Service Names
-
-| Service           | Object               | Type          | Zone |
+| Service           | Object (example)     | Type          | Zone |
 | :---------------- | :------------------- | :------------ | :--- |
-| AppleShare Server | “Shared Folders”     | “AFPServer”   | “*”  |
-| LaserWriter       | “LaserWriter 12/640” | “LaserWriter” | “*”  |
+| AppleShare server | `Shared Folders`     | `AFPServer`   | `*`  |
+| LaserWriter       | `LaserWriter 12/640` | `LaserWriter` | `*`  |
 
----
+### 5.2 Packet format
 
-### 2.6 Lookup Sequence (Example)
+NBP packets go to the Names Information Socket (NIS, socket 2) with DDP
+type 2.
 
-**Client finding a LaserWriter:**
+```
+byte 0     function (bits 7..4) | tuple count (bits 3..0)
+byte 1     NBP ID
+byte 2...  tuples
+```
 
-1. Client broadcasts DDP to socket 2 (NBP), Func=Lookup, Type=“LaserWriter”.
-2. All nodes holding matching registrations respond with NBP_LkUpReply.
-3. Client displays reply tuples in Chooser list.
-4. User selects target; client uses returned address (node + socket).
+Each tuple is the entity's internet socket address (network, 2 bytes;
+node; socket), a 1-byte enumerator, and the object, type and zone strings,
+each a length byte followed by at most 32 bytes, concatenated without
+padding. BrRq, LkUp and FwdReq carry one tuple, whose address is the
+requester's, so the answer can be addressed to it; the enumerator is not
+significant there. A LkUp-Reply carries the matching tuples with their
+enumerators, which the requester uses with the address to filter
+duplicates.
+
+### 5.3 Functions
+
+| Code | Name | Sent by | Meaning |
+| ---: | ---- | ------- | ------- |
+| 1 | BrRq | a node, to a router's NIS | broadcast request (internet only) |
+| 2 | LkUp | a node, broadcast or directed | look up a name |
+| 3 | LkUp-Reply | the node holding the name | the matching tuples |
+| 4 | FwdReq | a router, to a router | forwarded request (internet only) |
+
+The NBP ID lets a node have several lookups outstanding: a LkUp-Reply
+carries the ID of the LkUp or BrRq it answers.
+
+### 5.4 Registration, lookup and confirmation on one network
+
+NBP has no registration or deletion packets: each node keeps a **names
+table** of the entities registered on its own sockets, and answers LkUp
+packets from it.
+
+- **Lookup.** The requester checks its own names table, then broadcasts a
+  LkUp to the NIS of every node several times (DDP is best effort), and
+  collects the LkUp-Replies, dropping duplicates by address and
+  enumerator.
+- **Registration.** A node first looks the name up exactly as above. If
+  any node answers, the name is taken and registration fails; if none does,
+  the name goes into the node's own names table. A restarted node
+  re-registers its names; nothing ages them.
+- **Deletion** removes the name from the node's own table; no packet is
+  sent.
+- **Confirmation** checks an earlier binding: a LkUp is sent directly to
+  the NIS of the node the name is expected on, rather than broadcast.
+
+### 5.5 Example: finding a LaserWriter
 
 ```text
-[Broadcast]
-SrcSocket=dynamic (example: 0xAB)  DestSocket=0x02 (NBP)
-NBP Lookup:  object="=",  type="LaserWriter",  zone="*"
+LkUp, broadcast to socket 2:
+  byte 0  = $21           -- function 2 (LkUp), 1 tuple
+  NBP ID  = $A1
+  tuple   = requester's net 0, node $12, socket $FD, enumerator 0,
+            "=" "LaserWriter" "*"
+LkUp-Reply, to node $12 socket $FD:
+  byte 0  = $31           -- function 3 (LkUp-Reply), 1 tuple
+  NBP ID  = $A1
+  tuple   = net 0, node $0E, socket $06, enumerator 0,
+            "LaserWriter 12/640" "LaserWriter" "*"
 ```
 
-Server reply contains:
+## 6. ZIP on a network without a router
+
+([1] ch. 8.) Zone names originate in routers. A node on a network without a
+router sees ZIP only at startup on an extended network: it sends a
+GetNetInfo request to the ZIS (socket 6) to learn the network range and
+zone, and, with no router to answer, keeps its startup-range address (§3.3)
+and uses zone `*`. On a nonextended LocalTalk network without a router
+there is no ZIP traffic at all. Router-side ZIP (zone lists, queries,
+notifies) does not occur on such a network.
+
+## 7. ATP — AppleTalk Transaction Protocol
+
+([1] ch. 9.)
+
+### 7.1 Overview
+
+ATP provides reliable request/response **transactions** over DDP (type 3).
+A transaction is a request (TReq) answered by up to eight response packets
+(TResp), identified by a 16-bit transaction ID (TID) chosen by the
+requester. ATP offers **at-least-once** (ALO) and **exactly-once** (XO)
+service; XO adds a release packet (TRel) that ends the transaction at the
+responder. ASP, PAP and ZIP's GetZoneList run on ATP.
+
+### 7.2 Header
+
+```
+byte 0     control information (CI)
+byte 1     bitmap (TReq) or sequence number (TResp)
+bytes 2-3  transaction ID
+bytes 4-7  user bytes
+byte 8...  data, 0–578 bytes
+```
+
+| Bits | Mask | Meaning |
+| :--- | :--- | :------ |
+| 7..6 | `$C0` | function: 01 TReq, 10 TResp, 11 TRel |
+| 5    | `$20` | XO: set in every TReq of an XO transaction |
+| 4    | `$10` | EOM: set in the TResp that ends the response message |
+| 3    | `$08` | STS: set in a TResp to make the requester retransmit its TReq now |
+| 2..0 | `$07` | TRel timer indicator in an XO TReq; zero otherwise |
+
+TRel timer indicator: 0 = 30 s, 1 = 1 min, 2 = 2 min, 3 = 4 min,
+4 = 8 min; other values are reserved. Phase 1 nodes ignore it and use 30 s.
+
+Common control bytes: `$40` TReq (ALO), `$60` TReq (XO, 30 s release
+timer), `$80` TResp, `$90` TResp + EOM, `$C0` TRel. The XO bit is not set in
+responses.
+
+### 7.3 Bitmap and sequence numbers
+
+In a TReq the second byte is a bitmap of the responses the requester still
+wants: bit *n* asks for response *n*, and a request for a one-packet
+response carries `$01`. In a TResp it is the packet's sequence number,
+0–7. The responder sets EOM on the last packet of its response; the
+requester clears from its bitmap the bits above the EOM packet's number.
+
+### 7.4 Requester
+
+1. Pick a TID and send the TReq with the bitmap of the buffers it has.
+2. Start the **retry timer**. Its duration and the maximum retry count are
+   parameters of the requester's call, and the retry count may be infinite.
+3. On expiry with bits still set, resend the TReq, same TID, with the
+   current bitmap, so only missing responses are sent again. A TReq sent in
+   answer to an STS does not use up a retry.
+4. When the bitmap is empty, the transaction is complete; for XO, send a
+   TRel to the responder.
+
+### 7.5 Responder
+
+- **ALO:** each TReq is handed to the client, which builds the response;
+  nothing is kept.
+- **XO:** the responder keeps a transactions list, keyed by the
+  requester's address and the TID. A new TReq creates an entry, starts its
+  **release timer** (the TRel indicator's value) and goes to the client. A
+  duplicate TReq for an entry whose response has been sent is answered from
+  the saved response, packets selected by the bitmap, without involving the
+  client; a duplicate for an entry still being worked on is ignored. A TRel,
+  or the release timer's expiry, deletes the entry.
+- Nothing answers a TRel.
+
+### 7.6 Example: one-packet ALO transaction
 
 ```text
-Net=0x0001 Node=0x0E Socket=0x06 Obj="LaserWriter 12/640"
+TReq:  CI=$40  bitmap=$01  TID=$1234  user=00 00 00 00  data="Hello"
+TResp: CI=$90  seq=$00     TID=$1234  user=00 00 00 00  data="OK"
 ```
 
----
+## 8. ASP — AppleTalk Session Protocol
 
-### 2.7 Name Registration Workflow
+([1] ch. 11.)
 
-**Server registration:**
+### 8.1 Overview
 
-1. Generate NBPID.
-2. Broadcast NBP Register for <Obj,Type,Zone>.
-3. If duplicate found (same tuple reply), append enumerator digit (1–255).
-4. Maintain registration table; re-register every T≈1 min.
+ASP runs on ATP and provides sessions between a workstation and a server:
+opening, commands with replies, writes, status queries, attentions from
+the server, tickling and closing. It is asymmetric: only the workstation
+opens sessions and sends commands. AFP ([afp.md](afp.md)) is its client.
 
----
+The server opens a **server listening socket** (SLS) and advertises it
+through NBP; each session also has a **workstation session socket** (WSS)
+and a **server session socket** (SSS).
 
-### 2.8 NBP Examples
+### 8.2 Session identification
 
-#### Register Frame Example
+The server gives each session a one-byte session ID in the OpenSessReply,
+"a unique (per SLS) 1-byte session ID" (11-24). Every later packet on the
+session carries it in ATP user byte 1.
 
-```text
-DDP Type=NBP (0x02), DestSocket=2, SrcSocket=server
-Func=4 (Register), TupleCnt=1, NBPID=0x17
-Tuple: Net=0x0001, Node=0x0E, Socket=0x08,
-  Obj="Shared Folders", Type="AFPServer", Zone="*"
-```
+### 8.3 Packet structure
 
-#### Lookup Reply Frame
+ASP puts no header of its own in the ATP data (Figure 11-10). Everything
+ASP needs travels in the four ATP user bytes:
 
-```text
-Func=2 (LookupReply), NBPID=0xA1
-Tuple: Net=0x0001, Node=0x0E, Socket=0x06,
-       Obj="LaserWriter 12/640", Type="LaserWriter", Zone="*"
-```
-
----
-
-### 2.9 Timers and Retry Parameters
-
-| Parameter               | Value | Description            |
-| :---------------------- | :---- | :--------------------- |
-| NBP Retransmit Count    | 8     | Maximum lookup retries |
-| NBP Retransmit Interval | 1 s   | Between retries        |
-| NBP Name Aging          | 2 min | Re-register period     |
-
----
-
-## 3. ZIP — Zone Information Protocol
-
-### 3.1 Purpose
-
-ZIP associates network numbers with zone names for user browsing.
-In a single, non-routed LocalTalk segment, ZIP is trivial: it reports only the default zone “*”.
-
-### 3.2 Minimal Implementation (One Zone)
-
-Implement the following ATP-style requests:
-
-| Request     | Function                             | Response |
-| :---------- | :----------------------------------- | :------- |
-| GetMyZone   | Returns zone name of requesting node | “*”      |
-| GetZoneList | Returns list of zones for network    | [“*”]    |
-
-All fields can be static; no router interaction needed.
-
-### 3.3 GetMyZone Reply Example
-
-```text
-ZoneNameCount=1
-ZoneName="*"
-```
-
----
-
-### 3.4 ZIP Timers (Optional)
-
-| Parameter          | Default | Purpose                      |
-| :----------------- | :------ | :--------------------------- |
-| ZIP Query Interval | 30 s    | (routers only — unused here) |
-| ZIP Reply Timeout  | 2 s     | Default client wait time     |
-
----
-
-### 3.5 Behavior in Single-Segment Emulation
-
-* Zone list fixed to ["*"].
-* All NBP tuples use Zone="*".
-* No ZIP Notify or FwdReq processing required.
-* Ignore multicast addresses and RTMP interaction.
-
----
-
-# Part III — Transaction and Session Layers
-
-*(Source references: Inside AppleTalk 2nd Ed., Ch. 9–12 ; Inside Macintosh: Networking 1994)*
-
----
-
-## 1. ATP — AppleTalk Transaction Protocol
-
-### 1.1 Overview
-
-ATP provides **reliable request/response** service over DDP.
-Each *transaction* consists of one **request** and one or more **responses**, identified by a **Transaction ID (TID)**.
-ATP guarantees *at-least-once* (ALO) or *exactly-once* (XO) semantics with retransmission and acknowledgment bitmaps.
-
-Used by:
-
-* ASP (AppleTalk Session Protocol)
-* PAP (Printer Access Protocol)
-* ZIP, NBP confirmations, etc.
-
-Encapsulated in DDP packets with `Type = 0x03`.
-
----
-
-### 1.2 ATP Header Format
-
-```
-+--------+--------+--------+--------+--------+--------+--------+--------+
-| CtlByte| Bitmap | TransIDHi | TransIDLo | UserBytes[0..3]             |
-|                                            | (Responder may echo)       |
-+--------+--------+--------+--------+--------+--------+--------+--------+
-| Data... (0–578 bytes total payload)                                   |
-+-----------------------------------------------------------------------+
-```
-
-| Field     | Size     | Description                                 |
-| :-------- | :------- | :------------------------------------------ |
-| CtlByte   | 1        | Control bits (see below)                    |
-| Bitmap    | 1        | Response bitmap or sequence bits            |
-| TransID   | 2        | Transaction ID (TID), assigned by requester |
-| UserBytes | 4        | User-defined data (e.g., ASP session ref)   |
-| Data      | variable | Request or response data                    |
-
----
-
-### 1.3 Control Byte (bit definitions)
-
-ATP uses the top two bits for the function, with additional flags below:
-
-| Bits | Mask | Meaning                                |
-| :--- | :--- | :------------------------------------- |
-| 7..6 | 0xC0 | Function: 01=TReq, 10=TResp, 11=TRel   |
-| 5    | 0x20 | XO (Exactly‑Once requested by client)  |
-| 4    | 0x10 | EOM (End Of Message)                   |
-| 3    | 0x08 | STS (Send Transaction Status)          |
-| 2..0 | 0x07 | Timeout/retry interval (request field) |
-
-Common values:
-
-* `0x40` = TReq (ALO)
-* `0x60` = TReq + XO (Exactly‑Once)
-* `0x90` = TResp + EOM (single‑packet response)
-* `0xB0` = TResp + XO + EOM
-* `0xC0` = TRel (Release)
-
----
-
-### 1.4 Requester Behavior
-
-1. Create TID (16-bit, increment per transaction).
-2. Send ATP Request DDP packet to responder’s socket (e.g., 8 for ASP).
-3. Start timer `Treq = 1 s`; retry up to 8 times if no Response bitmap received.
-4. When all response bits acknowledged, send **Release** (CtlByte=0xC0).
-
-### 1.5 Responder Behavior
-
-Exactly‑Once (XO) request handling is implemented with a transactions list and duplicate filtering:
-
-1. On receiving a TReq:
-   - If XO bit set (0x20), search the transactions list for a matching tuple `(src node, src socket, dst socket, TID)`.
-     - Not found (new request): insert a new entry, mark it as executing, then deliver the request to the application.
-     - Found and response already sent: this is a duplicate → retransmit the cached response(s) immediately without invoking the application again.
-     - Found and still executing: ignore the duplicate request (no response).
-   - If XO is not set, process normally (no caching required).
-2. Generate TResp packet(s); set EOM on the final response. If XO, attach a copy of the response bytes to the entry and mark it response‑ready so duplicates can be answered directly from the cache.
-3. On receiving a TRel (Ctl=0xC0) from the requester, remove the corresponding entry from the transactions list.
-4. Release timer: time‑stamp entries upon insertion and periodically purge entries older than the release interval (prevents permanent retention if a TRel is lost). In this emulator, a coarse tick‑based timeout is used with a small, bounded cache.
-
-Constants (as used in code):
-
-```
-#define ATP_CONTROL_TREQ    0x40
-#define ATP_CONTROL_TRESP   0x80
-#define ATP_CONTROL_TREL    0xC0
-```
-
----
-
-### 1.6 Example — Simple ALO Transaction
-
-**Request:**
-
-```text
-Ctl=0x40 Bitmap=0x00 TID=0x1234 User=00000000
-Payload="Hello"
-```
-
-**Response:**
-
-```text
-Ctl=0x42 Bitmap=0x01 TID=0x1234 User=00000000
-Payload="OK"
-```
-
-Requester releases after response receipt.
-
----
-
-### 1.7 Request Bitmap vs. Response Sequence
-
-ATP supports up to 8 response packets per transaction.
-
-• In a TReq (request), the second byte is a **bitmap** of desired response numbers (bit 0 → response 0, … bit 7 → response 7). For a single‑packet exchange this is typically `0x01`.
-
-• In a TResp (response), the second byte is a **sequence number** (0–7) identifying which response this packet is (e.g., `0x00` for the first/only response). The responder sets **EOM (0x10)** on the final response.
-
-This mechanism supports fragmentation of large replies (up to 8×578 bytes). After receiving all responses, the requester sends **TRel (0xC0)**; responders do not reply to TRel.
-
----
-
-### 1.8 Timers (typical)
-
-| Parameter | Default | Description              |
-| :-------- | :------ | :----------------------- |
-| Treq      | 1 s     | Request timeout          |
-| Trel      | 30 s    | Response cache retention |
-| Tresp     | 2 s     | Inter-response delay     |
-| Retries   | 8       | Max retransmissions      |
-
----
-
-## 2. ASP — AppleTalk Session Protocol
-
-### 2.1 Overview
-
-ASP sits atop ATP and provides **session-based** interaction between a client and a server process (e.g., AFP).
-It supports opening, maintaining, and closing sessions, sending commands, and exchanging status or attention messages.
-
-| ASP Packet | Transport framing                       | Description                     |
-| :--------- | :--------------------------------------- | :------------------------------ |
-| OpenSess   | ATP transaction                          | Establishes session with server |
-| Command    | ATP transaction                          | Sends AFP command block         |
-| Write      | ATP transaction                          | Transfers AFP write data        |
-| GetStatus  | ATP transaction (SLS, out‑of‑band)       | Queries server status           |
-| Tickle     | ATP‑ALO transaction (infinite retry)     | Keepalive ping                  |
-| CloseSess  | ATP transaction                          | Terminates session              |
-
-Encapsulated as ASP over ATP within DDP packets (DDP Type = 0x03).
-
----
-
-### 2.2 Session Identification
-
-The server gives each session a **one-byte session ID** in the OpenSessReply
-(Inside AppleTalk 11-24: "a unique (per SLS) 1-byte session ID"). Every later
-packet on the session carries it in ATP UserBytes[1]. This server allocates it
-unique among live sessions and also requires a packet to come from the node
-that opened the session. Internally each session also has a 16-bit reference
-the AFP layer and the object model (`appletalk.afp.sessions[i].session_ref`)
-use; it never goes on the wire.
-
----
-
-### 2.3 ASP Packet Structure
-
-ASP puts **no header of its own in the ATP data** (Inside AppleTalk
-Fig. 11-10). Everything ASP needs travels in the four ATP user bytes:
-
-| Packet            | UserBytes (request)                    | ATP data (request) | UserBytes (reply)               | ATP data (reply)      |
+| Packet            | User bytes (request)                   | ATP data (request) | User bytes (reply)              | ATP data (reply)      |
 | :---------------- | :------------------------------------- | :----------------- | :------------------------------ | :-------------------- |
-| OpenSess          | 4, WSS, version (0x0100)               | none               | SSS, SessionID, error (16-bit)  | none                  |
-| CloseSess         | 1, SessionID, 0, 0                     | none               | 0, 0, 0, 0                      | none                  |
-| Command           | 2, SessionID, sequence (16-bit)        | the AFP command    | CmdResult (32-bit)              | the AFP reply         |
-| Write             | 6, SessionID, sequence (16-bit)        | the AFP command    | CmdResult (32-bit)              | the AFP reply         |
-| WriteContinue     | 7, SessionID, sequence (16-bit)        | buffer size        | (from the workstation)          | the write data        |
+| OpenSess          | 4, WSS, version (`$0100`)              | none               | SSS, session ID, error (16-bit) | none                  |
+| CloseSess         | 1, session ID, 0, 0                    | none               | 0, 0, 0, 0                      | none                  |
+| Command           | 2, session ID, sequence (16-bit)       | the command block  | CmdResult (32-bit)              | the command reply     |
+| Write             | 6, session ID, sequence (16-bit)       | the command block  | CmdResult (32-bit)              | the command reply     |
+| WriteContinue     | 7, session ID, sequence (16-bit)       | buffer size        | (from the workstation)          | the write data        |
 | GetStatus         | 3, 0, 0, 0                             | none               | 0, 0, 0, 0                      | the status block      |
-| Tickle            | 5, SessionID, 0, 0                     | none               | (no reply)                      |                       |
-| Attention         | 8, SessionID, code (16-bit)            | none               | (from the workstation)          |                       |
+| Tickle            | 5, session ID, 0, 0                    | none               | (no reply)                      |                       |
+| Attention         | 8, session ID, code (16-bit)           | none               | (from the workstation)          |                       |
 
-OpenSess errors are ASP codes: `aspBadVersNum` (0xFBD6, −1066) for a version
-other than 1.0, `aspServerBusy` (0xFBD1, −1071) when the session table is full
-or the AFP server is disabled. A Command or Write for a session that is not
-open is answered with CmdResult `afpSessClosed` (0xFFFFEC62) and is not run; a
-GetStatus returns the status block whatever it carries.
+OpenSess errors are ASP codes: `aspBadVersNum` (`$FBD6`, −1066) for a
+version other than 1.0, `aspServerBusy` (`$FBD1`, −1071) when the server
+cannot take another session.
 
-(An earlier version of this section described a six-byte SessionRefNum /
-ReqRefNum / CmdResult header in the ATP data. No such header exists; the
-server's CloseSess read its session from it, and so never closed one.)
+| Code | SPFunction | Sent by |
+| ---: | ---------- | ------- |
+| 1 | CloseSess | either end |
+| 2 | Command | workstation |
+| 3 | GetStatus | workstation |
+| 4 | OpenSess | workstation |
+| 5 | Tickle | either end |
+| 6 | Write | workstation |
+| 7 | WriteContinue | server |
+| 8 | Attention | server |
 
----
+### 8.4 Opening a session
 
-### 2.4 Functions (SPFunction values)
-
-| Code | Name          | Direction     | Description                     |
-| :--- | :------------ | :------------ | :------------------------------ |
-| 1    | CloseSess     | Either        | Terminate session               |
-| 2    | Command       | Client→Server | Send AFP command                |
-| 3    | GetStatus     | Client→Server | Retrieve server status block    |
-| 4    | OpenSess      | Client→Server | Establish a new session         |
-| 5    | Tickle        | Either        | Session keepalive               |
-| 6    | Write         | Client→Server | Transfer file data              |
-| 7    | WriteContinue | Client→Server | Continue long write sequence    |
-| 8    | Attention     | Server→Client | Async notification              |
-
----
-
-### 2.5 Session Establishment Workflow
-
-1. **NBP Lookup**: Client finds `AFPServer` via NBP.
-2. **OpenSess (special, no ASP data)**: Client sends ATP Request to the Server Listening Socket (SLS, socket 8 — per Appendix C) with zero ATP data. UserBytes encode:
-  - UserBytes[0] = SPFunction = OpenSess (0x04)
-  - UserBytes[1] = WSS (workstation session socket)
-  - UserBytes[2..3] = ASP version (16‑bit)
-3. **OpenSessReply (no ASP data)**: Server replies with zero ATP data. UserBytes encode:
-  - UserBytes[0] = SSS (server session socket)
-  - UserBytes[1] = Session ID
-  - UserBytes[2..3] = Error code (16‑bit; 0x0000 = OK)
-4. **Tickle**: Each side sends periodic Tickle packets every 30 s to maintain the session.
-5. **Command Exchanges**: ASP Commands encapsulate AFP commands using ATP (Function=Command). Subsequent packets from the workstation must include the Session ID and target the SSS returned by the server.
-6. **CloseSess**: Client or server terminates; both sides release ATP resources.
-
-Practical interop notes:
-
-* Some classic Mac stacks send an initial ATP TReq to ASP’s well‑known socket (8) with **no ASP payload** as a reachability probe. Replying with an **empty TResp** (`Ctl=0x90`, `Seq=0`) is sufficient to advance to OpenSess. Alternatively, a minimal GetStatus reply also works.
-* Mirror the requester’s **XO bit** (0x20) in responses for XO transactions.
-* The client will send **TRel (0xC0)** after receiving the response(s); do not reply to TRel.
-* For compatibility, some systems also try a legacy ASP socket (54). Accepting both 8 and 54 improves interoperability.
-
----
-
-### 2.6 Example — OpenSess
+1. The workstation finds the server's SLS through NBP (type `AFPServer`
+   for AFP).
+2. It sends OpenSess to the SLS: user bytes 4, its WSS, the ASP version.
+3. The server answers OpenSessReply: user bytes SSS, session ID, error.
+4. Both ends start tickling (§8.5). Commands go to the SSS.
 
 ```text
-DDP: Type=ATP (0x03)
-ATP Request (to SLS socket 8; zero ATP data):
-  UserBytes=04 <WSS> <ASPVerHi> <ASPVerLo>
-ATP Response (zero ATP data):
-  UserBytes=<SSS> <SessionID> <ErrHi> <ErrLo>
+TReq to SLS:   user = 04 <WSS> 01 00          data = none
+TResp:         user = <SSS> <session ID> 00 00  data = none
 ```
 
----
+### 8.5 Tickling and session maintenance
 
-### 2.7 Tickle packet and session management
+Each end sends Tickle packets while the session is open: the workstation to
+the SLS, the server to the WSS. A tickle is an ATP-ALO TReq with infinite
+retries and a 30-second retry timeout, so it repeats every 30 s and is never
+answered. Each end runs a **session maintenance timer** of 2 minutes,
+restarted by any packet received on the session; on expiry the session is
+closed (11-9, 11-35).
 
-A session remains open until it is explicitly terminated by either end or until one end goes down or becomes unreachable. ASP provides a mechanism known as session tickling that is initiated as soon as a session is opened. In session tickling, each end periodically sends a packet to the peer’s session socket to indicate liveness. If either end fails to receive any packets (tickles, requests, or replies) on a session for the configured maintenance timeout, it assumes the peer is unreachable and closes the session.
+| Parameter | Value |
+| --------- | ----- |
+| Tickle interval | 30 s |
+| Session maintenance timeout | 2 min |
 
-Framing (authoritative per Inside AppleTalk): Tickle is carried as an ATP-ALO transaction request with the ASP selector encoded in the ATP UserBytes. The request has infinite retries and a ~30 s retry/timeout. Fields:
+Other transaction timeouts are left to the implementation (11-38).
 
-- UserBytes[0] = SPFunction = Tickle (0x05)
-- UserBytes[1] = SessionID (1 byte)
-- UserBytes[2..3] = 0x00 0x00 (unused)
-- ATP Data: none
+### 8.6 Commands and writes
 
-Responder behavior:
-
-- Do not send any response to a Tickle. Receipt of any packet (Tickle, request, or reply) simply refreshes the local session liveness timer. If no packets are received for the configured idle period (≈120 s), the session is closed.
-
-Implementation: every ASP packet stamps its session's last-activity time from
-the *emulated* clock, and a scheduler event sweeps the table every 15 s of
-guest time, closing anything silent for 120 s. Guest time rather than host
-time, so an instruction-budgeted integration run sees deterministic expiry.
-Expiry is what returns a wedged client's resources: a guest that is reset
-never sends CloseSess, and without the sweep its open forks, byte-range locks
-and desktop-database references would be held until the machine was torn down.
-Closing a session — whether by CloseSess or by expiry — hands all of that back
-to the AFP layer through `afp_session_closed()`.
-
----
-
-### 2.8 Attention — server→client notification
-
-The server end of a session can push an unsolicited notification to the
-workstation with SPAttention. It is carried as an ATP request from the
-server's AFP socket to the workstation session socket, with the attention code
-in the ATP UserBytes and no ATP data:
-
-- UserBytes[0] = SPFunction = Attention (0x08)
-- UserBytes[1] = SessionID (1 byte)
-- UserBytes[2..3] = the 16-bit attention code, big-endian
-
-The code's high nibble selects the meaning (AFP_21_22 Table 1-6/1-7); the low
-12 bits are a countdown in minutes for the shutdown codes. This stack raises
-two:
-
-| Code     | Bits | Meaning                                                       |
-| :------- | :--- | :------------------------------------------------------------ |
-| `0x8000` | 1000 | The server is going down. Sent to every session when the AFP server is disabled through `appletalk.afp.enabled = false`. |
-| `0x2000` | 0010 | A server message is available. Sent when `appletalk.afp.message` is set to a non-empty string; the client answers with `FPGetSrvrMsg`. |
-
----
-
-### 2.9 ASP State Machine (simplified)
+Commands are delivered in the order issued, and each gets one reply. An
+SPCommand is an ATP-XO TReq to the SSS:
 
 ```
-CLOSED → (OpenSess) → OPEN
-OPEN ↔ (Command/Write/Tickle)
-OPEN → (CloseSess) → CLOSED
-OPEN → (idle > 120 s) → CLOSED
+user byte 0  = 2 (Command)
+user byte 1  = session ID
+user bytes 2-3 = sequence number (16-bit)
+ATP data     = the command block (for AFP: opcode, then parameters)
 ```
 
----
+The reply is up to eight TResp packets, EOM on the last. The **CmdResult**,
+32 bits, travels in the user bytes of the response; the ATP data holds only
+the command reply (Figure 11-10). An SPWrite adds a WriteContinue
+transaction from the server to the WSS, through which the server pulls the
+write data in buffers of the size it names.
 
-### 2.9 ASP Timers
+### 8.7 Attention
 
-| Parameter             | Default | Description            |
-| :-------------------- | :------ | :--------------------- |
-| ASP Tickling Interval | 30 s    | Keepalive period       |
-| ASP Session Timeout   | 120 s   | Close after idle       |
-| ASP Request Timeout   | 60 s    | ATP-level retry window |
+The server can push a notification with SPAttention: an ATP TReq from the
+SSS to the WSS with user bytes 8, session ID and a 16-bit attention code,
+and no data. Attention codes are the ASP client's: AFP's are in
+[afp.md](afp.md) §4.48 and [2].
 
----
+### 8.8 GetStatus
 
-### 2.10 GetStatus at the Server Listening Socket (SLS) — out‑of‑band status
+SPGetStatus fetches the server's status block without a session: an ATP
+TReq to the SLS with user bytes 3, 0, 0, 0 and no data. The response's user
+bytes are zero and its data is the status block, in up to eight packets.
+ASP treats the block as opaque; AFP defines its contents (FPGetSrvrInfo,
+[afp.md](afp.md) §4.13), and a Chooser reads it before opening a session.
 
-Authoritative behavior: SPGetStatus is an out‑of‑band ASP operation that lets a workstation obtain a server’s status block without opening a session. No Session Reference Number (SRN) or ASP header is present, and no ASP sequence state is created. (Per Inside AppleTalk Ch. 11; also see Ch. 13, which notes that FPGetSrvrInfo should be implemented using the ASP GetStatus mechanism.)
-
-Why it matters: Chooser and similar browsers issue GetStatus before establishing a session to display server info (AFP FPGetSrvrInfo) and decide which authentication methods to offer.
-
-Transport framing (no session):
-
-- DDP: Type = ATP (0x03); DestSocket = ASP well‑known socket (8 in this document); SrcSocket = client ephemeral.
-- ATP Request (ALO):
-  - UserByte0 = SPFunction = GetStatus (0x03)
-  - UserByte1–3 = 00 00 00
-  - Bitmap typically 0x01 (expect one response)
-  - ATP Data = none (no ASP header)
-- ATP Response(s):
-  - UserBytes = 00 00 00 00
-  - Data = bytes of the Service Status Block (possibly fragmented across ≤ 8 responses, up to ~4624 bytes total)
-  - Final response sets EOM; requester then sends TRel.
-
-Status block — binary layout (returned bytes):
-
-| Offset | Size      | Field                               | Description |
-| :----- | :-------- | :---------------------------------- | :---------- |
-| 0      | 2 bytes   | Offset to Machine Type               | Byte offset from start of block to the Pascal string holding the machine type |
-| 2      | 2 bytes   | Offset to count of AFP Versions      | Byte offset from start of block to the count of AFP versions |
-| 4      | 2 bytes   | Offset to count of UAMs              | Byte offset from start of block to the count of User Authentication Modules |
-| 6      | 2 bytes   | Offset to Volume Icon and Mask       | Byte offset from start of block to the optional icon/mask pair (0 = none) |
-| 8      | 2 bytes   | Flags                                | Bit 0 = SupportsCopyFile; Bit 1 = SupportsChgPwd; remaining bits = 0 |
-| 10     | variable  | Server Name (P‑string)               | 1‑byte length followed by characters |
-| …      | variable  | Machine Type (P‑string)              | 1‑byte length followed by characters |
-| …      | 1 byte    | Count of AFP Versions                | Number of AFP version strings to follow |
-| …      | n×P‑str   | AFP Versions                         | Each as a Pascal string (e.g., “AFPVersion 2.0”) |
-| …      | 1 byte    | Count of UAMs                        | Number of supported UAMs |
-| …      | m×P‑str   | UAM Names                            | e.g., "No User Authent", "Cleartxt Passwd", "Randnum Exchange" |
-| …      | 256 bytes | Volume Icon and Mask (optional)      | Two 32×32 bitmaps (icon and mask), 128 bytes each |
-
-Notes:
-
-- Strings are Pascal style (length byte + data).
-- The precise content is defined by AFP; ASP transports this opaque block.
-- Servers commonly keep the block ≤ 578 bytes to avoid fragmentation, but clients must handle multi‑response replies up to the ATP maximum (≤ 8 responses, ~4624 bytes).
-
-Server/client implementation guidance:
-
-- Server maintains a status blob associated with the SLS; update it when capabilities (AFP versions, UAMs, flags) change.
-- On SPGetStatus, construct the ATP Request/Response as above—no SRN, no ASP header; place the status block only in the ATP Response data.
-- Support XO semantics if requested and cache per ATP rules; set EOM on the final fragment.
-
-Example — SPGetStatus (single‑packet reply):
-
-```
-DDP:  Type=ATP (0x03)  DestSocket=0x08 (ASP)  SrcSocket=0xAB
-
-ATP Request:
-  CtlByte=0x40 (TReq ALO)  Bitmap=0x01  TID=0x4A12
-  UserBytes=03 00 00 00   ; SPFunction=GetStatus
-  Data: — (none)
-
-ATP Response:
-  CtlByte=0x52 (TResp EOM)  Seq=0x00  TID=0x4A12
-  UserBytes=00 00 00 00
-  Data: <Service Status Block bytes per layout above>
-
-ATP Release (from requester):
-  CtlByte=0xC0 (TRel)
+```text
+TReq to SLS:  CI=$40  bitmap=$01  TID=$4A12  user=03 00 00 00  data = none
+TResp:        CI=$90  seq=$00     TID=$4A12  user=00 00 00 00  data = status block
 ```
 
-### 2.11 ASP Commands on an open session
+### 8.9 Closing
 
-Once a session has been opened, the workstation client of ASP can send a sequence of commands to the server end. These commands are delivered in the same order as they were issued at the workstation end, and replies to the commands are returned to the workstation end by ASP. The two types of commands, SPCommands and SPWrites, differ in the direction of the primary flow of data. In addition, the server end can send an SPAttention call to the workstation end to inform the workstation of some server need. The following sections describe how ASP uses ATP to perform these commands.
-
-SPCommands are very similar to ATP requests. The ASP workstation client sends a command (encoded in a variable-length command block) to the server-end client requesting the server to perform a particular function and to send back a variable-length command reply. Examples of such commands are requests to open a particular file on a file server or to read a certain range of bytes from an already opened file. In the first case, a small amount of reply data is returned; in the second case, a multipacket reply might be generated. Each SPCommand translates into an ATP request sent to the SSS, and the command reply is received as one or more ATP response packets.
-
-In this stack, when the ASP client makes an SPCommand call, ASP sends an ATP‑XO request to the SSS of the indicated session with the following header fields (in ATP UserBytes), and the command block as ATP payload:
+Either end may send CloseSess to the other's session socket; the other end
+answers CloseSessReply and closes at once, cancelling tickles and pending
+work. CloseSess carries no sequence number and is accepted without a
+sequence check. A lost CloseSess leaves a half-open session that the session
+maintenance timer closes (11-36).
 
 ```
-UserBytes[0] = SPFunction = Command (0x02)
-UserBytes[1] = ASP SessionID (1 byte)
-UserBytes[2] = SequenceHi (16‑bit sequence number)
-UserBytes[3] = SequenceLo
-
-ATP Data = Command block bytes (AFP opcode followed by parameters)
+CLOSED --OpenSess--> OPEN
+OPEN   --Command / Write / Tickle--> OPEN
+OPEN   --CloseSess--> CLOSED
+OPEN   --2 min without a packet--> CLOSED
 ```
 
-Responder behavior:
+## 9. ADSP — AppleTalk Data Stream Protocol
 
-- Execute the requested command and return the reply in one or more ATP responses; set EOM on the final response. XO (0x20) is mirrored from the request.
-- For large replies, multiple responses may be used (sequence numbers 0..7); this emulator may clip to one packet and set EOM until fragmentation is implemented.
-- Duplicate XO requests are answered from the cached response (see ATP XO semantics in section 1.5).
+([1] ch. 12; page references in this section are that chapter's,
+`12-nn`.)
 
-Reply result encoding:
-
-- For SPCommand replies, the ATP data begins with a **4‑byte CmdResult** (big‑endian). `0x00000000` indicates success (NoErr). Failures use negative AFP codes (e.g., BadVersNum = `0xFFFFEC75`).
-- The AFP reply payload bytes (if any) follow the 4‑byte CmdResult. For errors, the reply payload is typically empty.
-
-Notes:
-
-- SPWrites (workstation → server data) and SPAttention (server → workstation indication) follow similar ASP-over-ATP framing conventions but differ in data direction. They are not detailed here.
-
-## 3. ADSP — AppleTalk Data Stream Protocol
-
-*Source: Inside AppleTalk, 2nd ed., ch. 12 (page references below are that
-chapter's own, `12-nn`). This section is the coding reference for
-`src/core/network/appletalk_adsp.c`; the PPC Toolbox endpoint described in
-[ppc_appleevents.md](../../internals/core/network/ppc_appleevents.md) is its only in-tree client.*
-
-> **Errata (corrected 2026-08-12).** Earlier revisions of this section gave
-> the ADSP DDP type as 10 and an invented six-field packet header. Both were
-> wrong. ADSP is **DDP type 7** (12-12, and `DDP_TYPE_ADSP` in
-> `appletalk_internal.h`), and the header is the 13 bytes tabulated in §3.2.
-
-### 3.1 Overview
+### 9.1 Overview
 
 ADSP is a symmetric, connection-oriented protocol carrying **full-duplex
 streams of bytes** between two sockets. Delivery is reliable, in order and
 free of duplicates; a window mechanism lets the receiver throttle the sender.
-Unlike ASP (§2), neither end is privileged: either may open the connection,
+Unlike ASP (§8), neither end is privileged: either may open the connection,
 either may send at any time.
 
 Services (12-4):
@@ -998,7 +607,7 @@ the same sockets cannot be mistaken for current traffic (12-6). Only one
 connection may exist between a given pair of sockets, but a socket may hold
 several connections to different peers.
 
-### 3.2 Packet format (12-12)
+### 9.2 Packet format (12-12)
 
 DDP header (type **7**), then a 13-byte ADSP header, then at most **572**
 bytes of ADSP data.
@@ -1041,7 +650,7 @@ is unused and must be 0 (12-21). Its data is a 2-byte attention code
 (`$0000`–`$EFFF` are the client's; `$F000`–`$FFFF` are reserved) followed by
 up to 570 bytes.
 
-### 3.3 Sequencing variables (12-10)
+### 9.3 Sequencing variables (12-10)
 
 Each end keeps:
 
@@ -1060,7 +669,7 @@ differences. **EOM consumes one sequence number** beyond the last byte of the
 message, which is why an EOM packet may legitimately carry no data at all
 (12-9).
 
-### 3.4 Connection-opening dialog (12-22 … 12-33)
+### 9.4 Connection-opening dialog (12-22 … 12-33)
 
 The open packets carry 8 further bytes after the header — the
 open-connection parameters (12-27):
@@ -1096,11 +705,11 @@ discarded, Figure 12-16). A server publishes a **connection-listening
 socket** (12-35) and may apply an address filter, denying what it will not
 talk to (12-36).
 
-### 3.5 Data flow, acknowledgment and flow control (12-6 … 12-9)
+### 9.5 Data flow, acknowledgment and flow control (12-6 … 12-9)
 
 A receiver accepts a data packet only when `PktFirstByteSeq == RecvSeq`
 (**in-order acceptance**); the in-window variant that buffers early arrivals
-is explicitly optional and we do not implement it. Every packet from the peer
+is optional. Every packet from the peer
 carries an acknowledgment: `PktNextRecvSeq` retires everything below it from
 our send queue, provided it lies in `[FirstRtmtSeq, SendSeq]`. `SendWdwSeq`
 is recomputed as `PktNextRecvSeq + PktRecvWdw − 1` and is never allowed to go
@@ -1108,7 +717,7 @@ backwards. Data beyond the advertised window is discarded by the receiver.
 Several consecutive out-of-sequence packets draw a Retransmit Advice, telling
 the sender to resume from `PktNextRecvSeq`.
 
-### 3.6 Attention, forward reset and closing
+### 9.6 Attention, forward reset and closing
 
 **Attention** (12-19): one message may be outstanding at a time. The sender
 sets Attention + Ack Request and retransmits on a timer until the peer's
@@ -1128,280 +737,70 @@ an end that never receives it times out instead. The connection timer (12-5)
 fires every 30 s without traffic; each expiry sends a Probe, and the fourth
 (two minutes) tears the end down as half-open.
 
-### 3.7 What this stack implements
-
-`src/core/network/appletalk_adsp.c` implements the chapter in full — both
-roles of the open dialog, in-order data with EOM framing, windowed flow
-control, the attention sub-channel, forward reset, close advice and the
-connection timer — with these deliberate choices:
-
-* **Every timer is emulated time.** Deadlines live on the connection, the
-  earliest one is armed as a single scheduler event, and nothing consults the
-  host clock: the same script produces the same wire trace byte for byte.
-  Intervals: probe 30 s ×4, open-request retry 2 s ×4, data retransmit 1 s,
-  attention retransmit 1 s, forward-reset retransmit 1 s.
-* **`LastConnID` counts up from 1** rather than starting at a random value
-  (12-6 permits any starting point), again for reproducibility.
-* **In-order acceptance only**; the optional in-window variant is not
-  implemented, and the engine advertises a fixed 4 KB `RecvWdw` because it
-  delivers to its client synchronously.
-* **An acknowledgment follows every accepted data packet.** The spec only
-  requires one when Ack Request is set; acknowledging promptly keeps the
-  peer's send queue moving instead of waiting on its retransmit timer.
-* **Not implemented:** in-window buffering, multiple outstanding attention
-  messages (the spec allows one), and half-open scavenging beyond the
-  connection timer.
-
-The engine is instance-based and reaches the wire through a small transport
-interface, so `tests/unit/suites/adsp/` runs two endpoints back to back over
-an in-process loopback with a deterministic drop filter — the open dialog,
-loss recovery, the attention channel and the timer paths are all covered
-there without a guest.
-
-### 3.8 Object-model surface
-
-| Path | Contents |
-| ---- | -------- |
-| `appletalk.adsp.connections[i]` | `state` (`closed`/`listening`/`opening`/`established`/`open`), `role`, `local_socket`, `remote_node`, `remote_socket`, `local_cid`, `remote_cid`, the five sequencing variables, `unacked`, `bytes_in`/`bytes_out`, `retransmits`, and `close()` |
-| `appletalk.adsp.stats` | `packets_in`/`packets_out`, `bytes_in`/`bytes_out`, `opens`, `open_denials`, `retransmits`, `out_of_sequence`, `forward_resets`, `attentions_in`/`attentions_out`, `timeouts` |
-
-Connection ends are volatile client state: a checkpoint restore drops them,
-exactly as it drops AFP sessions.
-
----
-
-# Part IV — Application Protocols
-
-*(Source references: Inside AppleTalk 2nd Ed., Ch. 13–14; Inside Macintosh: Networking 1994)*
-
----
-
-This section provides abbreviated overviews of the application-layer protocols. For detailed specifications, see the dedicated documents:
-- **AFP (Apple Filing Protocol)**: See [`appletalk_server.md`](../../internals/core/network/appletalk_server.md) for complete AFP call reference.
-- **PAP (Printer Access Protocol)**: See [`pap.md`](pap.md) for comprehensive PAP
-  documentation, and [`laserwriter-session.md`](laserwriter-session.md) for the
-  PostScript-level session behaviour. The printer controller board on the far
-  end of those sessions is documented in
-  [`laserwriter-iint.md`](../hardware/laserwriter-iint.md).
-
----
-
-## 1  Printer Access Protocol (PAP)
-
-### 1.1 Overview
-
-PAP provides a bidirectional, flow-controlled session between a workstation and a printer.
-It runs over ATP on DDP socket 6. Each connection is full-duplex and packet-windowed.
-
-Used by: LaserWriter and AppleTalk spoolers.
-
----
-
-### 1.2 PAP Frame Types
-
-| Code | Name           | Purpose                                 |
-| :--- | :------------- | :-------------------------------------- |
-| 0x01 | OpenConn       | Open printer connection                 |
-| 0x02 | OpenConnReply  | Server response                         |
-| 0x03 | SendData       | Host sends print data                   |
-| 0x04 | Data           | Printer acknowledgment and flow control |
-| 0x05 | CloseConn      | Request to close                        |
-| 0x06 | CloseConnReply | Confirm closure                         |
-| 0x07 | Tickle         | Keepalive                               |
-| 0x08 | SendStatus     | Status query                            |
-| 0x09 | Status         | Return status string                    |
-
----
-
-### 1.3 Connection Establishment Sequence
-
-```
-Client → Server: OpenConn (socket 6)
-Server → Client: OpenConnReply (accept or busy)
-→ Full-duplex session established
-```
-
-Each side maintains window counters for data packets (1–8 outstanding).
-
----
-
-### 1.4 Data Transfer
-
-Printing is streamed through ATP transactions of type SendData/RecvData.
-Flow control is managed by window bitmap and acknowledgment messages.
-
-**Example Sequence:**
-
-```text
-Client → Server: PAP SendData (512 bytes PostScript)
-Server → Client: PAP Data (bitmap=0x01) ack
-(repeat until job done)
-Client → Server: CloseConn
-Server → Client: CloseConnReply
-```
-
-#### 2.4.1 Credit semantics and empty replies
-
-* **SendData == read credit.** The workstation issues SendData only when PAPRead wants bytes; the printer must hold those credits until it has status text, PostScript stderr, or EOF to deliver. Immediately answering each SendData with a canned status string (or always setting EOF) creates the infinite-read loop we saw in Chooser logs.
-* **Query reads need empty EOF responses.** When a workstation performs a PostScript capability query, it expects either structured PostScript or an immediate EOF. If the printer has nothing to send, reply with a zero-length Data response with EOF=1 instead of a status record. Do the same when the session is already inactive so the outstanding PAPRead completes cleanly.
-* **Finish the job as soon as EOF is consumed.** Once the PAP data packet carries EOF and the ATP transaction completes, close the spool file, update the status string to `idle`, and tear down the session. Leaving the job in “printing” state after EOF causes the workstation to poll SendStatus forever.
-
-#### 2.4.2 Lost-credit recovery
-
-The first SendData of a session often races with OpenConnReply and is silently discarded by classic Mac OS. Retry logic must therefore:
-
-* Timestamp every outstanding SendData request.
-* Retransmit whenever a Tickle **or** SendStatus arrives and the request has been pending for ~500 ms.
-* Continue retransmitting until the bitmap reflects progress. Tickle packets are not guaranteed—SendStatus polling is far more common—so the retry hook must run in both paths.
-
-#### 2.4.3 Data response hygiene
-
-* Treat `atp->bitmap` in Data responses as a sequence number (0–7). Convert it to a mask before touching the pending bitmap so that retries/duplicates do not append the same bytes again.
-* Inspect the pending bitmap before writing to disk. If the bit is already cleared, ignore the payload entirely.
-* Honor the ATP `EOM` flag: if the Mac sets it, force the outstanding bitmap to zero even if you originally asked for more packets. That tells PAP the transaction has finished and prevents stuck credits.
-
----
-
-### 1.5 Status Query
-
-At any time the client may query printer state using `SendStatus`.
-The printer returns a PostScript-style dictionary encoded as ASCII:
-
-```
-status: (idle)
-product: (LaserWriter)
-printerType: (PostScript)
-version: (23.0)
-note: (Ready)
-```
-
----
-
-### 1.6 Example Connection (Complete)
-
-```text
-1. NBP Lookup (type="LaserWriter") → Node=0x0E, Socket=6
-2. ATP OpenConn → OK
-3. PAP SendData: "%!PS-Adobe-3.0\n"
-4. PAP SendData: "...<job>..."
-5. PAP SendData: "showpage\n%%EOF\n"
-6. PAP CloseConn → CloseConnReply
-7. Session ended
-```
-
----
-
-## 2  LaserWriter PostScript Channel
-
-### 2.1 Overview
-
-PAP payload is opaque to AppleTalk; it carries **PostScript** print streams.
-A PostScript job follows Adobe Document Structuring Conventions (DSC).
-
-### 2.2 Job Structure
-
-```
-%!PS-Adobe-3.0
-%%Title: MyDocument
-%%Pages: 2
-%%EndComments
-...prolog...
-%%Page: 1 1
-(draw operations)
-showpage
-%%Page: 2 2
-...
-showpage
-%%EOF
-```
-
-Each job is delivered as a contiguous stream of PAP SendData packets.
-
----
-
-### 2.3 End-of-Job Handling
-
-* Printer consumes PostScript until `%%EOF`.
-* Upon completion, PAP connection is closed by printer or client.
-* Status changes to `idle` when ready for next job.
-
----
-
-### 2.4 Spooling and Error Reporting
-
-Spoolers (e.g., AppleShare Print Server) queue jobs and return status via PAP Status dictionary.
-If PostScript errors occur, printer sends a status update containing `status:(stopped)` and `note:(error)`.
-
----
-
-### 2.5 Example status strings
-
-| Status String | Meaning        |
-| :------------ | :------------- |
-| `idle`        | Printer ready  |
-| `printing`    | Processing job |
-| `busy`        | Buffer full    |
-| `stopped`     | Error state    |
-
----
-
-### 2.6 Implementation Guidelines (for emulator)
-
-* Accept PostScript bytes over PAP and write to spool file or pipe to renderer.
-* Respond with `idle`/`printing` states as appropriate.
-* Maintain job queue IDs for multiple clients.
-* Periodically send Tickle to keep connection alive.
-* Support GetStatus requests even when no job active.
-
----
-
-## 3  Service Discovery Summary
-
-| Service             | NBP Object           | NBP Type      | Socket | Underlying Protocol |
-| :------------------ | :------------------- | :------------ | :----- | :------------------ |
-| AppleShare Server   | “Shared Folders”     | “AFPServer”   | 8      | ASP/ATP/DDP/LLAP    |
-| LaserWriter Printer | “LaserWriter 12/640” | “LaserWriter” | 6      | PAP/ATP/DDP/LLAP    |
-
----
-
-## 4  End-to-End Example Flows
-
-### 4.1 AppleShare Mount (Guest Session)
-
-```
-NBP Lookup (type="AFPServer")
-→ Node=0x0E Socket=8
-ASP OpenSess → OK (Session 0x21)
-AFP FPGetSrvrInfo → info reply
-AFP FPLogin (Guest) → OK
-AFP FPOpenVol("SharedDisk") → VolID=1
-AFP FPLogout → ASP CloseSess
-```
-
-### 4.2 LaserWriter Job
-
-```
-NBP Lookup (type="LaserWriter")
-→ Node=0x0F Socket=6
-ATP OpenConn → OK
-PAP SendData (PostScript header)
-PAP SendData (job body)
-PAP CloseConn → CloseConnReply
-```
-
----
-
-# Appendix — Field breakdown examples (no raw hex)
-
-*(Source references: Inside AppleTalk 2nd Ed., App. B–C; Inside Macintosh: Networking 1994)*
-
-To avoid propagating incorrect numeric constants, this appendix shows field‑level breakdowns rather than literal hex dumps. When you need concrete byte values, always consult the canonical type/socket/value tables in Inside AppleTalk Appendix C and compute final FCS values after assembling frames.
-
-Examples include:
-
-- LLAP + DDP (Short Header) — broadcast NBP Lookup: LLAP DestNodeID = 0xFF, Type = [Short DDP per Appendix C]; DDP DestSocket = 0x02 (NBP); SrcSocket = dynamic.
-- NBP Lookup Reply — tuple includes service’s listening socket (e.g., 0x06 for LaserWriter/PAP).
-- ATP transaction — ASP OpenSess (SLS socket 8 per Appendix C) with UserBytes conveying OpenSess fields; zero ATP data.
-- AFP SPCommand — XO request carrying AFP payload with the opcode as the first byte of ATP data; reply data begins with a 4‑byte CmdResult, followed by the AFP reply payload.
-- PAP Open/SendData/Status — layered on ATP over DDP socket 6.
-
+## 10. Open questions
+
+- The LocalTalk cabling limits (total length and node count per segment)
+  are commonly quoted as 300 m and 32 nodes; no primary source for either
+  figure is cited here.
+- How long a Macintosh workstation waits for each lapENQ answer during node
+  ID acquisition (§2.6) is not given by [1] as a constant; Appendix B's model
+  waits for one dialog.
+
+## Appendix A. Granny Smith implementation notes
+
+The model of this stack is `src/core/network/` (`appletalk.c` for the link
+and DDP layers, `appletalk_atp.c`, `appletalk_nbp.c`, `appletalk_asp.c`,
+`appletalk_adsp.c`); its object surface is `appletalk_object.c`. The
+emulator's host is one more node on the guest's network:
+
+- **Addresses.** The host is node 33. On EtherTalk it takes the guest's own
+  network number, learned from the guest's first frame; until then it
+  defends a probe for node 33 on any network. Its station address is
+  `02:00:00:47:53:21`. NBP tuples on EtherTalk carry that network number (a
+  LocalTalk tuple's 0, "this network", is not usable on an extended
+  network).
+- **Sockets.** The AFP server's SLS is socket 8, and 54 is accepted as well;
+  the LaserWriter's PAP socket is 6 and the ImageWriter's is 9. All are
+  advertised through NBP.
+- **Ports.** A reply leaves on the port its request came in on; traffic the
+  host originates follows the port the guest last sent DDP on. No router
+  functions (RTMP, ZIP) are provided, so an EtherTalk guest stays in the
+  startup range; AARP requests and probes for the host's address are
+  answered, everything else in AARP only refreshes the address map.
+- **The LocalTalk wire.** The host keeps one "wire busy until" time on the
+  scheduler and holds its own lapRTS until then. Its data frames advance it
+  (wire time plus IFG), and so does every frame received from the guest,
+  because the SCC completes the guest's transmission the instant the driver
+  finishes writing; answering the guest's lapRTS with lapCTS reserves the
+  wire until its data frame arrives (ceiling: one maximal frame).
+- **Timers are emulated time.** ATP retries and release timers, ASP session
+  maintenance (a sweep every 15 s of guest time closes a session silent for
+  120 s) and every ADSP timer run on the scheduler, so a run is
+  reproducible byte for byte. Closing an ASP session, by CloseSess or by
+  expiry, returns its forks, locks and desktop references to the AFP layer.
+- **ASP.** The session ID is unique among live sessions, and a packet must
+  come from the node that opened the session. A Command or Write for a
+  session that is not open is answered with `afpSessClosed` and not run.
+  The AFP layer raises two attention codes: `$8000` (server going down) when
+  `appletalk.afp.enabled` is set false, and `$2000` (server message) when
+  `appletalk.afp.message` is set.
+- **ADSP.** Both roles of the open dialog, in-order data with EOM framing,
+  windowed flow control, the attention channel, forward reset, close advice
+  and the connection timer. `LastConnID` counts up from 1; `RecvWdw` is a
+  fixed 4 KB; an acknowledgment follows every accepted data packet. Not
+  implemented: in-window buffering, more than one outstanding attention,
+  half-open scavenging beyond the connection timer. Intervals: probe 30 s
+  ×4, open-request retry 2 s ×4, data, attention and forward-reset
+  retransmit 1 s. Its only client is the PPC Toolbox endpoint
+  ([ppc_appleevents.md](../../internals/core/network/ppc_appleevents.md)),
+  which also lists the `appletalk.adsp` object surface.
+
+## References
+
+1. Apple Computer, *Inside AppleTalk*, 2nd ed., Addison-Wesley, 1990.
+   Ch. 1 (LLAP), 2 (AARP), 3 (ELAP), 4 (DDP), 6 (AEP), 7 (NBP), 8 (ZIP),
+   9 (ATP), 11 (ASP), 12 (ADSP); Appendix B (LLAP access control
+   algorithms); Appendix C (assigned numbers).
+2. Apple Computer, *AppleTalk Filing Protocol Version 2.1 and 2.2*,
+   AppleShare IP 6.3 Developer's Kit, 1999.
+3. Apple Computer, *Inside Macintosh: Networking*, Addison-Wesley, 1994.

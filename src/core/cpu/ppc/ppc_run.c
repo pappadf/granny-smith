@@ -283,7 +283,7 @@ static bool ppc_split_access(ppc_t *p, uint32_t iw, uint32_t ea, uint32_t size, 
     return false;
 }
 
-// See ppc_internal.h for the contract (-1 exception / 0 proceed at *addr /
+// See ppc_internal.h for the contract (PPC_GATE_EXCEPTION / 0 proceed at *addr /
 // +1 completed byte-wise).  The 601 path is the classic §5.4.6 boundary
 // check plus one translation; the 604 path is the word-alignment rule for
 // its fault-prone classes plus the hardware split.
@@ -291,12 +291,12 @@ int ppc_scalar_gate(ppc_t *p, uint32_t iw, uint32_t *addr, uint32_t size, bool s
     uint32_t ea = *addr;
     if (!ppc_is_604(p)) {
         if (ppc_check_align_scalar(p, iw, ea, size))
-            return -1;
+            return PPC_GATE_EXCEPTION;
         return ppc_dxlate(p, iw, addr, store) ? -1 : 0;
     }
     if ((ea & 3u) && iw_requires_word_align_604(iw)) {
         ppc_align_exception(p, iw, ea);
-        return -1;
+        return PPC_GATE_EXCEPTION;
     }
     // Little-endian mode (604UM §4.5.6): any access that is not naturally
     // aligned takes the alignment exception, and an aligned one never
@@ -307,7 +307,7 @@ int ppc_scalar_gate(ppc_t *p, uint32_t iw, uint32_t *addr, uint32_t size, bool s
     if (p->msr & PPC_MSR_LE) {
         if (ea & (size - 1u)) {
             ppc_align_exception(p, iw, ea);
-            return -1;
+            return PPC_GATE_EXCEPTION;
         }
         *addr = ppc_le_ea(p, ea, size);
         return ppc_dxlate(p, iw, addr, store) ? -1 : 0;

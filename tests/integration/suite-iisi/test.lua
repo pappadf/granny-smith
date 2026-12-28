@@ -17,7 +17,7 @@
 --   iisi-701-depths **IIsi x 7.0.1 at 2, 4 and 8 bpp** on the V8
 --   iisi-12in-rgb   **V8 monitor sense 010**: the 12" RGB, which only the
 --                   IIsi's V8 decodes; the ROM drives 512x384 to the no-disk
---                   "?" screen (the raster was pinned at 640x480, #158)
+--                   "?" screen (the raster was pinned at 640x480)
 --   iisi-checkpoint **checkpoint round-trip** with the frame buffer in Bank A:
 --                   save → reboot at a different RAM size → load → re-match
 --
@@ -55,9 +55,9 @@ local function row_iisi_701_fd()
     machine.floppy.drive[0].insert(sys_701)
     -- Run past the early boot transient BEFORE waiting. The desktop pattern is
     -- painted long before the Finder draws its menu bar and icons, and that bare
-    -- grey frame is static, so REGEN and verify agreed on a screen with nothing
-    -- on it — this row's golden was such a frame until 2026-07-28. Same defect
-    -- fixed in suite-iifx's two floppy rows. The real Finder is up by ~200 M.
+    -- grey frame is static, so REGEN and verify would agree on a screen with
+    -- nothing on it (as in suite-iifx's two floppy rows). The real Finder is
+    -- up by ~200 M.
     machine.scheduler.run(200000000)
     local spent = mac.wait_match("goldens/iisi-7.0.1-640x480x1-finder.png", 800000000, 20000000)
     assert(machine.id == "iisi", "iisi-701-fd: machine.id != iisi")
@@ -87,11 +87,10 @@ local function row_iisi_608_hd()
 end
 
 -- ---- iisi-71-kbd -----------------------------------------------------------
--- NEW CELL IIsi x 7.1, and the ADB keyboard test re-hosted here so the
--- keystroke path runs through the Egret transceiver. The regression it
--- guards: the ADB keyboard used to drop roughly every other keystroke,
--- so typing into the Find dialog and matching the result pixel-exactly
--- is the assertion.
+-- NEW CELL IIsi x 7.1, and the ADB keyboard test, so the keystroke path
+-- runs through the Egret transceiver. No keystroke may be dropped, so
+-- typing into the Find dialog and matching the result pixel-exactly is the
+-- assertion.
 local function row_iisi_71_kbd()
     machine.boot{model = "iisi", ram = 9216, rom = vars.ROM}
     machine.rtc.time = 3000000000
@@ -232,10 +231,9 @@ end
 -- re-match the pre-save golden.
 --
 -- Guards the PMMU's restore: a load re-drives nothing, so the overlay's
--- identity entries for the low pages must not survive in the SoA arrays.
--- When they did, the restored guest's low-memory writes (Ticks, the cursor
--- globals) landed in the top of the screen -- the IIci had the fix, the IIsi
--- did not.
+-- identity entries for the low pages must not survive in the SoA arrays
+-- (the restored guest's low-memory writes -- Ticks, the cursor globals --
+-- would land in the top of the screen).
 local function row_iisi_checkpoint()
     machine.boot{model = "iisi", ram = 17408, rom = vars.ROM}
     machine.floppy.drive[0].insert(sys_701)

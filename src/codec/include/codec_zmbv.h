@@ -3,8 +3,7 @@
 
 // codec_zmbv.h
 // ZMBV (Zip Motion Blocks Video), the DOSBox capture codec: an encoder and
-// a decoder for the bitstream DOSBox writes (src/libs/zmbv/zmbv.cpp) and
-// FFmpeg decodes (libavcodec/zmbv.c).
+// a decoder for the bitstream DOSBox writes and FFmpeg decodes.
 //
 // A frame is a flag byte (bit 0 keyframe, bit 1 palette delta), then:
 //
@@ -46,8 +45,8 @@ extern "C" {
 
 // === Constants ===
 
-// Pixel formats, as the keyframe header numbers them (DOSBox's
-// zmbv_format_t; 1, 2, 3 and 7 -- 1, 2, 4 and 24 bpp -- are not written
+// Pixel formats, as the keyframe header numbers them (1, 2, 3 and 7 -- 1, 2,
+// 4 and 24 bpp -- are not written
 // or read here).
 #define CODEC_ZMBV_FMT_8BPP  4
 #define CODEC_ZMBV_FMT_15BPP 5

@@ -87,10 +87,7 @@ static void *mdu_board_construct(struct object *self, const void *params, config
     return st;
 }
 
-static void mdu_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(mdu_board_destroy, void, free)
 
 static const object_build_ops_t mdu_board_build = {.construct = mdu_board_construct, .destroy = mdu_board_destroy};
 
@@ -180,18 +177,11 @@ const object_build_ops_t mdu_family = {.children = mdu_children, .connect = mdu_
 
 // The NuBus slots' /NMRQ lines (card_slots_connect_irq) — the RBV aggregates NuBus slot interrupts itself
 // (RvSInt & RvSEnb -> RvAnySlot -> the chip's combined interrupt -> IPL 2), so a
-// slot source has to go to the chip, not to a generic IPL setter.
-//
-// Worth keeping as history, because it is why the generic path no longer
-// exists.  nubus.c once dispatched families like this one through a shared
-// shim that passed `1 << (slot - 9)` as the machine's IRQ SOURCE mask -- but
-// on this family every one of those bits is already spoken for:
-// M68K_BOARD_IRQ_VIA1/VIA2/SCC/NMI are 1<<0 .. 1<<3.  So a card in slot $C asserted
-// the NMI source and the machine took a level-7 autovector every few
-// instructions forever -- which is what "a 24AC beside the live built-in RBV
-// hangs the boot at Welcome" actually was.  Slot numbering only
-// coincidentally matches a machine's interrupt-source numbering; every family
-// now converts it itself.
+// slot source has to go to the chip, not to a generic IPL setter.  Slot
+// numbering only coincidentally matches a machine's interrupt-source
+// numbering (here `1 << (slot - 9)` would land on
+// M68K_BOARD_IRQ_VIA1/VIA2/SCC/NMI, and a card in slot $C would assert NMI),
+// so every family converts it itself.
 //
 // RvSInt numbering is logical: 0 is the built-in video (RvIRQ0, bit 6) and
 // 1..6 are RvIRQ1..6, so NuBus $9..$E map to 1..6.
@@ -235,7 +225,7 @@ static void mdu_vbl(void *rx, uint32_t word) {
 // savedMode, the monitor's sResource ($86 for the 13" RGB, $81 for the 15"
 // Portrait) -- and honours a seeded one at 1, 2, 4 and 8 bpp on the 13" RGB
 // and 1, 2 and 4 on the Portrait, which has no 8 bpp mode (measured).  With
-// no Portrait row the New Machine dialog offered no mode for it (S1018-15).
+// no Portrait row the New Machine dialog offered no mode for it.
 #define RBV_STARTUP(board)                                                                                             \
     {                                                                                                                  \
         {.monitor = "13in_rgb",                                                                                        \

@@ -1,5 +1,5 @@
 -- Integration test: a write logpoint on the 8•24 GC's command-block doorbell
--- only observes (#469).  See config.mk.
+-- only observes.  See config.mk.
 --
 -- Guest code rings the doorbell for a HELLO RPC with the MMU on, once plain
 -- and once with a write logpoint on the doorbell longword; the card must

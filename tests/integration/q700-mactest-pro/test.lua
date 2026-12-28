@@ -16,13 +16,13 @@
 -- (insert-disk.png): a blank 1.44 MB disk goes into the internal drive.  The
 -- run must end with "All selected tests passed." (passed.png).
 --
--- What it leans on (each was a failure once):
+-- What it leans on:
 --   Expansion Card / 24AC -- the card's monitor-sense register answers a
 --     longword read at its odd address $D8000D byte by byte, as the bus
---     splits it; read whole, the lines said "no monitor" and the card was
---     not offered.
+--     splits it; read whole, the lines would say "no monitor" and the card
+--     would not be offered.
 --   One floppy drive -- the second drive select answers "no drive" (/DRVIN
---     high); a phantom "Floppy Drive 2" test used to be offered and fail.
+--     high), so no phantom "Floppy Drive 2" test is offered.
 --   Logic Board Components / NuBus Controller -- YANCC's write-buffer error
 --     interrupt: error bit 7 with enable bit 10 requests level 7, taken once
 --     per rise; the test counts 25.

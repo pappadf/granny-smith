@@ -150,7 +150,7 @@ void udif_iter_init(udif_iter_t *it, const udif_trailer_t *tr, const udif_map_t 
 int udif_iter_next(udif_iter_t *it);
 
 // The codec (codec.h) a compressed chunk type is coded with -- ADC, zlib,
-// bzip2, LZFSE or xz -- or -1 for a type that is not a compressed chunk.
+// bzip2, LZFSE or xz -- or a negative errno for a type that is not a compressed chunk.
 int udif_chunk_codec(uint32_t type);
 
 // Decode one chunk: `src`/`src_len` are the stored data-fork bytes, `dst`/

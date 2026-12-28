@@ -74,13 +74,13 @@ uint32_t image_wrap_boot_checksum(const uint8_t *code, size_t len);
 // Wrap an open 512-byte-block image in place when it is a bare volume or a
 // driverless partitioned disk.  Returns IMAGE_WRAP_BARE /
 // IMAGE_WRAP_DRIVERLESS when it was wrapped, IMAGE_WRAP_NONE when it was left
-// as is, -1 on allocation failure.  Afterwards disk_size()/raw_size are the
+// as is, a negative errno on allocation failure.  Afterwards disk_size()/raw_size are the
 // prefix plus the volume; image->storage is unchanged.
 int image_wrap_volume(image_t *image);
 
 // Wrap an open image from parameters image_wrap_volume found (recorded with
 // the medium: image_medium_t.wrap), without reading the disk: a restore's
-// way, whatever the disk holds by then.  0, or -1 when the parameters do not
+// way, whatever the disk holds by then.  0, or a negative errno when the parameters do not
 // fit the image (or out of memory).
 int image_wrap_apply(image_t *image, const image_wrap_params_t *params);
 

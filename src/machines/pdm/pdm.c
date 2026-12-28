@@ -211,10 +211,7 @@ static void pdm_board_connect(struct object *self, config_t *cfg) {
     }
 }
 
-static void pdm_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(pdm_board_destroy, void, free)
 
 static const object_build_ops_t pdm_board_build = {.children = pdm_board_children,
                                                    .construct = pdm_board_construct,

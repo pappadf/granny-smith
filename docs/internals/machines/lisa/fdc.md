@@ -1,17 +1,26 @@
-# Lisa floppy controller — implementation notes
+# The Lisa floppy controller
 
-`src/machines/lisa/lisa_fdc.{c,h}` models the Apple Lisa intelligent floppy
-controller (a 6504A coprocessor + 1 KB shared RAM), reached at physical
-`$00C001`. It is **not** an Apple IWM: the 68000 writes a high-level command
-block into the shared RAM and the coprocessor returns logical 512-byte sectors,
-so the model is behavioural (the iop_swim.c pattern) and never touches GCR
-cells. See [reference lisa.md](../../../reference/machines/lisa/lisa.md) §13 for the family-level
-hardware reference; the device-level page is
-[docs/reference/machines/lisa/fdc.md](../../../reference/machines/lisa/fdc.md)
-(§2 for the register file, §3 for the behaviour, §4.5 for the loader's block
-geometry).
+`src/machines/lisa/lisa_fdc.c` and `lisa_fdc.h` model the Lisa's intelligent floppy controller (a 6504A coprocessor with 1 KB of shared RAM) at physical `$00C001`. Hardware reference: [fdc.md](../../../reference/machines/lisa/fdc.md) (§2 the register file, §3 the behaviour, §4.5 the loader's block geometry) and [lisa.md](../../../reference/machines/lisa/lisa.md) §13.
 
-## Shared-RAM layout (verified against the rev-H boot ROM)
+## 1. Responsibilities & design
+
+The controller is not an IWM: the 68000 writes a high-level command block into the shared RAM and the coprocessor returns logical 512-byte sectors. The model is therefore behavioural: it serves sectors and their tags from the image through the Sony zone geometry, keeps the controller's interrupt status and mask as the firmware does, and completes commands a sector time later.
+
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `lisa_fdc.c` / `lisa_fdc.h` | the controller, its shared RAM, the completion event (`fdc_complete`, `FDC_COMPLETE_CYCLES`) |
+| `lisa_fd_params_t` | construction data: the disk-controller ROM id (`diskrom`) |
+| `lisa_fdc_insert` | an insertion, latched as a drive event |
+| `lisa_fdc_pram_init`, `lisa_fdc_pram_save`, `lisa_fdc_pram_load` | the parameter memory in the shared RAM |
+| `floppy_geometry.h` | the Sony five-zone geometry (`floppy_zone_image_offset`) |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Shared-RAM layout
+
+Verified against the rev-H boot ROM.
 
 Controller RAM byte N is at physical `$C001 + 2*N` (the RAM sits on the odd
 bytes of the 68000 bus; the ROM accesses it with `MOVEP`). Command block:
@@ -34,7 +43,7 @@ class has the `floppy_controller` role, and its role operations
 (`floppy_role_ops_t`: `insert`, `present`) route floppy insertion here
 instead of to an IWM/SWIM floppy object.
 
-### Completion — interrupt-driven (IPL 1) and deferred
+### 3.2 Completion: IPL 1, deferred
 
 Completion raises **FDIR**, which goes to **two** places ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.1/§13):
 
@@ -65,12 +74,10 @@ Sony driver's `DISK_INT` (`SOURCE-SONY`) reads **bit 6 = `bot_done`** (MSB-first
 Pascal bit packing) and only runs `IODONE` → wakes the blocked reader process
 (`$cc5a46`, glob `$abc`) when it is set. A fixed bits-2/3 value (`$0C`) leaves
 `bot_done` clear ⇒ the reader is never woken ⇒ the OS idles at its first
-interrupt-driven read (lba 28), matching the real Lisa FDC interrupt-status
-encoding. (Drive 0 / MacWorks keep a legacy bits-2/3
-fallback; the Mac ROM drains `$C05F & $77`, which includes bit 6, so it is
-unaffected — `xl-boot` still pixel-matches.)
+interrupt-driven read (lba 28). (The Mac ROM under MacWorks drains
+`$C05F & $77`, which includes bit 6.)
 
-### Interrupt mask (byte 44, `$C059` IMSK)
+### 3.3 The interrupt mask (byte 44, `$C059`)
 
 FDIR follows the 6504's `UpdInt`: outside the commands that drive it directly, it
 is up while `(IST AND IMsk) ≠ 0`, where IMsk bit 3 gates IST bits 0–3 and bit 7 gates
@@ -96,21 +103,13 @@ because an insertion latches only while the drive's IMsk bit is set.  The driver
 An RWTS issued while FDIR is up is refused with status `$09`, and one to a drive
 that is not enabled with `$08`; both still complete through the completion event.
 
-A checkpoint restore **reattaches** the diskette that was in the drive; it
-does not insert it. The restored shared RAM already holds the true IST and
-IMsk, so a fresh disk-in event ($90) would be a phantom insertion nothing
-acknowledges: FDIR and level 1 would stay up and LOS would hang on the
-hourglass (#325). FDIR's level is in the controller's block and comes back
-with it, as the other level-1 sources' (VIA2's IRQ, the latched VBL) come back
-with theirs; nothing is re-derived after the load
-(`tests/integration/lisa-floppy-at-boot` does the round trip).
 
 > Note: a faithful `STOP` instruction is a prerequisite for the deferred model to
 > matter — the OS scheduler's idle `Pause` is `STOP #$2000`, and the CPU must
 > actually halt there until the floppy IPL-1 interrupt arrives. See docs/reference/machines/lisa/lisa.md
 > §7.1 and the CPU core's `STOP` handling.
 
-### Disk-type byte (byte 10) — drives the loader's geometry
+### 3.4 The disk-type byte (byte 10)
 
 Controller RAM **byte 10** reports the geometry of the media currently in the
 drive.  The MacWorks PREBOOT loader's block→(track, sector) converter reads it
@@ -124,7 +123,7 @@ the loader assumes 1702-block Twiggy geometry, computes out-of-range
 "DISK READ ERROR".**  With it, MacWorks reads the whole boot disk (through
 track 38+) and loads the Mac environment into high RAM.
 
-### Disk-in-drive byte (byte 32, `$FCC041`) — Sony driver presence check
+### 3.5 The disk-in-drive byte (byte 32, `$FCC041`)
 
 Controller RAM **byte 32** (`$FCC041`) is **non-zero when a disk is in the drive** —
 the model writes `$FF`, because the Xenix loader compares it with `$FF`.
@@ -136,7 +135,7 @@ the boot-volume mount with `nodiskpres` (614), surfaced as startup error **10707
 This is separate from the latched `$C05F` event bits (§13.3) — it is a live
 presence flag, not a one-shot event.
 
-### Disk-controller ROM id (byte 24, `$FCC031`) — machine type
+### 3.6 The disk-controller ROM id (byte 24, `$FCC031`)
 
 Controller RAM **byte 24** (`$FCC031`, `idx = (offset>>1)`) is the disk-controller
 ROM id the boot ROM (`SETTYPE`) and Lisa OS (`SOURCE-STARTUP`, `adr_ioboard`) read
@@ -149,16 +148,7 @@ it to `$A0` (`iob_sony`, Lisa 2/5) as the controller's `diskrom` parameter (`lis
 Parameter memory (boot volume, contrast, etc.) also lives in this shared RAM at
 `$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §13.4).
 
-## Bring-up status
-
-With the segment MMU, video, the two VIAs, the COPS (incl. keyboard scan, clock
-read, and periodic mouse reports), the SCC, the serial-number PROM, and the
-parity-error NMI all in place, the rev-H boot ROM now **completes the entire
-power-on self-test and auto-boots**, reading the inserted floppy through this
-controller — verified headless: `fdc read trk=0 sec=0 → status=00`, then
-`trk=1 sec=0`, etc.
-
-### Boot-block tags (DiskCopy 4.2)
+### 3.7 Boot-block tags (DiskCopy 4.2)
 
 The boot ROM validates the boot block by reading sector 0's **tag** (12-byte
 header) and checking `FILEID` (tag offset 4) `== $AAAA` (`BOOTPAT`). DiskCopy
@@ -179,15 +169,7 @@ data) in addition to `disk_write_data()`. (The
 read-only base image is never touched — both data and tag writes land in the
 per-run delta / in-memory tag buffer.)
 
-## Result: the Lisa boots from the floppy
-
-With tags in place the rev-H ROM **auto-boots the inserted disk, loads the boot
-loader to `$00020000`, and hands off to it** — verified headless on the
-`lisa2_sys_dia_3.0` diagnostics disk: after the ROM's floppy reads the CPU runs
-the loaded code in RAM (PC `$0208xx`), pulls in further sectors across multiple
-tracks (status `00`), and renders the loaded tool's screen with no boot error.
-
-## Media swap (the MacWorks XL two-disk boot)
+### 3.8 Media swap
 
 The Lisa drive is **software-eject**: the `unclamp` RWTS sub-command (`$02`)
 removes the disk, leaving the drive empty until new media is inserted. Insertion
@@ -218,7 +200,7 @@ the Lisa ejects a diskette itself once the OS has put it away cleanly
 still in the drive is one the OS later reports "in use when the Lisa
 failed".
 
-### Parameter memory (PRAM)
+### 3.9 Parameter memory (PRAM)
 
 The 64-byte PRAM ([reference pram.md](../../../reference/machines/lisa/pram.md))
 is `ram[192..255]` of the controller RAM (offset `$180 >> 1`).  The controller
@@ -229,3 +211,25 @@ the block is part of the checkpointed controller state.  `machine.disk.pram_init
 persist and restore it — load before booting, because the ROM reads PRAM at
 startup.  Capturing the PRAM after a finished install and reloading it is the
 simplest way to cold-boot an installed ProFile.
+
+## 4. Object-model / shell surface
+
+The controller has the `floppy_controller` role (`floppy_role_ops_t`: `insert`, `present`), so `machine.floppy.drive[0].insert` routes here. `machine.disk.pram_init [boot_vol] [valid] [installed]`, `machine.disk.pram_save "<path>"` and `machine.disk.pram_load "<path>"` manage the parameter memory (§3.9).
+
+## 5. Checkpointing
+
+The controller's block holds the shared RAM (with the PRAM), its interrupt state and FDIR's level. A restore reattaches the diskette that was in the drive without inserting it: the restored shared RAM already holds the true IST and IMsk, so a fresh disk-in event would be a phantom insertion nothing acknowledges.
+
+## 6. Testing
+
+`suite-lisa` (`xl-boot`: the MacWorks XL two-disk boot to the Finder), `lisa-floppy-at-boot` (the interrupt mask and the checkpoint round trip), `lisa-floppy-export`, `lisa-xenix-install`, `media-bays-lisa`.
+
+## 7. Known debts
+
+None.
+
+## 8. See also
+
+- [lisa.md](lisa.md) — level 1 and `STOP`
+- [profile.md](profile.md) — the hard disk
+- [reference/formats/diskcopy42.md](../../../reference/formats/diskcopy42.md) — the tagged image format

@@ -20,14 +20,14 @@
   const MAX_DEPTH = 16;
 
   // Walk the stack from the shared frame's registers — no second register
-  // read (this pane used to issue 20 separate ones).  Per architecture:
+  // read.  Per architecture:
   //   68K: the A6 link chain — [fp] is the caller's fp, [fp+4] the return.
   //   PPC: the r1 back-chain — [sp] is the caller's sp, and the saved LR
   //        sits at 8 bytes into the caller's frame; LR itself is frame #0.
   // Reads are of LOGICAL addresses on both (peekLogicalL).  The walk stops
   // at a link that cannot be the caller's frame -- not above this one (the
   // stack grows down) or misaligned -- or at a misaligned return address,
-  // instead of decoding whatever memory follows as frames (S1018-85).
+  // instead of decoding whatever memory follows as frames.
   async function walk(): Promise<Frame[]> {
     const f = debugFrame.current;
     if (!f) return [];

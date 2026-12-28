@@ -19,19 +19,17 @@
 # and the assertion that the Installer asked for that particular disk.  Run
 # with `--var REGEN=1` to recapture the references.
 #
-# Regression guard for the SWIM IOP 24-bit DMA-address fix
-# (src/core/peripherals/iop_swim.c, swim_host_dma_ptr).  Mac OS 7.6 runs the IIfx
-# in 24-bit addressing mode (68030 PMMU tree, TC.IS=8), and the Installer hands
-# the .Sony driver a *locked* handle's master pointer as the read buffer — high
-# byte $80, i.e. $80592D18 for a block at $00592D18.  Those flag bits never
-# reach the DMA controller on real hardware (24 address lines), but the IOP
-# model took the buffer address raw, so its RAM bounds check rejected the
-# transfer with paramErr (-50); the Installer gave up with "An error occurred
-# while trying to complete the installation."  With the strip in place the read
-# lands and the Installer carries on across every swap.
+# Covers the SWIM IOP's 24-bit DMA address (src/core/peripherals/iop_swim.c,
+# swim_host_dma_ptr).  Mac OS 7.6 runs the IIfx in 24-bit addressing mode
+# (68030 PMMU tree, TC.IS=8), and the Installer hands the .Sony driver a
+# *locked* handle's master pointer as the read buffer — high byte $80, i.e.
+# $80592D18 for a block at $00592D18.  Those flag bits never reach the DMA
+# controller on real hardware (24 address lines), so the IOP strips them;
+# taken raw, the RAM bounds check would refuse the transfer with paramErr
+# (-50) and the Installer would give up.
 #
 # Also covers system_fd_insert's explicit-drive contract: every swap names its
-# drive, and an occupied drive is now an error rather than a silent redirect to
+# drive, and an occupied drive is an error rather than a silent redirect to
 # the other one.
 #
 # RUNTIME: about 5 minutes at --speed=turbo — fourteen floppy reads plus two

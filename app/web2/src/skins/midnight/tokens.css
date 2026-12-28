@@ -7,7 +7,7 @@
    :root with no data-skin yet is the pre-paint fallback (a page whose skin
    is not known yet is coloured as Midnight).  Not the bare :root: that also
    matches every other skin, whose tokens not defined there would then
-   keep Midnight's values instead of the neutral defaults (#241). */
+   keep Midnight's values instead of the neutral defaults. */
 @layer gs.tokens {
   :root:not([data-skin]),
   :root[data-skin='midnight'] {

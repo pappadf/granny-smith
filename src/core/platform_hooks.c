@@ -65,7 +65,7 @@ __attribute__((weak)) bool platform_video_in_connected(void) {
 
 __attribute__((weak)) int platform_video_in_frame(uint8_t *rgba) {
     (void)rgba;
-    return -1;
+    return -EINVAL;
 }
 
 __attribute__((weak)) void platform_video_in_state(bool active) {
@@ -81,7 +81,7 @@ __attribute__((weak)) int platform_wait(volatile uint32_t *word, uint32_t expect
     (void)word;
     (void)expect;
     (void)timeout_ms;
-    return -1;
+    return -EINVAL;
 }
 
 // Host GPU-transport seam (platform_hooks.h): no GPU on a native host.

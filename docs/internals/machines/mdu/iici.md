@@ -8,13 +8,32 @@ Hardware reference: [iici.md](../../../reference/machines/mdu/iici.md)
 (identity §1, deltas §2, per-subsystem wiring §3 — video §3.3, the RBV §3.4,
 the NuBus sockets §4.1).
 
+## 1. Profile
+
 Architecturally the IIci is **"the IIcx with VIA2 replaced by the RBV
 chip and built-in video scanned out of main RAM."** It shares the IIcx's 68030 + integrated PMMU, the
 ASC / SCC / SWIM / NCR 5380 peripheral set, the classic VIA1-based ADB +
 RTC path, and the same canonical I/O addresses — so the implementation is
 the IIcx dispatcher with three changes.
 
-## What differs from the IIcx
+**Construction.**
+
+The device run after VIA1 -- ADB on the VIA1 transceiver, the 5380 (its
+IRQ/DRQ into the RBV flags), the ASC (its interrupt into `RvSndIRQ`), SWIM,
+then the RBV under the board -- is `rbv_board.c`'s, which the IIsi (with
+Egret) and the V8 family (with Egret or Cuda) build through as well.  The
+board object (`machine.board`, `mdu_state_t`) holds the MDU's own state --
+the overlay and the I/O island -- and its peers, which the family's
+construct and connect name; `iici_memory_layout` is the IIci's address
+decode (its two RAM banks), and `mdu_connect` binds the island's chips and
+adds the RBV's soft power-off and its depth and blank outputs to the
+built-in video card.  The machine-ID strap is VIA1's parameter.  The I/O island is
+`mdu_io_ranges_tbl` (`runtime/mdu_io.c`), whose rows `mdu_io.h` exposes as macros
+for the V8 family's Sonora island.
+
+## 2. Deltas from the family model
+
+**What differs from the IIcx.**
 
 | Aspect | IIcx | IIci |
 |--------|------|------|
@@ -30,7 +49,7 @@ the IIcx dispatcher with three changes.
 Everything else (SCSI pseudo-DMA, ASC, SWIM, SCC, ADB/RTC on VIA1, the
 Mode-24 NuBus slot aliasing) matches the IIcx.
 
-## I/O island map (`$50F0xxxx`)
+**I/O island map (`$50F0xxxx`).**
 
 The MDU decoder places I/O at the same addresses as the IIcx GLUE; the
 dispatcher uses a `$3FFFF` mirror mask (wider than the IIcx's `$1FFFF`)
@@ -48,7 +67,7 @@ so RBV/VDAC decode distinctly from the SCSI windows:
 
 VIA2 (`$02000`) is *not* present — the RBV supersedes it.
 
-## Built-in video
+**Built-in video.**
 
 The IIci's built-in video is presented as a NuBus pseudo-card
 ([builtin_rbv_video.c](../../../../src/machines/mdu/builtin_rbv_video.c))
@@ -85,7 +104,7 @@ declaration ROM: the boot ROM drives the video from the hard-coded
   cycle-stealing DMA-from-RAM (and the associated "RAM bandwidth tax")
   is not modelled.
 
-## Interrupt routing
+**Interrupt routing.**
 
 The board routes sources to 68030 IPL the same way as the IIcx, with the
 RBV at level 2 in place of VIA2 (`rbv_board.c` connects the RBV's combined
@@ -98,7 +117,7 @@ RBV  -> IPL 2     (combined slot / SCSI / sound interrupt)
 VIA1 -> IPL 1
 ```
 
-## Status
+## 3. Testing
 
 The IIci boots stock System 7.0.1 from floppy, and 7.1, 7.5 and 7.6 from
 hard disk, to a working Finder desktop. The rows `iici-701-fd`,
@@ -106,27 +125,13 @@ hard disk, to a working Finder desktop. The rows `iici-701-fd`,
 [tests/integration/suite-iici](../../../../tests/integration/suite-iici/test.lua)
 boot each and pixel-match the desktop.
 
-Deferred (not v1): the Parity Generator chip of special-order boards and the 32 KB L2
+Not modelled: the Parity Generator chip of special-order boards and the 32 KB L2
 cache card. The three NuBus sockets `$C/$D/$E` are declared and
 seat cards (the `iici-24ac-dual` row boots a dual-display desktop with a
 24AC in socket $C).
 
-## Construction
-
-The device run after VIA1 -- ADB on the VIA1 transceiver, the 5380 (its
-IRQ/DRQ into the RBV flags), the ASC (its interrupt into `RvSndIRQ`), SWIM,
-then the RBV under the board -- is `rbv_board.c`'s, which the IIsi (with
-Egret) and the V8 family (with Egret or Cuda) build through as well.  The
-board object (`machine.board`, `mdu_state_t`) holds the MDU's own state --
-the overlay and the I/O island -- and its peers, which the family's
-construct and connect name; `iici_memory_layout` is the IIci's address
-decode (its two RAM banks), and `mdu_connect` binds the island's chips and
-adds the RBV's soft power-off and its depth and blank outputs to the
-built-in video card.  The machine-ID strap is VIA1's parameter.  The I/O island is
-`mdu_io_ranges_tbl` (`mdu_io.c`), whose rows `mdu_io.h` exposes as macros
-for the V8 family's Sonora island.
-
-## See also
+## 4. See also
 
 - [docs/internals/machines/mdu/rbv.md](rbv.md) — the RBV chip.
-- [src/machines/glue/iicx.c](../../../../src/machines/glue/iicx.c) — the closest template.
+- [iisi.md](iisi.md) — the IIsi, on the same board code
+- [src/machines/glue/iicx.c](../../../../src/machines/glue/iicx.c) — the IIcx, the closest relative

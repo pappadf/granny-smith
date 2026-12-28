@@ -209,7 +209,7 @@ end
 -- buffer this family actually scans out.
 local function row_av_video()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
-    -- The power-on blank is no longer all-zero (display sources fill VRAM so a
+    -- The power-on blank is not all-zero (display sources fill VRAM so a
     -- cold boot scans out black, not white), so "checksum != 0" would pass on a
     -- screen nothing ever drew to.  Compare against the actual blank instead.
     local blank = machine.screen.checksum()
@@ -990,12 +990,10 @@ local function row_av_chime()
     assert(machine.board.psc.levels[1].ipl == 3, "av-chime: PSC level map does not start at IPL 3")
     assert(#machine.board.psc.level_ier == 4, "av-chime: PSC has four level IERs")
     -- 53,760 frames (2.24 s): 28 passes of the 1920-frame double buffer,
-    -- CycloneBeep's loop count.  The length used to wander with CPU timing
-    -- (27,840 at CPI 4, 52,800, then 38,400): a long read of sndPhase was
-    -- served lane by lane with time passing between the lanes, a carry
-    -- between lanes read as offset 0, and each false 0 counted as a pass and
-    -- ended the chime early.  The same false 0s chained the next buffer twice
-    -- in one pass, so the old golden skipped through the sample; this one is
+    -- CycloneBeep's loop count, whatever the CPU timing: a long read of
+    -- sndPhase is one read, not lanes with time passing between them (a
+    -- carry between lanes would read as offset 0, count as a pass, end the
+    -- chime early and chain the next buffer twice); this golden is
     -- the ROM's chime PCM ($408C5D24) end to end at one gain, checked against
     -- the ROM bytes.
     mac.check_sound("goldens/av-chime.wav", 53760)

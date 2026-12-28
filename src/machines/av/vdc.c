@@ -126,7 +126,7 @@ int av_vdc_set_source(av_vdc_t *vdc, const char *name) {
     else if (strcmp(name, "host") == 0)
         vdc->src_mode = VDC_SRC_HOST;
     else
-        return -1;
+        return -EINVAL;
     return 0;
 }
 
@@ -193,7 +193,7 @@ int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uin
 // av_vdc_t.  Only the DMSD and VDC are on the bus; any other slave NAKs.
 static int vdc_cuda_i2c_read(void *ctx, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int max) {
     if (!av_vdc_i2c_slave_known(slave))
-        return -1;
+        return CUDA_I2C_NAK;
     return av_vdc_i2c_read((av_vdc_t *)ctx, slave, has_sub, sub, out, max);
 }
 
@@ -458,16 +458,6 @@ static DEF_GETTER(videoin_attr_connected) {
     return val_bool(vdc ? av_vdc_connected(vdc) : false);
 }
 
-static DEF_GETTER(videoin_attr_capturing) {
-    av_vdc_t *vdc = vdc_self(self);
-    return val_bool(vdc && vdc->clock_on);
-}
-
-static DEF_GETTER(videoin_attr_fields) {
-    av_vdc_t *vdc = vdc_self(self);
-    return val_uint(8, vdc ? vdc->fields : 0);
-}
-
 static DEF_METHOD(videoin_method_pattern) {
     av_vdc_t *vdc = vdc_self(self);
     if (!vdc)
@@ -515,11 +505,11 @@ static const member_t videoin_members[] = {
      .name = "capturing",
      .flags = M_CAT_ADVANCED,
      .doc = "True while the guest runs the capture clock: the host camera is attached only then",
-     .attr = {.type = VK_BOOL, .get = videoin_attr_capturing, .set = NULL}},
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(av_vdc_t, clock_on), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fields",
      .doc = "Fields the capture engine has written since power-on",
-     .attr = {.type = VK_UINT, .get = videoin_attr_fields, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U64_GET(av_vdc_t, fields), .set = NULL}},
     {.kind = MK_METHOD,
      .name = "pattern",
      .doc = "Select the built-in deterministic test pattern as the source",
@@ -530,13 +520,6 @@ static const member_t videoin_members[] = {
      .method = {.args = videoin_load_args, .nargs = 1, .result = VK_NONE, .fn = videoin_method_load}},
 };
 
-// The digitizer's block, and the build engine's construction of it (machine_build.h).
-static void vdc_life_save(void *self, checkpoint_t *cp) {
-    av_vdc_checkpoint(self, cp);
-}
-static void vdc_life_load(void *self, checkpoint_t *cp) {
-    av_vdc_load(self, cp);
-}
 // Power-on: the field clock runs at NTSC cadence for the machine's lifetime
 // (it re-arms itself, so a power cycle keeps its phase; a load brings it back
 // with the event queue).
@@ -558,19 +541,14 @@ static void vdc_life_reset(void *self) {
 // The block: the register prefix, then the frame blob's length (its bytes,
 // if any, follow and are checked by the load).
 static bool vdc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
-static const object_life_t vdc_life = {.save = vdc_life_save,
-                                       .load = vdc_life_load,
-                                       .check = vdc_life_check,
-                                       .power_on = vdc_life_power_on,
-                                       .reset = vdc_life_reset};
+// The digitizer's block, and the build engine's construction of it (machine_build.h).
+OBJECT_LIFE_SAVE_LOAD(vdc_life, av_vdc_t, av_vdc_checkpoint, av_vdc_load, .check = vdc_life_check,
+                      .power_on = vdc_life_power_on, .reset = vdc_life_reset);
 static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     return av_vdc_init(self, cfg);
 }
-static void vdc_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_vdc_delete(state);
-}
+OBJECT_DESTROY_WITH(vdc_build_destroy, av_vdc_t, av_vdc_delete)
 static const object_build_ops_t vdc_build = {.construct = vdc_build_construct, .destroy = vdc_build_destroy};
 
 // The field clock (saved)

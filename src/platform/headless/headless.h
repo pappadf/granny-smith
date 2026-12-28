@@ -33,7 +33,7 @@ bool hl_pump_once(void);
 void hl_cycles_start(void);
 
 // Runs one statement as a job for `client` and waits for its result, driving
-// the loop meanwhile.  Returns 0 (ok), -1 (the script failed or was cancelled).
+// the loop meanwhile.  Returns 0 (ok), a negative errno (the script failed or was cancelled).
 int hl_run_statement(uint32_t client, const char *src);
 
 // === Statement assembler ===
@@ -64,7 +64,7 @@ typedef struct stmt_asm {
 } stmt_asm_t;
 
 // Feed one line (no newline).  1: a.buf holds a complete statement (run it,
-// then stmt_reset); 0: more lines are needed; -1: the statement would pass
+// then stmt_reset); 0: more lines are needed; a negative errno: the statement would pass
 // STMT_MAX (it has been discarded).
 int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len);
 void stmt_reset(stmt_asm_t *a);

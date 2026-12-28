@@ -9,6 +9,7 @@
 #include "card_registry.h"
 #include "test_assert.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -86,7 +87,7 @@ TEST(slot_table_check) {
     t[1].slot = 1;
     strcpy(t[1].card, "824gc");
     strcpy(t[1].rom, "some/file.rom");
-    ASSERT_TRUE(card_slot_table_check(t, 4, stub_check, NULL, "m", why, sizeof why) == -1);
+    ASSERT_TRUE(card_slot_table_check(t, 4, stub_check, NULL, "m", why, sizeof why) == -EINVAL);
     ASSERT_TRUE(!s_saw_rom);
     t[3].slot = 3;
     strcpy(t[3].card, "bad");

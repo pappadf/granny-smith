@@ -11,8 +11,7 @@
 # writes to the front-panel LCD — the progress sequence, the banner, and
 # every failure message — so rungs S2 through S5 assert on DOCUMENTED TEXT,
 # positively (the expected progress message appeared) AND negatively (no
-# `MainLBU 825#1 Failed`, no `Video ID Bad`).  No previous machine in this
-# repository has offered anything like it, and it is why the LCD is built
+# `MainLBU 825#1 Failed`, no `Video ID Bad`), which is why the LCD is built
 # before anything else: POST establishes its LCD path before it sizes DRAM,
 # so the panel is the machine's only narrator during exactly the phase most
 # likely to break.

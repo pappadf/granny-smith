@@ -3,14 +3,13 @@
 #
 # The 7500/8500/9500 (the 53C94's CD-ROM and external bus), the Network
 # Servers (fast/wide channel 1) and the Quadra 900/950 (the external 53C96)
-# each have a `machine.board.pci_bridge[0].gc.scsi[0]`.  It used to live in the family state, where
-# the shared media path and the shared /RESET could not see it:
-#   - an attach to the second bus on a Quadra 900 was refused (only
-#     TNT carried wrappers for it);
-#   - no warm reset cleared the second bus, so a CD the OS had locked with
-#     PREVENT ALLOW MEDIUM REMOVAL stayed locked across a restart;
-#   - and the Quadra 700/900/950 and 660AV/840AV never reset their 53C96
-#     chips at /RESET (PDM and TNT did), so a chip's configuration survived.
+# each have a `machine.board.pci_bridge[0].gc.scsi[0]`, a bus the shared
+# media path and the shared /RESET see like the first:
+#   - an attach to the second bus works on every such model;
+#   - a warm reset clears the second bus, so a CD the OS has locked with
+#     PREVENT ALLOW MEDIUM REMOVAL is unlocked across a restart;
+#   - and every 53C96 chip resets at /RESET, so no chip's configuration
+#     survives.
 # The PREVENT is issued the way a driver would, through the chip's own
 # registers (destination ID, the CDB in the FIFO, Select without ATN).
 

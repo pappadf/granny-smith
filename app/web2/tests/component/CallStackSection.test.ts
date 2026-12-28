@@ -1,5 +1,5 @@
-// The Call Stack walk stops at a link that cannot be the caller's frame
-// (S1018-85): one below the current frame, or an odd one.
+// The Call Stack walk stops at a link that cannot be the caller's frame:
+// one below the current frame, or an odd one.
 import { render, waitFor } from '@testing-library/svelte';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 

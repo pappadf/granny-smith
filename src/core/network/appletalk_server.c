@@ -6,7 +6,7 @@
 // their dispatch.  The volume table and server identity are in afp_volume.c,
 // the parameter-area codec in afp_params.c, FPEnumerate in afp_enum.c.
 //
-// The wire reference is docs/internals/core/network/appletalk_server.md; the AFP 2.1
+// The wire reference is docs/reference/protocols/afp.md; the AFP 2.1
 // additions (FPGetSrvrMsg, the file-ID calls, FPExchangeFiles, FPCatSearch)
 // follow Apple's AppleTalk Filing Protocol v2.1/2.2 specification (AppleShare IP
 // 6.3 Developer's Kit, 1999).  Persistent server state lives in three
@@ -157,8 +157,8 @@ typedef struct {
 // ASP owns the session -- its id, its node, its liveness; the server owns what
 // the session has done in AFP: whether it has logged in, and at which version.
 // A record is made when ASP opens the session (the client's on_open) and
-// dropped when it closes.  Commands used to be served to any session id,
-// logged in or not, including ids that never existed.
+// dropped when it closes.  Commands are served only to a session id with a
+// record that has logged in.
 
 typedef enum { AFP_SESS_OPEN, AFP_SESS_LOGGED_IN } afp_sess_state_t;
 
@@ -419,8 +419,8 @@ static uint32_t afp_cmd_close_vol(afp_req_t *r) {
     return AFPERR_NoErr;
 }
 
-// FPSetVolParms (0x20) — only the backup date is settable, and it is now
-// persisted in the volume's control record instead of being dropped.
+// FPSetVolParms (0x20) — only the backup date is settable, and it is
+// persisted in the volume's control record.
 static uint32_t afp_cmd_set_vol_parms(afp_req_t *r) {
     if (r->in_len < 5)
         return AFPERR_ParamErr;
@@ -491,7 +491,7 @@ static uint32_t afp_cmd_login_cont(afp_req_t *r) {
 static uint32_t afp_cmd_logout(afp_req_t *r) {
     afp_session_release(afp_ctx_link(r->ctx), r->ctx->session_id);
     // Logged out: the session stays open, but serves nothing until it logs in
-    // again.  It used to keep its version and go on working.
+    // again (it does not keep its version).
     afp_session_t *s = afp_session(afp_ctx_link(r->ctx), r->ctx->session_id);
     if (s) {
         s->state = AFP_SESS_OPEN;
@@ -508,7 +508,7 @@ static uint32_t afp_cmd_change_password(afp_req_t *r) {
 }
 
 // FPMapID (0x15) / FPMapName (0x16) / FPGetUserInfo (0x25) — a consistent
-// single-user fiction; appletalk_server.md §5 says where a real user database
+// single-user fiction; appletalk_server.md §7.1 says where a real user database
 // would plug in.
 static uint32_t afp_cmd_map_id(afp_req_t *r) {
     if (r->in_len < 5)
@@ -658,7 +658,7 @@ static uint32_t afp_cmd_get_file_dir_parms(afp_req_t *r) {
 
 // Apply the attributes word from an FPSet*Parms call.  Bit 15 (Set/Clear)
 // selects whether the named bits are set or cleared, and the same bit applies
-// to all of them (appletalk_server.md FPSetFileParms details).
+// to all of them (afp.md §4.28).
 static void afp_apply_attribute_word(afp_meta_t *meta, uint16_t word) {
     bool set = (word & AFP_ATTR_SETCLEAR) != 0;
     uint16_t mask = (uint16_t)(word & AFP_ATTR_PERSISTED);
@@ -936,7 +936,7 @@ static uint32_t afp_cmd_write(afp_req_t *r) {
     uint32_t payload_len = (uint32_t)(r->in_len - 11);
     // A partial write is legal: the transport may split a large write across
     // ASP requests, and the reply's LastWritten is exactly how the client
-    // learns where to resume (appletalk_server.md FPWrite details).  What is
+    // learns where to resume (afp.md §4.31).  What is
     // not legal is a non-zero ReqCount carrying no payload at all — that is a
     // truncated request, and writing nothing while reporting success would
     // stall the client forever.
@@ -999,8 +999,7 @@ static uint32_t afp_cmd_set_fork_parms(afp_req_t *r) {
         return rc;
     // The one length bit that names the fork the refnum opened: bit 9 for a
     // data fork, bit 10 for a resource fork.  Any other bit, or the other
-    // fork's, is BitmapErr (as Netatalk answers); either bit used to
-    // truncate the handle's own fork.
+    // fork's, is BitmapErr (as Netatalk answers).
     uint16_t own_bit = afp_fork_is_resource(fk) ? (1u << 10) : (1u << 9);
     if (bitmap != own_bit)
         return AFPERR_BitmapErr;
@@ -1084,12 +1083,12 @@ static bool afp_sidecar_remove(const char *full) {
 // Move every entry of directory `from` into the existing directory `to`,
 // renaming files and, where a subdirectory will not rename, recreating it
 // and moving its entries the same way.  Sidecars are ordinary files and go
-// with their entries.  0 on success, -1 with errno set when an entry would
+// with their entries.  0 on success, a negative errno with errno set when an entry would
 // not move (what moved before it stays moved).
 int afp_move_entries(const char *from, const char *to) {
     DIR *dir = opendir(from);
     if (!dir)
-        return -1;
+        return -EIO;
     // Collect the names first: renaming entries out of a directory while
     // reading it may skip some
     char **names = NULL;
@@ -1142,12 +1141,12 @@ int afp_move_entries(const char *from, const char *to) {
 }
 
 // Rename a directory on a backend that renames files only (WasmFS's OPFS
-// backend, S1018-23): create `new_full`, move the entries into it and remove
-// `old_full`.  On failure the entries are moved back.  0 on success, -1 with
+// backend): create `new_full`, move the entries into it and remove
+// `old_full`.  On failure the entries are moved back.  0 on success, a negative errno with
 // errno set.
 static int afp_rename_dir_by_entries(const char *old_full, const char *new_full) {
     if (mkdir(new_full, 0755) != 0)
-        return -1;
+        return -EIO;
     if (afp_move_entries(old_full, new_full) == 0 && rmdir(old_full) == 0)
         return 0;
     int err = errno;
@@ -1155,11 +1154,11 @@ static int afp_rename_dir_by_entries(const char *old_full, const char *new_full)
         LOG(1, "AFP: moving '%s' to '%s' failed (%s), and moving its contents back failed", old_full, new_full,
             strerror(err));
     errno = err;
-    return -1;
+    return -EIO;
 }
 
 // rename(), and for a directory the filesystem will not rename, the move
-// entry by entry.  0 on success, -1 with errno set.
+// entry by entry.  0 on success, a negative errno with errno set.
 static int afp_rename_path(const char *old_full, const char *new_full) {
     if (rename(old_full, new_full) == 0)
         return 0;
@@ -1167,7 +1166,7 @@ static int afp_rename_path(const char *old_full, const char *new_full) {
     struct stat st;
     if (stat(old_full, &st) != 0 || !S_ISDIR(st.st_mode) || stat(new_full, &st) == 0) {
         errno = err;
-        return -1;
+        return -EIO;
     }
     return afp_rename_dir_by_entries(old_full, new_full);
 }
@@ -1260,7 +1259,7 @@ static uint32_t afp_cmd_create_file(afp_req_t *r) {
     // a file made between the stat and here is neither overwritten nor
     // stripped of its sidecar.  O_NONBLOCK keeps a FIFO at the name from
     // stalling the worker thread.  (A symlink at the name of a hard create is
-    // followed, as every symlink in a share is: appletalk_server.md §4.)
+    // followed, as every symlink in a share is: appletalk_server.md §3.10.)
     int flags = O_WRONLY | O_NONBLOCK | (exists ? O_CREAT : O_CREAT | O_EXCL);
     int fd = open(full, flags, 0644);
     if (fd < 0)
@@ -1282,7 +1281,7 @@ static uint32_t afp_cmd_create_file(afp_req_t *r) {
     close(fd);
 
     // A newly created file gets its dates from the server clock and a backup
-    // date of "never" (appletalk_server.md FPCreateFile details).
+    // date of "never" (afp.md §4.7).
     afp_meta_t meta;
     memset(&meta, 0, sizeof(meta));
     meta.has_dates = true;
@@ -1695,7 +1694,7 @@ static uint32_t afp_cmd_add_icon(afp_req_t *r) {
     if (icon_size > r->in_len - 19)
         return AFPERR_ParamErr;
     // Replacing an existing icon with one of a different size is an error,
-    // not a silent resize (appletalk_server.md FPAddIcon details).
+    // not a silent resize (afp.md §4.46).
     const afp_icon_t *existing = afp_desktop_get_icon(v->desktop, creator, file_type, icon_type);
     if (existing && existing->size != icon_size)
         return AFPERR_IconTypeError;
@@ -1755,7 +1754,7 @@ static uint32_t afp_cmd_get_icon_info(afp_req_t *r) {
 }
 
 // FPAddAPPL (0x35) — the mapping is keyed by the application's CNID, so
-// renaming it through AFP no longer orphans the entry.
+// renaming it through AFP does not orphan the entry.
 static uint32_t afp_cmd_add_appl(afp_req_t *r) {
     if (r->in_len < 15)
         return AFPERR_ParamErr;
@@ -2021,7 +2020,7 @@ static uint32_t afp_cmd_resolve_id(afp_req_t *r) {
     // afpIDNotFound, as FPDeleteID answers.  System 7.5's Find File resolves
     // ID 0 for every match it holds no ID for, and accepts only that code (or
     // fidNotFound) as "nothing recorded"; afpBadIDErr made it report each
-    // AFP match missing (#169).
+    // AFP match missing.
     const afp_cat_entry_t *entry = afp_catalog_find(vol->catalog, file_id);
     if (entry && entry->is_dir)
         return AFPERR_ObjectTypeErr;
@@ -2693,7 +2692,7 @@ int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_coun
             *out_count = n;
         return 0;
     }
-    return -1;
+    return -EINVAL;
 }
 
 // Runs one command (afp_handle_command, which logs it as a call).  The 2.1
@@ -2702,9 +2701,8 @@ int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_coun
 static uint32_t afp_run_command(afp_server_t *srv, afp_link_t *link, uint16_t session_id, uint8_t opcode,
                                 const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len) {
     // Handlers write their fixed-size replies without checking the room: the
-    // reply buffer is never smaller than one ATP packet.  They used to check
-    // it one by one, some only after acting -- FPOpenFork after opening the
-    // fork, FPLogin after recording the version.
+    // reply buffer is never smaller than one ATP packet, so no handler can
+    // run out of room after acting.
     if (!out || out_max < AFP_MIN_REPLY) {
         LOG(1, "AFP: command 0x%02X refused — reply buffer of %d bytes", opcode, out_max);
         afp_count_result(srv, opcode, AFPERR_ParamErr);

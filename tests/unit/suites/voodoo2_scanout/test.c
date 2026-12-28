@@ -4,7 +4,7 @@
 // The Voodoo2's scanout raster is a fixed allocation, and videoDimensions is
 // guest-programmed: 11 bits of height (up to 2047) against a raster sized for
 // 1024 x 1024.  A card driving the monitor at 1024 x 1100 wrote the rows past
-// 1024 beyond the allocation every frame (#174).  The card must really drive
+// 1024 beyond the allocation every frame.  The card must really drive
 // the monitor here -- pass-through set, blanking and reset clear, outputs
 // enabled -- or the conversion never runs and the test passes whatever the code
 // does.
@@ -89,6 +89,22 @@ struct object *object_attach_new(struct object *parent, const class_desc_t *cls,
 void *object_data(struct object *o) {
     (void)o;
     return NULL;
+}
+
+// The object.h offset getters the class tables point at (never read here)
+value_t obj_field_uint_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
+value_t obj_u32_field_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
 }
 void object_set_category(struct object *o, uint16_t c) {
     (void)o;

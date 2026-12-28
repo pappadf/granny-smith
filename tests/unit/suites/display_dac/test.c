@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 //
-// display.h's pixel decode with a direct-colour DAC table (#147).
+// display.h's pixel decode with a direct-colour DAC table.
 //
 // Control's RaDACal keeps its 256-entry table in the DAC path at 16 and
 // 32 bpp, one lookup per channel; the descriptor publishes it as `dac_lut`

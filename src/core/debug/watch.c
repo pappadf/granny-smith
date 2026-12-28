@@ -70,9 +70,9 @@ typedef struct {
     uint32_t resets; // system_reset_count at the last poll
 } watch_t;
 
-static watch_t g_watch;
-static uint32_t g_interval_s; // log.status_every (0: off; opt-in, like perf_every)
-static uint32_t g_perf_s; // log.perf_every (0: off)
+static watch_t s_watch;
+static uint32_t s_interval_s; // log.status_every (0: off; opt-in, like perf_every)
+static uint32_t s_perf_s; // log.perf_every (0: off)
 
 // The tick's parts since the last perf line (watch_note_phase)
 #define WATCH_PHASES 8
@@ -80,7 +80,7 @@ static struct {
     const char *what;
     uint64_t n;
     double sum, max;
-} g_parts[WATCH_PHASES];
+} s_parts[WATCH_PHASES];
 
 // The perf line's baselines
 static struct {
@@ -93,44 +93,44 @@ static struct {
     ppc_jit_perf_t jit;
     uint32_t gpu_waits, gpu_wait_ms;
     double gap_max; // the longest gap between two polls since the line
-} g_perf;
+} s_perf;
 
 // The devices' reporters (watch_add_reporter)
 static struct {
     watch_reporter_fn fn;
     void *ctx;
-} g_reporters[WATCH_MAX_REPORTERS];
+} s_reporters[WATCH_MAX_REPORTERS];
 
 void watch_add_reporter(watch_reporter_fn fn, void *ctx) {
     for (int i = 0; i < WATCH_MAX_REPORTERS; i++)
-        if (!g_reporters[i].fn) {
-            g_reporters[i].fn = fn;
-            g_reporters[i].ctx = ctx;
+        if (!s_reporters[i].fn) {
+            s_reporters[i].fn = fn;
+            s_reporters[i].ctx = ctx;
             return;
         }
 }
 
 void watch_remove_reporter(void *ctx) {
     for (int i = 0; i < WATCH_MAX_REPORTERS; i++)
-        if (g_reporters[i].ctx == ctx)
-            g_reporters[i].fn = NULL, g_reporters[i].ctx = NULL;
+        if (s_reporters[i].ctx == ctx)
+            s_reporters[i].fn = NULL, s_reporters[i].ctx = NULL;
 }
 
 uint32_t watch_get_interval(void) {
-    return g_interval_s;
+    return s_interval_s;
 }
 
 void watch_set_interval(uint32_t seconds) {
-    g_interval_s = seconds;
+    s_interval_s = seconds;
 }
 
 uint32_t watch_get_perf_interval(void) {
-    return g_perf_s;
+    return s_perf_s;
 }
 
 void watch_set_perf_interval(uint32_t seconds) {
-    g_perf_s = seconds;
-    g_perf.primed = false;
+    s_perf_s = seconds;
+    s_perf.primed = false;
 }
 
 // The current application's name (CurApName), printable, or "" when the
@@ -205,9 +205,9 @@ static void report(config_t *m, double now_ms) {
     system_drive_io_counts(reads, writes);
     unsigned long alerts = log_alert_total();
 
-    double secs = (now_ms - g_watch.last_report_ms) / 1000.0;
-    uint64_t di = instr >= g_watch.rep_instr ? instr - g_watch.rep_instr : instr;
-    uint64_t dj = js.insns >= g_watch.rep_jit ? js.insns - g_watch.rep_jit : js.insns;
+    double secs = (now_ms - s_watch.last_report_ms) / 1000.0;
+    uint64_t di = instr >= s_watch.rep_instr ? instr - s_watch.rep_instr : instr;
+    uint64_t dj = js.insns >= s_watch.rep_jit ? js.insns - s_watch.rep_jit : js.insns;
     double mips = secs > 0 ? (double)di / secs / 1e6 : 0;
 
     char pc[48], screen[96], app[40], mac[96];
@@ -224,72 +224,72 @@ static void report(config_t *m, double now_ms) {
     // Disk traffic since the last line, per kind (read/write calls)
     uint64_t d[2 * DRIVE_KIND_COUNT];
     for (int k = 0; k < DRIVE_KIND_COUNT; k++) {
-        d[2 * k] = reads[k] >= g_watch.rep_reads[k] ? reads[k] - g_watch.rep_reads[k] : reads[k];
-        d[2 * k + 1] = writes[k] >= g_watch.rep_writes[k] ? writes[k] - g_watch.rep_writes[k] : writes[k];
+        d[2 * k] = reads[k] >= s_watch.rep_reads[k] ? reads[k] - s_watch.rep_reads[k] : reads[k];
+        d[2 * k + 1] = writes[k] >= s_watch.rep_writes[k] ? writes[k] - s_watch.rep_writes[k] : writes[k];
     }
 
     log_status("t+%.0fs %s, %s, %.1f MIPS (jit %s %.0f%%), %" PRIu64 " instr; disk r/w hd %" PRIu64 "/%" PRIu64
                " cd %" PRIu64 "/%" PRIu64 " fd %" PRIu64 "/%" PRIu64 "; %s; %s; checkpoint.auto=%s; alerts %lu (+%lu)",
-               (now_ms - g_watch.start_ms) / 1000.0, sched && scheduler_is_running(sched) ? "running" : "stopped", pc,
+               (now_ms - s_watch.start_ms) / 1000.0, sched && scheduler_is_running(sched) ? "running" : "stopped", pc,
                mips, js.on ? "on" : "off", di ? 100.0 * (double)dj / (double)di : 0.0, instr, d[2 * DRIVE_KIND_HD],
                d[2 * DRIVE_KIND_HD + 1], d[2 * DRIVE_KIND_CD], d[2 * DRIVE_KIND_CD + 1], d[2 * DRIVE_KIND_FD],
                d[2 * DRIVE_KIND_FD + 1], mac, screen, platform_checkpoint_auto_get() ? "on" : "off", alerts,
-               alerts - g_watch.rep_alerts);
+               alerts - s_watch.rep_alerts);
 
     // Each device's own line
     for (int i = 0; i < WATCH_MAX_REPORTERS; i++) {
-        if (!g_reporters[i].fn)
+        if (!s_reporters[i].fn)
             continue;
         char line[512] = "";
-        g_reporters[i].fn(g_reporters[i].ctx, line, sizeof line);
+        s_reporters[i].fn(s_reporters[i].ctx, line, sizeof line);
         if (line[0])
             log_status("%s", line);
     }
 
-    g_watch.last_report_ms = now_ms;
-    g_watch.rep_instr = instr;
-    g_watch.rep_jit = js.insns;
-    memcpy(g_watch.rep_reads, reads, sizeof reads);
-    memcpy(g_watch.rep_writes, writes, sizeof writes);
-    g_watch.rep_alerts = alerts;
+    s_watch.last_report_ms = now_ms;
+    s_watch.rep_instr = instr;
+    s_watch.rep_jit = js.insns;
+    memcpy(s_watch.rep_reads, reads, sizeof reads);
+    memcpy(s_watch.rep_writes, writes, sizeof writes);
+    s_watch.rep_alerts = alerts;
 }
 
 // Re-baselines everything on `m` (a first poll, or another machine)
 static void prime(config_t *m, double now_ms) {
-    memset(&g_watch, 0, sizeof g_watch);
-    g_watch.primed = true;
-    g_watch.machine = m;
-    g_watch.start_ms = g_watch.last_poll_ms = g_watch.last_report_ms = now_ms;
-    g_watch.rep_instr = g_watch.instr = scheduler_instr_count(m ? m->scheduler : NULL);
+    memset(&s_watch, 0, sizeof s_watch);
+    s_watch.primed = true;
+    s_watch.machine = m;
+    s_watch.start_ms = s_watch.last_poll_ms = s_watch.last_report_ms = now_ms;
+    s_watch.rep_instr = s_watch.instr = scheduler_instr_count(m ? m->scheduler : NULL);
     ppc_jit_status_t js;
     ppc_jit_status(&js);
-    g_watch.rep_jit = js.insns;
-    system_drive_io_counts(g_watch.rep_reads, g_watch.rep_writes);
-    g_watch.rep_alerts = log_alert_total();
-    g_watch.ticks = mac_read32(MAC_TICKS);
-    g_watch.ticks_since_ms = g_watch.instr_since_ms = now_ms;
-    g_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
-    g_watch.resets = system_reset_count();
+    s_watch.rep_jit = js.insns;
+    system_drive_io_counts(s_watch.rep_reads, s_watch.rep_writes);
+    s_watch.rep_alerts = log_alert_total();
+    s_watch.ticks = mac_read32(MAC_TICKS);
+    s_watch.ticks_since_ms = s_watch.instr_since_ms = now_ms;
+    s_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
+    s_watch.resets = system_reset_count();
 }
 
 // The longest part of a tick since the last poll (watch_note_phase)
 static struct {
     const char *what;
     double ms;
-} g_phase;
+} s_phase;
 
 void watch_note_phase(const char *what, double ms) {
-    if (ms > g_phase.ms) {
-        g_phase.what = what;
-        g_phase.ms = ms;
+    if (ms > s_phase.ms) {
+        s_phase.what = what;
+        s_phase.ms = ms;
     }
     for (int i = 0; i < WATCH_PHASES; i++)
-        if (g_parts[i].what == what || !g_parts[i].what) {
-            g_parts[i].what = what;
-            g_parts[i].n++;
-            g_parts[i].sum += ms;
-            if (ms > g_parts[i].max)
-                g_parts[i].max = ms;
+        if (s_parts[i].what == what || !s_parts[i].what) {
+            s_parts[i].what = what;
+            s_parts[i].n++;
+            s_parts[i].sum += ms;
+            if (ms > s_parts[i].max)
+                s_parts[i].max = ms;
             break;
         }
 }
@@ -299,42 +299,42 @@ void watch_note_phase(const char *what, double ms) {
 // rates over the interval.  Several lines, one subject each, "perf:" first.
 static void perf_take_baseline(config_t *m, double now_ms) {
     scheduler_t *sched = m ? m->scheduler : NULL;
-    g_perf.primed = true;
-    g_perf.machine = m;
-    g_perf.ms = now_ms;
-    g_perf.instr = scheduler_instr_count(sched);
-    g_perf.time_ns = sched ? scheduler_time_ns(sched) : 0;
-    g_perf.sleep_ms = sched ? scheduler_sleep_host_ms(sched) : 0;
-    ppc_jit_perf(&g_perf.jit);
+    s_perf.primed = true;
+    s_perf.machine = m;
+    s_perf.ms = now_ms;
+    s_perf.instr = scheduler_instr_count(sched);
+    s_perf.time_ns = sched ? scheduler_time_ns(sched) : 0;
+    s_perf.sleep_ms = sched ? scheduler_sleep_host_ms(sched) : 0;
+    ppc_jit_perf(&s_perf.jit);
     volatile uint32_t *crumb = crumb_block();
-    g_perf.gpu_waits = crumb[CRUMB_GPU_WAITS];
-    g_perf.gpu_wait_ms = crumb[CRUMB_GPU_WAIT_MS];
-    g_perf.gap_max = 0;
-    memset(g_parts, 0, sizeof g_parts);
+    s_perf.gpu_waits = crumb[CRUMB_GPU_WAITS];
+    s_perf.gpu_wait_ms = crumb[CRUMB_GPU_WAIT_MS];
+    s_perf.gap_max = 0;
+    memset(s_parts, 0, sizeof s_parts);
     scheduler_perf_t sp;
     scheduler_perf_take(sched, &sp); // restart its interval counters
 }
 
 static void perf_report(config_t *m, double now_ms) {
     scheduler_t *sched = m ? m->scheduler : NULL;
-    double secs = (now_ms - g_perf.ms) / 1000.0;
+    double secs = (now_ms - s_perf.ms) / 1000.0;
     if (secs <= 0)
         return;
     uint64_t instr = scheduler_instr_count(sched);
     double time_ns = sched ? scheduler_time_ns(sched) : 0;
     double sleep_ms = sched ? scheduler_sleep_host_ms(sched) : 0;
-    uint64_t di = instr >= g_perf.instr ? instr - g_perf.instr : 0;
+    uint64_t di = instr >= s_perf.instr ? instr - s_perf.instr : 0;
     scheduler_perf_t sp;
     scheduler_perf_take(sched, &sp);
     ppc_jit_perf_t j;
     ppc_jit_perf(&j);
-    const ppc_jit_perf_t *b = &g_perf.jit;
+    const ppc_jit_perf_t *b = &s_perf.jit;
     char pc[48];
     debug_format_machine_pc(m, pc, sizeof pc);
 
     // The machine: throughput against the wall clock and against the time
     // the CPU actually had (run time less the scheduler's sleeps)
-    double run_ms = sp.run_ms - (sleep_ms - g_perf.sleep_ms);
+    double run_ms = sp.run_ms - (sleep_ms - s_perf.sleep_ms);
     char turbo[32] = "";
     if (!isnan(sp.turbo_ratio))
         snprintf(turbo, sizeof turbo, ", turbo ratio %.2f", sp.turbo_ratio);
@@ -342,7 +342,7 @@ static void perf_report(config_t *m, double now_ms) {
                "(speed %.2fx, governor rung %d%s), %s",
                secs, sched && scheduler_is_running(sched) ? "running" : "stopped", sp.mode, di / secs / 1e6,
                run_ms > 0 ? di / (run_ms * 1000.0) : 0.0, 100.0 * sp.run_ms / (secs * 1000.0),
-               time_ns > g_perf.time_ns ? (time_ns - g_perf.time_ns) / (secs * 1e9) : 0.0, sp.speed, sp.governor_rung,
+               time_ns > s_perf.time_ns ? (time_ns - s_perf.time_ns) / (secs * 1e9) : 0.0, sp.speed, sp.governor_rung,
                turbo, pc);
 
     // The host loop: ticks, the frame-units they ran, and where each tick's
@@ -350,13 +350,13 @@ static void perf_report(config_t *m, double now_ms) {
     char parts[400];
     int k = 0;
     parts[0] = 0;
-    for (int i = 0; i < WATCH_PHASES && g_parts[i].what && k >= 0 && (size_t)k < sizeof parts; i++)
-        k += snprintf(parts + k, sizeof parts - (size_t)k, " %s %llux %.0f/%.1fms", g_parts[i].what,
-                      (unsigned long long)g_parts[i].n, g_parts[i].sum, g_parts[i].max);
+    for (int i = 0; i < WATCH_PHASES && s_parts[i].what && k >= 0 && (size_t)k < sizeof parts; i++)
+        k += snprintf(parts + k, sizeof parts - (size_t)k, " %s %llux %.0f/%.1fms", s_parts[i].what,
+                      (unsigned long long)s_parts[i].n, s_parts[i].sum, s_parts[i].max);
     log_status("perf: loop %llu ticks ran %llu frame-units (most %u in one, %llu behind), run %.0fms (longest tick "
                "%.1fms), est %.2fms/frame-unit %.2fms/loop; longest gap between polls %.0fms; parts:%s",
                (unsigned long long)sp.ticks, (unsigned long long)sp.vbls, sp.vbls_max, (unsigned long long)sp.behind,
-               sp.run_ms, sp.run_ms_max, sp.host_ms_per_vbl, sp.host_ms_per_loop, g_perf.gap_max, parts);
+               sp.run_ms, sp.run_ms_max, sp.host_ms_per_vbl, sp.host_ms_per_loop, s_perf.gap_max, parts);
 
     // The translation tier, per second
     if (j.on || j.calls) {
@@ -379,15 +379,15 @@ static void perf_report(config_t *m, double now_ms) {
 
     // Waits on GPU workers (every card's), then each device's own line
     volatile uint32_t *crumb = crumb_block();
-    uint32_t waits = crumb[CRUMB_GPU_WAITS] - g_perf.gpu_waits;
-    uint32_t wait_ms = crumb[CRUMB_GPU_WAIT_MS] - g_perf.gpu_wait_ms;
+    uint32_t waits = crumb[CRUMB_GPU_WAITS] - s_perf.gpu_waits;
+    uint32_t wait_ms = crumb[CRUMB_GPU_WAIT_MS] - s_perf.gpu_wait_ms;
     if (waits)
         log_status("perf: gpu waits %u, %u ms (%.0f%% of wall)", waits, wait_ms, 100.0 * wait_ms / (secs * 1000.0));
     for (int i = 0; i < WATCH_MAX_REPORTERS; i++) {
-        if (!g_reporters[i].fn)
+        if (!s_reporters[i].fn)
             continue;
         char line[1536] = "";
-        g_reporters[i].fn(g_reporters[i].ctx, line, sizeof line);
+        s_reporters[i].fn(s_reporters[i].ctx, line, sizeof line);
         if (line[0])
             log_status("perf: %s", line);
     }
@@ -407,33 +407,33 @@ static void detect_mac_os(config_t *m, double now_ms, bool running) {
     // (dsGreeting) on every boot, and a Shut Down that leaves the machine on
     // shows its "safe to switch off" box as ID 42 (dsShutDownOrRestart).
     uint16_t ds = mac_read16(MAC_DS_ERRCODE);
-    if (ds != g_watch.ds_err && (int16_t)ds > 0 && ds != MAC_DS_GREETING && ds != MAC_DS_SHUTDOWN &&
-        g_watch.ticks_alive) {
+    if (ds != s_watch.ds_err && (int16_t)ds > 0 && ds != MAC_DS_GREETING && ds != MAC_DS_SHUTDOWN &&
+        s_watch.ticks_alive) {
         debug_format_machine_pc(m, pc, sizeof pc);
         LOG_ALERT("Mac OS system error %d (DSErrCode changed from %d): the guest crashed (%s)", (int)(int16_t)ds,
-                  (int)(int16_t)g_watch.ds_err, pc);
+                  (int)(int16_t)s_watch.ds_err, pc);
     }
-    g_watch.ds_err = ds;
+    s_watch.ds_err = ds;
 
     if (!running) {
         // A stopped machine is not stuck: restart the clock
-        g_watch.ticks_since_ms = now_ms;
+        s_watch.ticks_since_ms = now_ms;
         return;
     }
 
     // Ticks advances (the OS's 60 Hz interrupt is being taken).  Armed only
     // once it has been seen moving, so a ROM boot or another OS does not trip it.
     uint32_t ticks = mac_read32(MAC_TICKS);
-    if (ticks != g_watch.ticks) {
-        if (g_watch.ticks_alerted)
+    if (ticks != s_watch.ticks) {
+        if (s_watch.ticks_alerted)
             log_status("Mac OS Ticks advances again (%u)", (unsigned)ticks);
-        g_watch.ticks_alive = g_watch.ticks_alive || g_watch.ticks != 0;
-        g_watch.ticks = ticks;
-        g_watch.ticks_since_ms = now_ms;
-        g_watch.ticks_alerted = false;
-    } else if (g_watch.ticks_alive && !g_watch.ticks_alerted &&
-               now_ms - g_watch.ticks_since_ms >= WATCH_TICKS_FROZEN_S * 1000.0 && !g_watch.instr_alerted) {
-        g_watch.ticks_alerted = true;
+        s_watch.ticks_alive = s_watch.ticks_alive || s_watch.ticks != 0;
+        s_watch.ticks = ticks;
+        s_watch.ticks_since_ms = now_ms;
+        s_watch.ticks_alerted = false;
+    } else if (s_watch.ticks_alive && !s_watch.ticks_alerted &&
+               now_ms - s_watch.ticks_since_ms >= WATCH_TICKS_FROZEN_S * 1000.0 && !s_watch.instr_alerted) {
+        s_watch.ticks_alerted = true;
         debug_format_machine_pc(m, pc, sizeof pc);
         LOG_ALERT("Mac OS Ticks has been stuck at %u for %d s while the CPU runs (%s): the guest looks hung "
                   "(interrupts masked, or spinning)",
@@ -459,28 +459,28 @@ static void detect(config_t *m, double now_ms) {
     // until Ticks moves again.  A poll comes once a second and the ROM's
     // start-up takes less than that at Max speed, so no poll may have seen
     // Mac OS stop; the armed detectors could then take a value the boot
-    // leaves in DSErrCode for a system error ("the guest crashed", #416).
+    // leaves in DSErrCode for a system error ("the guest crashed").
     uint32_t resets = system_reset_count();
-    if (resets != g_watch.resets) {
-        g_watch.resets = resets;
-        g_watch.mac_os = false;
-        g_watch.ticks_alive = false;
-        g_watch.ticks_alerted = false;
+    if (resets != s_watch.resets) {
+        s_watch.resets = resets;
+        s_watch.mac_os = false;
+        s_watch.ticks_alive = false;
+        s_watch.ticks_alerted = false;
     }
     bool mac_os = debug_mac_os_running();
-    if (mac_os && !g_watch.mac_os) {
-        g_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
-        g_watch.ticks = mac_read32(MAC_TICKS);
-        g_watch.ticks_since_ms = now_ms;
+    if (mac_os && !s_watch.mac_os) {
+        s_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
+        s_watch.ticks = mac_read32(MAC_TICKS);
+        s_watch.ticks_since_ms = now_ms;
     } else if (!mac_os) {
-        g_watch.ticks_alive = false; // re-armed by Ticks moving under Mac OS
-        g_watch.ticks_alerted = false;
+        s_watch.ticks_alive = false; // re-armed by Ticks moving under Mac OS
+        s_watch.ticks_alerted = false;
     }
-    g_watch.mac_os = mac_os;
+    s_watch.mac_os = mac_os;
 
     if (!running) {
         // A stopped machine is not stuck: restart the clocks
-        g_watch.instr_since_ms = now_ms;
+        s_watch.instr_since_ms = now_ms;
         if (mac_os)
             detect_mac_os(m, now_ms, false);
         return;
@@ -488,12 +488,12 @@ static void detect(config_t *m, double now_ms) {
 
     // The CPU retires instructions
     uint64_t instr = scheduler_instr_count(sched);
-    if (instr != g_watch.instr) {
-        g_watch.instr = instr;
-        g_watch.instr_since_ms = now_ms;
-        g_watch.instr_alerted = false;
-    } else if (!g_watch.instr_alerted && now_ms - g_watch.instr_since_ms >= WATCH_CPU_STILL_S * 1000.0) {
-        g_watch.instr_alerted = true;
+    if (instr != s_watch.instr) {
+        s_watch.instr = instr;
+        s_watch.instr_since_ms = now_ms;
+        s_watch.instr_alerted = false;
+    } else if (!s_watch.instr_alerted && now_ms - s_watch.instr_since_ms >= WATCH_CPU_STILL_S * 1000.0) {
+        s_watch.instr_alerted = true;
         debug_format_machine_pc(m, pc, sizeof pc);
         LOG_ALERT("the machine is running but its CPU has retired no instruction for %d s (%s): halted or wedged",
                   WATCH_CPU_STILL_S, pc);
@@ -506,43 +506,43 @@ static void detect(config_t *m, double now_ms) {
 void watch_poll(double now_ms) {
     log_files_poll(); // a log file's buffer reaches the file, running or not
     config_t *m = system_running();
-    if (!g_watch.primed || m != g_watch.machine) {
+    if (!s_watch.primed || m != s_watch.machine) {
         prime(m, now_ms);
         return;
     }
-    double gap = now_ms - g_watch.last_poll_ms;
+    double gap = now_ms - s_watch.last_poll_ms;
     if (gap < 1000.0)
         return;
-    if (gap > g_perf.gap_max)
-        g_perf.gap_max = gap;
-    g_watch.last_poll_ms = now_ms;
+    if (gap > s_perf.gap_max)
+        s_perf.gap_max = gap;
+    s_watch.last_poll_ms = now_ms;
     // The thread that polls is the emulator's: a late poll means it was
     // busy elsewhere that long (the page's 3 s heartbeat watch fires on this)
     if (gap >= WATCH_GAP_S * 1000.0) {
-        if (g_phase.what)
-            log_status("the emulator thread was blocked for %.1f s (longest: %s %.0f ms)", gap / 1000.0, g_phase.what,
-                       g_phase.ms);
+        if (s_phase.what)
+            log_status("the emulator thread was blocked for %.1f s (longest: %s %.0f ms)", gap / 1000.0, s_phase.what,
+                       s_phase.ms);
         else
             log_status("the emulator thread was blocked for %.1f s", gap / 1000.0);
     }
-    g_phase.what = NULL;
-    g_phase.ms = 0;
+    s_phase.what = NULL;
+    s_phase.ms = 0;
     if (!m)
         return;
     detect(m, now_ms);
-    if (g_interval_s && now_ms - g_watch.last_report_ms >= g_interval_s * 1000.0)
+    if (s_interval_s && now_ms - s_watch.last_report_ms >= s_interval_s * 1000.0)
         report(m, now_ms);
-    if (g_perf_s) {
-        if (!g_perf.primed || g_perf.machine != m)
+    if (s_perf_s) {
+        if (!s_perf.primed || s_perf.machine != m)
             perf_take_baseline(m, now_ms);
-        else if (now_ms - g_perf.ms >= g_perf_s * 1000.0 - 1.0)
+        else if (now_ms - s_perf.ms >= s_perf_s * 1000.0 - 1.0)
             perf_report(m, now_ms);
     }
 }
 
 void watch_report_now(void) {
     double now_ms = host_time_ms();
-    if (!g_watch.primed || system_running() != g_watch.machine)
+    if (!s_watch.primed || system_running() != s_watch.machine)
         prime(system_running(), now_ms - 1.0); // fresh baselines: the rates cover the last millisecond
-    report(g_watch.machine, now_ms);
+    report(s_watch.machine, now_ms);
 }

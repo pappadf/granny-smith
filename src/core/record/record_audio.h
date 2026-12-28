@@ -65,7 +65,7 @@ typedef struct rec_timeline {
 
 // Set up a timeline at `rate` Hz with `channels` (1 or 2); `frame_samples`
 // is one frame-unit's worth of samples (the window's floor is twice it).
-// 0, or -1 when out of memory or the parameters are invalid.
+// 0, or a negative errno when out of memory or the parameters are invalid.
 int rec_tl_init(rec_timeline_t *t, uint32_t rate, int channels, uint32_t frame_samples);
 
 // Release the timeline's buffer.
@@ -76,17 +76,17 @@ void rec_tl_free(rec_timeline_t *t);
 int16_t rec_volume_apply(int16_t s, int vol);
 
 // Take one push of `n` interleaved frames of `src_channels` at `src_rate` Hz.
-// 0, or -1 when out of memory.
+// 0, or a negative errno when out of memory.
 int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels, uint32_t src_rate);
 
 // An output frame boundary: emulated time says `target` sample frames
-// exist.  Applies the hold and drop rules above.  0, or -1 when out of memory.
+// exist.  Applies the hold and drop rules above.  0, or a negative errno when out of memory.
 int rec_tl_boundary(rec_timeline_t *t, uint64_t target);
 
 // The end of a segment at `target`: the stream is held up to it when
 // short; when long and `drop_excess`, cut back to it (the recording ends),
 // else the excess stays pending (it continues in the next segment).  After
-// this every frame up to `target` can be read.  0, or -1 when out of memory.
+// this every frame up to `target` can be read.  0, or a negative errno when out of memory.
 int rec_tl_finish(rec_timeline_t *t, uint64_t target, bool drop_excess);
 
 // Sample frames that may be read now: those a window behind the last

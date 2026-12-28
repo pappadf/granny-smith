@@ -1,5 +1,5 @@
 // Browser defaults while the screen has the keyboard, and leaving a live
-// machine (#352).
+// machine.
 //
 // The machine's key callbacks (src/platform/wasm/em_main.c key_down_cb /
 // key_up_cb) are registered from the emulator pthread (PROXY_TO_PTHREAD).

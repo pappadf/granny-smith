@@ -6,6 +6,7 @@
 
 #include "record_audio.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,7 +28,7 @@ static int reserve(rec_timeline_t *t, size_t more) {
         cap *= 2;
     int16_t *nb = malloc(cap * (size_t)t->channels * sizeof(int16_t));
     if (!nb)
-        return -1;
+        return -ENOMEM;
     // Unwrap the old FIFO into the start of the new buffer
     for (size_t i = 0; i < t->count; i++)
         memcpy(nb + i * (size_t)t->channels, frame_at(t, i), (size_t)t->channels * sizeof(int16_t));
@@ -53,7 +54,7 @@ static int hold(rec_timeline_t *t, uint64_t n) {
     if (!n)
         return 0;
     if (reserve(t, (size_t)n) < 0)
-        return -1;
+        return -EINVAL;
     int16_t v[2] = {t->last[0], t->last[1]};
     for (uint64_t i = 0; i < n; i++)
         append_frame(t, v);
@@ -105,7 +106,7 @@ static void convert_channels(const int16_t *src, int src_channels, int channels,
     }
 }
 
-// Append one frame through the resampler, when one is active.  0, or -1
+// Append one frame through the resampler, when one is active.  0, or a negative errno
 // when out of memory.
 static int resample_frame(rec_timeline_t *t, const int16_t *f) {
     // Output frames fall at pos = k * step, measured in source frames with
@@ -120,7 +121,7 @@ static int resample_frame(rec_timeline_t *t, const int16_t *f) {
         }
         // Upsampling makes several frames of one: room for each
         if (reserve(t, 1) < 0)
-            return -1;
+            return -EINVAL;
         append_frame(t, o);
         t->pos += step;
     }
@@ -138,7 +139,7 @@ static int resample_frame(rec_timeline_t *t, const int16_t *f) {
 int rec_tl_init(rec_timeline_t *t, uint32_t rate, int channels, uint32_t frame_samples) {
     memset(t, 0, sizeof(*t));
     if (!rate || (channels != 1 && channels != 2))
-        return -1;
+        return -EINVAL;
     t->rate = rate;
     t->channels = channels;
     t->frame_samples = frame_samples ? frame_samples : 1;
@@ -185,13 +186,13 @@ int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels,
     // Room for the worst case: every source frame and the resampler's surplus
     size_t want = resample ? (size_t)((uint64_t)n * t->rate / src_rate + 2) : n;
     if (reserve(t, want) < 0)
-        return -1;
+        return -EINVAL;
     for (size_t i = 0; i < n; i++) {
         int16_t f[2];
         convert_channels(s + i * stride, src_channels, t->channels, f);
         if (resample) {
             if (resample_frame(t, f) < 0)
-                return -1;
+                return -EINVAL;
         } else {
             append_frame(t, f);
         }
@@ -214,11 +215,11 @@ int rec_tl_boundary(rec_timeline_t *t, uint64_t target) {
     if (idle) {
         // Silence: the stream follows emulated time exactly
         if (e < 0 && hold(t, (uint64_t)-e) < 0)
-            return -1;
+            return -EINVAL;
     } else if (e < -(int64_t)w) {
         // Running short: hold just enough to stay inside the window
         if (hold(t, (uint64_t)(-(int64_t)w - e)) < 0)
-            return -1;
+            return -EINVAL;
     } else if (e > (int64_t)w) {
         // Running long: drop the oldest surplus
         drop_head(t, (uint64_t)(e - (int64_t)w));
@@ -233,7 +234,7 @@ int rec_tl_boundary(rec_timeline_t *t, uint64_t target) {
 int rec_tl_finish(rec_timeline_t *t, uint64_t target, bool drop_excess) {
     int64_t e = rec_tl_lead(t, target);
     if (e < 0 && hold(t, (uint64_t)-e) < 0)
-        return -1;
+        return -EINVAL;
     if (e > 0 && drop_excess)
         drop_tail(t, (uint64_t)e);
     t->read_limit = target;

@@ -709,6 +709,9 @@ static void v2_setup_vertex(voodoo2_t *v) {
 // The register file
 // ============================================================
 
+// What v2_alt_to_std returns when the alternate map has no such register.
+#define V2_REG_NONE (-1)
+
 // Alternate triangle mapping [V2 pp.27-29]: with fbiInit3[0]=1 and
 // address bit 21 set, each parameter's start/dX/dY become adjacent.
 // Generated from the same rule voodoo2-regs.py cross-validates: alt
@@ -724,7 +727,7 @@ static int v2_alt_to_std(int idx) {
         return 0x28 + part * 8 + i;
     }
     if (idx == R_INTRCTRL)
-        return -1; // $004 is reserved in the alternate map
+        return V2_REG_NONE; // $004 is reserved in the alternate map
     return idx; // status, vertices, both triangleCMDs, and 0x41+ unchanged
 }
 
@@ -1856,32 +1859,8 @@ static DEF_GETTER(regs_attr_init_enable) {
         return val_uint(4, 0);
     return val_uint(4, (v->init_enable & ~INITEN_RO_MASK) | (V2_CHIP_REVISION << 12) | (V2_CHIP_FAB << 16));
 }
-static DEF_GETTER(regs_attr_fbiinit0) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->reg[R_FBIINIT0] : 0);
-}
-static DEF_GETTER(regs_attr_fbiinit1) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->reg[R_FBIINIT1] : 0);
-}
-static DEF_GETTER(regs_attr_fbiinit2) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->reg[R_FBIINIT2] : 0);
-}
-static DEF_GETTER(regs_attr_fbiinit3) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->reg[R_FBIINIT3] : 0);
-}
-static DEF_GETTER(regs_attr_fbiinit7) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->reg[R_FBIINIT7] : 0);
-}
 static DEF_GETTER(regs_attr_fb_size) {
     return val_uint(4, V2_FB_SIZE);
-}
-static DEF_GETTER(regs_attr_tmu_size) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->tex_size : 0);
 }
 static DEF_GETTER(regs_attr_raster) {
     voodoo2_t *v = node_card(self);
@@ -2022,23 +2001,23 @@ static const member_t regs_members[] = {
     {.kind = MK_ATTR,
      .name = "fbi_init0",
      .doc = "fbiInit0: bit 0 VGA pass-through, bit 3 register swizzle enable, resets",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_fbiinit0}                                                                                                                              },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(voodoo2_t, reg[R_FBIINIT0])}                                                                                                                },
     {.kind = MK_ATTR,
      .name = "fbi_init1",
      .doc = "fbiInit1: video reset, LFB read enable, blanking, output enables",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_fbiinit1}                                                                                                                              },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(voodoo2_t, reg[R_FBIINIT1])}                                                                                                                },
     {.kind = MK_ATTR,
      .name = "fbi_init2",
      .doc = "fbiInit2: DRAM control, buffer offset, refresh (DAC data while remapped)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_fbiinit2}                                                                                                                              },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(voodoo2_t, reg[R_FBIINIT2])}                                                                                                                },
     {.kind = MK_ATTR,
      .name = "fbi_init3",
      .doc = "fbiInit3: bit 0 alternate register mapping, texture disable",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_fbiinit3}                                                                                                                              },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(voodoo2_t, reg[R_FBIINIT3])}                                                                                                                },
     {.kind = MK_ATTR,
      .name = "fbi_init7",
      .doc = "fbiInit7: bit 8 CMDFIFO enable; 7:0 the graphics-clock strap byte",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = regs_attr_fbiinit7}                                                                                                                              },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(voodoo2_t, reg[R_FBIINIT7])}                                                                                                                },
     {.kind = MK_ATTR,
      .name = "fb_size",
      .doc = "Framebuffer memory in bytes (4 MB on every retail SKU)",
@@ -2046,7 +2025,7 @@ static const member_t regs_members[] = {
     {.kind = MK_ATTR,
      .name = "tmu_size",
      .doc = "Texture memory per TMU in bytes (the 8/12 MB SKU choice)",
-     .attr = {.type = VK_UINT, .get = regs_attr_tmu_size}                                                                                                                                                               },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(voodoo2_t, tex_size)}                                                                                                                                                        },
     {.kind = MK_ATTR,
      .name = "raster",
      .doc = "The raster backend in use: sw (normative), null, thread, or webgpu (pci_option=\"raster=...\"); "
@@ -2095,24 +2074,19 @@ static DEF_GETTER(dac_attr_graphics_khz) {
     voodoo2_t *v = node_card(self);
     return val_uint(4, v ? v2_graphics_pll_khz(v) : 0);
 }
-static DEF_GETTER(dac_attr_read_latch) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->dac_read_latch : 0);
-}
-
 static const member_t dac_members[] = {
     {.kind = MK_ATTR,
      .name = "video_khz",
      .doc = "CLK0 (video) PLL output, from the ICS5342's programmed M/N/P",
-     .attr = {.type = VK_UINT, .get = dac_attr_video_khz}                                  },
+     .attr = {.type = VK_UINT, .get = dac_attr_video_khz}                                                    },
     {.kind = MK_ATTR,
      .name = "graphics_khz",
      .doc = "CLK1 (graphics) PLL output",
-     .attr = {.type = VK_UINT, .get = dac_attr_graphics_khz}                               },
+     .attr = {.type = VK_UINT, .get = dac_attr_graphics_khz}                                                 },
     {.kind = MK_ATTR,
      .name = "read_latch",
      .doc = "Last byte read from the DAC (what a remapped fbiInit2 returns)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = dac_attr_read_latch}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_UINT_GET_W(voodoo2_t, dac_read_latch, 4)}},
 };
 
 static const class_desc_t v2_dac_class = {
@@ -2120,14 +2094,6 @@ static const class_desc_t v2_dac_class = {
     .members = dac_members,
     .n_members = sizeof(dac_members) / sizeof(dac_members[0]),
 };
-
-// The displayed buffer: the video node's, beside the pass-through predicate.
-// The `framebuffer` node is the generic layer's (the card's object, pci_class.c): it
-// reads v2_display, which answers only while the card drives the monitor.
-static DEF_GETTER(video_attr_displayed) {
-    voodoo2_t *v = node_card(self);
-    return val_uint(4, v ? v->displayed_buffer : 0);
-}
 
 static DEF_GETTER(video_attr_drives) {
     voodoo2_t *v = node_card(self);
@@ -2139,10 +2105,13 @@ static const member_t video_members[] = {
      .name = "drives_monitor",
      .doc = "The pass-through predicate: true while the Voodoo drives the monitor "
             "(fbiInit0[0] set, video running, unblanked, outputs driven)", .attr = {.type = VK_BOOL, .get = video_attr_drives}},
+    // The displayed buffer: the video node's, beside the pass-through predicate.
+    // The `framebuffer` node is the generic layer's (the card's object, pci_class.c): it
+    // reads v2_display, which answers only while the card drives the monitor.
     {.kind = MK_ATTR,
      .name = "displayed_buffer",
      .doc = "Physical colour buffer being scanned (status[11:10])",
-     .attr = {.type = VK_UINT, .get = video_attr_displayed}                                                                   },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(voodoo2_t, displayed_buffer)}                                                      },
 };
 static const class_desc_t v2_video_class = {
     .name = "voodoo2_video",
@@ -2432,7 +2401,7 @@ static int v2_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, con
         free(v->scanout);
         free(v->tex_ram[0]);
         free(v->tex_ram[1]);
-        return -1;
+        return -EINVAL;
     }
 
     v2_reset(dev, cfg);
@@ -2458,7 +2427,7 @@ static const pci_option_default_t v2_webgpu_defaults[] = {
 
 // The rasteriser is the one option a user is offered: the emulator's own
 // (software) or the host GPU's, where the host has one.  WebGPU is a way of
-// drawing the same card, not a second card (it used to be listed as one).
+// drawing the same card, not a second card.
 static const char *const v2_raster_values[] = {V2_DEFAULT_RASTER, "webgpu", NULL};
 static const char *const v2_raster_labels[] = {"Software", "WebGPU", NULL};
 

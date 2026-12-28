@@ -843,15 +843,10 @@ void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp) {
     if (!c || !cp)
         return;
     // The plain-data block only, bounded by the first pointer -- the same shape
-    // via_t, scc_t, rtc_t and struct scsi use.
-    //
-    // This used to be sizeof(*c), which put `sched`, `bus` and the interrupt
-    // callback into the file: 32 of 88 bytes were host addresses, measured.
-    // The restore overwrote them on the way back in, so it was never unsafe --
-    // but it made checkpoints depend on ASLR, so the same machine saved twice
-    // produced different files and "save, save again, diff" could not be used
-    // to verify anything.  The struct was already ordered for this; only the
-    // bound was wrong.
+    // via_t, scc_t, rtc_t and struct scsi use.  sizeof(*c) would put `sched`,
+    // `bus` and the interrupt callback -- host addresses -- into the file, so
+    // checkpoints would depend on ASLR and "save, save again, diff" could not
+    // be used to verify anything.
     checkpoint_save_prefix(cp, c, scsi_53c96_t);
 }
 

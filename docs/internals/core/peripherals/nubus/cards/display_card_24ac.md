@@ -3,7 +3,7 @@
 Third-party OEM NuBus display card (Apple-branded, 1992) with a hardware
 QuickDraw fill/raster **acceleration engine**. Modelled in
 [`src/core/peripherals/nubus/cards/display_card_24ac.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_24ac.c).
-Catalogued in [`video.md`](../../../../../reference/hardware/video-overview.md) §2.3; the card's
+Indexed in [`video-overview.md`](../../../../../reference/hardware/video-overview.md) §3; the card's
 hardware reference page is [`display-card-24ac.md`](../../../../../reference/hardware/nubus/cards/display-card-24ac.md);
 vROM byte-layout reference in
 [`declaration-rom.md`](../../../../../reference/hardware/nubus/declaration-rom.md).
@@ -17,7 +17,7 @@ vROM byte-layout reference in
 | **Depths** | 1 / 4 / 8 / 16 / 32 bpp (no 2 bpp) |
 | **Distinctive** | a pattern-fill/copy accelerator the OS's cdev drives in 32-bit mode |
 
-## 1. What is modelled
+## 1. Responsibilities & design
 
 Two halves:
 
@@ -30,7 +30,7 @@ Two halves:
   alias), and the `+0x400000` active-bank alias that transforms writes into
   run-length pattern fills / block copies. Implemented as a synchronous
   software-equivalent straight into the passive VRAM model; its output must
-  match the driver's own CPU fallback (the built-in oracle, §3.5). **The engine
+  match the driver's own CPU fallback (the built-in oracle: §4, `engine.enabled`). **The engine
   only engages in 32-bit addressing mode with the cdev installed** — a 24-bit
   IIcx boot uses the plain framebuffer path.
 
@@ -40,7 +40,16 @@ ASIC): no VideoBase/RowWords register
 aperture at offset 0), and the standard video registers share the high slot
 pages with the engine behind one dispatcher.
 
-## 2. Slot register map
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/nubus/cards/display_card_24ac.c`, `.h` | `display_card_24ac_priv_t` (registers, engine latches, display head, VRAM), the slot dispatcher, the engine, the `engine` view, checkpoint |
+| `src/core/memory/vrom.c` | declaration-ROM identity (§3.3) |
+
+## 3. Behaviour
+
+### 3.1 Slot register map
 
 All display registers are byte-wide on lane 3. Offsets are slot-relative
 (add `nubus_slot_base($9)` = `0xF9000000` on the IIcx).
@@ -50,7 +59,7 @@ All display registers are byte-wide on lane 3. Offsets are slot-relative
 | `0x000000`–`0x3D2FFF` | **VRAM** (host-mapped visible bank) | flat; `VRAM_VISIBLE` = `0x3D3000` covers the largest raster, 1152×870×32 (`0x3D2C00` bytes) |
 | `0x3D3000`–`0x3FFFFF` | rest of the bank | VRAM too, through a device region, because the operand aperture is here |
 | *(driver's choice)* | **Operand aperture** | where the driver stages the operand / pattern bytes — **not a fixed offset**, see below |
-| `0x400000`+ | **Active-bank alias** | engine-transforming write window (see §3) |
+| `0x400000`+ | **Active-bank alias** | engine-transforming write window (see §3.2) |
 | aperture + `0x400000` | operand **commit** / pattern-row select | write `4` = latch 4 bytes; write `8`, `16` or `32` = latch this row's pattern bytes (8 pixels at 8, 16 or 32 bpp) |
 | `$s00000`, 1 MB | **24-bit window** | VRAM mirrored at the card's minor-slot offset (`nubus_minor_slot_base`; `$900000` in slot `$9`), where 24-bit-mode boot drawing lands; the register pages keep precedence over it in slots `$C`/`$D` |
 | `0xC8000A` / `0xC8000E` | CLUT init data / index | |
@@ -59,7 +68,7 @@ All display registers are byte-wide on lane 3. Offsets are slot-relative
 | `0xD00402` | **STATUS** (read) | `[2:0]` depth code, `[3]` class, `[4]` vertical blanking, from the raster (`nubus_card_beam`) |
 | `0xD00403` | **VIDCTL** (r/w) | bit 7 VBL mask, bit 5 commit strobe, bit 3 direct/"magic" |
 | `0xD40402` | **CONFIG** (read) | `[0]` geometry variant |
-| `0xD40403` | **CONTROL** (write) | latches the engine op mode (§3) |
+| `0xD40403` | **CONTROL** (write) | latches the engine op mode (§3.2) |
 | `0xD80001` | **MODE** | bits 7-5 depth code, bits 4-0 timing (= CRTC[9]) |
 | `0xD80005` | **DEPTH** | low nibble depth/clock |
 | `0xD8000D` | **SENSE / PLL** | sense read (bits 7-5, inverted) + serial-PLL bit-bang |
@@ -112,7 +121,7 @@ component arrive as the one's-complement; the model inverts them back
 | bpp | 1 | 4 | 8 | 16 | 32 |
 | depth code | 0 | 1 | 2 | 3 | 4 |
 
-## 3. Acceleration engine
+### 3.2 Acceleration engine
 
 `CONTROL` (`0xD40403`) latches the op mode; writes through the **active-bank
 alias** (`dst + 0x400000`) then drive it. `$7F` is the **block copy**; every
@@ -128,7 +137,8 @@ Two command flags ride the longword: **bit 30 (`0x40000000`)** marks the
 backward copy (destination above source, a left scroll).  The byte count is the
 low bits with both flags stripped.
 
-### 3.1 Fill (`$01`, `$03`, `$07`) — errata E8
+#### 3.2.1 Fill (`$01`, `$03`, `$07`) — errata E8
+
 The cdev OR-s the command flag into every run-length write (a 640-byte scanline
 fill arrives as `$40000280`). The run length is the low bits; **mask the flag**
 before using it as a byte count. Modelled in `engine_fill_run`, which replicates
@@ -136,7 +146,8 @@ the current pattern (the operand, or the selected row) across `len` bytes from
 the run's pattern position (a `memset` when the pattern's bytes are all equal,
 whole pattern periods otherwise).
 
-### 3.2 Copy (`$7F`) — two-write handshake, errata E9
+#### 3.2.2 Copy (`$7F`) — two-write handshake, errata E9
+
 A VRAM→VRAM block copy is **not** "store the written longword as source pixels".
 It is a two-write handshake:
 
@@ -149,7 +160,8 @@ Modelled in `engine_store_long`: latch on the no-flag write, `memmove` on the
 flagged write (source/dest may overlap; the driver issues scanlines in
 overlap-safe order).
 
-### 3.3 Source pointer auto-increments — errata E10
+#### 3.2.3 Source pointer auto-increments — errata E10
+
 The latched source is an **auto-incrementing pointer**: it advances by each
 executed length, so one latch can feed several executes. The driver uses this
 when a copy's *destination* would straddle an **8 KB VRAM boundary**
@@ -169,7 +181,8 @@ the source made the second execute re-read the source head, leaving a **dotted
 one-line (scrollbar / drag) scrolls, not page jumps. Trace tell: COPY writes
 outnumber LATCH writes by exactly the number of boundary crossings.
 
-### 3.4 Backward copy — errata E11
+#### 3.2.4 Backward copy — errata E11
+
 For a backward copy (bit 31) the latch and every execute name the **last**
 longword of the run: the driver walks from the run's exclusive right end with
 its pointers already decremented by 4. So an execute of `len` bytes at `addr`
@@ -178,7 +191,7 @@ source pointer then steps **down** by `len` for a split's second execute.
 Taking the address as the run's first byte, as a forward copy does, moved the
 span to the right of the scrolled rectangle on every left scroll.
 
-## 4. vROM identity
+### 3.3 vROM identity
 
 `catalog.vroms.identify` keys the card off the declaration ROM's **NuBus
 Format-Block CRC** (`chip[size-12..size-9]`, big-endian; TestPattern
@@ -188,7 +201,27 @@ human-readable card name is owned by the card kind (`catalog.profile`), not the
 identify result. See [`declaration-rom.md`](../../../../../reference/hardware/nubus/declaration-rom.md) and
 [`src/core/memory/vrom.c`](../../../../../../src/core/memory/vrom.c).
 
-## 5. Tests
+## 4. Object-model / shell surface
+
+The card is a NuBus card node, `machine.nubus.slot[N].card`. Its kind
+declares one advanced view, `engine` (label "Accelerator"):
+
+| Member | Meaning |
+|---|---|
+| `enabled` (read/write) | the acceleration gate; clear it to force the driver's software fallback, the oracle of §3.2 |
+| `mode`, `operand` | the latched CONTROL op byte and fill operand |
+| `fill_ops`, `fill_bytes`, `copy_ops`, `copy_bytes` | diagnostic counters |
+
+## 5. Checkpointing
+
+The card's block is the VRAM (a private allocation, not part of the RAM
+image), the plain-data prefix of `display_card_24ac_priv_t` up to its first
+host pointer, and the display head. The pointers, the slot base and the
+memory-map region bindings are left out: `card_init` re-registers them.
+Save and load walk one field list. After a load the scanout is re-derived
+from the restored width and format and the whole display is marked dirty.
+
+## 6. Testing
 
 | Test | Coverage |
 |---|---|
@@ -198,12 +231,14 @@ identify result. See [`declaration-rom.md`](../../../../../reference/hardware/nu
 | `tests/integration/iicx-24ac-direct-depths` | System 7.1, Monitors → Millions, then Thousands: each screen pixel-exact (the expanded-pattern fills at 32 and 16 bpp) |
 | `tests/integration/vrom-identify` | CRC identity + `card_id` / `compatible` |
 
-## 6. Provenance
+## 7. Known debts
 
-This page distils the reverse-engineering behind the model — register map,
-engine semantics, errata E7–E11 — so the load-bearing facts live in a tracked
-doc rather than in working notes; the model in
-[display_card_24ac.c](../../../../../../src/core/peripherals/nubus/cards/display_card_24ac.c)
-is the implementation those facts describe. The card's hardware reference
-([`display-card-24ac.md`](../../../../../reference/hardware/nubus/cards/display-card-24ac.md),
-section 5 for the errata) is the canonical statement of the same facts.
+- The CRTC timing file, the RAMDAC command register and the serial PLL are
+  accepted and logged, not modelled.
+
+## 8. See also
+
+- [display-card-24ac.md](../../../../../reference/hardware/nubus/cards/display-card-24ac.md) (reference): the card, and its errata (section 5).
+- [declaration-rom.md](../../../../../reference/hardware/nubus/declaration-rom.md) (reference): the vROM layout.
+- [display_card_8_24.md](display_card_8_24.md): the 8•24, which has no engine.
+- [video-overview.md](../../../../../reference/hardware/video-overview.md) (reference): which machine carries which video.

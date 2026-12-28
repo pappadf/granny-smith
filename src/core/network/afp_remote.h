@@ -48,12 +48,12 @@
 
 // Publish `uri` as the read-only volume `name` of the server `server`
 // (atalk_afp_server_add), cached in the host directory `cache_dir`
-// (created).  Returns the volume's slot in that server, or -1 with `err`.
+// (created).  Returns the volume's slot in that server, or a negative errno with `err`.
 int afp_remote_volume_add(const char *server, const char *name, const char *uri, const char *cache_dir, char *err,
                           size_t err_len);
 
 // A request's outcome: `status` 0 when `dest` holds the result, else
-// non-zero with `message` saying why.  -1 when no such request is pending.
+// non-zero with `message` saying why.  A negative errno when no such request is pending.
 int afp_remote_complete(uint32_t id, int status, const char *message);
 
 // The pending requests the page answers, by index from 0 (false past the

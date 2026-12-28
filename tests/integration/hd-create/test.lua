@@ -1,8 +1,8 @@
 -- Integration test: files.create and the drive models
 -- Exercises files.create(path, kind, size): a hard disk with model-aware size
 -- parsing, a floppy and a ProFile of their sizes, and the refusals.
--- Each create asserts success so a regression in size parsing fails
--- fast instead of being silently masked by a later passing call.
+-- Each create asserts success so a size-parsing failure fails fast instead
+-- of being silently masked by a later passing call.
 
 -- Test: hd models lists known drive models
 local _ = catalog.hd_models
@@ -51,7 +51,7 @@ assert(gs.try(function() return files.create(F"${vars.WORK_DIR}/what.img", "tape
 assert(gs.try(function() return files.create(F"${vars.WORK_DIR}/test_model.img", "hd", "HD20SC") end, false) == false, "an existing file was overwritten")
 assert(not gs.truthy(function() return files.path_exists(F"${vars.WORK_DIR}/hd800.img") end), "a refused create left a file")
 
--- A known ROM is no disk, whatever its size (S1018-26): the 512 KB IIci ROM
+-- A known ROM is no disk, whatever its size: the 512 KB IIci ROM
 -- passes the 400 KB floor, and identify names it instead.
 local iici = files.identify("../../data/roms/iici-368cadfe.rom")
 assert(iici.opens, "the IIci ROM opens as raw sectors")

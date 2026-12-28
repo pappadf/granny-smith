@@ -882,7 +882,7 @@ TEST(cpt_rle_escapes) {
 }
 
 // Compact Pro's LZH stage on its own, with no size: the format ends
-// mid-token (the last block's pad bits are read as a token, cpt.md § 6.7),
+// mid-token (the last block's pad bits are read as a token, compact-pro.md § 6.7),
 // so input that runs out inside a match is the end of the stream, not an
 // error.  Tables: literals 'A' and 'B' (codes 0, 1), match lengths 3 and 4,
 // offset symbols 0 and 1, each one bit long.  Tokens: 1 0 'A', 1 1 'B', then

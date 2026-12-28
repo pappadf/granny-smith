@@ -1,5 +1,5 @@
 -- Integration test: the image VFS and a file the emulator holds writable.
--- Such a file is browsed read-only through the disk's live view (#465);
+-- Such a file is browsed read-only through the disk's live view;
 -- what writes over it is refused.  The runner cd's into tests/integration/;
 -- WORK_DIR is absolute.  Paths used inside closures are built outside them:
 -- an F"" template sees its own function's locals, not the script's.
@@ -35,9 +35,8 @@ assert(not gs.ok(function() return files.cp(ro, fd) end), "a copy over an insert
 assert(checkpoint.save(F"${vars.WORK_DIR}/in.checkpoint"), "checkpoint save with the floppy in")
 
 -- Ejected, the floppy's file is released at once: the VFS serves the file
--- again and a file inside it copies out, resource fork and all.  The image
--- used to stay open until the machine went away ("cannot read resource fork
--- ... Resource busy").
+-- again and a file inside it copies out, resource fork and all (not "cannot
+-- read resource fork ... Resource busy").
 machine.floppy.drive[0].eject()
 assert(#files.list(F"${fd}/partition1") > 0, "an ejected floppy cannot be browsed")
 files.cp(F"${fd}/partition1/System Folder/Finder", F"${vars.WORK_DIR}/Finder")

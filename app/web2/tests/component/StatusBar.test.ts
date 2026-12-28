@@ -30,7 +30,7 @@ describe('StatusBar', () => {
     expect(container.querySelector('.gs-statusbar')).toBeNull();
   });
 
-  // E4-10 #13: an upload on Home showed "CP Predecoded" with no machine.
+  // An upload on Home shows no "CP Predecoded" with no machine.
   it('with no machine, an upload shows no checkpoint light and no CPU engine', () => {
     machine.engine = 'predecoded';
     startActivity('disk.img');
@@ -230,7 +230,7 @@ describe('StatusBar', () => {
     expect(layout.activeTab).toBe('machine');
   });
 
-  // E5-02: the AppleTalk ImageWriter names its documents apart from the
+  // The AppleTalk ImageWriter names its documents apart from the
   // serial printer's; its settings are its own node.
   it("right-click on the AppleTalk ImageWriter's document shows its own settings", async () => {
     machine.status = 'running';

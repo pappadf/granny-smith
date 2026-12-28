@@ -220,7 +220,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
     if (!r.ok) expect(r.full).toBeUndefined();
   });
 
-  // E1-11, E1-13: a disk a drive cannot read is refused with the reason,
+  // A disk a drive cannot read is refused with the reason,
   // never inserted for the Mac to spit out.
   function plus(): void {
     bridge.reply('machine.id', 'plus');
@@ -270,7 +270,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
     expect(await noDriveFor('rom', '/x.rom')).toBeNull();
   });
 
-  // E4-01: the running machine's ROM file (machine.config's root params).
+  // The running machine's ROM file (machine.config's root params).
   it("finds the running machine's ROM under a path", async () => {
     bridge.reply('machine.config', {
       class: 'machine',

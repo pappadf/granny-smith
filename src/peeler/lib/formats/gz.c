@@ -53,17 +53,17 @@ typedef struct {
 static int gz_parse_header(const uint8_t *p, size_t len, gz_header_t *h) {
     memset(h, 0, sizeof(*h));
     if (len < 10 || p[0] != GZ_ID1 || p[1] != GZ_ID2 || p[2] != GZ_CM_DEFLATE || (p[3] & GZ_FRESERVED))
-        return -1;
+        return -EINVAL;
     uint8_t flg = p[3];
     h->mtime = codec_le32(p + 4);
     size_t pos = 10;
     if (flg & GZ_FEXTRA) {
         if (len - pos < 2)
-            return -1;
+            return -EINVAL;
         size_t xlen = (size_t)(p[pos] | p[pos + 1] << 8);
         pos += 2;
         if (len - pos < xlen)
-            return -1;
+            return -EINVAL;
         // Subfields: SI1 SI2 LEN(2) data.  BGZF's is 'B' 'C' with 2 bytes.
         size_t x = pos, xend = pos + xlen;
         while (xend - x >= 4) {
@@ -83,7 +83,7 @@ static int gz_parse_header(const uint8_t *p, size_t len, gz_header_t *h) {
         while (pos < len && p[pos])
             pos++;
         if (pos >= len)
-            return -1;
+            return -EINVAL;
         size_t n = pos - start < sizeof(h->name) - 1 ? pos - start : sizeof(h->name) - 1;
         memcpy(h->name, p + start, n);
         h->name[n] = '\0';
@@ -93,12 +93,12 @@ static int gz_parse_header(const uint8_t *p, size_t len, gz_header_t *h) {
         while (pos < len && p[pos])
             pos++;
         if (pos >= len)
-            return -1;
+            return -EINVAL;
         pos++;
     }
     if (flg & GZ_FHCRC) {
         if (len - pos < 2)
-            return -1;
+            return -EINVAL;
         pos += 2;
     }
     h->header_len = pos;
@@ -139,7 +139,7 @@ static int bgzf_index(peel_archive_t *a, gz_priv_t *g, uint64_t *total) {
     size_t cap = 0;
     peel_reader_t rd;
     if (peel_reader_init(&rd, a->src) != 0)
-        return -1;
+        return -EINVAL;
     int rc = -1;
     while (coff < size) {
         const uint8_t *hdr = size - coff >= 28 ? peel_reader_at(&rd, coff, 18) : NULL;
@@ -176,14 +176,14 @@ static int gz_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
     gz_header_t h;
     if (gz_parse_header(p->head, p->head_len, &h) != 0) {
         *err = make_err("gzip: bad header");
-        return -1;
+        return -EINVAL;
     }
     gz_priv_t *g = calloc(1, sizeof(*g));
     peel_entry_t *e = g ? peel_archive_add(a) : NULL;
     if (!e) {
         free(g);
         *err = make_err("gzip: out of memory");
-        return -1;
+        return -ENOMEM;
     }
     a->priv = g;
     // The name: the one the header stores, else the file's own less ".gz".

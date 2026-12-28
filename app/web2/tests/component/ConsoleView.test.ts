@@ -192,7 +192,7 @@ describe('ConsoleView', () => {
     await waitFor(() => expect(clip).toEqual(['local a = 1']));
 
     await fireEvent.contextMenu(container.querySelector('.entry.text') as HTMLElement);
-    // An output line holds no command: nothing to copy as one (S1018-80).
+    // An output line holds no command: nothing to copy as one.
     expect(
       (await waitFor(() => findMenuItem('Copy as commands'))).getAttribute('aria-disabled'),
     ).toBe('true');

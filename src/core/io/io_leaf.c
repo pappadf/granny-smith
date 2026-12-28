@@ -10,6 +10,7 @@
 #include "job/job.h"
 #include "mailbox/mailbox.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +33,7 @@ char *io_leaf_opt_str(int argc, const value_t *argv, int at) {
 int io_leaf_report_progress(void *ctx, uint64_t done, uint64_t total) {
     (void)ctx;
     if (io_check_cancelled())
-        return -1;
+        return -EINVAL;
     io_report_progress(done, total);
     return 0;
 }

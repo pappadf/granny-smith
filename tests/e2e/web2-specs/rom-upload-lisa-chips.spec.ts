@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // web2 e2e: a Lisa / Macintosh XL boot ROM uploaded as its two byte-wide chip
-// dumps (#353).  Picked together through the Welcome "Load ROM..." picker the
+// dumps.  Picked together through the Welcome "Load ROM..." picker the
 // two 8 KB chips are interleaved, in whichever order verifies, and stored as
 // the one 16 KB ROM; a chip picked on its own is refused as half a ROM.
 // Before, each chip fell through to the permissive hard-disk probe and was

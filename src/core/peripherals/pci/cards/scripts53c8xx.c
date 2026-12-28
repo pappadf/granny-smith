@@ -238,9 +238,9 @@ static uint32_t fetch32(sym53c8xx_t *s, uint32_t phys) {
 // offset 16 in its MO4-MO0 table, and the part does Fast SCSI, so 100 ns --
 // SDTR period 25 -- is its floor.  Wide part.
 //
-// This used to echo whatever the initiator offered, unclamped.  AIX asks for
-// period 25 / offset 16, exactly the maximum, so the echo happened to be
-// right; an initiator asking for more would have been told yes.
+// The answer is clamped to that, never an echo of whatever the initiator
+// offered.  AIX asks for period 25 / offset 16, exactly the maximum; an
+// initiator asking for more is told what the part can do.
 static const scsi_msg_caps_t SYM_MSG_CAPS = {.min_period = 25, .max_offset = 16, .wide = true};
 
 static bool msgin_pending(const sym53c8xx_t *s) {
@@ -783,9 +783,8 @@ static void exec_read_write(sym53c8xx_t *s, uint32_t insn) {
     // mirrors ISTAT's SIGP and the read CLEARS it (LSI53C825A TM v3.1), which
     // the programming guide's own abort example relies on (`MOVE CTEST2 TO
     // SFBR ; clear sig_p bit`), and which the AIX and Mac OS dispatchers spend
-    // as `MOVE CTEST2 | 0x00 TO CTEST2`.  That one register used to be
-    // hand-copied here; every other side effect was simply absent, because the
-    // engine indexed s->reg[] straight.
+    // as `MOVE CTEST2 | 0x00 TO CTEST2`.  Indexing s->reg[] straight would
+    // miss that and every other side effect.
     //
     // SFBR is read raw: it is plain storage with no accessor case, and reading
     // it through one would be a no-op with an extra branch.
@@ -933,7 +932,7 @@ static void exec_transfer(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
 // nowhere, as on a bus where nobody claims the cycle.
 static int own_io_register(sym53c8xx_t *s, uint32_t addr) {
     if (!s->dev || !pci_cfg_bar_enabled(s->dev, 0))
-        return -1;
+        return -EINVAL;
     uint32_t base = pci_cfg_bar_base(s->dev, 0);
     uint32_t off = addr - base;
     return off < SYM825_REGS ? (int)off : -1;
@@ -1431,10 +1430,8 @@ void sym53c8xx_checkpoint_save(sym53c8xx_t *s, checkpoint_t *cp) {
         return;
     // One write for the whole plain-data region -- registers, SCRIPTS RAM, the
     // stacked interrupt causes, the message session, the sync/wide agreement,
-    // the DMA FIFO lanes and the parked-on-reselect flag.
-    //
-    // This used to name six members by hand and lost everything else.  See
-    // sym53c8xx.h for what sits below the line and why.
+    // the DMA FIFO lanes and the parked-on-reselect flag.  See sym53c8xx.h
+    // for what sits below the line and why.
     GS_ASSERTF(!s->running, "53C8xx saved with a SCRIPT running");
     checkpoint_save_prefix(cp, s, sym53c8xx_t);
 }

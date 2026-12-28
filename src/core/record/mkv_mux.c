@@ -35,6 +35,7 @@
 #include "mkv_mux.h"
 
 #include "mkv_ids.h"
+#include "vbuf.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -118,14 +119,10 @@ typedef struct {
 static int reserve(mkv_mux_t *m, size_t n) {
     if (m->len + n <= m->cap)
         return 0;
-    size_t cap = m->cap ? m->cap : MKV_BUFFER;
-    while (cap < m->len + n)
-        cap *= 2;
-    uint8_t *b = realloc(m->buf, cap);
+    uint8_t *b = gs_grow(m->buf, &m->cap, m->len + n, 1, MKV_BUFFER);
     if (!b)
         return m->err ? m->err : (m->err = -ENOMEM);
     m->buf = b;
-    m->cap = cap;
     return 0;
 }
 
@@ -370,14 +367,12 @@ static void open_cluster(mkv_mux_t *m, uint64_t ms, bool video_key) {
     m->cluster_ms = ms;
     if (video_key) {
         if (m->ncues == m->cues_cap) {
-            size_t cap = m->cues_cap ? m->cues_cap * 2 : 64;
-            mkv_cue_t *c = realloc(m->cues, cap * sizeof(*c));
+            mkv_cue_t *c = gs_grow(m->cues, &m->cues_cap, m->ncues + 1, sizeof(*c), 64);
             if (!c) {
                 m->err = m->err ? m->err : -ENOMEM;
                 return;
             }
             m->cues = c;
-            m->cues_cap = cap;
         }
         m->cues[m->ncues++] = (mkv_cue_t){ms, pos};
     }

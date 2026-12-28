@@ -169,7 +169,7 @@ bool debug_active(debug_t *debug);
 // it (the hook already ended the sprint after the accessing instruction).
 bool debug_take_watch_hit(debug_t *debug);
 
-// Check if prompt/status line is enabled (IMP-308)
+// Check if prompt/status line is enabled
 bool debug_prompt_enabled(void);
 
 // Set the default for prompt (used by --no-prompt CLI flag so that every

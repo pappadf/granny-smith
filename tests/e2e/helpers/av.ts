@@ -3,13 +3,13 @@
 
 // What the AV (Quadra 840AV) browser specs share: the fixtures, the fake
 // media device launch flags, booting the machine, reading the core and
-// driving the guest's GUI.  One copy of what used to be typed into each of
-// av-camera, av-microphone, av-sound-record and av-speech-recognition.
+// driving the guest's GUI, for av-camera, av-microphone, av-sound-record and
+// av-speech-recognition.
 //
 // Every read and every guest command goes through gsEvalInPage, not the
 // terminal: typing into the console on this machine (a 68040 and a DSP in
-// WASM, plus a live AudioWorklet on the main thread) lost characters and
-// raced heavy output, and a probe cost seconds.  The terminal is for specs
+// WASM, plus a live AudioWorklet on the main thread) loses characters and
+// races heavy output, and a probe costs seconds.  The terminal is for specs
 // that test the terminal.
 
 import { expect, type Page } from "@playwright/test";

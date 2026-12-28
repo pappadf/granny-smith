@@ -67,10 +67,8 @@ static const char *nbp_function_name(int function) {
 }
 
 // The wire packs function and tuple count into one byte, four bits each.
-// They were `int : 4` bit-fields here, which gcc and clang make signed: a count
-// of 8..15 read back as -8..-1, so an inbound packet with eight or more tuples
-// was dropped whole and a reply carrying exactly eight said "8" and carried
-// none.  The struct never touches the wire; plain bytes.
+// Not `int : 4` bit-fields, which gcc and clang make signed: a count of 8..15
+// would read back as -8..-1.  The struct never touches the wire; plain bytes.
 typedef struct {
     uint8_t function;
     uint8_t tuple_count;
@@ -145,24 +143,27 @@ bool atalk_nbp_entry_info(int index, atalk_nbp_info_t *out) {
     return true;
 }
 
+// What nbp_entry_index returns when the entry is not registered.
+#define NBP_ENTRY_NONE (-1)
+
 static int nbp_entry_index(const atalk_nbp_entry_t *entry) {
     if (!entry)
-        return -1;
+        return NBP_ENTRY_NONE;
     for (int i = 0; i < NBP_MAX_ENTRIES; i++) {
         if (&g_net.nbp_entries[i] == entry)
             return i;
     }
-    return -1;
+    return NBP_ENTRY_NONE;
 }
 
 // The UTF-8 field `src` as MacRoman in `dst` (NUL-terminated, for logging):
-// its length, or -1 when MacRoman cannot hold it or it does not fit.
+// its length, or a negative errno when MacRoman cannot hold it or it does not fit.
 static int nbp_copy_field(char *dst, size_t dst_cap, const char *src, bool allow_empty) {
     if (!dst || dst_cap == 0)
-        return -1;
+        return -EINVAL;
     int len = macroman_from_utf8(src ? src : "", (uint8_t *)dst, dst_cap - 1);
     if (len < 0 || (!allow_empty && len == 0))
-        return -1;
+        return -EINVAL;
     dst[len] = '\0';
     return len;
 }
@@ -172,7 +173,7 @@ int atalk_nbp_name_check(const char *what, const char *name, char *err, size_t e
     const char *n = name ? name : "";
     if (!*n) {
         snprintf(err, err_len, "%s is required", what);
-        return -1;
+        return -EINVAL;
     }
     int len = macroman_from_utf8(n, mac, sizeof(mac));
     if (len < 0) {
@@ -187,16 +188,16 @@ int atalk_nbp_name_check(const char *what, const char *name, char *err, size_t e
             if (macroman_from_utf8(one, &b, 1) != 1) {
                 snprintf(err, err_len, "%s '%s': '%s' cannot be written in MacRoman, the Mac's character set", what, n,
                          one);
-                return -1;
+                return -EINVAL;
             }
             p += strlen(one);
         }
         snprintf(err, err_len, "%s '%s' cannot be written in MacRoman", what, n);
-        return -1;
+        return -EINVAL;
     }
     if (len > ATALK_NBP_NAME_MAX) {
         snprintf(err, err_len, "%s max %d characters ('%s' is %d)", what, ATALK_NBP_NAME_MAX, n, len);
-        return -1;
+        return -EINVAL;
     }
     return 0;
 }
@@ -250,7 +251,7 @@ static bool nbp_entry_conflicts(const atalk_nbp_entry_t *candidate, int skip_ind
 
 static int nbp_populate_entry(atalk_nbp_entry_t *dst, const atalk_nbp_service_desc_t *desc) {
     if (!dst || !desc || !desc->object || !desc->type || desc->socket == 0)
-        return -1;
+        return -EINVAL;
     atalk_nbp_entry_t temp;
     memset(&temp, 0, sizeof(temp));
     temp.net = desc->net;
@@ -259,18 +260,18 @@ static int nbp_populate_entry(atalk_nbp_entry_t *dst, const atalk_nbp_service_de
 
     int obj_len = nbp_copy_field(temp.object, sizeof(temp.object), desc->object, false);
     if (obj_len < 0)
-        return -1;
+        return -EINVAL;
     temp.object_len = (uint8_t)obj_len;
 
     int type_len = nbp_copy_field(temp.type, sizeof(temp.type), desc->type, false);
     if (type_len < 0)
-        return -1;
+        return -EINVAL;
     temp.type_len = (uint8_t)type_len;
 
     const char *zone_src = (desc->zone && desc->zone[0]) ? desc->zone : "*";
     int zone_len = nbp_copy_field(temp.zone, sizeof(temp.zone), zone_src, false);
     if (zone_len < 0)
-        return -1;
+        return -EINVAL;
     temp.zone_len = (uint8_t)zone_len;
 
     *dst = temp;
@@ -279,7 +280,7 @@ static int nbp_populate_entry(atalk_nbp_entry_t *dst, const atalk_nbp_service_de
 
 static int nbp_register(const atalk_nbp_service_desc_t *desc, atalk_nbp_entry_t **out_entry) {
     if (!desc)
-        return -1;
+        return -EINVAL;
     int free_slot = -1;
     for (int i = 0; i < NBP_MAX_ENTRIES; i++) {
         if (!g_net.nbp_entries[i].in_use) {
@@ -290,18 +291,18 @@ static int nbp_register(const atalk_nbp_service_desc_t *desc, atalk_nbp_entry_t 
     if (free_slot < 0) {
         LOG(1, "NBP: registry full, cannot register '%s:%s'", desc->object ? desc->object : "",
             desc->type ? desc->type : "");
-        return -1;
+        return -ENOSPC;
     }
 
     atalk_nbp_entry_t candidate;
     if (nbp_populate_entry(&candidate, desc) != 0)
-        return -1;
+        return -EINVAL;
     candidate.enumerator = nbp_alloc_enumerator(candidate.socket);
     candidate.in_use = true;
 
     if (nbp_entry_conflicts(&candidate, -1)) {
         LOG(2, "NBP: name conflict for '%s:%s@%s'", candidate.object, candidate.type, candidate.zone);
-        return -1;
+        return -EINVAL;
     }
 
     g_net.nbp_entries[free_slot] = candidate;
@@ -316,11 +317,11 @@ static int nbp_register(const atalk_nbp_service_desc_t *desc, atalk_nbp_entry_t 
 static int nbp_update(atalk_nbp_entry_t *entry, const atalk_nbp_service_desc_t *desc) {
     int idx = nbp_entry_index(entry);
     if (idx < 0 || !desc)
-        return -1;
+        return -EINVAL;
 
     atalk_nbp_entry_t candidate;
     if (nbp_populate_entry(&candidate, desc) != 0)
-        return -1;
+        return -EINVAL;
     candidate.in_use = true;
     if (candidate.socket == g_net.nbp_entries[idx].socket)
         candidate.enumerator = g_net.nbp_entries[idx].enumerator;
@@ -328,7 +329,7 @@ static int nbp_update(atalk_nbp_entry_t *entry, const atalk_nbp_service_desc_t *
         candidate.enumerator = nbp_alloc_enumerator(candidate.socket);
 
     if (nbp_entry_conflicts(&candidate, idx))
-        return -1;
+        return -EINVAL;
 
     g_net.nbp_entries[idx] = candidate;
     return 0;
@@ -337,7 +338,7 @@ static int nbp_update(atalk_nbp_entry_t *entry, const atalk_nbp_service_desc_t *
 static int nbp_unregister(atalk_nbp_entry_t *entry) {
     int idx = nbp_entry_index(entry);
     if (idx < 0)
-        return -1;
+        return -EINVAL;
     if (!g_net.nbp_entries[idx].in_use)
         return 0;
     LOG(3, "NBP unregister: object='%s' type='%s'", g_net.nbp_entries[idx].object, g_net.nbp_entries[idx].type);
@@ -347,7 +348,7 @@ static int nbp_unregister(atalk_nbp_entry_t *entry) {
 
 int atalk_nbp_publish(atalk_nbp_entry_t **entry, const atalk_nbp_service_desc_t *desc) {
     if (!entry || !desc)
-        return -1;
+        return -EINVAL;
     return *entry ? nbp_update(*entry, desc) : nbp_register(desc, entry);
 }
 
@@ -661,9 +662,9 @@ static void nbp_deliver_lookup_reply(atalk_conn_t *c, uint8_t nbp_id, const nbp_
 int atalk_nbp_lookup(atalk_conn_t *c, const char *object, const char *type, const char *zone, uint8_t reply_socket,
                      atalk_nbp_reply_fn cb, void *ctx) {
     if (!object || !type || !cb || reply_socket == 0)
-        return -1;
+        return -EINVAL;
     if (!atalk_conn_live(c))
-        return -1;
+        return -EINVAL;
 
     // The pattern goes out in MacRoman, as every NBP name does: a UTF-8 "≈"
     // becomes the wildcard byte $C5.
@@ -673,7 +674,7 @@ int atalk_nbp_lookup(atalk_conn_t *c, const char *object, const char *type, cons
     int type_n = nbp_copy_field(type_mac, sizeof(type_mac), type, true);
     int zone_n = nbp_copy_field(zone_mac, sizeof(zone_mac), zone_str, true);
     if (obj_n < 0 || type_n < 0 || zone_n < 0)
-        return -1;
+        return -EINVAL;
     size_t obj_len = (size_t)obj_n, type_len = (size_t)type_n, zone_len = (size_t)zone_n;
 
     // The tuple of a lookup names where the replies should go, then the

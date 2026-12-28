@@ -49,6 +49,9 @@ struct afp_desktop {
 
 // --- icon store ------------------------------------------------------------
 
+// What icon_slot returns when no slot holds the entry.
+#define DT_SLOT_NONE (-1)
+
 // Slot index for (creator, type, icon_type), or -1.
 static long icon_slot(afp_desktop_t *dt, uint32_t creator, uint32_t file_type, uint8_t icon_type) {
     for (size_t i = 0; i < dt->icon_len; i++) {
@@ -58,7 +61,7 @@ static long icon_slot(afp_desktop_t *dt, uint32_t creator, uint32_t file_type, u
             dt->icons[i].v.icon_type == icon_type)
             return (long)i;
     }
-    return -1;
+    return DT_SLOT_NONE;
 }
 
 // The caller's view of a slot.  The bitmap pointer is set here, on every
@@ -181,7 +184,7 @@ static long appl_slot(afp_desktop_t *dt, uint32_t creator, uint32_t cnid) {
         if (dt->appls[i].v.creator == creator && dt->appls[i].v.cnid == cnid)
             return (long)i;
     }
-    return -1;
+    return DT_SLOT_NONE;
 }
 
 static int appl_apply(afp_desktop_t *dt, uint8_t op, uint32_t creator, uint32_t cnid, uint32_t tag) {

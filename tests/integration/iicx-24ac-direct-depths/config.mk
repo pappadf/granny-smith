@@ -1,5 +1,5 @@
 # Integration test: IIcx + Display Card 24AC (Apple ROM) at Thousands and
-# Millions (E5-10).
+# Millions.
 #
 # The cdev's expanded-pattern fills write CONTROL $01/$03/$07 (the pattern
 # row's length in longs minus one) and select a row of 8, 16 or 32 bytes (8

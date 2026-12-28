@@ -56,7 +56,7 @@ assert(not gs.ok(function() shell.run("machine.cpu.pc 5") end), "an attribute ta
 assert(not gs.ok(function() shell.run("machine.debug.breakpoints.add space=physical 0x10") end),
     "a positional argument after a named one fails")
 
--- Register widths are unsigned (E3-03): the whole range is writable, and a
+-- Register widths are unsigned: the whole range is writable, and a
 -- value too wide is refused rather than truncated.
 local sr0 = machine.cpu.sr
 shell.run("machine.cpu.sr = 0xa71f")
@@ -111,7 +111,7 @@ assert(not shell.needs_continuation("y = = 1"), "a syntax error is not a continu
 
 -- === Blocks (a paste) ============================================================
 
--- Several command lines run in turn, as typed (E3-01); the terminal's own
+-- Several command lines run in turn, as typed; the terminal's own
 -- "Copy as commands" output is such a block.
 shell.run("machine.cpu.d5 = 5\nmachine.cpu.d6 = 6\n\nmachine.cpu.d7 = machine.cpu.d5 + machine.cpu.d6")
 assert(machine.cpu.d5 == 5 and machine.cpu.d6 == 6 and machine.cpu.d7 == 11, "a block of command lines runs line by line")
@@ -130,7 +130,7 @@ assert(shell.needs_continuation("machine.cpu.d0\nfor i = 1, 3 do"), "a block who
 assert(not shell.needs_continuation("machine.cpu.d0\nobjects machine"), "a block of command lines is whole")
 
 -- A root method the library also has as a global takes argument words when
--- the line is no Lua (E3-02); a Lua call still is one.
+-- the line is no Lua; a Lua call still is one.
 assert(gs.classify("echo hello world") == "command", "echo with words is a command line")
 assert(gs.classify('echo "a b" c') == "command", "echo with a quoted word and a bare one")
 assert(not shell.needs_continuation('echo "a b" c'), "echo with words does not continue")

@@ -1,4 +1,4 @@
-# ADB: the ST-transition filter that used to live in four machine files.  See test.c.
+# ADB: the transceiver's ST-transition filter.  See test.c.
 
 TEST_NAME    := adb
 TEST_SRCS    := test.c

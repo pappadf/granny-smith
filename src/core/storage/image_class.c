@@ -19,6 +19,7 @@
 #include "system.h"
 #include "system_internal.h"
 #include "value.h"
+#include "vbuf.h"
 #include "io/io_leaf.h"
 
 #include <stddef.h>
@@ -52,14 +53,12 @@ static void image_obj_release(struct image *img) {
         if (s_released[i] == img)
             return; // two objects named one image: closed once
     if (s_n_released == s_cap_released) {
-        int cap = s_cap_released ? s_cap_released * 2 : 8;
-        struct image **p = realloc(s_released, (size_t)cap * sizeof *p);
+        struct image **p = gs_grow(s_released, &s_cap_released, (size_t)s_n_released + 1, sizeof *p, 8);
         if (!p) {
             image_close(img); // closed now rather than leaked
             return;
         }
         s_released = p;
-        s_cap_released = cap;
     }
     s_released[s_n_released++] = img;
 }
@@ -219,12 +218,10 @@ void image_bay_register(struct object *bay, const image_node_t *node) {
     if (!bay || bay_find(bay))
         return;
     if (s_n_bays == s_cap_bays) {
-        int cap = s_cap_bays ? s_cap_bays * 2 : 16;
-        bay_rec_t *p = realloc(s_bays, (size_t)cap * sizeof *p);
+        bay_rec_t *p = gs_grow(s_bays, &s_cap_bays, (size_t)s_n_bays + 1, sizeof *p, 16);
         if (!p)
             return;
         s_bays = p;
-        s_cap_bays = cap;
     }
     s_bays[s_n_bays++] = (bay_rec_t){.bay = bay, .node = node};
 }

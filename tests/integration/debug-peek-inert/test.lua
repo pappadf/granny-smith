@@ -1,4 +1,4 @@
--- Debugger reads are side-effect-free (#159).  See config.mk.
+-- Debugger reads are side-effect-free.  See config.mk.
 
 -- --- VIA: reading ORA clears CA1 (the Plus's VBL flag); a peek must not. ----
 -- The Plus VIA: base $EFE1FE, register select on A9-A12; IFR is register 13,

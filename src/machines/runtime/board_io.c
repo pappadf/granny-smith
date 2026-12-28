@@ -77,11 +77,9 @@ static inline bool io_row_hits(const board_io_t *io, const board_io_range_t *r, 
 //
 // Two separate cuts at the same waste:
 //
-//  - The page index. A byte access used to walk the table from row 0 every
-//    time.  Measured over a full suite-iici run: 322,597,183 byte accesses
-//    at an average of 3.91 rows each.  page_first_row[] jumps straight to
-//    the first row that can contain the offset, so the walk starts where it
-//    would otherwise have arrived.
+//  - The page index. page_first_row[] jumps straight to the first row that
+//    can contain the offset, so a byte access does not walk the table from
+//    row 0 (a full suite-iici run makes 322,597,183 byte accesses).
 //  - The hint. A 16- or 32-bit access decodes once up front and hands the
 //    row to each byte instead of decoding two or four times over.  Worth
 //    1.8% of the steps on its own (1,260,931,726 -> 1,238,726,246 on the

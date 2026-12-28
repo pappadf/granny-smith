@@ -21,7 +21,7 @@ local scsi_identify_ok
 --                   driver under its emulator, as it does Apple's
 --   pm7500-753      the Power Mac 7500 (TNT family)
 --   pm6100-xpt-lock the 6100 again, with the bit Mac OS 9.0's driver loader
---                   sets in the ROM SCSI Manager's globals (issue #250) set
+--                   sets in the ROM SCSI Manager's globals set
 --                   mid-boot: the driver's SCSIAction path still boots to the
 --                   Finder, where the original polled API would get
 --                   scSequenceErr on every call
@@ -222,7 +222,7 @@ end
 -- CD-ROM), ORs bit 1 into byte $48 of the XPT globals (SCSIGlobals + $1B4)
 -- and never clears it.  The 6100 ROM's original-API emulation uses that bit
 -- as its call-in-progress lock, so from then on every SCSIGet returns
--- scSequenceErr (issue #250).  Set it the same way once the driver is in (at
+-- scSequenceErr.  Set it the same way once the driver is in (at
 -- 300M; System 7.5.3 replaces the ROM's XPT a little later) and boot on: the
 -- SCSIAction path never touches the lock.
 local function row_pm6100_xpt_lock()
@@ -277,10 +277,10 @@ end
 -- ---- plus-605-fd -------------------------------------------------------------------
 -- The Plus boots the 6.0.5 floppy; the wrapped volume is not the startup disk,
 -- so its driver posts the disk-inserted event from accRun once the system is
--- up, and the Finder mounts it.  That Control call's exit used to store the
--- result through A0 after the announce loop had left the event code (diskEvt,
--- 7) there: a word write to $17, an address error on the 68000 -- "Sorry, a
--- system error occurred. ID = 02" on every such boot.
+-- up, and the Finder mounts it.  That Control call's exit must not store the
+-- result through A0 after the announce loop has left the event code (diskEvt,
+-- 7) there: a word write to $17 is an address error on the 68000 -- "Sorry,
+-- a system error occurred. ID = 02".
 local function row_plus_605_fd()
     machine.boot{model = "plus", ram = 4096, rom = ROM_PLUS}
     find{role = 'rtc'}[1].time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop

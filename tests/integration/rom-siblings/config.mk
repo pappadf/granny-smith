@@ -1,5 +1,5 @@
 # Integration test: a script's machine.boot rom=<other directory> offers that
-# directory's card ROMs (#187).
+# directory's card ROMs.
 #
 # Headless offers the *.vrom / *.prom files beside the ROM it was started
 # with.  A later machine.boot from a script did not repeat the walk for the

@@ -357,11 +357,9 @@ static void encode_track(uint8_t *dst, size_t trk_length, int track, int side, c
         int sector = interleave[track >> 4][i];
         GS_ASSERT(sector != -1);
 
-        // The 12 GCR tag bytes carry the HFS/MFS scavenger metadata.  This path
-        // used to synthesise zeros ("just assume an empty tag for now"), so a
-        // DiskCopy 4.2 image with tags lost them on any read through the
-        // IWM/SWIM path -- and the same image behaved differently on a IIci and
-        // a 7100, which does round-trip them.
+        // The 12 GCR tag bytes carry the HFS/MFS scavenger metadata, so a
+        // DiskCopy 4.2 image with tags keeps them through the IWM/SWIM path,
+        // as it does on a 7100's SWIM3.
         uint8_t tag[12];
         memset(tag, 0, sizeof tag);
         if (tags)
@@ -668,9 +666,9 @@ uint8_t *iwm_track_data(floppy_drive_t *drive, image_t *img, int sel, struct sch
     if (!img)
         return NULL;
     // MFM media is not GCR — reject it so the ROM falls through to the ISM
-    // (SWIM) read path.  This used to test `== image_fd_hd`, so a 720K disk
-    // (which once classified as a hard disk) was GCR-encoded from
-    // MFM-laid-out bytes and handed to the IWM as if it were an 800K disk.
+    // (SWIM) read path.  The test is on the format, not the HD class: a 720K
+    // disk is MFM too, and GCR-encoding its MFM-laid-out bytes would hand the
+    // IWM an 800K disk that is not one.
     if (image_layout_is_mfm(image_layout(img)))
         return NULL;
     GS_ASSERT(drive->track < NUM_TRACKS);
@@ -800,9 +798,9 @@ const uint8_t *iwm_track_data_peek(const floppy_drive_t *drive, image_t *img, in
 // Every byte this walks is whatever the guest wrote into the track buffer
 // through the IWM/SWIM data register, so NOTHING here may assert: GS_ASSERT
 // prints and pauses the scheduler and then CONTINUES, so a guest that writes a
-// plausible header with a bad checksum used to halt the emulator from inside a
-// flush; and under GS_FAST the asserts vanish entirely and corrupt nibbles were
-// written to the user's disk image as data.  A byte that is no codeword is
+// plausible header with a bad checksum would halt the emulator from inside a
+// flush; and under GS_FAST the asserts vanish entirely and corrupt nibbles
+// would be written to the user's disk image as data.  A byte that is no codeword is
 // refused in the data field as in the header (gcr_sector_from_disk): it can
 // leave the checksum intact, so the checksum alone does not catch it.
 //
@@ -1119,8 +1117,7 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
                     continue;
                 disk_write_data(img, off, sec[k].data, 512);
                 // The 12 GCR tag bytes carry HFS/MFS scavenger metadata; SWIM3
-                // round-trips them and this path used to decode them into a
-                // local and throw them away.
+                // round-trips them, and so does this path.
                 disk_write_tag(img, off / 512u, sec[k].tag, sizeof sec[k].tag);
                 LOG_OBJ(NULL, 5, "Drive %d: Write sector track=%d side=%d sector=%d", drive_index, tr, side, k);
             }

@@ -23,14 +23,14 @@
 // STAGING (see stageUpload): the write goes through the emulator's own
 // filesystem, on the emulator thread: the page copies each chunk into the
 // core's transfer window and files.xfer_write puts it in the file
-// (bus/xfer.ts).  The page never touches the filesystem itself.  It used to
-// call Module.FS, which under WasmFS runs on the page's thread and busy-waits
-// for WasmFS's OPFS thread -- jank on Chrome, and a deadlock on Safari, where
-// WebKit serves that thread's OPFS requests through the busy page thread.
-// Writing staging with the page's own navigator.storage failed too: Safari's
-// OPFS rejects main-thread createWritable() with "UnknownError", and on
-// Chromium the emulator's WasmFS can't see an out-of-band OPFS write, so the
-// follow-up files.cp strands the file in /opfs/upload.  The file is sliced
+// (bus/xfer.ts).  The page never touches the filesystem itself: Module.FS
+// under WasmFS runs on the page's thread and busy-waits for WasmFS's OPFS
+// thread -- jank on Chrome, and a deadlock on Safari, where WebKit serves
+// that thread's OPFS requests through the busy page thread.  Nor does it
+// write staging with its own navigator.storage: Safari's OPFS rejects
+// main-thread createWritable() with "UnknownError", and on Chromium the
+// emulator's WasmFS can't see an out-of-band OPFS write, so a follow-up
+// files.cp would strand the file in /opfs/upload.  The file is sliced
 // and written chunk by chunk, so uploads of any size (including hundreds-of-MB
 // CD-ROMs) never buffer the whole file.  This mirrors how move/delete route
 // through the worker (files.mv/files.rm).
@@ -242,8 +242,8 @@ export async function acceptFiles(
     return [];
   }
   const single = files.length === 1;
-  // A drop onto a running machine stores only what it has a drive for
-  // (E1-13): a disk it can never use is refused, with the reason.
+  // A drop onto a running machine stores only what it has a drive for:
+  // a disk it can never use is refused, with the reason.
   const live =
     (opts.autoBootOnRom ?? true) && (machine.status === 'running' || machine.status === 'paused');
   const admit: Admit | undefined = live ? noDriveFor : undefined;
@@ -293,7 +293,7 @@ export async function acceptFiles(
   });
   if (!single) {
     const { msg, severity } = dropSummary(names, outcomes);
-    // Wrapped, so every reason shows (S1018-66); each file that was not
+    // Wrapped, so every reason shows; each file that was not
     // stored, and why, goes to the terminal too, where it stays.
     showNotification(msg, severity, undefined, { wrap: true });
     outcomes.forEach((o, i) => {
@@ -377,8 +377,7 @@ async function actOnStored(
 
 // Several files dropped on one Images section: each is stored as that
 // category (acceptFilesAsCategory), a Lisa ROM's two chips as one ROM, and
-// only the first stored goes into the machine.  A drop used to store the
-// first file and ignore the rest without a word.  True when any was stored.
+// only the first stored goes into the machine.  True when any was stored.
 export async function acceptFilesIntoCategory(
   files: File[],
   category: MediaTypeId,
@@ -441,8 +440,7 @@ export async function acceptFilesAsCategory(
       const out = await importDiskFile(file, category, autoMount);
       if (out !== undefined) return out;
     }
-    // A gzip is unpacked and what it holds stored, as a drop does: a
-    // floppy's .gz used to be stored as it was, while Load ROM unpacked it.
+    // A gzip is unpacked and what it holds stored, as a drop and Load ROM do.
     if (await isGzipFile(file)) {
       const out = await importGzipAs(file, category);
       if (out !== undefined) {
@@ -620,7 +618,7 @@ export async function processDataTransfer(dt: DataTransfer): Promise<void> {
     for (const f of dt.files) files.push(f);
   }
   // On the New Machine form a dropped ROM is stored and selected there, not
-  // booted at once with the form thrown away (E1-18); dropped on Home it
+  // booted at once with the form thrown away; dropped on Home it
   // still boots its machine.
   const onForm =
     layout.welcomeSlide === 'configuration' &&
@@ -713,7 +711,7 @@ async function probeStaged(
   // unpacked.  A disk image in a single-file wrapper (a MacBinary NDIF) is
   // no archive of media but the disk itself, which the core reads through
   // the wrapper: it is stored as it is, as a hard disk, as the hard-disk
-  // section's Load image stores it (#437).  Searching its volume for media
+  // section's Load image stores it.  Searching its volume for media
   // inside found none, and took minutes on a large disk.
   const id = await identifyFile(gsEval, path).catch(() => null);
   if (id?.archive && !isWrappedDisk(id))
@@ -770,7 +768,7 @@ async function probeArchive(
     // A refusal names the member it is about.
     if (!outcome.stored) return { ...outcome, reason: `holds '${base}', which ${outcome.reason}` };
     // A ROM set is commonly one archive: every ROM in it is stored, not the
-    // first alone (E1-02).
+    // first alone.
     if (outcome.category === 'rom') {
       const more = await moreRoms(members.slice(i + 1), stated);
       if (more.length) return { ...outcome, member: base, more };
@@ -828,7 +826,7 @@ async function persist(
   // as a UDIF, however it arrived (docs/user/disks-and-images.md §2.1): a
   // member of an archive, a gzip or MacBinary file added to a section, a
   // file under the size the streamed import takes.  One rule for every way
-  // in; it used to depend on the size of the file as uploaded.
+  // in, not the size of the file as uploaded.
   const compact = await compactTarget(sourcePath, descriptor.id);
   if (compact) {
     return persistCompact(sourcePath, originalName, descriptor, opts);
@@ -844,8 +842,7 @@ async function persist(
   // Through files.mkdir, NOT the main-thread opfs.mkdirP: the copy below runs
   // on the worker, and a main-thread OPFS mutation is not reliably visible
   // to the worker's WasmFS (the same asymmetry that forces staging onto the
-  // worker — see stageUpload). Creating it on one side and copying on the
-  // other is exactly the bug this is fixing.
+  // worker — see stageUpload), so it is created on the side that copies.
   await gsEval('files.mkdir', [targetDir]);
   // The same file stored already, under whatever name, is the one kept (a
   // content-named ROM uploaded again, a floppy loaded under another name):
@@ -868,7 +865,7 @@ async function persist(
     // A member copied out of a Mac archive brings its resource fork and
     // Finder info along as an AppleDouble "._" sidecar (files.cp).  Only a
     // disk image can need one (an NDIF's block map is in its resource fork);
-    // beside a ROM or a floppy it is no medium, and is not kept (S1018-51).
+    // beside a ROM or a floppy it is no medium, and is not kept.
     const sidecar = adSidecarPath(finalPath);
     if (
       inArchive &&
@@ -898,7 +895,7 @@ async function persist(
   // "it landed in OPFS". The card's human display name is shown later in the
   // config dialog (sourced from catalog.profile), so we don't duplicate that
   // knowledge here; the id is the identification signal.
-  // Said as what it is, not by the card's internal id (E1-23).
+  // Said as what it is, not by the card's internal id.
   const cardId = info?.cardId as string | undefined;
   const cardFor = descriptor.id === 'prom' ? 'a PCI card ROM' : 'a video card ROM';
   const shown = cardId ? `${originalName} (${cardFor})` : originalName;
@@ -1170,7 +1167,7 @@ async function maybeBootFromRom(romPath: string): Promise<boolean> {
   // and "boot" it.
   const booted = await gsEval('machine.boot', { model, rom: romPath });
   if (booted !== true) {
-    // In the UI's words; the core's text goes to the terminal (E1-23).
+    // In the UI's words; the core's text goes to the terminal.
     const name = await modelName(model);
     routePrintLine(`machine.boot refused: ${gsErrorText(booted)}`);
     showNotification(
@@ -1192,7 +1189,7 @@ async function maybeBootFromRom(romPath: string): Promise<boolean> {
 }
 
 // A checkpoint opened from a file carries its ROM (Save State, Create
-// Checkpoint), so it runs in a browser that holds none (E4-12).  Store that
+// Checkpoint), so it runs in a browser that holds none.  Store that
 // ROM like a loaded one when this browser does not have it, so the Images
 // tab, New Machine and Recent can use it.  Its autosaves carry the ROM
 // whether or not this works.  Returns the ROM's name when it was stored
@@ -1220,16 +1217,15 @@ export function carriedRomText(rom: string | null): string {
 
 async function loadCheckpointFile(file: File): Promise<void> {
   // Staged like any upload, a chunk at a time, in the scratch area, and
-  // deleted once loaded.  It used to be read whole into memory and written
-  // to the memory-backed /tmp, where it stayed for the session.
+  // deleted once loaded, not read whole into memory and left in the
+  // memory-backed /tmp.
   const staged = scratchPath(sanitizeName(file.name) || 'checkpoint');
   let res: true | string;
   try {
     if (!(await streamToOpfs(staged, file))) {
       // Copying it into the browser's storage failed -- in practice a full
-      // quota (a big Save State is hundreds of MB).  This used to say the
-      // emulator was "not ready", which sent people looking in the wrong
-      // place.
+      // quota (a big Save State is hundreds of MB), so the message says
+      // that, not that the emulator is "not ready".
       showNotification(
         `Could not copy ${file.name} into the browser's storage — is there enough free space? (Images and Checkpoints panels)`,
         'error',

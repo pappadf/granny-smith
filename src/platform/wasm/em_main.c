@@ -78,7 +78,7 @@
 static void em_assertion_callback(const char *kind, const char *expr, const char *file, int line, const char *func);
 
 // The always-present AppleShare volume.  The path literal lives here, in the
-// platform layer, because core never fabricates or interprets a path (PR #69);
+// platform layer, because core never fabricates or interprets a path;
 // the AppleTalk network publishes it once, at startup
 // (system_set_default_share), for every machine that plugs in.
 // Under OPFS the directory — and the AppleDouble sidecars the AFP server
@@ -103,7 +103,7 @@ static bool machine_running(void) {
 
 // The host keys held down, and the keys they were delivered as (host_keys.c:
 // one path for every machine, by ADB raw keycode).
-static host_keys_t g_host_keys;
+static host_keys_t s_host_keys;
 
 // Where host key transitions go: the machine's own keyboard, through its
 // machine (a Mac's ADB or M0110A, a Lisa's COPS).  0 = taken, <0 = refused.
@@ -115,7 +115,7 @@ static int host_key_sink(int adb_code, bool down) {
 // elsewhere, so let go of everything now -- except Caps Lock, which the web
 // frontend owns (app/web2 lib/capslock.ts).
 static void host_release_all(void) {
-    host_keys_release_all(&g_host_keys, host_key_sink);
+    host_keys_release_all(&s_host_keys, host_key_sink);
     if (mouse_button_down) {
         mouse_button_down = false;
         system_input_mouse_button(false, "relative");
@@ -132,9 +132,8 @@ static EM_BOOL key_down_cb(int, const EmscriptenKeyboardEvent *, void *);
 static EM_BOOL key_up_cb(int, const EmscriptenKeyboardEvent *, void *);
 
 // Pointer-lock deltas, on every machine through the machine's relative
-// operation (the Mac's hardware deltas, the Lisa's COPS reports).  This used
-// to call the Mac-only system_mouse_update and special-case the Lisa by model
-// id.
+// operation (the Mac's hardware deltas, the Lisa's COPS reports), with no
+// special case by model id.
 static void emulator_mouse_move(int dx, int dy) {
     if (!pointer_locked || (!dx && !dy))
         return;
@@ -204,10 +203,9 @@ static EM_BOOL mouse_move_cb(int type, const EmscriptenMouseEvent *e, void *ud) 
 // Keyboard: one path for every machine
 // ============================================================================
 //
-// DOM code -> ADB raw keycode (host_keys.c) -> the machine's keyboard.  There
-// used to be a second table, DOM -> Lisa COPS bytes, chosen by model id, and
-// only that path kept a held-key set, so a Mac whose key-up the browser kept
-// (an accelerator, a focus change) was left with the key down.
+// DOM code -> ADB raw keycode (host_keys.c) -> the machine's keyboard, with
+// one held-key set, so a key-up the browser keeps (an accelerator, a focus
+// change) does not leave a key down on any machine.
 
 // Key down callback
 static EM_BOOL key_down_cb(int type, const EmscriptenKeyboardEvent *e, void *ud) {
@@ -236,8 +234,8 @@ static EM_BOOL key_down_cb(int type, const EmscriptenKeyboardEvent *e, void *ud)
     // the emulator pthread, so Emscripten never acts on it with
     // preventDefault().  While the screen has the keyboard, the browser's
     // defaults are suppressed on the main thread instead (app/web2
-    // lib/screenKeys.ts, #352), whether the machine took the key or not.
-    return host_keys_down(&g_host_keys, k, e->repeat != 0, host_key_sink) ? EM_TRUE : EM_FALSE;
+    // lib/screenKeys.ts), whether the machine took the key or not.
+    return host_keys_down(&s_host_keys, k, e->repeat != 0, host_key_sink) ? EM_TRUE : EM_FALSE;
 }
 
 // Key up callback
@@ -250,7 +248,7 @@ static EM_BOOL key_up_cb(int type, const EmscriptenKeyboardEvent *e, void *ud) {
     int k = host_keymap_dom_to_adb(e->code);
     if (k < 0 || k == 0x39)
         return EM_FALSE;
-    return host_keys_up(&g_host_keys, k, host_key_sink) ? EM_TRUE : EM_FALSE;
+    return host_keys_up(&s_host_keys, k, host_key_sink) ? EM_TRUE : EM_FALSE;
 }
 
 // Setup pointer lock callbacks
@@ -290,7 +288,7 @@ static bool checkpoint_auto_enabled = true; // Can be disabled for tests
 // The running machine has more RAM than CHECKPOINT_LARGE_RAM_BYTES: its
 // automatic checkpoints are off until checkpoint.auto is set true.  Each
 // autosave of such a machine would copy and write all its memory every
-// 15 s (E7-09).  Settled when a machine attaches.
+// 15 s.  Settled when a machine attaches.
 static bool checkpoint_auto_large_off = false;
 
 // Whether automatic checkpoints are on for the running machine.
@@ -321,7 +319,7 @@ host_pacing_t *platform_pacing(void) {
 // host time the run loop has taken since (run_ms), and the scheduler's sleep
 // meter then: MIPS is instructions per host second the CPU spent awake -- the
 // host's rate, beside the speed figure that says how the machine compares
-// with the original (docs/internals/core/scheduler/scheduler.md §10.6) -- so
+// with the original (docs/internals/core/scheduler/scheduler.md §3.8.6) -- so
 // a guest that dozes most of the window (Mac OS X idling at the desktop)
 // still shows the rate the host runs it at while it runs.
 static uint64_t last_instr = 0;
@@ -371,8 +369,7 @@ static void perf_window_stats(const double *samples, int n, double *max_out, dou
 //
 // With -sPROXY_TO_PTHREAD, main() and the main loop run on a worker pthread
 // that owns every piece of emulator state.  An exported function called from
-// the page would run on the browser main thread, racing that pthread (this
-// went wrong once: a regression, 2026-05-02, told in web.md).  So JS -> C
+// the page would run on the browser main thread, racing that pthread.  So JS -> C
 // goes only through the mailbox below: the page writes a request record and
 // wakes the worker, whose shell_poll() (from em_main_tick, and the idle wait
 // on a stopped machine) drains the ring and writes each result into the
@@ -383,15 +380,15 @@ static void perf_window_stats(const double *samples, int n, double *max_out, dou
 // constructor, before main() and before the page can see it, so the MAGIC
 // and VERSION words are valid from the first read.  READY stays 0 until
 // main() has run core_init/system_init.
-static mailbox_t g_mailbox;
-static uint8_t g_mailbox_region[GS_MBX_ALIGN + GS_MBX_CTRL_WORDS * 4u + GS_MBX_REQ_BYTES + GS_MBX_EVT_BYTES];
+static mailbox_t s_mailbox;
+static uint8_t s_mailbox_region[GS_MBX_ALIGN + GS_MBX_CTRL_WORDS * 4u + GS_MBX_REQ_BYTES + GS_MBX_EVT_BYTES];
 
 __attribute__((constructor)) static void mailbox_construct(void) {
-    if (!mailbox_init(&g_mailbox, g_mailbox_region, GS_MBX_REQ_BYTES, GS_MBX_EVT_BYTES, object_eval))
+    if (!mailbox_init(&s_mailbox, s_mailbox_region, GS_MBX_REQ_BYTES, GS_MBX_EVT_BYTES, object_eval))
         abort();
     // Answers to the page carry what the leaf printed (out.h); the
     // terminal shows it with the result.
-    mailbox_set_capture_output(&g_mailbox, true);
+    mailbox_set_capture_output(&s_mailbox, true);
 }
 
 // The emulator thread's breadcrumbs (breadcrumb.h): the page reads them
@@ -401,17 +398,17 @@ EMSCRIPTEN_KEEPALIVE uint32_t get_breadcrumbs(void) {
 }
 
 EMSCRIPTEN_KEEPALIVE uint32_t *get_mailbox(void) {
-    return (uint32_t *)g_mailbox.ctrl;
+    return (uint32_t *)s_mailbox.ctrl;
 }
 
 // Core events (event.h) go out as records on the event ring.
 void event_emit(event_kind_t kind, const char *json) {
     uint32_t k = kind == GS_EVENT_STATE ? GS_MBX_EVT_STATE : kind == GS_EVENT_LOG ? GS_MBX_EVT_LOG : GS_MBX_EVT_NOTIFY;
-    mailbox_emit(&g_mailbox, k, json);
+    mailbox_emit(&s_mailbox, k, json);
 }
 
 uint32_t platform_current_client(void) {
-    return mailbox_current_client(&g_mailbox);
+    return mailbox_current_client(&s_mailbox);
 }
 
 // A bare `machine.scheduler.run` typed in the browser's terminal returns at once
@@ -455,22 +452,22 @@ static double mailbox_now_us(void) {
 
 // A checkpoint.load or .save of a machine with a disk is one synchronous
 // request that can run for many seconds; the page's stall watchdog would
-// take that for a dead core (#238).  Every block it reads or writes bumps
+// take that for a dead core.  Every block it reads or writes bumps
 // the heartbeat, so a slow but healthy request keeps proving it is alive.
 void checkpoint_busy_heartbeat(void) {
-    mailbox_heartbeat(&g_mailbox);
+    mailbox_heartbeat(&s_mailbox);
 }
 
 // A GPU wait on the emulator thread (platform_hooks.h,
 // platform_gpu_keepalive): the core is busy, not dead.
 void platform_gpu_keepalive(void) {
-    mailbox_heartbeat(&g_mailbox);
+    mailbox_heartbeat(&s_mailbox);
 }
 
 int shell_poll(void) {
-    int n = mailbox_drain(&g_mailbox, GS_MAILBOX_DRAIN_US, mailbox_now_us);
+    int n = mailbox_drain(&s_mailbox, GS_MAILBOX_DRAIN_US, mailbox_now_us);
     if (n > 0)
-        platform_wake(&g_mailbox.ctrl[GS_MBX_C_EVT_HEAD]);
+        platform_wake(&s_mailbox.ctrl[GS_MBX_C_EVT_HEAD]);
     return n;
 }
 
@@ -481,14 +478,14 @@ static int mailbox_idle_wait(void) {
     double t0 = emscripten_get_now();
     int served = 0;
     while (emscripten_get_now() - t0 < GS_MAILBOX_IDLE_MS) {
-        if (mailbox_has_requests(&g_mailbox)) {
+        if (mailbox_has_requests(&s_mailbox)) {
             served += shell_poll();
             continue;
         }
-        uint32_t seen = mbx_load(g_mailbox.ctrl, GS_MBX_C_REQ_HEAD);
-        platform_wait(&g_mailbox.ctrl[GS_MBX_C_REQ_HEAD], seen, GS_MAILBOX_IDLE_SLICE_MS);
+        uint32_t seen = mbx_load(s_mailbox.ctrl, GS_MBX_C_REQ_HEAD);
+        platform_wait(&s_mailbox.ctrl[GS_MBX_C_REQ_HEAD], seen, GS_MAILBOX_IDLE_SLICE_MS);
         emscripten_current_thread_process_queued_calls();
-        mailbox_heartbeat(&g_mailbox);
+        mailbox_heartbeat(&s_mailbox);
     }
     return served;
 }
@@ -506,7 +503,7 @@ static void em_main_tick(void) {
 
     // Calculate performance metrics every PERF_UPDATE_INTERVAL ticks and
     // push them to the UI (MIPS from instr_count deltas —
-    // without this, nothing in web2 would reveal a throughput regression).
+    // without this, nothing in web2 would reveal a throughput drop).
     if (tick_counter % PERF_UPDATE_INTERVAL == 0) {
         double current_time = emscripten_get_now();
         uint64_t instr_now = cpu_instr_count();
@@ -611,7 +608,7 @@ static void em_main_tick(void) {
     // nothing.
     // Re-fetch the scheduler: the request may have booted or restarted the
     // machine, freeing the one fetched above.
-    mailbox_heartbeat(&g_mailbox);
+    mailbox_heartbeat(&s_mailbox);
     // The machine watch: the periodic status line and the stuck detectors
     crumb_enter(CRUMB_WATCH);
     watch_poll(emscripten_get_now());
@@ -644,7 +641,7 @@ static void em_main_tick(void) {
 
     // The run state and the floppy drives are the core's to announce now
     // (mode_started / mode_ended from the scheduler, floppy from the
-    // controller): nothing is diffed here any more.
+    // controller): nothing is diffed here.
 
     // The HD / FD / CD activity lights (a drive_activity event) on a
     // state edge only: the counters are sampled here, once per tick, and
@@ -724,7 +721,7 @@ static void em_timed_tick(void) {
     tick_poll_ms_current = 0;
     em_main_tick();
     // The count of log lines the console missed, once the ring has room
-    mailbox_flush_print_drops(&g_mailbox);
+    mailbox_flush_print_drops(&s_mailbox);
     int slot = tick_counter % PERF_UPDATE_INTERVAL;
     tick_wall_ms[slot] = emscripten_get_now() - t0;
     tick_poll_ms[slot] = tick_poll_ms_current;
@@ -735,14 +732,14 @@ static void em_timed_tick(void) {
 // waits while the ring is full (mailbox_emit_record)
 static bool em_log_wire_write(const void *msg, size_t len, void *user) {
     (void)user;
-    return mailbox_emit_record(&g_mailbox, msg, (uint32_t)len);
+    return mailbox_emit_record(&s_mailbox, msg, (uint32_t)len);
 }
 
 // The stdout copy of a log line (its category has stdout on), for the
 // Terminal console.  On stdout each line would be one postMessage from this
 // pthread to the page, unbounded: a verbose category at Max speed queued
-// them faster than the page could take them and hung it for good
-// (S1018-04).  The event ring is bounded and drops what the page cannot
+// them faster than the page could take them and hung it for good.
+// The event ring is bounded and drops what the page cannot
 // keep up with -- counted, and said in the console as "N log lines
 // dropped" (mailbox_emit_print), never silently.
 static void js_log_stdout_sink(const char *line, void *user) {
@@ -752,7 +749,7 @@ static void js_log_stdout_sink(const char *line, void *user) {
     char *json = event_json_text("print", "line", line);
     if (!json)
         return;
-    mailbox_emit_print(&g_mailbox, json);
+    mailbox_emit_print(&s_mailbox, json);
     free(json);
 }
 
@@ -937,14 +934,14 @@ static void download_done(bool ok, double ms, const char *error, void *ud) {
 }
 
 // Starts the download job; consumes `d`.  0 when the job runs (the
-// deferral answers), else -1 (no worker: a chunk can never be acked while
+// deferral answers), else a negative errno (no worker: a chunk can never be acked while
 // this thread holds the buffer).
 static int download_start(download_job_t *d) {
     d->buf = (uint8_t *)malloc(GS_DL_CHUNK);
     if (!d->buf) {
         printf("download: out of memory\n");
         download_free(d);
-        return -1;
+        return -ENOMEM;
     }
     d->token = mailbox_result_defer();
     d->req_id = mailbox_result_request_id(d->token);
@@ -968,7 +965,7 @@ static int download_start(download_job_t *d) {
     else
         printf("download: the I/O worker is not running; cannot hand '%s' to the page\n", d->name);
     download_free(d);
-    return -1;
+    return -EINVAL;
 }
 
 // `s` JSON-escaped into `out` (the body of a string literal), or "" when it
@@ -981,17 +978,17 @@ static void json_field(char *out, size_t cap, const char *s) {
 
 // Hand a copy of `len` bytes to the page as the download `name`, with `meta`
 // (JSON members after the name, or "") -- the one path under the printer
-// sinks.  0, or -1 when out of memory or the download could not start.
+// sinks.  0, or a negative errno when out of memory or the download could not start.
 static int download_bytes(const char *name, const char *meta, const void *data, size_t len) {
     download_job_t *d = (download_job_t *)calloc(1, sizeof(*d));
     if (!d)
-        return -1;
+        return -ENOMEM;
     snprintf(d->name, sizeof d->name, "%s", name);
     snprintf(d->meta, sizeof d->meta, "%s", meta ? meta : "");
     d->bytes = (uint8_t *)malloc(len ? len : 1);
     if (!d->bytes) {
         free(d);
-        return -1;
+        return -ENOMEM;
     }
     memcpy(d->bytes, data, len);
     d->bytes_len = len;
@@ -1040,11 +1037,11 @@ void printer_sink_status(const char *printer, const char *status) {
 int platform_download(const char *path) {
     download_job_t *d = (download_job_t *)calloc(1, sizeof(*d));
     if (!d)
-        return -1;
+        return -ENOMEM;
     d->path = strdup(path);
     if (!d->path) {
         free(d);
-        return -1;
+        return -ENOMEM;
     }
     // The download's name is the last path component.  A path ending in '/'
     // leaves it empty, and the page names such a download "download.bin"
@@ -1062,11 +1059,11 @@ int platform_download(const char *path) {
 //   /opfs/checkpoints/<machine_id>-<created>/state.checkpoint.tmp  (in-flight)
 // One file per machine; tmp+rename is the atomic swap.
 
-static bool g_background_handlers_installed = false;
+static bool s_background_handlers_installed = false;
 
 // Request background checkpoint (with rate limiting).  Honours checkpoint.auto
 // like the tick loop does: with automatic saving off, hiding the tab must not
-// write a checkpoint either (#148).  Explicit checkpoint.save is unaffected.
+// write a checkpoint either.  Explicit checkpoint.save is unaffected.
 static void maybe_request_background_checkpoint(const char *reason, bool rate_limit) {
     if (!checkpoint_auto_on())
         return;
@@ -1077,7 +1074,7 @@ static void maybe_request_background_checkpoint(const char *reason, bool rate_li
 }
 
 // A recording this page suspended when it was hidden, to resume when shown.
-static bool g_recording_hidden = false;
+static bool s_recording_hidden = false;
 
 // The page is hidden (or closing): a recording's file is finalised now, so
 // it is whole if the page never comes back.  Shown again: the recording
@@ -1088,15 +1085,15 @@ static void recorder_visibility(bool hidden) {
     if (hidden) {
         if (recorder_active() && !recorder_suspended()) {
             if (recorder_suspend(err, sizeof err) == 0)
-                g_recording_hidden = true;
+                s_recording_hidden = true;
             else
                 printf("[recorder] finalising on hide failed: %s\n", err);
         }
         return;
     }
-    if (!g_recording_hidden)
+    if (!s_recording_hidden)
         return;
-    g_recording_hidden = false;
+    s_recording_hidden = false;
     if (recorder_suspended() && recorder_resume(err, sizeof err) < 0)
         printf("[recorder] resuming failed: %s\n", err);
 }
@@ -1126,13 +1123,13 @@ static EM_BOOL background_visibility_callback(int eventType, const EmscriptenVis
 // mid-tick.  Blocking the main thread instead, waiting for the worker, could
 // stall the save itself: the worker's tick is driven by requestAnimationFrame.
 static void install_background_checkpoint_handlers(void) {
-    if (g_background_handlers_installed)
+    if (s_background_handlers_installed)
         return;
     // Registered from this pthread: Emscripten installs the DOM listener on
     // the main thread and proxies each event back here (as with the input
     // callbacks in setup_pointer_lock).
     emscripten_set_visibilitychange_callback(NULL, EM_FALSE, background_visibility_callback);
-    g_background_handlers_installed = true;
+    s_background_handlers_installed = true;
 }
 
 // The web app's scratch area (app/web2 lib/opfsPaths.ts SCRATCH_DIR): every
@@ -1147,7 +1144,7 @@ static void install_background_checkpoint_handlers(void) {
 
 // Whether /opfs is the browser's storage (main() sets it false when it had
 // to fall back to memory).
-static bool g_storage_persistent = true;
+static bool s_storage_persistent = true;
 
 // ============================================================================
 // Exported Runtime Query Functions (for tests and diagnostics)
@@ -1174,13 +1171,13 @@ int main(void) {
     if (!opfs || wasmfs_create_directory("/opfs", 0777, opfs) != 0) {
         fprintf(stderr, "OPFS backend not available, trying once more\n");
         opfs = wasmfs_create_opfs_backend();
-        g_storage_persistent = opfs && wasmfs_create_directory("/opfs", 0777, opfs) == 0;
+        s_storage_persistent = opfs && wasmfs_create_directory("/opfs", 0777, opfs) == 0;
     }
-    if (!g_storage_persistent) {
+    if (!s_storage_persistent) {
         // No OPFS (a private window, storage blocked): /opfs on memory, so
         // the page still works, but nothing it writes survives a reload.  The
-        // page reads files.persistent and says so for as long as it is open:
-        // empty folders here used to look like every stored file was lost.
+        // page reads files.persistent and says so for as long as it is open,
+        // so empty folders do not look like every stored file was lost.
         fprintf(stderr, "OPFS unavailable: /opfs is memory-backed, nothing will persist\n");
         backend_t fallback = wasmfs_create_memory_backend();
         if (!fallback || wasmfs_create_directory("/opfs", 0777, fallback) != 0)
@@ -1225,8 +1222,7 @@ int main(void) {
 
     // The page passes no command line: a machine is made by machine.boot and
     // the pacing is scheduler.mode, both over the bridge like everything
-    // else.  (--model and --speed used to be parsed here; nothing passed
-    // them, and ?speed= documented as reaching --speed never did.)
+    // else.
     // A core that did not come up must not open the mailbox: abort, which
     // the page reports as a dead core (Module.onAbort).
     if (core_init() != 0) {
@@ -1246,7 +1242,7 @@ int main(void) {
     // READY so requests issued during the boot window don't dispatch
     // against the empty default root class. The notify wakes any JS
     // thread parked in Atomics.waitAsync on that word.
-    mailbox_set_ready(&g_mailbox);
+    mailbox_set_ready(&s_mailbox);
 
     // The I/O worker: the checkpoint's write and rename run there, not in
     // the tick (io/io_worker.h).  Same reason to create it now.
@@ -1286,12 +1282,12 @@ static void em_assertion_callback(const char *kind, const char *expr, const char
 
 // files.persistent: false once main() fell back to a memory-backed /opfs.
 bool platform_storage_persistent(void) {
-    return g_storage_persistent;
+    return s_storage_persistent;
 }
 
 // Only OPFS outlives the page: a quick checkpoint names a ROM kept there.
 bool platform_path_persists(const char *path) {
-    return g_storage_persistent && path && strncmp(path, "/opfs/", 6) == 0;
+    return s_storage_persistent && path && strncmp(path, "/opfs/", 6) == 0;
 }
 
 // Background auto-checkpoint accessors — override the weak defaults in

@@ -23,7 +23,7 @@
 struct object;
 typedef struct ppc_session ppc_session_t;
 
-// === Constants (ppc_appleevents.md §2, §4) ==================================
+// === Constants (ppc_appleevents.md §2, §3.2) ==================================
 
 #define PPC_NBP_TYPE      "PPCToolBox"
 #define PPC_HOST_SOCKET   130 // our connection-listening socket
@@ -131,7 +131,10 @@ int atalk_ppc_browse(ppc_link_t *link, char *err, size_t err_len);
 
 int atalk_ppc_port_count(const ppc_link_t *link);
 bool atalk_ppc_port_info(const ppc_link_t *link, int index, ppc_port_info_t *out);
-int atalk_ppc_port_find(const ppc_link_t *link, const char *name); // index, or -1
+// What atalk_ppc_port_find returns when no port has the name.
+#define PPC_PORT_NONE (-1)
+
+int atalk_ppc_port_find(const ppc_link_t *link, const char *name); // index, or PPC_PORT_NONE
 bool atalk_ppc_browse_in_flight(const ppc_link_t *link);
 
 // === Sessions ===============================================================

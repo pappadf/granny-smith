@@ -119,7 +119,7 @@ static bool add_option(slot_opts_t *e, const char *key, const char *value, const
     return true;
 }
 
-// Parse one slot number: decimal, or hex as $A / 0xA.  -1 on garbage.  A
+// Parse one slot number: decimal, or hex as $A / 0xA.  A negative errno on garbage.  A
 // leading zero is decimal ("09" is 9), never octal.
 static int parse_slot_number(const char *s) {
     char *end = NULL;
@@ -130,10 +130,10 @@ static int parse_slot_number(const char *s) {
     else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
         digits = s + 2, base = 16;
     if (!isxdigit((unsigned char)*digits))
-        return -1;
+        return -EINVAL;
     long v = strtol(digits, &end, base);
     if (!end || *end != '\0' || v <= 0 || v > 255) // a digit is there: isxdigit above
-        return -1;
+        return -EINVAL;
     return (int)v;
 }
 

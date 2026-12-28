@@ -31,7 +31,7 @@ describe('DisplayToolbar', () => {
     expect(disabled.length).toBeGreaterThanOrEqual(7);
   });
 
-  // E2-06: at a limit, its zoom button did nothing but stayed enabled.
+  // At a limit, its zoom button is disabled rather than doing nothing.
   it.each([
     [50, true, false],
     [100, false, false],
@@ -73,7 +73,7 @@ describe('DisplayToolbar', () => {
     expect(resumeEmulator).toHaveBeenCalledTimes(1);
   });
 
-  // E2-06: once a zoom was chosen there was no way back to the fit.
+  // Once a zoom is chosen there is a way back to the fit.
   it('Fit returns to the automatic fit after a chosen zoom', async () => {
     machine.status = 'running';
     try {
@@ -152,7 +152,7 @@ describe('DisplayToolbar', () => {
     closeContextMenu();
   });
 
-  // S1018-69: a bar too narrow for its tools moves whole groups, right to
+  // A bar too narrow for its tools moves whole groups, right to
   // left, into the "More" menu.  The layout is faked: a 400 px bar whose
   // last group ends where the visible groups' widths add up to.
   it('a narrow bar moves the groups that do not fit into the More menu', async () => {

@@ -264,7 +264,7 @@ TEST(test_lua_chunks) {
 }
 
 // Deeply nested indices are bounded, not recursed into until the stack runs
-// out (DBGG-004)
+// out
 TEST(test_deep_nesting_is_bounded) {
     build_tree();
     size_t n = 20000;

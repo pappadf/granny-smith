@@ -195,7 +195,7 @@
     }
     const mounted = isMounted(entry);
     // A running machine's hard disk stays in, and its ROM stays where it is:
-    // greyed, with the reason (E4-07, E4-01).
+    // greyed, with the reason.
     const live = machine.status === 'running' || machine.status === 'paused';
     const pinnedDisk = live && cat === 'hd' && mounted;
     const pinnedRom = cat === 'rom' && live && (await romInUseUnder([entry.path])) !== null;
@@ -287,7 +287,7 @@
     }
     // A floppy in a running (or paused) machine is one the Mac has mounted:
     // pulling it out here loses what the Mac has not yet written to it, and
-    // the Mac goes on showing it (S1018-03).  Asked first.
+    // the Mac goes on showing it.  Asked first.
     if (cat === 'fd' && (machine.status === 'running' || machine.status === 'paused')) {
       // A Lisa (its segment MMU) is no Mac, and has no ⌘E.
       const lisa = machine.mmuKind === 'lisa_segment';

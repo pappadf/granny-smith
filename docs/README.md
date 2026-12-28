@@ -19,7 +19,7 @@ lives under [`user/`](user/).
 | `reference/hardware/` | reference (A) | cross-machine chips and buses |
 | `reference/machines/` | reference (A/B) | one subtree per machine family: family doc, machine docs, device docs |
 | `reference/protocols/` | reference (B) | wire protocols: AppleTalk, PAP, LaserWriter, AFP |
-| `reference/formats/` | reference (B) | file and image formats: DiskCopy 4.2, NDIF, UDIF, QCOW2, MOOF, Mac ROM, Mac PRAM; the recorder's ZMBV, FLAC and Matroska |
+| `reference/formats/` | reference (B) | file and image formats: DiskCopy 4.2, NDIF, UDIF, QCOW2, MOOF, Mac ROM, Mac PRAM, AppleSingle/AppleDouble, InstaCompOne; the archive formats peeler reads (StuffIt and its methods, Compact Pro, BinHex, MacBinary); the recorder's ZMBV, FLAC and Matroska |
 | `reference/os/` | reference (B) | guest operating systems: A/UX, BeOS, Copland, MkLinux, Windows NT, Xenix |
 | `articles/` | long-form | curated publication-quality write-ups |
 | `notes/` | logs | dated investigation logs, frozen once written |
@@ -93,6 +93,9 @@ omitted when there is nothing to cite); R6 does not apply.
   with it attach as they are, the format is named after that emulator (the
   LisaEm ProFile image is the case today). Say that compatibility is the only <!-- lint-allow: LisaEm -->
   reason it is named, and mark each line with a `lint-allow` annotation.
+  *Exception — codecs:* a codec page may name, in one sentence marked
+  `lint-allow`, the program a format comes from (ZMBV and DOSBox are the <!-- lint-allow: DOSBox -->
+  case today), but never points into that program's source tree.
 - **R2 — Never name or reference leaked Apple source code.** It may inform <!-- lint-allow: leaked -->
   reverse engineering, but a doc must never point a reader at it, quote it,
   or use its internal identifiers as citations. Cite observable evidence:
@@ -148,8 +151,18 @@ Enforcement: R1/R2 have a denylist lint in CI
 ([`scripts/check-doc-rules.py`](../scripts/check-doc-rules.py)) that fails
 on new violations — for R2 it also refuses Apple source-file names and
 phrasing that points at Apple source, in docs and in C/assembly comments; no
-`lint-allow` can suppress those; R5's cheap structure is linted on stubs today and rides
-doc-by-doc as existing pages are normalized; R6 is a review-time bar.
+`lint-allow` can suppress those. R5's structure is linted on every page
+outside `notes/`, by the same script: one H1; every `##` numbered, lettered
+(`## Appendix A.`), `## Contents` or `## References`; every `###`
+compound-numbered under its section; `## References` last; and, under
+`reference/`, a numbered Open questions section and `## References`. A
+directory's `README.md` index needs only the H1. Pages not yet normalized
+are listed in the script's baseline, which only shrinks. The same script
+holds every page under `internals/core/` and `internals/codec/` to the
+subsystem design doc template below: the paragraph before the first `##`
+names the owning `src/` files, and the numbered sections are the
+template's eight, in order (a title may add a suffix after its keyword,
+and `and` may stand for `&`). R6 is a review-time bar.
 
 ## Document templates
 
@@ -191,9 +204,23 @@ real specimen · 5. Open questions · Appendix A (optional) · References.
 5. Checkpointing · 6. Testing · 7. Known debts · 8. See also. Hardware
 facts are cited from `reference/`, not restated.
 
-**Machine-family docs** (`internals/machines/`) come in three shapes — family
-family, machine leaf, chip model — see the existing pages under
-[internals/machines/](internals/machines) for the pattern.
+**Machine-family docs** (`internals/machines/`) come in three shapes:
+
+- **Family page** (`<family>/<family>.md`) and **chip-model page**
+  (`<family>/<chip>.md`, also `ppc/` and `runtime/` pages): first paragraph
+  names the owning `src/` files and the reference pages; then the
+  subsystem design doc's eight sections, by those titles: 1. Responsibilities
+  & design · 2. Key types & files · 3. Behaviour/algorithms ·
+  4. Object-model / shell surface · 5. Checkpointing · 6. Testing · 7. Known
+  debts · 8. See also. A section with nothing to say keeps its heading and
+  says so in one line, so section numbers stay stable.
+- **Machine leaf** (`<family>/<machine>.md`, one machine profile): first
+  paragraph names the profile file and the reference pages; then
+  1. Profile · 2. Deltas from the family model · 3. Testing · 4. See also.
+  A leaf holds only what differs from its family page.
+
+Hardware facts are cited from `reference/`, not restated. A References
+section is optional; when present it is the unnumbered last section.
 
 **User guide** (`user/`): task-oriented, numbered steps over prose,
 imperative mood; must stay true with no source checkout present — the
@@ -220,8 +247,14 @@ carries:
 
 Stubs are exempt from R6 (they claim nothing) but pass R1/R2/R5. The stub
 marker is removed only in the PR that fills the page — which is where the
-R6 audit happens; if the bar is not genuinely met yet, the page stays a
-partial stub and says so.
+R6 audit happens.
+
+A page with sourced content that does not yet meet R6 is **partial**: it
+carries, as its first body line, a banner starting `> **Partial** —` that
+says what is missing, then the marker `<!-- gs-doc-status: partial -->`; its sections
+hold sourced content under R1–R5, and its Open questions list the gaps.
+The lint keys off the marker as it does for stubs. The marker is removed
+when the page meets R6.
 
 ## Contributing a document
 

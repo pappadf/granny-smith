@@ -10,7 +10,7 @@ const { storageHealth } = await import('@/state/storageHealth.svelte');
 const { toasts, _resetForTests } = await import('@/state/toasts.svelte');
 const StorageWarning = (await import('@/components/common/StorageWarning.svelte')).default;
 
-// S1018-01: when the worker could not open the browser's storage it puts
+// When the worker could not open the browser's storage it puts
 // /opfs on memory.  The page must say so at once, and keep saying so, before
 // the user adds anything that would then be lost.
 describe('storage that will not persist', () => {

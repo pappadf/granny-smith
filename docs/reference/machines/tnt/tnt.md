@@ -524,13 +524,13 @@ file and behaviour. Every part number in this table comes from the ROM's device 
 | Bandit 1 — PCI host bridge | 343S1126 | `bandit@F2000000`, alias `pci1` | $F2000000 | [bandit.md](bandit.md) |
 | Bandit 2 — PCI host bridge (9500 only) | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
 | Chaos — display-bus (VCI) bridge | 343S1155 | `chaos@F0000000`, alias `vci0` | $F0000000 | [bandit.md](bandit.md) §3.10 |
-| Control — display controller | 343S1154 | `control` | VCI device 11; BARs assigned by firmware (registers `$94000000`, VRAM `$90000000`) | [bandit.md](bandit.md) §3.10 |
-| RaDACal — RAMDAC / video timing | — | in the Control node | Grand Central `+$1B000` (`$F301B000`) | [grand-central.md](grand-central.md) §2.5; [bandit.md](bandit.md) §3.10 |
+| Control — display controller | 343S1154 | `control` | VCI device 11; BARs assigned by firmware (registers `$94000000`, VRAM `$90000000`) | [control.md](control.md) |
+| RaDACal — RAMDAC / video timing | — | in the Control node | Grand Central `+$1B000` (`$F301B000`) | [control.md](control.md) §2.2 |
 | Plan B — video-input DBDMA engine | 343S1138 | `planb`, `device_type "video-in"` | — | [dbdma.md](dbdma.md) §1.2 |
 | Sixty6 — RGB-to-YUV convolver | 343S1168 | `sixty6` | Grand Central +$1C000 | — (AV, §6.2) |
 | Grand Central — I/O controller, interrupt collector, DBDMA host | 343S1125 | `gc`, `device_type "dbdma"` | $F3000000 | [grand-central.md](grand-central.md) |
 | Curio — MACE Ethernet + 53C94 SCSI + ESCC serial | — | `mace`, `53c94`, `escc` | Grand Central +$11000/+$10000/+$13000 | [grand-central.md](grand-central.md) §2.5 |
-| MESH — fast internal SCSI | 343S1146 | `mesh`, alias `scsi-int` | Grand Central +$18000 | [grand-central.md](grand-central.md) §2.5 |
+| MESH — fast internal SCSI | 343S1146 | `mesh`, alias `scsi-int` | Grand Central +$18000 | [mesh.md](../../hardware/scsi/mesh.md) (stub); [grand-central.md](grand-central.md) §2.5 |
 | AWACS — audio codec and control registers | — | `awacs` | Grand Central +$14000 | [grand-central.md](grand-central.md) §2.5; codec law: [AWACS](../pdm/awacs.md) |
 | SWIM III — floppy controller | — | `swim3` | Grand Central +$15000 | [grand-central.md](grand-central.md) §2.5 |
 | Cuda — microcontroller (ADB, PRAM, RTC, soft power) | — | `via-cuda` | Grand Central +$16000 (VIA1 transport) | [grand-central.md](grand-central.md) §2.5 |
@@ -805,6 +805,73 @@ Catalyst one (Apple's 1997 developer note lists the 7500/100 as its previous mod
 identity is the one software-visible difference: BoxID bit 15 strapped low, which the System's
 startup identification patch turns into BoxFlag $67, Gestalt 109 ([pm7300.md](pm7300.md) §1).
 
+### 6.6 The 1997 generation
+
+What is true of all four 1997 machines, or of the 8600 and 9600 pair, is stated here once; the
+machine pages hold their deltas and cite these subsections.
+
+**Memory: the 1997 DIMM rules.**
+
+The banking law is the 1995 boards' ([pm7500.md](pm7500.md) §3.2, [pm8500.md](pm8500.md) §2.3,
+[pm9500.md](pm9500.md) §3.2; [hammerhead.md](hammerhead.md) §2.10, §3.2). The 1997 note restates
+the interface and adds rules of its own:
+
+- **The DIMM itself is unchanged.** "The method of RAM expansion in the new models is essentially the same as in their earlier counterparts: 168-pin, 8-byte DIMMs as defined in the JEDEC MO-161 specification" [12] §"RAM DIMM Modifications" p. 18.
+- **EDO devices are accepted — and neutralized.** "The RAM expansion DIMMs in the new computers can use either extended data out (EDO) or fast page mode (FPM) DRAM devices. The computer always operates the devices in fast page mode" [12] p. 18. An EDO DIMM is electrically tolerated but buys no speed: the controller's access discipline stays the 7500's FPM timing, with its 70 ns-or-faster device law and load limits ([pm7500.md](pm7500.md) §3.2).
+- **Power on the slots is 5 V only.** "As in the previous Power Macintosh models, only 5-V power is available on the RAM DIMM slots. Devices that require 3.3-V power cannot be used" [12] p. 18 note.
+- **The 1.1-inch height limit applies.** The taller-DIMM allowance of this generation is an enclosure feature, not a platform one: "The new tower enclosure for the Power Macintosh 8600 and 9600 accommodates RAM DIMMs of 1.1 and 1.255 inches in height. Other Power Macintosh computers accommodate only DIMMs with the 1.1-inch height" [12] p. 18. The 7300 and 7600 take the 1.1-inch module only; the 8600 and 9600's tower takes both heights (§6.6, "The tower enclosure").
+
+**The second-level cache as shipped.**
+
+The L2 architecture is Hammerhead's — write-back, direct-mapped, allocate on read or write, synchronous-burst-SRAM data store, size sensed electrically through the module connector's `CachePrsnt` and `CacheSize(1:0)` pins rather than configured (§2.3; [pm7500.md](pm7500.md) §3.3; [hammerhead.md](hammerhead.md) §2.8–§2.9). The generation-level facts the 1997 note adds: "All the new models include a second-level (L2) cache", with a claimed "performance improvement of up to 40% over machines without such a cache" [12] §"Second-Level Cache" p. 4 — where the 7500 left the factory with the module absent and the 8500 with 256 KB installed, every 1997 configuration ships one (§2.3). On the 7300, 7600 and 8600 "the L2 cache in the other models consists of a 256 KB DIMM installed in a slot" [12] p. 4; the 9600's is 512 KB soldered to the logic board ([pm9600.md](pm9600.md) §3.3).
+
+**The PowerPC 604e.**
+
+"All the new models use the PowerPC 604e microprocessor. The PowerPC 604e is a version of the
+PowerPC 604 with the following enhancements: on-chip data and instruction caches of 32 KB each;
+processor clock speed up to 5 times the bus clock speed" [12] §"PowerPC 604e Microprocessor" p. 3.
+
+The manual's inventory of the part, for the properties that matter here [13] §1.2 p. 1-2:
+
+- **Caches**: separate 32 KB instruction and data caches, four-way set associative, 32-byte blocks, physically indexed, with line-fill buffer forwarding and three copy-back write buffers — double the 601's unified 32 KB cache.
+- **The PVR**: version number 9, revision level from `$0100` [13] §"Processor Version Register" p. 2-6 — against the 601's version 1 and the 604's 4 [13] Appendix C p. C-3.
+- **`HID1`** (SPR 1009): bits 0–3 read back the current `PLL_CFG` value [13] §2.1.2.4 p. 2-12 — software can read the card's clock configuration out of the CPU.
+- **Split voltage planes**: 2.5 V core and 3.3 V I/O, with the design rule "for replacement compatibility, 604/604e designs should provide both 2.5-V and 3.3-V planes and the ability to connect those two planes together and disable the 2.5-V plane for operation with a 604" [13] §1.1 p. 1-8 — the electrical shape of the card's upgrade obligation; whether this card implements the dual-plane rule is not documented, that it must accept the platform's cards is the contract (§2.2).
+
+**Sound: the codec the 1997 firmware reports.**
+
+The 1997 firmware publishes the same codec the 1995 firmware did: the only codec string anywhere in the byte-identical Open Firmware image is AWACS, so on a machine booted from this ROM "no driver takes a Screamer path … even if the board carries the register-compatible superset part" (§6.5) — the firmware-visible fact; whether the boards carry AWACS or Screamer silicon is open (§7). The one 1997-updated audio component is `.DAVAudio`, the AV audio component of the six changed Toolbox resources (§6.5; [5]) — a driver delta on the DAV-facing audio path, not a codec identification. The sample-rate family, the DBDMA channels and the codec register surface are the family's ([grand-central.md](grand-central.md) §2.5, §3.7; [dbdma.md](dbdma.md) §1.4).
+
+**The 1997 ROM's change list.**
+
+The ROM's Apple-documented change list for the generation is four behaviours [12] §"Changes in the ROM" p. 16:
+
+- "The SCSI Manager has been revised to correct a problem with the asynchronous receive-acknowledge signal in the SCSI controller";
+- "The default value of the hard disk time-out has been increased from 25 to 31 seconds";
+- "The software now sets the guarded bit in the MMU for cache-inhibited address space" — the Apple-documented counterpart of the configuration-record change the ROM comparison observes (§3.5, §6.5), and the one a guest can see: a page-table walk on a 1997 machine finds every I/O mapping cache-inhibited **and** Guarded, where a 1995 machine's are cache-inhibited only;
+- "The ROM has been modified to fix bugs that affected multiprocessor operation" — a fix in the MP-capable kernel every 1997 machine carries; only the 9600/200MP exercises it.
+
+The system software that ships with the generation: "The Mac OS for the new models is a modified version of System 7.5.5 with a new enabler" [12] §"System Software" p. 16 — and "the new enabler also supports the earlier counterparts of these computers, including the Power Macintosh 7500" [12] p. 18, the one software statement that spans the 7500/7600 pair in both directions.
+
+---
+
+**The tower enclosure (8600 and 9600).**
+
+"The new tower enclosure is used for the Power Macintosh 8600 and 9600 computers" [12] §"Appearance of the New Tower Enclosure" p. 8. The note's own summary of what the new enclosure buys [12] §"New Tower Enclosure" p. 8:
+
+- more space for internal storage devices — seven device spaces ([pm8600.md](pm8600.md) §4.3)
+- a larger power supply, 390 W total [12] §"Larger Power Supply" p. 12
+- easier access: the whole left side panel unlatches and lifts off [12] §"Removable Side Panel" p. 13, and the power supply and disk drives — the components that obstructed the DIMM slots on the 8500 and 9500 — tilt out on a hinged subchassis [12] §"Hinged Subchassis" p. 14
+- a locking feature: a rear tab engages the side panel's latch, held locked by a security cable or padlock through its hole [12] §"Locking Feature" p. 15
+- space for larger-size DIMMs — the 1.255-inch MO-161 height, the 8600 and 9600 only (§6.6, "Memory")
+
+The dimensions [12] Table 1-5 p. 10:
+
+| | Height | Width | Depth |
+|---|---|---|---|
+| millimeters | 429 | 224 | 440 |
+| inches | 17.3 [sic; 429 mm is 16.9 in] | 8.8 | 17.3 |
+
 ## 7. Open questions
 
 1. **Where `AAPL,7200` comes from.** No ROM image in evidence — 1995 or 1997 — contains the
@@ -943,3 +1010,10 @@ startup identification patch turns into BoxFlag $67, Gestalt 109 ([pm7300.md](pm
     `drivers/scsi/mesh.h` (the 50 MHz clock assumption); `drivers/block/swim3.c` (the 1 MHz
     step-timer countdown); `drivers/video/fbdev/controlfb.h` (the 3.9064 MHz dot-clock
     reference and the 2^P × N/M rate law).
+12. Apple Computer, Inc., *Developer Note: Power Macintosh 7300, 7600, 8600, and 9600 Computers*,
+    1996 — §"PowerPC 604e Microprocessor" p. 3, §"Second-Level Cache" p. 4, §"New Tower Enclosure"
+    and §"Appearance of the New Tower Enclosure" p. 8, Table 1-5 p. 10, §"Larger Power Supply"
+    p. 12, §"Removable Side Panel" p. 13, §"Hinged Subchassis" p. 14, §"Locking Feature" p. 15,
+    §"Changes in the ROM" and §"System Software" p. 16, §"RAM DIMM Modifications" p. 18.
+13. Motorola, Inc., *PowerPC 604e RISC Microprocessor User's Manual* (MPC604EUM/D) — §1.1 p. 1-8,
+    §1.2 p. 1-2, §2.1.2.4 p. 2-12, §"Processor Version Register" p. 2-6, Appendix C p. C-3.

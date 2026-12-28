@@ -2,11 +2,11 @@
 // Copyright (c) pappadf
 
 // web2 e2e: a configured pm6100 must boot exactly ONCE, every time — the
-// PRAM-seeding regression test.
+// PRAM-seeding test.
 //
-// The reported "double boot" (chime, ~45 s of RAM test + drive wait,
-// second chime at the first HD access, then a real boot) was Mac OS 8.1
-// booting with blank PRAM: it selects its DR 68k emulator (MMFlags bit 5)
+// A "double boot" (chime, ~45 s of RAM test + drive wait, second chime at
+// the first HD access, then a real boot) is Mac OS 8.1 booting with blank
+// PRAM: it selects its DR 68k emulator (MMFlags bit 5)
 // and soft-RESTARTS — a jump back into the ROM boot with no CPU reset and
 // no machine.boot, which is why only the second chime betrays it.  A real
 // Mac does this once ever (its PRAM is battery-backed); a browser session
@@ -170,7 +170,7 @@ test('pm6100 + Mac OS 8.1 HD boots exactly once — also on a previously-used im
     timeout: 30_000,
   });
 
-  // ---- Phase 2: the user's flow, on the now previously-used image --------
+  // ---- Phase 2: the user's flow, on the image phase 1 used ---------------
   const bannersBefore = await bannerCount(page);
   const t0 = await configureAndStart(page);
 

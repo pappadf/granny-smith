@@ -5,7 +5,7 @@
 
 -- Boot to Finder desktop (8MB RAM needs more cycles for memory test).  The
 -- Universal ROM's ~13 s boot-drive-discovery wait is skipped by the machine's
--- own PRAM (it used to take a KeyMap Cmd-Shift-Power poke here).
+-- own PRAM.
 machine.scheduler.run(1942000000)
 
 -- Verify the screen matches the Finder desktop reference image.

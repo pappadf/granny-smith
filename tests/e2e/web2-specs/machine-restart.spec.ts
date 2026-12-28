@@ -44,7 +44,7 @@ test('Restart keeps the attached hard disk — same medium, same open instance',
 
   // This boot went straight to the core, which builds the machine without
   // running it, so the page still shows no machine -- and the Debug
-  // toolbar's Continue/Stop/Restart are disabled with no machine (S1018-76).
+  // toolbar's Continue/Stop/Restart are disabled with no machine.
   // Run it, as every page boot path does (bus/boot.ts prepareFreshMachine):
   // the run-state push puts the page's status at running.
   await gsCallInPage(page, 'machine.scheduler.run');
@@ -55,7 +55,7 @@ test('Restart keeps the attached hard disk — same medium, same open instance',
   const restart = page.getByRole('button', { name: 'Restart' });
   await expect(restart).toBeEnabled({ timeout: 30_000 });
   await restart.click();
-  // Restart asks first while the machine runs (#242).
+  // Restart asks first while the machine runs.
   const confirm = page.getByRole('dialog').getByRole('button', { name: 'Restart' });
   await expect(confirm).toBeVisible({ timeout: 60_000 });
   await confirm.click();

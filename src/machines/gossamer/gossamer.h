@@ -343,7 +343,7 @@ extern const uint32_t gossamer_ram_options_kb[];
 extern const uint8_t gossamer_whisper_eeprom[16];
 
 // DBDMA channel -> Heathrow interrupt source (the table, not the index:
-// ATA 11/12 on sources 2/3, BMAC 2/3 on bank-2 sources 32/33).  -1 for a
+// ATA 11/12 on sources 2/3, BMAC 2/3 on bank-2 sources 32/33).  A negative errno for a
 // channel with no interrupt (10).
 int gos_dbdma_source(int chan);
 

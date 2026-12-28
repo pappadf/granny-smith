@@ -356,15 +356,12 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     bool running = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI) >= 0;
     if (scsi_53c96_dma_pump(st->scsi96, &av_scsi_sink, st))
         running = true; // a pass that did work is asked again next tick
-    // Re-arm only while there is something to pump.
-    //
-    // This used to re-arm unconditionally, from av_construct onward, for the life
-    // of the machine.  The cost is not the wake-ups: scheduler.md S1.2 gives
-    // the sprint length as min(remaining_budget, cycles_to_next_event), so a
-    // permanently-scheduled 10 us event caps EVERY sprint at 10 us of guest
-    // time -- a few hundred cycles on a 660AV/840AV -- whether or not any SCSI
-    // transfer exists.  Measured across the AV suite: 129,200,000 firings in
-    // 1,292 s of guest time, of which 24,604 moved a byte.  One in 5,251.
+    // Re-arm only while there is something to pump.  The cost of re-arming
+    // always is not the wake-ups: scheduler.md S1.2 gives the sprint length as
+    // min(remaining_budget, cycles_to_next_event), so a permanently-scheduled
+    // 10 us event caps EVERY sprint at 10 us of guest time -- a few hundred
+    // cycles on a 660AV/840AV -- whether or not any SCSI transfer exists
+    // (across the AV suite, one firing in 5,251 moves a byte).
     if (running)
         scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }
@@ -567,10 +564,7 @@ static void *av_mace_construct(struct object *self, const void *params, config_t
         object_set_data(self, av_enet_mace(e));
     return e;
 }
-static void av_mace_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_enet_delete(state);
-}
+OBJECT_DESTROY_WITH(av_mace_destroy, av_enet_t, av_enet_delete)
 static const object_build_ops_t av_mace_build = {.construct = av_mace_construct, .destroy = av_mace_destroy};
 
 // ============================================================
@@ -603,9 +597,7 @@ static void av_board_load(void *obj, checkpoint_t *cp) {
 
 // Power-on: the bank registers come up split (what @YMCASplit also
 // programs).
-static void av_board_power_on(void *obj) {
-    av_ymca_split(obj);
-}
+OBJECT_THUNK(av_board_power_on, av_board_state_t, av_ymca_split)
 
 // The board's share of its /RESET net: the overlay re-arms (the 040's own MMU
 // is reset with the CPU), YMCA and MUNI, the floppy CONTROLLER (the drive and its media are
@@ -674,10 +666,7 @@ static void *av_board_construct(struct object *self, const void *params, config_
     m68k_board_overlay_arm(&st->overlay);
     return st;
 }
-static void av_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(av_board_destroy, void, free)
 static const object_build_ops_t av_board_build = {.construct = av_board_construct, .destroy = av_board_destroy};
 
 // The SCSI DMA pump (saved)

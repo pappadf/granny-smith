@@ -3,9 +3,9 @@
 
 // Unit tests for the REPL's object printing (shell.c).  See Makefile.
 //
-// The attribute table used to call each member's getter directly, so it
-// skipped the presentation_flags merge node_get does: a getter that relied
-// on its member's VFLAG_HEX printed in decimal there.
+// The attribute table reads through node_get, with its presentation_flags
+// merge, so a getter that relies on its member's VFLAG_HEX prints in hex
+// there too.
 
 #include "object.h"
 #include "shell_internal.h"

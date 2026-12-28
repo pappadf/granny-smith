@@ -225,7 +225,7 @@ static int v8_ram_layout(v8_state_t *st) {
         st->simm_size = 8 * MB;
         st->pcb_hidden = calloc(1, b->pcb_ram - (V8_RAM_SPACE - 8 * MB));
         if (!st->pcb_hidden)
-            return -1;
+            return -ENOMEM;
     } else {
         st->simm_size = total > b->pcb_ram ? total - b->pcb_ram : 0;
     }

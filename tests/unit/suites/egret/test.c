@@ -357,8 +357,8 @@ static void host_exchange(egret_t *eg, const uint8_t *cmd, int len) {
 // Tests
 // ============================================================
 
-// The defect itself: a host that walks away mid-response used to wedge
-// the transport, and with it every unsolicited packet Egret ever sends.
+// A host that walks away mid-response must not wedge the transport, and with
+// it every unsolicited packet Egret ever sends.
 TEST(test_an_unclaimed_response_does_not_wedge_the_transport) {
     egret_t *eg = setup();
 
@@ -374,8 +374,8 @@ TEST(test_an_unclaimed_response_does_not_wedge_the_transport) {
     fire("sendto");
     ASSERT_TRUE(s_xcvr_high); // transport released
 
-    // The proof that it is unwedged: an unsolicited packet gets out.
-    // (Before the fix, the transport stayed in SENDING forever.)  A
+    // The proof that it is unwedged (not in SENDING forever): an
+    // unsolicited packet gets out.  A
     // device has data, so Egret runs its Talk; the auto-poll packet then
     // waits behind the reaped reply, which is re-presented first and would
     // otherwise be overwritten in tx_buf.

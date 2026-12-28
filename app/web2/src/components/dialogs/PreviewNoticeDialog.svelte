@@ -16,7 +16,7 @@
   $effect(() => {
     // A page opened to boot a machine from its URL asks nothing: the
     // notice waits for a visit to the start screen (after a Shut down, or a
-    // boot that failed), which it used to wait for until the next load.
+    // boot that failed), not the next load.
     const live = machine.status === 'running' || machine.status === 'paused';
     if (urlBoot.requested && (urlBoot.showProgress || live)) return;
     try {

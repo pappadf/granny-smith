@@ -36,14 +36,14 @@ static void put32(uint8_t *p, uint32_t v) {
 
 // Store the directory CRC of the archive at `a` whose directory (at the
 // offset in its header) has its entries end at `end`: IEEE CRC-32 from the
-// entry count on, with no final XOR (cpt.md §4.2).
+// entry count on, with no final XOR (compact-pro.md §4.2).
 static void cpt_seal(uint8_t *a, size_t end) {
     size_t dir = (size_t)a[4] << 24 | (size_t)a[5] << 16 | (size_t)a[6] << 8 | a[7];
     put32(a + dir, ~codec_crc32(0, a + dir + 4, end - (dir + 4)));
 }
 
 // A Compact Pro archive whose directory is a chain of `depth` nested folders,
-// each holding the rest (cpt.md §3.2): magic 01 01, the directory offset,
+// each holding the rest (compact-pro.md §3.2): magic 01 01, the directory offset,
 // then at that offset a 4-byte CRC, the entry count and an
 // empty comment.  A folder entry is its name length with the folder bit set
 // -- here a zero-length name -- and a 2-byte count of the entries below it.
@@ -67,7 +67,7 @@ static uint8_t *make_cpt_nested(unsigned depth, size_t *out_len) {
 
 // A Compact Pro archive holding one file entry with the given fork lengths and
 // no fork bytes at all: magic, directory offset, directory header, then the
-// entry -- its name, and the 45 metadata bytes of cpt.md §3.2.3.
+// entry -- its name, and the 45 metadata bytes of compact-pro.md §3.2.3.
 static uint8_t *make_cpt_file(uint32_t file_offset, uint32_t rsrc_comp, uint32_t data_comp, size_t *out_len) {
     const char *name = "F";
     size_t len = 8 + 7 + 1 + 1 + 45 + 64;
@@ -144,7 +144,7 @@ static void cptw_bits(cpt_writer *w, uint32_t v, int n) {
     }
 }
 
-// One LZH block's three tables (cpt.md §6.4.1: a byte count, then nibble-
+// One LZH block's three tables (compact-pro.md §6.4.1: a byte count, then nibble-
 // packed code lengths, high nibble first): literals 'A' and 'B' at length 1
 // (codes 0 and 1), match lengths 2 and 3 at length 1, offset symbols 0 and 1
 // at length 1.  Every code is one bit.
@@ -196,7 +196,7 @@ TEST(test_cpt_lzh_round_trip) {
 }
 
 // Offset 0 reaches a full window back (8192 bytes).  It was once taken to be
-// invalid, on the strength of cpt.md's "offsets are 1-based", and this suite
+// invalid, on the strength of compact-pro.md's "offsets are 1-based", and this suite
 // once asserted that it was refused -- until the real corpus
 // (src/peeler/test/testfiles) showed both Compact Pro archives use it.  The
 // offset field is 13 bits, so 8192 cannot be written any other way, and
@@ -375,7 +375,7 @@ TEST(test_cpt_entry_count_is_capped) {
 // StuffIt 5 archives
 // ============================================================================
 
-// CRC-16/ARC (reflected 0xA001, init 0) -- StuffIt's, per sit.md §3.
+// CRC-16/ARC (reflected 0xA001, init 0) -- StuffIt's, per stuffit.md §3.
 static uint16_t crc16_arc(const uint8_t *p, size_t n) {
     uint16_t crc = 0;
     for (size_t i = 0; i < n; i++) {
@@ -390,7 +390,7 @@ static uint16_t crc16_arc(const uint8_t *p, size_t n) {
 #define SIT5_H2_SIZE  36 // flags2 .. the version-1 skip; fork info or data follows
 #define SIT5_RINFO    14 // resource-fork info block, when flags2 bit 0 is set
 
-// One file in a StuffIt 5 archive, laid out per sit.md §5: the 100-byte top
+// One file in a StuffIt 5 archive, laid out per stuffit.md §5: the 100-byte top
 // header, header 1 (48 fixed bytes + the name), header 2, the resource-fork
 // info block if there is a resource fork, then the resource fork's bytes and
 // the data fork's.  Both forks are stored (method 0) unless r_algo says
@@ -519,8 +519,7 @@ TEST(test_sit5_round_trip_with_resource_fork) {
 // LZW (method 2): a stream of 9-bit literal codes, packed least significant bit
 // first, decodes to exactly those bytes -- each code after the first adds a
 // dictionary entry, but under 255 codes the width stays 9.  Covers the LZW bit
-// reader, which was changed from a memcpy into a host-order word to explicit
-// little-endian composition.
+// reader's explicit little-endian composition (not a host-order word).
 TEST(test_sit5_lzw_literals_round_trip) {
     static const char text[] = "Hello, LZW!";
     size_t n = sizeof(text) - 1;
@@ -552,8 +551,8 @@ TEST(test_sit5_lzw_literals_round_trip) {
 }
 
 // StuffIt 5, method 2: the first code after a reset must be a literal -- the
-// dictionary is empty.  A stream opening with code 300 then 'A' used to emit
-// "A" through a never-built entry 300; it is now refused as corrupt.
+// dictionary is empty.  A stream opening with code 300 then 'A' is refused
+// as corrupt, not decoded through a never-built entry 300.
 TEST(test_sit5_lzw_first_code_must_be_a_literal) {
     static const unsigned codes[] = {300, 'A'};
     uint8_t packed[8] = {0};
@@ -651,10 +650,10 @@ TEST(test_sit5_zero_length_skip_marker_cannot_loop) {
 // BinHex 4.0
 // ============================================================================
 
-// hqx.c's alphabet (hqx.md §4.1), repeated here: the test encodes with it.
+// hqx.c's alphabet (binhex.md §4.1), repeated here: the test encodes with it.
 static const char hqx_alpha[] = "!\"#$%&'()*+,-012345689@ABCDEFGHIJKLMNPQRSTUVXYZ[`abcdefhijklmpqr";
 
-// A BinHex 4.0 text file (hqx.md §6): the binary stream -- header, data fork,
+// A BinHex 4.0 text file (binhex.md §6): the binary stream -- header, data fork,
 // resource fork, each followed by its CRC-16/CCITT (peeler's own
 // CRC-16/XMODEM) -- 6-bit encoded between colons after the preamble line.  No
 // byte of the fixtures is 0x90, so no RLE escaping is needed.  `bad_rsrc_crc`
@@ -744,8 +743,8 @@ TEST(test_hqx_clears_only_placement_finder_flags) {
 }
 
 // The data fork decodes and is complete, then the resource fork's CRC is wrong.
-// The abort used to leak the finished data fork; under LeakSanitizer that fails
-// the suite.
+// The abort must not leak the finished data fork; under LeakSanitizer a leak
+// fails the suite.
 TEST(test_hqx_resource_fork_failure_frees_the_data_fork) {
     char *txt = make_hqx("Hi", "data!", "RSRC", true);
     peel_err_t *err = NULL;
@@ -1012,10 +1011,9 @@ TEST(test_hqx_slash_in_a_name_cannot_escape) {
     free(txt);
 }
 
-// Classic StuffIt: a folder name of 64 bytes or more skipped the copy into
-// the folder stack but still pushed it, leaving that slot uninitialised stack
-// for the path builder to strlen.  It is now clamped to the 63 bytes the
-// 112-byte entry header can hold.  (Layout per sit.md §4: a 22-byte archive
+// Classic StuffIt: a folder name of 64 bytes or more is clamped to the 63
+// bytes the 112-byte entry header can hold, so the folder stack never holds
+// an uninitialised slot.  (Layout per stuffit.md §4: a 22-byte archive
 // header, then 112-byte entry headers, each ending in the CRC-16 of its
 // first 110 bytes.)
 TEST(test_sit_classic_long_folder_name_is_clamped) {
@@ -1068,16 +1066,15 @@ TEST(test_sit_classic_short_entry_count_lists_what_is_there) {
     ASSERT_EQ_INT(1, list.count);
     peel_file_list_free(&list);
 
-    // A damaged entry header is refused, not walked past (sit.md § 3.5).
+    // A damaged entry header is refused, not walked past (stuffit.md § 3.5).
     h[96] ^= 1; // the data fork's packed length
     list = peel_sit(a, sizeof(a), &err);
     ASSERT_TRUE(err != NULL && strstr(peel_err_msg(err), "header CRC") != NULL);
     peel_err_free(err);
 }
 
-// StuffIt 5: a file under more nested folders than the old fixed 32-entry
-// folder map held keeps its full path; the map used to drop the deeper
-// folders, and the file surfaced at the top level.  Each folder (flags bit 6)
+// StuffIt 5: a file under more than 32 nested folders keeps its full path
+// rather than surfacing at the top level.  Each folder (flags bit 6)
 // names the previous one as its parent (header 1, byte 26).
 TEST(test_sit5_deep_folder_paths_resolve) {
     enum { N = 40 };
@@ -1184,7 +1181,7 @@ static void rec_commit(peel_source_t *sink) {
 
 static const peel_sink_ops_t rec_sink = {rec_create, rec_write, rec_commit};
 
-// `n` bytes of 1000-byte runs of letters, and their RLE90 coding (sit.md
+// `n` bytes of 1000-byte runs of letters, and their RLE90 coding (stuffit.md
 // § 8): each run a literal, then escapes repeating it.
 static uint8_t *rle90_runs(size_t n, uint8_t **packed, size_t *packed_len) {
     uint8_t *raw = malloc(n), *pk = malloc(n / 100 + 64);
@@ -1371,8 +1368,7 @@ void zipgz_tests(void);
 // A Compact Pro self-extractor travels as a .sea.bin: the archive in the
 // MacBinary file's data fork, the extractor code in its resource fork.
 // peel() looks for the archive in the data fork first, as the structure
-// API (and the emulator) does -- it used to take the resource fork unless
-// the data fork was StuffIt, and left the archive packed (LIB-009).
+// API (and the emulator) does, so the archive does not stay packed.
 TEST(test_peel_finds_cpt_in_a_macbinary_data_fork) {
     static const uint8_t payload[] = {'h', 'e', 'l', 'l', 'o', ' ', 'c', 'p', 't'};
     size_t clen;

@@ -10,6 +10,7 @@
 
 #include "json_escape.h"
 #include "platform_hooks.h"
+#include "vbuf.h"
 #include "io/io_worker.h"
 #include "mailbox/mailbox.h"
 #include "object/json_value.h"
@@ -66,35 +67,35 @@ struct job_annot {
 
 // Jobs waiting (FIFO), the active one, and those finished whose result is
 // not yet written, in the order they finished.
-static job_t *g_queue_head, *g_queue_tail;
-static job_t *g_active;
-static job_t *g_done_head, *g_done_tail;
+static job_t *s_queue_head, *s_queue_tail;
+static job_t *s_active;
+static job_t *s_done_head, *s_done_tail;
 
 // The step in progress: the active job's task is running.
-static bool g_stepping;
+static bool s_stepping;
 // Whether the tree call in progress may suspend the task (and so defer).
-static bool g_can_suspend;
+static bool s_can_suspend;
 
 // The deferred answer of the active job's call (one at a time: a task
 // suspends on it).
-static uint32_t g_defer_token; // 0: none
-static uint32_t g_defer_io; // the I/O job answering it (0: none)
-static uint32_t g_defer_req; // the request id of the job it belongs to
-static value_t g_call_answer;
-static bool g_call_answered;
+static uint32_t s_defer_token; // 0: none
+static uint32_t s_defer_io; // the I/O job answering it (0: none)
+static uint32_t s_defer_req; // the request id of the job it belongs to
+static value_t s_call_answer;
+static bool s_call_answered;
 
 // A deferred answer that failed: noted when the completion lands, taken by
 // the engine when the task resumes.
-static bool g_call_failed;
-static char g_call_error[256];
+static bool s_call_failed;
+static char s_call_error[256];
 
-static void (*g_frame_runner)(void);
-static bool g_in_frame_wait;
+static void (*s_frame_runner)(void);
+static bool s_in_frame_wait;
 
-static volatile uint32_t *g_wake_word; // the mailbox's REQ_HEAD (the emulator parks on it)
+static volatile uint32_t *s_wake_word; // the mailbox's REQ_HEAD (the emulator parks on it)
 
 void job_layer_set_wake_word(volatile uint32_t *word) {
-    g_wake_word = word;
+    s_wake_word = word;
 }
 
 static void job_free(job_t *j) {
@@ -113,11 +114,11 @@ static void job_free(job_t *j) {
 
 static void done_push(job_t *j) {
     j->next = NULL;
-    if (g_done_tail)
-        g_done_tail->next = j;
+    if (s_done_tail)
+        s_done_tail->next = j;
     else
-        g_done_head = j;
-    g_done_tail = j;
+        s_done_head = j;
+    s_done_tail = j;
 }
 
 // --- output ------------------------------------------------------------------
@@ -131,14 +132,10 @@ static bool job_buf_put(job_t *j, const char *text, size_t len) {
     }
     size_t need = j->out_len + len;
     if (need > j->out_cap) {
-        size_t cap = j->out_cap ? j->out_cap : 4096;
-        while (cap < need)
-            cap *= 2;
-        char *n = (char *)realloc(j->out, cap);
+        char *n = (char *)gs_grow(j->out, &j->out_cap, need, 1, 4096);
         if (!n)
             return false;
         j->out = n;
-        j->out_cap = cap;
     }
     memcpy(j->out + j->out_rd + j->out_len, text, len);
     j->out_len += len;
@@ -332,71 +329,71 @@ bool job_annotate(const char *kind, const value_t *fields, const value_t *reduce
 
 // The output every job has pending, to the ring.
 static void jobs_flush_output(struct mailbox *m) {
-    if (g_active)
-        job_flush_output(m, g_active);
-    for (job_t *j = g_done_head; j; j = j->next)
+    if (s_active)
+        job_flush_output(m, s_active);
+    for (job_t *j = s_done_head; j; j = j->next)
         job_flush_output(m, j);
 }
 
 // --- the running job ------------------------------------------------------
 
 job_t *job_current(void) {
-    return g_stepping ? g_active : NULL;
+    return s_stepping ? s_active : NULL;
 }
 
 bool job_current_cancelled(void) {
-    return g_stepping && g_active && g_active->cancel;
+    return s_stepping && s_active && s_active->cancel;
 }
 
 bool job_serving_call(void) {
-    return g_stepping;
+    return s_stepping;
 }
 
 void job_set_frame_runner(void (*run_frame)(void)) {
-    g_frame_runner = run_frame;
+    s_frame_runner = run_frame;
 }
 
 // Frames until `client`'s mode ends -- the wait of a call that cannot
 // suspend.  The drain is not re-entered (a request may be mid-serve); the
 // I/O worker's completions are, since a leaf may wait on one.
 static void wait_with_frames(uint32_t client) {
-    if (!g_frame_runner || g_in_frame_wait || !client)
+    if (!s_frame_runner || s_in_frame_wait || !client)
         return;
-    g_in_frame_wait = true;
+    s_in_frame_wait = true;
     while (job_glue_mode_waits(client)) {
-        g_frame_runner();
+        s_frame_runner();
         io_worker_service();
         if (job_current_cancelled())
             break;
     }
-    g_in_frame_wait = false;
+    s_in_frame_wait = false;
 }
 
 job_call_mark_t job_task_call_begin(bool can_suspend) {
     job_call_mark_t mark = {
         .mode = job_glue_mode_id(),
-        .prev_can_suspend = g_can_suspend,
-        .in_job = g_stepping && g_active,
+        .prev_can_suspend = s_can_suspend,
+        .in_job = s_stepping && s_active,
     };
-    g_can_suspend = mark.in_job && can_suspend;
+    s_can_suspend = mark.in_job && can_suspend;
     return mark;
 }
 
 bool job_task_call_end(job_call_mark_t mark) {
-    bool could_suspend = g_can_suspend;
-    g_can_suspend = mark.prev_can_suspend;
+    bool could_suspend = s_can_suspend;
+    s_can_suspend = mark.prev_can_suspend;
     uint32_t after = job_glue_mode_id();
     bool new_mode = after != mark.mode;
-    if (mark.in_job && g_active) {
+    if (mark.in_job && s_active) {
         if (new_mode)
-            g_active->mode_id = after; // what a cancel stops
+            s_active->mode_id = after; // what a cancel stops
         if (could_suspend) {
-            bool wait = (new_mode && job_glue_mode_waits(g_active->client)) || g_defer_token != 0;
-            g_active->waiting = wait;
+            bool wait = (new_mode && job_glue_mode_waits(s_active->client)) || s_defer_token != 0;
+            s_active->waiting = wait;
             return wait;
         }
         if (new_mode)
-            wait_with_frames(g_active->client);
+            wait_with_frames(s_active->client);
         return false;
     }
     if (new_mode)
@@ -406,34 +403,34 @@ bool job_task_call_end(job_call_mark_t mark) {
 
 // --- a call's deferred answer ---------------------------------------------------
 
-static uint32_t g_defer_seq;
+static uint32_t s_defer_seq;
 
 uint32_t job_call_defer(void) {
-    if (!g_stepping || !g_active || !g_can_suspend || g_defer_token)
+    if (!s_stepping || !s_active || !s_can_suspend || s_defer_token)
         return 0;
-    g_defer_seq = (g_defer_seq + 1) & 0x7fffffffu;
-    if (!g_defer_seq)
-        g_defer_seq = 1;
-    g_defer_token = g_defer_seq | 0x80000000u;
-    g_defer_io = 0;
-    g_defer_req = g_active->req_id;
-    return g_defer_token;
+    s_defer_seq = (s_defer_seq + 1) & 0x7fffffffu;
+    if (!s_defer_seq)
+        s_defer_seq = 1;
+    s_defer_token = s_defer_seq | 0x80000000u;
+    s_defer_io = 0;
+    s_defer_req = s_active->req_id;
+    return s_defer_token;
 }
 
 void job_call_bind_io(uint32_t token, uint32_t io_job) {
-    if (g_defer_token == token)
-        g_defer_io = io_job;
+    if (s_defer_token == token)
+        s_defer_io = io_job;
 }
 
 uint32_t job_call_request_id(uint32_t token) {
-    return g_defer_token == token ? g_defer_req : 0;
+    return s_defer_token == token ? s_defer_req : 0;
 }
 
 void job_call_complete(uint32_t token, bool ok, const char *json) {
-    if (g_defer_token != token)
+    if (s_defer_token != token)
         return;
-    g_defer_token = 0;
-    g_defer_io = 0;
+    s_defer_token = 0;
+    s_defer_io = 0;
     if (!ok) {
         // The error text out of {"error":"..."}, decoded, whatever else the
         // object holds; anything that is not such a document verbatim.
@@ -444,38 +441,38 @@ void job_call_complete(uint32_t token, bool ok, const char *json) {
         snprintf(error, sizeof error, "%s", msg ? msg : (json ? json : "failed"));
         if (parsed)
             value_free(&doc);
-        g_call_failed = true;
-        snprintf(g_call_error, sizeof g_call_error, "%s", error);
+        s_call_failed = true;
+        snprintf(s_call_error, sizeof s_call_error, "%s", error);
     }
 }
 
 bool job_call_take_failure(char *err, size_t cap) {
-    bool failed = g_call_failed;
+    bool failed = s_call_failed;
     if (failed && err && cap)
-        snprintf(err, cap, "%s", g_call_error);
-    g_call_failed = false;
+        snprintf(err, cap, "%s", s_call_error);
+    s_call_failed = false;
     return failed;
 }
 
 bool job_call_complete_value(uint32_t token, const value_t *v) {
     if (!(token & 0x80000000u))
         return false; // a request's deferral: its answer is JSON
-    if (g_defer_token == token) {
-        g_defer_token = 0;
-        g_defer_io = 0;
-        if (g_call_answered)
-            value_free(&g_call_answer);
-        g_call_answer = value_dup(v);
-        g_call_answered = true;
+    if (s_defer_token == token) {
+        s_defer_token = 0;
+        s_defer_io = 0;
+        if (s_call_answered)
+            value_free(&s_call_answer);
+        s_call_answer = value_dup(v);
+        s_call_answered = true;
     }
     return true;
 }
 
 bool job_call_take_answer(value_t *out) {
-    bool got = g_call_answered;
-    value_t v = g_call_answer;
-    g_call_answered = false;
-    memset(&g_call_answer, 0, sizeof g_call_answer);
+    bool got = s_call_answered;
+    value_t v = s_call_answer;
+    s_call_answered = false;
+    memset(&s_call_answer, 0, sizeof s_call_answer);
     if (got && out)
         *out = v;
     else if (got)
@@ -498,21 +495,21 @@ bool job_submit_script(uint32_t client, uint32_t req_id, const char *src, size_t
     j->src[len] = '\0';
     j->client = client;
     j->req_id = req_id;
-    if (g_queue_tail)
-        g_queue_tail->next = j;
+    if (s_queue_tail)
+        s_queue_tail->next = j;
     else
-        g_queue_head = j;
-    g_queue_tail = j;
-    if (g_wake_word)
-        platform_wake(g_wake_word);
+        s_queue_head = j;
+    s_queue_tail = j;
+    if (s_wake_word)
+        platform_wake(s_wake_word);
     return true;
 }
 
 static int cancel_matching(uint32_t client, uint32_t req_id, bool any_req) {
     int n = 0;
     // Queued jobs never start: they finish at once, cancelled.
-    job_t **pp = &g_queue_head;
-    g_queue_tail = NULL;
+    job_t **pp = &s_queue_head;
+    s_queue_tail = NULL;
     while (*pp) {
         job_t *j = *pp;
         if (j->client == client && (any_req || j->req_id == req_id)) {
@@ -523,10 +520,10 @@ static int cancel_matching(uint32_t client, uint32_t req_id, bool any_req) {
             n++;
             continue;
         }
-        g_queue_tail = j;
+        s_queue_tail = j;
         pp = &j->next;
     }
-    job_t *a = g_active;
+    job_t *a = s_active;
     if (a && a->client == client && (any_req || a->req_id == req_id)) {
         a->cancel = true;
         n++;
@@ -535,8 +532,8 @@ static int cancel_matching(uint32_t client, uint32_t req_id, bool any_req) {
         // unwinds.
         if (a->mode_id)
             job_glue_stop_mode(client, a->mode_id);
-        if (g_defer_token && g_defer_io)
-            io_worker_cancel(g_defer_io);
+        if (s_defer_token && s_defer_io)
+            io_worker_cancel(s_defer_io);
     }
     return n;
 }
@@ -553,27 +550,27 @@ int job_cancel_client(uint32_t client) {
 
 // Whether the active job can run now: not waiting, or its wait is over.
 static bool active_runnable(void) {
-    job_t *j = g_active;
+    job_t *j = s_active;
     if (!j)
         return false;
     if (!j->waiting)
         return true;
-    return g_defer_token == 0 && !job_glue_mode_waits(j->client);
+    return s_defer_token == 0 && !job_glue_mode_waits(j->client);
 }
 
 bool job_layer_has_work(void) {
-    if (g_done_head || (!g_active && g_queue_head))
+    if (s_done_head || (!s_active && s_queue_head))
         return true;
-    job_t *a = g_active;
+    job_t *a = s_active;
     return a && (a->out_len != 0 || a->annot_head != NULL || active_runnable());
 }
 
 // One step of the active job's task.
 static void step_active(struct mailbox *m) {
-    job_t *j = g_active;
+    job_t *j = s_active;
     uint32_t prev_client = m->client;
     m->client = j->client;
-    g_stepping = true;
+    s_stepping = true;
     bool finished;
     int rc = -1;
     if (!j->started) {
@@ -588,24 +585,24 @@ static void step_active(struct mailbox *m) {
         j->waiting = false;
         finished = job_glue_task_step(j->task, &rc);
     }
-    g_stepping = false;
-    g_can_suspend = false;
+    s_stepping = false;
+    s_can_suspend = false;
     m->client = prev_client;
     if (finished) {
         j->rc = j->cancel ? -1 : rc;
         job_mark_dropped(j); // output dropped at the very end still gets its marker
-        g_active = NULL;
+        s_active = NULL;
         // A deferral the task left behind (it unwound while waiting) is
         // answered into nothing.
-        g_defer_token = 0;
-        g_defer_io = 0;
+        s_defer_token = 0;
+        s_defer_io = 0;
         done_push(j);
     }
 }
 
 // The job layer's own answer buffer: the mailbox's `out` is the drain's,
 // and may hold an answer still waiting for room on the ring.
-static char *g_job_out;
+static char *s_job_out;
 
 int job_layer_service(struct mailbox *m) {
     int written = 0;
@@ -613,12 +610,12 @@ int job_layer_service(struct mailbox *m) {
     // that might answer them.
     jobs_flush_output(m);
     // 1. The next job, when none is active.
-    if (!g_active && g_queue_head) {
-        g_active = g_queue_head;
-        g_queue_head = g_active->next;
-        if (!g_queue_head)
-            g_queue_tail = NULL;
-        g_active->next = NULL;
+    if (!s_active && s_queue_head) {
+        s_active = s_queue_head;
+        s_queue_head = s_active->next;
+        if (!s_queue_head)
+            s_queue_tail = NULL;
+        s_active->next = NULL;
     }
     // 2. One step of the active job, when it can run.
     if (active_runnable()) {
@@ -627,30 +624,30 @@ int job_layer_service(struct mailbox *m) {
     }
     // 3. Finished jobs: their result is the shell's prompt (what shell.run
     // returned), or an error.
-    if (!g_job_out && g_done_head) {
-        g_job_out = malloc(GS_MBX_RESULT_OUT);
-        if (!g_job_out)
+    if (!s_job_out && s_done_head) {
+        s_job_out = malloc(GS_MBX_RESULT_OUT);
+        if (!s_job_out)
             return written; // the finished jobs wait for memory, answered later
     }
-    while (g_done_head) {
-        job_t *j = g_done_head;
+    while (s_done_head) {
+        job_t *j = s_done_head;
         bool ok;
         if (j->rc == 0) {
-            int rc = m->eval("shell.prompt", NULL, g_job_out, GS_MBX_RESULT_OUT);
+            int rc = m->eval("shell.prompt", NULL, s_job_out, GS_MBX_RESULT_OUT);
             ok = rc == 0;
         } else {
-            snprintf(g_job_out, GS_MBX_RESULT_MAX, "{\"error\":\"%s\"}", j->cancel ? "cancelled" : "command failed");
+            snprintf(s_job_out, GS_MBX_RESULT_MAX, "{\"error\":\"%s\"}", j->cancel ? "cancelled" : "command failed");
             ok = false;
         }
         // Its output first, then the result (a client sees them in order).
         if (!job_flush_output(m, j))
             break;
-        if (!mailbox_write_result(m, j->req_id, ok, g_job_out, (uint32_t)strlen(g_job_out), NULL, 0))
+        if (!mailbox_write_result(m, j->req_id, ok, s_job_out, (uint32_t)strlen(s_job_out), NULL, 0))
             break; // no room: keep it for the next drain
         written++;
-        g_done_head = j->next;
-        if (!g_done_head)
-            g_done_tail = NULL;
+        s_done_head = j->next;
+        if (!s_done_head)
+            s_done_tail = NULL;
         job_free(j);
     }
     return written;

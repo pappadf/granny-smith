@@ -13,10 +13,20 @@ Timeline, the Sequence view and the Pivot.
 Logging is set by **class** (the object model's class: `scsi_bus`,
 `via6522`), by **role** (what a class is on any model: `scsi_controller`,
 `via`) or by **path** (every class with an object under
-`machine.scsi`). There are no separate log categories.
+`machine.scsi`). There are no separate log categories. The logger is
+`src/core/debug/log.c` (`log.h`) and its siblings in `src/core/debug/`
+(§2).
 
+## 1. Responsibilities & design
 
-## Terms
+The logger is a leaf: it knows nothing of machines or classes beyond the
+gates the code declares beside them, and reaches the rest of the emulator
+only through context hooks (instruction count, guest time, pc, source
+paths). A site costs one load and one compare while its gate is below its
+level (§3.7), so logging stays in the code. The core only produces
+records; drawing them is the web UI's (§3.6).
+
+### 1.1 Terms
 
 | Term | Meaning |
 |---|---|
@@ -43,8 +53,26 @@ Logging is set by **class** (the object model's class: `scsi_bus`,
   restart is not a replacement. Site and source ids restart with each epoch, and the web UI clears its
   store.
 
+## 2. Key types & files
 
-## Declaring a class's gate
+- `src/core/debug/log.h` — gates, sites, events, records, settings, sinks.
+- `src/core/debug/log.c` — the gate registry, settings resolution, epochs,
+  span ids, rendering, the text and JSON-lines sinks, dispatch to the
+  record sink, alerts.
+- `src/core/debug/log_class.c` — the root `log` object (`log.set`,
+  `log.filter`, `log.levels`, `log.events`, ...).
+- `src/core/debug/log_context.c` — the context hooks (instruction count,
+  guest time, pc, source paths and classes, the filter mark); the logger
+  itself is a leaf.
+- `src/core/debug/log_wire.c` — the binary encoder; `em_main.c` installs it
+  on the event ring.
+- `app/web2/src/logstore/` — the decoder, the store, its worker and the
+  profiles; `app/draw/` and `app/pivot/` — the drawing surface and the
+  pivot, standalone packages.
+
+## 3. Behaviour
+
+### 3.1 Declaring a class's gate
 
 Each logging file names its gate once, near the top:
 
@@ -68,8 +96,7 @@ model in the catalog, walks the object tree and fails when a gate names a
 class that no machine has, or when a gate's role differs from its
 classes'.
 
-
-## Sites
+### 3.2 Sites
 
 ```c
 LOG(2, "reset");                              // the file's gate, no instance
@@ -85,8 +112,7 @@ compare fails nothing else runs, no argument is evaluated. A multi-instance
 device (two VIAs, two SCC channels, seven SCSI targets) logs with
 `LOG_OBJ`, so records say which instance and `log.filter` can select one.
 
-
-## Declared events
+### 3.3 Declared events
 
 Records worth drawing or counting are declared events. The declaration
 gives the event's class, level, name, kind, text template and fields:
@@ -198,8 +224,7 @@ text.
 - `host_keyboard`: `key` names the key (`host_keymap_adb_to_name`:
   `return`, `a`, `F8`), with its ADB `code` and `action` `down` or `up`.
 
-
-## Levels
+### 3.4 Levels
 
 A site emits when its level is at or below its gate's. Every site follows
 one scale:
@@ -223,7 +248,7 @@ operation (the `op`/`op_end` and `run`/`halt` events) and the bus's
 (commands written, interrupts posted, pseudo-DMA counts, SCRIPTS moves) is
 level 4, register accesses 5.
 
-### Alerts and the status line
+#### 3.4.1 Alerts and the status line
 
 Some conditions are the reason a machine gets stuck, and the person staring
 at a black screen needs to see them without knowing which class to turn
@@ -267,8 +292,128 @@ Ticks. The CPU detector applies to every guest; a poll more than 3 s late
 says the emulator thread was blocked that long. The headless build does
 not poll the watch, so script output is unchanged there.
 
+### 3.5 Sinks
 
-## Settings: `log.set`, `log.filter`, `log.levels`, `log.reset`
+A record that passes its gate goes to:
+
+1. **The console** (when `stdout`): a text line
+   `[class path] level [@instr] [PC=...] text`, e.g.
+   `[scsi_bus machine.scsi.bus.device[0]] 3 READ(10) target=0 lun=0 lba=1372 blocks=62`.
+   In the browser the line travels on the event ring (`log:print`) to the
+   Terminal.
+2. **A file** (`file=`): the same text line, or one JSON object per
+   record with `format=jsonl`. A `cmd` is logged on the target's bay, so
+   its `src` is `device[n]`:
+
+   ```json
+   {"t":44672658803.1,"i":34750649,"pc":"0x00417394","src":"machine.scsi.bus.device[0]","cls":"scsi_bus",
+    "site":"core/peripherals/scsi_bus.c:127","ev":"cmd","lv":3,"span":788,
+    "f":{"initiator":7,"target":0,"lun":0,"op":"READ(10)","lba":271,"blocks":1,"cdb":"28000000010f00000100"}}
+   ```
+
+   (one line in the file). A free-text record has `"msg"` in place of
+   `"ev"` and `"f"`. Strings, integers, hex fields and non-finite floats
+   follow the core's one JSON wire form
+   ([object-model.md](../object/object-model.md), "The JSON wire form"):
+   bytes that are not UTF-8 as `\u00XX`, integers as bare numbers, a hex
+   field as a `"0x…"` string, NaN and infinity as `null`. Each new epoch writes `{"epoch":n}` to every
+   JSON-lines file. Each file writes through its own 1 MiB buffer, written
+   out when it fills, every 500 ms (`log_files_poll`, from the watch poll in
+   the browser and the pump in headless), at every `log.set`, at a new
+   epoch, when the file closes and at exit.
+3. **The record sink** (`log_set_record_sink`): in the browser,
+   `log_wire.c` encodes each record as flat binary messages on the mailbox's
+   event ring, defining each site and source once per epoch before their
+   first record. When the ring is full the emulator waits for the page to
+   drain it rather than drop records.
+
+#### 3.5.1 The binary messages
+
+Little-endian, each a multiple of 4 bytes; a string is `{u32 len}` plus
+its bytes padded to 4 (`log_wire.h`):
+
+| Message | Layout |
+|---|---|
+| EPOCH | `{type=1, epoch}` |
+| SITE | `{type=2, id, level, kind, nfields, line}` + strings, fields and classes (below) |
+| SOURCE | `{type=3, id}` + path, class |
+| RECORD | `{type=4, site, source, span, parent, level, pc, instr lo, instr hi, time_ns (f64)}` + values |
+
+- **SITE** strings: file, class, event, template, value, duration, from, to. Then per field
+  `{type, flags | width << 8, nnames}` + name + the enum names; then `{nclasses}` + the gate's class
+  names. A free-text site has kind 255 and no fields. Its class is the gate's first class.
+- **SOURCE**: its class is the source object's own (`scsi_device` for a target's bay), which may differ
+  from the class of the records emitted on it; it describes the object, not the records.
+- **RECORD** values: a free-text record's text, or one value per field: numbers 8 bytes, STR and BYTES as
+  strings.
+
+A record's class, as the text and JSON-lines sinks give it and as the
+page computes it: the SOURCE's class when it is one of the SITE's
+classes, else the SITE's class (also with no source). So a 604's
+exceptions are `ppc604`'s and the bus's records on a target's bay are
+`scsi_bus`'s.
+
+### 3.6 The web UI
+
+The page batches the binary messages and transfers them to a worker
+(`app/web2/src/logstore/`), which acknowledges each batch once stored.
+With more than about 4 MB unacknowledged the page stops reading log
+records from the ring (`Mailbox.onRecord`'s hold) until the worker is back
+under 2 MB, so the core waits on a full ring instead of the page's memory
+growing; events after a held record wait with it.  The worker keeps:
+
+- **streams**, one per (source, site), each in column chunks sealed and
+  compressed when full, strings dictionary-coded;
+- **rollups** at 1 ms, 100 ms and 10 s: counts per category value, numeric
+  sums and time held per state, so the whole run stays drawable after raw
+  records are evicted;
+- a **span table** from begin/end pairs, state runs and parents;
+- budgets for raw records and rollups (256 MB and 32 MB by default),
+  evicting fairly across streams and keeping the newest or the oldest;
+  count-only streams keep only rollups. The store is cleared on each epoch.
+
+The Logs panel shows it as a **table** (fields as columns, filters by
+class, source, event, level and text), a **Timeline** (lanes per source,
+drawn by kind; density from rollups when zoomed out; markers; a frame
+lane), a **Sequence** view (participants from `from`/`to`, nesting by
+parent span) and a **Pivot**. **Profiles** (JSON, in
+`app/web2/src/logstore/profiles/`) carry the levels, logpoints, display
+names and view rules a question needs (`profile.ts`,
+`state/logProfiles.svelte.ts`):
+
+- Loading sets the levels at once with `stdout=false` (and the `logpoint`
+  class's too when the profile has logpoints), and installs the logpoints
+  for the running model; on each new epoch they are installed again.
+- A `{trap}` logpoint waits until `machine.debug.mac.os` is true and the
+  trap has a handler, then goes on the handler; a later patch of the trap
+  moves it. A sync every 2 s catches both.
+- Unloading removes the logpoints it installed (on the epoch it installed
+  them on) and gives each level setting back its earlier own level (or
+  `inherit`) and its earlier `stdout`.
+- Loads, waits and failures are reported as toasts.
+
+Exports: CSV, JSON lines, Perfetto trace JSON, and SVG/PNG of any chart.
+The panel's own filters are cleared at each new epoch.
+
+### 3.7 Cost
+
+- Disabled: one load and one compare for a `LOG` site (three loads for an
+  event: its level, its gate pointer, the gate's level), no call, no
+  argument evaluated.
+- Filtered out (`log.filter`): the gate's level passes, so the site still
+  makes the call and starts its argument list; the filter is tested
+  inside the call, before anything is rendered.
+- Enabled: the record is stamped (time, instruction count, pc), its text
+  rendered only when a text sink wants it, and each sink called
+  synchronously on the emulator thread. A line renders into a 768-byte
+  stack buffer and moves to the heap when longer; it is never clipped
+  unless that allocation fails.
+- Thread safety: records come from the emulator thread; settings are
+  written at quiet points (`log.set` runs there too).
+
+## 4. Object-model / shell surface
+
+### 4.1 Settings: `log.set`, `log.filter`, `log.levels`, `log.reset`
 
 ```
 log.set class=scsi_bus level=3
@@ -325,70 +470,7 @@ string: the terminal shows it as a command's result, and a caller through
   at each machine replacement (a boot, a `checkpoint.load`), unchanged by
   a restart.
 
-
-## Sinks
-
-A record that passes its gate goes to:
-
-1. **The console** (when `stdout`): a text line
-   `[class path] level [@instr] [PC=...] text`, e.g.
-   `[scsi_bus machine.scsi.bus.device[0]] 3 READ(10) target=0 lun=0 lba=1372 blocks=62`.
-   In the browser the line travels on the event ring (`log:print`) to the
-   Terminal.
-2. **A file** (`file=`): the same text line, or one JSON object per
-   record with `format=jsonl`. A `cmd` is logged on the target's bay, so
-   its `src` is `device[n]`:
-
-   ```json
-   {"t":44672658803.1,"i":34750649,"pc":"0x00417394","src":"machine.scsi.bus.device[0]","cls":"scsi_bus",
-    "site":"core/peripherals/scsi_bus.c:127","ev":"cmd","lv":3,"span":788,
-    "f":{"initiator":7,"target":0,"lun":0,"op":"READ(10)","lba":271,"blocks":1,"cdb":"28000000010f00000100"}}
-   ```
-
-   (one line in the file). A free-text record has `"msg"` in place of
-   `"ev"` and `"f"`. Strings, integers, hex fields and non-finite floats
-   follow the core's one JSON wire form
-   ([object-model.md](../object/object-model.md), "The JSON wire form"):
-   bytes that are not UTF-8 as `\u00XX`, integers as bare numbers, a hex
-   field as a `"0x…"` string, NaN and infinity as `null`. Each new epoch writes `{"epoch":n}` to every
-   JSON-lines file. Each file writes through its own 1 MiB buffer, written
-   out when it fills, every 500 ms (`log_files_poll`, from the watch poll in
-   the browser and the pump in headless), at every `log.set`, at a new
-   epoch, when the file closes and at exit.
-3. **The record sink** (`log_set_record_sink`): in the browser,
-   `log_wire.c` encodes each record as flat binary messages on the mailbox's
-   event ring, defining each site and source once per epoch before their
-   first record. When the ring is full the emulator waits for the page to
-   drain it rather than drop records.
-
-### The binary messages
-
-Little-endian, each a multiple of 4 bytes; a string is `{u32 len}` plus
-its bytes padded to 4 (`log_wire.h`):
-
-| Message | Layout |
-|---|---|
-| EPOCH | `{type=1, epoch}` |
-| SITE | `{type=2, id, level, kind, nfields, line}` + strings, fields and classes (below) |
-| SOURCE | `{type=3, id}` + path, class |
-| RECORD | `{type=4, site, source, span, parent, level, pc, instr lo, instr hi, time_ns (f64)}` + values |
-
-- **SITE** strings: file, class, event, template, value, duration, from, to. Then per field
-  `{type, flags | width << 8, nnames}` + name + the enum names; then `{nclasses}` + the gate's class
-  names. A free-text site has kind 255 and no fields. Its class is the gate's first class.
-- **SOURCE**: its class is the source object's own (`scsi_device` for a target's bay), which may differ
-  from the class of the records emitted on it; it describes the object, not the records.
-- **RECORD** values: a free-text record's text, or one value per field: numbers 8 bytes, STR and BYTES as
-  strings.
-
-A record's class, as the text and JSON-lines sinks give it and as the
-page computes it: the SOURCE's class when it is one of the SITE's
-classes, else the SITE's class (also with no source). So a 604's
-exceptions are `ppc604`'s and the bus's records on a target's bay are
-`scsi_bus`'s.
-
-
-## Logpoints
+### 4.2 Logpoints
 
 A logpoint is an object of class `logpoint`, addressed as
 `machine.debug.logpoints.entries[id]`, and each one is its own source; as a
@@ -445,79 +527,26 @@ machine.debug.logpoints.add 0x910 mode=write width=l name=task kind=state field=
   is a `fault` record instead, which adds the frame format, the access and
   the fault address.
 
+## 5. Checkpointing
 
-## The web UI
+Nothing. Settings, sinks and logpoints are host state, not machine state.
+A checkpoint load replaces the machine, which starts a new epoch (§1.1),
+and the debug object is rebuilt with the machine, so the previous
+machine's logpoints do not survive the load.
 
-The page batches the binary messages and transfers them to a worker
-(`app/web2/src/logstore/`), which acknowledges each batch once stored.
-With more than about 4 MB unacknowledged the page stops reading log
-records from the ring (`Mailbox.onRecord`'s hold) until the worker is back
-under 2 MB, so the core waits on a full ring instead of the page's memory
-growing; events after a held record wait with it.  The worker keeps:
+## 6. Testing
 
-- **streams**, one per (source, site), each in column chunks sealed and
-  compressed when full, strings dictionary-coded;
-- **rollups** at 1 ms, 100 ms and 10 s: counts per category value, numeric
-  sums and time held per state, so the whole run stays drawable after raw
-  records are evicted;
-- a **span table** from begin/end pairs, state runs and parents;
-- budgets for raw records and rollups (256 MB and 32 MB by default),
-  evicting fairly across streams and keeping the newest or the oldest;
-  count-only streams keep only rollups. The store is cleared on each epoch.
+- `log-records`, `log-class-role`, `log-appletalk-events` and
+  `log-scsi-quadra` check records, class and role settings and declared
+  events; `object-logpoint`, `logpoints-remap`, `checkpoint-logpoints` and
+  `iicx-824gc-logpoint` check logpoints.
 
-The Logs panel shows it as a **table** (fields as columns, filters by
-class, source, event, level and text), a **Timeline** (lanes per source,
-drawn by kind; density from rollups when zoomed out; markers; a frame
-lane), a **Sequence** view (participants from `from`/`to`, nesting by
-parent span) and a **Pivot**. **Profiles** (JSON, in
-`app/web2/src/logstore/profiles/`) carry the levels, logpoints, display
-names and view rules a question needs (`profile.ts`,
-`state/logProfiles.svelte.ts`):
+## 7. Known debts
 
-- Loading sets the levels at once with `stdout=false` (and the `logpoint`
-  class's too when the profile has logpoints), and installs the logpoints
-  for the running model; on each new epoch they are installed again.
-- A `{trap}` logpoint waits until `machine.debug.mac.os` is true and the
-  trap has a handler, then goes on the handler; a later patch of the trap
-  moves it. A sync every 2 s catches both.
-- Unloading removes the logpoints it installed (on the epoch it installed
-  them on) and gives each level setting back its earlier own level (or
-  `inherit`) and its earlier `stdout`.
-- Loads, waits and failures are reported as toasts.
+None recorded.
 
-Exports: CSV, JSON lines, Perfetto trace JSON, and SVG/PNG of any chart.
-The panel's own filters are cleared at each new epoch.
+## 8. See also
 
-
-## Implementation
-
-- `src/core/debug/log.h` — gates, sites, events, records, settings, sinks.
-- `src/core/debug/log.c` — the gate registry, settings resolution, epochs,
-  span ids, rendering, the text and JSON-lines sinks, dispatch to the
-  record sink, alerts.
-- `src/core/debug/log_class.c` — the root `log` object (`log.set`,
-  `log.filter`, `log.levels`, `log.events`, ...).
-- `src/core/debug/log_context.c` — the context hooks (instruction count,
-  guest time, pc, source paths and classes, the filter mark); the logger
-  itself is a leaf.
-- `src/core/debug/log_wire.c` — the binary encoder; `em_main.c` installs it
-  on the event ring.
-- `app/web2/src/logstore/` — the decoder, the store, its worker and the
-  profiles; `app/draw/` and `app/pivot/` — the drawing surface and the
-  pivot, standalone packages.
-
-### Cost
-
-- Disabled: one load and one compare for a `LOG` site (three loads for an
-  event: its level, its gate pointer, the gate's level), no call, no
-  argument evaluated.
-- Filtered out (`log.filter`): the gate's level passes, so the site still
-  makes the call and starts its argument list; the filter is tested
-  inside the call, before anything is rendered.
-- Enabled: the record is stamped (time, instruction count, pc), its text
-  rendered only when a text sink wants it, and each sink called
-  synchronously on the emulator thread. A line renders into a 768-byte
-  stack buffer and moves to the heap when longer; it is never clipped
-  unless that allocation fails.
-- Thread safety: records come from the emulator thread; settings are
-  written at quiet points (`log.set` runs there too).
+- [object-model.md](../object/object-model.md): classes and roles, which the gates are named for.
+- [lua.md](../lua/lua.md): logpoint conditions and templates.
+- [debug_mmu.md](debug_mmu.md): the debugger's MMU inspection.

@@ -99,7 +99,7 @@ memory decoder; they are expanded in §2.3, §3.7 and §5. The first RAM-related
 cache fills (§2.1).
 
 The chip's Apple part number is not established by any document in this evidence set; the number
-344S0602 is current in this tree's machine pages ([iicx.md](iicx.md), [se30.md](se30.md)) but no printed source states it (§7.1).
+344S0602 is sometimes given for it, but no printed source states it (§7.1).
 
 ### 1.3 The universal ROM
 
@@ -435,14 +435,24 @@ base + $1A00 and IER at base + $1C00 (*observed* [4], [5]):
 | +$0E00 | T1L-H | +$1E00 | ORA — port A data, no handshake |
 
 The 512-byte stride is the wiring, not the chip: a 6522-family VIA selects its registers with four
-register-select pins, and the board wires them to address lines A9–A12, so A0–A8 never reach the chip. The
-consequence, established in [se30.md](se30.md) §"Byte-Lane Aliasing Within the 8 KB Window" and reasoned
-there from the chip's pinout plus the 68030's dynamic bus sizing, is that **every byte address within a
-register's 512-byte bank reaches that same register** — $1A00, $1A01, $1A02 and $1A03 are all IFR. The
-shipped software takes advantage of it (*observed*: a full A/UX 3.0.1 kernel boot on an SE/30 reads VIA2
-IFR at +$1A03 and IER at +$1C13; see [se30.md](se30.md) §"Byte-Lane Aliasing Within the 8 KB Window"), so
-an implementation that filters the low address bits fails a real guest. The VIA family's internal register
-semantics — handshakes, timers, shift register — are [via.md](../../hardware/via.md)'s subject.
+register-select pins RS0–RS3 and has no other address inputs [8], and the board wires them to address
+lines A9–A12, so A0–A8 never reach the chip. Two consequences follow, and together they make **every byte
+address within a register's 512-byte bank reach that same register** — $1A00, $1A01, $1A02 and $1A03 are
+all IFR:
+
+1. **The VIA cannot tell the low address bits apart.** $1A00–$1A03 all present the same RS3–RS0 encoding
+   (1101, register $D, IFR) and return the same byte.
+2. **The 68030 steers every byte through the 8-bit port's lane.** The GLUE answers the VIA windows with
+   /DSACK0 alone (§2.3), the 8-bit-port response, and "8-bit ports are situated on data lines D24–D31"
+   [9] §12.3; the processor's dynamic bus sizing routes the byte through that lane whatever A0/A1 are [9]
+   §7.2.1. There is no lane on which an odd address floats.
+
+Nothing on the board filters A0/A1 out of the VIA select (*inferred* from the two facts above and the
+observation below). The shipped software relies on it (*observed*: the A/UX 3.0.1 kernel's VIA2 interrupt
+handler reads IFR with `MOVE.B $1A03(A2),D0` and IER with `AND.B $1C13(A2),D0` on an SE/30 [10]), so an
+implementation that answers only the canonical byte of each bank fails a real guest. The VIA family's
+internal register semantics — handshakes, timers, shift register — are [via.md](../../hardware/via.md)'s
+subject.
 
 ### 3.5 NuBus slot space and the slot-$0 translation window
 
@@ -542,7 +552,7 @@ Apple No. 338S6523" [3] p. 59).
 | Real-time clock | Apple custom RTC + battery | via VIA1 port B | [rtc.md](../../hardware/rtc.md) |
 | ADB transceiver | Apple custom, with its own microprocessor | via VIA1 CB1/CB2 + shift register | [adb.md](../../hardware/adb.md) |
 | NuBus controller | NuChip (IIx) / NuChip30 (IIcx) | slot space | [nubus.md](../../hardware/nubus/nubus.md) §1.4 |
-| Video (SE/30) | video PALs + 64 KB VRAM + 8 KB video ROM | $FExxxxxx | [se30.md](se30.md), [video-overview.md](../../hardware/video-overview.md) §3 |
+| Video (SE/30) | video PALs + 64 KB VRAM + 8 KB video ROM | $FExxxxxx | [se30.md](se30.md), [video-overview.md](../../hardware/video-overview.md) §2 |
 | Keyboard, mouse | ADB devices | — | [keyboard.md](../../hardware/keyboard.md), [mouse.md](../../hardware/mouse.md) |
 
 The SCSI part number is printed as "5380" in the Guide's component lists ([1] pp. 23, 28, 29) and "53C80"
@@ -855,8 +865,8 @@ outside this family.
 
 ## 7. Open questions
 
-1. **The GLUE's part number.** No document in this evidence set prints one; 344S0602 circulates in this
-   tree's machine pages ([iicx.md](iicx.md), [se30.md](se30.md)) without a printed source. A board
+1. **The GLUE's part number.** No document in this evidence set prints one; 344S0602 is sometimes given
+   for it without a printed source. A board
    photograph or the chip's spec sheet would settle it.
 2. **The GLUE's register surface.** No address window is assigned to the GLUE in any printed map
    ([2] Table 15-9 p. 342 lists none), and its RAM-size inputs arrive over VIA2; but nothing establishes
@@ -868,7 +878,7 @@ outside this family.
    $50F14000 both "SWIM base" and (in the diagnostics) "ASC base", is unresolved in the annotations; the
    printed $0178-generation map (§3.3) is authoritative for these three boards.
 4. **The SE/30's VRAM base** (resolved). [2] Table 15-9 p. 342 prints "Video RAM space $FE00 0000–$FE00 FFFF".
-   [se30.md](se30.md) §"Physical Memory Map" records $FEE00000–$FEE0FFFF for the same 64 KB. Both windows
+   [se30.md](se30.md) §2.2 records $FEE00000–$FEE0FFFF for the same 64 KB. Both windows
    decode. The frame-buffer address the system computes settles it: under the $0178 ROM the Slot Manager gives the video
    sResource (`MinorBaseOS` 0) the base $FEE00000 in 24-bit mode and $FE000000 in 32-bit mode, and `ScrnBase`
    follows (*observed* [4]).
@@ -964,3 +974,9 @@ outside this family.
    at $40800000 ($97221136 SSP, $4080002A PC), the ROM exception vector table at $40802806, the
    $FF01–$FF15 POST error stubs, and Phase 7's vector-table restoration to RAM.
 7. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — Gestalt Manager, `gestaltMachineType` response values (`gestaltMacII` = 6, `gestaltMacIIx` = 7, `gestaltMacIIcx` = 8, `gestaltMacSE030` = 9).
+8. Rockwell International, *R6522 Versatile Interface Adapter (VIA)* data sheet — pin description
+   (register selects RS0–RS3, no other address inputs) and the register-select table.
+9. Motorola, Inc., *MC68030 Enhanced 32-Bit Microprocessor User's Manual*, third edition, 1992 —
+   §7.2.1 "Dynamic Bus Sizing", §12.3 "Byte Select Logic for the MC68030" (8-bit ports on D24–D31).
+10. A/UX 3.0.1 retail kernel — disassembly and execution trace on an SE/30: the VIA2 interrupt handler
+    (`via2intr`, `$10011DE0`) reading IFR at VIA2 base + `$1A03` and IER at base + `$1C13`.

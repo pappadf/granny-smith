@@ -4,7 +4,7 @@ A NuBus video card is invisible to Mac OS without its declaration ROM (the
 on-card firmware the Slot Manager reads at startup; see
 [declaration-rom.md](../../../reference/hardware/nubus/declaration-rom.md) for the byte layout and the data structures
 it contains). On real hardware that ROM is soldered onto the card, so every
-card model our NuBus code emulates historically needed a *dumped* copy of
+card model needs a *dumped* copy of
 the corresponding Apple ROM to be supplied before the card would work — with
 no dump the Slot Manager finds a zero-filled window, skips the slot, and the
 machine boots with no video.
@@ -15,7 +15,12 @@ cards work with no user-supplied ROM file at all. It is not a dump of any Apple 
 of the same interface — the Slot Manager data structures plus a Mac OS video
 driver — written against the published declaration-ROM contract.
 
-## One ROM, many card models
+The generator is `src/core/peripherals/nubus/gsvrom_data.c` (`gsvrom.h`),
+with the 68K driver and per-card fragments in
+`src/core/peripherals/nubus/vrom68k/`; the bus seats the result in
+`src/core/peripherals/nubus/declrom.c`.
+
+## 1. Responsibilities & design
 
 The register interfaces of the emulated cards differ sharply: the 8•24
 (JMFB) exposes 16-bit registers in a `+$200000` block, the Display Card 24AC
@@ -60,7 +65,14 @@ ROM and into RAM before running it, so each block must be self-contained.
 `PrimaryInit` and the `DRVR` therefore each embed their **own** copy of the
 personality's leaf routines rather than sharing one copy in ROM data space.
 
-## Where the bytes come from: generated records, spliced code
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/nubus/gsvrom_data.c`, `gsvrom.h` | `gsvrom_generate`: the records generated per card personality and monitor list, with the spliced code |
+| `src/core/peripherals/nubus/vrom68k/` | the 68K driver (`gsvrom_drvr.s`), `PrimaryInit` and `SecondaryInit`, the per-personality ops (`ops_jmfb.s`, `ops_boogie.s`, `ops_mdcgc.s`, `ops_toby.s`, `ops_se30.s`) and `vrom68k.mk` |
+| `src/core/peripherals/nubus/declrom.c`, `declrom.h` | seating a declaration ROM: `declrom_seat`, `declrom_install_builtin` |
+| `src/core/peripherals/nubus/nubus.c` | `nubus_entry_substitute`: which ROM a seat gets |
 
 The declaration ROM is **not** a committed image. It is built at machine
 construction, in two halves:
@@ -114,7 +126,7 @@ construction, in two halves:
   through the Slot Manager (`sRsrcInfo` → `sFindStruct` → `sReadStruct`),
   exactly as the genuine Apple drivers do.
 
-### Building the 68K fragments
+### 2.1 Building the 68K fragments
 
 The fragments are ordinary targets of the main build. `Makefile` and
 `Makefile.headless` (and so the wasm and headless builds) both include
@@ -133,7 +145,9 @@ list-entry offsets use `+` not `|` (gas silently mis-folds a masked
 forward difference OR'd with a constant), and strings use
 `.ascii`/`.asciz` (gas's `dc.b` silently drops string operands).
 
-## Two 68K correctness rules
+## 3. Behaviour
+
+### 3.1 Two 68K correctness rules
 
 Two non-obvious hazards, both fixed in the shared driver and worth calling
 out because they are easy to reintroduce:
@@ -148,7 +162,7 @@ out because they are easy to reintroduce:
   pointer carries flag bits in its high byte; those bits address nothing once
   the CPU is in 32-bit mode, so an unstripped pointer reads garbage.
 
-## How the emulator uses it
+### 3.2 How the emulator uses it
 
 Each card that consumes a declaration ROM is **one card kind with two ROMs**:
 Apple's, loaded from a dump, and this generated one, its **substitute ROM**
@@ -193,8 +207,7 @@ Selection and identification:
 - `catalog.profile` reports a card whose ROM is not offered as status
   `substitute` (it boots with this ROM); the dialog says so and offers the
   upload.
-- A card with a substitute ROM is listed once per ROM, as in v0.8.0
-  (#346): "<card> (real video ROM)", the card's own id, only while Apple's
+- A card with a substitute ROM is listed once per ROM: "<card> (real video ROM)", the card's own id, only while Apple's
   ROM is offered; and "<card> (generic video ROM)", id `<card>_generic`,
   `variant_of` the card, status `ok`, no `rom` (it needs no file), with the
   substitute's own monitors and modes, always. A document naming the generic
@@ -218,7 +231,27 @@ Selection and identification:
   `granny-smith` VendorId, keyed to its card by its BoardId. A generated
   image has no fixed CRC to match.
 
-### Tests
+## 4. Object-model / shell surface
+
+- `machine.nubus.slot[N].card.substitute` reads whether the seat runs the
+  substitute ROM.
+- `machine.nubus.slot[N].card.declrom.path` is `builtin:<card id>` for a
+  substitute, and `.crc` its CRC (informational: it varies with the mode set
+  and the assembler version).
+- A slot entry's `rom=substitute` and `custom=WxHxD` (`custom_mode=` for
+  the first socket) choose the substitute and its geometry; the SE/30's
+  `video_rom` machine option does the same for its built-in video.
+- `catalog.profile` and `catalog.vroms.identify` report the substitute as
+  §3.2 describes.
+
+## 5. Checkpointing
+
+A checkpoint carries no image for a substitute ROM: generation is
+deterministic within one build, so the card's block holds Apple's chip, or
+nothing for the substitute, and a load regenerates it from the seat the
+saved description carries (card, mode, custom geometry).
+
+## 6. Testing
 
 - `iicx-gsvrom` — a row suite covering the personalities on the generated
   vROM: `gsvrom-sweep` (the 10-cell JMFB sweep — 13" RGB at 1/2/4/8 bpp, 12"
@@ -250,7 +283,7 @@ personality's image without booting a guest and checks its structure
 splicing), identity (BoardId, vendor string, sResource names), and
 regeneration determinism.
 
-## Known gaps
+## 7. Known debts
 
 - **SE30 personality** has no card registers to model: one fixed 1-bpp mode,
   two pages switched by VIA1 PA6, and the slot-$E vSync interrupt gated by
@@ -283,7 +316,7 @@ regeneration determinism.
 - **The 8•24 GC's 16″ configuration** rides the GC-OS VidComm channel and is
   not in its substitute ROM yet, so a 16″ mode on the substitute is refused.
 
-## See also
+## 8. See also
 
 - [declaration-rom.md](../../../reference/hardware/nubus/declaration-rom.md) — the declaration-ROM byte layout and Slot
   Manager contract this firmware implements.

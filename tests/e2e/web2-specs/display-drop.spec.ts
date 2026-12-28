@@ -129,7 +129,7 @@ test('drop an archive: the floppy inside is stored and inserted, nothing unpacke
   expect(await gsEvalInPage(page, 'files.path_size', ['/opfs/images/fd/MacTest Disk.image'])).toBe(
     419284,
   );
-  // Without the AppleDouble sidecar the copy out of the archive writes (S1018-51).
+  // Without the AppleDouble sidecar the copy out of the archive writes.
   expect(await gsEvalInPage(page, 'files.path_exists', ['/opfs/images/fd/._MacTest Disk.image'])).toBe(
     false,
   );
@@ -139,9 +139,7 @@ test('drop an archive: the floppy inside is stored and inserted, nothing unpacke
 // Several files in one drop: each runs the single-file flow on its own and
 // the drop ends with one summary.  The ROM -- the drop's only one -- boots a
 // machine and the first floppy goes into its empty drive; the text file is
-// rejected with its reason; nothing is left in the scratch area.  (A drop of
-// several files used to stage them all, report "N files uploaded" and store
-// none of them.)
+// rejected with its reason; nothing is left in the scratch area.
 test('drop several files: each is stored or rejected, with one summary', async ({ page }) => {
   test.setTimeout(240_000);
   await gotoWeb2(page);
@@ -287,14 +285,14 @@ test('Open Checkpoint on the Welcome page restores a saved state', async ({ page
   await expect
     .poll(async () => await readInstr(page), { timeout: 30_000, intervals: [1_000] })
     .toBe(savedInstr);
-  // The page shows the restored machine, not Welcome (#239).
+  // The page shows the restored machine, not Welcome.
   await expect(page.locator('.welcome-layer')).toHaveCount(0);
 });
 
 // Save State of a machine with a disk, re-opened with Open Checkpoint: the
 // consolidated checkpoint carries every disk block inline, and restoring
 // them took longer than the page's 3 s stall watchdog, which declared the
-// healthy core dead ("The emulator stopped", #238).  The block I/O now
+// healthy core dead ("The emulator stopped").  The block I/O now
 // proves the core alive.
 test('Save State with a floppy re-opens through Open Checkpoint', async ({ page }) => {
   test.setTimeout(300_000);

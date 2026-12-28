@@ -90,16 +90,16 @@ static bool afp_client_element(const uint8_t *bytes, size_t len, char *host, siz
 
 int afp_read_path(const uint8_t *in, int in_len, int pos, afp_path_t *out) {
     if (!in || !out || pos < 0 || pos + 2 > in_len)
-        return -1;
+        return -EINVAL;
     // 1 = short names, 2 = long names (Inside AppleTalk 13-10).  3 is AFP 3's
     // UTF-8; 0 is no 2.x path type at all.  The host has one name per file, so
     // both 2.x types resolve alike.
     uint8_t type = in[pos];
     if (type != 1 && type != 2)
-        return -1;
+        return -EINVAL;
     uint8_t len = in[pos + 1];
     if (pos + 2 + len > in_len)
-        return -1; // claims more bytes than the request holds
+        return -EINVAL; // claims more bytes than the request holds
     out->len = len;
     memcpy(out->bytes, in + pos + 2, len);
     return pos + 2 + len;
@@ -128,7 +128,7 @@ int afp_client_name(const char *host_name, uint32_t cnid, uint8_t *out, size_t c
     int sl = snprintf(suffix, sizeof(suffix), "#%X", (unsigned)cnid);
     int keep = AFP_MAC_NAME_MAX - sl;
     if (cap < AFP_MAC_NAME_MAX)
-        return -1;
+        return -EINVAL;
     memcpy(out, full, (size_t)keep);
     memcpy(out + keep, suffix, (size_t)sl);
     return AFP_MAC_NAME_MAX;
@@ -265,10 +265,9 @@ bool afp_name_taken(vol_t *vol, const char *dir_rel, const char *name, const cha
 
 // Resolve `path` below `base_rel` (Inside AppleTalk 13-10): CNode names
 // separated by NUL bytes; a single NUL before the first name is ignored, and
-// each NUL beyond the first in a run climbs one level.  This used to copy the
-// pathname into a C string -- so everything after the first NUL was lost and
-// "sub\0file" named "sub" -- and split it on ':', '/' and '\\' instead, so a
-// Mac name holding a '/' became two host path elements.
+// each NUL beyond the first in a run climbs one level.  It is not a C string
+// ("sub\0file" is two names), and ':', '/' and '\\' are not separators (a Mac
+// name holding a '/' is one host path element).
 bool afp_walk_path(vol_t *vol, const char *base_rel, const afp_path_t *path, char *out, size_t out_len) {
     if (!out || out_len == 0)
         return false;
@@ -456,7 +455,7 @@ uint16_t afp_count_offspring(const char *full_path) {
 // full Search/Read/Write in all four right bytes (user, owner, group,
 // everyone).  Mapping host permissions here instead would hand the guest a
 // user-rights byte of 0 and the AppleShare client greys out the volume.
-// Real per-directory rights are deferred (appletalk_server.md §5).
+// Real per-directory rights are deferred (appletalk_server.md §7.1).
 #define AFP_ACCESS_RIGHTS_ALL 0x07070707u
 
 // The AFP attribute word for one object: the persisted inhibit/visibility
@@ -521,10 +520,10 @@ int afp_fixed_param_len(bool is_dir, uint16_t bm) {
 }
 
 // Offset of one bitmap field inside a parameter area starting at `pbase`,
-// or -1 when the bit is not selected.
+// or a negative errno when the bit is not selected.
 static int afp_param_field_ptr(bool is_dir, uint16_t bm, int pbase, int target_bit) {
     if (!(bm & (1u << target_bit)))
-        return -1;
+        return -EINVAL;
     int off = 0;
     for (int b = 0; b < target_bit; b++)
         if (bm & (1u << b))
@@ -533,7 +532,7 @@ static int afp_param_field_ptr(bool is_dir, uint16_t bm, int pbase, int target_b
 }
 
 // Reserve and zero the fixed part of a parameter area, remembering where the
-// long/short name offsets go.  Returns the end position, or -1 on overflow.
+// long/short name offsets go.  Returns the end position, or a negative errno on overflow.
 static int afp_write_param_area(bool is_dir, uint16_t bm, uint8_t *out, int p, int out_max, int *pos_long_off,
                                 int *pos_short_off) {
     if (pos_long_off)
@@ -547,7 +546,7 @@ static int afp_write_param_area(bool is_dir, uint16_t bm, uint8_t *out, int p, i
         if (width == 0)
             continue;
         if (p + width > out_max)
-            return -1;
+            return -EINVAL;
         if (b == 6 && pos_long_off)
             *pos_long_off = p;
         if (b == 7 && pos_short_off)
@@ -590,12 +589,12 @@ static int afp_write_name_vars(uint8_t *out, int vpos, int out_max, int pbase, c
     uint8_t nm[AFP_MAC_NAME_MAX];
     int n = afp_client_name(host_name, cnid, nm, sizeof(nm));
     if (n < 0)
-        return -1;
+        return -EINVAL;
     uint8_t long_len = (uint8_t)n;
     uint8_t short_len = (uint8_t)n;
     if ((bm & (1u << 6))) {
         if (vpos + 1 + (int)long_len > out_max)
-            return -1;
+            return -EINVAL;
         if (pos_long_off >= 0)
             WR_BE16(out + pos_long_off, (uint16_t)(vpos - pbase));
         out[vpos++] = long_len;
@@ -606,7 +605,7 @@ static int afp_write_name_vars(uint8_t *out, int vpos, int out_max, int pbase, c
     }
     if ((bm & (1u << 7))) {
         if (vpos + 1 + (int)short_len > out_max)
-            return -1;
+            return -EINVAL;
         if (pos_short_off >= 0)
             WR_BE16(out + pos_short_off, (uint16_t)(vpos - pbase));
         out[vpos++] = short_len;
@@ -689,7 +688,7 @@ int afp_emit_params(bool is_dir, vol_t *vol, const char *rel, const struct stat 
     int long_off = -1, short_off = -1;
     int p = afp_write_param_area(is_dir, bm, out, pbase, out_max, &long_off, &short_off);
     if (p < 0 || !afp_populate_param_area(is_dir, vol, rel, st, bm, out, pbase))
-        return -1;
+        return -EINVAL;
     const char *name = (rel && rel[0]) ? afp_last_component(rel) : vol->name;
     // The CNID only shortens a name longer than a Mac name (afp_client_name),
     // and a host name of 31 bytes or fewer is never longer as MacRoman: the
@@ -699,10 +698,10 @@ int afp_emit_params(bool is_dir, vol_t *vol, const char *rel, const struct stat 
         cnid = afp_cnid_of(vol, rel);
     p = afp_write_name_vars(out, p, out_max, pbase, name, cnid, bm, long_off, short_off);
     if (p < 0)
-        return -1;
+        return -EINVAL;
     if (p % 2) {
         if (p >= out_max)
-            return -1;
+            return -EINVAL;
         out[p++] = 0x00;
     }
     return p;
@@ -711,24 +710,24 @@ int afp_emit_params(bool is_dir, vol_t *vol, const char *rel, const struct stat 
 int afp_emit_record(bool is_dir, vol_t *vol, const char *rel, const struct stat *st, uint16_t bm, uint8_t *out, int w,
                     int out_max) {
     if (w + 2 > out_max)
-        return -1;
+        return -EINVAL;
     out[w + 1] = is_dir ? 0x80 : 0x00;
     int end = afp_emit_params(is_dir, vol, rel, st, bm, out, w + 2, out_max);
     if (end < 0 || end - w > 255)
-        return -1; // StructLength is one byte
+        return -EINVAL; // StructLength is one byte
     out[w] = (uint8_t)(end - w);
     return end;
 }
 
 int afp_read_pstring(const uint8_t *in, int in_len, int pos, char *dst, size_t dst_len) {
     if (!in || !dst || dst_len == 0 || pos >= in_len)
-        return -1;
+        return -EINVAL;
     // Strict: a length that runs past the request, or past `dst`, is a bad
     // parameter -- not a shorter string.  (Clamping it made an FPDelete that
     // claimed 10 bytes but carried "abc" delete "abc".)
     uint8_t raw_len = in[pos++];
     if (pos + raw_len > in_len || (size_t)raw_len >= dst_len)
-        return -1;
+        return -EINVAL;
     if (raw_len > 0)
         memcpy(dst, &in[pos], raw_len);
     dst[raw_len] = '\0';
@@ -762,7 +761,7 @@ static void afp_volume_space(const vol_t *v, bool afp21, uint32_t *out_free, uin
 // than the ceiling is scaled down whole, so the share keeps its used
 // fraction: clamping free and total separately made both the ceiling on any
 // host with that much free space, and the Finder read the share as "0K in
-// disk" (E4-10).  Free stays a multiple of 512 bytes.
+// disk".  Free stays a multiple of 512 bytes.
 void afp_volume_space_fit(uint64_t free_bytes, uint64_t total_bytes, uint64_t ceiling, uint32_t *out_free,
                           uint32_t *out_total) {
     if (free_bytes > total_bytes)

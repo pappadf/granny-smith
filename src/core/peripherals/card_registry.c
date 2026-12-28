@@ -9,6 +9,7 @@
 #include "display_timing.h"
 #include "monitor_catalog.h" // MONITOR_NONE
 
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,7 +107,7 @@ int card_slot_table_check(slot_opts_t *table, int n_slots, card_entry_check_fn c
         if (!card_slot_entry_valid(&table[n], n, check, slots, model, why, why_len))
             return n;
     }
-    return -1;
+    return -EINVAL;
 }
 
 bool card_refuse(char *why, size_t len, const char *fmt, ...) {

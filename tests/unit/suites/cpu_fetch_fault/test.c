@@ -7,13 +7,11 @@
 // invalid (A/UX demand paging), the fetch takes a deferred bus error and
 // returns the all-ones sentinel. Real 68030 hardware aborts the instruction
 // on the prefetch bus error and re-executes it after the Format $B retry;
-// it never runs the data cycle. The emulator's write_ea_* helpers used to
-// carry on with the sentinel as the displacement — CLR.L $4(A0) whose
-// displacement word crossed into a non-resident page computed EA = A0 +
-// 0xFFFF(-1) and wrote four zero bytes at A0-1, corrupting the byte before
-// the intended target. Under A/UX 3.0.1 this destroyed an Xt heap pointer
-// in xload/xlogo during every X11 session start ("/usr/lib/X11/.x11start:
-// 174 Memory fault").
+// it never runs the data cycle. Carrying on with the sentinel as the
+// displacement would make CLR.L $4(A0), whose displacement word crosses into
+// a non-resident page, compute EA = A0 + 0xFFFF(-1) and write four zero bytes
+// at A0-1, corrupting the byte before the intended target (under A/UX 3.0.1,
+// an Xt heap pointer in xload/xlogo at every X11 session start).
 //
 // The tests build a minimal two-level PMMU table: a code page whose last
 // word is the CLR opcode, an INVALID page right after it (where the

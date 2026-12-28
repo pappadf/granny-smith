@@ -5,9 +5,9 @@ input devices (keyboard, mouse, graphics tablets). This document covers the ADB
 implementation in the Macintosh SE/30, IIx, and IIcx, which all share the same
 hardware architecture and ROM-level ADB code.
 
-## Hardware Architecture
+## 1. Hardware Architecture
 
-### Two-Chip Design
+### 1.1 Two-Chip Design
 
 The ADB subsystem uses a two-chip arrangement:
 
@@ -24,13 +24,12 @@ microcontroller. Its firmware has been extracted via die imaging by the
 reverse-engineering community.
 
 This two-chip arrangement is the design of the SE/30/IIx/IIcx generation — the
-SE/30's wiring is given in [se30.md](../machines/glue/se30.md) §"ADB Subsystem
-Wiring". Later machines folded the transceiver into a single system-management
+family's wiring is given in [glue.md](../machines/glue/glue.md) §4.2. Later machines folded the transceiver into a single system-management
 microcontroller with its own CPU-visible interface: Egret on the MDU-family
 machines ([egret.md](egret.md) §1) and Cuda on the AV machines
 and later ([cuda.md](cuda.md) §1).
 
-### Architecture Diagram
+### 1.2 Architecture Diagram
 
 ```
 68030 CPU ──MMIO──► VIA1 (SR/ACR/PCR/IFR/IER + ports)
@@ -51,7 +50,7 @@ and later ([cuda.md](cuda.md) §1).
                    └── Other ADB devices
 ```
 
-### Model-Specific Differences
+### 1.3 Model-Specific Differences
 
 The ADB interface circuit differs between:
 
@@ -65,7 +64,7 @@ At the VIA memory-map level, all three machines present **identical base address
 and the same ADB transaction sequencing model. The SE/30 ROM is identical to the
 IIx ROM.
 
-### ADB Connector
+### 1.4 ADB Connector
 
 4-pin mini-DIN connector (active devices limited to 3 daisy-chained, cables max 5m):
 
@@ -76,7 +75,7 @@ IIx ROM.
 | 3 | +5V | +5 volts (all ADB devices combined must not draw more than 500 mA) |
 | 4 | GND | Ground |
 
-### Electrical Characteristics
+### 1.5 Electrical Characteristics
 
 | Parameter | Min | Max |
 |-----------|-----|-----|
@@ -87,9 +86,9 @@ IIx ROM.
 | Device output current when off | — | -20 uA (at 0.4 V) |
 | Device input capacitance | — | 150 pF |
 
-## Memory Map and VIA Registers
+## 2. Memory Map and VIA Registers
 
-### VIA Base Addresses
+### 2.1 VIA Base Addresses
 
 All three target machines use identical addresses (from ROM universal tables):
 
@@ -102,7 +101,7 @@ All three target machines use identical addresses (from ROM universal tables):
 Note: Classic Mac hardware often partially decodes I/O address lines, creating
 register aliases. Use canonical base addresses only.
 
-### VIA Register Offsets
+### 2.2 VIA Register Offsets
 
 Registers are accessed at sparse 0x200-byte steps from the VIA base:
 
@@ -122,7 +121,7 @@ Registers are accessed at sparse 0x200-byte steps from the VIA base:
 | `0x1C00` | vIER | Interrupt Enable Register |
 | `0x1E00` | vBufA | Data Register A (port A) |
 
-### ADB-Relevant VIA1 Port B Bits
+### 2.3 ADB-Relevant VIA1 Port B Bits
 
 | Bit | Mask | Name | Function |
 |-----|------|------|----------|
@@ -130,7 +129,7 @@ Registers are accessed at sparse 0x200-byte steps from the VIA base:
 | 4 | `0x10` | vADBS1 (ST0) | ADB transaction state bit 0 |
 | 5 | `0x20` | vADBS2 (ST1) | ADB transaction state bit 1 |
 
-### VIA Shift Register Modes (ACR bits 4-2)
+### 2.4 VIA Shift Register Modes (ACR bits 4-2)
 
 | ACR bits 4-2 | Mode | Direction |
 |--------------|------|-----------|
@@ -141,7 +140,7 @@ The OS switches modes with:
 - `ORI.B #$1C, vACR` — sets bits 4-2 to `111` (shift-out)
 - `BCLR #4, vACR` — clears bit 4, leaving `011` (shift-in)
 
-### VIA Interrupt Sources for ADB
+### 2.5 VIA Interrupt Sources for ADB
 
 | IFR Bit | Source |
 |---------|--------|
@@ -156,9 +155,9 @@ transceiver (GLU) controls timing. A spurious IFR_SR causes the ADB handler to
 enter a polling loop at the wrong time, blocking level-1 interrupts and hanging
 the machine.
 
-## ADB Transaction State Machine
+## 3. ADB Transaction State Machine
 
-### States
+### 3.1 States
 
 Two signal lines (ST0, ST1) from VIA1 port B to the transceiver define the current
 transaction state:
@@ -172,7 +171,7 @@ transaction state:
 
 The default transaction state after startup/reset is **3 (idle)**.
 
-### Transaction Sequence
+### 3.2 Transaction Sequence
 
 1. ADB Manager writes the command byte to VIA shift register (SR)
 2. ADB Manager sets ST1/ST0 = 00 (state 0: start command)
@@ -204,7 +203,7 @@ OS/ADB Manager          VIA1 (SR + ports)       ADB Transceiver        ADB Devic
       |                       |     (auto-poll every ~11ms in idle)        |
 ```
 
-## ADB Command Byte Format
+## 4. ADB Command Byte Format
 
 ```
 Bit 7  6  5  4    3  2    1  0
@@ -214,7 +213,7 @@ Bit 7  6  5  4    3  2    1  0
      (0-15)      type    register
 ```
 
-### Command Types
+### 4.1 Command Types
 
 | Bits 3-2 | Command | Description |
 |----------|---------|-------------|
@@ -223,7 +222,7 @@ Bit 7  6  5  4    3  2    1  0
 | 10 | Listen | Host sends data bytes to device register |
 | 11 | Talk | Host reads data bytes from device register |
 
-### Key Command Bytes
+### 4.2 Key Command Bytes
 
 | Byte | Meaning |
 |------|---------|
@@ -235,9 +234,9 @@ Bit 7  6  5  4    3  2    1  0
 | `0x3C` | Mouse Talk R0 |
 | `0x3F` | Mouse Talk R3 |
 
-## ADB Bus Protocol
+## 5. ADB Bus Protocol
 
-### Signals
+### 5.1 Signals
 
 | Signal | Generated by | Description |
 |--------|-------------|-------------|
@@ -246,7 +245,7 @@ Bit 7  6  5  4    3  2    1  0
 | Global Reset | Computer | Bus held low for >= 3.0 ms; all devices reset |
 | Service Request | Device | Device extends the stop bit, holding the bus low for 300 us +/-30% in all, to request service |
 
-### Bit Encoding
+### 5.2 Bit Encoding
 
 Each bit is a "bit cell" consisting of low-then-high, distinguished by the
 relative duration of the low portion:
@@ -255,7 +254,7 @@ relative duration of the low portion:
 - **"1" bit**: 35 us low, 65 us high (35% low time)
 - Total bit cell: 100 us nominal
 
-### Timing Specifications
+### 5.3 Timing Specifications
 
 | Parameter | Nominal | Host Tolerance | Device Tolerance |
 |-----------|---------|---------------|-----------------|
@@ -269,15 +268,15 @@ relative duration of the low portion:
 | Service Request low time | 300 us | — | +/-30% |
 | Stop-to-start time | 200 us | 140 us min / 260 us max | 140 us min / 260 us max |
 
-### Error Conditions
+### 5.4 Error Conditions
 
 - If bus stays low >= 3.0 ms, all devices interpret as Global Reset
 - If bus stays high beyond max bit-cell time during a transaction, all devices
   ignore the command and wait for the next Attention signal
 
-## ADB Devices
+## 6. ADB Devices
 
-### Default Addresses
+### 6.1 Default Addresses
 
 | Address | Device Type | Example |
 |---------|------------|---------|
@@ -291,7 +290,7 @@ relative duration of the low portion:
 Although ADB can address 16 devices, daisy-chaining more than 3 is not recommended
 due to connector resistance and signal degradation.
 
-### Device Registers
+### 6.2 Device Registers
 
 Each device may have up to 4 registers (0-3), each 2-8 bytes:
 
@@ -302,7 +301,7 @@ Each device may have up to 4 registers (0-3), each 2-8 bytes:
 | 2 | Device-specific data (e.g., modifier key state on keyboards) |
 | 3 | Status and identification: device address (bits 11-8), handler ID (bits 7-0), SRQ enable (bit 13) |
 
-### Register 3 Bit Layout
+### 6.3 Register 3 Bit Layout
 
 | Bit | Description |
 |-----|-------------|
@@ -313,7 +312,7 @@ Each device may have up to 4 registers (0-3), each 2-8 bytes:
 | 11-8 | Device address |
 | 7-0 | Device Handler ID |
 
-### Reserved Device Handler IDs
+### 6.4 Reserved Device Handler IDs
 
 | ID | Function (via Listen R3) |
 |----|--------------------------|
@@ -324,7 +323,7 @@ Each device may have up to 4 registers (0-3), each 2-8 bytes:
 
 `$00` as a Talk R3 response indicates self-test failure.
 
-### Service Request (SRQ)
+### 6.5 Service Request (SRQ)
 
 When a non-active device has data, it asserts SRQ by holding the bus low during the
 stop bit of any transaction: 300 us +/-30% of low time in all (Guide 2e
@@ -337,12 +336,12 @@ with Talk R0 until it finds the requester.
 The last device to send data becomes the "active device" and receives automatic
 Talk R0 polling every ~11 ms while idle.
 
-## Keyboard
+## 7. Keyboard
 
 The keyboard's key matrix, key codes and Register 2 semantics are covered in
 [keyboard.md](keyboard.md).
 
-### Register 0 (Talk R0) — 2 Bytes
+### 7.1 Register 0 (Talk R0) — 2 Bytes
 
 | Byte | Bit 7 | Bits 6-0 |
 |------|-------|----------|
@@ -354,7 +353,7 @@ The keyboard's key matrix, key codes and Register 2 semantics are covered in
 - Key codes are 7-bit ADB virtual key codes (0x00-0x7F)
 - Key-up transition codes = key-down code with bit 7 set
 
-### Register 2 (Modifier Keys) — 2 Bytes
+### 7.2 Register 2 (Modifier Keys) — 2 Bytes
 
 **Apple Standard Keyboard:**
 
@@ -390,15 +389,15 @@ and **preserve** the handler ID, `$FF` is self-test, `$FD` is
 "move if the activator is pressed", and only a plain ID is adopted as the
 handler (a real device adopts only IDs it implements). Storing `$FE`
 literally breaks any host that reads R3 back to verify an enumeration
-move: Mac OS never does, but Copland's ADB server does — it moved the
-mouse, read back handler `$FE`, concluded "not a mouse", and dropped the
-device (its verbose boot console prints `ADB device @ 0 = 3-FE` when this
-model gets it wrong).
+move: Mac OS never does, but Copland's ADB server does — it moves the
+mouse, reads the handler back, and drops a device that answers `$FE` as
+"not a mouse" (its verbose boot console then prints
+`ADB device @ 0 = 3-FE`).
 
 #### Bit 13 is taken from the `$00` form only
 
-`adb_device_t` carries `srq_enabled` as real per-device state, set at reset
-and written by **Listen R3 with handler `$00`** — the form the *Guide to the
+Bit 13 (Service Request enable) is per-device state, set at reset and
+written by **Listen R3 with handler `$00`** — the form the *Guide to the
 Macintosh Family Hardware*, 2nd ed., p. 326 names: *"To disable a device's ability to send a Service
 Request signal, set bit 13 in register 3 to 0 by using a Listen Register 3
 command with a Device Handler ID of `$00`… To enable the Service Request
@@ -410,35 +409,33 @@ moves a device with `$FE` and a bare address in bits 11–8 would, on the
 other reading, silently switch that device's Service Request off and stop
 receiving its input unasked.
 
-The state is real, not readback: a device with bit 13 clear still answers
-when it is polled, but it no longer raises the SRQ path — neither the VIA
-transceiver's `adb_idle_talk_event` nor the microcontrollers' shared `adb_autopoll_next`
-counts it as "another device is asking". If it did not change behaviour the
-bit would be decoration.
+The bit changes behaviour, not only readback: a device with bit 13 clear
+still answers when it is polled, but it no longer asserts Service Request,
+so the host's auto-poll does not learn that it has data.
 
 #### What a Talk R3 answers
 
 Byte 0 is **not** the bare address. Per the table above it is bit 14 set
-("exceptional event … always 1 if unused"), bit 13 = `srq_enabled`, bits
+("exceptional event … always 1 if unused"), bit 13 the Service Request
+enable, bits
 11–8 the address — so an ordinary idle device answers `$6X`. That value is
 *derived* from the bit table, not quoted: the Guide has register-0 and
 register-2 content tables per device (8-4, 8-7, 8-8, 8-10, 8-11) and no
-register-3 one. The model once answered `$0X` — bits 14 and
-13 both clear, which reads as "an exceptional event is in progress and I
-cannot service-request".
+register-3 one. `$0X` — bits 14 and 13 both clear — would read as "an
+exceptional event is in progress and I cannot service-request".
 
 #### Caps Lock is a locking switch, and that has consequences
 
 Caps Lock is the only key here that is a mechanically *locking* switch rather than a
 momentary contact, so it is the only one that can already be down when the machine is
-powered on, and the only one whose state a bus reset does not change. Granny Smith
-models both halves of that:
+powered on, and the only one whose state a bus reset does not change. Two
+consequences follow:
 
-- `adb_reset()` keeps every key still held — a latched Caps Lock, a finger on a
+- A reset leaves every key still held — a latched Caps Lock, a finger on a
   key — so Register 2 keeps reporting the held modifiers. Register 2 is the only
   place the latch is visible *as state*.
-- `kbd_rereport_held()` re-reports every held key, in the order they went down, as
-  fresh Register 0 key-downs after anything that clears what the keyboard last sent
+- Every held key is reported again, in the order they went down, as fresh
+  Register 0 key-downs after anything that clears what the keyboard last sent
   — **a reset and a Flush**. A matrix-scanning keyboard reports changes against its
   own internal map, and that map is what those events clear, so the next scan sees
   the still-closed switches as new.
@@ -454,24 +451,18 @@ commands across full boots of System 7.0.1 and 7.5 on three machines. It builds
 tests: Copland's boot blocks pick between the NuKernel loader and an ordinary boot on
 `btst #1,($017B).w`, the KeyMap bit for key `$39`.
 
-### Handler IDs
+### 7.3 Handler IDs
 
 - Apple Standard Keyboard: `$01`
 - Apple Extended Keyboard: `$02` default; `$03` enables separate right-hand modifier
   codes
 
-Granny Smith's keyboard answers as handler `$01`, the Standard Keyboard, while it
-sends the Extended Keyboard's key codes. A Listen R3 moves it to `$02` and back;
-it refuses `$03` (it has no separate right-hand modifier codes) and any other
-ID, so a host that probes for one reads the old handler back. Listen R2 sets the
-three LED bits, which Talk R2 then reports.
-
-## Mouse
+## 8. Mouse
 
 The mouse device model and its handler IDs are covered in
 [mouse.md](mouse.md).
 
-### Register 0 (Talk R0) — 2 Bytes
+### 8.1 Register 0 (Talk R0) — 2 Bytes
 
 | Bit | Meaning |
 |-----|---------|
@@ -486,13 +477,13 @@ The mouse device model and its handler IDs are covered in
 - Idle (no movement, button up): `0x80 0x80`
 - Deltas are accumulated and reset after each Talk R0
 
-### Handler IDs
+### 8.2 Handler IDs
 
 - `$01`: 100 +/-10 counts per inch (default on startup/reset)
 - `$02`: 200 +/-10 counts per inch
 - `$04`: Apple Extended Mouse protocol (below)
 
-### Extended Mouse Protocol (Handler `$04`)
+### 8.3 Extended Mouse Protocol (Handler `$04`)
 
 A mouse that accepts handler `$04` reports Register 0 in up to 8 bytes.  The
 first two are the 2-byte format above (button 0 and Y bits 6-0; button 1 and
@@ -522,14 +513,13 @@ Motion the device delivers faster than one report per frame therefore
 arrives late and evenly paced, which is why a wide report beats more
 frequent narrow ones.
 
-The emulated mouse accepts `$04` and then always sends the 4-byte report
-(buttons 1-5 up).  It uses deltas beyond +-63 only after the host has read
-Register 1: MkLinux DR3 selects `$04` for its middle and right buttons but
-never reads Register 1, and decodes only bits 6-0 of each delta.
+A host may select `$04` without reading Register 1: MkLinux DR3 selects
+`$04` for its middle and right buttons but never reads Register 1, and
+decodes only bits 6-0 of each delta (*observed*).
 
-## ROM and OS Interaction
+## 9. ROM and OS Interaction
 
-### Boot Sequence (ADB Init)
+### 9.1 Boot Sequence (ADB Init)
 
 1. ROM calls `_ADBReInit`
 2. `SendReset` (`0x00`) sent to reset all devices to defaults
@@ -539,7 +529,7 @@ never reads Register 1, and decodes only bits 6-0 of each delta.
 5. ADB device table built with default address, current address, and handler ID
 6. Normal polling begins via `RunADBRequest` / VBL handler
 
-### Address Conflict Resolution
+### 9.2 Address Conflict Resolution
 
 At startup, if multiple devices share an address:
 1. Start Manager sends Talk R3 — colliding devices detect collision
@@ -550,7 +540,7 @@ At startup, if multiple devices share an address:
 5. Move one device back to the default address
 6. Proceed to next address
 
-### ADB Manager Traps
+### 9.3 ADB Manager Traps
 
 | Trap | Function |
 |------|----------|
@@ -564,7 +554,7 @@ At startup, if multiple devices share an address:
 `_ADBOp` is always asynchronous — it returns queueing success, not command success.
 Completion is delivered via a completion routine callback.
 
-### Polling Protocol
+### 9.4 Polling Protocol
 
 After startup:
 1. ADB Manager sends Talk R0 to address `$03` (mouse, the default active device)
@@ -574,13 +564,13 @@ After startup:
 4. The responding device becomes the new active device
 5. The ROM's ADB VBL task fires every ~30 ticks (~500ms) to check device state
 
-## SE/30 OS-Level Interrupt Handler
+## 10. SE/30 OS-Level Interrupt Handler
 
 The ROM's ADB shift-register handler (`$40807002` in the `$0178` ROM) works as a coroutine. Each
 step of a transaction ends by saving its continuation address in the ADB globals and returning
 from the interrupt; the next SR interrupt resumes there.
 
-### Entry (coroutine dispatcher)
+### 10.1 Entry (coroutine dispatcher)
 
 On each SR interrupt the handler clears the VIA's SR flag, loads the ADB globals pointer (A3) from
 `$0CF8`, loads the saved continuation, tests port B bit 3 (vADBInt) and jumps to the continuation
@@ -589,7 +579,7 @@ with the Z flag of that test intact:
 - bit 3 = HIGH → Z=0 → the continuation's "not equal" branches are taken
 - bit 3 = LOW → Z=1 → they fall through
 
-### Coroutine mechanism
+### 10.2 Coroutine mechanism
 
 A step "calls" a wait routine with `BSR`; the wait routine pops that return address, stores it as
 the continuation and returns from the interrupt, so execution resumes after the `BSR` on the next
@@ -597,18 +587,17 @@ SR interrupt. The byte-fetch wait routine also reads the byte from the VIA SR, s
 reply buffer, increments the byte count and toggles the ST bits on port B (the handshake with the
 transceiver) before it exits.
 
-### vADBInt (Bit 3) Semantics During Talk Reply
+### 10.3 vADBInt (Bit 3) Semantics During Talk Reply
 
 | Bit 3 Value | Z Flag | Meaning |
 |-------------|--------|---------|
 | 1 (HIGH) | 0 (clear) | Data present / line idle — continue fetching bytes |
 | 0 (LOW) | 1 (set) | End of transfer or SRQ asserted — exit fetch loop |
 
-The emulator sets bit 3 via `set_adb_int()`:
-- **Real data byte**: `set_adb_int(true)` → bit 3 = HIGH → "more data"
-- **Dummy end-of-transfer byte**: `set_adb_int(false)` → bit 3 = LOW → "done"
+The transceiver drives bit 3 high with each real data byte ("more data") and
+low with the end-of-transfer dummy byte ("done").
 
-### Continuations in a transaction
+### 10.4 Continuations in a transaction
 
 | Step | Waits for |
 |---------|---------|
@@ -617,7 +606,7 @@ The emulator sets bit 3 via `set_adb_int()`:
 | next byte | each following reply byte (repeats) |
 | send byte | each Listen data byte's shift-out |
 
-### Three-Interrupt Sequence for a 2-Byte Talk Reply
+### 10.5 Three-Interrupt Sequence for a 2-Byte Talk Reply
 
 | Interrupt | Bit 3 | Z | Action | Byte count (`$163(A3)`) |
 |-----------|-------|---|--------|--------|
@@ -639,21 +628,20 @@ service routine. In init mode (`$15D` bit 5, the boot enumeration) the ROM
 jumps to the completion routine straight from the no-reply EVEN byte with the
 count still 0, and the enumerator tests fDBFlag bit 1.
 
-The line therefore means something different in each phase, and the model
-delivers it accordingly (`adb_deliver_next_byte`):
+The line therefore means something different in each phase:
 
-| Phase | bit 3 low means | Emulator |
-|-------|-----------------|----------|
-| CMD completion | SRQ at command time: re-queue this command, run the poll (`$40807046`) | always high |
-| first EVEN byte | device did not answer | low for `reply_len == 0` |
-| first ODD byte | some device is service-requesting | low only if a device with data has R3 bit 13 set |
-| later EVEN byte | end of data → completion routine | low (the end-of-transfer dummy) |
+| Phase | bit 3 low means |
+|-------|-----------------|
+| CMD completion | SRQ at command time: re-queue this command, run the poll (`$40807046`) |
+| first EVEN byte | device did not answer |
+| first ODD byte | some device is service-requesting |
+| later EVEN byte | end of data → completion routine |
 
-Pulling the ODD byte low after every idle poll used to make the ROM set its
-SRQ-pending bit each time and never leave the scan loop: two explicit Talk R0s
-every ~12 ms for the life of the machine, and no transceiver auto-poll at all.
+A transceiver that pulled the ODD byte low after every idle poll would make
+the ROM set its SRQ-pending bit each time and never leave the scan loop: two
+explicit Talk R0s every ~12 ms, and no auto-poll at all.
 
-### Data Replay Phase (Phase 2)
+### 10.6 Data Replay Phase (Phase 2)
 
 This phase belongs to the RAM-resident ADB manager that System 7.0.1 installs (and to the later
 ROMs, which carry the same code); the `$0178` ROM does not contain it. After the completion handler
@@ -669,11 +657,10 @@ Two entry points control which ST bits are toggled:
 - Entry at $4F460: `MOVEQ #$10,D1` — toggles ST0 only
 - Entry at $4F464: `MOVEQ #$30,D1` — toggles both ST0 and ST1
 
-**Emulation note**: The EVEN/ODD transitions during Phase 2 are ROM-driven SR
-writes, NOT requests for the emulator to deliver data. The emulator must
-suppress byte delivery scheduling during replay (see `dummy_sent` guard below).
+The EVEN/ODD transitions during Phase 2 are the manager's own SR writes, not
+requests for the transceiver to deliver data.
 
-### State Flow
+### 10.7 State Flow
 
 1. Send the command: write the command byte to the SR, ACR mode 7, state CMD.
 2. On the command's completion, switch the ACR to shift-in, read the SR to clear the SR flag and
@@ -683,13 +670,13 @@ suppress byte delivery scheduling during replay (see `dummy_sent` guard below).
 4. Repeat until 8 bytes are collected or bit 3 signals the end.
 5. Check the reply and the SRQ state and complete with the byte count.
 
-## Auto-Polling (ROM-Driven)
+## 11. Auto-Polling (ROM-Driven)
 
 After the boot scan completes, the ROM's ADB Manager continuously sends Talk R0
 commands to poll devices. This is **ROM-driven**, not GLU-driven: the CPU
 initiates every transaction through VIA port B and the shift register.
 
-### How the ROM Drives Auto-Poll
+### 11.1 How the ROM Drives Auto-Poll
 
 After the boot scan's final Talk R0 completes, the ADB init code calls
 `RunADBRequest`, the core of the auto-poll loop. If an explicit command is queued it runs that;
@@ -704,7 +691,7 @@ The transaction completes through the normal coroutine chain. When the response 
 received, `ImplicitRequestDone` processes the data (dispatches to the device's completion
 routine), then calls `RunADBRequest` again to start the next poll cycle.
 
-### Explicit vs Implicit Commands
+### 11.2 Explicit vs Implicit Commands
 
 | Type | Trigger | Completion Handler |
 |------|---------|-------------------|
@@ -714,7 +701,7 @@ routine), then calls `RunADBRequest` again to start the next poll cycle.
 Explicit commands take priority: if the command queue is non-empty,
 `RunADBRequest` dequeues and runs the explicit command instead of polling.
 
-### SRQ During Auto-Poll
+### 11.3 SRQ During Auto-Poll
 
 The ROM checks vADBInt (bit 3) after receiving each Talk response to detect
 Service Requests from other devices: after the wait for the second byte, bit 3 HIGH (Z=0) means
@@ -723,78 +710,7 @@ no SRQ; bit 3 LOW sets the SRQ flag (fDBFlag bit 2, `$40807124`).
 When SRQ is detected, the ADB Manager polls all devices to find the requester.
 The SRQ check uses the Z flag left by the entry's test of port B bit 3.
 
-### Emulator Auto-Poll: Talks Driven by Data, Paced by the Poll Period
-
-The ROM's `RunADBRequest` → `StartReqProc` loop drives explicit Talk R0
-commands during boot and when processing queued requests. However, once the
-boot scan completes and the system enters steady state, the real ADB transceiver
-IC takes over: it autonomously repeats the last Talk R0 command every ~11 ms
-while in idle (state 3), firing IFR_SR whenever a device responds.
-
-Of that, the host can see two things, and the model keeps exactly those
-(`adb.h`, "Auto-poll, as the host sees it"):
-
-- **Data arriving**, no earlier than one Talk after the device had it.  A poll
-  that finds nothing is invisible, and so is the poll's phase, so there is no
-  poll clock: a Talk runs when a device *has* data, and the data arrives when
-  that Talk would have finished on the bus — `adb_talk_ns`, from the timing in
-  Table 8-14 below (~3.7 ms for a 2-byte reply, ~5.3 ms for the extended
-  mouse's 4 bytes).
-- **The poll period**, as the most often a busy device can report.  A Talk
-  starts no sooner than one period (`ADB_POLL_PERIOD_NS`, 11 ms) after the
-  last one started (`adb_poll_wait_ns`).  This is not a detail: the older Mac
-  OS cursor task takes one report per VBL and loses motion when several land
-  in one frame.
-
-For the VIA-side transceiver, `adb_idle_talk_event` is that Talk:
-
-1. **Scheduled on data**: when input arrives while the bus is idle
-   (`device_data_arrived`, from `kbd_enqueue` and `adb_mouse_event`), and when
-   `adb_port_b_output` enters state 3 with data still waiting (the rest of a
-   motion, or a reply the ROM walked away from) — `xcvr_idle_talk`.  It fires
-   after the poll period's remainder plus the Talk's bus time.
-2. **Checks for pending data**: Mouse motion or a mouse button change, and
-   keyboard queue entries, count as pending.  A button held still does not:
-   a real mouse reports the press once and then stays silent until it moves
-   or the button changes again.
-3. **Polls `last_poll_addr`**: Always repeats the last Talk R0 target issued by
-   the ROM (tracked in `last_poll_addr`). The emulator does NOT choose which
-   device to poll — this matches real transceiver behaviour.
-4. **Has-data path**: If `last_poll_addr` device has pending data, prepares a
-   Talk R0 reply and fires IFR_SR with bit3=HIGH and a 0xFF wake-up byte in SR.
-   The ROM's SR handler picks up from its saved continuation and fetches actual
-   reply bytes via EVEN/ODD transitions (starting from `reply_index` 0).
-5. **SRQ path**: If `last_poll_addr` device has no data but another device does,
-   fires IFR_SR with bit3=LOW (SRQ). The ROM's SRQ handler then sends explicit
-   Talk R0 commands to each registered device slot. Idle devices return no-reply
-   (timeout), so the scan advances until it finds the device with data.
-6. **Silence**: If no device the transceiver would hear from has data, nothing
-   fires and nothing is rescheduled — new data schedules the next Talk.
-
-Egret and Cuda auto-poll in firmware and are modelled the same way
-(`adb_mcu_service`, their shared engine): the bus's `adb_data` pulse tells them when a
-device gets data; with auto-poll on, they run a Talk (`*_adb_talk_event`, timed
-by `adb_autopoll_talk_ns`) paced by the host's own poll period
-(`SetAutoPollRate`, $14, in milliseconds; read back with $16; 11 ms by
-default).  The finished Talk's packet waits in one slot until the link to the
-host is free — the moment the previous packet's exchange ends — and the next
-Talk starts only after it has gone.
-
-### Previous Misconception: GLU-Driven Data Delivery
-
-An earlier iteration attempted to have the GLU proactively deliver data by
-loading bytes into VIA SR and firing IFR_SR via a timer callback, without
-respecting the ROM's transaction state machine. This was incorrect:
-
-1. **The saved continuation is invalid between polls**: After a transaction completes,
-   the saved continuation may point to a handler that expects a specific state. Firing
-   IFR_SR asynchronously causes the ROM to jump to an invalid or stale handler.
-
-2. **The ROM still drives the byte-fetch loop**: Even with transceiver-initiated
-   polls, the ROM's EVEN/ODD transitions control byte delivery. The emulator
-   must not push bytes into SR outside the transaction state machine.
-
-### Timing
+### 11.4 Timing
 
 | Parameter | Value |
 |-----------|-------|
@@ -805,225 +721,9 @@ respecting the ROM's transaction state machine. This was incorrect:
 | Typical 2-byte response window | ~2-3 ms |
 | SR shift duration (8 bits) | ~2.64 ms |
 
-## Emulator Implementation Notes
+## 12. ROM and RAM addresses
 
-### Keyboard handler ID
-
-Granny Smith's keyboard answers as `$01` while sending the Extended Keyboard's key
-codes, and adopts `$01` or `$02` from Listen Register 3; it refuses `$03` (it has no
-right-hand modifier codes) and any other ID. Listen Register 2 sets its LED bits,
-which Talk Register 2 reports.
-
-### Entry Points
-
-The ADB controller is driven primarily by the port B output callback:
-
-1. **No `shift_cb` at all.** On the SE/30, VIA1 SR operates in mode 7 (shift
-   out under external clock). The ROM sometimes writes SR during interrupt
-   handling while ACR is still mode 7, triggering spurious
-   `sr_shift_complete` callbacks, so the ADB module reads SR directly at each
-   port B state transition instead. The machines that used to register a
-   callback forwarding to a no-op `adb_shift_byte` now register `NULL`;
-   `via.c` tolerates that.
-
-2. **`adb_xcvr_port_b_output` (output_cb)**: The main entry point. Called by the
-   machine layer on **every** VIA1 port B write — not only on an ST change.
-   The ST-transition filter is here, in `adb_transceiver.c`, not in the machine glue:
-   PB0–PB2 are the RTC's bit-banged serial lines and the ROM drives them
-   constantly, so a write whose PB5:PB4 do not change is not an ADB event
-   (BUG-004). The shadow it compares against, `last_port_b`, is part of the
-   transceiver's checkpointed state and starts at `$30` (ST idle). Handles all four
-   states:
-
-   - **State 0 (CMD)**: Read the command byte directly from `via_read_sr()`.
-     Decode the command, prepare the reply buffer, and schedule a deferred
-     completion event (`adb_shift_complete_deferred`) that fires IFR_SR after a
-     realistic ADB bus delay.
-
-   - **State 1/2 (EVEN/ODD)**: If a Listen command is active, read the data
-     byte from SR. Otherwise, schedule deferred delivery of the next reply byte
-     (or dummy) via `adb_deliver_next_byte_deferred`; a delivery past the
-     end of the reply is the end-of-transfer dummy (or, for a no-reply
-     Talk's ODD byte, the SRQ status — see "No-reply scenario" above).
-
-   - **State 3 (IDLE)**: Cancel stale `adb_shift_complete_deferred` and
-     `adb_deliver_next_byte_deferred` events from the previous transaction.
-     This is necessary because the ROM may transition CMD→IDLE without
-     fetching reply data (aborted Talk during SRQ scan), leaving stale
-     events that would fire spuriously. Detect aborted Talks (reply prepared
-     but never fetched) and restore what that Talk consumed (keyboard queue
-     tail, or mouse deltas and `mouse_data_pending`; nothing for a register
-     Talk) so the next auto-poll can retry delivery. Update vADBInt (bit 3) to reflect
-     whether any device has pending data. Cancel any stale idle Talk and, if
-     a device has data waiting, start the next (`xcvr_idle_talk`: the rest of
-     the poll period, then the Talk's bus time).
-
-### Port B Change Filtering
-
-The machine layer (`se30.c`) forwards **every** VIA1 port B write to
-`adb_xcvr_port_b_output`; the ST-transition filter lives in `adb_transceiver.c`, which compares
-each write against its `last_port_b` shadow and ignores writes whose PB5:PB4 do
-not change. The ROM frequently writes port B to update other bits (sound
-volume, overlay control, the RTC's bit-banged serial lines) without changing
-ST, and treating those writes as ADB events would cause spurious command
-decodes.
-
-### Deferred Events
-
-| Event | Delay | Purpose |
-|-------|-------|---------|
-| `adb_shift_complete_deferred` | `ADB_SHIFT_DELAY` (~800 us) | Fires IFR_SR after command byte shift-out completes. Simulates the real ADB bus timing. |
-| `adb_deliver_next_byte_deferred` | `ADB_BYTE_DELAY` (~2.64 ms) | Delivers the next reply byte to VIA SR. Ensures the ROM ISR has time to finish before the next IFR_SR fires. |
-| `adb_idle_talk_event` | the rest of the poll period + `adb_talk_ns`, when a device has data | The transceiver's idle-state Talk completing. Prepares a Talk R0 reply and fires IFR_SR to wake the ROM. Scheduled only when there is data; never reschedules itself. |
-
-### dummy_sent Guard
-
-After the end-of-transfer dummy byte is delivered, the ROM's completion handler
-may enter a **data replay phase** (Phase 2) where it writes processed data back
-to VIA SR and toggles EVEN/ODD on port B. These port B transitions trigger the
-EVEN/ODD handler, which would normally schedule another `deliver_next_byte`.
-
-The `dummy_sent` flag records this:
-- Set to `true` when the dummy byte is delivered in `adb_deliver_next_byte()`
-- Cleared when a new command is decoded in `xcvr_decode_command()`
-- The IDLE handler uses it to tell an aborted Talk (reply prepared, nothing
-  fetched, no dummy sent) from a completed one
-
-### The command byte must not complete itself (issue #122)
-
-The ROM writes the command to SR (`$40807406`, ACR already in mode 7) about
-120 CPU cycles *before* it writes ST1:ST0 = CMD to port B (`$408073DC`), with
-interrupts masked in between. `via.c` used to schedule its generic 8-VIA-cycle
-shift-out completion (~160 CPU cycles) at that SR write and rely on
-`adb_xcvr_port_b_output`'s `via_cancel_pending_shift()` to cancel it at the port-B
-write. On the wrong E-clock phase the timer won first: IFR_SR was set before
-the command was even started, the ROM took the interrupt as the command
-completion, stepped to EVEN, and read the SR — still holding the command byte
-— as the reply's first data byte. `adb_shift_complete_deferred` then fired in
-state 1 and supplied the second byte, the end-of-transfer dummy completed a
-two-byte "reply" of `3C FF`, and the mouse service routine posted `$3C` (bit 7
-clear) as a button-down: `MBState` flipped to `$00` with no report behind it.
-The log signature is `adb_shift_complete_deferred: state=1`.
-
-A 6522 in mode 7 has no clock of its own — CB1 belongs to the transceiver —
-so `via.c` now schedules no completion timer for a mode-7 SR write on a VIA
-with no shift-out device registered (the SE/30, IIx, IIcx, IIci and Q700 pass
-`via1_shift_out = NULL`). The Plus keyboard, Egret and Cuda machines register
-one, and for them the timer remains the modelled external clock.
-
-### Null Responses
-
-| Device | Has pending data | Response |
-|--------|-----------------|----------|
-| Keyboard (keys queued) | yes | 2-byte register 0 data (reply_len=2) |
-| Mouse (movement/button change) | yes | 2-byte register 0 data (reply_len=2) |
-| Keyboard (no keys pending) | no | no-reply (reply_len=0, bit 3 = LOW immediately) |
-| Mouse (no movement, button up) | no | no-reply (reply_len=0, bit 3 = LOW immediately) |
-| Unknown/absent address | — | no-reply (reply_len=0, bit 3 = LOW immediately) |
-
-On real ADB hardware, a device with no pending data does **not** drive the bus in
-response to Talk R0 — the transceiver sees a timeout. The emulator matches this:
-`prepare_talk_reply()` checks `device_has_pending_data()` and returns a no-reply
-(timeout) for idle devices. This is critical for the ROM's SRQ scan, which polls
-each registered device with explicit Talk R0 commands after detecting an SRQ.
-Idle devices must timeout so the scan advances to the device with actual data.
-
-### Timing Constraints
-
-- Do NOT call `via_input_sr()` during shift-out mode (ACR bits 4-2 = 111).
-  `via_input_sr` in mode 7 sets IFR_SR only (does not change SR contents).
-- The ROM switches ACR to shift-in mode (mode 3) in the ISR before reading SR.
-- Reply bytes are delivered via deferred events, not synchronously from the
-  port B handler. This ensures the ISR has finished and RTE'd before the next
-  IFR_SR fires. Without this delay, the ROM reads an uninitialised continuation
-  pointers.
-- Cancel `adb_shift_complete_deferred` and `adb_deliver_next_byte_deferred`
-  in the IDLE handler. When the ROM transitions CMD→IDLE without fetching
-  reply data (aborted Talk during SRQ scan), these stale events would fire
-  spuriously and confuse the ROM's ADB state machine. The CMD handler's
-  shift-complete fires IFR_SR before IDLE is reached in normal transactions,
-  so cancelling on IDLE entry is safe and only catches the orphaned case.
-
-### Checkpointable State
-
-**Save**: bus state, reply buffer (data/length/index), listen state
-(active/buffer/index/addr/reg), keyboard queue + pressed-key tracking, mouse
-button state + dx/dy deltas + data_pending flag, device addresses + handler IDs,
-dummy_sent flag, last_poll_addr.
-
-**Do not serialize**: VIA pointer, scheduler pointer (runtime references).
-
-### Known Emulation Issues (BUG Tracker)
-
-**BUG-003** (fixed): Delivering reply bytes synchronously from the port B handler
-caused the ROM to read uninitialised continuation pointers. Fix: use deferred
-events with realistic ADB bus delays.
-
-**BUG-004** (fixed): The ROM sometimes writes SR while ACR is still in mode 7,
-triggering spurious `sr_shift_complete` callbacks. Fix: no `shift_cb` is
-registered at all; command bytes are read directly from `via_read_sr()` in the
-CMD handler. Additionally, `set_adb_int(true)` at CMD start deasserts vADBInt
-as real hardware would on seeing an attention pulse. The same bug is why
-`adb_xcvr_port_b_output` filters on ST: the ROM bit-bangs the RTC on PB0-PB2 of the
-same port, and real hardware ignores a write whose ST lines do not change
-electrically.
-
-**BUG-006d** (fixed): The ROM's data replay phase (Phase 2) toggles EVEN/ODD on
-port B, causing the emulator to schedule spurious dummy byte deliveries. Fix:
-`dummy_sent` flag suppresses delivery after the end-of-transfer dummy.
-
-**BUG-007** (fixed): After boot, the ROM's auto-poll loop (`RunADBRequest`)
-was not issuing Talk R0 commands because the emulator had no transceiver-level
-auto-poll. The real ADB transceiver IC repeats the last Talk R0 every ~11 ms in
-idle state; this fires IFR_SR to restart the ROM's ADB state machine. Fix:
-implemented `adb_autopoll_deferred` (now `adb_idle_talk_event`), a scheduler
-callback that prepares a Talk R0 reply and fires IFR_SR when a device has
-pending data.
-
-**BUG-009** (fixed): Mouse button release (`mouse-button up`) was lost on
-SE/30 when delivered through the ADB hardware path. Two sub-issues:
-
-(a) *Stale events from aborted Talk*: When the ROM transitions CMD→IDLE
-without fetching reply data (aborting a Talk during its SRQ scan), pending
-`adb_shift_complete_deferred` and `adb_deliver_next_byte_deferred` events
-fired spuriously, confusing the ROM's ADB state machine and preventing
-subsequent auto-polls from delivering data.
-
-(b) *Lost data on aborted Talk*: During the ROM's SRQ scan, an explicit Talk R0
-caused `prepare_mouse_reply()` to fill the reply buffer and clear
-`mouse_data_pending`. If the ROM then aborted the Talk (CMD→IDLE without
-reading data), the button-up event was lost — `mouse_data_pending` was false
-and no future auto-poll would deliver it.
-
-Fix: Cancel stale `shift_complete` and `deliver_next_byte` events on IDLE
-entry. Detect aborted Talks (reply prepared but `reply_index == 0` and
-`!dummy_sent`) and restore exactly the data the aborted Talk consumed: the
-keyboard queue tail for a keyboard Talk R0, the deltas plus
-`mouse_data_pending = true` for a mouse Talk R0. An aborted register Talk
-(R2, R3) consumed nothing and restores nothing. (An earlier version also set
-`mouse_data_pending` for those, so the mouse answered a poll a real one would
-have left unanswered.)
-
-**BUG-008** (fixed): Mouse pointer froze on SE/30 after MacTest installed a
-custom ADB mouse handler via `_SetADBInfo`. Two sub-issues:
-
-(a) *Autopoll device override*: `adb_autopoll_deferred` (now
-`adb_idle_talk_event`) chose which device to
-poll based on pending data, overriding `last_poll_addr`. The ROM keeps a
-device-handler pointer at `$134(ADBBase)` that corresponds to `last_poll_addr`;
-overriding the target caused the ROM to dispatch mouse data to the keyboard
-handler, which discarded it. Fix: always poll `last_poll_addr`; signal SRQ
-(bit3=LOW) when a different device has data so the ROM's SRQ handler discovers it.
-
-(b) *Talk R0 idle response*: `prepare_talk_reply` always returned 2-byte data for
-known devices, even with nothing pending (keyboard: `FF FF`, mouse: `80 80`).
-On real ADB, idle devices do not respond (bus timeout). This prevented the ROM's
-SRQ scan from advancing past idle devices to the one with actual data. Fix: added
-`device_has_pending_data()` check; idle devices now return no-reply (timeout).
-
-## ROM and RAM addresses
-
-### ROM addresses (SE/30 ROM `$0178`, checksum $97221136)
+### 12.1 ROM addresses (SE/30 ROM `$0178`, checksum $97221136)
 
 | Address | Function |
 |---------|----------|
@@ -1035,7 +735,7 @@ SRQ scan from advancing past idle devices to the one with actual data. Fix: adde
 | `$40807100` | jumps through the completion routine at `$134(A3)` |
 | `$40807124` | sets fDBFlag bit 2, SRQ |
 
-### System 7.0.1 RAM-resident handler (observed on a 4 MB SE/30; addresses vary)
+### 12.2 System 7.0.1 RAM-resident handler (observed on a 4 MB SE/30; addresses vary)
 
 After System 7.0.1 boots, Lvl1DT[2] points into RAM; on a 4 MB SE/30 the handler and its
 pieces sit at:
@@ -1051,3 +751,14 @@ pieces sit at:
 | `$4F466` | data replay body — writes the buffer to the VIA SR, toggles port B |
 | `$4F48C` | completion handler |
 | `$F7B8` | VIA2 CA1 RAM handler — dispatches slot interrupts via the SIQ table |
+
+## 13. Open questions
+
+- The ADB transceiver IC's (342S0440-B) own firmware timing beyond the bus timings of the ADB chapter is not recorded.
+- Behaviour of devices other than the keyboard and mouse (tablets, the Apple Extended Mouse's other handlers) is not covered.
+
+## References
+
+1. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 8, "Apple Desktop Bus": the Service Request signal (p. 318), Table 8-14 timing (p. 319), controlling Service Request (p. 326).
+2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986, ch. 20, "The Apple Desktop Bus".
+3. SE/30 ROM disassembly (checksum `$97221136`) and the System 7.0.1 RAM-resident ADB manager, at the addresses given in the text (*observed*).

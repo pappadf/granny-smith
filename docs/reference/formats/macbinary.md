@@ -1,10 +1,9 @@
 # MacBinary (Macintosh Binary Transfer Format) — Format Specification
 
-> **What peeler implements.** MacBinary I and II, and MacBinary III files, which pass as II because their header CRC verifies (nothing III-specific is read). Byte 0 must be 0, so a MacBinary II+ directory stream (§11) is refused. The secondary header (§9) is skipped and the Finder comment (§7) is not read.
 
-## 1  Introduction
+## 1. Introduction
 
-### 1.1  What is MacBinary?
+### 1.1 What is MacBinary?
 
 MacBinary is a binary container format designed to serialize a single classic
 Macintosh file — including both its **data fork** and **resource fork**, plus
@@ -18,7 +17,7 @@ This self-describing, block-aligned layout made MacBinary files easy to
 transmit over modems, store on foreign filesystems, or embed inside other
 archive formats.
 
-### 1.2  Historical Context
+### 1.2 Historical Context
 
 **The dual-fork problem:**  Unlike DOS, Unix, or Windows filesystems, the
 classic Mac OS filesystem (MFS, later HFS) stored every file as two separate
@@ -49,7 +48,7 @@ straightforward big-endian integer encoding, and 128-byte block alignment
 (matching the Xmodem transfer protocol's block size, which was ubiquitous at
 the time).
 
-### 1.3  Format Versions
+### 1.3 Format Versions
 
 Three versions exist:
 
@@ -68,7 +67,7 @@ package entire **directory trees** by bracketing folders with special
 start/end delimiter blocks.  MacBinary II+ saw limited adoption but is
 described fully in §11.
 
-### 1.4  Scope
+### 1.4 Scope
 
 This document is a complete, self-contained *format specification* for
 MacBinary II and MacBinary II+.  It describes every field, algorithm, and
@@ -77,12 +76,12 @@ not tied to any particular implementation.
 
 ---
 
-## 2  Global Conventions
+## 2. Global Conventions
 
 Before examining the format in detail, three low-level conventions apply
 uniformly throughout the entire format.
 
-### 2.1  Byte Order
+### 2.1 Byte Order
 
 All multi-byte integers in MacBinary are **big-endian** (most-significant byte
 first), reflecting the Motorola 68000 processor used in early Macintosh
@@ -98,7 +97,7 @@ Similarly, a 16-bit integer:
 value = (byte[p] << 8) | byte[p+1]
 ```
 
-### 2.2  Block Alignment
+### 2.2 Block Alignment
 
 The header is exactly **128 bytes**.  Each subsequent section — data fork,
 resource fork, optional secondary header, optional Finder comment — is padded
@@ -110,7 +109,7 @@ This 128-byte alignment was chosen to match the block size of the Xmodem
 file-transfer protocol, which was the dominant binary protocol on dial-up
 bulletin board systems in the mid-1980s.
 
-### 2.3  Zero-Fill Rule
+### 2.3 Zero-Fill Rule
 
 Any header byte not explicitly defined by the specification **must** be set to
 zero by encoders.  Decoders should not assume undefined bytes have any
@@ -119,7 +118,7 @@ forward compatibility.
 
 ---
 
-## 3  MacBinary II File Layout
+## 3. MacBinary II File Layout
 
 A MacBinary II file has the following high-level structure:
 
@@ -148,13 +147,13 @@ the 128-byte header, the data fork (padded), and the resource fork (padded).
 
 ---
 
-## 4  The 128-Byte Header
+## 4. The 128-Byte Header
 
 The header is the heart of the MacBinary format.  It encodes the complete
 Finder metadata for the original Macintosh file, the lengths of both forks,
 and (in MacBinary II) a CRC-16 integrity check.
 
-### 4.1  Field Table
+### 4.1 Field Table
 
 Offsets are 0-based from the start of the file.  Types: Byte = 8 bits,
 Word = 16 bits, Long = 32 bits.
@@ -186,7 +185,7 @@ Word = 16 bits, Long = 32 bits.
 | 123 | 1 | Minimum version needed | The minimum MacBinary version required to read this file.  Set to **129** for MacBinary II compatibility.  If a decoder's capability level is less than this value, it should treat the content as opaque binary and warn the user. |
 | 124 | 2 | Header CRC-16 | CRC-16/XMODEM computed over header bytes 0–123 (inclusive).  See §5 for the algorithm.  New in MacBinary II. |
 
-### 4.2  Finder Flags
+### 4.2 Finder Flags
 
 The 16-bit Finder flags word is split across two non-contiguous header bytes:
 the **high byte** at offset 73 and the **low byte** at offset 101.  To
@@ -197,12 +196,12 @@ finder_flags = (header[73] << 8) | header[101]
 ```
 
 The individual bits are those of the Finder's `fdFlags` word; the table is
-in `hqx.md`, Appendix B (BinHex carries the same word).
+in [binhex.md](binhex.md), Appendix B (BinHex carries the same word).
 
 Not all bits are relevant to every application.  The important ones for
 MacBinary post-decode sanitization are listed in §8.
 
-### 4.3  Macintosh Epoch Dates
+### 4.3 Macintosh Epoch Dates
 
 The creation and modification timestamps at offsets 91 and 95 use the
 **Macintosh epoch**: the number of seconds since midnight, January 1, 1904.
@@ -220,13 +219,13 @@ The constant 2,082,844,800 is the number of seconds between the two epochs
 
 ---
 
-## 5  Header CRC
+## 5. Header CRC
 
 MacBinary II added a CRC-16 integrity check to the header, making it possible
 to detect accidental corruption and to reliably distinguish MacBinary II files
 from random data or MacBinary I files.
 
-### 5.1  CRC Algorithm: CRC-16/XMODEM
+### 5.1 CRC Algorithm: CRC-16/XMODEM
 
 The CRC variant used by MacBinary II is **CRC-16/XMODEM**, also known as
 "CRC-CCITT (FALSE)" or "CRC-16-CCITT (init 0)" in various libraries.  The
@@ -243,18 +242,18 @@ parameters are:
 Multiple independent references (CiderPress2, Maconv, various Mac developer
 archives) confirm these parameters.
 
-### 5.2  Coverage
+### 5.2 Coverage
 
 The CRC is computed over header bytes **0 through 123** (inclusive) — that is,
 everything except the 2-byte CRC field itself (at offsets 124–125) and the
 2 unused bytes at offsets 126–127.
 
-### 5.3  Storage
+### 5.3 Storage
 
 The resulting 16-bit CRC value is stored in **big-endian** order at header
 offsets 124–125.
 
-### 5.4  Implementation Tip
+### 5.4 Implementation Tip
 
 Most CRC libraries expose this variant as `CRC-16/XMODEM` or provide a
 generic CRC-16 function where you can specify polynomial 0x1021 with initial
@@ -275,14 +274,14 @@ where `table` is the standard 256-entry CRC-16/XMODEM lookup table.
 
 ---
 
-## 6  Header Validation
+## 6. Header Validation
 
 Reliably detecting whether a byte stream is a MacBinary file is non-trivial,
 because the format has no unique magic number — the first byte is 0, and many
 header fields can legitimately be zero.  A robust decoder should apply the
 following checks, in order.
 
-### 6.1  Primary Checks
+### 6.1 Primary Checks
 
 1. **Byte 0 must be 0** (for MacBinary II file records; value 1 indicates
    MacBinary II+ folder blocks — see §11).
@@ -290,7 +289,7 @@ following checks, in order.
 
 If either check fails, the data is not a MacBinary II file.
 
-### 6.2  CRC Verification
+### 6.2 CRC Verification
 
 If both primary checks pass, compute CRC-16/XMODEM over bytes 0–123 and
 compare with the stored value at offsets 124–125:
@@ -301,7 +300,7 @@ compare with the stored value at offsets 124–125:
   this as a MacBinary I file and proceed cautiously.  If byte 82 is non-zero,
   reject.
 
-### 6.3  Additional Sanity Heuristics
+### 6.3 Additional Sanity Heuristics
 
 These optional checks improve robustness against false positives:
 
@@ -314,7 +313,7 @@ These optional checks improve robustness against false positives:
 * **Writer version** (offset 122) should be **129** for MacBinary II or
   **130** for MacBinary III.
 
-### 6.4  The All-Zeros Pitfall
+### 6.4 The All-Zeros Pitfall
 
 A header consisting entirely of zero bytes produces a CRC of 0x0000, which
 would match the stored CRC (also zero).  A simplistic validator that checks
@@ -323,7 +322,7 @@ length check (offset 1 must be ≥ 1) catches this edge case.
 
 ---
 
-## 7  Finder Comment (Get Info)
+## 7. Finder Comment (Get Info)
 
 If the **Get Info comment length** at header offset 99 is non-zero, a Finder
 Comment of that many bytes is present in the stream **after** the resource fork
@@ -333,7 +332,7 @@ comment visible in the Mac OS Finder.
 The comment section is padded to the next 128-byte boundary, like all other
 sections.
 
-### 7.1  Practical Status
+### 7.1 Practical Status
 
 Apple discouraged programs from reading and writing Finder comments at the
 time MacBinary was designed, and the feature saw minimal use.  The vast
@@ -343,7 +342,7 @@ content.
 
 ---
 
-## 8  Finder Flags Sanitization
+## 8. Finder Flags Sanitization
 
 When **decoding** (downloading) a MacBinary file and reconstructing it on a
 Macintosh filesystem, certain Finder flag bits and positional metadata must be
@@ -351,7 +350,7 @@ Macintosh filesystem, certain Finder flag bits and positional metadata must be
 in the context of the original user's desktop but are meaningless (or actively
 confusing) when the file appears in a new location.
 
-### 8.1  Bits to Clear
+### 8.1 Bits to Clear
 
 | Bit | Hex | Name | Why Clear It |
 |----:|-----|------|-------------|
@@ -365,7 +364,7 @@ A bitmask to clear these bits from the 16-bit flags word:
 sanitized = finder_flags & ~0x0101
 ```
 
-### 8.2  Positional Fields to Zero
+### 8.2 Positional Fields to Zero
 
 Additionally, zero out:
 
@@ -378,19 +377,19 @@ assign a default position.
 
 ---
 
-## 9  Secondary Header
+## 9. Secondary Header
 
 The 16-bit field at header offset 120 specifies the length of an optional
 **secondary header** that appears immediately after the main 128-byte header,
 before the data fork.
 
-### 9.1  MacBinary II Behavior
+### 9.1 MacBinary II Behavior
 
 For standard MacBinary II file records, this field **must** be 0.  The
 secondary header mechanism was designed as an extension point for future
 versions.
 
-### 9.2  When Present
+### 9.2 When Present
 
 If the secondary header length is non-zero:
 
@@ -403,9 +402,9 @@ MacBinary II+ folder blocks (§11) may use non-zero secondary headers.
 
 ---
 
-## 10  Data and Resource Forks
+## 10. Data and Resource Forks
 
-### 10.1  Layout
+### 10.1 Layout
 
 After the main header (and optional secondary header), the forks appear in
 strict order:
@@ -419,7 +418,7 @@ Either fork may have length 0.  A zero-length fork occupies no space in the
 stream (no padding is needed for a zero-length section, since
 `(128 − (0 mod 128)) mod 128 = 0`).
 
-### 10.2  Reading Strategy
+### 10.2 Reading Strategy
 
 Always use the fork lengths from the header to determine how many bytes to
 read.  **Never** infer fork lengths from the file size — the file might be
@@ -433,7 +432,7 @@ data_padding = (128 − (D mod 128)) mod 128
 
 Then read *R* bytes of resource fork and skip its padding similarly.
 
-### 10.3  Fork Selection Heuristic
+### 10.3 Fork Selection Heuristic
 
 Some MacBinary files (particularly self-extracting archives with the `.sea.bin`
 extension) contain a StuffIt archive in the **resource fork** rather than the
@@ -449,9 +448,9 @@ This is an implementation strategy, not a format requirement.
 
 ---
 
-## 11  MacBinary II+ (Directory Trees)
+## 11. MacBinary II+ (Directory Trees)
 
-### 11.1  Motivation
+### 11.1 Motivation
 
 MacBinary II encodes a single file.  When users needed to transfer entire
 folder hierarchies, they had to either archive the folder first (e.g. into a
@@ -465,7 +464,7 @@ Its adoption was limited; most real-world MacBinary files are plain MacBinary
 II single-file records.  Nevertheless, a complete implementation should handle
 it.
 
-### 11.2  Stream Layout
+### 11.2 Stream Layout
 
 A MacBinary II+ stream **must** begin with a Start Block representing the root
 folder.  Files inside are encoded as standard MacBinary II file records.
@@ -487,7 +486,7 @@ EndBlock                                ← closes "Root"
 All blocks (Start, End, and file records) are padded to 128-byte boundaries,
 exactly like MacBinary II.
 
-### 11.3  Start Block (Folder Begin)
+### 11.3 Start Block (Folder Begin)
 
 A Start Block is a 128-byte block with the same field layout as a MacBinary II
 header, but with specific values to identify it as a folder delimiter:
@@ -517,7 +516,7 @@ header comes immediately after the Start Block (padded to 128 bytes).  If a
 Finder comment is present (offset 99 > 0), it follows the Start Block (or its
 secondary header), then is padded to 128 bytes.
 
-### 11.4  End Block (Folder End)
+### 11.4 End Block (Folder End)
 
 An End Block closes the most recently opened folder.  It is also a 128-byte
 block:
@@ -536,7 +535,7 @@ block:
 All other bytes in the End Block may be zero.  **Decoders must not rely on
 the content of undefined fields in End Blocks.**
 
-### 11.5  Distinguishing Block Types
+### 11.5 Distinguishing Block Types
 
 All block type recognition is based on the tuple (version, type, creator):
 
@@ -546,7 +545,7 @@ All block type recognition is based on the tuple (version, type, creator):
 | 1 | `'fold'` | `0xFFFFFFFF` | II+ Start Block (folder begin) |
 | 1 | `'fold'` | `0xFFFFFFFE` | II+ End Block (folder end) |
 
-### 11.6  Files Inside Folders
+### 11.6 Files Inside Folders
 
 Internal files within a MacBinary II+ stream are **standard MacBinary II file
 records**: offset 0 (version) = 0, writer version 122 = 129, minimum version
@@ -555,7 +554,7 @@ records**: offset 0 (version) = 0, writer version 122 = 129, minimum version
 
 ---
 
-## 12  Differences: MacBinary II vs. MacBinary II+
+## 12. Differences: MacBinary II vs. MacBinary II+
 
 | Aspect | MacBinary II | MacBinary II+ |
 |--------|-------------|---------------|
@@ -569,12 +568,12 @@ records**: offset 0 (version) = 0, writer version 122 = 129, minimum version
 
 ---
 
-## 13  Encoding (MacBinary II)
+## 13. Encoding (MacBinary II)
 
 This section describes the steps to create a MacBinary II file from a classic
 Macintosh file.
 
-### 13.1  Steps
+### 13.1 Steps
 
 1. **Gather metadata** from the source file: filename (≤ 63 characters),
    file type, creator code, Finder flags, window position, creation and
@@ -602,7 +601,7 @@ Macintosh file.
    many bytes, then pad to the next 128-byte boundary.  Most encoders omit
    this entirely.
 
-### 13.2  Encoding a MacBinary II+ Directory Tree
+### 13.2 Encoding a MacBinary II+ Directory Tree
 
 1. **Start Block**: write a 128-byte Start Block (§11.3) with the root folder's
    name, type = `'fold'`, creator = `0xFFFFFFFF`, dates, and CRC.  Write any
@@ -619,12 +618,12 @@ Macintosh file.
 
 ---
 
-## 14  Decoding (MacBinary II)
+## 14. Decoding (MacBinary II)
 
 This section describes the steps to decode a MacBinary II file (or MacBinary
 II+ stream) back into its constituent parts.
 
-### 14.1  MacBinary II File Record
+### 14.1 MacBinary II File Record
 
 1. **Read 128 bytes** into a header buffer.
 
@@ -653,7 +652,7 @@ II+ stream) back into its constituent parts.
 
 8. **Sanitize Finder flags** and zero out positional metadata per §8.
 
-### 14.2  MacBinary II+ Stream
+### 14.2 MacBinary II+ Stream
 
 1. **Read 128 bytes** into a header buffer.
 
@@ -676,7 +675,7 @@ II+ stream) back into its constituent parts.
 
 ---
 
-## 15  Error Conditions
+## 15. Error Conditions
 
 A conforming decoder should treat the following as errors:
 
@@ -692,19 +691,14 @@ A conforming decoder should treat the following as errors:
 
 ---
 
-## 16  Implementation Guidance
+## 16. Implementation Guidance
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures useful insights.
 
-In this tree the implementation is the container parser `src/peeler/lib/formats/bin.c`. Its decoders are pull-based
-`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
-no `setjmp`/`longjmp`), and archives are read through a byte source with
-forks opened as views, not slurped into one buffer.  Entry-point names and
-structures below that the code does not have describe the original
-stand-alone design.
+Function and structure names in this section are illustrative.
 
-### 16.1  Identifying MacBinary Files
+### 16.1 Identifying MacBinary Files
 
 MacBinary has no strong magic number.  Byte 0 is zero, and many other header
 fields are commonly zero.  Do not rely on a single check; combine the
@@ -716,7 +710,7 @@ Different PRONOM signatures exist for MacBinary I, II, and III.  However,
 programmatic identification should follow the validation rules in §6 rather
 than relying solely on magic bytes.
 
-### 16.2  StuffIt-in-Resource-Fork Heuristic
+### 16.2 StuffIt-in-Resource-Fork Heuristic
 
 A number of MacBinary files encountered in the wild (particularly
 self-extracting StuffIt archives with extension `.sea.bin`) have a StuffIt
@@ -734,14 +728,14 @@ If the data fork does **not** match any of these signatures and a resource fork
 is present, the decoder may prefer to stream the resource fork to downstream
 processing.
 
-### 16.3  Memory and I/O Considerations
+### 16.3 Memory and I/O Considerations
 
 MacBinary decoding is simple and requires minimal state: the 128-byte header,
 the current fork's remaining byte count, and knowledge of whether padding
 needs to be skipped.  No temporary buffers beyond a small skip buffer are
 needed.
 
-### 16.4  Streaming / Iteration API
+### 16.4 Streaming / Iteration API
 
 A practical decoder API might expose an `open(FIRST)` / `open(NEXT)` iterator
 that presents the data fork as the first item and the resource fork as the
@@ -751,7 +745,12 @@ fork bytes plus alignment padding before presenting the next fork.
 
 ---
 
-## Appendix A: Complete Decoding Walkthrough
+## 17. Open questions
+
+- The MacBinary III additions beyond the version bytes (the fields III adds to the header) are not specified here.
+- MacBinary II+ (§11) is described from its published proposal; no II+ stream produced by a released tool has been decoded against this page.
+
+## Appendix A. Complete Decoding Walkthrough
 
 This appendix traces the full decoding of a MacBinary II file step by step.
 
@@ -780,7 +779,7 @@ This appendix traces the full decoding of a MacBinary II file step by step.
 
 ---
 
-## Appendix B: Conformance Checklist
+## Appendix B. Conformance Checklist
 
 To be **100% compatible** with MacBinary II and MacBinary II+:
 
@@ -807,3 +806,16 @@ To be **100% compatible** with MacBinary II and MacBinary II+:
       and/or Finder comments.
 - [ ] **II+ only:** Internal files use standard MacBinary II encoding
       (byte 0 = 0, version bytes 129/129).
+
+## Appendix C. Granny Smith implementation notes
+
+peeler reads MacBinary I and II, and MacBinary III files, which pass as II
+because their header CRC verifies (nothing III-specific is read). Byte 0 must
+be 0, so a MacBinary II+ directory stream (§11) is refused. The secondary
+header (§9) is skipped and the Finder comment (§7) is not read. The parser is
+`src/peeler/lib/formats/bin.c`.
+
+## References
+
+1. Yves Lempereur, Jeff Strobel et al., *MacBinary II Standard*, 1987.
+2. Leonard Rosenthol, *MacBinary III*, 1996.

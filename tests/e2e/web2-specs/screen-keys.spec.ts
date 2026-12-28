@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// web2 e2e: browser shortcuts while the screen has the keyboard (#352).
+// web2 e2e: browser shortcuts while the screen has the keyboard.
 //
 // The core's key callbacks run on the emulator pthread, so their return value
 // never reaches preventDefault(); app/web2 lib/screenKeys.ts suppresses the

@@ -52,10 +52,9 @@ const SKINS = MANIFESTS.map((m) => m.id);
 // shot twice, differs): every skin allows that much colour noise per pixel.
 const RASTER_NOISE = 0.05;
 // ...and a handful of pixels beyond it.  Occasionally a single anti-aliased
-// edge lands further off: PR #299's first sharded e2e run (a fresh runner,
-// shard 1/3) failed url-boot-aqua on four pixels at the top of the disabled
-// Save State icon's circle, 16-24 grey levels darker than the baseline, with
-// nothing else on the page moved.  Any real change -- a wording change, a
+// edge lands further off (on a fresh runner, four pixels at the top of the
+// disabled Save State icon's circle, 16-24 grey levels darker than the
+// baseline, with nothing else on the page moved).  Any real change -- a wording change, a
 // moved control, a different colour -- alters far more than this many
 // pixels, so the shots still catch it.
 const RASTER_STRAYS = 8;

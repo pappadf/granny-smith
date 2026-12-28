@@ -51,7 +51,7 @@ describe('machineId', () => {
   });
 });
 
-// E1-14 / E2-13: two tabs share localStorage.  A Web Lock per identity
+// Two tabs share localStorage.  A Web Lock per identity
 // tells them apart: the second tab runs under an identity of its own.
 describe('claimMachine', () => {
   // A minimal navigator.locks: held names, ifAvailable, query

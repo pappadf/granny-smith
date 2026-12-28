@@ -3,7 +3,7 @@
 
 // binhex.c
 // BinHex 4.0's 6-bit text encoding (see codec.h).  Format notes:
-// src/peeler/docs/hqx.md §§ 3, 4.
+// docs/reference/formats/binhex.md §§ 3, 4.
 //
 // The input is the text after the payload's opening colon.  Each character
 // of a 64-character alphabet stands for 6 bits, most significant first;

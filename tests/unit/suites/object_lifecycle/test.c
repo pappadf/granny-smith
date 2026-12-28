@@ -381,9 +381,8 @@ TEST(test_meta_members) {
 // === Life-cycle walks reach collection entries ============================
 //
 // object_power_on_tree and object_reset_tree visit an object, the entries of
-// its collections and what hangs beneath them, then its attached children:
-// power_on used to skip the entries (DBG-035), so a Grand Central under the
-// TNT's pci_bridge[0] was never power-cycled.
+// its collections and what hangs beneath them, then its attached children,
+// so a Grand Central under the TNT's pci_bridge[0] is power-cycled too.
 
 static int g_power_ons, g_resets;
 static void count_power_on(void *self) {

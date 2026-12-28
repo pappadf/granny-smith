@@ -9,9 +9,9 @@
 //
 // The indices are free-running uint32; the ring length is a power of two,
 // so a slot is `index & (len - 1)` on both sides -- the same function of the
-// same integer in C and in JS, across the 2^32 wrap too.  (The ring used to
-// be 24576 long, indexed with `%`: JS's `%` of a negative Int32 is negative,
-// so after 2^31 samples the producer wrote up to ~48 KB BEFORE the ring.)
+// same integer in C and in JS, across the 2^32 wrap too.  (Not `%`: JS's `%`
+// of a negative Int32 is negative, so after 2^31 samples a producer would
+// write BEFORE the ring.)
 
 #ifndef EM_MIC_RING_H
 #define EM_MIC_RING_H

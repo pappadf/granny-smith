@@ -1,5 +1,5 @@
 // The screen's scaling: sharp at a whole device-pixel scale, smooth at any
-// other, where nearest-neighbour bands fine patterns (#470 A).
+// other, where nearest-neighbour bands fine patterns.
 import { describe, it, expect } from 'vitest';
 import { screenRendering, wholeScale } from '@/lib/screenScale';
 

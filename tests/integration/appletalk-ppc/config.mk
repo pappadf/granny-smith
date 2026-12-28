@@ -9,8 +9,8 @@
 # on the way a user would: Sharing Setup for the identity and the Program
 # Linking switch, Users & Groups for guest access.  That is a few hundred
 # million instructions of choreography, but it keeps the suite self-contained
-# — no separately prepared media, and the setup itself is a regression test
-# for the control panels.
+# — no separately prepared media, and the setup itself tests the control
+# panels.
 #
 # Assertions are protocol state, not pixels: the point of this feature is the
 # semantic channel, and a choreography that drifts fails loudly anyway because
@@ -28,8 +28,8 @@ TEST_ROM := roms/plus-v3-4d1f8172.rom
 # entry point is a 68020 BSR.L that a 68000 decodes as an 8-bit displacement
 # and lands on an odd address -- an address error, and the bomb a real Plus
 # would show (the INIT is for the 8*24 GC card, which no Plus can hold).
-# Nothing in this row is about that extension (2026-09-03; suite-plus made
-# the same swap).
+# Nothing in this row is about that extension (suite-plus uses the same
+# image).
 TEST_SETUP := cp "$(TEST_DATA)/systems/system_7_1_20mb_24ac_cd_32bit.img" "$(TEST_TMPDIR)/hd.img"
 
 TEST_ARGS := ram=4096 hd=$(TEST_TMPDIR)/hd.img

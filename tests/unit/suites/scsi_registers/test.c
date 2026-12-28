@@ -125,9 +125,9 @@ static uint8_t rd(scsi_t *scsi, int reg) {
     return ncr5380_reg_read(scsi, (unsigned)reg, false);
 }
 
-// The first sequence that used to abort: select normally, then drive SEL/BSY a
-// second time.  The second BSY-release reaches the end-of-selection branch with
-// phase == command, which used to be `assert(phase == scsi_selection)`.
+// Select normally, then drive SEL/BSY a second time.  The second BSY-release
+// reaches the end-of-selection branch with phase == command, which is not
+// an assertion.
 //
 // ICR = SEL, SEL|BSY, SEL  completes a selection and lands in COMMAND; doing it
 // again is what a driver does when it believes the bus is hung.
@@ -140,7 +140,7 @@ TEST(test_reselect_from_command_is_declined) {
     wr(scsi, NCR5380_ICR, ICR_SEL); // selection completes -> COMMAND
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_command);
 
-    // Round two.  Before the fix this aborted the process.
+    // Round two.  This must not abort the process.
     wr(scsi, NCR5380_ICR, ICR_SEL | ICR_BSY);
     wr(scsi, NCR5380_ICR, ICR_SEL);
 
@@ -156,7 +156,7 @@ TEST(test_dma_mode_in_bus_free_is_declined) {
     scsi_t *scsi = attach_disk();
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_bus_free);
 
-    wr(scsi, NCR5380_MR, MR_DMA); // before the fix: SIGABRT
+    wr(scsi, NCR5380_MR, MR_DMA); // must not SIGABRT
 
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_bus_free);
     // "BSY must be active in order to set the DMA Mode bit" (S6.3)
@@ -214,8 +214,8 @@ TEST(test_bus_still_usable_after_declines) {
 }
 
 // A selection whose data bus carries only the initiator's ID names no
-// target: nothing answers, so the bus goes free.  The empty mask used to
-// decode as target 0 and select whatever device sat there.
+// target: nothing answers, so the bus goes free.  The empty mask does not
+// decode as target 0 and select whatever device sits there.
 TEST(test_select_with_no_target_bit_goes_free) {
     scsi_t *scsi = attach_disk(); // a device IS at ID 0
 
@@ -228,9 +228,8 @@ TEST(test_select_with_no_target_bit_goes_free) {
 }
 
 // A drive with no medium still answers selection: an empty CD-ROM drive is on
-// the bus.  The 5380 path used to answer only for an ID holding an image, so
-// System 7's CD driver never found an empty drive and a disc inserted later
-// never mounted.
+// the bus, so System 7's CD driver finds an empty drive and a disc inserted
+// later mounts.
 TEST(test_empty_cdrom_drive_answers_selection) {
     scsi_t *scsi = attach_disk();
     scsi_add_device(scsi, 3, "SONY", "CD-ROM CDU-8002", "1.8g", NULL, scsi_dev_cdrom, 2048, true);
@@ -289,10 +288,9 @@ TEST(phase_wire_bits_match_ansi_table_5_1) {
 // setting the ASSERT RST bit (port 1, bit 7).  THIS INTERRUPT CANNOT BE
 // DISABLED."
 //
-// It used to reach BSR[4] and stop there.  A bus reset clears the Mode
-// Register, and scsi_update_irq() derived /IRQ purely from MR-gated sources --
-// so the one source the manual says cannot be disabled was disabled by the
-// reset that caused it.
+// It reaches the pin, not just BSR[4].  A bus reset clears the Mode Register,
+// and /IRQ from MR-gated sources alone would let the reset that caused it
+// disable the one source the manual says cannot be disabled.
 TEST(bus_reset_raises_an_irq_that_no_mode_bit_gates) {
     scsi_t *scsi = attach_disk();
     // Mode register explicitly empty: no DMA, nothing enabled.  The reset
@@ -330,10 +328,10 @@ TEST(chip_reset_leaves_no_interrupt_behind) {
 // ready to be read or written" (pin 22), so for a send it needs somewhere to
 // send: an initiator-out phase, a target asking, and room for the byte.
 //
-// This used to raise DRQ unconditionally, so a Start DMA Send issued with no
-// send to do -- in STATUS phase, say -- asserted DRQ and with it a VIA2 CA2
-// edge.  No guest was measured doing that, which is exactly why it needs a
-// test: nothing observable would notice it coming back.
+// So a Start DMA Send issued with no send to do -- in STATUS phase, say --
+// asserts no DRQ and with it no VIA2 CA2 edge.  No guest was measured doing
+// that, which is exactly why it needs a test: nothing observable would
+// notice it going wrong.
 TEST(start_dma_send_asserts_drq_only_when_there_is_a_send_to_do) {
     scsi_t *scsi = attach_disk();
 
@@ -508,13 +506,12 @@ TEST(message_out_abort_goes_bus_free) {
 }
 
 // An extended message is several bytes long, and the target keeps MESSAGE OUT
-// while ATN says more are coming.  The 5380 path used to decode each byte on
-// its own: the $01 that opens an SDTR was "unhandled -- complete with GOOD
-// status", so the target walked off to STATUS after the first byte and the
-// other four landed in the wrong phase.  MESH and the 53C8xx always ran the
-// whole message through scsi_msgsession; now the 5380 does too, and the
-// target answers the SDTR -- asynchronous, offset 0, the only transfer mode a
-// 5380 has -- before completing.
+// while ATN says more are coming.  The 5380 runs the whole message through
+// scsi_msgsession, as MESH and the 53C8xx do (decoding each byte on its own,
+// the $01 that opens an SDTR would send the target to STATUS and the other
+// four would land in the wrong phase), and the target answers the SDTR --
+// asynchronous, offset 0, the only transfer mode a 5380 has -- before
+// completing.
 TEST(message_out_sdtr_is_collected_and_answered) {
     scsi_t *scsi = enter_message_out(0x01, true); // EXTENDED ...
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_message_out); // ...more to come

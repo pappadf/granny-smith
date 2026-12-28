@@ -150,18 +150,14 @@ static inline uint32_t nubus_super_slot_base(int slot) {
 // with no responder anywhere in expansion space ends in the watchdog's bus
 // error rather than floating to $FF.
 //
-// LO IS STANDARD SLOT SPACE, and an attempt to extend it to super-slot space
-// was REFUTED BY TEST -- worth recording, because the argument for extending
-// it was good and still lost.
+// LO IS STANDARD SLOT SPACE, not super-slot space, and the reason is a test
+// result.
 //
 // It is tempting to read the three different windows as "three separate
-// policies for the same architectural question", and the tree looks
-// like it has already decided: the AV pair start at $A0, covering super-slot
-// space, and PDM's BART explicitly claims super-slot space for empty slots so
-// they fault (bart.c:318) -- with bart.c:300 recording "there read $FF
-// instead of faulting" as a bug it had to fix.  Two families modelling it,
-// one of them with a fixed bug behind it, reads like the other nine being a
-// gap.
+// policies for the same architectural question": the AV pair start at $A0,
+// covering super-slot space, and PDM's BART explicitly claims super-slot
+// space for empty slots so they fault (bart.c).  Two families modelling it
+// reads like the other nine being a gap.
 //
 // They are not.  Lowering the nine boards to $90000000 breaks suite-se30,
 // suite-iicx and suite-iici outright -- iicx-gc-beep and iici-701-fd stop

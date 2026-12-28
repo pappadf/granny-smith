@@ -84,10 +84,9 @@ static __attribute__((noinline)) void cpu_pd_step_68000(cpu_t *restrict cpu, uin
         /* Record the address of the instruction being decoded.  The group-0                                           \
          * exception path (bus/address error, f_trap demand-segment fault on the                                       \
          * Lisa) reads cpu->instruction_pc to build the stack frame and to match                                       \
-         * the faulting fetch address in f_trap.  The 68030 decoder sets this;                                         \
-         * the 68000 decoder previously omitted it, so a demand-segment fetch                                          \
-         * fault (Lisa SYSTEM.SHELL seg-24 load) built its frame with a stale PC                                       \
-         * (0) and mis-routed the fault.  Mirror the 68030 prologue exactly. */                                        \
+         * the faulting fetch address in f_trap.  Without it a demand-segment                                          \
+         * fetch fault (Lisa SYSTEM.SHELL seg-24 load) builds its frame with a                                         \
+         * stale PC (0) and mis-routes the fault.  Mirrors the 68030 prologue. */                                      \
         cpu->instruction_pc = cpu->pc;                                                                                 \
         /* Latch the instruction register only on a non-faulting fetch.  When the                                      \
          * fetch bus-errors (jump/call into an absent code segment), cpu->ir keeps                                     \

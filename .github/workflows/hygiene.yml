@@ -36,19 +36,25 @@ jobs:
       - name: SPDX and copyright headers
         run: python3 scripts/check-spdx.py
 
+      # Object classes use the object.h boilerplate macros (life thunks,
+      # destroys, PARAM_FIELDS, field getters) rather than writing them out.
+      - name: Object-model macros
+        run: python3 scripts/check-object-macros.py
+
       # Docs that inventory a directory name everything in it (the unit
       # stub table, ...); see the script's header for the list.
       - name: Doc inventories
         run: python3 scripts/check-doc-inventories.py
 
-      # Relative links in tracked Markdown resolve (docs moved into
-      # subdirectories left ~140 links pointing one level too high).
+      # Relative links in tracked Markdown resolve.
       - name: Markdown links
         run: python3 scripts/check-links.py
 
       # The docs content rules that are machine-checkable (docs/README.md):
       # the R1/R2 denylist with a baseline of known not-yet-fixed violations,
-      # plus the structural checks on placeholder stubs.
+      # the structural checks on placeholder stubs, and the R5 layout and
+      # reference-template check on every page, and the subsystem template on
+      # every internals/core and internals/codec page.
       - name: Docs content rules
         run: python3 scripts/check-doc-rules.py
 
@@ -57,3 +63,23 @@ jobs:
       # in docs/internals/README.md.
       - name: Docs mirror src/
         run: python3 scripts/check-doc-mirror.py
+
+      # STYLE_GUIDE.md "Naming Conventions": g_ names exactly the variables
+      # shared across translation units; a static is never g_.
+      - name: Global variable names
+        run: python3 scripts/check-global-names.py
+
+      # STYLE_GUIDE.md "Other Conventions": grow-by-doubling goes through
+      # gs_grow (vbuf.h).
+      - name: Grow-by-doubling through gs_grow
+        run: python3 scripts/check-grow.py
+
+      # STYLE_GUIDE.md "Other Conventions": a failure is a named errno (or
+      # the library's own code), a sentinel a named constant; no `return -1`.
+      - name: No return -1
+        run: python3 scripts/check-return-status.py
+
+      # STYLE_GUIDE.md "Comments": comments say what the code is and why,
+      # not its history (former behaviour, issue numbers, review-finding IDs).
+      - name: No history in comments
+        run: python3 scripts/check-comment-history.py

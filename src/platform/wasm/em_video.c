@@ -25,9 +25,8 @@
 //   * clut_dirty: re-upload the CLUT texture (indexed formats only)
 //   * response_dirty: re-upload the per-channel CRT response LUT
 //
-// Full pixel paths exist for every pixel_format_t.  2 and 4 bpp were grey
-// stubs until 2026-09-16 — see FS_2BPP for why "no shipping card boots into
-// them" was the wrong test.
+// Full pixel paths exist for every pixel_format_t, 2 and 4 bpp included — see
+// FS_2BPP for why "no shipping card boots into them" is the wrong test.
 
 #include "em.h"
 
@@ -51,8 +50,8 @@
 
 // The renderer is part of the display path, so it shares its category:
 // `log.set("video", N)` turns on the producers AND the consumer.
-// These five messages used to be bare printfs, so they
-// could not be levelled, filed or redirected at all.
+// These five messages are logged, not printed, so they can be levelled,
+// filed and redirected.
 LOG_USE_CLASS(screen);
 
 // ============================================================================
@@ -62,7 +61,7 @@ LOG_USE_CLASS(screen);
 // Maximum supported framebuffer area: stride * height, not width * height.
 // The largest monitor any card drives is 1152x870, but a card pads its rows:
 // the PM 7500's 1152x870 at 32 bpp has a 4640-byte stride, 28 KB more than
-// 1152 * 870 * 4, and the screen froze at that size (S1018-16).  1280x1024 at
+// 1152 * 870 * 4, and the screen froze at that size.  1280x1024 at
 // 32 bpp leaves room for any row padding up to 6 KB at 870 rows.  We still
 // allocate per-display, but the scratch upload buffer is sized once (on the
 // heap, when WebGL comes up).

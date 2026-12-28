@@ -802,7 +802,7 @@ static void llap_wire_send(atalk_conn_t *c, const uint8_t *buf, size_t total, ui
         scc_sdlc_send(c->scc, (uint8_t *)buf, total);
 }
 
-// Returns 0 on success, -1 if `len` exceeds the LLAP payload max (caller bug).
+// Returns 0 on success, a negative errno if `len` exceeds the LLAP payload max (caller bug).
 // We refuse to transmit truncated frames rather than silently emit a corrupted
 // one — the peer would see a malformed LLAP and discard it anyway, but in
 // our local trace it would look like a successful send.
@@ -810,7 +810,7 @@ static void llap_wire_send(atalk_conn_t *c, const uint8_t *buf, size_t total, ui
 // a control frame)
 static int llap_send(atalk_conn_t *c, const llap_header_t *llap, const uint8_t *data, size_t len, const tx_log_t *tx) {
     if (!c->enabled)
-        return -1; // the stack is detached from the link
+        return -EINVAL; // the stack is detached from the link
     if (c->scc && !scc_sdlc_ready(c->scc)) {
         // Nothing is listening yet: the guest has not put the SCC into SDLC
         // mode, so its AppleTalk driver is not loaded.  Replies never reach
@@ -818,12 +818,12 @@ static int llap_send(atalk_conn_t *c, const llap_header_t *llap, const uint8_t *
         // originate can, and it must not be forced onto a dead link.
         LOG_LLAP(4, "LLAP tx: dropped, the guest's AppleTalk driver is not up");
         c->stats.tx_dropped++;
-        return -1;
+        return -EINVAL;
     }
     if (len > LLAP_DATA_MAX_SIZE) {
         LOG_LLAP(1, "LLAP tx: refused oversize frame (%zu > %d)", len, LLAP_DATA_MAX_SIZE);
         c->stats.tx_dropped++;
-        return -1;
+        return -EINVAL;
     }
     uint8_t buf[LLAP_HEADER_SIZE + LLAP_DATA_MAX_SIZE];
     if (llap->type >= 0x80)
@@ -845,7 +845,7 @@ static int llap_send(atalk_conn_t *c, const llap_header_t *llap, const uint8_t *
             // The wire cannot keep up; the upper layers (ATP) retransmit.
             LOG_LLAP(2, "LLAP tx: RTS queue full, dropping a %zu-byte frame to %02X", total, llap->dst);
             c->stats.tx_dropped++;
-            return -1;
+            return -ENOSPC;
         }
         int slot = (c->llap_rts.head + c->llap_rts.count) % LLAP_RTS_QUEUE_DEPTH;
         llap_queued_frame_t *f = &c->llap_rts.q[slot];
@@ -1297,7 +1297,7 @@ void atalk_conn_delete(atalk_conn_t *c) {
 }
 
 // Send a DDP packet to the Mac via LocalTalk
-// Returns 0 once the frame is on the link, -1 if it could not be sent (the
+// Returns 0 once the frame is on the link, a negative errno if it could not be sent (the
 // stack is detached, the guest's driver is not up, or the payload will not
 // fit a DDP packet).  Callers that originate traffic report that upwards.
 // `log` is what the datagram logs above the link (an ATP packet's
@@ -1306,7 +1306,7 @@ int ddp_send(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *data, i
     tx_log_t tx = log ? *log : (tx_log_t){0};
     // A datagram with no data is legal (DDP carries 0-586 bytes)
     if (!header || size < 0 || size > DDP_MAX_DATA_SIZE || (size > 0 && !data))
-        return -1;
+        return -EINVAL;
     pkt_new(c);
 
     if (header->port == ATALK_PORT_ETHER)
@@ -1338,9 +1338,9 @@ int ddp_send(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *data, i
 int atalk_ddp_send_to(atalk_conn_t *c, const atalk_socket_addr_t *dest, uint8_t src_socket, uint8_t ddp_type,
                       const uint8_t *data, int len) {
     if (!dest || len < 0 || len > DDP_MAX_DATA_SIZE)
-        return -1;
+        return -EINVAL;
     if (!atalk_conn_live(c))
-        return -1; // no machine on the cable, or it is detached from the link
+        return -EINVAL; // no machine on the cable, or it is detached from the link
     ddp_header_t ddp;
     ddp_header_to(c, &ddp, dest, src_socket, ddp_type, len);
     return ddp_send(c, &ddp, data, len, NULL);
@@ -1373,8 +1373,8 @@ static void ddp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_
         // AppleTalk Echo Protocol (Inside AppleTalk ch. 6): the Echoer listens
         // on socket 4, discards a packet with no data, and answers an Echo
         // Request (function 1) by sending it back with the function set to 2,
-        // Echo Reply.  It used to echo anything on any socket unchanged -- so a
-        // pinging client never saw a reply, only its own request coming back.
+        // Echo Reply, so a pinging client sees a reply rather than its own
+        // request coming back.
         if (ddp->dst_socket != 4) {
             atalk_drop(c, ATALK_DROP_UNHANDLED, "AEP on socket %u", (unsigned)ddp->dst_socket);
             break;
@@ -1540,12 +1540,12 @@ static bool aarp_resolve(const atalk_conn_t *c, uint16_t net, uint8_t node, uint
 static int elap_wire_send(atalk_conn_t *c, const uint8_t dst[6], const uint8_t *snap, const uint8_t *payload, int len) {
     if (!c->enabled || !c->ether.to_nic.tx) {
         c->stats.tx_dropped++;
-        return -1;
+        return -EINVAL;
     }
     uint8_t frame[ELAP_MAX_FRAME];
     if (len < 0 || ELAP_HEADER_SIZE + len > (int)sizeof(frame)) {
         c->stats.tx_dropped++;
-        return -1;
+        return -EINVAL;
     }
     memcpy(frame, dst, 6);
     memcpy(frame + 6, k_host_mac, 6);
@@ -1572,7 +1572,7 @@ static int elap_send_ddp(atalk_conn_t *c, const ddp_header_t *header, const uint
     uint8_t mac[6];
     if (!aarp_resolve(c, header->dst_net, header->llap.dst, mac)) {
         atalk_drop(c, ATALK_DROP_TX, "no station address for node %u", (unsigned)header->llap.dst);
-        return -1;
+        return -EINVAL;
     }
     uint8_t buffer[DDP_EXTENDED_HEADER_SIZE + DDP_MAX_DATA_SIZE];
     uint16_t length = (uint16_t)(size + DDP_EXTENDED_HEADER_SIZE);

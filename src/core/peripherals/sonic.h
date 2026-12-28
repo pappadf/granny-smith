@@ -32,8 +32,8 @@ typedef struct sonic sonic_t;
 // values are big-endian guest data in host integers. When no hooks are
 // installed the chip uses the machine bus (memory_phys_read* /
 // memory_phys_write*); unit tests install mock hooks over a flat buffer.
-// (The pair of typedefs that used to live here is now the shared
-// dma_mem_port_t -- one port type for every bus-master engine.)
+// The hooks are the shared dma_mem_port_t, one port type for every
+// bus-master engine.
 
 sonic_t *sonic_init(void);
 // Load a saved SONIC over one as built (sonic_checkpoint's block).

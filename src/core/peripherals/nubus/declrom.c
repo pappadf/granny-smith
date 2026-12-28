@@ -554,7 +554,7 @@ static bool entry_target(size_t size, size_t entry_at, uint32_t entry, size_t *o
 }
 
 // Walk one list (directory or sub-list): ascending ids, in-bounds
-// terminator.  Returns the entry count, or -1 on a structural fault.
+// terminator.  Returns the entry count, or a negative errno on a structural fault.
 // Offset-form entries are bounds-checked when `offsets` says so.
 static int walk_list(const uint8_t *img, size_t size, size_t at, bool (*is_offset)(uint8_t id), const char *what) {
     int count = 0;
@@ -563,19 +563,19 @@ static int walk_list(const uint8_t *img, size_t size, size_t at, bool (*is_offse
         uint32_t e;
         if (!img_be32(img, size, at, &e)) {
             LOG(0, "declrom validate: %s list at +$%zX runs off the image", what, at);
-            return -1;
+            return -EINVAL;
         }
         uint8_t id = (uint8_t)(e >> 24);
         if (id == ID_END_OF_LIST) {
             if (e != 0xFF000000u) {
                 LOG(0, "declrom validate: %s terminator at +$%zX is $%08X", what, at, e);
-                return -1;
+                return -EINVAL;
             }
             return count;
         }
         if ((int)id <= last_id) {
             LOG(0, "declrom validate: %s ids not ascending at +$%zX (id %u after %d)", what, at, id, last_id);
-            return -1;
+            return -EINVAL;
         }
         last_id = id;
         if (is_offset && is_offset(id)) {
@@ -583,7 +583,7 @@ static int walk_list(const uint8_t *img, size_t size, size_t at, bool (*is_offse
             if (!entry_target(size, at, e, &tgt)) {
                 LOG(0, "declrom validate: %s entry id %u at +$%zX has a zero/out-of-range offset ($%08X)", what, id, at,
                     e);
-                return -1;
+                return -EINVAL;
             }
         }
         at += 4;

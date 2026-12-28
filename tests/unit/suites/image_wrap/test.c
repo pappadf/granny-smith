@@ -450,7 +450,7 @@ TEST(test_wrap_refuses_4gib_volumes) {
     img.block_size = BLK;
     img.raw_size = (uint64_t)0x900000 * BLK;
     image_wrap_params_t p = {.kind = IMAGE_WRAP_BARE, .base = 0, .volume_blocks = 0x800000};
-    ASSERT_EQ_INT(-1, image_wrap_apply(&img, &p));
+    ASSERT_EQ_INT(-EINVAL, image_wrap_apply(&img, &p));
     ASSERT_TRUE(img.wrap_prefix == NULL);
     p.volume_blocks = IMAGE_WRAP_MAX_VOLUME_BLOCKS;
     ASSERT_EQ_INT(0, image_wrap_apply(&img, &p));

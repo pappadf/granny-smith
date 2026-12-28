@@ -4,15 +4,13 @@
 -- opens a CommandShell, and runs `ls` — verifying the full boot-to-shell path.
 
 -- Pin the wall clock so screenshot comparisons are reproducible. The seed
--- is inherited from this row's SE/30 origin, where it used to panic with
--- "Sorry, a system error occurred." before the slot-deassert fix (commit
--- db03c13); it is kept so the two hosts stay comparable.
+-- is the SE/30 row's, so the two hosts stay comparable.
 local mac = dofile("../lib/mac.lua")
 
 machine.rtc.time = "2026-04-26T21:30:36"
 
 -- The Universal ROM's boot-drive-discovery wait needs no bypass: the
--- machine's PRAM already disables it (it used to take a KeyMap poke here).
+-- machine's PRAM already disables it.
 machine.scheduler.run(42000000)
 
 -- Boot to the A/UX login window (~692M instructions).  A/UX is interrupt-
@@ -44,11 +42,9 @@ machine.input.keyboard.press("return")
 -- enter empty password
 machine.input.keyboard.press("return")
 
--- 110M, not 100M: since the VIA stopped completing ADB shift-outs on its own
--- timer (issue #122 — the transceiver clocks them, as on the hardware), the
--- login's ADB traffic takes its real time and the Finder is still showing
--- the watch cursor at 100M.  shell.png's clock moved 21:33:47 -> 21:33:49
--- for the same reason; the listing is unchanged.
+-- 110M, not 100M: the transceiver, not a VIA timer, clocks ADB shift-outs,
+-- as on the hardware, so the login's ADB traffic takes its real time and the
+-- Finder is still showing the watch cursor at 100M.
 machine.scheduler.run(110000000)
 
 mac.check("desktop.png")
@@ -63,14 +59,9 @@ machine.scheduler.run(15000000)
 machine.input.mouse.click(false)
 machine.scheduler.run(20000000)
 
--- The command shell should now be open.  Goldens regenerated 2026-07-17: the
--- fractional-CPI scheduler change fixed a frame-budget wrap on STOP'd-CPU
--- tails (the old code could silently run a "frame" on to the next stop event
--- with no VBL injection), which shifted the VBL cadence around A/UX idle.
--- Under the fixed cadence the CommandShell interaction now completes inside
--- the budgets: shell.png shows the opened window with the login banner
--- (previously it pinned the Apple menu still open, window deferred), and
--- ls.png shows the executed listing.
+-- The command shell should now be open: within the budgets, shell.png shows
+-- the opened window with the login banner, and ls.png shows the executed
+-- listing.
 mac.check("shell.png")
 
 -- enter command "ls"

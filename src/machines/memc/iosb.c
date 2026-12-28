@@ -63,12 +63,8 @@ void iosb_restore(iosb_t *iosb, checkpoint_t *cp) {
 }
 
 // The register file is the IOSB's block (the DREQ wiring is the board's).
-static void iosb_life_save(void *obj, checkpoint_t *cp) {
-    iosb_checkpoint(obj, cp);
-}
-static void iosb_life_load(void *obj, checkpoint_t *cp) {
-    iosb_restore(obj, cp);
-}
+OBJECT_CP_THUNK(iosb_life_save, const iosb_t, iosb_checkpoint)
+OBJECT_CP_THUNK(iosb_life_load, iosb_t, iosb_restore)
 static const object_life_t iosb_life = {.save = iosb_life_save, .load = iosb_life_load};
 
 // Built by the engine (machine_build.h): the registers at power-on for the
@@ -81,17 +77,12 @@ static void *iosb_build_construct(struct object *self, const void *params, struc
         iosb_init(iosb, ((const iosb_params_t *)params)->bus_33mhz);
     return iosb;
 }
-static void iosb_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(iosb_build_destroy, void, free)
 // The IOSB's entry
 static const param_field_t iosb_fields[] = {
     PARAM_FIELD(iosb_params_t, bus_33mhz, PARAM_BOOL, "bus_33mhz"),
 };
-static const object_build_ops_t iosb_build = {.fields = iosb_fields,
-                                              .n_fields = sizeof iosb_fields / sizeof iosb_fields[0],
-                                              .construct = iosb_build_construct,
+static const object_build_ops_t iosb_build = {PARAM_FIELDS(iosb_fields), .construct = iosb_build_construct,
                                               .destroy = iosb_build_destroy};
 
 const class_desc_t iosb_class = {

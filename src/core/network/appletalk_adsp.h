@@ -8,7 +8,7 @@
 // Coded from Inside AppleTalk, 2nd ed., chapter 12 — the complete wire
 // specification (packet format 12-12, control packets 12-14, attention
 // messages 12-19, connection opening 12-22, closing 12-38).  The in-house
-// reference distilled from it is docs/reference/protocols/appletalk.md §III.3;
+// reference distilled from it is docs/reference/protocols/appletalk.md §9;
 // implementation code should cite that section.
 //
 // The engine is instance-based and transport-agnostic: it never touches DDP
@@ -149,7 +149,7 @@ adsp_conn_t *adsp_open(adsp_stack_t *s, const atalk_socket_addr_t *dest, uint8_t
 
 // Queue `len` bytes on the connection's send stream.  `eom` appends an
 // end-of-message marker, which consumes one sequence number (12-9).  Returns
-// the number of bytes queued, or -1 if the connection cannot take them.
+// the number of bytes queued, or a negative errno if the connection cannot take them.
 int adsp_write(adsp_stack_t *s, adsp_conn_t *c, const uint8_t *data, int len, bool eom);
 
 // Sequence numbers the send queue can still take (bytes plus EOM markers), so

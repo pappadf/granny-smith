@@ -1,6 +1,6 @@
 # Macintosh Real-Time Clock (RTC) and Parameter RAM
 
-## Overview
+## 1. Overview
 
 Classic Macintosh computers use a battery-backed Real-Time Clock (RTC) chip that
 provides both timekeeping functionality and non-volatile parameter RAM (PRAM)
@@ -14,7 +14,7 @@ driven through a 3-wire serial protocol bit-banged via VIA port B bits 0–2
 the clock behind a microcontroller (Egret, Cuda) keep the PRAM layout but
 not this interface.
 
-## Chip Identity
+## 2. Chip Identity
 
 The RTC/PRAM is a custom Apple part; Apple published no data sheet for it.
 Apple's *Macintosh Hardware Overview* describes it as "a 256-byte
@@ -28,20 +28,9 @@ packages, battery types and the chip's pinout are *unverified*: no primary
 source in the evidence set gives them, and nothing in the programming
 interface depends on them.
 
-## References
+## 3. Hardware Interface
 
-1. Apple Computer, Inc., *Guide to the Macintosh Family Hardware*, 2nd ed.,
-   Addison-Wesley, 1990.
-2. Apple Computer, Inc., *Inside Macintosh*, Volume III, Addison-Wesley, 1985.
-3. Apple Computer, Inc., *Inside Macintosh: Operating System Utilities*,
-   Addison-Wesley, 1994, chapter 7.
-4. Apple Computer, Inc., *A/UX Toolbox: Macintosh ROM Interface*.
-5. Apple Computer, Inc., *Macintosh Hardware Overview*, revision 2, 1991,
-   p. 58.
-
-## Hardware Interface
-
-### VIA Port B Connections
+### 3.1 VIA Port B Connections
 
 The RTC is accessed through three pins on VIA1 (6522 VIA) Port B. This
 assignment is identical across the Plus, SE/30, and IIcx. The IIcx has a second
@@ -58,7 +47,7 @@ the Plus, bits 3–7 handle mouse input and sound enable. On the SE/30 and IIcx,
 bits 3–5 handle ADB (Apple Desktop Bus) and bits 6–7 handle other system
 functions. The RTC bits 0–2 never change.
 
-### VIA1 Base Addresses
+### 3.2 VIA1 Base Addresses
 
 VIA1 base addresses differ by model:
 
@@ -74,9 +63,9 @@ Registers are spaced at 0x200-byte intervals on SE/30 and IIcx.
 - `vBufB` (0x0000) - Data register for Port B
 - `vDirB` (0x0400) - Data direction register for Port B
 
-## Communication Protocol
+## 4. Communication Protocol
 
-### Basic Protocol
+### 4.1 Basic Protocol
 
 The RTC uses a **custom synchronous serial interface** — not SPI, not I²C,
 though it resembles both. Three signal lines carry all communication: chip
@@ -104,7 +93,7 @@ serial clock frequency of roughly **1–20 kHz**. On the SE/30 and IIcx with
 their **16 MHz 68030**, the same loop executes much faster, producing a serial
 clock of approximately **250 kHz** — about 12× faster.
 
-### Bit Transmission (Write)
+### 4.2 Bit Transmission (Write)
 
 For each bit to be transmitted (MSB first), the host sets DDRB bit 0 to output
 mode, then:
@@ -118,7 +107,7 @@ mode, then:
 The ROM shifts each data bit out through the extend bit into port B bit 0 (vRTCData), writes
 port B, then drives the clock low and high.
 
-### Bit Reception (Read)
+### 4.3 Bit Reception (Read)
 
 The host switches DDRB bit 0 to input mode (0), releasing the data line. For
 each of 8 data bits (MSB first):
@@ -132,9 +121,9 @@ each of 8 data bits (MSB first):
 
 Restore vRTCData direction to OUTPUT when done.
 
-## Command Format
+## 5. Command Format
 
-### Standard Commands (8-bit)
+### 5.1 Standard Commands (8-bit)
 
 The command byte format is:
 
@@ -153,7 +142,7 @@ address (0x00–0x1F). **Bits 1–0** are always fixed as binary `01`.
 - For pattern `z1aaaa01` (PRAM 0x00-0x0F): Check `(cmd & 0x40) == 0x40` (bit 6 =
   1, bits 5-2 are address)
 
-### Extended Commands (16-bit)
+### 5.2 Extended Commands (16-bit)
 
 On the 256-byte chip, regular command addresses 0x0E and 0x0F trigger extended
 mode. The extended transaction adds a second command byte, creating a 16-bit
@@ -187,9 +176,9 @@ group at 0x10–0x13); the 256-byte chip moved them up to free 0x0C–0x0F for
 the XPRAM validity signature. A first byte of the `z0111aaa` form matches
 none of its register groups: it is an unknown one-byte command.
 
-## Special Commands
+## 6. Special Commands
 
-### Write Protection
+### 6.1 Write Protection
 
 The **write-protect register** at address 0x0D is write-only. Setting bit 7 to
 1 locks the clock and the whole 256-byte PRAM; clearing it to 0 allows writes.
@@ -218,9 +207,9 @@ Command: 0x35 0xD5  (standard write to register 0x0D; data byte bit 7 = 1)
 Command: 0x31 0x00  (write zero to test register)
 ```
 
-## RTC Registers
+## 7. RTC Registers
 
-### Full Register Map
+### 7.1 Full Register Map
 
 The RTC's internal register space, addressed via the 5-bit regular command
 address, contains four functional regions:
@@ -239,7 +228,7 @@ The group-to-physical mapping above is the extended chip's; the two legacy
 command groups' addresses per chip variant are tabulated in
 [mac-pram.md](../formats/mac-pram.md) §2.
 
-### Time Registers
+### 7.2 Time Registers
 
 The RTC stores time as seconds since January 1, 1904 (Mac epoch), in a 32-bit
 value driven by the external **32.768 kHz watch crystal**. The maximum value
@@ -274,7 +263,7 @@ comparing.
 3. Enable write protection (0x35 0xD5)
 4. Verify by reading back
 
-### PRAM Layout
+### 7.3 PRAM Layout
 
 The byte-level layout of PRAM — the validity tokens, the low-PRAM
 (SysParam) block and its physical placement on the 256-byte chip, the Start
@@ -283,33 +272,10 @@ Manager defaults and the slot records — is specified in
 protocol.
 
 
-The original RTC chip provides 20 bytes of traditional PRAM (4 at 0x08–0x0B
-plus 16 at 0x10–0x1F), while extended addressing allows access to the full 256
-bytes. These 20 bytes are copied to low memory at addresses **$1F8–$20B** during
-boot as the `SysParmType` record.
-
-#### Standard PRAM (0x00-0x13)
-
-| Address | Size | Use         | Description                                             |
-| ------- | ---- | ----------- | ------------------------------------------------------- |
-| 0x00    | 1    | SPValid     | Validity byte (must read $A8)                          |
-| 0x01    | 1    | SPATalkA    | AppleTalk node ID hint for modem port (SCC Port A)      |
-| 0x02    | 1    | SPATalkB    | AppleTalk node ID hint for printer port (SCC Port B)    |
-| 0x03    | 1    | SPConfig    | Serial port configuration bits                          |
-| 0x04    | 2    | SPPortA     | SCC modem port configuration (word)                     |
-| 0x06    | 2    | SPPortB     | SCC printer port configuration (word)                   |
-| 0x08    | 4    | SPAlarm     | Alarm time (Mac-epoch seconds)                          |
-| 0x0C    | 2    | SPFont      | Default application font number minus 1 (word)         |
-| 0x0E    | 1    | SPKbd       | Auto-key threshold and repeat rate (2 four-bit values)  |
-| 0x0F    | 1    | SPPrint     | Printer connection port                                 |
-| 0x10    | 1    | SPVolCtl    | Alarm enable, mouse tracking, speaker volume             |
-| 0x11    | 1    | SPClikCaret | Caret blink time, double-click time (2 four-bit values) |
-| 0x12    | 1    |             | Disk-cache size in 32 KB blocks                          |
-| 0x13    | 1    | SPMisc2     | Mouse scaling, startup disk, menu blink values          |
-
-The logical layout above is [mac-pram.md](../formats/mac-pram.md) §4.1's; note
-that on the extended chip the physical bytes differ (see the note on the
-register map below).
+The original RTC chip provides 20 bytes of traditional PRAM (4 at physical 0x08–0x0B plus 16 at
+0x10–0x1F, §7.1), while extended addressing reaches the full 256 bytes. The 20 bytes are the
+SysParam record the system copies to low memory at `$1F8`; its fields, their low-memory names and
+their defaults are [mac-pram.md](../formats/mac-pram.md) §4.1's.
 
 **Note:** Time is stored in separate dedicated registers (not in PRAM). Due to
 the "don't care" bit 4 in the command pattern, each register can be accessed
@@ -318,37 +284,15 @@ with two command variants:
 - **Write:** 0x01/0x11, 0x05/0x15, 0x09/0x19, 0x0D/0x1D (bit 4 clear/set)
 - **Read:** 0x81/0x91, 0x85/0x95, 0x89/0x99, 0x8D/0x9D (bit 4 clear/set)
 
-#### Low Memory Global Variable Mapping
-
-PRAM contents are also accessible through low memory global variables at the
-following addresses:
-
-| Variable    | Address | Size | Description                                         |
-| ----------- | ------- | ---- | --------------------------------------------------- |
-| SPValid     | 0x1F8   | 1    | Validation field (byte)                             |
-| SPATalkA    | 0x1F9   | 1    | AppleTalk node number hint for port A               |
-| SPATalkB    | 0x1FA   | 1    | AppleTalk node number hint for port B               |
-| SPConfig    | 0x1FB   | 1    | Configuration bits: 4-7 A, 0-3 B                    |
-| SPPortA     | 0x1FC   | 2    | SCC port A configuration (word)                     |
-| SPPortB     | 0x1FE   | 2    | SCC port B configuration (word)                     |
-| SPAlarm     | 0x200   | 4    | Alarm time (long)                                   |
-| SPFont      | 0x204   | 2    | Default application font number minus 1 (word)      |
-| SPKbd       | 0x206   | 1    | Keyboard repeat threshold in 4/60ths (2 four-bit)   |
-| SPPrint     | 0x207   | 1    | Print stuff (byte)                                  |
-| SPVolCtl    | 0x208   | 1    | Volume control (byte)                               |
-| SPClikCaret | 0x209   | 1    | Double-click/caret time in 4/60ths (2 four-bit)     |
-| SPMisc1     | 0x20A   | 1    | Miscellaneous (1 byte)                              |
-| SPMisc2     | 0x20B   | 1    | Mouse scaling, sys startup disk, menu blink (1 byte)|
-
 #### Extended PRAM (xPRAM, 0x14-0xFF)
 
 **Extended PRAM** is available on machines with the newer clock chip (indicated
 by the hwCbExPRAM bit in the hardware configuration). Its layout is in
 [mac-pram.md](../formats/mac-pram.md) §4–§5.
 
-## Complete Command Sequences
+## 8. Complete Command Sequences
 
-### Example: Read PRAM Byte at Address 0x0C
+### 8.1 Example: Read PRAM Byte at Address 0x0C
 
 ```
 1. Disable interrupts (SR = 0x2700)
@@ -365,7 +309,7 @@ by the hwCbExPRAM bit in the hardware configuration). Its layout is in
 6. Restore interrupts
 ```
 
-### Example: Write PRAM Byte at Address 0x08
+### 8.2 Example: Write PRAM Byte at Address 0x08
 
 ```
 1. Disable interrupts (SR = 0x2700)
@@ -383,9 +327,9 @@ by the hwCbExPRAM bit in the hardware configuration). Its layout is in
 10. Restore interrupts
 ```
 
-## Timing Considerations
+## 9. Timing Considerations
 
-### Clock Speed
+### 9.1 Clock Speed
 
 The VIA runs at **783,360 Hz** (783.36 kHz). The RTC protocol is not highly
 timing-sensitive — the chip is purely a clock-follower and operates at whatever
@@ -396,7 +340,7 @@ speed the host drives.
 | **Macintosh Plus**| 8 MHz 68000 | ~1–20 kHz         | ~50–1000 µs per cycle |
 | **SE/30, IIcx**  | 16 MHz 68030| ~250 kHz           | ~12× faster than Plus |
 
-### Requirements
+### 9.2 Requirements
 
 1. **Interrupt Masking:** All RTC operations must disable interrupts at level 7
    to prevent timing disruptions
@@ -405,22 +349,22 @@ speed the host drives.
 4. **Settling Time:** Brief delays between operations may be needed for chip
    state changes
 
-### Interrupt Masking
+### 9.3 Interrupt Masking
 
 The timing comes from instruction execution time rather than explicit delays; the ROM performs each
 RTC operation with the processor's interrupt mask raised to 7 and restores the previous status
 register afterwards.
 
-## 1-Second Interrupt
+## 10. 1-Second Interrupt
 
 The RTC generates a **1-second interrupt** signal connected to VIA1, which the
 operating system uses to increment its software clock. It is wired to the
 VIA's CA2 line on the compact and II-generation machines
 ([via.md](via.md) §4.4).
 
-## Implementation Notes for Emulators
+## 11. Implementation Notes for Emulators
 
-### Essential Features
+### 11.1 Essential Features
 
 1. **Time Keeping:** RTC must accurately track real-world time when emulator is
    running
@@ -428,7 +372,7 @@ VIA's CA2 line on the compact and II-generation machines
 3. **Validation:** Implement the validity byte check for PRAM (byte 0x00 must
    read `$A8`; it is a literal pattern, not a checksum)
 
-### Extended Command Detection
+### 11.2 Extended Command Detection
 
 Commands with bits [6:3] equal to `0111` indicate extended addressing, for
 both read and write alike (bit 7 carries the read/write flag):
@@ -436,18 +380,12 @@ both read and write alike (bit 7 carries the read/write flag):
 - Check if `(command & 0x78) == 0x38` for the extended prefix
 - The command is sent as two bytes for extended operations
 
-### Default PRAM Values
+### 11.3 Default PRAM Values
 
-On first boot or PRAM reset, initialize with these defaults (from the ROM's
-`PRAMInit` table; the full default set is tabulated in
-[mac-pram.md](../formats/mac-pram.md) §4):
+The values the ROM writes when PRAM fails its validity checks, per ROM family, are
+[mac-pram.md](../formats/mac-pram.md) §3–§4's.
 
-- Validity byte (0x00): 0xA8
-- Volume (0x10): bits 2-0 = 3 (medium volume)
-- Double-click time: reasonable default
-- Other system parameters as per System 7 defaults
-
-### Common Pitfalls
+### 11.4 Common Pitfalls
 
 1. **Bit Order:** Bits are transmitted MSB first
 2. **Interrupt Masking:** Forgetting to disable interrupts causes protocol
@@ -456,9 +394,9 @@ On first boot or PRAM reset, initialize with these defaults (from the ROM's
 4. **Write Protection:** Must be disabled before any write operation
 5. **Read Direction:** vRTCData must be set to INPUT for reading
 
-## Protocol State Machine
+## 12. Protocol State Machine
 
-### Write Operation State Machine
+### 12.1 Write Operation State Machine
 
 ```
 State 1: IDLE
@@ -490,7 +428,7 @@ State 13: RESTORE_INTERRUPTS
 State 14: IDLE
 ```
 
-### Read Operation State Machine
+### 12.2 Read Operation State Machine
 
 ```
 State 1: IDLE
@@ -510,15 +448,15 @@ State 7: RESTORE_INTERRUPTS
 State 8: IDLE
 ```
 
-## Quick Reference Card
+## 13. Quick Reference Card
 
-### VIA Port B Bits
+### 13.1 VIA Port B Bits
 
 - Bit 0: vRTCData (bidirectional)
 - Bit 1: vRTCClk (output)
 - Bit 2: vRTCEnb (output, active low)
 
-### Command Construction
+### 13.2 Command Construction
 
 ```
 Standard Read:  0x81 | ((addr & 0x1F) << 2)
@@ -526,16 +464,31 @@ Standard Write: 0x01 | ((addr & 0x1F) << 2)
 Extended: Use full encoding formula above
 ```
 
-### Write Protection
+### 13.3 Write Protection
 
 ```
 Disable: 0x35 0x55
 Enable:  0x35 0xD5
 ```
 
-### Time Registers
+### 13.4 Time Registers
 
 ```
 Read:  0x9D (MSB), 0x99, 0x95, 0x91 (LSB)
 Write: 0x01 (LSB), 0x05, 0x09, 0x0D (MSB)
 ```
+
+## 14. Open questions
+
+- The response of the chip to an unknown one-byte command beyond ignoring it is not recorded.
+
+## References
+
+1. Apple Computer, Inc., *Guide to the Macintosh Family Hardware*, 2nd ed.,
+   Addison-Wesley, 1990.
+2. Apple Computer, Inc., *Inside Macintosh*, Volume III, Addison-Wesley, 1985.
+3. Apple Computer, Inc., *Inside Macintosh: Operating System Utilities*,
+   Addison-Wesley, 1994, chapter 7.
+4. Apple Computer, Inc., *A/UX Toolbox: Macintosh ROM Interface*.
+5. Apple Computer, Inc., *Macintosh Hardware Overview*, revision 2, 1991,
+   p. 58.

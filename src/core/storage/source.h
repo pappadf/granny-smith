@@ -209,8 +209,7 @@ void chunk_cache_free(chunk_cache_t *c);
 // -- raw, or decoded from UDIF, NDIF or QCOW2.  Budget GS_IMAGE_CACHE_MB
 // (default 128 MiB), sized for 64 KiB chunks: it is raised to hold as many
 // chunks of the largest size held (up to 256 MiB), since an image written
-// with 1 MiB chunks would otherwise fit only that many of them and thrash
-// (#377).
+// with 1 MiB chunks would otherwise fit only that many of them and thrash.
 chunk_cache_t *chunk_cache_images(void);
 
 // Set the image cache's budget and the chunk-count floor that goes with it.

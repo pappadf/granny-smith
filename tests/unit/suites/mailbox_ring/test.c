@@ -13,6 +13,7 @@
 #include "mailbox/mailbox_ring.h"
 #include "mailbox/spsc_index.h"
 
+#include <errno.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -163,13 +164,13 @@ TEST(corrupt_framing_is_reported_and_abandon_skips_it) {
     // A len that is not a multiple of 8.
     WR_LE32(ring_bytes + 4, 12);
     mbx_rec_t rec;
-    ASSERT_EQ_INT(get(&rec), -1);
+    ASSERT_EQ_INT(get(&rec), -EIO);
     // A len beyond what was published.
     WR_LE32(ring_bytes + 4, 64);
-    ASSERT_EQ_INT(get(&rec), -1);
+    ASSERT_EQ_INT(get(&rec), -EIO);
     // A len under the header.
     WR_LE32(ring_bytes + 4, 0);
-    ASSERT_EQ_INT(get(&rec), -1);
+    ASSERT_EQ_INT(get(&rec), -EIO);
     // Abandon: the reader moves to head and sees nothing more.
     mbx_abandon(&r, mbx_load(ctrl, HEAD));
     ASSERT_EQ_INT(get(&rec), 0);

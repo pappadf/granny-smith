@@ -538,13 +538,6 @@ static void iifx_scsi_dma_int(void *context, bool active) {
 // The NuBus slots' /NMRQ lines (card_slots_connect_irq) — the OSS is its own interrupt controller and
 // aggregates the slots internally, so the umbrella edge is the chip's
 // business (the MDU/RBV shape).  Slots $9..$E are OSS source bits 0..5.
-//
-// This used to go the long way round: nubus.c dispatched to the shared
-// mac030_nubus_slot_irq_via_ipl, which converted the slot to a source mask
-// and called back out through a family update_ipl hook into a three-line
-// adapter here.  That indirection was the last survivor of nubus.c's old
-// "non-VIA2 path"; the IIfx was the only machine still using it, so both
-// hops and the vtable slot behind them are gone.
 static void iifx_nubus_slot_irq(void *board, int slot, bool active) {
     int source = slot - 0x9;
     if (source < 0 || source > 5)

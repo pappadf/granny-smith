@@ -645,16 +645,8 @@ On every external interrupt the ROM's nanokernel acknowledges the latch (write `
 the mode bit), reads the summary, maps the source bits through a 64-entry table to a classic
 68k interrupt level, posts that level into the emulator's pending-interrupt variable, and
 returns; the 68k emulator then takes the autovector when the emulated status register allows
-[amic.md](amic.md) §3.2. The installed levels [4]:
-
-| 68k level | Sources |
-|---|---|
-| 1 | pseudo-VIA1: 60.15 Hz tick, one-second, Cuda transport, emulated timers |
-| 2 | pseudo-VIA2: SCSI-A/B interrupt and DRQ, SWIM III interrupt, slot lines, built-in VBL |
-| 3 | MACE Ethernet chip interrupt (the only source; dispatched unconditionally) |
-| 4 | SCC chip interrupt plus all ten DMA channels' completion flags |
-| 5, 6 | unused |
-| 7 | NMI — the programmer's switch, arriving through Cuda |
+[amic.md](amic.md) §3.2, which tabulates the installed levels: level 1 the pseudo-VIA1, 2 the
+pseudo-VIA2, 3 the MACE, 4 the SCC and the DMA completions, 7 the NMI [4].
 
 The latch is **change-driven**: any change in the source picture — assertion or deassertion —
 sets it, and a merely-asserted source does not re-latch after the acknowledge; the
@@ -668,20 +660,10 @@ each disable every enable bit in turn before any driver installs a handler [4]; 
 
 The CPU bus is the 601's standard 64-bit nonpipelined bus. The HMC arbitrates **the address
 part** of it in a fixed priority order, with the processor holding default access; access to
-the data part follows the address part [1] §"CPU Bus Arbitration" p. 20:
+the data part follows the address part [1] §"CPU Bus Arbitration" p. 20. The priority order —
+DRAM refresh first, the main processor last — is [hmc.md](hmc.md) §3.5.
 
-| Priority | Requestor |
-|---|---|
-| highest | DRAM refresh |
-| | video refresh |
-| | I/O DMA for SWIM III |
-| | I/O DMA for AWAC (sound) |
-| | I/O DMA for SCSI |
-| | I/O DMA for SCC |
-| | expansion card |
-| lowest | main processor |
-
-The expansion-card row is the PDS: a card can master the CPU bus subject to Apple's published
+The expansion card in that order is the PDS: a card can master the CPU bus subject to Apple's published
 rules — it must check that the bus is free, suffers a one-CPU-cycle latency on original
 access, is recognised only for basic cycles and cache-line operations, must decode its own
 space, and must expect video refresh to absorb much of the bus capacity at times [1]

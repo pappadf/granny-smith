@@ -110,7 +110,7 @@ describe('Open Checkpoint...', () => {
     ).toBe(true);
   });
 
-  // E4-12: a Save State opened where its ROM is not stored stores the ROM it
+  // A Save State opened where its ROM is not stored stores the ROM it
   // carries, by content id, like a loaded ROM.
   it('stores the ROM the checkpoint carries when this browser lacks it', async () => {
     const stored = new Set<string>();

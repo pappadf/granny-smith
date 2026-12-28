@@ -222,7 +222,7 @@ assert(lfb_get(798, 599) == 0xFFFF, "4 MB probe: the far corner is distinct stor
 
 -- --- Step 14: the idle contract, stated as the driver states it. ------------
 -- nopCMD, then status idle three consecutive times — with our bounded
--- ceiling, so a regression is a failure and never a hung suite.
+-- ceiling, so a non-idle chip is a failure and never a hung suite.
 vreg_wr(0x120, 0x00000000)
 idle3()
 echo("glide-init: bring-up replay complete")

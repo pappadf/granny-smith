@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// web2 e2e: ?hd0=blank:<size> (#281).  A URL boot can attach a new blank
+// web2 e2e: ?hd0=blank:<size>.  A URL boot can attach a new blank
 // hard disk instead of downloading one: the page creates it with
 // files.create (kind hd: the core parses the size, as for the shell and the New
 // Machine dialog) under /opfs/images/hd/, named for the link

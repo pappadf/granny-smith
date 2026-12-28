@@ -1,7 +1,7 @@
 // Confirmation before the actions that throw away a running session: Shut
 // down (toolbar power button, Debug Stop) and Restart (Debug toolbar and
 // panel menu).  The power button sits next to Run/Pause, so a slip of the
-// mouse used to end the session outright (#242).  It always asks: Shut
+// mouse would end the session outright.  It always asks: Shut
 // down discards the machine's work, so there is no "Don't ask again".
 
 import { askConfirm } from './dialogs.svelte';

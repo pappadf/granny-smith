@@ -62,7 +62,7 @@ bool image_kind_fits(image_kind_t kind, const image_facts_t *f) {
         return floppy_sized;
     case IMAGE_KIND_HD:
         // A known ROM is never a disk, whatever its size (the 512 KB IIci ROM
-        // and every larger one pass the size floor, S1018-26).
+        // and every larger one pass the size floor).
         return f->opens && !floppy_sized && f->size >= FITS_HD_MIN_BYTES && !f->rom;
     case IMAGE_KIND_CD:
         return f->opens && !floppy_sized && (f->iso || f->disk_contents);
@@ -115,7 +115,7 @@ int image_create_file_kind(const char *path, image_kind_t kind, uint64_t size, c
     if (why) {
         if (err && err_cap)
             snprintf(err, err_cap, "%s", why);
-        return -1;
+        return -EINVAL;
     }
     int rc;
     if (kind == IMAGE_KIND_HD && path_has_ext(path, ".dmg")) {

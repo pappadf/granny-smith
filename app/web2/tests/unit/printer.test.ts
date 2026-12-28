@@ -68,8 +68,8 @@ describe('printer status', () => {
 });
 
 describe('printed documents', () => {
-  // E5-14: the viewer opening by itself took the pointer lock and the
-  // guest's clicks; a notice offers it instead.
+  // The viewer does not open by itself (it would take the pointer lock and
+  // the guest's clicks); a notice offers it instead.
   it('a document is announced with a notice; Open shows the viewer', () => {
     showPrintedDocument(doc('00002-MacOS7.pdf'));
     expect(printer.viewerOpen).toBe(false);
@@ -160,7 +160,7 @@ describe('printed documents', () => {
   });
 });
 
-// E5-11: the last document went on offering itself in the next machine's
+// The last document does not go on offering itself in the next machine's
 // status bar.
 describe('forgetPrinter', () => {
   it('drops the document and the status with the machine', () => {

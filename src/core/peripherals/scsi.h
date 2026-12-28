@@ -183,9 +183,8 @@ void scsi_reset_pin(scsi_t *scsi);
 // 53C94/95/96 data manual, the LSI53C825A technical manual or ANSI X3.131-1986
 // says a target behaves differently according to who asserted it.  So there is
 // one implementation, in the bus, and each chip model calls it and then resets
-// its OWN registers -- two different jobs that used to be tangled together in
-// scsi_reset_pin() (which resets a 5380, and which the 53C825 engine was
-// calling on machines that have no 5380).
+// its OWN registers -- two different jobs (scsi_reset_pin() resets a 5380, and
+// only a 5380).
 //
 // Per ANSI X3.131-1986 S5.2.2.1 and S6.1.3 this clears uncompleted commands,
 // returns operating modes (MODE SELECT block size, PREVENT/ALLOW MEDIUM
@@ -337,10 +336,10 @@ bool scsi_external_select(scsi_t *scsi, int target);
 void scsi_external_data_in_complete(scsi_t *scsi);
 
 // Pop the status byte (STATUS → MESSAGE-IN with COMMAND COMPLETE).
-// Returns -1 if the bus is not in STATUS phase.
+// Returns a negative errno if the bus is not in STATUS phase.
 int scsi_external_status_byte(scsi_t *scsi);
 
-// Read the message byte (stays in MESSAGE-IN).  -1 if not in MESSAGE-IN.
+// Read the message byte (stays in MESSAGE-IN).  A negative errno if not in MESSAGE-IN.
 int scsi_external_message_byte(scsi_t *scsi);
 
 // Message accepted / target disconnect: bus returns to FREE.
@@ -379,10 +378,10 @@ bool scsi_get_loopback(scsi_t *scsi);
 // host's device[N].eject() come through here, because PREVENT MEDIUM REMOVAL
 // inhibits both routes (CDU-541 manual S5.2.14).
 //
-//   1  ejected
-//   0  the slot was already empty
-//  -1  bad arguments
-//  -2  refused: PREVENT MEDIUM REMOVAL is set
+//   1       ejected
+//   0       the slot was already empty
+//  -EINVAL  bad arguments
+//  -EBUSY   refused: PREVENT MEDIUM REMOVAL is set
 //
 // Callers report the refusal in their own terms -- a SCSI initiator gets
 // CHECK CONDITION / ILLEGAL REQUEST / PREVENT BIT SET; the object model gets a
@@ -414,7 +413,7 @@ int scsi_get_bus_phase_peek(const scsi_t *scsi);
 // This is a property of the WIRE, so it lives here and every controller maps it
 // into its own register layout: the 5380 shifts it into CSR bits 4:2, the 53C96
 // reports it directly in STATREG bits 2:0, the 53C825 in SSTAT1/SBCL, MESH in
-// bus_status0.  All four used to carry their own copy of this table.
+// bus_status0, all from this one table.
 //
 // Non-transfer phases return 000, because that is what the deasserted lines
 // read as -- see the definition for the two manuals that say so in as many

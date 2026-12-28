@@ -9,8 +9,8 @@
 // a hand-written if-ladder.  Every 68k II/Quadra family (GLUE, MDU+RBV, OSS,
 // MCU, AV) installs its own range table + mirror mask + device set into a
 // `board_io_t` at bind time, through the board descriptor (m68k_board.h).
-// This makes the address map directly unit-testable and kills the formerly
-// cloned ~600-line dispatchers.
+// This makes the address map directly unit-testable, with one dispatcher for
+// every family.
 
 #ifndef GS_MACHINES_RUNTIME_M68K_BOARD_IO_H
 #define GS_MACHINES_RUNTIME_M68K_BOARD_IO_H

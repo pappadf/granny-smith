@@ -1,14 +1,13 @@
 # Integration test: an AFP copy on Mac OS 8.1 (pm6100) while the mouse moves
 #
-# The reproduction of issue #124: pm6100 + Mac OS 8.1, a host share mounted
-# through the Chooser, a ~400 KB file dragged to the desktop -- and the
-# mouse kept moving (real ADB deltas, i.e. Cuda autopoll packets) for the
-# whole copy.  Before 2ac5e945 the AMIC's SCC receive DMA charged each
-# frame's wire time a second time; 8.1's LocalTalk driver polls that engine
-# at IPL 1, so an autopoll packet landing inside the 20 ms blackout
-# desynchronised the Cuda byte stream and Ticks froze for good.  The row
-# asserts the opposite: Ticks advance through every motion round and every
-# byte of the file is read.
+# pm6100 + Mac OS 8.1, a host share mounted through the Chooser, a ~400 KB
+# file dragged to the desktop -- and the mouse moving (real ADB deltas, i.e.
+# Cuda autopoll packets) for the whole copy.  8.1's LocalTalk driver polls
+# the AMIC's SCC receive DMA at IPL 1, so a DMA that charged a frame's wire
+# time twice would black VIA1 service out for 20 ms, and an autopoll packet
+# landing inside it would desynchronise the Cuda byte stream and freeze
+# Ticks for good.  The row asserts Ticks advance through every motion round
+# and every byte of the file is read.
 #
 # MEDIA-GATED: the 8.1 guest image is gs-test-data extended media
 # (apps/quake_8_1_voodoo2.img.7z, the same image tnt-voodoo2-glide boots);

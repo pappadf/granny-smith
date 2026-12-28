@@ -131,9 +131,8 @@ void scsi_msg_complete(scsi_msgsession_t *s, const scsi_msg_caps_t *caps, scsi_m
             queue_ext(s, EXT_SDTR, params, 2);
         } else if (code == EXT_WDTR && len == 2) {
             // A narrow part must SAY it is narrow.  Answering 8-bit is the
-            // agreement SCSI-2 expects; dropping the message silently, which
-            // MESH used to do, leaves the initiator waiting for a reply that
-            // never comes.
+            // agreement SCSI-2 expects; dropping the message silently would
+            // leave the initiator waiting for a reply that never comes.
             uint8_t width = (caps->wide && s->out[i + 3]) ? 1u : 0u;
             result->wdtr = true;
             result->wide = width != 0;

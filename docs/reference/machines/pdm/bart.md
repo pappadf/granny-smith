@@ -203,16 +203,12 @@ sequence writes only +$00 and +$11 and leaves the rest standing [5].
 
 ### 3.1 CPU-side address decode
 
-The coarse physical map of the platform [1] Table 2-5 p. 22 puts I/O at $50000000–$5FFFFFFF and
-labels $60000000–$FEFFFFFF "not assigned" — that unassigned range is where BART's windows live; the
-table simply does not break them out:
+The platform's physical map is [pdm.md](pdm.md) §3.1: RAM, ROM and I/O below $60000000, and
+$60000000–$FEFFFFFF labelled "not assigned" by Apple's Table 2-5 [1] p. 22 — the range where
+BART's windows live, which the table does not break out:
 
 | Physical range | Meaning |
 |---|---|
-| $00000000–$0FFFFFFF | RAM (plus $10000000–$3FFFFFFF RAM aliases) |
-| $40000000–$4FFFFFFF | ROM ($FF000000–$FFFFFFFF: ROM alias) |
-| $50000000–$5FFFFFFF | I/O (AMIC; see [AMIC](amic.md) §2.1) |
-| $60000000–$7FFFFFFF | not assigned |
 | $80000000–$8FFFFFFF | super slot $8 — addressable only with the new ROM [2] p. 5 |
 | $90000000–$EFFFFFFF | **super (major) slot space**, slots $9–$E, 256 MB each [3] p. 133 |
 | $F0000000–$F00000xx | BART registers (§2) — inside slot $0's standard slot space |

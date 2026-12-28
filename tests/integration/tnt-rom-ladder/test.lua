@@ -56,7 +56,7 @@ assert(machine.board.pci_bridge[0].gc.clear_mode == 0 or machine.board.pci_bridg
 -- decoded separately: its model word takes BoxID xw@>>11 and splits 7500
 -- (bit 13 set) from 8500 — and bit 8, the factory-test strap, HIGH: POST
 -- tests it on every boot after the first on a formatted store, and a clear
--- bit is the ROM's Serial Test Manager instead of a boot (#115; pm7500.c).
+-- bit is the ROM's Serial Test Manager instead of a boot (pm7500.c).
 -- BE byte 1 = $E1.
 assert(machine.memory.peek.l(0xF8000000) == 0x39000000, "T4: Hammerhead ID != $39xxxxxx")
 assert(machine.memory.peek.b(0xF301A001) == 0xE1, "T4: BoxID model byte")

@@ -22,7 +22,17 @@ Lua is the one script language: files, the terminal's and the daemon's
 lines (a line is either a **command line** in argument mode or a Lua chunk,
 see "The terminal"), breakpoint conditions and logpoint templates.
 
-## Source files
+## 1. Responsibilities & design
+
+Lua is the one script language. The binding is generic: it knows no class
+and no machine, only the object model, so every node, attribute and method
+the tree has is reachable from Lua as it is declared (§4), and a new class
+needs no binding work. Values cross the boundary by one conversion table
+(§3.1). Every script entry runs as a job on the emulator thread
+([job.md](../job/job.md)), so a tree call that runs the machine suspends
+the script rather than blocking the thread.
+
+## 2. Key types & files
 
 | File | Purpose |
 |------|---------|
@@ -42,53 +52,9 @@ classification (`gs.shell_lua`): an expression's results print exactly as
 they do at the terminal, and `$name` aliases read.  `shell.eval(text)`
 runs a chunk and prints nothing.
 
-## The tree from Lua
+## 3. Behaviour
 
-**Root children are globals.** `machine`, `files`, `shell`, `log`,
-`checkpoint`, `recorder`, `pacing`, `catalog`, `appletalk`, and the root
-verbs (`find`, `objects`, `attributes`, `methods`, `help`, `time`) resolve
-through the global table's `__index` whenever the name is not a Lua global.
-The scheduler and the debugger are the machine's (`machine.scheduler`,
-`machine.debug`).  Declaring a global that names a root object is an error,
-so a script cannot shadow `machine` by accident.  Lua's own `debug` library
-is reachable as `luadebug`; the global `debug` is not bound.
-
-**Node proxies.** `machine`, `machine.cpu`, `machine.floppy.drive[0]` and
-`machine.debug.breakpoints.entries` are proxies: userdata holding path text, not a
-node.  Indexing one appends a segment and resolves the path:
-
-| The path names | You get |
-|---|---|
-| an object, a named child, a collection entry | another proxy (the entry is validated: an empty slot raises) |
-| an index-less collection | a proxy; `#entries` is its count, `gs.list(entries)` its entries |
-| an attribute | its value, read now (`node_get`) |
-| a method | a callable proxy |
-
-Because a proxy holds text, `local d = machine.floppy.drive[0]` survives a
-`machine.boot` the way an alias does, and re-resolves on each use.  Path
-indices stay what the tree calls them (0-based ids, `["key"]` keys);
-`drive[0]` is a path, not a Lua table.  `tostring(proxy)` is its path; two
-proxies are equal when their paths are.
-
-**Writes.** `machine.cpu.d0 = 0x1234` is `node_set` with the converted value
-and the attribute's own validation (widths, enums, read-only).
-
-**Calls.** `machine.floppy.drive[0].insert("x.img", false)` is `node_call`
-with positional arguments.  When the last argument is a table whose keys are
-strings, its entries are the **named arguments**, bound by `node_bind_args`
-against the declared slots: `machine.boot{model = "plus", rom = vars.ROM}`,
-`machine.debug.logpoints.add{addr = pc, message = "hit"}`, `probe.add(2, 3, {scale = 10})`.
-A map that must travel positionally is a value, not named arguments, when
-it came from the tree or is tagged with `gs.map(t)`.  Validation, defaults
-and enum coercion happen in `node_call` exactly as for every other caller.
-
-**Errors.** A `VK_ERROR` from any node operation is raised as a Lua error
-whose value is a table `{text = "...", kind = "error"}` with a `__tostring`;
-`pcall` catches it, `gs.try` wraps that, and an uncaught one ends the script
-with its text and a traceback through the shell's error reporter.  A
-condition does not see an error as false: `if machine.nosuch then` raises.
-
-## Values
+### 3.1 Values
 
 | Tree → Lua | Lua → tree (against the declared slot) |
 |---|---|
@@ -116,7 +82,7 @@ Lua 5.4's bitwise operators bind tighter than its comparisons, the same
 reading the shell language chose, so `sr & 0x2000 == 0x2000` means
 `(sr & 0x2000) == 0x2000`.  `~` is xor and `^` is exponentiation.
 
-## The library
+### 3.2 The library
 
 Made by `gs_lua.c` and `gs_lua_lib.lua`; everything a script needs beyond
 Lua's own `string`, `table`, `math`, `utf8`, `coroutine`, `luadebug` and
@@ -157,7 +123,7 @@ message with `..`.  And `return F"…"` is a tail call: the caller's frame is
 gone when `F` runs, so its locals read as `nil`.  Write `return (F"…")`,
 which Lua does not tail-call (the converter emits that form).
 
-## Jobs
+### 3.3 Jobs
 
 A job's task is a coroutine (`job_glue_task_new`) that the drain resumes
 one step at a time (`docs/internals/core/job/job.md`).  The bridge suspends
@@ -173,7 +139,7 @@ task's own coroutine suspends for the drain, and only where Lua can yield:
 tree call there does not defer, and waits for its mode by running frames
 where the platform has a frame runner).
 
-## The terminal
+### 3.4 The terminal
 
 Each line the terminal or the daemon sends (`gs.shell_line`) is classified
 once (`gs.classify`, nothing evaluated):
@@ -229,7 +195,7 @@ every one is Lua and the whole text compiles as one chunk, which then runs
 as that chunk (its `local`s carry over).  `gs.needs_continuation` of such
 text asks for its last statement.
 
-## Conditions and templates
+### 3.5 Conditions and templates
 
 A breakpoint condition and a logpoint message are text a person typed, in
 the spelling the terminal shares with the old shell: `$name` reads an alias
@@ -247,7 +213,7 @@ reads as `error: <why>`, the chunk name and line stripped.
 `shell.expand(text)` expands one against the globals.  An alias is read when the code runs, so adding or
 removing one takes effect at once.
 
-## Interrupts and failures
+### 3.6 Interrupts and failures
 
 `shell.interrupt` (Ctrl-C in the three clients) and a job cancel unwind the
 running chunk at its next instruction-count hook with
@@ -256,7 +222,58 @@ running chunk at its next instruction-count hook with
 job's record stream; stderr outside one) as its message, and a traceback
 when a file's code was running, and `script=` exits 1.
 
-## Tests
+## 4. Object-model / shell surface
+
+**Root children are globals.** `machine`, `files`, `shell`, `log`,
+`checkpoint`, `recorder`, `pacing`, `catalog`, `appletalk`, and the root
+verbs (`find`, `objects`, `attributes`, `methods`, `help`, `time`) resolve
+through the global table's `__index` whenever the name is not a Lua global.
+The scheduler and the debugger are the machine's (`machine.scheduler`,
+`machine.debug`).  Declaring a global that names a root object is an error,
+so a script cannot shadow `machine` by accident.  Lua's own `debug` library
+is reachable as `luadebug`; the global `debug` is not bound.
+
+**Node proxies.** `machine`, `machine.cpu`, `machine.floppy.drive[0]` and
+`machine.debug.breakpoints.entries` are proxies: userdata holding path text, not a
+node.  Indexing one appends a segment and resolves the path:
+
+| The path names | You get |
+|---|---|
+| an object, a named child, a collection entry | another proxy (the entry is validated: an empty slot raises) |
+| an index-less collection | a proxy; `#entries` is its count, `gs.list(entries)` its entries |
+| an attribute | its value, read now (`node_get`) |
+| a method | a callable proxy |
+
+Because a proxy holds text, `local d = machine.floppy.drive[0]` survives a
+`machine.boot` the way an alias does, and re-resolves on each use.  Path
+indices stay what the tree calls them (0-based ids, `["key"]` keys);
+`drive[0]` is a path, not a Lua table.  `tostring(proxy)` is its path; two
+proxies are equal when their paths are.
+
+**Writes.** `machine.cpu.d0 = 0x1234` is `node_set` with the converted value
+and the attribute's own validation (widths, enums, read-only).
+
+**Calls.** `machine.floppy.drive[0].insert("x.img", false)` is `node_call`
+with positional arguments.  When the last argument is a table whose keys are
+strings, its entries are the **named arguments**, bound by `node_bind_args`
+against the declared slots: `machine.boot{model = "plus", rom = vars.ROM}`,
+`machine.debug.logpoints.add{addr = pc, message = "hit"}`, `probe.add(2, 3, {scale = 10})`.
+A map that must travel positionally is a value, not named arguments, when
+it came from the tree or is tagged with `gs.map(t)`.  Validation, defaults
+and enum coercion happen in `node_call` exactly as for every other caller.
+
+**Errors.** A `VK_ERROR` from any node operation is raised as a Lua error
+whose value is a table `{text = "...", kind = "error"}` with a `__tostring`;
+`pcall` catches it, `gs.try` wraps that, and an uncaught one ends the script
+with its text and a traceback through the shell's error reporter.  A
+condition does not see an error as false: `if machine.nosuch then` raises.
+
+## 5. Checkpointing
+
+Nothing. The Lua state, its globals and the jobs running in it are host
+process state, not machine state; a checkpoint carries none of them.
+
+## 6. Testing
 
 `tests/unit/suites/lua_bridge` attaches a probe class to the root and runs
 chunks against it: both value directions, named arguments, errors, the
@@ -268,11 +285,21 @@ terminal's forms through `shell.run`; `object-logpoint`, `object-debug` and
 integration test is a `test.lua`, with `tests/integration/lib/mac.lua` the
 suite library.
 
-## Porting a script in the old shell language
+## 7. Known debts
 
-The old language (`let`, `def`, `if … { }`, `include`, `${…}` in every
-string) is gone.  `scripts/script-to-lua.py` converts a `.script` file to
-Lua for anyone who still has one; what it cannot map confidently it marks
+None recorded.
+
+## 8. See also
+
+- [job.md](../job/job.md): jobs, tasks and the emulator thread.
+- [object-model.md](../object/object-model.md): the tree the binding reflects.
+- [log.md](../debug/log.md): logpoints, whose conditions and templates are Lua.
+
+## Appendix A. Porting a `.script` file
+
+`scripts/script-to-lua.py` converts a script in the shell language (`let`,
+`def`, `if … { }`, `include`, `${…}` in every string, the `.script` files)
+to Lua; what it cannot map confidently it marks
 `-- PORT:`.  What a port has to watch for: a list read from the tree is
 1-based (`walk.steps[0]` → `[1]`) while path indices stay what the tree
 calls them (`drive[0]`); a bare path the old language ran as a

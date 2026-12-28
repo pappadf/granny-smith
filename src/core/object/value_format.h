@@ -2,16 +2,9 @@
 // Copyright (c) pappadf
 
 // value_format.h
-// One renderer for the tagged union, in place of seven.
-//
-// Before this existed, `value_t` was re-rendered by seven per-kind switch
-// statements -- three in shell.c, three in the old expression evaluator, one
-// in api.c -- and they
-// had drifted in ways users could see: VFLAG_HEX honoured for VK_INT in one and
-// ignored in another, VK_BYTES capped at 64 in one and uncapped in the next,
-// and two JSON encoders whose comment promised they agreed "byte-for-byte"
-// while disagreeing on VK_ENUM, VK_OBJECT and VK_ERROR.  Every new value_kind_t
-// meant seven edits, and the seventh was always the one that got missed.
+// One renderer for the tagged union.  Per-caller renderers drift in ways users
+// can see (a flag honoured in one and ignored in another, two JSON encoders
+// that disagree), and every new value_kind_t would mean an edit in each.
 //
 // The differences that remain are MODES, declared below.  A difference that
 // is not a mode is a bug.

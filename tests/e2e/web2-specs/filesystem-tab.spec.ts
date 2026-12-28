@@ -98,8 +98,8 @@ test('descend image, ctrl-multi-select, copy out, delete, copy again', async ({ 
   await expect(row(page, FILE_A)).toHaveCount(0);
   await expect(row(page, FILE_B)).toHaveCount(0);
 
-  // Copy them again — regression guard for the WasmFS/OPFS coherence fix
-  // (a copy of the same paths after a delete used to fail with an I/O error).
+  // Copy them again — WasmFS/OPFS coherence: a copy of the same paths after a
+  // delete must not fail with an I/O error.
   await expand(page, IMAGE, FILE_A);
   await row(page, FILE_A).click();
   await row(page, FILE_B).click({ modifiers: ['ControlOrMeta'] });

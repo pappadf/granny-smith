@@ -3,16 +3,16 @@
 -- card configured for 13" RGB at 8 bpp, and verifies MacTest's launch-time
 -- hardware-identification panel renders correctly in 256-colour mode.
 --
--- This depth is a regression guard for a 24-bit-addressing bug: System 6.0.5
+-- This depth covers 24-bit addressing: System 6.0.5
 -- runs the IIfx in 24-bit mode, where Memory Manager master pointers carry
 -- lock/purge/resource flags in their high byte.  Under 8 bpp memory pressure
 -- the Font Manager's synthetic strikes become purgeable, so their master
 -- pointers acquire the $40 purge flag (logical $40xxxxxx for a block at
 -- physical $00xxxxxx).  The emulator must let the 24-bit MMU tree (TC.IS=8)
 -- strip that flag rather than dispatch the static $40xxxxxx ROM page — see
--- dispatch_device_at_logical() in src/core/memory/memory.c.  Before the fix
--- the dereference returned ROM garbage, the Font Manager overran its width
--- table, and the Memory Manager's free-block walk hung.
+-- dispatch_device_at_logical() in src/core/memory/memory.c.  Dispatched to
+-- ROM, the dereference would return garbage, the Font Manager would overrun
+-- its width table, and the Memory Manager's free-block walk would hang.
 --
 -- Companion tests:
 --   - tests/integration/iifx-boot     boots the same IIfx ROM to the

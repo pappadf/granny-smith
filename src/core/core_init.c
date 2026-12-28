@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 
 // core_init.c
-// Process bootstrap (see core_init.h).  This used to be the body of
-// shell_init, which is the shell's business only for its own two lines.
+// Process bootstrap (see core_init.h).  Not shell_init: of this, only its own
+// two lines are the shell's business.
 
 #include "core_init.h"
 
@@ -60,7 +60,7 @@ int core_init(void) {
     job_layer_init();
     log_context_install();
     if (shell_init() != 0)
-        return -1;
+        return -EINVAL;
 
     root_init();
 

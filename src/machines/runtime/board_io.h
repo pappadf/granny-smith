@@ -83,13 +83,9 @@ typedef struct board_io_range {
     // `window_base` to it for the bus address.  NULL on every GLUE/MDU row
     // (those are pure device routes).
     //
-    // They used to get `addr` alone, so each handler re-derived the offset by
-    // hand -- and the AV family's island mirror mask ($0003FFFF), declared
-    // once as data in q840av.c/q660av.c, was written out six more times
-    // inside psc.c and new_age.c as `(addr & 0x3FFFFu) - <window base>`.
-    // Changing io_mirror_mask on a new board would silently have broken all
-    // six.  Device rows never had this problem: they
-    // have always been handed io_sub_offset().
+    // The sub-offset is handed over so no handler re-derives it from `addr`
+    // with the board's mirror mask written out by hand, as device rows are
+    // handed io_sub_offset().
     //
     // A handler row sets BOTH read_fn and write_fn: a NULL write_fn on a
     // handler row would route the write to device slot `device` (slot 0,
@@ -430,7 +426,7 @@ typedef struct board_io_row_dev {
 extern const memory_interface_t board_io_row_iface;
 
 // Check that every device row in the installed table has a bound interface.
-// A row naming a chip nobody built is not a crash any more (the dispatcher
+// A row naming a chip nobody built is not a crash (the dispatcher
 // falls back to unmapped_read), which makes it silent: the machine boots and
 // the window just reads $FF forever.  This is the thing that says so.  Called
 // from each 68k family's construct once its board is built, and from each

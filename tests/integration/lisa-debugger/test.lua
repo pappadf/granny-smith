@@ -44,13 +44,11 @@ end
 -- contexts map it to three different programs.
 assert(machine.board.mmu.translate(la, {context = 0}).valid == false, "context 0 maps segment 1")
 assert(distinct == 2, "the user contexts do not map segment 1 to three different places")
--- Omitting the context keeps the old behaviour: the CPU's own choice.
+-- Omitting the context keeps the CPU's own choice.
 -- Compared while a desktop process holds the latch: the operating system's
 -- context 0 maps no segment 1, so there would be no address to compare.
--- The OS and the processes alternate many times a second; at a fixed 45M
--- instructions this used to land inside a level-1 interrupt storm (the
--- ProFile driver's Timer-2 race, fixed with the Lisa's E-synchronized VIA
--- cycles), which happened to leave context 2 latched.
+-- The OS and the processes alternate many times a second, so the row waits
+-- for the latch rather than stopping at a fixed instruction count.
 local tries = 0
 while machine.board.mmu.context == 0 and tries < 200 do
     machine.scheduler.run(10000)
@@ -80,8 +78,8 @@ assert(machine.memory.peek.l(la) == machine.board.mmu.peek(la, 4), "a context ou
 
 -- ---- Physical memory logpoints and watchpoints ------------------------------
 -- The screen lives at the top of main memory; the operating system reaches
--- it through a logical segment in context 0.  A physical logpoint used to
--- count nothing on the Lisa (only logical pages were checked).
+-- it through a logical segment in context 0, and a physical logpoint counts
+-- those accesses.
 local scr = machine.board.mmu.translate(0xFA0200, {context = 0})
 assert(scr.valid and scr.space == "ram", "the screen segment is not RAM")
 local lphys = machine.debug.logpoints.add{addr = scr.phys, ["end"] = scr.phys + 0x7DFF, mode = "write", space = "physical", level = 9}
@@ -203,7 +201,7 @@ assert(cursor_at(500, 250), "the absolute move after a load did not reach (500, 
 
 -- ---- Soft power-off, and on again -------------------------------------------
 -- The OS puts everything away and tells the COPS to switch the supply off.
--- The machine then stops (it used to loop on with a black screen); powering
+-- The machine then stops (it does not loop on with a black screen); powering
 -- it on again is a power cycle that keeps the ProFile and parameter memory.
 assert(machine.cops.power.state == "on", "the machine starts off")
 machine.cops.power.off()

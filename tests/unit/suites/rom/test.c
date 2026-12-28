@@ -21,7 +21,7 @@
 #define CI_OFF   0xD000u // ConfigInfo offset planted at 0x300080
 #define M68_SIZE (128 * 1024) // a Plus-sized 68k image
 
-// Big-endian stores used to plant checksum fields.
+// Big-endian stores that plant checksum fields.
 static void wr_be16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v >> 8);
     p[1] = (uint8_t)v;

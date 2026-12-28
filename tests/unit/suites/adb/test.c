@@ -8,29 +8,20 @@
 // 2 = odd, 3 = idle).  PB0-PB2 on the same port are the RTC's bit-banged
 // serial lines, and the ROM drives them constantly without meaning to touch
 // ST.  Real hardware ignores a port-B write whose ST lines do not change
-// electrically, so the model has to as well (BUG-004) -- otherwise every
-// RTC clock edge looks like a fresh ADB state transition.
+// electrically, so the model has to as well -- otherwise every RTC clock
+// edge looks like a fresh ADB state transition.
 //
-// That filter, and the port-B shadow it needs, lived in FOUR machine files
-// (se30.c, iicx.c, iici.c, q700.c), with the explanation in exactly one of
-// them.  None of the four shadows was checkpointed: all three initialisers
-// set $30 at machine init and a restore got $30 back regardless of the
-// VIA's actual port-B output.  It is one field of the transceiver
-// (adb_transceiver.c) now, inside its checkpointed block.
-//
-// There was no ADB unit suite at all before this, which is why a filter
-// could be copied four times and explained once.
+// The filter and the port-B shadow it needs are one field of the
+// transceiver (adb_transceiver.c), inside its checkpointed block, so a
+// restore gets back the VIA's actual port-B output.
 //
 // The observable for the filter: a CMD transition reads the VIA shift
 // register exactly once (adb.c reads SR directly there rather than waiting
-// for the VIA's shift-complete callback, same BUG-004).  A filtered write
-// reads nothing.
+// for the VIA's shift-complete callback).  A filtered write reads nothing.
 //
 // The suite also covers adb_autopoll_next (adb_mcu_link.c), the one
-// auto-poll engine that Egret, Cuda and the SWIM IOP share.  Four copies of that loop disagreed
-// four ways; the IIfx's two walked addresses 1..15 numerically, so ADDRESS 0
-// WAS NEVER POLLED, while the DevMap test three lines away was already
-// bit-per-address over 0..15.  The IOP ADB Driver ERS defines the
+// auto-poll engine that Egret, Cuda and the SWIM IOP share.  It polls
+// address 0 too: the DevMap is bit-per-address over 0..15.  The IOP ADB Driver ERS defines the
 // mask over 0..15 and the order as most-recently-used, with a fallback that
 // polls every address ignoring the mask while SRQ persists.
 

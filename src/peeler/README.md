@@ -9,7 +9,8 @@ library's (`src/codec/`).
 The library's documentation — API, emulator integration, build and tests —
 is [`docs/guide/peeler.md`](../../docs/guide/peeler.md). The code follows
 the project's [style guide](../../docs/guide/STYLE_GUIDE.md). The format
-specifications the decoders were written from are in [`docs/`](docs/);
+specifications are in
+[`docs/reference/formats/`](../../docs/reference/formats/);
 [`docs/architecture.md`](docs/architecture.md) gives the library's
 conventions (errors, ownership).
 

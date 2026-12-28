@@ -5,13 +5,11 @@
 // A host keyboard, as the browser presents it, turned into key transitions
 // for whatever machine is running.
 //
-// The web host used to keep two paths: DOM codes to ADB for a Mac, and DOM
-// codes straight to COPS bytes for a Lisa, chosen by model id -- with the
-// held-key bookkeeping only on the Lisa side, so a key-up the browser kept
-// (an accelerator, a focus change) left a Mac's key down.  Now there is one
-// path for every machine: DOM code -> ADB raw keycode (the model's key
-// identity, machine_profile.h) -> system_input_key, which each machine
-// translates for its own keyboard.  This file is platform-free so it builds
+// There is one path for every machine: DOM code -> ADB raw keycode (the
+// model's key identity, machine_profile.h) -> system_input_key, which each
+// machine translates for its own keyboard, with the held-key bookkeeping
+// shared, so a key-up the browser keeps (an accelerator, a focus change)
+// does not leave a key down.  This file is platform-free so it builds
 // natively and is unit-tested (tests/unit/suites/host_keys).
 
 #ifndef HOST_KEYS_H
@@ -21,17 +19,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// What host_keymap_dom_to_adb returns when no Apple key matches.
+#define HOST_KEY_NONE (-1)
+
 // The ADB raw keycode for a DOM KeyboardEvent.code ("KeyA", "ArrowLeft",
-// ...), or -1 for a key no Apple keyboard has.
+// ...), or HOST_KEY_NONE for a key no Apple keyboard has.
 int host_keymap_dom_to_adb(const char *dom_code);
 
 // The US-layout ADB raw keycode that types printable ASCII `c`, setting
 // *shift (optional) when the character needs Shift; Tab and newline (either
-// line ending) resolve to their keys.  -1 for a character the layout cannot
+// line ending) resolve to their keys.  HOST_KEY_NONE for a character the layout cannot
 // type.  keyboard.type's resolver.
 int host_keymap_ascii_to_adb(char c, bool *shift);
 
-// The ADB raw keycode a key NAME means, or -1: the named keys ("return",
+// The ADB raw keycode a key NAME means, or HOST_KEY_NONE: the named keys ("return",
 // "esc", "delete" = the Mac's Delete $33, "forwarddelete"/"del", "help",
 // the arrows and modifiers), any DOM code case-insensitively ("f8",
 // "pagedown", "home", "numpad5"), the hex form "0x24", or one character

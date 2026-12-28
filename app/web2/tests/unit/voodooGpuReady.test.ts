@@ -96,8 +96,8 @@ describe('device loss', () => {
     expect(gpu.gpuOverlay.visible).toBe(false);
   });
 
-  // #438: Resume after a reload put the card back on WebGPU, and the loss
-  // came again; the tab remembers it, so the next page load offers no GPU.
+  // Resume after a reload must not put the card back on WebGPU to lose it
+  // again; the tab remembers the loss, so the next page load offers no GPU.
   it('is remembered for later page loads of this tab', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { gpuLostEarlier } = await import('@/gpu/gpuLost');

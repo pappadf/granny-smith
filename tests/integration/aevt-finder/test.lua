@@ -183,7 +183,7 @@ assert(name.state == "replied", F"no reply to the disk-name query (state ${name.
 assert(name.errn == 0, F"the Finder refused the disk-name query: ${name.errn}")
 assert(appletalk.aevt.events["diskname"].reply["----"]["data"] == "Macintosh HD", F"the guest names its startup disk '${appletalk.aevt.events[\"diskname\"].reply[\"----\"][\"data\"]}'")
 
--- Every event got its own session and gave it back (ppc_appleevents.md §7.2):
+-- Every event got its own session and gave it back (ppc_appleevents.md §3.5.2):
 -- reusing one is the trap that made replies vanish.
 assert(appletalk.ppc.stats.sessions_opened >= 3, "events did not each take a session")
 assert(appletalk.ppc.stats.sessions_rejected == 0, "the guest rejected a session")

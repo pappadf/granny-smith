@@ -300,10 +300,10 @@ void scsi_phase_free(scsi_t *scsi) {
 // Declining is what the rest of the file already does (see the CHECK CONDITION
 // comment on the INQUIRY path: "the guest may legitimately try").
 //
-// These used to be assert()s.  That was wrong in both directions: the default
+// They are not assert()s, which are wrong in both directions: the default
 // headless build keeps assertions live (Makefile.headless: "No -DNDEBUG"), so
 // a guest could abort CI with five byte-writes to one register, while the
-// GS_FAST/NDEBUG builds compiled the check out and walked on regardless.  A
+// GS_FAST/NDEBUG builds compile the check out and walk on regardless.  A
 // logged early return is the same behaviour in every build mode.
 #define PHASE_REQUIRE(scsi, cond)                                                                                      \
     do {                                                                                                               \
@@ -725,20 +725,17 @@ void scsi_check_condition(scsi_t *scsi, uint8_t sense_key, uint8_t asc, uint8_t 
 //
 // Everything is computed in uint64_t because size_t is 32 bits on wasm32,
 // where `(size_t)lba * blk_sz` wraps: a READ(10) at lba 0x00400000 with
-// 2048-byte blocks gives 0x800000000, which truncates to 0, so the old check
-// passed and the wrong blocks were served as valid data.
+// 2048-byte blocks gives 0x800000000, which truncates to 0, so a size_t check
+// would pass and serve the wrong blocks as valid data.
 static bool scsi_blocks_ok(const scsi_t *scsi, int target, uint32_t lba, uint32_t blocks, uint64_t *off_out,
                            size_t *cnt_out) {
     const image_t *img = scsi->device_images[target];
     if (!img)
         return false;
-    // Everything is unsigned all the way in.  cmd.lba and cmd.tl used to be
-    // `int`, built by a 10-byte decode that overflowed them for any byte
-    // >= 0x80: a CDB of FF FF FF FF landed as -1, and casting that straight to
-    // uint64_t sign-extended to 0xFFFF...FFFF, whose product with the block
-    // size wrapped and passed any bound.  (Found by the scsi_bounds unit test,
-    // against the first version of THIS function; the decode itself is now
-    // fixed, so the compensating cast is gone.)
+    // Everything is unsigned all the way in: a signed lba from a CDB of
+    // FF FF FF FF would be -1, and casting that to uint64_t sign-extends to
+    // 0xFFFF...FFFF, whose product with the block size wraps and passes any
+    // bound (the scsi_bounds unit test covers it).
     uint64_t blk = scsi->devices[target].block_size;
     uint64_t off = (uint64_t)lba * blk;
     uint64_t cnt = (uint64_t)blocks * blk;
@@ -788,12 +785,10 @@ static bool write_hits_wrapper(scsi_t *scsi, int target) {
 // A 6-byte CDB's transfer length is 8 bits (0 meaning 256), so the
 // product tops out at 256 blocks — 128 KB at 512-byte blocks, but
 // 512 KB on a CD-ROM's 2048-byte blocks.  BUF_LIMIT is 256 * 512, so
-// this used to reject any CD-ROM READ(6) of more than 64 blocks with
-// ILLEGAL REQUEST.  The comment here used to claim "the product stays
-// inside BUF_LIMIT in practice", which is only true for 512-byte
-// blocks and is why no hard-disk row ever caught it: booting System
-// 7.5.3 off a CD dies on `lba=2531 tl=124` (248 KB), and the System
-// reports the refused read as "Not enough memory is available".
+// a limit of BUF_LIMIT would refuse any CD-ROM READ(6) of more than 64
+// blocks with ILLEGAL REQUEST (it holds only for 512-byte blocks): booting
+// System 7.5.3 off a CD reads `lba=2531 tl=124` (248 KB), and the System
+// reports a refused read as "Not enough memory is available".
 //
 // Grow the staging buffer instead, exactly as the 10-byte path
 // already does (see scsi_buf_ensure in scsi_phase_data_in/out).  Promote
@@ -1226,8 +1221,7 @@ static void cmd_read_write_10(scsi_t *scsi, int target) {
 static void cmd_seek(scsi_t *scsi, int target) {
     // SEEK(6)/SEEK(10) (X3.131-1994 S9.2.15, CDU-541 manual S5.2.30-31).
     // There is no head to move, so the seek itself stays a no-op -- but
-    // the address still has to exist, and this used to answer GOOD for any
-    // address at all.  The CDU-541 is explicit where the ANSI text is only
+    // the address still has to exist.  The CDU-541 is explicit where the ANSI text is only
     // general: "if the logical block address requested exceeds that
     // reported by the READ CAPACITY data a CHECK CONDITION status will be
     // returned.  The sense key is set to ILLEGAL REQUEST and the
@@ -1265,7 +1259,7 @@ static void cmd_inquiry(scsi_t *scsi, int target) {
     // meaning "send nothing" -- ANSI X3.131-1986's INQUIRY section (Table
     // 7-8) is explicit: "An allocation length of zero indicates that no
     // INQUIRY data shall be transferred.  This condition shall not be
-    // considered as an error."  This used to substitute 36.
+    // considered as an error."  No default is substituted.
     scsi->cmd.tl = scsi->buf.data[4];
     scsi->cmd.lun = scsi->buf.data[1] >> 5;
 
@@ -1474,8 +1468,8 @@ static void cmd_read_capacity(scsi_t *scsi, int target) {
 static void cmd_verify(scsi_t *scsi, int target) {
     // VERIFY(10) (X3.131-1986 S8.2.6, X3.131-1994 S9.2.19, CDU-541 manual
     // S5.2.35).  Its CDB is READ(10)'s: LBA in bytes 2-5, verification
-    // length in bytes 7-8.  This used to answer GOOD without reading any
-    // of it, so a verify of a range the medium does not have passed.
+    // length in bytes 7-8, so a verify of a range the medium does not have
+    // fails.
     //
     // Not a stub nobody reaches: Apple HD SC Setup 7.3.5 sweeps the whole
     // disk with it after a format -- 677 of them in the Mac OS 7.6 install
@@ -1592,9 +1586,9 @@ static bool done_write(scsi_t *scsi, int target) {
     uint16_t blk_sz = scsi->devices[target].block_size;
     // scsi_run_cmd already refused an out-of-range range at CDB decode; this is
     // the check for a data phase that did not deliver what was asked for.
-    // Both used to be assert()s, which -DNDEBUG removes from the release
-    // wasm build -- so the failure they were meant to catch became a silent
-    // short write reported as STATUS GOOD.
+    // Neither is an assert(), which -DNDEBUG removes from the release wasm
+    // build -- the failure would become a silent short write reported as
+    // STATUS GOOD.
     uint64_t byte_off = 0;
     size_t byte_cnt = 0;
     if (!scsi_lba_range_ok(scsi, target, &byte_off, &byte_cnt) || byte_cnt != scsi->buf.size) {
@@ -1723,8 +1717,8 @@ static bool done_mode_select(scsi_t *scsi, int target) {
     // SELECT, the command that activates a new one).  So it is refused the
     // way a drive refuses a parameter it does not support: CHECK
     // CONDITION, ILLEGAL REQUEST, INVALID FIELD IN PARAMETER LIST
-    // (X3.131-1994 S8.2.8), and the block length stays.  It used to stop
-    // the emulator; the guest decides what a refusal means.
+    // (X3.131-1994 S8.2.8), and the block length stays.  The emulator does
+    // not stop; the guest decides what a refusal means.
     if (scsi->buf.size >= 12 && scsi->buf.data[3] >= 8) {
         uint32_t block_len = RD_BE24(scsi->buf.data + 9);
         if (block_len != 0 && block_len != scsi->devices[target].block_size) {
@@ -1870,12 +1864,10 @@ void scsi_run_cmd(scsi_t *scsi) {
     // with a CD bay carries the drive from power-on (system_create), so for a
     // CD-ROM this is the ordinary state between discs, not an error path.
     //
-    // This used to test `type == scsi_dev_cdrom`, and every other device type
-    // walked straight past it.  scsi.devices[N].eject() takes any ID, not just
-    // a CD-ROM's, so a hard disk could be left with medium_present false and no
-    // image -- and then TEST UNIT READY answered GOOD ("are you ready?" "yes")
-    // while READ CAPACITY divided a size of zero and reported 0xFFFFFFFF as the
-    // last block, four billion of them, also with GOOD.
+    // Any device type, not just a CD-ROM: scsi.devices[N].eject() takes any
+    // ID, so a hard disk can be left with medium_present false and no image,
+    // and must not answer TEST UNIT READY with GOOD or READ CAPACITY with
+    // 0xFFFFFFFF as the last block.
     //
     // START UNIT joins them, and only in its START form (CDB byte 4 bit 0 —
     // stopping or ejecting an empty drive is fine): a drive with no disc
@@ -2265,7 +2257,7 @@ void scsi_external_data_in_complete(scsi_t *scsi) {
 
 int scsi_external_status_byte(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_status)
-        return -1;
+        return -EINVAL;
     int status = scsi->bus.data;
     scsi_phase_message_in(scsi, 0x00); // COMMAND COMPLETE
     return status;
@@ -2273,7 +2265,7 @@ int scsi_external_status_byte(scsi_t *scsi) {
 
 int scsi_external_message_byte(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_message_in)
-        return -1;
+        return -EINVAL;
     return scsi->bus.data;
 }
 
@@ -2294,10 +2286,10 @@ void scsi_external_refuse(scsi_t *scsi, int target, uint8_t key, uint8_t asc, ui
 // Eject the medium currently in the SCSI device at `id` (0..6).  Mirrors
 // the START/STOP UNIT eject path: clear the medium pointer, set the
 // medium-not-present unit attention so the host sees a fresh transition.
-// Returns 1 on success, 0 if the slot was already empty, -1 on error.
+// Returns 1 on success, 0 if the slot was already empty, a negative errno on error.
 int scsi_eject_device(scsi_t *scsi, int id) {
     if (!scsi || id < 0 || id > 6)
-        return -1;
+        return -EINVAL;
     if (!scsi->device_images[id])
         return 0;
 
@@ -2307,17 +2299,17 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // command through the interface OR BY USE OF THE EJECT BUTTON.  The
     // emergency release mechanism will not be overridden."
     //
-    // The guest's START/STOP UNIT used to consult the flag and the host's
-    // device[N].eject() did not, so the same locked drive answered differently
-    // depending on which side asked.  One rule, one place; the callers only
-    // translate the answer into their own vocabulary.
+    // The guest's START/STOP UNIT and the host's device[N].eject() both ask
+    // here, so the same locked drive answers the same whichever side asks.
+    // One rule, one place; the callers only translate the answer into their
+    // own vocabulary.
     //
     // (The emergency release -- the paperclip hole -- is the documented
     // override, and is deliberately not modelled: nothing asks for it, and
     // inventing a force path is how the two answers diverged in the first
     // place.)
     if (scsi->devices[id].prevent_removal)
-        return -2;
+        return -EBUSY;
 
     image_t *img = scsi->device_images[id];
     scsi->device_images[id] = NULL;
@@ -2328,7 +2320,7 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // Deliberately NOT clearing prevent_removal: S5.2.14 terminates the lock on
     // ALLOW, BUS DEVICE RESET or a reset condition, and never on removal.  It
     // cannot be set here anyway -- the check above returned, and a locked-but-
-    // empty drive is unreachable now that both routes honour the lock (PREVENT
+    // empty drive is unreachable, since both routes honour the lock (PREVENT
     // on an empty drive is refused, and reset and attach clear it).
     // Removal raises NO unit attention.  The CDU-541 manual 4.1.3 lists exactly
     // four causes -- power-on, reset, *insertion* of a caddy with successful TOC
@@ -2336,7 +2328,7 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // table has no code for removal.  An empty bay is a persistent NOT READY
     // state instead, handled in scsi_run_cmd for as long as it lasts.  That lifetime
     // is the point: a UNIT ATTENTION is a one-shot cleared by the first CHECK
-    // CONDITION, so a guest that ejected, took one error and retried used to
+    // CONDITION, so a guest that ejected, took one error and retried would
     // find the second command succeeding against an empty drive.
     scsi_notify_media(scsi, id, false);
     return 1;

@@ -7,7 +7,7 @@ Implemented in
 over the JMFB chip model in
 [`jmfb_family.c`](../../../../../../src/core/peripherals/nubus/cards/jmfb_family.c),
 which the 8•24 GC shares (the source keeps the ASIC codename `JMFB`, per
-Apple's own engineering naming). Catalogued in [`video.md`](../../../../../reference/hardware/video-overview.md) §2.2; the card's
+Apple's own engineering naming). Indexed in [`video-overview.md`](../../../../../reference/hardware/video-overview.md) §3; the card's
 hardware reference page is [`display-card-8-24.md`](../../../../../reference/hardware/nubus/cards/display-card-8-24.md)
 (section 1.4 for the family and variants); vROM
 byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardware/nubus/declaration-rom.md).
@@ -29,10 +29,30 @@ byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardwar
 | **Depths** | 1/2/4/8 bpp on every monitor, and 24 bpp ("Millions", stored as 32-bit XRGB) on the 13" and 12" RGB, on every machine; the substitute ROM offers 1/2/4/8 |
 | **Accelerator** | none (contrast the [24AC](display_card_24ac.md)) |
 
-## 1. What is modelled
+## 1. Responsibilities & design
 
-Minimum-viable: enough to boot
-System 7 to a colour desktop and let the Monitors control panel switch depth.
+The card is split in two along the hardware's own line. The JMFB chip
+model in `jmfb_family.c` (its contract `jmfb_family.h`) holds the register
+blocks and one I/O dispatcher, and the 8•24 GC uses the same chip. The card
+in `jmfb.c` (its contract `jmfb.h`) holds what belongs to the board: VRAM,
+the declaration ROM, the Endeavor PLL block and the monitor table. The card
+presents the bytes of its vROM and leaves the mode tables to the guest's
+driver, which walks them.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/nubus/cards/jmfb_family.c`, `jmfb_family.h` | the JMFB chip: `jmfb_regs_t`, the JMFB / Stopwatch / CLUT register blocks, `jmfb_bus_read`/`jmfb_bus_write` |
+| `src/core/peripherals/nubus/cards/jmfb.c`, `jmfb.h` | the 8•24 card: VRAM, the declaration ROM, the Endeavor block, `mdc_8_24_monitors[]`, checkpoint |
+| `src/core/memory/vrom.c` | declaration-ROM identity (§3.4) |
+
+## 3. Behaviour
+
+### 3.1 What is modelled
+
+The model covers what the guest's driver uses: System 7 boots to a colour
+desktop and the Monitors control panel switches depth.
 
 - The bus seats the declaration ROM — Apple's `mdc-8-24-revb-d1629664.vrom`,
   or the [substitute ROM](../../nubus_generic_vrom.md) — before the card's
@@ -82,11 +102,7 @@ System 7 to a colour desktop and let the Monitors control panel switch depth.
   wide (`nubus_minor_slot_base`): in 24-bit mode the Slot Manager gives the
   driver the base `$Fss00000`, and the ROM's MMU setup sends supervisor writes
   through it to NuBus unchanged until the base is rewritten to the 32-bit form.
-- **Checkpoint.** VRAM, the register block and the display head; the slot's
-  interrupt line rides the card's block (`card_slot_save_irq`), so a save
-  between a VBL interrupt and its acknowledge restores the line asserted.
-
-## 2. Register map
+### 3.2 Register map
 
 Four blocks live in a `0x400`-byte window based at slot offset `0x200000`
 (add `nubus_slot_base($9)`). Offsets below are within each block.
@@ -140,7 +156,7 @@ monitor's; where the machine's ROM falls back, so does the boot, as on
 hardware. The substitute ROM's driver programs only the indexed depths, so its
 seats offer 1/2/4/8 (`gsvrom_tables_check` refuses a direct depth on it).
 
-## 3. No acceleration engine
+### 3.3 No acceleration engine
 
 The 8•24 has no QuickDraw fill/copy accelerator — QuickDraw draws straight into
 the linear framebuffer and the OS uses its software `CopyBits`/`ScrollRect`. (The
@@ -152,14 +168,31 @@ HLE card shell plus the "GC QuickDraw" engine in
 declining to QuickDraw's ROM path.) The card with a hardware engine in
 this tree is the [24AC](display_card_24ac.md).
 
-## 4. vROM identity
+### 3.4 vROM identity
 
 `catalog.vroms.identify` keys off the declaration ROM's NuBus Format-Block CRC and
 returns `card_id = "mdc_8_24"` with `compatible = [...]`. See
 [`declaration-rom.md`](../../../../../reference/hardware/nubus/declaration-rom.md) and
 [`src/core/memory/vrom.c`](../../../../../../src/core/memory/vrom.c).
 
-## 5. Tests
+## 4. Object-model / shell surface
+
+The card is a NuBus card node, `machine.nubus.slot[N].card`, with the
+generic card surface; it declares no views of its own. Its monitor is the
+seat's `sense` choice, one of the `mdc_8_24_monitors[]` rows.
+
+## 5. Checkpointing
+
+The card's block is the VRAM, the plain-data prefix of the card state up
+to its first host pointer — the register block, `blanked` included — and
+the display head. A load re-derives the scanout from
+`row_words`, `video_base` and the restored format, so a card saved between
+a /RESET and `PrimaryInit` comes back blanked, and marks the whole display
+dirty. The slot's interrupt line is saved by the NuBus card node
+(`card_slot_save_irq`), so a save between a VBL interrupt and its
+acknowledge restores the line asserted.
+
+## 6. Testing
 
 | Test | Coverage |
 |---|---|
@@ -167,7 +200,15 @@ returns `card_id = "mdc_8_24"` with `compatible = [...]`. See
 | `tests/integration/vrom-identify` | CRC identity + `card_id` / `compatible` |
 | IIcx / IIx / IIfx boot tests | exercised as the **default** slot-`$9` video card |
 
-## 6. Provenance
+## 7. Known debts
 
-Design contract: `jmfb_family.h` (the chip) and `jmfb.h` (the card). Historical
-survey and the Toby→JMFB→DAFB lineage: [`video.md`](../../../../../reference/hardware/video-overview.md) §2.
+- Registers the boot path does not depend on are accepted and logged, not
+  modelled.
+
+## 8. See also
+
+- [display-card-8-24.md](../../../../../reference/hardware/nubus/cards/display-card-8-24.md) (reference): the card (section 1.4 for the family and variants).
+- [display_card_824gc.md](display_card_824gc.md): the 8•24 GC on the same chip.
+- [display_card_24ac.md](display_card_24ac.md): the card with a hardware engine.
+- [nubus_generic_vrom.md](../../nubus_generic_vrom.md): the substitute ROM.
+- [video-overview.md](../../../../../reference/hardware/video-overview.md) (reference): the machine ↔ video index.

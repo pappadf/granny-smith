@@ -233,7 +233,7 @@ _Static_assert(GC824_DRAM_PUBLICIN >= GC824_DRAM_COMM_LO && GC824_DRAM_INPARGS <
 #define GC824_STATUSW_OK   0x00000003u // CB+0x18 completion OK
 #define GC824_STATUSW_ERR  0x0000000Bu // CB+0x18 completion error
 
-// Per-card kind descriptor — registered in nubus.c's g_card_registry.  It
+// Per-card kind descriptor — registered in nubus.c's s_card_registry.  It
 // runs Apple's declaration ROM when one is offered, else the emulator's
 // substitute (docs/internals/core/peripherals/nubus_generic_vrom.md).
 extern const nubus_card_kind_t display_card_824gc_kind;

@@ -73,8 +73,7 @@ static DEF_METHOD(shell_method_run) {
     if (argc < 1 || argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.run: expected (line)");
 
-    // Strip trailing CR/LF the way em_main.c used to before this method
-    // existed.
+    // Strip trailing CR/LF.
     char *line = strdup(argv[0].s);
     if (!line)
         return val_err("shell.run: out of memory");

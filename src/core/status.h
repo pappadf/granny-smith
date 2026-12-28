@@ -9,8 +9,8 @@
 // the object model, aliases and the storage engine: each STATUS_E_* *is* the
 // errno of the same meaning, so a status that crosses into code reading
 // errno (strerror, a -EIO test) keeps its meaning without a bridge.
-// STATUS_ERROR (-1) is the unspecified failure the rest of the repo spells
-// `return -1`; it is not an errno and is never handed to strerror.
+// STATUS_ERROR (-1) is an unspecified failure whose cause was logged; it
+// is not an errno and is never handed to strerror.
 //
 // Libraries with their own numbering (codec.h's CODEC_ERR_*) translate at a
 // named bridge (codec_errno) before their codes meet this one.

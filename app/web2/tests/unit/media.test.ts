@@ -116,7 +116,7 @@ describe('rom media descriptor', () => {
   });
 });
 
-// S1018-26: a known ROM's id at the wrong size (the first 64 KB of a Plus
+// A known ROM's id at the wrong size (the first 64 KB of a Plus
 // ROM) is refused as a damaged dump, not stored as a hard disk.
 describe('rom media descriptor — a cut-short dump', () => {
   it('names the ROM and both sizes', async () => {
@@ -161,7 +161,7 @@ const identifies =
     path === 'files.identify' ? identity(o) : '';
 
 describe('hd media descriptor', () => {
-  // S1018-26: a 32 KB PCI ROM is refused by the core, which measures the
+  // A 32 KB PCI ROM is refused by the core, which measures the
   // disk.  The file's size is not the disk's: the UDIF the import stores for
   // a mostly empty 64 MB disk is a few hundred KB, and it is a hard disk.
   it("takes the core's verdict (files.identify fits), not the file's size", async () => {
@@ -174,8 +174,8 @@ describe('hd media descriptor', () => {
     );
   });
 
-  // S1018-43: a QCOW2 / UDIF the core cannot read said only "is not a valid
-  // Hard Disk image"; the reason was in the terminal.
+  // A QCOW2 / UDIF the core cannot read says why, not only "is not a valid
+  // Hard Disk image" with the reason in the terminal.
   it('refuses a container image the core cannot read, with its reason', async () => {
     const why =
       'a UDIF image that cannot be read in place (it uses a compression this emulator does not decode)';
@@ -206,7 +206,7 @@ describe('fd media descriptor', () => {
 });
 
 describe('an upload of no stated kind', () => {
-  // A disc only when it holds ISO 9660 (S1018-06): a bare HFS or partitioned
+  // A disc only when it holds ISO 9660: a bare HFS or partitioned
   // image fits a CD-ROM drive but is filed as a hard disk.
   it('is a CD-ROM only when the core files it as one', async () => {
     expect(
@@ -269,7 +269,7 @@ describe('prom media descriptor', () => {
   });
 });
 
-// files.identify of a known ROM (S1018-26): the core says what it is and that
+// files.identify of a known ROM: the core says what it is and that
 // no drive takes it; the hard-disk and CD-ROM validates say so in words.
 describe('a ROM offered as a disk', () => {
   const romFile: GsEval = async (evalPath: string) => {
@@ -299,7 +299,7 @@ describe('a ROM offered as a disk', () => {
   });
 });
 
-// #437: a MacBinary-wrapped NDIF reports archive "bin" as well as the disk
+// A MacBinary-wrapped NDIF reports archive "bin" as well as the disk
 // it holds; it is that disk, not an archive of media to search.
 describe('isWrappedDisk', () => {
   const id = (o: Partial<FileIdentity>): FileIdentity => ({
@@ -343,7 +343,7 @@ describe('isWrappedDisk', () => {
   });
 });
 
-// Which floppies a drive reads (E1-11): its own kind's and the smaller ones of
+// Which floppies a drive reads: its own kind's and the smaller ones of
 // its family; a 720K disk is MFM, which the GCR drives do not read.
 describe('floppyFitRefusal', () => {
   it('lets each drive read its family and refuses the rest with the reason', () => {

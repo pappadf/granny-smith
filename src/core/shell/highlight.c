@@ -700,17 +700,20 @@ static bool lua_keyword(const char *s, const char *e) {
     return false;
 }
 
-// A long bracket at p (`[[`, `[==[`): its level, or -1.
+// What long_level returns when there is no long bracket at p.
+#define LONG_LEVEL_NONE (-1)
+
+// A long bracket at p (`[[`, `[==[`): its level, or LONG_LEVEL_NONE.
 static int long_level(const char *p) {
     if (*p != '[')
-        return -1;
+        return LONG_LEVEL_NONE;
     int n = 0;
     p++;
     while (*p == '=') {
         n++;
         p++;
     }
-    return *p == '[' ? n : -1;
+    return *p == '[' ? n : LONG_LEVEL_NONE;
 }
 
 // The end of the long bracket opening at p with `level`, or the text's end.

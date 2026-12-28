@@ -10,11 +10,7 @@
 //
 // Every target -- the browser (wasm), headless, the tools and the unit tier
 // -- includes this, and each supplies only its clock, as `platform_clock.h`
-// on its include path.  There used to be a copy per target, and they had
-// drifted: the wasm copy hand-rolled the bit scans the headless one got from
-// the compiler, both carried a mutex, a thread id, drive-activity enums and a
-// tick counter nothing used, and the unit tier and the tools each kept a
-// third and fourth.
+// on its include path, so the targets cannot drift apart.
 
 #ifndef PLATFORM_H
 #define PLATFORM_H

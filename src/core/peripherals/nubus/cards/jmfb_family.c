@@ -2,11 +2,7 @@
 // Copyright (c) pappadf
 //
 // jmfb_family.c
-// See jmfb_family.h.  This is jmfb.c's model, moved -- not a merge of the two
-// copies.  Where they differed it was only ever that the 8*24 GC's port had
-// dropped things: the log lines, the LSR decode, the comments recording WHY a
-// bus convention is what it is.  Taking the poorer copy's silence into the
-// shared model would have thrown away the thing that made sharing worth doing.
+// See jmfb_family.h.  The JMFB model, shared by the cards built on the chip.
 
 #include "jmfb_family.h"
 

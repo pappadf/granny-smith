@@ -184,11 +184,9 @@ static void se30_trigger_vbl(se30_state_t *se30) {
     //    interrupt (VBL) request, which is sent by VIA2 to VIA1."
     //
     // So: the slot-$E vSync request goes through the SLOT path into VIA2's
-    // /SLOTIRQ aggregate, and the 60.15 Hz VBL lands on VIA1's CA1.  This
-    // used to pulse BOTH CA1 lines "as the GLUE chip does", which forged a
-    // slot interrupt every frame and fought the umbrella level a real card
-    // may be holding, and drove slot $E by poking VIA2 port A directly, so
-    // the bus never saw it.
+    // /SLOTIRQ aggregate, and the 60.15 Hz VBL lands on VIA1's CA1 alone.
+    // Pulsing both CA1 lines would forge a slot interrupt every frame and
+    // fight the umbrella level a real card may be holding.
     //
     // vSyncEnA (VIA1 PB6) gates the request: with it high no slot-$E
     // interrupt is raised.  The ROM holds it high until the video driver is
@@ -229,9 +227,9 @@ static void se30_events(se30_state_t *se30) {
 }
 
 // Machine-ID straps: PA6 = 1 / PB3 = 0 (SE/30 signature); PB6 reports the
-// sound jack inserted.  Only the board's genuine straps: everything else this
-// used to write -- VIA2 PA0-PA5 and the CA1/CA2/CB2 control lines -- is the
-// VIA's own idle-high power-on state.  PB6 = v2SNDEXT, and on the SE/30 it is
+// sound jack inserted.  Only the board's genuine straps: VIA2 PA0-PA5 and the
+// CA1/CA2/CB2 control lines are the VIA's own idle-high power-on state.
+// PB6 = v2SNDEXT, and on the SE/30 it is
 // TIED LOW in hardware "so that the Sound Manager always operates in stereo
 // mode ... the SE/30 sound circuit includes a mixer to convert the stereo
 // signal to mono for the internal speaker" (Guide to the Macintosh Family
@@ -299,12 +297,9 @@ static const glue_board_t se30_board = {
 // Checkpoint
 // ============================================================
 //
-// Nothing here any more.  The built-in slot-$E video's VRAM and VROM used to be
-// hand-serialised through the board's ckpt_save_extra / ckpt_restore_extra
-// hooks -- a per-machine workaround for a generic mechanism that was missing.
-// builtin_se30_video.c implements the ordinary NuBus card checkpoint ops now,
-// so the card's own block carries them and both hooks are gone from
-// glue_board_t.
+// Nothing here: the built-in slot-$E video's VRAM and VROM go through the
+// ordinary NuBus card checkpoint ops (builtin_se30_video.c), so the card's
+// own block carries them.
 
 // ============================================================
 // Machine descriptor

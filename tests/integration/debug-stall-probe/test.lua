@@ -1,6 +1,6 @@
 -- A breakpoint condition and a PC logpoint run once per execution of their
 -- instruction, even when the access just before it stalls the CPU for more
--- than the debugger's one-instruction sprint (#476).  The condition records
+-- than the debugger's one-instruction sprint.  The condition records
 -- machine.cpu.instr_count and returns false: one entry per execution, each
 -- with its own count, and the PC logpoint on the same address counts the
 -- same number of hits.

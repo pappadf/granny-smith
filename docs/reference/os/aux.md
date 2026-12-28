@@ -115,7 +115,7 @@ lists*, not stated in any Apple document in the corpus.
 ### 1.4 Machine identification: Gestalt and the A/UX-internal machine code
 
 A/UX 3.0.1 uses two distinct machine-identification conventions, and conflating them
-is a recorded investigation dead end [6]:
+is an observed dead end [6]:
 
 - **The Macintosh machine-type byte** (low-memory global `$0CB3`, `$03` on the SE/30),
   plus the ROM machine-type word at ROM base + 8 (`$0178` for the SE/30 ROM,
@@ -125,7 +125,7 @@ is a recorded investigation dead end [6]:
   equal to *Gestalt `('mach')` minus 2*: `$0007` on the SE/30 (Gestalt `$0009`),
   `$000B` on the IIfx (Gestalt `$000D`) — *observed* [1] [6]. The kernel dispatches
   machine-specific driver paths on this value; writing the plain Gestalt value here
-  breaks downstream kernel initialization, as the recorded investigation established
+  breaks downstream kernel initialization, as observation established
   by accident [6].
 
 For the machine hardware behind these identifiers, see
@@ -160,9 +160,9 @@ Macintosh ROM reset and POST
 ```
 
 The Macintosh half of this chain is documented in machine-family terms elsewhere in
-this tree and is cited, not restated, here: the SE/30 ROM phases, boot blocks,
-`'boot'` resource, enabler gate and installer milestones are tabulated in
-[internals se30.md, "The A/UX 3.0.1 retail installer under emulation"](../../internals/machines/glue/se30.md#the-aux-301-retail-installer-under-emulation);
+this tree and is cited, not restated, here: the SE/30's boot blocks, `'boot'`
+resource and enabler gate are §2.2 below, and the installer floppy the SE/30 needs is
+[internals se30.md](../../internals/machines/glue/se30.md) §3;
 the IIfx ROM path from reset through POST to the boot-device search is
 [iifx.md](../machines/iifx/iifx.md) §7; the IIx and IIci boot summaries are
 [iix.md §5](../machines/glue/iix.md) and
@@ -173,7 +173,7 @@ A/UX: the gate, the kernel image, the handoff, and the Unix side.
 ### 2.2 The Macintosh-side bootstrap (boot blocks → 'boot' resource → enabler gate)
 
 On the "Installation Boot Disk" floppy, the recorded phases are [6] (*observed*; the
-SE/30 ROM context is [internals se30.md](../../internals/machines/glue/se30.md#the-aux-301-retail-installer-under-emulation)):
+SE/30 ROM context is [internals se30.md](../../internals/machines/glue/se30.md)):
 
 1. **Boot blocks** (HFS blocks 0–1 of the boot volume, 1 KB): signature `'LK'`, a
    branch to the entry at offset `+$8A`, the System file name "System" and startup
@@ -242,7 +242,7 @@ main kernel body is the high `.text` at `$10000000`, with `.data`/`.bss` above i
 Recorded live kernel program counters during boot match these linked addresses
 exactly, on both the SE/30 and the IIfx [1] [6] [8] [9] — the launcher loads the
 image at its linked addresses, and the same kernel binary runs on both machines
-(*observed*; the recorded investigation also established that the MMU control
+(*observed*; observation also established that the MMU control
 registers TC/CRP/SRP/TT are byte-identical between the two machines at the
 corresponding boot points [6]). Which component performs the load on an installed
 system — the startup application itself or a helper it launches — and the exact
@@ -256,11 +256,11 @@ and the reconciliation is not established).
 ### 2.4 The handoff: MMU on, VBR zero, interrupt fence
 
 The transition from Macintosh System software to the Unix kernel is the most
-timing-sensitive part of the boot, and the recorded investigation pinned its
+timing-sensitive part of the boot, and observation pinned its
 mechanism at 100 K-cycle resolution [9]:
 
 1. The kernel bootstrap runs with the Macintosh System environment still mapped at
-   low physical RAM ("MAE" in the recorded investigations' shorthand for the
+   low physical RAM ("MAE" in the observations' shorthand for the
    Macintosh subsystem inside A/UX).
 2. As it begins its critical setup, the kernel raises the 68030 interrupt mask to
    level 7 — an interrupt fence — while it remaps low memory under itself through
@@ -299,7 +299,7 @@ The kernel's own bring-up, in recorded order [6] [7] [8]:
 3. **Root mount** — `vfs_mountroot` (`$10032BC2`) selects the root device from the
    compiled-in `rootdev` global at `$11003544`, value `$1B06` in the installer
    kernel [1] [6]: major `$1B` is the SCSI block-device driver; the minor decodes to
-   the installer's root slice on the CD (the recorded investigation's
+   the installer's root slice on the CD (observation's
    interpretation is target 3, slice 6 [6]; the minor-number encoding is
    [§6](#6-open-questions), item 3). Failure here is the recorded panic `no root
    file system`, emitted at `$10032C58` [1] [6].
@@ -400,7 +400,7 @@ drive the NCR 5380 with CPU-paced pseudo-DMA and take slot and SCSI interrupts
 through VIA2; the IIfx replaces VIA2 wholesale (there is none on the board —
 [pic.md §5](../machines/iifx/pic.md)) and moves SCSI to the OSS interrupt controller
 and a bus-master DMA wrapper chip. The kernel carries both paths and selects by
-machine code; the recorded investigation confirmed the machine-code dispatch branches
+machine code; observation confirmed the machine-code dispatch branches
 are hardware-driver paths and that forcing the wrong one crashes the kernel [6].
 
 ### 3.2 Interrupt handling
@@ -529,7 +529,7 @@ published chip documentation distributes one `$100` write across scattered pages
 `at_9600` [5] — the serial console runs over the Zilog SCC at 9600 baud with the
 specimen's `gettydefs` entries. On the IIfx the SCC sits behind an I/O processor: the
 host reaches the 8530 through the SCC IOP's bypass window ([iop.md, "I/O
-Processors"](../machines/iifx/iop.md#io-processors-iops)). The recorded IIfx trace
+Processors"](../machines/iifx/iop.md)). The recorded IIfx trace
 shows the ROM's device-driver initialization poll the SCC through exactly that bypass
 window at interrupt level 7 while the startup application runs [6] (*observed*) —
 the Macintosh-side serial bring-up that must succeed before the launch completes.
@@ -555,7 +555,7 @@ types such as `Apple_HFS` for Macintosh partitions [3] ptab(4). The raw-device
 convention extends the name with the partition-map entry's slice-31 device
 (`/dev/rdsk/c?d?s31`, the partition map itself) [3] dpme(4) FILES.
 
-The recorded installer investigation adds a second bus to the naming [7] (*observed,
+Observation of the installer adds a second bus to the naming [7] (*observed,
 from the installer application's disassembly and a live mount(2) trace*): the
 installer application formats device names with a single-bus pattern `c%dd0s%d`
 whose controller argument may be 100 or more, and 100 + n denotes *bus 1, disk n*;
@@ -703,7 +703,7 @@ observed but not decoded ([§6](#6-open-questions), item 7).
 
 ### 5.3 The level-2 interrupt race at the MMU handoff
 
-The recorded SE/30 investigation isolated a boot panic (`SysError dsBadSlotInt`,
+Observation on the SE/30 isolated a boot panic (`SysError dsBadSlotInt`,
 the empty-slot-queue fatal error of Macintosh System software's `Via2SlotInt`) whose
 occurrence depended on the real-time-clock seed of the boot [9] (*observed*). The
 mechanism, resolved by cycle-resolved state capture [9]:
@@ -732,12 +732,12 @@ the race.
 The kernel runs demand-paged: pages are mapped lazily by its bus-error handler, and
 the handler's `RTE` must **restart the faulting instruction** — the 68030's
 format-`$B` exception frame restart semantics — for the mapping to take effect on
-the access that faulted [6] (*observed*; the recorded investigation documents the
+the access that faulted [6] (*observed*; observation documents the
 failure mode when a host executes the exception with the faulting instruction skipped
 instead of restarted: the kernel consumes default-read garbage from the faulting
 address, and the corruption propagates until a later fault pushes an exception frame
 through an unmapped stack pointer and halts the machine [6]). Two further kernel
-properties recorded on the same investigation: the kernel's own software page-table
+properties observed in the same boots: the kernel's own software page-table
 walker (`$551E4`) depends on the 68030 `PTEST` instruction's address-output register
 and function-code operand being honoured exactly [6]; and the physical-address
 translation helper `realvtop` masks the `MMUSR` with `$E400` and expects the MC68030
@@ -751,12 +751,12 @@ validated chain [7]: the `mount(2)` returns EINVAL with `fspec = /dev/dsk/c100d0
 and directory `/mnt`; the path was built by the installer application with
 controller number **100** instead of 0 (the bus-1 encoding of §3.6 applied on a
 single-bus machine); and the application's only easily-observable bus-related
-function (`check_two_bus`, which the recorded investigation fully disassembles)
+function (`check_two_bus`, which [7] fully disassembles)
 affects only a dialog *string*, not the mount path — patching it changes nothing
 [7]. Every literal occurrence of the path on the install CD is in non-code data
 (node tables, manifests, help text), so the path is runtime-formatted; **where the
-controller number 100 comes from is not identified** [7]. The recorded
-investigations route around the failure; it remains unexplained
+controller number 100 comes from is not identified** [7]. The observed
+boots route around the failure; it remains unexplained
 ([§6](#6-open-questions), item 4).
 
 ### 5.6 The chunked-DMA scattered-buffer overrun
@@ -785,7 +785,7 @@ from a single per-arm address write ([scsi-dma.md §6](../machines/iifx/scsi-dma
 open question 3): either the real chip holds an undocumented address behaviour, or
 the kernel contains a staging path not yet identified, or 3.0.1's IIfx chunked path
 is genuinely fragile when the allocator scatters. Which is true on real hardware is
-open ([§6](#6-open-questions), item 5). The recorded investigation also proved, on
+open ([§6](#6-open-questions), item 5). Observation also proved, on
 the same trace, what the failure is *not*: not a driver that reprograms the address
 per arm (it does not), not a multi-entry hardware scatter-gather (the SG index stays
 0 every arm), and not a copy in the interrupt handler (neither `scsiirq` nor
@@ -822,7 +822,7 @@ per arm (it does not), not a multi-entry hardware scatter-gather (the SG index s
    unexplained by the corpus.
 3. **The minor-number encoding.** The specimen `MAKENODES` encodes minor as
    `unit × 16 + slice`; the installer kernel's `rootdev = $1B06` was interpreted in
-   the recorded investigation as target 3, slice 6. The two are not reconciled; the
+   observation as target 3, slice 6. The two are not reconciled; the
    retail kernel's device-number encoding is not established.
 4. **The `c100d0s0` failure.** Which component supplies controller number 100 to
    the installer's path builder on a single-bus machine is unidentified (§5.5).
@@ -839,7 +839,7 @@ per arm (it does not), not a multi-entry hardware scatter-gather (the SG index s
    producer (which extension builds the record) are not established.
 8. **The handoff race on real hardware** (§5.3): is the "interrupt before the fence"
    ordering unreachable on real GLUE-family timing, or is there a synchronisation
-   step the recorded investigation did not model?
+   step observation did not model?
 9. **The installed-disk loader.** Which component loads `/unix` on an installed
    system, at which point the Macintosh environment is demoted, and how the boot
    device and kernel arguments are passed, is not traced.
@@ -874,22 +874,23 @@ per arm (it does not), not a multi-entry hardware scatter-gather (the SG index s
 4. A/UX 3.0.1 retail installation media set: "Installation Boot Disk" and
    "Installation Boot Disk SE" HFS floppies, the ~407 MB retail install CD-ROM
    (Apple partition map with `Apple_HFS` and `Apple_UNIX_SVR2` slices), and the
-   pre-partitioned 169 MB target hard disk image — on-media structures and recorded
-   boot behaviour.
+   pre-partitioned 169 MB target hard disk image — on-media structures and boot
+   behaviour.
 5. A/UX root-filesystem specimen, extracted from installed A/UX 3.0.1 media:
    `/etc/inittab`, `/etc/sysinitrc`, `/etc/rc`, `/etc/fstab`, `/dev/MAKENODES`,
    `/etc/motd`, `/shlib`.
-6. Recorded boot-phase maps and root-cause analyses of the A/UX 3.0.1 boot, 2026 —
-   with confirmed ROM, boot-block, `'boot'`-resource, enabler, installer and kernel
-   addresses; the SE/30 installer investigation, the retail-floppy enabler
-   root cause, the kernel MMU/PTEST analysis, and the installed-disk boot
-   observations on SE/30, IIx, IIci and IIfx.
-7. Recorded investigation of the A/UX 3.0.1 retail installer's mount failure, 2026 —
-   disassembly of the AUXInstaller MacApp application (`TSCSI` methods,
-   `check_two_bus`), live `mount(2)` trap trace, and the CD's extracted Unix root.
-8. Recorded analysis of the IIfx chunked-SCSI-DMA behaviour of the A/UX 3.0.1
-   kernel, 2026 — per-arm chip register trace, buffer-allocator trace (`getblk`
-   exit), the scattered-buffer-head case and the SE/30 differential.
-9. Recorded cycle-resolved analysis of the level-2 interrupt / MMU-handoff race in
-   the A/UX 3.0.1 boot on the SE/30, 2026 — the `via2intr`/`slotintr` dispatch,
-   the IM=7 fence, and the RTC-seeded reproducibility sweep.
+6. Boots of A/UX 3.0.1 from the media [4] on emulated SE/30, IIx, IIci and IIfx machines,
+   2026 (*observed*; the `se30-aux-3`, `iix-aux3-boot`, `iici-aux3-8bpp` and `iifx-aux3-x11`
+   integration rows reproduce them), with the disassembly of the ROM, the boot blocks, the
+   `'boot'` resource, the enabler, the installer and the kernel [1] at the addresses given in
+   the text.
+7. The A/UX 3.0.1 retail installer, the AUXInstaller MacApp application on the install
+   CD [4]: its disassembly (`TSCSI` methods, `check_two_bus`), and its `mount(2)` trap
+   observed under emulation (*observed*).
+8. The A/UX 3.0.1 kernel's [1] chunked SCSI DMA on the IIfx, observed under emulation
+   (the `iifx-aux3-x11` row): per-arm chip register trace, buffer-allocator trace (`getblk`
+   exit), the scattered-buffer-head case and the SE/30 differential (*observed*).
+9. The level-2 interrupt / MMU-handoff race in the A/UX 3.0.1 boot on the SE/30, observed
+   cycle by cycle under emulation (the `se30-aux-3` row): the kernel's [1]
+   `via2intr`/`slotintr` dispatch, the IM=7 fence, and the RTC-seeded reproducibility sweep
+   (*observed*).

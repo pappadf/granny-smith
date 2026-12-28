@@ -310,6 +310,13 @@ Under normal circumstances "the DSP should demand only a low percentage of the C
 though DSP-heavy applications can slow the main processor — the price of a shared-memory DSP [1]
 p. 76.
 
+A DSP access to main memory is not one instruction slot. The developer note's timing table gives
+a DSP access to DRAM **9 CKI** for a single read and 11 for a multiple read, **8 CKI** for a single
+write and 11 for a multiple write — two to three instruction times each — and "DRAM refresh does
+not occur when the DSP controls the CPU bus" [1] Table 2-3 p. 20. The DSP keeps its code and data
+in system DRAM beyond its 8 KB on chip, so code running from main memory executes at well under the
+CKI/4 instruction rate.
+
 ### 3.2 Reset and release
 
 The DSP's `RESTN` line is open-drain and bidirectional on the chip [2] Table 5-2; on this board its

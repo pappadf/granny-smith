@@ -1,4 +1,4 @@
-// How the screen canvas is scaled to the page (#470 A).
+// How the screen canvas is scaled to the page.
 //
 // The canvas keeps the framebuffer's resolution and CSS scales it by the
 // zoom.  Nearest-neighbour scaling (image-rendering: pixelated) is exact only

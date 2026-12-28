@@ -31,10 +31,12 @@
 
 #include "checkpoint.h"
 #include "chip_classes.h"
+#include "cuda.h"
 #include "log.h"
 #include "machine_build.h"
 #include "machine_irq.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -231,7 +233,7 @@ int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *o
     const uint8_t *rom = eeprom_at(bus, addr8);
     if (!rom) {
         LOG(3, "read $%02X: no device (NAK)", addr8);
-        return -1;
+        return CUDA_I2C_NAK;
     }
     uint8_t *ptr = eeprom_ptr(bus, addr8);
     if (has_sub)
@@ -292,10 +294,7 @@ bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
 // ============================================================
 
 // A plain allocation freed whole.
-static void i2c_free_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(i2c_free_destroy, void, free)
 
 // An SPD EEPROM's 256 bytes.
 static void spd_life_save(void *self, checkpoint_t *cp) {

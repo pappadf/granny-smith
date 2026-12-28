@@ -49,7 +49,7 @@ Macintosh machines of the PDM platform — the Power Macintosh 6100, 7100 and 81
 [Power Macintosh 7100](../machines/pdm/pm7100.md) as the recorded subject. The evidence
 base is the DR3 release itself [2] [3], the DR3 kernel sources released with the
 distribution [6], the DR1-era Apple release notes and installation guide [4] [5], the
-Mach kernel image as extracted and disassembled [1], and the recorded bring-up of DR3 on
+Mach kernel image as extracted and disassembled [1], and the observed boot of DR3 on
 a 7100 [8]. Claims are marked *observed* (with the evidence class) or
 *inferred — unverified*; what the corpus does not establish is collected in
 [§6](#6-open-questions). The evidence base is thin in places — above all, no annotated
@@ -58,7 +58,7 @@ deliberately leaner than its subject deserves, with the gaps made explicit.
 
 ### 1.2 The version matrix and why DR3
 
-The release history, as recorded in the release-history investigation [7] (dates
+The release history, as published [7] (dates
 corroborated by the release media [2] [4]):
 
 | Release | Date | Kernel base | NuBus 7100-class suitability | Evidence |
@@ -115,8 +115,8 @@ booted and run on the following types of systems: Power Macintosh 6100; Power Ma
 unsupported" [4] (*observed*, DR1 release notes).
 
 DR3 widens both bounds. The single `Mach Kernel` image carries a 603/604 arm in its entry
-code alongside the 601 arm [6] (*observed* in the released source), and the recorded
-investigation's transcription of the release's machine list spans the whole PCI
+code alongside the 601 arm [6] (*observed* in the released source), and the
+transcription of the release's machine list spans the whole PCI
 generation — 7200–9600, the 54xx/64xx, and the G3 — in addition to the NuBus trio [8]
 (*as transcribed; the list's exact wording is not in the corpus*,
 [§6](#6-open-questions), item 1). The machines of this page are the NuBus set:
@@ -268,7 +268,7 @@ nothing below its own BAT writes.
 ### 2.4 The handoff's MMU contract
 
 The transition from Mac OS to the Mach kernel is the timing-sensitive point of the boot,
-and the recorded investigation pinned both halves of the contract on it [8]
+and observation pinned both halves of the contract on it [8]
 (*observed*):
 
 1. **The loader's live BAT state is part of the interface.** At the kernel entry the
@@ -391,7 +391,7 @@ assistance, and the ADB keyboard drives them [8] (*observed*). That is consisten
 the platform's shape: the on-board framebuffer is the same Sonora/Ariel-class video the
 6100 carries ([ariel.md §1.4](../machines/pdm/ariel.md)), and the 6100 was the platform's
 most common machine. Period reports say HPV framebuffer support was spottier than the
-AV card's [7] (*reported, unverified*); the recorded bring-up did not test a PDS card.
+AV card's [7] (*reported, unverified*); the observed boot did not test a PDS card.
 One platform-level dependency is recorded and unexplained: the console's video mode
 depends on the machine's RAM configuration (the PDM framebuffer is carved from main
 memory, [ariel.md §4.3](../machines/pdm/ariel.md)) — a recorded 6100 boot at 40 MB
@@ -650,7 +650,7 @@ bound the architecture and because the DR3 equivalents are mostly unrecorded
 
 ## 6. Open questions
 
-1. **README_DR3's supported-machine list, verbatim.** The recorded investigation
+1. **README_DR3's supported-machine list, verbatim.** The observed install [8]
    transcribes it as the whole PCI generation plus the NuBus trio [8]; the list's exact
    text, and whether any machine of either generation is excluded or footnoted, is not
    in the corpus.
@@ -721,15 +721,15 @@ bound the architecture and because the DR3 equivalents are mostly unrecorded
    `partitionDrives()`/`getDiskPartitions()`); the `rz` SCSI
    driver sources (`rz_labels.c`, `get_phys_parms()`, and the reboot path's
    `powermac_reboot()`).
-7. The recorded MkLinux release-history and media-provenance investigation: the release
-   matrix (DR1 through the community R2 releases, with dates), the media checksums and
-   mirrors, the recorded boot-architecture investigation for the NuBus machines, and the period
-   reports it collects (community-release NuBus stability, alternative loaders, the
+7. The MkLinux releases and their media as published: the release matrix (DR1 through the
+   community R2 releases, with dates), the media checksums and mirrors, the boot architecture
+   of the NuBus-machine releases, and the period reports (community-release NuBus stability, alternative loaders, the
    HPV/AV console quality).
-8. The recorded MkLinux DR3 bring-up on the Power Macintosh 7100: the prep, install and
-   boot traces — the partition maps and the `pdisk` sessions, the Booter splash and
+8. MkLinux DR3 installed and booted on an emulated Power Macintosh 7100 (the
+   `pdm-mklinux-install`, `pdm-mklinux-disk` and `mklinux-boot` rows), observed: the prep,
+   install and boot traces — the partition maps and the `pdisk` sessions, the Booter splash and
    `lilo.conf` edits, the installer screen sequence including the Red Hat CD note and
-   the recorded package set, the single-disk layout and its `df` output, the recorded
+   the package set, the single-disk layout and its `df` output, the
    boots on the 6100 and 8100 from the same image, the live readings at the kernel
    handoff (PVR, BAT state, the rz probe messages, the Cuda reboot panic), and the
    transcription of the release's machine list and README_DR3 rules.

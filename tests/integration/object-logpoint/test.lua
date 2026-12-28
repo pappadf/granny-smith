@@ -24,8 +24,8 @@ assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, kin
 assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, ["end"] = 0x3FF} end), "end below addr was accepted")
 
 -- Call form keeps a whole "..." message as its template, as argument mode
--- does: it is filled in at each fire, not once now (it used to be
--- interpolated here, so every hit printed the same stale values).
+-- does: it is filled in at each fire, not once now (interpolated here,
+-- every hit would print the same stale values).
 local lpc = machine.debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "call form val=${$value:08x}"}
 assert(lpc.message == 'call form val=${$value:08x}', "the call-form message was interpolated at add time")
 -- A message built by an expression is an expression: evaluated now.

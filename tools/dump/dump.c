@@ -1109,7 +1109,7 @@ static void dump_readme(const struct rfork *rf, const char *src_label, const cha
     // as finder.json.
     fprintf(fp, "# re.dump — exploded classic-Mac binary\n\n");
     fprintf(fp, "Self-contained dump of a classic-Mac forked file produced by `re.dump`\n");
-    fprintf(fp, "(see [docs/storage.md](../docs/storage.md) §11 for the convention).\n");
+    fprintf(fp, "(see docs/internals/core/vfs/target-filesystems.md §3.6 for the convention).\n");
     fprintf(fp, "Every directory here is a layer of progressively-decoded\n");
     fprintf(fp, "data — raw bytes at the bottom, JSON / `.s` listings on top.\n\n");
 

@@ -1,4 +1,4 @@
-// The Disassembly pane's breakpoints (S1018-37): rows with one carry a
+// The Disassembly pane's breakpoints: rows with one carry a
 // marker, the context menu offers Add or Remove as the row has one or not,
 // and an add reaches the Breakpoints list through debug.breakpointsGen.
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
@@ -92,7 +92,7 @@ describe('DisassemblyPane breakpoints', () => {
 });
 
 // While the machine runs the listing waits for a pause, but the banner
-// shows the PC, read a few times a second (#416 D).
+// shows the PC, read a few times a second.
 describe('DisassemblyPane while running', () => {
   it('shows the live PC in the banner and follows it', async () => {
     machine.status = 'running';

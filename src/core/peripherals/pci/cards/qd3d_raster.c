@@ -26,6 +26,7 @@
 // The thread backend (and its -DGS_RASTER_THREAD_BACKEND=0 build knob) is
 // the shared raster queue's -- raster_queue.h.
 #include "raster_queue.h"
+#include "vbuf.h"
 
 LOG_USE_CLASS(qd3d);
 
@@ -69,14 +70,10 @@ void q3_target_free(q3_target_t *tgt) {
 bool q3_target_reserve(q3_target_t *tgt, size_t len) {
     if (len <= tgt->out_cap)
         return true;
-    size_t cap = tgt->out_cap ? tgt->out_cap : 65536u;
-    while (cap < len)
-        cap *= 2;
-    uint8_t *p = (uint8_t *)realloc(tgt->out, cap);
+    uint8_t *p = (uint8_t *)gs_grow(tgt->out, &tgt->out_cap, len, 1, 65536u);
     if (!p)
         return false;
     tgt->out = p;
-    tgt->out_cap = cap;
     return true;
 }
 
@@ -450,8 +447,9 @@ static void render_scanline(const q3_draw_state_t *st, q3_target_t *tgt, int y, 
 static void add_object(q3_target_t *tgt, const q3_obj_t *o) {
     if (tgt->n_objs == tgt->cap_objs) {
         uint32_t cap = tgt->cap_objs ? tgt->cap_objs * 2 : 1024;
+        // lint-ok: grow: two parallel arrays (objects and live list) share one capacity
         q3_obj_t *p = (q3_obj_t *)realloc(tgt->objs, cap * sizeof(*p));
-        uint32_t *l = (uint32_t *)realloc(tgt->live, cap * sizeof(*l));
+        uint32_t *l = (uint32_t *)realloc(tgt->live, cap * sizeof(*l)); // lint-ok: grow: parallel array
         if (p)
             tgt->objs = p;
         if (l)

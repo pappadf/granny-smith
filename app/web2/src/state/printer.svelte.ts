@@ -5,7 +5,7 @@
 //
 // A finished document does not open the viewer by itself: it would take
 // the pointer lock and the clicks of whatever the user is doing in the
-// guest (E5-14).  It is announced with a notice, "Printed: <document>",
+// guest.  It is announced with a notice, "Printed: <document>",
 // whose Open shows the viewer and whose Save downloads the PDF.
 //
 // The activity comes from the core: the PAP layer announces its status

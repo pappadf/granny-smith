@@ -24,7 +24,7 @@ extern "C" {
 // frame runner where there is one (job.h).  A job runs a file with dofile,
 // which can suspend.  Relative `require` paths inside it resolve against the
 // file's directory.  Returns 0 when the chunk ends, 1 when it called quit(),
-// -1 when it failed (the error has been reported).
+// a negative errno when it failed (the error has been reported).
 int gs_lua_run_file(const char *path);
 
 // Run Lua source text; nothing is printed.  Same return values as

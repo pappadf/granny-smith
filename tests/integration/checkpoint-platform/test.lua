@@ -20,7 +20,7 @@ assert(checkpoint.snapshot("test"), "quick checkpoint saved")
 assert(checkpoint.probe(), "probe finds it")
 
 -- clear takes the stale delta and journal with the checkpoint, and keeps the
--- live image's (#149).
+-- live image's.
 checkpoint.clear()
 assert(not gs.truthy(function() return checkpoint.probe() end), "clear removed it")
 assert(count("stale") == 0, "clear removed the stale delta and journal")

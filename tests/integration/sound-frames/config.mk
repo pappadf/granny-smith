@@ -1,10 +1,8 @@
 # Integration test: machine.sound.frames counts sample frames on every engine.
 #
 # The sound surface documents `frames` as "output frames rendered since
-# power-on".  The Plus PWM scan, the ASC and the DAVbus engines count sample
-# frames; the PDM AWACS engine used to count half-buffers and the AV Singer
-# its frame-engine ticks (incremented even with the output engine off), so
-# the same attribute meant three different units.  Each check starts a
+# power-on", in sample frames on every engine -- not half-buffers, nor
+# frame-engine ticks counted with the output engine off.  Each check starts a
 # capture at power-on, plays the startup sound and asserts that the frame
 # count equals the frames the capture sink recorded.
 

@@ -1,10 +1,9 @@
 # StuffIt (.sit) — Archive Format Specification
 
-> **What peeler implements.** Classic and SIT5 archives; methods 0, 1, 2, 3, 13 and 15 (§6.1). Methods 5, 8 and 14 are refused (§12), and so are encrypted SIT5 entries (§13.2). The magic is searched for only within a bounded head of the input (§14.2).
 
-## 1  Introduction
+## 1. Introduction
 
-### 1.1  What is StuffIt?
+### 1.1 What is StuffIt?
 
 StuffIt is a family of archive and compression formats that originated on
 classic Macintosh systems in the late 1980s.  Files using the `.sit` extension
@@ -27,7 +26,7 @@ Over the years, two fundamentally different archive layouts have shared the
 Despite sharing a file extension, the two formats are structurally
 incompatible and must be detected and parsed independently.
 
-### 1.2  Macintosh Fork Model
+### 1.2 Macintosh Fork Model
 
 Classic Macintosh files have two forks:
 
@@ -41,7 +40,7 @@ fork has its own compression method, compressed length, uncompressed length,
 and CRC.  Either fork may have zero length, in which case it is omitted from
 the archive.
 
-### 1.3  Purpose and Scope
+### 1.3 Purpose and Scope
 
 This document is a complete, self-contained *format specification* for the
 StuffIt archive container and the compression methods implemented within it.
@@ -55,9 +54,9 @@ specs for their internal format details.
 
 ---
 
-## 2  Format Overview
+## 2. Format Overview
 
-### 2.1  Byte Order
+### 2.1 Byte Order
 
 All multi-byte integers in both the classic and SIT5 formats are stored in
 **big-endian** (most-significant byte first) order unless explicitly stated
@@ -66,7 +65,7 @@ otherwise.  This applies to header fields, lengths, offsets, and CRC values.
 The only exception is the LZW compression method (method 2), which uses
 **little-endian** bit packing within its compressed bitstream (see §9.4).
 
-### 2.2  The Two Archive Layouts
+### 2.2 The Two Archive Layouts
 
 The two StuffIt layouts can be summarized as follows:
 
@@ -84,7 +83,7 @@ Both formats can appear embedded inside other containers (e.g., SEA
 self-extractors).  An implementation should scan the input for the respective
 magic sequences rather than assuming the archive starts at byte 0.
 
-### 2.3  Detection Strategy
+### 2.3 Detection Strategy
 
 A robust extractor detects the format by scanning the input data:
 
@@ -98,9 +97,9 @@ input is not a StuffIt archive.
 
 ---
 
-## 3  CRC-16 Integrity Check
+## 3. CRC-16 Integrity Check
 
-### 3.1  Background
+### 3.1 Background
 
 StuffIt uses a CRC-16 checksum to verify the integrity of both archive
 headers and decompressed fork data.  The specific algorithm is a **reflected
@@ -112,7 +111,7 @@ The reflected form means the polynomial bits are processed
 least-significant-bit first, and the lookup table is pre-computed using the
 bit-reversed polynomial **0xA001**.
 
-### 3.2  Parameters
+### 3.2 Parameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -123,7 +122,7 @@ bit-reversed polynomial **0xA001**.
 | Input reflection | Yes |
 | Output reflection | Yes |
 
-### 3.3  Byte-at-a-Time Update
+### 3.3 Byte-at-a-Time Update
 
 Given a running CRC value and a new byte `b`, the update formula is:
 
@@ -134,13 +133,13 @@ crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8)
 To compute the CRC of a buffer, iterate this formula over all bytes, starting
 with `crc = 0`.
 
-### 3.4  Lookup Table Generation
+### 3.4 Lookup Table Generation
 
 The 256-entry lookup table is pre-computed as follows: for each byte value
 0–255, apply 8 iterations of reflected polynomial division using the
 generating polynomial 0xA001.  The complete table is provided in Appendix A.
 
-### 3.5  Where CRCs Are Used
+### 3.5 Where CRCs Are Used
 
 | Context | What is checksummed | Notes |
 |---------|-------------------|-------|
@@ -148,13 +147,13 @@ generating polynomial 0xA001.  The complete table is provided in Appendix A.
 | Classic fork data | Decompressed (post-decompression) bytes of each fork | Stored in the file header as `rsrc_crc` and `data_crc`. |
 | SIT5 entry header 1 | The full header 1 (bytes 32–33 of the header zeroed before calculation) | Stored at bytes 32–33 of header 1. |
 | SIT5 fork data | Decompressed bytes of each fork | Stored as `data_crc` and `rsrc_crc` in headers 1 and 2. |
-| Method 15 exception | CRC fields may be zero and are **not validated** | The Arsenic stream carries its own CRC-32 of the decoded fork, which is verified instead (`sit15.md` §5.2.3). |
+| Method 15 exception | CRC fields may be zero and are **not validated** | The Arsenic stream carries its own CRC-32 of the decoded fork, which is verified instead ([stuffit-method15.md](stuffit-method15.md) §5.2.3). |
 
 ---
 
-## 4  Classic Archive Format (Versions 1.x–4.x)
+## 4. Classic Archive Format (Versions 1.x–4.x)
 
-### 4.1  Identification
+### 4.1 Identification
 
 The classic format is identified by matching **two** magic values
 simultaneously:
@@ -180,7 +179,7 @@ These signatures correspond to different versions and variants of the classic
 StuffIt encoder, but the archive format itself is structurally identical
 across all of them.
 
-### 4.2  Main Archive Header (22 Bytes)
+### 4.2 Main Archive Header (22 Bytes)
 
 The archive begins with a 22-byte header:
 
@@ -190,12 +189,12 @@ The archive begins with a 22-byte header:
 | 4 | 2 | `file_count` | Number of top-level entries in the archive. A folder (including all its nested contents) counts as one entry. Used to control the sequential iteration loop. See §4.6 and §4.7. |
 | 6 | 4 | `total_size` | Total archive size in bytes (may be used for validation). |
 | 10 | 4 | `magic2` | Always `rLau` (`0x724C6175`). |
-| 14 | 1 | `version` | Version byte: `0x01` for StuffIt 1.5.x and earlier, `0x02` for StuffIt 1.6 through 4.5 (`sit3.md` §2.1).  Preserved verbatim. |
+| 14 | 1 | `version` | Version byte: `0x01` for StuffIt 1.5.x and earlier, `0x02` for StuffIt 1.6 through 4.5 ([stuffit-method3.md](stuffit-method3.md) §2.1).  Preserved verbatim. |
 | 15 | 7 | `unknown` | Seven bytes of unknown purpose.  Treated as opaque data. |
 
 The first file/folder header begins immediately at offset 22.
 
-### 4.3  File / Folder Header (Fixed 112 Bytes)
+### 4.3 File / Folder Header (Fixed 112 Bytes)
 
 Each entry in the archive (whether a file or a folder marker) has a
 fixed-size 112-byte header.  The header layout is:
@@ -220,7 +219,7 @@ fixed-size 112-byte header.  The header layout is:
 | 104 | 6 | `unknown` | Six bytes of unknown purpose.  Stored verbatim. |
 | 110 | 2 | `header_crc` | CRC-16 over the first 110 bytes of this header (§3). |
 
-### 4.4  Method Byte Encoding
+### 4.4 Method Byte Encoding
 
 The `rsrc_method_raw` and `data_method_raw` bytes encode both the compression
 method and special folder markers:
@@ -245,7 +244,7 @@ recognized folder markers (0x20, 0x21), are silently skipped during
 extraction.  This allows future format extensions without breaking older
 extractors.
 
-### 4.5  Fork Data Layout
+### 4.5 Fork Data Layout
 
 Immediately following each non-folder file header:
 
@@ -258,7 +257,7 @@ Either fork may be omitted if its **uncompressed** length is zero (the
 compressed length should also be zero in this case).  An extractor should skip
 zero-length forks rather than attempting to decompress them.
 
-### 4.6  Folder Markers and Directory Structure
+### 4.6 Folder Markers and Directory Structure
 
 Classic StuffIt encodes folder hierarchy using paired start/end markers:
 
@@ -284,7 +283,7 @@ A flat archive of N files thus reports `file_count = N`.  An archive
 consisting of a single root folder (regardless of how many files are inside)
 reports `file_count = 1`.
 
-### 4.7  Classic Iteration Rules
+### 4.7 Classic Iteration Rules
 
 Extraction proceeds sequentially from the first header (offset 22).  The
 iterator maintains a `depth` counter (initially 0) and a `done` counter of
@@ -321,9 +320,9 @@ compressed fork spans lie entirely within the archive bounds.
 
 ---
 
-## 5  SIT5 Archive Format (Version 5.x)
+## 5. SIT5 Archive Format (Version 5.x)
 
-### 5.1  Identification
+### 5.1 Identification
 
 SIT5 archives begin with an 80-byte ASCII magic string:
 
@@ -342,7 +341,7 @@ Bytes 16–19 (the year digits) and bytes 78–79 (the trailing CR LF) are
 **not validated**.  This allows archives with different copyright-year stamps
 to be accepted.
 
-### 5.2  Top Header
+### 5.2 Top Header
 
 The SIT5 top header extends beyond the 80-byte magic.  The minimum archive
 size is 100 bytes.
@@ -361,7 +360,7 @@ size is 100 bytes.
 artifact.  The implementation exclusively uses `initial_cursor` (offset 94)
 to begin traversal.  The two values are usually equal but may differ.
 
-### 5.3  Entry Header (Header 1)
+### 5.3 Entry Header (Header 1)
 
 Every entry (file or folder) in a SIT5 archive begins with a primary header
 ("header 1") located at the current traversal cursor.  This header contains
@@ -407,7 +406,7 @@ form a 2-byte **number_of_contained_files** (big-endian).  This child count
 is added to the running entry count during traversal, because the top-level
 `declared_entry_count` does not account for files nested inside folders.
 
-### 5.4  Secondary Header (Header 2)
+### 5.4 Secondary Header (Header 2)
 
 Header 2 begins immediately at byte offset `entry_offset + header_size`
 (i.e., right after header 1).  It contains Macintosh metadata and, optionally,
@@ -444,7 +443,7 @@ These fields are present only when `flags2` bit 0 is set:
 | +12 | 1 | `rsrc_method` | Compression method (low nibble = method ID). |
 | +13 | 1 | `rsrc_pass_len` | Resource fork password blob length.  Non-zero is unsupported. |
 
-### 5.5  Fork Data Layout
+### 5.5 Fork Data Layout
 
 The compressed fork data follows header 2.  When a resource fork is present,
 its compressed data comes **first**, immediately followed by the compressed
@@ -468,7 +467,7 @@ The **next entry** is located at the `next_offset` from header 1, *not* by
 scanning forward past the fork data.  This is an important difference from
 the classic format.
 
-### 5.6  Special Markers
+### 5.6 Special Markers
 
 Entries with `data_uncomp_len == 0xFFFFFFFF` are special markers — they do
 not represent extractable files or folders.  Both folder entries and
@@ -491,7 +490,7 @@ archive boundary.
   entry count is **not** decremented (only regular file entries decrement
   it).
 
-### 5.7  Iteration Rules
+### 5.7 Iteration Rules
 
 Traversal is fundamentally **sequential** (depth-first) even though entries
 contain linked-list pointers:
@@ -531,29 +530,29 @@ password lengths in the method fields are rejected as unsupported.
 
 ---
 
-## 6  Compression Methods
+## 6. Compression Methods
 
-### 6.1  Method Table
+### 6.1 Method Table
 
 Both archive formats identify compression methods by a numeric ID stored in
 the low 4 bits of the method byte.  The following methods are defined:
 
-| ID | Name | Status | Description |
+| ID | Name | Specified here | Description |
 |----|------|--------|-------------|
-| 0 | None | Implemented | Raw copy — no compression. |
-| 1 | RLE90 | Implemented | Escape-based run-length encoding. |
-| 2 | LZW | Implemented | StuffIt variant of LZW (14-bit max, block mode). |
-| 3 | Static Huffman | Implemented | Original Raymond Lau (1987) per-byte static Huffman.  See `sit3.md`. |
-| 5 | LZAH | Not implemented | Used by SIT5; not publicly documented. |
-| 8 | LZMW (Miller–Wegman) | Not implemented | Used by SIT5; not publicly documented. |
-| 13 | SIT13 | Implemented | LZSS + dual Huffman trees.  See separate specification. |
-| 14 | Unknown | Not implemented | Reserved / unknown purpose. |
-| 15 | SIT15 ("Arsenic") | Implemented | BWT + arithmetic coding.  See separate specification. |
+| 0 | None | Yes | Raw copy — no compression. |
+| 1 | RLE90 | Yes | Escape-based run-length encoding. |
+| 2 | LZW | Yes | StuffIt variant of LZW (14-bit max, block mode). |
+| 3 | Static Huffman | Yes | Original Raymond Lau (1987) per-byte static Huffman.  See [stuffit-method3.md](stuffit-method3.md). |
+| 5 | LZAH | No (§12) | Used by SIT5; not publicly documented. |
+| 8 | LZMW (Miller–Wegman) | No (§12) | Used by SIT5; not publicly documented. |
+| 13 | SIT13 | Yes | LZSS + dual Huffman trees.  See separate specification. |
+| 14 | Unknown | No (§12) | Reserved / unknown purpose. |
+| 15 | SIT15 ("Arsenic") | Yes | BWT + arithmetic coding.  See separate specification. |
 
 Encountering an unsupported method ID is a fatal error — the fork cannot be
 decompressed.
 
-### 6.2  Fork Processing Order
+### 6.2 Fork Processing Order
 
 When extracting a file entry, forks are processed in a defined order:
 
@@ -565,7 +564,7 @@ is computed over the decompressed output and verified against the stored CRC
 at the end of the fork — except for method 15, whose container CRC fields
 may be zero and whose stream carries its own CRC-32, verified instead.
 
-### 6.3  CRC Verification Rule
+### 6.3 CRC Verification Rule
 
 After fully decompressing a fork, the computed CRC-16 over the decompressed
 bytes must match the CRC stored in the entry header.  A mismatch indicates
@@ -578,7 +577,7 @@ decoder verifies instead.
 
 ---
 
-## 7  Method 0: None (Raw Copy)
+## 7. Method 0: None (Raw Copy)
 
 Method 0 is the simplest: the fork data is stored uncompressed.  The
 compressed bytes are an exact copy of the original fork content.
@@ -591,9 +590,9 @@ CRC is computed over the output bytes as they are copied.
 
 ---
 
-## 8  Method 1: RLE90 (Escape Run-Length Encoding)
+## 8. Method 1: RLE90 (Escape Run-Length Encoding)
 
-### 8.1  Background
+### 8.1 Background
 
 RLE90 is a simple run-length encoding scheme that uses the byte value `0x90`
 as an escape marker.  It is one of the oldest compression methods in StuffIt
@@ -604,13 +603,13 @@ run of repeated bytes occurs, the encoder outputs the byte once, then emits
 the escape marker `0x90` followed by a count.  The literal value `0x90` itself
 is encoded as the two-byte sequence `0x90 0x00`.
 
-### 8.2  State
+### 8.2 State
 
 The decoder maintains a single state variable:
 
 * `last_byte` — the most recently output literal byte (initialized to 0).
 
-### 8.3  Algorithm
+### 8.3 Algorithm
 
 Process the compressed input byte-by-byte:
 
@@ -636,7 +635,7 @@ Process the compressed input byte-by-byte:
 4. Continue until the required uncompressed length has been produced.  Ignore
    any trailing input padding.
 
-### 8.4  Edge Cases
+### 8.4 Edge Cases
 
 - **Repeat before any literal:** If a repeat marker (0x90 followed by n > 0)
   appears before any literal byte has been output, the decoder repeats the
@@ -648,7 +647,7 @@ Process the compressed input byte-by-byte:
   encoded as the two-byte sequence `0x90 0x00`.  The count byte for a repeat
   never encodes a repeat of the literal 0x90 itself.
 
-### 8.5  Example
+### 8.5 Example
 
 Consider the compressed sequence: `41 42 42 90 05 90 00 43`
 
@@ -665,9 +664,9 @@ Total output: `A B B B B B B 0x90 C` (9 bytes).
 
 ---
 
-## 9  Method 2: LZW (StuffIt Variant)
+## 9. Method 2: LZW (StuffIt Variant)
 
-### 9.1  Background
+### 9.1 Background
 
 LZW (Lempel–Ziv–Welch) is a dictionary-based compression algorithm that
 builds a codebook of previously seen byte sequences on the fly.  It was widely
@@ -679,7 +678,7 @@ StuffIt's LZW variant closely resembles the UNIX `compress` implementation
 packing, and a block-mode clear code.  The key difference from textbook LZW
 is the block alignment behavior when processing clear codes.
 
-### 9.2  Parameters
+### 9.2 Parameters
 
 | Parameter | Value |
 |-----------|-------|
@@ -695,7 +694,7 @@ There is no explicit "stop" code.  End of data is determined either by
 exhausting the compressed input or by producing the required uncompressed
 length.
 
-### 9.3  Dictionary Structure
+### 9.3 Dictionary Structure
 
 The dictionary is represented as a tree of entries, each extending a parent
 entry by one byte.  For efficient implementation, a struct-of-arrays layout
@@ -712,7 +711,7 @@ with four parallel arrays is used (all arrays have 16,384 entries):
 `prev_code[i] = UINT16_MAX`, `suffix[i] = i`, `head[i] = i`,
 `chain_len[i] = 1`.
 
-### 9.4  Bit Packing (Little-Endian)
+### 9.4 Bit Packing (Little-Endian)
 
 Unlike the big-endian byte conventions of the archive container, the LZW
 compressed bitstream uses **little-endian** bit packing.  Each code is read
@@ -730,7 +729,7 @@ code     = (acc >> shift) & ((1 << code_bits) - 1)
 bit_pos += code_bits
 ```
 
-### 9.5  Decoding Loop
+### 9.5 Decoding Loop
 
 The core LZW decoding loop:
 
@@ -761,7 +760,7 @@ The core LZW decoding loop:
 
 7. Output the expanded bytes. Set previous code = `c`. Continue.
 
-### 9.6  Clear Code and Block Alignment
+### 9.6 Clear Code and Block Alignment
 
 When code 256 (Clear) is encountered, the dictionary is reset:
 
@@ -785,7 +784,7 @@ This block alignment is a quirk inherited from the original UNIX `compress`
 implementation in block mode.  It ensures that the decoder's bit position
 stays synchronized with the encoder's block boundaries.
 
-### 9.7  Code Width Expansion
+### 9.7 Code Width Expansion
 
 The code width starts at 9 bits and increases as the dictionary grows.  The
 trigger for widening is when the dictionary size (`tbl_next`) reaches a
@@ -800,7 +799,7 @@ The widths progress through 9, 10, 11, 12, 13, 14 as the dictionary reaches
 sizes 512, 1024, 2048, 4096, 8192, 16384 respectively.  At 16,384 entries
 (14-bit codes), no further widening occurs and new entries cannot be added.
 
-### 9.8  The KwKwK Case
+### 9.8 The KwKwK Case
 
 A subtle edge case in LZW occurs when the encoder produces a code that
 references the dictionary entry that is *about to be added* (i.e., the code
@@ -820,7 +819,7 @@ The `head[]` array in the dictionary structure makes resolving this case
 efficient — `head[prev]` gives the first byte without needing to walk the
 chain.
 
-### 9.9  Staging Buffer
+### 9.9 Staging Buffer
 
 LZW expansion produces strings in **reverse order** because the dictionary
 chain is walked backwards (from the code to its root).  A staging buffer
@@ -834,7 +833,7 @@ drains the remaining staged bytes before reading the next code.
 
 ---
 
-## 10  Method 13: LZSS + Dual Huffman Trees
+## 10. Method 13: LZSS + Dual Huffman Trees
 
 Method 13 is a dictionary-based compression scheme that combines LZSS
 (Lempel–Ziv–Storer–Szymanski) with Huffman entropy coding.  It uses a 64 KiB
@@ -842,7 +841,7 @@ sliding window and three Huffman trees — two alternating literal/length trees
 and one distance tree.
 
 Due to its complexity, method 13 has its own dedicated format specification
-document (`sit13.md`).  The key integration points with the archive container
+document ([stuffit-method13.md](stuffit-method13.md)).  The key integration points with the archive container
 are:
 
 - **Input:** The compressed fork data bytes (from the archive's fork data
@@ -858,7 +857,7 @@ are:
 
 ---
 
-## 11  Method 15: Arsenic (BWT + Arithmetic Coding)
+## 11. Method 15: Arsenic (BWT + Arithmetic Coding)
 
 Method 15, internally named "Arsenic", is a block-based compression scheme
 that uses the Burrows–Wheeler Transform, Move-To-Front coding, run-length
@@ -866,7 +865,7 @@ encoding, and adaptive arithmetic coding — closely mirroring the bzip2
 pipeline.
 
 Due to its complexity, method 15 has its own dedicated format specification
-document (`sit15.md`).  The key integration points with the archive container
+document ([stuffit-method15.md](stuffit-method15.md)).  The key integration points with the archive container
 are:
 
 - **Input:** The compressed fork data bytes are passed to the Arsenic
@@ -881,7 +880,7 @@ are:
 
 ---
 
-## 12  Unsupported Methods
+## 12. Methods not specified here
 
 The following compression methods are defined in the StuffIt format but are
 not publicly documented to a sufficient level for implementation:
@@ -897,11 +896,11 @@ indicating an unsupported compression method.
 
 ---
 
-## 13  Error Conditions
+## 13. Error Conditions
 
 A conforming implementation must treat the following as fatal errors:
 
-### 13.1  Archive-Level Errors
+### 13.1 Archive-Level Errors
 
 - **No recognized magic:** The input does not contain a valid classic or SIT5
   signature.
@@ -915,7 +914,7 @@ A conforming implementation must treat the following as fatal errors:
 - **Header CRC mismatch:** The computed CRC of a header does not match the
   stored value.
 
-### 13.2  Decompression Errors
+### 13.2 Decompression Errors
 
 - **Unsupported method:** The compression method ID is not one of the
   implemented methods (0, 1, 2, 3, 13, 15).
@@ -933,19 +932,14 @@ A conforming implementation must treat the following as fatal errors:
 
 ---
 
-## 14  Implementation Guidance
+## 14. Implementation Guidance
 
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures important patterns and lessons.
 
-In this tree the implementation is the container parser `src/peeler/lib/formats/sit.c` and the codec library's method decoders (`src/codec/lib/rle90.c`, `sit2.c`, `sit3.c`, `sit13.c`, `sit15.c`). Its decoders are pull-based
-`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
-no `setjmp`/`longjmp`), and archives are read through a byte source with
-forks opened as views, not slurped into one buffer.  Entry-point names and
-structures below that the code does not have describe the original
-stand-alone design.
+Function and structure names in this section are illustrative.
 
-### 14.1  Archive Ingestion
+### 14.1 Archive Ingestion
 
 Both classic and SIT5 formats require **random access** to arbitrary byte
 offsets within the archive (for header parsing, fork data retrieval, and
@@ -963,7 +957,7 @@ This approach supports embedded archives (archives inside self-extractors or
 other containers) because the archive offset can be any position within the
 buffer.
 
-### 14.2  Embedded Archive Detection
+### 14.2 Embedded Archive Detection
 
 StuffIt archives may be embedded within larger files (e.g., SEA self-
 extractors).  An implementation should scan the input for the magic
@@ -971,7 +965,7 @@ sequences rather than assuming the archive starts at byte 0, and prefer the
 earliest match.  (Peeler scans only a bounded head of the input — its
 detection budget — so an archive embedded further in is not found.)
 
-### 14.3  Extraction Pipeline
+### 14.3 Extraction Pipeline
 
 For each file entry, the extraction pipeline is:
 
@@ -983,7 +977,7 @@ For each file entry, the extraction pipeline is:
 3. **Expose metadata** to the caller: filename (with folder path), file type,
    creator, Finder flags, fork type, and uncompressed length.
 
-### 14.4  Decoder Dispatch
+### 14.4 Decoder Dispatch
 
 A per-fork decoder is initialized based on the method ID:
 
@@ -999,7 +993,7 @@ All decoders share a common streaming interface: the caller requests up to
 N bytes, the decoder produces as many as possible (returning the count), and
 returns 0 at end-of-fork.
 
-### 14.5  Memory Considerations
+### 14.5 Memory Considerations
 
 The archive buffer is the primary memory cost at the container level.  For
 the compression methods:
@@ -1013,7 +1007,13 @@ the compression methods:
 
 ---
 
-## Appendix A: CRC-16 Lookup Table
+## 15. Open questions
+
+- Methods 5, 8 and 14 are not specified (§12).
+- The header fields marked unknown in §4 and §5 have no known meaning.
+- The SIT5 encryption scheme is not specified.
+
+## Appendix A. CRC-16 Lookup Table
 
 The complete 256-entry CRC-16 lookup table (reflected polynomial 0xA001):
 
@@ -1066,7 +1066,7 @@ table[i] = entry
 
 ---
 
-## Appendix B: Complete Classic Extraction Walkthrough
+## Appendix B. Complete Classic Extraction Walkthrough
 
 This appendix traces the full extraction of a classic StuffIt archive,
 tying together all the sections above.
@@ -1102,7 +1102,7 @@ tying together all the sections above.
 
 ---
 
-## Appendix C: Complete SIT5 Extraction Walkthrough
+## Appendix C. Complete SIT5 Extraction Walkthrough
 
 1. **Ingest** (§14.1): Read the entire input into a contiguous buffer.
 
@@ -1128,9 +1128,16 @@ tying together all the sections above.
 
 6. Repeat until remaining entry count reaches zero.
 
----
+## Appendix D. Granny Smith implementation notes
 
-## License
+peeler reads classic and SIT5 archives, methods 0, 1, 2, 3, 13 and 15
+(§6.1). Methods 5, 8 and 14 are refused (§12), and so are encrypted SIT5
+entries (§13.2). The magic is searched for only within a bounded head of the
+input (§14.2). The parser is `src/peeler/lib/formats/sit.c`; the methods are
+the codec library's `src/codec/lib/rle90.c`, `sit2.c`, `sit3.c`, `sit13.c`
+and `sit15.c`.
 
-This specification text is provided under the same MIT license as the project
-source code.
+## References
+
+1. StuffIt has no published specification. *The Unarchiver* project's wiki, StuffIt format notes.
+2. Matthew T. Russotto, *Arsenic compression notes* (method 15).

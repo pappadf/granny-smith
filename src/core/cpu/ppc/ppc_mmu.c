@@ -1296,15 +1296,15 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
         }
         if (res != XL_OK) {
             // HTAB miss: SRR1 bit 1 ONLY ($40000000), on BOTH models.
-            // We used to set bit 10 as well on the 601 because the
-            // nanokernel's InstStorageInt masks $40200000 — but it does
+            // Not bit 10 as well on the 601: the nanokernel's
+            // InstStorageInt masks $40200000 — but it does
             // that with `andis. r8,r11,$4020` followed by `beq` (ROM
             // file offset $311878, the only such instruction in the
             // image), so either bit alone satisfies it.  Bit 10 is NOT
             // a page-fault bit, and Copland's GetFaultInformation reads
             // it as one of the two hard-error bits ($10200000) and
             // turns an ordinary instruction page fault into
-            // kAccessException — which panicked its kernel.  Two
+            // kAccessException — which panics its kernel.  Two
             // independent guests only agree if a 601 leaves bit 10
             // clear for an HTAB miss; the 604's architected value is
             // bit 1 alone anyway.

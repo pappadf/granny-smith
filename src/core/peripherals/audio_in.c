@@ -322,10 +322,8 @@ void audio_in_condition(audio_in_dsp_t *d, int16_t *s, uint32_t n, uint32_t rate
 // The AudioContext runs at the browser's NATIVE rate (buildGraph explains
 // why asking for 24 kHz yields silence on real devices), so almost every
 // live capture arrives at 44.1 or 48 kHz and has to come down to the
-// Singer's 24 kHz here.  What that filter does is audible, and the box
-// filter this replaced was the only crude resampler left in the chain
-// once the DSP's int32 defect was fixed (errata E16).  Measured on the
-// box, 48→24:
+// Singer's 24 kHz here.  What that filter does is audible, which is why it
+// is not a box filter.  A box filter, measured on the box, 48→24:
 //
 //   passband  -1.25 dB at 8 kHz, -2.0 dB at 10 kHz   (dulls)
 //   stopband  16 kHz folded onto 8 kHz only 6 dB down,

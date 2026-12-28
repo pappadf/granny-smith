@@ -176,8 +176,8 @@ static void test_protect_covers_both_windows(void) {
     CHECK(rtc_pram_read(rtc, 0x1E) == 0xAA, "extended write while unprotected did not land (got $%02X)",
           rtc_pram_read(rtc, 0x1E));
 
-    // Protected: the extended window must refuse.  This is the regression the
-    // unit exists for — it used to write straight through.
+    // Protected: the extended window must refuse, not write straight
+    // through.  This is what the unit exists for.
     set_protect(rtc, true);
     ext_write(rtc, 0x1E, 0x55);
     CHECK(rtc_pram_read(rtc, 0x1E) == 0xAA, "EXTENDED write was not refused while write-protected (got $%02X)",
@@ -375,7 +375,7 @@ static void test_construction_defaults(void) {
     rtc_delete(rtc);
 }
 
-// A chip seeded from the host holds the host's LOCAL time (#351): the Mac RTC counts local
+// A chip seeded from the host holds the host's LOCAL time: the Mac RTC counts local
 // seconds since 1904, so a seed from UTC put the guest's clock hours off.
 // Fixed POSIX zones (no DST) make the expected offset exact; the seed and the
 // bracketing time() calls may straddle a second, hence the [before, after].

@@ -149,7 +149,7 @@
 
     {#if urlBoot.stage === 'failed'}
       <div class="actions">
-        <!-- The link again: what was stored is not downloaded twice (E1-10). -->
+        <!-- The link again: what was stored is not downloaded twice. -->
         <Button size="lg" class="btn-retry" onclick={retryUrlBoot}>Try again</Button>
         <Button size="lg" variant="primary" class="btn-primary" onclick={dismissUrlBoot}>
           Go to the start screen

@@ -122,10 +122,7 @@ machine.scheduler.run(5000000)
 -- All set: High Resolution / 100% / 256 colors / Normal — pixel-exact.
 
 -- All settings applied: High Resolution / 100% / 256 colors / Normal, and
--- Background Music now ON. Folded in from iicx-marathon, which was deleted
--- as fully subsumed by this test — this was its one assertion that
--- had no counterpart here, so it moves rather than disappearing. The
--- golden differs from iicx-marathon's by the Background Music checkbox.
+-- Background Music now ON.
 mac.check("marathon-prefs-set-8bpp-640x480.png")
 
 -- --- OK: accept the dialog and return to the main menu -----------------------
@@ -173,9 +170,7 @@ assert(machine.sound.capture.peak > 4000, "no in-game background music (capture.
 -- --- Gameplay: instrument loading pushes the HUD to ~+215M after Begin --------
 -- The world view has a blinking light with an ~8M-instruction period (about
 -- 4M matching / 4M not); +176.5M total lands mid-window on the reference frame
--- (matching +175M..+179M, measured 2026-10 once an aborted ADB register Talk
--- stopped making the mouse answer the next poll -- that extra report put the
--- window ~2.5M later; the frame itself is unchanged).
+-- (matching +175M..+179M).
 mac.run_until_match("marathon-game-8bpp-640x480.png", 86500000, 5000000)
 mac.check("marathon-game-8bpp-640x480.png")
 

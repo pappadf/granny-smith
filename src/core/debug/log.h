@@ -397,10 +397,10 @@ typedef struct log_setting {
 #define LOG_SETTING_NONE                                                                                               \
     {.level = -1, .to_stdout = -1, .timestamp = -1, .show_pc = -1, .file = NULL, .jsonl = -1, .truncate = -1}
 
-// Applies `s` to class `name` (every gate carrying it).  0, or -1 with errno
+// Applies `s` to class `name` (every gate carrying it).  0, or a negative errno with errno
 // (EINVAL: no gate carries that class; or as fopen set it).
 int log_set_class(const char *name, const log_setting_t *s);
-// Applies `s` to role `role` (every gate whose role it is).  0 or -1 as above.
+// Applies `s` to role `role` (every gate whose role it is).  0 or a negative errno as above.
 int log_set_role(const char *role, const log_setting_t *s);
 // True when some gate carries the role
 bool log_role_known(const char *role);

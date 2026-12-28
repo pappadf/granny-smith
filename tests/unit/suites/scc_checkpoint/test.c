@@ -3,34 +3,25 @@
 //
 // SCC checkpoint round-trip.
 //
-// `scc_checkpoint` wrote both channels as ONE block of
-// `offsetof(scc_channel_t, scc) * 2` bytes starting at ch[0]. That assumes the two
-// channels are packed at the PREFIX size. They are not: the stride is
-// sizeof(scc_channel_t), larger by the `scc` back-pointer each channel carries
-// (eight bytes on a 64-bit host; the absolute sizes move as the struct grows --
-// prefix 11440, sizeof 11448 on x86-64 when this was last checked).
-//
-// So the block ran eight bytes past the end of ch[0]'s prefix and straight over
-// ch[0]'s `scc` pointer -- a host heap address, written into every save file,
-// which an earlier sweep for host pointers in checkpoints missed -- and then
-// stopped eight bytes short of the end of ch[1]'s, silently dropping channel
-// B's `brg` (baud rate generator: time constant, counter, enable, clock
-// source), `loopback_prev_dtr` and `rx_special`.
+// Each channel's plain-data prefix is its own block: the channels are not
+// packed at the PREFIX size.  The stride is sizeof(scc_channel_t), larger by
+// the `scc` back-pointer each channel carries (eight bytes on a 64-bit
+// host), so one block of `offsetof(scc_channel_t, scc) * 2` bytes from ch[0]
+// would run over ch[0]'s `scc` pointer -- a host heap address -- and stop
+// eight bytes short of the end of ch[1]'s, dropping channel B's `brg` (baud
+// rate generator: time constant, counter, enable, clock source),
+// `loopback_prev_dtr` and `rx_special`.
 //
 // Channel B is the LocalTalk channel on a Mac, and `rx_special` is the SDLC
 // end-of-frame latch the PDM native LocalTalk driver waits on.
 //
 // The test below is save -> restore -> save, comparing the two streams. It
 // fails on the pointer half directly: the restored instance re-binds its own
-// back-pointer, so with the bug present the second stream carries a
-// different heap address at that offset and the comparison breaks. The
+// back-pointer, so a stream that carried it would hold a different heap
+// address the second time and the comparison would break. The
 // ordering matters -- an assertion that merely round-trips one instance
 // would pass, because a save that drops the same eight bytes both times is
 // self-consistent.
-//
-// (The neighbouring scsi_checkpoint suite's header says its fix makes SCSI
-// save "the way via_t, scc_t and rtc_t do". scc_t was the one doing it
-// wrong.)
 
 #include "checkpoint.h"
 #include "scc.h"

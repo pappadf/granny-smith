@@ -188,9 +188,8 @@ typedef struct {
     uint32_t fb_offset;
     // mPageCnt: how many framebuffers this personality's card has, as a
     // counting number (Designing Cards and Drivers 3ed, p.242).  The SE/30 has
-    // two, selected by VIA1 PA6, and the hand-built fallback ROM has always
-    // declared them -- make_mode used to hard-code 1, so the GENERATED ROM
-    // (which is the SE/30 profile's default) under-declared the hardware.  This
+    // two, selected by VIA1 PA6, and both the hand-built fallback ROM and the
+    // GENERATED ROM (the SE/30 profile's default) declare them.  This
     // must agree with the driver's GS_NPAGES: the declaration and the DRVR are
     // two halves of one claim, and the DRVR's cscSetMode / GetPages /
     // GetBaseAddr serve exactly this many pages.
@@ -324,7 +323,7 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
             // Without it a 32-bit-mode System builds the screen's GDevice
             // without ext32Device, and 7.1's Finder on it hits memory-full
             // system errors (SysError 25) over and over and never draws
-            // its desktop (S1018-19).  The Macintosh II Video Card's ROM
+            // its desktop.  The Macintosh II Video Card's ROM
             // (1987) declares no flags, so the default, fOpenAtStart.
             .flags = (uint16_t)(p == GSVROM_SE30 || p == GSVROM_TOBY ? 2 : 2 | 4),
             .use_major = false,

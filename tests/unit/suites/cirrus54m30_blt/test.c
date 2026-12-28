@@ -666,10 +666,10 @@ TEST(window_banking) {
 // ============================================================================
 TEST(reset_restores_six_bit_dac) {
     // The hidden DAC register sits in the register file that PCI RST# clears, so a warm reset
-    // has to leave the palette back in its six-bit VGA reading.  This row exists because the
-    // model used to keep the eight-bit flag across a reset: a guest that rebooted out of a
-    // session where the Cirrus driver had selected eight-bit palette data then had every
-    // subsequent VGA palette write taken raw, and the whole screen came up four times too dark.
+    // has to leave the palette back in its six-bit VGA reading.  With the eight-bit flag kept
+    // across a reset, a guest that rebooted out of a session where the Cirrus driver had
+    // selected eight-bit palette data would have every subsequent VGA palette write taken
+    // raw, and the whole screen would come up four times too dark.
     rig_setup();
     // The descriptor only exists once a packed-pixel mode is programmed, so put the card in
     // 640x480 at 8 bpp the way a driver does: SR07[0] selects packed pixels with SR07[3:1] = 0

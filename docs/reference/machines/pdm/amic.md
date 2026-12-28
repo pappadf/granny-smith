@@ -52,29 +52,26 @@ AMIC concentrates, on one die [1] pp. 15–16, [3] sheet 12:
    through AMIC's reset input, and AMIC drives the `RESET` line to every peripheral; the
    programmer's-switch NMI enters through Cuda as `CudaNmi*` [3] sheet 12.
 
-### Bus topology
+### 1.1 Bus topology
 
 AMIC is a slave and a DMA master on the 601 CPU bus (full address and transfer-control
 pins), but has **no 64-bit data-bus pins**: all register data and all DMA data move over
 the 16-bit `IOData<15..0>` bus through the two Data Path chips, which bridge
 `CPUData(64) ↔ MemData(64) ↔ IOData(16)` under AMIC control [3] sheets 5, 12. DMA bus
 mastership is arbitrated by the HMC: AMIC requests the bus with `IOReq*` and receives
-`IOGrant*` [3] sheets 4, 12. The arbitration order is [1] Table 2-4, p. 20:
-
-DRAM refresh > video refresh > SWIM III DMA > AWAC (sound) DMA > SCSI DMA > SCC DMA >
-expansion card > main processor.
+`IOGrant*` [3] sheets 4, 12, in the priority order [hmc.md](hmc.md) §3.5 gives.
 
 (The Ethernet DMA channels are not listed in the developer note's table; their
 arbitration position is unknown — see §6.)
 
-### Error behavior
+### 1.2 Error behaviour
 
 AMIC does not support the PowerPC 601 extended transfer protocols; using them on AMIC
 space causes a transfer error exception [1] p. 16. An access to an address the MMU maps
 but AMIC does not decode makes AMIC assert a bus error after **40 µs**; Apple documents
 the condition as not generally recoverable [1] p. 21.
 
-### Access conventions
+### 1.3 Access conventions
 
 - Every AMIC register is **byte-wide**. Multi-byte quantities (DMA addresses, counts) are
   written as consecutive byte accesses, most significant byte first [4], [5].
@@ -82,7 +79,7 @@ the condition as not generally recoverable [1] p. 21.
   a write must observe the written value — no write posting is visible to software [4].
 - The system maps the I/O block as one 256 KB region at `$50F00000` [4].
 
-### Silicon revisions
+### 1.4 Silicon revisions
 
 Three revisions matter to software; all are detectable through register behavior [4]:
 

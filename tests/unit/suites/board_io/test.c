@@ -306,14 +306,14 @@ TEST(test_handler_row_gets_engine_decoded_sub_offset) {
     ASSERT_EQ_INT(g_probe_win_off, 0x004u);
     ASSERT_EQ_INT(g_probe_addr, 0x50F21004u);
     ASSERT_EQ_INT(g_probe_value, 0xC3);
-    ASSERT_EQ_INT((0x50F21004u & 0x0003FFFFu) - PROBE_BASE, 0x20004u); // what the old code computed
+    ASSERT_EQ_INT((0x50F21004u & 0x0003FFFFu) - PROBE_BASE, 0x20004u); // the window-relative offset
     ASSERT_EQ_INT(g_probe_reads, 1);
     ASSERT_EQ_INT(g_probe_writes, 1);
 }
 
-// A 16/32-bit access now decodes once and hands the row to each byte -- the
-// four table scans a longword used to do were the waste, not the four device
-// calls.  The hoist must not become a promise that all four bytes live in one
+// A 16/32-bit access decodes once and hands the row to each byte -- four
+// table scans per longword would be the waste, not the four device calls.
+// The hoist must not become a promise that all four bytes live in one
 // window: nothing forbids an access straddling a window edge, so the row is
 // re-validated per byte and a straddle falls back to the full scan.
 TEST(test_wide_access_straddling_a_window_edge_redecodes) {
@@ -336,8 +336,8 @@ TEST(test_wide_access_straddling_a_window_edge_redecodes) {
     ASSERT_EQ_INT((int)g_probe_win_off, 0x103); // last byte of the four
 }
 
-// The five families on this engine used to return `unmapped_read` in silence.
-// Each first touch of an unwired 4K now logs once; the bitmaps are the
+// The first touch of each unwired 4K logs once, rather than returning
+// `unmapped_read` in silence; the bitmaps are the
 // observable half of that (the log call itself is a no-op in this harness).
 TEST(test_decode_miss_is_recorded_once_per_4k) {
     board_io_t io;

@@ -263,7 +263,7 @@ uint32_t davbus_read32(davbus_host_t *h, uint32_t offset) {
         // kAWACsAwacsRevision; Linux AWACS_AWACS).  Mac OS 9's GC AWACs
         // sound-hardware plug-in declines any other revision, and the
         // sound-input driver's failure path then frees its globals and
-        // keeps using them, corrupting the system heap (issue #211).
+        // keeps using them, corrupting the system heap.
         return 0x00402000u;
     case AWACS_CLIP_COUNT:
         return 0;

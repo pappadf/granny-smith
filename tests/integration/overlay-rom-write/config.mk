@@ -2,11 +2,10 @@
 # ROM image.
 #
 # On a Plus with the overlay armed, ROM is at $000000 and $400000 and RAM at
-# $600000.  The overlay used to plant the ROM pointer in the page table as a
-# writable page, so a write that reached the slow path -- a write entry not
-# yet installed, or a write logpoint -- stored into the ROM image: $400100
-# then read the stored value.  The page is now split: reads from the ROM,
-# writes to the RAM under the overlay ($600100).
+# $600000.  The page is split: reads from the ROM, writes to the RAM under
+# the overlay ($600100), so a write that reaches the slow path -- a write
+# entry not yet installed, or a write logpoint -- never stores into the ROM
+# image (where $400100 would read the stored value).
 
 TEST_NAME := A write under the ROM overlay misses the ROM
 TEST_DESC := Plus, overlay armed: code at $600000 stores to $100, with and without a write logpoint; ROM keeps its byte

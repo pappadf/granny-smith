@@ -687,21 +687,15 @@ static void *compact_board_construct(struct object *self, const void *params, co
     return st;
 }
 
-static void compact_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(compact_board_destroy, void, free)
 
 // The board's entry
 static const param_field_t compact_board_fields[] = {
     PARAM_FIELD(compact_board_params_t, bbu, PARAM_BOOL, "bbu"),
 };
-static const object_build_ops_t compact_board_build = {.fields = compact_board_fields,
-                                                       .n_fields =
-                                                           sizeof compact_board_fields / sizeof compact_board_fields[0],
-                                                       .children = compact_board_children,
-                                                       .construct = compact_board_construct,
-                                                       .destroy = compact_board_destroy};
+static const object_build_ops_t compact_board_build = {
+    PARAM_FIELDS(compact_board_fields), .children = compact_board_children, .construct = compact_board_construct,
+    .destroy = compact_board_destroy};
 
 static const class_desc_t compact_board_class = {
     .build = &compact_board_build,
@@ -845,8 +839,8 @@ static void compact_connect(struct object *self, config_t *cfg) {
     // The RTC's data line rides VIA PB0, its 1 Hz output CA2
     machine_connect_rtc_via1(st->rtc, st->via1);
     // The BBU boards connect nothing to the shift register's output: adb.c
-    // reads the shift register itself at each port-B ST transition (glue.h,
-    // BUG-004).  The PAL boards' keyboard is on both ends of it; the mouse's
+    // reads the shift register itself at each port-B ST transition
+    // (glue.h).  The PAL boards' keyboard is on both ends of it; the mouse's
     // X1/Y1 are the SCC's DCD inputs, X2/Y2 and the button VIA PB4/PB5/PB3.
     if (board->bbu)
         machine_connect_adb_via1(st->adb, st->via1);
@@ -1114,7 +1108,7 @@ static const compact_board_t compact_board_classic = {
 // --- Shared configuration tables ---------------------------------------------
 
 // The SIMM machines (Plus, SE) and the Classic's on-board 1 MB plus its
-// expansion card: 1, 2, 2.5 and 4 MB -- 2.5 MB historically valid on all.
+// expansion card: 1, 2, 2.5 and 4 MB -- 2.5 MB valid on all.
 static const uint32_t compact_ram_options_simm_kb[] = {1024, 2048, 2560, 4096, 0};
 
 // The compact SCSI port: no internal bay on the Plus (its one SCSI bus is the

@@ -444,7 +444,7 @@ export class Mailbox {
   // A core that refills the ring as fast as it is drained (verbose logging
   // at Max speed) would keep this loop from ever parking, so after
   // READ_SLICE_MS of draining it yields a task to the page; the ring fills
-  // meanwhile and the core drops its log events instead (S1018-04), and waits
+  // meanwhile and the core drops its log events instead, and waits
   // for room for its log records.  A record hold (onRecord) parks the loop
   // at a log record until the record listener has caught up.
   private async readLoop(): Promise<void> {

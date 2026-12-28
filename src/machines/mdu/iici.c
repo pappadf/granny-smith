@@ -252,7 +252,7 @@ static const uint32_t iici_ram_options_kb[] = {1024,  2048,  4096,  5120,  8192,
 // tied low, the others read the idle high.
 static const mdu_board_t iici_board = {
     .desc = &iici_board_desc,
-    .via1_pa = iici_via1_pa, // VIA1's shift register: ADB reads it itself (BUG-004, glue.h)
+    .via1_pa = iici_via1_pa, // VIA1's shift register: ADB reads it itself (glue.h)
     .via1_pb = iici_via1_pb,
     .via1_strap_low = 0x10,
     .video_slot = 0xB,

@@ -211,10 +211,10 @@
     return () => clearInterval(t);
   });
 
-  // `live` means the capture graph is up, which is now true whenever the user
-  // has the microphone on — it no longer follows the guest's input DMA, because
-  // tearing the graph down on every endpointer close is what broke recognition.
-  // So "(recording)" has to ask the guest, not the graph.
+  // `live` means the capture graph is up, which is true whenever the user has
+  // the microphone on — it does not follow the guest's input DMA, because
+  // tearing the graph down on every endpointer close breaks recognition.  So
+  // "(recording)" has to ask the guest, not the graph.
   const micTitle = $derived(
     microphone.enabled
       ? microphone.guestActive
@@ -336,7 +336,7 @@
 
   // A toolbar too narrow for its tools (a phone, a display squeezed by the
   // panel) moves whole groups, right to left, into an overflow menu behind
-  // "More" instead of cutting them off at its edge (S1018-69).  Run and
+  // "More" instead of cutting them off at its edge.  Run and
   // Shut down always stay.
   const GROUPS = ['layout', 'actions', 'zoom', 'scheduler'] as const;
   type Group = (typeof GROUPS)[number];
@@ -554,7 +554,7 @@
         disabled={!isLive || machine.zoom >= ZOOM_MAX}
         onclick={() => setZoom(machine.zoom + 10)}
       />
-      <!-- Back to the automatic fit after a zoom was chosen (E2-06). -->
+      <!-- Back to the automatic fit after a zoom was chosen. -->
       <Button
         variant="ghost"
         class="zoom-fit"

@@ -19,16 +19,16 @@
 -- What it leans on (each was a failure once):
 --   Expansion Card / 24AC -- the card's monitor-sense register answers a
 --     longword read at its odd address $D8000D byte by byte, as the bus
---     splits it; read whole, the lines said "no monitor" and the card was
---     not offered.
+--     splits it; read whole, the lines would say "no monitor" and the card
+--     would not be offered.
 --   Expansion Card / 8*24GC -- writing a sense register drives its line,
---     as MacTest's extended-sense probe expects; with only the $2C/$30/$34
---     drives honoured it read "no monitor" and skipped the card.
+--     as MacTest's extended-sense probe expects (with only the $2C/$30/$34
+--     drives honoured it would read "no monitor" and skip the card).
 --   One floppy drive -- the second drive select answers "no drive" (/DRVIN
---     high); a phantom "Floppy Drive 2" test used to be offered and fail.
+--     high), so no phantom "Floppy Drive 2" test is offered.
 --   No cache card -- the cache connector's $52000000-$52FFFFFF window
---     bus-errors when empty; mirroring the I/O there made MacTest find a
---     cache card and fail its test.
+--     bus-errors when empty; mirroring the I/O there would make MacTest find
+--     a cache card and fail its test.
 --   Logic Board Components / SCSI Controller -- the 5380 register walk
 --     toggles SEL/BSY and MR.ARBITRATE without selecting: the bus must come
 --     back free, or the CD the app runs from is lost.

@@ -683,8 +683,8 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     }
     // The card ROMs beside this ROM join the offer registry before the slot
     // check reads it.  Offers are content-addressed and persist, so this only
-    // adds; a ROM booted from another directory than the platform's startup
-    // one used to find none of its siblings (#187).
+    // adds, and a ROM booted from another directory than the platform's
+    // startup one finds its siblings.
     platform_offer_sibling_card_roms(doc.rom);
 
     // Everything but the ROM: memory, options, floppies, storage, the startup

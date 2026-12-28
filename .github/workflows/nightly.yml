@@ -7,11 +7,11 @@ name: Nightly
 #   * the extended tier — MacTest diagnostics, the installers and their
 #     artifact-producing flows, app choreography (Marathon, MusicWorks),
 #     the A/UX family, CD-ROM and format-HD flows;
-#   * Valgrind, RESCOPED. `make integration-test-valgrind` used to sweep
-#     every test, which at Valgrind's 20-50x slowdown over billions of guest
-#     cycles cannot plausibly have run to completion. It now runs the unit
+#   * Valgrind, scoped: `make integration-test-valgrind` runs the unit
 #     tier, one short run for each PowerPC family the unit tier does not
-#     boot, and one representative 68k boot, with the perf floors switched off
+#     boot, and one representative 68k boot (every test, at Valgrind's
+#     20-50x slowdown over billions of guest cycles, could not run to
+#     completion), with the perf floors switched off
 #     (PERF_FLOORS=off) because a 20-50x slowdown makes throughput asserts
 #     meaningless.
 #

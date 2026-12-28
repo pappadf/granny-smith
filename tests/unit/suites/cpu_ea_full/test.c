@@ -181,7 +181,7 @@ TEST(ea_full_memory_indirect_IS_no_index) {
 }
 
 TEST(ea_full_ea_words_count_advances_correctly) {
-    // Regression: a full-ext source that consumes more than 1 extension
+    // A full-ext source that consumes more than 1 extension
     // word must advance PC past all of {ext, BD.L} = 3 words plus the
     // opcode itself -> PC should be CODE_ADDR + 8 after the LEA.
     cpu_t *cpu = test_get_cpu(test_get_active_context());

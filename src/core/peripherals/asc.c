@@ -134,7 +134,7 @@ static const asc_rate_t easc_rate = {44100u, 1u, 44100u};
 // reaches a whole one, so the mean period is exact.  Each event is dated from
 // the cycle the previous one was due at (scheduler_event_deadline), not from
 // when the sprint that reached it ended, so neither the sprint's overshoot
-// nor a per-hop ns-to-cycles floor adds to the period (CORE-005).
+// nor a per-hop ns-to-cycles floor adds to the period.
 
 // While the chip runs with nothing to play -- both FIFOs empty and no
 // half-empty latch armed -- every sample repeats the last one and no status
@@ -233,7 +233,7 @@ struct asc {
     uint16_t fifo_rptr[2]; // read position within channel's 1024-byte FIFO
     uint16_t fifo_count[2]; // number of bytes currently in each FIFO
 
-    // Tracks whether each channel was previously above the half-empty threshold,
+    // Tracks whether each channel was above the half-empty threshold last time,
     // so the IRQ only fires on the downward crossing (latch-on-transition)
     bool fifo_above_half[2];
 
@@ -1529,34 +1529,6 @@ void asc_set_fifo_only(asc_t *asc) {
 // plus the deterministic capture surface shared with the Plus module:
 // `sound.capture.*` (attached from audio_out) and `sound.match`.
 
-static asc_t *asc_self_from(struct object *self) {
-    return (asc_t *)object_data(self);
-}
-
-static DEF_GETTER(asc_attr_mode) {
-    return val_uint(1, asc_self_from(self)->mode);
-}
-
-// Side-effect-free debug views of the FIFO engine, read from the model state
-// directly for stall diagnosis.  (The guest-visible FIFO-IRQ status register
-// 0x804 is read-clears; memory.peek inspects it through the register port's
-// peek, which leaves it standing.)
-static DEF_GETTER(asc_attr_fifo_count_a) {
-    return val_uint(1, asc_self_from(self)->fifo_count[0]);
-}
-static DEF_GETTER(asc_attr_fifo_count_b) {
-    return val_uint(1, asc_self_from(self)->fifo_count[1]);
-}
-static DEF_GETTER(asc_attr_fifo_irq_status) {
-    return val_uint(1, asc_self_from(self)->fifo_irq_status);
-}
-static DEF_GETTER(asc_attr_fifo_armed_a) {
-    return val_bool(asc_self_from(self)->fifo_above_half[0]);
-}
-static DEF_GETTER(asc_attr_fifo_armed_b) {
-    return val_bool(asc_self_from(self)->fifo_above_half[1]);
-}
-
 // The ASC's own register view, attached as `machine.sound.asc`.  These are
 // chip internals, not the shared sound contract: a machine without an ASC has
 // nothing to report here, which is why they hang off a child rather than
@@ -1565,27 +1537,31 @@ static const member_t asc_detail_members[] = {
     {.kind = MK_ATTR,
      .name = "mode",
      .doc = "Chip mode (0 = off, 1 = FIFO, 2 = wavetable)",
-     .attr = {.type = VK_UINT, .get = asc_attr_mode, .set = NULL}           },
+     .attr = {.type = VK_UINT, OBJ_U8_GET(asc_t, mode), .set = NULL}                },
+    // Side-effect-free debug views of the FIFO engine, read from the model state
+    // directly for stall diagnosis.  (The guest-visible FIFO-IRQ status register
+    // 0x804 is read-clears; memory.peek inspects it through the register port's
+    // peek, which leaves it standing.)
     {.kind = MK_ATTR,
      .name = "fifo_count_a",
      .doc = "Bytes currently in FIFO A (debug view, no side effects)",
-     .attr = {.type = VK_UINT, .get = asc_attr_fifo_count_a, .set = NULL}   },
+     .attr = {.type = VK_UINT, OBJ_UINT_GET_W(asc_t, fifo_count[0], 1), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fifo_count_b",
      .doc = "Bytes currently in FIFO B (debug view, no side effects)",
-     .attr = {.type = VK_UINT, .get = asc_attr_fifo_count_b, .set = NULL}   },
+     .attr = {.type = VK_UINT, OBJ_UINT_GET_W(asc_t, fifo_count[1], 1), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fifo_irq_status",
      .doc = "FIFO IRQ status flags without the read-clears side effect",
-     .attr = {.type = VK_UINT, .get = asc_attr_fifo_irq_status, .set = NULL}},
+     .attr = {.type = VK_UINT, OBJ_U8_GET(asc_t, fifo_irq_status), .set = NULL}     },
     {.kind = MK_ATTR,
      .name = "fifo_armed_a",
      .doc = "Half-empty latch armed for FIFO A (filled above half since last fire)",
-     .attr = {.type = VK_BOOL, .get = asc_attr_fifo_armed_a, .set = NULL}   },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(asc_t, fifo_above_half[0]), .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fifo_armed_b",
      .doc = "Half-empty latch armed for FIFO B (filled above half since last fire)",
-     .attr = {.type = VK_BOOL, .get = asc_attr_fifo_armed_b, .set = NULL}   },
+     .attr = {.type = VK_BOOL, OBJ_BOOL_GET(asc_t, fifo_above_half[1]), .set = NULL}},
 };
 
 // The FIFOs' drain (saved)

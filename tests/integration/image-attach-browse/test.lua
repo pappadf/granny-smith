@@ -1,9 +1,9 @@
 -- Integration test: a disk the running machine has attached is browsed
--- read-only, as the guest has written it (#465).
+-- read-only, as the guest has written it.
 --
--- The VFS used to refuse every path inside it ("Resource busy"): the guest's
--- writes land in the image's delta, which a mount of the file cannot see.
--- It now mounts the disk's live view (base + delta, image_live_source).
+-- The guest's writes land in the image's delta, which a mount of the file
+-- cannot see, so the VFS mounts the disk's live view (base + delta,
+-- image_live_source) rather than refusing ("Resource busy").
 -- base.img is a second copy of the same disk the machine never touches.
 -- The runner cd's into tests/integration/; WORK_DIR is absolute.
 
@@ -75,7 +75,7 @@ refused("a copy into the attached disk", function() return files.cp(base, into) 
 refused("rm in the attached disk", function() return files.rm(folder) end, "Read-only file system")
 refused("mv in the attached disk", function() return files.mv(folder, moved) end, "Read-only file system")
 assert(names(vol)["Empty Folder"], "the refused rm removed the folder")
--- ...nor over the image file itself (#459: the guest is using it).
+-- ...nor over the image file itself (the guest is using it).
 refused("a copy over the attached disk", function() return files.cp(base, hd) end, "E_BUSY")
 
 -- The guest goes on using the disk.

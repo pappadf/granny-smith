@@ -387,7 +387,7 @@ bool av_psc_dma_addr_ok(av_psc_t *psc, int chan) {
 int av_psc_dma_dir(av_psc_t *psc, int chan) {
     av_psc_chan_t *ch = &psc->chan[chan];
     if (!av_psc_dma_ready(psc, chan))
-        return -1;
+        return -EINVAL;
     return (ch->cs[ch->active_set] & PSC_CS_DIR) ? 1 : 0;
 }
 
@@ -846,34 +846,21 @@ static DEF_GETTER(psc_attr_level_ier) {
     return val_list(items, 4);
 }
 
-static DEF_GETTER(psc_attr_sint_active) {
-    value_t v = val_uint(1, ((const av_psc_t *)object_data(self))->sint_active);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
 static const member_t psc_members[] = {
     IRQ_CONTROLLER_MEMBERS(&psc_irq_ops){.kind = MK_ATTR,
                                          .name = "level_pending",
                                          .doc = "L3-L6 source registers, unmasked, index 0 = L3",
-                                         .attr = {.type = VK_LIST, .get = psc_attr_level_pending, .set = NULL}                               },
+                                         .attr = {.type = VK_LIST, .get = psc_attr_level_pending, .set = NULL}                                     },
     {.kind = MK_ATTR,
                                          .name = "level_ier",
                                          .doc = "L3-L6 enable registers, index 0 = L3",
-                                         .attr = {.type = VK_LIST, .get = psc_attr_level_ier, .set = NULL}                                   },
+                                         .attr = {.type = VK_LIST, .get = psc_attr_level_ier, .set = NULL}                                         },
     {.kind = MK_ATTR,
                                          .name = "sint_active",
                                          .doc = "SInt slot sources currently asserting (aggregated onto VIA2 CA1)",
-                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = psc_attr_sint_active, .set = NULL}},
+                                         .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(av_psc_t, sint_active), .set = NULL}},
 };
 
-// The PSC's block: interrupt state and the seven DMA channels.
-static void psc_life_save(void *self, checkpoint_t *cp) {
-    av_psc_checkpoint(self, cp);
-}
-static void psc_life_load(void *self, checkpoint_t *cp) {
-    av_psc_load(self, cp);
-}
 // Power-on: its sound engine's frame clock runs (a power cycle leaves it
 // where it is).
 static void psc_life_power_on(void *self) {
@@ -902,11 +889,9 @@ static void psc_life_reset(void *self) {
         psc_update_level_ipl(psc, level);
 }
 static bool psc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
-static const object_life_t psc_life = {.save = psc_life_save,
-                                       .load = psc_life_load,
-                                       .check = psc_life_check,
-                                       .power_on = psc_life_power_on,
-                                       .reset = psc_life_reset};
+// The PSC's block: interrupt state and the seven DMA channels.
+OBJECT_LIFE_SAVE_LOAD(psc_life, av_psc_t, av_psc_checkpoint, av_psc_load, .check = psc_life_check,
+                      .power_on = psc_life_power_on, .reset = psc_life_reset);
 
 // Built by the engine (machine_build.h): the PSC with its sound engine, the
 // Singer codec's frame engine, as its child `sound`.  Its DMA reaches guest
@@ -928,10 +913,7 @@ static void psc_build_connect(struct object *self, config_t *cfg) {
     psc->sound = machine_built_child(cfg, self, "sound");
     av_singer_set_psc(psc->sound, psc);
 }
-static void psc_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_psc_delete(state);
-}
+OBJECT_DESTROY_WITH(psc_build_destroy, av_psc_t, av_psc_delete)
 static const object_build_ops_t psc_build = {.children = psc_build_children,
                                              .construct = psc_build_construct,
                                              .connect = psc_build_connect,

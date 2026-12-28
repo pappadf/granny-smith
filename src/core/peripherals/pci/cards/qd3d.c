@@ -931,12 +931,12 @@ static int qd3d_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
     (void)rom;
     qd3d_t *q = (qd3d_t *)dev->priv;
     if (!q3_target_init(&q->tgt, q->tex))
-        return -1;
+        return -EINVAL;
     const char *raster = slot_opts_option(opts, "raster");
     q->raster = q3_raster_create(raster ? raster : GS_QD3D_RASTER_DEFAULT, &q->tgt, build_state, q);
     if (!q->raster) {
         q3_target_free(&q->tgt);
-        return -1;
+        return -EINVAL;
     }
     q->dev = dev;
     q->cfg = cfg;
@@ -956,31 +956,6 @@ static int qd3d_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
 static qd3d_t *node_card(struct object *self) {
     return (qd3d_t *)object_data(self);
-}
-
-static DEF_GETTER(r_attr_frames) {
-    qd3d_t *q = node_card(self);
-    return val_uint(4, q ? q->frames : 0);
-}
-static DEF_GETTER(r_attr_objects) {
-    qd3d_t *q = node_card(self);
-    return val_uint(4, q ? q->last_objects : 0);
-}
-static DEF_GETTER(r_attr_lines) {
-    qd3d_t *q = node_card(self);
-    return val_uint(4, q ? q->last_lines : 0);
-}
-static DEF_GETTER(r_attr_dma_control) {
-    qd3d_t *q = node_card(self);
-    return val_uint(4, q ? q->dmactl : 0);
-}
-static DEF_GETTER(r_attr_position) {
-    qd3d_t *q = node_card(self);
-    return val_uint(4, q ? q->cfg_position : 0);
-}
-static DEF_GETTER(r_attr_irq) {
-    qd3d_t *q = node_card(self);
-    return val_bool(q && q->irq);
 }
 
 static DEF_GETTER(r_attr_raster) {
@@ -1023,24 +998,27 @@ static const member_t renderer_members[] = {
     {.kind = MK_ATTR,
      .name = "frames",
      .doc = "Frames the card has rendered since power-on",
-     .attr = {.type = VK_UINT, .get = r_attr_frames}                                                                                                                         },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(qd3d_t, frames)}                                                                                                                  },
     {.kind = MK_ATTR,
      .name = "objects",
      .doc = "Objects (triangles and bitmap tiles) in the last frame",
-     .attr = {.type = VK_UINT, .get = r_attr_objects}                                                                                                                        },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(qd3d_t, last_objects)}                                                                                                            },
     {.kind = MK_ATTR,
      .name = "lines",
      .doc = "Scanlines the last frame rendered",
-     .attr = {.type = VK_UINT, .get = r_attr_lines}                                                                                                                          },
+     .attr = {.type = VK_UINT, OBJ_U32_GET(qd3d_t, last_lines)}                                                                                                              },
     {.kind = MK_ATTR,
      .name = "dma_control",
      .doc = "DMACONTROL: $8000 run, $4000 interrupt enable, $0C00 16-bpp output",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = r_attr_dma_control}                                                                                   },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(qd3d_t, dmactl)}                                                                                 },
     {.kind = MK_ATTR,
      .name = "position",
      .doc = "Config register $40: $F0 | (cards-1) << 2 | card index, once the driver has set it",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = r_attr_position}                                                                                      },
-    {.kind = MK_ATTR,   .name = "irq", .doc = "The card's interrupt line",                        .attr = {.type = VK_BOOL, .get = r_attr_irq}                               },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(qd3d_t, cfg_position)}                                                                           },
+    {.kind = MK_ATTR,
+     .name = "irq",
+     .doc = "The card's interrupt line",
+     .attr = {.type = VK_BOOL, OBJ_FLAG_GET(qd3d_t, irq)}                                                                                                                    },
     {.kind = MK_ATTR,
      .name = "raster",
      .doc = "Where the renderer runs: thread (default), sw (normative) or null (pci_option=\"raster=...\"); "

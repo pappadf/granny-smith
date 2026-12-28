@@ -1,11 +1,10 @@
-# Integration test: memory logpoints fire after checkpoint.load (#172).
+# Integration test: memory logpoints fire after checkpoint.load.
 #
-# checkpoint.load builds the new machine before destroying the old one.  The
-# old debug object's teardown cleared the process-global memory-logpoint
-# hook the new one had just installed, so no memory logpoint fired after a
-# load -- not even one added afterwards -- while PC logpoints, which do not
-# use the hook, kept working.  The hook is now released only by the debug
-# object that installed it.
+# checkpoint.load builds the new machine before destroying the old one, so
+# the process-global memory-logpoint hook is released only by the debug
+# object that installed it: the old object's teardown must not clear the
+# hook the new one has just installed (PC logpoints, which do not use the
+# hook, would keep working and hide it).
 
 TEST_NAME := Checkpoint keeps memory logpoints working
 TEST_DESC := a memory logpoint added after checkpoint.load fires; the load itself drops the previous machine's probes

@@ -203,8 +203,8 @@ maintained by the 6504. Layout per the manual's Figure 6-8 p. 6-32b and [4]
 | $FCC00B | $05 | SECTOR | 0–11 on the Sony (zone-dependent max: 12/11/10/9/8 sectors per track class); 0–21 on Twiggy [4] `SecPrTrk`; [1] Fig. 6-6a |
 | $FCC00D | $06 | TRACK | 0–79 on the Sony (track 0 outermost [6]); 0–45 on Twiggy [1] Fig. 6-11 |
 | $FCC00F | $07 | SPEED / FMTCNF | speed byte for RWTS; **format-confirmation byte** $FF required for FORMAT / FORMAT TRACK to run [4] |
-| $FCC011 | $08 | ERRSTAT | result code of the last command (§2.2.1) |
-| $FCC013 | $09 | DISKID | the fourth byte of the last sector address field read: format/volume identity of the medium (§2.2.2) |
+| $FCC011 | $08 | ERRSTAT | result code of the last command (§2.2, "ERRSTAT") |
+| $FCC013 | $09 | DISKID | the fourth byte of the last sector address field read: format/volume identity of the medium (§2.2, "DISKID") |
 | $FCC015 | $0A | NoSides / DRVTYPE | drive geometry: **1 = single-sided Sony, 2 = double-sided Sony** (0 is read as Twiggy by the boot ROM) [4] `ChkDrv`; [3] (`DRVTYPE .EQU $FCC015`) |
 | $FCC017 | $0B | DrvError | hard drive-level errors (timeouts, no track zero) [4] |
 | $FCC019 | $0C | HostSeek | **$FF while the 6504 is moving or parking the head** — the OS driver refuses to issue a seek while this is set [6] (`DISKSKING`) |
@@ -217,7 +217,7 @@ flag around the $84 call command — the host writes $FF, issues the call, and
 polls the byte back to 0 (*unverified*: which software does this is not
 recorded).
 
-### 2.2.1 ERRSTAT — result codes
+**ERRSTAT — result codes.**
 
 | Hex | Decimal | Meaning |
 |---|---|---|
@@ -259,7 +259,7 @@ invalid side) against the firmware. The OS driver reports
 these to its clients with 1800 added (read error → 1823, write error → 1824) [6]
 (`SOURCE-SONYASM`).
 
-### 2.2.2 DISKID — the address-field identity byte
+**DISKID — the address-field identity byte.**
 
 On every sector header read, the 6504 copies the address field's fourth byte
 into DISKID ("Tell host about what type of disk it is" [4] `RdAdr`). The byte
@@ -663,7 +663,7 @@ A sector on disk consists of four fields [1] §6.3.4 pp. 6-39a – 6-40; [4]
 | Field | Pattern |
 |---|---|
 | Header sync | self-sync bytes: $FF written with two zero bits between copies (10 bit times each); the run is terminated by the field's identification marks that follow (`D5 AA 96` for the header, `D5 AA AD` for the data field); the formatter writes `FmtGap` sets (default 7) between fields |
-| Header (address) | `D5 AA 96`, track, sector, side, format/volume byte (§2.2.2), XOR checksum of the previous four, `DE AA`, one pad byte with write electronics off |
+| Header (address) | `D5 AA 96`, track, sector, side, format/volume byte (§2.2, "DISKID"), XOR checksum of the previous four, `DE AA`, one pad byte with write electronics off |
 | Data sync | more self-sync $FF bytes |
 | Data | `D5 AA AD`, sector number, **524 payload bytes** (12 tag + 512 data, GCR-encoded to just under 699 code bytes (the two bytes past the last whole three-byte group are packed into composite bytes across the buffer page boundaries [4] `PRENIB`)), **3 checksum bytes**, `DE AA`, pad |
 
@@ -919,7 +919,7 @@ This is the **400 KB / 800 KB question** answered on the drive's own terms:
   by cylinder while the Lisa numbers a whole side then the other [6]
   (`CONVERT`); [iwm-floppy.md](../../hardware/iwm-floppy.md) `Block Numbering
   and Cylinder Interleaving`. A Macintosh single-sided disk therefore reads
-  with DISKID = $02 ("Macintosh disk", §2.2.2) and a block layout that matches
+  with DISKID = $02 ("Macintosh disk", §2.2, "DISKID") and a block layout that matches
   side 0 exactly.
 - The **Twiggy** geometry the controller also serves is 46 tracks per side,
   eight zones (22…15 sectors), 1702 blocks per double-sided disk [1] Figure

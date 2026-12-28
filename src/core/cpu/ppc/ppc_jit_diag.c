@@ -37,22 +37,22 @@
 // jit.trace = 2: a histogram of the pcs translations leave at (jit.trace = 3
 // prints it and clears it), to see why translated runs end
 #define JIT_XH_SIZE 4096
-static ppc_t *g_last_p;
-static uint64_t g_xh_tail, g_xh_budget_sum, g_xh_calls;
-static uint64_t g_xh_kind[5]; // exits: deopt, same chunk, other chunk, other region, other // exits with < 32 slots
+static ppc_t *s_last_p;
+static uint64_t s_xh_tail, s_xh_budget_sum, s_xh_calls;
+static uint64_t s_xh_kind[5]; // exits: deopt, same chunk, other chunk, other region, other // exits with < 32 slots
                               // left; entry budgets
 static struct {
     uint32_t pc, n, deopt, ea;
-} g_xh[JIT_XH_SIZE];
+} s_xh[JIT_XH_SIZE];
 static void exit_hist_add(uint32_t pc, bool deopt, uint32_t ea) {
     uint32_t h = (pc * 2654435761u) >> 20;
     for (uint32_t j = 0; j < JIT_XH_SIZE; j++, h = (h + 1) & (JIT_XH_SIZE - 1)) {
-        if (g_xh[h].n && g_xh[h].pc != pc)
+        if (s_xh[h].n && s_xh[h].pc != pc)
             continue;
-        g_xh[h].pc = pc;
-        g_xh[h].n++;
-        g_xh[h].deopt += deopt;
-        g_xh[h].ea = ea;
+        s_xh[h].pc = pc;
+        s_xh[h].n++;
+        s_xh[h].deopt += deopt;
+        s_xh[h].ea = ea;
         return;
     }
 }
@@ -69,38 +69,38 @@ static uint32_t deopt_ea(ppc_t *p) {
 }
 static void exit_kind(ppc_t *p, jit_region_t *R, jit_chunk_t *ch) {
     if (g_ppc_jit_exit == PPC_JIT_EXIT_DEOPT) {
-        g_xh_kind[0]++;
+        s_xh_kind[0]++;
         return;
     }
     jit_region_t *T = jit_region_find(jit_region_key(p->pc, p->msr));
     jit_slot_t *s = T ? T->slot[(p->pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
     uint8_t o = s ? s->owner[(p->pc & MEM_PAGE_MASK) >> 2] : NONE8;
     if (!s || o == NONE8)
-        g_xh_kind[4]++;
+        s_xh_kind[4]++;
     else if (T != R)
-        g_xh_kind[3]++;
+        s_xh_kind[3]++;
     else
-        g_xh_kind[&T->chunk[o] == ch ? 1 : 2]++;
+        s_xh_kind[&T->chunk[o] == ch ? 1 : 2]++;
 }
 static int exit_hist_cmp(const void *a, const void *b) {
     uint32_t x = ((const uint32_t *)a)[1], y = ((const uint32_t *)b)[1];
     return x < y ? 1 : x > y ? -1 : 0;
 }
 static void exit_hist_dump(ppc_t *p) {
-    qsort(g_xh, JIT_XH_SIZE, sizeof g_xh[0], exit_hist_cmp);
+    qsort(s_xh, JIT_XH_SIZE, sizeof s_xh[0], exit_hist_cmp);
     uint64_t tot = 0;
     for (uint32_t j = 0; j < JIT_XH_SIZE; j++)
-        tot += g_xh[j].n;
+        tot += s_xh[j].n;
     printf("jit exits: %llu, %llu with < 32 slots left, mean entry budget %.0f\n", (unsigned long long)tot,
-           (unsigned long long)g_xh_tail, g_xh_calls ? (double)g_xh_budget_sum / g_xh_calls : 0.0);
+           (unsigned long long)s_xh_tail, s_xh_calls ? (double)s_xh_budget_sum / s_xh_calls : 0.0);
     printf("  kinds: deopt %llu, same chunk %llu, other chunk %llu, other region %llu, no block %llu\n",
-           (unsigned long long)g_xh_kind[0], (unsigned long long)g_xh_kind[1], (unsigned long long)g_xh_kind[2],
-           (unsigned long long)g_xh_kind[3], (unsigned long long)g_xh_kind[4]);
-    memset(g_xh_kind, 0, sizeof g_xh_kind);
-    g_xh_tail = g_xh_budget_sum = g_xh_calls = 0;
+           (unsigned long long)s_xh_kind[0], (unsigned long long)s_xh_kind[1], (unsigned long long)s_xh_kind[2],
+           (unsigned long long)s_xh_kind[3], (unsigned long long)s_xh_kind[4]);
+    memset(s_xh_kind, 0, sizeof s_xh_kind);
+    s_xh_tail = s_xh_budget_sum = s_xh_calls = 0;
     uint32_t msr = p->msr;
-    for (uint32_t j = 0; j < 40 && g_xh[j].n; j++) {
-        uint32_t pc = g_xh[j].pc;
+    for (uint32_t j = 0; j < 40 && s_xh[j].n; j++) {
+        uint32_t pc = s_xh[j].pc;
         jit_region_t *R = jit_region_find(jit_region_key(pc, msr)); // (a diagnostic creates no region)
         jit_slot_t *s = R ? R->slot[(pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
         const char *why = "no member";
@@ -117,10 +117,10 @@ static void exit_hist_dump(ppc_t *p) {
                   : !jit_translatable(id, w, pc)                                                        ? "untranslated"
                                                                                                         : "no block";
         }
-        printf("  %08x %9u (%5.1f%%) deopt=%u %-12s %08x", pc, g_xh[j].n, 100.0 * g_xh[j].n / (tot ? tot : 1),
-               g_xh[j].deopt, why, w);
-        if (g_xh[j].deopt) {
-            uint32_t ea = g_xh[j].ea;
+        printf("  %08x %9u (%5.1f%%) deopt=%u %-12s %08x", pc, s_xh[j].n, 100.0 * s_xh[j].n / (tot ? tot : 1),
+               s_xh[j].deopt, why, w);
+        if (s_xh[j].deopt) {
+            uint32_t ea = s_xh[j].ea;
             uintptr_t re = g_active_read[(ea & g_address_mask) >> MEM_PAGE_SHIFT];
             printf(" ea=%08x r=%lx w=%lx%s", ea, (unsigned long)re,
                    (unsigned long)g_active_write[(ea & g_address_mask) >> MEM_PAGE_SHIFT],
@@ -136,9 +136,9 @@ static void exit_hist_dump(ppc_t *p) {
     } agg[256];
     uint32_t na = 0;
     for (uint32_t j = 0; j < JIT_XH_SIZE; j++) {
-        if (!g_xh[j].n || g_xh[j].deopt)
+        if (!s_xh[j].n || s_xh[j].deopt)
             continue;
-        uint32_t pc = g_xh[j].pc;
+        uint32_t pc = s_xh[j].pc;
         jit_slot_t *s = NULL; // (whichever fetch mode has the page)
         for (uint32_t m = 0; m < 4 && !s; m++) {
             jit_region_t *R = jit_region_find((pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | m);
@@ -160,12 +160,12 @@ static void exit_hist_dump(ppc_t *p) {
                 continue;
             agg[na++] = (typeof(agg[0])){k, 0, w};
         }
-        agg[a].n += g_xh[j].n;
+        agg[a].n += s_xh[j].n;
     }
     for (uint32_t a = 0; a < na; a++)
         printf("  untranslated op %2u xo %4u: %9u exits (e.g. %08x)\n", agg[a].key >> 10, agg[a].key & 0x3FFu, agg[a].n,
                agg[a].word);
-    memset(g_xh, 0, sizeof g_xh);
+    memset(s_xh, 0, sizeof s_xh);
 }
 
 // Before a run of translated code: jit.trace = 1 prints the entry and any
@@ -187,10 +187,10 @@ void jit_diag_exit(ppc_t *p, jit_region_t *R, jit_chunk_t *ch, uint32_t budget, 
     if (g_trace == 2) {
         bool deopt = g_ppc_jit_exit == PPC_JIT_EXIT_DEOPT;
         exit_hist_add(p->pc, deopt, deopt ? deopt_ea(p) : 0);
-        g_last_p = p;
-        g_xh_tail += left < 32;
-        g_xh_budget_sum += budget;
-        g_xh_calls++;
+        s_last_p = p;
+        s_xh_tail += left < 32;
+        s_xh_budget_sum += budget;
+        s_xh_calls++;
         exit_kind(p, R, ch);
     } else if (g_trace == 1) {
         printf("jit: exit  pc=%08x left=%d reason=%u\n", p->pc, left, g_ppc_jit_exit);
@@ -204,7 +204,7 @@ void jit_diag_exit(ppc_t *p, jit_region_t *R, jit_chunk_t *ch, uint32_t budget, 
 // the inline FP paths leave to it
 static struct {
     uint32_t key, n;
-} g_fph[256];
+} s_fph[256];
 // An arithmetic word's operands, why the inline path left it: 1 a zero
 // operand, 2 another special one (denormal, infinity, NaN), 0 neither (the
 // exponent envelope's edges, a double-rounding tie, a long product)
@@ -231,9 +231,9 @@ static void fph_note(ppc_t *p, uint32_t iw) {
     if (jit_fp_inline_op(kind) >= 0)
         key |= (1u + fph_reason(p, iw, kind)) << 16; // 1 other, 2 zero, 3 special
     for (uint32_t h = (key * 2654435761u) >> 24, j = 0; j < 256; j++, h = (h + 1) & 255u)
-        if (!g_fph[h].n || g_fph[h].key == key) {
-            g_fph[h].key = key;
-            g_fph[h].n++;
+        if (!s_fph[h].n || s_fph[h].key == key) {
+            s_fph[h].key = key;
+            s_fph[h].n++;
             return;
         }
 }
@@ -242,16 +242,16 @@ static int fph_cmp(const void *a, const void *b) {
     return x < y ? 1 : x > y ? -1 : 0;
 }
 static void fph_dump(void) {
-    qsort(g_fph, 256, sizeof g_fph[0], fph_cmp);
+    qsort(s_fph, 256, sizeof s_fph[0], fph_cmp);
     uint64_t tot = 0;
     for (uint32_t j = 0; j < 256; j++)
-        tot += g_fph[j].n;
+        tot += s_fph[j].n;
     printf("jit fp helper: %llu calls\n", (unsigned long long)tot);
-    for (uint32_t j = 0; j < 20 && g_fph[j].n; j++)
-        printf("  op %2u xo %4u %-8s: %10u (%4.1f%%)\n", (g_fph[j].key >> 10) & 63u, g_fph[j].key & 0x3FFu,
-               (const char *[]){"", "other", "zero", "special"}[g_fph[j].key >> 16], g_fph[j].n,
-               100.0 * g_fph[j].n / (double)(tot ? tot : 1));
-    memset(g_fph, 0, sizeof g_fph);
+    for (uint32_t j = 0; j < 20 && s_fph[j].n; j++)
+        printf("  op %2u xo %4u %-8s: %10u (%4.1f%%)\n", (s_fph[j].key >> 10) & 63u, s_fph[j].key & 0x3FFu,
+               (const char *[]){"", "other", "zero", "special"}[s_fph[j].key >> 16], s_fph[j].n,
+               100.0 * s_fph[j].n / (double)(tot ? tot : 1));
+    memset(s_fph, 0, sizeof s_fph);
 }
 
 // jit.trace = 17 (set before the code is translated): every inline FP
@@ -264,34 +264,34 @@ static struct {
     uint64_t in[3], t, fpscr0; // the operands, the kernel's result
     uint32_t fpscr;
     uint64_t checks, bad;
-} g_fpchk;
+} s_fpchk;
 static int32_t fp_check(ppc_t *p, uint32_t iw, uint32_t mode) {
     uint32_t rt = PPC_RT(iw);
     if (mode == 2) {
-        g_fpchk.valid = (p->msr & (PPC_MSR_FP | PPC_MSR_FE0 | PPC_MSR_FE1)) == PPC_MSR_FP;
-        if (!g_fpchk.valid)
+        s_fpchk.valid = (p->msr & (PPC_MSR_FP | PPC_MSR_FE0 | PPC_MSR_FE1)) == PPC_MSR_FP;
+        if (!s_fpchk.valid)
             return 0;
         uint64_t t0 = p->fpr[rt];
         uint32_t f0 = p->fpscr;
-        g_fpchk.iw = iw;
-        g_fpchk.in[0] = p->fpr[PPC_RA(iw)], g_fpchk.in[1] = p->fpr[PPC_RB(iw)], g_fpchk.in[2] = p->fpr[PPC_FRC(iw)];
-        g_fpchk.fpscr0 = f0;
+        s_fpchk.iw = iw;
+        s_fpchk.in[0] = p->fpr[PPC_RA(iw)], s_fpchk.in[1] = p->fpr[PPC_RB(iw)], s_fpchk.in[2] = p->fpr[PPC_FRC(iw)];
+        s_fpchk.fpscr0 = f0;
         ppc_jit_fp(iw, 0, 0);
-        g_fpchk.t = p->fpr[rt], g_fpchk.fpscr = p->fpscr;
+        s_fpchk.t = p->fpr[rt], s_fpchk.fpscr = p->fpscr;
         p->fpr[rt] = t0, p->fpscr = f0;
         return 0;
     }
-    if (!g_fpchk.valid || g_fpchk.iw != iw)
+    if (!s_fpchk.valid || s_fpchk.iw != iw)
         return 0;
-    g_fpchk.valid = false;
-    g_fpchk.checks++;
-    if (p->fpr[rt] != g_fpchk.t || p->fpscr != g_fpchk.fpscr) {
-        if (g_fpchk.bad++ < 64)
+    s_fpchk.valid = false;
+    s_fpchk.checks++;
+    if (p->fpr[rt] != s_fpchk.t || p->fpscr != s_fpchk.fpscr) {
+        if (s_fpchk.bad++ < 64)
             printf("jit fp check: %08x a=%016llx b=%016llx c=%016llx fpscr=%08x: inline %016llx %08x, kernel "
                    "%016llx %08x\n",
-                   iw, (unsigned long long)g_fpchk.in[0], (unsigned long long)g_fpchk.in[1],
-                   (unsigned long long)g_fpchk.in[2], (uint32_t)g_fpchk.fpscr0, (unsigned long long)p->fpr[rt],
-                   p->fpscr, (unsigned long long)g_fpchk.t, g_fpchk.fpscr);
+                   iw, (unsigned long long)s_fpchk.in[0], (unsigned long long)s_fpchk.in[1],
+                   (unsigned long long)s_fpchk.in[2], (uint32_t)s_fpchk.fpscr0, (unsigned long long)p->fpr[rt],
+                   p->fpscr, (unsigned long long)s_fpchk.t, s_fpchk.fpscr);
     }
     return 0;
 }
@@ -322,14 +322,14 @@ typedef struct {
     uint32_t page_writes; // (pc table: distinct words, roughly)
     const uint8_t *host; // (word table) the word's bytes
 } wa_ent_t;
-static wa_ent_t *g_wa_words, *g_wa_pcs;
+static wa_ent_t *s_wa_words, *s_wa_pcs;
 static struct {
     wa_ent_t *e;
     const uint8_t *host;
     uint32_t before;
-} g_wa_pend[64];
-static uint32_t g_wa_npend;
-static uint64_t g_wa_hooks, g_wa_hook_bytes, g_wa_len[4];
+} s_wa_pend[64];
+static uint32_t s_wa_npend;
+static uint64_t s_wa_hooks, s_wa_hook_bytes, s_wa_len[4];
 // Hook calls per code page (region, page): whether the tier has a member
 // there, and how many came from translated code (ppc_jit_code_store)
 #define WA_PAGES 1024u
@@ -338,40 +338,40 @@ static struct {
     int region;
     uint32_t pg, n, from_jit;
     bool member;
-} g_wa_pg[WA_PAGES];
+} s_wa_pg[WA_PAGES];
 static void wa_page_note(int r, uint32_t pg, const uint8_t *page) {
     uint32_t h = (uint32_t)(((uintptr_t)page >> MEM_PAGE_SHIFT) * 2654435761u) >> 22;
     for (uint32_t j = 0; j < WA_PAGES; j++, h = (h + 1) & (WA_PAGES - 1)) {
-        if (g_wa_pg[h].page && g_wa_pg[h].page != page)
+        if (s_wa_pg[h].page && s_wa_pg[h].page != page)
             continue;
-        if (!g_wa_pg[h].page) {
-            g_wa_pg[h].page = page, g_wa_pg[h].region = r, g_wa_pg[h].pg = pg;
+        if (!s_wa_pg[h].page) {
+            s_wa_pg[h].page = page, s_wa_pg[h].region = r, s_wa_pg[h].pg = pg;
             for (jit_slot_t *s = g_by_host[jit_host_hash(page)]; s; s = s->next_host)
-                g_wa_pg[h].member |= s->host == page;
+                s_wa_pg[h].member |= s->host == page;
         }
-        g_wa_pg[h].n++;
-        g_wa_pg[h].from_jit += g_wa_src == 1;
+        s_wa_pg[h].n++;
+        s_wa_pg[h].from_jit += g_wa_src == 1;
         return;
     }
 }
 static int wa_page_cmp(const void *a, const void *b) {
-    uint32_t x = ((const typeof(g_wa_pg[0]) *)a)->n, y = ((const typeof(g_wa_pg[0]) *)b)->n;
+    uint32_t x = ((const typeof(s_wa_pg[0]) *)a)->n, y = ((const typeof(s_wa_pg[0]) *)b)->n;
     return x < y ? 1 : x > y ? -1 : 0;
 }
 static void wa_page_dump(void) {
-    qsort(g_wa_pg, WA_PAGES, sizeof g_wa_pg[0], wa_page_cmp);
+    qsort(s_wa_pg, WA_PAGES, sizeof s_wa_pg[0], wa_page_cmp);
     printf("hook calls by code page (region:offset, the RAM region's offset is the physical address):\n");
-    for (uint32_t j = 0; j < 30 && g_wa_pg[j].n; j++)
-        printf("  %d:%08x %10u calls, %10u from translated code, %s\n", g_wa_pg[j].region,
-               g_wa_pg[j].pg << MEM_PAGE_SHIFT, g_wa_pg[j].n, g_wa_pg[j].from_jit,
-               g_wa_pg[j].member ? "a member page" : "not translated");
+    for (uint32_t j = 0; j < 30 && s_wa_pg[j].n; j++)
+        printf("  %d:%08x %10u calls, %10u from translated code, %s\n", s_wa_pg[j].region,
+               s_wa_pg[j].pg << MEM_PAGE_SHIFT, s_wa_pg[j].n, s_wa_pg[j].from_jit,
+               s_wa_pg[j].member ? "a member page" : "not translated");
 }
 // Invalidating writes per million guest instructions since jit.trace = 11
 #define WA_TL 4096u
-static uint64_t g_wa_t0 = UINT64_MAX;
+static uint64_t s_wa_t0 = UINT64_MAX;
 static struct {
     uint32_t invals, lo, hi;
-} g_wa_tl[WA_TL];
+} s_wa_tl[WA_TL];
 
 static wa_ent_t *wa_find(wa_ent_t *t, uint32_t key) {
     uint32_t i = (key * 2654435761u) >> 16;
@@ -399,37 +399,37 @@ static void wa_pc(wa_ent_t *e, uint32_t pc) {
     e->pcn[lo]++;
 }
 static void wa_resolve(void) {
-    for (uint32_t i = 0; i < g_wa_npend; i++) {
-        if (LOAD_BE32(g_wa_pend[i].host) != g_wa_pend[i].before)
-            g_wa_pend[i].e->changed++;
+    for (uint32_t i = 0; i < s_wa_npend; i++) {
+        if (LOAD_BE32(s_wa_pend[i].host) != s_wa_pend[i].before)
+            s_wa_pend[i].e->changed++;
         else
-            g_wa_pend[i].e->same++;
+            s_wa_pend[i].e->same++;
     }
-    g_wa_npend = 0;
+    s_wa_npend = 0;
 }
 static void wa_note(uint32_t laddr, bool user, const uint8_t *word_host, bool inval, uint32_t len) {
-    if (!g_wa_words) {
-        g_wa_words = calloc(WA_SIZE, sizeof *g_wa_words);
-        g_wa_pcs = calloc(WA_SIZE, sizeof *g_wa_pcs);
-        if (!g_wa_words || !g_wa_pcs)
+    if (!s_wa_words) {
+        s_wa_words = calloc(WA_SIZE, sizeof *s_wa_words);
+        s_wa_pcs = calloc(WA_SIZE, sizeof *s_wa_pcs);
+        if (!s_wa_words || !s_wa_pcs)
             return;
     }
-    wa_ent_t *e = wa_find(g_wa_words, (laddr & ~3u) | (user ? 1u : 0u) | 2u);
+    wa_ent_t *e = wa_find(s_wa_words, (laddr & ~3u) | (user ? 1u : 0u) | 2u);
     if (!e)
         return;
     int src = len >= 8 ? 2 : g_wa_src ? 1 : 0;
     uint32_t pc = src == 0 && g_wa_p ? g_wa_p->pc - 4 : src == 1 ? 1u : 3u;
     if (inval) {
         uint64_t now = cpu_instr_count();
-        if (g_wa_t0 == UINT64_MAX)
-            g_wa_t0 = now;
-        uint64_t m = (now - g_wa_t0) / 1000000u;
+        if (s_wa_t0 == UINT64_MAX)
+            s_wa_t0 = now;
+        uint64_t m = (now - s_wa_t0) / 1000000u;
         if (m < WA_TL) {
-            if (!g_wa_tl[m].invals || laddr < g_wa_tl[m].lo)
-                g_wa_tl[m].lo = laddr;
-            if (laddr > g_wa_tl[m].hi)
-                g_wa_tl[m].hi = laddr;
-            g_wa_tl[m].invals++;
+            if (!s_wa_tl[m].invals || laddr < s_wa_tl[m].lo)
+                s_wa_tl[m].lo = laddr;
+            if (laddr > s_wa_tl[m].hi)
+                s_wa_tl[m].hi = laddr;
+            s_wa_tl[m].invals++;
         }
     }
     e->writes++;
@@ -437,18 +437,18 @@ static void wa_note(uint32_t laddr, bool user, const uint8_t *word_host, bool in
     e->src[src]++;
     e->host = word_host;
     wa_pc(e, pc);
-    wa_ent_t *w = wa_find(g_wa_pcs, pc | 2u);
+    wa_ent_t *w = wa_find(s_wa_pcs, pc | 2u);
     if (w) {
         w->writes++;
         w->invals += inval;
         w->src[src]++;
         wa_pc(w, laddr & ~3u);
     }
-    if (g_wa_npend < 64) {
-        g_wa_pend[g_wa_npend].e = e;
-        g_wa_pend[g_wa_npend].host = word_host;
-        g_wa_pend[g_wa_npend].before = LOAD_BE32(word_host);
-        g_wa_npend++;
+    if (s_wa_npend < 64) {
+        s_wa_pend[s_wa_npend].e = e;
+        s_wa_pend[s_wa_npend].host = word_host;
+        s_wa_pend[s_wa_npend].before = LOAD_BE32(word_host);
+        s_wa_npend++;
     }
 }
 static int wa_cmp(const void *a, const void *b) {
@@ -488,18 +488,18 @@ static void wa_snapshot(void) {
 
 static void wa_dump(void) {
     wa_resolve();
-    if (!g_wa_words)
+    if (!s_wa_words)
         return;
     printf("timeline (invalidating writes per million instructions, lowest and highest word):\n");
     for (uint32_t m = 0; m < WA_TL; m++)
-        if (g_wa_tl[m].invals)
-            printf("  t=%4uM %6u  %08x-%08x\n", m, g_wa_tl[m].invals, g_wa_tl[m].lo, g_wa_tl[m].hi);
+        if (s_wa_tl[m].invals)
+            printf("  t=%4uM %6u  %08x-%08x\n", m, s_wa_tl[m].invals, s_wa_tl[m].lo, s_wa_tl[m].hi);
     printf("jit writes: %llu hook calls, %llu bytes; lengths 1-4: %llu, 8-31: %llu, 32: %llu, >32: %llu\n",
-           (unsigned long long)g_wa_hooks, (unsigned long long)g_wa_hook_bytes, (unsigned long long)g_wa_len[0],
-           (unsigned long long)g_wa_len[1], (unsigned long long)g_wa_len[2], (unsigned long long)g_wa_len[3]);
+           (unsigned long long)s_wa_hooks, (unsigned long long)s_wa_hook_bytes, (unsigned long long)s_wa_len[0],
+           (unsigned long long)s_wa_len[1], (unsigned long long)s_wa_len[2], (unsigned long long)s_wa_len[3]);
     wa_page_dump();
     for (int t = 0; t < 2; t++) {
-        wa_ent_t *tab = t ? g_wa_pcs : g_wa_words;
+        wa_ent_t *tab = t ? s_wa_pcs : s_wa_words;
         qsort(tab, WA_SIZE, sizeof *tab, wa_cmp);
         uint64_t W = 0, I = 0, C = 0, S = 0, n = 0;
         for (uint32_t i = 0; i < WA_SIZE && tab[i].addr; i++)
@@ -577,9 +577,9 @@ static void wa_dump(void) {
 void jit_diag_written(const uint8_t *host, uint32_t len, int region, uint32_t pg, const uint8_t *page) {
     if (g_trace == 11) {
         wa_resolve();
-        g_wa_hooks++;
-        g_wa_hook_bytes += len;
-        g_wa_len[len <= 4 ? 0 : len < 32 ? 1 : len == 32 ? 2 : 3]++;
+        s_wa_hooks++;
+        s_wa_hook_bytes += len;
+        s_wa_len[len <= 4 ? 0 : len < 32 ? 1 : len == 32 ? 2 : 3]++;
         if (region >= 0)
             wa_page_note(region, pg, page);
     } else if (g_trace == 9) {
@@ -754,8 +754,8 @@ static value_t jit_attr_set(struct object *self, const member_t *m, value_t in) 
         ppc_jit_reset();
         return val_none();
     case JA_TRACE:
-        if (in.u == 3 && g_last_p) {
-            exit_hist_dump(g_last_p);
+        if (in.u == 3 && s_last_p) {
+            exit_hist_dump(s_last_p);
             return val_none();
         }
         if (in.u == 12) {
@@ -767,8 +767,8 @@ static value_t jit_attr_set(struct object *self, const member_t *m, value_t in) 
             return val_none();
         }
         if (in.u == 18) {
-            printf("jit fp check: %llu checked, %llu mismatches\n", (unsigned long long)g_fpchk.checks,
-                   (unsigned long long)g_fpchk.bad);
+            printf("jit fp check: %llu checked, %llu mismatches\n", (unsigned long long)s_fpchk.checks,
+                   (unsigned long long)s_fpchk.bad);
             return val_none();
         }
         if (in.u == 13) {

@@ -8,7 +8,7 @@ files.partmap("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso")
 -- opens -- the MacOS HFS volume and two UFS slices -- not the map, the
 -- driver, the free space or the swap slice (typed Apple_UNIX_SVR2 like the
 -- UFS ones, but holding none), which would list as folders that do not
--- open (E4-02).  They keep their map numbers.
+-- open.  They keep their map numbers.
 files.ls("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso")
 local names = {}
 for _, e in ipairs(files.list("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso")) do

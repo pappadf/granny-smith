@@ -1,15 +1,16 @@
-# Lisa Segment MMU — implementation notes
+# The Lisa segment MMU
 
-`src/core/memory/lisa_mmu.{c,h}` implements the Apple Lisa custom segment MMU,
-the first non-Motorola memory translator in the emulator. This document records
-the *implementation* decisions and the hardware facts verified against the
-rev-H boot ROM source; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §4–7 is the hardware reference of
+`src/core/memory/lisa_mmu.c` and `lisa_mmu.h` implement the Lisa's custom
+segment MMU, the emulator's one non-Motorola memory translator, with the
+Status Register, the control strobes and the I/O dispatch. Hardware facts
+verified against the rev-H boot ROM source are noted where the model
+depends on them; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §4–7 is the hardware reference of
 record at family level, and the dedicated device page
 [docs/reference/machines/lisa/mmu.md](../../../reference/machines/lisa/mmu.md)
 (§2 for the register file, §3 for translation/START, §4 for the software's
 use of it) carries the MMU end to end.
 
-## Where it plugs in
+## 1. Responsibilities & design
 
 The Lisa MMU is **not** the Motorola PMMU (`mmu.c`). Like every MMU kind it
 installs itself as the memory map's translation (`mem_translate_if_t`,
@@ -19,22 +20,32 @@ by context (`debug_view`), whether MacWorks runs (`mac_world`), and — the
 Lisa's alone — the **bus**: a `mem_bus_owner_t` whose read, write and three
 side-effect-free debug paths take every access the fast path misses. Each
 `memory.c` slow-path function begins with a predicted-not-taken
-`if (g_mem_bus) return g_mem_bus->...` delegate, and the flag
+delegate to the bus owner, and the flag
 `MEM_XLATE_NO_PREDECODE` keeps the 68000 on its switch core. For every
 Macintosh the map's translation owns no bus and the behaviour is unchanged.
-The module's own functions find the selected map's MMU through `g_lisa_mmu`,
-which the translation's `selected` hook keeps.
+The module's own functions find the selected map's MMU through a pointer the
+translation's `selected` hook keeps.
 
-**Page-size decision.** The hot-path SoA cache hard-codes
-`MEM_PAGE_SHIFT 12` (4 KB). Rather than parameterise it (approach A, which perturbs
-the tuned 68030/A-UX paths), the Lisa takes approach **B**: its SoA arrays are
-left empty, so every Lisa access misses the fast path and is fully translated in
-the slow-path delegate. A boot-ROM self-test is a few million instructions, so
-pure-slow-path is fine for bring-up; SoA fast-path filling (legal because a 4 KB
-logical page always lies within one 128 KB-aligned segment and maps to a
-contiguous physical run) is a later performance optimisation.
+**Page size.** The hot-path page cache hard-codes `MEM_PAGE_SHIFT 12`
+(4 KB) and the Lisa's pages are 512 bytes. Rather than parameterise the
+cache, which would perturb the tuned 68030 paths, the Lisa leaves its cache
+arrays empty: every Lisa access misses the fast path and is translated in the
+slow-path delegate (§7).
 
-## Translation model (verified against the ROM source)
+## 2. Key types & files
+
+| Name | What it is |
+|---|---|
+| `lisa_mmu.c` / `lisa_mmu.h` | the MMU, the strobes, the Status Register, the I/O dispatch |
+| `lisa_translate_if` | the map's translation (`mem_translate_if_t`) and bus owner (`mem_bus_owner_t`) |
+| `lisa_mmu_map_io` | a peripheral's physical I/O range |
+| `lisa_status_byte`, `lisa_mmu_set_clock` | the Status Register and its cycle source |
+| `lisa_logpoint_notify` | the memory-logpoint hook for the Lisa's accesses |
+| `lisa_mmu_debug_view_set`, `lisa_mmu_debug_read`, `lisa_mmu_debug_read_phys` | the debugger's views |
+
+## 3. Behaviour/algorithms
+
+### 3.1 Translation model
 
 24-bit logical address = `segment(23-17) | page(16-9) | byte(8-0)`; pages are
 512 bytes. Each of 128 segments × 4 contexts has a 12-bit **SOR** (origin
@@ -62,7 +73,7 @@ physical page number) and 12-bit **SLR** (bits 11-8 = access/space code, bits
 - `physical_page = (SOR + page) & 0xFFF` (high nibble forced to 0);
   `physical = (physical_page << 9) | byte`.
 
-### START / setup mode
+### 3.2 START / setup mode
 
 START is set at power-on. While START is set, **logical bit 14 is a switch**:
 
@@ -76,7 +87,7 @@ writes (`SETMMU`), then strobes **SETUP off** at the `START` label to enter
 "map land". Its runtime descriptor-write helper `WRTMMU` toggles SETUP on →
 write → off.
 
-### Contexts
+### 3.3 Contexts
 
 Active context = `(SEG2<<1)|SEG1` from the strobe latches. **Normal translation
 forces context 0 in supervisor mode**; **descriptor-RAM access uses the raw
@@ -84,7 +95,74 @@ latch context with no supervisor override** — proven by the ROM's `CONCHK`
 context test, which strobes `SEG1ON` and expects the descriptor regs to read
 back context-1's (unprogrammed) values, not context 0's.
 
-### The debugger's view of the contexts
+### 3.4 Control strobes ($00E000–$00E01E)
+
+Each is a *strobe*: any access (read or write, value ignored) toggles the latch.
+Decoded by `phys & 0x1E`:
+
+| addr | latch | addr | latch |
+| --- | --- | --- | --- |
+| `$E008` | SEG1 = 0 | `$E00A` | SEG1 = 1 |
+| `$E00C` | SEG2 = 0 | `$E00E` | SEG2 = 1 |
+| `$E010` | **START = 1** | `$E012` | **START = 0** |
+| `$E004` | DG2 = 0 | `$E006` | DG2 = 1 |
+| `$E014` | SFMSK = 0 | `$E016` | SFMSK = 1 |
+| `$E018` | VTMSK = 0 | `$E01A` | VTMSK = 1 |
+| `$E01C` | PAROFF | `$E01E` | PARON |
+
+START is set by `$E010` and cleared by `$E012` — the reverse of the other
+latches' polarity, as the boot ROM's `WRTMMU` uses them ([reference
+mmu.md](../../../reference/machines/lisa/mmu.md) §3.5, §5).
+
+### 3.5 Status, video and I/O
+
+- `$E800` Video Address Latch (write): holds A15-A20; framebuffer base =
+  `latch << 15`.
+- `$F800` Status Register (read): bit 2 = vertical retrace, modelled
+  cycle-accurately and **active-low** — `lisa_status_byte()` derives it from the
+  cycle counter (84896-cycle frame, 458-cycle retrace window; clock supplied by
+  `lisa_mmu_set_clock()`), with the `vertical` latch set on the retrace-window edge
+  and cleared during active scan **and by the VTIRDIS strobe (`$E018`)**. This
+  matches the real hardware the ROM's VIDTST expects (wait bit 2 = 0 → strobe
+  VTIRDIS → bit 2 = 1) and gives the OS a real-time retrace cadence
+  ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.4). The other
+  latched bits are active-low too: bit 0 (soft error, not modelled) reads 1;
+  bit 1 (hard error) reads 0 from a parity error until the PAROFF strobe; bit 3
+  (bus timeout) reads 0 from an empty-slot timeout until the Memory Error
+  Address latch is read. Bits 4-7 read 0.
+- `$F000` Memory Error Address latch (read): A6-A20 of the last parity
+  error's address in bits 1-15, bit 0 = 0 (a CPU access; 1 would be video).
+  Reading it resets a latched bus timeout.
+- Peripheral devices (VIA/SCC/floppy/Widget) register physical I/O ranges via
+  `lisa_mmu_map_io()`; unclaimed on-board I/O floats and reads all-ones, and
+  the empty expansion slots bus-error ([lisa.md](lisa.md) §3.2).
+
+### 3.6 Serial-number PROM ($FE8000)
+
+The PROM answers a read in special-I/O space (a segment whose SLR type is
+`1111`) with physical bit 15 set, outside START mode; the boot ROM reaches it
+in context 0, where segment 127 is special I/O. A context that maps the same
+logical address as memory reads its memory.
+`RDSERN` reads the machine serial bit-serially from `$FE8000` (sampling bit 15
+of each word over two 56-word blocks), finds a sync byte, extracts nibbles, and
+validates a decimal checksum. lisa_mmu emits a synthetic stream — an 8-bit sync
+at the start of each half, zero elsewhere — whose decoded all-zero nibbles make
+the checksum reduce to the four `$0F` sync nibbles (4×$0F = 60) cancelling the
+ROM's −60, i.e. 0 == 0. Faithful: a real engraved serial would only change the
+displayed/stored number, not the boot outcome.
+
+### 3.7 Parity-error NMI
+
+`PARTST` forces a wrong-parity write (DG2ON) then reads it back expecting a
+**level-7 NMI** + the Memory Error Address latch. lisa_mmu marks the
+written 64-byte granule (the latch's resolution) "bad" and, on a
+parity-detect read of it, latches the address, sets the hard-error status
+bit and asserts the level-7 NMI (a scheduled one-shot, since the level-IPL
+model would otherwise re-fire). Level 7 is non-maskable on the 68000: the
+CPU takes it on its edge even at mask 7 (`cpu_check_interrupt`:
+`ipl > mask || (ipl == 7 && nmi_edge)`).
+
+## 4. Object-model / shell surface
 
 Every debugger read goes through `lisa_resolve_traced`, which takes a
 `force_ctx` beside the privilege: −1 (`LISA_CTX_CPU`) is the hardware's
@@ -111,9 +189,8 @@ never raises the parity NMI, as a bus cycle would.
 **Breakpoints in an absent segment.** A process's code segment is loaded on
 demand: the first fetch from it takes a bus error, the operating system
 maps the segment and returns to the same PC. The debugger checks
-breakpoints before an instruction executes, so a breakpoint there used to
-report a hit before the fetch faulted. `check_breakpoints` (`debug.c`)
-now skips a PC whose translation fails in the context the CPU uses
+breakpoints before an instruction executes, so `check_breakpoints`
+(`debug.c`) skips a PC whose translation fails in the context the CPU uses
 (`pc_fetch_faults`); the breakpoint fires when the instruction really
 runs. The Lisa's MMU makes no instruction/data distinction, so the debug
 translation is exact for a fetch.
@@ -138,97 +215,22 @@ why, and a line-A word disassembles as `LINEA $Axxx`
 (`debug_mac_naming_active`, `mac_traps_data.c`). The same test decides
 `machine.debug.mac.os` on a Lisa, and with it whether the machine watch's Mac OS
 detectors (system error, `Ticks` frozen; `watch.c`) apply: under LOS and
-Xenix `$16A` and `$AF0` are ordinary memory, which those detectors used to
-report as a crashed guest.
+Xenix `$16A` and `$AF0` are ordinary memory.
 
-## Control strobes ($00E000-$00E01E)
+## 5. Checkpointing
 
-Each is a *strobe*: any access (read or write, value ignored) toggles the latch.
-Decoded by `phys & 0x1E`:
+The MMU's block is one field list (`LISA_MMU_CP_FIELDS`, shared by save, restore and the block's check): the SOR and SLR files of all four contexts, START and the segment latches, the video latch, the retrace state, the serial-PROM counter, the parity state (`bad_par_gran`, the error latch, `hard_error`), the bus-timeout flag and the pending NMI.
 
-| addr | latch | addr | latch |
-| --- | --- | --- | --- |
-| `$E008` | SEG1 = 0 | `$E00A` | SEG1 = 1 |
-| `$E00C` | SEG2 = 0 | `$E00E` | SEG2 = 1 |
-| `$E010` | **START = 1** | `$E012` | **START = 0** |
-| `$E004` | DG2 = 0 | `$E006` | DG2 = 1 |
-| `$E014` | SFMSK = 0 | `$E016` | SFMSK = 1 |
-| `$E018` | VTMSK = 0 | `$E01A` | VTMSK = 1 |
-| `$E01C` | PAROFF | `$E01E` | PARON |
+## 6. Testing
 
-START is set by `$E010` and cleared by `$E012` — the reverse of the other
-latches' polarity, as the boot ROM's `WRTMMU` uses them ([reference
-mmu.md](../../../reference/machines/lisa/mmu.md) §3.5, §5).
+`lisa-vidchk` (the retrace bit), `lisa-debugger` (the context views, breakpoints in absent segments), `suite-lisa` and the OS boot rows.
 
-## Status / video / I/O
+## 7. Known debts
 
-- `$E800` Video Address Latch (write): holds A15-A20; framebuffer base =
-  `latch << 15` (consumed by the display in Step 3).
-- `$F800` Status Register (read): bit 2 = vertical retrace, modelled
-  cycle-accurately and **active-low** — `lisa_status_byte()` derives it from the
-  cycle counter (84896-cycle frame, 458-cycle retrace window; clock supplied by
-  `lisa_mmu_set_clock()`), with the `vertical` latch set on the retrace-window edge
-  and cleared during active scan **and by the VTIRDIS strobe (`$E018`)**. This
-  matches the real hardware the ROM's VIDTST expects (wait bit 2 = 0 → strobe
-  VTIRDIS → bit 2 = 1) and gives the OS a real-time retrace cadence. (Earlier this
-  was an active-high per-read toggle — a hack that passed VIDTST but ran the OS
-  clock ~150× fast; see [reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.4.) The other
-  latched bits are active-low too: bit 0 (soft error, not modelled) reads 1;
-  bit 1 (hard error) reads 0 from a parity error until the PAROFF strobe; bit 3
-  (bus timeout) reads 0 from an empty-slot timeout until the Memory Error
-  Address latch is read. Bits 4-7 read 0.
-- `$F000` Memory Error Address latch (read): A6-A20 of the last parity
-  error's address in bits 1-15, bit 0 = 0 (a CPU access; 1 would be video).
-  Reading it resets a latched bus timeout.
-- Peripheral devices (VIA/SCC/floppy/Widget) register physical I/O ranges via
-  `lisa_mmu_map_io()`; unmapped I/O currently reads all-ones (a faithful
-  bus-error-on-absent-I/O refinement waits until the devices land).
+- Every Lisa access takes the slow path (§1). Filling the page cache would be legal — a 4 KB logical page always lies within one 128 KB-aligned segment and maps to a contiguous physical run — and is a performance optimisation not taken.
+- The soft-error status bit (bit 0) is not modelled.
 
-## Bring-up status
+## 8. See also
 
-The Lisa machine (`src/machines/lisa/lisa.c`: 68000 + RAM + 16 KB ROM + this MMU +
-the two 6522 VIAs) boots the rev-H boot ROM headlessly through: ROM checksum →
-MMU register R/W + address + context tests → `SETMMU` default map (RAM
-contiguous from 0, segment 126 → I/O, segment 127 → special-I/O) → START→map-land
-transition → memory sizing → preliminary memory test → **VIA timer self-test**
-(both VIAs, via the stride-2/stride-8 adapter), and reaches the **COPS POST**.
-
-With the COPS ([cops.c](cops.md)), video (Step 3), the SCC, the floppy
-controller ([lisa_fdc.c](fdc.md)), the **serial-number PROM**, and the
-**parity-error NMI** all modelled, the rev-H boot ROM **completes the entire
-power-on self-test and auto-boots**, reading the inserted floppy. The chain of
-gates cleared along the way: video self-test (`VIDTST`, frame-accurate retrace
-bit) → serial number (`RDSERN`, the `$FE8000` bit-serial PROM emitter, §serial
-below) → parity (`PARTST`, needs a level-7 NMI — see the CPU fix below) → SCC
-RS-232 loopback → COPS clock read.
-
-### Serial-number PROM ($FE8000)
-
-The PROM answers a read in special-I/O space (a segment whose SLR type is
-`1111`) with physical bit 15 set, outside START mode; the boot ROM reaches it
-in context 0, where segment 127 is special I/O. A context that maps the same
-logical address as memory reads its memory.
-`RDSERN` reads the machine serial bit-serially from `$FE8000` (sampling bit 15
-of each word over two 56-word blocks), finds a sync byte, extracts nibbles, and
-validates a decimal checksum. lisa_mmu emits a synthetic stream — an 8-bit sync
-at the start of each half, zero elsewhere — whose decoded all-zero nibbles make
-the checksum reduce to the four `$0F` sync nibbles (4×$0F = 60) cancelling the
-ROM's −60, i.e. 0 == 0. Faithful: a real engraved serial would only change the
-displayed/stored number, not the boot outcome.
-
-### Parity-error NMI + a CPU fix
-
-`PARTST` forces a wrong-parity write (DG2ON) then reads it back expecting a
-**level-7 NMI** + the Memory Error Address latch. lisa_mmu marks the
-written 64-byte granule (the latch's resolution) "bad" and, on a
-parity-detect read of it, latches the address, sets the hard-error status
-bit and asserts the level-7 NMI (a scheduled one-shot, since the level-IPL
-model would otherwise re-fire). This surfaced a genuine CPU bug:
-`cpu_check_interrupt` used `ipl > mask`, which blocks level 7 at mask 7 — but
-**level 7 is non-maskable** on the 68000. Fixed to `ipl > mask || (ipl == 7 && nmi_edge)` — level 7 is taken on its edge
-(regression-clean across the Mac machines).
-
-**The last gate — the boot block's sector tag — has since been cleared:** the
-image layer loads the DiskCopy 4.2 tag section and the controller fills the
-header buffer with the real sector tag, so the ROM auto-boots the inserted
-floppy; see [fdc.md](fdc.md).
+- [lisa.md](lisa.md)
+- [core/memory/memory.md](../../core/memory/memory.md) — the translation and bus-owner interfaces

@@ -6,10 +6,10 @@ queued and fired, and how the various counters stay consistent with each other.
 
 The source lives in [src/core/scheduler/scheduler.c](../../../../src/core/scheduler/scheduler.c) and
 [src/core/scheduler/scheduler.h](../../../../src/core/scheduler/scheduler.h); the adaptive speed
-governor (§2.3) is its own module,
+governor (§3.1.3) is its own module,
 [governor.c](../../../../src/core/scheduler/governor.c) /
 [governor.h](../../../../src/core/scheduler/governor.h), which the scheduler embeds and
-feeds; the host's pacing setting (§10) and the root `pacing` node are
+feeds; the host's pacing setting (§3.8) and the root `pacing` node are
 [pacing.c](../../../../src/core/scheduler/pacing.c); the private state shared with
 those and the object-model glue
 ([scheduler_class.c](../../../../src/core/scheduler/scheduler_class.c): the
@@ -18,7 +18,7 @@ those and the object-model glue
 
 ---
 
-## 1. Introduction
+## 1. Responsibilities & design
 
 The scheduler is the heartbeat of the emulator. It has four jobs:
 
@@ -32,7 +32,7 @@ The scheduler is the heartbeat of the emulator. It has four jobs:
 4. **Pace execution to the platform's needs.** The WASM target advances guest time at
    the host's render rhythm so the emulated Mac feels real (~60 VBL/s of host time);
    the headless target ignores host time entirely and runs as fast as possible with
-   VBLs scheduled as ordinary cycle-driven events. See §10.
+   VBLs scheduled as ordinary cycle-driven events. See §3.8.
 
 ### 1.1 Mental model in one picture
 
@@ -61,12 +61,12 @@ These are myths that repeatedly show up in discussions of the scheduler. Every o
   `min(remaining_budget, cycles_to_next_event)`. If an event is 37 cycles away, the
   sprint executes roughly 37/CPI instructions and stops *at* the event. Events fire at
   the exact cycle they were scheduled for, up to a bounded "instruction atomicity
-  overshoot" of at most `CPI - 1` cycles (see §8).
+  overshoot" of at most `CPI - 1` cycles (see §3.6).
 
 - **"Interrupts have to wait until the current sprint naturally ends before the CPU
   sees them."**
   No. When a device changes the IRQ line it calls `cpu_reschedule()`, which sets
-  `sprint_burndown = 0` (see §4.3). The CPU decoder's inner loop
+  `sprint_burndown = 0` (see §3.2.3). The CPU decoder's inner loop
   (`while (*instructions > 0)`) exits at the next instruction boundary, the sprint
   finalizes, and the next iteration of the sprint loop calls `cpu_run_sprint` again —
   whose prologue runs `cpu_check_interrupt` and takes the exception
@@ -76,7 +76,7 @@ These are myths that repeatedly show up in discussions of the scheduler. Every o
   line change cuts the current sprint short.
 
   What is true: the CPU never takes an interrupt *mid-instruction*. Instruction
-  atomicity still holds (§8). The 68000 itself samples IPL lines at instruction
+  atomicity still holds (§3.6). The 68000 itself samples IPL lines at instruction
   boundaries, so this matches real hardware.
 
 - **"`cpu_cycles` is continuously updated as the CPU executes."**
@@ -88,15 +88,15 @@ These are myths that repeatedly show up in discussions of the scheduler. Every o
 - **"A sprint always executes the full number of instructions it was set up with."**
   Usually yes, but an I/O access with bus wait states may deduct phantom instructions
   from `sprint_burndown` mid-flight, ending the sprint early. This is how the emulator
-  keeps cycle accounting honest across slow I/O (see §6.2). An exception, a `STOP` or
+  keeps cycle accounting honest across slow I/O (see §3.4.2). An exception, a `STOP` or
   a trace step ends a sprint early too, and then the slots it did not run are handed
-  back, not spent (§6.4).
+  back, not spent (§3.4.4).
 
 - **"Adding an event that does nothing cannot change what the guest does."**
   True, and it must stay true: a sprint split at an extra event boundary has to land
   on exactly the same guest state as the unsplit one. Every way of ending a sprint
-  early therefore goes through `memory_end_sprint()` (§6.4) and every stall that
-  outlasts its sprint is carried (§6.2). When either rule was broken, A/UX's
+  early therefore goes through `memory_end_sprint()` (§3.4.4) and every stall that
+  outlasts its sprint is carried (§3.4.2). When either rule was broken, A/UX's
   instruction count on a IIci moved by 25% with the presence of a no-op 11 ms event.
 
 - **"Switching scheduler mode (paced/turbo) changes what the guest executes."**
@@ -104,17 +104,83 @@ These are myths that repeatedly show up in discussions of the scheduler. Every o
   batches, never how many instructions a frame-unit contains. CPI is a per-machine
   constant independent of the mode, so `cpu_cycles`, the instruction count, and the
   guest's execution sequence are identical in both modes (and on both targets) for a
-  given frame-unit count — see §9. The **`accelerated`** mode is the deliberate
+  given frame-unit count — see §3.7. The **`accelerated`** mode is the deliberate
   exception: it lowers the *effective* CPI so a frame-unit retires more instructions
-  (§2.2), which is guest-visible by design — and why it is excluded from budget-pinned
-  tests (§10.4). The other exception is a browser host that cannot emulate one
+  (§3.1.2), which is guest-visible by design — and why it is excluded from budget-pinned
+  tests (§3.8.4). The other exception is a browser host that cannot emulate one
   frame-unit per VBL period: there the speed governor *raises* the effective CPI, in
   paced and accelerated alike, so the frame-units stay on real time with fewer
-  instructions each (§2.3). `machine.scheduler.min_speed = 1` turns that off.
+  instructions each (§3.1.3). `machine.scheduler.min_speed = 1` turns that off.
 
 ---
 
-## 2. Time base: cycles are ground truth
+## 2. Key types & files
+
+### 2.1 The scheduler struct
+
+The entire scheduler state is encapsulated in one struct, opaque outside the scheduler
+([scheduler_internal.h](../../../../src/core/scheduler/scheduler_internal.h)). Its
+guest-visible plain data is a nested `struct scheduler_saved saved` — the block a
+checkpoint writes and reads as a unit (§5). The fields that matter for timing:
+
+```c
+struct scheduler {
+    struct scheduler_saved saved;    // checkpointed: cpu_cycles, cpi,
+                                     //   io_penalty_remainder, io_stall_slots,
+                                     //   frame_cycles_left, total_instructions
+    uint32_t frequency;              // CPU clock in Hz
+    host_pacing_t pacing;            // The host's pacing it runs under (mode, speed; not checkpointed)
+    governor_t governor;             // The adaptive speed governor's live state (§3.1.3; not checkpointed)
+
+    uint32_t cpi_eff_x256;           // Effective CPI, x256 (derived; not checkpointed)
+    uint32_t cycle_frac_x256;        // Sub-cycle sprint remainder (transient)
+
+    // saved.cpu_cycles: authoritative "now" at last sprint boundary
+    // saved.total_instructions: instructions retired through last sprint boundary
+    uint32_t sprint_total;           // Instructions planned for the current sprint
+    uint32_t sprint_burndown;        // Instructions still to execute in this sprint
+
+    event_t *cpu_events;             // Priority queue, sorted by timestamp
+
+    // ...host-timing, checkpointing, and event-type registry elided...
+};
+```
+
+The four bookkeeping counters — `cpu_cycles`, `total_instructions`, `sprint_total`,
+`sprint_burndown` — together describe the exact state of emulated time. §3.2 explains how
+they work in detail.
+
+### 2.2 Events
+
+An event is a pending firing of an event type at an absolute cycle timestamp
+([scheduler_internal.h](../../../../src/core/scheduler/scheduler_internal.h)):
+
+```c
+struct event {
+    event_t *next;                   // Linked-list pointer (singly linked)
+    uint64_t timestamp;              // Absolute cycle count when event should fire
+    struct event_type *type;         // dispatched as type->callback(type->source, data)
+    uint64_t data;                   // Opaque payload passed to callback
+    uint64_t interval_cycles;        // A periodic's interval (§3.3.2)
+    bool periodic;
+};
+
+struct event_type {                  // what scheduler_new_event_type registers (§3.3)
+    void *source;                    // Opaque owner pointer (e.g. the VIA)
+    char event_name[64];
+    event_callback_t callback;       // void (*)(void *source, uint64_t data)
+    bool saved;                      // a checkpoint carries its pending events (§5.1)
+};
+```
+
+The event queue `s->cpu_events` is a singly-linked list kept in **non-decreasing
+timestamp order**. The head is the next event to fire.
+
+---
+
+## 3. Behaviour
+
+### 3.1 Time base: cycles are ground truth
 
 All timing in the emulator is ultimately measured in **CPU cycles** of the emulated
 68000/68030. The clock frequency is per-machine (Mac Plus: 7,833,600 Hz; SE/30:
@@ -131,7 +197,7 @@ Cycles are the source of truth. Instruction counts are derived from cycles using
 per-machine cycles-per-instruction (CPI) constant, and they are *not* cycle-perfect —
 the emulator models "average" CPI, not per-opcode cycle timings.
 
-### 2.1 Cycles-per-instruction (CPI)
+#### 3.1.1 Cycles-per-instruction (CPI)
 
 CPI is **one constant per machine**, a construction parameter of the scheduler
 (`scheduler_params_t.cpi`, which the family's `children()` gives it and its
@@ -153,15 +219,9 @@ timeline from that point on, so it is a tuning tool only.
 
 **Key consequence:** because CPI is constant, the guest's execution sequence is a pure
 function of the frame-unit count — in every pacing mode and on both targets. This is
-the **one guest timeline** property (§9, §10.4).
+the **one guest timeline** property (§3.7, §3.8.4).
 
-> **History.** Before the two-mode change, CPI depended on the
-> scheduler mode (`cpi_hw` = 12 in `hw_accuracy`, `cpi_fast` = 4 elsewhere), which made
-> the cycles↔instructions relationship piecewise and mode switches guest-visible. On
-> the Plus this also meant the default mode emulated a ~3× overclocked 68000; the Plus
-> constant is now the calibrated CPI 10.
-
-### 2.2 Effective CPI and the accelerated mode
+#### 3.1.2 Effective CPI and the accelerated mode
 
 The `accelerated` mode re-introduces a *faster-than-authentic* CPU as an
 **explicit, opt-in mode** — the "CPU accelerator card" model: the machine keeps its real-time timebase
@@ -171,7 +231,7 @@ The mechanism is a **fractional effective CPI** (`cpi_eff_x256`, x256 fixed poin
 derived as `authentic_cpi / speed` and used by all sprint sizing and cycle
 accounting. The authentic CPI is the anchor: accelerated mode tunes *below* it
 (faster), and the governor tunes *above* it (slower, down to `machine.scheduler.min_speed`)
-when the host falls behind — the same mechanism in the other direction (§2.3). Why
+when the host falls behind — the same mechanism in the other direction (§3.1.3). Why
 tune CPI instead of `frequency`: every cycle-derived peripheral clock (VIA φ2 =
 `cpu_cycles / freq_factor`, the Plus's 352-cycle sound scan, the SCC cycle fallback)
 divides the **raw cycle count** by a fixed divisor. Holding the cycle rate constant
@@ -197,7 +257,7 @@ checkpointed. They reach a machine only as the argument of its run step
 state are transient and re-derived/cleared on restore and whenever the pacing or the
 CPI changes.
 
-### 2.3 The adaptive governor (speed = auto)
+#### 3.1.3 The adaptive governor (speed = auto)
 
 With `machine.scheduler.speed = 0`, a closed-loop governor picks the highest speed the
 host can sustain *without missing the real-time deadline* — overrunning it stalls
@@ -216,7 +276,7 @@ executed frame-units, it:
    EWMA (α = 0.35 rising, 0.25 falling) so pressure registers quickly.
 2. **AIMD on a quantized ladder** (eighths below 1×: 0.25×, 0.375×, 0.5×, 0.625×,
    0.75×, 0.875×; then 1×, 1.5×, 2×, 3×, 4×, 6×, 8× — every value exact in x256).
-   **Down** once the host is *behind real time*: the paced accumulator (§10.3)
+   **Down** once the host is *behind real time*: the paced accumulator (§3.8.3)
    hit its 4-frame burst cap and still had a further whole frame-unit owed after
    the burst (its debt is growing, not held) — on three consecutive governor
    ticks or for 0.25 s of consecutive host time (whichever comes first), and only
@@ -267,7 +327,7 @@ executed frame-units, it:
 Below 1× the governor is what keeps a host that cannot emulate a whole frame-unit
 per VBL period on the real-time clock: fewer instructions per frame-unit, the
 frame-units themselves — VBL, VIA, sound, the clock — on time. The guest sees a
-slower Mac, not a slow-motion one. Without it the paced accumulator (§10.3) pins at
+slower Mac, not a slow-motion one. Without it the paced accumulator (§3.8.3) pins at
 its 4-frame cap and every tick runs four frames back to back: at 1.2× the real cost
 the screen updates about 12 times a second and audio underruns continuously.
 The cue is the accumulator rather than the utilization estimate because the
@@ -308,7 +368,7 @@ being behind counts only while the frame loop's own cost is a real share (above
 half) of the budget. A 10 Hz host with a cheap frame loop sits on the cap forever
 and is never slowed.
 
-**Audio feedback** (§11.3): `platform_audio_ring_fill()` reports the host ring's
+**Audio feedback** (§5.3): `platform_audio_ring_fill()` reports the host ring's
 fill fraction against its target depth, or `< 0` where the signal doesn't exist —
 headless, or audio idle. On wasm the worklet publishes periodic fill reports in the
 ring header, which the emulator thread reads atomically — no round trips. The
@@ -326,75 +386,11 @@ guest's boot-time calibration).
 
 ---
 
-## 3. Core data structures
-
-### 3.1 The scheduler struct
-
-The entire scheduler state is encapsulated in one struct, opaque outside the scheduler
-([scheduler_internal.h](../../../../src/core/scheduler/scheduler_internal.h)). Its
-guest-visible plain data is a nested `struct scheduler_saved saved` — the block a
-checkpoint writes and reads as a unit (§11). The fields that matter for timing:
-
-```c
-struct scheduler {
-    struct scheduler_saved saved;    // checkpointed: cpu_cycles, cpi,
-                                     //   io_penalty_remainder, io_stall_slots,
-                                     //   frame_cycles_left, total_instructions
-    uint32_t frequency;              // CPU clock in Hz
-    host_pacing_t pacing;            // The host's pacing it runs under (mode, speed; not checkpointed)
-    governor_t governor;             // The adaptive speed governor's live state (§2.3; not checkpointed)
-
-    uint32_t cpi_eff_x256;           // Effective CPI, x256 (derived; not checkpointed)
-    uint32_t cycle_frac_x256;        // Sub-cycle sprint remainder (transient)
-
-    // saved.cpu_cycles: authoritative "now" at last sprint boundary
-    // saved.total_instructions: instructions retired through last sprint boundary
-    uint32_t sprint_total;           // Instructions planned for the current sprint
-    uint32_t sprint_burndown;        // Instructions still to execute in this sprint
-
-    event_t *cpu_events;             // Priority queue, sorted by timestamp
-
-    // ...host-timing, checkpointing, and event-type registry elided...
-};
-```
-
-The four bookkeeping counters — `cpu_cycles`, `total_instructions`, `sprint_total`,
-`sprint_burndown` — together describe the exact state of emulated time. §4 explains how
-they work in detail.
-
-### 3.2 Events
-
-An event is a pending firing of an event type at an absolute cycle timestamp
-([scheduler_internal.h](../../../../src/core/scheduler/scheduler_internal.h)):
-
-```c
-struct event {
-    event_t *next;                   // Linked-list pointer (singly linked)
-    uint64_t timestamp;              // Absolute cycle count when event should fire
-    struct event_type *type;         // dispatched as type->callback(type->source, data)
-    uint64_t data;                   // Opaque payload passed to callback
-    uint64_t interval_cycles;        // A periodic's interval (§5.2)
-    bool periodic;
-};
-
-struct event_type {                  // what scheduler_new_event_type registers (§5)
-    void *source;                    // Opaque owner pointer (e.g. the VIA)
-    char event_name[64];
-    event_callback_t callback;       // void (*)(void *source, uint64_t data)
-    bool saved;                      // a checkpoint carries its pending events (§11.1)
-};
-```
-
-The event queue `s->cpu_events` is a singly-linked list kept in **non-decreasing
-timestamp order**. The head is the next event to fire.
-
----
-
-## 4. Cycle and instruction bookkeeping — in detail
+### 3.2 Cycle and instruction bookkeeping — in detail
 
 This is the most misunderstood part of the scheduler. Read it carefully.
 
-### 4.1 The four counters
+#### 3.2.1 The four counters
 
 | Field                 | Meaning                                                              | Updated when                               |
 |-----------------------|----------------------------------------------------------------------|--------------------------------------------|
@@ -406,7 +402,7 @@ This is the most misunderstood part of the scheduler. Read it carefully.
 Between sprints, `sprint_total == sprint_burndown == 0`. During a sprint,
 `0 ≤ sprint_burndown ≤ sprint_total`.
 
-### 4.2 Deriving "live" now from the counters
+#### 3.2.2 Deriving "live" now from the counters
 
 `s->cpu_cycles` is deliberately stale during a sprint. When code elsewhere in the
 emulator asks for the current cycle or instruction count, the scheduler computes the
@@ -447,7 +443,7 @@ unrun slots out the same way.
 `total_instructions`, or the event queue. Reconciliation happens only when it actually
 matters (sprint end, mid-sprint event scheduling, IRQ line change).
 
-### 4.3 Reconciling the sprint counters
+#### 3.2.3 Reconciling the sprint counters
 
 When something mid-sprint needs a stable view of the counters (scheduling a new event,
 reacting to an IRQ line change), the scheduler **reconciles** without actually ending
@@ -483,7 +479,7 @@ reconcile does not help (the executed slots stay in the product). Every path tha
 changes them — machine build, restore, the pacing setters, the governor — runs between
 frames, and `scheduler_update_cpi_eff` asserts that no sprint is in flight.
 
-### 4.4 Worked example
+#### 3.2.4 Worked example
 
 Assume a machine with CPI=4 (any pacing mode — CPI doesn't depend on it). The
 scheduler finished its last sprint at cycle 1,000 having retired 250 instructions.
@@ -533,7 +529,7 @@ planned.
 
 ---
 
-## 5. Scheduling an event
+### 3.3 Scheduling an event
 
 ```c
 sched_event_t ev = scheduler_new_event_type(scheduler, source, "name", callback); // in construct
@@ -545,7 +541,7 @@ callback); registration returns a handle (`sched_event_t`) that the owner keeps
 in its state.  Posting, cancelling and asking whether an event is pending all
 take the handle, so none of them searches the type table.  Exactly one of `cycles` or `ns` must be non-zero
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)); a delay in `ns` is converted to
-cycles at the machine frequency (§2), a sub-cycle delay rounding up to one cycle. The pipeline
+cycles at the machine frequency (§3.1), a sub-cycle delay rounding up to one cycle. The pipeline
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c), `scheduler_new_cpu_event_ex`):
 
 1. **Invariant check** (`CHECK_INVARIANTS(s)`) and queue integrity check
@@ -563,7 +559,7 @@ cycles at the machine frequency (§2), a sub-cycle delay rounding up to one cycl
 Because `now` is computed *after* `reconcile_sprint`, the new event is always placed
 relative to an accurate baseline — not to the stale `s->cpu_cycles`.
 
-### 5.1 Event removal
+#### 3.3.1 Event removal
 
 - `remove_event(s, ev)` — remove every pending event of type `ev`.
 - `remove_event_by_data(s, ev, data)` — as above but also match `data`.
@@ -573,7 +569,7 @@ relative to an accurate baseline — not to the stale `s->cpu_cycles`.
 Both remove variants share one body and walk the full list; removing an event is `O(n)`,
 and so is `has_event` — deliberately, since the queue is a handful of entries deep.
 
-### 5.2 Periodic events
+#### 3.3.2 Periodic events
 
 `scheduler_new_cpu_event` takes an optional sixth argument, `periodic`: the event
 then re-arms itself inside the scheduler at `timestamp + interval` (the interval it
@@ -588,7 +584,7 @@ was armed with, in cycles) until something cancels it. Two details are load-bear
 
 A checkpoint carries the interval and the flag, so a restored periodic keeps firing.
 
-### 5.3 Re-arming from the deadline
+#### 3.3.3 Re-arming from the deadline
 
 An event fires when the sprint that reaches it ends, up to one instruction late,
 and `scheduler_new_cpu_event` dates a new event from that overshot "now".  A
@@ -605,7 +601,7 @@ remainder carried in the chip) do; every other device re-arms from "now".
 
 ---
 
-## 6. Running the CPU: the sprint loop
+### 3.4 Running the CPU: the sprint loop
 
 The main execution path is
 `scheduler_run_instructions` ([scheduler.c](../../../../src/core/scheduler/scheduler.c)). At a high level:
@@ -646,7 +642,7 @@ while (remaining_cycles > 0) {
 
     // 5. Debugger probe (breakpoints, logpoints, watchpoints) -- after step 4,
     //    so a breakpoint stop never leaves an overdue event queued (#419).
-    //    Skipped when the sprint ran nothing (owed stall slots took it, §6.2)
+    //    Skipped when the sprint ran nothing (owed stall slots took it, §3.4.2)
     //    and the PC did not move: the instruction there was probed already (#476).
     //    Without single-step (on 68K, memory logpoints and watchpoints run in
     //    full sprints), a watchpoint that fired and ended the sprint stops here.
@@ -655,17 +651,17 @@ while (remaining_cycles > 0) {
 }
 ```
 
-### 6.1 How sprint length is chosen so events fire on time
+#### 3.4.1 How sprint length is chosen so events fire on time
 
 Look at step 1 carefully: `cycles_to_execute` is **clamped** to the gap between the
 current `cpu_cycles` and the timestamp of the head event. The sprint will not execute
-past the next event — unless instruction atomicity forces it (§8).
+past the next event — unless instruction atomicity forces it (§3.6).
 
 This is the mechanism that guarantees precise event timing. Sprints are **shaped around
 events**, not the other way around. A long "max-speed" burst of instructions still gets
 chopped into short sprints if events are dense on the queue.
 
-### 6.2 I/O penalties shorten sprints mid-flight
+#### 3.4.2 I/O penalties shorten sprints mid-flight
 
 Some memory accesses (slow I/O, bus stalls on SE/30 PDS) cost more than CPI cycles.
 Rather than lie about this, the emulator converts the surplus cycles into **phantom
@@ -705,7 +701,7 @@ its sprint-time alias: copied in at sprint start, copied back at sprint end. Out
 sprint (an inspection access dispatching into a device handler) `memory_io_penalty`
 returns early and never touches timing.
 
-### 6.3 IRQs cut the current sprint short
+#### 3.4.3 IRQs cut the current sprint short
 
 IRQ lines are raised by devices at arbitrary points (VIA timer expiry, SCC RX ready,
 etc.), usually from inside an event callback. The code path is:
@@ -742,7 +738,7 @@ The same mechanism is what `scheduler_stop()` uses
 and calls `reconcile_sprint` to cut the sprint short at the next boundary so the outer
 `while (remaining_cycles > 0)` loop can exit promptly.
 
-### 6.4 Ending a sprint early: `memory_end_sprint()`
+#### 3.4.4 Ending a sprint early: `memory_end_sprint()`
 
 Some instructions end the sprint at their own boundary rather than at the planned end:
 an exception the memory system raises (a page fault, a bus error — `memory_signal_bus_error`
@@ -758,7 +754,7 @@ static inline void memory_end_sprint(uint32_t *instructions) {
 
 and the finalizer takes those slots off the sprint: `executed_slots = sprint_total -
 unrun`. Neither the clock nor `total_instructions` advances for them. A CPU that is
-still stopped then sleeps to the next event on the idle path (§6), which advances time
+still stopped then sleeps to the next event on the idle path (§3.4), which advances time
 without counting instructions — or, with nothing queued at all, sleeps out the run's
 budget, so the frame completes and the next one pulses the VBL that wakes it (ending
 the run instead left the frame open and the machine standing still while reporting
@@ -775,7 +771,7 @@ the guest could see was what kept those freezes short.
 
 ---
 
-## 7. Event firing and callback semantics
+### 3.5 Event firing and callback semantics
 
 After sprint finalization, `process_event_queue(&queue, cpu_cycles)` drains every event
 with `timestamp <= cpu_cycles`:
@@ -794,7 +790,7 @@ A few important properties:
 
 - **Multiple events may fire in a single call** if their timestamps are all `<=
   cpu_cycles`. This happens naturally when two events are scheduled at the same tick,
-  or when the sprint overshot both (§8).
+  or when the sprint overshot both (§3.6).
 - **Callbacks may schedule new events.** Those new events are inserted into the queue
   via `scheduler_new_cpu_event`, which goes through the full reconcile → insert path.
   Because the new event gets `timestamp = current_cpu_cycles(s) + cycles`, it is always
@@ -805,13 +801,13 @@ A few important properties:
 
 ---
 
-## 8. Instruction atomicity and the overshoot bound
+### 3.6 Instruction atomicity and the overshoot bound
 
 The CPU decoder cannot stop mid-instruction: once it has started decoding, it runs the
 instruction to completion. This is the *only* source of timing imprecision in the
 scheduler.
 
-### 8.1 The overshoot scenario
+#### 3.6.1 The overshoot scenario
 
 Consider an event scheduled at timestamp `T` while `cpu_cycles = T - N`:
 
@@ -830,9 +826,9 @@ Worked example with `CPI = 12` (the scheduler default):
 
 **Maximum overshoot is one instruction, `CPI - 1` cycles**, which at 12 CPI is ~1.5 µs
 of emulated time. The CPI that counts is the *effective* one when the governor has
-raised it above the authentic (§2.3): `max_overshoot_cycles` is the larger of the two.
+raised it above the authentic (§3.1.3): `max_overshoot_cycles` is the larger of the two.
 
-### 8.2 Relaxed invariant
+#### 3.6.2 Relaxed invariant
 
 The strict invariant "every queued event has `timestamp >= cpu_cycles`" is therefore
 relaxed to:
@@ -851,7 +847,7 @@ periodic re-arm queued there, so the sprint loop asserts `timestamp >= cpu_cycle
 it. The sprint itself is checked against its plan: it never runs more slots than
 `instr_to_exec`.
 
-### 8.3 Mitigations when overshoot matters
+#### 3.6.3 Mitigations when overshoot matters
 
 If a device needs tighter-than-CPI timing (e.g., an SCC shift register), the common
 patterns are:
@@ -862,10 +858,10 @@ patterns are:
 
 ---
 
-## 9. Mode switching and the CPI invariant
+### 3.7 Mode switching and the CPI invariant
 
 Between `paced` and `unthrottled`, `scheduler_apply_pacing` touches **only pacing state**
-(it resets the wall-clock estimators, §10.3); CPI never changes with the mode. As long
+(it resets the wall-clock estimators, §3.8.3); CPI never changes with the mode. As long
 as the machine never enters `accelerated`, the governor never slows it (`min_speed =
 1`, or a host that keeps up) and the `machine.scheduler.cpi` debug override is untouched, the
 linear relationship
@@ -889,12 +885,12 @@ use cycles (or `scheduler_time_ns`); instruction counts are a derived, display-l
 view.
 
 **Checkpoint restore:** `total_instructions` is in the scheduler's saved block
-(§11), so a restore carries the machine's own count rather than estimating it from
+(§5), so a restore carries the machine's own count rather than estimating it from
 `cpu_cycles / cpi`, which time spent accelerated would skew.
 
 ---
 
-## 10. VBL injection and per-target pacing
+### 3.8 VBL injection and per-target pacing
 
 Both targets run the **same execution model**, built from one atomic step — the *VBL
 frame-unit*. They differ only in **pacing**: how fast the run loop issues frame-units.
@@ -904,7 +900,7 @@ frame-unit*. They differ only in **pacing**: how fast the run loop issues frame-
 | Headless | Reproducibility — same budget ⇒ identical output  | As fast as the host allows (unthrottled) | pump / REPL loop, one frame-unit per iteration |
 | WASM     | Real-time playback synced to the browser's render | Host-clock-driven                     | `scheduler_main_loop` per `requestAnimationFrame` |
 
-### 10.1 The VBL frame-unit
+#### 3.8.1 The VBL frame-unit
 
 `scheduler_run_frame(s, pacing)`
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)) is the atomic step, run under
@@ -927,7 +923,7 @@ This is the sense in which **VBLs define frames** (see "Common misconceptions"):
 loop drives VBLs, and the emulated time between two VBLs is one frame. Every target
 sees this identical sequence; only the wall-clock spacing between iterations differs.
 
-### 10.2 Headless: unthrottled, one frame-unit at a time
+#### 3.8.2 Headless: unthrottled, one frame-unit at a time
 
 Headless does not arm any VBL event. Its run loops
 ([headless_main.c](../../../../src/platform/headless/headless_main.c)) call
@@ -941,15 +937,15 @@ Headless does not arm any VBL event. Its run loops
   `machine.scheduler.run` with no budget holds the statement until the machine stops.
 
 An instruction-budget `machine.scheduler.run N` schedules a `run_stop_event`; the inner
-`scheduler_run_instructions` inside a frame-unit clamps to it (§6.1), so the budget stops mid-frame
+`scheduler_run_instructions` inside a frame-unit clamps to it (§3.4.1), so the budget stops mid-frame
 at exactly `N` instructions; the job that issued it is held until that mode ends
-(§10.5). `machine.scheduler.run` with no argument runs until a breakpoint, `machine.scheduler.stop`,
+(§3.8.5). `machine.scheduler.run` with no argument runs until a breakpoint, `machine.scheduler.stop`,
 a client's stop or its disconnect; a headless script waits for that (its next
 statement sees the stopped machine), the browser's terminal does not.
 
 No `host_time_ms()` value ever feeds guest execution on the headless path.
 
-### 10.3 WASM: host-clock-driven pacing
+#### 3.8.3 WASM: host-clock-driven pacing
 
 `scheduler_main_loop(config, now_msecs, pacing)` is called once per `requestAnimationFrame`
 ([em_main.c](../../../../src/platform/wasm/em_main.c)). It maps the elapsed host time onto a
@@ -967,14 +963,14 @@ whole number of frame-units and runs that many via `scheduler_run_frame()`:
   *ticks* are slow the accumulator saturates and the emulator simply lags real time
   by a bounded amount; under a host whose *frames* are slow (one frame-unit costs
   more than a VBL period) the governor slows the guest CPU until they fit again
-  (§2.3), so the accumulator stays near zero instead of sitting on the cap.
+  (§3.1.3), so the accumulator stays near zero instead of sitting on the cap.
 - **`schedule_accelerated`** ("Accelerated"): shares the paced wall-clock
   accumulator verbatim — same `vbl_acc_error` math, same `PACED_MAX_CATCHUP` cap —
   so its timebase (VBL cadence, and everything cycle-derived) is real-time exactly
   like paced. It differs from paced only in the effective CPI *inside* each
-  frame-unit (§2.2): more instructions per frame, correct clock. This is the
+  frame-unit (§3.1.2): more instructions per frame, correct clock. This is the
   "faster machine, correct time" mode a CPU-bound title (e.g. Marathon's software
-  renderer) wants. By default the adaptive governor (§2.3) picks the speed from
+  renderer) wants. By default the adaptive governor (§3.1.3) picks the speed from
   the measured per-frame host cost, evaluated right here in the main loop's
   timing-update tail.
 - **`schedule_unthrottled`** ("Fast-Forward"): as many frame-units as fit in the
@@ -987,21 +983,14 @@ whole number of frame-units and runs that many via `scheduler_run_frame()`:
   conversion of NaN is undefined behaviour. The tail of each tick also measures
   what the mode achieved — the frame-units run times the VBL period, over the
   host time since the previous tick — into `turbo_ratio` (EWMA, `TURBO_RATIO_ALPHA`),
-  which is the mode's speed figure (§10.6).
+  which is the mode's speed figure (§3.8.6).
 
 A smoothed EWMA of host seconds per VBL/loop drives the turbo heuristic; a >1 s gap
 (tab backgrounded) resets rather than fast-forwarding. `scheduler_apply_pacing` resets
 the estimators and the accumulator on every switch, so turbo-shaped estimates never
 leak into paced pacing.
 
-> **History.** There used to be a third mode: `schedule_real_time` mapped host ticks
-> 1:1 onto frame-units when the host loop period was within ±50% of the VBL period,
-> falling back to the accumulator otherwise. The 1:1 branch carried a fixed 0.25–0.34%
-> rate bias at ~60 Hz hosts (right at the edge of the audio rate-trim window) and
-> already abandoned 1:1 on high-refresh displays; the accumulator subsumes it. The
-> old `hw_accuracy` mode's real content was the CPI, which is now per-machine (§2.1).
-
-### 10.4 Determinism
+#### 3.8.4 Determinism
 
 Because the frame-unit sequence is fixed — a constant number of instructions per
 frame-unit, with the VBL always at the frame boundary — guest state at a given
@@ -1013,27 +1002,20 @@ Headless makes this directly usable: a fixed `machine.scheduler.run N` lands on 
 state every run, regardless of host load or where read-only commands (`screenshot`,
 `screen.checksum`) sit in the script. The web2 e2e login test relies on the same
 property — a fixed budget reproduces, bit-for-bit, the framebuffer the headless
-integration test captures. With CPI fixed per machine (§2.1) this holds in `paced`
+integration test captures. With CPI fixed per machine (§3.1.1) this holds in `paced`
 and `unthrottled` alike: paced web2, turbo web2, and headless reproduce each other
 exactly at any given budget.
 
 **`accelerated` is non-deterministic by construction** and excluded from this
 guarantee: its guest timeline depends on the speed setting and, under the adaptive
 governor, on host load. So is a browser `paced` run on a host that falls behind,
-since the governor then slows the guest (§2.3). Never pin an instruction budget or a
+since the governor then slows the guest (§3.1.3). Never pin an instruction budget or a
 checkpoint-replay expectation against accelerated mode — determinism-sensitive
 consumers (fixed-budget tests, reproduction) use `paced` with the authentic CPI, and
 in the browser set `machine.scheduler.min_speed = 1` so host load cannot move it. Headless
 is never governed.
 
-> **History.** Earlier, headless used a *cycle-driven* recurring `scheduler_vbl_tick`
-> event (and `scheduler_run_until_idle`) while WASM used `scheduler_main_loop`. The two
-> VBL cadences differed in phase, so a boot could behave differently on the two targets
-> — headless could mask a WASM-only bug (it did, for the IIfx 8bpp `f_trap` double-fault
-> hang). Unifying on the frame-unit removed that divergence: headless now reproduces the
-> web2 boot exactly, differing only in pacing.
-
-### 10.5 Modes: every run has an owner and a reason
+#### 3.8.5 Modes: every run has an owner and a reason
 
 A run started by `scheduler_run_with_budget` (`machine.scheduler.run [N]`, `machine.debug.step N`)
 is a **mode**: the scheduler records whose it is — `platform_current_client()`, the client
@@ -1065,7 +1047,7 @@ call that finishes it.  The screen recorder counts frame-units with it
 ([record.md](../record/record.md) §1); the scheduler does not depend on its user,
 and with no hook set the cost is one NULL test.
 
-### 10.6 The two speed figures
+#### 3.8.6 The two speed figures
 
 The status bar shows two numbers about speed, and each is one quantity with one
 definition, derived from a signal the scheduler already has. They answer two
@@ -1078,14 +1060,14 @@ the guest's clock runs at against real time:
 
 | Mode | Clock vs real time | CPU multiplier | Speed figure |
 |---|---|---|---|
-| paced | 1 by construction (the accumulator, §10.3) | the governor's pick, 1× unless the host fell behind (§2.3) | the multiplier: `1×`, or `0.5×` on an overloaded host |
+| paced | 1 by construction (the accumulator, §3.8.3) | the governor's pick, 1× unless the host fell behind (§3.1.3) | the multiplier: `1×`, or `0.5×` on an overloaded host |
 | accelerated | 1 by construction | the pin or the governor's rung, up to `max_speed` | the multiplier: `1.5×` … `8×` |
 | unthrottled | as fast as the host allows | 1 (authentic CPI) | the measured ratio `turbo_ratio`, quantized to a tenth below 10× and a whole number above; `1×` until the first tick has measured it |
 
 Two things make this one definition rather than two. First, in paced and accelerated
 the ratio of emulated to real time is 1 *by design*: a deviation is lag the
 accumulator repays within a few ticks, not speed, so the multiplier is the whole
-figure and the chip steps exactly along the governor's ladder (§2.3) instead of
+figure and the chip steps exactly along the governor's ladder (§3.1.3) instead of
 jittering around 1.00. Second, in unthrottled the multiplier is exactly 1 and the
 whole figure is the clock, so the measured ratio is the whole figure. Sleep does not
 enter: a dozing guest at 1× is a machine running at the original's speed that happens
@@ -1126,23 +1108,94 @@ through). Three consequences, all intended:
 
 What the two do *not* say: neither is "the guest's MIPS", instructions per emulated
 second. That is `frequency / CPI × speed × awake share`, follows from the speed figure
-and the machine's constants (§2.1), and would read the authentic rate in every mode but
+and the machine's constants (§3.1.1), and would read the authentic rate in every mode but
 unthrottled whatever the host does — which is why it is not shown.
-
-> **History.** The MIPS figure was redefined four times in October 2026: wall-clock
-> instructions per second (idle OS X read 1 MIPS); instructions over the emulated awake
-> share of wall time (a fast-forwarded doze costs no host time, so an idle G3 at 8× read
-> 2000); instructions over awake host time (the definition above, which a 6100 under
-> Real "contradicted" at 160 only because the 1× chip was hidden); and a minimum of that
-> and the guest's emulated rate (a Plus in unthrottled would have read 0.78). The last two
-> complaints were the same misreading, cured by always showing the speed beside it and by
-> this section, not by another term.
 
 ---
 
-## 11. Checkpoint save/restore
+### 3.9 Invariants
 
-### 11.1 Save (`scheduler_checkpoint`)
+Enforced by `scheduler_check_invariants` at every API entry/exit:
+
+**Sprint counters:**
+- `sprint_burndown <= sprint_total` (at all times)
+- `sprint_total == 0` between sprints
+- During a sprint `sprint_total` is the sprint's size — or, once a mid-sprint reconcile
+  has run, the instructions executed so far (0 if it ran before the first instruction),
+  with `sprint_burndown` 0.
+- The derived quantities `current_cpu_cycles(s)` and `cpu_instr_count()` are monotonic
+  across reconciliation and sprint boundaries.
+
+**Cycle counter:**
+- `cpu_cycles` is monotonically non-decreasing.
+- `cpu_cycles < 2^60` (sanity bound — ~4.7 million years at 7.8 MHz).
+
+**Event queue:**
+- Every event has a type with a non-null callback.
+- Non-decreasing timestamps along the list.
+- First event's timestamp satisfies the relaxed past bound: `timestamp + CPI >=
+  cpu_cycles` (§3.6.2).
+- Queue length ≤ `MAX_SANE_EVENTS` (10000) — a loop/corruption tripwire.
+
+**Mode and pointers:**
+- `mode` is one of the three enum values (`schedule_paced` / `schedule_unthrottled` /
+  `schedule_accelerated`).
+- `cpi_eff_x256` is nonzero and never above `(cpi << 8) × 4` (the governor's 0.25×
+  floor); `cycle_frac_x256 < 256`.
+- The `cpu` seam (`sched_cpu_if_t.run_sprint`) is non-NULL.
+
+**Auxiliary cores (docs/internals/core/cpu/cores.md):**
+- Auxiliary-core bursts are ordinary events on the one queue; burst budgets
+  are integer functions of cycle deltas (`ratio_x256` + carry), so aux state
+  at any checkpoint is a pure function of the frame-unit count and
+  `machine.scheduler.run N` stays byte-deterministic with aux cores live.  Aux cores
+  never call `scheduler_set_*` and never own an event timestamp's meaning.
+
+These invariants are checked by `GS_ASSERT` / `GS_ASSERTF` (`gs_assert.h`) in debug builds:
+a violation is reported with file, line, function and context, the scheduler pauses, and
+execution continues — the check is a diagnostic, not a guard. The shipped build
+(`GS_FAST`) compiles the checks out. Values read from a checkpoint are validated with real
+`if`s instead (`scheduler_restore_saved_ok`, `scheduler_restore_events`,
+`scheduler_check_block`): the CPI range, the cycle counter range and the event count
+(`MAX_SANE_EVENTS`); a violation refuses the restore. There are no `printf`-based error reports in the
+scheduler.
+
+---
+
+## 4. Object-model / shell surface
+
+The scheduler is an object-model citizen (`machine.scheduler.*` paths in the typed shell):
+
+| Path                        | Description                                                |
+|-----------------------------|------------------------------------------------------------|
+| `machine.scheduler.run [N]`         | Start execution; optionally stop after N instructions.     |
+| `machine.scheduler.stop`            | Stop execution immediately.                                |
+| `machine.scheduler.mode`            | Pacing mode: `"paced"` \| `"accelerated"` \| `"turbo"` (writable; strict: the legacy aliases are rejected). The host's setting, the same one as `pacing.mode`, reached through the running machine. |
+| `machine.scheduler.cpi`             | Per-machine CPI constant; writable as a debug override (1..255). A checkpoint carries it, override included. |
+| `machine.scheduler.speed`           | How fast the machine runs against the original (live, §3.8.6): the CPU multiplier in `paced` and `accelerated` (below 1 when the host cannot keep up, above 1 in `accelerated`), the measured emulated-to-host time ratio in `turbo`. Write `0` for auto (adaptive governor) or 1.0 .. 8.0 to pin the accelerated multiplier; the host's setting (`pacing.speed`). |
+| `machine.scheduler.speed_auto`      | RO: true while the adaptive governor is choosing the speed (`speed = 0`). |
+| `machine.scheduler.min_speed`       | Floor on the governor (0.25 .. 1.0, default 0.25): how far the CPU may slow on an overloaded host; 1.0 never slows it. The host's setting (`pacing.min_speed`). |
+| `machine.scheduler.max_speed`       | Cap on the accelerated multiplier (1.0 .. 8.0, default 8): the governor's ceiling, and pinned speeds clamp to it. The host's setting (`pacing.max_speed`). |
+| `machine.scheduler.running`         | True while executing (useful for scripts).                 |
+| `machine.scheduler.cycles` / `.instr_count` | Cycle / instruction counters.                      |
+| `machine.scheduler.events`  | The pending event queue: `{source, event, when, delta, data}` per entry. |
+
+The pacing setting itself is the host's, not the machine's: `pacing.mode`,
+`pacing.speed` (0 = auto), `pacing.min_speed` and `pacing.max_speed` are there with
+or without a machine -- the page sets `?speed=` through them before it boots anything, and
+`--speed=` sets them in headless.  It outlives every machine and is never in a
+checkpoint: a machine is built at the default pacing and runs under the host's
+from the moment it becomes the active one (`system_install`), a restored one
+included.
+
+`machine.scheduler.events` is the quickest way to diagnose a timing issue — it lists each
+event's source (the path of the object whose event it is), its name (via the event-type
+registry), its absolute timestamp (`when`), its delta from `cpu_cycles` and its `data`
+payload.
+
+## 5. Checkpointing
+
+### 5.1 Save (`scheduler_checkpoint`)
 
 Two parts are written:
 
@@ -1185,7 +1238,7 @@ is in its source's class's table with the same saved bit, and a saved type's
 source is an object the dry run lists -- a construct's own nodes through its
 build's `made` hook (the ASC's register view, the AV's audio input).
 
-### 11.2 Restore
+### 5.2 Restore
 
 The scheduler's state and its event queue are the scheduler object's block
 (`machine.scheduler`), loaded over the scheduler as built once the whole
@@ -1226,91 +1279,30 @@ the restore: the checkpoint is flagged and the build is discarded; the running
 machine was destroyed before the build, so none is left (`machine_shut_down`).
 Event types are registered at construction, never on first use.
 
-### 11.3 Checkpoints do not cross builds
+### 5.3 Checkpoints do not cross builds
 
 A checkpoint is read only by the build that wrote it (the build id gates the
 load; [checkpointing.md](../checkpointing.md)), so it never crosses
-targets either. VBL is not a scheduler event on any target (§10), so no queue
+targets either. VBL is not a scheduler event on any target (§3.8), so no queue
 holds a VBL entry.
 
 ---
 
-## 12. Invariants
+## 6. Testing
 
-Enforced by `scheduler_check_invariants` at every API entry/exit:
+- `tests/unit/suites/scheduler` and `esync` cover the event queue, the
+  sprint bookkeeping, the invariants of §3.9 and the E-clock sync.
+- `pacing-host` runs one guest timeline under the host pacing modes;
+  every integration row's goldens depend on the timeline being a pure
+  function of the frame-unit count (§3.8.4), and the `perf-*` baselines
+  pin the sprint loop's cost.
 
-**Sprint counters:**
-- `sprint_burndown <= sprint_total` (at all times)
-- `sprint_total == 0` between sprints
-- During a sprint `sprint_total` is the sprint's size — or, once a mid-sprint reconcile
-  has run, the instructions executed so far (0 if it ran before the first instruction),
-  with `sprint_burndown` 0.
-- The derived quantities `current_cpu_cycles(s)` and `cpu_instr_count()` are monotonic
-  across reconciliation and sprint boundaries.
+## 7. Known debts
 
-**Cycle counter:**
-- `cpu_cycles` is monotonically non-decreasing.
-- `cpu_cycles < 2^60` (sanity bound — ~4.7 million years at 7.8 MHz).
+None recorded.
 
-**Event queue:**
-- Every event has a type with a non-null callback.
-- Non-decreasing timestamps along the list.
-- First event's timestamp satisfies the relaxed past bound: `timestamp + CPI >=
-  cpu_cycles` (§8.2).
-- Queue length ≤ `MAX_SANE_EVENTS` (10000) — a loop/corruption tripwire.
+## 8. See also
 
-**Mode and pointers:**
-- `mode` is one of the three enum values (`schedule_paced` / `schedule_unthrottled` /
-  `schedule_accelerated`).
-- `cpi_eff_x256` is nonzero and never above `(cpi << 8) × 4` (the governor's 0.25×
-  floor); `cycle_frac_x256 < 256`.
-- The `cpu` seam (`sched_cpu_if_t.run_sprint`) is non-NULL.
-
-**Auxiliary cores (docs/internals/core/cpu/cores.md):**
-- Auxiliary-core bursts are ordinary events on the one queue; burst budgets
-  are integer functions of cycle deltas (`ratio_x256` + carry), so aux state
-  at any checkpoint is a pure function of the frame-unit count and
-  `machine.scheduler.run N` stays byte-deterministic with aux cores live.  Aux cores
-  never call `scheduler_set_*` and never own an event timestamp's meaning.
-
-These invariants are checked by `GS_ASSERT` / `GS_ASSERTF` (`gs_assert.h`) in debug builds:
-a violation is reported with file, line, function and context, the scheduler pauses, and
-execution continues — the check is a diagnostic, not a guard. The shipped build
-(`GS_FAST`) compiles the checks out. Values read from a checkpoint are validated with real
-`if`s instead (`scheduler_restore_saved_ok`, `scheduler_restore_events`,
-`scheduler_check_block`): the CPI range, the cycle counter range and the event count
-(`MAX_SANE_EVENTS`); a violation refuses the restore. There are no `printf`-based error reports in the
-scheduler.
-
----
-
-## 13. Shell surface
-
-The scheduler is an object-model citizen (`machine.scheduler.*` paths in the typed shell):
-
-| Path                        | Description                                                |
-|-----------------------------|------------------------------------------------------------|
-| `machine.scheduler.run [N]`         | Start execution; optionally stop after N instructions.     |
-| `machine.scheduler.stop`            | Stop execution immediately.                                |
-| `machine.scheduler.mode`            | Pacing mode: `"paced"` \| `"accelerated"` \| `"turbo"` (writable; strict: the legacy aliases are rejected). The host's setting, the same one as `pacing.mode`, reached through the running machine. |
-| `machine.scheduler.cpi`             | Per-machine CPI constant; writable as a debug override (1..255). A checkpoint carries it, override included. |
-| `machine.scheduler.speed`           | How fast the machine runs against the original (live, §10.6): the CPU multiplier in `paced` and `accelerated` (below 1 when the host cannot keep up, above 1 in `accelerated`), the measured emulated-to-host time ratio in `turbo`. Write `0` for auto (adaptive governor) or 1.0 .. 8.0 to pin the accelerated multiplier; the host's setting (`pacing.speed`). |
-| `machine.scheduler.speed_auto`      | RO: true while the adaptive governor is choosing the speed (`speed = 0`). |
-| `machine.scheduler.min_speed`       | Floor on the governor (0.25 .. 1.0, default 0.25): how far the CPU may slow on an overloaded host; 1.0 never slows it. The host's setting (`pacing.min_speed`). |
-| `machine.scheduler.max_speed`       | Cap on the accelerated multiplier (1.0 .. 8.0, default 8): the governor's ceiling, and pinned speeds clamp to it. The host's setting (`pacing.max_speed`). |
-| `machine.scheduler.running`         | True while executing (useful for scripts).                 |
-| `machine.scheduler.cycles` / `.instr_count` | Cycle / instruction counters.                      |
-| `machine.scheduler.events`  | The pending event queue: `{source, event, when, delta, data}` per entry. |
-
-The pacing setting itself is the host's, not the machine's: `pacing.mode`,
-`pacing.speed` (0 = auto), `pacing.min_speed` and `pacing.max_speed` are there with
-or without a machine -- the page sets `?speed=` through them before it boots anything, and
-`--speed=` sets them in headless.  It outlives every machine and is never in a
-checkpoint: a machine is built at the default pacing and runs under the host's
-from the moment it becomes the active one (`system_install`), a restored one
-included.
-
-`machine.scheduler.events` is the quickest way to diagnose a timing issue — it lists each
-event's source (the path of the object whose event it is), its name (via the event-type
-registry), its absolute timestamp (`when`), its delta from `cpu_cycles` and its `data`
-payload.
+- [timing.md](timing.md): the I/O bus cycle penalties and the clock frequencies.
+- [cores.md](../cpu/cores.md): the main-CPU seam and auxiliary cores in bursts.
+- [checkpointing.md](../checkpointing.md): the checkpoint the scheduler's block is part of.

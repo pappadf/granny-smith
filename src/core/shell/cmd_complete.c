@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "vbuf.h"
 #include "../object/alias.h"
 #include "../object/meta.h"
 #include "../object/object.h"
@@ -37,14 +38,12 @@ static const char *comp_strdup(struct completion *out, const char *s) {
     if (!s)
         return NULL;
     if (out->n_owned == out->cap_owned) {
-        int cap = out->cap_owned ? out->cap_owned * 2 : 32;
-        char **t = (char **)realloc(out->owned, (size_t)cap * sizeof(*t));
+        char **t = (char **)gs_grow(out->owned, &out->cap_owned, (size_t)out->n_owned + 1, sizeof(*t), 32);
         if (!t) {
             out->truncated = true;
             return NULL;
         }
         out->owned = t;
-        out->cap_owned = cap;
     }
     char *copy = strdup(s);
     if (!copy) {
@@ -103,13 +102,14 @@ static bool comp_reserve(struct completion *out) {
     int cap = out->cap ? out->cap * 2 : 64;
     if (cap > CMD_MAX_COMPLETIONS)
         cap = CMD_MAX_COMPLETIONS;
+    // lint-ok: grow: three parallel arrays share one capacity, clamped at CMD_MAX_COMPLETIONS
     const char **items = (const char **)realloc(out->items, (size_t)cap * sizeof(*items));
     if (items)
         out->items = items;
-    uint8_t *kinds = (uint8_t *)realloc(out->kinds, (size_t)cap * sizeof(*kinds));
+    uint8_t *kinds = (uint8_t *)realloc(out->kinds, (size_t)cap * sizeof(*kinds)); // lint-ok: grow: parallel array
     if (kinds)
         out->kinds = kinds;
-    const char **docs = (const char **)realloc(out->docs, (size_t)cap * sizeof(*docs));
+    const char **docs = (const char **)realloc(out->docs, (size_t)cap * sizeof(*docs)); // lint-ok: grow: parallel array
     if (docs)
         out->docs = docs;
     if (!items || !kinds || !docs || !comp_seen_grow(out, cap)) {
@@ -150,10 +150,9 @@ static void push_match(struct completion *out, const char *cand, const char *pre
     }
     // strncmp, not strncasecmp: the completer is a VIEW of the resolver, and
     // the resolver matches case-sensitively (class_find_member uses strcmp,
-    // and alias.c's comment records that member names are case-sensitive).
-    // Typing `MACH<Tab>` used to offer `machine`, which then failed to
-    // resolve -- and this function's own dedup below was already
-    // case-sensitive, so it disagreed with itself.
+    // and alias.c's comment records that member names are case-sensitive),
+    // so `MACH<Tab>` does not offer `machine`, which would fail to resolve.
+    // The dedup below is case-sensitive too.
     size_t plen = prefix ? strlen(prefix) : 0;
     if (plen && strncmp(cand, prefix, plen) != 0)
         return;

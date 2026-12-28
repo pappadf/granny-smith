@@ -52,11 +52,14 @@ LOG_USE_CLASS(machine);
 // The slot records (sPRAMRec): 8 bytes per NuBus slot from $9, at $46.
 #define SLOT_PRAM_BASE 0x46u
 
-// The configuration's AppleTalk choice, or -1 when it has no such option.
+// What appletalk_choice returns when the configuration has no AppleTalk option.
+#define APPLETALK_CHOICE_NONE (-1)
+
+// The configuration's AppleTalk choice, or APPLETALK_CHOICE_NONE when it has no such option.
 static int appletalk_choice(const machine_desc_t *d) {
     const char *v = machine_desc_option(d, "appletalk");
     if (!v)
-        return -1;
+        return APPLETALK_CHOICE_NONE;
     return strcmp(v, "active") == 0;
 }
 
@@ -109,11 +112,11 @@ int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_desc_t *
 // one.  But the IIx-family ROM (SE/30, IIx, IIcx) reads block 0 of each SCSI
 // ID once, the power-on UNIT ATTENTION fails that read, and only the wait
 // retries the internal disk: without it a bootable CD at a higher ID is
-// queued first and boots instead of the disk "Start up from" names (E4-09).
+// queued first and boots instead of the disk "Start up from" names.
 // So a medium put in the startup bay before the first instruction clears
 // the bit, as a factory-fresh store has it -- the wait ends as soon as the
 // disk's driver is in the drive queue, so it costs nothing then.  68k only:
-// the PDM Power Macs' poll cannot succeed (mac-pram.md §8), and the Open
+// the PDM Power Macs' poll cannot succeed (rtc.md, "PRAM at construction"), and the Open
 // Firmware machines keep the startup device in NVRAM.  After the machine
 // has run, the store is the guest's.
 void machine_startup_medium_inserted(config_t *cfg, const char *bay) {
@@ -156,7 +159,7 @@ void mac_seed_of_config_vars(uint8_t *nv, const machine_desc_t *d) {
         LOG(0, "configuration nvram %s: %s", bad, err);
 }
 
-// Start Manager record (PRAMInitTbl, pram.md §4.2): $77 the default OS, $78-$7B
+// Start Manager record (PRAMInitTbl, mac-pram.md §4.2): $77 the default OS, $78-$7B
 // the default startup device as the SCSI driver refnum -(33 + id).
 #define PRAM_DEFAULT_OS   0x77u
 #define PRAM_BOOT_REFNUM  0x78u

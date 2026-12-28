@@ -267,7 +267,7 @@ int read_text_stream(const char *path, size_t cap, char **out, size_t *out_len) 
             size_t want = size ? size * 2 : 4096;
             if (want > cap + 2)
                 want = cap + 2;
-            char *nb = realloc(buf, want);
+            char *nb = realloc(buf, want); // lint-ok: grow: doubling clamped at the caller's cap + 2
             if (!nb) {
                 rc = -ENOMEM;
                 break;

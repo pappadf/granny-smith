@@ -90,12 +90,11 @@ static void floppy_speed_settle_callback(void *source, uint64_t data) {
 // the byte and bit position come from emulated time.  GCR flux timing:
 // ~16.3 us/byte at 489.6 kbit/s, ~2 us/cell.
 //
-// Everything is computed in uint64: the side-0 copy of this was fixed for
-// `(int)` truncation once emulated time passes ~2.1 s, and the side-1 copy --
-// the same four lines, pasted -- was not.  After ~35 s `now_ns / 2040.0`
-// exceeds INT_MAX and casting the out-of-range double is undefined behaviour,
-// so the side-1 sense line returned a constant and any software polling RDDATA1
-// for a double-sided read stalled.  Extracted so there is one copy to fix.
+// Everything is computed in uint64: an `(int)` cast overflows once emulated
+// time passes ~2.1 s, and after ~35 s `now_ns / 2040.0` exceeds INT_MAX, where
+// casting the out-of-range double is undefined behaviour (a sense line stuck
+// at a constant stalls any software polling RDDATA).  Both sides share this
+// one copy.
 //
 // An inspection (`peek`) sees the track through iwm_track_data_peek, so it
 // encodes and caches nothing.
@@ -403,7 +402,7 @@ void floppy_set_sel_signal(floppy_t *floppy, bool sel) {
 
 // Inserts a disk image into the specified drive
 // A drive's disk came or went: the page clears or sets its badge on this
-// (it used to poll the drives every tick), and refreshes what it shows at
+// (rather than polling the drives every tick), and refreshes what it shows at
 // `path`, the controller's node, wherever the model puts it.
 static void floppy_notify_present(floppy_t *floppy, int drive, bool present) {
     char path[OBJ_PATH_MAX];
@@ -419,11 +418,11 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     // even when enabled gs_assert_fail returns and execution continues into
     // the subscript.  Matches floppy_drive_eject below.
     if (!floppy || drive < 0 || drive >= floppy->n_drives)
-        return -1;
+        return -EINVAL;
 
     if (floppy->disk[drive] != NULL) {
         LOG_OBJ(floppy->object, 1, "Drive %d: Insert failed - disk already present", drive);
-        return -1;
+        return -EEXIST;
     }
 
     // Defence in depth: the shell validates sizes too, but the core API must
@@ -433,7 +432,7 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     if (disk && !floppy_media_from_image(disk, &media)) {
         LOG_OBJ(floppy->object, 1, "Drive %d: Insert refused - '%s' is not a floppy-sized image", drive,
                 image_get_filename(disk) ? image_get_filename(disk) : "<unnamed>");
-        return -1;
+        return -EINVAL;
     }
 
     floppy->disk[drive] = disk;
@@ -443,8 +442,8 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     floppy_notify_present(floppy, drive, true);
 
     // The drive being loaded, not whichever the IWM SELECT line happens to
-    // point at: this used to leave a stale offset on the freshly loaded drive
-    // and clobber the other drive's in-progress read position.
+    // point at: the other drive would keep a stale offset and lose its
+    // in-progress read position.
     floppy->drives[drive].offset = 0;
     const char *name = disk ? image_get_filename(disk) : NULL;
     LOG_OBJ(floppy->object, 2, "Drive %d: Inserted disk '%s' (writable=%d)", drive, name ? name : "<unnamed>",
@@ -479,11 +478,11 @@ int floppy_drive_side(const floppy_t *floppy, unsigned drive) {
     return floppy->drives[drive].data_side;
 }
 // The format the medium in this drive carries as one was laid down on it, or
-// -1 when none has been (the image-implied format stands then).  The medium
+// FLOPPY_FORMAT_NONE when none has been (the image-implied format stands then).  The medium
 // keeps it (image_laid_format), so it goes where the disk goes.
 int floppy_drive_format(const floppy_t *floppy, unsigned drive) {
     if (!floppy || drive >= NUM_DRIVES)
-        return -1;
+        return FLOPPY_FORMAT_NONE;
     return image_laid_format(floppy->disk[drive]);
 }
 
@@ -685,8 +684,7 @@ floppy_t *floppy_init(struct object *node, floppy_type_t type, struct scheduler 
         // the controller model drives this drive state directly.  No
         // motor_spinup event type is registered: nothing on the SWIM3 path
         // consults motor_spinning_up -- swim3.c reads the motor LATCH through
-        // floppy_drive_motor_on -- so the type used to be registered and never
-        // armed.  New Age (the PSC island on the AV) is the same shape: its
+        // floppy_drive_motor_on.  New Age (the PSC island on the AV) is the same shape: its
         // own model times the /Ready handshake (core/peripherals/new_age.c).
     } else {
         // The IWM or the SWIM: the chip that drives these drives is beside them
@@ -990,17 +988,6 @@ static const member_t floppy_members[] = {
      .attr = {.type = VK_BOOL, .get = floppy_attr_sel, .set = NULL} },
 };
 
-// The floppy controller's lifecycle: its block, saved and loaded over it as built.
-static void floppy_class_life_save(void *self, checkpoint_t *cp) {
-    floppy_save((floppy_t *)self, cp);
-}
-static void floppy_class_life_load(void *self, checkpoint_t *cp) {
-    floppy_load((floppy_t *)self, cp);
-}
-// The board's /RESET net reaches it (object_life_t.reset)
-static void floppy_class_life_reset(void *self) {
-    floppy_reset((floppy_t *)self);
-}
 // The block checked before a restore tears the running machine down
 // (object_life_t.check): the same test floppy_load applies, on a copy, so a
 // file it would refuse is refused while the running machine is still there.
@@ -1025,10 +1012,9 @@ static bool floppy_class_life_check(const void *params, checkpoint_t *cp, const 
     free(saved);
     return ok;
 }
-static const object_life_t floppy_class_life = {.save = floppy_class_life_save,
-                                                .load = floppy_class_life_load,
-                                                .reset = floppy_class_life_reset,
-                                                .check = floppy_class_life_check};
+// The floppy controller's lifecycle: its block, saved and loaded over it as built.
+// The board's /RESET net reaches it (object_life_t.reset)
+OBJECT_LIFE(floppy_class_life, floppy_t, floppy_save, floppy_load, floppy_reset, .check = floppy_class_life_check);
 
 // One class per controller chip, over the same members: the IWM, the SWIM,
 // and (until their families carry their own controller cells) the drives
@@ -1038,10 +1024,7 @@ static void *floppy_build_construct(struct object *self, const void *params, str
     const floppy_params_t *p = params;
     return floppy_init(self, p->type, cfg->scheduler, p->n_drives);
 }
-static void floppy_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    floppy_delete(state);
-}
+OBJECT_DESTROY_WITH(floppy_build_destroy, floppy_t, floppy_delete)
 // What the controller's construct makes: its controller view and its drives
 static void floppy_build_made(const void *params, struct object_emit *e) {
     (void)params;
@@ -1054,11 +1037,8 @@ static const param_field_t floppy_fields[] = {
     PARAM_FIELD(floppy_params_t, type, PARAM_INT, "type"),
     PARAM_FIELD(floppy_params_t, n_drives, PARAM_INT, "n_drives"),
 };
-static const object_build_ops_t floppy_build = {.fields = floppy_fields,
-                                                .n_fields = sizeof floppy_fields / sizeof floppy_fields[0],
-                                                .construct = floppy_build_construct,
-                                                .destroy = floppy_build_destroy,
-                                                .made = floppy_build_made};
+static const object_build_ops_t floppy_build = {PARAM_FIELDS(floppy_fields), .construct = floppy_build_construct,
+                                                .destroy = floppy_build_destroy, .made = floppy_build_made};
 
 // The controller's drives as core asks them (floppy_role_ops_t).
 static int floppy_role_insert(void *self, int drive, image_t *disk) {

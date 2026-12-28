@@ -10,6 +10,7 @@
 #include "gs_assert.h"
 #include "log.h"
 #include "object.h"
+#include "vbuf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,14 +49,12 @@ static bool collect_visit(struct object *o, const member_t *via, const char *pat
     if (l->failed)
         return false;
     if (l->n == l->cap) {
-        int cap = l->cap ? l->cap * 2 : 128;
-        block_node_t *p = realloc(l->v, (size_t)cap * sizeof *p);
+        block_node_t *p = gs_grow(l->v, &l->cap, (size_t)l->n + 1, sizeof *p, 128);
         if (!p) {
             l->failed = true;
             return false;
         }
         l->v = p;
-        l->cap = cap;
     }
     char full[OBJ_PATH_MAX];
     object_compute_path(o, full, sizeof full);
@@ -184,15 +183,13 @@ void checkpoint_blocks_load(struct object *root, checkpoint_t *cp, checkpoint_bl
             if (!part_name_fits(cp, v[i].path))
                 break;
             if (n_done == cap_done) {
-                int cap = cap_done ? cap_done * 2 : 128;
-                char(*p)[CHECKPOINT_PART_NAME_MAX] = realloc(done, (size_t)cap * sizeof *p);
+                char(*p)[CHECKPOINT_PART_NAME_MAX] = gs_grow(done, &cap_done, (size_t)n_done + 1, sizeof *p, 128);
                 if (!p) {
                     LOG(0, "Error: out of memory loading the machine's blocks");
                     checkpoint_set_error(cp);
                     break;
                 }
                 done = p;
-                cap_done = cap;
             }
             snprintf(done[n_done++], CHECKPOINT_PART_NAME_MAX, "%s", v[i].path);
             more = true;

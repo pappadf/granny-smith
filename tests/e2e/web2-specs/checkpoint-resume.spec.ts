@@ -15,7 +15,7 @@
 //      CheckpointResumePrompt modal → Resume loads the checkpoint and the
 //      machine comes back live; Start fresh clears it (and a second reload
 //      must NOT re-prompt — checkpoint.clear really cleared).
-//   3. The SE/30 profile regression (legacy state test 10): restoring after a
+//   3. The SE/30 profile: restoring after a
 //      reload must recreate the machine from the checkpoint's own profile,
 //      not a default-model fallback. A Plus-layout restore of SE/30 state
 //      (68030, dual VIA, VRAM) corrupts or fails outright, so we assert the
@@ -206,8 +206,8 @@ test.describe('checkpoint save → reload → resume', () => {
     await expect(resumeModal(page)).toHaveCount(0);
   });
 
-  // Shut down tears the machine down and discards its autosave (S1018-39,
-  // S1018-40): no machine is left, and a reload does not offer to resume it.
+  // Shut down tears the machine down and discards its autosave: no machine
+  // is left, and a reload does not offer to resume it.
   test('Shut down leaves no machine and a reload does not offer Resume', async ({ page }) => {
     test.setTimeout(180_000);
     await gotoWeb2(page);

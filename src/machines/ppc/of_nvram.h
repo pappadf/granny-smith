@@ -88,8 +88,11 @@ const char *of_nvram_check_g3(int n, const char *packed, const char **bad);
 
 // === Mac OS settings in the store ============================================
 
+// What of_nvram_startup_scsi returns when the startup device is not a SCSI disk.
+#define OF_STARTUP_NONE (-1)
+
 // The default startup device (XPRAM $78..$7B, the Start Manager's
-// GetDefaultStartup record) as a SCSI target, 0..6; -1 for "no default"
+// GetDefaultStartup record) as a SCSI target, 0..6; OF_STARTUP_NONE for "no default"
 // ($6666) or a form that is not a SCSI disk.  The two SCSI forms are
 // {target * 8 + LUN, partition, 0, 0} -- what Startup Disk writes on these
 // machines -- and the 68k driver-refnum form {$FF, $FF, $FF, $DF - target}.

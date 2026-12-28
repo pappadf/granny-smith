@@ -1,5 +1,5 @@
 // ValueEditor: a toggle follows its value when the value is written another
-// way (S1018-75: Enter on a SYSTEM bool row wrote it, the switch kept the old).
+// way (Enter on a SYSTEM bool row wrote it, the switch kept the old).
 import { render } from '@testing-library/svelte';
 import { describe, it, expect } from 'vitest';
 import { tick } from 'svelte';

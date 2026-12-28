@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { machine } from '@/state/machine.svelte';
 import { startScreenKeyGuard, screenHasKeyboard } from '@/lib/screenKeys';
 
-// #352: keys the grabbed screen receives must not reach the browser's
+// Keys the grabbed screen receives must not reach the browser's
 // shortcuts (the core's proxied callback cannot preventDefault), and a live
 // machine asks before the page unloads.
 

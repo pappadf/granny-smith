@@ -257,6 +257,18 @@ Notes:
   **Addressing** to 32-bit (see §3).
 - MacWorks XL starts from its loader floppy, then asks for the MacWorks
   system disk.
+- Linux on the IIfx (and the Quadra 900 and 950) needs the serial ports in
+  **Compatible** mode, as on the real machines. Linux expects the serial
+  controller to be reached directly, and only Mac OS can set that up before
+  the Linux booter (Penguin or EMILE) starts:
+  1. Start Mac OS on the machine.
+  2. Open the **Serial Switch** control panel and choose **Compatible**
+     (the default, **Faster**, routes the ports through the I/O processor).
+  3. Restart, and start Linux from Mac OS as usual.
+
+  With **Faster**, Linux prints nothing on its serial console and stops
+  during startup. The setting is kept in parameter memory, so it survives
+  restarts of the same machine.
 - Mac OS X (10.0.3, 10.1) starts on the Power Mac G3 (Rev C ROM) from an
   ATA disk: in New Machine, put the disk on an ATA bus and choose its
   Mac OS X volume in **Start up from** (it is chosen for you when the disk

@@ -359,7 +359,7 @@ static int cuda_pseudo(void *chip, uint8_t cmd, const uint8_t *data, int data_le
         // ROM learns a DIMM slot is empty, and how System 7.5's TV patch
         // (System 'gpch' 750) finds no TV-tuner parts on a 7500 or 6100: with
         // its probes of $41/$4F/$80/$C1 acknowledged it built Gestalt 'tv  '
-        // and the 'jbtv' digitizer's open hit an unmapped address (#245).
+        // and the 'jbtv' digitizer's open hit an unmapped address.
         int got = -1;
         if (slave & 1)
             got = cuda->i2c.read(cuda->i2c_ctx, slave, data_len >= 2, (data_len >= 2) ? data[1] : 0, &cuda->mcu.tx[n],
@@ -491,8 +491,8 @@ void cuda_via1_shift_input(cuda_t *cuda, uint8_t byte) {
             // an unsolicited packet to the host: the packet goes back to
             // the head of the queue and is sent once the command is done
             // (cuda_adb_service, after its idle acknowledge), and the byte
-            // is the start of the host's command.  Dropping the byte instead
-            // left the host waiting for a reply to a command Cuda never
+            // is the start of the host's command.  Dropping the byte would
+            // leave the host waiting for a reply to a command Cuda never
             // saw -- Copland's boot with a latched Caps Lock
             // (pm7100-copland-boot).
             LOG_OBJ(cuda->object, 3, "collision: host command over an auto-poll packet — yielding it");
@@ -681,10 +681,9 @@ static bool cuda_bus_idle(cuda_t *cuda) {
     // listening (that is why the packet was reaped), so the gate stalls all
     // unsolicited traffic for as long as the guest stays away — and Copland's
     // boot, which leans on the tick, crawls to a halt (pm7100-copland-boot).
-    // Reaps that pile up like that were a symptom of the AMIC receive DMA
-    // charging a frame's wire time twice, starving VIA1 service for 20 ms at
-    // a stretch; that is fixed in amic.c, and the 8.1 AFP copy now runs with
-    // zero packets reaped.
+    // Reaps that pile up are a symptom of something starving VIA1 service
+    // (a DMA charging a frame's wire time twice, say); the 8.1 AFP copy runs
+    // with zero packets reaped.
     return cuda->mcu.state == ADB_MCU_IDLE && !cuda->push_pending && (cuda->last_pb & PB_TIP) != 0;
 }
 
@@ -693,12 +692,10 @@ static bool cuda_bus_idle(cuda_t *cuda) {
 static void cuda_reset_event(void *source, uint64_t data) {
     (void)source;
     (void)data;
-    // Level 2: the bus AND the CPU.  This used to call the bus half alone,
-    // which on the AV families left the 68040 executing from wherever it was
-    // while the ROM overlay came back under it -- RAM yanked out from beneath
-    // $00000000 with the machine still running.  It
-    // survived on PDM and TNT only because their board reset handlers called
-    // ppc_reset() from inside the bus half, which is now where it is not.
+    // Level 2: the bus AND the CPU.  The bus half alone would leave the CPU
+    // executing from wherever it was while the ROM overlay came back under
+    // it -- RAM yanked out from beneath $00000000 with the machine still
+    // running.  The board reset handlers do not reset the CPU themselves.
     system_machine_reset();
 }
 
@@ -782,7 +779,7 @@ void cuda_checkpoint(cuda_t *cuda, checkpoint_t *cp) {
 // The unconnected bus: no slave answers
 static int i2c_no_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max) {
     (void)ctx, (void)addr8, (void)has_sub, (void)sub, (void)out, (void)max;
-    return -1;
+    return -EINVAL;
 }
 static bool i2c_no_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
     (void)ctx, (void)addr8, (void)data, (void)len;
@@ -807,13 +804,6 @@ void cuda_set_firmware_240(cuda_t *cuda) {
 
 // === The companion as an object ================================================
 
-// The cuda's lifecycle: its block, saved and loaded over it as built.
-static void cuda_life_save(void *self, checkpoint_t *cp) {
-    cuda_checkpoint((cuda_t *)self, cp);
-}
-static void cuda_life_load(void *self, checkpoint_t *cp) {
-    cuda_load((cuda_t *)self, cp);
-}
 // Power-on: the Cuda stays powered from the battery, but the host side of its
 // handshake went down (cuda_host_power_cycle); the self-re-arming tick runs
 // from power-on, and a power cycle leaves the running one alone (a restored
@@ -823,7 +813,8 @@ static void cuda_life_power_on(void *self) {
     cuda_host_power_cycle(cuda);
     adb_mcu_power_on(&cuda->mcu);
 }
-static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load, .power_on = cuda_life_power_on};
+// The cuda's lifecycle: its block, saved and loaded over it as built.
+OBJECT_LIFE_SAVE_LOAD(cuda_life, cuda_t, cuda_checkpoint, cuda_load, .power_on = cuda_life_power_on);
 
 // The microcontroller's timers (each saved; adb_talk, resend, sendto and tick
 // are the engine's, adb_mcu_link.h)
