@@ -159,7 +159,7 @@ void mac_seed_of_config_vars(uint8_t *nv, const machine_desc_t *d) {
         LOG(0, "configuration nvram %s: %s", bad, err);
 }
 
-// Start Manager record (PRAMInitTbl, pram.md §4.2): $77 the default OS, $78-$7B
+// Start Manager record (PRAMInitTbl, mac-pram.md §4.2): $77 the default OS, $78-$7B
 // the default startup device as the SCSI driver refnum -(33 + id).
 #define PRAM_DEFAULT_OS   0x77u
 #define PRAM_BOOT_REFNUM  0x78u
