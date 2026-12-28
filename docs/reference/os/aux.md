@@ -808,6 +808,57 @@ per arm (it does not), not a multi-entry hardware scatter-gather (the SG index s
 - The 53C80 parity/handshake status is polled for up to 2,000,000 iterations after a
   clean end-of-process, with a console warning on timeout (§3.4) [2].
 
+### 5.8 The startup delay calibration and its speed limit
+
+`SetUpTimeK` (`$55B24`, in the `pstart` section) measures how many `DBF D0,*`
+iterations fit in a millisecond, for the kernel's delay loops (the Macintosh
+`TimeDBRA` global, `$0D00`) [1] (*observed* in the disassembly). At interrupt
+level 7 it starts VIA1 timer 2, runs the loop for a 16-bit count that begins at
+`$1000`, and reads the timer. If fewer than `$492` = 1170 ticks (1.49 ms at
+783.36 kHz) have passed, it doubles the count (`ADD.W D2,D2` at `$55B52`) and
+tries again.
+
+Nothing checks that addition for overflow. The largest count that fits is 32768;
+if that many iterations take less than 1.49 ms the count becomes 0, the loop
+exits at once every time, and the kernel spins there for good, with "Launching…"
+still on the screen. The limit is about 45.6 ns per iteration, faster than any
+machine the kernel supports. An emulator or accelerator that speeds the processor
+up against a real-time VIA can pass it: under emulation the IIx calibrates at up
+to 5.5 times its own speed and hangs from 5.75, the IIci calibrates at 3 times
+and hangs at 4 [6] (*observed*).
+
+### 5.9 Mouse tracking in the kernel
+
+The kernel owns the cursor. `mouse_intr` (`$1004585A`) adds each mouse report's
+raw deltas to the frame's movement; `ui_docursor` (`$1005C43A`) takes a speed from
+it (the larger axis plus half the smaller, averaged over up to eight frames),
+looks it up in the threshold table of the Mouse Tracking setting, and moves the
+cursor by the scaled distance, carrying the remainder [1] (*observed* in the
+disassembly and under emulation). One unit per frame moves the cursor one pixel;
+larger movements are scaled, at the installed system's setting to between half
+and four fifths of the distance.
+
+### 5.10 The console after the user interface dies
+
+The boot console draws text with a 1-bit-deep font renderer (`font_char`,
+`$10048320`), whose row length, cell size and base address are set once, at boot.
+The kernel puts a display into its 1-bit mode only through `setDefaultMode`
+(`$10040D4C`), called at boot, from a console `ioctl`, at shutdown and before a
+panic [1] (*observed* in the disassembly). It is not called when the process that
+runs the Macintosh environment (`startmac`) is killed. On a display the Monitors
+control panel or PRAM has set to a deeper mode, the console text written between
+that moment and the restart of the login window therefore lands with 1-bit
+geometry in, for example, an 8-bit frame buffer: a 640-pixel text row covers 80
+pixels and one and a half scan lines, seen as short coloured fragments at the left
+edge. In 1-bit mode the same text is legible [6] (*observed*).
+
+### 5.11 The startup disk's icon
+
+The icon of the Macintosh partition on the A/UX desktop, an empty box with one dot, is
+the one in the disk's own SCSI driver partition: a 1-bit `ICN#` whose 32 × 11
+outline holds a single activity-light pixel. It is drawn the same at 1 and at 8
+bits per pixel [6] (*observed*).
+
 ## 6. Open questions
 
 1. **The official supported-machine matrix of 3.0.1.** No Apple document in the

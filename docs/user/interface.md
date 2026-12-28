@@ -61,6 +61,12 @@ every machine you start in that page runs in it.
 The mode applies to every machine you run in this page; a link can preset
 it with `speed=` ([URL parameters](url-parameters.md) §4).
 
+**A/UX must be started in Real or Max.** Its kernel measures the processor's
+speed as it starts, and stops for good at "Launching…" if the processor is
+several times faster than the original (about 4× on a IIci, 6× on a IIx), which
+**Faster** can reach. Instead of changing the mode you can limit Faster: type
+`pacing.max_speed = 3` on the Terminal.
+
 ## 3. Display
 
 - The Mac's screen is fitted to the display area at the largest whole

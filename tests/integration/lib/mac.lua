@@ -610,6 +610,26 @@ function M.double_click(x, y)
   M.wait_mouse_taken(100000000)
 end
 
+-- Move the cursor to (x, y) through the mouse hardware alone, for a guest
+-- whose Toolbox globals cannot be written or read from outside: A/UX, whose
+-- kernel owns the cursor.  The guest scales a cursor frame's movement by its
+-- speed (Mouse Tracking), and one unit per frame is the only step every
+-- setting passes 1:1 -- so push into the top-left corner, where the screen
+-- edge gives a known position, then walk one unit at a time.
+-- `instr_per_unit` must be more than one guest tick (~104 k instructions on
+-- the IIci); the walk is open-loop, so nothing here checks the arrival.
+function M.walk_cursor(x, y, instr_per_unit)
+  local wait = instr_per_unit or 250000
+  for _ = 1, 40 do
+    machine.input.mouse.move(-60, -60, "hw")
+    machine.scheduler.run(wait)
+  end
+  for i = 1, math.max(x, y) do
+    machine.input.mouse.move(i <= x and 1 or 0, i <= y and 1 or 0, "hw")
+    machine.scheduler.run(wait)
+  end
+end
+
 -- A fixed-tick click and double click (20 ticks after the move, 4 held, 6
 -- after), for rows whose capture is
 -- pinned to the boot's exact timeline -- the speech-recognition rows, where

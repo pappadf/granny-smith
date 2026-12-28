@@ -52,7 +52,8 @@ LOG_CLASS(m68030);
 static void pmove_tt(cpu_t *cpu, mmu_state_t *mmu, uint32_t ea_mode, uint32_t ea_reg, uint32_t rw, uint32_t *field) {
     uint32_t ea = calculate_ea(cpu, 4, ea_mode, ea_reg, true);
     if (rw) {
-        memory_write_uint32(ea, field ? *field : 0);
+        if (!g_bus_error_pending) // the address word's fetch may have faulted
+            memory_write_uint32(ea, field ? *field : 0);
         return;
     }
     uint32_t val = memory_read_uint32(ea);
@@ -176,7 +177,8 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
         if (rw) {
             // MMUSR → EA (read)
             uint32_t ea = calculate_ea(cpu, 2, ea_mode, ea_reg, true);
-            memory_write_uint16(ea, mmu ? mmu->mmusr : 0);
+            if (!g_bus_error_pending) // the address word's fetch may have faulted
+                memory_write_uint16(ea, mmu ? mmu->mmusr : 0);
         } else {
             // EA → MMUSR (write) — some systems allow writing MMUSR
             uint32_t ea = calculate_ea(cpu, 2, ea_mode, ea_reg, true);

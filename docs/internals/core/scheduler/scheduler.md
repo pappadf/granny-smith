@@ -257,6 +257,14 @@ checkpointed. They reach a machine only as the argument of its run step
 state are transient and re-derived/cleared on restore and whenever the pacing or the
 CPI changes.
 
+Because the VIA timers keep real time while the processor does not, a guest that
+calibrates a delay loop against a timer sees a faster processor than its author
+planned for. The A/UX 3.0.1 kernel has a 16-bit limit there and hangs at
+"Launching…" from about 5.75× on a IIx and 4× on a IIci
+([aux.md §5.8](../../../reference/os/aux.md#58-the-startup-delay-calibration-and-its-speed-limit)).
+That is the guest's limit: cap `pacing.max_speed`, or run the boot `paced` or
+`turbo`.
+
 #### 3.1.3 The adaptive governor (speed = auto)
 
 With `machine.scheduler.speed = 0`, a closed-loop governor picks the highest speed the

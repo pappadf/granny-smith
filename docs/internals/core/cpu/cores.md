@@ -296,6 +296,19 @@ PACK/UNPK, PUSH/POP (SP committed only if no bus error), and MOVEM
 registers on a fault).  A new op with a faultable memory access must do
 the same.
 
+**No store may run once a fault is pending.**  Two cases reach a store with
+`g_bus_error_pending` already set, and the retry repairs neither, because it
+restores registers, not memory.  When the operand's own address word lies on
+a page that is not resident, its fetch returns all ones and the effective
+address is wrong: `MOVEM.L A2-A3,-16(A6)` with the displacement on the next
+page would store A2 at A6 − 1, over the saved frame pointer.  And when the
+source of `ADDX -(Ay),-(Ax)` faults, a store made from the fill value
+replaces the destination the retry has to read.  Every op that stores
+therefore tests the flag after its last fetch or read and before its first
+store (`write_ea_*`, `STORE_UNLESS_FAULT`, `fpu_store_96`, …).  A push is
+exempt: the retry pushes to the same place.  The `cpu_fetch_fault` suite
+holds one case per op.
+
 **Data registers are restored centrally.**  An op body that loads a
 faulted read into a data register (`MOVE.L <ea>,Dn` and the like) has
 stored the fill value by the time the retry is delivered.  That is
