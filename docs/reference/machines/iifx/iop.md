@@ -22,6 +22,8 @@ probe that POST interleaves with IOP bring-up.
 
 ## 1. What an IOP is
 
+*Sources:* [2] §1.0–§1.2; [1].
+
 Each IOP is a self-contained microcontroller (Apple part 343S1021)
 sitting between the 68030 and one front-side peripheral. Internally it
 contains a 65C02 core and 32 KB of dual-ported shared RAM. The 68030
@@ -46,6 +48,8 @@ The Apple Sound Chip (ASC) is **not** routed through an IOP on the IIfx
 
 ## 2. Host address map
 
+*Sources:* [1].
+
 The IOPs are mapped into the IIfx's I/O space:
 
 | Range                            | IOP        | Notes                                                                                                                                       |
@@ -58,12 +62,14 @@ each subsequent 256 KB block, per the IIfx's normal I/O-space aliasing.
 This document quotes the canonical addresses; mirrors are transparent.
 
 Each IOP's `hint` interrupt output is wired to a dedicated OSS source
-(see §11). The OSS arbitrates priorities across all interrupt sources
+(see §13). The OSS arbitrates priorities across all interrupt sources
 and drives the 68030's autovector input.
 
 ---
 
 ## 3. The PIC register window
+
+*Sources:* [2] §1.2; [1].
 
 The IOP's host-visible interface is an 8-bit register file laid out
 across one byte lane of the 32-bit bus. Each logical register therefore
@@ -98,6 +104,8 @@ installed IOP in the per-IOP `IOPInfo` block, using the field names
 ---
 
 ## 4. `iopStatCtl`
+
+*Sources:* [2] §1.2; [1].
 
 The single most important register. The same byte is both read and
 written, but with different semantics per bit:
@@ -157,6 +165,8 @@ These exact constants are the only command bytes that should ever be written to 
 
 ## 5. Shared RAM access via `iopRamAddr` / `iopRamData`
 
+*Sources:* [2] §1.2; [1].
+
 The host reads and writes the IOP's 32 KB shared RAM through the
 register window. The 16-bit shared-RAM pointer is `iopRamAddr` (with
 its high and low halves at `iopRamAddrH`/`iopRamAddrL`). The byte at
@@ -177,6 +187,8 @@ firmware-side 65C02 sees its `$8000-$FFFF` range as a mirror of
 ---
 
 ## 6. Shared-RAM layout (Apple's firmware convention)
+
+*Sources:* [1].
 
 Apple uses a fixed shared-RAM layout common to every `'iopc'` firmware
 image. The host-visible parts are:
@@ -227,6 +239,8 @@ For example, `XmtMsg[3].state = $0203` and `XmtMsg[3].msg = $0260`.
 
 ## 7. Message states
 
+*Sources:* [1].
+
 | State | Name | Meaning |
 |---|---|---|
 | 0 | `MsgIdle` | slot is unused |
@@ -242,6 +256,8 @@ never write the same state byte concurrently.
 ---
 
 ## 8. Alive handshake
+
+*Sources:* [1].
 
 The IOP manager polls `IOPAliveAddr` (`$031F`) for non-zero after releasing
 the IOP from reset, with a timeout loop. To get the very first iteration
@@ -269,6 +285,8 @@ guests using polling-with-timeout detect liveness correctly.
 ---
 
 ## 9. Code load protocol
+
+*Sources:* [1].
 
 The IOP firmware ships as a `'iopc'` resource in the IIfx boot ROM,
 indexed by IOP number (`SccIopNum` = 0, `SwimIopNum` = 1). On install,
@@ -309,6 +327,8 @@ After step 6 the IOP is ready to accept mailbox traffic.
 ---
 
 ## 10. Mailbox protocol — Transmit (host → IOP)
+
+*Sources:* [1].
 
 The host sends a request via `_IOPMsgRequest` with `irRequestKind =
 irSendXmtMessage`. The end-to-end flow:
@@ -397,6 +417,8 @@ The key invariants:
 
 ## 11. Mailbox protocol — Receive (IOP → host)
 
+*Sources:* [1].
+
 The opposite direction is more involved because the host must
 "subscribe" to a receive slot before the IOP fills it. Used for
 unsolicited notifications: ADB key events, mouse movement, disk-change
@@ -440,6 +462,8 @@ events, etc.
 
 ## 12. OS Manager API
 
+*Sources:* [1].
+
 Three OS traps are exposed by IOPMgr:
 
 | Trap                | Trap number | Parameter block      | Function                                                                                |
@@ -476,6 +500,8 @@ images and must not be kicked.
 
 ## 13. Interrupt path to the 68030 (OSS)
 
+*Sources:* [1].
+
 Each IOP's `hint` line goes to a dedicated bit of the OSS pending
 register, with a separate per-source priority byte. The relevant
 equates:
@@ -509,6 +535,8 @@ clears the OSS pending bit.
 ---
 
 ## 14. Soft-patch via `PatchReqAddr`
+
+*Sources:* [1].
 
 `$021F` in shared RAM is reserved for a "host wants to patch IOP
 memory" handshake. It is **not** a soft restart — internal state is not
@@ -550,6 +578,8 @@ sequence.
 ---
 
 ## 15. SCC IOP (`SccIopNum = 0`)
+
+*Sources:* [2] §1.2.1 (bypass mode); [1]; [3].
 
 | Attribute            | Value                                                          |
 | -------------------- | -------------------------------------------------------------- |
@@ -603,8 +633,7 @@ reads return open bus and writes are dropped. AppleTalk then takes
 driver B. Software that drives the Z8530 directly and never talks to the
 IOP kernel, Linux among them, needs "Compatible". Linux's
 `arch/m68k/mac/iop.c` says so, and so do Penguin's system requirements.
-On a real Quadra 950 set to "Faster", Linux hangs silently. The model does
-the same: the `q950-debian-bookworm` row sets the bit.
+On a Quadra 950 set to "Faster", Linux hangs silently [3].
 
 Bit interactions specific to the SCC IOP:
 
@@ -866,23 +895,11 @@ two FCS bytes**. The frame stays in IOP RAM until the host releases the
 slot (`MsgCompleted`); the driver answers lapENQ and lapRTS for its own
 nodes itself, so the host never sees control frames.
 
-**Emulator model (`iop_scc.c`).** Granny Smith models the kernel commands
-of §15.1 with the shipped kernel's result codes, the serial driver of
-§15.3 as a port whose writes go down the SCC channel's cable (its output
-file or device) and whose reads wait, as nothing feeds received bytes back
-yet, and the LocalTalk driver above. The LocalTalk link is the emulated
-AppleTalk network: while the driver is open the IOP claims SCC channel B's
-link (`scc_set_sdlc_divert`), so the network's frames come to the IOP
-instead of the Z8530's receiver and the IOP's go to the network, and the
-lapENQ and lapRTS dialogs are answered by the network in the same call.
-A driver image is told apart by the name the LocalTalk driver carries
-("LocalTalk"); anything else is taken for the serial driver. The buffers
-whose addresses the replies hand out are placed inside the downloaded
-image, whose code is never run.
-
 ---
 
 ## 16. SWIM IOP (`SwimIopNum = 1`)
+
+*Sources:* [2] §1.3; [1].
 
 | Attribute            | Value                                                          |
 | -------------------- | -------------------------------------------------------------- |
@@ -965,6 +982,8 @@ Sony-slot reply.
 ---
 
 ## 17. SWIM IOP — slot 2 SonyIOP protocol
+
+*Sources:* [1].
 
 Slot 2 carries the `.Sony` driver's IOP-mediated floppy protocol. The
 on-the-wire layout of the payload is fixed (the `SwimIopMsg` layout). Both directions share the layout — XmtMsg payloads carry a
@@ -1149,6 +1168,8 @@ the first physical drive at index 0 sends the boot block into a
 
 ## 18. SWIM IOP — slot 3 ADBMsg protocol
 
+*Sources:* [1].
+
 Slot 3 carries the OS's `ADB Mgr ↔ IOP firmware` packet protocol. The
 payload layout is `ADBMsg`:
 
@@ -1231,19 +1252,6 @@ rules below are what it runs on *each* autonomous cycle:
    address found becomes the new `AutoPollAddr` and is Talk-R0'd.
 3. Issues `Talk-Reg-0` (`(addr << 4) | $0C`) to that address.
 
-**What the model implements**, in `adb_autopoll_next` (`adb_mcu_link.c`), shared
-with Egret and Cuda so that all three transports select devices the same
-way: the three ERS clauses above, with the per-address chain collapsed to
-"start at `AutoPollAddr` and walk the sixteen addresses in order". The
-chain is permuted only by which device replied, and with **no SRQ line in
-the model** the intermediate hops over silent addresses are not observable
-by any guest — what *is* observable is who gets re-polled and who wins
-when two devices have data at once, and that is decided exactly as the
-clauses say. "Another device asserts SRQ" maps to "another enabled device
-has data", which is what keeps a mouse in continuous motion from starving
-the keyboard. The MRU address itself lives in `adb_t` and is
-checkpointed there.
-
 4. Returns the response in `ADBData` and sets the reply's `ADBCmd`
    to the actual Talk command that was issued, **not** to the stale
    value from the request.
@@ -1301,29 +1309,6 @@ and acknowledges purely by **clearing Int1** (write-1-to-clear on
 the buffer is free again" signal is the **Int1 line going clear**, not the
 message-state byte (which stays at `NewMsgSent` indefinitely under A/UX).
 
-**Emulator model (`iop_swim.c`).** The model follows the ERS rather than
-either host's habits, so one mechanism serves both. An explicit message
-starts one transaction, answered on `RcvMsg[3]`. An implicit message only
-sets `PollEnable` and, with `SetPollEnables`, the `DevMap`; it is not
-answered until a device has data. The polling itself is modelled as every
-ADB transceiver is ([adb.md](../../../internals/core/peripherals/adb.md) §1.2): there is no poll clock.
-The ADB device model tells the IOP when a device gets data
-(`iop_swim_attach_adb`), and the IOP then runs one Talk (`swim_adb_talk_event`,
-timed from the bus timing, no sooner than a poll period after the last) and
-posts its data as above. A poll that would find nothing is not run at all.
-The next message waits until the host has taken the last one: the slot is
-free when its state is back at `Idle` (Mac OS's IOP Manager claims a message
-as `MsgReceived` before clearing Int1, and frees it with its reply,
-`MsgCompleted`), or still at `NewMsgSent` with Int1 cleared (A/UX, which
-acknowledges only by clearing Int1; `on_host_int_ack`). An explicit result
-that finds the slot still occupied waits for the same signal.
-
-This replaced two mechanisms that raced each other: implicit messages were
-answered with `NoReply` after 1 ms, so Mac OS re-polled through the host
-every cycle; and a free-running 11 ms loop delivered A/UX's input, standing
-aside for 16 ticks after any host-driven poll so the two would not take the
-same data.
-
 ### 18.4 Reply Int conventions
 
 The firmware's own Int usage follows the §10/§11 split:
@@ -1358,6 +1343,8 @@ then deadlocks — gate on the Int1-clear instead.
 
 ## 19. RPU (RAM Parity Unit) probe at `$50F1E000`
 
+*Sources:* [1].
+
 Not part of the IOP register window proper, but tightly coupled to
 boot-time IOP setup because POST runs the RPU probe between the SCC
 IOP heartbeat and the SWIM IOP heartbeat.
@@ -1379,28 +1366,99 @@ touch the chip — but only after first checking `AddrMapFlags` bit 20.
 
 Consequence:
 
-- If the emulated machine returns data for `$50F1E000..$50F1E01F`
+- If a machine returns data for `$50F1E000..$50F1E01F`
   instead of bus-erroring, POST decides the RPU **is** installed,
   sets `RPUExists`, and later `gestaltParityAttr` finds the chip
   unresponsive. System 7's `ParityINIT` then posts the modal
   "Parity has been disabled" dialog and the boot stalls before the
   Finder draws.
 
+## 20. Open questions
+
+1. **The PIC's part number and package.** 343S1021 is not printed in [2], which gives the package
+   (100-pin QFP) but no Apple part number.
+2. **The aperture's mirroring.** Which address lines the IOP window decodes, and so how the unused
+   offsets of each $2000-byte aperture mirror the register window (§2–§3), is inferred from the
+   ROM's accesses [1], not printed.
+3. **Shared-RAM layout across firmware images.** The layout of §6 is the convention of the
+   `'iopc'` images in the IIfx ROM [1]; whether other IOP firmware (the Quadra 900/950 ROM's, or
+   driver images loaded later) keeps every address is not established.
+4. **Heartbeat values on error paths.** What the alive byte (§8) holds when the firmware stops in
+   one of its error loops is inferred from the firmware's code [1], not observed on hardware.
+5. **The bypass window after `ByPass` off.** That `$50F04020–$50F0403F` reads open bus and drops
+   writes once the firmware owns the SCC (§15) is read from the firmware's behaviour [1], [3]; the
+   PIC's bus behaviour in that state is not printed in [2].
+6. **Autopoll order on hardware.** The SRQ-driven address walk of §18.3 follows the firmware's
+   code [1]; its timing on a real bus with several devices asserting SRQ is not measured.
+
+## Appendix A. Granny Smith implementation notes
+
+How the emulator models the IOPs; nothing here is a hardware fact.
+
+### A.1 The SCC IOP (§15)
+
+In `iop_scc.c`, Granny Smith models the kernel commands
+of §15.1 with the shipped kernel's result codes, the serial driver of
+§15.3 as a port whose writes go down the SCC channel's cable (its output
+file or device) and whose reads wait, as nothing feeds received bytes back
+yet, and the LocalTalk driver above. The LocalTalk link is the emulated
+AppleTalk network: while the driver is open the IOP claims SCC channel B's
+link (`scc_set_sdlc_divert`), so the network's frames come to the IOP
+instead of the Z8530's receiver and the IOP's go to the network, and the
+lapENQ and lapRTS dialogs are answered by the network in the same call.
+A driver image is told apart by the name the LocalTalk driver carries
+("LocalTalk"); anything else is taken for the serial driver. The buffers
+whose addresses the replies hand out are placed inside the downloaded
+image, whose code is never run.
+
+### A.2 The SWIM IOP's ADB polling (§18)
+
+The device selection is in `adb_autopoll_next` (`adb_mcu_link.c`), shared
+with Egret and Cuda so that all three transports select devices the same
+way: the three ERS clauses above, with the per-address chain collapsed to
+"start at `AutoPollAddr` and walk the sixteen addresses in order". The
+chain is permuted only by which device replied, and with **no SRQ line in
+the model** the intermediate hops over silent addresses are not observable
+by any guest — what *is* observable is who gets re-polled and who wins
+when two devices have data at once, and that is decided exactly as the
+clauses say. "Another device asserts SRQ" maps to "another enabled device
+has data", which is what keeps a mouse in continuous motion from starving
+the keyboard. The MRU address itself lives in `adb_t` and is
+checkpointed there.
+
+In `iop_swim.c`, The model follows the ERS rather than
+either host's habits, so one mechanism serves both. An explicit message
+starts one transaction, answered on `RcvMsg[3]`. An implicit message only
+sets `PollEnable` and, with `SetPollEnables`, the `DevMap`; it is not
+answered until a device has data. The polling itself is modelled as every
+ADB transceiver is ([adb.md](../../../internals/core/peripherals/adb.md) §1.2): there is no poll clock.
+The ADB device model tells the IOP when a device gets data
+(`iop_swim_attach_adb`), and the IOP then runs one Talk (`swim_adb_talk_event`,
+timed from the bus timing, no sooner than a poll period after the last) and
+posts its data as above. A poll that would find nothing is not run at all.
+The next message waits until the host has taken the last one: the slot is
+free when its state is back at `Idle` (Mac OS's IOP Manager claims a message
+as `MsgReceived` before clearing Int1, and frees it with its reply,
+`MsgCompleted`), or still at `NewMsgSent` with Int1 cleared (A/UX, which
+acknowledges only by clearing Int1; `on_host_int_ack`). An explicit result
+that finds the slot still occupied waits for the same signal.
+
+### A.3 The RAM Parity Unit (§19)
+
 Granny Smith's IIfx model bus-errors every byte / word / long
 read and write in `$50F1E000..$50F1E01F` to model the absent-RPU
 case. This is the only way to reach Finder without an out-of-band
 software patch to `AddrMapFlags`.
 
-## 20. Open questions
-
-None are listed yet: this page has not had its R6 audit, which is where its gaps get recorded.
-Its claims are not yet cited by number (R4); the sources it rests on are listed below.
-
 ## References
 
-1. Macintosh IIfx boot ROM (512 KB image dated 5 February 1990, checksum `$4147DD77`),
-   disassembly, with the SCC IOP and SWIM IOP firmware images it downloads.
-2. Apple Computer, Inc., *Peripheral Interface Controller Specification*, revision 1 — the
-   Macintosh IIfx "F19" theory of operation (PIC overview and host interface §1.0–§1.2).
-3. The Linux kernel, `arch/m68k/mac/iop.c` (the IOP driver and its notes on the SCC IOP's
-   bypass mode).
+1. Macintosh IIfx boot ROM (512 KB image dated 5 February 1990, checksum `$4147DD77`) —
+   disassembly of the IOP Manager, the OSS interrupt dispatch, the POST's RPU probe and the SCC
+   and SWIM drivers' IOP paths, together with the SCC IOP and SWIM IOP `'iopc'` firmware images
+   the ROM downloads (65C02 disassembly: the kernel, the alive heartbeat, the mailbox handlers,
+   SonyIOP, ADBMsg and the patch loop).
+2. Apple Computer, Inc., *Peripheral Interface Controller Specification*, revision 1 (the
+   Macintosh IIfx "F19" theory of operation, volume 1) — §1.0 "Overview", §1.2 "Host Processor
+   Interface", §1.2.1 "SCC" (bypass mode), §1.3 "SWIM".
+3. The Linux kernel, `arch/m68k/mac/iop.c` — the IOP driver and its notes on the SCC IOP's bypass
+   mode and the Serial Switch setting.
