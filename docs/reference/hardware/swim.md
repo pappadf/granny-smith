@@ -1091,7 +1091,6 @@ The latch is chosen by SEL, CA1 and CA0; CA2 is the value written. Addresses use
 | `$9` | 1 | 0 | 0 | 1 | MFM mode (SuperDrive) |
 | `$D` | 1 | 1 | 0 | 1 | GCR mode (SuperDrive) |
 
-(Granny Smith ignores drive commands issued with SEL high and keys MFM from the ISM's state.)
 
 ### 11.5 LSTRB Pulse Generation
 
@@ -1769,8 +1768,7 @@ while a Macintosh LC formats a 1.44 MB disk; corroborated by the System 7.1
 floppy driver's format routine).
 
 The SuperDrive produces **2 INDEX pulses per revolution** at a fixed 300 RPM, giving a
-**100 ms period** per complete pulse cycle, with 720K/800K media (Granny Smith reports one pulse
-per revolution for 1440K media, which MacTest's HD tests require).
+**100 ms period** per complete pulse cycle, with 720K/800K media.
 
 **Asymmetric duty cycle:** The INDEX pulse is a short HIGH spike (~2 ms) produced
 by the inductive sensor detecting the hub index mark on the disk, followed by a

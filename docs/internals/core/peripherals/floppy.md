@@ -366,6 +366,18 @@ nothing: it sees a built buffer as it is, and for a captured disk builds the
 track into a scratch buffer of its own (which reads the image, and so counts
 toward its activity light); a plain disk's unbuilt track reads as sync.
 
+### 3.13 The ISM's INDEX signal
+
+With the ISM in its mode and the motor on, the SuperDrive's sense line
+reports INDEX: a short 2 ms high spike, then a long low phase
+(`floppy_index_signal`, `FLOPPY_INDEX_ISM`). The model gives two spikes per
+revolution with 720K and 800K media, as the drive does
+([swim.md](../../../reference/hardware/swim.md), "Tachometer / INDEX
+Signal"), and one per revolution
+with 1440K media, which MacTest's HD tests require. The asymmetric duty
+cycle matters: MacTest's speed measurement counts VIA T2 overflows during
+the low phase.
+
 ## 4. Object-model / shell surface
 
 - The controller is a `floppy_controller` object (on the 68k machines

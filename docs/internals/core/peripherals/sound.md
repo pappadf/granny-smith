@@ -390,6 +390,12 @@ Testing: headless golden-WAV capture tests (§3.5) exercise the producer path de
 
 ### 3.15 The ASC producer
 
+- **Power-on state.** The model comes up with `ascMode` 0 (off) and
+  `ascClockRate` 0. The 1986 specification gives FIFO mode and, for chip
+  version 0, 44.1 kHz instead; no shipped ROM can tell, since each writes
+  both before reading them ([asc.md](../../../reference/hardware/asc.md)
+  §13.1). A FIFO-only block runs FIFO mode from power-on, and the EASC
+  reads clock rate 3 (44.1 kHz).
 - **Rate.** `ascClockRate` 0 is C16M ÷ 704 = 15,667,200 / 704 =
   22,254.545 Hz exactly; 2 and 3 are 22,050 and 44,100 Hz. Each rate is a
   ratio *num* / *den*: the drain event waits ⌊*f* · *den* / *num*⌋ CPU
