@@ -168,6 +168,10 @@
       "instr": 263404627,
       "tolerance": 0.2
     },
+    "iici-aux3-8bpp/24ac": {
+      "instr": 294713972,
+      "tolerance": 0.2
+    },
     "iici-aux3-8bpp/login": {
       "instr": 302331169,
       "tolerance": 0.2
@@ -616,6 +620,10 @@
       "instr": 393936872,
       "tolerance": 0.2
     },
+    "suite-iicx/iicx-24ac-32bit": {
+      "instr": 593743874,
+      "tolerance": 0.2
+    },
     "suite-iicx/iicx-24ac-restart": {
       "instr": 449915402,
       "tolerance": 0.2
@@ -894,6 +902,10 @@
     },
     "suite-plus/plus-checkpoint": {
       "instr": 30000000,
+      "tolerance": 0.2
+    },
+    "suite-quadra/dafb-modes": {
+      "instr": 304616963,
       "tolerance": 0.2
     },
     "suite-quadra/q700-20m": {
