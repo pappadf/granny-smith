@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Faster bus-master writes into device memory** — a PCI card's DMA into another device (the QuickDraw 3D card's frames into the built-in video's VRAM) resolves each page once instead of taking the slow path per byte; same bytes, same order.
 
 ### Fixed
+- **The Terminal's signature hint closes on Enter** — it stayed over the output until the command had finished when that kept the emulator busy, and could come back after Escape.
 - **A toolbar button's tooltip no longer stays over the Mac's screen after a scripted click** — a control's tooltip hides when it is pressed and comes back once the pointer has left it, also for clicks sent by Playwright or DevTools, which the browser does not count as a press.
 - **A link's blank floppy that the drive cannot read is no longer created** — `fd0=blank:1440k` on a Macintosh Plus was refused at the insert, but the 1.4 MB image stayed in Images → Floppy disks. The size is now checked against the machine's drive first, and nothing is stored.
 - **NuBus cards on the Power Macintosh 7100/8100 and the Workgroup Server 9150 get their interrupts in every slot** — the three connectors are slots $B/$C/$D, as Apple labels them (they were numbered $C/$D/$E, and $E is the PDS video pseudo-slot), and the 9150's slot A is no longer interrupt-dead: a display card there or in slot B can be the only screen and the cursor moves. A saved configuration that seats a card in socket 14 ($E) no longer applies; seat it in 11, 12 or 13.
