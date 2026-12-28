@@ -3,7 +3,7 @@
 Third-party OEM NuBus display card (Apple-branded, 1992) with a hardware
 QuickDraw fill/raster **acceleration engine**. Modelled in
 [`src/core/peripherals/nubus/cards/display_card_24ac.c`](../../../../../../src/core/peripherals/nubus/cards/display_card_24ac.c).
-Catalogued in [`video.md`](../../../../../reference/hardware/video-overview.md) §2.3; the card's
+Indexed in [`video-overview.md`](../../../../../reference/hardware/video-overview.md) §3; the card's
 hardware reference page is [`display-card-24ac.md`](../../../../../reference/hardware/nubus/cards/display-card-24ac.md);
 vROM byte-layout reference in
 [`declaration-rom.md`](../../../../../reference/hardware/nubus/declaration-rom.md).

@@ -460,8 +460,8 @@ frame-buffer controller IC: DAFB" p. 16, [2] p. 14. Built-in video is therefore 
 device: the Slot Manager polls it with the expansion slots, its interrupt is one of the VIA2
 port A bits (§5.2), and its apertures — the 2 MB VRAM window at $F9000000 and the 1 KB register
 window at $F9800000 — are fully specified in [dafb.md](dafb.md) §2.1, with the per-VRAM depth
-ceilings in [dafb-modes.md](dafb-modes.md) and the video lineage in
-[video-overview.md](../../hardware/video-overview.md) §3. The family-level facts: the frame buffer
+ceilings in [dafb-modes.md](dafb-modes.md) and the machine ↔ video index in
+[video-overview.md](../../hardware/video-overview.md) §2. The family-level facts: the frame buffer
 is **dedicated VRAM in separate banks**, not main memory (the 700/900 are *"the first Macintosh
 models to combine an MMU with built-in video using frame buffers in separate banks of VRAM"*
 [1] §"Support for built-in MMU" p. 40), and the 950 runs the same board's video faster — 80 ns
