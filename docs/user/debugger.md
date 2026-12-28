@@ -15,7 +15,7 @@ The panel's header has the debug controls:
 |---|---|
 | **Pause** / **Continue** | Stop the processor, or let it run on |
 | **Step Into** | Execute one instruction, entering subroutines and traps |
-| **Step Over** | On a subroutine call (`JSR`, `BSR`), a Toolbox or OS trap (`_GetResource`) or a `TRAP`, run until the instruction after it; on any other instruction, the same as **Step Into**. It stops sooner at any breakpoint the call reaches. 68K processors only; on a Power Mac it steps one instruction |
+| **Step Over** | On a subroutine call (`JSR`, `BSR`; on a Power Mac a branch that sets the link register, such as `bl` or `bctrl`), a Toolbox or OS trap (`_GetResource`), a `TRAP` or an `sc`, run until the instruction after it; on any other instruction, the same as **Step Into**. It stops sooner at any breakpoint the call reaches |
 | **Stop** | Stop the machine |
 | **Restart** | Restart the machine |
 

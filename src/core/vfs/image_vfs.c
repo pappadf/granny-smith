@@ -980,6 +980,7 @@ static int img_readdir_unlocked(vfs_dir_t *vd, vfs_dirent_t *out) {
             d->rsrc_emit_raw_next = true;
             snprintf(out->name, sizeof(out->name), "%s", VFS_RAW_ESCAPE);
             out->st.mode = VFS_MODE_FILE;
+            out->st.size = d->rsrc_entry->fork_len; // as stat reports it
             out->st.readonly = true;
             out->has_stat = true;
             return 1;

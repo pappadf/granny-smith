@@ -221,6 +221,7 @@ describe('stepOver', () => {
     for (const [id, b] of table) {
       bridge.reply(`machine.debug.breakpoints.entries[${id}].addr`, b.addr);
       bridge.reply(`machine.debug.breakpoints.entries[${id}].condition`, b.condition);
+      bridge.reply(`machine.debug.breakpoints.entries[${id}].enabled`, true);
     }
     bridge.reply('machine.scheduler.run', null);
     bridge.reply('machine.debug.step', null);
@@ -282,16 +283,77 @@ describe('stepOver', () => {
     expect(bridge.paths()).not.toContain('machine.scheduler.run');
   });
 
-  it('steps once on a core that is not a 68K', async () => {
+  // The core keeps one breakpoint per address: a disabled or conditional one
+  // on the next instruction would let the run go past it.
+  it.each([
+    { enabled: false, condition: '', during: 'machine.cpu.a7 >= 0x1ff0' },
+    { enabled: false, condition: 'd0 == 1', during: 'machine.cpu.a7 >= 0x1ff0' },
+    { enabled: true, condition: 'd0 == 1', during: '(d0 == 1) or (machine.cpu.a7 >= 0x1ff0)' },
+  ])(
+    "borrows the user's breakpoint there ($enabled, '$condition') and gives it back",
+    async ({ enabled, condition, during }) => {
+      frameAt('JSR');
+      const table = breakpointTable([{ addr: 0x400abc }]);
+      const bp: Record<string, unknown> = { enabled, condition };
+      for (const k of ['enabled', 'condition'])
+        bridge.reply(`machine.debug.breakpoints.entries[1].${k}`, (args: unknown) => {
+          if (!Array.isArray(args)) return bp[k];
+          bp[k] = args[0];
+          return null;
+        });
+      await stepOver();
+      expect(bp).toEqual({ enabled: true, condition: during });
+      expect(bridge.paths()).toContain('machine.scheduler.run');
+      runEnds();
+      await vi.waitFor(() => expect(bp).toEqual({ enabled, condition }));
+      expect(table.size).toBe(1);
+    },
+  );
+
+  it('knows a PowerPC call: a branch that links, or sc', () => {
+    for (const m of [
+      'bl',
+      'bla',
+      'bctrl',
+      'blrl',
+      'bcl',
+      'bnel+',
+      'blel',
+      'bltctrl-',
+      'bdnzl',
+      'sc',
+    ])
+      expect(isStepOverCall(m, 'ppc'), m).toBe(true);
+    for (const m of ['b', 'ba', 'blr', 'bctr', 'ble', 'blt+', 'blelr', 'bdnz', 'bne-', 'stw'])
+      expect(isStepOverCall(m, 'ppc'), m).toBe(false);
+  });
+
+  // A PowerPC frame whose first instruction is `mnem`
+  function ppcFrame(mnem: string) {
     bridge.reply('machine.cpu.frame', {
       arch: 'ppc',
       pc: 0x100,
-      regs: { pc: 0x100 },
+      regs: { pc: 0x100, r1: 0x7ff0 },
       rows: [
-        { addr: 0x100, phys: 0x100, valid: true, mnem: 'bl', ops: '0x200' },
+        { addr: 0x100, phys: 0x100, valid: true, mnem, ops: '$00000200' },
         { addr: 0x104, phys: 0x104, valid: true, mnem: 'nop', ops: '' },
       ],
     });
+  }
+
+  it('runs over a PowerPC call, by its stack pointer r1', async () => {
+    ppcFrame('bl');
+    const table = breakpointTable();
+    await stepOver();
+    const add = bridge.calls.find((c) => c.path === 'machine.debug.breakpoints.add');
+    expect(add?.args).toEqual([0x104, 'machine.cpu.r1 >= 0x7ff0']);
+    expect(bridge.paths()).toContain('machine.scheduler.run');
+    runEnds();
+    await vi.waitFor(() => expect(table.size).toBe(0));
+  });
+
+  it('steps once on a PowerPC branch that does not link', async () => {
+    ppcFrame('b');
     breakpointTable();
     await stepOver();
     expect(bridge.paths()).toContain('machine.debug.step');

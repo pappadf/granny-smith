@@ -542,7 +542,7 @@ stat as empty read-only directories; `opendir` on them returns `-ENOTDIR`. Use
 | ISO 9660 | primary descriptor; Joliet and Rock Ridge (`NM`) names; Apple associated files as resource forks; Apple `AA` / `BA` Finder info; bare discs; both sides of an APM or HFS hybrid (`iso9660` beside `partitionN`) | multi-extent and interleaved files; Rock Ridge `CE` continuation; ProDOS (`AA` id 1) file types |
 | Mutability | read-only everywhere (`-EROFS`) | any write path into an image |
 | Concurrency | a file the guest has attached writable is browsed read-only through the disk's live view (what the guest wrote) | a consistent snapshot of a volume the guest is changing |
-| GUI | terminal commands (`files.*`); **read-only image descent in the Filesystem tree** (expand image → partitions → HFS/UFS contents); **Download** or **drag out** a file/folder from an image (copied via `files.cp`) | writing into an image from the tree (read-only); resource-fork extraction from the tree (use `files.cat …/rsrc`) |
+| GUI | terminal commands (`files.*`); **read-only image descent in the Filesystem tree** (expand image → partitions → HFS/UFS contents); **Download** or **drag out** a file/folder from an image (copied via `files.cp`) | writing into an image from the tree (read-only) |
 
 ---
 
@@ -691,7 +691,9 @@ The web frontend runs these through the **Terminal console**
 >   OPFS-to-OPFS drag still *moves*; an image source can't be moved, so it
 >   copies). The drag's drop-effect shows "copy" vs "move" accordingly.
 >
-> (Resource forks aren't surfaced in the tree; use `files.cat …/rsrc` for those.)
+> A file in an image with a resource fork expands to its `/rsrc` directory
+> (§3.6), unless it is itself an image or archive, which expands to its
+> contents.
 
 ---
 
