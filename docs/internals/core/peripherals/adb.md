@@ -6,7 +6,7 @@ II family's VIA-side transceiver is `adb_transceiver.c`; Egret and Cuda reach
 the bus through `adb_mcu_link.c` ([cuda.md](cuda.md)). The bus and the
 transceiver as hardware are [adb.md](../../../reference/hardware/adb.md).
 
-## 1. Responsibilities and design
+## 1. Responsibilities & design
 
 ### 1.1 Keyboard handler ID
 
@@ -87,11 +87,19 @@ Talk starts only after it has gone.
   end-of-transfer dummy. `set_adb_int()` drives it.
 - **Phase 2 replay.** The EVEN/ODD transitions of the manager's data replay
   are not delivery requests; byte delivery is suppressed during the replay
-  (§2.4).
+  (§3.4).
 
-## 2. Behaviour
+## 2. Key types & files
 
-### 2.1 Entry points
+| File | Holds |
+|---|---|
+| `src/core/peripherals/adb.c`, `adb.h` | `adb_t`: the bus, the keyboard and mouse devices, their registers and queues, the command dispatch, the `adb_bus` class |
+| `src/core/peripherals/adb_transceiver.c`, `.h` | `adb_xcvr_t`: the II family's VIA-side transceiver (ST1:ST0 state machine, shift-register link, Listen accumulation, idle Talk, port-B filter), the `adb_transceiver` class |
+| `src/core/peripherals/adb_mcu_link.c`, `.h` | the Egret/Cuda/IOP side: the microcontroller transport and its auto-poll device selection ([cuda.md](cuda.md)) |
+
+## 3. Behaviour
+
+### 3.1 Entry points
 
 The ADB controller is driven primarily by the port B output callback:
 
@@ -133,7 +141,7 @@ The ADB controller is driven primarily by the port B output callback:
      a device has data waiting, start the next (`xcvr_idle_talk`: the rest of
      the poll period, then the Talk's bus time).
 
-### 2.2 Port B change filtering
+### 3.2 Port B change filtering
 
 The machine layer (`se30.c`) forwards **every** VIA1 port B write to
 `adb_xcvr_port_b_output`; the ST-transition filter lives in `adb_transceiver.c`, which compares
@@ -143,7 +151,7 @@ volume, overlay control, the RTC's bit-banged serial lines) without changing
 ST, and treating those writes as ADB events would cause spurious command
 decodes.
 
-### 2.3 Deferred events
+### 3.3 Deferred events
 
 | Event | Delay | Purpose |
 |-------|-------|---------|
@@ -151,7 +159,7 @@ decodes.
 | `adb_deliver_next_byte_deferred` | `ADB_BYTE_DELAY` (~2.64 ms) | Delivers the next reply byte to VIA SR. Ensures the ROM ISR has time to finish before the next IFR_SR fires. |
 | `adb_idle_talk_event` | the rest of the poll period + `adb_talk_ns`, when a device has data | The transceiver's idle-state Talk completing. Prepares a Talk R0 reply and fires IFR_SR to wake the ROM. Scheduled only when there is data; never reschedules itself. |
 
-### 2.4 The `dummy_sent` guard
+### 3.4 The `dummy_sent` guard
 
 After the end-of-transfer dummy byte is delivered, the ROM's completion handler
 may enter a **data replay phase** (Phase 2) where it writes processed data back
@@ -164,7 +172,7 @@ The `dummy_sent` flag records this:
 - The IDLE handler uses it to tell an aborted Talk (reply prepared, nothing
   fetched, no dummy sent) from a completed one
 
-### 2.5 The command byte must not complete itself
+### 3.5 The command byte must not complete itself
 
 The ROM writes the command to SR (`$40807406`, ACR already in mode 7) about
 120 CPU cycles *before* it writes ST1:ST0 = CMD to port B (`$408073DC`), with
@@ -178,7 +186,7 @@ reply's first data byte, and the mouse service routine would post a phantom
 button-down. The Plus keyboard, Egret and Cuda machines register a shift-out
 device, and for them the timer remains the modelled external clock.
 
-### 2.6 Null responses
+### 3.6 Null responses
 
 | Device | Has pending data | Response |
 |--------|-----------------|----------|
@@ -195,7 +203,7 @@ response to Talk R0 — the transceiver sees a timeout. The emulator matches thi
 each registered device with explicit Talk R0 commands after detecting an SRQ.
 Idle devices must timeout so the scan advances to the device with actual data.
 
-### 2.7 Timing constraints
+### 3.7 Timing constraints
 
 - Do NOT call `via_input_sr()` during shift-out mode (ACR bits 4-2 = 111).
   `via_input_sr` in mode 7 sets IFR_SR only (does not change SR contents).
@@ -211,16 +219,45 @@ Idle devices must timeout so the scan advances to the device with actual data.
   shift-complete fires IFR_SR before IDLE is reached in normal transactions,
   so cancelling on IDLE entry is safe and only catches the orphaned case.
 
-## 3. Checkpointing
+## 4. Object-model / shell surface
 
-**Save**: bus state, reply buffer (data/length/index), listen state
-(active/buffer/index/addr/reg), keyboard queue + pressed-key tracking, mouse
-button state + dx/dy deltas + data_pending flag, device addresses + handler IDs,
-dummy_sent flag, last_poll_addr.
+- The bus is an `adb_bus` object (role `adb`), the child `adb` of the
+  machine's ADB controller. It carries the devices' state; the devices are
+  driven from host input ([host_input.md](../host_input.md)).
+- On the families with a discrete transceiver, the transceiver is an
+  `adb_transceiver` object with three saved events: `deliver` (a reply's
+  delivery), `idle_talk` (the idle auto-poll) and `shift_done` (a byte's
+  shift).
 
-**Do not serialize**: VIA pointer, scheduler pointer (runtime references).
+## 5. Checkpointing
 
-## 4. See also
+Each object saves the plain-data prefix of its state up to its first host
+pointer, as its own block:
+
+- **The bus** (`adb_checkpoint`/`adb_load`): the reply buffer, the keyboard
+  queue and pressed-key tracking with the LED state, the mouse deltas,
+  button and event queue, the device addresses and handler IDs, and the
+  consumed reply kept for an abort.
+- **The transceiver** (`adb_xcvr_checkpoint`/`adb_xcvr_load`): its state,
+  the reply buffer and index, the Listen state, `dummy_sent`, the last
+  polled address and command, the idle-Talk state and the port-B shadow.
+
+The VIA link, the scheduler and the object pointers are wiring, not
+saved.
+
+## 6. Testing
+
+- `tests/unit/suites/adb` and `adb_kbdqueue` drive the bus and the
+  transceiver; `keyboard` and `mouse_button` the devices.
+- `iicx-adb-noreply-talk` (a Talk to an empty address), `keyboard-arrows`,
+  `mouse-trace` and `input-node-label` run them under the ROM and the
+  System.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
 
 - [adb.md](../../../reference/hardware/adb.md) — the bus, the transceiver and
   the ROM's use of them.
