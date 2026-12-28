@@ -984,3 +984,12 @@ place:
 - `BoardId` is the one piece of data that can single-handedly
   invalidate the slot — if it is missing or wrong, the entire slot
   is marked empty regardless of what else the ROM contains.
+
+## 13. Open questions
+
+- The formats of vendor-specific sResource entries beyond those Apple defines are not covered.
+
+## References
+
+1. Apple Computer, *Designing Cards and Drivers for the Macintosh Family*, 3rd ed., Addison-Wesley, 1992, "The Declaration ROM" and "The Slot Manager".
+2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986, "The Slot Manager".

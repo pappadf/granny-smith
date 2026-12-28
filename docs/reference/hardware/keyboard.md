@@ -706,3 +706,13 @@ understanding Apple's input device evolution.
    behaviors if you emulate them).
 7. Emulate VIA SR behavior closely enough that SR-done interrupts occur at the
    right time and direction switching is not premature.
+
+## 13. Open questions
+
+- The M0110A keyboard's internal matrix scan rate is not recorded; only the wire timings are.
+
+## References
+
+1. Apple Computer, *Inside Macintosh*, Volume I, Addison-Wesley, 1985, "The Keyboard and Keypad".
+2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986 (virtual key codes).
+3. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Keyboard chapter.

@@ -1,12 +1,12 @@
 # Serial Communications Controller (SCC) - Hardware Reference
 
-## Overview
+## 1. Overview
 
 The Zilog Z8530 Serial Communication Controller (SCC) is a dual-channel, multiprotocol data communication peripheral used in the Macintosh Plus for serial communications. Each channel provides full-duplex serial communication with sophisticated on-chip support for various protocols including asynchronous, byte-oriented synchronous (Bisync), and bit-oriented synchronous (SDLC/HDLC).
 
 The SCC contains two independent channels (A and B), each with its own set of registers, transmit and receive logic, and modem control signals. The Macintosh Plus uses Channel A for the modem port and Channel B for the printer port. The compact family's wiring — the $9FFFF8/$BFFFF9 read/write windows, the 3.672 MHz clock, the mouse quadrature share of the DCD lines — is given in [compact.md](../machines/compact/compact.md) §3.2 and §5.3; the SE/30's SCC sits at `$50F04000` ([se30.md](../machines/glue/se30.md) §"SCC Wiring").
 
-### Key Features
+### 1.1 Key Features
 
 - Two independent full-duplex channels
 - Synchronous/asynchronous data communication
@@ -21,7 +21,7 @@ The SCC contains two independent channels (A and B), each with its own set of re
 - Multiple data encoding modes: NRZ, NRZI, FM0, FM1
 - Modem control signals: /RTS, /CTS, /DCD, /DTR
 
-### Register Architecture
+### 1.2 Register Architecture
 
 The SCC uses an indirect addressing scheme where Write Register 0 (WR0) acts as a pointer to select the target register for subsequent accesses. Each channel has:
 
@@ -29,9 +29,9 @@ The SCC uses an indirect addressing scheme where Write Register 0 (WR0) acts as 
 - **Read Registers (RR0-RR15):** Status and data
 - **Shared registers:** WR2 (interrupt vector) and WR9 (master control) are shared between channels
 
-## Hardware Interface
+## 2. Hardware Interface
 
-### Memory-Mapped Registers
+### 2.1 Memory-Mapped Registers
 
 In the Macintosh Plus, the SCC is memory-mapped and accessed via the Universal Bus interface (Z85X30 variant). The addressing scheme uses:
 
@@ -44,11 +44,11 @@ The basic access sequence:
 2. For registers 8-15, set "Point High" command in WR0 (bits D5-D3 = 001)
 3. Access the target register
 
-### Timing Requirements
+### 2.2 Timing Requirements
 
 The SCC requires a system clock (PCLK) for internal operation. All register accesses must meet setup and hold time requirements relative to PCLK. After a register write, the SCC requires a recovery time of at least 4 PCLK cycles before the next access.
 
-### Interrupt Handling
+### 2.3 Interrupt Handling
 
 The SCC generates interrupts for:
 - Receive character available
@@ -66,9 +66,9 @@ The interrupt system uses a daisy-chain priority scheme with these levels (highe
 
 WR2 contains the base interrupt vector, which is modified by status information when read from Channel B (if "Vector Includes Status" is enabled in WR9).
 
-## Data Path Architecture
+## 3. Data Path Architecture
 
-### Transmit Data Path
+### 3.1 Transmit Data Path
 
 The transmit path consists of:
 1. **Transmit Buffer (WR8):** 1-byte buffer loaded by CPU or DMA
@@ -80,7 +80,7 @@ The transmit path consists of:
 
 In synchronous modes, WR6 and WR7 hold sync characters or SDLC flags that are automatically inserted. The transmitter can append CRC automatically at end-of-message if the Tx Underrun/EOM latch is reset.
 
-### Receive Data Path
+### 3.2 Receive Data Path
 
 The receive path consists of:
 1. **RxD Input:** Serial data input pin
@@ -98,9 +98,9 @@ The receiver operates in phases:
 - **Sync Mode:** Synchronized, receiving data
 - **Special Condition:** Error or end-of-frame detected
 
-## Register Descriptions
+## 4. Register Descriptions
 
-### Write Registers
+### 4.1 Write Registers
 
 #### WR0 - Command Register
 
@@ -320,7 +320,7 @@ Enables specific external/status interrupt sources.
 **Bit D6:** Tx underrun/EOM interrupt enable  
 **Bit D7:** Break/Abort interrupt enable
 
-### Read Registers
+### 4.2 Read Registers
 
 #### RR0 - Tx/Rx Buffer Status and External Status
 
@@ -381,9 +381,9 @@ Returns the lower 8 bits of the BRG time constant.
 
 Returns the upper 8 bits of the BRG time constant.
 
-## Ancillary Support Circuitry
+## 5. Ancillary Support Circuitry
 
-### Baud Rate Generator (BRG)
+### 5.1 Baud Rate Generator (BRG)
 
 Each channel contains a programmable baud rate generator consisting of:
 - Two 8-bit registers (WR12, WR13) forming a 16-bit time constant
@@ -405,7 +405,7 @@ TC = (2457600 / (2 × 16 × 9600)) - 2 = 6
 
 The BRG is enabled by setting WR14 bit D0. When first enabled, there is a synchronization delay of 1-2 clock cycles to prevent metastability.
 
-### Digital Phase-Locked Loop (DPLL)
+### 5.2 Digital Phase-Locked Loop (DPLL)
 
 The DPLL recovers clock information from the received data stream, allowing clock recovery in synchronous modes without a separate clock line.
 
@@ -428,7 +428,7 @@ In NRZI mode, the counter normally counts 0-31. When a transition is detected:
 
 The DPLL enters "search mode" when enabled (WR14 command 001) and locks onto the data stream once synchronized. Missing clock conditions (detected via edge timeout) are reported in RR10.
 
-### Data Encoding/Decoding
+### 5.3 Data Encoding/Decoding
 
 The SCC supports four encoding methods (selected via WR10 bits D6-D5):
 
@@ -454,9 +454,9 @@ The SCC supports four encoding methods (selected via WR10 bits D6-D5):
 - Logic 1 = no transition at bit center
 - Self-clocking
 
-## Communication Modes
+## 6. Communication Modes
 
-### Asynchronous Mode
+### 6.1 Asynchronous Mode
 
 Selected by programming stop bits in WR4 (D3-D2 ≠ 00).
 
@@ -484,7 +484,7 @@ Selected by programming stop bits in WR4 (D3-D2 ≠ 00).
 - Framing error (invalid stop bit)
 - Overrun (new character received before previous read)
 
-### Monosync Mode
+### 6.2 Monosync Mode
 
 Selected by WR4 (D5-D4 = 00, D3-D2 = 00).
 
@@ -505,7 +505,7 @@ Selected by WR4 (D5-D4 = 00, D3-D2 = 00).
 - Sends data when available in transmit buffer
 - Optionally appends CRC at end of message
 
-### Bisync Mode
+### 6.3 Bisync Mode
 
 Selected by WR4 (D5-D4 = 01, D3-D2 = 00).
 
@@ -514,7 +514,7 @@ Selected by WR4 (D5-D4 = 01, D3-D2 = 00).
 - Two-byte sync sequence required for synchronization
 - Similar to Monosync but with longer sync pattern
 
-### SDLC/HDLC Mode
+### 6.4 SDLC/HDLC Mode
 
 Selected by WR4 (D5-D4 = 10, D3-D2 = 00).
 
@@ -557,9 +557,9 @@ Opening Flag | Address | Control | Information | FCS | Closing Flag
 SDLC mode is what LocalTalk carries AppleTalk in — the protocol built on top
 of it is covered in [appletalk.md](../protocols/appletalk.md) §2.
 
-## Programming Sequences
+## 7. Programming Sequences
 
-### Initialization Sequence
+### 7.1 Initialization Sequence
 
 1. **Hardware reset** (optional, via WR9 D7-D6 = 11)
 2. **Channel reset** (via WR9 D7-D6 = 10)
@@ -577,7 +577,7 @@ of it is covered in [appletalk.md](../protocols/appletalk.md) §2.
 14. **Enable receiver:** Set WR3 bit D0 (after hunt mode if sync)
 15. **Enable transmitter:** Set WR5 bit D3
 
-### Transmit Sequence
+### 7.2 Transmit Sequence
 
 **Polling method:**
 1. Check RR0 bit D2 (Tx buffer empty)
@@ -599,7 +599,7 @@ of it is covered in [appletalk.md](../protocols/appletalk.md) §2.
 4. On next transmit interrupt, CRC is being sent
 5. Check RR1 bit D0 (All sent) to confirm transmission complete
 
-### Receive Sequence
+### 7.3 Receive Sequence
 
 **Polling method:**
 1. Check RR0 bit D0 (Rx character available)
@@ -621,7 +621,7 @@ of it is covered in [appletalk.md](../protocols/appletalk.md) §2.
 - **CRC error:** Flag set in RR1 bit D6
 - **End of frame (SDLC):** Flag set in RR1 bit D7
 
-### SDLC Frame Transmission
+### 7.4 SDLC Frame Transmission
 
 ```c
 // Initialize for SDLC mode
@@ -644,7 +644,7 @@ for (i = 0; i < info_len; i++) {
 // CRC appended automatically due to Tx underrun
 ```
 
-### SDLC Frame Reception
+### 7.5 SDLC Frame Reception
 
 ```c
 // Wait for frame
@@ -668,7 +668,7 @@ while (1) {
 write_scc(chan, 0, 0x30);                // Error reset command
 ```
 
-## Interrupt request: what reaches the INT pin
+## 8. Interrupt request: what reaches the INT pin
 
 These rules decide whether a pending interrupt interrupts, and both follow the
 chip rather than convenience:
@@ -706,9 +706,9 @@ chip rather than convenience:
   that wires each channel to its own interrupt source, as Heathrow does,
   reads which channels request (RR3).
 
-## Modelling checklist
+## 9. Modelling checklist
 
-### Receive buffering
+### 9.1 Receive buffering
 
 The SCC hardware contains a 3-byte receive FIFO with corresponding error status for each byte. A model of the chip must:
 
@@ -721,7 +721,7 @@ The SCC hardware contains a 3-byte receive FIFO with corresponding error status 
 
 For SDLC/LocalTalk operation, consider implementing an additional frame queue to buffer multiple incoming frames, as the real hardware timing allows back-to-back frame reception.
 
-### Transmit Operation
+### 9.2 Transmit Operation
 
 1. Implement Tx Underrun/EOM latch state
 2. Handle automatic CRC transmission on underrun
@@ -730,7 +730,7 @@ For SDLC/LocalTalk operation, consider implementing an additional frame queue to
 5. Handle RTS deassertion timing
 6. Support continuous sync/flag transmission when idle
 
-### Interrupt State Machine
+### 9.3 Interrupt State Machine
 
 1. Maintain separate IP (Interrupt Pending) and IUS (Interrupt Under Service) bits
 2. Implement interrupt priority resolution
@@ -738,14 +738,14 @@ For SDLC/LocalTalk operation, consider implementing an additional frame queue to
 4. Support "Reset Highest IUS" command
 5. Implement proper External/Status interrupt latching and re-enabling
 
-### Clock and Timing
+### 9.4 Clock and Timing
 
 1. PCLK-based timing for register access recovery
 2. BRG counter operation and output generation
 3. DPLL clock recovery (if needed for protocol)
 4. Proper synchronization of mode changes to clock boundaries
 
-### Register State
+### 9.5 Register State
 
 1. Maintain full register state for all WR0-WR15
 2. Handle shared registers (WR2, WR9) correctly
@@ -753,14 +753,14 @@ For SDLC/LocalTalk operation, consider implementing an additional frame queue to
 4. Handle read-only, write-only, and read-write registers
 5. Implement proper reset behavior (hardware, channel, software)
 
-### Special Modes
+### 9.6 Special Modes
 
 1. **SDLC mode:** Zero insertion/deletion, flag recognition, CRC calculation, abort handling
 2. **Loop mode (WR10 D1):** SDLC loop (ring) mode — the SCC connects TxD to RxD and goes on loop
 3. **Auto echo:** Received data automatically retransmitted
 4. **Local loopback:** Tx output connected to Rx input internally
 
-### Error Conditions
+### 9.7 Error Conditions
 
 Properly detect and report:
 - Parity errors
@@ -771,9 +771,18 @@ Properly detect and report:
 - Abort reception
 - Break detection
 
+## 10. Open questions
+
+- The NMOS and CMOS parts' differences beyond FIFO depth are not tabulated here.
+
 ## Appendix A. Granny Smith implementation notes
 
 The model's choices (its reset values, the SDLC frame queue, the front-end
 divert used by the IOP machines and the printer cable, and the host-side
 `machine.serial` test surfaces) are
 [scc.md](../../internals/core/peripherals/scc.md).
+
+## References
+
+1. Zilog, *Z8530 Serial Communications Controller User's Manual*.
+2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Serial I/O chapter.

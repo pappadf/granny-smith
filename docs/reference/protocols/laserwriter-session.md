@@ -24,7 +24,7 @@ userdict/PV known{userdict begin PV 1 ge{(1)}{(2)}ifelse end}{/md where{pop(2)}{
 * The driver expects the printer to execute this code and send the numeric result (`0`, `1`, or `2`) back over the printer-to-workstation data stream, terminated with CR/LF, exactly as a PostScript `=` operator would print it.
 * A real LaserWriter answers `0` if PatchPrep is not installed and `1` once it has been successfully loaded. The query answers `2` when `PV` is defined but less than 1, or when `md` is defined without `PV`: an older or foreign AppleDict, not a newer one.
 
-### PatchPrep Upload
+### 2.1 PatchPrep Upload
 
 If the reply indicates PatchPrep is missing, the driver immediately transmits the full procset (roughly 2.4 KB) as ordinary PostScript data. The transfer begins with:
 

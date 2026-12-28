@@ -2,53 +2,53 @@
 
 **Contents:**
 
-1. [Introduction](#introduction) — Purpose, SWIM overview, relationship to IWM,
+1. [Introduction](#1-introduction) — Purpose, SWIM overview, relationship to IWM,
    SuperDrive
-2. [Hardware Overview](#hardware-overview) — IC packages, pinouts, signal
+2. [Hardware Overview](#2-hardware-overview) — IC packages, pinouts, signal
    descriptions, clock
-3. [Memory-Mapped I/O](#memory-mapped-io) — Address decoding, register stride,
+3. [Memory-Mapped I/O](#3-memory-mapped-io) — Address decoding, register stride,
    machine-specific mapping
-4. [Operating Modes](#operating-modes) — IWM mode vs ISM mode, mode switching
-5. [IWM Mode](#iwm-mode) — Register set, state machine, read/write paths
-6. [ISM Mode](#ism-mode) — Register set, FIFO, handshake, data transfer
-7. [Parameter RAM](#parameter-ram) — Read timing, write pre-compensation,
+4. [Operating Modes](#4-operating-modes) — IWM mode vs ISM mode, mode switching
+5. [IWM Mode](#5-iwm-mode) — Register set, state machine, read/write paths
+6. [ISM Mode](#6-ism-mode) — Register set, FIFO, handshake, data transfer
+7. [Parameter RAM](#7-parameter-ram) — Read timing, write pre-compensation,
    calculation formulas
-8. [Trans-Space Machine](#trans-space-machine) — MFM encoding logic, mark byte
+8. [Trans-Space Machine](#8-trans-space-machine) — MFM encoding logic, mark byte
    generation
-9. [Error Correction Machine](#error-correction-machine) — Asymmetry/speed
+9. [Error Correction Machine](#9-error-correction-machine) — Asymmetry/speed
    correction
-10. [CRC Generation](#crc-generation) — CRC-CCITT-16, initialization, verification
-11. [Drive Communication Protocol](#drive-communication-protocol) — Signal
+10. [CRC Generation](#10-crc-generation) — CRC-CCITT-16, initialization, verification
+11. [Drive Communication Protocol](#11-drive-communication-protocol) — Signal
     architecture, sense registers, commands, LSTRB pulse
-12. [Head Select](#head-select) — SWIM vs IWM-era head selection
-13. [Motor and Speed Control](#motor-and-speed-control) — GCR variable speed, MFM
+12. [Head Select](#12-head-select) — SWIM vs IWM-era head selection
+13. [Motor and Speed Control](#13-motor-and-speed-control) — GCR variable speed, MFM
     constant speed, motor-off timer
-14. [GCR Disk Format](#gcr-disk-format) — 400K/800K geometry, zones, sector format,
+14. [GCR Disk Format](#14-gcr-disk-format) — 400K/800K geometry, zones, sector format,
     encoding, checksums
-15. [MFM Disk Format](#mfm-disk-format) — 720K/1440K geometry, sector format,
+15. [MFM Disk Format](#15-mfm-disk-format) — 720K/1440K geometry, sector format,
     encoding, mark bytes
-16. [Disk Format Detection](#disk-format-detection) — Drive capability, media
+16. [Disk Format Detection](#16-disk-format-detection) — Drive capability, media
     sensing, software probing
-17. [Read Operations](#read-operations) — GCR reads (IWM mode), MFM reads (ISM
+17. [Read Operations](#17-read-operations) — GCR reads (IWM mode), MFM reads (ISM
     mode), mark searching
-18. [Write Operations](#write-operations) — GCR writes, MFM writes, CRC insertion,
+18. [Write Operations](#18-write-operations) — GCR writes, MFM writes, CRC insertion,
     pre-compensation
-19. [Timing Specifications](#timing-specifications) — Step, settle, eject, spin-up,
+19. [Timing Specifications](#19-timing-specifications) — Step, settle, eject, spin-up,
     data rates, tachometer/INDEX dual-mode signal
-20. [Reset State](#reset-state) — Power-on defaults for all registers
-21. [Error Register](#error-register) — Error conditions, latching behavior
-22. [SWIM Detection](#swim-detection) — Software detection of IWM vs SWIM
-23. [Real-Time Constraints](#real-time-constraints) — Interrupt masking, FIFO
+20. [Reset State](#20-reset-state) — Power-on defaults for all registers
+21. [Error Register](#21-error-register) — Error conditions, latching behavior
+22. [SWIM Detection](#22-swim-detection) — Software detection of IWM vs SWIM
+23. [Real-Time Constraints](#23-real-time-constraints) — Interrupt masking, FIFO
     buffering, polling loops
-24. [SWIM Variants](#swim-variants) — SWIM, SWIM2, SWIM3 differences
-25. [Edge Cases and Quirks](#edge-cases-and-quirks) — Mode switching hazards, timer
+24. [SWIM Variants](#24-swim-variants) — SWIM, SWIM2, SWIM3 differences
+25. [Edge Cases and Quirks](#25-edge-cases-and-quirks) — Mode switching hazards, timer
     blocking, copy protection
 
 ---
 
-## Introduction
+## 1. Introduction
 
-### Purpose and Scope
+### 1.1 Purpose and Scope
 
 This document describes the SWIM (Sander-Wozniak Integrated Machine) floppy
 controller chip and the SuperDrive (FDHD) mechanism, with the explicit goal of
@@ -83,7 +83,7 @@ Only one core is active at a time, selected by software through a deliberate
 handshake sequence. A crossbar switch routes the external pins to whichever core
 is active.
 
-### Machines Using SWIM
+### 1.2 Machines Using SWIM
 
 The original SWIM chip (part numbers 344S0061-A and 344S0062) appears in:
 
@@ -105,7 +105,7 @@ port that can physically accept an HD20 hard drive, the SE/30 and IIx system ROM
 **lack the HD20 boot drivers** required to start up from an HD20 via the SWIM
 port.
 
-### Naming: "SWIM"
+### 1.3 Naming: "SWIM"
 
 The name SWIM stands for **Sander-Wozniak Integrated Machine**, combining the
 names of two Apple engineers: Wendell Sander (who designed the ISM logic for MFM
@@ -113,9 +113,9 @@ support) and Steve Wozniak (whose original Disk II design evolved into the IWM).
 
 ---
 
-## Hardware Overview
+## 2. Hardware Overview
 
-### IC Packages
+### 2.1 IC Packages
 
 The SWIM is available in three packages:
 
@@ -152,7 +152,7 @@ changes.
 | 33 | DAT1BYTE | High when ISM FIFO has a transferable byte (= Handshake bit 7) |
 | 38 | HDSEL | Head select output |
 
-### Pin Descriptions
+### 2.2 Pin Descriptions
 
 **FCLK** — Master clock input. 15.6672 MHz for Macintosh systems (14.3 MHz for
 Apple II). All internal timing derives from this clock. The Setup register bit 3
@@ -192,9 +192,9 @@ selection.
 
 ---
 
-## Memory-Mapped I/O
+## 3. Memory-Mapped I/O
 
-### Address Decoding
+### 3.1 Address Decoding
 
 The SWIM uses a **512-byte (0x200) register stride**, identical to the Mac Plus
 IWM. The register index is decoded from the byte address as:
@@ -206,7 +206,7 @@ register = (byte_address >> 9) & 0xF
 This means each register occupies 1 byte followed by 511 bytes of padding. With
 16 registers, the total mapped region is 8,192 bytes (0x2000).
 
-### Machine-Specific Base Addresses
+### 3.2 Machine-Specific Base Addresses
 
 | Machine | Base Address | End Address | Notes |
 |---------|-------------|-------------|-------|
@@ -217,7 +217,7 @@ This means each register occupies 1 byte followed by 511 bytes of padding. With
 The SE/30 I/O block mirrors every 0x20000, so the effective mask is
 `address & 0x1FFFF`.
 
-### Register Addresses (Physical)
+### 3.3 Register Addresses (Physical)
 
 For the SE/30 at base 0x50F16000:
 
@@ -235,11 +235,11 @@ use logical/software notation, not physical stride. The physical stride is alway
 
 ---
 
-## Operating Modes
+## 4. Operating Modes
 
 The SWIM has two mutually exclusive operating modes:
 
-### IWM Mode (Default)
+### 4.1 IWM Mode (Default)
 
 After reset, the SWIM operates in IWM mode. In this mode it is functionally
 identical to the standalone IWM chip. IWM mode is used for all GCR operations
@@ -249,7 +249,7 @@ identical to the standalone IWM chip. IWM mode is used for all GCR operations
 - MSB=1 latch-based byte detection
 - Software-driven GCR encoding/decoding
 
-### ISM Mode
+### 4.2 ISM Mode
 
 ISM (Integrated Sander Machine) mode provides the hardware support needed for MFM
 operations. The ISM core provides:
@@ -262,7 +262,7 @@ operations. The ISM core provides:
 - Trans-Space Machine for MFM encoding
 - Error correction machine for phase lock
 
-### Mode Switching: The 4-Write Handshake
+### 4.3 Mode Switching: The 4-Write Handshake
 
 Switching from IWM mode to ISM mode requires a specific 4-write handshake
 sequence. Software must write the following values to Mode register bit 6 in
@@ -298,7 +298,7 @@ addressing).
   cycles** (or **8 FCLK cycles** if Setup FCLK/2 is set) must elapse between
   /DEV going high and the next /DEV low assertion
 
-### Why IWM for GCR, ISM for MFM
+### 4.4 Why IWM for GCR, ISM for MFM
 
 On the original SWIM (SWIM1), the ROM **never uses ISM mode for GCR**. The
 division is strict:
@@ -307,17 +307,17 @@ division is strict:
 - ISM core = MFM encoding/decoding
 
 This is because the SWIM1 contains two separate hardware cores connected through
-a crossbar. Later SWIM variants changed this (see [SWIM Variants](#swim-variants)).
+a crossbar. Later SWIM variants changed this (see [SWIM Variants](#24-swim-variants)).
 
 ---
 
-## IWM Mode
+## 5. IWM Mode
 
 When operating in IWM mode, the SWIM presents the same programming model as the
 standalone IWM chip. This section summarizes the IWM interface; see
 [iwm-floppy.md](iwm-floppy.md) for complete IWM details specific to the Mac Plus.
 
-### IWM State Machine
+### 5.1 IWM State Machine
 
 The IWM uses a latch-based state machine driven by 8 address lines that control
 8 state bits. Each access to a softswitch address both updates the corresponding
@@ -336,7 +336,7 @@ The 8 state bits are:
 | Q6 (L6) | Register select bit 0 |
 | Q7 (L7) | Register select bit 1 |
 
-### IWM Register Selection
+### 5.2 IWM Register Selection
 
 The combination of Q6, Q7, and ENABLE selects which IWM register is accessed:
 
@@ -354,7 +354,7 @@ register-to-register paths. Certain transitions cause unintended side effects
 (writing garbage data). Two state diagrams govern safe transitions: one for chip
 configuration (MotorOn=0) and one for reading/writing (MotorOn=1).
 
-### IWM Mode Register
+### 5.3 IWM Mode Register
 
 Write-only. Reset value: 0x00. Current value is mirrored in Status register bits
 0–4.
@@ -377,7 +377,7 @@ motor was recently disabled), writes to the Mode register are blocked for
 approximately 1 second. This timer exists for Apple II compatibility and is never
 exercised on Macintosh systems (which always set NOTIMER=1).
 
-### IWM Status Register
+### 5.4 IWM Status Register
 
 Read-only.
 
@@ -388,7 +388,7 @@ Read-only.
 | 5 | /ENBL active (1 when either drive enabled) |
 | 4–0 | Mirror of Mode register bits 4–0 |
 
-### IWM Handshake Register
+### 5.5 IWM Handshake Register
 
 Read-only. Used during write operations to pace the CPU.
 
@@ -398,7 +398,7 @@ Read-only. Used during write operations to pace the CPU.
 | 6 | Underrun status (1=writing, 0=underrun occurred) |
 | 5–0 | Reserved (all 1s) |
 
-### IWM Data Register
+### 5.6 IWM Data Register
 
 **Read path (latched):** With the motor running, the IWM shifts incoming bits
 from RDDATA into an internal shift register. When a byte with MSB=1 forms, it
@@ -410,7 +410,7 @@ Reading the Data register clears it to 0.
 register becomes empty, the buffer contents transfer to the shift register for
 serialization to WRDATA. The CPU must poll the Handshake register to pace writes.
 
-### IWM Limitations
+### 5.7 IWM Limitations
 
 - Single 1-byte shift register with no FIFO buffering
 - If the CPU fails to read before the next 8 bits arrive, data is irreversibly
@@ -421,12 +421,12 @@ serialization to WRDATA. The CPU must poll the Handshake register to pace writes
 
 ---
 
-## ISM Mode
+## 6. ISM Mode
 
 The ISM provides significantly more hardware support than the IWM core,
 specifically designed for MFM operations.
 
-### ISM Register Set
+### 6.1 ISM Register Set
 
 In ISM mode, A3 selects read (A3=1) vs write (A3=0). The 16 registers are:
 
@@ -456,7 +456,7 @@ corresponds to approximately 256 ns at 15.6672 MHz.
 Unlike the IWM, ISM registers can be accessed in any order without forbidden
 paths or side effects.
 
-### ISM ↔ IWM Address Correspondence
+### 6.2 ISM ↔ IWM Address Correspondence
 
 The ISM register addresses correspond to IWM state bits as follows:
 
@@ -479,7 +479,7 @@ The ISM register addresses correspond to IWM state bits as follows:
 | 14 | L7=0 |
 | 15 | L7=1 |
 
-### IWM Status Register Access in ISM Mode
+### 6.3 IWM Status Register Access in ISM Mode
 
 While in ISM mode, software can still read the **IWM status register** by
 accessing register address 14 with the IWM Q6/Q7 line state set to Q6=1, Q7=0.
@@ -503,7 +503,7 @@ This is particularly important for the TACH/INDEX signal: MacTest's MEASURE_SPEE
 function enters ISM mode (via SWIM_ENABLE), then reads the INDEX signal by polling
 IWM status bit 7 through this backward-compatible path.
 
-### Data Register (rData / wData) [Address 0/8]
+### 6.4 Data Register (rData / wData) [Address 0/8]
 
 **Read (ACTION=1):** Returns the next byte from the FIFO. If the byte is a mark
 byte, reading it from the Data register (rather than the Mark register) sets
@@ -516,7 +516,7 @@ return the even-transition error byte and odd-transition error byte respectively
 **Write (ACTION=1):** Pushes a data byte into the FIFO for writing to disk. If
 the FIFO is full, sets overrun error.
 
-### Mark Register (rMark / wMark) [Address 1/9]
+### 6.5 Mark Register (rMark / wMark) [Address 1/9]
 
 **Read:** Returns the next mark byte from the FIFO without triggering a mark
 error. This is the correct way to read mark bytes.
@@ -524,7 +524,7 @@ error. This is the correct way to read mark bytes.
 **Write:** Pushes a byte with a dropped clock transition (mark byte) into the
 FIFO. Used to write address marks ($A1 for MFM, etc.).
 
-### CRC Register (wCRC) [Address 2, ACTION=1]
+### 6.6 CRC Register (wCRC) [Address 2, ACTION=1]
 
 Writing any value to this register pushes an **M_CRC token** into the FIFO. This
 token is queued behind any existing data bytes. When the FIFO serializer
@@ -533,7 +533,7 @@ over all data since the last CRC initialization (which occurs on FIFO clear).
 
 If the FIFO is full when the CRC write occurs, an overrun error is set.
 
-### IWM Configuration Register (wIWMConfig) [Address 2, ACTION=0]
+### 6.7 IWM Configuration Register (wIWMConfig) [Address 2, ACTION=0]
 
 Modifies IWM-mode behavior via bits 5–7:
 
@@ -543,13 +543,13 @@ Modifies IWM-mode behavior via bits 5–7:
 | 6 | 16M/8M | IWM timer takes 2x longer when set |
 | 7 | Override IWM timer | Kill timer via MotorOn=0 + toggle drive select |
 
-### Parameter Register (rParameter / wParameter) [Address 3/11]
+### 6.8 Parameter Register (rParameter / wParameter) [Address 3/11]
 
-Access to the 16-byte parameter RAM (see [Parameter RAM](#parameter-ram)). Uses
+Access to the 16-byte parameter RAM (see [Parameter RAM](#7-parameter-ram)). Uses
 an auto-incrementing index counter. The counter resets to 0 on any access to the
 Mode-zeros register (address 6) or on /RESET.
 
-### Phase Register (rPhase / wPhase) [Address 4/12]
+### 6.9 Phase Register (rPhase / wPhase) [Address 4/12]
 
 Reset value: **$F0** (all phases configured as outputs, all low).
 
@@ -568,7 +568,7 @@ manipulating the Phase register directly:
 2. Wait (VIA delay)
 3. AND ~Phase3 into wPhase (deassert, keep enable)
 
-### Setup Register (rSetup / wSetup) [Address 5/13]
+### 6.10 Setup Register (rSetup / wSetup) [Address 5/13]
 
 Reset value: **$00**.
 
@@ -589,7 +589,7 @@ For MFM operation, the typical setup is: ECM enabled (bit 4=1), TSM not bypassed
 For GCR operation via ISM (SWIM2 only): GCR bit set (bit 2=1), TSM bypassed
 (bit 6=1).
 
-### Mode / Status Register [Address 6/7 write, 14 read]
+### 6.11 Mode / Status Register [Address 6/7 write, 14 read]
 
 The Mode register uses a split-write mechanism: writing to address 6 **clears**
 specified bits (write zeros), writing to address 7 **sets** specified bits (write
@@ -627,11 +627,11 @@ register.
 
 **MotorOn must be disabled before switching to IWM mode.**
 
-### Error Register (rError) [Address 10]
+### 6.12 Error Register (rError) [Address 10]
 
-See [Error Register](#error-register) section.
+See [Error Register](#21-error-register) section.
 
-### Handshake Register (rHandshake) [Address 15]
+### 6.13 Handshake Register (rHandshake) [Address 15]
 
 Read-only status register for real-time transfer coordination.
 
@@ -669,7 +669,7 @@ Reference, "Read MFM Address Field") confirms it —
 
 The DAT1BYTE pin on the 44-pin PLCC package directly reflects bit 7.
 
-### FIFO Architecture
+### 6.14 FIFO Architecture
 
 The ISM contains a **2-byte deep FIFO** (`fifo[0]` and `fifo[1]`). This doubles
 the allowable CPU response latency compared to the IWM's single-byte buffer.
@@ -682,13 +682,13 @@ The FIFO position tracks how many bytes are currently buffered (0, 1, or 2).
 
 ---
 
-## Parameter RAM
+## 7. Parameter RAM
 
 The ISM contains 16 bytes of parameter RAM that control the timing of read data
 recovery and write pre-compensation. These parameters are loaded by software and
 must be configured before any MFM read or write operation.
 
-### Parameter Index and Auto-Increment
+### 7.1 Parameter Index and Auto-Increment
 
 Parameters are accessed through the Parameter register (address 3/11). An
 internal index counter auto-increments after each access. The counter resets to 0
@@ -697,7 +697,7 @@ when:
 - The Mode-zeros register (address 6) is accessed, or
 - /RESET is asserted
 
-### Read Timing Parameters (Bytes 0x0–0xB)
+### 7.2 Read Timing Parameters (Bytes 0x0–0xB)
 
 These parameters define the boundary thresholds used by the ISM's data separator
 to classify incoming flux transitions as "short" (2 us), "medium" (3 us), or
@@ -724,7 +724,7 @@ next** cells (SWIM Chip User's Reference):
 - **S** = Short (2 us nominal for MFM)
 - **L** = Long (3 us or 4 us nominal for MFM)
 
-### Write Timing Parameters (Bytes 0xC–0xF)
+### 7.3 Write Timing Parameters (Bytes 0xC–0xF)
 
 | Index | Name | Purpose |
 |-------|------|---------|
@@ -733,7 +733,7 @@ next** cells (SWIM Chip User's Reference):
 | 0xE | EARLY(7–4) / NORMAL(3–0) | Write pre-compensation: early shift / normal timing |
 | 0xF | TIME1 | Write "1" bit timing (delay for pulse cell) |
 
-### Half-Clock Encoding
+### 7.4 Half-Clock Encoding
 
 All parameter values are stored in **half-clock units**: internal counters
 decrement on both rising and falling clock edges. This effectively doubles the
@@ -753,7 +753,7 @@ timer resolution compared to whole-clock counting.
 | .25 ≤ f < .75 | Round to .50: 2i + 1 |
 | .75 ≤ f ≤ .99 | Round up: 2(i+1) |
 
-### Calculation Formulas
+### 7.5 Calculation Formulas
 
 Given flux transition spacings t2 (short), t3 (medium), t4 (long) in FCLK
 cycles, and peak shift t_ps:
@@ -780,7 +780,7 @@ For Macintosh SuperDrives, better results are obtained by ignoring peak shift in
 the xSx/xLx parameters and factoring it back into Sxx only: approximately 1
 clock for SSx parameters and 0.5 clock for SLx parameters.
 
-### Example: 15.6672 MHz, MFM 1440K
+### 7.6 Example: 15.6672 MHz, MFM 1440K
 
 At 15.6672 MHz with 2/3/4 us nominal cell timings:
 
@@ -816,7 +816,7 @@ In index order:
 | 0xE | EARLY/NORMAL | $57 | Early=5, Normal=7 |
 | 0xF | TIME1 | $3B | 59 half-clocks |
 
-### GCR Parameter Values (15.6672 MHz)
+### 7.7 GCR Parameter Values (15.6672 MHz)
 
 For GCR operation via ISM (SWIM2 only, not used on SWIM1):
 
@@ -832,14 +832,14 @@ For GCR operation via ISM (SWIM2 only, not used on SWIM1):
 
 ---
 
-## Trans-Space Machine
+## 8. Trans-Space Machine
 
 The Trans-Space Machine (TSM) converts parallel data bytes into the serial MFM
 bit pattern for writing to disk. It is controlled by Setup register bit 6: when
 bit 6 = 0 the TSM is active (for MFM); when bit 6 = 1 the TSM is bypassed (for
 GCR).
 
-### MFM Encoding Rules
+### 8.1 MFM Encoding Rules
 
 MFM (Modified Frequency Modulation) uses two types of flux transitions:
 
@@ -857,7 +857,7 @@ The TSM implements this as a lookup from current and next data bits to a
 | 1 | 0 | 0 (space only) |
 | 1 | 1 | 1 (data pulse) |
 
-### Output to Write Timing
+### 8.2 Output to Write Timing
 
 The trans-space output maps to the write timing parameters:
 
@@ -870,7 +870,7 @@ For standard MFM with 2/3/4 us cell timings:
 - 3 us cell = TIME1 + TIME0
 - 4 us cell = TIME1 + TIME0 + TIME0
 
-### Mark Byte Generation
+### 8.3 Mark Byte Generation
 
 Mark bytes are special MFM patterns with deliberately dropped clock pulses that
 cannot occur in normal data. The TSM detects the bit pattern "1000" within a mark
@@ -892,13 +892,13 @@ look like a mark sequence.
 
 ---
 
-## Error Correction Machine
+## 9. Error Correction Machine
 
 The Error Correction Machine (ECM) compensates for analog signal degradation by
 measuring timing errors in the incoming flux transitions and providing correction
 values. It is enabled by Setup register bit 4.
 
-### Operation
+### 9.1 Operation
 
 When ACTION is set for a read operation, the ECM:
 
@@ -910,7 +910,7 @@ When ACTION is set for a read operation, the ECM:
    negative magnetic transitions)
 4. Computes separate error values for even-transition and odd-transition timing
 
-### Correction Register
+### 9.2 Correction Register
 
 Two consecutive reads of the Data register (with ACTION=0) return:
 
@@ -922,7 +922,7 @@ Value interpretation:
 - 0–192: cells are too long by this amount (in half-clock units)
 - 193–255: cells are too short by (256 − value) half-clock units
 
-### Using Correction Values
+### 9.3 Using Correction Values
 
 The average of the two error bytes represents the overall speed error. The
 corrected clock frequency is:
@@ -934,7 +934,7 @@ FCLK' = FCLK × (1 + corrAvg / 256)
 Software should recalculate all parameter RAM values using FCLK' and reload them
 before reading sector data.
 
-### Error Conditions
+### 9.4 Error Conditions
 
 The ECM sets error register bits for:
 
@@ -946,11 +946,11 @@ The ECM sets error register bits for:
 
 ---
 
-## CRC Generation
+## 10. CRC Generation
 
 The SWIM uses CRC-CCITT-16 for MFM data integrity checking.
 
-### Polynomial
+### 10.1 Polynomial
 
 ```
 G(x) = x^16 + x^12 + x^5 + 1
@@ -958,13 +958,13 @@ G(x) = x^16 + x^12 + x^5 + 1
 
 This is the standard CCITT polynomial, encoded as **0x1021**.
 
-### Initialization
+### 10.2 Initialization
 
 The CRC accumulator is initialized to **$FFFF** (all ones) whenever the FIFO is
 cleared (via the Mode register bit 0 toggle). The initialization value is the
 same for both read and write operations.
 
-### Per-Bit Algorithm
+### 10.3 Per-Bit Algorithm
 
 For each data bit processed:
 
@@ -980,14 +980,14 @@ if xorBit:
 
 Equivalently, this is a standard CRC-CCITT-16 MSB-first computation.
 
-### Verification
+### 10.4 Verification
 
 When receiving data, running the received data bytes plus the two CRC bytes
 through the CRC generator produces a zero remainder if the data is error-free.
 The Handshake register bit 1 reflects this: it reads **0** when the CRC is zero
 (valid) after processing the second CRC byte, and 1 when it is not.
 
-### CRC Insertion During Writes
+### 10.5 CRC Insertion During Writes
 
 Writing to the wCRC register (address 2, ACTION=1) enqueues a CRC token in the
 FIFO. When the serializer encounters this token, it emits the current 2-byte CRC
@@ -1007,9 +1007,9 @@ Clear ACTION
 
 ---
 
-## Drive Communication Protocol
+## 11. Drive Communication Protocol
 
-### Signal Architecture
+### 11.1 Signal Architecture
 
 The Sony/SuperDrive uses a multiplexed communication protocol with:
 
@@ -1033,7 +1033,7 @@ The Sony/SuperDrive uses a multiplexed communication protocol with:
 The single RD output is multiplexed: it carries either a status bit or read data,
 depending on the address set by CA0/CA1/CA2/SEL.
 
-### Address Encoding
+### 11.2 Address Encoding
 
 The 4-bit drive register address is the CA lines plus SEL, keyed as
 **`SEL<<3 | CA2<<2 | CA1<<1 | CA0`**.
@@ -1042,7 +1042,7 @@ The key column below is written out explicitly (`SEL<<3 | CA2<<2 | CA1<<1 |
 CA0`), so the bit order cannot be misread; it matches Apple's canonical Sony
 table.
 
-### Sense Registers (Read)
+### 11.3 Sense Registers (Read)
 
 Drive status is read by setting CA0/CA1/CA2/SEL to select the desired register,
 then reading SENSE (IWM Status bit 7) or Handshake bit 3 (ISM mode).
@@ -1070,9 +1070,9 @@ then reading SENSE (IWM Status bit 7) or Handshake bit 3 (ISM mode).
 function depending on the drive's operating mode. In GCR mode, it reports the
 high-frequency FG tachometer signal (60 pulses/revolution). In ISM mode with
 motor on, it reports a low-frequency INDEX signal (2 pulses/revolution). See
-[Tachometer / INDEX Signal](#tachometer--index-signal) for full details.
+[Tachometer / INDEX Signal](#193-tachometer--index-signal) for full details.
 
-### Control Commands (Write)
+### 11.4 Control Commands (Write)
 
 Commands are sent by setting the address lines and pulsing LSTRB. The CA2 line
 carries the command value (0 or 1) for the selected latch.
@@ -1093,7 +1093,7 @@ The latch is chosen by SEL, CA1 and CA0; CA2 is the value written. Addresses use
 
 (Granny Smith ignores drive commands issued with SEL high and keys MFM from the ISM's state.)
 
-### LSTRB Pulse Generation
+### 11.5 LSTRB Pulse Generation
 
 **In IWM mode:** The LSTRB pulse is generated by toggling the Phase 3 softswitch:
 
@@ -1107,7 +1107,7 @@ The latch is chosen by SEL, CA1 and CA0; CA2 is the value written. Addresses use
 2. Wait (VIA delay)
 3. AND ~Phase3 state bit into wPhase (clear data, keep output enabled)
 
-### Command Protocol
+### 11.6 Command Protocol
 
 The full sequence for issuing a drive command:
 
@@ -1121,7 +1121,7 @@ Constraints:
 - CA0 and CA1 must be returned to 1 before changing SEL
 - EJECT is unlatched (write-only) and always reads as 1
 
-### Step Sequence
+### 11.7 Step Sequence
 
 To step the head one track:
 
@@ -1132,7 +1132,7 @@ To step the head one track:
 The drive internally counts the step pulse and moves the head one track in the
 set direction.
 
-### Eject Sequence
+### 11.8 Eject Sequence
 
 The standard Macintosh eject procedure:
 
@@ -1145,9 +1145,9 @@ The standard Macintosh eject procedure:
 
 ---
 
-## Head Select
+## 12. Head Select
 
-### SWIM-Era Head Selection
+### 12.1 SWIM-Era Head Selection
 
 On SWIM-equipped Macintosh systems (SE/30, IIx, IIcx), the HDSEL line is
 controlled **exclusively by the SWIM chip**. There is no OR gate, no multiplexer,
@@ -1164,9 +1164,9 @@ the drive for head selection.
 
 ---
 
-## Motor and Speed Control
+## 13. Motor and Speed Control
 
-### SuperDrive Spindle Motor Architecture
+### 13.1 SuperDrive Spindle Motor Architecture
 
 The SuperDrive (Sony MP-F75W) uses a **4-pole brushless DC pancake motor** with
 the following sensing elements:
@@ -1186,7 +1186,7 @@ speed regulation. In GCR mode (variable speed), the controller adjusts RPM based
 on the PWM speed signal from the host. In MFM mode (fixed 300 RPM), the
 controller locks to 300 RPM regardless of the PWM input.
 
-### GCR Mode: Variable Speed (CLV)
+### 13.2 GCR Mode: Variable Speed (CLV)
 
 For GCR disks (400K/800K), the drive operates in **Constant Linear Velocity**
 mode. The motor speed varies by track zone to maintain a constant data rate at
@@ -1211,7 +1211,7 @@ The TACH signal from the drive provides feedback: **60 pulses per revolution**,
 50% duty ±10%. Software uses TACH to verify the motor has reached the correct
 speed for the current zone.
 
-### MFM Mode: Constant Speed
+### 13.3 MFM Mode: Constant Speed
 
 For MFM disks (720K/1440K), the drive operates at a constant **300 RPM**. No
 speed changes are needed when seeking across tracks. The data rate is a constant
@@ -1219,9 +1219,9 @@ speed changes are needed when seeking across tracks. The data rate is a constant
 
 In MFM mode (or more precisely: when the SWIM is in ISM mode with motor on),
 drive register `$B` switches from the 60-pulse FG tachometer to the INDEX signal.
-See [Tachometer / INDEX Signal](#tachometer--index-signal) for timing details.
+See [Tachometer / INDEX Signal](#193-tachometer--index-signal) for timing details.
 
-### Motor-Off Timer
+### 13.4 Motor-Off Timer
 
 The SWIM includes a motor-off timer that counts **2^23 = 8,388,608 FCLK cycles**
 (approximately 1.07 seconds at 7.8336 MHz, or approximately 0.5 seconds at
@@ -1241,9 +1241,9 @@ Macintosh software can treat the timer as a no-op.
 
 ---
 
-## GCR Disk Format
+## 14. GCR Disk Format
 
-### Geometry
+### 14.1 Geometry
 
 GCR disks use a variable number of sectors per track, organized into 5 speed
 zones. This is possible because the drive varies its rotational speed by zone
@@ -1261,7 +1261,7 @@ zones. This is possible because the drive varies its rotational speed by zone
 
 **Double-sided (800K):** 80 tracks × 2 sides = 1,600 sectors × 512 bytes = 800 KB
 
-### GCR Encoding
+### 14.2 GCR Encoding
 
 GCR (Group Code Recording) encodes data such that:
 
@@ -1278,7 +1278,7 @@ pair of consecutive zeros). Of these:
 - 64 are used for data encoding (6-bit to 8-bit mapping)
 - 15 are unused
 
-### GCR Codeword Table
+### 14.3 GCR Codeword Table
 
 Maps 6-bit nibbles (0x00–0x3F) to 8-bit GCR bytes:
 
@@ -1293,7 +1293,7 @@ Maps 6-bit nibbles (0x00–0x3F) to 8-bit GCR bytes:
 | 0x30 | ED, EE, EF, F2, F3, F4, F5, F6 |
 | 0x38 | F7, F9, FA, FB, FC, FD, FE, FF |
 
-### Nibblization (3-to-4 Encoding)
+### 14.4 Nibblization (3-to-4 Encoding)
 
 Data bytes are grouped into sets of three (BYTEA, BYTEB, BYTEC) and encoded into
 four 6-bit nibbles:
@@ -1308,7 +1308,7 @@ NIBL4 = C5 C4 C3 C2 C1 C0    (low 6 bits of BYTEC)
 Each nibble is then encoded through the GCR codeword table to produce a disk
 byte. Thus 3 data bytes become 4 disk bytes (33% overhead).
 
-### GCR Checksum Algorithm
+### 14.5 GCR Checksum Algorithm
 
 Three accumulator registers (CSUMA, CSUMB, CSUMC) are maintained during encoding
 and decoding. For each 3-byte group:
@@ -1327,7 +1327,7 @@ and decoding. For each 3-byte group:
 After all data groups, the three checksum bytes (CSUMA, CSUMB, CSUMC) are
 themselves nibblized and written as a 4-byte group.
 
-### GCR Sector Format
+### 14.6 GCR Sector Format
 
 Each sector consists of four fields:
 
@@ -1381,7 +1381,7 @@ The 524 data bytes = 12-byte tag field + 512-byte user data. These are encoded a
 174 × 4 + 3 = 699 data nibbles + 3 checksum bytes → 4 GCR bytes = 703 total
 GCR bytes in the data portion.
 
-### Block Numbering
+### 14.7 Block Numbering
 
 **Single-sided (400K):** Sequential by track:
 
@@ -1417,7 +1417,7 @@ side   = offset ÷ sectors_per_track
 sector = offset mod sectors_per_track
 ```
 
-### Sector Interleave (2:1)
+### 14.8 Sector Interleave (2:1)
 
 Sectors are physically ordered on the track with 2:1 interleave to give the CPU
 time to process one sector before the next arrives:
@@ -1432,9 +1432,9 @@ time to process one sector before the next arrives:
 
 ---
 
-## MFM Disk Format
+## 15. MFM Disk Format
 
-### Geometry
+### 15.1 Geometry
 
 MFM disks use a **constant number of sectors per track** (the drive spins at a
 fixed 300 RPM):
@@ -1450,7 +1450,7 @@ fixed 300 RPM):
 - **1440K:** HD (high-density) media, requires SuperDrive (FDHD) with HD-capable
   head
 
-### MFM Encoding
+### 15.2 MFM Encoding
 
 MFM uses clock and data pulses within fixed-width bit cells:
 
@@ -1469,7 +1469,7 @@ This creates three possible pulse spacings (in nominal 2 µs bit cells):
 
 Nominal bit cell: 2 µs. Data rate: 500 kbit/s (1440K) or 250 kbit/s (720K).
 
-### Peak Shift
+### 15.3 Peak Shift
 
 Peak shift is an electromagnetic phenomenon where closely-spaced flux transitions
 push apart, while widely-spaced transitions are pulled closer together. This
@@ -1482,7 +1482,7 @@ The SWIM compensates for peak shift on reads via the parameter RAM boundary
 thresholds, and on writes via pre-compensation (shifting outgoing pulses
 early or late by approximately 125 ns at 15.6672 MHz).
 
-### MFM Mark Bytes
+### 15.4 MFM Mark Bytes
 
 Mark bytes are special patterns with deliberately missing clock pulses. These
 patterns cannot occur in normal MFM-encoded data and serve as unambiguous field
@@ -1506,7 +1506,7 @@ Three consecutive $A1 marks (or $C2 marks) precede each field identifier:
 - Three $A1 marks + $FE = address (ID) field
 - Three $A1 marks + $FB = data field
 
-### MFM Track Format
+### 15.5 MFM Track Format
 
 ```
 [80 bytes] Gap 4a: $4E
@@ -1543,7 +1543,7 @@ Gap 3 sizes:
 - Fixed sectors per track (no zones)
 - Sector numbers are 1-based (1 through 9 or 1 through 18)
 
-### MFM Block-to-Track Conversion
+### 15.6 MFM Block-to-Track Conversion
 
 ```
 quotient = block ÷ sectors_per_track
@@ -1554,23 +1554,23 @@ sector   = (block mod sectors_per_track) + 1     (1-based)
 
 ---
 
-## Disk Format Detection
+## 16. Disk Format Detection
 
 Detecting what kind of disk is inserted requires three layers of probing:
 
-### Layer 1: Drive Capability
+### 16.1 Layer 1: Drive Capability
 
 Read the `mfmDrv` sense register (address `$5`: SEL=0, CA2=1, CA1=0, CA0=1). If this
 returns 1, the drive is a SuperDrive capable of reading both GCR and MFM disks.
 If 0, the drive is an 800K-only drive that supports only GCR.
 
-### Layer 2: Media Type (HD vs DD)
+### 16.2 Layer 2: Media Type (HD vs DD)
 
 Read the `NEWINTF` / `twoMeg` sense register (address `$F`). With a disk in a SuperDrive it
 returns **0** for HD (high-density, 2 MB) media and 1 for DD media. HD media is **exclusively** used for
 1440K MFM — it is never formatted as GCR.
 
-### Layer 3: Software Probing for DD Media
+### 16.3 Layer 3: Software Probing for DD Media
 
 DD media (no HD hole) can be formatted as either 800K GCR or 720K MFM. Software
 must probe:
@@ -1584,9 +1584,9 @@ must probe:
 
 ---
 
-## Read Operations
+## 17. Read Operations
 
-### GCR Read (IWM Mode)
+### 17.1 GCR Read (IWM Mode)
 
 GCR reading uses the IWM core's single-byte shift register with software-driven
 mark detection:
@@ -1608,7 +1608,7 @@ mark detection:
 the read loop. The IWM has no FIFO — if the CPU misses a single byte, the data
 is lost.
 
-### MFM Read (ISM Mode)
+### 17.2 MFM Read (ISM Mode)
 
 MFM reading uses the ISM's hardware mark detection and FIFO:
 
@@ -1644,7 +1644,7 @@ MFM reading uses the ISM's hardware mark detection and FIFO:
 to respond to each byte at 500 kbit/s. Interrupts must still be masked during
 the transfer loop.
 
-### FIFO Empty Behavior
+### 17.3 FIFO Empty Behavior
 
 Reading the Data register when the FIFO is empty returns **$FF** (sentinel value)
 and sets error bit 2 (underrun). Software should never rely on reading an empty
@@ -1652,9 +1652,9 @@ FIFO — always poll Handshake bit 7 first.
 
 ---
 
-## Write Operations
+## 18. Write Operations
 
-### GCR Write (IWM Mode)
+### 18.1 GCR Write (IWM Mode)
 
 1. Seek to target track, start motor, wait for speed
 2. Enable data path in write mode (Q6=1, Q7=1)
@@ -1672,7 +1672,7 @@ FIFO — always poll Handshake bit 7 first.
 5. After the final byte, wait for Underrun status (bit 6 goes from 1 to 0),
    confirming the shift register has emptied
 
-### MFM Write (ISM Mode)
+### 18.2 MFM Write (ISM Mode)
 
 1. Configure ISM for write: Set Mode bit 4 (Write), select drive and side
 2. Clear FIFO (toggle Mode bit 0, initializes CRC to $FFFF)
@@ -1689,7 +1689,7 @@ FIFO — always poll Handshake bit 7 first.
    - Gap bytes ($4E) via wData
 6. Clear ACTION when done
 
-### Write Pre-Compensation
+### 18.3 Write Pre-Compensation
 
 The SWIM applies write pre-compensation automatically based on the LATE, EARLY,
 and NORMAL values in parameter RAM bytes 0xC and 0xE. The TSM shifts outgoing
@@ -1705,9 +1705,9 @@ The pre-compensation amount is approximately 125 nanoseconds for standard MFM at
 
 ---
 
-## Timing Specifications
+## 19. Timing Specifications
 
-### Mechanical Timing
+### 19.1 Mechanical Timing
 
 | Operation | Timing | Notes |
 |-----------|--------|-------|
@@ -1721,7 +1721,7 @@ The pre-compensation amount is approximately 125 nanoseconds for standard MFM at
 | VBL task interval | 500 ms | Periodic drive status check |
 | Auto power-off | 2.5 sec | Motor auto-off if no activity |
 
-### Data Rates
+### 19.2 Data Rates
 
 | Format | Bit Rate | Byte Rate | Byte Period |
 |--------|----------|-----------|-------------|
@@ -1729,7 +1729,7 @@ The pre-compensation amount is approximately 125 nanoseconds for standard MFM at
 | MFM 720K | 250 kbit/s | 31,250 bytes/s | 32.0 µs |
 | MFM 1440K | 500 kbit/s | 62,500 bytes/s | 16.0 µs |
 
-### Tachometer / INDEX Signal
+### 19.3 Tachometer / INDEX Signal
 
 Drive register `$B` (SEL=1, CA2=0, CA1=1, CA0=1) is a **dual-mode
 signal** that changes its function depending on whether the SWIM is in IWM
@@ -1826,7 +1826,7 @@ phase must exceed 65,536 VIA ticks (~83.7 ms). A symmetric 50/50 duty cycle
 expected bounds. The ~98 ms LOW phase of the real INDEX signal ensures exactly
 one timer wrap.
 
-### Drive Specifications
+### 19.4 Drive Specifications
 
 | Parameter | Value |
 |-----------|-------|
@@ -1840,7 +1840,7 @@ one timer wrap.
 
 ---
 
-## Reset State
+## 20. Reset State
 
 On /RESET or power-on, all SWIM registers initialize to known values:
 
@@ -1862,20 +1862,20 @@ handshake to enter ISM mode for MFM operations.
 
 ---
 
-## Error Register
+## 21. Error Register
 
-### Reading and Clearing
+### 21.1 Reading and Clearing
 
 The Error register (ISM address 10, read) uses **read-clear** semantics: reading
 the register atomically returns the current value and clears it to zero.
 
-### First-Error-Wins Latching
+### 21.2 First-Error-Wins Latching
 
 Once any error bit is set, **all subsequent errors are silently discarded** until
 the register is read (and cleared). There is no fixed priority order — whichever
 error condition occurs first wins.
 
-### Error Bit Definitions
+### 21.3 Error Bit Definitions
 
 | Bit | Value | Name | Condition |
 |-----|-------|------|-----------|
@@ -1888,7 +1888,7 @@ error condition occurs first wins.
 | 6 | $40 | Unresolved | Three consecutive marginal transitions |
 | 7 | — | Reserved | Always 0 |
 
-### Practical Notes
+### 21.4 Practical Notes
 
 - Both bits are defined in **both** directions (ISM ASIC spec, Error Register
   $2) — underrun is not "the write error" and overrun is not "the read error".
@@ -1900,7 +1900,7 @@ error condition occurs first wins.
 
 ---
 
-## SWIM Detection
+## 22. SWIM Detection
 
 System software must detect whether the installed chip is an IWM or SWIM.
 System 7.1 uses the following procedure:
@@ -1924,9 +1924,9 @@ System 7.1 uses the following procedure:
 
 ---
 
-## Real-Time Constraints
+## 23. Real-Time Constraints
 
-### No DMA
+### 23.1 No DMA
 
 The original SWIM has **zero DMA capability**. The 68030 CPU must execute a rigid
 polling loop to transfer every byte to/from the FIFO. This has profound
@@ -1940,7 +1940,7 @@ implications:
   read or write, the FIFO overflows or underflows, causing a failed sector
 - System responsiveness is completely suspended during disk I/O
 
-### Timing Budget
+### 23.2 Timing Budget
 
 | Format | Byte Period | FIFO Depth | Effective Deadline |
 |--------|-------------|------------|-------------------|
@@ -1948,7 +1948,7 @@ implications:
 | MFM 1440K (ISM) | 16.0 µs | 2 bytes | 32.0 µs |
 | MFM 720K (ISM) | 32.0 µs | 2 bytes | 64.0 µs |
 
-### ISM Access Pacing
+### 23.3 ISM Access Pacing
 
 A minimum of **4 FCLK cycles** (approximately 256 ns at 15.6672 MHz) must elapse
 between consecutive ISM register accesses. If Setup bit 3 (FCLK/2) is set, this
@@ -1957,9 +1957,9 @@ behavior.
 
 ---
 
-## SWIM Variants
+## 24. SWIM Variants
 
-### SWIM (Original, 1988)
+### 24.1 SWIM (Original, 1988)
 
 - Part numbers: 344S0061-A, 344S0062
 - Dual-core architecture: IWM + ISM with crossbar
@@ -1968,13 +1968,13 @@ behavior.
 - Full error correction machine and write pre-compensation
 - Machines: IIx, IIcx, SE/30
 
-### ASIC Integration
+### 24.2 ASIC Integration
 
 Some later Apple ASICs integrate SWIM-compatible floppy control without a
 standalone SWIM package. For example, the **Sonora** chip, the Macintosh LC III's, integrates the
 functions of the V8 and SWIM chips used in the Macintosh LC II (its floppy cell is SWIM2).
 
-### SWIM2 (Cost-Reduced)
+### 24.3 SWIM2 (Cost-Reduced)
 
 - Unified single core (ISM only, with GCR support via S_GCR bit in Setup)
 - ISM bus interface retained
@@ -1986,7 +1986,7 @@ functions of the V8 and SWIM chips used in the Macintosh LC II (its floppy cell 
 - No DMA
 - Machines: Centris 650, Quadra 800, and other 68040-era Macs
 
-### SWIM3 (DMA-Capable)
+### 24.4 SWIM3 (DMA-Capable)
 
 - Adds **DMA and interrupts** (NEC 765-style DMA model)
 - New pins: DMAreq, DMAack, IntReq
@@ -2011,7 +2011,7 @@ functions of the V8 and SWIM chips used in the Macintosh LC II (its floppy cell 
   of this one. Its hardware reference page is
   [swim3.md](swim3.md) §2.
 
-### Compatibility Implications
+### 24.5 Compatibility Implications
 
 When targeting SWIM1 (SE/30, IIx, IIcx):
 
@@ -2023,9 +2023,9 @@ When targeting SWIM1 (SE/30, IIx, IIcx):
 
 ---
 
-## Edge Cases and Quirks
+## 25. Edge Cases and Quirks
 
-### Mode Switching Hazards
+### 25.1 Mode Switching Hazards
 
 - MotorOn **must** be low before switching from ISM to IWM mode
 - After switching to IWM mode, the **first action** must be to clear L7 (read
@@ -2034,7 +2034,7 @@ When targeting SWIM1 (SE/30, IIx, IIcx):
   software from accidentally entering ISM mode
 - /DEV timing constraints apply during mode switches
 
-### Timer Blocking
+### 25.2 Timer Blocking
 
 When the motor-off timer is counting down (IWM Mode bit 2 NOTIMER=0):
 
@@ -2042,20 +2042,20 @@ When the motor-off timer is counting down (IWM Mode bit 2 NOTIMER=0):
 - In test mode (bit 5=1), the timer runs 10x faster (~100 ms)
 - Macintosh systems avoid this by always setting NOTIMER=1
 
-### Phase Line Stability
+### 25.3 Phase Line Stability
 
 Phase line levels are preserved across IWM↔ISM mode switches. The physical drive
 sees no glitch or discontinuity. This is important because drive latches retain
 their state — an accidental phase change during a mode switch could issue an
 unintended drive command.
 
-### FIFO Preload Requirement
+### 25.4 FIFO Preload Requirement
 
 For ISM write operations, at least **1 byte must be preloaded** into the FIFO
 before setting the ACTION bit. Failure to preload will cause an immediate
 underrun.
 
-### Mark Byte Handling
+### 25.5 Mark Byte Handling
 
 - The first byte available after setting ACTION for a read is always a mark byte
 - Mark bytes **must** be read via the rMark register; reading them via rData sets
@@ -2064,20 +2064,20 @@ underrun.
 - During mark search, incoming data is examined but not buffered — the FIFO stays
   empty and Handshake bit 7 stays 0
 
-### CRC Token Queuing
+### 25.6 CRC Token Queuing
 
 Writing to wCRC does not immediately emit CRC bytes. It pushes an **M_CRC token**
 into the FIFO queue. The CRC bytes are emitted only when the serializer reaches
 that token. If the FIFO is full when the CRC write occurs, an overrun error is
 set.
 
-### Error Register Race
+### 25.7 Error Register Race
 
 Due to first-error-wins latching, if multiple error conditions occur
 simultaneously or in rapid succession, only the first one is captured. All
 subsequent errors are silently lost until the register is read and cleared.
 
-### TACH/INDEX Register Dual-Mode Behavior
+### 25.8 TACH/INDEX Register Dual-Mode Behavior
 
 Drive register `$B` is the most poorly documented register in
 the SuperDrive interface. Its behavior changes based on the SWIM's operating mode:
@@ -2105,14 +2105,14 @@ completely different measurement regimes on the same register address.
 3. The signal must be based on `scheduler_time_ns()` (CPU-cycle-derived time) to
    stay synchronized with VIA T2 timer reads, which also use CPU cycles
 
-### /DRVEXIST ISM-Mode Behavior
+### 25.9 /DRVEXIST ISM-Mode Behavior
 
 Drive register `$0D` (/DRVEXIST) also has mode-dependent behavior. In ISM mode,
 it returns 1 (drive present). In IWM compatibility mode, it returns 0. The MacTest
 `CHECK_DRIVE_STATUS` function validates this by reading the register twice: once
 in ISM mode (expects 1) and once after switching to IWM mode (expects 0).
 
-### Copy Protection
+### 25.10 Copy Protection
 
 Some copy-protection schemes directly access IWM hardware registers, bypassing
 the ROM's Sony driver. These schemes may:
@@ -2125,7 +2125,7 @@ the ROM's Sony driver. These schemes may:
 An accurate emulator must faithfully reproduce the IWM register behavior at the
 cycle level to support such software.
 
-### IOP-Mediated Systems
+### 25.11 IOP-Mediated Systems
 
 On the Macintosh IIfx, the SWIM is controlled by a dedicated I/O Processor (IOP)
 with its own DMA RAM. The main CPU communicates with the IOP, not the SWIM
@@ -2133,7 +2133,18 @@ directly. Copy-protection schemes that directly access IWM registers may fail on
 IOP-mediated architectures. This does not apply to SE/30, IIx, or IIcx, where
 the CPU accesses the SWIM directly.
 
-### POST Error Code
+### 25.12 POST Error Code
 
 POST error code **$0C** indicates the system was unable to access the IWM/SWIM
 chip during startup diagnostics.
+
+## 26. Open questions
+
+- SWIM2's differences from SWIM beyond the floppy cell are not covered.
+
+## References
+
+1. Apple Computer, *SWIM User's Reference*, rev. 1.5, 1988.
+2. Apple Computer, *SWIM2 ERS*, rev. 3.1.
+3. Apple Computer, *IWM Specification*, rev. 19, 1982.
+4. MacTest SE/30 floppy tests (*observed*).

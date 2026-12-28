@@ -1049,3 +1049,13 @@ all three machines.
 | Mac Classic II | Eagle integrated | 343S1054-A | No (DRAM) | **No** | Mono | DMA FIFO from main RAM |
 | Color Classic | Spice integrated | 343S0132 | No (DRAM) | **No** | Mono | DMA FIFO from main RAM |
 | Mac LC III | Sonora integrated | 343S1065 | No (DRAM) | **No** | Mono | Enhanced DMA; level-sensitive IRQ |
+
+## 16. Open questions
+
+- Whether production ASC parts power up in FIFO mode as the 1986 specification gives for its part (§13.1) is not known.
+
+## References
+
+1. Apple Computer, *Apple Sound Chip (ASC)* specification, 1986.
+2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Sound chapter.
+3. MacTest SE/30 diagnostic, as run against the chip (*observed*).

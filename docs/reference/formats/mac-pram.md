@@ -141,7 +141,7 @@ This is a **field-level** sanity check rather than a region-level
 validator — it protects the SCSI host-ID byte against a partial write,
 even when the surrounding PRAM passes the `$A8` / 'NuMc' tests.
 
-### Empirical confirmation
+### 3.1 Empirical confirmation
 
 Starting an SE/30 ROM from a cold-zeroed PRAM and running it through
 `_InitUtil` leaves (*observed* under emulation; addresses are PRAM offsets):
@@ -157,7 +157,7 @@ The values match the low-PRAM default validity byte, `'NuMc'` and the first
 six bytes of the Start Manager default table.  MMFlags is **not** `$80`:
 every 68k ROM measured writes `$00` (the AV and PDM ROMs `$05`, §4.3).
 
-### Measured per ROM family
+### 3.2 Measured per ROM family
 
 Each ROM booted from all-zero PRAM with no media, and the bytes its own cold
 init wrote read back (2026-09):

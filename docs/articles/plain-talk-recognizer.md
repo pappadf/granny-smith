@@ -156,7 +156,7 @@ mathematics in integer arithmetic on bytes and 16-bit scores.
   1993) [3]: 8 KB of on-chip RAM, and a multiply-accumulate datapath (the
   "DAU") with a deeply pipelined architecture whose documented 1-, 2-,
   3- and 4-instruction result latencies ([dsp3210.md](../reference/hardware/dsp3210.md)
-  §3.2.1) Apple's engineers exploited on purpose — several modules
+  §3.3) Apple's engineers exploited on purpose — several modules
   below only compute correctly *because* of them. It shares the
   68040's memory bus; the board integration, interrupt wiring, kernel
   data area and doorbell are
@@ -316,7 +316,7 @@ recognizer) runs every frame before any recognizer code:
    software-pipelined against the DSP's multiplier-result latency; its
    phase-splitting `float32(int32(x))` round trip is also the reason a
    reproduction must model the DAU's integer/float accumulator lanes
-   exactly ([dsp3210.md](../reference/hardware/dsp3210.md) §3.8).)
+   exactly ([dsp3210.md](../reference/hardware/dsp3210.md) §3.9).)
 
 The result, deposited where the recognizer task's first module will
 read it: **240 mono floats in ±1.0, DC-free, per 10 ms frame**.
@@ -450,12 +450,12 @@ stay host-resident are called out below.
 DSP3210 single-precision floats: a 24-bit two's-complement mantissa
 with implicit bit and an 8-bit exponent; a packed value equals
 mant × 2^(exp−151), and exponent zero means zero
-([dsp3210.md](../reference/hardware/dsp3210.md) §3.8.1). The DAU has
+([dsp3210.md](../reference/hardware/dsp3210.md) §3.9.1). The DAU has
 documented result latencies — an accumulator feeding the multiplier
 is 3 instructions stale, a stored value read back 1 instruction later
 returns the *pre-store* value, flags used by a branch may be 4
 instructions old ([dsp3210.md](../reference/hardware/dsp3210.md)
-§3.2.1) [2] — and Apple's modules are hand-scheduled *against* these
+§3.3) [2] — and Apple's modules are hand-scheduled *against* these
 latencies; several algorithms below are only correct because of them.
 
 Pipeline conventions: audio samples live in **±1.0** (§2.4); feature
@@ -579,7 +579,7 @@ x[−1]), Temp. The in-place pre-emphasis reads x[n−1] one instruction
 invisible to a read issued in the next instruction (latency-1 store
 shadow). This is deliberate hand-scheduling, and it is the sharpest
 example of why the front end is inseparable from the DAU pipeline
-model ([dsp3210.md](../reference/hardware/dsp3210.md) §3.2.1).
+model ([dsp3210.md](../reference/hardware/dsp3210.md) §3.3).
 
 ### 4.6 LpcCep — linear prediction to cepstrum
 
