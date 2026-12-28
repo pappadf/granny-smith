@@ -27,7 +27,7 @@
 // === Forward declarations ===
 struct object;
 
-// === Wire constants (ppc_appleevents.md §5.2, Appendix B) ===================
+// === Wire constants (ppc_appleevents.md §3.3.2, Appendix B) ===================
 
 #define AEVT_SIGNATURE   "aevt"
 #define AEVT_VERSION     0x00010001u

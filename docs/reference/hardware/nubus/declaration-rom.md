@@ -991,5 +991,5 @@ place:
 
 ## References
 
-1. Apple Computer, *Designing Cards and Drivers for the Macintosh Family*, 3rd ed., Addison-Wesley, 1992, "The Declaration ROM" and "The Slot Manager".
-2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986, "The Slot Manager".
+1. Apple Computer, *Designing Cards and Drivers for the Macintosh Family*, 3rd ed., Addison-Wesley, 1992. Ch. 8, "NuBus Card Firmware" ("The Slot Manager and the declaration ROM"), and Ch. 9, "NuBus Card Driver Design" ("Video declaration ROM information").
+2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986, ch. 24, "The Slot Manager".

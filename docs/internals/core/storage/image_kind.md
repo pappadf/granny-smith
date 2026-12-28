@@ -15,13 +15,7 @@ the device models
 `src/machines/lisa/{lisa,lisa_fdc,lisa_profile}.c` and
 `src/machines/gossamer/gossamer_ata.c`.
 
-The model's types: `image_t` (`image.h`, `image_internal.h`) is one open
-medium; `image_kind_t` and its table (`image_kind.c`) hold what differs
-between kinds; `image_node_t` (`image_class.h`) binds a bay to its `image`
-node. The I/O calls are `disk_read_data`/`disk_write_data`,
-`disk_read_tag`/`disk_write_tag` and `disk_read_units`/`disk_write_units`.
-
-## 1. Responsibilities and design
+## 1. Responsibilities & design
 
 ### 1.1 One rule for every medium
 
@@ -50,7 +44,7 @@ case rather than a special one.
 The **device** chooses the kind when it opens the medium; the file's size does
 not decide it. One table in `image_kind.c` holds everything kind-specific:
 
-| Kind | Devices | T | Accepts (also the identify predicate, §3.4) | Writable | Presentation | Raw export layout |
+| Kind | Devices | T | Accepts (also the identify predicate, §4.4) | Writable | Presentation | Raw export layout |
 |---|---|---|---|---|---|---|
 | `floppy` | Mac floppy controllers, Lisa FDC | 12 when the size is 400K or 800K (GCR media); 0 for 720K or 1440K | sector count 800, 1600, 1440 or 2880 | per insert | none | data only (`.dsk`) |
 | `hd` | SCSI HD, ATA HD | 0 | opens, not floppy-sized, ≥ 400 KB, not a CPU ROM the ROM table knows (the 512 KB IIci ROM and every larger ROM pass the size floor) | always | bare-volume wrapper (`image_wrap_volume`) | data |
@@ -59,11 +53,28 @@ not decide it. One table in `image_kind.c` holds everything kind-specific:
 
 Floppy *format* (GCR 400K or 800K, MFM
 720K or 1440K) is derived from the sector count plus the drive's own
-reformat tracking (`floppy_media_current`). It is device state, see §2.6.
+reformat tracking (`floppy_media_current`). It is device state, see §3.6.
 
-## 2. Behaviour
+## 2. Key types & files
 
-### 2.1 Tags live in the delta
+The model's types: `image_t` (`image.h`, `image_internal.h`) is one open
+medium; `image_kind_t` and its table (`image_kind.c`) hold what differs
+between kinds; `image_node_t` (`image_class.h`) binds a bay to its `image`
+node. The I/O calls are `disk_read_data`/`disk_write_data`,
+`disk_read_tag`/`disk_write_tag` and `disk_read_units`/`disk_write_units`.
+
+| File | Holds |
+|---|---|
+| `src/core/storage/image_kind.c`, `image_kind.h` | `image_kind_t` and the kind table, the one kind-aware open |
+| `src/core/storage/image.c`, `image.h`, `image_internal.h` | `image_t`, one open medium, and the `disk_read_*`/`disk_write_*` calls |
+| `src/core/storage/image_class.c`, `image_class.h` | `image_node_t`: a bay's medium as its `image` object |
+| `src/core/storage/storage.c`, `format_registry.c` | the delta store and the base-file formats |
+| `src/core/storage/storage_class.c`, `src/core/vfs/vfs_class.c` | the image tools under `files`, and `files.identify` |
+| `src/core/storage/media.c` | `system_media_open`, the image table, the checkpoint's media |
+
+## 3. Behaviour
+
+### 3.1 Tags live in the delta
 
 Tags are stored in-band: each delta block is a whole `[tag][data]` unit.
 That keeps one mechanism for every medium: data and tag are journaled and
@@ -93,7 +104,7 @@ Consequences:
     `[tag][data]`. The ProFile moves these (its wire block is its stored
     block); export and checkpoint stream the storage's blocks.
 
-### 2.2 Bases: adapting files to the unit
+### 3.2 Bases: adapting files to the unit
 
 The format registry peels wrappers. Afterwards the medium layer
 composes a base view with `512+T`-byte units:
@@ -110,7 +121,7 @@ data view and padded with zero tags. A 400K or 800K DiskCopy that a kind
 with T = 0 opens drops its tags (no kind does so). The base file is never
 written in either case.
 
-### 2.3 Read-only, writable, blank
+### 3.3 Read-only, writable, blank
 
 - **writable ⇔ a persistent delta.** A writable image always has
   `<delta_dir>/<id>.{delta,journal}`. A read-only image is write-protected:
@@ -140,7 +151,7 @@ written in either case.
   node's `size`.
 - **CD** is always read-only, whatever the caller asks.
 
-### 2.4 Ownership, eject, delta placement
+### 3.4 Ownership, eject, delta placement
 
 - **One owner.** Each bay's `image` object holds the medium in
   it (`image_class.h`), the ProFile's included: a child of the bay, built
@@ -166,7 +177,7 @@ written in either case.
   `image_kind.c` decides where a delta goes, using
   `platform_path_is_volatile`.
 
-### 2.5 Export
+### 3.5 Export
 
 `image.export` (`image_export_leaf` in `image_class.c`, over `image_export_begin` / `run` / `end`)
 always runs as an I/O job. The destination's name still picks the format:
@@ -180,7 +191,7 @@ always runs as an I/O job. The destination's name still picks the format:
 
 Every export takes an optional `codec` and runs as an I/O job.
 
-### 2.6 What stays device-side
+### 3.6 What stays device-side
 
 - Floppy: track and zone geometry, the GCR track cache, current-format
   tracking (`floppy_media_current`), motor and head, DiskCopy identity defaults set on
@@ -192,9 +203,9 @@ Every export takes an optional `codec` and runs as an I/O job.
 - ProFile: the handshake, the synthesised device-info block, PRAM (which
   stays on the ProFile's node, `machine.disk`).
 
-## 3. Object-model surface
+## 4. Object-model / shell surface
 
-### 3.1 One image node
+### 4.1 One image node
 
 One class, `image` (`image_class.c`), using the ops shape
 `{image(dev, slot)}`, is mounted as the `image` child of every bay (a
@@ -214,14 +225,14 @@ images: an image exists only as the child of a bay.
 | `capture` | bool | a bit-level capture (a MOOF) is kept beside the sectors; a GCR drive reads its tracks (`image_moof.h`) |
 | `delta` | string | instance stem; `""` when read-only |
 | `reads` / `writes` / `read_errors` | uint, volatile | I/O counters |
-| `export(path, [codec])` | → `true` or error | I/O job; §2.5 |
+| `export(path, [codec])` | → `true` or error | I/O job; §3.5 |
 
 The node has no `present` member: a node that resolves holds an image.
 It has no `eject` either: the bay's `eject` is the one way to take it out.
-A floppy's format is the drive's `format` (§3.2). A drive hands the
+A floppy's format is the drive's `format` (§4.2). A drive hands the
 class its ops (`image_node_t {ops, dev, slot}`, `image_class.h`).
 
-### 3.2 Device nodes (device-specific state lives here)
+### 4.2 Device nodes (device-specific state lives here)
 
 Every device node carries `present` (an image is loaded) and
 `insert(path, [writable])` / `eject()` with the same result types; the
@@ -242,7 +253,7 @@ an id no bay is at: `<scsi>.bus.attach_hd/attach_cdrom`,
 `machine.attach_hd/attach_cdrom`. All of them reach the image layer
 through one call, `image_open_kind`.
 
-### 3.3 Resulting paths
+### 4.3 Resulting paths
 
 | Machine | Floppy | Hard disk | CD |
 |---|---|---|---|
@@ -252,7 +263,7 @@ through one call, `image_open_kind`.
 | Lisa / XL | `machine.floppy.drive[0].image` | `machine.disk.image` | — |
 | every machine | `find role=image`: the same nodes, in tree order | | |
 
-### 3.4 `files.identify(path)`
+### 4.4 `files.identify(path)`
 
 Identify is `files.identify` (`vfs_class.c`), with the kinds' accept
 rules in `image_kind.c` (`image_kind_fits`).
@@ -284,7 +295,7 @@ partition table, not the identity. `system_find_media` (`files.find_media`)
 applies the floppy rule (`image_layout`: a floppy's four sizes); the web
 validates an upload with a single `files.identify` call.
 
-## 4. Checkpointing
+## 5. Checkpointing
 
 Each medium is its bay's `image` object; that object's entry in the
 checkpoint's description holds the medium's parameters (source, kind,
@@ -300,7 +311,19 @@ medium's storage is the object's block ([checkpointing.md](../checkpointing.md),
   bay, before any block loads.
 - A change of format is caught by `checkpoint_validate_build_id`.
 
-## 5. See also
+## 6. Testing
+
+- `tests/unit/suites/image`, `image_tags`, `image_sidecars`, `storage` and
+  `floppy` check the kinds, tags, deltas and the drives' use of them.
+- `object-storage`, `media-bays`, `media-eject-reinsert`, `media-refusals`,
+  `image-export-raw` and the `checkpoint-floppy-*` rows run the model on a
+  machine.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
 
 - [image.md](image.md), [storage.md](storage.md), [source.md](source.md),
   [bare-volume-wrapper.md](bare-volume-wrapper.md).

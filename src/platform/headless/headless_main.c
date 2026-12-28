@@ -140,7 +140,7 @@ void printer_sink_capture(const printer_capture_t *cap) {
 // not a scheduler event armed per machine: the run loop injects it
 // imperatively, one VBL pulse per frame-unit, via scheduler_run_frame() — the
 // same path web2's scheduler_main_loop() takes.  See hl_run_statement
-// / the main loop below, and docs/internals/core/scheduler/scheduler.md §10.
+// / the main loop below, and docs/internals/core/scheduler/scheduler.md §3.8.
 
 // The loop's flags (headless.h).  The handlers only set a flag: nothing a
 // signal handler may call (signal-safety(7)) stops a scheduler, so the loops

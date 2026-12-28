@@ -17,27 +17,6 @@ test the one flag, `jit.trace` nonzero, and call in there),
 `src/core/memory/memory.[ch]` and the tier hooks of
 `src/core/cpu/predecode.[ch]`.
 
-## Contents
-
-1. Responsibilities & design
-   - 1.1 What it is, and what it is not
-   - 1.2 Design rules
-2. Key types
-   - 2.1 Regions, members and chunks
-   - 2.2 The generated function
-3. Behaviour & algorithms
-   - 3.1 Entry and promotion
-   - 3.2 Reachability and chunks
-   - 3.3 Translation
-   - 3.4 Budget and folding
-   - 3.5 Memory accesses and exits
-   - 3.6 Fetch mapping and chaining
-   - 3.7 Coherence
-   - 3.8 Where the time goes, and what was tried
-4. Integration
-5. Testing
-6. Tunables and counters
-
 ## 1. Responsibilities & design
 
 ### 1.1 What it is, and what it is not
@@ -49,14 +28,14 @@ says.  Both switch at run time, mid-run; turning `jit.enabled` off drops
 every translation (`ppc_jit_reset`).  It decides nothing about guest behaviour: every page that has a
 translation still has its predecoded block, a translation can be dropped
 at any time, and which tier ran an instruction is invisible to the guest.
-The guest timeline is identical with and without it (§5).
+The guest timeline is identical with and without it (§6).
 
 It is not a tier for every build: native builds run no generated code
 (`jit.available` is 0 there, and setting `jit.enabled = 1` fails with "no
 code generation in this build").  They compile the translator and the
 tier manager all the same, with host bindings that report an engine
 running nothing, so the unit suite can emit and validate modules natively
-(§5).  They do not pay for the tier's upkeep: `PPD_JIT_TRY` and its
+(§6).  They do not pay for the tier's upkeep: `PPD_JIT_TRY` and its
 no-progress latch, the `user_wok` upkeep beside the user fills and the call to the tier's
 write hook are compiled in under `__EMSCRIPTEN__` only (without that guard
 the native bench gate measured +2.34 % host instructions on g3dt-boot
@@ -91,7 +70,7 @@ path), and it is never entered while an interrupt is deliverable.
   inputs, MSR, the MMU and the code a translation runs can change only in
   places a translation leaves first.
 
-## 2. Key types
+## 2. Key types & files
 
 ### 2.1 Regions, members and chunks
 
@@ -260,7 +239,7 @@ code, at about the predecoded tier's speed; it gains once TurboFan has
 optimized it (about 1.25-1.7× the predecoded tier), and a translation
 replaced before that never gains.  This is also why the benchmarks time
 the jit executor by wall clock, unpinned: the optimizing compiles run on
-the engine's background threads (§5).
+the engine's background threads (§6).
 
 ## 3. Behaviour & algorithms
 
@@ -616,7 +595,7 @@ What it gives, Node, medians of 9 windows of 100 M instructions:
 | PM8500 desktop (DR emulator; three alternated pairs at 8) | 103-111 | | 107-117 | |
 | Mac OS X scenario, cold / warm ms (3 runs) | 1902 / 1227 | | 1862 / 1201 | |
 
-The guest timeline is the same (the differential's `jit-inline` runs, §5;
+The guest timeline is the same (the differential's `jit-inline` runs, §6;
 the scenario's instruction counts).
 
 The bench rows (`scripts/bench/run.py`, metric B by wall clock, the jit
@@ -639,7 +618,7 @@ four alternated rounds, where the modules compile asynchronously):
 | PM8500 at the System 7.6 desktop | 73.4 | 81.0 | 81.6 |
 
 The one row that may lose is the 7500's Open Firmware, where the tier
-already loses to the predecoded loop (§6).  Quake III's demo `four`
+already loses to the predecoded loop (§4).  Quake III's demo `four`
 (`g3-rage128-quake3-demo`'s script, Node, the software rasteriser) plays
 to its end with it and without, the same either way: 3,233 frames,
 16,046,175 primitives, 96 % of the instructions translated.  Its host
@@ -839,7 +818,7 @@ introduced; per 100 M window it fell from 83 to 43 MIPS and the translated
 share from 98 % to 53 %, with thousands of block invalidations per window.
 The churn limit (§3.2) is what that measurement set.
 
-## 4. Integration
+### 3.9 Integration
 
 | Where | What |
 |---|---|
@@ -858,7 +837,45 @@ Safari 18.2, Node 20).  The first entry probes the engine
 without them the tier turns itself off with one log line, and so it does
 after `JIT_FAILURES_MAX` (8) modules the engine refused.
 
-## 5. Testing
+## 4. Object-model / shell surface
+
+The defaults (`enabled` and `supervisor` on) against the predecoded
+executor, Node, metric B with `--clock wall`, unpinned: `pm8500-finder`
+61 -> 94 MIPS, `pm6100-68kemu` 67 -> 93, `g3dt-boot` 72 -> 72, and the
+Mac OS X 10.0.3 boot 86-92 s -> 66-67 s.  The one loss is the 7500's
+Open Firmware (`pm7500-of`, 58 -> 50 MIPS): a few seconds at power-on.
+
+| `jit.` | |
+|---|---|
+| `enabled` | 1 = run translations (wasm builds; the default there) |
+| `available` | 1 when the build can generate code and the engine runs it (wasm tail calls, probed once) |
+| `threshold` | instructions the predecoded tier runs in a page before it joins its region (300000: against 100000, 13 % faster on the PM6100 row, the PM8500 row unchanged within its noise, and better on the Mac OS X scenario) |
+| `budget` | the share of wall time, in percent, translating may take (3; 100: no limit) |
+| `cooldown` | entries between two translations of a region, doubling per translation (64) |
+| `quiet` | entries after a code write before its region is retranslated (64) |
+| `supervisor` | 1 = also translate supervisor code running with data translation on, once the supervisor-translated SoA exists (the default: the Mac OS X boot is about 15 % faster with it than user-only, §3.3) |
+| `chunk_cap` | the most instructions one function translates (1024; 64..65536) |
+| `inline` | the most stretches of code a block runs through, past unconditional direct branches (§3.3); 0 or 1 ends every block at its first branch (8; 0..16; a build sets another default with `-DJIT_INLINE_DEFAULT=<n>`).  Setting it drops every translation |
+| `churn_ok` | experiments: 1 = code that keeps changing is translated like any other (no volatile pages, no unstable words, §3.2); setting it drops every translation (0) |
+| `async` | 1 = compile through `WebAssembly.compile` off the call path (§2.2; the default except under Node) |
+| `regs` | 0 = guest GPRs in locals per block, 1 = per function; setting it drops every translation |
+| `trace` | debugging: 1 every entry and exit; 2 a histogram of exit pcs, 3 prints it with the untranslated exits summed by opcode; 4 writes every module to the working directory; 5 the bytes per instruction, and per instruction by what they are for; 6 every region translation and what it regenerated, and every word promoted to a leader with the word before it and how the loop arrived; 7 where translation time goes; 8 every block invalidation; 9 every code-page write; 10 why `ppc_jit_code_store` declined; 11 collects per-word and per-writer statistics of the writes reaching translated pages (invalidating or not, value changed or not, CPU / translated code / DMA, and a timeline of invalidations), 12 prints them (and the hook's calls per code page); 13 appends a snapshot of every translated page to `jitsnap.bin`; 14 counts `ppc_jit_fp`'s calls by opcode, 15 prints them; 17 checks every inline FP arithmetic word translated from then on against the C kernel, printing mismatches, 18 prints the totals |
+| `regions`, `compiles`, `functions`, `bytes` | regions created, region translations, functions generated, bytes of WebAssembly |
+| `calls`, `deopts`, `block_invals`, `compile_us`, `instructions` | entries into translated code, exits at a missed access, blocks invalidated by code writes, time spent translating and compiling, budget slots consumed inside translated code |
+| `lookups`, `deferred` | calls into the dispatcher, translations the governor put off |
+| `rfi_skips` | entries not counted because the word is where the last `rfi` returned (§3.1) |
+| `reset()` | drop every translation |
+
+`ppc_jit_status()` reports on, supervisor, instructions run translated,
+regions and bytes for the `perf` event (all zero in native builds).
+
+## 5. Checkpointing
+
+Nothing. Regions, modules and the tier's counters are host state derived
+from guest memory; none is saved, and a load starts with an empty tier
+that translates again as code gets hot.
+
+## 6. Testing
 
 **One instruction at a time** (`tests/unit/suites/ppc_jit`, through the
 seam `ppc_jit_test_translate` / `ppc_jit_test_run` in `ppc_jit.h`).  A
@@ -920,34 +937,14 @@ ms): native predecoded 3985 / 3473, Node predecoded 6362 / 5761, Node JIT
 5695 / 4059, with supervisor code 5927 / 3886.  The browser rows are
 `tests/e2e/web2-specs/perf-jit.spec.ts` and `perf-osx-interactive.spec.ts`.
 
-## 6. Tunables and counters
+## 7. Known debts
 
-The defaults (`enabled` and `supervisor` on) against the predecoded
-executor, Node, metric B with `--clock wall`, unpinned: `pm8500-finder`
-61 -> 94 MIPS, `pm6100-68kemu` 67 -> 93, `g3dt-boot` 72 -> 72, and the
-Mac OS X 10.0.3 boot 86-92 s -> 66-67 s.  The one loss is the 7500's
-Open Firmware (`pm7500-of`, 58 -> 50 MIPS): a few seconds at power-on.
+- **The translator and the decoder keep separate tables** of what each
+  instruction is; one descriptor per translatable instruction, shared by
+  both, is granny-smith issue #546.
 
-| `jit.` | |
-|---|---|
-| `enabled` | 1 = run translations (wasm builds; the default there) |
-| `available` | 1 when the build can generate code and the engine runs it (wasm tail calls, probed once) |
-| `threshold` | instructions the predecoded tier runs in a page before it joins its region (300000: against 100000, 13 % faster on the PM6100 row, the PM8500 row unchanged within its noise, and better on the Mac OS X scenario) |
-| `budget` | the share of wall time, in percent, translating may take (3; 100: no limit) |
-| `cooldown` | entries between two translations of a region, doubling per translation (64) |
-| `quiet` | entries after a code write before its region is retranslated (64) |
-| `supervisor` | 1 = also translate supervisor code running with data translation on, once the supervisor-translated SoA exists (the default: the Mac OS X boot is about 15 % faster with it than user-only, §3.3) |
-| `chunk_cap` | the most instructions one function translates (1024; 64..65536) |
-| `inline` | the most stretches of code a block runs through, past unconditional direct branches (§3.3); 0 or 1 ends every block at its first branch (8; 0..16; a build sets another default with `-DJIT_INLINE_DEFAULT=<n>`).  Setting it drops every translation |
-| `churn_ok` | experiments: 1 = code that keeps changing is translated like any other (no volatile pages, no unstable words, §3.2); setting it drops every translation (0) |
-| `async` | 1 = compile through `WebAssembly.compile` off the call path (§2.2; the default except under Node) |
-| `regs` | 0 = guest GPRs in locals per block, 1 = per function; setting it drops every translation |
-| `trace` | debugging: 1 every entry and exit; 2 a histogram of exit pcs, 3 prints it with the untranslated exits summed by opcode; 4 writes every module to the working directory; 5 the bytes per instruction, and per instruction by what they are for; 6 every region translation and what it regenerated, and every word promoted to a leader with the word before it and how the loop arrived; 7 where translation time goes; 8 every block invalidation; 9 every code-page write; 10 why `ppc_jit_code_store` declined; 11 collects per-word and per-writer statistics of the writes reaching translated pages (invalidating or not, value changed or not, CPU / translated code / DMA, and a timeline of invalidations), 12 prints them (and the hook's calls per code page); 13 appends a snapshot of every translated page to `jitsnap.bin`; 14 counts `ppc_jit_fp`'s calls by opcode, 15 prints them; 17 checks every inline FP arithmetic word translated from then on against the C kernel, printing mismatches, 18 prints the totals |
-| `regions`, `compiles`, `functions`, `bytes` | regions created, region translations, functions generated, bytes of WebAssembly |
-| `calls`, `deopts`, `block_invals`, `compile_us`, `instructions` | entries into translated code, exits at a missed access, blocks invalidated by code writes, time spent translating and compiling, budget slots consumed inside translated code |
-| `lookups`, `deferred` | calls into the dispatcher, translations the governor put off |
-| `rfi_skips` | entries not counted because the word is where the last `rfi` returned (§3.1) |
-| `reset()` | drop every translation |
+## 8. See also
 
-`ppc_jit_status()` reports on, supervisor, instructions run translated,
-regions and bytes for the `perf` event (all zero in native builds).
+- [predecode.md](../predecode.md): the tier below, which every translation is verified against.
+- [ppc.md](../ppc.md): the PowerPC core.
+- [cores.md](../cores.md): the core contract and why generated code is allowed.

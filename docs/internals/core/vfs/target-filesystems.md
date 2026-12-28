@@ -33,7 +33,7 @@ walkers never see anything but bytes from their source.
 
 ---
 
-## 1. Architecture & layering
+## 1. Responsibilities & design
 
 The **VFS layer** (`src/core/vfs/vfs.h`) gives the shell's filesystem commands a
 small backend interface instead of calling libc directly. Two backends ship:
@@ -79,7 +79,32 @@ primary entry points for shell commands.
 
 ---
 
-## 2. Partition tables — Apple Partition Map (APM)
+## 2. Key types & files
+
+| Path | Role |
+|------|------|
+| `src/core/vfs/vfs.{c,h}` | VFS backend interface, path resolver, convenience wrappers, cwd |
+| `src/core/vfs/host_vfs.c` | Host (POSIX/OPFS) backend |
+| `src/core/vfs/image_vfs.{c,h}` | Auto-mount cache + image backend; in-image path parsing; partition routing |
+| `src/core/vfs/vfs_class.{c,h}` | The `files` node: its member table and `files_init`, `files.ls` / `list` / `cat` / `mkdir`, `identify`, copies, the transfer window, `files.mounts` |
+| `src/core/storage/image_apm.{c,h}` | Pure APM parser |
+| `src/core/storage/image_volume.{c,h}` | `volume_sniff`: the one APM / HFS / HFS+ / HFSX / MFS / UFS / ISO 9660 classifier (registry detector, VFS open, `files.identify`, wrapper sniff, UDIF table name) |
+| `src/core/storage/mac_disk_layout.h` | DDM, APM entry and volume-header field offsets and every volume signature, shared by the parser, the wrapper, the classifier and the readers |
+| `src/core/vfs/fs_hfs.{c,h}` | HFS catalog + Extents Overflow walker, fork reader; its `fs_ops_t` |
+| `src/core/vfs/fs_ufs.{c,h}` | UFS-1 superblock + inode walker, file reader; its `fs_ops_t` |
+| `src/core/vfs/fs_mfs.{c,h}` | MFS directory + allocation-map reader, fork reader; its `fs_ops_t` |
+| `src/core/vfs/fs_iso9660.{c,h}` | ISO 9660 descriptor + directory reader (Joliet, Rock Ridge), file reader; its `fs_ops_t` |
+| `src/core/macroman.{c,h}` | MacRoman → UTF-8 transcoder (shared) |
+| `src/core/storage/storage_class.{c,h}` | The image tools under `files`: `create`, `partmap`, the UDIF writer, `convert`, `verify`, `files.cache` |
+| `src/core/shell/cmd_cp.c` | `cp` (VFS-backed, supports image→host) |
+| `src/core/storage/image.{c,h}` | Underlying disk image; `image_source()`, the byte source the walkers read an image through |
+
+See also: `docs/internals/core/storage/image.md` (image container & delta storage), `docs/internals/core/peripherals/scsi.md`
+(attaching images to the guest), and `docs/internals/core/lua/lua.md` (the terminal and the script language over the object model).
+
+## 3. Behaviour
+
+### 3.1 Partition tables — Apple Partition Map (APM)
 
 **Source:** `src/core/storage/image_apm.{c,h}`, a parser over a byte source
 (an open image's is `image_source(img)`), so unit tests link it with the
@@ -160,16 +185,16 @@ typedef struct apm_table {
 
 Images **without** an APM (a bare 400K/800K/1.4M HFS floppy, or a raw HD volume)
 are handled by the mount layer, which synthesises a single `partition1` covering
-the whole image (see §5).
+the whole image (see §3.4).
 
 ---
 
-## 3. HFS reader
+### 3.2 HFS reader
 
 **Source:** `src/core/vfs/fs_hfs.{c,h}`. Read-only catalog walker plus an
 Extents Overflow walker.
 
-### 3.1 Opening a volume
+#### 3.2.1 Opening a volume
 
 `hfs_open_source(source_t *src, uint64_t partition_byte_offset, uint64_t partition_byte_size)`
 (an image's disk comes through `image_source(img)`):
@@ -193,7 +218,7 @@ Geometry pulled from the MDB:
 | `146` | `drCTFlSize` | Catalog file size |
 | `150` | `drCTExtRec` | Catalog file's 3 inline extents |
 
-### 3.2 Catalog: loaded into RAM, B-tree leaf scan
+#### 3.2.2 Catalog: loaded into RAM, B-tree leaf scan
 
 On open, the **Extents Overflow file** is loaded first (from its own inline
 extents, `drXTExtRec`), then the **catalog file** is read fully into memory
@@ -215,7 +240,7 @@ dropped, counted (`hfs_malformed_records()`), and logged once per tree — e.g.
 "HFS+ catalog: 1 malformed record(s) skipped; the files they describe will not
 be found".
 
-### 3.3 Forks and the Extents Overflow file
+#### 3.2.3 Forks and the Extents Overflow file
 
 A `hfs_fork_t` carries the logical size, the inline extents (3 used by HFS,
 8 by HFS+), and the `(file_id, fork_type)` key needed to chase overflow
@@ -256,7 +281,7 @@ typedef struct hfs_fork {
 > — most visibly a resource fork's map area at the high end of the data. That
 > limitation is gone.
 
-### 3.4 Filenames: MacRoman → UTF-8 and the `/`↔`:` swap
+#### 3.2.4 Filenames: MacRoman → UTF-8 and the `/`↔`:` swap
 
 - Catalog names are transcoded from **MacRoman to UTF-8** via
   `macroman_to_utf8()` in `src/core/macroman.{c,h}` (a standalone
@@ -281,7 +306,7 @@ typedef struct hfs_fork {
   There is no aliasing risk: `:` cannot legally appear in an on-disk HFS name, so
   the mapping is one-way unambiguous, and names without `/` are unaffected.
 
-### 3.5 HFS API (`fs_hfs.h`)
+#### 3.2.5 HFS API (`fs_hfs.h`)
 
 ```c
 hfs_volume_t *hfs_open_source(source_t *src, uint64_t part_off, uint64_t part_size);
@@ -299,7 +324,7 @@ int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork,
                   uint64_t off, void *buf, size_t n, size_t *nread);
 ```
 
-### 3.6 HFS scope & limitations
+#### 3.2.6 HFS scope & limitations
 
 - Covers 400K/800K/1.4M floppies with no partition map, HFS and HFS+
   partitions inside an APM image, bare HFS+/HFSX volumes, and HFS+ embedded
@@ -317,9 +342,9 @@ int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork,
 
 ---
 
-## 4. UFS, MFS and ISO 9660 readers
+### 3.3 UFS, MFS and ISO 9660 readers
 
-### 4.1 UFS (A/UX)
+#### 3.3.1 UFS (A/UX)
 
 **Source:** `src/core/vfs/fs_ufs.{c,h}`. Read-only UFS-1 walker targeting
 A/UX 3.0.x.
@@ -340,7 +365,7 @@ A/UX 3.0.x.
 - Names are 8-bit clean and passed through unchanged. Symbolic links are
   *reported* (`is_symlink`) but **not followed** — callers see the link itself.
 
-### 4.2 UFS API (`fs_ufs.h`)
+#### 3.3.2 UFS API (`fs_ufs.h`)
 
 ```c
 bool          ufs_probe_source(source_t *src, uint64_t part_off, uint64_t part_size);
@@ -358,7 +383,7 @@ int ufs_read_file(ufs_volume_t *vol, uint32_t ino,
                   uint64_t off, void *buf, size_t n, size_t *nread);
 ```
 
-### 4.3 MFS (64K ROM floppies)
+#### 3.3.3 MFS (64K ROM floppies)
 
 **Source:** `src/core/storage/image_mfs.{c,h}`. The Macintosh File System of
 System 1 to 3 (400K floppies), per Inside Macintosh II: the master directory
@@ -371,7 +396,7 @@ UTF-8 with `/` as `:` and matched as on HFS (`mac_name_to_vfs`, `mac_name_eq`). 
 open; a fork read walks its allocation chain and refuses a block met twice,
 so a corrupt map with a cycle in it is an error, never the same bytes again.
 
-### 4.4 ISO 9660
+#### 3.3.4 ISO 9660
 
 **Source:** `src/core/storage/image_iso9660.{c,h}`. CD-ROM images that are
 not HFS: the primary volume descriptor at sector 16 (`CD001`), directory
@@ -401,12 +426,12 @@ area falls back to the ISO name.
 
 ---
 
-## 5. The glue — descent resolver + auto-mount cache
+### 3.4 The glue — descent resolver + auto-mount cache
 
 **Source:** `src/core/vfs/vfs.c` (resolver) and `src/core/vfs/image_vfs.{c,h}`
 (auto-mount cache + image backend).
 
-### 5.1 Path descent
+#### 3.4.1 Path descent
 
 `walk_for_descent` (in `vfs.c`) normalises the input path (resolving `.`/`..`
 against the shell cwd), then walks it left-to-right. The **first intermediate
@@ -423,7 +448,7 @@ Two resolver variants:
   image's **partition-list root**, so `ls foo.img` lists `partition1…N` instead
   of erroring.
 
-### 5.2 In-image path grammar
+#### 3.4.2 In-image path grammar
 
 `parse_image_path` (in `image_vfs.c`) splits the tail; `ns_disk.c` interprets
 it for a disk image, driving each partition's filesystem through the
@@ -453,7 +478,7 @@ the filesystem:
 - A path may have at most `VFS_MAX_COMPONENTS` (128) components, the same cap
   the resolver applies; a deeper one is refused with `-ENAMETOOLONG`.
 
-### 5.3 Auto-mount cache
+#### 3.4.3 Auto-mount cache
 
 `image_vfs_acquire_mount` opens an image on first descent and caches it:
 
@@ -506,9 +531,89 @@ stat as empty read-only directories; `opendir` on them returns `-ENOTDIR`. Use
 
 ---
 
-## 6. Using it
+### 3.5 Capability matrix
 
-### 6.1 Shell / object-model commands
+| Area | Supported | Not supported |
+|------|-----------|---------------|
+| Partition map | APM (512-byte blocks, big-endian); synthetic single-partition for bare/raw HFS | GPT; DDM-declared non-512 block sizes |
+| HFS | MDB + catalog B-tree (its overflow extents followed); 3 inline extents **plus Extents Overflow file** (fragmented forks read fully, at any offset); data/resource forks; Finder info; MacRoman→UTF-8; `/`↔`:` name addressing | — |
+| UFS | UFS-1 / 4.3BSD-Tahoe, big-endian; direct + single + double indirect; root traversal; symlink reporting | triple-indirect; files > 4 GiB; symlink following |
+| MFS | bare 400K-era volumes; flat directory; both forks; Finder info; cycle-safe allocation chains | Finder folder structure (it lived in the Desktop file) |
+| ISO 9660 | primary descriptor; Joliet and Rock Ridge (`NM`) names; Apple associated files as resource forks; Apple `AA` / `BA` Finder info; bare discs; both sides of an APM or HFS hybrid (`iso9660` beside `partitionN`) | multi-extent and interleaved files; Rock Ridge `CE` continuation; ProDOS (`AA` id 1) file types |
+| Mutability | read-only everywhere (`-EROFS`) | any write path into an image |
+| Concurrency | a file the guest has attached writable is browsed read-only through the disk's live view (what the guest wrote) | a consistent snapshot of a volume the guest is changing |
+| GUI | terminal commands (`files.*`); **read-only image descent in the Filesystem tree** (expand image → partitions → HFS/UFS contents); **Download** or **drag out** a file/folder from an image (copied via `files.cp`) | writing into an image from the tree (read-only); resource-fork extraction from the tree (use `files.cat …/rsrc`) |
+
+---
+
+### 3.6 Resource forks as VFS paths
+
+The image-VFS backend (`src/core/vfs/image_vfs.c`) exposes the two-fork
+nature of classic-Mac HFS files in the path itself. For any HFS file
+`<file>` with a non-empty resource fork, the following synthetic paths
+resolve:
+
+| Path | Kind | Bytes |
+|---|---|---|
+| `<file>` | file | data fork |
+| `<file>/finf` | file (32 B) | Finder info blob (16 B FInfo + 16 B FXInfo) |
+| `<file>/rsrc` | directory | enumerates resource types and the `_raw` escape hatch |
+| `<file>/rsrc/_raw` | file | raw fork bytes (the entire resource fork) |
+| `<file>/rsrc/<TYPE>` | directory | enumerates resource IDs under a type |
+| `<file>/rsrc/<TYPE>/<id>` | file | the resource's bytes (verbatim, no length prefix) |
+| `<file>/rsrc/<TYPE>/<id>.info` | file | sidecar JSON: `{name, attrs[], size}` |
+
+`<TYPE>` is the four-byte resource type, MacRoman-transcoded to UTF-8 (so
+`CODE`, `vers`, `STR ` with trailing space, etc.). `<id>` is the signed
+int16 resource ID as base-10, including a leading `-` for negative values
+(common for system-reserved resources, e.g. `DRVR/-16` is `.Sony`).
+
+Example shell session:
+
+```
+> files.ls "/images/sys.img/System Folder/Finder/rsrc/"
+CODE
+MENU
+vers
+STR#
+…
+_raw
+
+> files.cat "/images/sys.img/System Folder/Finder/rsrc/vers/1.info"
+{"name":"","attrs":["purgeable"],"size":50}
+
+> files.cp "/images/sys.img/System Folder/Finder/rsrc/" "/tmp/finder-rsrc/" recursive=true
+```
+
+Eligibility rules:
+
+- **Files only.** HFS folders never gain a synthetic `/rsrc/` subtree.
+- **Non-empty fork only.** Files with `rsrc_fork.logical_size == 0`
+  resolve `<file>/rsrc` and any deeper path as ENOENT.
+- **Where a fork exists.** HFS and MFS files, ISO 9660 files with an
+  associated file, and archive members serve `rsrc`; UFS partitions and
+  host paths have no resource forks, and `<path>/rsrc/...` cleanly returns
+  ENOENT on those.
+- **Real HFS filenames named `rsrc` or `finf`.** Disambiguated by a
+  retry path in `image_vfs.c`: the synthetic interpretation is tried
+  first; on miss the full literal component list is retried.
+
+For binary data over the headless TCP shell or JS bridge, prefer
+`files.cp <path> <dst>` over `files.cat <path>` — the latter streams
+non-printable bytes into the response stream, which is fine for small
+text resources but unsafe for arbitrary code/PICT/SND bytes.
+
+The parser lives in `src/core/storage/resource_fork.{c,h}` and exposes
+a small C API (`rfork_parse`, `rfork_num_types`, `rfork_id_at`,
+`rfork_lookup`, …) that downstream consumers (e.g. the NDIF reader,
+`src/core/storage/image_ndif.c`, which finds its chunk map in a `bcem`
+resource) call directly without routing through the VFS. Parsed maps are cached LRU-style under `image_vfs.c`
+keyed on `(mount, path)` with capacity 8; the cache is invalidated
+when the parent mount is destroyed.
+
+## 4. Object-model / shell surface
+
+### 4.1 Shell / object-model commands
 
 Partition inspection (`files.partmap` in `src/core/storage/storage_class.c`; the
 rest in `src/core/vfs/vfs_class.c`):
@@ -561,7 +666,7 @@ MacTest cx:ci
 > files.cat "/opfs/disks/MacTest.image/partition1/MacTest cx:ci"
 ```
 
-### 6.2 From the browser
+### 4.2 From the browser
 
 The web frontend runs these through the **Terminal console**
 (`app/web2/src/state/console.svelte.ts`) via
@@ -590,22 +695,12 @@ The web frontend runs these through the **Terminal console**
 
 ---
 
-## 7. Capability matrix
+## 5. Checkpointing
 
-| Area | Supported | Not supported |
-|------|-----------|---------------|
-| Partition map | APM (512-byte blocks, big-endian); synthetic single-partition for bare/raw HFS | GPT; DDM-declared non-512 block sizes |
-| HFS | MDB + catalog B-tree (its overflow extents followed); 3 inline extents **plus Extents Overflow file** (fragmented forks read fully, at any offset); data/resource forks; Finder info; MacRoman→UTF-8; `/`↔`:` name addressing | — |
-| UFS | UFS-1 / 4.3BSD-Tahoe, big-endian; direct + single + double indirect; root traversal; symlink reporting | triple-indirect; files > 4 GiB; symlink following |
-| MFS | bare 400K-era volumes; flat directory; both forks; Finder info; cycle-safe allocation chains | Finder folder structure (it lived in the Desktop file) |
-| ISO 9660 | primary descriptor; Joliet and Rock Ridge (`NM`) names; Apple associated files as resource forks; Apple `AA` / `BA` Finder info; bare discs; both sides of an APM or HFS hybrid (`iso9660` beside `partitionN`) | multi-extent and interleaved files; Rock Ridge `CE` continuation; ProDOS (`AA` id 1) file types |
-| Mutability | read-only everywhere (`-EROFS`) | any write path into an image |
-| Concurrency | a file the guest has attached writable is browsed read-only through the disk's live view (what the guest wrote) | a consistent snapshot of a volume the guest is changing |
-| GUI | terminal commands (`files.*`); **read-only image descent in the Filesystem tree** (expand image → partitions → HFS/UFS contents); **Download** or **drag out** a file/folder from an image (copied via `files.cp`) | writing into an image from the tree (read-only); resource-fork extraction from the tree (use `files.cat …/rsrc`) |
+Nothing. The readers are host-side and read-only, and touch no machine
+state; the auto-mount cache (§3.4.3) is process state.
 
----
-
-## 8. Testing
+## 6. Testing
 
 - **Unit** — `tests/unit/suites/vfs/` exercises the APM parser
   (`image_apm_parse_buffer`, `image_apm_probe_magic`,
@@ -622,25 +717,13 @@ The web frontend runs these through the **Terminal console**
 
 ---
 
-## 9. Source map
+## 7. Known debts
 
-| Path | Role |
-|------|------|
-| `src/core/vfs/vfs.{c,h}` | VFS backend interface, path resolver, convenience wrappers, cwd |
-| `src/core/vfs/host_vfs.c` | Host (POSIX/OPFS) backend |
-| `src/core/vfs/image_vfs.{c,h}` | Auto-mount cache + image backend; in-image path parsing; partition routing |
-| `src/core/vfs/vfs_class.{c,h}` | The `files` node: its member table and `files_init`, `files.ls` / `list` / `cat` / `mkdir`, `identify`, copies, the transfer window, `files.mounts` |
-| `src/core/storage/image_apm.{c,h}` | Pure APM parser |
-| `src/core/storage/image_volume.{c,h}` | `volume_sniff`: the one APM / HFS / HFS+ / HFSX / MFS / UFS / ISO 9660 classifier (registry detector, VFS open, `files.identify`, wrapper sniff, UDIF table name) |
-| `src/core/storage/mac_disk_layout.h` | DDM, APM entry and volume-header field offsets and every volume signature, shared by the parser, the wrapper, the classifier and the readers |
-| `src/core/vfs/fs_hfs.{c,h}` | HFS catalog + Extents Overflow walker, fork reader; its `fs_ops_t` |
-| `src/core/vfs/fs_ufs.{c,h}` | UFS-1 superblock + inode walker, file reader; its `fs_ops_t` |
-| `src/core/vfs/fs_mfs.{c,h}` | MFS directory + allocation-map reader, fork reader; its `fs_ops_t` |
-| `src/core/vfs/fs_iso9660.{c,h}` | ISO 9660 descriptor + directory reader (Joliet, Rock Ridge), file reader; its `fs_ops_t` |
-| `src/core/macroman.{c,h}` | MacRoman → UTF-8 transcoder (shared) |
-| `src/core/storage/storage_class.{c,h}` | The image tools under `files`: `create`, `partmap`, the UDIF writer, `convert`, `verify`, `files.cache` |
-| `src/core/shell/cmd_cp.c` | `cp` (VFS-backed, supports image→host) |
-| `src/core/storage/image.{c,h}` | Underlying disk image; `image_source()`, the byte source the walkers read an image through |
+- The readers are read-only by design; what each covers, and what it does
+  not, is the capability matrix (§3.5) and the HFS scope (§3.2.6).
 
-See also: `docs/internals/core/storage/image.md` (image container & delta storage), `docs/internals/core/peripherals/scsi.md`
-(attaching images to the guest), and `docs/internals/core/lua/lua.md` (the terminal and the script language over the object model).
+## 8. See also
+
+- [namespace.md](namespace.md): the VFS namespace the readers mount into.
+- [image.md](../storage/image.md): the image layer whose blocks they read.
+- [bare-volume-wrapper.md](../storage/bare-volume-wrapper.md): the APM the wrapper synthesises.

@@ -473,6 +473,6 @@ The emulator's mouse automation is described in
 
 ## References
 
-1. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Mouse chapter.
+1. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 7, "Macintosh Plus Mouse and Keyboard" (Table 7-1 mouse-motion signals, p. 276; Table 7-2 the DB-9 connector, p. 278).
 2. Zilog, *Z8530 Serial Communications Controller User's Manual* (the DCD inputs the Plus mouse drives).
 3. Macintosh Plus and SE/30 ROM disassembly, at the addresses given in the text (*observed*).

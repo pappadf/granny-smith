@@ -1,6 +1,9 @@
 # Motorola 68882 FPU Emulation
 
-## 1. Overview
+The FPU is `src/core/cpu/fpu.c` with `fpu_format.c`, `fpu_packed.c` and
+`fpu_transc.c` (`fpu.h`, `fpu_internal.h`), in `src/core/cpu/`.
+
+## 1. Responsibilities & design
 
 The emulator includes a software model of the **Motorola 68882 Floating-Point Coprocessor** used in the Macintosh SE/30 (68030 CPU; see [se30.md](../../../reference/machines/glue/se30.md)). The 68882 is accessed through the 68020/68030 coprocessor interface: F-line instructions (opcode bits 15:12 = `1111`) with CpID=1 (bits 11:9 = `001`) are decoded by the CPU, which then dispatches to the FPU module. The emulator bypasses the hardware coprocessor bus protocol and executes FPU operations inline, the same approach used for the MMU (CpID=0).
 
@@ -21,7 +24,7 @@ from the chip, described with its consequences in
 [cpu_68040.md](cpu_68040.md) (the unimplemented FP instructions and data
 types item).
 
-## 2. File Layout
+## 2. Key types & files
 
 | File | Responsibility |
 |------|----------------|
@@ -47,7 +50,7 @@ types item).
 - Format conversions: integer, single, double, extended, packed decimal
 - Condition code computation from `float80_reg_t`
 
-## 3. Register Storage: `float80_reg_t`
+### 2.2 Register Storage: `float80_reg_t`
 
 The eight FP data registers (FP0–FP7) use a storage format that maps directly to the 68882's 80-bit extended precision layout:
 
@@ -62,7 +65,7 @@ The 68882 extended format in memory is 96 bits (12 bytes): 16-bit sign+exponent,
 
 An earlier proposal used `double` as the internal register type. This was rejected because the host `double` has a 53-bit mantissa (vs. the 68882's 64-bit mantissa), causing precision loss on every register load/store cycle, incorrect rounding, and misbehavior with denormals, NaN payloads, and signed zeros.
 
-### 3.1 Special Encodings
+#### 2.2.1 Special Encodings
 
 | Exponent (15-bit) | Mantissa | Meaning |
 |--------------------|----------|---------|
@@ -76,7 +79,7 @@ An earlier proposal used `double` as the internal register type. This was reject
 
 Predicate helpers (`fp80_is_zero`, `fp80_is_inf`, `fp80_is_nan`, `fp80_is_snan`, `fp80_is_denormal`, `fp80_is_negative`) classify values by inspecting the exponent and mantissa fields.
 
-## 4. Internal Calculation Format: `fpu_unpacked_t`
+### 2.3 Internal Calculation Format: `fpu_unpacked_t`
 
 During arithmetic, operands are "unpacked" into a wider format with extra bits for intermediate precision:
 
@@ -89,17 +92,17 @@ typedef struct {
 } fpu_unpacked_t;
 ```
 
-### 4.1 Why 128-bit Mantissa
+#### 2.3.1 Why 128-bit Mantissa
 
 - **Multiplication** of two 64-bit mantissas produces a 128-bit result. Without the low 64 bits, guard/round/sticky information is lost and rounding cannot be exact.
 - **Addition/subtraction** with large exponent differences shifts one operand right; the shifted-out bits accumulate in `mantissa_lo` for correct rounding.
 - **Division** iterative algorithms need extra working bits to converge to 64-bit precision.
 
-### 4.2 Why Wider Exponent
+#### 2.3.2 Why Wider Exponent
 
 The 15-bit biased exponent (range 0–32767, unbiased −16383 to +16384) is widened to `int32_t` so intermediate results can temporarily exceed the representable range. Overflow/underflow detection happens at the final rounding (pack) stage, not during intermediate computation.
 
-### 4.3 Sentinel Values
+#### 2.3.3 Sentinel Values
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
@@ -107,7 +110,7 @@ The 15-bit biased exponent (range 0–32767, unbiased −16383 to +16384) is wid
 | `FPU_EXP_INF` | `32767` | Infinity (mantissa=0) or NaN (mantissa≠0) |
 | `FPU_EXP_BIAS` | `16383` | 68882 extended-precision exponent bias |
 
-### 4.4 Pack and Unpack
+#### 2.3.4 Pack and Unpack
 
 ```c
 fpu_unpacked_t fpu_unpack(float80_reg_t reg);   // lossless: float80 → unpacked
@@ -116,7 +119,7 @@ float80_reg_t  fpu_pack(fpu_state_t *fpu, fpu_unpacked_t val); // with rounding
 
 `fpu_unpack()` widens a register value to the unpacked format without precision loss. It normalizes an unnormal (J-bit clear, non-zero exponent), an all-zero mantissa becoming a zero, as the FPU does to every operand before an operation (MC68881/MC68882 UM §3.5.1); `fpu_execute_op()` normalizes the source register image the same way first, so operations that read raw bits (FTST, FGETMAN, the transcendentals' compact form) agree. `fpu_pack()` is where rounding mode (FPCR bits 5:4) and precision control (FPCR bits 7:6) are applied. It also detects overflow, underflow, and inexact results, setting the appropriate FPSR exception bits.
 
-## 5. FPU State Structure
+### 2.4 FPU State Structure
 
 ```c
 typedef struct fpu_state {
@@ -132,7 +135,7 @@ typedef struct fpu_state {
 
 On hardware reset, data registers are initialized to non-signaling (quiet) NaNs (`0x7FFF:0xFFFFFFFFFFFFFFFF`) per MC68882UM §2.2. Control registers are zeroed.
 
-### 5.1 FPCR Layout
+#### 2.4.1 FPCR Layout
 
 | Bits | Field | Description |
 |------|-------|-------------|
@@ -140,7 +143,7 @@ On hardware reset, data registers are initialized to non-signaling (quiet) NaNs 
 | 7:6 | Rounding precision | 00=extended, 01=single, 10=double |
 | 5:4 | Rounding mode | 00=nearest, 01=zero, 10=−∞, 11=+∞ |
 
-### 5.2 FPSR Layout
+#### 2.4.2 FPSR Layout
 
 | Bits | Field | Description |
 |------|-------|-------------|
@@ -149,7 +152,9 @@ On hardware reset, data registers are initialized to non-signaling (quiet) NaNs 
 | 15:8 | Exception status | Per-operation exceptions (cleared by next op) |
 | 7:3 | Accrued exceptions | Sticky exception bits |
 
-## 6. 128-bit Integer Primitives
+## 3. Behaviour
+
+### 3.1 128-bit Integer Primitives
 
 The soft-float core is built on portable 128-bit integer helpers:
 
@@ -159,7 +164,7 @@ The soft-float core is built on portable 128-bit integer helpers:
 
 These primitives ensure identical behavior across x86-64, aarch64, and WebAssembly targets.
 
-## 7. Core Arithmetic
+### 3.2 Core Arithmetic
 
 All arithmetic operates on `fpu_unpacked_t` values using pure integer algorithms:
 
@@ -177,7 +182,7 @@ Each function handles special cases (NaN propagation, infinity arithmetic, zero 
 
 **FMOD vs FREM:** Both use iterative shift-and-subtract on 128-bit mantissas. FMOD truncates the quotient toward zero; FREM rounds the quotient to nearest. Both store the 7-bit quotient + sign in FPSR bits 23:16.
 
-## 8. Instruction Dispatch
+### 3.3 Instruction Dispatch
 
 All FPU instructions are F-line (bits 15:12 = `1111`) with CpID=1 (bits 11:9 = `001`). Bits 8:6 (type field) determine the instruction class:
 
@@ -190,7 +195,7 @@ All FPU instructions are F-line (bits 15:12 = `1111`) with CpID=1 (bits 11:9 = `
 | 4 | `100` | FSAVE |
 | 5 | `101` | FRESTORE |
 
-### 8.1 Type 0 Extension Word
+#### 3.3.1 Type 0 Extension Word
 
 For type 0, the extension word (second instruction word) determines the operation. Bits 15:13 (`top3`) are the primary dispatch selector:
 
@@ -204,7 +209,7 @@ For type 0, the extension word (second instruction word) determines the operatio
 
 For register-to-register with source specifier `10111` (src_spec=7, dir=1), the instruction is `FMOVECR` (load ROM constant).
 
-### 8.2 Operation Codes (bits 6:0)
+#### 3.3.2 Operation Codes (bits 6:0)
 
 The 7-bit opcode in the extension word selects from ~40 operations including:
 
@@ -218,7 +223,7 @@ The 7-bit opcode in the extension word selects from ~40 operations including:
 - **Sign:** FABS (0x18), FNEG (0x1A)
 - **Transcendentals:** FSIN (0x0E), FCOS (0x1D), FSINCOS (0x30–0x37), FTAN (0x0F), FATAN (0x0A), FASIN (0x0C), FACOS (0x1C), FSINH (0x02), FCOSH (0x19), FTANH (0x09), FATANH (0x0D), FETOX (0x10), FETOXM1 (0x08), FTWOTOX (0x11), FTENTOX (0x12), FLOGN (0x14), FLOGNP1 (0x06), FLOG10 (0x15), FLOG2 (0x16)
 
-### 8.3 General Op Dispatcher (`fpu_general_op`)
+#### 3.3.3 General Op Dispatcher (`fpu_general_op`)
 
 The top-level entry point for type 0 instructions:
 
@@ -237,7 +242,7 @@ The top-level entry point for type 0 instructions:
 
 FPIAR is updated only for instructions that can generate FPU exceptions (arithmetic, FMOVE, FCMP, FTST, FMOVECR). FMOVEM, FSAVE, and FRESTORE do not update FPIAR.
 
-## 9. Data Format Conversions
+### 3.4 Data Format Conversions
 
 The FPU supports these source/destination formats, encoded in bits 12:10 of the extension word:
 
@@ -251,7 +256,7 @@ The FPU supports these source/destination formats, encoded in bits 12:10 of the 
 | 101 | Double (D) | 8 bytes | Load/Store |
 | 110 | Byte Integer (B) | 1 byte | Load/Store |
 
-### 9.1 Packed Decimal (BCD)
+#### 3.4.1 Packed Decimal (BCD)
 
 Packed decimal is a 96-bit (12-byte) format used by `FMOVE.P`:
 
@@ -268,7 +273,7 @@ Both directions are computed exactly, with a small natural-number type in `fpu_p
 
 The 68881/68882 itself documents only an error bound for these conversions (0.97 unit in the last digit in round-to-nearest, 1.47 otherwise; UM §4.3.3), not exact results; the emulator returns the correctly rounded result, which lies within that bound and which the FPSP's directed-rounding scheme also aims at. Denormal sources are converted by value like any other; the FPSP's listing instead fixes ILOG at −4933 for them and skips the too-few-digits check, so on a 68040 the digit string of a denormal below 10^−4933 starts with zeros. That difference is not modelled.
 
-## 10. FMOVEM
+### 3.5 FMOVEM
 
 FMOVEM handles bulk save/restore of FP data and control registers.
 
@@ -282,7 +287,7 @@ FMOVEM handles bulk save/restore of FP data and control registers.
 
 FMOVEM does not update FPIAR or accrued exception bits.
 
-## 11. FMOVECR ROM Constants
+### 3.6 FMOVECR ROM Constants
 
 `FMOVECR` loads one of 22 built-in constants into an FP register. All constants are stored with full 67-bit precision as `fpu_unpacked_t` values:
 
@@ -298,24 +303,24 @@ FMOVEM does not update FPIAR or accrued exception bits.
 | 0x31 | ln(10) |
 | 0x32–0x3F | Powers of 10: 10⁰, 10¹, 10², 10⁴, 10⁸, … 10⁴⁰⁹⁶ |
 
-## 12. FSAVE / FRESTORE
+### 3.7 FSAVE / FRESTORE
 
-### 12.1 FSAVE
+#### 3.7.1 FSAVE
 
 Writes a coprocessor state frame to memory. Since the emulator executes all FPU operations atomically (no pipelining), the FPU is always "idle" after an operation. Two frame types are emitted:
 
 - **Null frame** (4 bytes: `$00000000`): FPU has been reset and no operation has executed since
 - **Idle frame** (version `$1F`, size `$38` = 56 bytes payload): FPU has been used. The payload encodes enough state to reconstruct the FPU's context, including the `pre_exc_mask` and exceptional operand.
 
-### 12.2 FRESTORE
+#### 3.7.2 FRESTORE
 
 - **Null frame** (version 0, any size byte): resets the FPU — FPCR and FPSR cleared, data registers set to quiet NaNs — but only from the idle phase; once the FPU is in the reset phase (after a hardware reset, a null restore, or an FSAVE) a null restore leaves the programmer's model alone
 - **Idle frame** (version `$1F` or `$20`, size `$38`): Restore internal FPU state from payload
 - **Anything else**, busy frames included (`$B4` on a 68881, `$D4` on a 68882; no busy frame is ever written): Format Error exception
 
-## 13. Exception Model
+### 3.8 Exception Model
 
-### 13.1 Per-Operation Exceptions
+#### 3.8.1 Per-Operation Exceptions
 
 After each FPU arithmetic operation, the operation sets exception status bits in FPSR (bits 15:8). The corresponding accrued exception bits (FPSR bits 7:3) are OR'd in.
 
@@ -330,34 +335,34 @@ After each FPU arithmetic operation, the operation sets exception status bits in
 | INEX2 | 9 | INEX (3) | `$C4` (vector 49) |
 | INEX1 | 8 | INEX (3) | `$C4` (vector 49) |
 
-### 13.2 Pre-Instruction Exception Check
+#### 3.8.2 Pre-Instruction Exception Check
 
 Per MC68882UM §6.1.4, before each FPU instruction (except FSAVE/FRESTORE), enabled exceptions pending from a previous operation are checked. The `pre_exc_mask` field in `fpu_state_t` tracks which exceptions have already been taken as pre-instruction exceptions, preventing re-firing after a handler acknowledges them.
 
 For conditional instructions (FBcc, FScc, FDBcc, FTRAPcc), the check always fires even for UNFL without INEX2. All four share one front, `fpu_conditional_begin`: the pre-instruction check, then FPIAR, the predicate (bit 5 of the 6-bit field is ignored, $20–$3F acting as $00–$1F) and a BSUN it raises with BSUN enabled. FSAVE, FRESTORE and FScc check their addressing mode first (control alterable or predecrement; control or postincrement; no mode-7 register 5–7): any other mode takes the F-line exception.
 
-### 13.3 Post-Instruction Exception Check
+#### 3.8.3 Post-Instruction Exception Check
 
 After the operation completes, FPSR status bits are checked against FPCR enable bits. If any enabled exception occurred, the appropriate exception vector is taken.
 
-### 13.4 NaN Propagation
+#### 3.8.4 NaN Propagation
 
 - Signaling NaN: set SNAN exception, convert to quiet NaN, propagate
 - Two NaN operands: propagate per 68882 convention
 - If SNAN enable is set in FPCR, exception fires before conversion
 
-## 14. Transcendental Functions
+### 3.9 Transcendental Functions
 
 Transcendental functions are implemented in `fpu_transc.c` (about 3,300 lines) using algorithms derived from the **Motorola FPSP** (Floating Point Software Package).
 
-### 14.1 General Approach
+#### 3.9.1 General Approach
 
 1. **Argument reduction** to a small primary range using Cody-Waite or table-driven techniques
 2. **Polynomial/rational approximation** using minimax coefficients from the FPSP
 3. **Reconstruction** from the reduced result
 4. **Precision maintenance** via `fpu_round_to_64()`, which rounds 128-bit mantissa to 64 bits after each intermediate step, simulating the 68882's register precision at each pipeline stage
 
-### 14.2 Coefficient Tables
+#### 3.9.2 Coefficient Tables
 
 FPSP coefficients are written with the hex words of the FPSP listing, converted by helpers (exact, no rounding):
 - `fpsp_ext(w0, w1, w2)` — build `fpu_unpacked_t` from FPSP extended-precision triple
@@ -366,7 +371,7 @@ FPSP coefficients are written with the hex words of the FPSP listing, converted 
 
 The `FPSP_EXT` / `FPSP_DBL` / `FPSP_SGL` macros are the same conversions as constant initialisers. Coefficient sets shared by several functions (the LOGMAIN `LOGA1`–`LOGA6` and LOGNEAR1 `LOGB1`–`LOGB5` sets, the sine `SINA1`–`SINA7` and cosine `COSB1`–`COSB8` sets, π/2 and π) are file-scope `static const` values built with the macros; the LOGMAIN and LOGNEAR1 polynomials are shared helpers (`logmain_poly`, `lognear1_poly`) used by both FLOGN and FLOGNP1.
 
-### 14.3 Key Lookup Tables
+#### 3.9.3 Key Lookup Tables
 
 | Table | Entries | Used by |
 |-------|---------|---------|
@@ -376,7 +381,7 @@ The `FPSP_EXT` / `FPSP_DBL` / `FPSP_SGL` macros are the same conversions as cons
 | `PITBL` | 65 × 4 | N×π/2 lead+trail for FSIN, FCOS, FSINCOS, FTAN |
 | `atantbl_data` | 128 × 3 | arctan(F) values for FATAN |
 
-### 14.4 Implemented Functions
+#### 3.9.4 Implemented Functions
 
 | Function | Opcode | Algorithm |
 |----------|--------|-----------|
@@ -400,17 +405,17 @@ The `FPSP_EXT` / `FPSP_DBL` / `FPSP_SGL` macros are the same conversions as cons
 | FACOS | 0x1C | 2×atan(sqrt((1−X)/(1+X))); special cases for X=±1 |
 | FATANH | 0x0D | (1/2)×lognp1(2|X|/(1−|X|)); |X|≥1 → DZ or OPERR |
 
-### 14.5 Argument Reduction
+#### 3.9.5 Argument Reduction
 
 - **Trigonometric:** Two-path reduction. Fast path uses the 65-entry PITBL for |X| ≤ 15π. General path (`trig_reduce_general`) uses iterative Cody-Waite reduction for larger arguments. Result is (r, N) where r ∈ [−π/4, π/4] and N mod 4 selects the polynomial and sign.
 - **Exponential:** Cody-Waite with split log₂ constant (lead + trail) for cancellation accuracy.
 - **Logarithmic:** Table-driven with 64 precomputed (1/F, log(F)) pairs. The top mantissa bits select F, then U=(Y−F)×(1/F) is fed to a short polynomial.
 
-## 15. Condition Code Evaluation
+### 3.10 Condition Code Evaluation
 
 The FPSR condition code bits (N, Z, I, NaN in bits 27:24) are updated after each arithmetic operation and comparison. The `fpu_test_condition()` function evaluates all 32 IEEE-aware condition predicates used by FBcc, FScc, FDBcc, and FTRAPcc. Predicates 0x10–0x1F set the BSUN exception if the NaN condition code bit is set.
 
-## 16. Rounding
+### 3.11 Rounding
 
 The `fpu_pack()` function applies rounding when converting from the unpacked 128-bit format back to `float80_reg_t`:
 
@@ -422,3 +427,37 @@ For single and double precision, the mantissa is rounded to the target width and
 The transcendental module also uses `fpu_round_to_64()` to round intermediate results to 64-bit mantissa precision after each step, faithfully simulating the 68882's internal pipeline rounding behavior.
 
 Most transcendental entries route their range checks through one `fpu_compact()` (FLOGN, FLOGNP1 and the general trig reduction build the compact form inline) (the FPSP's 32-bit "compact form": biased exponent in the high half, the top 16 mantissa bits in the low half). A denormal operand, which `fpu_unpack()` has normalized to an unbiased exponent below −16383, clamps to biased exponent 0 there, so it lands on the function's tiny path rather than wrapping to a huge compact value (FETOX of a denormal is 1.0, inexact, not an overflow). `fpu_nan1()` is the shared quiet-NaN propagation and `fpu_unpacked_from_i32()` the exact integer-to-unpacked conversion of the reduction steps.
+
+## 4. Object-model / shell surface
+
+`machine.cpu.fpu` (`fpu_class`) shows the register file: `fp0`–`fp7`,
+`fpcr`, `fpsr` and `fpiar`. The debugger's frame shows the same registers
+(`fpu_debug_registers`).
+
+## 5. Checkpointing
+
+`fpu_state_t` is plain data and is part of the CPU's block: `cpu_checkpoint`
+writes it whole after the CPU (and, on the 040, after the MMU register
+file), and `cpu_load` reads it back.
+
+## 6. Testing
+
+- `tests/unit/suites/fpu_hw`, `fpu_movem` and `fpu_sincos` check the
+  datapath, FMOVEM and the transcendentals; `cpu040` the 040's FSAVE and
+  FRESTORE frames.
+- `m68k_vectors` runs the FPU conformance vectors, with the 68040 rules for
+  the unimplemented-instruction traps excluded ([cpu_68040.md](cpu_68040.md)).
+
+## 7. Known debts
+
+- **Transcendentals are not bit-identical to a 68881/68882**, which
+  computes them in microcode with other algorithms; they are within the
+  FPSP's error bounds (§1).
+- **The 68040's unimplemented instructions and data types run in-line**
+  instead of trapping to the guest's FPSP ([cpu_68040.md](cpu_68040.md)).
+
+## 8. See also
+
+- [cpu_68040.md](cpu_68040.md): the 040's FPU and the divergence.
+- [cpu_68020.md](cpu_68020.md): the coprocessor interface the 020/030 decode.
+- [cores.md](cores.md): the CPU module contract.

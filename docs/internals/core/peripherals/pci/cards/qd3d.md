@@ -51,7 +51,7 @@ record are read then — and arms a `frame-done` event for the time the card wou
 output pixel (20 Mpixel/s) plus 100 ns per object. At that event the frame's pixels are streamed through
 the descriptor list into host memory, and the interrupt is raised if DMA control bit 14 is set. The time is
 computed from the frame's size, never from how long the host took to render it, so the guest sees the same
-thing on every backend (§3). The interrupt must not be synchronous with the register write: the driver
+thing on every backend (§3.1). The interrupt must not be synchronous with the register write: the driver
 marks the card running only just before it writes register `0x20`, but its interrupt handler is the only
 place the flag is cleared.
 
@@ -72,7 +72,33 @@ The flow is `bar_write32` → `port_write` (the packet parser) → `internal_wri
 `0x20` → `frame_walk` (the program walk) → `control_block` / `obj_decode` → `q3_raster_submit` → … →
 `frame_done_event` → `frame_output` (fence, then `dma_stream`).
 
-## 3. The raster seam
+## 3. Behaviour
+
+- **Program walk.** From register `0x20`, each record's link is the word at `4 · index`, its first word
+  after the `N` links (`N` from configuration register `0x40` once the driver has set it, else 1) decides
+  between an object (opcode 3) and a control block. A link of 0, or four million records, ends the walk;
+  65 536 zero-length descriptors in a row stop the output channel.
+- **Control blocks.** `Y` writes to `0x04`–`0x07` are latched only when the address's low bits equal this
+  card's index; `0x30` sets the width; **scanline start** submits the latched current line, if any;
+  **scanline end** does nothing; any other register write lands in the register file.
+- **Active list.** Objects are appended as they are walked (the executor keeps the frame's objects and a
+  list of the live ones' indices) and dropped once a rendered scanline is below
+  their last; the walk order is the plug-in's (each scanline group's objects newest first), which is also
+  the order fragments of equal depth arrive in — an opaque first layer wins against a later opaque one of
+  equal depth, but a later opaque one hides an equal-depth non-opaque layer before it (the depth test is
+  strictly nearer).
+- **Textures.** A port word written to texture memory is stored quantised to the 5-6-5 SRAM format
+  (`texel_store`), after a fence, since the renderer may still be reading the SRAM; alpha is dropped. The page in a textured header is turned into a slot and a size from
+  register `0x0C` and the slot-class registers, and a texel of level *L* is read from the level-base
+  registers exactly as the plug-in laid it out, wrapping u and v. A page with no loaded map drops the
+  object.
+- **Cut short.** A frame still in flight when DMA control bit 12 (reset) is written or the next frame
+  starts gets no interrupt, but its pixels still go out, then. The descriptor list is the one `DMACMDPTR`
+  named when the frame started.
+- **Reset.** DMA control bit 12 also drops the interrupt and resets the packet parser, keeping both SRAMs;
+  bit 13 drops the interrupt.
+
+### 3.1 The raster seam
 
 The split mirrors the Voodoo2's (`voodoo2_raster.h`, see [`voodoo2.md`](voodoo2.md), "The raster seam"). The
 card is the **producer**: it owns the register file and every bus-master access, and turns the walk into
@@ -110,33 +136,7 @@ on about half the frames, for 1.6 ms on average.
 memory layer's `memory_write_bytes_slow` resolves each device page once and calls its byte handler without
 re-deciding the route per byte, which is most of what streaming a frame into VRAM cost.
 
-## 4. Behaviour
-
-- **Program walk.** From register `0x20`, each record's link is the word at `4 · index`, its first word
-  after the `N` links (`N` from configuration register `0x40` once the driver has set it, else 1) decides
-  between an object (opcode 3) and a control block. A link of 0, or four million records, ends the walk;
-  65 536 zero-length descriptors in a row stop the output channel.
-- **Control blocks.** `Y` writes to `0x04`–`0x07` are latched only when the address's low bits equal this
-  card's index; `0x30` sets the width; **scanline start** submits the latched current line, if any;
-  **scanline end** does nothing; any other register write lands in the register file.
-- **Active list.** Objects are appended as they are walked (the executor keeps the frame's objects and a
-  list of the live ones' indices) and dropped once a rendered scanline is below
-  their last; the walk order is the plug-in's (each scanline group's objects newest first), which is also
-  the order fragments of equal depth arrive in — an opaque first layer wins against a later opaque one of
-  equal depth, but a later opaque one hides an equal-depth non-opaque layer before it (the depth test is
-  strictly nearer).
-- **Textures.** A port word written to texture memory is stored quantised to the 5-6-5 SRAM format
-  (`texel_store`), after a fence, since the renderer may still be reading the SRAM; alpha is dropped. The page in a textured header is turned into a slot and a size from
-  register `0x0C` and the slot-class registers, and a texel of level *L* is read from the level-base
-  registers exactly as the plug-in laid it out, wrapping u and v. A page with no loaded map drops the
-  object.
-- **Cut short.** A frame still in flight when DMA control bit 12 (reset) is written or the next frame
-  starts gets no interrupt, but its pixels still go out, then. The descriptor list is the one `DMACMDPTR`
-  named when the frame started.
-- **Reset.** DMA control bit 12 also drops the interrupt and resets the packet parser, keeping both SRAMs;
-  bit 13 drops the interrupt.
-
-## 5. Object-model / shell surface
+## 4. Object-model / shell surface
 
 `<slot>.card.renderer`:
 
@@ -156,7 +156,7 @@ when it completes (with an FNV-1a hash of its pixels, a cheap identity for compa
 register write, 5 every descriptor and triangle, 6 every object record in hex. The renderer itself never
 logs: it may be running on the worker.
 
-## 6. Checkpointing
+## 5. Checkpointing
 
 The plain-data head of `qd3d_t` up to `dev` — registers, channel and parser state, the in-flight frame's
 descriptor list, counters and both SRAMs — is one checkpoint block, after a fence. A frame in flight has its
@@ -164,7 +164,7 @@ rendered output after it (a byte count, then the bytes), since those pixels reac
 completes; with no frame in flight the count is 0. A pending `frame-done` event is a registered scheduler
 event and is restored with the scheduler's queue; the slot's interrupt request is put back at the restored level without telling its receiver, which restores its own latch.
 
-## 7. Testing
+## 6. Testing
 
 `tests/integration/tnt-qd3d` (extended tier) starts with a device-level row that needs no disk: it checks
 the PCI header, then pokes two hand-built 16 × 4 frames through the BAR — a control program, two box-like
@@ -189,7 +189,7 @@ Beyond the test, the image's Sneak3view draws the same scenes through the card a
 by side, which is how the coverage rule, the texture orientation and the blend were checked during
 bring-up.
 
-## 8. Known debts
+## 7. Known debts
 
 - **Equal-depth order** follows the walk order, not a rule of the card's.
 - **Overflow mode** (register `0x34 = 0`) changes nothing; the model never runs out of object storage.
@@ -198,7 +198,7 @@ bring-up.
 - The pixel-exact rules (edge rule, interpolation, the kd/ks formula, rounding) are the model's own choices;
   the hardware's are open questions in the reference page.
 
-## 9. See also
+## 8. See also
 
 - [`quickdraw3d.md`](../../../../../reference/hardware/pci/cards/quickdraw3d.md) — the hardware.
 - [`voodoo2.md`](voodoo2.md) — the other ROM-less 3D card, a display pass-through rather than a co-processor,

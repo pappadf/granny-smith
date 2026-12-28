@@ -157,8 +157,12 @@ outside `notes/`, by the same script: one H1; every `##` numbered, lettered
 compound-numbered under its section; `## References` last; and, under
 `reference/`, a numbered Open questions section and `## References`. A
 directory's `README.md` index needs only the H1. Pages not yet normalized
-are listed in the script's baseline, which only shrinks. R6 is a
-review-time bar.
+are listed in the script's baseline, which only shrinks. The same script
+holds every page under `internals/core/` and `internals/codec/` to the
+subsystem design doc template below: the paragraph before the first `##`
+names the owning `src/` files, and the numbered sections are the
+template's eight, in order (a title may add a suffix after its keyword,
+and `and` may stand for `&`). R6 is a review-time bar.
 
 ## Document templates
 

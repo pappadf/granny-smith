@@ -5,7 +5,7 @@ card ROM files by content, picks one for each PCI card, and hands it to the
 card model. The ROM format itself is specified in
 [expansion-rom.md](../../../reference/hardware/pci/expansion-rom.md).
 
-## 1. Responsibilities and design
+## 1. Responsibilities & design
 
 A PCI expansion ROM is the firmware a card carries on board: a `$55AA`
 signature, a PCI Data Structure describing the image, and — on a Macintosh
@@ -36,9 +36,17 @@ BIOS. The validation gates, the size classes and the identity spans
 genuinely differ, so they are written out twice rather than parameterised
 into one thing that serves neither well.
 
-## 2. Behaviour
+## 2. Key types & files
 
-### 2.1 Identity
+| File | Holds |
+|---|---|
+| `src/core/memory/prom.c`, `prom.h` | `prom_id_t`, identity (`prom_identify_card`, `prom_identify_detail`), the offers (`prom_offer`, `prom_offer_dir`, `prom_offer_find`), the pick (`prom_card_resolvable`, `prom_load_card`), the `catalog.proms` node (`prom_init`) |
+| `src/core/memory/offer_registry.c` | the offer registry shared with the NuBus declaration ROMs |
+| `src/core/memory/vrom.c` | the NuBus sibling (§1.1) |
+
+## 3. Behaviour
+
+### 3.1 Identity
 
 The key is made only of fields the standards define — the same kind of
 intrinsic content identity `rom.c` takes from a main ROM's checksum word
@@ -58,7 +66,7 @@ checksum is also a self-check: `intact` reports whether it verifies, and a
 dump whose identity is catalogued but whose program does not verify is
 reported as damaged and never recognised.
 
-### 2.2 The gates
+### 3.2 The gates
 
 All of these must pass before the identity is trusted. An unrecognised blob is
 **dropped with a log**, never guessed at:
@@ -89,7 +97,7 @@ A structurally valid Open Firmware ROM that simply is not catalogued reports
 its vendor/device ids and its identity, so a future catalog row (or the user)
 can identify it.
 
-### 2.3 The catalog
+### 3.3 The catalog
 
 One row per known programming: the identity (vendor, device, FCode checksum),
 the **pci card-kind id** the blob provides, and a `preferred` bit picking the
@@ -102,7 +110,7 @@ default where a card has several dumps. Adding a card ROM is one row.
 {0x1002, 0x5245, 0x7935, "rage128",   false},  // Nexus 128, 113-57502-103
 ```
 
-### 2.4 Recognised and refused
+### 3.4 Recognised and refused
 
 A second, smaller table names genuine Macintosh Open Firmware ROMs for a card
 close enough to a modelled one to be mistaken for it, but whose silicon no
@@ -119,7 +127,7 @@ mislead:
 Only an intact program is named: a refused ROM whose checksum fails is just
 an unknown one.
 
-### 2.5 Pick order
+### 3.5 Pick order
 
 `prom_offer_find()` yields candidates in this order, all content-based:
 
@@ -130,7 +138,7 @@ A slot whose boot-document entry names a file (`slots="N=card,rom=<file>"`,
 or `machine.boot prom=` for every slot whose card the file provides) takes
 that file instead; `prom_load_card(card_id, rom, ...)` is handed it.
 
-### 2.6 Serving the ROM to the guest
+### 3.6 Serving the ROM to the guest
 
 A card factory calls `prom_load_card()`, hangs the buffer on
 `pci_device_t.rom` / `.rom_size`, declares `rom_size` in its
@@ -148,7 +156,7 @@ which also covers a shorter declared image; reads past the image return
 
 See §4 for checkpointing.
 
-### 2.7 Boot validation
+### 3.7 Boot validation
 
 A card kind that sets `requires_prom` and is **explicitly picked** by the
 user fails the boot when nothing resolves, before the running machine is
@@ -164,7 +172,7 @@ picks fail. A slot resolving its own declared default degrades to an empty
 slot with a log, so a machine whose default card has no ROM offered still
 boots.
 
-### 2.8 Where the files come from
+### 3.8 Where the files come from
 
 * **headless** — `offer_sibling_card_roms()` enumerates the directory of
   the ROM file it was given and offers every `*.vrom` and `*.prom`. A test script's
@@ -199,7 +207,7 @@ refused (the two Rage 128 Pro ROMs, the PC Rage 128 GL VGA BIOS) live in
 `roms/refused/`, outside that walk; the `rage128-prom` row checks each is
 refused with its own reason.
 
-## 3. Object-model surface
+## 4. Object-model / shell surface
 
 `catalog.proms` (beside `catalog.vroms`):
 
@@ -208,19 +216,26 @@ refused with its own reason.
 | `offer(path)` | register a candidate; `true` iff recognised |
 | `identify(path)` | `{recognised, card_id?, compatible?, vendor_id?, device_id?, id?, intact?, size, reason?}` |
 
-## 4. Checkpointing
+## 5. Checkpointing
 
-The ROM image is deliberately **not checkpointed**: it is provisioned
-content, re-resolved from the offer registry on restore, exactly as vROMs
-are.
+A ROM image is not part of the card's block. The checkpoint carries each
+card's ROM as an embedded file under its content id
+(`rom-<size>-<crc64>`, the seat's `rom_content`), and a load serves the card
+from that copy, so a checkpoint opens on a host that has never offered the
+ROM ([checkpointing.md](../checkpointing.md)); `checkpoint-card-roms`
+checks it.
 
-## 5. Testing
+## 6. Testing
 
 The `rom-catalog` integration row checks that every file in `gs-test-data`'s
 `roms/` directory is recognised; the `rage128-prom` row checks that each ROM
 in `roms/refused/` is refused with its own reason.
 
-## 6. See also
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
 
 - [expansion-rom.md](../../../reference/hardware/pci/expansion-rom.md) — the
   expansion-ROM format and how Open Firmware probes it.

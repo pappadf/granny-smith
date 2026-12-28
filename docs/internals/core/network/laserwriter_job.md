@@ -7,15 +7,15 @@ between jobs, with a C ABI (`platen.h`). This module maps one PAP job onto
 one platen job on the emulated machine's printer and moves bytes between
 the two, asynchronously, through a *transport*
 (`laserwriter_transport.h`). `appletalk_printer.c` owns the PAP session and
-calls in here; `laserwriter_job.h` is the interface.
+calls in here; `src/core/network/laserwriter_job.h` is the interface.
 
 The interpreter is linked only with `PLATEN=1` (`-DGS_PLATEN=1`, see
 [`laserwriter-session.md`](../../../reference/protocols/laserwriter-session.md)). Without it the same entries are a
-spooler's ([below](#6-the-spool-only-printer-platen0)), with the same
+spooler's ([below](#35-the-spool-only-printer-platen0)), with the same
 events, so `appletalk_printer.c` has one PAP path for both builds;
 `laserwriter_job_available()` returns false.
 
-## 1. The transport: where the interpreter runs
+## 1. Responsibilities & design
 
 The bridge never calls the library itself. It issues five requests through
 `laserwriter_transport` — **open** (a job on a named printer), **feed**,
@@ -71,7 +71,19 @@ refuses or that fails, a deadline) drops the job at once and tells the PAP
 layer `LASERWRITER_EVENT_FAILED` from the next poll tick, never from inside
 the begin, feed or finish call that failed.
 
-## 2. One PAP job, one platen job
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/network/laserwriter_job.c`, `laserwriter_job.h` | the job bridge: one PAP job onto one platen job, status, the document sink, the spooler of a `PLATEN=0` build |
+| `src/core/network/laserwriter_transport.h`, `laserwriter_transport_direct.c`, `laserwriter_transport_ring.c` | the transport and its two implementations (§1) |
+| `src/core/network/laserwriter_ring_protocol.h` | the ring's message layout, shared with the browser's worker |
+| `src/core/network/laserwriter_prelude.ps`, `laserwriter.mk` | the prelude and the build of the interpreter |
+| `src/core/network/appletalk_printer.c` | the PAP session that calls in here |
+
+## 3. Behaviour
+
+### 3.1 One PAP job, one platen job
 
 The LaserWriter serves one connection at a time, and the driver ends each
 unit of work with a PAP EOF, so the bridge holds exactly one job, in one of
@@ -125,7 +137,7 @@ driver's read credits only with the job's output (see
 [`pap.md`](../../../reference/protocols/pap.md), Appendix A.3, for the PAP rules
 this gives).
 
-## 3. The printer
+### 3.2 The printer
 
 Every job runs on the network's **printer**: an interpreter
 (`platen_printer`) built once from the identity and prelude and kept
@@ -180,7 +192,7 @@ bridge holds one job at a time, so this is never contention; the
 transport replaces the printer once, as a device restart would, and says
 so in OPENED (`printer_restarted`), which the bridge logs.
 
-## 4. Status and observability
+### 3.3 Status and observability
 
 `laserwriter_job_status` composes the PAP status string from the job's
 facts: `status: idle` with no job, `status: starting up` while the open is
@@ -197,21 +209,7 @@ not advertised and leaves an OpenConn unanswered, so a workstation that
 still has its address times out instead of retrying a `PrinterBusy`
 forever.
 
-The object model (`appletalk.printer`) exposes `interpreter` (is the
-interpreter linked), `status`, `capture` (also hand each job's PostScript
-to the platform's capture sink, below), `documents`, `last_pages`, and `last_outcome` (`ok`, `error:
-<name> in <command>`, `budget`, or `failed: <reason>`), and for the
-printer: `interpreter_jobs` (jobs it has served since it was created) and
-`interpreter_permanent_jobs` (of those, the jobs whose replies carried
-`exitserver`'s acknowledgement, `%%[exitserver: permanent state may be
-changed]%%`; `startjob` writes none and is not counted). `restart()` is
-the printer's power switch: a PAP session in progress is closed and its
-job abandoned (a job finishing detached goes too), the printer is retired,
-and the counters start again. It leaves the name, the enabled state, the
-capture setting and the advertisement alone, and refuses on a `PLATEN=0`
-build.
-
-## 5. The document sink
+### 3.4 The document sink
 
 A finished document goes to `printer_sink_document` (`printer_sink.h`, the
 ImageWriter's sink too) as printer `LaserWriter` with no file-name prefix,
@@ -228,7 +226,7 @@ and a capture (`appletalk.printer.capture`) to `printer_sink_capture` as
   ("The browser path" below). The document count still moves.
 - the default (no platform override) logs and drops the document.
 
-## 6. The spool-only printer (`PLATEN=0`)
+### 3.5 The spool-only printer (`PLATEN=0`)
 
 Without the interpreter the printer is a spooler: it cannot run a job's
 program, so it answers the driver's queries itself and keeps each job's
@@ -272,7 +270,7 @@ conversation from a pcapng capture
 
 The emulated LaserWriter answers PatchPrep as a real one does: the upload runs on the machine's printer, `exitserver` makes it permanent, and the next print's query finds PatchPrep resident and skips the upload. The printer keeps PatchPrep across `machine.restart`, as a LaserWriter on a desk does when the Mac beside it is restarted. `appletalk.printer.restart()` (the printer's power switch), a change of machine (`machine.boot`, `checkpoint.load`) or a new emulator process (on the web, a page reload) starts a fresh printer, and the driver uploads again, as it would after a LaserWriter was switched off (`appletalk-print-persist`).
 
-## 7. The platen bridge (`PLATEN=1`) and the build
+### 3.6 The platen bridge (`PLATEN=1`) and the build
 
 The driver's side of a print is
 [laserwriter-session.md](../../../reference/protocols/laserwriter-session.md).
@@ -300,7 +298,7 @@ What the emulated printer does with the PostScript it receives depends on the bu
 headless** (`Makefile.headless`, until EfterScript publishes a host archive
 for every host the tree is built on).
 
-### 7.1 The identity the printer reports
+#### 3.6.1 The identity the printer reports
 
 `statusdict`'s `product` is `EfterScript LaserWriter`, and it deliberately
 does not *begin* with `LaserWriter`. Apple's drivers compute
@@ -317,36 +315,7 @@ generic path. The AppleTalk entity type advertised over NBP is still
 `LaserWriter`, so the Chooser lists the printer as before. `version` is
 `47.0` and must stay a number a driver can `cvr`.
 
-### 7.2 The rows that print, and CI
-
-`tests/integration/appletalk-print` (System 6.0.8, a Plus, LaserWriter
-7.0), `tests/integration/appletalk-print-71` (System 7.1, a IIcx,
-LaserWriter 7.1.2) and `tests/integration/appletalk-print-lw8` (System
-7.5, a IIci, LaserWriter 8.1.1) drive a real print from the Chooser to a
-PDF. The LaserWriter 8 row also bounds how long the print takes and how
-much the driver sends: that driver acts on its query's answers, and a
-status line on the read channel once cost it a 330 KB detour (`pap.md`
-Appendix A.3). `tests/integration/appletalk-print-persist` prints five times on
-the first row's machine, across a `machine.restart`, an
-`appletalk.printer.restart()` and a `machine.boot`, and checks the
-PatchPrep upload happens exactly when the printer is new. All four are
-gated on the interpreter: a `PLATEN=0` binary makes them log a skip
-and pass, so CI runs the integration tiers with `PLATEN=1` — otherwise
-they are green without printing anything, which is how a System 7.1
-defect once reached a user with CI green.
-
-`tests/integration/appletalk-print-spool`, `-spool-71` and `-spool-lw8`
-are their counterparts for the spooler: the same three driver flows
-against a `PLATEN=0` binary (a `PLATEN=1` one makes them skip). Each takes
-a pcapng capture of the network and checks that every job the driver
-sends finishes and is captured, that each job it ends is answered with
-EOF before the close, that the read channel carries no status line, and
-that the last capture is the one document.
-
-They exist separately because the driver versions differ in what they
-send; see the bridge note for the defects only the 7.1.2 path reached.
-
-### 7.3 Building with the interpreter
+#### 3.6.2 Building with the interpreter
 
 The library comes prebuilt from EfterScript's releases; no Rust toolchain is
 needed. Every EfterScript tag `v<version>` attaches to its GitHub release a
@@ -397,7 +366,7 @@ exactly the system libraries a Rust staticlib reports needing on Linux
 the tree (a stamp prerequisite), so a switched value never mixes objects
 compiled either way.
 
-### 7.4 Headless options
+#### 3.6.3 Headless options
 
 * `--print-dir=DIR` (or `$GS_PRINT_DIR`) — write each finished job as
   `DIR/<job>-<title>.pdf`. Without it a finished job is logged and dropped.
@@ -416,7 +385,7 @@ compiled either way.
   is cut off, and what jobs downloaded permanently is lost. The machine and
   the printer's configuration are untouched.
 
-### 7.5 Identity and prelude
+#### 3.6.4 Identity and prelude
 
 The interpreter is seeded with the product/version/revision identity and a
 host prelude that makes `statusdict` look like a LaserWriter. It is the
@@ -428,7 +397,7 @@ LaserWriter. The prelude
 lives in the repository as `src/core/network/laserwriter_prelude.ps`,
 embedded at build time; see [`laserwriter_job.md`](laserwriter_job.md).
 
-### 7.6 Acceptance and a known fidelity gap
+#### 3.6.5 Acceptance and a known fidelity gap
 
 `tests/integration/appletalk-print/` drives the Chooser + Finder "Print
 Directory" flow and asserts `appletalk.printer.documents == 1`,
@@ -438,7 +407,7 @@ on `appletalk.printer.interpreter`, so it skips on the harness's default
 
 The prelude registers the 13 resident faces in `FontDirectory`, so the driver's font-list query reports them and the driver substitutes the printer's outline faces instead of downloading bitmap fonts; text in the PDF is then the resident Type 1 faces. (The registration was left out at first because the shorter substitute-font job tripped a link-layer fault; that fault is fixed, see the bridge note.)
 
-### 7.7 The browser path: the module, the worker, the download
+#### 3.6.6 The browser path: the module, the worker, the download
 
 In the browser the interpreter runs in its own Web Worker, and the bridge
 in the core reaches it through a shared-memory ring
@@ -492,7 +461,7 @@ loads the built module under Node, lays the rings out in a
 the posted PDF (it skips with a warning when `build/platen-*.js` is
 absent, so `npm test` still runs in a checkout that has not built).
 
-## 8. The prelude and identity
+### 3.7 The prelude and identity
 
 The interpreter is seeded from [`laserwriter_prelude.ps`](../../../../src/core/network/laserwriter_prelude.ps),
 embedded at build time as a C array (`laserwriter.mk` → `bin2c.py` →
@@ -507,3 +476,68 @@ defines the `statusdict` timeouts, the Level 1 page-size procedures, and
 the userdict page-type names a LaserWriter provides; it is written from the
 published language reference, not from any driver. It originally lived in
 gs-test-data; it now lives in the repository as the emulator's own asset.
+
+## 4. Object-model / shell surface
+
+`appletalk.printer` exposes `interpreter` (is the
+interpreter linked), `status`, `capture` (also hand each job's PostScript
+to the platform's capture sink, below), `documents`, `last_pages`, and `last_outcome` (`ok`, `error:
+<name> in <command>`, `budget`, or `failed: <reason>`), and for the
+printer: `interpreter_jobs` (jobs it has served since it was created) and
+`interpreter_permanent_jobs` (of those, the jobs whose replies carried
+`exitserver`'s acknowledgement, `%%[exitserver: permanent state may be
+changed]%%`; `startjob` writes none and is not counted). `restart()` is
+the printer's power switch: a PAP session in progress is closed and its
+job abandoned (a job finishing detached goes too), the printer is retired,
+and the counters start again. It leaves the name, the enabled state, the
+capture setting and the advertisement alone, and refuses on a `PLATEN=0`
+build.
+
+## 5. Checkpointing
+
+Nothing of the job is saved. The printer and its interpreter belong to the
+network, which no machine checkpoints, and a restored connection has no
+PAP sessions ([appletalk_server.md](appletalk_server.md) §5), so a job in
+flight at a save does not go on after a load.
+
+## 6. Testing
+
+`tests/integration/appletalk-print` (System 6.0.8, a Plus, LaserWriter
+7.0), `tests/integration/appletalk-print-71` (System 7.1, a IIcx,
+LaserWriter 7.1.2) and `tests/integration/appletalk-print-lw8` (System
+7.5, a IIci, LaserWriter 8.1.1) drive a real print from the Chooser to a
+PDF. The LaserWriter 8 row also bounds how long the print takes and how
+much the driver sends: that driver acts on its query's answers, and a
+status line on the read channel once cost it a 330 KB detour (`pap.md`
+Appendix A.3). `tests/integration/appletalk-print-persist` prints five times on
+the first row's machine, across a `machine.restart`, an
+`appletalk.printer.restart()` and a `machine.boot`, and checks the
+PatchPrep upload happens exactly when the printer is new. All four are
+gated on the interpreter: a `PLATEN=0` binary makes them log a skip
+and pass, so CI runs the integration tiers with `PLATEN=1`: otherwise
+they would be green without printing anything.
+
+`tests/integration/appletalk-print-spool`, `-spool-71` and `-spool-lw8`
+are their counterparts for the spooler: the same three driver flows
+against a `PLATEN=0` binary (a `PLATEN=1` one makes them skip). Each takes
+a pcapng capture of the network and checks that every job the driver
+sends finishes and is captured, that each job it ends is answered with
+EOF before the close, that the read channel carries no status line, and
+that the last capture is the one document.
+
+They exist separately because the driver versions differ in what they
+send; see the bridge note for the defects only the 7.1.2 path reached.
+
+## 7. Known debts
+
+- The fidelity gap of §3.6.5.
+- **CI runs only `PLATEN=1`**, so the spool-only rows
+  (`appletalk-print-spool*`) skip there and run only on a `PLATEN=0`
+  build. The browser always links the interpreter; headless is the only
+  `PLATEN=0` build, and it is a test tool.
+
+## 8. See also
+
+- [laserwriter-session.md](../../../reference/protocols/laserwriter-session.md) (reference): what a workstation and a LaserWriter say to each other.
+- [pap.md](../../../reference/protocols/pap.md) (reference): the Printer Access Protocol.
+- [iw_printer.md](../printer/iw_printer.md): the network's ImageWriter.

@@ -12,7 +12,7 @@
 // combinatorial surface the guest-level suites cannot reach (bitmap
 // permutations, deny matrices, lock overlap tables, log replay after a
 // simulated crash) lives here.  Request and reply layouts are transcribed
-// from docs/internals/core/network/appletalk_server.md §2 and, for the AFP 2.1 calls,
+// from docs/reference/protocols/afp.md §4 and, for the AFP 2.1 calls,
 // from Apple's AppleTalk Filing Protocol v2.1/2.2 specification.
 
 #include "afp_catalog.h"
@@ -48,7 +48,7 @@ static const asp_call_t g_call;
 int stub_attention_count(void);
 
 // AFP opcodes and result codes used by the tests (the server's private
-// headers are not exported; these mirror appletalk_server.md §1.5/§1.6).
+// headers are not exported; these mirror afp.md §2.1/§2.2).
 #define OP_BYTE_RANGE_LOCK 0x01
 #define OP_CLOSE_VOL       0x02
 #define OP_CLOSE_FORK      0x04
@@ -2612,7 +2612,7 @@ TEST(commands_need_an_open_logged_in_session) {
     fixture_down();
 }
 
-// FPGetSrvrInfo travels only on ASP GetStatus (appletalk_server.md §1.4); as a
+// FPGetSrvrInfo travels only on ASP GetStatus (afp.md §1.2); as a
 // command it was the payload of a session-free second channel.
 TEST(get_srvr_info_is_not_a_command) {
     fixture_up("srvrinfo");

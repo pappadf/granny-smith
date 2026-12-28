@@ -10,7 +10,7 @@ the write-protect register and the PRAM layout — is documented in the
 hardware reference, [rtc.md](../../../reference/hardware/rtc.md); this page
 covers how the emulator seeds, keeps and resets it.
 
-## 1. The two rules for the clock
+## 1. Responsibilities & design
 
 The clock is a **simulated-time counter**. It advances once per second of
 emulated time (the `one_second` scheduler event), never by host time.
@@ -39,12 +39,7 @@ machine.rtc.time = 3000000000        -- the device, directly
 machine.scheduler.run(...)
 ```
 
-There is **no staged seed**. An earlier design held a pre-boot
-`rtc.time` in a module-scope static until the next `rtc_init` adopted it;
-only the PDM family ever consumed it, so a pre-boot pin was silently
-discarded everywhere else, and — because it was never cleared — a pin set
-by one test row would have carried over to every machine built after it in
-the same process. Device state is written to the device, never kept in a
+There is **no staged seed**. Device state is written to the device, never kept in a
 special place across a construction. A pin written *before* a
 `machine.boot` therefore does nothing to the new machine, which reads the
 wall clock (`tests/integration/rtc-seed`, the negative control).
@@ -55,7 +50,16 @@ the guest's, not ours: a pin *earlier* than the file dates on an installed
 volume makes Copland's File Manager reject the catalog at volume mount, so
 `pm7100-copland-boot` pins a time after its installation.
 
-## 2. Across resets and new machines
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/rtc.c`, `rtc.h` | `rtc_t`: the seconds counter, the serial command state, the write-protect bit, the 256-byte PRAM; the chip variant (`rtc_params_t.extended`); the `rtc` and `rtc.pram` objects; `rtc_store_ops` and `rtc_store_none`, the store Egret and Cuda reach |
+| `src/core/peripherals/egret.c`, `cuda.c` | the microcontrollers that carry the clock and PRAM as plain storage |
+
+## 3. Behaviour
+
+### 3.1 Across resets and new machines
 
 | Operation | Clock | PRAM | Serial interface |
 |---|---|---|---|
@@ -85,7 +89,7 @@ Quadra 610 read command `$DF` instead of the ROM's own on every warm
 restart; before the `/CE` abort, that left the 7.6 hard-disk boot at the
 blinking question mark).
 
-## 3. The PRAM store
+### 3.2 The PRAM store
 
 PRAM is initialised at construction from the family's `pram_defaults_t`
 (`src/machines/runtime/pram_defaults.c`): the XPRAM validity token, the
@@ -114,16 +118,7 @@ image, at its own physical addresses (the 16-byte group at `$00`, the
 4-byte group at `$10`), its extended commands are unknown one-byte commands,
 and `rtc.pram.validate` refuses, as there is no XPRAM token to stamp.
 
-The object surface is `machine.rtc` (`time`, `read_only`) and
-`machine.rtc.pram` (`peek`, `poke`, `dump`, `snapshot`, `restore`,
-`validate`, `boot_device`) on the 68k machines; on the PowerPC ones the
-RTC is a child of the I/O controller that carries it
-(`machine.board.amic.rtc` on the PDM, `machine.board.pci_bridge[0].gc.rtc`
-on TNT, `machine.board.grackle.heathrow.rtc` on the beige G3). A `poke` honours the guest's write-protect bit
-the way the chip's command stream does; `rtc.pram.restore` on a running
-machine is refused while the guest has protected the store.
-
-## 4. PRAM at construction
+### 3.3 PRAM at construction
 
 **A machine is built with PRAM that has booted before** (`rtc.h`
 `pram_defaults_t`; the tables are
@@ -209,8 +204,7 @@ mode bytes to the card defaults during boot.  (The video cards do this
 themselves for a mode picked in the New Machine dialog: they write only the
 slot record; the token and the table are the RTC's.)
 
-
-### 4.1 PRAM and integration tests
+#### 3.3.1 PRAM and integration tests
 
 The chain "set PRAM → cold boot → boot in saved depth" requires
 *Mac OS* (specifically, the Monitors control panel, plus `_InitGraf`
@@ -265,7 +259,7 @@ PrimaryInit's invalidate path does not fire and the depth survives to the
 "Welcome to Macintosh" screen, which the test compares with a reference
 image.
 
-### 4.2 The slot record's clock-type and sense bytes
+#### 3.3.2 The slot record's clock-type and sense bytes
 
 **The clock-type byte (slot-PRAM byte 6)** is the flag that decides
   whether PrimaryInit's invalidate path resets the slot
@@ -283,6 +277,44 @@ image.
   *and* keep byte 6 matching the card's clock type, *and* match
   BoardID — at which point you've recreated the cold-boot baseline
   PRAM exactly, with byte 2 being the only meaningful knob.
+
+## 4. Object-model / shell surface
+
+The object surface is `machine.rtc` (`time`, `read_only`) and
+`machine.rtc.pram` (`peek`, `poke`, `dump`, `snapshot`, `restore`,
+`validate`, `boot_device`) on the 68k machines; on the PowerPC ones the
+RTC is a child of the I/O controller that carries it
+(`machine.board.amic.rtc` on the PDM, `machine.board.pci_bridge[0].gc.rtc`
+on TNT, `machine.board.grackle.heathrow.rtc` on the beige G3). A `poke` honours the guest's write-protect bit
+the way the chip's command stream does; `rtc.pram.restore` on a running
+machine is refused while the guest has protected the store.
+
+## 5. Checkpointing
+
+`rtc_checkpoint`/`rtc_load` save the plain-data prefix of `rtc_t`: the
+seconds, the serial command state, the write-protect bit and all 256 PRAM
+bytes. The chip variant is a fixed machine property, set from the
+constructor argument and not saved. The one-second tick is a saved
+scheduler event, armed at power-on.
+
+## 6. Testing
+
+- `tests/unit/suites/rtc` covers the command set, the 20-byte variant and
+  the write protect.
+- `object-rtc` checks the object surface; `rtc-seed` the clock rules of
+  §1 (with the negative control of a pre-boot pin); `pram-construction`
+  the construction defaults; `tnt-nvram-lifetime` the TNT NVRAM's
+  lifetime.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
+
+- [rtc.md](../../../reference/hardware/rtc.md) (reference): the chip, its command set and the PRAM layout.
+- [cuda.md](cuda.md): Cuda, which carries the clock and PRAM.
+- [checkpointing.md](../checkpointing.md): what a checkpoint keeps across machines.
 
 ## References
 

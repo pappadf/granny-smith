@@ -39,7 +39,7 @@
   );
 
   // Speed readout: how fast the machine runs against the original, as the
-  // core reports it (docs/internals/core/scheduler/scheduler.md §10.6).
+  // core reports it (docs/internals/core/scheduler/scheduler.md §3.8.6).
   // Shown while the machine runs, 1× included, so the MIPS figure beside it
   // always has its reference; like that figure, not for a paused or stopped
   // machine, which runs at no speed.  In Real and Faster it is the CPU

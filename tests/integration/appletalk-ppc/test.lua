@@ -228,7 +228,7 @@ assert(e.state == "sent" or e.state == "timeout", F"unexpected event state ${e.s
 -- No reply has ever been observed from this guest, even for an event no
 -- handler can claim — where the 7.5 Finder answers the same event with
 -- errAEEventNotHandled within a few tens of millions of instructions.  What
--- differs is not established (ppc_appleevents.md §7.3), so this test asserts
+-- differs is not established (ppc_appleevents.md §3.5.3), so this test asserts
 -- delivery only, and tests/integration/aevt-finder owns the round trip.
 local bogus = appletalk.aevt.send("Finder", "zzzz/zzzz", {tag = "bogus"})
 machine.scheduler.run(40000000)

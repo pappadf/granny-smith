@@ -713,6 +713,6 @@ understanding Apple's input device evolution.
 
 ## References
 
-1. Apple Computer, *Inside Macintosh*, Volume I, Addison-Wesley, 1985, "The Keyboard and Keypad".
+1. Apple Computer, *Inside Macintosh*, Volume I, Addison-Wesley, 1985, "The Toolbox Event Manager": "Reading the Keyboard and Keypad" (key codes, the event message).
 2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986 (virtual key codes).
-3. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Keyboard chapter.
+3. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 7, "Macintosh Plus Mouse and Keyboard" (Table 7-4 keyboard commands, p. 283; Figure 7-7 transition codes, p. 285), and Ch. 8, "Apple Desktop Bus".

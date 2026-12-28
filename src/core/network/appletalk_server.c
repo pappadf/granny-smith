@@ -508,7 +508,7 @@ static uint32_t afp_cmd_change_password(afp_req_t *r) {
 }
 
 // FPMapID (0x15) / FPMapName (0x16) / FPGetUserInfo (0x25) — a consistent
-// single-user fiction; appletalk_server.md §6 says where a real user database
+// single-user fiction; appletalk_server.md §7.1 says where a real user database
 // would plug in.
 static uint32_t afp_cmd_map_id(afp_req_t *r) {
     if (r->in_len < 5)
@@ -1259,7 +1259,7 @@ static uint32_t afp_cmd_create_file(afp_req_t *r) {
     // a file made between the stat and here is neither overwritten nor
     // stripped of its sidecar.  O_NONBLOCK keeps a FIFO at the name from
     // stalling the worker thread.  (A symlink at the name of a hard create is
-    // followed, as every symlink in a share is: appletalk_server.md §5.)
+    // followed, as every symlink in a share is: appletalk_server.md §3.10.)
     int flags = O_WRONLY | O_NONBLOCK | (exists ? O_CREAT : O_CREAT | O_EXCL);
     int fd = open(full, flags, 0644);
     if (fd < 0)

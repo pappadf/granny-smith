@@ -6,7 +6,7 @@ declaration ROMs), `prom.c` (PCI expansion ROMs, [prom.md](prom.md)) and
 `offer_registry.c` (the card-ROM offer registry). The ROM layouts and
 checksums are [mac-rom.md](../../../reference/formats/mac-rom.md).
 
-## 1. Responsibilities and design
+## 1. Responsibilities & design
 
 A ROM is identified by content, never by name: by the checksum fields it
 carries. The ROM table lists every model a ROM boots, and the caller picks
@@ -14,7 +14,17 @@ the model; the machine straps that tell models apart are driven by the
 machine code (`src/machines/glue/iix.c`, `iicx.c`, `se30.c` for the
 IIx/IIcx/SE/30 ROM).
 
-## 2. Behaviour: ROM provisioning
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/memory/rom.c`, `rom.h` | CPU ROM identity and loading, the `rom` object |
+| `src/core/memory/rom_table.c` | the table of known ROMs |
+| `src/core/memory/vrom.c` | NuBus declaration-ROM identity, `catalog.vroms` |
+| `src/core/memory/prom.c` | PCI expansion ROMs ([prom.md](prom.md)) |
+| `src/core/memory/offer_registry.c` | the card-ROM offer registry |
+
+## 3. Behaviour
 
 This section describes how the emulator obtains the ROMs it runs: the CPU
 ROM, NuBus declaration ROMs (vROMs), and PCI expansion ROMs (PROMs). One
@@ -23,19 +33,19 @@ path it was given and identifies the bytes; it never builds a path of its
 own and never reads meaning into a filename. The platform owns the
 filesystem and decides which files core sees.
 
-### 2.1 Identity is content
+### 3.1 Identity is content
 
 | Kind | Identity | Gates before the identity is trusted | Catalog |
 |---|---|---|---|
-| CPU ROM | The ROM's own **stored checksum field(s)**, read verbatim (§2.1.1) | None beyond reading the file. The self-check (`intact`) is reported, and gates naming: a damaged dump keeps its id but is never stored by it (`rom_identify_data`, `src/core/memory/rom.c`) | `rom_table` (`src/core/memory/rom_table.c`): id → family name, compatible models, size, per-row exceptions |
+| CPU ROM | The ROM's own **stored checksum field(s)**, read verbatim (§3.1.1) | None beyond reading the file. The self-check (`intact`) is reported, and gates naming: a damaged dump keeps its id but is never stored by it (`rom_identify_data`, `src/core/memory/rom.c`) | `rom_table` (`src/core/memory/rom_table.c`): id → family name, compatible models, size, per-row exceptions |
 | vROM (NuBus declaration ROM) | The Format Block **CRC**, read from the last 12 bytes of the chip image ([declaration-rom.md §2](../../../reference/hardware/nubus/declaration-rom.md)) | Size 32 KB or 64 KB, and the `$5A932BC7` TestPattern (`vrom_identify_core`, `src/core/memory/vrom.c`) | `VROM_CATALOG` (`vrom.c`): CRC → card-kind id, plus a `preferred` bit |
-| PROM (PCI expansion ROM) | The **PCIR vendor and device ids plus the FCode header's own checksum**, `vvvv-dddd-cccc` | Power-of-two size between 2 KB and 256 KB, `$55AA`, a `PCIR` structure, Open Firmware code type, an FCode start token and in-image program length; recognised only when the FCode checksum verifies ([prom.md](prom.md#22-the-gates)) | `PROM_CATALOG` (`src/core/memory/prom.c`): identity → card-kind id, plus `preferred` |
+| PROM (PCI expansion ROM) | The **PCIR vendor and device ids plus the FCode header's own checksum**, `vvvv-dddd-cccc` | Power-of-two size between 2 KB and 256 KB, `$55AA`, a `PCIR` structure, Open Firmware code type, an FCode start token and in-image program length; recognised only when the FCode checksum verifies ([prom.md](prom.md#32-the-gates)) | `PROM_CATALOG` (`src/core/memory/prom.c`): identity → card-kind id, plus `preferred` |
 
 A CPU ROM does not choose the machine. The Universal ROM, for example,
 lists `se30`, `iicx` and `iix`, so the caller names the model and the ROM
 only has to be compatible with it (`rom.c`, file header).
 
-#### 2.1.1 The CPU ROM id and self-check
+#### 3.1.1 The CPU ROM id and self-check
 
 Every family the emulator knows carries its own checksum. The id is those
 stored field(s) as lowercase hex; `intact` is the same checksum recomputed
@@ -70,7 +80,7 @@ ROM disk starts (`checksum_span`), and the Bandai Pippin ROMs, whose
 ConfigInfo sums cover some other range (`ROM_F_NO_SUM64`: only the 68k half
 is verified).
 
-#### 2.1.2 The ROM table
+#### 3.1.2 The ROM table
 
 `rom_table.c` lists every CPU ROM the emulator knows about — about 135,
 from images verified here, a published list of ROM checksum fields, and
@@ -139,7 +149,7 @@ identify:
 | `catalog.vroms.identify(path)` | `{recognised, card_id?, compatible?, size, crc}`, with `crc` as `0x` plus 8 lowercase hex digits (`vrom_method_identify`, `vrom.c`) |
 | `catalog.proms.identify(path)` | `{recognised, card_id?, compatible?, vendor_id?, device_id?, id?, intact?, size, reason?}` (`prom.c`, `prom_method_identify`); `id` is `vvvv-dddd-cccc`: the PCIR vendor and device ids and the FCode header's own checksum, which `intact` says verifies |
 
-### 2.2 What `rom=` resolves
+### 3.2 What `rom=` resolves
 
 `machine.boot rom=` takes a **filesystem path**. Nothing searches for it
 or looks it up in a registry. A relative path resolves against the
@@ -169,7 +179,7 @@ The Lisa two-chip loader (`rom_load_lisa_pair`) picks the high/low chip
 orientation whose interleave passes the boot ROM's own self-check; the check
 covers both chips, so a swapped pair never passes it.
 
-### 2.3 Card ROMs: the offer registry
+### 3.3 Card ROMs: the offer registry
 
 Declaration ROMs and expansion ROMs are not named in the boot document by
 default. The platform **offers** candidate files, and a card factory asks
@@ -201,7 +211,7 @@ has two instances, `vrom.c` and `prom.c`, with the same behaviour:
   checked by `machine_slots_resolve`). A default card degrades to an empty
   slot, and the SE/30's onboard video synthesises a fallback ROM
   (`src/machines/glue/builtin_se30_video.c`). See
-  [object-model.md, Boot arguments](../object/object-model.md#10-boot-arguments).
+  [object-model.md, Boot arguments](../object/object-model.md#36-boot-arguments).
 - **Lifetime.** The registries are process-global. Offers survive
   `machine.boot`, `machine.restart` and `checkpoint.load`, and live for the
   process. The card ROMs themselves are not checkpointed; on restore each
@@ -210,7 +220,7 @@ has two instances, `vrom.c` and `prom.c`, with the same behaviour:
 - **Hooks.** `catalog.vroms.offer(path)` and `catalog.proms.offer(path)`
   register one file and return `true` only if it was recognised.
 
-### 2.4 Where the files come from
+### 3.4 Where the files come from
 
 | | Headless (`src/platform/headless/headless_main.c`) | Browser (`app/web2`, `src/platform/wasm/em_main.c`) |
 |---|---|---|
@@ -225,7 +235,7 @@ probe with that message, so a refused ROM is never stored as a disk image.
 vROM and PROM cannot claim each other's files, because they identify from
 opposite ends of the image.
 
-### 2.5 Test-data filenames
+### 3.5 Test-data filenames
 
 The ROM fixtures in `tests/data/roms` (a copy of `gs-test-data`; see
 [TEST_DATA.md](../../../guide/TEST_DATA.md)) have readable names such as
@@ -238,9 +248,14 @@ not yet emulated); `scripts/rom-manifest.sh`
 and `scripts/test-matrix.py` ask `gs-headless` rather than reading
 filenames. Only the browser store gives a ROM a canonical name, its id.
 
-## 3. Object-model surface
+## 4. Object-model / shell surface
 
-### 3.1 Checking a dump
+`machine.rom` has the attributes `path`, `loaded`, `id`, `intact`, `size`
+and `name`, and two methods: `identify(path)` (§4.1) and `save(path)`,
+which writes the running ROM's bytes as the machine holds them, so the
+page can store the ROM a checkpoint opened from a file carried.
+
+### 4.1 Checking a dump
 
 `machine.rom.identify(path)` answers for any file, with or without a
 machine: its `kind`, its `id` (the stored checksum field(s): [mac-rom.md](../../../reference/formats/mac-rom.md) §3, [mac-rom.md](../../../reference/formats/mac-rom.md) §4, [mac-rom.md](../../../reference/formats/mac-rom.md) §5),
@@ -261,7 +276,27 @@ where a checksum does not look ([mac-rom.md](../../../reference/formats/mac-rom.
 id matching a row of the ROM table, whose rows come from dumps verified
 here and from published checksum lists.
 
-## 4. See also
+## 5. Checkpointing
+
+The CPU ROM is named by its path when that path persists and still holds
+the same ROM; otherwise the checkpoint carries it, under its content id.
+Card ROMs are always carried. A load that needs a ROM neither carried nor
+at its path fails and says which ROM it needs. The rules and the
+same-file check are in [checkpointing.md](../checkpointing.md).
+
+## 6. Testing
+
+- `tests/unit/suites/rom` and `declrom` check identity and the ROM table.
+- `rom-catalog`, `rom-identify`, `rom-siblings`, `rom-from-archive` and
+  `vrom-identify` run identity and provisioning on the test data;
+  `checkpoint-rom-identity`, `checkpoint-portable-rom` and
+  `checkpoint-card-roms` the checkpoint side.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
 
 - [mac-rom.md](../../../reference/formats/mac-rom.md) — layouts and checksums.
 - [prom.md](prom.md) — PCI expansion ROMs.

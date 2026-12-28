@@ -23,7 +23,7 @@
 struct object;
 typedef struct ppc_session ppc_session_t;
 
-// === Constants (ppc_appleevents.md §2, §4) ==================================
+// === Constants (ppc_appleevents.md §2, §3.2) ==================================
 
 #define PPC_NBP_TYPE      "PPCToolBox"
 #define PPC_HOST_SOCKET   130 // our connection-listening socket

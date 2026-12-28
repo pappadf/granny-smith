@@ -225,7 +225,7 @@ Shared register controlling overall interrupt operation and reset.
 
 A channel reset affects only its own channel (and its three pending bits in
 RR3); a hardware reset affects both. The values the registers take (Z8530
-User's Manual, Table 2-4; `x` = unchanged / undefined):
+User's Manual, Table 2-7, the Z85X30's; `x` = unchanged / undefined):
 
 | Register | Hardware reset | Channel reset |
 |---|---|---|
@@ -784,5 +784,5 @@ divert used by the IOP machines and the printer cable, and the host-side
 
 ## References
 
-1. Zilog, *Z8530 Serial Communications Controller User's Manual*.
-2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Serial I/O chapter.
+1. Zilog, *Z8530 Serial Communications Controller User's Manual* (Table 2-7, the Z85X30 register reset values).
+2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 10, "Serial I/O Ports".

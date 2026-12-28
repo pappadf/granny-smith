@@ -858,5 +858,5 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
 
 1. Apple Computer, *IWM Specification*, rev. 19, 1982.
 2. Apple Computer, *IWM Software Control*, 1984.
-3. Apple Computer, *Inside Macintosh*, Volume II, Addison-Wesley, 1985, "The Disk Driver".
-4. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990.
+3. Apple Computer, *Inside Macintosh*, Volume II, Addison-Wesley, 1985, ch. 7, "The Disk Driver".
+4. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 9, "Floppy Disk Interfaces".

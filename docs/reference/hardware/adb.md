@@ -389,15 +389,15 @@ and **preserve** the handler ID, `$FF` is self-test, `$FD` is
 "move if the activator is pressed", and only a plain ID is adopted as the
 handler (a real device adopts only IDs it implements). Storing `$FE`
 literally breaks any host that reads R3 back to verify an enumeration
-move: Mac OS never does, but Copland's ADB server does — it moved the
-mouse, read back handler `$FE`, concluded "not a mouse", and dropped the
-device (its verbose boot console prints `ADB device @ 0 = 3-FE` when this
-model gets it wrong).
+move: Mac OS never does, but Copland's ADB server does — it moves the
+mouse, reads the handler back, and drops a device that answers `$FE` as
+"not a mouse" (its verbose boot console then prints
+`ADB device @ 0 = 3-FE`).
 
 #### Bit 13 is taken from the `$00` form only
 
-`adb_device_t` carries `srq_enabled` as real per-device state, set at reset
-and written by **Listen R3 with handler `$00`** — the form the *Guide to the
+Bit 13 (Service Request enable) is per-device state, set at reset and
+written by **Listen R3 with handler `$00`** — the form the *Guide to the
 Macintosh Family Hardware*, 2nd ed., p. 326 names: *"To disable a device's ability to send a Service
 Request signal, set bit 13 in register 3 to 0 by using a Listen Register 3
 command with a Device Handler ID of `$00`… To enable the Service Request
@@ -409,22 +409,20 @@ moves a device with `$FE` and a bare address in bits 11–8 would, on the
 other reading, silently switch that device's Service Request off and stop
 receiving its input unasked.
 
-The state is real, not readback: a device with bit 13 clear still answers
-when it is polled, but it no longer raises the SRQ path — neither the VIA
-transceiver's `adb_idle_talk_event` nor the microcontrollers' shared `adb_autopoll_next`
-counts it as "another device is asking". If it did not change behaviour the
-bit would be decoration.
+The bit changes behaviour, not only readback: a device with bit 13 clear
+still answers when it is polled, but it no longer asserts Service Request,
+so the host's auto-poll does not learn that it has data.
 
 #### What a Talk R3 answers
 
 Byte 0 is **not** the bare address. Per the table above it is bit 14 set
-("exceptional event … always 1 if unused"), bit 13 = `srq_enabled`, bits
+("exceptional event … always 1 if unused"), bit 13 the Service Request
+enable, bits
 11–8 the address — so an ordinary idle device answers `$6X`. That value is
 *derived* from the bit table, not quoted: the Guide has register-0 and
 register-2 content tables per device (8-4, 8-7, 8-8, 8-10, 8-11) and no
-register-3 one. The model once answered `$0X` — bits 14 and
-13 both clear, which reads as "an exceptional event is in progress and I
-cannot service-request".
+register-3 one. `$0X` — bits 14 and 13 both clear — would read as "an
+exceptional event is in progress and I cannot service-request".
 
 #### Caps Lock is a locking switch, and that has consequences
 
@@ -761,6 +759,6 @@ pieces sit at:
 
 ## References
 
-1. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 8, "Apple Desktop Bus" (Table 8-14 timing).
-2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986, "The Apple Desktop Bus".
+1. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 8, "Apple Desktop Bus": the Service Request signal (p. 318), Table 8-14 timing (p. 319), controlling Service Request (p. 326).
+2. Apple Computer, *Inside Macintosh*, Volume V, Addison-Wesley, 1986, ch. 20, "The Apple Desktop Bus".
 3. SE/30 ROM disassembly (checksum `$97221136`) and the System 7.0.1 RAM-resident ADB manager, at the addresses given in the text (*observed*).

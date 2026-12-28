@@ -1,14 +1,39 @@
 # SCSI CD-ROM Device Emulation
 
-This document specifies the SCSI CD-ROM device emulation for the Granny Smith emulator. It covers the device identity, SCSI command set, mode pages, sense data, block addressing, Apple-specific protocol quirks, and A/UX compatibility requirements. It is the authoritative reference for implementing the CD-ROM device in `scsi_cdrom.c`.
+This document specifies the SCSI CD-ROM device emulation for the Granny Smith emulator. It covers the device identity, SCSI command set, mode pages, sense data, block addressing, Apple-specific protocol quirks, and A/UX compatibility requirements. It is the reference for the CD-ROM device in `src/core/peripherals/scsi_cdrom.c`.
 
 For the NCR 5380 host controller, bus phases, register model, and hard disk command handling, see `docs/internals/core/peripherals/scsi.md`.
 
 ---
 
-## 1. Device Identity
+## 1. Responsibilities & design
 
-### 1.1 Drive models
+A CD-ROM is one more device kind on the shared SCSI bus: the bus runs the
+phases and dispatches commands, and `scsi_cdrom.c` answers the commands a
+CD-ROM drive answers differently from a hard disk — identity, mode pages,
+the TOC and sub-channel, sense, the block-size switch. The medium is an
+image of kind `IMAGE_KIND_CD`, always read-only. The model answers as the
+drive models Apple shipped do (§3.1.1), with the vendor quirks Apple's
+drivers rely on (§3.5), so the stock CD-ROM drivers and A/UX run
+unmodified.
+
+## 2. Key types & files
+
+| File | Contents |
+|------|----------|
+| `src/core/peripherals/scsi.h` | Public SCSI API |
+| `src/core/peripherals/scsi_internal.h` | Shared types, constants, struct definitions |
+| `src/core/peripherals/scsi.c` | NCR 5380 controller |
+| `src/core/peripherals/scsi_bus.c` | The shared bus: phase machine, target/device models, command dispatch, HD handling |
+| `src/core/peripherals/scsi_cdrom.c` | CD-ROM device: INQUIRY, MODE pages, READ TOC, sense, Apple quirks |
+| `src/core/storage/media.c` | Typed attach helper (`system_attach_scsi_cdrom`) behind `machine.scsi.bus.attach_cdrom`; the bay insert (`system_bay_insert`) behind `machine.attach_cdrom` |
+| `src/core/storage/image_kind.h` | Medium kinds, including `IMAGE_KIND_CD` (always read-only) |
+
+## 3. Behaviour
+
+### 3.1 Device Identity
+
+#### 3.1.1 Drive models
 
 A machine presents the CD-ROM drive it shipped with. Apple's drives ran Apple
 firmware on Sony and Matsushita mechanisms and report an Apple product name, not
@@ -71,11 +96,11 @@ INQUIRY identity (`scsi_add_device`) takes the descriptor that identity names
 (`scsi_cd_drive_by_identity`); a CD-ROM target whose identity matches no
 descriptor answers as the SONY SCSI-1 family.
 
-### 1.2 SCSI INQUIRY Response
+#### 3.1.2 SCSI INQUIRY Response
 
 The model returns the 36-byte standard response; the allocation length is a
 ceiling. The table shows the AppleCD SC Plus; the other drives differ in the
-strings and in bytes 2, 3 and 7, per §1.1. (The real CDU-8002's ROM reports an
+strings and in bytes 2, 3 and 7, per §3.1.1. (The real CDU-8002's ROM reports an
 additional length of `0x31`, a 54-byte response; the model keeps 36.) The
 device type, removable media bit, SCSI version, and vendor/product strings must
 be exact — the Apple CD-ROM driver checks them against an internal whitelist.
@@ -111,17 +136,17 @@ That list is Apple CD-ROM Software 5.1.1's. The 1200i, 1600i and 24X product
 names (`CR-8008`, `CR-8012`, `CR-8024`) are not on it, so the drivers that
 shipped with those drives must recognise them another way.
 
-### 1.3 Default SCSI ID
+#### 3.1.3 Default SCSI ID
 
 CD-ROM drives default to **SCSI ID 3** (matching real Apple hardware convention). Hard disks default to SCSI ID 0. The user can override both via shell commands.
 
 ---
 
-## 2. SCSI Command Set
+### 3.2 SCSI Command Set
 
 The CDU-8002 implements 36 SCSI commands: 20 mandatory, 6 optional SCSI-2, and 10 Sony vendor-specific. For emulation purposes, the commands are prioritized into tiers based on what Mac OS and A/UX actually issue.
 
-### 2.1 Complete Command Table
+#### 3.2.1 Complete Command Table
 
 | Opcode | Command | CDB Size | Type | Tier |
 |--------|---------|----------|------|------|
@@ -168,7 +193,7 @@ The CDU-8002 implements 36 SCSI commands: 20 mandatory, 6 optional SCSI-2, and 1
 - **Tier 3:** Audio playback and seek commands. Stub with ILLEGAL REQUEST for data-only discs.
 - **Tier 4:** Diagnostic/reservation commands. Minimal stubs or no-ops.
 
-### 2.2 Sony Vendor Commands (0xC1-0xC9)
+#### 3.2.2 Sony Vendor Commands (0xC1-0xC9)
 
 The CDU-8002 implements Sony proprietary audio commands alongside their SCSI-2 equivalents. Early Apple CD-ROM drivers (System 6, early System 7) and the Apple CD Remote DA use **only** the Sony vendor commands for audio playback. Later drivers (AppleCD 300 series onward) switched to SCSI-2 standard commands.
 
@@ -196,21 +221,21 @@ a plain ISO 9660 disc would mount as "Audio CD 1".
 
 ---
 
-## 3. Command Specifications
+### 3.3 Command Specifications
 
-### 3.1 TEST UNIT READY — `0x00` (6 bytes)
+#### 3.3.1 TEST UNIT READY — `0x00` (6 bytes)
 
 **CDB:** `00 (lun<<5) 00 00 00 00`
 
 **Behavior:**
 - UNIT ATTENTION pending → CHECK CONDITION (see section 6)
 - No media → CHECK CONDITION, sense key NOT READY (`0x02`), with the drive
-  family's code (§1.1): ASC `0xB0` **Caddy not inserted in drive** (the Sony
+  family's code (§3.1.1): ASC `0xB0` **Caddy not inserted in drive** (the Sony
   vendor code) on the SONY SCSI-1 family, `0x3A` MEDIUM NOT PRESENT on the
-  SCSI-2 tray drives (§6.3).
+  SCSI-2 tray drives (§3.6.3).
 - Media present and ready → STATUS GOOD
 
-### 3.2 REQUEST SENSE — `0x03` (6 bytes)
+#### 3.3.2 REQUEST SENSE — `0x03` (6 bytes)
 
 **CDB:** `03 (lun<<5) 00 00 <alloc_len> 00`
 
@@ -234,7 +259,7 @@ a plain ISO 9660 disc would mount as "Audio CD 1".
 - If UNIT ATTENTION is pending, returns it and clears the condition
 - If no error is pending, returns sense key NO SENSE (`0x00`)
 
-### 3.3 INQUIRY — `0x12` (6 bytes)
+#### 3.3.3 INQUIRY — `0x12` (6 bytes)
 
 **CDB:** `12 (lun<<5|evpd) <page_code> 00 <alloc_len> 00`
 
@@ -244,7 +269,7 @@ a plain ISO 9660 disc would mount as "Audio CD 1".
 - Does **not** clear UNIT ATTENTION (per SCSI spec: INQUIRY is exempt)
 - Transfer length capped to allocation length
 
-### 3.4 MODE SENSE(6) — `0x1A` (6 bytes)
+#### 3.3.4 MODE SENSE(6) — `0x1A` (6 bytes)
 
 **CDB:** `1A (dbd<<3|lun<<5) <pc_page> 00 <alloc_len> 00`
 
@@ -286,7 +311,7 @@ rejected. ANSI X3.131-1986 (SCSI-1) has no page control field at all; ANSI
 X3.131-1994 (SCSI-2) §8.2.10.4 requires a rejection when saved values are
 unimplemented (SAVING PARAMETERS NOT SUPPORTED), but that does not apply to
 the SONY SCSI-1 family this drive belongs to, whose INQUIRY reports ANSI
-version `0x01` (the SCSI-2 families report `0x02`, §1.1).
+version `0x01` (the SCSI-2 families report `0x02`, §3.1.1).
 
 **Changeable values (PC=1)**, §5.2.3.2 verbatim: "The page requested will be
 returned with the bits that are allowed to be changed set to one. Parameters
@@ -308,7 +333,7 @@ be changed.
 
 **Supported mode pages:** See section 4.
 
-### 3.5 MODE SELECT(6) — `0x15` (6 bytes)
+#### 3.3.5 MODE SELECT(6) — `0x15` (6 bytes)
 
 **CDB:** `15 (pf<<4|sp<<0|lun<<5) 00 00 <param_list_len> 00`
 
@@ -320,7 +345,7 @@ be changed.
 - **Accept truncated parameter lists** (see section 5.5)
 - SP (Save Pages) bit is ignored — the drive cannot save parameters
 
-### 3.6 READ(6) — `0x08` (6 bytes)
+#### 3.3.6 READ(6) — `0x08` (6 bytes)
 
 **CDB layout:**
 
@@ -347,7 +372,7 @@ The `block_size` is the SCSI logical block size (default 2048, switchable to 512
 - LBA falls in a non-data track → CHECK CONDITION, ILLEGAL REQUEST, ASC `0x64` ILLEGAL MODE FOR THIS TRACK
 - Write command to CD-ROM → CHECK CONDITION, DATA PROTECT (`0x07`), ASC `0x27` WRITE PROTECTED
 
-### 3.7 READ(10) — `0x28` (10 bytes)
+#### 3.3.7 READ(10) — `0x28` (10 bytes)
 
 **CDB layout:**
 
@@ -362,7 +387,7 @@ The `block_size` is the SCSI logical block size (default 2048, switchable to 512
 
 Transfer length of 0 means no data transfer (seek only). The Apple CD-ROM driver uses READ(10) rather than READ(6) for CD-ROM access.
 
-### 3.8 READ CAPACITY — `0x25` (10 bytes)
+#### 3.3.8 READ CAPACITY — `0x25` (10 bytes)
 
 **CDB:** `25 00 00 00 00 00 00 00 00 00`
 
@@ -375,7 +400,7 @@ Transfer length of 0 means no data transfer (seek only). The Apple CD-ROM driver
 
 The block size reflects the current logical block size (2048 default, or 512 after MODE SELECT switch). The capacity in blocks changes accordingly — a 650 MB (681,574,400-byte) image has 332,800 blocks at 2048 bytes or 1,331,200 blocks at 512 bytes.
 
-### 3.9 START/STOP UNIT — `0x1B` (6 bytes)
+#### 3.3.9 START/STOP UNIT — `0x1B` (6 bytes)
 
 **CDB:** `1B 00 00 00 <start_loej> 00`
 
@@ -392,7 +417,7 @@ Where byte 4: bit 1 = LoEj (Load/Eject), bit 0 = Start.
 
 **Note:** The physical eject button on real AppleCD SC Plus hardware only works with Apple II computers. On Macintosh, ejection is exclusively software-controlled.
 
-### 3.10 PREVENT/ALLOW MEDIUM REMOVAL — `0x1E` (6 bytes)
+#### 3.3.10 PREVENT/ALLOW MEDIUM REMOVAL — `0x1E` (6 bytes)
 
 **CDB:** `1E 00 00 00 <prevent> 00`
 
@@ -400,7 +425,7 @@ Where byte 4 bit 0: 1 = prevent removal, 0 = allow removal.
 
 Store the prevent state per-device. When prevent=1, eject operations (START/STOP UNIT with LoEj=1) are refused with ILLEGAL REQUEST. The prevention terminates on ALLOW MEDIUM REMOVAL, BUS DEVICE RESET, or bus reset.
 
-### 3.11 READ TOC — `0x43` (10 bytes)
+#### 3.3.11 READ TOC — `0x43` (10 bytes)
 
 **CDB layout:**
 
@@ -498,7 +523,7 @@ seconds = (lba / 75) % 60;
 minutes = lba / (75 * 60);
 ```
 
-### 3.12 READ SUB-CHANNEL — `0x42` (10 bytes)
+#### 3.3.12 READ SUB-CHANNEL — `0x42` (10 bytes)
 
 **CDB layout:**
 
@@ -529,7 +554,7 @@ minutes = lba / (75 * 60);
 
 Mac OS polls READ SUB-CHANNEL periodically to check audio playback status. For a data-only disc, return "no current audio status" (`0x15`) consistently.
 
-### 3.13 READ HEADER — `0x44` (10 bytes)
+#### 3.3.13 READ HEADER — `0x44` (10 bytes)
 
 **CDB layout:**
 
@@ -552,21 +577,21 @@ Mac OS polls READ SUB-CHANNEL periodically to check audio playback status. For a
 
 For a data-only ISO 9660 image, all blocks are Mode 1. The mode field indicates whether the sector contains Mode 1 data (2048 user bytes + ECC) or Mode 2 data (2336 user bytes, no ECC).
 
-### 3.14 REZERO UNIT — `0x01` (6 bytes)
+#### 3.3.14 REZERO UNIT — `0x01` (6 bytes)
 
 Seek to LBA 0. Return STATUS GOOD.
 
-### 3.15 SEEK(6) — `0x0B` / SEEK(10) — `0x2B`
+#### 3.3.15 SEEK(6) — `0x0B` / SEEK(10) — `0x2B`
 
 Seek to the specified LBA. Return STATUS GOOD. No actual seek latency is emulated.
 
 ---
 
-## 4. Mode Pages
+### 3.4 Mode Pages
 
 The CDU-8002 supports five standard mode pages plus the Apple vendor page. All pages follow the standard format: `[page_code] [page_length] [page_data...]`.
 
-### 4.1 Page 0x01 — Read Error Recovery Parameters (6 bytes)
+#### 3.4.1 Page 0x01 — Read Error Recovery Parameters (6 bytes)
 
 | Byte | Field | Default |
 |------|-------|---------|
@@ -585,7 +610,7 @@ The error recovery parameter byte encodes a combination of TB, RC, PER, DTE, and
 
 **Changeable mask:** Byte 2 bits (error recovery parameter) and byte 3 (retry count) are changeable.
 
-### 4.2 Page 0x02 — Disconnect-Reconnect Parameters (14 bytes)
+#### 3.4.2 Page 0x02 — Disconnect-Reconnect Parameters (14 bytes)
 
 | Byte | Field | Default |
 |------|-------|---------|
@@ -604,7 +629,7 @@ Return all zeros — the emulator does not disconnect/reconnect.
 
 **Changeable mask:** All fields changeable (accept MODE SELECT but ignore values).
 
-### 4.3 Page 0x07 — Verify Error Recovery Parameters (6 bytes)
+#### 3.4.3 Page 0x07 — Verify Error Recovery Parameters (6 bytes)
 
 | Byte | Field | Default |
 |------|-------|---------|
@@ -625,7 +650,7 @@ the same as for read operations on CD-ROM devices."
 > ANSI version `0x01` (SCSI-1) in INQUIRY and predates that standard by four
 > years, so the manual's structure is followed.
 
-### 4.4 Page 0x08 — CD-ROM Parameters (6 bytes)
+#### 3.4.4 Page 0x08 — CD-ROM Parameters (6 bytes)
 
 | Byte | Field | Default |
 |------|-------|---------|
@@ -641,7 +666,7 @@ The LBAMSF bit controls the default address format for audio playback status rep
 
 **Changeable mask:** Byte 3 (inactivity timer) and byte 7 bit 0 (LBAMSF) are changeable.
 
-### 4.5 Page 0x09 — CD-ROM Audio Control Parameters (14 bytes)
+#### 3.4.5 Page 0x09 — CD-ROM Audio Control Parameters (14 bytes)
 
 | Byte | Field | Default |
 |------|-------|---------|
@@ -665,7 +690,7 @@ The Immd bit controls whether audio play commands return status immediately (Imm
 
 **Changeable mask:** Immd, SOTC, all channel selection and volume fields.
 
-### 4.6 Page 0x30 — Apple Vendor Identification (32 bytes)
+#### 3.4.6 Page 0x30 — Apple Vendor Identification (32 bytes)
 
 | Byte | Field | Value |
 |------|-------|-------|
@@ -698,7 +723,7 @@ This page is the **primary authentication gate** for the Apple CD-ROM driver. Be
 
 **Historical note:** The real CDU-8002 (SCSI-1 era, 1991) may predate this mechanism — the Sony CDU-541 manual does not document page 0x30, and early Apple drivers relied solely on INQUIRY product strings. However, later Apple drivers (System 7.5+) request page 0x30 from all drives, and we implement it for broad compatibility. This rationale should be noted in a code comment.
 
-### 4.7 Page 0x3F — Return All Pages
+#### 3.4.7 Page 0x3F — Return All Pages
 
 When page code `0x3F` is requested, concatenate all supported pages (0x01, 0x02,
 0x07, 0x08, 0x09, 0x30) in ascending order after the mode parameter header and
@@ -708,7 +733,7 @@ order."
 
 The drive's own list is **Table 5-47**: `01h, 02h, 07h, 08h, 09h, 3Fh`. Page
 0x30 is not in it, being Apple's vendor page rather than Sony's — but it is
-implemented here (see §5.1), and "all implemented pages" includes it. Ascending
+implemented here (see §3.5.1), and "all implemented pages" includes it. Ascending
 order puts it last.
 
 **An unimplemented page code is an error, not an empty answer.** §5.2.3: "If the
@@ -720,17 +745,17 @@ it is answered with the header and block descriptor alone.
 
 ---
 
-## 5. Apple-Specific Protocol Quirks
+### 3.5 Apple-Specific Protocol Quirks
 
 These five behaviors deviate from strict SCSI-2 compliance. They are required for compatibility with Apple CD-ROM drivers and A/UX. All five are validated against real hardware behavior.
 
-### 5.1 MODE PAGE 0x30 — Apple Vendor Identification
+#### 3.5.1 MODE PAGE 0x30 — Apple Vendor Identification
 
 See section 4.6. The driver requests this page during device enumeration and rejects drives that do not return the `"APPLE COMPUTER, INC   "` string.
 
 **Exception:** Apple CD-ROM extension version 5.3.1 (bundled with Mac OS 7.6) removes all vendor checks entirely and works with any SCSI CD-ROM. Version 5.4.2 (Mac OS 8.1) re-enabled them.
 
-### 5.2 Block Size Switching via MODE SELECT
+#### 3.5.2 Block Size Switching via MODE SELECT
 
 A/UX sends MODE SELECT to change the CD-ROM logical block size from 2048 to 512 bytes. The A/UX installation CD uses an HFS filesystem with 512-byte logical blocks, and A/UX's SCSI subsystem addresses all sectors in 512-byte units.
 
@@ -740,7 +765,7 @@ A/UX sends MODE SELECT to change the CD-ROM logical block size from 2048 to 512 
 
 This is the same requirement as contemporaneous Sun workstations and is the primary cause of A/UX CD-ROM incompatibility with non-Apple drives.
 
-### 5.3 PF=0 MODE SELECT for Page 0x00
+#### 3.5.3 PF=0 MODE SELECT for Page 0x00
 
 A/UX sends MODE SELECT with the Page Format bit cleared (byte 1 bit 4 = 0) during SCSI bus enumeration. Per SCSI-2, PF=1 is required for page-formatted parameters, but A/UX sends PF=0 with vendor-specific page 0x00 content.
 
@@ -748,13 +773,13 @@ A/UX sends MODE SELECT with the Page Format bit cleared (byte 1 bit 4 = 0) durin
 
 **Without this, A/UX enters an infinite loop during SCSI bus enumeration.**
 
-### 5.4 Block Descriptor Always Present in MODE SENSE
+#### 3.5.4 Block Descriptor Always Present in MODE SENSE
 
 A/UX does not set the DBD (Disable Block Descriptors) bit in MODE SENSE requests and expects the 8-byte block descriptor to be present in the response. The SCSI-2 spec allows targets to omit the block descriptor when DBD=1, but A/UX never sets it.
 
 **Implementation:** MODE SENSE honours DBD (SCSI-2 §8.2.10), so A/UX, which never sets it, always gets the descriptor.
 
-### 5.5 Truncated MODE SELECT Accepted
+#### 3.5.5 Truncated MODE SELECT Accepted
 
 Both Mac OS and A/UX send MODE SELECT commands where the parameter list is shorter than the full page length. For example, a MODE SELECT intended for page 0x00 may send only the 4-byte header and 8-byte block descriptor without any page data, or a page may be cut short.
 
@@ -762,9 +787,9 @@ Both Mac OS and A/UX send MODE SELECT commands where the parameter list is short
 
 ---
 
-## 6. Sense Data and Error Reporting
+### 3.6 Sense Data and Error Reporting
 
-### 6.1 Per-Device Sense State
+#### 3.6.1 Per-Device Sense State
 
 Each SCSI device maintains a sense data buffer:
 
@@ -778,7 +803,7 @@ struct {
 
 The sense buffer is populated when a command terminates with CHECK CONDITION status. It is returned by the next REQUEST SENSE command and then cleared.
 
-### 6.2 Sense Keys
+#### 3.6.2 Sense Keys
 
 | Code | Name | Usage |
 |------|------|-------|
@@ -790,11 +815,11 @@ The sense buffer is populated when a command terminates with CHECK CONDITION sta
 | `0x06` | UNIT ATTENTION | Media change, power-on, or MODE SELECT from another initiator |
 | `0x07` | DATA PROTECT | Write attempt to read-only device |
 
-### 6.3 Additional Sense Codes (ASC/ASCQ)
+#### 3.6.3 Additional Sense Codes (ASC/ASCQ)
 
-The table below is the SONY families' vocabulary (§1.1): the AppleCD SC Plus,
+The table below is the SONY families' vocabulary (§3.1.1): the AppleCD SC Plus,
 a `SONY CD-ROM CDU-8002`, and the AppleCD 300i. The SCSI-2 tray drives differ
-in the two codes §1.1's family table lists — an empty bay is `3A/00` and a
+in the two codes §3.1.1's family table lists — an empty bay is `3A/00` and a
 refused eject `53/02` — and otherwise emit the same codes. The codes are the
 CDU-541 manual's (§5.4, Tables 5-48 and 5-49), reproduced by sense key. They are
 **not** the SCSI-2 set. Where the two differ the drive's own value is what a
@@ -863,7 +888,7 @@ listed for completeness; they belong to conditions this model does not simulate.
 > table was not merely inert: it is where the code's `0x3A`-on-refused-eject
 > and `0x3A`-on-empty-bay once came from.
 
-### 6.4 UNIT ATTENTION
+#### 3.6.4 UNIT ATTENTION
 
 UNIT ATTENTION is a per-initiator condition. For the SONY drives the authority
 is the Sony CDU-541 SCSI manual §4.1.3, which names exactly four causes (the
@@ -903,9 +928,9 @@ lets the *second* command after an eject succeed against an empty drive.
 
 ---
 
-## 7. Block Addressing and Disc Geometry
+### 3.7 Block Addressing and Disc Geometry
 
-### 7.1 Logical Block Addressing
+#### 3.7.1 Logical Block Addressing
 
 All disc addressing uses LBA (Logical Block Address). The first user-accessible block is LBA 0. The total number of blocks is reported by READ CAPACITY.
 
@@ -913,13 +938,13 @@ For a raw ISO 9660 image:
 - Total blocks = `image_size / block_size`
 - Last LBA = total blocks - 1
 
-### 7.2 SCSI Logical Block Size vs. Storage Physical Block Size
+#### 3.7.2 SCSI Logical Block Size vs. Storage Physical Block Size
 
 The per-device `block_size` field is a **SCSI logical block size**. It defaults to 2048 for CD-ROM and is switchable to 512 via MODE SELECT.
 
 The storage layer always operates in 512-byte physical blocks (`STORAGE_BLOCK_SIZE`). This does not change. A single 2048-byte logical read translates to four 512-byte physical reads internally. The caller computes byte offsets and byte counts as multiples of the logical block size; the storage layer requires only that these be multiples of 512 (which they always are, since 2048 = 4 x 512).
 
-### 7.3 MSF Addressing
+#### 3.7.3 MSF Addressing
 
 Some commands support MSF (Minutes:Seconds:Frames) addressing as an alternative to LBA. The MSF format encodes absolute disc position with 75 frames per second:
 
@@ -943,7 +968,7 @@ SELECT has set: with the drive in 512-byte mode, a logical address is divided
 by four before it becomes MSF (READ TOC, READ HEADER, the Sony C1h lead-out),
 while the LBA forms count the 512-byte blocks.
 
-### 7.4 Supported Block Lengths
+#### 3.7.4 Supported Block Lengths
 
 | Block Length | Description |
 |-------------|-------------|
@@ -955,7 +980,7 @@ while the LBA forms count the 512-byte blocks.
 
 The emulator implements 2048 (default) and 512 (A/UX mode). Mode 2 and raw block lengths are not implemented but could be added for audio CD or Mode 2 disc support.
 
-### 7.5 Table of Contents Generation
+#### 3.7.5 Table of Contents Generation
 
 Raw ISO images do not contain TOC metadata. The emulator synthesizes a minimal single-session, single-track data TOC:
 
@@ -968,17 +993,17 @@ If bin/cue format support is added later, the TOC would be parsed from the cue s
 
 ---
 
-## 8. CD-ROM Image Formats
+### 3.8 CD-ROM Image Formats
 
-### 8.1 Raw ISO 9660
+#### 3.8.1 Raw ISO 9660
 
 The primary supported format. A raw sector dump with 2048 bytes per sector. File extension: `.iso`. The image size must be a multiple of 512 bytes (enforced by `image_open()`; in practice all ISO images are 2048-aligned which satisfies this).
 
-### 8.2 Raw HFS
+#### 3.8.2 Raw HFS
 
 A raw HFS volume image. Identified by the Master Directory Block (MDB) signature `0x4244` at byte offset 1024. May also be a hybrid ISO 9660 + HFS disc (both signatures present).
 
-### 8.3 Image Validation
+#### 3.8.3 Image Validation
 
 `files.identify(path)` lists `cd` among the drives that take a file
 (`fits`) when it finds:
@@ -991,19 +1016,19 @@ A raw HFS volume image. Identified by the Master Directory Block (MDB) signature
 
 4. **Size range:** Typical CD-ROM images are 100 MB to 700 MB. Images outside this range produce a warning but are not rejected.
 
-### 8.4 Unsupported Disc Formats
+#### 3.8.4 Unsupported Disc Formats
 
-The real CDU-8002 does **not** support Photo CD, CD-ROM XA, multisession, or CD-i — these features arrived with the later AppleCD 300 series. The emulator does not need to handle these formats. If a future version adds format detection, images of these types should be rejected with a diagnostic message.
+The real CDU-8002 does **not** support Photo CD, CD-ROM XA, multisession, or CD-i — these features arrived with the later AppleCD 300 series. The emulator does not need to handle these formats. 
 
-### 8.5 Read-Only Enforcement
+#### 3.8.5 Read-Only Enforcement
 
 CD-ROM images are always opened read-only (`image_open_kind` with `IMAGE_KIND_CD` ignores a writable request). The storage engine creates delta and journal file paths but never writes to them. SCSI WRITE commands to the CD-ROM device return CHECK CONDITION with DATA PROTECT sense key.
 
 ---
 
-## 9. Software Compatibility
+### 3.9 Software Compatibility
 
-### 9.1 Apple CD-ROM Driver Versions
+#### 3.9.1 Apple CD-ROM Driver Versions
 
 | Version | Era | Vendor Check | Notes |
 |---------|-----|-------------|-------|
@@ -1017,9 +1042,9 @@ CD-ROM images are always opened read-only (`image_open_kind` with `IMAGE_KIND_CD
 | Apple CD/DVD Driver 1.0.1+ | Mac OS 8.5+ | INQUIRY whitelist + page 0x30 | ATAPI + SCSI |
 
 The CDU-8002 identity passes all whitelist checks across all driver versions. The
-later drives' identities are the ones their own Apple firmware reports (§1.1).
+later drives' identities are the ones their own Apple firmware reports (§3.1.1).
 
-### 9.2 Required Extension Suite
+#### 3.9.2 Required Extension Suite
 
 A complete Mac OS CD-ROM installation requires multiple cooperating extensions:
 
@@ -1031,7 +1056,7 @@ A complete Mac OS CD-ROM installation requires multiple cooperating extensions:
 
 Without Foreign File Access, only HFS-formatted CDs are readable.
 
-### 9.3 A/UX Compatibility
+#### 3.9.3 A/UX Compatibility
 
 A/UX (Apple's UNIX for 68K Macs) bypasses the Macintosh Toolbox and uses kernel-level SCSI drivers. CD-ROMs appear as block devices at `/dev/dsk/cXdYsZ`.
 
@@ -1043,7 +1068,7 @@ A/UX (Apple's UNIX for 68K Macs) bypasses the Macintosh Toolbox and uses kernel-
 
 A/UX versions 2.0 through 3.1.1 support CD-ROM. A/UX 3.0+ boots into System 7.0.1 for installation and includes a modified Apple CD-ROM driver on the boot floppy. The CD-ROM is typically at SCSI ID 3.
 
-### 9.4 CD Boot Support
+#### 3.9.4 CD Boot Support
 
 The CDU-8002 supports CD boot on 68030/68040 Macs (Quadra series, LC III, etc.). The following Macs **cannot** boot from CD: Mac Plus, SE, Classic, Mac II, IIx, IIcx, SE/30, Portable.
 
@@ -1053,11 +1078,11 @@ Requirements for a bootable CD: HFS filesystem, Apple boot driver on disc, compa
 
 ---
 
-## 10. Object-model commands
+## 4. Object-model / shell surface
 
 The CD-ROM's operations are on `files` and on the SCSI bus's device nodes:
 
-### 10.1 `files.identify(path)`
+### 4.1 `files.identify(path)`
 
 Validate a CD-ROM image file: `cd` is in its `fits` when the file looks like
 a CD-ROM image (ISO 9660, HFS, or Apple Partition Map).  It is the one
@@ -1070,28 +1095,28 @@ volume (alone or beside a partition map), so a bare HFS or partitioned image
 dropped is a hard disk.  The Images panel's CD-ROM section validates with
 `fits`.
 
-### 10.2 `machine.scsi.bus.attach_cdrom(path, id)`
+### 4.2 `machine.scsi.bus.attach_cdrom(path, id)`
 
 Attach a CD-ROM image to the SCSI bus (default SCSI ID 3; the top-level
 `machine.attach_cdrom(path)` form attaches to the machine's CD bay on
 models that have one). The image is opened read-only. A disc goes into the
-drive already at that ID and keeps its model (§1.1); a new drive there is the
+drive already at that ID and keeps its model (§3.1.1); a new drive there is the
 machine's default model.
 
-### 10.3 `machine.scsi.bus.device[id].eject()`
+### 4.3 `machine.scsi.bus.device[id].eject()`
 
 Eject the medium at the given SCSI ID. Fails if medium removal is
-prevented. Raises no UNIT ATTENTION — see §3.9. The method takes any SCSI
+prevented. Raises no UNIT ATTENTION — see §3.3.9. The method takes any SCSI
 ID, not only a CD-ROM's, so it doubles as "detach this disk"; the emptied
 device then answers NOT READY in its own vocabulary (its family's code for a
-CD-ROM, §1.1; `0x3A` for anything else).
+CD-ROM, §3.1.1; `0x3A` for anything else).
 
-### 10.4 `machine.scsi.bus.device[id].info`
+### 4.4 `machine.scsi.bus.device[id].info`
 
 Display information about the attached device: image path, filesystem
 type, image size, current block size, and SCSI ID.
 
-### 10.5 Comparison with the HD path
+### 4.5 Comparison with the HD path
 
 | Aspect | HD | CD-ROM |
 |--------|----|--------|
@@ -1104,14 +1129,29 @@ type, image size, current block size, and SCSI ID.
 
 ---
 
-## 11. Source Files
+## 5. Checkpointing
 
-| File | Contents |
-|------|----------|
-| `src/core/peripherals/scsi.h` | Public SCSI API |
-| `src/core/peripherals/scsi_internal.h` | Shared types, constants, struct definitions |
-| `src/core/peripherals/scsi.c` | NCR 5380 controller |
-| `src/core/peripherals/scsi_bus.c` | The shared bus: phase machine, target/device models, command dispatch, HD handling |
-| `src/core/peripherals/scsi_cdrom.c` | CD-ROM device: INQUIRY, MODE pages, READ TOC, sense, Apple quirks |
-| `src/core/storage/media.c` | Typed attach helper (`system_attach_scsi_cdrom`) behind `machine.scsi.bus.attach_cdrom`; the bay insert (`system_bay_insert`) behind `machine.attach_cdrom` |
-| `src/core/storage/image_kind.h` | Medium kinds, including `IMAGE_KIND_CD` (always read-only) |
+A CD-ROM's device record is part of the SCSI bus's block, which is plain
+data written whole (`scsi_checkpoint`): its sense state included, so a
+save taken between a CHECK CONDITION and the driver's REQUEST SENSE
+restores the sense. The disc is its bay's `image` object, saved and
+handed back to the slot by the description before the bus loads.
+
+## 6. Testing
+
+- `tests/unit/suites/scsi_cdrom` covers the command set, mode pages, the
+  TOC and sense.
+- `se30-cdrom`, `iici-cdrom-boot`, `iici-cd-as-hd`, `g3-cd-boot` and
+  `image-iso9660` run discs under the Mac OS drivers, A/UX and Open
+  Firmware.
+
+## 7. Known debts
+
+None recorded. The disc formats of §3.8.4 are ones the modelled drive
+does not read either.
+
+## 8. See also
+
+- [scsi.md](scsi.md): the bus, the 5380 and the hard disk.
+- [image_kind.md](../storage/image_kind.md): the CD-ROM medium kind.
+- [target-filesystems.md](../vfs/target-filesystems.md): reading ISO 9660 and HFS discs host-side.

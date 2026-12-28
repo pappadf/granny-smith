@@ -25,7 +25,30 @@ reads 0 once a disk is in place and the motor is on and up to speed.  This
 page records the model's timing choices that deliberately depart from the
 drive specification.
 
-## 1. Register windows
+## 1. Responsibilities & design
+
+The drives are modelled once, as a drive set every controller drives
+through the Sony drive protocol, and the controllers are models of their
+own beside it: the IWM and the SWIM here, the SWIM III, the New Age and the
+SWIM IOP on their own pages. A controller reaches the drives only through
+the protocol's one sense table and one strobe table, so a drive behaves
+the same behind every controller. The sections below record the model's
+choices, and above all its timing choices where they depart from the drive
+specification.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/floppy.c`, `floppy.h`, `floppy_internal.h` | `floppy_t`, the drive set: drives, media, the track cache, the mechanics, `sony_drive_sense`/`sony_drive_strobe`, the object classes, checkpoint |
+| `src/core/peripherals/floppy_gcr.c`, `floppy_geometry.h` | the GCR track encoder, the media geometry, sector read and write |
+| `src/core/storage/gcr.c` | the 6-and-2 GCR codec |
+| `src/core/peripherals/iwm.c` | `iwm_t`, the IWM and the SWIM (the IWM with the ISM beside it) |
+| `src/core/peripherals/iop_swim.c` | the IIfx's and Quadra 900's SWIM IOP (`iop_swim_attach_drives`) |
+
+## 3. Behaviour
+
+### 3.1 Register windows
 
 The controller maps nothing itself (`floppy_init` takes no memory map), and
 knows no address: it is a register port (`floppy_reg_port`, whose chip is
@@ -36,7 +59,7 @@ bus; the GLUE, MDU, V8, MCU and MEMC islands with a `BOARD_IO_REG` row on the
 same lines; the IIfx's and the Quadra 900's SWIM IOP through its bypass
 window (`iop_set_bypass_port`).
 
-## 2. select that reaches no drive
+### 3.2 select that reaches no drive
 
 A drive select (the IWM SELECT line, or the ISM's DRIVE1/DRIVE2 enables,
 through a board's drive-select line, `floppy_drive_sel_in`) can reach no drive:
@@ -47,7 +70,7 @@ one chokepoint, `floppy_cabled_drive` / `floppy_cabled_disk`
 (/DRVIN "no drive"), commands and data writes go nowhere, a data read finds
 no disk.
 
-## 3. drive that is not enabled
+### 3.3 drive that is not enabled
 
 In IWM mode a drive takes commands, and drives its sense line, only while
 its /ENBL is low (the IWM's ENABLE state bit): "For any communication with
@@ -57,7 +80,7 @@ the drive, the /ENBL line must be low" (Apple 3.5″ drive specification
 (`floppy_disk_status_at`).  In ISM mode the ISM's DRIVE1/DRIVE2 enables
 decide instead (`floppy_ism_selects`).
 
-## 4. /RESET
+### 3.4 /RESET
 
 `floppy_reset` is the board's /RESET reaching the controller (`iwm_reset`).  The IWM's
 eight state bits (CA0–CA2, LSTRB, ENABLE, SELECT, Q6, Q7 — the chip's own,
@@ -96,7 +119,7 @@ driver programmed (they reset on /RESET only).  In ISM mode the four
 address lines select one of the sixteen ISM registers directly; no IWM
 register or state line is reached.
 
-## 5. The ISM's data rate
+### 3.5 The ISM's data rate
 
 In ISM mode the read head delivers one byte into the two-byte FIFO every
 16 µs (MFM at 500 kbit/s), on a scheduler slot of its own while ACTION is
@@ -110,7 +133,7 @@ islands two CPU cycles.  Charged twelve, the pure register mounts the disk;
 the SWIM's real access time on these boards is not established.  The write shifter takes each byte as it is
 written: writes are not paced.
 
-## 6. Step settle time
+### 3.6 Step settle time
 
 After each step command the drive's `/STEP` sense line reads 0 (step in
 progress) until the head has settled; a scheduler event ends the settle
@@ -127,7 +150,7 @@ passed, and the ROM reports a seek failure. 10 µs is long enough for
 MacTest's post-step check to still see `/STEP` = 0 (a step in progress), and
 short enough to settle inside the ROM's loop at any CPI.
 
-## 7. Motor speed settle time
+### 3.7 Motor speed settle time
 
 Stepping across a speed-zone boundary on a GCR disk changes the target
 spindle speed; `/READY` is deasserted for `SPEED_SETTLE_TIME_NS` (5 ms) while
@@ -135,7 +158,7 @@ the motor reaches it — scaled from the drive's 150 ms for the same reason as
 the step settle. Motor spin-up from rest takes `MOTOR_SPINUP_TIME_NS`
 (400 ms).
 
-## 8. Inserting a disk
+### 3.8 Inserting a disk
 
 `floppy_insert` accepts only images the image layer classifies as floppy
 media — 400K and 800K GCR, 720K and 1440K MFM — and refuses anything else,
@@ -152,7 +175,7 @@ only"); the page checks the same rule first (`floppyFitRefusal`,
 `lib/media.ts`) to say why. The guest's own formats are not checked here:
 an 800K disk the SuperDrive's guest reformats as 720K MFM stays in.
 
-## 9. The format a medium carries
+### 3.9 The format a medium carries
 
 A disk image's size says what class of medium it is (double or high
 density) and the format it most likely carries, not the format it carries
@@ -170,7 +193,7 @@ framing test applies to reads and writes, not to a format); the New Age
 with Format A Track; the SWIM IOP with its block-level format, whose
 FormatsAllowed lists every format the medium can carry.
 
-## 10. Ejecting a disk
+### 3.10 Ejecting a disk
 
 Every eject ends in `floppy_drive_eject`: the IWM/SWIM eject command, the
 SWIM3, the New Age, the IIfx SWIM IOP and the bay's `eject()`
@@ -204,7 +227,7 @@ sector (`iwm_write_through`, a format) follows the same rules: the sector it
 completes may have started before the index, and it is written only when its
 header names the track and side under the head.
 
-## 11. Write protection
+### 3.11 Write protection
 
 `/WRTPRT` reads the image's writability. A disk opened read-only takes no
 writes at all: the IWM's write path (`iwm_mode_write`, `iwm.c`) drops the
@@ -214,7 +237,7 @@ opens a MOOF whose INFO chunk records write protection read-only, as the
 original disk's tab was ([image.md](../storage/image.md)); `writable=true`
 overrides it.
 
-## 12. Tracks: what the GCR read path sees
+### 3.12 Tracks: what the GCR read path sees
 
 The IWM and the SWIM in IWM mode read a disk as a stream of disk bytes. Each
 drive caches one buffer per side and track (`floppy_track_t`), built on first
@@ -272,7 +295,7 @@ base, so after one such a sector reverts to the capture's unreadable field.
 That case — all-zero data and tags written to exactly the sectors a capture
 could not read — is accepted.
 
-### 12.1 Weak bits
+#### 3.12.1 Weak bits
 
 A long run of cells with no flux transition reads differently on every
 revolution of a real drive: the read amplifier's gain climbs in the
@@ -325,7 +348,7 @@ sector-level paths — `floppy_media_read_sector()` (SWIM3, New Age) and the
 IIfx's IOP SWIM — fail a read of it (`floppy_media_block_unreadable`) rather
 than return the zeros the sector view holds. Writing it makes it readable.
 
-### 12.2 Track lengths
+#### 3.12.2 Track lengths
 
 A track's length is its buffer's (`floppy_track_len`, keyed on the buffer
 being there: `size` means nothing without one). A
@@ -343,7 +366,29 @@ nothing: it sees a built buffer as it is, and for a captured disk builds the
 track into a scratch buffer of its own (which reads the image, and so counts
 toward its activity light); a plain disk's unbuilt track reads as sync.
 
-### 12.3 Checkpoints
+### 3.13 The ISM's INDEX signal
+
+With the ISM in its mode and the motor on, the SuperDrive's sense line
+reports INDEX: a short 2 ms high spike, then a long low phase
+(`floppy_index_signal`, `FLOPPY_INDEX_ISM`). The model gives two spikes per
+revolution with 720K and 800K media, as the drive does
+([swim.md](../../../reference/hardware/swim.md), "Tachometer / INDEX
+Signal"), and one per revolution
+with 1440K media, which MacTest's HD tests require. The asymmetric duty
+cycle matters: MacTest's speed measurement counts VIA T2 overflows during
+the low phase.
+
+## 4. Object-model / shell surface
+
+- The controller is a `floppy_controller` object (on the 68k machines
+  `machine.floppy`): `type` (`iwm`, `swim`, `swim3`, `new_age`), and for
+  the IWM/SWIM its state — `sel`, `iwm_lines`, `iwm_mode`, `in_ism_mode`,
+  `ism_mode`, `ism_setup`, `ism_error`, `ism_phase`, `ism_fifo_count`.
+- Each drive is a `floppy_drive` object, `<controller>.drive[N]`: `type`,
+  `present`, `track`, `side`, `motor_on`, `format`, its `image`, the
+  `track_data` read-out, and the methods `insert` and `eject`.
+
+## 5. Checkpointing
 
 The drive set and each drive are blocks of their own. The drive set's node
 (`machine.floppy`) saves its plain data (`floppy_t`'s prefix: the
@@ -382,3 +427,22 @@ field) are in the drive's block, and the first touch after a restore
 rebuilds the saved draw — not
 the current count's, which reads of another weak track may have moved — so
 the guest reads on from the same bytes at the same `offset`.
+
+## 6. Testing
+
+- `tests/unit/suites/floppy`, `gcr` and `moof` cover the drive set, the
+  codec and the captures; `lisa_fdc` and `swim3_dbdma` the other
+  controllers over the same drives.
+- `object-floppy`, `floppy-slots`, `floppy-export`, `checkpoint-floppy-*`
+  and the `plus-moof-*` rows run them on machines; every 68k suite mounts,
+  writes and ejects floppies.
+
+## 7. Known debts
+
+None recorded.
+
+## 8. See also
+
+- [iwm-floppy.md](../../../reference/hardware/iwm-floppy.md) and [swim.md](../../../reference/hardware/swim.md) (reference): the controllers and the drive.
+- [swim3.md](swim3.md), [new_age.md](new_age.md): the sector-level controllers on the same drives.
+- [moof.md](../../../reference/formats/moof.md) (reference): the flux captures.

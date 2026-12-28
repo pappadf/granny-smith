@@ -189,7 +189,7 @@ operating mode.
 The *Guide to the Macintosh Family Hardware* (2nd ed.) states: "The ASC has
 four 512-byte buffers of its own, so computers that use it do not use system
 RAM for storing sound values." The *Macintosh Hardware Overview* describes
-"two 1-kilobyte memory arrays" — the same 2 KB viewed from the FIFO-mode
+"1 Kbyte FIFOs, one per channel" — the same 2 KB viewed from the FIFO-mode
 perspective where four physical 512-byte banks are paired into two 1 KB
 channels.
 
@@ -381,8 +381,8 @@ domain, the full 8-bit dynamic range is preserved even at quiet settings.
 
 When `ascMode = 0` the chip is quiescent: the 1986 specification calls mode 0 "Quiescent (Last
 Value Repeated)" (p. 3) — the output holds the last value — and no interrupts are generated.
-Granny Smith takes it as the power-on state; the 1986 spec gives FIFO mode as its part's
-power-up state instead (see §13.1).
+The 1986 specification gives FIFO mode, not mode 0, as its part's power-up state
+(§13.1).
 
 ### 5.2 Mode 1: FIFO (Sample Playback)
 
@@ -897,8 +897,6 @@ with different frequency patterns to encode error codes.
 
 ## 12. EASC "Batman" Initialization (Reference)
 
-(Removed: it described a later ROM's routines; the EASC's initialisation is not documented here.)
-
 ## 13. Key Behavioral Facts for Emulator Implementation
 
 This section summarizes the specific behaviors that must be correctly
@@ -910,20 +908,19 @@ The 1986 ASC spec gives a different power-up state for its (pre-production)
 part: FIFO mode (`ascMode = 1`) and, for chip version 0, `ascClockRate = 3`
 (44.1 kHz). Whether production parts follow it is not known, and it is not
 observable to the shipped ROMs: traced on the SE/30, IIci and LC II, each ROM
-writes `ascMode` and `ascClockRate` before it ever reads them. Granny Smith
-follows the table below (mode 0, clock rate 0).
+writes `ascMode` and `ascClockRate` before it ever reads them.
 
 After power-on or reset:
 
 | Register | Value | Notes |
 |---|---|---|
 | `ascVersion` | `$00` | Read-only; identifies standard ASC |
-| `ascMode` | `0` | Chip inactive until software writes `1` or `2` |
+| `ascMode` | not observable | The 1986 spec: `1` (FIFO); the shipped ROMs write it before reading it |
 | `ascChipControl` | `0` | Mono, PWM |
 | `ascFifoControl` | `0` | No clear in progress |
 | `ascFifoInt` | `0` | No pending flags |
 | `ascVolControl` | boot value | Set by `ASCInitSoundHW` before Sound Manager starts |
-| `ascClockRate` | `0` | 22.257 kHz |
+| `ascClockRate` | not observable | The 1986 spec: `3` (44.1 kHz) for chip version 0; the shipped ROMs write it before reading it |
 | `ascPlayRecA` | `0` | Play mode |
 | `ascPlayRecB` | `0` | Play mode |
 | `ascWaveOneShot` | `0` | No voices triggered |
@@ -1057,5 +1054,6 @@ all three machines.
 ## References
 
 1. Apple Computer, *Apple Sound Chip (ASC)* specification, 1986.
-2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Sound chapter.
-3. MacTest SE/30 diagnostic, as run against the chip (*observed*).
+2. Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd ed., Addison-Wesley, 1990. Ch. 13, "Sound" (the ASC's buffers and its synthesis modes).
+3. Apple Computer, *Macintosh Hardware Overview*, rev. 2.0, February 1991 (the 1 Kbyte FIFOs, wavetable mode's support and use).
+4. MacTest SE/30 diagnostic, as run against the chip (*observed*).
