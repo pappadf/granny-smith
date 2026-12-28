@@ -326,6 +326,111 @@ static const char *match_keyword(const char *q, const char *kw) {
 
 // A single literal at *p: advances *p past it, or returns VK_ERROR with *p
 // on the failing position.  Trailing whitespace is not consumed.
+// A number literal at *p (the literal parser's numeric branch): a float, or
+// an integer with its optional `:N` bytes suffix.  On success advances *p.
+static value_t parse_number(const char **p) {
+    const char *q = *p;
+    // Float requires either '.' anywhere up to the next non-numeric, or
+    // an exponent letter. Probe by scanning ahead briefly.
+    const char *scan = q;
+    if (*scan == '+' || *scan == '-')
+        scan++;
+    bool maybe_float = false;
+    if (*scan == '.' && scan[1] != '.')
+        maybe_float = true;
+    else if (scan[0] == '0' && (scan[1] == 'x' || scan[1] == 'X')) {
+        const char *r = scan + 2;
+        while (isxdigit((unsigned char)*r) || *r == '_' || *r == '.') {
+            if (*r == '.') {
+                if (r[1] != '.') // `..` (concatenation) is not a fraction
+                    maybe_float = true;
+                break;
+            }
+            r++;
+        }
+        if (!maybe_float) {
+            while (isxdigit((unsigned char)*r) || *r == '_')
+                r++;
+            if (*r == 'p' || *r == 'P')
+                maybe_float = true;
+        }
+    } else {
+        const char *r = scan;
+        while (isdigit((unsigned char)*r) || *r == '_')
+            r++;
+        if (*r == '.' && r[1] != '.') // `..` (concatenation) is not a fraction
+            maybe_float = true;
+        else if (*r == 'e' || *r == 'E')
+            maybe_float = true;
+    }
+    if (maybe_float) {
+        const char *save = *p;
+        value_t fv = parse_float_literal(p);
+        if (fv.kind == VK_FLOAT) {
+            // No :bytes suffix on floats.
+            return fv;
+        }
+        value_free(&fv);
+        *p = save;
+    }
+    // Integer.
+    const char *save = *p;
+    value_t iv = parse_integer_literal(p);
+    if (iv.kind == VK_INT || iv.kind == VK_UINT) {
+        // Optional bytes suffix: NUMBER:N → big-endian VK_BYTES of N
+        // bytes: "0xDEAD_BEEF:4" — N is the byte width, read with the
+        // same integer grammar as the value (so `:010` is ten, not an
+        // octal eight).
+        if (**p == ':') {
+            const char *after = *p + 1;
+            long long n = 0;
+            value_t nv = parse_integer_literal(&after);
+            bool have_n = !val_is_error(&nv);
+            if (have_n)
+                n = (long long)val_as_i64(&nv, NULL);
+            value_free(&nv);
+            if (have_n && n > 0 && n <= 16) {
+                // The value must fit in N bytes (a negative one as
+                // two's complement): `0x12345:1` is refused, not cut
+                // to 0x45
+                if (n < 8) {
+                    int bits = (int)n * 8;
+                    bool fits = (iv.kind == VK_INT && iv.i < 0)
+                                    ? (iv.i >> (bits - 1)) == -1
+                                    : ((iv.kind == VK_INT ? (uint64_t)iv.i : iv.u) >> bits) == 0;
+                    if (!fits) {
+                        value_free(&iv);
+                        return val_err("integer literal does not fit in %lld byte(s)", n);
+                    }
+                }
+                *p = after;
+                uint64_t u = (iv.kind == VK_INT) ? (uint64_t)iv.i : iv.u;
+                uint8_t buf[16] = {0};
+                for (int i = (int)n - 1; i >= 0; i--) {
+                    buf[i] = (uint8_t)(u & 0xFF);
+                    u >>= 8;
+                }
+                value_free(&iv);
+                return val_bytes(buf, (size_t)n);
+            }
+        }
+        return iv;
+    }
+    value_free(&iv);
+    *p = save;
+    return val_err("expected literal");
+}
+
+const char *parse_number_end(const char *p) {
+    if (!p || !(*p == '+' || *p == '-' || *p == '.' || *p == '$' || isdigit((unsigned char)*p)))
+        return p;
+    const char *q = p;
+    value_t v = parse_number(&q);
+    bool ok = !val_is_error(&v);
+    value_free(&v);
+    return ok ? q : p;
+}
+
 static value_t parse_literal(const char **p, const char *const *enum_table, size_t n_enum) {
     if (!p || !*p)
         return val_err("null parser input");
@@ -357,100 +462,9 @@ static value_t parse_literal(const char **p, const char *const *enum_table, size
         }
     }
 
-    // Try float first when the prefix matches a float pattern; otherwise
-    // try integer; otherwise identifier-as-enum.
-    bool starts_numeric = (*q == '+' || *q == '-' || *q == '.' || *q == '$' || isdigit((unsigned char)*q));
-    if (starts_numeric) {
-        // Float requires either '.' anywhere up to the next non-numeric, or
-        // an exponent letter. Probe by scanning ahead briefly.
-        const char *scan = q;
-        if (*scan == '+' || *scan == '-')
-            scan++;
-        bool maybe_float = false;
-        if (*scan == '.' && scan[1] != '.')
-            maybe_float = true;
-        else if (scan[0] == '0' && (scan[1] == 'x' || scan[1] == 'X')) {
-            const char *r = scan + 2;
-            while (isxdigit((unsigned char)*r) || *r == '_' || *r == '.') {
-                if (*r == '.') {
-                    if (r[1] != '.') // `..` (concatenation) is not a fraction
-                        maybe_float = true;
-                    break;
-                }
-                r++;
-            }
-            if (!maybe_float) {
-                while (isxdigit((unsigned char)*r) || *r == '_')
-                    r++;
-                if (*r == 'p' || *r == 'P')
-                    maybe_float = true;
-            }
-        } else {
-            const char *r = scan;
-            while (isdigit((unsigned char)*r) || *r == '_')
-                r++;
-            if (*r == '.' && r[1] != '.') // `..` (concatenation) is not a fraction
-                maybe_float = true;
-            else if (*r == 'e' || *r == 'E')
-                maybe_float = true;
-        }
-        if (maybe_float) {
-            const char *save = *p;
-            value_t fv = parse_float_literal(p);
-            if (fv.kind == VK_FLOAT) {
-                // No :bytes suffix on floats.
-                return fv;
-            }
-            value_free(&fv);
-            *p = save;
-        }
-        // Integer.
-        const char *save = *p;
-        value_t iv = parse_integer_literal(p);
-        if (iv.kind == VK_INT || iv.kind == VK_UINT) {
-            // Optional bytes suffix: NUMBER:N → big-endian VK_BYTES of N
-            // bytes: "0xDEAD_BEEF:4" — N is the byte width, read with the
-            // same integer grammar as the value (so `:010` is ten, not an
-            // octal eight).
-            if (**p == ':') {
-                const char *after = *p + 1;
-                long long n = 0;
-                value_t nv = parse_integer_literal(&after);
-                bool have_n = !val_is_error(&nv);
-                if (have_n)
-                    n = (long long)val_as_i64(&nv, NULL);
-                value_free(&nv);
-                if (have_n && n > 0 && n <= 16) {
-                    // The value must fit in N bytes (a negative one as
-                    // two's complement): `0x12345:1` is refused, not cut
-                    // to 0x45
-                    if (n < 8) {
-                        int bits = (int)n * 8;
-                        bool fits = (iv.kind == VK_INT && iv.i < 0)
-                                        ? (iv.i >> (bits - 1)) == -1
-                                        : ((iv.kind == VK_INT ? (uint64_t)iv.i : iv.u) >> bits) == 0;
-                        if (!fits) {
-                            value_free(&iv);
-                            return val_err("integer literal does not fit in %lld byte(s)", n);
-                        }
-                    }
-                    *p = after;
-                    uint64_t u = (iv.kind == VK_INT) ? (uint64_t)iv.i : iv.u;
-                    uint8_t buf[16] = {0};
-                    for (int i = (int)n - 1; i >= 0; i--) {
-                        buf[i] = (uint8_t)(u & 0xFF);
-                        u >>= 8;
-                    }
-                    value_free(&iv);
-                    return val_bytes(buf, (size_t)n);
-                }
-            }
-            return iv;
-        }
-        value_free(&iv);
-        *p = save;
-        return val_err("expected literal");
-    }
+    // A number when it starts like one; otherwise identifier-as-enum.
+    if (*q == '+' || *q == '-' || *q == '.' || *q == '$' || isdigit((unsigned char)*q))
+        return parse_number(p);
 
     // Identifier — match against enum_table if provided.
     if (isalpha((unsigned char)*q) || *q == '_') {
