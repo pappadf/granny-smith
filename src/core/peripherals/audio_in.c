@@ -920,6 +920,21 @@ void audio_in_source_meter(audio_in_source_t *a, const int16_t *stage, uint32_t 
     a->acc_peak = 0;
 }
 
+const uint32_t audio_in_adgain_x65536[16] = {
+    65536,  77890,  92572,  110022, 130762, 155410, 184706, 219523,
+    260904, 310084, 368536, 438006, 520571, 618700, 735326, 873937,
+};
+
+void audio_in_apply_gain(int16_t *stage, uint32_t nframes, uint32_t gl, uint32_t gr) {
+    if (gl == 65536 && gr == 65536)
+        return;
+    for (uint32_t i = 0; i < nframes; i++) {
+        // A gain of at most +22.5 dB keeps the int16 product inside int32
+        stage[i * 2] = audio_sat16((int32_t)(((int64_t)stage[i * 2] * gl) >> 16));
+        stage[i * 2 + 1] = audio_sat16((int32_t)(((int64_t)stage[i * 2 + 1] * gr) >> 16));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The selection and the WAV
 // ---------------------------------------------------------------------------

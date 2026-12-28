@@ -39,6 +39,7 @@
 
 #include "appletalk.h"
 #include "mace.h"
+#include "platform_hooks.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -1395,6 +1396,7 @@ static const event_decl_t pdm_amic_events[] = {
     {"scc_tx_a",  true },
     {"scc_tx_b",  true },
     {"scsi_pump", true },
+    {"sndin",     true },
     {"sndout",    true },
     {"vbl",       true },
     {NULL,        false}
@@ -1427,8 +1429,11 @@ void pdm_amic_reset(pdm_amic_t *a) {
     remove_event(a->sched, a->ev_scc_rx_a);
     remove_event(a->sched, a->ev_scc_rx_b);
     remove_event(a->sched, a->ev_sndout);
+    remove_event(a->sched, a->ev_sndin);
     remove_event(a->sched, a->ev_enet_rx);
     remove_event(a->sched, a->ev_enet_tx);
+    if (a->snd[0x11] & 0x80u)
+        platform_audio_in_state(false); // the guest's recording gate closed
     memset(a, 0, PDM_AMIC_SAVED);
     if (a->mace)
         mace_reset(a->mace); // Curio's reset pin

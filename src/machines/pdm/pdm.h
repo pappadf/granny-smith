@@ -159,6 +159,7 @@ typedef struct pdm_amic {
     uint8_t vid_test; // $50F28003
     ariel_t ariel; // the Ariel CLUT/DAC (runtime/ariel.h): sequencer, control, key, table
     uint8_t snd_out_buf; // sound-out ping-pong: next buffer to complete (0/1)
+    uint8_t snd_in_buf; // sound-in ping-pong: next buffer to fill (0/1)
     pdm_via2_t via2;
     // AWACS codec register shadows (write-only on hardware, loaded through
     // the $40/hi/lo/$C0 command-port handshake; awacs.c).  Only 0/1/2/4 are
@@ -175,7 +176,8 @@ typedef struct pdm_amic {
     // The infrastructure it reaches: the scheduler its engines run on, the
     // CPU whose external interrupt it drives, the clock its raster counts.
     struct scheduler *sched;
-    sched_event_t ev_vbl, ev_scsi_pump, ev_scc_tx_a, ev_scc_tx_b, ev_scc_rx_a, ev_scc_rx_b, ev_sndout, ev_enet_rx,
+    sched_event_t ev_vbl, ev_scsi_pump, ev_scc_tx_a, ev_scc_tx_b, ev_scc_rx_a, ev_scc_rx_b, ev_sndout, ev_sndin,
+        ev_enet_rx,
         ev_enet_tx; // its event types (scheduler handles)
     struct ppc *cpu;
     uint32_t cpu_hz;
@@ -332,12 +334,15 @@ typedef struct pdm_bart {
 
 // === The board ==============================================================
 
-// The AWACS sound engine's host side (awacs.c): the staging buffer and the
-// machine.board.amic.sound node.  Its registers are the AMIC's, which it
-// reaches through `amic` (joined by the AMIC's connect).
+// The AWACS sound engine's host side (awacs.c): the staging buffers, the
+// machine.board.amic.sound node and its audio-in source.  Its registers are
+// the AMIC's, which it reaches through `amic` (joined by the AMIC's
+// connect).
 typedef struct pdm_awacs {
-    int16_t *stage; // one half-buffer of staged stereo samples
+    int16_t *stage; // one output half-buffer of staged stereo samples
+    int16_t *in_stage; // one input half-buffer
     struct object *object; // the sound node
+    struct audio_in_source *ain; // the microphone source (machine.board.amic.sound.audioin)
     const pdm_amic_t *amic;
 } pdm_awacs_t;
 

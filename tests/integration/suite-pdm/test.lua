@@ -28,6 +28,10 @@ local run_pdm_75
 --   pdm-nubus-checkpoint  pm8100 + 24AC, ROM only: save/restore keeps the
 --                machine, the card and the picture — the guard on the
 --                checkpoint stream's BART and card-state blocks.
+--   pdm-sound-in-device  The AWACS input engine, driven as .AppleSoundInput's
+--                StartHardware programs it: the tone source lands in the
+--                +$C000 half through the codec's mux and A/D gain, the
+--                half's flag rises, the CD input reads silence.  Boot-free.
 --   pdm-cd-device  A CD-ROM plugs into the Curio bus: CD-typed, read-only,
 --                medium present, block size from the disc's own DDM.  This
 --                is what the profile's has_cdrom:true rests on.  Boot-free,
@@ -573,7 +577,72 @@ local function row_pdm_swim3_reset()
     mac.report_perf("suite-pdm/pdm-swim3-reset", machine.scheduler.instr_count)
 end
 
+-- ---- pdm-sound-in-device -----------------------------------------------------
+-- The AWACS input engine, programmed the way .AppleSoundInput's StartHardware
+-- does: codec register 0 through the command port (mux and A/D gain), the
+-- shared length (+$08/+$09) and rate (+$10), the flags cleared and both
+-- buffer interrupts enabled (+$14), then input RUN (+$11 bit 7).  The DMA
+-- window is placed at $40000.
+local function codec_write(reg, value)
+    machine.memory.poke.b(0x50F14001, (reg << 4) | ((value >> 8) & 0x0F))
+    machine.memory.poke.b(0x50F14002, value & 0xFF)
+    machine.memory.poke.b(0x50F14000, 0xC0)
+end
+local function be16s(addr)
+    local v = machine.memory.peek.w(addr)
+    return v >= 0x8000 and v - 0x10000 or v
+end
+local function row_pdm_sound_in_device()
+    machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
+    machine.scheduler.run(5000000)
+    local ain = machine.board.amic.sound.audioin
+    assert(ain.source == "none" and ain.gain == 100, "pdm audioin: wrong defaults")
+    assert(not machine.board.amic.sound.in_enabled, "pdm: sound input running out of reset")
+    ain.source = "tone"
+    machine.memory.poke.b(0x50F31000, 0x00)
+    machine.memory.poke.b(0x50F31001, 0x04) -- the window at $40000
+    codec_write(0, 0x400) -- the microphone, 0 dB on both channels
+    machine.memory.poke.b(0x50F14008, 0x04)
+    machine.memory.poke.b(0x50F14009, 0x00) -- 1024-frame halves
+    machine.memory.poke.b(0x50F14010, 0x04) -- 44 100 Hz, output stopped
+    machine.memory.poke.b(0x50F14014, 0xF0)
+    machine.memory.poke.b(0x50F14014, 0x0C)
+    machine.memory.poke.b(0x50F14011, 0x84) -- subframe 1, RUN
+    assert(machine.board.amic.sound.in_enabled and ain.listening, "pdm: input RUN not seen")
+    -- One half: 1024 frames at 44 100 Hz is 23.2 ms
+    local spent = 0
+    while (machine.memory.peek.b(0x50F14014) & 0x40) == 0 do
+        assert(spent < 20000000, "pdm: the +$C000 half never completed")
+        machine.scheduler.run(500000)
+        spent = spent + 500000
+    end
+    -- The 600 Hz sawtooth from phase 0, through 0 dB: -12000 (+-1 dither)
+    local first = be16s(0x4C000)
+    assert(math.abs(first + 12000) <= 1, F"pdm sound in: first sample ${first}, want -12000")
+    assert(math.abs(be16s(0x4C002) + 12000) <= 1, "pdm sound in: right channel")
+    assert(ain.samples >= 1024, F"pdm audioin: ${ain.samples} frames pulled")
+    -- Its DMA flag reaches the AMIC's summary ($50F2A00A bit 0)
+    assert((machine.memory.peek.b(0x50F2A00A) & 0x01) ~= 0, "pdm: the sound-in flag is not in the DMA summary")
+    -- The CD input: nothing drives it, the next half is silence
+    codec_write(0, 0x200)
+    machine.memory.poke.b(0x50F14014, 0x4C) -- ack half 0
+    spent = 0
+    while (machine.memory.peek.b(0x50F14014) & 0x80) == 0 do
+        assert(spent < 20000000, "pdm: the +$E000 half never completed")
+        machine.scheduler.run(500000)
+        spent = spent + 500000
+    end
+    local loud = 0
+    for i = 0, 63 do loud = math.max(loud, math.abs(be16s(0x4E000 + i * 4))) end
+    assert(loud == 0, F"pdm sound in: the CD input carried ${loud}")
+    machine.memory.poke.b(0x50F14011, 0x04)
+    assert(not machine.board.amic.sound.in_enabled, "pdm: input RUN did not stop")
+    mac.report_perf("suite-pdm/pdm-sound-in-device", machine.scheduler.instr_count)
+end
+
 mac.row("pdm-nubus-empty", row_pdm_nubus_empty)
+
+mac.row("pdm-sound-in-device", row_pdm_sound_in_device)
 
 mac.row("pdm-nubus-checkpoint", row_pdm_nubus_checkpoint)
 

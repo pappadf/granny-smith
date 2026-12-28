@@ -14,8 +14,8 @@ itself defines lives in
 
 | Family | Glue | Output | Input |
 |---|---|---|---|
-| TNT | Grand Central (the mac-io sound cell, `machines/ppc/macio.c`) | DBDMA channel 8 | channel 9, recording silence |
-| Beige G3 | Heathrow (Screamer; a TDA7433 after the codec, `post_gains`) | DBDMA channel 8 | its audio-in channel, recording silence |
+| TNT | Grand Central (the mac-io sound cell, `machines/ppc/macio.c`) | DBDMA channel 8 | channel 9, from the audio-in source |
+| Beige G3 | Heathrow (Screamer; a TDA7433 after the codec, `post_gains`) | DBDMA channel 8 | its audio-in channel, from the audio-in source |
 | PDM | `machines/pdm/awacs.c` (AMIC face, its own DMA) | — | — |
 
 The PDM uses only `awacs.c`; its register file and DMA are its own.
@@ -96,6 +96,18 @@ boot-long capture is not split by the first rate change. Rendering meters
 the frames pushed (`audio_meter_t`, the sound node's `frames` and `peak`);
 the meter is host-side and not checkpointed.
 
+
+### 3.5 The record path
+
+The input channel is paced by the same tick as the output (its own frame
+credit).  Its port fills whole frames from the audio-in source
+([audio_in.md](audio_in.md)): the microphone when codec register 0's mux
+(bits 11:9, one-hot) selects it (bit 10), silence on the inputs nothing
+drives; the A/D gain from register 0's nibbles (bits 7:4 left, 3:0 right,
+the ASCO ladder); 16-bit stereo in the cell's byte order (`+$40` bit 0).  A
+sub-frame tail of a descriptor reads as silence.  The channel running or
+not drives the host microphone's gate (`platform_audio_in_state`), checked
+at each tick.
 ## 4. Object-model / shell surface
 
 The cell is the `sound` child of Grand Central or Heathrow (on the beige
@@ -120,8 +132,8 @@ machine is built. The meter is host-side and not saved.
 
 ## 7. Known debts
 
-- **Recording is silence.** The input channel is paced like the output and
-  delivers zeros; there is no host microphone path on these machines.
+- Play-through (codec register 1's loopthru) does not route the input to
+  the output.
 - **One codec.** Only the codec on sub-frame 0 is modelled; commands for
   another sub-frame are logged and dropped.
 - CNTLERR and PORTCHG are never raised.

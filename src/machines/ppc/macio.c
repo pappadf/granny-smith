@@ -6,6 +6,7 @@
 
 #include "macio.h"
 
+#include "audio_in.h"
 #include "chip_classes.h"
 #include "consistency.h"
 #include "dbdma.h"
@@ -486,17 +487,32 @@ static void fdc_set_irq(void *ctx, bool level) {
 
 // --- The DAVbus sound cell ---------------------------------------------------
 
-static void sound_life_save(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_write_checkpoint_data, cp, ((macio_sound_t *)obj)->regs);
+// The block: the cell's registers, then its audio-in source's state and WAV
+static void sound_checkpoint(macio_sound_t *s, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, s->regs);
+    audio_in_source_checkpoint(s->host.ain, cp);
 }
-static void sound_life_load(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_read_checkpoint_data, cp, ((macio_sound_t *)obj)->regs);
+static void sound_load(macio_sound_t *s, checkpoint_t *cp) {
+    CP_FIELD(system_read_checkpoint_data, cp, s->regs);
+    audio_in_source_load(s->host.ain, cp);
 }
-static const object_life_t sound_life = {.save = sound_life_save, .load = sound_life_load};
+static bool sound_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {sizeof(davbus_t), audio_in_source_saved_size, sizeof(uint32_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 3);
+}
+OBJECT_LIFE_SAVE_LOAD(sound_life, macio_sound_t, sound_checkpoint, sound_load, .check = sound_life_check);
+
+// The audio input the construct makes under the sound node
+static void sound_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "audioin", &audio_in_class, NULL);
+}
 
 // The cell over its register block, paced exactly against the CPU clock, its
-// output and record channels (the record channel runs silence: davbus.c), and
-// its sound node; the chip connects it to the DBDMA engine.
+// output and record channels (the record channel fills from its audio-in
+// source: davbus.c), and its sound node; the chip connects it to the DBDMA
+// engine.
 static void *sound_build_construct(struct object *self, const void *params, config_t *cfg) {
     const macio_sound_params_t *p = params;
     macio_sound_t *s = calloc(1, sizeof *s);
@@ -523,7 +539,7 @@ static void sound_build_destroy(void *state, config_t *cfg) {
     free(s);
 }
 const object_build_ops_t macio_sound_build = {
-    .construct = sound_build_construct, .destroy = sound_build_destroy, .life = &sound_life};
+    .construct = sound_build_construct, .destroy = sound_build_destroy, .made = sound_build_made, .life = &sound_life};
 
 // --- MESH --------------------------------------------------------------------
 

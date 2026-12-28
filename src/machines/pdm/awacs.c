@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 
 // awacs.c
-// The AWACS codec and the AMIC sound engine's output datapath — the PDM
-// sound block at $50F14000.  AMIC owns everything software-visible (the
+// The AWACS codec and the AMIC sound engine's datapaths — the PDM sound
+// block at $50F14000.  AMIC owns everything software-visible (the
 // byte register file, the double-buffered DMA engine over fixed window
 // offsets, the per-half completion flags); the codec behind the command
 // port is a dumb ITT ASCO 2300-family converter whose "expanded command
@@ -11,7 +11,9 @@
 // $C0 busy handshake.  Only registers 0/1/2/4 are ever addressed: input
 // mux/gain, mutes/loopthru, headphone attenuation, speaker attenuation.
 //
-// The output engine renders each half-buffer into the shared host audio
+// The input engine fills each half-buffer from the shared audio-in source
+// (audio_in.h) when it completes, through the codec's input mux and A/D
+// gain.  The output engine renders each half-buffer into the shared host audio
 // stream at the moment it completes — the same end-of-window convention as
 // the AV Singer engine (av/singer.c), whose codec is the non-expanded face
 // of the same ASCO spec: the guest stages samples while the half "plays",
@@ -26,11 +28,13 @@
 
 #include "pdm.h"
 
+#include "audio_in.h"
 #include "audio_out.h"
 #include "awacs.h" // the shared ASCO codec semantics (core/peripherals/)
 #include "log.h"
 #include "machine_profile.h"
 #include "object.h"
+#include "platform_hooks.h"
 #include "scheduler.h"
 #include "sound_surface.h"
 #include "system.h"
@@ -45,9 +49,18 @@ LOG_CLASS(amic_sound, .role = "sound");
 // system software always programs 1024-frame halves.
 #define AWACS_MAX_FRAMES 2048u
 
-// Output half-buffer offsets inside the 256 KB-aligned DMA window.
+// Output and input half-buffer offsets inside the 256 KB-aligned DMA window.
 #define AWACS_OUT_HALF0 0x10000u
 #define AWACS_OUT_HALF1 0x12000u
+#define AWACS_IN_HALF0  0x0C000u
+#define AWACS_IN_HALF1  0x0E000u
+
+// +$11, the input control: bit 7 RUN
+#define AWACS_IN_RUN 0x80u
+// Codec register 0: the input mux (bits 11:9, one-hot: bit 9 CD audio,
+// bit 10 the PlainTalk microphone, bit 11 GeoPort telecom audio) and the
+// A/D gain nibbles (bits 7:4 left, 3:0 right)
+#define AWACS_R0_MUX_MIC 0x0400u
 
 // Codec status bytes (+$04/+$05): A/D valid with error 0; revision 2,
 // manufacturer 1.
@@ -148,6 +161,55 @@ static void pdm_awacs_out_event(void *source, uint64_t data) {
     scheduler_new_cpu_event(a->sched, a->ev_sndout, 0, 0, awacs_half_ns(a));
 }
 
+// ============================================================
+// The input datapath
+// ============================================================
+
+// Fill one completed input half-buffer: the audio-in source's samples when
+// the mux selects the microphone (nothing drives the CD and telecom inputs,
+// which read silence), the codec's A/D gain (register 0's nibbles, the
+// ASCO ladder), then 16-bit big-endian interleaved stereo into the window.
+static void awacs_fill_input(pdm_amic_t *a, uint32_t half) {
+    pdm_awacs_t *w = a->awacs;
+    if (!w->in_stage || !w->ain)
+        return;
+    uint32_t frames = awacs_frames(a);
+    uint32_t rate = awacs_rate(a);
+    uint16_t r0 = a->codec[0];
+    uint32_t gl = audio_in_adgain_x65536[(r0 >> 4) & 15u];
+    uint32_t gr = audio_in_adgain_x65536[r0 & 15u];
+    audio_in_source_pull(w->ain, w->in_stage, frames, rate);
+    if (!(r0 & AWACS_R0_MUX_MIC))
+        memset(w->in_stage, 0, (size_t)frames * 2 * sizeof(int16_t));
+    audio_in_source_tap(w->ain, w->in_stage, frames, rate, gl);
+    audio_in_apply_gain(w->in_stage, frames, gl, gr);
+    audio_in_source_meter(w->ain, w->in_stage, frames, rate);
+    uint32_t base = pdm_dma_window_base(a) + (half ? AWACS_IN_HALF1 : AWACS_IN_HALF0);
+    for (uint32_t i = 0; i < frames * 2; i++) {
+        uint8_t *host = pdm_dma_host_ptr(base + i * 2, true);
+        if (host) {
+            memory_host_written(host, 2); // DMA bytes over cached code
+            WR_BE16(host, (uint16_t)w->in_stage[i]);
+        }
+    }
+}
+
+// Sound-in half-buffer completion: fill the half that just finished
+// recording, raise its flag (+$14 bit 6 for the +$C000 half, bit 7 for
+// +$E000), flip, re-arm.
+static void pdm_awacs_in_event(void *source, uint64_t data) {
+    (void)data;
+    pdm_amic_t *a = source;
+    if (!(a->snd[0x11] & AWACS_IN_RUN))
+        return; // stopped since scheduling
+    LOG(3, "sndin half %d complete (snd14=$%02X)", a->snd_in_buf, a->snd[0x14]);
+    awacs_fill_input(a, a->snd_in_buf);
+    a->snd[0x14] |= a->snd_in_buf == 0 ? 0x40u : 0x80u;
+    a->snd_in_buf ^= 1u;
+    pdm_amic_recompute(a);
+    scheduler_new_cpu_event(a->sched, a->ev_sndin, 0, 0, awacs_half_ns(a));
+}
+
 // The combinational sound half of the AMIC DMA-flags mirror ($50F2A00A):
 // enables in bits 3:1 gate flags in bits 7:5 with a shift of 4.
 uint8_t pdm_awacs_irq_summary(const pdm_amic_t *a) {
@@ -243,6 +305,24 @@ void pdm_awacs_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         }
         break;
     }
+    case 0x11: { // input control: bit 7 = input RUN, bits 5:2 the subframe select
+        bool was_running = (a->snd[0x11] & AWACS_IN_RUN) != 0;
+        a->snd[off] = value;
+        bool running = (value & AWACS_IN_RUN) != 0;
+        if (running && !was_running) {
+            a->snd_in_buf = 0; // recording starts with the +$C000 half
+            LOG(2, "sndin run: %u frames/half at %u Hz (codec reg 0 $%03X)", awacs_frames(a), awacs_rate(a),
+                a->codec[0]);
+            remove_event(a->sched, a->ev_sndin);
+            scheduler_new_cpu_event(a->sched, a->ev_sndin, 0, 0, awacs_half_ns(a));
+        } else if (!running && was_running) {
+            remove_event(a->sched, a->ev_sndin);
+        }
+        // The host microphone follows the guest's recording gate
+        if (running != was_running)
+            platform_audio_in_state(running);
+        break;
+    }
     case 0x14: // in/out DMA status: flag bits (high nibble) are W1C, never
     case 0x18: // read-to-clear (the handlers ack by RMW-ing the register)
         a->snd[off] = (uint8_t)((a->snd[off] & 0xF0u & ~(value & 0xF0u)) | (value & 0x0Fu));
@@ -264,9 +344,7 @@ void pdm_awacs_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
 // scale, derived from the codec's attenuation index
 // (sound_volume_from_atten).
 //
-// in_enabled reports false because the AWACS input path is not modelled --
-// not because the hardware lacks one.  The register map has an input
-// sub-frame field, and a Power Mac has a Sound In jack.
+// in_enabled is the input engine's RUN (+$11 bit 7).
 
 // The surface's context is the sound engine's host side; its registers are
 // the AMIC's (joined in the AMIC's connect).
@@ -300,8 +378,8 @@ static bool pdm_snd_out_enabled(void *ctx) {
 }
 
 static bool pdm_snd_in_enabled(void *ctx) {
-    (void)ctx;
-    return false; // AWACS sound input is not modelled yet
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
+    return a && (a->snd[0x11] & AWACS_IN_RUN) != 0;
 }
 
 static uint64_t pdm_snd_frames(void *ctx) {
@@ -325,10 +403,22 @@ static uint64_t pdm_snd_overruns(void *ctx) {
 
 void pdm_awacs_register_events(pdm_amic_t *a) {
     a->ev_sndout = scheduler_new_event_type(a->sched, a, "sndout", pdm_awacs_out_event);
+    a->ev_sndin = scheduler_new_event_type(a->sched, a, "sndin", pdm_awacs_in_event);
 }
 
-// Built by the engine (machine_build.h): the staging buffer and the sound
-// node, whose surface reads the AMIC's registers.
+// What the audio-in source asks of the codec: the engine's rate (both
+// directions share it) and the input gate
+static uint32_t awacs_codec_rate(void *ctx) {
+    const pdm_awacs_t *w = ctx;
+    return w->amic ? awacs_rate(w->amic) : 22050u;
+}
+static bool awacs_listening(void *ctx) {
+    const pdm_awacs_t *w = ctx;
+    return w->amic && (w->amic->snd[0x11] & AWACS_IN_RUN) != 0;
+}
+
+// Built by the engine (machine_build.h): the staging buffers, the sound
+// node, whose surface reads the AMIC's registers, and its audio-in source.
 static void *awacs_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     (void)cfg;
@@ -336,8 +426,9 @@ static void *awacs_build_construct(struct object *self, const void *params, conf
     if (!w)
         return NULL;
     w->stage = calloc(AWACS_MAX_FRAMES, 2 * sizeof(int16_t));
-    if (!w->stage)
-        LOG(0, "Error: out of memory allocating the AWACS staging buffer; this machine plays no sound");
+    w->in_stage = calloc(AWACS_MAX_FRAMES, 2 * sizeof(int16_t));
+    if (!w->stage || !w->in_stage)
+        LOG(0, "Error: out of memory allocating the AWACS staging buffers; this machine has no sound");
     // The shared host stream + capture sink, stereo (re-opened at the
     // programmed rate by audio_out_ensure_rate; 44 100 is only the opening)
     audio_out_open(44100, 2);
@@ -353,14 +444,38 @@ static void *awacs_build_construct(struct object *self, const void *params, conf
         .ctx = w,
     };
     w->object = sound_object_new_as(self, &surface, "amic_sound");
+    const audio_in_codec_t codec = {.rate = awacs_codec_rate, .listening = awacs_listening, .ctx = w};
+    w->ain = audio_in_source_new(w->object, &codec);
     return w;
 }
 static void awacs_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     pdm_awacs_t *w = state;
+    audio_in_source_delete(w->ain); // its nodes first, then the sound node's
     if (w->object)
         sound_object_delete(w->object); // the sound node with its surface copy and detail child
     free(w->stage);
+    free(w->in_stage);
     free(w);
 }
-const object_build_ops_t pdm_awacs_build_ops = {.construct = awacs_build_construct, .destroy = awacs_build_destroy};
+// Its block: the audio-in source's state and loaded WAV (the registers are
+// the AMIC's block)
+static void awacs_checkpoint(pdm_awacs_t *w, checkpoint_t *cp) {
+    audio_in_source_checkpoint(w->ain, cp);
+}
+static void awacs_load(pdm_awacs_t *w, checkpoint_t *cp) {
+    audio_in_source_load(w->ain, cp);
+}
+static bool awacs_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {audio_in_source_saved_size, sizeof(uint32_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
+}
+OBJECT_LIFE_SAVE_LOAD(awacs_life, pdm_awacs_t, awacs_checkpoint, awacs_load, .check = awacs_life_check);
+// The audio input the construct makes under the sound node
+static void awacs_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "audioin", &audio_in_class, NULL);
+}
+const object_build_ops_t pdm_awacs_build_ops = {
+    .construct = awacs_build_construct, .destroy = awacs_build_destroy, .made = awacs_build_made, .life = &awacs_life};

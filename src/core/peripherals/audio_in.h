@@ -107,6 +107,12 @@ void audio_in_source_tap(audio_in_source_t *src, const int16_t *stage, uint32_t 
 // The level meter, on the samples the DMA deposits (after the codec's gain).
 void audio_in_source_meter(audio_in_source_t *src, const int16_t *stage, uint32_t nframes, uint32_t rate);
 
+// The A/D gain ladder of the ASCO-family codecs (the AV Singer, the PDM
+// AWACS): sixteen 1.5 dB steps upwards, 0 dB to +22.5 dB, x65536.
+extern const uint32_t audio_in_adgain_x65536[16];
+// Apply a left/right A/D gain (x65536) to `nframes` stereo frames, saturating.
+void audio_in_apply_gain(int16_t *stage, uint32_t nframes, uint32_t gl_x65536, uint32_t gr_x65536);
+
 // Save / restore: the source's state and the loaded WAV.  The record sizes a
 // codec's check lists: the state, then the WAV blob's length word.
 void audio_in_source_checkpoint(const audio_in_source_t *src, struct checkpoint *cp);

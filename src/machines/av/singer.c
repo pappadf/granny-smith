@@ -96,15 +96,6 @@ static uint32_t singer_size(av_singer_t *s) {
 // The frame engine
 // ============================================================
 
-// A/D gain ladder (singerCtl bits 12-19): the same 1.5 dB
-// steps upwards, 0 dB to +22.5 dB.  The driver's `singerCtlInit` selects
-// +7.5 dB on both channels, and the speech front end's AGC drives this
-// field, so an unmodelled A/D gain leaves every recorded level wrong.
-static const uint32_t singer_adgain_x65536[16] = {
-    65536,  77890,  92572,  110022, 130762, 155410, 184706, 219523,
-    260904, 310084, 368536, 438006, 520571, 618700, 735326, 873937,
-};
-
 // Stage the guest's output half-buffer with singerCtl attenuation/mute
 // applied — the capture sink then records exactly what the codec drives.
 static void singer_stage_output(av_singer_t *s, uint32_t base, uint32_t nframes) {
@@ -140,21 +131,17 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
         return; // never DMA into ROM/NuBus space
     audio_in_source_pull(s->ain, s->stage, nframes, singer_rate(s));
     // The codec's A/D gain sits ahead of the converter, so it scales what
-    // the DMA deposits (singerCtl bits 12-19).  Read it BEFORE the source
+    // the DMA deposits (singerCtl bits 12-19, the ASCO ladder: the driver's
+    // singerCtlInit selects +7.5 dB on both channels, and the speech front
+    // end's AGC drives the field).  Read it BEFORE the source
     // taps: they report on the pre-gain signal, and the advisory needs the
     // ladder setting to predict clipping at the converter.
     uint32_t ctl = av_psc_snd_read32(s->psc, 0x04); // singerCtl
-    uint32_t agl = singer_adgain_x65536[(ctl >> 16) & 15]; // pLeftGain
-    uint32_t agr = singer_adgain_x65536[(ctl >> 12) & 15]; // pRightGain
+    uint32_t agl = audio_in_adgain_x65536[(ctl >> 16) & 15]; // pLeftGain
+    uint32_t agr = audio_in_adgain_x65536[(ctl >> 12) & 15]; // pRightGain
     audio_in_source_tap(s->ain, s->stage, nframes, singer_rate(s), agl);
 
-    if (agl != 65536 || agr != 65536) {
-        for (uint32_t i = 0; i < nframes; i++) {
-            // A gain of at most +22.5 dB keeps the int16 product inside int32
-            s->stage[i * 2] = audio_sat16((int32_t)(((int64_t)s->stage[i * 2] * agl) >> 16));
-            s->stage[i * 2 + 1] = audio_sat16((int32_t)(((int64_t)s->stage[i * 2 + 1] * agr) >> 16));
-        }
-    }
+    audio_in_apply_gain(s->stage, nframes, agl, agr);
     if (base != s->dbg_in_base || nframes != s->dbg_in_frames || singer_rate(s) != s->dbg_in_rate ||
         ctl != s->dbg_in_ctl) {
         s->dbg_in_base = base;

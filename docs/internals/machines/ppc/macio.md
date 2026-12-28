@@ -129,8 +129,9 @@ tops the ring up past what the chip consumes.
 
 `macio_sound_t` connects the DAVbus codec model
 ([davbus.md](../../core/peripherals/davbus.md)) to its output and input
-channels (8/9 on Grand Central). The input channel records silence at the
-codec rate: Mac OS 8.6 and 9 stop recording at startup and poll the
+channels (8/9 on Grand Central). The input channel records the audio-in
+source at the codec rate (davbus.md); the source's state is in the cell's
+block. Mac OS 8.6 and 9 stop recording at startup and poll the
 channel's status until it reaches STOP. The AWACS face's codec status word
 reports revision 2 (`davbus.c`); Mac OS 9's input driver declines a
 revision 0 part.

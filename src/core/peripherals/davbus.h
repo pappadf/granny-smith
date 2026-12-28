@@ -65,9 +65,13 @@ typedef struct davbus_host {
     struct dbdma *dbdma;
     int out_chan; // the output DBDMA channel (8 on both controllers)
     // The input channel (9), when the family attaches it: the codec's
-    // record path delivering silence at the frame rate (no host input).
+    // record path at the frame rate, its samples from the audio-in source
+    // (machine...sound.audioin) through the codec's input mux and A/D gain.
     bool input;
     int in_chan;
+    struct audio_in_source *ain;
+    int16_t *in_stage; // one chunk of input frames
+    bool in_live; // the record channel ran at the last tick (the host microphone's gate)
     uint32_t cpu_hz; // scheduler cycle rate the pacing is exact against
     bool screamer; // Screamer codec (revision 3) instead of AWACS
     // A stage after the codec on the way to the speaker, when the family has
