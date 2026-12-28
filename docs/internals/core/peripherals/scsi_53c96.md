@@ -91,8 +91,8 @@ pseudo-DMA aperture a `BOARD_IO_DACK` row, whose /DACK cycles are the port's
 
 ## Behaviours the Mac software pins
 
-Four subtleties, each unit-pinned in `tests/unit/suites/scsi96/` and
-found the hard way during the System 7.1 HD-boot bring-up:
+Four subtleties, each unit-pinned in `tests/unit/suites/scsi96/`, that the
+System 7.1 hard-disk boot depends on:
 
 1. **Odd-length FIFO residual.** The chip reserves the trailing byte of
    an odd transfer in its FIFO: the completion interrupt fires when the

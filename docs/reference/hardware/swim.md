@@ -663,7 +663,6 @@ field including both CRC bytes, the bit is **0 when the CRC register went to zer
 Register $7: "DATA BIT 1 = 0 CRC ZERO — Indicates that the CRC Register became all
 zeroes when the second CRC byte passed through the register."
 
-An earlier revision of this document stated the opposite polarity in four places.
 It is an *error* bit: set means error. Apple's own sample code (SWIM User's
 Reference, "Read MFM Address Field") confirms it —
 `AND #%00000010` / `BNE CRCError`.
@@ -1039,13 +1038,9 @@ depending on the address set by CA0/CA1/CA2/SEL.
 The 4-bit drive register address is the CA lines plus SEL, keyed as
 **`SEL<<3 | CA2<<2 | CA1<<1 | CA0`**.
 
-> **Corrected 2026-09-11.** An earlier revision of this table
-> numbered its "Addr" column in the reverse bit order and, decoded that way, put
-> mfmDrv where /TKO belongs, omitted /TKO and TACH entirely, and listed /WRTPRT
-> twice. It is the most consulted table in this document, and "fixing" the code
-> to match it would have broken every SE/30 boot. The key column below is
-> written out explicitly so the ordering cannot be misread again, and matches
-> `floppy_disk_status` (`floppy.c`) and Apple's canonical Sony table.
+The key column below is written out explicitly (`SEL<<3 | CA2<<2 | CA1<<1 |
+CA0`), so the bit order cannot be misread; it matches Apple's canonical Sony
+table.
 
 ### Sense Registers (Read)
 

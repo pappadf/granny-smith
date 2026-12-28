@@ -60,10 +60,10 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
   driverless whatever its DDM and driver partitions say, and its one
   `Apple_HFS` partition is wrapped. A bare HFS disc is a bare volume
   already. Row `iici-cd-as-hd` boots a IIci from the MacTest Pro 68k disc
-  attached as its SCSI hard disk (decision 30 of the 2026-12-24 review).
+  attached as its SCSI hard disk.
 
 It is called on the SCSI hard-disk attach path (`system_media_open` in
-`system.c`), and by `files.identify` on its own private copy of the image (to
+`media.c`), and by `files.identify` on its own private copy of the image (to
 number the volumes as an attached machine would see them):
 
 - **CD-ROM attaches are not wrapped.** The Apple CD-ROM driver reads bare HFS

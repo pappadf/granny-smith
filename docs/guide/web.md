@@ -88,15 +88,11 @@ before a page with a live machine unloads. Calling into the core from the main t
 races the worker for scheduler, machine and device state, uses WasmFS/OPFS
 handles from a thread that did not open them, and can deadlock or stall on
 the runtime's mutexes. So every JS→C request goes through the mailbox, and
-the Makefile no longer exports `ccall`/`cwrap`.
+the Makefile does not export `ccall`/`cwrap`.
 
-The rule was learned the hard way (a regression, 2026-05-02):
-`Module.ccall('em_gs_eval', ...)` carried the typed object-model bridge
-(`gsEval` / `gsInspect`) and ran `shell_dispatch()` on the main thread.
-E2E tests saving and loading checkpoints through `gsEval` saw 60–90 s per
-call, a post-load `run` that did not advance the emulator, and "browser
-closed" crashes; `pthread_self()` probed inside `shell_poll` and inside
-`em_gs_eval` showed two different threads.
+A direct call into the emulator would run on the browser's main thread, not
+the worker's: a checkpoint save or load made that way takes 60–90 s, leaves
+the emulator not advancing after the load, and can crash the browser.
 
 Every JS→C request is a `REQ_EVAL` record (`object_eval`) carrying an id.
 Introspection rides on `<path>.meta.*`; free-form shell lines and tab

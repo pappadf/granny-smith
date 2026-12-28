@@ -25,7 +25,7 @@ details (SCC quadrature encoding, VIA signals, connector pinout), see
 12. [Click Mechanism: PostEvent and Applications](#12-click-mechanism-postevent-and-applications)
 13. [Mac Plus: MBTicks Hack and Quadrature Mouse](#13-mac-plus-mbticks-hack-and-quadrature-mouse)
 14. [Granny Smith emulator internals](#14-granny-smith-emulator-internals)
-15. [Dead Ends and Debunked Claims](#15-dead-ends-and-debunked-claims)
+15. [Approaches that do not work](#15-approaches-that-do-not-work)
 16. [End-to-End Timing](#16-end-to-end-timing)
 17. [Quick Reference for Test Authors](#17-quick-reference-for-test-authors)
 
@@ -526,30 +526,6 @@ things can still change the globals, and both are the guest's doing:
   the cursor up (at the desktop, or at the question-mark screen of a machine
   with no disk), as the integration tests do.
 
-### The MTemp guard (removed)
-
-An earlier analysis saw MTemp jump after a global move and blamed **phantom
-ADB data**: the mouse handler re-reading stale keyboard bytes (`$3C $FF`) left
-in the shared response buffer at `ADBBase+$164`/`$165`.  To hide it, a 1 kHz
-scheduler event re-pinned MTemp, RawMouse and Mouse to the last global target
-until the next move in another mode.
-
-A later measurement over every integration test that uses `"global"` found
-that every correction the guard made was the ROM's boot-time cursor
-initialisation, never a phantom delta.  Two departures of the ADB mouse from
-real hardware were then corrected (§10): a held button made the mouse answer
-every poll, and an aborted Talk R3 made it answer one it should have left
-unanswered.  With those in place the guard was removed, and every integration
-test that positions the mouse with `"global"` passes without it; none needed
-it to hold a position.  What moved were timing-phase goldens only (a sound
-capture window, a demo frame, a blink phase): fewer ADB transactions and no
-1 ms event shift exactly when the guest runs what.  The guard was itself a
-source of wrong behaviour: its writes landed in RAM that MacTest's
-destructive RAM test was verifying, so `se30-mactest` and `iicx-mactest` had
-to switch it off first.
-
----
-
 ## 10. ADB Mouse Reporting
 
 A real ADB mouse answers Talk Register 0 only when it has new data: motion
@@ -594,15 +570,6 @@ drive the bus, and the host's poll times out.  `adb.c` models exactly that:
 
 The mouse is `machine.input.mouse` (`src/core/host_mouse.c`); the sections below
 name its members by their short form, `mouse.<member>`.
-
-> **Rewritten 2026-09-21.** This section documented `set-mouse` and
-> `mouse-button`, which **do not exist** — no such commands are registered
-> anywhere in `src/core/shell/`. They were replaced by the object model, and
-> the doc was never updated; the names survive only in stale comments. The
-> `--global`/`--hw` flags map to the `mode` argument below, and a fourth mode,
-> `aux`, was missing from this document entirely. The retired vocabulary still
-> appears in the *analysis* sections above, which are kept as written because
-> they are a record of how the behaviour was measured.
 
 ### `mouse.pending`
 
@@ -653,56 +620,6 @@ distinction to make. `mouse.move` refuses `"global"` there: the COPS takes
 only deltas, and placing the cursor is the command line's `gs.lisa.mouse_to`
 ([lua.md](../lua/lua.md)), which reads where the running system keeps its
 cursor and moves by deltas until it arrives.
-
-### post-event (retired)
-
-> **Retired with the object-model rewrite.** `post-event` was a legacy shell
-> command, removed in the same sweep as `set-mouse`/`mouse-button`; it is not
-> registered anywhere in `src/core/shell/` or the object tree. What follows is
-> the behaviour it had.
-
-```
-post-event <what> <message>
-```
-
-Directly injects a Mac OS event into the Event Manager queue.  Finds a free
-`EvQEl` slot in the pre-allocated pool and links it at the tail of
-`EvQHdr` (`$014A`).  Event `where` field is filled from the current Mouse
-global.
-
-Usage example: `post-event 7 1` posts a `diskEvt` (event code 7) with
-message 1 (drive number), used when the .Sony VBL task has stopped polling
-CSTIN.
-
-### mac-state (retired)
-
-> **Retired with the object-model rewrite.** `mac-state` was a legacy shell
-> command, removed in the same sweep; read the globals instead with
-> `machine.debug.mac.globals.read` (e.g. `machine.debug.mac.globals.read("Mouse")`).
-
-```
-mac-state
-```
-
-Prints current Mouse, MTemp, MBState, CrsrNew, CrsrCouple, and Ticks.
-
-Example output:
-```
-Mouse:   pos=(185,370)  button=UP  MBState=$80
-Cursor:  MTemp=(185,370)  CrsrNew=$00  CrsrCouple=$FF
-Ticks:   17077
-```
-
-Note: `mac-state` prints `pos=(v, h)` = `pos=(Y, X)`.
-
-### parse_mode_flag (retired)
-
-A helper that scanned all argv positions for `--global`/`--hw`, removing the
-flag and shifting remaining args.  It existed for the retired shell commands
-and was removed with them; the object-model `mouse.move` / `mouse.click`
-methods take the mode as a typed argument instead.
-
----
 
 ## 12. Click Mechanism: PostEvent and Applications
 
@@ -764,8 +681,8 @@ Each `EvQEl` is 22 bytes:
 | +20 | 2 | evtQModifiers | Modifier key state |
 
 The Event Manager pre-allocates a fixed pool (typically `evtBufCnt` entries,
-default 20).  The `post-event` debugger command scans this pool for a free
-slot (`qType == 0`) and links it at the tail of EvQHdr.
+default 20).  Posting an event takes a free slot (`qType == 0`) from this
+pool and links it at the tail of EvQHdr.
 
 ---
 
@@ -884,7 +801,7 @@ overwritten.
 
 ---
 
-## 15. Dead Ends and Debunked Claims
+## 15. Approaches that do not work
 
 ### WRONG: "ROM handler maintains a private position accumulator"
 
@@ -905,11 +822,6 @@ unnecessary.
 at JCrsrTask does implement MickeyBytes-based acceleration.  But the SE/30's
 interrupt-time handler does not reference CrsrThresh.
 
-### WRONG: "PostEvent can't be called from the emulator"
-
-The `post-event` debugger command successfully constructs event records and
-links them into the EvQHdr queue via direct memory manipulation.
-
 ### Failed approaches (for button simulation)
 
 | Approach | Why it fails |
@@ -918,9 +830,8 @@ links them into the EvQHdr queue via direct memory manipulation.
 | jGNEFilter (GetNextEvent filter) | Drag loops never call GetNextEvent |
 | Journaling mechanism | Broken under System 7 -- `journalRef` cleared within seconds |
 
-These dead ends consumed months during MiniVNC's development before the
-MBTicks solution was found.  On ADB-era Macs, direct MBState writes combined
-with PostEvent (via ADB handler or `post-event`) are the correct approach.
+On ADB-era Macs, direct MBState writes combined with PostEvent (via the ADB
+handler) are the approach that works.
 
 ---
 
@@ -997,10 +908,7 @@ The globals read back one at a time: `Mouse`, `MTemp`, `MBState`, `CrsrNew`,
 
 ### Post a synthetic Mac OS event
 
-There is no command for it: `post-event` was retired (§11) and is not
-registered.  Drive the input devices instead (`machine.input.mouse`,
+There is no command for it.  Drive the input devices instead (`machine.input.mouse`,
 `machine.input.keyboard`), which reach the ROM's own event posting.  (The
 event codes, for reading a trace: 1=mouseDown, 2=mouseUp, 3=keyDown,
-7=diskEvt.)  This mattered when the
-ROM's normal event-posting path is broken (e.g., .Sony VBL task stopped
-polling).
+7=diskEvt.)

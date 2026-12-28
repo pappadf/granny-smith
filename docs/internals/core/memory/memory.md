@@ -353,9 +353,8 @@ to physical addresses. The page table serves as the translation layer:
 
 - When the guest OS writes to MMU registers via `PMOVE` or executes `PFLUSH`,
   the emulator **invalidates** the affected SoA entries. It does **not** rebuild
-  them: an earlier design walked the guest's tables eagerly on every
-  invalidation and that loop alone cost **37% of an SE/30 boot**
-  (`docs/notes/2026-06-23-mmu-tlb-invalidate-perf.md`). Entries are refilled lazily, one
+  them: walking the guest's tables eagerly on every invalidation would cost
+  about **37% of an SE/30 boot**. Entries are refilled lazily, one
   page per fault. The invalidation zeroes only the entries populated since the
   last one: the memory map, which owns the SoA arrays, keeps that list
   (`tlb_track_page`, `memory_soa_invalidate`), growing it on demand and

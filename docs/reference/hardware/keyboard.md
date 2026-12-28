@@ -78,9 +78,7 @@ machine implements as hardware deltas.
 `raw(byte)` is the exception and deliberately not portable: it hands one byte
 to the machine's own keyboard encoding, direction bit and all, for rows that
 are testing a keyboard wire rather than pressing a key. Only the Lisa
-implements it. Until 2026-09-21 this lived on `press`, so
-`keyboard.press 0xC8` meant an ADB keycode on a Mac and a COPS wire byte on a
-Lisa.
+implements it.
 
 `type(text)` walks a US-layout ASCII→keycode table
 (`host_keymap_ascii_to_adb()`, the same table), holding Shift for the characters that need it;
@@ -490,10 +488,8 @@ the protocol that can distinguish them.  On release the Shift byte becomes
 `$F1` by the ordinary bit-7 rule — *inferred*, since the Guide specifies only
 the key-down direction.
 
-Before 2026-09-21 this table (and the code) omitted all four, and marked
-Keypad Clear as needing no prefix at all — so Clear typed `X`, and `+ * / =`
-arrived as Left, Right, Up and Down.  See §7.1, which had the rule right all
-along:
+Without the prefix, Clear would type `X`, and `+ * / =` would arrive as
+Left, Right, Up and Down (§7.1):
 
 | Key          | ADB Virtual | Raw Down         | Raw Up           | Shared With |
 | ------------ | ----------- | ---------------- | ---------------- | ----------- |
