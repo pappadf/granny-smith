@@ -1095,3 +1095,56 @@ tag's parameter byte and answers nothing; the command runs untagged.
 | `0x2F` |   10    | VERIFY(10)                                |
 | `0xA8` |   12    | READ(12) (optional)                       |
 | `0xAA` |   12    | WRITE(12) (optional)                      |
+
+## 9. The NCR 5380 model
+
+The chip is [ncr-5380.md](../../../reference/hardware/scsi/ncr-5380.md); this
+section is how `scsi.c` models it.
+
+### 9.1 Registers and phases
+
+Register codes (`scsi_internal.h`): `CDR=0`, `ODR=0`, `ICR=1`, `MR=2`,
+`TCR=3`, `CSR=4`, `SER=4`, `BSR=5`, `DMA=5` (Start DMA Send), `IDR=6`,
+`TDMA=6` (Start DMA Target Receive), `IDMA=7` (Start DMA Initiator Receive),
+`RESET=7` (Reset Parity/Interrupt).
+
+The bus phase is an explicit `scsi_phase_t` (`scsi_bus_free`,
+`scsi_arbitration`, `scsi_selection`, `scsi_command`, `scsi_data_in`,
+`scsi_data_out`, `scsi_status`, `scsi_message_in`, `scsi_message_out`); CSR
+is updated whenever it changes, by the `phase_*()` helpers. The falling edge
+of ACK advances the phase (command → data, data_in → status on exhaustion,
+status → message_in, message_in → bus_free): `write_icr`,
+`bits_cleared & ICR_ACK`. PM is recomputed on every BSR read
+(`scsi_phase_match()`), and `write_mr` asserts `BSR_DR` only when the phase
+matches. Arbitration always wins and captures ODR's host ID; a selection
+with no arbitration (`write_icr`'s "BSY cleared during selection" branch)
+takes host ID 7.
+
+### 9.2 DMA arming and the primer
+
+`dma_write_armed` (cleared on the `MR.DMA` rising edge, set on a Start DMA
+Send write) drops ODR-alias writes that arrive before Start DMA Send. After
+it, a byte moves only when the target asserts REQ, which is what makes the
+A/UX primer write vanish (ncr-5380.md §3.8). With `MR.DMA=0`, ODR-alias
+writes during `command`/`data_out` are consumed unconditionally, the host's
+ICR.ACK handshake gating each byte.
+
+### 9.3 Interrupts
+
+One helper, `scsi_update_irq()`, recomputes the aggregate condition and
+drives the IRQ pin into the host's glue. Three of the manual's six sources
+are raised: phase mismatch, end of DMA, and bus reset (`rst_irq`, outside the
+`MR` test). Selection/reselection is not (no target here disconnects: every
+command completes inline, and no guest grants disconnection), nor parity
+(the bus carries none) nor loss of BSY (no guest sets `MR.MONITOR BUSY`).
+Reading Reset Parity/Interrupt also clears `end_of_dma` and `rst_irq`.
+`phase_data_in()` and `phase_data_out()` do not call `scsi_update_irq` at the
+first REQ, deferring the phase-mismatch interrupt until the host notices on
+its own.
+
+### 9.4 Reset
+
+`scsi_reset()` clears all the chip's state (registers, buffer, EOP flag,
+CDR pipeline), re-asserts `BSR.INT`, and calls `scsi_update_irq` and
+`scsi_update_drq` so the host's glue sees the edges.
+
