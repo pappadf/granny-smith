@@ -86,7 +86,7 @@
 .equ vpBaseOffset,    0               | long: page-0 offset from FB base
 .equ vpRowBytes,      4               | word
 .equ vpBounds,        6               | 4 words: t/l/b/r
-.equ vpVersion,       14              | word: 1
+.equ vpVersion,       14              | word: 0 (the screen PixMap's pmVersion)
 .equ vpPackType,      16              | word: 0
 .equ vpPackSize,      18              | long: 0
 .equ vpHRes,          22              | long: Fixed dpi
@@ -312,4 +312,5 @@
 .equ pvPage,          36+768+768+270  | word: currently displayed page (0-based).
                                         | Only ever non-zero on a personality
                                         | declaring GS_NPAGES > 1 (SE/30).
-.equ pvSize,          36+768+768+272
+.equ pvFbOffs,        36+768+768+272  | long: current-mode vpBaseOffset (record)
+.equ pvSize,          36+768+768+276
