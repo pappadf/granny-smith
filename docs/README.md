@@ -93,6 +93,9 @@ omitted when there is nothing to cite); R6 does not apply.
   with it attach as they are, the format is named after that emulator (the
   LisaEm ProFile image is the case today). Say that compatibility is the only <!-- lint-allow: LisaEm -->
   reason it is named, and mark each line with a `lint-allow` annotation.
+  *Exception — codecs:* a codec page may name, in one sentence marked
+  `lint-allow`, the program a format comes from (ZMBV and DOSBox are the <!-- lint-allow: DOSBox -->
+  case today), but never points into that program's source tree.
 - **R2 — Never name or reference leaked Apple source code.** It may inform <!-- lint-allow: leaked -->
   reverse engineering, but a doc must never point a reader at it, quote it,
   or use its internal identifiers as citations. Cite observable evidence:

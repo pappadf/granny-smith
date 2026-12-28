@@ -59,6 +59,7 @@ DENYLIST = [
     ("QEMU", r"QEMU"),
     ("PearPC", r"PearPC"),
     ("LisaEm", r"LisaEm"),
+    ("DOSBox", r"DOSBox"),
     ("PCE", r"PCE"),
     ("other emulator", r"other\semulators?"),
     ("leaked", r"leaked"),

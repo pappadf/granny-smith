@@ -186,7 +186,7 @@ Three codecs are not byte streams of the `codec_id_t` kind, and have APIs
 of their own beside `codec.h`:
 
 - **ZMBV** ([`codec_zmbv.h`](../../../src/codec/include/codec_zmbv.h)),
-  the DOSBox capture video codec, frame by frame: an encoder
+  the screen-capture video codec, frame by frame: an encoder
   (`codec_zmbv_enc_*`) and a decoder (`codec_zmbv_dec_*`) for 8 bpp
   palettised, 15, 16 and 32 bpp (§3).
 - **FLAC** ([`codec_flac.h`](../../../src/codec/include/codec_flac.h)),
@@ -204,10 +204,10 @@ of their own beside `codec.h`:
 
 ZMBV and FLAC are for the screen recorder's lossless Matroska files
 ([../core/record/record.md](../core/record/record.md)) and the tools that
-read them back. ZMBV is named after DOSBox, the program that defined it,
-only because the format is that program's: the files are written so that
-existing players (FFmpeg and what is built on it) read them as they are,
-and nothing else is taken from it.
+read them back.
+ZMBV is the capture codec of DOSBox, which is named only because the format is that program's own. <!-- lint-allow: DOSBox -->
+The files are written so that existing players (FFmpeg and what is built
+on it) read them as they are.
 
 ## 2. Key types & files
 
@@ -254,8 +254,9 @@ and nothing else is taken from it.
   smallest; its dynamic codes are length-limited and complete. The
   streaming form (§1.2) writes the same blocks, never final, and a sync
   flush after each chunk.
-- **ZMBV.** The bitstream of DOSBox's capture codec (`src/libs/zmbv/zmbv.cpp`
-  in DOSBox; FFmpeg's `libavcodec/zmbv.c` decodes it). Every frame is a
+- **ZMBV.** The capture codec's bitstream
+  ([zmbv.md](../../reference/formats/zmbv.md); FFmpeg's libavcodec decodes
+  it). Every frame is a
   flag byte (bit 0 keyframe, bit 1 palette delta). A keyframe adds a
   six-byte header — version 0.1, compression 1 (zlib), the pixel format (4
   = 8 bpp, 5 = 15 bpp, 6 = 16 bpp, 8 = 32 bpp), the block width and height —
