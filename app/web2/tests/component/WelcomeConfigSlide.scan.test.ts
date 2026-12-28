@@ -173,11 +173,11 @@ describe('WelcomeConfigSlide OPFS scan', () => {
     expect(labels).toEqual(expect.arrayContaining(['Macintosh Plus (Rev 3)', 'Macintosh SE/30']));
   });
 
-  // Regression: scanImages('fd') folds the legacy /opfs/images/fdhd/ listing
-  // into the fd one, so the same filename can arrive twice. The floppy
-  // dropdown used to key its options by that name — the duplicate threw
-  // each_key_duplicate mid-flush, which aborted the whole Svelte render and
-  // froze the dialog on "Scanning ROMs…" (the ROM inventory itself was fine).
+  // scanImages('fd') folds the legacy /opfs/images/fdhd/ listing into the fd
+  // one, so the same filename can arrive twice. Keyed by that name, the
+  // floppy dropdown's duplicate would throw each_key_duplicate mid-flush,
+  // aborting the whole Svelte render and freezing the dialog on "Scanning
+  // ROMs…".
   it('survives the same floppy name appearing twice in the fd listing', async () => {
     setOpfsBackend(
       new StubOpfs({

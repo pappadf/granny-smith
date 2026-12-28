@@ -22,7 +22,7 @@ export type DriveActivity = 'idle' | 'read' | 'write';
 export type SchedulerMode = 'live' | 'accel' | 'turbo';
 
 // Typed MMU kind, sourced from `catalog.profile(id).capabilities.mmu.kind`
-// (no longer guessed from the model's display name). The debug panels gate
+// (not guessed from the model's display name). The debug panels gate
 // their PMMU register views on this so the Lisa's segment MMU never shows
 // the wrong (68030) panels.
 export type MmuKind =
@@ -300,8 +300,8 @@ export function setCheckpointSaved(ms: number): void {
   checkpointFailureToastAt = null;
 }
 
-// The machine is gone: its checkpoint times and failures are no longer the
-// running machine's (the CP light showed the previous machine's last save).
+// The machine is gone: its checkpoint times and failures are not the running
+// machine's (the CP light would show the previous machine's last save).
 export function resetCheckpointState(): void {
   machine.checkpoint = null;
   machine.checkpointFailed = null;

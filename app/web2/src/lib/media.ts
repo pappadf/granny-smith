@@ -260,8 +260,8 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
     persistDir: ROMS_DIR,
     async validate(path, gsEval) {
       const info = await parseRomIdentify(gsEval, path);
-      // A known ROM's id at the wrong size: a dump cut short.  It used to fall
-      // through to the permissive hard-disk probe and be stored as a disk.
+      // A known ROM's id at the wrong size: a dump cut short, not a disk for
+      // the permissive hard-disk probe.
       if (!info?.recognised && info?.expected_size && info.size)
         return {
           valid: false,
@@ -325,8 +325,8 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
       if (!parsed?.recognised) {
         // A real PCI expansion ROM the emulator cannot use -- a card it does
         // not emulate, a damaged dump, a PC/x86 option ROM -- is refused with
-        // the reason.  It used to fall through to the permissive hard-disk
-        // probe and be stored as a 128 KB "hard disk".
+        // the reason, not stored as a 128 KB "hard disk" by the permissive
+        // hard-disk probe.
         if (parsed?.id || parsed?.reason?.startsWith('an expansion ROM'))
           return {
             valid: false,

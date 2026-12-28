@@ -16,7 +16,7 @@
 // bare archive, the first file of the slot's kind / the found medium) taken out of a container,
 // then persisted into /opfs/images/<category>/ the way an upload of that
 // kind is (upload.ts persistAs) and mounted from there.  The frontend owns
-// where media lives; the core no longer copies volatile paths into OPFS
+// where media lives; the core does not copy volatile paths into OPFS
 // behind the caller's back.  A file that does not validate as its slot's
 // category is rejected exactly as the same file dropped on its category is,
 // with the validator's reason: a ROM that fails does not boot, a disk that
@@ -210,11 +210,11 @@ export function urlSchedulerMode(speed: string | null): SchedulerMode | null {
   }
 }
 
-// --- Cancel and stall (E1-10) ------------------------------------------------
+// --- Cancel and stall --------------------------------------------------------
 //
 // Every download of a URL boot goes through urlFetch: the progress view's
 // Cancel aborts them all (cancelUrlBoot), and one that brings no data for
-// STALL_MS fails as stalled -- a stalled ROM used to leave the page on the
+// STALL_MS fails as stalled, so a stalled ROM does not leave the page on the
 // progress view for good.  An aborted download leaves nothing behind: the
 // staged file and an import's partial image are removed on that exit as on
 // any other.
@@ -398,8 +398,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   if (!params.rom) {
     // Without a ROM there's no machine to boot; insert floppies into the
     // existing machine if one is running (a resumed one included).  Whatever
-    // does not go in is stored only, and said so: it used to be dropped
-    // without a word, or reported as a drive the absent machine lacked.
+    // does not go in is stored only, and said so.
     const live = machine.status === 'running' || machine.status === 'paused';
     if (live) await insertUrlFloppies(params, paths);
     const unused = [...paths]
@@ -441,8 +440,8 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
     params.model && info.compatible.includes(params.model) ? params.model : info.compatible[0];
   // Notices name the machine as the UI does ("Macintosh Plus"), not by id.
   const name = await modelName(chosen);
-  // A model= this ROM cannot boot used to fall back to the ROM's first model
-  // without a word, as if the link had named it.
+  // A model= this ROM cannot boot is reported, not silently replaced by the
+  // ROM's first model as if the link had named it.
   if (params.model && chosen !== params.model) {
     const asked = await modelName(params.model);
     const names = await Promise.all(info.compatible.map(modelName));
@@ -1018,8 +1017,8 @@ function fetchFailureText(e: unknown, url: string): string {
 // the value names a member of a container, the container is fetched whole
 // and the member taken out of it by the core's archive reader (peeler, through
 // files.archive.extract), whatever kind of archive it is; archive.org extracts
-// zip members itself.  A container fetched without a member path keeps the old
-// behaviour: a zip's first file of `category`, a Mac archive's found medium.  Returns the
+// zip members itself.  A container fetched without a member path gives a
+// zip's first file of `category`, a Mac archive's found medium.  Returns the
 // staged path and the name to store it under -- the caller discards it --
 // or null, with nothing left behind.  `downloaded` is the value's body
 // already staged (a Mac archive fetchAndImport left over): it is taken over,

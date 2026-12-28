@@ -68,9 +68,8 @@
   // One Model entry per model/ROM pair, so every ROM a model can run is
   // directly choosable: "<model> (<variant>)" when several ROMs boot it.
   // The Model menu groups the models by family (catalog.families: compact
-  // Macs, Macintosh II, ... Lisa), oldest first in each (E1-01).  It used to
-  // follow the ROMs' scan order -- newest checksum first -- and opened on
-  // whichever model that put first (the Macintosh XL), then the registry's.
+  // Macs, Macintosh II, ... Lisa), oldest first in each, not in the ROMs'
+  // scan order.
   let modelOrder = $state<string[]>([]);
   // model id -> its family's heading; empty when the core gave no families.
   let familyOf = $state<Record<string, string>>({});

@@ -7,7 +7,7 @@
 import { gsEval } from './emulator';
 
 // One member of a node, as meta.members describes it: every member in one
-// round trip, where the tree used to spend two or three per member.
+// round trip, not two or three per member.
 export interface MemberInfo {
   name: string;
   kind: 'attr' | 'child' | 'method';

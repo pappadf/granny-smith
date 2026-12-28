@@ -41,8 +41,8 @@ describe('shortModel', () => {
   });
 });
 
-// RAM is a number (KB) everywhere but the label: the dialog used to
-// send the label back, and three models' options did not parse as "N MB".
+// RAM is a number (KB) everywhere but the label: the dialog does not send
+// the label back (not every model's options parse as "N MB").
 describe('formatRamKb', () => {
   it.each([
     [512, '512 KB'],

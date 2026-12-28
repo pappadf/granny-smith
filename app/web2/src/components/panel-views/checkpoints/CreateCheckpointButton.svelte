@@ -13,10 +13,9 @@
   // overflow menu's "Create Checkpoint"): a self-contained copy of the whole
   // machine, disks included, in a directory of its own under
   // SAVED_CHECKPOINT_DIR, listed in the panel next to the machines' own
-  // background checkpoints.  It used to call checkpoint.snapshot, which only
-  // refreshed the machine's single background checkpoint: the toast promised
-  // a named checkpoint that never appeared, and there was no way to keep
-  // two points in time.
+  // background checkpoints.  Not checkpoint.snapshot, which only refreshes
+  // the machine's single background checkpoint and keeps no second point in
+  // time.
   export async function createCheckpoint(): Promise<void> {
     if (machine.status !== 'running' && machine.status !== 'paused') {
       showNotification('Start a machine before creating a checkpoint', 'warning');
@@ -53,7 +52,7 @@
     }
   }
 
-  // To the second: checkpoints made within one minute used to share a name.
+  // To the second, so checkpoints made within one minute do not share a name.
   function autoLabel(): string {
     return `Checkpoint ${formatLocalStamp(new Date(), true)}`;
   }

@@ -23,14 +23,14 @@
 // STAGING (see stageUpload): the write goes through the emulator's own
 // filesystem, on the emulator thread: the page copies each chunk into the
 // core's transfer window and files.xfer_write puts it in the file
-// (bus/xfer.ts).  The page never touches the filesystem itself.  It used to
-// call Module.FS, which under WasmFS runs on the page's thread and busy-waits
-// for WasmFS's OPFS thread -- jank on Chrome, and a deadlock on Safari, where
-// WebKit serves that thread's OPFS requests through the busy page thread.
-// Writing staging with the page's own navigator.storage failed too: Safari's
-// OPFS rejects main-thread createWritable() with "UnknownError", and on
-// Chromium the emulator's WasmFS can't see an out-of-band OPFS write, so the
-// follow-up files.cp strands the file in /opfs/upload.  The file is sliced
+// (bus/xfer.ts).  The page never touches the filesystem itself: Module.FS
+// under WasmFS runs on the page's thread and busy-waits for WasmFS's OPFS
+// thread -- jank on Chrome, and a deadlock on Safari, where WebKit serves
+// that thread's OPFS requests through the busy page thread.  Nor does it
+// write staging with its own navigator.storage: Safari's OPFS rejects
+// main-thread createWritable() with "UnknownError", and on Chromium the
+// emulator's WasmFS can't see an out-of-band OPFS write, so a follow-up
+// files.cp would strand the file in /opfs/upload.  The file is sliced
 // and written chunk by chunk, so uploads of any size (including hundreds-of-MB
 // CD-ROMs) never buffer the whole file.  This mirrors how move/delete route
 // through the worker (files.mv/files.rm).
@@ -377,8 +377,7 @@ async function actOnStored(
 
 // Several files dropped on one Images section: each is stored as that
 // category (acceptFilesAsCategory), a Lisa ROM's two chips as one ROM, and
-// only the first stored goes into the machine.  A drop used to store the
-// first file and ignore the rest without a word.  True when any was stored.
+// only the first stored goes into the machine.  True when any was stored.
 export async function acceptFilesIntoCategory(
   files: File[],
   category: MediaTypeId,
@@ -441,8 +440,7 @@ export async function acceptFilesAsCategory(
       const out = await importDiskFile(file, category, autoMount);
       if (out !== undefined) return out;
     }
-    // A gzip is unpacked and what it holds stored, as a drop does: a
-    // floppy's .gz used to be stored as it was, while Load ROM unpacked it.
+    // A gzip is unpacked and what it holds stored, as a drop and Load ROM do.
     if (await isGzipFile(file)) {
       const out = await importGzipAs(file, category);
       if (out !== undefined) {
@@ -828,7 +826,7 @@ async function persist(
   // as a UDIF, however it arrived (docs/user/disks-and-images.md §2.1): a
   // member of an archive, a gzip or MacBinary file added to a section, a
   // file under the size the streamed import takes.  One rule for every way
-  // in; it used to depend on the size of the file as uploaded.
+  // in, not the size of the file as uploaded.
   const compact = await compactTarget(sourcePath, descriptor.id);
   if (compact) {
     return persistCompact(sourcePath, originalName, descriptor, opts);
@@ -844,8 +842,7 @@ async function persist(
   // Through files.mkdir, NOT the main-thread opfs.mkdirP: the copy below runs
   // on the worker, and a main-thread OPFS mutation is not reliably visible
   // to the worker's WasmFS (the same asymmetry that forces staging onto the
-  // worker — see stageUpload). Creating it on one side and copying on the
-  // other is exactly the bug this is fixing.
+  // worker — see stageUpload), so it is created on the side that copies.
   await gsEval('files.mkdir', [targetDir]);
   // The same file stored already, under whatever name, is the one kept (a
   // content-named ROM uploaded again, a floppy loaded under another name):
@@ -1220,16 +1217,15 @@ export function carriedRomText(rom: string | null): string {
 
 async function loadCheckpointFile(file: File): Promise<void> {
   // Staged like any upload, a chunk at a time, in the scratch area, and
-  // deleted once loaded.  It used to be read whole into memory and written
-  // to the memory-backed /tmp, where it stayed for the session.
+  // deleted once loaded, not read whole into memory and left in the
+  // memory-backed /tmp.
   const staged = scratchPath(sanitizeName(file.name) || 'checkpoint');
   let res: true | string;
   try {
     if (!(await streamToOpfs(staged, file))) {
       // Copying it into the browser's storage failed -- in practice a full
-      // quota (a big Save State is hundreds of MB).  This used to say the
-      // emulator was "not ready", which sent people looking in the wrong
-      // place.
+      // quota (a big Save State is hundreds of MB), so the message says
+      // that, not that the emulator is "not ready".
       showNotification(
         `Could not copy ${file.name} into the browser's storage — is there enough free space? (Images and Checkpoints panels)`,
         'error',

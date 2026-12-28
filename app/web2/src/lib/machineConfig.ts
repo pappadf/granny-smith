@@ -539,8 +539,8 @@ export function dropImagelessDisks(
 
 // The document Start boots: every device the dialog configured, a hard disk
 // with no image kept as an empty bay to mount an image into while the
-// machine runs (it used to be dropped, and Mount then found "every hard disk
-// in use", E4-13), and the startup device off any such disk, as
+// machine runs (so Mount does not find "every hard disk in use"), and the
+// startup device off any such disk, as
 // dropImagelessDisks moves it.  `empty`: those disks, for the notice.
 export function bootDocument(
   profile: MachineProfile,

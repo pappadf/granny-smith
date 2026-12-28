@@ -22,8 +22,7 @@ describe('urlSchedulerMode', () => {
   });
 });
 
-// Any media parameter starts URL processing: a CD or a vROM alone
-// used to be ignored.
+// Any media parameter starts URL processing, a CD or a vROM alone included.
 describe('hasUrlMedia', () => {
   it.each(['cd=x.iso', 'vrom=x.vrom', 'rom=x.rom', 'fd0=x.dsk', 'hd1=x.img'])('%s', (q) => {
     expect(hasUrlMedia(parseUrlMediaParams(new URLSearchParams(q)))).toBe(true);

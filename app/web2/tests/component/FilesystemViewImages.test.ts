@@ -423,10 +423,10 @@ describe('FilesystemView — disk-image descent', () => {
     expect(gsEvalMock.mock.calls.find((c) => c[0] === 'files.cp')).toBeUndefined();
   });
 
-  // Regression: dragOver must set a dropEffect compatible with the dragStart
+  // dragOver must set a dropEffect compatible with the dragStart
   // effectAllowed, or the browser silently rejects the drop. The source path
-  // here ("Read Me") contains a space, which previously got mangled when the
-  // path was re-derived from the space-joined key, flipping copy → move.
+  // here ("Read Me") contains a space, which a path re-derived from the
+  // space-joined key would mangle, flipping copy → move.
   it('sets dropEffect=copy when dragging a spaced in-image file over OPFS', async () => {
     const { container } = render(FilesystemView);
     setFsExpanded('/opfs', true);

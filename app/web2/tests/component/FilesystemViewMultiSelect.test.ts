@@ -147,7 +147,7 @@ describe('FilesystemView — multi-select', () => {
     await fireEvent.click(rowFor(container, 'a.txt'));
     expect(selectedLabels(container)).toEqual(['a.txt']);
     // Keyboard nav must derive the current row from the selection set — the
-    // Filesystem tree no longer passes the legacy single-select selectedKey.
+    // Filesystem tree passes no single-select selectedKey.
     const tree = container.querySelector('ul[role="tree"]') as HTMLElement;
     await fireEvent.keyDown(tree, { key: 'ArrowDown' });
     await waitFor(() => expect(selectedLabels(container)).toEqual(['b.txt']));
@@ -195,9 +195,9 @@ describe('FilesystemView — multi-select', () => {
       dir === '/opfs/dst'
         ? [{ name: 'inner.txt', path: '/opfs/dst/inner.txt', kind: 'file' as const }]
         : MultiOpfs.prototype.list.call(backend, dir);
-    // The keys act on the row's whole path: they used to drop the '/opfs'
-    // ancestor, so Enter selected a row that is not there and toggled
-    // nothing, and → listed the folder under a key no row reads.
+    // The keys act on the row's whole path, '/opfs' ancestor included, so
+    // Enter selects a row that is there and → lists the folder under the key
+    // its row reads.
     await fireEvent.click(rowFor(container, 'a.txt'));
     rowFor(container, 'a.txt').focus();
     await key('ArrowUp');

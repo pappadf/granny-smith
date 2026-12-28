@@ -68,8 +68,8 @@
   // Background-checkpoint heartbeat — same flash idiom as the drive
   // lights; each core push (state/machine setCheckpointSaved stores a
   // fresh object, so identity re-fires the effect) lights the glyph for
-  // the drive lights' 180 ms. The tooltip carries the time + duration
-  // that used to spam the terminal.
+  // the drive lights' 180 ms. The tooltip carries the time + duration,
+  // which would spam the terminal.
   let cpFlash = $state(false);
   $effect(() => {
     if (!machine.checkpoint) return;

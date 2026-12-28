@@ -113,12 +113,12 @@
   // user gesture, and Safari honours it only on the main thread, while the
   // click is being handled (or in a message the worker posts while handling
   // the one that carried it -- which Emscripten's batched proxying does not
-  // guarantee).  A request made from the worker's mousedown callback was
+  // guarantee).  A request made from the worker's mousedown callback is
   // refused there, so the click asks here; the core follows the lock through
   // its pointerlockchange callback.  A paused or stopped machine reads no
   // deltas, so it is not grabbed.  Only the primary button grabs: a
   // right-click on the unlocked screen is the browser's (its context menu),
-  // and used to take the pointer as well.
+  // and does not take the pointer.
   function grab(e: MouseEvent): void {
     if (e.button !== 0 || noDisplay) return;
     if (!canvas || machine.status !== 'running' || document.pointerLockElement === canvas) return;

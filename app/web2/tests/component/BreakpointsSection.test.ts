@@ -103,8 +103,8 @@ describe('BreakpointsSection', () => {
     expect(txt).toContain('d0 == 1');
   });
 
-  // A listing is several round trips; one started before a remove used to be
-  // able to finish after the remove's own listing and put the row back.
+  // A listing is several round trips; one started before a remove must not
+  // finish after the remove's own listing and put the row back.
   it('a listing that finishes late never overwrites a newer one', async () => {
     bpList = [{ id: 1, addr: 0x400100, enabled: true, hits: 0 }];
     const { container } = render(BreakpointsSection);

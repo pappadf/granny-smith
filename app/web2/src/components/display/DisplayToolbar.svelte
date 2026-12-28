@@ -211,10 +211,10 @@
     return () => clearInterval(t);
   });
 
-  // `live` means the capture graph is up, which is now true whenever the user
-  // has the microphone on — it no longer follows the guest's input DMA, because
-  // tearing the graph down on every endpointer close is what broke recognition.
-  // So "(recording)" has to ask the guest, not the graph.
+  // `live` means the capture graph is up, which is true whenever the user has
+  // the microphone on — it does not follow the guest's input DMA, because
+  // tearing the graph down on every endpointer close breaks recognition.  So
+  // "(recording)" has to ask the guest, not the graph.
   const micTitle = $derived(
     microphone.enabled
       ? microphone.guestActive

@@ -14,7 +14,7 @@
 // to notice -- the producer overwrites the oldest frames, and we resync when
 // more than a ring's worth is outstanding. A new stream is requested through
 // RESET_GEN and carried out here. Only the worklet whose id is in OWNER
-// consumes; a retired one stops. READ used to have five writers.
+// consumes; a retired one stops.
 
 import {
   ARING_MAGIC,

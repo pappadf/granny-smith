@@ -61,8 +61,8 @@ export interface FpuFrame {
 }
 
 // Bundled snapshot returned by `machine.<core>.frame` (debug.frame is the
-// main CPU's). Replaces the per-register + per-row gsEval fan-out the Debug
-// view used to do (~21 round-trips) with a single bridge call.
+// main CPU's): one bridge call rather than a per-register + per-row gsEval
+// fan-out (~21 round-trips).
 export interface DebugFrame {
   // The core's architecture tag: 'm68k', 'ppc' or 'dsp3210'.
   arch: string;
@@ -125,7 +125,7 @@ export async function loadDebugFrame(
   if (!CORE_NAME.test(core)) return null;
   if (!isModuleReady()) return null;
   // Named arguments: a lone positional argument is `addr` to the core, so
-  // `[0, n]` used to disassemble from address 0.
+  // `[0, n]` would disassemble from address 0.
   const args: Record<string, number> = { count };
   if (addr !== undefined) args.addr = addr >>> 0;
   else if (before > 0) args.before = before;
@@ -207,7 +207,7 @@ export async function writeRegister(name: string, value: number): Promise<boolea
   if (!isModuleReady() || !REGISTER_NAME.test(name)) return false;
   // The typed setter: an attribute path plus exactly one argument.  A
   // "path = value" string is shell syntax, not a gsEval path — the core
-  // rejects it, which is how every register edit used to fail silently.
+  // rejects it, so a register edit would fail silently.
   const r = await gsEval(`machine.cpu.${name}`, [value >>> 0]);
   return gsOk(r);
 }

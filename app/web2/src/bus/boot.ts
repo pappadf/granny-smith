@@ -39,14 +39,11 @@ import { recentDetail, recentLabel } from '@/lib/recentMachines';
 import { addRecentMachine } from '@/state/recent.svelte';
 
 // Read a model's capability probe from `catalog.profile().capabilities` and
-// apply it to the shared machine state. Replaces the old display-name regex
-// that silently misclassified any MMU machine whose name didn't match the
-// hardcoded pattern. `mmuKind` is the full typed kind the core exports (all
-// six; this used to keep two and collapse the 68040 and PowerPC MMUs to
-// "none"), and `mmuEnabled` means "has an MMU of any kind" — every
-// kind answers the same machine.cpu.mmu.translate/peek (bus/mmu.ts).  `fpu`
-// gates the FPU panel; `auxCpus` lists the auxiliary cores the Debug view
-// renders (it was exported and read by nothing).
+// apply it to the shared machine state (no guessing from the display name).
+// `mmuKind` is the full typed kind the core exports (all six), and
+// `mmuEnabled` means "has an MMU of any kind" — every kind answers the same
+// machine.cpu.mmu.translate/peek (bus/mmu.ts).  `fpu` gates the FPU panel;
+// `auxCpus` lists the auxiliary cores the Debug view renders.
 export async function applyCapabilities(model: string): Promise<void> {
   let kind: MmuKind = 'none';
   let fpu = false;
@@ -109,8 +106,6 @@ export function parseAuxCpus(raw: unknown): AuxCpu[] {
 // The status bar's identity, read from the running machine after a boot or
 // a resume: machine.name and machine.ram, so every entry point —
 // the dialog, a URL, a dropped ROM, a checkpoint — shows the same thing.
-// (It used to be the dialog's display name on one path and a model id on
-// two others, and the dialog's RAM string or nothing.)
 export async function syncMachineIdentity(): Promise<void> {
   const name = await gsEval('machine.name');
   const ram = await gsEval('machine.ram');
