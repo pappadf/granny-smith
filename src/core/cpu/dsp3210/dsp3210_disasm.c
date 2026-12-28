@@ -307,6 +307,17 @@ static void dis_da(uint32_t w, dsp3210_insn *ins, sb *s) {
      */
     {
         int tap = (fmt == 2) || (fmt == 1 && m == 6); /* Z=Y forms */
+        unsigned xp = (x >> 3) & 15;
+
+        /* Y with p=1111 beside a memory X: "not allowed" in [IM], used by
+         * Apple's speech modules and read as the word X fetched (inferred;
+         * see exec_da).  Show X's address without its post-modification,
+         * which happens once.  Only i = 000 is known in use. */
+        if (((y >> 3) & 15) == 15 && xp != 0 && xp != 15) {
+            if (y & 7)
+                ins->status = DSP3210_RESERVED;
+            y = xp << 3;
+        }
 
         if (zw && !tap) {
             ok &= da_operand(s, z, 1);

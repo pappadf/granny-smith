@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Thousands of colours on the TNT built-in video** — at 16 bpp the Control's RaDACal looks its gamma table up with each 5-bit channel, but the display used the channel expanded to 8 bits and read past the 32 entries Apple's driver loads, so every colour came out grey.
 - **`tools/dump` decodes dialog item lists correctly** — every `DITL` item after the first was read one byte off (the even-length pad was counted on the length byte too), and edit-text, icon and picture items had the wrong kind numbers; icon, picture and control items now show their resource ID.
 - **The DSP3210 flags every underflow** — a result between 2⁻¹²⁸ and 2⁻¹²⁷, just below the smallest number the Quadra 840AV / 660AV's signal processor can hold, set only the zero flag; it now sets the underflow flag too and takes the exception when that is unmasked, and a negated 2⁻¹²⁷ is no longer dropped from a sum.
+- **The Macintosh's own speech can register with PlainTalk's output-level meter (Quadra 840AV / 660AV)** — the DSP3210 instruction form that meter squares samples with, which AT&T's manual calls "not allowed", was read as an accumulator, so the measured power could never be positive; it now repeats the word its other operand read. The meaning is inferred from Apple's modules, not confirmed on hardware.
 
 ## [v0.10.1] — 2026-10-24
 
