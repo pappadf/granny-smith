@@ -20,9 +20,11 @@
 
 #include "display_card_824gc_qd.h"
 
+#include "checkpoint.h"
 #include "log.h"
 #include "memory.h"
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,10 +54,10 @@ void gc_px_arith(display_card_824gc_priv_t *p, uint8_t *b, uint32_t srcpix) {
     int is32 = p->display.format == PIXEL_32BPP_XRGB;
     int is16 = p->display.format == PIXEL_16BPP_555;
     uint32_t dstpix = is32 ? LOAD_BE32(b) & 0x00FFFFFFu : is16 ? (LOAD_BE16(b) & 0x7FFFu) : *b;
-    int variant = p->gc_mode & 7;
+    int variant = p->qd.draw.mode & 7;
     if (variant == 4) { // transparent: full-pixel compare against transColor
         // (= the port background pixel), skip or plain copy — no math.
-        if (srcpix == p->gc_bg)
+        if (srcpix == p->qd.draw.bg)
             return;
         if (is32)
             STORE_BE32(b, srcpix & 0x00FFFFFFu);
@@ -88,7 +90,7 @@ void gc_px_arith(display_card_824gc_priv_t *p, uint8_t *b, uint32_t srcpix) {
         cd[2] = (uint16_t)(dc->b * 0x101u);
     }
     for (int c = 0; c < 3; c++) {
-        uint32_t pin = p->gc_op_rgb[c];
+        uint32_t pin = p->qd.draw.op_rgb[c];
         uint32_t v;
         switch (variant) {
         case 0: { // blend: C' = (Cs·w + Cd·(65536−w)) >> 16, w=0 → 1
@@ -141,8 +143,9 @@ void gc_px_arith(display_card_824gc_priv_t *p, uint8_t *b, uint32_t srcpix) {
 // + patAlign) — patterns scroll with SetOrigin'd content (the Control Panel's
 // cdev list flips the ltGray phase without this).
 static inline int gc_src(display_card_824gc_priv_t *p, int x, int y) {
-    const uint8_t *pat = p->gc_pat[p->gc_pat_slot & 3];
-    unsigned lx = (unsigned)(x - p->gc_org_x - p->gc_align_x), ly = (unsigned)(y - p->gc_org_y - p->gc_align_y);
+    const uint8_t *pat = p->qd.draw.pat[p->qd.draw.pat_slot & 3];
+    unsigned lx = (unsigned)(x - p->qd.port.org_x - p->qd.draw.align_x),
+             ly = (unsigned)(y - p->qd.port.org_y - p->qd.draw.align_y);
     return (pat[ly & 7] >> (7 - (lx & 7))) & 1;
 }
 // Write a full PIXEL VALUE `v` at (x,y) under the current mode + clip — the
@@ -155,15 +158,15 @@ static void gc_px_val(display_card_824gc_priv_t *p, int x, int y, uint32_t v) {
     if (x < 0 || x >= (int)p->display.width || x >= GC824_CLIP_STRIDE * 8 || y < 0 || y >= (int)p->display.height ||
         y >= GC824_CLIP_ROWS)
         return;
-    if (!(p->gc_clipmask[y * GC824_CLIP_STRIDE + (x >> 3)] & (0x80u >> (x & 7))))
+    if (!(p->qd.clip.mask[y * GC824_CLIP_STRIDE + (x >> 3)] & (0x80u >> (x & 7))))
         return;
-    if (p->gc_mode & 0x20) {
+    if (p->qd.draw.mode & 0x20) {
         LOG_OBJ(p->card->object, 1,
                 "8*24 GC QD: arithmetic/hilite mode $%02x with a colour pattern not modelled — pixel skipped",
-                p->gc_mode);
+                p->qd.draw.mode);
         return;
     }
-    gc_put(p, x, y, gc_bool_val(p->gc_mode, gc_get(p, x, y), v) & gc_colour_mask(p));
+    gc_put(p, x, y, gc_bool_val(p->qd.draw.mode, gc_get(p, x, y), v) & gc_colour_mask(p));
 }
 // The span fast path: a copy-mode classic pattern (srcCopy/patCopy and their
 // not- forms) over a run the clip mask fully covers, at a byte-or-wider
@@ -174,7 +177,7 @@ static void gc_px_val(display_card_824gc_priv_t *p, int x, int y, uint32_t v) {
 // qualify (gc_span then takes the general path).
 static bool gc_span_fast(display_card_824gc_priv_t *p, int y, int l, int r) {
     pixel_format_t fmt = p->display.format;
-    if ((p->gc_mode & 0x23) != 0 || !p->display.bits || y >= (int)p->display.height)
+    if ((p->qd.draw.mode & 0x23) != 0 || !p->display.bits || y >= (int)p->display.height)
         return false;
     if (fmt != PIXEL_8BPP && fmt != PIXEL_16BPP_555 && fmt != PIXEL_32BPP_XRGB)
         return false;
@@ -182,17 +185,17 @@ static bool gc_span_fast(display_card_824gc_priv_t *p, int y, int l, int r) {
         r = (int)p->display.width;
     if (l >= r)
         return true; // nothing to draw (gc_px would refuse every pixel)
-    if (!gc_clip_row_full(&p->gc_clipmask[y * GC824_CLIP_STRIDE], l, r))
+    if (!gc_clip_row_full(&p->qd.clip.mask[y * GC824_CLIP_STRIDE], l, r))
         return false;
-    const uint8_t *pat = p->gc_pat[p->gc_pat_slot & 3];
-    uint8_t row = pat[(unsigned)(y - p->gc_org_y - p->gc_align_y) & 7];
-    if (p->gc_mode & 0x04)
+    const uint8_t *pat = p->qd.draw.pat[p->qd.draw.pat_slot & 3];
+    uint8_t row = pat[(unsigned)(y - p->qd.port.org_y - p->qd.draw.align_y) & 7];
+    if (p->qd.draw.mode & 0x04)
         row = (uint8_t)~row; // notSrc/notPat
     // The value of a pixel whose x has (x & 7) == k.
     uint32_t v[8];
     for (int k = 0; k < 8; k++) {
-        unsigned lx = (unsigned)(k - p->gc_org_x - p->gc_align_x) & 7;
-        v[k] = ((row >> (7 - lx)) & 1) ? p->gc_fg : p->gc_bg;
+        unsigned lx = (unsigned)(k - p->qd.port.org_x - p->qd.draw.align_x) & 7;
+        v[k] = ((row >> (7 - lx)) & 1) ? p->qd.draw.fg : p->qd.draw.bg;
     }
     uint8_t *d = (uint8_t *)p->display.bits + (size_t)y * p->display.stride;
     if (fmt == PIXEL_8BPP) {
@@ -223,23 +226,23 @@ static void gc_span(display_card_824gc_priv_t *p, int y, int l, int r) {
         l = 0;
     if (r > GC824_CLIP_STRIDE * 8)
         r = GC824_CLIP_STRIDE * 8;
-    if (p->gc_pat_kind[p->gc_pat_slot & 3] == 3) {
+    if (p->qd.draw.pat_kind[p->qd.draw.pat_slot & 3] == 3) {
         // Cached PixPat tile: port-anchored, power-of-two wrap (QD requires
         // PixPat bounds to be powers of two).  patType != 0 patterns are never
         // colorized — value cores, like the RGB dither.
-        const struct gc_pixpat *pp = &p->gc_pixpats[p->gc_pat_pp[p->gc_pat_slot & 3]];
-        const uint32_t *row = pp->pix + ((unsigned)(y - p->gc_org_y - p->gc_align_y) & (pp->h - 1u)) * pp->w;
+        const gc824_pixpat_t *pp = &p->qd.pixpats.ent[p->qd.draw.pat_pp[p->qd.draw.pat_slot & 3]];
+        const uint32_t *row = pp->pix + ((unsigned)(y - p->qd.port.org_y - p->qd.draw.align_y) & (pp->h - 1u)) * pp->w;
         for (int x = l; x < r; x++)
-            gc_px_val(p, x, y, row[(unsigned)(x - p->gc_org_x - p->gc_align_x) & (pp->w - 1u)]);
+            gc_px_val(p, x, y, row[(unsigned)(x - p->qd.port.org_x - p->qd.draw.align_x) & (pp->w - 1u)]);
         return;
     }
-    if (p->gc_pat_kind[p->gc_pat_slot & 3] == 2) {
+    if (p->qd.draw.pat_kind[p->qd.draw.pat_slot & 3] == 2) {
         // RGB 2x2 dither: even rows use cells 0/1, odd rows 2/3, in the
         // PORT's coordinate space (same anchor rule as classic patterns).
-        const uint32_t *cell = p->gc_pat_cell[p->gc_pat_slot & 3];
-        unsigned ly = (unsigned)(y - p->gc_org_y - p->gc_align_y);
+        const uint32_t *cell = p->qd.draw.pat_cell[p->qd.draw.pat_slot & 3];
+        unsigned ly = (unsigned)(y - p->qd.port.org_y - p->qd.draw.align_y);
         for (int x = l; x < r; x++) {
-            unsigned lx = (unsigned)(x - p->gc_org_x - p->gc_align_x);
+            unsigned lx = (unsigned)(x - p->qd.port.org_x - p->qd.draw.align_x);
             gc_px_val(p, x, y, cell[((ly & 1) << 1) | (lx & 1)]);
         }
         return;
@@ -368,7 +371,7 @@ static void gc_fill_rect(display_card_824gc_priv_t *p, int t, int l, int b, int 
 }
 // Frame ring inset by pen (QuickDraw FrmRect): degenerate → solid fill.
 static void gc_frame_rect(display_card_824gc_priv_t *p, int t, int l, int b, int r) {
-    int pw = p->gc_pen_w ? p->gc_pen_w : 1, ph = p->gc_pen_h ? p->gc_pen_h : 1;
+    int pw = p->qd.draw.pen_w ? p->qd.draw.pen_w : 1, ph = p->qd.draw.pen_h ? p->qd.draw.pen_h : 1;
     if (l + pw >= r - pw || t + ph >= b - ph) {
         gc_fill_rect(p, t, l, b, r);
         return;
@@ -426,7 +429,7 @@ static void gc_fill_rrect(display_card_824gc_priv_t *p, int t, int l, int b, int
 }
 static void gc_frame_rrect(display_card_824gc_priv_t *p, int t, int l, int b, int r, int ovW, int ovH) {
     gc_cursor_shield(p, t, l, b, r);
-    int pw = p->gc_pen_w ? p->gc_pen_w : 1, ph = p->gc_pen_h ? p->gc_pen_h : 1;
+    int pw = p->qd.draw.pen_w ? p->qd.draw.pen_w : 1, ph = p->qd.draw.pen_h ? p->qd.draw.pen_h : 1;
     int it = t + ph, il = l + pw, ib = b - ph, ir = r - pw;
     if (il >= ir || it >= ib) {
         gc_fill_rrect(p, t, l, b, r, ovW, ovH);
@@ -569,7 +572,7 @@ static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r
     int ovW = r - l, ovH = b - t; // radii = rect dims
     // Inner oval (frame): rect inset by the pen, radii shrunk by 2·pen; an
     // empty inner rect degenerates to a solid fill.
-    int pw = p->gc_pen_w ? p->gc_pen_w : 1, ph = p->gc_pen_h ? p->gc_pen_h : 1;
+    int pw = p->qd.draw.pen_w ? p->qd.draw.pen_w : 1, ph = p->qd.draw.pen_h ? p->qd.draw.pen_h : 1;
     int it = t + ph, il = l + pw, ib = b - ph, ir = r - pw;
     int hollow = frame && il < ir && it < ib;
     int iovW = 0, iovH = 0;
@@ -674,8 +677,8 @@ static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r
 // axis-aligned lines the desktop draws this reduces to a pen-thick bar; a
 // general Bresenham covers the rest.
 static void gc_line_to(display_card_824gc_priv_t *p, int x1, int y1) {
-    int x0 = p->gc_pen_x, y0 = p->gc_pen_y;
-    int pw = p->gc_pen_w ? p->gc_pen_w : 1, ph = p->gc_pen_h ? p->gc_pen_h : 1;
+    int x0 = p->qd.draw.pen_x, y0 = p->qd.draw.pen_y;
+    int pw = p->qd.draw.pen_w ? p->qd.draw.pen_w : 1, ph = p->qd.draw.pen_h ? p->qd.draw.pen_h : 1;
     int dx = x1 - x0, dy = y1 - y0;
     int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
     if (adx >= ady) {
@@ -703,8 +706,8 @@ static void gc_line_to(display_card_824gc_priv_t *p, int x1, int y1) {
             }
         }
     }
-    p->gc_pen_x = x1;
-    p->gc_pen_y = y1;
+    p->qd.draw.pen_x = x1;
+    p->qd.draw.pen_y = y1;
 }
 // === QuickDraw region walk ===================================================
 // The classic band/inversion list after a region's 10-byte header: {y,
@@ -946,12 +949,13 @@ static void gc_fill_poly(display_card_824gc_priv_t *p, uint32_t off, int npts, i
 }
 
 // === Clip mask (region-accurate) ============================================
-// gc_clipmask is 1 bit/pixel over 640x480 (stride 80): 1 = drawable.  Reset to
+// The clip mask (qd.clip.mask) is 1 bit/pixel over the clip geometry
+// (GC824_CLIP_STRIDE x GC824_CLIP_ROWS): 1 = drawable.  Reset to
 // all-drawable at a cycle start, then AND'd by opClipRgn/opVisRgn so a fill
 // clipped to the desktop region leaves icons/windows untouched (a rect is
 // intersected with the device rect, then the cached clip/vis region masks).
 void gc_clip_reset(display_card_824gc_priv_t *p) {
-    memset(p->gc_clipmask, 0xFF, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
+    memset(p->qd.clip.mask, 0xFF, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
 }
 // AND a QuickDraw region (raw bytes: rgnSize.w, bbox Rect, band data) into a
 // 1-bpp mask (stride GC824_CLIP_STRIDE, GC824_CLIP_ROWS rows): clear every
@@ -1008,12 +1012,12 @@ void gc_mask_and_region(uint8_t *mask, const uint8_t *rgn, uint32_t maxlen, int 
 }
 // Rebuild the effective drawable mask = clipRgn ∩ visRgn (each region is the
 // CURRENT one — the ops replace, not accumulate).
-void gc824_clip_rebuild(display_card_824gc_priv_t *p) {
-    memset(p->gc_clipmask, 0xFF, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
-    if (p->gc_cliprgn_len)
-        gc_mask_and_region(p->gc_clipmask, p->gc_cliprgn, p->gc_cliprgn_len, p->gc_rgn_ox, p->gc_rgn_oy);
-    if (p->gc_visrgn_len)
-        gc_mask_and_region(p->gc_clipmask, p->gc_visrgn, p->gc_visrgn_len, p->gc_rgn_ox, p->gc_rgn_oy);
+static void gc_clip_rebuild(gc824_clip_t *c) {
+    memset(c->mask, 0xFF, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
+    if (c->cliprgn_len)
+        gc_mask_and_region(c->mask, c->cliprgn, c->cliprgn_len, c->rgn_ox, c->rgn_oy);
+    if (c->visrgn_len)
+        gc_mask_and_region(c->mask, c->visrgn, c->visrgn_len, c->rgn_ox, c->rgn_oy);
 }
 // Capture an opClipRgn/opVisRgn record (region bytes at DRAM `off`) as the
 // port's CURRENT clip or vis, then rebuild the mask.
@@ -1021,17 +1025,17 @@ static void gc_clip_set_region(display_card_824gc_priv_t *p, int is_vis, uint32_
     if (off + 10 > GC824_DRAM_SIZE)
         return;
     uint16_t size = RD_BE16(&p->dram[off]);
-    uint8_t *dst = is_vis ? p->gc_visrgn : p->gc_cliprgn;
-    uint32_t *len = is_vis ? &p->gc_visrgn_len : &p->gc_cliprgn_len;
+    uint8_t *dst = is_vis ? p->qd.clip.visrgn : p->qd.clip.cliprgn;
+    uint32_t *len = is_vis ? &p->qd.clip.visrgn_len : &p->qd.clip.cliprgn_len;
     if (size >= 10 && size <= GC824_RGN_MAX && off + size <= GC824_DRAM_SIZE) {
         memcpy(dst, p->dram + off, size);
         *len = size;
     } else {
         *len = 0; // unparseable — fail open (the safety net favours drawing)
     }
-    p->gc_rgn_ox = (int16_t)ox;
-    p->gc_rgn_oy = (int16_t)oy;
-    gc824_clip_rebuild(p);
+    p->qd.clip.rgn_ox = (int16_t)ox;
+    p->qd.clip.rgn_oy = (int16_t)oy;
+    gc_clip_rebuild(&p->qd.clip);
 }
 
 // Compute the byte advance for an opcode record at DRAM offset `off`.
@@ -1103,7 +1107,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
     // never re-stages the port record, so a mid-session origin change (the
     // cdev list LDEF) leaves these stale until the next $2D — live-re-reading
     // the guest port at drain time was tried and reads unstable structures.
-    int ox = p->gc_org_x, oy = p->gc_org_y;
+    int ox = p->qd.port.org_x, oy = p->qd.port.org_y;
     while (off + 2 <= end) {
         uint16_t op = (uint16_t)(dram_be32(p, off) >> 16);
         uint32_t adv = gc_op_adv(p, off, op);
@@ -1115,27 +1119,27 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
         case 0x6F:
             break; // buffer header — skip
         case 0x69:
-            p->gc_mode = (uint16_t)(dram_be32(p, off) & 0xFFFF);
+            p->qd.draw.mode = (uint16_t)(dram_be32(p, off) & 0xFFFF);
             break; // opMode
         case 0x68: // opPenLoc: {pnLocHFrac.w at +2, Point at +4 = {v.w, h.w}}
-            p->gc_pen_hfrac = dram_be16(p, off + 2);
-            p->gc_pen_y = (int16_t)((int16_t)(dram_be32(p, off + 4) >> 16) + oy);
-            p->gc_pen_x = (int16_t)((int16_t)(dram_be32(p, off + 4) & 0xFFFF) + ox);
+            p->qd.draw.pen_hfrac = dram_be16(p, off + 2);
+            p->qd.draw.pen_y = (int16_t)((int16_t)(dram_be32(p, off + 4) >> 16) + oy);
+            p->qd.draw.pen_x = (int16_t)((int16_t)(dram_be32(p, off + 4) & 0xFFFF) + ox);
             break;
         case 0x67: { // opSwapFont: font-info 26 B at +2, width-table key at +$1C
             if (off + 0x20 > GC824_DRAM_SIZE)
                 break;
-            memcpy(p->gc_font_info, p->dram + off + 2, sizeof(p->gc_font_info));
+            memcpy(p->qd.text.font_info, p->dram + off + 2, sizeof(p->qd.text.font_info));
             uint32_t wtkey = dram_be32(p, off + 0x1C);
-            struct gc_cache_ent *wt = gc_cache_find(p->gc_wtabs, 4, wtkey);
-            p->gc_cur_wt = wt ? wt->data : NULL;
+            gc824_cache_ent_t *wt = gc_cache_find(p->qd.text.wtabs, 4, wtkey);
+            p->qd.text.cur_wt = wt ? wt->data : NULL;
             // The strike key lives in the width table's trailer (+$410); the
             // font handle at rec+4 is the fallback lookup (card 0xE448).
-            struct gc_cache_ent *stk = wt ? gc_cache_find(p->gc_fonts, 8, LOAD_BE32(wt->data + 0x410)) : NULL;
+            gc824_cache_ent_t *stk = wt ? gc_cache_find(p->qd.text.fonts, 8, LOAD_BE32(wt->data + 0x410)) : NULL;
             if (!stk)
-                stk = gc_cache_find(p->gc_fonts, 8, dram_be32(p, off + 4));
-            p->gc_cur_strike = stk ? stk->data : NULL;
-            p->gc_cur_strike_size = stk ? stk->size : 0;
+                stk = gc_cache_find(p->qd.text.fonts, 8, dram_be32(p, off + 4));
+            p->qd.text.cur_strike = stk ? stk->data : NULL;
+            p->qd.text.cur_strike_size = stk ? stk->size : 0;
             if (!wt || !stk)
                 LOG_OBJ(p->card->object, 0, "8*24 GC QD: opSwapFont: cache miss (wt key $%08x) — text will drop",
                         wtkey);
@@ -1148,8 +1152,8 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             gc_draw_text(p, off);
             break;
         case 0x6E: // opPenSize: Point at +4 = {v.w, h.w}
-            p->gc_pen_h = (int16_t)(dram_be32(p, off + 4) >> 16);
-            p->gc_pen_w = (int16_t)(dram_be32(p, off + 4) & 0xFFFF);
+            p->qd.draw.pen_h = (int16_t)(dram_be32(p, off + 4) >> 16);
+            p->qd.draw.pen_w = (int16_t)(dram_be32(p, off + 4) & 0xFFFF);
             break;
         case 0x71: { // opPattern: {which.w slot, 8-byte Pattern} — set slot bytes
             // Sets the named slot's bytes ONLY; the active slot is chosen solely
@@ -1158,8 +1162,8 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             // e.g. the desktop's gray fillPat, painting the desktop black.)
             int slot = (int)(dram_be32(p, off) & 0xFFFF) & 3;
             for (int i = 0; i < 8; i++)
-                p->gc_pat[slot][i] = (uint8_t)(dram_be32(p, off + 4 + (i & ~3)) >> (24 - 8 * (i & 3)));
-            p->gc_pat_kind[slot] = 0;
+                p->qd.draw.pat[slot][i] = (uint8_t)(dram_be32(p, off + 4 + (i & ~3)) >> (24 - 8 * (i & 3)));
+            p->qd.draw.pat_kind[slot] = 0;
             break;
         }
         case 0x74: { // opRGBPat: {which.w at +4, RGB at +6} — MakeRGBPat's
@@ -1199,13 +1203,13 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
                 uint16_t r = deep ? d13[lr > 12 ? 12 : lr][k] : d5[lr > 4 ? 4 : lr][k];
                 uint16_t g = deep ? d13[lg > 12 ? 12 : lg][k] : d5[lg > 4 ? 4 : lg][k];
                 uint16_t b = deep ? d13[lb > 12 ? 12 : lb][k] : d5[lb > 4 ? 4 : lb][k];
-                p->gc_pat_cell[slot][k] = gc_resolve_rgb(p, r, g, b);
+                p->qd.draw.pat_cell[slot][k] = gc_resolve_rgb(p, r, g, b);
             }
-            p->gc_pat_kind[slot] = 2;
+            p->qd.draw.pat_kind[slot] = 2;
             break;
         }
         case 0x73: // opWhichPat: select the active pattern slot (1/2/3)
-            p->gc_pat_slot = (uint8_t)(dram_be32(p, off) & 0xFFFF) & 3;
+            p->qd.draw.pat_slot = (uint8_t)(dram_be32(p, off) & 0xFFFF) & 3;
             break;
         case 0x64:
         case 0x66: // opFgColor(Idx): {RGB at +2, pixValue.L at +8}.  Resolve
@@ -1214,11 +1218,11 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             // CLASSIC COLOUR CONSTANT (33 = blackColor…), not a pixel (the
             // Finder desktop port does exactly this; old ports map classic
             // planar constants).  The RGB words are always the truth.
-            p->gc_fg = gc_resolve_rgb(p, dram_be16(p, off + 2), dram_be16(p, off + 4), dram_be16(p, off + 6));
+            p->qd.draw.fg = gc_resolve_rgb(p, dram_be16(p, off + 2), dram_be16(p, off + 4), dram_be16(p, off + 6));
             break;
         case 0x6B:
         case 0x6D: // opBkColor(Idx)
-            p->gc_bg = gc_resolve_rgb(p, dram_be16(p, off + 2), dram_be16(p, off + 4), dram_be16(p, off + 6));
+            p->qd.draw.bg = gc_resolve_rgb(p, dram_be16(p, off + 2), dram_be16(p, off + 4), dram_be16(p, off + 6));
             break;
         case 0x6A:
         case 0x6C: { // opClipRgn / opVisRgn: intersect the region into the mask
@@ -1229,7 +1233,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             int y = (int16_t)(dram_be32(p, off + 4) >> 16) + oy;
             int x = (int16_t)(dram_be32(p, off + 4) & 0xFFFF) + ox;
             gc_line_to(p, x, y);
-            p->draw_count++;
+            p->qd.draw_count++;
             break;
         }
         case 0x05: { // opRect
@@ -1242,7 +1246,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
                 gc_frame_rect(p, t, l, b, r);
             else
                 gc_fill_rect(p, t, l, b, r);
-            p->draw_count++;
+            p->qd.draw_count++;
             break;
         }
         case 0x04: { // opRRect: {frameFlag.w, Rect, ovWd.w, ovHt.w}
@@ -1261,7 +1265,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
                 gc_frame_rrect(p, t, l, b, r, ovW, ovH);
             else
                 gc_fill_rrect(p, t, l, b, r, ovW, ovH);
-            p->draw_count++;
+            p->qd.draw_count++;
             break;
         }
         case 0x03: { // opOval: {frameFlag.w, Rect} — DrawArc with radii = rect dims
@@ -1271,7 +1275,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             int b = (int16_t)(dram_be32(p, off + 8) >> 16) + oy;
             int r = (int16_t)(dram_be32(p, off + 8) & 0xFFFF) + ox;
             gc_draw_arc(p, t, l, b, r, 0, 360, frame);
-            p->draw_count++;
+            p->qd.draw_count++;
             break;
         }
         case 0x02: { // opArc: {frameFlag.w, Rect, startAngle.w, arcAngle.w}
@@ -1283,7 +1287,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             int start = (int16_t)(dram_be32(p, off + 12) >> 16);
             int arc = (int16_t)(dram_be32(p, off + 12) & 0xFFFF);
             gc_draw_arc(p, t, l, b, r, start, arc, frame);
-            p->draw_count++;
+            p->qd.draw_count++;
             break;
         }
         case 0x07: { // opPoly: {frameFlag.w} + the Polygon verbatim at +4
@@ -1294,8 +1298,8 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
                 break; // pen untouched (== ROM / card 0xC688)
             // Sys 6 card: pen := points[0] UNCONDITIONALLY (0xC694) — even for
             // fills (the divergence Sys 7 fixes).
-            p->gc_pen_y = (int16_t)((int16_t)dram_be16(p, off + 0x0E) + oy);
-            p->gc_pen_x = (int16_t)((int16_t)dram_be16(p, off + 0x10) + ox);
+            p->qd.draw.pen_y = (int16_t)((int16_t)dram_be16(p, off + 0x0E) + oy);
+            p->qd.draw.pen_x = (int16_t)((int16_t)dram_be16(p, off + 0x10) + ox);
             if (frame) {
                 // FrPoly: one pen line per edge, pen := last vertex — the same
                 // line engine as op $01; no auto-close.
@@ -1305,12 +1309,12 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             } else {
                 gc_fill_poly(p, off + 4, npts, ox, oy);
             }
-            p->draw_count++;
+            p->qd.draw_count++;
             break;
         }
         case 0x08: // opRgn
             gc_fill_rgn(p, off + 4, ox, oy);
-            p->draw_count++;
+            p->qd.draw_count++;
             break;
         case 0x72: { // opPixPat: {which.w at +2, PixPat host Handle.L at +4} —
             // select a tile pre-downloaded via func $0C.  The host only emits
@@ -1321,27 +1325,28 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             uint32_t key = dram_be32(p, off + 4);
             int hit = -1;
             for (int i = 0; i < 4; i++)
-                if (p->gc_pixpats[i].key == key && p->gc_pixpats[i].fmt == (uint8_t)p->display.format)
+                if (p->qd.pixpats.ent[i].key == key && p->qd.pixpats.ent[i].fmt == (uint8_t)p->display.format)
                     hit = i;
             if (hit >= 0) {
-                p->gc_pat_pp[slot] = (uint8_t)hit;
-                p->gc_pat_kind[slot] = 3;
+                p->qd.draw.pat_pp[slot] = (uint8_t)hit;
+                p->qd.draw.pat_kind[slot] = 3;
             } else {
                 // The real card aborts the WHOLE DrawMultiObject stream here
                 // ("can't find PixPat in cache" → epilogue), so the batch's
                 // remaining records are dropped, not drawn with wrong fills.
                 LOG_OBJ(p->card->object, 0, "8*24 GC QD: op $72: PixPat $%08x not in the type-5 cache — batch aborted",
                         key);
-                p->gc_pat_kind[slot] = 0;
+                p->qd.draw.pat_kind[slot] = 0;
                 return;
             }
             break;
         }
         case 0x70: // opSpecialColors: rgbOpColor at +4, rgbHiliteColor at +$A
-            p->gc_op_rgb[0] = dram_be16(p, off + 4);
-            p->gc_op_rgb[1] = dram_be16(p, off + 6);
-            p->gc_op_rgb[2] = dram_be16(p, off + 8);
-            p->gc_hilite = gc_resolve_rgb(p, dram_be16(p, off + 0xA), dram_be16(p, off + 0xC), dram_be16(p, off + 0xE));
+            p->qd.draw.op_rgb[0] = dram_be16(p, off + 4);
+            p->qd.draw.op_rgb[1] = dram_be16(p, off + 6);
+            p->qd.draw.op_rgb[2] = dram_be16(p, off + 8);
+            p->qd.draw.hilite =
+                gc_resolve_rgb(p, dram_be16(p, off + 0xA), dram_be16(p, off + 0xC), dram_be16(p, off + 0xE));
             break;
         case 0x75: // opQDGlobal — SetPatAlign.  The card handler ($BA28) reads
             // the Point.L at +4 and stores it verbatim to the patAlign global
@@ -1354,8 +1359,8 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             // a different index landed its racing stripes one row off around
             // the close box).  patAlign shifts the anchor of every pattern
             // kind (classic 8×8, RGB dither, PixPat) — reset to 0 per cycle.
-            p->gc_align_y = (int16_t)(dram_be32(p, off + 4) >> 16);
-            p->gc_align_x = (int16_t)(dram_be32(p, off + 4) & 0xFFFF);
+            p->qd.draw.align_y = (int16_t)(dram_be32(p, off + 4) >> 16);
+            p->qd.draw.align_x = (int16_t)(dram_be32(p, off + 4) & 0xFFFF);
             break;
         default:
             break; // $09 opBits (dead) skipped
@@ -1363,4 +1368,138 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
         off += adv;
     }
     display_mark_dirty(&p->display);
+}
+
+// === The engine's life ======================================================
+
+int gc824_qd_init(gc824_qd_t *q) {
+    *q = (gc824_qd_t){0};
+    q->clip.mask = calloc(1, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
+    q->clip.cliprgn = calloc(1, GC824_RGN_MAX);
+    q->clip.visrgn = calloc(1, GC824_RGN_MAX);
+    q->blitmask = calloc(1, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
+    if (!q->clip.mask || !q->clip.cliprgn || !q->clip.visrgn || !q->blitmask) {
+        gc824_qd_free(q);
+        return -ENOMEM;
+    }
+    return 0;
+}
+
+void gc824_qd_free(gc824_qd_t *q) {
+    free(q->clip.mask);
+    free(q->clip.cliprgn);
+    free(q->clip.visrgn);
+    free(q->blitmask);
+    for (int i = 0; i < 8; i++)
+        free(q->text.fonts[i].data);
+    for (int i = 0; i < 4; i++)
+        free(q->text.wtabs[i].data);
+    for (int i = 0; i < 4; i++)
+        free(q->pixpats.ent[i].pix);
+    q->clip.mask = q->clip.cliprgn = q->clip.visrgn = q->blitmask = NULL;
+}
+
+// === The engine's checkpoint ================================================
+// After the card's own records: the interpreter's plain state, the clip and
+// vis REGIONS (guest state: ops $6A/$6C replace them; the mask derives from
+// them and is rebuilt on restore), and the host-keyed caches as
+// {key, bytes}.  The current font and width table point into the caches, so
+// they travel as the index of the entry they point at.
+
+// What cache_index returns when no cache entry holds the bytes.
+#define GC_CACHE_NONE (-1)
+
+// The index of the cache entry whose bytes `ptr` points at, or -1.
+static int8_t cache_index(const gc824_cache_ent_t *ents, int n, const uint8_t *ptr) {
+    for (int i = 0; ptr && i < n; i++)
+        if (ents[i].key && ents[i].data == ptr)
+            return (int8_t)i;
+    return GC_CACHE_NONE;
+}
+
+// The caches hold copies of data the guest keeps in the card's DRAM, so no
+// entry is larger than it; the cap bounds what the file may ask us to
+// allocate.
+static void ckpt_save_ent(checkpoint_t *cp, const gc824_cache_ent_t *e) {
+    system_write_checkpoint_data(cp, &e->key, sizeof e->key);
+    checkpoint_write_blob(cp, e->data, e->key ? e->size : 0, NULL);
+}
+static void ckpt_restore_ent(checkpoint_t *cp, gc824_cache_ent_t *e) {
+    free(e->data);
+    system_read_checkpoint_data(cp, &e->key, sizeof e->key);
+    e->size = 0;
+    e->data = checkpoint_read_blob(cp, GC824_DRAM_SIZE, &e->size, "8*24 GC cache bytes");
+    if (!e->data)
+        e->key = 0;
+}
+
+// A pattern-cache entry: its key, tile geometry and format, and the tile's
+// w*h pixels while it is keyed.
+static void ckpt_save_pixpat(checkpoint_t *cp, const gc824_pixpat_t *pp) {
+    system_write_checkpoint_data(cp, &pp->key, sizeof pp->key);
+    system_write_checkpoint_data(cp, &pp->w, sizeof pp->w);
+    system_write_checkpoint_data(cp, &pp->h, sizeof pp->h);
+    system_write_checkpoint_data(cp, &pp->fmt, sizeof pp->fmt);
+    checkpoint_write_blob(cp, pp->pix, pp->key ? (uint32_t)pp->w * pp->h * 4u : 0u, NULL);
+}
+static void ckpt_restore_pixpat(checkpoint_t *cp, gc824_pixpat_t *pp) {
+    free(pp->pix);
+    system_read_checkpoint_data(cp, &pp->key, sizeof pp->key);
+    system_read_checkpoint_data(cp, &pp->w, sizeof pp->w);
+    system_read_checkpoint_data(cp, &pp->h, sizeof pp->h);
+    system_read_checkpoint_data(cp, &pp->fmt, sizeof pp->fmt);
+    uint32_t bytes = 0;
+    pp->pix = (uint32_t *)checkpoint_read_blob(cp, GC824_DRAM_SIZE, &bytes, "8*24 GC pattern tile");
+    if (!pp->pix || bytes != (uint32_t)pp->w * pp->h * 4u) {
+        free(pp->pix);
+        *pp = (gc824_pixpat_t){0};
+    }
+}
+
+#define GC824_ENT_CP(OP, cp, e)                              GC824_ENT_CP_##OP((cp), (e))
+#define GC824_ENT_CP_system_write_checkpoint_data(cp, e)     ckpt_save_ent((cp), (e))
+#define GC824_ENT_CP_system_read_checkpoint_data(cp, e)      ckpt_restore_ent((cp), (e))
+#define GC824_PIXPAT_CP(OP, cp, pp)                          GC824_PIXPAT_CP_##OP((cp), (pp))
+#define GC824_PIXPAT_CP_system_write_checkpoint_data(cp, pp) ckpt_save_pixpat((cp), (pp))
+#define GC824_PIXPAT_CP_system_read_checkpoint_data(cp, pp)  ckpt_restore_pixpat((cp), (pp))
+
+// One list for save and restore; `wt` and `strike` are the cache indices of
+// the current width table and strike.
+#define GC824_QD_CP_FIELDS(OP, cp, q, wt, strike)                                                                      \
+    CP_FIELD(OP, cp, (q)->draw);                                                                                       \
+    CP_FIELD(OP, cp, (q)->port);                                                                                       \
+    CP_FIELD(OP, cp, (q)->clip.cliprgn_len);                                                                           \
+    CP_FIELD(OP, cp, (q)->clip.visrgn_len);                                                                            \
+    CP_FIELD(OP, cp, (q)->clip.rgn_ox);                                                                                \
+    CP_FIELD(OP, cp, (q)->clip.rgn_oy);                                                                                \
+    OP((cp), (q)->clip.cliprgn, GC824_RGN_MAX);                                                                        \
+    OP((cp), (q)->clip.visrgn, GC824_RGN_MAX);                                                                         \
+    CP_ARRAY(OP, cp, (q)->text.font_info);                                                                             \
+    CP_FIELD(OP, cp, (q)->text.font_rr);                                                                               \
+    CP_FIELD(OP, cp, (q)->text.wtab_rr);                                                                               \
+    for (int i_ = 0; i_ < 8; i_++)                                                                                     \
+        GC824_ENT_CP(OP, cp, &(q)->text.fonts[i_]);                                                                    \
+    for (int i_ = 0; i_ < 4; i_++)                                                                                     \
+        GC824_ENT_CP(OP, cp, &(q)->text.wtabs[i_]);                                                                    \
+    CP_FIELD(OP, cp, wt);                                                                                              \
+    CP_FIELD(OP, cp, strike);                                                                                          \
+    CP_FIELD(OP, cp, (q)->pixpats.rr);                                                                                 \
+    for (int i_ = 0; i_ < 4; i_++)                                                                                     \
+        GC824_PIXPAT_CP(OP, cp, &(q)->pixpats.ent[i_]);                                                                \
+    CP_FIELD(OP, cp, (q)->draw_count)
+
+void gc824_qd_save(gc824_qd_t *q, checkpoint_t *cp) {
+    int8_t wt = cache_index(q->text.wtabs, 4, q->text.cur_wt);
+    int8_t strike = cache_index(q->text.fonts, 8, q->text.cur_strike);
+    GC824_QD_CP_FIELDS(system_write_checkpoint_data, cp, q, wt, strike);
+}
+
+void gc824_qd_restore(gc824_qd_t *q, checkpoint_t *cp) {
+    int8_t wt = GC_CACHE_NONE, strike = GC_CACHE_NONE;
+    GC824_QD_CP_FIELDS(system_read_checkpoint_data, cp, q, wt, strike);
+    // The current font and width table: back into the restored caches.
+    q->text.cur_wt = wt >= 0 && wt < 4 && q->text.wtabs[wt].key ? q->text.wtabs[wt].data : NULL;
+    q->text.cur_strike = strike >= 0 && strike < 8 && q->text.fonts[strike].key ? q->text.fonts[strike].data : NULL;
+    q->text.cur_strike_size = q->text.cur_strike ? q->text.fonts[strike].size : 0;
+    gc_clip_rebuild(&q->clip); // the mask derives from the restored regions
 }

@@ -30,7 +30,7 @@ uint32_t gc_host_addr(const display_card_824gc_priv_t *p, uint32_t ptr);
 uint8_t gc_src_read8(display_card_824gc_priv_t *p, uint32_t base, uint32_t off);
 int gc_bmp_pixel(display_card_824gc_priv_t *p, uint32_t base, int y, int x, int rowbytes);
 // --- defined in display_card_824gc_text.c ------------------------------------
-struct gc_cache_ent *gc_cache_find(struct gc_cache_ent *tab, int n, uint32_t key);
+gc824_cache_ent_t *gc_cache_find(gc824_cache_ent_t *tab, int n, uint32_t key);
 void gc_draw_text(display_card_824gc_priv_t *p, uint32_t off);
 
 // === The pixel cores ==========================================================
@@ -147,34 +147,34 @@ static inline void gc_px(display_card_824gc_priv_t *p, int x, int y, int s) {
         return;
     // Clip to the drawable mask (clipRgn ∩ visRgn ∩ device) — region-accurate,
     // so a fill clipped to the desktop region does not paint over icons/windows.
-    if (!(p->gc_clipmask[y * GC824_CLIP_STRIDE + (x >> 3)] & (0x80u >> (x & 7))))
+    if (!(p->qd.clip.mask[y * GC824_CLIP_STRIDE + (x >> 3)] & (0x80u >> (x & 7))))
         return;
-    if (p->gc_mode & 0x20) { // arithmetic family (incl. hilite $32/$3A)
+    if (p->qd.draw.mode & 0x20) { // arithmetic family (incl. hilite $32/$3A)
         if (p->display.format == PIXEL_1BPP_MSB) {
             // 1-bit dst: arithmetic remaps through arithMode[]; every variant
             // lands on an xor/or/bic/copy of the B/W source — the pre-overhaul
             // desktop was pixel-exact treating them via the low bits, so keep
             // that (hilite $32 -> variant 2 -> srcXor = bit1).
-        } else if ((p->gc_mode & 0x17) == 0x12) { // hilite $32/$3A
+        } else if ((p->qd.draw.mode & 0x17) == 0x12) { // hilite $32/$3A
             // Where the source has ink (pattern pixel ≠ bk): swap bk↔hilite
             // in the destination; every other dst pixel is untouched.
-            if (s && p->gc_fg != p->gc_bg) {
+            if (s && p->qd.draw.fg != p->qd.draw.bg) {
                 uint32_t m = gc_colour_mask(p);
                 uint32_t d = gc_get(p, x, y) & m;
-                if (d == (p->gc_bg & m))
-                    gc_put(p, x, y, p->gc_hilite & m);
-                else if (d == (p->gc_hilite & m))
-                    gc_put(p, x, y, p->gc_bg & m);
+                if (d == (p->qd.draw.bg & m))
+                    gc_put(p, x, y, p->qd.draw.hilite & m);
+                else if (d == (p->qd.draw.hilite & m))
+                    gc_put(p, x, y, p->qd.draw.bg & m);
             }
             return;
         } else { // arithmetic $20-$27 / $28-$2F
-            gc_px_arith(p, gc_pix(p, x, y), s ? p->gc_fg : p->gc_bg); // the colorized pattern pixel
+            gc_px_arith(p, gc_pix(p, x, y), s ? p->qd.draw.fg : p->qd.draw.bg); // the colorized pattern pixel
             return;
         }
-    } else if ((p->gc_mode & 0x04) != 0) {
+    } else if ((p->qd.draw.mode & 0x04) != 0) {
         s ^= 1; // notSrc/notPat: invert the source before colorizing
     }
-    gc_bool_ink(p, x, y, p->gc_mode, s, p->gc_fg, p->gc_bg);
+    gc_bool_ink(p, x, y, p->qd.draw.mode, s, p->qd.draw.fg, p->qd.draw.bg);
 }
 // True if clip-mask bits [x0, x1) in one row are all set (the blit region fully
 // covers this span, so no per-pixel clip test is needed).

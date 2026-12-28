@@ -4,9 +4,10 @@
 // display_card_824gc_priv.h
 // Internal (card-private) header shared by the two halves of the 8•24 GC
 // model: display_card_824gc.c (the card shell — decl ROM, display registers,
-// NuBus dispatch, CB bring-up and RPC transport) and display_card_824gc_qd.c
-// (the "GC QuickDraw" drawing engine — the C reimplementation of the drawing
-// work the card's Am29000 firmware performed).  Nothing outside the card
+// NuBus dispatch, CB bring-up and RPC transport) and the "GC QuickDraw"
+// drawing engine, display_card_824gc_qd.c and its blit and text siblings
+// (the C reimplementation of the drawing work the card's Am29000 firmware
+// performed), whose state is the gc824_qd_t below.  Nothing outside the card
 // model includes this; the public surface stays in display_card_824gc.h.
 
 #ifndef DISPLAY_CARD_824GC_PRIV_H
@@ -49,6 +50,113 @@ typedef enum {
     GC_ST_ON, // acceleration kicked on (Control $0D / firmware kick)
     GC_ST_ERROR, // a hard bring-up gate failed
 } gc_state_t;
+
+// === The GC QuickDraw engine's state ========================================
+// The drawing engine (display_card_824gc_qd.c, _blit.c, _text.c) keeps its
+// state in a gc824_qd_t of its own, grouped by the engine part that owns
+// each piece.  The card shell embeds one, starts and stops it, and calls the
+// engine's checkpoint functions; it reads only the port's origin and the
+// draw count for its log and introspection.  Every scalar has a fixed width:
+// the engine's checkpoint writes the plain parts as they lie in memory.
+
+// What the DrawMultiObject state opcodes set and the next primitive resolves
+// (the GCQD marshaller stages drawing as a queue of opcode records; func $2D,
+// SetPort, has the card interpret them).  Plain data.
+typedef struct gc824_draw {
+    uint8_t pat[4][8]; // pattern slots 1=pnPat 2=bkPat 3=fillPat (opPattern $71)
+    int16_t align_x, align_y; // patAlign (op $75 which=1): pattern phase
+    uint8_t pat_kind[4]; // 0 = classic 1-bit; 2 = RGB 2x2 dither (op $74);
+                         // 3 = cached PixPat tile (op $72)
+    uint32_t pat_cell[4][4]; // RGBPat resolved device pixels, cell 0..3
+    uint8_t pat_pp[4]; // active pixpats index per slot (kind 3)
+    uint8_t pat_slot; // active pattern slot selected by opWhichPat ($73)
+    uint16_t mode; // current transfer mode (opMode $69); 8 = patCopy
+    uint32_t fg, bg; // fg/bg PIXEL VALUES resolved from the RGBs of ops
+                     // $64/$66 and $6B/$6D: bit 0 meaningful at 1 bpp, the
+                     // low byte at 8 bpp
+    uint32_t hilite; // hilite PIXEL (op $70 rgbHiliteColor; default low-mem
+                     // HiliteRGB $0DA0): the $32/$3A bk<->hilite swap
+    uint16_t op_rgb[3]; // opColor raw RGB: the blend weight / pin value for
+                        // the arithmetic modes (pin EQU weight)
+    int16_t pen_x, pen_y; // pen location (opPenLoc $68), GLOBAL coords
+    uint16_t pen_hfrac; // pnLocHFrac (op $68 +2; default $8000): the pen's
+                        // 16.16 fraction, threaded through text runs
+    int16_t pen_w, pen_h; // pen size (opPenSize $6E)
+} gc824_draw_t;
+
+// The port func $2D accepted.  Plain data.
+typedef struct gc824_port {
+    uint32_t ptr; // thePort (staged at CB+$170+0): the card re-reads the
+                  // LIVE port bounds at each drain.  GCQD flushes (func $26)
+                  // BEFORE SetOrigin changes them, so a drained batch is
+                  // single-origin, but it never re-stages the port record ($23AC)
+    int16_t org_x, org_y; // the port's local->global origin:
+                          // global = local - portBits.bounds.topLeft
+                          // (staged at CB+$170+$14; 0 for the WMgr port)
+    uint8_t accepted; // func $2D accepted the port: interpret its queue
+} gc824_port_t;
+
+// The interpreter's clip: the CURRENT clip and vis region records (raw QD
+// region bytes).  Each op $6A/$6C REPLACES its region (QuickDraw semantics),
+// so the drawable mask is rebuilt as clip AND vis, never intersected
+// cumulatively; a restore rebuilds it from the regions.
+typedef struct gc824_clip {
+    uint32_t cliprgn_len, visrgn_len; // 0 = wide open
+    int16_t rgn_ox, rgn_oy; // port origin the stored regions carry
+    uint8_t *cliprgn, *visrgn; // GC824_RGN_MAX bytes each
+    uint8_t *mask; // 1 bit/pixel drawable mask, GC824_CLIP_STRIDE x GC824_CLIP_ROWS
+} gc824_clip_t;
+
+// A cache entry: the host handle the card keys it by, and its bytes.
+typedef struct gc824_cache_ent {
+    uint32_t key; // host handle (the cache key); 0 = empty
+    uint8_t *data;
+    uint32_t size;
+} gc824_cache_ent_t;
+
+// Text (func $30 FontDownload, ops $67/$06).  The host downloads font data
+// into card caches: type 8 = strikes (raw FontRec/NFNT bytes, keyed by the
+// host handle), type 10 = Font-Manager width tables (0x434 bytes: 256 Fixed
+// advances + a trailer holding the strike handle at +$410 and the gc24
+// checksum at +$432).  op $67 selects the current font from the caches; op
+// $06 renders with it.  The caches are NOT flushed on a restore: the host
+// never re-downloads what it believes the card holds (gc824_font_caches_flush
+// is for GC-OS bring-up and PQDInit fault recovery, when the host KNOWS).
+typedef struct gc824_text {
+    uint8_t font_info[26]; // op $67 font-info block (style/scale fields)
+    uint32_t cur_strike_size;
+    int32_t font_rr, wtab_rr; // round-robin replacement cursors
+    gc824_cache_ent_t fonts[8], wtabs[4]; // type 8 / type 10
+    uint8_t *cur_wt; // current width table (points into wtabs)
+    uint8_t *cur_strike; // current strike (points into fonts)
+} gc824_text_t;
+
+// Type-5 cache: PixPats downloaded via func $0C (CachePixPat), keyed by the
+// HOST PixPat Handle (the card keys its cache the same way: the host passes
+// no card address and consumes none back).  The tile is expanded at cache
+// time (PATCONVERT): every pixel resolved through the pattern's OWN
+// ColorTable to a device pixel at the CURRENT screen depth.
+typedef struct gc824_pixpat {
+    uint32_t key; // PixPat host Handle; 0 = free
+    uint16_t w, h; // tile bounds (powers of two, enforced at cache time)
+    uint8_t fmt; // pixel_format_t the tile was resolved at
+    uint32_t *pix; // w*h device pixels, row-major
+} gc824_pixpat_t;
+typedef struct gc824_pixpats {
+    int32_t rr; // round-robin replacement cursor
+    gc824_pixpat_t ent[4];
+} gc824_pixpats_t;
+
+typedef struct gc824_qd {
+    gc824_draw_t draw; // the interpreter (display_card_824gc_qd.c)
+    gc824_port_t port;
+    gc824_clip_t clip;
+    gc824_text_t text; // the text machinery (display_card_824gc_text.c)
+    gc824_pixpats_t pixpats;
+    uint8_t *blitmask; // func $15's per-blit mask (display_card_824gc_blit.c):
+                       // rgnA AND rgnB AND rgnC, as the clip mask's geometry
+    uint64_t draw_count; // primitives rasterized (introspection)
+} gc824_qd_t;
 
 // === Per-card private state =================================================
 
@@ -114,64 +222,16 @@ struct display_card_824gc_priv {
     uint16_t risc_cmd_shift;
     uint8_t vbl_enabled; // slot VBL armed by RISC command 1
 
-    // --- DrawMultiObject interpreter state ---
-    // The GCQD marshaller stages drawing as a queue of opcode records;
-    // when func $2D (SetPort) is accepted the card interprets them.  State
-    // opcodes set these fields; the next primitive resolves them.
-    uint8_t gc_pat[4][8]; // pattern slots 1=pnPat 2=bkPat 3=fillPat (opPattern $71)
-    int16_t gc_align_x, gc_align_y; // patAlign (op $75 which=1): pattern phase
-    uint8_t gc_pat_kind[4]; // 0 = classic 1-bit; 2 = RGB 2x2 dither (op $74);
-                            // 3 = cached PixPat tile (op $72)
-    uint32_t gc_pat_cell[4][4]; // RGBPat resolved device pixels, cell 0..3
-    int32_t gc_pixpat_rr;
-    uint8_t gc_pat_pp[4]; // active gc_pixpats index per slot (kind 3)
-    uint8_t gc_pat_slot; // active pattern slot selected by opWhichPat ($73)
-    uint16_t gc_mode; // current transfer mode (opMode $69); 8 = patCopy
-    uint32_t gc_fg, gc_bg; // fg/bg PIXEL VALUES resolved from the RGBs of ops
-                           // $64/$66 and $6B/$6D — bit 0 meaningful at 1 bpp,
-                           // the low byte at 8 bpp
-    uint32_t gc_hilite; // hilite PIXEL (op $70 rgbHiliteColor; default low-mem
-                        // HiliteRGB $0DA0) — the $32/$3A bk↔hilite swap
-    uint16_t gc_op_rgb[3]; // opColor raw RGB — the blend weight / pin value
-                           // for the arithmetic modes (pin EQU weight)
-    int16_t gc_pen_x, gc_pen_y; // pen location (opPenLoc $68), GLOBAL coords
-    uint16_t gc_pen_hfrac; // pnLocHFrac (op $68 +2; default $8000) — the pen's
-                           // 16.16 fraction, threaded through text runs
-    int16_t gc_org_x, gc_org_y; // the accepted port's local→global origin:
-                                // global = local − portBits.bounds.topLeft
-                                // (staged at CB+$170+$14; 0 for the WMgr port)
-    uint32_t gc_port_ptr; // thePort (staged at CB+$170+0) — the card re-reads
-                          // the LIVE port bounds at each drain: GCQD flushes
-                          // (func $26) BEFORE SetOrigin changes them, so a
-                          // drained batch is single-origin, but it never
-                          // re-stages the port record ($23AC)
-    int16_t gc_pen_w, gc_pen_h; // pen size (opPenSize $6E)
-    int32_t gc_font_rr, gc_wtab_rr; // round-robin replacement cursors
-    uint32_t gc_cur_strike_size;
-    uint8_t gc_font_info[26]; // op $67 font-info block (style/scale fields)
-
-    uint32_t gc_cliprgn_len, gc_visrgn_len;
-    int16_t gc_rgn_ox, gc_rgn_oy; // port origin the stored regions carry
-    uint64_t draw_count; // primitives rasterized (introspection)
-    uint8_t gc_accel; // func $2D accepted the port → interpret its queue
     // Written by card_checkpoint_save just before the range goes out, read
     // back by the restore: what the host pointers below pointed at.
     uint8_t scan_store; // GC824_SCAN_*: the buffer display.bits points into
     uint32_t scan_offset; // display.bits' offset in that buffer
-    int8_t cur_wt_idx; // gc_wtabs entry gc_cur_wt points at, -1 = none
-    int8_t cur_strike_idx; // gc_fonts entry gc_cur_strike points at, -1 = none
 
     // ==================================================================
     // NOT in the checkpoint range above.  Handled explicitly, or not at all:
     //   * vram / sram / dram / regs -- CONTENTS saved beside the range
-    //   * gc_pixpats / gc_fonts / gc_wtabs -- host-keyed caches, serialised
-    //     as {key,size,bytes}.  NOT flushed on restore: a font-cache miss
-    //     logs "text will drop" and the host never re-downloads, because it
-    //     believes the card still holds it.  gc824_font_caches_flush() is for
-    //     GC-OS bring-up and PQDInit fault recovery, where the host KNOWS the
-    //     caches are gone; a checkpoint restore is not such a moment.
-    //   * gc_cur_wt / gc_cur_strike -- point INTO those caches; restored from
-    //     cur_wt_idx / cur_strike_idx
+    //   * qd -- the drawing engine's state, which it saves itself after the
+    //     card's (gc824_qd_save / gc824_qd_restore)
     //   * display / card / ctx_* -- embed pointers card_init rebuilds
     //   * blank / mon_w -- allocated / fixed at card_init
     //   * force_decline -- a harness switch, not guest state (see below)
@@ -202,37 +262,8 @@ struct display_card_824gc_priv {
     uint8_t *dram; // GC824_DRAM_SIZE (firmware data + comm regions)
     uint8_t **regs; // GC824_REG_PAGES page pointers (NULL = a page never stored,
                     // reads zero) over the MFB / config / ACDC register space
-    // Type-5 cache: PixPats downloaded via func $0C (CachePixPat), keyed by
-    // the HOST PixPat Handle (the card keys its cache the same way — the
-    // host passes no card address and consumes none back).  The tile is
-    // expanded at cache time (PATCONVERT): every pixel resolved through the
-    // pattern's OWN ColorTable to a device pixel at the CURRENT screen depth.
-    struct gc_pixpat {
-        uint32_t key; // PixPat host Handle; 0 = free
-        uint16_t w, h; // tile bounds (powers of two — enforced at cache time)
-        uint8_t fmt; // pixel_format_t the tile was resolved at
-        uint32_t *pix; // w*h device pixels, row-major
-    } gc_pixpats[4];
-
-    // --- Text (func $30 FontDownload + ops $67/$06) ---
-    // The host downloads font data into card caches: type 8 = strikes (raw
-    // FontRec/NFNT bytes, keyed by the host handle), type 10 = Font-Manager
-    // width tables (0x434 bytes: 256 Fixed advances + a trailer holding the
-    // strike handle at +$410 and the gc24 checksum at +$432).  op $67 selects
-    // the current font from the caches; op $06 renders with it.
-    struct gc_cache_ent {
-        uint32_t key; // host handle (the cache key); 0 = empty
-        uint8_t *data;
-        uint32_t size;
-    } gc_fonts[8], gc_wtabs[4]; // type 8 / type 10
-    uint8_t *gc_cur_wt; // current width table (points into gc_wtabs)
-    uint8_t *gc_cur_strike; // current strike (points into gc_fonts)
-    uint8_t *gc_clipmask; // 1 bit/pixel drawable mask (clipRgn ∩ visRgn), stride 80
-    // The CURRENT clip and vis region records (raw QD region bytes) — each
-    // op $6A/$6C REPLACES its region (QuickDraw semantics), so the effective
-    // mask is rebuilt as clip ∩ vis, not intersected cumulatively.
-    uint8_t *gc_cliprgn, *gc_visrgn; // 4 KB each; length 0 = wide open
-    uint8_t *gc_blitmask; // 1 bit/pixel per-blit mask (func $15 rgnA∩rgnB∩rgnC)
+    // The GC QuickDraw engine (display_card_824gc_qd.c and its two siblings).
+    gc824_qd_t qd;
     bool force_decline; // harness switch (gc.force_decline): decline the drawing
                         // funcs ($2D/$15/$30) so the ROM path renders everything —
                         // the differential test oracle.  Not guest
@@ -291,10 +322,14 @@ int gc824_font_download(display_card_824gc_priv_t *p);
 // Flush the font caches (PQDInit, boot, teardown).
 void gc824_font_caches_flush(display_card_824gc_priv_t *p);
 
-// Rebuild the drawable mask from the CURRENT clip and vis regions.  Exposed
-// because a checkpoint restore brings the regions back and must derive the
-// mask from them rather than serialise it.
-void gc824_clip_rebuild(display_card_824gc_priv_t *p);
+// The engine's life (display_card_824gc_qd.c): its buffers (0, or -ENOMEM
+// with nothing held), freed with the caches; its checkpoint, written after
+// the card's own records.  A restore rebuilds the clip mask from the
+// regions it brings back.
+int gc824_qd_init(gc824_qd_t *q);
+void gc824_qd_free(gc824_qd_t *q);
+void gc824_qd_save(gc824_qd_t *q, checkpoint_t *cp);
+void gc824_qd_restore(gc824_qd_t *q, checkpoint_t *cp);
 // Reset the interpreter's per-cycle QuickDraw drawing state (queue reset).
 void gc824_reset_draw_state(display_card_824gc_priv_t *p);
 
