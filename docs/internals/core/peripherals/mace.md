@@ -12,8 +12,8 @@ through a small glue file:
 | Family | Glue | DMA | Interrupt | Cable |
 |---|---|---|---|---|
 | AV | [enet.c](../../../../src/machines/av/enet.c) ([enet.md](../../machines/av/enet.md)) | PSC channels 2 (transmit) and 1 (receive, chain mode) | PSC level 3, bit 0 | the AppleTalk network's Ethernet port (EtherTalk) |
-| TNT | [tnt_mace.c](../../../../src/machines/tnt/tnt_mace.c) | Grand Central DBDMA channels 2 and 3 | Grand Central source 14 | none: frames complete and vanish, nothing arrives |
-| PDM | not wired | (AMIC) | — | — |
+| TNT | [tnt_mace.c](../../../../src/machines/tnt/tnt_mace.c) ([tnt.md](../../machines/tnt/tnt.md) §3.7) | Grand Central DBDMA channels 2 and 3 (receive: `mace_rx_stream`) | Grand Central source 14 | the AppleTalk network's Ethernet port (EtherTalk) |
+| PDM | [amic.c](../../../../src/machines/pdm/amic.c), [amic_enet.c](../../../../src/machines/pdm/amic_enet.c) ([amic.md](../../machines/pdm/amic.md)) | the AMIC's Ethernet DMA: two transmit sets and a 192-page receive ring | ICR source 3 | the AppleTalk network's Ethernet port (EtherTalk) |
 
 The hardware page is
 [mace.md](../../../reference/hardware/mace.md).
@@ -92,6 +92,10 @@ per machine is in the family glue of the table above.
   bytes long.
 - **No timing.** A frame completes when the DMA engine ends it and arrives
   when the cable offers it; the AV glue adds the wire time.
+  `mace_rx_stream` is the same FIFO-direct read as a byte stream, for a
+  DBDMA channel: the frame's bytes from the read cursor, then RFS0-RFS3
+  through the FIFO location; the frame's last status byte ends it, once
+  (`mace_rx_stream_end`), and the cursor is the core's checkpointed state.
 
 ### 3.2 The cable
 
@@ -105,8 +109,8 @@ receive entry, `X_wire_rx(chip, frame, len)`, offered as a link by
 cable — the AppleTalk network's EtherTalk port (`atalk_conn_ether_link`
 for the direction into the network, `atalk_conn_attach_ether` with the
 chip's receive link for the other) — or to another NIC. The AV Quadras'
-MACE, the Quadra 700/900/950's SONIC and the G3's BMAC are all cabled to
-the network this way; a board that wires a MACE (the PDM's) does the same:
+MACE, the PDM and TNT boards' MACE, the Quadra 700/900/950's SONIC and
+the G3's BMAC are all cabled to the network this way:
 
 ```c
 ether_link_t to_net = atalk_conn_ether_link(atalk), to_nic = mace_rx_link(mace);
@@ -151,12 +155,7 @@ by `av-ethertalk-afp`; the register map by `av-mace-regs`.
 
 ## 7. Known debts
 
-- **The TNT MACE has no cable.** Frames complete and vanish; nothing
-  arrives.
-- **The PDM's MACE is not wired.** Its window in `amic.c` is an empty block
-  that reads zero, which MkLinux's Ethernet probe depends on; wiring the
-  core there needs the AMIC's Ethernet DMA first.
-- **No timing** in the core: the AV glue adds the wire time.
+- **No timing** in the core: the AV and PDM glue add the wire time.
 
 ## 8. See also
 

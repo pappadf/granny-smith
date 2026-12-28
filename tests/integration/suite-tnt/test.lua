@@ -18,6 +18,10 @@
 --   pm7500-76-8bpp-restart  pm7500 with the display pinned to 256 colours
 --                    in the Grand Central NVRAM, power-cycled: the second
 --                    boot reaches the Finder at 640x480 8 bpp.
+--   tnt-sound-in-device  pm7500, ROM only: the DAVbus record channel (Grand
+--                    Central DBDMA channel 9) runs an INPUT_LAST program and
+--                    the tone source lands in it through the codec's mux
+--                    and A/D gain; the CD input reads silence.
 --   pm7500-76-cd     pm7500 with a disc in the default configuration's
 --                    CD-ROM drive (ID 3 on the 53C94 bus, machine.board.pci_bridge[0].gc.scsi[0]):
 --                    System 7.6 mounts it beside the startup volume.
@@ -582,6 +586,61 @@ if mac.row_on("pm7500-76-cd") then
     else
         echo("skip: pm7500-76-cd (7.6 image or Disk Tools disc not fetched)")
     end
+end
+
+-- ---- tnt-sound-in-device -----------------------------------------------------
+-- The record path as a driver programs it: codec register 0 through the
+-- DAVbus codec-control register (+$14010), the rate in sound control
+-- (+$14000, rate code 0 = 44 100 Hz), and an INPUT_LAST descriptor on DBDMA
+-- channel 9 (+$8900).  Grand Central's registers and the descriptors are
+-- little-endian.
+local function swap32(v)
+    return ((v & 0xFF) << 24) | (((v >> 8) & 0xFF) << 16) | (((v >> 16) & 0xFF) << 8) | ((v >> 24) & 0xFF)
+end
+local function be16s(addr)
+    local v = machine.memory.peek.w(addr)
+    return v >= 0x8000 and v - 0x10000 or v
+end
+local function row_tnt_sound_in_device()
+    machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
+    machine.scheduler.run(5000000)
+    local snd = machine.board.pci_bridge[0].gc.sound
+    snd.audioin.source = "tone"
+    local gc, prog, buf = 0xF3000000, 0x1000000, 0x1010000
+    local function record(r0)
+        machine.memory.poke.l(gc + 0x14010, swap32(r0)) -- codec register 0
+        machine.memory.poke.l(gc + 0x14000, swap32(0)) -- 44 100 Hz
+        machine.memory.poke.l(prog + 12, 0)
+        machine.memory.poke.l(prog + 8, 0)
+        machine.memory.poke.l(prog + 4, swap32(buf))
+        machine.memory.poke.l(prog, swap32(0x30000000 | 0x400)) -- INPUT_LAST, 256 frames
+        machine.memory.poke.l(prog + 16, swap32(0x70000000)) -- STOP
+        machine.memory.poke.l(gc + 0x890C, swap32(prog))
+        machine.memory.poke.l(gc + 0x8900, swap32(0x80008000)) -- RUN
+        local spent = 0
+        while swap32(machine.memory.peek.l(prog + 12)) == 0 do
+            assert(spent < 20000000, "tnt sound in: the INPUT_LAST never completed")
+            machine.scheduler.run(500000)
+            spent = spent + 500000
+        end
+        machine.memory.poke.l(gc + 0x8900, swap32(0x80000000)) -- stop
+    end
+    local pulled0 = snd.audioin.samples
+    record(0x400) -- the microphone, 0 dB
+    -- The 600 Hz sawtooth from the source's phase, big-endian stereo
+    local first = be16s(buf)
+    local expect = ((pulled0 % 73) * 24000 // 73) - 12000 -- 44 100 / 600 = 73-sample period
+    assert(math.abs(first - expect) <= 1, F"tnt sound in: first sample ${first}, want ${expect}")
+    assert(be16s(buf + 2) == first or math.abs(be16s(buf + 2) - first) <= 2, "tnt sound in: the right channel")
+    assert(snd.audioin.samples >= pulled0 + 256, "tnt audioin: the record channel pulled nothing")
+    record(0x200) -- the CD input: nothing drives it
+    local loud = 0
+    for i = 0, 63 do loud = math.max(loud, math.abs(be16s(buf + i * 4))) end
+    assert(loud == 0, F"tnt sound in: the CD input carried ${loud}")
+    mac.report_perf("suite-tnt/tnt-sound-in-device", machine.scheduler.instr_count)
+end
+if mac.row_on("tnt-sound-in-device") then
+    mac.row("tnt-sound-in-device", row_tnt_sound_in_device)
 end
 
 mac.suite_done()

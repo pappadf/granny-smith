@@ -42,6 +42,7 @@
 #include "scsi_mesh.h"
 #include "tnt.h"
 
+#include "audio_in.h"
 #include "test_assert.h"
 
 #include <stdint.h>
@@ -239,6 +240,16 @@ void scheduler_forget_source(struct scheduler *restrict s, void *source) {
 }
 
 // --- MACE (machines/tnt/tnt_mace.c); the island dispatch references it ---
+void tnt_mace_unplug(void) {}
+// The sound cell's audio-in source (macio.c's block): not under test here
+const class_desc_t audio_in_class = {.name = "audio_in"};
+const uint64_t audio_in_source_saved_size = 0;
+void audio_in_source_checkpoint(const struct audio_in_source *src, struct checkpoint *cp) {
+    (void)src, (void)cp;
+}
+void audio_in_source_load(struct audio_in_source *src, struct checkpoint *cp) {
+    (void)src, (void)cp;
+}
 uint8_t tnt_mace_read(tnt_gc_t *gc, uint32_t off) {
     (void)gc;
     (void)off;

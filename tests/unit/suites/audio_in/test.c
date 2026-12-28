@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// Unit tests for audio_in.c, the host microphone's DSP: the 100 Hz
+// Unit tests for audio_in.c.  The host microphone's DSP: the 100 Hz
 // high-pass removes a DC offset, the sensitivity normaliser brings voiced
 // speech-level input to the PlainTalk target and holds its gain through
 // silence, the resampler passes a speech-band tone at unity and rejects
-// what would alias, equal rates pass through, and a reset re-seeds.
+// what would alias, equal rates pass through, and a reset re-seeds.  The
+// guest-side source: silence is the converter's dither alone, the tone is
+// the deterministic sawtooth, the gain scales it, the meter reports a
+// quarter-second window, and `listening` is the codec's input gate.
 
 #include "audio_in.h"
+#include "object.h"
 #include "test_assert.h"
+#include "value.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -130,7 +135,130 @@ TEST(equal_rates_pass_through_and_reset_reseeds) {
     ASSERT_TRUE(g_d.cond.gain == 0.0f);
 }
 
+// ============================================================================
+// The source
+// ============================================================================
+
+// The platform's microphone: absent
+bool platform_audio_in_connected(void) {
+    return false;
+}
+bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
+    (void)rate;
+    memset(lr, 0, (size_t)frames * 2 * sizeof *lr);
+    return false;
+}
+bool platform_audio_in_debug(char *buf, size_t buflen) {
+    (void)buf, (void)buflen;
+    return false;
+}
+void platform_audio_in_injected(const char *path) {
+    (void)path;
+}
+// The capture's WAV writer (audio_out.c): not exercised here
+int audio_wav_write(const char *path, const int16_t *samples, size_t nsamples, uint32_t rate, int channels) {
+    (void)path, (void)samples, (void)nsamples, (void)rate, (void)channels;
+    return -1;
+}
+
+#define SRC_RATE 24000u
+static bool s_listening;
+static uint32_t codec_rate(void *ctx) {
+    (void)ctx;
+    return SRC_RATE;
+}
+static bool codec_listening(void *ctx) {
+    (void)ctx;
+    return s_listening;
+}
+static const audio_in_codec_t k_codec = {.rate = codec_rate, .listening = codec_listening};
+
+// A member of `o`'s class by name
+static const member_t *member(struct object *o, const char *name) {
+    const class_desc_t *c = object_class(o);
+    for (int i = 0; i < c->n_members; i++)
+        if (strcmp(c->members[i].name, name) == 0)
+            return &c->members[i];
+    ASSERT_TRUE(0);
+    return NULL;
+}
+static void set_attr(struct object *o, const char *name, value_t v) {
+    const member_t *m = member(o, name);
+    value_t r = m->attr.set(o, m, v);
+    ASSERT_TRUE(r.kind != VK_ERROR);
+    value_free(&r);
+}
+static value_t get_attr(struct object *o, const char *name) {
+    const member_t *m = member(o, name);
+    return m->attr.get(o, m);
+}
+
+static int16_t g_stage[2 * 6000];
+
+static void source_silence_is_dither(void) {
+    audio_in_source_t *a = audio_in_source_new(NULL, &k_codec);
+    ASSERT_TRUE(a != NULL);
+    value_t v = get_attr(audio_in_source_object(a), "source");
+    ASSERT_TRUE(strcmp(v.s, "none") == 0);
+    value_free(&v);
+    audio_in_source_pull(a, g_stage, 240, SRC_RATE);
+    int nonzero = 0;
+    for (int i = 0; i < 480; i++) {
+        ASSERT_TRUE(g_stage[i] >= -1 && g_stage[i] <= 1);
+        nonzero += g_stage[i] != 0;
+    }
+    ASSERT_TRUE(nonzero > 100); // never a run of exact zeros
+    v = get_attr(audio_in_source_object(a), "samples");
+    ASSERT_EQ_INT(v.u, 240);
+    audio_in_source_delete(a);
+}
+
+static void source_tone_is_deterministic_and_gained(void) {
+    audio_in_source_t *a = audio_in_source_new(NULL, &k_codec);
+    audio_in_source_t *b = audio_in_source_new(NULL, &k_codec);
+    set_attr(audio_in_source_object(a), "source", val_str("tone"));
+    set_attr(audio_in_source_object(b), "source", val_str("tone"));
+    static int16_t other[2 * 6000];
+    audio_in_source_pull(a, g_stage, 240, SRC_RATE);
+    audio_in_source_pull(b, other, 240, SRC_RATE);
+    ASSERT_TRUE(memcmp(g_stage, other, 480 * sizeof(int16_t)) == 0);
+    // The 600 Hz sawtooth: 40 samples a period at 24 kHz, -12000 at phase 0
+    ASSERT_TRUE(abs(g_stage[0] + 12000) <= 1);
+    ASSERT_TRUE(abs(g_stage[20 * 2] - 0) <= 1);
+    // Gain 50 %: half the amplitude
+    set_attr(audio_in_source_object(b), "gain", val_uint(2, 50));
+    audio_in_source_pull(b, other, 40, SRC_RATE); // phase 240 % 40 = 0
+    ASSERT_TRUE(abs(other[0] + 6000) <= 1);
+    audio_in_source_delete(a);
+    audio_in_source_delete(b);
+}
+
+static void source_meter_and_listening(void) {
+    audio_in_source_t *a = audio_in_source_new(NULL, &k_codec);
+    struct object *o = audio_in_source_object(a);
+    set_attr(o, "source", val_str("tone"));
+    // A quarter second of tone completes one meter window
+    for (int i = 0; i < 25; i++) {
+        audio_in_source_pull(a, g_stage, 240, SRC_RATE);
+        audio_in_source_tap(a, g_stage, 240, SRC_RATE, 65536);
+        audio_in_source_meter(a, g_stage, 240, SRC_RATE);
+    }
+    value_t peak = get_attr(o, "peak"), level = get_attr(o, "level");
+    ASSERT_TRUE(peak.i >= 11999 && peak.i <= 12001);
+    // A sawtooth's RMS is its amplitude / sqrt(3)
+    ASSERT_TRUE(level.i > 6900 && level.i < 6960);
+    value_t listening = get_attr(o, "listening");
+    ASSERT_TRUE(!listening.b);
+    s_listening = true;
+    listening = get_attr(o, "listening");
+    ASSERT_TRUE(listening.b);
+    audio_in_source_delete(a);
+}
+
 int main(void) {
+    RUN(source_silence_is_dither);
+    RUN(source_tone_is_deterministic_and_gained);
+    RUN(source_meter_and_listening);
     RUN(highpass_removes_dc);
     RUN(normaliser_reaches_the_target_and_holds_in_silence);
     RUN(resampler_passes_speech_and_rejects_alias);

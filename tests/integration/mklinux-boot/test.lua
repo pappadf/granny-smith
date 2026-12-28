@@ -135,6 +135,17 @@ end
 -- Measured arrivals: 0.3 G on the 7100, 1.4 G on the 6100, 2.1 G on the 8100.
 -- 4 G is a hang detector with room, not a runtime — every row stops the moment
 -- the prompt is on screen.
+-- The built-in Ethernet, as the Mach kernel left it: its MACE driver found
+-- the controller (the ID PROM's station address loaded into PADR) and
+-- brought the interface up -- MACCC with the transmitter and receiver on --
+-- and runs the AMIC's receive ring channel.  Mac OS (LocalTalk on this
+-- disk) never opens .ENET, so both are the kernel's.
+local function prove_ethernet_up(model)
+    local maccc = machine.memory.peek.b(0x50F0A0D0)
+    assert(maccc & 0x03 == 0x03, F"${model}: MACE MACCC ${maccc}, want ENXMT|ENRCV -- MkLinux did not bring Ethernet up")
+    assert(machine.memory.peek.b(0x50F32028) & 0x02 ~= 0, F"${model}: the AMIC Ethernet receive channel is not running")
+end
+
 local function ride_to_login(model, ram_kb)
     power_on(model, ram_kb)
     local spent = wait_for("mklinux-login.png", 4000000000)
@@ -144,6 +155,7 @@ local function ride_to_login(model, ram_kb)
     -- boot answers low memory; a machine running the Mach kernel does not.
     assert(not gs.ok(function() return machine.cpu.mmu.peek(0x17B, 1) end), F"${model}: still in the 68k address space — the Booter never handed off")
     assert(machine.screen.source.depth == 8, F"${model}: ${machine.screen.source.depth} bpp, want 8 — MkLinux's console needs the 256-colour mode")
+    prove_ethernet_up(model)
     mac.report_row_foreign("DR3", "ariel", "mklinux-boot single-disk login")
     mac.report_perf(F"mklinux-boot/${model}", machine.scheduler.instr_count)
 end
@@ -178,6 +190,7 @@ local function row_pm7100()
     assert(not gs.ok(function() return machine.cpu.mmu.peek(0x17B, 1) end), "pm7100: still in the 68k address space")
     assert(machine.screen.source.depth == 8, F"pm7100: ${machine.screen.source.depth} bpp, want 8")
     prove_root_is_mounted("pm7100")
+    prove_ethernet_up("pm7100")
     mac.report_row_foreign("DR3", "ariel", "mklinux-boot single-disk login")
     mac.report_perf("mklinux-boot/pm7100", machine.scheduler.instr_count)
 end

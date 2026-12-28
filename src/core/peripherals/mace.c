@@ -59,6 +59,7 @@ struct mace {
     uint8_t mpc, rntpc, rcvcc; // read-to-clear error counters
     uint8_t rfs[4]; // status of the last frame taken from the receive FIFO
     uint8_t rfs_idx; // next RCVFS read (4 = drained)
+    bool rx_eof; // a streamed frame's last status byte went (mace_rx_stream_end)
 
     // Transmit: the frame being written into the FIFO, and whether a whole
     // one is held there waiting for ENXMT or the previous status read.
@@ -103,6 +104,7 @@ struct mace {
     CP_FIELD(OP, cp, (m)->rcvcc);                                                                                      \
     CP_ARRAY(OP, cp, (m)->rfs);                                                                                        \
     CP_FIELD(OP, cp, (m)->rfs_idx);                                                                                    \
+    CP_FIELD(OP, cp, (m)->rx_eof);                                                                                     \
     CP_ARRAY(OP, cp, (m)->tx_buf);                                                                                     \
     CP_FIELD(OP, cp, (m)->tx_len);                                                                                     \
     CP_FIELD(OP, cp, (m)->tx_held);                                                                                    \
@@ -169,6 +171,7 @@ static bool address_match(const mace_t *m, const uint8_t *da) {
 static void rx_flush(mace_t *m) {
     ether_rxq_clear(&m->rxq);
     m->rfs_idx = 4;
+    m->rx_eof = false;
 }
 
 // Queue a frame for the DMA engine.  `fcs` appends the 4-byte FCS, which
@@ -492,6 +495,38 @@ int mace_rx_pending(const mace_t *m) {
     return n;
 }
 
+int mace_rx_stream(mace_t *m, uint8_t *buf, int len) {
+    if (m->rx_eof)
+        return 0; // the frame's end is pending (mace_rx_stream_end)
+    int n = 0;
+    // The frame's bytes, from the read cursor
+    int hlen;
+    const uint8_t *h = ether_rxq_head(&m->rxq, &hlen);
+    if (h && m->rfs_idx >= 4) {
+        int k = hlen - m->rxq.pos;
+        if (k > len)
+            k = len;
+        memcpy(buf, h + m->rxq.pos, (size_t)k);
+        m->rxq.pos = (uint16_t)(m->rxq.pos + k);
+        n = k;
+        if (m->rxq.pos >= hlen)
+            rx_pop(m); // the frame is out: its status follows through the FIFO
+    }
+    // Then its status, RFS0 first, and the frame ends with its last byte
+    while (n < len && m->rfs_idx < 4) {
+        buf[n++] = m->rfs[m->rfs_idx++];
+        if (m->rfs_idx == 4)
+            m->rx_eof = true;
+    }
+    return n;
+}
+
+bool mace_rx_stream_end(mace_t *m) {
+    bool end = m->rx_eof;
+    m->rx_eof = false;
+    return end;
+}
+
 int mace_rx_take(mace_t *m, uint8_t *buf, int max, uint8_t rfs[4]) {
     if (!m->rxq.count)
         return 0;
@@ -601,6 +636,10 @@ void mace_connect(mace_t *m, const mace_ops_t *ops, void *ctx) {
     if (!m->ops.tx_ready)
         m->ops.tx_ready = no_ready;
     m->ops_ctx = ctx;
+}
+
+void *mace_host(const mace_t *m) {
+    return m->ops_ctx;
 }
 
 void mace_attach_wire(mace_t *m, const ether_link_t *wire) {

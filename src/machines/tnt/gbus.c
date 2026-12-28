@@ -93,33 +93,10 @@ static uint16_t breg2_value(const tnt_gbus_t *g) {
 // ============================================================
 // Ethernet address PROM (+ the MP doorbell)
 // ============================================================
-// Sixteen cells on a $10 stride (gbus.h).  Apple's layout is reproduced
-// here in the fill; the MAC below is a fixed emulator constant, chosen from
-// Apple's own 08:00:07 OUI so a guest that prints it prints something
-// plausible.  Determinism matters more than the exact value: it must not
-// vary run to run, or every AIX ODM record keyed on it would too.
-#define ANS_MAC0 0x08u
-#define ANS_MAC1 0x00u
-#define ANS_MAC2 0x07u
-#define ANS_MAC3 0x11u
-#define ANS_MAC4 0x22u
-#define ANS_MAC5 0x33u
-
+// Sixteen cells on a $10 stride (gbus.h), Grand Central's device 9 on
+// every TNT board: its content is Grand Central's (tnt_eprom_fill).
 static void eprom_fill(tnt_gbus_t *g) {
-    const uint8_t mac[6] = {ANS_MAC0, ANS_MAC1, ANS_MAC2, ANS_MAC3, ANS_MAC4, ANS_MAC5};
-    uint8_t xsum = 0;
-    for (int i = 0; i < 6; i++) {
-        g->eprom[i] = mac[i]; // group ID high/mid/low, then sequencing address
-        g->eprom[8 + i] = (uint8_t)~mac[i]; // the same six bytes inverted
-        xsum ^= mac[i];
-    }
-    g->eprom[6] = 0xAAu; // $60: normal bit ordering
-    g->eprom[14] = 0x55u; // $E0: reverse bit ordering
-    // Each checksum covers the seven bytes above it: $70 is the XOR of the
-    // address and $AA, inverted; $F0 is the XOR of the inverted address and
-    // $55, not inverted.  Six inversions cancel, so both are xsum ^ $55.
-    g->eprom[7] = (uint8_t) ~(xsum ^ 0xAAu);
-    g->eprom[15] = (uint8_t)(xsum ^ 0x55u);
+    tnt_eprom_fill(g->eprom);
 }
 
 // Any access to the PROM's GBUS space is ALSO the interprocessor doorbell:

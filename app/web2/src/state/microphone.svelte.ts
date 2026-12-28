@@ -55,10 +55,10 @@ import { showNotification, toastShown } from './toasts.svelte';
 import { exposeDebug } from '@/lib/debugGlobal';
 import { findClass } from '@/lib/objectFind';
 
-// The machine's sound input node (an AV model's; where the model puts it), for its
+// The machine's sound input node (under whichever codec the model has), for its
 // \`source\`.
 async function audioInPath(): Promise<string> {
-  return (await findClass(gsEval, 'av_audio_in')) ?? 'machine.board.psc.sound.audioin';
+  return (await findClass(gsEval, 'audio_in')) ?? 'machine.board.psc.sound.audioin';
 }
 
 export interface AudioInputDevice {

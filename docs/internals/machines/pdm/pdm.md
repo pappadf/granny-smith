@@ -151,7 +151,6 @@ save/restore round trip with a card seated — plus the SWIM3 floppy rows
 
 ## 7. Known debts
 
-- The MACE Ethernet is declared in AMIC's decode with nothing behind it, and AMIC's Ethernet DMA is a set of latches; networking needs that engine modelled.
 - The 6100's PDS NuBus adapter is not modelled.
 
 ## 8. See also

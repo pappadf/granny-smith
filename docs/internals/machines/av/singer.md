@@ -66,8 +66,8 @@ its window (`(frame+1) & 1`):
 attenuation/mute fields live.
 
 The codec and the frame engine log under `psc_sound`, the PSC sound object's gate (its
-initialisation, `sndComCtl` changes, frame overruns); the microphone source
-below logs under `av_audio_in`.
+initialisation, `sndComCtl` changes, the input engine's configuration, frame
+overruns); the microphone source logs under `audio_in`.
 
 ## 4. Object-model / shell surface
 
@@ -79,105 +79,19 @@ below logs under `av_audio_in`.
 golden-WAV machinery as the ASC machines (`check_sound()` in
 tests/integration/lib/mac.lua).
 
-**`machine.board.psc.sound.audioin` — the microphone.**
-
-Read-only state: `listening` (true while the guest has sound input enabled
-— the host microphone is attached only then), `level` and `peak` (RMS and
-peak |sample| of the last second of input, int16 counts; the codec's dither
-floor is about 1), `samples` (frames pulled since power-on); `monitor()`
-logs the input level about once a second (needs `log.set class=av_audio_in
-level=1`).
-
-Host source surface, mirroring `machine.cuda.i2c.digitizer`:
-
-| source | behavior |
-|---|---|
-| `none` | default — mic absent, input records the converter's noise floor only |
-| `tone` | deterministic 600 Hz sawtooth (integer math, pure function of the checkpointed sample counter) |
-| `wav`  | a PCM16 WAV loaded via `machine.board.psc.sound.audioin.load <path>` (prepared offline at the codec rate; playback position checkpointed; `rewind()` restarts) |
-| `host` | the platform microphone through the `platform_audio_in_*` seam |
-
-`gain` (percent, default 100) sweeps input levels without re-mastering
-assets; it is a test-harness knob, applied *before* the
-codec's own A/D gain ladder and noise floor.
-
-**Injecting a WAV is one command.** `machine.board.psc.sound.audioin.load <path>` loads
-the file, selects the `wav` source and resets the position, so whatever
-is listening hears the utterance from the top at that moment — there is
-no separate play step, because the *guest's* input DMA is the transport
-(the source is a tape the codec reads, not a player). `rewind()` replays
-it without re-reading the file. In the browser, drop the WAV into OPFS
-via the Filesystem tab and load it by its `/opfs/...` path.
-
-**For demos, `machine.board.psc.sound.audioin.inject <path>`** does everything `load`
-does and additionally asks the platform to MONITOR the file through the
-host speakers (`platform_audio_in_injected`; the browser plays the same OPFS
-file via WebAudio), so an audience hears what the guest was just fed —
-e.g. `machine.board.psc.sound.audioin.inject "/opfs/upload/sr-open-the-trash.wav"`
-against a listening recognizer both plays the phrase aloud and opens the
-Trash. The monitor path never touches the emulated input (headless: the
-hook is a silent no-op; tests keep using `load`). Switch back to the
-microphone with `machine.board.psc.sound.audioin.source = "host"`.
-
-**The `host` source**
-
-The `host` source is the platform microphone through the
-`platform_audio_in_*` seam. The conditioning that makes live audio look like
-the PlainTalk microphone, the resampler to the codec rate, and the browser's
-transport are [audio_in.md](../../core/peripherals/audio_in.md). The
-lifecycle notification fires on the guest's gate: `pSndInEn` changing drives
-`platform_audio_in_state`, as the VDC clock drives `platform_video_in_state`;
-the source setter never does.
-
-**Diagnosing a live microphone**
-
-Two surfaces exist for the case that is otherwise unanswerable from outside
-— someone speaks, the level meter waves, and the recognizer never matches.
-
-`machine.board.psc.sound.audioin.capture` is the mirror of `machine.board.psc.sound.capture`: it
-records what the SOURCE delivered, ahead of the codec's A/D gain, and writes
-a WAV that goes straight back in through `machine.board.psc.sound.audioin.load`.  That turns
-an unreproducible live session into a file, and the round trip is exact
-(capture → load → capture differs only by the ±1 LSB dither).  In a browser,
-`files.download /tmp/mic.wav` hands it to the user.
-
-```
-machine.board.psc.sound.audioin.capture.start
-… speak …
-machine.board.psc.sound.audioin.capture.stop "/tmp/mic.wav"
-```
-
-`machine.board.psc.sound.audioin.advise` judges the incoming audio once a second against
-what PlainTalk needs (`log.set class=av_audio_in level=3` to see it):
-
-```
-audioin advice: level 1250 rms (+0.4 dB vs target, ok)  peak 5319 x2.37 = 12613 (ok)
-                tilt -3.5 dB (fyi) -> in the window the recognizer wants
-```
-
-The **clipping** test is the one a level meter cannot replace: a source that
-looks clean on its own (peak 21145, no railed samples) is hard clipped by
-the time it reaches the converter, because the A/D ladder multiplies it by
-2.37× at the driver's default setting.  A recording can read "level ok" and
-`CLIPS` in the same second.
-
-The **tilt** figure is reported but not judged, deliberately.  Averaged over
-a whole utterance offline it separated a recognised asset (−11 dB) from a
-rejected recording (−20 dB); measured per second in the emulator the ranges
-overlap (−7.0/−3.5 against −5.3/−9.7), so no threshold is honest.  The
-thresholds that are enforced come from the PlainTalk contract and from the
-finding that assets 6–12 dB hot are rejected; they are calibrated against
-one accepted signal and one rejected one, so passing them is not a promise
-of recognition.
-
-The PlainTalk microphone rig exercises the conditioning without a
-browser.  `connected` drives the mic-present sense;
-`samples`/`position` expose progress.  The loaded WAV is checkpointed
-with the machine; the host mic is checkpoint-ephemeral.
+**`machine.board.psc.sound.audioin` — the microphone.** The shared
+audio-in source ([audio_in.md](../../core/peripherals/audio_in.md) §4):
+`source` (none / tone / wav / host), `gain`, the meter, the advisory, the
+capture, `load` / `inject`.  What the Singer adds is around it: each frame
+the input engine pulls the half-buffer from the source, taps it (capture,
+advisory) with the ladder's current gain, applies the A/D gain
+(`singerCtl` bits 12-19, 0 to +22.5 dB in 1.5 dB steps), meters what the
+DMA will deposit, and writes it to `sndInBase`'s half.  `listening` is
+`pSndInEn`.
 
 ## 5. Checkpointing
 
-The sound node's block carries the frame engine's state and the codec latches; the `wav` source's file and position are checkpointed with the machine, and the host microphone is not.
+The sound node's block carries the frame engine's state and the codec latches, then the audio-in source's state and its loaded WAV (`audio_in_source_checkpoint`); the host microphone is not checkpointed.
 
 ## 6. Testing
 
@@ -196,7 +110,7 @@ Sound Manager's record path applies AGC, so what comes back is the
 
 ## 7. Known debts
 
-- The audio-in source selection and analysis live in `singer.c`; their natural home is a family-independent audio-in file beside `audio_in.c`, with a second user once another family gains sound input.
+None recorded.
 
 ## 8. See also
 
