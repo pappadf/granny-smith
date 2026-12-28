@@ -5,19 +5,7 @@ controller, the generic type-0 configuration header, the card-kind
 registry, the slot plan and the slot and card objects. It is the PCI sibling of `nubus/`, and deliberately a separate
 module — see "Why not one expansion-bus abstraction" below.
 
-| File | What it holds |
-|---|---|
-| `pci.h` / `pci.c` | bus controller: buses, devices, decode windows, config dispatch, slot table, kind registry, slot plan, interrupts and bus mastering |
-| `pci_card.h` | `pci_device_t` / `pci_device_ops_t` / `pci_card_kind_t` — the only header a card driver under `cards/` needs |
-| `config_space.h` / `config_space.c` | the generic type-0 header: IDs, class, command/status, BAR latch + sizing, expansion-ROM BAR, interrupt line |
-| `pci_class.c` | the slot and card objects the build engine makes (`machine.board.pci_bridge[b].slot[N]` and its `card` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
-| `cards/` | pluggable card drivers: the mach64 family (`mach64gx.c`, the core and the GX card; `mach64_engine.c`, the draw engine; `rgb514.c`, the GX's IBM RGB514 RAMDAC; `ragepro.c`, the 3D Rage Pro personality; `mach64_priv.h` between them); the Rage 128 family (`rage128.c`, `rage128_2d.c`, `rage128_cce.c`, `rage128_raster.c`, `rage128_gpu.c`); `voodoo2.c` with `voodoo2_lfb.c`, `voodoo2_fifo.c`, `voodoo2_display.c` (`voodoo2_priv.h`) and `voodoo2_raster.c` / `voodoo2_gpu.c`; the QuickDraw 3D card (`qd3d.c`, `qd3d_raster.c`); `scripts53c8xx.c` / `sym53c825.c`; `cirrus54m30.c`; the 3D rasterisers' shared `raster_queue.c` (command ring and worker) and `raster_float.h` (defined float conversions); and `gpu_link.c`, the emulator's side of the WebGPU worker transport both GPU-backed cards use (the op ring, the control words, the deadline-bounded waits and the lost-worker path; each card keeps its op encoders and its `on_lost` cleanup). Per-card pages: [`pci/cards/`](pci/cards/) |
-
-Host **bridges** are chipset, so they live with their family
-(`machines/tnt/bandit.c`). The core never includes a machine header; the
-`core-layering` CI row enforces it.
-
-## 1. The model in five sentences
+## 1. Responsibilities & design
 
 A machine has one `pci_bus_t` per host bridge, owned by the bridge's object.
 A **slot** is an entry `slot[N]` of the bridge that decodes it, and the card
@@ -37,7 +25,7 @@ discoverable through config cycles: **the guest enumerates, we answer** —
 there is no side-channel injection into the device tree, so if the tree is
 wrong, the registers are wrong.
 
-## 2. The two contracts that must not break
+### 1.1 The two contracts that must not break
 
 Both are inherited verbatim from the hand-rolled Bandit model this
 replaced, and both are what let a guest probe safely:
@@ -50,7 +38,37 @@ replaced, and both are what let a guest probe safely:
   `badaddr()` and the Slot Manager all probe under a fault catcher, so a
   fault here is a *probe mechanism*, not an error path.
 
-## 3. Config space
+### 1.2 Why not one expansion-bus abstraction
+
+NuBus and PCI differ in kind, not degree, on the things that matter:
+geographic identity vs (bus, device) with addresses from BARs; declaration
+ROM at a fixed slot address vs config cycles; fixed regions vs firmware
+assignment; 68K driver code in the ROM vs an ndrv inside an FCode image. A
+shared `expansion_card_t` base would sprout `if (bus_type == PCI)` in
+every shared path. Two small parallel modules beat one abstract one; where
+behaviour genuinely is identical — the kind/factory/registry idiom,
+checkpoint hooks, display presentation — the *pattern* is copied, which
+keeps both readable without coupling them.
+
+## 2. Key types & files
+
+The files are under `src/core/peripherals/pci/`.
+
+| File | What it holds |
+|---|---|
+| `pci.h` / `pci.c` | bus controller: buses, devices, decode windows, config dispatch, slot table, kind registry, slot plan, interrupts and bus mastering |
+| `pci_card.h` | `pci_device_t` / `pci_device_ops_t` / `pci_card_kind_t` — the only header a card driver under `cards/` needs |
+| `config_space.h` / `config_space.c` | the generic type-0 header: IDs, class, command/status, BAR latch + sizing, expansion-ROM BAR, interrupt line |
+| `pci_class.c` | the slot and card objects the build engine makes (`machine.board.pci_bridge[b].slot[N]` and its `card` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
+| `cards/` | pluggable card drivers: the mach64 family (`mach64gx.c`, the core and the GX card; `mach64_engine.c`, the draw engine; `rgb514.c`, the GX's IBM RGB514 RAMDAC; `ragepro.c`, the 3D Rage Pro personality; `mach64_priv.h` between them); the Rage 128 family (`rage128.c`, `rage128_2d.c`, `rage128_cce.c`, `rage128_raster.c`, `rage128_gpu.c`); `voodoo2.c` with `voodoo2_lfb.c`, `voodoo2_fifo.c`, `voodoo2_display.c` (`voodoo2_priv.h`) and `voodoo2_raster.c` / `voodoo2_gpu.c`; the QuickDraw 3D card (`qd3d.c`, `qd3d_raster.c`); `scripts53c8xx.c` / `sym53c825.c`; `cirrus54m30.c`; the 3D rasterisers' shared `raster_queue.c` (command ring and worker) and `raster_float.h` (defined float conversions); and `gpu_link.c`, the emulator's side of the WebGPU worker transport both GPU-backed cards use (the op ring, the control words, the deadline-bounded waits and the lost-worker path; each card keeps its op encoders and its `on_lost` cleanup). Per-card pages: [`pci/cards/`](pci/cards/) |
+
+Host **bridges** are chipset, so they live with their family
+(`machines/tnt/bandit.c`). The core never includes a machine header; the
+`core-layering` CI row enforces it.
+
+## 3. Behaviour
+
+### 3.1 Config space
 
 `config_space.c` is one implementation for every device — bridges, builtin
 pseudo-devices, and every future card. It assembles reads from the static
@@ -81,7 +99,7 @@ Details worth knowing:
   silicon does. The ATI Rage 128 is the first card with one: its FCode
   reads the pointer before anything else, so it must exist and terminate.
 
-## 4. Region backing and the overlay question
+### 3.2 Region backing and the overlay question
 
 A device declares **what** backs each BAR; the bus decides **where and
 when** it appears (`pci_bar_backing_iface`, and `pci_device_regions_changed`
@@ -96,7 +114,7 @@ search. It buys correct fault semantics and support for non-linear
 apertures — Control's banked VRAM view has a *hole* between its banks that
 the sizing probe depends on, which no flat host mapping can express.
 
-### 4.1 Host-backed frame-buffer pages
+#### 3.2.1 Host-backed frame-buffer pages
 
 A frame-buffer aperture adds `pci_bar_backing_host(dev, bar, host_page)`.
 The bridge window is a memory claim (`memory_claim`), and its `resolve`
@@ -134,7 +152,7 @@ the card's sight, so the frame's dirty rows come from the memory layer's
 write watch (`display.h`), and the handler paths report their own stores
 (`display_host_written`).
 
-### 4.2 The beam
+#### 3.2.2 The beam
 
 A slot card's `on_vbl` runs from the machine's VBL (`pci_tick_vbl`), and
 its register-visible raster is framed by that same VBL: the bus stamps
@@ -152,7 +170,7 @@ reads the beam finds it at the start of the blank, at any refresh the VBL
 keeps. A device no VBL drives (the G3's built-in Rage Pro) keeps a raster
 that runs freely from cycle zero at the machine's 60 Hz.
 
-## 5. Topology, attachment, and computed fit
+### 3.3 Topology, attachment, and computed fit
 
 The same three-party split NuBus uses:
 
@@ -174,7 +192,7 @@ decodes is chipset truth owned by the family, which *sockets* exist is
 topology owned by the profile, and which *cards* fit is computed. Three
 parties, three files.
 
-## 6. Slot configuration
+### 3.4 Slot configuration
 
 What each socket seats is the configuration's: the document's `cards`
 (`machine.boot config=`, [object-model.md](../object/object-model.md#101-the-configuration-document))
@@ -197,7 +215,7 @@ PROM read now (`prom_load_card`); the description's `slots` holds each
 definite seat and its card's ROM by content, which the build -- of a boot
 as of a restore -- takes as it stands, reading no file.
 
-### 6.1 The monitor
+#### 3.4.1 The monitor
 
 A display card's monitor reaches it one way, as on NuBus: the slot entry's
 `monitor` (`slot_opts_t.monitor`), the id of one of the kind's monitor rows
@@ -251,7 +269,7 @@ without one, the bus default over its `vram` hook (`pci_card.h`): reset, zero
 the VRAM, blank the raster, so a card does not keep showing the last
 session's frame -- the NuBus default's twin.
 
-## 7. Interrupts
+### 3.5 Interrupts
 
 One line per slot: `/INTA`-`/INTD` are strapped together on these
 machines, so there is no swizzle and a multi-function card collapses onto
@@ -261,42 +279,7 @@ controller (`card_slots_connect_irq`); the family owns delivery and the
 bus keeps no aggregate. There is no umbrella edge (unlike NuBus's CA1 pulse) because each slot has its
 own source bit in the machine's interrupt controller.
 
-## 8. Object model
-
-A slot node (`machine.board.pci_bridge[b].slot[N]` on TNT, `machine.board.grackle.slot[N]` on Gossamer: under the bridge that decodes it) carries `number`, `empty`, `label`, `firmware_name`,
-`bus`, `device` and `irq`. A node exists for **every declared socket and
-builtin, populated or not** — the board's topology, built by the slot
-collection both buses share (`card_slots.c`; `machine.nubus.slot[N]` is made
-the same way). It configures nothing: a different card is a different
-`machine.boot`. An empty slot reads `empty` true and has no `card` child; a
-populated slot reads `empty` false and grows a `card` subtree with the identity attributes and a `config` child
-(Advanced) exposing the live header and one `bar[i]` node per declared BAR
-plus the expansion-ROM BAR. `catalog.pci_cards` lists the registry.
-
-Every seated device whose ops have a `display` hook also gets a
-`framebuffer` child — the node `display_class.c` shares with NuBus and the
-built-in chips, attached here so no card builds its own — and the one
-`machine.screen.source` resolves to while that device is the primary
-display. Its `base` is the device's optional `fb_base` op: the guest
-physical address of the first displayed byte (the aperture BAR's base plus
-the scan offset), or 0 when the displayed frame is not in guest memory (a
-blanked scanout; the Voodoo2's converted pass-through frame). Card-specific
-views are the ones the kind declares (`views`); the card's chip state is
-the card's, so its events are named by the card's path.
-
-## 9. Why not one expansion-bus abstraction
-
-NuBus and PCI differ in kind, not degree, on the things that matter:
-geographic identity vs (bus, device) with addresses from BARs; declaration
-ROM at a fixed slot address vs config cycles; fixed regions vs firmware
-assignment; 68K driver code in the ROM vs an ndrv inside an FCode image. A
-shared `expansion_card_t` base would sprout `if (bus_type == PCI)` in
-every shared path. Two small parallel modules beat one abstract one; where
-behaviour genuinely is identical — the kind/factory/registry idiom,
-checkpoint hooks, display presentation — the *pattern* is copied, which
-keeps both readable without coupling them.
-
-## 10. Regions that have no BAR
+### 3.6 Regions that have no BAR
 
 Parts that predate BAR-based I/O decode at **strapped** addresses instead.
 `pci_device_add_fixed_region()` declares one: it answers a PCI address in
@@ -322,7 +305,7 @@ Faking an I/O BAR instead would be worse, not simpler: a BAR the card's own
 assigns — inventing an address the card does not decode, and consuming I/O
 space the card's firmware expects to own outright.
 
-## 11. Endianness at a card's edge
+### 3.7 Endianness at a card's edge
 
 The family rule (`TNT_LE32`) is a *TNT* rule. A pluggable card is not a TNT
 device: it can be seated in any PCI machine, so it must not reach for a
@@ -339,7 +322,8 @@ bits whose transform order *reverses* between directions, and the texture
 path's own pair in `tLOD`. The model honours the bits rather than
 assuming a big-endian host, because Mac Glide drives them from the
 application (`grLfbWriteColorSwizzle`).
-### 11.1 Bridge byte-lane reversal for a little-endian client
+
+#### 3.7.1 Bridge byte-lane reversal for a little-endian client
 
 A host bridge can be told to reverse its eight byte lanes so that a CPU
 running in little-endian mode sees PCI as byte-address-invariant. The bus
@@ -362,7 +346,7 @@ drives the flag (`machines/tnt/bandit.c`), and clearing it is how the
 2.26NT firmware brings the bridge into agreement with a little-endian
 Windows NT client.
 
-## 12. Bus mastering
+### 3.8 Bus mastering
 
 `pci_dma_read` / `pci_dma_write` move bytes between a seated device and
 host memory with the device as bus master. Three rules:
@@ -390,7 +374,7 @@ through it, completing each fetch inside the guest's `WPTR` write. The 53C8xx SC
 and still masters through its own copy of the same path
 (`cards/scripts53c8xx.c`), which does not consult `BUS_MASTER_EN`.
 
-## 13. Slot kinds
+### 3.9 Slot kinds
 
 `PCI_SLOT_SOCKET` is a user-populatable connector; `PCI_SLOT_BUILTIN` is a
 soldered device the machine names.
@@ -404,17 +388,7 @@ sees two monitors where the hardware has one. The test is by `card_class`,
 resolved in a first pass over the sockets, so the generic layer never
 learns any card's identity and declaration order does not matter.
 
-## 14. Status
-
-The generic core, the TNT family migrated onto it (Bandit/Chaos as adapters,
-Control as a registered BUILTIN card kind, Grand Central's config presence
-at device 16), slot topology for all three TNT models, the object model,
-per-slot configuration and the profile surface — and now the PCI I/O window
-on both Bandits, non-BAR region decode, expansion-ROM provisioning
-([prom.md](../memory/prom.md)), and the first pluggable card kind,
-the Apple Accelerated PCI Graphics Card
-(`src/core/peripherals/pci/cards/mach64gx.c`), which boots System 7.6 to a
-desktop on a Power Macintosh 9500.
+### 3.10 Expansion ROMs, ROM-less cards and bus masters
 
 For a kind with `requires_prom` the card's object resolves the expansion ROM
 before the card is built (the image the checkpoint's description carries on
@@ -426,65 +400,21 @@ resolves. A device that declares a ROM BAR
 default face over `dev->rom`: big-endian bytes, `$FF` past the image, writes
 logged and ignored.
 
-The **ROM-less socket-card path** is exercised for real by the 3dfx Voodoo2
-(`cards/voodoo2.c`, `docs/internals/core/peripherals/pci/cards/voodoo2.md`):
-`rom_size = 0` and `requires_prom = false` were always legal (no-ROM cards
-fall out of the generic core for free) but the Voodoo2 is the first card to
-ride them — the guest's Open Firmware sizes and assigns the BAR,
-builds a generated `pciVVVV,DDDD` node, loads no driver, and leaves
-Memory Space Enable clear for the disk-loaded driver to set. A card that
-must never be the machine's display declares `card_class = "3d"` so the
-9500's `PCI_SLOT_BUILTIN_FALLBACK` Control is not retired by it.
+A ROM-less socket card (`rom_size = 0`, `requires_prom = false`; the 3dfx
+Voodoo2, [voodoo2.md](pci/cards/voodoo2.md)) is sized and assigned by the
+guest's Open Firmware, which builds a generated `pciVVVV,DDDD` node, loads
+no driver, and leaves Memory Space Enable clear for the disk-loaded driver
+to set. A card that must never be the machine's display declares
+`card_class = "3d"` so the 9500's `PCI_SLOT_BUILTIN_FALLBACK` Control is not
+retired by it.
 
-The **generic bus-master path** (`pci_dma_read`/`pci_dma_write`, above),
-the **capabilities pointer** and the first **64 MB prefetchable BAR** are
-in the core, pinned by the unit suite (`tests/unit/suites/pci`). The ATI
-Rage 128 GL (`cards/rage128.c`,
-`docs/internals/core/peripherals/pci/cards/rage128.md`) is the first card
-to use all three (its CCE masters the bus), and the first with a BAR its FCode leaves out of `reg`
-yet needs assigned: it probes through its I/O BAR.
+The generic bus-master path (`pci_dma_read`/`pci_dma_write`, §3.8), the
+capabilities pointer and 64 MB prefetchable BARs are in the core. The ATI
+Rage 128 GL ([rage128.md](pci/cards/rage128.md)) uses all three (its CCE
+masters the bus), and has a BAR its FCode leaves out of `reg` yet needs
+assigned: it probes through its I/O BAR.
 
-Not done, with reasons: PCI-PCI
-bridges (type-1 cycles keep returning all-ones — no subordinate buses
-exist on these machines).
-
-## 15. Card options
-
-`machine.boot`'s `pci_option="key=value[,key=value]"` carries options to
-the card `pci_card=` names (a `slots=` entry carries them for any slot).
-The generic layer only splits them; each pair is checked before the boot
-begins (`pci_card_accepts_option`), and one the card does not accept
-rejects the boot, so no card identity reaches the boot path and a typo is
-never silently the default. The card reads its options from its slot's
-entry (`slot_opts_option`), or, for an option whose values carry a
-`payloads` row (a VRAM size), `pci_card_option_payload`, which also
-resolves the option's default.
-
-A kind also DECLARES the options a user should be offered
-(`pci_card_kind_t.options`), and `catalog.profile` publishes them, so a
-frontend can render a control per option without knowing which card it is.
-The declaration is also the validation: a value an advertised option lists
-is accepted with no card code. Only what the card does not advertise goes
-to the kind's `accepts_option()` hook (the Rage 128's `gpu=`; the Voodoo2's
-hidden `raster=sw|null` and `memory=`; the QuickDraw 3D card's
-`raster=thread|sw|null`). The monitor is not an option (see
-"The monitor", above).
-
-A **variant** kind (`rage128_webgpu`, `voodoo2_webgpu`) is a stored id for
-one of its base card's option values, not a card of its own: it names the
-base (`variant_of`) and the options that make it the variant
-(`variant_defaults`, `raster=webgpu`), and has no `init` or options. The
-bus validates its options against the base card and builds the base kind
-with the defaults merged into a copy of the slot's entry wherever the entry
-does not name the option itself; the slot keeps the variant's kind, so a
-checkpoint stores the same id.
-
-A PCI display card's video MODE is a different matter and still has no
-path: `video_mode=` is NuBus sugar and a PCI slot entry takes no `mode=`
-(the boot is rejected), so the web UI hides the Video Mode row for a PCI
-pick and the card uses the mode its driver programs.
-
-## 16. card that brings its own SCSI bus
+### 3.11 card that brings its own SCSI bus
 
 A SCSI host adapter is wired to no bus of the board's, so it brings one. A
 kind that does says so (`pci_card_kind_t.brings_scsi_bus`): the card
@@ -529,7 +459,91 @@ between two bridges claiming the same physical range, where the tie is
 broken by which bus actually seated something.  See the TNT doc for the
 `$90000000` case.
 
-## 17. See also
+## 4. Object-model / shell surface
+
+A slot node (`machine.board.pci_bridge[b].slot[N]` on TNT, `machine.board.grackle.slot[N]` on Gossamer: under the bridge that decodes it) carries `number`, `empty`, `label`, `firmware_name`,
+`bus`, `device` and `irq`. A node exists for **every declared socket and
+builtin, populated or not** — the board's topology, built by the slot
+collection both buses share (`card_slots.c`; `machine.nubus.slot[N]` is made
+the same way). It configures nothing: a different card is a different
+`machine.boot`. An empty slot reads `empty` true and has no `card` child; a
+populated slot reads `empty` false and grows a `card` subtree with the identity attributes and a `config` child
+(Advanced) exposing the live header and one `bar[i]` node per declared BAR
+plus the expansion-ROM BAR. `catalog.pci_cards` lists the registry.
+
+Every seated device whose ops have a `display` hook also gets a
+`framebuffer` child — the node `display_class.c` shares with NuBus and the
+built-in chips, attached here so no card builds its own — and the one
+`machine.screen.source` resolves to while that device is the primary
+display. Its `base` is the device's optional `fb_base` op: the guest
+physical address of the first displayed byte (the aperture BAR's base plus
+the scan offset), or 0 when the displayed frame is not in guest memory (a
+blanked scanout; the Voodoo2's converted pass-through frame). Card-specific
+views are the ones the kind declares (`views`); the card's chip state is
+the card's, so its events are named by the card's path.
+
+### 4.1 Card options
+
+`machine.boot`'s `pci_option="key=value[,key=value]"` carries options to
+the card `pci_card=` names (a `slots=` entry carries them for any slot).
+The generic layer only splits them; each pair is checked before the boot
+begins (`pci_card_accepts_option`), and one the card does not accept
+rejects the boot, so no card identity reaches the boot path and a typo is
+never silently the default. The card reads its options from its slot's
+entry (`slot_opts_option`), or, for an option whose values carry a
+`payloads` row (a VRAM size), `pci_card_option_payload`, which also
+resolves the option's default.
+
+A kind also DECLARES the options a user should be offered
+(`pci_card_kind_t.options`), and `catalog.profile` publishes them, so a
+frontend can render a control per option without knowing which card it is.
+The declaration is also the validation: a value an advertised option lists
+is accepted with no card code. Only what the card does not advertise goes
+to the kind's `accepts_option()` hook (the Rage 128's `gpu=`; the Voodoo2's
+hidden `raster=sw|null` and `memory=`; the QuickDraw 3D card's
+`raster=thread|sw|null`). The monitor is not an option (see
+"The monitor", above).
+
+A **variant** kind (`rage128_webgpu`, `voodoo2_webgpu`) is a stored id for
+one of its base card's option values, not a card of its own: it names the
+base (`variant_of`) and the options that make it the variant
+(`variant_defaults`, `raster=webgpu`), and has no `init` or options. The
+bus validates its options against the base card and builds the base kind
+with the defaults merged into a copy of the slot's entry wherever the entry
+does not name the option itself; the slot keeps the variant's kind, so a
+checkpoint stores the same id.
+
+A PCI display card's video MODE is a different matter and still has no
+path: `video_mode=` is NuBus sugar and a PCI slot entry takes no `mode=`
+(the boot is rejected), so the web UI hides the Video Mode row for a PCI
+pick and the card uses the mode its driver programs.
+
+## 5. Checkpointing
+
+A card's block is its configuration header, its slot's interrupt request
+(`card_slot_save_irq`), the raster's frame (`vbl_at`, `vbl_period`), then
+the card's own state through its `checkpoint_save`/`checkpoint_restore`
+hooks. The decode is a function of the header, so a load reads the header
+and recomputes the regions (`pci_device_regions_changed`) before the card
+restores itself. The slot plan is not state: a load builds the slots from
+the saved description, as §3.4 describes, and a card's expansion ROM is
+the image the checkpoint carries ([prom.md](../memory/prom.md) §5).
+
+## 6. Testing
+
+- `tests/unit/suites/pci` pins the core: config space and BAR sizing, the
+  bus-master path, the capabilities pointer, 64 MB prefetchable BARs.
+- `tnt-pci-slots`, `gossamer-pci-slots` and `ans-pci-slots` check the slot
+  topology and plan; `tnt-pci-mach64`, `tnt-pci-rage128`, `tnt-pci-voodoo2`,
+  `tnt-qd3d` and `tnt-pci-scsi-card` seat each card kind; the per-card
+  pages list their own rows.
+
+## 7. Known debts
+
+- **No PCI-to-PCI bridges.** Type-1 configuration cycles return all ones;
+  none of the modelled machines has a subordinate bus.
+
+## 8. See also
 
 - `docs/internals/core/peripherals/pci/cards/` — per-card documents (the NuBus
   `cards/` convention, adopted for PCI with the Voodoo2)

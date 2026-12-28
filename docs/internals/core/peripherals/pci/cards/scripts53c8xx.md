@@ -195,7 +195,7 @@ little-endian *only* (its `BIG_LIT` pin is replaced by a JTAG signal), and
 a socketed 53C8xx on another board may be strapped the other way. The model
 has no big-endian strap.
 The `sym53c825` socket card — the same model on its own SCSI bus, see
-[`pci.md`](../../pci.md#16-card-that-brings-its-own-scsi-bus) — is a PC card
+[`pci.md`](../../pci.md#311-card-that-brings-its-own-scsi-bus) — is a PC card
 and little-endian too.
 
 Two consequences:
