@@ -21,7 +21,7 @@ timed individually but cost an average cycles-per-instruction (CPI) value; and
 on top of that base, accesses to slow I/O devices are charged extra cycles in
 the memory slow path, invisible to the RAM/ROM fast path.
 
-## I/O Bus Cycle Penalties
+## 1. I/O Bus Cycle Penalties
 
 Real hardware imposes additional bus wait states when the CPU accesses I/O
 devices. For example, on the SE/30, VIA register accesses take ~19-23 CPU
@@ -29,7 +29,7 @@ clocks (due to E-clock synchronization) versus 4 clocks for RAM. The emulator
 models this through **I/O cycle penalties** — extra cycles charged per I/O
 access that are invisible to the RAM/ROM fast path.
 
-### The Problem: Sprint Budget Mismatch
+### 1.1 The Problem: Sprint Budget Mismatch
 
 Without I/O penalties, each instruction costs exactly CPI cycles, and sprints
 are sized to consume a precise cycle budget. I/O penalties break this
@@ -37,7 +37,7 @@ assumption: a sprint sized for 400 cycles of work might actually consume 416
 cycles if one instruction reads a VIA register (adding 16 penalty cycles). This
 would cause the sprint to overshoot the next event.
 
-### The Solution: Phantom Instructions
+### 1.2 The Solution: Phantom Instructions
 
 I/O penalties are converted into **phantom instructions** that consume sprint
 burndown slots. A phantom instruction does not correspond to a real CPU
@@ -54,7 +54,7 @@ When an I/O device handler calls `memory_io_penalty(extra_cycles)`:
 This causes the sprint to end sooner: the CPU executes fewer real instructions,
 but the total "slots" consumed (real + phantom) still match the cycle budget.
 
-### Arithmetic
+### 1.3 Arithmetic
 
 With CPI = 4 and a 16-cycle VIA penalty:
 
@@ -74,7 +74,7 @@ accumulator ensures exact long-term cycle accounting with per-access jitter of
 at most CPI-1 cycles — the same magnitude as the existing instruction atomicity
 tolerance.
 
-### Integration with the Memory Subsystem
+### 1.4 Integration with the Memory Subsystem
 
 The penalty mechanism exploits the existing two-tier memory architecture:
 
@@ -88,7 +88,7 @@ Because I/O pages always have zero SoA entries, the penalty mechanism adds
 **zero overhead** to the RAM/ROM hot path. The `memory_io_penalty()` inline
 function is never even compiled into the fast-path code flow.
 
-### State and Globals
+### 1.5 State and Globals
 
 The penalty mechanism keeps its state in one struct, `sprint_io_t g_sprint_io`
 (declared in `scheduler.h`, stored in `scheduler.c`), the single channel between the
@@ -119,7 +119,7 @@ penalties in one pacing mode but not the other — I/O penalties are part of the
 guest timeline, and gating them on the mode would break the one-guest-timeline
 property (identical execution in paced/turbo/headless at a given budget).
 
-### Configuring Per-Device Penalties
+### 1.6 Configuring Per-Device Penalties
 
 Each machine defines its own I/O penalty constants. The penalty value represents
 **extra CPU clocks per byte access** beyond the CPI baseline (which already
@@ -140,7 +140,7 @@ hardware's dynamic bus sizing for 8-bit devices). For coalesced paths (e.g.,
 SCSI pseudo-DMA longword reads), the penalty is multiplied by the byte count
 explicitly.
 
-### Post-Sprint Accounting
+### 1.7 Post-Sprint Accounting
 
 After a sprint completes, the scheduler separates real from phantom
 instructions:
@@ -158,7 +158,7 @@ cpu_cycles += executed_cycles;
 `total_instructions` reflects only genuinely executed CPU instructions.
 `cpu_cycles` reflects the full time cost including I/O stalls.
 
-## Clock Frequencies
+## 2. Clock Frequencies
 
 Each machine's CPU clock frequency is its profile's (`hw_profile_t.freq`), a
 construction parameter of its scheduler (`scheduler_params_t.frequency`):
@@ -182,7 +182,7 @@ construction parameter of its scheduler (`scheduler_params_t.frequency`):
 The frequency is used to convert between cycles and wall-clock time (for
 nanosecond-based event scheduling and the `scheduler_time_ns()` query).
 
-## Key Files
+## 3. Key Files
 
 | File | Purpose |
 |------|---------|
@@ -194,7 +194,7 @@ nanosecond-based event scheduling and the `scheduler_time_ns()` query).
 | `src/machines/glue/glue_io.c` | The GLUE family's window table with its per-device penalty constants |
 | `docs/internals/core/scheduler/scheduler.md` | Detailed scheduler internals (sprint model, event lifecycle) |
 
-## See Also
+## 4. See Also
 
 - `docs/internals/core/scheduler/scheduler.md` — Sprint model internals, event queue details, assertion
   strategy

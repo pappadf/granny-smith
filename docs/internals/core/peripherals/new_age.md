@@ -19,7 +19,7 @@ behaviour, §4 the shipped driver's sequences); this document covers the
 emulator model. Where the shipped driver and the specification disagree,
 the model follows the driver, and says so at the site.
 
-## The backend contract (`new_age_backend_t`)
+## 1. The backend contract (`new_age_backend_t`)
 
 ```c
 int  (*dma_put)(void *ctx, uint8_t value);  // NEW_AGE_DMA_NONE / _OK / _TC
@@ -43,7 +43,7 @@ prefix, up to `fd` — followed by the drive, scheduler and backend pointers,
 bound with `new_age_bind()` when the machine is built (the drive when the
 board connects it).  A restore binds nothing.
 
-## The host protocol
+## 2. The host protocol
 
 Two registers: STR (read) / DRR (write) and the data register. The board
 maps them as register 0 and 1 (`NEW_AGE_REG_STATUS`, `NEW_AGE_REG_DATA`).
@@ -76,7 +76,7 @@ interrupt-status routine waits for CB to be **clear** after the flag
 appears, and its result routine waits for CB to be **set** — the idle and
 result-phase values above.
 
-## Drive and media
+## 3. Drive and media
 
 ST3 is built from the drive: `$FF` for a drive the machine does not have
 (the driver's drive-absent test at open), and for the SuperDrive bit 3
@@ -115,7 +115,7 @@ every sector number and so writes nothing readable. The format byte (GCR)
 or sector count (MFM) records the medium's new format with
 `floppy_media_set_format()`.
 
-## Media change: the /CSTIN poller
+## 4. Media change: the /CSTIN poller
 
 The firmware's idle loop compares each drive's /CSTIN with the level it
 last reported and interrupts with IC = %11 on a change, then holds off
@@ -142,7 +142,7 @@ machine resets). This is the hardware's behaviour (the AV's SuperDrive is
 manual-inject, auto-eject, and the chip cannot poll an enabled drive); eject
 from the guest — Put Away, or dragging the disk to the Trash.
 
-## Deviations from the specification
+## 5. Deviations from the specification
 
 - **The result C at EOT.** The specification's ID-update table advances C
   when a MT = 0 transfer ends at EOT. The model does not: the driver keeps
@@ -189,7 +189,7 @@ from the guest — Put Away, or dragging the disk to the Trash.
   is taken as the new rate; the specification leaves it open, and the
   driver rewrites DRR before every rate-dependent command.
 
-## Testing
+## 6. Testing
 
 `tests/integration/suite-av/`: `av-floppy-mount` (1.44 MB MFM on the
 840AV), `av-floppy-800k` (GCR on the 660AV), `av-floppy-write-eject`,

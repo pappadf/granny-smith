@@ -16,7 +16,7 @@ Logging is set by **class** (the object model's class: `scsi_bus`,
 `machine.scsi`). There are no separate log categories.
 
 
-## Terms
+## 1. Terms
 
 | Term | Meaning |
 |---|---|
@@ -44,7 +44,7 @@ Logging is set by **class** (the object model's class: `scsi_bus`,
   store.
 
 
-## Declaring a class's gate
+## 2. Declaring a class's gate
 
 Each logging file names its gate once, near the top:
 
@@ -69,7 +69,7 @@ class that no machine has, or when a gate's role differs from its
 classes'.
 
 
-## Sites
+## 3. Sites
 
 ```c
 LOG(2, "reset");                              // the file's gate, no instance
@@ -86,7 +86,7 @@ device (two VIAs, two SCC channels, seven SCSI targets) logs with
 `LOG_OBJ`, so records say which instance and `log.filter` can select one.
 
 
-## Declared events
+## 4. Declared events
 
 Records worth drawing or counting are declared events. The declaration
 gives the event's class, level, name, kind, text template and fields:
@@ -199,7 +199,7 @@ text.
   `return`, `a`, `F8`), with its ADB `code` and `action` `down` or `up`.
 
 
-## Levels
+## 5. Levels
 
 A site emits when its level is at or below its gate's. Every site follows
 one scale:
@@ -223,7 +223,7 @@ operation (the `op`/`op_end` and `run`/`halt` events) and the bus's
 (commands written, interrupts posted, pseudo-DMA counts, SCRIPTS moves) is
 level 4, register accesses 5.
 
-### Alerts and the status line
+### 5.1 Alerts and the status line
 
 Some conditions are the reason a machine gets stuck, and the person staring
 at a black screen needs to see them without knowing which class to turn
@@ -268,7 +268,7 @@ says the emulator thread was blocked that long. The headless build does
 not poll the watch, so script output is unchanged there.
 
 
-## Settings: `log.set`, `log.filter`, `log.levels`, `log.reset`
+## 6. Settings: `log.set`, `log.filter`, `log.levels`, `log.reset`
 
 ```
 log.set class=scsi_bus level=3
@@ -326,7 +326,7 @@ string: the terminal shows it as a command's result, and a caller through
   a restart.
 
 
-## Sinks
+## 7. Sinks
 
 A record that passes its gate goes to:
 
@@ -361,7 +361,7 @@ A record that passes its gate goes to:
    first record. When the ring is full the emulator waits for the page to
    drain it rather than drop records.
 
-### The binary messages
+### 7.1 The binary messages
 
 Little-endian, each a multiple of 4 bytes; a string is `{u32 len}` plus
 its bytes padded to 4 (`log_wire.h`):
@@ -388,7 +388,7 @@ exceptions are `ppc604`'s and the bus's records on a target's bay are
 `scsi_bus`'s.
 
 
-## Logpoints
+## 8. Logpoints
 
 A logpoint is an object of class `logpoint`, addressed as
 `machine.debug.logpoints.entries[id]`, and each one is its own source; as a
@@ -446,7 +446,7 @@ machine.debug.logpoints.add 0x910 mode=write width=l name=task kind=state field=
   the fault address.
 
 
-## The web UI
+## 9. The web UI
 
 The page batches the binary messages and transfers them to a worker
 (`app/web2/src/logstore/`), which acknowledges each batch once stored.
@@ -489,7 +489,7 @@ Exports: CSV, JSON lines, Perfetto trace JSON, and SVG/PNG of any chart.
 The panel's own filters are cleared at each new epoch.
 
 
-## Implementation
+## 10. Implementation
 
 - `src/core/debug/log.h` — gates, sites, events, records, settings, sinks.
 - `src/core/debug/log.c` — the gate registry, settings resolution, epochs,
@@ -506,7 +506,7 @@ The panel's own filters are cleared at each new epoch.
   profiles; `app/draw/` and `app/pivot/` — the drawing surface and the
   pivot, standalone packages.
 
-### Cost
+### 10.1 Cost
 
 - Disabled: one load and one compare for a `LOG` site (three loads for an
   event: its level, its gate pointer, the gate's level), no call, no

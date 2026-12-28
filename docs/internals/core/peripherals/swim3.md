@@ -25,7 +25,7 @@ reference page is [swim3.md](../../../reference/hardware/swim3.md)
 (section 2 for the register file, section 3 for behaviour); this document
 covers the emulator model.
 
-## The backend contract (`swim3_backend_t`)
+## 1. The backend contract (`swim3_backend_t`)
 
 ```c
 bool (*dma_running)(void *ctx);            // a channel is open for the transfer
@@ -48,7 +48,7 @@ drive, scheduler and backend pointers, which the board binds once with
 `swim3_bind()` in its connect (directly on the PDM, through
 `swim3_dbdma_bind` behind DBDMA).  A restore binds nothing.
 
-## Registers
+## 2. Registers
 
 Sixteen byte-wide registers, addressed here by **index**; the board
 decodes its own stride (`$200` on the PDM, index = offset >> 9; `$10`
@@ -94,13 +94,13 @@ Readback properties a driver will not get past without:
 There is no IWM mode and no ISM compatibility: no four-write entry
 sequence, no `Q6L/Q7H` addressing.
 
-### Mode bits (`Zeroes` / `Ones` / `Mode`)
+### 2.1 Mode bits (`Zeroes` / `Ones` / `Mode`)
 
 `$01` EnableInts · `$02` Drive1Enabled · `$04` Drive2Enabled · `$08`
 StartAction (GO) · `$10` WriteMode · `$20` HeadSelect (the drive SEL line)
 · `$40` FormatMode · `$80` GoStep.
 
-### Setup bits
+### 2.2 Setup bits
 
 `$02` CopyProtMode (raw) · `$04` GCRMode · `$08` ClockDiv2 · `$10`
 DisGCRConv · `$20` IBMDrive · `$40` GCRWrites · `$80` SoftReset.  The
@@ -108,7 +108,7 @@ Mac OS driver's per-format values are `$4C` for every GCR format and `$28`
 for MFM 720K/1440K (Open Firmware uses `$28` too), which is how the
 engine knows which framing the chip is in.
 
-### Interrupts
+### 2.3 Interrupts
 
 One flag each for the timer (`$01`), step complete (`$02`), an address
 header read (`$04`), a transfer done (`$08`) and a Sense-line transition
@@ -118,7 +118,7 @@ clears every flag and drops the line.  Where the line goes is the
 board's: pseudo-VIA2 device bit 5 on the PDM, Grand Central interrupt 19
 on the TNT boards, Heathrow's SWIM3 source on the beige G3.
 
-## The drive
+## 3. The drive
 
 Sixteen 1-bit status registers and eight strobe registers, addressed by
 `{SEL, CA2, CA1, CA0}` where SEL is Mode bit 5 and CA0–2 are Phase bits
@@ -156,9 +156,9 @@ transfer, and a model that routed only on the read gave side 0 for every
 side-1 block.  During a GCR format the driver uses addresses 1 and 15 for
 the same purpose (they read back as 1 while it writes from the index).
 
-## The transfer engine
+## 4. The transfer engine
 
-### Sector level, not flux
+### 4.1 Sector level, not flux
 
 The engine models the disk at the **sector** level and reads and writes
 the image directly.  SWIM3 does header parsing, sector matching, CRC and
@@ -176,7 +176,7 @@ that depend on flux timing or non-standard sector layouts do not work,
 and a damaged image reads as a clean error.  The same trade the IIfx's
 `iop_swim.c` and the SE/30's `iwm.c` make.
 
-### Rotation is modelled
+### 4.2 Rotation is modelled
 
 The head sees one sector's worth of track per (revolution ÷
 sectors-per-track): 300 rpm for 1.44 MB and 600 rpm for 720 KB in MFM, the
@@ -212,7 +212,7 @@ SuperDrive's, so both controllers see the same rotation: 720 KB at 600 rpm
 (the µPD72070 specification; at the 500 kbit/s data rate both MFM densities
 use, a 720 KB track holds half the bits of a 1.44 MB one).
 
-### Format detection falls out of the geometry
+### 4.3 Format detection falls out of the geometry
 
 The Mac OS driver's search order is MFM1440K, MFM720K, GCR800K, GCR400K,
 GCRonHD, and every wrong-mode attempt has to fail: the engine presents
@@ -236,7 +236,7 @@ is the one the image's size implies:
 Sector numbers on the media are 1-based in MFM and 0-based in GCR; the
 hardware compares `FirstSector` against the raw header value.
 
-### Writes and formats are the same parser
+### 4.4 Writes and formats are the same parser
 
 Both put a driver-built byte stream on the DMA channel in which `$99`
 introduces a command: `99 0F` pass the next 512 bytes literally, `99 04`
@@ -248,14 +248,14 @@ parses one data field at the sector whose header matched; a format parses
 a whole track image and takes each data field's sector number from the
 address field that preceded it.
 
-### Raw / copy-protect capture
+### 4.5 Raw / copy-protect capture
 
 With CopyProtMode set the chip streams two bytes per disk byte — a flag
 (`$00`, or `$80` for a mark byte) then the data byte — from the next mark
 byte until GO drops or the DMA count exhausts.  The engine synthesises
 that stream from the sector model.
 
-## Known gaps
+## 5. Known gaps
 
 - Write precompensation (`ParamData`) is accepted and ignored.
 - Copy-protected media that check flux timing do not work, by design.

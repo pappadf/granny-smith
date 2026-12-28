@@ -10,7 +10,7 @@ the write-protect register and the PRAM layout — is documented in the
 hardware reference, [rtc.md](../../../reference/hardware/rtc.md); this page
 covers how the emulator seeds, keeps and resets it.
 
-## The two rules for the clock
+## 1. The two rules for the clock
 
 The clock is a **simulated-time counter**. It advances once per second of
 emulated time (the `one_second` scheduler event), never by host time.
@@ -55,7 +55,7 @@ the guest's, not ours: a pin *earlier* than the file dates on an installed
 volume makes Copland's File Manager reject the catalog at volume mount, so
 `pm7100-copland-boot` pins a time after its installation.
 
-## Across resets and new machines
+## 2. Across resets and new machines
 
 | Operation | Clock | PRAM | Serial interface |
 |---|---|---|---|
@@ -85,7 +85,7 @@ Quadra 610 read command `$DF` instead of the ROM's own on every warm
 restart; before the `/CE` abort, that left the 7.6 hard-disk boot at the
 blinking question mark).
 
-## The PRAM store
+## 3. The PRAM store
 
 PRAM is initialised at construction from the family's `pram_defaults_t`
 (`src/machines/runtime/pram_defaults.c`): the XPRAM validity token, the
@@ -123,7 +123,7 @@ on TNT, `machine.board.grackle.heathrow.rtc` on the beige G3). A `poke` honours 
 the way the chip's command stream does; `rtc.pram.restore` on a running
 machine is refused while the guest has protected the store.
 
-## PRAM at construction
+## 4. PRAM at construction
 
 **A machine is built with PRAM that has booted before** (`rtc.h`
 `pram_defaults_t`; the tables are
@@ -210,7 +210,7 @@ themselves for a mode picked in the New Machine dialog: they write only the
 slot record; the token and the table are the RTC's.)
 
 
-### PRAM and integration tests
+### 4.1 PRAM and integration tests
 
 The chain "set PRAM → cold boot → boot in saved depth" requires
 *Mac OS* (specifically, the Monitors control panel, plus `_InitGraf`
@@ -265,7 +265,7 @@ PrimaryInit's invalidate path does not fire and the depth survives to the
 "Welcome to Macintosh" screen, which the test compares with a reference
 image.
 
-### The slot record's clock-type and sense bytes
+### 4.2 The slot record's clock-type and sense bytes
 
 **The clock-type byte (slot-PRAM byte 6)** is the flag that decides
   whether PrimaryInit's invalidate path resets the slot

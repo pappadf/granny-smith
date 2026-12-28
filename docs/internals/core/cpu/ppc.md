@@ -24,7 +24,7 @@ User's Manual*, 1994 (MPC604UM/AD) and *PowerPC Microprocessor Family:
 The Programming Environments* (MPCFPE32B, "PEM") for the 604 — cited per
 chapter/table in the code.
 
-## Files — the shared decoder/disassembler pattern
+## 1. Files — the shared decoder/disassembler pattern
 
 The module follows the house decode-template pattern (the 68K's
 `cpu_decode.h` model, see [cores.md](cores.md)): one
@@ -61,7 +61,7 @@ manual calls boundedly-undefined forms. Not every row checks its reserved
 fields: `rfi`, `mcrf`, `mtcrf`, `mfsr`/`mtsr` and the CR-logical and compare
 rows, among others, execute as if those bits were zero.
 
-## Main-CPU status (vs the aux-core contract)
+## 2. Main-CPU status (vs the aux-core contract)
 
 Per the cores.md main-vs-aux rule, this core uses the **global fast-path
 memory system** (`memory_read_uint32` etc.), owns the supervisor/user SoA
@@ -71,7 +71,7 @@ the 68K decoders: burn-down counter, `g_bus_error_instr_ptr` fault-exit,
 deferred fault delivered in the epilogue as a machine check (601UM §5.4.2,
 the TEA path).
 
-### The core's state
+### 2.1 The core's state
 
 `ppc_t` (`ppc_internal.h`) has three parts:
 
@@ -106,7 +106,7 @@ running core's window.  The translation tier is the other exception: its
 regions and module table are the tier's own (one per process), keyed to
 the core they were made for and dropped when another one enters.
 
-### Trace
+### 2.2 Trace
 
 MSR[SE] (single-step) and, on the 604 and 750, MSR[BE] (branch trace) are
 delivered by the generic step (`ppc_step_traced`, `ppc_trace_check`):
@@ -129,7 +129,7 @@ trace path starts where the window misses.  (Testing the MSR on every step
 instead cost 2-4 % host instructions per guest instruction on the bench
 rows.)  IABR and DABR are stored only.
 
-### The (PR, DT)-keyed SoA discipline
+### 2.3 The (PR, DT)-keyed SoA discipline
 
 Unlike the 68K cores (whose supervisor/user arrays are both filled by the
 bus-side MMU), the 601 core splits the two array pairs by ROLE:
@@ -160,7 +160,7 @@ boot to the Finder ran 1.5x slower.
 `g_user_soa_reserved` (memory.h) tells the generic identity-restore paths
 in memory.c to keep their hands off the user arrays.
 
-### MMU
+### 2.4 MMU
 
 `ppc_mmu.c` implements 601UM Chapter 6 with the 601's own quirks:
 
@@ -253,7 +253,7 @@ in memory.c to keep their hands off the user arrays.
   logical-address memory logpoints on translated pages degrade (the slow
   path sees the physical address) — use physical logpoints on PDM.
 
-## Implemented: the integer core
+## 3. Implemented: the integer core
 
 - Full integer ISA including the POWER-architecture holdovers the 601
   retains (`abs clcs div divs doz dozi lscbx maskg maskir mul nabs rlmi
@@ -272,7 +272,7 @@ in memory.c to keep their hands off the user arrays.
   never pass through host FP arithmetic — WASM byte-determinism), FP
   moves/compares/FPSCR ops.
 
-## FPU arithmetic — `ppc_softfp.c`
+## 4. FPU arithmetic — `ppc_softfp.c`
 
 The datapath is an **integer-only IEEE 754 kernel** ("software floating
 point"): significand arithmetic, rounding decisions, and every FPSCR
@@ -315,7 +315,7 @@ magnitude-increment reading.
 patterns); its registration is what flips the machine-capabilities `fpu`
 bit for the PDM profiles.
 
-## Implemented with the PDM family
+## 5. Implemented with the PDM family
 
 - **RTC/DEC time derivation** (`ppc_bind_time`): RTCU/RTCL/DEC derive from
   `scheduler_cpu_cycles` at exactly 7.8336 MHz-equivalent via the reduced
@@ -337,7 +337,7 @@ bit for the PDM profiles.
   timed guest measurements are only exact in free-running execution — an
   active debugger single-steps and suppresses folding.
 
-## The 604 model
+## 6. The 604 model
 
 `CPU_MODEL_PPC604` is a bounded delta over the shared machinery — decoder
 template, softfloat kernel, exception plumbing, sched-if/debug-if, SoA
@@ -450,7 +450,7 @@ precedent).  The deltas, each keyed on `cpu_model`:
   601 no-ops such an SPR, so it prints the number.  `tools/disasm` grows
   `--arch ppc604` (`ppc`/`ppc601` keep the 601 view).
 
-## The 750 model
+## 7. The 750 model
 
 `CPU_MODEL_PPC750` (the beige G3, `src/machines/gossamer/`) is the 604
 model plus the 750's implementation registers; `ppc_is_604` is true for it
@@ -478,7 +478,7 @@ NanoKernel re-posts an expired DEC with exactly that pair of writes.
 
 `tests/unit/suites/ppc_750/` pins every item above.
 
-## Verification
+## 8. Verification
 
 - `tests/unit/suites/ppc_vectors/` — the [powerpc-test](https://github.com/pappadf/powerpc-test)
   smoke tier (`third-party/powerpc-test`) replayed through its own

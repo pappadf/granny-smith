@@ -30,7 +30,7 @@ Mach64 GX page is follow-on work.
 | **Memory** | the 12 MB SKU (4 MB/TMU); `pci_option="memory=8m"` gives the 8 MB one (unadvertised — nothing needs less; the tests and goldens use it); 4 MB framebuffer either way |
 | **Display** | drives the monitor only while pass-through is taken (`fbiInit0[0]`); never the machine's display device (`card_class = "3d"`) |
 
-## Status
+## 1. Status
 
 Delivered in steps; this document grows as each one lands.
 
@@ -146,7 +146,7 @@ Delivered in steps; this document grows as each one lands.
   through `pci_option` for the tests and the terminal.  See "The WebGPU
   takeover" below, and divergences 12–16.
 
-## Provenance
+## 2. Provenance
 
 The model is documentation-first from 3dfx's own material: the *Voodoo2
 Graphics Specification* rev 1.16 (Dec 1999) and 3dfx's own released Glide
@@ -156,7 +156,7 @@ for Power Macintosh* (revised 1999) specifies the ROM-less enumeration
 path. Linux `sstfb` and MacGLide are cross-check only (hardware facts
 cited, never code copied). No emulator's device model is used.
 
-## The 5-6-5 pixel format
+## 3. The 5-6-5 pixel format
 
 The Voodoo2's framebuffer is natively 5-6-5 RGB, and the display layer
 had no such format (1/2/4/8 indexed, 1-5-5-5, 32-bpp XRGB). Rather than
@@ -179,7 +179,7 @@ one bit of green on every pixel and make every golden a lossy record —
   in `make-fixtures.py`, with the same bytes reinterpreted as 5-5-5 as
   the positive control.
 
-## The model — what is enforced where
+## 4. The model — what is enforced where
 
 Each rule lives in exactly one place in `voodoo2.c`:
 
@@ -239,7 +239,7 @@ and `glide-init.lua`, a step-by-step replay of 3dfx's own bring-up
 order with every step's postcondition asserted in place and every wait
 bounded. The empty slot's all-ones read is the positive control.
 
-## The fill convention, and the divergence list
+## 5. The fill convention, and the divergence list
 
 **The triangle fill rule is 3dfx's documented one.**  The Voodoo2
 spec's own §7.2 defers the TRIANGLE command to the SST-1 programming
@@ -312,7 +312,7 @@ CMDFIFO-mode direct-write filter and the read-only strap bits, the Y
 origin flip by fbiInit3[31:22] with the clip rectangle in the current
 origin's space, and the initEnable gates.
 
-## The raster seam: commands, snapshot, backends
+## 6. The raster seam: commands, snapshot, backends
 
 `voodoo2_raster.h` is the seam between the card and its rasteriser,
 reshaped into a command layer:
@@ -443,7 +443,7 @@ compared two different programs; the honest figure on this host is
 whatever the ladder removed (at least the 6 minutes it took off) plus
 the unknown remainder.
 
-## The WebGPU takeover (Rendering: WebGPU)
+## 7. The WebGPU takeover (Rendering: WebGPU)
 
 In the browser, the host's GPU draws the guest's triangles.  An
 **alternative** to the software rasteriser, chosen through the
@@ -642,7 +642,7 @@ a software adapter is many minutes and stays a manual check
 (`scripts/voodoo2/bench.sh` for native, the e2e for the takeover's
 mechanics).
 
-## The register-name table
+## 8. The register-name table
 
 `scripts/voodoo2/voodoo2-regs.py` — register offset → name / width /
 R-W class / FIFO / pipelined flags, transcribed from V2 spec pp.22-26,
@@ -655,7 +655,7 @@ equal the transcription entry for entry, so a transposed row in either
 transcription fails; the gradient blocks are additionally pinned against
 the start block, and spot rows are pinned straight off the spec pages.
 
-## The trace instrument
+## 9. The trace instrument
 
 `log.set voodoo2 level=N [pc=true] [file=...]` — level 4: writes to
 the non-FIFO'd init/video/CMDFIFO-control block; level 5: **all**

@@ -7,7 +7,7 @@ but do not control time.  The first auxiliary core is the AV family's
 DSP3210 (`src/core/cpu/dsp3210/`, wired by `src/machines/av/dsp.c`;
 hardware reference: [dsp3210.md](../../../reference/hardware/dsp3210.md)).
 
-## Time model
+## 1. Time model
 
 The main CPU keeps exclusive ownership of emulated time:
 `scheduler.cpu_cycles` advances only through main-CPU sprint accounting.
@@ -34,7 +34,7 @@ nothing pending — has no scheduled event and costs zero.  Wake-ups (host
 register writes, device interrupts) run through the glue, which re-arms
 the burst at the next cycle and calls `cpu_reschedule()`.
 
-## The main-CPU seam
+## 2. The main-CPU seam
 
 The scheduler holds a four-entry `sched_cpu_if_t`
 (`ctx`/`run_sprint`/`is_stopped`/`poll_interrupt`) instead of a
@@ -50,7 +50,7 @@ nothing; the core takes the reset (the 68k's vector fetch included) at the
 top of its next `run_sprint` or `poll_interrupt`, and `is_stopped` is false
 while it is pending.
 
-## The core-module contract
+## 3. The core-module contract
 
 A CPU core is a standard module (opaque struct, `_init`/`_reset`,
 checkpoint as POD, object class) with these core-specific requirements:
@@ -67,7 +67,7 @@ checkpoint as POD, object class) with these core-specific requirements:
 | Logging | its own class gate, `LOG_CLASS(<class>)` (in the glue; the core itself stays I/O-free) |
 | Tests | unit suite under `tests/unit/suites/<arch>/` against a mock bus |
 
-### The interpreter loop has exactly one exit
+### 3.1 The interpreter loop has exactly one exit
 
 **Rule.** A sprint loop is left by one condition and one only — the burn-down
 counter reaching zero. Anything that wants the loop to stop says so by
@@ -159,7 +159,7 @@ sprint's entry decides again.  Same semantics, no per-instruction test.
 | `if (!g_bus_error_pending)` guarding the `cpu->ir` / `ir_pc` latch | 68000 (switch core) | **kept**: the alternative, an unconditional latch plus a one-deep shadow f_trap restores, measured worse on the Plus boot (124.50 against 123.52 host instructions per emulated instruction).  The predecoded loop latches from its cached raw word with no test; only its generic step carries the guard |
 | `if (cpu->pc & 1)` before the fetch: `m68k_fetch_address_error` (68000) or `m68k_odd_pc_address_error` (68020/030/040) | every switch core | **kept**: the odd-PC address error.  The architected place is the control transfer that computes the target.  The predecoded loop pays nothing for it: its relookup already tests `pc & 1` before any block lookup, and an odd PC reaches only the generic step, which carries the test |
 
-### The 68K decoder prologue
+### 3.2 The 68K decoder prologue
 
 The four 68K decoders (`cpu_68000.c`, `cpu_68020.c`, `cpu_68030.c`,
 `cpu_68040.c`; the 68020 is [cpu_68020.md](cpu_68020.md)) share
@@ -215,7 +215,7 @@ per-instruction prologue: `m68k_bus_error_latch_settle` decides it where
 user mode can begin (each sprint's entry and `write_sr`), as the "decided
 where it can change" paragraph above describes.
 
-### Deferred bus errors: skip or retry
+### 3.3 Deferred bus errors: skip or retry
 
 The emulator never aborts an instruction mid-execution. When a memory
 access faults (unmapped page, failed MMU walk, device-signalled bus
@@ -288,7 +288,7 @@ instruction and undo its effects op by op.  The per-op staging covers
 exactly the state the restart must not see; anything an op fails to
 stage is a latent wrong-state bug that only a retried fault exposes.
 
-### Known exception: the DSP3210 has two decoders
+### 3.4 Known exception: the DSP3210 has two decoders
 
 The AV families' DSP3210 is the one core that does **not** follow the shared
 decode-tree rule above. `dsp3210.c` and `dsp3210_disasm.c` each carry their own
@@ -326,14 +326,14 @@ charged to its own sprint, and owns the supervisor/user SoA switch.  A
 main CPU likewise registers `machine.cpu` and the `$` register aliases —
 both reserved for whichever core owns emulated time.
 
-## Machine profile surface
+## 4. Machine profile surface
 
 `hw_profile_t.aux_cpus` (sentinel-terminated `struct aux_cpu_slot`
 `{name, arch, freq}`) exports `capabilities.aux_cpus` from
 `catalog.profile` — the frontend and tests assert cores from data, never
 from model names.
 
-## When a device earns a core
+## 5. When a device earns a core
 
 **A device earns a real core when the guest can load code into it that
 we do not control.**  Fixed-firmware devices (Egret, Cuda, COPS, IOPs,

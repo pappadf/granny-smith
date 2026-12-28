@@ -2,13 +2,13 @@
 
 This document describes the coding, formatting, and documentation conventions for the Granny Smith project. All contributors should follow these guidelines to ensure consistency and readability.
 
-## C Source Code
+## 1. Source Code
 
-### General Formatting
+### 1.1 General Formatting
 
 - Use the formatting rules specified in `.clang-format`
 
-### Compiler Extensions
+### 1.2 Compiler Extensions
 
 The project builds with GCC and Clang only (the WASM build is Clang, via
 Emscripten's `emcc`; the headless build defaults to GCC — `CC := gcc` in
@@ -17,7 +17,7 @@ something real: the `, ##__VA_ARGS__` comma swallow in variadic macros
 (`GS_ASSERTF`, `LOG`), `__builtin_*` intrinsics, and `-std=gnu11`.  No portability shim is kept for
 other compilers.
 
-### Naming Conventions
+### 1.3 Naming Conventions
 
 - Use `snake_case` for identifiers: `parse_header()`, `file_info`.
 - Use hyphens for multi-word file names of scripts and tools (`scripts/fetch-test-data.sh`, not `fetch_test_data.sh`).
@@ -51,7 +51,7 @@ other compilers.
   must not capture a caller's name takes a trailing underscore instead
   (`ea_` in `cpu_ops.h`).
 
-### Comments
+### 1.4 Comments
 
 - Use `//` for short, inline comments.
 - Keep comments up-to-date and relevant.
@@ -111,7 +111,7 @@ other compilers.
 
 - **In general, do not remove or change existing comments, unless they are clearly wrong, or if you are fixing language errors or formatting.**
 
-### File Structure
+### 1.5 File Structure
 
 - Every C source and header (`src/`, `tests/`, `tools/`) must begin with a two-line copyright notice at the very top:
     ```c
@@ -208,7 +208,7 @@ Example implementation section comment:
 - **Lifecycle functions** should be ordered: `init` → `delete` → `checkpoint`
 - **Public operations** should appear AFTER lifecycle functions
 
-### Other Conventions
+### 1.6 Other Conventions
 
 - Avoid magic numbers; use named constants.
 - A fallible call returns 0 (or a count) on success and a negative errno on
@@ -221,7 +221,7 @@ Example implementation section comment:
 - Use `bool`, `true`, `false` from `<stdbool.h>`.
 - Free all allocated memory; avoid leaks.
 
-### Device module conventions
+### 1.7 Device module conventions
 
 Rules that had been re-derived from scratch in four different files
 before anyone wrote them down. The first is stated in full in
@@ -309,20 +309,20 @@ command, a frame, a state) is a declared event (`LOG_EVENT`) with typed
 fields, its kind, and `from`/`to` when it is a message between two parties;
 prose stays `LOG`. See `docs/internals/core/debug/log.md`.
 
-## Markdown Documentation
+## 2. Markdown Documentation
 
-### <a name="md-general-formatting"></a>General Formatting
+### 2.1 <a name="md-general-formatting"></a>General Formatting
 
 - Use [CommonMark](https://commonmark.org/) compliant Markdown.
 - Limit lines to 120 characters for readability.
 - Use spaces, not tabs, for indentation.
 
-### Headings
+### 2.2 Headings
 
 - Use `#` for top-level, `##` for sections, `###` for subsections.
 - Leave a blank line before and after headings.
 
-### Lists and Code Blocks
+### 2.3 Lists and Code Blocks
 
 - Use `-` or `*` for unordered lists, `1.` for ordered lists.
 - Indent code blocks with triple backticks and specify language when possible:

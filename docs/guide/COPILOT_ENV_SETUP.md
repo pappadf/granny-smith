@@ -2,9 +2,9 @@
 
 This document provides detailed guidance for troubleshooting build environment issues when running outside a devcontainer (e.g., in GitHub Actions via copilot-setup-steps.yml).
 
-## Critical Rules
+## 1. Critical Rules
 
-### Rule 1: Verify the Build Environment FIRST
+### 1.1 Rule 1: Verify the Build Environment FIRST
 
 Before making ANY code changes, verify that you can successfully:
 
@@ -14,14 +14,14 @@ Before making ANY code changes, verify that you can successfully:
 
 If any of these fail due to environment issues (missing tools, download failures, etc.), **STOP and report the issue**. Do NOT proceed with code changes if you cannot verify them.
 
-### Rule 2: Never Commit Untested Code
+### 1.2 Rule 2: Never Commit Untested Code
 
 - If you cannot run the test suite, you cannot verify your changes work
 - If tests cannot be run, do NOT make code commits
 - Making optimizations or fixes without testing them is worse than making no changes at all
 - State clearly in your response if you were unable to test changes
 
-### Rule 3: Known Environment Issues
+### 1.3 Rule 3: Known Environment Issues
 
 The Emscripten SDK installation may fail with HTTP 403 errors when downloading from `storage.googleapis.com`. This is a known issue with GitHub Actions runners being rate-limited.
 
@@ -39,7 +39,7 @@ The Emscripten SDK installation may fail with HTTP 403 errors when downloading f
 - Do NOT commit "optimizations" that you couldn't test
 - Do NOT spend excessive time (>15 minutes) on workarounds
 
-## Build Targets
+## 2. Build Targets
 
 | Target | Command | Requires Emscripten? | Purpose |
 |--------|---------|---------------------|---------|
@@ -49,7 +49,7 @@ The Emscripten SDK installation may fail with HTTP 403 errors when downloading f
 | Integration tests | `make integration-test` | No | Native headless tests |
 | E2E tests | `npx --prefix tests/e2e playwright test ...` | Yes (needs WASM build) | Browser automation tests |
 
-## When to Escalate
+## 3. When to Escalate
 
 Report to the user and do NOT proceed if:
 - Emscripten installation fails after all retry attempts

@@ -12,7 +12,7 @@ currently supports two host variants:
 This document describes the high level architecture, the main subsystems, the
 flow of execution, and the repository layout of the project.
 
-## Design Goals
+## 1. Design Goals
 
 Granny Smith is built around two core design goals: simplicity and preservation.
 
@@ -37,7 +37,7 @@ details for posterity. All code and documentation are released as open source
 under a permissive license, supporting long-term accessibility and community
 contributions.
 
-## Core and Frontend Integration
+## 2. Core and Frontend Integration
 
 At its heart, the emulator core is intentionally headless and platform-agnostic.
 It emulates the full memory and device state of a Macintosh, including video
@@ -67,7 +67,7 @@ This separation of concerns allows the emulator to be easily embedded in
 different environments, from web browsers to native applications, while
 maintaining a clean and testable architecture.
 
-### Threads
+### 2.1 Threads
 
 The core runs on a small, fixed set of threads, created at boot. Who may touch
 what is the rule that keeps the machine deterministic:
@@ -87,7 +87,7 @@ and only text printed outside any request (boot messages, a breakpoint hit)
 reaches stdout directly. Headless can fold the I/O worker back into the
 emulator thread (`--io=sync`) for bisecting; the output must not change.
 
-## Modularized Architecture
+## 3. Modularized Architecture
 
 The emulator is architected as a collection of well-defined subsystems, commonly
 referred to as "modules." Each module encapsulates its state using an opaque
@@ -122,7 +122,7 @@ Each module is responsible for its own initialization, teardown, and (where
 applicable) state serialization, following the conventions described in this
 document.
 
-### Module Pattern and Conventions
+### 3.1 Module Pattern and Conventions
 
 Each emulator subsystem is implemented as a self-contained module, following a
 consistent pattern to maximize encapsulation, maintainability, and testability:
@@ -184,7 +184,7 @@ consistent pattern to maximize encapsulation, maintainability, and testability:
     `system_write_checkpoint_data` to efficiently load and save contiguous POD
     (plain old data) regions, serializing any dynamic buffers separately.
 
-### Object model and shell
+### 3.2 Object model and shell
 
 Every emulator subsystem is exposed through a single typed tree rooted
 at `emu`. Emulated hardware nests under `machine` (`machine.cpu`,
@@ -241,7 +241,7 @@ See [`docs/internals/core/lua/lua.md`](../internals/core/lua/lua.md) for the lin
 Lua scripts and the `gs` library, the terminal's command lines and Lua
 lines, `$alias` and `${expr}` templates, and tab completion.
 
-### Orchestration and System Wiring
+### 3.3 Orchestration and System Wiring
 
 The orchestration layer, implemented in `system.c`, is responsible for
 constructing, connecting, and managing the lifecycle of all emulator modules.
@@ -320,7 +320,7 @@ This design centralizes system wiring and cross-module logic, keeping individual
 modules focused and decoupled, while ensuring accurate emulation of
 hardware-level interactions.
 
-### Dependency Injection and Accessor Functions
+### 3.4 Dependency Injection and Accessor Functions
 
 Both patterns are in use, each where it fits:
 
@@ -371,7 +371,7 @@ holds no device and no family state (a family root keeps none).  Every device is
 finds one by its role (`machine_find_role`: `scsi_bus`, `floppy_controller`,
 `adb`, ...).
 
-## Scheduler and Timing Model
+## 4. Scheduler and Timing Model
 
 The scheduler is the core component responsible for managing emulated time. It
 tracks clock cycles, schedules time-based events on a single priority queue,
@@ -399,7 +399,7 @@ in **pacing**:
 
 See `docs/internals/core/scheduler/scheduler.md` §10 for the full design.
 
-## Checkpointing
+## 5. Checkpointing
 
 Checkpointing enables the emulator to save its complete state to persistent
 storage and later restore it, ensuring seamless continuity across sessions or
@@ -442,7 +442,7 @@ By supporting both quick and consolidated checkpointing, the emulator balances
 performance and reliability, providing robust state persistence for both
 automated recovery and user-driven export scenarios.
 
-### Per-machine state directory
+### 5.1 Per-machine state directory
 
 Each machine owns a directory under `/opfs/checkpoints/<machine_id>-<created>/`
 that is treated as one atomic unit. The quick checkpoint (`state.checkpoint`),
@@ -457,7 +457,7 @@ machine directories whose name does not match. See [`docs/internals/core/checkpo
 for the full design and [`docs/internals/core/storage/image.md`](../internals/core/storage/image.md) for the image-layer API
 that backs it.
 
-## Repository Layout
+## 6. Repository Layout
 
 The repository is organized as follows:
 
@@ -576,7 +576,7 @@ The repository is organized as follows:
 
 - **scripts/** — Build helpers, dev tools, and automation scripts
 
-### Multi-machine support
+### 6.1 Multi-machine support
 
 The emulator runs fifty-seven machine profiles, from the `lisa` and the
 `mac128k` to the `pmg3dt` (the registry is `builtin_machines[]` in

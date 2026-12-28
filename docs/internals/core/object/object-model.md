@@ -6,7 +6,7 @@ bridge, scripts, the machine-configuration layer, and the inspector UI all
 sit on. Adding a new emulator subsystem, exposing it to scripts, wiring it
 into the web frontend, and giving it tab completion is one act, not four.
 
-## Why
+## 1. Why
 
 Before the object model the emulator had several parallel surfaces with
 distinct conventions and divergent failure modes:
@@ -32,7 +32,7 @@ every caller — interactive shell, JS bridge, integration script,
 inspector panel — walks the same tree, observes the same types, sees
 the same errors. There is no shadow API.
 
-## Source Files
+## 2. Source Files
 
 | File | Purpose |
 |------|---------|
@@ -56,9 +56,9 @@ the same errors. There is no shadow API.
 | [shell_class.c](../../../../src/core/shell/shell_class.c) | The `shell` class (`shell.run`, `shell.eval`, `shell.complete`, `shell.expand`, `shell.script_run`, `shell.interrupt`, `shell.prompt`/`running`/`vars`; aliases live on its `shell.alias` child: `add`/`remove`/`list`) |
 | [root.c](../../../../src/core/object/root.c) | The `emu` root class and `root_init`, which attaches the process singletons |
 
-## Core concepts
+## 3. Core concepts
 
-### Values are typed and self-describing
+### 3.1 Values are typed and self-describing
 
 Every value crossing an object-model boundary is a `value_t` — a tagged
 union with a discriminator (`VK_NONE` / `VK_BOOL` / `VK_INT` / `VK_UINT` /
@@ -111,7 +111,7 @@ the same way. Each layer reads the intent off the value, not off the
 attribute, so passing a `machine.cpu.pc` reading through a function still
 formats correctly.
 
-### Classes describe what a node can do
+### 3.2 Classes describe what a node can do
 
 A `class_desc_t` is a static description with a name and a member
 table. Each `member_t` is one of three kinds:
@@ -180,7 +180,7 @@ Member tables are static `const`. The framework walks them linearly
 for resolution, completion, and help; no string lookup tables are
 maintained at runtime.
 
-### Collections and entries
+### 3.3 Collections and entries
 
 Every collection has one shape: a **container node** (`machine.floppy.drive`,
 `machine.debug.breakpoints`, `files.mounts`, `machine.debug.logpoints`) whose class has one
@@ -225,7 +225,7 @@ each knowing its index (`object_entry_index`); `object_cache_sweep` frees
 the entries whose record is gone and `object_cache_clear` frees the rest
 with any attached subtree.
 
-### The root
+### 3.4 The root
 
 The root's children, in their fixed order (`object_set_order`, with the
 weights named in `src/core/object/object_order.h`), fall in three domains:
@@ -252,7 +252,7 @@ machine) and the debugger (`machine.debug`: breakpoints, logpoints,
 watchpoints, `find`, `mac`) are the machine's, so the root has neither, and
 the host's keyboard and mouse are `machine.input`.
 
-### Metadata: docs and types
+### 3.5 Metadata: docs and types
 
 A class declares a one-sentence `doc`; an object can override it
 (`object_set_doc`), and `object_doc` answers the object's doc, else its
@@ -306,7 +306,7 @@ methods are `find`, `objects`, `attributes`, `methods`, `help`, `time`,
 optional path) are command-line aliases of `<path>.meta.children`,
 `.attributes` and `.methods`.
 
-### Objects are instances; nodes are addresses
+### 3.6 Objects are instances; nodes are addresses
 
 An `object` is a runtime instance of a class. It carries a back-pointer
 to module-private state (a `cpu_t *`, a `scsi_t *`, …) that the class's
@@ -326,7 +326,7 @@ hooks so listeners that hold cached `node_t` references can drop them.
 This keeps held-state consumers (logpoint conditions, watch paths)
 from dereferencing freed objects.
 
-### Where a device is: the machine's tree, and `find`
+### 3.7 Where a device is: the machine's tree, and `find`
 
 A machine's devices sit where the hardware puts them: a chip under the chip
 or board that hosts it (`machine.board.amic.via1` on a Power Macintosh 7100,
@@ -364,7 +364,7 @@ boards built on `m68k_board_core_children` then add `interrupt_router`,
 (`machine_serial_children`).  Most families put the board's own decode and
 chips under `machine.board`; the bays are wherever their bus is.
 
-## Path forms
+## 4. Path forms
 
 Every consumer of the object tree uses the same four path shapes — the
 shell, JS, expression interpolation, and integration scripts speak the
@@ -425,7 +425,7 @@ re-resolve on every access, so they survive `machine.boot`:
   (`shell.alias.add NAME PATH` at the terminal). They cannot collide with built-ins or
   reserved words, and they don't persist across the process.
 
-### Reserved words
+### 4.1 Reserved words
 
 The reserved words are Lua's (`local`, `function`, `if`, `then`,
 `elseif`, `else`, `end`, `while`, `do`, `for`, `in`, `repeat`, `until`,
@@ -438,7 +438,7 @@ One table in `parse.c` holds them all, with each word's syntax;
 are **not** reserved — they remain accepted as input coercions for
 bool-typed argument slots only.
 
-### Library conventions
+### 4.2 Library conventions
 
 - **Methods return data; surfaces do the printing.** Search results
   come back as lists (`machine.debug.find.str(...)` → list of addresses; empty =
@@ -466,7 +466,7 @@ bool-typed argument slots only.
   tooling and session surfaces (`checkpoint`, `recorder`, `files`, `log`,
   `shell`, `catalog`) live at the root.
 
-## Typed dispatch validation
+## 5. Typed dispatch validation
 
 `node_call` and `node_set` enforce each method's `arg_decl_t[]` and
 each attribute's slot declaration before invoking the body. Bodies
@@ -479,7 +479,7 @@ typed slots, attributes are 1-tuples — so the validation vocabulary
 and error wording are identical regardless of where the input
 arrived from.
 
-### What the framework checks
+### 5.1 What the framework checks
 
 - **Arity.** Required parameters must be present; `OBJ_ARG_OPTIONAL`
   parameters may be omitted; `OBJ_ARG_REST` (last slot only) slurps
@@ -517,7 +517,7 @@ arrived from.
   `OBJ_ARG_GROUPED` belongs to an all-or-nothing group the body checks by
   count, and may not be skipped alone.
 
-### Coercion policy
+### 5.2 Coercion policy
 
 Cross-kind input is accepted in a small, deliberate set of cases.
 The body always sees a value matching the declared slot kind:
@@ -543,7 +543,7 @@ The body always sees a value matching the declared slot kind:
 - **`OBJ_ARG_STRICT_KIND` opt-out.** A slot with this flag accepts
   exactly its declared kind and disables the coercions above.
 
-### `VK_ANY` slots
+### 5.3 `VK_ANY` slots
 
 A slot declared with `kind = VK_ANY` is the explicit "accept any
 kind" sentinel — the framework skips kind / width / enum checks
@@ -569,7 +569,7 @@ differ: `VK_NONE` means "returns nothing" and `VK_ANY` means
 or promises, never what a live value is, so switches over a value's
 kind stay exhaustive without a dead arm.
 
-### Argv rewriting and ownership
+### 5.4 Argv rewriting and ownership
 
 Validation copies the caller's argv into a stack-scratch buffer
 when any coercion fires or any default needs filling. The caller's
@@ -579,7 +579,7 @@ heap-owning value (e.g. `VK_STRING`) to `node_set` and the validator
 coerces it to a different kind (e.g. `VK_ENUM`), `node_set` frees
 the orphaned heap memory before calling the setter.
 
-### Class-registration invariants
+### 5.5 Class-registration invariants
 
 `object_validate_class` checks a class's declaration.  In builds without
 `GS_FAST` (the debug and default headless builds) it runs at the first
@@ -608,7 +608,7 @@ not check at all.  The rules:
 This turns class-author mistakes into first-boot failures rather
 than first-call surprises.
 
-### Return-kind assertions (debug builds)
+### 5.6 Return-kind assertions (debug builds)
 
 In debug builds the framework asserts that getter returns, method
 results, and setter returns match their declarations, through the
@@ -633,7 +633,7 @@ slot asserts that the method returns nothing at all. Reach for
 `VK_ANY` only when the polymorphism is real — a concrete kind is
 still the norm, and it is what makes the assertion useful.
 
-## Foundation for shell and configuration
+## 6. Foundation for shell and configuration
 
 The same tree is what users navigate interactively, what scripts
 configure, and what the JS frontend operates on:
@@ -714,7 +714,7 @@ There is no separate "shell command framework" or "JS API" layer. Each
 caller is a thin adapter that translates its native input (typed line,
 JSON-RPC-shaped message, Lua proxy access) into a node operation.
 
-## Lifecycle
+## 7. Lifecycle
 
 Objects in the tree fall into two camps:
 
@@ -753,7 +753,7 @@ The result is that paths like `machine.cpu.pc` resolve as soon as a machine is
 booted and disappear cleanly when the machine is torn down, without
 the caller having to track machine-lifetime explicitly.
 
-## Building a machine
+## 8. Building a machine
 
 A machine is built one object at a time by the build engine
 (`src/machines/runtime/machine_build.h`), from its classes:
@@ -770,7 +770,7 @@ A class says how its objects are built in `class_desc_t.build`
 (`object_params`).  A class with no `build` (a view, a namespace, an object
 its owner makes) is not built by the engine.
 
-### Parameters and the description
+### 8.1 Parameters and the description
 
 What an object is built as -- its **construction parameters** -- is its
 entry in the machine's **description** (`machine_desc_t`,
@@ -780,7 +780,7 @@ parameters a map of plain values.  The description is the one
 authoritative copy: a resolver produces it (from a boot document,
 `machine_config_resolve`, or from a checkpoint, `read_description`), the
 build reads it, a run-time attach or eject edits it, a checkpoint writes it
-([checkpointing.md](../checkpointing.md#the-description)).
+([checkpointing.md](../checkpointing.md#3-the-description)).
 
 - **The root's parameters** are the machine's: the model, RAM, the ROM by
   content id, the floppy count, the options, the startup device, the
@@ -888,7 +888,7 @@ drives and the board or bridge that aggregates the slots receives
 (`card_slots_connect_irq`).  `config_t` holds the machine's infrastructure
 (memory map, CPU, scheduler, the 68k board's interrupt router) and its
 description (bays and ejected media included), and no device: core code finds
-a device by its role (`machine_find_role`, [above](#where-a-device-is-the-machines-tree-and-find)).
+a device by its role (`machine_find_role`, [above](#37-where-a-device-is-the-machines-tree-and-find)).
 
 **Teardown** (`machine_teardown_bracket` in `system.c`): the scheduler
 stops, the debugger goes, then `machine_build_destroy` runs every built
@@ -914,7 +914,7 @@ paths, classes, parameters and lifecycles.  Two things use that list:
   is not pure, or a family that moves an object somewhere other than it
   declared, fails at once.
 
-### What an object does over its life
+### 8.2 What an object does over its life
 
 `class_desc_t.life` (`object_life_t`) holds what a machine's objects do once
 built; each operation takes the object's data, and a class leaves out what
@@ -926,7 +926,7 @@ it does not have:
 | `reset(self)` | The board's /RESET net: `object_reset_tree` over the machine's tree (`system_reset_devices`), in attach order (the build's, as `object_power_on_tree`; never the SYSTEM tab's display order).  Each object on the net resets itself; a board object resets the decode state it holds (the ROM overlay) and the chips whose reset it fans out, a card its bus's RST#. |
 | `save(self, cp)` / `load(self, cp)` | The object's checkpoint block, keyed by its path: saved by a walk of the tree, loaded over the object as built once the whole machine exists ([checkpointing.md](../checkpointing.md)). |
 | `check(params, cp, path, facts)` | Pure: whether a saved block is one `load` can read, before anything is built.  It may emit named facts about the block (`check_fact_set`), keyed by an object's path. |
-| `invariants` | Conditions across blocks, each a pure function over every fact the checks of a restore emitted (a 53C8xx's pending start and the scheduler's queue): run once per restore, after the checks; a file that violates one is refused ([checkpointing.md](../checkpointing.md#check-the-block-before-anything-is-built)). |
+| `invariants` | Conditions across blocks, each a pure function over every fact the checks of a restore emitted (a 53C8xx's pending start and the scheduler's queue): run once per restore, after the checks; a file that violates one is refused ([checkpointing.md](../checkpointing.md#42-check-the-block-before-anything-is-built)). |
 
 Every walk calls an object's build operations' life where they carry one
 (`object_build_ops_t.life`, a class several devices share, called with what
@@ -961,7 +961,7 @@ replacing it: the parameter-memory records the configuration implies
 `children`), and an Open Firmware NVRAM's or the Lisa's are written by the
 construct of the chip that holds the store.
 
-## Machine lifecycle
+## 9. Machine lifecycle
 
 Four operations put a machine in place or restart the one that is running.
 Two are reset **levels** of the running machine; the other two build a new
@@ -978,7 +978,7 @@ takes its place, so the core is as it was before the first boot.
 |---|---|---|---|
 | 2 | `machine.reset` | **Warm reset** (the reset button): the board's /RESET net, then the CPU back to its reset vector. RAM is kept. | `machine_method_reset` → `system_machine_reset` (`src/core/system.c`) |
 | 3 | `machine.restart` | **Power cycle**: every object's `power_on` over the tree (`object_power_on_tree`: RAM cleared to the state a new machine's has, the ADB devices back at their defaults, the CPU's reset left pending, a board's power-on-only state, ...) and each expansion card's (`card_slots_power_cycle`) back to their constructed values -- video VRAM included, so the old picture does not outlive the power -- then the board's /RESET net; the CPU takes its reset when it next runs. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
-| -- | `machine.boot(...)` | **New machine from a document** ([Boot arguments](#boot-arguments)): validates the whole document and its ROM, destroys the old machine, builds the new one and installs it. | `machine_method_boot` → `machine_boot_apply` (`src/machines/machine.c`) |
+| -- | `machine.boot(...)` | **New machine from a document** ([Boot arguments](#10-boot-arguments)): validates the whole document and its ROM, destroys the old machine, builds the new one and installs it. | `machine_method_boot` → `machine_boot_apply` (`src/machines/machine.c`) |
 | -- | `checkpoint.load(path)` | Builds a new machine from a checkpoint: validates the file, its description, its ROM, the framing of every part, every image it names and a block for every object the description builds, then destroys the old machine and builds the saved one. | `system_checkpoint_load` (`src/core/system.c`) |
 | -- | `machine.shutdown` | **Shut down**: stops the machine and destroys it with nothing in its place; no machine is left (`machine.created` false) until the next boot or load. Emits `machine_shut_down`. | `machine_method_shutdown` → `system_shut_down` (`src/core/system.c`; `tests/integration/machine-shutdown`) |
 
@@ -1003,7 +1003,7 @@ rejected boot leaves it untouched
 (`tests/integration/boot-config`). `tests/integration/reset-levels` runs
 the level contract over every model in the registry.
 
-### What each operation keeps
+### 9.1 What each operation keeps
 
 | State | `machine.boot` | `machine.restart` | `machine.reset` | `checkpoint.load` |
 |---|---|---|---|---|
@@ -1088,7 +1088,7 @@ power with the machine (`adb_power_on`), and with VIA1 reset the RTC's
   `reconcileUiWithMachine`). A restart keeps the machine, so the
   frontend re-asserts nothing after one.
 
-## Boot arguments
+## 10. Boot arguments
 
 `machine.boot` takes only named arguments (`machine_boot_args`,
 `src/machines/machine.c`). The shell writes them as `name=value`; the
@@ -1104,7 +1104,7 @@ old machine keeps running.
 |---|---|---|---|
 | `model` | string | **required** | Machine model id (`catalog.profile(id)` describes one). Rejected if missing or not registered (`machine_boot_apply`). |
 | `rom` | string | **required** | Path to the ROM file. It must be readable and identify, by content id, as a known ROM whose compatible list contains `model`, and be the model's ROM size ([rom.md §2](../memory/rom.md#2-behaviour-rom-provisioning); `boot_rom_read`). |
-| `config` | string (JSON) | the model's default configuration | The configuration document ([below](#the-configuration-document)): options, floppy drives, storage devices, the startup device, expansion cards and the connected display. |
+| `config` | string (JSON) | the model's default configuration | The configuration document ([below](#101-the-configuration-document)): options, floppy drives, storage devices, the startup device, expansion cards and the connected display. |
 | `ram` | uint (KB) | the model's default memory | Sugar for `options.memory`. Must be one of the model's memory sizes (`catalog.profile(id).options`, the `memory` entry); a restored checkpoint's size passes the same check. |
 | `rom2` | string | none | The second chip of a two-chip Lisa/XL ROM. The chips identify only after interleaving, so neither file is identified alone: the interleaved pair is identified and checked as one ROM (`rom_load_lisa_pair`, `boot_rom_read`). |
 | `slots` | string | the slots' own cards | Per-slot configuration, `SLOT=CARD[,key=value]*;...` (`machine_slots.c`). `SLOT` is the slot number as the `slot[N]` nodes index it (decimal, or `$A` / `0xA`); `CARD` is a card id, `none` for an empty socket, or empty for the slot's own card. `mode=`, `custom=` and `rom=` set the slot's video mode, custom geometry and ROM file (`rom=substitute`: the card's substitute declaration ROM); any other key is a card option. Every entry is checked against its slot before teardown: the slot exists and takes a card, the card fits it, the mode belongs to the card (with the ROM it will run), the geometry fits it, the card accepts each option, and the ROM identifies as the card's. |
@@ -1128,7 +1128,7 @@ expansion ROM is not offered -- rejects the boot before teardown; a socket
 that falls back to its *default* card degrades to an empty slot with a log
 instead.
 
-### The configuration document
+### 10.1 The configuration document
 
 `catalog.profile(id)` describes everything a model can be built with, as
 one tree with every label written by the core
@@ -1240,7 +1240,7 @@ fact is read from the object that holds it -- `machine.id`, `machine.ram`,
 `machine.rom.path` / `.id`, each NuBus card's `id` and its
 `declrom.path` / `.crc` (the declaration ROM the card resolved), each PCI
 card's `id` (`find role=nubus_slot` / `role=pci_slot` lists the slots).  The
-machine's description (`cfg->desc`, [above](#parameters-and-the-description))
+machine's description (`cfg->desc`, [above](#81-parameters-and-the-description))
 is what it was built with and what it has become since -- every object's
 parameters, the bays and their media, the ejected media: `machine.config`
 shows it, a checkpoint writes it, and `checkpoint.load` builds from it before
@@ -1269,7 +1269,7 @@ Lisa), and `cdrom=` its image in the model's CD bay.  `vrom`, `prom`,
 `rom2` have no CLI form. A script that needs them calls `machine.boot`
 itself.
 
-## Adding a new class
+## 11. Adding a new class
 
 The pattern is the same regardless of whether the class is a process-
 singleton or cfg-scoped:
@@ -1293,7 +1293,7 @@ singleton or cfg-scoped:
    `construct`, and `children` / `connect` / `destroy` as needed, with a
    `params_size`), a lifecycle (`object_life_t`) if it has state to save,
    power on or reset, and emit it from its parent's `children`
-   ([Building a machine](#building-a-machine)); for process-singletons, add
+   ([Building a machine](#8-building-a-machine)); for process-singletons, add
    a small `foo_class_register` and call it from `core_init`. A collection is a `collection_desc_t` plus, when
    its entries are objects of their own, an `object_cache_t`.
 4. **Register any built-in aliases** the class wants to expose
@@ -1310,7 +1310,7 @@ validation that used to dominate the first few lines of every
 method body now lives in the slot declaration (one line per
 parameter) and is shared by every caller.
 
-## Why the doc avoids enumerating classes
+## 12. Why the doc avoids enumerating classes
 
 The set of classes, the attributes inside each class, and the exact
 method signatures change as subsystems grow features. Listing them in
@@ -1331,7 +1331,7 @@ Those four root methods are themselves part of the object model, so
 they reflect the live state of the running emulator, not a doc
 written months ago.
 
-## Singleton lifetime
+## 13. Singleton lifetime
 
 A class registered as a process singleton (`<module>_class_register()` from
 `core_init`) stays registered for the life of the process. **There is no
@@ -1347,7 +1347,7 @@ routes through `object_delete` so the invalidator contract still holds.
 in one process, that is the change that should add `shell_shutdown()` — with
 all of it, not a piece.)*
 
-## See also
+## 14. See also
 
 - [lua.md](../lua/lua.md) — the Lua bridge, the terminal's command
   lines and Lua lines, conditions and templates.

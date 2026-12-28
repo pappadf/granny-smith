@@ -21,7 +21,7 @@ its own block over itself.
 | `src/core/storage/media.[ch]` | A machine's media: their entries at a save, the ejected media's files, the image probe; the description's list of ejected writable media; the drive-activity lights; the running machine's drives and bays (floppy insert, SCSI attach, `system_media_open`) |
 | `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`), and what lives in it: the quick checkpoint and its policy (`system_quick_checkpoint`, `system_background_checkpoint`), `find_valid_checkpoint_path`, clearing the directory |
 
-## Two kinds: quick and consolidated
+## 1. Two kinds: quick and consolidated
 
 Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 
@@ -50,7 +50,7 @@ save whose file was not published), is refused, before the running machine
 is touched (the probe reads the generation from the delta's header). A
 consolidated save touches no storage.
 
-## The file
+## 2. The file
 
 ```
 header        "GSCHKPT4", build id, kind, offset and size of each section
@@ -128,7 +128,7 @@ index         one entry per part: name (an object path), offset, size, flags
   the buffered one took 1602 MB. A consolidated save already streams and
   costs no RAM-sized buffer either way.
 
-## The description
+## 3. The description
 
 The description (`machine_desc_t`, `src/core/description.h`) is what the
 machine **is**: a tree of entries nested as the machine's objects are, each
@@ -231,7 +231,7 @@ is built from what the saved one was built from, never from a default or
 an offer registry. The ROM is saved from the bytes in the machine's memory,
 never re-read from its file.
 
-## Blocks, by object path
+## 4. Blocks, by object path
 
 There is no list of parts and no per-machine save function. An object has a
 block when its lifecycle (`object_life_t`, `src/core/object/object.h`) has
@@ -266,7 +266,7 @@ bounded readers (`checkpoint_read_count`, `_string`, `_blob`, `_sparse`) so
 an on-disk length never drives an allocation or a loop bound. Once a
 checkpoint has an error every later read returns zeros and the walk stops.
 
-### What a load may do
+### 4.1 What a load may do
 
 A `load` reads its own block over the object as built, and nothing else:
 
@@ -292,7 +292,7 @@ restore is exact, with no fix-up pass.
 Construction facts are never in a block: they are the description, so
 nothing a block holds can change what an object was built as.
 
-### `check`: the block before anything is built
+### 4.2 `check`: the block before anything is built
 
 An object's `check` (`object_life_t.check(params, cp, path, facts)`) is a
 pure test of a saved block against the object's parameters -- sizes,
@@ -333,7 +333,7 @@ The debug consistency pass checks the same relation over the live queue
 after a load and after a power-on; the invariant is what refuses a file
 before anything is built.
 
-## Save
+## 5. Save
 
 `system_checkpoint(path, kind)`:
 
@@ -348,7 +348,7 @@ before anything is built.
    checkpoint through the I/O worker, a consolidated one by renaming
    `<path>.tmp` over `<path>`).
 
-## Load
+## 6. Load
 
 `system_checkpoint_load(path)` validates, then destroys, then builds:
 
@@ -424,7 +424,7 @@ run starts them afresh:
   (`cycle_frac_x256`) is reset on restore: at most one cycle of drift, and
   none at an integer cycles-per-instruction.
 
-## Media
+## 7. Media
 
 A medium is a child of its bay, with parameters: the bay's `image` object
 (`image_class.h`), whose description entry `<bay>.image` holds the
@@ -486,7 +486,7 @@ built:
   without its base from its `medium.<id>` file; one over its base reads the
   base. So a consolidated checkpoint restores with every image file gone.
 
-### Ejected media
+### 7.1 Ejected media
 
 A writable disk ejected with writes in its delta is closed cleanly and
 listed in the description's root `ejected` list, as its parameters
@@ -522,7 +522,7 @@ from its geometry), fills it from the file, closes it cleanly and records the
 new instance in the entry. Either way this happens after the destroy and
 before the build, and the entry is on the new machine's list.
 
-## The browser: OPFS
+## 8. The browser: OPFS
 
 Each machine owns a directory under `/opfs/checkpoints/`:
 
@@ -604,7 +604,7 @@ straight into `/opfs/checkpoints/` (a file that starts with the
 signature), as a self-contained row named after the file; an autosave
 row's name and date are its `state.checkpoint`'s last write.
 
-## Headless
+## 9. Headless
 
 There is no machine identity. `--checkpoint-dir=<dir>` makes `<dir>` the
 machine directory (`checkpoint_machine_set_dir`): writable deltas and

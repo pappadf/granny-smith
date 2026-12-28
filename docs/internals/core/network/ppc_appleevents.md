@@ -6,7 +6,7 @@ reference** for the two layers, the role
 [appletalk_server.md](appletalk_server.md) plays for AFP: implementation code
 cites section numbers here, not outside sources. What the published
 documentation covers, and what it does not, is summarised in
-[Appendix A](#appendix-a--provenance).*
+[Appendix A](#appendix-a-provenance).*
 
 *The transport below this document is ADSP, specified in
 [appletalk.md §9](../../../reference/protocols/appletalk.md#9-adsp--appletalk-data-stream-protocol).*
@@ -667,7 +667,7 @@ none of them -- to the guest, the peer has restarted.
 
 ---
 
-## Appendix A — Provenance
+## Appendix A. Provenance
 
 *Inside Macintosh: Interapplication Communication* (1993), the published
 specification, is the semantic reference for chapters 3, 5, 6 and 11 (event
@@ -679,7 +679,7 @@ the record sizes of
 §2.1–§2.3 follow from the public interface declarations under 68K MPW
 alignment rules. §6, §7 and §8 are our own design.
 
-## Appendix B — Constants
+## Appendix B. Constants
 
 | Name | Value | Meaning |
 | ---- | ----- | ------- |

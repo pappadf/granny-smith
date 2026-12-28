@@ -20,7 +20,7 @@ The PDM's MACE window is deliberately an empty, zero-reading block in
 needs the AMIC's Ethernet DMA first. The hardware page is
 [mace.md](../../../reference/hardware/mace.md).
 
-## Scope
+## 1. Scope
 
 - **The register file**: thirty-two byte registers, register *n* at
   offset *n* × `$10` on Curio, with the data manual's reset values
@@ -68,14 +68,14 @@ needs the AMIC's Ethernet DMA first. The hardware page is
 - **No timing.** A frame completes when the DMA engine ends it and arrives
   when the cable offers it; the AV glue adds the wire time.
 
-## Hooks (`mace_ops_t`)
+## 2. Hooks (`mace_ops_t`)
 
 | Hook | Called | AV | TNT |
 |---|---|---|---|
 | `rx_ready` | a frame waits in the receive FIFO | schedule the ENetRd pump | unbound (the receive port offers nothing) |
 | `tx_ready` | the transmitter can take another frame | schedule the ENetWr pump | unbound (DBDMA polls s5 = XMTSV) |
 
-## The cable
+## 3. The cable
 
 Every NIC model (MACE, BMAC, SONIC) is cabled the same way
 (`ether_common.h`): one transmit hook, an `ether_link_t {tx, ctx}` the
@@ -102,7 +102,7 @@ cursor). A chip's interrupt level is never saved: a load restores the
 registers and then the level they ask for (`line_restore`), the one
 interrupt-restore rule of the three.
 
-## Checkpoint
+## 4. Checkpoint
 
 `MACE_CP_FIELDS` in mace.c is the one list for both directions
 (checkpoint.h, "Field lists"): every register, the address RAM and its
@@ -114,7 +114,7 @@ The hooks and the INTR line are connected once when the machine is built;
 `mace_restore` restores INTR's level from the registers silently
 (`line_restore`), without calling the receiver.
 
-## Testing
+## 5. Testing
 
 `tests/unit/suites/mace/` drives the core as Apple's AV driver does: the
 reset values and chip ID, the self-clearing bits, the IAC protocol, the

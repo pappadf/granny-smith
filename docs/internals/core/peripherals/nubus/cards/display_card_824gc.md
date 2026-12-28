@@ -60,7 +60,7 @@ The card answers in two spaces.
   (the sense lines, the serial command latch, the heartbeat, the ACDC RAMDAC
   ports, attach and kick); they are intercepted.
 
-## 1a. Monitors and configurations
+## 2. Monitors and configurations
 
 The card answers its monitor-sense lines (`$44/$48/$4C`, bit 31) from the
 monitor on its connector: the row's 3-bit code, and for code 7 its extended
@@ -79,7 +79,7 @@ The clip and blit masks cover the largest raster (1152×870) and every walk
 is bounded by the live one.  `tests/integration/iicx-824gc-monitors` boots
 each to the Finder.
 
-## 2. Bring-up and transport
+## 3. Bring-up and transport
 
 `gc_check_triggers` drives the state machine from DRAM writes: the boot magic
 publishes the command block (`gc_boot`); the arm magic arms it; the doorbell
@@ -99,7 +99,7 @@ bits the card-sync loop polls (`$4C00000` bit 31, the MFB sync cell) read
 vertical blanking from the raster (`nubus_card_beam`), so a `cardSync` takes
 the frame it takes on hardware.
 
-## 3. The drawing engine
+## 4. The drawing engine
 
 Func `$2D` (SetPort) accepts a port that draws to the screen at 1, 8, 16 or
 32 bpp, and the engine interprets the queue over it: rectangles, round
@@ -111,7 +111,7 @@ pattern over a fully drawable run take a fast path (`gc_span_fast`): the row
 is eight pixel values repeated, a `memset` for a solid colour at 8 bpp.
 Font and region records are fetched from guest memory in blocks.
 
-## 4. Checkpoint
+## 5. Checkpoint
 
 One plain-data range (field order is the format), the display head, VRAM,
 SRAM, DRAM, the register window's non-zero pages, the font, width-table and
@@ -121,7 +121,7 @@ cache entries are current (`cur_wt_idx`, `cur_strike_idx`); the restore
 rebinds the descriptor and the current-font pointers from them. The slot's
 interrupt line rides the card's block (`card_slot_save_irq`).
 
-## 5. Tests
+## 6. Tests
 
 | Test | Coverage |
 |---|---|

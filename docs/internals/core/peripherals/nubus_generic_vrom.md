@@ -15,7 +15,7 @@ cards work with no user-supplied ROM file at all. It is not a dump of any Apple 
 of the same interface — the Slot Manager data structures plus a Mac OS video
 driver — written against the published declaration-ROM contract.
 
-## One ROM, many card models
+## 1. One ROM, many card models
 
 The register interfaces of the emulated cards differ sharply: the 8•24
 (JMFB) exposes 16-bit registers in a `+$200000` block, the Display Card 24AC
@@ -60,7 +60,7 @@ ROM and into RAM before running it, so each block must be self-contained.
 `PrimaryInit` and the `DRVR` therefore each embed their **own** copy of the
 personality's leaf routines rather than sharing one copy in ROM data space.
 
-## Where the bytes come from: generated records, spliced code
+## 2. Where the bytes come from: generated records, spliced code
 
 The declaration ROM is **not** a committed image. It is built at machine
 construction, in two halves:
@@ -114,7 +114,7 @@ construction, in two halves:
   through the Slot Manager (`sRsrcInfo` → `sFindStruct` → `sReadStruct`),
   exactly as the genuine Apple drivers do.
 
-### Building the 68K fragments
+### 2.1 Building the 68K fragments
 
 The fragments are ordinary targets of the main build. `Makefile` and
 `Makefile.headless` (and so the wasm and headless builds) both include
@@ -133,7 +133,7 @@ list-entry offsets use `+` not `|` (gas silently mis-folds a masked
 forward difference OR'd with a constant), and strings use
 `.ascii`/`.asciz` (gas's `dc.b` silently drops string operands).
 
-## Two 68K correctness rules
+## 3. Two 68K correctness rules
 
 Two non-obvious hazards, both fixed in the shared driver and worth calling
 out because they are easy to reintroduce:
@@ -148,7 +148,7 @@ out because they are easy to reintroduce:
   pointer carries flag bits in its high byte; those bits address nothing once
   the CPU is in 32-bit mode, so an unstripped pointer reads garbage.
 
-## How the emulator uses it
+## 4. How the emulator uses it
 
 Each card that consumes a declaration ROM is **one card kind with two ROMs**:
 Apple's, loaded from a dump, and this generated one, its **substitute ROM**
@@ -218,7 +218,7 @@ Selection and identification:
   `granny-smith` VendorId, keyed to its card by its BoardId. A generated
   image has no fixed CRC to match.
 
-### Tests
+### 4.1 Tests
 
 - `iicx-gsvrom` — a row suite covering the personalities on the generated
   vROM: `gsvrom-sweep` (the 10-cell JMFB sweep — 13" RGB at 1/2/4/8 bpp, 12"
@@ -250,7 +250,7 @@ personality's image without booting a guest and checks its structure
 splicing), identity (BoardId, vendor string, sResource names), and
 regeneration determinism.
 
-## Known gaps
+## 5. Known gaps
 
 - **SE30 personality** has no card registers to model: one fixed 1-bpp mode,
   two pages switched by VIA1 PA6, and the slot-$E vSync interrupt gated by
@@ -283,7 +283,7 @@ regeneration determinism.
 - **The 8•24 GC's 16″ configuration** rides the GC-OS VidComm channel and is
   not in its substitute ROM yet, so a 16″ mode on the substitute is refused.
 
-## See also
+## 6. See also
 
 - [declaration-rom.md](../../../reference/hardware/nubus/declaration-rom.md) — the declaration-ROM byte layout and Slot
   Manager contract this firmware implements.

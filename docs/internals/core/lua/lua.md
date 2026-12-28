@@ -22,7 +22,7 @@ Lua is the one script language: files, the terminal's and the daemon's
 lines (a line is either a **command line** in argument mode or a Lua chunk,
 see "The terminal"), breakpoint conditions and logpoint templates.
 
-## Source files
+## 1. Source files
 
 | File | Purpose |
 |------|---------|
@@ -42,7 +42,7 @@ classification (`gs.shell_lua`): an expression's results print exactly as
 they do at the terminal, and `$name` aliases read.  `shell.eval(text)`
 runs a chunk and prints nothing.
 
-## The tree from Lua
+## 2. The tree from Lua
 
 **Root children are globals.** `machine`, `files`, `shell`, `log`,
 `checkpoint`, `recorder`, `pacing`, `catalog`, `appletalk`, and the root
@@ -88,7 +88,7 @@ whose value is a table `{text = "...", kind = "error"}` with a `__tostring`;
 with its text and a traceback through the shell's error reporter.  A
 condition does not see an error as false: `if machine.nosuch then` raises.
 
-## Values
+## 3. Values
 
 | Tree → Lua | Lua → tree (against the declared slot) |
 |---|---|
@@ -116,7 +116,7 @@ Lua 5.4's bitwise operators bind tighter than its comparisons, the same
 reading the shell language chose, so `sr & 0x2000 == 0x2000` means
 `(sr & 0x2000) == 0x2000`.  `~` is xor and `^` is exponentiation.
 
-## The library
+## 4. The library
 
 Made by `gs_lua.c` and `gs_lua_lib.lua`; everything a script needs beyond
 Lua's own `string`, `table`, `math`, `utf8`, `coroutine`, `luadebug` and
@@ -157,7 +157,7 @@ message with `..`.  And `return F"…"` is a tail call: the caller's frame is
 gone when `F` runs, so its locals read as `nil`.  Write `return (F"…")`,
 which Lua does not tail-call (the converter emits that form).
 
-## Jobs
+## 5. Jobs
 
 A job's task is a coroutine (`job_glue_task_new`) that the drain resumes
 one step at a time (`docs/internals/core/job/job.md`).  The bridge suspends
@@ -173,7 +173,7 @@ task's own coroutine suspends for the drain, and only where Lua can yield:
 tree call there does not defer, and waits for its mode by running frames
 where the platform has a frame runner).
 
-## The terminal
+## 6. The terminal
 
 Each line the terminal or the daemon sends (`gs.shell_line`) is classified
 once (`gs.classify`, nothing evaluated):
@@ -229,7 +229,7 @@ every one is Lua and the whole text compiles as one chunk, which then runs
 as that chunk (its `local`s carry over).  `gs.needs_continuation` of such
 text asks for its last statement.
 
-## Conditions and templates
+## 7. Conditions and templates
 
 A breakpoint condition and a logpoint message are text a person typed, in
 the spelling the terminal shares with the old shell: `$name` reads an alias
@@ -247,7 +247,7 @@ reads as `error: <why>`, the chunk name and line stripped.
 `shell.expand(text)` expands one against the globals.  An alias is read when the code runs, so adding or
 removing one takes effect at once.
 
-## Interrupts and failures
+## 8. Interrupts and failures
 
 `shell.interrupt` (Ctrl-C in the three clients) and a job cancel unwind the
 running chunk at its next instruction-count hook with
@@ -256,7 +256,7 @@ running chunk at its next instruction-count hook with
 job's record stream; stderr outside one) as its message, and a traceback
 when a file's code was running, and `script=` exits 1.
 
-## Tests
+## 9. Tests
 
 `tests/unit/suites/lua_bridge` attaches a probe class to the root and runs
 chunks against it: both value directions, named arguments, errors, the
@@ -268,7 +268,7 @@ terminal's forms through `shell.run`; `object-logpoint`, `object-debug` and
 integration test is a `test.lua`, with `tests/integration/lib/mac.lua` the
 suite library.
 
-## Porting a script in the old shell language
+## 10. Porting a script in the old shell language
 
 The old language (`let`, `def`, `if … { }`, `include`, `${…}` in every
 string) is gone.  `scripts/script-to-lua.py` converts a `.script` file to

@@ -18,7 +18,7 @@ Manager's observed command flows. The chip's hardware reference page is
 for the register file, section 3.8 for the TurboSCSI aperture); this
 document covers the emulator's model.
 
-## Chip model
+## 1. Chip model
 
 - Full register file: chip reset, NOP, flush FIFO, SCSI bus reset,
   enable/disable selection, select sequences (with/without ATN, DMA
@@ -73,7 +73,7 @@ document covers the emulator's model.
   whose level is computed from the chip's saved `int_line`: loading the
   chip's block restores it, and nothing is re-driven.
 
-## TurboSCSI pseudo-DMA
+## 2. TurboSCSI pseudo-DMA
 
 The pseudo-DMA aperture (island `$F100` / `$F502`) is **not
 bus-mastering**: the CPU moves 16-bit words (or bytes) through the port
@@ -89,7 +89,7 @@ the register window is a `BOARD_IO_REG` row (A3-A0 on A7-A4), and the
 pseudo-DMA aperture a `BOARD_IO_DACK` row, whose /DACK cycles are the port's
 `dack_read` / `dack_write`.
 
-## Behaviours the Mac software pins
+## 3. Behaviours the Mac software pins
 
 Four subtleties, each unit-pinned in `tests/unit/suites/scsi96/`, that the
 System 7.1 hard-disk boot depends on:
@@ -120,7 +120,7 @@ System 7.1 hard-disk boot depends on:
    dropped CDBs and surfaced hundreds of millions of instructions later
    as a CommToolbox null-dispatch crash.
 
-## State
+## 4. State
 
 `scsi_53c96_checkpoint` saves the chip's plain-data prefix, up to its
 first host pointer; `scsi_53c96_load` reads it back into the chip as
@@ -131,7 +131,7 @@ aperture access or DMA step from `xfer_mode`, the counter, the FIFO and
 the bus's buffer. Machine wiring: [q700](../../machines/mcu/q700.md)
 one controller, [q900/q950](../../machines/mcu/q900.md) dual.
 
-## The bus-master DMA pump
+## 5. The bus-master DMA pump
 
 The boards that drive the chip from their own DMA channel (the PDM's AMIC,
 the AV's PSC) share one pump, `scsi_53c96_dma_pump`.  Each pass moves up to

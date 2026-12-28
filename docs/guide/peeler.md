@@ -6,7 +6,7 @@ library is **peeler**; the emulator-facing surfaces are the VFS (an
 archive is a directory tree you can list, `cd` into and attach from)
 and the `files.archive` node on the object tree.
 
-## Overview
+## 1. Overview
 
 **peeler** is a portable C99 library for reading archive and wrapper
 formats:
@@ -48,7 +48,7 @@ The library originated as a standalone project at
 the upstream repository is refreshed *from* this tree, never the other
 way round.
 
-## API
+## 2. API
 
 peeler is structure-first. Opening an archive reads its headers and
 directory only; fork payloads are decoded when, and as far as, someone
@@ -111,7 +111,7 @@ peel_source_release(src);
 Errors are `peel_err_t *` objects (`NULL` means success;
 `peel_err_msg`, `peel_err_free`).
 
-### Command-line tool
+### 2.1 Command-line tool
 
 `src/peeler/cmd/main.c` builds a standalone `peeler` binary:
 
@@ -121,9 +121,9 @@ peeler list <archive>                    # one line per entry: sizes, method, ti
 peeler extract <archive> <member> [<dir>] # one member (both forks) into <dir>
 ```
 
-## Emulator integration
+## 3. Emulator integration
 
-### Format registry
+### 3.1 Format registry
 
 The core has a single table of formats a byte source can be in
 ([`format_registry.h`](../../src/core/storage/format_registry.h)).
@@ -134,7 +134,7 @@ archives (`sit`, `cpt`, `zip`, `tar`) are namespace formats beside `disk`
 file is whether it is opened as a disk, listed in the Filesystem tab,
 probed or attached to a SCSI slot.
 
-### VFS
+### 3.2 VFS
 
 Every archive is a directory tree in the VFS
 ([`namespace.md`](../internals/core/vfs/namespace.md)): `ls`, `cd`,
@@ -155,7 +155,7 @@ does (`café` finds `CAFÉ`), and leaves zip, tar and gzip names as stored,
 matched exactly (see `namespace.md`). `extract` therefore writes UTF-8
 host names, and `files.archive.import`'s `member` is one of these names.
 
-### `files.archive`
+### 3.3 `files.archive`
 
 | Path | Result | Description |
 |------|--------|-------------|
@@ -187,9 +187,9 @@ The wrapper lives at
 [`src/core/vfs/archive.c`](../../src/core/vfs/archive.c) and
 attaches under `files` from `archive_init`.
 
-## Usage
+## 4. Usage
 
-### Interactive shell
+### 4.1 Interactive shell
 
 ```
 > files.identify("/tmp/myarchive.sit.hqx").archive
@@ -199,14 +199,14 @@ hqx
 true
 ```
 
-### Script form
+### 4.2 Script form
 
 ```lua
 print(files.identify("/tmp/myarchive.sit").archive)
 assert(files.archive.extract("/tmp/myarchive.sit", "/tmp/out"))
 ```
 
-### Web drag-and-drop
+### 4.3 Web drag-and-drop
 
 The browser frontend asks the core (`files.identify`'s `archive`) whether a
 dropped file is an archive. A recognised archive is not extracted: its
@@ -214,7 +214,7 @@ members are probed for media through the archive's VFS path, and only the
 medium found is copied out. See [`web.md`](web.md) for the full upload
 pipeline.
 
-### Web Filesystem tab
+### 4.4 Web Filesystem tab
 
 The Filesystem panel expands any file the core marks `expandable` in
 its `files.list` result — disk images and archives alike — so archive
@@ -228,7 +228,7 @@ extension is consulted anywhere; see
 [`diskImage.ts`](../../app/web2/src/lib/diskImage.ts) and
 [`FilesystemView.svelte`](../../app/web2/src/components/panel-views/filesystem/FilesystemView.svelte).
 
-## Build
+## 5. Build
 
 `src/sources.mk` compiles every `src/peeler/lib/*.c` and
 `src/peeler/lib/formats/*.c` into both the WASM module and the headless
@@ -239,7 +239,7 @@ on its own; it compiles the codec library's sources from `CODEC_DIR`
 (`../codec` in this tree, `./codec` in the standalone repository). It follows the repository's
 `.clang-format` like any other source.
 
-## Updating upstream
+## 6. Updating upstream
 
 Changes are made under `src/peeler/` and committed like any other
 source. To publish them to the standalone repository, copy the tree
@@ -254,7 +254,7 @@ cd /path/to/peeler && make && make test
 git add -A && git commit -m "Sync from granny-smith"
 ```
 
-## Testing
+## 7. Testing
 
 - `make -C src/peeler test` runs the corpus in `src/peeler/test/`
   against its recorded checksums. The zip, gzip and tar cases
