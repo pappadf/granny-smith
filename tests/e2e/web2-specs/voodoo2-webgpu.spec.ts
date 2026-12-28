@@ -59,13 +59,21 @@ test("a boot at page-ready gets the GPU backend, even with a slow adapter answer
   page,
 }) => {
   test.setTimeout(5 * 60 * 1000);
-  await storeTntRom(page);
+  // The route is set before the page first loads: Playwright switches request
+  // interception on in every worker and waits for each to answer, which a
+  // running emulator's blocked threads may never do.  It holds nothing back
+  // until the reload.
+  let holding = false;
   let held = 0;
   await page.route("**/assets/voodoo2Gpu.worker-*.js", async (route) => {
-    held++;
-    await new Promise((r) => setTimeout(r, 1000));
+    if (holding) {
+      held++;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
     await route.continue();
   });
+  await storeTntRom(page);
+  holding = true;
   await page.reload();
   await page.waitForFunction(
     () => (window as { __gsReady?: boolean }).__gsReady === true,
