@@ -55,8 +55,8 @@ document describes the NT-capable ROM beyond one marketing sentence (§1.3). Eve
 built from three classes of primary evidence: the shipped binaries themselves, read through their
 own embedded COFF symbol tables (`VENEER.EXE` and `\PPC\SETUPLDR` ship as bare COFF images with
 their symbol tables intact, which name the veneer's sources `vr*.c` and the Setup loader's
-`setup.c`) [1] [5] [6]; the recorded bring-up of 2026-09-05 [1]; and the public real-hardware
-Open Firmware transcript that the recorded bring-up replays [2]. Claims are marked *observed*
+`setup.c`) [1] [5] [6]; the observed boot [1]; and the public real-hardware
+Open Firmware transcript that the observed boot replays [2]. Claims are marked *observed*
 (with the evidence class) or *inferred — unverified*; what the corpus does not establish is
 collected in [§6](#6-open-questions). The page is deliberately leaner than its subject deserves.
 
@@ -69,7 +69,7 @@ collected in [§6](#6-open-questions). The page is deliberately leaner than its 
 | Kernel image | `\PPC\NTKRNLMP.EXE`, 666 blocks on the CD as read | [1] |
 | Setup information file | `TXTSETUP.SIF`, 126 KB, at the CD root | [1] |
 | Veneer | `\PPC\VENEER.EXE`, image base `$50000` | [1] [5] |
-| Veneer's default OS-loader path | `\os\winnt\osloader.exe` (patched out in the recorded session, §2.3) | [1] |
+| Veneer's default OS-loader path | `\os\winnt\osloader.exe` (patched out in the observed boot, §2.3) | [1] |
 | Object format | bare COFF images, COFF symbol tables intact (veneer and SETUPLDR) | [1] [5] [6] |
 | Firmware required | the Apple Network Server "2.26NT" prototype Open Firmware ROM | [1] [2] [3] |
 
@@ -104,7 +104,7 @@ and that NT ran on it inside Apple, is *reported* in the community record and no
 Apple — [§6](#6-open-questions), items 1 and 2).
 
 What the matrix bounds: the boot-path components evidenced on the ANS are the veneer and SETUPLDR,
-running under the 2.26NT ROM on an ANS 500 in the recorded bring-up [1] (*observed*), and the same
+running under the 2.26NT ROM on an ANS 500 in the observed boot [1] (*observed*), and the same
 binaries on a real ANS 700 in the public transcript [2] (*observed*). With Microsoft's veneer the
 boot stops at Setup's HAL menu (§2.6). With a third-party HAL and ARC firmware loaded from a boot
 floppy, NT 4.0 installs completely and boots to the logon screen and the desktop on an ANS 500,
@@ -112,7 +112,7 @@ on the 2.26NT ROM and on the production 1.1.22 ROM alike [11] (*observed*; §4.4
 
 ### 1.4 Machine identification across the firmware seam
 
-Three naming conventions meet in this boot, and keeping them apart is the recorded investigation's
+Three naming conventions meet in this boot, and keeping them apart is this page's
 first discipline [1]:
 
 | Convention | Example for the recorded boot | Owner |
@@ -153,7 +153,7 @@ power-on → POST (the LCD contract, [ans.md §2.7](../machines/ans/ans.md))
   → (not reached on any recorded boot) HAL choice → HAL.DLL import binding → NT kernel
 ```
 
-Every stage down to the menu is *observed* in the recorded bring-up [1]; the final stage's
+Every stage down to the menu is *observed* in the observed boot [1]; the final stage's
 mechanics (HAL choice and import binding) are read off the loader's behaviour, not witnessed
 past the choice [1] [6]. AIX, for contrast, needs none of this: the production ROM boots it
 itself, through `bootapple` and the compressed `bosboot` image
@@ -165,7 +165,7 @@ hand-loaded path is evidenced.
 ### 2.2 The 2.26NT ROM and the little-endian contract
 
 Windows NT's PowerPC loader stack runs little-endian, and the NT-capable prototype ROM provides
-for it. Its configuration variables, with the recorded session's values [1] [3] (*observed*):
+for it. Its configuration variables, with the observed boot's values [1] [3] (*observed*):
 
 | Configuration variable | Recorded value | Effect |
 |---|---|---|
@@ -313,7 +313,7 @@ convention [7] §3.8.1, §3.8.3 — the partition-versus-raw semantics are Apple
 they defeat exactly the raw-probe pattern an ARC loader performs.
 
 Both walls — the `partition(1)` append and the `:0` append — are properties of the shipped veneer;
-the disk-label argument semantics are Apple's. The recorded session clears all three with **two
+the disk-label argument semantics are Apple's. The observed boot clears all three with **two
 one-byte patches** in `VENEER.EXE` [1] (*observed*; image base `$50000`, file offset = image −
 `$50000` + `$200`):
 
@@ -352,7 +352,7 @@ The kernel is in memory but **nothing of NT executes**: the kernel imports every
 hardware-related from `HAL.DLL`, the loader binds those imports only after a HAL is chosen, and no
 HAL on the CD is for an Apple machine [1] [6] (*observed*). Control sits in SETUPLDR's menu loop,
 polling the ARC console for a key [1]. That is the end of the veneer path — and it is the point
-the investigation aimed at: the menu is the list of HALs a real Apple Network Server HAL would have
+the veneer path leads to: the menu is the list of HALs a real Apple Network Server HAL would have
 to be measured against ([§3.4](#34-what-an-apple-network-server-hal-would-face)). A HAL for this
 machine exists outside Apple and Microsoft; with it the boot continues to a complete installation
 ([§4.4](#44-the-installed-path-a-third-party-hal-and-arc-firmware)).
@@ -377,7 +377,7 @@ the chip's endianness pin and dual register offsets — is documented once on th
 cited, not restated, here: [sym53c8xx.md §1.6](../hardware/scsi/sym53c8xx.md) (endianness),
 [sym53c8xx.md §2](../hardware/scsi/sym53c8xx.md) (registers), and
 [sym53c8xx.md §4](../hardware/scsi/sym53c8xx.md) (how the Network Server's firmware configures
-and drives the part). The recorded session's 84 SCSI READ commands are the raw material for
+and drives the part). The observed boot's 84 SCSI READ commands are the raw material for
 verifying that path end-to-end [1].
 
 The asymmetry matters for what comes next: an ARC loader can live entirely on firmware services,
@@ -409,8 +409,8 @@ they are symmetric for a little-endian one is unverified ([§6](#6-open-question
 
 ### 3.3 The console
 
-The recorded bring-up's console is the serial stream: SETUPLDR prints its banner, file-load
-progress and the HAL menu to the ARC console, and the recorded session reads that output from the
+The observed boot's console is the serial stream: SETUPLDR prints its banner, file-load
+progress and the HAL menu to the ARC console, and the observed boot reads that output from the
 firmware's serial console [1] (*observed*; the menu screenshot above is rendered from that
 stream). Whether the veneer or SETUPLDR writes the 54M30 frame buffer as well — that is, whether
 Setup has a usable screen on this machine at all — is not established
@@ -436,13 +436,13 @@ is *inferred — unverified*:
 - **The platform's endianness seam** (§3.2) — an NT HAL is the one piece of ANS software that
   would run little-endian natively.
 
-The recorded investigation's proposed experiment — select a shipped HAL (a PowerStack entry, say)
+The next experiment — select a shipped HAL (a PowerStack entry, say)
 and watch where its **first hardware access** faults, to turn this inference list into a concrete
 one — was not performed [1] ([§6](#6-open-questions), item 13).
 
 ## 4. Installation & bring-up
 
-Sections 4.1–4.3 record the veneer investigation, which ends at the HAL menu; §4.4 is the path
+Sections 4.1–4.3 describe the veneer path, which ends at the HAL menu; §4.4 is the path
 that installs and runs NT.
 
 ### 4.1 The recorded configuration
@@ -480,12 +480,12 @@ The result, at this configuration, is the HAL menu of [§2.6](#26-the-hal-gate-w
 ### 4.3 Bring-up on real hardware
 
 The public transcript's furthest point on a real ANS 700 is the Setup banner followed by the
-corrupted-file message [2] (*observed*). The recorded bring-up reproduces exactly that screen and
+corrupted-file message [2] (*observed*). The observed boot reproduces exactly that screen and
 passes it [1]. Both walls are properties of the shipped binaries and of Apple's firmware (§2.4,
 §2.5) — the `partition(1)` and `:0` appends are the veneer's, and the `disk-label` argument
 semantics are the machine's own — so the two one-byte patches and the `bootpath` installation are
-machine facts, not host-dependent ones: the same recipe applies on real hardware, and the recorded
-investigation states it was worked out to be repeatable on either [1]. Everything past the second
+machine facts, not host-dependent ones: the same recipe applies on real hardware, and the
+recipe is the public real-hardware one [2]. Everything past the second
 wall — the CDFS mount, the SIF parse, the kernel load, the menu — is the same shipped binaries
 running under the same machine's firmware [1].
 
@@ -556,7 +556,7 @@ not take [1].
 The Setup loader reads `\PPC\NTKRNLMP.EXE` in full — 84 SCSI READ commands, 666 blocks — before
 asking anything, then stops at the menu with the kernel inert in memory: the HAL's imports are
 unbound until a HAL is chosen, and none is ([§2.6](#26-the-hal-gate-where-the-veneer-boot-stops)) [1]
-[6] (*observed*). Load progress is not proof of execution; the recorded session is the clean
+[6] (*observed*). Load progress is not proof of execution; the observed boot is the clean
 demonstration.
 
 ### 5.6 Small observed behaviours
@@ -591,7 +591,7 @@ demonstration.
    the read/seek/key services SETUPLDR uses are not enumerated, and how `find_boot_dev` classifies
    the CD as `cdrom` rather than `disk` is not established (§2.4).
 7. **The console's reach.** Whether the veneer or SETUPLDR writes the 54M30 frame buffer — whether
-   NT Setup has a usable screen on this machine at all — is not established; the recorded session
+   NT Setup has a usable screen on this machine at all — is not established; the observed boot
    used the serial console (§3.3).
 8. **The recognizer read pattern.** Offsets and sizes are observed; which recognizer each read
    belongs to is inference (§2.5).
@@ -613,12 +613,12 @@ demonstration.
 
 ## References
 
-1. Investigation log, "Windows NT 4.0 Setup on the emulated Apple Network Server: through the
-   veneer to the HAL question", 2026-09-05 —
-   [docs/notes/2026-09-05-ans-windows-nt-setupldr.md](../../notes/2026-09-05-ans-windows-nt-setupldr.md):
-   the wall-by-wall analysis of the recorded bring-up (the `VrOpen` ENODEV wall, the ARC-name
-   EINVAL wall, the `disk-label` raw-access wall), the `bootpath` and two-byte patch recipes, the
-   SETUPLDR probe and load counts, and the HAL-menu output.
+1. Windows NT 4.0 Setup booted by hand-loading VENEER.EXE [5] from the CD [4] at the Open
+   Firmware prompt of an Apple Network Server 500 with the 2.26NT ROM [3], observed under
+   emulation (2026): the `VrOpen` ENODEV wall, the ARC-name EINVAL wall, the `disk-label`
+   raw-access wall, the `bootpath` and two-byte patch recipes, the SETUPLDR [6] probe and load
+   counts, and the HAL-menu output (*observed*; addresses and offsets are those of [5] and [6]
+   as given in the text).
 2. Public community thread "Apple Network Server MacOS-based ROMs found" (TinkerDifferent forum),
    2025–2026 — posts 43745 (the detokenized 2.26NT Open Firmware source), 49404, 49460, 49785 and
    49786: the real-hardware Open Firmware transcript whose furthest point is the corrupted-file
