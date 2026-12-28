@@ -115,6 +115,7 @@ other compilers.
 - In normal `.c` files (excluding *public* headers), prefer `//` for one-line and inline comments rather than `/* ... */`. Reserve `/* ... */` for multi-line comments or the file license/header block; public headers may still use Doxygen-style block comments for API documentation.
 
 - **In general, do not remove or change existing comments, unless they are clearly wrong, or if you are fixing language errors or formatting.**
+- Comments describe what the code **is** and **why**, never its history. Not "used to", "previously", "was changed to", "now does X (before it did Y)"; not dated notes, review-finding IDs or issue and PR numbers ("(#123)", "CORE-005"), bug-fix stories ("before the fix ...", "the old code ..."), or tombstones for what was removed. What changed, when and why belongs in git and the pull request. When the history carries the reason, state the reason in the present tense: not "this used to divide, so wide modes came out at half size" but "the factor multiplies: dividing would make wide modes half size". A test comment says what the test pins, not the defect it was written against. History narration is the one kind of comment that is removed on sight. `scripts/check-comment-history.py` (the Hygiene workflow) catches the common phrasings in `src/`, `tests/`, `scripts/`, `app/`, the build files and CI; a comment that must use one for what the code is (a ROM routine that "previously" set a flag) says so with `// lint-ok: comment-history: <reason>` (`#` or `--` in those languages).
 
 ### 1.5 File Structure
 

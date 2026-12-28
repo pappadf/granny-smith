@@ -21,12 +21,11 @@
 //   decrement at system clock rate.  This allows the system processor to read
 //   the contents of the counter to determine the time since interrupt."
 //
-// Defects pinned here, each verified to fail when reintroduced alone: a dead
-// positive-edge selector, independent modes losing their flag on a port
-// access, wide accesses aborting the emulator, a T1 one-shot that froze its
-// counter, and IER bit 7 reaching storage.  Also the power-on idle-high
-// control lines, fixed in via_init before this suite existed and pinned so
-// they cannot be silently undone.
+// Pinned here, each failing alone if broken: the positive-edge selector,
+// independent modes keeping their flag across a port access, wide accesses
+// not aborting the emulator, a T1 one-shot whose counter keeps running, and
+// IER bit 7 never reaching storage.  Also the power-on idle-high control
+// lines (via_init).
 
 #include "gs_assert.h"
 #include "object.h"
@@ -920,8 +919,7 @@ TEST(test_register_select_is_four_bits) {
 }
 
 // ============================================================================
-// Power-on state (fixed in via_init before this suite existed — pinned here
-// so it is not silently undone)
+// Power-on state (via_init)
 // ============================================================================
 
 // All four control lines idle high on the board pull-ups, so the first

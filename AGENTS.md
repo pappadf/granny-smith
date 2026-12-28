@@ -260,7 +260,7 @@ after the instruction that makes the access, instead of logging:
 - Use `//` for short, inline comments
 - For each significant statement or calculation, add a concise one-line comment
 - Each function and structure needs a one-line comment above describing its purpose
-- Do not change or remove existing comments unnecessarily
+- Do not change or remove existing comments unnecessarily, except history narration ("used to", "previously", issue and finding IDs, bug-fix stories), which comments never carry: state what the code is and why (STYLE_GUIDE.md §1.4; `scripts/check-comment-history.py`)
 - Refer to `docs/guide/STYLE_GUIDE.md` for conventions when unsure
 
 ## Object model (`object_eval`)

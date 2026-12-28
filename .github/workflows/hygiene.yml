@@ -77,3 +77,8 @@ jobs:
       # the library's own code), a sentinel a named constant; no `return -1`.
       - name: No return -1
         run: python3 scripts/check-return-status.py
+
+      # STYLE_GUIDE.md "Comments": comments say what the code is and why,
+      # not its history (former behaviour, issue numbers, review-finding IDs).
+      - name: No history in comments
+        run: python3 scripts/check-comment-history.py
