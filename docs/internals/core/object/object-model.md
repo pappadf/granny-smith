@@ -1041,7 +1041,7 @@ a checkpoint with `checkpoint.load`; a bare `machine.boot()` is an error. A new 
 of process-level state that are not part of any machine:
 
 - scheduler pacing (the table above);
-- the offer registries ([rom.md §2](../memory/rom.md#2-behaviour-rom-provisioning)),
+- the offer registries ([rom.md §3](../memory/rom.md#3-behaviour)),
   which a boot reads and never writes;
 - the AppleTalk network (the table above), with the default share the
   platform published on it once, at startup (`system_set_default_share`).
@@ -1103,7 +1103,7 @@ old machine keeps running.
 | Argument | Kind | Default | Meaning and validation |
 |---|---|---|---|
 | `model` | string | **required** | Machine model id (`catalog.profile(id)` describes one). Rejected if missing or not registered (`machine_boot_apply`). |
-| `rom` | string | **required** | Path to the ROM file. It must be readable and identify, by content id, as a known ROM whose compatible list contains `model`, and be the model's ROM size ([rom.md §2](../memory/rom.md#2-behaviour-rom-provisioning); `boot_rom_read`). |
+| `rom` | string | **required** | Path to the ROM file. It must be readable and identify, by content id, as a known ROM whose compatible list contains `model`, and be the model's ROM size ([rom.md §3](../memory/rom.md#3-behaviour); `boot_rom_read`). |
 | `config` | string (JSON) | the model's default configuration | The configuration document ([below](#101-the-configuration-document)): options, floppy drives, storage devices, the startup device, expansion cards and the connected display. |
 | `ram` | uint (KB) | the model's default memory | Sugar for `options.memory`. Must be one of the model's memory sizes (`catalog.profile(id).options`, the `memory` entry); a restored checkpoint's size passes the same check. |
 | `rom2` | string | none | The second chip of a two-chip Lisa/XL ROM. The chips identify only after interleaving, so neither file is identified alone: the interleaved pair is identified and checked as one ROM (`rom_load_lisa_pair`, `boot_rom_read`). |
