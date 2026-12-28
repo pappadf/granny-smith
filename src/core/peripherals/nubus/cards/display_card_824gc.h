@@ -112,11 +112,18 @@
 #define GC824_REG_MFB_SYNC 0x44001C0u
 #define GC824_REG_VBL_CTL  0x440003Cu // W: latch strobe (CLR.L): takes the RISC serial command
 #define GC824_REG_VBL_ACK  0x4400048u // W: MFB int-flags — the slot VBL ISR CLR.L acks here
-// ACDC (RAMDAC/CLUT) ID register at card-local 0x46C00008.  Read-only; returns
-// the ACDC identifier (bits 24-27 = 6).  The decl-ROM video driver's ACDC probe
-// requires (read & 0x0F000000) == 0x06000000 to detect the ACDC (decl ROM
-// $4488).  0x46C00008 & 0x0FFFFFFF = 0x06C00008 (host card-local offset).
-#define GC824_REG_ACDC_ID 0x6C00008u
+// ACDC (AC842A RAMDAC) configuration register at card-local 0x46C00008
+// (0x46C00008 & 0x0FFFFFFF = the host card-local offset), an 8-bit register in
+// bits 31-24.  The address port picks which one it reaches, as on the DAFB
+// machines' AC842A: 1 is PCBR1, anything else PCBR0.  A read returns the ACDC
+// identifier (bits 24-27 = 6): the decl-ROM video driver's ACDC probe requires
+// (read & 0x0F000000) == 0x06000000 to detect the ACDC (decl ROM $4488).
+#define GC824_REG_ACDC_PCBR 0x6C00008u
+// PCBR0's pixel depth: bits 4-3 the indexed depth (1, 2, 4, 8 bpp), or, with
+// both set, bit 2 for direct colour, whose 16 bpp form carries bit 1.
+#define GC824_PCBR0_DEPTH  0x1Cu
+#define GC824_PCBR0_DIRECT 0x1Cu
+#define GC824_PCBR0_555    0x02u
 // ACDC RAMDAC palette ports (card-local, super-slot).  A byte write to the ADDR
 // port sets the palette index and resets the R/G/B phase; three successive byte
 // writes to the DATA port are R, G, B (8-bit each), after which the index

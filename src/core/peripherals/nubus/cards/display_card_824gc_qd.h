@@ -92,7 +92,7 @@ static inline uint8_t *gc_pix(display_card_824gc_priv_t *p, int x, int y) {
 }
 
 // The classic boolean transfer modes (mode & 3: Copy, Or, Xor, Bic) on a
-// source PIXEL VALUE `v` (a colour pattern, a same-depth blit source): the
+// source PIXEL VALUE `v` (a colour pattern; gc_bool_src for a blit source): the
 // destination's new raw value, which the caller masks to the colour bits.
 static inline uint32_t gc_bool_val(unsigned mode, uint32_t d, uint32_t v) {
     switch (mode & 3u) {
@@ -105,6 +105,16 @@ static inline uint32_t gc_bool_val(unsigned mode, uint32_t d, uint32_t v) {
     default:
         return v; // Copy
     }
+}
+// The same modes on a same-depth blit SOURCE pixel.  A black source pixel draws
+// and a white one leaves the destination alone (Inside Macintosh: Imaging With
+// QuickDraw, table 4-1).  An index's ink is its bits: black is all ones.  A
+// direct pixel's black is zero, so Or, Xor and Bic work on the complements.
+static inline uint32_t gc_bool_src(const display_card_824gc_priv_t *p, unsigned mode, uint32_t d, uint32_t v) {
+    bool direct = p->display.format == PIXEL_16BPP_555 || p->display.format == PIXEL_32BPP_XRGB;
+    if (direct && (mode & 3u) != 0)
+        return ~gc_bool_val(mode, ~d, ~v);
+    return gc_bool_val(mode, d, v);
 }
 // The same modes on one source INK bit `s`, colorized (the invert already
 // applied): Copy paints fg on ink and bg elsewhere, Or paints fg where the
