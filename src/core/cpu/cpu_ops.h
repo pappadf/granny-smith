@@ -166,7 +166,14 @@ static inline int quick_data(uint16_t op) {
 
 #define STORE_EA(bits, res) WRITE_EA(bits, EA_MODE, EA_REG, res)
 
-#define STORE_AT_AN(bits, n, res) WRITE##bits(A(n), res)
+// The store of -(Ay),-(Ax) and MOVEP: not run once an earlier access of the
+// same instruction faulted, because the retry reads its operands again.
+#define STORE_UNLESS_FAULT(WRITE, addr, res)                                                                           \
+    do {                                                                                                               \
+        if (__builtin_expect(!g_bus_error_pending, 1))                                                                 \
+            WRITE(addr, res);                                                                                          \
+    } while (0)
+#define STORE_AT_AN(bits, n, res) STORE_UNLESS_FAULT(WRITE##bits, A(n), res)
 #define CC                        CONDITIONAL_TEST(opcode >> 8 & 0xF)
 
 #define BITS(x)         (sizeof(x) * 8)
@@ -928,10 +935,10 @@ static inline int quick_data(uint16_t op) {
 #define OP_SWAP_DN          OP(SWAP_BODY(DY, 1))
 #define OP_JSR_EA           OP(VALID_EA(ea_control); CALL_BODY(GET_EA, PC, PUSH, SET_PC))
 #define OP_JMP_EA           OP(VALID_EA(ea_control); JMP_BODY(GET_EA, SET_PC))
-#define OP_MOVEP_W_DX_D16AY OP(EA_D16_AN(ea); WRITE2x8(ea, DX))
+#define OP_MOVEP_W_DX_D16AY OP(EA_D16_AN(ea); STORE_UNLESS_FAULT(WRITE2x8, ea, DX))
 #define OP_MOVEP_L_D16AY_DX OP(EA_D16_AN(ea); DX = READ4x8(ea))
 #define OP_MOVEP_W_D16AY_DX OP(EA_D16_AN(ea); STORE_DN(16, opcode >> 9 & 7, READ2x8(ea)))
-#define OP_MOVEP_L_DX_D16AY OP(EA_D16_AN(ea); WRITE4x8(ea, DX))
+#define OP_MOVEP_L_DX_D16AY OP(EA_D16_AN(ea); STORE_UNLESS_FAULT(WRITE4x8, ea, DX))
 #define OP_PEA_EA           OP(VALID_EA(ea_control); PEA_BODY(GET_EA, PUSH))
 #define OP_BSR_B_LABEL      OP(CALL_BODY(PC + DISP8(), PC, PUSH, SET_PC))
 #define OP_BSR_W_LABEL      OP(CALL_BODY(PC + DISP16(), PC, PUSH, SET_PC))
@@ -1294,7 +1301,8 @@ static inline uint32_t bf_insert_reg(uint32_t dst, int32_t offset, uint32_t w, u
         uint32_t bfi_shift_ = bfi_n_ * 8u - bfi_bit_in_ - bfi_w_;                                                      \
         bfi_data_ =                                                                                                    \
             (bfi_data_ & ~((uint64_t)bfi_mask_ << bfi_shift_)) | ((uint64_t)(bfi_val_ & bfi_mask_) << bfi_shift_);     \
-        for (uint32_t bfi_i_ = 0; bfi_i_ < bfi_n_ && bfi_i_ < 5; bfi_i_++)                                             \
+        /* no store after a faulted fetch or read */                                                                   \
+        for (uint32_t bfi_i_ = 0; bfi_i_ < bfi_n_ && bfi_i_ < 5 && !g_bus_error_pending; bfi_i_++)                     \
             WRITE8(bfi_ea_ + bfi_byte_off_ + bfi_i_, (uint8_t)(bfi_data_ >> ((bfi_n_ - 1u - bfi_i_) * 8u)));           \
     } while (0)
 
@@ -1486,7 +1494,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
     UINT(bits) res_;                                                                                                   \
     GENERIC_SUB(mem_, cmp_, res_);                                                                                     \
     if (CC_Z) {                                                                                                        \
-        WRITE##bits(addr_, (UINT(bits))D(du_));                                                                        \
+        STORE_UNLESS_FAULT(WRITE##bits, addr_, (UINT(bits))D(du_));                                                    \
     } else {                                                                                                           \
         STORE_DN(bits, dc_, mem_);                                                                                     \
     }                                                                                                                  \
@@ -1796,7 +1804,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         src_ |= (uint16_t)READ8(A(EA_REG)) << 8;                                                                       \
         src_ = (uint16_t)(src_ + adj_);                                                                                \
         A(dx_) -= (dx_ == 7) ? 2 : 1; /* A7 byte predec keeps stack word-aligned */                                    \
-        WRITE8(A(dx_), (uint8_t)(((src_ >> 4) & 0xF0) | ((src_) & 0x0F)));                                             \
+        STORE_AT_AN(8, dx_, (uint8_t)(((src_ >> 4) & 0xF0) | ((src_) & 0x0F)));                                        \
         if (__builtin_expect(g_bus_error_pending, 0)) {                                                                \
             cpu->a[EA_REG] = pack_ay_save_;                                                                            \
             cpu->a[dx_] = pack_ax_save_;                                                                               \
@@ -1828,9 +1836,9 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         uint16_t res_ = (uint16_t)((((b_ >> 4) & 0xF) << 8) | ((b_) & 0xF)) + adj_;                                    \
         uint32_t unpk_ax_dec_ = (dx_ == 7) ? 2 : 1;                                                                    \
         A(dx_) -= unpk_ax_dec_;                                                                                        \
-        WRITE8(A(dx_), (uint8_t)res_);                                                                                 \
+        STORE_AT_AN(8, dx_, (uint8_t)res_);                                                                            \
         A(dx_) -= unpk_ax_dec_;                                                                                        \
-        WRITE8(A(dx_), (uint8_t)(res_ >> 8));                                                                          \
+        STORE_AT_AN(8, dx_, (uint8_t)(res_ >> 8));                                                                     \
         if (__builtin_expect(g_bus_error_pending, 0)) {                                                                \
             cpu->a[sy_] = unpk_ay_save_;                                                                               \
             cpu->a[dx_] = unpk_ax_save_;                                                                               \
@@ -1908,7 +1916,9 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
             uint32_t da_ = (ext_ >> 15) & 1u;                                                                          \
             uint32_t rn_ = (ext_ >> 12) & 7u;                                                                          \
             MOVES_EA_WITH_RETRY_SAFE(SIZE, ea_);                                                                       \
-            if (MOVES_NO_COPROCESSOR(cpu->dfc, ea_)) {                                                                 \
+            if (__builtin_expect(g_bus_error_pending, 0)) {                                                            \
+                /* the address word's fetch faulted: no store */                                                       \
+            } else if (MOVES_NO_COPROCESSOR(cpu->dfc, ea_)) {                                                          \
                 memory_signal_bus_error(ea_, true);                                                                    \
             } else {                                                                                                   \
                 uintptr_t *saved_ = g_active_write;                                                                    \
@@ -2155,7 +2165,8 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
                     }                                                                                                  \
                 } else {                                                                                               \
                     uint32_t ea_ = GET_EA;                                                                             \
-                    FPU_FSAVE_FN(fpu_, ea_);                                                                           \
+                    if (__builtin_expect(!g_bus_error_pending, 1)) /* the address word's fetch */                      \
+                        FPU_FSAVE_FN(fpu_, ea_);                                                                       \
                 }                                                                                                      \
             })                                                                                                         \
     })

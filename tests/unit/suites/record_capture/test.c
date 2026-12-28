@@ -12,7 +12,8 @@
 // through the palette and per pixel.  The coder: records through the ring,
 // inline and on a thread with blocking, give byte-identical files whose
 // frames and sound decode to what went in, across a mode change onto a
-// larger canvas; a full ring refuses a record when the policy is to drop.
+// larger canvas; the output stage's AC coupling takes a level away and leaves
+// a sound its size, and a sound is found through it; a full ring refuses a record when the policy is to drop.
 
 #include "codec_flac.h"
 #include "codec_zmbv.h"
@@ -217,6 +218,57 @@ TEST(timeline_volume_apply) {
     ASSERT_EQ_INT(5, rec_volume_apply(9, 4)); // 5.14
     ASSERT_EQ_INT(-1, rec_volume_apply(-2, 3)); // -0.857
     rec_tl_free(&t);
+}
+
+TEST(output_ac_coupling) {
+    // A chip that rests on a level: silence from the first sample on
+    static int16_t in[RATE], out[RATE];
+    rec_ac_t a;
+    rec_ac_init(&a, RATE, 1);
+    for (int i = 0; i < (int)RATE; i++)
+        out[i] = -7022;
+    rec_ac_apply(&a, out, RATE);
+    for (int i = 0; i < (int)RATE; i++)
+        ASSERT_EQ_INT(0, out[i]);
+
+    // A 500 Hz square wave of +-4,000 on a level of -7,022, from half way:
+    // the level is gone and the wave has its size
+    int half = (int)RATE / 1000;
+    for (int i = 0; i < (int)RATE; i++)
+        in[i] = (int16_t)(i < (int)RATE / 2 ? -7022 : -7022 + ((i / half) % 2 ? 4000 : -4000));
+    memcpy(out, in, sizeof out);
+    rec_ac_init(&a, RATE, 1);
+    rec_ac_apply(&a, out, RATE / 3); // the state carries over any split
+    rec_ac_apply(&a, out + RATE / 3, RATE - RATE / 3);
+    int64_t sum = 0;
+    int lo = 0, hi = 0, periods = 2 * half * 100;
+    for (int i = (int)RATE - periods; i < (int)RATE; i++) {
+        sum += out[i];
+        lo = out[i] < lo ? out[i] : lo;
+        hi = out[i] > hi ? out[i] : hi;
+    }
+    ASSERT_TRUE(sum / periods > -20 && sum / periods < 20);
+    ASSERT_TRUE(hi > 3900 && hi < 4300 && lo < -3900 && lo > -4300);
+
+    // The sound is found where it is, and only there; a sample off by a few is not it
+    size_t at = RATE / 2 - 10, n = 3000, hint = rec_ac_hint(&a, in + at, n);
+    ASSERT_TRUE(rec_ac_match(&a, out, at, in + at, n, hint));
+    ASSERT_TRUE(!rec_ac_match(&a, out, at + 1, in + at, n, hint));
+    in[at + 2000] += 5;
+    ASSERT_TRUE(!rec_ac_match(&a, out, at, in + at, n, hint));
+
+    // A level that ends decays to zero exactly, from either side, per channel
+    static int16_t st[2 * RATE];
+    for (int i = 0; i < (int)RATE; i++) {
+        st[2 * i] = (int16_t)(i < 10 ? 0 : 20000);
+        st[2 * i + 1] = (int16_t)(i < 10 ? 0 : -20000);
+    }
+    rec_ac_init(&a, RATE, 2);
+    rec_ac_apply(&a, st, RATE);
+    ASSERT_EQ_INT(20000, st[20]);
+    ASSERT_EQ_INT(-20000, st[21]);
+    ASSERT_EQ_INT(0, st[2 * RATE - 2]);
+    ASSERT_EQ_INT(0, st[2 * RATE - 1]);
 }
 
 TEST(timeline_resample_and_mix) {
@@ -589,10 +641,11 @@ TEST(coder_inline_and_threaded) {
     }
     ASSERT_EQ_INT(frames, k);
     ASSERT_EQ_INT(2, keys); // the first frame, and the mode change
-    // The sound covers the frames exactly, and the silence held the last value
+    // The sound covers the frames exactly.  It opens on a level and ends on
+    // the last value held: behind the AC-coupled output both are silence.
     ASSERT_TRUE(samples == rec_tl_target((uint64_t)frames, PERIOD_NS, RATE));
-    ASSERT_EQ_INT(900, pcm[samples - 1]);
-    ASSERT_EQ_INT(100, pcm[0]);
+    ASSERT_EQ_INT(0, pcm[samples - 1]);
+    ASSERT_EQ_INT(0, pcm[0]);
     codec_flac_dec_free(fd);
     codec_zmbv_dec_free(zd);
     mkv_read_close(r);
@@ -840,6 +893,7 @@ int main(void) {
     RUN(timeline_surplus_dropped);
     RUN(timeline_volume_apply);
     RUN(timeline_resample_and_mix);
+    RUN(output_ac_coupling);
     RUN(pixels_band);
     RUN(pixels_convert);
     RUN(coder_inline_and_threaded);

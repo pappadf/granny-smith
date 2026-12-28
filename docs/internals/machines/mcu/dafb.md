@@ -42,6 +42,12 @@ reference [R]:
 
 - `width = (HFP − HAL) × pixel_divide`, `height = (VFP − VAL) / 2`
 - `h_total = HPIX + 2`, `v_total = VFPEQ / 2`
+- `pixel_divide` is PCBR0's, except that with the timing control's bits 10:9
+  clear (32 bpp on the 16-inch) it is 1: the counts are dots
+  (`pixel_multiplier`)
+- a line fetch that starts before tick `$10` (the 12-inch at 1 bpp) lags half
+  a line: one line fewer, starting half a stride past the base
+  (`fetch_lags_half_line`)
 - frame-buffer base `= (VidBaseHi & $FFF) << 9 | (VidBaseLo & $F) << 5`
 - The DP8531 nibble sequence reproduces the ROM's 640×480 program as
   exactly **25.175 MHz**; the System's driver re-programs a 66.9 Hz
@@ -159,7 +165,7 @@ mode).
 
 ## 6. Testing
 
-`suite-quadra`'s `q700-dafb-senses` and `q700-75-monitors` (the sense range and the larger desktops), `q950-71-hd` (16 bpp through the Monitors control panel), the MEMC rows ([memc.md](../memc/memc.md)).
+`suite-quadra`'s `q700-dafb-senses` and `q700-75-monitors` (the sense range and the larger desktops), `dafb-modes` (the 12-inch at 1 bpp and the 16-inch at 32 bpp, pixels included), `q950-71-hd` (16 bpp through the Monitors control panel), the MEMC rows ([memc.md](../memc/memc.md)).
 
 ## 7. Known debts
 

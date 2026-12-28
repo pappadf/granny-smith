@@ -65,9 +65,14 @@ static DEF_GETTER(shell_get_vars) {
 // === Method bodies ========================================================
 
 // `shell.run(line)` — run one terminal line (a command line or a Lua
-// chunk) here, not as a job. Output streams to the caller's sink; the
-// return value is the new prompt text, or a VK_ERROR when the line failed
-// (the failure has been reported). Programmatic callers should prefer typed
+// chunk). The return value is the new prompt text, or a VK_ERROR when the
+// line failed (the failure has been reported).
+//
+// Asked for by a client's request, this and the other methods that run a
+// script (script_run, eval, lua) queue it as a job and answer when it has
+// ended, so a `machine.scheduler.run(N)` in it runs N instructions before the
+// next statement on every platform (job_defer_request). Called by a script,
+// they run it on the calling stack. Programmatic callers should prefer typed
 // `object_eval(path, args)` — this method is for the line-input front-end.
 static DEF_METHOD(shell_method_run) {
     if (argc < 1 || argv[0].kind != VK_STRING || !argv[0].s)
@@ -80,6 +85,10 @@ static DEF_METHOD(shell_method_run) {
     size_t len = strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
         line[--len] = '\0';
+    if (job_defer_request(JOB_FORM_LINE, line, "command failed")) {
+        free(line);
+        return val_none(); // the job answers
+    }
 
     // The terminal's semantics (gs.shell_line): results and errors print.
     int rc = gs_lua_run_line(line);
@@ -195,6 +204,8 @@ static DEF_METHOD(shell_method_script_run) {
     if (argc < 1 || argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.script_run: expected (path)");
     const char *path = argv[0].s;
+    if (job_defer_request(JOB_FORM_FILE, path, "shell.script_run: the script failed"))
+        return val_none();
     if (gs_lua_run_file(path) < 0)
         return val_err("shell.script_run: '%s' failed", path);
     return val_none();
@@ -204,6 +215,8 @@ static DEF_METHOD(shell_method_script_run) {
 static DEF_METHOD(shell_method_eval) {
     if (argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.eval: expected (text)");
+    if (job_defer_request(JOB_FORM_CHUNK, argv[0].s, "shell.eval: script failed"))
+        return val_none();
     if (gs_lua_run_source(argv[0].s) < 0)
         return val_err("shell.eval: script failed");
     return val_none();
@@ -216,6 +229,8 @@ static DEF_METHOD(shell_method_eval) {
 static DEF_METHOD(shell_method_lua) {
     if (argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.lua: expected (text)");
+    if (job_defer_request(JOB_FORM_LUA, argv[0].s, "shell.lua: chunk failed"))
+        return val_none();
     if (gs_lua_run_lua(argv[0].s) < 0)
         return val_err("shell.lua: chunk failed");
     return val_none();

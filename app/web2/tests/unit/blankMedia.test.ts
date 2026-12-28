@@ -131,6 +131,16 @@ describe('floppyBlankPlan', () => {
     });
     expect(floppyBlankPlan('')).toMatchObject({ ok: false });
   });
+
+  it('refuses a size the drive cannot read, and takes the ones it can', () => {
+    expect(floppyBlankPlan('1440k', '800k')).toEqual({
+      ok: false,
+      reason: '"1440k" is a 1.4 MB disk; this drive reads 400K and 800K disks',
+    });
+    expect(floppyBlankPlan('800k', '400k')).toMatchObject({ ok: false });
+    expect(floppyBlankPlan('400k', '800k')).toMatchObject({ ok: true });
+    expect(floppyBlankPlan('1440k', 'hd')).toMatchObject({ ok: true });
+  });
 });
 
 describe('hardDiskBlankPlan', () => {

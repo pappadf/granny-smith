@@ -321,6 +321,8 @@ static void cpu_psave851(cpu_t *cpu, mmu_state_t *mmu, uint16_t opcode) {
     uint32_t frame[MMU851_FRAME_MAX_LONGS];
     uint32_t bytes = mmu851_psave(mmu, frame);
     uint32_t addr = mode == 4 ? cpu->a[reg] - bytes : calculate_ea(cpu, 4, mode, reg, true);
+    if (g_bus_error_pending)
+        return; // the address word's fetch faulted: no store
     for (uint32_t i = 0; i < bytes / 4; i++)
         memory_write_uint32(addr + 4 * i, frame[i]);
     if (mode == 4 && !g_bus_error_pending)

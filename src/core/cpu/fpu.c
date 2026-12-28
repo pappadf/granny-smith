@@ -724,6 +724,17 @@ static inline void fpu_ea_fault_rollback(cpu_t *cpu, unsigned ea_mode, unsigned 
         cpu->a[ea_reg] = an;
 }
 
+// Store three longs (an extended or packed operand) unless the fetch of the
+// operand's address word faulted: the address is then the fill value's, and
+// the Format $B retry would not repair what a store there overwrote.
+static inline void fpu_store_96(uint32_t ea, uint32_t w0, uint32_t w1, uint32_t w2) {
+    if (__builtin_expect(g_bus_error_pending, 0))
+        return;
+    memory_write_uint32(ea, w0);
+    memory_write_uint32(ea + 4, w1);
+    memory_write_uint32(ea + 8, w2);
+}
+
 // Load a value from the effective address in the given format
 static float80_reg_t fpu_load_ea(cpu_t *cpu, uint16_t opcode, unsigned format) {
     unsigned ea_mode = (opcode >> 3) & 7;
@@ -815,9 +826,7 @@ static void fpu_store_ea(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, float80_
         fpu_to_extended(store_val, &w0, &w1, &w2);
         uint32_t an = cpu->a[ea_reg];
         uint32_t ea = calculate_ea(cpu, 12, ea_mode, ea_reg, true);
-        memory_write_uint32(ea, w0);
-        memory_write_uint32(ea + 4, w1);
-        memory_write_uint32(ea + 8, w2);
+        fpu_store_96(ea, w0, w1, w2);
         fpu_ea_fault_rollback(cpu, ea_mode, ea_reg, an);
         break;
     }
@@ -830,8 +839,10 @@ static void fpu_store_ea(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, float80_
         uint64_t bits = fpu_to_double(fpu, val);
         uint32_t an = cpu->a[ea_reg];
         uint32_t ea = calculate_ea(cpu, 8, ea_mode, ea_reg, true);
-        memory_write_uint32(ea, (uint32_t)(bits >> 32));
-        memory_write_uint32(ea + 4, (uint32_t)(bits & 0xFFFFFFFF));
+        if (!g_bus_error_pending) { // as in fpu_store_96
+            memory_write_uint32(ea, (uint32_t)(bits >> 32));
+            memory_write_uint32(ea + 4, (uint32_t)(bits & 0xFFFFFFFF));
+        }
         fpu_ea_fault_rollback(cpu, ea_mode, ea_reg, an);
         break;
     }
@@ -968,9 +979,7 @@ static bool fpu_movem_data(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16
                 if (reglist & (1 << (7 - i))) {
                     uint32_t w0, w1, w2;
                     fpu_to_extended(fpu->fp[i], &w0, &w1, &w2);
-                    memory_write_uint32(addr, w0);
-                    memory_write_uint32(addr + 4, w1);
-                    memory_write_uint32(addr + 8, w2);
+                    fpu_store_96(addr, w0, w1, w2);
                     addr += FP_REG_SIZE;
                 }
             }
@@ -1066,7 +1075,8 @@ static bool fpu_movem_control(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uin
             cpu->a[ea_reg] = addr + total_size;
     } else {
         uint32_t addr = calculate_ea(cpu, total_size, ea_mode, ea_reg, true);
-        fpu_ctl_transfer_mem(fpu, regsel, addr, to_mem);
+        if (!g_bus_error_pending) // the address word's fetch may have faulted
+            fpu_ctl_transfer_mem(fpu, regsel, addr, to_mem);
     }
     return true;
 }
@@ -2554,9 +2564,7 @@ void fpu_general_op(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16_t ext_
             fpu_to_packed(fpu, fpu->fp[src_fpn], k_factor, &w0, &w1, &w2);
             uint32_t an = cpu->a[ea_reg];
             uint32_t ea = calculate_ea(cpu, 12, ea_mode, ea_reg, true);
-            memory_write_uint32(ea, w0);
-            memory_write_uint32(ea + 4, w1);
-            memory_write_uint32(ea + 8, w2);
+            fpu_store_96(ea, w0, w1, w2);
             fpu_ea_fault_rollback(cpu, ea_mode, ea_reg, an);
         } else {
             fpu_store_ea(cpu, fpu, opcode, fpu->fp[src_fpn], format);

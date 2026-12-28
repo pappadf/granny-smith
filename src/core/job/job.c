@@ -25,6 +25,9 @@ struct job {
     uint32_t client;
     uint32_t req_id;
     char *src;
+    job_form_t form;
+    uint32_t token; // the deferred answer it completes (0: it writes req_id's result itself)
+    const char *failure; // the error a failed job answers with
     job_task_t *task; // made at the first step
     bool started;
     bool cancel;
@@ -75,6 +78,9 @@ static job_t *s_done_head, *s_done_tail;
 static bool s_stepping;
 // Whether the tree call in progress may suspend the task (and so defer).
 static bool s_can_suspend;
+// Tree calls the engine has in progress, in a job or not: 0 while a request
+// calls a leaf directly.
+static int s_call_depth;
 
 // The deferred answer of the active job's call (one at a time: a task
 // suspends on it).
@@ -376,11 +382,13 @@ job_call_mark_t job_task_call_begin(bool can_suspend) {
         .in_job = s_stepping && s_active,
     };
     s_can_suspend = mark.in_job && can_suspend;
+    s_call_depth++;
     return mark;
 }
 
 bool job_task_call_end(job_call_mark_t mark) {
     bool could_suspend = s_can_suspend;
+    s_call_depth--;
     s_can_suspend = mark.prev_can_suspend;
     uint32_t after = job_glue_mode_id();
     bool new_mode = after != mark.mode;
@@ -482,15 +490,18 @@ bool job_call_take_answer(value_t *out) {
 
 // --- submission and cancel ---------------------------------------------------
 
-bool job_submit_script(uint32_t client, uint32_t req_id, const char *src, size_t len) {
+// Queues a job; NULL when out of memory.
+static job_t *submit(uint32_t client, uint32_t req_id, const char *src, size_t len) {
     job_t *j = (job_t *)calloc(1, sizeof(*j));
     if (!j)
-        return false;
+        return NULL;
     j->src = (char *)malloc(len + 1);
     if (!j->src) {
         free(j);
-        return false;
+        return NULL;
     }
+    j->form = JOB_FORM_LINE;
+    j->failure = "command failed";
     memcpy(j->src, src, len);
     j->src[len] = '\0';
     j->client = client;
@@ -502,6 +513,28 @@ bool job_submit_script(uint32_t client, uint32_t req_id, const char *src, size_t
     s_queue_tail = j;
     if (s_wake_word)
         platform_wake(s_wake_word);
+    return j;
+}
+
+bool job_submit_script(uint32_t client, uint32_t req_id, const char *src, size_t len) {
+    return submit(client, req_id, src, len) != NULL;
+}
+
+bool job_defer_request(job_form_t form, const char *src, const char *failure) {
+    // A script's own call, or a template's: its caller waits on this stack
+    if (s_stepping || s_call_depth > 0)
+        return false;
+    uint32_t token = mailbox_result_defer();
+    if (!token)
+        return false;
+    job_t *j = submit(mailbox_serving_client(), mailbox_result_request_id(token), src, strlen(src));
+    if (!j) {
+        mailbox_result_complete_error(token, "out of memory");
+        return true;
+    }
+    j->form = form;
+    j->failure = failure;
+    j->token = token;
     return true;
 }
 
@@ -577,7 +610,7 @@ static void step_active(struct mailbox *m) {
         j->started = true;
         job_call_take_failure(NULL, 0); // a failure the last job never took is not this one's
         job_call_take_answer(NULL); // nor an answer
-        j->task = j->cancel ? NULL : job_glue_task_new(j->src);
+        j->task = j->cancel ? NULL : job_glue_task_new(j->form, j->src);
         finished = j->task == NULL;
         if (!finished)
             finished = job_glue_task_step(j->task, &rc);
@@ -622,8 +655,8 @@ int job_layer_service(struct mailbox *m) {
         step_active(m);
         jobs_flush_output(m);
     }
-    // 3. Finished jobs: their result is the shell's prompt (what shell.run
-    // returned), or an error.
+    // 3. Finished jobs: their result is the shell's prompt (a terminal
+    // line's; null for the other forms), or an error.
     if (!s_job_out && s_done_head) {
         s_job_out = malloc(GS_MBX_RESULT_OUT);
         if (!s_job_out)
@@ -632,17 +665,22 @@ int job_layer_service(struct mailbox *m) {
     while (s_done_head) {
         job_t *j = s_done_head;
         bool ok;
-        if (j->rc == 0) {
+        if (j->rc == 0 && j->form != JOB_FORM_LINE) {
+            snprintf(s_job_out, GS_MBX_RESULT_MAX, "null");
+            ok = true;
+        } else if (j->rc == 0) {
             int rc = m->eval("shell.prompt", NULL, s_job_out, GS_MBX_RESULT_OUT);
             ok = rc == 0;
         } else {
-            snprintf(s_job_out, GS_MBX_RESULT_MAX, "{\"error\":\"%s\"}", j->cancel ? "cancelled" : "command failed");
+            snprintf(s_job_out, GS_MBX_RESULT_MAX, "{\"error\":\"%s\"}", j->cancel ? "cancelled" : j->failure);
             ok = false;
         }
         // Its output first, then the result (a client sees them in order).
         if (!job_flush_output(m, j))
             break;
-        if (!mailbox_write_result(m, j->req_id, ok, s_job_out, (uint32_t)strlen(s_job_out), NULL, 0))
+        if (j->token)
+            mailbox_result_complete(j->token, ok, s_job_out); // holds it itself when the ring is full
+        else if (!mailbox_write_result(m, j->req_id, ok, s_job_out, (uint32_t)strlen(s_job_out), NULL, 0))
             break; // no room: keep it for the next drain
         written++;
         s_done_head = j->next;

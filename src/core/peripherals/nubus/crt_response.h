@@ -17,8 +17,8 @@
 // It belongs to a (driver, monitor) pair, not to a monitor.  Which table a
 // driver loads by default is its ROM's gamma directory's choice, and Apple's
 // ROMs disagree about the same tube:
-//   Page-White   the 8*24 on the 21" RGB; the Quadra 700/900 ROM's DAFB on the
-//                16" and 21" RGB
+//   Page-White   the 8*24 on the 21" RGB; the 8*24 GC and the Quadra 700/900
+//                ROM's DAFB on the 16" and 21" RGB
 //   Mac Std      the 24AC, the Quadra 950 and the MEMC machines on those same
 //                monitors
 // Applying the curve where the driver loads Mac Std would turn a neutral

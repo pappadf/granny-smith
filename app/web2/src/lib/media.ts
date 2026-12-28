@@ -415,6 +415,15 @@ const DRIVE_READS: Record<string, string[]> = {
   hd: ['gcr400', 'gcr800', 'mfm720', 'mfm1440'],
 };
 
+// The type of the drive in a machine profile's floppy position `n` ("400k",
+// "800k", "hd"), or "" when it is not known.
+export function floppyDriveType(
+  profile: { floppies: { types: { id: string }[] }[] } | null,
+  n: number,
+): string {
+  return profile?.floppies[n]?.types.find((t) => t.id !== 'none')?.id ?? '';
+}
+
 // The disk sizes of the floppy layouts, as a message names them.
 const LAYOUT_TEXT: Record<string, string> = {
   gcr400: '400K',

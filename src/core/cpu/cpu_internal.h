@@ -756,10 +756,18 @@ static inline void movem_from_register(cpu_t *restrict cpu, uint16_t opcode, int
     uint16_t register_mask = fetch_16(cpu, true);
     if (__builtin_expect(g_bus_error_pending, 0))
         return; // opcode-fetch fault: bail before touching memory or registers
-    if ((opcode & 0x38) == 0x20) // predecrement mode: -(An)
+    if ((opcode & 0x38) == 0x20) { // predecrement mode: -(An)
         movem_store_predec(cpu, register_mask, opcode & 7, bits);
-    else
-        movem_store(cpu, register_mask, calculate_ea(cpu, 4, opcode >> 3 & 7, opcode & 7, true), bits);
+        return;
+    }
+    uint32_t ea = calculate_ea(cpu, 4, opcode >> 3 & 7, opcode & 7, true);
+    // The address word's own fetch may fault (the mask is the last word of the
+    // page): no store may run, or the first register lands at the address the
+    // fill value makes and the retry never repairs it.  movem_store tests only
+    // after its first store.
+    if (__builtin_expect(g_bus_error_pending, 0))
+        return;
+    movem_store(cpu, register_mask, ea, bits);
 }
 
 // ABCD: add decimal with extend (based on research at https://gendev.spritesmind.net/forum/viewtopic.php?t=1964)

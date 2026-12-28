@@ -152,6 +152,12 @@ void checkpoint_busy_heartbeat(void);
 // unit suite bounds it (glibc keeps the buffer, so time alone hides it).
 uint64_t checkpoint_read_seek_count(void);
 
+// The number of times a checkpoint written to a file has gone back to fill
+// in a size, since the process started.  Each one writes out the stdio
+// buffer twice, so the count must not grow with the number of records; the
+// unit suite bounds it.
+uint64_t checkpoint_write_patch_count(void);
+
 // === Block I/O (the call site's file:line names it in a diagnostic) ===
 
 // Reads a data block from the checkpoint with size and tag validation

@@ -107,8 +107,12 @@ same base. A blank attach (no path) is an all-zero 5 MB image
 a screen pixel for the install rows. The COPS takes only relative motion,
 so it is a closed loop: under the Lisa OS it reads the live cursor at
 `$CC00F0` (X) and `$CC00F2` (Y) in the supervisor context, moves by the
-error scaled for the OS's fixed X ×3/2, Y ×1 mouse scaling, and reads
-again; under MacWorks it reads the Macintosh global `Mouse` (`$830`, context
+error scaled for the OS's X ×3/2, Y ×1 mouse scaling, and reads
+again. That scaling holds for a report of more than the OS's threshold (8
+counts, |dx| + |dy|); a smaller one moves X ×1, Y ×5/8, rounded (Lisa OS
+source, LIBHW `MOUSE.TEXT`, `MouseMovement`), so within 3 pixels the loop
+sends lone counts, each worth one pixel, and ends on the target exactly;
+under MacWorks it reads the Macintosh global `Mouse` (`$830`, context
 0); under Xenix it refuses. The Lisa OS does not draw the cursor on its idle
 menu, so a menu screenshot shows none.
 

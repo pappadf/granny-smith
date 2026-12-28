@@ -57,6 +57,7 @@ struct rec_coder {
     uint32_t arate;
     int ach;
     rec_timeline_t tl;
+    rec_ac_t ac; // the output stage the timeline's samples go through
     bool tl_live; // tl holds a timeline (it may outlive a segment)
     codec_flac_enc_t *flac;
     uint8_t *fbuf;
@@ -160,6 +161,7 @@ static int audio_pump(rec_coder_t *c, bool final) {
         return 0;
     size_t n;
     while ((n = rec_tl_read(&c->tl, c->abuf, CODEC_FLAC_BLOCK)) > 0) {
+        rec_ac_apply(&c->ac, c->abuf, n);
         // The encoder takes up to the end of its block: code it and go on
         size_t off = 0;
         while (off < n) {
@@ -284,6 +286,7 @@ static int segment_open(rec_coder_t *c, const uint8_t *p, size_t len) {
             uint32_t fs = (uint32_t)rec_tl_target(1, VBL_PERIOD_NS, c->arate) + 1;
             if (rec_tl_init(&c->tl, c->arate, c->ach, fs) < 0)
                 return fail(c, -ENOMEM, "audio");
+            rec_ac_init(&c->ac, c->arate, c->ach);
             c->tl_live = true;
         }
         int ferr = 0;

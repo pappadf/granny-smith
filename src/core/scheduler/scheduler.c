@@ -1716,7 +1716,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
     // The probes below run after each instruction: tell the debugger where
     // the first one starts, for the breakpoint resume skip.
     if (debugger_active)
-        debug_note_pc();
+        debug_note_pc(false);
 
     // When the current sleep (a run of stopped iterations) began on the host
     // clock, negative while awake: the clock is read once per sleep and once
@@ -1783,8 +1783,10 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // The PC the debugger last saw before this sprint (below)
         uint32_t probe_pc = 0;
 
-        // Single-step when debugger is active
-        if (debugger_active) {
+        // Single-step when the debugger is active, unless the core probes
+        // inside a sprint of the planned length (run_sprint_probed)
+        bool single_step = debugger_active && !cpu->run_sprint_probed;
+        if (single_step) {
             instr_to_exec = 1;
             // The probes run after each instruction, at the PC about to
             // execute.  A pending interrupt is taken at the sprint's entry,
@@ -1795,7 +1797,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             const cpu_debug_if_t *dif = system_cpu_debug_if();
             uint32_t pc_before = dif ? dif->get_pc(dif->ctx) : 0;
             cpu->poll_interrupt(cpu->ctx);
-            if (dif && dif->get_pc(dif->ctx) != pc_before && (debug_note_pc(), debug_break_and_trace())) {
+            if (dif && dif->get_pc(dif->ctx) != pc_before && (debug_note_pc(false), debug_break_and_trace())) {
                 remaining_cycles = 0;
                 if (s->running)
                     s->stop_reason = SCHED_STOP_BREAKPOINT;
@@ -1831,7 +1833,10 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // A stall owed by an earlier access can take the whole sprint: the
         // CPU is still waiting on that bus cycle and runs nothing this time.
         bool cpu_ran = s->sprint_burndown != 0;
-        if (cpu_ran)
+        sched_probe_t probe = SCHED_PROBE_DUE;
+        if (cpu_ran && debugger_active && cpu->run_sprint_probed)
+            probe = cpu->run_sprint_probed(cpu->ctx, &s->sprint_burndown);
+        else if (cpu_ran)
             cpu->run_sprint(cpu->ctx, &s->sprint_burndown);
         s->saved.io_stall_slots = g_sprint_io.stall_owed;
         s->saved.io_penalty_remainder = g_sprint_io.penalty_remainder;
@@ -1911,16 +1916,20 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         if (s->cpu_events != NULL)
             GS_ASSERT(s->cpu_events->timestamp >= s->saved.cpu_cycles);
 
-        // Handle debugger single-step.  Probe only when an instruction may
-        // have run or the PC moved: an iteration spent burning owed stall
-        // slots executed nothing, and probing the instruction at the PC
-        // again ran its breakpoint condition and PC logpoints once more per
-        // stall slot.  It was probed before the stall, and runs once
-        // the stall is over.  Without single-step, a watchpoint that fired
-        // inside the sprint (which it ended) still stops the machine here.
+        // The debugger's probe of the instruction at the PC.  Only when an
+        // instruction may have run or the PC moved: an iteration spent
+        // burning owed stall slots executed nothing, and probing the
+        // instruction at the PC again ran its breakpoint condition and PC
+        // logpoints once more per stall slot.  It was probed before the
+        // stall, and runs once the stall is over.  Nor when a probed sprint
+        // ended on its own probe of it.  Without probes, a watchpoint that
+        // fired inside the sprint (which it ended) still stops the machine
+        // here.
         bool debug_stop;
-        if (debugger_active) {
-            const cpu_debug_if_t *dif = system_cpu_debug_if();
+        if (probe != SCHED_PROBE_DUE) {
+            debug_stop = probe == SCHED_PROBE_STOP;
+        } else if (debugger_active) {
+            const cpu_debug_if_t *dif = single_step ? system_cpu_debug_if() : NULL;
             debug_stop = (cpu_ran || (dif && dif->get_pc(dif->ctx) != probe_pc)) && debug_break_and_trace();
         } else {
             debug_stop = debug_take_watch_hit(debugger);

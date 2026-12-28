@@ -1750,19 +1750,37 @@ static int task_entry_k(lua_State *L, int status, lua_KContext ctx) {
     return 0;
 }
 
-// The task's body: the source (argument 1) as one terminal line -- a
-// command line or a Lua chunk (gs.shell_line, gs_lua_lib.lua).
+// The task's body: the source (argument 1) run as its form (argument 2)
+// says -- a terminal line (gs.shell_line, gs_lua_lib.lua), the terminal's Lua
+// path (gs.shell_lua), a plain chunk, or a file.
 static int task_entry(lua_State *L) {
-    luaL_checkstring(L, 1);
-    lua_getglobal(L, "gs");
-    lua_getfield(L, -1, "shell_line");
-    lua_remove(L, -2);
-    lua_pushvalue(L, 1);
-    lua_callk(L, 1, 0, 0, task_entry_k);
+    size_t len;
+    const char *src = luaL_checklstring(L, 1, &len);
+    int nargs = 1;
+    switch ((job_form_t)luaL_checkinteger(L, 2)) {
+    case JOB_FORM_CHUNK:
+        if (luaL_loadbufferx(L, src, len, "=stdin", "t") != LUA_OK)
+            return lua_error(L);
+        nargs = 0;
+        break;
+    case JOB_FORM_FILE:
+        lua_getglobal(L, "dofile"); // the library's: it can suspend, and sets the file's directory
+        break;
+    case JOB_FORM_LUA:
+    case JOB_FORM_LINE:
+    default:
+        lua_getglobal(L, "gs");
+        lua_getfield(L, -1, lua_tointeger(L, 2) == JOB_FORM_LUA ? "shell_lua" : "shell_line");
+        lua_remove(L, -2);
+        break;
+    }
+    if (nargs)
+        lua_pushvalue(L, 1);
+    lua_callk(L, nargs, 0, 0, task_entry_k);
     return 0;
 }
 
-job_task_t *job_glue_task_new(const char *src) {
+job_task_t *job_glue_task_new(job_form_t form, const char *src) {
     lua_State *L = state();
     if (!L)
         return NULL;
@@ -1774,6 +1792,7 @@ job_task_t *job_glue_task_new(const char *src) {
     t->ndirs = s_ndirs;
     lua_pushcfunction(t->co, task_entry);
     lua_pushstring(t->co, src);
+    lua_pushinteger(t->co, form);
     return t;
 }
 
@@ -1814,7 +1833,7 @@ bool job_glue_task_step(job_task_t *t, int *rc) {
     s_task_co = co;
     s_slice_t0 = host_time_ms();
     int nres = 0;
-    int nargs = lua_status(co) == LUA_OK ? 1 : 0; // the first resume passes the source
+    int nargs = lua_status(co) == LUA_OK ? 2 : 0; // the first resume passes the source and its form
     int st = lua_resume(co, NULL, nargs, &nres);
     s_task_co = prev;
     if (st == LUA_YIELD) {

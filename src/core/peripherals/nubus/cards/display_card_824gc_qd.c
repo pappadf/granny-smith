@@ -294,6 +294,9 @@ uint32_t gc_resolve_rgb(display_card_824gc_priv_t *p, uint16_t r, uint16_t g, ui
 // 32×6 px desktop-pattern bleed in the menu bar at the boot cursor position),
 // and without the erase the part of the sprite the op does not repaint stays
 // baked into the framebuffer (a watch-cursor fragment).
+// A sprite row is 16 pixels, 16 longs at 32 bpp, and one more long when a
+// shallower depth's row starts inside a longword.
+#define GC_CURSOR_MAX_LONGS 17
 void gc_cursor_shield(display_card_824gc_priv_t *p, int t, int l, int b, int r) {
     uint32_t rect_addr = dram_be32(p, GC824_DRAM_CB + GC824_CB_CRSRRECTP);
     uint32_t vis_addr = dram_be32(p, GC824_DRAM_CB + GC824_CB_CRSRVISP);
@@ -345,7 +348,7 @@ void gc_cursor_shield(display_card_824gc_priv_t *p, int t, int l, int b, int r) 
         uint32_t buf = bufp ? (memory_debug_read_uint32(bufp) & 0x00FFFFFFu) : 0;
         uint32_t doff = (dest & 0x0FFFFFFFu) - GC824_DRAM_OFFSET; // ScrnBase is super-slot
         uint32_t pitch = 4u * (uint32_t)rowlongs + stride;
-        if (buf && rows > 0 && rows <= 64 && rowlongs > 0 && rowlongs <= 8 &&
+        if (buf && rows > 0 && rows <= 64 && rowlongs > 0 && rowlongs <= GC_CURSOR_MAX_LONGS &&
             (dest & 0xF0000000u) == (p->super_base & 0xF0000000u) && doff >= p->fb_offset &&
             doff + (uint32_t)(rows - 1) * pitch + 4u * (uint32_t)rowlongs <= GC824_DRAM_SIZE) {
             for (int i = 0; i < rows; i++)
@@ -673,19 +676,21 @@ static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r
     }
 }
 
-// opLine ($01): pen-sized line from the pen loc to `pt`; pen := pt.  For the
-// axis-aligned lines the desktop draws this reduces to a pen-thick bar; a
-// general Bresenham covers the rest.
+// opLine ($01): pen-sized line from the pen loc to `pt`; pen := pt.  The pen
+// hangs below and to the right of every point of the path, both ends included.
+// An axis-aligned line is one pen-thick bar; a general Bresenham covers the rest.
 static void gc_line_to(display_card_824gc_priv_t *p, int x1, int y1) {
     int x0 = p->qd.draw.pen_x, y0 = p->qd.draw.pen_y;
     int pw = p->qd.draw.pen_w ? p->qd.draw.pen_w : 1, ph = p->qd.draw.pen_h ? p->qd.draw.pen_h : 1;
     int dx = x1 - x0, dy = y1 - y0;
     int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
-    if (adx >= ady) {
+    if (adx == 0 || ady == 0) {
+        gc_fill_rect(p, dy >= 0 ? y0 : y1, dx >= 0 ? x0 : x1, (dy >= 0 ? y1 : y0) + ph, (dx >= 0 ? x1 : x0) + pw);
+    } else if (adx >= ady) {
         int lo = dx >= 0 ? x0 : x1, hi = dx >= 0 ? x1 : x0, yy = dx >= 0 ? y0 : y1;
-        int sy = (dy != 0) ? ((dx >= 0) == (dy > 0) ? 1 : -1) : 0;
+        int sy = (dx >= 0) == (dy > 0) ? 1 : -1;
         int err = adx / 2;
-        for (int x = lo; x < hi; x++) {
+        for (int x = lo; x <= hi; x++) {
             gc_fill_rect(p, yy, x, yy + ph, x + pw);
             err += ady;
             if (err >= adx) {
@@ -695,9 +700,9 @@ static void gc_line_to(display_card_824gc_priv_t *p, int x1, int y1) {
         }
     } else {
         int lo = dy >= 0 ? y0 : y1, hi = dy >= 0 ? y1 : y0, xx = dy >= 0 ? x0 : x1;
-        int sx = (dx != 0) ? ((dy >= 0) == (dx > 0) ? 1 : -1) : 0;
+        int sx = (dy >= 0) == (dx > 0) ? 1 : -1;
         int err = ady / 2;
-        for (int y = lo; y < hi; y++) {
+        for (int y = lo; y <= hi; y++) {
             gc_fill_rect(p, y, xx, y + ph, xx + pw);
             err += adx;
             if (err >= ady) {
@@ -1358,7 +1363,8 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             // patAlign, so a title bar whose non-zero v-phase was carried under
             // a different index landed its racing stripes one row off around
             // the close box).  patAlign shifts the anchor of every pattern
-            // kind (classic 8×8, RGB dither, PixPat) — reset to 0 per cycle.
+            // kind (classic 8×8, RGB dither, PixPat); an accepted port
+            // brings its own starting value.
             p->qd.draw.align_y = (int16_t)(dram_be32(p, off + 4) >> 16);
             p->qd.draw.align_x = (int16_t)(dram_be32(p, off + 4) & 0xFFFF);
             break;

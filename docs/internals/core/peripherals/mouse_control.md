@@ -788,7 +788,7 @@ mouse.move X Y [mode]
 | `mode` | Behaviour |
 |--------|-----------|
 | `"global"` | Writes MTemp, RawMouse, Mouse to (X, Y).  Sets CrsrNew = CrsrCouple.  Recommended for test scripts. |
-| `"hw"` / `"relative"` | Injects relative deltas (X, Y) through the hardware path — ADB on ADB machines, the quadrature encoder on a Plus. |
+| `"hw"` / `"relative"` | Injects relative deltas (X, Y) through the hardware path — ADB on ADB machines, the quadrature encoder on a Plus.  The guest may scale them (A/UX: §4.4.6). |
 | `"aux"` | A/UX MAE routing: the position is stored in the Toolbox globals of the address space that ran in user mode last, and only if every one of them is user-writable there. A Unix program has write-protected text at those addresses; a move that would land in one is reported as skipped and writes nothing. |
 | `"default"` (or omitted) | Computes the delta from the current MTemp to (X, Y), less any motion still queued at the ADB mouse, and injects it.  Closed-loop: the guest moves the cursor, so the result lands once the guest has consumed the reports. |
 
@@ -867,6 +867,30 @@ There is no command for it.  Drive the input devices instead (`machine.input.mou
 `machine.input.keyboard`), which reach the ROM's own event posting.  (The
 event codes, for reading a trace: 1=mouseDown, 2=mouseUp, 3=keyDown,
 7=diskEvt.)
+
+#### 4.4.6 Relative motion lands where the guest's tracking puts it
+
+A `"hw"` delta reaches the guest whole: the ADB mouse splits a large one over
+several reports and drops nothing.  What the cursor does with it is the
+guest's choice.  The A/UX kernel adds up the units of one cursor frame and
+scales the sum by a speed threshold table (the Mouse Tracking setting), so the
+distance in pixels depends on how the units are spread over the frames.
+Measured on an A/UX 3.0.1 IIci (one tick is about 104 000 instructions),
+400 units along one axis (399 in steps of 3):
+
+| Units per move | Instructions between moves | Units the kernel summed | Cursor moved |
+|---|---|---|---|
+| 1 | 100 000 and more | all | all, 1:1 |
+| 1 | 50 000 | all | 281 |
+| 1 | 20 000 | all | 322 |
+| 2 | one tick or more | all | 200 |
+| 3 | one tick or more | all | 266 |
+| 4, 8, 16 or 40 | one tick or more | all | 300 |
+
+One unit per cursor frame is exact.  Where `"global"` is not available (A/UX:
+the kernel owns the cursor), push into the top-left corner and walk one unit
+per tick or slower: `mac.walk_cursor(x, y)` in
+`tests/integration/lib/mac.lua`, used by the `iici-aux3-8bpp` row.
 
 ## 5. Checkpointing
 

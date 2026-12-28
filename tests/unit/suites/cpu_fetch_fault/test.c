@@ -574,6 +574,123 @@ TEST(pmove_to_mmusr_fault_leaves_mmusr) {
     teardown_mmu(cpu, mmu);
 }
 
+// Every other instruction that stores through an extension-word address: the
+// words before the page end are valid, the address word is in the invalid
+// page.  A store that still ran would go to A0-1 (the all-ones fill value as
+// a displacement).  Two registers in the MOVEM list, because the transfer
+// loop itself stops only after its first store.
+static void check_no_stray_store(cpu_t *cpu, memory_map_t *mem, const uint16_t *words, int n) {
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    cpu->cpu_model = CPU_MODEL_68030;
+    if (!cpu->fpu)
+        cpu->fpu = fpu_init();
+    fpu_state_t *fpu = (fpu_state_t *)cpu->fpu;
+    fpu->initialized = true;
+    fpu->fp[0].exponent = 0x3FFF; // 1.0
+    fpu->fp[0].mantissa = 0x8000000000000000ull;
+    mmu_state_t *mmu = setup_mmu(cpu, mem);
+    ASSERT_TRUE(mmu != NULL);
+    // The all-ones long at A0-1 is what CAS compares D0 with below
+    for (int i = -16; i < 128; i++)
+        ram[DATA_A0 + i] = (i >= -1 && i < 3) ? 0xFF : (uint8_t)(0xC5 + i);
+    uint32_t start = 0x4000u - 2u * (uint32_t)n;
+    for (int i = 0; i < n; i++)
+        store_be16(ram + start + 2 * i, words[i]);
+    predecode_invalidate_host(ram + 0x3000, 0x1000);
+    cpu->pc = start;
+    cpu->a[0] = DATA_A0;
+    cpu->a[1] = 0;
+    cpu->d[0] = 0xFFFFFFFFu;
+    cpu->d[1] = 0;
+    cpu->a[7] = STACK_TOP;
+    cpu->supervisor = 1;
+    cpu->dfc = 5;
+    cpu->halted = 0;
+    cpu->last_bus_error_pc = 0;
+    run_one(cpu);
+    run_one(cpu);
+    for (int i = -16; i < 128; i++)
+        ASSERT_EQ_INT(ram[DATA_A0 + i], (i >= -1 && i < 3) ? 0xFF : (uint8_t)(0xC5 + i));
+    ASSERT_TRUE(cpu->pc >= HANDLER_ADDR && cpu->pc <= HANDLER_ADDR + 4);
+    ASSERT_TRUE(fpu->initialized);
+    teardown_mmu(cpu, mmu);
+}
+
+#define NO_STRAY_STORE(name, ...)                                                                                      \
+    TEST(name##_ext_word_fetch_fault_aborts_store) {                                                                   \
+        const uint16_t words[] = {__VA_ARGS__};                                                                        \
+        check_no_stray_store(test_get_cpu(test_get_active_context()), test_get_memory(test_get_active_context()),      \
+                             words, (int)(sizeof words / sizeof words[0]));                                            \
+    }
+NO_STRAY_STORE(movem_l, 0x48E8, 0x0202) // MOVEM.L D1/A1,d16(A0)
+NO_STRAY_STORE(movem_w, 0x48A8, 0x0202) // MOVEM.W D1/A1,d16(A0)
+NO_STRAY_STORE(movep_l, 0x03C8) // MOVEP.L D1,d16(A0)
+NO_STRAY_STORE(movep_w, 0x0388) // MOVEP.W D1,d16(A0)
+NO_STRAY_STORE(bfins, 0xEFE8, 0x1000) // BFINS D1,d16(A0){0:32}
+NO_STRAY_STORE(bfclr, 0xECE8, 0x0000) // BFCLR d16(A0){0:32}
+NO_STRAY_STORE(cas_l, 0x0EE8, 0x0040) // CAS.L D0,D1,d16(A0)
+NO_STRAY_STORE(moves_l, 0x0EA8, 0x1800) // MOVES.L D1,d16(A0)
+NO_STRAY_STORE(fmove_x, 0xF228, 0x6800) // FMOVE.X FP0,d16(A0)
+NO_STRAY_STORE(fmove_d, 0xF228, 0x7400) // FMOVE.D FP0,d16(A0)
+NO_STRAY_STORE(fmove_p, 0xF228, 0x6C00) // FMOVE.P FP0,d16(A0){#0}
+NO_STRAY_STORE(fmovem_x, 0xF228, 0xF080) // FMOVEM.X FP0,d16(A0)
+NO_STRAY_STORE(fmovem_ctl, 0xF228, 0xBC00) // FMOVEM.L FPCR/FPSR/FPIAR,d16(A0)
+NO_STRAY_STORE(fsave, 0xF328) // FSAVE d16(A0)
+NO_STRAY_STORE(pmove_srp, 0xF028, 0x4A00) // PMOVE SRP,d16(A0)
+NO_STRAY_STORE(pmove_tc, 0xF028, 0x4200) // PMOVE TC,d16(A0)
+NO_STRAY_STORE(pmove_tt0, 0xF028, 0x0A00) // PMOVE TT0,d16(A0)
+NO_STRAY_STORE(pmove_mmusr, 0xF028, 0x6200) // PMOVE MMUSR,d16(A0)
+
+// -(Ay),-(Ax) with the source in the invalid page and the destination mapped:
+// a store made with the fill value would change the operand the retry reads.
+static void check_source_fault_leaves_dest(uint16_t opcode) {
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    memory_map_t *mem = test_get_memory(test_get_active_context());
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    cpu->cpu_model = CPU_MODEL_68030;
+    mmu_state_t *mmu = setup_mmu(cpu, mem);
+    ASSERT_TRUE(mmu != NULL);
+    store_be32(ram + DATA_A0 - 4, 0x12345678);
+    store_be16(ram + 0x3F00, opcode);
+    store_be16(ram + 0x3F02, 0x0000); // PACK/UNPK adjustment
+    predecode_invalidate_host(ram + 0x3000, 0x1000);
+    cpu->pc = 0x3F00;
+    cpu->a[0] = 0x4100; // source, in the invalid page
+    cpu->a[1] = DATA_A0;
+    cpu->a[7] = STACK_TOP;
+    cpu->supervisor = 1;
+    cpu->halted = 0;
+    cpu->last_bus_error_pc = 0;
+    run_one(cpu);
+    run_one(cpu);
+    ASSERT_TRUE(cpu->pc >= HANDLER_ADDR && cpu->pc <= HANDLER_ADDR + 4);
+    ASSERT_EQ_INT((int)cpu->a[0], 0x4100);
+    ASSERT_EQ_INT((int)cpu->a[1], DATA_A0);
+    ASSERT_EQ_INT(ram[DATA_A0 - 4], 0x12);
+    ASSERT_EQ_INT(ram[DATA_A0 - 3], 0x34);
+    ASSERT_EQ_INT(ram[DATA_A0 - 2], 0x56);
+    ASSERT_EQ_INT(ram[DATA_A0 - 1], 0x78);
+    teardown_mmu(cpu, mmu);
+}
+TEST(addx_source_fault_leaves_dest) {
+    check_source_fault_leaves_dest(0xD388); // ADDX.L -(A0),-(A1)
+}
+TEST(subx_source_fault_leaves_dest) {
+    check_source_fault_leaves_dest(0x9388); // SUBX.L -(A0),-(A1)
+}
+TEST(abcd_source_fault_leaves_dest) {
+    check_source_fault_leaves_dest(0xC308); // ABCD -(A0),-(A1)
+}
+TEST(sbcd_source_fault_leaves_dest) {
+    check_source_fault_leaves_dest(0x8308); // SBCD -(A0),-(A1)
+}
+TEST(pack_source_fault_leaves_dest) {
+    check_source_fault_leaves_dest(0x8348); // PACK -(A0),-(A1),#0
+}
+TEST(unpk_source_fault_leaves_dest) {
+    check_source_fault_leaves_dest(0x8388); // UNPK -(A0),-(A1),#0
+}
+
 int main(void) {
     test_context_t *ctx = test_harness_init();
     if (!ctx) {
@@ -602,6 +719,30 @@ int main(void) {
     RUN(fmovem_predec_fault_leaves_an);
     RUN(fadd_x_postinc_fault_leaves_an_and_fpn);
     RUN(pmove_to_mmusr_fault_leaves_mmusr);
+    RUN(movem_l_ext_word_fetch_fault_aborts_store);
+    RUN(movem_w_ext_word_fetch_fault_aborts_store);
+    RUN(movep_l_ext_word_fetch_fault_aborts_store);
+    RUN(movep_w_ext_word_fetch_fault_aborts_store);
+    RUN(bfins_ext_word_fetch_fault_aborts_store);
+    RUN(bfclr_ext_word_fetch_fault_aborts_store);
+    RUN(cas_l_ext_word_fetch_fault_aborts_store);
+    RUN(moves_l_ext_word_fetch_fault_aborts_store);
+    RUN(fmove_x_ext_word_fetch_fault_aborts_store);
+    RUN(fmove_d_ext_word_fetch_fault_aborts_store);
+    RUN(fmove_p_ext_word_fetch_fault_aborts_store);
+    RUN(fmovem_x_ext_word_fetch_fault_aborts_store);
+    RUN(fmovem_ctl_ext_word_fetch_fault_aborts_store);
+    RUN(fsave_ext_word_fetch_fault_aborts_store);
+    RUN(pmove_srp_ext_word_fetch_fault_aborts_store);
+    RUN(pmove_tc_ext_word_fetch_fault_aborts_store);
+    RUN(pmove_tt0_ext_word_fetch_fault_aborts_store);
+    RUN(pmove_mmusr_ext_word_fetch_fault_aborts_store);
+    RUN(addx_source_fault_leaves_dest);
+    RUN(subx_source_fault_leaves_dest);
+    RUN(abcd_source_fault_leaves_dest);
+    RUN(sbcd_source_fault_leaves_dest);
+    RUN(pack_source_fault_leaves_dest);
+    RUN(unpk_source_fault_leaves_dest);
 
     test_harness_destroy(ctx);
     return 0;

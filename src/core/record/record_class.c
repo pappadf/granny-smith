@@ -563,8 +563,10 @@ static value_t extract_audio(const char *path, const char *out, int64_t from, in
 }
 
 // `recorder.find(path, wav, [volume])`: the sample frame at which a WAV's
-// samples appear, exactly, in a recording's sound -- where a captured sound
-// landed on the recording's timeline -- or -1.  A capture carries the
+// samples appear, one for one, in a recording's sound -- where a captured
+// sound landed on the recording's timeline -- or -1.  A capture is the
+// chip's output and a recording what the AC-coupled stage behind it passes,
+// so the comparison undoes the coupling (rec_ac_match).  A capture carries the
 // guest's volume, as the recording does; `volume` (0..7) scales the WAV
 // first, to find a sound taken at full volume where the guest played it
 // quieter.
@@ -598,23 +600,17 @@ static DEF_METHOD(rec_method_find) {
     if (vol != 7)
         for (size_t i = 0; i < nref; i++)
             ref[i] = rec_volume_apply(ref[i], vol);
-    size_t want = nref / (size_t)ch, fb = (size_t)ch * sizeof(int16_t);
+    size_t want = nref / (size_t)ch;
     int64_t at = -1;
-    // The first offset where every sample agrees.  Captures open with
-    // silence, which matches anywhere the recording is silent too, so each
-    // offset is first tested on the WAV's first frame unlike its first
-    // (the anchor) -- one frame -- and compared whole only when that holds.
-    size_t k = 0;
-    while (k < want && memcmp(ref + k * (size_t)ch, ref, fb) == 0)
-        k++;
-    if (k == want)
-        k = 0; // a constant WAV: any frame anchors it
-    for (size_t i = 0; want && i + want <= total && at < 0; i++) {
-        if (memcmp(all + (i + k) * (size_t)ch, ref + k * (size_t)ch, fb) != 0)
-            continue;
-        if (memcmp(all + i * (size_t)ch, ref, want * fb) == 0)
+    // The first offset where every step agrees.  Captures open with silence,
+    // which matches anywhere the recording is silent too, so each offset is
+    // first tested on the WAV's largest step.
+    rec_ac_t ac;
+    rec_ac_init(&ac, rate, ch);
+    size_t hint = rec_ac_hint(&ac, ref, want);
+    for (size_t i = 0; want && i + want <= total && at < 0; i++)
+        if (rec_ac_match(&ac, all, i, ref, want, hint))
             at = (int64_t)i;
-    }
     free(all);
     free(ref);
     return val_int(at);
@@ -841,7 +837,7 @@ static const member_t recorder_members[] = {
      .name = "find",
      .flags = M_CAT_ADVANCED,
      .examples = EXAMPLES("recorder.find \"/opfs/recordings/session.mkv\" \"/tmp/capture.wav\""),
-     .doc = "Where a WAV's samples appear, exactly, in a recording's sound",
+     .doc = "Where a sound capture's samples appear, one for one, in a recording's sound",
      .method = {.result_doc = "the first sample frame they start at, or -1",
                 METHOD_ARGS(rec_find_args),
                 .result = VK_INT,

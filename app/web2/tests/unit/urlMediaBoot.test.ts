@@ -25,6 +25,7 @@ vi.mock('@/bus/boot', () => ({
 // Two floppy drives, both present in the default configuration, and one
 // hard disk (SCSI ID 0).
 vi.mock('@/bus/profile', () => ({
+  getActiveProfile: vi.fn(async () => null),
   modelName: vi.fn(async (id: string) => ({ plus: 'Macintosh Plus' })[id] ?? id),
   getProfile: vi.fn(async () => ({
     floppies: [
@@ -604,6 +605,49 @@ describe('URL media: blank: creates a blank disk, reused on reload', () => {
     expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&fd0=blank:500k'))).toBe(true);
     expect(media.insertFloppy).not.toHaveBeenCalled();
     expect(toastText()).toMatch(/Floppy disk 1: "500k" is not a floppy size/);
+  });
+
+  // The profile's drives are 800K ones: they read no MFM disk.
+  it.each(['blank:1440k', 'blank!:1440k', 'blank:720k'])(
+    'fd0=%s, which the 800K drive cannot read, is refused with nothing created or removed',
+    async (value) => {
+      served['plus.rom'] = PLUS_ROM;
+      creators();
+      expect(await processUrlMedia(new URLSearchParams(`rom=plus.rom&fd0=${value}`))).toBe(true);
+      expect(createdOf('floppy')).toHaveLength(0);
+      // An earlier load's disk of that name is neither looked for nor removed.
+      expect(JSON.stringify(bridge.calls)).not.toMatch(/images\/fd\/blank_/);
+      expect(media.insertFloppy).not.toHaveBeenCalled();
+      expect(toastText()).toMatch(/this drive reads 400K and 800K disks/);
+    },
+  );
+
+  it('a blank floppy for a drive the machine does not have is not created', async () => {
+    served['plus.rom'] = PLUS_ROM;
+    creators();
+    await processUrlMedia(new URLSearchParams('rom=plus.rom&fd2=blank:800k'));
+    expect(createdOf('floppy')).toHaveLength(0);
+    expect(toastText()).toMatch(/this machine has no floppy drive 3/);
+  });
+
+  it('without rom=, the running machine’s drive decides', async () => {
+    const profile = await import('@/bus/profile');
+    vi.mocked(profile.getActiveProfile).mockResolvedValue({
+      floppies: [{ path: 'machine.floppy.drive[0]', types: [{ id: '800k' }] }],
+    } as never);
+    machine.status = 'running';
+    try {
+      creators();
+      await processUrlMedia(new URLSearchParams('fd0=blank:1440k'));
+      expect(createdOf('floppy')).toHaveLength(0);
+      expect(toastText()).toMatch(/this drive reads 400K and 800K disks/);
+      await processUrlMedia(new URLSearchParams('fd0=blank:800k'));
+      expect(createdOf('floppy')).toHaveLength(1);
+      expect(media.insertFloppy).toHaveBeenCalledTimes(1);
+    } finally {
+      machine.status = 'no-machine';
+      vi.mocked(profile.getActiveProfile).mockResolvedValue(null as never);
+    }
   });
 });
 

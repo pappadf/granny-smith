@@ -11,7 +11,14 @@
 
 import { gsEval, gsErrorText, gsOk } from './emulator';
 import { opfs } from './opfs';
-import { listViaVfs, isExpandable, isMaybeExpandable, markExpandable } from '@/lib/diskImage';
+import {
+  listViaVfs,
+  isExpandable,
+  isForked,
+  isMaybeExpandable,
+  markExpandable,
+  markForked,
+} from '@/lib/diskImage';
 import { identifyFile } from '@/lib/media';
 import type { OpfsEntry } from './types';
 
@@ -47,6 +54,8 @@ export async function vfsList(dir: string): Promise<OpfsEntry[]> {
     const path = `${dir}/${e.name}`;
     const expandable = expandableOf(e);
     markExpandable(path, expandable);
+    // An image's own contents win over its resources (an NDIF disk has both)
+    markForked(path, e.kind === 'file' && expandable !== true && (e.rsrc_size ?? 0) > 0);
     return {
       name: e.name,
       path,
@@ -82,7 +91,8 @@ async function opfsListAnnotated(dir: string): Promise<OpfsEntry[]> {
 }
 
 // List a directory's children for the Filesystem tree, auto-routing between
-// OPFS and descent and collapsing a lone synthetic partition (floppies and
+// OPFS and descent, opening a Mac file to its resources (the types, then the
+// raw fork: the core's <file>/rsrc), and collapsing a lone synthetic partition (floppies and
 // raw single-volume images have no partition map — the VFS reports a single
 // "partition1" — so descend straight into the volume).
 export async function listDir(dir: string): Promise<OpfsEntry[]> {
@@ -90,8 +100,10 @@ export async function listDir(dir: string): Promise<OpfsEntry[]> {
   if (isMaybeExpandable(dir)) {
     const yes = (await gsEval('files.expandable', [dir])) === true;
     markExpandable(dir, yes);
-    if (!yes) throw new Error('Not a disk image or archive Granny Smith can open');
+    if (!yes && !isForked(dir))
+      throw new Error('Not a disk image or archive Granny Smith can open');
   }
+  if (isForked(dir) && !isExpandable(dir)) return vfsList(`${dir}/rsrc`);
   if (!listViaVfs(dir)) return opfsListAnnotated(dir);
   const entries = await vfsList(dir);
   if (

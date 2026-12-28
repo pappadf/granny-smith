@@ -14,6 +14,8 @@
 --                     counters nothing else asserted
 --   iicx-24ac-restart iicx-24ac-restart: warm restart back to the 8 bpp
 --                     desktop
+--   iicx-24ac-32bit   the 24AC with 32-bit addressing: MODE32 runs the
+--                     card's PrimaryInit twice without a /RESET
 --   iicx-gc-beep      iicx-824gc-beep: Control Panel, two Speaker Volume
 --                     drags, two sample-exact beeps + the ASC volume
 --                     register — kept on this host, see the row comment
@@ -427,6 +429,26 @@ local function row_iicx_24ac_restart()
     mac.report_perf("suite-iicx/iicx-24ac-restart", machine.scheduler.instr_count)
 end
 
+-- ---- iicx-24ac-32bit --------------------------------------------------------
+-- The 24AC (Apple ROM) with 32-bit addressing chosen in the configuration.
+-- The IIcx ROM is not 32-bit clean, so MODE32 on the disk restarts the Slot
+-- Manager once the System is loading: the card's PrimaryInit runs a second
+-- time with no /RESET, over the registers the driver has written.  A card that
+-- is refused the second time leaves the System with no screen (ScrnBase in
+-- RAM, the desktop never drawn).
+local function row_iicx_24ac_32bit()
+    machine.boot{model = "iicx", ram = 8192, rom = vars.ROM,
+        config = '{"options":{"addressing":"32"},"cards":[{"slot":"nubus_9","card":"display_card_24ac"}],' ..
+            '"displays":{"nubus_9":{"monitor":"13in_rgb","mode":"640x480x8"}}}'}
+    machine.scsi.bus.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
+    machine.scheduler.run(600000000)
+    assert(machine.memory.peek.b(0xCB2) == 1, "iicx-24ac-32bit: not in 32-bit addressing")
+    assert(machine.memory.peek.l(0x824) == 0xF9000000, F"iicx-24ac-32bit: ScrnBase ${machine.memory.peek.l(0x824):08x}")
+    -- golden-collision-ok: iicx-7.1-640x480x8-24ac-32bit-finder.png iicx-7.1-640x480x8-24ac-finder-640x480-8bpp.png — the desktop is the same in either addressing mode; MMU32Bit and ScrnBase above tell the rows apart
+    mac.check("goldens/iicx-7.1-640x480x8-24ac-32bit-finder.png")
+    mac.report_perf("suite-iicx/iicx-24ac-32bit", machine.scheduler.instr_count)
+end
+
 mac.row("iicx-chime", row_iicx_chime)
 -- iicx-gc-beep runs before the 8 bpp rows on purpose — see its comment.
 mac.row("iicx-gc-beep", row_iicx_gc_beep)
@@ -434,6 +456,7 @@ mac.row("iicx-gc-accel8", row_iicx_gc_accel8)
 mac.row("iicx-gc-decline8", row_iicx_gc_decline8)
 mac.row("iicx-24ac", row_iicx_24ac)
 mac.row("iicx-24ac-restart", row_iicx_24ac_restart)
+mac.row("iicx-24ac-32bit", row_iicx_24ac_32bit)
 
 mac.suite_done()
 quit()

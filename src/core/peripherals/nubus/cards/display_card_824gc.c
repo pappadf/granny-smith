@@ -32,6 +32,7 @@
 #include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
+#include "crt_response.h"
 #include "declrom.h"
 #include "display.h"
 #include "gsvrom.h"
@@ -56,6 +57,8 @@
 LOG_USE_SHARED(mdc);
 
 static pixel_format_t format_for_bpp(int bpp); // fwd (video-mode section)
+static void gc_apply_response(display_card_824gc_priv_t *p); // fwd (bus side)
+static uint32_t gc_config_row_bytes(const struct gc_config *c, int bpp); // fwd (monitor configurations)
 
 // === Accelerator: bring-up state machine ====================================
 
@@ -201,8 +204,6 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
         // authoritative byteCount here in case the last append wasn't published.
         uint32_t cnt = dram_be32(p, GC824_DRAM_CB + GC824_CB_ARGSAREA + 4);
         if (p->qd.port.accepted && cnt > p->queue_ack) {
-            if (p->queue_ack == 0)
-                gc824_reset_draw_state(p);
             gc824_interp(p, p->queue_base + p->queue_ack, cnt - p->queue_ack);
             p->queue_bytes += cnt - p->queue_ack;
             p->queue_ack = cnt;
@@ -286,6 +287,14 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
             p->qd.port.org_y = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x14));
             p->qd.port.org_x = (int16_t)(0 - (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x16));
             p->qd.port.ptr = dram_be32(p, GC824_DRAM_CB + 0x170);
+            // Accepting a port starts its state afresh.  This, and not the
+            // start of the queue, is the epoch's first moment: GCQD publishes
+            // a leading op $6F before it sends func $2D.  patAlign comes with
+            // the port (+$40): GCQD takes its own cached copy of it here too,
+            // and queues an op $75 only for a later change.
+            gc824_reset_draw_state(p);
+            p->qd.draw.align_y = (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x40);
+            p->qd.draw.align_x = (int16_t)dram_be16(p, GC824_DRAM_CB + 0x170 + 0x42);
         }
         p->qd.port.accepted = (result != 0); // gate the interpreter on port acceptance
         LOG_OBJ(p->card->object, 3, "8*24 GC: func $2D SetPort %s (org %d,%d)", result ? "accepted" : "declined",
@@ -371,9 +380,9 @@ static void gc_rpc(display_card_824gc_priv_t *p) {
 // happens INCREMENTALLY as the host publishes bytes — not batched at the
 // func-$26 submit — so accelerated geometry lands in the FB in the same
 // temporal order as the ROM-declined ops (text, CopyBits) the Finder draws
-// between publishes; a later batch would paint over that ROM output.  The host
-// resets the buffer (CB+$1C0 drops) after a func-$26 submit; we detect that as
-// the start of a new drawing cycle and reset the interpreter state.
+// between publishes; a later batch would paint over that ROM output.  Records
+// published before a port is accepted are passed over; the interpreter's state
+// starts afresh with each accepted port (func $2D).
 static void gc_drain_queue(display_card_824gc_priv_t *p) {
     uint32_t pub = dram_be32(p, GC824_DRAM_CB + GC824_CB_QUEUE_PUB);
     // A publish value BELOW the high-water mark is NOT a buffer reset: GCQD's
@@ -389,11 +398,8 @@ static void gc_drain_queue(display_card_824gc_priv_t *p) {
     if (pub == p->queue_ack)
         return;
     uint32_t n = pub - p->queue_ack;
-    if (p->qd.port.accepted) {
-        if (p->queue_ack == 0)
-            gc824_reset_draw_state(p); // start of a cycle: QuickDraw defaults
+    if (p->qd.port.accepted)
         gc824_interp(p, p->queue_base + p->queue_ack, n);
-    }
     p->queue_bytes += n;
     p->queue_ack = pub;
     // Publish drain progress as a gcp-window POINTER (buffer base + consumed),
@@ -449,6 +455,7 @@ static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
         bool fits = display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, fboff - GC824_DRAM_OFFSET, rowbytes,
                                         width, height, p->blank, GC824_DRAM_SIZE);
         p->display.shape_dirty = true;
+        gc_apply_response(p);
         display_mark_dirty(&p->display);
         LOG_OBJ(p->card->object, fits ? 2 : 0,
                 "8*24 GC: VidComm mode change%s: fb=$%08x rowBytes=%u bpp=%u scanlines=%u",
@@ -690,8 +697,8 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
             // its value is discarded (clobbered by delayTouch).  Bit 31 is the
             // same vertical blanking, in case other code polls it directly.
             return gc_in_vblank(p) ? 0x80000000u : 0u;
-        case GC824_REG_ACDC_ID:
-            // ACDC ID register: read-only, returns the ACDC identifier
+        case GC824_REG_ACDC_PCBR:
+            // ACDC configuration register: reads as the ACDC identifier
             // (bits 24-27 = 6).  The video driver's ACDC probe writes then
             // reads this and requires (read & 0x0F000000) == 0x06000000 to
             // detect the ACDC (decl-ROM $4488); a RAM read-back would fail it.
@@ -709,6 +716,59 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
     if (!peek)
         LOG_OBJ(p->card->object, 1, "8*24 GC: read card-local $%07x (unmapped) w%u", cl, width);
     return 0xFFFFFFFFu >> ((4 - width) * 8); // NuBus unmapped reads float high
+}
+
+// Put the monitor's response on the display for the format it now scans.  The
+// direct modes send the frame buffer's bytes past the CLUT in this model, so
+// they do not carry the driver's correction and there is nothing to invert.
+static void gc_apply_response(display_card_824gc_priv_t *p) {
+    bool indexed = p->display.format != PIXEL_16BPP_555 && p->display.format != PIXEL_32BPP_XRGB;
+    const uint8_t(*r)[256] = p->monitor && indexed ? p->monitor->crt_response : NULL;
+    if (p->display.crt_response == r)
+        return;
+    p->display.crt_response = r;
+    p->display.response_dirty = true;
+}
+
+// A write to the ACDC's PCBR0: the pixel depth.  This is how the depth reaches
+// the display while the GC OS is not running -- PrimaryInit's 1 bpp screen and
+// the video driver's SetMode at Open -- and it is what the guest chose, which
+// need not be the startup mode the slot PRAM was seeded with: PrimaryInit
+// falls back to 1 bpp when it does not accept the saved record.  The geometry
+// that goes with a depth is the monitor's configuration's.  With the GC OS up
+// the driver sends the geometry through VidComm first (gc_vidcomm) and then
+// writes the same depth here, which changes nothing.
+static void gc_write_pcbr0(display_card_824gc_priv_t *p, uint8_t v) {
+    int bpp;
+    switch (v & GC824_PCBR0_DEPTH) {
+    case 0x00:
+        bpp = 1;
+        break;
+    case 0x08:
+        bpp = 2;
+        break;
+    case 0x10:
+        bpp = 4;
+        break;
+    case 0x18:
+        bpp = 8;
+        break;
+    case GC824_PCBR0_DIRECT:
+        bpp = (v & GC824_PCBR0_555) ? 16 : 32;
+        break;
+    default:
+        return; // no depth: PrimaryInit's ACDC probe writes $06
+    }
+    pixel_format_t f = format_for_bpp(bpp);
+    if (p->display.format == f)
+        return;
+    p->display.format = f;
+    display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, p->fb_offset, gc_config_row_bytes(p->config, bpp),
+                        p->mon_w, p->jmfb.raster_h, p->blank, GC824_DRAM_SIZE);
+    p->display.shape_dirty = true;
+    gc_apply_response(p);
+    display_mark_dirty(&p->display);
+    LOG_OBJ(p->card->object, 2, "8*24 GC: PCBR0 = $%02x -> %d bpp", v, bpp);
 }
 
 static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, unsigned width) {
@@ -786,6 +846,9 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
             // resets the R/G/B phase.  (The ACDC probe / loadCRTCandCLUT write
             // this too — harmless: they never follow with DATA-port writes.)
             ramdac_seq_set_waddr(&p->acdc, (uint8_t)(val & 0xFFu));
+        } else if (cl == GC824_REG_ACDC_PCBR) {
+            if (ramdac_seq_addr(&p->acdc) != 1) // 1: PCBR1, which this model does not need
+                gc_write_pcbr0(p, (uint8_t)(val >> (8 * (width - 1))));
         } else if (cl == GC824_REG_ACDC_DATA) {
             // ACDC RAMDAC data port: three successive byte writes are R, G, B
             // (8 bpc); after B, commit clut[index] and auto-increment the index.
@@ -914,9 +977,9 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     // $11400, 1024 bytes a row at every indexed depth).  QuickDraw
     // draws the entire Finder desktop there, so that is what the host display
     // surfaces (NOT the standard-slot VRAM, which only holds the early
-    // "Welcome to Macintosh" startup screen).  The boot mode must match what
-    // the driver will program at Open (the direct MFB/ACDC path isn't
-    // decoded); RUNTIME depth switches arrive via VidComm (gc_vidcomm).
+    // "Welcome to Macintosh" startup screen).  The guest then programs the
+    // depth itself: through the ACDC until the GC OS is up (gc_write_pcbr0),
+    // through VidComm after (gc_vidcomm).
     p->display.format = format_for_bpp(p->seeded_bpp ? p->seeded_bpp : 1);
     // The raster is the sensed monitor's, both axes (VidComm narrows only
     // the width, and only when rowBytes can't hold it).
@@ -937,7 +1000,7 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     // scanout buffer doubles as engine memory has to keep powering up zeroed.
     p->display.clut = p->clut;
     p->display.clut_len = 256;
-    p->display.crt_response = NULL;
+    gc_apply_response(p);
     display_mark_all_dirty(&p->display);
 
     // Accelerator: cold, no firmware.  DRAM/SRAM buffers keep their contents
@@ -1071,10 +1134,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     // The monitor on the connector: its seat's row and sense code (640×480
     // geometry with none plugged in), and the slot's video-mode depth.  The
     // seeded depth persists in priv (not just PRAM) so set_poweron_defaults
-    // restores it across every /RESET — the guest's boot-time mode
-    // programming (the direct MFB/ACDC path) isn't decoded, and the seeded
-    // PRAM record tells the driver to bring the screen up at exactly this
-    // depth.
+    // restores it across every /RESET.
     const nubus_monitor_t *monitor = nubus_entry_monitor(&display_card_824gc_kind, opts);
     p->jmfb.sense_code = opts->sense;
     p->monitor = monitor;
@@ -1277,6 +1337,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     }
     display_set_scanout(&p->display, buf, size, p->scan_offset, p->display.stride, p->display.width, p->display.height,
                         p->blank, GC824_DRAM_SIZE);
+    gc_apply_response(p);
 
     display_mark_all_dirty(&p->display);
 }
@@ -1319,6 +1380,8 @@ static const int display_card_824gc_depths_21[] = {1, 2, 4, 0};
 // id, which the slot PRAM keeps).  Ids are prefixed "gc_" so they do not
 // collide with another card's when a slot entry's video_mode= names one.
 // The 13" RGB leads: the card's default monitor.
+// The card's ROM names "Page-White Gamma" for the 16" and 21" RGB, so those
+// two monitors carry its inverse (crt_response.h).
 static const nubus_monitor_t display_card_824gc_monitors[] = {
     {.id = "gc_13in_rgb",
      .monitor = "13in_rgb",
@@ -1354,7 +1417,8 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      .height = 870,
      .depths = display_card_824gc_depths_21,
      .sense_code = 0,
-     .srsrc_sister = 0xA7},
+     .srsrc_sister = 0xA7,
+     .crt_response = crt_response_page_white},
     {.id = "gc_832x624",
      .monitor = "16in_rgb",
      .width = 832,
@@ -1363,6 +1427,7 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      .sense_code = 7,
      .ext_sense = 0x2D,
      .srsrc_sister = 0xA5,
+     .crt_response = crt_response_page_white,
      .refresh_mhz = 74550,
      .vtotal = 667},
     {.id = "gc_ntsc",
@@ -1383,8 +1448,11 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      .sense_code = 7,
      .ext_sense = 0x00,
      // config 0; PrimaryInit compares the saved low 3 bits with the detected
-     // configuration and resets spDepth to $80 on a mismatch.
-     .srsrc_sister = 0x80,
+     // configuration and resets spDepth to $80 on a mismatch.  For the two
+     // encoders it also does so when savedSRsrcID and savedRawSRsrcID differ,
+     // and SecondaryInit rewrites the first to the `$Ax` id: a record seeded
+     // with another id would lose its depth at the next restart.
+     .srsrc_sister = 0xA0,
      .refresh_mhz = 50000,
      .vtotal = 625},
     {0},
@@ -1545,7 +1613,8 @@ static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monito
 static bool startup_record(const slot_opts_t *e, uint8_t rec[8]) {
     const nubus_monitor_t *row = NULL;
     int depth = 0;
-    if (!e->video_mode[0] || !video_mode_lookup(e->video_mode, &row, &depth))
+    if (!e->video_mode[0] || !nubus_monitor_mode_lookup(nubus_kind_monitors(&display_card_824gc_kind, e->substitute),
+                                                        e->video_mode, &row, &depth))
         return false;
     uint8_t sp_depth = nubus_spdepth_for_bpp(depth, 0x83);
     const uint8_t r[8] = {0x00, 0x2C, sp_depth, row->srsrc_sister, row->srsrc_sister, 0, 0, 0};

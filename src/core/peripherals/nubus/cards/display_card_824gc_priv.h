@@ -186,12 +186,9 @@ struct display_card_824gc_priv {
     // fields it replaced did.  Named `jmfb`, not `regs`: `regs` below is the
     // ACCELERATOR's register window, a different thing entirely.
     jmfb_regs_t jmfb;
-    int32_t seeded_bpp; // boot depth from machine.nubus.video_mode (default 1).
-                        // The decl-ROM driver programs the boot mode at Open from
-                        // the slot PRAM (which the same seed wrote), so the model's
-                        // power-on format must match it across /RESET — the direct
-                        // (no-VidComm) programming path isn't decoded.  Runtime
-                        // depth switches arrive via VidComm (see gc_vidcomm).
+    int32_t seeded_bpp; // boot depth from machine.nubus.video_mode (default 1):
+                        // the depth the display powers up in, until the guest
+                        // programs one (gc_write_pcbr0, gc_vidcomm).
     // ACDC RAMDAC palette load state (GC decl-ROM SetEntries path).
     ramdac_seq_t acdc; // palette index, R/G/B phase and the entry being loaded
                        // (card-local 0x04000000..0x07FFFFFF), backed as RAM so the

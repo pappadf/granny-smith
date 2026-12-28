@@ -14,11 +14,16 @@ void debugger_init(struct debugger *debug) {
     (void)debug;
 }
 
+// What a probe does, for a suite that runs probed sprints (NULL: nothing)
+int (*stub_debug_probe)(void);
+
 int debug_break_and_trace(void) {
-    return 0;
+    return stub_debug_probe ? stub_debug_probe() : 0;
 }
 
-void debug_note_pc(void) {}
+void debug_note_pc(bool ran) {
+    (void)ran;
+}
 
 // No watchpoints in unit builds
 struct debug;

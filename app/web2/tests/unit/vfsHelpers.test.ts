@@ -11,7 +11,9 @@ vi.mock('@/bus/emulator', async () => ({
   getModuleHeap: () => heap,
 }));
 
-const { uniquePath, walkFiles, rmPath, vfsList, findStoredCopy } = await import('@/bus/vfs');
+const { uniquePath, walkFiles, rmPath, vfsList, listDir, findStoredCopy } =
+  await import('@/bus/vfs');
+const { markExpandable } = await import('@/lib/diskImage');
 
 let files: Map<string, Uint8Array>;
 beforeEach(() => {
@@ -83,6 +85,47 @@ describe('vfsList', () => {
     expect(finder).toMatchObject({ name: 'Finder', size: 0, rsrcSize: 102400 });
     expect(system.size).toBe(860);
     expect(system.rsrcSize).toBeUndefined();
+  });
+});
+
+// A Mac file inside an image opens to its resource fork: the core's
+// <file>/rsrc.
+describe('listDir on a file with a resource fork', () => {
+  beforeEach(() => {
+    markExpandable('/img', true);
+    const lists: Record<string, unknown> = {
+      '/img': [
+        { name: 'Finder', kind: 'file', size: 0, rsrc_size: 100, expandable: false },
+        { name: 'Read Me', kind: 'file', size: 10, rsrc_size: 0, expandable: false },
+        { name: 'Packed', kind: 'file', size: 10, rsrc_size: 100, expandable: null },
+        { name: 'Disk.image', kind: 'file', size: 10, rsrc_size: 100, expandable: true },
+      ],
+      '/img/Finder/rsrc': [{ name: 'CODE', kind: 'directory', size: 0 }],
+      '/img/Packed/rsrc': [{ name: 'MENU', kind: 'directory', size: 0 }],
+      '/img/Disk.image': [{ name: 'System Folder', kind: 'directory', size: 0 }],
+    };
+    bridge.reply('files.list', (args: unknown) => {
+      const dir = (args as [string])[0];
+      return lists[dir] ?? { error: `files.list: cannot open directory '${dir}'` };
+    });
+  });
+
+  it('lists the resource types, at their paths under rsrc', async () => {
+    await listDir('/img');
+    const kids = await listDir('/img/Finder');
+    expect(kids.map((e) => e.path)).toEqual(['/img/Finder/rsrc/CODE']);
+    await expect(listDir('/img/Read Me')).rejects.toThrow();
+  });
+
+  it('prefers what an image holds to its resources', async () => {
+    await listDir('/img');
+    expect((await listDir('/img/Disk.image')).map((e) => e.name)).toEqual(['System Folder']);
+  });
+
+  it('falls back to the resources of a compressed member that is no image', async () => {
+    await listDir('/img');
+    bridge.reply('files.expandable', false);
+    expect((await listDir('/img/Packed')).map((e) => e.name)).toEqual(['MENU']);
   });
 });
 

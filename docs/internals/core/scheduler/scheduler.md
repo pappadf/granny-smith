@@ -257,6 +257,14 @@ checkpointed. They reach a machine only as the argument of its run step
 state are transient and re-derived/cleared on restore and whenever the pacing or the
 CPI changes.
 
+Because the VIA timers keep real time while the processor does not, a guest that
+calibrates a delay loop against a timer sees a faster processor than its author
+planned for. The A/UX 3.0.1 kernel has a 16-bit limit there and hangs at
+"Launching…" from about 5.75× on a IIx and 4× on a IIci
+([aux.md §5.8](../../../reference/os/aux.md#58-the-startup-delay-calibration-and-its-speed-limit)).
+That is the guest's limit: cap `pacing.max_speed`, or run the boot `paced` or
+`turbo`.
+
 #### 3.1.3 The adaptive governor (speed = auto)
 
 With `machine.scheduler.speed = 0`, a closed-loop governor picks the highest speed the
@@ -615,7 +623,8 @@ while (remaining_cycles > 0) {
         cycles_to_execute = min_u64(cycles_to_event, remaining_cycles);
     }
     instr_to_exec = cycles_to_instructions(s, cycles_to_execute); // >= 1 when any cycles remain
-    if (debugger_active) instr_to_exec = 1;                      // single-step in debugger
+    if (debugger_active && !cpu->run_sprint_probed)
+        instr_to_exec = 1;                                       // single-step in debugger (§3.4.5)
 
     // 2. Execute the sprint
     sprint_total = sprint_burndown = instr_to_exec;
@@ -644,8 +653,9 @@ while (remaining_cycles > 0) {
     //    so a breakpoint stop never leaves an overdue event queued (#419).
     //    Skipped when the sprint ran nothing (owed stall slots took it, §3.4.2)
     //    and the PC did not move: the instruction there was probed already (#476).
-    //    Without single-step (on 68K, memory logpoints and watchpoints run in
-    //    full sprints), a watchpoint that fired and ended the sprint stops here.
+    //    Without probes (memory logpoints and watchpoints need none), a
+    //    watchpoint that fired and ended the sprint stops here.  A probed
+    //    sprint (§3.4.5) says whether this probe is still due.
     if (debugger_active ? (cpu_ran || pc_moved) && debug_break_and_trace()
                         : debug_take_watch_hit(debugger)) break;
 }
@@ -689,7 +699,7 @@ event there fires on time while the CPU is still waiting on its bus cycle. The s
 past the end are owed (`io_stall_slots`, via the sprint-time alias `g_sprint_io.stall_owed`)
 and burned first in the next sprint, before the CPU runs anything. Clamping instead —
 dropping the overflow — made the total stall depend on where events happened to fall.
-Under the debugger every sprint is one slot, so a stall of several slots becomes several
+Under a single-stepping debugger every sprint is one slot, so a stall of several slots becomes several
 sprints that run no instruction. The debugger probe skips those: it used to probe the
 instruction at the PC again after each one, running its breakpoint condition and PC
 logpoints once per stall slot instead of once per execution (#476).
@@ -770,6 +780,27 @@ event (127,000 cycles, ~5 ms, in the case traced), and an 11 ms ADB poll that di
 the guest could see was what kept those freezes short.
 
 ---
+
+#### 3.4.5 Probing for the debugger
+
+While a breakpoint or a PC logpoint is enabled (`debug_active`), every
+instruction is probed before it runs. How depends on the core:
+
+- **68K**: the scheduler cuts each sprint to one instruction and probes in
+  between.
+- **PowerPC**: where a sprint ends decides what the guest does, because the last
+  slot never folds a branch ([ppc.md](../cpu/ppc.md) §3.5). The core
+  therefore offers `run_sprint_probed` in its `sched_cpu_if_t`, and the
+  scheduler runs sprints of the usual length through it: the probe runs inside
+  them. An instrument that is never hit leaves the guest exactly where it would
+  have been without it. The return value (`sched_probe_t`) says whether the
+  instruction at the PC has been probed; the probe after a sprint's last
+  instruction stays the scheduler's, after the due events have fired. A
+  breakpoint gives the rest of the sprint back with `memory_end_sprint`.
+
+A probe inside a sprint charges the guest no bus time for a device its
+condition or template reads. Memory logpoints and watchpoints need no probe on
+any core: with only those armed, sprints run as always (`memory.md` §3.4).
 
 ### 3.5 Event firing and callback semantics
 

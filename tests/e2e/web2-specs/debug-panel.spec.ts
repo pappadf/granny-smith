@@ -14,7 +14,7 @@
 import { test, expect, type Page } from '../helpers/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { gsEvalInPage } from '../helpers/web2-eval';
+import { gsCallInPage, gsEvalInPage } from '../helpers/web2-eval';
 
 const PLUS_ROM = path.resolve(__dirname, '../../data/roms/plus-v3-4d1f8172.rom');
 const PDM_ROM = path.resolve(__dirname, '../../data/roms/pm6100-pm7100-pm8100-9feb69b3.rom');
@@ -171,6 +171,42 @@ test('a PowerPC machine shows its own register file', async ({ page }) => {
   await expect(r1).toHaveValue(core.toString(16).toUpperCase().padStart(8, '0'));
   await expect(page.getByLabel('D0 register value')).toHaveCount(0);
 });
+
+// Step Over runs a call to its return: a small program poked into RAM calls a
+// subroutine that sets a register; one press stops on the instruction after
+// the call with the register set, and no breakpoint is left behind.
+const CALLS = [
+  {
+    arch: '68K', rom: PLUS_ROM, model: 'plus',
+    // $2000: JSR $2010; NOP ... $2010: MOVEQ #42,D3; RTS
+    pokes: { 0x2000: 0x4eb82010, 0x2004: 0x4e714e71, 0x2010: 0x762a4e75 },
+    regs: { sr: 0x2700, a7: 0x4000, d3: 0, pc: 0x2000 },
+    after: 0x2004, reg: 'd3',
+  },
+  {
+    arch: 'PowerPC', rom: PDM_ROM, model: 'pm7100',
+    // $2000: bl $2010; nop ... $2010: li r3,42; blr
+    pokes: { 0x2000: 0x48000011, 0x2004: 0x60000000, 0x2010: 0x3860002a, 0x2014: 0x4e800020 },
+    regs: { msr: 0, r1: 0x4000, r3: 0, pc: 0x2000 },
+    after: 0x2004, reg: 'r3',
+  },
+];
+for (const c of CALLS) {
+  test(`Step Over runs over a ${c.arch} call`, async ({ page }) => {
+    test.setTimeout(150_000);
+    await bootPaused(page, c.rom, c.model);
+    for (const [addr, value] of Object.entries(c.pokes))
+      await gsCallInPage(page, 'machine.memory.poke.l', [Number(addr), value]);
+    for (const [name, value] of Object.entries(c.regs)) await gsCallInPage(page, `machine.cpu.${name}`, [value]);
+    expect(await readReg(page, 'pc')).toBe(0x2000);
+
+    await page.getByRole('button', { name: 'Step Over' }).click();
+    await expect.poll(() => readReg(page, 'pc'), { timeout: 15_000 }).toBe(c.after);
+    await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Paused');
+    expect(await readReg(page, c.reg)).toBe(42);
+    await expect.poll(() => gsEvalInPage(page, 'machine.debug.breakpoints.count')).toBe(0);
+  });
+}
 
 // The MMU section reads the core's machine.cpu.mmu on a PowerPC machine: the
 // Translate tab shows the walk's steps, Map lists runs the core reports, a

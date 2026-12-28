@@ -56,6 +56,9 @@ export class InputAssist {
   // The input's text or cursor changed.
   onChange(text: string, cursor: number): void {
     this.#requestHighlight(text);
+    // An empty line (Enter, Ctrl+C) has no signature.  The shell's answer
+    // would say so too, but it waits for as long as the command runs.
+    if (!text) this.#clearHint();
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
     this.#syncTimer = setTimeout(() => {
       this.#syncTimer = null;
@@ -110,6 +113,14 @@ export class InputAssist {
     return true;
   }
 
+  // Drops the hint, what it was made from, and the answers on their way.
+  #clearHint(): void {
+    this.#syncSeq++;
+    this.#lastResult = null;
+    this.#hintDismissed = '';
+    this.hint = null;
+  }
+
   dispose(): void {
     this.#disposed = true;
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
@@ -144,6 +155,7 @@ export class InputAssist {
       if (!u?.signature) this.hint = null;
       return;
     }
+    if (method === this.#hintDismissed) return; // Esc, while the signature was loading
     const span = argSpan16(u, r?.context.argIndex ?? null);
     if (!span) {
       this.hint = { before: u.signature, arg: '', after: '' };

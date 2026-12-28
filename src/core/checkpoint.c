@@ -621,12 +621,21 @@ void checkpoint_embedded_begin(checkpoint_t *cp, const char *id) {
     }
 }
 
+// How many times a writer went back to patch its FILE (process-wide; see
+// checkpoint_write_patch_count).
+static uint64_t s_write_patches = 0;
+
+uint64_t checkpoint_write_patch_count(void) {
+    return s_write_patches;
+}
+
 // Overwrite `len` bytes at offset `at`, already written
 static void cp_patch(checkpoint_t *cp, uint64_t at, const void *data, size_t len) {
     if (cp->buf) {
         memcpy(cp->buf + at, data, len);
         return;
     }
+    s_write_patches++;
     off_t here = ftello(cp->file);
     if (here < 0 || fseeko(cp->file, (off_t)at, SEEK_SET) != 0 || fwrite(data, 1, len, cp->file) != len ||
         fseeko(cp->file, here, SEEK_SET) != 0) {
@@ -1085,14 +1094,31 @@ void system_read_checkpoint_data_loc(checkpoint_t *checkpoint, void *data, size_
         memset(data, 0, size);
 }
 
+// Encode one piece of `n` bytes into `out`: its compressed size, or the
+// codec's (negative) error with the checkpoint flagged.
+static int64_t rle_piece(checkpoint_t *cp, codec_enc_t *enc, const uint8_t *in, size_t n, uint8_t *out, size_t max) {
+    int64_t c = codec_enc_run(enc, in, n, out, max);
+    checkpoint_busy_heartbeat(); // a 768 MB RAM block takes seconds
+    if (c >= 0)
+        return c;
+    LOG(0, "Error: RLE compression failed: %s", codec_strerror(c));
+    cp->error = true;
+    return c;
+}
+
 // Write `size` bytes RLE-encoded, one RLE_PIECE_BYTES piece at a time.  No
 // chunk crosses a piece boundary, so the pieces concatenate into one valid
-// stream.  The compressed size precedes the data: a placeholder is written,
-// the pieces are encoded once, and the size is patched in after them.
+// stream.  The compressed size precedes the data, so the first piece is
+// encoded before the size is written: a block of one piece (every disk
+// record) goes out in order, and only a longer one has its size patched in
+// after the last piece.  A patch of a file seeks twice and writes out the
+// stdio buffer each time, which a disk's thousands of records cannot afford
+// where a host call is a round trip to another thread (the browser).
 static void write_rle(checkpoint_t *checkpoint, const uint8_t *in, size_t size) {
     int cerr = 0;
     codec_enc_t *enc = codec_enc_new(CODEC_GSRLE, RLE_PIECE_BYTES, -1, &cerr);
-    size_t piece_max = codec_enc_bound(CODEC_GSRLE, size < RLE_PIECE_BYTES ? size : RLE_PIECE_BYTES);
+    size_t first = size < RLE_PIECE_BYTES ? size : RLE_PIECE_BYTES;
+    size_t piece_max = codec_enc_bound(CODEC_GSRLE, first);
     uint8_t *comp_buf = enc ? (uint8_t *)malloc(piece_max) : NULL;
     if (!comp_buf) {
         LOG(0, "Error: Out of memory for RLE compression (%zu bytes)", piece_max);
@@ -1100,26 +1126,21 @@ static void write_rle(checkpoint_t *checkpoint, const uint8_t *in, size_t size) 
         checkpoint->error = true;
         return;
     }
-    uint64_t comp_size = 0;
+    int64_t c = rle_piece(checkpoint, enc, in, first, comp_buf, piece_max);
     uint8_t flag = CP_ENC_RLE;
-    if (cp_out(checkpoint, &flag, 1)) {
+    if (c >= 0 && cp_out(checkpoint, &flag, 1)) {
         uint64_t size_at = checkpoint->pos;
-        if (cp_out(checkpoint, &comp_size, sizeof comp_size)) {
-            for (size_t off = 0; off < size && !checkpoint->error; off += RLE_PIECE_BYTES) {
-                size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
-                int64_t c = codec_enc_run(enc, in + off, n, comp_buf, piece_max);
-                if (c < 0) {
-                    LOG(0, "Error: RLE compression failed: %s", codec_strerror(c));
-                    checkpoint->error = true;
-                    break;
-                }
-                if (cp_out(checkpoint, comp_buf, (size_t)c))
-                    comp_size += (uint64_t)c;
-                checkpoint_busy_heartbeat(); // a 768 MB RAM block takes seconds
-            }
-            if (!checkpoint->error)
-                cp_patch(checkpoint, size_at, &comp_size, sizeof comp_size);
+        uint64_t comp_size = (uint64_t)c;
+        cp_out(checkpoint, &comp_size, sizeof comp_size);
+        cp_out(checkpoint, comp_buf, (size_t)c);
+        for (size_t off = first; off < size && !checkpoint->error; off += RLE_PIECE_BYTES) {
+            size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
+            c = rle_piece(checkpoint, enc, in + off, n, comp_buf, piece_max);
+            if (c >= 0 && cp_out(checkpoint, comp_buf, (size_t)c))
+                comp_size += (uint64_t)c;
         }
+        if (size > first && !checkpoint->error)
+            cp_patch(checkpoint, size_at, &comp_size, sizeof comp_size);
     }
     codec_enc_free(enc);
     free(comp_buf);

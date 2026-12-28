@@ -11,6 +11,7 @@ import { test, expect, type Page } from '../helpers/test';
 import { gotoWeb2 } from '../helpers/web2-fs';
 import { focusTerminal, consoleLine, terminalRun as typeLine } from '../helpers/terminal';
 import { bootSE30 } from '../helpers/machine';
+import { gsCallInPage, gsEvalInPage } from '../helpers/web2-eval';
 
 // Real pacing, not web2's default Faster: the bounded run must still be
 // going half a second in, which a 20 M-instruction run only is at real-time
@@ -98,4 +99,40 @@ test('a terminal line waits for the run it starts, and Ctrl-C cancels a runaway 
   await expect(page.locator('.console-output')).toContainText('nothing to interrupt', { timeout: 15_000 });
   await terminalRun(page, 'print("still " .. tostring(machine.scheduler.running))');
   await expect(page.locator('.console-output')).toContainText('still true', { timeout: 15_000 });
+});
+
+// shell.run and shell.eval asked for by the page are jobs too: the request
+// answers when the script has ended, each run in it having run its budget,
+// so a script written for the headless emulator does the same here.
+test('a script the page runs with shell.run waits for each run it starts', async ({ page }) => {
+  test.setTimeout(5 * 60 * 1000);
+  await gotoWeb2(page);
+  await bootSE30(page);
+  await gsCallInPage(page, 'machine.scheduler.stop');
+  // A budget is armed as cycles at the CPI in force: with the governor kept
+  // from slowing the guest on a busy host, each run is exactly N * cpi.
+  await gsCallInPage(page, 'machine.scheduler.min_speed', [1]);
+  const cycles = async () => Number(await gsCallInPage(page, 'machine.scheduler.cycles'));
+  const BUDGET = 1_000_000;
+  const RUN_CYCLES = BUDGET * Number(await gsCallInPage(page, 'machine.scheduler.cpi'));
+
+  for (const method of ['shell.run', 'shell.eval', 'shell.lua']) {
+    const before = await cycles();
+    const answer = await gsCallInPage(page, method, [
+      `for i = 1, 5 do machine.scheduler.run(${BUDGET}) end`,
+    ]);
+    // shell.run answers the prompt, the others nothing.
+    if (method === 'shell.run') expect(answer).toMatch(/^gs se30/);
+    else expect(answer).toBeNull();
+    expect((await cycles()) - before, method).toBe(5 * RUN_CYCLES);
+    expect(await gsCallInPage(page, 'machine.scheduler.running')).toBe(false);
+  }
+
+  // A script that fails is the request's error, once its first run is over.
+  const before = await cycles();
+  const failed = await gsEvalInPage(page, 'shell.run', [
+    `machine.scheduler.run(${BUDGET}); error("on purpose")`,
+  ]);
+  expect(failed).toEqual({ error: 'command failed' });
+  expect((await cycles()) - before).toBe(RUN_CYCLES);
 });

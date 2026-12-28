@@ -95,12 +95,29 @@ NTSC encoder (7, `$14`) 4, PAL encoder (7, `$00`) 0.  Each configuration
 puts its frame buffer at its own DRAM offset with its own row bytes per
 depth, as the ROM's 32-bit sResource family declares them (`gc_configs`;
 `$10000` and packed rows for the monitors, `$11400` and 1024-byte rows for
-the encoders); the model boots the display there at the seeded depth.  The
+the encoders); the model powers the display up there at the seeded depth.  The
 boot depths are the 24-bit family's (1-8 bpp; 1-4 on the 21" monitors);
 16 and 32 bpp, and 8 bpp on the 21", are run-time modes through VidComm.
 The clip and blit masks cover the largest raster (1152×870) and every walk
 is bounded by the live one.  `tests/integration/iicx-824gc-monitors` boots
 each to the Finder.
+
+From there the scan follows the depth the guest programs.  Until the GC OS
+runs, PrimaryInit and the video driver program it through the RAMDAC, an AC842A
+as on the DAFB machines: PCBR0 (`$6C00008`, address port not 1) holds the depth
+in bits 4-2, and `gc_write_pcbr0` gives the display the configuration's row
+bytes for it.  That depth need not be the seeded one.  PrimaryInit falls back to
+1 bpp when the slot PRAM record does not name the configuration it sensed, and,
+for the two encoders, when `savedSRsrcID` and `savedRawSRsrcID` differ.
+SecondaryInit rewrites the first to the 32-bit family's `$Ax` id, so the record
+the model seeds (`startup_record`) names that id in both; it then still matches
+at the next restart.
+
+The ROM names `Page-White Gamma` as the default for the 16-inch and 21-inch RGB,
+so the driver sends (255, 247, 214) for white there.  Those two monitors carry
+`crt_response_page_white` (`crt_response.h`) at the indexed depths, and the
+picture on the monitor is neutral; `machine.screen.save` captures the DAC's
+bytes, cream included.
 
 ### 3.3 Bring-up and transport
 
@@ -133,6 +150,15 @@ oracle), declines to QuickDraw's ROM path. Spans of a copy-mode classic
 pattern over a fully drawable run take a fast path (`gc_span_fast`): the row
 is eight pixel values repeated, a `memset` for a solid colour at 8 bpp.
 Font and region records are fetched from guest memory in blocks.
+
+Accepting a port starts the engine's drawing state afresh
+(`gc824_reset_draw_state`). The staged port record carries the port's pattern
+alignment at +$40; the host queues an op `$75` only when it changes after that.
+The Boolean transfer modes follow a source pixel's *ink* (Inside Macintosh:
+Imaging With QuickDraw, table 4-1): black draws, white leaves the destination
+alone. A one-bit source takes the foreground and background colours through
+`gc_bool_ink`; for a same-depth source `gc_bool_src` complements at 16 and
+32 bpp, where black is 0 and not all ones.
 
 The engine's state is its own `gc824_qd_t` (`_priv.h`), apart from the
 card's, in one part per piece of the engine: `draw` (what the state opcodes
@@ -177,8 +203,10 @@ interrupt line rides the card's block (`card_slot_save_irq`).
 | `tests/integration/iicx-824gc` | boot, accelerator bring-up, pixel-exact drawing |
 | `tests/integration/iicx-824gc-16bpp`, `iicx-824gc-arith8` | the direct depth and the arithmetic modes |
 | `tests/integration/iicx-824gc-sysinfo` | System Info's display benchmark, accelerated and declined |
+| `tests/integration/iicx-824gc-millions` | the card's pictures equal QuickDraw's (`force_decline`) at 32, 16 and 8 bpp |
 | `tests/integration/iicx-824gc-monitors` | every monitor configuration: sense, geometry, the Finder |
-| `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM |
+| `tests/integration/iicx-824gc-restart` | the picture after a checkpoint load, Special > Restart, and a boot that falls back to 1 bpp |
+| `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM; the RAMDAC's depth register; the source transfer modes at each depth |
 
 ## 7. Known debts
 

@@ -45,9 +45,11 @@ Entry points: every `REQ_SCRIPT` -- a terminal or daemon line, a headless
 stdin statement, the headless `script=` file (posted as
 `dofile("path")`) -- runs as a **job** whose task is a coroutine running
 `gs.shell_line(text)` (see "Jobs").  `shell.run(line)`, `shell.eval(text)`,
-`shell.lua(text)` and `shell.script_run(path)` run on the calling stack
-instead, without suspending; the debugger runs conditions and templates
-the same way.  `shell.lua(text)` is the terminal's Lua path without the
+`shell.lua(text)` and `shell.script_run(path)` run as jobs too when a
+client's request asks for them (`gsEval('shell.run', [text])` in the page: the
+promise resolves when the script has ended); called by a script, they run on
+the calling stack instead, without suspending, as the debugger's conditions
+and templates do.  `shell.lua(text)` is the terminal's Lua path without the
 classification (`gs.shell_lua`): an expression's results print exactly as
 they do at the terminal, and `$name` aliases read.  `shell.eval(text)`
 runs a chunk and prints nothing.
@@ -108,7 +110,7 @@ modules (`package.cpath` is empty and `package.loadlib` removed).
 | `gs.bytes(v, w)` | a bytes value, big-endian; `gs.bytes("…")` the string's bytes |
 | `gs.hex(v [, width])`, `gs.contains(s, needle)` | formatting, and a plain substring test (over a list, whether an item is `needle`, as `files.identify(p).fits`) |
 | `gs.fourcc(v)`, `gs.pstr(addr [, max])`, `gs.cstr(addr [, max])`, `gs.mem(addr [, width])` | guest structures for logpoint templates: a four-character code, a Pascal string, a C string, a 1/2/4-byte big-endian read; logical, through the CPU's translation (`machine.memory.peek` with `space="logical"`), so on a PowerPC machine they read what the code sees at the live MSR[DR], not physical memory, and an untranslated address raises |
-| `gs.lisa.cursor()`, `gs.lisa.mouse_to(x, y)` | a Lisa's cursor: where the running system keeps it (`x, y, "los"` under the Office System, `"macworks"` under MacWorks; `nil` and the reason elsewhere), and placing it on a screen pixel by relative `mouse.move` deltas, running the machine until it arrives (an error where no probe applies). The COPS takes no absolute position, so this is the Lisa's `"global"` move |
+| `gs.lisa.cursor()`, `gs.lisa.mouse_to(x, y)` | a Lisa's cursor: where the running system keeps it (`x, y, "los"` under the Office System, `"macworks"` under MacWorks; `nil` and the reason elsewhere), and placing it on a screen pixel by relative `mouse.move` deltas, running the machine until it is there, to the pixel (an error where no probe applies). The COPS takes no absolute position, so this is the Lisa's `"global"` move |
 | `gs.node(path)` | what a path names (a proxy, or an attribute's value); `gs.path(p)`, `gs.is_node(x)` |
 | `gs.list(x)`, `gs.map(t)` | a collection or list read as a sequence; a table tagged as a map value (so a call passes it positionally, and `gs.str` renders it `{}` when empty) |
 | `gs.fmt(path)` | the attribute's plain text |
@@ -131,7 +133,9 @@ it after a tree call that started a mode the client waits for
 (`machine.scheduler.run(N)`), while a deferred I/O answer is outstanding, and when
 its 4 ms time slice is spent (the count hook, every 1000 instructions);
 the drain resumes it when the wait is over.  So `machine.scheduler.run(n)` returns
-when the run has ended, a deferred leaf's call returns the work's own
+when the run has ended, headless and in the browser alike (a bare
+`machine.scheduler.run()` differs: headless it returns when the machine stops,
+in the browser at once, the machine running on), a deferred leaf's call returns the work's own
 answer, and a computing script leaves the machine running.  Only the
 task's own coroutine suspends for the drain, and only where Lua can yield:
 `dofile` and `pcall` / `gs.try` can, a `require` at load time, a

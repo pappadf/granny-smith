@@ -17,6 +17,22 @@ const roots = new Set<string>();
 // expandable, and probed with files.expandable when the user opens one.
 const maybe = new Set<string>();
 
+// Paths of files inside an image or archive that have a resource fork and are
+// not (known to be) images themselves: opening one lists its resources, which
+// the core serves at <file>/rsrc.
+const forked = new Set<string>();
+
+// Record whether the file at `path` can be opened to its resource fork.
+export function markForked(path: string, has: boolean): void {
+  if (has) forked.add(path);
+  else forked.delete(path);
+}
+
+// True when the file at `path` has a resource fork the tree can list.
+export function isForked(path: string): boolean {
+  return forked.has(path);
+}
+
 // Record what a listing said about the file at `path`: true, false, or null
 // (unknown until opened).
 export function markExpandable(path: string, expandable: boolean | null): void {

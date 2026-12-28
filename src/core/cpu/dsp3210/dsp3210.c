@@ -710,12 +710,15 @@ static void dau_mul(uint32_t xw, uint32_t yw, int64_t *pm, int *pe) {
     *pe = (int)ex + (int)ey - 128;
 }
 
-/* ---- the adder: S + P, exact align/add, truncate to 24+8 bits ---- */
+/* ---- the adder: S + P, exact align/add, truncate to 24+8 bits ----
+ * Zero is a zero mantissa, for the addend and for the result: a negated
+ * 2^-127 is -2 * 2^-128, a real value whose exponent field would be 0, and
+ * da_flags tells an underflowed result from an exact zero the same way. */
 static dsp3210_acc dau_add(dsp3210_acc s, int64_t pm, int pe) {
     int64_t sm, rm;
     int se, re;
 
-    sm = (s.e == 0) ? 0 : shl64(s.m, SC_MUL - SC_ACC); /* 31 -> 46 bits */
+    sm = shl64(s.m, SC_MUL - SC_ACC); /* 31 -> 46 bits; 0 for zero */
     se = s.e;
 
     if (sm == 0 && pm == 0)
@@ -1191,11 +1194,13 @@ static void ca_postmod(dsp3210_t *s, unsigned rp, unsigned ri, int size) {
  * Flags and the clip-test history from an exact result.  Overflow and
  * underflow are judged against the 40-bit range: |value| <= (2-2^-31) *
  * 2^127 and >= 1 * 2^-127, i.e. the exponent leaving [1,255] after
- * normalisation [IM §8.2.1].
+ * normalisation [IM §8.2.1].  An underflow is a NON-ZERO result below that
+ * range [IM §7.5.3.4], so the mantissa decides, not the exponent: a result
+ * in [2^-128, 2^-127) normalises to exponent 0, the encoding of zero.
  */
 static dsp3210_acc da_flags(dsp3210_t *s, dsp3210_acc res, int affect_vu, int *aborted) {
     unsigned N, Z, V = 0, U = 0;
-    if (affect_vu && res.e != 0) {
+    if (affect_vu && res.m != 0) {
         if (res.e > 255) {
             V = 1;
             res.m = res.m < 0 ? -(INT64_C(1) << 32) : (INT64_C(1) << 32) - 1;

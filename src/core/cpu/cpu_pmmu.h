@@ -68,8 +68,13 @@ static void pmmu_post_exception(cpu_t *cpu, uint32_t vector) {
 #define PMMU_READ32(mode_, reg_)        read_ea_32(cpu, (uint16_t)(((mode_) << 3) | (reg_)), true)
 #define PMMU_WRITE32(mode_, reg_, val_) write_ea_32(cpu, (uint16_t)(mode_), (uint16_t)(reg_), (val_))
 #else
-#define PMMU_READ32(mode_, reg_)        memory_read_uint32(calculate_ea(cpu, 4, (mode_), (reg_), true))
-#define PMMU_WRITE32(mode_, reg_, val_) memory_write_uint32(calculate_ea(cpu, 4, (mode_), (reg_), true), (val_))
+#define PMMU_READ32(mode_, reg_) memory_read_uint32(calculate_ea(cpu, 4, (mode_), (reg_), true))
+#define PMMU_WRITE32(mode_, reg_, val_)                                                                                \
+    do {                                                                                                               \
+        uint32_t pw_ea_ = calculate_ea(cpu, 4, (mode_), (reg_), true);                                                 \
+        if (!g_bus_error_pending) /* the address word's fetch may have faulted */                                      \
+            memory_write_uint32(pw_ea_, (val_));                                                                       \
+    } while (0)
 #endif
 
 // PMOVE of a 64-bit root pointer (SRP or CRP, and the 851's DRP): to <ea>
@@ -79,6 +84,8 @@ static void pmove_root(cpu_t *cpu, mmu_state_t *mmu, uint32_t ea_mode, uint32_t 
                        uint64_t *root) {
     uint32_t ea = calculate_ea(cpu, 8, ea_mode, ea_reg, true);
     if (rw) {
+        if (g_bus_error_pending)
+            return; // the address word's fetch faulted: no store
         uint64_t val = root ? *root : 0;
         memory_write_uint32(ea, (uint32_t)(val >> 32));
         memory_write_uint32(ea + 4, (uint32_t)val);

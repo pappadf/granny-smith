@@ -24,9 +24,10 @@
 // from the scratch area, and every exit discards the scratch file.
 //
 // `hdN=blank:<model or size>` and `fdN=blank:<size>` create a new blank disk
-// in that slot instead (lib/blankMedia.ts has the syntax): a floppy with the
-// downloads, a hard disk once the ROM has chosen the model, since which bus
-// the disk goes on (SCSI, ATA, the Lisa's ProFile) decides what it is.  It is
+// in that slot instead (lib/blankMedia.ts has the syntax), once the ROM has
+// chosen the model: which bus a hard disk goes on (SCSI, ATA, the Lisa's
+// ProFile) decides what it is, and a floppy the drive cannot read is refused
+// before anything is created.  It is
 // named for the link, so a reload reuses it (`blank!:` replaces it), and a
 // spec that cannot be created is reported like a failed download: the boot
 // goes ahead without that disk.
@@ -79,7 +80,7 @@ import {
   type MediaFetchPlan,
 } from '@/lib/mediaUrl';
 import { formatSize, orList } from '@/lib/format';
-import { identifyRom, MEDIA_TYPES, type MediaTypeId } from '@/lib/media';
+import { floppyDriveType, identifyRom, MEDIA_TYPES, type MediaTypeId } from '@/lib/media';
 import {
   addUrlConfigParam,
   applyUrlConfig,
@@ -102,6 +103,7 @@ import {
 } from '@/lib/blankMedia';
 import { plainCoreError } from '@/lib/gsResult';
 import {
+  getActiveProfile,
   getProfile,
   modelName,
   type ConfigDocument,
@@ -386,12 +388,9 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   if (params.cd) wanted.push(['cd', params.cd, 'cdrom']);
   for (const [slot, url, category] of wanted) {
     if (cancelled()) return false;
-    const blank = parseBlankValue(url);
-    // A blank hard disk waits for the model (below).
-    if (blank && category === 'hd') continue;
-    if (blank && category === 'fd')
-      paths.set(slot, await provideBlank(slot, blank, floppyBlankPlan(blank.spec), FD_DIR, hash));
-    else paths.set(slot, await fetchAndPersist(slot, url, category));
+    // A blank disk waits for the model (below).
+    if (parseBlankValue(url) && (category === 'hd' || category === 'fd')) continue;
+    paths.set(slot, await fetchAndPersist(slot, url, category));
   }
   if (cancelled()) return false;
 
@@ -400,6 +399,9 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
     // existing machine if one is running (a resumed one included).  Whatever
     // does not go in is stored only, and said so.
     const live = machine.status === 'running' || machine.status === 'paused';
+    const running = live ? await getActiveProfile().catch(() => null) : null;
+    const drives = live ? await detectFdDriveCount(true) : null;
+    await provideBlankFloppies(params, paths, hash, running, (n) => drives === null || n < drives);
     if (live) await insertUrlFloppies(params, paths);
     const unused = [...paths]
       .filter(([slot, p]) => p && !(live && slot.startsWith('fd')))
@@ -479,6 +481,12 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
     ownStorage && profile && config && Array.isArray(config.storage)
       ? orderedHardDisks(profile, config as unknown as ConfigDocument)
       : null;
+  const floppyDoc = (config ?? profile?.defaults) as Partial<ConfigDocument> | undefined;
+  await provideBlankFloppies(params, paths, hash, profile, (n) => {
+    if (!profile) return true;
+    const pos = profile.floppies[n];
+    return !!pos && (floppyDoc?.floppies?.[pos.path] ?? pos.default) !== 'none';
+  });
   for (const hd of params.hardDisks) {
     const blank = parseBlankValue(hd.url);
     if (!blank) continue;
@@ -616,6 +624,27 @@ function urlMediaEntries(params: UrlMediaParams): Array<[string, string]> {
 function hardDiskBus(profile: MachineProfile, n: number): StorageBus | null {
   const dev = profile.defaults.storage.filter((d) => d.type === 'hd')[n];
   return dev ? (locateBay(profile, dev.bay)?.bus ?? null) : null;
+}
+
+// The blank floppies the URL asks for, each checked against its drive first:
+// a position with no drive (`hasDrive`), or a size the drive of `profile`
+// there cannot read, is refused with nothing created.
+async function provideBlankFloppies(
+  params: UrlMediaParams,
+  paths: Map<string, string | undefined>,
+  hash: string,
+  profile: MachineProfile | null,
+  hasDrive: (n: number) => boolean,
+): Promise<void> {
+  for (const fd of params.floppies) {
+    const blank = parseBlankValue(fd.url);
+    if (!blank) continue;
+    const n = parseInt(fd.slot.replace('fd', ''), 10);
+    const plan: BlankPlan = hasDrive(n)
+      ? floppyBlankPlan(blank.spec, floppyDriveType(profile, n))
+      : { ok: false, reason: `this machine has no floppy drive ${n + 1}` };
+    paths.set(fd.slot, await provideBlank(fd.slot, blank, plan, FD_DIR, hash));
+  }
 }
 
 // `slot`'s blank disk, in `dir`, by `plan`: the one an earlier load of this

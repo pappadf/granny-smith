@@ -1,9 +1,7 @@
 -- PDM ROM boot ladder (docs/internals/machines/pdm/pdm.md, "Boot ladder").
 --
 -- Every assertion is a hardware truth read from the live machine after a
--- clean bounded run — deliberately NO PC logpoints/breakpoints: the debugger
--- forces single-stepping, which suppresses 601 branch folding and skews the
--- ROM's timed measurement loops (the values asserted below).
+-- clean bounded run, with no PC logpoints or breakpoints.
 --
 -- Marker sources: the nanokernel's InfoRecord
 -- page at logical $5FFFE000 publishes pointers to the DURABLE copies of
