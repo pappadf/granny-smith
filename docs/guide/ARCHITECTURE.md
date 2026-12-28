@@ -259,8 +259,23 @@ interactions are handled cleanly.
     (`system_install` publishes a built machine, `system_destroy` clears it);
     readers are expected to run on the emulator thread.  This is a
     convention, not an enforced lock.
-  - All other modules avoid global variables, instead receiving context through
-    constructor parameters or referencing global state for read-only needs.
+  - Device modules hold no globals: each receives its context through its
+    constructor parameters and keeps its state in its own instance.
+  - A few things exist once per process and outlive any machine: the running
+    machine (`global_emulator`, above), the object root (`s_root`,
+    `object_root()`) and its registered classes, and the AppleTalk network.
+    Each is reached through an accessor, not shared by name: it is private
+    to its file (a `static`, named `s_`), or, for the AppleTalk network
+    (`g_net`), to its subsystem (`appletalk_internal.h`), everyone else
+    calling `appletalk_network()`.
+  - The rest of the process-wide state is the hot path's, shared across
+    translation units for speed and named `g_` for exactly that reason
+    (STYLE_GUIDE.md §1.3, enforced by `scripts/check-global-names.py`): the
+    CPU's memory fast-path tables (`g_active_read` / `g_active_write`,
+    `g_supervisor_*`, `g_user_*`), the bus-error latch (`g_bus_error_*`),
+    the predecode and PowerPC fetch/JIT state (`g_pd_*`, `g_ppc_fetch`,
+    `g_ppc_jit_*`) and the scheduler's sprint I/O (`g_sprint_io`).  They
+    describe the running machine and are re-pointed when it is replaced.
 
 - **Lifecycle management:**
   - `system_init()` (`src/core/core_init.c`, beside `core_init`): Performs one-time, machine-independent setup, run once
