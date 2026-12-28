@@ -372,6 +372,52 @@ static void gc_gbus_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t 
     tnt_gbus_write8(gc->gbus, addr, value);
 }
 
+// The Ethernet address PROM (device 9), Apple's layout (the Network Server
+// hardware specification, section 4.6.1): bytes +$00-$50 the six address
+// bytes, +$60 $AA ("normal bit ordering"), +$70 the inverted XOR of the
+// seven bytes above, +$80-$D0 the address inverted, +$E0 $55 ("reverse
+// bit ordering"), +$F0 the XOR of the seven above.  The address is Apple's
+// 08:00:07 OUI with a fixed tail.
+void tnt_eprom_fill(uint8_t cells[TNT_EPROM_CELLS]) {
+    static const uint8_t mac[6] = {0x08u, 0x00u, 0x07u, 0x11u, 0x22u, 0x33u};
+    uint8_t xsum = 0;
+    for (int i = 0; i < 6; i++) {
+        cells[i] = mac[i];
+        cells[8 + i] = (uint8_t)~mac[i];
+        xsum ^= mac[i];
+    }
+    cells[6] = 0xAAu;
+    cells[14] = 0x55u;
+    // Six inversions cancel, so both checksums are xsum ^ $55
+    cells[7] = (uint8_t) ~(xsum ^ 0xAAu);
+    cells[15] = (uint8_t)(xsum ^ 0x55u);
+}
+
+// The PROM's window: on the Network Servers the GBUS decodes it (the chip
+// select doubles as the MP doorbell); on the Macintosh boards a cell on each
+// $10 centre, anything off-centre or past the sixteenth cell $FF.
+static uint8_t gc_eprom_cell(const tnt_gc_t *gc, uint32_t addr) {
+    uint32_t cell = (addr & 0xFFFu) >> 4;
+    if ((addr & 0xFu) != 0 || cell >= TNT_EPROM_CELLS)
+        return 0xFF;
+    return gc->eprom[cell];
+}
+static uint8_t gc_eprom_read(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
+    return gc->gbus ? gc_gbus_read(owner, win_off, addr) : gc_eprom_cell(gc, addr);
+}
+static uint8_t gc_eprom_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
+    return gc->gbus ? gc_gbus_peek(owner, win_off, addr) : gc_eprom_cell(gc, addr);
+}
+static void gc_eprom_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    tnt_gc_t *gc = owner;
+    if (gc->gbus)
+        gc_gbus_write(owner, win_off, addr, value);
+    else
+        LOG(1, "Ethernet PROM write +$%05X = $%02X ignored", addr, value);
+}
+
 // Byte j of the little-endian BoxID register (the ROM reads it both as lwbrx
 // and byte-wise).  On the Network Servers this is Board Register 1 and the
 // ROM reads bytes +0 and +1 only.
@@ -462,8 +508,8 @@ static const board_io_range_t gc_io_ranges[] = {
      .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
     {OFF_MESH, OFF_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mesh", .read_at = macio_mesh_read,
      .write_at = macio_mesh_write, .peek_at = macio_mesh_peek, .present = gc_has_mesh},
-    {OFF_EPROM, OFF_EPROM + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "eprom", .read_at = gc_gbus_read,
-     .write_at = gc_gbus_write, .peek_at = gc_gbus_peek, .present = gc_has_gbus},
+    {OFF_EPROM, OFF_EPROM + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "eprom", .read_at = gc_eprom_read,
+     .write_at = gc_eprom_write, .peek_at = gc_eprom_peek},
     {OFF_BOXID, OFF_BOXID + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "boxid", .read_at = gc_boxid_read8,
      .write_at = gc_open_write},
     {OFF_RADACAL, OFF_RADACAL + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "radacal", .read_at = gc_rad_read,
@@ -760,15 +806,21 @@ void tnt_nvram_clear(tnt_gc_t *gc) {
 // The object (machine_build.h)
 // ============================================================
 
-// The on-board MACE (a mace_class object); Grand Central wires its interrupt and
-// its channels.
+// The on-board MACE (a mace_class object); Grand Central wires its interrupt,
+// its channels and its cable.
 static void *tnt_mace_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
     (void)cfg;
     return mace_init();
 }
-OBJECT_DESTROY_WITH(tnt_mace_destroy, mace_t, mace_delete)
+// The cable is unplugged before the core goes
+static void tnt_mace_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    if (state)
+        tnt_mace_unplug();
+    mace_delete(state);
+}
 static const object_build_ops_t tnt_mace_build = {.construct = tnt_mace_construct, .destroy = tnt_mace_destroy};
 
 // Its cells, in the order they are built: the store, the DBDMA engine (eleven
@@ -848,6 +900,7 @@ static void *gc_build_construct(struct object *self, const void *params, config_
     m->fdc = machine_built_child(cfg, self, "fdc");
     gc->mace = machine_built_child(cfg, self, "ethernet");
     gc->gbus = machine_built_child(cfg, self, "gbus");
+    tnt_eprom_fill(gc->eprom);
     gc->lcd = machine_built_child(cfg, self, "lcd");
     m->snd = machine_built_child(cfg, self, "sound");
     gc->scsi96 = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 0)));
