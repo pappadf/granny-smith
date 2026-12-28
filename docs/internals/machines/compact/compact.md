@@ -82,7 +82,7 @@ port: the VIA (`$E80000`, upper lane), the SCC (`$800000`, A/B on A1, D/C on
 A2), the 5380 (`$580000`, A6..A4, with A9 at register 0's offsets the /DACK
 alias) and the floppy controller (`$D80000`, A12..A9).  A 16/32-bit cycle to
 the SCC, the 5380 or the floppy controller reads open bus, as their own
-handlers used to answer it.
+handlers do.
 
 ## 2. Key types & files
 
