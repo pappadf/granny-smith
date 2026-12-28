@@ -3,7 +3,9 @@
 The memory subsystem provides address decoding and data access for the emulated
 CPU. It maps the guest address space onto host memory (RAM/ROM) and device I/O
 handlers through a page table, delivering fast inline access for the common case
-while supporting device-mapped regions and cross-page accesses.
+while supporting device-mapped regions and cross-page accesses. It is
+`src/core/memory/memory.c` (`memory.h`) and its siblings in
+`src/core/memory/` (§2).
 
 ## 1. Responsibilities & design
 

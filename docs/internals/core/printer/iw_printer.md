@@ -5,7 +5,8 @@ ImageWriter II that the guest's own printer driver prints to over a serial
 port. Independent of it, every machine with AppleTalk has a second one, the
 AppleTalk ImageWriter `machine.appletalk.printer`: an ImageWriter II with the
 LocalTalk Option card, always on the network beside the LaserWriter (#345).
-Both are the same model (`iw_printer.c`); only the front end differs.
+Both are the same model (`src/core/printer/iw_printer.c`); only the front
+end differs.
 Each job becomes a PDF that the platform keeps: headless writes it to
 `--print-dir`, the browser announces it with a "Printed:" notice whose Open
 shows it in the print viewer. The hardware it

@@ -211,7 +211,7 @@ has two instances, `vrom.c` and `prom.c`, with the same behaviour:
   checked by `machine_slots_resolve`). A default card degrades to an empty
   slot, and the SE/30's onboard video synthesises a fallback ROM
   (`src/machines/glue/builtin_se30_video.c`). See
-  [object-model.md, Boot arguments](../object/object-model.md#10-boot-arguments).
+  [object-model.md, Boot arguments](../object/object-model.md#36-boot-arguments).
 - **Lifetime.** The registries are process-global. Offers survive
   `machine.boot`, `machine.restart` and `checkpoint.load`, and live for the
   process. The card ROMs themselves are not checkpointed; on restore each

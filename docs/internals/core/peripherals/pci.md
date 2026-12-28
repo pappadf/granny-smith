@@ -195,7 +195,7 @@ parties, three files.
 ### 3.4 Slot configuration
 
 What each socket seats is the configuration's: the document's `cards`
-(`machine.boot config=`, [object-model.md](../object/object-model.md#101-the-configuration-document))
+(`machine.boot config=`, [object-model.md](../object/object-model.md#361-the-configuration-document))
 names a card per slot (`pci_1` … by the slot's index) with its options,
 and the slot's `connected` display entry says whether the monitor is on
 it.  `machine.boot slots=` is the older per-slot grammar the document is

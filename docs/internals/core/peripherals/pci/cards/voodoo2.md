@@ -251,7 +251,7 @@ localised:
 | 17 | Alpha planes (fbzMode[18]: the aux buffer as destination alpha, LFB alpha into it) are not modelled — destination alpha reads 255, the aux buffer always holds depth; the GPU path has no destination alpha either | `v2_pixel_pipe_t`, `v2gpu_triangle` | no held client sets the bit (0 of Quake's fbzMode writes) |
 | 18 | The detail factor (textureMode mselect 4, tDetail) is full strength; tLOD[27] `tdirect_write` is ignored | `v2_texture_chain_full_t` | the spec's formula (V2 §5.88) is ambiguous about its clamp and LOD units; no held client uses detail texturing |
 | 19 | Triple buffering (fbiInit5[10:9] ≥ 1) allocates the third colour buffer but a swap only exchanges the first two | `v2_reg_write` (`R_SWAPBUFCMD`) | functional, not faithful (V2 §5.25); Glide on the Mac uses double buffering |
-| 20 | The 2D engine implements only the SGRAM fill; screen-to-screen, CPU-to-screen and rectangle-fill blits are logged and dropped | `v2_blt_go` | specified in V2 §5.93-5.105 and §2.2, issued by no held client |
+| 20 | The 2D engine implements only the SGRAM fill; screen-to-screen, CPU-to-screen and rectangle-fill blits are logged and dropped | `v2_blt_go` | specified in V2 §5.93-5.105 and §8, issued by no held client |
 | 21 | Packet-5 byte disables on a partial LFB word split it into halfword or byte writes of the enabled lanes | `v2_fifo_execute` | the spec defines the lanes, not how a partial 16-bit LFB datum is composed |
 
 What is *not* on this list, because the hardware behaviour is documented
