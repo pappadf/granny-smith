@@ -175,71 +175,6 @@ On startup, `storage_new()` opens the existing delta file (if present), reads th
 
 **Clean close.** `storage_close_clean()` flushes the held write run, writes the *current* bitmaps, tables and slot count, and sets the header's clean mark, without committing and keeping the journal. A reopen with `storage_config_t.resume` of a delta carrying the mark keeps the current tables, slots and journal index, so a later rollback still returns to the last commit; it clears the mark, so a crash from then on is not taken for a clean close. A delta without the mark, or one opened without `resume`, reopens at its last commit as above. This is what lets an ejected disk keep its writes (`media.h`): the eject closes it cleanly and an insert of the same file resumes it.
 
-### 3.7 Resource forks as VFS paths
-
-The image-VFS backend (`src/core/vfs/image_vfs.c`) exposes the two-fork
-nature of classic-Mac HFS files in the path itself. For any HFS file
-`<file>` with a non-empty resource fork, the following synthetic paths
-resolve:
-
-| Path | Kind | Bytes |
-|---|---|---|
-| `<file>` | file | data fork |
-| `<file>/finf` | file (32 B) | Finder info blob (16 B FInfo + 16 B FXInfo) |
-| `<file>/rsrc` | directory | enumerates resource types and the `_raw` escape hatch |
-| `<file>/rsrc/_raw` | file | raw fork bytes (the entire resource fork) |
-| `<file>/rsrc/<TYPE>` | directory | enumerates resource IDs under a type |
-| `<file>/rsrc/<TYPE>/<id>` | file | the resource's bytes (verbatim, no length prefix) |
-| `<file>/rsrc/<TYPE>/<id>.info` | file | sidecar JSON: `{name, attrs[], size}` |
-
-`<TYPE>` is the four-byte resource type, MacRoman-transcoded to UTF-8 (so
-`CODE`, `vers`, `STR ` with trailing space, etc.). `<id>` is the signed
-int16 resource ID as base-10, including a leading `-` for negative values
-(common for system-reserved resources, e.g. `DRVR/-16` is `.Sony`).
-
-Example shell session:
-
-```
-> files.ls "/images/sys.img/System Folder/Finder/rsrc/"
-CODE
-MENU
-vers
-STR#
-…
-_raw
-
-> files.cat "/images/sys.img/System Folder/Finder/rsrc/vers/1.info"
-{"name":"","attrs":["purgeable"],"size":50}
-
-> files.cp "/images/sys.img/System Folder/Finder/rsrc/" "/tmp/finder-rsrc/" recursive=true
-```
-
-Eligibility rules:
-
-- **Files only.** HFS folders never gain a synthetic `/rsrc/` subtree.
-- **Non-empty fork only.** Files with `rsrc_fork.logical_size == 0`
-  resolve `<file>/rsrc` and any deeper path as ENOENT.
-- **Where a fork exists.** HFS and MFS files, ISO 9660 files with an
-  associated file, and archive members serve `rsrc`; UFS partitions and
-  host paths have no resource forks, and `<path>/rsrc/...` cleanly returns
-  ENOENT on those.
-- **Real HFS filenames named `rsrc` or `finf`.** Disambiguated by a
-  retry path in `image_vfs.c`: the synthetic interpretation is tried
-  first; on miss the full literal component list is retried.
-
-For binary data over the headless TCP shell or JS bridge, prefer
-`files.cp <path> <dst>` over `files.cat <path>` — the latter streams
-non-printable bytes into the response stream, which is fine for small
-text resources but unsafe for arbitrary code/PICT/SND bytes.
-
-The parser lives in `src/core/storage/resource_fork.{c,h}` and exposes
-a small C API (`rfork_parse`, `rfork_num_types`, `rfork_id_at`,
-`rfork_lookup`, …) that downstream consumers (e.g. the NDIF reader,
-`src/core/storage/image_ndif.c`, which finds its chunk map in a `bcem`
-resource) call directly without routing through the VFS. Parsed maps are cached LRU-style under `image_vfs.c`
-keyed on `(mount, path)` with capacity 8; the cache is invalidated
-when the parent mount is destroyed.
-
 ## 4. Object-model / shell surface
 
 The engine has no node. The disks it backs are their bays' `image` objects
@@ -287,4 +222,5 @@ Unit tests live in `tests/unit/suites/storage/test.c` and exercise:
 - [image.md](image.md): the image layer above the engine.
 - [image_kind.md](image_kind.md): one image model for every drive.
 - [source.md](source.md): the byte sources under a base.
+- [target-filesystems.md](../vfs/target-filesystems.md): reading files, and their resource forks, out of an image.
 - [checkpointing.md](../checkpointing.md): quick and consolidated checkpoints.
