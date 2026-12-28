@@ -20,6 +20,7 @@
 #ifndef GS_MACHINES_PDM_H
 #define GS_MACHINES_PDM_H
 
+#include "amic_enet.h" // amic_enet_t, the Ethernet DMA
 #include "ariel.h" // ariel_t, the Ariel CLUT/DAC
 #include "board_io.h" // board_io_t, the island decode engine
 #include "cpuid_page.h" // cpuid_page_t, the machine-ID page
@@ -145,12 +146,9 @@ typedef struct pdm_amic {
     // DMA engine registers
     uint8_t dma_base[4]; // $50F31000-3: window base bytes [31:24]..[7:0]
     pdm_dma_ch_t scsi[2]; // $50F32000/4 addr, $50F32008/9 ctrl
-    pdm_dma_ch_t enet_rx; // $50F32028 (+ head/tail)
-    pdm_dma_ch_t enet_tx; // $50F31C20 (+ two count sets)
     pdm_dma_ch_t floppy; // $50F32060/64/68
     pdm_dma_ch_t scc[4]; // $50F32080/90/A0/B0 (TxA RxA TxB RxB)
-    uint8_t enet_rx_head, enet_rx_tail;
-    uint16_t enet_tx_count[2];
+    amic_enet_regs_t enet; // Ethernet receive ring and transmit sets (amic_enet.h)
     uint16_t dma_berr_en, dma_berr_flag; // $50F32100/2 (inert)
     // Sound block $50F14000 (registers; engine + codec model in awacs.c)
     uint8_t snd[0x20];
@@ -177,8 +175,8 @@ typedef struct pdm_amic {
     // The infrastructure it reaches: the scheduler its engines run on, the
     // CPU whose external interrupt it drives, the clock its raster counts.
     struct scheduler *sched;
-    sched_event_t ev_vbl, ev_scsi_pump, ev_scc_tx_a, ev_scc_tx_b, ev_scc_rx_a, ev_scc_rx_b,
-        ev_sndout; // its event types (scheduler handles)
+    sched_event_t ev_vbl, ev_scsi_pump, ev_scc_tx_a, ev_scc_tx_b, ev_scc_rx_a, ev_scc_rx_b, ev_sndout, ev_enet_rx,
+        ev_enet_tx; // its event types (scheduler handles)
     struct ppc *cpu;
     uint32_t cpu_hz;
     uint8_t slot_irq_bits; // the pseudo-VIA2 slot-bank bits the board's slot lines occupy
@@ -194,6 +192,11 @@ typedef struct pdm_amic {
     swim3_t *swim3;
     struct pdm_video *video;
     struct pdm_awacs *awacs;
+    // The MACE in Curio and the Ethernet DMA between it and the window; the
+    // AppleTalk network its AAUI port is cabled to (NULL: no cable).
+    struct mace *mace;
+    amic_enet_t enet_dma;
+    struct atalk_conn *atalk;
     // Its island decode: the range table bound to its VIA and SCC.  Host
     // pointers, built at construction and in connect, never checkpointed.
     board_io_t io;

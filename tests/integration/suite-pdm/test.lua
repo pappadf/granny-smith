@@ -246,18 +246,15 @@ local function row_pdm_nubus_empty()
     assert(machine.board.amic.enabled == 0x3F, "pdm-nubus-empty: AMIC should report six ICR sources")
     assert(machine.board.amic.mode == 0, "pdm-nubus-empty: AMIC INTMODE should be 0 out of reset")
 
-    -- The Ethernet ID PROM ($50F08000) and MACE ($50F0A000) windows are
-    -- declared in the AMIC decode with nothing behind them yet.  They read 0,
-    -- NOT the $FF that was once proposed for them and that the five 68k II/Quadra
-    -- families float to: floating them high breaks mklinux-boot's pm7100 row,
-    -- which stops reaching the login screen because MkLinux probes for Ethernet
-    -- here and an all-ones ID PROM is a different answer from an empty one.
-    -- Measured, not assumed -- the EPROM window is read once and MACE read 10 /
-    -- written 40 times per run of this suite, so the value is live traffic.
-    -- The defines stay: multi-CPU work wants OFF_EPROM wired as an IPI and
-    -- LocalTalk networking keeps MACE as a stub.
-    assert(machine.memory.peek.b(0x50F08000) == 0, "pdm: Ethernet ID PROM window should read 0, not float")
-    assert(machine.memory.peek.b(0x50F0A000) == 0, "pdm: MACE window should read 0, not float")
+    -- The built-in Ethernet: the ID PROM at $50F08000 (one byte per 16-byte
+    -- slot, read at $x1) holds the station address bit-reversed, its eight
+    -- bytes XOR to $FF (.ENET's open checksum); the MACE in Curio at
+    -- $50F0A000 answers with the B0 Curio's chip ID $0940 in CHIPID.
+    local xor = 0
+    for n = 0, 7 do xor = xor ~ machine.memory.peek.b(0x50F08001 + n * 0x10) end
+    assert(xor == 0xFF, F"pdm: Ethernet ID PROM bytes XOR to ${xor}, want $FF")
+    assert(machine.memory.peek.b(0x50F08001) == 0x40, "pdm: ID PROM byte 0 is not the bit-reversed $02")
+    assert(machine.memory.peek.b(0x50F0A100) == 0x40 and machine.memory.peek.b(0x50F0A110) == 0x09, "pdm: MACE CHIPID is not $0940")
     assert(not gs.ok(function() return machine.board.nubus_bridge.slot[11].card.name end), "slot B is populated")
     assert(not gs.ok(function() return machine.board.nubus_bridge.slot[13].card.name end), "slot D is populated")
     -- The connectors are $B/$C/$D (pseudo-VIA2 slot bit = slot - 9, bits
