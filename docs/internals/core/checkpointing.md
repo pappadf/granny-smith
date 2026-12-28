@@ -117,7 +117,12 @@ index         one entry per part: name (an object path), offset, size, flags
   the unit suite (`checkpoint`, `record_walk_does_not_seek_per_record`)
   bounds it for a 20,000-record part. The framing walk
   (`checkpoint_validate_records`) calls `checkpoint_busy_heartbeat` every
-  4,096 records. A quick write's buffer starts at 8 MB and is kept between saves
+  4,096 records. The writer is held to the same rule: a record's compressed
+  size precedes its data, so a block of up to one 4 MB RLE piece is encoded
+  before its size is written, and only a longer one (RAM) goes back to patch
+  the size in -- each patch writes the stdio buffer out twice, which done per
+  disk record made a save take minutes in the browser
+  (`checkpoint_write_patch_count`, bounded by the same test). A quick write's buffer starts at 8 MB and is kept between saves
   (doubling while small, past 64 MB growing by a sixteenth); opening a
   checkpoint for reading frees a grown idle buffer first.
 - **A large machine's quick checkpoint streams.** Built in the buffer, a

@@ -258,7 +258,9 @@ struct job_task {
 };
 static bool task_waiting(job_task_t *t, int *rc);
 static bool task_leaf_io(job_task_t *t, int *rc);
-job_task_t *job_glue_task_new(const char *src) {
+static job_form_t g_last_form;
+job_task_t *job_glue_task_new(job_form_t form, const char *src) {
+    g_last_form = form;
     job_task_t *t = (job_task_t *)calloc(1, sizeof(*t));
     snprintf(t->src, sizeof t->src, "%s", src);
     return t;
@@ -849,6 +851,105 @@ TEST(a_job_that_starts_a_mode_waits_for_it_and_a_cancel_ends_both) {
     ASSERT_TRUE((id == 44 && id2 == 45) || (id == 45 && id2 == 44));
     ASSERT_TRUE(strstr(id == 44 ? json : json2, "cancelled") != NULL);
     ASSERT_EQ_INT(g_stops, 0);
+}
+
+// A request's leaf whose work is a script (shell.run): the request is
+// answered when the job ends, and called from a script or a template the
+// leaf runs the script itself.
+static const char *g_script_of_request;
+static job_form_t g_form_of_request;
+static int g_ran_on_the_stack;
+static void script_leaf(void) {
+    if (!job_defer_request(g_form_of_request, g_script_of_request, "the script failed"))
+        g_ran_on_the_stack++;
+}
+static int script_eval(const char *path, const char *args, char *out, size_t out_size) {
+    if (strcmp(path, "script") == 0) {
+        script_leaf();
+        snprintf(out, out_size, "\"provisional\"");
+        return 0;
+    }
+    if (strcmp(path, "templated") == 0) {
+        // the engine calls the leaf from a chunk this request runs now
+        job_call_mark_t mark = job_task_call_begin(false);
+        script_leaf();
+        job_task_call_end(mark);
+        snprintf(out, out_size, "\"templated\"");
+        return 0;
+    }
+    return stub_eval(path, args, out, out_size);
+}
+
+TEST(a_requests_script_runs_as_a_job_and_answers_when_it_ends) {
+    fresh();
+    g_m.eval = script_eval;
+    g_mode_owner = 0;
+    g_ran_on_the_stack = 0;
+    g_calls_served = 0;
+    g_script_of_request = "waiting";
+    g_form_of_request = JOB_FORM_LINE;
+    uint32_t id, ok;
+    char json[256];
+    // The run it starts is the requesting client's; no answer while it runs.
+    ASSERT_TRUE(post(71, "script", NULL));
+    ASSERT_TRUE(post(72, "plain", NULL));
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(g_calls_served, 1);
+    ASSERT_EQ_INT(g_mode_owner, 1);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 1);
+    ASSERT_EQ_INT(id, 72); // other requests are served meanwhile
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 0);
+    g_mode_owner = 0;
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 1);
+    ASSERT_EQ_INT(id, 71);
+    ASSERT_EQ_INT(ok, 1);
+    ASSERT_TRUE(strstr(json, "shell.prompt") != NULL); // a line's answer is the prompt
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 0); // once
+    // The other forms answer null, and the job knows its form.
+    g_script_of_request = "echo hi";
+    g_form_of_request = JOB_FORM_CHUNK;
+    ASSERT_TRUE(post(73, "script", NULL));
+    mailbox_drain(&g_m, 0, NULL);
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(g_last_form, JOB_FORM_CHUNK);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 1);
+    ASSERT_EQ_INT(id, 73);
+    ASSERT_EQ_INT(ok, 1);
+    ASSERT_TRUE(strcmp(json, "null") == 0);
+    // A failure is the leaf's own error; a cancel by request id reaches it.
+    g_script_of_request = "fail me";
+    ASSERT_TRUE(post(74, "script", NULL));
+    mailbox_drain(&g_m, 0, NULL);
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 1);
+    ASSERT_EQ_INT(id, 74);
+    ASSERT_EQ_INT(ok, 0);
+    ASSERT_TRUE(strcmp(json, "{\"error\":\"the script failed\"}") == 0);
+    g_script_of_request = "waiting";
+    ASSERT_TRUE(post(75, "script", NULL));
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(g_mode_owner, 1);
+    post_ctl(GS_MBX_REQ_CANCEL, 76, 1, 75);
+    mailbox_drain(&g_m, 0, NULL);
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(g_mode_owner, 0);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 1);
+    ASSERT_EQ_INT(id, 76);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 1);
+    ASSERT_EQ_INT(id, 75);
+    ASSERT_EQ_INT(ok, 0);
+    ASSERT_TRUE(strstr(json, "cancelled") != NULL);
+    // Called from a template the request evaluates, it runs there and then
+    // and the request keeps its own answer.
+    ASSERT_EQ_INT(g_ran_on_the_stack, 0);
+    ASSERT_TRUE(post(77, "templated", NULL));
+    mailbox_drain(&g_m, 0, NULL);
+    ASSERT_EQ_INT(g_ran_on_the_stack, 1);
+    ASSERT_EQ_INT(take(&id, &ok, json, sizeof json), 1);
+    ASSERT_EQ_INT(id, 77);
+    ASSERT_TRUE(strstr(json, "templated") != NULL);
 }
 
 TEST(the_in_process_client_posts_and_reads_like_the_page) {
@@ -1485,6 +1586,7 @@ int main(void) {
     RUN(a_log_record_with_no_page_attached_is_dropped);
     RUN(a_script_runs_as_a_job_and_answers_the_prompt);
     RUN(cancel_and_mode_stop_are_answered_and_stop_only_the_owner);
+    RUN(a_requests_script_runs_as_a_job_and_answers_when_it_ends);
     RUN(the_in_process_client_posts_and_reads_like_the_page);
     RUN(a_deferred_leaf_answers_when_completed_not_when_served);
     RUN(a_deferred_result_at_the_limit_is_kept_and_one_over_is_an_error);

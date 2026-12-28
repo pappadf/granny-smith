@@ -162,6 +162,11 @@ the machine to stop (`job_glue_mode_waits`). The job's answer is an
 `EVT_RESULT` carrying the shell's new prompt, or `{"error"}` when the
 script failed or was cancelled.
 
+A `REQ_EVAL` of a method that runs a script (`shell.run`, `shell.eval`,
+`shell.lua`, `shell.script_run`) is served as a job as well: its `EVT_RESULT`
+is deferred to the script's end, so a headless script with run budgets
+(`machine.scheduler.run(N)`) behaves the same through `gsEval`.
+
 Scripts are FIFO — one runs at a time per process; `REQ_EVAL` leaves from
 any client are served alongside.
 

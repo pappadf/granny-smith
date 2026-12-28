@@ -727,6 +727,133 @@ static void test_da_overflow_abort(void) {
     }
 }
 
+/* Underflow is a non-zero result below the 40-bit range [IM 7.5.3.4]: from
+ * 1 * 2^-127 down, and up from -(1 + 2^-31) * 2^-127.  The first octave
+ * below it, [2^-128, 2^-127), normalises to exponent 0 -- the encoding of
+ * zero -- and is an underflow all the same. */
+#define DAU_FLAGS ((unsigned)S.ps & 0xF0u)
+static void test_da_underflow(void) {
+    const uint32_t FL_U = DSP3210_PS_U | DSP3210_PS_Z;
+    static const struct {
+        uint32_t x, y, res;
+        unsigned flags;
+    } k[] = {
+        {0x00000001u, 0x0000007Fu, 0,           DSP3210_PS_U | DSP3210_PS_Z}, /* 2^-127 * 2^-1 */
+        {0x00000001u, 0x0000007Eu, 0,           DSP3210_PS_U | DSP3210_PS_Z}, /* 2^-127 * 2^-2 */
+        {0x80000001u, 0x0000007Fu, 0,           DSP3210_PS_U | DSP3210_PS_Z}, /* -2^-127, just past the negative end */
+        {0x7FFFFF01u, 0x0000007Fu, 0,           DSP3210_PS_U | DSP3210_PS_Z}, /* just under 2^-127 */
+        {0x00000001u, 0x00000080u, 0x00000001u, 0                          }, /* 2^-127 itself is in range */
+        {0xFFFFFF01u, 0x00000080u, 0xFFFFFF01u, DSP3210_PS_N               }, /* smallest 32-bit negative */
+        {0x00000000u, 0x00000080u, 0,           DSP3210_PS_Z               }, /* an exact zero */
+    };
+    /* a0 = *r1 * *r2 */
+    const uint32_t p[] = {
+        e_set24(RC(22), 0x400),
+        e_set24(RC(1), 0x100),
+        e_set24(RC(2), 0x104),
+        e_damac(3, 4, 0, 0, 0, DF(2, 0), DF(1, 0), DF_NOWR),
+    };
+    for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++) {
+        prog(p, 4);
+        dsp3210_poke(&S, 0x100, 4, k[i].x);
+        dsp3210_poke(&S, 0x104, 4, k[i].y);
+        steps(4);
+        CHECK(DAU_FLAGS == k[i].flags);
+        CHECK(dsp3210_acc_pack(S.a[0]) == k[i].res);
+        CHECK(S.level == DSP3210_LVL_BASE);
+    }
+
+    /* unmasked, it aborts the instruction like an overflow */
+    prog(p, 4);
+    dsp3210_poke(&S, 0x100, 4, 0x00000001u);
+    dsp3210_poke(&S, 0x104, 4, 0x0000007Fu);
+    dsp3210_acc_set(&S, 0, 7.0);
+    S.emr = 1u << DSP3210_VEC_UV;
+    steps(4);
+    CHECK(S.level == DSP3210_LVL_ERROR);
+    CHECK(S.last_vector == DSP3210_VEC_UV);
+    CHECK(dsp3210_acc_get(&S, 0) == 7.0);
+
+    /* a0 = -*r1 + *r2: a negated 2^-127 is still a value inside the adder */
+    const uint32_t q[] = {
+        e_set24(RC(1), 0x100),
+        e_set24(RC(2), 0x104),
+        e_damac(1, 5, 1, 0, 0, DF(2, 0), DF(1, 0), DF_NOWR),
+    };
+    prog(q, 3);
+    dsp3210_poke(&S, 0x100, 4, 0x00000001u); /* 2^-127 */
+    dsp3210_poke(&S, 0x104, 4, 0x00000002u); /* 2^-126 */
+    steps(3);
+    CHECK(dsp3210_acc_pack(S.a[0]) == 0x00000001u);
+    CHECK(DAU_FLAGS == 0);
+    prog(q, 3);
+    dsp3210_poke(&S, 0x100, 4, 0x00000001u);
+    dsp3210_poke(&S, 0x104, 4, 0); /* -2^-127 + 0 */
+    steps(3);
+    CHECK(DAU_FLAGS == FL_U);
+    prog(q, 3);
+    dsp3210_poke(&S, 0x100, 4, 0x00000080u);
+    dsp3210_poke(&S, 0x104, 4, 0x00000080u); /* -1 + 1: exact zero */
+    steps(3);
+    CHECK(DAU_FLAGS == DSP3210_PS_Z);
+
+    /* a0 = round(a1), a1 the smallest 40-bit negative: rounds up out of range */
+    const uint32_t t[] = {e_daspec(4, 0, DF_ACC(1), DF_NOWR)};
+    prog(t, 1);
+    S.a[1].m = -((INT64_C(1) << 31) + 1);
+    S.a[1].e = 1;
+    steps(1);
+    CHECK(DAU_FLAGS == FL_U);
+}
+
+/* Y with p=1111 repeats the word X read (inferred from Apple's speech
+ * modules, not confirmed on hardware).  The loop is the shape of their
+ * output-level meter: a1 accumulates Y * X, a2 the plain sum, and the
+ * variance is what is left when the mean is removed. */
+static void test_da_y_repeats_x(void) {
+    const uint32_t p[] = {
+        e_set24(RC(2), 0x1000),
+        e_add3(0, RC(5), RC(0), 239),
+        e_doreg(1, RC(5)), /* the next 2, 240 times */
+        e_damac(3, 1, 0, 0, 1, DF(2, 0), DF(15, 0), DF_NOWR), /* a1 = a1 + Y * *r2 */
+        e_damac(1, 5, 0, 0, 2, DF(2, 7), DF_ACC(2), DF_NOWR), /* a2 = a2 + *r2++ */
+    };
+    CHECK(p[3] == 0x64243C07u); /* the word the module holds */
+    for (int sine = 0; sine < 2; sine++) {
+        double sum = 0, sq = 0;
+        prog(p, 5);
+        for (int i = 0; i < 240; i++) {
+            double v = sine ? 0.5 * sin(2 * 3.14159265358979 * i / 32.0) : 0.5;
+            dsp3210_poke(&S, 0x1000 + 4 * (uint32_t)i, 4, dsp3210_double_to_dsp32(v));
+            sum += v;
+            sq += v * v;
+        }
+        dsp3210_acc_set(&S, 0, 3.0); /* what a reading as a0 would multiply by */
+        steps(3 + 2 * 240);
+        CHECK(fabs(dsp3210_acc_get(&S, 1) - sq) < 1e-4);
+        CHECK(fabs(dsp3210_acc_get(&S, 2) - sum) < 1e-4);
+        double mean = dsp3210_acc_get(&S, 2) / 240, power = dsp3210_acc_get(&S, 1) / 240 - mean * mean;
+        CHECK(sine ? fabs(power - 0.1246) < 1e-3 : fabs(power) < 1e-6);
+        CHECK(S.r[2] == 0x1000 + 4 * 240); /* one post-modification a pass */
+    }
+
+    /* a1 = Y - a2 * *r1++: X's own post-modification happens once, and a
+     * Z of p=1111 has no pointer of Y's to store through */
+    const uint32_t q[] = {
+        e_set24(RC(1), 0x100),
+        e_damac(1, 2, 0, 1, 1, DF(1, 7), DF(15, 0), DF(15, 7)),
+    };
+    prog(q, 2);
+    dsp3210_poke(&S, 0x100, 4, dsp3210_double_to_dsp32(8.0));
+    dsp3210_acc_set(&S, 2, 0.25);
+    steps(2);
+    CHECK(dsp3210_acc_get(&S, 1) == 6.0);
+    CHECK(S.r[1] == 0x104);
+    uint32_t v;
+    dsp3210_peek(&S, 0x100, 4, &v);
+    CHECK(v == dsp3210_double_to_dsp32(8.0));
+}
+
 static void test_da_tap(void) {
     /* a0 = a3 + (*r4++ = *r1++) * *r2  (fmt 2 FMULT-ACC-TAP) */
     const uint32_t p[] = {
@@ -1426,6 +1553,8 @@ int main(void) {
     test_da_fadd_store();
     test_da_mult_acc();
     test_da_overflow_abort();
+    test_da_underflow();
+    test_da_y_repeats_x();
     test_da_tap();
     test_da_int_float();
     test_da_inplace_convert();
