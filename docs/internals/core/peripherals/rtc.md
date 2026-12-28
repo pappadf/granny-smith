@@ -184,7 +184,7 @@ machine runs:
 # The token and the Start Manager table are already there.
 
 # 3. SCSI XPRAM word at $02..$03 — host ID 7, no-reset bit set (the ROM
-#    repairs this field itself; see §3)
+#    repairs this field itself; see mac-pram.md §3)
 pram[0x02:0x04]       = b'\x4F\x48'
 
 # 4. Per-slot video — slot $9
@@ -214,7 +214,7 @@ slot record; the token and the table are the RTC's.)
 
 The chain "set PRAM → cold boot → boot in saved depth" requires
 *Mac OS* (specifically, the Monitors control panel, plus `_InitGraf`
-running over a populated 'scrn' resource — see §6.4) to wire the
+running over a populated 'scrn' resource — see mac-pram.md §6.4) to wire the
 saved spID through to the driver. None of that is present at the
 "reach the floppy/? icon" stage that our existing integration tests
 use as an anchor. An IIcx booted from a cold ROM, regardless of
