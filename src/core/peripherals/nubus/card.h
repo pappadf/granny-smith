@@ -35,7 +35,7 @@ typedef struct nubus_card nubus_card_t;
 // second address of a host region (a mirror), and register windows answered
 // through an interface.  The slot holder's claim resolves slot space through
 // them (nubus_decode_claim); a card makes no mapping itself.
-#define NUBUS_REGIONS_MAX 16
+#define NUBUS_REGIONS_MAX 20
 typedef enum { NUBUS_REGION_HOST, NUBUS_REGION_ALIAS, NUBUS_REGION_DEVICE } nubus_region_kind_t;
 typedef struct nubus_region {
     nubus_region_kind_t kind;

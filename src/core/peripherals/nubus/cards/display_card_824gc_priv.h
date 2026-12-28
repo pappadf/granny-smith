@@ -219,6 +219,11 @@ struct display_card_824gc_priv {
     uint16_t risc_cmd_shift;
     uint8_t vbl_enabled; // slot VBL armed by RISC command 1
 
+    // The CRTC's registers, each the last 12 bits shifted into the command
+    // latch above when its cell at GC824_REG_CRTC was strobed.
+    uint16_t crtc[16];
+    uint8_t config_code; // the configuration the display scans (config below)
+
     // Written by card_checkpoint_save just before the range goes out, read
     // back by the restore: what the host pointers below pointed at.
     uint8_t scan_store; // GC824_SCAN_*: the buffer display.bits points into
@@ -230,7 +235,8 @@ struct display_card_824gc_priv {
     //   * qd -- the drawing engine's state, which it saves itself after the
     //     card's (gc824_qd_save / gc824_qd_restore)
     //   * display / card / ctx_* -- embed pointers card_init rebuilds
-    //   * blank / mon_w -- allocated / fixed at card_init
+    //   * blank -- allocated at card_init
+    //   * config / fb_offset / mon_w -- rebuilt from config_code
     //   * force_decline -- a harness switch, not guest state (see below)
     // ==================================================================
 
@@ -247,11 +253,13 @@ struct display_card_824gc_priv {
     // A refused VidComm scanout shows this instead (display_set_scanout);
     // GC824_DRAM_SIZE bytes, like the DRAM a mode would have scanned.
     uint8_t *blank;
-    uint32_t mon_w; // the monitor's visible width (the height is jmfb.raster_h)
+    uint32_t mon_w; // the raster's visible width (the height is jmfb.raster_h)
     const struct nubus_monitor *monitor; // the connected monitor's row (NULL: none)
-    // The configuration PrimaryInit selects for that monitor (gc_config_t):
-    // where its frame buffer sits in DRAM and its row bytes at each depth.
-    const struct gc_config *config;
+    bool mono; // the monitor is monochrome: it shows the blue output alone
+    // The configuration the display scans: where its frame buffer sits in
+    // DRAM and its row bytes at each depth.  The connected monitor's, until
+    // the CRTC is loaded with its alternate (gc_apply_crtc).
+    const struct gc824_config *config;
     uint32_t fb_offset; // the frame buffer's DRAM offset (config->fb_offset)
 
     // --- Accelerator (super-slot space) ---

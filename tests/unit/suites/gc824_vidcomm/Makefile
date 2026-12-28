@@ -20,4 +20,7 @@ EXTRA_SRCS    := ../../../../src/core/peripherals/nubus/cards/display_card_824gc
 EXTRA_SRCS += ../../../../src/core/peripherals/display.c
 # The 16" and 21" rows' monitor response
 EXTRA_SRCS += ../../../../src/core/peripherals/nubus/crt_response.c
+# The configurations' table, and which monitors are monochrome
+EXTRA_SRCS += ../../../../src/core/peripherals/nubus/cards/display_card_824gc_config.c \
+              ../../../../src/core/peripherals/monitor_catalog.c
 include ../../common.mk
