@@ -59,10 +59,7 @@ pins), but has **no 64-bit data-bus pins**: all register data and all DMA data m
 the 16-bit `IOData<15..0>` bus through the two Data Path chips, which bridge
 `CPUData(64) ↔ MemData(64) ↔ IOData(16)` under AMIC control [3] sheets 5, 12. DMA bus
 mastership is arbitrated by the HMC: AMIC requests the bus with `IOReq*` and receives
-`IOGrant*` [3] sheets 4, 12. The arbitration order is [1] Table 2-4, p. 20:
-
-DRAM refresh > video refresh > SWIM III DMA > AWAC (sound) DMA > SCSI DMA > SCC DMA >
-expansion card > main processor.
+`IOGrant*` [3] sheets 4, 12, in the priority order [hmc.md](hmc.md) §3.5 gives.
 
 (The Ethernet DMA channels are not listed in the developer note's table; their
 arbitration position is unknown — see §6.)
