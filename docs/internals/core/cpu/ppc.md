@@ -24,7 +24,45 @@ User's Manual*, 1994 (MPC604UM/AD) and *PowerPC Microprocessor Family:
 The Programming Environments* (MPCFPE32B, "PEM") for the 604 — cited per
 chapter/table in the code.
 
-## 1. Files — the shared decoder/disassembler pattern
+## 1. Responsibilities & design
+
+Per the cores.md main-vs-aux rule, this core uses the **global fast-path
+memory system** (`memory_read_uint32` etc.), owns the supervisor/user SoA
+switch (`ppc_update_active_maps`), and registers `machine.cpu` plus the
+`$pc $lr $ctr $cr $msr $xer $r0..$r31` aliases.  The sprint ABI mirrors
+the 68K decoders: burn-down counter, `g_bus_error_instr_ptr` fault-exit,
+deferred fault delivered in the epilogue as a machine check (601UM §5.4.2,
+the TEA path).
+
+### 1.1 The (PR, DT)-keyed SoA discipline
+
+Unlike the 68K cores (whose supervisor/user arrays are both filled by the
+bus-side MMU), the 601 core splits the two array pairs by ROLE:
+
+- the **supervisor arrays always hold the machine's physical identity
+  view** (filled lazily from the claims as pages are touched);
+- the **user arrays belong to the MMU front end**, which fills them with
+  LOGICAL page mappings as translated user-mode accesses succeed;
+- a third pair, the **supervisor-translated arrays** (`ppc_t.sv_read/sv_write`,
+  the core's own, kept by `ppc_mmu.c`), holds the same kind of LOGICAL fills for
+  supervisor accesses with translation on -- a kernel that runs with
+  MSR[DR] set (Mac OS X, Linux, the BSDs, AIX, NT).
+
+`ppc_update_active_maps` selects the user arrays when **both** MSR[PR] and
+MSR[DT] are set, the supervisor-translated arrays for MSR[DT] alone (once
+they exist), and the identity view in real mode.  Exception entry and `rfi`
+stay free: every mode transition is a pointer swap, not an invalidation.  An
+access the logical arrays cannot serve (a device page, a watched page, a
+store that still owes the PTE's C bit, a refused code page) goes through a
+small translation TLB and is handed back physical, with the colliding entry
+at that physical page index cleared first (`soa_phys_fallback`, over the
+user or the supervisor-translated set -- the logical arrays are indexed by
+the physical page number on that path).  A code-page mark strips the supervisor-translated
+write entries through `g_mem_extra_write` (memory.h), like the SoA arrays'.
+`g_user_soa_reserved` (memory.h) tells the generic identity-restore paths
+in memory.c to keep their hands off the user arrays.
+
+## 2. Key types & files
 
 The module follows the house decode-template pattern (the 68K's
 `cpu_decode.h` model, see [cores.md](cores.md)): one
@@ -61,16 +99,6 @@ manual calls boundedly-undefined forms. Not every row checks its reserved
 fields: `rfi`, `mcrf`, `mtcrf`, `mfsr`/`mtsr` and the CR-logical and compare
 rows, among others, execute as if those bits were zero.
 
-## 2. Main-CPU status (vs the aux-core contract)
-
-Per the cores.md main-vs-aux rule, this core uses the **global fast-path
-memory system** (`memory_read_uint32` etc.), owns the supervisor/user SoA
-switch (`ppc_update_active_maps`), and registers `machine.cpu` plus the
-`$pc $lr $ctr $cr $msr $xer $r0..$r31` aliases.  The sprint ABI mirrors
-the 68K decoders: burn-down counter, `g_bus_error_instr_ptr` fault-exit,
-deferred fault delivered in the epilogue as a machine check (601UM §5.4.2,
-the TEA path).
-
 ### 2.1 The core's state
 
 `ppc_t` (`ppc_internal.h`) has three parts:
@@ -106,7 +134,9 @@ running core's window.  The translation tier is the other exception: its
 regions and module table are the tier's own (one per process), keyed to
 the core they were made for and dropped when another one enters.
 
-### 2.2 Trace
+## 3. Behaviour
+
+### 3.1 Trace
 
 MSR[SE] (single-step) and, on the 604 and 750, MSR[BE] (branch trace) are
 delivered by the generic step (`ppc_step_traced`, `ppc_trace_check`):
@@ -129,54 +159,23 @@ trace path starts where the window misses.  (Testing the MSR on every step
 instead cost 2-4 % host instructions per guest instruction on the bench
 rows.)  IABR and DABR are stored only.
 
-### 2.3 The (PR, DT)-keyed SoA discipline
-
-Unlike the 68K cores (whose supervisor/user arrays are both filled by the
-bus-side MMU), the 601 core splits the two array pairs by ROLE:
-
-- the **supervisor arrays always hold the machine's physical identity
-  view** (filled lazily from the claims as pages are touched);
-- the **user arrays belong to the MMU front end**, which fills them with
-  LOGICAL page mappings as translated user-mode accesses succeed;
-- a third pair, the **supervisor-translated arrays** (`ppc_t.sv_read/sv_write`,
-  the core's own, kept by `ppc_mmu.c`), holds the same kind of LOGICAL fills for
-  supervisor accesses with translation on -- a kernel that runs with
-  MSR[DR] set (Mac OS X, Linux, the BSDs, AIX, NT).
-
-`ppc_update_active_maps` selects the user arrays when **both** MSR[PR] and
-MSR[DT] are set, the supervisor-translated arrays for MSR[DT] alone (once
-they exist), and the identity view in real mode.  Exception entry and `rfi`
-stay free: every mode transition is a pointer swap, not an invalidation.  An
-access the logical arrays cannot serve (a device page, a watched page, a
-store that still owes the PTE's C bit, a refused code page) goes through a
-small translation TLB and is handed back physical, with the colliding entry
-at that physical page index cleared first (`soa_phys_fallback`, over the
-user or the supervisor-translated set -- the logical arrays are indexed by
-the physical page number on that path).  A code-page mark strips the supervisor-translated
-write entries through `g_mem_extra_write` (memory.h), like the SoA arrays'.
-Supervisor-translated accesses were the out-of-line path for every access
-before the third pair: about 19 % of Mac OS X 10.1's instructions, and its
-boot to the Finder ran 1.5x slower.
-`g_user_soa_reserved` (memory.h) tells the generic identity-restore paths
-in memory.c to keep their hands off the user arrays.
-
-### 2.4 MMU
+### 3.2 MMU
 
 `ppc_mmu.c` implements 601UM Chapter 6 with the 601's own quirks:
 
 - **Order**: the segment's T bit decides first — a T=1 segment PREVAILS
   over any matching BAT (Table 6-10, opposite of the later architecture) —
   then the 4 unified 601-format BATs, then the hashed page table.
-- **T=1 segments translate data accesses even with MSR[DT]=0** (§6.5.2) —
+- **T=1 segments translate data accesses even with MSR[DT]=0** (§3.6.5.2) —
   how HWInit reaches RAM and I/O "untranslated", and why the SR5-toggle
   flash-probe aliasing works.  A per-CPU `sr_t_mask` keeps that check off
   the translation-off fast path.  BUID $07F is memory-forced
   (PA = SR[28-31] ‖ EA[4-31], protection bypassed); other BUIDs model the
   failed bus reply as the 601-only $00A00 exception (SRR0 = following
   instruction, DSISR unchanged), with atomics taking a DSI (DSISR bit 5)
-  and FP load/stores the alignment exception per §6.10.
-- **HTAB search** per §6.9/Figure 6-19: 19-bit hash, primary + secondary
-  PTEG, 8 PTEs each.  R is set even on protection violations (§6.8.4);
+  and FP load/stores the alignment exception per §3.6.10.
+- **HTAB search** per §3.6.9/Figure 6-19: 19-bit hash, primary + secondary
+  PTEG, 8 PTEs each.  R is set even on protection violations (§3.6.8.4);
   C only on permitted stores — and both are written back to the in-RAM
   PTE, which the PDM nanokernel depends on (it harvests C bits from
   evicted PTEs to maintain the 68k page-descriptor Modified flags).
@@ -202,7 +201,7 @@ in memory.c to keep their hands off the user arrays.
   ([memory.md](../memory/memory.md), "Cache lines held over devices").
   With no cache to act on, `dcbst`, `dcbf`, `dcbi` and the 604's `icbi`
   still translate their address and check protection, `dcbi` as a store
-  and the rest as loads (PEM Table 4-32, §5.3.3; 604UM §3.8), so an
+  and the rest as loads (PEM Table 4-32, §3.5.3.3; 604UM §3.8), so an
   unmapped address is a DSI as it is on the hardware; a direct-store
   segment makes them no-ops.  The 601's `icbi` is a no-op without even
   the translation (601UM, `icbi`).
@@ -253,7 +252,7 @@ in memory.c to keep their hands off the user arrays.
   logical-address memory logpoints on translated pages degrade (the slow
   path sees the physical address) — use physical logpoints on PDM.
 
-## 3. Implemented: the integer core
+### 3.3 Implemented: the integer core
 
 - Full integer ISA including the POWER-architecture holdovers the 601
   retains (`abs clcs div divs doz dozi lscbx maskg maskir mul nabs rlmi
@@ -262,7 +261,7 @@ in memory.c to keep their hands off the user arrays.
 - Exception model: vectors, SRR0/SRR1 per the chapter-5 register-settings
   tables, MSR mutation (EE/PR/FP/FE0/SE/FE1/IT/DT cleared; ME/EP kept),
   `rfi`, `sc`, program (illegal/privileged/trap), FP-unavailable,
-  level-sensitive external interrupt, alignment per §5.4.6 (page-crossing
+  level-sensitive external interrupt, alignment per §3.5.4.6 (page-crossing
   rules under MSR[DT], 256 MB rules otherwise, string/multiple and lwarx
   cases) with the Table 5-13 DSISR encoding.
 - SPR file with the 601 asymmetries: RTC read SPR 4/5 vs write 20/21,
@@ -272,7 +271,7 @@ in memory.c to keep their hands off the user arrays.
   never pass through host FP arithmetic — WASM byte-determinism), FP
   moves/compares/FPSCR ops.
 
-## 4. FPU arithmetic — `ppc_softfp.c`
+### 3.4 FPU arithmetic — `ppc_softfp.c`
 
 The datapath is an **integer-only IEEE 754 kernel** ("software floating
 point"): significand arithmetic, rounding decisions, and every FPSCR
@@ -291,10 +290,10 @@ Shape: `sf_unpack` → exact significand arithmetic (`sf_add`/`sf_mul`/
 `sf_div`/`sf_madd` — the madd family carries the architecture's full
 106-bit fused intermediate, 601UM §2.5.1.1) → `sf_round_pack`, which owns
 denormalization, tininess-before-rounding, the per-mode disabled-overflow
-results, and the ±1536/±192 trap-enabled exponent wraps (§5.4.7.4/5).
+results, and the ±1536/±192 trap-enabled exponent wraps (§3.5.4.7.4/5).
 Alignment uses the Berkeley jamming discipline (≥10 guard bits under the
 round position make the jam bit provably harmless).  The instruction
-surface applies the §5.4.7 action lists: NaN selection frA→frB→frC with
+surface applies the §3.5.4.7 action lists: NaN selection frA→frB→frC with
 high-bit quieting, VE/ZE suppression (frD and FPRF untouched, FR/FI
 cleared), FX only on 0→1 transitions, FEX/VX always derived and never
 writable, and the FEX & MSR[FE0|FE1] program exception delivered
@@ -315,7 +314,7 @@ magnitude-increment reading.
 patterns); its registration is what flips the machine-capabilities `fpu`
 bit for the PDM profiles.
 
-## 5. Implemented with the PDM family
+### 3.5 Implemented with the PDM family
 
 - **RTC/DEC time derivation** (`ppc_bind_time`): RTCU/RTCL/DEC derive from
   `scheduler_cpu_cycles` at exactly 7.8336 MHz-equivalent via the reduced
@@ -337,7 +336,7 @@ bit for the PDM profiles.
   timed guest measurements are only exact in free-running execution — an
   active debugger single-steps and suppresses folding.
 
-## 6. The 604 model
+### 3.6 The 604 model
 
 `CPU_MODEL_PPC604` is a bounded delta over the shared machinery — decoder
 template, softfloat kernel, exception plumbing, sched-if/debug-if, SoA
@@ -450,7 +449,7 @@ precedent).  The deltas, each keyed on `cpu_model`:
   601 no-ops such an SPR, so it prints the number.  `tools/disasm` grows
   `--arch ppc604` (`ppc`/`ppc601` keep the 601 view).
 
-## 7. The 750 model
+### 3.7 The 750 model
 
 `CPU_MODEL_PPC750` (the beige G3, `src/machines/gossamer/`) is the 604
 model plus the 750's implementation registers; `ppc_is_604` is true for it
@@ -478,7 +477,23 @@ NanoKernel re-posts an expired DEC with exactly that pair of writes.
 
 `tests/unit/suites/ppc_750/` pins every item above.
 
-## 8. Verification
+## 4. Object-model / shell surface
+
+- `machine.cpu` is the core, with the `$pc $lr $ctr $cr $msr $xer
+  $r0..$r31` aliases of the main CPU ([cores.md](cores.md)).
+- `machine.cpu.mmu` is the MMU debug node (`translate`, `walk`, `peek`, …;
+  §3.2), and `machine.cpu.fpu` the FP register file (`ppc_fpu.c`).
+
+## 5. Checkpointing
+
+The processor state, the first part of `ppc_t`, is saved whole
+(`CHECKPOINT_PREFIX(ppc_t, wire)`), followed by the external-interrupt
+line's level (`wire.ext_irq`); the rest of the wiring is the build's. The
+derived state (the fetch window, the translation caches, the
+supervisor-translated arrays) is never saved and is rebuilt lazily after a
+load (§2.1).
+
+## 6. Testing
 
 - `tests/unit/suites/ppc_vectors/` — the [powerpc-test](https://github.com/pappadf/powerpc-test)
   smoke tier (`third-party/powerpc-test`) replayed through its own
@@ -488,15 +503,13 @@ NanoKernel re-posts an expired DEC with exactly that pair of writes.
   read set and write set are checked for free — an instruction that
   consults a register it should not, or writes one it should not, fails
   almost surely.  Vectors assert conformance to the powerpc-sail formal
-  model, not to silicon; the eight defects the first replay found here,
-  and the six it found upstream, were adjudicated against the 601UM.
+  model, not to silicon; disagreements are adjudicated against the 601UM.
   The tier replays TWICE: once as the 601 (every file), once as the 604
   with the model-divergent mnemonics filtered (POWER holdovers,
   mfspr/mtspr/mtmsr/rfi, the word-alignment classes, dcbz) — the shared
   ISA must replay bit-identically under both models.
 - `tests/unit/suites/ppc/` — directed semantics tests from the chapter-10
-  RTL, written before the corpus above existed and still the place where a
-  manual-cited rule gets pinned (`test_conformance_regressions` restates
+  RTL, the place where a manual-cited rule gets pinned (`test_conformance_regressions` restates
   every rule the vectors caught).  Executed words are cross-checked against
   the disassembler so encoder typos cannot agree with decoder typos.
   A `test_604_*` matrix covers the model deltas: reset state, the
@@ -526,3 +539,19 @@ NanoKernel re-posts an expired DEC with exactly that pair of writes.
   objdump's simplified-mnemonic aliases and its POWER fallback spellings
   for invalid forms.  objdump accepts some 603+ instructions (`fsel`,
   `tlbld`) under `-m powerpc:601`; this decoder correctly rejects them.
+
+## 7. Known debts
+
+- **IABR and DABR are stored only**: no instruction or data breakpoint is
+  taken.
+- **`g_ppc_fetch` is a process-global alias** of the running core's fetch
+  window (§2.1), kept because working on the window behind the core
+  pointer cost the predecoded loop 2.7–3.9 % on the 604 and 750 bench
+  rows.
+
+## 8. See also
+
+- [cores.md](cores.md): the main-CPU seam and the core contract.
+- [predecode.md](predecode.md): the predecoded executor.
+- [ppc_jit.md](ppc/ppc_jit.md): the translation tier.
+- [memory.md](../memory/memory.md): the SoA arrays the core switches.
