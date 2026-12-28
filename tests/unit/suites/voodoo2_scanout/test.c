@@ -90,6 +90,22 @@ void *object_data(struct object *o) {
     (void)o;
     return NULL;
 }
+
+// The object.h offset getters the class tables point at (never read here)
+value_t obj_field_uint_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
+value_t obj_u32_field_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
 void object_set_category(struct object *o, uint16_t c) {
     (void)o;
     (void)c;

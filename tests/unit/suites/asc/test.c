@@ -267,6 +267,29 @@ value_t val_uint(uint8_t width, uint64_t u) {
     memset(&v, 0, sizeof(v));
     return v;
 }
+
+// The object.h offset getters the class tables point at (never read here)
+value_t obj_bool_field_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
+value_t obj_field_uint_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
+value_t obj_u8_field_get(struct object *self, const member_t *m) {
+    (void)self;
+    (void)m;
+    value_t v;
+    memset(&v, 0, sizeof(v));
+    return v;
+}
 value_t val_bool(bool b) {
     (void)b;
     value_t v;
