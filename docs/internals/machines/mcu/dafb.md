@@ -86,6 +86,22 @@ read PCBR0 back: `$06` ⇒ AC842a, 0 ⇒ AC842) [R]. On the AC842a
   ("Thousands"; written only when entering the FifthVidMode);
 - PCBR1 also latches the acdcPCS clock-select bit (unmodeled).
 
+### 3.4 The monitor's response
+
+The driver pre-corrects each CLUT write with the gamma table the ROM names for
+the sensed monitor. The Quadra 700/900 ROM names **`Page-White Gamma`** for the
+16-inch and the 21-inch RGB: its channels end at 255, 247 and 214, so the DAC's
+white is (255, 247, 214). The Quadra 950's ROM and the MEMC machines' name
+`Mac Std Gamma`, which has one channel and is neutral, for the same two
+monitors. On the boards that set `page_white` (`dafb_set_page_white`: the
+Quadra 700 and 900) the display of those two monitors carries the inverse,
+`crt_response_page_white`
+([crt_response.h](../../../../src/core/peripherals/nubus/crt_response.h)), and the renderer
+and the recorder show neutral grays. The curve is fixed, so another gamma
+chosen in the Monitors control panel changes the picture. `machine.screen.save`
+captures the DAC's bytes, cream included (`display.h`); `recorder.snapshot`
+captures the picture on the monitor.
+
 A monochrome monitor (the catalog's `grays`: the 15" Portrait, the 21"
 two-page) has one video input, wired to blue, and the ROM's driver loads
 its grays into the blue component only. The board marks such a strap
@@ -95,12 +111,15 @@ palette port still reads back the triple. Measured: a Quadra 700 on the
 Portrait at 2 grays drew its desktop in blue before (E2-10's mechanism);
 row `q700-portrait-mono`.
 
+The direct modes go past the CLUT in this model (`clut` is NULL), so they carry
+no correction and get no response.
+
 `DAFB_Test` (`$2C`) carries the chip version in bits 11:9
 (the `version` parameter, `dafb_set_version`): 0 on Q700/Q900, **3 on the Q950 ("DAFB 3")** — the
 driver's 33 MHz path shifts by 9 and compares with DAFB3Vers to decide
 16 bpp is always allowed.
 
-### 3.4 TurboSCSI DRQ readback
+### 3.5 TurboSCSI DRQ readback
 
 DAFB channel control registers expose the 53C96's live DRQ in **bit 9**
 (`dafb_scsi_drq`, a slot the family's connect points at each 53C96's DREQ
@@ -108,7 +127,7 @@ line; channel 0 = internal, channel 1 = the tower's external controller). The fu
 acknowledge timing immediately — see
 [scsi_53c96.md](../../core/peripherals/scsi_53c96.md).
 
-### 3.5 Interrupts and scanout
+### 3.6 Interrupts and scanout
 
 (Reference: [dafb.md](../../../reference/machines/mcu/dafb.md) §3.3–§3.4.)
 

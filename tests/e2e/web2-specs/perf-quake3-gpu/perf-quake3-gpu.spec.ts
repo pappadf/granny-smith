@@ -299,7 +299,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
   await call("machine.scheduler.run", []);
   const instr = async () => num(await ev("machine.scheduler.instr_count"));
   // Wait until the guest has retired n more instructions.  An alert (a
-  // disk write that failed, a hung guest...) is printed on the terminal,
+  // disk write that failed, a renderer that failed...) is printed on the terminal,
   // which keeps only its last lines: save it as soon as the count rises.
   let alerts = 0;
   const waitInstr = async (n: number) => {

@@ -287,9 +287,11 @@ boot ROM's palette fill, which writes index 0 to $200 then six bytes to $210: FF
 boundaries) (*observed*, [6]). Reads are modelled as walking the same component state machine;
 readback support on real silicon is not established (§6).
 
-This page also carries a monochrome convention: on monochrome display profiles the blue
-component is used as the intensity and replicated to all three DAC outputs, matching Macintosh
-monochrome DAC wiring (*inferred — unverified*).
+The reconstruction also carries a monochrome convention: on monochrome display profiles the blue
+component is used as the intensity. The driver side of it is *observed*: with a 15-inch Portrait
+or 21-inch monochrome monitor sensed, the Quadra 700/900 and Quadra 950 drivers load the grays into
+blue and leave red and green at 0 (at 8 bpp). That the monitor takes the blue output, rather than
+the DAC replicating it to all three, is *inferred*.
 
 #### 2.4.2 Pixel depth (PCBR0 bits 4:2 — mask $1C)
 

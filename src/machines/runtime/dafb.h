@@ -94,6 +94,10 @@ void dafb_set_ac842a(dafb_t *dafb, bool ac842a);
 // whose PCBR1 mfg/rev nibble reads non-zero -- the driver's test for a
 // linear 16 bpp CLUT.
 void dafb_set_antelope(dafb_t *dafb, bool antelope);
+// The ROM's video driver pre-corrects the 16" and 21" RGB with Apple's
+// "Page-White Gamma": on those two the display carries the inverse
+// (crt_response.h).  Set at construction, after the monitor.
+void dafb_set_page_white(dafb_t *dafb, bool page_white);
 
 // TurboSCSI DRQ observation: channel `chan` (0/1) control register reads
 // present the controller's live DRQ in bit 9.  The slot for that
@@ -129,6 +133,7 @@ typedef struct dafb_video {
     uint8_t version; // DAFB_Test bits 11:9 (3 on the Quadra 950's DAFB 3)
     bool ac842a; // AC842a-compatible RAMDAC (PCBR1, x555 16-bit mode)
     bool antelope; // the Antelope CLUT/DAC: PCBR1's mfg/rev nibble reads non-zero
+    bool page_white; // the ROM's driver corrects the 16" and 21" RGB with "Page-White Gamma"
 } dafb_video_t;
 
 // The display object's parameters: the board's DAFB and the monitor
