@@ -207,26 +207,29 @@ bool amic_enet_rx_step(amic_enet_t *e, uint32_t window) {
 // Transmit
 // ============================================================
 
-// The loaded set the engine serves next, or -1
+// What tx_set answers when no set is loaded (or the channel is stopped)
+#define TX_SET_NONE (-1)
+
+// The loaded set the engine serves next, or TX_SET_NONE
 static int tx_set(const amic_enet_regs_t *r) {
     if (!(r->tx_ctrl & AMIC_ENET_RUN))
-        return -1;
+        return TX_SET_NONE;
     for (int i = 0; i < 2; i++) {
         int s = (r->tx_next + i) & 1;
         if (r->tx_count[s])
             return s;
     }
-    return -1;
+    return TX_SET_NONE;
 }
 
 bool amic_enet_tx_wanted(const amic_enet_t *e) {
-    return tx_set(e->r) >= 0 && mace_tx_ready(e->mace);
+    return tx_set(e->r) != TX_SET_NONE && mace_tx_ready(e->mace);
 }
 
 bool amic_enet_tx_step(amic_enet_t *e, uint32_t window) {
     amic_enet_regs_t *r = e->r;
     int s = tx_set(r);
-    if (s < 0 || !mace_tx_ready(e->mace))
+    if (s == TX_SET_NONE || !mace_tx_ready(e->mace))
         return false;
     uint32_t n = r->tx_count[s];
     // The set's buffer is 2 KB; a longer count wraps into nothing useful
