@@ -62,6 +62,10 @@ typedef struct cpu_debug_if {
     uint32_t (*translate_code)(void *ctx, uint32_t logical, bool *ok);
     // True in supervisor state: which MMU context a debugger read uses.
     bool (*is_supervisor)(void *ctx);
+    // Sprint slots the instruction in flight has yet to take off the burndown
+    // when it accesses memory: 0 on a core that counts an instruction off as
+    // it fetches it (68K), 1 on one that does as it retires it (PPC).
+    uint32_t in_flight_slots;
 } cpu_debug_if_t;
 
 // The frame contract every CPU-like object shares: `debug.frame`,
@@ -152,20 +156,20 @@ int debugger_disasm(char *buf, size_t buf_size, uint32_t addr);
 int debug_break_and_trace(void);
 
 // Note the PC the next instruction starts at (run entry, interrupt entry),
-// for the breakpoint resume skip (see debug.c).
-void debug_note_pc(void);
+// for the breakpoint resume skip (see debug.c).  `ran`: the instruction the
+// last probe saw has completed, and no probe followed it.
+void debug_note_pc(bool ran);
 
 // The operator wrote the PC (object setter, debugger redirect): drops a
 // breakpoint resume skip armed for another address (see debug.c).
 void debug_pc_written(uint32_t pc);
 
-// True when the scheduler must single-step and probe after every
-// instruction (an enabled breakpoint, a PC logpoint, ...; see debug.c).
-// Disabled entries, and on 68K memory logpoints and watchpoints, need no
-// probe: those run in full-length sprints.
+// True when every instruction must be probed (an enabled breakpoint, a PC
+// logpoint, ...; see debug.c).  Disabled entries, memory logpoints and
+// watchpoints need no probe: with only those the CPU runs unprobed sprints.
 bool debug_active(debug_t *debug);
 
-// After a sprint run without probes: true, once, when a watchpoint fired in
+// After a sprint without probes: true, once, when a watchpoint fired in
 // it (the hook already ended the sprint after the accessing instruction).
 bool debug_take_watch_hit(debug_t *debug);
 

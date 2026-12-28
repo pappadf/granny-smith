@@ -62,8 +62,9 @@ protocol surface to model; the protocol *is* "execute my program".
 
 ### 2.1 The main-CPU seam
 
-The scheduler holds a four-entry `sched_cpu_if_t`
-(`ctx`/`run_sprint`/`is_stopped`/`poll_interrupt`) instead of a
+The scheduler holds a `sched_cpu_if_t`
+(`ctx`/`run_sprint`/`is_stopped`/`poll_interrupt`, and `run_sprint_probed`
+on the PowerPC: `scheduler.md` §3.4.5) instead of a
 `struct cpu *`; `cpu_sched_if()` in cpu.c is the 68K adapter.  One
 indirect call per sprint.  This is the seam the PowerPC core
 (`ppc_sched_if`, [ppc.md](ppc.md)) plugs into without touching the

@@ -126,15 +126,29 @@ void host_pacing_set_max_speed(host_pacing_t *p, double multiplier);
 struct scheduler;
 typedef struct scheduler scheduler_t;
 
-// What the scheduler needs from "the main CPU" — the four-entry seam that
-// lets a future main-CPU architecture replace the 68K without touching the
-// scheduler.  The CPU attaches it (scheduler_attach_cpu), which copies it;
-// the ctx is detached before the core is freed.
+// How a probed sprint ended (sched_cpu_if_t.run_sprint_probed), which tells the
+// scheduler what is left to do about the instruction at the PC.
+typedef enum {
+    SCHED_PROBE_DUE, // not probed yet: the scheduler probes it once the due events have fired
+    SCHED_PROBE_DONE, // probed already, and the machine runs on
+    SCHED_PROBE_STOP, // probed already, and a breakpoint stops the machine there
+} sched_probe_t;
+
+// What the scheduler needs from "the main CPU" — the seam that lets a future
+// main-CPU architecture replace the 68K without touching the scheduler.  The
+// CPU attaches it (scheduler_attach_cpu), which copies it; the ctx is detached
+// before the core is freed.
 typedef struct sched_cpu_if {
     void *ctx; // the core instance
     void (*run_sprint)(void *ctx, uint32_t *instructions); // burn-down sprint
     bool (*is_stopped)(void *ctx); // halted awaiting an interrupt
     void (*poll_interrupt)(void *ctx); // service a now-eligible interrupt
+    // The sprint while the debugger needs a probe before every instruction
+    // (debug_active): the same sprint as run_sprint, slot for slot, with the
+    // probe run inside it.  NULL for a core whose sprints may be cut to one
+    // instruction without changing what the guest does; the scheduler then
+    // cuts them and probes in between.
+    sched_probe_t (*run_sprint_probed)(void *ctx, uint32_t *instructions);
 } sched_cpu_if_t;
 
 // The 68K adapter for the seam (implemented in cpu.c).
@@ -147,8 +161,8 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 // its event types (the PowerPC decrementer).
 struct scheduler *scheduler_init(struct object *node);
 
-// The main CPU the scheduler runs: `cpu` is copied, and every entry must be
-// non-NULL; NULL detaches it (the core is being destroyed).  Nothing runs
+// The main CPU the scheduler runs: `cpu` is copied, and every entry but
+// run_sprint_probed must be non-NULL; NULL detaches it (the core is being destroyed).  Nothing runs
 // before a CPU is attached.
 void scheduler_attach_cpu(struct scheduler *s, const sched_cpu_if_t *cpu);
 
@@ -567,6 +581,16 @@ static inline void memory_end_sprint(uint32_t *instructions) {
     if (instructions) {
         g_sprint_io.unrun_slots += *instructions;
         *instructions = 0;
+    }
+}
+
+// End the running sprint once the instruction in flight has completed, from
+// inside it.  `in_flight` is how many slots that instruction has yet to take
+// off the burndown (cpu_debug_if_t.in_flight_slots).
+static inline void memory_end_sprint_after(uint32_t *instructions, uint32_t in_flight) {
+    if (instructions && *instructions > in_flight) {
+        g_sprint_io.unrun_slots += *instructions - in_flight;
+        *instructions = in_flight;
     }
 }
 

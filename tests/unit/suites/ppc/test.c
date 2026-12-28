@@ -24,6 +24,7 @@
 #include "ppc_disasm.h"
 #include "ppc_softfp.h" // PPC_FPSCR_* bit names
 #include "predecode.h"
+#include "scheduler.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -357,6 +358,140 @@ static void test_mutual_branch_fold_terminates(void) {
     ppc_run(P, &budget);
     CHECK_EQ(budget, 0u); // ppc_run zeroes the budget on exit
     CHECK(P->pc == 0x2000u || P->pc == 0x2004u); // still inside the pair
+}
+
+// === Probed sprints (ppc_run_probed) ===
+
+// Every PC the debugger's probe saw, and the one it stops at (1: none)
+#define PROBE_LOG_MAX 4096
+extern int (*stub_debug_probe)(void); // stub_debugger.c
+static uint32_t s_probed[PROBE_LOG_MAX];
+static uint32_t s_nprobed, s_probe_stop_pc;
+static uint32_t s_probe_steps[8]; // times the instruction at $2000 + 4n was probed
+
+static int log_probe(void) {
+    if (s_nprobed < PROBE_LOG_MAX)
+        s_probed[s_nprobed++] = P->pc;
+    if (P->pc - 0x2000u < sizeof(s_probe_steps))
+        s_probe_steps[(P->pc - 0x2000u) / 4]++;
+    return P->pc == s_probe_stop_pc;
+}
+
+// A probed run from the current state, with the probe log cleared
+static sched_probe_t run_probed(uint32_t slots, uint32_t stop_pc) {
+    s_nprobed = 0;
+    s_probe_stop_pc = stop_pc;
+    memset(s_probe_steps, 0, sizeof(s_probe_steps));
+    stub_debug_probe = log_probe;
+    g_sprint_io.unrun_slots = 0;
+    sched_probe_t probe = ppc_run_probed(P, &slots, P->pc);
+    stub_debug_probe = NULL;
+    CHECK_EQ(slots, 0u);
+    return probe;
+}
+
+// A loop that folds two branches an iteration, one of them taken over an
+// instruction that never runs:
+//   $2000  addi r3,r3,1
+//   $2004  b    $200C        (folds)
+//   $2008  addi r4,r4,1      (never)
+//   $200C  addi r5,r5,1
+//   $2010  bdnz $2000        (folds)
+//   $2014  addi r6,r6,1
+//   $2018  b    $2018        (a branch to itself keeps its slot)
+static void load_fold_loop(uint32_t ctr) {
+    memory_write_uint32(0x2000, e_d(14, 3, 3, 1));
+    memory_write_uint32(0x2004, e_bc(20, 0, 8, 0, 0));
+    memory_write_uint32(0x2008, e_d(14, 4, 4, 1));
+    memory_write_uint32(0x200C, e_d(14, 5, 5, 1));
+    memory_write_uint32(0x2010, e_bc(16, 0, -16, 0, 0));
+    memory_write_uint32(0x2014, e_d(14, 6, 6, 1));
+    memory_write_uint32(0x2018, e_bc(20, 0, 0, 0, 0));
+    P->ctr = ctr;
+    P->pc = 0x2000;
+}
+
+// The debugger's probes leave the guest on the timeline it runs without
+// them: the same slots end at the same instruction with the same registers,
+// for every length of sprint, while every instruction is probed once --
+// folded branches, their targets, and the ones after a branch not taken.
+static void test_probed_sprint(void) {
+    for (uint32_t slots = 1; slots <= 40; slots++) {
+        fresh();
+        load_fold_loop(10);
+        uint32_t budget = slots;
+        ppc_run(P, &budget);
+        uint32_t pc = P->pc, ctr = P->ctr, r3 = P->gpr[3], r5 = P->gpr[5], r6 = P->gpr[6];
+
+        fresh();
+        load_fold_loop(10);
+        CHECK_EQ(run_probed(slots, 1), SCHED_PROBE_DUE); // the last probe is the scheduler's
+        CHECK_EQ(P->pc, pc);
+        CHECK_EQ(P->ctr, ctr);
+        CHECK_EQ(P->gpr[3], r3);
+        CHECK_EQ(P->gpr[4], 0u);
+        CHECK_EQ(P->gpr[5], r5);
+        CHECK_EQ(P->gpr[6], r6);
+    }
+    // 20 slots: nine iterations of two, then the addi and the b, which on the
+    // last slot does not fold.  The first instruction was probed before the
+    // sprint, and the one it ends at is probed after it.
+    fresh();
+    load_fold_loop(10);
+    run_probed(20, 1);
+    CHECK_EQ(P->pc, 0x200Cu);
+    CHECK_EQ(s_probe_steps[0], 9u);
+    CHECK_EQ(s_probe_steps[1], 10u); // the folded branch
+    CHECK_EQ(s_probe_steps[2], 0u); // jumped over
+    CHECK_EQ(s_probe_steps[3], 9u); // its target
+    CHECK_EQ(s_probe_steps[4], 9u); // the folded bdnz
+
+    // A stop on a folded branch, and on a branch's target: before the
+    // instruction there, with the rest of the sprint given back
+    static const struct {
+        uint32_t stop, r5, unrun;
+    } stops[] = {
+        {0x2004, 0, 19},
+        {0x200C, 0, 19},
+        {0x2010, 1, 18},
+    };
+    for (unsigned i = 0; i < sizeof(stops) / sizeof(stops[0]); i++) {
+        fresh();
+        load_fold_loop(10);
+        CHECK_EQ(run_probed(20, stops[i].stop), SCHED_PROBE_STOP);
+        CHECK_EQ(P->pc, stops[i].stop);
+        CHECK_EQ(P->gpr[3], 1u);
+        CHECK_EQ(P->gpr[5], stops[i].r5);
+        CHECK_EQ(g_sprint_io.unrun_slots, stops[i].unrun);
+    }
+    g_sprint_io.unrun_slots = 0;
+
+    // An interrupt at the sprint's entry: the handler's first instruction is
+    // probed before it runs
+    fresh();
+    load_fold_loop(10);
+    memory_write_uint32(0x500, 0x60000000u); // nop
+    P->msr |= PPC_MSR_EE;
+    P->dec_pending = 0;
+    ppc_set_ext_irq(P, true);
+    CHECK_EQ(run_probed(4, 0x500), SCHED_PROBE_STOP);
+    CHECK_EQ(P->pc, 0x500u);
+    CHECK_EQ(P->srr0, 0x2000u);
+    CHECK_EQ(s_nprobed, 1u);
+    ppc_set_ext_irq(P, false);
+
+    // A fetch fault runs no instruction, and its handler is probed too
+    fresh();
+    memory_write_uint32(0x400, 0x60000000u); // nop
+    P->msr |= PPC_MSR_IT;
+    ppc_update_active_maps(P);
+    ppc_context_sync(P); // no BAT maps $2000
+    P->pc = 0x2000;
+    CHECK_EQ(run_probed(4, 0x400), SCHED_PROBE_STOP);
+    CHECK_EQ(P->pc, 0x400u);
+    CHECK_EQ(g_sprint_io.unrun_slots, 4u);
+    g_sprint_io.unrun_slots = 0;
+    fresh();
 }
 
 // POWER holdovers against their 601UM RTL
@@ -2119,6 +2254,7 @@ int main(void) {
     test_rotates();
     test_mul_div();
     test_mutual_branch_fold_terminates();
+    test_probed_sprint();
     test_power_arith();
     test_power_masks_shifts();
     test_branches();
