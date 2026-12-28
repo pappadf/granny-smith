@@ -705,10 +705,8 @@ static void lisa_profile_update_lines(lisa_state_t *ls) {
 //
 // lisa.md §11.3 documents the COPS byte as `d rrr nnnn` with d=1 down / d=0
 // up, and the boot ROM's ReadKey does `TST.B D0 / BPL.S ReadKey` to SKIP up
-// transitions -- which only makes sense because they arrive.  Until
-// 2026-09-21 the up leg was a no-op and only a raw wire byte was accepted, so
-// `keyboard.press("return")` failed with "unknown key" and no chord could
-// hold a modifier.
+// transitions -- which only makes sense because they arrive.  So the up leg
+// sends one, and a chord can hold a modifier.
 static int cops_input_key(void *self, int adb_code, bool down) {
     uint8_t code = lisa_keycode_for_adb(adb_code);
     if (code == LISA_NO_KEY)
@@ -745,9 +743,8 @@ static int cops_input_mouse_button(void *self, bool down, const char *mode) {
 }
 
 // The COPS takes the host's keys and mouse itself (host_input_ops_t).  No
-// key_queue_bytes of its own: keyboard.type takes the default budget.  It
-// used to be 24 bytes (11 unshifted characters), sized as if a whole line
-// landed in the 32-byte COPS response FIFO at once.  It does not:
+// key_queue_bytes of its own: keyboard.type takes the default budget.  A
+// line does not land in the 32-byte COPS response FIFO at once:
 // keyboard.type paces transitions 4 ms apart (host_input.c), and the OS
 // drains each byte within ~100 us of its arrival, so the FIFO only ever holds
 // what the guest has not yet read -- a 20-character mixed-case file name (60
@@ -1128,7 +1125,7 @@ static config_t *lisa_hd_cfg(struct object *self) {
 static DEF_METHOD(lisa_hd_insert) {
     config_t *cfg = lisa_hd_cfg(self);
     lisa_state_t *ls = cfg ? lisa_st(cfg) : NULL;
-    // Read by kind: `path` now has a VK_NONE default so that
+    // Read by kind: `path` has a VK_NONE default so that
     // `hd.insert(writable=false)` -- a blank in-memory disk, mounted
     // read-only -- is expressible at all.
     const char *path = (argc >= 1 && argv[0].kind == VK_STRING) ? argv[0].s : NULL; // NULL = blank in-memory disk

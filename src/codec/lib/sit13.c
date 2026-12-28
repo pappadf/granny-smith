@@ -191,7 +191,7 @@ static int m13_huff_decode(const codec_htree_t *pool, int root, codec_in_t *in) 
     return codec_htree_sym(pool, cur);
 }
 
-// Fixed 37-symbol meta-Huffman code used to encode dynamic tree lengths.
+// Fixed 37-symbol meta-Huffman code that encodes dynamic tree lengths.
 // stuffit-method13.md § 6.2 "The Meta-Code".
 #define M13_META_SIZE 37
 

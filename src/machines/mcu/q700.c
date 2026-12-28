@@ -98,7 +98,7 @@ static const mcu_board_desc_t q700_board_desc = {
 
 static const mcu_board_t q700_board = {
     .desc = &q700_board_desc,
-    .via1_pa = quadra040_via1_pa, // VIA1's SR: ADB reads it itself (BUG-004, glue.h)
+    .via1_pa = quadra040_via1_pa, // VIA1's SR: ADB reads it itself (glue.h)
     .via1_pb = quadra040_via1_pb,
     .wire = q700_wire,
 };

@@ -154,14 +154,10 @@ static void entry_list_free(sit_entry_list_t *list) {
 // starting at archive offset `off` (stuffit.md § 4.5, § 5.5).  Check both extents
 // as offsets, wrap-safe, and return where the data fork starts.
 //
-// This used to form `data_ptr = rsrc_ptr + rclen` from an unvalidated 32-bit
-// length and then test `(data_ptr - blob) + dlen > blob_len`.  On a 64-bit
-// host a huge resource length pushes that far past the end and the test
-// rejects it -- by accident.  On wasm32 the pointer wraps back inside the
-// buffer, the test passes, and the resource fork is decoded with a ~4 GiB
-// length: a dropped .sit trapped the shipping build with "memory access out
-// of bounds".  The resource fork's own extent was never
-// checked at all; only its end, as the data fork's start.
+// Offsets, not pointers: `rsrc_ptr + rclen` from an unvalidated 32-bit length
+// wraps back inside the buffer on wasm32, so a pointer test passes and the
+// resource fork would be decoded with a ~4 GiB length.  Both extents are
+// checked, the resource fork's own included.
 static bool sit_forks_fit(uint64_t off, uint32_t rsrc_len, uint32_t data_len, uint64_t total, uint64_t *data_off) {
     if (off > total || rsrc_len > total - off)
         return false;

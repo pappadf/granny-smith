@@ -78,7 +78,7 @@
 static void em_assertion_callback(const char *kind, const char *expr, const char *file, int line, const char *func);
 
 // The always-present AppleShare volume.  The path literal lives here, in the
-// platform layer, because core never fabricates or interprets a path (PR #69);
+// platform layer, because core never fabricates or interprets a path;
 // the AppleTalk network publishes it once, at startup
 // (system_set_default_share), for every machine that plugs in.
 // Under OPFS the directory — and the AppleDouble sidecars the AFP server
@@ -132,9 +132,8 @@ static EM_BOOL key_down_cb(int, const EmscriptenKeyboardEvent *, void *);
 static EM_BOOL key_up_cb(int, const EmscriptenKeyboardEvent *, void *);
 
 // Pointer-lock deltas, on every machine through the machine's relative
-// operation (the Mac's hardware deltas, the Lisa's COPS reports).  This used
-// to call the Mac-only system_mouse_update and special-case the Lisa by model
-// id.
+// operation (the Mac's hardware deltas, the Lisa's COPS reports), with no
+// special case by model id.
 static void emulator_mouse_move(int dx, int dy) {
     if (!pointer_locked || (!dx && !dy))
         return;
@@ -204,10 +203,9 @@ static EM_BOOL mouse_move_cb(int type, const EmscriptenMouseEvent *e, void *ud) 
 // Keyboard: one path for every machine
 // ============================================================================
 //
-// DOM code -> ADB raw keycode (host_keys.c) -> the machine's keyboard.  There
-// used to be a second table, DOM -> Lisa COPS bytes, chosen by model id, and
-// only that path kept a held-key set, so a Mac whose key-up the browser kept
-// (an accelerator, a focus change) was left with the key down.
+// DOM code -> ADB raw keycode (host_keys.c) -> the machine's keyboard, with
+// one held-key set, so a key-up the browser keeps (an accelerator, a focus
+// change) does not leave a key down on any machine.
 
 // Key down callback
 static EM_BOOL key_down_cb(int type, const EmscriptenKeyboardEvent *e, void *ud) {
@@ -371,8 +369,7 @@ static void perf_window_stats(const double *samples, int n, double *max_out, dou
 //
 // With -sPROXY_TO_PTHREAD, main() and the main loop run on a worker pthread
 // that owns every piece of emulator state.  An exported function called from
-// the page would run on the browser main thread, racing that pthread (this
-// went wrong once: a regression, 2026-05-02, told in web.md).  So JS -> C
+// the page would run on the browser main thread, racing that pthread.  So JS -> C
 // goes only through the mailbox below: the page writes a request record and
 // wakes the worker, whose shell_poll() (from em_main_tick, and the idle wait
 // on a stopped machine) drains the ring and writes each result into the
@@ -506,7 +503,7 @@ static void em_main_tick(void) {
 
     // Calculate performance metrics every PERF_UPDATE_INTERVAL ticks and
     // push them to the UI (MIPS from instr_count deltas —
-    // without this, nothing in web2 would reveal a throughput regression).
+    // without this, nothing in web2 would reveal a throughput drop).
     if (tick_counter % PERF_UPDATE_INTERVAL == 0) {
         double current_time = emscripten_get_now();
         uint64_t instr_now = cpu_instr_count();
@@ -644,7 +641,7 @@ static void em_main_tick(void) {
 
     // The run state and the floppy drives are the core's to announce now
     // (mode_started / mode_ended from the scheduler, floppy from the
-    // controller): nothing is diffed here any more.
+    // controller): nothing is diffed here.
 
     // The HD / FD / CD activity lights (a drive_activity event) on a
     // state edge only: the counters are sampled here, once per tick, and
@@ -1179,8 +1176,8 @@ int main(void) {
     if (!s_storage_persistent) {
         // No OPFS (a private window, storage blocked): /opfs on memory, so
         // the page still works, but nothing it writes survives a reload.  The
-        // page reads files.persistent and says so for as long as it is open:
-        // empty folders here used to look like every stored file was lost.
+        // page reads files.persistent and says so for as long as it is open,
+        // so empty folders do not look like every stored file was lost.
         fprintf(stderr, "OPFS unavailable: /opfs is memory-backed, nothing will persist\n");
         backend_t fallback = wasmfs_create_memory_backend();
         if (!fallback || wasmfs_create_directory("/opfs", 0777, fallback) != 0)
@@ -1225,8 +1222,7 @@ int main(void) {
 
     // The page passes no command line: a machine is made by machine.boot and
     // the pacing is scheduler.mode, both over the bridge like everything
-    // else.  (--model and --speed used to be parsed here; nothing passed
-    // them, and ?speed= documented as reaching --speed never did.)
+    // else.
     // A core that did not come up must not open the mailbox: abort, which
     // the page reports as a dead core (Module.onAbort).
     if (core_init() != 0) {

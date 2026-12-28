@@ -292,9 +292,9 @@ static void control_vbl_sync(tnt_control_t *c) {
 // Control's own vertical retrace, and NOT the Macintosh 60.15 Hz tick.
 //
 // Worth saying explicitly because the two look like the same number badly
-// typed.  tnt_vbl() (the frame tick) feeds VIA1 CA1 once per scheduler frame-unit --
-// that is MAC_VBL_PERIOD, 60.15 Hz, and it is what paces Ticks, the Time
-// Manager and cursor blink (tnt.md "the 60.15 Hz reference into VIA1 CA1").
+// typed.  The frame tick (tnt_tick is the family's share of it) pulses VIA1
+// CA1 once per scheduler frame-unit -- that is MAC_VBL_PERIOD, 60.15 Hz, and
+// it is what paces Ticks, the Time Manager and cursor blink (tnt/tnt.md §1).
 // This event is a different wire: Grand Central interrupt 26, the retrace the
 // ndrv spin-polls during a mode-set.  Changing this 60 to 60.15 would conflate
 // the monitor with the machine clock.

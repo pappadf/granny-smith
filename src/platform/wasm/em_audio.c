@@ -21,11 +21,10 @@
 // with -pthread the wasm heap is a SharedArrayBuffer whose static addresses
 // never move (shared WebAssembly.Memory grows in place, it never replaces
 // the buffer), so the worklet consumes frames directly from a C-side ring
-// via Atomics.  platform_audio_push used to be a synchronous worker→main
-// round trip (~348/s during playback) doing a heap copy, a silence scan and
-// a transfer postMessage — recurring stalls of the emulation thread whose
-// jitter fed the governor's audio back-off.  It is now a local memcpy plus
-// two atomic stores, and the governor's ring-fill query is an atomic load.
+// via Atomics.  platform_audio_push is a local memcpy plus two atomic stores,
+// and the governor's ring-fill query is an atomic load: a synchronous
+// worker→main round trip per push (~348/s during playback) would stall the
+// emulation thread, and its jitter would feed the governor's audio back-off.
 
 // ============================================================================
 // Includes
@@ -63,9 +62,7 @@
 // both free-running.  A full ring is the consumer's to notice -- the producer
 // just keeps writing, and the worklet resyncs when it finds more than a
 // ring's worth outstanding.  A new stream is REQUESTED (reset_gen) and the
-// worklet carries it out.  read_idx used to have five writers: the worklet's
-// publish, its start-gate re-arm and depth trim, a rate-change message, and
-// the producer's overflow CAS and stream reset.
+// worklet carries it out, so read_idx has one writer.
 typedef struct audio_ring {
     uint32_t magic, version;
     uint32_t data_off, frames;
@@ -147,9 +144,8 @@ EM_JS(void, audio_init_js, (int fresh), {
     ga.ctx = ga.ctx || new self.AudioContext();
 
     // Autoplay policy: a suspended AudioContext may only resume from a user
-    // gesture.  The data path no longer touches the main thread (SAB ring),
-    // so the old per-push resume nudge is gone — hook input gestures once
-    // instead (resume() on a running context is a no-op).
+    // gesture.  The data path does not touch the main thread (SAB ring), so
+    // hook input gestures once (resume() on a running context is a no-op).
     var resumeOnGesture = function() {
         try {
             if (ga.ctx.state === 'suspended')
@@ -167,8 +163,7 @@ EM_JS(void, audio_init_js, (int fresh), {
     // logic, audioRing.ts, is unit-tested there), bundled by the page and
     // handed over as Module.gsAudioWorkletUrl.  It consumes int16 frames
     // straight from the ring in the wasm heap (a SharedArrayBuffer), reading
-    // the layout from the ring's control block.  It used to be a JS string
-    // in this file, where nothing could test it.
+    // the layout from the ring's control block.
     ga.nextOwner = ga.nextOwner || 0; // kept across a hot reload: owner ids never repeat
 
     // (Re)creates the worklet node for the pending stream parameters
@@ -353,8 +348,8 @@ void platform_audio_push(const int16_t *frames, int nframes) {
     if (n > mask)
         return; // nonsensical push (larger than the ring)
 
-    // Silence detection (all samples equal — any DC level counts); this scan
-    // used to run on the main thread inside the push proxy.
+    // Silence detection (all samples equal — any DC level counts), here on
+    // the worker rather than on the main thread.
     int total = nframes * ch;
     bool silent = true;
     for (int k = 1; k < total; k++) {

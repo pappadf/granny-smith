@@ -347,14 +347,11 @@ static void civic_update_display(av_civic_t *cv) {
     if (stride < width * bpp / 8u)
         stride = width * bpp / 8u;
     // BaseAddr is NINE slots wide -- the declaration says so, and the write
-    // path decodes nine of them (`slot < SLOT_BASEADDR + 9`).  The `& 0xFFu`
-    // that used to be here threw bit 8 away, capping the scan base at
-    // 255 << 5 = 8,160 instead of 511 << 5 = 16,352, so a driver that
-    // double-buffers by flipping the high bit scanned the wrong half
-    // The width and the mask could not both be right.
-    //
-    // Dropping it is safe because the descriptor is decided against the store
-    // below rather than assumed to fit.
+    // path decodes nine of them (`slot < SLOT_BASEADDR + 9`).  No `& 0xFFu`:
+    // bit 8 takes the scan base to 511 << 5 = 16,352, and a driver that
+    // double-buffers by flipping the high bit needs it.  The full width is
+    // safe because the descriptor is decided against the store below rather
+    // than assumed to fit.
     uint32_t base = civic_get(cv, SLOT_BASEADDR, 9) << 5;
 
     display_t *d = &cv->display;

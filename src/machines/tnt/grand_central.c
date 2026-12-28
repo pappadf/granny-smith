@@ -726,9 +726,8 @@ static void tnt_scsi0_port_init(tnt_gc_t *gc) {
 // machine.restart (the power switch) and machine.reset never destroy the
 // machine, so the part is simply never touched.  A new machine
 // (machine.boot) gets a new part; nothing carries a store
-// across a teardown.  That rule is the fix for #112: the store used to ride
-// a process-lifetime holder across every teardown, and a run stopped part-
-// way through Open Firmware's format of a blank store left it torn.
+// across a teardown, so a run stopped part-way through Open Firmware's format
+// of a blank store cannot leave a torn store behind for the next one.
 //
 // A new Macintosh board's part is not blank: it holds the store its own
 // firmware formats (of_nvram.h) -- a valid Open Firmware partition and the

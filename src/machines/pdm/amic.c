@@ -1112,7 +1112,7 @@ static void amic_diag_write(void *owner, uint32_t win_off, uint32_t addr, uint8_
 // THE CORPUS SAYS OTHERWISE, and it was measured: these windows are live
 // traffic, not dead decode -- the EPROM read once and MACE read 10 times and
 // written 40 times per suite-pdm run.  Floating them high passes suite-pdm but
-// breaks mklinux-boot's pm7100 row, which no longer reaches the login screen:
+// breaks mklinux-boot's pm7100 row, which then does not reach the login screen:
 // MkLinux probes for Ethernet here and an all-ones ID PROM is a different
 // answer from an empty one.  So they read 0, deliberately, until better
 // evidence about the PDM address map says otherwise.

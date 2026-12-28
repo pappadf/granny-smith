@@ -839,8 +839,8 @@ static void compact_connect(struct object *self, config_t *cfg) {
     // The RTC's data line rides VIA PB0, its 1 Hz output CA2
     machine_connect_rtc_via1(st->rtc, st->via1);
     // The BBU boards connect nothing to the shift register's output: adb.c
-    // reads the shift register itself at each port-B ST transition (glue.h,
-    // BUG-004).  The PAL boards' keyboard is on both ends of it; the mouse's
+    // reads the shift register itself at each port-B ST transition
+    // (glue.h).  The PAL boards' keyboard is on both ends of it; the mouse's
     // X1/Y1 are the SCC's DCD inputs, X2/Y2 and the button VIA PB4/PB5/PB3.
     if (board->bbu)
         machine_connect_adb_via1(st->adb, st->via1);
@@ -1108,7 +1108,7 @@ static const compact_board_t compact_board_classic = {
 // --- Shared configuration tables ---------------------------------------------
 
 // The SIMM machines (Plus, SE) and the Classic's on-board 1 MB plus its
-// expansion card: 1, 2, 2.5 and 4 MB -- 2.5 MB historically valid on all.
+// expansion card: 1, 2, 2.5 and 4 MB -- 2.5 MB valid on all.
 static const uint32_t compact_ram_options_simm_kb[] = {1024, 2048, 2560, 4096, 0};
 
 // The compact SCSI port: no internal bay on the Plus (its one SCSI bus is the

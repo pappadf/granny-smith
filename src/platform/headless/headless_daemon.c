@@ -330,11 +330,10 @@ void daemon_watch_statement(uint32_t client, bool running) {
 // Serving a client
 // ============================================================================
 //
-// The daemon used to guess where a request ended BEFORE running anything --
-// read until a newline plus 1 ms of silence, then run the lot -- and every
-// one of its defects was that guess: a 2 KB cap, a fragment dispatched
-// half-read, a second send lost, a block silently dropped.  Now it feeds the
-// statement assembler (headless.h) line by line.
+// The daemon does not guess where a request ends (a newline plus a moment of
+// silence, say), which would cap its size, dispatch fragments half-read and
+// lose a second send.  It feeds the statement assembler (headless.h) line by
+// line.
 
 // Run one complete daemon statement, pump the run it starts, and report the
 // PC as a status line.  The statement's own outcome reaches the client as

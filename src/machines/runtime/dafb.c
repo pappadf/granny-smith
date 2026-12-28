@@ -629,17 +629,16 @@ static void dafb_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Merge `n` big-endian byte lanes into the register file, then run the write
 // side effects ONCE PER REGISTER.
 //
-// dafb_write16 used to be two dafb_write8 calls, and each of those ran
-// log_touch + reg_write_effects on a PARTIALLY ASSEMBLED register.
-// reg_write_effects is not idempotent, so that was not merely noisy:
+// A word write is not two byte writes: running log_touch + reg_write_effects
+// per byte would run them on a PARTIALLY ASSEMBLED register, and
+// reg_write_effects is not idempotent:
 //
 //   - ac842_write(AC842_DATA) does `dac_phase++` unconditionally, so one guest
-//     word write to the CLUT data port consumed TWO palette components -- and
-//     the first of them was the register's stale low byte, because the effect
-//     runs on the longword and only the second call has the real value in it
-//   - dp8531_commit fires on `creg == 15`, so it committed once on a
+//     word write to the CLUT data port would consume TWO palette components,
+//     the first of them the register's stale low byte
+//   - dp8531_commit fires on `creg == 15`, so it would commit on a
 //     half-assembled clock-register set
-//   - reconfigure ran twice, the first time on a half-written mode
+//   - reconfigure would run twice, the first time on a half-written mode
 //
 // Byte lanes that fall in DIFFERENT registers still get one effects call each,
 // which is right -- that is two registers being written, not one written
@@ -688,12 +687,11 @@ static const memory_interface_t dafb_reg_iface = {
 // period, so a capture taken before the ROM's first mode set shows a sane
 // blank raster, plus the identity CLUT ramp the DAC powers up with.
 //
-// Shared by construction and /RESET.  dafb_reset used to zero the register
-// file and stop -- leaving dafb->display holding the PRE-RESET width, height,
-// stride, format and bits, and the CLUT at whatever the guest had programmed.
-// Worse, with regs zeroed the next reconfigure() bails at its mid-mode-set
-// guard (`hfp <= hal`), so the stale mode persisted indefinitely rather than
-// being re-derived.
+// Shared by construction and /RESET.  Zeroing the register file alone would
+// leave dafb->display holding the PRE-RESET width, height, stride, format and
+// bits, and the CLUT at whatever the guest had programmed -- and with regs
+// zeroed the next reconfigure() bails at its mid-mode-set guard (`hfp <=
+// hal`), so the stale mode would persist rather than being re-derived.
 //
 // `cold` follows the same rule as the NuBus cards' set_poweron_defaults: VRAM
 // keeps the previous frame across a warm /RESET, so only a cold build blanks

@@ -356,15 +356,12 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     bool running = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI) >= 0;
     if (scsi_53c96_dma_pump(st->scsi96, &av_scsi_sink, st))
         running = true; // a pass that did work is asked again next tick
-    // Re-arm only while there is something to pump.
-    //
-    // This used to re-arm unconditionally, from av_construct onward, for the life
-    // of the machine.  The cost is not the wake-ups: scheduler.md S1.2 gives
-    // the sprint length as min(remaining_budget, cycles_to_next_event), so a
-    // permanently-scheduled 10 us event caps EVERY sprint at 10 us of guest
-    // time -- a few hundred cycles on a 660AV/840AV -- whether or not any SCSI
-    // transfer exists.  Measured across the AV suite: 129,200,000 firings in
-    // 1,292 s of guest time, of which 24,604 moved a byte.  One in 5,251.
+    // Re-arm only while there is something to pump.  The cost of re-arming
+    // always is not the wake-ups: scheduler.md S1.2 gives the sprint length as
+    // min(remaining_budget, cycles_to_next_event), so a permanently-scheduled
+    // 10 us event caps EVERY sprint at 10 us of guest time -- a few hundred
+    // cycles on a 660AV/840AV -- whether or not any SCSI transfer exists
+    // (across the AV suite, one firing in 5,251 moves a byte).
     if (running)
         scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }

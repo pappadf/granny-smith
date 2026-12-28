@@ -59,7 +59,7 @@
 
 // The host directory published as the default AppleShare volume, resolved at
 // startup from --shared-dir or $GS_SHARED_DIR.  The path literal lives here in
-// the platform layer, never in src/core (PR #69): core only ever executes the
+// the platform layer, never in src/core: core only ever executes the
 // tree operation it is handed.  Empty means "no default volume".
 static char s_shared_dir[PATH_MAX];
 
@@ -137,7 +137,7 @@ void printer_sink_capture(const printer_capture_t *cap) {
 }
 
 // VBL is
-// no longer a scheduler event armed per machine: the run loop injects it
+// not a scheduler event armed per machine: the run loop injects it
 // imperatively, one VBL pulse per frame-unit, via scheduler_run_frame() — the
 // same path web2's scheduler_main_loop() takes.  See hl_run_statement
 // / the main loop below, and docs/internals/core/scheduler/scheduler.md §10.
@@ -1581,11 +1581,9 @@ int main(int argc, char *argv[]) {
     // order -- the boot bay first, then the rest as declared -- on whatever
     // bus each bay is on (a SCSI bus, an ATA channel, or the Lisa's ProFile).
     // The web frontend attaches through the same bays (each bay's insert), so
-    // the two front ends put a disk in the same place.  This used to put hd=N
-    // at SCSI id N on the first bus whatever the model: on a Lisa that handed
-    // a NULL bus to the SCSI layer and crashed, on a Network Server it put the
-    // first disk beside the boot bay, and a fourth disk on a Mac landed on the
-    // CD bay.  A disk that cannot be placed stops the
+    // the two front ends put a disk in the same place (hd=N is not SCSI id N:
+    // a Lisa has no SCSI bus, a Network Server's boot bay is not id 0, and a
+    // fourth disk on a Mac would land on the CD bay).  A disk that cannot be placed stops the
     // run: a test must not go on against a machine it did not ask for.
     const hw_profile_t *active = profile; // the model machine_boot_apply just built
     media_bay_t bays[MEDIA_HD_BAYS_MAX];

@@ -46,8 +46,7 @@ jobs:
       - name: Doc inventories
         run: python3 scripts/check-doc-inventories.py
 
-      # Relative links in tracked Markdown resolve (docs moved into
-      # subdirectories left ~140 links pointing one level too high).
+      # Relative links in tracked Markdown resolve.
       - name: Markdown links
         run: python3 scripts/check-links.py
 

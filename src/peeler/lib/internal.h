@@ -33,10 +33,9 @@ peel_err_t *make_err(const char *fmt, ...)
 // Limits -- the one place peeler's size and depth caps live
 // ============================================================================
 
-// Every format declares its output sizes in its own headers, and every
-// decoder used to allocate whatever a header said: a few hundred bytes of
-// .hqx could ask for a 4 GiB fork, and each format bounded it differently or
-// not at all.  These caps bound what an archive may declare, stated once and
+// Every format declares its output sizes in its own headers, and a few
+// hundred bytes of .hqx can ask for a 4 GiB fork.  These caps bound what an
+// archive may declare, stated once and
 // enforced by every format.  They sit far above any classic Mac file -- a
 // CD-ROM image is ~700 MB -- and far below the 4 GiB a 32-bit size_t can
 // address, so no buffer built under them can overflow its own length

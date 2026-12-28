@@ -2,9 +2,8 @@
 // Copyright (c) pappadf
 
 // zmbv_enc.c
-// ZMBV encoder.  See codec_zmbv.h for the bitstream (as DOSBox's
-// src/libs/zmbv/zmbv.cpp writes it and FFmpeg's libavcodec/zmbv.c reads
-// it).
+// ZMBV encoder.  See codec_zmbv.h for the bitstream (as DOSBox writes it and
+// FFmpeg reads it).
 //
 // The encoder holds the previous frame and palette.  A keyframe resets the
 // zlib stream and compresses the palette and the whole frame; an inter

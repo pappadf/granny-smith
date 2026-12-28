@@ -21,8 +21,8 @@
 //   +$E0  L2 config/status, byte — bit $80 = cache present, bits 1:0 a size
 //         code.  Reading $00 makes the ROM's .L2DataCacheTest skip the whole
 //         test, the safest no-L2 presentation (decoded from the shipping
-//         ROM's HWInit/POST disassembly).  The SIZE CODE is no longer
-//         unattested: the Network Server ROM prints the size it decoded on
+//         ROM's HWInit/POST disassembly).  The SIZE CODE is attested: the
+//         Network Server ROM prints the size it decoded on
 //         the front-panel LCD, so sweeping the register and reading line 3
 //         gives the encoding directly —
 //
@@ -230,20 +230,11 @@ void tnt_hh_reset(tnt_hammerhead_t *hh) {
     hh->reg[HH_REG_WHOAMI >> 4] = 0x10u << 24; // primary CPU
     hh->reg[HH_REG_L2CFG >> 4] = (uint32_t)hh_l2cfg_strap(hh) << 24;
     // The strap above is the whole story: +$E0 reports what the cache DIMM
-    // socket is wired for, derived from the board's declared l2_kb.
-    //
-    // A GS_HH_L2CFG env-var override used to sit here, cut for the 604
-    // boot-wall hunt, letting the environment rewrite the strap and latch an
-    // `l2cfg_sticky` flag that made the register ignore writes.  Removed.
-    // Three things were wrong with it: emulated
-    // hardware behaviour depended on the process environment, so a run was
-    // not reproducible; it contradicted the rule that a machine's facts come
-    // from its profile (m68k_board.h, ARCHITECTURE.md); and
-    // `l2cfg_sticky` lived inside st->hh, which tnt_checkpoint_save writes
-    // whole -- so the flag ESCAPED INTO THE CHECKPOINT and a file saved with
-    // the variable set restored the sticky behaviour on a machine that never
-    // had it.  To try a different strap now, give the board a different
-    // l2_kb, which is visible, checkpointed as board data, and scriptable.
+    // socket is wired for, derived from the board's declared l2_kb.  Nothing
+    // else (no environment variable) changes it: a machine's facts come from
+    // its profile (m68k_board.h, ARCHITECTURE.md).  To try a different strap,
+    // give the board a different l2_kb, which is visible, checkpointed as
+    // board data, and scriptable.
     tnt_hh_decode_changed(hh); // the DRAM decode the power-on registers name
 }
 

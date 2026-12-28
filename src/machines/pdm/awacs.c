@@ -258,17 +258,15 @@ void pdm_awacs_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
 // machine.sound — the shared surface (sound_surface.h)
 // ============================================================
 //
-// Volume and mute were computed here all along and never surfaced: the render
-// path calls awacs_speaker_gains() every half-buffer, applies the ladder
-// itself, and pushes a hardcoded 7 to audio_out ("attenuation already
-// applied").  So the level existed and simply had nowhere to be read from.
-// It is now reported on the 0..7 Sound control panel scale, derived from the
-// codec's attenuation index (sound_volume_from_atten).
+// The render path calls awacs_speaker_gains() every half-buffer, applies the
+// ladder itself, and pushes a fixed 7 to audio_out ("attenuation already
+// applied"); the volume is reported here on the 0..7 Sound control panel
+// scale, derived from the codec's attenuation index
+// (sound_volume_from_atten).
 //
-// in_enabled reports false because the AWACS input path is not modelled yet --
+// in_enabled reports false because the AWACS input path is not modelled --
 // not because the hardware lacks one.  The register map has an input
-// sub-frame field, and a Power Mac has a Sound In jack.  When that path lands
-// this reads true with no change here.
+// sub-frame field, and a Power Mac has a Sound In jack.
 
 // The surface's context is the sound engine's host side; its registers are
 // the AMIC's (joined in the AMIC's connect).

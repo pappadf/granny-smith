@@ -67,7 +67,7 @@ typedef struct mic_shm {
     // no counters, "no audio" and "wrong audio" look identical from the
     // outside, and the guest AMPLIFIES silence into full-scale white noise
     // (its recorder gains up hard), so a dead capture path sounds exactly
-    // like a corrupted one.  That cost two wrong diagnoses.
+    // like a corrupted one.
     _Atomic uint32_t underruns; // consumer found less than a frame's worth
     _Atomic uint32_t overruns; // producer outran us; backlog was dropped
     // Level of the raw Float32 blocks as JS receives them from the worklet,
@@ -147,8 +147,8 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
     uint32_t wr = atomic_load_explicit(&s_mic.wr, memory_order_acquire);
 
     // The producer asked for the backlog to go (its capture graph was
-    // rebuilt): carry that out here, where `rd` has its one writer.  The
-    // producer used to zero both indices itself, racing this function.
+    // rebuilt): carry that out here, where `rd` has its one writer (the
+    // producer zeroing both indices itself would race this function).
     uint32_t req = atomic_load_explicit(&s_mic.reset_req, memory_order_acquire);
     if (req != atomic_load_explicit(&s_mic.reset_ack, memory_order_relaxed)) {
         rd = wr;

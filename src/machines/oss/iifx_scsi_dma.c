@@ -135,26 +135,20 @@ struct iifx_scsi_dma {
 //   The DMAEN gate naturally restricts the chip-internal cur_addr
 //   behaviour to A/UX-driven bus-master transfers.
 //
-//   A 2026-05-26 byte-level trace audit observed that A/UX
-//   writes $100 = $2EBA00 byte-identically before every arm of
-//   the 10-arm exec-load, with no chip-bus signal (no $080 bit 4
-//   reset, no ARBEN cycling, no different $020 sequence)
-//   distinguishing arm 1 (must overwrite) from arms 2..10 (must
-//   advance), and concluded that this chip-faithful model alone
-//   cannot load libc1_s — that a "credit offset" derived from
-//   the CDB's LBA field was needed.  That conclusion was WRONG:
-//   the 343S0064-A engine cannot decode CDBs, and none is
-//   needed.  The distinguishing state lives on the 53C80 side
-//   of the wrapper, in scsi.c: the faithful scatter-gather READ
+//   A/UX writes $100 = $2EBA00 byte-identically before every
+//   arm of the 10-arm exec-load, with no chip-bus signal (no
+//   $080 bit 4 reset, no ARBEN cycling, no different $020
+//   sequence) distinguishing arm 1 (must overwrite) from arms
+//   2..10 (must advance).  The 343S0064-A engine cannot decode
+//   CDBs, and does not need to: the distinguishing state lives on the
+//   53C80 side of the wrapper, in scsi.c: the faithful scatter-gather READ
 //   (scsi_pop_data_in_byte keeps /REQ asserted so the driver
 //   re-arms a fresh $100 per SG segment) and the WRITE path
 //   (the bus-master engine supersedes the iHSKEN primer instead
 //   of force-completing data_out per segment).  With both in
 //   place, the driver programs a new $100 per segment and the
 //   chip simply loads it on the MR_DMA edge — libc1_s loads
-//   with no CDB inspection.  The temporary shim the audit
-//   spawned was verified inert and removed; see the note above
-//   iifx_scsidma_pump().
+//   with no CDB inspection.
 
 // ============================================================================
 // IIfx SCSI DMA controller — Apple 343S0064-A spec-compliant model
@@ -226,17 +220,6 @@ struct iifx_scsi_dma {
 // Forward declarations.
 static void iifx_scsidma_pump(iifx_scsi_dma_t *d);
 static void iifx_scsidma_update_int(iifx_scsi_dma_t *d);
-
-// (Removed: the A/UX "kernel-credit shim".  It decoded the SCSI READ/WRITE
-// CDB LBA — which the real 343S0064-A DMA engine cannot see — to add a credit
-// offset to the $100 latch, working around a missing chip behaviour.  With the
-// faithful scatter-gather READ (scsi.c scsi_pop_data_in_byte keeps /REQ
-// asserted so the driver re-arms each SG segment) and WRITE (scsi_signal_eop
-// no longer force-completes data_out per segment; the bus-master engine
-// supersedes the iHSKEN primer) paths in place, the driver programs a fresh
-// $100 per segment and the chip simply loads it on the MR_DMA edge — no CDB
-// inspection.  The shim was verified inert (0 credits applied across a full
-// boot) before removal.)
 
 // MR_DMA edge-load (ERS §6.5.1, §6.6.4): the DMA Address Counter is loaded
 // from the $100 register on the rising edge of 53C80 MR_DMA (bit 1 of $020

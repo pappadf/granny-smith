@@ -382,11 +382,9 @@ static const int grp_step[] = {8, 4, 4, 4, 2, 2, 1};
 //
 // The run is bounded by the block it fills, and checked as it grows: every
 // token at position p adds at least 1 << p, so a run that has passed blk_cap
-// (at most 2^24) is rejected by p = 25 -- long before a shift could overflow.
-// This used to accumulate into a plain int with no bound on bit_pos; 32 tokens
-// of 0 summed to 2^31 - 1, the next `1 << 31` wrapped it to exactly -1, the
-// caller's `blk_len + run_len > blk_cap` was false for a negative length, and
-// memset(buf, fill, (size_t)-1) followed.
+// (at most 2^24) is rejected by p = 25 -- long before a shift could overflow
+// (unbounded, 32 tokens of 0 sum to 2^31 - 1, the next `1 << 31` wraps it to
+// -1, and a negative length passes `blk_len + run_len > blk_cap`).
 static int consume_zero_run(arsenic_state *s, int first_tok, int *out_sel) {
     uint64_t total = 0;
     int tok = first_tok;

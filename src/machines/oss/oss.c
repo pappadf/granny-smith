@@ -68,9 +68,7 @@ static void oss_notify(oss_t *oss) {
 
 // Clears pending bits selected by a byte write to the long status register.
 // Write-1-to-clear one byte lane of the 32-bit interrupt-status word.  `lane`
-// is a lane index 0-3 (lane 0 is the MSB on this bus), not an address -- the
-// parameter used to be named `addr` while every caller passed an index, which
-// is how an off-by-$200 gets introduced later.
+// is a lane index 0-3 (lane 0 is the MSB on this bus), not an address.
 static void clear_status_byte(oss_t *oss, uint32_t lane, uint8_t value) {
     lane &= 3u;
     uint32_t mask = (uint32_t)value << ((3u - lane) * 8u);
@@ -82,23 +80,21 @@ static void clear_status_byte(oss_t *oss, uint32_t lane, uint8_t value) {
 
 // Current value of the free-running counter.
 //
-// The counter advances with EMULATED TIME.  It used to be incremented once per
-// byte read -- so reading it as eight byte accesses advanced it eight times, a
-// 32-bit read four times, and its rate was a function of the guest's own
-// access pattern rather than of time.  Every other
-// timer in the tree is scheduler-derived: VIA T1/T2, the RBV and DAFB Swatch,
-// the PSC's sndPhase/UTSC, the PPC decrementer.  The OSS was the outlier.
+// The counter advances with EMULATED TIME, not per read (its rate would be a
+// function of the guest's own access pattern).  Like every other timer in
+// the tree it is scheduler-derived: VIA T1/T2, the RBV and DAFB Swatch, the
+// PSC's sndPhase/UTSC, the PPC decrementer.
 //
 // RATE IS UNATTESTED.  Neither the F19 theory-of-operation volumes nor
 // docs/reference/machines/iifx/iop.md states what clock drives it, so this follows the
 // precedent of psc_utsc(), which is scheduler_time_ns()/1000
 // -- and ticks at 1 MHz.  Nothing in the corpus reads the counter at all
 // (measured across iifx-mactest, iifx-marathon and iifx-install-76: zero
-// reads), so no behaviour depends on the choice today; a source that settles
+// reads), so no behaviour depends on the choice; a source that settles
 // the real rate should change the divisor here and nothing else.
 //
-// Control bit 0 stops the count.  A read is now side-effect-free, which also
-// means a memory.peek of $208-$20F no longer perturbs guest-visible state.
+// Control bit 0 stops the count.  A read is side-effect-free, so a
+// memory.peek of $208-$20F does not perturb guest-visible state.
 static uint64_t oss_counter_value(const oss_t *oss) {
     if (oss->counter_ctl & 1u)
         return oss->counter_base; // stopped: frozen where it was rebased
@@ -395,12 +391,8 @@ void oss_delete(oss_t *oss) {
 
 // Saves OSS plain state to a checkpoint.
 // One blob of everything before the first pointer, the idiom via.c, rbv.c,
-// psc.c, new_age.c and civic.c already use and swim3.h:51-53 documents.
-// This was six per-field calls whose order had to be kept in step BY HAND
-// with six more in oss_init -- the most error-prone of the three idioms in
-// the tree, and the one the IOP's lost `host_irq` field lived in.  A field
-// added to the struct prefix is now carried automatically
-// instead of being silently dropped.
+// psc.c, new_age.c and civic.c use and swim3.h documents.  A field added to
+// the struct prefix is carried automatically, never silently dropped.
 void oss_checkpoint(oss_t *oss, checkpoint_t *checkpoint) {
     if (!oss || !checkpoint)
         return;

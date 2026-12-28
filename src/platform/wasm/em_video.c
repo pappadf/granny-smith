@@ -25,9 +25,8 @@
 //   * clut_dirty: re-upload the CLUT texture (indexed formats only)
 //   * response_dirty: re-upload the per-channel CRT response LUT
 //
-// Full pixel paths exist for every pixel_format_t.  2 and 4 bpp were grey
-// stubs until 2026-09-16 — see FS_2BPP for why "no shipping card boots into
-// them" was the wrong test.
+// Full pixel paths exist for every pixel_format_t, 2 and 4 bpp included — see
+// FS_2BPP for why "no shipping card boots into them" is the wrong test.
 
 #include "em.h"
 
@@ -51,8 +50,8 @@
 
 // The renderer is part of the display path, so it shares its category:
 // `log.set("video", N)` turns on the producers AND the consumer.
-// These five messages used to be bare printfs, so they
-// could not be levelled, filed or redirected at all.
+// These five messages are logged, not printed, so they can be levelled,
+// filed and redirected.
 LOG_USE_CLASS(screen);
 
 // ============================================================================

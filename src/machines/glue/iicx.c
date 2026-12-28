@@ -140,15 +140,11 @@ static const nubus_slot_decl_t iicx_slots[] = {
 // VIA's idle-high power-on state, so the board straps nothing -- the IIx,
 // which needs PA6 = 0 and PB3 = 0, is the one that ties them low.
 //
-// This used to write VIA2 PA0-PA5 and the CA1/CA2/CB2 control lines too, all
-// of which are the idle-high default now.  It also drove PB6 (v2SNDEXT)
-// low, claiming a plug is permanently inserted in the external sound jack.
-// That had no hardware basis: the Guide gives one ASC circuit for "Macintosh
-// II, Macintosh IIx, Macintosh IIcx, Macintosh IIci and Macintosh IIfx" and
-// never separates the IIcx from the IIx, and PB6 reports a RUNTIME condition
-// rather than a board strap.  The SE/30 keeps its PB6 strap because there the
-// pin really is tied low in hardware.  Removing it is golden-neutral: the
-// iicx-chime capture still matches sample-exactly at 15,359 frames.
+// PB6 (v2SNDEXT) is not strapped: the Guide gives one ASC circuit for
+// "Macintosh II, Macintosh IIx, Macintosh IIcx, Macintosh IIci and Macintosh
+// IIfx" and never separates the IIcx from the IIx, and PB6 reports a RUNTIME
+// condition (a plug in the external sound jack) rather than a board strap.
+// The SE/30 straps PB6 because there the pin really is tied low in hardware.
 
 // The IIcx and IIx board data (byte-identical): GLUE, the full NuBus bus-error
 // window, the internal speaker on the left channel.  The SE/30 differs (PDS in

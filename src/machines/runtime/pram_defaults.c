@@ -55,7 +55,7 @@ const pram_defaults_t pram_defaults_plus = {
     .sysparam = k_sysparam_ii,
 };
 
-// MMFlags $00: measured on every one of these ROMs (pram.md used to say $80).
+// MMFlags $00: measured on every one of these ROMs.
 // Their ROMs are not 32-bit clean: 32-bit addressing needs MODE32.
 const pram_defaults_t pram_defaults_mac_ii = {
     .xpram_token = TOKEN_NUMC,
