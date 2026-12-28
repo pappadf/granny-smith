@@ -218,10 +218,7 @@ static void *glue_amu_construct(struct object *self, const void *params, config_
         LOG(0, "Error: out of memory allocating the AMU for %s", cfg->machine->name);
     return amu;
 }
-static void glue_amu_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    amu_delete(state);
-}
+OBJECT_DESTROY_WITH(glue_amu_destroy, glue_amu_t, amu_delete)
 static const object_build_ops_t glue_amu_build = {.construct = glue_amu_construct, .destroy = glue_amu_destroy};
 
 static const class_desc_t glue_amu_class = {
@@ -258,10 +255,7 @@ static void *glue_board_construct(struct object *self, const void *params, confi
     return st;
 }
 
-static void glue_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(glue_board_destroy, void, free)
 
 static const object_build_ops_t glue_board_build = {
     .children = glue_board_children, .construct = glue_board_construct, .destroy = glue_board_destroy};

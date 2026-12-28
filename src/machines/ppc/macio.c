@@ -444,10 +444,7 @@ static void *dbdma_build_construct(struct object *self, const void *params, conf
     (void)cfg;
     return dbdma_init(*(const int *)params);
 }
-static void dbdma_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    dbdma_delete(state);
-}
+OBJECT_DESTROY_WITH(dbdma_build_destroy, dbdma_t, dbdma_delete)
 const object_build_ops_t macio_dbdma_build = {.construct = dbdma_build_construct, .destroy = dbdma_build_destroy};
 
 // --- The SWIM3 cell ----------------------------------------------------------

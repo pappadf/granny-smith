@@ -1133,16 +1133,7 @@ void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint) {
 // ============================================================================
 
 // The bus's lifecycle: its block, and a fresh machine's devices.
-static void adb_life_save(void *self, checkpoint_t *cp) {
-    adb_checkpoint((adb_t *)self, cp);
-}
-static void adb_life_load(void *self, checkpoint_t *cp) {
-    adb_load((adb_t *)self, cp);
-}
-static void adb_life_power_on(void *self) {
-    adb_power_on((adb_t *)self);
-}
-static const object_life_t adb_bus_life = {.save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
+OBJECT_LIFE_POWER_ON(adb_bus_life, adb_t, adb_checkpoint, adb_load, adb_power_on);
 
 // The bus carries the block: its devices' state and the reply in flight.
 static const class_desc_t adb_bus_class = {

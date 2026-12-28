@@ -292,10 +292,7 @@ bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
 // ============================================================
 
 // A plain allocation freed whole.
-static void i2c_free_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(i2c_free_destroy, void, free)
 
 // An SPD EEPROM's 256 bytes.
 static void spd_life_save(void *self, checkpoint_t *cp) {

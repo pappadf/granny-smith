@@ -780,10 +780,7 @@ static void hr_build_connect(struct object *self, config_t *cfg) {
     gos_bmac_connect(hr);
 }
 
-static void hr_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(hr_build_destroy, void, free)
 
 static const object_build_ops_t hr_build = {.children = hr_build_children,
                                             .construct = hr_build_construct,

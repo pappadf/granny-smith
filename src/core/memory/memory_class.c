@@ -333,20 +333,6 @@ static const member_t memory_members[] = {
                 .fn = method_mem_decode_dump}},
 };
 
-// The memory map's lifecycle: RAM, saved and loaded over the map as built.
-static void memory_life_save(void *self, checkpoint_t *cp) {
-    memory_map_checkpoint((memory_map_t *)self, cp);
-}
-static void memory_life_load(void *self, checkpoint_t *cp) {
-    memory_map_load((memory_map_t *)self, cp);
-}
-// DRAM loses its contents at power-off: a power-on reads zeros.  The map is
-// built with its RAM uncleared, so this is the one clear a new machine's RAM
-// gets (a restore's is its load).
-static void memory_life_power_on(void *self) {
-    memory_map_power_on((memory_map_t *)self);
-}
-
 // A block a memory map of `params` can load: its RAM record is the RAM the
 // description builds, byte for byte.
 static bool memory_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
@@ -361,8 +347,12 @@ static bool memory_life_check(const void *params, checkpoint_t *cp, const char *
     return true;
 }
 
-static const object_life_t memory_life = {
-    .save = memory_life_save, .load = memory_life_load, .power_on = memory_life_power_on, .check = memory_life_check};
+// The memory map's lifecycle: RAM, saved and loaded over the map as built.
+// DRAM loses its contents at power-off: a power-on reads zeros.  The map is
+// built with its RAM uncleared, so this is the one clear a new machine's RAM
+// gets (a restore's is its load).
+OBJECT_LIFE_POWER_ON(memory_life, memory_map_t, memory_map_checkpoint, memory_map_load, memory_map_power_on,
+                     .check = memory_life_check);
 
 // Built by the engine (machine_build.h): the machine's address space, its RAM
 // and ROM, the infrastructure every later construct reaches through cfg.
@@ -387,9 +377,7 @@ static const param_field_t memory_fields[] = {
     PARAM_FIELD(memory_params_t, bus_err.lo, PARAM_UINT, "bus_err_lo"),
     PARAM_FIELD(memory_params_t, bus_err.hi, PARAM_UINT, "bus_err_hi"),
 };
-static const object_build_ops_t memory_build = {.fields = memory_fields,
-                                                .n_fields = sizeof memory_fields / sizeof memory_fields[0],
-                                                .construct = memory_build_construct,
+static const object_build_ops_t memory_build = {PARAM_FIELDS(memory_fields), .construct = memory_build_construct,
                                                 .destroy = memory_build_destroy};
 
 const class_desc_t memory_class = {

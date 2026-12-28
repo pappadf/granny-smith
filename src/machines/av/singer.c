@@ -1282,12 +1282,6 @@ static void *singer_build_construct(struct object *self, const void *params, con
     (void)params;
     return av_singer_init(self, cfg);
 }
-static void singer_life_save(void *self, checkpoint_t *cp) {
-    av_singer_checkpoint((av_singer_t *)self, cp);
-}
-static void singer_life_load(void *self, checkpoint_t *cp) {
-    av_singer_load((av_singer_t *)self, cp);
-}
 // /RESET: the PSC's sound block clears with the PSC (psc.c), so the engine's
 // own edge and overrun state starts over; the frame clock keeps its phase.
 static void singer_life_reset(void *self) {
@@ -1304,12 +1298,9 @@ static bool singer_life_check(const void *params, checkpoint_t *cp, const char *
     const uint64_t sizes[] = {av_singer_t_cp_prefix, sizeof(uint32_t)};
     return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }
-static const object_life_t singer_life = {
-    .save = singer_life_save, .load = singer_life_load, .check = singer_life_check, .reset = singer_life_reset};
-static void singer_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_singer_delete(state);
-}
+OBJECT_LIFE_SAVE_LOAD(singer_life, av_singer_t, av_singer_checkpoint, av_singer_load, .check = singer_life_check,
+                      .reset = singer_life_reset);
+OBJECT_DESTROY_WITH(singer_build_destroy, av_singer_t, av_singer_delete)
 void av_singer_set_psc(av_singer_t *s, av_psc_t *psc) {
     s->psc = psc;
 }

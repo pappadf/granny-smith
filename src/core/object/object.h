@@ -378,31 +378,53 @@ typedef struct object_build_ops {
 // the same trade for the memory interface).  A thunk that does real work is
 // still written by hand, which is what makes it stand out.
 
-// The thunks `tbl`_save_ / `tbl`_load_ / `tbl`_reset_ casting `void *self` to
-// `type *` for `save_fn(type *, checkpoint_t *)`, `load_fn(...)` and
-// `reset_fn(type *)`; OBJECT_LIFE then defines the object_life_t `tbl` over
-// all three, OBJECT_LIFE_SAVE_LOAD over the first two (no reset).
-#define OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                     \
-    static void tbl##_save_(void *self, struct checkpoint *cp) {                                                       \
-        save_fn((type *)self, cp);                                                                                     \
+// A cast-only callback: `name(void *self)` calling `fn(type *)`, and
+// `name(void *self, checkpoint_t *cp)` calling `fn(type *, cp)` -- one life
+// slot a table spells out itself (its other slots do real work).
+#define OBJECT_THUNK(name, type, fn)                                                                                   \
+    static void name(void *self) {                                                                                     \
+        fn((type *)self);                                                                                              \
     }
-#define OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                     \
-    static void tbl##_load_(void *self, struct checkpoint *cp) {                                                       \
-        load_fn((type *)self, cp);                                                                                     \
+#define OBJECT_CP_THUNK(name, type, fn)                                                                                \
+    static void name(void *self, struct checkpoint *cp) {                                                              \
+        fn((type *)self, cp);                                                                                          \
     }
-#define OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                   \
-    static void tbl##_reset_(void *self) {                                                                             \
-        reset_fn((type *)self);                                                                                        \
-    }
-#define OBJECT_LIFE(tbl, type, save_fn, load_fn, reset_fn)                                                             \
+
+// The thunks `tbl`_save_ / `tbl`_load_ / `tbl`_power_on_ / `tbl`_reset_
+// casting `void *self` to `type *` for `save_fn(type *, checkpoint_t *)`,
+// `load_fn(...)`, `power_on_fn(type *)` and `reset_fn(type *)`.
+#define OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)    OBJECT_CP_THUNK(tbl##_save_, type, save_fn)
+#define OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)    OBJECT_CP_THUNK(tbl##_load_, type, load_fn)
+#define OBJECT_LIFE_POWER_ON_THUNK(tbl, type, pwr_fn) OBJECT_THUNK(tbl##_power_on_, type, pwr_fn)
+#define OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)  OBJECT_THUNK(tbl##_reset_, type, reset_fn)
+
+// The object_life_t `tbl` over those thunks: OBJECT_LIFE_SAVE_LOAD with save
+// and load, OBJECT_LIFE adds reset, OBJECT_LIFE_POWER_ON adds power_on and
+// OBJECT_LIFE_POWER_ON_RESET both.  Any further arguments are more
+// initialisers of the table, for the slots whose callbacks are written out
+// (`.check = x_check`, `.reset = x_reset`).
+#define OBJECT_LIFE_SAVE_LOAD(tbl, type, save_fn, load_fn, ...)                                                        \
+    OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
+    OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
+    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_, ##__VA_ARGS__}
+#define OBJECT_LIFE(tbl, type, save_fn, load_fn, reset_fn, ...)                                                        \
     OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
     OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
     OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                       \
-    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_, .reset = tbl##_reset_}
-#define OBJECT_LIFE_SAVE_LOAD(tbl, type, save_fn, load_fn)                                                             \
+    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_, .reset = tbl##_reset_, ##__VA_ARGS__}
+#define OBJECT_LIFE_POWER_ON(tbl, type, save_fn, load_fn, power_on_fn, ...)                                            \
     OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
     OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
-    static const object_life_t tbl = {.save = tbl##_save_, .load = tbl##_load_}
+    OBJECT_LIFE_POWER_ON_THUNK(tbl, type, power_on_fn)                                                                 \
+    static const object_life_t tbl = {                                                                                 \
+        .save = tbl##_save_, .load = tbl##_load_, .power_on = tbl##_power_on_, ##__VA_ARGS__}
+#define OBJECT_LIFE_POWER_ON_RESET(tbl, type, save_fn, load_fn, power_on_fn, reset_fn, ...)                            \
+    OBJECT_LIFE_SAVE_THUNK(tbl, type, save_fn)                                                                         \
+    OBJECT_LIFE_LOAD_THUNK(tbl, type, load_fn)                                                                         \
+    OBJECT_LIFE_POWER_ON_THUNK(tbl, type, power_on_fn)                                                                 \
+    OBJECT_LIFE_RESET_THUNK(tbl, type, reset_fn)                                                                       \
+    static const object_life_t tbl = {                                                                                 \
+        .save = tbl##_save_, .load = tbl##_load_, .power_on = tbl##_power_on_, .reset = tbl##_reset_, ##__VA_ARGS__}
 
 // An object_build_ops_t.destroy named `name` that frees the state with
 // `delete_fn(type *)` and needs nothing from the machine.

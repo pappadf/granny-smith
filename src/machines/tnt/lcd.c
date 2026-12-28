@@ -289,10 +289,7 @@ static void *lcd_build_construct(struct object *self, const void *params, config
     object_set_order(self, OBJ_ORDER_LCD);
     return l;
 }
-static void lcd_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(lcd_build_destroy, void, free)
 static const object_build_ops_t lcd_build = {.construct = lcd_build_construct, .destroy = lcd_build_destroy};
 
 const class_desc_t tnt_lcd_class = {

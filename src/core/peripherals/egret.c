@@ -302,13 +302,6 @@ pulse_t *egret_power_off(egret_t *eg) {
 
 // === The companion as an object ================================================
 
-// The egret's lifecycle: its block, saved and loaded over it as built.
-static void egret_life_save(void *self, checkpoint_t *cp) {
-    egret_checkpoint((egret_t *)self, cp);
-}
-static void egret_life_load(void *self, checkpoint_t *cp) {
-    egret_load((egret_t *)self, cp);
-}
 // See egret.h.
 void egret_host_power_cycle(egret_t *eg) {
     if (!eg)
@@ -325,8 +318,8 @@ static void egret_life_power_on(void *self) {
     egret_host_power_cycle(eg);
     adb_mcu_power_on(&eg->mcu);
 }
-static const object_life_t egret_life = {
-    .save = egret_life_save, .load = egret_life_load, .power_on = egret_life_power_on};
+// The egret's lifecycle: its block, saved and loaded over it as built.
+OBJECT_LIFE_SAVE_LOAD(egret_life, egret_t, egret_checkpoint, egret_load, .power_on = egret_life_power_on);
 
 // The microcontroller's timers (each saved; the engine's, adb_mcu_link.h)
 static const event_decl_t egret_events[] = {

@@ -687,21 +687,15 @@ static void *compact_board_construct(struct object *self, const void *params, co
     return st;
 }
 
-static void compact_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(compact_board_destroy, void, free)
 
 // The board's entry
 static const param_field_t compact_board_fields[] = {
     PARAM_FIELD(compact_board_params_t, bbu, PARAM_BOOL, "bbu"),
 };
-static const object_build_ops_t compact_board_build = {.fields = compact_board_fields,
-                                                       .n_fields =
-                                                           sizeof compact_board_fields / sizeof compact_board_fields[0],
-                                                       .children = compact_board_children,
-                                                       .construct = compact_board_construct,
-                                                       .destroy = compact_board_destroy};
+static const object_build_ops_t compact_board_build = {
+    PARAM_FIELDS(compact_board_fields), .children = compact_board_children, .construct = compact_board_construct,
+    .destroy = compact_board_destroy};
 
 static const class_desc_t compact_board_class = {
     .build = &compact_board_build,

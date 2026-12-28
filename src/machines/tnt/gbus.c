@@ -548,10 +548,7 @@ static void *gbus_build_construct(struct object *self, const void *params, confi
     object_set_order(self, OBJ_ORDER_BOARD);
     return g;
 }
-static void gbus_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(gbus_build_destroy, void, free)
 static const object_build_ops_t gbus_build = {.construct = gbus_build_construct, .destroy = gbus_build_destroy};
 
 const class_desc_t tnt_gbus_class = {

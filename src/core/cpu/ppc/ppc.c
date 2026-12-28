@@ -1506,20 +1506,14 @@ static const member_t ppc_members[] = {
 };
 // clang-format on
 
-// The core's lifecycle: its block, saved and loaded over it as built.
-static void ppc_life_save(void *self, checkpoint_t *cp) {
-    ppc_checkpoint((ppc_t *)self, cp);
-}
-static void ppc_life_load(void *self, checkpoint_t *cp) {
-    ppc_load((ppc_t *)self, cp);
-}
 // Power-on: the reset is taken when the core next runs (ppc_reset, which
 // re-arms the decrementer's expiry event against its new base), after the
 // board's /RESET net; power_on itself changes nothing else.
 static void ppc_life_power_on(void *self) {
     ((ppc_t *)self)->reset_pending = 1;
 }
-static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load, .power_on = ppc_life_power_on};
+// The core's lifecycle: its block, saved and loaded over it as built.
+OBJECT_LIFE_SAVE_LOAD(ppc_life, ppc_t, ppc_checkpoint, ppc_load, .power_on = ppc_life_power_on);
 
 // One class per processor over the same members.
 // The core's event: the decrementer's underflow (saved)
@@ -1586,9 +1580,7 @@ static const param_field_t ppc_fields[] = {
     PARAM_FIELD(ppc_params_t, hid1, PARAM_UINT, "hid1"),
     PARAM_FIELD(ppc_params_t, tb_hz, PARAM_UINT, "tb_hz"),
 };
-static const object_build_ops_t ppc_build = {.fields = ppc_fields,
-                                             .n_fields = sizeof ppc_fields / sizeof ppc_fields[0],
-                                             .construct = ppc_build_construct,
+static const object_build_ops_t ppc_build = {PARAM_FIELDS(ppc_fields), .construct = ppc_build_construct,
                                              .destroy = ppc_build_destroy};
 
 PPC_CLASS(ppc_cpu_class, "ppc601", "The main CPU, a PowerPC 601: registers and execution state");

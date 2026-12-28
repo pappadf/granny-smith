@@ -1017,21 +1017,14 @@ static const member_t cpu_members[] = {
 };
 // clang-format on
 
-// The CPU's lifecycle: its block, saved and loaded over it as built.
-static void cpu_class_life_save(void *self, checkpoint_t *cp) {
-    cpu_checkpoint((cpu_t *)self, cp);
-}
-static void cpu_class_life_load(void *self, checkpoint_t *cp) {
-    cpu_load((cpu_t *)self, cp);
-}
 // Power-on: the reset is taken when the CPU next runs, against the machine as
 // power-on and the board's /RESET net leave it (the vectors at $0/$4 are ROM
 // only once the overlay is armed); power_on itself reads nothing.
 static void cpu_class_life_power_on(void *self) {
     ((cpu_t *)self)->reset_pending = 1;
 }
-static const object_life_t cpu_class_life = {
-    .save = cpu_class_life_save, .load = cpu_class_life_load, .power_on = cpu_class_life_power_on};
+// The CPU's lifecycle: its block, saved and loaded over it as built.
+OBJECT_LIFE_SAVE_LOAD(cpu_class_life, cpu_t, cpu_checkpoint, cpu_load, .power_on = cpu_class_life_power_on);
 
 // The CPU's own child: its paged MMU, machine.cpu.mmu -- the 68030's PMMU,
 // or the MC68851 in a 68020's socket.  (The 68040's is part of the chip's
@@ -1103,11 +1096,8 @@ static const param_field_t cpu_fields[] = {
     PARAM_FIELD(cpu_params_t, fpu, PARAM_BOOL, "fpu"),
     PARAM_FIELD(cpu_params_t, mmu851, PARAM_BOOL, "mmu851"),
 };
-static const object_build_ops_t cpu_build = {.fields = cpu_fields,
-                                             .n_fields = sizeof cpu_fields / sizeof cpu_fields[0],
-                                             .children = cpu_build_children,
-                                             .construct = cpu_build_construct,
-                                             .destroy = cpu_build_destroy};
+static const object_build_ops_t cpu_build = {PARAM_FIELDS(cpu_fields), .children = cpu_build_children,
+                                             .construct = cpu_build_construct, .destroy = cpu_build_destroy};
 
 // One class per processor over the same members.
 #define CPU_CLASS(var, class_name, class_doc)                                                                          \

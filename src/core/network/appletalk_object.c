@@ -961,12 +961,8 @@ const atalk_stats_t *atalk_get_stats(void) {
 
 // The link's lifecycle: its block (the network's own state is the
 // process's, never a machine's).
-static void atalk_link_life_save(void *self, checkpoint_t *cp) {
-    atalk_conn_checkpoint((const atalk_conn_t *)self, cp);
-}
-static void atalk_link_life_load(void *self, checkpoint_t *cp) {
-    atalk_conn_load((atalk_conn_t *)self, cp);
-}
+OBJECT_CP_THUNK(atalk_link_life_save, const atalk_conn_t, atalk_conn_checkpoint)
+OBJECT_CP_THUNK(atalk_link_life_load, atalk_conn_t, atalk_conn_load)
 static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .load = atalk_link_life_load};
 
 // Built by the engine (machine_build.h): the link, with its AppleTalk
@@ -983,10 +979,7 @@ static void *atalk_link_construct(struct object *self, const void *params, struc
         atalk_conn_attach_object(self, c, object_parent(self));
     return c;
 }
-static void atalk_link_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    atalk_conn_delete(state);
-}
+OBJECT_DESTROY_WITH(atalk_link_destroy, atalk_conn_t, atalk_conn_delete)
 static const object_build_ops_t atalk_link_build = {
     .children = atalk_link_children, .construct = atalk_link_construct, .destroy = atalk_link_destroy};
 

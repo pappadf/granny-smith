@@ -393,10 +393,7 @@ static void *mcu_board_construct(struct object *self, const void *params, config
     board_io_bind_port(&st->q.io, QUADRA040_DEV_MEMCTL, st, &mcu_reg_port);
     return st;
 }
-static void mcu_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(mcu_board_destroy, void, free)
 static const object_build_ops_t mcu_board_build = {.construct = mcu_board_construct, .destroy = mcu_board_destroy};
 
 static const class_desc_t mcu_board_class = {

@@ -2273,18 +2273,8 @@ static const arg_decl_t scsi_attach_args[] = {
 static const member_t scsi_members[] = {SCSI_ATTACH_MEMBERS};
 
 // The SCSI bus's lifecycle: its block, saved and loaded over it as built.
-static void scsi_class_life_save(void *self, checkpoint_t *cp) {
-    scsi_checkpoint((scsi_t *)self, cp);
-}
-static void scsi_class_life_load(void *self, checkpoint_t *cp) {
-    scsi_load((scsi_t *)self, cp);
-}
 // The board's /RESET net reaches it (object_life_t.reset)
-static void scsi_class_life_reset(void *self) {
-    scsi_reset_pin((scsi_t *)self);
-}
-static const object_life_t scsi_class_life = {
-    .save = scsi_class_life_save, .load = scsi_class_life_load, .reset = scsi_class_life_reset};
+OBJECT_LIFE(scsi_class_life, scsi_t, scsi_checkpoint, scsi_load, scsi_reset_pin);
 
 // The controller's DRQ service, status interrupt and DMA pump, and the
 // selection time-out of the bus a single-bus controller is (each saved)
@@ -2346,8 +2336,8 @@ static void scsi_bus_life_reset(void *self) {
     if (scsi_bus_life_has_block(self))
         scsi_reset_pin((scsi_t *)self);
 }
-static const object_life_t scsi_bus_life = {.save = scsi_class_life_save,
-                                            .load = scsi_class_life_load,
+static const object_life_t scsi_bus_life = {.save = scsi_class_life_save_,
+                                            .load = scsi_class_life_load_,
                                             .reset = scsi_bus_life_reset,
                                             .has_block = scsi_bus_life_has_block};
 

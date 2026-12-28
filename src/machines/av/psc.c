@@ -867,13 +867,6 @@ static const member_t psc_members[] = {
                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = psc_attr_sint_active, .set = NULL}},
 };
 
-// The PSC's block: interrupt state and the seven DMA channels.
-static void psc_life_save(void *self, checkpoint_t *cp) {
-    av_psc_checkpoint(self, cp);
-}
-static void psc_life_load(void *self, checkpoint_t *cp) {
-    av_psc_load(self, cp);
-}
 // Power-on: its sound engine's frame clock runs (a power cycle leaves it
 // where it is).
 static void psc_life_power_on(void *self) {
@@ -902,11 +895,9 @@ static void psc_life_reset(void *self) {
         psc_update_level_ipl(psc, level);
 }
 static bool psc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
-static const object_life_t psc_life = {.save = psc_life_save,
-                                       .load = psc_life_load,
-                                       .check = psc_life_check,
-                                       .power_on = psc_life_power_on,
-                                       .reset = psc_life_reset};
+// The PSC's block: interrupt state and the seven DMA channels.
+OBJECT_LIFE_SAVE_LOAD(psc_life, av_psc_t, av_psc_checkpoint, av_psc_load, .check = psc_life_check,
+                      .power_on = psc_life_power_on, .reset = psc_life_reset);
 
 // Built by the engine (machine_build.h): the PSC with its sound engine, the
 // Singer codec's frame engine, as its child `sound`.  Its DMA reaches guest
@@ -928,10 +919,7 @@ static void psc_build_connect(struct object *self, config_t *cfg) {
     psc->sound = machine_built_child(cfg, self, "sound");
     av_singer_set_psc(psc->sound, psc);
 }
-static void psc_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_psc_delete(state);
-}
+OBJECT_DESTROY_WITH(psc_build_destroy, av_psc_t, av_psc_delete)
 static const object_build_ops_t psc_build = {.children = psc_build_children,
                                              .construct = psc_build_construct,
                                              .connect = psc_build_connect,

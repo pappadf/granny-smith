@@ -723,9 +723,7 @@ static void part_load_scsi_dma(void *obj, checkpoint_t *cp) {
 }
 
 // The wrapper as construction leaves it, a power cycle's half.
-static void part_power_on_scsi_dma(void *obj) {
-    iifx_scsidma_power_on(obj);
-}
+OBJECT_THUNK(part_power_on_scsi_dma, iifx_scsi_dma_t, iifx_scsidma_power_on)
 
 static const object_life_t iifx_scsi_dma_life = {
     .save = part_save_scsi_dma, .load = part_load_scsi_dma, .power_on = part_power_on_scsi_dma};
@@ -740,10 +738,7 @@ static void *iifx_scsi_dma_construct(struct object *self, const void *params, co
     d->object = self;
     return d;
 }
-static void iifx_scsi_dma_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(iifx_scsi_dma_destroy, void, free)
 static const object_build_ops_t iifx_scsi_dma_build = {.construct = iifx_scsi_dma_construct,
                                                        .destroy = iifx_scsi_dma_destroy};
 

@@ -343,19 +343,10 @@ static void *sound_build_construct(struct object *self, const void *params, stru
     (void)params;
     return sound_init(self, cfg->memory_map, cfg->scheduler);
 }
-static void sound_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    sound_delete(state);
-}
+OBJECT_DESTROY_WITH(sound_build_destroy, sound_t, sound_delete)
 // The block of the PWM's node: these operations', since its class is the
 // shared sound surface's.
-static void sound_life_save(void *self, checkpoint_t *cp) {
-    sound_checkpoint((sound_t *)self, cp);
-}
-static void sound_life_load(void *self, checkpoint_t *cp) {
-    sound_load((sound_t *)self, cp);
-}
-static const object_life_t sound_life = {.save = sound_life_save, .load = sound_life_load};
+OBJECT_LIFE_SAVE_LOAD(sound_life, sound_t, sound_checkpoint, sound_load);
 const object_build_ops_t sound_build_ops = {
     .construct = sound_build_construct, .destroy = sound_build_destroy, .life = &sound_life};
 

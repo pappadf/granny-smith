@@ -199,17 +199,12 @@ static void *nvram_build_construct(struct object *self, const void *params, conf
     object_set_order(self, OBJ_ORDER_NVRAM);
     return nv;
 }
-static void nvram_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(nvram_build_destroy, void, free)
 // The store's entry (its defaults table is the model's)
 static const param_field_t nvram_fields[] = {
     PARAM_FIELD(nvram8k_params_t, blank, PARAM_BOOL, "blank"),
 };
-static const object_build_ops_t nvram_build = {.fields = nvram_fields,
-                                               .n_fields = sizeof nvram_fields / sizeof nvram_fields[0],
-                                               .construct = nvram_build_construct,
+static const object_build_ops_t nvram_build = {PARAM_FIELDS(nvram_fields), .construct = nvram_build_construct,
                                                .destroy = nvram_build_destroy};
 
 const class_desc_t nvram8k_class = {

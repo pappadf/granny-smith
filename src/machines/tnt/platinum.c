@@ -654,9 +654,7 @@ static void plat_life_load(void *self, checkpoint_t *cp) {
 // Power-on: the retrace clock, armed unless it
 // runs already -- a power cycle keeps the phase of the free-running clock
 // the build started.
-static void plat_power_on(void *self) {
-    plat_vbl_arm(self);
-}
+OBJECT_THUNK(plat_power_on, tnt_platinum_t, plat_vbl_arm)
 // The block: the registers, then the fitted VRAM (its size is board data,
 // which the load reads the record against; any size passes here).
 static bool plat_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {

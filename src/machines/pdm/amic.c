@@ -1279,10 +1279,7 @@ static void amic_build_connect(struct object *self, config_t *cfg) {
     consistency_add_check(cfg, pdm_amic_irq_consistent, a, "AMIC -> CPU external interrupt");
 }
 
-static void amic_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(amic_build_destroy, void, free)
 static const object_build_ops_t amic_build = {.children = amic_children,
                                               .construct = amic_build_construct,
                                               .connect = amic_build_connect,

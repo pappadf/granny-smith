@@ -1019,12 +1019,6 @@ bool dafb_monitor_sense(const char *id, uint8_t *out) {
 // The object (machine_build.h): machine.board.display
 // ============================================================
 
-static void dafb_life_save(void *self, checkpoint_t *cp) {
-    dafb_checkpoint((dafb_t *)self, cp);
-}
-static void dafb_life_load(void *self, checkpoint_t *cp) {
-    dafb_load((dafb_t *)self, cp);
-}
 // Power-on: VRAM lost and the power-on raster (black), the Swatch's frame
 // clock running (a power cycle leaves it where it is), and the registers at
 // their reset values -- on the MEMC boards too, whose controller is not on
@@ -1055,10 +1049,7 @@ static void *dafb_build_construct(struct object *self, const void *params, confi
     dafb_set_antelope(dafb, p->video.antelope); // the Antelope's non-zero mfg/rev
     return dafb;
 }
-static void dafb_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    dafb_delete(state);
-}
+OBJECT_DESTROY_WITH(dafb_build_destroy, dafb_t, dafb_delete)
 // DAFB's entry
 static const param_field_t dafb_fields[] = {
     PARAM_FIELD(dafb_params_t, video.vram_size, PARAM_UINT, "vram_size"),
@@ -1067,12 +1058,9 @@ static const param_field_t dafb_fields[] = {
     PARAM_FIELD(dafb_params_t, video.antelope, PARAM_BOOL, "antelope"),
     PARAM_FIELD(dafb_params_t, sense, PARAM_UINT, "sense"),
 };
-static const object_build_ops_t dafb_build = {.fields = dafb_fields,
-                                              .n_fields = sizeof dafb_fields / sizeof dafb_fields[0],
-                                              .construct = dafb_build_construct,
+static const object_build_ops_t dafb_build = {PARAM_FIELDS(dafb_fields), .construct = dafb_build_construct,
                                               .destroy = dafb_build_destroy};
-static const object_life_t dafb_node_life = {
-    .save = dafb_life_save, .load = dafb_life_load, .power_on = dafb_life_power_on};
+OBJECT_LIFE_SAVE_LOAD(dafb_node_life, dafb_t, dafb_checkpoint, dafb_load, .power_on = dafb_life_power_on);
 
 // The built-in video's scanout as the machine's display (display_role_ops_t).
 static display_t *dafb_role_display(void *self) {

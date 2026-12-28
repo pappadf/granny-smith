@@ -250,13 +250,7 @@ static const member_t bmac_members[] = {
 };
 
 // The cell's block.
-static void bmac_life_save(void *self, checkpoint_t *cp) {
-    bmac_checkpoint((bmac_t *)self, cp);
-}
-static void bmac_life_load(void *self, checkpoint_t *cp) {
-    bmac_load((bmac_t *)self, cp);
-}
-static const object_life_t bmac_life = {.save = bmac_life_save, .load = bmac_life_load};
+OBJECT_LIFE_SAVE_LOAD(bmac_life, bmac_t, bmac_checkpoint, bmac_load);
 
 // The cell with its station address; the board wires its interrupt and
 // DMA (gos_bmac_connect).

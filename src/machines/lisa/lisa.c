@@ -289,9 +289,7 @@ static const param_field_t lisa_video_fields[] = {
     PARAM_FIELD(lisa_video_params_t, par_w, PARAM_UINT, "par_w"),
     PARAM_FIELD(lisa_video_params_t, par_h, PARAM_UINT, "par_h"),
 };
-static const object_build_ops_t lisa_video_build = {.fields = lisa_video_fields,
-                                                    .n_fields = sizeof lisa_video_fields / sizeof lisa_video_fields[0],
-                                                    .construct = lisa_video_construct,
+static const object_build_ops_t lisa_video_build = {PARAM_FIELDS(lisa_video_fields), .construct = lisa_video_construct,
                                                     .destroy = lisa_video_destroy};
 
 // The raster as the machine's display (display_role_ops_t): NULL while the
@@ -1066,9 +1064,7 @@ static const param_field_t lisa_fd_fields[] = {
     PARAM_FIELD(lisa_fd_params_t, diskrom, PARAM_UINT, "diskrom"),
     PARAM_FIELD(lisa_fd_params_t, boot_profile, PARAM_BOOL, "boot_profile"),
 };
-static const object_build_ops_t lisa_fd_build = {.fields = lisa_fd_fields,
-                                                 .n_fields = sizeof lisa_fd_fields / sizeof lisa_fd_fields[0],
-                                                 .made = lisa_fd_build_made,
+static const object_build_ops_t lisa_fd_build = {PARAM_FIELDS(lisa_fd_fields), .made = lisa_fd_build_made,
                                                  .construct = lisa_fd_build_construct,
                                                  .destroy = lisa_fd_build_destroy};
 
@@ -1499,10 +1495,7 @@ static void *lisa_power_build_construct(struct object *self, const void *params,
     object_set_order(self, OBJ_ORDER_POWER);
     return calloc(1, sizeof(lisa_power_t));
 }
-static void lisa_power_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(lisa_power_build_destroy, void, free)
 static const object_build_ops_t lisa_power_build = {.construct = lisa_power_build_construct,
                                                     .destroy = lisa_power_build_destroy};
 
@@ -1556,10 +1549,7 @@ static void *lisa_board_build_construct(struct object *self, const void *params,
     ls->ev_nmi_off = scheduler_new_event_type(cfg->scheduler, ls, "nmi_off", &lisa_nmi_off);
     return ls;
 }
-static void lisa_board_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(lisa_board_build_destroy, void, free)
 static const object_build_ops_t lisa_board_build = {.construct = lisa_board_build_construct,
                                                     .destroy = lisa_board_build_destroy};
 
@@ -1578,14 +1568,6 @@ static const class_desc_t lisa_board_class = {
     .life = &lisa_board_life,
 };
 
-// The COPS's block: its response FIFO, clock and command state.  The COPS
-// is on standby power, so a power cycle of the machine leaves it running.
-static void lisa_cops_life_save(void *self, checkpoint_t *cp) {
-    cops_checkpoint((cops_t *)self, cp);
-}
-static void lisa_cops_life_load(void *self, checkpoint_t *cp) {
-    cops_load((cops_t *)self, cp);
-}
 // Power-on: the supply is on again after a soft power-off.
 static void lisa_cops_life_power_on(void *self) {
     cops_t *c = self;
@@ -1593,8 +1575,9 @@ static void lisa_cops_life_power_on(void *self) {
     if (cops_powered_off(c))
         cops_power_restored(c);
 }
-static const object_life_t lisa_cops_life = {
-    .save = lisa_cops_life_save, .load = lisa_cops_life_load, .power_on = lisa_cops_life_power_on};
+// The COPS's block: its response FIFO, clock and command state.  The COPS
+// is on standby power, so a power cycle of the machine leaves it running.
+OBJECT_LIFE_SAVE_LOAD(lisa_cops_life, cops_t, cops_checkpoint, cops_load, .power_on = lisa_cops_life_power_on);
 
 // Built by the engine (machine_build.h): the COPS with its power switch,
 // machine.cops.power.  The board puts it on VIA1 (lisa_setup).
@@ -1610,10 +1593,7 @@ static void *lisa_cops_build_construct(struct object *self, const void *params, 
         pw->cops = c; // the switch is on this COPS
     return c;
 }
-static void lisa_cops_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    cops_delete(state);
-}
+OBJECT_DESTROY_WITH(lisa_cops_build_destroy, cops_t, cops_delete)
 static const object_build_ops_t lisa_cops_build = {
     .children = lisa_cops_build_children, .construct = lisa_cops_build_construct, .destroy = lisa_cops_build_destroy};
 

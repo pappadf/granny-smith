@@ -461,13 +461,7 @@ static const member_t rbv_members[] = {
 };
 
 // The RBV's lifecycle: its register prefix, saved and loaded over it as built.
-static void rbv_life_save(void *self, checkpoint_t *cp) {
-    rbv_checkpoint((rbv_t *)self, cp);
-}
-static void rbv_life_load(void *self, checkpoint_t *cp) {
-    rbv_load((rbv_t *)self, cp);
-}
-static const object_life_t rbv_life = {.save = rbv_life_save, .load = rbv_life_load};
+OBJECT_LIFE_SAVE_LOAD(rbv_life, rbv_t, rbv_checkpoint, rbv_load);
 
 // Built by the engine (machine_build.h): the chip with its variant and the
 // monitor strapped on its sense lines; its board wires its interrupts.
@@ -476,10 +470,7 @@ static void *rbv_build_construct(struct object *self, const void *params, struct
     const rbv_params_t *p = params;
     return rbv_init(self, p->variant, p->sense);
 }
-static void rbv_build_destroy(void *state, struct config *cfg) {
-    (void)cfg;
-    rbv_delete(state);
-}
+OBJECT_DESTROY_WITH(rbv_build_destroy, rbv_t, rbv_delete)
 // The RBV's entry
 static const param_field_t rbv_fields[] = {
     PARAM_FIELD(rbv_params_t, variant, PARAM_INT, "variant"),

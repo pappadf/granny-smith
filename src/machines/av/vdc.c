@@ -530,13 +530,6 @@ static const member_t videoin_members[] = {
      .method = {.args = videoin_load_args, .nargs = 1, .result = VK_NONE, .fn = videoin_method_load}},
 };
 
-// The digitizer's block, and the build engine's construction of it (machine_build.h).
-static void vdc_life_save(void *self, checkpoint_t *cp) {
-    av_vdc_checkpoint(self, cp);
-}
-static void vdc_life_load(void *self, checkpoint_t *cp) {
-    av_vdc_load(self, cp);
-}
 // Power-on: the field clock runs at NTSC cadence for the machine's lifetime
 // (it re-arms itself, so a power cycle keeps its phase; a load brings it back
 // with the event queue).
@@ -558,19 +551,14 @@ static void vdc_life_reset(void *self) {
 // The block: the register prefix, then the frame blob's length (its bytes,
 // if any, follow and are checked by the load).
 static bool vdc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
-static const object_life_t vdc_life = {.save = vdc_life_save,
-                                       .load = vdc_life_load,
-                                       .check = vdc_life_check,
-                                       .power_on = vdc_life_power_on,
-                                       .reset = vdc_life_reset};
+// The digitizer's block, and the build engine's construction of it (machine_build.h).
+OBJECT_LIFE_SAVE_LOAD(vdc_life, av_vdc_t, av_vdc_checkpoint, av_vdc_load, .check = vdc_life_check,
+                      .power_on = vdc_life_power_on, .reset = vdc_life_reset);
 static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     return av_vdc_init(self, cfg);
 }
-static void vdc_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    av_vdc_delete(state);
-}
+OBJECT_DESTROY_WITH(vdc_build_destroy, av_vdc_t, av_vdc_delete)
 static const object_build_ops_t vdc_build = {.construct = vdc_build_construct, .destroy = vdc_build_destroy};
 
 // The field clock (saved)

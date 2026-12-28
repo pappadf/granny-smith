@@ -131,10 +131,7 @@ static void *gos_board_construct(struct object *self, const void *params, config
     return b;
 }
 
-static void gos_board_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(gos_board_destroy, void, free)
 
 static const object_build_ops_t gos_board_build = {
     .children = gos_board_children, .construct = gos_board_construct, .destroy = gos_board_destroy};

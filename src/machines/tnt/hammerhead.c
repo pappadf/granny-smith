@@ -341,10 +341,7 @@ static void *hh_construct(struct object *self, const void *params, config_t *cfg
     memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Hammerhead", &hh->window, hh);
     return hh;
 }
-static void hh_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
+OBJECT_DESTROY_WITH(hh_destroy, void, free)
 static const object_build_ops_t hh_build = {.construct = hh_construct, .destroy = hh_destroy};
 
 const class_desc_t tnt_hammerhead_class = {
