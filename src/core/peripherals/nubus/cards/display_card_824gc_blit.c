@@ -218,7 +218,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
 
     // Blit clip = ∩ of the request's regions (0 = absent).  A region we can't
     // fetch faithfully declines the whole blit — the ROM path is the safety net.
-    memset(p->gc_blitmask, 0xFF, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
+    memset(p->qd.blitmask, 0xFF, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
     for (int i = 0; i < 3; i++) {
         uint32_t rgn = dram_be32(p, rb + 0xC0 + 4u * (uint32_t)i);
         uint16_t rsz = dram_be16(p, rb + 0x104 + 2u * (uint32_t)i);
@@ -231,7 +231,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
         }
         // The regions are PORT-LOCAL like every other coordinate in the
         // request; the dst PixMap bounds give the local->global shift.
-        gc_mask_and_region(p->gc_blitmask, buf, rsz, -dstBnL, -dstBnT);
+        gc_mask_and_region(p->qd.blitmask, buf, rsz, -dstBnL, -dstBnT);
     }
 
     // fg/bk PIXEL values resolved from the request's RGBs (+0xE8/+0xEE) — the
@@ -268,7 +268,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
                 int dy = dRt + i, y = dy - dstBnT;
                 if (y < 0 || y >= H)
                     continue;
-                if (!gc_clip_row_full(&p->gc_blitmask[y * GC824_CLIP_STRIDE], x0, x0 + ncols))
+                if (!gc_clip_row_full(&p->qd.blitmask[y * GC824_CLIP_STRIDE], x0, x0 + ncols))
                     eligible = false;
                 else if (card_src) {
                     int sy = sRt + (dy - dRt) - srcBnT;
@@ -290,7 +290,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
                         memory_debug_read_block(host_base + (uint32_t)sy * (uint32_t)srcRB + (uint32_t)sx0, drow,
                                                 (uint32_t)ncols);
                 }
-                p->draw_count++;
+                p->qd.draw_count++;
                 display_mark_dirty(&p->display);
                 return 1;
             }
@@ -309,7 +309,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
             int x = dx - dstBnL;
             if (x < 0 || x >= (int)p->display.width)
                 continue;
-            if (!(p->gc_blitmask[y * GC824_CLIP_STRIDE + (x >> 3)] & (0x80u >> (x & 7))))
+            if (!(p->qd.blitmask[y * GC824_CLIP_STRIDE + (x >> 3)] & (0x80u >> (x & 7))))
                 continue; // outside rgnA∩rgnB∩rgnC
             int sx = sRl + (dx - dRl) - srcBnL;
             if (maskBase && !gc_bmp_pixel(p, maskBase, my, mRl + (dx - dRl) - maskBnL, maskRB))
@@ -339,7 +339,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
             gc_put(p, x, y, gc_bool_val(mode, gc_get(p, x, y), sv) & gc_colour_mask(p));
         }
     }
-    p->draw_count++;
+    p->qd.draw_count++;
     display_mark_dirty(&p->display);
     return 1;
 }

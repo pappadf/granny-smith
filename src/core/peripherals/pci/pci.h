@@ -290,7 +290,8 @@ void pci_bus_seat_cards(config_t *cfg, pci_bus_t *bus, int bus_index);
 bool pci_slot_entry_check(const pci_slot_decl_t *slots, const char *model, const slot_opts_t *e, bool roms_final,
                           char *why, size_t why_len);
 
-// VBL fan-out over the machine's slot cards, for video cards' VSync.
+// VBL fan-out over the machine's slot cards, soldered functions included
+// (the G3's Rage Pro): stamps each card's frame and runs its on_vbl.
 void pci_tick_vbl(config_t *cfg);
 
 // For the card and slot classes (pci_class.c): the expansion ROM a
