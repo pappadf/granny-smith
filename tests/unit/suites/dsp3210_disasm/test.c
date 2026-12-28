@@ -195,14 +195,6 @@ int main(void) {
     expect(0x3440087F, "*r2++ = a2 = *r2 + a0");
     expect(0x700000FF, "a0 = a1 * a0"); /* acc Y: no write */
     expect(0x3800079F, "a0 = (*r3++ = *r1++) + a0");
-    /* Y with p=1111 beside a memory X (Apple's speech modules): the word X
-     * reads, shown at X's address without its post-modification */
-    expect(0x70243C07, "a1 = *r2 * *r2");
-    expect(0x64243C07, "a1 = a1 + *r2 * *r2");
-    expect(0x28A23C07, "a1 = *r1 - a2 * *r1");
-    expect(da(3, 4, 0, 0, 0, 0x17, 0x78, 0x07), "a0 = *r2 * *r2++");
-    expect_at(da(3, 4, 0, 0, 0, 0x10, 0x79, 0x07), 0, NULL, DSP3210_RESERVED); /* i != 000: not known in use */
-    expect_at(da(3, 4, 0, 0, 0, 0x01, 0x78, 0x07), 0, NULL, DSP3210_RESERVED); /* nothing read for X */
 
     /* ---- DA special functions — IM chapter 4.6 examples ---- */
     expect(sf(0, 0, 0x17, 0x0F), "*r1++ = a0 = ic(*r2++)");

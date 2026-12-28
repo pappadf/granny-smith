@@ -1232,7 +1232,7 @@ typedef struct {
     unsigned acc; /* accumulator number when from_acc */
     uint32_t raw; /* raw bits read when memory */
     uint32_t maddr; /* effective address when memory (pre-post-modify) */
-    unsigned preg; /* pointer register (r1-r14) when memory; 0: Y repeating X's read (exec_da) */
+    unsigned preg; /* pointer register (r1-r14) when memory */
     dsp3210_acc val; /* the accumulator itself when from_acc */
 } da_opnd;
 
@@ -1289,8 +1289,8 @@ static int da_read(dsp3210_t *s, unsigned f, int size, da_opnd *o) {
  */
 static int da_store_z_through_y(dsp3210_t *s, unsigned z, int size, uint32_t val, const da_opnd *y) {
     unsigned i = z & 7;
-    if (y->from_acc || y->preg == 0)
-        return 0; /* no memory operand of Y's own to store through */
+    if (y->from_acc)
+        return 0; /* no memory operand to store through */
     da_store_shadow(s, y->maddr, size);
     if (mem_write(s, y->maddr, size, val))
         return -EINVAL;
@@ -1619,21 +1619,8 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
      * rejects), but there is no reason not to match the hardware. */
     if (da_read(s, xf, 4, &X))
         return DSP3210_STEP_OK;
-    if (((yf >> 3) & 15) == 15 && !X.from_acc) {
-        /* Y with p=1111, "not allowed" in [IM Table 10-3], beside an X read
-         * from memory: Y is the word X read.  INFERRED from Apple's speech
-         * modules, not confirmed on hardware: the output-level meter's sum
-         * of squares is `a = a + Y * X` in this spelling, which measures
-         * power only if Y repeats X.  A plausible mechanism is that Y, with
-         * no pointer to drive the bus, latches what X's fetch, one machine
-         * state earlier, left on it.  There is no pointer register, so
-         * nothing to post-modify and nothing for a Z of p=1111 to store
-         * through (preg 0). */
-        Y = X;
-        Y.preg = 0;
-    } else if (da_read(s, yf, 4, &Y)) {
+    if (da_read(s, yf, 4, &Y))
         return DSP3210_STEP_OK;
-    }
 
     if (fmt == 1 && m == 6) {
         /* FADD-TAP: aN = [-](Z=Y) {+,-} X */
